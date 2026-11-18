@@ -10,6 +10,7 @@ import { dayLabel,whenLabel } from './DateSheet';
 import { normalizedFolder } from './FolderSheet';
 import { MemoBox } from './MemoBox';
 import { PropertyBar,type PropertySheet } from './PropertyBar';
+import {useFlows} from '../flows/FlowContext';
 import { useLineKeys } from './use-line-keys';
 import { createFromLine, draftFromLine } from '../../../../lib/flow/task-unit/repeat/commands';
 import type { TuRepeatDraft } from '../../../../lib/flow/task-unit/model/stage3';
@@ -30,6 +31,7 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
 }) {
   const subscribe = useCallback((notify: () => void) => store.subscribeTask(id, notify), [store, id]);
   const getSnapshot = useCallback(() => store.getTask(id), [store, id]);
+  const flows=useFlows();
   const row = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
   const initialTitle = useRef(row?.title ?? '');
   const field = useRef<HTMLTextAreaElement>(null);
@@ -108,6 +110,7 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
     const original = origin.current ?? place();
     const prior = place();
     const task = store.getTask(id);
+    if(task&&next.folder_id===task.folder_id&&next.do_date!==prior.do_date&&flows?.move(task,{do_unit:next.do_unit,do_date:next.do_date,do_time:next.do_time??null}))return;
     override.current = next;
     if (newFolder) pendingFolder.current = newFolder;
     else if (prior.folder_id !== next.folder_id) pendingFolder.current = null;
@@ -180,7 +183,7 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
         }}
         close={() => { setMemoFocus(false); actions.closeMemo(id); }} />
     </div>}
-    {showBar && !props.parent_id && <PropertyBar key={requestedSheet.key} initialSheet={requestedSheet.sheet}
+    {showBar && !props.parent_id && <PropertyBar maxDay={row&&flows?.limit(row)} onAnchor={row?.folder_id&&flows?()=>flows.openRun(row.folder_id!,'anchor'):undefined} key={requestedSheet.key} initialSheet={requestedSheet.sheet}
       when={{...props,do_time:props.do_time??null}} due={props.due_date??null} folderId={props.folder_id} folders={store.getFolders()}
       onDay={when=>changePlace({...place(),...when})} onDue={due_date=>changePlace({...place(),due_date})}
       onRepeat={button=>keys.afterComposition(()=>{

@@ -1,0 +1,24 @@
+import type {FlowDraft,FlowPublic,TakeChoice} from './types';
+
+export type OwnedFlow={id:string;folderId:string;seq:number;archived:boolean;published:FlowPublic|null;
+  draft:(FlowDraft & {versionId:string;number:number})|null};
+export type FlowItem={id:string;kind:'task'|'repeat';stepId:string;createdSeq:number;parentId?:string};
+export type FlowImport={id:string;folderId:string;flowId:string;versionId:string;anchor:string|null;pausedAt:string|null;
+  pushChoice:'one'|'all'|null;seq:number;undone:boolean;flow:FlowPublic;items:FlowItem[]};
+export type FlowOutcome={flowId?:string;versionId?:string;importId?:string;folderId?:string;affected?:number;kept?:number;clamped?:number};
+export type FlowState=FlowOutcome & {epoch:number;cursor:number;flows:OwnedFlow[];imports:FlowImport[];folderNames:string[];dayCounts:Record<string,number>};
+type FlowRef={flowId:string;base:number};
+type ImportRef={importId:string;base:number};
+type Take={choice:TakeChoice;folderName:string;today:string};
+export type FlowWrite={epoch:number;requestId:string} & (
+  {kind:'draft.create';folderId:string;draft:FlowDraft;flowId?:string;base?:number}
+  |({kind:'draft.save';draft:FlowDraft}&FlowRef)
+  |({kind:'flow.publish';confirmed:true}&FlowRef)
+  |({kind:'flow.withdraw'|'draft.discard'}&FlowRef)
+  |({kind:'import.create';flowId:string;versionId:string}&Take)
+  |({kind:'import.again'}&ImportRef&Take)
+  |({kind:'import.anchor'|'import.resume';anchor:string;today:string}&ImportRef)
+  |({kind:'import.pause'|'import.undo'|'import.restore'|'import.resetPush'}&ImportRef)
+  |({kind:'import.move';taskId:string;day:string;today:string;time?:string|null;push:'one'|'all';remember:boolean}&ImportRef));
+export type FlowRequest={kind:'list'}|FlowWrite;
+export type FlowReply={ok:true;value:FlowState}|{ok:false;reason:string};

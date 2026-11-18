@@ -1,4 +1,9 @@
 import { useId } from 'react';
+import { useFlows } from '../flows/FlowContext';
+import { RepeatOccurrenceRow } from '../repeat/RepeatList';
+import type {projectRepeats} from '../../../../lib/flow/task-unit/repeat/projection';
+import type {TuFolder} from '../../../../lib/flow/task-unit/model/types';
+import { originalWhen } from '../flows/run-model';
 import type { TuDayBlock, TuTaskLine } from '../../../../lib/flow/task-unit/compute/today-window';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuConflict, TuDayRecord } from '../../../../lib/flow/task-unit/model/types';
@@ -8,17 +13,18 @@ import styles from './TuToday.module.css';
 
 export type BlockOptions = {
   heading?: string; folderId?:string|null; showBlank?:boolean; flat?:boolean; showGroupMove?:boolean;
-  children?:React.ReactNode; history?:readonly {title:string;record:TuDayRecord}[];
+  before?:React.ReactNode;children?:React.ReactNode; history?:readonly {title:string;record:TuDayRecord}[];
 };
 export type RenderBlock = (block:TuDayBlock,options?:BlockOptions)=>React.ReactNode;
 type Props = BlockOptions & {
   block: TuDayBlock; today: string; store: TuStore; menu: (id:string,blockId:string) => void; menuBlock:string|null; childOf: string | null; memoId: string | null;
   onMemoClose: (id:string) => void; editing: (id:string|null, group:LineGroup) => void;
   heldIds: ReadonlySet<string>; conflicts: ReadonlyMap<string,TuConflict[]>; showHeld: () => void; choose: (id:string) => void;
-  moveGroup:(ids:readonly string[])=>void;
+  moveGroup:(ids:readonly string[])=>void;flowHead?:boolean;flowFolders?:readonly TuFolder[];flowRepeats?:ReturnType<typeof projectRepeats>;
 };
 export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId, onMemoClose, editing, heldIds,
-  conflicts, showHeld, choose, heading, folderId:scope=null, showBlank=true, flat=false, showGroupMove=false, moveGroup,children}: Props) {
+  conflicts, showHeld, choose, heading, folderId:scope=null, showBlank=true, flat=false, showGroupMove=false, flowHead,flowFolders,flowRepeats,moveGroup,before,children}: Props) {
+  const flows=useFlows(),run=scope&&flows?.imports.find(i=>i.folderId===scope&&!i.undone);
   const {date} = block;
   const unit=block.unit ?? (date?'day':'none');
   const instance=useId();
@@ -29,9 +35,12 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
     const records=store.getDayRecords(id).filter(record=>!record.deleted_at && record.day<(task?.do_date ?? today) && record.percent!==null)
       .sort((a,b)=>a.day.localeCompare(b.day));
     const prior=records.at(-1);
-    if (!heldIds.has(id) && !issues?.length && !task?.due_date && !prior) return null;
+    const source=run&&run.items.find(i=>i.id===id&&!i.parentId),step=source&&run&&run.flow.steps.find(s=>s.id===source.stepId);
+    const label=task?.ext.flow_today===today?'기준일이 바뀌어 오늘로':task?.ext.flow_capped===true?'기준일에 맞춤':null;
+    if (!heldIds.has(id) && !issues?.length && !task?.due_date && !prior&&!step&&!label) return null;
     return <div className={styles.issues}>
       {task?.due_date && <span>{'마감일 '+(task.due_date===today?'오늘':groupTitle('day',task.due_date))}</span>}
+      {step&&<span>원래 {originalWhen(step.when)}</span>}{label&&<span>{label}</span>}
       {prior && <span>{records.length+1}일째, 지난번 {prior.percent}%</span>}
       {heldIds.has(id) && <button type="button" className={styles.failed} onClick={showHeld}>저장 못 함</button>}
       {issues?.map(c => <button type="button" key={c.id} onClick={() => choose(c.id)}>두 기기에서 고침</button>)}
@@ -62,15 +71,23 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
         </>;
       }} /></div>;
   }
-  const groups = block.folders.map(({folder,lines}) => <section key={folder.id} className={styles.folder} data-tu-folder={folder.id}>
+  const groupFolders=[...block.folders];
+  const repeatsByFolder=new Map<string,NonNullable<typeof flowRepeats>>();
+  for(const row of flowRepeats??[]){
+    const id=row.repeat.folder_id;if(!id)continue;
+    if(!repeatsByFolder.has(id)&&!groupFolders.some(g=>g.folder.id===id)){const folder=flowFolders?.find(f=>f.id===id&&!f.deleted_at);if(folder)groupFolders.push({folder,lines:[]});}
+    const rows=repeatsByFolder.get(id)??[];rows.push(row);repeatsByFolder.set(id,rows);
+  }
+  const groups = groupFolders.map(({folder,lines}) => <section key={folder.id} className={styles.folder} data-tu-folder={folder.id}>
     <div className={styles.groupHead} data-tu-folder-target={folder.id}><h3>{folder.title}</h3>
-      {showGroupMove && !store.readOnly && <button type="button" aria-label={folder.title+' 묶음 옮기기'} onClick={()=>moveGroup(lines.filter(line=>!line.depth).map(line=>line.task.id))}>묶음 옮기기</button>}</div>{group(lines, folder.id)}
+      {flowHead&&flows?.imports.filter(i=>i.folderId===folder.id&&!i.undone).map(i=>{const ids=new Set(lines.filter(l=>!l.depth).map(l=>l.task.id));for(const r of repeatsByFolder.get(folder.id)??[])ids.add(r.repeat.id);const item=i.items.find(row=>ids.has(row.id));const index=i.flow.steps.findIndex(s=>s.id===item?.stepId);return index<0?null:<small key={i.id}>가져온 Flow · {i.flow.steps.length}개 중 {index+1}번째</small>;})}
+      {showGroupMove && lines.length>0 && !store.readOnly && <button type="button" aria-label={folder.title+' 묶음 옮기기'} onClick={()=>moveGroup(lines.filter(line=>!line.depth).map(line=>line.task.id))}>묶음 옮기기</button>}</div>{group(lines, folder.id,(repeatsByFolder.get(folder.id)??[]).map(r=><RepeatOccurrenceRow key={r.repeat.id+r.day} {...{store,today}} repeat={r.repeat} day={r.day} occurrence={r.occurrence} projected={r}/>))}
   </section>);
   const dayName=heading ?? groupTitle(unit,date);
   return <section className={styles.day} data-tu-day={unit==='day' ? date : unit==='none'?'none':undefined} data-tu-block={unit} aria-label={dayName}>
     {!flat && <h2 data-tu-place="" data-tu-unit={unit} data-tu-date={date??''} data-tu-folder-id={scope??undefined}
       aria-current={unit==='day' && date === today ? 'date' : undefined}>{unit==='day' && date===today && !heading?'오늘 · ':''}{dayName}</h2>}
-    {group(block.unfiled, scope, groups)}
+    {before}{group(block.unfiled, scope, groups)}
     {children}
   </section>;
 }

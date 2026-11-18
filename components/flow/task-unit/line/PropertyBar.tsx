@@ -5,8 +5,8 @@ import { FolderSheet } from './FolderSheet';
 import styles from './PropertyBar.module.css';
 
 export type PropertySheet='day'|'folder'|'due';
-export function PropertyBar({when, due, folderId, folders, onDay, onDue, onFolder, createFolder, onRepeat, close,initialSheet}: {
-  when:TuWhen; due:string|null; folderId: string | null; folders: readonly TuFolder[]; onDay: (when:TuWhen) => void;
+export function PropertyBar({when, due, folderId, folders, onDay, onDue, onFolder, createFolder, onRepeat, close,initialSheet,maxDay,onAnchor}: {
+  when:TuWhen; maxDay?:string|null;onAnchor?:()=>void;due:string|null; folderId: string | null; folders: readonly TuFolder[]; onDay: (when:TuWhen) => void;
   onDue:(day:string|null)=>void;initialSheet?:PropertySheet|null; onRepeat:(button:HTMLButtonElement)=>void;
   onFolder: (id: string | null) => void; createFolder: (title: string) => void; close: () => void;
 }) {
@@ -71,7 +71,7 @@ export function PropertyBar({when, due, folderId, folders, onDay, onDue, onFolde
     <button type="button" aria-expanded={sheet === 'due'} onClick={()=>setSheet(sheet==='due'?null:'due')}>마감일</button>
     <button type="button" onClick={event=>{setSheet(null);onRepeat(event.currentTarget);}}>반복</button>
     <button type="button" className={styles.close} onClick={close}>닫기</button>
-    {sheet === 'day' && <DateSheet value={when.do_date} when={when} chooseWhen={value => { onDay(value); setSheet(null); }} />}
+    {sheet === 'day' && <DateSheet value={when.do_date} {...{maxDay,onAnchor}} when={when} chooseWhen={value => { onDay(value); setSheet(null); }} />}
     {sheet === 'due' && <DateSheet due value={due} choose={value=>{onDue(value);setSheet(null);}}/>}
     {sheet === 'folder' && <FolderSheet value={folderId} folders={folders}
       choose={value => { onFolder(value); setSheet(null); }} create={title => { createFolder(title); setSheet(null); }} />}

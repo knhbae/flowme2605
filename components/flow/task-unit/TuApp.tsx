@@ -11,12 +11,15 @@ import { ReturnedRecovery } from './migration/ReturnedRecovery';
 import type { MigrationRequest } from '../../../lib/flow/task-unit/migration/session';
 import { CannotReachServer, createTuEndpointTransport,createTuTransport } from './tu-transport';
 import { TuToday } from './today/TuToday';
+import { FlowProvider } from './flows/FlowProvider';
+import type { FlowTransport,ShareBase } from './flows/FlowContext';
+import type { FlowReply,FlowRequest } from '../../../lib/flow/task-unit/flow/api';
 import styles from './today/TuToday.module.css';
 
 type Screen = {owner: string; kind:'loading'|'closed'|'eligible'|'failed'|'settings'} |
   {owner:string;kind:'returned';store?:TuActiveStore}|{owner:string;kind:'ready';store:TuActiveStore};
 
-export function TuApp({config,migration=false}: {config:AlphaAuthConfig|null;migration?:boolean}) {
+export function TuApp({config,migration=false,flows=false,publicShareBase='/alpha/tu/f'}: {config:AlphaAuthConfig|null;migration?:boolean;flows?:boolean;publicShareBase?:ShareBase}) {
   const [owner,setOwner] = useState<string|null|undefined>(undefined);
   const currentOwner = useRef<string|null>(null);
   const [screen,setScreen] = useState<Screen>({owner:'',kind:'loading'});
@@ -104,15 +107,22 @@ export function TuApp({config,migration=false}: {config:AlphaAuthConfig|null;mig
     const send=createTuEndpointTransport<{kind:'backup'}>('/api/alpha/tasks/backup',getAlphaBrowserClient(config).auth,owner,signal,()=>currentOwner.current===owner);
     return send({kind:'backup'});
   },[config,owner]);
+  const flowRequest=useCallback<FlowTransport>(async(body,signal)=>{
+    if(!config||!owner||currentOwner.current!==owner)throw Error('session-changed');
+    const request=createTuEndpointTransport<FlowRequest>('/api/alpha/flows',getAlphaBrowserClient(config).auth,owner,signal,()=>currentOwner.current===owner);
+    const result=await request(body) as FlowReply;
+    if(!result||typeof result.ok!=='boolean'||result.ok&&(!Array.isArray(result.value?.flows)||!Array.isArray(result.value.imports)))throw Error('invalid-flow-response');
+    return result;
+  },[config,owner]);
   if (owner === null)
     return <main className={styles.gate}><a href="/alpha">FlowMe로 돌아가기</a></main>;
   if(migration&&owner&&config)return <MigrationGate key={owner} owner={owner} transport={migrationTransport}/>;
   if (!owner || screen.owner !== owner || screen.kind === 'loading') return <main className={styles.gate} role="status">할 일을 열고 있습니다.</main>;
-  if (screen.kind === 'ready') return <TuToday key={owner} store={screen.store} owner={owner} backup={backup} migrationEntry={config?(settings)=><MigrationEntry owner={owner} transport={migrationTransport} settings={settings}/>:undefined} signOut={async()=>{
+  if (screen.kind === 'ready') {const workspace=<TuToday key={owner} store={screen.store} owner={owner} backup={backup} migrationEntry={config?(settings)=><MigrationEntry owner={owner} transport={migrationTransport} settings={settings}/>:undefined} signOut={async()=>{
     if(!config || currentOwner.current!==owner)throw Error('unsent');
     const result=await getAlphaBrowserClient(config).auth.signOut({scope:'local'});
     if(result.error)throw result.error;
-  }}/>;
+  }}/>;return flows?<FlowProvider key={owner} base={publicShareBase} owner={owner} store={screen.store} transport={flowRequest} refresh={screen.store.flush}>{workspace}</FlowProvider>:workspace;}
   return <main className={styles.gate}><p>{screen.kind==='returned'?'이 계정은 옛 화면으로 돌아갔습니다.':screen.kind==='eligible' ? '새 화면으로 옮길 수 있어요.' : screen.kind === 'closed' ? '이 계정은 새 화면을 쓰지 않습니다.' : screen.kind === 'settings' ? '서버 연결 설정을 확인한 뒤 다시 시도해 주세요. 이 기기에 보관한 내용은 그대로 있습니다.' : '할 일을 열지 못했습니다.'}</p>
     {screen.kind==='returned'&&<ReturnedRecovery key={owner} owner={owner} liveText={screen.store?.localUnsentText}/>}
     {(screen.kind==='eligible'||screen.kind==='returned') && <a href="/alpha/tu/migration">미리 보기</a>}

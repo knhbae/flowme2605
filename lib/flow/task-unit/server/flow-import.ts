@@ -1,0 +1,178 @@
+import {randomUUID} from 'node:crypto';
+import type {FlowItem,FlowWrite} from '../flow/api';
+import type {FlowPublic,FlowStep,TakeChoice} from '../flow/types';
+import {resolveFlowSelection,stepDate} from '../flow/projection';
+import {addDays,daysBetween} from '../compute/dates';
+import {decide} from '../model/conflict';
+import {normalizedFolderTitle} from '../model/folders';
+import type {TuFolder,TuRepeat,TuTask} from '../model/types';
+import {demand,type ImportRow,type Snapshot,type Plan} from './flow-state';
+
+type Take={choice:TakeChoice;folderName:string;today:string};
+const rank=(n:number)=>n.toString(36).padStart(8,'0');
+const mark=(seq:number,stamp:string)=>({s:seq,d:'flow',t:Date.parse(stamp)});
+function repeatRow(p:Plan,step:FlowStep,folderId:string,anchor:string,date:string,origin:TuTask['origin'],stamp:string):TuRepeat{
+  const rule=step.repeat!,end=rule.untilOffset===null?null:addDays(anchor,rule.untilOffset);
+  const seq=++p.to;
+  return {id:'repeat-'+randomUUID(),folder_id:folderId,title:step.title,memo:step.description||null,time:step.time,checklist:step.subchecks,rule:rule.rule,start_date:date,
+    ends:end?{kind:'until',date:end<date?date:end}:rule.count?{kind:'count',count:rule.count}:{kind:'none'},stopped_on:null,prev_repeat_id:null,notify_off:false,
+    origin,ext:{},groups:{definition:mark(seq,stamp)},seq,created_at:stamp,updated_at:stamp,deleted_at:null,delete_batch:null};
+}
+export function createImport(s:Snapshot,p:Plan,flow:FlowPublic,r:Take,stamp:string){
+  const name=r.folderName.trim();
+  demand(!s.folders.some(f=>!f.deleted_at&&!f.parent_id&&normalizedFolderTitle(f.title)===normalizedFolderTitle(name)),'folder-name');
+  demand(s.folders.length<1000,'limit');
+  const selected=resolveFlowSelection(flow,r.choice,r.today);
+  demand(selected.steps.length,'empty');
+  const id='import-'+randomUUID(),folderId='folder-'+randomUUID();
+  const folder:TuFolder={id:folderId,title:name,sort_key:rank(s.folders.length),parent_id:null,color:null,icon:null,end_date:null,pinned:false,closed_on:null,
+    source:{import_id:id,flow_id:flow.flowId,version_id:flow.versionId},ext:{},groups:{},seq:++p.to,created_at:stamp,updated_at:stamp,deleted_at:null,delete_batch:null};
+  p.rows.folders.push(folder);
+  const items:FlowItem[]=[];
+  for(const [index,res] of selected.steps.entries()){
+    const {step,date,done,dueDate,wasPast}=res,origin={import_id:id,step_id:step.id,offset:step.when.offset};
+    if(step.repeat&&date&&r.choice.anchor){
+      const row=repeatRow(p,step,folderId,r.choice.anchor,date,origin,stamp);p.rows.repeats.push(row);
+      if(done)p.rows.occurrences.push({repeat_id:row.id,day:date,status:'done',percent:100,time:step.time,title_snapshot:step.title,done_on:r.today,
+        done_item_ids:[],detached_task_id:null,memo:null,ext:{},at_ms:Date.parse(stamp),device_id:'flow',seq:++p.to,created_at:stamp,updated_at:stamp,deleted_at:null});
+      items.push({id:row.id,kind:'repeat',stepId:step.id,createdSeq:row.seq});continue;
+    }
+    const unit=date?(wasPast&&!done?'day':step.when.unit):'none',seq=++p.to;
+    const root:TuTask={id:'task-'+randomUUID(),folder_id:folderId,parent_id:null,title:step.title,memo:step.description||null,status:done?'done':'open',percent:done?100:0,
+      done_on:done?r.today:null,do_unit:unit,do_date:date,do_time:unit==='day'?step.time:null,due_date:dueDate,wait_since:null,sort_key:rank(index),first_date:date,
+      postpone_count:0,moved_by_hand:false,notify_off:false,repeat_from:null,origin,own_values:null,ext:{},groups:{when:mark(seq,stamp)},
+      seq,created_at:stamp,updated_at:stamp,deleted_at:null,delete_batch:null};
+    p.rows.tasks.push(root);items.push({id:root.id,kind:'task',stepId:step.id,createdSeq:seq});
+    for(const [n,child] of step.subchecks.entries()){
+      const row:TuTask={...root,id:'task-'+randomUUID(),parent_id:root.id,folder_id:null,title:child.title,memo:null,do_unit:'none',do_date:null,do_time:null,
+        first_date:null,due_date:null,sort_key:rank(n),groups:{},seq:++p.to};
+      p.rows.tasks.push(row);items.push({id:row.id,kind:'task',stepId:step.id,createdSeq:row.seq,parentId:root.id});
+    }
+  }
+  demand(s.tasks.length+p.rows.tasks.length<=50000&&s.repeats.length+p.rows.repeats.length<=5000,'limit');
+  p.rows.imports.push({id,folder_id:folderId,flow_ref:{flow,undone:false,folderSeq:folder.seq},anchor_date:r.choice.anchor,items,paused_at:null,push_choice:null,
+    seq:++p.to,created_at:stamp,updated_at:stamp});
+  p.outcome={importId:id,folderId,affected:selected.steps.length};
+}
+
+type Edit=Extract<FlowWrite,{importId:string}> extends infer T?Exclude<T,{kind:'import.again'}>:never;
+export function editImport(s:Snapshot,p:Plan,old:ImportRow,r:Edit,stamp:string){
+  const i:ImportRow={...old,items:old.items.map(m=>({...m})),flow_ref:{...old.flow_ref}};
+  const f=s.folders.find(f=>f.id===i.folder_id);
+  demand(f,'folder-missing');
+  const flow=i.flow_ref.flow,batch='flow-undo-'+i.id;
+  const tasks=new Map(s.tasks.map(t=>[t.id,t])),repeats=new Map(s.repeats.map(t=>[t.id,t]));
+  const members=new Map(i.items.map(m=>[m.id,m])),steps=new Map(flow.steps.map(s=>[s.id,s]));
+  let affected=0,kept=0,clamped=0;
+  const folder=(patch:Partial<TuFolder>)=>p.rows.folders.push({...f,...patch,seq:++p.to,updated_at:stamp});
+  const writeTask=(t:TuTask,patch:Partial<TuTask>,auto=false)=>{
+    const seq=++p.to,m=members.get(t.id);
+    p.rows.tasks.push({...t,...patch,seq,updated_at:stamp});
+    if(auto&&m?.createdSeq===t.seq)m.createdSeq=seq;
+  };
+  const writeRepeat=(t:TuRepeat,patch:Partial<TuRepeat>,auto=false)=>{
+    const seq=++p.to,m=members.get(t.id);
+    p.rows.repeats.push({...t,...patch,seq,updated_at:stamp});
+    if(auto&&m?.createdSeq===t.seq)m.createdSeq=seq;
+  };
+  demand(i.flow_ref.undone===(r.kind==='import.restore'),'state');
+  if(r.kind!=='import.restore')demand(!f.deleted_at,'folder-missing');
+  if(r.kind==='import.undo'){
+    const protect=new Set<string>();
+    // A changed child needs its parent. Imported tasks with unrelated new children also keep their parent.
+    for(const t of s.tasks){
+      const m=members.get(t.id);
+      if(!t.deleted_at&&(!m||m.createdSeq!==t.seq||t.status!=='open'||t.percent>0||s.dayRecords.some(dr=>dr.task_id===t.id&&!dr.deleted_at))){
+        protect.add(t.id);if(t.parent_id)protect.add(t.parent_id);
+      }
+    }
+    for(const m of i.items){
+      if(m.kind==='repeat'){
+        const t=repeats.get(m.id);if(!t||t.deleted_at)continue;
+        if(t.seq!==m.createdSeq||s.occurrences.some(o=>o.repeat_id===t.id&&!o.deleted_at)){kept++;continue;}
+        writeRepeat(t,{deleted_at:stamp,delete_batch:batch});
+      }else{
+        const t=tasks.get(m.id);if(!t||t.deleted_at)continue;
+        if(protect.has(t.id)){kept++;continue;}
+        writeTask(t,{deleted_at:stamp,delete_batch:batch});
+      }
+      affected++;
+    }
+    const other=s.folders.some(child=>child.parent_id===f.id&&!child.deleted_at)||s.dayMemos.some(m=>m.folder_id===f.id&&!m.deleted_at)||s.tasks.some(t=>t.folder_id===f.id&&!t.deleted_at&&!members.has(t.id))||s.repeats.some(t=>t.folder_id===f.id&&!t.deleted_at&&!members.has(t.id));
+    if(!kept&&!other&&f.seq===i.flow_ref.folderSeq)folder({deleted_at:stamp,delete_batch:batch});
+    else folder({ext:{...f.ext,flow_paused_at:null}});
+    i.paused_at=null;i.flow_ref.undone=true;
+  }else if(r.kind==='import.restore'){
+    demand(!f.deleted_at||f.delete_batch===batch,'folder-missing');
+    if(f.deleted_at){
+      demand(!s.folders.some(o=>o.id!==f.id&&!o.deleted_at&&normalizedFolderTitle(o.title)===normalizedFolderTitle(f.title)),'folder-name');
+      folder({deleted_at:null,delete_batch:null});
+    }
+    for(const m of i.items){
+      const patch={deleted_at:null,delete_batch:null};
+      if(m.kind==='task'){
+        const t=tasks.get(m.id);if(!t||t.delete_batch!==batch)continue;
+        if(t.parent_id&&(!tasks.has(t.parent_id)||tasks.get(t.parent_id)!.deleted_at&&tasks.get(t.parent_id)!.delete_batch!==batch))continue;
+        writeTask(t,patch);m.createdSeq=p.to;
+      }else{const t=repeats.get(m.id);if(!t||t.delete_batch!==batch)continue;writeRepeat(t,patch);m.createdSeq=p.to;}
+      affected++;
+    }
+    i.flow_ref.undone=false;
+  }else if(r.kind==='import.pause'){
+    demand(!i.paused_at,'state');i.paused_at=stamp;folder({ext:{...f.ext,flow_paused_at:stamp}});
+  }else if(r.kind==='import.resetPush'){i.push_choice=null;}
+  else if(r.kind==='import.move'){
+    const t=tasks.get(r.taskId),start=i.items.findIndex(m=>m.id===r.taskId);
+    demand(t&&t.folder_id===i.folder_id&&start>=0&&!t.parent_id&&!t.deleted_at&&t.status==='open'&&t.do_date,'not-found');
+    demand(flow.anchor!=='last'||!i.anchor_date||r.day<=i.anchor_date,'anchor-limit');
+    const delta=daysBetween(t.do_date,r.day);
+    const push=i.push_choice??r.push;
+    if(r.remember)i.push_choice=push;
+    for(const [n,m] of i.items.entries()){
+      if(n<start||m.parentId||n>start&&(push!=='all'||delta<=0))continue;
+      const task=tasks.get(m.id),rep=repeats.get(m.id);
+      const current=task?.do_date??rep?.start_date;
+      if(!current||task&&(task.folder_id!==i.folder_id||task.deleted_at||task.status!=='open')||rep&&(rep.folder_id!==i.folder_id||rep.deleted_at||rep.stopped_on))continue;
+      let day=addDays(current,delta);const cap=flow.anchor==='last'&&!!i.anchor_date&&day>i.anchor_date;
+      if(cap){day=i.anchor_date!;clamped++;}
+      if(task){
+        const op={kind:'task.move' as const,id:task.id,opId:'flow-move-'+task.id,at:Date.parse(stamp),today:r.today,base:task.seq,
+          to:{do_unit:'day' as const,do_date:day,do_time:n===start&&r.time!==undefined?r.time:task.do_time},sort_key:task.sort_key};
+        const decision=decide(task,op,'flow',Date.parse(stamp),null,{seq:p.to+1,getRecord:(id,date)=>s.dayRecords.find(dr=>dr.task_id===id&&dr.day===date)});
+        demand(decision.result!=='rejected',decision.reason??'invalid');
+        if(decision.row)writeTask(task,{...decision.row,moved_by_hand:true,ext:{...task.ext,flow_capped:cap}});
+        else if(cap)writeTask(task,{moved_by_hand:true,ext:{...task.ext,flow_capped:true}});
+        if(decision.record)p.rows.dayRecords.push({...decision.record,seq:++p.to});
+      }
+      if(rep)writeRepeat(rep,{start_date:day,ext:{...rep.ext,moved_by_hand:true,flow_capped:cap}});
+      affected++;
+    }
+  }else if(r.kind==='import.anchor'||r.kind==='import.resume'){
+    if(r.kind==='import.resume'){demand(i.paused_at,'state');i.paused_at=null;folder({ext:{...f.ext,flow_paused_at:null}});}
+    i.anchor_date=r.anchor;
+    for(const m of i.items){
+      if(m.parentId)continue;
+      const step=steps.get(m.stepId);if(!step)continue;
+      const task=tasks.get(m.id),rep=repeats.get(m.id),raw=stepDate(step,r.anchor),past=raw!==null&&raw<r.today;
+      const date=past?r.today:raw;
+      if(task&&task.folder_id===i.folder_id&&!task.deleted_at&&task.status==='open'&&(r.kind==='import.resume'||!task.moved_by_hand)){
+        if(step.repeat&&date&&task.seq===m.createdSeq&&!s.dayRecords.some(dr=>!dr.deleted_at&&(dr.task_id===task.id||tasks.get(dr.task_id)?.parent_id===task.id))&&!s.tasks.some(c=>c.parent_id===task.id&&!c.deleted_at&&!members.has(c.id))&&!i.items.some(c=>c.parentId===task.id&&tasks.get(c.id)?.seq!==c.createdSeq)){
+          const row=repeatRow(p,step,i.folder_id,r.anchor,date,task.origin,stamp);
+          p.rows.repeats.push(row);writeTask(task,{deleted_at:stamp,delete_batch:'flow-promote-'+task.id});
+          for(const c of i.items.filter(c=>c.parentId===task.id)){const child=tasks.get(c.id);if(child)writeTask(child,{deleted_at:stamp,delete_batch:'flow-promote-'+task.id});}
+          i.items=i.items.filter(c=>c.parentId!==task.id);m.id=row.id;m.kind='repeat';m.createdSeq=row.seq;
+        }else{
+          const unit=date?(past?'day':step.when.unit):'none';
+          writeTask(task,{do_unit:unit,do_date:date,do_time:unit==='day'?step.time:null,due_date:step.dueOffset===null?null:addDays(r.anchor,step.dueOffset),
+            moved_by_hand:false,ext:{...task.ext,flow_today:past?r.today:null,flow_capped:false},groups:{...task.groups,when:mark(p.to+1,stamp)}},true);
+        }
+      }else if(rep&&rep.folder_id===i.folder_id&&!rep.stopped_on&&!rep.deleted_at&&date&&(r.kind==='import.resume'||!rep.ext.moved_by_hand)){
+        const end=step.repeat?.untilOffset,until=end==null?null:addDays(r.anchor,end);
+        writeRepeat(rep,{start_date:date,...(until?{ends:{kind:'until',date:until<date?date:until} as const}:{}),ext:{...rep.ext,moved_by_hand:false,flow_today:past?r.today:null}},true);
+      }else continue;
+      affected++;if(past)clamped++;
+    }
+  }
+  if(p.rows.folders.length&&f.seq===old.flow_ref.folderSeq)i.flow_ref.folderSeq=p.rows.folders[0].seq;
+  i.seq=++p.to;i.updated_at=stamp;p.rows.imports.push(i);p.outcome={importId:i.id,folderId:i.folder_id,affected,kept,clamped};
+}

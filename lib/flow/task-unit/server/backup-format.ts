@@ -22,8 +22,18 @@ export type BackupDocument = {
   state:'legacy'|'moved'|'returned'; epoch:number; cursor:number; ownerRef:string; scope:'server-snapshot';
   counts:Record<BackupTable,number>; tables:BackupTables;
 };
-const columns=Object.fromEntries(backupTableNames.map(k=>[k,backupColumns[k].split(' ')])) as Record<BackupTable,string[]>;
-const primaryKeys:Record<BackupTable,string[]>={
+export const flowBackupColumns={
+  tu_flows_v1:'id source_folder_id current_version_id archived derived_from seq created_at updated_at',
+  tu_flow_versions_v1:'id flow_id number status title summary anchor steps source author_label ext seq created_at published_at',
+} as const;
+export const allBackupColumns={...backupColumns,...flowBackupColumns};
+type AllTable=keyof typeof allBackupColumns;
+export const allBackupNames=Object.keys(allBackupColumns) as AllTable[];
+export type FlowBackupDocument=Omit<BackupDocument,'format'|'tables'|'counts'> & {format:'flowme-tu-backup/2';
+  tables:Record<AllTable,Record<string,unknown>[]>;counts:Record<AllTable,number>};
+const columns=Object.fromEntries(allBackupNames.map(k=>[k,allBackupColumns[k].split(' ')])) as Record<AllTable,string[]>;
+const primaryKeys:Record<AllTable,string[]>={
+  tu_flows_v1:['id'],tu_flow_versions_v1:['id'],
   tu_accounts_v1:[],tu_folders_v1:['id'],tu_tasks_v1:['id'],tu_day_records_v1:['task_id','day'],tu_ops_v1:['op_id'],
   tu_conflicts_v1:['id'],tu_repeats_v1:['id'],tu_occurrences_v1:['repeat_id','day'],tu_day_memos_v1:['id'],
   tu_migrations_v1:['id'],tu_migration_ledger_v1:['migration_id','doc_id','line_index'],tu_review_items_v1:['migration_id','id'],tu_flow_imports_v1:['id'],
@@ -32,14 +42,15 @@ const object=(x:unknown):x is Record<string,unknown>=>!!x&&typeof x==='object'&&
 const exact=(x:Record<string,unknown>,keys:readonly string[])=>Object.keys(x).length===keys.length&&keys.every(k=>Object.hasOwn(x,k));
 const integer=(x:unknown):x is number=>typeof x==='number'&&Number.isSafeInteger(x)&&x>=0;
 
-export function isBackupDocument(doc:unknown, owner?:string):doc is BackupDocument {
+export function isBackupDocument(doc:unknown, owner?:string):doc is BackupDocument|FlowBackupDocument {
+  const names=object(doc)&&doc.format==='flowme-tu-backup/2'?allBackupNames:backupTableNames;
   if(!object(doc)||!exact(doc,['format','schemaVersion','exportedAt','state','epoch','cursor','ownerRef','scope','counts','tables'])
-    || doc.format!=='flowme-tu-backup/1'||doc.schemaVersion!==1||doc.scope!=='server-snapshot'
+    || (doc.format!=='flowme-tu-backup/1'&&doc.format!=='flowme-tu-backup/2')||doc.schemaVersion!==1||doc.scope!=='server-snapshot'
     || typeof doc.exportedAt!=='string'||!Number.isFinite(Date.parse(doc.exportedAt))
     || !(doc.state==='legacy'||doc.state==='moved'||doc.state==='returned')||!integer(doc.epoch)||!integer(doc.cursor)
     || typeof doc.ownerRef!=='string'||!/^~flowme-tu-owner~(?:[0-9a-f]{64})?$/.test(doc.ownerRef)
-    || !object(doc.counts)||!exact(doc.counts,backupTableNames)||!object(doc.tables)||!exact(doc.tables,backupTableNames))return false;
-  for(const table of backupTableNames){
+    || !object(doc.counts)||!exact(doc.counts,names)||!object(doc.tables)||!exact(doc.tables,names))return false;
+  for(const table of names){
     const rows=doc.tables[table];
     if(!Array.isArray(rows)||doc.counts[table]!==rows.length)return false;
     const seen=new Set<string>();

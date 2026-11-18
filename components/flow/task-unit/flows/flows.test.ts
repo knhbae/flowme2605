@@ -1,0 +1,110 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {createRequire} from 'node:module';
+import React from 'react';
+import {renderToStaticMarkup} from 'react-dom/server';
+import {decide} from '../../../../lib/flow/task-unit/model/conflict';
+import {newFolderId,newTaskId} from '../../../../lib/flow/task-unit/model/ids';
+import {validDraft} from '../../../../lib/flow/task-unit/server/flow-wire';
+import {publicFlowPath,FlowContext,type FlowAccess} from './FlowContext';
+import {projectRepeats} from '../../../../lib/flow/task-unit/repeat/projection';
+import type {TuRepeat} from '../../../../lib/flow/task-unit/model/types';
+import {folderDraft} from '../../../../lib/flow/task-unit/flow/tasks';
+import type {FlowImport,FlowState} from '../../../../lib/flow/task-unit/flow/api';
+import type {TuStore} from '../../../../lib/flow/task-unit/model/store-port';
+import {anchorPreview,importLines,originalWhen,pausedFolders,pushPreview,upcomingFlows,visibleTasks} from './run-model';
+
+const today='2026-11-19',folderId=newFolderId(),importId='import-fixture';
+const folder={...decide(null,{kind:'folder.put',id:folderId,opId:'f',at:0,row:{title:'우리집 연습',sort_key:'a'}},'device',0,null).folder!,
+  source:{import_id:importId,flow_id:'flow-synthetic'}};
+function make(i:number,day:string){
+  return {...decide(null,{kind:'task.put',id:newTaskId(),opId:'t',at:1,row:{title:'연습 '+i,sort_key:String.fromCharCode(65+i),do_unit:'day',do_date:day}},'device',1,null).row!,
+    folder_id:folderId,memo:'개인 내용',origin:{import_id:importId,step_id:'step-'+i,offset:0}};
+}
+const tasks=[make(1,'2026-11-17'),make(2,'2026-11-20'),make(3,'2026-11-25'),make(4,'2026-11-26')];
+function entry():FlowImport{
+  const draft=folderDraft({tasks,folders:[folder],dayRecords:[]},folderId,'last');
+  const flow={...draft,flowId:'flow-synthetic',versionId:'version-synthetic',number:1,publishedAt:'2026-01-02T00:00:00Z'};
+  return {id:importId,folderId,flowId:flow.flowId,versionId:flow.versionId,anchor:'2026-11-26',pausedAt:null,pushChoice:null,undone:false,seq:12,flow,
+    items:tasks.map((t,i)=>({id:t.id,kind:'task',stepId:flow.steps[i].id,createdSeq:t.seq}))};
+}
+test('L01/L02: one upcoming line, inclusive three-day boundary, hidden with present work or pause',()=>{
+  const next=(rows:typeof tasks)=>upcomingFlows([folder],rows,[],[],today,new Set());
+  assert.equal(next([make(1,'2026-11-23')]).length,0);
+  assert.deepEqual(next([make(1,'2026-11-22')]).map(v=>v.day),['2026-11-22']);
+  assert.deepEqual(next([make(1,'2026-11-21'),make(2,'2026-11-20')]).map(v=>v.day),['2026-11-20']);
+  assert.equal(next([make(1,today),make(2,'2026-11-20')]).length,0);
+  assert.equal(upcomingFlows([folder],tasks,[],[],today,new Set([folder.id])).length,0);
+  assert.equal(originalWhen({unit:'week',offset:-8}),'8주 전');
+});
+test('L03/L06: re-anchor preserves manual and completed steps; resume includes manual. Folder membership and source remain unchanged',()=>{
+  const item=entry(),rows=tasks.map((t,i)=>({...t,moved_by_hand:i===1,status:i===2?'done' as const:'open' as const}));
+  const lines=importLines(item,rows,[]),before=JSON.stringify(rows);
+  const preview=anchorPreview(lines,'2026-11-20',today,false);
+  assert.deepEqual(preview.map(l=>l.id),[rows[0].id,rows[3].id]);
+  assert.equal(preview[0].next,today);assert.equal(preview[0].clamped,true);
+  assert.deepEqual(anchorPreview(lines,'2026-11-20',today,true).map(l=>l.id),[rows[0].id,rows[1].id,rows[3].id]);
+  assert.equal(JSON.stringify(rows),before);
+  const paused=pausedFolders([{...folder,ext:{flow_paused_at:'time'}}],[]);
+  assert.deepEqual(visibleTasks(rows,paused).map(t=>t.id),[rows[2].id]);
+  assert.strictEqual(visibleTasks(rows,new Set()),rows);
+});
+test('L04/L05: no collision skips prompt; a colliding move counts following open steps and caps only last-day flows',()=>{
+  const item=entry(),lines=importLines(item,tasks,[]);
+  assert.equal(pushPreview(item,lines,tasks[0].id,'2026-11-18'),null);
+  const shift=pushPreview(item,lines,tasks[0].id,'2026-11-23')!;
+  assert.equal(shift.delta,6);assert.equal(shift.shifted.length,3);
+  assert.deepEqual(shift.shifted.filter(l=>l.clamped).map(l=>l.next),['2026-11-26','2026-11-26']);
+  assert.equal(pushPreview({...item,flow:{...item.flow,anchor:'first'}},lines,tasks[0].id,'2026-11-23')!.shifted.some(l=>l.clamped),false);
+  assert.equal(pushPreview(item,lines,newTaskId(),'2026-11-23'),null);
+});
+Object.assign(globalThis,{React});
+const req=createRequire(__filename);req.extensions['.css']=m=>{m.exports={};};
+const {FlowManager,pickDraft}=req('./FlowManager') as typeof import('./FlowManager');
+const {DateSheet}=req('../line/DateSheet') as typeof import('../line/DateSheet');
+const {signableDraft,editDraftStep,chooseStepUnit,chooseStepRepeat,authorCommand}=req('./Author') as typeof import('./Author');
+test('folder publication and second edition take the public allowlist; private memo, dates and row id never appear in the publish view',()=>{
+  const store={getTasks:()=>tasks,getFolders:()=>[folder],getRepeats:()=>[],getSettings:()=>({displayName:'연습 이름'})} as unknown as TuStore;
+  const draft=signableDraft(store,folder.id,'last'),item=entry();
+  const json=JSON.stringify(draft);for(const token of ['개인 내용',tasks[0].id,today,'2026-11-17','percent','done_on',folderId])assert(!json.includes(token));
+  const state:FlowState={epoch:1,cursor:1,flows:[{id:'mine',folderId,seq:2,archived:false,published:null,draft:{...draft,number:1,versionId:'v'}}],imports:[item],dayCounts:{},folderNames:[]};
+  function html(screen:Parameters<typeof FlowManager>[0]['screen']){return renderToStaticMarkup(React.createElement(FlowManager,{screen,store,state,today,
+    owner:'synthetic',base:'/alpha/tu/f',call:async()=>({ok:true as const,value:state}),busy:false,send:async()=>null,say:()=>{},close:()=>{},show:()=>{}}));}
+  assert.match(html({kind:'owned',id:'mine'}),/초안 고치기/);
+  for(const base of ['/f','/alpha/tu/f'] as const)assert.equal(publicFlowPath(base,'flow-a','fver-b'),base+'/flow-a?version=fver-b');
+  const published=html({kind:'publish',id:'mine'});
+  assert.match(published,/확인하고 공개하기/);assert.match(published,/연습 이름/);assert(!published.includes('개인 내용'));
+  assert.match(html({kind:'run',folderId}),/가져온 판 보기/);assert.match(html({kind:'anchor',folderId}),/손으로 옮긴/);
+  assert.match(html({kind:'undo',folderId}),/고쳤거나 끝낸 일/);
+});
+test('first draft and fresh edition preserve every public editorial field, and the editor exposes the saved value',()=>{
+  const item=entry(),step={...item.flow.steps[0],completion:'연습 완료 기준',caution:'연습 주의',sourceUrl:'https://example.org/stage',dueOffset:-7};
+  const published={...item.flow,steps:[step]},copy=pickDraft(published);
+  const draft=editDraftStep(copy,step.id,{completion:step.completion,caution:step.caution,sourceUrl:step.sourceUrl,dueOffset:step.dueOffset});
+  assert.deepEqual(draft.steps,[step]);assert(!Object.hasOwn(draft,'publishedAt'));assert(!Object.hasOwn(draft,'versionId'));
+  const {DraftEditor}=req('./Author') as typeof import('./Author');
+  for(const owned of [undefined,{id:'owned',folderId,seq:5,archived:false,published,draft:null}]){
+    const write=authorCommand(folderId,draft,owned);assert(write.kind==='draft.create');assert.equal(write.flowId,owned?.id);assert.deepEqual(write.draft.steps,[step]);assert(validDraft(write.draft));
+    const cleared=editDraftStep(draft,step.id,chooseStepUnit({...step,time:'07:45'},'none'));assert.equal(cleared.steps[0].time,null);assert.equal(cleared.steps[0].when.offset,0);assert(validDraft(cleared));const recurring={...cleared.steps[0],...chooseStepRepeat(cleared.steps[0],'daily')};assert.deepEqual(recurring.when,{unit:'day',offset:0});assert.equal(chooseStepUnit(recurring,'none').repeat,null);
+    const html=renderToStaticMarkup(React.createElement(DraftEditor,{initial:draft,owned,folderId,busy:false,send:async()=>null,after:()=>{}}));
+    for(const value of [step.completion,step.caution,step.sourceUrl,'value="-7"','끝내는 기준','마감일'])assert(html.includes(value));
+  }
+});
+test('a day with only an imported repeated step has one Flow folder heading and the occurrence inside that group',()=>{
+  const item=entry(),step=item.flow.steps[1],id='repeat-fixture';
+  const rule:TuRepeat={id,title:'매일 연습',memo:null,folder_id:folderId,time:null,checklist:[],rule:{freq:'daily'},start_date:today,ends:{kind:'none'},notify_off:false,
+    seq:1,created_at:'',updated_at:'',deleted_at:null,origin:{import_id:importId,step_id:step.id},groups:{},ext:{},delete_batch:null,stopped_on:null,prev_repeat_id:null};
+  item.items=[{id,kind:'repeat',stepId:step.id,createdSeq:1}];
+  const store={deviceId:'device-synthetic',readOnly:true,getTask:()=>undefined,getFolders:()=>[folder],getDayRecords:()=>[],getRepeats:()=>[rule],getOccurrences:()=>[],subscribe:()=>()=>{}} as unknown as TuStore;
+  const {DayBlock}=req('../today/DayBlock') as typeof import('../today/DayBlock');
+  const children=React.createElement(DayBlock,{store,today,block:{unit:'day',date:today,unfiled:[],folders:[]},showBlank:false,flowHead:true,flowFolders:[folder],
+    flowRepeats:projectRepeats([rule],[],today,today,today),menu:()=>{},menuBlock:null,childOf:null,memoId:null,onMemoClose:()=>{},editing:()=>{},heldIds:new Set<string>(),conflicts:new Map(),showHeld:()=>{},choose:()=>{},moveGroup:()=>{}});
+  const html=renderToStaticMarkup(React.createElement(FlowContext.Provider,{value:{base:'/alpha/tu/f',state:null,imports:[item],limit:()=>null,move:()=>false,openRun:()=>{},openLibrary:()=>{},startDraft:()=>{}} satisfies FlowAccess},children));
+  assert.match(html,/가져온 Flow · 4개 중 2번째/);assert.equal((html.match(/data-tu-folder="/g)??[]).length,1);assert.match(html,/data-tu-repeat="repeat-fixture"/);
+});
+test('date chooser disables every quick date past the cutoff and links to changing the anchor',()=>{
+  const html=renderToStaticMarkup(React.createElement(DateSheet,{value:'2000-01-01',maxDay:'2000-01-01',onAnchor:()=>{}}));
+  assert.match(html,/1월 2일부터는 기준일 뒤라/);assert.match(html,/기준일 바꾸기/);
+  assert.ok((html.match(/disabled=""/g)??[]).length>=9);
+});
+

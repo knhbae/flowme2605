@@ -1,0 +1,96 @@
+import {useState} from 'react';
+import {RepeatImport} from '../flow-public/RepeatImport';
+import {publicFlowPath,type FlowTransport,type ShareBase} from './FlowContext';
+import type {FlowImport,FlowState,OwnedFlow} from '../../../../lib/flow/task-unit/flow/api';
+import type {FlowDraft} from '../../../../lib/flow/task-unit/flow/types';
+import type {TuStore} from '../../../../lib/flow/task-unit/model/store-port';
+import type {SendCommand} from './FlowContext';
+import {DraftEditor,signableDraft} from './Author';
+import {anchorPreview,importLines,originalWhen,pushPreview} from './run-model';
+import {dayLabel} from '../line/DateSheet';
+import {ruleLabel} from '../../../../lib/flow/task-unit/repeat/engine';
+import {isTuDate} from '../../../../lib/flow/task-unit/compute/dates';
+
+export type FlowScreen={kind:'library'}|{kind:'author-start';folderId:string}|{kind:'edit';id?:string;folderId:string;draft:FlowDraft}|
+  {kind:'owned'|'publish'|'withdraw'|'discard';id:string}|{kind:'run'|'anchor'|'resume'|'undo'|'again';folderId:string}|
+  {kind:'move';folderId:string;taskId:string;day:string;time:string|null};
+type Props={base:ShareBase;screen:FlowScreen;owner:string;call:FlowTransport;store:TuStore;state:FlowState;today:string;show:(s:FlowScreen)=>void;send:SendCommand;close:()=>void;busy:boolean;say:(s:string)=>void};
+export function FlowManager(p:Props){
+  const {screen,state,show,store,send,busy}=p;
+  const [basis,setBasis]=useState<'first'|'last'>('first');
+  if(screen.kind==='library')return <><h2>내가 낸 Flow</h2>
+    {!state.flows.some(f=>f.draft||f.published)&&<p>폴더에서 ‘Flow로 내기’를 누르면 초안을 만들 수 있습니다.</p>}
+    {state.flows.filter(flow=>flow.draft||flow.published).map(flow=><button key={flow.id} onClick={()=>show({kind:'owned',id:flow.id})}>{flow.draft?.title??flow.published?.title??'내린 Flow'} · {flow.draft?'초안':flow.archived?'내림':'공개 중'}</button>)}
+    {state.imports.some(i=>i.undone)&&<h3>가져오기 취소한 Flow</h3>}
+    {state.imports.filter(i=>i.undone).map(i=><button key={i.id} disabled={busy} onClick={()=>void send({kind:'import.restore',importId:i.id,base:i.seq}).then(r=>{if(r)p.say('가져온 폴더를 복구했습니다.');})}>{i.flow.title} 복구</button>)}</>;
+  if(screen.kind==='author-start')return <><h2>폴더에서 Flow로 내기</h2><p>할 일 제목과 하위 확인, 반복, 일정의 간격을 초안에 담습니다. 개인 메모와 진행 기록, 실제 날짜는 공개되지 않습니다.</p>
+    <label>날짜를 셀 기준<select value={basis} onChange={e=>setBasis(e.target.value as typeof basis)}><option value="first">첫날</option><option value="last">마지막 날</option></select></label>
+    <button onClick={()=>show({kind:'edit',folderId:screen.folderId,draft:signableDraft(store,screen.folderId,basis)})}>초안 만들기</button></>;
+  if(screen.kind==='edit')return <DraftEditor {...{busy,send}} initial={screen.draft} folderId={screen.folderId} owned={state.flows.find(f=>f.id===screen.id)} after={id=>show({kind:'owned',id})}/>;
+  if('id' in screen){const f=state.flows.find(row=>row.id===screen.id);return f?<Owned {...p} flow={f}/>:<p>이 Flow를 찾지 못했습니다.</p>;}
+  const item='folderId' in screen?state.imports.find(i=>i.folderId===screen.folderId&&!i.undone):null;
+  return item?<Imported {...p} item={item}/>:<p>가져온 폴더를 찾지 못했습니다.</p>;
+}
+function Owned({flow:f,screen,show,send,busy,base}:Props&{flow:OwnedFlow}){
+  const data=f.draft??f.published;
+  if(!data)return <p>남아 있는 판이 없습니다.</p>;
+  const back=()=>show({kind:'owned',id:f.id});
+  if(screen.kind==='publish')return <><h2>이 Flow를 공개할까요?</h2><p>링크를 아는 누구나 아래 내용을 보고 가져갈 수 있습니다.</p><h3>{data.title}</h3>
+    {data.summary&&<p>{data.summary}</p>}<p>{data.authorLabel} · {data.steps.length}단계</p>{data.source.label&&<p>출처 {data.source.label} {data.source.url}</p>}<ol>{data.steps.map(s=><li key={s.id}>{s.title} · {originalWhen(s.when)} {s.time}
+      {s.dueOffset!==null&&<small> · 마감 {originalWhen({unit:'day',offset:s.dueOffset})}</small>}
+      {s.repeat&&<small> · {ruleLabel(s.repeat.rule)} {s.repeat.count?s.repeat.count+'번':s.repeat.untilOffset!==null?originalWhen({unit:'day',offset:s.repeat.untilOffset})+'까지':''}</small>}
+      {s.description&&<p>{s.description}</p>}{s.completion&&<p>끝내는 기준 · {s.completion}</p>}{s.caution&&<p>주의할 점 · {s.caution}</p>}{s.sourceUrl&&<p>단계 출처 · {s.sourceUrl}</p>}{s.subchecks.length>0&&<ul>{s.subchecks.map(c=><li key={c.id}>{c.title}</li>)}</ul>}</li>)}</ol>
+    <button disabled={busy} onClick={()=>void send({kind:'flow.publish',flowId:f.id,base:f.seq,confirmed:true}).then(r=>{if(r)back();})}>확인하고 공개하기</button><button onClick={back}>돌아가기</button></>;
+  if(screen.kind==='withdraw'||screen.kind==='discard')return <><h2>{screen.kind==='withdraw'?'공개를 내릴까요?':'이 초안을 버릴까요?'}</h2>
+    <p>{screen.kind==='withdraw'?'새로 가져갈 수 없게 됩니다. 이미 가져간 사람의 폴더는 그대로 남습니다.':'폴더의 할 일과 이미 공개한 판은 그대로 남습니다.'}</p>
+    <button disabled={busy} onClick={()=>void send({kind:screen.kind==='withdraw'?'flow.withdraw':'draft.discard',flowId:f.id,base:f.seq}).then(r=>{if(r)show({kind:'library'});})}>{screen.kind==='withdraw'?'공개 내리기':'초안 버리기'}</button><button onClick={back}>취소</button></>;
+  return <><h2>{data.title}</h2><p>{f.draft?'초안 '+f.draft.number+'판':f.archived?'공개 내림':f.published?.number+'판 공개 중'}</p>
+    {f.published&&!f.archived&&<a href={publicFlowPath(base,f.id,f.published.versionId)}>공개 페이지 보기</a>}
+    {f.draft?<><button onClick={()=>show({kind:'edit',folderId:f.folderId,id:f.id,draft:pickDraft(f.draft!)})}>초안 고치기</button>
+      <button onClick={()=>show({kind:'publish',id:f.id})}>공개하기</button><button onClick={()=>show({kind:'discard',id:f.id})}>초안 버리기</button></>:
+      <button onClick={()=>show({kind:'edit',id:f.id,folderId:f.folderId,draft:pickDraft(data)})}>새 판으로 다시 내기</button>}
+    {f.published&&!f.archived&&<button onClick={()=>show({kind:'withdraw',id:f.id})}>공개 내리기</button>}
+    <button onClick={()=>show({kind:'library'})}>내가 낸 Flow 목록</button></>;
+}
+export function pickDraft(source:FlowDraft):FlowDraft{
+  const {title,summary,source:credit,authorLabel,steps,anchor}=source;return {title,summary,authorLabel,steps,anchor,source:credit};
+}
+function Imported({item,screen,store,today,send,show,busy,close,say,owner,call,base}:Props&{item:FlowImport}){
+  const [anchor,setAnchor]=useState(item.anchor??today);
+  const lines=importLines(item,store.getTasks(),store.getRepeats());
+  const ref={importId:item.id,base:item.seq};
+  const run=()=>show({kind:'run',folderId:item.folderId});
+  if(screen.kind==='again')return <RepeatImport entry={item} {...{owner,call,today}} onBack={run}/>;
+  if(screen.kind==='anchor'||screen.kind==='resume'){
+    const resume=screen.kind==='resume';let preview:ReturnType<typeof anchorPreview>|null=null;
+    if(isTuDate(anchor)){try{preview=anchorPreview(lines,anchor,today,resume);}catch{/* Dates outside the supported calendar cannot be submitted. */}}
+    const capped=preview?.filter(l=>l.clamped).length??0;
+    return <><h2>{resume?'기준일을 정하고 다시 시작하기':'기준일 바꾸기'}</h2><label>새 기준일<input type="date" value={anchor} onChange={e=>setAnchor(e.target.value)}/></label>
+      {preview?<><p>{preview.length}개를 다시 놓습니다. {resume?'손으로 옮긴 할 일도 함께 다시 놓습니다.':'손으로 옮긴 할 일과 끝낸 일은 제자리에 둡니다.'}</p>
+      {capped>0&&<p>그중 {capped}개는 이미 지난 날이라 오늘로 옵니다.</p>}
+      <ul>{preview.map(l=><li key={l.id}>{l.title} · {dayLabel(l.day)} → {dayLabel(l.next)}</li>)}</ul></>:<p>계산할 수 있는 날짜를 골라 주세요.</p>}
+      <button disabled={busy||!preview} onClick={()=>void send({kind:resume?'import.resume':'import.anchor',...ref,anchor,today}).then(r=>{
+        if(r){say((resume?'다시 시작했습니다.':'기준일을 바꿨습니다.')+((r.clamped??capped)?' '+(r.clamped??capped)+'개는 오늘로 옮겼어요.':''));close();}
+      })}>{resume?'다시 시작':'기준일 적용'}</button><button onClick={run}>취소</button></>;
+  }
+  if(screen.kind==='move'){
+    const preview=pushPreview(item,lines,screen.taskId,screen.day);
+    const move=(push:'one'|'all')=>void send({kind:'import.move',...ref,taskId:screen.taskId,day:screen.day,time:screen.time,today,push,remember:true}).then(r=>{
+      if(r){say((push==='all'?'뒤의 일도 같이 밀었습니다.':'이 일만 옮겼습니다.')+(r.clamped?' '+r.clamped+'개는 기준일에 맞췄습니다.':''));close();}
+    });
+    return <><h2>뒤의 일도 같이 밀까요?</h2>{preview&&<><p>{preview.shifted.length}개를 {preview.delta}일씩 밉니다.</p>
+      {preview.shifted.filter(l=>l.clamped).map(l=><p key={l.id}>‘{l.title}’은 기준일({dayLabel(item.anchor)})에서 멈춥니다.</p>)}</>}
+      <p>이 폴더에서는 다음에도 같은 방법으로 옮깁니다.</p><button disabled={busy} onClick={()=>move('one')}>이 일만 옮기기</button><button disabled={busy} onClick={()=>move('all')}>같이 밀기</button></>;
+  }
+  if(screen.kind==='undo')return <><h2>가져오기를 되돌릴까요?</h2><p>그대로 둔 할 일은 복구함으로 보냅니다. 고쳤거나 끝낸 일과 직접 추가한 일은 남습니다.</p>
+    <button disabled={busy} onClick={()=>void send({kind:'import.undo',...ref}).then(r=>{if(r){say('가져오기를 되돌렸습니다. '+(r.kept??0)+'개를 남겼습니다.');close();}})}>가져오기 되돌리기</button><button onClick={run}>취소</button></>;
+  const link=publicFlowPath(base,item.flowId,item.versionId);
+  return <><h2>가져온 Flow</h2><p>{item.flow.title} · {item.flow.number}판</p><a href={link}>가져온 판 보기</a>
+    {item.pausedAt?<button onClick={()=>show({kind:'resume',folderId:item.folderId})}>다시 시작하기</button>:<>
+      <button onClick={()=>show({kind:'anchor',folderId:item.folderId})}>기준일 바꾸기</button>
+      <button disabled={busy} onClick={()=>void send({kind:'import.pause',...ref}).then(r=>{if(r){say('잠시 멈췄습니다. 남은 일은 폴더에서 볼 수 있습니다.');close();}})}>잠시 멈추기</button></>}
+    {item.pushChoice&&<button disabled={busy} onClick={()=>void send({kind:'import.resetPush',...ref}).then(r=>{if(r)say('다음에 미룰 때 다시 묻습니다.');})}>미룰 때 다시 묻기</button>}
+    <button onClick={()=>show({kind:'again',folderId:item.folderId})}>한 번 더 하기</button>
+    <button onClick={()=>show({kind:'undo',folderId:item.folderId})}>가져오기 되돌리기</button></>;
+}
+

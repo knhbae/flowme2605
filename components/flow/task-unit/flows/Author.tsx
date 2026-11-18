@@ -1,0 +1,78 @@
+import {useState} from 'react';
+import type {FlowDraft,FlowStep} from '../../../../lib/flow/task-unit/flow/types';
+import type {OwnedFlow} from '../../../../lib/flow/task-unit/flow/api';
+import {ruleLabel} from '../../../../lib/flow/task-unit/repeat/engine';
+import {folderDraft} from '../../../../lib/flow/task-unit/flow/tasks';
+import type {TuStore} from '../../../../lib/flow/task-unit/model/store-port';
+import type {FlowCommand,SendCommand} from './FlowContext';
+import {originalWhen} from './run-model';
+
+export function signableDraft(store:TuStore,folderId:string,anchor:'first'|'last'){
+  return {...folderDraft({tasks:[...store.getTasks()],folders:[...store.getFolders()],dayRecords:[],repeats:[...store.getRepeats()]},folderId,anchor),authorLabel:store.getSettings().displayName};
+}
+export function editDraftStep(draft:FlowDraft,id:string,change:Partial<FlowStep>):FlowDraft{
+  return {...draft,steps:draft.steps.map(step=>step.id===id?{...step,...change}:step)};
+}
+export function chooseStepUnit(step:FlowStep,unit:FlowStep['when']['unit']):Partial<FlowStep>{
+  return {when:{unit,offset:unit==='none'?0:step.when.offset},time:unit==='day'?step.time:null,...(unit==='none'?{repeat:null}:{})};
+}
+export function chooseStepRepeat(step:FlowStep,freq:NonNullable<FlowStep['repeat']>['rule']['freq']|''):Partial<FlowStep>{
+  if(!freq)return {repeat:null};
+  return {...(step.when.unit==='none'?{when:{unit:'day' as const,offset:0}}:{}),
+    repeat:{rule:{freq,...(freq==='weekly'?{weekdays:[1]}:freq==='monthly'?{month_day:1}:freq==='yearly'?{month:1,month_day:1}:{})},untilOffset:null,count:null}};
+}
+export function authorCommand(folderId:string,draft:FlowDraft,owned?:Pick<OwnedFlow,'id'|'seq'|'draft'>):FlowCommand{
+  if(owned?.draft)return {kind:'draft.save',flowId:owned.id,base:owned.seq,draft};
+  return {kind:'draft.create',folderId,draft,...(owned?{flowId:owned.id,base:owned.seq}:{})};
+}
+function newStep():FlowStep{
+  return {id:'step-'+crypto.randomUUID(),title:'',description:'',completion:'',sourceUrl:'',caution:'',when:{unit:'none',offset:0},time:null,dueOffset:null,subchecks:[],repeat:null};
+}
+export function DraftEditor({initial,owned,folderId,send,after,busy}:{initial:FlowDraft;owned?:OwnedFlow;folderId:string;send:SendCommand;after:(id:string)=>void;busy:boolean}){
+  const [draft,setDraft]=useState(initial);
+  const [original]=useState(owned);
+  const set=(change:Partial<FlowDraft>)=>setDraft(current=>({...current,...change}));
+  function editStep(id:string,change:Partial<FlowStep>){setDraft(current=>editDraftStep(current,id,change));}
+  function shift(index:number,delta:number){const steps=[...draft.steps];[steps[index],steps[index+delta]]=[steps[index+delta],steps[index]];set({steps});}
+  const ready=draft.title.trim()&&draft.steps.length&&draft.steps.every(s=>s.title.trim()&&s.subchecks.every(c=>c.title.trim()));
+  async function save(){
+    const result=await send(authorCommand(folderId,draft,original));
+    if(result?.flowId||result&&owned)after(result.flowId??owned!.id);
+  }
+  return <><h2>Flow 초안 고치기</h2><p>여기서 고쳐도 폴더의 할 일은 그대로 남습니다.</p>
+    <label>Flow 제목<input value={draft.title} onChange={e=>set({title:e.target.value})}/></label>
+    <label>소개<textarea value={draft.summary} onChange={e=>set({summary:e.target.value})}/></label>
+    <label>작성자 이름<input value={draft.authorLabel} onChange={e=>set({authorLabel:e.target.value})}/></label>
+    <label>출처<select value={draft.source.kind} onChange={e=>set({source:{...draft.source,kind:e.target.value as FlowDraft['source']['kind']}})}>
+      <option value="mine">내가 만든 글</option><option value="official">공식 자료</option><option value="permission">허락받은 자료</option></select></label>
+    {draft.source.kind!=='mine'&&<><label>출처 이름<input value={draft.source.label} onChange={e=>set({source:{...draft.source,label:e.target.value}})}/></label>
+      <label>출처 주소<input type="url" value={draft.source.url} onChange={e=>set({source:{...draft.source,url:e.target.value}})}/></label></>}
+    <p>기준일은 {draft.anchor==='first'?'첫날':'마지막 날'}입니다.</p>
+    {draft.steps.map((s,i)=><fieldset key={s.id}><legend>{i+1}단계</legend>
+      <label>단계 제목<input value={s.title} onChange={e=>editStep(s.id,{title:e.target.value})}/></label>
+      <label>단계 설명<textarea value={s.description} onChange={e=>editStep(s.id,{description:e.target.value})}/></label>
+      <label>끝내는 기준<textarea value={s.completion} onChange={e=>editStep(s.id,{completion:e.target.value})}/></label>
+      <label>단계 출처 주소<input type="url" value={s.sourceUrl} onChange={e=>editStep(s.id,{sourceUrl:e.target.value})}/></label>
+      <label>주의할 점<textarea value={s.caution} onChange={e=>editStep(s.id,{caution:e.target.value})}/></label>
+      <label>마감일 (기준일에서 며칠 뒤)<input type="number" step="1" min="-36500" max="36500" value={s.dueOffset??''} onChange={e=>editStep(s.id,{dueOffset:e.target.value===''?null:Number(e.target.value)})}/></label>
+      <label>시점<select value={s.when.unit} onChange={e=>editStep(s.id,chooseStepUnit(s,e.target.value as FlowStep['when']['unit']))}>
+        <option value="none">{s.repeat?'날짜 없음 (반복 해제)':'날짜 없음'}</option><option value="day">일</option><option value="week">주</option><option value="month">달</option></select></label>
+      {s.when.unit!=='none'&&<label>기준일에서 얼마나 떨어져 있나요? (이전은 음수)<input type="number" step="1" value={s.when.offset} onChange={e=>editStep(s.id,{when:{...s.when,offset:Number(e.target.value)}})}/><small>{originalWhen(s.when)}</small></label>}
+      {s.when.unit==='day'&&<label>시간<input type="time" value={s.time??''} onChange={e=>editStep(s.id,{time:e.target.value||null})}/></label>}
+      <label>하위 확인 (한 줄에 하나)<textarea value={s.subchecks.map(c=>c.title).join('\n')} onChange={e=>editStep(s.id,{subchecks:e.target.value?e.target.value.split('\n').map((title,index)=>({title,id:s.subchecks[index]?.id??'check-'+crypto.randomUUID()})):[]})}/></label>
+      <label>반복<select value={s.repeat?.rule.freq??''} onChange={e=>{
+        const freq=e.target.value as NonNullable<FlowStep['repeat']>['rule']['freq'];
+        editStep(s.id,chooseStepRepeat(s,freq));
+      }}><option value="">반복 없음</option>{[['daily','매일'],['weekdays','평일'],['weekly','매주'],['monthly','매달'],['yearly','매년']].map(([value,label])=><option key={value} value={value}>{label}</option>)}</select></label>
+      {s.repeat&&<><small>{ruleLabel(s.repeat.rule)}</small>
+        {s.repeat.rule.freq==='weekly'&&<div>{['월','화','수','목','금','토','일'].map((label,index)=><label key={label}><input type="checkbox" checked={s.repeat!.rule.weekdays?.includes(index+1)??false} onChange={e=>{const days=new Set(s.repeat!.rule.weekdays??[]);if(e.target.checked)days.add(index+1);else days.delete(index+1);if(days.size)editStep(s.id,{repeat:{...s.repeat!,rule:{...s.repeat!.rule,weekdays:[...days].sort()}}});}}/>{label}</label>)}</div>}
+        {(s.repeat.rule.freq==='monthly'||s.repeat.rule.freq==='yearly')&&<label>반복일<input type="number" min="1" max="31" value={s.repeat.rule.month_day??''} onChange={e=>editStep(s.id,{repeat:{...s.repeat!,rule:{...s.repeat!.rule,nth:undefined,month_day:Number(e.target.value)}}})}/></label>}
+        {s.repeat.rule.freq==='yearly'&&<label>반복 월<input type="number" min="1" max="12" value={s.repeat.rule.month??1} onChange={e=>editStep(s.id,{repeat:{...s.repeat!,rule:{...s.repeat!.rule,month:Number(e.target.value)}}})}/></label>}
+        <label>반복 종료일 (기준일에서 며칠 뒤)<input type="number" min="-36500" max="36500" value={s.repeat.untilOffset??''} onChange={e=>editStep(s.id,{repeat:{...s.repeat!,untilOffset:e.target.value?Number(e.target.value):null,count:null}})}/></label>
+        <label>반복 횟수 (계속하면 비워 두세요)<input type="number" min="1" value={s.repeat.count??''} onChange={e=>editStep(s.id,{repeat:{...s.repeat!,count:e.target.value?Number(e.target.value):null,untilOffset:null}})}/></label></>}
+      <button type="button" disabled={!i} onClick={()=>shift(i,-1)}>위로</button><button type="button" disabled={i===draft.steps.length-1} onClick={()=>shift(i,1)}>아래로</button>
+      <button type="button" onClick={()=>set({steps:draft.steps.filter(step=>step.id!==s.id)})}>단계 빼기</button>
+    </fieldset>)}
+    <button type="button" onClick={()=>set({steps:[...draft.steps,newStep()]})}>단계 추가</button><button type="button" disabled={!ready||busy} onClick={()=>void save()}>초안 저장</button></>;
+}
+

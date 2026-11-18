@@ -1,0 +1,105 @@
+import {useCallback,useEffect,useMemo,useRef,useState,useSyncExternalStore,type ReactNode} from 'react';
+import {FlowContext,type FlowCommand,type FlowTransport,type ShareBase} from './FlowContext';
+import {FlowManager,type FlowScreen} from './FlowManager';
+import {importLines,pushPreview} from './run-model';
+import {localToday} from '../../../../lib/flow/task-unit/compute/dates';
+import type {FlowImport,FlowState} from '../../../../lib/flow/task-unit/flow/api';
+import type {TuStore} from '../../../../lib/flow/task-unit/model/store-port';
+import type {TuJson,TuTask,TuWhen} from '../../../../lib/flow/task-unit/model/types';
+import {dayLabel} from '../line/DateSheet';
+import styles from '../today/TuToday.module.css';
+import flowStyles from './Flows.module.css';
+
+const noImports:readonly FlowImport[]=[];
+function sourceImport(value:TuJson){return value&&typeof value==='object'&&!Array.isArray(value)&&typeof value.import_id==='string'?value.import_id:null;}
+function reason(code:string){return /stale|conflict|base|epoch/.test(code)?'다른 기기에서 고쳤습니다. 창을 다시 열어 최신 상태를 확인해 주세요.':
+  /author|source|invalid|validation/.test(code)?'제목, 작성자 이름, 출처와 단계의 시점을 확인해 주세요.':
+  /limit|cap/.test(code)?'가져올 수 있는 개수나 날짜 범위를 확인해 주세요.':'변경을 저장하지 못했습니다. 연결을 확인한 뒤 다시 시도해 주세요.';}
+export function FlowProvider({store,owner,base,transport,refresh,children}:{base:ShareBase;owner:string;store:TuStore;transport:FlowTransport;refresh:()=>Promise<void>;children:ReactNode}){
+  const [state,setState]=useState<FlowState|null>(null),[screen,setScreen]=useState<FlowScreen|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
+  const [notice,setNotice]=useState(''),[limitFolder,setLimitFolder]=useState<string|null>(null);
+  const folders=useSyncExternalStore(store.subscribe,store.getFolders,store.getFolders);
+  const importKeys=useMemo(()=>folders.flatMap(f=>{const id=sourceImport(f.source);return id&&!f.deleted_at?[id]:[];}).sort().join('/'),[folders]);
+  const hasImports=!!importKeys;
+  const controller=useRef<AbortController|null>(null),readCount=useRef(0),locked=useRef(false);
+  const last=useRef<{key:string;requestId:string}|null>(null),snapshot=useRef<FlowState|null>(null);
+  const modal=useRef<HTMLElement>(null);
+  const accept=(value:FlowState)=>{snapshot.current=value;setState(value);};
+  const load=useCallback(async()=>{
+    const sequence=++readCount.current,control=controller.current;
+    if(!control)return;
+    try{
+      const reply=await transport({kind:'list'},control.signal);
+      if(sequence!==readCount.current||control.signal.aborted)return;
+      if(reply.ok){accept(reply.value);setError('');}else setError('Flow 목록을 읽지 못했습니다. 다시 시도해 주세요.');
+    }catch{if(!control.signal.aborted&&sequence===readCount.current)setError('Flow 목록을 읽지 못했습니다. 연결을 확인해 주세요.');}
+  },[transport]);
+  useEffect(()=>{const control=new AbortController();controller.current=control;return ()=>{control.abort();controller.current=null;};},[]);
+  useEffect(()=>{if(!importKeys)return;void load();const visible=()=>{if(document.visibilityState==='visible'&&!locked.current)void load();};document.addEventListener('visibilitychange',visible);return ()=>document.removeEventListener('visibilitychange',visible);},[load,importKeys]);
+  useEffect(()=>{if(!screen)return;const prev=document.activeElement instanceof HTMLElement?document.activeElement:null;
+    const panel=modal.current;panel?.focus();const key=(e:KeyboardEvent)=>{
+      if(e.key==='Escape'){e.preventDefault();e.stopPropagation();if(!locked.current)setScreen(null);}
+      if(e.key==='Tab'&&panel){const items=Array.from(panel.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),textarea:not(:disabled),select:not(:disabled),a[href]'));
+        if(items.length&&(document.activeElement===(e.shiftKey?items[0]:items.at(-1))||document.activeElement===panel)){e.preventDefault();(e.shiftKey?items.at(-1):items[0])?.focus();}}
+    };panel?.addEventListener('keydown',key);return ()=>{panel?.removeEventListener('keydown',key);if(prev?.isConnected)prev.focus({preventScroll:true});};
+  },[screen?.kind]);
+  function open(next:FlowScreen){setNotice('');setLimitFolder(null);setError('');setScreen(next);void load();}
+  async function send(body:FlowCommand){
+    const control=controller.current,current=snapshot.current;
+    if(!control||!current||locked.current||store.readOnly)return null;
+    locked.current=true;setBusy(true);setError('');++readCount.current;
+    const key=JSON.stringify([current.epoch,body]);
+    if(last.current?.key!==key)last.current={key,requestId:crypto.randomUUID()};
+    try{
+      await refresh();
+      if(control.signal.aborted)return null;
+      if(store.getHasUnsent()){setError('이 기기의 글을 먼저 저장해야 합니다. 저장 상태를 확인해 주세요.');return null;}
+      const result=await transport({...body,epoch:current.epoch,requestId:last.current.requestId},control.signal);
+      if(control.signal.aborted)return null;
+      if(!result.ok){setError(reason(result.reason));return null;}
+      accept(result.value);last.current=null;
+      if(body.kind.startsWith('import.'))await refresh();
+      return result.value;
+    }catch{if(!control.signal.aborted)setError('연결을 확인한 뒤 다시 시도해 주세요.');return null;}
+    finally{locked.current=false;if(!control.signal.aborted)setBusy(false);}
+  }
+  const call=useCallback<FlowTransport>(async(request,signal)=>{
+    if(request.kind!=='list'){await refresh();if(store.getHasUnsent()||store.readOnly)throw Error('unsent');}
+    const reply=await transport(request,signal);
+    if(reply.ok&&!signal.aborted&&request.kind!=='list'){accept(reply.value);await refresh();}
+    return reply;
+  },[refresh,store,transport]);
+  const imports=state?.imports??noImports;
+  const access=useMemo(()=>{
+    const byFolder=new Map(imports.filter(i=>!i.undone).map(i=>[i.folderId,i]));
+    function link(t:TuTask){const i=t.folder_id&&byFolder.get(t.folder_id);return i&&sourceImport(t.origin)===i.id?i:null;}
+    function limit(t:TuTask){const i=link(t);return i?.flow.anchor==='last'?i.anchor:null;}
+    function move(task:TuTask,when:TuWhen){
+      const item=link(task),day=when.do_date;
+      if(!day)return false;
+      if(!item){if(sourceImport(task.origin)&&!state){setError('가져온 폴더의 기준일을 먼저 확인해야 합니다. 연결을 확인한 뒤 다시 읽어 주세요.');return true;}return false;}
+      const max=limit(task);
+      if(max&&day>max){setNotice('기준일('+dayLabel(max)+') 뒤로 옮기려면 기준일을 먼저 바꿔 주세요.');setLimitFolder(item.folderId);return true;}
+      if(when.do_unit!=='day'||day===task.do_date||task.parent_id||task.status!=='open')return false;
+      const preview=pushPreview(item,importLines(item,store.getTasks(),store.getRepeats()),task.id,day);
+      if(!preview)return false;
+      if(!item.pushChoice){open({kind:'move',folderId:item.folderId,taskId:task.id,day,time:when.do_time});return true;}
+      void send({kind:'import.move',importId:item.id,base:item.seq,taskId:task.id,day,time:when.do_time,today:localToday(),push:item.pushChoice,remember:false}).then(r=>{
+        if(r){setLimitFolder(null);setNotice((item.pushChoice==='all'?'뒤의 일도 같이 밀었습니다.':'이 일만 옮겼습니다.')+(r.clamped?' '+r.clamped+'개는 기준일에 맞췄습니다.':''));}
+      });return true;
+    }
+    return {base,state,imports,limit,move,openLibrary:()=>open({kind:'library'}),startDraft:(folderId:string)=>open({kind:'author-start',folderId}),
+      openRun:(folderId:string,action?:'anchor')=>open({kind:action??'run',folderId})};
+  },[state,imports,store,transport,refresh,load,base]);
+  return <FlowContext.Provider value={access}>{children}
+    {screen&&<div className={styles.overlay}><section ref={modal} tabIndex={-1} className={styles.sheet+' '+flowStyles.sheet} role="dialog" aria-modal="true" aria-label="Flow 관리">
+      {state?<FlowManager key={screen.kind+('id' in screen?screen.id:'folderId' in screen?screen.folderId:'')} {...{screen,store,state,send,busy,owner,base}} call={call} show={s=>{setError('');setScreen(s);}} close={()=>setScreen(null)} say={setNotice} today={localToday()}/>:!error&&<p role="status">Flow를 불러오고 있습니다.</p>}
+      {error&&<p role="alert">{error} <button disabled={busy} onClick={()=>void load()}>목록 다시 읽기</button></p>}
+      {notice&&<p role="status">{notice}</p>}
+      <button disabled={busy} onClick={()=>setScreen(null)}>닫기</button></section></div>}
+    {!screen&&(notice||error&&hasImports)&&<aside className={flowStyles.notice} role="status">{notice||error}
+      {limitFolder&&<button onClick={()=>open({kind:'anchor',folderId:limitFolder})}>기준일 바꾸기</button>}
+      {error&&<button onClick={()=>void load()}>다시 읽기</button>}<button onClick={()=>{setNotice('');setError('');setLimitFolder(null);}}>닫기</button></aside>}
+  </FlowContext.Provider>;
+}
+

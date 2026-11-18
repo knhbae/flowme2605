@@ -1,3 +1,5 @@
+import {FlowError,blankRows,publicVersion,type FlowHead,type ImportRow,type Plan,type Snapshot,type Version} from './flow-state';
+import type {FlowOutcome} from '../flow/api';
 import { isStage3,type S3Effect,type S3Kind,type Stage3Tables,type S3Row,type TuPreferenceRow } from '../model/stage3';
 import { canonicalJson } from '../../integrated-poc/alpha-persistence/json';
 import { decide, type TuMoveEffect } from '../model/conflict';
@@ -9,6 +11,7 @@ import type { TuApplyResult, TuLookupResult, TuOpenResult, TuOpenValue, TuPullRe
 import type { TuServerOp } from './validate-batch';
 
 type Receipt = {
+  flowOutcome?:FlowOutcome; manualBefore?:boolean;
   payload: string; batchId: string; seq: number; answer: TuOpResult; entity: string;
   cmdId:string;epoch:number;serverAt:string;undoneBy?:string;
   effect?: TuMoveEffect;
@@ -16,6 +19,7 @@ type Receipt = {
   resolutionEffect?:ResolutionEffect;s3Effect?:S3Effect;
 };
 type Account = {
+  flowHeads?:FlowHead[];flowVersions?:Version[];flowImports?:ImportRow[];flowReceipts?:Map<string,{hash:string;outcome:FlowOutcome}>;
   createdAt:string;updatedAt:string;
   floor:number;s3:Map<string,S3Row>;
   seq: number; tasks: Map<string, TuTask>; folders: Map<string, TuFolder>;
@@ -30,7 +34,7 @@ const openConflicts = (a: Account) => [...a.conflicts.values()].filter(c => c.re
   .sort((x, y) => x.seq - y.seq || textOrder(x.id, y.id));
 function copy(a: Account): Account {
   // decide returns replacement rows; shared row objects are never mutated.
-  return { createdAt:a.createdAt,updatedAt:a.updatedAt,floor:a.floor,s3:new Map(a.s3),seq: a.seq, tasks: new Map(a.tasks), folders: new Map(a.folders), records: new Map(a.records),
+  return { ...a,createdAt:a.createdAt,updatedAt:a.updatedAt,floor:a.floor,s3:new Map(a.s3),seq: a.seq, tasks: new Map(a.tasks), folders: new Map(a.folders), records: new Map(a.records),
     conflicts: new Map(a.conflicts), ops: new Map(a.ops) };
 }
 const s3Key=(kind:S3Kind,key:string)=>kind+':'+key;
@@ -89,6 +93,15 @@ function operation(a: Account, op: TuServerOp, batch: TuBatch<TuServerOp>, now: 
         return r?.effect ? { id: r.entity, result: r.answer.result, effect: r.effect,device:r.device } : undefined;
       },
     });
+  let manualBefore:boolean|undefined;
+  if((op.kind==='task.move'||op.kind==='conflict.resolve'&&conflict?.grp==='when')&&decision.row){
+    const row=decision.row,old=a.tasks.get(row.id),imported=a.flowImports?.find(i=>!i.flow_ref.undone&&i.items.some(m=>m.id===row.id));
+    if(imported&&old&&(row.do_date!==old.do_date||row.do_time!==old.do_time||row.do_unit!==old.do_unit)){
+      if(imported.flow_ref.flow.anchor==='last'&&imported.anchor_date&&row.do_date&&row.do_date>imported.anchor_date)return {opId:op.opId,result:'rejected',reason:'date'};
+      manualBefore=old.moved_by_hand;
+      row.moved_by_hand=op.kind==='task.move'&&op.undoOf?(a.ops.get(op.undoOf)?.manualBefore??true):true;
+    }
+  }
   const answer: TuOpResult = { opId: op.opId, result: decision.result, ...(decision.reason ? {reason: decision.reason} : {}),
     ...(decision.conflictId ? {conflictId: decision.conflictId} : {}) };
   if (decision.result === 'rejected') return answer;
@@ -112,7 +125,7 @@ function operation(a: Account, op: TuServerOp, batch: TuBatch<TuServerOp>, now: 
     a.ops.set(undone,{...prior,undone:true,undoneBy:op.opId});
   }
   a.updatedAt=new Date(now).toISOString();
-  a.ops.set(op.opId, {payload,batchId:batch.batchId,cmdId,epoch:batch.epoch,serverAt:a.updatedAt,seq:a.seq,answer,entity:op.id,effect:decision.effect,
+  a.ops.set(op.opId, {payload,batchId:batch.batchId,cmdId,epoch:batch.epoch,serverAt:a.updatedAt,seq:a.seq,answer,entity:op.id,effect:decision.effect,manualBefore,
     s3Effect:decision.s3Effect,progressEffect:decision.progressEffect,resolutionEffect:decision.resolutionEffect,device:batch.deviceId});
   return answer;
 }
@@ -121,6 +134,40 @@ export class TuMemoryBackend {
   private readonly accounts = new Map<string, Account>();
   private readonly modes=new Map<string,MemoryMode>();
 
+  flowSnapshot(owner:string):Snapshot {
+    const a=this.accounts.get(owner),head=this.migrationHead(owner),r=a?changes(a,-1):null;
+    return {...blankRows(),state:head.state,epoch:head.epoch,cursor:head.seq,dayMemos:r?.dayMemos??[],dayRecords:r?.dayRecords??[],tasks:r?.tasks??[],folders:r?.folders??[],repeats:r?.repeats??[],
+      occurrences:r?.occurrences??[],heads:a?.flowHeads??[],versions:a?.flowVersions??[],imports:a?.flowImports??[]};
+  }
+  publishedFlow(id:string,version?:string){
+    for(const a of this.accounts.values()){
+      const h=a.flowHeads?.find(h=>h.id===id&&!h.archived&&h.current_version_id);
+      if(h)return publicVersion(a.flowVersions?.find(v=>v.flow_id===id&&v.id===(version??h.current_version_id)));
+    }
+    return null;
+  }
+  flowReceipt(owner:string,key:string){return this.accounts.get(owner)?.flowReceipts?.get(key)??null;}
+  commitFlow(owner:string,p:Plan,id:string,hash:string,kind:string){
+    const a=this.accounts.get(owner),head=this.migrationHead(owner);
+    if(!a||head.state!=='moved'||head.epoch!==p.epoch||a.seq!==p.from)throw new FlowError('stale');
+    if(p.publication&&!this.publishedFlow(p.publication.id,p.publication.version))throw new FlowError('not-found');
+    const draft=copy(a),stamp=new Date(this.now()).toISOString(),key='flow-action-'+id;
+    if(draft.ops.has(key))throw new FlowError('idempotency-conflict');
+    const upsert=<T extends {id:string}>(prior:T[]|undefined,fresh:T[])=>[...(prior??[]).filter(x=>!fresh.some(r=>r.id===x.id)),...fresh];
+    draft.flowHeads=upsert(a.flowHeads,p.rows.heads);
+    draft.flowVersions=upsert(a.flowVersions?.filter(v=>!p.removedDrafts.includes(v.id)),p.rows.versions);
+    draft.flowImports=upsert(a.flowImports,p.rows.imports);
+    for(const r of p.rows.tasks)draft.tasks.set(r.id,r);
+    for(const r of p.rows.dayRecords)draft.records.set(recordKey(r.task_id,r.day),r);
+    for(const r of p.rows.folders)draft.folders.set(r.id,r);
+    for(const r of p.rows.repeats)draft.s3.set(s3Key('repeat',r.id),r);
+    for(const r of p.rows.occurrences)draft.s3.set(s3Key('occurrence',r.repeat_id+'|'+r.day),r);
+    draft.seq=p.to;draft.updatedAt=stamp;
+    draft.flowReceipts=new Map(a.flowReceipts).set(id,{hash,outcome:p.outcome});
+    draft.ops.set(key,{payload:JSON.stringify({kind,hash}),batchId:key,cmdId:key,epoch:p.epoch,seq:p.to,entity:p.outcome.flowId??p.outcome.importId??id,
+      device:'flow',serverAt:stamp,answer:{opId:key,result:'applied'},flowOutcome:p.outcome});
+    this.accounts.set(owner,draft);
+  }
   migrationHead(owner:string){
     const a=this.accounts.get(owner),mode=this.modes.get(owner);
     return {state:mode?.state??(a?'moved':'legacy') as 'legacy'|'moved'|'returned',epoch:mode?.epoch??(a?1:0),seq:a?.seq??0};
@@ -150,7 +197,7 @@ export class TuMemoryBackend {
         const effect=r.s3Effect?{stage3:r.s3Effect.entries}:resolution?{before:resolution.before,s:resolution.seq,copyId:resolution.copyId??null}
           :r.progressEffect??r.effect??(r.answer.conflictId?{conflictId:r.answer.conflictId}:null);
         return {op_id:r.answer.opId,cmd_id:r.cmdId,batch_id:r.batchId,epoch:r.epoch,seq:r.seq,device_id:r.device,kind:payload.kind,entity_id:r.entity,payload,
-          result:r.answer.result,effect:r.answer.reason?{reason:r.answer.reason}:r.undoneBy?{...effect,undone_by:r.undoneBy}:effect??null,
+          result:r.answer.result,effect:r.flowOutcome??(r.manualBefore!==undefined?{...effect,manualBefore:r.manualBefore}:r.answer.reason?{reason:r.answer.reason}:r.undoneBy?{...effect,undone_by:r.undoneBy}:effect??null),
           client_at:Number.isFinite(payload.at)?new Date(payload.at).toISOString():null,server_at:r.serverAt};
       })};
   }
@@ -161,7 +208,7 @@ export class TuMemoryBackend {
     for(const r of rows.dayMemos??[])s3.set(s3Key('dayMemo',r.id),r);
     for(const r of rows.preferences??[])s3.set(s3Key('preferences',r.id),r);
     const stamp=new Date(this.now()).toISOString();
-    this.accounts.set(owner,{createdAt:this.accounts.get(owner)?.createdAt??stamp,updatedAt:stamp,floor:0,seq,s3,folders:new Map(rows.folders.map(r=>[r.id,r])),tasks:new Map(rows.tasks.map(r=>[r.id,r])),
+    this.accounts.set(owner,{flowHeads:this.accounts.get(owner)?.flowHeads,flowVersions:this.accounts.get(owner)?.flowVersions,createdAt:this.accounts.get(owner)?.createdAt??stamp,updatedAt:stamp,floor:0,seq,s3,folders:new Map(rows.folders.map(r=>[r.id,r])),tasks:new Map(rows.tasks.map(r=>[r.id,r])),
       records:new Map(rows.dayRecords.map(r=>[recordKey(r.task_id,r.day),r])),ops:new Map(),conflicts:new Map()});
     this.modes.set(owner,{state:'moved',epoch});
   }

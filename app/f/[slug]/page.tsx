@@ -56,6 +56,10 @@ export async function generateMetadata({
   const canonical = resolveCanonicalFlowAlias('public_slug', decodedSlug)?.entry;
   const bundle = findPublicFlow(canonical?.canonicalPublicSlug ?? decodedSlug);
   if (!bundle) {
+    if(process.env.FLOWME_ALPHA_TU_PUBLIC==='enabled'){
+      const {approvedPublicRoute,publicFlowId}=await import('@/components/flow/task-unit/flow-public/route');
+      if(publicFlowId.test(decodedSlug)&&approvedPublicRoute(process.env))return {title:'공개 Flow · FlowMe',robots:NON_INDEXABLE_ROUTE_ROBOTS,referrer:'no-referrer'};
+    }
     return {
       title: q3CopyEnabled ? '계획을 찾을 수 없습니다 | FlowMe' : 'Flow를 찾을 수 없습니다 | FlowMe',
       robots: NON_INDEXABLE_ROUTE_ROBOTS,
@@ -71,11 +75,26 @@ export async function generateMetadata({
   };
 }
 
-export default async function P({ params }: { params: Promise<{ slug: string }> }) {
+export default async function P({ params, searchParams }: { params: Promise<{ slug: string }>; searchParams:Promise<PublicFlowSearchParams> }) {
   const { slug } = await params;
   const decodedSlug = decodeSlug(slug);
   const canonical = resolveCanonicalFlowAlias('public_slug', decodedSlug)?.entry;
   if (canonical && canonical.canonicalPublicSlug !== decodedSlug) redirect(canonical.canonicalRoute);
-  if (!findPublicFlow(decodedSlug)) notFound();
+  if (!findPublicFlow(decodedSlug)) {
+    if(decodedSlug.startsWith('flow-')&&process.env.FLOWME_ALPHA_TU_PUBLIC==='enabled') {
+      const {canonicalPublic}=await import('@/components/flow/task-unit/flow-public/canonical');
+      const {headers}=await import('next/headers');
+      const {readPublishedFlow}=await import('@/lib/flow/task-unit/server/flow-public');
+      const query=await searchParams,resolved=await canonicalPublic(decodedSlug,query,process.env,headers,readPublishedFlow);
+      if(resolved?.kind==='redirect')redirect(resolved.path);
+      if(resolved?.kind==='page'){
+        const {PublicFlowPage}=await import('@/components/flow/task-unit/flow-public/PublicFlowPage');
+        const {readAlphaAuthConfig}=await import('@/lib/flow/integrated-poc/alpha-auth/config');
+        return <PublicFlowPage key={resolved.flow.versionId} flow={resolved.flow} config={readAlphaAuthConfig(process.env)}
+          take={query.take==='1'} again={query.again==='1'}/>;
+      }
+    }
+    notFound();
+  }
   return <PublicFlow slug={decodedSlug} />;
 }

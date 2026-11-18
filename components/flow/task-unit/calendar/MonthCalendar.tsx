@@ -6,9 +6,9 @@ import type { TuRepeat, TuOccurrence } from '../../../../lib/flow/task-unit/mode
 import type { TuFolder, TuTask } from '../../../../lib/flow/task-unit/model/types';
 import styles from '../today/TuToday.module.css';
 
-type Props={day:string; today:string; tasks:readonly TuTask[]; folder?:TuFolder; small?:boolean; repeats?:readonly TuRepeat[]; occurrences?:readonly TuOccurrence[];
+type Props={hiddenFolders?:ReadonlySet<string>;day:string; today:string; tasks:readonly TuTask[]; folder?:TuFolder; small?:boolean; repeats?:readonly TuRepeat[]; occurrences?:readonly TuOccurrence[];
   select:(day:string)=>void; write?:(day:string)=>void};
-export function MonthCalendar({day,today,tasks,folder,small=false,repeats,occurrences,select,write}:Props) {
+export function MonthCalendar({day,today,tasks,folder,small=false,repeats,occurrences,select,write,hiddenFolders}:Props) {
   const calendar=useRef<HTMLDivElement>(null);
   const index=useMemo(()=>calendarIndex(tasks,today,folder?.id??null),[tasks,today,folder]);
   const grid=useMemo(()=>monthGrid(day),[day]);
@@ -16,12 +16,13 @@ export function MonthCalendar({day,today,tasks,folder,small=false,repeats,occurr
     const days=new Map<string,Array<{id:string;title:string;status:string;late:boolean}>>();
     for(const [date,rows] of index.days)days.set(date,rows.map(row=>({id:row.id,title:row.title,status:row.status,late:isLate(row,today)})));
     if(repeats && occurrences)for(const row of projectRepeats(repeats,occurrences,grid[0],grid[grid.length-1],today)){
+      if(row.status==='open'&&row.repeat.folder_id&&hiddenFolders?.has(row.repeat.folder_id))continue;
       if(row.unit!=='day'||(folder&&row.repeat.folder_id!==folder.id))continue;
       const rows=days.get(row.day)??[];
       rows.push({id:row.repeat.id,title:row.title,status:row.status,late:row.status==='open'&&row.day<today});days.set(row.day,rows);
     }
     return days;
-  },[index,repeats,occurrences,grid,folder,today]);
+  },[index,repeats,occurrences,grid,folder,today,hiddenFolders]);
   const start=folder?.source && tasks.filter(task=>task.folder_id===folder.id && !task.deleted_at && task.do_date)
     .reduce<string|null>((min,task)=>!min || task.do_date!<min?task.do_date:min,null);
   function key(event:React.KeyboardEvent<HTMLButtonElement>,date:string) {

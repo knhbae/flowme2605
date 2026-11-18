@@ -1,0 +1,144 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {createHmac,randomBytes,randomUUID} from 'node:crypto';
+import {ALPHA_ENVIRONMENT_POLICY} from '../../integrated-poc/alpha-persistence/environment';
+import {newBatchId,newCmdId,newDeviceId,newFolderId,newMemoId,newOpId,newTaskId} from '../model/ids';
+import type {TuOp} from '../model/ops';
+import type {FlowDraft,FlowStep} from '../flow/types';
+import {createFlowHandler,memoryFlow} from './flow-handler';
+import {createPublicFlowReader} from './flow-public';
+import {TuMemoryBackend} from './memory-backend';
+import {MemoryMigration} from './migration-memory';
+import {memoryBackupV2} from './backup-memory';
+import {isBackupDocument} from './backup-format';
+const a='00000000-0000-4000-8000-000000000001',b='00000000-0000-4000-8000-000000000002',stamp=Date.UTC(2026,10,19),today='2026-11-19';
+const when=(offset:number):FlowStep=>({id:'step-'+String(offset).replace('-','m'),title:'단계 '+offset,description:'공개 설명',completion:'',sourceUrl:'',caution:'',
+  when:{unit:'day',offset},time:'08:00',dueOffset:null,subchecks:[],repeat:null});
+const draft:FlowDraft={title:'합성 계획',summary:'시험 공개본',source:{kind:'mine',label:'',url:''},anchor:'last',authorLabel:'작성자',
+  steps:[{...when(-8),subchecks:[{id:'check-a',title:'준비물'}]},when(-5),{...when(-3),repeat:{rule:{freq:'daily'},count:3,untilOffset:null}},when(0)]};
+function fixture(){
+  const db=new TuMemoryBackend([a,b],()=>stamp),folderId=newFolderId();
+  const op=(owner:string,op:TuOp,deviceId=newDeviceId())=>{
+    const reply=db.handle(owner,{kind:'apply',batch:{schema:'flowme-tu-batch/1',epoch:1,cursor:0,batchId:newBatchId(),deviceId,commands:[{cmdId:newCmdId(),ops:[op]}]}});
+    assert.ok(reply.ok&&reply.value&&'results' in reply.value);return reply.value.results[0];
+  };
+  assert.equal(op(a,{kind:'folder.put',id:folderId,opId:newOpId(),at:stamp,row:{title:'개인 이름',sort_key:'A',memo:'개인 제목 메모'}}).result,'applied');
+  const run=(owner:string,body:Record<string,unknown>)=>memoryFlow(db,owner,{requestId:randomUUID(),epoch:1,...body},stamp);
+  const created=run(a,{kind:'draft.create',draft,folderId}),flowId=created.flowId!,versionId=created.versionId!;
+  const publish=()=>run(a,{kind:'flow.publish',flowId,base:created.flows[0].seq,confirmed:true});
+  const take=(anchor:string|null='2026-12-15',folderName='가져온 폴더')=>({kind:'import.create',flowId,versionId,folderName,today,choice:{anchor,selected:draft.steps.map(s=>s.id),past:{}}});
+  return {db,op,run,created,flowId,versionId,folderId,publish,take};
+}
+test('stage6 author snapshots, ownership, source checks, immutable history and receipts',()=>{
+  const {db,run,created,flowId,versionId,folderId,publish,take}=fixture();
+  assert.equal(db.publishedFlow(flowId),null);
+  assert.throws(()=>run(b,{kind:'draft.discard',flowId,base:created.flows[0].seq}),/not-found/);
+  assert.throws(()=>run(a,{kind:'draft.save',flowId,base:0,draft}),/stale/);
+  assert.throws(()=>run(a,{kind:'draft.save',flowId,base:created.flows[0].seq,draft:{...draft,owner:a}}),/invalid/);
+  const pub=publish(),public1=db.publishedFlow(flowId)!;assert.equal(public1.versionId,versionId);
+  assert.ok(!JSON.stringify(public1).includes('개인 이름'));assert.ok(!JSON.stringify(public1).includes(a));
+  const dup=take(),requestId=randomUUID();const b1=run(b,{...dup,requestId}),b2=run(b,{...dup,requestId});
+  assert.equal(b1.folderId,b2.folderId);assert.equal(b1.cursor,b2.cursor);
+  assert.throws(()=>run(b,{...dup,folderName:'변경',requestId}),/idempotency-conflict/);
+  assert.throws(()=>run(a,{kind:'draft.save',flowId,base:pub.flows[0].seq,draft}),/draft-missing/);
+  const second=run(a,{kind:'draft.create',flowId,folderId,base:pub.flows[0].seq,draft:{...draft,title:'다음 판',source:{kind:'official',label:'',url:''}}});
+  assert.throws(()=>run(a,{kind:'flow.publish',flowId,base:second.flows[0].seq,confirmed:true}),/source-required/);
+  const save=run(a,{kind:'draft.save',flowId,base:second.flows[0].seq,draft:{...draft,title:'다음 판'}});
+  const next=run(a,{kind:'flow.publish',flowId,base:save.flows[0].seq,confirmed:true});
+  assert.equal(db.publishedFlow(flowId)?.number,2);assert.equal(db.publishedFlow(flowId,versionId)?.title,draft.title);
+  run(a,{kind:'flow.withdraw',flowId,base:next.flows[0].seq});assert.equal(db.publishedFlow(flowId,versionId),null);
+  assert.throws(()=>run(b,{...dup,folderName:'새 폴더'}),/not-found/);
+  const again=run(b,{kind:'import.again',today,choice:dup.choice,importId:b1.importId,base:b1.imports[0].seq,folderName:'다시'});
+  assert.equal(again.imports.length,2);
+});
+test('stage6 import commits folder, dated roots, child, repeat and connection together and applies the final anchor on normal moves',()=>{
+  const {db,op,run,publish,take}=fixture();publish();
+  const res=run(b,take()),before=db.flowSnapshot(b),i=res.imports[0],root=before.tasks.find(t=>t.title===draft.steps[0].title)!;
+  assert.equal(before.folders.length,1);assert.equal(before.tasks.length,4);assert.equal(before.repeats.length,1);assert.equal(i.items.length,5);
+  assert.equal(before.tasks.find(t=>t.parent_id===root.id)?.folder_id,null);
+  assert.equal(root.memo,'공개 설명');assert.equal(root.do_date,'2026-12-07');
+  assert.equal(op(b,{kind:'task.move',id:root.id,opId:newOpId(),base:root.seq,at:stamp,today,to:{do_unit:'day',do_date:'2026-12-16',do_time:null},sort_key:'A'}).reason,'date');
+  const moved=run(b,{kind:'import.move',taskId:root.id,importId:i.id,base:i.seq,day:'2026-12-14',time:'09:22',today,push:'all',remember:true});
+  assert.equal(moved.clamped,3);assert.equal(db.flowSnapshot(b).tasks.find(r=>r.id===root.id)?.do_time?.slice(0,5),'09:22');
+  const anchored=run(b,{kind:'import.anchor',importId:i.id,base:moved.imports[0].seq,anchor:'2026-12-25',today});assert.equal(anchored.affected,0);
+  const paused=run(b,{kind:'import.pause',importId:i.id,base:anchored.imports[0].seq});assert.ok(db.flowSnapshot(b).folders[0].ext.flow_paused_at);
+  const resumed=run(b,{kind:'import.resume',importId:i.id,base:paused.imports[0].seq,anchor:'2026-12-25',today});assert.equal(resumed.affected,4);
+  assert.equal(db.flowSnapshot(b).tasks.find(r=>r.id===root.id)?.do_date,'2026-12-17');assert.ok(!db.flowSnapshot(b).folders[0].ext.flow_paused_at);
+  const beforeBad=db.flowSnapshot(b);
+  assert.throws(()=>run(b,take('2026-12-15','가져온 폴더')),/folder-name/);assert.deepEqual(beforeBad,db.flowSnapshot(b));
+  const file=memoryBackupV2(b,new MemoryMigration(db,new Map()),stamp);assert.ok(isBackupDocument(file,b));assert.equal(Object.keys(file.tables).length,15);
+  assert.equal(file.tables.tu_flow_imports_v1.length,1);assert.equal(file.tables.tu_flows_v1.length,0);
+});
+test('stage6 undated repeat keeps the rule, promotes on anchor and late undo protects a new child, day history and folder notes',()=>{
+  const {db,op,run,publish,take}=fixture();publish();
+  const res=run(b,take(null)),i=res.imports[0];let rows=db.flowSnapshot(b);
+  assert.equal(rows.repeats.length,0);assert.equal(rows.tasks.filter(t=>t.do_date).length,0);
+  const anchored=run(b,{kind:'import.anchor',importId:i.id,base:i.seq,anchor:'2026-12-15',today});
+  rows=db.flowSnapshot(b);assert.equal(rows.repeats.length,1);assert.deepEqual(rows.repeats[0].rule,{freq:'daily'});
+  const root=rows.tasks.find(t=>t.title===draft.steps[0].title)!,other=rows.tasks.find(t=>t.title===draft.steps[1].title)!;
+  assert.equal(op(b,{kind:'task.put',id:newTaskId(),at:stamp,opId:newOpId(),row:{title:'내 새 하위',parent_id:root.id,do_unit:'none',sort_key:'X'}}).result,'applied');
+  assert.equal(op(b,{kind:'record.put',id:other.id,base:other.seq,at:stamp,opId:newOpId(),day:today,percent:20}).result,'applied');
+  assert.equal(op(b,{kind:'memo.put',id:newMemoId(),opId:newOpId(),at:stamp,row:{day:null,folder_id:i.folderId,body:'내 메모'}}).result,'applied');
+  const undone=run(b,{kind:'import.undo',importId:i.id,base:anchored.imports[0].seq});rows=db.flowSnapshot(b);
+  assert.ok(undone.kept!>=2);assert.equal(rows.tasks.find(t=>t.id===root.id)?.deleted_at,null);assert.equal(rows.tasks.find(t=>t.id===other.id)?.deleted_at,null);
+  assert.equal(rows.folders[0].deleted_at,null);assert.ok(rows.repeats[0].deleted_at);
+  run(b,{kind:'import.restore',importId:i.id,base:undone.imports[0].seq});assert.equal(db.flowSnapshot(b).repeats[0].deleted_at,null);
+});
+test('stage6 separately approved anonymous reader sends only two keys and rejects unexpected publish data',async()=>{
+  const {db,flowId,versionId,publish}=fixture();publish();const value=db.publishedFlow(flowId)!;
+  const endpoint='https://'+'a'.repeat(20)+'.supabase.co',request=new Request('https://example.invalid/f/'+flowId);
+  const env={FLOWME_ALPHA_TU:'enabled',FLOWME_ALPHA_TU_PUBLIC:'enabled',FLOWME_ALPHA_TU_PUBLIC_APPROVAL:'approved',FLOWME_ALPHA_SUPABASE_URL:endpoint,FLOWME_ALPHA_PUBLISHABLE_KEY:'sb_publishable_fixture'};
+  let calls=0;
+  for(const payload of [value,{...value,owner:a},{...value,steps:[{...value.steps[0],memo:'private'}]},null]){
+    const fetcher:typeof fetch=async(input,init)=>{calls++;assert.equal(String(input),endpoint+'/rest/v1/rpc/flowme_tu_flow_public_v1');assert.equal(new Headers(init?.headers).has('authorization'),false);
+      assert.deepEqual(JSON.parse(String(init?.body)),{flow_id:flowId,version_id:versionId});return Response.json(payload);};
+    assert.equal((await createPublicFlowReader(env,fetcher)(flowId,request,versionId))?.versionId,payload===value?versionId:undefined);
+    assert.equal(await createPublicFlowReader({...env,FLOWME_ALPHA_TU_PUBLIC_APPROVAL:''},fetcher)(flowId,request,versionId),null);
+  }
+  assert.equal(calls,4);
+  const local=createFlowHandler({FLOWME_ALPHA_TU:'enabled',FLOWME_ALPHA_TU_BACKEND:'memory',FLOWME_ALPHA_STAGE:'development'},async()=>{throw Error();},db);
+  const req=(owner:string)=>new Request('http://localhost:3104/api/alpha/flows',{method:'POST',headers:{authorization:'Bearer tu-local-fixture.'+owner,'Content-Type':'application/json'},body:'{"kind":"list"}'});
+  assert.equal((await (await local(req(a))).json()).value.flows.length,1);assert.equal((await (await local(req(b))).json()).value.flows.length,0);
+});
+
+test('stage6 private gateway signs the validated owner, checks returned subject and never accepts a client owner',async()=>{
+  const {db,folderId}=fixture(),project=ALPHA_ENVIRONMENT_POLICY.developmentProject,origin='http://localhost:3104',key=randomBytes(32);
+  const env={FLOWME_ALPHA_TU:'enabled',FLOWME_ALPHA_STAGE:'development',FLOWME_ALPHA_ENABLED:'development-only',FLOWME_ALPHA_PROJECT_REF:project,
+    FLOWME_ALPHA_SUPABASE_URL:'https://'+project+'.supabase.co',FLOWME_ALPHA_PUBLISHABLE_KEY:'sb_publishable_fixture',
+    FLOWME_ALPHA_REDIRECT_URL:origin+'/auth/callback',FLOWME_ALPHA_M3_SIGNING_KEY:key.toString('hex')};
+  const url=origin+'/api/alpha/flows',requestId=randomUUID(),command={kind:'draft.create',epoch:1,requestId,folderId,draft};
+  const send=(body:unknown)=>new Request(url,{method:'POST',headers:{Origin:origin,Authorization:'Bearer '+randomUUID(),'Content-Type':'application/json'},body:JSON.stringify(body)});
+  let calls=0,session=a,subject=a;
+  const handler=createFlowHandler(env,async(input,init)=>{
+    calls++;const path=new URL(String(input)).pathname;
+    if(path==='/auth/v1/user')return Response.json({id:session,is_anonymous:false});
+    if(path.endsWith('flow_read_v1'))return Response.json({ok:true,subject,snapshot:db.flowSnapshot(a),published:null,receipt:null});
+    assert.ok(path.endsWith('flow_publish_v1'));const {command_text,proof}=JSON.parse(String(init?.body)),payload=JSON.parse(command_text);
+    assert.equal(proof,createHmac('sha256',key).update(a+'\nflowme-tu-flow/1\n'+command_text).digest('hex'));
+    assert.equal(payload.requestId,requestId);assert.equal(payload.plan.from,db.migrationHead(a).seq);
+    assert.equal(payload.plan.rows.versions.length,1);return Response.json({ok:true,subject:a,replay:false});
+  });
+  assert.equal((await handler(send({...command,owner:b}))).status,400);assert.equal(calls,0);
+  assert.equal((await handler(send(command))).status,200);assert.equal(calls,3);
+  subject=b;assert.equal((await handler(send(command))).status,503);assert.equal(calls,5);
+  session='invalid';assert.equal((await handler(send(command))).status,401);assert.equal(calls,6);
+});
+test('stage6 ordinary move preserves its manual flag across reanchor and undo, and linked postponement writes the existing daily record',()=>{
+  const {db,run,op,publish,take}=fixture();publish();
+  const state=run(b,take('2026-11-27')),i=state.imports[0],root=db.flowSnapshot(b).tasks.find(t=>t.title===draft.steps[0].title)!;
+  assert.equal(root.do_date,today);
+  const id=newOpId(),device=newDeviceId(),target='2026-11-21';
+  const move={kind:'task.move' as const,id:root.id,at:stamp,today,opId:id,base:root.seq,sort_key:root.sort_key,to:{do_date:target,do_unit:'day' as const,do_time:null}};
+  assert.equal(op(b,move,device).result,'applied');
+  const anchored=run(b,{kind:'import.anchor',importId:i.id,base:i.seq,anchor:'2026-12-02',today});
+  assert.equal(db.flowSnapshot(b).tasks.find(t=>t.id===root.id)?.do_date,target);
+  assert.equal(db.flowSnapshot(b).tasks.find(t=>t.id===root.id)?.moved_by_hand,true);
+  const current=db.flowSnapshot(b).tasks.find(t=>t.id===root.id)!;
+  assert.equal(op(b,{...move,opId:newOpId(),base:current.seq,undoOf:id},device).result,'applied');
+  assert.equal(db.flowSnapshot(b).tasks.find(t=>t.id===root.id)?.moved_by_hand,false);
+  const second=run(b,take('2026-11-27','다른 폴더')),link=second.imports.find(q=>q.id===second.importId)!;
+  const fresh=db.flowSnapshot(b).tasks.find(t=>t.folder_id===link.folderId&&t.title===draft.steps[0].title)!;
+  const changed=run(b,{kind:'import.move',importId:link.id,base:link.seq,taskId:fresh.id,day:target,today,push:'one',remember:false});
+  assert.equal(changed.affected,1);assert.equal(db.flowSnapshot(b).dayRecords.find(r=>r.task_id===fresh.id)?.moved_to,target);
+  assert.equal(db.flowSnapshot(b).tasks.find(t=>t.id===fresh.id)?.postpone_count,1);assert.ok(anchored.cursor>i.seq);
+});

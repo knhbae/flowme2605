@@ -8,6 +8,7 @@ import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import { whenLabel } from '../line/DateSheet';
 import { LineMenu, type MenuAction } from '../today/LineMenu';
 import { MoveSheet } from '../today/MoveSheet';
+import {useFlows} from '../flows/FlowContext';
 import { Toast } from '../today/Toast';
 import { dropTarget, listenGestures } from './gestures';
 import { deleteFolderForUndo,isFolderDeletionCurrent } from './folder-delete';
@@ -31,6 +32,7 @@ export function TaskActionToast({store,notice,dismiss,failed}: {store:TuStore;no
   return current?<Toast message={notice.text} dismiss={dismiss} undo={()=>{dismiss();void store.undo(target).catch(failed);}}/>:null;
 }
 export function TaskActionsProvider({store,children}:{store:TuStore;children:ReactNode}){
+  const flows=useFlows();
   const tasks=useSyncExternalStore(store.subscribe,store.getTasks,store.getTasks);
   const folders=useSyncExternalStore(store.subscribe,store.getFolders,store.getFolders);
   const [menu,setMenu]=useState<string|null>(null),[childOf,setChild]=useState<string|null>(null),[memoId,setMemo]=useState<string|null>(null);
@@ -68,6 +70,17 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     finally{busy.current=false;}
   }
   function deliver(t:Transfer,d:Destination){
+    if(flows&&t.mode==='move'){
+      const dest=d.rowId?store.getTask(d.rowId):undefined;
+      const when=d.when??dest;
+      if(when?.do_date){
+        for(const id of t.ids){const row=store.getTask(id);if(!row)continue;
+          const max=flows.limit(row);
+          const single=t.ids.length===1&&(dest?dest.folder_id===row.folder_id:d.folderId===undefined||d.folderId===row.folder_id)&&!d.parentId&&!dest?.parent_id;
+          if((max&&when.do_date>max||single)&&flows.move(row,{do_unit:when.do_unit,do_date:when.do_date,do_time:d.when?.do_time===undefined?row.do_time:d.when.do_time})){cancel();return;}
+        }
+      }
+    }
     const action=t.mode==='copy'?'복사했습니다.':'옮겼습니다.';
     const where=d.when?whenLabel({...d.when,do_time:d.when.do_time??null}):undefined;
     const prefix=d.when?.do_unit==='none'?'날짜 없음으로 ':d.when?.do_unit==='day'?where+'로 ':where?where+' 할 일로 ':'';
@@ -154,7 +167,7 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
       </div>}
       <div data-tu-actions-modal="">
         {task && <LineMenu task={task} imported={!!folders.find(f=>f.id===task.folder_id)?.source} choose={choose} close={cancel}/>}
-        {current && transfer && !transfer.direct && <MoveSheet mode={transfer.mode} when={current} folders={folders} close={cancel}
+        {current && transfer && !transfer.direct && <MoveSheet maxDay={transfer.mode==='move'&&flows?flows.limit(current):null} onAnchor={current.folder_id&&flows?()=>{cancel();flows.openRun(current.folder_id!,'anchor');}:undefined} mode={transfer.mode} when={current} folders={folders} close={cancel}
           direct={()=>setTransfer({...transfer,direct:true})} choose={when=>deliver(transfer,{when})} chooseFolder={folderId=>deliver(transfer,{folderId})}/>}
         {progress && <div className={sheet.overlay} onClick={cancel}><section className={sheet.sheet} role="dialog" aria-modal="true"
           aria-label="진행률" onClick={e=>e.stopPropagation()}><h2>진행률</h2>

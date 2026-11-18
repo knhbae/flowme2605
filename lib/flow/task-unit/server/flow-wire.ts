@@ -1,0 +1,67 @@
+import {isTuDate} from '../compute/dates';
+import {isTuOp} from '../model/wire';
+import type {FlowDraft,FlowPublic,FlowStep,TakeChoice} from '../flow/types';
+import type {FlowRequest} from '../flow/api';
+
+type Obj=Record<string,unknown>;
+const obj=(x:unknown):x is Obj=>!!x&&typeof x==='object'&&!Array.isArray(x);
+function fields(x:unknown,required:string,optional=''):x is Obj{
+  const keys=required.split(' ').filter(Boolean),allowed=new Set([...keys,...optional.split(' ').filter(Boolean)]);
+  return obj(x)&&keys.every(k=>Object.hasOwn(x,k))&&Object.keys(x).every(k=>allowed.has(k));
+}
+const text=(x:unknown,max:number):x is string=>typeof x==='string'&&x.length<=max&&!x.includes('\u0000');
+const id=(x:unknown):x is string=>typeof x==='string'&&/^[a-zA-Z0-9_-]{1,140}$/.test(x)&&!['__proto__','constructor','prototype'].includes(x);
+const integer=(x:unknown,min:number,max:number)=>Number.isSafeInteger(x)&&Number(x)>=min&&Number(x)<=max;
+const offset=(x:unknown)=>integer(x,-36500,36500);
+const url=(x:unknown)=>{if(!text(x,2048))return false;if(x==='')return true;try{const u=new URL(x);return ['https:','http:'].includes(u.protocol)&&!u.username&&!u.password;}catch{return false;}};
+const line=(x:unknown,max:number)=>text(x,max)&&!/[\r\n]/.test(x);
+const unique=(list:string[])=>new Set(list).size===list.length;
+const clock=(x:unknown)=>typeof x==='string'&&/^(?:[01][0-9]|2[0-3]):[0-5][0-9](?::[0-5][0-9])?$/.test(x);
+const uuid='[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
+export const isPublicKey=(x:unknown):x is string=>typeof x==='string'&&new RegExp('^flow-'+uuid+'$').test(x);
+export const isVersionKey=(x:unknown):x is string=>typeof x==='string'&&new RegExp('^fver-'+uuid+'$').test(x);
+function step(x:unknown):x is FlowStep{
+  if(!fields(x,'id title description completion sourceUrl caution when time dueOffset subchecks repeat')||!id(x.id)||!line(x.title,2000)
+    ||!text(x.description,20000)||!text(x.completion,2000)||!url(x.sourceUrl)||!text(x.caution,2000)||!fields(x.when,'unit offset')
+    ||!['none','day','week','month'].includes(String(x.when.unit))||!offset(x.when.offset)||x.time!==null&&(!clock(x.time)||x.when.unit!=='day')
+    ||x.dueOffset!==null&&!offset(x.dueOffset)||!Array.isArray(x.subchecks)||x.subchecks.length>500
+    ||!x.subchecks.every(s=>fields(s,'id title')&&id(s.id)&&line(s.title,2000)&&String(s.title).trim())||!unique(x.subchecks.map(s=>s.id)))return false;
+  const r=x.repeat;
+  return r===null||fields(r,'rule untilOffset count')&&(r.untilOffset===null||offset(r.untilOffset))&&(r.count===null||integer(r.count,1,1000000))
+    &&(r.untilOffset===null||r.count===null)&&isTuOp({kind:'repeat.put',id:'validation',opId:'validation',at:1,row:{title:'_',rule:r.rule,start_date:'2000-01-01',ends:{kind:'none'}}});
+}
+export function validDraft(x:unknown):x is FlowDraft{
+  return fields(x,'title summary authorLabel source anchor steps')&&line(x.title,100)&&text(x.summary,20000)&&line(x.authorLabel,100)
+    &&fields(x.source,'kind label url')&&['mine','official','permission'].includes(String(x.source.kind))&&line(x.source.label,500)&&url(x.source.url)
+    &&(x.anchor==='first'||x.anchor==='last')&&Array.isArray(x.steps)&&x.steps.length<=500&&x.steps.every(step)&&unique(x.steps.map(s=>s.id))
+    &&x.steps.reduce((n,s)=>n+1+s.subchecks.length,0)<=500;
+}
+export function validPublic(x:unknown):x is FlowPublic{
+  if(!obj(x))return false;
+  const {flowId,versionId,number,publishedAt,...draft}=x;
+  return isPublicKey(flowId)&&isVersionKey(versionId)&&integer(number,1,1e9)&&typeof publishedAt==='string'&&Number.isFinite(Date.parse(publishedAt))&&validDraft(draft);
+}
+function choice(x:unknown):x is TakeChoice{
+  return fields(x,'anchor selected past')&&(x.anchor===null||isTuDate(x.anchor))&&Array.isArray(x.selected)&&x.selected.length>0&&x.selected.length<=500
+    &&x.selected.every(id)&&unique(x.selected)&&obj(x.past)&&Object.entries(x.past).every(([k,v])=>x.selected instanceof Array&&x.selected.includes(k)&&
+      fields(v,'action','day')&&(v.action==='date'?isTuDate(v.day):['today','done','omit'].includes(String(v.action))&&v.day===undefined));
+}
+export function validFlowRequest(x:unknown):x is FlowRequest{
+  if(!obj(x))return false;if(x.kind==='list')return fields(x,'kind');
+  if(!id(x.requestId)||!integer(x.epoch,1,2147483647))return false;
+  const shape=(s:string,opt='')=>fields(x,'kind requestId epoch '+s,opt);
+  const base=integer(x.base,0,Number.MAX_SAFE_INTEGER),f=isPublicKey(x.flowId)&&base,i=id(x.importId)&&base;
+  const take=()=>choice(x.choice)&&line(x.folderName,100)&&String(x.folderName).trim().length>0&&isTuDate(x.today);
+  switch(x.kind){
+    case 'draft.create':return shape('folderId draft','flowId base')&&id(x.folderId)&&validDraft(x.draft)&&(f||x.flowId===undefined&&x.base===undefined);
+    case 'draft.save':return shape('flowId base draft')&&f&&validDraft(x.draft);
+    case 'flow.publish':return shape('flowId base confirmed')&&f&&x.confirmed===true;
+    case 'flow.withdraw':case 'draft.discard':return shape('flowId base')&&f;
+    case 'import.create':return shape('flowId versionId choice folderName today')&&isPublicKey(x.flowId)&&isVersionKey(x.versionId)&&take();
+    case 'import.again':return shape('importId base choice folderName today')&&i&&take();
+    case 'import.pause':case 'import.undo':case 'import.restore':case 'import.resetPush':return shape('importId base')&&i;
+    case 'import.anchor':case 'import.resume':return shape('importId base anchor today')&&i&&isTuDate(x.anchor)&&isTuDate(x.today);
+    case 'import.move':return shape('importId base taskId day today push remember','time')&&(x.time===undefined||x.time===null||clock(x.time))&&i&&id(x.taskId)&&isTuDate(x.day)&&isTuDate(x.today)&&['one','all'].includes(String(x.push))&&typeof x.remember==='boolean';
+    default:return false;
+  }
+}

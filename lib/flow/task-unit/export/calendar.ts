@@ -32,7 +32,8 @@ function timedAlarm(time:string|null,enabled:boolean,prefs:NotificationPreferenc
 }
 
 function taskEvents(items:Item[],range:Range|null,opts:Options,prefs:NotificationPreferences,
-  groupUid:(row:Item,first:string)=>string,groupRevision?:{seq:number;updated_at:string}){
+  groupUid:(row:Item,first:string)=>string,groupRevision?:{seq:number;updated_at:string},
+  includePublicSpan?:(id:string,title:string,from:string,to:string)=>boolean){
   const events:CalendarEvent[]=[],groups=new Map<string,{first:string;last:string;items:Item[]}>();
   let omittedUndated=0;
   for(const item of items){
@@ -57,10 +58,11 @@ function taskEvents(items:Item[],range:Range|null,opts:Options,prefs:Notificatio
         alarm:timedAlarm(time,item.notify,prefs)});
     }
   }
-  if(!opts.omitPeriodGroups)for(const [uid,group] of groups){
+  if(!opts.omitPeriodGroups||includePublicSpan)for(const [uid,group] of groups){
     group.items.sort((a,b)=>textOrder(a.sort,b.sort)||textOrder(a.uid,b.uid));
     const row=group.items[0],single=group.items.length===1;
     const title=single?row.title:row.folderTitle+' · 이번 '+(row.unit==='week'?'주':'달')+' 안에 할 일 '+group.items.length+'개';
+    if(includePublicSpan&&!includePublicSpan(row.unit+':'+group.first,title,group.first,group.last)||opts.omitPeriodGroups)continue;
     const description=single?row.description:group.items.map(entry=>['- '+entry.title,entry.description].filter(Boolean).join('\n')).join('\n');
     const seq=group.items.reduce((max,item)=>Math.max(max,item.seq),0),updated=group.items.reduce((max,i)=>i.updated>max?i.updated:max,row.updated);
     events.push({uid,title,description,day:group.first,lastDay:group.last,time:null,
@@ -135,8 +137,9 @@ export type PublicCalendarStep = {
 export type PublicCalendarSource = {flowId:string;anchor:string;steps:readonly PublicCalendarStep[];title?:string;revision?:number;updatedAt?:string};
 
 /** The public caller supplies resolved, selected published steps. No account rows or private metadata are consumed. */
-export function buildPublicCalendar(source:PublicCalendarSource,options:Options={}){
-  if(!isTuDate(source.anchor))return calendarFile([],0,0);
+export function buildPublicCalendar(source:PublicCalendarSource,options:Options & {omitSpans?:readonly string[]}={}){
+  const spans:{id:string;title:string;from:string;to:string}[]=[];
+  if(!isTuDate(source.anchor))return {...calendarFile([],0,0),spans};
   const updated=source.updatedAt??source.anchor+'T00:00:00Z',seq=source.revision??0;
   const items:Item[]=[],repeats:CalendarEvent[]=[];
   const prefix='flowme-flow-'+uidPart(source.flowId)+'-',suffix='-'+source.anchor+'@flowme';
@@ -153,6 +156,8 @@ export function buildPublicCalendar(source:PublicCalendarSource,options:Options=
       folderId:null,folderTitle:source.title??'Flow',updated,seq,notify:true,sort:String(index).padStart(10,'0')});
   }
   const result=taskEvents(items,null,options,notificationDefaults,(i,first)=>'flowme-flow-span-'+uidPart(source.flowId)+'-'+
-    (i.unit==='week'?'w':'m')+'-'+first+suffix);
-  return calendarFile([...result.events,...repeats],result.omittedUndated,result.periodGroups);
+    (i.unit==='week'?'w':'m')+'-'+first+suffix,undefined,(id,title,from,to)=>{
+      spans.push({id,title,from,to});return !options.omitSpans?.includes(id);
+    });
+  return {...calendarFile([...result.events,...repeats],result.omittedUndated,result.periodGroups),spans};
 }

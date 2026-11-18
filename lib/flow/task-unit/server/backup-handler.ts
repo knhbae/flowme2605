@@ -26,7 +26,7 @@ export function createBackupHandler(env:Env,fetcher:typeof fetch=fetch,local?: (
     try{
       let value:unknown,owner:string;
       if(memory&&match){
-        owner=match[1];value=(local??(await import('./backup-memory')).memoryBackup)(owner);
+        owner=match[1];value=(local??(await import('./backup-memory')).memoryBackupV2)(owner);
       }else{
         if(!config)return failure(503,'unavailable');
         const signal=AbortSignal.timeout(30_000);

@@ -9,6 +9,7 @@ import { FolderRepeats } from '../repeat/RepeatList';
 import type { RenderBlock } from '../today/DayBlock';
 import { useTaskActions } from '../actions/TaskActions';
 import { FolderForm } from './FolderForm';
+import { publicFlowPath,useFlows } from '../flows/FlowContext';
 import { FolderIcon, folderColors } from './FolderIcon';
 import styles from '../today/TuToday.module.css';
 
@@ -41,7 +42,10 @@ function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,re
   const [extras,setExtras]=useState<TuWhen[]>([]), [past,setPast]=useState(false), [datePicker,setDatePicker]=useState(false);
   const [deleting,setDeleting]=useState(false);
   const detail=useRef<HTMLElement>(null), initial=useRef(false);
-  const summary=useMemo(()=>folderSummary(folder,tasks,day),[folder,tasks,day]);
+  const flows=useFlows();
+  const run=flows?.imports.find(i=>i.folderId===folder.id&&!i.undone);
+  const end=run?.anchor??folder.end_date;
+  const summary=useMemo(()=>folderSummary(end===folder.end_date?folder:{...folder,end_date:end},tasks,day),[folder,end,tasks,day]);
   const groups=useMemo(()=>{
     const dates=new Map<string,TuWhen>();
     const include=(when:TuWhen)=>dates.set(blockKey(when.do_unit,when.do_date),when);
@@ -72,18 +76,21 @@ function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,re
     });
   }
   const link=sourceLink(folder);
+  const imported=!!folder.source&&typeof folder.source==='object'&&!Array.isArray(folder.source)&&typeof folder.source.import_id==='string';
   return <section className={styles.folderDetail} ref={detail} data-tu-pane="" aria-label={folder.title}>
     <div className={styles.folderSticky}><button type="button" onClick={()=>open(null)}>‹ 내 폴더</button>
       <span><FolderIcon icon={folder.icon}/> {folder.title}</span></div>
     <header className={styles.folderHero} data-tu-folder-target={folder.id}>
       <FolderIcon icon={folder.icon??(folder.source?'flow':'folder')} color={folder.color} size={40}/>
-      {folder.end_date && <ProgressRing done={summary.done} total={summary.rows.length} color={folder.color}/>}
+      {(end||run) && <ProgressRing done={summary.done} total={summary.rows.length} color={folder.color}/>}
       <h2>{folderPath(folder,folders)}</h2>
       {typeof folder.ext.memo==='string' && folder.ext.memo && <p className={styles.folderMemo}>{folder.ext.memo}</p>}
       <p>남은 일 {summary.open.length}개 · 끝낸 일 {summary.done}개 · 밀린 일 {summary.late}개</p>
-      {(folder.end_date || !!folder.source) && <p>{folder.end_date && (folder.source?'기준일 ':'끝나는 날 ')+shortDay(folder.end_date)+' · '}{summary.rows.length}개 중 {summary.done}개 끝냄</p>}
+      {(end || !!folder.source) && <p>{end&&!run&&(folder.source?'기준일 ':'끝나는 날 ')+shortDay(end)+' · '}{summary.rows.length}개 중 {summary.done}개 끝냄{run&&summary.remainingDays!==null&&summary.remainingDays>=0?' · 기준일까지 '+summary.remainingDays+'일':''}</p>}
       {!!folder.source && <p>가져온 Flow {link && <a href={link} target="_blank" rel="noreferrer">출처 보기</a>}</p>}
-      <div className={styles.tools}><button type="button" disabled={store.readOnly} onClick={edit}>폴더 고치기</button>
+      {flows&&imported&&<p><button disabled={store.readOnly} onClick={()=>flows.openRun(folder.id,'anchor')}>기준일 {run?.anchor??folder.end_date??'정하기'}</button> {run?.pausedAt||folder.ext.flow_paused_at?'잠시 멈춤':''} {run&&<a href={publicFlowPath(flows.base,run.flowId,run.versionId)}>출처 보기</a>}</p>}
+      <div className={styles.tools}>{flows&&<><button disabled={store.readOnly} onClick={()=>flows.startDraft(folder.id)}>Flow로 내기</button>
+      {imported&&<button disabled={store.readOnly} onClick={()=>flows.openRun(folder.id)}>가져온 Flow 옵션</button>}</>}<button type="button" disabled={store.readOnly} onClick={edit}>폴더 고치기</button>
       <button type="button" disabled={store.readOnly} onClick={()=>setDatePicker(!datePicker)}>＋ 날짜</button>
       {exportFolder&&<button type="button" onClick={()=>exportFolder(folder.id)}>이 폴더 내보내기</button>}
       <button type="button" disabled={store.readOnly} onClick={()=>summary.rows.length?setDeleting(true):void remove(false)}>폴더 지우기</button></div>
@@ -102,7 +109,7 @@ function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,re
 }
 export function FoldersView(props:Props) {
   const {store,folders,tasks,selected,open,day,wide}=props;
-  const {removeFolder}=useTaskActions();
+  const {removeFolder}=useTaskActions(),flows=useFlows();
   const currentFolder=useRef(selected);currentFolder.current=selected;
   const [form,setForm]=useState<'new'|'edit'|null>(null),[completed,setCompleted]=useState(false),[grid,setGrid]=useState(true),[sort,setSort]=useState('순서');
   const folder=folders.find(row=>row.id===selected && !row.deleted_at);
@@ -125,12 +132,13 @@ export function FoldersView(props:Props) {
         (summary.remainingDays!==null && summary.remainingDays>=0?'끝나는 날까지 '+summary.remainingDays+'일 · ':'')+summary.rows.length+'개 중 '+summary.done+'개 끝냄':
         '이번 주 남은 일 '+summary.week+'개 · '+(item.updated_at.startsWith(day)?'오늘 고침':shortDay(item.updated_at.slice(0,10))+' 고침')}</small>
       {summary.open[0] && <small>{nextLabel(summary.open[0],day)}</small>}</span>
-      {item.end_date && <ProgressRing done={summary.done} total={summary.rows.length} color={item.color}/>}
+      {(item.end_date||item.source) && <ProgressRing done={summary.done} total={summary.rows.length} color={item.color}/>}
     </button>;
   }
   return <div className={styles.foldersLayout} data-detail={!!folder}>
     <section className={styles.folderList} aria-label="폴더 목록" data-tu-pane="">
       {!wide&&<button type="button" onClick={props.search}>전체 검색</button>}
+      {flows&&!store.readOnly&&<button onClick={flows.openLibrary}>내가 낸 Flow</button>}
       <div className={styles.tools}><h2>내 폴더</h2><button type="button" disabled={store.readOnly} onClick={()=>setForm('new')}>＋ 새 폴더</button>
       <select aria-label="폴더 정렬" value={sort} onChange={e=>setSort(e.target.value)}>{['순서','이름','최근 고침'].map(label=><option key={label}>{label}</option>)}</select>
       {wide && <button type="button" onClick={()=>setGrid(!grid)}>{grid?'목록 보기':'카드 보기'}</button>}</div>

@@ -4,6 +4,7 @@ import { notFound } from 'next/navigation';
 import { TuApp } from '@/components/flow/task-unit/TuApp';
 import TuBench from '@/components/flow/task-unit/line/bench';
 import { readAlphaAuthConfig } from '@/lib/flow/integrated-poc/alpha-auth/config';
+import { approvedPublicRoute } from '@/components/flow/task-unit/flow-public/route';
 import { allowsBenchHeaders } from './bench-request';
 
 export const dynamic = 'force-dynamic';
@@ -17,5 +18,5 @@ export default async function TuPage({searchParams}: {searchParams:Promise<Recor
       !process.env.FLOWME_ALPHA_HOSTING && process.env.VERCEL_ENV !== 'production') {
     if (allowsBenchHeaders(await headers())) return <TuBench count={Number(bench)} />;
   }
-  return <TuApp config={readAlphaAuthConfig(process.env)} migration={migration==='1'}/>;
+  return <TuApp config={readAlphaAuthConfig(process.env)} migration={migration==='1'} flows={process.env.FLOWME_ALPHA_TU_PUBLIC==='enabled'} publicShareBase={approvedPublicRoute(process.env)?'/f':'/alpha/tu/f'}/>;
 }

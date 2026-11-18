@@ -1,0 +1,55 @@
+import {addDays} from '../compute/dates';
+import {randomUUID} from 'node:crypto';
+import type {FlowWrite} from '../flow/api';
+import type {FlowDraft,FlowPublic} from '../flow/types';
+import {blankRows,demand,type Plan,type Snapshot,type Version} from './flow-state';
+import {createImport,editImport} from './flow-import';
+
+export function planFlow(s:Snapshot,r:FlowWrite,published:FlowPublic|null,now=Date.now()):Plan{
+  demand(s.state==='moved','not-enabled');demand(s.epoch===r.epoch,'epoch-mismatch');
+  const stamp=new Date(now).toISOString();
+  if('today' in r)demand(r.today<=addDays(stamp.slice(0,10),1),'invalid');
+  const p:Plan={from:s.cursor,to:s.cursor,epoch:s.epoch,rows:blankRows(),removedDrafts:[],outcome:{},publication:null};
+  if(r.kind==='import.create'){
+    demand(published&&published.flowId===r.flowId&&published.versionId===r.versionId,'not-found');
+    p.publication={id:r.flowId,version:r.versionId};
+    createImport(s,p,published,r,stamp);return p;
+  }
+  if('importId' in r){
+    const i=s.imports.find(i=>i.id===r.importId);
+    demand(i,'not-found');demand(i.seq===r.base,'stale');
+    if(r.kind==='import.again')createImport(s,p,i.flow_ref.flow,r,stamp);
+    else editImport(s,p,i,r,stamp);
+    return p;
+  }
+  const h0=s.heads.find(h=>h.id===r.flowId);
+  if(r.kind!=='draft.create'||r.flowId){demand(h0,'not-found');demand(h0.seq===r.base,'stale');}
+  const h=h0?{...h0}:{id:'flow-'+randomUUID(),source_folder_id:'',current_version_id:null,archived:false,derived_from:null,
+    seq:0,created_at:stamp,updated_at:stamp};
+  const versions=s.versions.filter(v=>v.flow_id===h.id);
+  const draft=versions.find(v=>v.status==='draft');
+  const save=(d:FlowDraft,v:Version)=>{p.rows.versions.push({...v,title:d.title,summary:d.summary,anchor:d.anchor,source:d.source,author_label:d.authorLabel,
+    steps:d.steps,seq:++p.to});p.outcome.versionId=v.id;};
+  if(r.kind==='draft.create'){
+    demand(h0||s.folders.some(f=>f.id===r.folderId&&!f.deleted_at),'folder-missing');
+    demand(!h0||h.source_folder_id===r.folderId,'folder-missing');
+    demand(!draft,'draft-exists');h.source_folder_id=r.folderId;
+    const v:Version={id:'fver-'+randomUUID(),flow_id:h.id,number:1+Math.max(0,...versions.map(v=>v.number)),status:'draft',title:'',summary:'',
+      anchor:r.draft.anchor,source:r.draft.source,author_label:'',steps:[],ext:{},seq:0,created_at:stamp,published_at:null};
+    save(r.draft,v);
+  }else if(r.kind==='flow.withdraw'){
+    demand(h.current_version_id&&!h.archived,'not-published');h.archived=true;
+  }else{
+    demand(draft,'draft-missing');
+    if(r.kind==='draft.discard'){p.removedDrafts.push(draft.id);if(!h.current_version_id)h.archived=true;}
+    else if(r.kind==='draft.save')save(r.draft,draft);
+    else{
+      demand(r.kind==='flow.publish'&&r.confirmed&&draft.title.trim()&&draft.steps.length&&draft.steps.every(s=>s.title.trim())&&
+        (draft.source.kind==='mine'||draft.source.label.trim()&&draft.source.url.trim()),'source-required');
+      demand(draft.steps.every(step=>!step.repeat||step.when.unit!=='none'),'invalid-step');
+      p.rows.versions.push({...draft,status:'published',published_at:stamp,seq:++p.to});
+      h.current_version_id=draft.id;h.archived=false;p.outcome.versionId=draft.id;
+    }
+  }
+  p.rows.heads.push({...h,seq:++p.to,updated_at:stamp});p.outcome.flowId=h.id;return p;
+}

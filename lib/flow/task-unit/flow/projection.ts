@@ -1,0 +1,130 @@
+import { addDays,isTuDate,periodEnd,startOfWeek } from '../compute/dates';
+import type { PublicCalendarSource,PublicCalendarStep } from '../export/calendar';
+import { ruleLabel } from '../repeat/engine';
+import type { FlowDraft,FlowPublic,FlowSelection,FlowStep,ResolvedFlowStep,TakeChoice } from './types';
+
+export function stepDate(step:FlowStep,anchor:string|null):string|null {
+  const {unit,offset}=step.when;
+  if(anchor===null||unit==='none')return null;
+  if(!isTuDate(anchor)||!Number.isSafeInteger(offset))throw RangeError('invalid relative date');
+  if(unit==='day')return addDays(anchor,offset);
+  if(unit==='week')return addDays(startOfWeek(anchor),offset*7);
+  const month=new Date(anchor.slice(0,7)+'-01T12:00:00Z');
+  month.setUTCMonth(month.getUTCMonth()+offset);
+  if(!(month.getUTCFullYear()>=1&&month.getUTCFullYear()<=9999))throw RangeError('month out of range');
+  return month.toISOString().slice(0,10);
+}
+
+function selection(flow:FlowDraft,choice:TakeChoice,today:string){
+  if(!isTuDate(today)||choice.anchor!==null&&!isTuDate(choice.anchor))throw RangeError('invalid date');
+  const selected=new Set(choice.selected);
+  const rows=flow.steps.filter(s=>selected.has(s.id)).map(step=>{
+    const date=stepDate(step,choice.anchor);
+    const end=periodEnd(step.when.unit,date);
+    return {step,date,past:!!end&&end<today};
+  });
+  if(selected.size!==choice.selected.length||rows.length!==selected.size)throw RangeError('invalid selection');
+  return rows;
+}
+
+type Slots=ReturnType<typeof selection>;
+function bounds(rows:Slots,choice:TakeChoice,index:number,today:string){
+  let min=today,max:string|null=null;
+  for(let i=0;i<index;i++){
+    const prev=rows[i],picked=choice.past[prev.step.id];
+    if(prev.past&&picked?.action==='date'&&picked.day&&picked.day>min)min=picked.day;
+  }
+  for(const next of rows.slice(index+1)){
+    if(!next.past&&next.date!==null){max=addDays(next.date,-1);break;}
+  }
+  return {min,max};
+}
+export function pastDateBounds(draft:FlowDraft,choice:TakeChoice,stepId:string,today:string){
+  const rows=selection(draft,choice,today),index=rows.findIndex(r=>r.step.id===stepId);
+  return index>=0&&rows[index].past?bounds(rows,choice,index,today):null;
+}
+export function spreadPast(draft:FlowDraft,choice:TakeChoice,today:string):TakeChoice{
+  const rows=selection(draft,choice,today),next={...choice,past:{...choice.past}};
+  let day=today;
+  for(const [i,row] of rows.entries()){
+    if(!row.past)continue;
+    const {min,max}=bounds(rows,next,i,today);
+    if(day<min)day=min;
+    if(max!==null&&day>max)day=max;
+    if(day<min||day===today)next.past[row.step.id]={action:'today'};
+    else next.past[row.step.id]={action:'date',day};
+    if(day<'9999-12-31')day=addDays(day,1);
+  }
+  return next;
+}
+export function resolveFlowSelection(draft:FlowDraft,choice:TakeChoice,today:string):FlowSelection{
+  const rows=selection(draft,choice,today);
+  const result:FlowSelection={steps:[],pastIds:[],omitted:[]};
+  for(const [i,{step,date,past}] of rows.entries()){
+    let day=date,done=false;
+    if(past){
+      result.pastIds.push(step.id);
+      const pick=choice.past[step.id];
+      if(pick?.action==='omit'){result.omitted.push(step.id);continue;}
+      if(pick?.action==='done')done=true;
+      else if(pick?.action==='date'){
+        const {min,max}=bounds(rows,choice,i,today);
+        if(!isTuDate(pick.day)||pick.day<min||max!==null&&pick.day>max)throw RangeError('past date outside available range');
+        day=pick.day;
+      }else day=today;
+    }
+    result.steps.push({step,date:day,done,wasPast:past,dueDate:choice.anchor&&step.dueOffset!==null?addDays(choice.anchor,step.dueOffset):null});
+  }
+  return result;
+}
+
+export function publicCalendarSource(flow:FlowPublic,choice:TakeChoice,today:string):PublicCalendarSource|null{
+  const anchor=choice.anchor;
+  if(anchor===null)return null;
+  const steps:PublicCalendarStep[]=[];
+  for(const {step,date,dueDate,done,wasPast} of resolveFlowSelection(flow,choice,today).steps){
+    if(done)continue;
+    const until=step.repeat?.untilOffset;
+    const untilDate=until==null?null:addDays(anchor,until);
+    const sourceUrl=step.sourceUrl||flow.source.url;
+    const note=[step.description,step.completion,...step.subchecks.map(s=>'□ '+s.title),flow.source.label,flow.authorLabel].filter(Boolean).join('\n');
+    const item:PublicCalendarStep={id:step.id,title:step.title,description:note,caution:step.caution,sourceUrl,time:step.time,
+      unit:wasPast?'day':step.when.unit,date,dueDate};
+    if(step.repeat&&date){
+      // A finite series whose last day has already passed does not become an endless recurrence.
+      if(untilDate===null||untilDate>=date)item.repeat={rule:step.repeat.rule,start_date:date,
+        ends:untilDate?{kind:'until',date:untilDate}:step.repeat.count?{kind:'count',count:step.repeat.count}:{kind:'none'}};
+    }
+    steps.push(item);
+  }
+  return {flowId:flow.flowId,anchor,steps,title:flow.title,revision:flow.number,updatedAt:flow.publishedAt};
+}
+function describeWhen({step,date,wasPast}:ResolvedFlowStep){
+  if(date){
+    if(!wasPast&&(step.when.unit==='week'||step.when.unit==='month'))return date+'~'+periodEnd(step.when.unit,date)+' 안에';
+    return date;
+  }
+  if(step.when.unit==='none')return '날짜 미정';
+  const {offset,unit}=step.when;
+  if(!offset)return unit==='day'?'기준일 당일':unit==='week'?'기준일이 든 주':'기준일이 든 달';
+  return '기준일 '+Math.abs(offset)+({day:'일',week:'주',month:'개월',none:''}[unit])+(offset<0?' 전':' 뒤');
+}
+export function publicMemo(flow:FlowPublic,choice:TakeChoice,today:string):string{
+  const lines=[flow.title,...[flow.summary,flow.authorLabel,flow.source.label,flow.source.url].filter(Boolean)];
+  const series:string[]=[];
+  for(const row of resolveFlowSelection(flow,choice,today).steps){
+    const {step,done}=row;
+    const target=step.repeat?series:lines;
+    const label=(done?'☑ ':'□ ')+step.title+' · '+describeWhen(row)+(step.time?' '+step.time:'');
+    if(step.repeat){
+      const end=step.repeat.untilOffset!==null?(choice.anchor?addDays(choice.anchor,step.repeat.untilOffset):'기준일 '+step.repeat.untilOffset+'일')+'까지':
+        step.repeat.count?step.repeat.count+'회':'';
+      target.push([label,ruleLabel(step.repeat.rule),end].filter(Boolean).join(' · '));
+    }else target.push('',label);
+    if(row.dueDate)target.push('  마감 '+row.dueDate);
+    for(const child of step.subchecks)target.push('  □ '+child.title);
+    for(const value of [step.description,step.completion,step.caution,step.sourceUrl])if(value)target.push('  '+value);
+  }
+  if(series.length)lines.push('','## 반복',...series);
+  return lines.join('\n')+'\n';
+}

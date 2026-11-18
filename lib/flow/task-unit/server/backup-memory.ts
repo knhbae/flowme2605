@@ -1,9 +1,15 @@
 import { createHash } from 'node:crypto';
-import { backupTableNames,type BackupDocument,type BackupTables } from './backup-format';
+import { allBackupNames,backupTableNames,type FlowBackupDocument,type BackupDocument,type BackupTables } from './backup-format';
 import { localMigrationMemory,type MemoryMigration } from './migration-memory';
 
 // All reads below are synchronous. Another simulated operation cannot interleave a change between these tables.
 export function memoryBackup(owner:string,repository:MemoryMigration=localMigrationMemory(),now=Date.now()):BackupDocument {
+  return snapshot(owner,repository,now,false) as BackupDocument;
+}
+export function memoryBackupV2(owner:string,repository:MemoryMigration=localMigrationMemory(),now=Date.now()):FlowBackupDocument {
+  return snapshot(owner,repository,now,true) as FlowBackupDocument;
+}
+function snapshot(owner:string,repository:MemoryMigration,now:number,extended:boolean) {
   const live=repository.backend.inspectBackup(owner),frames=repository.inspectBackup(owner);
   const account=live.account?{...live.account,...(frames.current??{migration_id:null,moved_at:null,return_until:null})}:null;
   const t=live.rows;
@@ -13,11 +19,13 @@ export function memoryBackup(owner:string,repository:MemoryMigration=localMigrat
     tu_migrations_v1:frames.migrations,tu_migration_ledger_v1:frames.ledger,tu_review_items_v1:frames.reviews,tu_flow_imports_v1:frames.imports,
   };
   // Old account snapshots can contain the account ID in identifiers, map keys and receipt payloads.
-  const raw=JSON.stringify(tables);
+  const flows=repository.backend.flowSnapshot(owner);
+  const full={...tables,tu_flow_imports_v1:[...tables.tu_flow_imports_v1,...flows.imports],tu_flows_v1:flows.heads,tu_flow_versions_v1:flows.versions};
+  const raw=JSON.stringify(extended?full:tables);
   let ownerRef='~flowme-tu-owner~';
   while(raw.includes(ownerRef))ownerRef='~flowme-tu-owner~'+createHash('sha256').update(ownerRef).digest('hex');
-  return {format:'flowme-tu-backup/1',schemaVersion:1,scope:'server-snapshot',exportedAt:new Date(now).toISOString(),ownerRef,
+  return {format:extended?'flowme-tu-backup/2':'flowme-tu-backup/1',schemaVersion:1,scope:'server-snapshot',exportedAt:new Date(now).toISOString(),ownerRef,
     state:live.head.state,epoch:live.head.epoch,cursor:live.head.seq,
-    counts:Object.fromEntries(backupTableNames.map(k=>[k,tables[k].length])) as BackupDocument['counts'],
-    tables:JSON.parse(raw.replaceAll(owner,ownerRef)) as BackupTables};
+    counts:Object.fromEntries((extended?allBackupNames:backupTableNames).map(k=>[k,full[k].length])) as BackupDocument['counts'],
+    tables:JSON.parse(raw.replaceAll(owner,ownerRef))};
 }

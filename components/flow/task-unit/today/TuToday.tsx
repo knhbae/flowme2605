@@ -27,9 +27,15 @@ import type { LineGroup } from '../line/TuLineList';
 import { ConflictPick } from './ConflictPick';
 import { DayBlock, type RenderBlock } from './DayBlock';
 import { SaveBadge } from './SaveBadge';
+import { useFlows } from '../flows/FlowContext';
+import { upcomingFlows,pausedFolders,visibleTasks } from '../flows/run-model';
 import { preserveAnchor, scrollToDay } from './scroll-anchor';
 import styles from './TuToday.module.css';
 
+function FlowHints({rows,go}:{rows:ReturnType<typeof upcomingFlows>;go:(target:DailyTarget)=>void}){
+  const links=rows.map(row=><button type="button" key={row.folderId} onClick={()=>go(row)}>{row.folderTitle} · 다음: {groupTitle('day',row.day)} {row.title}</button>);
+  return rows.length>3?<details><summary>진행 중 {rows.length}개</summary>{links}</details>:<div aria-label="다음 Flow 할 일">{links}</div>;
+}
 type Tab='today'|'calendar'|'folders';
 type Panel='overdue'|'week'|'month'|'other';
 type Pin={id:string;group:LineGroup;sort_key?:string};
@@ -41,9 +47,13 @@ export function TuToday(props:WorkspaceProps) {
   return <TaskActionsProvider store={props.store}><Workspace {...props}/></TaskActionsProvider>;
 }
 function Workspace({store,owner,signOut,migrationEntry,backup}:WorkspaceProps) {
-  const tasks=useWorkspaceTasks(store);
+  const allTasks=useWorkspaceTasks(store);
+  const flows=useFlows();
   const folders=useSyncExternalStore(store.subscribe,store.getFolders,store.getFolders);
-  const repeats=useSyncExternalStore(store.subscribe,store.getRepeats,store.getRepeats);
+  const allRepeats=useSyncExternalStore(store.subscribe,store.getRepeats,store.getRepeats);
+  const paused=useMemo(()=>pausedFolders(folders,flows?.imports??[]),[folders,flows?.imports]);
+  const tasks=useMemo(()=>visibleTasks(allTasks,paused),[allTasks,paused]);
+  const repeats=useMemo(()=>paused.size?allRepeats.filter(r=>!r.folder_id||!paused.has(r.folder_id)):allRepeats,[allRepeats,paused]);
   const occurrences=useSyncExternalStore(store.subscribe,store.getOccurrences,store.getOccurrences);
   const dayMemos=useSyncExternalStore(store.subscribe,store.getDayMemos,store.getDayMemos);
   const conflicts=useSyncExternalStore(store.subscribe,store.getConflicts,store.getConflicts);
@@ -59,7 +69,20 @@ function Workspace({store,owner,signOut,migrationEntry,backup}:WorkspaceProps) {
   const [sheet,setSheet]=useState<Sheet|null>(null);
   const [exportScope,setExportScope]=useState<TuExportScope>({kind:'all'});
   function openExport(scope:TuExportScope){setExportScope(scope);setSettings(false);setSheet('export');}
-  const overdue=useOverdue(store,today);
+  const overdue=useOverdue(store,today,paused);
+  const calendarFolders=useMemo(()=>{const runs=new Map(flows?.imports.filter(i=>!i.undone&&i.anchor).map(i=>[i.folderId,i.anchor]));return runs.size?folders.map(f=>runs.has(f.id)?{...f,end_date:runs.get(f.id)??null}:f):folders;},[folders,flows?.imports]);
+  const nextFlows=useMemo(()=>upcomingFlows(folders,tasks,repeats,occurrences,today,paused),[folders,tasks,repeats,occurrences,today,paused]);
+  const flowRuns=useMemo(()=>new Map(flows?.imports.filter(i=>!i.undone).map(i=>[i.folderId,i])),[flows?.imports]);
+  const flowRepeatBlocks=useMemo(()=>{
+    const blocks=new Map<string,ReturnType<typeof projectRepeats>>();
+    if(tab!=='today'||!flowRuns.size)return blocks;
+    const list=allRepeats.filter(r=>r.folder_id&&flowRuns.has(r.folder_id));
+    for(const row of projectRepeats(list,occurrences,range.from,range.to,today)){
+      if(row.status==='open'&&row.repeat.folder_id&&paused.has(row.repeat.folder_id))continue;
+      const key=row.unit+row.day;const entries=blocks.get(key)??[];entries.push(row);blocks.set(key,entries);
+    }
+    return blocks;
+  },[allRepeats,flowRuns,occurrences,range.from,range.to,tab,today,paused]);
   const memosByDay=useMemo(()=>{
     const groups=new Map<string|null,(typeof dayMemos)[number][]>();
     for(const memo of dayMemos)if(!memo.deleted_at){const list=groups.get(memo.day)??[];list.push(memo);groups.set(memo.day,list);}
@@ -99,7 +122,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup}:WorkspaceProps) {
 
   useEffect(()=>{setRange(old=>today<old.from || today>old.to?todayWindow(today):old);},[today]);
   const display=useMemo(()=>pin?tasks.map(row=>row.id===pin.id?{...row,...pin.group,sort_key:pin.sort_key??row.sort_key}:row):tasks,[tasks,pin]);
-  const native=useMemo(()=>buildTaskBlocks(display,folders),[display,folders]);
+  const native=useMemo(()=>buildTaskBlocks(paused.size?(pin?allTasks.map(row=>row.id===pin.id?{...row,...pin.group,sort_key:pin.sort_key??row.sort_key}:row):allTasks):display,folders),[allTasks,display,folders,paused,pin]);
   const projected=useMemo(()=>buildTaskBlocks(display,folders,today),[display,folders,today]);
   const history=useMemo(()=>{
     const map=new Map<string,{title:string;record:TuDayRecord}[]>();
@@ -127,10 +150,10 @@ function Workspace({store,owner,signOut,migrationEntry,backup}:WorkspaceProps) {
     setPin({id,group:base,sort_key:row?.sort_key});
   }
   const render:RenderBlock=(block,options={})=><DayBlock key={(block.unit??'day')+'/'+block.date+'/'+(options.folderId??'')}
-    {...options} {...{block,store,today,editing,heldIds}} conflicts={issueMap}
+    {...options} flowFolders={folders} flowRepeats={!options.flat&&options.folderId===undefined?flowRepeatBlocks.get((block.unit??'day')+block.date):undefined} flowHead={tab==='today'&&block.date===today} {...{block,store,today,editing,heldIds}} conflicts={issueMap}
     childOf={actions.childOf} memoId={actions.memoId} menuBlock={menuBlock} menu={(id,instance)=>{setMenuBlock(instance);actions.openMenu(id);}} moveGroup={actions.moveGroup}
     onMemoClose={actions.closeMemo} showHeld={()=>setSaveOpen(true)} choose={setConflictId}>
-      {!options.flat && tab!=='folders' && block.date && block.unit!=='none' && block.unit!=='year' && <RepeatList store={store} from={block.date} to={block.date} unit={block.unit??'day'} folderId={options.folderId}/>}
+      {!options.flat && tab!=='folders' && block.date && block.unit!=='none' && block.unit!=='year' && <RepeatList store={store} omitFolders={tab==='today'&&options.folderId===undefined&&flowRepeatBlocks.has((block.unit??'day')+block.date)?flowRuns:undefined} hiddenFolders={paused} from={block.date} to={block.date} unit={block.unit??'day'} folderId={options.folderId}/>}
       {!options.flat && (block.unit==='day'||block.unit==='none') && (memosByDay.get(block.date)??[])
         .filter(memo=>options.folderId===undefined || memo.folder_id===options.folderId)
         .map(memo=><DayMemo key={memo.id} store={store} owner={owner} row={memo}/>)}
@@ -167,6 +190,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup}:WorkspaceProps) {
     highlightDailyTarget(target);
   }
   const archiveJump=useRef<string|null>(null);
+  useEffect(()=>{const id=new URLSearchParams(location.search).get('folderId');if(id&&archiveJump.current!==id&&folders.some(f=>f.id===id&&!f.deleted_at)){archiveJump.current=id;openFolder(id);}},[folders,openFolder]);
   useEffect(()=>{
     const id=new URLSearchParams(location.search).get('task');if(!id||archiveJump.current===id)return;
     const task=store.getTask(id);if(!task||task.deleted_at)return;
@@ -254,16 +278,16 @@ function Workspace({store,owner,signOut,migrationEntry,backup}:WorkspaceProps) {
         <div ref={view} className={styles.viewport} data-tu-scroll="days" onScroll={extend}>
           {fixedDays.map(date=><Fragment key={date}>{(['year','month','week'] as const).filter(unit=>periodStart(unit,date)===date).map(unit=>
             <div key={unit}>{render(getBlock(projected,unit,date))}</div>)}
-            {render(getBlock(projected,'day',date),{showGroupMove:true,history:history.get(date)})}</Fragment>)}
+            {render(getBlock(projected,'day',date),{showGroupMove:true,history:history.get(date),before:date===today&&nextFlows.length>0?<FlowHints rows={nextFlows} go={go}/>:null})}</Fragment>)}
         </div></>}
-      {tab==='calendar' && <CalendarView {...{day,today,tasks,folders,repeats,occurrences}} select={setDay} blocks={projected} render={render}/>}
-      {tab==='folders' && <FoldersView exportFolder={id=>openExport({kind:'folder',folderId:id})} search={()=>setSheet('search')} {...{store,folders,tasks,wide}} day={today} blocks={native} selected={folderId} open={openFolder} render={render}/>}
+      {tab==='calendar' && <CalendarView {...{day,today,tasks,occurrences}} folders={calendarFolders} repeats={allRepeats} hiddenFolders={paused} select={setDay} blocks={projected} render={render}/>}
+      {tab==='folders' && <FoldersView exportFolder={id=>openExport({kind:'folder',folderId:id})} search={()=>setSheet('search')} {...{store,folders,wide}} tasks={allTasks} day={today} blocks={native} selected={folderId} open={openFolder} render={render}/>}
     </div>
     {(wide && (desktop || tab==='today') || editingSide) && <aside className={styles.rightPane} data-tu-pane="" aria-label="기간별 할 일"
       data-keep-editor={editingSide}
       onFocusCapture={e=>{setEditingSide(e.target instanceof HTMLTextAreaElement);setEditingLongPeriod(!!(e.target instanceof HTMLTextAreaElement && e.target.closest('[data-tu-long-periods]')));}}
       onBlurCapture={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node|null)){setEditingSide(false);setEditingLongPeriod(false);}}}>
-      <MonthCalendar day={viewDay} {...{today,repeats,occurrences}} tasks={tasks} select={jump} small/>
+      <MonthCalendar day={viewDay} {...{today,occurrences}} repeats={allRepeats} hiddenFolders={paused} tasks={tasks} select={jump} small/>
       {desktop && overdue.total>0 && <OverduePanel store={store} today={today} model={overdue}/>}{weekDetails()}{periodPanel('month')}{(desktop || editingLongPeriod) && <div data-tu-long-periods="">{periodPanel('year')}{render(none)}</div>}
     </aside>}
     <nav className={styles.bottomNav} aria-label="탭">{nav()}</nav>

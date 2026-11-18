@@ -1,0 +1,78 @@
+import {createHash,createHmac} from 'node:crypto';
+import {readAlphaAuthConfig} from '../../integrated-poc/alpha-auth/config';
+import {alphaRequestOrigin} from '../../integrated-poc/alpha-server/request-origin';
+import {canonicalJson} from '../../integrated-poc/alpha-persistence/json';
+import type {FlowWrite} from '../flow/api';
+import {FlowError,demand,exportState,nextRows,type Snapshot} from './flow-state';
+import {planFlow} from './flow-plan';
+import {validFlowRequest,validPublic} from './flow-wire';
+import {localFixtureOrigin} from './tasks-handler';
+import {readTuJson} from './validate-batch';
+import type {TuMemoryBackend} from './memory-backend';
+
+type Env=Record<string,string|undefined>;
+const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'};
+const failure=(reason:string,status=400)=>Response.json({ok:false,reason},{status,headers});
+const hash=(r:FlowWrite)=>createHash('sha256').update(canonicalJson(r)).digest('hex');
+export function memoryFlow(repo:TuMemoryBackend,owner:string,request:unknown,now=Date.now()){
+  demand(validFlowRequest(request),'invalid');
+  const s=repo.flowSnapshot(owner);demand(s.state==='moved','not-enabled');
+  if(request.kind==='list')return exportState(s);
+  demand(request.epoch===s.epoch,'epoch-mismatch');
+  const digest=hash(request),prior=repo.flowReceipt(owner,request.requestId);
+  if(prior){demand(prior.hash===digest,'idempotency-conflict');return exportState(s,prior.outcome);}
+  const published=request.kind==='import.create'?repo.publishedFlow(request.flowId,request.versionId):null;
+  const p=planFlow(s,request,published,now);
+  repo.commitFlow(owner,p,request.requestId,digest,request.kind);
+  return exportState(nextRows(s,p),p.outcome);
+}
+export function createFlowHandler(env:Env,fetcher:typeof fetch=fetch,local?:TuMemoryBackend){
+  return async(request:Request)=>{
+    if(env.FLOWME_ALPHA_TU!=='enabled')return new Response(null,{status:404,headers});
+    const url=new URL(request.url),memory=env.FLOWME_ALPHA_TU_BACKEND==='memory',config=memory?null:readAlphaAuthConfig(env);
+    if(!memory&&!config)return failure('unavailable',503);
+    if(request.method!=='POST'||url.search||request.headers.get('content-type')?.split(';')[0].trim().toLowerCase()!=='application/json')return failure('invalid');
+    if(!(memory?localFixtureOrigin(env,url,request):alphaRequestOrigin(config!,request)))return failure('origin-denied');
+    const auth=request.headers.get('authorization')??'',fixture=/^Bearer tu-local-fixture\.(00000000-0000-4000-8000-[a-f0-9]{12})$/.exec(auth);
+    if(!/^Bearer [a-zA-Z0-9_.-]{20,8192}$/.test(auth)||(memory?!fixture:auth.startsWith('Bearer tu-local-fixture.')))return failure('unauthenticated',401);
+    try{
+      const body=await readTuJson(request);
+      demand(validFlowRequest(body),'invalid');
+      if(memory&&fixture)return Response.json({ok:true,value:memoryFlow(local??(await import('./memory-backend')).localTuBackend,fixture[1],body)},{headers});
+      if(!config)return failure('unavailable',503);
+      const call=async(path:string,data?:object)=>{
+        const response=await fetcher(config.url+path,{method:data?'POST':'GET',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(30000),
+          headers:{apikey:config.publishableKey,Authorization:auth,'Content-Type':'application/json'},...(data?{body:JSON.stringify(data)}:{})});
+        demand(response.ok,response.status===401||response.status===403?'unauthenticated':'unavailable');return response.json();
+      };
+      const user=await call('/auth/v1/user');
+      demand(typeof user?.id==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(user.id)&&user.is_anonymous===false,'unauthenticated');
+      const data=await call('/rest/v1/rpc/flowme_tu_flow_read_v1',{request_key:body.kind==='list'?null:body.requestId,
+        source_flow:body.kind==='import.create'?body.flowId:null,source_version:body.kind==='import.create'?body.versionId:null});
+      demand(data?.ok===true&&data.subject===user.id,data?.reason==='unauthenticated'?'unauthenticated':'unavailable');
+      const s:Snapshot=data.snapshot;demand(s.state==='moved','not-enabled');
+      if(body.kind==='list')return Response.json({ok:true,value:exportState(s)},{headers});
+      demand(s.epoch===body.epoch,'epoch-mismatch');
+      const digest=hash(body);
+      if(data.receipt){demand(data.receipt.hash===digest,'idempotency-conflict');return Response.json({ok:true,value:exportState(s,data.receipt.outcome)},{headers});}
+      const p=planFlow(s,body,validPublic(data.published)?data.published:null);
+      const key=env.FLOWME_ALPHA_M3_SIGNING_KEY;
+      demand(key&&/^[a-f0-9]{64}$/.test(key),'signing-config');
+      const raw=canonicalJson({plan:p,kind:body.kind,requestId:body.requestId,hash:digest});
+      const proof=createHmac('sha256',Buffer.from(key,'hex')).update(user.id+'\nflowme-tu-flow/1\n'+raw).digest('hex');
+      const result=await call('/rest/v1/rpc/flowme_tu_flow_publish_v1',{command_text:raw,proof});
+      if(!result?.ok){const known=['unauthenticated','epoch-mismatch','stale','not-found','idempotency-conflict','not-enabled'];throw new FlowError(known.includes(result?.reason)?result.reason:'unavailable');}
+      demand(result.subject===user.id,'unavailable');
+      // A racing duplicate may have committed different server-generated IDs. Read its canonical state and outcome.
+      if(result.replay){
+        const after=await call('/rest/v1/rpc/flowme_tu_flow_read_v1',{request_key:body.requestId,source_flow:null,source_version:null});
+        demand(after.ok&&after.subject===user.id&&after.receipt?.hash===digest,'unavailable');
+        return Response.json({ok:true,value:exportState(after.snapshot,after.receipt.outcome)},{headers});
+      }
+      return Response.json({ok:true,value:exportState(nextRows(s,p),p.outcome)},{headers});
+    }catch(e){
+      const reason=e instanceof FlowError?e.message:e instanceof RangeError?'invalid':'unavailable';
+      return failure(reason,reason==='unauthenticated'?401:reason==='unavailable'||reason==='signing-config'?503:['stale','idempotency-conflict','epoch-mismatch'].includes(reason)?409:400);
+    }
+  };
+}

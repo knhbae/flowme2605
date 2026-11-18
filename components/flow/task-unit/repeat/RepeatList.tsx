@@ -7,6 +7,8 @@ import { addDays, isTuDate, localToday, startOfWeek } from '../../../../lib/flow
 import { newBatchId, newOpId } from '../../../../lib/flow/task-unit/model/ids';
 import { detachOccurrence, getDraft, remainingEnd, setOccurrence, shiftedRule, splitSeries, stopSeries } from '../../../../lib/flow/task-unit/repeat/commands';
 import { intervalSchedule,nextOccurrence, repeatUnit, ruleLabel } from '../../../../lib/flow/task-unit/repeat/engine';
+import {useFlows} from '../flows/FlowContext';
+import {originalWhen} from '../flows/run-model';
 import { describeOccurrence, projectRepeats, repeatHistory } from '../../../../lib/flow/task-unit/repeat/projection';
 import { RuleEditor, RepeatDialog } from './RuleEditor';
 import styles from './Repeat.module.css';
@@ -105,18 +107,19 @@ export function RepeatOccurrenceRow({store,repeat,day,occurrence,today=localToda
   </div>;
 }
 
-type ListProps={store:TuStore;from:string;to:string;unit?:TuUnit;folderId?:string|null;repeatId?:string;today?:string};
-export function RepeatList({store,from,to,unit,folderId,repeatId,today=localToday()}:ListProps){
+type ListProps={store:TuStore;omitFolders?:ReadonlyMap<string,unknown>;hiddenFolders?:ReadonlySet<string>;from:string;to:string;unit?:TuUnit;folderId?:string|null;repeatId?:string;today?:string};
+export function RepeatList({store,from,to,unit,folderId,repeatId,hiddenFolders,omitFolders,today=localToday()}:ListProps){
   const repeats=useSyncExternalStore(store.subscribe,store.getRepeats,store.getRepeats);
   const occurrences=useSyncExternalStore(store.subscribe,store.getOccurrences,store.getOccurrences);
-  const rows=useMemo(()=>projectRepeats(repeats,occurrences,from,to,today).filter(r=>(folderId===undefined||r.repeat.folder_id===folderId) &&
-    (!repeatId||r.repeat.id===repeatId) && (!unit||r.unit===unit)),[repeats,occurrences,from,to,unit,folderId,repeatId,today]);
+  const rows=useMemo(()=>projectRepeats(omitFolders?.size?repeats.filter(r=>!r.folder_id||!omitFolders.has(r.folder_id)):repeats,occurrences,from,to,today).filter(r=>(r.status!=='open'||!r.repeat.folder_id||!hiddenFolders?.has(r.repeat.folder_id))&&(folderId===undefined||r.repeat.folder_id===folderId) &&
+    (!repeatId||r.repeat.id===repeatId) && (!unit||r.unit===unit)),[repeats,occurrences,from,to,unit,folderId,repeatId,today,hiddenFolders,omitFolders]);
   return <>{rows.map(r=><RepeatOccurrenceRow key={r.repeat.id+r.day} store={store} repeat={r.repeat} day={r.day} occurrence={r.occurrence} today={today} projected={r}/>)}</>;
 }
 
 export function FolderRepeats({store,folderId,today=localToday()}:{store:TuStore;folderId:string|null;today?:string}){
   const repeats=useSyncExternalStore(store.subscribe,store.getRepeats,store.getRepeats);
   const occurrences=useSyncExternalStore(store.subscribe,store.getOccurrences,store.getOccurrences);
+  const flows=useFlows(),run=flows?.imports.find(i=>i.folderId===folderId&&!i.undone);
   const [editing,setEditing]=useState<{repeat:TuRepeat;day:string}|null>(null);
   const rows=useMemo(()=>{
     const history=repeatHistory(repeats,occurrences,today);
@@ -139,7 +142,8 @@ export function FolderRepeats({store,folderId,today=localToday()}:{store:TuStore
     }
     return [...cards.values()];
   },[repeats,occurrences,folderId,today]);
-  return <>{rows.map(({rule,row,active})=><section key={row.repeat.id+'|'+row.day} className={styles.folder}><h3>
+  function sourceWhen(id:string){const item=run?.items.find(i=>i.id===id);const step=item&&run?.flow.steps.find(s=>s.id===item.stepId);return step?'원래 '+originalWhen(step.when):'';}
+  return <>{rows.map(({rule,row,active})=><section key={row.repeat.id+'|'+row.day} className={styles.folder}>{sourceWhen(rule.id)&&<small>{sourceWhen(rule.id)}</small>}<h3>
     <button type="button" disabled={store.readOnly || !active} onClick={()=>setEditing({repeat:rule,day:row.day})}>{ruleLabel(rule.rule)}</button></h3>
     <RepeatOccurrenceRow store={store} {...row} today={today}/></section>)}
     {editing && <RuleEditor draft={{...getDraft(editing.repeat),start_date:editing.day,ends:remainingEnd(editing.repeat,editing.day)}} minDay={editing.day}

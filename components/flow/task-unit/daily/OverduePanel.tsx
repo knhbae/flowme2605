@@ -11,25 +11,28 @@ import { detachOps } from '../../../../lib/flow/task-unit/repeat/commands';
 import { repeatUnit } from '../../../../lib/flow/task-unit/repeat/engine';
 import { missedRepeats } from '../../../../lib/flow/task-unit/repeat/projection';
 import { DateSheet } from '../line/DateSheet';
+import {useFlows} from '../flows/FlowContext';
 import styles from './Daily.module.css';
 
-export function useOverdue(store:TuStore,today:string) {
+export function useOverdue(store:TuStore,today:string,paused?:ReadonlySet<string>) {
   const tasks=useWorkspaceTasks(store);
   const repeats=useSyncExternalStore(store.subscribe,store.getRepeats,store.getRepeats);
   const occurrences=useSyncExternalStore(store.subscribe,store.getOccurrences,store.getOccurrences);
   return useMemo(()=>{
     const missed:OverdueItem[]=[];
     for(const {repeat,day,occurrence} of missedRepeats(repeats,occurrences,today)){
+        if(repeat.folder_id&&paused?.has(repeat.folder_id))continue;
         const item=overdueItem({id:repeat.id,title:occurrence?.title_snapshot??repeat.title,
           do_date:day,do_unit:repeatUnit(repeat.rule),due_date:null,postpone_count:0},today,'repeat');
         if(item)missed.push(item);
     }
-    return overdueList(tasks,today,missed);
-  },[tasks,repeats,occurrences,today]);
+    return overdueList(paused?.size?tasks.filter(t=>!t.folder_id||!paused.has(t.folder_id)):tasks,today,missed);
+  },[tasks,repeats,occurrences,today,paused]);
 }
 export function OverduePanel({store,today,model}:{store:TuStore;today:string;model:ReturnType<typeof useOverdue>}) {
   const [older,setOlder]=useState(false),[menu,setMenu]=useState<string|null>(null),[picker,setPicker]=useState<string|null>(null);
   const [busy,setBusy]=useState(false),[notice,setNotice]=useState(''),[undo,setUndo]=useState<TuCommandUndoTarget|null>(null);
+  const flows=useFlows();
   const lock=useRef(false);
   const subscribe=useCallback((notify:()=>void)=>{
     const rows=store.subscribe(notify),status=store.subscribeStatus(notify);return ()=>{rows();status();};
@@ -64,14 +67,24 @@ export function OverduePanel({store,today,model}:{store:TuStore;today:string;mod
       setMenu(null);setPicker(null);
     }catch(error){setNotice(error instanceof RangeError?error.message:'변경을 저장하지 못했습니다.');}finally{lock.current=false;setBusy(false);}
   }
+  function moveAll(){
+    for(const item of model.items){
+      const row=item.kind==='task'&&store.getTask(item.id);
+      const max=row&&flows?.limit(row);
+      if(row&&max&&today>max&&flows?.move(row,{do_unit:'day',do_date:today,do_time:row.do_time}))return;
+    }
+    void run(()=>model.items.flatMap(item=>changes(item,{do_unit:'day',do_date:today,do_time:timeOf(item)})),'밀린 일을 오늘로 옮겼습니다.');
+  }
   function entry(item:OverdueItem) {
     const id=item.kind+item.id,primary=nextOverdueWhen(item,today);
+    const row=item.kind==='task'?store.getTask(item.id):null;
+    function move(when:TuWhen){if(row&&flows?.move(row,when)){setMenu(null);setPicker(null);return;}void run(()=>changes(item,when),'하는 때를 바꿨습니다.');}
     if(primary.do_unit==='day')primary.do_time=timeOf(item);
     const label={day:'오늘로',week:'이번 주로',month:'이번 달로',year:'올해로',none:'날짜 없이 두기'}[primary.do_unit];
     return <div key={id} className={styles.row}><div>{item.title}<small>{[
       item.kind==='repeat'?'놓친 회차':null,item.deadlineLate?'마감 지남':null,item.lateDays?item.lateDays+'일 밀림':null,
       item.postponed>=2?item.postponed+'번 미룸':null].filter(Boolean).join(' · ')}</small></div>
-      <div className={styles.actions}><button type="button" disabled={busy||store.readOnly} onClick={()=>void run(()=>changes(item,primary),'하는 때를 바꿨습니다.')}>{label}</button>
+      <div className={styles.actions}><button type="button" disabled={busy||store.readOnly} onClick={()=>move(primary)}>{label}</button>
         <button type="button" aria-label={item.title+' 밀린 일 메뉴'} aria-expanded={menu===id} disabled={store.readOnly || busy} onClick={()=>{setMenu(menu===id?null:id);setPicker(null);}}>…</button></div>
       {menu===id && <div className={styles.rowControls}><button type="button" onClick={()=>setPicker(picker===id?null:id)}>날짜 정하기</button>
         <button type="button" disabled={busy} onClick={()=>void run(()=>changes(item,{do_unit:'none',do_date:null,do_time:null}),'날짜 없이 두었습니다.')}>날짜 없이 두기</button>
@@ -83,13 +96,12 @@ export function OverduePanel({store,today,model}:{store:TuStore;today:string;mod
           }
           const row=store.getTask(item.id);return row?[{...head,kind:'task.set',group:'done',base:row.seq,value:{status:'skipped',percent:0,done_on:null}}]:[];
         },'안 하기로 했습니다.')}>안 하기</button></div>}
-      {menu===id && picker===id && <DateSheet value={item.date} when={{do_unit:item.unit,do_date:item.date,do_time:timeOf(item)}}
-        chooseWhen={when=>void run(()=>changes(item,when),'하는 때를 바꿨습니다.')}/>}
+      {menu===id && picker===id && <DateSheet maxDay={row&&flows?.limit(row)} onAnchor={row?.folder_id&&flows?()=>flows.openRun(row.folder_id!,'anchor'):undefined} value={item.date} when={{do_unit:item.unit,do_date:item.date,do_time:timeOf(item)}}
+        chooseWhen={move}/>}
     </div>;
   }
   return <section className={styles.overdue} aria-label="밀린 일"><h2>밀린 일 {model.total}개</h2>
-    {model.items.length>1 && <button type="button" disabled={busy||store.readOnly} onClick={()=>void run(()=>
-      model.items.flatMap(item=>changes(item,{do_unit:'day',do_date:today,do_time:timeOf(item)})),'밀린 일을 오늘로 옮겼습니다.')}>밀린 일을 모두 오늘로</button>}
+    {model.items.length>1 && <button type="button" disabled={busy||store.readOnly} onClick={moveAll}>밀린 일을 모두 오늘로</button>}
     {model.items.map(entry)}
     {!!model.older.length && <><button type="button" aria-expanded={older} onClick={()=>setOlder(!older)}>오래 밀린 일 {model.older.length}개</button>{older && model.older.map(entry)}</>}
     {notice && <p role="status">{notice} {canUndo && undo && <button type="button" disabled={busy || store.readOnly} onClick={()=>{
