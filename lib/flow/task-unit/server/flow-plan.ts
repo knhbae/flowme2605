@@ -18,7 +18,12 @@ export function planFlow(s:Snapshot,r:FlowWrite,published:FlowPublic|null,now=Da
   if('importId' in r){
     const i=s.imports.find(i=>i.id===r.importId);
     demand(i,'not-found');demand(i.seq===r.base,'stale');
-    if(r.kind==='import.again')createImport(s,p,i.flow_ref.flow,r,stamp);
+    if(r.kind==='import.again'){
+      const flow=i.flow_ref.flow;
+      demand(s.repeatableFlows.includes(flow.flowId),'not-found');
+      p.publication={id:flow.flowId,version:null};
+      createImport(s,p,flow,r,stamp);
+    }
     else editImport(s,p,i,r,stamp);
     return p;
   }

@@ -1,40 +1,20 @@
 'use client';
 import { useEffect,useRef,useState } from 'react';
 import type { AlphaAuthConfig } from '../../../../lib/flow/integrated-poc/alpha-auth/config';
-import { localToday,periodEnd } from '../../../../lib/flow/task-unit/compute/dates';
+import { localToday } from '../../../../lib/flow/task-unit/compute/dates';
 import { publicCalendarSource,publicMemo,resolveFlowSelection } from '../../../../lib/flow/task-unit/flow/projection';
 import type { FlowPublic,TakeChoice } from '../../../../lib/flow/task-unit/flow/types';
 import { buildPublicCalendar } from '../../../../lib/flow/task-unit/export/calendar';
 import { downloadText } from '../migration/client';
-import { choiceKey,datedStep,duration,freshChoice,normalizeChoice,recoverChoice,relative,resumeKey,safeSource,saveChoice,suggestedAnchor,visibleDate } from './choices';
+import { choiceKey,freshChoice,normalizeChoice,recoverChoice,resumeKey,saveChoice,suggestedAnchor } from './choices';
 import { useFlowAccess } from './Access';
 import { PastSteps } from './PastSteps';
 import { ImportFolder } from './ImportFolder';
+import {FlowReading} from './FlowReading';
+export {FlowReading} from './FlowReading';
 import './public.css';
 
 type View='read'|'anchor'|'scope'|'past'|'destination'|'memo'|'calendar'|'login'|'import';
-export function FlowReading({flow,anchor,today,children}:{flow:FlowPublic;anchor:string|null;today:string;children?:React.ReactNode}){
-  const url=safeSource(flow.source.url),span=duration(flow);
-  return <>
-    <header className="tuFlowHero"><h1>{flow.title}</h1>{flow.summary&&<p>{flow.summary}</p>}
-      <p>{flow.authorLabel} · 할 일 {flow.steps.length}개{span?' · '+span:''}</p>
-      {url?<a href={url} rel="noopener noreferrer" referrerPolicy="no-referrer">{flow.source.label||'원문'} ↗</a>:flow.source.label&&<p>{flow.source.label}</p>}
-    </header>
-    {children}
-    <ol className="tuFlowSteps">{flow.steps.map(step=>{
-      const date=datedStep(step,anchor),source=safeSource(step.sourceUrl);
-      let end:string|null=null;
-      try{end=periodEnd(step.when.unit,date);}catch{/* The out-of-range plan stays readable at its original relative time. */}
-      const timing=date?visibleDate(date,today)+(end&&end!==date?' ~ '+visibleDate(end,today):''):relative(step.when);
-      return <li key={step.id}><p className="tuFlowTiming">{timing}{step.time?' · '+step.time:''} {end&&end<today&&<small>이미 지난 일</small>}</p>
-        <h2>{step.title}</h2>{step.description&&<p>{step.description}</p>}
-        {step.completion&&<p>완료 기준 · {step.completion}</p>}
-        {!!step.subchecks.length&&<ul>{step.subchecks.map(s=><li key={s.id}>{s.title}</li>)}</ul>}
-        {step.caution&&<p>주의 · {step.caution}</p>}{source&&<a href={source} rel="noopener noreferrer" referrerPolicy="no-referrer">단계 원문 ↗</a>}
-      </li>;
-    })}</ol>
-  </>;
-}
 export function OutputPreview({format,flow,choice,today,back}:{format:'calendar'|'memo';flow:FlowPublic;choice:TakeChoice;today:string;back:()=>void}){
   const [omitted,setOmitted]=useState<string[]>([]),[result,setResult]=useState(''),[manual,setManual]=useState(false);
   const fallback=useRef<HTMLTextAreaElement>(null);

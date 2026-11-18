@@ -1,7 +1,7 @@
 -- Separately approved rollback. The stage 4 moved-account guard stays in place.
 begin;
 set local lock_timeout='2s';
-drop trigger flowme_tu_legacy_close_v1 on public.flowme_alpha_accounts;
+drop trigger if exists flowme_tu_legacy_close_v1 on public.flowme_alpha_accounts;
 drop function flowme_private.tu_legacy_close_guard_v1();
 drop function public.flowme_tu_legacy_original_v1();
 drop function public.flowme_tu_legacy_closed_v1();

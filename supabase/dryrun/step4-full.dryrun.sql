@@ -83,6 +83,9 @@ begin
   select r.entry->>'id' into strict second_review from jsonb_array_elements(frozen#>'{value,reviews}') r(entry) where r.entry->>'raw'='기기에서만 써 둔 폴더 글';
   file_before:=pg_temp.stage4_fixture_rpc('{"kind":"changes"}',ephemeral_key);
   review_cmd:=jsonb_build_object('kind','review','id',migration_key,'reviewId',first_review,'decision',jsonb_build_object('kind','keep'));
+  reply:=pg_temp.stage4_fixture_rpc(review_cmd||'{"decision":{"kind":"memo"}}'::jsonb,ephemeral_key);
+  if reply is distinct from '{"ok":false,"reason":"invalid"}'::jsonb
+    or file_before is distinct from pg_temp.stage4_fixture_rpc('{"kind":"changes"}',ephemeral_key) then raise exception 'device memo changed a task or the review';end if;
   reply:=pg_temp.stage4_fixture_rpc(review_cmd,ephemeral_key);
   if reply->'ok' is distinct from 'true'::jsonb or reply is distinct from pg_temp.stage4_fixture_rpc(review_cmd,ephemeral_key) then raise exception 'keep replay failed';end if;
   review_cmd:=review_cmd||jsonb_build_object('decision',jsonb_build_object('kind','day','day',today_day+1));

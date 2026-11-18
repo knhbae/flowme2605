@@ -23,7 +23,7 @@ test('stage7 checks actor, current session, age, choice, text, epoch and cursor 
     firstWrite=erase.indexOf('update flowme_private.tu_folders_v1'),mutation=erase.indexOf('delete from flowme_private.tu_accounts_v1'),final=erase.indexOf('tu_account_auth_final_v1();');
   assert.ok(erase.indexOf('lock table')<prepare&&prepare<hold&&hold<firstWrite&&firstWrite<mutation&&mutation<final&&erase.indexOf('insert into flowme_private.tu_erasure_receipts_v1')>final);
   for(const k of ['epoch','cursor','legacyRevision','sourceFence'])assert.ok(erase.includes("s->'"+k+"' is distinct from c->'"+k+"'"));
-  assert.match(erase,/now_ms-300000/);assert.match(erase,/exception when foreign_key_violation or insufficient_privilege/);
+  assert.match(erase,/between now_ms-300000 and now_ms\) is not true/);assert.match(dry,/missing issue time accepted/);assert.match(erase,/exception when foreign_key_violation or insufficient_privilege/);
   assert.match(erase,/tu_account_signature_v1\(actor::text,'delete'/);assert.match(up,/tu_account_signature_v1\('-','status'/);
 });
 test('stage7 prevents partial storage or shared-public deletion, preserves peers and exposes only digest/time for lost replies',()=>{

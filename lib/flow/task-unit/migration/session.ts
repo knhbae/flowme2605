@@ -8,7 +8,7 @@ export type ReviewDecision={kind:'keep'}|{kind:'memo'}|{kind:'day';day:string}|{
 export type SavedReview=Review & {state:'open'|'kept'|'resolved';source:'device'|'migration';resolution:ReviewDecision|null};
 export type MigrationInfo={
   state:'legacy'|'moved'|'returned';epoch:number;cursor:number;id:string|null;
-  movedCount?:number;openReviews?:number;returnUntil:string|null;canReturn:boolean;counts:MigrationPlan['counts']|null;
+  movedCount?:number;openReviews?:number;returnUntil:string|null;canReturn:boolean;legacyClosed?:boolean;counts:MigrationPlan['counts']|null;
 };
 export type MigrationResponse<T>={ok:true;value:T}|{ok:false;reason:string};
 export type MigrationRequest={kind:'source'|'info'|'archive'|'changes'}|

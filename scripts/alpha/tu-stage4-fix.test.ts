@@ -31,6 +31,13 @@ test('moved and unreadable state have distinct fail-closed outcomes, bounded DDL
   const up=read('migrations/'+guard),back=read('rollback/'+guard);
   for(const src of [up,back,guardCheck])assert.match(src,/^set local lock_timeout='2s';/m);
   assert.match(up,/security definer set search_path='' set row_security=off/);
+  const preflight=up.slice(0,up.indexOf('create function flowme_private.tu_legacy_guard_v1'));
+  assert.match(preflight,/row_security_active\('flowme_private\.tu_accounts_v1'::regclass\)/);
+  assert.match(preflight,/a\.owner_id is null and a\.state='moved' limit 0 for share/);
+  assert.match(full,/device memo changed a task or the review/);
+  const diagnostic=read('migrations/'+main).split("elsif action='legacy-write-state'")[1].split("elsif action='source'")[0];
+  for(const check of ['r.rolbypassrls','has_schema_privilege','has_column_privilege','has_any_column_privilege','p.proowner',"g.tgenabled in ('O','A')","a.owner_id=actor"])
+    assert.ok(diagnostic.includes(check));
   assert.match(up,/row_security_active\('flowme_private\.tu_accounts_v1'::regclass\) then\s+raise exception using errcode='TU005',message='legacy-guard-unavailable'/);
   assert.match(up,/errcode='TU004',message='legacy-write-blocked'/);assert.match(up,/exception when insufficient_privilege then raise/);
   assert.match(back,/where a\.state='moved'/);assert.doesNotMatch(back,/join flowme_private\.tu_migrations/);
@@ -53,7 +60,12 @@ test('colliding device line numbers create independent notes; kept, repeated and
   const archive=await repo.read('archive');assert.ok(archive.ok);const reviews=(archive.value as MigrationArchive).reviews;
   const [day,folder]=f.deviceLines.map(line=>reviews.find(r=>r.source==='device'&&r.raw===line.raw)!.id);
   const decide=(reviewId:string,decision:ReviewDecision)=>repo.action({kind:'review',id,reviewId,decision});
+  const before=structuredClone(backend.inspectMigration(owner));
+  assert.deepEqual(await decide(day,{kind:'memo'}),{ok:false,reason:'invalid'});
+  assert.deepEqual(backend.inspectMigration(owner),before);
+  assert.deepEqual(await repo.read('archive'),archive);
   const kept=await decide(day,{kind:'keep'});assert.ok(kept.ok);assert.deepEqual(await decide(day,{kind:'keep'}),kept);
+  assert.deepEqual(await decide(day,{kind:'memo'}),{ok:false,reason:'invalid'});
   const placed=await decide(day,{kind:'day',day:'2099-11-25'});assert.ok(placed.ok);
   assert.deepEqual(await decide(day,{kind:'day',day:'2099-11-25'}),placed);
   assert.deepEqual(await decide(day,{kind:'keep'}),{ok:false,reason:'review-changed'});

@@ -29,7 +29,7 @@ export function memoryFlow(repo:TuMemoryBackend,owner:string,request:unknown,now
 }
 export function createFlowHandler(env:Env,fetcher:typeof fetch=fetch,local?:TuMemoryBackend){
   return async(request:Request)=>{
-    if(env.FLOWME_ALPHA_TU!=='enabled')return new Response(null,{status:404,headers});
+    if(env.FLOWME_ALPHA_TU!=='enabled'||env.FLOWME_ALPHA_TU_PUBLIC!=='enabled')return new Response(null,{status:404,headers});
     const url=new URL(request.url),memory=env.FLOWME_ALPHA_TU_BACKEND==='memory',config=memory?null:readAlphaAuthConfig(env);
     if(!memory&&!config)return failure('unavailable',503);
     if(request.method!=='POST'||url.search||request.headers.get('content-type')?.split(';')[0].trim().toLowerCase()!=='application/json')return failure('invalid');

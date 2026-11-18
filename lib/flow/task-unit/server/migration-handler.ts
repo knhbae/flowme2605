@@ -6,6 +6,7 @@ import { localFixtureOrigin } from './tasks-handler';
 import { validMigrationRequest } from './migration-request';
 import { readTuJson } from './validate-batch';
 import { runMigration, type MigrationRepository } from './migration-service';
+import { legacyCloseActive } from '../legacy-close/gate';
 
 type Env=Record<string,string|undefined>;
 const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'};
@@ -13,7 +14,7 @@ const bad=(reason:string,status:number)=>Response.json({ok:false,reason},{header
 const failed=(reason:string)=>({ok:false as const,reason});
 const uid=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 const readNames={source:'source',info:'info',archive:'archive',changes:'changes'} as const;
-export function createMigrationHandler(env:Env,fetcher:typeof fetch=fetch,fixture?: (owner:string)=>MigrationRepository) {
+export function createMigrationHandler(env:Env,fetcher:typeof fetch=fetch,fixture?: (owner:string,legacyClosed:boolean)=>MigrationRepository) {
   return async(request:Request):Promise<Response>=>{
     if(env.FLOWME_ALPHA_TU!=='enabled')return new Response(null,{status:404,headers});
     const url=new URL(request.url), memory=env.FLOWME_ALPHA_TU_BACKEND==='memory',config=memory?null:readAlphaAuthConfig(env);
@@ -29,7 +30,7 @@ export function createMigrationHandler(env:Env,fetcher:typeof fetch=fetch,fixtur
       if(memory){
         const match=/^Bearer tu-local-fixture\.(00000000-0000-4000-8000-[0-9a-f]{12})$/.exec(authorization);
         if(!match)return bad('unauthenticated',401);
-        owner=match[1];repo=(fixture??(await import('./migration-memory')).localMigrationRepository)(owner);
+        owner=match[1];repo=(fixture??(await import('./migration-memory')).localMigrationRepository)(owner,await legacyCloseActive(env,request.headers));
       } else {
         if(!config||authorization.startsWith('Bearer tu-local-fixture.'))return bad('unauthenticated',401);
         const call=(path:string,payload?:object)=>fetcher(config.url+path,{method:payload?'POST':'GET',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(30000),

@@ -1,5 +1,6 @@
 import {useState} from 'react';
 import {RepeatImport} from '../flow-public/RepeatImport';
+import {FlowReading} from '../flow-public/FlowReading';
 import {publicFlowPath,type FlowTransport,type ShareBase} from './FlowContext';
 import type {FlowImport,FlowState,OwnedFlow} from '../../../../lib/flow/task-unit/flow/api';
 import type {FlowDraft} from '../../../../lib/flow/task-unit/flow/types';
@@ -12,7 +13,7 @@ import {ruleLabel} from '../../../../lib/flow/task-unit/repeat/engine';
 import {isTuDate} from '../../../../lib/flow/task-unit/compute/dates';
 
 export type FlowScreen={kind:'library'}|{kind:'author-start';folderId:string}|{kind:'edit';id?:string;folderId:string;draft:FlowDraft}|
-  {kind:'owned'|'publish'|'withdraw'|'discard';id:string}|{kind:'run'|'anchor'|'resume'|'undo'|'again';folderId:string}|
+  {kind:'owned'|'publish'|'withdraw'|'discard';id:string}|{kind:'run'|'anchor'|'resume'|'undo'|'again'|'copy';folderId:string}|
   {kind:'move';folderId:string;taskId:string;day:string;time:string|null};
 type Props={base:ShareBase;screen:FlowScreen;owner:string;call:FlowTransport;store:TuStore;state:FlowState;today:string;show:(s:FlowScreen)=>void;send:SendCommand;close:()=>void;busy:boolean;say:(s:string)=>void};
 export function FlowManager(p:Props){
@@ -45,7 +46,7 @@ function Owned({flow:f,screen,show,send,busy,base}:Props&{flow:OwnedFlow}){
     <p>{screen.kind==='withdraw'?'새로 가져갈 수 없게 됩니다. 이미 가져간 사람의 폴더는 그대로 남습니다.':'폴더의 할 일과 이미 공개한 판은 그대로 남습니다.'}</p>
     <button disabled={busy} onClick={()=>void send({kind:screen.kind==='withdraw'?'flow.withdraw':'draft.discard',flowId:f.id,base:f.seq}).then(r=>{if(r)show({kind:'library'});})}>{screen.kind==='withdraw'?'공개 내리기':'초안 버리기'}</button><button onClick={back}>취소</button></>;
   return <><h2>{data.title}</h2><p>{f.draft?'초안 '+f.draft.number+'판':f.archived?'공개 내림':f.published?.number+'판 공개 중'}</p>
-    {f.published&&!f.archived&&<a href={publicFlowPath(base,f.id,f.published.versionId)}>공개 페이지 보기</a>}
+    {f.published&&!f.archived&&<a href={publicFlowPath(base,f.id)}>공개 페이지 보기</a>}
     {f.draft?<><button onClick={()=>show({kind:'edit',folderId:f.folderId,id:f.id,draft:pickDraft(f.draft!)})}>초안 고치기</button>
       <button onClick={()=>show({kind:'publish',id:f.id})}>공개하기</button><button onClick={()=>show({kind:'discard',id:f.id})}>초안 버리기</button></>:
       <button onClick={()=>show({kind:'edit',id:f.id,folderId:f.folderId,draft:pickDraft(data)})}>새 판으로 다시 내기</button>}
@@ -55,12 +56,13 @@ function Owned({flow:f,screen,show,send,busy,base}:Props&{flow:OwnedFlow}){
 export function pickDraft(source:FlowDraft):FlowDraft{
   const {title,summary,source:credit,authorLabel,steps,anchor}=source;return {title,summary,authorLabel,steps,anchor,source:credit};
 }
-function Imported({item,screen,store,today,send,show,busy,close,say,owner,call,base}:Props&{item:FlowImport}){
+function Imported({item,screen,store,today,send,show,busy,close,say,owner,call}:Props&{item:FlowImport}){
   const [anchor,setAnchor]=useState(item.anchor??today);
   const lines=importLines(item,store.getTasks(),store.getRepeats());
   const ref={importId:item.id,base:item.seq};
   const run=()=>show({kind:'run',folderId:item.folderId});
-  if(screen.kind==='again')return <RepeatImport entry={item} {...{owner,call,today}} onBack={run}/>;
+  if(screen.kind==='copy')return <><p>가져온 {item.flow.number}판</p><FlowReading flow={item.flow} anchor={item.anchor} today={today}/><button onClick={run}>돌아가기</button></>;
+  if(screen.kind==='again'&&item.canRepeat)return <RepeatImport entry={item} {...{owner,call,today}} onBack={run}/>;
   if(screen.kind==='anchor'||screen.kind==='resume'){
     const resume=screen.kind==='resume';let preview:ReturnType<typeof anchorPreview>|null=null;
     if(isTuDate(anchor)){try{preview=anchorPreview(lines,anchor,today,resume);}catch{/* Dates outside the supported calendar cannot be submitted. */}}
@@ -84,13 +86,12 @@ function Imported({item,screen,store,today,send,show,busy,close,say,owner,call,b
   }
   if(screen.kind==='undo')return <><h2>가져오기를 되돌릴까요?</h2><p>그대로 둔 할 일은 복구함으로 보냅니다. 고쳤거나 끝낸 일과 직접 추가한 일은 남습니다.</p>
     <button disabled={busy} onClick={()=>void send({kind:'import.undo',...ref}).then(r=>{if(r){say('가져오기를 되돌렸습니다. '+(r.kept??0)+'개를 남겼습니다.');close();}})}>가져오기 되돌리기</button><button onClick={run}>취소</button></>;
-  const link=publicFlowPath(base,item.flowId,item.versionId);
-  return <><h2>가져온 Flow</h2><p>{item.flow.title} · {item.flow.number}판</p><a href={link}>가져온 판 보기</a>
+  return <><h2>가져온 Flow</h2><p>{item.flow.title} · {item.flow.number}판</p><button onClick={()=>show({kind:'copy',folderId:item.folderId})}>가져온 판 보기</button>
     {item.pausedAt?<button onClick={()=>show({kind:'resume',folderId:item.folderId})}>다시 시작하기</button>:<>
       <button onClick={()=>show({kind:'anchor',folderId:item.folderId})}>기준일 바꾸기</button>
       <button disabled={busy} onClick={()=>void send({kind:'import.pause',...ref}).then(r=>{if(r){say('잠시 멈췄습니다. 남은 일은 폴더에서 볼 수 있습니다.');close();}})}>잠시 멈추기</button></>}
     {item.pushChoice&&<button disabled={busy} onClick={()=>void send({kind:'import.resetPush',...ref}).then(r=>{if(r)say('다음에 미룰 때 다시 묻습니다.');})}>미룰 때 다시 묻기</button>}
-    <button onClick={()=>show({kind:'again',folderId:item.folderId})}>한 번 더 하기</button>
+    {item.canRepeat?<button onClick={()=>show({kind:'again',folderId:item.folderId})}>한 번 더 하기</button>:<p>공개가 끝나서 새 폴더로 다시 가져올 수 없습니다.</p>}
     <button onClick={()=>show({kind:'undo',folderId:item.folderId})}>가져오기 되돌리기</button></>;
 }
 

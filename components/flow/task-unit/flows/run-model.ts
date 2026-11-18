@@ -1,5 +1,5 @@
 import {addDays,daysBetween,periodEnd} from '../../../../lib/flow/task-unit/compute/dates';
-import {stepDate} from '../../../../lib/flow/task-unit/flow/projection';
+import {shiftedPlacement,stepPlacement} from '../../../../lib/flow/task-unit/flow/projection';
 import type {FlowImport} from '../../../../lib/flow/task-unit/flow/api';
 import type {FlowStep} from '../../../../lib/flow/task-unit/flow/types';
 import type {TuFolder,TuTask,TuRepeat,TuUnit} from '../../../../lib/flow/task-unit/model/types';
@@ -28,16 +28,15 @@ export function importLines(item:FlowImport,tasks:readonly TuTask[],repeats:read
     const definition=steps.get(link.stepId);
     if(!definition)return [];
     const t=byTask.get(link.id),r=byRepeat.get(link.id);
-    if(t&&!t.deleted_at&&!t.parent_id&&t.folder_id===item.folderId)return [{...definition,id:t.id,title:t.title,day:t.do_date,open:t.status==='open',manual:t.moved_by_hand,kind:link.kind,seq:t.seq,createdSeq:link.createdSeq}];
-    if(r&&!r.deleted_at&&r.folder_id===item.folderId)return [{...definition,id:r.id,title:r.title,day:r.start_date,open:!r.stopped_on,manual:r.ext.moved_by_hand===true,kind:link.kind,seq:r.seq,createdSeq:link.createdSeq}];
+    if(t&&!t.deleted_at&&!t.parent_id&&t.folder_id===item.folderId)return [{...definition,id:t.id,title:t.title,day:t.do_date,unit:t.do_unit,open:t.status==='open',manual:t.moved_by_hand,kind:link.kind,seq:t.seq,createdSeq:link.createdSeq}];
+    if(r&&!r.deleted_at&&r.folder_id===item.folderId)return [{...definition,id:r.id,title:r.title,day:r.start_date,unit:definition.step.when.unit,open:!r.stopped_on,manual:r.ext.moved_by_hand===true,kind:link.kind,seq:r.seq,createdSeq:link.createdSeq}];
     return [];
   });
 }
 type ImportLines=ReturnType<typeof importLines>;
 export function anchorPreview(lines:ImportLines,anchor:string,today:string,resume:boolean){
   return lines.filter(l=>l.open&&(resume||!l.manual)).map(line=>{
-    const next=stepDate(line.step,anchor);
-    const clamped=!!next && next<today;
+    const {date:next,past:clamped}=stepPlacement(line.step,anchor,today);
     return {...line,next:clamped?today:next,clamped};
   });
 }
@@ -48,8 +47,8 @@ export function pushPreview(item:FlowImport,lines:ImportLines,id:string,day:stri
   const later=lines.filter(l=>l.open&&l.day&&l.order>target.order);
   if(!later.some(l=>l.day!<=day))return null;
   const shifted=later.map(l=>{
-    const next=addDays(l.day!,delta);
-    return {...l,next:item.flow.anchor==='last'&&item.anchor&&next>item.anchor?item.anchor:next,clamped:!!(item.flow.anchor==='last'&&item.anchor&&next>item.anchor)};
+    const {date:next,clamped}=shiftedPlacement(l.unit,l.day!,delta,item.flow.anchor==='last'?item.anchor:null);
+    return {...l,next,clamped};
   });
   return {delta,shifted};
 }

@@ -1,6 +1,16 @@
 -- Apply after the stage 4 migration RPC and before enabling the migration screen.
 begin;
 set local lock_timeout='2s';
+-- CREATE FUNCTION below makes the installing role its definer. Exercise the exact
+-- locked read without touching any account before attaching a trigger to legacy writes.
+do $preflight$
+begin
+  if pg_catalog.row_security_active('flowme_private.tu_accounts_v1'::regclass) then
+    raise exception 'Legacy guard owner must be able to bypass RLS on tu_accounts_v1';
+  end if;
+  perform 1 from flowme_private.tu_accounts_v1 a where a.owner_id is null and a.state='moved' limit 0 for share;
+end;
+$preflight$;
 create function flowme_private.tu_legacy_guard_v1()
 returns trigger language plpgsql volatile security definer set search_path='' set row_security=off
 as $guard$

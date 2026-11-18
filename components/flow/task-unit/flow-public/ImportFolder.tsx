@@ -22,7 +22,7 @@ function errorText(error:unknown){
   if(['not-enabled','not-moved'].includes(reason))return '내 공간에서 새 할 일 화면으로 옮긴 뒤 가져올 수 있습니다.';
   if(['folder-name','duplicate-folder'].includes(reason))return '같은 이름의 폴더가 있습니다. 폴더 이름을 바꿔 주세요.';
   if(reason==='stale'||reason==='epoch-mismatch')return '다른 기기에서 상태가 바뀌었습니다. 최신 내용을 확인한 뒤 다시 선택해 주세요.';
-  if(reason==='not-found')return '공개 판이나 가져온 폴더를 찾을 수 없습니다.';
+  if(reason==='not-found')return '이 판을 가져올 수 없습니다. 공개 링크를 다시 열어 최신 판을 확인해 주세요.';
   if(reason==='limit')return '가져올 수 있는 항목 수를 넘었습니다. 범위를 줄여 주세요.';
   return '요청 결과를 확인하지 못했습니다. 다시 확인해 주세요.';
 }

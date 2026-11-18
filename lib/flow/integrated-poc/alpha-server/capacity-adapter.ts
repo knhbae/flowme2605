@@ -6,6 +6,7 @@ import { signAlphaCommand } from './command-proof';
 import { executeCapacityM3, readCapacityM3Response } from './capacity-m3';
 import { alphaInternalMediaRequest } from './request-origin';
 import type { AlphaServerCall } from './social-context';
+import { readLegacyWriteReply } from '../../task-unit/server/legacy-write-rejection';
 
 /** Select before requests, never in response to RPC errors. On-demand keeps the
  * existing signed writer/explicit backup; checkpoint is a separate local opt-in. */
@@ -28,8 +29,7 @@ export async function executeAlphaCapacityCommand(input: {
       // SQL bounds it separately; canonicalJson would silently shrink that cap.
       const text = JSON.stringify(request);
       const response = await call('/rest/v1/rpc/flowme_alpha_capacity_m3_v1', { request_text: text, proof: signAlphaCommand(owner, text, key) });
-      if (!response.ok) return { ok: false, reason: response.status === 401 || response.status === 403 ? 'unauthenticated' : 'unavailable' };
-      return readCapacityM3Response(response);
+      return readLegacyWriteReply(response, call, command.requestId, env, readCapacityM3Response);
     },
     resolveMedia: async id => {
       const response = await media(alphaInternalMediaRequest(origin, id, authorization, env.FLOWME_ALPHA_HOSTING === 'render-trial-v1'));

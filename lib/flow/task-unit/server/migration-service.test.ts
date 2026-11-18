@@ -107,6 +107,15 @@ test('Stage4 14-day return expires at the server while the original remains read
   assert.deepEqual(await f.run({kind:'return',id:req.id,expectedCursor:exp.cursor,exportDigest:exp.digest}),{ok:false,reason:'return-expired'});
   assert.deepEqual(value<MigrationArchive>(await f.run({kind:'archive'})).documents.find(d=>d.id===f.id)?.lines.map(l=>l.text),f.raw);
 });
+test('a move after global closure keeps its archive but cannot return even with a fresh matching export',async()=>{
+  const f=fixture(),repo=f.memory.repo(f.owner,true),request=await f.prepare();
+  const head=value<MigrationInfo>(await runMigration(request,repo));
+  assert.equal(head.canReturn,false);assert.equal(head.legacyClosed,true);
+  const file=value<MigrationChanges>(await runMigration({kind:'changes'},repo));
+  assert.deepEqual(await runMigration({kind:'return',id:request.id,expectedCursor:file.cursor,exportDigest:file.digest},repo),{ok:false,reason:'return-closed'});
+  assert.equal(value<MigrationInfo>(await repo.read('info')).state,'moved');
+  assert.ok(value<MigrationArchive>(await repo.read('archive')).documents.some(d=>d.id===f.id));
+});
 test('Stage4 requests reject client-supplied owners, projections, negative cursors and invalid local text',async()=>{
   const f=fixture(),req=await f.prepare();
   assert(validMigrationRequest(req));

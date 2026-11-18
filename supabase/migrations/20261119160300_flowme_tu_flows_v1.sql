@@ -1,6 +1,6 @@
 -- Stage 6. The publishable read remains inaccessible to anon until separate approval.
 begin;
-set local lock_timeout='5s';
+set local lock_timeout='2s';
 create table flowme_private.tu_flows_v1 (
  owner_id uuid not null references flowme_private.tu_accounts_v1(owner_id) on delete cascade,
  id text not null check(id ~ '^flow-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$'),
@@ -53,7 +53,8 @@ as $pub$
         from jsonb_each(j.s#>'{repeat,rule}') k where k.key in ('freq','interval','weekdays','month_day','nth','month','period_only'))) end
     ) order by j.n) from jsonb_array_elements(v.steps) with ordinality j(s,n)),'[]'::jsonb))
  from flowme_private.tu_flows_v1 h join flowme_private.tu_flow_versions_v1 v on v.owner_id=h.owner_id and v.flow_id=h.id
- where h.id=source_flow and not h.archived and h.current_version_id is not null and v.status='published' and v.id=coalesce(source_version,h.current_version_id);
+ where h.id=source_flow and not h.archived and v.status='published' and v.id=h.current_version_id
+   and (source_version is null or source_version=v.id);
 $pub$;
 revoke all on function flowme_private.tu_flow_project_v1(text,text) from public,anon,authenticated,service_role;
 create function flowme_private.tu_flow_public_v1(flow_id text,version_id text) returns jsonb language sql stable security definer set search_path='' set row_security=off
@@ -73,6 +74,8 @@ begin
   'heads',coalesce((select jsonb_agg(to_jsonb(r)-'owner_id' order by r.seq) from flowme_private.tu_flows_v1 r where r.owner_id=actor),'[]'::jsonb),
   'versions',coalesce((select jsonb_agg(to_jsonb(r)-'owner_id' order by r.seq) from flowme_private.tu_flow_versions_v1 r where r.owner_id=actor),'[]'::jsonb),
   'imports',coalesce((select jsonb_agg(to_jsonb(r)-'owner_id' order by r.seq) from flowme_private.tu_flow_imports_v1 r where r.owner_id=actor and jsonb_typeof(r.flow_ref->'flow')='object'),'[]'::jsonb),
+  'repeatableFlows',coalesce((select jsonb_agg(h.id) from flowme_private.tu_flows_v1 h where not h.archived and h.current_version_id is not null
+    and exists(select 1 from flowme_private.tu_flow_imports_v1 r where r.owner_id=actor and r.flow_ref#>>'{flow,flowId}'=h.id)),'[]'::jsonb),
   'folders',coalesce((select jsonb_agg(to_jsonb(r)-'owner_id' order by r.seq) from flowme_private.tu_folders_v1 r where r.owner_id=actor),'[]'::jsonb),
   'tasks',coalesce((select jsonb_agg(to_jsonb(r)-'owner_id' order by r.seq) from flowme_private.tu_tasks_v1 r where r.owner_id=actor),'[]'::jsonb),
   'repeats',coalesce((select jsonb_agg(to_jsonb(r)-'owner_id' order by r.seq) from flowme_private.tu_repeats_v1 r where r.owner_id=actor),'[]'::jsonb),
@@ -101,7 +104,8 @@ begin
  select k.secret_key into secret_bytes from flowme_private.alpha_command_signing_keys_v1 k where k.id;
  if secret_bytes is null or encode(extensions.hmac(convert_to(actor::text||E'\nflowme-tu-flow/1\n'||command_text,'UTF8'),secret_bytes,'sha256'),'hex')<>proof then return '{"ok":false,"reason":"invalid"}';end if;
  c:=command_text::jsonb;p:=c->'plan';data_rows:=p->'rows';request_hash:=c->>'hash';receipt_key:='flow-action-'||(c->>'requestId');
- if (c->>'requestId') !~ '^[A-Za-z0-9_-]{1,140}$' or request_hash !~ '^[0-9a-f]{64}$' or (c->>'kind') not in
+ if coalesce(c->>'requestId','') !~ '^[A-Za-z0-9_-]{1,140}$' or coalesce(request_hash,'') !~ '^[0-9a-f]{64}$'
+ or p->>'to' is null or coalesce(c->>'kind','') not in
  ('draft.create','draft.save','draft.discard','flow.publish','flow.withdraw','import.create','import.again','import.pause','import.resume','import.anchor','import.move','import.undo','import.restore','import.resetPush')
  then return '{"ok":false,"reason":"invalid"}';end if;
  select a.* into account_row from flowme_private.tu_accounts_v1 a where a.owner_id=actor for update;
@@ -115,10 +119,13 @@ begin
  end if;
  next_seq:=(p->>'to')::bigint;
  if account_row.seq is distinct from (p->>'from')::bigint or next_seq<=account_row.seq then return '{"ok":false,"reason":"stale"}';end if;
- if c->>'kind'='import.create' then
+ if c->>'kind' in ('import.create','import.again') then
   key_flow:=p#>>'{publication,id}';key_ver:=p#>>'{publication,version}';
-  perform 1 from flowme_private.tu_flows_v1 h where h.id=key_flow and not h.archived and h.current_version_id is not null for share;
-  if not found or flowme_private.tu_flow_project_v1(key_flow,key_ver) is null then return '{"ok":false,"reason":"not-found"}';end if;
+  -- Lock the source through commit. A repeated run uses the importer's private copy while its source is public.
+  perform 1 from flowme_private.tu_flows_v1 h join flowme_private.tu_flow_versions_v1 v
+    on v.flow_id=h.id and v.id=h.current_version_id and v.status='published'
+    where h.id=key_flow and not h.archived and (c->>'kind'='import.again' or h.current_version_id=key_ver) for share of h;
+  if not found then return '{"ok":false,"reason":"not-found"}';end if;
  end if;
  delete from flowme_private.tu_flow_versions_v1 v where v.owner_id=actor and v.status='draft'
   and v.id in (select jsonb_array_elements_text(p->'removedDrafts'));

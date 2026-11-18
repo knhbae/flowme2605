@@ -1,0 +1,14 @@
+# Keep the handoff SQL and its embedded installation and restore bodies byte-stable.
+supabase/dryrun/tu-all-rehearsal.dryrun.sql text eol=lf
+supabase/dryrun/tu-rehearsal-fixtures.sql.inc text eol=lf
+supabase/operator/tu-backup-restore.sql text eol=lf
+supabase/migrations/20261118132420_flowme_tu_stage2.sql text eol=lf
+supabase/migrations/20261118135916_flowme_tu_stage3.sql text eol=lf
+supabase/migrations/20261118143816_flowme_tu_stage3_fix.sql text eol=lf
+supabase/migrations/20261118142210_flowme_tu_send_stop_v1.sql text eol=lf
+supabase/migrations/20261118144806_flowme_tu_migration_v1.sql text eol=lf
+supabase/migrations/20261118144807_flowme_tu_legacy_guard_v1.sql text eol=lf
+supabase/migrations/20261118152537_flowme_tu_backup_v1.sql text eol=lf
+supabase/migrations/20261119160300_flowme_tu_flows_v1.sql text eol=lf
+supabase/migrations/20261119164000_flowme_tu_account_erase_v1.sql text eol=lf
+supabase/migrations/20261119164500_flowme_tu_legacy_close_v1.sql text eol=lf

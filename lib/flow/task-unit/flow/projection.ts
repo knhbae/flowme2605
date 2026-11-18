@@ -1,4 +1,6 @@
 import { addDays,isTuDate,periodEnd,startOfWeek } from '../compute/dates';
+import { periodStart } from '../compute/workspace';
+import type {TuUnit} from '../model/types';
 import type { PublicCalendarSource,PublicCalendarStep } from '../export/calendar';
 import { ruleLabel } from '../repeat/engine';
 import type { FlowDraft,FlowPublic,FlowSelection,FlowStep,ResolvedFlowStep,TakeChoice } from './types';
@@ -15,14 +17,22 @@ export function stepDate(step:FlowStep,anchor:string|null):string|null {
   return month.toISOString().slice(0,10);
 }
 
+export function stepPlacement(step:FlowStep,anchor:string|null,today:string){
+  const date=stepDate(step,anchor),end=periodEnd(step.when.unit,date);
+  return {date,past:end!==null&&end<today};
+}
+
+export function shiftedPlacement(unit:TuUnit,current:string,delta:number,limit:string|null){
+  const shifted=addDays(current,delta);
+  const clamped=limit!==null&&shifted>limit;
+  const day=clamped?limit:shifted;
+  return {date:unit==='week'||unit==='month'||unit==='year'?periodStart(unit,day):day,clamped};
+}
+
 function selection(flow:FlowDraft,choice:TakeChoice,today:string){
   if(!isTuDate(today)||choice.anchor!==null&&!isTuDate(choice.anchor))throw RangeError('invalid date');
   const selected=new Set(choice.selected);
-  const rows=flow.steps.filter(s=>selected.has(s.id)).map(step=>{
-    const date=stepDate(step,choice.anchor);
-    const end=periodEnd(step.when.unit,date);
-    return {step,date,past:!!end&&end<today};
-  });
+  const rows=flow.steps.filter(s=>selected.has(s.id)).map(step=>({step,...stepPlacement(step,choice.anchor,today)}));
   if(selected.size!==choice.selected.length||rows.length!==selected.size)throw RangeError('invalid selection');
   return rows;
 }

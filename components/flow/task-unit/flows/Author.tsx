@@ -8,7 +8,7 @@ import type {FlowCommand,SendCommand} from './FlowContext';
 import {originalWhen} from './run-model';
 
 export function signableDraft(store:TuStore,folderId:string,anchor:'first'|'last'){
-  return {...folderDraft({tasks:[...store.getTasks()],folders:[...store.getFolders()],dayRecords:[],repeats:[...store.getRepeats()]},folderId,anchor),authorLabel:store.getSettings().displayName};
+  return folderDraft({tasks:[...store.getTasks()],folders:[...store.getFolders()],dayRecords:[],repeats:[...store.getRepeats()]},folderId,anchor);
 }
 export function editDraftStep(draft:FlowDraft,id:string,change:Partial<FlowStep>):FlowDraft{
   return {...draft,steps:draft.steps.map(step=>step.id===id?{...step,...change}:step)};

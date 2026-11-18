@@ -15,6 +15,7 @@ do $fixture$
 declare
  owner_a uuid:=gen_random_uuid();owner_b uuid:=gen_random_uuid();session_a uuid:=gen_random_uuid();
  ephemeral_key bytea:=extensions.gen_random_bytes(32);f text:='flow-'||gen_random_uuid();v text:='fver-'||gen_random_uuid();
+ v2 text:='fver-'||gen_random_uuid();
  cmd jsonb;h jsonb;ver jsonb;data_rows jsonb;plan jsonb;read_result jsonb;stamp timestamptz:=now();blocked boolean:=false;
 begin
  if exists(select 1 from flowme_private.alpha_command_signing_keys_v1) then raise exception 'disposable database with empty signing table required';end if;
@@ -31,6 +32,11 @@ begin
    'repeats','[]'::jsonb,'imports','[]'::jsonb);
  plan:=jsonb_build_object('epoch',1,'from',0,'to',2,'rows',data_rows,'removedDrafts','[]'::jsonb,'outcome',jsonb_build_object('flowId',f,'versionId',v));
  cmd:=jsonb_build_object('requestId','draft','hash',repeat('1',64),'kind','draft.create','plan',plan);
+ if pg_temp.flow_test_call(cmd-'requestId',ephemeral_key)->>'reason' is distinct from 'invalid'
+   or pg_temp.flow_test_call(cmd-'kind',ephemeral_key)->>'reason' is distinct from 'invalid'
+   or pg_temp.flow_test_call(cmd-'hash',ephemeral_key)->>'reason' is distinct from 'invalid'
+   or pg_temp.flow_test_call(cmd#-'{plan,to}',ephemeral_key)->>'reason' is distinct from 'invalid'
+   then raise exception 'incomplete signed command accepted';end if;
  if pg_temp.flow_test_call(cmd,ephemeral_key)->>'ok' is distinct from 'true' then raise exception 'draft rejected';end if;
  if pg_temp.flow_test_call(cmd,ephemeral_key)->>'replay' is distinct from 'true' then raise exception 'receipt lost';end if;
  if flowme_private.tu_flow_project_v1(f,null) is not null then raise exception 'draft published';end if;
@@ -47,6 +53,22 @@ begin
  read_result:=flowme_private.tu_backup_document_v1();
  if read_result->>'format' is distinct from 'flowme-tu-backup/2' or (select count(*) from jsonb_each(read_result->'tables'))<>15
   or read_result#>>'{counts,tu_flow_versions_v1}' is distinct from '1' then raise exception 'backup row set';end if;
+ -- Current-edition check: publish a second draft through the signed RPC, then call the public reader as its owner.
+ ver:=ver||jsonb_build_object('id',v2,'number',2,'status','draft','title','second fixture','published_at',null,'seq',5);
+ h:=h||jsonb_build_object('seq',6);
+ plan:=plan||jsonb_build_object('from',4,'to',6,'rows',data_rows||jsonb_build_object('heads',jsonb_build_array(h),'versions',jsonb_build_array(ver)),
+   'outcome',jsonb_build_object('flowId',f,'versionId',v2));
+ cmd:=cmd||jsonb_build_object('requestId','draft2','kind','draft.create','hash',repeat('3',64),'plan',plan);
+ if pg_temp.flow_test_call(cmd,ephemeral_key)->>'ok' is distinct from 'true' then raise exception 'second draft rejected';end if;
+ h:=h||jsonb_build_object('seq',8,'current_version_id',v2);
+ ver:=ver||jsonb_build_object('status','published','seq',7,'published_at',stamp);
+ plan:=plan||jsonb_build_object('from',6,'to',8,'rows',data_rows||jsonb_build_object('heads',jsonb_build_array(h),'versions',jsonb_build_array(ver)));
+ cmd:=cmd||jsonb_build_object('requestId','publish2','kind','flow.publish','hash',repeat('4',64),'plan',plan);
+ if pg_temp.flow_test_call(cmd,ephemeral_key)->>'ok' is distinct from 'true' then raise exception 'second publish rejected';end if;
+ if public.flowme_tu_flow_public_v1(f,v) is not null
+   or public.flowme_tu_flow_public_v1(f,null)->>'versionId' is distinct from v2
+   or public.flowme_tu_flow_public_v1(f,v2)->>'versionId' is distinct from v2 then raise exception 'public read crossed edition boundary';end if;
+ -- End current-edition check.
  if exists(select 1 from flowme_private.tu_flows_v1 h2 where h2.owner_id=owner_b) then raise exception 'other owner changed';end if;
  if has_function_privilege('anon','public.flowme_tu_flow_public_v1(text,text)','execute') then raise exception 'separate public approval must be closed';end if;
 end;$fixture$;

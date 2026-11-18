@@ -53,13 +53,18 @@ revoke all on function flowme_private.tu_migration_hash_v1(text) from public, an
 create function flowme_private.tu_migration_info_v1()
 returns jsonb language plpgsql stable security invoker set search_path=''
 as $fn$
-declare actor uuid:=auth.uid(); info_row flowme_private.tu_accounts_v1%rowtype; totals jsonb;
+declare actor uuid:=auth.uid(); info_row flowme_private.tu_accounts_v1%rowtype; totals jsonb; legacy_closed boolean:=false;
 begin
+  -- Stage 4 can run before stage 7 is installed and after its separate rollback.
+  if to_regprocedure('public.flowme_tu_legacy_closed_v1()') is not null then
+    legacy_closed:=public.flowme_tu_legacy_closed_v1() is not false;
+  end if;
   select a.* into info_row from flowme_private.tu_accounts_v1 a where a.owner_id=actor;
   if info_row.migration_id is not null then select m.counts into totals from flowme_private.tu_migrations_v1 m where m.owner_id=actor and m.id=info_row.migration_id;end if;
   return jsonb_build_object('id',info_row.migration_id,'state',coalesce(info_row.state,'legacy'),'epoch',coalesce(info_row.epoch,0),
     'cursor',coalesce(info_row.seq,0),'counts',totals,'movedCount',coalesce((totals->>'tasks')::bigint+(totals->>'folders')::bigint+(totals->>'dayMemos')::bigint,0),
-    'openReviews',(select count(*) from flowme_private.tu_review_items_v1 r where r.owner_id=actor and r.migration_id=info_row.migration_id and r.state='open'),'returnUntil',info_row.return_until,'canReturn',coalesce(info_row.state='moved' and now()<info_row.return_until,false));
+    'openReviews',(select count(*) from flowme_private.tu_review_items_v1 r where r.owner_id=actor and r.migration_id=info_row.migration_id and r.state='open'),
+    'returnUntil',info_row.return_until,'legacyClosed',legacy_closed,'canReturn',coalesce(not legacy_closed and info_row.state='moved' and now()<info_row.return_until,false));
 end;
 $fn$;
 revoke all on function flowme_private.tu_migration_info_v1() from public, anon, authenticated, service_role;
@@ -106,10 +111,25 @@ revoke all on function flowme_private.tu_migration_changes_v1(text) from public,
 create function flowme_private.tu_migrate_read_v1(action text)
 returns jsonb language plpgsql stable security definer set search_path=''
 as $fn$
-declare actor uuid:=auth.uid(); data jsonb; current_id text; docs jsonb; ledger jsonb; reviews jsonb; folders jsonb;
+declare actor uuid:=auth.uid(); data jsonb; current_id text; docs jsonb; ledger jsonb; reviews jsonb; folders jsonb; guard_can_read boolean;
 begin
   if actor is null or flowme_private.live_session_v1() is not true then return '{"ok":false,"reason":"unauthenticated"}'; end if;
   if action='info' then data:=flowme_private.tu_migration_info_v1();
+  elsif action='legacy-write-state' then
+    -- Old writers may hide a trigger exception behind "unavailable". Inspect the active
+    -- definer's privileges before attempting to read even this caller's forced-RLS row.
+    select (r.rolsuper or r.rolbypassrls)
+      and pg_catalog.has_schema_privilege(r.oid,'flowme_private','USAGE')
+      and pg_catalog.has_column_privilege(r.oid,'flowme_private.tu_accounts_v1','owner_id','SELECT')
+      and pg_catalog.has_column_privilege(r.oid,'flowme_private.tu_accounts_v1','state','SELECT')
+      and pg_catalog.has_any_column_privilege(r.oid,'flowme_private.tu_accounts_v1','UPDATE')
+      into guard_can_read from pg_catalog.pg_trigger g
+      join pg_catalog.pg_proc p on p.oid=g.tgfoid join pg_catalog.pg_roles r on r.oid=p.proowner
+      where g.tgrelid='public.flowme_alpha_accounts'::regclass and g.tgname='flowme_tu_legacy_guard_v1'
+        and g.tgfoid=to_regprocedure('flowme_private.tu_legacy_guard_v1()') and g.tgenabled in ('O','A') and not g.tgisinternal;
+    if guard_can_read is false then data:='"guard-unavailable"';
+    elsif guard_can_read and exists(select 1 from flowme_private.tu_accounts_v1 a where a.owner_id=actor and a.state='moved') then data:='"moved"';
+    else data:='"unblocked"';end if;
   elsif action='source' then
     select a.account into data from public.flowme_alpha_accounts a where a.owner_id=actor;
     if data is null then return '{"ok":false,"reason":"no-source"}';end if;
@@ -384,6 +404,7 @@ declare actor uuid:=auth.uid(); review_row flowme_private.tu_review_items_v1%row
 begin
   select r.* into review_row from flowme_private.tu_review_items_v1 r where r.owner_id=actor and r.migration_id=migration_key and r.id=review_key for update;
   if not found then raise exception using errcode='TU004',message='review-missing';end if;
+  if review_row.source='device' and mode='memo' then raise exception using errcode='TU004',message='invalid';end if;
   if review_row.state<>'open' then
     if review_row.resolution=decision_value then return high;end if;
     if review_row.state<>'kept' then raise exception using errcode='TU004',message='review-changed';end if;
@@ -440,6 +461,9 @@ begin
   select a.* into acc from flowme_private.tu_accounts_v1 a where a.owner_id=actor for update;
   if not found or acc.migration_id is distinct from migration_key or migration_key is null then raise exception using errcode='TU004',message='not-moved';end if;
   if mode='return' then
+    if (flowme_private.tu_migration_info_v1()->>'legacyClosed')::boolean then
+      raise exception using errcode='TU004',message='return-closed';
+    end if;
     if not flowme_private.tu_keys_internal_v1(input_body,array['kind','id','expectedCursor','exportDigest'])
       or not flowme_private.tu_uint_internal_v1(input_body->'expectedCursor') then raise exception using errcode='TU004',message='invalid';end if;
     fence:=jsonb_build_object('cursor',input_body->'expectedCursor','digest',input_body->'exportDigest');

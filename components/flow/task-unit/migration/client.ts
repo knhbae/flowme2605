@@ -52,6 +52,7 @@ export function errorMessage(error:unknown){
   if(reason==='unsent')return '이 기기에 아직 보내지 않은 글이 있습니다. 오늘 화면에서 저장 상태를 확인해 주세요.';
   if(reason==='unauthenticated'||reason==='session-changed')return '로그인한 계정을 다시 확인해 주세요.';
   if(reason==='not-enabled')return '이 계정에서는 아직 옮기기를 사용할 수 없습니다.';
+  if(reason==='return-closed')return '옛 화면의 글쓰기가 닫혔습니다. 예전 글은 계속 볼 수 있습니다.';
   if(/expir|window/.test(reason))return '옛 화면으로 돌아갈 수 있는 기한이 지났습니다.';
   if(error instanceof MigrationRefusal)return '요청을 마치지 못했습니다. 내용을 다시 확인해 주세요.';
   return '서버 응답을 확인하지 못했습니다. 연결한 뒤 다시 확인해 주세요.';

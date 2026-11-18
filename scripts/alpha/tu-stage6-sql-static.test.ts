@@ -16,7 +16,8 @@ test('stage6 SQL default is closed, published projection is explicit and old ver
     assert.ok(down.includes('drop table flowme_private.'+name));
   }
   assert.ok(up.includes("old.status='published'"));assert.ok(up.includes('unique(flow_id,number)'));
-  assert.ok(pub.includes("not h.archived and h.current_version_id is not null and v.status='published'"));assert.ok(pub.includes('v.owner_id=h.owner_id'));
+  assert.ok(pub.includes("not h.archived and v.status='published' and v.id=h.current_version_id"));
+  assert.ok(pub.includes('(source_version is null or source_version=v.id)'));assert.ok(pub.includes('v.owner_id=h.owner_id'));
   assert.doesNotMatch(pub,/to_jsonb\(|v\.ext|author_id|v\.created_at|h\.source_folder_id/);
   for(const field of ['authorLabel','sourceUrl','subchecks','untilOffset','weekdays','dueOffset','publishedAt'])assert.ok(pub.includes("'"+field+"'"));
   assert.doesNotMatch(up,/grant\s+execute[^;]*\bto\s+anon/i);
@@ -29,7 +30,7 @@ test('stage6 writes bind owner, actor session, epoch, duplicate receipt, owner c
   assert.equal((body.match(/live_session_v1\(\) is not true/g)||[]).length,2);
   assert.ok(body.indexOf('for update;')<body.indexOf('select o.* into prior'));
   assert.ok(body.indexOf('idempotency-conflict')<body.indexOf("p->>'from'"));
-  assert.match(body,/h\.id=key_flow[\s\S]*for share;[\s\S]*tu_flow_project_v1\(key_flow,key_ver\)/);
+  assert.match(body,/v\.id=h\.current_version_id and v\.status='published'[\s\S]*h\.id=key_flow and not h\.archived[\s\S]*h\.current_version_id=key_ver\) for share of h;/);
   for(const [key,native] of Object.entries({heads:'flows',versions:'flow_versions',folders:'folders',tasks:'tasks',repeats:'repeats',occurrences:'occurrences',imports:'flow_imports'})){
     const insert=chunk(body,'insert into flowme_private.tu_'+native+'_v1(',';\n');
     assert.ok(insert.includes('select actor,'));assert.ok(insert.includes("data_rows->'"+key+"'"));assert.ok(insert.includes('on conflict(owner_id,'));

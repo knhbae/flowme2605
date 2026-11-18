@@ -70,11 +70,16 @@ test('review choices remain explicit, kept originals stay in a closed disclosure
   const page=view(Reviews,{archive,owner:'synthetic-A',busy:false,save:idle,device:idle});
   for(const s of ['확인할 것 1개','열린 원문','이 날로','이 폴더로','메모로 두기','그대로 두기','그대로 둔 것 1개','그대로  둔 글','기기에 남은 글을 확인하고 있습니다.'])assert.ok(page.includes(s),s);
   assert.match(page,/<details><summary>그대로 둔 것/);assert.match(page,/<button type="button" disabled="">선택 저장/);
+  const devicePage=view(Reviews,{archive:{...archive,reviews:archive.reviews.filter(r=>r.source==='device')},owner:'synthetic-A',busy:false,save:idle,device:idle});
+  assert.doesNotMatch(devicePage,/value="memo"/);
+  assert.match(devicePage,/value="day"/);assert.match(devicePage,/value="folder"/);
 });
 test('return after expiry exposes the archive and never renders confirmation or export controls',()=>{
   const page=view(ReturnScreen,{info:{...info,canReturn:false},client:migrationClient(async()=>assert.fail()),owner:'owner-a',returned:idle});
   assert.match(page,/기한이 지났습니다/);assert.match(page,/예전 글 보기/);
   assert.doesNotMatch(page,/파일을 받았습니다|새로 쓴 글 내려받기/);
+  const closed=view(ReturnScreen,{info:{...info,canReturn:false,legacyClosed:true},client:migrationClient(async()=>assert.fail()),owner:'owner-a',returned:idle});
+  assert.match(closed,/옛 화면의 글쓰기가 닫혔습니다/);assert.doesNotMatch(closed,/파일을 받았습니다|새로 쓴 글 내려받기|기한이 지났습니다/);
 });
 test('owner-scoped pending journal and day memo drafts block return before opening any database',async()=>{
   const prior=Object.getOwnPropertyDescriptor(globalThis,'window');

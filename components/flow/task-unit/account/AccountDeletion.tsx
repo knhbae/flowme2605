@@ -3,7 +3,8 @@ import styles from './AccountDeletion.module.css';
 import {DailyDialog} from '../daily/DailyDialog';
 import {downloadText} from '../migration/client';
 import {runMigrationWork} from '../migration/work';
-import {receiveBackup,type RequestBackup} from '../export/backup';
+import {receiveBackupDocument,type RequestBackup} from '../export/backup';
+import type {BackupDocument,FlowBackupDocument} from '../../../../lib/flow/task-unit/server/backup-format';
 import type {TuActiveStore} from '../../../../lib/flow/task-unit/store/create-store';
 import {prepared,type PreparedErasure,type ErasureCall,type ErasureTicket,type ExportChoice} from '../../../../lib/flow/task-unit/store/account-erasure';
 import type {ErasurePhase} from './use-account-erasure';
@@ -16,8 +17,33 @@ export function authorizePrepared(owner:string,reply:unknown,exported:Version|nu
   if(exported&&(info.cursor!==exported.cursor||info.epoch!==exported.epoch))throw Error('changed');
   return {owner,info};
 }
-export function erasureText(main:string,local:ReturnType<TuActiveStore['localUnsentText']>){
-  return main+(local.length?'\n## 이 기기에 남은 원문\n\n'+local.map(r=>r.text).join('\n\n')+'\n':'');
+const record=(value:unknown):value is Record<string,unknown>=>!!value&&typeof value==='object'&&!Array.isArray(value);
+export function erasureText(main:string,local:ReturnType<TuActiveStore['localUnsentText']>,backup:BackupDocument|FlowBackupDocument,owner:string,legacyDocuments:number){
+  const frames=backup.tables.tu_migrations_v1,reviews=backup.tables.tu_review_items_v1;
+  const textParts=[main];
+  const restoreText=(raw:unknown)=>{
+    if(typeof raw!=='string')throw Error('invalid-response');
+    return raw.replaceAll(backup.ownerRef,owner);
+  };
+  const activeId=backup.tables.tu_accounts_v1[0]?.migration_id;
+  if((activeId!=null||legacyDocuments>0)&&!frames.some(frame=>frame.id===activeId))throw Error('invalid-response');
+  for(const frame of frames){
+    const snapshot=frame.snapshot;
+    if(!record(snapshot)||!record(snapshot.account)||!record(snapshot.account.space)||!record(snapshot.account.space.text))throw Error('invalid-response');
+    const text=snapshot.account.space.text;
+    if(!Array.isArray(text.documents)||!Array.isArray(text.flows)||(legacyDocuments>0&&frame.id===activeId&&text.documents.length!==legacyDocuments))throw Error('invalid-response');
+    const docs=[...text.documents,...text.flows];
+    if(!docs.length)continue;
+    textParts.push('## 옮기기 전 원문'+(frames.length>1?' · '+restoreText(frame.committed_at):''));
+    for(const doc of docs){
+      if(!record(doc)||!Array.isArray(doc.lines))throw Error('invalid-response');
+      textParts.push('### '+restoreText(doc.title),doc.lines.map(line=>restoreText(record(line)?line.text:null)).join('\n'));
+    }
+  }
+  const open=reviews.filter(row=>row.state==='open');
+  if(open.length)textParts.push('## 확인할 것',...open.map(row=>restoreText(row.raw)));
+  if(local.length)textParts.push('## 이 기기에 남은 원문',...local.map(r=>r.text));
+  return textParts.join('\n\n')+'\n';
 }
 export function erasureError(reason:string){
   if(reason==='changed')return '그사이 계정 내용이 바뀌었습니다. 최신 글을 다시 확인하고 내보내 주세요.';
@@ -49,18 +75,21 @@ export function AccountDeletion({access,backup,today,close}:{access:ErasureAcces
       const reply=await call({kind:'prepare',exportChoice:choice},control.signal);check();
       let exported:Version|null=null;
       if(kind==='text'){
+        if(!backup)throw Error('unavailable');
+        const document=await receiveBackupDocument(backup,control.signal,owner);check();
+        const {info}=authorizePrepared(owner,reply,document,access.isCurrent);
         exported=store.account;authorizePrepared(owner,reply,exported,access.isCurrent);
         const tasks=store.getTasks().map(t=>store.getTask(t.id)??t);
         const source={rows:{folders:[...store.getFolders()],tasks,repeats:[...store.getRepeats()],occurrences:[...store.getOccurrences()],dayMemos:[...store.getDayMemos()],dayRecords:tasks.flatMap(t=>[...store.getDayRecords(t.id)])},scope:{kind:'all' as const},today};
         const local=store.localUnsentText(),result=await runMigrationWork({kind:'export',owner,source,format:'text',omit:false},control.signal);
         check();if(result.format!=='text')throw Error('invalid-response');
-        downloadText('FlowMe-'+today+'.txt',erasureText(result.text,local));
+        downloadText('FlowMe-'+today+'.txt',erasureText(result.text,local,document,owner,info.counts.legacyDocuments));
       }else if(kind==='backup'){
         if(!backup)throw Error('unavailable');
-        const json=await receiveBackup(backup,control.signal,owner);check();const document=JSON.parse(json);
+        const document=await receiveBackupDocument(backup,control.signal,owner);check();
         exported={epoch:document.epoch,cursor:document.cursor};
         authorizePrepared(owner,reply,exported,access.isCurrent);
-        downloadText('FlowMe-개인백업-'+today+'.json',json,'application/json;charset=utf-8');
+        downloadText('FlowMe-개인백업-'+today+'.json',JSON.stringify(document,null,2)+'\n','application/json;charset=utf-8');
       }
       check();setReady(authorizePrepared(owner,reply,exported,access.isCurrent));
     }catch(e){if(!control.signal.aborted)setError(erasureError(e instanceof Error?e.message:''));}

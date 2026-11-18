@@ -25,6 +25,9 @@ declare head flowme_private.tu_accounts_v1%rowtype;frame flowme_private.tu_migra
   control flowme_private.tu_legacy_close_control_v1%rowtype;fingerprint text;approved timestamptz;
 begin
   if reference_owner is null or nullif(reference_migration,'') is null or not coalesce(isfinite(expected_until),false) then raise exception 'pin-required';end if;
+  -- After in-flight moves finish, read the current windows and prevent new moves until approval commits.
+  if current_setting('transaction_isolation')<>'read committed' then raise exception 'read-committed-required';end if;
+  lock table flowme_private.tu_accounts_v1 in exclusive mode;
   select * into strict control from flowme_private.tu_legacy_close_control_v1 where singleton for update;
   fingerprint:=flowme_private.tu_migration_hash_v1(reference_owner::text||E'\n'||reference_migration||E'\n'||extract(epoch from expected_until)::text);
   if control.approved_at is not null then
@@ -39,8 +42,12 @@ begin
     or head.return_until is distinct from expected_until or expected_until < head.moved_at+interval '336 hours' or approved < expected_until then
     raise exception using errcode='TU004',message='reference-return-window-not-complete';
   end if;
+  if exists(select 1 from flowme_private.tu_accounts_v1 a where a.state='moved' and a.return_until>approved) then
+    raise exception using errcode='TU004',message='another-return-window-open';
+  end if;
   update flowme_private.tu_legacy_close_control_v1 set reference_hash=fingerprint,moved_at=head.moved_at,
     return_until=head.return_until,approved_at=approved where singleton;
+  if public.flowme_tu_legacy_closed_v1() is not true then raise exception 'installed-guard-not-active';end if;
 end;
 $approve$;
 revoke all on function flowme_private.approve_tu_legacy_close_v1(uuid,text,timestamptz) from public,anon,authenticated,service_role;
@@ -52,7 +59,10 @@ declare result boolean;
 begin
   select approved_at is not null and exists(select 1 from pg_catalog.pg_trigger t
     where t.tgrelid='public.flowme_alpha_accounts'::regclass and t.tgname='flowme_tu_legacy_close_v1'
-      and t.tgfoid='flowme_private.tu_legacy_close_guard_v1()'::regprocedure and t.tgenabled in ('O','A') and not t.tgisinternal) into strict result
+      and t.tgfoid='flowme_private.tu_legacy_close_guard_v1()'::regprocedure and t.tgenabled in ('O','A') and not t.tgisinternal
+      and t.tgtype=23 and t.tgqual is null and t.tgnargs=0 and cardinality(t.tgattr::smallint[])=2
+      and (select count(*) from pg_catalog.pg_attribute a where a.attrelid=t.tgrelid and a.attnum=any(t.tgattr)
+        and a.attname in ('account','owner_id') and not a.attisdropped)=2) into strict result
     from flowme_private.tu_legacy_close_control_v1 where singleton;
   return result;
 end;
@@ -77,8 +87,6 @@ exception when insufficient_privilege or no_data_found then raise exception usin
 end;
 $guard$;
 revoke all on function flowme_private.tu_legacy_close_guard_v1() from public,anon,authenticated,service_role;
-create trigger flowme_tu_legacy_close_v1 before insert or update of account,owner_id on public.flowme_alpha_accounts
-  for each row execute function flowme_private.tu_legacy_close_guard_v1();
 
 -- A read never calls the existing "open" function, which can create an empty legacy account.
 create function public.flowme_tu_legacy_original_v1() returns text

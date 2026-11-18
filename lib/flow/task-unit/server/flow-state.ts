@@ -8,10 +8,10 @@ export type Version={id:string;flow_id:string;number:number;status:'draft'|'publ
   anchor:FlowDraft['anchor'];steps:FlowDraft['steps'];source:FlowDraft['source'];author_label:string;ext:Record<string,never>;seq:number;created_at:string;published_at:string|null};
 export type ImportRow={id:string;folder_id:string;flow_ref:{flow:FlowPublic;undone:boolean;folderSeq:number};anchor_date:string|null;items:FlowItem[];
   paused_at:string|null;push_choice:'one'|'all'|null;seq:number;created_at:string;updated_at:string};
-export type Snapshot={state:string;epoch:number;cursor:number;heads:FlowHead[];versions:Version[];imports:ImportRow[];
+export type Snapshot={state:string;epoch:number;cursor:number;heads:FlowHead[];versions:Version[];imports:ImportRow[];repeatableFlows:string[];
   dayMemos:TuDayMemo[];dayRecords:TuDayRecord[];tasks:TuTask[];folders:TuFolder[];repeats:TuRepeat[];occurrences:TuOccurrence[]};
 export type Rows=Pick<Snapshot,'heads'|'versions'|'imports'|'tasks'|'folders'|'repeats'|'occurrences'|'dayRecords'>;
-export type Plan={rows:Rows;removedDrafts:string[];from:number;to:number;epoch:number;outcome:FlowOutcome;publication:{id:string;version:string}|null};
+export type Plan={rows:Rows;removedDrafts:string[];from:number;to:number;epoch:number;outcome:FlowOutcome;publication:{id:string;version:string|null}|null};
 export function blankRows():Rows{return {heads:[],versions:[],imports:[],tasks:[],folders:[],repeats:[],occurrences:[],dayRecords:[]};}
 export function draftOf(v:Version):FlowDraft{return {title:v.title,summary:v.summary,anchor:v.anchor,steps:v.steps,source:v.source,authorLabel:v.author_label};}
 export function publicVersion(v:Version|undefined):FlowPublic|null{
@@ -26,7 +26,7 @@ export function exportState(s:Snapshot,outcome:FlowOutcome={}):FlowState{
       draft:v?{...draftOf(v),versionId:v.id,number:v.number}:null};
   }).filter(h=>h.draft||h.published);
   const imports:FlowImport[]=s.imports.filter(i=>validPublic(i.flow_ref.flow)).map(i=>({id:i.id,folderId:i.folder_id,flowId:i.flow_ref.flow.flowId,
-    versionId:i.flow_ref.flow.versionId,flow:i.flow_ref.flow,undone:i.flow_ref.undone,anchor:i.anchor_date,items:i.items,pushChoice:i.push_choice,seq:i.seq,pausedAt:i.paused_at}));
+    versionId:i.flow_ref.flow.versionId,flow:i.flow_ref.flow,canRepeat:s.repeatableFlows.includes(i.flow_ref.flow.flowId),undone:i.flow_ref.undone,anchor:i.anchor_date,items:i.items,pushChoice:i.push_choice,seq:i.seq,pausedAt:i.paused_at}));
   const dayCounts:Record<string,number>={};
   for(const r of s.tasks)if(!r.deleted_at&&!r.parent_id&&r.do_date)dayCounts[r.do_date]=(dayCounts[r.do_date]??0)+1;
   return {...outcome,epoch:s.epoch,cursor:s.cursor,flows,imports,folderNames:s.folders.filter(r=>!r.deleted_at&&!r.parent_id).map(r=>r.title),dayCounts};
@@ -40,5 +40,11 @@ export function nextRows(s:Snapshot,p:Plan):Snapshot{
     const changed=new Set(p.rows[k].map(key));
     Object.assign(rows,{[k]:[...s[k].filter(r=>!changed.has(key(r))&&(k!=='versions'||!p.removedDrafts.includes(key(r)))),...p.rows[k]]});
   }
-  return {...s,...rows,cursor:p.to};
+  const repeatableFlows=new Set(s.repeatableFlows);
+  if(p.publication)repeatableFlows.add(p.publication.id);
+  for(const h of p.rows.heads){
+    if(h.archived||!h.current_version_id)repeatableFlows.delete(h.id);
+    else repeatableFlows.add(h.id);
+  }
+  return {...s,...rows,cursor:p.to,repeatableFlows:[...repeatableFlows]};
 }

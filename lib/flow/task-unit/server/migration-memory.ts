@@ -72,7 +72,7 @@ export class MemoryMigration {
       imports:current?current.plan.imports.map((i,n)=>({...i,paused_at:null,push_choice:null,seq:current.firstImportSeq+n,
         created_at:current.committedAt,updated_at:current.committedAt})):[]};
   }
-  repo(owner:string):MigrationRepository {
+  repo(owner:string,legacyClosed=false):MigrationRepository {
     const backend=this.backend,source=()=>this.source.get(owner);
     const liveImports=()=>[...backend.flowSnapshot(owner).imports,...backend.erasedImportRows(owner)];
     const current=()=>this.history.get(owner)?.at(-1);
@@ -80,7 +80,8 @@ export class MemoryMigration {
       const f=current(),live=backend.migrationHead(owner);
       return {id:f?.id??null,state:live.state,epoch:live.epoch,cursor:live.seq,counts:f?.plan.counts??null,
         movedCount:f?f.plan.counts.tasks+f.plan.counts.folders+f.plan.counts.dayMemos:0,
-        openReviews:f?.archive.reviews.filter(r=>r.state==='open').length??0,returnUntil:f?new Date(f.until).toISOString():null,canReturn:!!f&&live.state==='moved'&&this.now()<f.until};
+        openReviews:f?.archive.reviews.filter(r=>r.state==='open').length??0,returnUntil:f?new Date(f.until).toISOString():null,legacyClosed,
+        canReturn:!legacyClosed&&!!f&&live.state==='moved'&&this.now()<f.until};
     };
     const changes=(f:Frame)=>{
       const live=backend.inspectMigration(owner);
@@ -94,6 +95,7 @@ export class MemoryMigration {
     function resolve(f:Frame,req:Extract<MigrationRequest,{kind:'review'}>,now:number){
       const row=f.archive.reviews.find(r=>r.id===req.reviewId);
       if(!row)return fail('review-missing');
+      if(row.source==='device'&&req.decision.kind==='memo')return fail('invalid');
       if(row.state!=='open'){
         if(digest(row.resolution)===digest(req.decision))return ok(info());
         if(row.state!=='kept')return fail('review-changed');
@@ -168,6 +170,7 @@ export class MemoryMigration {
       action:async req=>{
         if(backend.accountErased(owner))return fail('unauthenticated');
         const f=current(),live=info();
+        if(req.kind==='return'&&legacyClosed)return fail('return-closed');
         if(!f||f.id!==req.id||live.state!=='moved')return fail('not-moved');
         if(req.kind==='return'){
           if(!live.canReturn)return fail('return-expired');
@@ -204,4 +207,4 @@ function fixtures():MemoryMigration{
 }
 const cache=globalThis as typeof globalThis & {flowmeTuLocalMigrations?:MemoryMigration};
 export function localMigrationMemory(){return cache.flowmeTuLocalMigrations??=fixtures();}
-export function localMigrationRepository(owner:string){return localMigrationMemory().repo(owner);}
+export function localMigrationRepository(owner:string,legacyClosed=false){return localMigrationMemory().repo(owner,legacyClosed);}

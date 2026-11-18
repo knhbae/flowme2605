@@ -1,7 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import type {FlowItem,FlowWrite} from '../flow/api';
 import type {FlowPublic,FlowStep,TakeChoice} from '../flow/types';
-import {resolveFlowSelection,stepDate} from '../flow/projection';
+import {resolveFlowSelection,shiftedPlacement,stepPlacement} from '../flow/projection';
 import {addDays,daysBetween} from '../compute/dates';
 import {decide} from '../model/conflict';
 import {normalizedFolderTitle} from '../model/folders';
@@ -133,11 +133,12 @@ export function editImport(s:Snapshot,p:Plan,old:ImportRow,r:Edit,stamp:string){
       const task=tasks.get(m.id),rep=repeats.get(m.id);
       const current=task?.do_date??rep?.start_date;
       if(!current||task&&(task.folder_id!==i.folder_id||task.deleted_at||task.status!=='open')||rep&&(rep.folder_id!==i.folder_id||rep.deleted_at||rep.stopped_on))continue;
-      let day=addDays(current,delta);const cap=flow.anchor==='last'&&!!i.anchor_date&&day>i.anchor_date;
-      if(cap){day=i.anchor_date!;clamped++;}
+      const unit=n===start?'day':task?.do_unit??steps.get(m.stepId)?.when.unit??'day';
+      const {date:day,clamped:cap}=shiftedPlacement(unit,current,delta,flow.anchor==='last'?i.anchor_date:null);
+      if(cap)clamped++;
       if(task){
         const op={kind:'task.move' as const,id:task.id,opId:'flow-move-'+task.id,at:Date.parse(stamp),today:r.today,base:task.seq,
-          to:{do_unit:'day' as const,do_date:day,do_time:n===start&&r.time!==undefined?r.time:task.do_time},sort_key:task.sort_key};
+          to:{do_unit:unit,do_date:day,do_time:unit!=='day'?null:n===start&&r.time!==undefined?r.time:task.do_time},sort_key:task.sort_key};
         const decision=decide(task,op,'flow',Date.parse(stamp),null,{seq:p.to+1,getRecord:(id,date)=>s.dayRecords.find(dr=>dr.task_id===id&&dr.day===date)});
         demand(decision.result!=='rejected',decision.reason??'invalid');
         if(decision.row)writeTask(task,{...decision.row,moved_by_hand:true,ext:{...task.ext,flow_capped:cap}});
@@ -153,7 +154,7 @@ export function editImport(s:Snapshot,p:Plan,old:ImportRow,r:Edit,stamp:string){
     for(const m of i.items){
       if(m.parentId)continue;
       const step=steps.get(m.stepId);if(!step)continue;
-      const task=tasks.get(m.id),rep=repeats.get(m.id),raw=stepDate(step,r.anchor),past=raw!==null&&raw<r.today;
+      const task=tasks.get(m.id),rep=repeats.get(m.id),{date:raw,past}=stepPlacement(step,r.anchor,r.today);
       const date=past?r.today:raw;
       if(task&&task.folder_id===i.folder_id&&!task.deleted_at&&task.status==='open'&&(r.kind==='import.resume'||!task.moved_by_hand)){
         if(step.repeat&&date&&task.seq===m.createdSeq&&!s.dayRecords.some(dr=>!dr.deleted_at&&(dr.task_id===task.id||tasks.get(dr.task_id)?.parent_id===task.id))&&!s.tasks.some(c=>c.parent_id===task.id&&!c.deleted_at&&!members.has(c.id))&&!i.items.some(c=>c.parentId===task.id&&tasks.get(c.id)?.seq!==c.createdSeq)){

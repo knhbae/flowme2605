@@ -89,7 +89,7 @@ export function FlowProvider({store,owner,base,transport,refresh,children}:{base
       });return true;
     }
     return {base,state,imports,limit,move,openLibrary:()=>open({kind:'library'}),startDraft:(folderId:string)=>open({kind:'author-start',folderId}),
-      openRun:(folderId:string,action?:'anchor')=>open({kind:action??'run',folderId})};
+      openRun:(folderId:string,action?:'anchor'|'copy')=>open({kind:action??'run',folderId})};
   },[state,imports,store,transport,refresh,load,base]);
   return <FlowContext.Provider value={access}>{children}
     {screen&&<div className={styles.overlay}><section ref={modal} tabIndex={-1} className={styles.sheet+' '+flowStyles.sheet} role="dialog" aria-modal="true" aria-label="Flow 관리">

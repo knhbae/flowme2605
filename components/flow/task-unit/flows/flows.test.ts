@@ -25,7 +25,7 @@ const tasks=[make(1,'2026-11-17'),make(2,'2026-11-20'),make(3,'2026-11-25'),make
 function entry():FlowImport{
   const draft=folderDraft({tasks,folders:[folder],dayRecords:[]},folderId,'last');
   const flow={...draft,flowId:'flow-synthetic',versionId:'version-synthetic',number:1,publishedAt:'2026-01-02T00:00:00Z'};
-  return {id:importId,folderId,flowId:flow.flowId,versionId:flow.versionId,anchor:'2026-11-26',pausedAt:null,pushChoice:null,undone:false,seq:12,flow,
+  return {id:importId,folderId,flowId:flow.flowId,versionId:flow.versionId,anchor:'2026-11-26',pausedAt:null,pushChoice:null,undone:false,canRepeat:true,seq:12,flow,
     items:tasks.map((t,i)=>({id:t.id,kind:'task',stepId:flow.steps[i].id,createdSeq:t.seq}))};
 }
 test('L01/L02: one upcoming line, inclusive three-day boundary, hidden with present work or pause',()=>{
@@ -49,6 +49,18 @@ test('L03/L06: re-anchor preserves manual and completed steps; resume includes m
   assert.deepEqual(visibleTasks(rows,paused).map(t=>t.id),[rows[2].id]);
   assert.strictEqual(visibleTasks(rows,new Set()),rows);
 });
+test('re-anchor and resume previews keep the week and month active through the last day of each period',()=>{
+  const item=entry();
+  item.flow.steps[0].when={unit:'week',offset:0};
+  item.flow.steps[1].when={unit:'month',offset:0};
+  const lines=importLines(item,tasks,[]).slice(0,2);
+  for(const resume of [false,true]){
+    const dates=(day:string)=>anchorPreview(lines,'2026-11-19',day,resume).map(l=>[l.next,l.clamped]);
+    assert.deepEqual(dates('2026-11-22'),[['2026-11-16',false],['2026-11-01',false]]);
+    assert.deepEqual(dates('2026-11-30'),[['2026-11-30',true],['2026-11-01',false]]);
+    assert.deepEqual(dates('2026-12-01'),[['2026-12-01',true],['2026-12-01',true]]);
+  }
+});
 test('L04/L05: no collision skips prompt; a colliding move counts following open steps and caps only last-day flows',()=>{
   const item=entry(),lines=importLines(item,tasks,[]);
   assert.equal(pushPreview(item,lines,tasks[0].id,'2026-11-18'),null);
@@ -71,10 +83,13 @@ test('folder publication and second edition take the public allowlist; private m
   function html(screen:Parameters<typeof FlowManager>[0]['screen']){return renderToStaticMarkup(React.createElement(FlowManager,{screen,store,state,today,
     owner:'synthetic',base:'/alpha/tu/f',call:async()=>({ok:true as const,value:state}),busy:false,send:async()=>null,say:()=>{},close:()=>{},show:()=>{}}));}
   assert.match(html({kind:'owned',id:'mine'}),/초안 고치기/);
-  for(const base of ['/f','/alpha/tu/f'] as const)assert.equal(publicFlowPath(base,'flow-a','fver-b'),base+'/flow-a?version=fver-b');
+  for(const base of ['/f','/alpha/tu/f'] as const)assert.equal(publicFlowPath(base,'flow-a'),base+'/flow-a');
   const published=html({kind:'publish',id:'mine'});
-  assert.match(published,/확인하고 공개하기/);assert.match(published,/연습 이름/);assert(!published.includes('개인 내용'));
+  assert.match(published,/확인하고 공개하기/);assert.equal(draft.authorLabel,'');assert(!published.includes('연습 이름'));assert(!published.includes('개인 내용'));
   assert.match(html({kind:'run',folderId}),/가져온 판 보기/);assert.match(html({kind:'anchor',folderId}),/손으로 옮긴/);
+  item.canRepeat=false;
+  assert(!html({kind:'run',folderId}).includes('한 번 더 하기'));
+  const copy=html({kind:'copy',folderId});assert(copy.includes(item.flow.steps[0].title));assert(!copy.includes('?version='));
   assert.match(html({kind:'undo',folderId}),/고쳤거나 끝낸 일/);
 });
 test('first draft and fresh edition preserve every public editorial field, and the editor exposes the saved value',()=>{

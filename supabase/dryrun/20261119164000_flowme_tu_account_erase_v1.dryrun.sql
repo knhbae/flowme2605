@@ -23,6 +23,9 @@ begin
  if scope#>>'{value,owner}' is distinct from a::text then raise exception 'scope or environment requires review';end if;
  at_ms:=floor(extract(epoch from clock_timestamp())*1000)::bigint;
  input:=jsonb_build_object('receipt',rid,'session',sid,'epoch',1,'cursor',1,'legacyRevision',-1,'sourceFence',scope#>>'{value,sourceFence}','issued',at_ms,'confirmation','지우기','exportChoice','skip');
+ raw_text:=(input||'{"issued":null,"cursor":2}'::jsonb)::text;ticket:=encode(extensions.hmac(convert_to(a::text||E'\nflowme-tu-account-delete/1\n'||raw_text,'UTF8'),secret,'sha256'),'hex');
+ set local role authenticated;reply:=public.flowme_tu_account_delete_v1(raw_text,ticket);reset role;
+ if reply->>'reason' is distinct from 'expired' or not exists(select 1 from auth.users u where u.id=a) then raise exception 'missing issue time accepted';end if;
  raw_text:=input::text;ticket:=encode(extensions.hmac(convert_to(a::text||E'\nflowme-tu-account-delete/1\n'||raw_text,'UTF8'),secret,'sha256'),'hex');
  set local role authenticated;reply:=public.flowme_tu_account_delete_v1(raw_text,ticket);reset role;
  if reply->>'reason' is distinct from 'changed' or not exists(select 1 from auth.users u where u.id=a) then raise exception 'stale fence lost data';end if;

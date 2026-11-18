@@ -1,6 +1,6 @@
 -- Stage 7. Installing this file grants no account deletion or anonymous receipt access.
 begin;
-set local lock_timeout='3s';
+set local lock_timeout='2s';
 create table flowme_private.tu_erasure_receipts_v1(
  receipt_digest text primary key check(receipt_digest ~ '^[0-9a-f]{64}$'),completed_at timestamptz not null
 );
@@ -158,7 +158,7 @@ begin
  scope:=flowme_private.tu_account_scope_v1();if scope->>'ok'<>'true' then return scope;end if;s:=scope->'value';
  if s->>'session' is distinct from c->>'session' then return '{"ok":false,"reason":"reauth-required"}';end if;
  now_ms:=floor(extract(epoch from clock_timestamp())*1000)::bigint;
- if (c->>'issued')::bigint not between now_ms-300000 and now_ms then return '{"ok":false,"reason":"expired"}';end if;
+ if ((c->>'issued')::bigint between now_ms-300000 and now_ms) is not true then return '{"ok":false,"reason":"expired"}';end if;
  if s->'epoch' is distinct from c->'epoch' or s->'cursor' is distinct from c->'cursor' or s->'legacyRevision' is distinct from c->'legacyRevision' or s->'sourceFence' is distinct from c->'sourceFence'
  then return '{"ok":false,"reason":"changed"}';end if;
  if flowme_private.tu_account_clear_v1() is not true then return '{"ok":false,"reason":"data-hold"}';end if;

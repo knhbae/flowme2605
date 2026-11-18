@@ -4,6 +4,7 @@ import {createRequire} from 'node:module';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import type {TuActiveStore} from '../../../../lib/flow/task-unit/store/create-store';
+import type {BackupDocument} from '../../../../lib/flow/task-unit/server/backup-format';
 const req=createRequire(__filename);req.extensions['.css']=m=>{m.exports={};};
 Object.assign(globalThis,{React});
 const {AccountDeletion,AccountRemovalResult,ConfirmationWord,canErase,authorizePrepared,erasureText}=req('./AccountDeletion') as typeof import('./AccountDeletion');
@@ -20,8 +21,17 @@ test('only a live owner and the exact revision just exported can use a prepared 
   assert.throws(()=>authorizePrepared('owner-A',reply,{...version,cursor:10},()=>true),/changed/);
   assert.throws(()=>authorizePrepared('owner-A',reply,{...version,epoch:1},()=>true),/changed/);
   assert.throws(()=>authorizePrepared('owner-A',{ok:false,reason:'approval-required'},null,()=>true),/approval-required/);
-  const source='서를 고치는 중\n  공백 그대로  ';
-  assert.equal(erasureText('전체 글\n',[{id:'journal',text:source}]),'전체 글\n\n## 이 기기에 남은 원문\n\n'+source+'\n');
+});
+test('erasure text includes every frozen document, flow and open device or migration line before local drafts',()=>{
+  const frame=(id:string)=>({id,committed_at:'2026-11-19T00:00:00Z',snapshot:{account:{space:{text:{documents:[{title:id,lines:[{text:'  원문  '},{text:''},{text:'~flowme-tu-owner~'}]}],flows:[{title:'옛 Flow',lines:[{text:'플로 줄'}]}]}}}}});
+  const backup={ownerRef:'~flowme-tu-owner~',tables:{tu_accounts_v1:[{migration_id:'두 번째'}],tu_migrations_v1:[frame('첫 번째'),frame('두 번째')],
+    tu_review_items_v1:[{state:'open',raw:'기기에 남은 줄'},{state:'open',raw:'  아직 정하지 않은 줄  '},{state:'resolved',raw:'이미 정한 줄'}]}} as unknown as BackupDocument;
+  const text=erasureText('오늘 글',[{id:'journal',text:'보내지 않은 글'}],backup,'owner-A',1);
+  for(const part of ['오늘 글','### 첫 번째','### 두 번째','  원문  \n\nowner-A','### 옛 Flow','플로 줄','## 확인할 것','기기에 남은 줄','  아직 정하지 않은 줄  ','보내지 않은 글'])assert.ok(text.includes(part),part);
+  assert.ok(!text.includes('이미 정한 줄'));assert.ok(!text.includes(backup.ownerRef));
+  assert.throws(()=>erasureText('오늘 글',[],backup,'owner-A',2),/invalid-response/);
+  backup.tables.tu_migrations_v1.splice(1);
+  assert.throws(()=>erasureText('오늘 글',[],backup,'owner-A',1),/invalid-response/);
 });
 test('approval-gated account entry, export before deletion, and exact direct Korean confirmation',()=>{
   const account=(enabled:boolean)=>renderToStaticMarkup(React.createElement(AccountSheet,{store,signOut:async()=>{},close:noop,erase:enabled?noop:undefined}));

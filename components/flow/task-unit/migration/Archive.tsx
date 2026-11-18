@@ -26,7 +26,7 @@ function Entry({row,archive,busy,save}:{row:SavedReview;archive:MigrationArchive
   const decision:ReviewDecision|null=kind==='day'?(isTuDate(day)?{kind,day}:null):kind==='folder'?(folder?{kind,folderId:folder}:null):kind?{kind}:null;
   return <li><p>{doc?.title??'기기에 남은 글'} · {row.line_index+1}째 줄</p><pre>{row.raw}</pre><p>{reasons[row.reason]}</p>
     <label>이 줄을 둘 곳 <select value={kind} onChange={e=>setKind(e.target.value as typeof kind)}><option value="">고르기</option>
-      <option value="day">이 날로</option><option value="folder">이 폴더로</option><option value="memo">메모로 두기</option>{row.state!=='kept'&&<option value="keep">그대로 두기</option>}</select></label>
+      <option value="day">이 날로</option><option value="folder">이 폴더로</option>{row.source==='migration'&&<option value="memo">메모로 두기</option>}{row.state!=='kept'&&<option value="keep">그대로 두기</option>}</select></label>
     {kind==='day'&&<input aria-label="둘 날짜" type="date" value={day} onChange={e=>setDay(e.target.value)}/>}
     {kind==='folder'&&<select aria-label="둘 폴더" value={folder} onChange={e=>setFolder(e.target.value)}><option value="">폴더 고르기</option>{archive.folders.map(f=><option value={f.id} key={f.id}>{f.title}</option>)}</select>}
     <button type="button" disabled={busy||!decision} onClick={()=>decision&&save(row,decision)}>선택 저장</button></li>;
@@ -61,6 +61,7 @@ export function ReturnScreen({info,client,owner,returned}:{info:MigrationInfo;cl
     try{
       const state=await client.info();
       if(state.state==='returned'&&state.id===info.id){returned();return;}
+      if(state.legacyClosed)throw Error('return-closed');
       if(!state.canReturn||state.id!==info.id)throw Error('return-expired');
       await checkReturnWrites(owner);
       const latest=await client.changes();
@@ -69,7 +70,7 @@ export function ReturnScreen({info,client,owner,returned}:{info:MigrationInfo;cl
       const result=await client.info();if(result.state!=='returned')throw Error('unconfirmed');returned();
     }catch(e){setMessage(errorMessage(e));}finally{setBusy(false);}
   }
-  return <><h1>옛 화면으로 돌아가기</h1>{!canReturn?<p>돌아갈 수 있는 기한이 지났습니다. 예전 글은 계속 볼 수 있습니다.</p>:<>
+  return <><h1>옛 화면으로 돌아가기</h1>{!canReturn?<p>{info.legacyClosed?errorMessage(Error('return-closed')):'돌아갈 수 있는 기한이 지났습니다. 예전 글은 계속 볼 수 있습니다.'}</p>:<>
     <p>{returnDate(info)}까지 돌아갈 수 있습니다. 옮긴 뒤 새로 쓴 글과 바꾼 내용을 먼저 파일로 받으세요. 옛 화면에서는 옮기기 전의 글이 열립니다.</p>
     {changes&&<><h2>옮긴 뒤 바뀐 글</h2><pre>{changes.text.split('\n전체 기록\n')[0]||'바뀐 글이 없습니다.'}</pre>
       <button type="button" disabled={busy} onClick={()=>{try{downloadText('FlowMe-옮긴-뒤-바뀐-글.txt',changes.text);setDownloaded(true);}catch(e){setMessage(errorMessage(e));}}}>새로 쓴 글 내려받기</button>

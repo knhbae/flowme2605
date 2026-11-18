@@ -6,7 +6,7 @@ import {ALPHA_ORDERED_BODY_PROFILE,isAlphaOrderedEditAccount,isAlphaOrderedBodyC
 import {alphaReaOwnerReferences} from '../alpha-persistence/rea-text-edit';
 import {ALPHA_MEMO_BODY_PROFILE,isMemoAccount,inspectMemoCohort,prepareMemoBodyEdit} from '../alpha-persistence/memo-cohort';
 import {alphaWritingDocuments} from '../alpha-sync/app-writing-documents';
-import {confirmedMovedRejection} from '../../task-unit/server/legacy-write-rejection';
+import {readLegacyWriteReply} from '../../task-unit/server/legacy-write-rejection';
 import { signAlphaCommand } from './command-proof';
 import { alphaCapacityMode, executeAlphaCapacityCommand } from './capacity-adapter';
 export { signAlphaCommand } from './command-proof';
@@ -120,9 +120,9 @@ export function createAlphaCommandHandler(env: Record<string, string | undefined
     // Restrict before stale-receipt replay as well; no non-text/remote Undo capability.
     if(typed&&execute&&!(ordered?isAlphaOrderedBodyCommand(submittedCommand):isAlphaReaTextEditCommand(submittedCommand)))return failure('invalid',400);
     const headers = { apikey: config.publishableKey, Authorization: authorization, 'Content-Type': 'application/json' };
-    const call = (path: string, payload?: unknown) => fetcher(`${config.url}${path}`, {
+    const call = (path: string, payload?: unknown, signal=AbortSignal.timeout(15_000)) => fetcher(`${config.url}${path}`, {
       method: payload === undefined ? 'GET' : 'POST', headers, ...(payload === undefined ? {} : { body: JSON.stringify(payload) }),
-      cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(15_000),
+      cache: 'no-store', redirect: 'error', signal,
     });
     try {
       const userResult = await call('/auth/v1/user');
@@ -202,19 +202,15 @@ export function createAlphaCommandHandler(env: Record<string, string | undefined
         }
         if (canonicalJson(account.space) === canonicalJson(next.space)) return failure('no-change');
       } else if (command.expectedRevision > account.revision) return failure('revision-conflict');
-      const writeUnavailable = async () => failure(env.FLOWME_ALPHA_TU === 'enabled'
-        && await confirmedMovedRejection(call, command.requestId, env.FLOWME_ALPHA_TU_LEGACY_CLOSE==='approved') ? 'invalid' : 'unavailable');
       if (capacityMode === 'checkpoint-v1') {
         const reply = await executeAlphaCapacityCommand({
           owner, command, origin: publicOrigin, authorization, key, env, fetcher, call,
         });
-        return !reply.ok && reply.reason === 'unavailable' ? writeUnavailable() : result(reply);
+        return result(reply);
       }
       const text = canonicalJson(command);
       const committed = await call('/rest/v1/rpc/flowme_alpha_execute_v1', { command_text: text, proof: signAlphaCommand(owner, text, key) });
-      if (!committed.ok) return committed.status === 401 || committed.status === 403 ? failure('unauthenticated') : writeUnavailable();
-      const value: unknown = await committed.json();
-      if (programShape(value, ['ok','reason']) && value.ok === false && value.reason === 'unavailable') return writeUnavailable();
+      const value = await readLegacyWriteReply(committed, call, command.requestId, env);
       if(documentScope&&(!validReceiptResult(value)||programShape(value,['ok','value'])&&value.ok===true
         &&(!isAlphaWireReceipt(value.value)||value.value.requestId!==command.requestId||value.value.kind!=='change-private'
           ||!value.value.changed||value.value.revision!==command.expectedRevision+1)))return failure('unavailable');

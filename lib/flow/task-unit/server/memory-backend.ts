@@ -160,13 +160,15 @@ export class TuMemoryBackend {
   }
   flowSnapshot(owner:string):Snapshot {
     const a=this.accounts.get(owner),head=this.migrationHead(owner),r=a?changes(a,-1):null;
-    return {...blankRows(),state:head.state,epoch:head.epoch,cursor:head.seq,dayMemos:r?.dayMemos??[],dayRecords:r?.dayRecords??[],tasks:r?.tasks??[],folders:r?.folders??[],repeats:r?.repeats??[],
+    const imported=new Set(a?.flowImports?.map(i=>i.flow_ref.flow?.flowId).filter(Boolean));
+    const repeatableFlows=[...imported].filter(id=>this.publishedFlow(id));
+    return {...blankRows(),state:head.state,epoch:head.epoch,cursor:head.seq,repeatableFlows,dayMemos:r?.dayMemos??[],dayRecords:r?.dayRecords??[],tasks:r?.tasks??[],folders:r?.folders??[],repeats:r?.repeats??[],
       occurrences:r?.occurrences??[],heads:a?.flowHeads??[],versions:a?.flowVersions??[],imports:a?.flowImports??[]};
   }
-  publishedFlow(id:string,version?:string){
+  publishedFlow(id:string,version?:string|null){
     for(const a of this.accounts.values()){
       const h=a.flowHeads?.find(h=>h.id===id&&!h.archived&&h.current_version_id);
-      if(h)return publicVersion(a.flowVersions?.find(v=>v.flow_id===id&&v.id===(version??h.current_version_id)));
+      if(h&&(version==null||version===h.current_version_id))return publicVersion(a.flowVersions?.find(v=>v.flow_id===id&&v.id===h.current_version_id));
     }
     return null;
   }

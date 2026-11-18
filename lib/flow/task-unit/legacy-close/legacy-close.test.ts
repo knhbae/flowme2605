@@ -97,7 +97,11 @@ test('gate install is inert, approval pins one current committed migration, old 
   const read=(file:string)=>readFileSync(new URL(base+file,import.meta.url),'utf8');
   const sql=read('migrations/'+suffix+'.sql'),undo=read('rollback/'+suffix+'.sql'),dry=read('dryrun/'+suffix+'.dryrun.sql'),approve=read('approval/step7-close-legacy.sql');
   assert.match(sql,/insert into flowme_private\.tu_legacy_close_control_v1\(singleton\) values\(true\)/);
-  for(const check of ['head.state is distinct from \'moved\'','frame.status is distinct from \'committed\'','frame.returned_at is not null','approved < expected_until',"interval '336 hours'","set lock_timeout='2s'",'for share','for update','reference_hash','t.tgenabled in','before insert or update of account,owner_id','where a.owner_id=actor'])assert.ok(sql.includes(check),check);
+  for(const check of ['head.state is distinct from \'moved\'','frame.status is distinct from \'committed\'','frame.returned_at is not null','approved < expected_until',"interval '336 hours'","set lock_timeout='2s'",'for share','for update','reference_hash','t.tgenabled in','where a.owner_id=actor'])assert.ok(sql.includes(check),check);
+  assert.doesNotMatch(sql,/create trigger/i);assert.match(sql,/lock table flowme_private\.tu_accounts_v1 in exclusive mode[\s\S]*a\.return_until>approved/);
+  assert.match(approve,/new-signup-path-decision-required[\s\S]*create trigger[\s\S]*before insert or update of account,owner_id[\s\S]*perform flowme_private\.approve_tu_legacy_close_v1/);
+  assert.match(dry,/empty disposable database required[\s\S]*for update nowait[\s\S]*insert into auth\.users/);
+  assert.match(dry,/another open return window accepted[\s\S]*closed return offered[\s\S]*return after closure accepted/);
   assert.doesNotMatch(sql,/grant execute on function flowme_private\.approve|grant .* on table|before delete|truncate/i);
   assert.doesNotMatch(undo,/drop .*flowme_tu_legacy_guard_v1\b|drop table .*flowme_alpha_accounts[ ;]/i);
   assert.ok(approve.includes('separate-approval-required'));assert.ok(dry.includes('wrong pin accepted'));assert.match(dry,/rollback;\s*$/);

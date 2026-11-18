@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
-import {backupColumns,backupTableNames} from '../../lib/flow/task-unit/server/backup-format';
+import {allBackupColumns,backupColumns,backupTableNames} from '../../lib/flow/task-unit/server/backup-format';
 
 const file='20261118152537_flowme_tu_backup_v1.sql';
 const sql=(dir:string,f:string)=>readFileSync('supabase/'+dir+'/'+f,'utf8');
@@ -40,4 +40,30 @@ test('backup uses stable empty-argument reads, checks the live session, excludes
   assert.match(dry,/before_cursor/);assert.match(dry,/^rollback;\s*$/m);
   assert.doesNotMatch(dry,/\bcommit;|auth\.users|auth\.sessions|alpha_command_signing_keys/i);
   for(const name of backupTableNames)assert.ok(dry.includes('insert into flowme_private.'+name+'('));
+});
+test('operator restoration binds only the target owner and the complete fixed table manifest in dependency order',()=>{
+  const restore=sql('operator','tu-backup-restore.sql');
+  const raw=/manifest constant jsonb:='(\[[\s\S]*?\])';/.exec(restore);
+  assert.ok(raw);
+  const manifest=JSON.parse(raw[1]) as [string,string][];
+  assert.equal(manifest.length,15);
+  assert.deepEqual(Object.fromEntries(manifest),allBackupColumns);
+  assert.deepEqual(manifest.slice(0,13).map(([name])=>name),backupTableNames);
+  const names=manifest.map(([name])=>name);
+  for(const [parent,child] of [['tu_accounts_v1','tu_folders_v1'],['tu_folders_v1','tu_tasks_v1'],['tu_tasks_v1','tu_day_records_v1'],
+    ['tu_migrations_v1','tu_migration_ledger_v1'],['tu_migrations_v1','tu_review_items_v1'],['tu_flows_v1','tu_flow_versions_v1']])assert.ok(names.indexOf(parent)<names.indexOf(child));
+  assert.match(restore,/pg_temp\.restore_tu_backup\(actor uuid,doc jsonb\) returns void[\s\S]*security invoker set search_path='' set row_security=off/);
+  assert.match(restore,/auth\.uid\(\) is distinct from actor[\s\S]*u\.id=actor for key share/);
+  assert.doesNotMatch(restore,/\b(?:grant|commit|truncate|delete from|update flowme_private|on conflict|security definer)\b/i);
+  assert.match(restore,/restore-target-not-empty[\s\S]*target<>all\(table_names\)[\s\S]*insert into/);
+  assert.match(restore,/tu_keys_internal_v1\(item,fields\)[\s\S]*jsonb_populate_recordset[\s\S]*replace\(rows_in::text,owner_ref,actor::text\)/);
+  assert.match(restore,/when unique_violation then raise exception 'restore-identity-conflict'/);
+});
+test('operator round trip compares re-exported headers and rows, allowing v1 on v2 only when both Flow tables are empty',()=>{
+  const restore=sql('operator','tu-backup-restore.sql');
+  const checked=restore.slice(restore.indexOf('actual:=flowme_private.tu_backup_document_v1()'));
+  assert.ok(checked.includes("actual#>'{tables,tu_flows_v1}' is distinct from '[]'::jsonb"));
+  assert.ok(checked.includes("actual#>'{tables,tu_flow_versions_v1}' is distinct from '[]'::jsonb"));
+  assert.ok(checked.includes("(actual-'exportedAt') is distinct from (doc-'exportedAt')"));
+  assert.ok(checked.includes("raise exception 'restore-round-trip-mismatch'"));
 });
