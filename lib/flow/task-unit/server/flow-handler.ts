@@ -15,6 +15,7 @@ const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'};
 const failure=(reason:string,status=400)=>Response.json({ok:false,reason},{status,headers});
 const hash=(r:FlowWrite)=>createHash('sha256').update(canonicalJson(r)).digest('hex');
 export function memoryFlow(repo:TuMemoryBackend,owner:string,request:unknown,now=Date.now()){
+  demand(!repo.accountErased(owner),'unauthenticated');
   demand(validFlowRequest(request),'invalid');
   const s=repo.flowSnapshot(owner);demand(s.state==='moved','not-enabled');
   if(request.kind==='list')return exportState(s);

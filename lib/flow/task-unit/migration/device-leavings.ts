@@ -36,7 +36,9 @@ function remainingDrafts(group:AlphaUiRecoveryKeepRecord[]){
     (item.documentId?through.get(item.documentId)??0:released.get(recoveryDraftIdentity(item))??0)));
 }
 
-export function readDeviceLeavings(owner:string,documents:readonly Document[],stores:{local:ReadStorage|null;session:ReadStorage|null}):DeviceLeavings{
+export type DeviceDocument={id:string;title:string;raw:string};
+export function readDeviceLeavings(owner:string,documents:readonly Document[],stores:{local:ReadStorage|null;session:ReadStorage|null},
+  capture?:(draft:DeviceDocument)=>void):DeviceLeavings{
   if(!programIdentifier(owner)||/[\uD800-\uDFFF]/u.test(owner))return {ok:false,reason:'invalid',lines:[]};
   let reason: 'unavailable'|'invalid'|undefined;
   const invalid=()=>{reason??='invalid';};
@@ -61,6 +63,7 @@ export function readDeviceLeavings(owner:string,documents:readonly Document[],st
   function ui(draft:AlphaUiDraft){
     // A new document can have no ID. A matching title alone does not establish its identity.
     const id=draft.documentId??'device-draft-'+sha256Sync(recoveryDraftIdentity(draft));
+    capture?.({id,title:draft.title,raw:draft.raw});
     if(draft.raw!=='')consider(id,draft.raw.split(/\r\n|\n|\r/));
   }
   const local=stores.local,session=stores.session;
@@ -122,6 +125,9 @@ export function readDeviceLeavings(owner:string,documents:readonly Document[],st
           const prior=new Map([...confirmed.space.text.documents,...confirmed.space.text.flows].map(doc=>[doc.id,doc]));
           for(const doc of [...next.space.text.documents,...next.space.text.flows]){
             const old=prior.get(doc.id);
+            if(capture&&(!old||old.title!==doc.title||old.lines.length!==doc.lines.length||
+              doc.lines.some((line,i)=>old.lines[i].text!==line.text||old.lines[i].id!==line.id)))
+              capture({id:doc.id,title:doc.title,raw:doc.lines.map(line=>line.text).join('\n')});
             consider(doc.id,doc.lines.map(l=>l.text),old&&counts(old.lines));
           }
         }

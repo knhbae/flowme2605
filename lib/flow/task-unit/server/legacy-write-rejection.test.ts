@@ -19,8 +19,8 @@ const unavailable={ok:false,reason:'unavailable'}, missing={ok:true,value:null};
 const receipt={ok:true,value:{requestId:command.requestId,kind:'undo-private',changed:true,revision:1}};
 function opened(state:string) {return {ok:true,value:{exists:true,state,epoch:1,seq:0,purgeFloor:0,schemaVersion:1,settings:{}}};}
 
-async function submit(options:{flag?:string;state?:unknown;receipt?:unknown;status?:number;result?:unknown;lost?:boolean}) {
-  const env={FLOWME_ALPHA_TU:options.flag,FLOWME_ALPHA_ENABLED:'development-only',FLOWME_ALPHA_STAGE:'development',
+async function submit(options:{flag?:string;approval?:string;closed?:unknown;state?:unknown;receipt?:unknown;status?:number;result?:unknown;lost?:boolean}) {
+  const env={FLOWME_ALPHA_TU:options.flag,FLOWME_ALPHA_TU_LEGACY_CLOSE:options.approval,FLOWME_ALPHA_ENABLED:'development-only',FLOWME_ALPHA_STAGE:'development',
     FLOWME_ALPHA_PROJECT_REF:project,FLOWME_ALPHA_SUPABASE_URL:'https://'+project+'.supabase.co',
     FLOWME_ALPHA_PUBLISHABLE_KEY:'sb_publishable_fixture',FLOWME_ALPHA_REDIRECT_URL:origin+'/auth/callback',
     FLOWME_ALPHA_M3_SIGNING_KEY:'0'.repeat(64)};
@@ -35,6 +35,7 @@ async function submit(options:{flag?:string;state?:unknown;receipt?:unknown;stat
       if(options.lost)throw Error('synthetic transport close');
       return Response.json(options.result??unavailable,{status:options.status??200});
     }
+    if(path.endsWith('/flowme_tu_legacy_closed_v1'))return Response.json(options.closed??false);
     if(path.endsWith('/flowme_tu_open_v1')){
       assert.deepEqual(JSON.parse(String(init?.body)),{});
       return Response.json(options.state??opened('moved'));
@@ -72,4 +73,15 @@ test('successful write, revision conflict and expired session keep the legacy re
   }
   const denied=await submit({flag:'enabled',status:401});
   assert.deepEqual(denied.value,{ok:false,reason:'unauthenticated'});assert.equal(denied.calls.length,3);
+});
+test('global closure rejects an unresolved old-tab write for legacy or returned owners only after the missing-receipt proof',async()=>{
+  for(const state of [opened('returned'),opened('legacy')]){
+    const options={flag:'enabled',approval:'approved',closed:true,state};
+    const blocked=await submit(options);
+    assert.deepEqual(blocked.value,{ok:false,reason:'invalid'});
+    assert.deepEqual(blocked.calls.slice(3),['flowme_tu_legacy_closed_v1','flowme_alpha_lookup_v1']);
+    for(const closed of [false,{value:true},'true'])assert.deepEqual((await submit({...options,closed})).value,unavailable);
+    assert.deepEqual((await submit({...options,receipt})).value,unavailable);
+    const oldSuccess=await submit({...options,result:receipt});assert.deepEqual(oldSuccess.value,receipt);assert.equal(oldSuccess.calls.length,3);
+  }
 });

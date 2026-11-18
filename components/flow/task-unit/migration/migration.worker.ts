@@ -1,7 +1,7 @@
 import { buildTaskText } from '../../../../lib/flow/task-unit/export/text';
 import { buildCalendar } from '../../../../lib/flow/task-unit/export/calendar';
 import { previewSource } from '../../../../lib/flow/task-unit/migration/session';
-import { readDeviceLeavings } from '../../../../lib/flow/task-unit/migration/device-leavings';
+import { readDeviceLeavings,type DeviceDocument } from '../../../../lib/flow/task-unit/migration/device-leavings';
 import type { WorkerInput,WorkerReply } from './work';
 
 function storage(entries:[string,string][]|null){
@@ -17,7 +17,13 @@ export function calculateMigration(input:WorkerInput):WorkerReply{
       return {kind:'export',owner:input.owner,value};
     }
     if(input.kind==='preview')return {kind:'preview',owner:input.owner,value:previewSource(input.source,input.answers,input.lines)};
-    const scan=readDeviceLeavings(input.owner,input.documents,{local:storage(input.stores.local),session:storage(input.stores.session)});
+    const stores={local:storage(input.stores.local),session:storage(input.stores.session)};
+    if(input.kind==='legacy-device'){
+      const drafts=new Map<string,DeviceDocument>();
+      const found=readDeviceLeavings(input.owner,input.documents,stores,draft=>drafts.set(JSON.stringify(draft),draft));
+      return {kind:input.kind,owner:input.owner,value:{complete:input.stores.complete&&found.ok,drafts:[...drafts.values()]}};
+    }
+    const scan=readDeviceLeavings(input.owner,input.documents,stores);
     return {kind:'device',owner:input.owner,value:input.stores.complete?scan:{ok:false,reason:'unavailable',lines:scan.lines}};
   }catch{return {kind:'failed',owner:input.owner};}
 }

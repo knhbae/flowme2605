@@ -1,5 +1,8 @@
 'use client';
 import { useCallback,useEffect, useRef, useState } from 'react';
+import {useAccountErasure} from './account/use-account-erasure';
+import {AccountRemovalResult} from './account/AccountDeletion';
+import {removeOwnerSession,type ErasureCall,type ErasureRequest} from '../../../lib/flow/task-unit/store/account-erasure';
 import { MigrationGate,MigrationEntry } from './migration/MigrationApp';
 import { getAlphaBrowserClient } from '../../../lib/flow/integrated-poc/alpha-auth/browser-client';
 import type { AlphaAuthConfig } from '../../../lib/flow/integrated-poc/alpha-auth/config';
@@ -19,11 +22,26 @@ import styles from './today/TuToday.module.css';
 type Screen = {owner: string; kind:'loading'|'closed'|'eligible'|'failed'|'settings'} |
   {owner:string;kind:'returned';store?:TuActiveStore}|{owner:string;kind:'ready';store:TuActiveStore};
 
-export function TuApp({config,migration=false,flows=false,publicShareBase='/alpha/tu/f'}: {config:AlphaAuthConfig|null;migration?:boolean;flows?:boolean;publicShareBase?:ShareBase}) {
+export function TuApp({config,migration=false,flows=false,accountDeletion=false,publicShareBase='/alpha/tu/f'}: {config:AlphaAuthConfig|null;migration?:boolean;flows?:boolean;accountDeletion?:boolean;publicShareBase?:ShareBase}) {
   const [owner,setOwner] = useState<string|null|undefined>(undefined);
   const currentOwner = useRef<string|null>(null);
   const [screen,setScreen] = useState<Screen>({owner:'',kind:'loading'});
   const [retry,setRetry] = useState(0);
+  const erasedOwners=useRef(new Set<string>()),liveStore=useRef<{owner:string;store:TuActiveStore}|null>(null);
+  const eraseRequest=useCallback<ErasureCall>(async(body,signal)=>{
+    if(!accountDeletion)throw Error('approval-required');
+    if(body.kind==='status'){
+      const res=await fetch('/api/alpha/tasks/account',{method:'POST',cache:'no-store',credentials:'omit',redirect:'error',signal,
+        headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+      return res.json();
+    }
+    if(!config||!owner||currentOwner.current!==owner)throw Error('session-changed');
+    const send=createTuEndpointTransport<ErasureRequest>('/api/alpha/tasks/account',getAlphaBrowserClient(config).auth,owner,signal,()=>currentOwner.current===owner);
+    return send(body);
+  },[accountDeletion,config,owner]);
+  const freeze=useCallback((id:string)=>{erasedOwners.current.add(id);if(liveStore.current?.owner===id)liveStore.current.store.close();},[]);
+  const eraseSignOut=useCallback((id:string)=>{if(currentOwner.current===id){currentOwner.current=null;setOwner(null);}},[]);
+  const erasure=useAccountErasure(accountDeletion,owner,eraseRequest,freeze,eraseSignOut);
   useEffect(() => {
     if (!config) { setOwner(null); return; }
     let subscription: {unsubscribe():void} | undefined;
@@ -31,7 +49,8 @@ export function TuApp({config,migration=false,flows=false,publicShareBase='/alph
       const client = getAlphaBrowserClient(config);
       subscription = client.auth.onAuthStateChange((_event, session) => {
         const id = session?.user.id;
-        currentOwner.current = id && session?.access_token && !session.user.is_anonymous ? id : null;
+        if(id&&erasedOwners.current.has(id))try{removeOwnerSession(window.localStorage,id);}catch{/* The confirmed cleanup screen can retry local storage. */}
+        currentOwner.current = id && !erasedOwners.current.has(id) && session?.access_token && !session.user.is_anonymous ? id : null;
         setOwner(currentOwner.current);
       }).data.subscription;
     } catch { currentOwner.current = null; setOwner(null); }
@@ -45,7 +64,7 @@ export function TuApp({config,migration=false,flows=false,publicShareBase='/alph
     let active: TuActiveStore|undefined;
     let watch:(()=>void)|undefined;
     const ownsSession = () => currentOwner.current === id;
-    const canceled = () => controller.signal.aborted || !ownsSession();
+    const canceled = () => controller.signal.aborted || !ownsSession() || erasedOwners.current.has(id);
     const transport = createTuTransport(getAlphaBrowserClient(config).auth, id, controller.signal, ownsSession);
     async function start() {
       setScreen({owner:id,kind:'loading'});
@@ -91,12 +110,12 @@ export function TuApp({config,migration=false,flows=false,publicShareBase='/alph
       if (store.account.state !== 'moved' || store.account.epoch < 1) {
         store.close(); setScreen({owner:id,kind:'failed'}); return;
       }
-      active = store;
+      active = store;liveStore.current={owner:id,store};
       const changed=()=>{if(!canceled()&&store.account.state==='returned')setScreen({owner:id,kind:'returned',store});};
       watch=store.subscribeStatus(changed);setScreen({owner:id,kind:'ready',store});changed();
     }
     void start().catch(() => { if (!canceled()) setScreen({owner:id,kind:'failed'}); });
-    return () => { controller.abort(); watch?.(); active?.close(); };
+    return () => { controller.abort(); watch?.(); active?.close();if(liveStore.current?.owner===id)liveStore.current=null; };
   }, [config,owner,retry,migration]);
   const migrationTransport=useCallback((signal:AbortSignal)=>{
     if(!config||!owner||owner!==currentOwner.current)throw Error('session-changed');
@@ -114,11 +133,13 @@ export function TuApp({config,migration=false,flows=false,publicShareBase='/alph
     if(!result||typeof result.ok!=='boolean'||result.ok&&(!Array.isArray(result.value?.flows)||!Array.isArray(result.value.imports)))throw Error('invalid-flow-response');
     return result;
   },[config,owner]);
+  if(erasure.status){const {ticket,phase,reason}=erasure.status;return <AccountRemovalResult key={ticket.proof} {...{phase,reason}} retry={()=>erasure.check(ticket)}
+    repeat={owner===ticket.owner&&Date.parse(ticket.expiresAt)>Date.now()?word=>erasure.commit(ticket,word):undefined} back={erasure.dismiss}/>;}
   if (owner === null)
     return <main className={styles.gate}><a href="/alpha">FlowMe로 돌아가기</a></main>;
   if(migration&&owner&&config)return <MigrationGate key={owner} owner={owner} transport={migrationTransport}/>;
   if (!owner || screen.owner !== owner || screen.kind === 'loading') return <main className={styles.gate} role="status">할 일을 열고 있습니다.</main>;
-  if (screen.kind === 'ready') {const workspace=<TuToday key={owner} store={screen.store} owner={owner} backup={backup} migrationEntry={config?(settings)=><MigrationEntry owner={owner} transport={migrationTransport} settings={settings}/>:undefined} signOut={async()=>{
+  if (screen.kind === 'ready') {const workspace=<TuToday key={owner} erasure={accountDeletion&&config?{owner,store:screen.store,isCurrent:()=>currentOwner.current===owner,call:eraseRequest,commit:erasure.commit}:undefined} store={screen.store} owner={owner} backup={backup} migrationEntry={config?(settings)=><MigrationEntry owner={owner} transport={migrationTransport} settings={settings}/>:undefined} signOut={async()=>{
     if(!config || currentOwner.current!==owner)throw Error('unsent');
     const result=await getAlphaBrowserClient(config).auth.signOut({scope:'local'});
     if(result.error)throw result.error;

@@ -1,0 +1,44 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import {createRequire} from 'node:module';
+import React from 'react';
+import {renderToStaticMarkup} from 'react-dom/server';
+import type {TuActiveStore} from '../../../../lib/flow/task-unit/store/create-store';
+const req=createRequire(__filename);req.extensions['.css']=m=>{m.exports={};};
+Object.assign(globalThis,{React});
+const {AccountDeletion,AccountRemovalResult,ConfirmationWord,canErase,authorizePrepared,erasureText}=req('./AccountDeletion') as typeof import('./AccountDeletion');
+const {AccountSheet}=req('../daily/DailyScreens') as typeof import('../daily/DailyScreens');
+const noop=()=>{};
+const store={readOnly:false,subscribeStatus:()=>noop,subscribe:()=>noop,getHasUnsent:()=>true,getSettings:()=>({displayName:'연습 계정'})} as unknown as TuActiveStore;
+const counts={tasks:2,folders:1,repeats:0,dayMemos:0,publishedFlows:0,legacyDocuments:1};
+const info={proof:'e1.'+'a'.repeat(120),expiresAt:'2099-11-20T00:00:00Z',epoch:2,cursor:11,counts};
+const reply={ok:true,value:info};
+test('only a live owner and the exact revision just exported can use a prepared deletion confirmation',()=>{
+  const version={epoch:2,cursor:11};
+  assert.deepEqual(authorizePrepared('owner-A',reply,version,()=>true),{owner:'owner-A',info});
+  assert.throws(()=>authorizePrepared('owner-A',reply,version,()=>false),/session-changed/);
+  assert.throws(()=>authorizePrepared('owner-A',reply,{...version,cursor:10},()=>true),/changed/);
+  assert.throws(()=>authorizePrepared('owner-A',reply,{...version,epoch:1},()=>true),/changed/);
+  assert.throws(()=>authorizePrepared('owner-A',{ok:false,reason:'approval-required'},null,()=>true),/approval-required/);
+  const source='서를 고치는 중\n  공백 그대로  ';
+  assert.equal(erasureText('전체 글\n',[{id:'journal',text:source}]),'전체 글\n\n## 이 기기에 남은 원문\n\n'+source+'\n');
+});
+test('approval-gated account entry, export before deletion, and exact direct Korean confirmation',()=>{
+  const account=(enabled:boolean)=>renderToStaticMarkup(React.createElement(AccountSheet,{store,signOut:async()=>{},close:noop,erase:enabled?noop:undefined}));
+  assert(!account(false).includes('계정 지우기'));assert(account(true).includes('계정 지우기'));
+  const access={owner:'owner-A',store,call:async()=>reply,isCurrent:()=>true,commit:noop};
+  const first=renderToStaticMarkup(React.createElement(AccountDeletion,{access,backup:async()=>null,today:'2026-11-19',close:noop}));
+  for(const word of ['먼저 글로 내보내기','개인 백업 파일로 받기','내보내지 않고 계속','작성자가 지운 Flow','아직 이 기기에만 있는 변경'])assert(first.includes(word));
+  assert(!first.includes('내 계정 영구 삭제'));assert(!first.includes(info.proof));
+  const html=(word:string)=>renderToStaticMarkup(React.createElement(ConfirmationWord,{label:'내 계정 영구 삭제',value:word,set:noop,submit:noop}));
+  for(const wrong of ['','지우','지우기 ',' 지우기','지우기\n', '지우기']){assert(!canErase(wrong));assert.match(html(wrong),/button[^>]*disabled/);}
+  assert(!canErase('지우기',true));assert(canErase('지우기'));assert.doesNotMatch(html('지우기'),/button[^>]*disabled/);
+});
+test('lost response, failed local cleanup and signed-out receipt lookup are distinct from confirmed erasure',()=>{
+  function result(phase:Parameters<typeof AccountRemovalResult>[0]['phase']){return renderToStaticMarkup(React.createElement(AccountRemovalResult,{phase,retry:noop,back:noop}));}
+  assert.match(result('unknown'),/삭제 결과 다시 확인/);assert.match(result('unknown'),/이 기기의 글은 그대로/);
+  assert.doesNotMatch(result('unconfirmed'),/삭제 요청 다시 하기/);assert.match(result('expired'),/기기의 글은 보관/);
+  assert.match(result('cleanup-error'),/기기 사본 정리 다시 시도/);assert.doesNotMatch(result('cleanup-error'),/정리했습니다/);
+  assert.match(result('done'),/계정을 지웠습니다/);assert.doesNotMatch(result('done'),/다시 시도/);
+});
+

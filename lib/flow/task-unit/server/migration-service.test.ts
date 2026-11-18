@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createHash,randomUUID } from 'node:crypto';
 import { createProgramPrivateSpace } from '../../integrated-poc/program-data';
-import { newBatchId,newCmdId,newDeviceId,newOpId } from '../model/ids';
+import { newBatchId,newCmdId,newDeviceId,newFolderId,newOpId } from '../model/ids';
 import { digest,previewSource, type MigrationArchive, type MigrationChanges, type MigrationInfo, type MigrationRequest, type MigrationResponse,type MigrationSource } from '../migration/session';
 import type { Answers } from '../migration';
 import { hash } from '../migration/questions';
@@ -11,6 +11,7 @@ import { TuMemoryBackend } from './memory-backend';
 import { MemoryMigration } from './migration-memory';
 import { runMigration } from './migration-service';
 import { validMigrationRequest } from './migration-request';
+import {memoryFlow} from './flow-handler';
 
 function value<T>(r:MigrationResponse<unknown>){if(!r.ok)throw Error(r.reason);return r.value as T;}
 function fixture(){
@@ -29,6 +30,26 @@ function fixture(){
   }
   return {run,prepare,db,memory,source,owner,other,raw,id,advance:(days:number)=>{now+=days*86400000;}};
 }
+
+test('return export and replaced epoch preserve the complete import row received after migration',async()=>{
+  const f=fixture(),first=value<MigrationInfo>(await f.run(await f.prepare()));
+  const sourceRows=f.db.inspectMigration(f.owner).rows;
+  const folderId=newFolderId();
+  f.db.installMigration(f.other,sourceRows,first.cursor,1);
+  const folder=f.db.handle(f.other,{kind:'apply',batch:{schema:'flowme-tu-batch/1',epoch:1,cursor:first.cursor,batchId:newBatchId(),deviceId:newDeviceId(),commands:[{cmdId:newCmdId(),ops:[{kind:'folder.put',id:folderId,opId:newOpId(),at:Date.now(),row:{title:'합성 출처',sort_key:'A'}}]}]}});
+  assert(folder.ok);
+  const flow=(owner:string,command:Record<string,unknown>)=>memoryFlow(f.db,owner,{...command,requestId:randomUUID(),epoch:1});
+  const draft=flow(f.other,{kind:'draft.create',folderId,draft:{title:'합성 Flow',summary:'',authorLabel:'',source:{kind:'mine',label:'',url:''},anchor:'first',steps:[{id:'one',title:'준비',description:'',completion:'',sourceUrl:'',caution:'',when:{unit:'day',offset:0},time:null,dueOffset:null,subchecks:[],repeat:null}]}});
+  flow(f.other,{kind:'flow.publish',flowId:draft.flowId,base:draft.flows[0].seq,confirmed:true});
+  const taken=flow(f.owner,{kind:'import.create',flowId:draft.flowId,versionId:draft.versionId,folderName:'가져온 준비',today:'2026-11-19',choice:{anchor:'2026-11-20',selected:['one'],past:{}}});
+  const imported=f.db.flowSnapshot(f.owner).imports[0];assert.equal(imported.id,taken.importId);
+  const delta=value<MigrationChanges>(await f.run({kind:'changes'}));
+  assert.deepEqual(JSON.parse(delta.text.split('\n전체 기록\n')[1]).changes.imports,[imported]);
+  value(await f.run({kind:'return',id:first.id!,expectedCursor:delta.cursor,exportDigest:delta.digest}));
+  value(await f.run(await f.prepare()));
+  assert.deepEqual((f.memory.inspectBackup(f.owner).migrations[0].discarded as {rows:{imports:unknown[]}}).rows.imports,[imported]);
+  assert.equal(f.db.flowSnapshot(f.owner).imports.length,0);
+});
 
 test('Stage4 preview and switches write zero rows, stale preview and owner crossing do not apply',async()=>{
   const f=fixture(),before=f.db.inspectMigration(f.owner);

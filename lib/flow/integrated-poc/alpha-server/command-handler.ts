@@ -203,7 +203,7 @@ export function createAlphaCommandHandler(env: Record<string, string | undefined
         if (canonicalJson(account.space) === canonicalJson(next.space)) return failure('no-change');
       } else if (command.expectedRevision > account.revision) return failure('revision-conflict');
       const writeUnavailable = async () => failure(env.FLOWME_ALPHA_TU === 'enabled'
-        && await confirmedMovedRejection(call, command.requestId) ? 'invalid' : 'unavailable');
+        && await confirmedMovedRejection(call, command.requestId, env.FLOWME_ALPHA_TU_LEGACY_CLOSE==='approved') ? 'invalid' : 'unavailable');
       if (capacityMode === 'checkpoint-v1') {
         const reply = await executeAlphaCapacityCommand({
           owner, command, origin: publicOrigin, authorization, key, env, fetcher, call,

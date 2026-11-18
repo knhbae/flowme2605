@@ -1,3 +1,4 @@
+import {eraseArchivedSources} from './account-source';
 import { createProgramPrivateSpace } from '../../integrated-poc/program-data';
 import { newBatchId,newCmdId,newDeviceId,newMemoId,newOpId } from '../model/ids';
 import type { TuOp } from '../model/ops';
@@ -26,6 +27,35 @@ export class MemoryMigration {
   private history=new Map<string,Frame[]>();
   constructor(readonly backend:TuMemoryBackend,readonly source:Map<string,{account:MigrationAccount;revision:number}>,private now=Date.now,
     private social:MigrationPublicSource={identities:new Map(),repository:{flows:[],versions:[]}}){}
+  accountLegacy(owner:string){
+    const raw=this.source.get(owner),refs=publishedFlowRefs(this.social,owner),alias=this.social.identities.get(owner),repo=this.social.repository;
+    const heads=(repo?.flows??[]).filter(f=>f.ownerId===alias),ids=new Set(heads.map(f=>f.id));
+    const versions=(repo?.versions??[]).filter(v=>ids.has(v.flowId)),references=new Set([...ids,...versions.map(v=>v.id)]);
+    const remaining=repo?{...repo,flows:repo.flows.filter(f=>!ids.has(f.id)),versions:repo.versions.filter(v=>!ids.has(v.flowId))}:null;
+    const shared=JSON.stringify(remaining),referencesAny=(text:string)=>[...references].some(id=>text.includes(id));
+    const otherRaw=[...this.source].some(([other,v])=>other!==owner&&referencesAny(JSON.stringify(v.account)));
+    const otherFrame=[...this.history].some(([other,frames])=>other!==owner&&referencesAny(JSON.stringify(frames)));
+    const held=refs===null||!repo||versions.some(v=>!('createdBy' in v)||v.createdBy!==alias)||shared.includes(owner)||!!alias&&shared.includes(alias)
+      ||referencesAny(shared)||otherRaw||otherFrame;
+    return {revision:raw?.revision??-1,documents:raw?.account.space.text.documents.length??0,held,remaining,count:heads.length,
+      sourceFence:digest([alias??null,heads,versions])};
+  }
+  eraseFixtureAccount(owner:string,stamp:string){
+    const legacy=this.accountLegacy(owner);
+    if(legacy.held)throw Error('data-hold');
+    const ids=new Set(this.backend.flowSnapshot(owner).heads.map(h=>h.id));
+    const changes:{peer:string;f:Frame;value:unknown}[]=[];
+    for(const [peer,history] of this.history)if(peer!==owner)for(const f of history){
+      const redacted=eraseArchivedSources(f.discarded,ids);
+      if(f.discarded!==redacted)changes.push({peer,f,value:redacted});
+    }
+    if(changes.some(c=>this.backend.migrationHead(c.peer).epoch<1))throw Error('data-hold');
+    this.backend.eraseFixtureAccount(owner,stamp);
+    for(const {f,value} of changes)f.discarded=value;
+    for(const peer of new Set(changes.map(c=>c.peer)))this.backend.advanceMigration(peer);
+    this.history.delete(owner);this.source.delete(owner);
+    this.social={...this.social,repository:legacy.remaining,identities:new Map([...this.social.identities].filter(([id])=>id!==owner))};
+  }
   inspectFrozenSource(owner:string,id:string){
     const frame=this.history.get(owner)?.find(item=>item.id===id);
     return frame?structuredClone(frame.source):null;
@@ -44,6 +74,7 @@ export class MemoryMigration {
   }
   repo(owner:string):MigrationRepository {
     const backend=this.backend,source=()=>this.source.get(owner);
+    const liveImports=()=>[...backend.flowSnapshot(owner).imports,...backend.erasedImportRows(owner)];
     const current=()=>this.history.get(owner)?.at(-1);
     const info=():MigrationInfo=>{
       const f=current(),live=backend.migrationHead(owner);
@@ -54,8 +85,9 @@ export class MemoryMigration {
     const changes=(f:Frame)=>{
       const live=backend.inspectMigration(owner);
       const changed=Object.fromEntries(Object.entries(live.rows).map(([name,rows])=>[name,rows.filter((r:{seq:number})=>r.seq>f.seqAtCommit)]));
+      const imports=liveImports().filter(row=>typeof row.seq==='number'&&row.seq>f.seqAtCommit);
       const lines=live.rows.tasks.filter(r=>r.seq>f.seqAtCommit).map(r=>[r.deleted_at?'[지움]':r.status==='done'?'[끝냄]':'[할 일]',r.title,r.do_date??'',r.memo??''].filter(Boolean).join(' '));
-      const text=['새 화면에서 바꾼 내용',...lines,'','전체 기록',JSON.stringify({format:'flowme-tu-return/1',migrationId:f.id,changes:changed,
+      const text=['새 화면에서 바꾼 내용',...lines,'','전체 기록',JSON.stringify({format:'flowme-tu-return/1',migrationId:f.id,changes:{...changed,imports},
         reviews:f.archive.reviews.filter(row=>f.changedReviews.has(row.id)),operations:live.operations.filter(r=>r.seq>f.seqAtCommit)},null,2)].join('\n');
       return {id:f.id,cursor:live.seq,text,digest:digest(text)};
     };
@@ -94,12 +126,14 @@ export class MemoryMigration {
     }
     return {
       read:async kind=>{
+        if(backend.accountErased(owner))return fail('unauthenticated');
         const s=source(),f=current();if(kind==='info')return ok(info());
         if(kind==='source')return s?ok({account:structuredClone(s.account),revision:s.revision,sourceToken:digest(s.account)}):fail('no-source');
         if(!f)return fail('no-archive');
         return kind==='archive'?ok({...structuredClone(f.archive),folders:backend.inspectMigration(owner).rows.folders.filter(r=>!r.deleted_at).map(({id,title})=>({id,title}))}):ok(changes(f));
       },
       commit:async(input:VerifiedCommit)=>{
+        if(backend.accountErased(owner))return fail('unauthenticated');
         const s=source(),prior=current(),live=backend.inspectMigration(owner);
         if(!s||s.revision!==input.expectedRevision||digest(s.account)!==input.sourceToken)return fail('source-changed');
         const requestHash=digest(input);
@@ -126,12 +160,13 @@ export class MemoryMigration {
         if(prior){
           const old=backend.inspectBackup(owner),frames=this.inspectBackup(owner);
           prior.discarded=structuredClone({account:{...old.account,...frames.current},rows:{...old.rows,conflicts:old.conflicts,operations:old.operations,
-            imports:frames.imports,reviews:frames.reviews.filter(r=>r.migration_id===prior.id)}});
+            imports:[...frames.imports,...liveImports()],reviews:frames.reviews.filter(r=>r.migration_id===prior.id)}});
         }
         backend.installMigration(owner,rows,seq,live.epoch+1);list.push(f);this.history.set(owner,list);
         return ok(info());
       },
       action:async req=>{
+        if(backend.accountErased(owner))return fail('unauthenticated');
         const f=current(),live=info();
         if(!f||f.id!==req.id||live.state!=='moved')return fail('not-moved');
         if(req.kind==='return'){

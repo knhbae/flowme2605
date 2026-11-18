@@ -75,7 +75,8 @@ function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,re
       field?.focus();
     });
   }
-  const link=sourceLink(folder);
+  const authorDeleted=!!folder.source&&typeof folder.source==='object'&&!Array.isArray(folder.source)&&folder.source.kind==='author-deleted';
+  const link=authorDeleted?null:sourceLink(folder);
   const imported=!!folder.source&&typeof folder.source==='object'&&!Array.isArray(folder.source)&&typeof folder.source.import_id==='string';
   return <section className={styles.folderDetail} ref={detail} data-tu-pane="" aria-label={folder.title}>
     <div className={styles.folderSticky}><button type="button" onClick={()=>open(null)}>‹ 내 폴더</button>
@@ -87,7 +88,7 @@ function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,re
       {typeof folder.ext.memo==='string' && folder.ext.memo && <p className={styles.folderMemo}>{folder.ext.memo}</p>}
       <p>남은 일 {summary.open.length}개 · 끝낸 일 {summary.done}개 · 밀린 일 {summary.late}개</p>
       {(end || !!folder.source) && <p>{end&&!run&&(folder.source?'기준일 ':'끝나는 날 ')+shortDay(end)+' · '}{summary.rows.length}개 중 {summary.done}개 끝냄{run&&summary.remainingDays!==null&&summary.remainingDays>=0?' · 기준일까지 '+summary.remainingDays+'일':''}</p>}
-      {!!folder.source && <p>가져온 Flow {link && <a href={link} target="_blank" rel="noreferrer">출처 보기</a>}</p>}
+      {!!folder.source && <p>{authorDeleted?'작성자가 지운 Flow':'가져온 Flow'} {link && <a href={link} target="_blank" rel="noreferrer">출처 보기</a>}</p>}
       {flows&&imported&&<p><button disabled={store.readOnly} onClick={()=>flows.openRun(folder.id,'anchor')}>기준일 {run?.anchor??folder.end_date??'정하기'}</button> {run?.pausedAt||folder.ext.flow_paused_at?'잠시 멈춤':''} {run&&<a href={publicFlowPath(flows.base,run.flowId,run.versionId)}>출처 보기</a>}</p>}
       <div className={styles.tools}>{flows&&<><button disabled={store.readOnly} onClick={()=>flows.startDraft(folder.id)}>Flow로 내기</button>
       {imported&&<button disabled={store.readOnly} onClick={()=>flows.openRun(folder.id)}>가져온 Flow 옵션</button>}</>}<button type="button" disabled={store.readOnly} onClick={edit}>폴더 고치기</button>

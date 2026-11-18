@@ -1,3 +1,4 @@
+import {authoredImport,erasedSource} from './account-source';
 import {FlowError,blankRows,publicVersion,type FlowHead,type ImportRow,type Plan,type Snapshot,type Version} from './flow-state';
 import type {FlowOutcome} from '../flow/api';
 import { isStage3,type S3Effect,type S3Kind,type Stage3Tables,type S3Row,type TuPreferenceRow } from '../model/stage3';
@@ -19,7 +20,7 @@ type Receipt = {
   resolutionEffect?:ResolutionEffect;s3Effect?:S3Effect;
 };
 type Account = {
-  flowHeads?:FlowHead[];flowVersions?:Version[];flowImports?:ImportRow[];flowReceipts?:Map<string,{hash:string;outcome:FlowOutcome}>;
+  erasedImportRows?:Record<string,unknown>[];flowHeads?:FlowHead[];flowVersions?:Version[];flowImports?:ImportRow[];flowReceipts?:Map<string,{hash:string;outcome:FlowOutcome}>;
   createdAt:string;updatedAt:string;
   floor:number;s3:Map<string,S3Row>;
   seq: number; tasks: Map<string, TuTask>; folders: Map<string, TuFolder>;
@@ -134,6 +135,29 @@ export class TuMemoryBackend {
   private readonly accounts = new Map<string, Account>();
   private readonly modes=new Map<string,MemoryMode>();
 
+  private readonly erasedFixtureAccounts=new Set<string>();
+  accountErased(owner:string){return this.erasedFixtureAccounts.has(owner);}
+  erasedImportRows(owner:string){return this.accounts.get(owner)?.erasedImportRows??[];}
+  eraseFixtureAccount(owner:string,stamp:string){
+    const ids=new Set(this.accounts.get(owner)?.flowHeads?.map(h=>h.id));
+    const replacements=new Map<string,Account>();
+    for(const [peer,a] of this.accounts){
+      if(owner===peer)continue;
+      const linked=(a.flowImports??[]).filter(i=>authoredImport(i,ids));
+      if(!linked.length)continue;
+      const draft=copy(a);
+      draft.flowImports=(a.flowImports??[]).filter(i=>!linked.includes(i));
+      const hidden=[...(a.erasedImportRows??[])];
+      for(const i of linked){
+        const f=draft.folders.get(i.folder_id);
+        if(f)draft.folders.set(f.id,{...f,source:erasedSource(),ext:{...f.ext,flow_paused_at:null},seq:++draft.seq,updated_at:stamp});
+        hidden.push({...i,flow_ref:erasedSource(),items:[],paused_at:null,push_choice:null,seq:++draft.seq,updated_at:stamp});
+      }
+      draft.erasedImportRows=hidden;draft.updatedAt=stamp;replacements.set(peer,draft);
+    }
+    for(const [peer,data] of replacements)this.accounts.set(peer,data);
+    this.accounts.delete(owner);this.modes.delete(owner);this.erasedFixtureAccounts.add(owner);
+  }
   flowSnapshot(owner:string):Snapshot {
     const a=this.accounts.get(owner),head=this.migrationHead(owner),r=a?changes(a,-1):null;
     return {...blankRows(),state:head.state,epoch:head.epoch,cursor:head.seq,dayMemos:r?.dayMemos??[],dayRecords:r?.dayRecords??[],tasks:r?.tasks??[],folders:r?.folders??[],repeats:r?.repeats??[],
@@ -225,6 +249,7 @@ export class TuMemoryBackend {
   }
 
   handle(owner: string, req: TuRequest<TuServerOp>): TuOpenResult | TuPullResult | TuLookupResult | TuApplyResult {
+    if(this.accountErased(owner))return {ok:false,reason:'unauthenticated'};
     let account = this.accounts.get(owner);
     const mode=this.modes.get(owner),epoch=mode?.epoch??1;
     if (req.kind === 'open') return ok<TuOpenValue>({ exists: !!account, state: mode?.state??(account ? 'moved' : 'legacy'),

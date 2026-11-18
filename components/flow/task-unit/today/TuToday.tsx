@@ -13,6 +13,7 @@ import { projectRepeats } from '../../../../lib/flow/task-unit/repeat/projection
 import type { NoticeRow } from '../../../../lib/flow/task-unit/compute/notification-plan';
 import { SearchSheet,CompletedSheet,TrashSheet,AccountSheet,highlightDailyTarget,type DailyTarget } from '../daily/DailyScreens';
 import { OverduePanel,useOverdue,DayHistory } from '../daily/OverduePanel';
+import {AccountDeletion,type ErasureAccess} from '../account/AccountDeletion';
 import { DayMemo } from '../calendar/DayMemo';
 import { NotificationSettings } from '../settings/NotificationSettings';
 import { MonthCalendar } from '../calendar/MonthCalendar';
@@ -41,12 +42,12 @@ type Panel='overdue'|'week'|'month'|'other';
 type Pin={id:string;group:LineGroup;sort_key?:string};
 const tabs:Record<Tab,string>={today:'오늘',calendar:'캘린더',folders:'폴더'};
 const periodNames:Record<PeriodUnit,string>={week:'이번 주 안에',month:'이번 달 안에',year:'올해 안에'};
-type WorkspaceProps={backup?:RequestBackup;migrationEntry?:(settings:boolean)=>React.ReactNode;store:TuStore;owner:string;signOut:()=>Promise<void>};
-type Sheet='search'|'completed'|'trash'|'account'|'notifications'|'export';
+type WorkspaceProps={erasure?:ErasureAccess;backup?:RequestBackup;migrationEntry?:(settings:boolean)=>React.ReactNode;store:TuStore;owner:string;signOut:()=>Promise<void>};
+type Sheet='search'|'completed'|'trash'|'account'|'erase'|'notifications'|'export';
 export function TuToday(props:WorkspaceProps) {
   return <TaskActionsProvider store={props.store}><Workspace {...props}/></TaskActionsProvider>;
 }
-function Workspace({store,owner,signOut,migrationEntry,backup}:WorkspaceProps) {
+function Workspace({store,owner,signOut,migrationEntry,backup,erasure}:WorkspaceProps) {
   const allTasks=useWorkspaceTasks(store);
   const flows=useFlows();
   const folders=useSyncExternalStore(store.subscribe,store.getFolders,store.getFolders);
@@ -296,7 +297,8 @@ function Workspace({store,owner,signOut,migrationEntry,backup}:WorkspaceProps) {
     {sheet==='completed' && <CompletedSheet store={store} today={today} go={go} close={()=>setSheet(null)}/>}
     {sheet==='trash' && <TrashSheet store={store} today={today} close={()=>setSheet(null)}/>}
     {sheet==='export' && <ExportSheet {...{store,owner,today,backup}} initial={exportScope} openSave={()=>{setSheet(null);setSaveOpen(true);}} close={()=>setSheet(null)}/>}
-    {sheet==='account' && <AccountSheet store={store} signOut={signOut} close={()=>setSheet(null)}/>}
+    {sheet==='account' && <AccountSheet store={store} signOut={signOut} erase={erasure?()=>setSheet('erase'):undefined} close={()=>setSheet(null)}/>}
+    {sheet==='erase'&&erasure&&<AccountDeletion access={erasure} backup={backup} today={today} close={()=>setSheet('account')}/>}
     {sheet==='notifications' && <NotificationSettings store={store} owner={owner} day={today} rows={notificationRows} overdue={overdue.total} close={()=>setSheet(null)}
       open={item=>{setSheet(null);jump(item.targetDay);if(item.kind==='morning' && !desktop && overdue.total)setPanel('overdue');
         if(item.taskId)highlightDailyTarget({kind:repeats.some(row=>row.id===item.taskId)?'repeat':'task',id:item.taskId,day:item.targetDay,unit:'day',folderId:null});

@@ -12,11 +12,17 @@ export const metadata: Metadata = {title:'오늘 · FlowMe', robots:{index:false
 
 export default async function TuPage({searchParams}: {searchParams:Promise<Record<string,string|string[]|undefined>>}) {
   if (process.env.FLOWME_ALPHA_TU !== 'enabled') notFound();
-  const {bench,migration} = await searchParams;
+  const {bench,migration,legacyRead} = await searchParams;
+  if (legacyRead === '1') {
+    const {legacyCloseActive} = await import('@/lib/flow/task-unit/legacy-close/gate');
+    if (!await legacyCloseActive(process.env, await headers())) notFound();
+    const {LegacyReader} = await import('@/components/flow/task-unit/legacy-close/LegacyReader');
+    return <LegacyReader config={readAlphaAuthConfig(process.env)} />;
+  }
   if (typeof bench === 'string' && ['300','600','1000'].includes(bench) &&
       ['development','test'].includes(process.env.FLOWME_ALPHA_STAGE ?? '') &&
       !process.env.FLOWME_ALPHA_HOSTING && process.env.VERCEL_ENV !== 'production') {
     if (allowsBenchHeaders(await headers())) return <TuBench count={Number(bench)} />;
   }
-  return <TuApp config={readAlphaAuthConfig(process.env)} migration={migration==='1'} flows={process.env.FLOWME_ALPHA_TU_PUBLIC==='enabled'} publicShareBase={approvedPublicRoute(process.env)?'/f':'/alpha/tu/f'}/>;
+  return <TuApp config={readAlphaAuthConfig(process.env)} migration={migration==='1'} accountDeletion={process.env.FLOWME_ALPHA_TU_ACCOUNT_DELETE==='enabled'} flows={process.env.FLOWME_ALPHA_TU_PUBLIC==='enabled'} publicShareBase={approvedPublicRoute(process.env)?'/f':'/alpha/tu/f'}/>;
 }

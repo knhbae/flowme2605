@@ -20,7 +20,7 @@ function snapshot(owner:string,repository:MemoryMigration,now:number,extended:bo
   };
   // Old account snapshots can contain the account ID in identifiers, map keys and receipt payloads.
   const flows=repository.backend.flowSnapshot(owner);
-  const full={...tables,tu_flow_imports_v1:[...tables.tu_flow_imports_v1,...flows.imports],tu_flows_v1:flows.heads,tu_flow_versions_v1:flows.versions};
+  const full={...tables,tu_flow_imports_v1:[...tables.tu_flow_imports_v1,...flows.imports,...repository.backend.erasedImportRows(owner)],tu_flows_v1:flows.heads,tu_flow_versions_v1:flows.versions};
   const raw=JSON.stringify(extended?full:tables);
   let ownerRef='~flowme-tu-owner~';
   while(raw.includes(ownerRef))ownerRef='~flowme-tu-owner~'+createHash('sha256').update(ownerRef).digest('hex');

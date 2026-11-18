@@ -26,7 +26,7 @@ export interface TuStoreOptions {
   autoSync?:boolean; persist?:()=>Promise<boolean>;
 }
 export interface TuActiveStore extends TuStore {
-  readonly account: {epoch:number;state:Snapshot['meta']['state']};
+  readonly account: {epoch:number;cursor:number;state:Snapshot['meta']['state']};
   localUnsentText():LocalText[];
   flush():Promise<void>;
   close():void;
@@ -300,7 +300,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     if(auto)sender?.schedule();
   }
   const api:TuActiveStore={
-    get account(){return {epoch:snapshot.meta.epoch,state:snapshot.meta.state};},
+    get account(){return {epoch:snapshot.meta.epoch,cursor:snapshot.meta.cursor,state:snapshot.meta.state};},
     localUnsentText(){
       const lines:LocalText[]=[...journal.entries()].map(([id,e])=>({id:'journal:'+id,text:e.text}));
       for(const d of dayDrafts.all())lines.push({id:'memo:'+d.id,text:d.body});

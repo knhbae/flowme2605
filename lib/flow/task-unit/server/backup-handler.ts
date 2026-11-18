@@ -26,7 +26,8 @@ export function createBackupHandler(env:Env,fetcher:typeof fetch=fetch,local?: (
     try{
       let value:unknown,owner:string;
       if(memory&&match){
-        owner=match[1];value=(local??(await import('./backup-memory')).memoryBackupV2)(owner);
+        owner=match[1];if(!local&&(await import('./memory-backend')).localTuBackend.accountErased(owner))return failure(401,'unauthenticated');
+        value=(local??(await import('./backup-memory')).memoryBackupV2)(owner);
       }else{
         if(!config)return failure(503,'unavailable');
         const signal=AbortSignal.timeout(30_000);

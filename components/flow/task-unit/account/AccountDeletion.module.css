@@ -1,0 +1,7 @@
+.result{width:min(100%,36rem);margin:clamp(2rem,10vh,6rem) auto;padding:1.25rem;box-sizing:border-box;color:var(--flowme-text,#20241f)}
+.result h1{font-size:1.45rem;line-height:1.35;margin-block:0 .8rem}
+.result p,.result label{line-height:1.6;overflow-wrap:anywhere}
+.result button,.result a{display:inline-flex;align-items:center;min-height:42px;margin-right:.4rem;padding:5px 10px;color:var(--flowme-action,#345341);border:1px solid var(--flowme-border,#ced5cb);border-radius:6px}
+.result label{display:grid;gap:.3rem;margin-block:.7rem}
+.result input{min-height:42px;padding-inline:.6rem;border:1px solid var(--flowme-border,#ced5cb);border-radius:6px}
+

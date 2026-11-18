@@ -141,7 +141,7 @@ export function TrashSheet({store,today,close}:SheetProps & {today:string}) {
     }}>30일이 지난 항목 정리</button>}
     {notice && <p role="status">{notice}</p>}</DailyDialog>;
 }
-export function AccountSheet({store,displayName,saveName,signOut,close}:SheetProps & {displayName?:string;saveName?:(name:string)=>Promise<void>;signOut:()=>Promise<void>}) {
+export function AccountSheet({store,displayName,saveName,signOut,close,erase}:SheetProps & {erase?:()=>void;displayName?:string;saveName?:(name:string)=>Promise<void>;signOut:()=>Promise<void>}) {
   const settings=useSyncExternalStore(store.subscribe,store.getSettings,store.getSettings);
   const unsent=useSyncExternalStore(store.subscribeStatus,store.getHasUnsent,store.getHasUnsent);
   const original=displayName??settings.displayName;
@@ -163,7 +163,7 @@ export function AccountSheet({store,displayName,saveName,signOut,close}:SheetPro
     <label>표시 이름<input className={styles.name} maxLength={100} value={draft??original} disabled={store.readOnly || busy}
       onChange={e=>{setDraft(e.target.value);setConfirm(false);}}/></label>
     <button type="submit" disabled={store.readOnly || busy || !draft?.trim() || draft.trim()===original}>이름 저장</button>
-    </form>{confirm?<section><p role="alert">{unsent?'이 기기에 아직 보내지 못한 변경이 있습니다. ':draft!==null && draft.trim()!==original?'아직 저장하지 않은 표시 이름이 있습니다. ':''}로그아웃할까요?</p>
+    </form>{erase&&!confirm&&<button type="button" disabled={busy||store.readOnly} onClick={erase}>계정 지우기</button>}{confirm?<section><p role="alert">{unsent?'이 기기에 아직 보내지 못한 변경이 있습니다. ':draft!==null && draft.trim()!==original?'아직 저장하지 않은 표시 이름이 있습니다. ':''}로그아웃할까요?</p>
       <button type="button" disabled={busy} onClick={()=>setConfirm(false)}>계속 사용하기</button><button type="button" disabled={busy} onClick={()=>void leave()}>로그아웃하기</button></section>:
       <button type="button" disabled={busy} onClick={()=>void leave()}>로그아웃</button>}
     {notice && <p role="status">{notice}</p>}</DailyDialog>;
