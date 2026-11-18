@@ -6,10 +6,10 @@ import { keyBetween } from '../../../../lib/flow/task-unit/model/sort-key';
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import type { TuJournalEntry, TuPlace, TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import { fitText, observeText } from './auto-height';
-import { dayLabel } from './DateSheet';
+import { dayLabel,whenLabel } from './DateSheet';
 import { normalizedFolder } from './FolderSheet';
 import { MemoBox } from './MemoBox';
-import { PropertyBar } from './PropertyBar';
+import { PropertyBar,type PropertySheet } from './PropertyBar';
 import { useLineKeys } from './use-line-keys';
 import styles from './TuLine.module.css';
 
@@ -37,8 +37,9 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
   const pendingFolder = useRef<Extract<TuOp, {kind:'folder.put'}> | null>(null);
   const leavingTitle = useRef<{before: string; typed: string} | null>(null);
   const [showBar, setShowBar] = useState(false);
+  const [requestedSheet,setRequestedSheet]=useState<{sheet:PropertySheet|null;key:number}>({sheet:null,key:0});
   const [memoFocus, setMemoFocus] = useState(false);
-  const [hint, setHint] = useState('');
+  const [hints,setHints]=useState<{sheet:PropertySheet;label:string}[]>([]);
   const [titleLimited, setTitleLimited] = useState(false);
   const place = () => override.current ?? actions.place(id);
   const restoreFocus = () => { if (field.current !== document.activeElement) field.current?.focus({preventScroll: true}); };
@@ -93,7 +94,8 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
     actions.editing(id, false);
     override.current = null;
     pendingFolder.current = null;
-    setHint(''); setTitleLimited(false); setShowBar(false);
+    setHints([]); setTitleLimited(false); setShowBar(false);
+    setRequestedSheet({sheet:null,key:0});
   }
   function changePlace(next: TuPlace, newFolder?: Extract<TuOp, {kind:'folder.put'}>) {
     if (store.readOnly) return;
@@ -109,21 +111,29 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
           value: {folder_id: next.folder_id}, base: task.seq}]);
         pendingFolder.current = null;
       } else if (prior.folder_id !== next.folder_id) void store.setFolder(id, next.folder_id);
-      if (prior.do_date !== next.do_date)
-        void store.moveTask(id, {do_date: next.do_date, do_unit: next.do_unit, do_time: next.do_unit === 'day' ? task.do_time : null}, next.sort_key, localToday());
+      if (prior.do_date!==next.do_date || prior.do_unit!==next.do_unit || prior.do_time!==next.do_time)
+        void store.moveTask(id,{do_date:next.do_date,do_unit:next.do_unit,do_time:next.do_unit==='day'?next.do_time??null:null},next.sort_key,localToday());
+      if(prior.due_date!==next.due_date)void store.commitOps([{kind:'task.set',group:'due',id,opId:newOpId(),at:Date.now(),
+        base:task.seq,value:{due_date:next.due_date??null}}]);
     } else if (field.current?.value) ensureFolder();
     keys.refreshPlace();
-    const labels: string[] = [];
-    if (original.do_date !== next.do_date) labels.push(dayLabel(next.do_date));
-    if (original.folder_id !== next.folder_id) labels.push(newFolder?.row.title ?? pendingFolder.current?.row.title ??
-      store.getFolders().find(folder => folder.id === next.folder_id)?.title ?? '폴더 없음');
-    setHint(labels.length ? '→ ' + labels.join(' · ') : '');
+    const labels:{sheet:PropertySheet;label:string}[]=[];
+    if (original.do_date!==next.do_date || original.do_unit!==next.do_unit || original.do_time!==next.do_time)
+      labels.push({sheet:'day',label:whenLabel({...next,do_time:next.do_time??null})});
+    if(original.due_date!==next.due_date)labels.push({sheet:'due',label:next.due_date?'마감 '+dayLabel(next.due_date):'마감일 없음'});
+    if (original.folder_id !== next.folder_id) labels.push({sheet:'folder',label:newFolder?.row.title ?? pendingFolder.current?.row.title ??
+      store.getFolders().find(folder => folder.id === next.folder_id)?.title ?? '폴더 없음'});
+    setHints(labels);
     restoreFocus();
   }
+  function openProperty(sheet:PropertySheet){
+    restoreFocus();begin();setRequestedSheet(prior=>({sheet,key:prior.key+1}));
+  }
+  const props=place();
   return <div ref={shell} className={styles.line} data-tu-line={id} onBlur={event => {
     if (editing.current && !(event.relatedTarget instanceof Node && shell.current?.contains(event.relatedTarget))) end();
   }}>
-    <div className={styles.main + (row?.status === 'done' ? ' ' + styles.complete : '')}>
+    <div className={styles.main + (row?.status === 'done' ? ' ' + styles.complete : row?.status==='skipped'?' '+styles.skipped:'')}>
       <button type="button" aria-label={row?.status === 'done' ? '끝냄 취소' : '끝냄'} aria-pressed={row?.status === 'done'}
         className={styles.mark} disabled={!row || store.readOnly} onClick={() => { end(); if (row) void store.setDone(id, row.status !== 'done', localToday()); }}>
         <span aria-hidden="true">{row?.status === 'done' ? '✓' : ''}</span>
@@ -141,10 +151,19 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
         }}
         onKeyDown={keys.key} onPaste={event => { if (event.clipboardData.getData('text/plain')) ensureFolder(); keys.paste(event); }}
         onCompositionStart={keys.compositionStart} onCompositionEnd={event => keys.compositionEnd(event.currentTarget)} />
-      <span className={styles.tag}>{hint}</span>
-      <button type="button" className={styles.menu} aria-label="할 일 메뉴" disabled={!row || store.readOnly}
+      <span className={styles.tag}>{hints.map(({sheet,label})=><button key={sheet} type="button" onMouseDown={e=>e.preventDefault()}
+          onClick={()=>openProperty(sheet)}>→ {label}</button>)}
+        {row?.status==='skipped' && '안 함'}
+        {row?.status==='open' && row.percent>0 && row.percent+'%'}
+        {!hints.some(h=>h.sheet==='day') && !props.parent_id && props.do_time && <button type="button" onMouseDown={e=>e.preventDefault()}
+          onClick={()=>openProperty('day')}>{props.do_time.slice(0,5)}</button>}
+        {showBar && !hints.some(h=>h.sheet==='due') && props.due_date && <button type="button" onMouseDown={e=>e.preventDefault()}
+          onClick={()=>openProperty('due')}>마감 {dayLabel(props.due_date)}</button>}
+      </span>
+      <button type="button" className={styles.menu} data-tu-handle="" aria-label="할 일 메뉴" disabled={!row || store.readOnly}
         onClick={() => { end(); actions.menu(id); }}>…</button>
     </div>
+    {row && <button type="button" className={styles.selectLine} data-tu-select-line="" aria-label={row.title+' 선택'} aria-pressed="false">✓</button>}
     {titleLimited && <p className={styles.limit} role="status">할 일 제목은 2,000자까지 씁니다.</p>}
     {(row?.memo != null || openMemo || memoFocus) && <div>
       <MemoBox id={id} store={store} memo={row?.memo ?? null} open={openMemo}
@@ -154,8 +173,9 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
         }}
         close={() => { setMemoFocus(false); actions.closeMemo(id); }} />
     </div>}
-    {showBar && !place().parent_id && <PropertyBar day={place().do_date} folderId={place().folder_id} folders={store.getFolders()}
-      onDay={day => changePlace({...place(), do_date: day, do_unit: day ? 'day' : 'none'})}
+    {showBar && !props.parent_id && <PropertyBar key={requestedSheet.key} initialSheet={requestedSheet.sheet}
+      when={{...props,do_time:props.do_time??null}} due={props.due_date??null} folderId={props.folder_id} folders={store.getFolders()}
+      onDay={when=>changePlace({...place(),...when})} onDue={due_date=>changePlace({...place(),due_date})}
       onFolder={folder => changePlace({...place(), folder_id: folder})} createFolder={title => {
         const folders = store.getFolders();
         const existing = folders.find(folder => !folder.deleted_at && normalizedFolder(folder.title) === normalizedFolder(title));

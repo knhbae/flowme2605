@@ -15,13 +15,16 @@ test('가운데 엔터는 원래 번호에 앞 제목만 쓰고, 같은 묶음�
   if (first.kind !== 'task.set' || first.group !== 'title' || second.kind !== 'task.put') assert.fail();
   assert.equal(first.id, source.id); assert.deepEqual(first.value, {title: '세탁소'});
   assert.equal(second.row.title, ' 들르기'); assert.equal(second.row.parent_id, place.parent_id);
-  assert.equal(second.row.folder_id, place.folder_id); assert.equal(second.row.do_date, place.do_date);
+  assert.deepEqual([second.row.folder_id,second.row.do_unit,second.row.do_date,second.row.do_time],[null,'none',null,null]);
+  assert.equal(source.folder_id,place.folder_id);assert.equal(source.do_date,place.do_date);
   assert.ok(place.sort_key < second.row.sort_key && second.row.sort_key < next.sort_key);
   assert.equal(second.id, result.focusId);
 });
 test('끝 엔터는 빈 할 일을 저장하지 않고 포커스할 번호를 마련한다', () => {
   const result = splitPlan(source.id, source, [source.title, ''], place, [], 'ab', 7);
   assert.deepEqual(result.ops, []); assert.equal(result.blank?.after, source.id); assert.equal(result.blank?.id, result.focusId);
+  assert.deepEqual([result.blank?.place.parent_id,result.blank?.place.do_unit,result.blank?.place.do_date,
+    result.blank?.place.do_time,result.blank?.place.folder_id],['parent','none',null,null,null]);
 });
 test('30줄과 1,001줄 붙여넣기를 한 번의 저장소 호출에 넣을 순서대로 만든다', () => {
   for (const count of [30, 1001]) {
@@ -29,6 +32,8 @@ test('30줄과 1,001줄 붙여넣기를 한 번의 저장소 호출에 넣을 �
     const result = splitPlan('draft', undefined, titles, place, [], 'ab', 0);
     assert.equal(result.ops.length, count);
     assert.deepEqual(result.ops.map(op => op.kind === 'task.put' && op.row.title), titles);
+    assert.ok(result.ops.every(op=>op.kind==='task.put' && op.row.parent_id===place.parent_id && op.row.do_unit==='none' &&
+      op.row.do_date===null && op.row.folder_id===null && op.row.do_time===null));
     const keys = result.ops.map(op => op.kind === 'task.put' ? op.row.sort_key : '');
     assert.ok(keys.every((key, i) => i === 0 || keys[i - 1] < key));
   }

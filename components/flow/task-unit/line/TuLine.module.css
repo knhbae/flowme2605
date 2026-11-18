@@ -9,6 +9,11 @@
 .title:focus, .memo:focus { outline: none; }
 .title::placeholder { color: var(--flowme-text-tertiary, #73766f); }
 .complete .title { color: var(--flowme-text-secondary); text-decoration: line-through; }
+.skipped .title {color:var(--flowme-text-tertiary,#787976);}
+.selectLine {display:none;}
+:global([data-tu-selecting]) .selectLine {display:block;position:absolute;inset:0;width:100%;height:100%;text-align:end;padding-inline:12px;color:transparent;background:transparent;}
+:global([data-tu-selecting]) .selectLine[aria-pressed=true] {background:rgb(77 131 105 / 15%);color:var(--flowme-action);}
+.menu {user-select:none;-webkit-touch-callout:none;}
 .mark, .menu {
   display: grid; place-items: center; min-height: 42px; width: 38px; border: 0;
   background: none; color: var(--flowme-text-secondary); cursor: pointer;

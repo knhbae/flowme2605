@@ -1,18 +1,26 @@
-import type { TuOp, TuPutRow } from './ops';
+import type { TuFolderPatch, TuOp, TuPutRow } from './ops';
 import type { TuConflict, TuDayRecord, TuFolder, TuTask, TuUnit, TuWhen } from './types';
 
-export type TuPlace = { do_unit: TuUnit; do_date: string | null; folder_id: string | null; parent_id: string | null; sort_key: string };
+export type TuPlace = { do_unit: TuUnit; do_date: string | null; do_time?:string|null; due_date?:string|null; folder_id: string | null; parent_id: string | null; sort_key: string };
+export type TuSyncNotice = {id:string;kind:'kept-other'|'revived';taskId:string};
 export type TuJournalEntry = { text: string; caret: number; base: number; at: number; place: TuPlace };
 export type TuSaveState = 'saved' | 'saving' | 'offline' | 'failed' | 'conflict';
 export type TuSaveStatus = { state: TuSaveState; count: number };
 export type TuHeldCommand = {
   cmdId: string; ops: TuOp[]; reason: string; heldAt: number; previousEpoch?: boolean; superseded?: string[];
+  supersededFields?:Record<string,string[]>;
   /** Original input that exceeded the title limit. Kept locally for copying, with no operation to replay. */
   source?: {journalId:string; text:string};
 };
 export function activeHeldOps(command: TuHeldCommand): TuOp[] {
   const superseded = command.superseded;
-  return superseded ? command.ops.filter(op => !superseded.includes(op.opId)) : command.ops;
+  const ops=superseded ? command.ops.filter(op => !superseded.includes(op.opId)) : command.ops;
+  if(!command.supersededFields)return ops;
+  return ops.map(op=>{
+    const saved=command.supersededFields?.[op.opId];
+    if(!saved || op.kind!=='folder.set')return op;
+    return {...op,value:Object.fromEntries(Object.entries(op.value).filter(([k])=>!saved.includes(k)))};
+  });
 }
 export type TuConsumedInput = { id: string; entry: TuJournalEntry };
 export type TuUnsubscribe = () => void;
@@ -29,6 +37,7 @@ export interface TuStore {
   getConflicts(): readonly TuConflict[];
   getDayRecords(taskId: string): readonly TuDayRecord[];
   getStatus(): TuSaveStatus;
+  getSyncNotice(): TuSyncNotice|null;
   /** Commands and original values for the save-status sheet. subscribeStatus covers these changes. */
   getHeld(): readonly TuHeldCommand[];
   retryHeld(cmdId: string): Promise<void>;
@@ -45,8 +54,12 @@ export interface TuStore {
   moveTask(id: string, to: TuWhen, sortKey: string, today: string): Promise<void>;
   deleteTasks(ids: readonly string[]): Promise<void>;
   restoreTasks(ids: readonly string[]): Promise<void>;
-  putFolder(id: string, title: string, sortKey: string): Promise<void>;
-  resolveConflict(id: string, choose: 'kept' | 'other', otherDevice?: string): Promise<void>;
+  setProgress(id:string,percent:number,day:string):Promise<void>;
+  putFolder(id: string, title: string, sortKey: string, properties?:Omit<TuFolderPatch,'title'|'sort_key'>): Promise<void>;
+  updateFolder(id:string,patch:TuFolderPatch):Promise<void>;
+  deleteFolder(id:string,withTasks:boolean):Promise<void>;
+  restoreFolder(id:string):Promise<void>;
+  resolveConflict(id: string, choose: 'kept' | 'other' | 'both', otherDevice?: string): Promise<void>;
   /** Split, merge, paste and folder creation share one local transaction, split into wire commands of at most 500 ops. */
   commitOps(ops: readonly TuOp[], consumedInput?: TuConsumedInput): Promise<void>;
   undo(): Promise<void>;

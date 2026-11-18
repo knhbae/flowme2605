@@ -54,7 +54,7 @@ function benchStore(count: number): TuStore {
   const store: TuStore = {
     deviceId, readOnly: false, getTask: id => rows.get(id), getTasks: () => snapshot,
     getDayRecords: () => [], getFolders: () => [...folders.values()], getConflicts: () => [],
-    getStatus: () => ({state: journal.size ? 'saving' : 'saved', count: journal.size}), getHeld: () => [],
+    getStatus: () => ({state: journal.size ? 'saving' : 'saved', count: journal.size}), getHeld: () => [],getSyncNotice:()=>null,
     subscribeTask(id, notify) {
       const subscribers = lineListeners.get(id) ?? new Set();
       subscribers.add(notify); lineListeners.set(id, subscribers);
@@ -78,7 +78,11 @@ function benchStore(count: number): TuStore {
     async setMemo(id, memo) { apply([{...set(id), kind: 'task.set', group: 'memo', value: {memo}}]); },
     async moveTask(id, to, sort_key, today) { apply([{...set(id), kind: 'task.move', to, sort_key, today}]); },
     async putTask(id, row) { apply([{...set(id), kind: 'task.put', row}]); },
-    async putFolder(id, title, sort_key) { apply([{...set(id), kind: 'folder.put', row: {title, sort_key}}]); },
+    async setProgress(id,percent,day){apply([{...set(id),kind:'record.put',day,percent}]);},
+    async putFolder(id,title,sort_key,properties){apply([{...set(id),kind:'folder.put',row:{title,sort_key,...properties}}]);},
+    async updateFolder(id,value){apply([{...set(id),base:folders.get(id)?.seq??0,kind:'folder.set',value}]);},
+    async deleteFolder(id,withTasks){apply([{...set(id),base:folders.get(id)?.seq??0,kind:'folder.delete',withTasks,deleteBatch:newBatchId()}]);},
+    async restoreFolder(id){apply([{...set(id),kind:'folder.restore'}]);},
     async deleteTasks(ids) { apply(ids.map(id => ({...set(id), kind: 'task.delete', deleteBatch: newBatchId()}))); },
     async restoreTasks(ids) { apply(ids.map(id => ({...set(id), kind: 'task.restore'}))); },
     async undo() {}, async resolveConflict() {}, async retryHeld() {}, async discardHeld() {}, async retrySync() {},

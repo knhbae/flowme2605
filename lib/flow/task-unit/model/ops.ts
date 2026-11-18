@@ -16,16 +16,21 @@ export type TuMoveOp = OpHead<'task.move'> & {
 };
 export type TuDeleteOp = OpHead<'task.delete'> & { base: number; deleteBatch: string };
 export type TuRestoreOp = OpHead<'task.restore'>;
-export type TuFolderPutOp = OpHead<'folder.put'> & { row: { title: string; sort_key: string } };
-export type TuResolveOp = OpHead<'conflict.resolve'> & { choose: 'kept' | 'other'; otherDevice?: string };
-export type TuOp = TuPutOp | TuSetOp | TuMoveOp | TuDeleteOp | TuRestoreOp | TuFolderPutOp | TuResolveOp;
+export type TuFolderPatch = Partial<{title:string;sort_key:string;memo:string|null;color:string|null;icon:string|null;end_date:string|null;pinned:boolean}>;
+export type TuFolderPutOp = OpHead<'folder.put'> & { row: {title:string;sort_key:string} & TuFolderPatch };
+export type TuFolderOp = TuFolderPutOp | (OpHead<'folder.set'> & {base:number;value:TuFolderPatch}) |
+  (OpHead<'folder.delete'> & {base:number;withTasks:boolean;deleteBatch:string}) | (OpHead<'folder.restore'> & {deleteBatch?:string});
+export type TuRecordOp = OpHead<'record.put'> & {base:number;day:string;percent:number;undoOf?:string};
+export type TuResolveOp = OpHead<'conflict.resolve'> & { choose: 'kept' | 'other' | 'both'; otherDevice?: string; copyId?:string };
+export type TuReopenOp=OpHead<'conflict.reopen'> & {undoOf:string};
+export type TuOp = TuPutOp | TuSetOp | TuMoveOp | TuDeleteOp | TuRestoreOp | TuFolderOp | TuResolveOp | TuRecordOp | TuReopenOp;
 export type TuCommand<Op = TuOp> = { cmdId: string; ops: Op[] };
 export type TuBatch<Op = TuOp> = {
   schema: 'flowme-tu-batch/1'; epoch: number; deviceId: string; batchId: string; cursor: number;
   commands: TuCommand<Op>[];
 };
 export const TU_REASONS = ['shape', 'id', 'exists', 'missing', 'parent-missing', 'parent-cycle',
-  'folder-missing', 'date', 'today', 'undo-missing', 'conflict-missing', 'limit', 'idempotency-conflict', 'internal'] as const;
+  'folder-missing', 'folder-name', 'date', 'today', 'undo-missing', 'conflict-missing', 'limit', 'idempotency-conflict', 'internal'] as const;
 export type TuRejectReason = (typeof TU_REASONS)[number];
 export type TuOutcome = 'applied' | 'noop' | 'conflict' | 'kept-other' | 'revived' | 'rejected';
 export type TuOpResult = { opId: string; result: TuOutcome; reason?: TuRejectReason | null; conflictId?: string };

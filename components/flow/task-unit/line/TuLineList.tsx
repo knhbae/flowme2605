@@ -4,12 +4,13 @@ import { flushSync } from 'react-dom';
 import { newTaskId } from '../../../../lib/flow/task-unit/model/ids';
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import type { TuJournalEntry, TuPlace, TuStore } from '../../../../lib/flow/task-unit/model/store-port';
-import type { TuTask } from '../../../../lib/flow/task-unit/model/types';
+import type { TuTask,TuUnit } from '../../../../lib/flow/task-unit/model/types';
 import { fitText } from './auto-height';
+import { newTaskPlace } from '../../../../lib/flow/task-unit/actions/placement';
 import { deleteOp, insertionKeys, mergePlan, splitPlan } from './split-merge';
 import { TuLine, type LineActions } from './TuLine';
 
-export type LineGroup = Pick<TuPlace, 'do_date' | 'folder_id' | 'parent_id'>;
+export type LineGroup = Pick<TuPlace, 'do_date' | 'folder_id' | 'parent_id'> & {do_unit?:TuUnit};
 type Draft = {id: string; after: string; place: TuPlace};
 export type TuLineListProps = {
   store: TuStore; ids: readonly string[]; place: LineGroup; showBlank?: boolean; focusBlank?: boolean;
@@ -17,7 +18,8 @@ export type TuLineListProps = {
   memoTaskId?: string | null; onMemoClose?: (id: string) => void; beforeBlank?: ReactNode;
 };
 function rowPlace(row: TuTask): TuPlace {
-  return {parent_id: row.parent_id, folder_id: row.folder_id, do_date: row.do_date, do_unit: row.do_unit, sort_key: row.sort_key};
+  return {parent_id:row.parent_id,folder_id:row.folder_id,do_date:row.do_date,do_unit:row.do_unit,
+    do_time:row.do_time,due_date:row.due_date,sort_key:row.sort_key};
 }
 
 export function TuLineList(props: TuLineListProps) {
@@ -45,18 +47,14 @@ export function TuLineList(props: TuLineListProps) {
     }
     function place(id: string): TuPlace {
       const row = store.getTask(id);
-      if (row) {
-        const stored = rowPlace(row);
-        const group = current.current.props.place;
-        return row.parent_id ? {...stored, do_date:group.do_date, folder_id:group.folder_id, do_unit:group.do_date ? 'day' : 'none'} : stored;
-      }
+      if (row) return rowPlace(row);
       const state = current.current;
       if (state.draft?.id === id) return state.draft.place;
       const group = state.props.place;
       const last = state.props.ids.at(-1);
       const before = last && store.getTask(last);
-      return {...group, do_unit: group.do_date ? 'day' : 'none',
-        sort_key: insertionKeys(1, before ? before.sort_key : null, [], suffix).keys[0]};
+      return newTaskPlace({...group, do_unit: group.do_unit??(group.do_date?'day':'none'),
+        sort_key: insertionKeys(1, before ? before.sort_key : null, [], suffix).keys[0]});
     }
     function commit(ops: readonly TuOp[], id: string, entry?: TuJournalEntry) {
       if (ops.length) {
@@ -96,7 +94,7 @@ export function TuLineList(props: TuLineListProps) {
         const index = state.visible.indexOf(id);
         const following = state.visible.slice(index + 1).map(other => store.getTask(other))
           .filter((row): row is TuTask => !!row && !row.deleted_at && row.parent_id === where.parent_id &&
-            row.folder_id === where.folder_id && row.do_date === where.do_date);
+            (!!where.parent_id || row.folder_id===where.folder_id && row.do_unit===where.do_unit && row.do_date===where.do_date));
         const row = store.getTask(id);
         const result = splitPlan(id, row, parts, where, following, suffix, entry?.base ?? row?.seq ?? 0);
         el.value = parts[0]; fitText(el);
@@ -105,7 +103,7 @@ export function TuLineList(props: TuLineListProps) {
           if (result.blank) {
             if (!following.length && state.props.showBlank) setTail(result.blank.id);
             setDraft(result.blank);
-          } else if (result.focusId !== id && (where.do_date !== state.props.place.do_date ||
+          } else if (result.focusId !== id && !where.parent_id && (where.do_date !== state.props.place.do_date ||
             where.folder_id !== state.props.place.folder_id)) {
             // A split can finish while the destination day is outside the rendered date window.
             setDraft({id:result.focusId, after:id, place:where});

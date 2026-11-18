@@ -83,6 +83,11 @@ function validGroup(group: unknown, value: unknown): boolean {
   return group !== 'done' || value.status !== 'done' || value.percent === 100;
 }
 const opHead = { opId: token, kind: str(24), id, at: millis };
+export const TU_FOLDER_COLORS = ['indigo','teal','green','amber','orange','pink','purple','slate'] as const;
+export const TU_FOLDER_ICONS = ['folder','work','home','box','cake','gift','heart','star','book','pencil','fit','plane','cart','wallet','leaf','car','health','music','flag','people'] as const;
+const folderProperties = {color:nullable(oneOf(...TU_FOLDER_COLORS)),icon:nullable(oneOf(...TU_FOLDER_ICONS)),
+  memo:nullable(str(TU_MEMO_LIMIT)),end_date:date,pinned:bool};
+const folderTitle:Check=v=>title(100,1)(v) && typeof v==='string' && !!v.trim();
 const when: Check = x => validGroup('when', x);
 export function isTuOp(x: unknown): x is TuOp {
   if (!object(x)) return false;
@@ -99,9 +104,15 @@ export function isTuOp(x: unknown): x is TuOp {
     case 'task.restore':
       return fields(x, opHead);
     case 'folder.put':
-      return fields(x, {...opHead, row: row => fields(row, {title: title(100, 1), sort_key: order})});
+      return fields(x, {...opHead, row: r => fields(r, {title:folderTitle,sort_key:order},folderProperties)});
+    case 'folder.set':
+      return fields(x,{...opHead,base:nat,value:v=>fields(v,{}, {...folderProperties,title:folderTitle,sort_key:order}) && Object.keys(v).length>0});
+    case 'folder.delete': return fields(x,{...opHead,base:nat,withTasks:bool,deleteBatch:token});
+    case 'folder.restore': return fields(x,opHead,{deleteBatch:token});
+    case 'record.put': return fields(x,{...opHead,base:nat,day:isTuDate,percent},{undoOf:token});
+    case 'conflict.reopen':return fields(x,{...opHead,undoOf:token});
     case 'conflict.resolve':
-      return fields(x, {...opHead, choose: oneOf('kept', 'other')}, {otherDevice: dev});
+      return fields(x, {...opHead, choose: oneOf('kept','other','both')}, {otherDevice: dev,copyId:id}) && (!('copyId' in x) || x.choose==='both');
     default: return false;
   }
 }

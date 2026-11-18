@@ -27,7 +27,11 @@ export function SaveBadge({store, open, setOpen}: {store: TuStore; open: boolean
     if (command.source) return command.source.text;
     return command.ops.map(op => {
       if (op.kind === 'task.put') return [op.row.title,op.row.memo].filter(Boolean).join('\n');
-      if (op.kind === 'folder.put') return op.row.title;
+      if (op.kind === 'folder.put') return [op.row.title,op.row.memo].filter(Boolean).join('\n');
+      if (op.kind === 'folder.set') {
+        const current=store.getFolders().find(folder=>folder.id===op.id);
+        return [op.value.title??current?.title,op.value.memo].filter(Boolean).join('\n');
+      }
       if (op.kind === 'task.set' && op.group === 'title') return op.value.title;
       if (op.kind === 'task.set' && op.group === 'memo') return op.value.memo ?? '';
       return store.getTask(op.id)?.title ?? '';
@@ -56,6 +60,7 @@ export function SaveBadge({store, open, setOpen}: {store: TuStore; open: boolean
         {held.map(command => {
           const text = contents(command);
           return <div key={command.cmdId} className={styles.held}>
+            {command.reason==='folder-name' && <p>같은 이름의 폴더가 있습니다. 필요한 글을 복사해 보관하세요.</p>}
             {command.source && <p>각 줄에 2,000자까지 남겼습니다. 아래에서 원문 전체를 복사할 수 있습니다.</p>}
             <p className={command.source ? styles.heldSource : undefined}>{text || '글자 없이 바꾼 내용입니다.'}</p>
             {!command.source && !activeHeldOps(command).length && <p>이후에 저장한 내용이 화면에 표시됩니다.</p>}

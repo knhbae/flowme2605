@@ -1,0 +1,149 @@
+'use client';
+import { createContext, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react';
+import { batchTasks, checkCommand, continueTask, convertToFolder, detachTask, transferTasks, type Destination, type TransferMode } from '../../../../lib/flow/task-unit/actions/commands';
+import { localToday } from '../../../../lib/flow/task-unit/compute/dates';
+import { newOpId } from '../../../../lib/flow/task-unit/model/ids';
+import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
+import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
+import { whenLabel } from '../line/DateSheet';
+import { LineMenu, type MenuAction } from '../today/LineMenu';
+import { MoveSheet } from '../today/MoveSheet';
+import { Toast } from '../today/Toast';
+import { dropTarget, listenGestures } from './gestures';
+import sheet from '../today/TuToday.module.css';
+import styles from './TaskActions.module.css';
+
+type Transfer={ids:readonly string[];mode:TransferMode;direct:boolean};
+type Controls={openMenu:(id:string)=>void;childOf:string|null;memoId:string|null;closeMemo:(id:string)=>void;
+  beginSelect:()=>void;selecting:boolean;picking:boolean;selected:ReadonlySet<string>;moveGroup:(ids:readonly string[])=>void};
+const Context=createContext<Controls|null>(null);
+export function useOptionalTaskActions(){return useContext(Context);}
+export function useTaskActions(){const context=useContext(Context);if(!context)throw new Error('TaskActionsProvider');return context;}
+export function TaskActionsProvider({store,children}:{store:TuStore;children:ReactNode}){
+  const tasks=useSyncExternalStore(store.subscribe,store.getTasks,store.getTasks);
+  const folders=useSyncExternalStore(store.subscribe,store.getFolders,store.getFolders);
+  const [menu,setMenu]=useState<string|null>(null),[childOf,setChild]=useState<string|null>(null),[memoId,setMemo]=useState<string|null>(null);
+  const [transfer,setTransfer]=useState<Transfer|null>(null),[selecting,setSelecting]=useState(false),[selected,setSelected]=useState<ReadonlySet<string>>(new Set());
+  const [progress,setProgress]=useState<string|null>(null),[amount,setAmount]=useState(0);
+  const [lifted,setLifted]=useState<string|null>(null),[message,setMessage]=useState(''),[error,setError]=useState('');
+  const scope=useRef<HTMLDivElement>(null),busy=useRef(false);
+  const dismiss=useCallback(()=>setMessage(''),[]);
+  const task=tasks.find(r=>r.id===menu && !r.deleted_at);
+  const current=transfer && tasks.find(r=>r.id===transfer.ids[0] && !r.deleted_at);
+  useEffect(()=>{
+    if(!selecting)return;
+    const update=()=>{for(const button of scope.current?.querySelectorAll<HTMLElement>('[data-tu-select-line]')??[]){
+      button.setAttribute('aria-pressed',String(selected.has(button.closest<HTMLElement>('[data-tu-line]')?.dataset.tuLine??'')));
+    }};
+    update();const el=scope.current;if(!el)return;
+    const observer=new MutationObserver(update);observer.observe(el,{childList:true,subtree:true});return ()=>observer.disconnect();
+  },[selecting,selected]);
+  function cancel(){setMenu(null);setTransfer(null);setProgress(null);setSelecting(false);setSelected(new Set());setLifted(null);setError('');}
+  async function run(make:()=>TuOp[],success:string){
+    if(busy.current || store.readOnly)return;
+    setError('');busy.current=true;
+    try{const ops=checkCommand(make());if(ops.length){await store.commitOps(ops);setMessage(success);}cancel();}
+    catch(e){setError(e instanceof RangeError?e.message:'저장하지 못했습니다. 다시 시도해 주세요.');}
+    finally{busy.current=false;}
+  }
+  function deliver(t:Transfer,d:Destination){
+    const action=t.mode==='copy'?'복사했습니다.':'옮겼습니다.';
+    const where=d.when?whenLabel({...d.when,do_time:d.when.do_time??null}):undefined;
+    const prefix=d.when?.do_unit==='none'?'날짜 없음으로 ':d.when?.do_unit==='day'?where+'로 ':where?where+' 할 일로 ':'';
+    void run(()=>transferTasks(store,t.ids,d,t.mode),prefix+action);
+  }
+  function start(ids:readonly string[],mode:TransferMode='move'){
+    if(!ids.length || store.readOnly)return;setMenu(null);setTransfer({ids:[...ids],mode,direct:false});dismiss();setError('');
+  }
+  function openMenu(id:string){if(store.readOnly)return;setMenu(id);setChild(null);setMemo(null);setError('');dismiss();}
+  function choose(action:MenuAction){
+    if(!task || store.readOnly)return;const id=task.id,base=task.seq;
+    setMenu(null);
+    if(action==='move' || action==='copy'){start([id],action);return;}
+    if(action==='memo'){setMemo(id);return;}
+    if(action==='child'){setChild(id);return;}
+    if(action==='progress'){setAmount(task.percent);setProgress(id);return;}
+    const h={id,at:Date.now(),opId:newOpId(),base};
+    if(action==='skip'){
+      const skipped=task.status!=='skipped';
+      void run(()=>[{...h,kind:'task.set',group:'done',value:{status:skipped?'skipped':'open',percent:task.percent===100?0:task.percent,done_on:null}}],
+        skipped?'안 하기로 했습니다.':'다시 하기로 했습니다.');return;
+    }
+    if(action==='notify'){void run(()=>[{...h,kind:'task.set',group:'notify',value:{notify_off:!task.notify_off}}],
+      task.notify_off?'알림을 켰습니다.':'이 일의 알림을 껐습니다.');return;}
+    if(action==='folder'){void run(()=>convertToFolder(store,task),'폴더로 만들었습니다.');return;}
+    if(action==='detach'){void run(()=>detachTask(store,task),'하위 할 일을 따로 떼어 냈습니다.');return;}
+    if(action==='continue'){void run(()=>continueTask(store,task),'내일 이어 하기로 했습니다.');return;}
+    if(action==='delete')void run(()=>batchTasks(store,[id],'delete'),'지웠습니다.');
+  }
+  function toggle(id:string){setSelected(before=>{const next=new Set(before);if(!next.delete(id))next.add(id);return next;});}
+  function capture(e:MouseEvent){
+    if(!(e.target instanceof Element) || e.target.closest('[data-tu-action-bar],[role="dialog"]'))return;
+    if(transfer?.direct){
+      const hit=dropTarget(e.target,store);if(!hit)return;
+      e.preventDefault();e.stopPropagation();deliver(transfer,hit.target);return;
+    }
+    if(selecting){
+      const id=e.target.closest<HTMLElement>('[data-tu-line]')?.dataset.tuLine;if(!id || !store.getTask(id))return;
+      e.preventDefault();e.stopPropagation();toggle(id);
+    }
+  }
+  const live=useRef({selecting,transfer,menu,progress});
+  live.current={selecting,transfer,menu,progress};
+  const act=useRef({deliver,start,run});act.current={deliver,start,run};
+  useEffect(()=>{
+    const el=scope.current;if(!el)return;
+    return listenGestures(el,{store,lift:setLifted,active:()=>!store.readOnly && !Object.values(live.current).some(Boolean),
+      drop:(id,d)=>act.current.deliver({ids:[id],mode:'move',direct:true},d),move:id=>act.current.start([id],'move'),
+      done:id=>void act.current.run(()=>batchTasks(store,[id],'done'),'끝냈습니다.')});
+  },[store]);
+  useEffect(()=>{
+    const key=(e:KeyboardEvent)=>{if(e.key==='Escape' && !e.isComposing)cancel();};
+    window.addEventListener('keydown',key);return ()=>window.removeEventListener('keydown',key);
+  },[]);
+  useEffect(()=>{
+    const host=scope.current;if(!host || !(menu || progress || transfer && !transfer.direct))return;
+    const dialog=host.querySelector<HTMLElement>('[data-tu-actions-modal] [role="dialog"]');
+    const all=()=>Array.from(dialog?.querySelectorAll<HTMLElement>('button:not(:disabled),input,select,summary')??[]);
+    all()[0]?.focus({preventScroll:true});
+    const trap=(e:KeyboardEvent)=>{
+      if(e.key!=='Tab')return;const controls=all();
+      if(document.activeElement===(e.shiftKey?controls[0]:controls.at(-1))){e.preventDefault();(e.shiftKey?controls.at(-1):controls[0])?.focus();}
+    };dialog?.addEventListener('keydown',trap);return ()=>dialog?.removeEventListener('keydown',trap);
+  },[menu,progress,transfer]);
+  function setPercent(){
+    const row=progress && store.getTask(progress);if(!row)return;
+    void run(()=>[{kind:'record.put',id:row.id,base:row.seq,opId:newOpId(),at:Date.now(),day:localToday(),percent:amount}],
+      '진행률 '+amount+'%를 저장했습니다.');
+  }
+  return <Context.Provider value={{openMenu,childOf,memoId,closeMemo:id=>setMemo(old=>old===id?null:old),selecting,picking:!!transfer?.direct,selected,
+    beginSelect:()=>{if(!store.readOnly){cancel();setSelecting(true);}},moveGroup:ids=>start(ids)}}>
+    <div ref={scope} className={styles.scope} onClickCapture={capture} data-tu-selecting={selecting || undefined}
+      data-tu-picking={transfer?.direct || undefined}
+      onPointerDownCapture={e=>{if((selecting || transfer?.direct) && e.target instanceof Element && e.target.closest('[data-tu-line]'))e.preventDefault();}}>
+      {children}
+      {(transfer?.direct || selecting || lifted) && <div className={styles.tools} data-tu-action-bar="" role="region" aria-label="줄 조작">
+        {transfer?.direct?<span>놓을 자리를 눌러 주세요.</span>:lifted?<span>놓을 자리에서 손을 떼세요.</span>:<>
+          <span aria-live="polite">{selected.size}개 선택</span>
+          <button type="button" disabled={!selected.size} onClick={()=>start([...selected])}>옮기기</button>
+          <button type="button" disabled={!selected.size} onClick={()=>void run(()=>batchTasks(store,[...selected],'done'),'고른 일을 끝냈습니다.')}>끝냄</button>
+          <button type="button" disabled={!selected.size} onClick={()=>void run(()=>batchTasks(store,[...selected],'delete'),'고른 일을 지웠습니다.')}>지우기</button>
+        </>}
+        {!lifted && <button type="button" onClick={cancel}>취소</button>}
+      </div>}
+      <div data-tu-actions-modal="">
+        {task && <LineMenu task={task} imported={!!folders.find(f=>f.id===task.folder_id)?.source} choose={choose} close={cancel}/>}
+        {current && transfer && !transfer.direct && <MoveSheet mode={transfer.mode} when={current} folders={folders} close={cancel}
+          direct={()=>setTransfer({...transfer,direct:true})} choose={when=>deliver(transfer,{when})} chooseFolder={folderId=>deliver(transfer,{folderId})}/>}
+        {progress && <div className={sheet.overlay} onClick={cancel}><section className={sheet.sheet} role="dialog" aria-modal="true"
+          aria-label="진행률" onClick={e=>e.stopPropagation()}><h2>진행률</h2>
+          <div>{[0,20,40,60,80,100].map(v=><button type="button" key={v} aria-pressed={v===amount} onClick={()=>setAmount(v)}>{v}%</button>)}</div>
+          <label>진행률 <input type="number" min={0} max={100} step={1} value={amount} onChange={e=>setAmount(Number(e.target.value))}/>%</label>
+          <button type="button" onClick={setPercent} disabled={!Number.isInteger(amount)||amount<0||amount>100}>저장</button><button type="button" onClick={cancel}>닫기</button>
+        </section></div>}
+      </div>
+      {message && <Toast message={message} dismiss={dismiss} undo={()=>{dismiss();void store.undo().catch(()=>setError('되돌리지 못했습니다.'));}}/>}
+      {error && <div role="alert" className={styles.error} data-tu-action-bar="">{error} <button type="button" onClick={()=>setError('')}>닫기</button></div>}
+    </div>
+  </Context.Provider>;
+}

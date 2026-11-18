@@ -87,6 +87,8 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
   const pending=new Map<symbol,{ops:readonly TuOp[];journalCreate?:TuPutOp}>();
   let held:readonly TuHeldCommand[]=[...snapshot.held.values()];
   let status:TuSaveStatus={state:'saved',count:0};
+  const initialNotice=snapshot.meta.syncNotice?.id;
+  let notice=snapshot.meta.syncNotice?.id===initialNotice?null:snapshot.meta.syncNotice??null;
   const auto=options.autoSync!==false;
   const refreshStatus=()=>{
     const nextHeld=[...snapshot.held.values()];
@@ -95,7 +97,10 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     const next=saveStatus(writeFailed || network==='auth' || !database.durable || !storage || journal.failed || !!snapshot.meta.stop,
       held.filter(h=>h.source || activeHeldOps(h).length).length,memory.getConflicts().length,online(),
       [...snapshot.outbox.values()],journal.entries().size + pending.size,network==='offline');
-    if(!equal(status,next)||changedHeld){status=next;listeners.forEach(fn=>fn());}
+    const nextNotice=snapshot.meta.syncNotice?.id===initialNotice?null:snapshot.meta.syncNotice??null;
+    const noticeChanged=notice?.id!==nextNotice?.id;
+    if(noticeChanged)notice=nextNotice;
+    if(!equal(status,next)||changedHeld||noticeChanged){status=next;listeners.forEach(fn=>fn());}
   };
   const show=(s:Snapshot,remote:boolean,owned?:ReadonlySet<string>)=>{
     if(closed)return;
@@ -256,14 +261,15 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     get deviceId(){return snapshot.meta.deviceId;},get readOnly(){return !writable();},
     getTask:memory.getTask,getTasks:memory.getTasks,getFolders:memory.getFolders,getDayRecords:memory.getDayRecords,
     getConflicts:memory.getConflicts,subscribe:memory.subscribe,subscribeTask:memory.subscribeTask,
-    getStatus:()=>status,subscribeStatus(fn){listeners.add(fn);return ()=>{listeners.delete(fn);};},
+    getStatus:()=>status,getSyncNotice:()=>notice,subscribeStatus(fn){listeners.add(fn);return ()=>{listeners.delete(fn);};},
     getHeld:()=>held,async retryHeld(cmdId){
       if(!writable())throw new Error('read-only');
       await write('local',s=>{
         const old=s.held.get(cmdId);if(!old || old.source)return;
         // Previous-generation data remains copyable. Reusing an ID in a different generation may alter a different task.
         if(old.previousEpoch || old.superseded?.length)throw new Error('superseded');
-        const ops=freshOps(old.ops,now()).map(op=>{
+        const ops=freshOps(activeHeldOps(old),now()).map(op=>{
+          if(op.kind==='folder.set'||op.kind==='folder.delete')return {...op,base:s.meta.cursor};
           const row=value<TuTask>(s,'task',op.id);
           if(op.kind==='task.set' && row)return {...op,base:row.seq,value:groupValue(row,op.group)} as TuOp;
           return 'base' in op && row?{...op,base:row.seq}:op;
@@ -291,15 +297,23 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     moveTask:(id,to:TuWhen,sort_key,today)=>commit([{...head(id),kind:'task.move',to,sort_key,today,base:base(id)}]),
     deleteTasks(ids){const deleteBatch=newCmdId();return commit(ids.map(id=>({...head(id),kind:'task.delete',base:base(id),deleteBatch})));},
     restoreTasks:ids=>commit(ids.map(id=>({...head(id),kind:'task.restore'}))),
-    putFolder:(id,title,sort_key)=>commit([{...head(id),kind:'folder.put',row:{title,sort_key}}]),
-    resolveConflict:(id,choose,otherDevice)=>commit([{...head(id),kind:'conflict.resolve',choose,...(otherDevice?{otherDevice}:{})}]),
+    setProgress:(id,percent,day)=>commit([{...head(id),kind:'record.put',base:base(id),day,percent}]),
+    putFolder:(id,title,sort_key,properties)=>commit([{...head(id),kind:'folder.put',row:{...properties,title,sort_key}}]),
+    updateFolder:(id,patch)=>commit([{...head(id),kind:'folder.set',base:snapshot.meta.cursor,value:patch}]),
+    deleteFolder:(id,withTasks)=>commit([{...head(id),kind:'folder.delete',base:snapshot.meta.cursor,withTasks,deleteBatch:newCmdId()}]),
+    restoreFolder:id=>commit([{...head(id),kind:'folder.restore'}]),
+    resolveConflict:(id,choose,otherDevice)=>commit([{...head(id),kind:'conflict.resolve',choose,...(otherDevice?{otherDevice}:{}),
+      ...(choose==='both' && memory.getConflicts().find(c=>c.id===id)?.grp!=='memo'?{copyId:newTaskId()}:{})}]),
     commitOps:commit, async undo(){
       if(!writable())return;
       if(activeEdit){const e=journal.entries().get(activeEdit);if(e)await saveInput(activeEdit,e,editSession);}
       await write('local',s=>{
         const back=s.meta.undo.at(-1);if(!back)return;
-        const ops=freshOps(back.ops,now()).map(op=>'base' in op?{...op,base:value<TuTask>(s,'task',op.id)?.seq ?? op.base}:op);
-        applyLocal(s,ops,now(),false);enqueue(s,ops,now(),false);s.meta.undo=s.meta.undo.slice(0,-1);
+        const ops=freshOps(back.ops,now());
+        applyLocal(s,ops,now(),false);
+        const q=enqueue(s,ops,now(),false);
+        if(back.moves||back.move||back.progress||back.resolutions)s.outbox.set(q.key,{...q,undoContext:{...back,ops:[]}});
+        s.meta.undo=s.meta.undo.slice(0,-1);
       });if(auto)sender?.schedule();
     },
     beginEdit(id){lastActivity=now();if(activeEdit===id)return;if(activeEdit)endEdit(activeEdit);

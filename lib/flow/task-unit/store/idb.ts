@@ -2,17 +2,24 @@ import type { TuBatch, TuCommand } from '../model/ops';
 import type { TuAccountMode, TuConflict, TuDayRecord, TuFolder, TuTask } from '../model/types';
 import type { TuHeldCommand } from '../model/store-port';
 import type { TuMoveEffect } from '../model/conflict';
+import type { ProgressEffect } from '../model/progress';
+import type { ResolutionEffect } from '../model/resolution';
+import type { TuSyncNotice } from '../model/store-port';
 
 export type Kind = 'task' | 'folder' | 'record' | 'conflict';
 export type RowValue = TuTask | TuFolder | TuDayRecord | TuConflict;
 export type StoredRow = { kind: Kind; id: string; value: RowValue; local: {server: RowValue | null} | null };
-export type Queued = TuCommand & {key: number; createdAt: number; batchId?: string};
+export type Queued = TuCommand & {key: number; createdAt: number; batchId?: string; undoContext?:Inverse};
 export type Held = TuHeldCommand & {key: number};
-export type Inverse = {ops: TuCommand['ops']; edit?: string; move?: {id:string; effect:TuMoveEffect}};
+type MoveEntry={id:string;effect:TuMoveEffect};
+export type Inverse = {ops: TuCommand['ops']; edit?: string; move?: MoveEntry; moves?:MoveEntry[];
+  progress?:{opId:string;id:string;device:string;effect:ProgressEffect}[];
+  resolutions?:{opId:string;effect:ResolutionEffect}[]};
 export type Meta = {
   deviceId: string; cursor: number; epoch: number; state: TuAccountMode; undo: Inverse[];
   batch: TuBatch | null; serial: number; generation:number; stop: string | null; persisted: boolean | null;
   lease: {tab: string; until: number} | null;
+  syncNotice?:TuSyncNotice;
 };
 export type Snapshot = {rows: Map<string, StoredRow>; outbox: Map<number,Queued>; held: Map<string,Held>; meta: Meta};
 export const rowKey = (kind: Kind,id: string) => kind + ':' + id;

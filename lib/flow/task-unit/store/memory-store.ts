@@ -2,7 +2,7 @@ import { decide, type TuDecisionContext } from '../model/conflict';
 import type { TuOp } from '../model/ops';
 import { activeHeldOps } from '../model/store-port';
 import type { TuConflict, TuDayRecord, TuFolder, TuRows, TuTask } from '../model/types';
-import { rowKey, type Kind, type RowValue, type Snapshot, type StoredRow } from './idb';
+import { rowKey, type Inverse, type Kind, type RowValue, type Snapshot, type StoredRow } from './idb';
 
 export function value<R extends RowValue>(s:Snapshot,kind:Kind,id:string): R | undefined {
   return s.rows.get(rowKey(kind,id))?.value as R | undefined;
@@ -13,15 +13,21 @@ export function putValue(s:Snapshot,kind:Kind,id:string,row:RowValue,local:boole
   const server = old?.local ? old.local.server : old?.value ?? null;
   s.rows.set(key,{kind,id,value:row,local:local ? {server} : null});
 }
-export function localOp(s:Snapshot,op:TuOp,now:number) {
+export function localOp(s:Snapshot,op:TuOp,now:number,undoContext?:Inverse) {
   const getTask = (id:string)=>value<TuTask>(s,'task',id);
   const conflict = op.kind==='conflict.resolve' ? value<TuConflict>(s,'conflict',op.id) : undefined;
   const row = getTask(conflict?.entity_id ?? op.id);
   const ctx: TuDecisionContext = {
     seq: row?.seq ?? 0,getTask,getFolder:id=>value<TuFolder>(s,'folder',id),
     getRecord:(id,day)=>value<TuDayRecord>(s,'record',id+'|'+day),
+    tasks:()=>Array.from(s.rows.values()).flatMap(r=>r.kind==='task'?[r.value as TuTask]:[]),
+    folders:()=>Array.from(s.rows.values()).flatMap(r=>r.kind==='folder'?[r.value as TuFolder]:[]),
+    optimistic:true,getConflict:id=>value<TuConflict>(s,'conflict',id),
+    getOpenConflict:(id,grp)=>Array.from(s.rows.values()).flatMap(r=>r.kind==='conflict'?[r.value as TuConflict]:[]).find(c=>c.entity_id===id && c.grp===grp && !c.resolved_at),
+    getResolution:id=>(undoContext?[...s.meta.undo,undoContext]:s.meta.undo).flatMap(e=>e.resolutions??[]).findLast(r=>r.opId===id),
+    getProgress:opId=>(undoContext?[...s.meta.undo,undoContext]:s.meta.undo).flatMap(e=>e.progress??[]).findLast(p=>p.opId===opId),
     getMove:id=>{
-      const move = s.meta.undo.findLast(entry=>entry.move?.id===id)?.move;
+      const move = (undoContext?[...s.meta.undo,undoContext]:s.meta.undo).flatMap(e=>e.moves??(e.move?[e.move]:[])).findLast(m=>m.id===id);
       return move ? {id:op.id,result:'applied',effect:move.effect} : undefined;
     },
   };
@@ -42,6 +48,7 @@ export function localOp(s:Snapshot,op:TuOp,now:number) {
   if (result.folder) putValue(s,'folder',result.folder.id,result.folder,true);
   if (result.record) putValue(s,'record',result.record.task_id+'|'+result.record.day,result.record,true);
   if (result.conflict && result.conflict.resolved_at) s.rows.delete(rowKey('conflict',result.conflict.id));
+  else if(result.conflict && (op.kind==='conflict.resolve'||op.kind==='conflict.reopen'))putValue(s,'conflict',result.conflict.id,result.conflict,true);
   return result;
 }
 export function rebuild(s:Snapshot, rows:TuRows, conflicts:readonly TuConflict[], now:number) {
@@ -60,7 +67,7 @@ export function rebuild(s:Snapshot, rows:TuRows, conflicts:readonly TuConflict[]
   }
   const held = [...s.held.values()].filter(q=>!q.previousEpoch).map(q=>({...q,ops:activeHeldOps(q)}));
   const pending = [...s.outbox.values(),...held].sort((a,b)=>a.key-b.key);
-  for (const cmd of pending) for (const op of cmd.ops) localOp(s,op,now);
+  for (const cmd of pending) for (const op of cmd.ops) localOp(s,op,now,'undoContext' in cmd ? cmd.undoContext : undefined);
 }
 export function reapplyPending(s:Snapshot,now:number) {
   const conflicts = [...s.rows.values()].flatMap(r=>r.kind==='conflict' ? [r.value as TuConflict] : []);
@@ -146,7 +153,7 @@ export class MemoryRows {
       else if(kind==='conflict') conflicts=true;
       else records=true;
     }
-    if (tasks) this.taskList=[...this.tasks.values()];
+    if (tasks || records) this.taskList=[...this.tasks.values()];
     if (folders) this.folders=[...this.rows.values()].filter(r=>r.kind==='folder').map(r=>r.value as TuFolder);
     if (conflicts) this.conflicts=[...this.rows.values()].filter(r=>r.kind==='conflict').map(r=>r.value as TuConflict);
     if (records) {
@@ -157,7 +164,7 @@ export class MemoryRows {
       }
       this.records=grouped;
     }
-    if (layout||folders||conflicts||records) this.listeners.forEach(fn=>notify.add(fn));
+    if (tasks||layout||folders||conflicts||records) this.listeners.forEach(fn=>notify.add(fn));
     notify.forEach(fn=>fn());
   }
 }

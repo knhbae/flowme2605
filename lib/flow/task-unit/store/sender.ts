@@ -43,9 +43,15 @@ function acknowledge(s:Snapshot,batch:TuBatch,results:TuOpResult[],now:number) {
     const answers=results.slice(index,index+cmd.ops.length);index+=cmd.ops.length;return [cmd.cmdId,answers];
   }));
   for(const q of s.outbox.values()) if(q.batchId===batch.batchId) {
-    const failed=commandResults.get(q.cmdId)?.find(r=>r.result==='rejected');
+    const answers=commandResults.get(q.cmdId)??[];
+    const failed=answers.find(r=>r.result==='rejected');
     if(failed) holdRejected(s,q,failed.reason ?? 'internal',now);
-    else {supersedeHeld(s,q);s.outbox.delete(q.key);}
+    else {
+      for(const [i,answer] of answers.entries())if(answer.result==='kept-other'||answer.result==='revived'){
+        s.meta.syncNotice={id:answer.opId,kind:answer.result,taskId:q.ops[i].id};
+      }
+      supersedeHeld(s,q);s.outbox.delete(q.key);
+    }
   }
   s.meta.batch=null;
 }

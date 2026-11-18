@@ -1,107 +1,55 @@
 'use client';
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { flushSync } from 'react-dom';
-import { localToday } from '../../../../lib/flow/task-unit/compute/dates';
-import { buildTodayWindow, extendWindow, todayWindow } from '../../../../lib/flow/task-unit/compute/today-window';
+import { addDays, localToday, startOfWeek } from '../../../../lib/flow/task-unit/compute/dates';
+import { buildTaskBlocks, extendWindow, todayWindow } from '../../../../lib/flow/task-unit/compute/today-window';
+import { calendarIndex, getBlock, groupTitle, periodStart, rootCount, shortDay, type PeriodUnit } from '../../../../lib/flow/task-unit/compute/workspace';
 import { activeHeldOps, type TuStore } from '../../../../lib/flow/task-unit/model/store-port';
-import type { TuConflict } from '../../../../lib/flow/task-unit/model/types';
-import { dayLabel } from '../line/DateSheet';
+import type { TuConflict, TuDayRecord } from '../../../../lib/flow/task-unit/model/types';
+import { TaskActionsProvider, useTaskActions } from '../actions/TaskActions';
+import { MonthCalendar } from '../calendar/MonthCalendar';
+import { CalendarView } from '../calendar/CalendarView';
+import { FoldersView } from '../folders/FoldersView';
+import { FolderIcon } from '../folders/FolderIcon';
 import type { LineGroup } from '../line/TuLineList';
 import { ConflictPick } from './ConflictPick';
-import { DayBlock } from './DayBlock';
-import { LineMenu, type MenuAction } from './LineMenu';
-import { MoveSheet } from './MoveSheet';
+import { DayBlock, type RenderBlock } from './DayBlock';
 import { SaveBadge } from './SaveBadge';
 import { preserveAnchor, scrollToDay } from './scroll-anchor';
-import { Toast } from './Toast';
 import styles from './TuToday.module.css';
 
-type Pin = {id:string; group:LineGroup; sort_key?:string};
-export function TuToday({store}: {store:TuStore}) {
-  const tasks = useSyncExternalStore(store.subscribe,store.getTasks,store.getTasks);
-  const folders = useSyncExternalStore(store.subscribe,store.getFolders,store.getFolders);
-  const conflicts = useSyncExternalStore(store.subscribe,store.getConflicts,store.getConflicts);
-  const held = useSyncExternalStore(store.subscribeStatus,store.getHeld,store.getHeld);
-  const [today, setToday] = useState(localToday);
-  const [range, setRange] = useState(() => todayWindow(today));
-  const [other, setOther] = useState(false);
-  const [pin, setPin] = useState<Pin|null>(null);
-  const [menuId, setMenuId] = useState<string|null>(null);
-  const [moveId, setMoveId] = useState<string|null>(null);
-  const [childOf, setChildOf] = useState<string|null>(null);
-  const [memoId, setMemoId] = useState<string|null>(null);
-  const [conflictId,setConflictId] = useState<string|null>(null);
-  const [saveOpen, setSaveOpen] = useState(false);
-  const [toast, setToast] = useState('');
-  const app = useRef<HTMLElement>(null);
-  const view = useRef<HTMLDivElement>(null);
-  const initialized = useRef(false);
-  const dismiss = useCallback(() => setToast(''), []);
-  const accountUndo = () => { if (!store.readOnly) void store.undo(); dismiss(); };
-  const data = useMemo(() => {
-    const display = pin ? tasks.map(row => row.id === pin.id ? {...row, ...pin.group, sort_key:pin.sort_key ?? row.sort_key} : row) : tasks;
-    return buildTodayWindow(display,folders,range);
-  }, [tasks,folders,range,pin]);
-  const heldIds = useMemo(() => new Set(held.flatMap(command =>
-    command.previousEpoch ? [] : activeHeldOps(command).map(op => op.id))), [held]);
-  const issueMap = useMemo(() => {
-    const map = new Map<string,TuConflict[]>();
-    for (const c of conflicts) map.set(c.entity_id,[...(map.get(c.entity_id) ?? []),c]);
-    return map;
-  }, [conflicts]);
-  const menuTask = menuId && store.getTask(menuId);
-  const moving = moveId && store.getTask(moveId);
-  const conflict = conflicts.find(c => c.id === conflictId);
-  const sheetOpen = !!(menuTask || moving || conflict || saveOpen);
-  useLayoutEffect(() => {
-    if (!sheetOpen) return;
-    const dialog = app.current?.querySelector<HTMLElement>('[role="dialog"]');
-    if (!dialog) return;
-    dialog.setAttribute('aria-modal','true');
-    const controls = () => [...dialog.querySelectorAll<HTMLElement>('button:not(:disabled), input, textarea, a[href]')];
-    controls()[0]?.focus({preventScroll:true});
-    const contain = (event: KeyboardEvent) => {
-      if (event.key !== 'Tab') return;
-      const all = controls();
-      const end = event.shiftKey ? all[0] : all.at(-1);
-      if (end && document.activeElement === end) {
-        event.preventDefault(); (event.shiftKey ? all.at(-1) : all[0])?.focus();
-      }
-    };
-    dialog.addEventListener('keydown',contain);
-    return () => dialog.removeEventListener('keydown',contain);
-  }, [sheetOpen, menuId, moveId, conflictId, saveOpen]);
-  function editing(id:string|null, group:LineGroup) {
-    if (!id) { setPin(null); return; }
-    const row = store.getTask(id);
-    setPin({id, group, sort_key:row?.sort_key});
-    if (group.parent_id !== childOf) setChildOf(null);
-    dismiss();
-  }
-  function openMenu(id:string) {
-    setChildOf(null); setMemoId(null); setMoveId(null); setMenuId(id); dismiss();
-  }
-  function chooseMenu(action:MenuAction) {
-    if (!menuId) return;
-    const id = menuId;
-    setMenuId(null);
-    if (action === 'move') setMoveId(id);
-    if (action === 'child') setChildOf(id);
-    if (action === 'memo') setMemoId(id);
-    if (action === 'delete') {
-      void store.deleteTasks([id]); setToast('지웠습니다.');
-    }
-  }
-  function move(day:string|null) {
-    if (!moving) return;
-    void store.moveTask(moving.id,{do_unit:day ? 'day' : 'none',do_date:day,do_time:day ? moving.do_time : null},moving.sort_key,today);
-    setMoveId(null);
-    setToast(day ? dayLabel(day) + '로 옮겼습니다.' : '날짜 없음으로 옮겼습니다.');
-  }
-  useLayoutEffect(() => {
-    if (!view.current || initialized.current) return;
-    scrollToDay(view.current,today); initialized.current = true;
-  }, [today]);
+type Tab='today'|'calendar'|'folders';
+type Panel='week'|'month'|'other';
+type Pin={id:string;group:LineGroup;sort_key?:string};
+const tabs:Record<Tab,string>={today:'오늘',calendar:'캘린더',folders:'폴더'};
+const periodNames:Record<PeriodUnit,string>={week:'이번 주 안에',month:'이번 달 안에',year:'올해 안에'};
+export function TuToday({store}:{store:TuStore}) {
+  return <TaskActionsProvider store={store}><Workspace store={store}/></TaskActionsProvider>;
+}
+function Workspace({store}:{store:TuStore}) {
+  const tasks=useSyncExternalStore(store.subscribe,store.getTasks,store.getTasks);
+  const folders=useSyncExternalStore(store.subscribe,store.getFolders,store.getFolders);
+  const conflicts=useSyncExternalStore(store.subscribe,store.getConflicts,store.getConflicts);
+  const held=useSyncExternalStore(store.subscribeStatus,store.getHeld,store.getHeld);
+  const syncNotice=useSyncExternalStore(store.subscribeStatus,store.getSyncNotice,store.getSyncNotice);
+  const actions=useTaskActions();
+  const [today,setToday]=useState(localToday),[range,setRange]=useState(()=>todayWindow(today));
+  const [tab,setTab]=useState<Tab>('today'),[day,setDay]=useState(today),[viewDay,setViewDay]=useState(today);
+  const [folderId,setFolderId]=useState<string|null>(null),[panel,setPanel]=useState<Panel|null>(null);
+  const [pin,setPin]=useState<Pin|null>(null),[conflictId,setConflictId]=useState<string|null>(null);
+  const [menuBlock,setMenuBlock]=useState<string|null>(null);
+  const [saveOpen,setSaveOpen]=useState(false),[settings,setSettings]=useState(false),[noticeSeen,setNoticeSeen]=useState('');
+  const [wide,setWide]=useState(false),[desktop,setDesktop]=useState(false);
+  const [editingSide,setEditingSide]=useState(false),[editingDrawer,setEditingDrawer]=useState(false);
+  const [editingLongPeriod,setEditingLongPeriod]=useState(false);
+  const app=useRef<HTMLElement>(null),view=useRef<HTMLDivElement>(null),initialized=useRef(false);
+  const [anchor,setAnchor]=useState(today);
+  useEffect(()=>{
+    const tablet=matchMedia('(min-width: 700px)'),pc=matchMedia('(min-width: 1100px)');
+    const update=()=>{setWide(tablet.matches);setDesktop(pc.matches);};
+    update();tablet.addEventListener('change',update);pc.addEventListener('change',update);
+    return ()=>{tablet.removeEventListener('change',update);pc.removeEventListener('change',update);};
+  },[]);
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout>;
     const update = () => {
@@ -116,48 +64,147 @@ export function TuToday({store}: {store:TuStore}) {
     update(); document.addEventListener('visibilitychange', visible);
     return () => { clearTimeout(timer); document.removeEventListener('visibilitychange',visible); };
   }, []);
-  useEffect(() => {
-    setRange(old => today < old.from || today > old.to ? todayWindow(today) : old);
-  }, [today]);
-  useEffect(() => {
-    const key = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setMenuId(null); setMoveId(null); setConflictId(null); setSaveOpen(false);
-      }
-      if (event.defaultPrevented || event.isComposing || event.key.toLowerCase() !== 'z' ||
-        !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
-      const el = event.target;
-      if (el instanceof HTMLElement && (el.closest('input,textarea,[contenteditable="true"],[role="dialog"]'))) return;
-      event.preventDefault(); if (!store.readOnly) void store.undo(); dismiss();
-    };
-    window.addEventListener('keydown',key); return () => window.removeEventListener('keydown',key);
-  }, [store,dismiss]);
-  function extend() {
-    const el = view.current;
-    if (!el || !initialized.current || other) return;
-    if (el.scrollTop < 48) {
-      preserveAnchor(el,() => flushSync(() => setRange(old => extendWindow(old,'before'))));
-    } else if (el.scrollHeight - el.clientHeight - el.scrollTop < 48) setRange(old => extendWindow(old,'after'));
+
+  useEffect(()=>{setRange(old=>today<old.from || today>old.to?todayWindow(today):old);},[today]);
+  const display=useMemo(()=>pin?tasks.map(row=>row.id===pin.id?{...row,...pin.group,sort_key:pin.sort_key??row.sort_key}:row):tasks,[tasks,pin]);
+  const native=useMemo(()=>buildTaskBlocks(display,folders),[display,folders]);
+  const projected=useMemo(()=>buildTaskBlocks(display,folders,today),[display,folders,today]);
+  const history=useMemo(()=>{
+    const map=new Map<string,{title:string;record:TuDayRecord}[]>();
+    for(const row of tasks)if(!row.deleted_at)for(const record of store.getDayRecords(row.id)){
+      if(record.deleted_at || row.do_unit==='day' && record.day===row.do_date)continue;
+      const list=map.get(record.day)??[];list.push({title:row.title,record});map.set(record.day,list);
+    }
+    return map;
+  },[tasks,store]);
+  const fixedDays=useMemo(()=>{
+    const days:string[]=[];
+    for(let date=range.from;date<=range.to;date=addDays(date,1))days.push(date);
+    return days;
+  },[range]);
+  const heldIds=useMemo(()=>new Set(held.flatMap(command=>command.previousEpoch?[]:activeHeldOps(command).map(op=>op.id))),[held]);
+  const issueMap=useMemo(()=>{
+    const map=new Map<string,TuConflict[]>();for(const c of conflicts)if(!c.resolved_at)map.set(c.entity_id,[...(map.get(c.entity_id)??[]),c]);return map;
+  },[conflicts]);
+  const conflict=conflicts.find(c=>c.id===conflictId && !c.resolved_at);
+  function editing(id:string|null,group:LineGroup) {
+    if(!id){setPin(null);return;}
+    const row=store.getTask(id);
+    // A deadline-only row is projected on today. Keep its real unit while the input is active.
+    const base=row && row.do_unit==='none' && row.due_date===today && group.do_date===today?{...group,do_date:null,do_unit:'none' as const}:group;
+    setPin({id,group:base,sort_key:row?.sort_key});
   }
-  const dayProps = {store,today,menu:openMenu,childOf,memoId,onMemoClose:(id:string) => setMemoId(old => old === id ? null : old),
-    editing,heldIds,conflicts:issueMap,showHeld:() => setSaveOpen(true),choose:setConflictId};
-  return <main ref={app} className={styles.app}>
-    <header className={styles.top}>
-      <button type="button" className={styles.todayLink} onClick={() => {
-        flushSync(() => setOther(false)); if (view.current) scrollToDay(view.current,today);
-      }}>오늘</button>
-      <button type="button" aria-expanded={other} onClick={() => { setOther(!other); dismiss(); }}>그 밖</button>
-      <button type="button" aria-label="되돌리기" disabled={store.readOnly} onClick={accountUndo}>↶</button>
-      <SaveBadge store={store} open={saveOpen} setOpen={setSaveOpen} />
-    </header>
-    {store.readOnly && <p>이 탭에서는 읽을 수만 있습니다.</p>}
-    <div ref={view} className={styles.viewport} data-tu-scroll="days" onScroll={extend}>
-      {other ? <DayBlock key="undated" {...dayProps} block={data.undated}/> :
-        data.days.map(block => <DayBlock key={block.date!} {...dayProps} block={block}/>)}
+  const render:RenderBlock=(block,options={})=><DayBlock key={(block.unit??'day')+'/'+block.date+'/'+(options.folderId??'')}
+    {...options} {...{block,store,today,editing,heldIds}} conflicts={issueMap}
+    childOf={actions.childOf} memoId={actions.memoId} menuBlock={menuBlock} menu={(id,instance)=>{setMenuBlock(instance);actions.openMenu(id);}} moveGroup={actions.moveGroup}
+    onMemoClose={actions.closeMemo} showHeld={()=>setSaveOpen(true)} choose={setConflictId}/>;
+  const weekDue=useMemo(()=>{
+    const start=startOfWeek(viewDay),end=addDays(start,6);
+    return tasks.filter(row=>!row.parent_id && !row.deleted_at && row.status==='open' && row.due_date && row.due_date>=start && row.due_date<=end &&
+      !(row.do_unit==='none' && row.due_date===today) && !(row.do_unit==='week' && row.do_date===start));
+  },[tasks,viewDay,today]);
+  const calendar=useMemo(()=>calendarIndex(tasks,today,null),[tasks,today]);
+  function jump(date:string) {
+    setTab('today');setPanel(null);setAnchor(date);setViewDay(date);
+    const outside=date<range.from || date>range.to;
+    if(outside)setRange(todayWindow(date));
+    if(view.current && !outside)scrollToDay(view.current,date);
+  }
+  useLayoutEffect(()=>{
+    if(tab==='today' && view.current){scrollToDay(view.current,anchor);initialized.current=true;}
+  },[tab,anchor]);
+  function navigate(next:Tab) {
+    if(next==='today'){jump(today);return;}
+    setPanel(null);setTab(next);
+    if(next==='folders' && tab==='folders')setFolderId(null);
+  }
+  const openFolder=useCallback((id:string|null)=>{setFolderId(id);setTab('folders');},[]);
+  const period=(unit:PeriodUnit,ref:string=viewDay)=>getBlock(projected,unit,periodStart(unit,ref));
+  const none=getBlock(projected,'none',null);
+  const weekRows=rootCount(period('week'))+weekDue.length,monthRows=rootCount(period('month')),otherRows=rootCount(period('year'))+rootCount(none);
+  function periodPanel(unit:PeriodUnit) {
+    return render(period(unit),{heading:viewDay===today?periodNames[unit]:groupTitle(unit,periodStart(unit,viewDay))});
+  }
+  function weekDetails() {
+    return <>{periodPanel('week')}{weekDue.length>0 && <section className={styles.day}><h3>이번 주 마감</h3>
+      {weekDue.map(row=><div key={row.id}>{render({unit:row.do_unit,date:row.do_date,unfiled:[{task:row,depth:0}],folders:[]},
+        {folderId:row.folder_id,flat:true,showBlank:false})}</div>)}</section>}
+      <div className={styles.weekDays}>{Array.from({length:7},(_,i)=>{const date=addDays(startOfWeek(viewDay),i);return <button type="button" key={date} onClick={()=>jump(date)}>
+        {'월화수목금토일'[i]} {calendar.days.get(date)?.filter(row=>row.status==='open').length??0}</button>;})}</div></>;
+  }
+  function extend() {
+    const el=view.current;if(!el || !initialized.current)return;
+    const top=el.getBoundingClientRect().top;
+    const visible=Array.from(el.querySelectorAll<HTMLElement>('[data-tu-day]')).find(node=>node.getBoundingClientRect().bottom>top+2)?.dataset.tuDay;
+    if(visible && visible!=='none')setViewDay(visible);
+    if(el.scrollTop<48)preserveAnchor(el,()=>flushSync(()=>setRange(old=>extendWindow(old,'before'))));
+    else if(el.scrollHeight-el.clientHeight-el.scrollTop<48)setRange(old=>extendWindow(old,'after'));
+  }
+  useEffect(()=>{
+    const key=(event:KeyboardEvent)=>{
+      if(event.key==='Escape'){setSettings(false);setSaveOpen(false);setConflictId(null);setPanel(null);}
+      if(event.defaultPrevented || event.isComposing || event.key.toLowerCase()!=='z' || !(event.ctrlKey||event.metaKey) || event.altKey || event.shiftKey)return;
+      if(event.target instanceof HTMLElement && event.target.closest('input, textarea, [contenteditable="true"], [role="dialog"]'))return;
+      event.preventDefault();if(!store.readOnly)void store.undo();
+    };
+    window.addEventListener('keydown',key);return()=>window.removeEventListener('keydown',key);
+  },[store]);
+  useLayoutEffect(()=>{
+    if(!settings && !saveOpen && !conflict)return;
+    const sheet=app.current?.querySelector<HTMLElement>('[role="dialog"]');
+    if(!sheet)return;
+    sheet.setAttribute('aria-modal','true');const controls=()=>Array.from(sheet.querySelectorAll<HTMLElement>('button:not(:disabled),textarea,input,a[href]'));
+    controls()[0]?.focus({preventScroll:true});
+    const contain=(event:KeyboardEvent)=>{if(event.key!=='Tab')return;const all=controls();
+      if(document.activeElement===(event.shiftKey?all[0]:all.at(-1))){event.preventDefault();(event.shiftKey?all.at(-1):all[0])?.focus();}};
+    sheet.addEventListener('keydown',contain);return()=>sheet.removeEventListener('keydown',contain);
+  },[settings,saveOpen,conflict]);
+  function nav() {return (Object.keys(tabs) as Tab[]).map(key=><button type="button" key={key} data-tu-tab={key} aria-current={tab===key?'page':undefined} onClick={()=>navigate(key)}>{tabs[key]}</button>);}
+  const panelButtons:[Panel,string,number][]=[
+    ['week',periodStart('week',viewDay)===periodStart('week',today)?'이번 주':shortDay(periodStart('week',viewDay))+' 주',weekRows],
+    ['month',periodStart('month',viewDay)===periodStart('month',today)?'이번 달':Number(viewDay.slice(5,7))+'월',monthRows],['other','그 밖',otherRows]];
+  const syncVisible=syncNotice && syncNotice.id!==noticeSeen;
+  return <main ref={app} className={styles.workspace} data-tu-workspace="">
+    <nav className={styles.rail} aria-label="화면 이동">{nav()}
+      <div className={styles.railFolders}>{folders.filter(row=>!row.deleted_at).map(row=><button type="button" key={row.id} data-tu-folder-target={row.id} onClick={()=>openFolder(row.id)}>
+        <FolderIcon icon={row.icon} color={row.color} size={18}/>{row.title}</button>)}</div>
+      <button type="button" className={styles.railSettings} onClick={()=>setSettings(true)}>설정</button></nav>
+    <div className={styles.mainPane} data-tu-pane="">
+      <header className={styles.top}>
+        <button type="button" className={styles.todayLink} onClick={()=>navigate(tab)}>{tabs[tab]}</button>
+        {tab==='today' && !desktop && panelButtons.filter(([key,,count])=>count>0 || panel===key).map(([key,name,n])=>
+          <button type="button" key={key} aria-expanded={panel===key} onClick={()=>setPanel(panel===key?null:key)}>{name} <small>{n}</small></button>)}
+        <button type="button" aria-label="되돌리기" disabled={store.readOnly} onClick={()=>void store.undo()}>↶</button>
+        <SaveBadge store={store} open={saveOpen} setOpen={setSaveOpen}/>
+        {!wide && !(tab==='folders' && folderId) && <button type="button" aria-label="설정" onClick={()=>setSettings(true)}>⚙</button>}
+      </header>
+      {store.readOnly && <p>이 탭에서는 읽을 수만 있습니다.</p>}
+      {syncVisible && <p role="status" className={styles.syncNotice}>{syncNotice.kind==='revived'?'다른 기기에서 지웠던 할 일입니다.':'다른 기기에서 나중에 고친 값을 남겼습니다.'}
+        <button type="button" onClick={()=>setNoticeSeen(syncNotice.id)}>닫기</button></p>}
+      {!store.readOnly && !actions.selecting && !actions.picking && <div className={styles.selectTools}><button type="button" onClick={actions.beginSelect}>여러 줄 고르기</button></div>}
+      {tab==='today' && <>{(!desktop || editingDrawer) && panel && <section className={styles.periodDrawer} data-tu-pane="" aria-label="기간 목록"
+        onFocusCapture={e=>setEditingDrawer(e.target instanceof HTMLTextAreaElement)}
+        onBlurCapture={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node|null))setEditingDrawer(false);}}>
+        {panel==='week'?weekDetails():panel==='month'?periodPanel('month'):<>{periodPanel('year')}{render(none)}</>}</section>}
+        <div ref={view} className={styles.viewport} data-tu-scroll="days" onScroll={extend}>
+          {fixedDays.map(date=><Fragment key={date}>{(['year','month','week'] as const).filter(unit=>periodStart(unit,date)===date).map(unit=>
+            <div key={unit}>{render(getBlock(projected,unit,date))}</div>)}
+            {render(getBlock(projected,'day',date),{showGroupMove:true,history:history.get(date)})}</Fragment>)}
+        </div></>}
+      {tab==='calendar' && <CalendarView {...{day,today,tasks,folders}} select={setDay} blocks={projected} render={render}/>}
+      {tab==='folders' && <FoldersView {...{store,folders,tasks,wide}} day={today} blocks={native} selected={folderId} open={openFolder} render={render}/>}
     </div>
-    {menuTask && <LineMenu task={menuTask} choose={chooseMenu} close={() => setMenuId(null)} />}
-    {moving && <MoveSheet value={moving.do_date} choose={move} close={() => setMoveId(null)} />}
-    {conflict && <ConflictPick store={store} conflict={conflict} close={() => setConflictId(null)} />}
-    {toast && <Toast message={toast} undo={accountUndo} dismiss={dismiss} />}
+    {(wide && (desktop || tab==='today') || editingSide) && <aside className={styles.rightPane} data-tu-pane="" aria-label="기간별 할 일"
+      data-keep-editor={editingSide}
+      onFocusCapture={e=>{setEditingSide(e.target instanceof HTMLTextAreaElement);setEditingLongPeriod(!!(e.target instanceof HTMLTextAreaElement && e.target.closest('[data-tu-long-periods]')));}}
+      onBlurCapture={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node|null)){setEditingSide(false);setEditingLongPeriod(false);}}}>
+      <MonthCalendar day={viewDay} today={today} tasks={tasks} select={jump} small/>
+      {weekDetails()}{periodPanel('month')}{(desktop || editingLongPeriod) && <div data-tu-long-periods="">{periodPanel('year')}{render(none)}</div>}
+    </aside>}
+    <nav className={styles.bottomNav} aria-label="탭">{nav()}</nav>
+    {conflict && <ConflictPick store={store} conflict={conflict} close={()=>setConflictId(null)}/>}
+    {settings && <div className={styles.overlay} onClick={()=>setSettings(false)}><section className={styles.sheet} role="dialog" aria-label="설정" onClick={e=>e.stopPropagation()}>
+      <h2>설정</h2><button type="button" onClick={()=>{setSettings(false);setSaveOpen(true);}}>저장 상태</button><a href="/alpha">FlowMe로 돌아가기</a>
+      <button type="button" onClick={()=>setSettings(false)}>닫기</button></section></div>}
   </main>;
 }

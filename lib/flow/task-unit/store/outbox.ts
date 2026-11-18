@@ -93,18 +93,32 @@ export function nextBatch(s: Snapshot, now = Date.now()): TuBatch | null {
 }
 
 function cell(op: TuOp): string {
-  const field = op.kind === 'task.set' ? op.group :
+  const field = op.kind==='record.put' ? 'progress:'+op.day : op.kind === 'task.set' ? op.group :
     op.kind === 'task.delete' || op.kind === 'task.restore' ? 'lifecycle' : op.kind;
   return JSON.stringify([op.id,field]);
 }
 
 export function supersedeHeld(s:Snapshot, saved:Queued) {
   if (!s.held.size) return;
-  const cells = new Set(saved.ops.map(cell));
+  const cells = new Set(saved.ops.filter(op=>op.kind!=='folder.set').map(cell));
+  const folderFields=new Map<string,Set<string>>();
+  for(const op of saved.ops)if(op.kind==='folder.set'){
+    const fields=folderFields.get(op.id)??new Set<string>();
+    for(const k of Object.keys(op.value))fields.add(k);
+    folderFields.set(op.id,fields);
+  }
   for (const [cmdId,held] of s.held) {
     if (held.previousEpoch || held.key >= saved.key) continue;
     const obsolete = held.ops.filter(op => cells.has(cell(op))).map(op=>op.opId);
-    if (obsolete.length) s.held.set(cmdId,{...held,superseded:[...new Set([...(held.superseded ?? []),...obsolete])]});
+    const supersededFields={...held.supersededFields};
+    let partial=false;
+    for(const op of held.ops)if(op.kind==='folder.set' && folderFields.has(op.id)){
+      const names=Object.keys(op.value);
+      const matched=names.filter(k=>folderFields.get(op.id)!.has(k)||supersededFields[op.opId]?.includes(k));
+      if(matched.length===names.length)obsolete.push(op.opId);
+      else if(matched.length){supersededFields[op.opId]=matched;partial=true;}
+    }
+    if (obsolete.length || partial) s.held.set(cmdId,{...held,...(partial?{supersededFields}:{}),superseded:[...new Set([...(held.superseded ?? []),...obsolete])]});
   }
 }
 export function completeReceipt(batch:TuBatch, results:readonly TuOpResult[],ordered=false): boolean {
@@ -122,5 +136,5 @@ export function keepPending(s:Snapshot,reason:string,now:number,previousEpoch=fa
 export function freshOps(ops:readonly TuOp[], now:number): TuOp[] {
   const ids = new Map(ops.map(op=>[op.opId,newOpId()]));
   return ops.map(op=>({...op,opId:ids.get(op.opId)!,at:now,
-    ...(op.kind==='task.move' && op.undoOf && ids.has(op.undoOf) ? {undoOf:ids.get(op.undoOf)!} : {})}));
+    ...((op.kind==='task.move'||op.kind==='record.put'||op.kind==='conflict.reopen') && op.undoOf && ids.has(op.undoOf) ? {undoOf:ids.get(op.undoOf)!} : {})}));
 }

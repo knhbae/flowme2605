@@ -1,0 +1,139 @@
+import { addDays, localToday } from '../compute/dates';
+import { newCmdId, newFolderId, newOpId, newTaskId } from '../model/ids';
+import { TU_BATCH_TARGET_BYTES } from '../model/limits';
+import { normalizedFolderTitle } from '../model/folders';
+import type { TuOp } from '../model/ops';
+import type { TuStore } from '../model/store-port';
+import { compareOrder, keyBetween } from '../model/sort-key';
+import type { TuTask, TuWhen } from '../model/types';
+import { insertionKeys } from './insertion';
+import { newTaskPlace } from './placement';
+
+export type Destination = {rowId?:string; folderId?:string|null; parentId?:string|null;
+  when?:Omit<TuWhen,'do_time'> & {do_time?:string|null}};
+export type TransferMode = 'move'|'copy';
+type Data = Pick<TuStore,'getTask'|'getTasks'|'getFolders'|'deviceId'>;
+const head=(id:string)=>({id,opId:newOpId(),at:Date.now()});
+const sameWhen=(a:TuWhen,b:TuWhen)=>a.do_unit===b.do_unit && a.do_date===b.do_date && a.do_time===b.do_time;
+const whenOf=(r:TuTask):TuWhen=>({do_unit:r.do_unit,do_date:r.do_date,do_time:r.do_time});
+const visible=(row:TuTask)=>!row.deleted_at;
+export function checkCommand(ops:TuOp[]):TuOp[] {
+  if(ops.length>500)throw new RangeError('한 번에 처리할 수 있는 줄 수를 넘었습니다. 더 적은 줄을 골라 주세요.');
+  // Include the enclosing single-command request, using the longest valid cursor and epoch.
+  const token='00000000-0000-4000-8000-000000000000';
+  const batch={schema:'flowme-tu-batch/1',epoch:Number.MAX_SAFE_INTEGER,deviceId:'device-'+token,
+    batchId:'batch-'+token,cursor:Number.MAX_SAFE_INTEGER,commands:[{cmdId:'cmd-'+token,ops}]};
+  if(new TextEncoder().encode(JSON.stringify({kind:'apply',batch})).byteLength>TU_BATCH_TARGET_BYTES)
+    throw new RangeError('한 번에 보낼 수 있는 글의 양을 넘었습니다. 더 적은 줄을 골라 주세요.');
+  return ops;
+}
+function children(rows:readonly TuTask[],parent:string){return rows.filter(row=>row.parent_id===parent && visible(row)).sort(compareOrder);}
+function between(data:Data,peerRows:TuTask[],after?:TuTask,count=1){
+  peerRows.sort(compareOrder);
+  const start=after?peerRows.findIndex(row=>row.id===after.id)+1:0;
+  return insertionKeys(count,after?.sort_key??null,peerRows.slice(start),data.deviceId.slice(-2));
+}
+function effective(data:Data,row:TuTask){
+  const seen=new Set<string>();
+  let root=row;
+  while(root.parent_id){if(seen.has(root.id))throw new RangeError('하위 할 일의 위치를 확인해 주세요.');
+    seen.add(root.id);const parent=data.getTask(root.parent_id);if(!parent || parent.deleted_at)throw new RangeError('원래 할 일을 찾을 수 없습니다.');root=parent;}
+  return root;
+}
+function copyTree(data:Data,row:TuTask,folder_id:string|null,when:TuWhen,sort_key:string,ops:TuOp[]){
+  const stack=[{row,parent_id:null as string|null,sort_key}];
+  const seen=new Set<string>();
+  while(stack.length){
+    const current=stack.pop()!;
+    if(seen.has(current.row.id))throw new RangeError('하위 할 일의 위치를 확인해 주세요.');
+    seen.add(current.row.id);
+    const id=newTaskId();
+    const place=newTaskPlace({parent_id:current.parent_id,folder_id,...when,sort_key:current.sort_key});
+    ops.push({...head(id),kind:'task.put',row:{...place,title:current.row.title,memo:current.row.memo,due_date:current.row.due_date}});
+    if(ops.length>500)throw new RangeError('한 번에 복사할 수 있는 줄 수를 넘었습니다.');
+    for(const child of children(data.getTasks(),current.row.id).reverse())stack.push({row:child,parent_id:id,sort_key:child.sort_key});
+  }
+}
+
+export function transferTasks(data:Data,ids:readonly string[],destination:Destination,mode:TransferMode,today=localToday()):TuOp[]{
+  const all=data.getTasks().filter(visible), moving=new Set(ids);
+  const after=destination.rowId?data.getTask(destination.rowId):undefined;
+  if(destination.rowId && (!after || after.deleted_at))throw new RangeError('놓을 줄이 사라졌습니다.');
+  if(after && moving.has(after.id))return [];
+  const anchor=after && effective(data,after);
+  if(anchor && moving.has(anchor.id))return [];
+  const groups=new Map<string,{rows:TuTask[];when:TuWhen;folder:string|null;parent:string|null}>();
+  for(const id of moving){
+    const row=data.getTask(id);if(!row || row.deleted_at)throw new RangeError('고른 할 일을 찾을 수 없습니다.');
+    const original=effective(data,row);
+    if(row.parent_id && moving.has(original.id))continue;
+    const parentId=after?after.parent_id:destination.parentId??null;
+    if(row.parent_id!==parentId || (parentId && mode==='copy'))throw new RangeError('하위 할 일은 같은 할 일 안에서만 옮길 수 있습니다.');
+    const requested=destination.when ?? (anchor?{do_unit:anchor.do_unit,do_date:anchor.do_date}:whenOf(original));
+    const when:TuWhen={do_unit:requested.do_unit,do_date:requested.do_date,
+      do_time:requested.do_unit!=='day'?null:requested.do_time===undefined?original.do_time:requested.do_time};
+    const folder=anchor?anchor.folder_id:destination.folderId===undefined?original.folder_id:destination.folderId;
+    const key=JSON.stringify([parentId,folder,when.do_unit,when.do_date]);
+    let group=groups.get(key);if(!group){group={rows:[],when,folder,parent:parentId};groups.set(key,group);}
+    group.rows.push(row);
+  }
+  const ops:TuOp[]=[];
+  for(const group of groups.values()){
+    group.rows.sort(compareOrder);
+    const peers=all.filter(row=>(mode==='copy'||!moving.has(row.id)) && row.parent_id===group.parent &&
+      (group.parent!==null || (row.folder_id===group.folder && row.do_unit===group.when.do_unit && row.do_date===group.when.do_date)));
+    const {keys,reorder}=between(data,peers,after,group.rows.length);
+    ops.push(...reorder);
+    for(const [index,row] of group.rows.entries()){
+      const original=effective(data,row), sort_key=keys[index];
+      const when={...group.when,do_time:group.when.do_unit==='day'?(destination.when?.do_time===undefined?original.do_time:destination.when.do_time):null};
+      if(mode==='copy'){copyTree(data,row,group.folder,when,sort_key,ops);continue;}
+      if(!row.parent_id && row.folder_id!==group.folder)ops.push({...head(row.id),kind:'task.set',base:row.seq,group:'folder',value:{folder_id:group.folder}});
+      if(!row.parent_id && !sameWhen(when,row))ops.push({...head(row.id),kind:'task.move',base:row.seq,today,to:when,sort_key});
+      else if(row.sort_key!==sort_key)ops.push({...head(row.id),kind:'task.set',base:row.seq,group:'order',value:{sort_key}});
+    }
+  }
+  return checkCommand(ops);
+}
+export function detachTask(data:Data,row:TuTask,today=localToday()):TuOp[]{
+  if(!row.parent_id)return [];
+  const root=effective(data,row);
+  const peers=data.getTasks().filter(item=>visible(item) && !item.parent_id && item.folder_id===root.folder_id &&
+    item.do_unit===root.do_unit && item.do_date===root.do_date);
+  const {keys:[sort_key],reorder}=between(data,peers,root);
+  const ops:TuOp[]=[...reorder,{...head(row.id),kind:'task.set',base:row.seq,group:'parent',value:{parent_id:null,sort_key}}];
+  if(row.folder_id!==root.folder_id)ops.push({...head(row.id),kind:'task.set',base:row.seq,group:'folder',value:{folder_id:root.folder_id}});
+  if(!sameWhen(row,root))ops.push({...head(row.id),kind:'task.move',base:row.seq,today,to:whenOf(root),sort_key});
+  return checkCommand(ops);
+}
+export function convertToFolder(data:Data,row:TuTask,today=localToday()):TuOp[]{
+  if(row.origin || row.parent_id || data.getFolders().find(f=>f.id===row.folder_id)?.source)throw new RangeError('이 할 일은 폴더로 만들 수 없습니다.');
+  if([...row.title].length>100)throw new RangeError('폴더 이름은 100자까지 쓸 수 있습니다. 할 일 이름을 줄여 주세요.');
+  const folders=data.getFolders().filter(f=>!f.deleted_at);
+  if(!row.title.trim() || folders.some(f=>normalizedFolderTitle(f.title)===normalizedFolderTitle(row.title)))
+    throw new RangeError('새 폴더로 쓸 다른 이름을 할 일에 적어 주세요.');
+  const id=newFolderId(),last=[...folders].sort(compareOrder).at(-1);
+  const sort_key=keyBetween(last?.sort_key??null,null,data.deviceId.slice(-2));
+  if(!sort_key)throw new RangeError('폴더를 더 놓을 자리가 없습니다.');
+  const ops:TuOp[]=[{...head(id),kind:'folder.put',row:{title:row.title,sort_key,memo:row.memo}}];
+  for(const child of children(data.getTasks(),row.id)){
+    const h={id:child.id,base:child.seq};
+    ops.push({...head(h.id),...h,kind:'task.set',group:'parent',value:{parent_id:null,sort_key:child.sort_key}},
+      {...head(h.id),...h,kind:'task.set',group:'folder',value:{folder_id:id}});
+    if(!sameWhen(child,row))ops.push({...head(h.id),...h,kind:'task.move',today,to:whenOf(row),sort_key:child.sort_key});
+  }
+  ops.push({...head(row.id),kind:'task.delete',base:row.seq,deleteBatch:newCmdId()});
+  return checkCommand(ops);
+}
+export function batchTasks(data:Data,ids:readonly string[],action:'done'|'delete',today=localToday()):TuOp[]{
+  const deleteBatch=newCmdId();
+  return checkCommand([...new Set(ids)].map((id):TuOp=>{
+    const row=data.getTask(id);if(!row || row.deleted_at)throw new RangeError('고른 할 일을 찾을 수 없습니다.');
+    if(action==='delete')return {...head(id),base:row.seq,kind:'task.delete',deleteBatch};
+    return {...head(id),base:row.seq,kind:'task.set',group:'done',value:{status:'done',percent:100,done_on:today}};
+  }));
+}
+export function continueTask(data:Data,row:TuTask,today=localToday()){
+  const when={do_unit:'day' as const,do_date:addDays(today,1)};
+  return transferTasks(data,[row.id],{when},'move',today);
+}

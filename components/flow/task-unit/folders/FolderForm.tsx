@@ -1,0 +1,48 @@
+import { useState, type FormEvent } from 'react';
+import { newFolderId } from '../../../../lib/flow/task-unit/model/ids';
+import { keyBetween } from '../../../../lib/flow/task-unit/model/sort-key';
+import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
+import type { TuFolder } from '../../../../lib/flow/task-unit/model/types';
+import { normalizedFolder } from '../line/FolderSheet';
+import { folderColors, folderIcons, FolderIcon } from './FolderIcon';
+import styles from '../today/TuToday.module.css';
+
+export function FolderForm({store,folder,open,close}:{store:TuStore;folder?:TuFolder;open:(id:string)=>void;close:()=>void}) {
+  const [name,setName]=useState(folder?.title??''), [color,setColor]=useState(folder?.color??'indigo'), [icon,setIcon]=useState(folder?.icon??'folder');
+  const [end,setEnd]=useState(folder?.end_date??''), [pinned,setPinned]=useState(folder?.pinned??false);
+  const [failed,setFailed]=useState(false), [saving,setSaving]=useState(false);
+  const title=name.normalize('NFC').trim().replace(/\s+/g,' ');
+  const duplicate=store.getFolders().find(item=>!item.deleted_at && item.id!==folder?.id && normalizedFolder(item.title)===normalizedFolder(title));
+  async function save(event:FormEvent) {
+    event.preventDefault();
+    if (!title || saving || duplicate || store.readOnly) return;
+    setSaving(true); setFailed(false);
+    try {
+      const properties={color,icon,end_date:end||null,pinned};
+      const id=folder?.id??newFolderId();
+      if(folder) await store.updateFolder(id,{title,...properties});
+      else {
+        const last=store.getFolders().filter(row=>!row.deleted_at).reduce<string|null>((max,row)=>max===null || row.sort_key>max?row.sort_key:max,null);
+        const key=keyBetween(last,null,store.deviceId.slice(-2));
+        if (!key) throw Error('folder-order');
+        await store.putFolder(id,title,key,properties);
+      }
+      close(); open(id);
+    } catch { setFailed(true); setSaving(false); }
+  }
+  return <div className={styles.overlay} onClick={close}><form className={styles.sheet} role="dialog" aria-label={folder?'폴더 고치기':'새 폴더'} onClick={e=>e.stopPropagation()} onSubmit={save}
+    onKeyDown={e=>{if(e.key==='Escape')close();}}>
+    <h2>{folder?'폴더 고치기':'새 폴더'}</h2>
+    <label className={styles.field}>폴더 이름<input autoFocus maxLength={100} value={name} onChange={e=>setName(e.target.value)} /></label>
+    {duplicate && <p role="status">같은 이름의 폴더가 있습니다. <button type="button" onClick={()=>{close();open(duplicate.id);}}>기존 폴더 열기</button></p>}
+    <fieldset className={styles.swatches}><legend>색</legend>{Object.entries(folderColors).map(([key,[label,tint]])=>
+      <button key={key} type="button" aria-label={label} aria-pressed={color===key} onClick={()=>setColor(key)}><i style={{backgroundColor:tint}}/></button>)}</fieldset>
+    <fieldset className={styles.swatches}><legend>아이콘</legend>{folderIcons.map(({key,name})=>
+      <button type="button" key={key} aria-label={name} aria-pressed={icon===key} onClick={()=>setIcon(key)}><FolderIcon icon={key} color={color}/></button>)}</fieldset>
+    <label className={styles.field}>{folder?.source?'기준일':'끝나는 날'}<input type="date" value={end} onChange={e=>setEnd(e.target.value)}/></label>
+    <label className={styles.field}><span><input type="checkbox" checked={pinned} onChange={e=>setPinned(e.target.checked)}/> 폴더 고정</span></label>
+    {failed && <p role="alert">폴더를 저장하지 못했습니다.</p>}
+    <button type="submit" disabled={!title || !!duplicate || saving || store.readOnly}>{folder?'바꾸기':'폴더 만들기'}</button>
+    <button type="button" onClick={close}>닫기</button>
+  </form></div>;
+}

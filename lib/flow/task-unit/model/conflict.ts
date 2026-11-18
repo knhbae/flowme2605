@@ -1,6 +1,10 @@
 import { addDays, daysBetween, periodEnd } from '../compute/dates';
 import { groupValue, isAskGroup } from './groups';
 import { newConflictId } from './ids';
+import { decideFolder } from './folders';
+import { decideProgress, type ProgressEffect } from './progress';
+import { TU_MEMO_LIMIT } from './limits';
+import { reopenConflict, type ResolutionEffect } from './resolution';
 import type { TuMoveOp, TuOp, TuOutcome, TuPutOp, TuRejectReason } from './ops';
 import type { TuAskGroup, TuConflict, TuConflictValue, TuDayRecord, TuFolder, TuGroup, TuGroups, TuMark, TuTask, TuWhen } from './types';
 import { isTuOp } from './wire';
@@ -11,11 +15,18 @@ export type TuMoveEffect = {
   record_prev: TuDayRecord | null;
   undone_by?: string;
 };
-export type TuPriorMove = { id: string; result: TuOutcome; effect: TuMoveEffect };
+export type TuPriorMove = { id: string; result: TuOutcome; effect: TuMoveEffect; device?:string };
 export type TuDecisionContext = {
   seq?: number;
   getTask?: (id: string) => TuTask | undefined;
   getFolder?: (id: string) => TuFolder | undefined;
+  folders?:()=>Iterable<TuFolder>;
+  tasks?:()=>Iterable<TuTask>;
+  getProgress?:(opId:string)=>{id:string;device:string;effect:ProgressEffect;undone?:boolean}|undefined;
+  getResolution?:(opId:string)=>{effect:ResolutionEffect;undone?:boolean}|undefined;
+  getConflict?:(id:string)=>TuConflict|undefined;
+  getOpenConflict?:(id:string,group:TuAskGroup)=>TuConflict|undefined;
+  optimistic?:boolean;
   getRecord?: (id: string, day: string) => TuDayRecord | undefined;
   getMove?: (opId: string) => TuPriorMove | undefined;
   taskCount?: number;
@@ -27,10 +38,11 @@ export type TuDecision = {
   result: TuOutcome; reason?: TuRejectReason; row?: TuTask; folder?: TuFolder;
   ancestors?: TuTask[]; conflict?: TuConflict; conflictId?: string; record?: TuDayRecord;
   effect?: TuMoveEffect; undoneOpId?: string;
+  progressEffect?:ProgressEffect; undoneProgress?:string;
+  resolutionEffect?:ResolutionEffect; undoneResolution?:string;
 };
 const uuid = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const taskId = new RegExp('^task-' + uuid + '$');
-const folderId = new RegExp('^folder-' + uuid + '$');
 const rejected = (reason: TuRejectReason): TuDecision => ({ result: 'rejected', reason });
 
 export function normalizeTuTime(v:string | null): string | null {
@@ -60,7 +72,7 @@ function checkParent(id: string, parent: string | null, ctx: TuDecisionContext):
   }
 }
 function taskFromPut(op: TuPutOp, mark: TuMark, stamp: string): TuTask {
-  const r = op.row;
+  const r=op.row.parent_id ? {...op.row,do_unit:'none' as const,do_date:null,do_time:null,folder_id:null} : op.row;
   const groups: TuGroups = { title: mark, when: mark, order: mark };
   if (r.memo != null) groups.memo = mark;
   if (r.due_date != null) groups.due = mark;
@@ -99,35 +111,51 @@ export function decide(row: TuTask | undefined | null, op: TuOp, deviceId: strin
   const mark = { s: seq, t: Math.min(op.at, nowMs), d: deviceId };
   const stamp = new Date(nowMs).toISOString();
   const update = {seq, updated_at: stamp};
+  if(op.kind==='conflict.reopen')return reopenConflict(op,mark,stamp,ctx);
   if (op.kind === 'task.put') {
     if (!taskId.test(op.id)) return rejected('id');
     if (row || ctx.getTask?.(op.id)) return rejected('exists');
     const badParent = checkParent(op.id, op.row.parent_id ?? null, ctx);
     if (badParent) return rejected(badParent);
-    if (op.row.folder_id && !ctx.getFolder?.(op.row.folder_id)) return rejected('folder-missing');
+    if (!op.row.parent_id && op.row.folder_id && ctx.getFolder?.(op.row.folder_id)?.deleted_at!==null) return rejected('folder-missing');
     if ((ctx.taskCount ?? 0) >= 50_000) return rejected('limit');
     return {result: 'applied', row: taskFromPut(op, mark, stamp)};
   }
-  if (op.kind === 'folder.put') {
-    if (!folderId.test(op.id)) return rejected('id');
-    if (ctx.getFolder?.(op.id)) return rejected('exists');
-    if ((ctx.folderCount ?? 0) >= 1_000) return rejected('limit');
-    return {result: 'applied', folder: {id: op.id, ...op.row, parent_id: null, color: null, icon: null,
-      end_date: null, pinned: false, closed_on: null, source: null, ext: {}, groups: {title: mark, order: mark},
-      ...update, created_at: stamp, deleted_at: null, delete_batch: null}};
-  }
+  if (op.kind === 'folder.put' || op.kind==='folder.set' || op.kind==='folder.delete' || op.kind==='folder.restore')
+    return decideFolder(op,mark,stamp,ctx);
   if (op.kind === 'conflict.resolve') {
     if (!openConflict || openConflict.id !== op.id) return rejected('conflict-missing');
     if (openConflict.resolved_at !== null) return {result: 'noop'};
     if (!row || row.id !== openConflict.entity_id) return rejected('missing');
-    let resolved = {...row, ...update};
-    if (op.choose === 'other') {
+    let resolved = {...row,...openConflict.kept,...update};
+    let copy:TuTask|undefined;
+    if (op.choose !== 'kept') {
       const other = openConflict.other.find(v => v.d === op.otherDevice)
         ?? openConflict.other.reduce<typeof openConflict.other[number] | undefined>((latest,v) => !latest || v.t > latest.t ? v : latest, undefined);
       if (!other) return rejected('conflict-missing');
-      resolved = {...resolved, ...other.v, groups: {...row.groups, [openConflict.grp]: mark}};
+      if(op.otherDevice && other.d!==op.otherDevice)return rejected('conflict-missing');
+      if(op.choose==='other')resolved = {...resolved, ...other.v, groups: {...row.groups, [openConflict.grp]: mark}};
+      else if(openConflict.grp==='memo' && 'memo' in other.v){
+        const memo=[resolved.memo,other.v.memo].filter(v=>v!==null && v!=='').join('\n\n')||null;
+        if(memo && [...memo].length>TU_MEMO_LIMIT)return rejected('limit');
+        resolved={...resolved,memo,groups:{...row.groups,memo:mark}};
+      } else {
+        if(!op.copyId || !taskId.test(op.copyId))return rejected('id');
+        if(ctx.getTask?.(op.copyId))return rejected('exists');
+        if((ctx.taskCount??0)>=50_000)return rejected('limit');
+        const source={...resolved,...other.v};
+        const parent_id=openConflict.grp==='when'?null:source.parent_id;
+        const copied=decide(null,{kind:'task.put',id:op.copyId,opId:op.opId,at:op.at,row:{title:source.title,memo:source.memo,parent_id,
+          folder_id:source.folder_id,do_unit:source.do_unit,do_date:source.do_date,do_time:source.do_time,due_date:source.due_date,sort_key:source.sort_key}},deviceId,nowMs,null,ctx);
+        if(!copied.row)return copied;
+        copy=copied.row;
+      }
     }
-    return {result: 'applied', row: resolved, conflict: {...openConflict, ...update, resolved_at: stamp, resolution: op.choose, resolved_by: deviceId}};
+    const remaining=op.choose==='both' && op.otherDevice ? openConflict.other.filter(o=>o.d!==op.otherDevice) : [];
+    const conflict=remaining.length?{...openConflict,other:remaining,kept:groupValue(resolved,openConflict.grp),...update}:
+      {...openConflict,...update,resolved_at:stamp,resolution:op.choose,resolved_by:deviceId};
+    return {result:'applied',row:resolved,...(copy?{ancestors:[copy]}:{}),conflict,
+      resolutionEffect:{before:openConflict,seq,device:deviceId,...(copy?{copyId:copy.id}:{})}};
   }
   if (!row) return rejected('missing');
   if (op.kind === 'task.delete') {
@@ -140,10 +168,11 @@ export function decide(row: TuTask | undefined | null, op: TuOp, deviceId: strin
     const reason = checkParent(op.id, op.value.parent_id, ctx);
     if (reason) return rejected(reason);
   }
-  if (op.kind === 'task.set' && op.group === 'folder' && op.value.folder_id && !ctx.getFolder?.(op.value.folder_id)) return rejected('folder-missing');
+  if (op.kind === 'task.set' && op.group === 'folder' && op.value.folder_id && ctx.getFolder?.(op.value.folder_id)?.deleted_at!==null) return rejected('folder-missing');
   if (op.kind === 'task.move' && op.today > addDays(stamp.slice(0,10), 1)) return rejected('today');
 
-  const revive = (t: TuTask): TuTask => ({...t, deleted_at: null, delete_batch: null, ...update});
+  const revive = (t: TuTask): TuTask => ({...t, deleted_at:null,delete_batch:null,
+    folder_id:t.folder_id && ctx.getFolder?.(t.folder_id)?.deleted_at ? null:t.folder_id,...update});
   const ancestors: TuTask[] = [];
   let ancestor = row.parent_id ? ctx.getTask?.(row.parent_id) : undefined;
   const seen = new Set([row.id]);
@@ -155,6 +184,11 @@ export function decide(row: TuTask | undefined | null, op: TuOp, deviceId: strin
   const revived = row.deleted_at !== null || ancestors.length > 0;
   const current = row.deleted_at !== null ? revive(row) : row;
   const revival: Partial<TuDecision> = { ...(current !== row ? {row: current} : {}), ...(ancestors.length ? {ancestors} : {}) };
+  if(op.kind==='record.put'){
+    const progress=decideProgress(current,op,mark,stamp,ctx);
+    if(!progress.row)return progress;
+    return {...progress,result:revived?'revived':'applied',ancestors};
+  }
   if (op.kind === 'task.restore') return {result: 'applied', row: current, ...revival};
 
   const group = op.kind === 'task.move' ? 'when' : op.group;
@@ -172,12 +206,16 @@ export function decide(row: TuTask | undefined | null, op: TuOp, deviceId: strin
   const outcome = revived ? 'revived' : 'applied';
   function write(group: TuGroup, patch: Partial<TuTask>, order = false): TuDecision {
     const next = {...current, ...patch, ...update, groups: {...current.groups, [group]: mark, ...(order ? {order: mark} : {})}};
+    if(group==='folder' && current.ext.detachedFolder){
+      const {detachedFolder:_,...ext}=current.ext;next.ext=ext;
+    }
     return {result: outcome, ...revival, row: next,
       ...(conflict ? {conflict: {...conflict, ...update, kept: groupValue(next, conflict.grp)}} : {})};
   }
   if (op.kind === 'task.move' && op.undoOf !== undefined) {
     const original = ctx.getMove?.(op.undoOf);
-    if (!original || original.id !== op.id || (original.result !== 'applied' && original.result !== 'revived') || original.effect.undone_by) return rejected('undo-missing');
+    if (!original || original.id !== op.id || (original.device && original.device!==deviceId) ||
+      (original.result !== 'applied' && original.result !== 'revived') || original.effect.undone_by) return rejected('undo-missing');
     const effect = original.effect;
     const prev = effect.prev;
     if (foreign || (conflict && groupMark?.d !== deviceId)) {
@@ -187,8 +225,12 @@ export function decide(row: TuTask | undefined | null, op: TuOp, deviceId: strin
     decision.undoneOpId = op.undoOf;
     if (effect.postponed && prev.do_date !== null) {
       const record = ctx.getRecord?.(op.id, prev.do_date);
-      if (effect.record_prev) decision.record = {...effect.record_prev, ...update};
-      else if (record) decision.record = {...record, deleted_at: stamp, ...update};
+      const before=effect.record_prev;
+      if(record){
+        const independent=record.percent!==null||record.memo!==null||record.do_time!==null||record.done_subtask_ids!==null;
+        decision.record={...record,moved_to:before?.moved_to??null,moved_unit:before?.moved_unit??null,late_days:before?.late_days??null,
+          deleted_at:(!before||before.deleted_at)&&!independent?stamp:null,...update};
+      }
     }
     return decision;
   }

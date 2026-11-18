@@ -13,8 +13,12 @@
 .sheet input { min-width: 0; border: 1px solid var(--flowme-border-strong); border-radius: 5px; padding: 4px; font: inherit; }
 .calendar { display: grid !important; grid-template-columns: repeat(7, minmax(0, 1fr)); }
 .calendar button { min-height: 32px; padding: 2px; }
+.week {display:grid !important;grid-template-columns:repeat(7,minmax(0,1fr));}
+.week button {padding-inline:2px;}
+.week small {display:block;}
 .month { justify-content: space-between; }
 @media (min-width: 700px) {
-  .bar { inset-block: 0 auto; max-width: 44rem; margin-inline: auto; border-block: 0 1px solid var(--flowme-border); }
+  .bar { inset:var(--tu-pane-top,0) auto auto var(--tu-pane-left,0); width:var(--tu-pane-width,100%); box-sizing:border-box;
+    border-block:0 1px solid var(--flowme-border); }
   .sheet { order: 1; }
 }

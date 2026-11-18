@@ -1,15 +1,25 @@
 import { useEffect, useRef, useState, type SyntheticEvent } from 'react';
-import type { TuFolder } from '../../../../lib/flow/task-unit/model/types';
+import type { TuFolder, TuWhen } from '../../../../lib/flow/task-unit/model/types';
 import { DateSheet } from './DateSheet';
 import { FolderSheet } from './FolderSheet';
 import styles from './PropertyBar.module.css';
 
-export function PropertyBar({day, folderId, folders, onDay, onFolder, createFolder, close}: {
-  day: string | null; folderId: string | null; folders: readonly TuFolder[]; onDay: (day: string | null) => void;
+export type PropertySheet='day'|'folder'|'due';
+export function PropertyBar({when, due, folderId, folders, onDay, onDue, onFolder, createFolder, close,initialSheet}: {
+  when:TuWhen; due:string|null; folderId: string | null; folders: readonly TuFolder[]; onDay: (when:TuWhen) => void;
+  onDue:(day:string|null)=>void;initialSheet?:PropertySheet|null;
   onFolder: (id: string | null) => void; createFolder: (title: string) => void; close: () => void;
 }) {
-  const [sheet, setSheet] = useState<'day' | 'folder' | null>(null);
+  const [sheet, setSheet] = useState<PropertySheet|null>(initialSheet??null);
   const bar = useRef<HTMLDivElement>(null);
+  useEffect(()=>{
+    const el=bar.current,pane=el?.closest<HTMLElement>('[data-tu-pane]');
+    if(!el || !pane)return;
+    const position=()=>{const r=pane.getBoundingClientRect();
+      el.style.setProperty('--tu-pane-left',r.left+'px');el.style.setProperty('--tu-pane-top',Math.max(0,r.top)+'px');el.style.setProperty('--tu-pane-width',r.width+'px');};
+    position();const observer=new ResizeObserver(position);observer.observe(pane);window.addEventListener('resize',position);
+    return ()=>{observer.disconnect();window.removeEventListener('resize',position);};
+  },[]);
   useEffect(() => {
     const element = bar.current;
     if (!element) return;
@@ -58,8 +68,10 @@ export function PropertyBar({day, folderId, folders, onDay, onFolder, createFold
     onPointerDown={keepFocus} onMouseDown={keepFocus}>
     <button type="button" aria-expanded={sheet === 'folder'} onClick={() => setSheet(sheet === 'folder' ? null : 'folder')}>폴더</button>
     <button type="button" aria-expanded={sheet === 'day'} onClick={() => setSheet(sheet === 'day' ? null : 'day')}>하는 날</button>
+    <button type="button" aria-expanded={sheet === 'due'} onClick={()=>setSheet(sheet==='due'?null:'due')}>마감일</button>
     <button type="button" className={styles.close} onClick={close}>닫기</button>
-    {sheet === 'day' && <DateSheet value={day} choose={value => { onDay(value); setSheet(null); }} />}
+    {sheet === 'day' && <DateSheet value={when.do_date} when={when} chooseWhen={value => { onDay(value); setSheet(null); }} />}
+    {sheet === 'due' && <DateSheet due value={due} choose={value=>{onDue(value);setSheet(null);}}/>}
     {sheet === 'folder' && <FolderSheet value={folderId} folders={folders}
       choose={value => { onFolder(value); setSheet(null); }} create={title => { createFolder(title); setSheet(null); }} />}
   </div>;

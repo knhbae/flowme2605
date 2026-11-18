@@ -1,0 +1,45 @@
+import { useMemo, useRef } from 'react';
+import { addDays, weekday } from '../../../../lib/flow/task-unit/compute/dates';
+import { calendarIndex, groupTitle, isLate, monthGrid, shiftMonth } from '../../../../lib/flow/task-unit/compute/workspace';
+import type { TuFolder, TuTask } from '../../../../lib/flow/task-unit/model/types';
+import styles from '../today/TuToday.module.css';
+
+type Props={day:string; today:string; tasks:readonly TuTask[]; folder?:TuFolder; small?:boolean;
+  select:(day:string)=>void; write?:(day:string)=>void};
+export function MonthCalendar({day,today,tasks,folder,small=false,select,write}:Props) {
+  const calendar=useRef<HTMLDivElement>(null);
+  const index=useMemo(()=>calendarIndex(tasks,today,folder?.id??null),[tasks,today,folder]);
+  const grid=useMemo(()=>monthGrid(day),[day]);
+  const start=folder?.source && tasks.filter(task=>task.folder_id===folder.id && !task.deleted_at && task.do_date)
+    .reduce<string|null>((min,task)=>!min || task.do_date!<min?task.do_date:min,null);
+  function key(event:React.KeyboardEvent<HTMLButtonElement>,date:string) {
+    const offsets:Record<string,number>={ArrowLeft:-1,ArrowRight:1,ArrowUp:-7,ArrowDown:7};
+    if (event.key==='Enter' && write) { event.preventDefault(); write(date); return; }
+    const next=event.key in offsets?addDays(date,offsets[event.key]):
+      event.key==='PageUp'?shiftMonth(date,-1):event.key==='PageDown'?shiftMonth(date,1):null;
+    if (!next) return;
+    event.preventDefault(); select(next);
+    requestAnimationFrame(()=>calendar.current?.querySelector<HTMLButtonElement>('[data-tu-calendar-date="'+next+'"]')?.focus());
+  }
+  return <div ref={calendar} className={styles.monthCalendar} data-tu-calendar={small?'small':'month'}>
+    <div className={styles.monthHead}><button type="button" aria-label="지난달" onClick={()=>select(shiftMonth(day,-1))}>‹</button>
+      <h2>{day.slice(0,4)}년 {Number(day.slice(5,7))}월</h2><button type="button" aria-label="다음 달" onClick={()=>select(shiftMonth(day,1))}>›</button></div>
+    <div className={styles.monthGrid}>
+      {'월화수목금토일'.split('').map((label,i)=><span key={label} className={styles.weekday} data-weekday={i+1}>{label}</span>)}
+      {grid.map(date=>{
+        const rows=index.days.get(date)??[];
+        return <button type="button" key={date} data-tu-calendar-date={date} data-tu-place="" data-tu-date={date} data-tu-unit="day"
+          data-tu-folder-id={folder?.id} data-weekday={weekday(date)} data-other-month={date.slice(0,7)!==day.slice(0,7)}
+          data-flow-span={!!(start && typeof start==='string' && folder?.end_date && date>=start && date<=folder.end_date)}
+          aria-label={groupTitle('day',date)+(rows.length?' · 할 일 '+rows.length+'개':'')+(index.due.has(date)?' · 마감일':'')}
+          aria-current={date===today?'date':undefined} aria-pressed={day===date} tabIndex={day===date?0:-1}
+          onClick={()=>select(date)} onKeyDown={event=>key(event,date)}>
+          <span className={styles.number} data-due={index.due.has(date)}>{Number(date.slice(8))}</span>
+          <span className={styles.dots} aria-hidden="true">{rows.slice(0,3).map(row=><i key={row.id} data-status={row.status} data-late={isLate(row,today)} />)}
+            {rows.length>3 && <small>+{rows.length-3}</small>}</span>
+          {!small && <span className={styles.calendarTitles} aria-hidden="true">{rows.slice(0,rows.length>3?2:3).map(row=><span key={row.id}>{row.title}</span>)}
+            {rows.length>3 && <small>+{rows.length-2}</small>}</span>}
+        </button>;
+      })}
+    </div></div>;
+}

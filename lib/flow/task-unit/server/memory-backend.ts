@@ -1,5 +1,7 @@
 import { canonicalJson } from '../../integrated-poc/alpha-persistence/json';
 import { decide, type TuMoveEffect } from '../model/conflict';
+import type { ProgressEffect } from '../model/progress';
+import type { ResolutionEffect } from '../model/resolution';
 import type { TuBatch, TuOpResult, TuRejectReason } from '../model/ops';
 import type { TuConflict, TuDayRecord, TuFolder, TuRows, TuTask } from '../model/types';
 import type { TuApplyResult, TuLookupResult, TuOpenResult, TuOpenValue, TuPullResult, TuPullValue, TuRequest } from '../model/wire';
@@ -8,6 +10,8 @@ import type { TuServerOp } from './validate-batch';
 type Receipt = {
   payload: string; batchId: string; seq: number; answer: TuOpResult; entity: string;
   effect?: TuMoveEffect;
+  progressEffect?:ProgressEffect;device?:string;undone?:boolean;
+  resolutionEffect?:ResolutionEffect;
 };
 type Account = {
   seq: number; tasks: Map<string, TuTask>; folders: Map<string, TuFolder>;
@@ -43,16 +47,26 @@ function operation(a: Account, op: TuServerOp, batch: TuBatch<TuServerOp>, now: 
     op, batch.deviceId, now, conflict, {
       seq: ++a.seq, taskCount: a.tasks.size, folderCount: a.folders.size,
       getTask: id => a.tasks.get(id), getFolder: id => a.folders.get(id), getRecord: (id, day) => a.records.get(recordKey(id, day)),
+      folders:()=>a.folders.values(),tasks:()=>a.tasks.values(),
+      getConflict:id=>a.conflicts.get(id),getOpenConflict:(id,grp)=>openConflicts(a).find(c=>c.entity_id===id && c.grp===grp),
+      getResolution:id=>{const p=a.ops.get(id);return p?.resolutionEffect?{effect:p.resolutionEffect,undone:p.undone}:undefined;},
+      getProgress:id=>{
+        const r=a.ops.get(id);
+        return r?.progressEffect && r.device ? {id:r.entity,device:r.device,effect:r.progressEffect,undone:r.undone}:undefined;
+      },
       getMove: id => {
         const r = a.ops.get(id);
-        return r?.effect ? { id: r.entity, result: r.answer.result, effect: r.effect } : undefined;
+        return r?.effect ? { id: r.entity, result: r.answer.result, effect: r.effect,device:r.device } : undefined;
       },
     });
   const answer: TuOpResult = { opId: op.opId, result: decision.result, ...(decision.reason ? {reason: decision.reason} : {}),
     ...(decision.conflictId ? {conflictId: decision.conflictId} : {}) };
   if (decision.result === 'rejected') return answer;
   if (decision.row) a.tasks.set(decision.row.id, decision.row);
-  for (const parent of decision.ancestors ?? []) a.tasks.set(parent.id, parent);
+  const related=decision.ancestors??[];
+  if(op.kind==='folder.delete'||op.kind==='folder.restore'||op.kind==='folder.set'){
+    for(const member of related.slice().sort((x,y)=>textOrder(x.id,y.id)))a.tasks.set(member.id,{...member,seq:++a.seq});
+  } else for (const parent of related) a.tasks.set(parent.id,parent);
   if (decision.folder) a.folders.set(decision.folder.id, decision.folder);
   if (decision.record) a.records.set(recordKey(decision.record.task_id, decision.record.day), decision.record);
   if (decision.conflict) a.conflicts.set(decision.conflict.id, decision.conflict);
@@ -60,7 +74,13 @@ function operation(a: Account, op: TuServerOp, batch: TuBatch<TuServerOp>, now: 
     const original = a.ops.get(decision.undoneOpId)!;
     a.ops.set(decision.undoneOpId, { ...original, effect: {...original.effect!, undone_by: op.opId} });
   }
-  a.ops.set(op.opId, { payload, batchId: batch.batchId, seq: a.seq, answer, entity: op.id, effect: decision.effect });
+  const undone=decision.undoneProgress??decision.undoneResolution;
+  if(undone){
+    const prior=a.ops.get(undone)!;
+    a.ops.set(undone,{...prior,undone:true});
+  }
+  a.ops.set(op.opId, {payload,batchId:batch.batchId,seq:a.seq,answer,entity:op.id,effect:decision.effect,
+    progressEffect:decision.progressEffect,resolutionEffect:decision.resolutionEffect,device:batch.deviceId});
   return answer;
 }
 
@@ -100,9 +120,8 @@ export class TuMemoryBackend {
       const answers: TuOpResult[] = [];
       let reason: TuRejectReason | undefined;
       for (const op of cmd.ops) {
-        const existing = draft.ops.get(op.opId);
         const answer = operation(draft, op, batch, now);
-        if (answer.result === 'rejected' && !(existing && existing.payload === canonicalJson(op))) {
+        if (answer.result === 'rejected') {
           reason = answer.reason ?? 'internal';
           break;
         }
