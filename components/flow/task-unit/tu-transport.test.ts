@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { createTuTransport } from './tu-transport';
+import { AuthApiError, AuthRetryableFetchError } from '@supabase/supabase-js';
+import { CannotReachServer, createTuTransport } from './tu-transport';
 
 type Auth = Parameters<typeof createTuTransport>[0];
 const session = (access_token: string, id = 'synthetic-owner') => ({
@@ -37,3 +38,24 @@ test('Fix 1 a refreshed session for another owner never sends the request',async
   await assert.rejects(send({kind:'open'}),/session-changed/);
   assert.equal(sent,1);
 });
+
+for (const method of ['getSession','refreshSession'] as const) {
+  test('Fix 2 ' + method + ' separates retryable failures from an expired session',async()=>{
+    for (const error of [new AuthRetryableFetchError('synthetic',503), new AuthApiError('synthetic',0,undefined),
+        new AuthApiError('synthetic',401,'session_expired')]) {
+      let sent=0;
+      const auth={
+        async getSession(){return session('fixture');},
+        async refreshSession(){return session('fixture');},
+        [method]:async()=>({data:{session:null},error}),
+      } as unknown as Auth;
+      const send=createTuTransport(auth,'synthetic-owner',new AbortController().signal,()=>true,async()=>{
+        sent++;
+        return Response.json({ok:false,reason:'unauthenticated'},{status:401});
+      });
+      if(error.status===401)assert.deepEqual(await send({kind:'open'}),{ok:false,reason:'unauthenticated'});
+      else await assert.rejects(send({kind:'open'}),CannotReachServer);
+      assert.equal(sent,method==='getSession'?0:1);
+    }
+  });
+}

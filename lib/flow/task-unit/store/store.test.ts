@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { splitPlan } from '../../../../components/flow/task-unit/line/split-merge';
 import { TuMemoryBackend } from '../server/memory-backend';
 import { newBatchId, newCmdId, newDeviceId, newOpId, newTaskId } from '../model/ids';
 import { TU_BATCH_TARGET_BYTES } from '../model/limits';
@@ -52,6 +53,210 @@ const tick=()=>new Promise(resolve=>setTimeout(resolve,0));
 async function using(fn:(f:ReturnType<typeof fixture>,s:TuActiveStore)=>Promise<void>,opts:Partial<TuStoreOptions>={}) {
   const f=fixture(opts), s=await f.start();try{await fn(f,s);}finally{s.close();}
 }
+
+test('Fix 2 hidden composition end persists and sends during an in-flight pull with background timers frozen',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const doc=Object.assign(new EventTarget(),{visibilityState:'visible'});
+  const prior=Object.getOwnPropertyDescriptor(globalThis,'document');
+  Object.defineProperty(globalThis,'document',{configurable:true,value:doc});
+  t.after(()=>{if(prior)Object.defineProperty(globalThis,'document',prior);else Reflect.deleteProperty(globalThis,'document');});
+  const f=fixture(),id=newTaskId(),requests:TuRequest[]=[];
+  let release!:()=>void;
+  const gate=new Promise<void>(resolve=>{release=resolve;});
+  const nextTurn=()=>new Promise<void>(resolve=>setImmediate(resolve));
+  const s=await f.start({autoSync:true,transport:async req=>{
+    requests.push(req);
+    if(requests.length===1 && req.kind==='pull')await gate;
+    return f.server.handle(owner,req);
+  }});
+  try{
+    s.noteInput(id,entry('장보ㄱ'),true);
+    doc.visibilityState='hidden';doc.dispatchEvent(new Event('visibilitychange'));
+    await nextTurn();
+    assert.deepEqual(requests.map(r=>r.kind),['pull']);
+    assert.equal(s.getTask(id),undefined);
+    s.noteInput(id,entry('장보기'),false);
+    await nextTurn();
+    assert.equal((await f.database.read()).outbox.size,1);
+    assert.equal(s.getTask(id)?.title,'장보기');
+    assert.equal(f.ls.getItem(journalKey(owner)),null);
+    release();await nextTurn();
+    assert.equal(requests.filter(req=>req.kind==='apply').length,1);
+    assert.equal((await f.database.read()).outbox.size,0);
+    assert.equal(s.getStatus().state,'saved');
+
+    const first=newTaskId(),second=newTaskId(),finishing=entry('앞뒤');
+    s.noteInput(first,finishing,false);
+    await s.commitOps([put(first,'앞'),put(second,'뒤')],{id:first,entry:finishing});
+    await nextTurn();
+    const ops=requests.filter(req=>req.kind==='apply').flatMap(req=>req.batch.commands.flatMap(c=>c.ops));
+    assert.equal(ops.filter(op=>op.id===first).length,1);
+    assert.equal(s.getTask(first)?.title,'앞');
+    assert.equal(s.getTask(second)?.title,'뒤');
+  }finally{release();s.close();}
+});
+
+test('Fix 2 a later hidden Enter plans against an in-flight composition save; ordinary hidden typing waits',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const doc=Object.assign(new EventTarget(),{visibilityState:'hidden'});
+  const prior=Object.getOwnPropertyDescriptor(globalThis,'document');
+  Object.defineProperty(globalThis,'document',{configurable:true,value:doc});
+  t.after(()=>{if(prior)Object.defineProperty(globalThis,'document',prior);else Reflect.deleteProperty(globalThis,'document');});
+  const nextTurn=()=>new Promise<void>(resolve=>setImmediate(resolve));
+  for(const scenario of ['plain','end','middle','aborted-middle']){
+    let release!:()=>void,writes=0;
+    const waiting=new Promise<void>(resolve=>{release=resolve;});
+    const db=memoryDatabase({durable:true,beforeComplete:async kind=>{
+      if(kind==='local' && ++writes===1){
+        await waiting;
+        if(scenario==='aborted-middle')throw new Error('interrupted typing save');
+      }
+    }});
+    const f=fixture({database:db}),s=await f.start(),id=newTaskId(),draft=entry('장보기');
+    try{
+      s.beginEdit(id);
+      if(scenario!=='plain')s.noteInput(id,entry('장보ㄱ'),true);
+      s.noteInput(id,draft,false);
+      await nextTurn();
+      assert.equal(writes,scenario==='plain'?0:1);
+      const row=s.getTask(id);
+      const middle=scenario.endsWith('middle');
+      const plan=splitPlan(id,row,middle?['장','보기']:[draft.text,''],place,[],'ab',draft.base);
+      if(scenario==='end')assert.equal(plan.ops.length,0);
+      const committing=plan.ops.length?s.commitOps(plan.ops,{id,entry:draft}):Promise.resolve();
+      s.endEdit(id);
+      release();await committing;await nextTurn();await s.flush();
+      assert.equal(s.getHeld().length,0);
+      assert.deepEqual(s.getStatus(),{state:'saved',count:0});
+      assert.deepEqual(s.getTasks().filter(task=>!task.deleted_at).map(task=>task.title).sort(),middle?['보기','장']:['장보기']);
+      const sent=f.log.filter(req=>req.kind==='apply').flatMap(req=>req.batch.commands.flatMap(cmd=>cmd.ops));
+      assert.equal(sent.filter(op=>op.kind==='task.put' && op.id===id).length,1);
+    }finally{release();s.close();}
+  }
+});
+
+test('Fix 2 reopening a long composition keeps Unicode-bounded lines, the unchanged memo and each distinct original',async()=>{
+  const f=fixture(),id=newTaskId(),first='가'.repeat(1999)+'🙂',second='😺'.repeat(2000);
+  const original=entry(first+'끝\r\n'+second+'나머지');
+  const writing=await f.start();
+  try{
+    await writing.putTask(id,{...place,title:'제목',memo:'기존 메모'});await writing.flush();
+    writing.noteInput(id,original,true);
+  }finally{writing.close();}
+
+  const recovered=await f.start({open:undefined});
+  const backup=recovered.getHeld()[0];
+  try{
+    assert.deepEqual(recovered.getTasks().map(task=>task.title).sort(),[first,second].sort());
+    assert.equal(recovered.getTask(id)?.memo,'기존 메모');
+    assert.equal(backup.reason,'title-limit');
+    assert.deepEqual(backup.source,{journalId:id,text:original.text});
+    assert.deepEqual(backup.ops,[]);
+    const before=await f.database.read();
+    await recovered.retryHeld(backup.cmdId);
+    assert.deepEqual((await f.database.read()).outbox,before.outbox);
+    assert.equal(f.ls.getItem(journalKey(owner)),null);
+    await recovered.flush();
+    assert.equal((await f.database.read()).outbox.size,0);
+    assert.deepEqual(recovered.getStatus(),{state:'failed',count:1});
+    assert.ok(!JSON.stringify(f.log).includes('나머지'));
+  }finally{recovered.close();}
+
+  // A stop after DB commit and before journal cleanup must not create the second line twice.
+  f.ls.setItem(journalKey(owner),JSON.stringify({[id]:original}));
+  const repeated=await f.start({open:undefined});
+  try{
+    assert.equal(repeated.getHeld()[0].source?.text,original.text);
+    assert.equal(repeated.getTasks().length,2);
+    assert.equal((await f.database.read()).outbox.size,0);
+    repeated.noteInput(id,entry(first+'새 원문'),true);
+  }finally{repeated.close();}
+  const updated=await f.start({open:undefined});
+  try{
+    const sources=updated.getHeld();
+    assert.equal(sources.length,2);
+    assert.equal(sources.find(s=>s.cmdId===backup.cmdId)?.source?.text,original.text);
+    const latest=sources.find(s=>s.cmdId!==backup.cmdId)!;
+    assert.equal(latest.source?.text,first+'새 원문');
+    assert.equal((await f.database.read()).outbox.size,0);
+    await updated.discardHeld(backup.cmdId);
+    assert.equal(updated.getHeld()[0].source?.text,first+'새 원문');
+    await updated.discardHeld(latest.cmdId);
+    assert.equal(updated.getTask(id)?.title,first);
+    assert.equal(updated.getTask(id)?.memo,'기존 메모');
+    assert.equal(updated.getStatus().state,'saved');
+  }finally{updated.close();}
+});
+
+test('Fix 2 unreachable wake-up reports offline even with an empty queue, and clears after reconnecting',async()=>{
+  for(const queued of [false,true]){
+    const f=fixture();
+    let unreachable=true;
+    const s=await f.start({transport:async req=>{
+      if(unreachable)throw new Error('network unavailable');
+      return f.server.handle(owner,req);
+    }});
+    try{
+      if(queued)await s.putTask(newTaskId(),{...place,title:'다시 연결되면 보낼 글'});
+      await s.flush();
+      assert.deepEqual(s.getStatus(),{state:'offline',count:queued?1:0});
+      assert.equal((await f.database.read()).outbox.size,queued?1:0);
+      unreachable=false;await s.flush();
+      assert.deepEqual(s.getStatus(),{state:'saved',count:0});
+    }finally{s.close();}
+  }
+  assert.deepEqual(saveStatus(false,0,0,false,[],0),{state:'saved',count:0});
+  assert.equal(saveStatus(false,0,1,true,[],0,true).state,'conflict');
+  assert.equal(saveStatus(true,0,1,true,[],0,true).state,'failed');
+});
+
+test('Fix 2 interrupted recovery preserves the original journal and releases the writer for another open',async()=>{
+  let interrupted=false;
+  const db=memoryDatabase({durable:true,beforeComplete:kind=>{
+    if(interrupted && kind==='local')throw new Error('recovery interrupted');
+  }});
+  const f=fixture({database:db,tabs:{}}),id=newTaskId(),prefix='🙂'.repeat(2000);
+  const original=entry(prefix+'초과');
+  const writing=await f.start();
+  try{writing.noteInput(id,original,true);}finally{writing.close();}
+  interrupted=true;
+  await assert.rejects(f.start({open:undefined}),/recovery interrupted/);
+  const failed=await db.read();
+  assert.deepEqual([failed.rows.size,failed.held.size,failed.outbox.size],[0,0,0]);
+  assert.equal(failed.meta.lease,null);
+  assert.deepEqual(JSON.parse(f.ls.getItem(journalKey(owner))!)[id],original);
+  interrupted=false;
+  const retry=await f.start({open:undefined});
+  try{
+    assert.equal(retry.readOnly,false);
+    assert.equal(retry.getTask(id)?.title,prefix);
+    assert.equal(retry.getHeld()[0].source?.text,original.text);
+    assert.equal((await db.read()).outbox.size,1);
+    assert.equal(f.ls.getItem(journalKey(owner)),null);
+  }finally{retry.close();}
+});
+
+test('Fix 2 retry after a failed local write consumes the retained journal and clears the failure badge',async()=>{
+  let fail=true;
+  const db=memoryDatabase({durable:true,beforeComplete:kind=>{
+    if(kind==='local' && fail)throw new Error('device write interrupted');
+  }});
+  await using(async(f,s)=>{
+    const id=newTaskId();s.noteInput(id,entry('저장 다시 시도'));
+    await assert.rejects(s.flush(),/device write interrupted/);
+    assert.deepEqual(s.getStatus(),{state:'failed',count:0});
+    assert.ok(f.ls.getItem(journalKey(owner))?.includes('저장 다시 시도'));
+    assert.equal((await db.read()).outbox.size,0);
+    const states:string[]=[];
+    s.subscribeStatus(()=>states.push(s.getStatus().state));
+    fail=false;await s.retrySync();
+    assert.ok(states.includes('saving'));
+    assert.equal(s.getTask(id)?.title,'저장 다시 시도');
+    assert.equal(f.ls.getItem(journalKey(owner)),null);
+    assert.equal((await db.read()).outbox.size,0);
+    assert.deepEqual(s.getStatus(),{state:'saved',count:0});
+  },{database:db});
+});
 
 test('Fix 1 unauthenticated pull or apply leaves the outbox intact across wake and restart',async()=>{
   for(const queued of [false,true]){

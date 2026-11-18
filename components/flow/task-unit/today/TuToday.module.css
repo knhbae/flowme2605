@@ -5,6 +5,9 @@
 .top > button { padding: 7px 10px; min-height: 42px; border-radius: 8px; }
 .todayLink { font-size: 21px; font-weight: 700; margin-inline-end: auto; }
 .top > button:hover, .top > button:focus-visible { background: var(--flowme-soft); }
+.top:has(.recoveryNotice) { flex-wrap: wrap; }
+.recoveryNotice { flex: 0 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: 0 8px; padding-inline: 8px; font-size: 14px; }
+.recoveryNotice button { min-height: 42px; padding-inline: 6px; color: var(--flowme-action); text-decoration: underline; }
 .viewport { flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden; overflow-anchor: none; padding: 0 8px 50px;
   scroll-padding-bottom: 60px; }
 .day { padding: 15px 5px; border-block-end: 1px solid var(--flowme-border); }
@@ -28,6 +31,9 @@
 .sheet textarea { width: 100%; border: 1px solid var(--flowme-border); }
 .choices { display: grid; grid-template-columns: repeat(auto-fit,minmax(min(120px, 100%), 1fr)); gap: 8px; }
 .choices > div, .held { padding: 8px; border: 1px solid var(--flowme-border); border-radius: 8px; }
+.heldSource { margin-block: 8px; max-height: 6rem; overflow: auto; }
+.heldDiscard { margin-block-start: 8px; padding-block-start: 8px; border-block-start: 1px solid var(--flowme-border); text-align: end; }
+.heldDiscard button { color: var(--flowme-text-secondary); }
 .choices p { min-height: 42px; }
 .toast { position: fixed; inset: auto 10px max(12px, env(safe-area-inset-bottom)); z-index: 12; width: fit-content; max-width: calc(100% - 20px);
   margin-inline: auto; padding: 2px 6px 2px 14px; border-radius: 8px; color: white; background: #253329; }

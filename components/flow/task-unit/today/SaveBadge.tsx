@@ -19,10 +19,12 @@ export function SaveBadge({store, open, setOpen}: {store: TuStore; open: boolean
   const count = status.count > 0 && status.state !== 'saved' ? ' ' + status.count : '';
   function close() { setOpen(false); setCopied(false); setRetryFailed(false); setDiscardFailed(false); setManual(null); }
   async function copy(text: string) {
+    setCopied(false); setManual(null);
     try { await navigator.clipboard.writeText(text); setCopied(true); }
     catch { setManual(text); }
   }
   function contents(command: (typeof held)[number]) {
+    if (command.source) return command.source.text;
     return command.ops.map(op => {
       if (op.kind === 'task.put') return [op.row.title,op.row.memo].filter(Boolean).join('\n');
       if (op.kind === 'folder.put') return op.row.title;
@@ -31,22 +33,40 @@ export function SaveBadge({store, open, setOpen}: {store: TuStore; open: boolean
       return store.getTask(op.id)?.title ?? '';
     }).filter(Boolean).join('\n');
   }
+  async function discard(command: (typeof held)[number]) {
+    const question = command.source
+      ? '보관한 원문을 버릴까요? 버리면 한도를 넘긴 글을 복구할 수 없습니다.'
+      : '이 변경을 버릴까요? 버리면 복구할 수 없습니다.';
+    if (!window.confirm(question)) return;
+    setDiscardFailed(false);
+    try { await store.discardHeld(command.cmdId); }
+    catch { setDiscardFailed(true); }
+  }
   return <>
     <button type="button" data-tu-status={status.state} aria-label={label + count} onClick={() => setOpen(true)}>
       <span aria-hidden="true">{icons[status.state]}</span> <span className={styles.statusText}>{label}</span>{count}
     </button>
+    {held.some(command => command.source) && <div className={styles.recoveryNotice}>
+      <span role="status">2,000자를 넘긴 줄의 원문을 보관했습니다.</span>
+      <button type="button" onClick={() => setOpen(true)}>원문 보기</button>
+    </div>}
     {open && <div className={styles.overlay} onClick={close}>
       <section className={styles.sheet} role="dialog" aria-label="저장 상태" onClick={event => event.stopPropagation()}>
         <h2>{label}{count}</h2><p>{descriptions[status.state]}</p>
-        {held.map(command => <div key={command.cmdId} className={styles.held}>
-          <p>{contents(command) || '글자 없이 바꾼 내용입니다.'}</p>
-          {!activeHeldOps(command).length && <p>이후에 저장한 내용이 화면에 표시됩니다.</p>}
-          {!command.previousEpoch && !command.superseded?.length && <button type="button" disabled={store.readOnly}
-            onClick={() => { setRetryFailed(false); void store.retryHeld(command.cmdId).catch(() => setRetryFailed(true)); }}>다시 시도</button>}
-          <button type="button" onClick={() => void copy(contents(command))}>글로 복사</button>
-          <button type="button" disabled={store.readOnly}
-            onClick={() => { setDiscardFailed(false); void store.discardHeld(command.cmdId).catch(() => setDiscardFailed(true)); }}>이 변경 버리기</button>
-        </div>)}
+        {held.map(command => {
+          const text = contents(command);
+          return <div key={command.cmdId} className={styles.held}>
+            {command.source && <p>각 줄에 2,000자까지 남겼습니다. 아래에서 원문 전체를 복사할 수 있습니다.</p>}
+            <p className={command.source ? styles.heldSource : undefined}>{text || '글자 없이 바꾼 내용입니다.'}</p>
+            {!command.source && !activeHeldOps(command).length && <p>이후에 저장한 내용이 화면에 표시됩니다.</p>}
+            {!command.source && !command.previousEpoch && !command.superseded?.length && <button type="button" disabled={store.readOnly}
+              onClick={() => { setRetryFailed(false); void store.retryHeld(command.cmdId).catch(() => setRetryFailed(true)); }}>다시 시도</button>}
+            <button type="button" onClick={() => void copy(text)}>글로 복사</button>
+            <div className={styles.heldDiscard}>
+              <button type="button" disabled={store.readOnly} onClick={() => void discard(command)}>이 변경 버리기</button>
+            </div>
+          </div>;
+        })}
         {((status.state === 'failed' && status.count === 0) || status.state === 'offline') && <button type="button"
           onClick={() => { setRetryFailed(false); void store.retrySync().catch(() => setRetryFailed(true)); }}>다시 시도</button>}
         {status.state === 'failed' && status.count === 0 && <button type="button" onClick={() =>

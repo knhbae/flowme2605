@@ -2,7 +2,7 @@ import type { TuBatch, TuOpResult } from '../model/ops';
 import type { TuRows } from '../model/types';
 import { isTuApplyResult, isTuLookupResult, isTuOpenResult, isTuPullResult, type TuOpenValue, type TuRequest } from '../model/wire';
 import type { Snapshot, WriteKind } from './idb';
-import { completeReceipt, keepPending, nextBatch, supersedeHeld } from './outbox';
+import { completeReceipt, holdRejected, keepPending, nextBatch, supersedeHeld } from './outbox';
 import { rebuild } from './memory-store';
 
 export type TuTransport = (request:TuRequest)=>Promise<unknown>;
@@ -44,9 +44,8 @@ function acknowledge(s:Snapshot,batch:TuBatch,results:TuOpResult[],now:number) {
   }));
   for(const q of s.outbox.values()) if(q.batchId===batch.batchId) {
     const failed=commandResults.get(q.cmdId)?.find(r=>r.result==='rejected');
-    if(failed) s.held.set(q.cmdId,{cmdId:q.cmdId,key:q.key,ops:q.ops,reason:failed.reason ?? 'internal',heldAt:now});
-    else supersedeHeld(s,q);
-    s.outbox.delete(q.key);
+    if(failed) holdRejected(s,q,failed.reason ?? 'internal',now);
+    else {supersedeHeld(s,q);s.outbox.delete(q.key);}
   }
   s.meta.batch=null;
 }
@@ -67,22 +66,31 @@ export class Sender {
   close(){this.closed=true;clearTimeout(this.timer);}
   retry():Promise<void> {
     this.recheck=true;
-    if(this.running)this.requested=true;
     return this.flush();
   }
   flush():Promise<void> {
-    if(this.running)return this.running;
+    if(this.running){this.requested=true;return this.running;}
     if(this.closed||!this.p.online())return Promise.resolve();
     clearTimeout(this.timer);
-    this.requested=false;
+    this.running=this.drain();
+    return this.running;
+  }
+  private async drain() {
     let retry=400;
-    this.running=this.p.lead(()=>this.cycle()).catch(err=>{
+    try {
+      do {
+        this.requested=false;
+        await this.p.lead(()=>this.cycle());
+      } while(this.requested && !this.closed && this.p.online());
+    } catch(err) {
       if(!this.closed && !(err instanceof TerminalReply)) {
         this.p.network(err instanceof AuthenticationRequired ? 'auth' : 'offline');
         this.requested=true;retry=this.backoff;this.backoff=Math.min(60_000,this.backoff*2);
       }
-    }).finally(()=>{this.running=undefined;if(this.requested)this.schedule(retry);});
-    return this.running;
+    } finally {
+      this.running=undefined;
+      if(this.requested)this.schedule(retry);
+    }
   }
   private async fail(reason:string) {
     if(reason==='unauthenticated')throw new AuthenticationRequired();
@@ -162,6 +170,19 @@ export class Sender {
           if(this.closed)return;
           if(!isTuApplyResult(raw))throw new Error('apply response');
           if(!raw.ok){
+            if(raw.reason==='invalid'){
+              state=await this.p.write('ack',s=>{
+                if(s.meta.batch?.batchId!==batch.batchId)return;
+                // The envelope failed before the server could give any per-command results.
+                for(const q of s.outbox.values())if(q.batchId===batch.batchId){
+                  s.held.set(q.cmdId,{cmdId:q.cmdId,key:q.key,ops:q.ops,reason:'shape',heldAt:this.p.now()});
+                  s.outbox.delete(q.key);
+                }
+                s.meta.batch=null;
+              });
+              if(state.meta.stop)return;
+              continue;
+            }
             await this.fail(raw.reason);
             if(raw.reason==='epoch-mismatch')await this.pull();
             return;

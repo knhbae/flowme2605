@@ -4,7 +4,7 @@ import { resolve } from 'node:path';
 import test from 'node:test';
 
 const read = (path: string) => readFileSync(resolve(path), 'utf8').replace(/\r\n/g, '\n');
-const filename = '20261119090000_flowme_tu_core_v1.sql';
+const filename = '20261118124746_flowme_tu_core_v1.sql';
 const migration = read('supabase/migrations/' + filename);
 const rollback = read('supabase/rollback/' + filename);
 const tasks = read('docs/specs/2026-11-18-writing-task-unit/tasks.md');

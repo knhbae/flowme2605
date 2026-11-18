@@ -7,6 +7,8 @@ export type TuSaveState = 'saved' | 'saving' | 'offline' | 'failed' | 'conflict'
 export type TuSaveStatus = { state: TuSaveState; count: number };
 export type TuHeldCommand = {
   cmdId: string; ops: TuOp[]; reason: string; heldAt: number; previousEpoch?: boolean; superseded?: string[];
+  /** Original input that exceeded the title limit. Kept locally for copying, with no operation to replay. */
+  source?: {journalId:string; text:string};
 };
 export function activeHeldOps(command: TuHeldCommand): TuOp[] {
   const superseded = command.superseded;

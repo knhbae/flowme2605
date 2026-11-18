@@ -1,11 +1,14 @@
 import { newBatchId, newCmdId, newOpId } from '../model/ids';
 import { TU_BATCH_TARGET_BYTES, TU_REQUEST_MAX_BYTES } from '../model/limits';
 import type { TuBatch, TuCommand, TuOp, TuOpResult } from '../model/ops';
+import { activeHeldOps } from '../model/store-port';
 import { isTuOp } from '../model/wire';
-import type { Queued, Snapshot } from './idb';
+import type { Held, Queued, Snapshot } from './idb';
 
 const encoder = new TextEncoder();
 const bytes = (value: unknown) => encoder.encode(JSON.stringify(value)).length;
+// These reject a new task's fields or placement. An identity collision is a separate failure.
+const createDraftReasons = new Set(['shape','id','parent-missing','parent-cycle','folder-missing','date','limit']);
 
 export function enqueue(s:Snapshot, ops:readonly TuOp[], now:number, merge = true): Queued {
   const op = ops[0];
@@ -22,6 +25,35 @@ export function enqueue(s:Snapshot, ops:readonly TuOp[], now:number, merge = tru
   const q = {key:++s.meta.serial,cmdId:newCmdId(),ops:[...ops],createdAt:now};
   s.outbox.set(q.key,q);
   return q;
+}
+export function holdRejected(s:Snapshot, q:Queued, reason:string, now:number) {
+  let latest:Held = {cmdId:q.cmdId,key:q.key,ops:q.ops,reason,heldAt:now};
+  const edit = q.ops[0];
+  if (q.ops.length === 1 && reason === 'missing' && edit?.kind === 'task.set' && edit.group === 'title') {
+    // The title was queued while its create was in flight. Both now have a definitive rejection.
+    const previous = [...s.held.values()].filter(h => !h.previousEpoch && h.key < q.key &&
+      activeHeldOps(h).some(op => op?.id === edit.id)).sort((a,b)=>b.key-a.key)[0];
+    const create = previous?.ops[0];
+    if (previous?.ops.length === 1 && !previous.superseded?.length && createDraftReasons.has(previous.reason) &&
+        create?.kind === 'task.put') {
+      latest = {...latest,reason:previous.reason,ops:[{...create,opId:newOpId(),at:edit.at,row:{...create.row,title:edit.value.title}}]};
+    }
+  }
+  const put = latest.ops[0];
+  // Only a standalone rejected create can replace another draft in full.
+  // Other commands may contain independent edits that must remain recoverable.
+  if (latest.ops.length === 1 && put?.kind === 'task.put' && typeof put.id === 'string' && put.id.trim() &&
+      createDraftReasons.has(latest.reason)) {
+    for (const [cmdId,held] of s.held) {
+      const old = held.ops[0];
+      if (held.previousEpoch || held.superseded?.length || held.reason !== latest.reason || held.ops.length !== 1 ||
+          old?.kind !== 'task.put' || old.id !== put.id) continue;
+      if (held.key > latest.key) latest = held;
+      s.held.delete(cmdId);
+    }
+  }
+  s.held.set(latest.cmdId,latest);
+  s.outbox.delete(q.key);
 }
 export function nextBatch(s: Snapshot, now = Date.now()): TuBatch | null {
   if (s.meta.batch) {
@@ -46,8 +78,7 @@ export function nextBatch(s: Snapshot, now = Date.now()): TuBatch | null {
     const invalid = !q.ops.length || q.ops.length > 500 || !q.ops.every(isTuOp);
     const reason = invalid ? 'shape' : overhead + commandSize > TU_BATCH_TARGET_BYTES ? 'limit' : null;
     if (reason) {
-      s.held.set(q.cmdId,{cmdId:q.cmdId,key:q.key,ops:q.ops,reason,heldAt:now});
-      s.outbox.delete(q.key);
+      holdRejected(s,q,reason,now);
       continue;
     }
     const nextSize = size + commandSize + (commands.length ? 1 : 0);

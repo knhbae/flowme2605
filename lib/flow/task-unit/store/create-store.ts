@@ -1,7 +1,8 @@
 import { groupValue } from '../model/groups';
 import { newCmdId, newDeviceId, newOpId, newTaskId } from '../model/ids';
+import { clipTuText, TU_TITLE_LIMIT } from '../model/limits';
 import { keyBetween } from '../model/sort-key';
-import type { TuOp, TuPutRow } from '../model/ops';
+import type { TuOp, TuPutOp, TuPutRow } from '../model/ops';
 import { activeHeldOps, type TuConsumedInput, type TuHeldCommand, type TuJournalEntry, type TuSaveStatus, type TuStore } from '../model/store-port';
 import type { TuTask, TuWhen } from '../model/types';
 import type { TuOpenValue } from '../model/wire';
@@ -42,6 +43,15 @@ function holdJournal(s:Snapshot,entries:Map<string,TuJournalEntry>){
     holdOld(s,[op],e.at);
   }
 }
+function holdTitleSource(s:Snapshot,journalId:string,entry:TuJournalEntry){
+  // The transaction can finish just before the process stops, leaving this same journal entry on disk.
+  if([...s.held.values()].some(h=>!h.previousEpoch && h.heldAt===entry.at &&
+    h.source?.journalId===journalId && h.source.text===entry.text))return false;
+  const cmdId=newCmdId();
+  s.held.set(cmdId,{cmdId,key:++s.meta.serial,reason:'title-limit',heldAt:entry.at,
+    ops:[],source:{journalId,text:entry.text}});
+  return true;
+}
 export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStore>{
   if(!options.owner.trim())throw new TypeError('owner');
   const now=options.now ?? Date.now;
@@ -67,13 +77,14 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
   });
   if(database.durable && savedOld)for(const [id,e] of savedOld)journal.clear(id,e);
   memory.replace(snapshot,false);
-  let closed=false,writeFailed=false,reachable=online(),authFailed=false,lastActivity=now(),activeEdit='',editSession='';
+  let closed=false,writeFailed=false,lastActivity=now(),activeEdit='',editSession='';
+  let network:'ready'|'offline'|'auth'='ready';
   let flushing:Promise<void>|undefined;
   let sender:Sender | undefined;
   const timers=new Map<string,ReturnType<typeof setTimeout>>();
   const composing=new Set<string>(), consumed=new Map<string,TuJournalEntry>();
   const listeners=new Set<()=>void>();
-  const pending=new Map<symbol,{ops:readonly TuOp[];edit?:string}>();
+  const pending=new Map<symbol,{ops:readonly TuOp[];journalCreate?:TuPutOp}>();
   let held:readonly TuHeldCommand[]=[...snapshot.held.values()];
   let status:TuSaveStatus={state:'saved',count:0};
   const auto=options.autoSync!==false;
@@ -81,9 +92,9 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     const nextHeld=[...snapshot.held.values()];
     const changedHeld=!equal(held,nextHeld);
     if(changedHeld)held=nextHeld;
-    const next=saveStatus(writeFailed || authFailed || !database.durable || !storage || journal.failed || !!snapshot.meta.stop,
-      held.filter(h=>activeHeldOps(h).length).length,memory.getConflicts().length,online()&&reachable,
-      [...snapshot.outbox.values()],journal.entries().size + pending.size);
+    const next=saveStatus(writeFailed || network==='auth' || !database.durable || !storage || journal.failed || !!snapshot.meta.stop,
+      held.filter(h=>h.source || activeHeldOps(h).length).length,memory.getConflicts().length,online(),
+      [...snapshot.outbox.values()],journal.entries().size + pending.size,network==='offline');
     if(!equal(status,next)||changedHeld){status=next;listeners.forEach(fn=>fn());}
   };
   const show=(s:Snapshot,remote:boolean,owned?:ReadonlySet<string>)=>{
@@ -119,6 +130,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
       });
       if(database.durable && oldDrafts)for(const [id,e] of oldDrafts){journal.clear(id,e);stopTimer(id);composing.delete(id);}
       if(localToken)pending.delete(localToken);
+      if(database.durable)writeFailed=false;
       show(s,kind!=='local',kind==='local'?new Set(ids.filter(k=>k.startsWith('task:')).map(k=>k.slice(5))):undefined);
       if(!closed && (kind!=='meta'||ids.length||holdsChanged))tabs.changed(ids);
       return s;
@@ -128,21 +140,32 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     }
   }
   const stopTimer=(id:string)=>{clearTimeout(timers.get(id));timers.delete(id);};
+  function syncAfterInput(){
+    if(!auto || !sender)return;
+    if(globalThis.document?.visibilityState==='hidden')background(sender.flush());
+    else sender.schedule();
+  }
   async function commit(ops:readonly TuOp[],input?:TuConsumedInput,logUndo=true,edit?:string){
     if(!writable())throw new Error('read-only');
     if(!ops.length)throw new RangeError('command size');
     const token=Symbol();
     const generation=snapshot.meta.generation;
+    // Split/merge may have been planned against our newly typed row while its first write was still in flight.
+    const journalCreate=input && [...pending.values()].find(p=>p.journalCreate?.id===input.id)?.journalCreate;
     if(input){stopTimer(input.id);consumed.set(input.id,input.entry);}
-    pending.set(token,{ops,edit});
+    pending.set(token,{ops});
     show(snapshot,false,new Set(ops.map(op=>op.id)));
     try{
       await write('local',s=>{
         if(s.meta.generation!==generation){holdOld(s,ops,now());return;}
-        for(let i=0;i<ops.length;i+=500){
-          const chunk=ops.slice(i,i+500);
+        // If that first transaction aborted, restore its create as part of this structural change.
+        const needsCreate=journalCreate && !value<TuTask>(s,'task',journalCreate.id) &&
+          !ops.some(op=>op.id===journalCreate.id && op.kind==='task.put');
+        const changes=needsCreate?[journalCreate,...ops]:ops;
+        for(let i=0;i<changes.length;i+=500){
+          const chunk=changes.slice(i,i+500);
           applyLocal(s,chunk,now(),logUndo,edit);
-          enqueue(s,chunk,now(),ops.length<=500);
+          enqueue(s,chunk,now(),changes.length<=500);
         }
       },token);
       if(input && database.durable)journal.clear(input.id,input.entry);
@@ -150,7 +173,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
       if(input && equal(consumed.get(input.id),input.entry))consumed.delete(input.id);
       refreshStatus();
     }
-    if(auto)sender?.schedule();
+    syncAfterInput();
   }
   const head=(id:string)=>({id,at:now(),opId:newOpId()});
   const base=(id:string)=>memory.getTask(id)?.seq ?? 0;
@@ -159,8 +182,15 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     const memo=id.startsWith('memo:');
     const generation=snapshot.meta.generation;
     const taskId=memo?id.slice(5):id;
-    const lines=entry.text.replace(/\r\n?/g,'\n').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g,'').split('\n');
+    const titles=memo?[]:entry.text.replace(/\r\n?/g,'\n').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g,'').split('\n');
+    const lines=titles.map(title=>clipTuText(title,TU_TITLE_LIMIT));
+    // Expose the same pending create to Enter/Backspace that a regular commit shows synchronously.
+    // The transaction below still checks the current database row before deciding whether to create it.
+    const journalCreate:TuPutOp|undefined=lines.length===1 && lines[0] && !memory.getTask(id)
+      ? {...head(id),kind:'task.put',at:entry.at,row:{...entry.place,title:lines[0]}} : undefined;
+    const token=journalCreate?Symbol():undefined;
     consumed.set(id,entry);
+    if(token && journalCreate){pending.set(token,{ops:[journalCreate],journalCreate});show(snapshot,false,new Set([id]));}
     try {
       await write('local',s=>{
         if(s.meta.generation!==generation){holdJournal(s,new Map([[id,entry]]));return;}
@@ -171,14 +201,18 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
           const op:TuOp={...head(taskId),kind:'task.set',base:entry.base,at:entry.at,group:'memo',value:{memo:text}};
           applyLocal(s,[op],now(),true,session);enqueue(s,[op],now());return;
         }
-        if(existing?.title===entry.text || (!existing && !entry.text))return;
+        if(lines.some((line,index)=>line!==titles[index])){
+          const newlyRecovered=holdTitleSource(s,id,entry);
+          if(!newlyRecovered)return;
+        }
+        if(lines.length===1 && (existing?.title ?? '')===lines[0])return;
         const ops:TuOp[]=[];
         const isHeldCreate=existing && s.rows.get(rowKey('task',id))?.local?.server===null &&
           [...s.held.values()].some(h=>!h.previousEpoch && activeHeldOps(h).some(op=>op.kind==='task.put' && op.id===id)) &&
           ![...s.outbox.values()].some(q=>q.ops.some(op=>op.kind==='task.put' && op.id===id));
         if(isHeldCreate)ops.push({...head(id),kind:'task.put',at:entry.at,row:{...entry.place,title:lines[0],memo:existing.memo,due_date:existing.due_date}});
         else if(existing)ops.push({...head(id),kind:'task.set',base:entry.base,at:entry.at,group:'title',value:{title:lines[0]}});
-        else if(lines[0])ops.push({...head(id),kind:'task.put',at:entry.at,row:{...entry.place,title:lines[0]}});
+        else if(lines[0])ops.push(journalCreate ?? {...head(id),kind:'task.put',at:entry.at,row:{...entry.place,title:lines[0]}});
         let order=entry.place.sort_key;
         for(const title of lines.slice(1))if(title){
           order=keyBetween(order,null,s.meta.deviceId.slice(-2)) ?? order;
@@ -188,19 +222,27 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
           const chunk=ops.slice(i,i+500);
           applyLocal(s,chunk,now(),true,session);enqueue(s,chunk,now());
         }
-      });
+      },token);
       if(database.durable)journal.clear(id,entry);
+    } catch(error) {
+      if(token)show(snapshot,false,new Set([id]));
+      throw error;
     } finally {
       if(equal(consumed.get(id),entry))consumed.delete(id);
       refreshStatus();
     }
-    if(auto)sender?.schedule();
+    syncAfterInput();
+  }
+  async function saveSettledJournal(){
+    if(writable())for(const [id,e] of journal.entries())if(!composing.has(id)){
+      stopTimer(id);await saveInput(id,e,activeEdit===id?editSession:undefined);
+    }
   }
   const background=(p:Promise<unknown>)=>void p.catch(()=>{writeFailed=true;refreshStatus();});
   if(options.transport && database.durable){
     sender=new Sender({read:()=>database.read(),write,lead:work=>tabs.lead(work),online,
       now,wait:options.wait ?? (ms=>new Promise(resolve=>setTimeout(resolve,ms))),transport:options.transport,
-      network:state=>{reachable=state==='ready';authFailed=state==='auth';refreshStatus();}});
+      network:state=>{network=state;refreshStatus();}});
   }
   function endEdit(id:string) {
     stopTimer(id);composing.delete(id);
@@ -218,7 +260,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     getHeld:()=>held,async retryHeld(cmdId){
       if(!writable())throw new Error('read-only');
       await write('local',s=>{
-        const old=s.held.get(cmdId);if(!old)return;
+        const old=s.held.get(cmdId);if(!old || old.source)return;
         // Previous-generation data remains copyable. Reusing an ID in a different generation may alter a different task.
         if(old.previousEpoch || old.superseded?.length)throw new Error('superseded');
         const ops=freshOps(old.ops,now()).map(op=>{
@@ -232,9 +274,14 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     },
     async discardHeld(cmdId){
       if(!writable())throw new Error('read-only');
-      await write('local',s=>{if(s.held.delete(cmdId))reapplyPending(s,now());});
+      await write('local',s=>{
+        const item=s.held.get(cmdId);
+        if(!item)return;
+        s.held.delete(cmdId);
+        if(!item.source)reapplyPending(s,now());
+      });
     },
-    async retrySync(){await sender?.retry();},
+    async retrySync(){await saveSettledJournal();await sender?.retry();},
     putTask:(id,row:TuPutRow)=>commit([{...head(id),kind:'task.put',row}]),
     setTitle:(id,title)=>commit([{...head(id),kind:'task.set',group:'title',base:base(id),value:{title}}],undefined,true,activeEdit===id?editSession:undefined),
     setMemo:(id,memo)=>commit([{...head(id),kind:'task.set',group:'memo',base:base(id),value:{memo}}]),
@@ -260,16 +307,25 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     noteInput(id,entry,ime=false){
       if(!writable())return;
       lastActivity=now();journal.write(id,entry);stopTimer(id);
+      const wasComposing=composing.has(id);
       if(ime)composing.add(id);else composing.delete(id);
       refreshStatus();
-      if(!ime){const session=activeEdit===id?editSession:undefined;timers.set(id,setTimeout(()=>{
-        timers.delete(id);if(!closed)background(saveInput(id,entry,session));
-      },400));}
+      if(!ime){
+        const session=activeEdit===id?editSession:undefined;
+        if(wasComposing && globalThis.document?.visibilityState==='hidden'){
+          // Enter can consume this same input in a structural command before the event returns.
+          queueMicrotask(()=>{
+            if(!closed && !composing.has(id) && equal(journal.entries().get(id),entry))background(saveInput(id,entry,session));
+          });
+        } else timers.set(id,setTimeout(()=>{
+          timers.delete(id);if(!closed)background(saveInput(id,entry,session));
+        },400));
+      }
     },endEdit,flush(){
       if(closed)return Promise.resolve();
       if(flushing)return flushing;
       async function drain(){
-        if(writable())for(const [id,e] of journal.entries())if(!composing.has(id)){stopTimer(id);await saveInput(id,e,activeEdit===id?editSession:undefined);}
+        await saveSettledJournal();
         await sender?.flush();
       }
       flushing=drain().finally(()=>{flushing=undefined;});
@@ -282,15 +338,15 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
       database.close();
     },
   };
-  const wake=()=>{lastActivity=now();reachable=online();refreshStatus();if(auto)background(api.flush());};
-  const offline=()=>{reachable=false;refreshStatus();};
+  const wake=()=>{lastActivity=now();refreshStatus();if(auto)background(api.flush());};
+  const offline=()=>{refreshStatus();};
   const suspend=()=>{if(auto)background(api.flush());};
   const visible=()=>{if(globalThis.document?.visibilityState==='hidden')suspend();else wake();};
   const poll=auto && sender?setInterval(()=>{if(now()-lastActivity<600_000 && globalThis.document?.visibilityState!=='hidden')sender?.schedule(0);},20_000):undefined;
   globalThis.addEventListener?.('online',wake);globalThis.addEventListener?.('offline',offline);
   globalThis.addEventListener?.('pagehide',suspend);
   globalThis.document?.addEventListener('visibilitychange',visible);
-  if(writable())for(const [id,e] of journal.entries())await saveInput(id,e);
+  try{await saveSettledJournal();}catch(error){api.close();throw error;}
   const persist=options.persist ?? (globalThis.navigator?.storage?.persist ? ()=>globalThis.navigator.storage.persist() : undefined);
   if(persist && snapshot.meta.persisted===null && !tabs.readOnly) {
     try{const r=await persist();snapshot=await database.change('meta',s=>{s.meta.persisted=r;});}catch{/* storage outcome is informational */}

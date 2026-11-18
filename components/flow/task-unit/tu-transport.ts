@@ -1,4 +1,4 @@
-import type { SupabaseClient } from '@supabase/supabase-js';
+import { isAuthError, isAuthRetryableFetchError, type SupabaseClient } from '@supabase/supabase-js';
 import { isTuOpenResult, type TuRequest } from '../../../lib/flow/task-unit/model/wire';
 
 type Auth = Pick<SupabaseClient['auth'], 'getSession' | 'refreshSession'>;
@@ -10,7 +10,22 @@ export function createTuTransport(auth: Auth, owner: string, signal: AbortSignal
   function checkOwner() {
     if (signal.aborted || !isCurrentOwner()) throw new Error('session-changed');
   }
+  async function accessToken(method: keyof Auth) {
+    checkOwner();
+    const {data,error} = await auth[method]().catch((error:unknown) => {
+      checkOwner();
+      if (isAuthError(error)) return {data:{session:null},error};
+      throw error;
+    });
+    checkOwner();
+    if (isAuthRetryableFetchError(error) || error?.status === 0) throw new CannotReachServer(method, {cause:error});
+    const session = data.session;
+    if (error || !session?.access_token || session.user.is_anonymous) return null;
+    if (session.user.id !== owner) throw new Error('session-changed');
+    return session.access_token;
+  }
   async function send(token: string, body: string): Promise<unknown> {
+    checkOwner();
     let response: Response;
     try {
       response = await fetcher('/api/alpha/tasks', {
@@ -37,20 +52,12 @@ export function createTuTransport(auth: Auth, owner: string, signal: AbortSignal
     return result;
   }
   return async (request: TuRequest): Promise<unknown> => {
-    checkOwner();
-    const current = await auth.getSession();
-    checkOwner();
-    const session = current.data.session;
-    if (current.error || !session?.access_token || session.user.is_anonymous) return unauthenticated;
-    if (session.user.id !== owner) throw new Error('session-changed');
+    const token = await accessToken('getSession');
+    if (!token) return unauthenticated;
     const body = JSON.stringify(request);
-    const reply = await send(session.access_token, body);
+    const reply = await send(token, body);
     if (reply !== unauthenticated) return reply;
-    const refreshed = await auth.refreshSession();
-    checkOwner();
-    const next = refreshed.data.session;
-    if (refreshed.error || !next?.access_token || next.user.is_anonymous) return unauthenticated;
-    if (next.user.id !== owner) throw new Error('session-changed');
-    return send(next.access_token, body);
+    const next = await accessToken('refreshSession');
+    return next ? send(next, body) : unauthenticated;
   };
 }

@@ -48,7 +48,7 @@
 | 자리 | 맡는 작업 |
 | --- | --- |
 | `lib/flow/task-unit/model/**`, `lib/flow/task-unit/compute/**` | T01 |
-| `supabase/migrations/20261119090000_flowme_tu_core_v1.sql`, `supabase/rollback/20261119090000_flowme_tu_core_v1.sql`, `scripts/alpha/tu-core-sql-static.test.ts` | T02 |
+| `supabase/migrations/20261118124746_flowme_tu_core_v1.sql`, `supabase/rollback/20261118124746_flowme_tu_core_v1.sql`, `scripts/alpha/tu-core-sql-static.test.ts` | T02 |
 | `lib/flow/task-unit/server/**`, `app/api/alpha/tasks/route.ts` | T03 |
 | `lib/flow/task-unit/store/**` | T04 |
 | `components/flow/task-unit/line/**` | T05, T06 |
@@ -81,7 +81,7 @@
 
 ## T02 SQL 파일 (쓰기만, 실행 금지)
 
-**파일:** `supabase/migrations/20261119090000_flowme_tu_core_v1.sql`, `supabase/rollback/20261119090000_flowme_tu_core_v1.sql`, `scripts/alpha/tu-core-sql-static.test.ts`
+**파일:** `supabase/migrations/20261118124746_flowme_tu_core_v1.sql`, `supabase/rollback/20261118124746_flowme_tu_core_v1.sql`, `scripts/alpha/tu-core-sql-static.test.ts`
 
 - [ ] 올리는 파일: 부록 A의 표 정의를 **글자 그대로** 넣고, 부록 B의 함수를 만듦. 함수의 머리(이름, 인자, 돌려주는 타입, `security definer`, `set search_path = ''`)와 권한 줄은 부록 B 그대로. 몸은 부록 B의 계약대로 씀. 파일 첫 줄은 `-- 승인 범위: 1단계 (2026-11-18). NOT APPLIED. 적용은 총괄만.`
 - [ ] 내리는 파일: 부록 D 그대로.
