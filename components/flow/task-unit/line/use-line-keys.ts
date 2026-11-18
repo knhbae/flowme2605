@@ -1,0 +1,122 @@
+import { useEffect, useRef, type RefObject, type ClipboardEvent, type KeyboardEvent } from 'react';
+import type { TuJournalEntry, TuPlace, TuStore } from '../../../../lib/flow/task-unit/model/store-port';
+import { fitText } from './auto-height';
+import { cleanInput } from './split-merge';
+
+type Options = {
+  id: string; store: TuStore; field: RefObject<HTMLTextAreaElement | null>;
+  place: () => TuPlace;
+  split: (parts: string[], caret: number, entry: TuJournalEntry | undefined) => void;
+  back: (entry: TuJournalEntry | undefined) => void;
+  finish: (entry: TuJournalEntry | undefined) => void;
+};
+
+export function createLineInput(options: () => Options) {
+  let composing = false;
+  let pendingBreak = false;
+  let entry: TuJournalEntry | undefined;
+  let base = 0;
+  const {id, store, field} = options();
+
+  function note(element: HTMLTextAreaElement, inComposition: boolean) {
+    const value = {text: element.value, caret: element.selectionStart, base,
+      at: Date.now(), place: options().place()};
+    entry = value;
+    store.noteInput(id, value, inComposition);
+    fitText(element);
+  }
+
+  function divide(parts: string[], caret: number) {
+    if (store.readOnly) return;
+    options().split(parts, caret, entry);
+    entry = undefined;
+  }
+
+  function enter() {
+    const el = field.current;
+    if (!el || store.readOnly) return;
+    if (!el.value) { options().finish(entry); return; }
+    divide([el.value.slice(0, el.selectionStart), el.value.slice(el.selectionEnd)], 0);
+  }
+
+  function beforeInput(event: InputEvent) {
+    if (store.readOnly || (event.inputType !== 'insertLineBreak' && event.inputType !== 'insertParagraph')) return;
+    if (event.isComposing || composing) { pendingBreak = true; return; }
+    if (!event.cancelable) return; // The following input event contains the actual newline.
+    event.preventDefault();
+    enter();
+  }
+
+  function input(el: HTMLTextAreaElement, eventComposing: boolean) {
+    if (store.readOnly) return;
+    const inComposition = composing || eventComposing;
+    if (!inComposition) {
+      const cleaned = cleanInput(el.value);
+      if (cleaned !== el.value) {
+        const caret = cleanInput(el.value.slice(0, el.selectionStart)).length;
+        el.value = cleaned;
+        el.setSelectionRange(caret, caret);
+      }
+    }
+    note(el, inComposition || el.value.includes('\n'));
+    if (!el.value.includes('\n') || inComposition) return;
+    const last = el.value.lastIndexOf('\n', Math.max(0, el.selectionStart - 1));
+    divide(el.value.split('\n'), el.selectionStart - last - 1);
+  }
+
+  return {
+    beforeInput,
+    begin() { base = store.getTask(id)?.seq ?? 0; store.beginEdit(id); },
+    end() { composing = false; pendingBreak = false; store.endEdit(id); entry = undefined; },
+    refreshPlace() {
+      if (entry && field.current) note(field.current, composing);
+    },
+    input,
+    compositionStart() {
+      composing = true;
+      if (entry && field.current) note(field.current, true);
+    },
+    compositionEnd(el: HTMLTextAreaElement) {
+      composing = false;
+      const requested = pendingBreak;
+      pendingBreak = false;
+      const hadBreak = el.value.includes('\n');
+      input(el, false);
+      if (requested && !hadBreak) enter();
+    },
+    key(event: KeyboardEvent<HTMLTextAreaElement>) {
+      if (store.readOnly || event.nativeEvent.isComposing || composing || event.keyCode === 229) return;
+      if (event.key === 'Enter') { event.preventDefault(); enter(); return; }
+      const el = event.currentTarget;
+      if (event.key === 'Backspace' && el.selectionStart === 0 && el.selectionEnd === 0) {
+        event.preventDefault();
+        options().back(entry);
+      }
+    },
+    paste(event: ClipboardEvent<HTMLTextAreaElement>) {
+      if (store.readOnly || composing || !event.clipboardData.types.includes('text/plain')) return;
+      const el = event.currentTarget;
+      const raw = event.clipboardData.getData('text/plain');
+      const clean = cleanInput(raw);
+      if (!clean.includes('\n') && raw === clean) return;
+      event.preventDefault();
+      el.setRangeText(clean, el.selectionStart, el.selectionEnd, 'end');
+      input(el, false);
+    },
+  };
+}
+
+export function useLineKeys(options: Options) {
+  const latest = useRef(options);
+  latest.current = options;
+  const controller = useRef<ReturnType<typeof createLineInput> | null>(null);
+  if (!controller.current) controller.current = createLineInput(() => latest.current);
+  const input = controller.current;
+  useEffect(() => {
+    const el = options.field.current;
+    if (!el) return;
+    el.addEventListener('beforeinput', input.beforeInput);
+    return () => el.removeEventListener('beforeinput', input.beforeInput);
+  }, [options.field, input]);
+  return input;
+}

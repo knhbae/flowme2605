@@ -1,0 +1,301 @@
+import { programContinuedLines, PROGRAM_CONTINUE_LINE } from '../../integrated-poc/continuation';
+import { readProgramRepeatMarker } from '../../integrated-poc/repeat-line';
+import { programRepeatLine } from '../../integrated-poc/repeat-commands';
+import { isProgramRepeatLog } from '../../integrated-poc/repeat-log-shape';
+import { programRecord } from '../../integrated-poc/program-data';
+import { textWorkspaceModel as M, type TextProgressRecord, type TextRow } from '../../integrated-poc/text-workspace';
+import { isTuDate } from '../compute/dates';
+import { askDocuments, derivedId, folderKey, pendingFolderName, readAnswers, unfiled } from './questions';
+import type { Answers, Destination, Kind, LedgerRow, MigrationAccount, MigrationPlan, PlanResult, ProjectedRecord,
+  ProjectedTask, Questions, ReviewReason, SourceRef } from './types';
+
+export const property = /^ *-\s+(날짜|메모|시간|마감|기다림):\s*(.*)$/;
+export const fieldName: Record<string,'do_date'|'do_time'|'due_date'|'wait_since'> = {날짜:'do_date',시간:'do_time',마감:'due_date',기다림:'wait_since'};
+const hasEntries = (value: object | undefined) => !!value && Object.keys(value).length > 0;
+const length = (value: string) => Array.from(value).length;
+const orderKey = (i: number) => i.toString(36).padStart(6,'0');
+const recordKey = (id: string, day: string) => JSON.stringify([id,day]);
+
+export function countPlan(p: MigrationPlan): MigrationPlan['counts'] {
+  return { lines:p.ledger.length, tasks:p.tasks.length, subtasks:p.tasks.filter(t=>t.parent_id !== null).length,
+    done:p.tasks.filter(t=>t.status === 'done').length, folders:p.folders.length, dayRecords:p.dayRecords.length,
+    dayMemos:p.dayMemos.length, review:p.reviews.length };
+}
+/** A local calculation. Unsupported input retains its original in memory, with no partial plan. */
+export function planMigration(account: MigrationAccount, answers: Answers, rulesVersion: number): PlanResult {
+  const hold = (...reasons: string[]): PlanResult => ({status:'unsupported',reasons,source:account});
+  if (rulesVersion !== 1) return hold('unknown-rules-version');
+  const space = account?.space, text = space?.text;
+  if (!M.validate(text)) return hold('invalid-v11');
+  if (!Array.isArray(space.copies) || !Array.isArray(space.archivedDocumentIds) || !programRecord(space.timelineOrders) ||
+      !programRecord(space.legacyTimelinePolicies) || !Array.isArray(space.savedBindings)) return hold('invalid-space');
+  if (!programRecord(answers) || (answers.documents!==undefined && (!Array.isArray(answers.documents) ||
+      answers.documents.some(q=>!q || !Array.isArray(q.pair) || q.pair.length!==2 || q.pair.some(id=>typeof id!=='string')))) ||
+      (answers.mergeFolders!==undefined && (!Array.isArray(answers.mergeFolders) || answers.mergeFolders.some(q=>!q || typeof q.from!=='string' || typeof q.into!=='string')))) return hold('invalid-answers');
+  if (space.personalAuthoring && (!Array.isArray(space.personalAuthoring.series) || space.personalAuthoring.series.length)) return hold('legacy-series');
+  if (space.recurrencePlans && (space.recurrencePlans.version !== 1 || !space.recurrencePlans.owners || hasEntries(space.recurrencePlans.owners))) return hold('recurrence-plans');
+  if (space.recurrenceExecution && (space.recurrenceExecution.version !== 1 || !space.recurrenceExecution.entries ||
+      hasEntries(space.recurrenceExecution.entries) || !isProgramRepeatLog(space.recurrenceExecution.lines ?? {}))) return hold('unsupported-recurrence-execution');
+  if (hasEntries(space.executionTimelineOrders) || space.savedBindings.length || space.legacySnapshot) return hold('legacy-execution-adapter-required');
+  if (Object.values(space.timelineOrders).some(ids => !Array.isArray(ids) || ids.some(id => typeof id !== 'string') || new Set(ids).size !== ids.length)) return hold('invalid-timeline-order');
+
+  const docs = [...text.documents,...text.flows];
+  const invalidText=(s:string)=>/[\u0000\uD800-\uDFFF]/u.test(s);
+  if (text.folders.some(f=>invalidText(f.title) || invalidText(f.id)) || docs.some(d=>invalidText(d.id) || invalidText(d.title) ||
+      d.lines.some(l=>invalidText(l.id) || invalidText(l.text)))) return hold('source-text-not-representable');
+  const analyses = docs.map(doc=>M.parseDocument(doc,text));
+  const archived = new Set([...space.archivedDocumentIds,...Object.keys(space.documentTrash ?? {})]);
+  const questions: Questions = {duplicates:askDocuments(text,text.documents.filter(d=>!archived.has(d.id))), folderLines:0};
+  const decisions = readAnswers(questions,answers,text);
+  for (let n=0;n<docs.length;n++) if (!archived.has(docs[n].id) && !(typeof decisions === 'object' && decisions.omitted.has(docs[n].id)))
+    questions.folderLines += analyses[n].rows.filter(r=>r.kind==='note' && pendingFolderName(r.text)!==null).length;
+  if (decisions === 'invalid') return hold('invalid-answers');
+  if (decisions === 'missing' || (questions.folderLines && !answers.pendingFolders)) return {status:'questions',questions};
+  const {omitted,merges} = decisions;
+  const folderId = (id: string | null | undefined) => id && id !== unfiled ? merges.get(id) ?? id : null;
+  const positions = new Map(docs.flatMap((d,i) => analyses[i].items.map(item=>[item.id,{doc:d,item}] as const)));
+  const links = new Map(text.bindings.filter(b=>b.kind==='task').map(b=>[b.lineId,b.taskId]));
+  const canon = M.tasks(text), canonIds = new Set(canon.map(t=>t.id));
+  const plan: MigrationPlan = {rulesVersion:1,ledger:[],tasks:[],folders:[],dayRecords:[],dayMemos:[],reviews:[],repeats:[],imports:[],
+    excludedProgress:[],retainedRepeatDays:[],folderMerges:[...merges].map(([from,into])=>({from,into})),
+    needsTables:[],blockers:[],counts:{lines:0,tasks:0,subtasks:0,done:0,folders:0,dayRecords:0,dayMemos:0,review:0}};
+  const gap = (table: MigrationPlan['needsTables'][number]) => { if (!plan.needsTables.includes(table)) plan.needsTables.push(table); };
+  const block = (code: string, sourceId: string) => { plan.blockers.push({code,sourceId}); };
+  const taskById = new Map<string,ProjectedTask>(), included = new Set<string>();
+  const stepByLine = new Map<string,string>(), copyDocs = new Set<string>();
+  const excluded = new Set(Object.entries(space.legacyTimelinePolicies).filter(([,v])=>v==='excluded').map(([k])=>k));
+  for (const folder of text.folders) if (folder.id !== unfiled && !merges.has(folder.id))
+    plan.folders.push({id:folder.id,title:folder.title,parent_id:folderId(folder.parentId),sort_key:orderKey(plan.folders.length),color:null,icon:null});
+  for (const copy of space.copies) {
+    if (!copy || !programRecord(copy.itemLines)) return hold('invalid-flow-copy');
+    const flow = text.flows.find(d=>d.id===copy.documentId);
+    if (!flow || copyDocs.has(flow.id) || !copy.id || !copy.flowId || !copy.baseVersionId || !copy.itemLines ||
+        !Array.isArray(copy.includedItemIds) || (copy.anchor!==null && !isTuDate(copy.anchor)) ||
+        copy.kindHandoffs || copy.recurrence || copy.checkResolutions || hasEntries(copy.itemOverrides)) return hold('flow-copy-adapter-required');
+    copyDocs.add(flow.id);
+    if (archived.has(flow.id)) continue;
+    if (copy.includedItemIds.some(id => !Object.hasOwn(copy.itemLines,id))) return hold('unmapped-flow-item');
+    const imported: MigrationPlan['imports'][number] = {id:copy.id,folder_id:flow.id,
+      flow_ref:{legacy:{flowId:copy.flowId,baseVersionId:copy.baseVersionId}},anchor_date:copy.anchor,items:[]};
+    plan.imports.push(imported);
+    plan.folders.push({id:flow.id,title:flow.title,parent_id:folderId(flow.folderId),sort_key:orderKey(plan.folders.length),color:null,icon:null});
+    for (const [step,id] of Object.entries(copy.itemLines)) {
+      const origin = positions.get(id);
+      if (!origin || origin.doc.id !== flow.id || stepByLine.has(id) || !canonIds.has(id)) return hold('unmapped-flow-item');
+      stepByLine.set(id,step);
+      if (!copy.includedItemIds.includes(step)) excluded.add(id);
+      else if (!excluded.has(id)) imported.items.push({step_id:step,task_id:id,date:origin.item.date,done:origin.item.done});
+    }
+  }
+  if (text.flows.some(f=>!copyDocs.has(f.id))) return hold('unmapped-flow-document');
+  if (plan.imports.length) gap('flow-imports');
+  for (const {doc,item} of positions.values()) if (!links.has(item.id) && !archived.has(doc.id) && !omitted.has(doc.id) &&
+    !excluded.has(item.id) && (!item.parentItemId || !excluded.has(item.parentItemId))) included.add(item.id);
+  else if (!links.has(item.id)) excluded.add(item.id);
+  const latest = new Map<string,TextProgressRecord>(), records = new Map<string,ProjectedRecord>();
+  for (const rec of text.progressRecords) {
+    if (!included.has(rec.taskId)) {plan.excludedProgress.push({...rec}); continue;}
+    if (!latest.has(rec.taskId) || latest.get(rec.taskId)!.date < rec.date) latest.set(rec.taskId,rec);
+    records.set(recordKey(rec.taskId,rec.date),{task_id:rec.taskId,day:rec.date,percent:rec.percent,source:'migration',memo:null,do_time:null,done_subtask_ids:null});
+  }
+  const continuations = docs.some(d=>d.lines.some(r=>r.text.includes('[>]'))) ? programContinuedLines(text) : [];
+  const continued = new Map(continuations.map(r=>[r.lineId,r]));
+  const matchReceiver = (id: string | null): string | null => {
+    const seen = new Set<string>();
+    while (id && !included.has(id)) {
+      if (seen.has(id)) return null;
+      seen.add(id);
+      const hop = continued.get(id);
+      if (!hop || omitted.has(hop.docId) || archived.has(hop.docId)) return null;
+      id = hop.received;
+    }
+    return id;
+  };
+  const handledLogs = new Set<string>();
+  for (let i=0;i<docs.length;i++) {
+    const doc = docs[i], {rows,issues} = analyses[i];
+    const issueAt = new Map(issues.map(q=>[q.lineId,q.code]));
+    const rowsById = new Map(rows.map(r=>[r.id,r]));
+    const names = new Map<string,string | null>();
+    let scopeMismatch: Set<string> | undefined;
+    const memos = new Map<string,string[]>(), invalidMemos = new Map<string,string[]>();
+    const lastField = new Map<string,string>();
+    for (const row of rows) if (row.kind==='property' && row.taskId) {
+      const prop=property.exec(row.text);
+      if (prop && prop[1]!=='메모') lastField.set(JSON.stringify([row.taskId,prop[1]]),row.id);
+    }
+    const textFileFolder = copyDocs.has(doc.id) ? doc.id : doc.folderId;
+    let previousMemo: MigrationPlan['dayMemos'][number] | undefined;
+    let fenceOwner: TextRow | undefined;
+    for (const row of rows) {
+      const ref: SourceRef = {doc_id:doc.id,line_index:row.index,line_id:row.id,raw:row.text};
+      const trace = (kind: Kind,dest: Destination,id: string | null=null,extra: Pick<LedgerRow,'dest_field'|'note'>={}) => {
+        plan.ledger.push({...ref,kind,dest,dest_id:id,...extra});
+        if (dest!=='day-memo') previousMemo=undefined;
+      };
+      const review = (reason: ReviewReason) => {
+        const id=derivedId('review',doc.id,row.id,reason);
+        plan.reviews.push({...ref,id,reason});
+        return id;
+      };
+      if (omitted.has(doc.id)) {trace('duplicate-document','none',null,{note:omitted.get(doc.id)});continue;}
+      if (archived.has(doc.id)) {trace('legacy-only','none',null,{note:'archived-document'});continue;}
+      if (row.kind !== 'fence') fenceOwner=undefined;
+      else if (!fenceOwner || row.parentLineId) fenceOwner=row;
+      const context = row.kind==='fence' && fenceOwner ? fenceOwner : row;
+      const ancestors: TextRow[] = [];
+      let at = context.parentLineId && rowsById.get(context.parentLineId);
+      while (at) {ancestors.push(at);at=at.parentLineId && rowsById.get(at.parentLineId);}
+      if (excluded.has(row.id) || ancestors.some(a=>excluded.has(a.id))) {trace('legacy-only','none',null,{note:'excluded-item'});continue;}
+      if (row.kind==='blank') {trace('blank','none');continue;}
+      if (row.kind==='date') {if (row.valid===false) review('bad-date-header');trace('date-header','none');continue;}
+      const scope = folderId(context.ancestorScopeId ?? textFileFolder);
+      const pending = ancestors.find(a=>names.has(a.id));
+      const requestedFolder = pending ? names.get(pending.id) : null;
+      const dayMemo = (kind: Kind, force=false) => {
+        const place = requestedFolder ?? scope;
+        if (!context.groupDate && !place) {trace(force ? kind : 'legacy-only','review',review('no-place-text'));return;}
+        if (!previousMemo || previousMemo.day!==context.groupDate || previousMemo.folder_id!==place) {
+          previousMemo={id:derivedId('memo',doc.id,row.id),day:context.groupDate,folder_id:place,text:row.text};
+          plan.dayMemos.push(previousMemo);
+        } else previousMemo.text+='\n'+row.text;
+        trace(kind,'day-memo',previousMemo.id);
+      };
+      if (row.kind==='scope') {trace('folder-line','folder',folderId(row.scopeId),merges.has(row.scopeId!) ? {note:'merged-from '+row.scopeId} : {});continue;}
+      const name = row.kind==='note' ? pendingFolderName(row.text) : null;
+      if (name!==null) {
+        if (answers.pendingFolders==='match') {
+          const exact=text.folders.filter(f=>f.id!==unfiled && f.title===name);
+          const candidates=exact.length ? exact : text.folders.filter(f=>f.id!==unfiled && folderKey(f.title)===folderKey(name));
+          const unique=[...new Set(candidates.map(f=>folderId(f.id)!) )];
+          names.set(row.id,unique.length===1 ? unique[0] : null);
+          if (unique.length===1) trace('folder-name-line','folder',unique[0]);
+          else trace('folder-name-line','review',review('folder-name-ambiguous'));
+        } else {names.set(row.id,null);dayMemo('folder-name-line',true);}
+        continue;
+      }
+      const target=links.get(row.id);
+      if (target) {
+        const src=positions.get(target)?.item;
+        if (!included.has(target)) block('excluded-link-target',row.id);
+        if (src?.date!==row.groupDate || text.itemScopes[target] !== (row.ancestorScopeId ?? textFileFolder)) review('link-differs');
+        trace('link-line','task',target);continue;
+      }
+      const old = continued.get(row.id) ?? ancestors.map(a=>continued.get(a.id)).find(Boolean);
+      if (old) {
+        const receiver=matchReceiver(old.received), day=old.day;
+        if (!receiver || !day || old.ambiguous) {
+          if (row.id===old.lineId) review('continuation-unmatched');
+          dayMemo('day-memo',true);continue;
+        }
+        const key=recordKey(receiver,day);
+        let rec=records.get(key);
+        if (!rec) {rec={task_id:receiver,day,source:'migration',percent:null,memo:null,do_time:null,done_subtask_ids:null}; records.set(key,rec);}
+        if (row.id===old.lineId) {
+          if (old.percent!==null && (old.percent>100 || rec.percent!==null && rec.percent!==old.percent)) block('continuation-percent-conflict',row.id);
+          else rec.percent=old.percent ?? rec.percent;
+        } else if (!PROGRAM_CONTINUE_LINE.test(row.text)) {
+          const prop=property.exec(row.text);
+          if (prop?.[1]==='시간' && /^(?:[01]\d|2[0-3]):[0-5]\d$/.test(prop[2])) rec.do_time=prop[2];
+          else {
+            const value=prop?.[1]==='메모' ? prop[2] : row.text;
+            rec.memo=rec.memo===null ? value : rec.memo+'\n'+value;
+          }
+        }
+        if (included.has(row.id)) block('continuation-child-adapter-required',row.id);
+        trace('day-record','day-record',key);continue;
+      }
+      if (row.kind==='task' || row.kind==='subcheck') {
+        const item=positions.get(row.id)?.item;
+        if (!item) {
+          if (issueAt.get(row.id)==='empty-task') trace('empty-task','none');
+          else {trace('legacy-only','review',review('no-place-text'));block('orphan-subcheck',row.id);}
+          continue;
+        }
+        const structuralChild=!!item.parentItemId && row.structuralKind==='subcheck';
+        const parent=structuralChild && !item.explicitDate ? item.parentItemId : null;
+        const stored=text.itemScopes[row.id];
+        const taskFolder=folderId(stored) ?? requestedFolder ?? null;
+        if (stored!==(row.ancestorScopeId ?? textFileFolder)) {
+          scopeMismatch ??= new Set(M.rowMeta(text,doc.id).filter(meta=>meta.scopeMismatch).map(meta=>meta.id));
+          if (scopeMismatch.has(row.id)) review('scope-mismatch');
+        }
+        if (structuralChild && item.explicitDate) review('subtask-with-date');
+        if (item.due && item.date && item.due<item.date) review('due-before-date');
+        const last=latest.get(row.id);
+        const t: ProjectedTask={id:row.id,parent_id:parent,folder_id:taskFolder,title:item.title,memo:null,status:item.done?'done':'open',
+          percent:item.inputPercent ?? (item.done ? 100 : last && last.percent<100 ? last.percent : 0),done_on:last?.percent===100 ? last.date : null,
+          do_unit:item.date ? 'day':'none',do_date:item.date,do_time:item.time,due_date:item.due ?? null,wait_since:item.waitSince ?? null,
+          sort_key:'',first_date:null,postpone_count:0,origin:{legacy:{doc_id:doc.id,line_index:row.index},...(stepByLine.has(row.id)?{step_id:stepByLine.get(row.id)!}:{})}};
+        plan.tasks.push(t);taskById.set(t.id,t);
+        const marker=readProgramRepeatMarker(item.title);
+        if (marker && canonIds.has(item.id) && !programRepeatLine(space,item.id,canon)?.block) {
+          const days=space.recurrenceExecution?.lines?.[item.id] ?? [];
+          plan.repeats.push({id:item.id,title:item.title,rule:marker.rule,next_date:item.date,occurrences:days.map(day=>({day,done:true,title_snapshot:item.title}))});
+          handledLogs.add(item.id);trace('repeat','repeat',item.id);
+        } else {
+          if (marker) review('repeat-off');
+          trace(structuralChild?'subtask':'task',structuralChild && parent ? 'subtask' : 'task',item.id);
+        }
+        continue;
+      }
+      const owner=ancestors.find(a=>taskById.has(a.id));
+      const prop=row.kind==='property' && property.exec(row.text);
+      if (owner && (!prop || issueAt.get(row.id)!=='orphan-property')) {
+        const id=owner.id;
+        const superseded=!!prop && prop[1]!=='메모' && lastField.get(JSON.stringify([id,prop[1]]))!==row.id;
+        if (prop && prop[1]!=='메모' && !superseded && !issueAt.get(row.id)?.startsWith('invalid-')) {
+          trace('field','field',id,{dest_field:fieldName[prop[1]]});
+        } else {
+          const invalid=!!prop && !!issueAt.get(row.id)?.startsWith('invalid-');
+          const retainedField=invalid || superseded;
+          const bucket=retainedField ? invalidMemos : memos;
+          if (superseded) block('multiple-source-values-for-field',row.id);
+          if (invalid) review('bad-property');
+          if (!bucket.has(id)) bucket.set(id,[]);
+          bucket.get(id)!.push(prop && prop[1]==='메모' ? prop[2] : row.text);
+          trace(retainedField?'field':'task-memo','task-memo',id,{dest_field:'memo',...(superseded?{note:'superseded-property'}:{})});
+        }
+      } else dayMemo('day-memo',!!prop);
+    }
+    for (const id of new Set([...memos.keys(),...invalidMemos.keys()]))
+      taskById.get(id)!.memo=[...memos.get(id) ?? [],...invalidMemos.get(id) ?? []].join('\n');
+  }
+  for (const [id,days] of Object.entries(space.recurrenceExecution?.lines ?? {})) if (days.length && !handledLogs.has(id)) {
+    if (!positions.has(id)) return hold('unmapped-repeat-history');
+    plan.retainedRepeatDays.push({line_id:id,days:[...days]});
+    if (!excluded.has(id)) block('inactive-repeat-history',id);
+  }
+  const groups = new Map<string,ProjectedTask[]>();
+  for (const task of plan.tasks) {
+    const key=JSON.stringify([task.do_date,task.folder_id]);
+    if (!groups.has(key)) groups.set(key,[]);
+    groups.get(key)!.push(task);
+    if (task.parent_id && !taskById.has(task.parent_id)) block('missing-parent',task.id);
+    if (task.do_time && !task.do_date) block('time-without-day',task.id);
+    if (length(task.title)>2000 || length(task.memo ?? '')>20000) block('task-text-too-long',task.id);
+    if ([task.do_date,task.due_date,task.wait_since,task.done_on].some(date=>date!==null && !isTuDate(date))) block('date-out-of-range',task.id);
+  }
+  for (const tasks of groups.values()) {
+    const ids=space.timelineOrders[tasks[0].do_date ?? 'undated'] ?? [], order=new Map(ids.map((id,i)=>[id,i]));
+    tasks.sort((a,b)=>(order.get(a.id) ?? Infinity)-(order.get(b.id) ?? Infinity));
+    tasks.forEach((task,i)=>{task.sort_key=orderKey(i);});
+  }
+  for (const folder of plan.folders) if (!length(folder.title) || length(folder.title)>100) block('folder-title-out-of-range',folder.id);
+  // Only an explicit 100% record for this child on the same day attests its completion then.
+  for (const {taskId,date,percent} of text.progressRecords) {
+    const parentId=taskById.get(taskId)?.parent_id;
+    const parent=parentId ? records.get(recordKey(parentId,date)) : null;
+    if (percent===100 && parent) (parent.done_subtask_ids ??=[]).push(taskId);
+  }
+  for (const rec of records.values()) {
+    if (!isTuDate(rec.day) || length(rec.memo ?? '')>20000) block('day-record-out-of-range',rec.task_id);
+    plan.dayRecords.push(rec);
+  }
+  if (plan.ledger.length) gap('migration-ledger');
+  if (plan.reviews.length) gap('review-items');
+  if (plan.dayMemos.length) gap('day-memos');
+  if (plan.repeats.length) gap('repeats-and-occurrences');
+  plan.counts=countPlan(plan);
+  return {status:'preview',questions,plan};
+}

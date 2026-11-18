@@ -1,0 +1,151 @@
+'use client';
+import { Fragment, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
+import { newTaskId } from '../../../../lib/flow/task-unit/model/ids';
+import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
+import type { TuJournalEntry, TuPlace, TuStore } from '../../../../lib/flow/task-unit/model/store-port';
+import type { TuTask } from '../../../../lib/flow/task-unit/model/types';
+import { fitText } from './auto-height';
+import { deleteOp, insertionKeys, mergePlan, splitPlan } from './split-merge';
+import { TuLine, type LineActions } from './TuLine';
+
+export type LineGroup = Pick<TuPlace, 'do_date' | 'folder_id' | 'parent_id'>;
+type Draft = {id: string; after: string; place: TuPlace};
+export type TuLineListProps = {
+  store: TuStore; ids: readonly string[]; place: LineGroup; showBlank?: boolean; focusBlank?: boolean;
+  onMenu?: (id: string) => void; onEditing?: (id: string | null) => void; renderAfter?: (id: string) => ReactNode;
+  memoTaskId?: string | null; onMemoClose?: (id: string) => void; beforeBlank?: ReactNode;
+};
+function rowPlace(row: TuTask): TuPlace {
+  return {parent_id: row.parent_id, folder_id: row.folder_id, do_date: row.do_date, do_unit: row.do_unit, sort_key: row.sort_key};
+}
+
+export function TuLineList(props: TuLineListProps) {
+  const {store, ids, showBlank = false, focusBlank = false} = props;
+  const [tail, setTail] = useState(newTaskId);
+  const [draft, setDraft] = useState<Draft | null>(null);
+  const container = useRef<HTMLDivElement>(null);
+  const active = useRef<string | null>(null);
+  const visible = ids.filter(id => !(showBlank && active.current === tail && id === tail));
+  if (draft && !visible.includes(draft.id)) {
+    const index = visible.indexOf(draft.after);
+    visible.splice(index < 0 ? visible.length : index + 1, 0, draft.id);
+  }
+  if (showBlank && !visible.includes(tail)) visible.push(tail);
+  const current = useRef({props, visible, tail, draft});
+  current.current = {props, visible, tail, draft};
+
+  const actions = useMemo<LineActions>(() => {
+    const suffix = store.deviceId.slice(-2);
+    const selector = (id: string) => 'textarea[data-tu-title="' + CSS.escape(id) + '"]';
+    function focus(id: string, caret: number) {
+      const query = selector(id);
+      const el = container.current?.querySelector<HTMLTextAreaElement>(query) ?? document.querySelector<HTMLTextAreaElement>(query);
+      if (el) { el.focus(); el.setSelectionRange(caret, caret); }
+    }
+    function place(id: string): TuPlace {
+      const row = store.getTask(id);
+      if (row) {
+        const stored = rowPlace(row);
+        const group = current.current.props.place;
+        return row.parent_id ? {...stored, do_date:group.do_date, folder_id:group.folder_id, do_unit:group.do_date ? 'day' : 'none'} : stored;
+      }
+      const state = current.current;
+      if (state.draft?.id === id) return state.draft.place;
+      const group = state.props.place;
+      const last = state.props.ids.at(-1);
+      const before = last && store.getTask(last);
+      return {...group, do_unit: group.do_date ? 'day' : 'none',
+        sort_key: insertionKeys(1, before ? before.sort_key : null, [], suffix).keys[0]};
+    }
+    function commit(ops: readonly TuOp[], id: string, entry?: TuJournalEntry) {
+      if (ops.length) {
+        // The store packs up to 500 operations per command inside a single local transaction.
+        void store.commitOps(ops, entry ? {id, entry} : undefined);
+      } else if (entry) {
+        const text = store.getTask(id)?.title ?? '';
+        if (entry.text !== text) store.noteInput(id, {...entry, text, caret: Math.min(text.length, entry.caret)});
+      }
+    }
+    function discard(id: string) {
+      setDraft(value => value?.id === id ? null : value);
+      if (id === current.current.tail) setTail(newTaskId());
+    }
+    function isProtected(id: string, row: TuTask | undefined) {
+      return !!row && (Boolean(row.memo) || store.getDayRecords(id).some(record => !record.deleted_at)
+        || store.getTasks().some(task => task.parent_id === id && !task.deleted_at));
+    }
+    function finish(id: string, el: HTMLTextAreaElement, entry?: TuJournalEntry) {
+      const row = store.getTask(id);
+      if (row && !isProtected(id, row)) commit([deleteOp(row)], id, entry);
+      else if (entry && !row) commit([], id, entry);
+      el.blur();
+      discard(id);
+    }
+    return {
+      place, finish,
+      editing(id, editing) {
+        if (editing) { active.current = id; current.current.props.onEditing?.(id); }
+        else if (active.current === id) {
+          active.current = null; current.current.props.onEditing?.(null);
+          setDraft(previous => previous?.id === id ? null : previous);
+        }
+      },
+      split(id, el, parts, caret, where, entry) {
+        const state = current.current;
+        const index = state.visible.indexOf(id);
+        const following = state.visible.slice(index + 1).map(other => store.getTask(other))
+          .filter((row): row is TuTask => !!row && !row.deleted_at && row.parent_id === where.parent_id &&
+            row.folder_id === where.folder_id && row.do_date === where.do_date);
+        const row = store.getTask(id);
+        const result = splitPlan(id, row, parts, where, following, suffix, entry?.base ?? row?.seq ?? 0);
+        el.value = parts[0]; fitText(el);
+        flushSync(() => {
+          commit(result.ops, id, entry);
+          if (result.blank) {
+            if (!following.length && state.props.showBlank) setTail(result.blank.id);
+            setDraft(result.blank);
+          } else if (result.focusId !== id && (where.do_date !== state.props.place.do_date ||
+            where.folder_id !== state.props.place.folder_id)) {
+            // A split can finish while the destination day is outside the rendered date window.
+            setDraft({id:result.focusId, after:id, place:where});
+          }
+        });
+        focus(result.focusId, caret);
+      },
+      back(id, el, entry) {
+        const state = current.current;
+        const i = state.visible.indexOf(id);
+        const previous = state.visible.slice(0, i).reverse().map(key => store.getTask(key)).find(row => row && !row.deleted_at);
+        const row = store.getTask(id);
+        if (!previous) { if (!el.value && !isProtected(id, row)) finish(id, el, entry); return; }
+        const protectedRow = isProtected(id, row);
+        const result = mergePlan(previous, row, el.value, protectedRow);
+        if (result.ops.length || !row) {
+          flushSync(() => { commit(result.ops, id, entry); discard(id); });
+        }
+        focus(previous.id, result.join);
+      },
+      menu(id) { current.current.props.onMenu?.(id); },
+      closeMemo(id) { current.current.props.onMemoClose?.(id); },
+    };
+  }, [store]);
+
+  useLayoutEffect(() => {
+    if (showBlank && active.current !== tail && ids.includes(tail)) setTail(newTaskId());
+  });
+  useLayoutEffect(() => {
+    if (focusBlank) container.current?.querySelector<HTMLTextAreaElement>('textarea[data-tu-blank="true"]')?.focus();
+  }, [focusBlank]);
+  useLayoutEffect(() => () => { if (active.current) store.endEdit(active.current); }, [store]);
+
+  const lines = visible.map(id => <Fragment key={id}>
+      <TuLine id={id} store={store} actions={actions} openMemo={props.memoTaskId === id} />
+      {props.renderAfter?.(id)}
+    </Fragment>);
+  if (props.beforeBlank) {
+    const blankIndex = showBlank ? visible.indexOf(tail) : -1;
+    lines.splice(blankIndex < 0 ? lines.length : blankIndex, 0, <Fragment key="folder-groups">{props.beforeBlank}</Fragment>);
+  }
+  return <div ref={container}>{lines}</div>;
+}

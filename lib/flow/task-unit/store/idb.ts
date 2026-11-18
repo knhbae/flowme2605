@@ -1,0 +1,114 @@
+import type { TuBatch, TuCommand } from '../model/ops';
+import type { TuAccountMode, TuConflict, TuDayRecord, TuFolder, TuTask } from '../model/types';
+import type { TuHeldCommand } from '../model/store-port';
+import type { TuMoveEffect } from '../model/conflict';
+
+export type Kind = 'task' | 'folder' | 'record' | 'conflict';
+export type RowValue = TuTask | TuFolder | TuDayRecord | TuConflict;
+export type StoredRow = { kind: Kind; id: string; value: RowValue; local: {server: RowValue | null} | null };
+export type Queued = TuCommand & {key: number; createdAt: number; batchId?: string};
+export type Held = TuHeldCommand & {key: number; previousEpoch?: boolean};
+export type Inverse = {ops: TuCommand['ops']; edit?: string; move?: {id:string; effect:TuMoveEffect}};
+export type Meta = {
+  deviceId: string; cursor: number; epoch: number; state: TuAccountMode; undo: Inverse[];
+  batch: TuBatch | null; serial: number; generation:number; stop: string | null; persisted: boolean | null;
+  lease: {tab: string; until: number} | null;
+};
+export type Snapshot = {rows: Map<string, StoredRow>; outbox: Map<number,Queued>; held: Map<string,Held>; meta: Meta};
+export const rowKey = (kind: Kind,id: string) => kind + ':' + id;
+export function emptySnapshot(): Snapshot {
+  return {rows:new Map(),outbox:new Map(),held:new Map(),meta:{
+    deviceId:'',cursor:0,epoch:0,state:'legacy',undo:[],batch:null,serial:0,generation:0,stop:null,persisted:null,lease:null}};
+}
+export type WriteKind = 'local' | 'ack' | 'pull' | 'meta';
+export interface TuDatabase {
+  durable: boolean;
+  read(): Promise<Snapshot>;
+  change(kind: WriteKind, work: (state: Snapshot) => void): Promise<Snapshot>;
+  close(): void;
+}
+const TABLES = ['rows','outbox','held','meta'] as const;
+type Table = typeof TABLES[number];
+function snapshot(data: Record<Table,unknown[]>): Snapshot {
+  const s = emptySnapshot();
+  for (const item of data.rows as (RowValue & Pick<StoredRow,'kind'|'id'|'local'>)[]) {
+    const {kind,id,local,...columns}=item;
+    const value=(kind==='record'?columns:{...columns,id}) as RowValue;
+    s.rows.set(rowKey(kind,id),{kind,id,local,value});
+  }
+  for (const q of data.outbox as Queued[]) s.outbox.set(q.key,q);
+  for (const h of data.held as Held[]) s.held.set(h.cmdId,h);
+  for (const {key,value} of data.meta as {key:keyof Meta;value:never}[]) Object.assign(s.meta,{[key]:value});
+  return s;
+}
+function copy(s: Snapshot): Snapshot {
+  return {rows:new Map(s.rows),outbox:new Map(s.outbox),held:new Map(s.held),meta:{...s.meta}};
+}
+function diff<K,V>(store: IDBObjectStore, before: Map<K,V>, after: Map<K,V>, key: (k:K,v:V)=>IDBValidKey, encode:(v:V)=>unknown=v=>v) {
+  for (const [k,v] of before) if (!after.has(k)) store.delete(key(k,v));
+  for (const [k,v] of after) if (v !== before.get(k)) store.put(encode(v));
+}
+export async function openTuDb(owner: string, factory: IDBFactory): Promise<TuDatabase> {
+  const db = await new Promise<IDBDatabase>((resolve,reject) => {
+    const req = factory.open('flowme-tu-'+owner,1);
+    req.onupgradeneeded = () => {
+      const v = req.result;
+      v.createObjectStore('rows',{keyPath:['kind','id']});
+      v.createObjectStore('outbox',{keyPath:'key',autoIncrement:true});
+      v.createObjectStore('held',{keyPath:'cmdId'});
+      v.createObjectStore('meta',{keyPath:'key'});
+    };
+    req.onsuccess = () => resolve(req.result);
+    req.onerror = () => reject(req.error);
+  });
+  db.onversionchange = () => db.close();
+  function transaction(work?: (s:Snapshot)=>void): Promise<Snapshot> {
+    return new Promise((resolve,reject) => {
+      const tx = db.transaction([...TABLES], work ? 'readwrite' : 'readonly');
+      let state: Snapshot;
+      let thrown: unknown;
+      tx.onabort = () => reject(thrown ?? tx.error ?? new Error('device transaction aborted'));
+      tx.onerror = () => { /* onabort reports the final transaction result */ };
+      tx.oncomplete = () => resolve(state);
+      const data = {} as Record<Table,unknown[]>;
+      let pending = TABLES.length;
+      for (const name of TABLES) {
+        const req = tx.objectStore(name).getAll();
+        req.onsuccess = () => {
+          data[name] = req.result;
+          if (--pending) return;
+          try {
+            state = snapshot(data);
+            if (!work) return;
+            const before = copy(state);
+            work(state);
+            diff(tx.objectStore('rows'),before.rows,state.rows,(_,v)=>[v.kind,v.id],v=>({...v.value,kind:v.kind,id:v.id,local:v.local}));
+            diff(tx.objectStore('outbox'),before.outbox,state.outbox,k=>k);
+            diff(tx.objectStore('held'),before.held,state.held,k=>k);
+            for (const k of Object.keys(state.meta) as (keyof Meta)[]) {
+              if (state.meta[k] !== before.meta[k]) tx.objectStore('meta').put({key:k,value:state.meta[k]});
+            }
+          } catch (err) { thrown = err; tx.abort(); }
+        };
+      }
+    });
+  }
+  return {durable:true,read:()=>transaction(),change:(_kind,work)=>transaction(work),close:()=>db.close()};
+}
+/** Volatile fallback and injected transaction fixture. Commit publishes a private copy only at completion. */
+export function memoryDatabase(options: {durable?:boolean; beforeComplete?:(kind:WriteKind)=>void | Promise<void>} = {}): TuDatabase {
+  let committed = emptySnapshot();
+  let tail: Promise<unknown> = Promise.resolve();
+  return {durable:options.durable ?? false, read: async()=>{await tail; return structuredClone(committed);},close(){},
+    change(kind,work) {
+      const next = tail.then(async()=>{
+        const candidate = structuredClone(committed);
+        work(candidate);
+        await options.beforeComplete?.(kind);
+        committed = candidate;
+        return structuredClone(committed);
+      });
+      tail = next.catch(()=>{});
+      return next;
+    }};
+}

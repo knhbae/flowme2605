@@ -1,0 +1,85 @@
+import { readAlphaAuthConfig } from '../../integrated-poc/alpha-auth/config';
+import { canonicalJson } from '../../integrated-poc/alpha-persistence/json';
+import { alphaRequestOrigin } from '../../integrated-poc/alpha-server/request-origin';
+import { isTuApplyResult, isTuLookupResult, isTuOpenResult, isTuPullResult, type TuFailureReason } from '../model/wire';
+import { signTuBatch } from './proof';
+import { readTuRequest } from './validate-batch';
+
+type Env = Record<string, string | undefined>;
+const headers = {'Cache-Control':'no-store', 'X-Content-Type-Options':'nosniff'};
+const failure = (reason: TuFailureReason, status: number) => Response.json({ok:false, reason}, {status, headers});
+const upstreamFailure = (status: number) => status === 401 || status === 403 ?
+  failure('unauthenticated', 401) : failure('unavailable', 503);
+const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
+const localOwner = /^Bearer tu-local-fixture\.(00000000-0000-4000-8000-[a-f0-9]{12})$/;
+const validReply = {apply:isTuApplyResult, open:isTuOpenResult, lookup:isTuLookupResult, pull:isTuPullResult};
+
+function localFixtureOrigin(env: Env, url: URL, request: Request): boolean {
+  if (env.FLOWME_ALPHA_STAGE !== 'development' || env.FLOWME_ALPHA_HOSTING || env.VERCEL_ENV === 'production' ||
+      url.protocol !== 'http:' || !['127.0.0.1','localhost'].includes(url.hostname)) return false;
+  const h = request.headers;
+  // Next can materialize its Request URL with localhost while the browser used the loopback IP.
+  const host = h.get('host') ?? url.host;
+  const suffix = url.port ? ':' + url.port : '';
+  if (host !== 'localhost' + suffix && host !== '127.0.0.1' + suffix) return false;
+  return (!h.has('origin') || h.get('origin') === 'http://' + host) &&
+    (!h.has('x-forwarded-host') || h.get('x-forwarded-host') === host) &&
+    (!h.has('x-forwarded-proto') || h.get('x-forwarded-proto') === 'http') &&
+    (!h.has('x-forwarded-for') || h.get('x-forwarded-for')!.split(',').every(ip => ['::1','127.0.0.1','::ffff:127.0.0.1'].includes(ip.trim()))) &&
+    !h.has('forwarded');
+}
+
+export function createTuTasksHandler(env: Env, fetcher: typeof fetch = fetch) {
+  return async (request: Request): Promise<Response> => {
+    if (env.FLOWME_ALPHA_TU !== 'enabled') return new Response(null, {status:404, headers});
+    const url = new URL(request.url);
+    const memory = env.FLOWME_ALPHA_TU_BACKEND === 'memory';
+    const config = memory ? null : readAlphaAuthConfig(env);
+    if (!memory && !config) return failure('unavailable', 503);
+    if (request.method !== 'POST' || url.search ||
+        request.headers.get('content-type')?.split(';',1)[0].trim().toLowerCase() !== 'application/json' ||
+        !(memory ? localFixtureOrigin(env,url,request) : alphaRequestOrigin(config!,request))) return failure('invalid', 400);
+    const authorization = request.headers.get('authorization');
+    if (!authorization || !/^Bearer [A-Za-z0-9_.-]{20,8192}$/.test(authorization)) return failure('unauthenticated',401);
+    const fixture = localOwner.exec(authorization);
+    if (memory ? !fixture : authorization.startsWith('Bearer tu-local-fixture.')) return failure('unauthenticated',401);
+    const body = await readTuRequest(request);
+    if (!body) return failure('invalid',400);
+    try {
+      if (memory && fixture) {
+        const {localTuBackend} = await import('./memory-backend');
+        return Response.json(localTuBackend.handle(fixture[1],body), {headers});
+      }
+      if (!config) return failure('unavailable',503);
+      const signal = AbortSignal.timeout(15_000);
+      const call = (path: string, payload?: object) => fetcher(config.url + path, {
+        method: payload === undefined ? 'GET' : 'POST', cache:'no-store', redirect:'error', signal,
+        headers: {apikey:config.publishableKey, Authorization:authorization, 'Content-Type':'application/json'},
+        ...(payload === undefined ? {} : {body:JSON.stringify(payload)}),
+      });
+      const auth = await call('/auth/v1/user');
+      if (!auth.ok) return upstreamFailure(auth.status);
+      const user = await auth.json() as {id?: unknown; is_anonymous?: unknown} | null;
+      if (!user || typeof user.id !== 'string' || !uuid.test(user.id) || user.is_anonymous) return failure('unauthenticated',401);
+      let args: object;
+      switch (body.kind) {
+        case 'open': args = {}; break;
+        case 'lookup': args = {batch_id:body.batchId}; break;
+        case 'pull': args = {cursor_seq:body.cursor, max_rows:body.max}; break;
+        case 'apply': {
+          const key = env.FLOWME_ALPHA_M3_SIGNING_KEY;
+          if (!key || !/^[0-9a-f]{64}$/.test(key)) return failure('unavailable',503);
+          const batchText = canonicalJson(body.batch);
+          args = {batch_text:batchText, proof:signTuBatch(user.id,batchText,key)};
+          break;
+        }
+      }
+      const rpc = await call('/rest/v1/rpc/flowme_tu_' + body.kind + '_v1', args);
+      if (!rpc.ok) return upstreamFailure(rpc.status);
+      const reply: unknown = await rpc.json();
+      return validReply[body.kind](reply) ? Response.json(reply, {headers}) : failure('unavailable',503);
+    } catch {
+      return failure('unavailable',503);
+    }
+  };
+}

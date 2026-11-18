@@ -1,0 +1,135 @@
+import assert from 'node:assert/strict';
+import { createHmac, randomBytes, randomUUID } from 'node:crypto';
+import test from 'node:test';
+import { ALPHA_ENVIRONMENT_POLICY } from '../../integrated-poc/alpha-persistence/environment';
+import { canonicalJson } from '../../integrated-poc/alpha-persistence/json';
+import { signAlphaCommand } from '../../integrated-poc/alpha-server/command-proof';
+import { TU_APPLY_CASES } from '../model/apply-cases';
+import { newBatchId, newCmdId, newDeviceId, newOpId, newTaskId } from '../model/ids';
+import { isTuApplyResult, isTuOpenResult, type TuBatch } from '../model/wire';
+import { createTuTasksHandler } from './tasks-handler';
+
+const origin = 'http://localhost:3104';
+const endpoint = origin + '/api/alpha/tasks';
+const owner = '00000000-0000-4000-8000-' + '1'.padStart(12,'0');
+const fakeUser = {id:owner, is_anonymous:false};
+const fixture = 'Bearer tu-local-fixture.' + owner;
+const authorization = 'Bearer ' + randomUUID();
+const key = randomBytes(32).toString('hex');
+const env = { FLOWME_ALPHA_TU:'enabled', FLOWME_ALPHA_ENABLED:'development-only', FLOWME_ALPHA_STAGE:'development',
+  FLOWME_ALPHA_PROJECT_REF:ALPHA_ENVIRONMENT_POLICY.developmentProject,
+  FLOWME_ALPHA_SUPABASE_URL:'https://' + ALPHA_ENVIRONMENT_POLICY.developmentProject + '.supabase.co',
+  FLOWME_ALPHA_PUBLISHABLE_KEY:'sb_publishable_fixture', FLOWME_ALPHA_REDIRECT_URL:origin + '/auth/callback',
+  FLOWME_ALPHA_M3_SIGNING_KEY:key };
+const localEnv = {FLOWME_ALPHA_TU:'enabled', FLOWME_ALPHA_TU_BACKEND:'memory', FLOWME_ALPHA_STAGE:'development'};
+const noNetwork: typeof fetch = async () => { throw new Error('Unexpected external request'); };
+const local = createTuTasksHandler(localEnv,noNetwork);
+function req(body: unknown, auth = authorization, url = endpoint, extra: Record<string,string> = {}) {
+  return new Request(url,{method:'POST',headers:{'content-type':'application/json',authorization:auth,...extra},body:JSON.stringify(body)});
+}
+function batch(): TuBatch {
+  return {schema:'flowme-tu-batch/1',epoch:1,batchId:newBatchId(),deviceId:newDeviceId(),cursor:0,
+    commands:[{cmdId:newCmdId(),ops:[{kind:'task.put',opId:newOpId(),id:newTaskId(),at:Date.now(),
+      row:{title:'합성 할 일',do_unit:'day',do_date:'2099-04-19',sort_key:'K'}}]}]};
+}
+function mock(user: unknown, rpc: (url:string, init:RequestInit) => unknown = () => null) {
+  const paths: string[] = [];
+  const fetcher: typeof fetch = async (input,init) => {
+    const path = new URL(String(input)).pathname;
+    paths.push(path);
+    assert.ok(init?.signal);
+    assert.equal(init?.redirect,'error');
+    assert.equal(init?.cache,'no-store');
+    assert.ok(new Headers(init.headers).get('authorization') === authorization);
+    return Response.json(path === '/auth/v1/user' ? user : rpc(path,init));
+  };
+  return {paths, handle:createTuTasksHandler(env,fetcher)};
+}
+test('V-01 feature-off returns an empty uncacheable 404 before reading or authenticating', async () => {
+  let calls = 0;
+  const handler = createTuTasksHandler({...env,FLOWME_ALPHA_TU:undefined},async () => {calls++;throw Error();});
+  const r = await handler(req({kind:'open'}));
+  assert.equal(r.status,404); assert.equal(await r.text(),''); assert.equal(r.headers.get('cache-control'),'no-store');
+  assert.equal(calls,0);
+});
+test('V-02 rejects absent, malformed and anonymous sessions and a mismatched origin', async () => {
+  const {handle,paths} = mock({...fakeUser,is_anonymous:true});
+  for (const token of ['', 'Bearer bad']) assert.equal((await handle(req({kind:'open'},token))).status,401);
+  assert.equal((await handle(req({kind:'open'},authorization,endpoint,{origin:'https://example.invalid'}))).status,400);
+  assert.equal((await handle(req({kind:'open'},authorization,endpoint,{'content-type':'application/json-extra'}))).status,400);
+  assert.deepEqual(paths,[]);
+  assert.equal((await handle(req({kind:'open'}))).status,401);
+  assert.deepEqual(paths,['/auth/v1/user']);
+});
+test('V-03 counts stream bytes, cancels when oversized and accepts the exact bound', async () => {
+  const {handle,paths} = mock(fakeUser);
+  let canceled = false;
+  const stream = new ReadableStream<Uint8Array>({pull(c){c.enqueue(new Uint8Array(250_001));},cancel(){canceled=true;}});
+  const streamed = new Request(endpoint,{method:'POST',headers:{'content-type':'application/json',authorization,'content-length':'12'},
+    body:stream,duplex:'half'} as RequestInit);
+  assert.equal((await handle(streamed)).status,400); assert.equal(canceled,true); assert.deepEqual(paths,[]);
+  const buf = JSON.stringify({kind:'open'}).padEnd(1_000_000);
+  await handle(new Request(endpoint,{method:'POST',headers:{'content-type':'application/json',authorization},body:buf}));
+  assert.equal(paths[0],'/auth/v1/user');
+});
+test('V-04 rejects unknown fields, excessive commands or ops, impossible dates, title breaks and NUL', async () => {
+  const original = batch(), cmd = original.commands[0], put = cmd.ops[0];
+  assert.equal(put.kind,'task.put');
+  if (put.kind !== 'task.put') throw Error();
+  const withRows = (row: object) => ({...original,commands:[{...cmd,ops:[{...put,row:{...put.row,...row}}]}]});
+  const invalid = [{...original,extra:1}, {...original,commands:Array(201).fill(cmd)},
+    {...original,commands:[{...cmd,ops:Array(501).fill(put)}]}, {...original,commands:[{...cmd,ops:[put,put]}]},
+    {...original,commands:[cmd,{...cmd,cmdId:newCmdId()}]},withRows({do_date:'2026-02-30'}),
+    withRows({title:'두\n줄'}),withRows({title:'글\0자'}),withRows({title:'글',unsupported:true})];
+  const {handle,paths} = mock(fakeUser);
+  for (const data of invalid) assert.equal((await handle(req({kind:'apply',batch:data}))).status,400);
+  assert.deepEqual(paths,[]);
+});
+test('V-05 / V-06 signs the exact canonical RPC text with owner and TU domain, keeping proof local to the RPC', async () => {
+  const b = batch();
+  const {handle,paths} = mock(fakeUser,(url,init) => {
+    assert.equal(url,'/rest/v1/rpc/flowme_tu_apply_v1');
+    const args = JSON.parse(String(init.body)) as {batch_text:string; proof:string};
+    assert.deepEqual(Object.keys(args).sort(),['batch_text','proof']);
+    assert.equal(args.batch_text,canonicalJson(b));
+    const expected = createHmac('sha256',Buffer.from(key,'hex')).update(owner + '\nflowme-tu-batch/1\n' + args.batch_text).digest('hex');
+    assert.ok(args.proof === expected && args.proof !== signAlphaCommand(owner,args.batch_text,key));
+    return {ok:false,reason:'not-enabled'};
+  });
+  const response = await handle(req({kind:'apply',batch:b}));
+  assert.deepEqual(await response.json(),{ok:false,reason:'not-enabled'});
+  assert.deepEqual(paths,['/auth/v1/user','/rest/v1/rpc/flowme_tu_apply_v1']);
+});
+test('V-07 fails closed on an unrecognized RPC body or upstream transport errors', async () => {
+  for (const body of [{kind:'open'},{kind:'pull',cursor:0,max:2},{kind:'lookup',batchId:'b'},{kind:'apply',batch:batch()}]) {
+    const {handle} = mock(fakeUser,()=>({ok:true,value:{unknown:1},extra:true}));
+    assert.deepEqual(await (await handle(req(body))).json(),{ok:false,reason:'unavailable'});
+  }
+  const r = await createTuTasksHandler(env,noNetwork)(req({kind:'open'}));
+  assert.equal(r.status,503);
+});
+test('V-08 only explicit local development uses the synthetic backend, and open never enrolls', async () => {
+  const request = () => req({kind:'open'},fixture);
+  const r = await local(request());
+  const opened: unknown = await r.json();
+  assert.ok(isTuOpenResult(opened) && opened.ok && opened.value.exists && opened.value.state === 'moved');
+  assert.equal((await local(req({kind:'open'},fixture,'https://example.invalid/api/alpha/tasks'))).status,400);
+  assert.equal((await local(req({kind:'open'},fixture,endpoint,{'x-forwarded-host':'example.invalid'}))).status,400);
+  assert.equal((await createTuTasksHandler({...localEnv,FLOWME_ALPHA_STAGE:'preview'},noNetwork)(request())).status,400);
+  assert.equal((await local(req({kind:'open'},authorization))).status,401);
+  assert.equal((await createTuTasksHandler(env,noNetwork)(request())).status,401);
+  const unregistered = fixture.slice(0,-1) + '3';
+  const unknown = await (await local(req({kind:'open'},unregistered))).json();
+  assert.equal(unknown.value.exists,false);
+  assert.deepEqual(await (await local(req({kind:'apply',batch:batch()},unregistered))).json(),{ok:false,reason:'not-enabled'});
+  const same = await (await local(req({kind:'open'},unregistered))).json();
+  assert.deepEqual(same,unknown);
+});
+for (const scenario of TU_APPLY_CASES) test(scenario.id + ' shared scenario through the task API', async () => {
+  const opened: unknown = await (await local(req({kind:'open'},fixture))).json();
+  assert.ok(isTuOpenResult(opened) && opened.ok);
+  await scenario.run({epoch:opened.value.epoch,cursor:opened.value.seq,apply:async b => {
+    const result: unknown = await (await local(req({kind:'apply',batch:b},fixture))).json();
+    assert.ok(isTuApplyResult(result)); return result;
+  }});
+});

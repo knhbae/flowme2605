@@ -1,0 +1,166 @@
+'use client';
+import { memo, useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { localToday } from '../../../../lib/flow/task-unit/compute/dates';
+import { newFolderId, newOpId } from '../../../../lib/flow/task-unit/model/ids';
+import { keyBetween } from '../../../../lib/flow/task-unit/model/sort-key';
+import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
+import type { TuJournalEntry, TuPlace, TuStore } from '../../../../lib/flow/task-unit/model/store-port';
+import { fitText, observeText } from './auto-height';
+import { dayLabel } from './DateSheet';
+import { normalizedFolder } from './FolderSheet';
+import { MemoBox } from './MemoBox';
+import { PropertyBar } from './PropertyBar';
+import { useLineKeys } from './use-line-keys';
+import styles from './TuLine.module.css';
+
+export type LineActions = {
+  place(id: string): TuPlace;
+  editing(id: string, active: boolean): void;
+  split(id: string, field: HTMLTextAreaElement, parts: string[], caret: number, place: TuPlace, entry?: TuJournalEntry): void;
+  back(id: string, field: HTMLTextAreaElement, entry?: TuJournalEntry): void;
+  finish(id: string, field: HTMLTextAreaElement, entry?: TuJournalEntry): void;
+  menu(id: string): void;
+  closeMemo(id: string): void;
+};
+export const TuLine = memo(function TuLine({id, store, actions, openMemo = false}: {
+  id: string; store: TuStore; actions: LineActions; openMemo?: boolean;
+}) {
+  const subscribe = useCallback((notify: () => void) => store.subscribeTask(id, notify), [store, id]);
+  const getSnapshot = useCallback(() => store.getTask(id), [store, id]);
+  const row = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  const initialTitle = useRef(row?.title ?? '');
+  const field = useRef<HTMLTextAreaElement>(null);
+  const shell = useRef<HTMLDivElement>(null);
+  const editing = useRef(false);
+  const origin = useRef<TuPlace | null>(null);
+  const override = useRef<TuPlace | null>(null);
+  const pendingFolder = useRef<Extract<TuOp, {kind:'folder.put'}> | null>(null);
+  const leavingTitle = useRef<{before: string; typed: string} | null>(null);
+  const [showBar, setShowBar] = useState(false);
+  const [memoFocus, setMemoFocus] = useState(false);
+  const [hint, setHint] = useState('');
+  const place = () => override.current ?? actions.place(id);
+  const restoreFocus = () => { if (field.current !== document.activeElement) field.current?.focus({preventScroll: true}); };
+  function ensureFolder() {
+    if (!pendingFolder.current) return;
+    const op = pendingFolder.current;
+    pendingFolder.current = null;
+    void store.putFolder(op.id, op.row.title, op.row.sort_key);
+  }
+  const keys = useLineKeys({id, store, field, place,
+    split: (parts, caret, entry) => { if (field.current) actions.split(id, field.current, parts, caret, place(), entry); },
+    back: entry => { if (field.current) actions.back(id, field.current, entry); },
+    finish: entry => { if (field.current) actions.finish(id, field.current, entry); },
+  });
+
+  useLayoutEffect(() => { if (field.current) return observeText(field.current); }, []);
+  useLayoutEffect(() => () => {
+    if (editing.current) {
+      editing.current = false;
+      keys.end();
+      actions.editing(id, false);
+    }
+  }, [actions, id, keys]);
+  useLayoutEffect(() => {
+    const el = field.current;
+    if (!el || editing.current || el === document.activeElement) return;
+    const next = row?.title ?? '';
+    const leaving = leavingTitle.current;
+    // endEdit completes the local transaction asynchronously. Keep the typed text while it settles.
+    if (leaving && leaving.before === next && leaving.typed === el.value) return;
+    leavingTitle.current = null;
+    if (el.value !== next) { el.value = next; fitText(el); }
+  }, [row?.title, showBar]);
+  function begin() {
+    if (store.readOnly) return;
+    if (!editing.current) {
+      editing.current = true;
+      origin.current = actions.place(id);
+      keys.begin();
+      actions.editing(id, true);
+    }
+    setShowBar(true);
+  }
+  function end() {
+    if (!editing.current) return;
+    const el = field.current;
+    const before = store.getTask(id)?.title ?? '';
+    leavingTitle.current = el && el.value !== before ? {before, typed:el.value} : null;
+    editing.current = false;
+    keys.end();
+    actions.editing(id, false);
+    override.current = null;
+    pendingFolder.current = null;
+    setHint(''); setShowBar(false);
+  }
+  function changePlace(next: TuPlace, newFolder?: Extract<TuOp, {kind:'folder.put'}>) {
+    if (store.readOnly) return;
+    const original = origin.current ?? place();
+    const prior = place();
+    const task = store.getTask(id);
+    override.current = next;
+    if (newFolder) pendingFolder.current = newFolder;
+    else if (prior.folder_id !== next.folder_id) pendingFolder.current = null;
+    if (task) {
+      if (newFolder) {
+        void store.commitOps([newFolder, {kind: 'task.set', id, opId: newOpId(), at: Date.now(), group: 'folder',
+          value: {folder_id: next.folder_id}, base: task.seq}]);
+        pendingFolder.current = null;
+      } else if (prior.folder_id !== next.folder_id) void store.setFolder(id, next.folder_id);
+      if (prior.do_date !== next.do_date)
+        void store.moveTask(id, {do_date: next.do_date, do_unit: next.do_unit, do_time: task.do_time}, next.sort_key, localToday());
+    } else if (field.current?.value) ensureFolder();
+    keys.refreshPlace();
+    const labels: string[] = [];
+    if (original.do_date !== next.do_date) labels.push(dayLabel(next.do_date));
+    if (original.folder_id !== next.folder_id) labels.push(newFolder?.row.title ?? pendingFolder.current?.row.title ??
+      store.getFolders().find(folder => folder.id === next.folder_id)?.title ?? '폴더 없음');
+    setHint(labels.length ? '→ ' + labels.join(' · ') : '');
+    restoreFocus();
+  }
+  return <div ref={shell} className={styles.line} data-tu-line={id} onBlur={event => {
+    if (editing.current && !(event.relatedTarget instanceof Node && shell.current?.contains(event.relatedTarget))) end();
+  }}>
+    <div className={styles.main + (row?.status === 'done' ? ' ' + styles.complete : '')}>
+      <button type="button" aria-label={row?.status === 'done' ? '끝냄 취소' : '끝냄'} aria-pressed={row?.status === 'done'}
+        className={styles.mark} disabled={!row || store.readOnly} onClick={() => { end(); if (row) void store.setDone(id, row.status !== 'done', localToday()); }}>
+        <span aria-hidden="true">{row?.status === 'done' ? '✓' : ''}</span>
+      </button>
+      <textarea ref={field} data-tu-title={id} data-tu-blank={!row} defaultValue={initialTitle.current} rows={1}
+        className={styles.title} aria-label={row ? '할 일 제목' : '새 할 일'} placeholder={row ? undefined : '할 일 쓰기'}
+        readOnly={store.readOnly} onFocus={begin} onClick={begin}
+        onInput={event => {
+          const el = event.currentTarget;
+          if (!editing.current && document.activeElement !== el) {
+            el.value = store.getTask(id)?.title ?? ''; fitText(el); return;
+          }
+          if (el.value) ensureFolder();
+          keys.input(el, (event.nativeEvent as InputEvent).isComposing);
+        }}
+        onKeyDown={keys.key} onPaste={event => { if (event.clipboardData.getData('text/plain')) ensureFolder(); keys.paste(event); }}
+        onCompositionStart={keys.compositionStart} onCompositionEnd={event => keys.compositionEnd(event.currentTarget)} />
+      <span className={styles.tag}>{hint}</span>
+      <button type="button" className={styles.menu} aria-label="할 일 메뉴" disabled={!row || store.readOnly}
+        onClick={() => { end(); actions.menu(id); }}>…</button>
+    </div>
+    {(row?.memo != null || openMemo || memoFocus) && <div>
+      <MemoBox id={id} store={store} memo={row?.memo ?? null} open={openMemo}
+        place={place} onEditing={active => {
+          if (active) { end(); setMemoFocus(true); }
+          actions.editing(id, active);
+        }}
+        close={() => { setMemoFocus(false); actions.closeMemo(id); }} />
+    </div>}
+    {showBar && !place().parent_id && <PropertyBar day={place().do_date} folderId={place().folder_id} folders={store.getFolders()}
+      onDay={day => changePlace({...place(), do_date: day, do_unit: day ? 'day' : 'none'})}
+      onFolder={folder => changePlace({...place(), folder_id: folder})} createFolder={title => {
+        const folders = store.getFolders();
+        const existing = folders.find(folder => !folder.deleted_at && normalizedFolder(folder.title) === normalizedFolder(title));
+        if (existing) { changePlace({...place(), folder_id: existing.id}); return; }
+        const id = newFolderId();
+        const last = folders.reduce<string | null>((k, f) => k === null || k < f.sort_key ? f.sort_key : k, null);
+        const sort_key = keyBetween(last, null, store.deviceId.slice(-2)) ?? (last || 'U');
+        changePlace({...place(), folder_id: id}, {kind: 'folder.put', id, row: {title, sort_key}, opId: newOpId(), at: Date.now()});
+      }} close={() => { restoreFocus(); setShowBar(false); }} />}
+  </div>;
+});

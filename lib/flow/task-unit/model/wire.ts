@@ -1,0 +1,174 @@
+import { isTuDate, weekday } from '../compute/dates';
+import { TU_GROUP_FIELDS } from './groups';
+import { TU_REASONS, type TuBatch, type TuOp, type TuOpResult } from './ops';
+import type { TuAccountMode, TuConflict, TuDayRecord, TuFolder, TuGroup, TuJsonObject, TuRows, TuTask } from './types';
+
+export type { TuBatch, TuCommand, TuOp, TuOpResult } from './ops';
+export type TuFailureReason = 'invalid' | 'unauthenticated' | 'not-enabled' | 'epoch-mismatch' | 'unavailable';
+export type TuResult<T> = { ok: true; value: T } | { ok: false; reason: TuFailureReason };
+export type TuOpenValue = {
+  exists: boolean; state: TuAccountMode; epoch: number; seq: number; purgeFloor: number;
+  schemaVersion: number; settings: TuJsonObject;
+};
+export type TuPullValue = {
+  state: TuAccountMode; epoch: number; seq: number; next: number; done: boolean; purgeFloor: number;
+  rows: TuRows; conflicts: TuConflict[];
+};
+export type TuApplyValue = {
+  epoch: number; seq: number; results: TuOpResult[]; changed: TuRows | null; pullNeeded: boolean; conflicts: TuConflict[];
+};
+export type TuLookupValue = { results: TuOpResult[] } | null;
+export type TuApplyResult = TuResult<TuApplyValue>;
+export type TuOpenResult = TuResult<TuOpenValue>;
+export type TuPullResult = TuResult<TuPullValue>;
+export type TuLookupResult = TuResult<TuLookupValue>;
+export type TuRequest = {kind: 'open'} | {kind: 'lookup'; batchId: string} | {kind: 'pull'; cursor: number; max: number}
+  | {kind: 'apply'; batch: TuBatch};
+
+type Dict = Record<string, unknown>;
+type Check = (x: unknown) => boolean;
+type Shape = Record<string, Check>;
+const object = (x: unknown): x is Dict => typeof x === 'object' && x !== null && !Array.isArray(x) &&
+  (Object.getPrototypeOf(x) === Object.prototype || Object.getPrototypeOf(x) === null);
+function fields(x: unknown, required: Shape, optional: Shape = {}): x is Dict {
+  return object(x) && Object.keys(x).every(k => Object.hasOwn(required, k) || Object.hasOwn(optional, k)) &&
+    Object.entries(required).every(([k, check]) => Object.hasOwn(x, k) && check(x[k])) &&
+    Object.entries(optional).every(([k, check]) => !Object.hasOwn(x, k) || check(x[k]));
+}
+const oneOf = (...values: readonly string[]): Check => x => typeof x === 'string' && values.includes(x);
+const int = (min: number, max = Number.MAX_SAFE_INTEGER): Check => x =>
+  typeof x === 'number' && Number.isSafeInteger(x) && x >= min && x <= max;
+const nat = int(0);
+const millis = int(-210_866_803_200_000, 8_640_000_000_000_000);
+const bool: Check = x => typeof x === 'boolean';
+const nullable = (check: Check): Check => x => x === null || check(x);
+const array = (check: Check): Check => x => Array.isArray(x) && x.every(check);
+const str = (max: number, min = 0): Check => x => typeof x === 'string' && !x.includes('\0') &&
+  x.length <= max * 2 && [...x].length >= min && [...x].length <= max;
+const id: Check = x => str(160, 1)(x) && typeof x === 'string' && /\S/.test(x);
+const token = str(160, 1);
+const dev = str(64, 1);
+const title = (max: number, min = 0): Check => x => str(max, min)(x) && typeof x === 'string' && !/[\r\n]/.test(x);
+const order = str(200, 1);
+const date = nullable(isTuDate);
+const time: Check = x => typeof x === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d(?:\.\d{1,6})?)?$/.test(x);
+const stamp: Check = x => typeof x === 'string' && /^\d{4}-\d{2}-\d{2}T/.test(x) && Number.isFinite(Date.parse(x));
+const unit = oneOf('none', 'day', 'week', 'month', 'year');
+const state = oneOf('legacy', 'moved', 'returned');
+const percent = int(0, 100);
+const json: Check = x => x === null || typeof x === 'string' || typeof x === 'boolean' ||
+  typeof x === 'number' && Number.isFinite(x) || Array.isArray(x) && x.every(json) || jsonObject(x);
+function jsonObject(x: unknown): boolean { return object(x) && Object.values(x).every(json); }
+
+const whenShape = { do_unit: unit, do_date: date, do_time: nullable(time) };
+const groupShapes: Record<TuGroup, Shape> = {
+  title: {title: title(2000)}, memo: {memo: nullable(str(20000))}, when: whenShape,
+  done: {status: oneOf('open','done','skipped'), percent, done_on: date},
+  due: {due_date: date}, folder: {folder_id: nullable(id)}, order: {sort_key: order},
+  notify: {notify_off: bool}, parent: {parent_id: nullable(id), sort_key: order},
+};
+function validWhen(x: Dict): boolean {
+  const d = x.do_date ?? null;
+  if (x.do_unit === 'none') return d === null && x.do_time == null;
+  if (!isTuDate(d) || (x.do_time != null && x.do_unit !== 'day')) return false;
+  if (x.do_unit === 'week') return weekday(d) === 1;
+  if (x.do_unit === 'month') return d.endsWith('-01');
+  if (x.do_unit === 'year') return d.endsWith('-01-01');
+  return x.do_unit === 'day';
+}
+function validGroup(group: unknown, value: unknown): boolean {
+  if (typeof group !== 'string' || !Object.hasOwn(groupShapes, group) || !fields(value, groupShapes[group as TuGroup])) return false;
+  if (group === 'when') return validWhen(value);
+  return group !== 'done' || value.status !== 'done' || value.percent === 100;
+}
+const opHead = { opId: token, kind: str(24), id, at: millis };
+const when: Check = x => validGroup('when', x);
+export function isTuOp(x: unknown): x is TuOp {
+  if (!object(x)) return false;
+  switch (x.kind) {
+    case 'task.put':
+      return fields(x, {...opHead, row: row => fields(row, {title: title(2000), do_unit: unit, sort_key: order},
+        {memo: nullable(str(20000)), parent_id: nullable(id), folder_id: nullable(id), do_date: date, do_time: nullable(time), due_date: date}) && validWhen(row)});
+    case 'task.set':
+      return fields(x, {...opHead, base: nat, group: g => g !== 'when', value: v => validGroup(x.group, v)});
+    case 'task.move':
+      return fields(x, {...opHead, base: nat, today: isTuDate, to: when, sort_key: order}, {undoOf: token});
+    case 'task.delete':
+      return fields(x, {...opHead, base: nat, deleteBatch: token});
+    case 'task.restore':
+      return fields(x, opHead);
+    case 'folder.put':
+      return fields(x, {...opHead, row: row => fields(row, {title: title(100, 1), sort_key: order})});
+    case 'conflict.resolve':
+      return fields(x, {...opHead, choose: oneOf('kept', 'other')}, {otherDevice: dev});
+    default: return false;
+  }
+}
+export function isTuBatch(x: unknown): x is TuBatch {
+  let count = 0;
+  const ids=new Set<string>();
+  return fields(x, {schema: oneOf('flowme-tu-batch/1'), epoch: nat, deviceId: dev, batchId: token, cursor: nat,
+    commands: v => Array.isArray(v) && v.length > 0 && v.length <= 200 && v.every(cmd => fields(cmd, {
+      cmdId: token, ops: ops => Array.isArray(ops) && ops.length > 0 && (count += ops.length) <= 500 && ops.every(op=>{
+        if(!isTuOp(op) || ids.has(op.opId))return false;
+        ids.add(op.opId);return true;
+      }),
+    }))});
+}
+export function isTuRequest(x: unknown): x is TuRequest {
+  if (!object(x)) return false;
+  switch (x.kind) {
+    case 'open': return fields(x, {kind: oneOf('open')});
+    case 'pull': return fields(x, {kind: oneOf('pull'), cursor: nat, max: int(1, 2000)});
+    case 'lookup': return fields(x, {kind: oneOf('lookup'), batchId: token});
+    case 'apply': return fields(x, {kind: oneOf('apply'), batch: isTuBatch});
+    default: return false;
+  }
+}
+const groups: Check = x => object(x) && Object.entries(x).every(([g,m]) =>
+  Object.hasOwn(TU_GROUP_FIELDS,g) && fields(m,{s: nat, t: millis, d: dev}));
+const baseRow = {seq: nat, created_at: stamp, updated_at: stamp};
+const deletable = {...baseRow, deleted_at: nullable(stamp)};
+const ordered = {...deletable, id, parent_id: nullable(id), sort_key: order, groups, ext: jsonObject, delete_batch: nullable(token)};
+export function isTuTask(x: unknown): x is TuTask {
+  return fields(x, {...ordered, ...whenShape, ...groupShapes.done, title: title(2000), folder_id: nullable(id),
+    memo: nullable(str(20000)), due_date: date, wait_since: date, first_date: date, postpone_count: nat, moved_by_hand: bool,
+    notify_off: bool, repeat_from: json, origin: json, own_values: json}) && validWhen(x) && (x.status !== 'done' || x.percent === 100);
+}
+export function isTuFolder(x: unknown): x is TuFolder {
+  return fields(x, {...ordered, title: title(100, 1), color: nullable(str(32)), icon: nullable(str(32)), end_date: date,
+    pinned: bool, closed_on: date, source: json});
+}
+export function isTuDayRecord(x: unknown): x is TuDayRecord {
+  return fields(x, {...deletable, task_id: id, day: isTuDate, percent: nullable(percent), moved_to: date, moved_unit: nullable(unit),
+    late_days: nullable(nat), memo: nullable(str(20000)), do_time: nullable(time), done_subtask_ids: json,
+    source: oneOf('user', 'migration'), ext: jsonObject, at_ms: nullable(millis), device_id: nullable(dev)});
+}
+export function isTuConflict(x: unknown): x is TuConflict {
+  if (!object(x)) return false;
+  return fields(x, {...baseRow, id, entity: oneOf('task','folder'), entity_id: id, grp: oneOf('title','memo','when'),
+    kept: v => validGroup(x.grp, v), other: array(o => fields(o, {d: dev, t: millis, v: v => validGroup(x.grp, v)})),
+    ext: jsonObject, resolved_at: nullable(stamp), resolution: nullable(oneOf('kept','other','both')), resolved_by: nullable(dev)});
+}
+const rows: Check = x => fields(x, {tasks: array(isTuTask), folders: array(isTuFolder), dayRecords: array(isTuDayRecord)});
+const conflicts = array(x => isTuConflict(x) && x.resolved_at === null);
+const results = array(r => fields(r, {opId: token, result: oneOf('applied','noop','conflict','kept-other','revived','rejected')},
+  {reason: nullable(oneOf(...TU_REASONS)), conflictId: id}) && (r.result === 'rejected' ? r.reason != null : r.reason == null));
+function envelope(x: unknown, value: Check): boolean {
+  return fields(x, {ok: v => v === true, value}) || fields(x, {ok: v => v === false,
+    reason: oneOf('invalid','unauthenticated','not-enabled','epoch-mismatch','unavailable')});
+}
+export function isTuOpenResult(x: unknown): x is TuOpenResult {
+  return envelope(x, v => fields(v, {exists: bool, state, epoch: nat, seq: nat, purgeFloor: nat, schemaVersion: int(1), settings: jsonObject}));
+}
+export function isTuPullResult(x: unknown): x is TuPullResult {
+  return envelope(x, v => fields(v, {state, epoch: int(1), seq: nat, next: nat, done: bool, purgeFloor: nat, rows, conflicts}) &&
+    Number(v.next) <= Number(v.seq) && v.done === (v.next === v.seq));
+}
+export function isTuApplyResult(x: unknown): x is TuApplyResult {
+  return envelope(x, v => fields(v, {epoch: int(1), seq: nat, results, changed: nullable(rows), pullNeeded: bool, conflicts}) &&
+    v.pullNeeded === (v.changed === null));
+}
+export function isTuLookupResult(x: unknown): x is TuLookupResult {
+  return envelope(x, v => v === null || fields(v, {results}));
+}

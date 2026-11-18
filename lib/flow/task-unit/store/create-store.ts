@@ -1,0 +1,282 @@
+import { groupValue } from '../model/groups';
+import { newCmdId, newDeviceId, newOpId, newTaskId } from '../model/ids';
+import { keyBetween } from '../model/sort-key';
+import type { TuOp, TuPutRow } from '../model/ops';
+import type { TuConsumedInput, TuHeldCommand, TuJournalEntry, TuSaveStatus, TuStore } from '../model/store-port';
+import type { TuTask, TuWhen } from '../model/types';
+import type { TuOpenValue } from '../model/wire';
+import { memoryDatabase, openTuDb, type Snapshot, type TuDatabase, type WriteKind } from './idb';
+import { journalKey, LineJournal, type TuStorage } from './line-journal';
+import { MemoryRows, value } from './memory-store';
+import { enqueue, freshOps, keepPending } from './outbox';
+import { resetGeneration, Sender, type TuTransport } from './sender';
+import { saveStatus } from './status';
+import { coordinate, type TabOptions } from './tabs';
+import { applyLocal } from './undo';
+
+export interface TuStoreOptions {
+  owner:string; transport?:TuTransport; open?:TuOpenValue; database?:TuDatabase;
+  indexedDB?:IDBFactory; storage?:TuStorage; tabs?:TabOptions;
+  now?:()=>number; online?:()=>boolean; wait?:(ms:number)=>Promise<void>;
+  autoSync?:boolean; persist?:()=>Promise<boolean>;
+}
+export interface TuActiveStore extends TuStore {
+  readonly account: {epoch:number;state:Snapshot['meta']['state']};
+  flush():Promise<void>;
+  close():void;
+}
+const equal=(a:unknown,b:unknown)=>a===b || JSON.stringify(a)===JSON.stringify(b);
+function browserStorage(): TuStorage | undefined {
+  try{return globalThis.localStorage;}catch{return undefined;}
+}
+function holdOld(s:Snapshot,ops:readonly TuOp[],at:number){
+  const cmdId=newCmdId();
+  s.held.set(cmdId,{cmdId,key:++s.meta.serial,ops:[...ops],heldAt:at,reason:'epoch-mismatch',previousEpoch:true});
+}
+function holdJournal(s:Snapshot,entries:Map<string,TuJournalEntry>){
+  for(const [key,e] of entries){
+    const memo=key.startsWith('memo:'),id=memo?key.slice(5):key;
+    const h={opId:newOpId(),id,at:e.at};
+    const op:TuOp=memo?{...h,kind:'task.set',base:e.base,group:'memo',value:{memo:e.text}}:
+      {...h,kind:'task.put',row:{...e.place,title:e.text}};
+    holdOld(s,[op],e.at);
+  }
+}
+export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStore>{
+  if(!options.owner.trim())throw new TypeError('owner');
+  const now=options.now ?? Date.now;
+  const online=options.online ?? (()=>globalThis.navigator?.onLine!==false);
+  let db=options.database;
+  if(!db) {try{db=await openTuDb(options.owner,options.indexedDB ?? globalThis.indexedDB);}
+    catch{db=memoryDatabase();}}
+  const database=db;
+  const storage=options.storage ?? browserStorage();
+  const journal=new LineJournal(journalKey(options.owner),storage);
+  const memory=new MemoryRows();
+  const opt=options.open;
+  let savedOld:Map<string,TuJournalEntry>|undefined;
+  let snapshot=await database.change('meta',s=>{
+    if(!s.meta.deviceId)s.meta.deviceId=newDeviceId();
+    if(opt){
+      if(s.meta.epoch && (s.meta.epoch!==opt.epoch || opt.purgeFloor>s.meta.cursor)){
+        resetGeneration(s,opt.epoch,'epoch-mismatch',now());
+        savedOld=journal.entries();holdJournal(s,savedOld);
+      }
+      if(opt.state==='moved' && s.meta.stop==='not-enabled')s.meta.stop=null;
+      if(opt.state!=='moved' && s.outbox.size){keepPending(s,'not-enabled',now(),true);s.meta.stop='not-enabled';}
+      s.meta.epoch=opt.epoch;s.meta.state=opt.state;
+    }
+  });
+  if(database.durable && savedOld)for(const [id,e] of savedOld)journal.clear(id,e);
+  memory.replace(snapshot,false);
+  let closed=false,writeFailed=false,reachable=online(),lastActivity=now(),activeEdit='',editSession='';
+  let sender:Sender | undefined;
+  const timers=new Map<string,ReturnType<typeof setTimeout>>();
+  const composing=new Set<string>(), consumed=new Map<string,TuJournalEntry>();
+  const listeners=new Set<()=>void>();
+  const pending=new Map<symbol,{ops:readonly TuOp[];edit?:string}>();
+  let held:readonly TuHeldCommand[]=[...snapshot.held.values()];
+  let status:TuSaveStatus={state:'saved',count:0};
+  const auto=options.autoSync!==false;
+  const refreshStatus=()=>{
+    const nextHeld=[...snapshot.held.values()];
+    const changedHeld=!equal(held,nextHeld);
+    if(changedHeld)held=nextHeld;
+    const next=saveStatus(writeFailed || !database.durable || !storage || journal.failed || !!snapshot.meta.stop,
+      held.length,memory.getConflicts().length,online()&&reachable,[...snapshot.outbox.values()],journal.entries().size + pending.size);
+    if(!equal(status,next)||changedHeld){status=next;listeners.forEach(fn=>fn());}
+  };
+  const show=(s:Snapshot,remote:boolean,owned?:ReadonlySet<string>)=>{
+    if(closed)return;
+    snapshot=s;
+    if(pending.size){
+      const projection={...s,rows:new Map(s.rows),meta:{...s.meta}};
+      for(const entry of pending.values())applyLocal(projection,entry.ops,now(),false);
+      memory.replace(projection,remote,owned);
+    } else memory.replace(s,remote,owned);
+    refreshStatus();
+  };
+  const tabOptions=options.tabs ?? {locks:globalThis.navigator?.locks,
+    channel:typeof window!=='undefined' && typeof BroadcastChannel==='function' ? name=>new BroadcastChannel(name) : undefined};
+  const tabs=await coordinate(options.owner,database,()=>{
+    if(!closed)void database.read().then(s=>{show(s,true);if(auto && s.outbox.size)sender?.schedule();}).catch(()=>{writeFailed=true;refreshStatus();});
+  },{...tabOptions,now});
+  const writable=()=>!closed && !tabs.readOnly && snapshot.meta.state==='moved';
+  async function write(kind:WriteKind,work:(s:Snapshot)=>void,localToken?:symbol):Promise<Snapshot>{
+    let ids:string[]=[];
+    let oldDrafts:Map<string,TuJournalEntry>|undefined;
+    try{
+      const s=await database.change(kind,state=>{
+        if(kind==='local')tabs.assertWriter(state);
+        const before=new Map(state.rows);
+        const generation=state.meta.generation;
+        work(state);
+        if(state.meta.generation!==generation){oldDrafts=journal.entries();holdJournal(state,oldDrafts);}
+        ids=[...new Set([...before.keys(),...state.rows.keys()])].filter(k=>before.get(k)!==state.rows.get(k));
+      });
+      if(database.durable && oldDrafts)for(const [id,e] of oldDrafts){journal.clear(id,e);stopTimer(id);composing.delete(id);}
+      if(localToken)pending.delete(localToken);
+      show(s,kind!=='local',kind==='local'?new Set(ids.filter(k=>k.startsWith('task:')).map(k=>k.slice(5))):undefined);
+      if(!closed && (kind!=='meta'||ids.length))tabs.changed(ids);
+      return s;
+    }catch(e){
+      if(localToken)pending.delete(localToken);
+      writeFailed=true;refreshStatus();throw e;
+    }
+  }
+  const stopTimer=(id:string)=>{clearTimeout(timers.get(id));timers.delete(id);};
+  async function commit(ops:readonly TuOp[],input?:TuConsumedInput,logUndo=true,edit?:string){
+    if(!writable())throw new Error('read-only');
+    if(!ops.length)throw new RangeError('command size');
+    const token=Symbol();
+    const generation=snapshot.meta.generation;
+    if(input){stopTimer(input.id);consumed.set(input.id,input.entry);}
+    pending.set(token,{ops,edit});
+    show(snapshot,false,new Set(ops.map(op=>op.id)));
+    try{
+      await write('local',s=>{
+        if(s.meta.generation!==generation){holdOld(s,ops,now());return;}
+        for(let i=0;i<ops.length;i+=500){
+          const chunk=ops.slice(i,i+500);
+          applyLocal(s,chunk,now(),logUndo,edit);
+          enqueue(s,chunk,now(),ops.length<=500);
+        }
+      },token);
+      if(input && database.durable)journal.clear(input.id,input.entry);
+    } finally {
+      if(input && equal(consumed.get(input.id),input.entry))consumed.delete(input.id);
+      refreshStatus();
+    }
+    if(auto)sender?.schedule();
+  }
+  const head=(id:string)=>({id,at:now(),opId:newOpId()});
+  const base=(id:string)=>memory.getTask(id)?.seq ?? 0;
+  async function saveInput(id:string,entry:TuJournalEntry,session?:string){
+    if(!writable()||equal(consumed.get(id),entry))return;
+    const memo=id.startsWith('memo:');
+    const generation=snapshot.meta.generation;
+    const taskId=memo?id.slice(5):id;
+    const lines=entry.text.replace(/\r\n?/g,'\n').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g,'').split('\n');
+    consumed.set(id,entry);
+    try {
+      await write('local',s=>{
+        if(s.meta.generation!==generation){holdJournal(s,new Map([[id,entry]]));return;}
+        const existing=value<TuTask>(s,'task',taskId);
+        if(memo){
+          const text=entry.text.replace(/\u0000/g,'') || null;
+          if(existing && existing.memo===text)return;
+          const op:TuOp={...head(taskId),kind:'task.set',base:entry.base,at:entry.at,group:'memo',value:{memo:text}};
+          applyLocal(s,[op],now(),true,session);enqueue(s,[op],now());return;
+        }
+        if(existing?.title===entry.text || (!existing && !entry.text))return;
+        const ops:TuOp[]=[];
+        if(existing)ops.push({...head(id),kind:'task.set',base:entry.base,at:entry.at,group:'title',value:{title:lines[0]}});
+        else if(lines[0])ops.push({...head(id),kind:'task.put',at:entry.at,row:{...entry.place,title:lines[0]}});
+        let order=entry.place.sort_key;
+        for(const title of lines.slice(1))if(title){
+          order=keyBetween(order,null,s.meta.deviceId.slice(-2)) ?? order;
+          ops.push({...head(newTaskId()),kind:'task.put',at:entry.at,row:{...entry.place,sort_key:order,title}});
+        }
+        for(let i=0;i<ops.length;i+=500) {
+          const chunk=ops.slice(i,i+500);
+          applyLocal(s,chunk,now(),true,session);enqueue(s,chunk,now());
+        }
+      });
+      if(database.durable)journal.clear(id,entry);
+    } finally {
+      if(equal(consumed.get(id),entry))consumed.delete(id);
+      refreshStatus();
+    }
+    if(auto)sender?.schedule();
+  }
+  const background=(p:Promise<unknown>)=>void p.catch(()=>{writeFailed=true;refreshStatus();});
+  if(options.transport && database.durable){
+    sender=new Sender({read:()=>database.read(),write,lead:work=>tabs.lead(work),online,composing:()=>composing.size>0,
+      now,wait:options.wait ?? (ms=>new Promise(resolve=>setTimeout(resolve,ms))),transport:options.transport,
+      network:ok=>{reachable=ok;refreshStatus();}});
+  }
+  function endEdit(id:string) {
+    stopTimer(id);composing.delete(id);
+    const e=journal.entries().get(id);
+    if(e)background(saveInput(id,e,activeEdit===id?editSession:undefined));
+    if(activeEdit===id){activeEdit='';editSession='';memory.end();}
+    if(auto)sender?.schedule();
+  }
+  const api:TuActiveStore={
+    get account(){return {epoch:snapshot.meta.epoch,state:snapshot.meta.state};},
+    get deviceId(){return snapshot.meta.deviceId;},get readOnly(){return !writable();},
+    getTask:memory.getTask,getTasks:memory.getTasks,getFolders:memory.getFolders,getDayRecords:memory.getDayRecords,
+    getConflicts:memory.getConflicts,subscribe:memory.subscribe,subscribeTask:memory.subscribeTask,
+    getStatus:()=>status,subscribeStatus(fn){listeners.add(fn);return ()=>{listeners.delete(fn);};},
+    getHeld:()=>held,async retryHeld(cmdId){
+      if(!writable())throw new Error('read-only');
+      await write('local',s=>{
+        const old=s.held.get(cmdId);if(!old)return;
+        // Previous-generation data remains copyable. Reusing an ID in a different generation may alter a different task.
+        if(old.previousEpoch)throw new Error('previous epoch');
+        const ops=freshOps(old.ops,now()).map(op=>{
+          const row=value<TuTask>(s,'task',op.id);
+          if(op.kind==='task.set' && row)return {...op,base:row.seq,value:groupValue(row,op.group)} as TuOp;
+          return 'base' in op && row?{...op,base:row.seq}:op;
+        });
+        s.held.delete(cmdId);s.meta.stop=null;applyLocal(s,ops,now(),false);enqueue(s,ops,now(),false);
+      });
+      if(auto)sender?.schedule();
+    },
+    putTask:(id,row:TuPutRow)=>commit([{...head(id),kind:'task.put',row}]),
+    setTitle:(id,title)=>commit([{...head(id),kind:'task.set',group:'title',base:base(id),value:{title}}],undefined,true,activeEdit===id?editSession:undefined),
+    setMemo:(id,memo)=>commit([{...head(id),kind:'task.set',group:'memo',base:base(id),value:{memo}}]),
+    setDone:(id,done,today)=>commit([{...head(id),kind:'task.set',group:'done',base:base(id),
+      value:{status:done?'done':'open',percent:done?100:0,done_on:done?today:null}}]),
+    setFolder:(id,folder_id)=>commit([{...head(id),kind:'task.set',group:'folder',base:base(id),value:{folder_id}}]),
+    moveTask:(id,to:TuWhen,sort_key,today)=>commit([{...head(id),kind:'task.move',to,sort_key,today,base:base(id)}]),
+    deleteTasks(ids){const deleteBatch=newCmdId();return commit(ids.map(id=>({...head(id),kind:'task.delete',base:base(id),deleteBatch})));},
+    restoreTasks:ids=>commit(ids.map(id=>({...head(id),kind:'task.restore'}))),
+    putFolder:(id,title,sort_key)=>commit([{...head(id),kind:'folder.put',row:{title,sort_key}}]),
+    resolveConflict:(id,choose,otherDevice)=>commit([{...head(id),kind:'conflict.resolve',choose,...(otherDevice?{otherDevice}:{})}]),
+    commitOps:commit, async undo(){
+      if(!writable())return;
+      if(activeEdit){const e=journal.entries().get(activeEdit);if(e)await saveInput(activeEdit,e,editSession);}
+      await write('local',s=>{
+        const back=s.meta.undo.at(-1);if(!back)return;
+        const ops=freshOps(back.ops,now()).map(op=>'base' in op?{...op,base:value<TuTask>(s,'task',op.id)?.seq ?? op.base}:op);
+        applyLocal(s,ops,now(),false);enqueue(s,ops,now(),false);s.meta.undo=s.meta.undo.slice(0,-1);
+      });if(auto)sender?.schedule();
+    },
+    beginEdit(id){lastActivity=now();if(activeEdit===id)return;if(activeEdit)endEdit(activeEdit);
+      activeEdit=id;editSession=newCmdId();memory.begin(id.startsWith('memo:')?id.slice(5):id);},
+    noteInput(id,entry,ime=false){
+      if(!writable())return;
+      lastActivity=now();journal.write(id,entry);stopTimer(id);
+      if(ime)composing.add(id);else composing.delete(id);
+      refreshStatus();
+      if(!ime){const session=activeEdit===id?editSession:undefined;timers.set(id,setTimeout(()=>{
+        timers.delete(id);if(!closed)background(saveInput(id,entry,session));
+      },400));}
+    },endEdit,async flush(){
+      if(closed)return;
+      if(writable())for(const [id,e] of journal.entries())if(!composing.has(id)){stopTimer(id);await saveInput(id,e,activeEdit===id?editSession:undefined);}
+      await sender?.flush();
+    },close(){
+      if(closed)return;closed=true;sender?.close();for(const timer of timers.values())clearTimeout(timer);
+      clearInterval(poll);tabs.close();listeners.clear();globalThis.removeEventListener?.('online',wake);
+      globalThis.removeEventListener?.('offline',offline);globalThis.document?.removeEventListener('visibilitychange',visible);
+      database.close();
+    },
+  };
+  const wake=()=>{lastActivity=now();reachable=online();refreshStatus();if(auto)sender?.schedule(0);};
+  const offline=()=>{reachable=false;refreshStatus();};
+  const visible=()=>{if(globalThis.document?.visibilityState==='visible')wake();};
+  const poll=auto && sender?setInterval(()=>{if(now()-lastActivity<600_000 && globalThis.document?.visibilityState!=='hidden')sender?.schedule(0);},20_000):undefined;
+  globalThis.addEventListener?.('online',wake);globalThis.addEventListener?.('offline',offline);
+  globalThis.document?.addEventListener('visibilitychange',visible);
+  if(writable())for(const [id,e] of journal.entries())await saveInput(id,e);
+  const persist=options.persist ?? (globalThis.navigator?.storage?.persist ? ()=>globalThis.navigator.storage.persist() : undefined);
+  if(persist && snapshot.meta.persisted===null && !tabs.readOnly) {
+    try{const r=await persist();snapshot=await database.change('meta',s=>{s.meta.persisted=r;});}catch{/* storage outcome is informational */}
+  }
+  refreshStatus();
+  if(auto)sender?.schedule(0);
+  return api;
+}
+export const createStore=createTuStore;

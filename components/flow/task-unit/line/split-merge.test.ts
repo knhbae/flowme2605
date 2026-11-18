@@ -1,0 +1,52 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import type { TuTask } from '../../../../lib/flow/task-unit/model/types';
+import type { TuPlace } from '../../../../lib/flow/task-unit/model/store-port';
+import { cleanInput, insertionKeys, mergePlan, splitPlan } from './split-merge';
+
+const place: TuPlace = {do_unit: 'day', do_date: '2099-06-01', folder_id: 'group', parent_id: 'parent', sort_key: 'E'};
+const source = {id: 'original', ...place, seq: 7, title: '세탁소 들르기', memo: '찾을 옷'} as TuTask;
+test('가운데 엔터는 원래 번호에 앞 제목만 쓰고, 같은 묶음에 다음 줄을 넣는다', () => {
+  const next = {...source, id:'neighbor', sort_key:'F'};
+  const result = splitPlan(source.id, source, ['세탁소', ' 들르기'], place, [next], 'ab', 7);
+  assert.equal(result.blank, null);
+  const [first, second] = result.ops;
+  assert.equal(first.kind, 'task.set');
+  if (first.kind !== 'task.set' || first.group !== 'title' || second.kind !== 'task.put') assert.fail();
+  assert.equal(first.id, source.id); assert.deepEqual(first.value, {title: '세탁소'});
+  assert.equal(second.row.title, ' 들르기'); assert.equal(second.row.parent_id, place.parent_id);
+  assert.equal(second.row.folder_id, place.folder_id); assert.equal(second.row.do_date, place.do_date);
+  assert.ok(place.sort_key < second.row.sort_key && second.row.sort_key < next.sort_key);
+  assert.equal(second.id, result.focusId);
+});
+test('끝 엔터는 빈 할 일을 저장하지 않고 포커스할 번호를 마련한다', () => {
+  const result = splitPlan(source.id, source, [source.title, ''], place, [], 'ab', 7);
+  assert.deepEqual(result.ops, []); assert.equal(result.blank?.after, source.id); assert.equal(result.blank?.id, result.focusId);
+});
+test('30줄과 1,001줄 붙여넣기를 한 번의 저장소 호출에 넣을 순서대로 만든다', () => {
+  for (const count of [30, 1001]) {
+    const titles = Array.from({length:count}, (_, i) => '합성 할 일 ' + i);
+    const result = splitPlan('draft', undefined, titles, place, [], 'ab', 0);
+    assert.equal(result.ops.length, count);
+    assert.deepEqual(result.ops.map(op => op.kind === 'task.put' && op.row.title), titles);
+    const keys = result.ops.map(op => op.kind === 'task.put' ? op.row.sort_key : '');
+    assert.ok(keys.every((key, i) => i === 0 || keys[i - 1] < key));
+  }
+});
+test('같은 순서 키인 이웃은 새 줄 뒤에 다시 놓는다', () => {
+  const {keys, reorder} = insertionKeys(1, 'E', [source, {...source, sort_key:'F'}], 'cd');
+  assert.equal(reorder.length, 1); const op = reorder[0];
+  if (op.kind !== 'task.set' || op.group !== 'order') assert.fail();
+  assert.ok('E' < keys[0] && keys[0] < op.value.sort_key && op.value.sort_key < 'F');
+});
+test('합치기는 두 작업을 함께 넣고, 메모·기록·하위 항목 보호 시 커서만 이동한다', () => {
+  const below = {...source, id:'below', title:'빵 사기'};
+  const above = {...source, title:'우유 사기'};
+  const result = mergePlan(above, below, below.title, false);
+  assert.equal(result.join, above.title.length);
+  assert.deepEqual(result.ops.map(op => op.kind), ['task.set', 'task.delete']);
+  assert.deepEqual(mergePlan(above, below, below.title, true), {ops:[], join:above.title.length});
+});
+test('클립보드 제어 글자는 제거하고 줄바꿈과 한글 자모를 보존한다', () => {
+  assert.equal(cleanInput('엄\u0000마\r\nㄱ\u001f'), '엄마\nㄱ');
+});

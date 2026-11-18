@@ -1,0 +1,157 @@
+import { decide, type TuDecisionContext } from '../model/conflict';
+import type { TuOp } from '../model/ops';
+import type { TuConflict, TuDayRecord, TuFolder, TuRows, TuTask } from '../model/types';
+import { rowKey, type Kind, type RowValue, type Snapshot, type StoredRow } from './idb';
+
+export function value<R extends RowValue>(s:Snapshot,kind:Kind,id:string): R | undefined {
+  return s.rows.get(rowKey(kind,id))?.value as R | undefined;
+}
+export function putValue(s:Snapshot,kind:Kind,id:string,row:RowValue,local:boolean) {
+  const key = rowKey(kind,id);
+  const old = s.rows.get(key);
+  const server = old?.local ? old.local.server : old?.value ?? null;
+  s.rows.set(key,{kind,id,value:row,local:local ? {server} : null});
+}
+export function localOp(s:Snapshot,op:TuOp,now:number) {
+  const getTask = (id:string)=>value<TuTask>(s,'task',id);
+  const conflict = op.kind==='conflict.resolve' ? value<TuConflict>(s,'conflict',op.id) : undefined;
+  const row = getTask(conflict?.entity_id ?? op.id);
+  const ctx: TuDecisionContext = {
+    seq: row?.seq ?? 0,getTask,getFolder:id=>value<TuFolder>(s,'folder',id),
+    getRecord:(id,day)=>value<TuDayRecord>(s,'record',id+'|'+day),
+    getMove:id=>{
+      const move = s.meta.undo.findLast(entry=>entry.move?.id===id)?.move;
+      return move ? {id:op.id,result:'applied',effect:move.effect} : undefined;
+    },
+  };
+  // Pending changes are overlaid on the most recent server values; stale base checks run on the server.
+  const local = 'base' in op ? {...op,base:Number.MAX_SAFE_INTEGER} : op;
+  const result = decide(row,local,s.meta.deviceId,now,conflict,ctx);
+  // A rejected command is still the user's local draft, including text over a server limit.
+  if(result.result==='rejected' && op.kind==='task.set' && row)putValue(s,'task',row.id,{...row,...op.value},true);
+  if((result.result==='rejected' || result.reason==='exists') && op.kind==='task.put'){
+    const shell=decide(null,{...op,row:{title:'',do_unit:'none',sort_key:'K'}},s.meta.deviceId,now,null,{seq:row?.seq??0}).row;
+    if(shell)putValue(s,'task',op.id,{...shell,...op.row,do_date:op.row.do_date ?? null,do_time:op.row.do_time ?? null},true);
+  }
+  if (op.kind==='task.move' && op.undoOf && result.reason==='undo-missing' && row) {
+    putValue(s,'task',row.id,{...row,...op.to,sort_key:op.sort_key},true);
+  }
+  if (result.row) putValue(s,'task',result.row.id,result.row,true);
+  for (const parent of result.ancestors ?? []) putValue(s,'task',parent.id,parent,true);
+  if (result.folder) putValue(s,'folder',result.folder.id,result.folder,true);
+  if (result.record) putValue(s,'record',result.record.task_id+'|'+result.record.day,result.record,true);
+  if (result.conflict && result.conflict.resolved_at) s.rows.delete(rowKey('conflict',result.conflict.id));
+  return result;
+}
+export function rebuild(s:Snapshot, rows:TuRows, conflicts:readonly TuConflict[], now:number) {
+  for (const [key,r] of s.rows) {
+    if (r.kind==='conflict' || (r.local && !r.local.server)) s.rows.delete(key);
+    else if (r.local?.server) s.rows.set(key,{...r,value:r.local.server,local:null});
+  }
+  for (const task of rows.tasks) putValue(s,'task',task.id,task,false);
+  for (const f of rows.folders) putValue(s,'folder',f.id,f,false);
+  for (const r of rows.dayRecords) putValue(s,'record',r.task_id+'|'+r.day,r,false);
+  for (const c of conflicts) {
+    putValue(s,'conflict',c.id,c,false);
+    const other = c.other.find(o=>o.d===s.meta.deviceId);
+    const task = value<TuTask>(s,'task',c.entity_id);
+    if (task && other) putValue(s,'task',task.id,{...task,...other.v},true);
+  }
+  const pending = [...s.outbox.values(),...[...s.held.values()].filter(q=>!q.previousEpoch)].sort((a,b)=>a.key-b.key);
+  for (const cmd of pending) for (const op of cmd.ops) localOp(s,op,now);
+}
+const emptyRecords: readonly TuDayRecord[] = [];
+const same = (a: unknown,b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b);
+const structuralFields = ['id','sort_key','parent_id','folder_id','do_unit','do_date','deleted_at'] as const;
+type Listener = () => void;
+function subscribe(list: Set<Listener>, fn: Listener) { list.add(fn); return ()=>{list.delete(fn);}; }
+
+export class MemoryRows {
+  private rows = new Map<string,StoredRow>();
+  private tasks = new Map<string,TuTask>();
+  private taskList: readonly TuTask[] = [];
+  private folders: readonly TuFolder[] = [];
+  private conflicts: readonly TuConflict[] = [];
+  private records = new Map<string,readonly TuDayRecord[]>();
+  private listeners = new Set<Listener>();
+  private rowListeners = new Map<string,Set<Listener>>();
+  private pinned = new Set<string>();
+  private waiting = new Map<string,StoredRow | undefined>();
+  readonly byDate = new Map<string,Set<string>>();
+  readonly byFolder = new Map<string,Set<string>>();
+  readonly byParent = new Map<string,Set<string>>();
+  getTask = (id:string)=>this.tasks.get(id);
+  getTasks = ()=>this.taskList;
+  getFolders = ()=>this.folders;
+  getConflicts = ()=>this.conflicts;
+  getDayRecords = (id:string)=>this.records.get(id) ?? emptyRecords;
+  subscribe = (fn:Listener)=>subscribe(this.listeners,fn);
+  subscribeTask = (id:string,fn:Listener)=>{
+    const list = this.rowListeners.get(id) ?? new Set<Listener>();
+    this.rowListeners.set(id,list);
+    const off=subscribe(list,fn);
+    return ()=>{off();if(!list.size)this.rowListeners.delete(id);};
+  };
+  begin(id:string) {
+    this.pinned.clear();
+    let key: string | null = id;
+    while (key && !this.pinned.has(key)) { this.pinned.add(key); key=this.tasks.get(key)?.parent_id ?? null; }
+  }
+  end() {
+    this.pinned.clear();
+    const changes = this.waiting;
+    this.waiting = new Map();
+    this.publish(changes,false);
+  }
+  replace(s:Snapshot,remote:boolean,owned?:ReadonlySet<string>) {
+    const changes = new Map<string,StoredRow | undefined>(s.rows);
+    for (const k of this.rows.keys()) if (!s.rows.has(k)) changes.set(k,undefined);
+    this.publish(changes,remote,owned);
+  }
+  private publish(changes:Map<string,StoredRow|undefined>,remote:boolean,owned?:ReadonlySet<string>) {
+    const notify = new Set<Listener>();
+    let layout=false, tasks=false, folders=false, conflicts=false, records=false;
+    for (const [key,r] of changes) {
+      const old = this.rows.get(key);
+      const kind = r?.kind ?? old?.kind, id = r?.id ?? old?.id;
+      if (!kind || !id) continue;
+      if ((remote || (owned && !owned.has(id))) && kind==='task' && this.pinned.has(id)) {
+        if (!same(old?.value,r?.value)) this.waiting.set(key,r);
+        else this.waiting.delete(key);
+        continue;
+      }
+      if(kind==='task' && owned?.has(id))this.waiting.delete(key);
+      if (same(old?.value,r?.value)) continue;
+      if (r) this.rows.set(key,r); else this.rows.delete(key);
+      if (kind==='task') {
+        const before = old?.value as TuTask | undefined, after = r?.value as TuTask | undefined;
+        tasks=true;
+        if (after) this.tasks.set(id,after); else this.tasks.delete(id);
+        if (!before || !after || structuralFields.some(k=>before[k]!==after[k])) {
+          layout=true;
+          for (const [index,field] of [[this.byDate,'do_date'],[this.byFolder,'folder_id'],[this.byParent,'parent_id']] as const) {
+            const prev=before?.[field] ?? '', next=after?.[field] ?? '';
+            if (before) { const ids=index.get(prev); ids?.delete(id); if (!ids?.size) index.delete(prev); }
+            if (after && !after.deleted_at) { const ids=index.get(next) ?? new Set<string>(); ids.add(id); index.set(next,ids); }
+          }
+        }
+        this.rowListeners.get(id)?.forEach(fn=>notify.add(fn));
+      } else if(kind==='folder') folders=true;
+      else if(kind==='conflict') conflicts=true;
+      else records=true;
+    }
+    if (tasks) this.taskList=[...this.tasks.values()];
+    if (folders) this.folders=[...this.rows.values()].filter(r=>r.kind==='folder').map(r=>r.value as TuFolder);
+    if (conflicts) this.conflicts=[...this.rows.values()].filter(r=>r.kind==='conflict').map(r=>r.value as TuConflict);
+    if (records) {
+      const grouped = new Map<string,TuDayRecord[]>();
+      for (const r of this.rows.values()) if (r.kind==='record') {
+        const v=r.value as TuDayRecord; if(v.deleted_at) continue;
+        const bucket=grouped.get(v.task_id) ?? []; bucket.push(v); grouped.set(v.task_id,bucket);
+      }
+      this.records=grouped;
+    }
+    if (layout||folders||conflicts||records) this.listeners.forEach(fn=>notify.add(fn));
+    notify.forEach(fn=>fn());
+  }
+}

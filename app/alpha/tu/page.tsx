@@ -1,0 +1,15 @@
+import type { Metadata } from 'next';
+import { notFound } from 'next/navigation';
+import { TuApp } from '@/components/flow/task-unit/TuApp';
+import TuBench from '@/components/flow/task-unit/line/bench';
+import { readAlphaAuthConfig } from '@/lib/flow/integrated-poc/alpha-auth/config';
+
+export const dynamic = 'force-dynamic';
+export const metadata: Metadata = {title:'오늘 · FlowMe', robots:{index:false,follow:false}};
+
+export default async function TuPage({searchParams}: {searchParams:Promise<Record<string,string|string[]|undefined>>}) {
+  if (process.env.FLOWME_ALPHA_TU !== 'enabled') notFound();
+  const {bench} = await searchParams;
+  if (typeof bench === 'string' && ['300','600','1000'].includes(bench)) return <TuBench count={Number(bench)} />;
+  return <TuApp config={readAlphaAuthConfig(process.env)} />;
+}

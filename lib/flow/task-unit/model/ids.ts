@@ -1,0 +1,16 @@
+function uuid(): string {
+  const rng = globalThis.crypto;
+  if (typeof rng.randomUUID === 'function') return rng.randomUUID();
+  const bytes = rng.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+  return [hex.slice(0, 8), hex.slice(8, 12), hex.slice(12, 16), hex.slice(16, 20), hex.slice(20)].join('-');
+}
+export const newTaskId = () => 'task-' + uuid();
+export const newFolderId = () => 'folder-' + uuid();
+export const newOpId = () => 'op-' + uuid();
+export const newCmdId = () => 'cmd-' + uuid();
+export const newBatchId = () => 'batch-' + uuid();
+export const newDeviceId = () => 'device-' + uuid();
+export const newConflictId = () => 'conflict-' + uuid();
