@@ -223,7 +223,7 @@ function Workspace({store,owner,signOut}:WorkspaceProps) {
         {!wide && !(tab==='folders' && folderId) && <button type="button" aria-label="설정" onClick={()=>setSettings(true)}>⚙</button>}
       </header>
       {store.readOnly && <p>이 탭에서는 읽을 수만 있습니다.</p>}
-      {syncVisible && <p role="status" className={styles.syncNotice}>{syncNotice.kind==='revived'?'다른 기기에서 지웠던 할 일입니다.':'다른 기기에서 나중에 고친 값을 남겼습니다.'}
+      {syncVisible && <p role="status" className={styles.syncNotice}>{syncNotice.kind==='folder-removed'?'폴더가 삭제되어 할 일을 폴더 없이 저장했습니다.':syncNotice.kind==='revived'?'다른 기기에서 지웠던 할 일입니다.':'다른 기기에서 나중에 고친 값을 남겼습니다.'}
         <button type="button" onClick={()=>setNoticeSeen(syncNotice.id)}>닫기</button></p>}
       {!store.readOnly && !actions.selecting && !actions.picking && <div className={styles.selectTools}><button type="button" onClick={actions.beginSelect}>여러 줄 고르기</button></div>}
       {tab==='today' && <>{(!desktop || editingDrawer) && panel && <section className={styles.periodDrawer} data-tu-pane="" aria-label="기간 목록"

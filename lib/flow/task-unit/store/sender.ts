@@ -1,7 +1,8 @@
 import type { TuBatch, TuOpResult } from '../model/ops';
-import type { TuRows } from '../model/types';
+import { recoverFolderCommands } from './folder-recovery';
+import type { TuFolder,TuRows } from '../model/types';
 import { isTuApplyResult, isTuLookupResult, isTuOpenResult, isTuPullResult, type TuOpenValue, type TuRequest } from '../model/wire';
-import type { Snapshot, WriteKind } from './idb';
+import type { Held,Queued,Snapshot, WriteKind } from './idb';
 import { completeReceipt, holdRejected, keepPending, nextBatch, supersedeHeld } from './outbox';
 import { putValue,rebuild } from './memory-store';
 
@@ -15,9 +16,12 @@ class AuthenticationRequired extends Error {}
 export function resetGeneration(s:Snapshot,epoch:number,reason:string,now:number) {
   keepPending(s,reason,now,true);
   for(const [id,h] of s.held) if(!h.previousEpoch)s.held.set(id,{...h,previousEpoch:true});
-  s.rows.clear();s.meta.cursor=0;s.meta.epoch=epoch;s.meta.generation++;s.meta.purgeFloor=0;s.meta.undo=[];s.meta.stop=null;
+  s.rows.clear();s.meta.cursor=0;s.meta.epoch=epoch;s.meta.generation++;s.meta.purgeFloor=0;s.meta.folderRedirects={};s.meta.undo=[];s.meta.stop=null;
 }
-export function acceptOpen(s:Snapshot,opened:TuOpenValue,now:number) {
+export function isSendStop(reason:string|null):reason is 'invalid'|'origin-denied'|'signing-config' {
+  return reason==='invalid' || reason==='origin-denied' || reason==='signing-config';
+}
+export function acceptOpen(s:Snapshot,opened:TuOpenValue,now:number,resume=false) {
   if (s.meta.epoch && (s.meta.epoch !== opened.epoch || opened.purgeFloor > Math.max(s.meta.cursor,s.meta.purgeFloor??0))) {
     resetGeneration(s,opened.epoch,'epoch-mismatch',now);
   }
@@ -32,7 +36,7 @@ export function acceptOpen(s:Snapshot,opened:TuOpenValue,now:number) {
       s.outbox.set(h.key,{key:h.key,cmdId:h.cmdId,ops:h.ops,createdAt:h.heldAt});
       s.held.delete(id);
     }
-    s.meta.stop=null;
+    if(!isSendStop(s.meta.stop)||resume)s.meta.stop=null;
   } else if (s.outbox.size) {
     keepPending(s,'not-enabled',now,true);
     s.meta.stop='not-enabled';
@@ -40,23 +44,37 @@ export function acceptOpen(s:Snapshot,opened:TuOpenValue,now:number) {
   s.meta.epoch=opened.epoch;
   s.meta.state=opened.exists ? opened.state : 'legacy';
 }
-function acknowledge(s:Snapshot,batch:TuBatch,results:TuOpResult[],now:number) {
+function acknowledge(s:Snapshot,batch:TuBatch,results:TuOpResult[],now:number,folders?:readonly TuFolder[]) {
   let index=0;
   const commandResults=new Map(batch.commands.map(cmd=>{
     const answers=results.slice(index,index+cmd.ops.length);index+=cmd.ops.length;return [cmd.cmdId,answers];
   }));
+  const rejected:{q:Queued;draft:Held}[]=[];
   for(const q of s.outbox.values()) if(q.batchId===batch.batchId) {
     const answers=commandResults.get(q.cmdId)??[];
     const failed=answers.find(r=>r.result==='rejected');
-    if(failed) holdRejected(s,q,failed.reason ?? 'internal',now);
+    if(failed){
+      const draft:Held={cmdId:q.cmdId,key:q.key,ops:q.ops,reason:failed.reason??'internal',heldAt:now};
+      s.held.set(q.cmdId,draft);s.outbox.delete(q.key);rejected.push({q,draft});
+    }
     else {
       for(const [i,answer] of answers.entries())if(answer.result==='kept-other'||answer.result==='revived'){
         s.meta.syncNotice={id:answer.opId,kind:answer.result,taskId:q.ops[i].id};
+      }
+      if(q.unfiled){
+        const i=q.ops.findIndex(o=>o.id===q.unfiled && (o.kind==='task.put' || o.kind==='task.set' && o.group==='folder'));
+        if(i>=0 && ['applied','noop','revived'].includes(answers[i]?.result))
+          s.meta.syncNotice={id:answers[i].opId,kind:'folder-removed',taskId:q.unfiled};
       }
       supersedeHeld(s,q);s.outbox.delete(q.key);
     }
   }
   s.meta.batch=null;
+  if(folders)recoverFolderCommands(s,folders,now);
+  // Coalescing a title before repairing its task's placement could move its create past another queued edit.
+  for(const {q,draft} of rejected)if(s.held.get(q.cmdId)===draft){
+    s.held.delete(q.cmdId);holdRejected(s,q,draft.reason,now);
+  }
 }
 export class Sender {
   private running?:Promise<void>;
@@ -105,7 +123,7 @@ export class Sender {
     if(reason==='unauthenticated')throw new AuthenticationRequired();
     if(reason==='unavailable')throw new Error('unavailable');
     await this.p.write('ack',s=>{
-      if(reason!=='invalid')keepPending(s,reason,this.p.now(),reason==='epoch-mismatch');
+      if(!isSendStop(reason))keepPending(s,reason,this.p.now(),reason==='epoch-mismatch');
       s.meta.stop=reason;
     });
   }
@@ -125,7 +143,10 @@ export class Sender {
           resetGeneration(s,v.epoch,'epoch-mismatch',this.p.now());s.meta.purgeFloor=v.purgeFloor;retry=true;return;
         }
         if(s.meta.cursor!==current.meta.cursor){retry=true;return;}
-        if(ack && v.done && s.meta.batch?.batchId===ack.batch.batchId) acknowledge(s,ack.batch,ack.results,this.p.now());
+        if(v.done){
+          if(ack && s.meta.batch?.batchId===ack.batch.batchId)acknowledge(s,ack.batch,ack.results,this.p.now(),v.rows.folders);
+          else if(!s.meta.batch){const count=s.outbox.size;recoverFolderCommands(s,v.rows.folders,this.p.now());if(s.outbox.size>count)this.requested=true;}
+        }
         rebuild(s,v.rows,v.conflicts,this.p.now());
         s.meta.cursor=v.next;s.meta.purgeFloor=v.purgeFloor;s.meta.state=v.state;
       });
@@ -142,7 +163,7 @@ export class Sender {
       if(this.closed)return;
       if(!isTuOpenResult(opened))throw new Error('open response');
       if(!opened.ok){await this.fail(opened.reason);this.recheck=false;return;}
-      state=await this.p.write('ack',s=>acceptOpen(s,opened.value,this.p.now()));
+      state=await this.p.write('ack',s=>acceptOpen(s,opened.value,this.p.now(),this.recheck));
       this.recheck=false;
     }
     if(state.meta.state!=='moved' || !state.meta.epoch || state.meta.stop || this.closed)return;
@@ -189,9 +210,9 @@ export class Sender {
                   s.outbox.delete(q.key);
                 }
                 s.meta.batch=null;
+                s.meta.stop='invalid';
               });
-              if(state.meta.stop)return;
-              continue;
+              return;
             }
             await this.fail(raw.reason);
             if(raw.reason==='epoch-mismatch')await this.pull();
@@ -203,7 +224,7 @@ export class Sender {
           if(v.changed===null){await this.pull({batch,results:v.results});}
           else await this.p.write('ack',s=>{
             if(s.meta.batch?.batchId!==batch.batchId)return;
-            acknowledge(s,batch,v.results,this.p.now());
+            acknowledge(s,batch,v.results,this.p.now(),v.changed?.folders);
             rebuild(s,v.changed ?? EMPTY,v.conflicts,this.p.now());
             s.meta.cursor=Math.max(s.meta.cursor,v.seq);
           });

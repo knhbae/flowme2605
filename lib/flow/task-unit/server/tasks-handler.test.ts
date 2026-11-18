@@ -55,7 +55,9 @@ test('V-01 feature-off returns an empty uncacheable 404 before reading or authen
 test('V-02 rejects absent, malformed and anonymous sessions and a mismatched origin', async () => {
   const {handle,paths} = mock({...fakeUser,is_anonymous:true});
   for (const token of ['', 'Bearer bad']) assert.equal((await handle(req({kind:'open'},token))).status,401);
-  assert.equal((await handle(req({kind:'open'},authorization,endpoint,{origin:'https://example.invalid'}))).status,400);
+  const denied=await handle(req({kind:'open'},authorization,endpoint,{origin:'https://example.invalid'}));
+  assert.equal(denied.status,400);
+  assert.deepEqual(await denied.json(),{ok:false,reason:'origin-denied'});
   assert.equal((await handle(req({kind:'open'},authorization,endpoint,{'content-type':'application/json-extra'}))).status,400);
   assert.deepEqual(paths,[]);
   assert.equal((await handle(req({kind:'open'}))).status,401);
@@ -120,6 +122,19 @@ test('V-05 / V-06 signs the exact canonical RPC text with owner and TU domain, k
   assert.deepEqual(await response.json(),{ok:false,reason:'not-enabled'});
   assert.deepEqual(paths,['/auth/v1/user','/rest/v1/rpc/flowme_tu_apply_v1']);
 });
+test('the authenticated apply reports missing or mismatched signing settings separately from malformed commands',async()=>{
+  const body={kind:'apply',batch:batch()};
+  const missing=createTuTasksHandler({...env,FLOWME_ALPHA_M3_SIGNING_KEY:undefined},async input=>{
+    assert.equal(new URL(String(input)).pathname,'/auth/v1/user'); return Response.json(fakeUser);
+  });
+  const first=await missing(req(body));
+  assert.equal(first.status,503);
+  assert.deepEqual(await first.json(),{ok:false,reason:'signing-config'});
+  const mismatch=mock(fakeUser,()=>({ok:false,reason:'signing-config'}));
+  const second=await mismatch.handle(req(body));
+  assert.deepEqual(await second.json(),{ok:false,reason:'signing-config'});
+});
+
 test('V-07 fails closed on an unrecognized RPC body or upstream transport errors', async () => {
   for (const body of [{kind:'open'},{kind:'pull',cursor:0,max:2},{kind:'lookup',batchId:'b'},{kind:'apply',batch:batch()}]) {
     const {handle} = mock(fakeUser,()=>({ok:true,value:{unknown:1},extra:true}));

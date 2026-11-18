@@ -1,3 +1,4 @@
+import { redirectedOps } from './folder-recovery';
 import { newBatchId, newCmdId, newOpId } from '../model/ids';
 import { TU_BATCH_TARGET_BYTES, TU_REQUEST_MAX_BYTES } from '../model/limits';
 import type { TuBatch, TuCommand, TuOp, TuOpResult } from '../model/ops';
@@ -11,18 +12,19 @@ const bytes = (value: unknown) => encoder.encode(JSON.stringify(value)).length;
 const createDraftReasons = new Set(['shape','id','parent-missing','parent-cycle','folder-missing','date','limit']);
 
 export function enqueue(s:Snapshot, ops:readonly TuOp[], now:number, merge = true): Queued {
-  const op = ops[0];
   if (!ops.length || ops.length > 500) throw new RangeError('command size');
+  const {ops:placed,unfiled}=redirectedOps(ops,s.meta.folderRedirects);
+  const op=placed[0];
   if (merge && ops.length === 1 && op.kind === 'task.set') {
     const previous = [...s.outbox.values()].reverse().find(cmd=>cmd.ops.some(o=>o.id===op.id));
     const old = previous?.ops[0];
     if (previous && !previous.batchId && previous.ops.length===1 && old?.kind==='task.set' && old.group===op.group) {
-      const combined = {...previous,ops:[{...op,base:old.base}]};
+      const combined = {...previous,unfiled,ops:[{...op,base:old.base}]};
       s.outbox.set(previous.key,combined);
       return combined;
     }
   }
-  const q = {key:++s.meta.serial,cmdId:newCmdId(),ops:[...ops],createdAt:now};
+  const q = {key:++s.meta.serial,cmdId:newCmdId(),ops:placed,createdAt:now,...(unfiled?{unfiled}:{})};
   s.outbox.set(q.key,q);
   return q;
 }

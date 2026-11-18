@@ -57,7 +57,9 @@ export function SaveBadge({store, open, setOpen}: {store: TuStore; open: boolean
     </div>}
     {open && <div className={styles.overlay} onClick={close}>
       <section className={styles.sheet} role="dialog" aria-label="저장 상태" onClick={event => event.stopPropagation()}>
-        <h2>{label}{count}</h2><p>{descriptions[status.state]}</p>
+        <h2>{label}{count}</h2><p>{status.stopped === 'invalid' ? '서버가 한 묶음을 받지 못해 전송을 멈췄습니다. 그 묶음은 아래에 보관했고, 나머지 변경은 이 기기에서 기다립니다.'
+          : status.stopped ? '서버 연결 설정을 확인해야 합니다. 바꾼 내용은 이 기기에 있습니다. 설정을 고친 뒤 다시 보내세요.'
+          : descriptions[status.state]}</p>
         {held.map(command => {
           const text = contents(command);
           return <div key={command.cmdId} className={styles.held}>
@@ -73,8 +75,8 @@ export function SaveBadge({store, open, setOpen}: {store: TuStore; open: boolean
             </div>
           </div>;
         })}
-        {((status.state === 'failed' && status.count === 0) || status.state === 'offline') && <button type="button"
-          onClick={() => { setRetryFailed(false); void store.retrySync().catch(() => setRetryFailed(true)); }}>다시 시도</button>}
+        {(status.stopped || (status.state === 'failed' && status.count === 0) || status.state === 'offline') && <button type="button"
+          onClick={() => { setRetryFailed(false); void store.retrySync().catch(() => setRetryFailed(true)); }}>{status.stopped ? '기다리는 변경 다시 보내기' : '다시 시도'}</button>}
         {status.state === 'failed' && status.count === 0 && <button type="button" onClick={() =>
           void copy(store.getTasks().filter(task => !task.deleted_at).map(task => [task.title,task.memo].filter(Boolean).join('\n')).join('\n'))
         }>글로 복사</button>}

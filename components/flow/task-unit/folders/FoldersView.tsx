@@ -7,6 +7,7 @@ import type { TuFolder, TuTask, TuWhen } from '../../../../lib/flow/task-unit/mo
 import { DateSheet } from '../line/DateSheet';
 import { FolderRepeats } from '../repeat/RepeatList';
 import type { RenderBlock } from '../today/DayBlock';
+import { useTaskActions } from '../actions/TaskActions';
 import { FolderForm } from './FolderForm';
 import { FolderIcon, folderColors } from './FolderIcon';
 import styles from '../today/TuToday.module.css';
@@ -36,9 +37,9 @@ function sourceLink(folder:TuFolder) {
   if(typeof url!=='string')return null;
   try {const parsed=new URL(url);return ['https:','http:'].includes(parsed.protocol)?parsed.href:null;}catch{return null;}
 }
-function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit}:Props & {folder:TuFolder;edit:()=>void}) {
+function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,remove}:Props & {folder:TuFolder;edit:()=>void;remove:(withTasks:boolean)=>void}) {
   const [extras,setExtras]=useState<TuWhen[]>([]), [past,setPast]=useState(false), [datePicker,setDatePicker]=useState(false);
-  const [deleting,setDeleting]=useState(false),[failed,setFailed]=useState(false);
+  const [deleting,setDeleting]=useState(false);
   const detail=useRef<HTMLElement>(null), initial=useRef(false);
   const summary=useMemo(()=>folderSummary(folder,tasks,day),[folder,tasks,day]);
   const groups=useMemo(()=>{
@@ -70,9 +71,6 @@ function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit}:P
       field?.focus();
     });
   }
-  async function remove(withTasks:boolean) {
-    try{await store.deleteFolder(folder.id,withTasks);open(null);}catch{setFailed(true);}
-  }
   const link=sourceLink(folder);
   return <section className={styles.folderDetail} ref={detail} data-tu-pane="" aria-label={folder.title}>
     <div className={styles.folderSticky}><button type="button" onClick={()=>open(null)}>‹ 내 폴더</button>
@@ -93,7 +91,6 @@ function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit}:P
     {deleting && <div className={styles.overlay}><section className={styles.sheet} role="dialog" aria-label="폴더 지우기"><h2>폴더 안의 할 일은 어떻게 할까요?</h2>
       <button type="button" onClick={()=>void remove(false)}>할 일은 폴더 없이 남기기</button><button type="button" onClick={()=>void remove(true)}>할 일도 같이 지우기</button>
       <button type="button" onClick={()=>setDeleting(false)}>취소</button></section></div>}
-    {failed && <p role="alert">폴더를 지우지 못했습니다.</p>}
     <FolderRepeats store={store} folderId={folder.id} today={day}/>
     {countPast>0 && <button type="button" aria-expanded={past} onClick={()=>setPast(!past)}>지난 일 {countPast}개</button>}
     {groups.map(when=>{
@@ -104,6 +101,8 @@ function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit}:P
 }
 export function FoldersView(props:Props) {
   const {store,folders,tasks,selected,open,day,wide}=props;
+  const {removeFolder}=useTaskActions();
+  const currentFolder=useRef(selected);currentFolder.current=selected;
   const [form,setForm]=useState<'new'|'edit'|null>(null),[completed,setCompleted]=useState(false),[grid,setGrid]=useState(true),[sort,setSort]=useState('순서');
   const folder=folders.find(row=>row.id===selected && !row.deleted_at);
   const list=useMemo(()=>{
@@ -138,7 +137,9 @@ export function FoldersView(props:Props) {
       {list.some(row=>row.summary.finished || row.summary.ended) && <><button type="button" onClick={()=>setCompleted(!completed)} aria-expanded={completed}>끝난 폴더</button>
         {completed && list.filter(row=>row.summary.finished || row.summary.ended).map(card)}</>}
     </section>
-    {folder && <FolderDetail key={folder.id} {...props} folder={folder} edit={()=>setForm('edit')}/>}
+    {folder && <FolderDetail key={folder.id} {...props} folder={folder} edit={()=>setForm('edit')} remove={async withTasks=>{
+      if(await removeFolder(folder.id,withTasks) && currentFolder.current===folder.id)open(null);
+    }}/>}
     {form && <FolderForm store={store} folder={form==='edit'?folder:undefined} open={open} close={()=>setForm(null)}/>}
   </div>;
 }

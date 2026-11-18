@@ -7,7 +7,7 @@ import type { TuJournalEntry, TuPlace, TuStore } from '../../../../lib/flow/task
 import type { TuTask,TuUnit } from '../../../../lib/flow/task-unit/model/types';
 import { fitText } from './auto-height';
 import { newTaskPlace } from '../../../../lib/flow/task-unit/actions/placement';
-import { deleteOp, insertionKeys, mergePlan, splitPlan } from './split-merge';
+import { deleteOp, insertionKeys, mergePlan, splitPlan, splitSiblingPlace } from './split-merge';
 import { TuLine, type LineActions } from './TuLine';
 
 export type LineGroup = Pick<TuPlace, 'do_date' | 'folder_id' | 'parent_id'> & {do_unit?:TuUnit};
@@ -91,22 +91,29 @@ export function TuLineList(props: TuLineListProps) {
       },
       split(id, el, parts, caret, where, entry) {
         const state = current.current;
+        const group=state.props.place;
+        const visibleDay=(!group.do_unit || group.do_unit==='day')?group.do_date:null;
+        const nextPlace=splitSiblingPlace(where,visibleDay);
         const index = state.visible.indexOf(id);
         const following = state.visible.slice(index + 1).map(other => store.getTask(other))
-          .filter((row): row is TuTask => !!row && !row.deleted_at && row.parent_id === where.parent_id &&
-            (!!where.parent_id || row.folder_id===where.folder_id && row.do_unit===where.do_unit && row.do_date===where.do_date));
+          .filter((row): row is TuTask => {
+            if(!row || row.deleted_at || row.parent_id!==nextPlace.parent_id)return false;
+            if(nextPlace.parent_id)return true;
+            const neighbor=splitSiblingPlace(rowPlace(row),visibleDay);
+            return neighbor.folder_id===nextPlace.folder_id && neighbor.do_unit===nextPlace.do_unit && neighbor.do_date===nextPlace.do_date;
+          });
         const row = store.getTask(id);
-        const result = splitPlan(id, row, parts, where, following, suffix, entry?.base ?? row?.seq ?? 0);
+        const result = splitPlan(id, row, parts, where, following, suffix, entry?.base ?? row?.seq ?? 0,nextPlace);
         el.value = parts[0]; fitText(el);
         flushSync(() => {
           commit(result.ops, id, entry);
           if (result.blank) {
             if (!following.length && state.props.showBlank) setTail(result.blank.id);
             setDraft(result.blank);
-          } else if (result.focusId !== id && !where.parent_id && (where.do_date !== state.props.place.do_date ||
-            where.folder_id !== state.props.place.folder_id)) {
+          } else if (result.focusId !== id && !nextPlace.parent_id && (nextPlace.do_date !== group.do_date ||
+            nextPlace.folder_id !== group.folder_id)) {
             // A split can finish while the destination day is outside the rendered date window.
-            setDraft({id:result.focusId, after:id, place:where});
+            setDraft({id:result.focusId, after:id, place:nextPlace});
           }
         });
         focus(result.focusId, caret);

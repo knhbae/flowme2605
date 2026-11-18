@@ -84,8 +84,9 @@ test('Fix 2 an invalid apply holds exactly its batch and never resends it after 
     await flushing;
     const saved=await f.database.read();
     assert.equal(saved.meta.batch,null);
-    assert.equal(saved.meta.stop,null);
-    assert.equal(saved.outbox.size,0);
+    assert.equal(saved.meta.stop,'invalid');
+    assert.deepEqual([...saved.outbox.values()].map(q=>q.ops),[[late]]);
+    assert.equal(store.getStatus().stopped,'invalid');
     assert.equal(saved.held.size,1);
     const [held]=store.getHeld();
     assert.equal(held.reason,'shape');
@@ -96,9 +97,43 @@ test('Fix 2 an invalid apply holds exactly its batch and never resends it after 
   const reopened=await f.start(transport);
   try {
     await reopened.flush();
+    assert.equal(requests.filter(r=>r.kind==='apply').length,1);
+    assert.equal(reopened.getStatus().stopped,'invalid');
+    await reopened.retrySync();
+    assert.equal((await f.database.read()).outbox.size,0);
+    assert.equal(reopened.getHeld().length,1);
     assert.equal(reopened.getTask(late.id)?.title,late.row.title);
     assert.deepEqual(requests.filter(r=>r.kind==='apply').map(r=>r.batch.commands.flatMap(c=>c.ops)),[[first,second],[late]]);
   } finally {reopened.close();}
+});
+
+for (const reason of ['origin-denied','signing-config'] as const) test('server setting '+reason+' keeps the batch through reload until explicit retry',async()=>{
+  const f=fixture(), recorded:TuRequest[]=[];
+  let fixed=false;
+  const transport:TuTransport=async req=>{
+    recorded.push(req);
+    return req.kind==='apply'&&!fixed?{ok:false,reason}:f.handle(req);
+  };
+  const item=put(newTaskId(),'설정 복구 뒤 보낼 줄');
+  const store=await f.start(transport);
+  try {
+    await store.commitOps([item]); await store.flush();
+    assert.equal(store.getStatus().stopped,reason);
+    assert.equal(store.getHeld().length,0);
+  } finally {store.close();}
+  fixed=true;
+  const next=await f.start(transport);
+  try {
+    await next.flush();
+    assert.equal(recorded.filter(r=>r.kind==='apply').length,1);
+    assert.equal(next.getStatus().stopped,reason);
+    await next.retrySync();
+    const submitted=recorded.filter(r=>r.kind==='apply');
+    assert.equal(submitted.length,2);
+    assert.deepEqual(submitted[0],submitted[1]);
+    assert.equal(next.getStatus().state,'saved');
+    assert.equal(next.getTask(item.id)?.title,item.row.title);
+  } finally {next.close();}
 });
 
 test('Fix 2 a title edited during a rejected create remains one copyable, retryable draft',async()=>{

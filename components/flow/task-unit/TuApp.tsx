@@ -8,7 +8,7 @@ import { CannotReachServer, createTuTransport } from './tu-transport';
 import { TuToday } from './today/TuToday';
 import styles from './today/TuToday.module.css';
 
-type Screen = {owner: string; kind:'loading'|'closed'|'failed'} | {owner:string;kind:'ready';store:TuActiveStore};
+type Screen = {owner: string; kind:'loading'|'closed'|'failed'|'settings'} | {owner:string;kind:'ready';store:TuActiveStore};
 
 export function TuApp({config}: {config:AlphaAuthConfig|null}) {
   const [owner,setOwner] = useState<string|null|undefined>(undefined);
@@ -46,7 +46,7 @@ export function TuApp({config}: {config:AlphaAuthConfig|null}) {
         if (!isTuOpenResult(result)) throw new Error('invalid-open');
         if (!result.ok) {
           if (result.reason === 'unavailable') throw new CannotReachServer();
-          setScreen({owner:id,kind:result.reason === 'not-enabled' ? 'closed' : 'failed'});
+          setScreen({owner:id,kind:result.reason === 'not-enabled' ? 'closed' : result.reason === 'origin-denied' || result.reason === 'signing-config' ? 'settings' : 'failed'});
           return;
         }
         if (!result.value.exists || result.value.state !== 'moved') {
@@ -79,8 +79,8 @@ export function TuApp({config}: {config:AlphaAuthConfig|null}) {
     const result=await getAlphaBrowserClient(config).auth.signOut({scope:'local'});
     if(result.error)throw result.error;
   }}/>;
-  return <main className={styles.gate}><p>{screen.kind === 'closed' ? '이 계정은 새 화면을 쓰지 않습니다.' : '할 일을 열지 못했습니다.'}</p>
-    {screen.kind === 'failed' && <button type="button" onClick={() => setRetry(n => n + 1)}>다시 시도</button>}
+  return <main className={styles.gate}><p>{screen.kind === 'closed' ? '이 계정은 새 화면을 쓰지 않습니다.' : screen.kind === 'settings' ? '서버 연결 설정을 확인한 뒤 다시 시도해 주세요. 이 기기에 보관한 내용은 그대로 있습니다.' : '할 일을 열지 못했습니다.'}</p>
+    {(screen.kind === 'failed' || screen.kind === 'settings') && <button type="button" onClick={() => setRetry(n => n + 1)}>다시 시도</button>}
     <a href="/alpha">FlowMe로 돌아가기</a>
   </main>;
 }

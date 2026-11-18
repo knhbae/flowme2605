@@ -1,3 +1,4 @@
+import { redirectedTaskFolder } from './folder-recovery';
 import { occurrenceKey,preferences, type Stage3Tables,type S3Kind,type TuRepeat,type TuOccurrence,type TuDayMemo,type TuPreferenceRow } from '../model/stage3';
 import { decide, type TuDecisionContext } from '../model/conflict';
 import type { TuOp } from '../model/ops';
@@ -15,6 +16,7 @@ export function putValue(s:Snapshot,kind:Kind,id:string,row:RowValue,local:boole
   s.rows.set(key,{kind,id,value:row,local:local ? {server} : null});
 }
 export function localOp(s:Snapshot,op:TuOp,now:number,undoContext?:Inverse) {
+  op=redirectedTaskFolder(op,s.meta.folderRedirects);
   const getTask = (id:string)=>value<TuTask>(s,'task',id);
   const conflict = op.kind==='conflict.resolve' ? value<TuConflict>(s,'conflict',op.id) : undefined;
   const row = getTask(conflict?.entity_id ?? op.id);
@@ -84,6 +86,11 @@ export function reapplyPending(s:Snapshot,now:number) {
 const emptyRecords: readonly TuDayRecord[] = [];
 const same = (a: unknown,b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b);
 const structuralFields = ['id','sort_key','parent_id','folder_id','do_unit','do_date','deleted_at'] as const;
+const textAndBookkeeping = new Set<keyof TuTask>(['title','memo','groups','seq','created_at','updated_at']);
+function sameTaskDetails(before:TuTask,after:TuTask) {
+  return (Object.keys(after) as (keyof TuTask)[]).every(field=>
+    textAndBookkeeping.has(field) || same(before[field],after[field]));
+}
 type Listener = () => void;
 function subscribe(list: Set<Listener>, fn: Listener) { list.add(fn); return ()=>{list.delete(fn);}; }
 
@@ -91,6 +98,7 @@ export class MemoryRows {
   private rows = new Map<string,StoredRow>();
   private tasks = new Map<string,TuTask>();
   private taskList: readonly TuTask[] = [];
+  private metadataChanged = false;
   private folders: readonly TuFolder[] = [];
   private conflicts: readonly TuConflict[] = [];
   private repeats:readonly TuRepeat[]=[];
@@ -106,11 +114,25 @@ export class MemoryRows {
   private rowListeners = new Map<string,Set<Listener>>();
   private pinned = new Set<string>();
   private waiting = new Map<string,StoredRow | undefined>();
+  private editing: string | null = null;
+  private finishing = new Map<string,Promise<void>>();
+  // Each list keeps its last published text while the editor reads the live task.
+  private listedBeforeEdit = new Map<string,TuTask>();
+  private generation?: number;
   readonly byDate = new Map<string,Set<string>>();
   readonly byFolder = new Map<string,Set<string>>();
   readonly byParent = new Map<string,Set<string>>();
   getTask = (id:string)=>this.tasks.get(id);
-  getTasks = ()=>this.taskList;
+  getTasks = ()=>{
+    // Commands also read the list for their base sequence. A bookkeeping-only
+    // ACK must be available on the next read without notifying every view.
+    if(this.metadataChanged)this.refreshTaskList();
+    return this.taskList;
+  };
+  private refreshTaskList() {
+    this.taskList=Array.from(this.tasks.values(),row=>this.listedBeforeEdit.get(row.id) ?? row);
+    this.metadataChanged=false;
+  }
   getFolders = ()=>this.folders;
   getConflicts = ()=>this.conflicts;
   getDayRecords = (id:string)=>this.records.get(id) ?? emptyRecords;
@@ -122,17 +144,36 @@ export class MemoryRows {
     return ()=>{off();if(!list.size)this.rowListeners.delete(id);};
   };
   begin(id:string) {
+    this.editing=id;
     this.pinned.clear();
     let key: string | null = id;
     while (key && !this.pinned.has(key)) { this.pinned.add(key); key=this.tasks.get(key)?.parent_id ?? null; }
   }
-  end() {
+  end(lastWrite?:Promise<void>) {
+    const id=this.editing;
+    this.editing=null;
+    if(id && lastWrite) {
+      this.finishing.set(id,lastWrite);
+      const release=()=>{
+        if(this.finishing.get(id)!==lastWrite)return;
+        this.finishing.delete(id);
+        if(this.listedBeforeEdit.has(id))this.publish(new Map(),false);
+      };
+      void lastWrite.then(release,release);
+    }
     this.pinned.clear();
     const changes = this.waiting;
     this.waiting = new Map();
     this.publish(changes,false);
   }
   replace(s:Snapshot,remote:boolean,owned?:ReadonlySet<string>) {
+    if(this.generation!==s.meta.generation) {
+      this.editing=null;
+      this.pinned.clear();
+      this.waiting.clear();
+      this.finishing.clear();
+      this.generation=s.meta.generation;
+    }
     const changes = new Map<string,StoredRow | undefined>(s.rows);
     for (const k of this.rows.keys()) if (!s.rows.has(k)) changes.set(k,undefined);
     this.publish(changes,remote,owned);
@@ -140,7 +181,7 @@ export class MemoryRows {
   private publish(changes:Map<string,StoredRow|undefined>,remote:boolean,owned?:ReadonlySet<string>) {
     const notify = new Set<Listener>();
     const extra=new Set<S3Kind>();
-    let layout=false, tasks=false, folders=false, conflicts=false, records=false;
+    let tasks=false, folders=false, conflicts=false, records=false;
     for (const [key,r] of changes) {
       const old = this.rows.get(key);
       const kind = r?.kind ?? old?.kind, id = r?.id ?? old?.id;
@@ -155,10 +196,15 @@ export class MemoryRows {
       if (r) this.rows.set(key,r); else this.rows.delete(key);
       if (kind==='task') {
         const before = old?.value as TuTask | undefined, after = r?.value as TuTask | undefined;
-        tasks=true;
         if (after) this.tasks.set(id,after); else this.tasks.delete(id);
+        if(!before || !after || !sameTaskDetails(before,after)) {
+          tasks=true;
+          this.listedBeforeEdit.delete(id);
+        } else if(this.editing===id || this.finishing.has(id)) {
+          if(!this.listedBeforeEdit.has(id))this.listedBeforeEdit.set(id,before);
+        } else if(before.title!==after.title || before.memo!==after.memo) tasks=true;
+        else this.metadataChanged=true;
         if (!before || !after || structuralFields.some(k=>before[k]!==after[k])) {
-          layout=true;
           for (const [index,field] of [[this.byDate,'do_date'],[this.byFolder,'folder_id'],[this.byParent,'parent_id']] as const) {
             const prev=before?.[field] ?? '', next=after?.[field] ?? '';
             if (before) { const ids=index.get(prev); ids?.delete(id); if (!ids?.size) index.delete(prev); }
@@ -176,7 +222,14 @@ export class MemoryRows {
     if(extra.has('occurrence'))this.occurrences=entries().flatMap(r=>r.kind==='occurrence'?[r.value as TuOccurrence]:[]);
     if(extra.has('dayMemo'))this.dayMemos=entries().flatMap(r=>r.kind==='dayMemo'?[r.value as TuDayMemo]:[]);
     if(extra.has('preferences'))this.settings=preferences(this.rows.get(rowKey('preferences','account'))?.value as TuPreferenceRow|undefined);
-    if (tasks || records || extra.size) this.taskList=[...this.tasks.values()];
+    for(const [id,listed] of this.listedBeforeEdit) {
+      if(this.editing===id || this.finishing.has(id))continue;
+      this.listedBeforeEdit.delete(id);
+      const live=this.tasks.get(id);
+      if(listed.title!==live?.title || listed.memo!==live?.memo)tasks=true;
+      else if(listed!==live)this.metadataChanged=true;
+    }
+    if (tasks || records || extra.size) this.refreshTaskList();
     if (folders) this.folders=[...this.rows.values()].filter(r=>r.kind==='folder').map(r=>r.value as TuFolder);
     if (conflicts) this.conflicts=[...this.rows.values()].filter(r=>r.kind==='conflict').map(r=>r.value as TuConflict);
     if (records) {
@@ -187,7 +240,7 @@ export class MemoryRows {
       }
       this.records=grouped;
     }
-    if (tasks||layout||folders||conflicts||records||extra.size) this.listeners.forEach(fn=>notify.add(fn));
+    if (tasks||folders||conflicts||records||extra.size) this.listeners.forEach(fn=>notify.add(fn));
     notify.forEach(fn=>fn());
   }
 }

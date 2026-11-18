@@ -3,31 +3,42 @@ import { createContext, useCallback, useContext, useEffect, useRef, useState, us
 import { batchTasks, checkCommand, continueTask, convertToFolder, detachTask, transferTasks, type Destination, type TransferMode } from '../../../../lib/flow/task-unit/actions/commands';
 import { localToday } from '../../../../lib/flow/task-unit/compute/dates';
 import { newOpId } from '../../../../lib/flow/task-unit/model/ids';
-import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
+import type { TuFolderUndoTarget, TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import { whenLabel } from '../line/DateSheet';
 import { LineMenu, type MenuAction } from '../today/LineMenu';
 import { MoveSheet } from '../today/MoveSheet';
 import { Toast } from '../today/Toast';
 import { dropTarget, listenGestures } from './gestures';
+import { deleteFolderForUndo,isFolderDeletionCurrent } from './folder-delete';
 import sheet from '../today/TuToday.module.css';
 import styles from './TaskActions.module.css';
 
 type Transfer={ids:readonly string[];mode:TransferMode;direct:boolean};
+type Notice={text:string;folderDelete?:TuFolderUndoTarget};
 type Controls={openMenu:(id:string)=>void;childOf:string|null;memoId:string|null;closeMemo:(id:string)=>void;
+  removeFolder:(id:string,withTasks:boolean)=>Promise<boolean>;
   beginSelect:()=>void;selecting:boolean;picking:boolean;selected:ReadonlySet<string>;moveGroup:(ids:readonly string[])=>void};
 const Context=createContext<Controls|null>(null);
 export function useOptionalTaskActions(){return useContext(Context);}
 export function useTaskActions(){const context=useContext(Context);if(!context)throw new Error('TaskActionsProvider');return context;}
+export function TaskActionToast({store,notice,dismiss,failed}: {store:TuStore;notice:Notice;dismiss:()=>void;failed:()=>void}){
+  const folders=useSyncExternalStore(store.subscribe,store.getFolders,store.getFolders);
+  const held=useSyncExternalStore(store.subscribeStatus,store.getHeld,store.getHeld);
+  const target=notice.folderDelete;
+  const current=!target || isFolderDeletionCurrent(target,folders,held);
+  useEffect(()=>{if(!current)dismiss();},[current,dismiss]);
+  return current?<Toast message={notice.text} dismiss={dismiss} undo={()=>{dismiss();void store.undo(target).catch(failed);}}/>:null;
+}
 export function TaskActionsProvider({store,children}:{store:TuStore;children:ReactNode}){
   const tasks=useSyncExternalStore(store.subscribe,store.getTasks,store.getTasks);
   const folders=useSyncExternalStore(store.subscribe,store.getFolders,store.getFolders);
   const [menu,setMenu]=useState<string|null>(null),[childOf,setChild]=useState<string|null>(null),[memoId,setMemo]=useState<string|null>(null);
   const [transfer,setTransfer]=useState<Transfer|null>(null),[selecting,setSelecting]=useState(false),[selected,setSelected]=useState<ReadonlySet<string>>(new Set());
   const [progress,setProgress]=useState<string|null>(null),[amount,setAmount]=useState(0);
-  const [lifted,setLifted]=useState<string|null>(null),[message,setMessage]=useState(''),[error,setError]=useState('');
+  const [lifted,setLifted]=useState<string|null>(null),[message,setMessage]=useState<Notice|null>(null),[error,setError]=useState('');
   const scope=useRef<HTMLDivElement>(null),busy=useRef(false);
-  const dismiss=useCallback(()=>setMessage(''),[]);
+  const dismiss=useCallback(()=>setMessage(null),[]);
   const task=tasks.find(r=>r.id===menu && !r.deleted_at);
   const current=transfer && tasks.find(r=>r.id===transfer.ids[0] && !r.deleted_at);
   useEffect(()=>{
@@ -42,8 +53,18 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
   async function run(make:()=>TuOp[],success:string){
     if(busy.current || store.readOnly)return;
     setError('');busy.current=true;
-    try{const ops=checkCommand(make());if(ops.length){await store.commitOps(ops);setMessage(success);}cancel();}
+    try{const ops=checkCommand(make());if(ops.length){await store.commitOps(ops);setMessage({text:success});}cancel();}
     catch(e){setError(e instanceof RangeError?e.message:'저장하지 못했습니다. 다시 시도해 주세요.');}
+    finally{busy.current=false;}
+  }
+  async function removeFolder(folderId:string,withTasks:boolean){
+    if(busy.current || store.readOnly)return false;
+    busy.current=true;dismiss();setError('');
+    try{
+      const folderDelete=await deleteFolderForUndo(store,folderId,withTasks);
+      setMessage({text:'이 기기에서 폴더를 지웠습니다.',folderDelete});
+      return true;
+    }catch{setError('폴더를 지우지 못했습니다.');return false;}
     finally{busy.current=false;}
   }
   function deliver(t:Transfer,d:Destination){
@@ -116,7 +137,7 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     void run(()=>[{kind:'record.put',id:row.id,base:row.seq,opId:newOpId(),at:Date.now(),day:localToday(),percent:amount}],
       '진행률 '+amount+'%를 저장했습니다.');
   }
-  return <Context.Provider value={{openMenu,childOf,memoId,closeMemo:id=>setMemo(old=>old===id?null:old),selecting,picking:!!transfer?.direct,selected,
+  return <Context.Provider value={{openMenu,childOf,memoId,removeFolder,closeMemo:id=>setMemo(old=>old===id?null:old),selecting,picking:!!transfer?.direct,selected,
     beginSelect:()=>{if(!store.readOnly){cancel();setSelecting(true);}},moveGroup:ids=>start(ids)}}>
     <div ref={scope} className={styles.scope} onClickCapture={capture} data-tu-selecting={selecting || undefined}
       data-tu-picking={transfer?.direct || undefined}
@@ -142,7 +163,8 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
           <button type="button" onClick={setPercent} disabled={!Number.isInteger(amount)||amount<0||amount>100}>저장</button><button type="button" onClick={cancel}>닫기</button>
         </section></div>}
       </div>
-      {message && <Toast message={message} dismiss={dismiss} undo={()=>{dismiss();void store.undo().catch(()=>setError('되돌리지 못했습니다.'));}}/>}
+      {message && <TaskActionToast key={message.folderDelete?.deleteBatch} store={store} notice={message} dismiss={dismiss}
+        failed={()=>setError('되돌리지 못했습니다.')}/>}
       {error && <div role="alert" className={styles.error} data-tu-action-bar="">{error} <button type="button" onClick={()=>setError('')}>닫기</button></div>}
     </div>
   </Context.Provider>;

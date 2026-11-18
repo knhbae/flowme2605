@@ -3,10 +3,10 @@ import type { TuFolderPatch, TuOp, TuPutRow } from './ops';
 import type { TuConflict, TuDayRecord, TuFolder, TuTask, TuUnit, TuWhen } from './types';
 
 export type TuPlace = { do_unit: TuUnit; do_date: string | null; do_time?:string|null; due_date?:string|null; folder_id: string | null; parent_id: string | null; sort_key: string };
-export type TuSyncNotice = {id:string;kind:'kept-other'|'revived';taskId:string};
+export type TuSyncNotice = {id:string;kind:'kept-other'|'revived'|'folder-removed';taskId:string};
 export type TuJournalEntry = { text: string; caret: number; base: number; at: number; place: TuPlace };
 export type TuSaveState = 'saved' | 'saving' | 'offline' | 'failed' | 'conflict';
-export type TuSaveStatus = { state: TuSaveState; count: number };
+export type TuSaveStatus = { state: TuSaveState; count: number; stopped?:'invalid'|'origin-denied'|'signing-config' };
 export type TuHeldCommand = {
   cmdId: string; ops: TuOp[]; reason: string; heldAt: number; previousEpoch?: boolean; superseded?: string[];
   supersededFields?:Record<string,string[]>;
@@ -24,6 +24,7 @@ export function activeHeldOps(command: TuHeldCommand): TuOp[] {
   });
 }
 export type TuConsumedInput = { id: string; entry: TuJournalEntry };
+export type TuFolderUndoTarget = {folderId:string;deleteBatch:string};
 export type TuUnsubscribe = () => void;
 
 /** Commands change the in-memory view immediately and report the local transaction's completion.
@@ -69,12 +70,12 @@ export interface TuStore {
   setProgress(id:string,percent:number,day:string):Promise<void>;
   putFolder(id: string, title: string, sortKey: string, properties?:Omit<TuFolderPatch,'title'|'sort_key'>): Promise<void>;
   updateFolder(id:string,patch:TuFolderPatch):Promise<void>;
-  deleteFolder(id:string,withTasks:boolean):Promise<void>;
+  deleteFolder(id:string,withTasks:boolean,deleteBatch?:string):Promise<void>;
   restoreFolder(id:string):Promise<void>;
   resolveConflict(id: string, choose: 'kept' | 'other' | 'both', otherDevice?: string): Promise<void>;
   /** Split, merge, paste and folder creation share one local transaction, split into wire commands of at most 500 ops. */
   commitOps(ops: readonly TuOp[], consumedInput?: TuConsumedInput): Promise<void>;
-  undo(): Promise<void>;
+  undo(folderDelete?:TuFolderUndoTarget): Promise<void>;
   beginEdit(id: string): void;
   /** The journal key for a memo input is 'memo:' + its task id. */
   noteInput(id: string, entry: TuJournalEntry, composing?: boolean): void;

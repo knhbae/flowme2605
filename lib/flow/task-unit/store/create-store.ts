@@ -5,13 +5,13 @@ import { clipTuText, TU_TITLE_LIMIT } from '../model/limits';
 import { keyBetween } from '../model/sort-key';
 import type { TuOp, TuPutOp, TuPutRow } from '../model/ops';
 import { activeHeldOps, type TuConsumedInput, type TuHeldCommand, type TuJournalEntry, type TuSaveStatus, type TuStore } from '../model/store-port';
-import type { TuTask, TuWhen } from '../model/types';
+import type { TuFolder, TuTask, TuWhen } from '../model/types';
 import type { TuOpenValue } from '../model/wire';
 import { memoryDatabase, openTuDb, rowKey, type Snapshot, type TuDatabase, type WriteKind } from './idb';
 import { journalKey, LineJournal, type TuStorage } from './line-journal';
 import { MemoryRows, reapplyPending, value } from './memory-store';
 import { enqueue, freshOps } from './outbox';
-import { acceptOpen, Sender, type TuTransport } from './sender';
+import { acceptOpen, isSendStop, Sender, type TuTransport } from './sender';
 import { saveStatus } from './status';
 import { coordinate, type TabOptions } from './tabs';
 import { applyLocal } from './undo';
@@ -84,6 +84,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
   let sender:Sender | undefined;
   const timers=new Map<string,ReturnType<typeof setTimeout>>();
   const composing=new Set<string>(), consumed=new Map<string,TuJournalEntry>();
+  const inputWrites=new Map<string,{entry:TuJournalEntry;promise:Promise<void>}>();
   const listeners=new Set<()=>void>();
   const pending=new Map<symbol,{ops:readonly TuOp[];journalCreate?:TuPutOp}>();
   let held:readonly TuHeldCommand[]=[...snapshot.held.values()];
@@ -99,6 +100,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     const next=saveStatus(writeFailed || network==='auth' || !database.durable || !storage || journal.failed || !!snapshot.meta.stop,
       held.filter(h=>h.source || activeHeldOps(h).length).length,memory.getConflicts().length,online(),
       [...snapshot.outbox.values()],journal.entries().size + pending.size,network==='offline');
+    if(isSendStop(snapshot.meta.stop))next.stopped=snapshot.meta.stop;
     const nextNotice=snapshot.meta.syncNotice?.id===initialNotice?null:snapshot.meta.syncNotice??null;
     const noticeChanged=notice?.id!==nextNotice?.id;
     if(noticeChanged)notice=nextNotice;
@@ -186,8 +188,17 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
   }
   const head=(id:string)=>({id,at:now(),opId:newOpId()});
   const base=(id:string)=>memory.getTask(id)?.seq ?? 0;
-  async function saveInput(id:string,entry:TuJournalEntry,session?:string){
-    if(!writable()||equal(consumed.get(id),entry))return;
+  function saveInput(id:string,entry:TuJournalEntry,session?:string):Promise<void>{
+    const writing=inputWrites.get(id);
+    if(writing && equal(writing.entry,entry))return writing.promise;
+    if(!writable()||equal(consumed.get(id),entry))return Promise.resolve();
+    const promise=persistInput(id,entry,session).finally(()=>{
+      if(inputWrites.get(id)?.promise===promise)inputWrites.delete(id);
+    });
+    inputWrites.set(id,{entry,promise});
+    return promise;
+  }
+  async function persistInput(id:string,entry:TuJournalEntry,session?:string){
     const memo=id.startsWith('memo:');
     const generation=snapshot.meta.generation;
     const taskId=memo?id.slice(5):id;
@@ -256,8 +267,9 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
   function endEdit(id:string) {
     stopTimer(id);composing.delete(id);
     const e=journal.entries().get(id);
-    if(e)background(saveInput(id,e,activeEdit===id?editSession:undefined));
-    if(activeEdit===id){activeEdit='';editSession='';memory.end();}
+    const lastWrite=e?saveInput(id,e,activeEdit===id?editSession:undefined):undefined;
+    if(lastWrite)background(lastWrite);
+    if(activeEdit===id){activeEdit='';editSession='';memory.end(lastWrite);}
     if(auto)sender?.schedule();
   }
   const api:TuActiveStore={
@@ -287,7 +299,8 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
         });
         s.held.delete(cmdId);applyLocal(s,ops,now(),false);enqueue(s,ops,now(),false);
       });
-      if(auto)sender?.schedule();
+      if(isSendStop(snapshot.meta.stop))await sender?.retry();
+      else if(auto)sender?.schedule();
     },
     async discardHeld(cmdId){
       if(!writable())throw new Error('read-only');
@@ -311,21 +324,37 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     setProgress:(id,percent,day)=>commit([{...head(id),kind:'record.put',base:base(id),day,percent}]),
     putFolder:(id,title,sort_key,properties)=>commit([{...head(id),kind:'folder.put',row:{...properties,title,sort_key}}]),
     updateFolder:(id,patch)=>commit([{...head(id),kind:'folder.set',base:snapshot.meta.cursor,value:patch}]),
-    deleteFolder:(id,withTasks)=>commit([{...head(id),kind:'folder.delete',base:snapshot.meta.cursor,withTasks,deleteBatch:newCmdId()}]),
+    async deleteFolder(id,withTasks,deleteBatch){
+      if(deleteBatch && !database.durable)throw new Error('폴더 삭제를 이 기기에 저장할 수 없습니다.');
+      try{await commit([{...head(id),kind:'folder.delete',base:snapshot.meta.cursor,withTasks,deleteBatch:deleteBatch??newCmdId()}]);}
+      catch(e){show(snapshot,false);throw e;}
+    },
     restoreFolder:id=>commit([{...head(id),kind:'folder.restore'}]),
     resolveConflict:(id,choose,otherDevice)=>commit([{...head(id),kind:'conflict.resolve',choose,...(otherDevice?{otherDevice}:{}),
       ...(choose==='both' && memory.getConflicts().find(c=>c.id===id)?.grp!=='memo'?{copyId:newTaskId()}:{})}]),
-    commitOps:commit, async undo(){
-      if(!writable())return;
+    commitOps:commit, async undo(folderDelete){
+      if(!writable()){if(folderDelete)throw new Error('읽기 전용입니다.');return;}
       if(activeEdit){const e=journal.entries().get(activeEdit);if(e)await saveInput(activeEdit,e,editSession);}
+      let applied=false;
       await write('local',s=>{
-        const back=s.meta.undo.at(-1);if(!back)return;
+        let index=s.meta.undo.length-1;
+        if(folderDelete){
+          const {folderId,deleteBatch}=folderDelete;
+          const folder=value<TuFolder>(s,'folder',folderId);
+          if(!folder?.deleted_at || folder.delete_batch!==deleteBatch)return;
+          if([...s.held.values()].some(c=>activeHeldOps(c).some(op=>op.kind==='folder.delete' && op.deleteBatch===deleteBatch)))return;
+          index=s.meta.undo.findLastIndex(entry=>entry.ops.length===1 && entry.ops[0].kind==='folder.restore' &&
+            entry.ops[0].id===folderId && entry.ops[0].deleteBatch===deleteBatch);
+        }
+        const back=s.meta.undo[index];if(!back)return;
         const ops=freshOps(back.ops,now());
         applyLocal(s,ops,now(),false);
         const q=enqueue(s,ops,now(),false);
         if(back.moves||back.move||back.progress||back.resolutions||back.s3)s.outbox.set(q.key,{...q,undoContext:{...back,ops:[]}});
-        s.meta.undo=s.meta.undo.slice(0,-1);
-      });if(auto)sender?.schedule();
+        s.meta.undo=s.meta.undo.filter((_,i)=>i!==index);applied=true;
+      });
+      if(folderDelete && !applied)throw new Error('이 삭제는 되돌릴 수 없습니다.');
+      if(auto)sender?.schedule();
     },
     beginEdit(id){lastActivity=now();if(activeEdit===id)return;if(activeEdit)endEdit(activeEdit);
       activeEdit=id;editSession=newCmdId();memory.begin(id.startsWith('memo:')?id.slice(5):id);},

@@ -5,7 +5,7 @@ import { TU_REASONS, type TuBatch, type TuOp, type TuOpResult } from './ops';
 import type { TuAccountMode, TuConflict, TuDayRecord, TuFolder, TuGroup, TuJsonObject, TuRows, TuTask } from './types';
 
 export type { TuBatch, TuCommand, TuOp, TuOpResult } from './ops';
-export type TuFailureReason = 'invalid' | 'unauthenticated' | 'not-enabled' | 'epoch-mismatch' | 'unavailable';
+export type TuFailureReason = 'invalid' | 'origin-denied' | 'signing-config' | 'unauthenticated' | 'not-enabled' | 'epoch-mismatch' | 'unavailable';
 export type TuResult<T> = { ok: true; value: T } | { ok: false; reason: TuFailureReason };
 export type TuOpenValue = {
   exists: boolean; state: TuAccountMode; epoch: number; seq: number; purgeFloor: number;
@@ -215,7 +215,7 @@ const results = array(r => fields(r, {opId: token, result: oneOf('applied','noop
   {reason: nullable(oneOf(...TU_REASONS)), conflictId: id}) && (r.result === 'rejected' ? r.reason != null : r.reason == null));
 function envelope(x: unknown, value: Check): boolean {
   return fields(x, {ok: v => v === true, value}) || fields(x, {ok: v => v === false,
-    reason: oneOf('invalid','unauthenticated','not-enabled','epoch-mismatch','unavailable')});
+    reason: oneOf('invalid','origin-denied','signing-config','unauthenticated','not-enabled','epoch-mismatch','unavailable')});
 }
 export function isTuOpenResult(x: unknown): x is TuOpenResult {
   return envelope(x, v => fields(v, {exists: bool, state, epoch: nat, seq: nat, purgeFloor: nat, schemaVersion: int(1), settings: jsonObject}));

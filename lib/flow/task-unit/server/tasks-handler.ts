@@ -38,8 +38,8 @@ export function createTuTasksHandler(env: Env, fetcher: typeof fetch = fetch) {
     const config = memory ? null : readAlphaAuthConfig(env);
     if (!memory && !config) return failure('unavailable', 503);
     if (request.method !== 'POST' || url.search ||
-        request.headers.get('content-type')?.split(';',1)[0].trim().toLowerCase() !== 'application/json' ||
-        !(memory ? localFixtureOrigin(env,url,request) : alphaRequestOrigin(config!,request))) return failure('invalid', 400);
+        request.headers.get('content-type')?.split(';',1)[0].trim().toLowerCase() !== 'application/json') return failure('invalid', 400);
+    if (!(memory ? localFixtureOrigin(env,url,request) : alphaRequestOrigin(config!,request))) return failure('origin-denied',400);
     const authorization = request.headers.get('authorization');
     if (!authorization || !/^Bearer [A-Za-z0-9_.-]{20,8192}$/.test(authorization)) return failure('unauthenticated',401);
     const fixture = localOwner.exec(authorization);
@@ -69,7 +69,7 @@ export function createTuTasksHandler(env: Env, fetcher: typeof fetch = fetch) {
         case 'pull': args = {cursor_seq:body.cursor, max_rows:body.max}; break;
         case 'apply': {
           const key = env.FLOWME_ALPHA_M3_SIGNING_KEY;
-          if (!key || !/^[0-9a-f]{64}$/.test(key)) return failure('unavailable',503);
+          if (!key || !/^[0-9a-f]{64}$/.test(key)) return failure('signing-config',503);
           const batchText = canonicalJson(body.batch);
           if (Buffer.byteLength(batchText) > TU_REQUEST_MAX_BYTES) return failure('invalid',400);
           args = {batch_text:batchText, proof:signTuBatch(user.id,batchText,key)};

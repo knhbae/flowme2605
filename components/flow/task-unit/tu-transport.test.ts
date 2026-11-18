@@ -39,6 +39,17 @@ test('Fix 1 a refreshed session for another owner never sends the request',async
   assert.equal(sent,1);
 });
 
+test('Origin and signing configuration stop responses do not refresh the session or enter network retry',async()=>{
+  for (const [status,reason] of [[400,'origin-denied'],[503,'signing-config']] as const) {
+    let calls=0;
+    const auth={getSession:async()=>session('fixture'),refreshSession:async()=>{assert.fail('unexpected session refresh');}} as unknown as Auth;
+    const send=createTuTransport(auth,'synthetic-owner',new AbortController().signal,()=>true,async()=>{
+      calls++;return Response.json({ok:false,reason},{status});
+    });
+    assert.deepEqual(await send({kind:'open'}),{ok:false,reason});assert.equal(calls,1);
+  }
+});
+
 for (const method of ['getSession','refreshSession'] as const) {
   test('Fix 2 ' + method + ' separates retryable failures from an expired session',async()=>{
     for (const error of [new AuthRetryableFetchError('synthetic',503), new AuthApiError('synthetic',0,undefined),

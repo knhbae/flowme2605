@@ -23,17 +23,23 @@ export function deleteOp(row: TuTask): TuOp {
   return {kind: 'task.delete', id: row.id, base: row.seq, deleteBatch: newBatchId(), opId: newOpId(), at: Date.now()};
 }
 
+/** The deadline-only source keeps its stored placement. New siblings belong to the day where Enter was pressed. */
+export function splitSiblingPlace(source:TuPlace,visibleDay?:string|null):TuPlace {
+  const projected=visibleDay && !source.parent_id && source.do_unit==='none' && !source.do_date && source.due_date===visibleDay;
+  const next=newTaskPlace(projected?{...source,do_unit:'day',do_date:visibleDay,do_time:null}:{...source,do_time:null});
+  delete next.due_date;
+  if(!next.parent_id)delete next.do_time;
+  return next;
+}
+
 export function splitPlan(id: string, row: TuTask | undefined, parts: string[], place: TuPlace,
-  following: readonly TuTask[], suffix: string, base: number) {
+  following: readonly TuTask[], suffix: string, base: number, nextPlace=splitSiblingPlace(place)) {
   const edited = titleOp(id, row, parts[0], place, base);
   const tail = parts.slice(1);
   const lastBlank = tail.at(-1) === '';
   const titles = tail.filter(Boolean);
   const {keys, reorder} = insertionKeys(titles.length + Number(lastBlank), place.sort_key, following, suffix);
   const ops: TuOp[] = [...reorder];
-  const nextPlace=newTaskPlace({...place,do_time:null});
-  delete nextPlace.due_date;
-  if(!nextPlace.parent_id)delete nextPlace.do_time;
   if (edited) ops.push(edited);
   let after = id;
   for (const [index, title] of titles.entries()) {
