@@ -5,7 +5,8 @@ import { createTuStore,type TuActiveStore } from '../store/create-store';
 import { memoryDatabase } from '../store/idb';
 import { TuMemoryBackend } from '../server/memory-backend';
 import { localToday } from '../compute/dates';
-import { createFromLine, detachOccurrence, draftFromLine, getDraft, occurrenceOf, remainingEnd, setOccurrence, shiftedRule, splitSeries, stopSeries } from './commands';
+import { showDeletedRepeat,trashRows } from '../compute/trash';
+import { createFromLine, detachOccurrence, detachOps, draftFromLine, getDraft, occurrenceOf, remainingEnd, setOccurrence, shiftedRule, splitSeries, stopSeries } from './commands';
 import { projectRepeats } from './projection';
 import { occurrencesBetween } from './engine';
 import type { TuRequest } from '../model/wire';
@@ -22,6 +23,40 @@ async function fixture(work:(s:TuActiveStore,requests:TuRequest[])=>Promise<void
   try{await work(s,requests);}finally{s.close();}
 }
 async function settle(s:TuActiveStore){await s.flush();assert.deepEqual(s.getHeld().map(r=>[r.reason,r.ops.map(o=>o.kind)]),[]);}
+test('today checked before splitting keeps the same row id, time, and single completed record after rechecking',async()=>{
+  await fixture(async s=>{
+    const id=newTaskId();await createFromLine(s,id,draftFromLine(s,id,'오늘 할 일',place,today));await settle(s);
+    const r=s.getRepeats()[0];await setOccurrence(s,r,today,{status:'done'});await settle(s);
+    await splitSeries(s,r,today,{...getDraft(r),start_date:today,time:'13:20'});await settle(s);
+    const rows=()=>projectRepeats(s.getRepeats(),s.getOccurrences(),today,today,today);
+    assert.equal(rows().length,1);assert.equal(rows()[0].repeat.id,r.id);assert.equal(rows()[0].status,'done');assert.equal(rows()[0].time?.slice(0,5),'09:15');
+    await setOccurrence(s,rows()[0].repeat,today,{status:'open'});await settle(s);
+    await setOccurrence(s,rows()[0].repeat,today,{status:'done'});await settle(s);
+    assert.deepEqual(s.getOccurrences().filter(o=>o.status==='done').map(o=>o.repeat_id),[r.id]);
+    assert.equal(projectRepeats(s.getRepeats(),s.getOccurrences(),date2,date2,today)[0].time?.slice(0,5),'13:20');
+  });
+});
+test('a single overdue action or a mixed bulk move only undoes its own changes after another title edit',async()=>{
+  await fixture(async s=>{
+    const a=newTaskId(),b=newTaskId(),other=newTaskId(),rId=newTaskId();
+    for(const id of [a,b,other])await s.putTask(id,{...place,title:id===other?'다른 일':'밀린 일'});
+    await createFromLine(s,rId,draftFromLine(s,rId,'놓친 일',place,today));await settle(s);
+    const r=s.getRepeats()[0],when={do_unit:'day' as const,do_date:date2,do_time:null};
+    const move=(id:string)=>({kind:'task.move' as const,at:clock,opId:newOpId(),id,base:s.getTask(id)!.seq,today:date2,to:when,sort_key:'K'});
+    for(const group of [[move(a)],[move(a),move(b),...detachOps(s,r,today,when)]]){
+      const target={firstOpId:group[0].opId};
+      await s.commitOps(group);await settle(s);
+      const title=s.getTask(other)!.title+' 수정';await s.setTitle(other,title);await settle(s);
+      assert.equal(s.canUndoCommand(target),true);await s.undo(target);await settle(s);
+      assert.equal(s.getTask(other)?.title,title);assert.equal(s.getTask(a)?.do_date,today);assert.equal(s.getTask(b)?.do_date,today);
+      assert.equal(s.getTasks().filter(t=>!t.deleted_at).length,3);assert.equal(occurrenceOf(s,r.id,today),undefined);
+      assert.equal(s.canUndoCommand(target),false);await assert.rejects(s.undo(target));assert.deepEqual(s.getHeld(),[]);
+    }
+    const op=move(a),target={firstOpId:op.opId};await s.commitOps([op]);await s.setTitle(a,'그 뒤에 고친 값');
+    assert.equal(s.canUndoCommand(target),false);await assert.rejects(s.undo(target));
+    assert.equal(s.getTask(a)?.do_date,date2);assert.equal(s.getTask(a)?.title,'그 뒤에 고친 값');
+  });
+});
 test('typed blank becomes only a repeat; untouched projected dates produce no operations even a year later',async()=>{
   await fixture(async(s,requests)=>{
     const id=newTaskId(),entry={text:'물 주기',caret:4,base:0,at:clock,place};
@@ -88,5 +123,33 @@ test('moving only one occurrence detaches a regular task and child atomically wi
     assert.ok(requests.some(req=>req.kind==='apply' && req.batch.commands.some(c=>c.ops.some(o=>o.kind==='task.put') && c.ops.some(o=>o.kind==='occ.put'))));
     await s.undo();await settle(s);assert.ok(s.getTask(task.id)?.deleted_at);assert.equal(occurrenceOf(s,r.id,today)?.status,'done');
     assert.deepEqual(shiftedRule({freq:'weekly',weekdays:[1,3]},today,date2),{freq:'weekly',weekdays:[1,4]});
+  });
+});
+
+test('trash excludes undone repeat creation, split and detach (including children) and retains explicit deletes after acknowledgment',async()=>{
+  await fixture(async s=>{
+    const make=async(title:string)=>{
+      const id=newTaskId();await createFromLine(s,id,{...draftFromLine(s,id,title,place,today),checklist:[{id:newTaskId(),title:'하위'}]});
+      await settle(s);return s.getRepeats().find(r=>!r.deleted_at&&r.title===title)!;
+    };
+    const first=await make('생성 취소');await s.undo();await settle(s);
+    assert.ok(s.getRepeats().find(r=>r.id===first.id)!.deleted_at);
+    assert.deepEqual(s.getRepeats().filter(showDeletedRepeat),[]);
+    const series=await make('직접 지울 반복');
+    await splitSeries(s,series,date2,{...getDraft(series),title:'분할 취소',start_date:date2});await settle(s);
+    await s.undo();await settle(s);
+    assert.ok(s.getRepeats().some(r=>r.title==='분할 취소'&&r.deleted_at));assert.deepEqual(s.getRepeats().filter(showDeletedRepeat),[]);
+    const move=async(day:string)=>{
+      await detachOccurrence(s,series,day,{do_unit:'day',do_date:date3,do_time:null});await settle(s);
+      return occurrenceOf(s,series.id,day)!.detached_task_id!;
+    };
+    const canceled=await move(today);await s.undo();await settle(s);
+    assert.ok(s.getTasks().find(t=>t.parent_id===canceled)!.deleted_at);
+    const trash=()=>trashRows(s.getTasks(),s.getFolders(),today);
+    assert.deepEqual(trash(),[]);
+    const manual=await move(date2);await s.deleteTasks([manual]);await settle(s);
+    assert.deepEqual(trash().map(t=>t.id),[manual]);assert.equal(trash()[0].family.length,2);
+    await s.commitOps([{kind:'repeat.delete',opId:newOpId(),id:series.id,at:clock,base:s.getRepeats().find(r=>r.id===series.id)!.seq,deleteBatch:newBatchId()}]);await settle(s);
+    assert.deepEqual(s.getRepeats().filter(showDeletedRepeat).map(r=>r.id),[series.id]);
   });
 });

@@ -1,20 +1,22 @@
 import { isStage3 } from '../model/stage3';
+import type { TuDayMemo } from '../model/stage3';
 import { groupValue } from '../model/groups';
 import { newCmdId, newDeviceId, newOpId, newTaskId } from '../model/ids';
-import { clipTuText, TU_TITLE_LIMIT } from '../model/limits';
+import { clipTuText, TU_MEMO_LIMIT, TU_TITLE_LIMIT } from '../model/limits';
 import { keyBetween } from '../model/sort-key';
 import type { TuOp, TuPutOp, TuPutRow } from '../model/ops';
-import { activeHeldOps, type TuConsumedInput, type TuHeldCommand, type TuJournalEntry, type TuSaveStatus, type TuStore } from '../model/store-port';
+import { activeHeldOps, type TuConsumedInput, type TuDayMemoEdit, type TuHeldCommand, type TuJournalEntry, type TuSaveStatus, type TuStore } from '../model/store-port';
 import type { TuFolder, TuTask, TuWhen } from '../model/types';
 import type { TuOpenValue } from '../model/wire';
 import { memoryDatabase, openTuDb, rowKey, type Snapshot, type TuDatabase, type WriteKind } from './idb';
 import { journalKey, LineJournal, type TuStorage } from './line-journal';
+import { DayMemoDrafts } from './day-memo-drafts';
 import { MemoryRows, reapplyPending, value } from './memory-store';
 import { enqueue, freshOps } from './outbox';
 import { acceptOpen, isSendStop, Sender, type TuTransport } from './sender';
 import { saveStatus } from './status';
 import { coordinate, type TabOptions } from './tabs';
-import { applyLocal } from './undo';
+import { applyLocal,commandUndoIndex } from './undo';
 
 export interface TuStoreOptions {
   owner:string; transport?:TuTransport; open?:TuOpenValue; database?:TuDatabase;
@@ -65,18 +67,32 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
   const journal=new LineJournal(journalKey(options.owner),storage);
   const memory=new MemoryRows();
   const opt=options.open;
-  let savedOld:Map<string,TuJournalEntry>|undefined;
+  let dayDrafts!:DayMemoDrafts;
+  const preserveDayDrafts=(s:Snapshot)=>{
+    const drafts=dayDrafts.all();
+    for(const {id,body,base} of drafts){
+      holdOld(s,[{id,opId:newOpId(),at:now(),kind:'memo.set',base,value:{body}}],now());
+    }
+    return drafts;
+  };
+  let savedOld:Map<string,TuJournalEntry>|undefined,oldDayDrafts:readonly TuDayMemoEdit[]=[];
   let snapshot=await database.change('meta',s=>{
     if(!s.meta.deviceId)s.meta.deviceId=newDeviceId();
+    dayDrafts=new DayMemoDrafts(options.owner,s.meta.deviceId,storage,
+      Array.from(s.rows.values()).flatMap(r=>r.kind==='dayMemo'?[r.id]:[]));
     if(opt){
       const generation=s.meta.generation;
       acceptOpen(s,opt,now());
       if(s.meta.generation!==generation){
-        savedOld=journal.entries();holdJournal(s,savedOld);
+        savedOld=journal.entries();holdJournal(s,savedOld);oldDayDrafts=preserveDayDrafts(s);
       }
     }
   });
   if(database.durable && savedOld)for(const [id,e] of savedOld)journal.clear(id,e);
+  if(database.durable)for(const draft of oldDayDrafts)dayDrafts.clear(draft);
+  if(database.durable && !savedOld)for(const draft of dayDrafts.all()){
+    if(value<TuDayMemo>(snapshot,'dayMemo',draft.id)?.body===draft.body)dayDrafts.clear(draft);
+  }
   memory.replace(snapshot,false);
   let closed=false,writeFailed=false,lastActivity=now(),activeEdit='',editSession='';
   let network:'ready'|'offline'|'auth'='ready';
@@ -85,6 +101,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
   const timers=new Map<string,ReturnType<typeof setTimeout>>();
   const composing=new Set<string>(), consumed=new Map<string,TuJournalEntry>();
   const inputWrites=new Map<string,{entry:TuJournalEntry;promise:Promise<void>}>();
+  const memoWrites=new Map<TuDayMemoEdit,Promise<void>>();
   const listeners=new Set<()=>void>();
   const pending=new Map<symbol,{ops:readonly TuOp[];journalCreate?:TuPutOp}>();
   let held:readonly TuHeldCommand[]=[...snapshot.held.values()];
@@ -93,20 +110,23 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
   let notice=snapshot.meta.syncNotice?.id===initialNotice?null:snapshot.meta.syncNotice??null;
   const auto=options.autoSync!==false;
   let unsent=false;
-  const refreshStatus=()=>{
+  const refreshStatus=(draftChanged=false)=>{
     const nextHeld=[...snapshot.held.values()];
     const changedHeld=!equal(held,nextHeld);
     if(changedHeld)held=nextHeld;
-    const next=saveStatus(writeFailed || network==='auth' || !database.durable || !storage || journal.failed || !!snapshot.meta.stop,
+    let next=saveStatus(writeFailed || network==='auth' || !database.durable || !storage || journal.failed || dayDrafts.failed || !!snapshot.meta.stop,
       held.filter(h=>h.source || activeHeldOps(h).length).length,memory.getConflicts().length,online(),
       [...snapshot.outbox.values()],journal.entries().size + pending.size,network==='offline');
     if(isSendStop(snapshot.meta.stop))next.stopped=snapshot.meta.stop;
+    if(next.state==='saved' && dayDrafts.all().length)next={state:'memo-draft',count:dayDrafts.all().length};
     const nextNotice=snapshot.meta.syncNotice?.id===initialNotice?null:snapshot.meta.syncNotice??null;
     const noticeChanged=notice?.id!==nextNotice?.id;
     if(noticeChanged)notice=nextNotice;
-    const nextUnsent=!!(snapshot.outbox.size||journal.entries().size||pending.size||nextHeld.some(h=>h.source||activeHeldOps(h).length)||writeFailed||journal.failed);
+    const nextUnsent=!!(snapshot.outbox.size||journal.entries().size||dayDrafts.all().length||pending.size||nextHeld.some(h=>h.source||activeHeldOps(h).length)||writeFailed||journal.failed||dayDrafts.failed);
     const changedUnsent=nextUnsent!==unsent;unsent=nextUnsent;
-    if(!equal(status,next)||changedHeld||noticeChanged||changedUnsent){status=next;listeners.forEach(fn=>fn());}
+    const stateChanged=!equal(status,next);
+    if(stateChanged)status=next;
+    if(stateChanged||changedHeld||noticeChanged||changedUnsent||draftChanged)listeners.forEach(fn=>fn());
   };
   const show=(s:Snapshot,remote:boolean,owned?:ReadonlySet<string>)=>{
     if(closed)return;
@@ -128,6 +148,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     let ids:string[]=[];
     let holdsChanged=false;
     let oldDrafts:Map<string,TuJournalEntry>|undefined;
+    let oldMemos:readonly TuDayMemoEdit[]=[];
     try{
       const s=await database.change(kind,state=>{
         if(kind==='local')tabs.assertWriter(state);
@@ -136,10 +157,11 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
         const generation=state.meta.generation;
         work(state);
         holdsChanged=state.held.size!==heldCount;
-        if(state.meta.generation!==generation){oldDrafts=journal.entries();holdJournal(state,oldDrafts);}
+        if(state.meta.generation!==generation){oldDrafts=journal.entries();holdJournal(state,oldDrafts);oldMemos=preserveDayDrafts(state);}
         ids=[...new Set([...before.keys(),...state.rows.keys()])].filter(k=>before.get(k)!==state.rows.get(k));
       });
       if(database.durable && oldDrafts)for(const [id,e] of oldDrafts){journal.clear(id,e);stopTimer(id);composing.delete(id);}
+      if(database.durable)for(const memo of oldMemos)dayDrafts.clear(memo);
       if(localToken)pending.delete(localToken);
       if(database.durable)writeFailed=false;
       show(s,kind!=='local',kind==='local'?new Set(ids.filter(k=>k.startsWith('task:')).map(k=>k.slice(5))):undefined);
@@ -156,9 +178,11 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     if(globalThis.document?.visibilityState==='hidden')background(sender.flush());
     else sender.schedule();
   }
-  async function commit(ops:readonly TuOp[],input?:TuConsumedInput,logUndo=true,edit?:string){
+  async function commit(planned:readonly TuOp[],input?:TuConsumedInput,logUndo=true,edit?:string){
     if(!writable())throw new Error('read-only');
-    if(!ops.length)throw new RangeError('command size');
+    if(!planned.length)throw new RangeError('command size');
+    // A family delete covers children as well as its parent. Capture the observed account cursor at the gesture.
+    const ops=planned.map(op=>op.kind==='task.delete'?{...op,base:snapshot.meta.cursor}:op);
     const token=Symbol();
     const generation=snapshot.meta.generation;
     // Split/merge may have been planned against our newly typed row while its first write was still in flight.
@@ -206,7 +230,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     const lines=titles.map(title=>clipTuText(title,TU_TITLE_LIMIT));
     // Expose the same pending create to Enter/Backspace that a regular commit shows synchronously.
     // The transaction below still checks the current database row before deciding whether to create it.
-    const journalCreate:TuPutOp|undefined=lines.length===1 && lines[0] && !memory.getTask(id)
+    const journalCreate:TuPutOp|undefined=lines.length===1 && lines[0] && entry.base===0 && !memory.getTask(id)
       ? {...head(id),kind:'task.put',at:entry.at,row:{...entry.place,title:lines[0]}} : undefined;
     const token=journalCreate?Symbol():undefined;
     consumed.set(id,entry);
@@ -225,13 +249,13 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
           const newlyRecovered=holdTitleSource(s,id,entry);
           if(!newlyRecovered)return;
         }
-        if(lines.length===1 && (existing?.title ?? '')===lines[0])return;
+        if(lines.length===1 && (existing?existing.title===lines[0]:entry.base===0 && !lines[0]))return;
         const ops:TuOp[]=[];
         const isHeldCreate=existing && s.rows.get(rowKey('task',id))?.local?.server===null &&
           [...s.held.values()].some(h=>!h.previousEpoch && activeHeldOps(h).some(op=>op.kind==='task.put' && op.id===id)) &&
           ![...s.outbox.values()].some(q=>q.ops.some(op=>op.kind==='task.put' && op.id===id));
         if(isHeldCreate)ops.push({...head(id),kind:'task.put',at:entry.at,row:{...entry.place,title:lines[0],memo:existing.memo,due_date:existing.due_date}});
-        else if(existing)ops.push({...head(id),kind:'task.set',base:entry.base,at:entry.at,group:'title',value:{title:lines[0]}});
+        else if(existing || entry.base>0)ops.push({...head(id),kind:'task.set',base:entry.base,at:entry.at,group:'title',value:{title:lines[0]}});
         else if(lines[0])ops.push(journalCreate ?? {...head(id),kind:'task.put',at:entry.at,row:{...entry.place,title:lines[0]}});
         let order=entry.place.sort_key;
         for(const title of lines.slice(1))if(title){
@@ -280,6 +304,25 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     getHasUnsent:()=>unsent,getRepeats:memory.getRepeats,getOccurrences:memory.getOccurrences,getDayMemos:memory.getDayMemos,getSettings:memory.getSettings,
     updateSettings:value=>commit([{...head('account'),kind:'settings.set',base:snapshot.meta.cursor,value}]),
     putDayMemo:(id,row)=>commit([{...head(id),kind:'memo.put',row}]),
+    getDayMemoDrafts:dayDrafts.all,
+    editDayMemoDraft(id,body,base){
+      if(!writable())throw new Error('읽기 전용입니다.');
+      const old=dayDrafts.get(id);
+      if(value<TuDayMemo>(snapshot,'dayMemo',id)?.body===body && ![...memoWrites.keys()].some(edit=>edit.id===id)){
+        if(old)dayDrafts.clear(old);
+      }else dayDrafts.write(id,body,base);
+      refreshStatus(true);
+      if(dayDrafts.failed)throw new Error('이 기기에 임시 저장하지 못했습니다. 이 화면에서 저장해 주세요.');
+    },
+    async saveDayMemoDraft(id){
+      const sent=dayDrafts.get(id);if(!sent)return;
+      if(clipTuText(sent.body,TU_MEMO_LIMIT)!==sent.body)throw new RangeError('메모를 저장하려면 20,000자 이내로 줄여 주세요.');
+      if(!database.durable)throw new Error('이 기기에 저장하지 못했습니다. 입력은 이곳에 남아 있습니다.');
+      const pendingSave=memoWrites.get(sent);if(pendingSave)return pendingSave;
+      const write=api.updateDayMemo(id,sent.body,sent.base).then(()=>{dayDrafts.clear(sent);refreshStatus(true);})
+        .finally(()=>{memoWrites.delete(sent);});
+      memoWrites.set(sent,write);return write;
+    },
     updateDayMemo:(id,body,expectedBase)=>commit([{...head(id),kind:'memo.set',base:expectedBase??snapshot.meta.cursor,value:{body}}]),
     deleteDayMemo:id=>commit([{...head(id),kind:'memo.delete',base:snapshot.meta.cursor,deleteBatch:newCmdId()}]),
     restoreDayMemo:id=>commit([{...head(id),kind:'memo.restore'}]),
@@ -332,14 +375,16 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     restoreFolder:id=>commit([{...head(id),kind:'folder.restore'}]),
     resolveConflict:(id,choose,otherDevice)=>commit([{...head(id),kind:'conflict.resolve',choose,...(otherDevice?{otherDevice}:{}),
       ...(choose==='both' && memory.getConflicts().find(c=>c.id===id)?.grp!=='memo'?{copyId:newTaskId()}:{})}]),
-    commitOps:commit, async undo(folderDelete){
-      if(!writable()){if(folderDelete)throw new Error('읽기 전용입니다.');return;}
+    commitOps:commit, canUndoCommand:target=>writable() && commandUndoIndex(snapshot,target)>=0, async undo(target){
+      if(!writable()){if(target)throw new Error('읽기 전용입니다.');return;}
       if(activeEdit){const e=journal.entries().get(activeEdit);if(e)await saveInput(activeEdit,e,editSession);}
       let applied=false;
       await write('local',s=>{
         let index=s.meta.undo.length-1;
-        if(folderDelete){
-          const {folderId,deleteBatch}=folderDelete;
+        if(target && 'firstOpId' in target){
+          index=commandUndoIndex(s,target);
+        }else if(target){
+          const {folderId,deleteBatch}=target;
           const folder=value<TuFolder>(s,'folder',folderId);
           if(!folder?.deleted_at || folder.delete_batch!==deleteBatch)return;
           if([...s.held.values()].some(c=>activeHeldOps(c).some(op=>op.kind==='folder.delete' && op.deleteBatch===deleteBatch)))return;
@@ -353,7 +398,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
         if(back.moves||back.move||back.progress||back.resolutions||back.s3)s.outbox.set(q.key,{...q,undoContext:{...back,ops:[]}});
         s.meta.undo=s.meta.undo.filter((_,i)=>i!==index);applied=true;
       });
-      if(folderDelete && !applied)throw new Error('이 삭제는 되돌릴 수 없습니다.');
+      if(target && !applied)throw new Error('이 작업은 되돌릴 수 없습니다.');
       if(auto)sender?.schedule();
     },
     beginEdit(id){lastActivity=now();if(activeEdit===id)return;if(activeEdit)endEdit(activeEdit);

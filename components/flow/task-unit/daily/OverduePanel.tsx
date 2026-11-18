@@ -1,40 +1,41 @@
-import { useMemo, useState, useSyncExternalStore } from 'react';
+import { useWorkspaceTasks } from '../use-workspace-tasks';
+import { useCallback,useMemo, useRef,useState, useSyncExternalStore } from 'react';
 import { checkCommand } from '../../../../lib/flow/task-unit/actions/commands';
 import { nextOverdueWhen, overdueItem, overdueList, overdueMoveOps, type OverdueItem } from '../../../../lib/flow/task-unit/compute/overdue';
 import { groupTitle, shortDay } from '../../../../lib/flow/task-unit/compute/workspace';
 import { newOpId } from '../../../../lib/flow/task-unit/model/ids';
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
-import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
-import type { TuDayRecord, TuOccurrence, TuWhen } from '../../../../lib/flow/task-unit/model/types';
+import type { TuCommandUndoTarget,TuStore } from '../../../../lib/flow/task-unit/model/store-port';
+import type { TuDayRecord, TuWhen } from '../../../../lib/flow/task-unit/model/types';
 import { detachOps } from '../../../../lib/flow/task-unit/repeat/commands';
-import { latestMissed, repeatUnit } from '../../../../lib/flow/task-unit/repeat/engine';
+import { repeatUnit } from '../../../../lib/flow/task-unit/repeat/engine';
+import { missedRepeats } from '../../../../lib/flow/task-unit/repeat/projection';
 import { DateSheet } from '../line/DateSheet';
 import styles from './Daily.module.css';
 
 export function useOverdue(store:TuStore,today:string) {
-  const tasks=useSyncExternalStore(store.subscribe,store.getTasks,store.getTasks);
+  const tasks=useWorkspaceTasks(store);
   const repeats=useSyncExternalStore(store.subscribe,store.getRepeats,store.getRepeats);
   const occurrences=useSyncExternalStore(store.subscribe,store.getOccurrences,store.getOccurrences);
   return useMemo(()=>{
-    const byRule=new Map<string,TuOccurrence[]>();
-    for(const occ of occurrences)if(!occ.deleted_at){
-      const group=byRule.get(occ.repeat_id)??[];group.push(occ);byRule.set(occ.repeat_id,group);
-    }
     const missed:OverdueItem[]=[];
-    for(const repeat of repeats)if(!repeat.deleted_at){
-      const rows=byRule.get(repeat.id)??[],day=latestMissed(repeat,rows,today);
-      if(day){
-        const item=overdueItem({id:repeat.id,title:rows.find(row=>row.day===day)?.title_snapshot??repeat.title,
+    for(const {repeat,day,occurrence} of missedRepeats(repeats,occurrences,today)){
+        const item=overdueItem({id:repeat.id,title:occurrence?.title_snapshot??repeat.title,
           do_date:day,do_unit:repeatUnit(repeat.rule),due_date:null,postpone_count:0},today,'repeat');
         if(item)missed.push(item);
-      }
     }
     return overdueList(tasks,today,missed);
   },[tasks,repeats,occurrences,today]);
 }
 export function OverduePanel({store,today,model}:{store:TuStore;today:string;model:ReturnType<typeof useOverdue>}) {
   const [older,setOlder]=useState(false),[menu,setMenu]=useState<string|null>(null),[picker,setPicker]=useState<string|null>(null);
-  const [busy,setBusy]=useState(false),[notice,setNotice]=useState(''),[undo,setUndo]=useState(false);
+  const [busy,setBusy]=useState(false),[notice,setNotice]=useState(''),[undo,setUndo]=useState<TuCommandUndoTarget|null>(null);
+  const lock=useRef(false);
+  const subscribe=useCallback((notify:()=>void)=>{
+    const rows=store.subscribe(notify),status=store.subscribeStatus(notify);return ()=>{rows();status();};
+  },[store]);
+  const eligible=()=>!!undo && store.canUndoCommand(undo);
+  const canUndo=useSyncExternalStore(subscribe,eligible,eligible);
   function changes(item:OverdueItem,when:TuWhen):TuOp[]{
     if(item.kind==='repeat'){
       const repeat=store.getRepeats().find(row=>row.id===item.id && !row.deleted_at);
@@ -46,16 +47,22 @@ export function OverduePanel({store,today,model}:{store:TuStore;today:string;mod
   }
   function timeOf(item:OverdueItem) {
     if(item.kind==='task')return store.getTask(item.id)?.do_time??null;
-    return store.getOccurrences().find(o=>o.repeat_id===item.id && o.day===item.date)?.time??store.getRepeats().find(r=>r.id===item.id)?.time??null;
+    const occurrence=store.getOccurrences().find(o=>o.repeat_id===item.id && o.day===item.date && !o.deleted_at);
+    return occurrence?occurrence.time:store.getRepeats().find(r=>r.id===item.id)?.time??null;
   }
   async function run(build:()=>TuOp[],message:string){
-    if(busy || store.readOnly)return;
-    setBusy(true);setNotice('');setUndo(false);
+    if(lock.current || store.readOnly)return;
+    lock.current=true;setBusy(true);setNotice('');setUndo(null);
     try {
       const ops=build();
-      if(ops.length){await store.commitOps(checkCommand(ops));setNotice(message);setUndo(true);}
+      if(ops.length){
+        const target={firstOpId:ops[0].opId};
+        await store.commitOps(checkCommand(ops));
+        if(store.canUndoCommand(target)){setNotice(message);setUndo(target);}
+        else setNotice('항목의 상태가 바뀌었습니다.');
+      }
       setMenu(null);setPicker(null);
-    }catch(error){setNotice(error instanceof RangeError?error.message:'변경을 저장하지 못했습니다.');}finally{setBusy(false);}
+    }catch(error){setNotice(error instanceof RangeError?error.message:'변경을 저장하지 못했습니다.');}finally{lock.current=false;setBusy(false);}
   }
   function entry(item:OverdueItem) {
     const id=item.kind+item.id,primary=nextOverdueWhen(item,today);
@@ -85,7 +92,9 @@ export function OverduePanel({store,today,model}:{store:TuStore;today:string;mod
       model.items.flatMap(item=>changes(item,{do_unit:'day',do_date:today,do_time:timeOf(item)})),'밀린 일을 오늘로 옮겼습니다.')}>밀린 일을 모두 오늘로</button>}
     {model.items.map(entry)}
     {!!model.older.length && <><button type="button" aria-expanded={older} onClick={()=>setOlder(!older)}>오래 밀린 일 {model.older.length}개</button>{older && model.older.map(entry)}</>}
-    {notice && <p role="status">{notice} {undo && <button type="button" disabled={store.readOnly} onClick={()=>{setUndo(false);void store.undo().then(()=>setNotice('되돌렸습니다.'),()=>setNotice('되돌리지 못했습니다.'));}}>되돌리기</button>}</p>}
+    {notice && <p role="status">{notice} {canUndo && undo && <button type="button" disabled={busy || store.readOnly} onClick={()=>{
+      setUndo(null);void store.undo(undo).then(()=>setNotice('되돌리기를 요청했습니다.'),()=>setNotice('되돌리지 못했습니다.'));
+    }}>되돌리기</button>}</p>}
   </section>;
 }
 export function DayHistory({entries,today,day}:{entries:readonly {title:string;record:TuDayRecord}[];today:string;day:string}) {

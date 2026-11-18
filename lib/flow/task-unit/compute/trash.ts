@@ -2,6 +2,10 @@ import { daysBetween, localToday } from './dates';
 import type { TuFolder, TuTask } from '../model/types';
 
 export const TRASH_DAYS=30;
+const detachedUndoPrefix='undo-detach:';
+export const detachedUndoBatch=(opId:string)=>detachedUndoPrefix+opId;
+// Explicit repeat.delete always supplies a batch. Undo of repeat.put/split tombstones the new row without one.
+export const showDeletedRepeat=(row:{deleted_at:string|null;delete_batch:string|null})=>!!(row.deleted_at&&row.delete_batch);
 export type TrashItem={id:string;kind:'folder'|'task'|'repeat';title:string;deleted:string;remaining:number;family:string[]};
 export function retentionDays(deleted:string,today:string) {
   const instant=new Date(deleted);
@@ -11,7 +15,7 @@ export function retentionDays(deleted:string,today:string) {
 }
 export function trashRows(tasks:readonly TuTask[],folders:readonly TuFolder[],today:string):TrashItem[] {
   const result:TrashItem[]=[];
-  const deleted=new Map(tasks.filter(t=>t.deleted_at).map(t=>[t.id,t]));
+  const deleted=new Map(tasks.filter(t=>t.deleted_at&&!t.delete_batch?.startsWith(detachedUndoPrefix)).map(t=>[t.id,t]));
   const deletedFolders=new Map(folders.filter(f=>f.deleted_at).map(f=>[f.id,f]));
   const members=new Map<string,string[]>();
   for(const task of deleted.values()){

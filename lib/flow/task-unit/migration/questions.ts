@@ -1,15 +1,15 @@
-import { createHash } from 'node:crypto';
+import { sha256Sync } from '../../integrated-poc/sha256-sync';
 import type { TextDocument, TextWorkspaceState } from '../../integrated-poc/text-workspace';
 import type { Answers, Questions } from './types';
 
-export const unfiled = 'folder-unfiled';
-export const folderKey = (title: string) => title.replace(/\s+/g, '').toLowerCase();
+import { folderKey,unfiled } from './folder-names';
+export { folderKey,unfiled };
 export function pendingFolderName(raw: string): string | null {
   if (raw.includes('<!--')) return null;
   const name = /^(?:  )*- \/([^/\r\n]+)$/.exec(raw)?.[1];
   return name?.trim() ? name : null;
 }
-export const hash = (value: string) => createHash('sha256').update(value).digest('hex');
+export const hash = sha256Sync;
 /** Source IDs stay unchanged. New IDs have a fixed length even for two maximum-length source IDs. */
 export const derivedId = (kind: string, ...source: string[]) => 'mig-' + kind + '-' + hash(JSON.stringify(source));
 export function askDocuments(text: TextWorkspaceState, docs: TextDocument[]): Questions['duplicates'] {

@@ -1,0 +1,97 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createHash,randomUUID } from 'node:crypto';
+import { createProgramPrivateSpace } from '../../integrated-poc/program-data';
+import { newBatchId,newCmdId,newDeviceId,newOpId } from '../model/ids';
+import { digest,previewSource, type MigrationArchive, type MigrationChanges, type MigrationInfo, type MigrationRequest, type MigrationResponse,type MigrationSource } from '../migration/session';
+import type { Answers } from '../migration';
+import { hash } from '../migration/questions';
+import { isTuPullResult } from '../model/wire';
+import { TuMemoryBackend } from './memory-backend';
+import { MemoryMigration } from './migration-memory';
+import { runMigration } from './migration-service';
+import { validMigrationRequest } from './migration-request';
+
+function value<T>(r:MigrationResponse<unknown>){if(!r.ok)throw Error(r.reason);return r.value as T;}
+function fixture(){
+  let now=Date.UTC(2026,10,18,10);const db=new TuMemoryBackend([],()=>now);
+  const a=createProgramPrivateSpace(),id='migration-fixture-doc',raw=['도입 글','[2026-11-18]','- [ ] 합성 메모 보존','  - 메모: 글자  둘','- [x] 합성 끝냄'];
+  a.text.documents.push({id,title:'합성 문서',folder:'미분류',folderId:'folder-unfiled',lines:raw.map((text,i)=>({id:id+'-'+i,text}))});
+  for(const i of [2,4])a.text.taskScopes[id+'-'+i]=a.text.itemScopes[id+'-'+i]='folder-unfiled';
+  const owner='synthetic-A',other='synthetic-B',source=new Map([[owner,{revision:2,account:{space:a}}]]);
+  const memory=new MemoryMigration(db,source,()=>now),repo=memory.repo(owner);
+  const run=(req:MigrationRequest)=>runMigration(req,repo);
+  async function prepare(answers:Answers={}){
+    const source=value<MigrationSource>(await run({kind:'source'}));
+    const deviceLines=[{doc_id:id,line_index:5,raw:'기기에만 남은 합성 줄'}];
+    const p=previewSource(source,answers,deviceLines);assert(p.status==='preview');assert.deepEqual(p.plan.blockers,[]);
+    return {kind:'commit',id:randomUUID(),expectedRevision:source.revision,sourceToken:source.sourceToken,answers,deviceLines,previewDigest:p.previewDigest} as const;
+  }
+  return {run,prepare,db,memory,source,owner,other,raw,id,advance:(days:number)=>{now+=days*86400000;}};
+}
+
+test('Stage4 preview and switches write zero rows, stale preview and owner crossing do not apply',async()=>{
+  const f=fixture(),before=f.db.inspectMigration(f.owner);
+  const req=await f.prepare();
+  assert.deepEqual(f.db.inspectMigration(f.owner),before);
+  assert.deepEqual(await f.run({...req,previewDigest:'0'.repeat(64)}),{ok:false,reason:'preview-changed'});
+  assert.deepEqual(await runMigration(req,f.memory.repo(f.other)),{ok:false,reason:'no-source'});
+  f.source.get(f.owner)!.revision++;
+  assert.deepEqual(await f.run(req),{ok:false,reason:'source-changed'});
+  assert.deepEqual(f.db.inspectMigration(f.owner),before);
+});
+test('Stage4 commit once, raw archive, device review, export CAS, return and migration again use monotonic sequences',async()=>{
+  const f=fixture(),req=await f.prepare(),first=value<MigrationInfo>(await f.run(req));
+  assert.equal(first.state,'moved');assert.equal(first.epoch,1);assert.deepEqual(value(await f.run(req)),first);
+  assert(isTuPullResult(f.db.handle(f.owner,{kind:'pull',cursor:0,max:500})), 'Every projected row must round-trip through the actual TU client');
+  const archive=value<MigrationArchive>(await f.run({kind:'archive'}));
+  assert.deepEqual(archive.documents.find(d=>d.id===f.id)?.lines.map(l=>l.text),f.raw);
+  const review=archive.reviews.find(r=>r.source==='device')!;
+  await f.run({kind:'device',id:req.id,lines:req.deviceLines});
+  assert.equal(value<MigrationArchive>(await f.run({kind:'archive'})).reviews.filter(r=>r.source==='device').length,1);
+  value(await f.run({kind:'review',id:req.id,reviewId:review.id,decision:{kind:'keep'}}));
+  assert.equal(value<MigrationArchive>(await f.run({kind:'archive'})).reviews.find(r=>r.id===review.id)?.state,'kept');
+  const stale=value<MigrationChanges>(await f.run({kind:'changes'})), task=f.db.inspectMigration(f.owner).rows.tasks[0];
+  const next=f.db.handle(f.owner,{kind:'apply',batch:{schema:'flowme-tu-batch/1',epoch:1,cursor:first.cursor,batchId:newBatchId(),deviceId:newDeviceId(),commands:[{
+    cmdId:newCmdId(),ops:[{kind:'task.set',id:task.id,opId:newOpId(),at:Date.UTC(2026,10,18),group:'title',base:task.seq,value:{title:'옮긴 뒤에 쓴 합성 제목'}}]}]}});
+  assert(next.ok);
+  assert.deepEqual(await f.run({kind:'return',id:req.id,expectedCursor:stale.cursor,exportDigest:stale.digest}),{ok:false,reason:'export-changed'});
+  const current=value<MigrationChanges>(await f.run({kind:'changes'}));assert.match(current.text,/옮긴 뒤에 쓴 합성 제목/);
+  assert.equal(value<MigrationInfo>(await f.run({kind:'return',id:req.id,expectedCursor:current.cursor,exportDigest:current.digest})).state,'returned');
+  assert.deepEqual(value<MigrationArchive>(await f.run({kind:'archive'})).documents,archive.documents);
+  const second=value<MigrationInfo>(await f.run(await f.prepare()));
+  assert(second.cursor>current.cursor);assert.equal(second.epoch,2);
+  assert.deepEqual(f.db.handle(f.owner,{kind:'apply',batch:{schema:'flowme-tu-batch/1',epoch:1,cursor:0,batchId:newBatchId(),deviceId:newDeviceId(),commands:[]}}),{ok:false,reason:'epoch-mismatch'});
+});
+test('Stage4 late device notes invalidate a downloaded return file and unique ownerless lines can become day memos',async()=>{
+  const f=fixture(),req=await f.prepare();value(await f.run(req));
+  const old=value<MigrationChanges>(await f.run({kind:'changes'}));
+  const extra=[{doc_id:'old-device-only',line_index:0,raw:'연결할 할 일 없는 합성 기기 원문'}];
+  value(await f.run({kind:'device',id:req.id,lines:extra}));
+  const fresh=value<MigrationChanges>(await f.run({kind:'changes'}));
+  assert(fresh.cursor>old.cursor);assert(fresh.text.includes(extra[0].raw));
+  assert.deepEqual(await f.run({kind:'return',id:req.id,expectedCursor:old.cursor,exportDigest:old.digest}),{ok:false,reason:'export-changed'});
+  const archive=value<MigrationArchive>(await f.run({kind:'archive'}));
+  const review=archive.reviews.find(r=>r.raw===extra[0].raw)!;
+  value(await f.run({kind:'review',id:req.id,reviewId:review.id,decision:{kind:'day',day:'2026-12-01'}}));
+  const db=f.db.inspectMigration(f.owner);
+  assert(db.rows.dayMemos?.some(m=>m.body===extra[0].raw&&m.day==='2026-12-01'));
+  const saved=value<MigrationChanges>(await f.run({kind:'changes'}));assert(saved.cursor>fresh.cursor);
+  assert.equal(value<MigrationInfo>(await f.run({kind:'review',id:req.id,reviewId:review.id,decision:{kind:'day',day:'2026-12-01'}})).cursor,saved.cursor);
+});
+test('Stage4 14-day return expires at the server while the original remains readable',async()=>{
+  const f=fixture(),req=await f.prepare();value(await f.run(req));f.advance(14);
+  assert.equal(value<MigrationInfo>(await f.run({kind:'info'})).canReturn,false);
+  const exp=value<MigrationChanges>(await f.run({kind:'changes'}));
+  assert.deepEqual(await f.run({kind:'return',id:req.id,expectedCursor:exp.cursor,exportDigest:exp.digest}),{ok:false,reason:'return-expired'});
+  assert.deepEqual(value<MigrationArchive>(await f.run({kind:'archive'})).documents.find(d=>d.id===f.id)?.lines.map(l=>l.text),f.raw);
+});
+test('Stage4 requests reject client-supplied owners, projections, negative cursors and invalid local text',async()=>{
+  const f=fixture(),req=await f.prepare();
+  assert(validMigrationRequest(req));
+  for(const value of [{...req,owner:'B'},{...req,rows:{}},{...req,checks:{}},{...req,deviceLines:[{doc_id:'d',line_index:-1,raw:'x'}]},
+    {...req,answers:{documents:[{pair:['a'],keep:'a'}]}},{kind:'archive',owner:f.owner},{kind:'return',id:req.id,expectedCursor:-1,exportDigest:digest('x')}])assert(!validMigrationRequest(value));
+});
+test('Stage4 browser-safe hash exactly matches the original UTF-8 SHA for fixed IDs and Korean strings',()=>{
+  for(const s of ['', '합성 글 · 🙂\r\n  두 칸', 'x'.repeat(8200)])assert.equal(hash(s),createHash('sha256').update(s).digest('hex'));
+});

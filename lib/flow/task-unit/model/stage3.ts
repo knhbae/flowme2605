@@ -2,7 +2,7 @@ import { notificationDefaults,notificationPreferences } from '../compute/notific
 import type { TuJson, TuJsonObject, TuMark } from './types';
 
 export type TuRepeatRule = {
-  freq:'daily'|'weekdays'|'weekly'|'monthly'|'yearly'; weekdays?:number[]; month_day?:number;
+  freq:'daily'|'weekdays'|'weekly'|'monthly'|'yearly'; interval?:number; weekdays?:number[]; month_day?:number;
   nth?:{week:number;weekday:number}; month?:number; period_only?:boolean;
 };
 export type TuRepeatEnd = {kind:'none'}|{kind:'until';date:string}|{kind:'count';count:number};

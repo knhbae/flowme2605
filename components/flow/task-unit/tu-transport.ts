@@ -5,8 +5,8 @@ type Auth = Pick<SupabaseClient['auth'], 'getSession' | 'refreshSession'>;
 const unauthenticated = {ok:false,reason:'unauthenticated'} as const;
 export class CannotReachServer extends Error {}
 
-export function createTuTransport(auth: Auth, owner: string, signal: AbortSignal,
-  isCurrentOwner: () => boolean, fetcher: typeof fetch = fetch) {
+export function createTuEndpointTransport<T>(path:'/api/alpha/tasks'|'/api/alpha/tasks/migration',auth:Auth,owner:string,signal:AbortSignal,
+  isCurrentOwner:()=>boolean,fetcher:typeof fetch=fetch) {
   function checkOwner() {
     if (signal.aborted || !isCurrentOwner()) throw new Error('session-changed');
   }
@@ -28,7 +28,7 @@ export function createTuTransport(auth: Auth, owner: string, signal: AbortSignal
     checkOwner();
     let response: Response;
     try {
-      response = await fetcher('/api/alpha/tasks', {
+      response = await fetcher(path, {
         method:'POST', cache:'no-store', credentials:'same-origin', redirect:'manual', signal,
         headers:{'Content-Type':'application/json',Authorization:'Bearer ' + token}, body,
       });
@@ -51,7 +51,7 @@ export function createTuTransport(auth: Auth, owner: string, signal: AbortSignal
     }
     return result;
   }
-  return async (request: TuRequest): Promise<unknown> => {
+  return async (request:T):Promise<unknown> => {
     const token = await accessToken('getSession');
     if (!token) return unauthenticated;
     const body = JSON.stringify(request);
@@ -60,4 +60,8 @@ export function createTuTransport(auth: Auth, owner: string, signal: AbortSignal
     const next = await accessToken('refreshSession');
     return next ? send(next, body) : unauthenticated;
   };
+}
+
+export function createTuTransport(auth:Auth,owner:string,signal:AbortSignal,isCurrentOwner:()=>boolean,fetcher:typeof fetch=fetch){
+  return createTuEndpointTransport<TuRequest>('/api/alpha/tasks',auth,owner,signal,isCurrentOwner,fetcher);
 }

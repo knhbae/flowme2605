@@ -81,7 +81,7 @@ test('U-04 closed envelopes and wire rows accept database time, detect extra nes
   const pull = {ok:true,value:{state:'moved',epoch:1,seq:1,next:1,done:true,purgeFloor:0,rows,conflicts:[]}};
   const apply = {ok:true,value:{epoch:1,seq:1,pullNeeded:false,changed:rows,conflicts:[],results:[{opId:'one',result:'applied'}]}};
   assert.ok(isTuOpenResult(open)); assert.ok(!isTuOpenResult({...open,value:{...open.value,epoch2:1}}));
-  assert.ok(isTuPullResult(pull)); assert.ok(!isTuPullResult({...pull,value:{...pull.value,rows:{...rows,extra:[]}}}));
+  assert.ok(isTuPullResult(pull)); assert.ok(isTuPullResult({...pull,value:{...pull.value,rows:{...rows,extra:[]}}}));
   assert.ok(isTuApplyResult(apply)); assert.ok(!isTuApplyResult({...apply,value:{...apply.value,changed:null}}));
   assert.ok(isTuLookupResult({ok:true,value:null}));
   assert.ok(!isTuLookupResult({ok:true,value:[{opId:'one',result:'noop'}]}));

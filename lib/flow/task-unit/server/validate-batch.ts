@@ -6,7 +6,7 @@ type RejectedOp = {opId: string; kind: 'invalid'; id: 'invalid'; digest: string}
 export type TuServerOp = TuOp | RejectedOp;
 
 /** Limit the bytes actually consumed, including requests that have no Content-Length. */
-export async function readTuRequest(request: Request): Promise<TuRequest<TuServerOp> | null> {
+export async function readTuJson(request:Request, limit=TU_REQUEST_MAX_BYTES):Promise<unknown>{
   const reader = request.body?.getReader();
   if (!reader) return null;
   const chunks: Uint8Array[] = [];
@@ -16,14 +16,22 @@ export async function readTuRequest(request: Request): Promise<TuRequest<TuServe
       const { done, value } = await reader.read();
       if (done) break;
       size += value.byteLength;
-      if (size > TU_REQUEST_MAX_BYTES) {
+      if (size > limit) {
         await reader.cancel();
         return null;
       }
       chunks.push(value);
     }
     const raw = new TextDecoder('utf-8', { fatal: true }).decode(Buffer.concat(chunks, size));
-    const body: unknown = JSON.parse(raw);
+    return JSON.parse(raw);
+  } catch {
+    return null;
+  } finally {
+    reader.releaseLock();
+  }
+}
+export async function readTuRequest(request:Request):Promise<TuRequest<TuServerOp>|null> {
+    const body=await readTuJson(request);
     if (!isTuRequestEnvelope(body)) return null;
     if (body.kind !== 'apply') return body;
     // SQL rejects this operation inside the command transaction. The receipt remains
@@ -36,9 +44,4 @@ export async function readTuRequest(request: Request): Promise<TuRequest<TuServe
       }),
     }));
     return {kind:'apply', batch:{...body.batch, commands}};
-  } catch {
-    return null;
-  } finally {
-    reader.releaseLock();
-  }
 }

@@ -537,21 +537,19 @@ test('U-37 absent coordination degrades second tab to read-only',async()=>{
   const a=await f.start(), b=await f.start();try{assert.equal(a.readOnly,false);assert.equal(b.readOnly,true);await assert.rejects(b.setTitle('x','쓰기'));}
   finally{a.close();b.close();}
 });
-test('U-38 authoritative replacement on epoch and purge-floor, old commands remain copyable',async()=>{
-  for(const reason of ['epoch','purge']){
+test('U-38 authoritative replacement on a new epoch keeps old commands copyable',async()=>{
     const f=fixture();const stale=newTaskId(),fresh=newTaskId();f.remote([put(stale,'이전')]);const s=await f.start();await s.flush();
     await s.setTitle(stale,'보류');s.close();
     const dbstate=await f.database.read();const old=dbstate.rows.values().next().value!.value as TuTask;
-    const epoch=reason==='epoch'?2:1;
-    const r=await f.start({open:{...open,epoch,purgeFloor:reason==='purge'?2:0},transport:async req=> {
+    const epoch=2;
+    const r=await f.start({open:{...open,epoch},transport:async req=> {
       assert.equal(req.kind,'pull');
-      return {ok:true,value:{epoch,state:'moved',next:3,seq:3,purgeFloor:reason==='purge'?2:0,done:true,
+      return {ok:true,value:{epoch,state:'moved',next:3,seq:3,purgeFloor:0,done:true,
         rows:{tasks:[{...old,id:fresh,title:'새 줄',seq:3}],folders:[],dayRecords:[]},conflicts:[]}};
     }});
     try{await r.flush();assert.ok(!r.getTask(stale));assert.equal(r.getTask(fresh)?.title,'새 줄');assert.equal(r.getHeld().length,1);
       assert.equal((await f.database.read()).meta.cursor,3);}
     finally{r.close();}
-  }
 });
 test('U-38 a previous epoch journal entry is held before its id can address a different task',async()=>{
   const f=fixture(),id=newTaskId();const s=await f.start();

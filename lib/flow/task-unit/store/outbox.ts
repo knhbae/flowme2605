@@ -95,7 +95,7 @@ export function nextBatch(s: Snapshot, now = Date.now()): TuBatch | null {
 }
 
 function cell(op: TuOp): string {
-  const field = op.kind==='record.put' ? 'progress:'+op.day : op.kind === 'task.set' ? op.group :
+  const field = op.kind==='occ.put' ? JSON.stringify(['occurrence',op.day,Object.keys(op.value).sort(),op.value.item?.id]) : op.kind==='record.put' ? 'progress:'+op.day : op.kind === 'task.set' ? op.group :
     op.kind === 'task.delete' || op.kind === 'task.restore' ? 'lifecycle' : op.kind;
   return JSON.stringify([op.id,field]);
 }

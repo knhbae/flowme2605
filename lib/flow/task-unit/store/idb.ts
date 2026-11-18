@@ -13,7 +13,7 @@ export type StoredRow = { kind: Kind; id: string; value: RowValue; local: {serve
 export type Queued = TuCommand & {key: number; createdAt: number; batchId?: string; unfiled?:string; undoContext?:Inverse};
 export type Held = TuHeldCommand & {key: number};
 type MoveEntry={id:string;effect:TuMoveEffect};
-export type Inverse = {ops: TuCommand['ops']; edit?: string; move?: MoveEntry; moves?:MoveEntry[];
+export type Inverse = {ops: TuCommand['ops']; firstOpId?:string; edit?: string; move?: MoveEntry; moves?:MoveEntry[];
   s3?:{opId:string;effect:S3Effect}[];
   progress?:{opId:string;id:string;device:string;effect:ProgressEffect}[];
   resolutions?:{opId:string;effect:ResolutionEffect}[]};

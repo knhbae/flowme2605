@@ -5,7 +5,8 @@ import styles from './Settings.module.css';
 
 type Props={store:TuStore;owner:string;day:string;rows:readonly NoticeRow[];overdue:number;close:()=>void;open:(item:NoticePreview)=>void};
 export function NotificationSettings({store,owner,day,rows,overdue,close,open}:Props){
-  const [prefs,setPrefs]=useState<NotificationPreferences>(()=>({...store.getSettings().notifications}));
+  const [opened]=useState<NotificationPreferences>(()=>({...store.getSettings().notifications}));
+  const [prefs,setPrefs]=useState(opened);
   const deviceKey='flowme:tu:notifications:'+owner+':'+store.deviceId;
   const [device,setDevice]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState('');
   useEffect(()=>{try{setDevice(localStorage.getItem(deviceKey)==='on');}catch{/* Device choice can remain off. */}},[deviceKey]);
@@ -14,7 +15,9 @@ export function NotificationSettings({store,owner,day,rows,overdue,close,open}:P
   async function save(event:React.FormEvent){
     event.preventDefault();if(busy||store.readOnly)return;setBusy(true);setError('');
     try{
-      await store.updateSettings({notifications:prefs});
+      const patch=Object.fromEntries((Object.keys(prefs) as (keyof NotificationPreferences)[])
+        .filter(key=>prefs[key]!==opened[key]).map(key=>[key,prefs[key]]));
+      if(Object.keys(patch).length)await store.updateSettings({notifications:patch});
       try{localStorage.setItem(deviceKey,device?'on':'off');}catch{setError('알림 시각을 저장했습니다. 이 기기에서 받을지 선택한 값은 저장하지 못했습니다.');return;}
       close();
     }catch{setError('알림 설정을 저장하지 못했습니다. 고른 값을 확인하고 다시 시도해 주세요.');}

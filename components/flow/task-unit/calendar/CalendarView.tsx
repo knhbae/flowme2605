@@ -3,7 +3,7 @@ import type { TuTask, TuFolder } from '../../../../lib/flow/task-unit/model/type
 import { getBlock, periodStart, type TaskBlocks } from '../../../../lib/flow/task-unit/compute/workspace';
 import type { RenderBlock } from '../today/DayBlock';
 import { useMemo } from 'react';
-import { latestMissed } from '../../../../lib/flow/task-unit/repeat/engine';
+import { missedRepeats } from '../../../../lib/flow/task-unit/repeat/projection';
 import type { TuRepeat, TuOccurrence } from '../../../../lib/flow/task-unit/model/stage3';
 import { YearCalendar } from './YearCalendar';
 import { MonthCalendar } from './MonthCalendar';
@@ -13,9 +13,8 @@ type Props={day:string;today:string;select:(date:string)=>void;tasks:readonly Tu
 export function CalendarView({day,today,select,tasks,folders,blocks,render,repeats,occurrences}:Props) {
   const [filter,setFilter]=useState('');
   const [annual,setAnnual]=useState(false);
-  const missed=useMemo(()=>annual?repeats.flatMap(repeat=>{
-    const day=latestMissed(repeat,occurrences,today);return day?[{day,folderId:repeat.folder_id}]:[];
-  }):[],[annual,repeats,occurrences,today]);
+  const missed=useMemo(()=>annual?missedRepeats(repeats,occurrences,today).map(row=>({day:row.day,folderId:row.repeat.folder_id})):
+    [],[annual,repeats,occurrences,today]);
   const folder=folders.find(item=>item.id===filter && !item.deleted_at);
   const editor=useRef<HTMLDivElement>(null);
   function write(date:string) {

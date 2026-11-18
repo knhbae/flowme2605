@@ -2,16 +2,18 @@ import { useState, useSyncExternalStore } from 'react';
 import { submittedDetail } from '../../../../lib/flow/task-unit/compute/held-text';
 import { activeHeldOps, type TuSaveState, type TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import styles from './TuToday.module.css';
-const labels: Record<TuSaveState, string> = {saved:'저장됨',saving:'저장 중',offline:'연결 끊김',failed:'저장 못 함',conflict:'다른 기기에서 고침'};
-const icons: Record<TuSaveState, string> = {saved:'✓',saving:'◷',offline:'↯',failed:'!',conflict:'⇄'};
+const labels: Record<TuSaveState, string> = {saved:'저장됨',saving:'저장 중',offline:'연결 끊김',failed:'저장 못 함',conflict:'다른 기기에서 고침','memo-draft':'저장 안 한 메모'};
+const icons: Record<TuSaveState, string> = {saved:'✓',saving:'◷',offline:'↯',failed:'!',conflict:'⇄','memo-draft':'◷'};
 const descriptions: Record<TuSaveState,string> = {
   saved:'모든 변경 내용을 저장했습니다.', saving:'이 기기에서 바꾼 내용을 저장하고 있습니다.',
   offline:'연결이 돌아오면 이 기기에 남은 할 일을 보냅니다.', failed:'저장하지 못한 내용이 있습니다. 필요한 글을 복사해 보관할 수 있습니다.',
   conflict:'같은 칸을 두 기기에서 고쳤습니다. 해당 줄에서 남길 값을 고르세요.',
+  'memo-draft':'그날의 메모에 쓰던 글이 있습니다. 메모 저장을 누르면 계정에 저장합니다.',
 };
 export function SaveBadge({store, open, setOpen}: {store: TuStore; open: boolean; setOpen: (open: boolean) => void}) {
   const status = useSyncExternalStore(store.subscribeStatus, store.getStatus, store.getStatus);
   const held = useSyncExternalStore(store.subscribeStatus, store.getHeld, store.getHeld);
+  const occurrences=useSyncExternalStore(store.subscribe,store.getOccurrences,store.getOccurrences);
   const [manual, setManual] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [retryFailed, setRetryFailed] = useState(false);
@@ -60,18 +62,35 @@ export function SaveBadge({store, open, setOpen}: {store: TuStore; open: boolean
         <h2>{label}{count}</h2><p>{status.stopped === 'invalid' ? '서버가 한 묶음을 받지 못해 전송을 멈췄습니다. 그 묶음은 아래에 보관했고, 나머지 변경은 이 기기에서 기다립니다.'
           : status.stopped ? '서버 연결 설정을 확인해야 합니다. 바꾼 내용은 이 기기에 있습니다. 설정을 고친 뒤 다시 보내세요.'
           : descriptions[status.state]}</p>
+        {store.getDayMemoDrafts().map(draft=><div key={draft.id} className={styles.held}>
+          <p>{draft.body || '빈 메모'}</p>
+          <button type="button" onClick={()=>void copy(draft.body)}>글로 복사</button>
+          <button type="button" disabled={store.readOnly} onClick={()=>{
+            setRetryFailed(false);void store.saveDayMemoDraft(draft.id).catch(()=>setRetryFailed(true));
+          }}>메모 저장</button>
+        </div>)}
         {held.map(command => {
           const text = contents(command);
+          const savedVersions=command.reason==='exists' && !command.previousEpoch?activeHeldOps(command).flatMap(op=>{
+            if(op.kind!=='occ.put' || !('title_snapshot' in op.value || 'memo' in op.value))return [];
+            const row=occurrences.find(o=>o.repeat_id===op.id && o.day===op.day && !o.deleted_at);
+            if(!row)return [];
+            return [{id:op.opId,day:op.day,text:[...('title_snapshot' in op.value?[row.title_snapshot]:[]),...('memo' in op.value?[row.memo??'']:[])].join('\n')}];
+          }):[];
           return <div key={command.cmdId} className={styles.held}>
             {command.reason==='folder-name' && <p>같은 이름의 폴더가 있습니다. 필요한 글을 복사해 보관하세요.</p>}
             {command.source && <p>각 줄에 2,000자까지 남겼습니다. 아래에서 원문 전체를 복사할 수 있습니다.</p>}
-            <p className={command.source ? styles.heldSource : undefined}>{text || '글자 없이 바꾼 내용입니다.'}</p>
+            {savedVersions.map(v=><div key={v.id}><strong>{v.day} 먼저 저장된 내용</strong>
+              <p className={styles.heldSource}>{v.text || '비어 있음'}</p>
+              <button type="button" onClick={()=>void copy(v.text)}>먼저 저장된 글 복사</button></div>)}
+            {savedVersions.length>0 && <strong>이 기기에서 고친 내용</strong>}
+            <p className={command.source ? styles.heldSource : undefined}>{text || (savedVersions.length?'비어 있음':'글자 없이 바꾼 내용입니다.')}</p>
             {!command.source && !activeHeldOps(command).length && <p>이후에 저장한 내용이 화면에 표시됩니다.</p>}
             {!command.source && !command.previousEpoch && !command.superseded?.length && <button type="button" disabled={store.readOnly}
-              onClick={() => { setRetryFailed(false); void store.retryHeld(command.cmdId).catch(() => setRetryFailed(true)); }}>다시 시도</button>}
+              onClick={() => { setRetryFailed(false); void store.retryHeld(command.cmdId).catch(() => setRetryFailed(true)); }}>{savedVersions.length?'이 기기 내용으로 저장':'다시 시도'}</button>}
             <button type="button" onClick={() => void copy(text)}>글로 복사</button>
             <div className={styles.heldDiscard}>
-              <button type="button" disabled={store.readOnly} onClick={() => void discard(command)}>이 변경 버리기</button>
+              <button type="button" disabled={store.readOnly} onClick={() => void discard(command)}>{savedVersions.length?'먼저 저장된 내용 유지':'이 변경 버리기'}</button>
             </div>
           </div>;
         })}

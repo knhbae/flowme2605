@@ -23,6 +23,9 @@ export function localOp(s:Snapshot,op:TuOp,now:number,undoContext?:Inverse) {
   const ctx: TuDecisionContext = {
     seq: row?.seq ?? 0,getTask,getFolder:id=>value<TuFolder>(s,'folder',id),
     getS3:<K extends S3Kind>(k:K,id:string)=>value<Stage3Tables[K]>(s,k,id),
+    getOccurrences:function*(id){for(const r of s.rows.values())if(r.kind==='occurrence'){
+      const occ=r.value as TuOccurrence;if(occ.repeat_id===id)yield occ;
+    }},
     getS3Effect:id=>(undoContext?[...s.meta.undo,undoContext]:s.meta.undo).flatMap(u=>u.s3??[]).findLast(r=>r.opId===id),
     getRecord:(id,day)=>value<TuDayRecord>(s,'record',id+'|'+day),
     tasks:()=>Array.from(s.rows.values()).flatMap(r=>r.kind==='task'?[r.value as TuTask]:[]),
@@ -75,7 +78,8 @@ export function rebuild(s:Snapshot, rows:TuRows, conflicts:readonly TuConflict[]
     const task = value<TuTask>(s,'task',c.entity_id);
     if (task && other) putValue(s,'task',task.id,{...task,...other.v},true);
   }
-  const held = [...s.held.values()].filter(q=>!q.previousEpoch).map(q=>({...q,ops:activeHeldOps(q)}));
+  const held = [...s.held.values()].filter(q=>!q.previousEpoch).map(q=>({...q,ops:activeHeldOps(q).filter(op=>
+    !(q.reason==='exists' && op.kind==='occ.put' && ('title_snapshot' in op.value || 'memo' in op.value)))}));
   const pending = [...s.outbox.values(),...held].sort((a,b)=>a.key-b.key);
   for (const cmd of pending) for (const op of cmd.ops) localOp(s,op,now,'undoContext' in cmd ? cmd.undoContext : undefined);
 }

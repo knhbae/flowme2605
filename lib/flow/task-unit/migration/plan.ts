@@ -231,6 +231,7 @@ export function planMigration(account: MigrationAccount, answers: Answers, rules
         const marker=readProgramRepeatMarker(item.title);
         if (marker && canonIds.has(item.id) && !programRepeatLine(space,item.id,canon)?.block) {
           const days=space.recurrenceExecution?.lines?.[item.id] ?? [];
+          if(!item.date)block('repeat-start-unknown',item.id);
           plan.repeats.push({id:item.id,title:item.title,rule:marker.rule,next_date:item.date,occurrences:days.map(day=>({day,done:true,title_snapshot:item.title}))});
           handledLogs.add(item.id);trace('repeat','repeat',item.id);
         } else {

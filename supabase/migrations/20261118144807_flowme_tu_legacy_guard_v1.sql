@@ -1,0 +1,17 @@
+-- Apply after the stage 4 migration RPC and before enabling the migration screen.
+begin;
+create function flowme_private.tu_legacy_guard_v1()
+returns trigger language plpgsql volatile security definer set search_path=''
+as $guard$
+begin
+  if new.account is distinct from old.account then
+    perform 1 from flowme_private.tu_accounts_v1 a where a.owner_id=old.owner_id and a.state='moved' for share;
+    if found then raise exception using errcode='TU004',message='legacy-write-blocked';end if;
+  end if;
+  return new;
+end;
+$guard$;
+revoke all on function flowme_private.tu_legacy_guard_v1() from public, anon, authenticated, service_role;
+create trigger flowme_tu_legacy_guard_v1 before update of account on public.flowme_alpha_accounts
+  for each row execute function flowme_private.tu_legacy_guard_v1();
+commit;

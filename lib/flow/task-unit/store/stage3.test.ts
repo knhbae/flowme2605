@@ -144,3 +144,47 @@ test('undo settings preserves independent remote preferences and refuses to over
     assert.equal(s.getSettings().notifications.leadMinutes,12);
   }finally{s.close();}
 });
+
+test('an observed child edit allows family deletion and conversion, while unseen child edits still prevent both writes',async()=>{
+  const f=fixture(),s=await f.start(),parent=newTaskId(),child=newTaskId(),rid=newRepeatId();
+  try{
+    await s.putTask(parent,{title:'가족',do_unit:'none',sort_key:'K'});await s.flush();
+    f.send([{...h(child),kind:'task.put',row:{title:'하위',parent_id:parent,do_unit:'none',sort_key:'L'}},
+      {...h(child),kind:'task.set',base:0,group:'done',value:{status:'done',percent:100,done_on:date}}]);
+    await s.flush();assert.ok(s.getTask(parent)!.seq<s.getTask(child)!.seq);
+    await s.deleteTasks([parent]);await s.flush();
+    assert.ok(s.getTask(parent)?.deleted_at);assert.ok(s.getTask(child)?.deleted_at);
+    await s.undo();await s.flush();
+    f.send([{...h(child),kind:'task.set',base:9999,group:'title',value:{title:'아직 못 본 고침'}}]);
+    await s.commitOps([repeat(rid),{...h(parent),kind:'task.delete',base:s.getTask(parent)!.seq,deleteBatch:newCmdId()}]);await s.flush();
+    assert.equal(f.page().rows.tasks.find(t=>t.id===parent)?.deleted_at,null);assert.ok(!f.page().rows.repeats);
+    const held=s.getHeld()[0];assert.equal(held.reason,'exists');
+    await s.discardHeld(held.cmdId);
+    await s.commitOps([repeat(rid),{...h(parent),kind:'task.delete',base:s.getTask(parent)!.seq,deleteBatch:newCmdId()}]);await s.flush();
+    assert.ok(f.page().rows.tasks.filter(t=>[parent,child].includes(t.id)).every(t=>t.deleted_at));assert.equal(f.page().rows.repeats?.length,1);
+  }finally{s.close();}
+});
+test('race on occurrence text retains both versions across clocks, reopen and unrelated same-series edits',async()=>{
+  const f=fixture(),rid=newRepeatId();let s=await f.start();
+  const set=(value:Extract<TuOp,{kind:'occ.put'}>['value'],base:number,at=time):TuOp=>({...h(rid),at,kind:'occ.put',day:date,base,value});
+  try{
+    await s.commitOps([repeat(rid)]);await s.flush();
+    f.send([set({title_snapshot:'다른 기기 제목'},0,time-10000)]);
+    await s.commitOps([set({memo:'독립 메모'},0,time-20000)]);await s.flush();
+    assert.equal(s.getOccurrences()[0].memo,'독립 메모');assert.equal(s.getHeld().length,0);
+    await s.commitOps([set({title_snapshot:'이 기기 제목'},0,time)]);await s.flush();
+    assert.equal(s.getOccurrences()[0].title_snapshot,'다른 기기 제목');
+    const original=s.getHeld()[0];assert.equal(original.reason,'exists');assert.ok(original.ops[0].kind==='occ.put');
+    assert.equal(original.ops[0].value.title_snapshot,'이 기기 제목');
+    s.close();s=await f.start();assert.equal(s.getOccurrences()[0].title_snapshot,'다른 기기 제목');
+    await s.commitOps([set({item:{id:'a',done:true}},0),{...h(rid),kind:'occ.put',day:'2026-11-19',base:0,value:{title_snapshot:'다음 날'}}]);await s.flush();
+    assert.equal(s.getHeld()[0].superseded,undefined);
+    await s.retryHeld(original.cmdId);await s.flush();assert.equal(s.getHeld().length,0);
+    const after=f.page().rows.occurrences!.find(o=>o.day===date)!;
+    assert.equal(after.title_snapshot,'이 기기 제목');assert.equal(after.memo,'독립 메모');assert.deepEqual(after.done_item_ids,['a']);
+    const later=f.send([set({memo:'저장된 메모'},after.seq,time-2000)]);
+    assert.equal(later.results[0].result,'applied');
+    await s.commitOps([set({memo:'초기 초안'},after.seq,time-9999)]);await s.flush();
+    assert.equal(s.getHeld()[0].reason,'exists');assert.equal(s.getOccurrences().find(o=>o.day===date)?.memo,'저장된 메모');
+  }finally{s.close();}
+});

@@ -8,6 +8,7 @@ import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import { createTuStore } from '../../../../lib/flow/task-unit/store/create-store';
 import { memoryDatabase } from '../../../../lib/flow/task-unit/store/idb';
 import { newRepeatId,newOpId,newTaskId } from '../../../../lib/flow/task-unit/model/ids';
+import { getDraft,setOccurrence,splitSeries,stopSeries } from '../../../../lib/flow/task-unit/repeat/commands';
 
 // Node's static React renderer has no browser stylesheet loader.
 const req=createRequire(__filename);
@@ -53,6 +54,21 @@ test('folder rule header opens the same editor that the writing bar exposes; pic
       onDay:noop,onDue:noop,onFolder:noop,onRepeat:noop,createFolder:noop,close:noop});
     assert.match(bar,/>반복<\/button>/);
     assert.deepEqual(store.getOccurrences(),[]);
+  });
+});
+test('changing the folder rule after checking today, then stopping it, leaves one checked row bound to the original occurrence',async()=>{
+  await sample(async(store,repeat)=>{
+    await setOccurrence(store,repeat,day,{item:{id:repeat.checklist[0].id,done:true}});
+    await splitSeries(store,repeat,day,{...getDraft(repeat),time:'14:00',start_date:day});
+    const next=store.getRepeats().find(r=>r.prev_repeat_id===repeat.id)!;
+    const verify=()=>{
+      for(const markup of [html(FolderRepeats,{store,folderId:null,today:day}),html(RepeatList,{store,from:day,to:day,today:day})]){
+        assert.equal(markup.match(/data-tu-occ-day=/g)?.length,1);assert.ok(markup.includes('data-tu-repeat="'+repeat.id+'"'));
+        assert.match(markup,/data-tu-occ-status="done"/);assert.match(markup,/08:30/);assert.doesNotMatch(markup,/14:00/);
+      }
+    };
+    verify();await stopSeries(store,next,day,day);verify();
+    assert.equal(store.getOccurrences().filter(o=>o.status==='done').length,1);
   });
 });
 test('timed normal tasks expose the notification toggle and edited occurrences render their own status and title',async()=>{

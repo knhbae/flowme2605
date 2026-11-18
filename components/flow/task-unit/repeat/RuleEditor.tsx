@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'rea
 import { isTuDate, weekday } from '../../../../lib/flow/task-unit/compute/dates';
 import type { TuRepeatDraft, TuRepeatEnd, TuRepeatRule } from '../../../../lib/flow/task-unit/model/stage3';
 import { newTaskId } from '../../../../lib/flow/task-unit/model/ids';
-import { repeatUnit } from '../../../../lib/flow/task-unit/repeat/engine';
+import { repeatUnit,ruleLabel } from '../../../../lib/flow/task-unit/repeat/engine';
 import styles from './Repeat.module.css';
 
 export const weekdays=['월','화','수','목','금','토','일'];
@@ -48,17 +48,18 @@ export function RuleEditor({draft,minDay,save,close}:{draft:TuRepeatDraft;minDay
   const monthMode=rule.period_only?'period':rule.nth?'nth':'day';
   return <RepeatDialog title="반복" close={()=>{if(!busy)close();}}><form onSubmit={submit}>
     <p className={styles.source}>{draft.title}</p><div className={styles.choices} role="group" aria-label="반복 종류">
-      {frequencies.map(([freq,label])=><button key={freq} type="button" aria-pressed={rule.freq===freq} onClick={()=>frequency(freq)}>{label}</button>)}
+      {draft.rule.interval && <button type="button" aria-pressed={!!rule.interval} onClick={()=>setRule(draft.rule)}>끝낸 날부터 {ruleLabel(draft.rule)}</button>}
+      {frequencies.map(([freq,label])=><button key={freq} type="button" aria-pressed={!rule.interval && rule.freq===freq} onClick={()=>frequency(freq)}>{label}</button>)}
     </div>
-    {rule.freq==='weekly' && <fieldset><legend>요일</legend><div className={styles.choices}>{weekdays.map((name,i)=>
+    {rule.freq==='weekly' && !rule.interval && <fieldset><legend>요일</legend><div className={styles.choices}>{weekdays.map((name,i)=>
       <button type="button" key={name} aria-label={name+'요일'} aria-pressed={Boolean(rule.weekdays?.includes(i+1))} onClick={()=>toggleDay(i+1)}>{name}</button>)}</div>
       {rule.period_only && <small>요일 없이 그 주 안에</small>}</fieldset>}
-    {rule.freq==='monthly' && <label>매달 하는 때<select value={monthMode} onChange={e=>setRule(e.target.value==='period'?{freq:'monthly',period_only:true}:
+    {rule.freq==='monthly' && !rule.interval && <label>매달 하는 때<select value={monthMode} onChange={e=>setRule(e.target.value==='period'?{freq:'monthly',period_only:true}:
       e.target.value==='nth'?{freq:'monthly',nth:{week:1,weekday:weekday(currentDay)}}:{freq:'monthly',month_day:Number(currentDay.slice(8))})}>
       <option value="day">날짜</option><option value="nth">몇째 요일</option><option value="period">날짜 없이 그 달 안에</option></select></label>}
     {rule.freq==='yearly' && <label>월<select value={rule.month} onChange={e=>setRule({...rule,month:Number(e.target.value)})}>
       {Array.from({length:12},(_,i)=><option key={i} value={i+1}>{i+1}월</option>)}</select></label>}
-    {(rule.freq==='monthly' && monthMode==='day' || rule.freq==='yearly') && <label>일<select aria-label="반복 날짜" value={rule.month_day} onChange={e=>setRule({...rule,month_day:Number(e.target.value)})}>
+    {(rule.freq==='monthly' && !rule.interval && monthMode==='day' || rule.freq==='yearly') && <label>일<select aria-label="반복 날짜" value={rule.month_day} onChange={e=>setRule({...rule,month_day:Number(e.target.value)})}>
       {Array.from({length:31},(_,i)=><option key={i} value={i+1}>{i+1}일</option>)}</select></label>}
     {rule.freq==='monthly' && rule.nth && <div className={styles.choices}><label>순서<select value={rule.nth.week} onChange={e=>setRule({...rule,nth:{week:Number(e.target.value),weekday:rule.nth!.weekday}})}>
       {weeks.map((n,i)=><option key={n} value={i===5?-1:i+1}>{n}</option>)}</select></label>

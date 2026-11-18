@@ -134,8 +134,8 @@ test('another line changes immediately while the focused text remains pinned unt
   assert.equal(store.getDayRecords(id)[0].percent,85);
 });
 
-test('a generation replacement releases the old focused row and retains its composing draft for copying',async t=>{
-  const {store,ids:[id,obsolete],send,advanceServer}=await fixture(2);
+test('a same-epoch purge refresh keeps the focused draft and the original input base',async t=>{
+  const {store,ids:[id,obsolete],send,advanceServer,database}=await fixture(2);
   t.after(()=>store.close());
   store.beginEdit(id);
   await store.setTitle(id,'앞선 편집');await store.flush();
@@ -146,10 +146,12 @@ test('a generation replacement releases the old focused row and retains its comp
     {...head('account'),kind:'trash.purge'}]);
   await store.flush();
   assert.equal(store.getTask(obsolete),undefined);
-  assert.deepEqual(store.getTasks().map(row=>row.title),['새 세대 글']);
-  const held=store.getHeld().find(item=>item.previousEpoch);
-  assert.ok(held?.ops[0].kind==='task.put' && held.ops[0].row.title==='보관할 한ㄱ');
-  const list=store.getTasks();
+  assert.equal(store.getTask(id)?.title,'앞선 편집');
+  assert.equal(store.getHasUnsent(),true);
+  assert.equal(store.getHeld().length,0);
+  assert.equal((await database.read()).meta.generation,0);
   store.endEdit(id);
-  assert.equal(store.getTasks(),list);
+  await store.flush();
+  assert.equal(store.getConflicts()[0].other.some(value=>'title' in value.v && value.v.title==='보관할 한ㄱ'),true);
+  assert.equal(store.getTasks()[0].title,'보관할 한ㄱ');
 });

@@ -1,12 +1,14 @@
+import { useWorkspaceTasks } from '../use-workspace-tasks';
 import { useMemo, useState, useSyncExternalStore } from 'react';
-import { addDays, localToday } from '../../../../lib/flow/task-unit/compute/dates';
+import { localToday } from '../../../../lib/flow/task-unit/compute/dates';
 import { completedGroups, finishedTasks, type FinishedItem } from '../../../../lib/flow/task-unit/compute/completed';
 import { searchRows, searchMatcher, type DailyTarget } from '../../../../lib/flow/task-unit/compute/search';
-import { TRASH_DAYS, retentionDays, trashRows, type TrashItem } from '../../../../lib/flow/task-unit/compute/trash';
+import { TRASH_DAYS, retentionDays, showDeletedRepeat, trashRows, type TrashItem } from '../../../../lib/flow/task-unit/compute/trash';
 import { groupTitle } from '../../../../lib/flow/task-unit/compute/workspace';
 import { newOpId } from '../../../../lib/flow/task-unit/model/ids';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
-import { lastOccurrence, repeatUnit, ruleLabel, occurrencesBetween } from '../../../../lib/flow/task-unit/repeat/engine';
+import { lastOccurrence, nextOccurrence, repeatUnit, ruleLabel } from '../../../../lib/flow/task-unit/repeat/engine';
+import { repeatHistory } from '../../../../lib/flow/task-unit/repeat/projection';
 import { setOccurrence } from '../../../../lib/flow/task-unit/repeat/commands';
 import { DailyDialog } from './DailyDialog';
 import styles from './Daily.module.css';
@@ -33,24 +35,24 @@ export function highlightDailyTarget(target:DailyTarget) {
 export function SearchSheet({store,go,close}:SheetProps & Navigate) {
   const [query,setQuery]=useState('');
   const [visible,setVisible]=useState(40);
-  const tasks=useSyncExternalStore(store.subscribe,store.getTasks,store.getTasks),folders=useSyncExternalStore(store.subscribe,store.getFolders,store.getFolders);
+  const tasks=useWorkspaceTasks(store),folders=useSyncExternalStore(store.subscribe,store.getFolders,store.getFolders);
   const repeats=useSyncExternalStore(store.subscribe,store.getRepeats,store.getRepeats);
+  const occurrences=useSyncExternalStore(store.subscribe,store.getOccurrences,store.getOccurrences);
   const hits=useMemo(()=>{
     const rows=searchRows(tasks,folders,query);
     if(!query.trim())return rows;
     const matches=searchMatcher(query);
+    const today=localToday(),history=repeatHistory(repeats,occurrences,today);
     for(const repeat of repeats){
       if(repeat.deleted_at || !(matches(repeat.title) || matches(repeat.memo??'')))continue;
-      const today=localToday();
-      const last=lastOccurrence(repeat,today);
-      const horizon=repeat.start_date>='9998-12-31'?'9999-12-31':addDays(repeat.start_date,366);
-      const day=last??occurrencesBetween(repeat,repeat.start_date,horizon)[0];
+      const schedule=history.schedule(repeat);
+      const day=lastOccurrence(schedule,today)??nextOccurrence(schedule,today);
       if(!day)continue;
       rows.push({target:{kind:'repeat',id:repeat.id,day,unit:repeatUnit(repeat.rule),folderId:repeat.folder_id},
         title:repeat.title,detail:ruleLabel(repeat.rule),finished:false});
     }
     return rows;
-  },[tasks,folders,repeats,query]);
+  },[tasks,folders,repeats,occurrences,query]);
   function choose(target:DailyTarget){close();go(target);}
   return <DailyDialog title="찾기" close={close}>
     <input data-daily-initial="" type="search" aria-label="찾을 말" placeholder="할 일, 메모, 폴더 찾기" value={query}
@@ -66,7 +68,7 @@ export function SearchSheet({store,go,close}:SheetProps & Navigate) {
 export function CompletedSheet({store,today,go,close}:SheetProps & Navigate & {today:string}) {
   const [period,setPeriod]=useState<'all'|'week'|'month'>('all'),[folder,setFolder]=useState(''),[menu,setMenu]=useState<string|null>(null);
   const [error,setError]=useState(false);
-  const tasks=useSyncExternalStore(store.subscribe,store.getTasks,store.getTasks),folders=useSyncExternalStore(store.subscribe,store.getFolders,store.getFolders);
+  const tasks=useWorkspaceTasks(store),folders=useSyncExternalStore(store.subscribe,store.getFolders,store.getFolders);
   const repeats=useSyncExternalStore(store.subscribe,store.getRepeats,store.getRepeats),occ=useSyncExternalStore(store.subscribe,store.getOccurrences,store.getOccurrences);
   const groups=useMemo(()=>{
     const items=finishedTasks(tasks),byId=new Map(repeats.map(r=>[r.id,r]));
@@ -107,13 +109,13 @@ export function CompletedSheet({store,today,go,close}:SheetProps & Navigate & {t
 }
 export function TrashSheet({store,today,close}:SheetProps & {today:string}) {
   const [busy,setBusy]=useState<string|null>(null),[notice,setNotice]=useState('');
-  const tasks=useSyncExternalStore(store.subscribe,store.getTasks,store.getTasks),folders=useSyncExternalStore(store.subscribe,store.getFolders,store.getFolders);
+  const tasks=useWorkspaceTasks(store),folders=useSyncExternalStore(store.subscribe,store.getFolders,store.getFolders);
   const repeats=useSyncExternalStore(store.subscribe,store.getRepeats,store.getRepeats),memos=useSyncExternalStore(store.subscribe,store.getDayMemos,store.getDayMemos);
   const cutoff=Date.now()-TRASH_DAYS*86_400_000;
-  const hasExpired=[tasks,folders,repeats,memos].some(rows=>rows.some(row=>row.deleted_at && Date.parse(row.deleted_at)<cutoff));
+  const expiredCount=[tasks,folders,repeats,memos].reduce((n,rows)=>n+rows.filter(row=>row.deleted_at && Date.parse(row.deleted_at)<cutoff).length,0);
   const items=useMemo(()=>{
     const list:(Omit<TrashItem,'kind'> & {kind:TrashItem['kind']|'memo'})[]=trashRows(tasks,folders,today);
-    for(const row of repeats)if(row.deleted_at && retentionDays(row.deleted_at,today))list.push({id:row.id,kind:'repeat',title:row.title,deleted:row.deleted_at,remaining:retentionDays(row.deleted_at,today),family:[]});
+    for(const row of repeats)if(row.deleted_at && showDeletedRepeat(row) && retentionDays(row.deleted_at,today))list.push({id:row.id,kind:'repeat',title:row.title,deleted:row.deleted_at,remaining:retentionDays(row.deleted_at,today),family:[]});
     for(const row of memos)if(row.deleted_at && retentionDays(row.deleted_at,today))list.push({id:row.id,kind:'memo',title:row.body,deleted:row.deleted_at,remaining:retentionDays(row.deleted_at,today),family:[]});
     return list.sort((a,b)=>b.deleted.localeCompare(a.deleted));
   },[tasks,folders,repeats,memos,today]);
@@ -132,7 +134,8 @@ export function TrashSheet({store,today,close}:SheetProps & {today:string}) {
     {items.map(item=><div key={item.kind+item.id} className={styles.row}><div>{item.title}<small>
       {{folder:'폴더',task:'할 일',repeat:'반복',memo:'그날의 메모'}[item.kind]} · {item.remaining}일 남음</small></div>
       <button type="button" disabled={!!busy || store.readOnly} onClick={()=>void restore(item)}>되살리기</button></div>)}
-    {hasExpired && !store.readOnly && <button type="button" disabled={!!busy} onClick={()=>{
+    {expiredCount>0 && !store.readOnly && <button type="button" disabled={!!busy} onClick={()=>{
+      if(!window.confirm('30일이 지난 항목 '+expiredCount+'개를 정리할까요? 정리한 뒤에는 되살릴 수 없습니다.'))return;
       setBusy('purge');setNotice('');
       void store.purgeExpired().then(()=>setNotice('30일이 지난 항목의 정리를 요청했습니다.'),()=>setNotice('정리를 요청하지 못했습니다.')).finally(()=>setBusy(null));
     }}>30일이 지난 항목 정리</button>}

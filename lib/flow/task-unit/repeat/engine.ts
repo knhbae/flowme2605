@@ -10,10 +10,52 @@ const days=(rule:TuRepeatRule)=>rule.freq==='daily'?[1,2,3,4,5,6,7]:rule.freq===
   rule.period_only?[1]:[...new Set(rule.weekdays??[])].sort((a,b)=>a-b);
 const monthIndex=(day:string)=>(Number(day.slice(0,4))-1)*12+Number(day.slice(5,7))-1;
 const monthStart=(i:number)=>String(Math.floor(i/12)+1).padStart(4,'0')+'-'+String(i%12+1).padStart(2,'0')+'-01';
+function monthLength(index:number){
+  const month=index%12+1,year=Math.floor(index/12)+1;
+  if(month===2)return year%4===0 && (year%100!==0 || year%400===0)?29:28;
+  return [4,6,9,11].includes(month)?30:31;
+}
+// A legacy interval lands on the previous round's day. Once 31 falls to 28 it stays 28.
+function rollingMonthDay(start:string,target:number,step:number){
+  const first=monthIndex(start);
+  let n=Number(start.slice(8)),sawFebruary=false;
+  for(let i=first+step;i<=target && n>28;i+=step){
+    n=Math.min(n,monthLength(i));sawFebruary ||= i%12===1;
+    if(((i-first)%12===0 && !sawFebruary) || (i-first)%4800===0)break;
+  }
+  return n;
+}
+
+/** A migrated interval starts anew at the actual completion day. Old migrated history predates start_date. */
+export function intervalSchedule(repeat:TuRepeat,occurrences:Iterable<TuOccurrence>):TuRepeat{
+  const step=repeat.rule.interval;
+  if(!step)return repeat;
+  let last:TuOccurrence|undefined,finished=0;
+  for(const row of occurrences){
+    if(row.repeat_id!==repeat.id || row.deleted_at || row.status!=='done' || row.day<repeat.start_date)continue;
+    finished++;
+    if(!last || row.day>last.day)last=row;
+  }
+  if(!last)return repeat;
+  const anchor=last.done_on??last.day;
+  let next:string;
+  if(repeat.rule.freq==='monthly'){
+    const month=monthIndex(anchor)+step;
+    if(month>=9999*12)return {...repeat,ends:{kind:'count',count:0}};
+    next=monthStart(month).slice(0,8)+String(Math.min(Number(anchor.slice(8)),monthLength(month))).padStart(2,'0');
+  }else{
+    const days=step*(repeat.rule.freq==='weekly'?7:1);
+    if(days>daysBetween(anchor,'9999-12-31'))return {...repeat,ends:{kind:'count',count:0}};
+    next=addDays(anchor,days);
+  }
+  return {...repeat,start_date:next,ends:repeat.ends.kind==='count'
+    ?{kind:'count',count:Math.max(0,repeat.ends.count-finished)}:repeat.ends};
+}
 
 function dateInMonth(rule:TuRepeatRule,start:string,first:string):string|null{
   const length=Number(endOfMonth(first).slice(8));
   let n=Math.min(rule.month_day??Number(start.slice(8)),length);
+  if(rule.freq==='monthly' && rule.interval)n=rollingMonthDay(start,monthIndex(first),rule.interval);
   if(rule.period_only)n=1;
   else if(rule.nth){
     const {week,weekday:wd}=rule.nth;
@@ -38,6 +80,15 @@ function fifthMonthsBefore(index:number,wd:number){
 function rawCount(repeat:Schedule,through:string){
   const start=repeat.start_date,rule=repeat.rule;
   if(through<start)return 0;
+  if(rule.interval){
+    if(rule.freq==='monthly'){
+      const first=monthIndex(start),span=monthIndex(through)-first,step=rule.interval;
+      const index=first+Math.floor(span/step)*step;
+      const last=dateInMonth(rule,start,monthStart(index));
+      return Math.floor(span/step)+1-Number(last!==null&&last>through);
+    }
+    return 1+Math.floor(daysBetween(start,through)/(rule.interval*(rule.freq==='weekly'?7:1)));
+  }
   if(rule.freq==='monthly' || rule.freq==='yearly'){
     const yearly=rule.freq==='yearly',firstMonth=monthIndex(start),lastMonth=monthIndex(through);
     const lo=yearly?Math.floor(firstMonth/12):firstMonth,hi=yearly?Math.floor(lastMonth/12):lastMonth;
@@ -77,12 +128,16 @@ export function occurrencesBetween(repeat:Schedule,from:string,to:string):string
     const month=rule.month??Number(repeat.start_date.slice(5,7));
     for(let i=monthIndex(first);i<=monthIndex(last) && result.length<room;i++){
       if(rule.freq==='yearly' && i%12+1!==month)continue;
+      if(rule.interval && (i-monthIndex(repeat.start_date))%rule.interval!==0)continue;
       const candidate=dateInMonth(rule,repeat.start_date,monthStart(i));
       if(candidate && candidate>=first && candidate<=last)result.push(candidate);
     }
   }else{
     const selected=days(rule),length=daysBetween(first,last),startWeekday=weekday(first);
-    for(let i=0;i<=length && result.length<room;i++){
+    if(rule.interval){
+      const stride=rule.interval*(rule.freq==='weekly'?7:1),offset=daysBetween(repeat.start_date,first)%stride;
+      for(let i=(stride-offset)%stride;i<=length && result.length<room;i+=stride)result.push(addDays(first,i));
+    }else for(let i=0;i<=length && result.length<room;i++){
       if(selected.includes((startWeekday+i-1)%7+1))result.push(addDays(first,i));
     }
   }return result;
@@ -97,7 +152,7 @@ export function lastOccurrence(repeat:Schedule,through:string):string|null{
 export function nextOccurrence(repeat:Schedule,from:string):string|null{
   const start=max(from,repeat.start_date);
   const before=start>repeat.start_date?occurrenceCountThrough(repeat,addDays(start,-1)):0;
-  const span=Math.min(daysBetween(start,'9999-12-31'),366);
+  const span=Math.min(daysBetween(start,'9999-12-31'),Math.max(366,(repeat.rule.interval??1)*31+31));
   if(occurrenceCountThrough(repeat,addDays(start,span))<=before)return null;
   let lo=0,hi=span;
   while(lo<hi){const mid=Math.floor((lo+hi)/2);
@@ -114,6 +169,7 @@ export function latestMissed(repeat:TuRepeat,occurrences:readonly TuOccurrence[]
 }
 const names=['월','화','수','목','금','토','일'];
 export function ruleLabel(rule:TuRepeatRule){
+  if(rule.interval)return rule.interval+(rule.freq==='monthly'?'개월마다':rule.freq==='weekly'?'주마다':'일마다');
   if(rule.freq==='daily')return '매일';if(rule.freq==='weekdays')return '평일';
   if(rule.freq==='weekly')return rule.period_only?'매주 안에':'매주 '+days(rule).map(d=>names[d-1]).join('·');
   if(rule.freq==='yearly')return '매년 '+rule.month+'월 '+rule.month_day+'일';

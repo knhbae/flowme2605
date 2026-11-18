@@ -19,6 +19,7 @@ function limitTitles(text: string): string {
 
 export function createLineInput(options: () => Options) {
   let composing = false;
+  let afterComposition: (()=>void)|undefined;
   let pendingBreak = false;
   let entry: TuJournalEntry | undefined;
   let base = 0;
@@ -83,9 +84,14 @@ export function createLineInput(options: () => Options) {
   return {
     beforeInput,
     currentInput() { return entry && !composing ? {id,entry} : undefined; },
-    isComposing() { return composing; },
+    afterComposition(action:()=>void,finish:()=>void) {
+      if(!composing){action();return;}
+      if(afterComposition)return;
+      afterComposition=action;
+      finish();
+    },
     begin() { base = store.getTask(id)?.seq ?? 0; settled = field.current?.value ?? ''; store.beginEdit(id); },
-    end() { composing = false; pendingBreak = false; store.endEdit(id); entry = undefined; },
+    end() { composing = false; pendingBreak = false; afterComposition=undefined; store.endEdit(id); entry = undefined; },
     refreshPlace() {
       if (entry && field.current) note(field.current, composing);
     },
@@ -101,6 +107,9 @@ export function createLineInput(options: () => Options) {
       const hadBreak = el.value.includes('\n');
       input(el, false);
       if (requested && !hadBreak) enter();
+      const action=afterComposition;
+      afterComposition=undefined;
+      action?.();
     },
     key(event: KeyboardEvent<HTMLTextAreaElement>) {
       if (store.readOnly || event.nativeEvent.isComposing || composing || event.keyCode === 229) return;

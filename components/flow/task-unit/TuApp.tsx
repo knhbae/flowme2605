@@ -1,16 +1,18 @@
 'use client';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback,useEffect, useRef, useState } from 'react';
+import { MigrationGate,MigrationEntry } from './migration/MigrationApp';
 import { getAlphaBrowserClient } from '../../../lib/flow/integrated-poc/alpha-auth/browser-client';
 import type { AlphaAuthConfig } from '../../../lib/flow/integrated-poc/alpha-auth/config';
 import { isTuOpenResult } from '../../../lib/flow/task-unit/model/wire';
 import { createTuStore, type TuActiveStore } from '../../../lib/flow/task-unit/store/create-store';
-import { CannotReachServer, createTuTransport } from './tu-transport';
+import type { MigrationRequest } from '../../../lib/flow/task-unit/migration/session';
+import { CannotReachServer, createTuEndpointTransport,createTuTransport } from './tu-transport';
 import { TuToday } from './today/TuToday';
 import styles from './today/TuToday.module.css';
 
-type Screen = {owner: string; kind:'loading'|'closed'|'failed'|'settings'} | {owner:string;kind:'ready';store:TuActiveStore};
+type Screen = {owner: string; kind:'loading'|'closed'|'eligible'|'returned'|'failed'|'settings'} | {owner:string;kind:'ready';store:TuActiveStore};
 
-export function TuApp({config}: {config:AlphaAuthConfig|null}) {
+export function TuApp({config,migration=false}: {config:AlphaAuthConfig|null;migration?:boolean}) {
   const [owner,setOwner] = useState<string|null|undefined>(undefined);
   const currentOwner = useRef<string|null>(null);
   const [screen,setScreen] = useState<Screen>({owner:'',kind:'loading'});
@@ -30,7 +32,7 @@ export function TuApp({config}: {config:AlphaAuthConfig|null}) {
   }, [config]);
 
   useEffect(() => {
-    if (!owner || !config) return;
+    if (migration || !owner || !config) return;
     const id = owner;
     const controller = new AbortController();
     let active: TuActiveStore|undefined;
@@ -53,7 +55,7 @@ export function TuApp({config}: {config:AlphaAuthConfig|null}) {
           // Cache this explicit state so a later offline start cannot reuse older eligibility.
           const saved = await createTuStore({owner:id,open:result.value,autoSync:false});
           saved.close();
-          if (!canceled()) setScreen({owner:id,kind:'closed'});
+          if (!canceled()) setScreen({owner:id,kind:result.value.state==='returned'?'returned':'eligible'});
           return;
         }
         store = await createTuStore({owner:id,open:result.value,transport});
@@ -70,16 +72,23 @@ export function TuApp({config}: {config:AlphaAuthConfig|null}) {
     }
     void start().catch(() => { if (!canceled()) setScreen({owner:id,kind:'failed'}); });
     return () => { controller.abort(); active?.close(); };
-  }, [config,owner,retry]);
+  }, [config,owner,retry,migration]);
+  const migrationTransport=useCallback((signal:AbortSignal)=>{
+    if(!config||!owner||owner!==currentOwner.current)throw Error('session-changed');
+    return createTuEndpointTransport<MigrationRequest>('/api/alpha/tasks/migration',getAlphaBrowserClient(config).auth,owner,signal,()=>currentOwner.current===owner);
+  },[config,owner]);
   if (owner === null)
     return <main className={styles.gate}><a href="/alpha">FlowMe로 돌아가기</a></main>;
+  if(migration&&owner&&config)return <MigrationGate key={owner} owner={owner} transport={migrationTransport}/>;
   if (!owner || screen.owner !== owner || screen.kind === 'loading') return <main className={styles.gate} role="status">할 일을 열고 있습니다.</main>;
-  if (screen.kind === 'ready') return <TuToday key={owner} store={screen.store} owner={owner} signOut={async()=>{
+  if (screen.kind === 'ready') return <TuToday key={owner} store={screen.store} owner={owner} migrationEntry={config?(settings)=><MigrationEntry owner={owner} transport={migrationTransport} settings={settings}/>:undefined} signOut={async()=>{
     if(!config || currentOwner.current!==owner)throw Error('unsent');
     const result=await getAlphaBrowserClient(config).auth.signOut({scope:'local'});
     if(result.error)throw result.error;
   }}/>;
-  return <main className={styles.gate}><p>{screen.kind === 'closed' ? '이 계정은 새 화면을 쓰지 않습니다.' : screen.kind === 'settings' ? '서버 연결 설정을 확인한 뒤 다시 시도해 주세요. 이 기기에 보관한 내용은 그대로 있습니다.' : '할 일을 열지 못했습니다.'}</p>
+  return <main className={styles.gate}><p>{(screen.kind === 'eligible'||screen.kind==='returned') ? '새 화면으로 옮길 수 있어요.' : screen.kind === 'closed' ? '이 계정은 새 화면을 쓰지 않습니다.' : screen.kind === 'settings' ? '서버 연결 설정을 확인한 뒤 다시 시도해 주세요. 이 기기에 보관한 내용은 그대로 있습니다.' : '할 일을 열지 못했습니다.'}</p>
+    {(screen.kind==='eligible'||screen.kind==='returned') && <a href="/alpha/tu/migration">미리 보기</a>}
+    {screen.kind==='returned' && <a href="/alpha/tu/migration?view=archive">예전 글 보기</a>}
     {(screen.kind === 'failed' || screen.kind === 'settings') && <button type="button" onClick={() => setRetry(n => n + 1)}>다시 시도</button>}
     <a href="/alpha">FlowMe로 돌아가기</a>
   </main>;

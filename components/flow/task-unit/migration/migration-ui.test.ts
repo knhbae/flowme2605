@@ -1,0 +1,93 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { createRequire } from 'node:module';
+import { createProgramPrivateSpace } from '../../../../lib/flow/integrated-poc/program-data';
+import { digest,previewSource,type MigrationArchive,type MigrationInfo,type MigrationRequest,type MigrationSource } from '../../../../lib/flow/task-unit/migration/session';
+import { originalLink,migrationClient } from './client';
+import { checkReturnWrites } from './device';
+import { AnswerForm,Preview } from './Preview';
+import { Documents,Reviews,ReturnScreen } from './Archive';
+Object.assign(globalThis,{React});
+const req=createRequire(__filename);req.extensions['.css']=m=>{m.exports={};};
+const {LineMenu}=req('../today/LineMenu') as typeof import('../today/LineMenu');
+const view=(type:React.ElementType,props:object)=>renderToStaticMarkup(React.createElement(type,props));
+function example():MigrationSource{
+  const space=createProgramPrivateSpace();
+  space.text.folders.push({id:'folder-a',title:'가',parentId:null});
+  for(const id of ['doc-a','doc-b']){
+    const raw=['참고  문장','[2026-11-18]','- /가','- [ ] 적기','  - 메모: 띄어쓰기'];
+    space.text.documents.push({id,title:id,folder:'미분류',folderId:'folder-unfiled',lines:raw.map((text,i)=>({id:id+i,text}))});
+    space.text.itemScopes[id+'3']=space.text.taskScopes[id+'3']='folder-unfiled';
+  }
+  return {account:{space},revision:2,sourceToken:digest(space)};
+}
+const idle=()=>{};
+const info:MigrationInfo={state:'moved',epoch:1,cursor:2,id:'f',returnUntil:'2026-12-02T00:00:00Z',canReturn:true,counts:null};
+function memory(entries:Record<string,string>={}){
+  return {length:Object.keys(entries).length,key:(i:number)=>Object.keys(entries)[i]??null,getItem:(k:string)=>entries[k]??null};
+}
+test('preview shows both required questions with no selected radios; toggling answers changes local counts and leaves original unchanged',()=>{
+  const source=example(),before=JSON.stringify(source);
+  const p=previewSource(source,{},[]);assert.equal(p.status,'questions');
+  const empty=view(Preview,{source,initial:p,owner:'s4-local',busy:false,refresh:idle,commit:()=>assert.fail('preview cannot save')});
+  for(const text of ['이름이 같은 폴더로 넣기','폴더 없이 두기','둘 다 옮기기','진행 기록'])assert.ok(empty.includes(text));
+  assert.doesNotMatch(empty,/type="radio"[^>]*checked/);
+  assert.match(empty,/<button type="button" disabled="">이 기기에 남은 글 확인/);
+  const pair=p.questions.duplicates[0].pair;
+  const both={documents:[{pair,keep:'both'}],pendingFolders:'match' as const};
+  const one={documents:[{pair,keep:pair[0]}],pendingFolders:'keep-without' as const};
+  const rendered=view(AnswerForm,{source,questions:p.questions,answers:one,change:idle});
+  assert.equal(rendered.match(/checked=""/g)?.length,2);
+  const a=previewSource(source,both,[]),b=previewSource(source,one,[]);
+  assert.equal(a.status,'preview');assert.equal(b.status,'preview');
+  assert.equal(a.plan.counts.tasks,b.plan.counts.tasks+1);assert.notEqual(a.previewDigest,b.previewDigest);
+  assert.equal(JSON.stringify(source),before);
+});
+const archive:MigrationArchive={id:'f',documents:[{id:'글 & 1',title:'원문',lines:[{id:'l1',text:'  원문  띄어쓰기 <예시>'},{id:'l2',text:''}]}],
+  ledger:[{doc_id:'글 & 1',line_index:0,line_id:'l1',raw:'  원문  띄어쓰기 <예시>',kind:'task',dest:'task',dest_id:'새 줄&1'}],folders:[{id:'my-folder',title:'내 폴더'}],
+  reviews:[{id:'r1',doc_id:'글 & 1',line_id:'l1',line_index:0,raw:'열린 원문',state:'open',source:'migration',reason:'bad-property',resolution:null},
+    {id:'r2',doc_id:'글 & 1',line_id:'l2',line_index:1,raw:'그대로  둔 글',state:'kept',source:'device',reason:'device-leftover',resolution:{kind:'keep'}}]};
+test('the archived line keeps literal spacing and links to its task; the task menu links back to the same document and line',()=>{
+  const link=originalLink({legacy:{doc_id:'글 & 1',line_index:0}})!;
+  const params=new URL(link,'https://fixture.invalid').searchParams;
+  assert.deepEqual(Object.fromEntries(params),{view:'archive',doc:'글 & 1',line:'0'});
+  const page=view(Documents,{archive,params});
+  assert.match(page,/  원문  띄어쓰기 &lt;예시&gt;/);assert.ok(page.includes('/alpha/tu?'+new URLSearchParams({task:'새 줄&1'})));
+  assert.match(page,/data-highlight="true"/);assert.doesNotMatch(page,/<textarea|contenteditable/i);
+  assert.equal(originalLink({legacy:{doc_id:'글 & 1',line_index:-1}}),null);
+  assert.ok(view(LineMenu,{task:{id:'t',title:'할 일',origin:{legacy:{doc_id:'글 & 1',line_index:0}}},choose:idle,close:idle}).includes('예전 글에서 보기'));
+});
+test('review choices remain explicit, kept originals stay in a closed disclosure and an unscanned device cannot be called empty',()=>{
+  const page=view(Reviews,{archive,owner:'synthetic-A',busy:false,save:idle,device:idle});
+  for(const s of ['확인할 것 1개','열린 원문','이 날로','이 폴더로','메모로 두기','그대로 두기','그대로 둔 것 1개','그대로  둔 글','기기에 남은 글을 확인하고 있습니다.'])assert.ok(page.includes(s),s);
+  assert.match(page,/<details><summary>그대로 둔 것/);assert.match(page,/<button type="button" disabled="">선택 저장/);
+});
+test('return after expiry exposes the archive and never renders confirmation or export controls',()=>{
+  const page=view(ReturnScreen,{info:{...info,canReturn:false},client:migrationClient(async()=>assert.fail()),owner:'owner-a',returned:idle});
+  assert.match(page,/기한이 지났습니다/);assert.match(page,/예전 글 보기/);
+  assert.doesNotMatch(page,/파일을 받았습니다|새로 쓴 글 내려받기/);
+});
+test('owner-scoped pending journal and day memo drafts block return before opening any database',async()=>{
+  const prior=Object.getOwnPropertyDescriptor(globalThis,'window');
+  try{
+    const drafts:Record<string,string>[]=[{'flowme:tu:lines:owner-a':'{"row":{}}'},{'flowme:tu:lines:owner-a|entry|op':'{}'},{'flowme:tu:day-memo:owner-a:other-device:row':'{}'}];
+    for(const entries of drafts){
+      Object.defineProperty(globalThis,'window',{value:{localStorage:memory(entries)},configurable:true});
+      await assert.rejects(checkReturnWrites('owner-a'),/unsent/);
+      await assert.rejects(checkReturnWrites('owner-b'),e=>e instanceof Error&&e.message!=='unsent');
+    }
+  }finally{if(prior)Object.defineProperty(globalThis,'window',prior);else Reflect.deleteProperty(globalThis,'window');}
+});
+test('read helpers only send the requested read. Malformed source, archive, response and an explicit refusal are never shown as success',async()=>{
+  const calls:MigrationRequest[]=[];
+  const client=migrationClient(async request=>{calls.push(request);switch(request.kind){
+    case 'info':return {ok:true,value:info};
+    case 'archive':return {ok:true,value:{...archive,documents:[{title:'broken'}]}};
+    case 'source':return {ok:true,value:{account:{},revision:0,sourceToken:'x'}};
+    case 'changes':return {ok:false,reason:'return-expired'};
+    default:throw Error('unexpected');}});
+  assert.deepEqual(await client.info(),info);await assert.rejects(client.source(),/invalid-response/);await assert.rejects(client.archive(),/invalid-response/);
+  await assert.rejects(client.changes(),/return-expired/);assert.deepEqual(calls.map(r=>r.kind),['info','source','archive','changes']);
+});

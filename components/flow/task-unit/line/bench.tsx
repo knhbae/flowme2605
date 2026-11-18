@@ -58,6 +58,7 @@ function benchStore(count: number): TuStore {
     deviceId, readOnly: false, getTask: id => rows.get(id), getTasks: () => snapshot,
     getDayRecords: () => empty, getFolders: () => folderSnapshot, getConflicts: () => empty,
     getRepeats:()=>empty,getOccurrences:()=>empty,getDayMemos:()=>empty,getSettings:()=>defaultPreferences,getHasUnsent:()=>journal.size>0,
+    getDayMemoDrafts:()=>empty,editDayMemoDraft(){},async saveDayMemoDraft(){},
     async updateSettings(){},async putDayMemo(){},async updateDayMemo(){},async deleteDayMemo(){},async restoreDayMemo(){},async purgeExpired(){},
     getStatus: () => ({state: journal.size ? 'saving' : 'saved', count: journal.size}), getHeld: () => empty,getSyncNotice:()=>null,
     subscribeTask(id, notify) {
@@ -90,7 +91,7 @@ function benchStore(count: number): TuStore {
     async restoreFolder(id){apply([{...set(id),kind:'folder.restore'}]);},
     async deleteTasks(ids) { apply(ids.map(id => ({...set(id), kind: 'task.delete', deleteBatch: newBatchId()}))); },
     async restoreTasks(ids) { apply(ids.map(id => ({...set(id), kind: 'task.restore'}))); },
-    async undo() {}, async resolveConflict() {}, async retryHeld() {}, async discardHeld() {}, async retrySync() {},
+    canUndoCommand:()=>false,async undo() {}, async resolveConflict() {}, async retryHeld() {}, async discardHeld() {}, async retrySync() {},
   };
   return store;
 }

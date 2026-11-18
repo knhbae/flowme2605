@@ -2,7 +2,7 @@ import { readAlphaAuthConfig } from '../../integrated-poc/alpha-auth/config';
 import { canonicalJson } from '../../integrated-poc/alpha-persistence/json';
 import { alphaRequestOrigin } from '../../integrated-poc/alpha-server/request-origin';
 import { TU_REQUEST_MAX_BYTES } from '../model/limits';
-import { isTuApplyResult, isTuLookupResult, isTuOpenResult, isTuPullResult, type TuFailureReason } from '../model/wire';
+import { knownTuReply,isTuApplyResult, isTuLookupResult, isTuOpenResult, isTuPullResult, type TuFailureReason } from '../model/wire';
 import { signTuBatch } from './proof';
 import { readTuRequest } from './validate-batch';
 
@@ -15,7 +15,7 @@ const uuid = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/;
 const localOwner = /^Bearer tu-local-fixture\.(00000000-0000-4000-8000-[a-f0-9]{12})$/;
 const validReply = {apply:isTuApplyResult, open:isTuOpenResult, lookup:isTuLookupResult, pull:isTuPullResult};
 
-function localFixtureOrigin(env: Env, url: URL, request: Request): boolean {
+export function localFixtureOrigin(env: Env, url: URL, request: Request): boolean {
   if (env.FLOWME_ALPHA_STAGE !== 'development' || env.FLOWME_ALPHA_HOSTING || env.VERCEL_ENV === 'production' ||
       url.protocol !== 'http:' || !['127.0.0.1','localhost'].includes(url.hostname)) return false;
   const h = request.headers;
@@ -79,7 +79,7 @@ export function createTuTasksHandler(env: Env, fetcher: typeof fetch = fetch) {
       const rpc = await call('/rest/v1/rpc/flowme_tu_' + body.kind + '_v1', args);
       if (!rpc.ok) return upstreamFailure(rpc.status);
       const reply: unknown = await rpc.json();
-      return validReply[body.kind](reply) ? Response.json(reply, {headers}) : failure('unavailable',503);
+      return validReply[body.kind](reply) ? Response.json(knownTuReply(reply), {headers}) : failure('unavailable',503);
     } catch {
       return failure('unavailable',503);
     }

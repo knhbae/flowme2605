@@ -1,4 +1,5 @@
 'use client';
+import { useWorkspaceTasks } from '../use-workspace-tasks';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { flushSync } from 'react-dom';
 import { addDays, localToday, startOfWeek } from '../../../../lib/flow/task-unit/compute/dates';
@@ -30,13 +31,13 @@ type Panel='overdue'|'week'|'month'|'other';
 type Pin={id:string;group:LineGroup;sort_key?:string};
 const tabs:Record<Tab,string>={today:'오늘',calendar:'캘린더',folders:'폴더'};
 const periodNames:Record<PeriodUnit,string>={week:'이번 주 안에',month:'이번 달 안에',year:'올해 안에'};
-type WorkspaceProps={store:TuStore;owner:string;signOut:()=>Promise<void>};
+type WorkspaceProps={migrationEntry?:(settings:boolean)=>React.ReactNode;store:TuStore;owner:string;signOut:()=>Promise<void>};
 type Sheet='search'|'completed'|'trash'|'account'|'notifications';
 export function TuToday(props:WorkspaceProps) {
   return <TaskActionsProvider store={props.store}><Workspace {...props}/></TaskActionsProvider>;
 }
-function Workspace({store,owner,signOut}:WorkspaceProps) {
-  const tasks=useSyncExternalStore(store.subscribe,store.getTasks,store.getTasks);
+function Workspace({store,owner,signOut,migrationEntry}:WorkspaceProps) {
+  const tasks=useWorkspaceTasks(store);
   const folders=useSyncExternalStore(store.subscribe,store.getFolders,store.getFolders);
   const repeats=useSyncExternalStore(store.subscribe,store.getRepeats,store.getRepeats);
   const occurrences=useSyncExternalStore(store.subscribe,store.getOccurrences,store.getOccurrences);
@@ -159,6 +160,18 @@ function Workspace({store,owner,signOut}:WorkspaceProps) {
     else {jump(today);setPanel('other');}
     highlightDailyTarget(target);
   }
+  const archiveJump=useRef<string|null>(null);
+  useEffect(()=>{
+    const id=new URLSearchParams(location.search).get('task');if(!id||archiveJump.current===id)return;
+    const task=store.getTask(id);if(!task||task.deleted_at)return;
+    let row=task;
+    const visited=new Set([id]);
+    while(row.parent_id&&!visited.has(row.parent_id)){
+      const parent=store.getTask(row.parent_id);if(!parent)break;visited.add(parent.id);row=parent;
+    }
+    archiveJump.current=id;
+    go({kind:'task',id,day:row.do_date,unit:row.do_unit,folderId:row.folder_id});
+  },[tasks,store]);
   const period=(unit:PeriodUnit,ref:string=viewDay)=>getBlock(projected,unit,periodStart(unit,ref));
   const none=getBlock(projected,'none',null);
   const weekRows=rootCount(period('week'))+weekDue.length,monthRows=rootCount(period('month')),otherRows=rootCount(period('year'))+rootCount(none);
@@ -182,6 +195,7 @@ function Workspace({store,owner,signOut}:WorkspaceProps) {
   }
   useEffect(()=>{
     const key=(event:KeyboardEvent)=>{
+      if(event.isComposing || event.keyCode===229)return;
       if(wide && (event.ctrlKey||event.metaKey) && !event.isComposing && event.key.toLowerCase()==='k'){
         event.preventDefault();setSettings(false);setSheet('search');return;
       }
@@ -222,6 +236,7 @@ function Workspace({store,owner,signOut}:WorkspaceProps) {
         <SaveBadge store={store} open={saveOpen} setOpen={setSaveOpen}/>
         {!wide && !(tab==='folders' && folderId) && <button type="button" aria-label="설정" onClick={()=>setSettings(true)}>⚙</button>}
       </header>
+      {migrationEntry?.(settings)}
       {store.readOnly && <p>이 탭에서는 읽을 수만 있습니다.</p>}
       {syncVisible && <p role="status" className={styles.syncNotice}>{syncNotice.kind==='folder-removed'?'폴더가 삭제되어 할 일을 폴더 없이 저장했습니다.':syncNotice.kind==='revived'?'다른 기기에서 지웠던 할 일입니다.':'다른 기기에서 나중에 고친 값을 남겼습니다.'}
         <button type="button" onClick={()=>setNoticeSeen(syncNotice.id)}>닫기</button></p>}
@@ -263,7 +278,7 @@ function Workspace({store,owner,signOut}:WorkspaceProps) {
         });
       }}/>}
     {settings && <div className={styles.overlay} onClick={()=>setSettings(false)}><section className={styles.sheet} role="dialog" aria-label="설정" onClick={e=>e.stopPropagation()}>
-      <h2>설정</h2>{([['account','내 계정'],['notifications','알림 설정'],['completed','끝낸 일'],['trash','복구함']] as const).map(([key,name])=><button type="button" key={key} onClick={()=>{setSettings(false);setSheet(key);}}>{name}</button>)}<button type="button" onClick={()=>{setSettings(false);setSaveOpen(true);}}>저장 상태</button><a href="/alpha">FlowMe로 돌아가기</a>
+      <h2>설정</h2>{([['account','내 계정'],['notifications','알림 설정'],['completed','끝낸 일'],['trash','복구함']] as const).map(([key,name])=><button type="button" key={key} onClick={()=>{setSettings(false);setSheet(key);}}>{name}</button>)}<button type="button" onClick={()=>{setSettings(false);setSaveOpen(true);}}>저장 상태</button><a href="/alpha">FlowMe로 돌아가기</a><div id="tu-migration-settings"/>
       <button type="button" onClick={()=>setSettings(false)}>닫기</button></section></div>}
   </main>;
 }

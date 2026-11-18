@@ -54,13 +54,13 @@ export function splitSeries(store:TuStore,repeat:TuRepeat,cut:string,row:TuRepea
 export function stopSeries(store:TuStore,repeat:TuRepeat,day:string,today=localToday()){
   return store.commitOps([{...head(repeat.id),kind:'repeat.stop',base:repeat.seq,day:day>today?day:today}]);
 }
-export function setOccurrence(store:TuStore,repeat:TuRepeat,day:string,value:OccValue){
+export function setOccurrence(store:TuStore,repeat:TuRepeat,day:string,value:OccValue,expectedBase?:number){
   if(value.title_snapshot!==undefined && (!value.title_snapshot.trim() || /[\r\n]/.test(value.title_snapshot) ||
     clipTuText(value.title_snapshot,TU_TITLE_LIMIT)!==value.title_snapshot))throw new RangeError('제목은 한 줄에 2,000자까지 적을 수 있습니다.');
   const old=occurrenceOf(store,repeat.id,day);
   const patch=value.status==='done'?{...value,done_on:value.done_on??old?.done_on??localToday()}:
     value.status==='open'?{...value,done_on:null}:value.item?.done?{...value,done_on:localToday()}:value;
-  return store.commitOps([{...head(repeat.id),kind:'occ.put',day,base:old?.seq??0,value:patch}]);
+  return store.commitOps([{...head(repeat.id),kind:'occ.put',day,base:expectedBase??old?.seq??0,value:patch}]);
 }
 export function detachOps(store:TuStore,repeat:TuRepeat,day:string,when:TuWhen,occurrence=occurrenceOf(store,repeat.id,day)):TuOp[]{
   if(occurrence?.status==='detached')throw new RangeError('이미 따로 옮긴 회차입니다.');
@@ -86,6 +86,8 @@ export function detachOccurrence(store:TuStore,repeat:TuRepeat,day:string,when:T
   return store.commitOps(detachOps(store,repeat,day,when,occurrence));
 }
 export function shiftedRule(rule:TuRepeatRule,original:string,dest:string):TuRepeatRule{
+  if(rule.interval && rule.freq==='weekly')return {...rule,weekdays:[weekday(dest)]};
+  if(rule.interval && rule.freq==='monthly')return {...rule,month_day:Number(dest.slice(8))};
   if(rule.freq==='weekly' && !rule.period_only){
     return {...rule,weekdays:[...new Set([...(rule.weekdays??[]).filter(d=>d!==weekday(original)),weekday(dest)])].sort((a,b)=>a-b)};
   }

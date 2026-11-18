@@ -11,11 +11,11 @@ export const metadata: Metadata = {title:'오늘 · FlowMe', robots:{index:false
 
 export default async function TuPage({searchParams}: {searchParams:Promise<Record<string,string|string[]|undefined>>}) {
   if (process.env.FLOWME_ALPHA_TU !== 'enabled') notFound();
-  const {bench} = await searchParams;
+  const {bench,migration} = await searchParams;
   if (typeof bench === 'string' && ['300','600','1000'].includes(bench) &&
       ['development','test'].includes(process.env.FLOWME_ALPHA_STAGE ?? '') &&
       !process.env.FLOWME_ALPHA_HOSTING && process.env.VERCEL_ENV !== 'production') {
     if (allowsBenchHeaders(await headers())) return <TuBench count={Number(bench)} />;
   }
-  return <TuApp config={readAlphaAuthConfig(process.env)} />;
+  return <TuApp config={readAlphaAuthConfig(process.env)} migration={migration==='1'}/>;
 }

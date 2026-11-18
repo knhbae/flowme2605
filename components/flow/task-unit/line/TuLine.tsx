@@ -35,6 +35,7 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
   const field = useRef<HTMLTextAreaElement>(null);
   const shell = useRef<HTMLDivElement>(null);
   const editing = useRef(false);
+  const finishingForRepeat=useRef(false);
   const origin = useRef<TuPlace | null>(null);
   const override = useRef<TuPlace | null>(null);
   const pendingFolder = useRef<Extract<TuOp, {kind:'folder.put'}> | null>(null);
@@ -136,7 +137,7 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
   }
   const props=place();
   return <div ref={shell} className={styles.line} data-tu-line={id} onBlur={event => {
-    if (editing.current && !(event.relatedTarget instanceof Node && shell.current?.contains(event.relatedTarget))) end();
+    if (editing.current && !finishingForRepeat.current && !(event.relatedTarget instanceof Node && shell.current?.contains(event.relatedTarget))) end();
   }}>
     <div className={styles.main + (row?.status === 'done' ? ' ' + styles.complete : row?.status==='skipped'?' '+styles.skipped:'')}>
       <button type="button" aria-label={row?.status === 'done' ? '끝냄 취소' : '끝냄'} aria-pressed={row?.status === 'done'}
@@ -182,11 +183,13 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
     {showBar && !props.parent_id && <PropertyBar key={requestedSheet.key} initialSheet={requestedSheet.sheet}
       when={{...props,do_time:props.do_time??null}} due={props.due_date??null} folderId={props.folder_id} folders={store.getFolders()}
       onDay={when=>changePlace({...place(),...when})} onDue={due_date=>changePlace({...place(),due_date})}
-      onRepeat={()=>{
-        if(keys.isComposing())return;
+      onRepeat={button=>keys.afterComposition(()=>{
         try{setRepeatDraft(draftFromLine(store,id,field.current?.value??'',place()));setRepeatError('');}
         catch(e){setRepeatError(e instanceof Error?e.message:'반복을 열 수 없습니다.');}
-      }}
+      },()=>{
+        finishingForRepeat.current=true;
+        try{button.focus({preventScroll:true});}finally{finishingForRepeat.current=false;}
+      })}
       onFolder={folder => changePlace({...place(), folder_id: folder})} createFolder={title => {
         const folders = store.getFolders();
         const existing = folders.find(folder => !folder.deleted_at && normalizedFolder(folder.title) === normalizedFolder(title));

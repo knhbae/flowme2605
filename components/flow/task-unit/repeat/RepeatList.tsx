@@ -5,20 +5,21 @@ import type { TuRepeat, TuOccurrence } from '../../../../lib/flow/task-unit/mode
 import type { TuUnit } from '../../../../lib/flow/task-unit/model/types';
 import { addDays, isTuDate, localToday, startOfWeek } from '../../../../lib/flow/task-unit/compute/dates';
 import { newBatchId, newOpId } from '../../../../lib/flow/task-unit/model/ids';
-import { detachOccurrence, getDraft, occurrenceOf, remainingEnd, setOccurrence, shiftedRule, splitSeries, stopSeries } from '../../../../lib/flow/task-unit/repeat/commands';
-import { nextOccurrence, repeatUnit, ruleLabel } from '../../../../lib/flow/task-unit/repeat/engine';
-import { describeOccurrence, projectRepeats } from '../../../../lib/flow/task-unit/repeat/projection';
+import { detachOccurrence, getDraft, remainingEnd, setOccurrence, shiftedRule, splitSeries, stopSeries } from '../../../../lib/flow/task-unit/repeat/commands';
+import { intervalSchedule,nextOccurrence, repeatUnit, ruleLabel } from '../../../../lib/flow/task-unit/repeat/engine';
+import { describeOccurrence, projectRepeats, repeatHistory } from '../../../../lib/flow/task-unit/repeat/projection';
 import { RuleEditor, RepeatDialog } from './RuleEditor';
 import styles from './Repeat.module.css';
 
 type Edit='menu'|'title'|'date'|'time'|'progress'|'rule'|'stop'|'delete';
 type Scope='title'|'date'|'time';
-type RowProps={store:TuStore;repeat:TuRepeat;day:string;occurrence?:TuOccurrence;today?:string};
-export function RepeatOccurrenceRow({store,repeat,day,occurrence,today=localToday()}:RowProps){
+type RowProps={store:TuStore;repeat:TuRepeat;day:string;occurrence?:TuOccurrence;today?:string;projected?:ReturnType<typeof describeOccurrence>};
+export function RepeatOccurrenceRow({store,repeat,day,occurrence,today=localToday(),projected}:RowProps){
   const [edit,setEdit]=useState<Edit|null>(null),[scope,setScope]=useState<Scope|null>(null);
   const [value,setValue]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false);
   const lock=useRef(false);
-  const view=describeOccurrence(repeat,day,occurrence,today);
+  const titleBase=useRef(0);
+  const view=projected??describeOccurrence(intervalSchedule(repeat,store.getOccurrences()),day,occurrence,today);
   const close=()=>{if(!lock.current){setEdit(null);setScope(null);setError('');}};
   async function run(action:()=>Promise<void>){
     if(lock.current)return;
@@ -28,7 +29,7 @@ export function RepeatOccurrenceRow({store,repeat,day,occurrence,today=localToda
   }
   function open(kind:Edit){
     setEdit(kind);setError('');setScope(null);
-    if(kind==='title')setValue(view.title);
+    if(kind==='title'){titleBase.current=occurrence?.seq??0;setValue(view.title);}
     if(kind==='time')setValue(view.time?.slice(0,5)??'');
     if(kind==='date')setValue(day);
     if(kind==='progress')setValue(String(view.percent));
@@ -55,7 +56,8 @@ export function RepeatOccurrenceRow({store,repeat,day,occurrence,today=localToda
         return splitSeries(store,repeat,day,draft);
       }
       if(scope==='date')return detachOccurrence(store,repeat,day,{do_unit:'day',do_date:value,do_time:view.time},occurrence);
-      return setOccurrence(store,repeat,day,scope==='title'?{title_snapshot:value}:{time:value||null});
+      return scope==='title'?setOccurrence(store,repeat,day,{title_snapshot:value},titleBase.current):
+        setOccurrence(store,repeat,day,{time:value||null});
     });
   }
   const pastRule=Boolean(repeat.deleted_at || repeat.stopped_on && day>=repeat.stopped_on);
@@ -107,26 +109,39 @@ type ListProps={store:TuStore;from:string;to:string;unit?:TuUnit;folderId?:strin
 export function RepeatList({store,from,to,unit,folderId,repeatId,today=localToday()}:ListProps){
   const repeats=useSyncExternalStore(store.subscribe,store.getRepeats,store.getRepeats);
   const occurrences=useSyncExternalStore(store.subscribe,store.getOccurrences,store.getOccurrences);
-  const rows=useMemo(()=>projectRepeats(repeats.filter(r=>(folderId===undefined||r.folder_id===folderId) && (!repeatId||r.id===repeatId) && (!unit||repeatUnit(r.rule)===unit)),
-    occurrences,from,to,today),[repeats,occurrences,from,to,unit,folderId,repeatId,today]);
-  return <>{rows.map(r=><RepeatOccurrenceRow key={r.repeat.id+r.day} store={store} repeat={r.repeat} day={r.day} occurrence={r.occurrence} today={today}/>)}</>;
+  const rows=useMemo(()=>projectRepeats(repeats,occurrences,from,to,today).filter(r=>(folderId===undefined||r.repeat.folder_id===folderId) &&
+    (!repeatId||r.repeat.id===repeatId) && (!unit||r.unit===unit)),[repeats,occurrences,from,to,unit,folderId,repeatId,today]);
+  return <>{rows.map(r=><RepeatOccurrenceRow key={r.repeat.id+r.day} store={store} repeat={r.repeat} day={r.day} occurrence={r.occurrence} today={today} projected={r}/>)}</>;
 }
 
 export function FolderRepeats({store,folderId,today=localToday()}:{store:TuStore;folderId:string|null;today?:string}){
   const repeats=useSyncExternalStore(store.subscribe,store.getRepeats,store.getRepeats);
   const occurrences=useSyncExternalStore(store.subscribe,store.getOccurrences,store.getOccurrences);
   const [editing,setEditing]=useState<{repeat:TuRepeat;day:string}|null>(null);
-  const rows=useMemo(()=>repeats.flatMap(repeat=>{
-    if(repeat.folder_id!==folderId || repeat.deleted_at || repeat.stopped_on && repeat.stopped_on<=today)return [];
-    const unit=repeatUnit(repeat.rule),from=unit==='week'?startOfWeek(today):unit==='month'?today.slice(0,8)+'01':today;
-    let day=nextOccurrence(repeat,from);
-    const detached=new Set(occurrences.filter(o=>o.repeat_id===repeat.id && !o.deleted_at && o.status==='detached').map(o=>o.day));
-    while(day && detached.has(day))day=day==='9999-12-31'?null:nextOccurrence(repeat,addDays(day,1));
-    return day?[{repeat,day}]:[];
-  }),[repeats,occurrences,folderId,today]);
-  return <>{rows.map(({repeat,day})=><section key={repeat.id} className={styles.folder}><h3>
-    <button type="button" disabled={store.readOnly} onClick={()=>setEditing({repeat,day})}>{ruleLabel(repeat.rule)}</button></h3>
-    <RepeatOccurrenceRow store={store} repeat={repeat} occurrence={occurrenceOf(store,repeat.id,day)} day={day} today={today}/></section>)}
+  const rows=useMemo(()=>{
+    const history=repeatHistory(repeats,occurrences,today);
+    const cards=new Map<string,{rule:TuRepeat;row:ReturnType<typeof history.owner>;active:boolean}>();
+    for(const rule of repeats){
+      if(rule.folder_id!==folderId || rule.deleted_at)continue;
+      const unit=repeatUnit(rule.rule),from=unit==='week'?startOfWeek(today):unit==='month'?today.slice(0,8)+'01':today;
+      const active=!rule.stopped_on || rule.stopped_on>today;
+      const schedule=history.schedule(rule);
+      let day=active?nextOccurrence(schedule,from):history.byRule.get(rule.id)?.has(from)?from:null;
+      while(day){
+        const row=history.owner(rule,day);
+        if(row.occurrence?.status!=='detached'){
+          const key=row.repeat.id+'|'+day;
+          if(row.repeat.folder_id===folderId && (active || !cards.has(key)))cards.set(key,{rule,row,active});
+          break;
+        }
+        day=active && day<'9999-12-31'?nextOccurrence(schedule,addDays(day,1)):null;
+      }
+    }
+    return [...cards.values()];
+  },[repeats,occurrences,folderId,today]);
+  return <>{rows.map(({rule,row,active})=><section key={row.repeat.id+'|'+row.day} className={styles.folder}><h3>
+    <button type="button" disabled={store.readOnly || !active} onClick={()=>setEditing({repeat:rule,day:row.day})}>{ruleLabel(rule.rule)}</button></h3>
+    <RepeatOccurrenceRow store={store} {...row} today={today}/></section>)}
     {editing && <RuleEditor draft={{...getDraft(editing.repeat),start_date:editing.day,ends:remainingEnd(editing.repeat,editing.day)}} minDay={editing.day}
       save={row=>splitSeries(store,editing.repeat,editing.day,row)} close={()=>setEditing(null)}/>}</>;
 }

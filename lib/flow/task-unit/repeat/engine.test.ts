@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { addDays, weekday } from '../compute/dates';
 import type { TuRepeat,TuOccurrence,TuRepeatRule } from '../model/stage3';
 import { latestMissed, lastOccurrence, occurrenceCountThrough, occurrencesBetween, repeatUnit, ruleLabel } from './engine';
-import { describeOccurrence, projectRepeats } from './projection';
+import { describeOccurrence, missedRepeats, projectRepeats } from './projection';
 
 function series(rule:TuRepeatRule,start_date='2026-11-18',extra:Partial<TuRepeat>={}):TuRepeat{
   return {id:'r',title:'반복',seq:1,stopped_on:null,deleted_at:null,delete_batch:null,prev_repeat_id:null,origin:null,ext:{},groups:{},
@@ -87,4 +87,19 @@ test('pre-edited future snapshots remain in storage but do not duplicate a repla
   assert.deepEqual(projectRepeats([old,next],[touch],touch.day,touch.day,'2026-11-24').map(r=>r.title),['새 규칙']);
   assert.deepEqual(projectRepeats([old],[touch],touch.day,touch.day,'2026-11-24'),[]);
   assert.equal(touch.title_snapshot,'보관된 예전 회차');
+});
+test('a saved occurrence owns its past or current day across multiple splits, independently of unrelated repeats and input order',()=>{
+  const day='2026-11-18',old=series({freq:'weekly',weekdays:[3]},day,{stopped_on:day});
+  const middle={...old,id:'middle',prev_repeat_id:old.id};
+  const replacement={...middle,id:'new',prev_repeat_id:middle.id,stopped_on:null};
+  const separate={...replacement,id:'another',prev_repeat_id:null};
+  for(const status of ['open','done','skipped','detached'] as const){
+    const record=touched(old,day,{status,title_snapshot:'기록 제목',time:'08:40',percent:status==='done'?100:35});
+    const rows=projectRepeats([replacement,separate,middle,old],[record],day,day,day);
+    assert.deepEqual(rows.map(r=>r.repeat.id).sort(),status==='detached'?['another']:['another','r']);
+    if(status!=='detached')assert.equal(rows.find(r=>r.repeat.id==='r')?.occurrence,record);
+    const missed=missedRepeats([replacement,middle,old],[record],'2026-11-19');
+    assert.deepEqual(missed.map(r=>[r.repeat.id,r.day]),status==='open'?[['r',day]]:[]);
+    assert.deepEqual(projectRepeats([old],[record],day,day,'2026-11-19').map(r=>r.repeat.id),status==='detached'?[]:['r']);
+  }
 });

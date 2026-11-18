@@ -1,0 +1,92 @@
+'use client';
+import { useEffect,useMemo,useRef,useState } from 'react';
+import type { DeviceLine,MigrationRequest,MigrationSource } from '../../../../lib/flow/task-unit/migration/session';
+import { folderKey,unfiled } from '../../../../lib/flow/task-unit/migration/folder-names';
+import { previewInWorker,sourceDocuments,type PreviewResult } from './work';
+import type { Answers,Questions } from '../../../../lib/flow/task-unit/migration/types';
+import { browserDeviceLines } from './device';
+import { destinations,downloadText,reasons } from './client';
+type Commit=Extract<MigrationRequest,{kind:'commit'}>;
+type Scan=Awaited<ReturnType<typeof browserDeviceLines>>;
+const initialAnswers:Answers={},initialLines:DeviceLine[]=[];
+export function AnswerForm({source,questions,answers,change}:{source:MigrationSource;questions:Questions;answers:Answers;change:(a:Answers)=>void}){
+  const text=source.account.space.text,docs=new Map(text.documents.map(d=>[d.id,d]));
+  const similar=text.folders.filter(f=>f.id!==unfiled && text.folders.some(other=>other.id!==f.id && other.id!==unfiled && folderKey(other.title)===folderKey(f.title)));
+  return <section aria-label="옮기기 전에 정할 것"><h2>옮기기 전에 정할 것</h2>{questions.duplicates.map(({pair,differentLines,progressCounts},index)=>{
+    const choices=answers.documents??[],choice=choices.find(c=>c.pair[0]===pair[0]&&c.pair[1]===pair[1]);
+    const name=(i:number)=>docs.get(pair[i])?.title||'제목 없는 문서';
+    return <fieldset key={JSON.stringify(pair)}><legend>{name(0)} · {name(1)}</legend>
+      <p>{differentLines?'서로 다른 줄 '+differentLines+'개':'두 문서의 글이 같습니다.'} · 진행 기록 {progressCounts[0]}개 / {progressCounts[1]}개</p>
+      {(['both',...pair]).map((id,i)=><label key={id}><input type="radio" name={'documents-'+index} checked={choice?.keep===id}
+        onChange={()=>change({...answers,documents:[...choices.filter(c=>c!==choice),{pair,keep:id}]})}/>
+        {i===0?'둘 다 옮기기':name(i-1)+'만 옮기기 ('+(i===1?'첫째':'둘째')+' 문서)'}</label>)}</fieldset>;
+  })}
+  {questions.folderLines>0&&<fieldset><legend>폴더 이름이 적힌 줄 {questions.folderLines}개</legend>
+    {(['match','keep-without'] as const).map(option=><label key={option}><input type="radio" name="pending-folders" checked={answers.pendingFolders===option}
+      onChange={()=>change({...answers,pendingFolders:option})}/>{option==='match'?'이름이 같은 폴더로 넣기':'폴더 없이 두기'}</label>)}</fieldset>}
+  {similar.length>0&&<details><summary>비슷한 이름의 폴더 합치기 (선택)</summary>{similar.map(folder=><label key={folder.id}>{folder.title}
+    <select aria-label={folder.title+' 합칠 곳'} value={answers.mergeFolders?.find(x=>x.from===folder.id)?.into??''} onChange={e=>{
+      const rest=(answers.mergeFolders??[]).filter(x=>x.from!==folder.id);if(e.target.value)rest.push({from:folder.id,into:e.target.value});change({...answers,mergeFolders:rest});
+    }}><option value="">따로 두기</option>{similar.filter(f=>f.id!==folder.id&&folderKey(f.title)===folderKey(folder.title)).map(f=><option key={f.id} value={f.id}>{f.title}</option>)}</select></label>)}</details>}</section>;
+}
+export function Preview({source,owner,initial,busy,refresh,commit}:{source:MigrationSource;owner:string;initial:PreviewResult;busy:boolean;refresh:()=>void;commit:(request:Commit)=>Promise<void>}){
+  const [answers,setAnswers]=useState<Answers>(initialAnswers),[phase,setPhase]=useState<'preview'|'device'|'confirm'>('preview');
+  const [scan,setScan]=useState<Scan|null>(null),[accepted,setAccepted]=useState<DeviceLine[]>(initialLines),[warning,setWarning]=useState('');
+  const [calculation,setCalculation]=useState({answers:initialAnswers,accepted:initialLines,result:initial});
+  const [reading,setReading]=useState(false),readJob=useRef<AbortController|null>(null);
+  const docs=useMemo(()=>sourceDocuments(source),[source]);
+  const result=calculation.answers===answers&&calculation.accepted===accepted?calculation.result:null;
+  useEffect(()=>{
+    if(result)return;
+    const controller=new AbortController();
+    void previewInWorker(owner,source,answers,accepted,controller.signal).then(result=>{
+      if(!controller.signal.aborted)setCalculation({answers,accepted,result});
+    }).catch(()=>{if(!controller.signal.aborted)setWarning('미리 보기를 계산하지 못했습니다. 원문을 다시 읽어 주세요.');});
+    return ()=>controller.abort();
+  },[owner,source,answers,accepted,result]);
+  useEffect(()=>()=>readJob.current?.abort(),[]);
+  const questions=(result?.status==='questions'||result?.status==='preview')?result.questions:initial.status==='unsupported'?null:initial.questions;
+  const plan=result?.status==='preview'?result.plan:null,canContinue=!!plan&&!plan.blockers.length;
+  async function read(){
+    readJob.current?.abort();const controller=new AbortController();readJob.current=controller;setReading(true);
+    const next=await browserDeviceLines(owner,docs,controller.signal);
+    if(controller.signal.aborted)return null;
+    setScan(next);setReading(false);return next;
+  }
+  function startDevice(){setWarning('');setAccepted(initialLines);setScan(null);setPhase('device');void read();}
+  async function confirm(){
+    if(result?.status!=='preview'||!canContinue||busy||reading)return;
+    const latest=await read();if(!latest)return;
+    if(!latest.ok||JSON.stringify(latest.lines)!==JSON.stringify(accepted)){setWarning('기기에 남은 글이 달라졌습니다. 다시 확인해 주세요.');setAccepted(initialLines);setPhase('device');return;}
+    await commit({kind:'commit',id:crypto.randomUUID(),expectedRevision:source.revision,sourceToken:source.sourceToken,previewDigest:result.previewDigest,answers,deviceLines:latest.lines});
+  }
+  const docName=(id:string)=>docs.find(d=>d.id===id)?.title||id;
+  return <><h1>{phase==='preview'?'옮기기 미리 보기':phase==='device'?'이 기기에 남은 글':'사본과 옮기기'}</h1>
+    {warning&&<p role="status">{warning}</p>}
+    {phase==='preview'&&<>
+      <p>문서 {docs.length}개 · 원문 {docs.reduce((n,d)=>n+d.lines.length,0)}줄</p>
+      {questions&&(questions.duplicates.length>0||questions.folderLines>0||source.account.space.text.folders.length>1)&&
+        <AnswerForm {...{source,questions,answers}} change={setAnswers}/>}
+      {result?.status==='questions'&&<p>위 질문에 답하면 옮겨질 개수를 볼 수 있습니다.</p>}
+      {result?.status==='unsupported'&&<p role="alert">{result.reasons.includes('invalid-answers')?'함께 적용할 수 없는 선택입니다. 문서나 폴더 선택을 확인해 주세요.':'이 원문은 아직 옮길 수 없습니다.'}</p>}
+      {plan&&<><h2>옮겨질 내용</h2><p>할 일 {plan.counts.tasks}개 (하위 {plan.counts.subtasks}개) · 폴더 {plan.counts.folders}개 · 메모 {plan.counts.dayMemos+plan.tasks.filter(t=>t.memo).length}개 · 반복 {plan.repeats.length}개</p>
+        <p>빈 줄 {plan.ledger.filter(r=>r.kind==='blank').length}개 · 날짜 머리줄 {plan.ledger.filter(r=>r.kind==='date-header').length}개는 예전 글에 남습니다.</p>
+        <details><summary>확인할 것 {plan.counts.review}개</summary><ul>{plan.reviews.map(r=><li key={r.id}>{docName(r.doc_id)} {r.line_index+1}째 줄 · {reasons[r.reason]}<pre>{r.raw}</pre></li>)}</ul></details>
+        <details><summary>원문이 옮겨지는 곳</summary>{plan.ledger.slice(0,12).map(r=><p key={r.doc_id+'/'+r.line_index}><span>{docName(r.doc_id)} {r.line_index+1}째 줄 → {destinations[r.dest]}</span><br/>{r.raw||'(빈 줄)'}</p>)}</details>
+        {!!plan.blockers.length&&<p role="alert">옮길 수 없는 항목 {plan.blockers.length}개가 있습니다. 예전 글을 확인해 주세요.</p>}</>}
+      <button type="button" disabled={busy||!canContinue} onClick={startDevice}>이 기기에 남은 글 확인</button>
+      <button type="button" disabled={busy} onClick={refresh}>원문 다시 읽기</button><a href="/alpha">나중에 옮기기</a></>}
+    {(reading||!result)&&<p role="status">내용을 확인하고 있습니다.</p>}
+    {phase==='device'&&scan&&<><p>{!scan.ok?'기기에 남은 글을 모두 읽지 못했습니다.':scan.lines.length?'이 기기에 남은 글 '+scan.lines.length+'줄':'이 기기에 남은 글이 없습니다.'}</p>
+      {scan.lines.length>0&&<ul>{scan.lines.map((line,i)=><li key={i}><pre>{line.raw}</pre></li>)}</ul>}
+      <button type="button" disabled={reading} onClick={()=>{void read();setWarning('');}}>다시 확인</button>
+      <a href="/alpha">옛 화면에서 저장 마치기</a>
+      <button type="button" disabled={reading||!scan.ok} onClick={()=>{setAccepted(scan.lines);setWarning('');setPhase('confirm');}}>{scan.lines.length?'확인할 것에 넣기':'사본 확인'}</button>
+      <button type="button" onClick={()=>{readJob.current?.abort();setReading(false);setPhase('preview');}}>미리 보기로</button></>}
+    {phase==='confirm'&&<><p>옮기는 순간의 원문과 폴더, 진행 기록을 함께 보관합니다. 사본은 나중에도 예전 글에서 볼 수 있습니다.</p>
+      <button type="button" disabled={busy} onClick={()=>downloadText('FlowMe-옮기기-전-원문.json',JSON.stringify(source.account,null,2),'application/json')}>원문 사본 내려받기</button>
+      <p>할 일 {plan?.counts.tasks??0}개 · 확인할 것 {(plan?.counts.review??0)+accepted.length}개</p>
+      <button type="button" disabled={busy||reading||!canContinue} onClick={()=>void confirm()}>새 화면으로 옮기기</button>
+      <button type="button" disabled={busy} onClick={startDevice}>기기 글 다시 확인</button></>}
+  </>;
+}

@@ -22,7 +22,7 @@ export function isSendStop(reason:string|null):reason is 'invalid'|'origin-denie
   return reason==='invalid' || reason==='origin-denied' || reason==='signing-config';
 }
 export function acceptOpen(s:Snapshot,opened:TuOpenValue,now:number,resume=false) {
-  if (s.meta.epoch && (s.meta.epoch !== opened.epoch || opened.purgeFloor > Math.max(s.meta.cursor,s.meta.purgeFloor??0))) {
+  if (s.meta.epoch && s.meta.epoch !== opened.epoch) {
     resetGeneration(s,opened.epoch,'epoch-mismatch',now);
   }
   s.meta.purgeFloor=opened.purgeFloor;
@@ -128,31 +128,57 @@ export class Sender {
     });
   }
   private async pull(ack?:{batch:TuBatch;results:TuOpResult[]}):Promise<void> {
+    let full:{epoch:number;from:number;floor:number;next:number;pages:TuRows[]}|undefined;
     while(!this.closed) {
       const current=await this.p.read();
-      const response=await this.p.transport({kind:'pull',cursor:current.meta.cursor,max:500});
+      const {cursor,epoch}=current.meta;
+      if(full && (full.epoch!==epoch || full.from!==cursor))full=undefined;
+      if(!full && (current.meta.purgeFloor??0)>cursor) {
+        full={epoch,from:cursor,floor:current.meta.purgeFloor!,next:0,pages:[]};
+      }
+      const pageCursor=full?.next??cursor;
+      const response=await this.p.transport({kind:'pull',cursor:pageCursor,max:500});
       if(this.closed)return;
       if(!isTuPullResult(response))throw new Error('pull response');
       if(!response.ok){await this.fail(response.reason);return;}
       const v=response.value;
+      if(v.epoch!==epoch){
+        await this.p.write('pull',s=>{
+          if(s.meta.epoch!==epoch)return;
+          resetGeneration(s,v.epoch,'epoch-mismatch',this.p.now());
+          s.meta.purgeFloor=v.purgeFloor;
+        });
+        full=undefined;ack=undefined;continue;
+      }
+      if(v.purgeFloor>(full?.floor??cursor)) {
+        full={epoch,from:cursor,floor:v.purgeFloor,next:0,pages:[]};
+        if(pageCursor!==0)continue;
+      }
+      if(!v.done && v.next<=pageCursor)throw new Error('cursor did not advance');
+      if(full){
+        full.pages.push(v.rows);
+        if(!v.done){full.next=v.next;continue;}
+      }
+      // A failed or interrupted full read leaves the previous cache, receipt and drafts intact.
+      const pages=full?.pages;
+      const rows:TuRows=pages?{
+        tasks:pages.flatMap(p=>p.tasks),folders:pages.flatMap(p=>p.folders),dayRecords:pages.flatMap(p=>p.dayRecords),
+        repeats:pages.flatMap(p=>p.repeats??[]),occurrences:pages.flatMap(p=>p.occurrences??[]),
+        dayMemos:pages.flatMap(p=>p.dayMemos??[]),preferences:pages.flatMap(p=>p.preferences??[]),
+      }:v.rows;
       let retry=false;
       await this.p.write(ack?'ack':'pull',s=>{
-        // A new generation begins at zero. A nonzero purge floor is already known on the second page attempt.
-        if(v.epoch!==s.meta.epoch || (v.purgeFloor>Math.max(s.meta.cursor,s.meta.purgeFloor??0) && !(s.meta.cursor===0 && s.rows.size===0 && !s.outbox.size))) {
-          if(ack && v.epoch===s.meta.epoch && s.meta.batch?.batchId===ack.batch.batchId)acknowledge(s,ack.batch,ack.results,this.p.now());
-          resetGeneration(s,v.epoch,'epoch-mismatch',this.p.now());s.meta.purgeFloor=v.purgeFloor;retry=true;return;
-        }
-        if(s.meta.cursor!==current.meta.cursor){retry=true;return;}
+        if(s.meta.epoch!==epoch || s.meta.cursor!==cursor || (s.meta.purgeFloor??0)>v.purgeFloor){retry=true;return;}
+        if(pages)s.rows.clear();
         if(v.done){
-          if(ack && s.meta.batch?.batchId===ack.batch.batchId)acknowledge(s,ack.batch,ack.results,this.p.now(),v.rows.folders);
-          else if(!s.meta.batch){const count=s.outbox.size;recoverFolderCommands(s,v.rows.folders,this.p.now());if(s.outbox.size>count)this.requested=true;}
+          if(ack && s.meta.batch?.batchId===ack.batch.batchId)acknowledge(s,ack.batch,ack.results,this.p.now(),rows.folders);
+          else if(!s.meta.batch){const count=s.outbox.size;recoverFolderCommands(s,rows.folders,this.p.now());if(s.outbox.size>count)this.requested=true;}
         }
-        rebuild(s,v.rows,v.conflicts,this.p.now());
+        rebuild(s,rows,v.conflicts,this.p.now());
         s.meta.cursor=v.next;s.meta.purgeFloor=v.purgeFloor;s.meta.state=v.state;
       });
-      if(retry){ack=undefined;continue;}
+      if(retry){full=undefined;continue;}
       if(v.done)return;
-      if(v.next<=current.meta.cursor)throw new Error('cursor did not advance');
     }
   }
   private async cycle(){
@@ -167,6 +193,10 @@ export class Sender {
       this.recheck=false;
     }
     if(state.meta.state!=='moved' || !state.meta.epoch || state.meta.stop || this.closed)return;
+    if((state.meta.purgeFloor??0)>state.meta.cursor){
+      await this.pull();state=await this.p.read();
+      if(state.meta.state!=='moved' || state.meta.stop || this.closed)return;
+    }
     let needPull=true;
     // The outbox contains completed edits only. An active IME entry stays in
     // the line journal and does not block previously committed commands.

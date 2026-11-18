@@ -19,7 +19,7 @@ type Account = {
   seq: number; tasks: Map<string, TuTask>; folders: Map<string, TuFolder>;
   records: Map<string, TuDayRecord>; conflicts: Map<string, TuConflict>; ops: Map<string, Receipt>;
 };
-const epoch = 1;
+type MemoryMode={state:'moved'|'returned';epoch:number};
 const recordKey = (id: string, day: string) => JSON.stringify([id, day]);
 const textOrder = (a: string, b: string) => Buffer.compare(Buffer.from(a), Buffer.from(b));
 const fixtures = ['000000000001', '000000000002'].map(suffix => '00000000-0000-4000-8000-' + suffix);
@@ -72,6 +72,7 @@ function operation(a: Account, op: TuServerOp, batch: TuBatch<TuServerOp>, now: 
     op, batch.deviceId, now, conflict, {
       seq: ++a.seq, taskCount: a.tasks.size, folderCount: a.folders.size,
       getS3:<K extends S3Kind>(kind:K,key:string)=>a.s3.get(s3Key(kind,key)) as Stage3Tables[K]|undefined,
+      getOccurrences:function*(id){for(const row of a.s3.values())if('repeat_id' in row && row.repeat_id===id)yield row;},
       getS3Effect:id=>{const r=a.ops.get(id);return r?.s3Effect?{effect:r.s3Effect,undone:r.undone}:undefined;},
       getTask: id => a.tasks.get(id), getFolder: id => a.folders.get(id), getRecord: (id, day) => a.records.get(recordKey(id, day)),
       folders:()=>a.folders.values(),tasks:()=>a.tasks.values(),
@@ -115,6 +116,35 @@ function operation(a: Account, op: TuServerOp, batch: TuBatch<TuServerOp>, now: 
 
 export class TuMemoryBackend {
   private readonly accounts = new Map<string, Account>();
+  private readonly modes=new Map<string,MemoryMode>();
+
+  migrationHead(owner:string){
+    const a=this.accounts.get(owner),mode=this.modes.get(owner);
+    return {state:mode?.state??(a?'moved':'legacy') as 'legacy'|'moved'|'returned',epoch:mode?.epoch??(a?1:0),seq:a?.seq??0};
+  }
+  advanceMigration(owner:string){
+    const a=this.accounts.get(owner);
+    if(!a)throw new Error('migration-account-missing');
+    return ++a.seq;
+  }
+  inspectMigration(owner:string){
+    const a=this.accounts.get(owner);
+    return {...this.migrationHead(owner),
+      rows:a?changes(a,-1):{tasks:[],folders:[],dayRecords:[]} as TuRows,
+      operations:[...(a?.ops.values()??[])].sort((x,y)=>x.seq-y.seq).map(r=>({seq:r.seq,operation:JSON.parse(r.payload),result:r.answer.result}))};
+  }
+  installMigration(owner:string,rows:TuRows,seq:number,epoch:number){
+    const s3=new Map<string,S3Row>();
+    for(const r of rows.repeats??[])s3.set(s3Key('repeat',r.id),r);
+    for(const r of rows.occurrences??[])s3.set(s3Key('occurrence',r.repeat_id+'|'+r.day),r);
+    for(const r of rows.dayMemos??[])s3.set(s3Key('dayMemo',r.id),r);
+    for(const r of rows.preferences??[])s3.set(s3Key('preferences',r.id),r);
+    this.accounts.set(owner,{floor:0,seq,s3,folders:new Map(rows.folders.map(r=>[r.id,r])),tasks:new Map(rows.tasks.map(r=>[r.id,r])),
+      records:new Map(rows.dayRecords.map(r=>[recordKey(r.task_id,r.day),r])),ops:new Map(),conflicts:new Map()});
+    this.modes.set(owner,{state:'moved',epoch});
+  }
+  returnMigration(owner:string){const mode=this.modes.get(owner);if(mode)this.modes.set(owner,{...mode,state:'returned'});}
+
   constructor(owners: readonly string[] = fixtures, private readonly now = Date.now) {
     for (const owner of owners) this.accounts.set(owner, {
       floor:0,s3:new Map(),seq: 0, tasks: new Map(), folders: new Map(), records: new Map(), conflicts: new Map(), ops: new Map(),
@@ -123,7 +153,8 @@ export class TuMemoryBackend {
 
   handle(owner: string, req: TuRequest<TuServerOp>): TuOpenResult | TuPullResult | TuLookupResult | TuApplyResult {
     let account = this.accounts.get(owner);
-    if (req.kind === 'open') return ok<TuOpenValue>({ exists: !!account, state: account ? 'moved' : 'legacy',
+    const mode=this.modes.get(owner),epoch=mode?.epoch??1;
+    if (req.kind === 'open') return ok<TuOpenValue>({ exists: !!account, state: mode?.state??(account ? 'moved' : 'legacy'),
       epoch: account ? epoch : 0, seq: account?.seq ?? 0, purgeFloor:account?.floor??0,schemaVersion:1,settings:(account?.s3.get('preferences:account') as TuPreferenceRow|undefined)?.settings??{} });
     if (req.kind === 'lookup') {
       const receipts = [...(account?.ops.values() ?? [])].filter(r => r.batchId === req.batchId)
@@ -131,7 +162,7 @@ export class TuMemoryBackend {
         .map(({answer}) => ({opId: answer.opId, result: answer.result, ...(answer.reason ? {reason: answer.reason} : {})}));
       return ok(receipts.length ? {results: receipts} : null);
     }
-    if (!account) return {ok:false, reason:'not-enabled'};
+    if (!account || mode?.state==='returned') return {ok:false, reason:'not-enabled'};
     if (req.kind === 'pull') {
       const rows = changes(account, req.cursor);
       const ordered = Object.values(rows).flat().map(r => r.seq).sort((a,b) => a-b);
@@ -178,4 +209,5 @@ export class TuMemoryBackend {
 }
 
 // This module is dynamically loaded only after the request passes the local fixture boundary.
-export const localTuBackend = new TuMemoryBackend();
+const localCache=globalThis as typeof globalThis & {flowmeTuSyntheticBackend?:TuMemoryBackend};
+export const localTuBackend=localCache.flowmeTuSyntheticBackend??=new TuMemoryBackend();

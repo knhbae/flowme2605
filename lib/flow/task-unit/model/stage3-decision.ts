@@ -1,5 +1,5 @@
 import { addDays } from '../compute/dates';
-import { occurrencesBetween } from '../repeat/engine';
+import { intervalSchedule,occurrencesBetween } from '../repeat/engine';
 import type { TuDecision,TuDecisionContext } from './conflict';
 import type { S3Change,S3Effect,S3Kind,S3Row,Stage3Op,Stage3Tables,TuDayMemo,TuOccurrence,TuPreferenceRow,TuRepeat,TuRepeatDraft } from './stage3';
 import { occurrenceKey } from './stage3';
@@ -7,6 +7,7 @@ import type { TuJsonObject,TuMark } from './types';
 
 export type Stage3Context={
   getS3?:<K extends S3Kind>(kind:K,key:string)=>Stage3Tables[K]|undefined;
+  getOccurrences?:(repeatId:string)=>Iterable<TuOccurrence>;
   getS3Effect?:(op:string)=>{effect:S3Effect;undone?:boolean}|undefined;
 };
 const uuid='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
@@ -28,6 +29,14 @@ function undoSettings(before:TuJsonObject,after:TuJsonObject,current:TuJsonObjec
     }
   }
   return next;
+}
+const textFields=['title_snapshot','memo'] as const;
+function occurrenceTextMarks(prev:TuOccurrence|undefined):TuJsonObject{
+  const saved=prev?.ext.textMarks;
+  if(saved && typeof saved==='object' && !Array.isArray(saved))return {...saved};
+  // Older rows had one stamp for all fields. Preserve those texts on the first mixed-version edit.
+  const prior=prev?{s:prev.seq,d:prev.device_id}:null;
+  return prior?{title_snapshot:prior,memo:prior}:{};
 }
 export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisionContext):TuDecision{
   const get=ctx.getS3,changes:S3Change[]=[];
@@ -89,6 +98,8 @@ export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisi
     write('dayMemo',op.id,row);return result();
   }
   const old=get?.('repeat',op.id);
+  const scheduled=(day:string)=>!!old && occurrencesBetween(old.rule.interval
+    ?intervalSchedule(old,ctx.getOccurrences?.(old.id)??[]):old,day,day).length>0;
   if(op.kind==='repeat.put'){
     if(!validId('repeat',op.id))return reject('id');
     if(old)return reject('exists');
@@ -98,14 +109,30 @@ export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisi
   if(op.kind==='occ.put'){
     const key=occurrenceKey(op.id,op.day),prev=get?.('occurrence',key);
     if(!old && !prev)return reject('missing');
-    if((!prev || prev.deleted_at) && (!old||!occurrencesBetween(old,op.day,op.day).length))return reject('date');
+    if((!prev || prev.deleted_at) && !scheduled(op.day))return reject('date');
     const {item,...patch}=op.value;
     if(prev?.status==='detached' && !prev.deleted_at && patch.detached_task_id && prev.detached_task_id!==patch.detached_task_id)return reject('exists');
     if(old && (item && !old.checklist.some(i=>i.id===item.id) || patch.done_item_ids?.some(id=>!old.checklist.some(i=>i.id===id))))return reject('shape');
-    if(prev && !prev.deleted_at && prev.seq>op.base && prev.device_id!==mark.d && !item && prev.at_ms>mark.t)return {result:'kept-other'};
+    const existing=prev?.deleted_at?undefined:prev;
+    const textMarks=occurrenceTextMarks(existing);
+    const writingText=textFields.filter(k=>Object.hasOwn(patch,k));
+    for(const field of writingText){
+      const prior=existing?existing[field]:field==='memo'?old?.memo:old?.title;
+      if(prior===patch[field])continue;
+      const saved=textMarks[field];
+      if(saved && typeof saved==='object' && !Array.isArray(saved) && typeof saved.s==='number' &&
+        saved.s>op.base && saved.d!==mark.d)return reject('exists');
+      textMarks[field]={s:mark.s,d:mark.d};
+    }
+    if(existing && existing.seq>op.base && existing.device_id!==mark.d && !item && existing.at_ms>mark.t){
+      if(!writingText.length)return {result:'kept-other'};
+      if(Object.keys(patch).length>writingText.length)return reject('exists');
+    }
     const row:TuOccurrence={...created,repeat_id:op.id,day:op.day,status:'open',percent:0,time:old?.time??null,title_snapshot:old?.title??'',
       done_on:null,done_item_ids:[],detached_task_id:null,memo:old?.memo??null,ext:{},...(prev?.deleted_at?{}:prev),...patch,
       at_ms:mark.t,device_id:mark.d,...update,deleted_at:null};
+    row.ext={...row.ext,textMarks};
+    // Current clients send their local completion day. Seoul is the fallback for older commands.
     if(item)row.done_item_ids=item.done?Array.from(new Set([...row.done_item_ids,item.id])):row.done_item_ids.filter(id=>id!==item.id);
     if(row.status==='done'){row.percent=100;row.done_on=patch.done_on??prev?.done_on??new Date(mark.t+9*3600000).toISOString().slice(0,10);}
     else row.done_on=null;
@@ -135,7 +162,7 @@ export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisi
     }else{
       if(!validId('repeat',op.newId))return reject('id');
       if(get?.('repeat',op.newId))return reject('exists');
-      if(op.row.start_date<op.day||!occurrencesBetween(old,op.day,op.day).length)return reject('date');
+      if(op.row.start_date<op.day||!scheduled(op.day) && !(old.rule.interval && get?.('occurrence',occurrenceKey(op.id,op.day))?.deleted_at===null))return reject('date');
       if(!folderOk(op.row.folder_id))return reject('folder-missing');
       write('repeat',op.id,{...version,ends:{kind:'until',date:addDays(op.day,-1)},stopped_on:op.day});
       write('repeat',op.newId,makeRepeat(op.newId,op.row,op.id));

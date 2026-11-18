@@ -26,6 +26,20 @@ function fixture() {
   };
   return {control, area, seen, splits, key, counts: () => ({backCount, finished}), limited:()=>limited};
 }
+test('반복 첫 탭은 조합을 끝낼 포커스를 한 번 옮기고 확정된 한글과 입력 기록을 한 번만 넘긴다',t=>{
+  const old=Object.getOwnPropertyDescriptor(globalThis,'CSS');
+  Object.defineProperty(globalThis,'CSS',{configurable:true,value:{supports:()=>true}});
+  t.after(()=>{if(old)Object.defineProperty(globalThis,'CSS',old);else Reflect.deleteProperty(globalThis,'CSS');});
+  const {area,control}=fixture();const opened:string[]=[];let focusCount=0;
+  const request=()=>control.afterComposition(()=>opened.push(control.currentInput()?.entry.text??''),()=>{focusCount++;});
+  control.compositionStart();area.value='물 주ㄱ';control.input(area,true);request();request();
+  assert.equal(focusCount,1);assert.deepEqual(opened,[]);
+  area.value='물 주기';control.compositionEnd(area);control.compositionEnd(area);
+  assert.deepEqual(opened,['물 주기']);
+  request();assert.equal(focusCount,1);assert.deepEqual(opened,['물 주기','물 주기']);
+  control.compositionStart();request();control.end();control.compositionEnd(area);
+  assert.equal(opened.length,2);
+});
 test('조합 중 229·엔터·지우기를 가로채지 않고 입력 이벤트가 넘긴 값을 즉시 기록한다', t => {
   const old = Object.getOwnPropertyDescriptor(globalThis, 'CSS');
   Object.defineProperty(globalThis, 'CSS', {configurable:true, value:{supports: () => true}});

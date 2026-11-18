@@ -95,6 +95,11 @@ const checklist:Check=v=>Array.isArray(v) && v.length<=500 && v.every(i=>fields(
 const freqDay=int(1,7);
 const rule:Check=v=>{
   if(!object(v))return false;
+  if(Object.hasOwn(v,'interval')){
+    if(!['daily','weekly','monthly'].includes(String(v.freq)) || !int(1,v.freq==='daily'?365:v.freq==='weekly'?52:24)(v.interval))return false;
+    if(v.period_only||v.nth||v.freq==='weekly'&&(!Array.isArray(v.weekdays)||v.weekdays.length!==1))return false;
+    const {interval:_,...base}=v;return rule(base);
+  }
   const f={freq:oneOf('daily','weekdays','weekly','monthly','yearly')};
   if(v.freq==='weekly')return fields(v,{...f,period_only:x=>x===true}) || fields(v,{...f,weekdays:x=>Array.isArray(x)&&x.length>0&&x.length<=7&&x.every(freqDay)&&unique(x)});
   if(v.freq==='monthly')return fields(v,{...f,period_only:x=>x===true}) || fields(v,{...f,month_day:int(1,31)}) ||
@@ -206,7 +211,9 @@ export function isTuConflict(x: unknown): x is TuConflict {
 }
 const dynamicGroups:Check=x=>object(x)&&Object.values(x).every(m=>fields(m,{s:nat,t:millis,d:dev}));
 const entity={...deletable,id,groups:dynamicGroups,ext:jsonObject,origin:json,delete_batch:nullable(token)};
-const rows: Check = x => fields(x, {tasks: array(isTuTask), folders: array(isTuFolder), dayRecords: array(isTuDayRecord)},{
+const rowNames=['tasks','folders','dayRecords','repeats','occurrences','dayMemos','preferences'] as const;
+function knownRows(x:Dict):Dict{return Object.fromEntries(rowNames.filter(k=>Object.hasOwn(x,k)).map(k=>[k,x[k]]));}
+const rows:Check=x=>object(x) && fields(knownRows(x),{tasks:array(isTuTask),folders:array(isTuFolder),dayRecords:array(isTuDayRecord)},{
   repeats:array(r=>fields(r,{...entity,...repeatRequired,...repeatOptional,prev_repeat_id:nullable(id),stopped_on:date})),
   occurrences:array(r=>fields(r,{...deletable,...occurrenceFields,repeat_id:id,day:isTuDate,at_ms:millis,device_id:dev,ext:jsonObject})),
   dayMemos:array(r=>fields(r,{...entity,...memoFields})),preferences:array(r=>fields(r,{id:oneOf('account'),settings:jsonObject,seq:nat,updated_at:stamp}))});
@@ -230,4 +237,12 @@ export function isTuApplyResult(x: unknown): x is TuApplyResult {
 }
 export function isTuLookupResult(x: unknown): x is TuLookupResult {
   return envelope(x, v => v === null || fields(v, {results}));
+}
+
+/** Only known, checked row families leave the server adapter. Future generators remain private until supported. */
+export function knownTuReply(reply:unknown):unknown{
+  if(!object(reply)||reply.ok!==true||!object(reply.value))return reply;
+  const value=reply.value;
+  for(const key of ['rows','changed'])if(object(value[key]))return {...reply,value:{...value,[key]:knownRows(value[key])}};
+  return reply;
 }
