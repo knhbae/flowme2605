@@ -15,3 +15,5 @@ supabase/migrations/20261118152537_flowme_tu_backup_v1.sql text eol=lf
 supabase/migrations/20261119160300_flowme_tu_flows_v1.sql text eol=lf
 supabase/migrations/20261119164000_flowme_tu_account_erase_v1.sql text eol=lf
 supabase/migrations/20261119164500_flowme_tu_legacy_close_v1.sql text eol=lf
+supabase/approval/step7-close-legacy.sql text eol=lf
+supabase/rollback/20261119164500_flowme_tu_legacy_close_v1.sql text eol=lf

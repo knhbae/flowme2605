@@ -21,6 +21,9 @@ function replaceLiteral(input:string,old:string,next:string){
 }
 export function migrationBody(name:string){
   const file=read('supabase/migrations/'+name+'.sql');
+  if (/^\s*grant\s+[^;]*\bon\s+(?:all\s+)?(?:functions?|routines?)\b[^;]*\bto\b[^;]*\b(?:anon|public)\b/im.test(file)) {
+    throw Error('Anonymous function grants require a separate approval file: '+name);
+  }
   return replaceOne(replaceOne(file,/^begin;\n/im,''),/^commit;[ \t]*\n?$/im,'');
 }
 function fixture(path:string){

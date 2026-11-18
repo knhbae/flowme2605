@@ -28,4 +28,5 @@ begin
   end if;
 end;
 $decision$;
+grant execute on function public.flowme_tu_legacy_closed_v1() to anon;
 commit;

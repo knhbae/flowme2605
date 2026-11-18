@@ -103,6 +103,13 @@ test('gate install is inert, approval pins one current committed migration, old 
   assert.match(dry,/empty disposable database required[\s\S]*for update nowait[\s\S]*insert into auth\.users/);
   assert.match(dry,/another open return window accepted[\s\S]*closed return offered[\s\S]*return after closure accepted/);
   assert.doesNotMatch(sql,/grant execute on function flowme_private\.approve|grant .* on table|before delete|truncate/i);
+  const statusFunction='public.flowme_tu_legacy_closed_v1()';
+  const grants=(body:string)=>Array.from(body.matchAll(/^grant\s+[^;]+;/gmi),hit=>hit[0]).filter(grant=>grant.includes(statusFunction));
+  assert.ok(sql.includes('revoke all on function '+statusFunction+' from public,anon,authenticated,service_role;'));
+  assert.deepEqual(grants(sql),['grant execute on function '+statusFunction+' to authenticated;']);
+  assert.deepEqual(grants(approve),['grant execute on function '+statusFunction+' to anon;']);
+  assert.match(approve,/stage4-return-gate-required[\s\S]*?\$decision\$;\s*grant execute on function public\.flowme_tu_legacy_closed_v1\(\) to anon;\s*commit;\s*$/);
+  assert.match(undo,/revoke execute on function public\.flowme_tu_legacy_closed_v1\(\) from anon;[\s\S]*?drop function public\.flowme_tu_legacy_closed_v1\(\);/);
   assert.doesNotMatch(undo,/drop .*flowme_tu_legacy_guard_v1\b|drop table .*flowme_alpha_accounts[ ;]/i);
   assert.ok(approve.includes('separate-approval-required'));assert.ok(dry.includes('wrong pin accepted'));assert.match(dry,/rollback;\s*$/);
 });

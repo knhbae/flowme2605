@@ -68,7 +68,7 @@ begin
 end;
 $status$;
 revoke all on function public.flowme_tu_legacy_closed_v1() from public,anon,authenticated,service_role;
-grant execute on function public.flowme_tu_legacy_closed_v1() to anon,authenticated;
+grant execute on function public.flowme_tu_legacy_closed_v1() to authenticated;
 
 -- A writer holds the same control row through its transaction. Closing waits for
 -- previous writes; subsequent direct RPCs and old tabs encounter the same gate.
