@@ -1,3 +1,5 @@
+import { buildTaskText } from '../../../../lib/flow/task-unit/export/text';
+import { buildCalendar } from '../../../../lib/flow/task-unit/export/calendar';
 import { previewSource } from '../../../../lib/flow/task-unit/migration/session';
 import { readDeviceLeavings } from '../../../../lib/flow/task-unit/migration/device-leavings';
 import type { WorkerInput,WorkerReply } from './work';
@@ -9,6 +11,11 @@ function storage(entries:[string,string][]|null){
 }
 export function calculateMigration(input:WorkerInput):WorkerReply{
   try{
+    if(input.kind==='export'){
+      const value=input.format==='ics'?{format:'ics' as const,...buildCalendar(input.source,{omitPeriodGroups:input.omit})}:
+        {format:'text' as const,...buildTaskText(input.source)};
+      return {kind:'export',owner:input.owner,value};
+    }
     if(input.kind==='preview')return {kind:'preview',owner:input.owner,value:previewSource(input.source,input.answers,input.lines)};
     const scan=readDeviceLeavings(input.owner,input.documents,{local:storage(input.stores.local),session:storage(input.stores.session)});
     return {kind:'device',owner:input.owner,value:input.stores.complete?scan:{ok:false,reason:'unavailable',lines:scan.lines}};

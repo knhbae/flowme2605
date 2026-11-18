@@ -13,6 +13,16 @@ const env={FLOWME_ALPHA_TU:'enabled',FLOWME_ALPHA_STAGE:'development',FLOWME_ALP
 function request(body:unknown,authorization=session,from=origin){
   return new Request(origin+'/api/alpha/tasks/migration',{method:'POST',headers:{authorization,origin:from,'content-type':'application/json'},body:JSON.stringify(body)});
 }
+test('an incomplete device scan can proceed only for one configured, authenticated owner',async()=>{
+  const other=randomUUID(),value={sourceToken:'source',revision:1};
+  for(const [current,allowed] of [[owner,owner],[other,owner],[owner,undefined],[owner,owner+','+other]] as const){
+    const api=createMigrationHandler({...env,FLOWME_TU_MIGRATION_UNREAD_DEVICE_OWNER:allowed},async input=>
+      new URL(String(input)).pathname==='/auth/v1/user'?Response.json({id:current,is_anonymous:false}):Response.json({ok:true,value}));
+    const response=await (await api(request({kind:'source'}))).json();
+    assert.deepEqual(response,{ok:true,value:current===allowed?{...value,canProceedWithUnreadDevice:true}:value});
+    assert(!JSON.stringify(response).includes(owner));
+  }
+});
 test('migration routes validate enrollment flag, browser origin and owner-shaped inputs before the first RPC',async()=>{
   let calls=0;
   const forbid=async()=>{calls++;throw Error('unexpected synthetic network');};

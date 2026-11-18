@@ -26,7 +26,7 @@ function Entry({row,archive,busy,save}:{row:SavedReview;archive:MigrationArchive
   const decision:ReviewDecision|null=kind==='day'?(isTuDate(day)?{kind,day}:null):kind==='folder'?(folder?{kind,folderId:folder}:null):kind?{kind}:null;
   return <li><p>{doc?.title??'기기에 남은 글'} · {row.line_index+1}째 줄</p><pre>{row.raw}</pre><p>{reasons[row.reason]}</p>
     <label>이 줄을 둘 곳 <select value={kind} onChange={e=>setKind(e.target.value as typeof kind)}><option value="">고르기</option>
-      <option value="day">이 날로</option><option value="folder">이 폴더로</option><option value="memo">메모로 두기</option><option value="keep">그대로 두기</option></select></label>
+      <option value="day">이 날로</option><option value="folder">이 폴더로</option><option value="memo">메모로 두기</option>{row.state!=='kept'&&<option value="keep">그대로 두기</option>}</select></label>
     {kind==='day'&&<input aria-label="둘 날짜" type="date" value={day} onChange={e=>setDay(e.target.value)}/>}
     {kind==='folder'&&<select aria-label="둘 폴더" value={folder} onChange={e=>setFolder(e.target.value)}><option value="">폴더 고르기</option>{archive.folders.map(f=><option value={f.id} key={f.id}>{f.title}</option>)}</select>}
     <button type="button" disabled={busy||!decision} onClick={()=>decision&&save(row,decision)}>선택 저장</button></li>;
@@ -46,7 +46,7 @@ export function Reviews({archive,owner,busy,save,device}:{archive:MigrationArchi
     {left.length>0&&<section><h2>이 기기에 남은 글 {left.length}줄</h2><ul>{left.map(l=><li key={key(l)}><pre>{l.raw}</pre></li>)}</ul>
       <button type="button" disabled={busy||!scan?.ok} onClick={()=>device(left)}>확인할 것에 넣기</button></section>}
     <ul>{open.map(row=><Entry key={row.id} {...{row,archive,busy,save}}/>)}</ul>
-    <details><summary>그대로 둔 것 {kept.length}개</summary><ul>{kept.map(row=><li key={row.id}><pre>{row.raw}</pre><span>{reasons[row.reason]}</span></li>)}</ul></details></>;
+    <details><summary>그대로 둔 것 {kept.length}개</summary><ul>{kept.map(row=><Entry key={row.id} {...{row,archive,busy,save}}/>)}</ul></details></>;
 }
 export function ReturnScreen({info,client,owner,returned}:{info:MigrationInfo;client:MigrationClient;owner:string;returned:()=>void}){
   const canReturn=useReturnWindow(info);

@@ -171,7 +171,7 @@ export function planMigration(account: MigrationAccount, answers: Answers, rules
           names.set(row.id,unique.length===1 ? unique[0] : null);
           if (unique.length===1) trace('folder-name-line','folder',unique[0]);
           else trace('folder-name-line','review',review('folder-name-ambiguous'));
-        } else {names.set(row.id,null);dayMemo('folder-name-line',true);}
+        } else {names.set(row.id,null);trace('folder-name-line','none',null,{note:'kept-without-folder'});}
         continue;
       }
       const target=links.get(row.id);
@@ -215,7 +215,8 @@ export function planMigration(account: MigrationAccount, answers: Answers, rules
         const structuralChild=!!item.parentItemId && row.structuralKind==='subcheck';
         const parent=structuralChild && !item.explicitDate ? item.parentItemId : null;
         const stored=text.itemScopes[row.id];
-        const taskFolder=folderId(stored) ?? requestedFolder ?? null;
+        const savedFolder=folderId(stored),taskFolder=savedFolder ?? requestedFolder ?? null;
+        const placement=!savedFolder && requestedFolder?{note:'matched-folder-name'}:{};
         if (stored!==(row.ancestorScopeId ?? textFileFolder)) {
           scopeMismatch ??= new Set(M.rowMeta(text,doc.id).filter(meta=>meta.scopeMismatch).map(meta=>meta.id));
           if (scopeMismatch.has(row.id)) review('scope-mismatch');
@@ -233,10 +234,10 @@ export function planMigration(account: MigrationAccount, answers: Answers, rules
           const days=space.recurrenceExecution?.lines?.[item.id] ?? [];
           if(!item.date)block('repeat-start-unknown',item.id);
           plan.repeats.push({id:item.id,title:item.title,rule:marker.rule,next_date:item.date,occurrences:days.map(day=>({day,done:true,title_snapshot:item.title}))});
-          handledLogs.add(item.id);trace('repeat','repeat',item.id);
+          handledLogs.add(item.id);trace('repeat','repeat',item.id,placement);
         } else {
           if (marker) review('repeat-off');
-          trace(structuralChild?'subtask':'task',structuralChild && parent ? 'subtask' : 'task',item.id);
+          trace(structuralChild?'subtask':'task',structuralChild && parent ? 'subtask' : 'task',item.id,placement);
         }
         continue;
       }

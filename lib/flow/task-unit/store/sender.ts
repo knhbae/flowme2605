@@ -22,7 +22,11 @@ export function isSendStop(reason:string|null):reason is 'invalid'|'origin-denie
   return reason==='invalid' || reason==='origin-denied' || reason==='signing-config';
 }
 export function acceptOpen(s:Snapshot,opened:TuOpenValue,now:number,resume=false) {
-  if (s.meta.epoch && s.meta.epoch !== opened.epoch) {
+  if(opened.exists && opened.state==='returned'){
+    // Another device returned this account. Its old batch and journal still belong to this device.
+    s.meta.state='returned';s.meta.stop='not-enabled';return;
+  }
+  if ((s.meta.state==='returned' && opened.state==='moved') || (s.meta.epoch && s.meta.epoch !== opened.epoch)) {
     resetGeneration(s,opened.epoch,'epoch-mismatch',now);
   }
   s.meta.purgeFloor=opened.purgeFloor;
@@ -107,6 +111,7 @@ export class Sender {
     try {
       do {
         this.requested=false;
+        if((await this.p.read()).meta.state==='returned')return;
         await this.p.lead(()=>this.cycle());
       } while(this.requested && !this.closed && this.p.online());
     } catch(err) {
@@ -122,7 +127,16 @@ export class Sender {
   private async fail(reason:string) {
     if(reason==='unauthenticated')throw new AuthenticationRequired();
     if(reason==='unavailable')throw new Error('unavailable');
+    if(reason==='not-enabled'){
+      await this.p.write('ack',s=>{s.meta.stop=reason;});
+      // The apply/pull denial alone cannot distinguish a returned account from a disabled service.
+      const opened=await this.p.transport({kind:'open'});
+      if(!this.closed && isTuOpenResult(opened) && opened.ok && opened.value.state==='returned')
+        await this.p.write('ack',s=>acceptOpen(s,opened.value,this.p.now()));
+      return;
+    }
     await this.p.write('ack',s=>{
+      if(s.meta.state==='returned')return;
       if(!isSendStop(reason))keepPending(s,reason,this.p.now(),reason==='epoch-mismatch');
       s.meta.stop=reason;
     });
@@ -132,6 +146,7 @@ export class Sender {
     while(!this.closed) {
       const current=await this.p.read();
       const {cursor,epoch}=current.meta;
+      if(current.meta.state==='returned')return;
       if(full && (full.epoch!==epoch || full.from!==cursor))full=undefined;
       if(!full && (current.meta.purgeFloor??0)>cursor) {
         full={epoch,from:cursor,floor:current.meta.purgeFloor!,next:0,pages:[]};
@@ -144,7 +159,7 @@ export class Sender {
       const v=response.value;
       if(v.epoch!==epoch){
         await this.p.write('pull',s=>{
-          if(s.meta.epoch!==epoch)return;
+          if(s.meta.state==='returned'||s.meta.epoch!==epoch)return;
           resetGeneration(s,v.epoch,'epoch-mismatch',this.p.now());
           s.meta.purgeFloor=v.purgeFloor;
         });
@@ -168,6 +183,7 @@ export class Sender {
       }:v.rows;
       let retry=false;
       await this.p.write(ack?'ack':'pull',s=>{
+        if(s.meta.state==='returned')return;
         if(s.meta.epoch!==epoch || s.meta.cursor!==cursor || (s.meta.purgeFloor??0)>v.purgeFloor){retry=true;return;}
         if(pages)s.rows.clear();
         if(v.done){
@@ -184,7 +200,7 @@ export class Sender {
   private async cycle(){
     let state=await this.p.read();
     if(this.closed)return;
-    if(this.recheck || state.meta.stop==='unauthenticated') {
+    if(this.recheck || state.meta.stop==='unauthenticated'||state.meta.stop==='not-enabled' && state.meta.state==='moved') {
       const opened=await this.p.transport({kind:'open'});
       if(this.closed)return;
       if(!isTuOpenResult(opened))throw new Error('open response');
@@ -202,7 +218,8 @@ export class Sender {
     // the line journal and does not block previously committed commands.
     while(!this.closed && this.p.online() && (state.outbox.size || state.meta.batch)) {
       const previous=state.meta.batch;
-      const assigned=await this.p.write('meta',s=>{nextBatch(s,this.p.now());});
+      const assigned=await this.p.write('meta',s=>{if(s.meta.state==='moved'&&!s.meta.stop)nextBatch(s,this.p.now());});
+      if(assigned.meta.state!=='moved' || assigned.meta.stop)return;
       const batch=assigned.meta.batch;
       if(!batch)break;
       let receipt:TuOpResult[] | undefined;
@@ -223,7 +240,7 @@ export class Sender {
           }
           if(receipt) {await this.pull({batch,results:receipt});}
           else {
-            if(this.closed)return;
+            if(this.closed || (await this.p.read()).meta.state==='returned')return;
             raw=await this.p.transport({kind:'apply',batch});
           }
         }
@@ -233,7 +250,7 @@ export class Sender {
           if(!raw.ok){
             if(raw.reason==='invalid'){
               state=await this.p.write('ack',s=>{
-                if(s.meta.batch?.batchId!==batch.batchId)return;
+                if(s.meta.state==='returned' || s.meta.batch?.batchId!==batch.batchId)return;
                 // The envelope failed before the server could give any per-command results.
                 for(const q of s.outbox.values())if(q.batchId===batch.batchId){
                   s.held.set(q.cmdId,{cmdId:q.cmdId,key:q.key,ops:q.ops,reason:'shape',heldAt:this.p.now()});
@@ -250,10 +267,10 @@ export class Sender {
           }
           const v=raw.value;
           if(!completeReceipt(batch,v.results,true))throw new Error('incomplete apply');
-          if(v.epoch!==batch.epoch) {await this.p.write('ack',s=>resetGeneration(s,v.epoch,'epoch-mismatch',this.p.now())); await this.pull();return;}
+          if(v.epoch!==batch.epoch) {await this.p.write('ack',s=>{if(s.meta.state!=='returned')resetGeneration(s,v.epoch,'epoch-mismatch',this.p.now());}); await this.pull();return;}
           if(v.changed===null){await this.pull({batch,results:v.results});}
           else await this.p.write('ack',s=>{
-            if(s.meta.batch?.batchId!==batch.batchId)return;
+            if(s.meta.state==='returned' || s.meta.batch?.batchId!==batch.batchId)return;
             acknowledge(s,batch,v.results,this.p.now(),v.changed?.folders);
             rebuild(s,v.changed ?? EMPTY,v.conflicts,this.p.now());
             s.meta.cursor=Math.max(s.meta.cursor,v.seq);

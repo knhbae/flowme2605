@@ -3,7 +3,7 @@ import { planMigration } from './plan';
 import type { Answers, Checks, MigrationAccount, MigrationPlan, Review } from './types';
 
 export type DeviceLine={doc_id:string;line_index:number;raw:string};
-export type MigrationSource={account:MigrationAccount;revision:number;sourceToken:string};
+export type MigrationSource={account:MigrationAccount;revision:number;sourceToken:string;canProceedWithUnreadDevice?:boolean};
 export type ReviewDecision={kind:'keep'}|{kind:'memo'}|{kind:'day';day:string}|{kind:'folder';folderId:string};
 export type SavedReview=Review & {state:'open'|'kept'|'resolved';source:'device'|'migration';resolution:ReviewDecision|null};
 export type MigrationInfo={

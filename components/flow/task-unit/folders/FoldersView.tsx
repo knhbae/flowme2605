@@ -13,7 +13,7 @@ import { FolderIcon, folderColors } from './FolderIcon';
 import styles from '../today/TuToday.module.css';
 
 type Props={store:TuStore; folders:readonly TuFolder[];tasks:readonly TuTask[];day:string;blocks:TaskBlocks;
-  selected:string|null;open:(id:string|null)=>void;render:RenderBlock;wide:boolean;search:()=>void};
+  selected:string|null;open:(id:string|null)=>void;render:RenderBlock;wide:boolean;search:()=>void;exportFolder?:(id:string)=>void};
 function folderPath(folder:TuFolder,folders:readonly TuFolder[]) {
   const parent=folder.parent_id && folders.find(other=>other.id===folder.parent_id && !other.deleted_at);
   return (parent?parent.title+' › ':'')+folder.title;
@@ -37,7 +37,7 @@ function sourceLink(folder:TuFolder) {
   if(typeof url!=='string')return null;
   try {const parsed=new URL(url);return ['https:','http:'].includes(parsed.protocol)?parsed.href:null;}catch{return null;}
 }
-function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,remove}:Props & {folder:TuFolder;edit:()=>void;remove:(withTasks:boolean)=>void}) {
+function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,remove,exportFolder}:Props & {folder:TuFolder;edit:()=>void;remove:(withTasks:boolean)=>void}) {
   const [extras,setExtras]=useState<TuWhen[]>([]), [past,setPast]=useState(false), [datePicker,setDatePicker]=useState(false);
   const [deleting,setDeleting]=useState(false);
   const detail=useRef<HTMLElement>(null), initial=useRef(false);
@@ -85,6 +85,7 @@ function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,re
       {!!folder.source && <p>가져온 Flow {link && <a href={link} target="_blank" rel="noreferrer">출처 보기</a>}</p>}
       <div className={styles.tools}><button type="button" disabled={store.readOnly} onClick={edit}>폴더 고치기</button>
       <button type="button" disabled={store.readOnly} onClick={()=>setDatePicker(!datePicker)}>＋ 날짜</button>
+      {exportFolder&&<button type="button" onClick={()=>exportFolder(folder.id)}>이 폴더 내보내기</button>}
       <button type="button" disabled={store.readOnly} onClick={()=>summary.rows.length?setDeleting(true):void remove(false)}>폴더 지우기</button></div>
     </header>
     {datePicker && <DateSheet value={day} when={{do_date:day,do_unit:'day',do_time:null}} chooseWhen={choose}/>}

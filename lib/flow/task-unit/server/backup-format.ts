@@ -1,0 +1,62 @@
+// Physical row columns in the portable file. The restoring account supplies owner_id.
+export const backupColumns = {
+  tu_accounts_v1: 'state epoch seq purge_floor schema_version migration_id moved_at return_until settings created_at updated_at settings_seq settings_at',
+  tu_folders_v1: 'id parent_id title color icon end_date pinned sort_key closed_on source ext groups seq created_at updated_at deleted_at delete_batch',
+  tu_tasks_v1: 'id parent_id folder_id title memo status percent done_on do_unit do_date do_time due_date wait_since sort_key first_date postpone_count moved_by_hand notify_off repeat_from origin own_values ext groups seq created_at updated_at deleted_at delete_batch',
+  tu_day_records_v1: 'task_id day percent moved_to moved_unit late_days memo do_time done_subtask_ids source ext at_ms device_id seq created_at updated_at deleted_at',
+  tu_ops_v1: 'op_id cmd_id batch_id epoch seq device_id kind entity_id payload result effect client_at server_at',
+  tu_conflicts_v1: 'id entity entity_id grp kept other ext seq created_at updated_at resolved_at resolution resolved_by',
+  tu_repeats_v1: 'id folder_id title memo time checklist rule start_date ends stopped_on prev_repeat_id notify_off origin ext groups delete_batch seq created_at updated_at deleted_at',
+  tu_occurrences_v1: 'repeat_id day status percent time title_snapshot done_on done_item_ids detached_task_id memo ext at_ms device_id seq created_at updated_at deleted_at',
+  tu_day_memos_v1: 'id day folder_id body sort_key origin ext groups delete_batch seq created_at updated_at deleted_at',
+  tu_migrations_v1: 'id status rules_version source_revision source_token request_hash preview_digest snapshot answers counts checks retained_repeat_days seq_at_commit discarded committed_at returned_at return_fence',
+  tu_migration_ledger_v1: 'migration_id doc_id line_index line_id raw kind dest dest_id dest_field note',
+  tu_review_items_v1: 'migration_id id source doc_id line_id line_index raw reason state resolution seq created_at resolved_at',
+  tu_flow_imports_v1: 'id folder_id flow_ref anchor_date items paused_at push_choice seq created_at updated_at',
+} as const;
+export type BackupTable = keyof typeof backupColumns;
+export const backupTableNames = Object.keys(backupColumns) as BackupTable[];
+export type BackupTables = Record<BackupTable, Record<string,unknown>[]>;
+export type BackupDocument = {
+  format:'flowme-tu-backup/1'; schemaVersion:1; exportedAt:string;
+  state:'legacy'|'moved'|'returned'; epoch:number; cursor:number; ownerRef:string; scope:'server-snapshot';
+  counts:Record<BackupTable,number>; tables:BackupTables;
+};
+const columns=Object.fromEntries(backupTableNames.map(k=>[k,backupColumns[k].split(' ')])) as Record<BackupTable,string[]>;
+const primaryKeys:Record<BackupTable,string[]>={
+  tu_accounts_v1:[],tu_folders_v1:['id'],tu_tasks_v1:['id'],tu_day_records_v1:['task_id','day'],tu_ops_v1:['op_id'],
+  tu_conflicts_v1:['id'],tu_repeats_v1:['id'],tu_occurrences_v1:['repeat_id','day'],tu_day_memos_v1:['id'],
+  tu_migrations_v1:['id'],tu_migration_ledger_v1:['migration_id','doc_id','line_index'],tu_review_items_v1:['migration_id','id'],tu_flow_imports_v1:['id'],
+};
+const object=(x:unknown):x is Record<string,unknown>=>!!x&&typeof x==='object'&&!Array.isArray(x);
+const exact=(x:Record<string,unknown>,keys:readonly string[])=>Object.keys(x).length===keys.length&&keys.every(k=>Object.hasOwn(x,k));
+const integer=(x:unknown):x is number=>typeof x==='number'&&Number.isSafeInteger(x)&&x>=0;
+
+export function isBackupDocument(doc:unknown, owner?:string):doc is BackupDocument {
+  if(!object(doc)||!exact(doc,['format','schemaVersion','exportedAt','state','epoch','cursor','ownerRef','scope','counts','tables'])
+    || doc.format!=='flowme-tu-backup/1'||doc.schemaVersion!==1||doc.scope!=='server-snapshot'
+    || typeof doc.exportedAt!=='string'||!Number.isFinite(Date.parse(doc.exportedAt))
+    || !(doc.state==='legacy'||doc.state==='moved'||doc.state==='returned')||!integer(doc.epoch)||!integer(doc.cursor)
+    || typeof doc.ownerRef!=='string'||!/^~flowme-tu-owner~(?:[0-9a-f]{64})?$/.test(doc.ownerRef)
+    || !object(doc.counts)||!exact(doc.counts,backupTableNames)||!object(doc.tables)||!exact(doc.tables,backupTableNames))return false;
+  for(const table of backupTableNames){
+    const rows=doc.tables[table];
+    if(!Array.isArray(rows)||doc.counts[table]!==rows.length)return false;
+    const seen=new Set<string>();
+    for(const row of rows){
+      if(!object(row)||!exact(row,columns[table]))return false;
+      if(Object.hasOwn(row,'seq')&&(!integer(row.seq)||row.seq>doc.cursor))return false;
+      const key=primaryKeys[table].map(k=>row[k]);
+      if(key.some((v,i)=>primaryKeys[table][i]==='line_index'?!integer(v):typeof v!=='string'||!v.length))return false;
+      const token=JSON.stringify(key);
+      if(seen.has(token))return false;
+      seen.add(token);
+    }
+  }
+  const accounts=doc.tables.tu_accounts_v1 as Record<string,unknown>[];
+  if(accounts.length===0){
+    if(doc.state!=='legacy'||doc.epoch!==0||doc.cursor!==0||Object.values(doc.counts).some(n=>n!==0))return false;
+  }else if(accounts.length!==1||accounts[0].epoch!==doc.epoch||accounts[0].seq!==doc.cursor||accounts[0].state!==doc.state
+    ||accounts[0].schema_version!==doc.schemaVersion||doc.epoch<1)return false;
+  return owner===undefined||!JSON.stringify(doc).includes(owner);
+}

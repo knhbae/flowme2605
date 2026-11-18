@@ -9,6 +9,9 @@ import type { MigrationRepository } from './migration-service';
 import { publishedFlowRefs,type MigrationPublicSource,type PublishedFlowRef } from './migration-public-refs';
 
 type Frame={id:string;sourceToken:string;requestHash:string;source:{account:MigrationAccount;publishedFlows:PublishedFlowRef[]};plan:MigrationPlan;
+  input:Pick<VerifiedCommit,'answers'|'checks'|'expectedRevision'|'previewDigest'>;committedAt:string;returnedAt?:string;returnFence?:unknown;
+  firstImportSeq:number;
+  reviewVersions:Map<string,{seq:number;created_at:string;resolved_at:string|null}>;
   archive:MigrationArchive;seqAtCommit:number;until:number;changedReviews:Set<string>;discarded?:unknown};
 const ok=<T>(value:T)=>({ok:true as const,value});
 const fail=(reason:string)=>({ok:false as const,reason});
@@ -26,6 +29,18 @@ export class MemoryMigration {
   inspectFrozenSource(owner:string,id:string){
     const frame=this.history.get(owner)?.find(item=>item.id===id);
     return frame?structuredClone(frame.source):null;
+  }
+  inspectBackup(owner:string){
+    const frames=this.history.get(owner)??[],current=frames.at(-1);
+    const migrationRows=frames.map(f=>({id:f.id,status:f===current?(f.returnedAt?'returned':'committed'):'replaced',rules_version:1,
+      source_revision:f.input.expectedRevision,source_token:f.sourceToken,request_hash:f.requestHash,preview_digest:f.input.previewDigest,
+      snapshot:f.source,answers:f.input.answers,counts:f.plan.counts,checks:f.input.checks,retained_repeat_days:f.plan.retainedRepeatDays,
+      seq_at_commit:f.seqAtCommit,discarded:f.discarded??null,committed_at:f.committedAt,returned_at:f.returnedAt??null,return_fence:f.returnFence??null}));
+    return {current:current?{migration_id:current.id,moved_at:current.committedAt,return_until:new Date(current.until).toISOString()}:null,
+      migrations:migrationRows,ledger:frames.flatMap(f=>f.plan.ledger.map(l=>({...l,migration_id:f.id,dest_field:l.dest_field??null,note:l.note??null}))),
+      reviews:frames.flatMap(f=>f.archive.reviews.map(r=>({...r,migration_id:f.id,...f.reviewVersions.get(r.id)}))),
+      imports:current?current.plan.imports.map((i,n)=>({...i,paused_at:null,push_choice:null,seq:current.firstImportSeq+n,
+        created_at:current.committedAt,updated_at:current.committedAt})):[]};
   }
   repo(owner:string):MigrationRepository {
     const backend=this.backend,source=()=>this.source.get(owner);
@@ -47,11 +62,16 @@ export class MemoryMigration {
     function resolve(f:Frame,req:Extract<MigrationRequest,{kind:'review'}>,now:number){
       const row=f.archive.reviews.find(r=>r.id===req.reviewId);
       if(!row)return fail('review-missing');
-      if(row.state!=='open')return digest(row.resolution)===digest(req.decision)?ok(info()):fail('review-changed');
+      if(row.state!=='open'){
+        if(digest(row.resolution)===digest(req.decision))return ok(info());
+        if(row.state!=='kept')return fail('review-changed');
+      }
       const d=req.decision;
       if(d.kind!=='keep'){
         const live=backend.inspectMigration(owner);
-        const dest=f.plan.ledger.find(l=>l.doc_id===row.doc_id&&l.line_index===row.line_index)?.dest_id;
+        const dest=row.source==='migration'?f.plan.ledger.find(l=>l.doc_id===row.doc_id&&l.line_index===row.line_index
+          &&l.line_id===row.line_id&&l.raw===row.raw&&['task','subtask','task-memo','field'].includes(l.dest))?.dest_id:undefined;
+        if(d.kind==='folder'&&!live.rows.folders.some(folder=>folder.id===d.folderId&&!folder.deleted_at))return fail('review-changed');
         const neighbours=live.rows.tasks.filter(t=>!t.deleted_at&&t.origin&&typeof t.origin==='object'&&!Array.isArray(t.origin)&&
           t.origin.legacy&&typeof t.origin.legacy==='object'&&!Array.isArray(t.origin.legacy)&&t.origin.legacy.doc_id===row.doc_id);
         const pos=(t:typeof neighbours[number])=>Number((t.origin as {legacy:{line_index:number}}).legacy.line_index);
@@ -68,7 +88,9 @@ export class MemoryMigration {
           batchId:newBatchId(),deviceId:newDeviceId(),commands:[{cmdId:newCmdId(),ops:[op]}]}});
         if(!result.ok || !('results' in (result.value??{})) || !(result.value as {results:{result:string}[]}).results.every(v=>v.result==='applied'||v.result==='noop'))return fail('review-changed');
       }
-      row.state=d.kind==='keep'?'kept':'resolved';row.resolution=structuredClone(d);f.changedReviews.add(row.id);backend.advanceMigration(owner);return ok(info());
+      row.state=d.kind==='keep'?'kept':'resolved';row.resolution=structuredClone(d);f.changedReviews.add(row.id);
+      f.reviewVersions.set(row.id,{created_at:f.reviewVersions.get(row.id)!.created_at,seq:backend.advanceMigration(owner),resolved_at:new Date(now).toISOString()});
+      return ok(info());
     }
     return {
       read:async kind=>{
@@ -86,17 +108,26 @@ export class MemoryMigration {
         if(Object.values(input.checks).some(t=>!t))return fail('migration-check');
         const publishedFlows=publishedFlowRefs(this.social,owner);
         if(!publishedFlows)return fail('migration-check');
-        const now=this.now();const {rows,seq}=migrationRows(input.plan,live.seq,new Date(now).toISOString());
+        const now=this.now(),projection=migrationRows(input.plan,live.seq,new Date(now).toISOString()),rows=projection.rows;
+        let seq=projection.seq+input.plan.imports.length;
         const p=input.plan;
         if(rows.tasks.length!==p.counts.tasks||rows.folders.length!==p.counts.folders||p.ledger.length!==p.counts.lines||
           rows.dayRecords.length!==p.counts.dayRecords||rows.dayMemos?.length!==p.counts.dayMemos||p.reviews.length!==p.counts.review)return fail('migration-check');
         const f:Frame={id:input.id,sourceToken:input.sourceToken,source:{account:structuredClone(s.account),publishedFlows},requestHash,plan:structuredClone(p),changedReviews:new Set(),seqAtCommit:seq,until:now+14*86400000,
+          input:structuredClone({answers:input.answers,checks:input.checks,expectedRevision:input.expectedRevision,previewDigest:input.previewDigest}),
+          committedAt:new Date(now).toISOString(),firstImportSeq:projection.seq+1,reviewVersions:new Map(),
           archive:{id:input.id,documents:freezeDocuments(s.account),folders:[],ledger:structuredClone(p.ledger),
             reviews:p.reviews.map(r=>({...r,state:'open',source:'migration',resolution:null}))}};
         appendDevice(f,input.deviceLines);
+        for(const review of f.archive.reviews)f.reviewVersions.set(review.id,{seq:++seq,created_at:f.committedAt,resolved_at:null});
+        f.seqAtCommit=seq=Math.max(seq,live.seq+1);
         if(digest(publishedFlowRefs(this.social,owner))!==digest(publishedFlows))return fail('source-changed');
         const list=this.history.get(owner)??[];
-        if(prior)prior.discarded=structuredClone(live.rows);
+        if(prior){
+          const old=backend.inspectBackup(owner),frames=this.inspectBackup(owner);
+          prior.discarded=structuredClone({account:{...old.account,...frames.current},rows:{...old.rows,conflicts:old.conflicts,operations:old.operations,
+            imports:frames.imports,reviews:frames.reviews.filter(r=>r.migration_id===prior.id)}});
+        }
         backend.installMigration(owner,rows,seq,live.epoch+1);list.push(f);this.history.set(owner,list);
         return ok(info());
       },
@@ -106,12 +137,16 @@ export class MemoryMigration {
         if(req.kind==='return'){
           if(!live.canReturn)return fail('return-expired');
           const output=changes(f);if(output.cursor!==req.expectedCursor||output.digest!==req.exportDigest)return fail('export-changed');
+          f.returnedAt=new Date(this.now()).toISOString();f.returnFence={cursor:output.cursor,digest:output.digest};
           backend.returnMigration(owner);return ok(info());
         }
         if(req.kind==='device'){
           const before=f.archive.reviews.length;appendDevice(f,req.lines);
           for(const item of f.archive.reviews.slice(before))f.changedReviews.add(item.id);
-          if(f.archive.reviews.length!==before)backend.advanceMigration(owner);
+          if(f.archive.reviews.length!==before){
+            const created_at=new Date(this.now()).toISOString();
+            for(const row of f.archive.reviews.slice(before))f.reviewVersions.set(row.id,{seq:backend.advanceMigration(owner),created_at,resolved_at:null});
+          }
           return ok(info());
         }
         return resolve(f,req,this.now());
@@ -133,4 +168,5 @@ function fixtures():MemoryMigration{
   return new MemoryMigration(localTuBackend,new Map([['00000000-0000-4000-8000-000000000004',{revision:3,account:{space:a}}]]));
 }
 const cache=globalThis as typeof globalThis & {flowmeTuLocalMigrations?:MemoryMigration};
-export function localMigrationRepository(owner:string){return (cache.flowmeTuLocalMigrations??=fixtures()).repo(owner);}
+export function localMigrationMemory(){return cache.flowmeTuLocalMigrations??=fixtures();}
+export function localMigrationRepository(owner:string){return localMigrationMemory().repo(owner);}

@@ -25,11 +25,11 @@ export function createMigrationHandler(env:Env,fetcher:typeof fetch=fetch,fixtur
     const body=await readTuJson(request);
     if(!validMigrationRequest(body))return bad('invalid',400);
     try {
-      let repo:MigrationRepository;
+      let repo:MigrationRepository,owner:string;
       if(memory){
         const match=/^Bearer tu-local-fixture\.(00000000-0000-4000-8000-[0-9a-f]{12})$/.exec(authorization);
         if(!match)return bad('unauthenticated',401);
-        repo=(fixture??(await import('./migration-memory')).localMigrationRepository)(match[1]);
+        owner=match[1];repo=(fixture??(await import('./migration-memory')).localMigrationRepository)(owner);
       } else {
         if(!config||authorization.startsWith('Bearer tu-local-fixture.'))return bad('unauthenticated',401);
         const call=(path:string,payload?:object)=>fetcher(config.url+path,{method:payload?'POST':'GET',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(30000),
@@ -38,6 +38,7 @@ export function createMigrationHandler(env:Env,fetcher:typeof fetch=fetch,fixtur
         if(!auth.ok)return bad(auth.status===401||auth.status===403?'unauthenticated':'unavailable',auth.status===401||auth.status===403?401:503);
         const user=await auth.json();
         if(!uid.test(user?.id)||user.is_anonymous!==false)return bad('unauthenticated',401);
+        owner=user.id;
         async function rpc(name:string,payload:object):Promise<MigrationResponse<unknown>>{
           const response=await call('/rest/v1/rpc/flowme_tu_migrate_'+name+'_v1',payload);
           if(!response.ok)return failed(response.status===401||response.status===403?'unauthenticated':'unavailable');
@@ -54,6 +55,10 @@ export function createMigrationHandler(env:Env,fetcher:typeof fetch=fetch,fixtur
         repo={read:kind=>rpc('read',{action:readNames[kind]}),commit:input=>signed('commit',input),action:input=>signed('action',input)};
       }
       const reply=await runMigration(body,repo);
+      // This single-owner recovery exception is opt-in on the server. Never expose its configured identifier.
+      if(body.kind==='source' && reply.ok && reply.value && typeof reply.value==='object' &&
+        uid.test(owner) && env.FLOWME_TU_MIGRATION_UNREAD_DEVICE_OWNER===owner)
+        return Response.json({ok:true,value:{...reply.value,canProceedWithUnreadDevice:true}},{headers});
       return Response.json(reply,{headers,status:reply.ok?200:reply.reason==='unauthenticated'?401:reply.reason==='unavailable'||reply.reason==='signing-config'?503:409});
     } catch {return bad('unavailable',503);}
   };

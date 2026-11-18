@@ -386,7 +386,7 @@ begin
   if not found then raise exception using errcode='TU004',message='review-missing';end if;
   if review_row.state<>'open' then
     if review_row.resolution=decision_value then return high;end if;
-    raise exception using errcode='TU004',message='review-changed';
+    if review_row.state<>'kept' then raise exception using errcode='TU004',message='review-changed';end if;
   end if;
   if mode is null or mode not in ('keep','memo','day','folder')
     or not flowme_private.tu_keys_internal_v1(decision_value,case mode when 'day' then array['kind','day'] when 'folder' then array['kind','folderId'] else array['kind'] end)
@@ -399,9 +399,10 @@ begin
         and t.origin#>>'{legacy,doc_id}'=review_row.doc_id and t.origin#>>'{legacy,line_index}' ~ '^[0-9]{1,9}$'
         order by case when (t.origin#>>'{legacy,line_index}')::int<=review_row.line_index then 0 else 1 end,
           abs((t.origin#>>'{legacy,line_index}')::int-review_row.line_index),t.id limit 1;
-    else
+    elsif review_row.source='migration' then
       select l.dest_id into destination from flowme_private.tu_migration_ledger_v1 l
-        where l.owner_id=actor and l.migration_id=migration_key and l.doc_id=review_row.doc_id and l.line_index=review_row.line_index;
+        where l.owner_id=actor and l.migration_id=migration_key and l.doc_id=review_row.doc_id and l.line_index=review_row.line_index
+          and l.line_id=review_row.line_id and l.raw=review_row.raw and l.dest in ('task','subtask','task-memo','field');
       select t.* into target_row from flowme_private.tu_tasks_v1 t where t.owner_id=actor and t.id=destination and t.deleted_at is null;
     end if;
     op:=jsonb_build_object('opId','op-'||gen_random_uuid(),'id',coalesce(target_row.id,'memo-'||gen_random_uuid()),'at',sent_ms);

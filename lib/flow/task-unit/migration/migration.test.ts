@@ -77,6 +77,11 @@ test('같은 문서, 끝냄만 다른 문서와 폴더 질문에 기본 선택�
     for (const keep of ['both','a']) for (const pendingFolders of ['match','keep-without'] as const) {
       const p=all(a,{documents:[{pair:['a','b'],keep}],pendingFolders});
       assert.equal(p.tasks.length,keep==='both'?2:1);assert.equal(p.tasks[0].folder_id,pendingFolders==='match'?'f':null);
+      assert.equal(p.ledger.filter(row=>row.note==='matched-folder-name').length,pendingFolders==='match'?p.tasks.length:0);
+      if(pendingFolders==='keep-without'){
+        assert.ok(p.ledger.filter(r=>r.kind==='folder-name-line').every(r=>r.dest==='none' && r.note==='kept-without-folder' && r.raw==='- /시험'));
+        assert.equal(p.dayMemos.length,0);assert.equal(p.reviews.length,0);
+      }
       if (keep==='a') {assert.equal(p.excludedProgress.length,1);assert.ok(p.ledger.filter(r=>r.doc_id==='b').every(r=>r.kind==='duplicate-document' && r.note==='a'));}
     }
   }

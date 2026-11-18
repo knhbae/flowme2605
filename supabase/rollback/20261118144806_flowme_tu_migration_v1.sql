@@ -1,4 +1,5 @@
 begin;
+set local row_security=off;
 
 -- Remove the old-table guard first. A live migration has durable source and review material.
 do $guard$

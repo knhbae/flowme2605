@@ -159,8 +159,8 @@ test('an observed child edit allows family deletion and conversion, while unseen
     await s.commitOps([repeat(rid),{...h(parent),kind:'task.delete',base:s.getTask(parent)!.seq,deleteBatch:newCmdId()}]);await s.flush();
     assert.equal(f.page().rows.tasks.find(t=>t.id===parent)?.deleted_at,null);assert.ok(!f.page().rows.repeats);
     const held=s.getHeld()[0];assert.equal(held.reason,'exists');
-    await s.discardHeld(held.cmdId);
-    await s.commitOps([repeat(rid),{...h(parent),kind:'task.delete',base:s.getTask(parent)!.seq,deleteBatch:newCmdId()}]);await s.flush();
+    await s.retryHeld(held.cmdId);await s.flush();
+    assert.equal(s.getHeld().length,0);
     assert.ok(f.page().rows.tasks.filter(t=>[parent,child].includes(t.id)).every(t=>t.deleted_at));assert.equal(f.page().rows.repeats?.length,1);
   }finally{s.close();}
 });

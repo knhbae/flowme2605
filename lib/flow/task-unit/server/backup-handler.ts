@@ -1,0 +1,50 @@
+import { readAlphaAuthConfig } from '../../integrated-poc/alpha-auth/config';
+import { alphaRequestOrigin } from '../../integrated-poc/alpha-server/request-origin';
+import { localFixtureOrigin } from './tasks-handler';
+import { readTuJson } from './validate-batch';
+import { isBackupDocument } from './backup-format';
+
+type Env=Record<string,string|undefined>;
+const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'};
+const failure=(status:number,reason:string)=>Response.json({ok:false,reason},{status,headers});
+const upstream=(status:number)=>status===401||status===403?failure(401,'unauthenticated'):failure(503,'unavailable');
+const uuid=/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
+const fixture=/^Bearer tu-local-fixture\.(00000000-0000-4000-8000-[0-9a-f]{12})$/;
+
+export function createBackupHandler(env:Env,fetcher:typeof fetch=fetch,local?: (owner:string)=>unknown){
+  return async(request:Request):Promise<Response>=>{
+    if(env.FLOWME_ALPHA_TU!=='enabled')return new Response(null,{status:404,headers});
+    const url=new URL(request.url),memory=env.FLOWME_ALPHA_TU_BACKEND==='memory',config=memory?null:readAlphaAuthConfig(env);
+    if(!memory&&!config)return failure(503,'unavailable');
+    if(request.method!=='POST'||url.search||request.headers.get('content-type')?.split(';',1)[0].trim().toLowerCase()!=='application/json')return failure(400,'invalid');
+    if(!(memory?localFixtureOrigin(env,url,request):alphaRequestOrigin(config!,request)))return failure(400,'origin-denied');
+    const authorization=request.headers.get('authorization')??'';
+    const match=fixture.exec(authorization);
+    if(!/^Bearer [A-Za-z0-9_.-]{20,8192}$/.test(authorization)||(memory?!match:authorization.startsWith('Bearer tu-local-fixture.')))return failure(401,'unauthenticated');
+    const body=await readTuJson(request);
+    if(!body||typeof body!=='object'||Array.isArray(body)||Object.keys(body).length!==1||!('kind' in body)||body.kind!=='backup')return failure(400,'invalid');
+    try{
+      let value:unknown,owner:string;
+      if(memory&&match){
+        owner=match[1];value=(local??(await import('./backup-memory')).memoryBackup)(owner);
+      }else{
+        if(!config)return failure(503,'unavailable');
+        const signal=AbortSignal.timeout(30_000);
+        const call=(path:string,payload?:object)=>fetcher(config.url+path,{method:payload?'POST':'GET',cache:'no-store',redirect:'error',signal,
+          headers:{apikey:config.publishableKey,Authorization:authorization,'Content-Type':'application/json'},...(payload?{body:JSON.stringify(payload)}:{})});
+        const session=await call('/auth/v1/user');
+        if(!session.ok)return upstream(session.status);
+        const user=await session.json();
+        if(typeof user?.id!=='string'||!uuid.test(user.id)||user.is_anonymous!==false)return failure(401,'unauthenticated');
+        owner=user.id;
+        const result=await call('/rest/v1/rpc/flowme_tu_backup_v1',{});
+        if(!result.ok)return upstream(result.status);
+        const reply=await result.json();
+        if(reply?.ok===false&&reply.reason==='unauthenticated')return failure(401,'unauthenticated');
+        if(reply?.ok!==true||reply.subject!==owner)return failure(503,'unavailable');
+        value=reply.value;
+      }
+      return isBackupDocument(value,owner)?Response.json({ok:true,value},{headers}):failure(503,'unavailable');
+    }catch{return failure(503,'unavailable');}
+  };
+}

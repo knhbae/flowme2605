@@ -18,6 +18,10 @@ import { NotificationSettings } from '../settings/NotificationSettings';
 import { MonthCalendar } from '../calendar/MonthCalendar';
 import { CalendarView } from '../calendar/CalendarView';
 import { FoldersView } from '../folders/FoldersView';
+
+import type { RequestBackup } from '../export/backup';
+import { ExportSheet } from '../export/ExportSheet';
+import type { TuExportScope } from '../../../../lib/flow/task-unit/export/types';
 import { FolderIcon } from '../folders/FolderIcon';
 import type { LineGroup } from '../line/TuLineList';
 import { ConflictPick } from './ConflictPick';
@@ -31,12 +35,12 @@ type Panel='overdue'|'week'|'month'|'other';
 type Pin={id:string;group:LineGroup;sort_key?:string};
 const tabs:Record<Tab,string>={today:'오늘',calendar:'캘린더',folders:'폴더'};
 const periodNames:Record<PeriodUnit,string>={week:'이번 주 안에',month:'이번 달 안에',year:'올해 안에'};
-type WorkspaceProps={migrationEntry?:(settings:boolean)=>React.ReactNode;store:TuStore;owner:string;signOut:()=>Promise<void>};
-type Sheet='search'|'completed'|'trash'|'account'|'notifications';
+type WorkspaceProps={backup?:RequestBackup;migrationEntry?:(settings:boolean)=>React.ReactNode;store:TuStore;owner:string;signOut:()=>Promise<void>};
+type Sheet='search'|'completed'|'trash'|'account'|'notifications'|'export';
 export function TuToday(props:WorkspaceProps) {
   return <TaskActionsProvider store={props.store}><Workspace {...props}/></TaskActionsProvider>;
 }
-function Workspace({store,owner,signOut,migrationEntry}:WorkspaceProps) {
+function Workspace({store,owner,signOut,migrationEntry,backup}:WorkspaceProps) {
   const tasks=useWorkspaceTasks(store);
   const folders=useSyncExternalStore(store.subscribe,store.getFolders,store.getFolders);
   const repeats=useSyncExternalStore(store.subscribe,store.getRepeats,store.getRepeats);
@@ -53,6 +57,8 @@ function Workspace({store,owner,signOut,migrationEntry}:WorkspaceProps) {
   const [menuBlock,setMenuBlock]=useState<string|null>(null);
   const [saveOpen,setSaveOpen]=useState(false),[settings,setSettings]=useState(false),[noticeSeen,setNoticeSeen]=useState('');
   const [sheet,setSheet]=useState<Sheet|null>(null);
+  const [exportScope,setExportScope]=useState<TuExportScope>({kind:'all'});
+  function openExport(scope:TuExportScope){setExportScope(scope);setSettings(false);setSheet('export');}
   const overdue=useOverdue(store,today);
   const memosByDay=useMemo(()=>{
     const groups=new Map<string|null,(typeof dayMemos)[number][]>();
@@ -251,7 +257,7 @@ function Workspace({store,owner,signOut,migrationEntry}:WorkspaceProps) {
             {render(getBlock(projected,'day',date),{showGroupMove:true,history:history.get(date)})}</Fragment>)}
         </div></>}
       {tab==='calendar' && <CalendarView {...{day,today,tasks,folders,repeats,occurrences}} select={setDay} blocks={projected} render={render}/>}
-      {tab==='folders' && <FoldersView search={()=>setSheet('search')} {...{store,folders,tasks,wide}} day={today} blocks={native} selected={folderId} open={openFolder} render={render}/>}
+      {tab==='folders' && <FoldersView exportFolder={id=>openExport({kind:'folder',folderId:id})} search={()=>setSheet('search')} {...{store,folders,tasks,wide}} day={today} blocks={native} selected={folderId} open={openFolder} render={render}/>}
     </div>
     {(wide && (desktop || tab==='today') || editingSide) && <aside className={styles.rightPane} data-tu-pane="" aria-label="기간별 할 일"
       data-keep-editor={editingSide}
@@ -265,6 +271,7 @@ function Workspace({store,owner,signOut,migrationEntry}:WorkspaceProps) {
     {sheet==='search' && <SearchSheet store={store} go={go} close={()=>setSheet(null)}/>}
     {sheet==='completed' && <CompletedSheet store={store} today={today} go={go} close={()=>setSheet(null)}/>}
     {sheet==='trash' && <TrashSheet store={store} today={today} close={()=>setSheet(null)}/>}
+    {sheet==='export' && <ExportSheet {...{store,owner,today,backup}} initial={exportScope} openSave={()=>{setSheet(null);setSaveOpen(true);}} close={()=>setSheet(null)}/>}
     {sheet==='account' && <AccountSheet store={store} signOut={signOut} close={()=>setSheet(null)}/>}
     {sheet==='notifications' && <NotificationSettings store={store} owner={owner} day={today} rows={notificationRows} overdue={overdue.total} close={()=>setSheet(null)}
       open={item=>{setSheet(null);jump(item.targetDay);if(item.kind==='morning' && !desktop && overdue.total)setPanel('overdue');
@@ -278,7 +285,7 @@ function Workspace({store,owner,signOut,migrationEntry}:WorkspaceProps) {
         });
       }}/>}
     {settings && <div className={styles.overlay} onClick={()=>setSettings(false)}><section className={styles.sheet} role="dialog" aria-label="설정" onClick={e=>e.stopPropagation()}>
-      <h2>설정</h2>{([['account','내 계정'],['notifications','알림 설정'],['completed','끝낸 일'],['trash','복구함']] as const).map(([key,name])=><button type="button" key={key} onClick={()=>{setSettings(false);setSheet(key);}}>{name}</button>)}<button type="button" onClick={()=>{setSettings(false);setSaveOpen(true);}}>저장 상태</button><a href="/alpha">FlowMe로 돌아가기</a><div id="tu-migration-settings"/>
+      <h2>설정</h2>{([['account','내 계정'],['notifications','알림 설정'],['completed','끝낸 일'],['trash','복구함']] as const).map(([key,name])=><button type="button" key={key} onClick={()=>{setSettings(false);setSheet(key);}}>{name}</button>)}<button type="button" onClick={()=>openExport({kind:'all'})}>글로 내보내기</button><button type="button" onClick={()=>{setSettings(false);setSaveOpen(true);}}>저장 상태</button><a href="/alpha">FlowMe로 돌아가기</a><div id="tu-migration-settings"/>
       <button type="button" onClick={()=>setSettings(false)}>닫기</button></section></div>}
   </main>;
 }

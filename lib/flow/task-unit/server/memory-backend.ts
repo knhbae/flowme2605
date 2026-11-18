@@ -10,11 +10,13 @@ import type { TuServerOp } from './validate-batch';
 
 type Receipt = {
   payload: string; batchId: string; seq: number; answer: TuOpResult; entity: string;
+  cmdId:string;epoch:number;serverAt:string;undoneBy?:string;
   effect?: TuMoveEffect;
   progressEffect?:ProgressEffect;device?:string;undone?:boolean;
   resolutionEffect?:ResolutionEffect;s3Effect?:S3Effect;
 };
 type Account = {
+  createdAt:string;updatedAt:string;
   floor:number;s3:Map<string,S3Row>;
   seq: number; tasks: Map<string, TuTask>; folders: Map<string, TuFolder>;
   records: Map<string, TuDayRecord>; conflicts: Map<string, TuConflict>; ops: Map<string, Receipt>;
@@ -28,7 +30,7 @@ const openConflicts = (a: Account) => [...a.conflicts.values()].filter(c => c.re
   .sort((x, y) => x.seq - y.seq || textOrder(x.id, y.id));
 function copy(a: Account): Account {
   // decide returns replacement rows; shared row objects are never mutated.
-  return { floor:a.floor,s3:new Map(a.s3),seq: a.seq, tasks: new Map(a.tasks), folders: new Map(a.folders), records: new Map(a.records),
+  return { createdAt:a.createdAt,updatedAt:a.updatedAt,floor:a.floor,s3:new Map(a.s3),seq: a.seq, tasks: new Map(a.tasks), folders: new Map(a.folders), records: new Map(a.records),
     conflicts: new Map(a.conflicts), ops: new Map(a.ops) };
 }
 const s3Key=(kind:S3Kind,key:string)=>kind+':'+key;
@@ -60,7 +62,7 @@ function changes(a: Account, cursor: number): TuRows {
   return { ...extras,tasks: [...a.tasks.values()].filter(included).sort(ordered), folders: [...a.folders.values()].filter(included).sort(ordered),
     dayRecords: [...a.records.values()].filter(included).sort((x,y) => x.seq - y.seq || textOrder(x.task_id,y.task_id) || textOrder(x.day,y.day)) };
 }
-function operation(a: Account, op: TuServerOp, batch: TuBatch<TuServerOp>, now: number): TuOpResult {
+function operation(a: Account, op: TuServerOp, batch: TuBatch<TuServerOp>, now: number,cmdId:string): TuOpResult {
   const payload = canonicalJson(op);
   const prior = a.ops.get(op.opId);
   if (prior) return prior.payload === payload ? prior.answer : { opId: op.opId, result: 'rejected', reason: 'idempotency-conflict' };
@@ -107,9 +109,10 @@ function operation(a: Account, op: TuServerOp, batch: TuBatch<TuServerOp>, now: 
   const undone=decision.undoneProgress??decision.undoneResolution??decision.undoneS3;
   if(undone){
     const prior=a.ops.get(undone)!;
-    a.ops.set(undone,{...prior,undone:true});
+    a.ops.set(undone,{...prior,undone:true,undoneBy:op.opId});
   }
-  a.ops.set(op.opId, {payload,batchId:batch.batchId,seq:a.seq,answer,entity:op.id,effect:decision.effect,
+  a.updatedAt=new Date(now).toISOString();
+  a.ops.set(op.opId, {payload,batchId:batch.batchId,cmdId,epoch:batch.epoch,serverAt:a.updatedAt,seq:a.seq,answer,entity:op.id,effect:decision.effect,
     s3Effect:decision.s3Effect,progressEffect:decision.progressEffect,resolutionEffect:decision.resolutionEffect,device:batch.deviceId});
   return answer;
 }
@@ -125,6 +128,7 @@ export class TuMemoryBackend {
   advanceMigration(owner:string){
     const a=this.accounts.get(owner);
     if(!a)throw new Error('migration-account-missing');
+    a.updatedAt=new Date(this.now()).toISOString();
     return ++a.seq;
   }
   inspectMigration(owner:string){
@@ -133,21 +137,43 @@ export class TuMemoryBackend {
       rows:a?changes(a,-1):{tasks:[],folders:[],dayRecords:[]} as TuRows,
       operations:[...(a?.ops.values()??[])].sort((x,y)=>x.seq-y.seq).map(r=>({seq:r.seq,operation:JSON.parse(r.payload),result:r.answer.result}))};
   }
+  inspectBackup(owner:string){
+    const a=this.accounts.get(owner),head=this.migrationHead(owner);
+    const preferences=a?.s3.get('preferences:account') as TuPreferenceRow|undefined;
+    return {head,account:a?{state:head.state,epoch:head.epoch,seq:head.seq,purge_floor:a.floor,schema_version:1,
+      settings:preferences?.settings??{},settings_seq:preferences?.seq??0,settings_at:preferences?.updated_at??null,created_at:a.createdAt,updated_at:a.updatedAt}:null,
+      rows:a?changes(a,-1):{tasks:[],folders:[],dayRecords:[]} as TuRows,
+      conflicts:[...(a?.conflicts.values()??[])].sort((x,y)=>x.seq-y.seq||textOrder(x.id,y.id)),
+      operations:[...(a?.ops.values()??[])].sort((x,y)=>x.seq-y.seq||textOrder(x.answer.opId,y.answer.opId)).map(r=>{
+        const payload=JSON.parse(r.payload);
+        const resolution=r.resolutionEffect;
+        const effect=r.s3Effect?{stage3:r.s3Effect.entries}:resolution?{before:resolution.before,s:resolution.seq,copyId:resolution.copyId??null}
+          :r.progressEffect??r.effect??(r.answer.conflictId?{conflictId:r.answer.conflictId}:null);
+        return {op_id:r.answer.opId,cmd_id:r.cmdId,batch_id:r.batchId,epoch:r.epoch,seq:r.seq,device_id:r.device,kind:payload.kind,entity_id:r.entity,payload,
+          result:r.answer.result,effect:r.answer.reason?{reason:r.answer.reason}:r.undoneBy?{...effect,undone_by:r.undoneBy}:effect??null,
+          client_at:Number.isFinite(payload.at)?new Date(payload.at).toISOString():null,server_at:r.serverAt};
+      })};
+  }
   installMigration(owner:string,rows:TuRows,seq:number,epoch:number){
     const s3=new Map<string,S3Row>();
     for(const r of rows.repeats??[])s3.set(s3Key('repeat',r.id),r);
     for(const r of rows.occurrences??[])s3.set(s3Key('occurrence',r.repeat_id+'|'+r.day),r);
     for(const r of rows.dayMemos??[])s3.set(s3Key('dayMemo',r.id),r);
     for(const r of rows.preferences??[])s3.set(s3Key('preferences',r.id),r);
-    this.accounts.set(owner,{floor:0,seq,s3,folders:new Map(rows.folders.map(r=>[r.id,r])),tasks:new Map(rows.tasks.map(r=>[r.id,r])),
+    const stamp=new Date(this.now()).toISOString();
+    this.accounts.set(owner,{createdAt:this.accounts.get(owner)?.createdAt??stamp,updatedAt:stamp,floor:0,seq,s3,folders:new Map(rows.folders.map(r=>[r.id,r])),tasks:new Map(rows.tasks.map(r=>[r.id,r])),
       records:new Map(rows.dayRecords.map(r=>[recordKey(r.task_id,r.day),r])),ops:new Map(),conflicts:new Map()});
     this.modes.set(owner,{state:'moved',epoch});
   }
-  returnMigration(owner:string){const mode=this.modes.get(owner);if(mode)this.modes.set(owner,{...mode,state:'returned'});}
+  returnMigration(owner:string){
+    const mode=this.modes.get(owner),a=this.accounts.get(owner);
+    if(mode&&a){this.modes.set(owner,{...mode,state:'returned'});a.updatedAt=new Date(this.now()).toISOString();}
+  }
 
   constructor(owners: readonly string[] = fixtures, private readonly now = Date.now) {
+    const stamp=new Date(now()).toISOString();
     for (const owner of owners) this.accounts.set(owner, {
-      floor:0,s3:new Map(),seq: 0, tasks: new Map(), folders: new Map(), records: new Map(), conflicts: new Map(), ops: new Map(),
+      createdAt:stamp,updatedAt:stamp,floor:0,s3:new Map(),seq: 0, tasks: new Map(), folders: new Map(), records: new Map(), conflicts: new Map(), ops: new Map(),
     });
   }
 
@@ -180,7 +206,7 @@ export class TuMemoryBackend {
       let reason: TuRejectReason | undefined;
       const compound=cmd.ops.length>1 && cmd.ops.some(isStage3);
       for (const op of cmd.ops) {
-        const answer = operation(draft, op, batch, now);
+        const answer = operation(draft, op, batch, now,cmd.cmdId);
         if (answer.result === 'rejected') {
           reason = answer.reason ?? 'internal';
           break;
@@ -192,7 +218,8 @@ export class TuMemoryBackend {
         for (const op of cmd.ops) {
           const answer: TuOpResult = {opId: op.opId, result:'rejected', reason};
           if (!account.ops.has(op.opId)) account.ops.set(op.opId, {
-            payload: canonicalJson(op), batchId: batch.batchId, seq: account.seq, answer, entity: op.id,
+            payload: canonicalJson(op),batchId:batch.batchId,cmdId:cmd.cmdId,epoch:batch.epoch,serverAt:new Date(now).toISOString(),
+            device:batch.deviceId,seq:account.seq,answer,entity:op.id,
           });
           results.push(answer);
         }

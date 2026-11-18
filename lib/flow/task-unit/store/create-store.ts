@@ -17,6 +17,7 @@ import { acceptOpen, isSendStop, Sender, type TuTransport } from './sender';
 import { saveStatus } from './status';
 import { coordinate, type TabOptions } from './tabs';
 import { applyLocal,commandUndoIndex } from './undo';
+import { opText,type LocalText } from './returned-recovery';
 
 export interface TuStoreOptions {
   owner:string; transport?:TuTransport; open?:TuOpenValue; database?:TuDatabase;
@@ -26,6 +27,7 @@ export interface TuStoreOptions {
 }
 export interface TuActiveStore extends TuStore {
   readonly account: {epoch:number;state:Snapshot['meta']['state']};
+  localUnsentText():LocalText[];
   flush():Promise<void>;
   close():void;
 }
@@ -90,7 +92,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
   });
   if(database.durable && savedOld)for(const [id,e] of savedOld)journal.clear(id,e);
   if(database.durable)for(const draft of oldDayDrafts)dayDrafts.clear(draft);
-  if(database.durable && !savedOld)for(const draft of dayDrafts.all()){
+  if(database.durable && !savedOld && snapshot.meta.state==='moved')for(const draft of dayDrafts.all()){
     if(value<TuDayMemo>(snapshot,'dayMemo',draft.id)?.body===draft.body)dayDrafts.clear(draft);
   }
   memory.replace(snapshot,false);
@@ -130,13 +132,14 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
   };
   const show=(s:Snapshot,remote:boolean,owned?:ReadonlySet<string>)=>{
     if(closed)return;
+    const stateChanged=snapshot.meta.state!==s.meta.state;
     snapshot=s;
     if(pending.size){
       const projection={...s,rows:new Map(s.rows),meta:{...s.meta}};
       for(const entry of pending.values())applyLocal(projection,entry.ops,now(),false);
       memory.replace(projection,remote,owned);
     } else memory.replace(s,remote,owned);
-    refreshStatus();
+    refreshStatus(stateChanged);
   };
   const tabOptions=options.tabs ?? {locks:globalThis.navigator?.locks,
     channel:typeof window!=='undefined' && typeof BroadcastChannel==='function' ? name=>new BroadcastChannel(name) : undefined};
@@ -298,6 +301,15 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
   }
   const api:TuActiveStore={
     get account(){return {epoch:snapshot.meta.epoch,state:snapshot.meta.state};},
+    localUnsentText(){
+      const lines:LocalText[]=[...journal.entries()].map(([id,e])=>({id:'journal:'+id,text:e.text}));
+      for(const d of dayDrafts.all())lines.push({id:'memo:'+d.id,text:d.body});
+      for(const q of [...snapshot.outbox.values(),...snapshot.held.values(),...pending.values()]){
+        if('source' in q && q.source)lines.push({id:'journal:'+q.source.journalId,text:q.source.text});
+        for(const op of q.ops){const text=opText(op);if(text!==undefined)lines.push({id:'op:'+op.opId,text});}
+      }
+      return lines;
+    },
     get deviceId(){return snapshot.meta.deviceId;},get readOnly(){return !writable();},
     getTask:memory.getTask,getTasks:memory.getTasks,getFolders:memory.getFolders,getDayRecords:memory.getDayRecords,
     getConflicts:memory.getConflicts,subscribe:memory.subscribe,subscribeTask:memory.subscribeTask,
@@ -335,7 +347,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
         // Previous-generation data remains copyable. Reusing an ID in a different generation may alter a different task.
         if(old.previousEpoch || old.superseded?.length)throw new Error('superseded');
         const ops=freshOps(activeHeldOps(old),now()).map(op=>{
-          if(op.kind==='folder.set'||op.kind==='folder.delete'||isStage3(op) && 'base' in op)return {...op,base:s.meta.cursor};
+          if(op.kind==='task.delete'||op.kind==='folder.set'||op.kind==='folder.delete'||isStage3(op) && 'base' in op)return {...op,base:s.meta.cursor};
           const row=value<TuTask>(s,'task',op.id);
           if(op.kind==='task.set' && row)return {...op,base:row.seq,value:groupValue(row,op.group)} as TuOp;
           return 'base' in op && row?{...op,base:row.seq}:op;

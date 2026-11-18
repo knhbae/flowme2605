@@ -5,12 +5,16 @@ import { getAlphaBrowserClient } from '../../../lib/flow/integrated-poc/alpha-au
 import type { AlphaAuthConfig } from '../../../lib/flow/integrated-poc/alpha-auth/config';
 import { isTuOpenResult } from '../../../lib/flow/task-unit/model/wire';
 import { createTuStore, type TuActiveStore } from '../../../lib/flow/task-unit/store/create-store';
+import { openTuDb } from '../../../lib/flow/task-unit/store/idb';
+import { acceptOpen } from '../../../lib/flow/task-unit/store/sender';
+import { ReturnedRecovery } from './migration/ReturnedRecovery';
 import type { MigrationRequest } from '../../../lib/flow/task-unit/migration/session';
 import { CannotReachServer, createTuEndpointTransport,createTuTransport } from './tu-transport';
 import { TuToday } from './today/TuToday';
 import styles from './today/TuToday.module.css';
 
-type Screen = {owner: string; kind:'loading'|'closed'|'eligible'|'returned'|'failed'|'settings'} | {owner:string;kind:'ready';store:TuActiveStore};
+type Screen = {owner: string; kind:'loading'|'closed'|'eligible'|'failed'|'settings'} |
+  {owner:string;kind:'returned';store?:TuActiveStore}|{owner:string;kind:'ready';store:TuActiveStore};
 
 export function TuApp({config,migration=false}: {config:AlphaAuthConfig|null;migration?:boolean}) {
   const [owner,setOwner] = useState<string|null|undefined>(undefined);
@@ -36,6 +40,7 @@ export function TuApp({config,migration=false}: {config:AlphaAuthConfig|null;mig
     const id = owner;
     const controller = new AbortController();
     let active: TuActiveStore|undefined;
+    let watch:(()=>void)|undefined;
     const ownsSession = () => currentOwner.current === id;
     const canceled = () => controller.signal.aborted || !ownsSession();
     const transport = createTuTransport(getAlphaBrowserClient(config).auth, id, controller.signal, ownsSession);
@@ -52,41 +57,64 @@ export function TuApp({config,migration=false}: {config:AlphaAuthConfig|null;mig
           return;
         }
         if (!result.value.exists || result.value.state !== 'moved') {
+          if(result.value.state==='returned'){
+            // Persist only the server's explicit mode. Never open a sending store to recover this device's writing.
+            try{const db=await openTuDb(id,window.indexedDB);
+              try{await db.change('meta',s=>acceptOpen(s,result.value,Date.now()));}finally{db.close();}
+            }catch{/* The recovery view reports unreadable local storage separately. */}
+            if(!canceled())setScreen({owner:id,kind:'returned'});
+            return;
+          }
           // Cache this explicit state so a later offline start cannot reuse older eligibility.
           const saved = await createTuStore({owner:id,open:result.value,autoSync:false});
           saved.close();
-          if (!canceled()) setScreen({owner:id,kind:result.value.state==='returned'?'returned':'eligible'});
+          if (!canceled()) setScreen({owner:id,kind:'eligible'});
           return;
         }
         store = await createTuStore({owner:id,open:result.value,transport});
       } catch (error) {
         if (canceled()) return;
         if (!(error instanceof CannotReachServer)) throw error;
+        try{const db=await openTuDb(id,window.indexedDB);
+          try{if((await db.read()).meta.state==='returned'){
+            if(!canceled())setScreen({owner:id,kind:'returned'});return;
+          }}finally{db.close();}
+        }catch{/* A writable offline store can still use its in-memory fallback. */}
+        if(canceled())return;
         store = await createTuStore({owner:id,transport});
       }
       if (canceled()) { store.close(); return; }
+      if(store.account.state==='returned'){active=store;setScreen({owner:id,kind:'returned',store});return;}
       if (store.account.state !== 'moved' || store.account.epoch < 1) {
         store.close(); setScreen({owner:id,kind:'failed'}); return;
       }
-      active = store; setScreen({owner:id,kind:'ready',store});
+      active = store;
+      const changed=()=>{if(!canceled()&&store.account.state==='returned')setScreen({owner:id,kind:'returned',store});};
+      watch=store.subscribeStatus(changed);setScreen({owner:id,kind:'ready',store});changed();
     }
     void start().catch(() => { if (!canceled()) setScreen({owner:id,kind:'failed'}); });
-    return () => { controller.abort(); active?.close(); };
+    return () => { controller.abort(); watch?.(); active?.close(); };
   }, [config,owner,retry,migration]);
   const migrationTransport=useCallback((signal:AbortSignal)=>{
     if(!config||!owner||owner!==currentOwner.current)throw Error('session-changed');
     return createTuEndpointTransport<MigrationRequest>('/api/alpha/tasks/migration',getAlphaBrowserClient(config).auth,owner,signal,()=>currentOwner.current===owner);
   },[config,owner]);
+  const backup=useCallback((signal:AbortSignal)=>{
+    if(!config||!owner||currentOwner.current!==owner)throw Error('session-changed');
+    const send=createTuEndpointTransport<{kind:'backup'}>('/api/alpha/tasks/backup',getAlphaBrowserClient(config).auth,owner,signal,()=>currentOwner.current===owner);
+    return send({kind:'backup'});
+  },[config,owner]);
   if (owner === null)
     return <main className={styles.gate}><a href="/alpha">FlowMe로 돌아가기</a></main>;
   if(migration&&owner&&config)return <MigrationGate key={owner} owner={owner} transport={migrationTransport}/>;
   if (!owner || screen.owner !== owner || screen.kind === 'loading') return <main className={styles.gate} role="status">할 일을 열고 있습니다.</main>;
-  if (screen.kind === 'ready') return <TuToday key={owner} store={screen.store} owner={owner} migrationEntry={config?(settings)=><MigrationEntry owner={owner} transport={migrationTransport} settings={settings}/>:undefined} signOut={async()=>{
+  if (screen.kind === 'ready') return <TuToday key={owner} store={screen.store} owner={owner} backup={backup} migrationEntry={config?(settings)=><MigrationEntry owner={owner} transport={migrationTransport} settings={settings}/>:undefined} signOut={async()=>{
     if(!config || currentOwner.current!==owner)throw Error('unsent');
     const result=await getAlphaBrowserClient(config).auth.signOut({scope:'local'});
     if(result.error)throw result.error;
   }}/>;
-  return <main className={styles.gate}><p>{(screen.kind === 'eligible'||screen.kind==='returned') ? '새 화면으로 옮길 수 있어요.' : screen.kind === 'closed' ? '이 계정은 새 화면을 쓰지 않습니다.' : screen.kind === 'settings' ? '서버 연결 설정을 확인한 뒤 다시 시도해 주세요. 이 기기에 보관한 내용은 그대로 있습니다.' : '할 일을 열지 못했습니다.'}</p>
+  return <main className={styles.gate}><p>{screen.kind==='returned'?'이 계정은 옛 화면으로 돌아갔습니다.':screen.kind==='eligible' ? '새 화면으로 옮길 수 있어요.' : screen.kind === 'closed' ? '이 계정은 새 화면을 쓰지 않습니다.' : screen.kind === 'settings' ? '서버 연결 설정을 확인한 뒤 다시 시도해 주세요. 이 기기에 보관한 내용은 그대로 있습니다.' : '할 일을 열지 못했습니다.'}</p>
+    {screen.kind==='returned'&&<ReturnedRecovery key={owner} owner={owner} liveText={screen.store?.localUnsentText}/>}
     {(screen.kind==='eligible'||screen.kind==='returned') && <a href="/alpha/tu/migration">미리 보기</a>}
     {screen.kind==='returned' && <a href="/alpha/tu/migration?view=archive">예전 글 보기</a>}
     {(screen.kind === 'failed' || screen.kind === 'settings') && <button type="button" onClick={() => setRetry(n => n + 1)}>다시 시도</button>}

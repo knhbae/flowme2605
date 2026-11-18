@@ -149,7 +149,9 @@ export function verifyMigration(account: MigrationAccount, answers: Answers, pla
       if (!dayParts.has(l.dest_id)) dayParts.set(l.dest_id,[]);
       dayParts.get(l.dest_id)!.push(l.raw);return true;
     }
-    if (l.dest==='none') return ['duplicate-document','blank','date-header','empty-task'].includes(l.kind) || (l.kind==='legacy-only' && ['archived-document','excluded-item'].includes(l.note ?? ''));
+    if (l.dest==='none') return ['duplicate-document','blank','date-header','empty-task'].includes(l.kind) ||
+      (l.kind==='folder-name-line' && answers.pendingFolders==='keep-without' && l.note==='kept-without-folder') ||
+      (l.kind==='legacy-only' && ['archived-document','excluded-item'].includes(l.note ?? ''));
     if (l.dest==='review') return !!l.dest_id && reviewIds.has(l.dest_id);
     if (l.dest==='folder') return l.dest_id===null || folderIds.has(l.dest_id);
     if (l.dest==='day-record') return !!l.dest_id && recs.has(l.dest_id);

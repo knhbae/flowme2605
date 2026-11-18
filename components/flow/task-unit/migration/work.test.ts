@@ -67,6 +67,11 @@ test('preview and device codecs are reachable from the worker only; the migratio
   const heavy=['task-unit/migration/plan.ts','task-unit/migration/device-leavings.ts','alpha-persistence/recovery-codec.ts'];
   const main=graph('MigrationApp.tsx'),worker=graph('migration.worker.ts');
   for(const name of heavy){assert.ok(!main.some(path=>path.endsWith(name)),name);assert.ok(worker.some(path=>path.endsWith(name)),name);}
+  const exportUi=graph('../export/ExportSheet.tsx');
+  for(const name of ['task-unit/export/text.ts','task-unit/export/calendar.ts']){
+    assert.ok(!exportUi.some(path=>path.endsWith(name)),name);
+    assert.ok(worker.some(path=>path.endsWith(name)),name);
+  }
   const route=readFileSync(resolve(__dirname,'../../../../app/alpha/tu/migration/page.tsx'),'utf8');
   assert.doesNotMatch(route,/TuApp|MigrationApp/);assert.ok(route.indexOf('notFound();')<route.indexOf("redirect('/alpha/tu?"));
 });

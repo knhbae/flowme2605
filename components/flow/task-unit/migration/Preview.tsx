@@ -8,6 +8,9 @@ import { browserDeviceLines } from './device';
 import { destinations,downloadText,reasons } from './client';
 type Commit=Extract<MigrationRequest,{kind:'commit'}>;
 type Scan=Awaited<ReturnType<typeof browserDeviceLines>>;
+export function canUseDeviceScan(scan:Scan,permitted:boolean,acknowledged:boolean){
+  return scan.ok || permitted && acknowledged;
+}
 const initialAnswers:Answers={},initialLines:DeviceLine[]=[];
 export function AnswerForm({source,questions,answers,change}:{source:MigrationSource;questions:Questions;answers:Answers;change:(a:Answers)=>void}){
   const text=source.account.space.text,docs=new Map(text.documents.map(d=>[d.id,d]));
@@ -32,6 +35,7 @@ export function AnswerForm({source,questions,answers,change}:{source:MigrationSo
 export function Preview({source,owner,initial,busy,refresh,commit}:{source:MigrationSource;owner:string;initial:PreviewResult;busy:boolean;refresh:()=>void;commit:(request:Commit)=>Promise<void>}){
   const [answers,setAnswers]=useState<Answers>(initialAnswers),[phase,setPhase]=useState<'preview'|'device'|'confirm'>('preview');
   const [scan,setScan]=useState<Scan|null>(null),[accepted,setAccepted]=useState<DeviceLine[]>(initialLines),[warning,setWarning]=useState('');
+  const [skipUnread,setSkipUnread]=useState(false);
   const [calculation,setCalculation]=useState({answers:initialAnswers,accepted:initialLines,result:initial});
   const [reading,setReading]=useState(false),readJob=useRef<AbortController|null>(null);
   const docs=useMemo(()=>sourceDocuments(source),[source]);
@@ -53,11 +57,11 @@ export function Preview({source,owner,initial,busy,refresh,commit}:{source:Migra
     if(controller.signal.aborted)return null;
     setScan(next);setReading(false);return next;
   }
-  function startDevice(){setWarning('');setAccepted(initialLines);setScan(null);setPhase('device');void read();}
+  function startDevice(){setWarning('');setSkipUnread(false);setAccepted(initialLines);setScan(null);setPhase('device');void read();}
   async function confirm(){
     if(result?.status!=='preview'||!canContinue||busy||reading)return;
     const latest=await read();if(!latest)return;
-    if(!latest.ok||JSON.stringify(latest.lines)!==JSON.stringify(accepted)){setWarning('기기에 남은 글이 달라졌습니다. 다시 확인해 주세요.');setAccepted(initialLines);setPhase('device');return;}
+    if(!canUseDeviceScan(latest,source.canProceedWithUnreadDevice===true,skipUnread)||JSON.stringify(latest.lines)!==JSON.stringify(accepted)){setWarning('기기에 남은 글이 달라졌습니다. 다시 확인해 주세요.');setSkipUnread(false);setAccepted(initialLines);setPhase('device');return;}
     await commit({kind:'commit',id:crypto.randomUUID(),expectedRevision:source.revision,sourceToken:source.sourceToken,previewDigest:result.previewDigest,answers,deviceLines:latest.lines});
   }
   const docName=(id:string)=>docs.find(d=>d.id===id)?.title||id;
@@ -70,6 +74,7 @@ export function Preview({source,owner,initial,busy,refresh,commit}:{source:Migra
       {result?.status==='questions'&&<p>위 질문에 답하면 옮겨질 개수를 볼 수 있습니다.</p>}
       {result?.status==='unsupported'&&<p role="alert">{result.reasons.includes('invalid-answers')?'함께 적용할 수 없는 선택입니다. 문서나 폴더 선택을 확인해 주세요.':'이 원문은 아직 옮길 수 없습니다.'}</p>}
       {plan&&<><h2>옮겨질 내용</h2><p>할 일 {plan.counts.tasks}개 (하위 {plan.counts.subtasks}개) · 폴더 {plan.counts.folders}개 · 메모 {plan.counts.dayMemos+plan.tasks.filter(t=>t.memo).length}개 · 반복 {plan.repeats.length}개</p>
+        {answers.pendingFolders==='match'&&<p>이름이 같은 폴더로 들어갈 할 일 {plan.ledger.filter(r=>r.note==='matched-folder-name').length}개</p>}
         <p>빈 줄 {plan.ledger.filter(r=>r.kind==='blank').length}개 · 날짜 머리줄 {plan.ledger.filter(r=>r.kind==='date-header').length}개는 예전 글에 남습니다.</p>
         <details><summary>확인할 것 {plan.counts.review}개</summary><ul>{plan.reviews.map(r=><li key={r.id}>{docName(r.doc_id)} {r.line_index+1}째 줄 · {reasons[r.reason]}<pre>{r.raw}</pre></li>)}</ul></details>
         <details><summary>원문이 옮겨지는 곳</summary>{plan.ledger.slice(0,12).map(r=><p key={r.doc_id+'/'+r.line_index}><span>{docName(r.doc_id)} {r.line_index+1}째 줄 → {destinations[r.dest]}</span><br/>{r.raw||'(빈 줄)'}</p>)}</details>
@@ -79,11 +84,13 @@ export function Preview({source,owner,initial,busy,refresh,commit}:{source:Migra
     {(reading||!result)&&<p role="status">내용을 확인하고 있습니다.</p>}
     {phase==='device'&&scan&&<><p>{!scan.ok?'기기에 남은 글을 모두 읽지 못했습니다.':scan.lines.length?'이 기기에 남은 글 '+scan.lines.length+'줄':'이 기기에 남은 글이 없습니다.'}</p>
       {scan.lines.length>0&&<ul>{scan.lines.map((line,i)=><li key={i}><pre>{line.raw}</pre></li>)}</ul>}
-      <button type="button" disabled={reading} onClick={()=>{void read();setWarning('');}}>다시 확인</button>
+      <button type="button" disabled={reading} onClick={()=>{setSkipUnread(false);void read();setWarning('');}}>다시 확인</button>
       <a href="/alpha">옛 화면에서 저장 마치기</a>
-      <button type="button" disabled={reading||!scan.ok} onClick={()=>{setAccepted(scan.lines);setWarning('');setPhase('confirm');}}>{scan.lines.length?'확인할 것에 넣기':'사본 확인'}</button>
+      {!scan.ok && source.canProceedWithUnreadDevice===true&&<label><input type="checkbox" checked={skipUnread} onChange={e=>setSkipUnread(e.target.checked)}/>읽지 못한 기기 글은 이번에 옮기지 않고, 읽은 줄만 보관하겠습니다.</label>}
+      <button type="button" disabled={reading||!canUseDeviceScan(scan,source.canProceedWithUnreadDevice===true,skipUnread)} onClick={()=>{setAccepted(scan.lines);setWarning('');setPhase('confirm');}}>{!scan.ok&&skipUnread?'읽은 줄로 진행':scan.lines.length?'확인할 것에 넣기':'사본 확인'}</button>
       <button type="button" onClick={()=>{readJob.current?.abort();setReading(false);setPhase('preview');}}>미리 보기로</button></>}
     {phase==='confirm'&&<><p>옮기는 순간의 원문과 폴더, 진행 기록을 함께 보관합니다. 사본은 나중에도 예전 글에서 볼 수 있습니다.</p>
+      {skipUnread&&<p>이 기기에서 읽지 못한 글은 이번 사본에 들어가지 않습니다. 확인한 줄은 보관합니다.</p>}
       <button type="button" disabled={busy} onClick={()=>downloadText('FlowMe-옮기기-전-원문.json',JSON.stringify(source.account,null,2),'application/json')}>원문 사본 내려받기</button>
       <p>할 일 {plan?.counts.tasks??0}개 · 확인할 것 {(plan?.counts.review??0)+accepted.length}개</p>
       <button type="button" disabled={busy||reading||!canContinue} onClick={()=>void confirm()}>새 화면으로 옮기기</button>

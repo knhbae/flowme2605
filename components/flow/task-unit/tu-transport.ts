@@ -5,7 +5,7 @@ type Auth = Pick<SupabaseClient['auth'], 'getSession' | 'refreshSession'>;
 const unauthenticated = {ok:false,reason:'unauthenticated'} as const;
 export class CannotReachServer extends Error {}
 
-export function createTuEndpointTransport<T>(path:'/api/alpha/tasks'|'/api/alpha/tasks/migration',auth:Auth,owner:string,signal:AbortSignal,
+export function createTuEndpointTransport<T>(path:'/api/alpha/tasks'|'/api/alpha/tasks/migration'|'/api/alpha/tasks/backup',auth:Auth,owner:string,signal:AbortSignal,
   isCurrentOwner:()=>boolean,fetcher:typeof fetch=fetch) {
   function checkOwner() {
     if (signal.aborted || !isCurrentOwner()) throw new Error('session-changed');

@@ -7,7 +7,7 @@ import { createProgramPrivateSpace } from '../../../../lib/flow/integrated-poc/p
 import { digest,previewSource,type MigrationArchive,type MigrationInfo,type MigrationRequest,type MigrationSource } from '../../../../lib/flow/task-unit/migration/session';
 import { originalLink,migrationClient } from './client';
 import { checkReturnWrites } from './device';
-import { AnswerForm,Preview } from './Preview';
+import { AnswerForm,Preview,canUseDeviceScan } from './Preview';
 import { Documents,Reviews,ReturnScreen } from './Archive';
 Object.assign(globalThis,{React});
 const req=createRequire(__filename);req.extensions['.css']=m=>{m.exports={};};
@@ -24,6 +24,13 @@ function example():MigrationSource{
   return {account:{space},revision:2,sourceToken:digest(space)};
 }
 const idle=()=>{};
+test('a partial device scan requires both an owner exception and a fresh manual acknowledgement',()=>{
+  const lines=[{doc_id:'doc',line_index:0,raw:'읽은 원문'}];
+  for(const permitted of [false,true])for(const checked of [false,true]){
+    assert.equal(canUseDeviceScan({ok:false,reason:'invalid',lines},permitted,checked),permitted&&checked);
+    assert.equal(canUseDeviceScan({ok:true,lines},permitted,checked),true);
+  }
+});
 const info:MigrationInfo={state:'moved',epoch:1,cursor:2,id:'f',returnUntil:'2026-12-02T00:00:00Z',canReturn:true,counts:null};
 function memory(entries:Record<string,string>={}){
   return {length:Object.keys(entries).length,key:(i:number)=>Object.keys(entries)[i]??null,getItem:(k:string)=>entries[k]??null};
