@@ -1,6 +1,7 @@
 import { readAlphaAuthConfig } from '../../integrated-poc/alpha-auth/config';
 import { canonicalJson } from '../../integrated-poc/alpha-persistence/json';
 import { alphaRequestOrigin } from '../../integrated-poc/alpha-server/request-origin';
+import { TU_REQUEST_MAX_BYTES } from '../model/limits';
 import { isTuApplyResult, isTuLookupResult, isTuOpenResult, isTuPullResult, type TuFailureReason } from '../model/wire';
 import { signTuBatch } from './proof';
 import { readTuRequest } from './validate-batch';
@@ -70,6 +71,7 @@ export function createTuTasksHandler(env: Env, fetcher: typeof fetch = fetch) {
           const key = env.FLOWME_ALPHA_M3_SIGNING_KEY;
           if (!key || !/^[0-9a-f]{64}$/.test(key)) return failure('unavailable',503);
           const batchText = canonicalJson(body.batch);
+          if (Buffer.byteLength(batchText) > TU_REQUEST_MAX_BYTES) return failure('invalid',400);
           args = {batch_text:batchText, proof:signTuBatch(user.id,batchText,key)};
           break;
         }

@@ -27,3 +27,4 @@
 .bench header { position: sticky; top: 0; z-index: 1; padding-block: .5rem; background: var(--flowme-bg, white); }
 .bench header button { margin: .25rem .5rem .25rem 0; text-decoration: underline; }
 .benchStats { font-variant-numeric: tabular-nums; }
+.limit { margin: 0 0 .25rem 2rem; color: var(--flowme-text-muted, #475569); font-size: .8125rem; }

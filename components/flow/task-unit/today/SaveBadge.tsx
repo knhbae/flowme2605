@@ -1,5 +1,5 @@
 import { useState, useSyncExternalStore } from 'react';
-import type { TuSaveState, TuStore } from '../../../../lib/flow/task-unit/model/store-port';
+import { activeHeldOps, type TuSaveState, type TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import styles from './TuToday.module.css';
 const labels: Record<TuSaveState, string> = {saved:'저장됨',saving:'저장 중',offline:'연결 끊김',failed:'저장 못 함',conflict:'다른 기기에서 고침'};
 const icons: Record<TuSaveState, string> = {saved:'✓',saving:'◷',offline:'↯',failed:'!',conflict:'⇄'};
@@ -14,24 +14,21 @@ export function SaveBadge({store, open, setOpen}: {store: TuStore; open: boolean
   const [manual, setManual] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [retryFailed, setRetryFailed] = useState(false);
+  const [discardFailed, setDiscardFailed] = useState(false);
   const label = labels[status.state];
   const count = status.count > 0 && status.state !== 'saved' ? ' ' + status.count : '';
-  function close() { setOpen(false); setCopied(false); setRetryFailed(false); setManual(null); }
+  function close() { setOpen(false); setCopied(false); setRetryFailed(false); setDiscardFailed(false); setManual(null); }
   async function copy(text: string) {
     try { await navigator.clipboard.writeText(text); setCopied(true); }
     catch { setManual(text); }
   }
   function contents(command: (typeof held)[number]) {
-    const ids = [...new Set(command.ops.map(op => op.id))];
-    return ids.map(id => {
-      const task = store.getTask(id);
-      if (task) return [task.title, task.memo].filter(Boolean).join('\n');
-      return command.ops.filter(op => op.id === id).map(op => {
-        if (op.kind === 'task.put' || op.kind === 'folder.put') return op.row.title;
-        if (op.kind === 'task.set' && op.group === 'title') return op.value.title;
-        if (op.kind === 'task.set' && op.group === 'memo') return op.value.memo ?? '';
-        return '';
-      }).filter(Boolean).join('\n');
+    return command.ops.map(op => {
+      if (op.kind === 'task.put') return [op.row.title,op.row.memo].filter(Boolean).join('\n');
+      if (op.kind === 'folder.put') return op.row.title;
+      if (op.kind === 'task.set' && op.group === 'title') return op.value.title;
+      if (op.kind === 'task.set' && op.group === 'memo') return op.value.memo ?? '';
+      return store.getTask(op.id)?.title ?? '';
     }).filter(Boolean).join('\n');
   }
   return <>
@@ -42,14 +39,21 @@ export function SaveBadge({store, open, setOpen}: {store: TuStore; open: boolean
       <section className={styles.sheet} role="dialog" aria-label="저장 상태" onClick={event => event.stopPropagation()}>
         <h2>{label}{count}</h2><p>{descriptions[status.state]}</p>
         {held.map(command => <div key={command.cmdId} className={styles.held}>
-          <p>{contents(command)}</p>
-          <button type="button" disabled={store.readOnly} onClick={() => { setRetryFailed(false); void store.retryHeld(command.cmdId).catch(() => setRetryFailed(true)); }}>다시 시도</button>
+          <p>{contents(command) || '글자 없이 바꾼 내용입니다.'}</p>
+          {!activeHeldOps(command).length && <p>이후에 저장한 내용이 화면에 표시됩니다.</p>}
+          {!command.previousEpoch && !command.superseded?.length && <button type="button" disabled={store.readOnly}
+            onClick={() => { setRetryFailed(false); void store.retryHeld(command.cmdId).catch(() => setRetryFailed(true)); }}>다시 시도</button>}
           <button type="button" onClick={() => void copy(contents(command))}>글로 복사</button>
+          <button type="button" disabled={store.readOnly}
+            onClick={() => { setDiscardFailed(false); void store.discardHeld(command.cmdId).catch(() => setDiscardFailed(true)); }}>이 변경 버리기</button>
         </div>)}
-        {status.state === 'failed' && !held.length && <button type="button" onClick={() =>
+        {((status.state === 'failed' && status.count === 0) || status.state === 'offline') && <button type="button"
+          onClick={() => { setRetryFailed(false); void store.retrySync().catch(() => setRetryFailed(true)); }}>다시 시도</button>}
+        {status.state === 'failed' && status.count === 0 && <button type="button" onClick={() =>
           void copy(store.getTasks().filter(task => !task.deleted_at).map(task => [task.title,task.memo].filter(Boolean).join('\n')).join('\n'))
         }>글로 복사</button>}
         {retryFailed && <p role="status">다시 저장하지 못했습니다. 글을 복사해 보관해 주세요.</p>}
+        {discardFailed && <p role="status">이 변경을 버리지 못했습니다.</p>}
         {copied && <p role="status">글을 복사했습니다.</p>}
         {manual !== null && <textarea aria-label="복사할 글" defaultValue={manual} readOnly autoFocus onFocus={event => event.currentTarget.select()} />}
         <button type="button" onClick={close}>닫기</button>

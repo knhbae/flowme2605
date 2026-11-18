@@ -741,7 +741,9 @@ begin
   return pg_catalog.jsonb_build_object('ok', true, 'value', pg_catalog.jsonb_build_object(
     'exists', true, 'state', account.state, 'epoch', account.epoch, 'seq', account.seq,
     'purgeFloor', account.purge_floor, 'schemaVersion', account.schema_version, 'settings', account.settings));
-exception when others then return '{"ok":false,"reason":"unavailable"}'::jsonb;
+exception when others then
+  raise log 'flowme tu_open SQLSTATE %', sqlstate;
+  return '{"ok":false,"reason":"unavailable"}'::jsonb;
 end;
  $tu_open$;
 
@@ -770,7 +772,9 @@ begin
   if not found then return '{"ok":false,"reason":"not-enabled"}'::jsonb; end if;
   if flowme_private.live_session_v1() is not true then return '{"ok":false,"reason":"unauthenticated"}'::jsonb; end if;
   return pg_catalog.jsonb_build_object('ok', true, 'value', reply);
-exception when others then return '{"ok":false,"reason":"unavailable"}'::jsonb;
+exception when others then
+  raise log 'flowme tu_pull SQLSTATE %', sqlstate;
+  return '{"ok":false,"reason":"unavailable"}'::jsonb;
 end;
  $tu_pull$;
 
@@ -790,7 +794,9 @@ begin
     into results from flowme_private.tu_ops_v1 o where o.owner_id = actor and o.batch_id = tu_lookup_v1.batch_id;
   return pg_catalog.jsonb_build_object('ok', true, 'value',
     case when results is not null then pg_catalog.jsonb_build_object('results', results) end);
-exception when others then return '{"ok":false,"reason":"unavailable"}'::jsonb;
+exception when others then
+  raise log 'flowme tu_lookup SQLSTATE %', sqlstate;
+  return '{"ok":false,"reason":"unavailable"}'::jsonb;
 end;
  $tu_lookup$;
 
@@ -913,6 +919,7 @@ begin
       end loop;
     exception when others then
       -- The subtransaction rolled back its writes. PL/pgSQL variables still hold the attempted values.
+      if sqlstate <> 'TU001' then raise log 'flowme tu_apply command SQLSTATE %', sqlstate; end if;
       current_seq := seq_at_start;
       task_count := tasks_at_start;
       folder_count := folders_at_start;
@@ -938,7 +945,9 @@ begin
   return pg_catalog.jsonb_build_object('ok',true,'value',pg_catalog.jsonb_build_object(
     'epoch',account.epoch,'seq',current_seq,'results',all_results,'changed',page->'rows',
     'pullNeeded',page->'rows' = 'null'::jsonb,'conflicts',page->'conflicts'));
-exception when others then return '{"ok":false,"reason":"unavailable"}'::jsonb;
+exception when others then
+  raise log 'flowme tu_apply SQLSTATE %', sqlstate;
+  return '{"ok":false,"reason":"unavailable"}'::jsonb;
 end;
  $tu_apply$;
 

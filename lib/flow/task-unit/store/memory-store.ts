@@ -1,5 +1,6 @@
 import { decide, type TuDecisionContext } from '../model/conflict';
 import type { TuOp } from '../model/ops';
+import { activeHeldOps } from '../model/store-port';
 import type { TuConflict, TuDayRecord, TuFolder, TuRows, TuTask } from '../model/types';
 import { rowKey, type Kind, type RowValue, type Snapshot, type StoredRow } from './idb';
 
@@ -57,8 +58,13 @@ export function rebuild(s:Snapshot, rows:TuRows, conflicts:readonly TuConflict[]
     const task = value<TuTask>(s,'task',c.entity_id);
     if (task && other) putValue(s,'task',task.id,{...task,...other.v},true);
   }
-  const pending = [...s.outbox.values(),...[...s.held.values()].filter(q=>!q.previousEpoch)].sort((a,b)=>a.key-b.key);
+  const held = [...s.held.values()].filter(q=>!q.previousEpoch).map(q=>({...q,ops:activeHeldOps(q)}));
+  const pending = [...s.outbox.values(),...held].sort((a,b)=>a.key-b.key);
   for (const cmd of pending) for (const op of cmd.ops) localOp(s,op,now);
+}
+export function reapplyPending(s:Snapshot,now:number) {
+  const conflicts = [...s.rows.values()].flatMap(r=>r.kind==='conflict' ? [r.value as TuConflict] : []);
+  rebuild(s,{tasks:[],folders:[],dayRecords:[]},conflicts,now);
 }
 const emptyRecords: readonly TuDayRecord[] = [];
 const same = (a: unknown,b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b);

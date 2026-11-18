@@ -2,17 +2,17 @@
 import { useEffect, useRef, useState } from 'react';
 import { getAlphaBrowserClient } from '../../../lib/flow/integrated-poc/alpha-auth/browser-client';
 import type { AlphaAuthConfig } from '../../../lib/flow/integrated-poc/alpha-auth/config';
-import { isTuOpenResult, type TuRequest } from '../../../lib/flow/task-unit/model/wire';
+import { isTuOpenResult } from '../../../lib/flow/task-unit/model/wire';
 import { createTuStore, type TuActiveStore } from '../../../lib/flow/task-unit/store/create-store';
+import { CannotReachServer, createTuTransport } from './tu-transport';
 import { TuToday } from './today/TuToday';
 import styles from './today/TuToday.module.css';
 
-type Screen = {owner: string; kind:'loading'|'closed'|'failed'|'signed-out'} | {owner:string;kind:'ready';store:TuActiveStore};
-class CannotReachServer extends Error {}
+type Screen = {owner: string; kind:'loading'|'closed'|'failed'} | {owner:string;kind:'ready';store:TuActiveStore};
 
 export function TuApp({config}: {config:AlphaAuthConfig|null}) {
   const [owner,setOwner] = useState<string|null|undefined>(undefined);
-  const auth = useRef<{owner:string; token:string}|null>(null);
+  const currentOwner = useRef<string|null>(null);
   const [screen,setScreen] = useState<Screen>({owner:'',kind:'loading'});
   const [retry,setRetry] = useState(0);
   useEffect(() => {
@@ -22,42 +22,21 @@ export function TuApp({config}: {config:AlphaAuthConfig|null}) {
       const client = getAlphaBrowserClient(config);
       subscription = client.auth.onAuthStateChange((_event, session) => {
         const id = session?.user.id;
-        auth.current = id && session?.access_token && !session.user.is_anonymous ? {owner:id, token:session.access_token} : null;
-        setOwner(auth.current?.owner ?? null);
+        currentOwner.current = id && session?.access_token && !session.user.is_anonymous ? id : null;
+        setOwner(currentOwner.current);
       }).data.subscription;
-    } catch { auth.current = null; setOwner(null); }
-    return () => { subscription?.unsubscribe(); auth.current = null; };
+    } catch { currentOwner.current = null; setOwner(null); }
+    return () => { subscription?.unsubscribe(); currentOwner.current = null; };
   }, [config]);
 
   useEffect(() => {
-    if (!owner) return;
+    if (!owner || !config) return;
     const id = owner;
     const controller = new AbortController();
     let active: TuActiveStore|undefined;
-    const canceled = () => controller.signal.aborted || auth.current?.owner !== id;
-    const transport = async (request: TuRequest): Promise<unknown> => {
-      const session = auth.current;
-      if (!session || session.owner !== id || controller.signal.aborted) throw new Error('session-changed');
-      let response: Response;
-      try {
-        response = await fetch('/api/alpha/tasks', {
-          method:'POST', cache:'no-store', credentials:'same-origin', redirect:'manual', signal:controller.signal,
-          headers:{'Content-Type':'application/json',Authorization:'Bearer ' + session.token}, body:JSON.stringify(request),
-        });
-      } catch (error) { if (canceled()) throw error; throw new CannotReachServer(); }
-      // Explicit application decisions always take precedence over an offline cache.
-      if (response.type === 'opaqueredirect' || response.status === 401) return {ok:false,reason:'unauthenticated'};
-      let result:unknown;
-      try { result = await response.json(); }
-      catch {
-        if (response.status >= 500) throw new CannotReachServer();
-        if (response.status === 403) return {ok:false,reason:'unauthenticated'};
-        throw new Error('invalid-response');
-      }
-      if (response.status >= 500 && isTuOpenResult(result) && !result.ok && result.reason === 'unavailable')
-        throw new CannotReachServer();
-      return result;
-    };
+    const ownsSession = () => currentOwner.current === id;
+    const canceled = () => controller.signal.aborted || !ownsSession();
+    const transport = createTuTransport(getAlphaBrowserClient(config).auth, id, controller.signal, ownsSession);
     async function start() {
       setScreen({owner:id,kind:'loading'});
       let store:TuActiveStore;
@@ -67,7 +46,7 @@ export function TuApp({config}: {config:AlphaAuthConfig|null}) {
         if (!isTuOpenResult(result)) throw new Error('invalid-open');
         if (!result.ok) {
           if (result.reason === 'unavailable') throw new CannotReachServer();
-          setScreen({owner:id,kind:result.reason === 'unauthenticated' ? 'signed-out' : result.reason === 'not-enabled' ? 'closed' : 'failed'});
+          setScreen({owner:id,kind:result.reason === 'not-enabled' ? 'closed' : 'failed'});
           return;
         }
         if (!result.value.exists || result.value.state !== 'moved') {
@@ -91,8 +70,8 @@ export function TuApp({config}: {config:AlphaAuthConfig|null}) {
     }
     void start().catch(() => { if (!canceled()) setScreen({owner:id,kind:'failed'}); });
     return () => { controller.abort(); active?.close(); };
-  }, [owner,retry]);
-  if (owner === null || (screen.owner === owner && screen.kind === 'signed-out'))
+  }, [config,owner,retry]);
+  if (owner === null)
     return <main className={styles.gate}><a href="/alpha">FlowMe로 돌아가기</a></main>;
   if (!owner || screen.owner !== owner || screen.kind === 'loading') return <main className={styles.gate} role="status">할 일을 열고 있습니다.</main>;
   if (screen.kind === 'ready') return <TuToday key={owner} store={screen.store} />;

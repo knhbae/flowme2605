@@ -2,9 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { TuMemoryBackend } from '../server/memory-backend';
 import { newBatchId, newCmdId, newDeviceId, newOpId, newTaskId } from '../model/ids';
+import { TU_BATCH_TARGET_BYTES } from '../model/limits';
 import type { TuBatch, TuOp, TuSetOp } from '../model/ops';
 import type { TuTask } from '../model/types';
 import type { TuJournalEntry } from '../model/store-port';
+import { activeHeldOps } from '../model/store-port';
 import type { TuOpenValue, TuRequest } from '../model/wire';
 import { createTuStore, type TuActiveStore, type TuStoreOptions } from './create-store';
 import { memoryDatabase } from './idb';
@@ -50,6 +52,123 @@ const tick=()=>new Promise(resolve=>setTimeout(resolve,0));
 async function using(fn:(f:ReturnType<typeof fixture>,s:TuActiveStore)=>Promise<void>,opts:Partial<TuStoreOptions>={}) {
   const f=fixture(opts), s=await f.start();try{await fn(f,s);}finally{s.close();}
 }
+
+test('Fix 1 unauthenticated pull or apply leaves the outbox intact across wake and restart',async()=>{
+  for(const queued of [false,true]){
+    const f=fixture(),id=newTaskId(),seen:TuRequest[]=[];
+    let authorized=false,clock=now;
+    const transport = async (req:TuRequest)=>{
+      seen.push(req);
+      return authorized ? f.server.handle(owner,req) : {ok:false,reason:'unauthenticated'};
+    };
+    const s=await f.start({transport,now:()=>clock});
+    let interrupted: Awaited<ReturnType<typeof f.database.read>>;
+    try {
+      if(queued)await s.putTask(id,{...place,title:'다시 보낼 줄'});
+      clock+=3_700_000;
+      await s.flush();
+      interrupted=await f.database.read();
+      assert.equal(interrupted.meta.stop,null);
+      assert.equal(interrupted.held.size,0);
+      assert.equal(interrupted.outbox.size,queued ? 1 : 0);
+      assert.equal(s.getStatus().state,'failed');
+    } finally { s.close(); }
+    authorized=true;
+    const next=await f.start({transport,open:undefined,now:()=>clock});
+    try {
+      await next.retrySync();
+      assert.equal(next.getStatus().state,'saved');
+      if(queued){
+        const sent=seen.filter(req=>req.kind==='apply').map(req=>req.batch);
+        assert.equal(sent.length,2);
+        assert.deepEqual(sent[0],sent[1]);
+        assert.deepEqual(sent[0],interrupted!.meta.batch);
+        assert.equal(next.getTask(id)?.title,'다시 보낼 줄');
+      }
+    } finally { next.close(); }
+  }
+});
+
+test('Fix 1 reopening a legacy authentication hold retains the original operation IDs',async()=>{
+  const f=fixture(), id=newTaskId(), op=put(id,'오류 전 글');
+  await f.database.change('meta',state=>{
+    state.meta.epoch=1;
+    state.meta.state='moved';
+    state.meta.stop='unauthenticated';
+    state.held.set('old-auth',{key:++state.meta.serial,cmdId:'old-auth',ops:[op],reason:'unauthenticated',heldAt:now});
+  });
+  const s=await f.start();
+  try{
+    assert.equal((await f.database.read()).meta.stop,null);
+    await s.flush();
+    assert.ok(f.log.some(req=>req.kind==='apply' && req.batch.commands[0].ops[0].opId===op.opId));
+    assert.equal(s.getHeld().length,0);
+    assert.equal(s.getTask(id)?.title,'오류 전 글');
+  }finally{s.close();}
+});
+
+test('Fix 1 byte-limits UTF-8 batches and holds an oversized command intact',async()=>{
+  const db=memoryDatabase({durable:true}), memo='🙂'.repeat(20_000);
+  function note():TuOp{
+    return {kind:'task.set',group:'memo',base:0,id:newTaskId(),opId:newOpId(),at:now,value:{memo}};
+  }
+  await db.change('meta',s=>{
+    s.meta.deviceId=newDeviceId();
+    const large=enqueue(s,Array.from({length:8},note),now);
+    for(let n=0;n<10;n++)enqueue(s,[note()],now,false);
+    const first=nextBatch(s,now)!;
+    assert.equal(first.commands.length,7);
+    assert.ok(Buffer.byteLength(JSON.stringify({kind:'apply',batch:first}))<=TU_BATCH_TARGET_BYTES);
+    assert.equal(s.held.get(large.cmdId)?.reason,'limit');
+    assert.deepEqual(s.held.get(large.cmdId)?.ops,large.ops);
+    for(const [key,q] of s.outbox)if(q.batchId===first.batchId)s.outbox.delete(key);
+    s.meta.batch=null;
+    const second=nextBatch(s,now)!;
+    assert.equal(second.commands.length,3);
+    assert.ok(Buffer.byteLength(JSON.stringify({kind:'apply',batch:second}))<=TU_BATCH_TARGET_BYTES);
+  });
+});
+
+test('Fix 1 an invalid local title stays copyable, a repaired create wins, and discarding leaves the saved title',async()=>{
+  await using(async(f,s)=>{
+    const id=newTaskId(), unrelated=newTaskId(), raw='긴'.repeat(2_001);
+    await s.putTask(id,{...place,title:raw});
+    await s.putTask(unrelated,{...place,title:'다른 정상 줄'});
+    await s.flush();
+    assert.equal(s.getTask(id)?.title,raw);
+    assert.equal(s.getTask(unrelated)?.title,'다른 정상 줄');
+    const failed=s.getHeld()[0];
+    assert.equal(failed.reason,'shape');
+    assert.equal(f.log.filter(req=>req.kind==='apply').length,1);
+    s.noteInput(id,entry('고친 줄'));
+    await s.flush();
+    assert.equal(s.getTask(id)?.title,'고친 줄');
+    assert.equal(s.getStatus().state,'saved');
+    assert.equal(activeHeldOps(s.getHeld()[0]).length,0);
+    const original=s.getHeld()[0].ops[0];
+    assert.ok(original.kind==='task.put' && original.row.title===raw);
+    await s.discardHeld(failed.cmdId);
+    assert.equal((await f.database.read()).held.size,0);
+    assert.equal(s.getTask(id)?.title,'고친 줄');
+  });
+});
+
+test('Fix 1 during composition, flush sends committed tasks and preserves the composing entry',async()=>{
+  await using(async(f,s)=>{
+    const done=newTaskId(), writing=newTaskId();
+    await s.putTask(done,{...place,title:'먼저 확정'});
+    s.noteInput(writing,entry('조합 중'),true);
+    await s.flush();
+    assert.equal((await f.database.read()).outbox.size,0);
+    assert.equal(s.getTask(writing),undefined);
+    assert.ok(f.ls.getItem(journalKey(owner))?.includes('조합 중'));
+    assert.equal(s.getStatus().state,'saving');
+    s.noteInput(writing,entry('조합 끝'),false);
+    await s.flush();
+    assert.equal(s.getTask(writing)?.title,'조합 끝');
+    assert.equal(s.getStatus().state,'saved');
+  });
+});
 test('U-24/25 input journal survives two rapid lines and is owner scoped, including composition',async()=>{
   const f=fixture();const a=newTaskId(),b=newTaskId();
   const s=await f.start();s.beginEdit(a);s.noteInput(a,entry('합성 첫줄'),true);

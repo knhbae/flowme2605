@@ -165,7 +165,10 @@ test('S-08 — RPCs derive ownership from auth.uid() and every row source or wri
     if (granted.includes(fn.name) && fn.name.startsWith('flowme_private.')) {
       assert.match(fn.body, /\bactor uuid := auth\.uid\(\)/);
       assert.match(fn.body, /\bactor is null or flowme_private\.live_session_v1\(\) is not true/);
-      assert.match(fn.body, /exception when others then return '\{"ok":false,"reason":"unavailable"\}'/);
+      const kind = fn.name.match(/tu_(\w+)_v1$/)![1];
+      assert.ok(compact(fn.body).includes(
+        "exception when others then raise log 'flowme tu_" + kind + " SQLSTATE %', sqlstate; return '{\"ok\":false,\"reason\":\"unavailable\"}'",
+      ));
     }
     const refs = [...lex(fn.body).matchAll(/\b(?:from|join|update|into)\s+(flowme_private\.tu_\w+_v1)\s+(?:as\s+)?([a-z_]\w*)?/gi)];
     if (refs.length) assert.match(fn.body, /\bactor uuid := auth\.uid\(\)/);
@@ -181,4 +184,30 @@ test('S-08 — RPCs derive ownership from auth.uid() and every row source or wri
   }
   const open = funcs.find(f => f.name === 'flowme_private.tu_open_v1')!;
   assert.doesNotMatch(open.body, /\b(?:insert|update|delete|merge)\b/i);
+});
+
+test('Fix 1 — unexpected errors log only a constant label and SQLSTATE', () => {
+  const logs = [...code.matchAll(/raise log[^;]*;/g)].map(m => m[0]);
+  assert.deepEqual(logs, [...api.slice(0, 3), 'apply command', 'apply'].map(
+    kind => "raise log 'flowme tu_" + kind + " SQLSTATE %', sqlstate;",
+  ));
+  assert.match(compact(code), /if sqlstate <> 'TU001' then raise log 'flowme tu_apply command SQLSTATE %', sqlstate; end if;/);
+});
+
+test('Fix 1 — ordinary SQL enrolls and removes only the same explicitly selected TU account', () => {
+  const enable = clean(read('scripts/alpha/tu-enable-account-mcp.sql'));
+  const disable = clean(read('scripts/alpha/tu-disable-account-mcp.sql'));
+  for (const sql of [enable, disable]) {
+    assert.doesNotMatch(sql, /^\s*\\/m);
+    assert.match(compact(sql), /^begin; set local search_path = ''; .+ commit;$/);
+    assert.equal([...sql.matchAll(/\bcommit;/gi)].length, 1);
+    assert.doesNotMatch(sql, /\b(?:alter|truncate|cascade|drop|update)\s+(?!;)/i);
+  }
+  assert.match(compact(enable), /insert into flowme_private\.tu_accounts_v1 \(owner_id, state, epoch, migration_id, settings\) values \('PASTE_OWNER_UUID'::uuid, 'moved', pg_catalog\.pg_current_xact_id\(\)::text::integer, null, '\{"tu_step1_enrollment":"manual-20261118"\}'::jsonb\) returning epoch as tu_registered_epoch/);
+  assert.match(disable, /confirmation !~ '\^DELETE-TU-DATA:\[1-9\]\[0-9\]\{0,9\}\$'/);
+  const original = clean(read('scripts/alpha/tu-disable-account.sql'));
+  const lockedDelete = (sql: string) => compact(sql.slice(sql.indexOf('perform 1 from flowme_private.tu_accounts_v1'), sql.indexOf('$disable$;')));
+  assert.equal(lockedDelete(disable), lockedDelete(original));
+  const deletes = [...disable.matchAll(/delete from (\S+) where owner_id = target_owner/g)].map(m => m[1]);
+  assert.deepEqual(deletes.sort(), [...tables].sort());
 });

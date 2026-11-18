@@ -5,7 +5,13 @@ export type TuPlace = { do_unit: TuUnit; do_date: string | null; folder_id: stri
 export type TuJournalEntry = { text: string; caret: number; base: number; at: number; place: TuPlace };
 export type TuSaveState = 'saved' | 'saving' | 'offline' | 'failed' | 'conflict';
 export type TuSaveStatus = { state: TuSaveState; count: number };
-export type TuHeldCommand = { cmdId: string; ops: TuOp[]; reason: string; heldAt: number };
+export type TuHeldCommand = {
+  cmdId: string; ops: TuOp[]; reason: string; heldAt: number; previousEpoch?: boolean; superseded?: string[];
+};
+export function activeHeldOps(command: TuHeldCommand): TuOp[] {
+  const superseded = command.superseded;
+  return superseded ? command.ops.filter(op => !superseded.includes(op.opId)) : command.ops;
+}
 export type TuConsumedInput = { id: string; entry: TuJournalEntry };
 export type TuUnsubscribe = () => void;
 
@@ -24,6 +30,8 @@ export interface TuStore {
   /** Commands and original values for the save-status sheet. subscribeStatus covers these changes. */
   getHeld(): readonly TuHeldCommand[];
   retryHeld(cmdId: string): Promise<void>;
+  discardHeld(cmdId: string): Promise<void>;
+  retrySync(): Promise<void>;
   subscribeTask(id: string, notify: () => void): TuUnsubscribe;
   subscribe(notify: () => void): TuUnsubscribe;
   subscribeStatus(notify: () => void): TuUnsubscribe;

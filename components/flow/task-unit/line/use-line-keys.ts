@@ -1,5 +1,6 @@
 import { useEffect, useRef, type RefObject, type ClipboardEvent, type KeyboardEvent } from 'react';
 import type { TuJournalEntry, TuPlace, TuStore } from '../../../../lib/flow/task-unit/model/store-port';
+import { clipTuText, TU_TITLE_LIMIT } from '../../../../lib/flow/task-unit/model/limits';
 import { fitText } from './auto-height';
 import { cleanInput } from './split-merge';
 
@@ -9,13 +10,19 @@ type Options = {
   split: (parts: string[], caret: number, entry: TuJournalEntry | undefined) => void;
   back: (entry: TuJournalEntry | undefined) => void;
   finish: (entry: TuJournalEntry | undefined) => void;
+  limit: () => void;
 };
+
+function limitTitles(text: string): string {
+  return text.split('\n').map(line => clipTuText(line, TU_TITLE_LIMIT)).join('\n');
+}
 
 export function createLineInput(options: () => Options) {
   let composing = false;
   let pendingBreak = false;
   let entry: TuJournalEntry | undefined;
   let base = 0;
+  let settled = '';
   const {id, store, field} = options();
 
   function note(element: HTMLTextAreaElement, inComposition: boolean) {
@@ -30,6 +37,7 @@ export function createLineInput(options: () => Options) {
     if (store.readOnly) return;
     options().split(parts, caret, entry);
     entry = undefined;
+    settled = field.current?.value ?? '';
   }
 
   function enter() {
@@ -52,11 +60,19 @@ export function createLineInput(options: () => Options) {
     const inComposition = composing || eventComposing;
     if (!inComposition) {
       const cleaned = cleanInput(el.value);
-      if (cleaned !== el.value) {
-        const caret = cleanInput(el.value.slice(0, el.selectionStart)).length;
-        el.value = cleaned;
+      let limited = cleaned.length > TU_TITLE_LIMIT ? limitTitles(cleaned) : cleaned;
+      if (limited !== cleaned) {
+        options().limit();
+        // Reject an overflowing edit within a line so existing suffix text
+        // cannot be displaced by an insertion at the limit.
+        if (!cleaned.startsWith(settled) && limitTitles(settled) === settled) limited = settled;
+      }
+      if (limited !== el.value) {
+        const caret = Math.min(limitTitles(cleanInput(el.value.slice(0, el.selectionStart))).length,limited.length);
+        el.value = limited;
         el.setSelectionRange(caret, caret);
       }
+      settled = el.value;
     }
     note(el, inComposition || el.value.includes('\n'));
     if (!el.value.includes('\n') || inComposition) return;
@@ -66,7 +82,7 @@ export function createLineInput(options: () => Options) {
 
   return {
     beforeInput,
-    begin() { base = store.getTask(id)?.seq ?? 0; store.beginEdit(id); },
+    begin() { base = store.getTask(id)?.seq ?? 0; settled = field.current?.value ?? ''; store.beginEdit(id); },
     end() { composing = false; pendingBreak = false; store.endEdit(id); entry = undefined; },
     refreshPlace() {
       if (entry && field.current) note(field.current, composing);
@@ -98,7 +114,8 @@ export function createLineInput(options: () => Options) {
       const el = event.currentTarget;
       const raw = event.clipboardData.getData('text/plain');
       const clean = cleanInput(raw);
-      if (!clean.includes('\n') && raw === clean) return;
+      if (!clean.includes('\n') && raw === clean && el.value.length - (el.selectionEnd - el.selectionStart) + raw.length <= TU_TITLE_LIMIT)
+        return;
       event.preventDefault();
       el.setRangeText(clean, el.selectionStart, el.selectionEnd, 'end');
       input(el, false);

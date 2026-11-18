@@ -5,15 +5,18 @@ import type { TuJournalEntry, TuPlace, TuStore } from '../../../../lib/flow/task
 import { createLineInput } from './use-line-keys';
 
 function fixture() {
-  const area = {value: '', selectionStart: 0, selectionEnd: 0} as HTMLTextAreaElement;
+  const area = {value: '', selectionStart: 0, selectionEnd: 0, setSelectionRange(start:number,end:number) {
+    this.selectionStart = start; this.selectionEnd = end;
+  }} as HTMLTextAreaElement;
   const seen: {entry: TuJournalEntry; composing?: boolean}[] = [];
   const splits: {parts: string[]; caret: number; entry?: TuJournalEntry}[] = [];
-  let backCount = 0, finished = 0;
+  let backCount = 0, finished = 0, limited = 0;
   const place: TuPlace = {do_unit:'day', do_date:'2099-05-01', folder_id:null, parent_id:null, sort_key:'X'};
   const store = {getTask: () => ({seq: 9}), beginEdit() {}, endEdit() {},
     noteInput: (_: string, entry: TuJournalEntry, composing?: boolean) => seen.push({entry,composing})} as unknown as TuStore;
   const control = createLineInput(() => ({id:'draft', store, field: {current:area}, place:() => place,
-    split: (parts, caret, entry) => splits.push({parts,caret,entry}), back: () => {backCount++;}, finish: () => {finished++;} }));
+    split: (parts, caret, entry) => splits.push({parts,caret,entry}), back: () => {backCount++;}, finish: () => {finished++;},
+    limit:()=>{limited++;} }));
   control.begin();
   const key = (name: string, code = 0, nativeComposing = false) => {
     let prevented = false;
@@ -21,7 +24,7 @@ function fixture() {
       preventDefault() { prevented = true; }} as unknown as KeyboardEvent<HTMLTextAreaElement>);
     return prevented;
   };
-  return {control, area, seen, splits, key, counts: () => ({backCount, finished})};
+  return {control, area, seen, splits, key, counts: () => ({backCount, finished}), limited:()=>limited};
 }
 test('조합 중 229·엔터·지우기를 가로채지 않고 입력 이벤트가 넘긴 값을 즉시 기록한다', t => {
   const old = Object.getOwnPropertyDescriptor(globalThis, 'CSS');
@@ -62,4 +65,27 @@ test('키 신호 없는 줄바꿈과 빈 줄 엔터를 처리한다', () => {
   assert.ok(prevented); assert.deepEqual(splits[0].parts,['세탁소',' 들르기']);
   area.value = ''; area.selectionStart = area.selectionEnd = 0; key('Enter');
   assert.equal(counts().finished, 1);
+});
+
+test('Fix 1 title limit caps Unicode after composition and preserves an existing suffix',t=>{
+  const css = Object.getOwnPropertyDescriptor(globalThis,'CSS');
+  Object.defineProperty(globalThis,'CSS',{configurable:true,value:{supports:()=>true}});
+  t.after(()=>{if(css)Object.defineProperty(globalThis,'CSS',css);else Reflect.deleteProperty(globalThis,'CSS');});
+  const {area,control,seen,limited}=fixture();
+  control.compositionStart();
+  area.value='🙂'.repeat(2000)+'한';
+  area.selectionStart=area.selectionEnd=area.value.length;
+  control.input(area,true);
+  assert.equal(seen.at(-1)?.entry.text,'🙂'.repeat(2000)+'한');
+  assert.equal(limited(),0);
+  control.compositionEnd(area);
+  const expected='🙂'.repeat(2000);
+  assert.equal(area.value,expected);
+  assert.equal(seen.at(-1)?.entry.text,expected);
+  assert.equal(limited(),1);
+  area.value=expected.slice(0,2)+'다'+expected.slice(2);
+  area.selectionStart=area.selectionEnd=3;
+  control.input(area,false);
+  assert.equal(area.value,expected);
+  assert.equal(limited(),2);
 });

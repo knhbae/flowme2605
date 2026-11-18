@@ -7,7 +7,7 @@ export type Kind = 'task' | 'folder' | 'record' | 'conflict';
 export type RowValue = TuTask | TuFolder | TuDayRecord | TuConflict;
 export type StoredRow = { kind: Kind; id: string; value: RowValue; local: {server: RowValue | null} | null };
 export type Queued = TuCommand & {key: number; createdAt: number; batchId?: string};
-export type Held = TuHeldCommand & {key: number; previousEpoch?: boolean};
+export type Held = TuHeldCommand & {key: number};
 export type Inverse = {ops: TuCommand['ops']; edit?: string; move?: {id:string; effect:TuMoveEffect}};
 export type Meta = {
   deviceId: string; cursor: number; epoch: number; state: TuAccountMode; undo: Inverse[];

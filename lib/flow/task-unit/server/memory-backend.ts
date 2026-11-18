@@ -1,8 +1,9 @@
 import { canonicalJson } from '../../integrated-poc/alpha-persistence/json';
 import { decide, type TuMoveEffect } from '../model/conflict';
-import type { TuBatch, TuOp, TuOpResult, TuRejectReason } from '../model/ops';
+import type { TuBatch, TuOpResult, TuRejectReason } from '../model/ops';
 import type { TuConflict, TuDayRecord, TuFolder, TuRows, TuTask } from '../model/types';
 import type { TuApplyResult, TuLookupResult, TuOpenResult, TuOpenValue, TuPullResult, TuPullValue, TuRequest } from '../model/wire';
+import type { TuServerOp } from './validate-batch';
 
 type Receipt = {
   payload: string; batchId: string; seq: number; answer: TuOpResult; entity: string;
@@ -30,10 +31,11 @@ function changes(a: Account, cursor: number): TuRows {
   return { tasks: [...a.tasks.values()].filter(included).sort(ordered), folders: [...a.folders.values()].filter(included).sort(ordered),
     dayRecords: [...a.records.values()].filter(included).sort((x,y) => x.seq - y.seq || textOrder(x.task_id,y.task_id) || textOrder(x.day,y.day)) };
 }
-function operation(a: Account, op: TuOp, batch: TuBatch, now: number): TuOpResult {
+function operation(a: Account, op: TuServerOp, batch: TuBatch<TuServerOp>, now: number): TuOpResult {
   const payload = canonicalJson(op);
   const prior = a.ops.get(op.opId);
   if (prior) return prior.payload === payload ? prior.answer : { opId: op.opId, result: 'rejected', reason: 'idempotency-conflict' };
+  if (op.kind === 'invalid') return {opId: op.opId, result: 'rejected', reason: 'shape'};
   const group = op.kind === 'task.move' ? 'when' : op.kind === 'task.set' ? op.group : undefined;
   const conflict = op.kind === 'conflict.resolve' ? a.conflicts.get(op.id) : group ?
     [...a.conflicts.values()].find(c => c.entity_id === op.id && c.grp === group && c.resolved_at === null) : undefined;
@@ -70,7 +72,7 @@ export class TuMemoryBackend {
     });
   }
 
-  handle(owner: string, req: TuRequest): TuOpenResult | TuPullResult | TuLookupResult | TuApplyResult {
+  handle(owner: string, req: TuRequest<TuServerOp>): TuOpenResult | TuPullResult | TuLookupResult | TuApplyResult {
     let account = this.accounts.get(owner);
     if (req.kind === 'open') return ok<TuOpenValue>({ exists: !!account, state: account ? 'moved' : 'legacy',
       epoch: account ? epoch : 0, seq: account?.seq ?? 0, purgeFloor: 0, schemaVersion: 1, settings: {} });

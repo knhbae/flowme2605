@@ -3,7 +3,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, use
 import { flushSync } from 'react-dom';
 import { localToday } from '../../../../lib/flow/task-unit/compute/dates';
 import { buildTodayWindow, extendWindow, todayWindow } from '../../../../lib/flow/task-unit/compute/today-window';
-import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
+import { activeHeldOps, type TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuConflict } from '../../../../lib/flow/task-unit/model/types';
 import { dayLabel } from '../line/DateSheet';
 import type { LineGroup } from '../line/TuLineList';
@@ -42,7 +42,8 @@ export function TuToday({store}: {store:TuStore}) {
     const display = pin ? tasks.map(row => row.id === pin.id ? {...row, ...pin.group, sort_key:pin.sort_key ?? row.sort_key} : row) : tasks;
     return buildTodayWindow(display,folders,range);
   }, [tasks,folders,range,pin]);
-  const heldIds = useMemo(() => new Set(held.flatMap(command => command.ops.map(op => op.id))), [held]);
+  const heldIds = useMemo(() => new Set(held.flatMap(command =>
+    command.previousEpoch ? [] : activeHeldOps(command).map(op => op.id))), [held]);
   const issueMap = useMemo(() => {
     const map = new Map<string,TuConflict[]>();
     for (const c of conflicts) map.set(c.entity_id,[...(map.get(c.entity_id) ?? []),c]);

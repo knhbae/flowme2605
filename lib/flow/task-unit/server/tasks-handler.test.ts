@@ -72,18 +72,38 @@ test('V-03 counts stream bytes, cancels when oversized and accepts the exact bou
   await handle(new Request(endpoint,{method:'POST',headers:{'content-type':'application/json',authorization},body:buf}));
   assert.equal(paths[0],'/auth/v1/user');
 });
-test('V-04 rejects unknown fields, excessive commands or ops, impossible dates, title breaks and NUL', async () => {
+test('V-04 rejects malformed envelopes, excessive commands or ops and duplicate identities', async () => {
   const original = batch(), cmd = original.commands[0], put = cmd.ops[0];
-  assert.equal(put.kind,'task.put');
-  if (put.kind !== 'task.put') throw Error();
-  const withRows = (row: object) => ({...original,commands:[{...cmd,ops:[{...put,row:{...put.row,...row}}]}]});
   const invalid = [{...original,extra:1}, {...original,commands:Array(201).fill(cmd)},
     {...original,commands:[{...cmd,ops:Array(501).fill(put)}]}, {...original,commands:[{...cmd,ops:[put,put]}]},
-    {...original,commands:[cmd,{...cmd,cmdId:newCmdId()}]},withRows({do_date:'2026-02-30'}),
-    withRows({title:'두\n줄'}),withRows({title:'글\0자'}),withRows({title:'글',unsupported:true})];
+    {...original,commands:[cmd,{...cmd,cmdId:newCmdId()}]},
+    {...original,commands:[{...cmd,ops:[{...put,opId:''}]}]}];
   const {handle,paths} = mock(fakeUser);
   for (const data of invalid) assert.equal((await handle(req({kind:'apply',batch:data}))).status,400);
   assert.deepEqual(paths,[]);
+});
+test('V-04 / Fix 1 rejects a whole malformed command, applies independent commands and replays receipts', async () => {
+  for (const invalid of [{do_date:'2026-02-30'}, {title:'두\n줄'}, {title:'글\0자'},
+    {title:'\ud800'}, {title:'긴'.repeat(2001)}, {memo:'메'.repeat(20_001)}, {unsupported:true}]) {
+    const b = batch(), first = b.commands[0].ops[0], wrong = batch().commands[0].ops[0], last = batch().commands[0];
+    assert.ok(first.kind === 'task.put' && wrong.kind === 'task.put');
+    const body = {kind:'apply',batch:{...b,commands:[
+      {...b.commands[0],ops:[first,{...wrong,row:{...wrong.row,...invalid}}]},last,
+    ]}};
+    const response = await local(req(body,fixture));
+    assert.equal(response.status,200);
+    const result: unknown = await response.json();
+    assert.ok(isTuApplyResult(result) && result.ok);
+    assert.deepEqual(result.value.results.map(x=>[x.result,x.reason]),[
+      ['rejected','shape'],['rejected','shape'],['applied',undefined],
+    ]);
+    assert.ok(!result.value.changed?.tasks.some(row=>row.id === first.id || row.id === wrong.id));
+    assert.ok(result.value.changed?.tasks.some(row=>row.id === last.ops[0].id));
+    const lookup = await (await local(req({kind:'lookup',batchId:b.batchId},fixture))).json();
+    assert.equal(lookup.value.results.length,3);
+    const replay = await (await local(req(body,fixture))).json();
+    assert.deepEqual(replay,result);
+  }
 });
 test('V-05 / V-06 signs the exact canonical RPC text with owner and TU domain, keeping proof local to the RPC', async () => {
   const b = batch();

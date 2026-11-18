@@ -19,10 +19,10 @@ export type TuRestoreOp = OpHead<'task.restore'>;
 export type TuFolderPutOp = OpHead<'folder.put'> & { row: { title: string; sort_key: string } };
 export type TuResolveOp = OpHead<'conflict.resolve'> & { choose: 'kept' | 'other'; otherDevice?: string };
 export type TuOp = TuPutOp | TuSetOp | TuMoveOp | TuDeleteOp | TuRestoreOp | TuFolderPutOp | TuResolveOp;
-export type TuCommand = { cmdId: string; ops: TuOp[] };
-export type TuBatch = {
+export type TuCommand<Op = TuOp> = { cmdId: string; ops: Op[] };
+export type TuBatch<Op = TuOp> = {
   schema: 'flowme-tu-batch/1'; epoch: number; deviceId: string; batchId: string; cursor: number;
-  commands: TuCommand[];
+  commands: TuCommand<Op>[];
 };
 export const TU_REASONS = ['shape', 'id', 'exists', 'missing', 'parent-missing', 'parent-cycle',
   'folder-missing', 'date', 'today', 'undo-missing', 'conflict-missing', 'limit', 'idempotency-conflict', 'internal'] as const;

@@ -81,7 +81,7 @@ function benchStore(count: number): TuStore {
     async putFolder(id, title, sort_key) { apply([{...set(id), kind: 'folder.put', row: {title, sort_key}}]); },
     async deleteTasks(ids) { apply(ids.map(id => ({...set(id), kind: 'task.delete', deleteBatch: newBatchId()}))); },
     async restoreTasks(ids) { apply(ids.map(id => ({...set(id), kind: 'task.restore'}))); },
-    async undo() {}, async resolveConflict() {}, async retryHeld() {},
+    async undo() {}, async resolveConflict() {}, async retryHeld() {}, async discardHeld() {}, async retrySync() {},
   };
   return store;
 }

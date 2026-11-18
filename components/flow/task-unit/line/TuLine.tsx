@@ -39,6 +39,7 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
   const [showBar, setShowBar] = useState(false);
   const [memoFocus, setMemoFocus] = useState(false);
   const [hint, setHint] = useState('');
+  const [titleLimited, setTitleLimited] = useState(false);
   const place = () => override.current ?? actions.place(id);
   const restoreFocus = () => { if (field.current !== document.activeElement) field.current?.focus({preventScroll: true}); };
   function ensureFolder() {
@@ -51,6 +52,7 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
     split: (parts, caret, entry) => { if (field.current) actions.split(id, field.current, parts, caret, place(), entry); },
     back: entry => { if (field.current) actions.back(id, field.current, entry); },
     finish: entry => { if (field.current) actions.finish(id, field.current, entry); },
+    limit: () => setTitleLimited(true),
   });
 
   useLayoutEffect(() => { if (field.current) return observeText(field.current); }, []);
@@ -91,7 +93,7 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
     actions.editing(id, false);
     override.current = null;
     pendingFolder.current = null;
-    setHint(''); setShowBar(false);
+    setHint(''); setTitleLimited(false); setShowBar(false);
   }
   function changePlace(next: TuPlace, newFolder?: Extract<TuOp, {kind:'folder.put'}>) {
     if (store.readOnly) return;
@@ -108,7 +110,7 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
         pendingFolder.current = null;
       } else if (prior.folder_id !== next.folder_id) void store.setFolder(id, next.folder_id);
       if (prior.do_date !== next.do_date)
-        void store.moveTask(id, {do_date: next.do_date, do_unit: next.do_unit, do_time: task.do_time}, next.sort_key, localToday());
+        void store.moveTask(id, {do_date: next.do_date, do_unit: next.do_unit, do_time: next.do_unit === 'day' ? task.do_time : null}, next.sort_key, localToday());
     } else if (field.current?.value) ensureFolder();
     keys.refreshPlace();
     const labels: string[] = [];
@@ -143,6 +145,7 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
       <button type="button" className={styles.menu} aria-label="할 일 메뉴" disabled={!row || store.readOnly}
         onClick={() => { end(); actions.menu(id); }}>…</button>
     </div>
+    {titleLimited && <p className={styles.limit} role="status">할 일 제목은 2,000자까지 씁니다.</p>}
     {(row?.memo != null || openMemo || memoFocus) && <div>
       <MemoBox id={id} store={store} memo={row?.memo ?? null} open={openMemo}
         place={place} onEditing={active => {

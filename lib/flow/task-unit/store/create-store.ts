@@ -2,14 +2,14 @@ import { groupValue } from '../model/groups';
 import { newCmdId, newDeviceId, newOpId, newTaskId } from '../model/ids';
 import { keyBetween } from '../model/sort-key';
 import type { TuOp, TuPutRow } from '../model/ops';
-import type { TuConsumedInput, TuHeldCommand, TuJournalEntry, TuSaveStatus, TuStore } from '../model/store-port';
+import { activeHeldOps, type TuConsumedInput, type TuHeldCommand, type TuJournalEntry, type TuSaveStatus, type TuStore } from '../model/store-port';
 import type { TuTask, TuWhen } from '../model/types';
 import type { TuOpenValue } from '../model/wire';
-import { memoryDatabase, openTuDb, type Snapshot, type TuDatabase, type WriteKind } from './idb';
+import { memoryDatabase, openTuDb, rowKey, type Snapshot, type TuDatabase, type WriteKind } from './idb';
 import { journalKey, LineJournal, type TuStorage } from './line-journal';
-import { MemoryRows, value } from './memory-store';
-import { enqueue, freshOps, keepPending } from './outbox';
-import { resetGeneration, Sender, type TuTransport } from './sender';
+import { MemoryRows, reapplyPending, value } from './memory-store';
+import { enqueue, freshOps } from './outbox';
+import { acceptOpen, Sender, type TuTransport } from './sender';
 import { saveStatus } from './status';
 import { coordinate, type TabOptions } from './tabs';
 import { applyLocal } from './undo';
@@ -58,18 +58,17 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
   let snapshot=await database.change('meta',s=>{
     if(!s.meta.deviceId)s.meta.deviceId=newDeviceId();
     if(opt){
-      if(s.meta.epoch && (s.meta.epoch!==opt.epoch || opt.purgeFloor>s.meta.cursor)){
-        resetGeneration(s,opt.epoch,'epoch-mismatch',now());
+      const generation=s.meta.generation;
+      acceptOpen(s,opt,now());
+      if(s.meta.generation!==generation){
         savedOld=journal.entries();holdJournal(s,savedOld);
       }
-      if(opt.state==='moved' && s.meta.stop==='not-enabled')s.meta.stop=null;
-      if(opt.state!=='moved' && s.outbox.size){keepPending(s,'not-enabled',now(),true);s.meta.stop='not-enabled';}
-      s.meta.epoch=opt.epoch;s.meta.state=opt.state;
     }
   });
   if(database.durable && savedOld)for(const [id,e] of savedOld)journal.clear(id,e);
   memory.replace(snapshot,false);
-  let closed=false,writeFailed=false,reachable=online(),lastActivity=now(),activeEdit='',editSession='';
+  let closed=false,writeFailed=false,reachable=online(),authFailed=false,lastActivity=now(),activeEdit='',editSession='';
+  let flushing:Promise<void>|undefined;
   let sender:Sender | undefined;
   const timers=new Map<string,ReturnType<typeof setTimeout>>();
   const composing=new Set<string>(), consumed=new Map<string,TuJournalEntry>();
@@ -82,8 +81,9 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     const nextHeld=[...snapshot.held.values()];
     const changedHeld=!equal(held,nextHeld);
     if(changedHeld)held=nextHeld;
-    const next=saveStatus(writeFailed || !database.durable || !storage || journal.failed || !!snapshot.meta.stop,
-      held.length,memory.getConflicts().length,online()&&reachable,[...snapshot.outbox.values()],journal.entries().size + pending.size);
+    const next=saveStatus(writeFailed || authFailed || !database.durable || !storage || journal.failed || !!snapshot.meta.stop,
+      held.filter(h=>activeHeldOps(h).length).length,memory.getConflicts().length,online()&&reachable,
+      [...snapshot.outbox.values()],journal.entries().size + pending.size);
     if(!equal(status,next)||changedHeld){status=next;listeners.forEach(fn=>fn());}
   };
   const show=(s:Snapshot,remote:boolean,owned?:ReadonlySet<string>)=>{
@@ -104,20 +104,23 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
   const writable=()=>!closed && !tabs.readOnly && snapshot.meta.state==='moved';
   async function write(kind:WriteKind,work:(s:Snapshot)=>void,localToken?:symbol):Promise<Snapshot>{
     let ids:string[]=[];
+    let holdsChanged=false;
     let oldDrafts:Map<string,TuJournalEntry>|undefined;
     try{
       const s=await database.change(kind,state=>{
         if(kind==='local')tabs.assertWriter(state);
         const before=new Map(state.rows);
+        const heldCount=state.held.size;
         const generation=state.meta.generation;
         work(state);
+        holdsChanged=state.held.size!==heldCount;
         if(state.meta.generation!==generation){oldDrafts=journal.entries();holdJournal(state,oldDrafts);}
         ids=[...new Set([...before.keys(),...state.rows.keys()])].filter(k=>before.get(k)!==state.rows.get(k));
       });
       if(database.durable && oldDrafts)for(const [id,e] of oldDrafts){journal.clear(id,e);stopTimer(id);composing.delete(id);}
       if(localToken)pending.delete(localToken);
       show(s,kind!=='local',kind==='local'?new Set(ids.filter(k=>k.startsWith('task:')).map(k=>k.slice(5))):undefined);
-      if(!closed && (kind!=='meta'||ids.length))tabs.changed(ids);
+      if(!closed && (kind!=='meta'||ids.length||holdsChanged))tabs.changed(ids);
       return s;
     }catch(e){
       if(localToken)pending.delete(localToken);
@@ -170,7 +173,11 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
         }
         if(existing?.title===entry.text || (!existing && !entry.text))return;
         const ops:TuOp[]=[];
-        if(existing)ops.push({...head(id),kind:'task.set',base:entry.base,at:entry.at,group:'title',value:{title:lines[0]}});
+        const isHeldCreate=existing && s.rows.get(rowKey('task',id))?.local?.server===null &&
+          [...s.held.values()].some(h=>!h.previousEpoch && activeHeldOps(h).some(op=>op.kind==='task.put' && op.id===id)) &&
+          ![...s.outbox.values()].some(q=>q.ops.some(op=>op.kind==='task.put' && op.id===id));
+        if(isHeldCreate)ops.push({...head(id),kind:'task.put',at:entry.at,row:{...entry.place,title:lines[0],memo:existing.memo,due_date:existing.due_date}});
+        else if(existing)ops.push({...head(id),kind:'task.set',base:entry.base,at:entry.at,group:'title',value:{title:lines[0]}});
         else if(lines[0])ops.push({...head(id),kind:'task.put',at:entry.at,row:{...entry.place,title:lines[0]}});
         let order=entry.place.sort_key;
         for(const title of lines.slice(1))if(title){
@@ -191,9 +198,9 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
   }
   const background=(p:Promise<unknown>)=>void p.catch(()=>{writeFailed=true;refreshStatus();});
   if(options.transport && database.durable){
-    sender=new Sender({read:()=>database.read(),write,lead:work=>tabs.lead(work),online,composing:()=>composing.size>0,
+    sender=new Sender({read:()=>database.read(),write,lead:work=>tabs.lead(work),online,
       now,wait:options.wait ?? (ms=>new Promise(resolve=>setTimeout(resolve,ms))),transport:options.transport,
-      network:ok=>{reachable=ok;refreshStatus();}});
+      network:state=>{reachable=state==='ready';authFailed=state==='auth';refreshStatus();}});
   }
   function endEdit(id:string) {
     stopTimer(id);composing.delete(id);
@@ -213,16 +220,21 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
       await write('local',s=>{
         const old=s.held.get(cmdId);if(!old)return;
         // Previous-generation data remains copyable. Reusing an ID in a different generation may alter a different task.
-        if(old.previousEpoch)throw new Error('previous epoch');
+        if(old.previousEpoch || old.superseded?.length)throw new Error('superseded');
         const ops=freshOps(old.ops,now()).map(op=>{
           const row=value<TuTask>(s,'task',op.id);
           if(op.kind==='task.set' && row)return {...op,base:row.seq,value:groupValue(row,op.group)} as TuOp;
           return 'base' in op && row?{...op,base:row.seq}:op;
         });
-        s.held.delete(cmdId);s.meta.stop=null;applyLocal(s,ops,now(),false);enqueue(s,ops,now(),false);
+        s.held.delete(cmdId);applyLocal(s,ops,now(),false);enqueue(s,ops,now(),false);
       });
       if(auto)sender?.schedule();
     },
+    async discardHeld(cmdId){
+      if(!writable())throw new Error('read-only');
+      await write('local',s=>{if(s.held.delete(cmdId))reapplyPending(s,now());});
+    },
+    async retrySync(){await sender?.retry();},
     putTask:(id,row:TuPutRow)=>commit([{...head(id),kind:'task.put',row}]),
     setTitle:(id,title)=>commit([{...head(id),kind:'task.set',group:'title',base:base(id),value:{title}}],undefined,true,activeEdit===id?editSession:undefined),
     setMemo:(id,memo)=>commit([{...head(id),kind:'task.set',group:'memo',base:base(id),value:{memo}}]),
@@ -253,22 +265,30 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
       if(!ime){const session=activeEdit===id?editSession:undefined;timers.set(id,setTimeout(()=>{
         timers.delete(id);if(!closed)background(saveInput(id,entry,session));
       },400));}
-    },endEdit,async flush(){
-      if(closed)return;
-      if(writable())for(const [id,e] of journal.entries())if(!composing.has(id)){stopTimer(id);await saveInput(id,e,activeEdit===id?editSession:undefined);}
-      await sender?.flush();
+    },endEdit,flush(){
+      if(closed)return Promise.resolve();
+      if(flushing)return flushing;
+      async function drain(){
+        if(writable())for(const [id,e] of journal.entries())if(!composing.has(id)){stopTimer(id);await saveInput(id,e,activeEdit===id?editSession:undefined);}
+        await sender?.flush();
+      }
+      flushing=drain().finally(()=>{flushing=undefined;});
+      return flushing;
     },close(){
       if(closed)return;closed=true;sender?.close();for(const timer of timers.values())clearTimeout(timer);
       clearInterval(poll);tabs.close();listeners.clear();globalThis.removeEventListener?.('online',wake);
-      globalThis.removeEventListener?.('offline',offline);globalThis.document?.removeEventListener('visibilitychange',visible);
+      globalThis.removeEventListener?.('offline',offline);globalThis.removeEventListener?.('pagehide',suspend);
+      globalThis.document?.removeEventListener('visibilitychange',visible);
       database.close();
     },
   };
-  const wake=()=>{lastActivity=now();reachable=online();refreshStatus();if(auto)sender?.schedule(0);};
+  const wake=()=>{lastActivity=now();reachable=online();refreshStatus();if(auto)background(api.flush());};
   const offline=()=>{reachable=false;refreshStatus();};
-  const visible=()=>{if(globalThis.document?.visibilityState==='visible')wake();};
+  const suspend=()=>{if(auto)background(api.flush());};
+  const visible=()=>{if(globalThis.document?.visibilityState==='hidden')suspend();else wake();};
   const poll=auto && sender?setInterval(()=>{if(now()-lastActivity<600_000 && globalThis.document?.visibilityState!=='hidden')sender?.schedule(0);},20_000):undefined;
   globalThis.addEventListener?.('online',wake);globalThis.addEventListener?.('offline',offline);
+  globalThis.addEventListener?.('pagehide',suspend);
   globalThis.document?.addEventListener('visibilitychange',visible);
   if(writable())for(const [id,e] of journal.entries())await saveInput(id,e);
   const persist=options.persist ?? (globalThis.navigator?.storage?.persist ? ()=>globalThis.navigator.storage.persist() : undefined);

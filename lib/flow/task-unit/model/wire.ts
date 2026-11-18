@@ -1,5 +1,6 @@
 import { isTuDate, weekday } from '../compute/dates';
 import { TU_GROUP_FIELDS } from './groups';
+import { TU_MEMO_LIMIT, TU_TITLE_LIMIT } from './limits';
 import { TU_REASONS, type TuBatch, type TuOp, type TuOpResult } from './ops';
 import type { TuAccountMode, TuConflict, TuDayRecord, TuFolder, TuGroup, TuJsonObject, TuRows, TuTask } from './types';
 
@@ -22,8 +23,8 @@ export type TuApplyResult = TuResult<TuApplyValue>;
 export type TuOpenResult = TuResult<TuOpenValue>;
 export type TuPullResult = TuResult<TuPullValue>;
 export type TuLookupResult = TuResult<TuLookupValue>;
-export type TuRequest = {kind: 'open'} | {kind: 'lookup'; batchId: string} | {kind: 'pull'; cursor: number; max: number}
-  | {kind: 'apply'; batch: TuBatch};
+export type TuRequest<Op = TuOp> = {kind: 'open'} | {kind: 'lookup'; batchId: string} | {kind: 'pull'; cursor: number; max: number}
+  | {kind: 'apply'; batch: TuBatch<Op>};
 
 type Dict = Record<string, unknown>;
 type Check = (x: unknown) => boolean;
@@ -43,7 +44,7 @@ const millis = int(-210_866_803_200_000, 8_640_000_000_000_000);
 const bool: Check = x => typeof x === 'boolean';
 const nullable = (check: Check): Check => x => x === null || check(x);
 const array = (check: Check): Check => x => Array.isArray(x) && x.every(check);
-const str = (max: number, min = 0): Check => x => typeof x === 'string' && !x.includes('\0') &&
+const str = (max: number, min = 0): Check => x => typeof x === 'string' && !/[\0\uD800-\uDFFF]/u.test(x) &&
   x.length <= max * 2 && [...x].length >= min && [...x].length <= max;
 const id: Check = x => str(160, 1)(x) && typeof x === 'string' && /\S/.test(x);
 const token = str(160, 1);
@@ -62,7 +63,7 @@ function jsonObject(x: unknown): boolean { return object(x) && Object.values(x).
 
 const whenShape = { do_unit: unit, do_date: date, do_time: nullable(time) };
 const groupShapes: Record<TuGroup, Shape> = {
-  title: {title: title(2000)}, memo: {memo: nullable(str(20000))}, when: whenShape,
+  title: {title: title(TU_TITLE_LIMIT)}, memo: {memo: nullable(str(TU_MEMO_LIMIT))}, when: whenShape,
   done: {status: oneOf('open','done','skipped'), percent, done_on: date},
   due: {due_date: date}, folder: {folder_id: nullable(id)}, order: {sort_key: order},
   notify: {notify_off: bool}, parent: {parent_id: nullable(id), sort_key: order},
@@ -87,8 +88,8 @@ export function isTuOp(x: unknown): x is TuOp {
   if (!object(x)) return false;
   switch (x.kind) {
     case 'task.put':
-      return fields(x, {...opHead, row: row => fields(row, {title: title(2000), do_unit: unit, sort_key: order},
-        {memo: nullable(str(20000)), parent_id: nullable(id), folder_id: nullable(id), do_date: date, do_time: nullable(time), due_date: date}) && validWhen(row)});
+      return fields(x, {...opHead, row: row => fields(row, {title: title(TU_TITLE_LIMIT), do_unit: unit, sort_key: order},
+        {memo: nullable(str(TU_MEMO_LIMIT)), parent_id: nullable(id), folder_id: nullable(id), do_date: date, do_time: nullable(time), due_date: date}) && validWhen(row)});
     case 'task.set':
       return fields(x, {...opHead, base: nat, group: g => g !== 'when', value: v => validGroup(x.group, v)});
     case 'task.move':
@@ -104,26 +105,33 @@ export function isTuOp(x: unknown): x is TuOp {
     default: return false;
   }
 }
-export function isTuBatch(x: unknown): x is TuBatch {
+type IdentifiedOp = Dict & {opId: string};
+function isTuBatchEnvelope(x: unknown): x is TuBatch<IdentifiedOp> {
   let count = 0;
   const ids=new Set<string>();
   return fields(x, {schema: oneOf('flowme-tu-batch/1'), epoch: nat, deviceId: dev, batchId: token, cursor: nat,
     commands: v => Array.isArray(v) && v.length > 0 && v.length <= 200 && v.every(cmd => fields(cmd, {
       cmdId: token, ops: ops => Array.isArray(ops) && ops.length > 0 && (count += ops.length) <= 500 && ops.every(op=>{
-        if(!isTuOp(op) || ids.has(op.opId))return false;
+        if(!object(op) || typeof op.opId !== 'string' || !token(op.opId) || ids.has(op.opId))return false;
         ids.add(op.opId);return true;
       }),
     }))});
 }
-export function isTuRequest(x: unknown): x is TuRequest {
+export function isTuBatch(x: unknown): x is TuBatch {
+  return isTuBatchEnvelope(x) && x.commands.every(command => command.ops.every(isTuOp));
+}
+export function isTuRequestEnvelope(x: unknown): x is TuRequest<IdentifiedOp> {
   if (!object(x)) return false;
   switch (x.kind) {
     case 'open': return fields(x, {kind: oneOf('open')});
     case 'pull': return fields(x, {kind: oneOf('pull'), cursor: nat, max: int(1, 2000)});
     case 'lookup': return fields(x, {kind: oneOf('lookup'), batchId: token});
-    case 'apply': return fields(x, {kind: oneOf('apply'), batch: isTuBatch});
+    case 'apply': return fields(x, {kind: oneOf('apply'), batch: isTuBatchEnvelope});
     default: return false;
   }
+}
+export function isTuRequest(x: unknown): x is TuRequest {
+  return isTuRequestEnvelope(x) && (x.kind !== 'apply' || isTuBatch(x.batch));
 }
 const groups: Check = x => object(x) && Object.entries(x).every(([g,m]) =>
   Object.hasOwn(TU_GROUP_FIELDS,g) && fields(m,{s: nat, t: millis, d: dev}));
@@ -131,8 +139,8 @@ const baseRow = {seq: nat, created_at: stamp, updated_at: stamp};
 const deletable = {...baseRow, deleted_at: nullable(stamp)};
 const ordered = {...deletable, id, parent_id: nullable(id), sort_key: order, groups, ext: jsonObject, delete_batch: nullable(token)};
 export function isTuTask(x: unknown): x is TuTask {
-  return fields(x, {...ordered, ...whenShape, ...groupShapes.done, title: title(2000), folder_id: nullable(id),
-    memo: nullable(str(20000)), due_date: date, wait_since: date, first_date: date, postpone_count: nat, moved_by_hand: bool,
+  return fields(x, {...ordered, ...whenShape, ...groupShapes.done, title: title(TU_TITLE_LIMIT), folder_id: nullable(id),
+    memo: nullable(str(TU_MEMO_LIMIT)), due_date: date, wait_since: date, first_date: date, postpone_count: nat, moved_by_hand: bool,
     notify_off: bool, repeat_from: json, origin: json, own_values: json}) && validWhen(x) && (x.status !== 'done' || x.percent === 100);
 }
 export function isTuFolder(x: unknown): x is TuFolder {
@@ -141,7 +149,7 @@ export function isTuFolder(x: unknown): x is TuFolder {
 }
 export function isTuDayRecord(x: unknown): x is TuDayRecord {
   return fields(x, {...deletable, task_id: id, day: isTuDate, percent: nullable(percent), moved_to: date, moved_unit: nullable(unit),
-    late_days: nullable(nat), memo: nullable(str(20000)), do_time: nullable(time), done_subtask_ids: json,
+    late_days: nullable(nat), memo: nullable(str(TU_MEMO_LIMIT)), do_time: nullable(time), done_subtask_ids: json,
     source: oneOf('user', 'migration'), ext: jsonObject, at_ms: nullable(millis), device_id: nullable(dev)});
 }
 export function isTuConflict(x: unknown): x is TuConflict {

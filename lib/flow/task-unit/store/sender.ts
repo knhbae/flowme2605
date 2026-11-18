@@ -1,20 +1,41 @@
 import type { TuBatch, TuOpResult } from '../model/ops';
 import type { TuRows } from '../model/types';
-import { isTuApplyResult, isTuLookupResult, isTuPullResult, type TuRequest } from '../model/wire';
+import { isTuApplyResult, isTuLookupResult, isTuOpenResult, isTuPullResult, type TuOpenValue, type TuRequest } from '../model/wire';
 import type { Snapshot, WriteKind } from './idb';
-import { completeReceipt, keepPending, nextBatch } from './outbox';
+import { completeReceipt, keepPending, nextBatch, supersedeHeld } from './outbox';
 import { rebuild } from './memory-store';
 
 export type TuTransport = (request:TuRequest)=>Promise<unknown>;
 type Port = {read:()=>Promise<Snapshot>; write:(kind:WriteKind,edit:(s:Snapshot)=>void)=>Promise<Snapshot>;
-  lead:(work:()=>Promise<void>)=>Promise<void>; online:()=>boolean; composing:()=>boolean; now:()=>number;
-  wait:(ms:number)=>Promise<void>; transport:TuTransport; network:(online:boolean)=>void};
+  lead:(work:()=>Promise<void>)=>Promise<void>; online:()=>boolean; now:()=>number;
+  wait:(ms:number)=>Promise<void>; transport:TuTransport; network:(state:'ready'|'offline'|'auth')=>void};
 const EMPTY:TuRows={tasks:[],folders:[],dayRecords:[]};
 class TerminalReply extends Error {}
+class AuthenticationRequired extends Error {}
 export function resetGeneration(s:Snapshot,epoch:number,reason:string,now:number) {
   keepPending(s,reason,now,true);
   for(const [id,h] of s.held) if(!h.previousEpoch)s.held.set(id,{...h,previousEpoch:true});
   s.rows.clear();s.meta.cursor=0;s.meta.epoch=epoch;s.meta.generation++;s.meta.undo=[];s.meta.stop=null;
+}
+export function acceptOpen(s:Snapshot,opened:TuOpenValue,now:number) {
+  if (s.meta.epoch && (s.meta.epoch !== opened.epoch || opened.purgeFloor > s.meta.cursor)) {
+    resetGeneration(s,opened.epoch,'epoch-mismatch',now);
+  }
+  if (opened.exists && opened.state === 'moved') {
+    // Older candidates put authentication failures in held. Reuse the
+    // original operation IDs even if the previous response was lost.
+    for (const [id,h] of s.held) {
+      if (h.reason !== 'unauthenticated' || h.previousEpoch) continue;
+      s.outbox.set(h.key,{key:h.key,cmdId:h.cmdId,ops:h.ops,createdAt:h.heldAt});
+      s.held.delete(id);
+    }
+    s.meta.stop=null;
+  } else if (s.outbox.size) {
+    keepPending(s,'not-enabled',now,true);
+    s.meta.stop='not-enabled';
+  }
+  s.meta.epoch=opened.epoch;
+  s.meta.state=opened.exists ? opened.state : 'legacy';
 }
 function acknowledge(s:Snapshot,batch:TuBatch,results:TuOpResult[],now:number) {
   let index=0;
@@ -24,6 +45,7 @@ function acknowledge(s:Snapshot,batch:TuBatch,results:TuOpResult[],now:number) {
   for(const q of s.outbox.values()) if(q.batchId===batch.batchId) {
     const failed=commandResults.get(q.cmdId)?.find(r=>r.result==='rejected');
     if(failed) s.held.set(q.cmdId,{cmdId:q.cmdId,key:q.key,ops:q.ops,reason:failed.reason ?? 'internal',heldAt:now});
+    else supersedeHeld(s,q);
     s.outbox.delete(q.key);
   }
   s.meta.batch=null;
@@ -33,6 +55,7 @@ export class Sender {
   private timer?:ReturnType<typeof setTimeout>;
   private closed=false;
   private requested=false;
+  private recheck=false;
   private backoff=1500;
   constructor(private p:Port) {}
   schedule(delay=400) {
@@ -42,22 +65,30 @@ export class Sender {
     this.timer=setTimeout(()=>{this.timer=undefined;void this.flush().catch(()=>{});},delay);
   }
   close(){this.closed=true;clearTimeout(this.timer);}
+  retry():Promise<void> {
+    this.recheck=true;
+    if(this.running)this.requested=true;
+    return this.flush();
+  }
   flush():Promise<void> {
     if(this.running)return this.running;
-    if(this.closed||!this.p.online()||this.p.composing())return Promise.resolve();
+    if(this.closed||!this.p.online())return Promise.resolve();
+    clearTimeout(this.timer);
     this.requested=false;
     let retry=400;
     this.running=this.p.lead(()=>this.cycle()).catch(err=>{
       if(!this.closed && !(err instanceof TerminalReply)) {
-        this.p.network(false);this.requested=true;retry=this.backoff;this.backoff=Math.min(60_000,this.backoff*2);
+        this.p.network(err instanceof AuthenticationRequired ? 'auth' : 'offline');
+        this.requested=true;retry=this.backoff;this.backoff=Math.min(60_000,this.backoff*2);
       }
     }).finally(()=>{this.running=undefined;if(this.requested)this.schedule(retry);});
     return this.running;
   }
   private async fail(reason:string) {
+    if(reason==='unauthenticated')throw new AuthenticationRequired();
     if(reason==='unavailable')throw new Error('unavailable');
     await this.p.write('ack',s=>{
-      keepPending(s,reason,this.p.now(),reason==='epoch-mismatch');
+      if(reason!=='invalid')keepPending(s,reason,this.p.now(),reason==='epoch-mismatch');
       s.meta.stop=reason;
     });
   }
@@ -87,25 +118,38 @@ export class Sender {
   }
   private async cycle(){
     let state=await this.p.read();
+    if(this.closed)return;
+    if(this.recheck || state.meta.stop==='unauthenticated') {
+      const opened=await this.p.transport({kind:'open'});
+      if(this.closed)return;
+      if(!isTuOpenResult(opened))throw new Error('open response');
+      if(!opened.ok){await this.fail(opened.reason);this.recheck=false;return;}
+      state=await this.p.write('ack',s=>acceptOpen(s,opened.value,this.p.now()));
+      this.recheck=false;
+    }
     if(state.meta.state!=='moved' || !state.meta.epoch || state.meta.stop || this.closed)return;
     let needPull=true;
-    while(!this.closed && !this.p.composing() && this.p.online() && (state.outbox.size || state.meta.batch)) {
+    // The outbox contains completed edits only. An active IME entry stays in
+    // the line journal and does not block previously committed commands.
+    while(!this.closed && this.p.online() && (state.outbox.size || state.meta.batch)) {
       const previous=state.meta.batch;
-      const assigned=await this.p.write('meta',s=>{nextBatch(s);});
+      const assigned=await this.p.write('meta',s=>{nextBatch(s,this.p.now());});
       const batch=assigned.meta.batch;
       if(!batch)break;
       let receipt:TuOpResult[] | undefined;
-      if(previous) receipt=await this.lookup(batch);
+      if(previous?.batchId===batch.batchId) receipt=await this.lookup(batch);
       if(receipt) {await this.pull({batch,results:receipt});needPull=false;}
       else {
         let raw:unknown;
         try {raw=await this.p.transport({kind:'apply',batch});}
         catch {
-          this.p.network(false);
+          this.p.network('offline');
           for(const delay of [1500,3000]){
             await this.p.wait(delay);
             if(this.closed)return;
-            try{receipt=await this.lookup(batch);}catch(e){if(e instanceof TerminalReply)throw e;}
+            try{receipt=await this.lookup(batch);}catch(e){
+              if(e instanceof TerminalReply || e instanceof AuthenticationRequired)throw e;
+            }
             if(receipt)break;
           }
           if(receipt) {await this.pull({batch,results:receipt});}
@@ -135,13 +179,13 @@ export class Sender {
         }
         needPull=false;
       }
-      this.p.network(true);
+      this.p.network('ready');
       state=await this.p.read();
       if(state.meta.stop)return;
     }
     // pull detects purge floors even when the previous apply returned a full changed set.
     if(needPull && !this.closed)await this.pull();
-    this.backoff=1500;this.p.network(true);
+    this.backoff=1500;this.p.network('ready');
   }
   private async lookup(batch:TuBatch):Promise<TuOpResult[] | undefined> {
     const r=await this.p.transport({kind:'lookup',batchId:batch.batchId});
