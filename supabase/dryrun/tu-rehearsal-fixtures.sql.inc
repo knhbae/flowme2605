@@ -76,6 +76,5 @@ begin
   update flowme_private.tu_accounts_v1 a set seq=5 where a.owner_id=actor;
   if public.flowme_tu_flow_public_v1(f,first_id) is not null or
     public.flowme_tu_flow_public_v1(f,null)->>'versionId' is distinct from second_id then raise exception 'stale edition visible';end if;
-  perform pg_temp.check_backup_restore(actor);
 end;
 $edition$;

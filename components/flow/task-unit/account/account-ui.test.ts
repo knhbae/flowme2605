@@ -26,12 +26,17 @@ test('erasure text includes every frozen document, flow and open device or migra
   const frame=(id:string)=>({id,committed_at:'2026-11-19T00:00:00Z',snapshot:{account:{space:{text:{documents:[{title:id,lines:[{text:'  원문  '},{text:''},{text:'~flowme-tu-owner~'}]}],flows:[{title:'옛 Flow',lines:[{text:'플로 줄'}]}]}}}}});
   const backup={ownerRef:'~flowme-tu-owner~',tables:{tu_accounts_v1:[{migration_id:'두 번째'}],tu_migrations_v1:[frame('첫 번째'),frame('두 번째')],
     tu_review_items_v1:[{state:'open',raw:'기기에 남은 줄'},{state:'open',raw:'  아직 정하지 않은 줄  '},{state:'resolved',raw:'이미 정한 줄'}]}} as unknown as BackupDocument;
-  const text=erasureText('오늘 글',[{id:'journal',text:'보내지 않은 글'}],backup,'owner-A',1);
+  const current=[{title:'복귀 뒤 추가',text:'  지금 글  \n\n'},{title:'새 옛 Flow',text:'owner-A ~flowme-tu-owner~'}];
+  const text=erasureText('오늘 글',[{id:'journal',text:'보내지 않은 글'}],backup,'owner-A',current);
   for(const part of ['오늘 글','### 첫 번째','### 두 번째','  원문  \n\nowner-A','### 옛 Flow','플로 줄','## 확인할 것','기기에 남은 줄','  아직 정하지 않은 줄  ','보내지 않은 글'])assert.ok(text.includes(part),part);
-  assert.ok(!text.includes('이미 정한 줄'));assert.ok(!text.includes(backup.ownerRef));
-  assert.throws(()=>erasureText('오늘 글',[],backup,'owner-A',2),/invalid-response/);
+  assert.ok(!text.includes('이미 정한 줄'));
+  assert.ok(text.includes('## 현재 옛 화면 원문\n\n### 복귀 뒤 추가\n\n  지금 글  \n\n'));
+  assert.ok(text.includes('owner-A ~flowme-tu-owner~'));
   backup.tables.tu_migrations_v1.splice(1);
-  assert.throws(()=>erasureText('오늘 글',[],backup,'owner-A',1),/invalid-response/);
+  assert.throws(()=>erasureText('오늘 글',[],backup,'owner-A',current),/invalid-response/);
+  backup.tables.tu_accounts_v1=[];backup.tables.tu_migrations_v1=[];backup.tables.tu_review_items_v1=[];
+  const unmoved=erasureText('오늘 글',[],backup,'owner-A',current);
+  assert.ok(unmoved.includes(current[0].text));assert.ok(!unmoved.includes('옮기기 전 원문'));
 });
 test('approval-gated account entry, export before deletion, and exact direct Korean confirmation',()=>{
   const account=(enabled:boolean)=>renderToStaticMarkup(React.createElement(AccountSheet,{store,signOut:async()=>{},close:noop,erase:enabled?noop:undefined}));

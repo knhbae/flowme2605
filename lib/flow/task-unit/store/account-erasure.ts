@@ -1,7 +1,8 @@
 import {ALPHA_AUTH_STORAGE_KEY} from '../../integrated-poc/alpha-auth/config';
 
 export type ExportChoice='downloaded'|'skip';
-export type ErasureRequest={kind:'prepare';exportChoice:ExportChoice}|{kind:'delete';proof:string;confirmation:'지우기'}|{kind:'status';proof:string};
+export type ErasureRequest={kind:'prepare';exportChoice:ExportChoice}|{kind:'text';proof?:string}|{kind:'delete';proof:string;confirmation:'지우기'}|{kind:'status';proof:string};
+export type LegacyTextDocument={title:string;text:string};
 export type ErasureCounts={tasks:number;folders:number;repeats:number;dayMemos:number;publishedFlows:number;legacyDocuments:number};
 export type PreparedErasure={proof:string;expiresAt:string;epoch:number;cursor:number;counts:ErasureCounts};
 export type ErasureTicket={owner:string;proof:string;expiresAt:string};
@@ -20,6 +21,13 @@ export function prepared(reply:unknown):PreparedErasure{
   if(!proofText(v.proof)||typeof v.expiresAt!=='string'||!Number.isFinite(Date.parse(v.expiresAt))||!n(v.epoch)||!n(v.cursor)||!record(counts)||
     !['tasks','folders','repeats','dayMemos','publishedFlows','legacyDocuments'].every(k=>n(counts[k])))throw Error('invalid-response');
   return {proof:v.proof,expiresAt:v.expiresAt,epoch:v.epoch as number,cursor:v.cursor as number,counts:counts as ErasureCounts};
+}
+export function currentLegacyText(reply:unknown,owner:string,version:{epoch:number;cursor:number}):LegacyTextDocument[]{
+  const v=value(reply);
+  if(v.owner!==owner)throw Error('session-changed');
+  if(v.epoch!==version.epoch||v.cursor!==version.cursor)throw Error('changed');
+  if(!Array.isArray(v.documents)||!v.documents.every(d=>record(d)&&typeof d.title==='string'&&typeof d.text==='string'))throw Error('invalid-response');
+  return v.documents as LegacyTextDocument[];
 }
 export async function erasureTag(owner:string,proof:string){
   const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode('tu-account-erasure:v1\n'+owner+'\n'+proof));

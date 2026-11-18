@@ -1,7 +1,7 @@
 'use client';
 import { useCallback,useEffect, useRef, useState } from 'react';
 import {useAccountErasure} from './account/use-account-erasure';
-import {AccountRemovalResult} from './account/AccountDeletion';
+import {AccountRemovalResult,LegacyAccountTextExport} from './account/AccountDeletion';
 import {removeOwnerSession,type ErasureCall,type ErasureRequest} from '../../../lib/flow/task-unit/store/account-erasure';
 import { MigrationGate,MigrationEntry } from './migration/MigrationApp';
 import { getAlphaBrowserClient } from '../../../lib/flow/integrated-poc/alpha-auth/browser-client';
@@ -29,7 +29,7 @@ export function TuApp({config,migration=false,flows=false,accountDeletion=false,
   const [retry,setRetry] = useState(0);
   const erasedOwners=useRef(new Set<string>()),liveStore=useRef<{owner:string;store:TuActiveStore}|null>(null);
   const eraseRequest=useCallback<ErasureCall>(async(body,signal)=>{
-    if(!accountDeletion)throw Error('approval-required');
+    if(!accountDeletion&&!(body.kind==='text'&&body.proof===undefined))throw Error('approval-required');
     if(body.kind==='status'){
       const res=await fetch('/api/alpha/tasks/account',{method:'POST',cache:'no-store',credentials:'omit',redirect:'error',signal,
         headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
@@ -146,6 +146,9 @@ export function TuApp({config,migration=false,flows=false,accountDeletion=false,
   }}/>;return flows?<FlowProvider key={owner} base={publicShareBase} owner={owner} store={screen.store} transport={flowRequest} refresh={screen.store.flush}>{workspace}</FlowProvider>:workspace;}
   return <main className={styles.gate}><p>{screen.kind==='returned'?'이 계정은 옛 화면으로 돌아갔습니다.':screen.kind==='eligible' ? '새 화면으로 옮길 수 있어요.' : screen.kind === 'closed' ? '이 계정은 새 화면을 쓰지 않습니다.' : screen.kind === 'settings' ? '서버 연결 설정을 확인한 뒤 다시 시도해 주세요. 이 기기에 보관한 내용은 그대로 있습니다.' : '할 일을 열지 못했습니다.'}</p>
     {screen.kind==='returned'&&<ReturnedRecovery key={owner} owner={owner} liveText={screen.store?.localUnsentText}/>}
+    {config&&(screen.kind==='eligible'||screen.kind==='returned')&&<LegacyAccountTextExport
+      key={owner+'-'+screen.kind} owner={owner} state={screen.kind==='eligible'?'legacy':'returned'} backup={backup} call={eraseRequest}
+      isCurrent={()=>currentOwner.current===owner} liveText={screen.kind==='returned'?screen.store?.localUnsentText:undefined}/>}
     {(screen.kind==='eligible'||screen.kind==='returned') && <a href="/alpha/tu/migration">미리 보기</a>}
     {screen.kind==='returned' && <a href="/alpha/tu/migration?view=archive">예전 글 보기</a>}
     {(screen.kind === 'failed' || screen.kind === 'settings') && <button type="button" onClick={() => setRetry(n => n + 1)}>다시 시도</button>}

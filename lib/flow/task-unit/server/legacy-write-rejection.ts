@@ -3,7 +3,7 @@ type OwnerCall = (path: string, payload: object, signal?: AbortSignal) => Promis
 // If legacy SQL erased the trigger's SQLSTATE, require both a blocking guard
 // and an absent receipt for this exact request under the original caller's token.
 async function confirmedLegacyRejection(
-  call: OwnerCall, requestId: string, migrationEnabled: boolean, checkGlobal: boolean,
+  call: OwnerCall, requestId: string, checkGlobal: boolean,
 ): Promise<boolean> {
   try {
     const signal = AbortSignal.timeout(2500);
@@ -19,7 +19,7 @@ async function confirmedLegacyRejection(
       if (!status.ok) return false;
       const state = await status.json();
       if (state?.ok !== true || Object.keys(state).length !== 2
-        || !(state.value === 'guard-unavailable' || migrationEnabled && state.value === 'moved')) return false;
+        || !(state.value === 'guard-unavailable' || state.value === 'moved')) return false;
     }
     const lookup = await call('/rest/v1/rpc/flowme_alpha_lookup_v1', {request_id:requestId},signal);
     if (!lookup.ok) return false;
@@ -42,10 +42,7 @@ export async function readLegacyWriteReply(
   if (reason === 'TU005' || reason === 'legacy-guard-unavailable') return {ok:false,reason:'invalid'};
   const collapsed = reason === 'unavailable';
   if (response.ok && !collapsed) return value;
-  const enabled = env.FLOWME_ALPHA_TU === 'enabled';
-  // The trigger remains installed even if the TU screen is disabled. An explicit
-  // unavailable reply from SQL can therefore need the permission check in either mode.
-  const blocked = (enabled || response.ok && collapsed)
-    && await confirmedLegacyRejection(call, requestId, enabled, enabled && env.FLOWME_ALPHA_TU_LEGACY_CLOSE === 'approved');
+  if (env.FLOWME_ALPHA_TU !== 'enabled') return {ok:false,reason:'unavailable'};
+  const blocked = await confirmedLegacyRejection(call, requestId, env.FLOWME_ALPHA_TU_LEGACY_CLOSE === 'approved');
   return {ok:false,reason:blocked?'invalid':'unavailable'};
 }

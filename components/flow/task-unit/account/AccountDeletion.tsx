@@ -6,8 +6,13 @@ import {runMigrationWork} from '../migration/work';
 import {receiveBackupDocument,type RequestBackup} from '../export/backup';
 import type {BackupDocument,FlowBackupDocument} from '../../../../lib/flow/task-unit/server/backup-format';
 import type {TuActiveStore} from '../../../../lib/flow/task-unit/store/create-store';
-import {prepared,type PreparedErasure,type ErasureCall,type ErasureTicket,type ExportChoice} from '../../../../lib/flow/task-unit/store/account-erasure';
+import {currentLegacyText,prepared,type PreparedErasure,type ErasureCall,type ErasureTicket,type ExportChoice,type LegacyTextDocument} from '../../../../lib/flow/task-unit/store/account-erasure';
 import type {ErasurePhase} from './use-account-erasure';
+import type {TuRows} from '../../../../lib/flow/task-unit/model/types';
+import {isTuRows} from '../../../../lib/flow/task-unit/model/wire';
+import {openTuDb} from '../../../../lib/flow/task-unit/store/idb';
+import {readReturnedRecovery,type LocalText} from '../../../../lib/flow/task-unit/store/returned-recovery';
+import {localToday} from '../../../../lib/flow/task-unit/compute/dates';
 
 export type ErasureAccess={owner:string;store:TuActiveStore;call:ErasureCall;commit:(ticket:ErasureTicket,text:string)=>void;isCurrent:()=>boolean};
 type Version=Pick<PreparedErasure,'epoch'|'cursor'>;
@@ -18,7 +23,7 @@ export function authorizePrepared(owner:string,reply:unknown,exported:Version|nu
   return {owner,info};
 }
 const record=(value:unknown):value is Record<string,unknown>=>!!value&&typeof value==='object'&&!Array.isArray(value);
-export function erasureText(main:string,local:ReturnType<TuActiveStore['localUnsentText']>,backup:BackupDocument|FlowBackupDocument,owner:string,legacyDocuments:number){
+export function erasureText(main:string,local:LocalText[],backup:BackupDocument|FlowBackupDocument,owner:string,current:LegacyTextDocument[]){
   const frames=backup.tables.tu_migrations_v1,reviews=backup.tables.tu_review_items_v1;
   const textParts=[main];
   const restoreText=(raw:unknown)=>{
@@ -26,12 +31,16 @@ export function erasureText(main:string,local:ReturnType<TuActiveStore['localUns
     return raw.replaceAll(backup.ownerRef,owner);
   };
   const activeId=backup.tables.tu_accounts_v1[0]?.migration_id;
-  if((activeId!=null||legacyDocuments>0)&&!frames.some(frame=>frame.id===activeId))throw Error('invalid-response');
+  if(activeId!=null&&!frames.some(frame=>frame.id===activeId))throw Error('invalid-response');
+  if(current.length){
+    textParts.push('## 현재 옛 화면 원문');
+    for(const doc of current)textParts.push('### '+doc.title,doc.text);
+  }
   for(const frame of frames){
     const snapshot=frame.snapshot;
     if(!record(snapshot)||!record(snapshot.account)||!record(snapshot.account.space)||!record(snapshot.account.space.text))throw Error('invalid-response');
     const text=snapshot.account.space.text;
-    if(!Array.isArray(text.documents)||!Array.isArray(text.flows)||(legacyDocuments>0&&frame.id===activeId&&text.documents.length!==legacyDocuments))throw Error('invalid-response');
+    if(!Array.isArray(text.documents)||!Array.isArray(text.flows))throw Error('invalid-response');
     const docs=[...text.documents,...text.flows];
     if(!docs.length)continue;
     textParts.push('## 옮기기 전 원문'+(frames.length>1?' · '+restoreText(frame.committed_at):''));
@@ -44,6 +53,38 @@ export function erasureText(main:string,local:ReturnType<TuActiveStore['localUns
   if(open.length)textParts.push('## 확인할 것',...open.map(row=>restoreText(row.raw)));
   if(local.length)textParts.push('## 이 기기에 남은 원문',...local.map(r=>r.text));
   return textParts.join('\n\n')+'\n';
+}
+type TextFile={document:BackupDocument|FlowBackupDocument;rows:TuRows;local:LocalText[];today:string;owner:string;call:ErasureCall;proof?:string};
+async function downloadAccountText({document,rows,local,today,owner,call,proof}:TextFile,signal:AbortSignal,check:()=>void){
+  const source={rows,scope:{kind:'all' as const},today};
+  const result=await runMigrationWork({kind:'export',owner,source,format:'text',omit:false},signal);
+  check();if(result.format!=='text')throw Error('invalid-response');
+  const reply=await call(proof?{kind:'text',proof}:{kind:'text'},signal);check();
+  const current=currentLegacyText(reply,owner,document);
+  downloadText('FlowMe-'+today+'.txt',erasureText(result.text,local,document,owner,current));
+}
+export function LegacyAccountTextExport({owner,state,backup,call,isCurrent,liveText}:{owner:string;state:'legacy'|'returned';backup:RequestBackup;call:ErasureCall;isCurrent:()=>boolean;liveText?:()=>LocalText[]}){
+  const [busy,setBusy]=useState(false),[error,setError]=useState('');
+  const active=useRef<AbortController|null>(null);
+  useEffect(()=>()=>active.current?.abort(),[]);
+  async function save(){
+    if(active.current||!isCurrent())return;
+    const control=new AbortController();active.current=control;setBusy(true);setError('');
+    function check(){if(control.signal.aborted||!isCurrent())throw Error('session-changed');}
+    try{
+      const document=await receiveBackupDocument(backup,control.signal,owner);check();
+      if(document.state!==state)throw Error('changed');
+      const t=document.tables;
+      const rows:unknown=JSON.parse(JSON.stringify({tasks:t.tu_tasks_v1,folders:t.tu_folders_v1,dayRecords:t.tu_day_records_v1,
+        dayMemos:t.tu_day_memos_v1,repeats:t.tu_repeats_v1,occurrences:t.tu_occurrences_v1}).replaceAll(document.ownerRef,owner));
+      if(!isTuRows(rows))throw Error('invalid-response');
+      const local=await readReturnedRecovery(owner,id=>openTuDb(id,window.indexedDB),window.localStorage,liveText?.());check();
+      if(local.incomplete)throw Error('device-incomplete');
+      await downloadAccountText({document,rows,local:local.entries,today:localToday(),owner,call},control.signal,check);
+    }catch(e){if(!control.signal.aborted)setError(erasureError(e instanceof Error?e.message:''));}
+    finally{active.current=null;if(!control.signal.aborted)setBusy(false);}
+  }
+  return <><button type="button" disabled={busy} onClick={()=>void save()}>글로 내보내기</button>{error&&<p role="alert">{error}</p>}</>;
 }
 export function erasureError(reason:string){
   if(reason==='changed')return '그사이 계정 내용이 바뀌었습니다. 최신 글을 다시 확인하고 내보내 주세요.';
@@ -80,10 +121,8 @@ export function AccountDeletion({access,backup,today,close}:{access:ErasureAcces
         const {info}=authorizePrepared(owner,reply,document,access.isCurrent);
         exported=store.account;authorizePrepared(owner,reply,exported,access.isCurrent);
         const tasks=store.getTasks().map(t=>store.getTask(t.id)??t);
-        const source={rows:{folders:[...store.getFolders()],tasks,repeats:[...store.getRepeats()],occurrences:[...store.getOccurrences()],dayMemos:[...store.getDayMemos()],dayRecords:tasks.flatMap(t=>[...store.getDayRecords(t.id)])},scope:{kind:'all' as const},today};
-        const local=store.localUnsentText(),result=await runMigrationWork({kind:'export',owner,source,format:'text',omit:false},control.signal);
-        check();if(result.format!=='text')throw Error('invalid-response');
-        downloadText('FlowMe-'+today+'.txt',erasureText(result.text,local,document,owner,info.counts.legacyDocuments));
+        const rows={folders:[...store.getFolders()],tasks,repeats:[...store.getRepeats()],occurrences:[...store.getOccurrences()],dayMemos:[...store.getDayMemos()],dayRecords:tasks.flatMap(t=>[...store.getDayRecords(t.id)])};
+        await downloadAccountText({document,rows,local:store.localUnsentText(),today,owner,call,proof:info.proof},control.signal,check);
       }else if(kind==='backup'){
         if(!backup)throw Error('unavailable');
         const document=await receiveBackupDocument(backup,control.signal,owner);check();

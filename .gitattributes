@@ -1,5 +1,8 @@
 # Keep the handoff SQL and its embedded installation and restore bodies byte-stable.
 supabase/dryrun/tu-all-rehearsal.dryrun.sql text eol=lf
+supabase/dryrun/tu-all-rehearsal.precheck.sql text eol=lf
+supabase/dryrun/tu-rehearsal-setup.sql.inc text eol=lf
+supabase/dryrun/tu-rehearsal-run.sql.inc text eol=lf
 supabase/dryrun/tu-rehearsal-fixtures.sql.inc text eol=lf
 supabase/operator/tu-backup-restore.sql text eol=lf
 supabase/migrations/20261118132420_flowme_tu_stage2.sql text eol=lf

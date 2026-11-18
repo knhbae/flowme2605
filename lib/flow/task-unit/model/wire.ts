@@ -217,6 +217,7 @@ const rows:Check=x=>object(x) && fields(knownRows(x),{tasks:array(isTuTask),fold
   repeats:array(r=>fields(r,{...entity,...repeatRequired,...repeatOptional,prev_repeat_id:nullable(id),stopped_on:date})),
   occurrences:array(r=>fields(r,{...deletable,...occurrenceFields,repeat_id:id,day:isTuDate,at_ms:millis,device_id:dev,ext:jsonObject})),
   dayMemos:array(r=>fields(r,{...entity,...memoFields})),preferences:array(r=>fields(r,{id:oneOf('account'),settings:jsonObject,seq:nat,updated_at:stamp}))});
+export function isTuRows(value:unknown):value is TuRows{return rows(value);}
 const conflicts = array(x => isTuConflict(x) && x.resolved_at === null);
 const results = array(r => fields(r, {opId: token, result: oneOf('applied','noop','conflict','kept-other','revived','rejected')},
   {reason: nullable(oneOf(...TU_REASONS)), conflictId: id}) && (r.result === 'rejected' ? r.reason != null : r.reason == null));

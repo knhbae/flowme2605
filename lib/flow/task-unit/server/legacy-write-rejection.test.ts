@@ -73,10 +73,13 @@ test('legacy writer offline, returned, unverified and already receipted cases re
   }
   for(const lookup of [receipt,unavailable,{ok:true,value:null,unexpected:1}])
     assert.deepEqual((await submit({flag:'enabled',receipt:lookup})).value,unavailable);
-  const disabled=await submit({flag:'disabled'});
-  assert.deepEqual(disabled.value,unavailable);assert.equal(disabled.calls.length,4);
-  for(const options of [{flag:'disabled',status:503},{flag:'enabled',lost:true}]){
-    const r=await submit(options);assert.deepEqual(r.value,unavailable);assert.equal(r.calls.length,3);
+  const lost=await submit({flag:'enabled',lost:true});assert.deepEqual(lost.value,unavailable);assert.equal(lost.calls.length,3);
+});
+test('a disabled or absent TU flag returns the original ambiguous failure with zero diagnostic requests',async()=>{
+  for(const flag of ['disabled',undefined])for(const capacity of [undefined,'checkpoint-v1'])for(const status of [200,503]){
+    const reply=await submit({flag,capacity,status,result:unavailable,state:writeState('guard-unavailable'),approval:'approved',closed:true});
+    assert.deepEqual(reply.value,unavailable);
+    assert.deepEqual(reply.calls,['user','flowme_alpha_accounts',capacity?'flowme_alpha_capacity_m3_v1':'flowme_alpha_execute_v1']);
   }
 });
 test('a TU005 write refusal uses the existing rejected-draft response without retry, also when the TU screen is disabled',async()=>{
@@ -85,13 +88,12 @@ test('a TU005 write refusal uses the existing rejected-draft response without re
       const direct=await submit({flag,status,result});
       assert.deepEqual(direct.value,{ok:false,reason:'invalid'});assert.equal(direct.calls.length,3);
     }
-    const hidden={flag,state:writeState('guard-unavailable')};
-    const denied=await submit(hidden);
-    assert.deepEqual(denied.value,{ok:false,reason:'invalid'});assert.equal(denied.calls.at(-1),'flowme_alpha_lookup_v1');
-    assert.equal(denied.calls.filter(c=>c==='flowme_alpha_execute_v1').length,1);
-    for(const lookup of [receipt,unavailable])
-      assert.deepEqual((await submit({...hidden,receipt:lookup})).value,unavailable);
   }
+  const hidden={flag:'enabled',state:writeState('guard-unavailable')};
+  const denied=await submit(hidden);
+  assert.deepEqual(denied.value,{ok:false,reason:'invalid'});assert.equal(denied.calls.at(-1),'flowme_alpha_lookup_v1');
+  assert.equal(denied.calls.filter(c=>c==='flowme_alpha_execute_v1').length,1);
+  for(const lookup of [receipt,unavailable])assert.deepEqual((await submit({...hidden,receipt:lookup})).value,unavailable);
 });
 test('after a TU005 the legacy writing client keeps the submitted text and does not replay it on refresh or recovery',async()=>{
   const draft:AlphaPrivateCommand={schema:ALPHA_COMMAND_SCHEMA,kind:'change-private',requestId:'device-draft',expectedRevision:account.revision,

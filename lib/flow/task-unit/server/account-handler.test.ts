@@ -46,6 +46,48 @@ test('stage7 same-owner current session, export choice, literal confirmation and
   f.advance(300001);assert.equal((await f.prepare()).reason,'reauth-required');
   assert.equal(f.migration.source.get(a)?.revision,7);
 });
+test('text download binds the current old writing to its verified owner, prepared revision and live session',async()=>{
+  const f=fixture(),old=f.migration.source.get(a)!;
+  old.account.space.text.documents.push({id:'original',title:'문서',folder:'미분류',folderId:'folder-unfiled',lines:[{id:'line',text:'  고친 원문  '},{id:'empty',text:''}]});
+  const ticket=(await f.prepare()).value.proof;
+  const first=(await f.send({kind:'text',proof:ticket})).value;
+  assert.equal(first.owner,a);assert.deepEqual(first.documents,[{title:'문서',text:'  고친 원문  \n'}]);assert.equal(first.proof,undefined);
+  assert.equal((await f.send({kind:'text',proof:ticket},b)).reason,'unauthenticated');
+  assert.equal((await f.send({kind:'text',owner:b})).reason,'invalid');
+  old.revision++;old.account.space.text.documents[0].lines[0].text='문서 수는 같고 글은 바뀜';
+  assert.equal((await f.send({kind:'text',proof:ticket})).reason,'changed');
+  assert.deepEqual((await f.send({kind:'text'})).value.documents,[{title:'문서',text:'문서 수는 같고 글은 바뀜\n'}]);
+  const renewed=(await f.prepare()).value.proof;f.repo.login(a);
+  assert.equal((await f.send({kind:'text',proof:renewed})).reason,'reauth-required');
+});
+test('hosted current original reads only its authenticated row and rejects a missing, different or stale source',async()=>{
+  const project=ALPHA_ENVIRONMENT_POLICY.developmentProject;
+  const flags={...env,FLOWME_ALPHA_TU_BACKEND:'rpc',FLOWME_ALPHA_ENABLED:'development-only',FLOWME_ALPHA_PROJECT_REF:project,
+    FLOWME_ALPHA_SUPABASE_URL:'https://'+project+'.supabase.co',FLOWME_ALPHA_PUBLISHABLE_KEY:'sb_publishable_fixture',FLOWME_ALPHA_REDIRECT_URL:origin+'/auth/callback',FLOWME_ALPHA_M3_SIGNING_KEY:undefined,FLOWME_ALPHA_TU_ACCOUNT_DELETE:undefined};
+  const account={ownerId:a,revision:7,space:{text:{version:11,documents:[{id:'d',title:'문서',lines:[{id:'l',text:'현재 원문'}]}],flows:[]}}};
+  for(const [rows,status] of [[[ {owner_id:a,account} ],200],[[],409],[[{owner_id:a,account:{...account,ownerId:b}}],503],
+    [[{owner_id:b,account}],503],[[{owner_id:a,account:{...account,revision:6}}],409],[null,503]] as const){
+    const seen:string[]=[];
+    const handler=createAccountHandler(flags,async(input,init)=>{
+      const url=new URL(String(input));seen.push(url.pathname);assert.match(new Headers(init?.headers).get('authorization')??'',/^Bearer /);
+      if(url.pathname==='/auth/v1/user')return Response.json({id:a,is_anonymous:false});
+      if(url.pathname==='/rest/v1/flowme_alpha_accounts'){
+        assert.equal(url.searchParams.get('owner_id'),'eq.'+a);assert.equal(init?.method,'GET');
+        if(url.searchParams.get('select')==='owner_id,revision:account->revision')return Response.json([{owner_id:a,revision:7}]);
+        assert.equal(url.searchParams.get('select'),'owner_id,account');
+        return Response.json(rows,{status:rows===null?503:200});
+      }
+      assert.equal(url.pathname,'/rest/v1/rpc/flowme_tu_migrate_read_v1');assert.deepEqual(JSON.parse(String(init?.body)),{action:'info'});
+      return Response.json({ok:true,value:{epoch:0,cursor:0}});
+    });
+    const res=await handler(req({kind:'text'},a,'Bearer '+randomUUID()));
+    assert.equal(res.status,status);const reply=await res.json();
+    if(status===200)assert.deepEqual(reply.value.documents,[{title:'문서',text:'현재 원문'}]);else assert.equal(reply.value,undefined);
+    assert.equal(seen[0],'/auth/v1/user');assert.equal(seen[1],'/rest/v1/flowme_alpha_accounts');
+  }
+  const held=fixture(new Set([a]));assert.equal((await held.prepare()).reason,'data-hold');
+  const read=await held.send({kind:'text'});assert.ok(read.ok);assert.equal(read.value.proof,undefined);
+});
 test('stage7 publisher removal preserves the receiver task, progress and receipts; its current and frozen backups lose source details',async()=>{
   const f=fixture(),folderId=newFolderId();f.op(a,{kind:'folder.put',id:folderId,at:start,opId:newOpId(),row:{title:'private original',sort_key:'A'}});
   const draft:FlowDraft={title:'private-to-edition-title',summary:'erased-edition-summary',authorLabel:'erased-author-credit',source:{kind:'mine',label:'credit',url:''},anchor:'first',
