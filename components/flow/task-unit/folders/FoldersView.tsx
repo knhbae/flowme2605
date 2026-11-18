@@ -5,13 +5,14 @@ import { folderSummary, getBlock, shortDay, type TaskBlocks } from '../../../../
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuFolder, TuTask, TuWhen } from '../../../../lib/flow/task-unit/model/types';
 import { DateSheet } from '../line/DateSheet';
+import { FolderRepeats } from '../repeat/RepeatList';
 import type { RenderBlock } from '../today/DayBlock';
 import { FolderForm } from './FolderForm';
 import { FolderIcon, folderColors } from './FolderIcon';
 import styles from '../today/TuToday.module.css';
 
 type Props={store:TuStore; folders:readonly TuFolder[];tasks:readonly TuTask[];day:string;blocks:TaskBlocks;
-  selected:string|null;open:(id:string|null)=>void;render:RenderBlock;wide:boolean};
+  selected:string|null;open:(id:string|null)=>void;render:RenderBlock;wide:boolean;search:()=>void};
 function folderPath(folder:TuFolder,folders:readonly TuFolder[]) {
   const parent=folder.parent_id && folders.find(other=>other.id===folder.parent_id && !other.deleted_at);
   return (parent?parent.title+' › ':'')+folder.title;
@@ -93,6 +94,7 @@ function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit}:P
       <button type="button" onClick={()=>void remove(false)}>할 일은 폴더 없이 남기기</button><button type="button" onClick={()=>void remove(true)}>할 일도 같이 지우기</button>
       <button type="button" onClick={()=>setDeleting(false)}>취소</button></section></div>}
     {failed && <p role="alert">폴더를 지우지 못했습니다.</p>}
+    <FolderRepeats store={store} folderId={folder.id} today={day}/>
     {countPast>0 && <button type="button" aria-expanded={past} onClick={()=>setPast(!past)}>지난 일 {countPast}개</button>}
     {groups.map(when=>{
       const key=blockKey(when.do_unit,when.do_date);
@@ -128,6 +130,7 @@ export function FoldersView(props:Props) {
   }
   return <div className={styles.foldersLayout} data-detail={!!folder}>
     <section className={styles.folderList} aria-label="폴더 목록" data-tu-pane="">
+      {!wide&&<button type="button" onClick={props.search}>전체 검색</button>}
       <div className={styles.tools}><h2>내 폴더</h2><button type="button" disabled={store.readOnly} onClick={()=>setForm('new')}>＋ 새 폴더</button>
       <select aria-label="폴더 정렬" value={sort} onChange={e=>setSort(e.target.value)}>{['순서','이름','최근 고침'].map(label=><option key={label}>{label}</option>)}</select>
       {wide && <button type="button" onClick={()=>setGrid(!grid)}>{grid?'목록 보기':'카드 보기'}</button>}</div>

@@ -11,6 +11,9 @@ import { normalizedFolder } from './FolderSheet';
 import { MemoBox } from './MemoBox';
 import { PropertyBar,type PropertySheet } from './PropertyBar';
 import { useLineKeys } from './use-line-keys';
+import { createFromLine, draftFromLine } from '../../../../lib/flow/task-unit/repeat/commands';
+import type { TuRepeatDraft } from '../../../../lib/flow/task-unit/model/stage3';
+import { RuleEditor } from '../repeat/RuleEditor';
 import styles from './TuLine.module.css';
 
 export type LineActions = {
@@ -41,6 +44,8 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
   const [memoFocus, setMemoFocus] = useState(false);
   const [hints,setHints]=useState<{sheet:PropertySheet;label:string}[]>([]);
   const [titleLimited, setTitleLimited] = useState(false);
+  const [repeatDraft,setRepeatDraft]=useState<TuRepeatDraft|null>(null);
+  const [repeatError,setRepeatError]=useState('');
   const place = () => override.current ?? actions.place(id);
   const restoreFocus = () => { if (field.current !== document.activeElement) field.current?.focus({preventScroll: true}); };
   function ensureFolder() {
@@ -94,7 +99,7 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
     actions.editing(id, false);
     override.current = null;
     pendingFolder.current = null;
-    setHints([]); setTitleLimited(false); setShowBar(false);
+    setHints([]); setTitleLimited(false); setShowBar(false); setRepeatError('');
     setRequestedSheet({sheet:null,key:0});
   }
   function changePlace(next: TuPlace, newFolder?: Extract<TuOp, {kind:'folder.put'}>) {
@@ -165,6 +170,7 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
     </div>
     {row && <button type="button" className={styles.selectLine} data-tu-select-line="" aria-label={row.title+' 선택'} aria-pressed="false">✓</button>}
     {titleLimited && <p className={styles.limit} role="status">할 일 제목은 2,000자까지 씁니다.</p>}
+    {repeatError && <p role="status">{repeatError}</p>}
     {(row?.memo != null || openMemo || memoFocus) && <div>
       <MemoBox id={id} store={store} memo={row?.memo ?? null} open={openMemo}
         place={place} onEditing={active => {
@@ -176,6 +182,11 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
     {showBar && !props.parent_id && <PropertyBar key={requestedSheet.key} initialSheet={requestedSheet.sheet}
       when={{...props,do_time:props.do_time??null}} due={props.due_date??null} folderId={props.folder_id} folders={store.getFolders()}
       onDay={when=>changePlace({...place(),...when})} onDue={due_date=>changePlace({...place(),due_date})}
+      onRepeat={()=>{
+        if(keys.isComposing())return;
+        try{setRepeatDraft(draftFromLine(store,id,field.current?.value??'',place()));setRepeatError('');}
+        catch(e){setRepeatError(e instanceof Error?e.message:'반복을 열 수 없습니다.');}
+      }}
       onFolder={folder => changePlace({...place(), folder_id: folder})} createFolder={title => {
         const folders = store.getFolders();
         const existing = folders.find(folder => !folder.deleted_at && normalizedFolder(folder.title) === normalizedFolder(title));
@@ -185,5 +196,7 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
         const sort_key = keyBetween(last, null, store.deviceId.slice(-2)) ?? (last || 'U');
         changePlace({...place(), folder_id: id}, {kind: 'folder.put', id, row: {title, sort_key}, opId: newOpId(), at: Date.now()});
       }} close={() => { restoreFocus(); setShowBar(false); }} />}
+    {repeatDraft && <RuleEditor draft={repeatDraft} minDay={localToday()} close={()=>setRepeatDraft(null)}
+      save={draft=>createFromLine(store,id,draft,keys.currentInput())}/>}
   </div>;
 });

@@ -82,6 +82,8 @@ export function createLineInput(options: () => Options) {
 
   return {
     beforeInput,
+    currentInput() { return entry && !composing ? {id,entry} : undefined; },
+    isComposing() { return composing; },
     begin() { base = store.getTask(id)?.seq ?? 0; settled = field.current?.value ?? ''; store.beginEdit(id); },
     end() { composing = false; pendingBreak = false; store.endEdit(id); entry = undefined; },
     refreshPlace() {

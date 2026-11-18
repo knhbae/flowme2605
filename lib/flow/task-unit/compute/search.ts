@@ -1,0 +1,53 @@
+import type { TuFolder, TuTask, TuUnit } from '../model/types';
+
+export type DailyTarget = {kind:'task'|'folder'|'repeat';id:string;day:string|null;unit:TuUnit;folderId:string|null};
+export type SearchHit = {target:DailyTarget;title:string;detail:string;finished:boolean;skipped?:boolean};
+
+const leads='ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ';
+const vowels='ㅏㅐㅑㅒㅓㅔㅕㅖㅗㅘㅙㅚㅛㅜㅝㅞㅟㅠㅡㅢㅣ';
+const tails=' ㄱㄲㄳㄴㄵㄶㄷㄹㄺㄻㄼㄽㄾㄿㅀㅁㅂㅄㅅㅆㅇㅈㅊㅋㅌㅍㅎ';
+const compound:Record<string,string>={ㄳ:'ㄱㅅ',ㄵ:'ㄴㅈ',ㄶ:'ㄴㅎ',ㄺ:'ㄹㄱ',ㄻ:'ㄹㅁ',ㄼ:'ㄹㅂ',ㄽ:'ㄹㅅ',ㄾ:'ㄹㅌ',ㄿ:'ㄹㅍ',ㅀ:'ㄹㅎ',ㅄ:'ㅂㅅ',
+  ㅘ:'ㅗㅏ',ㅙ:'ㅗㅐ',ㅚ:'ㅗㅣ',ㅝ:'ㅜㅓ',ㅞ:'ㅜㅔ',ㅟ:'ㅜㅣ',ㅢ:'ㅡㅣ'};
+function jamo(character:string):string {
+  const code=character.codePointAt(0)!;
+  if(code>=0xac00 && code<=0xd7a3){
+    const index=code-0xac00,tail=tails[index%28],vowel=vowels[Math.floor(index/28)%21];
+    return leads[Math.floor(index/588)]+(compound[vowel]??vowel)+(index%28?(compound[tail]??tail):'');
+  }
+  const modern=code>=0x1100 && code<=0x1112?leads[code-0x1100]:
+    code>=0x1161 && code<=0x1175?vowels[code-0x1161]:code>=0x11a8 && code<=0x11c2?tails[code-0x11a7]:character;
+  return compound[modern]??modern;
+}
+function prepare(text:string) {return Array.from(text.normalize('NFC').toLowerCase().trim().replace(/\s+/gu,' '));}
+export function searchMatcher(query:string) {
+  const needle=prepare(query).map(jamo).join('');
+  return (text:string)=>{
+    if(!needle)return false;
+    const chunks=prepare(text).map(jamo), full=chunks.join('');
+    // Start at a source letter. A vowel or final consonant inside another syllable is not a word start.
+    let offset=0;
+    for(const chunk of chunks){if(full.startsWith(needle,offset))return true;offset+=chunk.length;}
+    return false;
+  };
+}
+export function searchRows(tasks:readonly TuTask[],folders:readonly TuFolder[],query:string):SearchHit[] {
+  if(!query.trim())return [];
+  const match=searchMatcher(query),byId=new Map(tasks.map(row=>[row.id,row]));
+  const names=new Map(folders.filter(row=>!row.deleted_at).map(row=>[row.id,row.title]));
+  const hits:SearchHit[]=[];
+  for(const task of tasks){
+    if(task.deleted_at)continue;
+    const titleHit=match(task.title),memoHit=!!task.memo && match(task.memo);
+    if(!titleHit && !memoHit)continue;
+    let root:TuTask|undefined=task;
+    const seen=new Set<string>();
+    while(root?.parent_id && !root.deleted_at && !seen.has(root.id)){seen.add(root.id);root=byId.get(root.parent_id);}
+    if(!root || root.deleted_at || root.parent_id)continue;
+    hits.push({target:{kind:'task',id:task.id,day:root.do_date,unit:root.do_unit,folderId:root.folder_id},
+      title:task.title,detail:memoHit && !titleHit?task.memo!:task.parent_id?'하위 할 일 · '+root.title:names.get(root.folder_id??'')??'',finished:task.status==='done',skipped:task.status==='skipped'});
+  }
+  hits.sort((a,b)=>Number(a.finished)-Number(b.finished)||(a.target.day??'9999').localeCompare(b.target.day??'9999'));
+  for(const folder of folders)if(!folder.deleted_at && match(folder.title))hits.push({
+    target:{kind:'folder',id:folder.id,day:null,unit:'none',folderId:folder.id},title:folder.title,detail:'폴더',finished:false});
+  return hits;
+}

@@ -1,4 +1,5 @@
 import { useState, useSyncExternalStore } from 'react';
+import { submittedDetail } from '../../../../lib/flow/task-unit/compute/held-text';
 import { activeHeldOps, type TuSaveState, type TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import styles from './TuToday.module.css';
 const labels: Record<TuSaveState, string> = {saved:'저장됨',saving:'저장 중',offline:'연결 끊김',failed:'저장 못 함',conflict:'다른 기기에서 고침'};
@@ -34,7 +35,7 @@ export function SaveBadge({store, open, setOpen}: {store: TuStore; open: boolean
       }
       if (op.kind === 'task.set' && op.group === 'title') return op.value.title;
       if (op.kind === 'task.set' && op.group === 'memo') return op.value.memo ?? '';
-      return store.getTask(op.id)?.title ?? '';
+      return submittedDetail(op) ?? store.getTask(op.id)?.title ?? '';
     }).filter(Boolean).join('\n');
   }
   async function discard(command: (typeof held)[number]) {

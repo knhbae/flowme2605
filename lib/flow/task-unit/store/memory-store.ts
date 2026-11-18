@@ -1,3 +1,4 @@
+import { occurrenceKey,preferences, type Stage3Tables,type S3Kind,type TuRepeat,type TuOccurrence,type TuDayMemo,type TuPreferenceRow } from '../model/stage3';
 import { decide, type TuDecisionContext } from '../model/conflict';
 import type { TuOp } from '../model/ops';
 import { activeHeldOps } from '../model/store-port';
@@ -19,6 +20,8 @@ export function localOp(s:Snapshot,op:TuOp,now:number,undoContext?:Inverse) {
   const row = getTask(conflict?.entity_id ?? op.id);
   const ctx: TuDecisionContext = {
     seq: row?.seq ?? 0,getTask,getFolder:id=>value<TuFolder>(s,'folder',id),
+    getS3:<K extends S3Kind>(k:K,id:string)=>value<Stage3Tables[K]>(s,k,id),
+    getS3Effect:id=>(undoContext?[...s.meta.undo,undoContext]:s.meta.undo).flatMap(u=>u.s3??[]).findLast(r=>r.opId===id),
     getRecord:(id,day)=>value<TuDayRecord>(s,'record',id+'|'+day),
     tasks:()=>Array.from(s.rows.values()).flatMap(r=>r.kind==='task'?[r.value as TuTask]:[]),
     folders:()=>Array.from(s.rows.values()).flatMap(r=>r.kind==='folder'?[r.value as TuFolder]:[]),
@@ -43,6 +46,7 @@ export function localOp(s:Snapshot,op:TuOp,now:number,undoContext?:Inverse) {
   if (op.kind==='task.move' && op.undoOf && result.reason==='undo-missing' && row) {
     putValue(s,'task',row.id,{...row,...op.to,sort_key:op.sort_key},true);
   }
+  for(const c of result.s3??[])putValue(s,c.kind,c.key,c.row,true);
   if (result.row) putValue(s,'task',result.row.id,result.row,true);
   for (const parent of result.ancestors ?? []) putValue(s,'task',parent.id,parent,true);
   if (result.folder) putValue(s,'folder',result.folder.id,result.folder,true);
@@ -56,6 +60,10 @@ export function rebuild(s:Snapshot, rows:TuRows, conflicts:readonly TuConflict[]
     if (r.kind==='conflict' || (r.local && !r.local.server)) s.rows.delete(key);
     else if (r.local?.server) s.rows.set(key,{...r,value:r.local.server,local:null});
   }
+  for(const r of rows.repeats??[])putValue(s,'repeat',r.id,r,false);
+  for(const r of rows.occurrences??[])putValue(s,'occurrence',occurrenceKey(r.repeat_id,r.day),r,false);
+  for(const r of rows.dayMemos??[])putValue(s,'dayMemo',r.id,r,false);
+  for(const r of rows.preferences??[])putValue(s,'preferences',r.id,r,false);
   for (const task of rows.tasks) putValue(s,'task',task.id,task,false);
   for (const f of rows.folders) putValue(s,'folder',f.id,f,false);
   for (const r of rows.dayRecords) putValue(s,'record',r.task_id+'|'+r.day,r,false);
@@ -85,6 +93,14 @@ export class MemoryRows {
   private taskList: readonly TuTask[] = [];
   private folders: readonly TuFolder[] = [];
   private conflicts: readonly TuConflict[] = [];
+  private repeats:readonly TuRepeat[]=[];
+  private occurrences:readonly TuOccurrence[]=[];
+  private dayMemos:readonly TuDayMemo[]=[];
+  private settings=preferences();
+  getRepeats=()=>this.repeats;
+  getOccurrences=()=>this.occurrences;
+  getDayMemos=()=>this.dayMemos;
+  getSettings=()=>this.settings;
   private records = new Map<string,readonly TuDayRecord[]>();
   private listeners = new Set<Listener>();
   private rowListeners = new Map<string,Set<Listener>>();
@@ -123,6 +139,7 @@ export class MemoryRows {
   }
   private publish(changes:Map<string,StoredRow|undefined>,remote:boolean,owned?:ReadonlySet<string>) {
     const notify = new Set<Listener>();
+    const extra=new Set<S3Kind>();
     let layout=false, tasks=false, folders=false, conflicts=false, records=false;
     for (const [key,r] of changes) {
       const old = this.rows.get(key);
@@ -151,9 +168,15 @@ export class MemoryRows {
         this.rowListeners.get(id)?.forEach(fn=>notify.add(fn));
       } else if(kind==='folder') folders=true;
       else if(kind==='conflict') conflicts=true;
-      else records=true;
+      else if(kind==='record')records=true;
+      else extra.add(kind);
     }
-    if (tasks || records) this.taskList=[...this.tasks.values()];
+    const entries=()=>[...this.rows.values()];
+    if(extra.has('repeat'))this.repeats=entries().flatMap(r=>r.kind==='repeat'?[r.value as TuRepeat]:[]);
+    if(extra.has('occurrence'))this.occurrences=entries().flatMap(r=>r.kind==='occurrence'?[r.value as TuOccurrence]:[]);
+    if(extra.has('dayMemo'))this.dayMemos=entries().flatMap(r=>r.kind==='dayMemo'?[r.value as TuDayMemo]:[]);
+    if(extra.has('preferences'))this.settings=preferences(this.rows.get(rowKey('preferences','account'))?.value as TuPreferenceRow|undefined);
+    if (tasks || records || extra.size) this.taskList=[...this.tasks.values()];
     if (folders) this.folders=[...this.rows.values()].filter(r=>r.kind==='folder').map(r=>r.value as TuFolder);
     if (conflicts) this.conflicts=[...this.rows.values()].filter(r=>r.kind==='conflict').map(r=>r.value as TuConflict);
     if (records) {
@@ -164,7 +187,7 @@ export class MemoryRows {
       }
       this.records=grouped;
     }
-    if (tasks||layout||folders||conflicts||records) this.listeners.forEach(fn=>notify.add(fn));
+    if (tasks||layout||folders||conflicts||records||extra.size) this.listeners.forEach(fn=>notify.add(fn));
     notify.forEach(fn=>fn());
   }
 }

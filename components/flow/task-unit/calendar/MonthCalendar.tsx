@@ -1,15 +1,27 @@
 import { useMemo, useRef } from 'react';
 import { addDays, weekday } from '../../../../lib/flow/task-unit/compute/dates';
 import { calendarIndex, groupTitle, isLate, monthGrid, shiftMonth } from '../../../../lib/flow/task-unit/compute/workspace';
+import { projectRepeats } from '../../../../lib/flow/task-unit/repeat/projection';
+import type { TuRepeat, TuOccurrence } from '../../../../lib/flow/task-unit/model/stage3';
 import type { TuFolder, TuTask } from '../../../../lib/flow/task-unit/model/types';
 import styles from '../today/TuToday.module.css';
 
-type Props={day:string; today:string; tasks:readonly TuTask[]; folder?:TuFolder; small?:boolean;
+type Props={day:string; today:string; tasks:readonly TuTask[]; folder?:TuFolder; small?:boolean; repeats?:readonly TuRepeat[]; occurrences?:readonly TuOccurrence[];
   select:(day:string)=>void; write?:(day:string)=>void};
-export function MonthCalendar({day,today,tasks,folder,small=false,select,write}:Props) {
+export function MonthCalendar({day,today,tasks,folder,small=false,repeats,occurrences,select,write}:Props) {
   const calendar=useRef<HTMLDivElement>(null);
   const index=useMemo(()=>calendarIndex(tasks,today,folder?.id??null),[tasks,today,folder]);
   const grid=useMemo(()=>monthGrid(day),[day]);
+  const marks=useMemo(()=>{
+    const days=new Map<string,Array<{id:string;title:string;status:string;late:boolean}>>();
+    for(const [date,rows] of index.days)days.set(date,rows.map(row=>({id:row.id,title:row.title,status:row.status,late:isLate(row,today)})));
+    if(repeats && occurrences)for(const row of projectRepeats(repeats,occurrences,grid[0],grid[grid.length-1],today)){
+      if(row.unit!=='day'||(folder&&row.repeat.folder_id!==folder.id))continue;
+      const rows=days.get(row.day)??[];
+      rows.push({id:row.repeat.id,title:row.title,status:row.status,late:row.status==='open'&&row.day<today});days.set(row.day,rows);
+    }
+    return days;
+  },[index,repeats,occurrences,grid,folder,today]);
   const start=folder?.source && tasks.filter(task=>task.folder_id===folder.id && !task.deleted_at && task.do_date)
     .reduce<string|null>((min,task)=>!min || task.do_date!<min?task.do_date:min,null);
   function key(event:React.KeyboardEvent<HTMLButtonElement>,date:string) {
@@ -27,7 +39,7 @@ export function MonthCalendar({day,today,tasks,folder,small=false,select,write}:
     <div className={styles.monthGrid}>
       {'월화수목금토일'.split('').map((label,i)=><span key={label} className={styles.weekday} data-weekday={i+1}>{label}</span>)}
       {grid.map(date=>{
-        const rows=index.days.get(date)??[];
+        const rows=marks.get(date)??[];
         return <button type="button" key={date} data-tu-calendar-date={date} data-tu-place="" data-tu-date={date} data-tu-unit="day"
           data-tu-folder-id={folder?.id} data-weekday={weekday(date)} data-other-month={date.slice(0,7)!==day.slice(0,7)}
           data-flow-span={!!(start && typeof start==='string' && folder?.end_date && date>=start && date<=folder.end_date)}
@@ -35,7 +47,7 @@ export function MonthCalendar({day,today,tasks,folder,small=false,select,write}:
           aria-current={date===today?'date':undefined} aria-pressed={day===date} tabIndex={day===date?0:-1}
           onClick={()=>select(date)} onKeyDown={event=>key(event,date)}>
           <span className={styles.number} data-due={index.due.has(date)}>{Number(date.slice(8))}</span>
-          <span className={styles.dots} aria-hidden="true">{rows.slice(0,3).map(row=><i key={row.id} data-status={row.status} data-late={isLate(row,today)} />)}
+          <span className={styles.dots} aria-hidden="true">{rows.slice(0,3).map(row=><i key={row.id} data-status={row.status} data-late={row.late} />)}
             {rows.length>3 && <small>+{rows.length-3}</small>}</span>
           {!small && <span className={styles.calendarTitles} aria-hidden="true">{rows.slice(0,rows.length>3?2:3).map(row=><span key={row.id}>{row.title}</span>)}
             {rows.length>3 && <small>+{rows.length-2}</small>}</span>}

@@ -14,3 +14,5 @@ export const newCmdId = () => 'cmd-' + uuid();
 export const newBatchId = () => 'batch-' + uuid();
 export const newDeviceId = () => 'device-' + uuid();
 export const newConflictId = () => 'conflict-' + uuid();
+export const newRepeatId = () => 'repeat-' + uuid();
+export const newMemoId = () => 'memo-' + uuid();

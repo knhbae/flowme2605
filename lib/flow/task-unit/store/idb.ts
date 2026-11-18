@@ -1,3 +1,4 @@
+import type { S3Effect,S3Kind,S3Row } from '../model/stage3';
 import type { TuBatch, TuCommand } from '../model/ops';
 import type { TuAccountMode, TuConflict, TuDayRecord, TuFolder, TuTask } from '../model/types';
 import type { TuHeldCommand } from '../model/store-port';
@@ -6,17 +7,18 @@ import type { ProgressEffect } from '../model/progress';
 import type { ResolutionEffect } from '../model/resolution';
 import type { TuSyncNotice } from '../model/store-port';
 
-export type Kind = 'task' | 'folder' | 'record' | 'conflict';
-export type RowValue = TuTask | TuFolder | TuDayRecord | TuConflict;
+export type Kind = 'task' | 'folder' | 'record' | 'conflict' | S3Kind;
+export type RowValue = TuTask | TuFolder | TuDayRecord | TuConflict | S3Row;
 export type StoredRow = { kind: Kind; id: string; value: RowValue; local: {server: RowValue | null} | null };
 export type Queued = TuCommand & {key: number; createdAt: number; batchId?: string; undoContext?:Inverse};
 export type Held = TuHeldCommand & {key: number};
 type MoveEntry={id:string;effect:TuMoveEffect};
 export type Inverse = {ops: TuCommand['ops']; edit?: string; move?: MoveEntry; moves?:MoveEntry[];
+  s3?:{opId:string;effect:S3Effect}[];
   progress?:{opId:string;id:string;device:string;effect:ProgressEffect}[];
   resolutions?:{opId:string;effect:ResolutionEffect}[]};
 export type Meta = {
-  deviceId: string; cursor: number; epoch: number; state: TuAccountMode; undo: Inverse[];
+  deviceId: string; cursor: number; purgeFloor?:number; epoch: number; state: TuAccountMode; undo: Inverse[];
   batch: TuBatch | null; serial: number; generation:number; stop: string | null; persisted: boolean | null;
   lease: {tab: string; until: number} | null;
   syncNotice?:TuSyncNotice;
@@ -40,7 +42,7 @@ function snapshot(data: Record<Table,unknown[]>): Snapshot {
   const s = emptySnapshot();
   for (const item of data.rows as (RowValue & Pick<StoredRow,'kind'|'id'|'local'>)[]) {
     const {kind,id,local,...columns}=item;
-    const value=(kind==='record'?columns:{...columns,id}) as RowValue;
+    const value=((kind==='record'||kind==='occurrence')?columns:{...columns,id}) as RowValue;
     s.rows.set(rowKey(kind,id),{kind,id,local,value});
   }
   for (const q of data.outbox as Queued[]) s.outbox.set(q.key,q);

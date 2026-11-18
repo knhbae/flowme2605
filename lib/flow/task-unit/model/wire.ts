@@ -89,9 +89,44 @@ const folderProperties = {color:nullable(oneOf(...TU_FOLDER_COLORS)),icon:nullab
   memo:nullable(str(TU_MEMO_LIMIT)),end_date:date,pinned:bool};
 const folderTitle:Check=v=>title(100,1)(v) && typeof v==='string' && !!v.trim();
 const when: Check = x => validGroup('when', x);
+const nonempty=(shape:Shape):Check=>v=>fields(v,{},shape) && Object.keys(v).length>0;
+const unique=(a:unknown[])=>new Set(a).size===a.length;
+const checklist:Check=v=>Array.isArray(v) && v.length<=500 && v.every(i=>fields(i,{id,title:title(TU_TITLE_LIMIT,1)})) && unique(v.map(i=>i.id));
+const freqDay=int(1,7);
+const rule:Check=v=>{
+  if(!object(v))return false;
+  const f={freq:oneOf('daily','weekdays','weekly','monthly','yearly')};
+  if(v.freq==='weekly')return fields(v,{...f,period_only:x=>x===true}) || fields(v,{...f,weekdays:x=>Array.isArray(x)&&x.length>0&&x.length<=7&&x.every(freqDay)&&unique(x)});
+  if(v.freq==='monthly')return fields(v,{...f,period_only:x=>x===true}) || fields(v,{...f,month_day:int(1,31)}) ||
+    fields(v,{...f,nth:x=>fields(x,{week:n=>n===-1||int(1,5)(n),weekday:freqDay})});
+  if(v.freq==='yearly')return fields(v,{...f,month:int(1,12),month_day:int(1,31)});
+  return fields(v,f);
+};
+const ends:Check=v=>fields(v,{kind:oneOf('none')}) || fields(v,{kind:oneOf('until'),date:isTuDate}) ||
+  fields(v,{kind:oneOf('count'),count:int(1,1000000)});
+const repeatRequired={title:title(TU_TITLE_LIMIT,1),start_date:isTuDate,rule,ends};
+const repeatOptional={memo:nullable(str(TU_MEMO_LIMIT)),folder_id:nullable(id),time:nullable(time),checklist,notify_off:bool};
+const repeatDraft:Check=v=>fields(v,repeatRequired,repeatOptional) && ((v.ends as Dict).kind!=='until' || String((v.ends as Dict).date)>=String(v.start_date));
+const occurrenceFields={status:oneOf('open','done','skipped','detached'),percent,time:nullable(time),title_snapshot:title(TU_TITLE_LIMIT,1),
+  done_on:date,done_item_ids:(x:unknown)=>Array.isArray(x)&&x.length<=500&&x.every(id)&&unique(x),detached_task_id:nullable(id),memo:nullable(str(TU_MEMO_LIMIT))};
+const memoFields={day:date,body:str(TU_MEMO_LIMIT),folder_id:nullable(id),sort_key:order};
+const clock:Check=x=>typeof x==='string'&&/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/.test(x);
+const settingsFields={displayName:title(100),notifications:nonempty({morning:bool,morningTime:clock,timed:bool,leadMinutes:int(0,1440),
+  evening:bool,eveningTime:clock,quiet:bool,quietFrom:clock,quietTo:clock})};
 export function isTuOp(x: unknown): x is TuOp {
   if (!object(x)) return false;
   switch (x.kind) {
+    case 'repeat.put':return fields(x,{...opHead,row:repeatDraft});
+    case 'repeat.split':return fields(x,{...opHead,base:nat,day:isTuDate,newId:id,row:repeatDraft});
+    case 'repeat.stop':return fields(x,{...opHead,base:nat,day:isTuDate});
+    case 'repeat.delete':case 'memo.delete':return fields(x,{...opHead,base:nat,deleteBatch:token});
+    case 'repeat.restore':case 'memo.restore':case 'trash.purge':return fields(x,opHead);
+    case 'occ.put':return fields(x,{...opHead,base:nat,day:isTuDate,value:nonempty({...occurrenceFields,item:v=>fields(v,{id,done:bool})})}) &&
+      !(Object.hasOwn(x.value as object,'item') && Object.hasOwn(x.value as object,'done_item_ids'));
+    case 'memo.put':return fields(x,{...opHead,row:v=>fields(v,{day:date,body:str(TU_MEMO_LIMIT)},{folder_id:nullable(id),sort_key:order})});
+    case 'memo.set':return fields(x,{...opHead,base:nat,value:nonempty(memoFields)});
+    case 'settings.set':return x.id==='account' && fields(x,{...opHead,base:nat,value:nonempty(settingsFields)});
+    case 'stage3.undo':return fields(x,{...opHead,undoOf:token});
     case 'task.put':
       return fields(x, {...opHead, row: row => fields(row, {title: title(TU_TITLE_LIMIT), do_unit: unit, sort_key: order},
         {memo: nullable(str(TU_MEMO_LIMIT)), parent_id: nullable(id), folder_id: nullable(id), do_date: date, do_time: nullable(time), due_date: date}) && validWhen(row)});
@@ -169,7 +204,12 @@ export function isTuConflict(x: unknown): x is TuConflict {
     kept: v => validGroup(x.grp, v), other: array(o => fields(o, {d: dev, t: millis, v: v => validGroup(x.grp, v)})),
     ext: jsonObject, resolved_at: nullable(stamp), resolution: nullable(oneOf('kept','other','both')), resolved_by: nullable(dev)});
 }
-const rows: Check = x => fields(x, {tasks: array(isTuTask), folders: array(isTuFolder), dayRecords: array(isTuDayRecord)});
+const dynamicGroups:Check=x=>object(x)&&Object.values(x).every(m=>fields(m,{s:nat,t:millis,d:dev}));
+const entity={...deletable,id,groups:dynamicGroups,ext:jsonObject,origin:json,delete_batch:nullable(token)};
+const rows: Check = x => fields(x, {tasks: array(isTuTask), folders: array(isTuFolder), dayRecords: array(isTuDayRecord)},{
+  repeats:array(r=>fields(r,{...entity,...repeatRequired,...repeatOptional,prev_repeat_id:nullable(id),stopped_on:date})),
+  occurrences:array(r=>fields(r,{...deletable,...occurrenceFields,repeat_id:id,day:isTuDate,at_ms:millis,device_id:dev,ext:jsonObject})),
+  dayMemos:array(r=>fields(r,{...entity,...memoFields})),preferences:array(r=>fields(r,{id:oneOf('account'),settings:jsonObject,seq:nat,updated_at:stamp}))});
 const conflicts = array(x => isTuConflict(x) && x.resolved_at === null);
 const results = array(r => fields(r, {opId: token, result: oneOf('applied','noop','conflict','kept-other','revived','rejected')},
   {reason: nullable(oneOf(...TU_REASONS)), conflictId: id}) && (r.result === 'rejected' ? r.reason != null : r.reason == null));

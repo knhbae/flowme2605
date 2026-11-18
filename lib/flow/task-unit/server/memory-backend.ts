@@ -1,3 +1,4 @@
+import { isStage3,type S3Effect,type S3Kind,type Stage3Tables,type S3Row,type TuPreferenceRow } from '../model/stage3';
 import { canonicalJson } from '../../integrated-poc/alpha-persistence/json';
 import { decide, type TuMoveEffect } from '../model/conflict';
 import type { ProgressEffect } from '../model/progress';
@@ -11,9 +12,10 @@ type Receipt = {
   payload: string; batchId: string; seq: number; answer: TuOpResult; entity: string;
   effect?: TuMoveEffect;
   progressEffect?:ProgressEffect;device?:string;undone?:boolean;
-  resolutionEffect?:ResolutionEffect;
+  resolutionEffect?:ResolutionEffect;s3Effect?:S3Effect;
 };
 type Account = {
+  floor:number;s3:Map<string,S3Row>;
   seq: number; tasks: Map<string, TuTask>; folders: Map<string, TuFolder>;
   records: Map<string, TuDayRecord>; conflicts: Map<string, TuConflict>; ops: Map<string, Receipt>;
 };
@@ -26,13 +28,36 @@ const openConflicts = (a: Account) => [...a.conflicts.values()].filter(c => c.re
   .sort((x, y) => x.seq - y.seq || textOrder(x.id, y.id));
 function copy(a: Account): Account {
   // decide returns replacement rows; shared row objects are never mutated.
-  return { seq: a.seq, tasks: new Map(a.tasks), folders: new Map(a.folders), records: new Map(a.records),
+  return { floor:a.floor,s3:new Map(a.s3),seq: a.seq, tasks: new Map(a.tasks), folders: new Map(a.folders), records: new Map(a.records),
     conflicts: new Map(a.conflicts), ops: new Map(a.ops) };
+}
+const s3Key=(kind:S3Kind,key:string)=>kind+':'+key;
+function purgeExpired(a:Account,now:number){
+  const expiry=now-30*86400000;
+  const expired=(r:{deleted_at:string|null})=>r.deleted_at!==null&&Date.parse(r.deleted_at)<expiry;
+  const tasks=new Set([...a.tasks.values()].filter(expired).map(r=>r.id));
+  // Legacy clients may have soft-deleted only the parent. Include every descendant and its records.
+  const children=new Map<string,string[]>();
+  for(const t of a.tasks.values())if(t.parent_id){const list=children.get(t.parent_id)??[];list.push(t.id);children.set(t.parent_id,list);}
+  for(const id of tasks)for(const child of children.get(id)??[])tasks.add(child);
+  let changed=false;
+  for(const id of tasks){a.tasks.delete(id);changed=true;}
+  for(const [k,r] of a.records)if(tasks.has(r.task_id)||expired(r)){a.records.delete(k);changed=true;}
+  for(const [k,f] of a.folders)if(expired(f)){a.folders.delete(k);changed=true;}
+  for(const [k,r] of a.s3)if('deleted_at' in r&&expired(r)){a.s3.delete(k);changed=true;}
+  for(const [k,c] of a.conflicts)if(tasks.has(c.entity_id)){a.conflicts.delete(k);changed=true;}
+  if(changed)a.floor=a.seq;
+  return changed;
 }
 function changes(a: Account, cursor: number): TuRows {
   const included = (row: {seq: number}) => row.seq > cursor && row.seq <= a.seq;
   const ordered = (x: TuTask | TuFolder, y: TuTask | TuFolder) => x.seq - y.seq || textOrder(x.id,y.id);
-  return { tasks: [...a.tasks.values()].filter(included).sort(ordered), folders: [...a.folders.values()].filter(included).sort(ordered),
+  const extras:Partial<TuRows>={};
+  for(const [kind,name] of [['repeat','repeats'],['occurrence','occurrences'],['dayMemo','dayMemos'],['preferences','preferences']] as const){
+    const list=[...a.s3].filter(([k,r])=>k.startsWith(kind+':')&&included(r)).sort((x,y)=>x[1].seq-y[1].seq||textOrder(x[0],y[0])).map(([,r])=>r);
+    if(list.length)Object.assign(extras,{[name]:list});
+  }
+  return { ...extras,tasks: [...a.tasks.values()].filter(included).sort(ordered), folders: [...a.folders.values()].filter(included).sort(ordered),
     dayRecords: [...a.records.values()].filter(included).sort((x,y) => x.seq - y.seq || textOrder(x.task_id,y.task_id) || textOrder(x.day,y.day)) };
 }
 function operation(a: Account, op: TuServerOp, batch: TuBatch<TuServerOp>, now: number): TuOpResult {
@@ -46,6 +71,8 @@ function operation(a: Account, op: TuServerOp, batch: TuBatch<TuServerOp>, now: 
   const decision = decide(a.tasks.get(op.kind === 'conflict.resolve' && conflict ? conflict.entity_id : op.id),
     op, batch.deviceId, now, conflict, {
       seq: ++a.seq, taskCount: a.tasks.size, folderCount: a.folders.size,
+      getS3:<K extends S3Kind>(kind:K,key:string)=>a.s3.get(s3Key(kind,key)) as Stage3Tables[K]|undefined,
+      getS3Effect:id=>{const r=a.ops.get(id);return r?.s3Effect?{effect:r.s3Effect,undone:r.undone}:undefined;},
       getTask: id => a.tasks.get(id), getFolder: id => a.folders.get(id), getRecord: (id, day) => a.records.get(recordKey(id, day)),
       folders:()=>a.folders.values(),tasks:()=>a.tasks.values(),
       getConflict:id=>a.conflicts.get(id),getOpenConflict:(id,grp)=>openConflicts(a).find(c=>c.entity_id===id && c.grp===grp),
@@ -62,9 +89,11 @@ function operation(a: Account, op: TuServerOp, batch: TuBatch<TuServerOp>, now: 
   const answer: TuOpResult = { opId: op.opId, result: decision.result, ...(decision.reason ? {reason: decision.reason} : {}),
     ...(decision.conflictId ? {conflictId: decision.conflictId} : {}) };
   if (decision.result === 'rejected') return answer;
+  if(op.kind==='trash.purge' && !purgeExpired(a,now))answer.result='noop';
+  for(const [i,change] of (decision.s3??[]).entries())a.s3.set(s3Key(change.kind,change.key),{...change.row,seq:i===0 && !decision.row?a.seq:++a.seq});
   if (decision.row) a.tasks.set(decision.row.id, decision.row);
   const related=decision.ancestors??[];
-  if(op.kind==='folder.delete'||op.kind==='folder.restore'||op.kind==='folder.set'){
+  if(op.kind==='task.delete'||op.kind==='task.restore'||op.kind==='folder.delete'||op.kind==='folder.restore'||op.kind==='folder.set'){
     for(const member of related.slice().sort((x,y)=>textOrder(x.id,y.id)))a.tasks.set(member.id,{...member,seq:++a.seq});
   } else for (const parent of related) a.tasks.set(parent.id,parent);
   if (decision.folder) a.folders.set(decision.folder.id, decision.folder);
@@ -74,13 +103,13 @@ function operation(a: Account, op: TuServerOp, batch: TuBatch<TuServerOp>, now: 
     const original = a.ops.get(decision.undoneOpId)!;
     a.ops.set(decision.undoneOpId, { ...original, effect: {...original.effect!, undone_by: op.opId} });
   }
-  const undone=decision.undoneProgress??decision.undoneResolution;
+  const undone=decision.undoneProgress??decision.undoneResolution??decision.undoneS3;
   if(undone){
     const prior=a.ops.get(undone)!;
     a.ops.set(undone,{...prior,undone:true});
   }
   a.ops.set(op.opId, {payload,batchId:batch.batchId,seq:a.seq,answer,entity:op.id,effect:decision.effect,
-    progressEffect:decision.progressEffect,resolutionEffect:decision.resolutionEffect,device:batch.deviceId});
+    s3Effect:decision.s3Effect,progressEffect:decision.progressEffect,resolutionEffect:decision.resolutionEffect,device:batch.deviceId});
   return answer;
 }
 
@@ -88,14 +117,14 @@ export class TuMemoryBackend {
   private readonly accounts = new Map<string, Account>();
   constructor(owners: readonly string[] = fixtures, private readonly now = Date.now) {
     for (const owner of owners) this.accounts.set(owner, {
-      seq: 0, tasks: new Map(), folders: new Map(), records: new Map(), conflicts: new Map(), ops: new Map(),
+      floor:0,s3:new Map(),seq: 0, tasks: new Map(), folders: new Map(), records: new Map(), conflicts: new Map(), ops: new Map(),
     });
   }
 
   handle(owner: string, req: TuRequest<TuServerOp>): TuOpenResult | TuPullResult | TuLookupResult | TuApplyResult {
     let account = this.accounts.get(owner);
     if (req.kind === 'open') return ok<TuOpenValue>({ exists: !!account, state: account ? 'moved' : 'legacy',
-      epoch: account ? epoch : 0, seq: account?.seq ?? 0, purgeFloor: 0, schemaVersion: 1, settings: {} });
+      epoch: account ? epoch : 0, seq: account?.seq ?? 0, purgeFloor:account?.floor??0,schemaVersion:1,settings:(account?.s3.get('preferences:account') as TuPreferenceRow|undefined)?.settings??{} });
     if (req.kind === 'lookup') {
       const receipts = [...(account?.ops.values() ?? [])].filter(r => r.batchId === req.batchId)
         .sort((a,b) => a.seq - b.seq || textOrder(a.answer.opId,b.answer.opId))
@@ -105,11 +134,10 @@ export class TuMemoryBackend {
     if (!account) return {ok:false, reason:'not-enabled'};
     if (req.kind === 'pull') {
       const rows = changes(account, req.cursor);
-      const ordered = [...rows.tasks, ...rows.folders, ...rows.dayRecords].map(r => r.seq).sort((a,b) => a-b);
+      const ordered = Object.values(rows).flat().map(r => r.seq).sort((a,b) => a-b);
       const next = ordered[req.max - 1] ?? account.seq;
-      return ok<TuPullValue>({ state: 'moved', epoch, seq: account.seq, next, done: next === account.seq, purgeFloor: 0,
-        rows: { tasks: rows.tasks.filter(r => r.seq <= next), folders: rows.folders.filter(r => r.seq <= next),
-          dayRecords: rows.dayRecords.filter(r => r.seq <= next) }, conflicts: openConflicts(account) });
+      return ok<TuPullValue>({ state: 'moved', epoch, seq: account.seq, next, done: next === account.seq, purgeFloor:account.floor,
+        rows:Object.fromEntries(Object.entries(rows).map(([k,list])=>[k,list.filter((r:{seq:number})=>r.seq<=next)])) as TuRows, conflicts: openConflicts(account) });
     }
     const { batch } = req;
     if (batch.epoch !== epoch) return {ok:false, reason:'epoch-mismatch'};
@@ -119,12 +147,14 @@ export class TuMemoryBackend {
       const draft = copy(account);
       const answers: TuOpResult[] = [];
       let reason: TuRejectReason | undefined;
+      const compound=cmd.ops.length>1 && cmd.ops.some(isStage3);
       for (const op of cmd.ops) {
         const answer = operation(draft, op, batch, now);
         if (answer.result === 'rejected') {
           reason = answer.reason ?? 'internal';
           break;
         }
+        if(compound && (answer.result==='kept-other'||answer.result==='conflict')){reason='exists';break;}
         answers.push(answer);
       }
       if (reason) {
@@ -142,7 +172,7 @@ export class TuMemoryBackend {
     }
     this.accounts.set(owner, account);
     const rows = changes(account, batch.cursor);
-    const pullNeeded = rows.tasks.length + rows.folders.length + rows.dayRecords.length > 500;
+    const pullNeeded = batch.cursor<account.floor || Object.values(rows).reduce((sum,v)=>sum+v.length,0)>500;
     return ok({epoch, seq: account.seq, results, changed: pullNeeded ? null : rows, pullNeeded, conflicts: openConflicts(account)});
   }
 }

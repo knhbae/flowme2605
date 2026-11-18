@@ -1,4 +1,6 @@
 import { addDays, daysBetween, periodEnd } from '../compute/dates';
+import { isStage3,type S3Effect,type S3Change } from './stage3';
+import { stage3Decision,type Stage3Context } from './stage3-decision';
 import { groupValue, isAskGroup } from './groups';
 import { newConflictId } from './ids';
 import { decideFolder } from './folders';
@@ -16,7 +18,7 @@ export type TuMoveEffect = {
   undone_by?: string;
 };
 export type TuPriorMove = { id: string; result: TuOutcome; effect: TuMoveEffect; device?:string };
-export type TuDecisionContext = {
+export type TuDecisionContext = Stage3Context & {
   seq?: number;
   getTask?: (id: string) => TuTask | undefined;
   getFolder?: (id: string) => TuFolder | undefined;
@@ -37,6 +39,7 @@ export type TuDecisionContext = {
 export type TuDecision = {
   result: TuOutcome; reason?: TuRejectReason; row?: TuTask; folder?: TuFolder;
   ancestors?: TuTask[]; conflict?: TuConflict; conflictId?: string; record?: TuDayRecord;
+  s3?:S3Change[];s3Effect?:S3Effect;undoneS3?:string;
   effect?: TuMoveEffect; undoneOpId?: string;
   progressEffect?:ProgressEffect; undoneProgress?:string;
   resolutionEffect?:ResolutionEffect; undoneResolution?:string;
@@ -70,6 +73,15 @@ function checkParent(id: string, parent: string | null, ctx: TuDecisionContext):
     if (!row) return 'parent-missing';
     parent = row.parent_id;
   }
+}
+function descendants(id:string,ctx:TuDecisionContext):TuTask[]{
+  const children=new Map<string,TuTask[]>();
+  for(const task of ctx.tasks?.()??[]){if(task.parent_id){const group=children.get(task.parent_id)??[];group.push(task);children.set(task.parent_id,group);}}
+  const out:TuTask[]=[],seen=new Set([id]),pending=[id];
+  for(let i=0;i<pending.length;i++)for(const child of children.get(pending[i])??[]){
+    if(!seen.has(child.id)){seen.add(child.id);out.push(child);pending.push(child.id);}
+  }
+  return out;
 }
 function taskFromPut(op: TuPutOp, mark: TuMark, stamp: string): TuTask {
   const r=op.row.parent_id ? {...op.row,do_unit:'none' as const,do_date:null,do_time:null,folder_id:null} : op.row;
@@ -111,6 +123,7 @@ export function decide(row: TuTask | undefined | null, op: TuOp, deviceId: strin
   const mark = { s: seq, t: Math.min(op.at, nowMs), d: deviceId };
   const stamp = new Date(nowMs).toISOString();
   const update = {seq, updated_at: stamp};
+  if(isStage3(op))return stage3Decision(op,mark,stamp,ctx);
   if(op.kind==='conflict.reopen')return reopenConflict(op,mark,stamp,ctx);
   if (op.kind === 'task.put') {
     if (!taskId.test(op.id)) return rejected('id');
@@ -161,7 +174,10 @@ export function decide(row: TuTask | undefined | null, op: TuOp, deviceId: strin
   if (op.kind === 'task.delete') {
     if (row.deleted_at !== null) return {result: 'noop'};
     if (Object.values(row.groups).some(g => changedByOther(g, op.base, deviceId))) return {result: 'kept-other'};
-    return {result: 'applied', row: {...row, deleted_at: stamp, delete_batch: op.deleteBatch, ...update}};
+    const members=descendants(row.id,ctx).filter(r=>!r.deleted_at);
+    if(members.some(r=>Object.values(r.groups).some(g=>changedByOther(g,op.base,deviceId))))return {result:'kept-other'};
+    const remove=(r:TuTask)=>({...r,deleted_at:stamp,delete_batch:op.deleteBatch,...update});
+    return {result:'applied',row:remove(row),ancestors:members.map(remove)};
   }
   if (op.kind === 'task.restore' && row.deleted_at === null) return {result: 'noop'};
   if (op.kind === 'task.set' && op.group === 'parent') {
@@ -172,7 +188,7 @@ export function decide(row: TuTask | undefined | null, op: TuOp, deviceId: strin
   if (op.kind === 'task.move' && op.today > addDays(stamp.slice(0,10), 1)) return rejected('today');
 
   const revive = (t: TuTask): TuTask => ({...t, deleted_at:null,delete_batch:null,
-    folder_id:t.folder_id && ctx.getFolder?.(t.folder_id)?.deleted_at ? null:t.folder_id,...update});
+    folder_id:t.folder_id && ctx.getFolder?.(t.folder_id)?.deleted_at!==null ? null:t.folder_id,...update});
   const ancestors: TuTask[] = [];
   let ancestor = row.parent_id ? ctx.getTask?.(row.parent_id) : undefined;
   const seen = new Set([row.id]);
@@ -189,7 +205,10 @@ export function decide(row: TuTask | undefined | null, op: TuOp, deviceId: strin
     if(!progress.row)return progress;
     return {...progress,result:revived?'revived':'applied',ancestors};
   }
-  if (op.kind === 'task.restore') return {result: 'applied', row: current, ...revival};
+  if (op.kind === 'task.restore'){
+    const members=descendants(row.id,ctx).filter(t=>t.deleted_at && row.delete_batch && t.delete_batch===row.delete_batch);
+    return {result:'applied',row:current,ancestors:[...ancestors,...members.map(revive)]};
+  }
 
   const group = op.kind === 'task.move' ? 'when' : op.group;
   const value = op.kind === 'task.move' ? op.to : op.value;

@@ -51,4 +51,7 @@ export type TuAccountState = TimeColumns & {
   migration_id: string | null; moved_at: string | null; return_until: string | null; settings: TuJsonObject;
 };
 export type TuOwned<Row> = Row & { owner_id: string };
-export type TuRows = { tasks: TuTask[]; folders: TuFolder[]; dayRecords: TuDayRecord[] };
+export type * from './stage3';
+export type TuRows = { tasks: TuTask[]; folders: TuFolder[]; dayRecords: TuDayRecord[];
+  repeats?:import('./stage3').TuRepeat[];occurrences?:import('./stage3').TuOccurrence[];
+  dayMemos?:import('./stage3').TuDayMemo[];preferences?:import('./stage3').TuPreferenceRow[] };

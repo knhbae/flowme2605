@@ -74,7 +74,11 @@ export function TuApp({config}: {config:AlphaAuthConfig|null}) {
   if (owner === null)
     return <main className={styles.gate}><a href="/alpha">FlowMe로 돌아가기</a></main>;
   if (!owner || screen.owner !== owner || screen.kind === 'loading') return <main className={styles.gate} role="status">할 일을 열고 있습니다.</main>;
-  if (screen.kind === 'ready') return <TuToday key={owner} store={screen.store} />;
+  if (screen.kind === 'ready') return <TuToday key={owner} store={screen.store} owner={owner} signOut={async()=>{
+    if(!config || currentOwner.current!==owner)throw Error('unsent');
+    const result=await getAlphaBrowserClient(config).auth.signOut({scope:'local'});
+    if(result.error)throw result.error;
+  }}/>;
   return <main className={styles.gate}><p>{screen.kind === 'closed' ? '이 계정은 새 화면을 쓰지 않습니다.' : '할 일을 열지 못했습니다.'}</p>
     {screen.kind === 'failed' && <button type="button" onClick={() => setRetry(n => n + 1)}>다시 시도</button>}
     <a href="/alpha">FlowMe로 돌아가기</a>

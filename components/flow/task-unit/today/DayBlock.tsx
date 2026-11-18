@@ -8,7 +8,7 @@ import styles from './TuToday.module.css';
 
 export type BlockOptions = {
   heading?: string; folderId?:string|null; showBlank?:boolean; flat?:boolean; showGroupMove?:boolean;
-  history?:readonly {title:string;record:TuDayRecord}[];
+  children?:React.ReactNode; history?:readonly {title:string;record:TuDayRecord}[];
 };
 export type RenderBlock = (block:TuDayBlock,options?:BlockOptions)=>React.ReactNode;
 type Props = BlockOptions & {
@@ -18,7 +18,7 @@ type Props = BlockOptions & {
   moveGroup:(ids:readonly string[])=>void;
 };
 export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId, onMemoClose, editing, heldIds,
-  conflicts, showHeld, choose, heading, folderId:scope=null, showBlank=true, flat=false, showGroupMove=false, moveGroup,history}: Props) {
+  conflicts, showHeld, choose, heading, folderId:scope=null, showBlank=true, flat=false, showGroupMove=false, moveGroup,children}: Props) {
   const {date} = block;
   const unit=block.unit ?? (date?'day':'none');
   const instance=useId();
@@ -71,6 +71,6 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
     {!flat && <h2 data-tu-place="" data-tu-unit={unit} data-tu-date={date??''} data-tu-folder-id={scope??undefined}
       aria-current={unit==='day' && date === today ? 'date' : undefined}>{unit==='day' && date===today && !heading?'오늘 · ':''}{dayName}</h2>}
     {group(block.unfiled, scope, groups)}
-    {history?.map(({title,record})=><p className={styles.history} key={record.task_id+'-'+record.day}>→ {title}{record.percent!==null?' · '+record.percent+'%까지 함':''}{record.memo?' · '+record.memo:''}</p>)}
+    {children}
   </section>;
 }

@@ -1,0 +1,145 @@
+import { addDays } from '../compute/dates';
+import { occurrencesBetween } from '../repeat/engine';
+import type { TuDecision,TuDecisionContext } from './conflict';
+import type { S3Change,S3Effect,S3Kind,S3Row,Stage3Op,Stage3Tables,TuDayMemo,TuOccurrence,TuPreferenceRow,TuRepeat,TuRepeatDraft } from './stage3';
+import { occurrenceKey } from './stage3';
+import type { TuJsonObject,TuMark } from './types';
+
+export type Stage3Context={
+  getS3?:<K extends S3Kind>(kind:K,key:string)=>Stage3Tables[K]|undefined;
+  getS3Effect?:(op:string)=>{effect:S3Effect;undone?:boolean}|undefined;
+};
+const uuid='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
+const validId=(prefix:string,id:string)=>new RegExp('^'+prefix+'-'+uuid+'$').test(id);
+const same=(a:unknown,b:unknown)=>JSON.stringify(a)===JSON.stringify(b);
+const systemKeys=new Set(['seq','created_at','updated_at','at_ms','device_id','groups']);
+function undoSettings(before:TuJsonObject,after:TuJsonObject,current:TuJsonObject,optimistic:boolean):TuJsonObject|null{
+  const next={...current};
+  for(const key of new Set([...Object.keys(before),...Object.keys(after)])){
+    if(same(before[key],after[key]))continue;
+    if(key==='notifications'){
+      const nested=undoSettings((before[key]??{}) as TuJsonObject,(after[key]??{}) as TuJsonObject,
+        (current[key]??{}) as TuJsonObject,optimistic);
+      if(!nested)return null;
+      if(Object.keys(nested).length || Object.hasOwn(before,key))next[key]=nested;else delete next[key];
+    }else{
+      if(!optimistic && !same(current[key],after[key]))return null;
+      if(Object.hasOwn(before,key))next[key]=before[key];else delete next[key];
+    }
+  }
+  return next;
+}
+export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisionContext):TuDecision{
+  const get=ctx.getS3,changes:S3Change[]=[];
+  const write=<K extends S3Kind>(kind:K,key:string,row:Stage3Tables[K])=>changes.push({kind,key,row});
+  const result=():TuDecision=>({result:'applied',s3:changes,s3Effect:{id:op.id,device:mark.d,entries:changes.map(c=>
+    ({kind:c.kind,key:c.key,before:get?.(c.kind,c.key)??null,after:c.row}))}});
+  const update={seq:mark.s,updated_at:stamp},created={...update,created_at:stamp,deleted_at:null};
+  const entity={...created,origin:null,ext:{},delete_batch:null,groups:{change:mark}};
+  const reject=(reason:'missing'|'exists'|'date'|'id'|'folder-missing'|'shape'|'undo-missing'|'limit'):TuDecision=>({result:'rejected',reason});
+  const folderOk=(id:string|null|undefined)=>!id||ctx.getFolder?.(id)?.deleted_at===null;
+  const guarded=(row:TuRepeat|TuDayMemo)=>'base' in op && row.seq>op.base && row.groups.change?.d!==mark.d;
+  const makeRepeat=(id:string,r:TuRepeatDraft,prev:string|null):TuRepeat=>({...entity,id,folder_id:null,memo:null,time:null,notify_off:false,checklist:[],
+    ...r,prev_repeat_id:prev,stopped_on:null});
+  if(op.kind==='trash.purge')return op.id==='account'?{result:'applied'}:reject('id');
+  if(op.kind==='stage3.undo'){
+    const saved=ctx.getS3Effect?.(op.undoOf);
+    if(!saved||saved.undone||saved.effect.device!==mark.d||saved.effect.id!==op.id)return reject('undo-missing');
+    for(const e of saved.effect.entries){
+      const current=get?.(e.kind,e.key);
+      if(!current)return reject('undo-missing');
+      if(e.kind==='preferences'){
+        const row=current as TuPreferenceRow;
+        const settings=undoSettings((e.before as TuPreferenceRow|null)?.settings??{},(e.after as TuPreferenceRow).settings,row.settings,!!ctx.optimistic);
+        if(!settings)return {result:'kept-other'};
+        write('preferences',e.key,{...row,...update,settings});continue;
+      }
+      if('settings' in current || 'settings' in e.after)return reject('undo-missing');
+      const keys=Object.keys(e.after).filter(k=>!systemKeys.has(k) && (!e.before || !same(Reflect.get(e.before,k),Reflect.get(e.after,k))));
+      if(!ctx.optimistic && keys.some(k=>!same(Reflect.get(current,k),Reflect.get(e.after,k))))return {result:'kept-other'};
+      let row:Exclude<S3Row,TuPreferenceRow>;
+      if(e.before)row={...current,...Object.fromEntries(keys.map(k=>[k,Reflect.get(e.before!,k)])),...update};
+      else row={...current,deleted_at:stamp,...update};
+      if('groups' in row)row={...row,groups:{...row.groups,change:mark}};
+      write(e.kind,e.key,row);
+    }
+    return {result:'applied',s3:changes,undoneS3:op.undoOf};
+  }
+  if(op.kind==='settings.set'){
+    const prior=get?.('preferences','account'),old=prior?.settings??{},nested=old.notifications as TuJsonObject|undefined;
+    const settings={...old,...op.value,...(op.value.notifications?{notifications:{...nested,...op.value.notifications}}:{})};
+    if(same(old,settings))return {result:'noop'};
+    write('preferences','account',{id:'account',settings,...update});return result();
+  }
+  if(op.kind==='memo.put'){
+    if(!validId('memo',op.id))return reject('id');
+    if(get?.('dayMemo',op.id))return reject('exists');
+    if(!folderOk(op.row.folder_id))return reject('folder-missing');
+    write('dayMemo',op.id,{...entity,id:op.id,folder_id:null,sort_key:'K',...op.row});return result();
+  }
+  if(op.kind==='memo.set'||op.kind==='memo.delete'||op.kind==='memo.restore'){
+    const old=get?.('dayMemo',op.id);if(!old)return reject('missing');
+    if(op.kind==='memo.delete' && old.deleted_at || op.kind==='memo.restore' && !old.deleted_at)return {result:'noop'};
+    if(op.kind==='memo.set' && !folderOk(op.value.folder_id))return reject('folder-missing');
+    if(op.kind==='memo.set' && !old.deleted_at && Object.entries(op.value).every(([k,v])=>same(Reflect.get(old,k),v)))return {result:'noop'};
+    // Preserve a stale author's body in their held command. The remote author keeps the committed body.
+    if(guarded(old))return reject('exists');
+    const row={...old,folder_id:folderOk(old.folder_id)?old.folder_id:null,...update,groups:{change:mark},
+      ...(op.kind==='memo.set'?op.value:{}),deleted_at:op.kind==='memo.delete'?stamp:null,delete_batch:op.kind==='memo.delete'?op.deleteBatch:null};
+    write('dayMemo',op.id,row);return result();
+  }
+  const old=get?.('repeat',op.id);
+  if(op.kind==='repeat.put'){
+    if(!validId('repeat',op.id))return reject('id');
+    if(old)return reject('exists');
+    if(!folderOk(op.row.folder_id))return reject('folder-missing');
+    write('repeat',op.id,makeRepeat(op.id,op.row,null));return result();
+  }
+  if(op.kind==='occ.put'){
+    const key=occurrenceKey(op.id,op.day),prev=get?.('occurrence',key);
+    if(!old && !prev)return reject('missing');
+    if((!prev || prev.deleted_at) && (!old||!occurrencesBetween(old,op.day,op.day).length))return reject('date');
+    const {item,...patch}=op.value;
+    if(prev?.status==='detached' && !prev.deleted_at && patch.detached_task_id && prev.detached_task_id!==patch.detached_task_id)return reject('exists');
+    if(old && (item && !old.checklist.some(i=>i.id===item.id) || patch.done_item_ids?.some(id=>!old.checklist.some(i=>i.id===id))))return reject('shape');
+    if(prev && !prev.deleted_at && prev.seq>op.base && prev.device_id!==mark.d && !item && prev.at_ms>mark.t)return {result:'kept-other'};
+    const row:TuOccurrence={...created,repeat_id:op.id,day:op.day,status:'open',percent:0,time:old?.time??null,title_snapshot:old?.title??'',
+      done_on:null,done_item_ids:[],detached_task_id:null,memo:old?.memo??null,ext:{},...(prev?.deleted_at?{}:prev),...patch,
+      at_ms:mark.t,device_id:mark.d,...update,deleted_at:null};
+    if(item)row.done_item_ids=item.done?Array.from(new Set([...row.done_item_ids,item.id])):row.done_item_ids.filter(id=>id!==item.id);
+    if(row.status==='done'){row.percent=100;row.done_on=patch.done_on??prev?.done_on??new Date(mark.t+9*3600000).toISOString().slice(0,10);}
+    else row.done_on=null;
+    if(row.status==='open' && patch.status==='open' && patch.percent===undefined && prev?.status==='done')row.percent=0;
+    if(item && old?.checklist.length){
+      row.percent=Math.round(100*row.done_item_ids.length/old.checklist.length);
+      row.status=row.percent===100?'done':'open';
+      row.done_on=row.status==='done'?(patch.done_on??prev?.done_on??new Date(mark.t+9*3600000).toISOString().slice(0,10)):null;
+    }
+    if(row.status==='detached' && !row.detached_task_id || row.detached_task_id && row.status!=='detached')return reject('shape');
+    const task=row.detached_task_id?ctx.getTask?.(row.detached_task_id):undefined;
+    if(row.detached_task_id && (!task || task.deleted_at || task.repeat_from && !same(task.repeat_from,{repeat_id:op.id,day:op.day})))return reject('missing');
+    write('occurrence',key,row);
+    return {...result(),...(task?{row:{...task,repeat_from:{repeat_id:op.id,day:op.day},...update}}:{})};
+  }
+  if(!old)return reject('missing');
+  if(op.kind==='repeat.restore' && !old.deleted_at || op.kind==='repeat.delete' && old.deleted_at)return {result:'noop'};
+  if(guarded(old))return reject('exists');
+  const version={...old,...update,groups:{change:mark}};
+  if(op.kind==='repeat.restore')write('repeat',op.id,{...version,deleted_at:null,delete_batch:null,folder_id:folderOk(old.folder_id)?old.folder_id:null});
+  if(op.kind==='repeat.delete')write('repeat',op.id,{...version,deleted_at:stamp,delete_batch:op.deleteBatch});
+  if(op.kind==='repeat.stop'||op.kind==='repeat.split'){
+    if(old.deleted_at || op.day<old.start_date)return reject('date');
+    if(op.kind==='repeat.stop'){
+      if(old.stopped_on && old.stopped_on<=op.day)return {result:'noop'};
+      write('repeat',op.id,{...version,stopped_on:op.day});
+    }else{
+      if(!validId('repeat',op.newId))return reject('id');
+      if(get?.('repeat',op.newId))return reject('exists');
+      if(op.row.start_date<op.day||!occurrencesBetween(old,op.day,op.day).length)return reject('date');
+      if(!folderOk(op.row.folder_id))return reject('folder-missing');
+      write('repeat',op.id,{...version,ends:{kind:'until',date:addDays(op.day,-1)},stopped_on:op.day});
+      write('repeat',op.newId,makeRepeat(op.newId,op.row,op.id));
+    }
+  }
+  return result();
+}

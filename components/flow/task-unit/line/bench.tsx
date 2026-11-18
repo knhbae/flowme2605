@@ -4,6 +4,7 @@ import { flushSync } from 'react-dom';
 import { decide } from '../../../../lib/flow/task-unit/model/conflict';
 import { newBatchId, newOpId } from '../../../../lib/flow/task-unit/model/ids';
 import { compareOrder, rekey } from '../../../../lib/flow/task-unit/model/sort-key';
+import { defaultPreferences } from '../../../../lib/flow/task-unit/model/stage3';
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import type { TuJournalEntry, TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuFolder, TuTask } from '../../../../lib/flow/task-unit/model/types';
@@ -23,6 +24,8 @@ function benchStore(count: number): TuStore {
   const listeners = new Set<() => void>();
   const lineListeners = new Map<string, Set<() => void>>();
   let snapshot: readonly TuTask[] = [];
+  let folderSnapshot:readonly TuFolder[]=[];
+  const empty:readonly never[]=[];
   let seq = 0;
   function apply(ops: readonly TuOp[]) {
     const touched = new Set<string>();
@@ -33,7 +36,7 @@ function benchStore(count: number): TuStore {
       const change = decide(old, op, deviceId, now, null, {seq: ++seq,
         getTask: id => rows.get(id), getFolder: id => folders.get(id)});
       if (change.row) { rows.set(op.id, change.row); touched.add(op.id); }
-      if (change.folder) folders.set(op.id, change.folder);
+      if (change.folder) { folders.set(op.id, change.folder); folderSnapshot=[...folders.values()]; }
       if (op.kind !== 'task.set' || op.group !== 'title') structure = true;
     }
     if (structure) snapshot = [...rows.values()].filter(row => !row.deleted_at).sort(compareOrder);
@@ -53,8 +56,10 @@ function benchStore(count: number): TuStore {
   const set = (id: string) => ({id, opId: newOpId(), at: Date.now(), base: rows.get(id)?.seq ?? 0});
   const store: TuStore = {
     deviceId, readOnly: false, getTask: id => rows.get(id), getTasks: () => snapshot,
-    getDayRecords: () => [], getFolders: () => [...folders.values()], getConflicts: () => [],
-    getStatus: () => ({state: journal.size ? 'saving' : 'saved', count: journal.size}), getHeld: () => [],getSyncNotice:()=>null,
+    getDayRecords: () => empty, getFolders: () => folderSnapshot, getConflicts: () => empty,
+    getRepeats:()=>empty,getOccurrences:()=>empty,getDayMemos:()=>empty,getSettings:()=>defaultPreferences,getHasUnsent:()=>journal.size>0,
+    async updateSettings(){},async putDayMemo(){},async updateDayMemo(){},async deleteDayMemo(){},async restoreDayMemo(){},async purgeExpired(){},
+    getStatus: () => ({state: journal.size ? 'saving' : 'saved', count: journal.size}), getHeld: () => empty,getSyncNotice:()=>null,
     subscribeTask(id, notify) {
       const subscribers = lineListeners.get(id) ?? new Set();
       subscribers.add(notify); lineListeners.set(id, subscribers);

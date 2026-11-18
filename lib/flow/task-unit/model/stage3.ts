@@ -1,0 +1,46 @@
+import { notificationDefaults,notificationPreferences } from '../compute/notification-plan';
+import type { TuJson, TuJsonObject, TuMark } from './types';
+
+export type TuRepeatRule = {
+  freq:'daily'|'weekdays'|'weekly'|'monthly'|'yearly'; weekdays?:number[]; month_day?:number;
+  nth?:{week:number;weekday:number}; month?:number; period_only?:boolean;
+};
+export type TuRepeatEnd = {kind:'none'}|{kind:'until';date:string}|{kind:'count';count:number};
+export type TuRepeatDraft={
+  title:string; memo?:string|null; folder_id?:string|null; time?:string|null;
+  checklist?:{id:string;title:string}[];rule:TuRepeatRule;start_date:string;ends:TuRepeatEnd;notify_off?:boolean;
+};
+type Version={seq:number;created_at:string;updated_at:string;deleted_at:string|null};
+type Entity=Version & {id:string;ext:TuJsonObject;delete_batch:string|null;origin:TuJson;groups:Record<string,TuMark>};
+export type TuRepeat=Entity & Required<TuRepeatDraft> & {stopped_on:string|null;prev_repeat_id:string|null};
+export type TuOccurrence=Version & {repeat_id:string;day:string;status:'open'|'done'|'skipped'|'detached';percent:number;
+  time:string|null;done_on:string|null;title_snapshot:string;done_item_ids:string[];detached_task_id:string|null;memo:string|null;
+  ext:TuJsonObject;at_ms:number;device_id:string};
+export type TuDayMemoDraft={day:string|null;body:string;folder_id?:string|null;sort_key?:string};
+export type TuDayMemo=Entity & Required<TuDayMemoDraft>;
+export type TuNotifications={morning:boolean;morningTime:string;timed:boolean;leadMinutes:number;evening:boolean;
+  eveningTime:string;quiet:boolean;quietFrom:string;quietTo:string};
+export type TuPreferences={displayName:string;notifications:TuNotifications};
+export type TuSettingsPatch={displayName?:string;notifications?:Partial<TuNotifications>};
+export const defaultPreferences:TuPreferences={displayName:'',notifications:notificationDefaults};
+export type TuPreferenceRow={id:'account';settings:TuJsonObject;seq:number;updated_at:string};
+export function preferences(view?:TuPreferenceRow):TuPreferences{
+  const data=view?.settings;
+  return {displayName:typeof data?.displayName==='string'?data.displayName:'',
+    notifications:notificationPreferences(data?.notifications)};
+}
+export type OccPatch=Partial<Pick<TuOccurrence,'status'|'percent'|'time'|'done_on'|'title_snapshot'|'done_item_ids'|'detached_task_id'|'memo'>> &
+  {item?:{id:string;done:boolean}};
+type Command<K extends string,V=unknown>={kind:K;opId:string;id:string;at:number} & V;
+export type Stage3Op=Command<'repeat.put',{row:TuRepeatDraft}>|Command<'repeat.split',{base:number;day:string;newId:string;row:TuRepeatDraft}>|
+  Command<'repeat.stop',{base:number;day:string}>|Command<'repeat.delete',{base:number;deleteBatch:string}>|Command<'repeat.restore'>|
+  Command<'occ.put',{base:number;day:string;value:OccPatch}>|Command<'memo.put',{row:TuDayMemoDraft}>|
+  Command<'memo.set',{base:number;value:Partial<TuDayMemoDraft>}>|Command<'memo.delete',{base:number;deleteBatch:string}>|Command<'memo.restore'>|
+  Command<'settings.set',{base:number;value:TuSettingsPatch}>|Command<'stage3.undo',{undoOf:string}>|Command<'trash.purge'>;
+export type Stage3Tables={repeat:TuRepeat;occurrence:TuOccurrence;dayMemo:TuDayMemo;preferences:TuPreferenceRow};
+export type S3Kind=keyof Stage3Tables;
+export type S3Row=Stage3Tables[S3Kind];
+export type S3Change={kind:S3Kind;key:string;row:S3Row};
+export type S3Effect={id:string;device:string;entries:{kind:S3Kind;key:string;before:S3Row|null;after:S3Row}[]};
+export const occurrenceKey=(id:string,day:string)=>id+'|'+day;
+export const isStage3=(op:{kind:string}):op is Stage3Op=>/^(repeat\.|occ\.|memo\.|settings\.|stage3\.|trash\.)/.test(op.kind);

@@ -136,5 +136,5 @@ export function keepPending(s:Snapshot,reason:string,now:number,previousEpoch=fa
 export function freshOps(ops:readonly TuOp[], now:number): TuOp[] {
   const ids = new Map(ops.map(op=>[op.opId,newOpId()]));
   return ops.map(op=>({...op,opId:ids.get(op.opId)!,at:now,
-    ...((op.kind==='task.move'||op.kind==='record.put'||op.kind==='conflict.reopen') && op.undoOf && ids.has(op.undoOf) ? {undoOf:ids.get(op.undoOf)!} : {})}));
+    ...((op.kind==='task.move'||op.kind==='record.put'||op.kind==='conflict.reopen'||op.kind==='stage3.undo') && op.undoOf && ids.has(op.undoOf) ? {undoOf:ids.get(op.undoOf)!} : {})}));
 }

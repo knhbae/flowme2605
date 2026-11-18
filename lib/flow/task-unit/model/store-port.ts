@@ -1,3 +1,4 @@
+import type { TuDayMemo,TuDayMemoDraft,TuOccurrence,TuRepeat,TuPreferences,TuSettingsPatch } from './stage3';
 import type { TuFolderPatch, TuOp, TuPutRow } from './ops';
 import type { TuConflict, TuDayRecord, TuFolder, TuTask, TuUnit, TuWhen } from './types';
 
@@ -36,6 +37,17 @@ export interface TuStore {
   getFolders(): readonly TuFolder[];
   getConflicts(): readonly TuConflict[];
   getDayRecords(taskId: string): readonly TuDayRecord[];
+  getRepeats():readonly TuRepeat[];
+  getOccurrences():readonly TuOccurrence[];
+  getDayMemos():readonly TuDayMemo[];
+  getSettings():TuPreferences;
+  getHasUnsent():boolean;
+  updateSettings(value:TuSettingsPatch):Promise<void>;
+  putDayMemo(id:string,row:TuDayMemoDraft):Promise<void>;
+  updateDayMemo(id:string,body:string,expectedBase?:number):Promise<void>;
+  deleteDayMemo(id:string):Promise<void>;
+  restoreDayMemo(id:string):Promise<void>;
+  purgeExpired():Promise<void>;
   getStatus(): TuSaveStatus;
   getSyncNotice(): TuSyncNotice|null;
   /** Commands and original values for the save-status sheet. subscribeStatus covers these changes. */

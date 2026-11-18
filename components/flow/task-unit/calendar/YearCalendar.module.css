@@ -1,0 +1,7 @@
+.year{min-width:0;flex:1;overflow:auto;padding:12px;color:var(--flowme-text,#20241f)}
+.year header{display:flex;align-items:center;justify-content:space-between}
+.year header button,.months button{min-height:44px;color:inherit;background:var(--surface,#fff);border:1px solid var(--line,#dfe4df);border-radius:8px}
+.year header button{min-width:44px}.months{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.months button{padding:10px;text-align:start;display:flex;flex-direction:column;align-items:flex-start;gap:3px;overflow-wrap:anywhere}
+.months small,.months span{font-size:13px}.months small{color:var(--flowme-text-secondary,#526153)}
+@media(min-width:700px){.months{grid-template-columns:repeat(4,minmax(0,1fr))}}

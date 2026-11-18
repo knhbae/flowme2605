@@ -3,7 +3,7 @@ import type { TuRows } from '../model/types';
 import { isTuApplyResult, isTuLookupResult, isTuOpenResult, isTuPullResult, type TuOpenValue, type TuRequest } from '../model/wire';
 import type { Snapshot, WriteKind } from './idb';
 import { completeReceipt, holdRejected, keepPending, nextBatch, supersedeHeld } from './outbox';
-import { rebuild } from './memory-store';
+import { putValue,rebuild } from './memory-store';
 
 export type TuTransport = (request:TuRequest)=>Promise<unknown>;
 type Port = {read:()=>Promise<Snapshot>; write:(kind:WriteKind,edit:(s:Snapshot)=>void)=>Promise<Snapshot>;
@@ -15,13 +15,16 @@ class AuthenticationRequired extends Error {}
 export function resetGeneration(s:Snapshot,epoch:number,reason:string,now:number) {
   keepPending(s,reason,now,true);
   for(const [id,h] of s.held) if(!h.previousEpoch)s.held.set(id,{...h,previousEpoch:true});
-  s.rows.clear();s.meta.cursor=0;s.meta.epoch=epoch;s.meta.generation++;s.meta.undo=[];s.meta.stop=null;
+  s.rows.clear();s.meta.cursor=0;s.meta.epoch=epoch;s.meta.generation++;s.meta.purgeFloor=0;s.meta.undo=[];s.meta.stop=null;
 }
 export function acceptOpen(s:Snapshot,opened:TuOpenValue,now:number) {
-  if (s.meta.epoch && (s.meta.epoch !== opened.epoch || opened.purgeFloor > s.meta.cursor)) {
+  if (s.meta.epoch && (s.meta.epoch !== opened.epoch || opened.purgeFloor > Math.max(s.meta.cursor,s.meta.purgeFloor??0))) {
     resetGeneration(s,opened.epoch,'epoch-mismatch',now);
   }
+  s.meta.purgeFloor=opened.purgeFloor;
   if (opened.exists && opened.state === 'moved') {
+    if((Object.hasOwn(opened.settings,'displayName') || Object.hasOwn(opened.settings,'notifications')) && !s.rows.has('preferences:account'))
+      putValue(s,'preferences','account',{id:'account',settings:opened.settings,seq:0,updated_at:new Date(now).toISOString()},false);
     // Older candidates put authentication failures in held. Reuse the
     // original operation IDs even if the previous response was lost.
     for (const [id,h] of s.held) {
@@ -117,13 +120,14 @@ export class Sender {
       let retry=false;
       await this.p.write(ack?'ack':'pull',s=>{
         // A new generation begins at zero. A nonzero purge floor is already known on the second page attempt.
-        if(v.epoch!==s.meta.epoch || (v.purgeFloor>s.meta.cursor && !(s.meta.cursor===0 && s.rows.size===0 && !s.outbox.size))) {
-          resetGeneration(s,v.epoch,'epoch-mismatch',this.p.now());retry=true;return;
+        if(v.epoch!==s.meta.epoch || (v.purgeFloor>Math.max(s.meta.cursor,s.meta.purgeFloor??0) && !(s.meta.cursor===0 && s.rows.size===0 && !s.outbox.size))) {
+          if(ack && v.epoch===s.meta.epoch && s.meta.batch?.batchId===ack.batch.batchId)acknowledge(s,ack.batch,ack.results,this.p.now());
+          resetGeneration(s,v.epoch,'epoch-mismatch',this.p.now());s.meta.purgeFloor=v.purgeFloor;retry=true;return;
         }
         if(s.meta.cursor!==current.meta.cursor){retry=true;return;}
         if(ack && v.done && s.meta.batch?.batchId===ack.batch.batchId) acknowledge(s,ack.batch,ack.results,this.p.now());
         rebuild(s,v.rows,v.conflicts,this.p.now());
-        s.meta.cursor=v.next;s.meta.state=v.state;
+        s.meta.cursor=v.next;s.meta.purgeFloor=v.purgeFloor;s.meta.state=v.state;
       });
       if(retry){ack=undefined;continue;}
       if(v.done)return;

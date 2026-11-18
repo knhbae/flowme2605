@@ -7,6 +7,13 @@ import { calendarIndex, getBlock, groupTitle, periodStart, rootCount, shortDay, 
 import { activeHeldOps, type TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuConflict, TuDayRecord } from '../../../../lib/flow/task-unit/model/types';
 import { TaskActionsProvider, useTaskActions } from '../actions/TaskActions';
+import { RepeatList } from '../repeat/RepeatList';
+import { projectRepeats } from '../../../../lib/flow/task-unit/repeat/projection';
+import type { NoticeRow } from '../../../../lib/flow/task-unit/compute/notification-plan';
+import { SearchSheet,CompletedSheet,TrashSheet,AccountSheet,highlightDailyTarget,type DailyTarget } from '../daily/DailyScreens';
+import { OverduePanel,useOverdue,DayHistory } from '../daily/OverduePanel';
+import { DayMemo } from '../calendar/DayMemo';
+import { NotificationSettings } from '../settings/NotificationSettings';
 import { MonthCalendar } from '../calendar/MonthCalendar';
 import { CalendarView } from '../calendar/CalendarView';
 import { FoldersView } from '../folders/FoldersView';
@@ -19,16 +26,21 @@ import { preserveAnchor, scrollToDay } from './scroll-anchor';
 import styles from './TuToday.module.css';
 
 type Tab='today'|'calendar'|'folders';
-type Panel='week'|'month'|'other';
+type Panel='overdue'|'week'|'month'|'other';
 type Pin={id:string;group:LineGroup;sort_key?:string};
 const tabs:Record<Tab,string>={today:'오늘',calendar:'캘린더',folders:'폴더'};
 const periodNames:Record<PeriodUnit,string>={week:'이번 주 안에',month:'이번 달 안에',year:'올해 안에'};
-export function TuToday({store}:{store:TuStore}) {
-  return <TaskActionsProvider store={store}><Workspace store={store}/></TaskActionsProvider>;
+type WorkspaceProps={store:TuStore;owner:string;signOut:()=>Promise<void>};
+type Sheet='search'|'completed'|'trash'|'account'|'notifications';
+export function TuToday(props:WorkspaceProps) {
+  return <TaskActionsProvider store={props.store}><Workspace {...props}/></TaskActionsProvider>;
 }
-function Workspace({store}:{store:TuStore}) {
+function Workspace({store,owner,signOut}:WorkspaceProps) {
   const tasks=useSyncExternalStore(store.subscribe,store.getTasks,store.getTasks);
   const folders=useSyncExternalStore(store.subscribe,store.getFolders,store.getFolders);
+  const repeats=useSyncExternalStore(store.subscribe,store.getRepeats,store.getRepeats);
+  const occurrences=useSyncExternalStore(store.subscribe,store.getOccurrences,store.getOccurrences);
+  const dayMemos=useSyncExternalStore(store.subscribe,store.getDayMemos,store.getDayMemos);
   const conflicts=useSyncExternalStore(store.subscribe,store.getConflicts,store.getConflicts);
   const held=useSyncExternalStore(store.subscribeStatus,store.getHeld,store.getHeld);
   const syncNotice=useSyncExternalStore(store.subscribeStatus,store.getSyncNotice,store.getSyncNotice);
@@ -39,6 +51,19 @@ function Workspace({store}:{store:TuStore}) {
   const [pin,setPin]=useState<Pin|null>(null),[conflictId,setConflictId]=useState<string|null>(null);
   const [menuBlock,setMenuBlock]=useState<string|null>(null);
   const [saveOpen,setSaveOpen]=useState(false),[settings,setSettings]=useState(false),[noticeSeen,setNoticeSeen]=useState('');
+  const [sheet,setSheet]=useState<Sheet|null>(null);
+  const overdue=useOverdue(store,today);
+  const memosByDay=useMemo(()=>{
+    const groups=new Map<string|null,(typeof dayMemos)[number][]>();
+    for(const memo of dayMemos)if(!memo.deleted_at){const list=groups.get(memo.day)??[];list.push(memo);groups.set(memo.day,list);}
+    return groups;
+  },[dayMemos]);
+  const notificationRows=useMemo<readonly NoticeRow[]>(()=>{
+    if(sheet!=='notifications')return [];
+    const virtual=projectRepeats(repeats,occurrences,today,addDays(today,1),today).filter(item=>item.status==='open');
+    return [...tasks,...virtual.map(item=>({id:item.repeat.id,title:item.title,parent_id:null,status:'open' as const,
+      do_unit:item.unit,do_date:item.day,do_time:item.time,due_date:null,notify_off:item.repeat.notify_off,deleted_at:null}))];
+  },[sheet,tasks,repeats,occurrences,today]);
   const [wide,setWide]=useState(false),[desktop,setDesktop]=useState(false);
   const [editingSide,setEditingSide]=useState(false),[editingDrawer,setEditingDrawer]=useState(false);
   const [editingLongPeriod,setEditingLongPeriod]=useState(false);
@@ -97,7 +122,13 @@ function Workspace({store}:{store:TuStore}) {
   const render:RenderBlock=(block,options={})=><DayBlock key={(block.unit??'day')+'/'+block.date+'/'+(options.folderId??'')}
     {...options} {...{block,store,today,editing,heldIds}} conflicts={issueMap}
     childOf={actions.childOf} memoId={actions.memoId} menuBlock={menuBlock} menu={(id,instance)=>{setMenuBlock(instance);actions.openMenu(id);}} moveGroup={actions.moveGroup}
-    onMemoClose={actions.closeMemo} showHeld={()=>setSaveOpen(true)} choose={setConflictId}/>;
+    onMemoClose={actions.closeMemo} showHeld={()=>setSaveOpen(true)} choose={setConflictId}>
+      {!options.flat && tab!=='folders' && block.date && block.unit!=='none' && block.unit!=='year' && <RepeatList store={store} from={block.date} to={block.date} unit={block.unit??'day'} folderId={options.folderId}/>}
+      {!options.flat && (block.unit==='day'||block.unit==='none') && (memosByDay.get(block.date)??[])
+        .filter(memo=>options.folderId===undefined || memo.folder_id===options.folderId)
+        .map(memo=><DayMemo key={memo.id} store={store} owner={owner} row={memo}/>)}
+      {options.history && block.date && <DayHistory entries={options.history} today={today} day={block.date}/>}
+    </DayBlock>;
   const weekDue=useMemo(()=>{
     const start=startOfWeek(viewDay),end=addDays(start,6);
     return tasks.filter(row=>!row.parent_id && !row.deleted_at && row.status==='open' && row.due_date && row.due_date>=start && row.due_date<=end &&
@@ -119,6 +150,15 @@ function Workspace({store}:{store:TuStore}) {
     if(next==='folders' && tab==='folders')setFolderId(null);
   }
   const openFolder=useCallback((id:string|null)=>{setFolderId(id);setTab('folders');},[]);
+  function go(target:DailyTarget){
+    setSheet(null);setSettings(false);
+    if(target.kind==='folder')openFolder(target.id);
+    else if(target.day && target.unit==='day')jump(target.day);
+    else if(target.day){jump(target.day);setPanel(target.unit==='week'?'week':target.unit==='month'?'month':'other');}
+    else if(target.folderId)openFolder(target.folderId);
+    else {jump(today);setPanel('other');}
+    highlightDailyTarget(target);
+  }
   const period=(unit:PeriodUnit,ref:string=viewDay)=>getBlock(projected,unit,periodStart(unit,ref));
   const none=getBlock(projected,'none',null);
   const weekRows=rootCount(period('week'))+weekDue.length,monthRows=rootCount(period('month')),otherRows=rootCount(period('year'))+rootCount(none);
@@ -142,13 +182,16 @@ function Workspace({store}:{store:TuStore}) {
   }
   useEffect(()=>{
     const key=(event:KeyboardEvent)=>{
-      if(event.key==='Escape'){setSettings(false);setSaveOpen(false);setConflictId(null);setPanel(null);}
+      if(wide && (event.ctrlKey||event.metaKey) && !event.isComposing && event.key.toLowerCase()==='k'){
+        event.preventDefault();setSettings(false);setSheet('search');return;
+      }
+      if(event.key==='Escape'){setSheet(null);setSettings(false);setSaveOpen(false);setConflictId(null);setPanel(null);}
       if(event.defaultPrevented || event.isComposing || event.key.toLowerCase()!=='z' || !(event.ctrlKey||event.metaKey) || event.altKey || event.shiftKey)return;
       if(event.target instanceof HTMLElement && event.target.closest('input, textarea, [contenteditable="true"], [role="dialog"]'))return;
       event.preventDefault();if(!store.readOnly)void store.undo();
     };
     window.addEventListener('keydown',key);return()=>window.removeEventListener('keydown',key);
-  },[store]);
+  },[store,wide]);
   useLayoutEffect(()=>{
     if(!settings && !saveOpen && !conflict)return;
     const sheet=app.current?.querySelector<HTMLElement>('[role="dialog"]');
@@ -161,11 +204,12 @@ function Workspace({store}:{store:TuStore}) {
   },[settings,saveOpen,conflict]);
   function nav() {return (Object.keys(tabs) as Tab[]).map(key=><button type="button" key={key} data-tu-tab={key} aria-current={tab===key?'page':undefined} onClick={()=>navigate(key)}>{tabs[key]}</button>);}
   const panelButtons:[Panel,string,number][]=[
-    ['week',periodStart('week',viewDay)===periodStart('week',today)?'이번 주':shortDay(periodStart('week',viewDay))+' 주',weekRows],
+    ['overdue','밀린 일',overdue.total],['week',periodStart('week',viewDay)===periodStart('week',today)?'이번 주':shortDay(periodStart('week',viewDay))+' 주',weekRows],
     ['month',periodStart('month',viewDay)===periodStart('month',today)?'이번 달':Number(viewDay.slice(5,7))+'월',monthRows],['other','그 밖',otherRows]];
   const syncVisible=syncNotice && syncNotice.id!==noticeSeen;
   return <main ref={app} className={styles.workspace} data-tu-workspace="">
     <nav className={styles.rail} aria-label="화면 이동">{nav()}
+      {wide && <button type="button" onClick={()=>setSheet('search')}>검색</button>}
       <div className={styles.railFolders}>{folders.filter(row=>!row.deleted_at).map(row=><button type="button" key={row.id} data-tu-folder-target={row.id} onClick={()=>openFolder(row.id)}>
         <FolderIcon icon={row.icon} color={row.color} size={18}/>{row.title}</button>)}</div>
       <button type="button" className={styles.railSettings} onClick={()=>setSettings(true)}>설정</button></nav>
@@ -185,26 +229,41 @@ function Workspace({store}:{store:TuStore}) {
       {tab==='today' && <>{(!desktop || editingDrawer) && panel && <section className={styles.periodDrawer} data-tu-pane="" aria-label="기간 목록"
         onFocusCapture={e=>setEditingDrawer(e.target instanceof HTMLTextAreaElement)}
         onBlurCapture={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node|null))setEditingDrawer(false);}}>
-        {panel==='week'?weekDetails():panel==='month'?periodPanel('month'):<>{periodPanel('year')}{render(none)}</>}</section>}
+        {panel==='overdue'?<OverduePanel store={store} today={today} model={overdue}/>:panel==='week'?weekDetails():panel==='month'?periodPanel('month'):<>{periodPanel('year')}{render(none)}</>}</section>}
         <div ref={view} className={styles.viewport} data-tu-scroll="days" onScroll={extend}>
           {fixedDays.map(date=><Fragment key={date}>{(['year','month','week'] as const).filter(unit=>periodStart(unit,date)===date).map(unit=>
             <div key={unit}>{render(getBlock(projected,unit,date))}</div>)}
             {render(getBlock(projected,'day',date),{showGroupMove:true,history:history.get(date)})}</Fragment>)}
         </div></>}
-      {tab==='calendar' && <CalendarView {...{day,today,tasks,folders}} select={setDay} blocks={projected} render={render}/>}
-      {tab==='folders' && <FoldersView {...{store,folders,tasks,wide}} day={today} blocks={native} selected={folderId} open={openFolder} render={render}/>}
+      {tab==='calendar' && <CalendarView {...{day,today,tasks,folders,repeats,occurrences}} select={setDay} blocks={projected} render={render}/>}
+      {tab==='folders' && <FoldersView search={()=>setSheet('search')} {...{store,folders,tasks,wide}} day={today} blocks={native} selected={folderId} open={openFolder} render={render}/>}
     </div>
     {(wide && (desktop || tab==='today') || editingSide) && <aside className={styles.rightPane} data-tu-pane="" aria-label="기간별 할 일"
       data-keep-editor={editingSide}
       onFocusCapture={e=>{setEditingSide(e.target instanceof HTMLTextAreaElement);setEditingLongPeriod(!!(e.target instanceof HTMLTextAreaElement && e.target.closest('[data-tu-long-periods]')));}}
       onBlurCapture={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node|null)){setEditingSide(false);setEditingLongPeriod(false);}}}>
-      <MonthCalendar day={viewDay} today={today} tasks={tasks} select={jump} small/>
-      {weekDetails()}{periodPanel('month')}{(desktop || editingLongPeriod) && <div data-tu-long-periods="">{periodPanel('year')}{render(none)}</div>}
+      <MonthCalendar day={viewDay} {...{today,repeats,occurrences}} tasks={tasks} select={jump} small/>
+      {desktop && overdue.total>0 && <OverduePanel store={store} today={today} model={overdue}/>}{weekDetails()}{periodPanel('month')}{(desktop || editingLongPeriod) && <div data-tu-long-periods="">{periodPanel('year')}{render(none)}</div>}
     </aside>}
     <nav className={styles.bottomNav} aria-label="탭">{nav()}</nav>
     {conflict && <ConflictPick store={store} conflict={conflict} close={()=>setConflictId(null)}/>}
+    {sheet==='search' && <SearchSheet store={store} go={go} close={()=>setSheet(null)}/>}
+    {sheet==='completed' && <CompletedSheet store={store} today={today} go={go} close={()=>setSheet(null)}/>}
+    {sheet==='trash' && <TrashSheet store={store} today={today} close={()=>setSheet(null)}/>}
+    {sheet==='account' && <AccountSheet store={store} signOut={signOut} close={()=>setSheet(null)}/>}
+    {sheet==='notifications' && <NotificationSettings store={store} owner={owner} day={today} rows={notificationRows} overdue={overdue.total} close={()=>setSheet(null)}
+      open={item=>{setSheet(null);jump(item.targetDay);if(item.kind==='morning' && !desktop && overdue.total)setPanel('overdue');
+        if(item.taskId)highlightDailyTarget({kind:repeats.some(row=>row.id===item.taskId)?'repeat':'task',id:item.taskId,day:item.targetDay,unit:'day',folderId:null});
+        else requestAnimationFrame(()=>{
+          const area=app.current;if(!area)return;
+          const elements=item.kind==='morning'?[...area.querySelectorAll<HTMLElement>('[aria-label="밀린 일"]'),
+            ...tasks.filter(task=>task.due_date===today && task.status==='open' && !task.deleted_at).flatMap(task=>Array.from(area.querySelectorAll<HTMLElement>('[data-tu-line="'+CSS.escape(task.id)+'"]')))]:
+            Array.from(area.querySelectorAll<HTMLElement>('[data-tu-day="'+item.targetDay+'"] h2'));
+          for(const el of elements)if(el.getClientRects().length)el.animate([{backgroundColor:'var(--flowme-border)'},{backgroundColor:'transparent'}],1100);
+        });
+      }}/>}
     {settings && <div className={styles.overlay} onClick={()=>setSettings(false)}><section className={styles.sheet} role="dialog" aria-label="설정" onClick={e=>e.stopPropagation()}>
-      <h2>설정</h2><button type="button" onClick={()=>{setSettings(false);setSaveOpen(true);}}>저장 상태</button><a href="/alpha">FlowMe로 돌아가기</a>
+      <h2>설정</h2>{([['account','내 계정'],['notifications','알림 설정'],['completed','끝낸 일'],['trash','복구함']] as const).map(([key,name])=><button type="button" key={key} onClick={()=>{setSettings(false);setSheet(key);}}>{name}</button>)}<button type="button" onClick={()=>{setSettings(false);setSaveOpen(true);}}>저장 상태</button><a href="/alpha">FlowMe로 돌아가기</a>
       <button type="button" onClick={()=>setSettings(false)}>닫기</button></section></div>}
   </main>;
 }

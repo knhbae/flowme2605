@@ -1,0 +1,101 @@
+import { checkCommand } from '../actions/commands';
+import { inheritedPlacement } from '../actions/placement';
+import { addDays, localToday, weekday } from '../compute/dates';
+import { newBatchId,newOpId,newRepeatId,newTaskId } from '../model/ids';
+import { TU_TITLE_LIMIT,clipTuText } from '../model/limits';
+import type { TuOp } from '../model/ops';
+import type { TuConsumedInput, TuPlace, TuStore } from '../model/store-port';
+import type { TuOccurrence,TuRepeat,TuRepeatDraft,TuRepeatEnd,TuRepeatRule,TuWhen } from '../model/types';
+import { compareOrder,keyBetween,rekey } from '../model/sort-key';
+import { occurrenceCountThrough, repeatUnit } from './engine';
+
+type OccValue=Extract<TuOp,{kind:'occ.put'}>['value'];
+export function validateRepeatDraft(draft:TuRepeatDraft){
+  if(!draft.title.trim() || /[\r\n]/.test(draft.title) || clipTuText(draft.title,TU_TITLE_LIMIT)!==draft.title)
+    throw new RangeError('제목은 한 줄에 2,000자까지 적을 수 있습니다.');
+  if((draft.checklist?.length??0)>500)throw new RangeError('반복 하나에는 하위 할 일을 500개까지 넣을 수 있습니다.');
+  if(draft.checklist?.some(i=>!i.title.trim() || /[\r\n]/.test(i.title) || clipTuText(i.title,TU_TITLE_LIMIT)!==i.title))
+    throw new RangeError('하위 할 일 제목은 한 줄에 2,000자까지 적을 수 있습니다.');
+  if(draft.ends.kind==='count' && (!Number.isSafeInteger(draft.ends.count)||draft.ends.count<1||draft.ends.count>1000000))
+    throw new RangeError('반복 횟수는 1번에서 1,000,000번까지 정할 수 있습니다.');
+}
+const head=(id:string)=>({id,opId:newOpId(),at:Date.now()});
+export const occurrenceOf=(store:TuStore,id:string,day:string)=>store.getOccurrences().find(o=>o.repeat_id===id && o.day===day && !o.deleted_at);
+export function getDraft(repeat:TuRepeat):TuRepeatDraft{
+  return {title:repeat.title,folder_id:repeat.folder_id,memo:repeat.memo,time:repeat.time,checklist:repeat.checklist.map(c=>({...c})),
+    rule:repeat.rule,start_date:repeat.start_date,ends:repeat.ends,notify_off:repeat.notify_off};
+}
+export function remainingEnd(repeat:TuRepeat,day:string):TuRepeatEnd{
+  if(repeat.ends.kind!=='count')return repeat.ends;
+  const elapsed=day>repeat.start_date?occurrenceCountThrough(repeat,addDays(day,-1)):0;
+  return {kind:'count',count:Math.max(1,repeat.ends.count-elapsed)};
+}
+export function draftFromLine(store:TuStore,id:string,title:string,place:TuPlace,today=localToday()):TuRepeatDraft{
+  if(!title.trim())throw new RangeError('먼저 할 일을 적어 주세요.');
+  const row=store.getTask(id);if(row?.parent_id || place.parent_id)throw new RangeError('상위 할 일에서 반복을 정해 주세요.');
+  const start=place.do_date && place.do_date>today?place.do_date:today;
+  const children=store.getTasks().filter(t=>t.parent_id===id && !t.deleted_at).sort(compareOrder);
+  return {title,folder_id:place.folder_id,time:place.do_time??null,memo:row?.memo??null,
+    checklist:children.map(t=>({id:t.id,title:t.title})),rule:{freq:'daily'},ends:{kind:'none'},
+    start_date:start,notify_off:row?.notify_off??false};
+}
+export function createFromLine(store:TuStore,id:string,row:TuRepeatDraft,input?:TuConsumedInput){
+  validateRepeatDraft(row);
+  const task=store.getTask(id);
+  const ops:TuOp[]=[{...head(newRepeatId()),kind:'repeat.put',row}];
+  if(task && !task.deleted_at)ops.push({...head(id),kind:'task.delete',base:task.seq,deleteBatch:newBatchId()});
+  return store.commitOps(checkCommand(ops),input);
+}
+export function splitSeries(store:TuStore,repeat:TuRepeat,cut:string,row:TuRepeatDraft){
+  validateRepeatDraft(row);
+  if(row.start_date<cut)throw new RangeError('이번부터 바꿀 때는 고른 회차 이후의 날짜를 골라 주세요.');
+  return store.commitOps(checkCommand([{...head(repeat.id),kind:'repeat.split',base:repeat.seq,day:cut,newId:newRepeatId(),row}]));
+}
+export function stopSeries(store:TuStore,repeat:TuRepeat,day:string,today=localToday()){
+  return store.commitOps([{...head(repeat.id),kind:'repeat.stop',base:repeat.seq,day:day>today?day:today}]);
+}
+export function setOccurrence(store:TuStore,repeat:TuRepeat,day:string,value:OccValue){
+  if(value.title_snapshot!==undefined && (!value.title_snapshot.trim() || /[\r\n]/.test(value.title_snapshot) ||
+    clipTuText(value.title_snapshot,TU_TITLE_LIMIT)!==value.title_snapshot))throw new RangeError('제목은 한 줄에 2,000자까지 적을 수 있습니다.');
+  const old=occurrenceOf(store,repeat.id,day);
+  const patch=value.status==='done'?{...value,done_on:value.done_on??old?.done_on??localToday()}:
+    value.status==='open'?{...value,done_on:null}:value.item?.done?{...value,done_on:localToday()}:value;
+  return store.commitOps([{...head(repeat.id),kind:'occ.put',day,base:old?.seq??0,value:patch}]);
+}
+export function detachOps(store:TuStore,repeat:TuRepeat,day:string,when:TuWhen,occurrence=occurrenceOf(store,repeat.id,day)):TuOp[]{
+  if(occurrence?.status==='detached')throw new RangeError('이미 따로 옮긴 회차입니다.');
+  const id=newTaskId(),peers=store.getTasks().filter(t=>!t.deleted_at && !t.parent_id && t.folder_id===repeat.folder_id &&
+    t.do_unit===when.do_unit && t.do_date===when.do_date).sort(compareOrder);
+  const sort_key=keyBetween(peers.at(-1)?.sort_key??null,null,store.deviceId.slice(-2));
+  if(!sort_key)throw new RangeError('그 자리에 줄을 더 넣을 수 없습니다.');
+  const ops:TuOp[]=[{...head(id),kind:'task.put',row:{title:occurrence?.title_snapshot??repeat.title,memo:occurrence?occurrence.memo:repeat.memo,
+    folder_id:repeat.folder_id,sort_key,...when}}];
+  if(repeat.notify_off)ops.push({...head(id),kind:'task.set',group:'notify',base:0,value:{notify_off:true}});
+  const keys=rekey(repeat.checklist.length);
+  for(const [index,item] of repeat.checklist.entries()){
+    const child=newTaskId();
+    ops.push({...head(child),kind:'task.put',row:{title:item.title,parent_id:id,sort_key:keys[index],...inheritedPlacement}});
+    if(occurrence?.done_item_ids.includes(item.id))ops.push({...head(child),kind:'task.set',group:'done',base:0,value:{status:'done',percent:100,done_on:null}});
+  }
+  if(occurrence && (occurrence.percent || occurrence.status!=='open'))ops.push({...head(id),kind:'task.set',group:'done',base:0,
+    value:{status:occurrence.status==='done'?'done':occurrence.status==='skipped'?'skipped':'open',percent:occurrence.percent,done_on:occurrence.status==='done'?occurrence.done_on??day:null}});
+  ops.push({...head(repeat.id),kind:'occ.put',base:occurrence?.seq??0,day,value:{status:'detached',detached_task_id:id}});
+  return checkCommand(ops);
+}
+export function detachOccurrence(store:TuStore,repeat:TuRepeat,day:string,when:TuWhen,occurrence?:TuOccurrence){
+  return store.commitOps(detachOps(store,repeat,day,when,occurrence));
+}
+export function shiftedRule(rule:TuRepeatRule,original:string,dest:string):TuRepeatRule{
+  if(rule.freq==='weekly' && !rule.period_only){
+    return {...rule,weekdays:[...new Set([...(rule.weekdays??[]).filter(d=>d!==weekday(original)),weekday(dest)])].sort((a,b)=>a-b)};
+  }
+  if(rule.freq==='monthly' && !rule.period_only){
+    const n=Number(dest.slice(8));
+    return rule.nth?{freq:'monthly',nth:{week:n>28?-1:Math.ceil(n/7),weekday:weekday(dest)}}:{freq:'monthly',month_day:n};
+  }
+  if(rule.freq==='yearly')return {freq:'yearly',month:Number(dest.slice(5,7)),month_day:Number(dest.slice(8))};
+  return rule;
+}
+export function whenFor(repeat:TuRepeat,day:string,time:string|null):TuWhen{
+  const do_unit=repeatUnit(repeat.rule);return {do_unit,do_date:day,do_time:do_unit==='day'?time:null};
+}

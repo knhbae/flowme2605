@@ -1,0 +1,101 @@
+import { useMemo, useState, useSyncExternalStore } from 'react';
+import { checkCommand } from '../../../../lib/flow/task-unit/actions/commands';
+import { nextOverdueWhen, overdueItem, overdueList, overdueMoveOps, type OverdueItem } from '../../../../lib/flow/task-unit/compute/overdue';
+import { groupTitle, shortDay } from '../../../../lib/flow/task-unit/compute/workspace';
+import { newOpId } from '../../../../lib/flow/task-unit/model/ids';
+import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
+import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
+import type { TuDayRecord, TuOccurrence, TuWhen } from '../../../../lib/flow/task-unit/model/types';
+import { detachOps } from '../../../../lib/flow/task-unit/repeat/commands';
+import { latestMissed, repeatUnit } from '../../../../lib/flow/task-unit/repeat/engine';
+import { DateSheet } from '../line/DateSheet';
+import styles from './Daily.module.css';
+
+export function useOverdue(store:TuStore,today:string) {
+  const tasks=useSyncExternalStore(store.subscribe,store.getTasks,store.getTasks);
+  const repeats=useSyncExternalStore(store.subscribe,store.getRepeats,store.getRepeats);
+  const occurrences=useSyncExternalStore(store.subscribe,store.getOccurrences,store.getOccurrences);
+  return useMemo(()=>{
+    const byRule=new Map<string,TuOccurrence[]>();
+    for(const occ of occurrences)if(!occ.deleted_at){
+      const group=byRule.get(occ.repeat_id)??[];group.push(occ);byRule.set(occ.repeat_id,group);
+    }
+    const missed:OverdueItem[]=[];
+    for(const repeat of repeats)if(!repeat.deleted_at){
+      const rows=byRule.get(repeat.id)??[],day=latestMissed(repeat,rows,today);
+      if(day){
+        const item=overdueItem({id:repeat.id,title:rows.find(row=>row.day===day)?.title_snapshot??repeat.title,
+          do_date:day,do_unit:repeatUnit(repeat.rule),due_date:null,postpone_count:0},today,'repeat');
+        if(item)missed.push(item);
+      }
+    }
+    return overdueList(tasks,today,missed);
+  },[tasks,repeats,occurrences,today]);
+}
+export function OverduePanel({store,today,model}:{store:TuStore;today:string;model:ReturnType<typeof useOverdue>}) {
+  const [older,setOlder]=useState(false),[menu,setMenu]=useState<string|null>(null),[picker,setPicker]=useState<string|null>(null);
+  const [busy,setBusy]=useState(false),[notice,setNotice]=useState(''),[undo,setUndo]=useState(false);
+  function changes(item:OverdueItem,when:TuWhen):TuOp[]{
+    if(item.kind==='repeat'){
+      const repeat=store.getRepeats().find(row=>row.id===item.id && !row.deleted_at);
+      if(!repeat || !item.date)return [];
+      return detachOps(store,repeat,item.date,when);
+    }
+    const row=store.getTask(item.id);
+    return row && !row.deleted_at && row.status==='open'?overdueMoveOps(row,when,today):[];
+  }
+  function timeOf(item:OverdueItem) {
+    if(item.kind==='task')return store.getTask(item.id)?.do_time??null;
+    return store.getOccurrences().find(o=>o.repeat_id===item.id && o.day===item.date)?.time??store.getRepeats().find(r=>r.id===item.id)?.time??null;
+  }
+  async function run(build:()=>TuOp[],message:string){
+    if(busy || store.readOnly)return;
+    setBusy(true);setNotice('');setUndo(false);
+    try {
+      const ops=build();
+      if(ops.length){await store.commitOps(checkCommand(ops));setNotice(message);setUndo(true);}
+      setMenu(null);setPicker(null);
+    }catch(error){setNotice(error instanceof RangeError?error.message:'변경을 저장하지 못했습니다.');}finally{setBusy(false);}
+  }
+  function entry(item:OverdueItem) {
+    const id=item.kind+item.id,primary=nextOverdueWhen(item,today);
+    if(primary.do_unit==='day')primary.do_time=timeOf(item);
+    const label={day:'오늘로',week:'이번 주로',month:'이번 달로',year:'올해로',none:'날짜 없이 두기'}[primary.do_unit];
+    return <div key={id} className={styles.row}><div>{item.title}<small>{[
+      item.kind==='repeat'?'놓친 회차':null,item.deadlineLate?'마감 지남':null,item.lateDays?item.lateDays+'일 밀림':null,
+      item.postponed>=2?item.postponed+'번 미룸':null].filter(Boolean).join(' · ')}</small></div>
+      <div className={styles.actions}><button type="button" disabled={busy||store.readOnly} onClick={()=>void run(()=>changes(item,primary),'하는 때를 바꿨습니다.')}>{label}</button>
+        <button type="button" aria-label={item.title+' 밀린 일 메뉴'} aria-expanded={menu===id} disabled={store.readOnly || busy} onClick={()=>{setMenu(menu===id?null:id);setPicker(null);}}>…</button></div>
+      {menu===id && <div className={styles.rowControls}><button type="button" onClick={()=>setPicker(picker===id?null:id)}>날짜 정하기</button>
+        <button type="button" disabled={busy} onClick={()=>void run(()=>changes(item,{do_unit:'none',do_date:null,do_time:null}),'날짜 없이 두었습니다.')}>날짜 없이 두기</button>
+        <button type="button" disabled={busy} onClick={()=>void run(()=>{
+          const head={id:item.id,opId:newOpId(),at:Date.now()};
+          if(item.kind==='repeat' && item.date){
+            const occurrence=store.getOccurrences().find(row=>row.repeat_id===item.id && row.day===item.date);
+            return [{...head,kind:'occ.put',day:item.date,base:occurrence?.seq??0,value:{status:'skipped'}}];
+          }
+          const row=store.getTask(item.id);return row?[{...head,kind:'task.set',group:'done',base:row.seq,value:{status:'skipped',percent:0,done_on:null}}]:[];
+        },'안 하기로 했습니다.')}>안 하기</button></div>}
+      {menu===id && picker===id && <DateSheet value={item.date} when={{do_unit:item.unit,do_date:item.date,do_time:timeOf(item)}}
+        chooseWhen={when=>void run(()=>changes(item,when),'하는 때를 바꿨습니다.')}/>}
+    </div>;
+  }
+  return <section className={styles.overdue} aria-label="밀린 일"><h2>밀린 일 {model.total}개</h2>
+    {model.items.length>1 && <button type="button" disabled={busy||store.readOnly} onClick={()=>void run(()=>
+      model.items.flatMap(item=>changes(item,{do_unit:'day',do_date:today,do_time:timeOf(item)})),'밀린 일을 오늘로 옮겼습니다.')}>밀린 일을 모두 오늘로</button>}
+    {model.items.map(entry)}
+    {!!model.older.length && <><button type="button" aria-expanded={older} onClick={()=>setOlder(!older)}>오래 밀린 일 {model.older.length}개</button>{older && model.older.map(entry)}</>}
+    {notice && <p role="status">{notice} {undo && <button type="button" disabled={store.readOnly} onClick={()=>{setUndo(false);void store.undo().then(()=>setNotice('되돌렸습니다.'),()=>setNotice('되돌리지 못했습니다.'));}}>되돌리기</button>}</p>}
+  </section>;
+}
+export function DayHistory({entries,today,day}:{entries:readonly {title:string;record:TuDayRecord}[];today:string;day:string}) {
+  if(day>=today)return null;
+  const delayed=entries.filter(({record})=>!record.deleted_at && record.moved_unit!==null && !(record.percent && record.percent>0) && !record.late_days);
+  const other=entries.filter(entry=>!entry.record.deleted_at && !delayed.includes(entry));
+  const destination=(r:TuDayRecord)=>r.moved_to? r.moved_unit==='day'?shortDay(r.moved_to):groupTitle(r.moved_unit??'day',r.moved_to):'날짜 없음';
+  return <div className={styles.history}>{other.map(({title,record})=><p key={record.task_id}>→ {title}
+    {record.percent!==null && (record.percent>0 || !record.moved_unit)?' · '+record.percent+'%까지 함':record.moved_unit?' → '+destination(record):''}
+    {record.late_days?' ('+record.late_days+'일 밀린 뒤)':''}{record.memo?' · '+record.memo:''}</p>)}
+    {!!delayed.length && <details><summary>이날 미룬 일 {delayed.length}</summary>{delayed.map(({title,record})=><p key={record.task_id}>{title} → {destination(record)}</p>)}</details>}
+  </div>;
+}

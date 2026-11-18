@@ -1,0 +1,41 @@
+import { useEffect, useState } from 'react';
+import { notificationPlan,type NotificationPreferences,type NoticePreview,type NoticeRow } from '../../../../lib/flow/task-unit/compute/notification-plan';
+import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
+import styles from './Settings.module.css';
+
+type Props={store:TuStore;owner:string;day:string;rows:readonly NoticeRow[];overdue:number;close:()=>void;open:(item:NoticePreview)=>void};
+export function NotificationSettings({store,owner,day,rows,overdue,close,open}:Props){
+  const [prefs,setPrefs]=useState<NotificationPreferences>(()=>({...store.getSettings().notifications}));
+  const deviceKey='flowme:tu:notifications:'+owner+':'+store.deviceId;
+  const [device,setDevice]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState('');
+  useEffect(()=>{try{setDevice(localStorage.getItem(deviceKey)==='on');}catch{/* Device choice can remain off. */}},[deviceKey]);
+  const preview=notificationPlan(day,rows,overdue,prefs);
+  function change<K extends keyof NotificationPreferences>(key:K,value:NotificationPreferences[K]){setPrefs(old=>({...old,[key]:value}));}
+  async function save(event:React.FormEvent){
+    event.preventDefault();if(busy||store.readOnly)return;setBusy(true);setError('');
+    try{
+      await store.updateSettings({notifications:prefs});
+      try{localStorage.setItem(deviceKey,device?'on':'off');}catch{setError('알림 시각을 저장했습니다. 이 기기에서 받을지 선택한 값은 저장하지 못했습니다.');return;}
+      close();
+    }catch{setError('알림 설정을 저장하지 못했습니다. 고른 값을 확인하고 다시 시도해 주세요.');}
+    finally{setBusy(false);}
+  }
+  const toggle=(key:'morning'|'timed'|'evening'|'quiet',label:string)=><label><input type="checkbox" checked={prefs[key]} onChange={e=>change(key,e.target.checked)}/>{label}</label>;
+  const clock=(key:'morningTime'|'eveningTime'|'quietFrom'|'quietTo',label:string)=><label>{label}<input type="time" required value={prefs[key]} onChange={e=>change(key,e.target.value)}/></label>;
+  return <div className={styles.overlay}><form role="dialog" aria-modal="true" aria-label="알림 설정" className={styles.sheet} onSubmit={save}>
+    <h2>알림 설정</h2>
+    <fieldset disabled={store.readOnly||busy}><legend>계정의 알림</legend>
+      {toggle('morning','아침 요약')}{prefs.morning&&clock('morningTime','아침 요약 시각')}
+      {toggle('timed','시간이 정해진 할 일')}{prefs.timed&&<label>미리 알릴 시간<select value={prefs.leadMinutes} onChange={e=>change('leadMinutes',Number(e.target.value))}>
+        {[...new Set([0,5,10,15,30,60,prefs.leadMinutes])].sort((a,b)=>a-b).map(m=><option key={m} value={m}>{m?m+'분 전':'시작할 때'}</option>)}</select></label>}
+      {toggle('evening','저녁 알림')}{prefs.evening&&clock('eveningTime','저녁 알림 시각')}
+      {toggle('quiet','알리지 않는 시간')}{prefs.quiet&&<>{clock('quietFrom','시작 시각')}{clock('quietTo','끝 시각')}</>}
+    </fieldset>
+    <label><input type="checkbox" checked={device} onChange={e=>setDevice(e.target.checked)}/>이 기기에서 받기</label>
+    <section aria-label="오늘 알림 미리 보기"><h3>오늘 알림 미리 보기</h3>
+      {preview.length?preview.map(item=><button type="button" key={item.kind+(item.taskId??'')} onClick={()=>open(item)}>{item.time} · {item.text}</button>):<p>오늘 예정된 알림이 없습니다.</p>}
+    </section>
+    {error&&<p role="alert">{error}</p>}
+    <div className={styles.controls}><button type="submit" disabled={store.readOnly||busy}>저장</button><button type="button" onClick={close}>닫기</button></div>
+  </form></div>;
+}

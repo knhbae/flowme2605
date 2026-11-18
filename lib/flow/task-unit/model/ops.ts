@@ -23,7 +23,7 @@ export type TuFolderOp = TuFolderPutOp | (OpHead<'folder.set'> & {base:number;va
 export type TuRecordOp = OpHead<'record.put'> & {base:number;day:string;percent:number;undoOf?:string};
 export type TuResolveOp = OpHead<'conflict.resolve'> & { choose: 'kept' | 'other' | 'both'; otherDevice?: string; copyId?:string };
 export type TuReopenOp=OpHead<'conflict.reopen'> & {undoOf:string};
-export type TuOp = TuPutOp | TuSetOp | TuMoveOp | TuDeleteOp | TuRestoreOp | TuFolderOp | TuResolveOp | TuRecordOp | TuReopenOp;
+export type TuOp = TuPutOp | TuSetOp | TuMoveOp | TuDeleteOp | TuRestoreOp | TuFolderOp | TuResolveOp | TuRecordOp | TuReopenOp | import('./stage3').Stage3Op;
 export type TuCommand<Op = TuOp> = { cmdId: string; ops: Op[] };
 export type TuBatch<Op = TuOp> = {
   schema: 'flowme-tu-batch/1'; epoch: number; deviceId: string; batchId: string; cursor: number;

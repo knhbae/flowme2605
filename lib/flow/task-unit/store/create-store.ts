@@ -1,3 +1,4 @@
+import { isStage3 } from '../model/stage3';
 import { groupValue } from '../model/groups';
 import { newCmdId, newDeviceId, newOpId, newTaskId } from '../model/ids';
 import { clipTuText, TU_TITLE_LIMIT } from '../model/limits';
@@ -90,6 +91,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
   const initialNotice=snapshot.meta.syncNotice?.id;
   let notice=snapshot.meta.syncNotice?.id===initialNotice?null:snapshot.meta.syncNotice??null;
   const auto=options.autoSync!==false;
+  let unsent=false;
   const refreshStatus=()=>{
     const nextHeld=[...snapshot.held.values()];
     const changedHeld=!equal(held,nextHeld);
@@ -100,7 +102,9 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     const nextNotice=snapshot.meta.syncNotice?.id===initialNotice?null:snapshot.meta.syncNotice??null;
     const noticeChanged=notice?.id!==nextNotice?.id;
     if(noticeChanged)notice=nextNotice;
-    if(!equal(status,next)||changedHeld||noticeChanged){status=next;listeners.forEach(fn=>fn());}
+    const nextUnsent=!!(snapshot.outbox.size||journal.entries().size||pending.size||nextHeld.some(h=>h.source||activeHeldOps(h).length)||writeFailed||journal.failed);
+    const changedUnsent=nextUnsent!==unsent;unsent=nextUnsent;
+    if(!equal(status,next)||changedHeld||noticeChanged||changedUnsent){status=next;listeners.forEach(fn=>fn());}
   };
   const show=(s:Snapshot,remote:boolean,owned?:ReadonlySet<string>)=>{
     if(closed)return;
@@ -261,6 +265,13 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     get deviceId(){return snapshot.meta.deviceId;},get readOnly(){return !writable();},
     getTask:memory.getTask,getTasks:memory.getTasks,getFolders:memory.getFolders,getDayRecords:memory.getDayRecords,
     getConflicts:memory.getConflicts,subscribe:memory.subscribe,subscribeTask:memory.subscribeTask,
+    getHasUnsent:()=>unsent,getRepeats:memory.getRepeats,getOccurrences:memory.getOccurrences,getDayMemos:memory.getDayMemos,getSettings:memory.getSettings,
+    updateSettings:value=>commit([{...head('account'),kind:'settings.set',base:snapshot.meta.cursor,value}]),
+    putDayMemo:(id,row)=>commit([{...head(id),kind:'memo.put',row}]),
+    updateDayMemo:(id,body,expectedBase)=>commit([{...head(id),kind:'memo.set',base:expectedBase??snapshot.meta.cursor,value:{body}}]),
+    deleteDayMemo:id=>commit([{...head(id),kind:'memo.delete',base:snapshot.meta.cursor,deleteBatch:newCmdId()}]),
+    restoreDayMemo:id=>commit([{...head(id),kind:'memo.restore'}]),
+    purgeExpired:()=>commit([{...head('account'),kind:'trash.purge'}]),
     getStatus:()=>status,getSyncNotice:()=>notice,subscribeStatus(fn){listeners.add(fn);return ()=>{listeners.delete(fn);};},
     getHeld:()=>held,async retryHeld(cmdId){
       if(!writable())throw new Error('read-only');
@@ -269,7 +280,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
         // Previous-generation data remains copyable. Reusing an ID in a different generation may alter a different task.
         if(old.previousEpoch || old.superseded?.length)throw new Error('superseded');
         const ops=freshOps(activeHeldOps(old),now()).map(op=>{
-          if(op.kind==='folder.set'||op.kind==='folder.delete')return {...op,base:s.meta.cursor};
+          if(op.kind==='folder.set'||op.kind==='folder.delete'||isStage3(op) && 'base' in op)return {...op,base:s.meta.cursor};
           const row=value<TuTask>(s,'task',op.id);
           if(op.kind==='task.set' && row)return {...op,base:row.seq,value:groupValue(row,op.group)} as TuOp;
           return 'base' in op && row?{...op,base:row.seq}:op;
@@ -312,7 +323,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
         const ops=freshOps(back.ops,now());
         applyLocal(s,ops,now(),false);
         const q=enqueue(s,ops,now(),false);
-        if(back.moves||back.move||back.progress||back.resolutions)s.outbox.set(q.key,{...q,undoContext:{...back,ops:[]}});
+        if(back.moves||back.move||back.progress||back.resolutions||back.s3)s.outbox.set(q.key,{...q,undoContext:{...back,ops:[]}});
         s.meta.undo=s.meta.undo.slice(0,-1);
       });if(auto)sender?.schedule();
     },
