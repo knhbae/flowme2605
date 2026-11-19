@@ -46,6 +46,7 @@ const migrationIssues:Record<string,string>={
   'multiple-source-values-for-field':'한 할 일에 같은 종류의 날짜나 시간이 여러 번 적혀 있습니다.',
   'inactive-repeat-history':'반복이 꺼진 할 일에 지난 회차의 완료 기록이 남아 있습니다.',
   'missing-parent':'하위 할 일의 상위 할 일을 찾을 수 없습니다.',
+  'missing-duplicate-target':'겹친 줄을 대신할 할 일을 찾을 수 없습니다.',
   'time-without-day':'시간만 있고 날짜가 없는 할 일이 있습니다.',
   'task-text-too-long':'할 일 제목이나 메모가 새 화면에 담을 수 있는 길이를 넘습니다.',
   'date-out-of-range':'할 일에 새 화면이 지원하지 않는 날짜가 있습니다.',
