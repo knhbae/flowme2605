@@ -64,6 +64,18 @@ test('near-duplicate prompt names differences and allows either original to be t
   for(const label of ['내용이 비슷한 문서','서로 다른 줄 1개','옮길 문서','둘째 문서'])assert.ok(page.includes(label));
   assert.match(page,/<option value="doc-b" selected=""/);
 });
+test('partial copies show both titles and the smaller document count with only the requested choice selected',()=>{
+  const source=example(),pair:[string,string]=['doc-a','doc-b'];
+  const questions={duplicates:[],folderLines:0,partialDuplicates:[{pair,taskCounts:[135,74] as [number,number],overlap:72}]};
+  for(const keep of ['once','both'] as const){
+    const answers=keep==='once'?{}:{partialDuplicates:[{pair,keep}]};
+    const page=view(AnswerForm,{source,questions,answers,change:idle});
+    assert.match(page,/‘doc-b’의 할 일 74개 중 72개가 ‘doc-a’와 겹칩니다/);
+    const labels=[...page.matchAll(/<label><input ([^>]+)\/?>([^<]+)<\/label>/g)];
+    assert.deepEqual(labels.map(match=>[match[2],match[1].includes('checked=""')]),[
+      ['겹친 줄 한 번만 옮기기',keep==='once'],['둘 다 옮기기',keep==='both']]);
+  }
+});
 test('only a known rejection of the commit itself qualifies for the no-change copy, and progress counts are confirmed',async()=>{
   const pending:CommitAttempt={request:{kind:'commit',id:'f',expectedRevision:2,sourceToken:'t',previewDigest:'p',answers:{},deviceLines:[]},total:3,epoch:0};
   const same=async()=>true;
@@ -168,6 +180,12 @@ test('saved ordering and detached completion days stay readable in preview, arch
   assert.match(reviews(),/그대로 둔 것 2개/);assert.match(page(),/예전 실행 기록과 설정/);
   const file=originalText(data.documents,[],saved.map(r=>({title:r.reason,raw:r.raw})));
   for(const r of saved)assert(file.includes(r.raw));
+});
+test('a partial duplicate folder review names its source and offers moving or keeping the task',()=>{
+  const item={...archive.reviews[0],reason:'duplicate-folder' as const};
+  const page=view(Reviews,{archive:{...archive,reviews:[item]},owner:'fixture',busy:false,save:idle,device:idle});
+  for(const label of ['원문 · 1째 줄','겹친 두 할 일의 폴더가 다릅니다','할 일을 둘 폴더','내 폴더','선택한 폴더로 옮기기','현재 폴더에 두기'])assert.ok(page.includes(label),label);
+  assert.doesNotMatch(page,/이 날로|메모로 두기/);
 });
 test('review choices remain explicit, kept originals stay in a closed disclosure and an unscanned device cannot be called empty',()=>{
   const page=view(Reviews,{archive,owner:'synthetic-A',busy:false,save:idle,device:idle});

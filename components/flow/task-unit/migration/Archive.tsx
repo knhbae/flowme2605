@@ -61,6 +61,13 @@ function Entry({row,archive,busy,save}:{row:SavedReview;archive:MigrationArchive
     <><LegacySeriesOriginal row={row} documents={archive.documents}/><p>{reasons[row.reason]}</p></>:
     <PreservedOriginal row={row} documents={archive.documents}/>}
     {row.state==='open'&&<button type="button" disabled={busy} onClick={()=>save(row,{kind:'keep'})}>예전 글에 그대로 두기</button>}</li>;
+  if(row.reason==='duplicate-folder')return <li>
+    <p>{doc?.title||'제목 없는 문서'} · {row.line_index+1}째 줄</p><pre>{row.raw}</pre><p>{reasons[row.reason]}</p>
+    <label>할 일을 둘 폴더 <select value={folder} onChange={e=>setFolder(e.target.value)}><option value="">폴더 고르기</option>
+      {archive.folders.map(f=><option key={f.id} value={f.id}>{f.title}</option>)}</select></label>
+    <button type="button" disabled={!folder||busy} onClick={()=>save(row,{kind:'folder',folderId:folder})}>선택한 폴더로 옮기기</button>
+    {row.state==='open'&&<button type="button" disabled={busy} onClick={()=>save(row,{kind:'keep'})}>현재 폴더에 두기</button>}
+  </li>;
   return <li><p>{doc?.title??'기기에 남은 글'} · {row.line_index+1}째 줄</p><pre>{row.raw}</pre><p>{reasons[row.reason]}</p>
     <label>이 줄을 둘 곳 <select value={kind} onChange={e=>setKind(e.target.value as typeof kind)}><option value="">고르기</option>
       <option value="day">이 날로</option><option value="folder">이 폴더로</option>{row.source==='migration'&&<option value="memo">메모로 두기</option>}{row.state!=='kept'&&<option value="keep">그대로 두기</option>}</select></label>

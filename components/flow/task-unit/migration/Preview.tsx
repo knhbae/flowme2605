@@ -36,6 +36,18 @@ export function AnswerForm({source,questions,answers,change}:{source:MigrationSo
         <option key={id} value={id}>{name(i)} ({i===0?'첫째':'둘째'} 문서 · 진행 기록 {progressCounts[i]}개)</option>)}</select></label>}
       {choice&&<p>{choice.keep==='both'?'두 문서의 할 일을 각각 옮깁니다.':'다른 문서도 예전 글에서 그대로 읽을 수 있어요.'}</p>}</fieldset>;
   })}
+  {questions.partialDuplicates?.map(({pair,overlap,taskCounts},index)=>{
+    const choices=answers.partialDuplicates??[];
+    const matches=(choice:typeof choices[number])=>choice.pair[0]===pair[0]&&choice.pair[1]===pair[1];
+    const keep=choices.find(matches)?.keep??'once';
+    const choose=(keep:'once'|'both')=>change({...answers,partialDuplicates:[...choices.filter(choice=>!matches(choice)),{pair,keep}]});
+    const title=(id:string)=>docs.get(id)?.title||'제목 없는 문서';
+    return <fieldset key={JSON.stringify(pair)}><legend>‘{title(pair[1])}’의 할 일 {taskCounts[1]}개 중 {overlap}개가 ‘{title(pair[0])}’와 겹칩니다.</legend>
+      <label><input type="radio" name={'partial-'+index} checked={keep==='once'} onChange={()=>choose('once')}/>겹친 줄 한 번만 옮기기</label>
+      <label><input type="radio" name={'partial-'+index} checked={keep==='both'} onChange={()=>choose('both')}/>둘 다 옮기기</label>
+      {keep==='once'&&<p>완료한 줄을 먼저 남깁니다. 완료 상태가 같으면 진행률이 높은 줄을, 진행률도 같으면 메모가 긴 줄을 남깁니다. 두 문서의 원문은 ‘예전 글’에서 볼 수 있습니다.</p>}
+    </fieldset>;
+  })}
   {questions.folderLines>0&&<fieldset><legend>폴더 이름이 적힌 줄 {questions.folderLines}개</legend>
     {(['match','keep-without'] as const).map(option=><label key={option}><input type="radio" name="pending-folders" checked={answers.pendingFolders===option}
       onChange={()=>change({...answers,pendingFolders:option})}/>{option==='match'?'이름이 같은 폴더로 넣기':'폴더 없이 두기'}</label>)}</fieldset>}
@@ -83,7 +95,7 @@ export function Preview({source,owner,initial,busy,refresh,commit}:{source:Migra
     {warning&&<p role="status">{warning}</p>}
     {phase==='preview'&&<>
       <p>문서 {docs.length}개 · 원문 {docs.reduce((n,d)=>n+d.lines.length,0)}줄</p>
-      {questions&&(questions.duplicates.length>0||questions.folderLines>0||source.account.space.text.folders.length>1)&&
+      {questions&&(questions.duplicates.length>0||!!questions.partialDuplicates?.length||questions.folderLines>0||source.account.space.text.folders.length>1)&&
         <AnswerForm {...{source,questions,answers}} change={setAnswers}/>}
       {result?.status==='questions'&&<p>위 질문에 답하면 옮겨질 개수를 볼 수 있습니다.</p>}
       {blocked.length>0&&<section><div role="alert"><h2>옮기기를 진행할 수 없습니다</h2>

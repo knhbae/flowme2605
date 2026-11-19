@@ -10,6 +10,7 @@ export const reasons:Record<ReviewReason,string>={
   'continuation-unmatched':'이어 쓴 할 일을 찾을 수 없습니다.','repeat-off':'반복이 꺼져 있습니다.',
   'link-differs':'연결한 줄의 날짜나 폴더가 원래 할 일과 다릅니다.','folder-name-ambiguous':'어느 폴더인지 정해야 합니다.',
   'device-leftover':'이 기기에만 남아 있던 글입니다.',
+  'duplicate-folder':'겹친 두 할 일의 폴더가 다릅니다. 어느 폴더에 둘지 확인해 주세요.',
   'legacy-order-preserved':'같은 날짜와 폴더의 할 일은 예전 순서로 옮깁니다. 옛 목록 전체는 예전 글에 보관합니다.',
   'repeat-history-preserved':'새 반복 일정에 연결할 수 없는 완료 날짜입니다. 예전 글에 기록을 보관합니다.',
   'legacy-settings-preserved':'옛 화면에서 쓰던 연결이나 설정입니다. 예전 글에서 원본을 볼 수 있습니다.',
