@@ -79,12 +79,21 @@ test('FC5 review 1·2: only a public Flow detail is remembered, and each attempt
   forgetProgramReturn(null);
 });
 
-test('the sign-in wiring: Google remembers the place; the callback restores it once in place of plain /alpha', () => {
+test('the sign-in callback consumes the shared place once and keeps password recovery on the login screen', () => {
   const panel = readFileSync(new URL('../../../components/flow/integrated-poc/AlphaAuthPanel.tsx', import.meta.url), 'utf8').replace(/\r\n/g, '\n');
   const google = panel.slice(panel.indexOf('async function signInGoogle()'), panel.indexOf('const signedIn = '));
   assert(google.indexOf('rememberProgramReturn(') >= 0 && google.indexOf('rememberProgramReturn(') < google.indexOf('signInWithOAuth('));
-  assert.match(panel, /window\.history\.replaceState\(null, '', `\/alpha\$\{takeProgramReturn\(tabStorage\(\), Date\.now\(\)\) \?\? ''\}`\);/);
-  assert(!panel.includes("window.history.replaceState(null, '', '/alpha');"));
+  const success = panel.slice(panel.indexOf('if (outcome) {'), panel.indexOf('if (!disposed) setReady(true);'))
+    .replace(/\/\/[^\n]*/g, '').replace(/\s+/g, '');
+  assert.equal(panel.match(/\btakeProgramReturn\s*\(/g)?.length, 1);
+  assert(success.startsWith("if(outcome){constplace=takeProgramReturn(tabStorage(),Date.now());"));
+  const landing = success.indexOf("if(loginOnly&&place&&!outcome.recovery)landing.current='/alpha/old'+place;");
+  const accept = success.indexOf('accept(outcome.session,outcome.recovery);');
+  const history = success.indexOf("if(!loginOnly)window.history.replaceState(null,'','/alpha'+(place??''));" +
+    "elseif(outcome.recovery)window.history.replaceState(null,'','/alpha/login');");
+  assert(landing >= 0 && landing < accept && accept < history);
+  assert.equal(success.match(/window\.history\.replaceState\(/g)?.length, 2);
+  assert.match(panel, /if\(loginOnly\)\{\s*if\(recoveringOwner\.current===ownerId\)connection\.bind\(ownerId,null\);\s*else window\.location\.replace\(landing\.current\);\s*return;/);
   // A password sign-in, sign-up or reset is a new attempt too: it forgets an earlier Google attempt's place.
   const submit = panel.slice(panel.indexOf("const result = mode === 'signup'") - 200, panel.indexOf("const result = mode === 'signup'"));
   assert(submit.includes('forgetProgramReturn(tabStorage());'));
