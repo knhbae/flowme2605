@@ -63,7 +63,7 @@ export function RepeatOccurrenceRow({store,repeat,day,occurrence,today=localToda
     });
   }
   const pastRule=Boolean(repeat.deleted_at || repeat.stopped_on && day>=repeat.stopped_on);
-  const options:[Edit,string][]=[['title','제목 고치기'],['date','날짜 옮기기'],...(view.unit==='day'?[['time','시간 바꾸기'] as [Edit,string]]:[]),
+  const options:[Edit,string][]=[['title','제목 고치기'],['date','옮기기'],...(view.unit==='day'?[['time','시간 바꾸기'] as [Edit,string]]:[]),
     ['progress','진행률'],...(!pastRule?[['rule','반복 바꾸기'],['stop','반복 그만두기'],['delete','반복 지우기']] as [Edit,string][]:[])];
   const disabled=store.readOnly||busy;
   const status=view.status==='missed'?'하지 않음':view.status==='skipped'?'이번은 안 함':view.percent && view.percent<100?view.percent+'%':'';
@@ -94,7 +94,7 @@ export function RepeatOccurrenceRow({store,repeat,day,occurrence,today=localToda
         min={edit==='progress'?0:undefined} max={edit==='progress'?100:undefined} required={edit!=='time'} value={value} onChange={e=>setValue(e.target.value)}/></label>
         {error && <p role="alert">{error}</p>}<footer><button type="button" onClick={close}>취소</button><button type="submit" disabled={disabled}>저장</button></footer></form>
     </RepeatDialog>}
-    {scope && <RepeatDialog title="어느 회차를 바꿀까요?" close={close}><div className={styles.menu}>
+    {scope && <RepeatDialog title="반복 할 일 고치기" close={close}><div className={styles.menu}>
       <button type="button" disabled={disabled} onClick={()=>scoped(false)}>이번만</button>
       {!pastRule && <button type="button" disabled={disabled} onClick={()=>scoped(true)}>이번부터 앞으로 모두</button>}
       <button type="button" disabled={busy} onClick={close}>취소</button>{error && <p role="alert">{error}</p>}

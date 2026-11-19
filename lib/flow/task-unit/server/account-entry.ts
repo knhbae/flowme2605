@@ -17,7 +17,9 @@ export async function accountEntry(request:Request,env:Record<string,string|unde
   const info=(await response.json()).value;
   if(!Number.isSafeInteger(info?.epoch)||info.epoch<0||!Number.isSafeInteger(info.cursor)||info.cursor<0||
     !(info.id===null||typeof info.id==='string'&&info.id.length>0))return empty(503);
-  if(info?.state==='legacy'||info?.state==='returned')return empty(204);
+  if(info.state==='returned')return empty(204);
+  if(info.state==='legacy'&&info.id===null)return Response.json({owner,showWithEditor:true,heading:'새 화면으로 옮길 수 있어요',
+    links:[{href:'/alpha/tu/migration',label:'미리 보기'}]},{headers});
   if(info?.state!=='moved')return empty(503);
   return Response.json({owner,heading:'새 화면으로 옮긴 계정입니다',links:[
     {href:'/alpha/tu',label:'새 화면 열기'},

@@ -24,10 +24,10 @@ export function CalendarView({day,today,select,tasks,folders,blocks,render,repea
   return <div className={styles.calendarLayout}>
     <section className={styles.panel} data-tu-pane="" aria-label="달력">
       {folders.some(item=>!item.deleted_at) && <label className={styles.filter}>폴더 <select value={folder?.id??''} onChange={e=>setFilter(e.target.value)}>
-        <option value="">모든 폴더</option>{folders.filter(item=>!item.deleted_at).map(item=><option key={item.id} value={item.id}>{item.title}</option>)}</select></label>}
+        <option value="">전체</option>{folders.filter(item=>!item.deleted_at).map(item=><option key={item.id} value={item.id}>{item.title}</option>)}</select></label>}
       <div className={styles.tools} aria-label="달력 범위">
-        <button type="button" aria-pressed={!annual} onClick={()=>setAnnual(false)}>달 보기</button>
-        <button type="button" aria-pressed={annual} onClick={()=>setAnnual(true)}>년 보기</button>
+        <button type="button" aria-pressed={!annual} onClick={()=>setAnnual(false)}>달</button>
+        <button type="button" aria-pressed={annual} onClick={()=>setAnnual(true)}>년</button>
       </div>
       {annual?<YearCalendar day={day} tasks={tasks} folderId={folder?.id??null} missed={missed} selectYear={select}
         openMonth={date=>{select(date);setAnnual(false);}}>

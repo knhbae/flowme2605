@@ -19,11 +19,15 @@ type Props={base:ShareBase;screen:FlowScreen;owner:string;call:FlowTransport;sto
 export function FlowManager(p:Props){
   const {screen,state,show,store,send,busy}=p;
   const [basis,setBasis]=useState<'first'|'last'>('first');
-  if(screen.kind==='library')return <><h2>내가 낸 Flow</h2>
-    {!state.flows.some(f=>f.draft||f.published)&&<p>폴더에서 ‘Flow로 내기’를 누르면 초안을 만들 수 있습니다.</p>}
-    {state.flows.filter(flow=>flow.draft||flow.published).map(flow=><button key={flow.id} onClick={()=>show({kind:'owned',id:flow.id})}>{flow.draft?.title??flow.published?.title??'내린 Flow'} · {flow.draft?'초안':flow.archived?'내림':'공개 중'}</button>)}
-    {state.imports.some(i=>i.undone)&&<h3>가져오기 취소한 Flow</h3>}
-    {state.imports.filter(i=>i.undone).map(i=><button key={i.id} disabled={busy} onClick={()=>void send({kind:'import.restore',importId:i.id,base:i.seq}).then(r=>{if(r)p.say('가져온 폴더를 복구했습니다.');})}>{i.flow.title} 복구</button>)}</>;
+  if(screen.kind==='library'){
+    const owned=state.flows.filter(flow=>flow.draft||flow.published);
+    const undone=state.imports.filter(item=>item.undone);
+    return <><h2>{!owned.length&&undone.length?'가져오기 취소한 Flow':'내가 낸 Flow'}</h2>
+      {!owned.length&&!undone.length&&<p>폴더에서 ‘Flow로 내기’를 누르면 초안을 만들 수 있습니다.</p>}
+      {owned.map(flow=><button key={flow.id} onClick={()=>show({kind:'owned',id:flow.id})}>{flow.draft?.title??flow.published?.title} · {flow.draft?'초안':flow.archived?'내림':'공개 중'}</button>)}
+      {owned.length>0&&undone.length>0&&<h3>가져오기 취소한 Flow</h3>}
+      {undone.map(i=><button key={i.id} disabled={busy} onClick={()=>void send({kind:'import.restore',importId:i.id,base:i.seq}).then(r=>{if(r)p.say('가져온 폴더를 복구했습니다.');})}>{i.flow.title} 복구</button>)}</>;
+  }
   if(screen.kind==='author-start')return <><h2>폴더에서 Flow로 내기</h2><p>할 일 제목과 하위 확인, 반복, 일정의 간격을 초안에 담습니다. 개인 메모와 진행 기록, 실제 날짜는 공개되지 않습니다.</p>
     <label>날짜를 셀 기준<select value={basis} onChange={e=>setBasis(e.target.value as typeof basis)}><option value="first">첫날</option><option value="last">마지막 날</option></select></label>
     <button onClick={()=>show({kind:'edit',folderId:screen.folderId,draft:signableDraft(store,screen.folderId,basis)})}>초안 만들기</button></>;
@@ -80,7 +84,7 @@ function Imported({item,screen,store,today,send,show,busy,close,say,owner,call}:
     const move=(push:'one'|'all')=>void send({kind:'import.move',...ref,taskId:screen.taskId,day:screen.day,time:screen.time,today,push,remember:true}).then(r=>{
       if(r){say((push==='all'?'뒤의 일도 같이 밀었습니다.':'이 일만 옮겼습니다.')+(r.clamped?' '+r.clamped+'개는 기준일에 맞췄습니다.':''));close();}
     });
-    return <><h2>뒤의 일도 같이 밀까요?</h2>{preview&&<><p>{preview.shifted.length}개를 {preview.delta}일씩 밉니다.</p>
+    return <><h2>뒤의 할 일도 같이 밀까요?</h2>{preview&&<><p>{preview.shifted.length}개를 {preview.delta}일씩 밉니다.</p>
       {preview.shifted.filter(l=>l.clamped).map(l=><p key={l.id}>‘{l.title}’은 기준일({dayLabel(item.anchor)})에서 멈춥니다.</p>)}</>}
       <p>이 폴더에서는 다음에도 같은 방법으로 옮깁니다.</p><button disabled={busy} onClick={()=>move('one')}>이 일만 옮기기</button><button disabled={busy} onClick={()=>move('all')}>같이 밀기</button></>;
   }

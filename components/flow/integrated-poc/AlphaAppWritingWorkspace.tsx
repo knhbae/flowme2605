@@ -11,7 +11,7 @@ import styles from './AlphaAuthPanel.module.css';
 
 type Read=Awaited<ReturnType<ReturnType<typeof createAlphaAppWritingAccountReader>['read']>>;
 type WritingProps={config:AlphaAuthConfig;session:VerifiedAlphaSession|null;email:string;onSignOut:()=>unknown;legacy:React.ReactNode};
-type AccountNotice={heading:string; links:{href:string;label:string}[]};
+type AccountNotice={heading:string;showWithEditor?:true;links:{href:string;label:string}[]};
 
 async function readAccountEntry(identity:VerifiedAlphaSession, signal:AbortSignal):Promise<AccountNotice|null>{
  const response=await fetch('/api/alpha/account',{headers:{Authorization:'Bearer '+identity.accessToken,'X-Flowme-Owner':identity.userId},
@@ -19,7 +19,7 @@ async function readAccountEntry(identity:VerifiedAlphaSession, signal:AbortSigna
  if(response.status===204)return null;
  if(!response.ok)throw Error('unavailable');
  const data=await response.json();
- if(data?.owner!==identity.userId||typeof data.heading!=='string'||!Array.isArray(data.links)||!data.links.length||
+ if(data?.owner!==identity.userId||typeof data.heading!=='string'||(data.showWithEditor!==undefined&&data.showWithEditor!==true)||!Array.isArray(data.links)||!data.links.length||
     !data.links.every((link:Record<string,unknown>|null)=>typeof link?.label==='string'&&typeof link.href==='string'&&
       link.href.startsWith('/alpha/')&&new URL(link.href,location.origin).origin===location.origin))throw Error('invalid-response');
  return data;
@@ -41,7 +41,8 @@ export default function AccountWriting(props:WritingProps){
   return ()=>controller.abort();
  },[login,attempt]);
  const notice=entry?.login===login?entry.notice:undefined;
- if(!owner||notice===null)return <AlphaAppWritingWorkspace {...props}/>;
+ const withEditor=notice&&notice!=='failed'&&notice.showWithEditor;
+ const admitted=!owner||notice===null||withEditor;
  let content:React.ReactNode;
  if(!notice)content=<p role="status">계정을 확인하고 있습니다.</p>;
  else if(notice==='failed')content=<><p role="alert">계정을 확인하지 못했습니다.</p>
@@ -50,8 +51,10 @@ export default function AccountWriting(props:WritingProps){
   <a key={link.href} href={link.href} className={i===0?styles.returnLink:styles.back}>{link.label}</a>)}</nav></>;
  const gate=<main className={styles.page}><header className={styles.header}><span className={styles.brand}>FlowMe</span></header>
   <section className={styles.panel}>{content}{notice&&<button type="button" className={styles.secondary} onClick={()=>void props.onSignOut()}>로그아웃 · 계정 바꾸기</button>}</section></main>;
- // Suspend the existing writing host across identity changes so it can keep an unsent draft.
- return <AlphaAppWritingWorkspace {...props} session={null} legacy={gate}/>;
+ // The writing host stays in the same position across account checks so it can keep an unsent draft.
+ return <>{withEditor&&<aside aria-label={notice.heading} style={{padding:'8px 16px',background:'var(--flowme-b-paper)',borderBottom:'1px solid var(--flowme-b-line)'}}>
+  <strong>{notice.heading}</strong> · <a href={notice.links[0].href} style={{textDecoration:'underline'}}>{notice.links[0].label}</a>
+ </aside>}<AlphaAppWritingWorkspace {...props} session={admitted?props.session:null} legacy={admitted?props.legacy:gate}/></>;
 }
 /** Normal app connector, not another login or persistent checkpoint store. Once
  * mounted, the accepted wrapper alone owns close/dirty/session transitions. */

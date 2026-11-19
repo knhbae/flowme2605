@@ -4,7 +4,19 @@ import { decide } from '../model/conflict';
 import { newFolderId, newTaskId } from '../model/ids';
 import type { TuTask } from '../model/types';
 import { buildTaskBlocks } from './today-window';
-import { calendarIndex, folderSummary, getBlock, monthGrid, periodStart, rootCount, shiftMonth } from './workspace';
+import { calendarIndex, folderSummary, getBlock, monthGrid, periodStart, rootCount, shiftMonth, todayPeriodLabel } from './workspace';
+
+test('today headings name the current and next periods while distant week buttons show their Monday',()=>{
+  const now='2026-11-19';
+  assert.equal(todayPeriodLabel('week','2026-11-16',now),'이번 주 안에');
+  assert.equal(todayPeriodLabel('week','2026-11-23',now),'다음 주 안에');
+  assert.equal(todayPeriodLabel('week','2026-12-01',now,true),'11/30 주');
+  assert.equal(todayPeriodLabel('week','2026-12-01',now),'11월 30일 ~ 12월 6일 안에');
+  assert.equal(todayPeriodLabel('month','2026-11-01',now),'이번 달 안에');
+  assert.equal(todayPeriodLabel('month','2027-01-01','2026-12-31'),'다음 달 안에');
+  assert.equal(todayPeriodLabel('year','2026-01-01',now),'올해 안에');
+  assert.equal(todayPeriodLabel('year','2027-01-01',now),'내년 안에');
+});
 
 const today='2028-02-29';
 const folder=decide(null,{kind:'folder.put',id:newFolderId(),opId:'folder',at:0,row:{title:'합성 폴더',sort_key:'A'}},'fixture',0,null).folder!;

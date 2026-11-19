@@ -1,6 +1,6 @@
 'use client';
 import { createContext, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react';
-import { batchTasks, checkCommand, continueTask, convertToFolder, detachTask, transferTasks, type Destination, type TransferMode } from '../../../../lib/flow/task-unit/actions/commands';
+import { batchTasks, checkCommand, convertToFolder, detachTask, transferTasks, type Destination, type TransferMode } from '../../../../lib/flow/task-unit/actions/commands';
 import { localToday } from '../../../../lib/flow/task-unit/compute/dates';
 import { newOpId } from '../../../../lib/flow/task-unit/model/ids';
 import type { TuFolderUndoTarget, TuStore } from '../../../../lib/flow/task-unit/model/store-port';
@@ -107,7 +107,6 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
       task.notify_off?'알림을 켰습니다.':'이 일의 알림을 껐습니다.');return;}
     if(action==='folder'){void run(()=>convertToFolder(store,task),'폴더로 만들었습니다.');return;}
     if(action==='detach'){void run(()=>detachTask(store,task),'하위 할 일을 따로 떼어 냈습니다.');return;}
-    if(action==='continue'){void run(()=>continueTask(store,task),'내일 이어 하기로 했습니다.');return;}
     if(action==='delete')void run(()=>batchTasks(store,[id],'delete'),'지웠습니다.');
   }
   function toggle(id:string){setSelected(before=>{const next=new Set(before);if(!next.delete(id))next.add(id);return next;});}
@@ -167,7 +166,8 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
       </div>}
       <div data-tu-actions-modal="">
         {task && <LineMenu task={task} imported={!!folders.find(f=>f.id===task.folder_id)?.source} choose={choose} close={cancel}/>}
-        {current && transfer && !transfer.direct && <MoveSheet maxDay={transfer.mode==='move'&&flows?flows.limit(current):null} onAnchor={current.folder_id&&flows?()=>{cancel();flows.openRun(current.folder_id!,'anchor');}:undefined} mode={transfer.mode} when={current} folders={folders} close={cancel}
+        {current && transfer && !transfer.direct && <MoveSheet title={transfer.ids.length===1?current.title:'고른 할 일 '+transfer.ids.length+'개'}
+          maxDay={transfer.mode==='move'&&flows?flows.limit(current):null} onAnchor={current.folder_id&&flows?()=>{cancel();flows.openRun(current.folder_id!,'anchor');}:undefined} mode={transfer.mode} when={current} folders={folders} close={cancel}
           direct={()=>setTransfer({...transfer,direct:true})} choose={when=>deliver(transfer,{when})} chooseFolder={folderId=>deliver(transfer,{folderId})}/>}
         {progress && <div className={sheet.overlay} onClick={cancel}><section className={sheet.sheet} role="dialog" aria-modal="true"
           aria-label="진행률" onClick={e=>e.stopPropagation()}><h2>진행률</h2>

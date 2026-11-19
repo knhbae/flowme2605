@@ -17,6 +17,27 @@ export function shiftMonth(day:string, step:number) {
   const month = first.toISOString().slice(0,10);
   return month.slice(0,8) + String(Math.min(Number(day.slice(8)),Number(endOfMonth(month).slice(8)))).padStart(2,'0');
 }
+export function todayPeriodLabel(unit:PeriodUnit, day:string, today:string, compact=false) {
+  const start=periodStart(unit,day),current=periodStart(unit,today);
+  let name:string;
+  if(unit==='week') {
+    if(start===current)name='이번 주';
+    else if(start===addDays(current,7))name='다음 주';
+    else if(compact)name=start===addDays(current,-7)?'지난주':Number(start.slice(5,7))+'/'+Number(start.slice(8))+' 주';
+    else {
+      const end=addDays(start,6);
+      name=shortDay(start)+' ~ '+(start.slice(0,7)===end.slice(0,7)?Number(end.slice(8))+'일':shortDay(end));
+    }
+  } else if(unit==='month') {
+    if(start===current)name='이번 달';
+    else if(!compact && start===shiftMonth(current,1))name='다음 달';
+    else name=(start.slice(0,4)===current.slice(0,4)?'':start.slice(0,4)+'년 ')+Number(start.slice(5,7))+'월';
+  } else {
+    const year=Number(start.slice(0,4)),thisYear=Number(today.slice(0,4));
+    name=year===thisYear?'올해':year===thisYear+1?'내년':year+'년';
+  }
+  return compact?name:name+' 안에';
+}
 export function monthGrid(day:string) {
   const month = monthOf(day);
   const start = startOfWeek(month);
@@ -32,12 +53,13 @@ export function rootCount(block:TuDayBlock) {
   return block.unfiled.filter(line=>!line.depth).length+block.folders.reduce((n,group)=>n+group.lines.filter(line=>!line.depth).length,0);
 }
 export function shortDay(day:string) { return Number(day.slice(5,7))+'월 '+Number(day.slice(8))+'일'; }
+export function shortDayWithWeekday(day:string) { return shortDay(day)+' '+'월화수목금토일'[weekday(day)-1]; }
 export function groupTitle(unit:TuUnit, day:string|null) {
   if (!day) return '날짜 없음';
   if (unit==='week') return shortDay(day)+' ~ '+shortDay(addDays(day,6))+' 안에';
   if (unit==='month') return day.slice(0,4)+'년 '+Number(day.slice(5,7))+'월 안에';
   if (unit==='year') return day.slice(0,4)+'년 안에';
-  return shortDay(day)+' '+'일월화수목금토'[weekday(day)%7]+'요일';
+  return shortDayWithWeekday(day)+'요일';
 }
 export function isLate(task:TuTask, today:string) {
   if (task.status!=='open') return false;

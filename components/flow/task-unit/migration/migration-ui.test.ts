@@ -8,10 +8,12 @@ import { digest,previewSource,type MigrationArchive,type MigrationInfo,type Migr
 import { originalLink,originalText,migrationClient } from './client';
 import { checkReturnWrites } from './device';
 import { AnswerForm,Preview,canUseDeviceScan } from './Preview';
+import {attemptMigrationCommit,type CommitAttempt} from './commit';
 import { Documents,Reviews,ReturnScreen } from './Archive';
 Object.assign(globalThis,{React});
 const req=createRequire(__filename);req.extensions['.css']=m=>{m.exports={};};
 const {LineMenu}=req('../today/LineMenu') as typeof import('../today/LineMenu');
+const {CommitStatus}=req('./MigrationApp') as typeof import('./MigrationApp');
 const view=(type:React.ElementType,props:object)=>renderToStaticMarkup(React.createElement(type,props));
 function example():MigrationSource{
   const space=createProgramPrivateSpace();
@@ -39,7 +41,8 @@ test('preview shows both required questions with no selected radios; toggling an
   const source=example(),before=JSON.stringify(source);
   const p=previewSource(source,{},[]);assert.equal(p.status,'questions');
   const empty=view(Preview,{source,initial:p,owner:'s4-local',busy:false,refresh:idle,commit:()=>assert.fail('preview cannot save')});
-  for(const text of ['이름이 같은 폴더로 넣기','폴더 없이 두기','둘 다 옮기기','진행 기록'])assert.ok(empty.includes(text));
+  for(const text of ['내용이 같은 문서가 2개 있어요(할 일 1개씩). 하나만 옮길까요?','이름이 같은 폴더로 넣기','폴더 없이 두기','하나만 옮기기','둘 다 옮기기','진행 기록'])assert.ok(empty.includes(text),text);
+  assert.match(empty,/<li aria-current="step">미리 보기<\/li><li>남은 글<\/li><li>사본<\/li><li>옮기기<\/li>/);
   assert.doesNotMatch(empty,/type="radio"[^>]*checked/);
   assert.match(empty,/<button type="button" disabled="">이 기기에 남은 글 확인/);
   const pair=p.questions.duplicates[0].pair;
@@ -51,6 +54,53 @@ test('preview shows both required questions with no selected radios; toggling an
   assert.equal(a.status,'preview');assert.equal(b.status,'preview');
   assert.equal(a.plan.counts.tasks,b.plan.counts.tasks+1);assert.notEqual(a.previewDigest,b.previewDigest);
   assert.equal(JSON.stringify(source),before);
+});
+test('near-duplicate prompt names differences and allows either original to be the single retained document',()=>{
+  const source=example();
+  source.account.space.text.documents[1].lines[3].text='- [x] 적기';
+  const result=previewSource(source,{},[]);assert.equal(result.status,'questions');
+  const pair=result.questions.duplicates[0].pair;
+  const page=view(AnswerForm,{source,questions:result.questions,answers:{documents:[{pair,keep:pair[1]}]},change:idle});
+  for(const label of ['내용이 비슷한 문서','서로 다른 줄 1개','옮길 문서','둘째 문서'])assert.ok(page.includes(label));
+  assert.match(page,/<option value="doc-b" selected=""/);
+});
+test('only a known rejection of the commit itself qualifies for the no-change copy, and progress counts are confirmed',async()=>{
+  const pending:CommitAttempt={request:{kind:'commit',id:'f',expectedRevision:2,sourceToken:'t',previewDigest:'p',answers:{},deviceLines:[]},total:3,epoch:0};
+  const same=async()=>true;
+  const refused=migrationClient(async()=>({ok:false,reason:'migration-check'}));
+  assert.equal(await attemptMigrationCommit(refused,pending,'initial',same),'refused');
+  for(const reason of ['unavailable','already-moved','request-mismatch','not-a-known-rejection']){
+    assert.equal(await attemptMigrationCommit(migrationClient(async()=>({ok:false,reason})),pending,'initial',same),'uncertain');
+  }
+  const readFailed=migrationClient(async body=>body.kind==='commit'?{ok:true,value:{}}:{ok:false,reason:'unauthenticated'});
+  assert.equal(await attemptMigrationCommit(readFailed,pending,'initial',same),'uncertain');
+  const show=(status:string)=>view(CommitStatus,{submission:{...pending,status},retry:idle,refresh:idle});
+  assert.match(show('refused'),/옮기지 못했습니다. 아무것도 바뀌지 않았습니다/);
+  assert.match(show('refused'),/다시 하기/);assert.doesNotMatch(show('uncertain'),/아무것도 바뀌지 않았습니다|개 확인/);
+  assert.match(show('sending'),/할 일 3개 중 0개 확인/);assert.match(show('confirmed'),/할 일 3개 중 3개 확인/);
+});
+test('retry confirms the account, source and local lines before sending exactly the same request, or accepts a verified previous commit',async()=>{
+  const source=example(),initialInfo={...info,state:'legacy',id:null,epoch:0,counts:null};
+  const pending:CommitAttempt={request:{kind:'commit',id:'f',expectedRevision:source.revision,sourceToken:source.sourceToken,previewDigest:'p',answers:{},deviceLines:[]},total:1,epoch:0};
+  const moved={...info,counts:{tasks:1,folders:0,dayMemos:0,review:0}};
+  const calls:string[]=[];let current:object=initialInfo;
+  const client=migrationClient(async body=>{
+    calls.push(body.kind);
+    if(body.kind==='info')return {ok:true,value:current};
+    if(body.kind==='source')return {ok:true,value:source};
+    assert.deepEqual(body,pending.request);current=moved;return {ok:true,value:moved};
+  });
+  const retry=(same:boolean)=>attemptMigrationCommit(client,pending,'uncertain',async()=>{calls.push('device');return same;});
+  assert.equal(await retry(false),'changed');assert.deepEqual(calls.splice(0),['info','source','device']);
+  assert.equal(await retry(true),'confirmed');assert.deepEqual(calls.splice(0),['info','source','device','commit','info']);
+  assert.equal(await retry(true),'confirmed');assert.deepEqual(calls.splice(0),['info']);
+  for(current of [{...moved,id:'other'},{...moved,counts:{...moved.counts,tasks:2}},{...initialInfo,state:'returned',epoch:2}]){
+    assert.equal(await retry(true),'changed');assert.deepEqual(calls.splice(0),['info']);
+  }
+  const rejectedReplay=migrationClient(async body=>body.kind==='info'?{ok:true,value:initialInfo}:
+    body.kind==='source'?{ok:true,value:source}:{ok:false,reason:'migration-check'});
+  assert.equal(await attemptMigrationCommit(rejectedReplay,pending,'uncertain',async()=>true),'uncertain');
+  assert.equal(await attemptMigrationCommit(rejectedReplay,pending,'refused',async()=>true),'refused');
 });
 const archive:MigrationArchive={id:'f',documents:[{id:'글 & 1',title:'원문',lines:[{id:'l1',text:'  원문  띄어쓰기 <예시>'},{id:'l2',text:''}]}],
   ledger:[{doc_id:'글 & 1',line_index:0,line_id:'l1',raw:'  원문  띄어쓰기 <예시>',kind:'task',dest:'task',dest_id:'새 줄&1'}],folders:[{id:'my-folder',title:'내 폴더'}],

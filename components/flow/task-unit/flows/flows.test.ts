@@ -114,8 +114,9 @@ test('a day with only an imported repeated step has one Flow folder heading and 
   const {DayBlock}=req('../today/DayBlock') as typeof import('../today/DayBlock');
   const children=React.createElement(DayBlock,{store,today,block:{unit:'day',date:today,unfiled:[],folders:[]},showBlank:false,flowHead:true,flowFolders:[folder],
     flowRepeats:projectRepeats([rule],[],today,today,today),menu:()=>{},menuBlock:null,childOf:null,memoId:null,onMemoClose:()=>{},editing:()=>{},heldIds:new Set<string>(),conflicts:new Map(),showHeld:()=>{},choose:()=>{},moveGroup:()=>{}});
-  const html=renderToStaticMarkup(React.createElement(FlowContext.Provider,{value:{base:'/alpha/tu/f',state:null,imports:[item],limit:()=>null,move:()=>false,openRun:()=>{},openLibrary:()=>{},startDraft:()=>{}} satisfies FlowAccess},children));
-  assert.match(html,/가져온 Flow · 4개 중 2번째/);assert.equal((html.match(/data-tu-folder="/g)??[]).length,1);assert.match(html,/data-tu-repeat="repeat-fixture"/);
+  const html=renderToStaticMarkup(React.createElement(FlowContext.Provider,{value:{base:'/alpha/tu/f',state:null,imports:[item],limit:()=>null,move:()=>false,setFoldersVisible:()=>{},openRun:()=>{},openLibrary:()=>{},startDraft:()=>{}} satisfies FlowAccess},children));
+  const text=html.replace(/<[^>]+>/g,'');
+  assert.match(text,/우리집 연습 · 4개 중 2번째/);assert.equal((html.match(/data-tu-folder="/g)??[]).length,1);assert.match(html,/data-tu-repeat="repeat-fixture"/);
 });
 test('date chooser disables every quick date past the cutoff and links to changing the anchor',()=>{
   const html=renderToStaticMarkup(React.createElement(DateSheet,{value:'2000-01-01',maxDay:'2000-01-01',onAnchor:()=>{}}));

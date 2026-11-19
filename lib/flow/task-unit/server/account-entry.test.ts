@@ -46,11 +46,14 @@ test('verified accounts get an editor or their own read-only original according 
       assert.equal(result.status,200);assert.deepEqual(await result.json(),{owner,heading:'새 화면으로 옮긴 계정입니다',links:[
         {href:'/alpha/tu',label:'새 화면 열기'},{href:original,label:'예전 글 보기'},
       ]});
+    }else if(state==='legacy'){
+      assert.equal(result.status,200);assert.deepEqual(await result.json(),{owner,showWithEditor:true,heading:'새 화면으로 옮길 수 있어요',
+        links:[{href:'/alpha/tu/migration',label:'미리 보기'}]});
     }else{assert.equal(result.status,204);assert.equal(await result.text(),'');}
   }
 });
 test('unreadable or unknown state cannot admit the editor',async()=>{
-  for(const upstream of [Response.json({ok:true,value:{state:'legacy'}}),Response.json({ok:true,value:{state:'unknown',id:null,epoch:0,cursor:0}}),
+  for(const upstream of [Response.json({ok:true,value:{state:'legacy'}}),Response.json({ok:true,value:{state:'legacy',id:'conflicting-archive',epoch:0,cursor:0}}),Response.json({ok:true,value:{state:'unknown',id:null,epoch:0,cursor:0}}),
     new Response(null,{status:503})]){
     const result=await accountEntry(request(),env,async input=>new URL(String(input)).pathname==='/auth/v1/user'
       ?Response.json({id:owner,is_anonymous:false}):upstream);

@@ -38,8 +38,8 @@ test('S3-O past deadline outranks recent overdue; past time today, unfinished pe
   assert.deepEqual(result.items.map(row=>row.id),['due-only','future-deadline','late','last-week']);assert.equal(result.older.length,0);
   assert.equal(result.items.at(-1)?.lateDays,2);
   const planned=overdueMoveOps(rows[0],{do_date:null,do_unit:'none',do_time:null},today);
-  assert.deepEqual(planned.map(op=>op.kind),['task.move','task.set']);assert.equal(rows[0].due_date,date(28));
-  assert.equal(overdueMoveOps(rows[2],{do_date:null,do_unit:'none',do_time:null},today).length,1);
+  assert.deepEqual(planned.map(op=>op.kind),['task.move']);
+  assert.deepEqual(overdueMoveOps(rows[2],{do_date:null,do_unit:'none',do_time:null},today),[]);
 });
 test('S3-S every Korean composition update matches from a source-letter boundary and across a compound final consonant',()=>{
   for(const q of ['세','세ㅌ','세타','세탁','세탃','세탁소','세탁소'])assert.ok(searchMatcher(q)('내일 세탁소 들르기'),q);
@@ -91,6 +91,23 @@ test('S3-O moving the unfolded rows is a single device undo and preserves the ol
     assert.equal(store.getDayRecords(ids[0])[0].late_days,1);
     await store.undo();
     assert.deepEqual(ids.map(id=>store.getTask(id)?.do_date),[date(1),date(2),date(15)]);
+  }finally{store.close();}
+});
+test('removing an overdue schedule keeps its past deadline visible and undo restores its original day and time',async()=>{
+  const store=await testStore();
+  try{
+    const id=newTaskId(),due=date(10);
+    await store.putTask(id,{title:'기한 지난 일',sort_key:'A',do_unit:'day',do_date:date(8),do_time:'16:00',due_date:due});
+    const item=overdueList(store.getTasks(),today).items[0];
+    const target=nextOverdueWhen(item,today);
+    assert.equal(target.do_unit,'none');
+    await store.commitOps(overdueMoveOps(store.getTask(id)!,target,today));
+    const moved=store.getTask(id)!;
+    assert.deepEqual([moved.do_unit,moved.do_date,moved.do_time,moved.due_date],['none',null,null,due]);
+    assert.equal(overdueList(store.getTasks(),today).items[0]?.deadlineLate,true);
+    await store.undo();
+    const restored=store.getTask(id)!;
+    assert.deepEqual([restored.do_date,restored.do_time,restored.due_date],[date(8),'16:00:00',due]);
   }finally{store.close();}
 });
 test('S3-C restoring a deleted family brings its memo and progress back with the original date and no dangling folder',async()=>{

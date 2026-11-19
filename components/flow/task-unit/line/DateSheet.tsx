@@ -14,7 +14,8 @@ export function whenLabel(when:TuWhen){
   if(when.do_unit==='year')return day.slice(0,4)+'년 안에';
   return dayLabel(day)+(when.do_time?' '+when.do_time.slice(0,5):'');
 }
-export function DateSheet({value,when,choose,chooseWhen,due=false,maxDay,onAnchor}:{
+export function DateSheet({value,when,choose,chooseWhen,due=false,startTomorrow=false,maxDay,onAnchor}:{
+  startTomorrow?:boolean;
   value:string|null;maxDay?:string|null;onAnchor?:()=>void;when?:TuWhen;choose?:(day:string|null)=>void;chooseWhen?:(when:TuWhen,timeChanged:boolean)=>void;due?:boolean;
 }){
   const today=localToday(),week=startOfWeek(today);
@@ -29,15 +30,17 @@ export function DateSheet({value,when,choose,chooseWhen,due=false,maxDay,onAncho
   }
   return <section className={styles.sheet} role="group" aria-label={due?'마감일 고르기':'하는 날 고르기'}>
     <div className={styles.week}>{Array.from({length:7},(_,i)=>{
-      const day=addDays(today,i);
+      const offset=startTomorrow?i+1:i;
+      const day=addDays(today,offset);
       return <button key={day} type="button" disabled={!!maxDay&&day>maxDay} aria-pressed={day===value && (!when || when.do_unit==='day')} onClick={()=>pick('day',day)}>
-        {i===0?'오늘':i===1?'내일':['월','화','수','목','금','토','일'][weekday(day)-1]}<small>{Number(day.slice(8))}</small></button>;
+        {offset===0?'오늘':offset===1?'내일':['월','화','수','목','금','토','일'][weekday(day)-1]}<small>{Number(day.slice(8))}</small></button>;
     })}</div>
     <div>{!due && <><button type="button" disabled={!!maxDay&&week>maxDay} onClick={()=>pick('week',week)}>이번 주 안에</button>
       <button type="button" disabled={!!maxDay&&addDays(week,7)>maxDay} onClick={()=>pick('week',addDays(week,7))}>다음 주 안에</button></>}
       <button type="button" aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}>달력</button>
       <button type="button" onClick={()=>pick('none',null)}>{due?'마감일 없음':'날짜 없음'}</button></div>
     {expanded && <>
+      {startTomorrow && <button type="button" disabled={!!maxDay&&today>maxDay} onClick={()=>pick('day',today)}>오늘</button>}
       <div className={styles.month}><button type="button" aria-label="지난달" onClick={()=>setMonth(addDays(month,-1).slice(0,7)+'-01')}>‹</button>
         <span>{month.slice(0,4)}년 {Number(month.slice(5,7))}월</span>
         <button type="button" aria-label="다음 달" onClick={()=>setMonth(addDays(last,1))}>›</button></div>

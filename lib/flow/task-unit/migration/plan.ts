@@ -48,7 +48,8 @@ export function planMigration(account: MigrationAccount, answers: Answers, rules
       d.lines.some(l=>invalidText(l.id) || invalidText(l.text)))) return hold('source-text-not-representable');
   const analyses = docs.map(doc=>M.parseDocument(doc,text));
   const archived = new Set([...space.archivedDocumentIds,...Object.keys(space.documentTrash ?? {})]);
-  const questions: Questions = {duplicates:askDocuments(text,text.documents.filter(d=>!archived.has(d.id))), folderLines:0};
+  const activeDocuments=text.documents.flatMap((doc,i)=>archived.has(doc.id)?[]:[{doc,taskCount:analyses[i].items.length}]);
+  const questions: Questions = {duplicates:askDocuments(text,activeDocuments), folderLines:0};
   const decisions = readAnswers(questions,answers,text);
   for (let n=0;n<docs.length;n++) if (!archived.has(docs[n].id) && !(typeof decisions === 'object' && decisions.omitted.has(docs[n].id)))
     questions.folderLines += analyses[n].rows.filter(r=>r.kind==='note' && pendingFolderName(r.text)!==null).length;

@@ -86,7 +86,9 @@ export function OverduePanel({store,today,model}:{store:TuStore;today:string;mod
       item.postponed>=2?item.postponed+'번 미룸':null].filter(Boolean).join(' · ')}</small></div>
       <div className={styles.actions}><button type="button" disabled={busy||store.readOnly} onClick={()=>move(primary)}>{label}</button>
         <button type="button" aria-label={item.title+' 밀린 일 메뉴'} aria-expanded={menu===id} disabled={store.readOnly || busy} onClick={()=>{setMenu(menu===id?null:id);setPicker(null);}}>…</button></div>
-      {menu===id && <div className={styles.rowControls}><button type="button" onClick={()=>setPicker(picker===id?null:id)}>날짜 정하기</button>
+      {menu===id && <div className={styles.rowControls}>
+        <button type="button" disabled={busy} onClick={()=>move({do_unit:'day',do_date:today,do_time:timeOf(item)})}>오늘로</button>
+        <button type="button" onClick={()=>setPicker(picker===id?null:id)}>날짜 정하기</button>
         <button type="button" disabled={busy} onClick={()=>void run(()=>changes(item,{do_unit:'none',do_date:null,do_time:null}),'날짜 없이 두었습니다.')}>날짜 없이 두기</button>
         <button type="button" disabled={busy} onClick={()=>void run(()=>{
           const head={id:item.id,opId:newOpId(),at:Date.now()};

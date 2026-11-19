@@ -131,7 +131,7 @@ export function PublicFlowPage({flow,config,take=false,again=false}:Props){
         <button type="button" className="tuTakePrimary" disabled={!choice.anchor||!valid} onClick={()=>setView('calendar')}>캘린더 파일</button>
         {!choice.anchor&&<p>캘린더 파일에는 기준일이 필요합니다.</p>}
         <button type="button" disabled={!valid} onClick={()=>setView('memo')}>메모로 복사</button>
-        <button type="button" disabled={!valid} onClick={openImport}>{owner?'내 폴더로 가져오기':'FlowMe 안에서 따라 하기'}</button>
+        <button type="button" disabled={!valid} onClick={openImport}>FlowMe</button>
         <button type="button" onClick={()=>setView(past.length?'past':'scope')}>{past.length?'지난 일 바꾸기':'범위 바꾸기'}</button></section>}
       {(view==='calendar'||view==='memo')&&<OutputPreview key={view} format={view} flow={flow} choice={choice} today={today} back={backToDest}/>}
       {view==='login'&&!owner&&<section><h2>내 폴더로 가져오기</h2><p>가입하거나 로그인하면 이 탭에서 앞에서 고른 단계로 이어집니다.</p>

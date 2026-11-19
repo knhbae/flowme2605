@@ -12,7 +12,7 @@ export type Answers = {
   mergeFolders?: { from: string; into: string }[];
 };
 export type DuplicateQuestion = {
-  pair: [string, string]; differentLines: number; progressCounts: [number, number];
+  pair: [string, string]; differentLines: number; progressCounts: [number, number]; taskCounts: [number, number];
 };
 export type Questions = { duplicates: DuplicateQuestion[]; folderLines: number };
 export type SourceRef = { doc_id: string; line_index: number; line_id: string; raw: string };

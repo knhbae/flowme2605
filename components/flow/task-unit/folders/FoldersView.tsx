@@ -1,7 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { addDays, periodEnd } from '../../../../lib/flow/task-unit/compute/dates';
+import { addDays, isTuDate, periodEnd } from '../../../../lib/flow/task-unit/compute/dates';
 import { blockKey } from '../../../../lib/flow/task-unit/compute/today-window';
-import { folderSummary, getBlock, shortDay, type TaskBlocks } from '../../../../lib/flow/task-unit/compute/workspace';
+import { folderSummary, getBlock, shortDay, shortDayWithWeekday, type TaskBlocks } from '../../../../lib/flow/task-unit/compute/workspace';
+import type { FlowImport } from '../../../../lib/flow/task-unit/flow/api';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuFolder, TuTask, TuWhen } from '../../../../lib/flow/task-unit/model/types';
 import { DateSheet } from '../line/DateSheet';
@@ -20,9 +21,21 @@ function folderPath(folder:TuFolder,folders:readonly TuFolder[]) {
   return (parent?parent.title+' › ':'')+folder.title;
 }
 function nextLabel(row:TuTask,today:string) {
-  if(row.do_date===today)return '오늘 · '+row.title;
-  if(row.do_date===addDays(today,1))return '내일 · '+row.title;
-  return '다음 · '+(row.do_date?shortDay(row.do_date)+' ':'')+row.title;
+  if(row.do_date===today)return '오늘: '+row.title;
+  if(row.do_date===addDays(today,1))return '내일: '+row.title;
+  return '다음: '+(row.do_date?shortDay(row.do_date)+' ':'')+row.title;
+}
+function folderTiming(folder:TuFolder,run?:FlowImport) {
+  const source=folder.source;
+  const imported=!!source&&typeof source==='object'&&!Array.isArray(source)&&typeof source.import_id==='string';
+  const date=run?run.anchor:folder.end_date??(imported&&isTuDate(source.anchor_date)?source.anchor_date:null);
+  const name=imported?folder.ext.baseName:folder.ext.endName;
+  return {imported,date,name:typeof name==='string'&&name.trim()?name.trim():run?.flow.anchor==='first'?'시작하는 날':null};
+}
+function daysLabel(days:number,name:string|null) {
+  if(days>0)return name?name+'까지 '+days+'일':days+'일 남음';
+  if(days===0)return name?'오늘 '+name:'오늘';
+  return (name?name+' ':'')+(-days)+'일 지남';
 }
 function ProgressRing({done,total,color}:{done:number;total:number;color:string|null}) {
   const percent=total?Math.round(done*100/total):0;
@@ -44,8 +57,10 @@ function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,re
   const detail=useRef<HTMLElement>(null), initial=useRef(false);
   const flows=useFlows();
   const run=flows?.imports.find(i=>i.folderId===folder.id&&!i.undone);
-  const end=run?.anchor??folder.end_date;
+  const {date:end,name:endName,imported}=folderTiming(folder,run);
   const summary=useMemo(()=>folderSummary(end===folder.end_date?folder:{...folder,end_date:end},tasks,day),[folder,end,tasks,day]);
+  const anchorLabel=(endName??'기준일')+' '+(end?shortDayWithWeekday(end)+'요일':'없음')+
+    (summary.remainingDays!==null&&!summary.finished&&!summary.ended?' · '+daysLabel(summary.remainingDays,null):'');
   const groups=useMemo(()=>{
     const dates=new Map<string,TuWhen>();
     const include=(when:TuWhen)=>dates.set(blockKey(when.do_unit,when.do_date),when);
@@ -77,7 +92,6 @@ function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,re
   }
   const authorDeleted=!!folder.source&&typeof folder.source==='object'&&!Array.isArray(folder.source)&&folder.source.kind==='author-deleted';
   const link=authorDeleted?null:sourceLink(folder);
-  const imported=!!folder.source&&typeof folder.source==='object'&&!Array.isArray(folder.source)&&typeof folder.source.import_id==='string';
   return <section className={styles.folderDetail} ref={detail} data-tu-pane="" aria-label={folder.title}>
     <div className={styles.folderSticky}><button type="button" onClick={()=>open(null)}>‹ 내 폴더</button>
       <span><FolderIcon icon={folder.icon}/> {folder.title}</span></div>
@@ -87,9 +101,9 @@ function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,re
       <h2>{folderPath(folder,folders)}</h2>
       {typeof folder.ext.memo==='string' && folder.ext.memo && <p className={styles.folderMemo}>{folder.ext.memo}</p>}
       <p>남은 일 {summary.open.length}개 · 끝낸 일 {summary.done}개 · 밀린 일 {summary.late}개</p>
-      {(end || !!folder.source) && <p>{end&&!run&&(folder.source?'기준일 ':'끝나는 날 ')+shortDay(end)+' · '}{summary.rows.length}개 중 {summary.done}개 끝냄{run&&summary.remainingDays!==null&&summary.remainingDays>=0?' · 기준일까지 '+summary.remainingDays+'일':''}</p>}
+      {(end || !!folder.source) && <p>{end&&!(flows&&imported)&&(endName??(folder.source?'기준일':'끝나는 날'))+' '+shortDay(end)+' · '}{summary.rows.length}개 중 {summary.done}개 끝냄</p>}
       {!!folder.source && <p>{authorDeleted?'작성자가 지운 Flow':'가져온 Flow'} {link && <a href={link} target="_blank" rel="noreferrer">출처 보기</a>}</p>}
-      {flows&&imported&&<p><button disabled={store.readOnly} onClick={()=>flows.openRun(folder.id,'anchor')}>기준일 {run?.anchor??folder.end_date??'정하기'}</button> {run?.pausedAt||folder.ext.flow_paused_at?'잠시 멈춤':''} {run&&<button onClick={()=>flows.openRun(folder.id,'copy')}>출처 보기</button>}</p>}
+      {flows&&imported&&<p><button disabled={store.readOnly} aria-label={anchorLabel+'. 기준일 바꾸기'} onClick={()=>flows.openRun(folder.id,'anchor')}>{anchorLabel}</button> {run?.pausedAt||folder.ext.flow_paused_at?'잠시 멈춤':''} {run&&<button onClick={()=>flows.openRun(folder.id,'copy')}>출처 보기</button>}</p>}
       <div className={styles.tools}>{flows&&<><button disabled={store.readOnly} onClick={()=>flows.startDraft(folder.id)}>Flow로 내기</button>
       {imported&&<button disabled={store.readOnly} onClick={()=>flows.openRun(folder.id)}>가져온 Flow 옵션</button>}</>}<button type="button" disabled={store.readOnly} onClick={edit}>폴더 고치기</button>
       <button type="button" disabled={store.readOnly} onClick={()=>setDatePicker(!datePicker)}>＋ 날짜</button>
@@ -111,6 +125,16 @@ function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,re
 export function FoldersView(props:Props) {
   const {store,folders,tasks,selected,open,day,wide}=props;
   const {removeFolder}=useTaskActions(),flows=useFlows();
+  const setFoldersVisible=flows?.setFoldersVisible;
+  useEffect(()=>{
+    setFoldersVisible?.(true);
+    return ()=>setFoldersVisible?.(false);
+  },[setFoldersVisible]);
+  const imports=flows?.imports;
+  const owned=flows?.state?.flows;
+  const publishedFolders=useMemo(()=>new Set(owned?.filter(flow=>flow.published&&!flow.archived).map(flow=>flow.folderId)),[owned]);
+  const libraryLabel=owned?.some(flow=>flow.draft||flow.published)?'내가 낸 Flow':
+    imports?.some(item=>item.undone)?'가져오기 취소한 Flow':null;
   const currentFolder=useRef(selected);currentFolder.current=selected;
   const [form,setForm]=useState<'new'|'edit'|null>(null),[completed,setCompleted]=useState(false),[grid,setGrid]=useState(true),[sort,setSort]=useState('순서');
   const folder=folders.find(row=>row.id===selected && !row.deleted_at);
@@ -119,18 +143,22 @@ export function FoldersView(props:Props) {
     for(const row of tasks)if(row.folder_id && !row.deleted_at && !row.parent_id) {
       const items=byId.get(row.folder_id);if(items)items.push(row);else byId.set(row.folder_id,[row]);
     }
-    return folders.filter(item=>!item.deleted_at).map(item=>({item,summary:folderSummary(item,byId.get(item.id)??[],day)})).sort((a,b)=>
+    const runs=new Map(imports?.filter(run=>!run.undone).map(run=>[run.folderId,run]));
+    return folders.filter(item=>!item.deleted_at).map(item=>{
+      const {date,name}=folderTiming(item,runs.get(item.id));
+      return {item,endName:name,summary:folderSummary(date===item.end_date?item:{...item,end_date:date},byId.get(item.id)??[],day)};
+    }).sort((a,b)=>
       Number(b.item.pinned)-Number(a.item.pinned) || (sort==='이름'?a.item.title.localeCompare(b.item.title,'ko'):sort==='최근 고침'?b.item.updated_at.localeCompare(a.item.updated_at):a.item.sort_key.localeCompare(b.item.sort_key)));
-  },[folders,tasks,day,sort]);
+  },[folders,tasks,day,sort,imports]);
   useEffect(()=>{if(selected && !folder)open(null);},[selected,folder,open]);
-  function card({item,summary}:typeof list[number]) {
+  function card({item,endName,summary}:typeof list[number]) {
     return <button type="button" key={item.id} className={styles.folderCard} aria-current={folder?.id===item.id?'true':undefined}
       data-tu-folder-target={item.id} onClick={()=>open(item.id)}>
       <FolderIcon icon={item.icon??(item.source?'flow':'folder')} color={item.color}/>
       <span><strong>{item.pinned?'⌖ ':''}{folderPath(item,folders)}</strong>
-      {!!item.source && <small>가져온 Flow</small>}{summary.late>0 && <small>밀린 일 {summary.late}개</small>}
+      {!!item.source && <small>가져온 Flow</small>}{publishedFolders.has(item.id)&&<small>공개 중</small>}{summary.late>0 && <small>밀린 일 {summary.late}개</small>}
       <small>{summary.finished || summary.ended?'끝남'+(summary.ended?' · '+shortDay(summary.ended):''):item.end_date || item.source?
-        (summary.remainingDays!==null && summary.remainingDays>=0?'끝나는 날까지 '+summary.remainingDays+'일 · ':'')+summary.rows.length+'개 중 '+summary.done+'개 끝냄':
+        (summary.remainingDays!==null?(summary.remainingDays===0&&!endName?'오늘 끝남':daysLabel(summary.remainingDays,endName))+' · ':'')+summary.rows.length+'개 중 '+summary.done+'개 끝냄':
         '이번 주 남은 일 '+summary.week+'개 · '+(item.updated_at.startsWith(day)?'오늘 고침':shortDay(item.updated_at.slice(0,10))+' 고침')}</small>
       {summary.open[0] && <small>{nextLabel(summary.open[0],day)}</small>}</span>
       {(item.end_date||item.source) && <ProgressRing done={summary.done} total={summary.rows.length} color={item.color}/>}
@@ -138,8 +166,8 @@ export function FoldersView(props:Props) {
   }
   return <div className={styles.foldersLayout} data-detail={!!folder}>
     <section className={styles.folderList} aria-label="폴더 목록" data-tu-pane="">
-      {!wide&&<button type="button" onClick={props.search}>전체 검색</button>}
-      {flows&&!store.readOnly&&<button onClick={flows.openLibrary}>내가 낸 Flow</button>}
+      {!wide&&<button type="button" aria-label="찾기" onClick={props.search}><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg></button>}
+      {flows&&!store.readOnly&&libraryLabel&&<button onClick={flows.openLibrary}>{libraryLabel}</button>}
       <div className={styles.tools}><h2>내 폴더</h2><button type="button" disabled={store.readOnly} onClick={()=>setForm('new')}>＋ 새 폴더</button>
       <select aria-label="폴더 정렬" value={sort} onChange={e=>setSort(e.target.value)}>{['순서','이름','최근 고침'].map(label=><option key={label}>{label}</option>)}</select>
       {wide && <button type="button" onClick={()=>setGrid(!grid)}>{grid?'목록 보기':'카드 보기'}</button>}</div>

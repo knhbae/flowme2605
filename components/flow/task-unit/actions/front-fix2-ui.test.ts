@@ -7,11 +7,14 @@ import { newFolderId,newTaskId } from '../../../../lib/flow/task-unit/model/ids'
 import { createTuStore } from '../../../../lib/flow/task-unit/store/create-store';
 import { memoryDatabase } from '../../../../lib/flow/task-unit/store/idb';
 import { blockKey,buildTaskBlocks } from '../../../../lib/flow/task-unit/compute/today-window';
+import { addDays,localToday } from '../../../../lib/flow/task-unit/compute/dates';
 import { deleteFolderForUndo } from './folder-delete';
 import { splitPlan,splitSiblingPlace } from '../line/split-merge';
 
 const req=createRequire(__filename);req.extensions['.css']=m=>{m.exports={};};Object.assign(globalThis,{React});
 const {TaskActionToast}=req('./TaskActions') as typeof import('./TaskActions');
+const {MoveSheet}=req('../today/MoveSheet') as typeof import('../today/MoveSheet');
+const {LineMenu}=req('../today/LineMenu') as typeof import('../today/LineMenu');
 const {DayBlock}=req('../today/DayBlock') as typeof import('../today/DayBlock');
 const today='2026-11-18',noop=()=>{};
 async function open(){
@@ -30,6 +33,28 @@ test('rendered folder notice exposes exactly one Undo after the local write and 
     const held={cmdId:'held',ops:[{kind:'folder.delete' as const,id,at:0,base:0,opId:'op',deleteBatch:target.deleteBatch,withTasks:false}],reason:'invalid',heldAt:0};
     assert.equal(render({...store,getHeld:()=>[held]}),'');
     await store.undo(target);assert.equal(render(),'');
+  }finally{store.close();}
+});
+test('partial tasks have one move menu and the move and copy date rows start with tomorrow under the task title',async()=>{
+  const store=await open();
+  try{
+    const id=newTaskId(),today=localToday(),tomorrow=addDays(today,1);
+    await store.putTask(id,{title:'도서관 들르기',sort_key:'A',do_unit:'day',do_date:today});
+    await store.setProgress(id,40,today);
+    const task=store.getTask(id)!;
+    const menu=renderToStaticMarkup(React.createElement(LineMenu,{task,choose:noop,close:noop}));
+    assert.match(menu,/>옮기기<\/button>/);assert.doesNotMatch(menu,/내일 이어 하기/);
+    for(const mode of ['move','copy'] as const){
+      const out=renderToStaticMarkup(React.createElement(MoveSheet,{title:task.title,when:task,mode,folders:[],direct:noop,choose:noop,chooseFolder:noop,close:noop,maxDay:tomorrow}));
+      assert.match(out,/<h2>도서관 들르기<\/h2>/);
+      const week=out.split('aria-label="하는 날 고르기">')[1].split('</div>')[0];
+      const buttons=[...week.matchAll(/<button([^>]*)>([^<]+)<small>(\d+)<\/small><\/button>/g)];
+      assert.equal(buttons.length,7);assert.equal(buttons[0][2],'내일');
+      for(const [i,button] of buttons.entries()){
+        assert.equal(Number(button[3]),Number(addDays(tomorrow,i).slice(8)));
+        assert.equal(button[1].includes('disabled'),i>0);
+      }
+    }
   }finally{store.close();}
 });
 test('today block renders the original deadline and a newly split sibling with no inherited deadline',async()=>{

@@ -1,4 +1,4 @@
-import { addDays, localToday } from '../compute/dates';
+import { localToday } from '../compute/dates';
 import { newCmdId, newFolderId, newOpId, newTaskId } from '../model/ids';
 import { TU_BATCH_TARGET_BYTES } from '../model/limits';
 import { normalizedFolderTitle } from '../model/folders';
@@ -132,8 +132,4 @@ export function batchTasks(data:Data,ids:readonly string[],action:'done'|'delete
     if(action==='delete')return {...head(id),base:row.seq,kind:'task.delete',deleteBatch};
     return {...head(id),base:row.seq,kind:'task.set',group:'done',value:{status:'done',percent:100,done_on:today}};
   }));
-}
-export function continueTask(data:Data,row:TuTask,today=localToday()){
-  const when={do_unit:'day' as const,do_date:addDays(today,1)};
-  return transferTasks(data,[row.id],{when},'move',today);
 }

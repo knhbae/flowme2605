@@ -4,7 +4,7 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, use
 import { flushSync } from 'react-dom';
 import { addDays, localToday, startOfWeek } from '../../../../lib/flow/task-unit/compute/dates';
 import { buildTaskBlocks, extendWindow, todayWindow } from '../../../../lib/flow/task-unit/compute/today-window';
-import { calendarIndex, getBlock, groupTitle, periodStart, rootCount, shortDay, type PeriodUnit } from '../../../../lib/flow/task-unit/compute/workspace';
+import { calendarIndex, getBlock, periodStart, rootCount, shortDayWithWeekday, todayPeriodLabel, type PeriodUnit } from '../../../../lib/flow/task-unit/compute/workspace';
 import { activeHeldOps, type TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuConflict, TuDayRecord } from '../../../../lib/flow/task-unit/model/types';
 import { TaskActionsProvider, useTaskActions } from '../actions/TaskActions';
@@ -34,14 +34,13 @@ import { preserveAnchor, scrollToDay } from './scroll-anchor';
 import styles from './TuToday.module.css';
 
 function FlowHints({rows,go}:{rows:ReturnType<typeof upcomingFlows>;go:(target:DailyTarget)=>void}){
-  const links=rows.map(row=><button type="button" key={row.folderId} onClick={()=>go(row)}>{row.folderTitle} · 다음: {groupTitle('day',row.day)} {row.title}</button>);
+  const links=rows.map(row=><button type="button" key={row.folderId} onClick={()=>go(row)}>{row.folderTitle} · 다음: {shortDayWithWeekday(row.day)} {row.title}</button>);
   return rows.length>3?<details><summary>진행 중 {rows.length}개</summary>{links}</details>:<div aria-label="다음 Flow 할 일">{links}</div>;
 }
 type Tab='today'|'calendar'|'folders';
 type Panel='overdue'|'week'|'month'|'other';
 type Pin={id:string;group:LineGroup;sort_key?:string};
 const tabs:Record<Tab,string>={today:'오늘',calendar:'캘린더',folders:'폴더'};
-const periodNames:Record<PeriodUnit,string>={week:'이번 주 안에',month:'이번 달 안에',year:'올해 안에'};
 type WorkspaceProps={erasure?:ErasureAccess;backup?:RequestBackup;migrationEntry?:(settings:boolean)=>React.ReactNode;store:TuStore;owner:string;signOut:()=>Promise<void>};
 type Sheet='search'|'completed'|'trash'|'account'|'erase'|'notifications'|'export';
 export function TuToday(props:WorkspaceProps) {
@@ -166,6 +165,9 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure}:Workspace
       !(row.do_unit==='none' && row.due_date===today) && !(row.do_unit==='week' && row.do_date===start));
   },[tasks,viewDay,today]);
   const calendar=useMemo(()=>calendarIndex(tasks,today,null),[tasks,today]);
+  const repeatsOpenToday=useMemo(()=>tab==='today'?projectRepeats(repeats,occurrences,today,today,today)
+    .filter(row=>row.unit==='day' && row.status==='open' && row.title.trim()).length:0,[tab,today,repeats,occurrences]);
+  const remainingToday=repeatsOpenToday+(calendar.days.get(today)?.filter(row=>row.status==='open' && row.title.trim()).length??0);
   function jump(date:string) {
     setTab('today');setPanel(null);setAnchor(date);setViewDay(date);
     const outside=date<range.from || date>range.to;
@@ -207,7 +209,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure}:Workspace
   const none=getBlock(projected,'none',null);
   const weekRows=rootCount(period('week'))+weekDue.length,monthRows=rootCount(period('month')),otherRows=rootCount(period('year'))+rootCount(none);
   function periodPanel(unit:PeriodUnit) {
-    return render(period(unit),{heading:viewDay===today?periodNames[unit]:groupTitle(unit,periodStart(unit,viewDay))});
+    return render(period(unit),{heading:todayPeriodLabel(unit,viewDay,today)});
   }
   function weekDetails() {
     return <>{periodPanel('week')}{weekDue.length>0 && <section className={styles.day}><h3>이번 주 마감</h3>
@@ -249,12 +251,12 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure}:Workspace
   },[settings,saveOpen,conflict]);
   function nav() {return (Object.keys(tabs) as Tab[]).map(key=><button type="button" key={key} data-tu-tab={key} aria-current={tab===key?'page':undefined} onClick={()=>navigate(key)}>{tabs[key]}</button>);}
   const panelButtons:[Panel,string,number][]=[
-    ['overdue','밀린 일',overdue.total],['week',periodStart('week',viewDay)===periodStart('week',today)?'이번 주':shortDay(periodStart('week',viewDay))+' 주',weekRows],
-    ['month',periodStart('month',viewDay)===periodStart('month',today)?'이번 달':Number(viewDay.slice(5,7))+'월',monthRows],['other','그 밖',otherRows]];
+    ['overdue','밀린 일',overdue.total],['week',todayPeriodLabel('week',viewDay,today,true),weekRows],
+    ['month',todayPeriodLabel('month',viewDay,today,true),monthRows],['other','그 밖',otherRows]];
   const syncVisible=syncNotice && syncNotice.id!==noticeSeen;
   return <main ref={app} className={styles.workspace} data-tu-workspace="">
     <nav className={styles.rail} aria-label="화면 이동">{nav()}
-      {wide && <button type="button" onClick={()=>setSheet('search')}>검색</button>}
+      {wide && <button type="button" onClick={()=>setSheet('search')}>찾기</button>}
       <div className={styles.railFolders}>{folders.filter(row=>!row.deleted_at).map(row=><button type="button" key={row.id} data-tu-folder-target={row.id} onClick={()=>openFolder(row.id)}>
         <FolderIcon icon={row.icon} color={row.color} size={18}/>{row.title}</button>)}</div>
       <button type="button" className={styles.railSettings} onClick={()=>setSettings(true)}>설정</button></nav>
@@ -262,7 +264,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure}:Workspace
       <header className={styles.top}>
         <button type="button" className={styles.todayLink} onClick={()=>navigate(tab)}>{tabs[tab]}</button>
         {tab==='today' && !desktop && panelButtons.filter(([key,,count])=>count>0 || panel===key).map(([key,name,n])=>
-          <button type="button" key={key} aria-expanded={panel===key} onClick={()=>setPanel(panel===key?null:key)}>{name} <small>{n}</small></button>)}
+          <button type="button" key={key} aria-expanded={panel===key} onClick={()=>setPanel(panel===key?null:key)}>{name} <small>{n}개</small></button>)}
         <button type="button" aria-label="되돌리기" disabled={store.readOnly} onClick={()=>void store.undo()}>↶</button>
         <SaveBadge store={store} open={saveOpen} setOpen={setSaveOpen}/>
         {!wide && !(tab==='folders' && folderId) && <button type="button" aria-label="설정" onClick={()=>setSettings(true)}>⚙</button>}
@@ -278,8 +280,9 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure}:Workspace
         {panel==='overdue'?<OverduePanel store={store} today={today} model={overdue}/>:panel==='week'?weekDetails():panel==='month'?periodPanel('month'):<>{periodPanel('year')}{render(none)}</>}</section>}
         <div ref={view} className={styles.viewport} data-tu-scroll="days" onScroll={extend}>
           {fixedDays.map(date=><Fragment key={date}>{(['year','month','week'] as const).filter(unit=>periodStart(unit,date)===date).map(unit=>
-            <div key={unit}>{render(getBlock(projected,unit,date))}</div>)}
-            {render(getBlock(projected,'day',date),{showGroupMove:true,history:history.get(date),before:date===today&&nextFlows.length>0?<FlowHints rows={nextFlows} go={go}/>:null})}</Fragment>)}
+            <div key={unit}>{render(getBlock(projected,unit,date),{heading:todayPeriodLabel(unit,date,today)})}</div>)}
+            {render(getBlock(projected,'day',date),{heading:date===today?shortDayWithWeekday(date)+' · 오늘 · 남은 일 '+remainingToday+'개':shortDayWithWeekday(date),
+              showGroupMove:true,history:history.get(date),before:date===today&&nextFlows.length>0?<FlowHints rows={nextFlows} go={go}/>:null})}</Fragment>)}
         </div></>}
       {tab==='calendar' && <CalendarView {...{day,today,tasks,occurrences}} folders={calendarFolders} repeats={allRepeats} hiddenFolders={paused} select={setDay} blocks={projected} render={render}/>}
       {tab==='folders' && <FoldersView exportFolder={id=>openExport({kind:'folder',folderId:id})} search={()=>setSheet('search')} {...{store,folders,wide}} tasks={allTasks} day={today} blocks={native} selected={folderId} open={openFolder} render={render}/>}
@@ -311,7 +314,14 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure}:Workspace
         });
       }}/>}
     {settings && <div className={styles.overlay} onClick={()=>setSettings(false)}><section className={styles.sheet} role="dialog" aria-label="설정" onClick={e=>e.stopPropagation()}>
-      <h2>설정</h2>{([['account','내 계정'],['notifications','알림 설정'],['completed','끝낸 일'],['trash','복구함']] as const).map(([key,name])=><button type="button" key={key} onClick={()=>{setSettings(false);setSheet(key);}}>{name}</button>)}<button type="button" onClick={()=>openExport({kind:'all'})}>글로 내보내기</button><button type="button" onClick={()=>{setSettings(false);setSaveOpen(true);}}>저장 상태</button><a href="/alpha">FlowMe로 돌아가기</a><div id="tu-migration-settings"/>
+      <h2>설정</h2><div id="tu-migration-settings"/>
+      <button type="button" onClick={()=>{setSettings(false);setSheet('notifications');}}>알림</button>
+      <button type="button" disabled>캘린더 연결 · 준비 중</button>
+      <button type="button" onClick={()=>{setSettings(false);setSheet('completed');}}>끝낸 일 보기</button>
+      <button type="button" onClick={()=>{setSettings(false);setSheet('trash');}}>복구함</button>
+      <button type="button" onClick={()=>openExport({kind:'all'})}>글로 내보내기</button>
+      <button type="button" onClick={()=>{setSettings(false);setSheet('account');}}>계정</button>
+      <div id="tu-migration-return"/>
       <button type="button" onClick={()=>setSettings(false)}>닫기</button></section></div>}
   </main>;
 }

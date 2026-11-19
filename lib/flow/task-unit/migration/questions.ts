@@ -12,13 +12,13 @@ export function pendingFolderName(raw: string): string | null {
 export const hash = sha256Sync;
 /** Source IDs stay unchanged. New IDs have a fixed length even for two maximum-length source IDs. */
 export const derivedId = (kind: string, ...source: string[]) => 'mig-' + kind + '-' + hash(JSON.stringify(source));
-export function askDocuments(text: TextWorkspaceState, docs: TextDocument[]): Questions['duplicates'] {
+export function askDocuments(text: TextWorkspaceState, docs: {doc:TextDocument;taskCount:number}[]): Questions['duplicates'] {
   const progress = new Map<string, number>();
   for (const r of text.progressRecords) progress.set(r.taskId, (progress.get(r.taskId) ?? 0) + 1);
-  const rows = docs.map(doc => {
+  const rows = docs.map(({doc,taskCount}) => {
     const lines = doc.lines.map(row => row.text);
     while (lines.length && !lines[lines.length - 1].trim()) lines.pop();
-    return { id: doc.id, lines, digest: hash(JSON.stringify(lines)), records: doc.lines.reduce((n,r) => n+(progress.get(r.id) ?? 0),0) };
+    return { id: doc.id, lines, taskCount, digest: hash(JSON.stringify(lines)), records: doc.lines.reduce((n,r) => n+(progress.get(r.id) ?? 0),0) };
   });
   const pairs: Questions['duplicates'] = [];
   // Near-match prompts never authorize a default. A changed checkbox alone qualifies even for a one-line document.
@@ -36,7 +36,7 @@ export function askDocuments(text: TextWorkspaceState, docs: TextDocument[]): Qu
       }
       if (!checkboxOnly && (n < 3 || diff > limit || n - diff < 2)) continue;
     }
-    pairs.push({pair:[a.id,b.id], differentLines:diff, progressCounts:[a.records,b.records]});
+    pairs.push({pair:[a.id,b.id], differentLines:diff, progressCounts:[a.records,b.records],taskCounts:[a.taskCount,b.taskCount]});
   }
   return pairs;
 }

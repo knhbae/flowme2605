@@ -24,17 +24,19 @@ export function NotificationSettings({store,owner,day,rows,overdue,close,open}:P
     finally{setBusy(false);}
   }
   const toggle=(key:'morning'|'timed'|'evening'|'quiet',label:string)=><label><input type="checkbox" checked={prefs[key]} onChange={e=>change(key,e.target.checked)}/>{label}</label>;
-  const clock=(key:'morningTime'|'eveningTime'|'quietFrom'|'quietTo',label:string)=><label>{label}<input type="time" required value={prefs[key]} onChange={e=>change(key,e.target.value)}/></label>;
-  return <div className={styles.overlay}><form role="dialog" aria-modal="true" aria-label="알림 설정" className={styles.sheet} onSubmit={save}>
-    <h2>알림 설정</h2>
+  const clock=(key:'morningTime'|'eveningTime'|'quietFrom'|'quietTo',label:string,accessible=label)=><label>{label}<input type="time" aria-label={accessible} required value={prefs[key]} onChange={e=>change(key,e.target.value)}/></label>;
+  const leadChoices=[5,10,30,60];
+  return <div className={styles.overlay}><form role="dialog" aria-modal="true" aria-label="알림" className={styles.sheet} onSubmit={save}>
+    <h2>알림</h2>
+    <label><input type="checkbox" disabled={store.readOnly||busy} checked={device} onChange={e=>setDevice(e.target.checked)}/>이 기기에서 알림 받기</label>
     <fieldset disabled={store.readOnly||busy}><legend>계정의 알림</legend>
-      {toggle('morning','아침 요약')}{prefs.morning&&clock('morningTime','아침 요약 시각')}
+      {toggle('morning','아침 요약')}{prefs.morning&&clock('morningTime','시각','아침 요약 시각')}
       {toggle('timed','시간이 정해진 할 일')}{prefs.timed&&<label>미리 알릴 시간<select value={prefs.leadMinutes} onChange={e=>change('leadMinutes',Number(e.target.value))}>
-        {[...new Set([0,5,10,15,30,60,prefs.leadMinutes])].sort((a,b)=>a-b).map(m=><option key={m} value={m}>{m?m+'분 전':'시작할 때'}</option>)}</select></label>}
-      {toggle('evening','저녁 알림')}{prefs.evening&&clock('eveningTime','저녁 알림 시각')}
+        {!leadChoices.includes(prefs.leadMinutes)&&<option disabled value={prefs.leadMinutes}>{prefs.leadMinutes?prefs.leadMinutes+'분 전':'시작할 때'}</option>}
+        {leadChoices.map(m=><option key={m} value={m}>{m===60?'1시간 전':m+'분 전'}</option>)}</select></label>}
+      {toggle('evening','저녁 알림')}{prefs.evening&&clock('eveningTime','시각','저녁 알림 시각')}
       {toggle('quiet','알리지 않는 시간')}{prefs.quiet&&<>{clock('quietFrom','시작 시각')}{clock('quietTo','끝 시각')}</>}
     </fieldset>
-    <label><input type="checkbox" checked={device} onChange={e=>setDevice(e.target.checked)}/>이 기기에서 받기</label>
     <section aria-label="오늘 알림 미리 보기"><h3>오늘 알림 미리 보기</h3>
       {preview.length?preview.map(item=><button type="button" key={item.kind+(item.taskId??'')} onClick={()=>open(item)}>{item.time} · {item.text}</button>):<p>오늘 예정된 알림이 없습니다.</p>}
     </section>

@@ -6,7 +6,7 @@ import { TuMemoryBackend } from '../server/memory-backend';
 import { newTaskId, newFolderId } from '../model/ids';
 import type { TuRequest } from '../model/wire';
 import type { TuPutRow } from '../model/ops';
-import { batchTasks, checkCommand, continueTask, convertToFolder, detachTask, transferTasks } from './commands';
+import { batchTasks, checkCommand, convertToFolder, detachTask, transferTasks } from './commands';
 import { swipeAction } from '../../../../components/flow/task-unit/actions/gestures';
 import { splitPlan } from '../../../../components/flow/task-unit/line/split-merge';
 import { newTaskPlace } from './placement';
@@ -123,13 +123,24 @@ test('step 2 detach, convert to folder, and reverse conversion retain title, mem
     assert.ok(!s.getFolders().some(f=>f.id===folder.id && !f.deleted_at));
   });
 });
-test('step 2 editing progress keeps old dates, and tomorrow continues the same task',async()=>{
+test('moving a partial task to tomorrow continues its history and one undo restores the day without losing progress',async()=>{
   await fixture(async s=>{
-    const id=newTaskId();await s.putTask(id,row('진행','A'));await s.setProgress(id,40,'2026-11-17');await s.setProgress(id,70,today);await s.flush();
-    await s.commitOps(continueTask(s,s.getTask(id)!,today));await s.flush();assert.equal(s.getHeld().length,0);
+    const id=newTaskId(),child=newTaskId();
+    await s.putTask(id,row('진행','A',{memo:'자료',do_time:'10:30',due_date:tomorrow}));
+    await s.putTask(child,row('검토','B',{parent_id:id,do_unit:'none',do_date:null}));
+    await s.setProgress(id,40,'2026-11-17');await s.setProgress(id,70,today);await s.flush();
+    await s.commitOps(transferTasks(s,[id],{when:{do_unit:'day',do_date:tomorrow}},'move',today));
+    await s.flush();assert.equal(s.getHeld().length,0);
     const rec=s.getDayRecords(id);
     assert.equal(rec.find(r=>r.day==='2026-11-17')?.percent,40);assert.equal(rec.find(r=>r.day===today)?.percent,70);
-    assert.equal(s.getTask(id)?.do_date,tomorrow);assert.equal(s.getTask(id)?.percent,70);assert.equal(live(s).length,1);
+    assert.equal(rec.find(r=>r.day===today)?.moved_to,tomorrow);
+    const moved=s.getTask(id)!;
+    assert.deepEqual([moved.do_date,moved.percent,moved.memo,moved.do_time,moved.due_date],[tomorrow,70,'자료','10:30:00',tomorrow]);
+    assert.equal(s.getTask(child)?.parent_id,id);assert.equal(live(s).length,2);
+    await s.undo();await s.flush();
+    assert.equal(s.getTask(id)?.do_date,today);assert.equal(s.getTask(id)?.percent,70);
+    assert.deepEqual(s.getDayRecords(id).filter(r=>!r.deleted_at).map(r=>[r.day,r.percent,r.moved_to]).sort(),
+      [['2026-11-17',40,null],[today,70,null]]);
   });
 });
 test('step 2 child drag stays within its parent; vertical and short swipes do nothing; large commands stop before writes',async()=>{

@@ -18,9 +18,11 @@ function reason(code:string){return /stale|conflict|base|epoch/.test(code)?'다�
 export function FlowProvider({store,owner,base,transport,refresh,children}:{base:ShareBase;owner:string;store:TuStore;transport:FlowTransport;refresh:()=>Promise<void>;children:ReactNode}){
   const [state,setState]=useState<FlowState|null>(null),[screen,setScreen]=useState<FlowScreen|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
   const [notice,setNotice]=useState(''),[limitFolder,setLimitFolder]=useState<string|null>(null);
+  const [foldersVisible,setFoldersVisible]=useState(false);
   const folders=useSyncExternalStore(store.subscribe,store.getFolders,store.getFolders);
   const importKeys=useMemo(()=>folders.flatMap(f=>{const id=sourceImport(f.source);return id&&!f.deleted_at?[id]:[];}).sort().join('/'),[folders]);
   const hasImports=!!importKeys;
+  const listScope=importKeys || (foldersVisible?'folders':'');
   const controller=useRef<AbortController|null>(null),readCount=useRef(0),locked=useRef(false);
   const last=useRef<{key:string;requestId:string}|null>(null),snapshot=useRef<FlowState|null>(null);
   const modal=useRef<HTMLElement>(null);
@@ -35,7 +37,14 @@ export function FlowProvider({store,owner,base,transport,refresh,children}:{base
     }catch{if(!control.signal.aborted&&sequence===readCount.current)setError('Flow 목록을 읽지 못했습니다. 연결을 확인해 주세요.');}
   },[transport]);
   useEffect(()=>{const control=new AbortController();controller.current=control;return ()=>{control.abort();controller.current=null;};},[]);
-  useEffect(()=>{if(!importKeys)return;void load();const visible=()=>{if(document.visibilityState==='visible'&&!locked.current)void load();};document.addEventListener('visibilitychange',visible);return ()=>document.removeEventListener('visibilitychange',visible);},[load,importKeys]);
+  useEffect(()=>{
+    if(!listScope)return;
+    const read=()=>{if(!locked.current)void load();};
+    read();
+    const visible=()=>{if(document.visibilityState==='visible')read();};
+    document.addEventListener('visibilitychange',visible);
+    return ()=>document.removeEventListener('visibilitychange',visible);
+  },[load,listScope]);
   useEffect(()=>{if(!screen)return;const prev=document.activeElement instanceof HTMLElement?document.activeElement:null;
     const panel=modal.current;panel?.focus();const key=(e:KeyboardEvent)=>{
       if(e.key==='Escape'){e.preventDefault();e.stopPropagation();if(!locked.current)setScreen(null);}
@@ -88,7 +97,7 @@ export function FlowProvider({store,owner,base,transport,refresh,children}:{base
         if(r){setLimitFolder(null);setNotice((item.pushChoice==='all'?'뒤의 일도 같이 밀었습니다.':'이 일만 옮겼습니다.')+(r.clamped?' '+r.clamped+'개는 기준일에 맞췄습니다.':''));}
       });return true;
     }
-    return {base,state,imports,limit,move,openLibrary:()=>open({kind:'library'}),startDraft:(folderId:string)=>open({kind:'author-start',folderId}),
+    return {base,state,imports,limit,move,setFoldersVisible,openLibrary:()=>open({kind:'library'}),startDraft:(folderId:string)=>open({kind:'author-start',folderId}),
       openRun:(folderId:string,action?:'anchor'|'copy')=>open({kind:action??'run',folderId})};
   },[state,imports,store,transport,refresh,load,base]);
   return <FlowContext.Provider value={access}>{children}
@@ -97,7 +106,7 @@ export function FlowProvider({store,owner,base,transport,refresh,children}:{base
       {error&&<p role="alert">{error} <button disabled={busy} onClick={()=>void load()}>목록 다시 읽기</button></p>}
       {notice&&<p role="status">{notice}</p>}
       <button disabled={busy} onClick={()=>setScreen(null)}>닫기</button></section></div>}
-    {!screen&&(notice||error&&hasImports)&&<aside className={flowStyles.notice} role="status">{notice||error}
+    {!screen&&(notice||error&&(hasImports||foldersVisible))&&<aside className={flowStyles.notice} role="status">{notice||error}
       {limitFolder&&<button onClick={()=>open({kind:'anchor',folderId:limitFolder})}>기준일 바꾸기</button>}
       {error&&<button onClick={()=>void load()}>다시 읽기</button>}<button onClick={()=>{setNotice('');setError('');setLimitFolder(null);}}>닫기</button></aside>}
   </FlowContext.Provider>;
