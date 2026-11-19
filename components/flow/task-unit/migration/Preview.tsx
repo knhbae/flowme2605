@@ -7,6 +7,8 @@ import type { Answers,Questions } from '../../../../lib/flow/task-unit/migration
 import { browserDeviceLines } from './device';
 import { destinations,downloadText,migrationIssue,originalText,reasons } from './client';
 import { LegacySeriesOriginal } from './LegacySeriesOriginal';
+import { isPreservedSetting } from '../../../../lib/flow/task-unit/migration/types';
+import { PreservedOriginal } from './PreservedOriginal';
 type Commit=Extract<MigrationRequest,{kind:'commit'}>;
 type Scan=Awaited<ReturnType<typeof browserDeviceLines>>;
 export function canUseDeviceScan(scan:Scan,permitted:boolean,acknowledged:boolean){
@@ -94,7 +96,7 @@ export function Preview({source,owner,initial,busy,refresh,commit}:{source:Migra
         <p>빈 줄 {plan.ledger.filter(r=>r.kind==='blank').length}개 · 날짜 머리줄 {plan.ledger.filter(r=>r.kind==='date-header').length}개는 예전 글에 남습니다.</p>
         {savedSeries.length>0&&<p>예전 반복 일정 {savedSeries.length}개는 ‘예전 글’과 ‘확인할 것’에 남습니다. 새 화면에서 자동으로 반복되지 않습니다.</p>}
         <details><summary>확인할 것 {plan.counts.review}개</summary><ul>{plan.reviews.map(r=><li key={r.id}>{r.reason==='legacy-series-preserved'?
-          <LegacySeriesOriginal row={r} documents={docs}/>:<>{docName(r.doc_id)} {r.line_index+1}째 줄 · {reasons[r.reason]}<pre>{r.raw}</pre></>}</li>)}</ul></details>
+          <LegacySeriesOriginal row={r} documents={docs}/>:isPreservedSetting(r.reason)?<PreservedOriginal row={r} documents={docs}/>:<>{docName(r.doc_id)} {r.line_index+1}째 줄 · {reasons[r.reason]}<pre>{r.raw}</pre></>}</li>)}</ul></details>
         <details><summary>원문이 옮겨지는 곳</summary>{plan.ledger.slice(0,12).map(r=><p key={r.doc_id+'/'+r.line_index}><span>{docName(r.doc_id)} {r.line_index+1}째 줄 → {destinations[r.dest]}</span><br/>{r.raw||'(빈 줄)'}</p>)}</details>
         </>}
       <button type="button" disabled={busy||!canContinue} onClick={startDevice}>이 기기에 남은 글 확인</button>

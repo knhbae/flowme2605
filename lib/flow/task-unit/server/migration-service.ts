@@ -26,8 +26,8 @@ export async function runMigration(request:MigrationRequest,repo:MigrationReposi
       items.map(({seq:_,created_at:__,updated_at:___,...values}:{seq:number;created_at?:string;updated_at?:string})=>values)]));
     return repo.commit({...request,rulesVersion:1,plan:preview.plan,checks,rows});
   }
-  // Series review IDs can only be minted by the server's plan. A preserved rule has no editable TU destination.
-  if(request.kind==='review' && request.reviewId.startsWith('mig-legacy-series-') && request.decision.kind!=='keep')return fail('invalid');
+  // These namespaces are minted by the verified plan for read-only account metadata.
+  if(request.kind==='review' && /^(mig-legacy-series-|mig-preserved-)/.test(request.reviewId) && request.decision.kind!=='keep')return fail('invalid');
   if(request.kind==='return'||request.kind==='review'||request.kind==='device')return repo.action(request);
   return repo.read(request.kind);
 }

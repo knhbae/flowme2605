@@ -21,8 +21,13 @@ export type Kind = 'date-header' | 'blank' | 'folder-line' | 'folder-name-line' 
 export type Destination = 'task' | 'subtask' | 'task-memo' | 'day-memo' | 'day-record' | 'folder' | 'repeat' | 'field' | 'review' | 'none';
 export type LedgerRow = SourceRef & { kind: Kind; dest: Destination; dest_id: string | null; dest_field?: string; note?: string };
 export type ReviewReason = 'bad-date-header' | 'scope-mismatch' | 'subtask-with-date' | 'bad-property' | 'due-before-date' |
-  'no-place-text' | 'continuation-unmatched' | 'repeat-off' | 'link-differs' | 'folder-name-ambiguous' | 'device-leftover' | 'legacy-series-preserved';
+  'no-place-text' | 'continuation-unmatched' | 'repeat-off' | 'link-differs' | 'folder-name-ambiguous' | 'device-leftover' | 'legacy-series-preserved' |
+  'legacy-order-preserved' | 'repeat-history-preserved' | 'legacy-settings-preserved' | 'superseded-property' | 'progress-differs' |
+  'time-needs-date' | 'long-memo' | 'missing-linked-task' | 'unattached-subcheck';
 export type Review = SourceRef & { id: string; reason: ReviewReason };
+export type PreservedReason='legacy-order-preserved'|'repeat-history-preserved'|'legacy-settings-preserved';
+export const isPreservedSetting=(reason:ReviewReason):reason is PreservedReason=>
+  reason==='legacy-order-preserved'||reason==='repeat-history-preserved'||reason==='legacy-settings-preserved';
 export type ProjectedTask = Pick<TuTask,'id'|'parent_id'|'folder_id'|'title'|'memo'|'status'|'percent'|'done_on'|
   'do_unit'|'do_date'|'do_time'|'due_date'|'wait_since'|'sort_key'|'first_date'|'postpone_count'> &
   { origin: { legacy: { doc_id: string; line_index: number }; step_id?: string } };

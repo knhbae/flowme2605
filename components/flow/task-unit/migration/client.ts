@@ -10,6 +10,15 @@ export const reasons:Record<ReviewReason,string>={
   'continuation-unmatched':'이어 쓴 할 일을 찾을 수 없습니다.','repeat-off':'반복이 꺼져 있습니다.',
   'link-differs':'연결한 줄의 날짜나 폴더가 원래 할 일과 다릅니다.','folder-name-ambiguous':'어느 폴더인지 정해야 합니다.',
   'device-leftover':'이 기기에만 남아 있던 글입니다.',
+  'legacy-order-preserved':'같은 날짜와 폴더의 할 일은 예전 순서로 옮깁니다. 옛 목록 전체는 예전 글에 보관합니다.',
+  'repeat-history-preserved':'새 반복 일정에 연결할 수 없는 완료 날짜입니다. 예전 글에 기록을 보관합니다.',
+  'legacy-settings-preserved':'옛 화면에서 쓰던 연결이나 설정입니다. 예전 글에서 원본을 볼 수 있습니다.',
+  'superseded-property':'같은 항목에 값이 여러 개 적혀 있습니다. 앞에 적은 값은 할 일 메모에 남습니다.',
+  'progress-differs':'이어 쓴 줄의 진행률을 그날의 기록에 그대로 적용할 수 없어 원문에 남겼습니다.',
+  'time-needs-date':'날짜 없이 적은 시간입니다. 예전 글에서 적어 둔 시간을 확인할 수 있습니다.',
+  'long-memo':'한 줄이 메모에 담을 수 있는 길이를 넘습니다. 이 줄은 예전 글에 그대로 보관합니다.',
+  'missing-linked-task':'이 줄이 가리키는 할 일은 옮길 목록에 없습니다. 연결된 줄의 원문을 남깁니다.',
+  'unattached-subcheck':'어느 할 일에 속하는지 확인할 수 없는 줄입니다. 예전 글에 원문을 남깁니다.',
   'legacy-series-preserved':'반복 규칙과 지난 회차는 예전 글에 보관합니다. 새 화면에서 자동으로 반복되지 않습니다.'
 };
 const migrationIssues:Record<string,string>={
@@ -18,8 +27,8 @@ const migrationIssues:Record<string,string>={
   'invalid-space':'예전 문서의 보관 정보나 실행 목록을 읽을 수 없습니다.',
   'invalid-answers':'함께 적용할 수 없는 선택입니다. 문서나 폴더 선택을 확인해 주세요.',
   'legacy-series':'예전 반복 일정의 규칙이나 연결된 할 일을 확인할 수 없습니다.',
-  'recurrence-plans':'예전 반복 계획을 새 화면에서 이어갈 수 없습니다.',
-  'unsupported-recurrence-execution':'예전 반복 일정의 실행 기록을 옮길 수 없습니다.',
+  'recurrence-plans':'저장된 반복 계획의 규칙이나 항목을 읽을 수 없습니다.',
+  'unsupported-recurrence-execution':'반복 기록에 읽을 수 없는 날짜나 회차 정보가 있습니다.',
   'legacy-execution-adapter-required':'예전 방식으로 저장한 실행 순서나 문서 연결이 있습니다.',
   'invalid-timeline-order':'저장된 할 일 순서를 읽을 수 없습니다.',
   'source-text-not-representable':'문서나 폴더에 새 화면이 저장할 수 없는 문자가 있습니다.',
@@ -43,9 +52,10 @@ const migrationIssues:Record<string,string>={
   'day-record-out-of-range':'일별 진행 기록의 날짜나 메모 길이가 새 화면의 범위를 벗어났습니다.'
 };
 export const migrationIssue=(code:string)=>migrationIssues[code]??'원문의 저장 형식을 읽을 수 없습니다.';
-export function originalText(documents:MigrationArchive['documents'],series:string[]=[]){
+export function originalText(documents:MigrationArchive['documents'],series:string[]=[],settings:{title:string;raw:string}[]=[]){
   const sections=documents.map(d=>d.title+'\n'+d.lines.map(l=>l.text).join('\n'));
   if(series.length)sections.push('예전 반복 일정\n'+series.join('\n'));
+  for(const {title,raw} of settings)sections.push(title+'\n'+raw);
   return sections.join('\n\n');
 }
 export const destinations:Record<Destination,string>={task:'할 일',subtask:'하위 할 일','task-memo':'할 일 메모','day-memo':'그날의 메모','day-record':'날짜별 진행 기록',folder:'폴더',repeat:'반복',field:'할 일 속성',review:'확인할 것',none:'예전 글에 보관'};

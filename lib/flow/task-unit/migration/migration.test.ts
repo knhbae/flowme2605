@@ -50,7 +50,7 @@ function written(){
 test('v11 줄 순서, 들여쓰기, 확인할 값, 원문과 원래 번호를 보존한다',()=>{
   const a=written(),before=JSON.stringify(a),ans:Answers={pendingFolders:'match'};
   const p=all(a,ans), row=(i:number)=>p.ledger[i],task=(i:number)=>p.tasks.find(t=>t.id==='one-'+i)!;
-  assert.deepEqual(p.blockers,[{code:'multiple-source-values-for-field',sourceId:'one-9'}]);
+  assert.deepEqual(p.blockers,[]);assert(p.reviews.some(r=>r.reason==='superseded-property'&&r.line_id==='one-9'));
   assert.deepEqual(p.ledger.map(r=>r.kind),['legacy-only','date-header','task','date-header','day-memo','day-memo','blank',
     'folder-line','task','field','task-memo','task-memo','field','field','field','subtask','subtask','subtask','field','folder-name-line',
     'task','empty-task','repeat','task','date-header','task','date-header','day-memo','day-memo','day-memo','day-memo','day-memo']);
@@ -135,9 +135,9 @@ test('지원하지 않는 예전 반복, 잃을 실행 정보, 소유자가 없�
   assert.equal(planMigration(a,{},1).status,'unsupported');
   const b=account();b.space.personalAuthoring={series:[{}]} as never;assert.equal(planMigration(b,{},1).status,'unsupported');
   const c=account();c.space.recurrenceExecution={version:1,entries:{},lines:{missing:['2099-01-01']}};
-  assert.equal(planMigration(c,{},1).status,'unsupported');
+  const orphan=all(c);assert.deepEqual(orphan.blockers,[]);assert.deepEqual(orphan.retainedRepeatDays,[{line_id:'missing',days:['2099-01-01']}]);
   const d=account();d.space.text.documents.push(doc('long',['- [ ] '+'제'.repeat(2001),'  - 시간: 10:30']));register(d);
-  const p=preview(d);assert.deepEqual(p.blockers.map(x=>x.code),['time-without-day','task-text-too-long']);
+  const p=preview(d);assert.deepEqual(p.blockers.map(x=>x.code),['task-text-too-long']);assert(p.reviews.some(r=>r.reason==='time-needs-date'));
   assert.equal(p.tasks[0].title.length,2001);assert.equal(p.ledger[0].raw,d.space.text.documents[0].lines[0].text);
 });
 test('보관·제외한 할 일, 멈춘 반복 이력과 변환할 수 없는 글자를 보존한다',()=>{
@@ -150,7 +150,7 @@ test('보관·제외한 할 일, 멈춘 반복 이력과 변환할 수 없는 �
   const p=all(a);
   assert.deepEqual(p.tasks.map(t=>t.id),['kept-1']);
   assert.deepEqual(p.retainedRepeatDays,[{line_id:'kept-1',days:['2099-01-01']}]);
-  assert.equal(p.blockers[0].code,'inactive-repeat-history');
+  assert.deepEqual(p.blockers,[]);assert(p.reviews.some(r=>r.reason==='repeat-history-preserved'&&r.line_id==='kept-1'));
   assert.equal(p.ledger.at(-1)?.note,'archived-document');
   s.documents[0].lines[0].text='자료\u0000끝';
   const held=planMigration(a,{},1);assert.equal(held.status,'unsupported');assert.equal(held.source.space.text.documents[0].lines[0].text,'자료\u0000끝');
@@ -162,4 +162,38 @@ test('같은 날 기록으로 확인된 하위 완료 번호만 기록한다',()
   s.progressRecords.push({taskId:'d-1',date:'2099-01-01',percent:70},{taskId:'d-2',date:'2099-01-01',percent:100});
   const p=all(a);assert.deepEqual(p.dayRecords[0].done_subtask_ids,['d-2']);
   assert.equal(p.tasks.find(t=>t.id==='d-3')?.done_on,null);
+});
+
+test('옛 Flow 연결과 기록 보관 문서는 원문과 분류를 유지하고 숨겨 둔 항목을 다시 만들지 않는다',()=>{
+  const a=account(),s=a.space.text;
+  s.flows.push({...doc('saved-flow',['[2099-01-01]','- [ ] 연결된 항목','- [x] 제외한 항목']),private:true,sourceVersion:'legacy-version'});
+  a.space.savedBindings=[{savedCopyId:'old',flowId:'upstream',flowRef:'ref',documentId:'saved-flow',sourceRevision:'rev',
+    itemLines:{first:'saved-flow-1',second:'saved-flow-2'}}];
+  a.space.legacyTimelinePolicies['saved-flow-2']='excluded';
+  s.flows.push({...doc('copy-flow',['[2099-01-01]','- [x] 남은 항목']),private:true,sourceVersion:'v0'});
+  s.documents.push(doc('retained',['- [x] 보관한 원문']));
+  a.space.archivedDocumentIds=['retained'];a.space.retentionDocuments={'copy-flow':'retained'};
+  a.space.copies=[{id:'copy',documentId:'copy-flow',flowId:'source-flow',baseVersionId:'v0',anchor:null,
+    includedItemIds:['live','archived'],itemLines:{live:'copy-flow-1',archived:'retained-0'},inheritedDates:{},subcheckLines:{},appliedFields:{},itemOverrides:{}}];
+  register(a);
+  const p=all(a);assert.deepEqual(p.blockers,[]);
+  assert.deepEqual(p.tasks.map(t=>t.id),['saved-flow-1','copy-flow-1']);assert.equal(p.tasks[0].folder_id,'saved-flow');
+  assert.deepEqual(p.imports[0].items.map(i=>i.task_id),['copy-flow-1']);assert.equal(p.imports.length,1);
+  for(const [field,expected] of [['space.savedBindings',a.space.savedBindings],['space.copies',a.space.copies[0]]] as const)
+    assert.deepEqual(JSON.parse(p.reviews.find(r=>r.doc_id===field)!.raw),expected);
+  a.space.copies[0].itemLines.live='saved-flow-1';
+  const conflict=planMigration(a,{},1);assert.equal(conflict.status,'unsupported');assert.deepEqual(conflict.reasons,['unmapped-flow-item']);
+});
+test('일반 할 일의 자리는 현재 문서에서 찾고 이동 전 문서의 키와 회차 순서는 보관한다',()=>{
+  const a=account(),day='2099-04-01';
+  a.space.text.documents.push(doc('day',['['+day+']','- [ ] 하나','- [ ] 둘','- [ ] 셋']));register(a);
+  const key=(docId:string,n:number)=>JSON.stringify(['text-task',docId,'day-'+n]);
+  const ids=(plan:ReturnType<typeof all>)=>[...plan.tasks].sort((x,y)=>x.sort_key.localeCompare(y.sort_key)).map(t=>t.id);
+  a.space.timelineOrders[day]=['day-2','day-3','day-1'];
+  a.space.executionTimelineOrders={[day]:[key('day',3),key('day',1)]};
+  const pure=all(a);assert.deepEqual(ids(pure),['day-3','day-1','day-2']);assert.deepEqual(pure.reviews,[]);
+  const old=[key('previous-doc',2),key('day',1)];
+  a.space.executionTimelineOrders[day]=old;
+  const stale=all(a);assert.deepEqual(ids(stale),['day-2','day-3','day-1']);
+  assert.deepEqual(JSON.parse(stale.reviews[0].raw),{day,keys:old});
 });

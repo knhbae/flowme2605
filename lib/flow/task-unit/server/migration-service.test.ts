@@ -63,6 +63,80 @@ test('Stage4 preview and switches write zero rows, stale preview and owner cross
   assert.deepEqual(await f.run(req),{ok:false,reason:'source-changed'});
   assert.deepEqual(f.db.inspectMigration(f.owner),before);
 });
+
+for(const shape of ['mixed-order','orphan-history'] as const)test('preview, move, reopen, keep and restore '+shape,async()=>{
+  const f=fixture(),account=f.source.get(f.owner)!.account,space=account.space;
+  const days=['2026-11-18','2026-11-19'],text=space.text;
+  let originalReviewValues:unknown[],ids:string[]=[];
+  if(shape==='mixed-order'){
+    text.documents=[];text.taskScopes={};text.itemScopes={};
+    for(let n=0;n<6;n++){
+      const id='synthetic-doc-'+n,day=days[n%2],count=n===5?240:241;
+      const lines=Array.from({length:count},(_,i)=>({id:id+'-'+i,text:i===0?'['+day+']':i===1?'- [ ] 할 일 '+n:i===2?'- [x] 끝낸 일 '+n:
+        '합성 원문 '+n+'-'+i+'  '+'가'.repeat(n===0?87:2)}));
+      text.documents.push({id,title:'합성 문서 '+n,folder:'미분류',folderId:'folder-unfiled',lines});
+      for(const line of lines.slice(1,3))text.itemScopes[line.id]=text.taskScopes[line.id]='folder-unfiled';
+      text.progressRecords.push({taskId:lines[2].id,date:day,percent:100});
+    }
+    const ordinary=(n:number,i:number)=>JSON.stringify(['text-task',text.documents[n].id,text.documents[n].lines[i].id]);
+    space.timelineOrders[days[0]]=[text.documents[4].lines[1].id,text.documents[0].lines[1].id];
+    space.executionTimelineOrders={
+      [days[0]]:[ordinary(0,1),JSON.stringify(['occurrence','native-creator','owner','flow','series','entry',days[0]]),ordinary(4,1)],
+      [days[1]]:[ordinary(5,1),JSON.stringify(['text-task','missing-document','missing-task'])]
+    };
+    ids=[text.documents[4].lines[1].id,text.documents[0].lines[1].id];
+    originalReviewValues=days.map(day=>({day,keys:space.executionTimelineOrders![day]}));
+  }else{
+    space.recurrenceExecution={version:1,entries:{},lines:{'missing-task':days}};
+    originalReviewValues=[{lineId:'missing-task',days}];
+  }
+  const original=structuredClone(account),before=f.db.inspectMigration(f.owner);
+  const source=value<MigrationSource>(await f.run({kind:'source'})),result=previewSource(source,{},[]);
+  assert.equal(result.status,'preview');const plan=result.plan,reviewReason=shape==='mixed-order'?'legacy-order-preserved':'repeat-history-preserved';
+  assert.deepEqual(plan.blockers,[]);assert.deepEqual(plan.reviews.filter(r=>r.reason===reviewReason).map(r=>JSON.parse(r.raw)),originalReviewValues);
+  assert(Object.values(verifyMigration(account,{},plan)).every(Boolean));
+  const changed=structuredClone(plan);changed.reviews.find(r=>r.reason===reviewReason)!.raw='{}';
+  assert.equal(verifyMigration(account,{},changed).repeatsAndImports,false);
+  const request={kind:'commit' as const,id:randomUUID(),expectedRevision:source.revision,sourceToken:source.sourceToken,answers:{},deviceLines:[],previewDigest:result.previewDigest};
+  assert.deepEqual(f.db.inspectMigration(f.owner),before);assert.deepEqual(account,original);
+  if(shape==='mixed-order')space.executionTimelineOrders![days[0]]=[...space.executionTimelineOrders![days[0]]].reverse();
+  else space.recurrenceExecution!.lines!['missing-task']=[days[0]];
+  assert.deepEqual(await f.run(request),{ok:false,reason:'source-changed'});assert.deepEqual(f.db.inspectMigration(f.owner),before);
+  f.source.get(f.owner)!.account=structuredClone(original);
+  const moved=value<MigrationInfo>(await f.run(request));assert.equal(moved.state,'moved');assert.deepEqual(value(await f.run(request)),moved);
+  const reopen=(r:MigrationRequest)=>runMigration(r,f.memory.repo(f.owner));
+  assert.deepEqual(value(await reopen({kind:'info'})),moved);
+  const archive=value<MigrationArchive>(await reopen({kind:'archive'})),saved=archive.reviews.filter(r=>r.reason===reviewReason);
+  assert.deepEqual(archive.documents.flatMap(d=>d.lines),original.space.text.documents.flatMap(d=>d.lines));
+  assert.deepEqual(archive.ledger.map(r=>r.raw),archive.documents.flatMap(d=>d.lines.map(l=>l.text)));
+  assert.deepEqual(saved.map(r=>JSON.parse(r.raw)),originalReviewValues);
+  const rows=f.db.inspectMigration(f.owner).rows;
+  assert.equal(rows.repeats?.length??0,0);assert.equal(rows.occurrences?.length??0,0);
+  if(shape==='mixed-order'){
+    assert.equal(archive.documents.length,6);assert.equal(archive.ledger.length,1445);assert.equal(rows.tasks.length,12);
+    assert.equal(rows.tasks.filter(t=>t.status==='done').length,6);assert.equal(rows.dayRecords.length,6);
+    for(const rec of original.space.text.progressRecords)assert(rows.dayRecords.some(r=>r.task_id===rec.taskId&&r.day===rec.date&&r.percent===rec.percent));
+    assert.deepEqual(rows.tasks.filter(t=>t.do_date===days[0]).sort((a,b)=>a.sort_key.localeCompare(b.sort_key)).slice(0,2).map(t=>t.id),ids);
+    assert(rows.dayMemos?.every(m=>Array.from(m.body).length<=20000));
+  }else {
+    assert.equal(rows.tasks.length,2);assert(!rows.tasks.some(t=>t.id==='missing-task'));assert.deepEqual(plan.retainedRepeatDays,[{line_id:'missing-task',days}]);
+  }
+  for(const r of saved){
+    const review={kind:'review' as const,id:request.id,reviewId:r.id};
+    for(const decision of [{kind:'memo'},{kind:'day',day:days[0]},{kind:'folder',folderId:'fake'}] as const)
+      assert.deepEqual(await reopen({...review,decision}),{ok:false,reason:'invalid'});
+    value(await reopen({...review,decision:{kind:'keep'}}));
+  }
+  assert.deepEqual(f.db.inspectMigration(f.owner).rows,rows);
+  const kept=value<MigrationArchive>(await reopen({kind:'archive'})).reviews.filter(r=>r.reason===reviewReason);
+  assert(kept.every(r=>r.state==='kept'));assert.deepEqual(kept.map(r=>JSON.parse(r.raw)),originalReviewValues);
+  const backup=f.memory.inspectBackup(f.owner);assert.deepEqual(backup.migrations[0].snapshot.account,original);
+  assert.deepEqual(backup.reviews.filter(r=>r.reason===reviewReason).map(r=>r.raw),saved.map(r=>r.raw));
+  const changes=value<MigrationChanges>(await reopen({kind:'changes'}));
+  const returned=value<MigrationInfo>(await reopen({kind:'return',id:request.id,expectedCursor:changes.cursor,exportDigest:changes.digest}));
+  assert.equal(returned.state,'returned');assert.deepEqual(value<MigrationSource>(await reopen({kind:'source'})).account,original);
+  assert.deepEqual(f.memory.inspectFrozenSource(f.owner,request.id)?.account,original);
+});
 test('old repeat settings, prior rule versions and materialized rounds survive preview, archive, keep and return',async()=>{
   const f=fixture(),account=f.source.get(f.owner)!.account,text=account.space.text;
   const taskId=f.id+'-2',roundId='round-task',day='2026-11-18';

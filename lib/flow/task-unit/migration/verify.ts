@@ -1,10 +1,11 @@
 import { textWorkspaceModel as M, type TextDocument, type TextWorkspaceState } from '../../integrated-poc/text-workspace';
 import { programRepeatLine } from '../../integrated-poc/repeat-commands';
 import { readProgramRepeatMarker } from '../../integrated-poc/repeat-line';
-import type { Answers, Checks, MigrationAccount, MigrationPlan } from './types';
+import { isPreservedSetting,type Answers,type Checks,type MigrationAccount,type MigrationPlan } from './types';
 import { countPlan, planMigration, property } from './plan';
 import { hash, readAnswers, unfiled } from './questions';
 import { migrationText } from './serialization';
+import { excludedLegacyTasks } from './preserved';
 
 const equal = (a: unknown,b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -101,7 +102,7 @@ export function verifyMigration(account: MigrationAccount, answers: Answers, pla
   const canonical=M.tasks(state);
   const links=new Set(state.bindings.filter(b=>b.kind==='task').map(b=>b.lineId));
   const skip=new Set([...choices.omitted.keys(),...account.space.archivedDocumentIds,...Object.keys(account.space.documentTrash ?? {})]);
-  const excluded=new Set(Object.keys(account.space.legacyTimelinePolicies).filter(id=>account.space.legacyTimelinePolicies[id]==='excluded'));
+  const excluded=excludedLegacyTasks(account.space);
   for (const copy of account.space.copies) for (const [step,id] of Object.entries(copy.itemLines)) if (!copy.includedItemIds.includes(step)) excluded.add(id);
   const active=(id:string) => {
     let item=sources.get(id);
@@ -134,17 +135,25 @@ export function verifyMigration(account: MigrationAccount, answers: Answers, pla
   }
   const fields=ids.every(id=>{
     const t=tasks.get(id),item=sources.get(id)!,parts=memoParts.get(id);
-    return t && t.memo===(parts?[...parts.normal,...parts.invalid].join('\n'):null) && t.do_time===item.time &&
+    return t && t.memo===(parts?[...parts.normal,...parts.invalid].join('\n'):null) && t.do_time===(item.date ? item.time : null) &&
       t.due_date===(item.due ?? null) && t.wait_since===(item.waitSince ?? null) && t.first_date===null && t.postpone_count===0;
   });
-  const repeatCandidates=canonical.filter(t=>active(t.id) && readProgramRepeatMarker(t.title) && !programRepeatLine(account.space,t.id,canonical)?.block);
+  const repeatCandidates=canonical.filter(t=>active(t.id) && t.date && readProgramRepeatMarker(t.title) && !programRepeatLine(account.space,t.id,canonical)?.block);
+  const repeatIds=new Set(repeatCandidates.map(task=>task.id));
+  const unmatched=Object.entries(account.space.recurrenceExecution?.lines??{}).filter(([id,days])=>days.length && !repeatIds.has(id));
+  const histories=plan.reviews.filter(r=>r.reason==='repeat-history-preserved');
+  const allHistoryPreserved=equal(plan.retainedRepeatDays,unmatched.map(([line_id,days])=>({line_id,days}))) &&
+    histories.length===unmatched.length && unmatched.every(([lineId,days],i)=>histories[i].doc_id==='space.recurrenceExecution.lines' &&
+      histories[i].line_id===lineId && histories[i].raw===migrationText({lineId,days}));
   const series=account.space.personalAuthoring?.series ?? [];
   const preserved=plan.reviews.filter(r=>r.reason==='legacy-series-preserved');
   const allSeriesPreserved=preserved.length===series.length && series.every((original,index)=>{
     const copy=preserved[index];
     return copy.line_index===index && copy.line_id===original.id && copy.raw===migrationText(original);
   });
-  const repeatsAndImports=allSeriesPreserved && repeatCandidates.length===plan.repeats.length && repeatCandidates.every(t=>{
+  const repeatsAndImports=allSeriesPreserved && allHistoryPreserved &&
+    equal(plan.reviews.filter(r=>isPreservedSetting(r.reason)),expected.reviews.filter(r=>isPreservedSetting(r.reason))) &&
+    repeatCandidates.length===plan.repeats.length && repeatCandidates.every(t=>{
     const r=plan.repeats.find(r=>r.id===t.id); return r && r.next_date===t.date && r.title===t.title &&
       equal(r.rule,readProgramRepeatMarker(t.title)!.rule) && equal(r.occurrences,(account.space.recurrenceExecution?.lines?.[t.id] ?? []).map(day=>({day,done:true,title_snapshot:t.title})));
   }) && equal(plan.imports,expected.imports) && plan.imports.every(im=>im.items.every(i=>i.date===sources.get(i.task_id)?.date && i.done===sources.get(i.task_id)?.done && tasks.get(i.task_id)?.origin.step_id===i.step_id));

@@ -118,7 +118,7 @@ test('blocked previews explain the cause, keep continuation disabled, and offer 
   const space=createProgramPrivateSpace();
   space.text.documents.push({id:'d',title:'제목',folder:'미분류',folderId:'folder-unfiled',lines:[{id:'t',text:'- [ ] 저녁 준비'},{id:'p',text:'  - 시간: 18:30'}]});
   space.text.taskScopes.t=space.text.itemScopes.t='folder-unfiled';source.account.space=space;
-  const unplaced=show();assert.match(unplaced,/시간만 있고 날짜가 없는 할 일/);assert.match(unplaced,/글로 내보내기/);
+  const unplaced=show();assert.match(unplaced,/날짜 없이 적은 시간/);assert.doesNotMatch(unplaced,/옮기기를 진행할 수 없습니다/);
   assert.equal(originalText([...archive.documents,{id:'f',title:'Flow',lines:[{id:'e',text:'  줄 끝  '}]}]),'원문\n  원문  띄어쓰기 <예시>\n\n\nFlow\n  줄 끝  ');
 });
 test('a preserved series stays readable and downloadable in the archive even after the review has been kept',()=>{
@@ -142,6 +142,32 @@ test('the archived line keeps literal spacing and links to its task; the task me
   assert.match(page,/data-highlight="true"/);assert.doesNotMatch(page,/<textarea|contenteditable/i);
   assert.equal(originalLink({legacy:{doc_id:'글 & 1',line_index:-1}}),null);
   assert.ok(view(LineMenu,{task:{id:'t',title:'할 일',origin:{legacy:{doc_id:'글 & 1',line_index:0}}},choose:idle,close:idle}).includes('예전 글에서 보기'));
+});
+test('saved ordering and detached completion days stay readable in preview, archive, kept reviews and text export',async()=>{
+  const source=example(),day='2026-11-19';
+  source.account.space=createProgramPrivateSpace();
+  const doc={id:'one',folder:'미분류',folderId:'folder-unfiled',title:'문서',lines:[{id:'one-0',text:'['+day+']'}]};
+  source.account.space.text.documents.push(doc);
+  const keys=[JSON.stringify(['text-task',doc.id,'missing-task']),JSON.stringify(['occurrence','native-creator','owner','flow','series','entry',day])];
+  source.account.space.executionTimelineOrders={[day]:keys};
+  source.account.space.recurrenceExecution={version:1,entries:{},lines:{'previous-line':['2026-11-01','2026-11-08']}};
+  const initial=previewSource(source,{},[]);assert.equal(initial.status,'preview');
+  const saved=initial.plan.reviews.filter(r=>r.reason==='legacy-order-preserved'||r.reason==='repeat-history-preserved');
+  assert.equal(saved.length,2);
+  const data:MigrationArchive={...archive,reviews:saved.map(r=>({...r,source:'migration',state:'open',resolution:null}))};
+  const client=migrationClient(async()=>({ok:true,value:data}));assert.deepEqual(await client.archive(),data);
+  const before=view(Preview,{source,initial,owner:'fixture',busy:false,refresh:idle,commit:idle});
+  const reviews=()=>view(Reviews,{archive:data,owner:'fixture',busy:false,save:idle,device:idle});
+  const page=()=>view(Documents,{archive:data,owner:'fixture',params:new URLSearchParams(),backup:async()=>null});
+  for(const output of [before,reviews(),page()]){
+    for(const label of ['예전 실행 순서 · '+day,'원문을 찾을 수 없는 할 일','반복 회차','예전 반복 완료 기록','previous-line','2026-11-01, 2026-11-08','저장된 원본 보기'])assert(output.includes(label),label);
+    assert.doesNotMatch(output,/space\.recurrenceExecution\.lines 1째 줄|기기에 남은 글 · 1째 줄/);
+  }
+  assert.match(reviews(),/예전 글에 그대로 두기/);assert.doesNotMatch(reviews(),/이 줄을 둘 곳/);
+  for(const r of data.reviews)r.state='kept';
+  assert.match(reviews(),/그대로 둔 것 2개/);assert.match(page(),/예전 실행 기록과 설정/);
+  const file=originalText(data.documents,[],saved.map(r=>({title:r.reason,raw:r.raw})));
+  for(const r of saved)assert(file.includes(r.raw));
 });
 test('review choices remain explicit, kept originals stay in a closed disclosure and an unscanned device cannot be called empty',()=>{
   const page=view(Reviews,{archive,owner:'synthetic-A',busy:false,save:idle,device:idle});
