@@ -28,13 +28,15 @@ function nextLabel(row:TuTask,today:string) {
 function folderTiming(folder:TuFolder,run?:FlowImport) {
   const source=folder.source;
   const imported=!!source&&typeof source==='object'&&!Array.isArray(source)&&typeof source.import_id==='string';
-  const date=run?run.anchor:folder.end_date??(imported&&isTuDate(source.anchor_date)?source.anchor_date:null);
-  const name=imported?folder.ext.baseName:folder.ext.endName;
-  return {imported,date,name:typeof name==='string'&&name.trim()?name.trim():run?.flow.anchor==='first'?'시작하는 날':null};
+  const migratedAnchor=imported&&isTuDate(source.anchor_date)?source.anchor_date:null;
+  const date=run?run.anchor:folder.end_date??migratedAnchor;
+  const savedName=imported?folder.ext.baseName:folder.ext.endName;
+  const name=typeof savedName==='string'?savedName.trim():'';
+  return {imported,date,name:name||(run?.flow.anchor==='first'?'시작하는 날':null)};
 }
-function daysLabel(days:number,name:string|null) {
+function daysLabel(days:number,name:string|null=null,todayLabel='오늘') {
   if(days>0)return name?name+'까지 '+days+'일':days+'일 남음';
-  if(days===0)return name?'오늘 '+name:'오늘';
+  if(days===0)return name?'오늘 '+name:todayLabel;
   return (name?name+' ':'')+(-days)+'일 지남';
 }
 function ProgressRing({done,total,color}:{done:number;total:number;color:string|null}) {
@@ -60,7 +62,7 @@ function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,re
   const {date:end,name:endName,imported}=folderTiming(folder,run);
   const summary=useMemo(()=>folderSummary(end===folder.end_date?folder:{...folder,end_date:end},tasks,day),[folder,end,tasks,day]);
   const anchorLabel=(endName??'기준일')+' '+(end?shortDayWithWeekday(end)+'요일':'없음')+
-    (summary.remainingDays!==null&&!summary.finished&&!summary.ended?' · '+daysLabel(summary.remainingDays,null):'');
+    (summary.remainingDays!==null&&!summary.finished&&!summary.ended?' · '+daysLabel(summary.remainingDays):'');
   const groups=useMemo(()=>{
     const dates=new Map<string,TuWhen>();
     const include=(when:TuWhen)=>dates.set(blockKey(when.do_unit,when.do_date),when);
@@ -158,7 +160,7 @@ export function FoldersView(props:Props) {
       <span><strong>{item.pinned?'⌖ ':''}{folderPath(item,folders)}</strong>
       {!!item.source && <small>가져온 Flow</small>}{publishedFolders.has(item.id)&&<small>공개 중</small>}{summary.late>0 && <small>밀린 일 {summary.late}개</small>}
       <small>{summary.finished || summary.ended?'끝남'+(summary.ended?' · '+shortDay(summary.ended):''):item.end_date || item.source?
-        (summary.remainingDays!==null?(summary.remainingDays===0&&!endName?'오늘 끝남':daysLabel(summary.remainingDays,endName))+' · ':'')+summary.rows.length+'개 중 '+summary.done+'개 끝냄':
+        (summary.remainingDays!==null?daysLabel(summary.remainingDays,endName,'오늘 끝남')+' · ':'')+summary.rows.length+'개 중 '+summary.done+'개 끝냄':
         '이번 주 남은 일 '+summary.week+'개 · '+(item.updated_at.startsWith(day)?'오늘 고침':shortDay(item.updated_at.slice(0,10))+' 고침')}</small>
       {summary.open[0] && <small>{nextLabel(summary.open[0],day)}</small>}</span>
       {(item.end_date||item.source) && <ProgressRing done={summary.done} total={summary.rows.length} color={item.color}/>}
