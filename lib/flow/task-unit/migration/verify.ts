@@ -4,6 +4,7 @@ import { readProgramRepeatMarker } from '../../integrated-poc/repeat-line';
 import type { Answers, Checks, MigrationAccount, MigrationPlan } from './types';
 import { countPlan, planMigration, property } from './plan';
 import { hash, readAnswers, unfiled } from './questions';
+import { migrationText } from './serialization';
 
 const equal = (a: unknown,b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -137,7 +138,13 @@ export function verifyMigration(account: MigrationAccount, answers: Answers, pla
       t.due_date===(item.due ?? null) && t.wait_since===(item.waitSince ?? null) && t.first_date===null && t.postpone_count===0;
   });
   const repeatCandidates=canonical.filter(t=>active(t.id) && readProgramRepeatMarker(t.title) && !programRepeatLine(account.space,t.id,canonical)?.block);
-  const repeatsAndImports=repeatCandidates.length===plan.repeats.length && repeatCandidates.every(t=>{
+  const series=account.space.personalAuthoring?.series ?? [];
+  const preserved=plan.reviews.filter(r=>r.reason==='legacy-series-preserved');
+  const allSeriesPreserved=preserved.length===series.length && series.every((original,index)=>{
+    const copy=preserved[index];
+    return copy.line_index===index && copy.line_id===original.id && copy.raw===migrationText(original);
+  });
+  const repeatsAndImports=allSeriesPreserved && repeatCandidates.length===plan.repeats.length && repeatCandidates.every(t=>{
     const r=plan.repeats.find(r=>r.id===t.id); return r && r.next_date===t.date && r.title===t.title &&
       equal(r.rule,readProgramRepeatMarker(t.title)!.rule) && equal(r.occurrences,(account.space.recurrenceExecution?.lines?.[t.id] ?? []).map(day=>({day,done:true,title_snapshot:t.title})));
   }) && equal(plan.imports,expected.imports) && plan.imports.every(im=>im.items.every(i=>i.date===sources.get(i.task_id)?.date && i.done===sources.get(i.task_id)?.done && tasks.get(i.task_id)?.origin.step_id===i.step_id));

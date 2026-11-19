@@ -15,7 +15,7 @@ const failed=(reason:string)=>({ok:false as const,reason});
 const uid=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 const readNames={source:'source',info:'info',archive:'archive',changes:'changes'} as const;
 export function createMigrationHandler(env:Env,fetcher:typeof fetch=fetch,fixture?: (owner:string,legacyClosed:boolean)=>MigrationRepository) {
-  return async(request:Request):Promise<Response>=>{
+  return async(request:Request,expectedOwner?:string):Promise<Response>=>{
     if(env.FLOWME_ALPHA_TU!=='enabled')return new Response(null,{status:404,headers});
     const url=new URL(request.url), memory=env.FLOWME_ALPHA_TU_BACKEND==='memory',config=memory?null:readAlphaAuthConfig(env);
     if(!memory&&!config)return bad('unavailable',503);
@@ -30,7 +30,8 @@ export function createMigrationHandler(env:Env,fetcher:typeof fetch=fetch,fixtur
       if(memory){
         const match=/^Bearer tu-local-fixture\.(00000000-0000-4000-8000-[0-9a-f]{12})$/.exec(authorization);
         if(!match)return bad('unauthenticated',401);
-        owner=match[1];repo=(fixture??(await import('./migration-memory')).localMigrationRepository)(owner,await legacyCloseActive(env,request.headers));
+        owner=match[1];if(expectedOwner!==undefined&&owner!==expectedOwner)return bad('unauthenticated',401);
+        repo=(fixture??(await import('./migration-memory')).localMigrationRepository)(owner,await legacyCloseActive(env,request.headers));
       } else {
         if(!config||authorization.startsWith('Bearer tu-local-fixture.'))return bad('unauthenticated',401);
         const call=(path:string,payload?:object)=>fetcher(config.url+path,{method:payload?'POST':'GET',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(30000),
@@ -39,7 +40,7 @@ export function createMigrationHandler(env:Env,fetcher:typeof fetch=fetch,fixtur
         if(!auth.ok)return bad(auth.status===401||auth.status===403?'unauthenticated':'unavailable',auth.status===401||auth.status===403?401:503);
         const user=await auth.json();
         if(!uid.test(user?.id)||user.is_anonymous!==false)return bad('unauthenticated',401);
-        owner=user.id;
+        owner=user.id;if(expectedOwner!==undefined&&owner!==expectedOwner)return bad('unauthenticated',401);
         async function rpc(name:string,payload:object):Promise<MigrationResponse<unknown>>{
           const response=await call('/rest/v1/rpc/flowme_tu_migrate_'+name+'_v1',payload);
           if(!response.ok)return failed(response.status===401||response.status===403?'unauthenticated':'unavailable');

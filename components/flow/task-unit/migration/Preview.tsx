@@ -5,7 +5,8 @@ import { folderKey,unfiled } from '../../../../lib/flow/task-unit/migration/fold
 import { previewInWorker,sourceDocuments,type PreviewResult } from './work';
 import type { Answers,Questions } from '../../../../lib/flow/task-unit/migration/types';
 import { browserDeviceLines } from './device';
-import { destinations,downloadText,reasons } from './client';
+import { destinations,downloadText,migrationIssue,originalText,reasons } from './client';
+import { LegacySeriesOriginal } from './LegacySeriesOriginal';
 type Commit=Extract<MigrationRequest,{kind:'commit'}>;
 type Scan=Awaited<ReturnType<typeof browserDeviceLines>>;
 export function canUseDeviceScan(scan:Scan,permitted:boolean,acknowledged:boolean){
@@ -51,6 +52,8 @@ export function Preview({source,owner,initial,busy,refresh,commit}:{source:Migra
   useEffect(()=>()=>readJob.current?.abort(),[]);
   const questions=(result?.status==='questions'||result?.status==='preview')?result.questions:initial.status==='unsupported'?null:initial.questions;
   const plan=result?.status==='preview'?result.plan:null,canContinue=!!plan&&!plan.blockers.length;
+  const blocked=result?.status==='unsupported'?result.reasons:plan?.blockers.map(b=>b.code)??[];
+  const savedSeries=plan?.reviews.filter(r=>r.reason==='legacy-series-preserved')??[];
   async function read(){
     readJob.current?.abort();const controller=new AbortController();readJob.current=controller;setReading(true);
     const next=await browserDeviceLines(owner,docs,controller.signal);
@@ -72,13 +75,19 @@ export function Preview({source,owner,initial,busy,refresh,commit}:{source:Migra
       {questions&&(questions.duplicates.length>0||questions.folderLines>0||source.account.space.text.folders.length>1)&&
         <AnswerForm {...{source,questions,answers}} change={setAnswers}/>}
       {result?.status==='questions'&&<p>위 질문에 답하면 옮겨질 개수를 볼 수 있습니다.</p>}
-      {result?.status==='unsupported'&&<p role="alert">{result.reasons.includes('invalid-answers')?'함께 적용할 수 없는 선택입니다. 문서나 폴더 선택을 확인해 주세요.':'이 원문은 아직 옮길 수 없습니다.'}</p>}
+      {blocked.length>0&&<section><div role="alert"><h2>옮기기를 진행할 수 없습니다</h2>
+        <ul>{[...new Set(blocked)].map(code=><li key={code}>{migrationIssue(code)}</li>)}</ul></div>
+        <p>문서와 Flow의 원문을 글 파일로 받을 수 있습니다. 반복 설정과 진행 기록은 전체 사본에 들어 있습니다.</p>
+        <button type="button" onClick={()=>downloadText('FlowMe-옮기기-전-원문.txt',originalText(docs))}>글로 내보내기</button>
+        <button type="button" onClick={()=>downloadText('FlowMe-옮기기-전-원문.json',JSON.stringify(source.account,null,2),'application/json')}>전체 사본 내려받기</button></section>}
       {plan&&<><h2>옮겨질 내용</h2><p>할 일 {plan.counts.tasks}개 (하위 {plan.counts.subtasks}개) · 폴더 {plan.counts.folders}개 · 메모 {plan.counts.dayMemos+plan.tasks.filter(t=>t.memo).length}개 · 반복 {plan.repeats.length}개</p>
         {answers.pendingFolders==='match'&&<p>이름이 같은 폴더로 들어갈 할 일 {plan.ledger.filter(r=>r.note==='matched-folder-name').length}개</p>}
         <p>빈 줄 {plan.ledger.filter(r=>r.kind==='blank').length}개 · 날짜 머리줄 {plan.ledger.filter(r=>r.kind==='date-header').length}개는 예전 글에 남습니다.</p>
-        <details><summary>확인할 것 {plan.counts.review}개</summary><ul>{plan.reviews.map(r=><li key={r.id}>{docName(r.doc_id)} {r.line_index+1}째 줄 · {reasons[r.reason]}<pre>{r.raw}</pre></li>)}</ul></details>
+        {savedSeries.length>0&&<p>예전 반복 일정 {savedSeries.length}개는 ‘예전 글’과 ‘확인할 것’에 남습니다. 새 화면에서 자동으로 반복되지 않습니다.</p>}
+        <details><summary>확인할 것 {plan.counts.review}개</summary><ul>{plan.reviews.map(r=><li key={r.id}>{r.reason==='legacy-series-preserved'?
+          <LegacySeriesOriginal row={r} documents={docs}/>:<>{docName(r.doc_id)} {r.line_index+1}째 줄 · {reasons[r.reason]}<pre>{r.raw}</pre></>}</li>)}</ul></details>
         <details><summary>원문이 옮겨지는 곳</summary>{plan.ledger.slice(0,12).map(r=><p key={r.doc_id+'/'+r.line_index}><span>{docName(r.doc_id)} {r.line_index+1}째 줄 → {destinations[r.dest]}</span><br/>{r.raw||'(빈 줄)'}</p>)}</details>
-        {!!plan.blockers.length&&<p role="alert">옮길 수 없는 항목 {plan.blockers.length}개가 있습니다. 예전 글을 확인해 주세요.</p>}</>}
+        </>}
       <button type="button" disabled={busy||!canContinue} onClick={startDevice}>이 기기에 남은 글 확인</button>
       <button type="button" disabled={busy} onClick={refresh}>원문 다시 읽기</button><a href="/alpha">나중에 옮기기</a></>}
     {(reading||!result)&&<p role="status">내용을 확인하고 있습니다.</p>}

@@ -41,6 +41,7 @@
 .statusText { display: none; }
 @media (min-width: 700px) { .statusText { display: inline; } }
 .gate { max-width: 38rem; margin: 3rem auto; padding-inline: 1rem; }
+.gate h1 { margin-block-end: 8px; font-size: 1.25rem; font-weight: 650; }
 .gate a, .gate button { display: inline-block; padding: 8px 0; margin-inline-end: 14px; text-decoration: underline; }
 .workspace { --line: var(--flowme-border,#d9ddd6); --surface:var(--flowme-surface,#fff); --soft:var(--flowme-soft,#eef1e9); --accent:var(--flowme-action,#345341); display:grid; grid-template: minmax(0,1fr) auto / minmax(0,1fr); height:100dvh; width:100%; background:var(--flowme-bg,#fbfaf7); color:var(--flowme-text,#20241f); }
 .mainPane { display:flex; flex-direction:column; min-height:0; min-width:0; position:relative; }

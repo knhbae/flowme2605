@@ -2,9 +2,11 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createHash,randomUUID } from 'node:crypto';
 import { createProgramPrivateSpace } from '../../integrated-poc/program-data';
+import type { PersonalSeriesOwner } from '../../integrated-poc/personal-authoring';
 import { newBatchId,newCmdId,newDeviceId,newFolderId,newOpId } from '../model/ids';
 import { digest,previewSource, type MigrationArchive, type MigrationChanges, type MigrationInfo, type MigrationRequest, type MigrationResponse,type MigrationSource } from '../migration/session';
 import type { Answers } from '../migration';
+import { verifyMigration } from '../migration/verify';
 import { hash } from '../migration/questions';
 import { isTuPullResult } from '../model/wire';
 import { TuMemoryBackend } from './memory-backend';
@@ -60,6 +62,50 @@ test('Stage4 preview and switches write zero rows, stale preview and owner cross
   f.source.get(f.owner)!.revision++;
   assert.deepEqual(await f.run(req),{ok:false,reason:'source-changed'});
   assert.deepEqual(f.db.inspectMigration(f.owner),before);
+});
+test('old repeat settings, prior rule versions and materialized rounds survive preview, archive, keep and return',async()=>{
+  const f=fixture(),account=f.source.get(f.owner)!.account,text=account.space.text;
+  const taskId=f.id+'-2',roundId='round-task',day='2026-11-18';
+  const series:PersonalSeriesOwner={id:'older-series',source:{kind:'task',taskId,version:{id:'task-version',
+    taskRefs:[{taskId,parentTaskId:null,date:{kind:'relative',offsetDays:0}}],
+    nodes:[{id:'frozen-action',kind:'action',taskId,parentId:null,title:'예전 제목',memo:'첫 줄\n  둘째 줄 ',time:'09:10',scopeId:'folder-unfiled',subchecks:[]}]}},
+    currentRuleVersionId:'current-rule',ruleVersions:[
+      {id:'first-rule',rule:{kind:'daily',startDate:day,end:{kind:'count',count:3}}},
+      {id:'current-rule',rule:{kind:'daily',startDate:day,end:{kind:'count',count:2}}}],
+    stopped:false,rounds:[{id:'round-1',index:1,anchorDate:day,ruleVersionId:'first-rule',executionDocumentId:'round-doc',taskIds:{[taskId]:roundId}}]};
+  text.documents.push({id:'round-doc',title:'지난 회차',folder:'미분류',folderId:'folder-unfiled',lines:[{id:roundId,text:'- [x] 지난 회차에서 고친 제목'}]});
+  text.taskScopes[roundId]=text.itemScopes[roundId]='folder-unfiled';
+  text.progressRecords.push({taskId:roundId,date:day,percent:100});
+  account.space.personalAuthoring={version:1,flows:[],series:[series]};
+  const original=structuredClone(account);
+  const source=value<MigrationSource>(await f.run({kind:'source'})),preview=previewSource(source,{},[]);
+  assert.equal(preview.status,'preview');const plan=preview.plan;
+  assert.deepEqual(plan.blockers,[]);assert.equal(plan.repeats.length,0);assert.equal(plan.counts.tasks,3);assert.equal(plan.counts.lines,6);
+  assert.equal(plan.counts.done,2);assert.equal(plan.counts.review,2);assert.equal(plan.dayRecords[0].percent,100);
+  assert(Object.values(verifyMigration(account,{},plan)).every(Boolean));
+  const tampered=structuredClone(plan);tampered.reviews.find(r=>r.reason==='legacy-series-preserved')!.raw='{}';
+  assert.equal(verifyMigration(account,{},tampered).repeatsAndImports,false);
+  const request=await f.prepare(),before=f.db.inspectMigration(f.owner);
+  series.stopped=true;
+  assert.deepEqual(await f.run(request),{ok:false,reason:'source-changed'});assert.deepEqual(f.db.inspectMigration(f.owner),before);
+  series.stopped=false;
+  const moved=value<MigrationInfo>(await f.run(request));assert.deepEqual(value(await f.run(request)),moved);
+  assert.deepEqual(f.memory.inspectFrozenSource(f.owner,request.id)?.account,original);
+  const archive=value<MigrationArchive>(await f.run({kind:'archive'}));
+  const saved=archive.reviews.find(r=>r.reason==='legacy-series-preserved')!;
+  assert.deepEqual(JSON.parse(saved.raw),series);assert.equal(saved.state,'open');assert.equal(saved.line_index,0);
+  assert.equal(archive.ledger.length,6);assert.deepEqual(archive.documents.flatMap(d=>d.lines),text.documents.flatMap(d=>d.lines));
+  const rows=f.db.inspectMigration(f.owner).rows;
+  assert.deepEqual(rows.repeats??[],[]);assert.deepEqual(rows.occurrences??[],[]);assert.equal(rows.tasks.find(t=>t.id===roundId)?.status,'done');
+  const review={kind:'review' as const,id:request.id,reviewId:saved.id};
+  assert.deepEqual(await f.run({...review,decision:{kind:'day',day}}),{ok:false,reason:'invalid'});
+  value(await f.run({...review,decision:{kind:'keep'}}));assert.deepEqual(f.db.inspectMigration(f.owner).rows,rows);
+  const kept=value<MigrationArchive>(await f.run({kind:'archive'})).reviews.find(r=>r.id===saved.id)!;
+  assert.equal(kept.state,'kept');assert.equal(kept.raw,saved.raw);
+  const changes=value<MigrationChanges>(await f.run({kind:'changes'}));
+  assert.equal(value<MigrationInfo>(await f.run({kind:'return',id:request.id,expectedCursor:changes.cursor,exportDigest:changes.digest})).state,'returned');
+  assert.deepEqual(value<MigrationSource>(await f.run({kind:'source'})).account,original);
+  assert.deepEqual(f.memory.inspectFrozenSource(f.owner,request.id)?.account,original);
 });
 test('Stage4 commit once, raw archive, device review, export CAS, return and migration again use monotonic sequences',async()=>{
   const f=fixture(),req=await f.prepare(),first=value<MigrationInfo>(await f.run(req));

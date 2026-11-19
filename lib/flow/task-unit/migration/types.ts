@@ -21,7 +21,7 @@ export type Kind = 'date-header' | 'blank' | 'folder-line' | 'folder-name-line' 
 export type Destination = 'task' | 'subtask' | 'task-memo' | 'day-memo' | 'day-record' | 'folder' | 'repeat' | 'field' | 'review' | 'none';
 export type LedgerRow = SourceRef & { kind: Kind; dest: Destination; dest_id: string | null; dest_field?: string; note?: string };
 export type ReviewReason = 'bad-date-header' | 'scope-mismatch' | 'subtask-with-date' | 'bad-property' | 'due-before-date' |
-  'no-place-text' | 'continuation-unmatched' | 'repeat-off' | 'link-differs' | 'folder-name-ambiguous' | 'device-leftover';
+  'no-place-text' | 'continuation-unmatched' | 'repeat-off' | 'link-differs' | 'folder-name-ambiguous' | 'device-leftover' | 'legacy-series-preserved';
 export type Review = SourceRef & { id: string; reason: ReviewReason };
 export type ProjectedTask = Pick<TuTask,'id'|'parent_id'|'folder_id'|'title'|'memo'|'status'|'percent'|'done_on'|
   'do_unit'|'do_date'|'do_time'|'due_date'|'wait_since'|'sort_key'|'first_date'|'postpone_count'> &

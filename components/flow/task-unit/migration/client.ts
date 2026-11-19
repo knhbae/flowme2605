@@ -9,8 +9,45 @@ export const reasons:Record<ReviewReason,string>={
   'due-before-date':'마감이 하는 날보다 앞섭니다.','no-place-text':'날짜나 폴더가 없는 글입니다.',
   'continuation-unmatched':'이어 쓴 할 일을 찾을 수 없습니다.','repeat-off':'반복이 꺼져 있습니다.',
   'link-differs':'연결한 줄의 날짜나 폴더가 원래 할 일과 다릅니다.','folder-name-ambiguous':'어느 폴더인지 정해야 합니다.',
-  'device-leftover':'이 기기에만 남아 있던 글입니다.'
+  'device-leftover':'이 기기에만 남아 있던 글입니다.',
+  'legacy-series-preserved':'반복 규칙과 지난 회차는 예전 글에 보관합니다. 새 화면에서 자동으로 반복되지 않습니다.'
 };
+const migrationIssues:Record<string,string>={
+  'unknown-rules-version':'이 글에 필요한 옮기기 규칙을 지원하지 않습니다.',
+  'invalid-v11':'문서의 줄과 저장된 할 일 정보를 맞출 수 없습니다.',
+  'invalid-space':'예전 문서의 보관 정보나 실행 목록을 읽을 수 없습니다.',
+  'invalid-answers':'함께 적용할 수 없는 선택입니다. 문서나 폴더 선택을 확인해 주세요.',
+  'legacy-series':'예전 반복 일정의 규칙이나 연결된 할 일을 확인할 수 없습니다.',
+  'recurrence-plans':'예전 반복 계획을 새 화면에서 이어갈 수 없습니다.',
+  'unsupported-recurrence-execution':'예전 반복 일정의 실행 기록을 옮길 수 없습니다.',
+  'legacy-execution-adapter-required':'예전 방식으로 저장한 실행 순서나 문서 연결이 있습니다.',
+  'invalid-timeline-order':'저장된 할 일 순서를 읽을 수 없습니다.',
+  'source-text-not-representable':'문서나 폴더에 새 화면이 저장할 수 없는 문자가 있습니다.',
+  'invalid-flow-copy':'가져온 Flow의 항목 목록을 읽을 수 없습니다.',
+  'flow-copy-adapter-required':'가져온 Flow의 설정이나 수정한 항목을 그대로 옮길 수 없습니다.',
+  'unmapped-flow-item':'가져온 Flow의 항목과 원문 줄을 연결할 수 없습니다.',
+  'unmapped-flow-document':'Flow 문서가 어느 가져오기 기록에 속하는지 찾을 수 없습니다.',
+  'unmapped-repeat-history':'반복을 끝낸 기록에 해당하는 원문 줄을 찾을 수 없습니다.',
+  'excluded-link-target':'연결된 줄이 가리키는 할 일이 옮길 대상에서 빠졌습니다.',
+  'continuation-percent-conflict':'이어 쓴 줄과 그날의 기록에 적힌 진행률이 서로 다르거나 범위를 벗어났습니다.',
+  'continuation-child-adapter-required':'이어 쓴 줄 아래에 따로 옮길 할 일이 있습니다.',
+  'orphan-subcheck':'하위 할 일이 어느 할 일에 속하는지 찾을 수 없습니다.',
+  'repeat-start-unknown':'반복할 할 일의 시작 날짜가 없습니다.',
+  'multiple-source-values-for-field':'한 할 일에 같은 종류의 날짜나 시간이 여러 번 적혀 있습니다.',
+  'inactive-repeat-history':'반복이 꺼진 할 일에 지난 회차의 완료 기록이 남아 있습니다.',
+  'missing-parent':'하위 할 일의 상위 할 일을 찾을 수 없습니다.',
+  'time-without-day':'시간만 있고 날짜가 없는 할 일이 있습니다.',
+  'task-text-too-long':'할 일 제목이나 메모가 새 화면에 담을 수 있는 길이를 넘습니다.',
+  'date-out-of-range':'할 일에 새 화면이 지원하지 않는 날짜가 있습니다.',
+  'folder-title-out-of-range':'폴더 이름이 비어 있거나 100자를 넘습니다.',
+  'day-record-out-of-range':'일별 진행 기록의 날짜나 메모 길이가 새 화면의 범위를 벗어났습니다.'
+};
+export const migrationIssue=(code:string)=>migrationIssues[code]??'원문의 저장 형식을 읽을 수 없습니다.';
+export function originalText(documents:MigrationArchive['documents'],series:string[]=[]){
+  const sections=documents.map(d=>d.title+'\n'+d.lines.map(l=>l.text).join('\n'));
+  if(series.length)sections.push('예전 반복 일정\n'+series.join('\n'));
+  return sections.join('\n\n');
+}
 export const destinations:Record<Destination,string>={task:'할 일',subtask:'하위 할 일','task-memo':'할 일 메모','day-memo':'그날의 메모','day-record':'날짜별 진행 기록',folder:'폴더',repeat:'반복',field:'할 일 속성',review:'확인할 것',none:'예전 글에 보관'};
 const record=(x:unknown):x is Record<string,unknown>=>!!x&&typeof x==='object'&&!Array.isArray(x);
 const string=(x:unknown):x is string=>typeof x==='string';

@@ -1,5 +1,7 @@
 import { sha256Sync } from '../../integrated-poc/sha256-sync';
 import { planMigration } from './plan';
+import { migrationText } from './serialization';
+export { migrationText } from './serialization';
 import type { Answers, Checks, MigrationAccount, MigrationPlan, Review } from './types';
 
 export type DeviceLine={doc_id:string;line_index:number;raw:string};
@@ -20,11 +22,6 @@ export type MigrationArchive={id:string;documents:{id:string;title:string;lines:
   ledger:MigrationPlan['ledger'];reviews:SavedReview[];folders:{id:string;title:string}[]};
 export type MigrationChanges={id:string;cursor:number;text:string;digest:string};
 export type VerifiedCommit=Extract<MigrationRequest,{kind:'commit'}> & {rulesVersion:1;plan:MigrationPlan;checks:Checks;rows:Record<string,Record<string,unknown>[]>};
-/** Stable representation of the validated JSON wire value, including large migration ledgers. */
-export function migrationText(value:unknown):string {
-  return JSON.stringify(value,(_key,part)=>part && typeof part==='object' && !Array.isArray(part)
-    ? Object.fromEntries(Object.keys(part).sort().map(key=>[key,part[key]])) : part);
-}
 export const digest=(value:unknown)=>sha256Sync(migrationText(value));
 
 export function previewSource(source:MigrationSource,answers:Answers,deviceLines:DeviceLine[]) {

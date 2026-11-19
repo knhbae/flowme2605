@@ -22,6 +22,14 @@ import styles from './today/TuToday.module.css';
 type Screen = {owner: string; kind:'loading'|'closed'|'eligible'|'failed'|'settings'} |
   {owner:string;kind:'returned';store?:TuActiveStore}|{owner:string;kind:'ready';store:TuActiveStore};
 
+export function TuLoginGate() {
+  return <main className={styles.gate}>
+    <h1>할 일을 보려면 로그인해 주세요</h1>
+    <p>새 탭에서 로그인한 뒤 이 탭으로 돌아오세요.</p>
+    <a href="/alpha" target="_blank" rel="noopener noreferrer">FlowMe 로그인 (새 탭)</a>
+  </main>;
+}
+
 export function TuApp({config,migration=false,flows=false,accountDeletion=false,publicShareBase='/alpha/tu/f'}: {config:AlphaAuthConfig|null;migration?:boolean;flows?:boolean;accountDeletion?:boolean;publicShareBase?:ShareBase}) {
   const [owner,setOwner] = useState<string|null|undefined>(undefined);
   const currentOwner = useRef<string|null>(null);
@@ -135,8 +143,7 @@ export function TuApp({config,migration=false,flows=false,accountDeletion=false,
   },[config,owner]);
   if(erasure.status){const {ticket,phase,reason}=erasure.status;return <AccountRemovalResult key={ticket.proof} {...{phase,reason}} retry={()=>erasure.check(ticket)}
     repeat={owner===ticket.owner&&Date.parse(ticket.expiresAt)>Date.now()?word=>erasure.commit(ticket,word):undefined} back={erasure.dismiss}/>;}
-  if (owner === null)
-    return <main className={styles.gate}><a href="/alpha">FlowMe로 돌아가기</a></main>;
+  if (owner === null) return <TuLoginGate/>;
   if(migration&&owner&&config)return <MigrationGate key={owner} owner={owner} transport={migrationTransport}/>;
   if (!owner || screen.owner !== owner || screen.kind === 'loading') return <main className={styles.gate} role="status">할 일을 열고 있습니다.</main>;
   if (screen.kind === 'ready') {const workspace=<TuToday key={owner} erasure={accountDeletion&&config?{owner,store:screen.store,isCurrent:()=>currentOwner.current===owner,call:eraseRequest,commit:erasure.commit}:undefined} store={screen.store} owner={owner} backup={backup} migrationEntry={config?(settings)=><MigrationEntry owner={owner} transport={migrationTransport} settings={settings}/>:undefined} signOut={async()=>{

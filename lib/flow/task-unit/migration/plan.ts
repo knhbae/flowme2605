@@ -3,8 +3,10 @@ import { readProgramRepeatMarker } from '../../integrated-poc/repeat-line';
 import { programRepeatLine } from '../../integrated-poc/repeat-commands';
 import { isProgramRepeatLog } from '../../integrated-poc/repeat-log-shape';
 import { programRecord } from '../../integrated-poc/program-data';
+import { validatePersonalAuthoring } from '../../integrated-poc/personal-authoring';
 import { textWorkspaceModel as M, type TextProgressRecord, type TextRow } from '../../integrated-poc/text-workspace';
 import { isTuDate } from '../compute/dates';
+import { migrationText } from './serialization';
 import { askDocuments, derivedId, folderKey, pendingFolderName, readAnswers, unfiled } from './questions';
 import type { Answers, Destination, Kind, LedgerRow, MigrationAccount, MigrationPlan, PlanResult, ProjectedRecord,
   ProjectedTask, Questions, ReviewReason, SourceRef } from './types';
@@ -32,7 +34,8 @@ export function planMigration(account: MigrationAccount, answers: Answers, rules
   if (!programRecord(answers) || (answers.documents!==undefined && (!Array.isArray(answers.documents) ||
       answers.documents.some(q=>!q || !Array.isArray(q.pair) || q.pair.length!==2 || q.pair.some(id=>typeof id!=='string')))) ||
       (answers.mergeFolders!==undefined && (!Array.isArray(answers.mergeFolders) || answers.mergeFolders.some(q=>!q || typeof q.from!=='string' || typeof q.into!=='string')))) return hold('invalid-answers');
-  if (space.personalAuthoring && (!Array.isArray(space.personalAuthoring.series) || space.personalAuthoring.series.length)) return hold('legacy-series');
+  const authoring=space.personalAuthoring;
+  if (authoring && (!Array.isArray(authoring.series) || authoring.series.length && !validatePersonalAuthoring(authoring,text))) return hold('legacy-series');
   if (space.recurrencePlans && (space.recurrencePlans.version !== 1 || !space.recurrencePlans.owners || hasEntries(space.recurrencePlans.owners))) return hold('recurrence-plans');
   if (space.recurrenceExecution && (space.recurrenceExecution.version !== 1 || !space.recurrenceExecution.entries ||
       hasEntries(space.recurrenceExecution.entries) || !isProgramRepeatLog(space.recurrenceExecution.lines ?? {}))) return hold('unsupported-recurrence-execution');
@@ -59,6 +62,12 @@ export function planMigration(account: MigrationAccount, answers: Answers, rules
   const plan: MigrationPlan = {rulesVersion:1,ledger:[],tasks:[],folders:[],dayRecords:[],dayMemos:[],reviews:[],repeats:[],imports:[],
     excludedProgress:[],retainedRepeatDays:[],folderMerges:[...merges].map(([from,into])=>({from,into})),
     needsTables:[],blockers:[],counts:{lines:0,tasks:0,subtasks:0,done:0,folders:0,dayRecords:0,dayMemos:0,review:0}};
+  // A series is account metadata, never a document line. Its original array position and
+  // every saved version and round remain readable without adding a task or starting a repeat.
+  for (const [index,series] of (authoring?.series ?? []).entries()) {
+    plan.reviews.push({id:derivedId('legacy-series',series.id),reason:'legacy-series-preserved',
+      doc_id:'space.personalAuthoring.series',line_index:index,line_id:series.id,raw:migrationText(series)});
+  }
   const gap = (table: MigrationPlan['needsTables'][number]) => { if (!plan.needsTables.includes(table)) plan.needsTables.push(table); };
   const block = (code: string, sourceId: string) => { plan.blockers.push({code,sourceId}); };
   const taskById = new Map<string,ProjectedTask>(), included = new Set<string>();

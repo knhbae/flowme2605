@@ -4,16 +4,20 @@ import type { DeviceLine,MigrationArchive,MigrationChanges,MigrationInfo,ReviewD
 import { isTuDate } from '../../../../lib/flow/task-unit/compute/dates';
 import { browserDeviceLines,checkReturnWrites } from './device';
 import { useReturnWindow } from './return-window';
-import { destinations,downloadText,errorMessage,reasons,returnDate,root,type MigrationClient } from './client';
+import { destinations,downloadText,errorMessage,originalText,reasons,returnDate,root,type MigrationClient } from './client';
+import { LegacySeriesOriginal } from './LegacySeriesOriginal';
 
 export function Documents({archive,params}:{archive:MigrationArchive;params:URLSearchParams}){
   const [selected,select]=useState(()=>params.get('doc')??archive.documents[0]?.id);
   const current=archive.documents.find(d=>d.id===selected);
+  const series=archive.reviews.filter(row=>row.reason==='legacy-series-preserved').sort((a,b)=>a.line_index-b.line_index);
   const ledger=useMemo(()=>new Map(archive.ledger.filter(r=>r.doc_id===current?.id).map(r=>[r.line_index,r])),[archive,current]);
   const line=params.get('line');
   useEffect(()=>{if(line!==null&&current?.id===params.get('doc'))document.getElementById('tu-archive-line-'+line)?.scrollIntoView({block:'center'});},[line,current,params]);
   return <><h1>예전 글</h1><p>옮긴 날의 원문입니다.</p>
-    <button type="button" onClick={()=>downloadText('FlowMe-예전-글.txt',archive.documents.map(d=>d.title+'\n'+d.lines.map(l=>l.text).join('\n')).join('\n\n'))}>예전 글 전체 내려받기</button>
+    <button type="button" onClick={()=>downloadText('FlowMe-예전-글.txt',originalText(archive.documents,series.map(r=>r.raw)))}>예전 글 전체 내려받기</button>
+    {series.length>0&&<section><h2>예전 반복 일정 {series.length}개</h2>
+      {series.map(row=><LegacySeriesOriginal key={row.id} row={row} documents={archive.documents}/>)}</section>}
     <nav aria-label="예전 문서">{archive.documents.map(d=><button type="button" key={d.id} aria-current={d.id===selected?'page':undefined} onClick={()=>select(d.id)}>{d.title||'제목 없는 문서'}</button>)}</nav>
     {current?<><h2>{current.title}</h2><button type="button" onClick={()=>downloadText((current.title||'예전 글')+'.txt',current.lines.map(l=>l.text).join('\n'))}>이 문서 내려받기</button>
       <ol className="tuOriginal">{current.lines.map((l,i)=>{const r=ledger.get(i),task=r?.dest_id&&['task','subtask','task-memo','field'].includes(r.dest);
@@ -24,6 +28,8 @@ function Entry({row,archive,busy,save}:{row:SavedReview;archive:MigrationArchive
   const [kind,setKind]=useState<ReviewDecision['kind']|''>(''),[day,setDay]=useState(''),[folder,setFolder]=useState('');
   const doc=archive.documents.find(d=>d.id===row.doc_id);
   const decision:ReviewDecision|null=kind==='day'?(isTuDate(day)?{kind,day}:null):kind==='folder'?(folder?{kind,folderId:folder}:null):kind?{kind}:null;
+  if(row.reason==='legacy-series-preserved')return <li><LegacySeriesOriginal row={row} documents={archive.documents}/>
+    <p>{reasons[row.reason]}</p>{row.state==='open'&&<button type="button" disabled={busy} onClick={()=>save(row,{kind:'keep'})}>예전 글에 그대로 두기</button>}</li>;
   return <li><p>{doc?.title??'기기에 남은 글'} · {row.line_index+1}째 줄</p><pre>{row.raw}</pre><p>{reasons[row.reason]}</p>
     <label>이 줄을 둘 곳 <select value={kind} onChange={e=>setKind(e.target.value as typeof kind)}><option value="">고르기</option>
       <option value="day">이 날로</option><option value="folder">이 폴더로</option>{row.source==='migration'&&<option value="memo">메모로 두기</option>}{row.state!=='kept'&&<option value="keep">그대로 두기</option>}</select></label>

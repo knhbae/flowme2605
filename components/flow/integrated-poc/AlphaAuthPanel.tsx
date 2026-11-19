@@ -15,13 +15,13 @@ import { AlphaOfficialActorsProvider } from './AlphaOfficialActors';
 import {createAlphaLegacyWritingTransport} from '@/lib/flow/integrated-poc/alpha-sync/legacy-writing-transport';
 import { AlphaAuthenticatedWritingWorkspace } from './AlphaAuthenticatedWritingWorkspace';
 import type { AlphaAuthenticatedWritingPorts } from '@/lib/flow/integrated-poc/alpha-sync/authenticated-writing-shell';
-import {AlphaAppWritingWorkspace} from './AlphaAppWritingWorkspace';
 import { AlphaPrivacyNotice } from './AlphaPrivacyNotice';
 import { ProgramFlowMark, ProgramIcon } from './icons';
 import { readPrivacyContact } from '@/lib/flow/integrated-poc/privacy-notice';
 import { forgetProgramReturn, rememberProgramReturn, takeProgramReturn } from '@/lib/flow/integrated-poc/program-share-link';
 /** This tab's storage, which survives the sign-in redirect; null where the browser refuses it. */
 const tabStorage = () => { try { return window.sessionStorage; } catch { return null; } };
+const AccountWriting = React.lazy(() => import('./AlphaAppWritingWorkspace'));
 
 type Mode = 'login' | 'signup' | 'reset' | 'new-password';
 type CallbackPhase = 'pending' | 'failed' | 'ready';
@@ -61,6 +61,7 @@ export function AlphaAuthPanel({ config, callback = false, writing, appWriting=f
   const [hydrated, setHydrated] = useState(false);
   useEffect(() => { setHydrated(true); }, []);
   const [workspaceSession, setWorkspaceSession] = useState<VerifiedAlphaSession | null>(null);
+  const openedWriting = useRef(false);
   const [workspaceOwner, setWorkspaceOwner] = useState<string | null>(null);
   const client = useRef<SupabaseClient | null>(null), boundary = useRef<ReturnType<typeof createAlphaSessionBoundary> | null>(null);
   const epoch = useRef(0), suppressSession = useRef(false), mounted = useRef(false);
@@ -347,6 +348,9 @@ export function AlphaAuthPanel({ config, callback = false, writing, appWriting=f
   // the existing legacy or explicitly injected writing branch.
   // The opt-in child remains mounted across Auth events so a dirty owner can
   // refuse retirement; it re-verifies the supplied session through the reader.
-  const workspace = config&&appWriting&&!writing?<AlphaAppWritingWorkspace config={config} session={writingSession} email={accountEmail} onSignOut={signOut} legacy={legacy}/>:config && writing ? <AlphaAuthenticatedWritingWorkspace config={config} session={writingSession} ports={writing} email={accountEmail} onSignOut={signOut} legacy={legacy}/> : legacy;
+  if (writingSession) openedWriting.current = true;
+  const workspace = config && appWriting && !writing && openedWriting.current
+    ? <React.Suspense fallback={<p role="status">{statuses.checking}</p>}><AccountWriting config={config} session={writingSession} email={accountEmail} onSignOut={signOut} legacy={legacy}/></React.Suspense>
+    : config && writing ? <AlphaAuthenticatedWritingWorkspace config={config} session={writingSession} ports={writing} email={accountEmail} onSignOut={signOut} legacy={legacy}/> : legacy;
   return <AlphaOfficialActorsProvider config={config} session={writingSession} request={writing?.request}>{workspace}</AlphaOfficialActorsProvider>;
 }

@@ -5,7 +5,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { createRequire } from 'node:module';
 import { createProgramPrivateSpace } from '../../../../lib/flow/integrated-poc/program-data';
 import { digest,previewSource,type MigrationArchive,type MigrationInfo,type MigrationRequest,type MigrationSource } from '../../../../lib/flow/task-unit/migration/session';
-import { originalLink,migrationClient } from './client';
+import { originalLink,originalText,migrationClient } from './client';
 import { checkReturnWrites } from './device';
 import { AnswerForm,Preview,canUseDeviceScan } from './Preview';
 import { Documents,Reviews,ReturnScreen } from './Archive';
@@ -56,6 +56,33 @@ const archive:MigrationArchive={id:'f',documents:[{id:'글 & 1',title:'원문',l
   ledger:[{doc_id:'글 & 1',line_index:0,line_id:'l1',raw:'  원문  띄어쓰기 <예시>',kind:'task',dest:'task',dest_id:'새 줄&1'}],folders:[{id:'my-folder',title:'내 폴더'}],
   reviews:[{id:'r1',doc_id:'글 & 1',line_id:'l1',line_index:0,raw:'열린 원문',state:'open',source:'migration',reason:'bad-property',resolution:null},
     {id:'r2',doc_id:'글 & 1',line_id:'l2',line_index:1,raw:'그대로  둔 글',state:'kept',source:'device',reason:'device-leftover',resolution:{kind:'keep'}}]};
+test('blocked previews explain the cause, keep continuation disabled, and offer original text and a full copy',()=>{
+  const source=example();
+  source.account.space.personalAuthoring={series:[{}]} as never;
+  const show=()=>view(Preview,{source,initial:previewSource(source,{},[]),owner:'fixture',busy:false,refresh:idle,commit:idle});
+  const blocked=show();
+  assert.match(blocked,/예전 반복 일정의 규칙이나 연결된 할 일을 확인할 수 없습니다/);
+  for(const label of ['글로 내보내기','전체 사본 내려받기'])assert.ok(blocked.includes(label));
+  assert.match(blocked,/<button type="button" disabled="">이 기기에 남은 글 확인/);
+  delete source.account.space.personalAuthoring;
+  const space=createProgramPrivateSpace();
+  space.text.documents.push({id:'d',title:'제목',folder:'미분류',folderId:'folder-unfiled',lines:[{id:'t',text:'- [ ] 저녁 준비'},{id:'p',text:'  - 시간: 18:30'}]});
+  space.text.taskScopes.t=space.text.itemScopes.t='folder-unfiled';source.account.space=space;
+  const unplaced=show();assert.match(unplaced,/시간만 있고 날짜가 없는 할 일/);assert.match(unplaced,/글로 내보내기/);
+  assert.equal(originalText([...archive.documents,{id:'f',title:'Flow',lines:[{id:'e',text:'  줄 끝  '}]}]),'원문\n  원문  띄어쓰기 <예시>\n\n\nFlow\n  줄 끝  ');
+});
+test('a preserved series stays readable and downloadable in the archive even after the review has been kept',()=>{
+  const raw=JSON.stringify({source:{kind:'flow',flowId:'글 & 1'},currentRuleVersionId:'one',
+    ruleVersions:[{id:'one',rule:{kind:'daily',startDate:'2026-11-19',end:{kind:'count',count:2}}}],rounds:[]});
+  const saved={...archive.reviews[0],reason:'legacy-series-preserved' as const,raw};
+  const data={...archive,reviews:[saved]};
+  const review=view(Reviews,{archive:data,owner:'synthetic-A',busy:false,save:idle,device:idle});
+  assert.match(review,/예전 글에 그대로 두기/);assert.doesNotMatch(review,/이 줄을 둘 곳/);
+  saved.state='kept';
+  const page=view(Documents,{archive:data,params:new URLSearchParams()});
+  for(const s of ['예전 반복 일정 1개','예전 반복 일정 1 · 원문','매일','2회','반복 원본 내려받기'])assert.ok(page.includes(s),s);
+  assert.ok(originalText(archive.documents,[raw]).endsWith('예전 반복 일정\n'+raw));
+});
 test('the archived line keeps literal spacing and links to its task; the task menu links back to the same document and line',()=>{
   const link=originalLink({legacy:{doc_id:'글 & 1',line_index:0}})!;
   const params=new URL(link,'https://fixture.invalid').searchParams;
