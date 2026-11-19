@@ -20,5 +20,5 @@ test('signed-out or unconfigured reader and callback render without any private 
   const page=renderToStaticMarkup(React.createElement(LegacyReader,{config:null}));
   assert.match(page,/옛 화면에서는 새 글을 쓰거나 고칠 수 없습니다/);assert.doesNotMatch(page,/textarea|전체 계정 원본 내려받기/);
   const callback=renderToStaticMarkup(React.createElement(LegacyCallback,{config:null}));
-  assert.match(callback,/로그인 확인/);assert.doesNotMatch(callback,/textarea|새 비밀번호/);
+  assert.match(callback,/지금은 로그인할 수 없습니다/);assert.doesNotMatch(callback,/textarea|새 비밀번호/);
 });

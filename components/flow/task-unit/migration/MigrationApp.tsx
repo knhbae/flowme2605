@@ -10,6 +10,7 @@ import { useReturnWindow } from './return-window';
 import './migration.css';
 import { errorMessage,migrationClient,returnDate,root,type MigrationClient,type MigrationSend } from './client';
 import {attemptMigrationCommit,type CommitAttempt,type CommitOutcome} from './commit';
+import type {RequestBackup} from '../export/backup';
 type Config={owner:string;transport:(signal:AbortSignal)=>MigrationSend};
 function useClient({owner,transport}:Config){
   const [client,setClient]=useState<MigrationClient|null>(null);
@@ -20,9 +21,9 @@ function useClient({owner,transport}:Config){
   },[owner,transport]);
   return client;
 }
-export function MigrationGate(props:Config){
+export function MigrationGate(props:Config&{backup:RequestBackup}){
   const client=useClient(props);
-  return <main className="tuMigration">{client?<MigrationWorkspace client={client} owner={props.owner}/>:<p role="status">옮길 글을 열고 있습니다.</p>}</main>;
+  return <main className="tuMigration">{client?<MigrationWorkspace client={client} owner={props.owner} backup={props.backup}/>:<p role="status">옮길 글을 열고 있습니다.</p>}</main>;
 }
 type Page={kind:'loading'}|{kind:'preview';epoch:number;source:MigrationSource;initial:PreviewResult}|{kind:'moved';info:MigrationInfo;archive:MigrationArchive}|{kind:'failed'};
 type Submission=CommitAttempt&{status:CommitOutcome|'sending'|'checking'};
@@ -34,14 +35,14 @@ export function CommitStatus({submission,retry,refresh}:{submission:Submission;r
       <p>할 일 {total}개 중 {status==='confirmed'?total:0}개 확인</p></div>}
     {status==='checking'&&<p role="status">옮긴 상태를 확인하고 있습니다.</p>}
     {status==='refused'&&<><p role="alert">옮기지 못했습니다. 아무것도 바뀌지 않았습니다.</p>
-      <button type="button" onClick={retry}>다시 하기</button><a href="/alpha">옛 화면으로</a></>}
+      <button type="button" onClick={retry}>다시 하기</button><a href="/alpha/old">옛 화면으로</a></>}
     {status==='uncertain'&&<><p role="alert">옮겨졌는지 확인하지 못했습니다. 연결한 뒤 다시 확인해 주세요.</p>
-      <button type="button" onClick={retry}>옮긴 상태 확인하고 다시 시도</button><a href="/alpha/tu">오늘 화면 확인</a></>}
+      <button type="button" onClick={retry}>옮긴 상태 확인하고 다시 시도</button><a href="/alpha">오늘 화면 확인</a></>}
     {status==='changed'&&<><p role="alert">옮길 글이나 계정 상태가 달라졌습니다. 최신 내용을 확인해 주세요.</p>
-      <button type="button" onClick={refresh}>최신 원문으로 다시 미리 보기</button><a href="/alpha/tu">오늘 화면 확인</a></>}
+      <button type="button" onClick={refresh}>최신 원문으로 다시 미리 보기</button><a href="/alpha">오늘 화면 확인</a></>}
   </>;
 }
-export function MigrationWorkspace({client,owner}:{client:MigrationClient;owner:string}){
+export function MigrationWorkspace({client,owner,backup}:{client:MigrationClient;owner:string;backup:RequestBackup}){
   const [page,setPage]=useState<Page>({kind:'loading'}),[error,setError]=useState(''),[busy,setBusy]=useState(false);
   const [params]=useState(()=>new URLSearchParams(typeof location==='undefined'?'':location.search));
   const [view,setView]=useState(()=>params.get('view')??'reviews');
@@ -56,7 +57,7 @@ export function MigrationWorkspace({client,owner}:{client:MigrationClient;owner:
     void (async()=>{
       const info=await client.info();
       if(!active)return;
-      if(info.state==='moved'&&!info.id){window.location.assign('/alpha/tu');return;}
+      if(info.state==='moved'&&!info.id){window.location.assign('/alpha');return;}
       if(info.state==='moved' || info.id&&['archive','reviews'].includes(params.get('view')??'')){
         const archive=await client.archive();if(info.id!==archive.id)throw Error('migration-changed');
         if(active)setPage({kind:'moved',info,archive});
@@ -74,7 +75,7 @@ export function MigrationWorkspace({client,owner}:{client:MigrationClient;owner:
     finally{locked.current=false;if(live.current)setBusy(false);}
   }
   useEffect(()=>{
-    if(submission?.status==='confirmed')window.location.assign('/alpha/tu');
+    if(submission?.status==='confirmed')window.location.assign('/alpha');
   },[submission]);
   async function sendCommit(pending:CommitAttempt,previous:'initial'|'refused'|'uncertain'){
     await run(async()=>{
@@ -99,10 +100,10 @@ export function MigrationWorkspace({client,owner}:{client:MigrationClient;owner:
     {submission?<CommitStatus submission={submission} retry={()=>void sendCommit(submission,submission.status==='refused'?'refused':'uncertain')} refresh={()=>setAttempt(n=>n+1)}/>:
       page.kind==='preview'?<Preview key={page.source.sourceToken} source={page.source} initial={page.initial} {...{owner,busy}} refresh={()=>setAttempt(n=>n+1)} commit={(request,total)=>sendCommit({request,total,epoch:page.epoch},'initial')}/>:null}
     {page.kind==='failed'&&<button type="button" onClick={()=>setAttempt(n=>n+1)}>다시 읽기</button>}
-    {page.kind==='moved'&&<><nav aria-label="옮긴 글"><a href="/alpha/tu">오늘</a><button type="button" aria-current={view==='reviews'?'page':undefined} onClick={()=>setView('reviews')}>확인할 것</button>
+    {page.kind==='moved'&&<><nav aria-label="옮긴 글"><a href="/alpha">오늘</a><button type="button" aria-current={view==='reviews'?'page':undefined} onClick={()=>setView('reviews')}>확인할 것</button>
       <button type="button" aria-current={view==='archive'?'page':undefined} onClick={()=>setView('archive')}>예전 글</button>
       {canReturn&&<button type="button" aria-current={view==='return'?'page':undefined} onClick={()=>setView('return')}>옛 화면으로 돌아가기 · {returnDate(page.info)}까지</button>}</nav>
-      {view==='archive'?<Documents archive={page.archive} params={params}/>:view==='return'?<ReturnScreen {...{client,owner}} info={page.info} returned={()=>{if(live.current)window.location.assign('/alpha');}}/>:
+      {view==='archive'?<Documents archive={page.archive} {...{params,owner,backup}}/>:view==='return'?<ReturnScreen {...{client,owner}} info={page.info} returned={()=>{if(live.current)window.location.assign('/alpha/old');}}/>:
         <Reviews archive={page.archive} owner={owner} busy={busy||page.info.state!=='moved'} save={(row,decision)=>void mutate({kind:'review',id:page.archive.id,reviewId:row.id,decision})}
           device={lines=>void mutate({kind:'device',id:page.archive.id,lines})}/>}</>}
     {page.kind==='failed'&&<a href="/alpha">FlowMe로 돌아가기</a>}</>;

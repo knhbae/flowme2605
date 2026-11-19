@@ -129,7 +129,7 @@ test('a preserved series stays readable and downloadable in the archive even aft
   const review=view(Reviews,{archive:data,owner:'synthetic-A',busy:false,save:idle,device:idle});
   assert.match(review,/예전 글에 그대로 두기/);assert.doesNotMatch(review,/이 줄을 둘 곳/);
   saved.state='kept';
-  const page=view(Documents,{archive:data,params:new URLSearchParams()});
+  const page=view(Documents,{archive:data,params:new URLSearchParams(),owner:'synthetic-A',backup:async()=>null});
   for(const s of ['예전 반복 일정 1개','예전 반복 일정 1 · 원문','매일','2회','반복 원본 내려받기'])assert.ok(page.includes(s),s);
   assert.ok(originalText(archive.documents,[raw]).endsWith('예전 반복 일정\n'+raw));
 });
@@ -137,8 +137,8 @@ test('the archived line keeps literal spacing and links to its task; the task me
   const link=originalLink({legacy:{doc_id:'글 & 1',line_index:0}})!;
   const params=new URL(link,'https://fixture.invalid').searchParams;
   assert.deepEqual(Object.fromEntries(params),{view:'archive',doc:'글 & 1',line:'0'});
-  const page=view(Documents,{archive,params});
-  assert.match(page,/  원문  띄어쓰기 &lt;예시&gt;/);assert.ok(page.includes('/alpha/tu?'+new URLSearchParams({task:'새 줄&1'})));
+  const page=view(Documents,{archive,params,owner:'synthetic-A',backup:async()=>null});
+  assert.match(page,/  원문  띄어쓰기 &lt;예시&gt;/);assert.ok(page.includes('/alpha?'+new URLSearchParams({task:'새 줄&1'})));
   assert.match(page,/data-highlight="true"/);assert.doesNotMatch(page,/<textarea|contenteditable/i);
   assert.equal(originalLink({legacy:{doc_id:'글 & 1',line_index:-1}}),null);
   assert.ok(view(LineMenu,{task:{id:'t',title:'할 일',origin:{legacy:{doc_id:'글 & 1',line_index:0}}},choose:idle,close:idle}).includes('예전 글에서 보기'));

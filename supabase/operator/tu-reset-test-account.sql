@@ -1,6 +1,7 @@
 -- 총괄 전용. 대상 시험 계정의 TU 자료와 이전 사본을 영구 삭제한다.
 -- 실행할 복사본에서 아래 target_email의 NULL 한 곳만 시험 이메일 문자열로 바꾼다.
 -- MCP에 BEGIN부터 COMMIT까지 한 번에 보낸다. 결과에는 이메일·UUID·원문이 없다.
+-- 예외가 나면 같은 연결에서 ROLLBACK하여 잠금을 해제한다.
 begin isolation level repeatable read;
 set local search_path = pg_catalog;
 set local row_security = off;
@@ -15,6 +16,7 @@ do $reset$
 declare
   target_email constant text := NULL;
   target_id uuid;
+  target_flow_ids text[];
   owned_tables constant text[] := array[
     'tu_accounts_v1', 'tu_folders_v1', 'tu_tasks_v1', 'tu_day_records_v1',
     'tu_ops_v1', 'tu_conflicts_v1', 'tu_repeats_v1', 'tu_occurrences_v1',
@@ -73,6 +75,19 @@ begin
         ))
   ) then
     raise exception 'TU 계정 경계를 벗어나는 외래 키 연쇄 변경이 있습니다.';
+  end if;
+
+  -- A practice reset must not orphan another owner's import, including a restorable copy.
+  select array(select f.id from flowme_private.tu_flows_v1 f where f.owner_id=target_id)
+    into target_flow_ids;
+  if cardinality(target_flow_ids)>0 and (
+    exists(select 1 from flowme_private.tu_flow_imports_v1 i
+           where i.owner_id<>target_id and i.flow_ref#>>'{flow,flowId}'=any(target_flow_ids))
+    or exists(select 1 from flowme_private.tu_migrations_v1 m
+              where m.owner_id<>target_id and m.discarded is not null
+                and flowme_private.tu_account_redact_v1(m.discarded,target_flow_ids) is distinct from m.discarded)
+  ) then
+    raise exception '다른 계정의 가져오기 기록이나 복원 사본이 이 계정의 Flow를 참조합니다.';
   end if;
 
   -- Compare the same committed snapshot plus this transaction's own changes.

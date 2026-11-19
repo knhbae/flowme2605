@@ -3,17 +3,27 @@ import { createRequire } from 'node:module';
 import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import {legacyBookmarkTarget} from '../../../lib/flow/task-unit/entry-location';
 
 const req = createRequire(__filename);
 req.extensions['.css'] = module => { module.exports = {}; };
 Object.assign(globalThis, { React });
 const { TuApp, TuLoginGate } = req('./TuApp') as typeof import('./TuApp');
 
-test('a signed-out visitor can open Alpha login and keep the task tab for their return', () => {
+test('a signed-out visitor reaches the login form in the same tab', () => {
   const html = renderToStaticMarkup(React.createElement(TuLoginGate));
   assert.match(html, /<h1>할 일을 보려면 로그인해 주세요<\/h1>/);
-  assert.match(html, /로그인한 뒤 이 탭으로 돌아오세요/);
-  assert.match(html, /<a href="\/alpha" target="_blank" rel="noopener noreferrer">FlowMe 로그인 \(새 탭\)<\/a>/);
+  assert.match(html, /<a href="\/alpha\/login">FlowMe 로그인<\/a>/);
+  assert.doesNotMatch(html,/target="_blank"/);
+});
+test('actual old document and share fragments preserve their exact place, and implicit credentials are dropped',()=>{
+  for(const hash of ['#flowme/space','#flowme/space/%EA%B8%80%20%ED%95%98%EB%82%98','#flowme/flow/f?version=v&item=i','#flowme/community/c?reply=r']){
+    assert.equal(legacyBookmarkTarget(hash,'?view=day'),'/alpha/old?view=day'+hash);
+  }
+  for(const hash of ['#','#!/f','#flowme/broken','#flowme/space/d?next=elsewhere'])assert.equal(legacyBookmarkTarget(hash,''),null);
+  for(const hash of ['#access_token=fixture&type=recovery','#error=denied','#code=fixture']){
+    assert.equal(legacyBookmarkTarget(hash,'?x=fixture'),'/auth/callback');
+  }
 });
 
 test('the task entry waits for the session before offering login', () => {

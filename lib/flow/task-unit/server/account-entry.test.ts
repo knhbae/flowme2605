@@ -10,7 +10,7 @@ const env={FLOWME_ALPHA_TU:'enabled',FLOWME_ALPHA_STAGE:'development',FLOWME_ALP
   FLOWME_ALPHA_PROJECT_REF:project,FLOWME_ALPHA_SUPABASE_URL:'https://'+project+'.supabase.co',
   FLOWME_ALPHA_PUBLISHABLE_KEY:'sb_publishable_fixture',FLOWME_ALPHA_REDIRECT_URL:origin+'/auth/callback'};
 function request(identity=owner,token=authorization){
-  return new Request(origin+'/api/alpha/account',{headers:{origin,authorization:token,'X-Flowme-Owner':identity}});
+  return new Request(origin+'/api/alpha/account',{headers:{origin,authorization:token,'X-Flowme-Owner':identity,'X-Flowme-Entry-Version':'2'}});
 }
 const unexpected=async()=>{throw Error('unexpected network');};
 
@@ -30,7 +30,7 @@ test('only the verified active identity can read its entry state',async()=>{
 test('verified accounts get an editor or their own read-only original according to the stored migration',async()=>{
   for(const [state,id,original] of [
     ['legacy',null,null],['returned','archive',null],
-    ['moved','archive','/alpha/tu/migration?view=archive'],['moved',null,'/alpha/tu/original'],
+    ['moved','archive','/alpha/migration?view=archive'],['moved',null,'/alpha/original'],
   ] as const){
     const paths:string[]=[];
     const result=await accountEntry(request(),env,async(input,options)=>{
@@ -43,16 +43,16 @@ test('verified accounts get an editor or their own read-only original according 
     assert.deepEqual(paths,['/auth/v1/user','/rest/v1/rpc/flowme_tu_migrate_read_v1']);
     assert.match(result.headers.get('cache-control')!,/no-store/);
     if(original){
-      assert.equal(result.status,200);assert.deepEqual(await result.json(),{owner,heading:'새 화면으로 옮긴 계정입니다',links:[
-        {href:'/alpha/tu',label:'새 화면 열기'},{href:original,label:'예전 글 보기'},
+      assert.equal(result.status,200);assert.deepEqual(await result.json(),{owner,state:'moved',heading:'새 화면으로 옮긴 계정입니다',archiveId:id,links:[
+        {href:'/alpha',label:'새 화면 열기'},{href:original,label:'예전 글 보기'},
       ]});
     }else if(state==='legacy'){
-      assert.equal(result.status,200);assert.deepEqual(await result.json(),{owner,showWithEditor:true,heading:'새 화면으로 옮길 수 있어요',
-        links:[{href:'/alpha/tu/migration',label:'미리 보기'}]});
+      assert.equal(result.status,200);assert.deepEqual(await result.json(),{owner,state:'legacy',showWithEditor:true,heading:'새 화면으로 옮길 수 있어요',
+        links:[{href:'/alpha/migration',label:'미리 보기'}]});
     }else{assert.equal(result.status,204);assert.equal(await result.text(),'');}
   }
 });
-test('unreadable or unknown state cannot admit the editor',async()=>{
+test('unreadable or unknown state is a server-side observation failure, never a migrated-account receipt',async()=>{
   for(const upstream of [Response.json({ok:true,value:{state:'legacy'}}),Response.json({ok:true,value:{state:'legacy',id:'conflicting-archive',epoch:0,cursor:0}}),Response.json({ok:true,value:{state:'unknown',id:null,epoch:0,cursor:0}}),
     new Response(null,{status:503})]){
     const result=await accountEntry(request(),env,async input=>new URL(String(input)).pathname==='/auth/v1/user'
@@ -65,7 +65,11 @@ test('memory fixture verifies the expected identity and rejects non-loopback ori
   const memory={...env,FLOWME_ALPHA_TU_BACKEND:'memory'};
   const req=request(fixture,token);
   const result=await accountEntry(req,memory,unexpected);
-  assert.equal(result.status,200);assert.equal((await result.json()).links[1].href,'/alpha/tu/original');
+  assert.equal(result.status,200);assert.equal((await result.json()).links[1].href,'/alpha/original');
+  const previous=request(fixture,token);previous.headers.delete('X-Flowme-Entry-Version');
+  const oldReply=await (await accountEntry(previous,memory,unexpected)).json();
+  assert.deepEqual(oldReply.links.map((link:{href:string})=>link.href),['/alpha/tu','/alpha/tu/original']);
+  assert.equal(oldReply.archiveId,undefined);assert.equal(oldReply.state,undefined);
   assert.equal((await accountEntry(request(other,token),memory,unexpected)).status,401);
   req.headers.set('origin','https://example.invalid');
   assert.equal((await accountEntry(req,memory,unexpected)).status,400);

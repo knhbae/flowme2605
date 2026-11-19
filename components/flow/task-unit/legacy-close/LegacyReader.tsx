@@ -58,8 +58,8 @@ export function OriginalView({value,save,moved=false}:{value:LegacyOriginal;move
     {!value.canPreview&&<><p>이 형식의 글은 자동으로 옮길 수 없습니다. 저장된 원본 전체를 읽거나 내려받을 수 있습니다.</p>
       <textarea readOnly aria-label="전체 계정 원본" rows={8} value={value.raw}/></>}
     <button onClick={()=>save('예전 계정 원본.json',value.raw,'application/json')}>전체 계정 원본 내려받기</button>
-    {moved?<p>이미 새 화면으로 옮긴 계정입니다. <a href="/alpha/tu/migration?view=archive">옮긴 글 확인</a></p>:
-      value.canPreview&&<p><a href="/alpha/tu/migration">옮기기 미리 보기</a></p>}</section>;
+    {moved?<p>이미 새 화면으로 옮긴 계정입니다. <a href="/alpha/migration?view=archive">옮긴 글 확인</a></p>:
+      value.canPreview&&<p><a href="/alpha/migration">옮기기 미리 보기</a></p>}</section>;
 }
 function DeviceView({value,refresh,save}:{value:LegacyDeviceResult|null;refresh:()=>void;save:(name:string,text:string)=>void}){
   return <section><h2>기기에 남은 입력</h2>
@@ -104,7 +104,7 @@ function ReaderBody({config,owner,current}:{config:Config;owner:string;current:(
   return <>{source?<OriginalView value={source} moved={moved} save={save}/>:<section><p role="status">{state}</p>
     {state.includes('못했습니다')&&<button onClick={()=>setRetry(n=>n+1)}>다시 읽기</button>}</section>}
     {verified&&<DeviceView value={device} refresh={()=>setScan(n=>n+1)} save={save}/>}
-    <p><a href="/alpha/tu">오늘 열기</a></p></>;
+    <p><a href="/alpha">오늘 열기</a></p></>;
 }
 export function LegacyReader({config}:{config:AlphaAuthConfig|null}){
   const [owner,setOwner]=useState<string|null|undefined>(undefined),live=useRef<string|null>(null);

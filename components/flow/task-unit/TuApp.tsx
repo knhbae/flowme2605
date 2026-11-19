@@ -5,7 +5,8 @@ import {AccountRemovalResult,LegacyAccountTextExport} from './account/AccountDel
 import {removeOwnerSession,type ErasureCall,type ErasureRequest} from '../../../lib/flow/task-unit/store/account-erasure';
 import { MigrationGate,MigrationEntry } from './migration/MigrationApp';
 import { getAlphaBrowserClient } from '../../../lib/flow/integrated-poc/alpha-auth/browser-client';
-import type { AlphaAuthConfig } from '../../../lib/flow/integrated-poc/alpha-auth/config';
+import {ALPHA_AUTH_STORAGE_KEY,type AlphaAuthConfig} from '../../../lib/flow/integrated-poc/alpha-auth/config';
+import {legacyBookmarkTarget} from '../../../lib/flow/task-unit/entry-location';
 import { isTuOpenResult } from '../../../lib/flow/task-unit/model/wire';
 import { createTuStore, type TuActiveStore } from '../../../lib/flow/task-unit/store/create-store';
 import { openTuDb } from '../../../lib/flow/task-unit/store/idb';
@@ -25,12 +26,11 @@ type Screen = {owner: string; kind:'loading'|'closed'|'eligible'|'failed'|'setti
 export function TuLoginGate() {
   return <main className={styles.gate}>
     <h1>할 일을 보려면 로그인해 주세요</h1>
-    <p>새 탭에서 로그인한 뒤 이 탭으로 돌아오세요.</p>
-    <a href="/alpha" target="_blank" rel="noopener noreferrer">FlowMe 로그인 (새 탭)</a>
+    <a href="/alpha/login">FlowMe 로그인</a>
   </main>;
 }
 
-export function TuApp({config,migration=false,flows=false,accountDeletion=false,publicShareBase='/alpha/tu/f'}: {config:AlphaAuthConfig|null;migration?:boolean;flows?:boolean;accountDeletion?:boolean;publicShareBase?:ShareBase}) {
+export function TuApp({config,migration=false,flows=false,accountDeletion=false,publicShareBase='/alpha/f'}: {config:AlphaAuthConfig|null;migration?:boolean;flows?:boolean;accountDeletion?:boolean;publicShareBase?:ShareBase}) {
   const [owner,setOwner] = useState<string|null|undefined>(undefined);
   const currentOwner = useRef<string|null>(null);
   const [screen,setScreen] = useState<Screen>({owner:'',kind:'loading'});
@@ -51,18 +51,37 @@ export function TuApp({config,migration=false,flows=false,accountDeletion=false,
   const eraseSignOut=useCallback((id:string)=>{if(currentOwner.current===id){currentOwner.current=null;setOwner(null);}},[]);
   const erasure=useAccountErasure(accountDeletion,owner,eraseRequest,freeze,eraseSignOut);
   useEffect(() => {
+    const openBookmark=()=>{
+      if(window.location.pathname!=='/alpha')return false;
+      const target=legacyBookmarkTarget(window.location.hash,window.location.search);
+      if(target)window.location.replace(target);
+      return !!target;
+    };
+    if(openBookmark())return;
     if (!config) { setOwner(null); return; }
+    function checkLogin(id?:string){
+      try{
+        if(localStorage.getItem(ALPHA_AUTH_STORAGE_KEY+'-logout-pending')!=='1'&&
+          (!id||localStorage.getItem(ALPHA_AUTH_STORAGE_KEY+'-recovery-owner')!==id))return true;
+      }catch{/* The login form can explain why the session cannot open. */}
+      currentOwner.current=null;setOwner(null);window.location.replace('/alpha/login');return false;
+    }
+    const changed=(event:StorageEvent)=>{
+      if(event.key===ALPHA_AUTH_STORAGE_KEY+'-logout-pending'||event.key===ALPHA_AUTH_STORAGE_KEY+'-recovery-owner')checkLogin(currentOwner.current??undefined);
+    };
+    window.addEventListener('hashchange',openBookmark);window.addEventListener('storage',changed);
     let subscription: {unsubscribe():void} | undefined;
     try {
       const client = getAlphaBrowserClient(config);
       subscription = client.auth.onAuthStateChange((_event, session) => {
         const id = session?.user.id;
+        if(!checkLogin(id))return;
         if(id&&erasedOwners.current.has(id))try{removeOwnerSession(window.localStorage,id);}catch{/* The confirmed cleanup screen can retry local storage. */}
         currentOwner.current = id && !erasedOwners.current.has(id) && session?.access_token && !session.user.is_anonymous ? id : null;
         setOwner(currentOwner.current);
       }).data.subscription;
     } catch { currentOwner.current = null; setOwner(null); }
-    return () => { subscription?.unsubscribe(); currentOwner.current = null; };
+    return () => {window.removeEventListener('hashchange',openBookmark);window.removeEventListener('storage',changed);subscription?.unsubscribe();currentOwner.current=null;};
   }, [config]);
 
   useEffect(() => {
@@ -144,7 +163,7 @@ export function TuApp({config,migration=false,flows=false,accountDeletion=false,
   if(erasure.status){const {ticket,phase,reason}=erasure.status;return <AccountRemovalResult key={ticket.proof} {...{phase,reason}} retry={()=>erasure.check(ticket)}
     repeat={owner===ticket.owner&&Date.parse(ticket.expiresAt)>Date.now()?word=>erasure.commit(ticket,word):undefined} back={erasure.dismiss}/>;}
   if (owner === null) return <TuLoginGate/>;
-  if(migration&&owner&&config)return <MigrationGate key={owner} owner={owner} transport={migrationTransport}/>;
+  if(migration&&owner&&config)return <MigrationGate key={owner} owner={owner} transport={migrationTransport} backup={backup}/>;
   if (!owner || screen.owner !== owner || screen.kind === 'loading') return <main className={styles.gate} role="status">할 일을 열고 있습니다.</main>;
   if (screen.kind === 'ready') {const workspace=<TuToday key={owner} erasure={accountDeletion&&config?{owner,store:screen.store,isCurrent:()=>currentOwner.current===owner,call:eraseRequest,commit:erasure.commit}:undefined} store={screen.store} owner={owner} backup={backup} migrationEntry={config?(settings)=><MigrationEntry owner={owner} transport={migrationTransport} settings={settings}/>:undefined} signOut={async()=>{
     if(!config || currentOwner.current!==owner)throw Error('unsent');
@@ -156,9 +175,9 @@ export function TuApp({config,migration=false,flows=false,accountDeletion=false,
     {config&&(screen.kind==='eligible'||screen.kind==='returned')&&<LegacyAccountTextExport
       key={owner+'-'+screen.kind} owner={owner} state={screen.kind==='eligible'?'legacy':'returned'} backup={backup} call={eraseRequest}
       isCurrent={()=>currentOwner.current===owner} liveText={screen.kind==='returned'?screen.store?.localUnsentText:undefined}/>}
-    {(screen.kind==='eligible'||screen.kind==='returned') && <a href="/alpha/tu/migration">미리 보기</a>}
-    {screen.kind==='returned' && <a href="/alpha/tu/migration?view=archive">예전 글 보기</a>}
+    {(screen.kind==='eligible'||screen.kind==='returned') && <a href="/alpha/migration">미리 보기</a>}
+    {screen.kind==='returned' && <a href="/alpha/migration?view=archive">예전 글 보기</a>}
     {(screen.kind === 'failed' || screen.kind === 'settings') && <button type="button" onClick={() => setRetry(n => n + 1)}>다시 시도</button>}
-    <a href="/alpha">FlowMe로 돌아가기</a>
+    <a href="/alpha/old">옛 화면 계속 쓰기</a>
   </main>;
 }

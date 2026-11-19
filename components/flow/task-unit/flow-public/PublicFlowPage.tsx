@@ -108,7 +108,7 @@ export function PublicFlowPage({flow,config,take=false,again=false}:Props){
   if(today){
     try{past=resolveFlowSelection(flow,{...choice,past:{}},today).pastIds;valid=resolveFlowSelection(flow,choice,today).steps.length>0;}catch{/* PastSteps remains editable. */}
   }
-  return <main className="tuPublicFlow"><nav className="tuFlowNav"><span>FlowMe</span>{owner&&<a href="/alpha/tu">내 공간으로</a>}</nav>
+  return <main className="tuPublicFlow"><nav className="tuFlowNav"><span>FlowMe</span>{owner&&<a href="/alpha">내 공간으로</a>}</nav>
     <FlowReading flow={flow} anchor={choice.anchor} today={today}>
     <div className="tuTakePanel" ref={panel} aria-label="가져가기">
       {storageError&&<p role="status">{storageError}</p>}
@@ -135,7 +135,7 @@ export function PublicFlowPage({flow,config,take=false,again=false}:Props){
         <button type="button" onClick={()=>setView(past.length?'past':'scope')}>{past.length?'지난 일 바꾸기':'범위 바꾸기'}</button></section>}
       {(view==='calendar'||view==='memo')&&<OutputPreview key={view} format={view} flow={flow} choice={choice} today={today} back={backToDest}/>}
       {view==='login'&&!owner&&<section><h2>내 폴더로 가져오기</h2><p>가입하거나 로그인하면 이 탭에서 앞에서 고른 단계로 이어집니다.</p>
-        <a className="tuTakePrimary" href="/alpha" target="_blank" rel="noopener noreferrer">가입·로그인 (새 탭)</a>
+        <a className="tuTakePrimary" href="/alpha/login" target="_blank" rel="noopener noreferrer">가입·로그인 (새 탭)</a>
         <button type="button" onClick={backToDest}>다른 곳에 넣기</button></section>}
       {view==='import'&&owner&&<ImportFolder key={owner} flow={flow} owner={owner} call={call} today={today} choice={choice}
         onChange={change} onDone={finish} carried={carried} onBack={backToDest}/>}

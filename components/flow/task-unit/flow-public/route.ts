@@ -16,7 +16,7 @@ export function publicRoute(flowId:string,params:TakeParams) {
   if(params.version)query.set('version',params.version);
   if(params.take==='1')query.set('take','1');
   if(params.again==='1')query.set('again','1');
-  return '/alpha/tu/f/'+flowId+(query.size?'?'+query:'');
+  return '/alpha/f/'+flowId+(query.size?'?'+query:'');
 }
 export function anonymousRequest(path:string,incoming:Pick<Headers,'get'>):Request|null{
   const host=incoming.get('host');

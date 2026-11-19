@@ -2,7 +2,7 @@ import type { MigrationArchive,MigrationChanges,MigrationInfo,MigrationRequest,M
 import type { ReviewReason,Destination } from '../../../../lib/flow/task-unit/migration/types';
 import type { TuJson } from '../../../../lib/flow/task-unit/model/types';
 export type MigrationSend=(request:MigrationRequest)=>Promise<unknown>;
-export const root='/alpha/tu/migration';
+export const root='/alpha/migration';
 export const reasons:Record<ReviewReason,string>={
   'bad-date-header':'날짜 머리줄의 날짜를 읽을 수 없습니다.','scope-mismatch':'글에 적힌 폴더와 저장된 폴더가 다릅니다.',
   'subtask-with-date':'하위 할 일에 다른 날짜가 적혀 있습니다.','bad-property':'날짜나 시간 같은 값을 읽을 수 없습니다.',

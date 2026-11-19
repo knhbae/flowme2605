@@ -28,5 +28,14 @@ const nextConfig: NextConfig = {
       },
     ];
   },
+  async rewrites() {
+    const has = [{type:'header' as const,key:'x-flowme-workspace-route',value:'enabled'}];
+    return {beforeFiles:[
+      {source:'/alpha',destination:'/alpha/tu',has},
+      {source:'/alpha/old',destination:'/alpha',has},
+      {source:'/alpha/migration',destination:'/alpha/tu?migration=1',has},
+      {source:'/alpha/settings',destination:'/alpha/tu',has},
+    ],afterFiles:[],fallback:[]};
+  },
 };
 export default nextConfig;

@@ -123,6 +123,6 @@ export function ExportSheet({store,owner,today,initial,backup,openSave,close}:Pr
       <button type="button" aria-pressed={format==='text'} onClick={()=>setFormat('text')}>글</button>
       <button type="button" aria-pressed={format==='ics'} onClick={()=>setFormat('ics')}>캘린더 파일</button></div>
     </fieldset>
-    <ExportPreview {...{result,today,format,omit}} retry={()=>setRetry(n=>n+1)} folderScope={scopeKind==='folder'} changeOmit={setOmit}/><Backup request={backup} {...{owner,today,unsent,openSave}}/><a href="/alpha/tu/migration?view=archive">예전 글 보기</a>
+    <ExportPreview {...{result,today,format,omit}} retry={()=>setRetry(n=>n+1)} folderScope={scopeKind==='folder'} changeOmit={setOmit}/><Backup request={backup} {...{owner,today,unsent,openSave}}/><a href="/alpha/migration?view=archive">예전 글 보기</a>
   </div></DailyDialog>;
 }

@@ -21,7 +21,7 @@ export const viewport: Viewport = { themeColor: '#fbfaf7' };
 export default async function AlphaPage() {
   if(process.env.FLOWME_ALPHA_TU==='enabled'&&process.env.FLOWME_ALPHA_TU_LEGACY_CLOSE==='approved'){
     const {headers}=await import('next/headers'),{legacyCloseActive}=await import('@/lib/flow/task-unit/legacy-close/gate');
-    if(await legacyCloseActive(process.env,await headers()))(await import('next/navigation')).redirect('/alpha/tu/legacy');
+    if(await legacyCloseActive(process.env,await headers()))(await import('next/navigation')).redirect('/alpha/legacy');
   }
   return <AlphaAuthPanel config={readAlphaAuthConfig(process.env)} appWriting nativeAuthoringEnabled={process.env.FLOWME_ALPHA_NATIVE_AUTHORING_UI==='enabled'} readProbe={process.env.FLOWME_ALPHA_READ_PROBE==='v2'} privacyContact={process.env.FLOWME_ALPHA_PRIVACY_CONTACT} />;
 }

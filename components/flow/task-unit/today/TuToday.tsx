@@ -65,7 +65,11 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure}:Workspace
   const [folderId,setFolderId]=useState<string|null>(null),[panel,setPanel]=useState<Panel|null>(null);
   const [pin,setPin]=useState<Pin|null>(null),[conflictId,setConflictId]=useState<string|null>(null);
   const [menuBlock,setMenuBlock]=useState<string|null>(null);
-  const [saveOpen,setSaveOpen]=useState(false),[settings,setSettings]=useState(false),[noticeSeen,setNoticeSeen]=useState('');
+  const [saveOpen,setSaveOpen]=useState(false),[noticeSeen,setNoticeSeen]=useState('');
+  const [settings,setSettings]=useState(()=>typeof window!=='undefined'&&window.location.pathname==='/alpha/settings');
+  useEffect(()=>{
+    if(!settings&&window.location.pathname==='/alpha/settings')window.history.replaceState(window.history.state,'','/alpha');
+  },[settings]);
   const [sheet,setSheet]=useState<Sheet|null>(null);
   const [exportScope,setExportScope]=useState<TuExportScope>({kind:'all'});
   function openExport(scope:TuExportScope){setExportScope(scope);setSettings(false);setSheet('export');}

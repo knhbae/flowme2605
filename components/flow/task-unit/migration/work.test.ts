@@ -10,6 +10,7 @@ import { alphaRecoveryKey } from '../../../../lib/flow/integrated-poc/alpha-pers
 import { ALPHA_SYNC_PREFIX } from '../../../../lib/flow/integrated-poc/alpha-sync/recovery';
 import { ALPHA_UI_RECOVERY_KEEP_PREFIX } from '../../../../lib/flow/integrated-poc/alpha-ui-recovery-keep';
 import { digest,previewSource } from '../../../../lib/flow/task-unit/migration/session';
+import { alphaWorkspaceRoute } from '../../../../lib/flow/task-unit/alpha-routes';
 import { calculateMigration } from './migration.worker';
 import { snapshotDevice } from './device-snapshot';
 import { runMigrationWork,type WorkerInput,type WorkerReply } from './work';
@@ -72,6 +73,7 @@ test('preview and device codecs are reachable from the worker only; the migratio
     assert.ok(!exportUi.some(path=>path.endsWith(name)),name);
     assert.ok(worker.some(path=>path.endsWith(name)),name);
   }
-  const route=readFileSync(resolve(__dirname,'../../../../app/alpha/tu/migration/page.tsx'),'utf8');
-  assert.doesNotMatch(route,/TuApp|MigrationApp/);assert.ok(route.indexOf('notFound();')<route.indexOf("redirect('/alpha/tu?"));
+  const params=new URLSearchParams('view=archive');
+  assert.deepEqual(alphaWorkspaceRoute('/alpha/migration',params,true),{kind:'rewrite',pathname:'/alpha/tu',migration:true});
+  assert.equal(alphaWorkspaceRoute('/alpha/migration',params,false),null);
 });

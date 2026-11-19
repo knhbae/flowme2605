@@ -98,12 +98,12 @@ export function Preview({source,owner,initial,busy,refresh,commit}:{source:Migra
         <details><summary>원문이 옮겨지는 곳</summary>{plan.ledger.slice(0,12).map(r=><p key={r.doc_id+'/'+r.line_index}><span>{docName(r.doc_id)} {r.line_index+1}째 줄 → {destinations[r.dest]}</span><br/>{r.raw||'(빈 줄)'}</p>)}</details>
         </>}
       <button type="button" disabled={busy||!canContinue} onClick={startDevice}>이 기기에 남은 글 확인</button>
-      <button type="button" disabled={busy} onClick={refresh}>원문 다시 읽기</button><a href="/alpha">나중에 옮기기</a></>}
+      <button type="button" disabled={busy} onClick={refresh}>원문 다시 읽기</button><a href="/alpha/old">나중에 옮기기</a></>}
     {(reading||!result)&&<p role="status">내용을 확인하고 있습니다.</p>}
     {phase==='device'&&scan&&<><p>{!scan.ok?'기기에 남은 글을 모두 읽지 못했습니다.':scan.lines.length?'이 기기에 남은 글 '+scan.lines.length+'줄':'이 기기에 남은 글이 없습니다.'}</p>
       {scan.lines.length>0&&<ul>{scan.lines.map((line,i)=><li key={i}><pre>{line.raw}</pre></li>)}</ul>}
       <button type="button" disabled={reading} onClick={()=>{setSkipUnread(false);void read();setWarning('');}}>다시 확인</button>
-      <a href="/alpha">옛 화면에서 저장 마치기</a>
+      <a href="/alpha/old">옛 화면에서 저장 마치기</a>
       {!scan.ok && source.canProceedWithUnreadDevice===true&&<label><input type="checkbox" checked={skipUnread} onChange={e=>setSkipUnread(e.target.checked)}/>읽지 못한 기기 글은 이번에 옮기지 않고, 읽은 줄만 보관하겠습니다.</label>}
       <button type="button" disabled={reading||!canUseDeviceScan(scan,source.canProceedWithUnreadDevice===true,skipUnread)} onClick={()=>{setAccepted(scan.lines);setWarning('');setPhase('copy');}}>{!scan.ok&&skipUnread?'읽은 줄로 진행':scan.lines.length?'확인할 것에 넣기':'사본 확인'}</button>
       <button type="button" onClick={()=>{readJob.current?.abort();setReading(false);setPhase('preview');}}>미리 보기로</button></>}

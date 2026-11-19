@@ -7,48 +7,42 @@ import {ALPHA_REA_NEW_ITEMS_PROFILE} from '@/lib/flow/integrated-poc/alpha-persi
 import type {AlphaAuthenticatedWritingPorts} from '@/lib/flow/integrated-poc/alpha-sync/authenticated-writing-shell';
 import {createAlphaDocumentWritingRequest} from '@/lib/flow/integrated-poc/alpha-sync/app-writing-transport';
 import {AlphaAuthenticatedWritingWorkspace} from './AlphaAuthenticatedWritingWorkspace';
+import {readAccountEntry} from './alpha-account-entry';
 import styles from './AlphaAuthPanel.module.css';
 
 type Read=Awaited<ReturnType<ReturnType<typeof createAlphaAppWritingAccountReader>['read']>>;
 type WritingProps={config:AlphaAuthConfig;session:VerifiedAlphaSession|null;email:string;onSignOut:()=>unknown;legacy:React.ReactNode};
-type AccountNotice={heading:string;showWithEditor?:true;links:{href:string;label:string}[]};
-
-async function readAccountEntry(identity:VerifiedAlphaSession, signal:AbortSignal):Promise<AccountNotice|null>{
- const response=await fetch('/api/alpha/account',{headers:{Authorization:'Bearer '+identity.accessToken,'X-Flowme-Owner':identity.userId},
-  cache:'no-store',credentials:'same-origin',redirect:'error',signal});
- if(response.status===204)return null;
- if(!response.ok)throw Error('unavailable');
- const data=await response.json();
- if(data?.owner!==identity.userId||typeof data.heading!=='string'||(data.showWithEditor!==undefined&&data.showWithEditor!==true)||!Array.isArray(data.links)||!data.links.length||
-    !data.links.every((link:Record<string,unknown>|null)=>typeof link?.label==='string'&&typeof link.href==='string'&&
-      link.href.startsWith('/alpha/')&&new URL(link.href,location.origin).origin===location.origin))throw Error('invalid-response');
- return data;
-}
+const OldOriginal=React.lazy(()=>import('../task-unit/legacy-close/OldOriginal'));
 
 export default function AccountWriting(props:WritingProps){
  const owner=props.session?.userId;
  const login=useMemo(()=>({owner}),[owner]);
  const session=useRef(props.session);session.current=props.session;
+ const currentOwner=useRef(()=>session.current?.userId??null).current;
+ const oldPage=typeof window!=='undefined'&&/^\/alpha\/old\/?$/.test(window.location.pathname);
  const [attempt,retry]=useState(0);
- const [entry,setEntry]=useState<{login:typeof login;notice:AccountNotice|null|'failed'}|null>(null);
+ const [entry,setEntry]=useState<{login:typeof login;notice:Awaited<ReturnType<typeof readAccountEntry>>}|null>(null);
  useEffect(()=>{
   const identity=session.current;
-  if(!identity||identity.userId!==login.owner)return;
+  if(!oldPage||!identity||identity.userId!==login.owner)return;
   const controller=new AbortController();
   void readAccountEntry(identity,controller.signal).then(notice=>{
-   if(!controller.signal.aborted)setEntry({login,notice});
-  }).catch(()=>{if(!controller.signal.aborted)setEntry({login,notice:'failed'});});
+   if(!controller.signal.aborted&&session.current?.userId===identity.userId&&session.current.accessToken===identity.accessToken)setEntry({login,notice});
+  }).catch(()=>{/* Retiring this session cancels both attempts. */});
   return ()=>controller.abort();
- },[login,attempt]);
+ },[login,attempt,oldPage,props.session?.accessToken]);
  const notice=entry?.login===login?entry.notice:undefined;
- const withEditor=notice&&notice!=='failed'&&notice.showWithEditor;
- const admitted=!owner||notice===null||withEditor;
+ const withEditor=notice&&notice!=='unauthenticated'&&notice.state==='legacy';
+ const admitted=!oldPage||!owner||notice===null||withEditor;
  let content:React.ReactNode;
  if(!notice)content=<p role="status">계정을 확인하고 있습니다.</p>;
- else if(notice==='failed')content=<><p role="alert">계정을 확인하지 못했습니다.</p>
+ else if(notice==='unauthenticated')content=<><p role="alert">다시 로그인해 주세요.</p>
   <button type="button" onClick={()=>{setEntry(null);retry(n=>n+1);}}>다시 확인</button></>;
  else content=<><h1>{notice.heading}</h1><nav aria-label="내 계정">{notice.links.map((link,i)=>
-  <a key={link.href} href={link.href} className={i===0?styles.returnLink:styles.back}>{link.label}</a>)}</nav></>;
+  <a key={link.href} href={link.href} className={i===0?styles.returnLink:styles.back}>{link.label}</a>)}</nav>
+  {owner&&notice.archiveId!==undefined&&<React.Suspense fallback={<p role="status">예전 글을 읽고 있습니다.</p>}>
+    <OldOriginal key={owner} config={props.config} owner={owner} archiveId={notice.archiveId} current={currentOwner}/>
+  </React.Suspense>}</>;
  const gate=<main className={styles.page}><header className={styles.header}><span className={styles.brand}>FlowMe</span></header>
   <section className={styles.panel}>{content}{notice&&<button type="button" className={styles.secondary} onClick={()=>void props.onSignOut()}>로그아웃 · 계정 바꾸기</button>}</section></main>;
  // The writing host stays in the same position across account checks so it can keep an unsent draft.

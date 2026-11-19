@@ -38,14 +38,14 @@ test('public route keeps only the immutable version and explicit opening options
   assert(allowsPublicFixture(enabled));assert(!allowsPublicFixture({...enabled,FLOWME_ALPHA_TU_PUBLIC:undefined}));
   assert(!allowsPublicFixture({...enabled,FLOWME_ALPHA_TU_BACKEND:'remote',FLOWME_ALPHA_TU_PUBLIC_APPROVAL:'approved'}));
   assert(!allowsPublicFixture({...enabled,VERCEL_ENV:'production'}));
-  assert.equal(publicRoute(flowId,{version:versionId,take:'1',again:'1',anchor:'2027-01-03',name:'비공개'}),'/alpha/tu/f/'+flowId+'?version='+versionId+'&take=1&again=1');
+  assert.equal(publicRoute(flowId,{version:versionId,take:'1',again:'1',anchor:'2027-01-03',name:'비공개'}),'/alpha/f/'+flowId+'?version='+versionId+'&take=1&again=1');
   assert.equal(publicRoute('existing-legacy-slug',{}),null);
   assert.equal(publicRoute(flowId,{version:['bad']}),null);
-  assert.equal(anonymousRequest('/alpha/tu/f/'+flowId,new Headers({host:'someone.example'})),null);
+  assert.equal(anonymousRequest('/alpha/f/'+flowId,new Headers({host:'someone.example'})),null);
   const input=new Headers({host:'localhost:3104',forwarded:'for=192.0.2.1',cookie:'synthetic-cookie',authorization:'synthetic',
     origin:'https://elsewhere.invalid','x-forwarded-proto':'https'});
   const request=anonymousRequest(publicRoute(flowId,{anchor:choice.anchor})!,input)!;
-  assert.equal(request.url,'http://localhost:3104/alpha/tu/f/'+flowId);
+  assert.equal(request.url,'http://localhost:3104/alpha/f/'+flowId);
   assert.equal(request.headers.get('forwarded'),'for=192.0.2.1');assert.equal(request.headers.get('origin'),input.get('origin'));
   assert(!request.headers.has('cookie')&&!request.headers.has('authorization'));
 });
@@ -78,7 +78,7 @@ test('the approved canonical URL renders the requested immutable publication dir
     assert.equal(request.headers.get('host'),'localhost:3104');assert(!request.headers.has('authorization'));
     return flow;
   });
-  assert.deepEqual(dest,{kind:'redirect',path:'/alpha/tu/f/'+flowId+'?version='+versionId+'&take=1'});
+  assert.deepEqual(dest,{kind:'redirect',path:'/alpha/f/'+flowId+'?version='+versionId+'&take=1'});
 });
 test('browser-held choices round-trip only the current flow version and preserve an empty anchor and partial range',()=>{
   const store=memory(),selected:TakeChoice={anchor:null,selected:['early','month'],past:{early:{action:'done'}}};

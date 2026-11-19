@@ -81,9 +81,9 @@ test('folder publication and second edition take the public allowlist; private m
   const json=JSON.stringify(draft);for(const token of ['개인 내용',tasks[0].id,today,'2026-11-17','percent','done_on',folderId])assert(!json.includes(token));
   const state:FlowState={epoch:1,cursor:1,flows:[{id:'mine',folderId,seq:2,archived:false,published:null,draft:{...draft,number:1,versionId:'v'}}],imports:[item],dayCounts:{},folderNames:[]};
   function html(screen:Parameters<typeof FlowManager>[0]['screen']){return renderToStaticMarkup(React.createElement(FlowManager,{screen,store,state,today,
-    owner:'synthetic',base:'/alpha/tu/f',call:async()=>({ok:true as const,value:state}),busy:false,send:async()=>null,say:()=>{},close:()=>{},show:()=>{}}));}
+    owner:'synthetic',base:'/alpha/f',call:async()=>({ok:true as const,value:state}),busy:false,send:async()=>null,say:()=>{},close:()=>{},show:()=>{}}));}
   assert.match(html({kind:'owned',id:'mine'}),/초안 고치기/);
-  for(const base of ['/f','/alpha/tu/f'] as const)assert.equal(publicFlowPath(base,'flow-a'),base+'/flow-a');
+  for(const base of ['/f','/alpha/f'] as const)assert.equal(publicFlowPath(base,'flow-a'),base+'/flow-a');
   const published=html({kind:'publish',id:'mine'});
   assert.match(published,/확인하고 공개하기/);assert.equal(draft.authorLabel,'');assert(!published.includes('연습 이름'));assert(!published.includes('개인 내용'));
   assert.match(html({kind:'run',folderId}),/가져온 판 보기/);assert.match(html({kind:'anchor',folderId}),/손으로 옮긴/);
@@ -114,7 +114,7 @@ test('a day with only an imported repeated step has one Flow folder heading and 
   const {DayBlock}=req('../today/DayBlock') as typeof import('../today/DayBlock');
   const children=React.createElement(DayBlock,{store,today,block:{unit:'day',date:today,unfiled:[],folders:[]},showBlank:false,flowHead:true,flowFolders:[folder],
     flowRepeats:projectRepeats([rule],[],today,today,today),menu:()=>{},menuBlock:null,childOf:null,memoId:null,onMemoClose:()=>{},editing:()=>{},heldIds:new Set<string>(),conflicts:new Map(),showHeld:()=>{},choose:()=>{},moveGroup:()=>{}});
-  const html=renderToStaticMarkup(React.createElement(FlowContext.Provider,{value:{base:'/alpha/tu/f',state:null,imports:[item],limit:()=>null,move:()=>false,setFoldersVisible:()=>{},openRun:()=>{},openLibrary:()=>{},startDraft:()=>{}} satisfies FlowAccess},children));
+  const html=renderToStaticMarkup(React.createElement(FlowContext.Provider,{value:{base:'/alpha/f',state:null,imports:[item],limit:()=>null,move:()=>false,setFoldersVisible:()=>{},openRun:()=>{},openLibrary:()=>{},startDraft:()=>{}} satisfies FlowAccess},children));
   const text=html.replace(/<[^>]+>/g,'');
   assert.match(text,/우리집 연습 · 4개 중 2번째/);assert.equal((html.match(/data-tu-folder="/g)??[]).length,1);assert.match(html,/data-tu-repeat="repeat-fixture"/);
 });

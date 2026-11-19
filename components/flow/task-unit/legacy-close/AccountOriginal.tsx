@@ -10,7 +10,7 @@ import '../migration/migration.css';
 
 type Config=NonNullable<AlphaAuthConfig>;
 
-function OriginalDocuments({owner,config,current}:{owner:string;config:Config;current:()=>string|null}){
+export function OriginalDocuments({owner,config,current}:{owner:string;config:Config;current:()=>string|null}){
   const [documents,setDocuments]=useState<LegacyTextDocument[]|null>(null);
   const [error,setError]=useState(false),[attempt,retry]=useState(0),[index,select]=useState(0);
   useEffect(()=>{
@@ -52,6 +52,6 @@ export function AccountOriginal({config}:{config:Config|null}){
   },[config]);
   return <main className="tuMigration"><h1>예전 글</h1>
     {config&&owner?<OriginalDocuments key={owner} owner={owner} config={config} current={current}/>:
-      config&&owner===undefined?<p role="status">로그인을 확인하고 있습니다.</p>:<a href="/alpha">FlowMe 로그인</a>}
-    <p><a href="/alpha/tu">새 화면 열기</a></p></main>;
+      config&&owner===undefined?<p role="status">로그인을 확인하고 있습니다.</p>:<a href="/alpha/login">FlowMe 로그인</a>}
+    <p><a href="/alpha">새 화면 열기</a></p></main>;
 }

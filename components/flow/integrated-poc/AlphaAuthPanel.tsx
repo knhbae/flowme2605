@@ -2,7 +2,7 @@
 
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import type { SupabaseClient, Session } from '@supabase/supabase-js';
-import { ALPHA_AUTH_STORAGE_KEY, readAlphaCallback, type AlphaAuthConfig } from '@/lib/flow/integrated-poc/alpha-auth/config';
+import { ALPHA_AUTH_STORAGE_KEY, hasAlphaAuthFragment, readAlphaCallback, type AlphaAuthConfig } from '@/lib/flow/integrated-poc/alpha-auth/config';
 import { getAlphaBrowserClient } from '@/lib/flow/integrated-poc/alpha-auth/browser-client';
 import { isConfirmedAlphaLogout } from '@/lib/flow/integrated-poc/alpha-auth/logout';
 import { clearAlphaLogoutViewStorage, dropAlphaLogoutViewOwner, keepAlphaLogoutViewOwner, mergeAlphaLogoutViewOwner, readAlphaLogoutViewOwner,
@@ -14,6 +14,7 @@ import { AlphaWorkspace,AlphaWorkspaceLegacyWriting } from './AlphaWorkspace';
 import { AlphaOfficialActorsProvider } from './AlphaOfficialActors';
 import {createAlphaLegacyWritingTransport} from '@/lib/flow/integrated-poc/alpha-sync/legacy-writing-transport';
 import { AlphaAuthenticatedWritingWorkspace } from './AlphaAuthenticatedWritingWorkspace';
+import { AlphaWritingBoundary } from './AlphaWritingBoundary';
 import type { AlphaAuthenticatedWritingPorts } from '@/lib/flow/integrated-poc/alpha-sync/authenticated-writing-shell';
 import { AlphaPrivacyNotice } from './AlphaPrivacyNotice';
 import { ProgramFlowMark, ProgramIcon } from './icons';
@@ -47,7 +48,7 @@ function authError(code?: string) {
   return '요청을 완료하지 못했습니다. 연결 상태를 확인하고 다시 시도해 주세요.';
 }
 
-export function AlphaAuthPanel({ config, callback = false, writing, appWriting=false, nativeAuthoringEnabled=false, readProbe=false, privacyContact }: { config: AlphaAuthConfig | null; callback?: boolean; writing?: AlphaAuthenticatedWritingPorts;appWriting?:boolean;nativeAuthoringEnabled?:boolean;readProbe?:boolean;privacyContact?:string }) {
+export function AlphaAuthPanel({ config, callback = false, loginOnly=false, writing, appWriting=false, nativeAuthoringEnabled=false, readProbe=false, privacyContact }: { config: AlphaAuthConfig | null; callback?: boolean; loginOnly?:boolean; writing?: AlphaAuthenticatedWritingPorts;appWriting?:boolean;nativeAuthoringEnabled?:boolean;readProbe?:boolean;privacyContact?:string }) {
   const [privacyOpen, setPrivacyOpen] = useState(false), privacyAddress = readPrivacyContact(privacyContact);
   const [view, setView] = useState(initial), [mode, setMode] = useState<Mode>('login');
   const [email, setEmail] = useState(''), [password, setPassword] = useState(''), [confirm, setConfirm] = useState('');
@@ -68,6 +69,7 @@ export function AlphaAuthPanel({ config, callback = false, writing, appWriting=f
   const acceptedOwner = useRef<string | null>(null), recoveringOwner = useRef<string | null>(null);
   const acceptedSession = useRef<VerifiedAlphaSession | null>(null);
   const callbackAttempt = useRef<Promise<CallbackOutcome> | null>(null);
+  const landing=useRef('/alpha');
   const callbackRecoveryToken = useRef<string | null>(null);
   const logoutToken = useRef<string | null>(null);
   const logoutViewOwner = useRef<AlphaLogoutViewOwner | null>(null);
@@ -75,7 +77,10 @@ export function AlphaAuthPanel({ config, callback = false, writing, appWriting=f
     ?createAlphaLegacyWritingTransport(config,workspaceSession,writing.request):null,[config,workspaceSession?.userId,workspaceSession?.accessToken,writing?.request]);
 
   useEffect(() => {
-    if (!config) return;
+    if(!callback&&(loginOnly||window.location.pathname==='/alpha/old')&&hasAlphaAuthFragment(window.location.hash)){
+      window.location.replace('/auth/callback');return;
+    }
+    if (!config) {if(callback)window.history.replaceState(null,'','/auth/callback');return;}
     mounted.current = true;
     let disposed = false, unsubscribe = () => {};
     const connection = createAlphaSessionBoundary(next => { if (!disposed) {
@@ -115,6 +120,11 @@ export function AlphaAuthPanel({ config, callback = false, writing, appWriting=f
           if (localStorage.getItem(recoveryKey) === ownerId) recoveringOwner.current = ownerId;
         } catch { setMessage('브라우저에 복구 상태를 보관하지 못했습니다. 이 화면에서 작업을 마쳐 주세요.'); }
         if (ownerChanged || recovery) setMode(recoveringOwner.current === ownerId ? 'new-password' : 'login');
+        if(loginOnly){
+          if(recoveringOwner.current===ownerId)connection.bind(ownerId,null);
+          else window.location.replace(landing.current);
+          return;
+        }
         // Same-owner token refresh must not unmount unsaved personal editors.
         // The workspace rebinds its fixed-token adapter and re-verifies on read.
         if (!ownerChanged && connection.snapshot().status === 'ready') return;
@@ -141,17 +151,24 @@ export function AlphaAuthPanel({ config, callback = false, writing, appWriting=f
                 ? { session: result.data.session, recovery: callbackRecoveryToken.current === result.data.session.access_token } : null)
               .catch(() => null) : Promise.resolve(null);
           }
-          const outcome = await callbackAttempt.current;
+          let outcome = await callbackAttempt.current;
+          if(loginOnly&&outcome){
+            const current=await sdk.auth.getSession();
+            if(current.error||current.data.session?.user.id!==outcome.session.user.id||current.data.session.access_token!==outcome.session.access_token)outcome=null;
+          }
           if (disposed) return;
           callbackGate.current = outcome ? 'ready' : 'failed';
           callbackRecoveryToken.current = null;
           setCallbackPhase(callbackGate.current);
           if (outcome) {
+            const place=takeProgramReturn(tabStorage(), Date.now());
+            if(loginOnly&&place&&!outcome.recovery)landing.current='/alpha/old'+place;
             // PASSWORD_RECOVERY is emitted before exchange resolves. Replay the
             // verified result explicitly, including across StrictMode replay.
             accept(outcome.session, outcome.recovery);
             // FC5: a link opened before signing in returns once to its place (the redirect dropped the fragment).
-            window.history.replaceState(null, '', `/alpha${takeProgramReturn(tabStorage(), Date.now()) ?? ''}`);
+            if(!loginOnly)window.history.replaceState(null,'','/alpha'+(place??''));
+            else if(outcome.recovery)window.history.replaceState(null,'','/alpha/login');
           }
         }
         if (!disposed) setReady(true);
@@ -162,7 +179,7 @@ export function AlphaAuthPanel({ config, callback = false, writing, appWriting=f
       void (writing?.request ?? fetch)(`${config.url}/auth/v1/settings`, { headers: { apikey: config.publishableKey }, cache: 'no-store', redirect: 'error' })
         .then(async response => response.ok ? response.json() : null).then(settings => { if (!disposed) setGoogle(settings?.external?.google === true); }).catch(() => {});
     } catch {
-      if (callback) { callbackGate.current = 'failed'; setCallbackPhase('failed'); }
+      if (callback) {window.history.replaceState(null,'','/auth/callback');callbackGate.current = 'failed'; setCallbackPhase('failed'); }
       setMessage('로그인을 시작하지 못했습니다. 브라우저 저장소를 허용했는지 확인한 뒤 다시 시도해 주세요.');
     }
     const onStorage = (event: StorageEvent) => {
@@ -173,7 +190,7 @@ export function AlphaAuthPanel({ config, callback = false, writing, appWriting=f
     };
     window.addEventListener('storage', onStorage);
     return () => { disposed = true; mounted.current = false; epoch.current++; connection.bind(null, null); unsubscribe(); window.removeEventListener('storage', onStorage); };
-  }, [config, callback]);
+  }, [config, callback, loginOnly]);
 
   function changeMode(next: Mode) { epoch.current++; setMode(next); setMessage(''); setPassword(''); setConfirm(''); setBusy(false); }
   async function submit(event: React.FormEvent) {
@@ -202,7 +219,8 @@ export function AlphaAuthPanel({ config, callback = false, writing, appWriting=f
           return;
         }
         recoveringOwner.current = null; setMode('login'); setMessage('비밀번호를 변경했습니다.');
-        try { if (localStorage.getItem(recoveryKey) === session?.userId) localStorage.removeItem(recoveryKey); }
+        try { if (localStorage.getItem(recoveryKey) === session?.userId) localStorage.removeItem(recoveryKey);
+          if(loginOnly)window.location.replace('/alpha'); }
         catch { setMessage('비밀번호는 변경했습니다. 브라우저의 복구 상태를 지우지 못해 다음 로그인에서 다시 확인할 수 있습니다.'); }
         return;
       }
@@ -350,7 +368,7 @@ export function AlphaAuthPanel({ config, callback = false, writing, appWriting=f
   // refuse retirement; it re-verifies the supplied session through the reader.
   if (writingSession) openedWriting.current = true;
   const workspace = config && appWriting && !writing && openedWriting.current
-    ? <React.Suspense fallback={<p role="status">{statuses.checking}</p>}><AccountWriting config={config} session={writingSession} email={accountEmail} onSignOut={signOut} legacy={legacy}/></React.Suspense>
+    ? <AlphaWritingBoundary><React.Suspense fallback={<p role="status">{statuses.checking}</p>}><AccountWriting config={config} session={writingSession} email={accountEmail} onSignOut={signOut} legacy={legacy}/></React.Suspense></AlphaWritingBoundary>
     : config && writing ? <AlphaAuthenticatedWritingWorkspace config={config} session={writingSession} ports={writing} email={accountEmail} onSignOut={signOut} legacy={legacy}/> : legacy;
   return <AlphaOfficialActorsProvider config={config} session={writingSession} request={writing?.request}>{workspace}</AlphaOfficialActorsProvider>;
 }

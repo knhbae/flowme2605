@@ -49,6 +49,11 @@ export function alphaAuthStorage(storage: Pick<Storage, 'getItem' | 'setItem' | 
   };
 }
 
+export function hasAlphaAuthFragment(hash:string){
+  const values=new URLSearchParams(hash.slice(1));
+  return ['access_token','refresh_token','token_hash','provider_token','provider_refresh_token','id_token','error','error_description','error_code','code','sb_flow_id'].some(key=>values.has(key));
+}
+
 /** Only PKCE callback params. Never honor user-provided next/redirect or implicit tokens. */
 export function readAlphaCallback(url: string, config: AlphaAuthConfig): { code: string; flowId?: string } | null {
   try {

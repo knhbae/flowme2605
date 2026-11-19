@@ -1,4 +1,4 @@
-import type { Metadata } from 'next';
+import type { Metadata, Viewport } from 'next';
 import { headers } from 'next/headers';
 import { notFound } from 'next/navigation';
 import { TuApp } from '@/components/flow/task-unit/TuApp';
@@ -8,7 +8,9 @@ import { approvedPublicRoute } from '@/components/flow/task-unit/flow-public/rou
 import { allowsBenchHeaders } from './bench-request';
 
 export const dynamic = 'force-dynamic';
-export const metadata: Metadata = {title:'오늘 · FlowMe', robots:{index:false,follow:false}};
+export const metadata: Metadata = {title:'오늘 · FlowMe', robots:{index:false,follow:false},manifest:'/alpha/manifest.webmanifest',
+  icons:{icon:'/icon.svg',apple:{url:'/alpha/apple-touch-icon.png',sizes:'180x180'}},appleWebApp:{title:'FlowMe'}};
+export const viewport: Viewport = { themeColor: '#fbfaf7' };
 
 export default async function TuPage({searchParams}: {searchParams:Promise<Record<string,string|string[]|undefined>>}) {
   if (process.env.FLOWME_ALPHA_TU !== 'enabled') notFound();
@@ -24,5 +26,5 @@ export default async function TuPage({searchParams}: {searchParams:Promise<Recor
       !process.env.FLOWME_ALPHA_HOSTING && process.env.VERCEL_ENV !== 'production') {
     if (allowsBenchHeaders(await headers())) return <TuBench count={Number(bench)} />;
   }
-  return <TuApp config={readAlphaAuthConfig(process.env)} migration={migration==='1'} accountDeletion={process.env.FLOWME_ALPHA_TU_ACCOUNT_DELETE==='enabled'} flows={process.env.FLOWME_ALPHA_TU_PUBLIC==='enabled'} publicShareBase={approvedPublicRoute(process.env)?'/f':'/alpha/tu/f'}/>;
+  return <TuApp config={readAlphaAuthConfig(process.env)} migration={migration==='1'} accountDeletion={process.env.FLOWME_ALPHA_TU_ACCOUNT_DELETE==='enabled'} flows={process.env.FLOWME_ALPHA_TU_PUBLIC==='enabled'} publicShareBase={approvedPublicRoute(process.env)?'/f':'/alpha/f'}/>;
 }
