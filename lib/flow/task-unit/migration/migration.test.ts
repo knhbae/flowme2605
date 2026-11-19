@@ -197,3 +197,54 @@ test('일반 할 일의 자리는 현재 문서에서 찾고 이동 전 문서�
   const stale=all(a);assert.deepEqual(ids(stale),['day-2','day-3','day-1']);
   assert.deepEqual(JSON.parse(stale.reviews[0].raw),{day,keys:old});
 });
+
+test('부분 사본은 실제 메모와 현재 진행률을 비교하고 남은 하위 할 일을 새 부모에 연결한다',()=>{
+  const a=account(),s=a.space.text,day='2099-06-01';
+  s.documents.push(doc('a',['['+day+']','- [70%] 부모','  - [ ] 같은 자식','  - [ ] A만의 자식',
+    '- [ ] 본문이 긴 쪽','  - 메모: 가나다','- [0%] 다시 연 일','- [60%] 진도 우선','  - 메모: 짧게',
+    '- [90%] 끝냄 우선','- [ ] 반복 @매일','- [ ] 더 남을 일']),
+    doc('b',['['+day+']','- [ ] 부모','  - [x] 같은 자식','  - [ ] B만의 자식',
+      '- [ ] 본문이 긴 쪽','  - 메모: 가나다','  합성 덧붙임','- [ ] 다시 연 일','- [20%] 진도 우선','  - 메모: 조금 더 길게 적은 메모',
+      '- [x] 끝냄 우선','- [ ] 반복 @매일']));
+  register(a);s.progressRecords.push({taskId:'a-6',date:day,percent:100},{taskId:'b-7',date:day,percent:20});
+  a.space.recurrenceExecution={version:1,entries:{},lines:{'a-10':['2099-05-01'],'b-11':['2099-05-02']}};
+  const p=all(a),t=(id:string)=>p.tasks.find(t=>t.id===id);
+  assert.deepEqual(p.blockers,[]);assert.equal(t('b-2')?.parent_id,'a-1');assert.equal(t('b-3')?.parent_id,'a-1');
+  assert.equal(t('b-2')?.status,'done');assert.equal(t('b-4')?.memo,'가나다\n  합성 덧붙임');
+  assert.equal(t('b-7')?.percent,20);assert.equal(t('a-7')?.percent,60);assert.equal(t('b-10')?.status,'done');
+  assert.deepEqual(p.retainedRepeatDays,[{line_id:'b-11',days:['2099-05-02']}]);
+  const both=all(a,{partialDuplicates:[{pair:['b','a'],keep:'both'}]});
+  assert.equal(both.tasks.find(t=>t.id==='a-6')?.percent,0);
+  assert.equal(both.tasks.find(t=>t.id==='a-4')?.memo,'가나다');
+  assert.equal(both.repeats.length,2);
+});
+
+test('한 문서의 같은 제목을 일대일로 짝짓고 날짜와 부모가 다른 할 일을 보존한다',()=>{
+  const a=account(),s=a.space.text;
+  s.documents.push(doc('a',['[2099-01-01]','- [ ] 같은 부모','  - [ ] 자식','- [ ] 같은 부모','  - [ ] 둘째 자식',
+    '- [ ] 같은 일','- [ ] 같은 일','- [ ] 공통','- [ ] 새 날짜','- [ ] 다른 부모','  - [ ] 다른 자식']),
+    doc('b',['[2099-01-01]','- [ ] 같은 부모','  - [ ] 자식','- [ ] 같은 일','- [ ] 공통','[2099-01-02]','- [ ] 새 날짜']));
+  register(a);const result=planMigration(a,{},1);assert.equal(result.status,'preview');
+  assert.deepEqual(result.questions.partialDuplicates,[{pair:['a','b'],overlap:4,taskCounts:[10,5]}]);
+  const p=all(a);assert.equal(p.tasks.length,11);assert.deepEqual(p.blockers,[]);
+  const mapped=Object.fromEntries(p.ledger.filter(r=>r.note==='duplicate-task').map(r=>[r.line_id,r.dest_id]));
+  assert.deepEqual(mapped,{'b-1':'a-1','b-2':'a-2','b-3':'a-5','b-4':'a-7'});
+  assert(p.tasks.some(t=>t.id==='b-6'));assert(p.tasks.some(t=>t.id==='a-6'));
+  s.documents[1].lines[1].text='- [ ] 고유 부모';
+  const below=planMigration(a,{},1);assert.equal(below.status,'preview');assert.equal(below.questions.partialDuplicates?.length??0,0);
+});
+
+test('세 문서에서 둘 다 남기기를 다른 쌍을 거쳐 다시 합치지 않는다',()=>{
+  const a=account(),s=a.space.text;
+  for(const id of ['a','b','c'])s.documents.push(doc(id,['[2099-01-01]','- [ ] 하나','- [ ] 둘','- [ ] 셋','- [ ] 넷','- [ ] '+id+'만']));
+  register(a);const together=all(a);assert.equal(together.tasks.length,7);
+  const both=all(a,{partialDuplicates:[{pair:['c','a'],keep:'both'}]});
+  assert.equal(both.tasks.length,11);assert(both.tasks.some(t=>t.id==='a-1'));assert(both.tasks.some(t=>t.id==='c-1'));
+  const forged=planMigration(a,{partialDuplicates:[{pair:['a','unknown'],keep:'once'}]},1);
+  assert.equal(forged.status,'unsupported');assert.deepEqual(forged.reasons,['invalid-answers']);
+  // Whole-document choices and their independent progress histories still require an answer.
+  s.documents[2].lines[5].text=s.documents[0].lines[5].text;
+  const needs=planMigration(a,{},1);assert.equal(needs.status,'questions');assert.deepEqual(needs.questions.duplicates.map(q=>q.pair),[['a','c']]);
+  const combined=all(a,{documents:[{pair:['a','c'],keep:'c'}]});assert.equal(combined.tasks.length,6);
+  assert(combined.tasks.every(t=>t.origin.legacy.doc_id!=='a'));
+});

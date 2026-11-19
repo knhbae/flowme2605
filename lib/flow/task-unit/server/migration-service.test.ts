@@ -242,6 +242,67 @@ test('Stage4 requests reject client-supplied owners, projections, negative curso
   for(const value of [{...req,owner:'B'},{...req,rows:{}},{...req,checks:{}},{...req,deviceLines:[{doc_id:'d',line_index:-1,raw:'x'}]},
     {...req,answers:{documents:[{pair:['a'],keep:'a'}]}},{kind:'archive',owner:f.owner},{kind:'return',id:req.id,expectedCursor:-1,exportDigest:digest('x')}])assert(!validMigrationRequest(value));
 });
+
+for(const keep of ['once','both'] as const)test('135 and 74 tasks with 72 shared rows, '+keep+', archive and exact return',async()=>{
+  const f=fixture(),account=f.source.get(f.owner)!.account,s=account.space.text,day='2026-11-19';
+  s.documents=[];s.itemScopes={};s.taskScopes={};
+  for(const folder of ['first','second'])s.folders.push({id:folder,title:folder,parentId:null});
+  for(const [doc,count] of [['A',135],['B',74]] as const){
+    const lines=[{id:doc+'-day',text:'['+day+']'}];
+    for(let i=0;i<count;i++){
+      const id=doc+'-'+i,done=i>=20&&i<30,folder=doc==='B'&&i<18?'second':'first';
+      const name=i<72?'겹친 할 일 '+i:doc+'에만 있는 할 일 '+i;
+      lines.push({id,text:'- ['+(done?'x':' ')+'] '+name});
+      if(i===18)lines.push({id:id+'-memo',text:'  - 메모: 공통'+(doc==='B'?'추가네자':'')});
+      if(i<17)s.progressRecords.push({taskId:id,date:day,percent:doc==='A'?65:25});
+      s.itemScopes[id]=s.taskScopes[id]=folder;
+    }
+    s.documents.push({id:doc,title:doc+' 원문',folder:'first',folderId:'first',lines});
+  }
+  const original=structuredClone(account),source=value<MigrationSource>(await f.run({kind:'source'}));
+  const before=f.db.inspectMigration(f.owner),answers:Answers=keep==='once'?{}:{partialDuplicates:[{pair:['A','B'],keep}]};
+  const preview=previewSource(source,answers,[]);assert.equal(preview.status,'preview');
+  const {plan}=preview;assert.deepEqual(preview.questions.partialDuplicates,[{pair:['A','B'],taskCounts:[135,74],overlap:72}]);
+  const once=keep==='once';assert.deepEqual(plan.blockers,[]);assert.equal(plan.counts.tasks,once?137:209);
+  assert.equal(plan.counts.done,once?10:20);assert.equal(plan.reviews.filter(r=>r.reason==='duplicate-folder').length,once?18:0);
+  assert.deepEqual(f.db.inspectMigration(f.owner),before);assert.deepEqual(account,original);
+  const commit={kind:'commit' as const,id:randomUUID(),expectedRevision:source.revision,sourceToken:source.sourceToken,
+    answers,deviceLines:[],previewDigest:preview.previewDigest};
+  assert(validMigrationRequest(commit));
+  const invalid={partialDuplicates:[{pair:['A','B'] as [string,string],keep:'both' as const},{pair:['B','A'] as [string,string],keep:'once' as const}]};
+  assert.deepEqual(await f.run({...commit,answers:invalid}),{ok:false,reason:'unsupported-source'});
+  assert(!validMigrationRequest({...commit,answers:{partialDuplicates:[{pair:['A','B'],keep:'B'}]}}));
+  assert(!validMigrationRequest({...commit,answers:{partialDuplicates:[{pair:['A','B'],keep:'once',winner:'B-1'}]}}));
+  assert.deepEqual(await f.run({...commit,answers:once?{partialDuplicates:[{pair:['A','B'],keep:'both'}]}:{}}),{ok:false,reason:'preview-changed'});
+  assert.deepEqual(f.db.inspectMigration(f.owner),before);
+  const moved=value<MigrationInfo>(await f.run(commit));assert.equal(moved.state,'moved');assert.deepEqual(value(await f.run(commit)),moved);
+  const reopen=(req:MigrationRequest)=>runMigration(req,f.memory.repo(f.owner));
+  const archive=value<MigrationArchive>(await reopen({kind:'archive'})),rows=f.db.inspectMigration(f.owner).rows;
+  const sourceLines=s.documents.flatMap(d=>d.lines.map((l,i)=>[d.id,i,l.id,l.text]));
+  assert.deepEqual(archive.ledger.map(r=>[r.doc_id,r.line_index,r.line_id,r.raw]),sourceLines);
+  assert.deepEqual(archive.documents.flatMap(d=>d.lines),s.documents.flatMap(d=>d.lines));
+  const losers=new Map(archive.ledger.filter(r=>r.note==='duplicate-task').map(r=>[r.line_id,r.dest_id]));
+  assert.equal(losers.size,once?72:0);
+  if(once){
+    assert.equal(losers.get('A-18'),'B-18');assert.equal(losers.get('B-71'),'A-71');
+    assert.equal(plan.excludedProgress.length,17);
+    for(let i=0;i<17;i++){assert.equal(losers.get('B-'+i),'A-'+i);assert.equal(rows.tasks.find(t=>t.id==='A-'+i)?.percent,65);}
+    assert.equal(rows.tasks.find(t=>t.id==='B-18')?.memo,'공통추가네자');
+    const review=archive.reviews.find(r=>r.reason==='duplicate-folder'&&r.line_id==='B-1')!;
+    const row=archive.ledger.find(r=>r.doc_id===review.doc_id&&r.line_index===review.line_index&&r.line_id===review.line_id&&r.raw===review.raw)!;
+    assert.deepEqual([row.dest,row.dest_id],['task','A-1']);
+    value(await reopen({kind:'review',id:commit.id,reviewId:review.id,decision:{kind:'folder',folderId:'second'}}));
+    const after=f.db.inspectMigration(f.owner).rows;
+    assert.equal(after.tasks.length,137);assert.equal(after.tasks.find(t=>t.id==='A-1')?.folder_id,'second');
+    assert.deepEqual(after.dayMemos,rows.dayMemos);
+    assert.deepEqual(after.tasks.filter(t=>t.id!=='A-1'),rows.tasks.filter(t=>t.id!=='A-1'));
+  }else assert.equal(rows.tasks.find(t=>t.id==='B-1')?.percent,25);
+  assert.deepEqual(f.memory.inspectFrozenSource(f.owner,commit.id)?.account,original);
+  const delta=value<MigrationChanges>(await reopen({kind:'changes'}));
+  assert.equal(value<MigrationInfo>(await reopen({kind:'return',id:commit.id,expectedCursor:delta.cursor,exportDigest:delta.digest})).state,'returned');
+  assert.deepEqual(value<MigrationSource>(await reopen({kind:'source'})).account,original);
+  assert.deepEqual(f.memory.inspectBackup(f.owner).migrations[0].snapshot.account,original);
+});
 test('Stage4 browser-safe hash exactly matches the original UTF-8 SHA for fixed IDs and Korean strings',()=>{
   for(const s of ['', '합성 글 · 🙂\r\n  두 칸', 'x'.repeat(8200)])assert.equal(hash(s),createHash('sha256').update(s).digest('hex'));
 });

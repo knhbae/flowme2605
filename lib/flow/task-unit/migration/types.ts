@@ -8,13 +8,15 @@ export type MigrationAccount = { space: ProgramPrivateSpace };
 export type Answers = {
   /** Each displayed pair must be answered, including an explicit 'both'. */
   documents?: { pair: [string, string]; keep: 'both' | string }[];
+  partialDuplicates?: { pair: [string,string]; keep:'once'|'both' }[];
   pendingFolders?: 'match' | 'keep-without';
   mergeFolders?: { from: string; into: string }[];
 };
 export type DuplicateQuestion = {
   pair: [string, string]; differentLines: number; progressCounts: [number, number]; taskCounts: [number, number];
 };
-export type Questions = { duplicates: DuplicateQuestion[]; folderLines: number };
+export type PartialDuplicateQuestion={pair:[string,string];taskCounts:[number,number];overlap:number};
+export type Questions = { duplicates: DuplicateQuestion[]; partialDuplicates?:PartialDuplicateQuestion[]; folderLines: number };
 export type SourceRef = { doc_id: string; line_index: number; line_id: string; raw: string };
 export type Kind = 'date-header' | 'blank' | 'folder-line' | 'folder-name-line' | 'task' | 'empty-task' |
   'subtask' | 'task-memo' | 'field' | 'day-memo' | 'legacy-only' | 'day-record' | 'repeat' | 'link-line' | 'duplicate-document';
@@ -23,7 +25,7 @@ export type LedgerRow = SourceRef & { kind: Kind; dest: Destination; dest_id: st
 export type ReviewReason = 'bad-date-header' | 'scope-mismatch' | 'subtask-with-date' | 'bad-property' | 'due-before-date' |
   'no-place-text' | 'continuation-unmatched' | 'repeat-off' | 'link-differs' | 'folder-name-ambiguous' | 'device-leftover' | 'legacy-series-preserved' |
   'legacy-order-preserved' | 'repeat-history-preserved' | 'legacy-settings-preserved' | 'superseded-property' | 'progress-differs' |
-  'time-needs-date' | 'long-memo' | 'missing-linked-task' | 'unattached-subcheck';
+  'time-needs-date' | 'long-memo' | 'missing-linked-task' | 'unattached-subcheck' | 'duplicate-folder';
 export type Review = SourceRef & { id: string; reason: ReviewReason };
 export type PreservedReason='legacy-order-preserved'|'repeat-history-preserved'|'legacy-settings-preserved';
 export const isPreservedSetting=(reason:ReviewReason):reason is PreservedReason=>

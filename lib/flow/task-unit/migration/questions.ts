@@ -12,6 +12,7 @@ export function pendingFolderName(raw: string): string | null {
 export const hash = sha256Sync;
 /** Source IDs stay unchanged. New IDs have a fixed length even for two maximum-length source IDs. */
 export const derivedId = (kind: string, ...source: string[]) => 'mig-' + kind + '-' + hash(JSON.stringify(source));
+export const pairKey = (ids:readonly string[])=>JSON.stringify([...ids].sort());
 export function askDocuments(text: TextWorkspaceState, docs: {doc:TextDocument;taskCount:number}[]): Questions['duplicates'] {
   const progress = new Map<string, number>();
   for (const r of text.progressRecords) progress.set(r.taskId, (progress.get(r.taskId) ?? 0) + 1);
@@ -42,7 +43,13 @@ export function askDocuments(text: TextWorkspaceState, docs: {doc:TextDocument;t
 }
 export function readAnswers(questions: Questions, answers: Answers, text: TextWorkspaceState) {
   const omitted = new Map<string,string>(), merges = new Map<string,string>();
-  const pairKey = (ids: string[]) => JSON.stringify([...ids].sort());
+  const partialChoices=new Map<string,'once'|'both'>();
+  const partialPairs=new Set((questions.partialDuplicates??[]).map(q=>pairKey(q.pair)));
+  for(const {pair,keep} of answers.partialDuplicates??[]){
+    const key=pairKey(pair);
+    if(!partialPairs.has(key)||partialChoices.has(key)||!['once','both'].includes(keep))return 'invalid' as const;
+    partialChoices.set(key,keep);
+  }
   const requested = new Set(questions.duplicates.map(q => pairKey(q.pair)));
   const choices = new Map<string,string>();
   for (const {pair, keep} of answers.documents ?? []) {
@@ -80,5 +87,5 @@ export function readAnswers(questions: Questions, answers: Answers, text: TextWo
       seen.add(parent); parent = folders.get(parent)!.parentId;
     }
   }
-  return {omitted, merges};
+  return {omitted, merges,partialChoices};
 }

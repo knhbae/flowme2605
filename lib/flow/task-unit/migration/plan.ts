@@ -10,6 +10,7 @@ import { textWorkspaceModel as M, type TextProgressRecord, type TextRow } from '
 import { isTuDate } from '../compute/dates';
 import { migrationText } from './serialization';
 import { excludedLegacyTasks, orderMigratedTasks, preserve } from './preserved';
+import { partialDuplicateIndex, partialTaskAliases } from './partial-duplicates';
 import { TU_MEMO_LIMIT } from '../model/limits';
 import { askDocuments, derivedId, folderKey, pendingFolderName, readAnswers, unfiled } from './questions';
 import type { Answers, Destination, Kind, LedgerRow, MigrationAccount, MigrationPlan, PlanResult, ProjectedRecord,
@@ -29,6 +30,17 @@ export function countPlan(p: MigrationPlan): MigrationPlan['counts'] {
 }
 /** A local calculation. Unsupported input retains its original in memory, with no partial plan. */
 export function planMigration(account: MigrationAccount, answers: Answers, rulesVersion: number): PlanResult {
+  const source=readMigrationSource(account,answers,rulesVersion);
+  if(source.status!=='ready')return source;
+  // Compare the actual destination fields, including indented memo lines and the
+  // current percent of a reopened task. Both choices use the same projection.
+  const all=project(source,new Map());
+  if(all.status!=='preview'||!source.partial.questions.length)return all;
+  const aliases=partialTaskAliases(source.partial,source.omitted,source.partialChoices,all.plan.tasks);
+  return aliases.size?project(source,aliases):all;
+}
+
+function readMigrationSource(account: MigrationAccount,answers:Answers,rulesVersion:number) {
   const hold = (...reasons: string[]): PlanResult => ({status:'unsupported',reasons,source:account});
   if (rulesVersion !== 1) return hold('unknown-rules-version');
   const space = account?.space, text = space?.text;
@@ -39,6 +51,8 @@ export function planMigration(account: MigrationAccount, answers: Answers, rules
     Object.values(binding.itemLines).some(id=>typeof id!=='string')))return hold('invalid-space');
   if (!programRecord(answers) || (answers.documents!==undefined && (!Array.isArray(answers.documents) ||
       answers.documents.some(q=>!q || !Array.isArray(q.pair) || q.pair.length!==2 || q.pair.some(id=>typeof id!=='string')))) ||
+      (answers.partialDuplicates!==undefined && (!Array.isArray(answers.partialDuplicates) || answers.partialDuplicates.some(q=>
+        !q || !Array.isArray(q.pair)||q.pair.length!==2||q.pair.some(id=>typeof id!=='string')||q.pair[0]===q.pair[1]||!['once','both'].includes(q.keep)))) ||
       (answers.mergeFolders!==undefined && (!Array.isArray(answers.mergeFolders) || answers.mergeFolders.some(q=>!q || typeof q.from!=='string' || typeof q.into!=='string')))) return hold('invalid-answers');
   const authoring=space.personalAuthoring;
   if (authoring && (!Array.isArray(authoring.series) || !Array.isArray(authoring.flows) ||
@@ -54,18 +68,28 @@ export function planMigration(account: MigrationAccount, answers: Answers, rules
       d.lines.some(l=>invalidText(l.id) || invalidText(l.text)))) return hold('source-text-not-representable');
   const analyses = docs.map(doc=>M.parseDocument(doc,text));
   const archived = new Set([...space.archivedDocumentIds,...Object.keys(space.documentTrash ?? {})]);
-  const activeDocuments=text.documents.flatMap((doc,i)=>archived.has(doc.id)?[]:[{doc,taskCount:analyses[i].items.length}]);
-  const questions: Questions = {duplicates:askDocuments(text,activeDocuments), folderLines:0};
+  let sourceExcluded:Set<string>;
+  try{sourceExcluded=excludedLegacyTasks(space);}catch{return hold('invalid-space');}
+  const activeDocuments=text.documents.flatMap((doc,i)=>archived.has(doc.id)?[]:[{doc,id:doc.id,items:analyses[i].items,taskCount:analyses[i].items.length}]);
+  const links = new Map(text.bindings.filter(b=>b.kind==='task').map(b=>[b.lineId,b.taskId]));
+  const partial=partialDuplicateIndex(activeDocuments,askDocuments(text,activeDocuments),sourceExcluded,new Set(links.keys()));
+  const questions: Questions = {duplicates:partial.whole,...(partial.questions.length?{partialDuplicates:partial.questions}:{}),folderLines:0};
   const decisions = readAnswers(questions,answers,text);
   for (let n=0;n<docs.length;n++) if (!archived.has(docs[n].id) && !(typeof decisions === 'object' && decisions.omitted.has(docs[n].id)))
     questions.folderLines += analyses[n].rows.filter(r=>r.kind==='note' && pendingFolderName(r.text)!==null).length;
   if (decisions === 'invalid') return hold('invalid-answers');
-  if (decisions === 'missing' || (questions.folderLines && !answers.pendingFolders)) return {status:'questions',questions};
-  const {omitted,merges} = decisions;
+  if (decisions === 'missing' || (questions.folderLines && !answers.pendingFolders)) return {status:'questions' as const,questions};
+  const {omitted,merges,partialChoices} = decisions;
   const folderId = (id: string | null | undefined) => id && id !== unfiled ? merges.get(id) ?? id : null;
   const positions = new Map(docs.flatMap((d,i) => analyses[i].items.map(item=>[item.id,{doc:d,item}] as const)));
-  const links = new Map(text.bindings.filter(b=>b.kind==='task').map(b=>[b.lineId,b.taskId]));
   const canon = M.tasks(text), canonIds = new Set(canon.map(t=>t.id));
+  return {status:'ready' as const,space,text,docs,analyses,archived,authoring,answers,questions,omitted,merges,folderId,positions,canon,canonIds,
+    links,hold,sourceExcluded,partial,partialChoices};
+}
+
+function project(source:Extract<ReturnType<typeof readMigrationSource>,{status:'ready'}>,aliases:Map<string,string>):PlanResult {
+  const {space,text,docs,analyses,archived,authoring,answers,questions,omitted,merges,folderId,positions,canon,canonIds,links,hold,sourceExcluded}=source;
+  const excluded=new Set(sourceExcluded);
   const plan: MigrationPlan = {rulesVersion:1,ledger:[],tasks:[],folders:[],dayRecords:[],dayMemos:[],reviews:[],repeats:[],imports:[],
     excludedProgress:[],retainedRepeatDays:[],folderMerges:[...merges].map(([from,into])=>({from,into})),
     needsTables:[],blockers:[],counts:{lines:0,tasks:0,subtasks:0,done:0,folders:0,dayRecords:0,dayMemos:0,review:0}};
@@ -84,8 +108,7 @@ export function planMigration(account: MigrationAccount, answers: Answers, rules
   const taskById = new Map<string,ProjectedTask>(), included = new Set<string>();
   const stepByLine = new Map<string,string>(), copyDocs = new Set<string>();
   const copyIds=new Set<string>();
-  let excluded:Set<string>;
-  try{excluded=excludedLegacyTasks(space);}catch{return hold('invalid-space');}
+  const duplicateSources:{ref:SourceRef;folder:string|null;target:string}[]=[];
   for (const folder of text.folders) if (folder.id !== unfiled && !merges.has(folder.id))
     plan.folders.push({id:folder.id,title:folder.title,parent_id:folderId(folder.parentId),sort_key:orderKey(plan.folders.length),color:null,icon:null});
   for (const copy of space.copies) {
@@ -131,7 +154,7 @@ export function planMigration(account: MigrationAccount, answers: Answers, rules
   else if (!links.has(item.id)) excluded.add(item.id);
   const latest = new Map<string,TextProgressRecord>(), records = new Map<string,ProjectedRecord>();
   for (const rec of text.progressRecords) {
-    if (!included.has(rec.taskId)) {plan.excludedProgress.push({...rec}); continue;}
+    if (!included.has(rec.taskId)||aliases.has(rec.taskId)) {plan.excludedProgress.push({...rec}); continue;}
     if (!latest.has(rec.taskId) || latest.get(rec.taskId)!.date < rec.date) latest.set(rec.taskId,rec);
     records.set(recordKey(rec.taskId,rec.date),{task_id:rec.taskId,day:rec.date,percent:rec.percent,source:'migration',memo:null,do_time:null,done_subtask_ids:null});
   }
@@ -190,6 +213,15 @@ export function planMigration(account: MigrationAccount, answers: Answers, rules
       const scope = folderId(context.ancestorScopeId ?? textFileFolder);
       const pending = ancestors.find(a=>names.has(a.id));
       const requestedFolder = pending ? names.get(pending.id) : null;
+      const duplicate=aliases.get(row.id);
+      if(duplicate){
+        duplicateSources.push({ref,folder:folderId(text.itemScopes[row.id])??requestedFolder??null,target:duplicate});
+        trace('task','task',duplicate,{note:'duplicate-task'});continue;
+      }
+      const taskOwner=ancestors.find(a=>included.has(a.id));
+      if(taskOwner&&aliases.has(taskOwner.id)&&!included.has(row.id)&&!links.has(row.id)){
+        trace('legacy-only','none',null,{note:'duplicate-task-text'});continue;
+      }
       const dayMemo = (kind: Kind, force=false) => {
         const place = requestedFolder ?? scope;
         if (!context.groupDate && !place) {trace(force ? kind : 'legacy-only','review',review('no-place-text'));return;}
@@ -215,7 +247,7 @@ export function planMigration(account: MigrationAccount, answers: Answers, rules
         } else {names.set(row.id,null);trace('folder-name-line','none',null,{note:'kept-without-folder'});}
         continue;
       }
-      const target=links.get(row.id);
+      const linked=links.get(row.id),target=linked && (aliases.get(linked)??linked);
       if (target) {
         const src=positions.get(target)?.item;
         if (!included.has(target)) {trace('link-line','review',review('missing-linked-task'));continue;}
@@ -228,6 +260,7 @@ export function planMigration(account: MigrationAccount, answers: Answers, rules
       const old=firstOwner && continued.get(firstOwner.id);
       if (old) {
         const receiver=matchReceiver(old.received), day=old.day;
+        if(receiver&&aliases.has(receiver)){trace('legacy-only','none',null,{note:'duplicate-task-text'});continue;}
         if (!receiver || !day || old.ambiguous) {
           if (row.id===old.lineId) review('continuation-unmatched');
           dayMemo('day-memo',true);continue;
@@ -256,7 +289,7 @@ export function planMigration(account: MigrationAccount, answers: Answers, rules
           continue;
         }
         const structuralChild=!!item.parentItemId && row.structuralKind==='subcheck';
-        const parent=structuralChild && !item.explicitDate ? item.parentItemId : null;
+        const parent=structuralChild && !item.explicitDate ? aliases.get(item.parentItemId!)??item.parentItemId : null;
         const stored=text.itemScopes[row.id];
         const savedFolder=folderId(stored),taskFolder=savedFolder ?? requestedFolder ?? null;
         const placement=!savedFolder && requestedFolder?{note:'matched-folder-name'}:{};
@@ -305,6 +338,11 @@ export function planMigration(account: MigrationAccount, answers: Answers, rules
     }
     for (const id of new Set([...memos.keys(),...invalidMemos.keys()]))
       taskById.get(id)!.memo=[...memos.get(id) ?? [],...invalidMemos.get(id) ?? []].join('\n');
+  }
+  for(const {ref,folder,target} of duplicateSources){
+    const winner=taskById.get(target);
+    if(!winner){block('missing-duplicate-target',ref.line_id);continue;}
+    if(winner.folder_id!==folder)plan.reviews.push({...ref,id:derivedId('review',ref.doc_id,ref.line_id,'duplicate-folder'),reason:'duplicate-folder'});
   }
   for (const [id,days] of Object.entries(space.recurrenceExecution?.lines ?? {})) if (days.length && !handledLogs.has(id)) {
     plan.retainedRepeatDays.push({line_id:id,days:[...days]});

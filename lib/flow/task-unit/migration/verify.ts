@@ -36,7 +36,7 @@ function rebuildV11(account: MigrationAccount, plan: MigrationPlan, merges: Map<
       if (parts[i]!==undefined) memoLines.set(line,parts[i]);
     });
   }
-  const historicalLines = new Set(plan.ledger.filter(l=>l.kind==='duplicate-document' || l.note==='archived-document' || l.note==='excluded-item').map(l=>l.line_id));
+  const historicalLines = new Set(plan.ledger.filter(l=>l.kind==='duplicate-document' || l.note==='archived-document' || l.note==='excluded-item'||l.note==='duplicate-task').map(l=>l.line_id));
   for (const l of plan.ledger) {
     let raw=dayLines.get(l.line_id) ?? l.raw;
     if (memoLines.has(l.line_id)) {
@@ -103,10 +103,11 @@ export function verifyMigration(account: MigrationAccount, answers: Answers, pla
   const links=new Set(state.bindings.filter(b=>b.kind==='task').map(b=>b.lineId));
   const skip=new Set([...choices.omitted.keys(),...account.space.archivedDocumentIds,...Object.keys(account.space.documentTrash ?? {})]);
   const excluded=excludedLegacyTasks(account.space);
+  const duplicates=new Map(expected.ledger.filter(l=>l.note==='duplicate-task').map(l=>[l.line_id,l.dest_id]));
   for (const copy of account.space.copies) for (const [step,id] of Object.entries(copy.itemLines)) if (!copy.includedItemIds.includes(step)) excluded.add(id);
   const active=(id:string) => {
     let item=sources.get(id);
-    if (!item || links.has(id) || skip.has(item.docId)) return false;
+    if (!item || links.has(id) || skip.has(item.docId) || duplicates.has(id)) return false;
     while (item) {if (excluded.has(item.id)) return false;item=item.parentItemId ? sources.get(item.parentItemId) : undefined;}
     return true;
   };
@@ -167,7 +168,7 @@ export function verifyMigration(account: MigrationAccount, answers: Answers, pla
     }
     if (l.dest==='none') return ['duplicate-document','blank','date-header','empty-task'].includes(l.kind) ||
       (l.kind==='folder-name-line' && answers.pendingFolders==='keep-without' && l.note==='kept-without-folder') ||
-      (l.kind==='legacy-only' && ['archived-document','excluded-item'].includes(l.note ?? ''));
+      (l.kind==='legacy-only' && ['archived-document','excluded-item','duplicate-task-text'].includes(l.note ?? ''));
     if (l.dest==='review') return !!l.dest_id && reviewIds.has(l.dest_id);
     if (l.dest==='folder') return l.dest_id===null || folderIds.has(l.dest_id);
     if (l.dest==='day-record') return !!l.dest_id && recs.has(l.dest_id);

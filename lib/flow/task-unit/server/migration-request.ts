@@ -9,10 +9,13 @@ const digest=(x:unknown)=>typeof x==='string'&&/^[a-f0-9]{64}$/.test(x);
 const uuid=(x:unknown)=>typeof x==='string'&&/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(x);
 const nonneg=(x:unknown)=>typeof x==='number'&&Number.isSafeInteger(x)&&x>=0;
 function answers(x:unknown):x is Answers {
-  if(!object(x)||!hasOnly(x,['documents','pendingFolders','mergeFolders']))return false;
+  if(!object(x)||!hasOnly(x,['documents','partialDuplicates','pendingFolders','mergeFolders']))return false;
   if(x.pendingFolders!==undefined&&x.pendingFolders!=='match'&&x.pendingFolders!=='keep-without')return false;
   if(x.documents!==undefined&&(!Array.isArray(x.documents)||x.documents.length>20000||!x.documents.every(d=>
     object(d)&&hasOnly(d,['pair','keep'])&&Array.isArray(d.pair)&&d.pair.length===2&&d.pair.every(programIdentifier)&&programIdentifier(d.keep))))return false;
+  if(x.partialDuplicates!==undefined&&(!Array.isArray(x.partialDuplicates)||x.partialDuplicates.length>20000||!x.partialDuplicates.every(d=>
+    object(d)&&hasOnly(d,['pair','keep'])&&Array.isArray(d.pair)&&d.pair.length===2&&d.pair[0]!==d.pair[1]&&
+    d.pair.every(programIdentifier)&&(d.keep==='once'||d.keep==='both'))))return false;
   return x.mergeFolders===undefined||(Array.isArray(x.mergeFolders)&&x.mergeFolders.length<=10000&&x.mergeFolders.every(m=>object(m)&&hasOnly(m,['from','into'])&&programIdentifier(m.from)&&programIdentifier(m.into)));
 }
 function device(x:unknown):x is DeviceLine[] {
