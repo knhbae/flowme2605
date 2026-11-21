@@ -12,7 +12,7 @@ export async function accountEntry(request:Request,env:Record<string,string|unde
   const readHeaders=new Headers(request.headers);
   readHeaders.set('Content-Type','application/json');
   const infoRequest=new Request(request.url,{method:'POST',headers:readHeaders,body:JSON.stringify({kind:'info'})});
-  const response=await createMigrationHandler(env,fetcher)(infoRequest,owner);
+  const response=await createMigrationHandler(env,fetcher,undefined,{accountCheck:true})(infoRequest,owner);
   if(!response.ok)return empty(response.status);
   const info=(await response.json()).value;
   if(!Number.isSafeInteger(info?.epoch)||info.epoch<0||!Number.isSafeInteger(info.cursor)||info.cursor<0||

@@ -60,6 +60,17 @@ test('unreadable or unknown state is a server-side observation failure, never a 
     assert.equal(result.status,503);assert.equal(await result.text(),'');
   }
 });
+test('a TU RPC 401/403 after a verified identity is an outage that opens the old editor, not a logout',async()=>{
+  const reply=(rpc:Response,auth:Response=Response.json({id:owner,is_anonymous:false}))=>accountEntry(request(),env,async input=>
+    new URL(String(input)).pathname==='/auth/v1/user'?auth.clone():rpc.clone());
+  for(const status of [401,403]){
+    const result=await reply(Response.json({code:'42501',message:'permission denied'},{status}));
+    assert.equal(result.status,503,'RPC '+status);assert.equal(await result.text(),'');
+  }
+  // The identity step and an explicit unauthenticated RPC body still mean the session has ended.
+  for(const status of [401,403])assert.equal((await reply(Response.json({ok:true,value:{state:'legacy',id:null,epoch:0,cursor:0}}),new Response(null,{status}))).status,401);
+  assert.equal((await reply(Response.json({ok:false,reason:'unauthenticated'}))).status,401);
+});
 test('memory fixture verifies the expected identity and rejects non-loopback origins',async()=>{
   const fixture='00000000-0000-4000-8000-000000000001',token='Bearer tu-local-fixture.'+fixture;
   const memory={...env,FLOWME_ALPHA_TU_BACKEND:'memory'};

@@ -28,7 +28,7 @@ export default function AccountWriting(props:WritingProps){
   const controller=new AbortController();
   void readAccountEntry(identity,controller.signal).then(notice=>{
    if(!controller.signal.aborted&&session.current?.userId===identity.userId&&session.current.accessToken===identity.accessToken)setEntry({login,notice});
-  }).catch(()=>{/* Retiring this session cancels both attempts. */});
+  }).catch(()=>{if(!controller.signal.aborted)setEntry({login,notice:null});/* Unexpected failure opens the editor; retiring the session aborts. */});
   return ()=>controller.abort();
  },[login,attempt,oldPage,props.session?.accessToken]);
  const notice=entry?.login===login?entry.notice:undefined;

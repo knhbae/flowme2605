@@ -14,7 +14,9 @@ const bad=(reason:string,status:number)=>Response.json({ok:false,reason},{header
 const failed=(reason:string)=>({ok:false as const,reason});
 const uid=/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/;
 const readNames={source:'source',info:'info',archive:'archive',changes:'changes'} as const;
-export function createMigrationHandler(env:Env,fetcher:typeof fetch=fetch,fixture?: (owner:string,legacyClosed:boolean)=>MigrationRepository) {
+/** accountCheck: the old app's entry check treats an RPC 401/403 as an outage. A permission or RLS error there is
+ * not a logout, and signing in again would not clear it. The identity step and an RPC 'unauthenticated' body stay 401. */
+export function createMigrationHandler(env:Env,fetcher:typeof fetch=fetch,fixture?: (owner:string,legacyClosed:boolean)=>MigrationRepository,options:{accountCheck?:boolean}={}) {
   return async(request:Request,expectedOwner?:string):Promise<Response>=>{
     if(env.FLOWME_ALPHA_TU!=='enabled')return new Response(null,{status:404,headers});
     const url=new URL(request.url), memory=env.FLOWME_ALPHA_TU_BACKEND==='memory',config=memory?null:readAlphaAuthConfig(env);
@@ -43,7 +45,7 @@ export function createMigrationHandler(env:Env,fetcher:typeof fetch=fetch,fixtur
         owner=user.id;if(expectedOwner!==undefined&&owner!==expectedOwner)return bad('unauthenticated',401);
         async function rpc(name:string,payload:object):Promise<MigrationResponse<unknown>>{
           const response=await call('/rest/v1/rpc/flowme_tu_migrate_'+name+'_v1',payload);
-          if(!response.ok)return failed(response.status===401||response.status===403?'unauthenticated':'unavailable');
+          if(!response.ok)return failed(!options.accountCheck&&(response.status===401||response.status===403)?'unauthenticated':'unavailable');
           const reply=await response.json();
           return reply?.ok===true&&Object.hasOwn(reply,'value')||reply?.ok===false&&typeof reply.reason==='string'?reply:failed('unavailable');
         }

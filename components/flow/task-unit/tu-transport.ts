@@ -65,3 +65,22 @@ export function createTuEndpointTransport<T>(path:'/api/alpha/tasks'|'/api/alpha
 export function createTuTransport(auth:Auth,owner:string,signal:AbortSignal,isCurrentOwner:()=>boolean,fetcher:typeof fetch=fetch){
   return createTuEndpointTransport<TuRequest>('/api/alpha/tasks',auth,owner,signal,isCurrentOwner,fetcher);
 }
+
+export const tuOpenTimeoutMs = 15000;
+/** Bounds one request on the client. The server allows 30 s per upstream call, so an open could otherwise keep
+ * the loading screen for a minute. A late reply counts as an unreachable server; the caller's own cancel does not. */
+export async function withDeadline<T>(start:(signal:AbortSignal)=>Promise<T>,scope:AbortSignal,timeoutMs:number):Promise<T> {
+  const controller = new AbortController(), stop = () => controller.abort();
+  scope.addEventListener('abort', stop, {once:true});
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => { controller.abort(); reject(new CannotReachServer('deadline')); }, timeoutMs);
+  });
+  const work = start(controller.signal);
+  work.catch(() => { /* The deadline already answered. */ });
+  try { return await Promise.race([work, late]); }
+  catch (error) {
+    if (controller.signal.aborted && !scope.aborted && !(error instanceof CannotReachServer)) throw new CannotReachServer('deadline', {cause:error});
+    throw error;
+  } finally { clearTimeout(timer); scope.removeEventListener('abort', stop); }
+}

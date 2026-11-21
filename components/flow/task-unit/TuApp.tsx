@@ -13,7 +13,7 @@ import { openTuDb } from '../../../lib/flow/task-unit/store/idb';
 import { acceptOpen } from '../../../lib/flow/task-unit/store/sender';
 import { ReturnedRecovery } from './migration/ReturnedRecovery';
 import type { MigrationRequest } from '../../../lib/flow/task-unit/migration/session';
-import { CannotReachServer, createTuEndpointTransport,createTuTransport } from './tu-transport';
+import { CannotReachServer, createTuEndpointTransport,createTuTransport,tuOpenTimeoutMs,withDeadline } from './tu-transport';
 import { TuToday } from './today/TuToday';
 import { FlowProvider } from './flows/FlowProvider';
 import type { FlowTransport,ShareBase } from './flows/FlowContext';
@@ -28,6 +28,12 @@ export function TuLoginGate() {
     <h1>할 일을 보려면 로그인해 주세요</h1>
     <a href="/alpha/login">FlowMe 로그인</a>
   </main>;
+}
+
+/** A PWA has no address bar, so the opening screen of a signed-in account keeps the way back to the old editor. */
+export function TuOpening({signedIn}:{signedIn:boolean}) {
+  return <main className={styles.gate}><p role="status">할 일을 열고 있습니다.</p>
+    {signedIn && <a href="/alpha/old">옛 화면 계속 쓰기</a>}</main>;
 }
 
 export function TuApp({config,migration=false,flows=false,accountDeletion=false,publicShareBase='/alpha/f'}: {config:AlphaAuthConfig|null;migration?:boolean;flows?:boolean;accountDeletion?:boolean;publicShareBase?:ShareBase}) {
@@ -92,12 +98,13 @@ export function TuApp({config,migration=false,flows=false,accountDeletion=false,
     let watch:(()=>void)|undefined;
     const ownsSession = () => currentOwner.current === id;
     const canceled = () => controller.signal.aborted || !ownsSession() || erasedOwners.current.has(id);
-    const transport = createTuTransport(getAlphaBrowserClient(config).auth, id, controller.signal, ownsSession);
+    const auth = getAlphaBrowserClient(config).auth;
+    const transport = createTuTransport(auth, id, controller.signal, ownsSession);
     async function start() {
       setScreen({owner:id,kind:'loading'});
       let store:TuActiveStore;
       try {
-        const result = await transport({kind:'open'});
+        const result = await withDeadline(signal => createTuTransport(auth, id, signal, ownsSession)({kind:'open'}), controller.signal, tuOpenTimeoutMs);
         if (canceled()) return;
         if (!isTuOpenResult(result)) throw new Error('invalid-open');
         if (!result.ok) {
@@ -164,7 +171,7 @@ export function TuApp({config,migration=false,flows=false,accountDeletion=false,
     repeat={owner===ticket.owner&&Date.parse(ticket.expiresAt)>Date.now()?word=>erasure.commit(ticket,word):undefined} back={erasure.dismiss}/>;}
   if (owner === null) return <TuLoginGate/>;
   if(migration&&owner&&config)return <MigrationGate key={owner} owner={owner} transport={migrationTransport} backup={backup}/>;
-  if (!owner || screen.owner !== owner || screen.kind === 'loading') return <main className={styles.gate} role="status">할 일을 열고 있습니다.</main>;
+  if (!owner || screen.owner !== owner || screen.kind === 'loading') return <TuOpening signedIn={!!owner}/>;
   if (screen.kind === 'ready') {const workspace=<TuToday key={owner} erasure={accountDeletion&&config?{owner,store:screen.store,isCurrent:()=>currentOwner.current===owner,call:eraseRequest,commit:erasure.commit}:undefined} store={screen.store} owner={owner} backup={backup} migrationEntry={config?(settings)=><MigrationEntry owner={owner} transport={migrationTransport} settings={settings}/>:undefined} signOut={async()=>{
     if(!config || currentOwner.current!==owner)throw Error('unsent');
     const result=await getAlphaBrowserClient(config).auth.signOut({scope:'local'});

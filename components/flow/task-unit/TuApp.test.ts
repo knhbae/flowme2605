@@ -8,7 +8,7 @@ import {legacyBookmarkTarget} from '../../../lib/flow/task-unit/entry-location';
 const req = createRequire(__filename);
 req.extensions['.css'] = module => { module.exports = {}; };
 Object.assign(globalThis, { React });
-const { TuApp, TuLoginGate } = req('./TuApp') as typeof import('./TuApp');
+const { TuApp, TuLoginGate, TuOpening } = req('./TuApp') as typeof import('./TuApp');
 
 test('a signed-out visitor reaches the login form in the same tab', () => {
   const html = renderToStaticMarkup(React.createElement(TuLoginGate));
@@ -30,4 +30,10 @@ test('the task entry waits for the session before offering login', () => {
   const html = renderToStaticMarkup(React.createElement(TuApp, { config: null }));
   assert.match(html, /role="status">할 일을 열고 있습니다\./);
   assert.doesNotMatch(html, /로그인|href=/);
+});
+test('a signed-in account can leave the opening screen for the old editor while tasks are opening',()=>{
+  const html=renderToStaticMarkup(React.createElement(TuOpening,{signedIn:true}));
+  assert.match(html,/role="status">할 일을 열고 있습니다\./);
+  assert.match(html,/<a href="\/alpha\/old">옛 화면 계속 쓰기<\/a>/);
+  assert.doesNotMatch(renderToStaticMarkup(React.createElement(TuOpening,{signedIn:false})),/href=/);
 });

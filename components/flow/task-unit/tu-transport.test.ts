@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { AuthApiError, AuthRetryableFetchError } from '@supabase/supabase-js';
-import { CannotReachServer, createTuTransport } from './tu-transport';
+import { CannotReachServer, createTuTransport, withDeadline } from './tu-transport';
 
 type Auth = Parameters<typeof createTuTransport>[0];
 const session = (access_token: string, id = 'synthetic-owner') => ({
@@ -70,3 +70,20 @@ for (const method of ['getSession','refreshSession'] as const) {
     }
   });
 }
+
+test('the open request has a client deadline: a late reply becomes an unreachable server and is canceled',async()=>{
+  let seen:AbortSignal|undefined;
+  const started=Date.now();
+  await assert.rejects(withDeadline(signal=>{seen=signal;return new Promise(()=>{});},new AbortController().signal,30),
+    (error:unknown)=>error instanceof CannotReachServer);
+  assert.ok(Date.now()-started<1000);assert.equal(seen?.aborted,true);
+  assert.equal(await withDeadline(async()=>'opened',new AbortController().signal,1000),'opened');
+  // A request that reacts to its own abort is still reported as unreachable, not as a session change.
+  await assert.rejects(withDeadline(signal=>new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(new Error('session-changed')))),new AbortController().signal,20),
+    (error:unknown)=>error instanceof CannotReachServer);
+  // Leaving the screen is not a server failure.
+  const scope=new AbortController();
+  const leaving=withDeadline(signal=>new Promise((_,reject)=>signal.addEventListener('abort',()=>reject(new Error('session-changed')))),scope.signal,1000);
+  scope.abort();
+  await assert.rejects(leaving,(error:unknown)=>error instanceof Error&&!(error instanceof CannotReachServer)&&error.message==='session-changed');
+});
