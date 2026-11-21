@@ -88,7 +88,7 @@
 .section :global([data-tu-line] [data-tu-handle]) { color: var(--v4-more); }
 .section :global(textarea[data-tu-blank="true"]) { color: var(--v4-ink); }
 /* The line being written is marked by an accent underline instead of a box. */
-.section :global([data-tu-line] textarea:focus-visible) { outline: none; }
+.section :global([data-tu-line] textarea:focus-visible) { outline: none !important; }
 .section :global([data-tu-line]:focus-within) > div:first-child { box-shadow: inset 0 -1.5px 0 var(--v4-acc); }
 /* B folder block */
 .section :global(section[data-tu-folder]) { margin: 4px 12px 6px; padding: 0 4px 2px; border: 0; border-radius: 12px; background: var(--v4-tint); }
