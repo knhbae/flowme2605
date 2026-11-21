@@ -1,7 +1,7 @@
 'use client';
 import { useEffect,useRef,useState } from 'react';
 import { createPortal } from 'react-dom';
-import type { MigrationArchive,MigrationInfo,MigrationRequest,MigrationSource } from '../../../../lib/flow/task-unit/migration/session';
+import type { MigrationArchive,MigrationInfo,MigrationRequest,MigrationSource,ReviewDecision } from '../../../../lib/flow/task-unit/migration/session';
 import { MigrationSteps,Preview } from './Preview';
 import { previewInWorker,sourceDocuments,type PreviewResult } from './work';
 import { Documents,Reviews,ReturnScreen } from './Archive';
@@ -21,9 +21,9 @@ function useClient({owner,transport}:Config){
   },[owner,transport]);
   return client;
 }
-export function MigrationGate(props:Config&{backup:RequestBackup}){
+export function MigrationGate(props:Config&{backup:RequestBackup;preview?:boolean}){
   const client=useClient(props);
-  return <main className="tuMigration">{client?<MigrationWorkspace client={client} owner={props.owner} backup={props.backup}/>:<p role="status">옮길 글을 열고 있습니다.</p>}</main>;
+  return <main className="tuMigration" data-tu-preview={props.preview?'today-v4':undefined}>{client?<MigrationWorkspace client={client} owner={props.owner} backup={props.backup} preview={props.preview}/>:<p role="status">옮길 글을 열고 있습니다.</p>}</main>;
 }
 type Page={kind:'loading'}|{kind:'preview';epoch:number;source:MigrationSource;initial:PreviewResult}|{kind:'moved';info:MigrationInfo;archive:MigrationArchive}|{kind:'failed'};
 type Submission=CommitAttempt&{status:CommitOutcome|'sending'|'checking'};
@@ -42,7 +42,7 @@ export function CommitStatus({submission,retry,refresh}:{submission:Submission;r
       <button type="button" onClick={refresh}>최신 원문으로 다시 미리 보기</button><a href="/alpha">오늘 화면 확인</a></>}
   </>;
 }
-export function MigrationWorkspace({client,owner,backup}:{client:MigrationClient;owner:string;backup:RequestBackup}){
+export function MigrationWorkspace({client,owner,backup,preview=false}:{client:MigrationClient;owner:string;backup:RequestBackup;preview?:boolean}){
   const [page,setPage]=useState<Page>({kind:'loading'}),[error,setError]=useState(''),[busy,setBusy]=useState(false);
   const [params]=useState(()=>new URLSearchParams(typeof location==='undefined'?'':location.search));
   const [view,setView]=useState(()=>params.get('view')??'reviews');
@@ -95,6 +95,16 @@ export function MigrationWorkspace({client,owner,backup}:{client:MigrationClient
       if(live.current)setPage(prev=>prev.kind==='moved'?{...prev,archive}:prev);
     });
   }
+  // today-v4 preview: apply each card's recommendation through the same review save, one item at a time.
+  async function bulk(id:string,items:{row:{id:string};decision:ReviewDecision}[]){
+    await run(async()=>{
+      try{for(const {row,decision} of items)await client.write({kind:'review',id,reviewId:row.id,decision});}
+      finally{
+        const archive=await client.archive();
+        if(archive.id===id&&live.current)setPage(prev=>prev.kind==='moved'?{...prev,archive}:prev);
+      }
+    });
+  }
   return <>{error&&<p role="alert">{error}</p>}{busy&&!submission&&<p role="status"><progress aria-label="처리 중"/> 처리하고 있습니다.</p>}
     {page.kind==='loading'&&<p role="status">옮길 글을 읽고 있습니다.</p>}
     {submission?<CommitStatus submission={submission} retry={()=>void sendCommit(submission,submission.status==='refused'?'refused':'uncertain')} refresh={()=>setAttempt(n=>n+1)}/>:
@@ -105,7 +115,8 @@ export function MigrationWorkspace({client,owner,backup}:{client:MigrationClient
       {canReturn&&<button type="button" aria-current={view==='return'?'page':undefined} onClick={()=>setView('return')}>옛 화면으로 돌아가기 · {returnDate(page.info)}까지</button>}</nav>
       {view==='archive'?<Documents archive={page.archive} {...{params,owner,backup}}/>:view==='return'?<ReturnScreen {...{client,owner}} info={page.info} returned={()=>{if(live.current)window.location.assign('/alpha/old');}}/>:
         <Reviews archive={page.archive} owner={owner} busy={busy||page.info.state!=='moved'} save={(row,decision)=>void mutate({kind:'review',id:page.archive.id,reviewId:row.id,decision})}
-          device={lines=>void mutate({kind:'device',id:page.archive.id,lines})}/>}</>}
+          device={lines=>void mutate({kind:'device',id:page.archive.id,lines})}
+          preview={preview} bulk={preview?items=>void bulk(page.archive.id,items):undefined}/>}</>}
     {page.kind==='failed'&&<a href="/alpha">FlowMe로 돌아가기</a>}</>;
 }
 export function MigrationEntry({settings,...props}:Config&{settings:boolean}){

@@ -31,7 +31,10 @@ import { SaveBadge } from './SaveBadge';
 import { useFlows } from '../flows/FlowContext';
 import { upcomingFlows,pausedFolders,visibleTasks } from '../flows/run-model';
 import { preserveAnchor, scrollToDay } from './scroll-anchor';
+import { V4Days } from './V4Days';
+import { PreviewContext } from './preview-context';
 import styles from './TuToday.module.css';
+import v4 from './TuTodayV4.module.css';
 
 function FlowHints({rows,go}:{rows:ReturnType<typeof upcomingFlows>;go:(target:DailyTarget)=>void}){
   const links=rows.map(row=><button type="button" key={row.folderId} onClick={()=>go(row)}>{row.folderTitle} · 다음: {shortDayWithWeekday(row.day)} {row.title}</button>);
@@ -41,12 +44,14 @@ type Tab='today'|'calendar'|'folders';
 type Panel='overdue'|'week'|'month'|'other';
 type Pin={id:string;group:LineGroup;sort_key?:string};
 const tabs:Record<Tab,string>={today:'오늘',calendar:'캘린더',folders:'폴더'};
-type WorkspaceProps={erasure?:ErasureAccess;backup?:RequestBackup;migrationEntry?:(settings:boolean)=>React.ReactNode;store:TuStore;owner:string;signOut:()=>Promise<void>};
+type WorkspaceProps={preview?:boolean;erasure?:ErasureAccess;backup?:RequestBackup;migrationEntry?:(settings:boolean)=>React.ReactNode;store:TuStore;owner:string;signOut:()=>Promise<void>};
 type Sheet='search'|'completed'|'trash'|'account'|'erase'|'notifications'|'export';
 export function TuToday(props:WorkspaceProps) {
-  return <TaskActionsProvider store={props.store}><Workspace {...props}/></TaskActionsProvider>;
+  const tree=<TaskActionsProvider store={props.store}><Workspace {...props}/></TaskActionsProvider>;
+  // today-v4 is a test-account preview. Without the account flag the tree is exactly the default screen.
+  return props.preview?<PreviewContext.Provider value={true}><div className={v4.root} data-tu-preview="today-v4">{tree}</div></PreviewContext.Provider>:tree;
 }
-function Workspace({store,owner,signOut,migrationEntry,backup,erasure}:WorkspaceProps) {
+function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=false}:WorkspaceProps) {
   const allTasks=useWorkspaceTasks(store);
   const flows=useFlows();
   const folders=useSyncExternalStore(store.subscribe,store.getFolders,store.getFolders);
@@ -227,7 +232,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure}:Workspace
     const top=el.getBoundingClientRect().top;
     const visible=Array.from(el.querySelectorAll<HTMLElement>('[data-tu-day]')).find(node=>node.getBoundingClientRect().bottom>top+2)?.dataset.tuDay;
     if(visible && visible!=='none')setViewDay(visible);
-    if(el.scrollTop<48)preserveAnchor(el,()=>flushSync(()=>setRange(old=>extendWindow(old,'before'))));
+    if(!preview && el.scrollTop<48)preserveAnchor(el,()=>flushSync(()=>setRange(old=>extendWindow(old,'before'))));
     else if(el.scrollHeight-el.clientHeight-el.scrollTop<48)setRange(old=>extendWindow(old,'after'));
   }
   useEffect(()=>{
@@ -265,25 +270,41 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure}:Workspace
         <FolderIcon icon={row.icon} color={row.color} size={18}/>{row.title}</button>)}</div>
       <button type="button" className={styles.railSettings} onClick={()=>setSettings(true)}>설정</button></nav>
     <div className={styles.mainPane} data-tu-pane="">
-      <header className={styles.top}>
+      {preview?<header className={v4.top}>
+        <div className={v4.r1}>
+          <button type="button" className={v4.title} onClick={()=>navigate(tab)}>{tabs[tab]}</button>
+          {tab==='today' && <span className={v4.mon}>· {Number(viewDay.slice(5,7))}월</span>}
+          <div className={v4.save}><SaveBadge store={store} open={saveOpen} setOpen={setSaveOpen}/></div>
+          <div className={v4.acts}><button type="button" disabled={store.readOnly} onClick={()=>void store.undo()}>되돌리기</button>
+            {!wide && !(tab==='folders' && folderId) && <button type="button" onClick={()=>setSettings(true)}>메뉴</button>}</div>
+        </div>
+        {tab==='today' && <div className={v4.r2}>
+          {!desktop && panelButtons.filter(([key,,count])=>(key==='overdue'||key==='other') && (count>0 || panel===key)).map(([key,name,n])=>
+            <button type="button" key={key} className={key==='overdue'?v4.od:undefined} aria-expanded={panel===key} onClick={()=>setPanel(panel===key?null:key)}>{name} <b>{n}</b>개</button>)}
+          {!store.readOnly && !actions.selecting && !actions.picking && <button type="button" className={v4.sel} onClick={actions.beginSelect}>여러 줄 고르기</button>}
+        </div>}
+      </header>:<header className={styles.top}>
         <button type="button" className={styles.todayLink} onClick={()=>navigate(tab)}>{tabs[tab]}</button>
         {tab==='today' && !desktop && panelButtons.filter(([key,,count])=>count>0 || panel===key).map(([key,name,n])=>
           <button type="button" key={key} aria-expanded={panel===key} onClick={()=>setPanel(panel===key?null:key)}>{name} <small>{n}개</small></button>)}
         <button type="button" aria-label="되돌리기" disabled={store.readOnly} onClick={()=>void store.undo()}>↶</button>
         <SaveBadge store={store} open={saveOpen} setOpen={setSaveOpen}/>
         {!wide && !(tab==='folders' && folderId) && <button type="button" aria-label="설정" onClick={()=>setSettings(true)}>⚙</button>}
-      </header>
+      </header>}
       {migrationEntry?.(settings)}
       {store.readOnly && <p>이 탭에서는 읽을 수만 있습니다.</p>}
       {syncVisible && <p role="status" className={styles.syncNotice}>{syncNotice.kind==='folder-removed'?'폴더가 삭제되어 할 일을 폴더 없이 저장했습니다.':syncNotice.kind==='revived'?'다른 기기에서 지웠던 할 일입니다.':'다른 기기에서 나중에 고친 값을 남겼습니다.'}
         <button type="button" onClick={()=>setNoticeSeen(syncNotice.id)}>닫기</button></p>}
-      {!store.readOnly && !actions.selecting && !actions.picking && <div className={styles.selectTools}><button type="button" onClick={actions.beginSelect}>여러 줄 고르기</button></div>}
+      {!preview && !store.readOnly && !actions.selecting && !actions.picking && <div className={styles.selectTools}><button type="button" onClick={actions.beginSelect}>여러 줄 고르기</button></div>}
       {tab==='today' && <>{(!desktop || editingDrawer) && panel && <section className={styles.periodDrawer} data-tu-pane="" aria-label="기간 목록"
         onFocusCapture={e=>setEditingDrawer(e.target instanceof HTMLTextAreaElement)}
         onBlurCapture={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node|null))setEditingDrawer(false);}}>
         {panel==='overdue'?<OverduePanel store={store} today={today} model={overdue}/>:panel==='week'?weekDetails():panel==='month'?periodPanel('month'):<>{periodPanel('year')}{render(none)}</>}</section>}
         <div ref={view} className={styles.viewport} data-tu-scroll="days" onScroll={extend}>
-          {fixedDays.map(date=><Fragment key={date}>{(['year','month','week'] as const).filter(unit=>periodStart(unit,date)===date).map(unit=>
+          {preview?<V4Days today={today} start={anchor<today?anchor:today} end={range.to} blocks={projected} render={render}
+            repeats={repeats} occurrences={occurrences} paused={paused} memoDays={memosByDay} remainingToday={remainingToday} pinned={anchor}
+            dayOptions={date=>({history:history.get(date),before:date===today&&nextFlows.length>0?<FlowHints rows={nextFlows} go={go}/>:null})}/>:
+          fixedDays.map(date=><Fragment key={date}>{(['year','month','week'] as const).filter(unit=>periodStart(unit,date)===date).map(unit=>
             <div key={unit}>{render(getBlock(projected,unit,date),{heading:todayPeriodLabel(unit,date,today)})}</div>)}
             {render(getBlock(projected,'day',date),{heading:date===today?shortDayWithWeekday(date)+' · 오늘 · 남은 일 '+remainingToday+'개':shortDayWithWeekday(date),
               showGroupMove:true,history:history.get(date),before:date===today&&nextFlows.length>0?<FlowHints rows={nextFlows} go={go}/>:null})}</Fragment>)}

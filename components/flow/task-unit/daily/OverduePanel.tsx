@@ -12,6 +12,9 @@ import { repeatUnit } from '../../../../lib/flow/task-unit/repeat/engine';
 import { missedRepeats } from '../../../../lib/flow/task-unit/repeat/projection';
 import { DateSheet } from '../line/DateSheet';
 import {useFlows} from '../flows/FlowContext';
+import { similarOpenTask } from '../../../../lib/flow/task-unit/compute/today-v4';
+import { usePreview } from '../today/preview-context';
+import v4 from '../today/TuTodayV4.module.css';
 import styles from './Daily.module.css';
 
 export function useOverdue(store:TuStore,today:string,paused?:ReadonlySet<string>) {
@@ -33,6 +36,7 @@ export function OverduePanel({store,today,model}:{store:TuStore;today:string;mod
   const [older,setOlder]=useState(false),[menu,setMenu]=useState<string|null>(null),[picker,setPicker]=useState<string|null>(null);
   const [busy,setBusy]=useState(false),[notice,setNotice]=useState(''),[undo,setUndo]=useState<TuCommandUndoTarget|null>(null);
   const flows=useFlows();
+  const preview=usePreview();
   const lock=useRef(false);
   const subscribe=useCallback((notify:()=>void)=>{
     const rows=store.subscribe(notify),status=store.subscribeStatus(notify);return ()=>{rows();status();};
@@ -81,11 +85,14 @@ export function OverduePanel({store,today,model}:{store:TuStore;today:string;mod
     function move(when:TuWhen){if(row&&flows?.move(row,when)){setMenu(null);setPicker(null);return;}void run(()=>changes(item,when),'하는 때를 바꿨습니다.');}
     if(primary.do_unit==='day')primary.do_time=timeOf(item);
     const label={day:'오늘로',week:'이번 주로',month:'이번 달로',year:'올해로',none:'날짜 없이 두기'}[primary.do_unit];
+    // today-v4: point out a near-identical open task in the same folder. Display only; nothing is merged.
+    const similar=preview && row && !row.deleted_at?similarOpenTask(row,store.getTasks()):null;
     return <div key={id} className={styles.row}><div>{item.title}<small>{[
       item.kind==='repeat'?'놓친 회차':null,item.deadlineLate?'마감 지남':null,item.lateDays?item.lateDays+'일 밀림':null,
       item.postponed>=2?item.postponed+'번 미룸':null].filter(Boolean).join(' · ')}</small></div>
       <div className={styles.actions}><button type="button" disabled={busy||store.readOnly} onClick={()=>move(primary)}>{label}</button>
         <button type="button" aria-label={item.title+' 밀린 일 메뉴'} aria-expanded={menu===id} disabled={store.readOnly || busy} onClick={()=>{setMenu(menu===id?null:id);setPicker(null);}}>…</button></div>
+      {similar && <p className={v4.hint}>비슷한 일: {similar.title} ({similar.do_unit==='day'&&similar.do_date?Number(similar.do_date.slice(5,7))+'/'+Number(similar.do_date.slice(8)):groupTitle(similar.do_unit,similar.do_date)})</p>}
       {menu===id && <div className={styles.rowControls}>
         <button type="button" disabled={busy} onClick={()=>move({do_unit:'day',do_date:today,do_time:timeOf(item)})}>오늘로</button>
         <button type="button" onClick={()=>setPicker(picker===id?null:id)}>날짜 정하기</button>

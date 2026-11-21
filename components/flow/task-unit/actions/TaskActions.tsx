@@ -6,7 +6,10 @@ import { newOpId } from '../../../../lib/flow/task-unit/model/ids';
 import type { TuFolderUndoTarget, TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import { whenLabel } from '../line/DateSheet';
-import { LineMenu, type MenuAction } from '../today/LineMenu';
+import { LineMenu, LineMenuV4, type MenuAction, type QuickWhen } from '../today/LineMenu';
+import { usePreview } from '../today/preview-context';
+import { addDays, startOfWeek } from '../../../../lib/flow/task-unit/compute/dates';
+import { groupTitle } from '../../../../lib/flow/task-unit/compute/workspace';
 import { MoveSheet } from '../today/MoveSheet';
 import {useFlows} from '../flows/FlowContext';
 import { Toast } from '../today/Toast';
@@ -33,6 +36,7 @@ export function TaskActionToast({store,notice,dismiss,failed}: {store:TuStore;no
 }
 export function TaskActionsProvider({store,children}:{store:TuStore;children:ReactNode}){
   const flows=useFlows();
+  const preview=usePreview();
   const tasks=useSyncExternalStore(store.subscribe,store.getTasks,store.getTasks);
   const folders=useSyncExternalStore(store.subscribe,store.getFolders,store.getFolders);
   const [menu,setMenu]=useState<string|null>(null),[childOf,setChild]=useState<string|null>(null),[memoId,setMemo]=useState<string|null>(null);
@@ -109,6 +113,22 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     if(action==='detach'){void run(()=>detachTask(store,task),'하위 할 일을 따로 떼어 냈습니다.');return;}
     if(action==='delete')void run(()=>batchTasks(store,[id],'delete'),'지웠습니다.');
   }
+  // today-v4 menu: the quick date row moves through the same path as 옮기기; 날짜 정하기 opens the move sheet.
+  function quickWhen(quick:QuickWhen){
+    if(!task || store.readOnly)return;
+    if(quick==='pick'){start([task.id],'move');return;}
+    const day=localToday();
+    const when=quick==='today'?{do_unit:'day' as const,do_date:day}:quick==='tomorrow'?{do_unit:'day' as const,do_date:addDays(day,1)}:
+      {do_unit:'week' as const,do_date:addDays(startOfWeek(day),7)};
+    setMenu(null);deliver({ids:[task.id],mode:'move',direct:false},{when});
+  }
+  function chooseV4(action:MenuAction|'done'){
+    if(action!=='done'){choose(action);return;}
+    if(!task || store.readOnly)return;
+    const done=task.status!=='done';setMenu(null);
+    void store.setDone(task.id,done,localToday()).then(()=>setMessage({text:done?'끝냈습니다.':'끝냄을 취소했습니다.'}),
+      ()=>setError('저장하지 못했습니다. 다시 시도해 주세요.'));
+  }
   function toggle(id:string){setSelected(before=>{const next=new Set(before);if(!next.delete(id))next.add(id);return next;});}
   function capture(e:MouseEvent){
     if(!(e.target instanceof Element) || e.target.closest('[data-tu-action-bar],[role="dialog"]'))return;
@@ -165,7 +185,9 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
         {!lifted && <button type="button" onClick={cancel}>취소</button>}
       </div>}
       <div data-tu-actions-modal="">
-        {task && <LineMenu task={task} imported={!!folders.find(f=>f.id===task.folder_id)?.source} choose={choose} close={cancel}/>}
+        {task && (preview?<LineMenuV4 task={task} imported={!!folders.find(f=>f.id===task.folder_id)?.source} choose={chooseV4} when={quickWhen} close={cancel}
+          today={localToday()} nextWeek={addDays(startOfWeek(localToday()),7)} dayLabel={groupTitle(task.do_unit,task.do_date)}/>:
+          <LineMenu task={task} imported={!!folders.find(f=>f.id===task.folder_id)?.source} choose={choose} close={cancel}/>)}
         {current && transfer && !transfer.direct && <MoveSheet title={transfer.ids.length===1?current.title:'고른 할 일 '+transfer.ids.length+'개'}
           maxDay={transfer.mode==='move'&&flows?flows.limit(current):null} onAnchor={current.folder_id&&flows?()=>{cancel();flows.openRun(current.folder_id!,'anchor');}:undefined} mode={transfer.mode} when={current} folders={folders} close={cancel}
           direct={()=>setTransfer({...transfer,direct:true})} choose={when=>deliver(transfer,{when})} chooseFolder={folderId=>deliver(transfer,{folderId})}/>}

@@ -9,6 +9,9 @@ import { destinations,downloadText,errorMessage,originalText,reasons,returnDate,
 import { LegacySeriesOriginal } from './LegacySeriesOriginal';
 import { isPreservedSetting } from '../../../../lib/flow/task-unit/migration/types';
 import { PreservedOriginal,preservedTitle } from './PreservedOriginal';
+import { archiveLineContext,existingTask,recommendReview,type ReviewRecommendation } from '../../../../lib/flow/task-unit/compute/today-v4';
+import { openTuDb } from '../../../../lib/flow/task-unit/store/idb';
+import type { TuTask } from '../../../../lib/flow/task-unit/model/types';
 
 function PersonalAuthoringDownload({owner,archiveId,backup}:{owner:string;archiveId:string;backup:RequestBackup}){
   const pending=useRef<AbortController|null>(null);
@@ -53,8 +56,25 @@ export function Documents({archive,params,owner,backup}:{archive:MigrationArchiv
         return <li key={l.id} id={'tu-archive-line-'+i} data-highlight={String(i)===line&&current.id===params.get('doc')||undefined}>{task?<a href={'/alpha?'+new URLSearchParams({task:r.dest_id!})} title="새 화면의 할 일 보기">{l.text||' '}</a>:<span title={r?destinations[r.dest]:undefined}>{l.text||' '}</span>}</li>;
       })}</ol></>:<p>읽을 문서를 골라 주세요.</p>}</>;
 }
-function Entry({row,archive,busy,save}:{row:SavedReview;archive:MigrationArchive;busy:boolean;save:(r:SavedReview,d:ReviewDecision)=>void}){
-  const [kind,setKind]=useState<ReviewDecision['kind']|''>(''),[day,setDay]=useState(''),[folder,setFolder]=useState('');
+type CardInfo={ctx:ReturnType<typeof archiveLineContext>;existing:TuTask|null;recommend:ReviewRecommendation};
+const monthDay=(day:string)=>Number(day.slice(5,7))+'월 '+Number(day.slice(8))+'일';
+const choiceName:Record<ReviewDecision['kind'],string>={keep:'예전 글에 그대로 두기',memo:'메모로 두기',day:'그날 할 일로 넣기',folder:'폴더로 넣기'};
+/** today-v4 preview: read this device's saved copy of the new screen, without opening a sending store. */
+async function localTasks(owner:string):Promise<TuTask[]>{
+  const name='flowme-tu-'+owner;
+  if(typeof indexedDB==='undefined' || !(await indexedDB.databases?.())?.some(d=>d.name===name))return [];
+  const db=await openTuDb(owner,indexedDB);
+  try{return [...(await db.read()).rows.values()].flatMap(r=>r.kind==='task'?[r.value as TuTask]:[]);}finally{db.close();}
+}
+function cardInfo(row:SavedReview,archive:MigrationArchive,tasks:readonly TuTask[]):CardInfo{
+  const doc=archive.documents.find(d=>d.id===row.doc_id);
+  const ctx=archiveLineContext(doc,archive.ledger,archive.folders,row.line_index,row.raw);
+  const existing=existingTask(tasks,ctx.title,ctx.date);
+  return {ctx,existing,recommend:recommendReview(!!existing,ctx.date)};
+}
+function Entry({row,archive,busy,save,card}:{row:SavedReview;archive:MigrationArchive;busy:boolean;save:(r:SavedReview,d:ReviewDecision)=>void;card?:CardInfo}){
+  const recommended=row.state==='open'?card?.recommend:null;
+  const [kind,setKind]=useState<ReviewDecision['kind']|''>(recommended?.kind??''),[day,setDay]=useState(recommended?.kind==='day'?recommended.day:''),[folder,setFolder]=useState('');
   const doc=archive.documents.find(d=>d.id===row.doc_id);
   const decision:ReviewDecision|null=kind==='day'?(isTuDate(day)?{kind,day}:null):kind==='folder'?(folder?{kind,folderId:folder}:null):kind?{kind}:null;
   if(row.reason==='legacy-series-preserved'||isPreservedSetting(row.reason))return <li>{row.reason==='legacy-series-preserved'?
@@ -68,15 +88,32 @@ function Entry({row,archive,busy,save}:{row:SavedReview;archive:MigrationArchive
     <button type="button" disabled={!folder||busy} onClick={()=>save(row,{kind:'folder',folderId:folder})}>선택한 폴더로 옮기기</button>
     {row.state==='open'&&<button type="button" disabled={busy} onClick={()=>save(row,{kind:'keep'})}>현재 폴더에 두기</button>}
   </li>;
-  return <li><p>{doc?.title??'기기에 남은 글'} · {row.line_index+1}째 줄</p><pre>{row.raw}</pre><p>{reasons[row.reason]}</p>
+  const mark=(k:ReviewDecision['kind'])=>recommended?.kind===k?' (추천)':'';
+  return <li className={card?'tuV4Card':undefined}>{card?<>
+      <p className="tuV4Where">{card.ctx.date?monthDay(card.ctx.date):'날짜 모름'} · {card.ctx.folder?'폴더 '+card.ctx.folder:'폴더 없음'} · {row.line_index+1}째 줄</p>
+      <p className="tuV4Src">{row.source==='device'?'이 기기에만 남아 있던 글입니다.':(doc?.title||'제목 없는 문서')+' · '+reasons[row.reason]}</p>
+      <div className="tuV4Ctx">{card.ctx.before.map((t,i)=><div key={'b'+i} className="dim">{t||' '}</div>)}
+        <div className="hit">{row.raw}</div>{card.ctx.after.map((t,i)=><div key={'a'+i} className="dim">{t||' '}</div>)}</div>
+      {card.existing&&<p className="tuV4Match"><span aria-hidden="true">✓</span>새 화면에 이미 있음: {card.existing.do_unit==='day'&&card.existing.do_date?monthDay(card.existing.do_date)+' ':''}‘{card.existing.title}’{card.existing.status==='done'?' (끝냄)':''}</p>}
+      {recommended&&<p className="tuV4Why">추천: {choiceName[recommended.kind]}{recommended.kind==='keep'?'. 새 화면에 같은 일이 있어서 따로 옮기지 않아도 됩니다.':recommended.kind==='day'?'. '+monthDay(recommended.day)+' 할 일로 넣습니다.':''}</p>}
+    </>:<><p>{doc?.title??'기기에 남은 글'} · {row.line_index+1}째 줄</p><pre>{row.raw}</pre><p>{reasons[row.reason]}</p></>}
     <label>이 줄을 둘 곳 <select value={kind} onChange={e=>setKind(e.target.value as typeof kind)}><option value="">고르기</option>
-      <option value="day">이 날로</option><option value="folder">이 폴더로</option>{row.source==='migration'&&<option value="memo">메모로 두기</option>}{row.state!=='kept'&&<option value="keep">그대로 두기</option>}</select></label>
+      <option value="day">이 날로{mark('day')}</option><option value="folder">이 폴더로</option>{row.source==='migration'&&<option value="memo">메모로 두기</option>}{row.state!=='kept'&&<option value="keep">그대로 두기{mark('keep')}</option>}</select></label>
     {kind==='day'&&<input aria-label="둘 날짜" type="date" value={day} onChange={e=>setDay(e.target.value)}/>}
     {kind==='folder'&&<select aria-label="둘 폴더" value={folder} onChange={e=>setFolder(e.target.value)}><option value="">폴더 고르기</option>{archive.folders.map(f=><option value={f.id} key={f.id}>{f.title}</option>)}</select>}
     <button type="button" disabled={busy||!decision} onClick={()=>decision&&save(row,decision)}>선택 저장</button></li>;
 }
-export function Reviews({archive,owner,busy,save,device}:{archive:MigrationArchive;owner:string;busy:boolean;save:(r:SavedReview,d:ReviewDecision)=>void;device:(lines:DeviceLine[])=>void}){
+type Bulk=(items:{row:SavedReview;decision:ReviewDecision}[])=>void;
+const generic=(row:SavedReview)=>row.reason!=='legacy-series-preserved'&&!isPreservedSetting(row.reason)&&row.reason!=='duplicate-folder';
+export function Reviews({archive,owner,busy,save,device,preview=false,bulk}:{archive:MigrationArchive;owner:string;busy:boolean;save:(r:SavedReview,d:ReviewDecision)=>void;device:(lines:DeviceLine[])=>void;preview?:boolean;bulk?:Bulk}){
   const [scan,setScan]=useState<Awaited<ReturnType<typeof browserDeviceLines>>|null>(null);
+  const [tasks,setTasks]=useState<TuTask[]|null>(null);
+  useEffect(()=>{
+    if(!preview)return;let active=true;
+    void localTasks(owner).then(rows=>{if(active)setTasks(rows);},()=>{if(active)setTasks([]);});
+    return ()=>{active=false;};
+  },[preview,owner,archive]);
+  const cards=useMemo(()=>preview&&tasks?new Map(archive.reviews.filter(generic).map(r=>[r.id,cardInfo(r,archive,tasks)])):null,[preview,tasks,archive]);
   useEffect(()=>{
     const controller=new AbortController();setScan(null);
     void browserDeviceLines(owner,archive.documents,controller.signal).then(next=>{if(!controller.signal.aborted)setScan(next);});
@@ -89,7 +126,20 @@ export function Reviews({archive,owner,busy,save,device}:{archive:MigrationArchi
   return <><h1>확인할 것 {open.length}개</h1>{!scan&&<p role="status">기기에 남은 글을 확인하고 있습니다.</p>}{scan&&!scan.ok&&<p role="alert">기기에 남은 글을 모두 읽지 못했습니다. 기기의 저장 설정을 확인해 주세요.</p>}
     {left.length>0&&<section><h2>이 기기에 남은 글 {left.length}줄</h2><ul>{left.map(l=><li key={key(l)}><pre>{l.raw}</pre></li>)}</ul>
       <button type="button" disabled={busy||!scan?.ok} onClick={()=>device(left)}>확인할 것에 넣기</button></section>}
-    <ul>{open.map(row=><Entry key={row.id} {...{row,archive,busy,save}}/>)}</ul>
+    {cards?(['device','migration'] as const).map(source=>{
+      const rows=open.filter(r=>r.source===source&&generic(r));
+      if(!rows.length)return null;
+      const pick=rows.flatMap(r=>{const rec=cards.get(r.id)?.recommend;return rec?[{row:r,decision:rec as ReviewDecision}]:[];});
+      const kept=pick.filter(p=>p.decision.kind==='keep').length,dated=pick.length-kept;
+      return <section key={source} className="tuV4Group"><div className="tuV4GroupHead"><div><h2>{source==='device'?'기기에 남은 글':'옮길 때 확인할 줄'} {rows.length}개</h2>
+        <p>{pick.length?[kept?'이미 있음 '+kept+'개':'',dated?'그날 할 일로 넣기 '+dated+'개':''].filter(Boolean).join(' · '):'추천할 곳을 찾지 못했습니다. 한 줄씩 골라 주세요.'}</p></div>
+        {pick.length>0&&bulk&&<button type="button" disabled={busy} onClick={()=>{
+          if(window.confirm('추천대로 '+pick.length+'개를 처리할까요?'+(kept?' '+kept+'개는 예전 글에 그대로 둡니다.':'')+(dated?' '+dated+'개는 그날 할 일로 넣습니다.':'')))bulk(pick);
+        }}>추천대로 모두 처리</button>}</div>
+        <ul>{rows.map(row=><Entry key={row.id} {...{row,archive,busy,save}} card={cards.get(row.id)}/>)}</ul></section>;
+    }):preview?<p role="status">새 화면의 할 일과 비교하고 있습니다.</p>:null}
+    {cards?<ul>{open.filter(r=>!generic(r)).map(row=><Entry key={row.id} {...{row,archive,busy,save}}/>)}</ul>:
+      !preview&&<ul>{open.map(row=><Entry key={row.id} {...{row,archive,busy,save}}/>)}</ul>}
     <details><summary>그대로 둔 것 {kept.length}개</summary><ul>{kept.map(row=><Entry key={row.id} {...{row,archive,busy,save}}/>)}</ul></details></>;
 }
 export function ReturnScreen({info,client,owner,returned}:{info:MigrationInfo;client:MigrationClient;owner:string;returned:()=>void}){

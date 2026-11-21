@@ -7,3 +7,22 @@
 .tuMigrationLinks{display:flex;flex-direction:column;gap:.35rem}.tuMigrationLinks a,.tuMigrationBanner a{text-decoration:underline}.tuMigrationBanner button{margin-inline-start:.35rem}
 .tuMigrationSteps{display:flex;flex-wrap:wrap;gap:.4rem 1rem;padding:0;list-style-position:inside}
 .tuMigration ol.tuMigrationSteps li{margin:0;padding:0;border:0}.tuMigrationSteps [aria-current=step]{font-weight:700;text-decoration:underline;text-underline-offset:.22em}
+
+/* today-v4 preview (test account only): 확인할 것 card with context */
+.tuMigration .tuV4Group{margin-block-start:1.2rem}
+.tuMigration .tuV4GroupHead{display:flex;align-items:center;justify-content:space-between;gap:.6rem;padding:.7rem 0;border-block:1.5px solid currentColor;border-block-end:1px solid var(--flowme-border,#d7dad7)}
+.tuMigration .tuV4GroupHead h2{margin:0;font-size:1rem}.tuMigration .tuV4GroupHead p{margin:.1rem 0 0;font-size:.8rem;color:var(--flowme-text-secondary,#62676f)}
+.tuMigration .tuV4GroupHead button{white-space:nowrap;color:#1d6b65;font-weight:600;flex:none}
+.tuMigration li.tuV4Card{border:0;border-block-end:1px solid var(--flowme-border,#d7dad7);border-radius:0;margin:0;padding:1rem 0 .85rem}
+.tuV4Where{margin:0;font-weight:600}.tuV4Src{margin:.1rem 0 0;font-size:.8rem;color:#8d939b}
+.tuV4Ctx{margin:.75rem 0 .6rem;background:#f6f7f7;border-radius:.6rem;padding:.55rem .75rem;font-size:.9rem;line-height:1.75}
+.tuV4Ctx div{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.tuV4Ctx .dim{color:#9aa0a6}
+.tuV4Ctx .hit{font-weight:600;margin:0 -.75rem;padding:0 .75rem 0 .6rem;border-inline-start:2px solid #1d6b65;background:#fff}
+.tuV4Match{display:flex;gap:.45rem;align-items:flex-start;margin:.2rem 0;font-size:.875rem}
+.tuV4Match span{flex:none;width:1.1rem;height:1.1rem;border-radius:50%;background:#e6f1ef;color:#1d6b65;font-size:.7rem;font-weight:700;display:grid;place-items:center;margin-top:.15rem}
+.tuV4Why{margin:.2rem 0 .3rem;font-size:.8rem;color:var(--flowme-text-secondary,#62676f)}
+@media (prefers-color-scheme: dark){
+  .tuMigration[data-tu-preview]{background:#121315;color:#e9eaec;min-height:100dvh;color-scheme:dark;--flowme-border:#2e3034;--flowme-panel:#1b1c1f;--flowme-subtle:#1b1c1f;--flowme-text:#e9eaec;--flowme-text-secondary:#a3a8af}
+  .tuMigration[data-tu-preview] .tuV4Ctx{background:#1b1c1f}.tuMigration[data-tu-preview] .tuV4Ctx .hit{background:#121315}
+  .tuMigration[data-tu-preview] .tuV4Match span{background:#1b3532;color:#5db3a8}.tuMigration[data-tu-preview] .tuV4GroupHead button{color:#5db3a8}
+}

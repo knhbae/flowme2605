@@ -14,6 +14,7 @@ import { acceptOpen } from '../../../lib/flow/task-unit/store/sender';
 import { ReturnedRecovery } from './migration/ReturnedRecovery';
 import type { MigrationRequest } from '../../../lib/flow/task-unit/migration/session';
 import { CannotReachServer, createTuEndpointTransport,createTuTransport,tuOpenTimeoutMs,withDeadline } from './tu-transport';
+import { previewFromSettings,rememberedPreview,rememberPreview } from '../../../lib/flow/task-unit/compute/today-v4';
 import { TuToday } from './today/TuToday';
 import { FlowProvider } from './flows/FlowProvider';
 import type { FlowTransport,ShareBase } from './flows/FlowContext';
@@ -21,8 +22,9 @@ import type { FlowReply,FlowRequest } from '../../../lib/flow/task-unit/flow/api
 import styles from './today/TuToday.module.css';
 
 type Screen = {owner: string; kind:'loading'|'closed'|'eligible'|'failed'|'settings'} |
-  {owner:string;kind:'returned';store?:TuActiveStore}|{owner:string;kind:'ready';store:TuActiveStore};
+  {owner:string;kind:'returned';store?:TuActiveStore}|{owner:string;kind:'ready';store:TuActiveStore;preview:boolean};
 
+function localStore(){try{return window.localStorage;}catch{return undefined;}}
 export function TuLoginGate() {
   return <main className={styles.gate}>
     <h1>할 일을 보려면 로그인해 주세요</h1>
@@ -102,7 +104,7 @@ export function TuApp({config,migration=false,flows=false,accountDeletion=false,
     const transport = createTuTransport(auth, id, controller.signal, ownsSession);
     async function start() {
       setScreen({owner:id,kind:'loading'});
-      let store:TuActiveStore;
+      let store:TuActiveStore,preview=false;
       try {
         const result = await withDeadline(signal => createTuTransport(auth, id, signal, ownsSession)({kind:'open'}), controller.signal, tuOpenTimeoutMs);
         if (canceled()) return;
@@ -127,6 +129,7 @@ export function TuApp({config,migration=false,flows=false,accountDeletion=false,
           if (!canceled()) setScreen({owner:id,kind:'eligible'});
           return;
         }
+        preview=previewFromSettings(result.value.settings);rememberPreview(localStore(),id,preview);
         store = await createTuStore({owner:id,open:result.value,transport});
       } catch (error) {
         if (canceled()) return;
@@ -137,6 +140,7 @@ export function TuApp({config,migration=false,flows=false,accountDeletion=false,
           }}finally{db.close();}
         }catch{/* A writable offline store can still use its in-memory fallback. */}
         if(canceled())return;
+        preview=rememberedPreview(localStore(),id);
         store = await createTuStore({owner:id,transport});
       }
       if (canceled()) { store.close(); return; }
@@ -146,7 +150,7 @@ export function TuApp({config,migration=false,flows=false,accountDeletion=false,
       }
       active = store;liveStore.current={owner:id,store};
       const changed=()=>{if(!canceled()&&store.account.state==='returned')setScreen({owner:id,kind:'returned',store});};
-      watch=store.subscribeStatus(changed);setScreen({owner:id,kind:'ready',store});changed();
+      watch=store.subscribeStatus(changed);setScreen({owner:id,kind:'ready',store,preview});changed();
     }
     void start().catch(() => { if (!canceled()) setScreen({owner:id,kind:'failed'}); });
     return () => { controller.abort(); watch?.(); active?.close();if(liveStore.current?.owner===id)liveStore.current=null; };
@@ -170,9 +174,9 @@ export function TuApp({config,migration=false,flows=false,accountDeletion=false,
   if(erasure.status){const {ticket,phase,reason}=erasure.status;return <AccountRemovalResult key={ticket.proof} {...{phase,reason}} retry={()=>erasure.check(ticket)}
     repeat={owner===ticket.owner&&Date.parse(ticket.expiresAt)>Date.now()?word=>erasure.commit(ticket,word):undefined} back={erasure.dismiss}/>;}
   if (owner === null) return <TuLoginGate/>;
-  if(migration&&owner&&config)return <MigrationGate key={owner} owner={owner} transport={migrationTransport} backup={backup}/>;
+  if(migration&&owner&&config)return <MigrationGate key={owner} owner={owner} transport={migrationTransport} backup={backup} preview={rememberedPreview(localStore(),owner)}/>;
   if (!owner || screen.owner !== owner || screen.kind === 'loading') return <TuOpening signedIn={!!owner}/>;
-  if (screen.kind === 'ready') {const workspace=<TuToday key={owner} erasure={accountDeletion&&config?{owner,store:screen.store,isCurrent:()=>currentOwner.current===owner,call:eraseRequest,commit:erasure.commit}:undefined} store={screen.store} owner={owner} backup={backup} migrationEntry={config?(settings)=><MigrationEntry owner={owner} transport={migrationTransport} settings={settings}/>:undefined} signOut={async()=>{
+  if (screen.kind === 'ready') {const workspace=<TuToday key={owner} preview={screen.preview} erasure={accountDeletion&&config?{owner,store:screen.store,isCurrent:()=>currentOwner.current===owner,call:eraseRequest,commit:erasure.commit}:undefined} store={screen.store} owner={owner} backup={backup} migrationEntry={config?(settings)=><MigrationEntry owner={owner} transport={migrationTransport} settings={settings}/>:undefined} signOut={async()=>{
     if(!config || currentOwner.current!==owner)throw Error('unsent');
     const result=await getAlphaBrowserClient(config).auth.signOut({scope:'local'});
     if(result.error)throw result.error;
