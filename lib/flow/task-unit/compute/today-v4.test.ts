@@ -146,6 +146,11 @@ test('확인할 것: existing task match and recommendation', () => {
   assert.equal(existingTask(twins, '장보기', '2026-11-08')?.id, 'y');
   assert.equal(existingTask([task('z', 'open', { title: '장보기', folder_id: 'f2' })], '장보기', null, 'f1'), null, 'another folder: no claim');
   assert.equal(existingTask([task('z', 'open', { title: '장보기', folder_id: 'f1' })], '장보기', null, 'f1')?.id, 'z');
+  const sameDay = [task('p', 'open', { title: '회의', do_date: '2026-11-10', folder_id: 'f2' })];
+  assert.equal(existingTask(sameDay, '회의', '2026-11-10', 'f1'), null, 'same day, another folder: no claim');
+  assert.equal(existingTask(sameDay, '회의', '2026-11-10', 'f2')?.id, 'p');
+  assert.equal(existingTask([...sameDay, task('q', 'open', { title: '회의', do_date: '2026-11-10', folder_id: 'f3' })], '회의', '2026-11-10', null), null,
+    'folder unknown and two on that day: no claim');
   assert.equal(existingTask(rows, '장보기', null), null, 'deleted rows do not count');
   assert.deepEqual(recommendReview(true), { kind: 'keep' });
   assert.equal(recommendReview(false), null, 'no day recommendation: review/day may create a memo, not a task');

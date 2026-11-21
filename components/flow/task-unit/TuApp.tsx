@@ -25,10 +25,9 @@ type Screen = {owner: string; kind:'loading'|'closed'|'eligible'|'failed'|'setti
   {owner:string;kind:'returned';store?:TuActiveStore}|{owner:string;kind:'ready';store:TuActiveStore;preview:boolean};
 
 function localStore(){try{return window.localStorage;}catch{return undefined;}}
-/** A network error or a browser that says it is offline; a server reply of any kind is not "offline". */
-function deviceOffline(error:unknown){
-  if(typeof navigator!=='undefined'&&navigator.onLine===false)return true;
-  return error instanceof CannotReachServer&&['tasks-request','getSession','refreshSession'].includes(error.message);
+/** Only the browser saying it is offline counts; a failed request while online (blocked, reset, 5xx) means the old UI. */
+function deviceOffline(){
+  return typeof navigator!=='undefined'&&navigator.onLine===false;
 }
 export function TuLoginGate() {
   return <main className={styles.gate}>
@@ -146,7 +145,7 @@ export function TuApp({config,migration=false,flows=false,accountDeletion=false,
         }catch{/* A writable offline store can still use its in-memory fallback. */}
         if(canceled())return;
         // When unsure, the old screen. The remembered flag serves only a device that is actually offline.
-        preview=previewFromAnswer(localStore(),id,deviceOffline(error)?{kind:'offline'}:{kind:'unsure'},true);
+        preview=previewFromAnswer(localStore(),id,deviceOffline()?{kind:'offline'}:{kind:'unsure'},true);
         store = await createTuStore({owner:id,transport});
       }
       if (canceled()) { store.close(); return; }

@@ -227,13 +227,18 @@ export function archiveLineContext(doc: DocumentLike | undefined, ledger: readon
 type ExistingRow = Pick<TuTask, 'id' | 'title' | 'status' | 'deleted_at' | 'do_date' | 'do_unit' | 'folder_id'>;
 const sameText = (a: string, b: string) => plain(a).replace(/\s+/g, ' ').trim() === plain(b).replace(/\s+/g, ' ').trim();
 /**
- * The same task in the new screen: same title on the line's day; when the day is unknown, the only task with that
- * title in the line's folder (folderless lines compare with folderless tasks). Anything less certain is no match.
+ * The same task in the new screen, only when certain:
+ * - day known: same title on that day, in the line's folder when the folder is known, otherwise the only one that day;
+ * - day unknown: the only task with that title in the line's folder (folderless lines compare with folderless tasks).
  */
 export function existingTask<T extends ExistingRow>(rows: readonly T[], title: string, date: string | null, folderId: string | null = null): T | null {
   if (!title) return null;
   const same = rows.filter(row => !row.deleted_at && sameText(row.title, title));
-  if (date) return same.find(row => row.do_date === date) ?? null;
+  if (date) {
+    const onDay = same.filter(row => row.do_date === date);
+    if (folderId !== null) return onDay.find(row => row.folder_id === folderId) ?? null;
+    return onDay.length === 1 ? onDay[0] : null;
+  }
   const inFolder = same.filter(row => row.folder_id === folderId);
   return inFolder.length === 1 ? inFolder[0] : null;
 }

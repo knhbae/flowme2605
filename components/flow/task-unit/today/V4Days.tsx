@@ -150,6 +150,9 @@ export function V4Days({ today, start: requestedStart, end, blocks, render, repe
     // Render and focus inside the tap so the phone keyboard opens. The day's own write line is its last blank line;
     // folder groups come before it. A line that loses its blank slot right after (a save landing, a draft closing)
     // must not leave focus on the header, so focus is checked again on the next frames.
+    // First end the line being written elsewhere (this commits an IME composition and saves it), then switch.
+    const prior = document.activeElement;
+    if (prior instanceof HTMLTextAreaElement && !prior.closest('[data-tu-v4-block="' + key + '"]')) prior.blur();
     flushSync(() => setWriting(key));
     const target = () => { const all = document.querySelector('[data-tu-v4-block="' + key + '"]')?.querySelectorAll<HTMLTextAreaElement>('textarea[data-tu-blank="true"]'); return all?.[all.length - 1]; };
     const put = () => { const t = target(); if (!t) return; t.focus({ preventScroll: true }); t.scrollIntoView({ block: 'nearest' }); };
@@ -164,6 +167,30 @@ export function V4Days({ today, start: requestedStart, end, blocks, render, repe
     requestAnimationFrame(() => { again(); requestAnimationFrame(again); });
     setTimeout(again, 120);
   }
+  // Ending a composition can move the page under the finger (the browser reveals the committed caret), so the release
+  // may land beside the header. A tap that started on a header still opens that header's write line, inside the tap.
+  const writeRef = useRef(write);
+  writeRef.current = write;
+  useEffect(() => {
+    let intent: { key: string; button: HTMLElement; at: number } | null = null;
+    const down = (e: PointerEvent) => {
+      const button = e.target instanceof Element ? e.target.closest<HTMLElement>(SCROLLER + ' h2[data-tu-date] > button') : null;
+      const h = button?.parentElement;
+      intent = button && h ? { key: (h.dataset.tuUnit || 'day') + '/' + h.dataset.tuDate, button, at: performance.now() } : null;
+    };
+    const cancel = () => { intent = null; };
+    const click = (e: MouseEvent) => {
+      const hit = intent; intent = null;
+      if (!hit || performance.now() - hit.at > 1000 || !hit.button.isConnected) return;
+      if (e.target instanceof Node && hit.button.contains(e.target)) return;
+      e.preventDefault(); e.stopPropagation();
+      writeRef.current(hit.key, hit.button);
+    };
+    document.addEventListener('pointerdown', down, true); document.addEventListener('pointercancel', cancel, true);
+    document.addEventListener('click', click, true);
+    return () => { document.removeEventListener('pointerdown', down, true); document.removeEventListener('pointercancel', cancel, true);
+      document.removeEventListener('click', click, true); };
+  }, []);
   function closeIfIdle(key: string, el: HTMLElement) {
     setTimeout(() => {
       if (el.contains(document.activeElement)) return;
