@@ -33,11 +33,12 @@ export type V4Plan = {
   /** Days the person expanded from an empty run. */
   expanded: ReadonlySet<string>;
 };
-const PERIODS: readonly PeriodUnit[] = ['year', 'month', 'week'];
+// A year bucket stays under 그 밖. A month bucket comes before a week bucket on the same day.
+const PERIODS: readonly PeriodUnit[] = ['month', 'week'];
 /**
  * One header row per day, from the start day on. Consecutive empty days collapse into one row,
  * a month divider appears where the month changes, and a period bucket comes just before its first day.
- * Buckets for periods that began before the start day follow the start day's block.
+ * A period that already began (this week, this month) is not in the list; the top-bar buttons show it.
  */
 export function planV4Rows(plan: V4Plan): V4Row[] {
   const rows: V4Row[] = [];
@@ -56,19 +57,13 @@ export function planV4Rows(plan: V4Plan): V4Row[] {
     if (month && m !== month) { flush(); rows.push({ kind: 'month', key: 'month/' + m, month: m + '-01' }); }
     month = m;
     for (const unit of PERIODS) {
-      if (periodStart(unit, date) === date && plan.periodHasContent(unit, date)) {
+      if (date > plan.start && periodStart(unit, date) === date && plan.periodHasContent(unit, date)) {
         flush(); rows.push({ kind: 'period', key: unit + '/' + date, unit, date });
       }
     }
     if (date === plan.today || date === plan.start || plan.dayHasContent(date)) {
       flush(); rows.push({ kind: 'day', key: 'day/' + date, date, slim: false });
     } else run.push(date);
-    if (date === plan.start) {
-      for (const unit of ['week', 'month', 'year'] as const) {
-        const begin = periodStart(unit, date);
-        if (begin < date && plan.periodHasContent(unit, begin)) rows.push({ kind: 'period', key: unit + '/' + begin, unit, date: begin });
-      }
-    }
   }
   flush();
   return rows;

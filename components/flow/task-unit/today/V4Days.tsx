@@ -65,7 +65,7 @@ export function V4Days({ today, start, end, blocks, render, repeats, occurrences
       {render(getBlock(blocks, unit, date), {
         ...extra, heading: unit === 'day' ? undefined : todayPeriodLabel(unit as PeriodUnit, date, today), showGroupMove: unit === 'day',
         showBlank: isToday || writing === key,
-        v4: { head, headClass: v4.dh + (isToday ? ' ' + v4.today : ''), onHead: () => write(key), folderBlank: isToday,
+        v4: { head, headClass: v4.dh + (isToday ? ' ' + v4.today : ''), onHead: () => write(key),
           foldDone: unit === 'day', foldClass: v4.donef, sectionClass: v4.section },
       })}
     </div>;
@@ -83,7 +83,7 @@ export function V4Days({ today, start, end, blocks, render, repeats, occurrences
     }
     const { date } = row;
     const dayHead = (tag: string | null, meta: string) => <><span className={v4.dn}>{Number(date.slice(8))}</span>
-      <span className={v4.wd}>{WEEKDAY[weekday(date) - 1]}</span>{tag && <span className={v4.tag}>{tag}</span>}
+      <span className={v4.wd} data-wd={weekday(date)}>{WEEKDAY[weekday(date) - 1]}</span>{tag && <span className={v4.tag}>{tag}</span>}
       <span className={v4.meta}>{meta}</span></>;
     if (row.slim) return <h2 key={row.key} className={v4.dh + ' ' + v4.slim} data-tu-place="" data-tu-unit="day" data-tu-date={date}>
       <button type="button" aria-label={Number(date.slice(5, 7)) + '월 ' + Number(date.slice(8)) + '일 할 일 쓰기'} onClick={() => write(blockKey('day', date))}>
@@ -91,6 +91,7 @@ export function V4Days({ today, start, end, blocks, render, repeats, occurrences
     const isToday = date === today;
     const open = openRoots(getBlock(blocks, 'day', date)) + (repeatRows.open.get(blockKey('day', date)) ?? 0);
     const tag = isToday ? '오늘' : date === addDays(today, 1) ? '내일' : null;
-    return <Fragment key={row.key}>{block('day', date, dayHead(tag, isToday ? '남은 일 ' + remainingToday + '개' : open ? open + '개' : ''), dayOptions(date))}</Fragment>;
+    const done = isToday && !remainingToday && getBlock(blocks, 'day', date).unfiled.concat(getBlock(blocks, 'day', date).folders.flatMap(g => g.lines)).some(l => !l.depth && l.task.status === 'done');
+    return <Fragment key={row.key}>{block('day', date, dayHead(tag, isToday ? (done ? '다 끝냄' : '남은 일 ' + remainingToday + '개') : open ? open + '개' : ''), dayOptions(date))}</Fragment>;
   })}</>;
 }

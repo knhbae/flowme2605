@@ -16,7 +16,7 @@ export type BlockOptions = {
   heading?: string; folderId?:string|null; showBlank?:boolean; flat?:boolean; showGroupMove?:boolean;
   before?:React.ReactNode;children?:React.ReactNode; history?:readonly {title:string;record:TuDayRecord}[];
   /** today-v4 preview only: a header row that opens this block's write line, and done tasks folded from three on. */
-  v4?:{head:React.ReactNode;headClass:string;onHead:()=>void;folderBlank:boolean;foldDone:boolean;foldClass:string;sectionClass?:string};
+  v4?:{head:React.ReactNode;headClass:string;onHead:()=>void;foldDone:boolean;foldClass:string;sectionClass?:string};
 };
 export type RenderBlock = (block:TuDayBlock,options?:BlockOptions)=>React.ReactNode;
 type Props = BlockOptions & {
@@ -88,7 +88,7 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
   const groups = groupFolders.map(({folder,lines}) => <section key={folder.id} className={styles.folder} data-tu-folder={folder.id}>
     <div className={styles.groupHead} data-tu-folder-target={folder.id}><h3>{folder.title}</h3>
       {flowHead&&flows?.imports.filter(i=>i.folderId===folder.id&&!i.undone).map(i=>{const ids=new Set(lines.filter(l=>!l.depth).map(l=>l.task.id));for(const r of repeatsByFolder.get(folder.id)??[])ids.add(r.repeat.id);const item=i.items.find(row=>ids.has(row.id));const index=i.flow.steps.findIndex(s=>s.id===item?.stepId);return index<0?null:<small key={i.id}> · {i.flow.steps.length}개 중 {index+1}번째</small>;})}
-      {showGroupMove && lines.length>0 && !store.readOnly && <button type="button" aria-label={folder.title+' 묶음 옮기기'} onClick={()=>moveGroup(lines.filter(line=>!line.depth).map(line=>line.task.id))}>묶음 옮기기</button>}</div>{group(lines, folder.id,(repeatsByFolder.get(folder.id)??[]).map(r=><RepeatOccurrenceRow key={r.repeat.id+r.day} {...{store,today}} repeat={r.repeat} day={r.day} occurrence={r.occurrence} projected={r}/>),v4?v4.folderBlank&&showBlank:showBlank)}
+      {showGroupMove && lines.length>0 && !store.readOnly && <button type="button" aria-label={folder.title+' 묶음 옮기기'} onClick={()=>moveGroup(lines.filter(line=>!line.depth).map(line=>line.task.id))}>묶음 옮기기</button>}</div>{group(lines, folder.id,(repeatsByFolder.get(folder.id)??[]).map(r=><RepeatOccurrenceRow key={r.repeat.id+r.day} {...{store,today}} repeat={r.repeat} day={r.day} occurrence={r.occurrence} projected={r}/>),v4?false:showBlank)}
   </section>);
   const dayName=heading ?? groupTitle(unit,date);
   const headAttrs={'data-tu-place':'','data-tu-unit':unit,'data-tu-date':date??'','data-tu-folder-id':scope??undefined,

@@ -279,7 +279,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
             {!wide && !(tab==='folders' && folderId) && <button type="button" onClick={()=>setSettings(true)}>메뉴</button>}</div>
         </div>
         {tab==='today' && <div className={v4.r2}>
-          {!desktop && panelButtons.filter(([key,,count])=>(key==='overdue'||key==='other') && (count>0 || panel===key)).map(([key,name,n])=>
+          {!desktop && panelButtons.filter(([key,,count])=>count>0 || panel===key).map(([key,name,n])=>
             <button type="button" key={key} className={key==='overdue'?v4.od:undefined} aria-expanded={panel===key} onClick={()=>setPanel(panel===key?null:key)}>{name} <b>{n}</b>개</button>)}
           {!store.readOnly && !actions.selecting && !actions.picking && <button type="button" className={v4.sel} onClick={actions.beginSelect}>여러 줄 고르기</button>}
         </div>}

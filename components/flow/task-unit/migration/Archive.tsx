@@ -133,7 +133,7 @@ export function Reviews({archive,owner,busy,save,device,preview=false,bulk}:{arc
       const kept=pick.filter(p=>p.decision.kind==='keep').length,dated=pick.length-kept;
       return <section key={source} className="tuV4Group"><div className="tuV4GroupHead"><div><h2>{source==='device'?'기기에 남은 글':'옮길 때 확인할 줄'} {rows.length}개</h2>
         <p>{pick.length?[kept?'이미 있음 '+kept+'개':'',dated?'그날 할 일로 넣기 '+dated+'개':''].filter(Boolean).join(' · '):'추천할 곳을 찾지 못했습니다. 한 줄씩 골라 주세요.'}</p></div>
-        {pick.length>0&&bulk&&<button type="button" disabled={busy} onClick={()=>{
+        {pick.length===rows.length&&bulk&&<button type="button" disabled={busy} onClick={()=>{
           if(window.confirm('추천대로 '+pick.length+'개를 처리할까요?'+(kept?' '+kept+'개는 예전 글에 그대로 둡니다.':'')+(dated?' '+dated+'개는 그날 할 일로 넣습니다.':'')))bulk(pick);
         }}>추천대로 모두 처리</button>}</div>
         <ul>{rows.map(row=><Entry key={row.id} {...{row,archive,busy,save}} card={cards.get(row.id)}/>)}</ul></section>;

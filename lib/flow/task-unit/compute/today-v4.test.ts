@@ -56,10 +56,18 @@ test('V4 rows: today always shows, an expanded empty run lists slim days, a writ
     ['d21', 'e22-24+', 's22', 's23', 's24', 'd25', 'e26-27']);
 });
 
-test('V4 rows: period buckets sit just before their first day; buckets begun earlier follow the start day', () => {
+test('V4 rows: future period buckets sit just before their first day; begun periods and years stay out of the list', () => {
   const rows = planV4Rows({ start: '2026-11-25', end: '2026-12-02', today: '2026-11-25', dayHasContent: () => false, expanded: new Set(),
     periodHasContent: (unit, date) => (unit === 'week' && (date === '2026-11-23' || date === '2026-11-30')) || (unit === 'month' && date === '2026-11-01') || (unit === 'month' && date === '2026-12-01') });
-  assert.deepEqual(brief(rows), ['d25', 'pw11-23', 'pm11-01', 'e26-29', 'pw11-30', 'e30-30', 'm12', 'pm12-01', 'e01-02']);
+  assert.deepEqual(brief(rows), ['d25', 'e26-29', 'pw11-30', 'e30-30', 'm12', 'pm12-01', 'e01-02']);
+  // A week that begins today is already this week: top-bar button, so today stays the first row.
+  const monday = planV4Rows({ start: '2026-11-23', end: '2026-11-24', today: '2026-11-23', dayHasContent: () => false, expanded: new Set(), periodHasContent: () => true });
+  assert.deepEqual(brief(monday), ['d23', 'e24-24']);
+  // 2026-12-01 is a Tuesday; on 2027-02-01 (a Monday) the month bucket comes before the week bucket.
+  const both = planV4Rows({ start: '2027-01-31', end: '2027-02-01', today: '2027-01-31', dayHasContent: () => false, expanded: new Set(), periodHasContent: () => true });
+  assert.deepEqual(brief(both), ['d31', 'm02', 'pm02-01', 'pw02-01', 'e01-01']);
+  const year = planV4Rows({ start: '2026-12-31', end: '2027-01-01', today: '2026-12-31', dayHasContent: () => false, expanded: new Set(), periodHasContent: u => u === 'year' });
+  assert.deepEqual(brief(year), ['d31', 'm01', 'e01-01']);
 });
 
 test('V4 rows stay linear for a long window', () => {
