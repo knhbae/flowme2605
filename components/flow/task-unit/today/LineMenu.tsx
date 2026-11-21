@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import type { TuTask } from '../../../../lib/flow/task-unit/model/types';
 import styles from './TuToday.module.css';
 import v4 from './TuTodayV4.module.css';
@@ -20,7 +21,7 @@ export function LineMenu({task,choose,close,imported=false}:{
   </section></div>;
 }
 
-// today-v4 preview (V2-3): a quick date row, five icon actions, a list, and 지우기 set apart in red.
+// today-v4 preview (V8-5/V8-6): a quick date row and four icon actions, then 더 보기 with the rest and 지우기 last in red.
 export type QuickWhen='today'|'tomorrow'|'next-week'|'pick';
 const svg=(d:React.ReactNode)=><svg viewBox="0 0 24 24" aria-hidden="true">{d}</svg>;
 const icons={
@@ -35,45 +36,54 @@ const icons={
   move:svg(<><path d="M4 12h15"/><path d="M14 7l5 5-5 5"/></>),
   detach:svg(<><path d="M4 7h9M4 12h6"/><path d="M14 13l5 5M19 13l-5 5"/></>),
   original:svg(<><path d="M5 4.5h14v15H5z"/><path d="M8.5 9h7M8.5 12.5h7M8.5 16h4"/></>),
+  below:svg(<><path d="M4 6h16"/><path d="M4 11h9"/><path d="M17 13v7M13.5 16.5h7"/></>),
   trash:svg(<><path d="M5 7h14"/><path d="M9.5 7V5h5v2"/><path d="M7 7l1 12.5h8L17 7"/></>),
 };
 export function LineMenuV4({task,choose,when,close,imported=false,today,nextWeek,dayLabel}:{
-  task:TuTask;choose:(action:MenuAction|'done')=>void;when:(quick:QuickWhen)=>void;close:()=>void;imported?:boolean;
+  task:TuTask;choose:(action:MenuAction|'done'|'below')=>void;when:(quick:QuickWhen)=>void;close:()=>void;imported?:boolean;
   today:string;nextWeek:string;dayLabel:string;
 }){
+  // Two levels: the first holds the date row and the four frequent actions, 더 보기 holds the rest with 지우기 last.
+  const [more,setMore]=useState(false);
   const original=originalLink(task.origin);
   const root=!task.parent_id,done=task.status==='done';
   const tomorrow=new Date(today+'T12:00:00Z');tomorrow.setUTCDate(tomorrow.getUTCDate()+1);
   const tomorrowDay=tomorrow.toISOString().slice(0,10);
   const quick:[QuickWhen,string,boolean][]=[['today','오늘',task.do_unit==='day'&&task.do_date===today],['tomorrow','내일',task.do_unit==='day'&&task.do_date===tomorrowDay],
     ['next-week','다음 주',task.do_unit==='week'&&task.do_date===nextWeek],['pick','날짜 정하기',false]];
-  const icon=(action:MenuAction|'done',label:React.ReactNode,glyph:React.ReactNode,extra:{pressed?:boolean;disabled?:boolean;main?:boolean}={})=>
+  const icon=(action:MenuAction|'done'|'below',label:React.ReactNode,glyph:React.ReactNode,extra:{pressed?:boolean;disabled?:boolean;main?:boolean}={})=>
     <button type="button" className={extra.main?v4.main:undefined} aria-pressed={extra.pressed} disabled={extra.disabled} onClick={()=>choose(action)}>
       <span className={v4.ico}>{glyph}</span>{label}</button>;
-  const item=(action:MenuAction,label:string,glyph:React.ReactNode,sub?:string)=>
-    <button type="button" onClick={()=>choose(action)}>{glyph}{label}{sub&&<span className={v4.sub}>{sub}</span>}</button>;
+  const item=(action:MenuAction,label:string,glyph:React.ReactNode,extra:{sub?:string;disabled?:boolean}={})=>
+    <button type="button" disabled={extra.disabled} onClick={()=>choose(action)}>{glyph}<span>{label}</span>{extra.sub&&<span className={v4.sub}>{extra.sub}</span>}</button>;
   const notify=!!task.do_time && root;
   return <div className={styles.overlay} onClick={close}><section className={styles.sheet+' '+v4.menu} role="dialog" aria-modal="true"
-    aria-label="할 일 메뉴" onClick={e=>e.stopPropagation()}>
-    <div className={v4.menuTop}><h2>{task.title}</h2><button type="button" onClick={close}>닫기</button></div>
-    <div className={v4.menuMeta}>{dayLabel}</div>
-    {root && <><div className={v4.qlabel} id="tu-v4-quick">날짜 바꾸기</div>
-      <div className={v4.qd} role="group" aria-labelledby="tu-v4-quick">{quick.map(([key,label,on])=>
-        <button type="button" key={key} aria-pressed={key==='pick'?undefined:on} onClick={()=>when(key)}>{label}</button>)}</div></>}
-    <div className={v4.ig}>
-      {icon('done',done?'끝냄 취소':'끝냄',icons.done,{pressed:done,main:true})}
-      {icon('progress','진행률',icons.progress)}
-      {icon('memo',task.memo?'메모 고치기':'메모 추가',icons.memo)}
-      {icon('child',<>하위 할 일<br/>추가</>,icons.child,{disabled:!root})}
-      {icon('notify',notify&&task.notify_off?'알림 받기':'알림',icons.bell,{disabled:!notify,pressed:notify?!task.notify_off:undefined})}
-    </div>
-    <div className={v4.ls}>
-      {item('skip',task.status==='skipped'?'다시 하기':'안 하기',icons.skip)}
-      {root && item('copy','복사',icons.copy)}
-      {task.parent_id?item('detach','따로 떼어 내기',icons.detach):!imported && !task.origin && item('folder','폴더로 만들기',icons.folder)}
-      {root && item('move','옮기기',icons.move,'다른 폴더로')}
-      {original&&<a href={original}>{icons.original}예전 글에서 보기</a>}
-    </div>
-    <div className={v4.ls+' '+v4.del}>{item('delete','지우기',icons.trash)}</div>
+    aria-label={more?'할 일 메뉴 더 보기':'할 일 메뉴'} data-tu-menu-level={more?'2':'1'} onClick={e=>e.stopPropagation()}>
+    {!more?<>
+      <div className={v4.menuTop}><h2>{task.title}</h2><button type="button" onClick={close}>닫기</button></div>
+      <div className={v4.menuMeta}>{dayLabel}</div>
+      {root && <><div className={v4.qlabel} id="tu-v4-quick">날짜 바꾸기</div>
+        <div className={v4.qd} role="group" aria-labelledby="tu-v4-quick">{quick.map(([key,label,on])=>
+          <button type="button" key={key} aria-pressed={key==='pick'?undefined:on} onClick={()=>when(key)}>{label}</button>)}</div></>}
+      <div className={v4.ig}>
+        {icon('done',done?'끝냄 취소':'끝냄',icons.done,{pressed:done,main:true})}
+        {icon('progress','진행률',icons.progress)}
+        {icon('memo',task.memo?'메모 고치기':'메모',icons.memo)}
+        {icon('below',<>아래에 할 일<br/>추가</>,icons.below)}
+      </div>
+      <button type="button" className={v4.moreRow} onClick={()=>setMore(true)}><span>더 보기 ›</span><span className={v4.sub}>하위 할 일, 알림, 복사, 지우기 …</span></button>
+    </>:<>
+      <div className={v4.menuBack}><button type="button" onClick={()=>setMore(false)}>‹ 뒤로</button><b>더 보기</b><span>{task.title}</span></div>
+      <div className={v4.ls}>
+        {root && item('child','하위 할 일 추가',icons.child)}
+        {item('notify',notify&&task.notify_off?'알림 받기':notify?'이 일은 알리지 않기':'알림',icons.bell,{disabled:!notify,sub:notify?undefined:'시간을 정한 일만'})}
+        {item('skip',task.status==='skipped'?'다시 하기':'안 하기',icons.skip)}
+        {root && item('copy','복사',icons.copy)}
+        {task.parent_id?item('detach','따로 떼어 내기',icons.detach):!imported && !task.origin && item('folder','폴더로 만들기',icons.folder)}
+        {root && item('move','옮기기',icons.move,{sub:'다른 폴더로'})}
+        {original&&<a href={original}>{icons.original}예전 글에서 보기</a>}
+      </div>
+      <div className={v4.ls+' '+v4.del}>{item('delete','지우기',icons.trash)}</div>
+    </>}
   </section></div>;
 }

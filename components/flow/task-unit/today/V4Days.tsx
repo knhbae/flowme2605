@@ -1,11 +1,11 @@
 'use client';
-// today-v4 preview: one header row per day from today, empty days folded, sticky headers (CSS only).
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+// today-v4 preview: one header row per day from today, empty days left out (today and tomorrow always), sticky headers (CSS only).
+import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { addDays, weekday } from '../../../../lib/flow/task-unit/compute/dates';
 import { blockKey, type TuDayBlock } from '../../../../lib/flow/task-unit/compute/today-window';
 import { getBlock, rootCount, todayPeriodLabel, type PeriodUnit, type TaskBlocks } from '../../../../lib/flow/task-unit/compute/workspace';
-import { emptyRunLabel, periodRangeLabel, planV4Rows } from '../../../../lib/flow/task-unit/compute/today-v4';
+import { periodRangeLabel, planV4Rows } from '../../../../lib/flow/task-unit/compute/today-v4';
 import type { TuOccurrence, TuRepeat } from '../../../../lib/flow/task-unit/model/stage3';
 import type { TuUnit } from '../../../../lib/flow/task-unit/model/types';
 import { projectRepeats } from '../../../../lib/flow/task-unit/repeat/projection';
@@ -19,6 +19,10 @@ type Props = {
   memoDays: { has(day: string | null): boolean }; remainingToday: number;
   /** A day the screen was asked to show, kept out of an empty run so it can be scrolled to. */
   pinned?: string;
+  /** Repeats decide which days show only up to here; later days show for tasks only. */
+  repeatEnd: string;
+  /** Set to a function that opens a block's write line (the + button uses it). */
+  control?: MutableRefObject<((key: string) => void) | null>;
   dayOptions: (date: string) => Pick<BlockOptions, 'history' | 'before'>;
 };
 const openRoots = (block: TuDayBlock) => block.unfiled.filter(l => !l.depth && l.task.status === 'open').length +
@@ -100,34 +104,33 @@ function useSettledHeader() {
     return () => { clearTimeout(timer); view.removeEventListener('scrollend', fix); view.removeEventListener('scroll', later); };
   }, []);
 }
-export function V4Days({ today, start: requestedStart, end, blocks, render, repeats, occurrences, paused, memoDays, remainingToday, dayOptions, pinned }: Props) {
+export function V4Days({ today, start: requestedStart, end, repeatEnd, blocks, render, repeats, occurrences, paused, memoDays, remainingToday, dayOptions, pinned, control }: Props) {
   // A block that holds focus or an active IME composition is "live". Nothing (midnight, a closing write line, a moving
   // list start) may unmount, re-key or hide its lines until focus leaves and the composition has ended and settled.
   const liveMark = useLiveBlock(), live = liveMark?.split('#')[0] ?? null, liveBlank = liveMark?.endsWith('#blank') ? live : null;
   const liveDay = live?.startsWith('day/') ? live.slice(4) : null;
   const start = liveDay && liveDay < requestedStart ? liveDay : requestedStart;
-  const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
   const [writing, setWriting] = useState<string | null>(null);
   // Repeat rows decide whether a day or period has anything to show; counts use open rows only.
   const repeatRows = useMemo(() => {
     const all = new Map<string, number>(), open = new Map<string, number>();
-    for (const row of projectRepeats(repeats, occurrences, start, end, today)) {
+    for (const row of projectRepeats(repeats, occurrences, start, repeatEnd < end ? repeatEnd : end, today)) {
       if (row.repeat.folder_id && paused.has(row.repeat.folder_id)) continue;
       const key = blockKey(row.unit, row.day);
       all.set(key, (all.get(key) ?? 0) + 1);
       if (row.status === 'open') open.set(key, (open.get(key) ?? 0) + 1);
     }
     return { all, open };
-  }, [repeats, occurrences, start, end, today, paused]);
+  }, [repeats, occurrences, start, end, repeatEnd, today, paused]);
   const rows = useMemo(() => {
     const has = (unit: TuUnit, date: string) => rootCount(getBlock(blocks, unit, date)) > 0 || repeatRows.all.has(blockKey(unit, date)) ||
       writing === blockKey(unit, date) || live === blockKey(unit, date) || (unit === 'day' && (date === pinned || memoDays.has(date)));
-    return planV4Rows({ start, end, today, expanded, dayHasContent: date => has('day', date), periodHasContent: (unit, date) => has(unit, date) });
-  }, [blocks, repeatRows, writing, live, pinned, memoDays, start, end, today, expanded]);
+    return planV4Rows({ start, end, today, dayHasContent: date => has('day', date), periodHasContent: (unit, date) => has(unit, date) });
+  }, [blocks, repeatRows, writing, live, pinned, memoDays, start, end, today]);
   useSettledHeader();
   // When rows are added, merged or dropped, keep the row the person is looking at where it was (B5, midnight).
   // The DOM still shows the previous rows while this renders, so the anchors come from what is on screen now.
-  const signature = rows.map(r => r.key + (r.kind === 'empty' ? '-' + r.to + (r.expanded ? '+' : '') : '')).join('|');
+  const signature = rows.map(r => r.key).join('|');
   const committed = useRef(signature), pendingAnchors = useRef<Anchor[] | null>(null);
   if (committed.current !== signature && pendingAnchors.current === null) pendingAnchors.current = visibleAnchors();
   useLayoutEffect(() => {
@@ -146,7 +149,7 @@ export function V4Days({ today, start: requestedStart, end, blocks, render, repe
       break;
     }
   }, [signature]);
-  function write(key: string, button: HTMLElement) {
+  function write(key: string, button: HTMLElement | null) {
     // Render and focus inside the tap so the phone keyboard opens. The day's own write line is its last blank line;
     // folder groups come before it. A line that loses its blank slot right after (a save landing, a draft closing)
     // must not leave focus on the header, so focus is checked again on the next frames.
@@ -163,7 +166,7 @@ export function V4Days({ today, start: requestedStart, end, blocks, render, repe
     const press = () => { pressed = true; };
     document.addEventListener('pointerdown', press, true); document.addEventListener('keydown', press, true);
     setTimeout(() => { document.removeEventListener('pointerdown', press, true); document.removeEventListener('keydown', press, true); }, 320);
-    const again = () => { if (pressed || performance.now() > until) return; const a = document.activeElement; if (!a || a === document.body || a === button || button.contains(a)) put(); };
+    const again = () => { if (pressed || performance.now() > until) return; const a = document.activeElement; if (!a || a === document.body || button && (a === button || button.contains(a))) put(); };
     requestAnimationFrame(() => { again(); requestAnimationFrame(again); });
     setTimeout(again, 120);
   }
@@ -171,11 +174,16 @@ export function V4Days({ today, start: requestedStart, end, blocks, render, repe
   // may land beside the header. A tap that started on a header still opens that header's write line, inside the tap.
   const writeRef = useRef(write);
   writeRef.current = write;
+  useLayoutEffect(() => {
+    if (!control) return;
+    control.current = key => writeRef.current(key, null);
+    return () => { control.current = null; };
+  }, [control]);
   useEffect(() => {
     let intent: { key: string; button: HTMLElement; at: number } | null = null;
     const down = (e: PointerEvent) => {
-      const button = e.target instanceof Element ? e.target.closest<HTMLElement>(SCROLLER + ' h2[data-tu-date] > button') : null;
-      const h = button?.parentElement;
+      const button = e.target instanceof Element ? e.target.closest<HTMLElement>(SCROLLER + ' h2[data-tu-date] > button, ' + SCROLLER + ' button[data-v4-ghost]') : null;
+      const h = button?.hasAttribute('data-v4-ghost') ? button : button?.parentElement;
       intent = button && h ? { key: (h.dataset.tuUnit || 'day') + '/' + h.dataset.tuDate, button, at: performance.now() } : null;
     };
     const cancel = () => { intent = null; };
@@ -198,9 +206,6 @@ export function V4Days({ today, start: requestedStart, end, blocks, render, repe
       setWriting(w => w === key ? null : w);
     }, 0);
   }
-  function setRun(days: readonly string[], open: boolean) {
-    setExpanded(old => { const next = new Set(old); for (const d of days) if (open) next.add(d); else next.delete(d); return next; });
-  }
   function block(unit: TuUnit, date: string, head: ReactNode, extra: Pick<BlockOptions, 'history' | 'before'> = {}) {
     const key = blockKey(unit, date);
     const isToday = unit === 'day' && date === today;
@@ -216,9 +221,6 @@ export function V4Days({ today, start: requestedStart, end, blocks, render, repe
   return <>{rows.map(row => {
     if (row.kind === 'month') return <div key={row.key} data-v4-row={row.key} className={v4.month} role="separator" aria-label={Number(row.month.slice(5, 7)) + '월'}>
       <b>{Number(row.month.slice(5, 7))}월</b><i /></div>;
-    if (row.kind === 'empty') return <button type="button" key={row.key} data-v4-row={row.key + '-' + row.to} className={v4.empty} aria-expanded={row.expanded}
-      onClick={() => setRun(row.days, !row.expanded)}>
-      <span><b>{emptyRunLabel(row.from, row.to)}</b> · 비어 있음</span><span className={row.expanded ? v4.tog : undefined}>{row.expanded ? '접기 ▴' : '›'}</span></button>;
     if (row.kind === 'period') {
       const count = openRoots(getBlock(blocks, row.unit, row.date)) + (repeatRows.open.get(blockKey(row.unit, row.date)) ?? 0);
       return block(row.unit, row.date, <><span className={v4.lb}>{todayPeriodLabel(row.unit, row.date, today)}</span>
@@ -228,13 +230,18 @@ export function V4Days({ today, start: requestedStart, end, blocks, render, repe
     const dayHead = (tag: string | null, meta: string) => <><span className={v4.dn}>{Number(date.slice(8))}</span>
       <span className={v4.wd} data-wd={weekday(date)}>{WEEKDAY[weekday(date) - 1]}</span>{tag && <span className={v4.tag}>{tag}</span>}
       <span className={v4.meta}>{meta}</span></>;
-    if (row.slim) return <h2 key={row.key} data-v4-row={'slim/' + date} className={v4.dh + ' ' + v4.slim} data-tu-place="" data-tu-unit="day" data-tu-date={date}>
-      <button type="button" aria-label={Number(date.slice(5, 7)) + '월 ' + Number(date.slice(8)) + '일 할 일 쓰기'} onClick={e => write(blockKey('day', date), e.currentTarget)}>
-        {dayHead(null, '+')}</button></h2>;
     const isToday = date === today;
     const open = openRoots(getBlock(blocks, 'day', date)) + (repeatRows.open.get(blockKey('day', date)) ?? 0);
-    const tag = isToday ? '오늘' : date === addDays(today, 1) ? '내일' : null;
+    const isTomorrow = date === addDays(today, 1), key = blockKey('day', date);
+    const tag = isToday ? '오늘' : isTomorrow ? '내일' : null;
+    // An empty tomorrow shows its header and one quiet row that opens its write line.
+    const ghost = isTomorrow && !open && writing !== key && liveBlank !== key && rootCount(getBlock(blocks, 'day', date)) === 0 &&
+      !repeatRows.all.has(key) && !memoDays.has(date)
+      ? <button type="button" className={v4.ghost} data-v4-ghost="" data-tu-unit="day" data-tu-date={date} onClick={e => write(key, e.currentTarget)}>
+        <span aria-hidden="true">+</span>눌러서 할 일 쓰기</button> : null;
     const done = isToday && !remainingToday && getBlock(blocks, 'day', date).unfiled.concat(getBlock(blocks, 'day', date).folders.flatMap(g => g.lines)).some(l => !l.depth && l.task.status === 'done');
-    return <Fragment key={row.key}>{block('day', date, dayHead(tag, isToday ? (done ? '다 끝냄' : '남은 일 ' + remainingToday + '개') : open ? open + '개' : ''), dayOptions(date))}</Fragment>;
+    const options = dayOptions(date);
+    return <Fragment key={row.key}>{block('day', date, dayHead(tag, isToday ? (done ? '다 끝냄' : '남은 일 ' + remainingToday + '개') : open ? open + '개' : isTomorrow ? '0개' : ''),
+      ghost ? { ...options, before: <>{options.before}{ghost}</> } : options)}</Fragment>;
   })}</>;
 }

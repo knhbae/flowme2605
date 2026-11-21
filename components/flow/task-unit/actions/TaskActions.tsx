@@ -1,5 +1,6 @@
 'use client';
 import { createContext, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react';
+import { flushSync } from 'react-dom';
 import { batchTasks, checkCommand, convertToFolder, detachTask, transferTasks, type Destination, type TransferMode } from '../../../../lib/flow/task-unit/actions/commands';
 import { localToday } from '../../../../lib/flow/task-unit/compute/dates';
 import { newOpId } from '../../../../lib/flow/task-unit/model/ids';
@@ -22,7 +23,9 @@ type Transfer={ids:readonly string[];mode:TransferMode;direct:boolean};
 type Notice={text:string;folderDelete?:TuFolderUndoTarget};
 type Controls={openMenu:(id:string)=>void;childOf:string|null;memoId:string|null;closeMemo:(id:string)=>void;
   removeFolder:(id:string,withTasks:boolean)=>Promise<boolean>;
-  beginSelect:()=>void;selecting:boolean;picking:boolean;selected:ReadonlySet<string>;moveGroup:(ids:readonly string[])=>void};
+  beginSelect:()=>void;selecting:boolean;picking:boolean;selected:ReadonlySet<string>;moveGroup:(ids:readonly string[])=>void;
+  /** A menu, move or progress sheet is open (the today-v4 + button hides). */
+  modal:boolean};
 const Context=createContext<Controls|null>(null);
 export function useOptionalTaskActions(){return useContext(Context);}
 export function useTaskActions(){const context=useContext(Context);if(!context)throw new Error('TaskActionsProvider');return context;}
@@ -122,12 +125,25 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
       {do_unit:'week' as const,do_date:addDays(startOfWeek(day),7)};
     setMenu(null);deliver({ids:[task.id],mode:'move',direct:false},{when});
   }
-  function chooseV4(action:MenuAction|'done'){
+  function chooseV4(action:MenuAction|'done'|'below'){
+    if(action==='below'){addBelow();return;}
     if(action!=='done'){choose(action);return;}
     if(!task || store.readOnly)return;
     const done=task.status!=='done';setMenu(null);
     void store.setDone(task.id,done,localToday()).then(()=>setMessage({text:done?'끝냈습니다.':'끝냄을 취소했습니다.'}),
       ()=>setError('저장하지 못했습니다. 다시 시도해 주세요.'));
+  }
+  // 아래에 할 일 추가: the same as pressing Enter at the end of the line (a new line under it, same day and folder,
+  // focused). Done inside the tap so the phone keyboard opens.
+  function addBelow(){
+    if(!task || store.readOnly)return;
+    const id=task.id;
+    flushSync(()=>setMenu(null));
+    const field=[...document.querySelectorAll<HTMLTextAreaElement>('textarea[data-tu-title="'+CSS.escape(id)+'"]')].find(el=>el.getClientRects().length);
+    if(!field){setError('이 줄을 찾지 못했습니다. 줄 끝에서 Enter를 눌러 주세요.');return;}
+    field.focus({preventScroll:true});
+    field.setSelectionRange(field.value.length,field.value.length);
+    field.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',code:'Enter',bubbles:true,cancelable:true}));
   }
   function toggle(id:string){setSelected(before=>{const next=new Set(before);if(!next.delete(id))next.add(id);return next;});}
   function capture(e:MouseEvent){
@@ -170,6 +186,7 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
       '진행률 '+amount+'%를 저장했습니다.');
   }
   return <Context.Provider value={{openMenu,childOf,memoId,removeFolder,closeMemo:id=>setMemo(old=>old===id?null:old),selecting,picking:!!transfer?.direct,selected,
+    modal:!!(menu||progress||transfer&&!transfer.direct),
     beginSelect:()=>{if(!store.readOnly){cancel();setSelecting(true);}},moveGroup:ids=>start(ids)}}>
     <div ref={scope} className={styles.scope} onClickCapture={capture} data-tu-selecting={selecting || undefined}
       data-tu-picking={transfer?.direct || undefined}

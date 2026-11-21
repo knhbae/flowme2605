@@ -201,7 +201,7 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
         const last = folders.reduce<string | null>((k, f) => k === null || k < f.sort_key ? f.sort_key : k, null);
         const sort_key = keyBetween(last, null, store.deviceId.slice(-2)) ?? (last || 'U');
         changePlace({...place(), folder_id: id}, {kind: 'folder.put', id, row: {title, sort_key}, opId: newOpId(), at: Date.now()});
-      }} close={() => { restoreFocus(); setShowBar(false); }} />}
+      }} close={() => { restoreFocus(); setShowBar(false); }} done={() => field.current?.blur()} />}
     {repeatDraft && <RuleEditor draft={repeatDraft} minDay={localToday()} close={()=>setRepeatDraft(null)}
       save={draft=>createFromLine(store,id,draft,keys.currentInput())}/>}
   </div>;

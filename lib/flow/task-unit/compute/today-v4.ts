@@ -35,56 +35,87 @@ export function previewFromAnswer(storage: KeyStore | undefined, owner: string, 
 // ---------- list rows ----------
 export type V4Row =
   | { kind: 'month'; key: string; month: string }
-  | { kind: 'period'; key: string; unit: PeriodUnit; date: string }
-  | { kind: 'day'; key: string; date: string; slim: boolean }
-  | { kind: 'empty'; key: string; from: string; to: string; days: string[]; expanded: boolean };
+  | { kind: 'period'; key: string; unit: PeriodUnit; date: string; current: boolean }
+  | { kind: 'day'; key: string; date: string };
 export type V4Plan = {
   /** First day of the list. Earlier days are never shown. */
   start: string; end: string; today: string;
   dayHasContent: (date: string) => boolean;
   periodHasContent: (unit: PeriodUnit, date: string) => boolean;
-  /** Days the person expanded from an empty run. */
-  expanded: ReadonlySet<string>;
 };
 // A year bucket stays under 그 밖. A month bucket comes before a week bucket on the same day.
 const PERIODS: readonly PeriodUnit[] = ['month', 'week'];
+// The periods holding today sit right under today's block, week first.
+const CURRENT: readonly PeriodUnit[] = ['week', 'month'];
 /**
- * One header row per day, from the start day on. Consecutive empty days collapse into one row,
- * a month divider appears where the month changes, and a period bucket comes just before its first day.
- * A period that already began (this week, this month) is not in the list; the top-bar buttons show it.
+ * Today and tomorrow always show (and the start day, when the list was opened at an earlier day). Any other day
+ * shows only when it has something in it; empty days are left out entirely. A month divider sits only between
+ * two shown rows of different months. A later period bucket comes just before its first day, and this week's and
+ * this month's buckets come right under today; each only when it has something in it.
  */
 export function planV4Rows(plan: V4Plan): V4Row[] {
   const rows: V4Row[] = [];
-  let run: string[] = [];
+  const tomorrow = addDays(plan.today, 1);
   let month = '';
-  const flush = () => {
-    if (!run.length) return;
-    const days = run;
-    run = [];
-    const expanded = days.some(d => plan.expanded.has(d));
-    rows.push({ kind: 'empty', key: 'empty/' + days[0], from: days[0], to: days[days.length - 1], days, expanded });
-    if (expanded) for (const date of days) rows.push({ kind: 'day', key: 'day/' + date, date, slim: true });
+  const push = (row: V4Row, m: string) => {
+    if (month && m !== month) rows.push({ kind: 'month', key: 'month/' + m, month: m + '-01' });
+    month = m;
+    rows.push(row);
   };
   for (let date = plan.start; date <= plan.end; date = addDays(date, 1)) {
     const m = date.slice(0, 7);
-    if (month && m !== month) { flush(); rows.push({ kind: 'month', key: 'month/' + m, month: m + '-01' }); }
-    month = m;
     for (const unit of PERIODS) {
-      if (date > plan.start && periodStart(unit, date) === date && plan.periodHasContent(unit, date)) {
-        flush(); rows.push({ kind: 'period', key: unit + '/' + date, unit, date });
-      }
+      if (date > plan.start && periodStart(unit, date) === date && periodStart(unit, plan.today) !== date && plan.periodHasContent(unit, date))
+        push({ kind: 'period', key: unit + '/' + date, unit, date, current: false }, m);
     }
-    if (date === plan.today || date === plan.start || plan.dayHasContent(date)) {
-      flush(); rows.push({ kind: 'day', key: 'day/' + date, date, slim: false });
-    } else run.push(date);
+    if (date === plan.today || date === tomorrow || date === plan.start || plan.dayHasContent(date))
+      push({ kind: 'day', key: 'day/' + date, date }, m);
+    if (date === plan.today) for (const unit of CURRENT) {
+      const first = periodStart(unit, date);
+      if (plan.periodHasContent(unit, first)) push({ kind: 'period', key: unit + '/' + first, unit, date: first, current: true }, m);
+    }
   }
-  flush();
   return rows;
 }
-/** "24–27" within a month, or one day number. */
-export function emptyRunLabel(from: string, to: string) {
-  const a = Number(from.slice(8)), b = Number(to.slice(8));
-  return from === to ? String(a) : a + '–' + b;
+
+// ---------- past days ----------
+type PastRow = Pick<TuTask, 'id' | 'title' | 'status' | 'parent_id' | 'deleted_at' | 'do_unit' | 'do_date' | 'sort_key'>;
+export type PastDay<T extends PastRow> = { date: string; tasks: T[]; done: number };
+/** Days shown per page of the past view. */
+export const PAST_PAGE_DAYS = 7;
+/** Tasks on a day before today, top-level only. */
+function pastTask(row: PastRow, today: string) {
+  return !row.deleted_at && !row.parent_id && row.do_unit === 'day' && !!row.do_date && row.do_date < today;
+}
+/** Done tasks on days before today. */
+export function pastDoneCount(rows: readonly PastRow[], today: string) {
+  let n = 0;
+  for (const row of rows) if (pastTask(row, today) && row.status === 'done') n++;
+  return n;
+}
+/**
+ * The past view: days before today that have tasks, newest first, `pages` pages of PAST_PAGE_DAYS days.
+ * `more` is the newest day the next page would start from (shown as "M월 D일 이전 더 보기"), or null when nothing is left.
+ */
+export function pastPage<T extends PastRow>(rows: readonly T[], today: string, pages: number, perPage = PAST_PAGE_DAYS) {
+  const byDay = new Map<string, T[]>();
+  for (const row of rows) if (pastTask(row, today)) {
+    const list = byDay.get(row.do_date!);
+    if (list) list.push(row); else byDay.set(row.do_date!, [row]);
+  }
+  const dates = [...byDay.keys()].sort((a, b) => b.localeCompare(a));
+  const shown = dates.slice(0, Math.max(1, pages) * perPage);
+  const days: PastDay<T>[] = shown.map(date => {
+    const tasks = byDay.get(date)!.sort((a, b) => a.sort_key < b.sort_key ? -1 : a.sort_key > b.sort_key ? 1 : a.id.localeCompare(b.id));
+    return { date, tasks, done: tasks.filter(t => t.status === 'done').length };
+  });
+  const more = dates.length > shown.length ? addDays(shown[shown.length - 1], -1) : null;
+  return { days, more };
+}
+/** "3개 끝냄" when all are done, a plain "2개" when none are (some may be skipped), otherwise "2개 중 1개 끝냄". */
+export function pastDayMeta(day: { tasks: readonly unknown[]; done: number }) {
+  if (day.done === day.tasks.length) return day.done + '개 끝냄';
+  return day.done ? day.tasks.length + '개 중 ' + day.done + '개 끝냄' : day.tasks.length + '개';
 }
 /** "· 23~29일" for a week, "· 12월" for a month. */
 export function periodRangeLabel(unit: PeriodUnit, date: string) {

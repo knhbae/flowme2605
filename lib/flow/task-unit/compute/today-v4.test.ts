@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { addDays } from './dates';
 import {
-  archiveLineContext, dateFromHeader, isTaskLine, emptyRunLabel, existingTask, isSimilarTitle, lineTitle, periodRangeLabel, planV4Rows,
+  archiveLineContext, dateFromHeader, isTaskLine, existingTask, pastDayMeta, pastDoneCount, pastPage, isSimilarTitle, lineTitle, periodRangeLabel, planV4Rows,
   newlyDone, previewFromAnswer, previewFromSettings, recommendReview, settlingLines, rememberedPreview, rememberPreview, shouldFoldDone, similarOpenTask, splitDoneLines, titleKey,
   type V4Row,
 } from './today-v4';
@@ -12,9 +12,8 @@ import type { TuTask } from '../model/types';
 const task = (id: string, status: TuTask['status'] = 'open', extra: Partial<TuTask> = {}) =>
   ({ id, title: id, status, parent_id: null, folder_id: null, deleted_at: null, do_unit: 'day', do_date: '2026-11-21', ...extra }) as TuTask;
 const line = (id: string, status: TuTask['status'], depth = 0): TuTaskLine => ({ task: task(id, status), depth });
-const brief = (rows: V4Row[]) => rows.map(r => r.kind === 'day' ? (r.slim ? 's' : 'd') + r.date.slice(8)
-  : r.kind === 'empty' ? 'e' + r.from.slice(8) + '-' + r.to.slice(8) + (r.expanded ? '+' : '')
-  : r.kind === 'month' ? 'm' + r.month.slice(5, 7) : 'p' + r.unit[0] + r.date.slice(5));
+const brief = (rows: V4Row[]) => rows.map(r => r.kind === 'day' ? 'd' + r.date.slice(8)
+  : r.kind === 'month' ? 'm' + r.month.slice(5, 7) : (r.current ? 'c' : 'p') + r.unit[0] + r.date.slice(5));
 
 test('V4 gate reads only the exact today-v4 value', () => {
   assert.equal(previewFromSettings({ ui_preview: 'today-v4' }), true);
@@ -32,48 +31,78 @@ test('V4 gate reads only the exact today-v4 value', () => {
   assert.equal(rememberedPreview(broken, 'owner-a'), false);
 });
 
-test('V4 rows: one header per day from today, empty days collapse, month divider where the month changes', () => {
+test('V4 rows: today and tomorrow always show, later days only with content, month divider between shown days', () => {
   // 2026-11-21 is a Saturday.
-  const content = new Set(['2026-11-22', '2026-11-23', '2026-11-28', '2026-12-01', '2026-12-05', '2026-12-06']);
+  const content = new Set(['2026-11-25', '2026-11-28', '2026-12-01', '2026-12-05']);
   const rows = planV4Rows({ start: '2026-11-21', end: '2026-12-06', today: '2026-11-21', dayHasContent: d => content.has(d),
-    periodHasContent: (unit, date) => unit === 'week' && date === '2026-11-23', expanded: new Set() });
-  assert.deepEqual(brief(rows), ['d21', 'd22', 'pw11-23', 'd23', 'e24-27', 'd28', 'e29-30', 'm12', 'd01', 'e02-04', 'd05', 'd06']);
-  const dates = rows.flatMap(r => r.kind === 'day' ? [r.date] : r.kind === 'empty' ? r.days : []);
+    periodHasContent: (unit, date) => unit === 'week' && date === '2026-11-23' });
+  assert.deepEqual(brief(rows), ['d21', 'd22', 'pw11-23', 'd25', 'd28', 'm12', 'd01', 'd05']);
+  const dates = rows.flatMap(r => r.kind === 'day' ? [r.date] : []);
   assert.equal(new Set(dates).size, dates.length, 'each date appears once');
   assert.ok(dates.every(d => d >= '2026-11-21'), 'past days are never listed');
-  assert.equal(emptyRunLabel('2026-11-24', '2026-11-27'), '24–27');
-  assert.equal(emptyRunLabel('2026-11-29', '2026-11-29'), '29');
+  assert.ok(!rows.some(r => (r.kind as string) === 'empty'), 'no folded empty rows');
+  // Nothing anywhere: still today and tomorrow, nothing else.
+  assert.deepEqual(brief(planV4Rows({ start: '2026-11-21', end: '2026-12-31', today: '2026-11-21', dayHasContent: () => false, periodHasContent: () => false })), ['d21', 'd22']);
+  // Tomorrow in the next month: the divider sits between today and tomorrow.
+  assert.deepEqual(brief(planV4Rows({ start: '2026-11-30', end: '2026-12-03', today: '2026-11-30', dayHasContent: () => false, periodHasContent: () => false })), ['d30', 'm12', 'd01']);
+  // A month with no shown day gets no divider.
+  assert.deepEqual(brief(planV4Rows({ start: '2026-11-21', end: '2027-01-10', today: '2026-11-21', dayHasContent: d => d === '2027-01-05', periodHasContent: () => false })), ['d21', 'd22', 'm01', 'd05']);
   assert.equal(periodRangeLabel('week', '2026-11-23'), '23~29일');
   assert.equal(periodRangeLabel('week', '2026-11-30'), '11월 30일~12월 6일');
 });
 
-test('V4 rows: today always shows, an expanded empty run lists slim days, a written day splits the run', () => {
-  const base = { start: '2026-11-21', end: '2026-11-27', today: '2026-11-21', periodHasContent: () => false };
-  assert.deepEqual(brief(planV4Rows({ ...base, dayHasContent: () => false, expanded: new Set() })), ['d21', 'e22-27']);
-  assert.deepEqual(brief(planV4Rows({ ...base, dayHasContent: () => false, expanded: new Set(['2026-11-24']) })),
-    ['d21', 'e22-27+', 's22', 's23', 's24', 's25', 's26', 's27']);
-  assert.deepEqual(brief(planV4Rows({ ...base, dayHasContent: d => d === '2026-11-25', expanded: new Set(['2026-11-24']) })),
-    ['d21', 'e22-24+', 's22', 's23', 's24', 'd25', 'e26-27']);
+test('V4 rows: an earlier start day shows; days in between only with content', () => {
+  const rows = planV4Rows({ start: '2026-11-15', end: '2026-11-24', today: '2026-11-21', dayHasContent: d => d === '2026-11-18', periodHasContent: () => false });
+  assert.deepEqual(brief(rows), ['d15', 'd18', 'd21', 'd22']);
 });
 
-test('V4 rows: future period buckets sit just before their first day; begun periods and years stay out of the list', () => {
-  const rows = planV4Rows({ start: '2026-11-25', end: '2026-12-02', today: '2026-11-25', dayHasContent: () => false, expanded: new Set(),
+test('V4 rows: this week and this month sit right under today; later buckets before their first day; years stay out', () => {
+  const rows = planV4Rows({ start: '2026-11-25', end: '2026-12-02', today: '2026-11-25', dayHasContent: () => false,
     periodHasContent: (unit, date) => (unit === 'week' && (date === '2026-11-23' || date === '2026-11-30')) || (unit === 'month' && date === '2026-11-01') || (unit === 'month' && date === '2026-12-01') });
-  assert.deepEqual(brief(rows), ['d25', 'e26-29', 'pw11-30', 'e30-30', 'm12', 'pm12-01', 'e01-02']);
-  // A week that begins today is already this week: top-bar button, so today stays the first row.
-  const monday = planV4Rows({ start: '2026-11-23', end: '2026-11-24', today: '2026-11-23', dayHasContent: () => false, expanded: new Set(), periodHasContent: () => true });
-  assert.deepEqual(brief(monday), ['d23', 'e24-24']);
-  // 2026-12-01 is a Tuesday; on 2027-02-01 (a Monday) the month bucket comes before the week bucket.
-  const both = planV4Rows({ start: '2027-01-31', end: '2027-02-01', today: '2027-01-31', dayHasContent: () => false, expanded: new Set(), periodHasContent: () => true });
-  assert.deepEqual(brief(both), ['d31', 'm02', 'pm02-01', 'pw02-01', 'e01-01']);
-  const year = planV4Rows({ start: '2026-12-31', end: '2027-01-01', today: '2026-12-31', dayHasContent: () => false, expanded: new Set(), periodHasContent: u => u === 'year' });
-  assert.deepEqual(brief(year), ['d31', 'm01', 'e01-01']);
+  assert.deepEqual(brief(rows), ['d25', 'cw11-23', 'cm11-01', 'd26', 'pw11-30', 'm12', 'pm12-01']);
+  // A week that begins today is this week: under today, not before it.
+  const monday = planV4Rows({ start: '2026-11-23', end: '2026-11-24', today: '2026-11-23', dayHasContent: () => false, periodHasContent: () => true });
+  assert.deepEqual(brief(monday), ['d23', 'cw11-23', 'cm11-01', 'd24']);
+  // Empty current buckets do not show.
+  const none = planV4Rows({ start: '2026-11-23', end: '2026-11-24', today: '2026-11-23', dayHasContent: () => false, periodHasContent: () => false });
+  assert.deepEqual(brief(none), ['d23', 'd24']);
+  // On 2027-02-01 (a Monday) a later month bucket comes before the week bucket, after the divider.
+  const both = planV4Rows({ start: '2027-01-31', end: '2027-02-01', today: '2027-01-31', dayHasContent: () => false, periodHasContent: (u, d) => d === '2027-02-01' });
+  assert.deepEqual(brief(both), ['d31', 'm02', 'pm02-01', 'pw02-01', 'd01']);
+  const year = planV4Rows({ start: '2026-12-31', end: '2027-01-01', today: '2026-12-31', dayHasContent: () => false, periodHasContent: u => u === 'year' });
+  assert.deepEqual(brief(year), ['d31', 'm01', 'd01']);
 });
 
 test('V4 rows stay linear for a long window', () => {
   const start = '2026-11-21', end = addDays(start, 400);
-  const rows = planV4Rows({ start, end, today: start, dayHasContent: d => d.endsWith('5'), periodHasContent: () => false, expanded: new Set() });
-  assert.equal(rows.filter(r => r.kind === 'day').length, 1 + 40);
+  const rows = planV4Rows({ start, end, today: start, dayHasContent: d => d.endsWith('5'), periodHasContent: () => false });
+  assert.equal(rows.filter(r => r.kind === 'day').length, 2 + 40);
+});
+
+test('past view: newest day first, top-level day tasks before today, paged by days', () => {
+  const t = (id: string, date: string, status: TuTask['status'] = 'done', extra: Partial<TuTask> = {}) =>
+    task(id, status, { do_date: date, sort_key: id, ...extra });
+  const rows = [
+    t('a', '2026-11-20'), t('b', '2026-11-20', 'open'), t('c', '2026-11-19'), t('d', '2026-11-18', 'skipped'),
+    t('e', '2026-11-16'), t('f', '2026-11-10'), t('g', '2026-11-01'),
+    t('today', '2026-11-21'), t('child', '2026-11-20', 'done', { parent_id: 'a' }), t('gone', '2026-11-20', 'done', { deleted_at: 'x' }),
+    t('week', '2026-11-16', 'done', { do_unit: 'week' }), t('none', '2026-11-20', 'open', { do_unit: 'none', do_date: null }),
+  ];
+  const first = pastPage(rows, '2026-11-21', 1, 3);
+  assert.deepEqual(first.days.map(d => d.date), ['2026-11-20', '2026-11-19', '2026-11-18']);
+  assert.deepEqual(first.days[0].tasks.map(r => r.id), ['a', 'b']);
+  assert.equal(first.more, '2026-11-17', 'the next page starts the day before the oldest shown');
+  assert.equal(pastDayMeta(first.days[0]), '2개 중 1개 끝냄');
+  assert.equal(pastDayMeta(first.days[1]), '1개 끝냄');
+  assert.equal(pastDayMeta(first.days[2]), '1개', 'none done (a skipped task is not done): a plain count');
+  const second = pastPage(rows, '2026-11-21', 2, 3);
+  assert.deepEqual(second.days.map(d => d.date), ['2026-11-20', '2026-11-19', '2026-11-18', '2026-11-16', '2026-11-10', '2026-11-01']);
+  assert.equal(second.more, null, 'nothing left');
+  assert.equal(pastPage(rows, '2026-11-21', 3, 3).days.length, 6);
+  assert.deepEqual(pastPage([], '2026-11-21', 1).days, []);
+  assert.equal(pastDoneCount(rows, '2026-11-21'), 5, 'done, top-level, day tasks before today');
+  // Exactly one full page: no "more" row.
+  assert.equal(pastPage(rows.slice(0, 4), '2026-11-21', 1, 3).more, null);
 });
 
 test('done folding: three or more done tasks fold, their subtasks move with them, order is kept', () => {

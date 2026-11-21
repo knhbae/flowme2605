@@ -3,7 +3,8 @@ import { useWorkspaceTasks } from '../use-workspace-tasks';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { flushSync } from 'react-dom';
 import { addDays, localToday, startOfWeek } from '../../../../lib/flow/task-unit/compute/dates';
-import { buildTaskBlocks, extendWindow, todayWindow } from '../../../../lib/flow/task-unit/compute/today-window';
+import { blockKey, buildTaskBlocks, extendWindow, todayWindow } from '../../../../lib/flow/task-unit/compute/today-window';
+import { pastDoneCount } from '../../../../lib/flow/task-unit/compute/today-v4';
 import { calendarIndex, getBlock, periodStart, rootCount, shortDayWithWeekday, todayPeriodLabel, type PeriodUnit } from '../../../../lib/flow/task-unit/compute/workspace';
 import { activeHeldOps, type TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuConflict, TuDayRecord } from '../../../../lib/flow/task-unit/model/types';
@@ -32,6 +33,8 @@ import { useFlows } from '../flows/FlowContext';
 import { upcomingFlows,pausedFolders,visibleTasks } from '../flows/run-model';
 import { preserveAnchor, scrollToDay } from './scroll-anchor';
 import { V4Days } from './V4Days';
+import { PastDays } from './PastDays';
+import { FolderForm } from '../folders/FolderForm';
 import { PreviewContext } from './preview-context';
 import styles from './TuToday.module.css';
 import v4 from './TuTodayV4.module.css';
@@ -110,6 +113,16 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
   const [anchor,setAnchor]=useState(today);
   // today-v4: the list starts at today unless the person asked for an earlier day; midnight moves it on.
   const [v4Past,setV4Past]=useState<string|null>(null);
+  // today-v4: the past-days view (a page inside 오늘), the + button's sheet, and its 새 폴더 form.
+  const [past,setPast]=useState(false),[fab,setFab]=useState(false),[newFolder,setNewFolder]=useState(false);
+  const [typing,setTyping]=useState(false);
+  const v4Write=useRef<((key:string)=>void)|null>(null);
+  useEffect(()=>{
+    if(!preview)return;
+    const check=()=>setTimeout(()=>{const a=document.activeElement;setTyping(!!a && (a instanceof HTMLTextAreaElement || a instanceof HTMLInputElement) && !!app.current?.contains(a));},0);
+    document.addEventListener('focusin',check);document.addEventListener('focusout',check);
+    return ()=>{document.removeEventListener('focusin',check);document.removeEventListener('focusout',check);};
+  },[preview]);
   useEffect(()=>{
     const tablet=matchMedia('(min-width: 700px)'),pc=matchMedia('(min-width: 1100px)');
     const update=()=>{setWide(tablet.matches);setDesktop(pc.matches);};
@@ -135,6 +148,14 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
   const display=useMemo(()=>pin?tasks.map(row=>row.id===pin.id?{...row,...pin.group,sort_key:pin.sort_key??row.sort_key}:row):tasks,[tasks,pin]);
   const native=useMemo(()=>buildTaskBlocks(paused.size?(pin?allTasks.map(row=>row.id===pin.id?{...row,...pin.group,sort_key:pin.sort_key??row.sort_key}:row):allTasks):display,folders),[allTasks,display,folders,paused,pin]);
   const projected=useMemo(()=>buildTaskBlocks(display,folders,today),[display,folders,today]);
+  // today-v4 hides empty days, so a later task must not wait for scrolling: the list reaches the last dated task (up to two years).
+  const v4End=useMemo(()=>{
+    if(!preview)return range.to;
+    let last=range.to;const cap=addDays(today,730);
+    for(const row of display)if(!row.deleted_at && row.do_date && row.do_date>last && row.do_date<=cap)last=row.do_date;
+    return last;
+  },[preview,display,range.to,today]);
+  const pastDone=useMemo(()=>preview?pastDoneCount(tasks,today):0,[preview,tasks,today]);
   const history=useMemo(()=>{
     const map=new Map<string,{title:string;record:TuDayRecord}[]>();
     for(const row of tasks)if(!row.deleted_at)for(const record of store.getDayRecords(row.id)){
@@ -180,20 +201,33 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     .filter(row=>row.unit==='day' && row.status==='open' && row.title.trim()).length:0,[tab,today,repeats,occurrences]);
   const remainingToday=repeatsOpenToday+(calendar.days.get(today)?.filter(row=>row.status==='open' && row.title.trim()).length??0);
   function jump(date:string) {
-    setTab('today');setPanel(null);setAnchor(date);setViewDay(date);setV4Past(date<today?date:null);
+    setTab('today');setPanel(null);setPast(false);setAnchor(date);setViewDay(date);setV4Past(date<today?date:null);
     const outside=date<range.from || date>range.to;
     if(outside)setRange(todayWindow(date));
     if(view.current && !outside)scrollToDay(view.current,date);
   }
   useLayoutEffect(()=>{
-    if(tab==='today' && view.current){scrollToDay(view.current,anchor);initialized.current=true;}
-  },[tab,anchor]);
+    if(tab==='today' && view.current){
+      // today-v4: the list opens at its top (the 지난 날 보기 row, then today).
+      if(preview && anchor===today)view.current.scrollTop=0;else scrollToDay(view.current,anchor);
+      initialized.current=true;}
+  },[tab,anchor,past]);
   function navigate(next:Tab) {
     if(next==='today'){jump(today);return;}
-    setPanel(null);setTab(next);
+    setPanel(null);setTab(next);setPast(false);
     if(next==='folders' && tab==='folders')setFolderId(null);
   }
   const openFolder=useCallback((id:string|null)=>{setFolderId(id);setTab('folders');},[]);
+  // + → 할 일 쓰기: today's write line; on a folder page, that folder's line for today. Focus inside the tap (phone keyboard).
+  function writeNew(){
+    setFab(false);
+    if(tab==='folders' && folderId){
+      const field=app.current?.querySelector<HTMLTextAreaElement>('[data-tu-unit="day"][data-tu-date="'+today+'"][data-tu-folder-id="'+CSS.escape(folderId)+'"] textarea[data-tu-blank="true"]');
+      if(field){field.focus();field.scrollIntoView({block:'nearest'});return;}
+    }
+    flushSync(()=>{setSheet(null);setSettings(false);setPanel(null);setPast(false);setTab('today');setV4Past(null);setAnchor(today);setViewDay(today);});
+    v4Write.current?.(blockKey('day',today));
+  }
   function go(target:DailyTarget){
     setSheet(null);setSettings(false);
     if(target.kind==='folder')openFolder(target.id);
@@ -272,7 +306,11 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
         <FolderIcon icon={row.icon} color={row.color} size={18}/>{row.title}</button>)}</div>
       <button type="button" className={styles.railSettings} onClick={()=>setSettings(true)}>설정</button></nav>
     <div className={styles.mainPane} data-tu-pane="">
-      {preview?<header className={v4.top}>
+      {preview && tab==='today' && past?<header className={v4.top}>
+        <div className={v4.r1}><button type="button" className={v4.back} onClick={()=>setPast(false)}>‹ 오늘</button>
+          <div className={v4.save}><SaveBadge store={store} open={saveOpen} setOpen={setSaveOpen}/></div></div>
+        <div className={v4.pastTitle2}><h1>지난 날</h1><span>최근 날부터</span></div>
+      </header>:preview?<header className={v4.top}>
         <div className={v4.r1}>
           <button type="button" className={v4.title} onClick={()=>navigate(tab)}>{tabs[tab]}</button>
           {tab==='today' && <span className={v4.mon}>· {Number(viewDay.slice(5,7))}월</span>}
@@ -298,12 +336,17 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
       {syncVisible && <p role="status" className={styles.syncNotice}>{syncNotice.kind==='folder-removed'?'폴더가 삭제되어 할 일을 폴더 없이 저장했습니다.':syncNotice.kind==='revived'?'다른 기기에서 지웠던 할 일입니다.':'다른 기기에서 나중에 고친 값을 남겼습니다.'}
         <button type="button" onClick={()=>setNoticeSeen(syncNotice.id)}>닫기</button></p>}
       {!preview && !store.readOnly && !actions.selecting && !actions.picking && <div className={styles.selectTools}><button type="button" onClick={actions.beginSelect}>여러 줄 고르기</button></div>}
-      {tab==='today' && <>{(!desktop || editingDrawer) && panel && <section className={styles.periodDrawer} data-tu-pane="" aria-label="기간 목록"
+      {tab==='today' && preview && past && <PastDays store={store} tasks={tasks} today={today} overdue={overdue.total}
+        openOverdue={()=>{setPast(false);setPanel('overdue');}}/>}
+      {tab==='today' && !(preview && past) && <>{(!desktop || editingDrawer) && panel && <section className={styles.periodDrawer} data-tu-pane="" aria-label="기간 목록"
         onFocusCapture={e=>setEditingDrawer(e.target instanceof HTMLTextAreaElement)}
         onBlurCapture={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node|null))setEditingDrawer(false);}}>
         {panel==='overdue'?<OverduePanel store={store} today={today} model={overdue}/>:panel==='week'?weekDetails():panel==='month'?periodPanel('month'):<>{periodPanel('year')}{render(none)}</>}</section>}
         <div ref={view} className={styles.viewport} data-tu-scroll="days" onScroll={extend}>
-          {preview?<V4Days today={today} start={v4Past && v4Past<today?v4Past:today} end={range.to} blocks={projected} render={render}
+          {preview && <button type="button" className={v4.pastRow0} data-v4-row="past" onClick={()=>setPast(true)}>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.3-5.6"/><path d="M4 4v4h4"/><path d="M12 8v4l3 2"/></svg>
+            <b>지난 날 보기 ›</b><span>어제까지 끝낸 일 {pastDone}개</span></button>}
+          {preview?<V4Days today={today} start={v4Past && v4Past<today?v4Past:today} end={v4End} repeatEnd={range.to} control={v4Write} blocks={projected} render={render}
             repeats={repeats} occurrences={occurrences} paused={paused} memoDays={memosByDay} remainingToday={remainingToday} pinned={anchor}
             dayOptions={date=>({history:history.get(date),before:date===today&&nextFlows.length>0?<FlowHints rows={nextFlows} go={go}/>:null})}/>:
           fixedDays.map(date=><Fragment key={date}>{(['year','month','week'] as const).filter(unit=>periodStart(unit,date)===date).map(unit=>
@@ -322,6 +365,16 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
       {desktop && overdue.total>0 && <OverduePanel store={store} today={today} model={overdue}/>}{weekDetails()}{periodPanel('month')}{(desktop || editingLongPeriod) && <div data-tu-long-periods="">{periodPanel('year')}{render(none)}</div>}
     </aside>}
     <nav className={styles.bottomNav} aria-label="탭">{nav()}</nav>
+    {preview && !store.readOnly && !typing && !actions.modal && !actions.selecting && !actions.picking && !settings && !sheet && !saveOpen && !conflict && !newFolder &&
+      <button type="button" className={v4.fab} data-open={fab||undefined} aria-label={fab?'닫기':'새로 만들기'} aria-expanded={fab} onClick={()=>setFab(!fab)}><span aria-hidden="true">+</span></button>}
+    {preview && fab && <div className={styles.overlay+' '+v4.fabScrim} onClick={()=>setFab(false)}>
+      <section className={styles.sheet+' '+v4.fabSheet} role="dialog" aria-label="새로 만들기" onClick={e=>e.stopPropagation()}>
+        <button type="button" onClick={writeNew}><span className={v4.bi}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg></span>
+          <span><b>할 일 쓰기</b><small>{tab==='folders' && folderId?'이 폴더의 오늘에 씁니다.':'오늘에 씁니다. 날짜는 쓰면서 바꿀 수 있습니다.'}</small></span></button>
+        <button type="button" onClick={()=>{setFab(false);setNewFolder(true);}}><span className={v4.bi}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/><path d="M12 11v5M9.5 13.5h5"/></svg></span>
+          <span><b>새 폴더</b><small>이름을 정하고 바로 만듭니다.</small></span></button>
+      </section></div>}
+    {preview && newFolder && <FolderForm store={store} open={id=>{setNewFolder(false);openFolder(id);}} close={()=>setNewFolder(false)}/>}
     {conflict && <ConflictPick store={store} conflict={conflict} close={()=>setConflictId(null)}/>}
     {sheet==='search' && <SearchSheet store={store} go={go} close={()=>setSheet(null)}/>}
     {sheet==='completed' && <CompletedSheet store={store} today={today} go={go} close={()=>setSheet(null)}/>}
