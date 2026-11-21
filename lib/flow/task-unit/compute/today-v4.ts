@@ -18,6 +18,17 @@ export function rememberPreview(storage: KeyStore | undefined, owner: string, on
 export function rememberedPreview(storage: KeyStore | undefined, owner: string): boolean {
   try { return storage?.getItem(cacheKey(owner)) === UI_PREVIEW_TODAY_V4; } catch { return false; }
 }
+export type PreviewAnswer = { kind: 'settings'; settings: TuJsonObject | null | undefined } | { kind: 'unreachable' };
+/**
+ * The server decides whenever it answers; the remembered copy is used only when the server cannot be reached.
+ * Any answer without the flag clears the copy.
+ */
+export function previewFromAnswer(storage: KeyStore | undefined, owner: string, answer: PreviewAnswer): boolean {
+  if (answer.kind === 'unreachable') return rememberedPreview(storage, owner);
+  const on = previewFromSettings(answer.settings);
+  rememberPreview(storage, owner, on);
+  return on;
+}
 
 // ---------- list rows ----------
 export type V4Row =
@@ -77,7 +88,9 @@ export function emptyRunLabel(from: string, to: string) {
 export function periodRangeLabel(unit: PeriodUnit, date: string) {
   if (unit === 'week') {
     const end = addDays(date, 6);
-    return Number(date.slice(8)) + '~' + (end.slice(0, 7) === date.slice(0, 7) ? Number(end.slice(8)) + '일' : Number(end.slice(5, 7)) + '월 ' + Number(end.slice(8)) + '일');
+    if (end.slice(0, 7) === date.slice(0, 7)) return Number(date.slice(8)) + '~' + Number(end.slice(8)) + '일';
+    const md = (d: string) => Number(d.slice(5, 7)) + '월 ' + Number(d.slice(8)) + '일';
+    return md(date) + '~' + md(end);
   }
   if (unit === 'month') return Number(date.slice(5, 7)) + '월';
   return date.slice(0, 4) + '년';
@@ -103,6 +116,20 @@ export function doneRootCount(groups: readonly (readonly TuTaskLine[])[]) {
 /** A day folds its done tasks into one row only from three done tasks on. */
 export function shouldFoldDone(groups: readonly (readonly TuTaskLine[])[]) {
   return doneRootCount(groups) >= DONE_FOLD_MIN;
+}
+/** How long a line just marked done stays in place before the day folds (spec 2.9 "자리 정리"). */
+export const DONE_SETTLE_MS = 3000;
+/**
+ * Lines marked done a moment ago count as open until the day settles, so nothing moves under the finger.
+ * Lines that were already done when first seen never settle.
+ */
+export function settlingLines<T extends TuTaskLine>(groups: readonly (readonly T[])[], settling: ReadonlySet<string>): T[][] {
+  if (!settling.size) return groups.map(g => [...g]);
+  return groups.map(g => g.map(l => settling.has(l.task.id) && l.task.status === 'done' ? { ...l, task: { ...l.task, status: 'open' as const } } : l));
+}
+/** Ids that just turned done (open before, done now). */
+export function newlyDone(before: ReadonlyMap<string, string>, lines: readonly TuTaskLine[]) {
+  return lines.filter(l => !l.depth && l.task.status === 'done' && before.get(l.task.id) === 'open').map(l => l.task.id);
 }
 
 // ---------- similar titles ----------
@@ -202,13 +229,11 @@ export function existingTask<T extends ExistingRow>(rows: readonly T[], title: s
   if (!title) return null;
   return rows.find(row => !row.deleted_at && sameText(row.title, title) && (!date || row.do_date === date)) ?? null;
 }
-export type ReviewRecommendation = { kind: 'keep' } | { kind: 'day'; day: string } | null;
+export type ReviewRecommendation = { kind: 'keep' } | null;
 /**
- * Keep the old line when the task already exists. Otherwise only a checkbox task line with a known day is put on that day;
- * anything else has no recommendation and waits for the person.
+ * Only 그대로 두기, and only when the same task is already in the new screen. A day choice is never recommended:
+ * the server turns it into a day memo when the line has no linked task, which its label would not say.
  */
-export function recommendReview(exists: boolean, date: string | null, taskLine: boolean): ReviewRecommendation {
-  if (exists) return { kind: 'keep' };
-  if (date && taskLine) return { kind: 'day', day: date };
-  return null;
+export function recommendReview(exists: boolean): ReviewRecommendation {
+  return exists ? { kind: 'keep' } : null;
 }

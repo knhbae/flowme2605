@@ -14,7 +14,7 @@ import { acceptOpen } from '../../../lib/flow/task-unit/store/sender';
 import { ReturnedRecovery } from './migration/ReturnedRecovery';
 import type { MigrationRequest } from '../../../lib/flow/task-unit/migration/session';
 import { CannotReachServer, createTuEndpointTransport,createTuTransport,tuOpenTimeoutMs,withDeadline } from './tu-transport';
-import { previewFromSettings,rememberedPreview,rememberPreview } from '../../../lib/flow/task-unit/compute/today-v4';
+import { previewFromAnswer,rememberedPreview } from '../../../lib/flow/task-unit/compute/today-v4';
 import { TuToday } from './today/TuToday';
 import { FlowProvider } from './flows/FlowProvider';
 import type { FlowTransport,ShareBase } from './flows/FlowContext';
@@ -111,9 +111,11 @@ export function TuApp({config,migration=false,flows=false,accountDeletion=false,
         if (!isTuOpenResult(result)) throw new Error('invalid-open');
         if (!result.ok) {
           if (result.reason === 'unavailable') throw new CannotReachServer();
+          previewFromAnswer(localStore(),id,{kind:'settings',settings:null});
           setScreen({owner:id,kind:result.reason === 'not-enabled' ? 'closed' : result.reason === 'origin-denied' || result.reason === 'signing-config' ? 'settings' : 'failed'});
           return;
         }
+        preview=previewFromAnswer(localStore(),id,{kind:'settings',settings:result.value.settings});
         if (!result.value.exists || result.value.state !== 'moved') {
           if(result.value.state==='returned'){
             // Persist only the server's explicit mode. Never open a sending store to recover this device's writing.
@@ -129,7 +131,6 @@ export function TuApp({config,migration=false,flows=false,accountDeletion=false,
           if (!canceled()) setScreen({owner:id,kind:'eligible'});
           return;
         }
-        preview=previewFromSettings(result.value.settings);rememberPreview(localStore(),id,preview);
         store = await createTuStore({owner:id,open:result.value,transport});
       } catch (error) {
         if (canceled()) return;
@@ -140,7 +141,7 @@ export function TuApp({config,migration=false,flows=false,accountDeletion=false,
           }}finally{db.close();}
         }catch{/* A writable offline store can still use its in-memory fallback. */}
         if(canceled())return;
-        preview=rememberedPreview(localStore(),id);
+        preview=previewFromAnswer(localStore(),id,{kind:'unreachable'});
         store = await createTuStore({owner:id,transport});
       }
       if (canceled()) { store.close(); return; }
@@ -155,6 +156,22 @@ export function TuApp({config,migration=false,flows=false,accountDeletion=false,
     void start().catch(() => { if (!canceled()) setScreen({owner:id,kind:'failed'}); });
     return () => { controller.abort(); watch?.(); active?.close();if(liveStore.current?.owner===id)liveStore.current=null; };
   }, [config,owner,retry,migration]);
+  // today-v4 preview on the migration pages: an account that never had the flag renders exactly as before, with no extra
+  // request. One with a remembered flag asks the server first; the copy serves only when the server cannot be reached.
+  const remembered=!!(migration&&owner&&config&&rememberedPreview(localStore(),owner));
+  const [migrationPreview,setMigrationPreview]=useState<{owner:string;on:boolean}|null>(null);
+  useEffect(()=>{
+    if(!remembered||!owner||!config)return;
+    const id=owner,controller=new AbortController(),ownsSession=()=>currentOwner.current===id;
+    const auth=getAlphaBrowserClient(config).auth;
+    void withDeadline(signal=>createTuTransport(auth,id,signal,ownsSession)({kind:'open'}),controller.signal,tuOpenTimeoutMs).then(result=>{
+      if(controller.signal.aborted||!ownsSession())return;
+      const answer=isTuOpenResult(result)&&result.ok?{kind:'settings' as const,settings:result.value.settings}:
+        isTuOpenResult(result)&&!result.ok&&result.reason!=='unavailable'?{kind:'settings' as const,settings:null}:{kind:'unreachable' as const};
+      setMigrationPreview({owner:id,on:previewFromAnswer(localStore(),id,answer)});
+    },()=>{if(!controller.signal.aborted&&ownsSession())setMigrationPreview({owner:id,on:previewFromAnswer(localStore(),id,{kind:'unreachable'})});});
+    return ()=>controller.abort();
+  },[remembered,owner,config]);
   const migrationTransport=useCallback((signal:AbortSignal)=>{
     if(!config||!owner||owner!==currentOwner.current)throw Error('session-changed');
     return createTuEndpointTransport<MigrationRequest>('/api/alpha/tasks/migration',getAlphaBrowserClient(config).auth,owner,signal,()=>currentOwner.current===owner);
@@ -174,7 +191,11 @@ export function TuApp({config,migration=false,flows=false,accountDeletion=false,
   if(erasure.status){const {ticket,phase,reason}=erasure.status;return <AccountRemovalResult key={ticket.proof} {...{phase,reason}} retry={()=>erasure.check(ticket)}
     repeat={owner===ticket.owner&&Date.parse(ticket.expiresAt)>Date.now()?word=>erasure.commit(ticket,word):undefined} back={erasure.dismiss}/>;}
   if (owner === null) return <TuLoginGate/>;
-  if(migration&&owner&&config)return <MigrationGate key={owner} owner={owner} transport={migrationTransport} backup={backup} preview={rememberedPreview(localStore(),owner)}/>;
+  if(migration&&owner&&config){
+    if(!remembered&&migrationPreview?.owner!==owner)return <MigrationGate key={owner} owner={owner} transport={migrationTransport} backup={backup}/>;
+    if(migrationPreview?.owner!==owner)return <TuOpening signedIn/>;
+    return <MigrationGate key={owner} owner={owner} transport={migrationTransport} backup={backup} preview={migrationPreview.on}/>;
+  }
   if (!owner || screen.owner !== owner || screen.kind === 'loading') return <TuOpening signedIn={!!owner}/>;
   if (screen.kind === 'ready') {const workspace=<TuToday key={owner} preview={screen.preview} erasure={accountDeletion&&config?{owner,store:screen.store,isCurrent:()=>currentOwner.current===owner,call:eraseRequest,commit:erasure.commit}:undefined} store={screen.store} owner={owner} backup={backup} migrationEntry={config?(settings)=><MigrationEntry owner={owner} transport={migrationTransport} settings={settings}/>:undefined} signOut={async()=>{
     if(!config || currentOwner.current!==owner)throw Error('unsent');

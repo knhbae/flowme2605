@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { addDays } from './dates';
 import {
   archiveLineContext, dateFromHeader, isTaskLine, emptyRunLabel, existingTask, isSimilarTitle, lineTitle, periodRangeLabel, planV4Rows,
-  previewFromSettings, recommendReview, rememberedPreview, rememberPreview, shouldFoldDone, similarOpenTask, splitDoneLines, titleKey,
+  newlyDone, previewFromAnswer, previewFromSettings, recommendReview, settlingLines, rememberedPreview, rememberPreview, shouldFoldDone, similarOpenTask, splitDoneLines, titleKey,
   type V4Row,
 } from './today-v4';
 import type { TuTaskLine } from './today-window';
@@ -44,7 +44,7 @@ test('V4 rows: one header per day from today, empty days collapse, month divider
   assert.equal(emptyRunLabel('2026-11-24', '2026-11-27'), '24–27');
   assert.equal(emptyRunLabel('2026-11-29', '2026-11-29'), '29');
   assert.equal(periodRangeLabel('week', '2026-11-23'), '23~29일');
-  assert.equal(periodRangeLabel('week', '2026-11-30'), '30~12월 6일');
+  assert.equal(periodRangeLabel('week', '2026-11-30'), '11월 30일~12월 6일');
 });
 
 test('V4 rows: today always shows, an expanded empty run lists slim days, a written day splits the run', () => {
@@ -142,11 +142,30 @@ test('확인할 것: existing task match and recommendation', () => {
   assert.equal(existingTask(rows, '수학과 운영회', '2026-11-11'), null);
   assert.equal(existingTask(rows, '수학과 운영회', null)?.id, 'a');
   assert.equal(existingTask(rows, '장보기', null), null, 'deleted rows do not count');
-  assert.deepEqual(recommendReview(true, '2026-11-10', false), { kind: 'keep' });
-  assert.deepEqual(recommendReview(false, '2026-11-10', true), { kind: 'day', day: '2026-11-10' });
-  assert.equal(recommendReview(false, '2026-11-10', false), null, 'a property or header line is never put on a day');
-  assert.equal(recommendReview(false, null, true), null);
+  assert.deepEqual(recommendReview(true), { kind: 'keep' });
+  assert.equal(recommendReview(false), null, 'no day recommendation: review/day may create a memo, not a task');
   assert.equal(isTaskLine('  - [ ] 장보기 목록 정리'), true);
   assert.equal(isTaskLine('- [x] 끝'), true);
   for (const raw of ['  - 시간: 25:00', '[2026-02-30]', '- 업무', '자유롭게 적어 둔 메모 한 줄', '- [ ] ']) assert.equal(isTaskLine(raw), false, raw);
+});
+
+test('gate: the server answer wins online; the remembered copy serves only when unreachable', () => {
+  const map = new Map<string, string>();
+  const storage = { getItem: (k: string) => map.get(k) ?? null, setItem: (k: string, v: string) => void map.set(k, v), removeItem: (k: string) => void map.delete(k) };
+  assert.equal(previewFromAnswer(storage, 'o', { kind: 'settings', settings: { ui_preview: 'today-v4' } }), true);
+  assert.equal(previewFromAnswer(storage, 'o', { kind: 'unreachable' }), true, 'offline keeps the last answer');
+  assert.equal(previewFromAnswer(storage, 'o', { kind: 'settings', settings: {} }), false, 'the server removed the flag');
+  assert.equal(rememberedPreview(storage, 'o'), false, 'and the copy is cleared');
+  assert.equal(previewFromAnswer(storage, 'o', { kind: 'unreachable' }), false);
+});
+
+test('done folding waits: a line just marked done counts as open until the day settles', () => {
+  const lines = [line('a', 'done'), line('b', 'done'), line('c', 'done'), line('d', 'open')];
+  assert.equal(shouldFoldDone(settlingLines([lines], new Set(['c']))), false, 'the third done line keeps the day unfolded');
+  assert.deepEqual(splitDoneLines(settlingLines([lines], new Set(['c']))[0]).open.map(l => l.task.id), ['c', 'd'], 'it stays in place');
+  assert.equal(shouldFoldDone(settlingLines([lines], new Set())), true, 'after settling the day folds');
+  const undone = [line('a', 'done'), line('b', 'done'), line('c', 'open')];
+  assert.equal(shouldFoldDone(settlingLines([undone], new Set(['c']))), false, 'undone within the wait: nothing folds');
+  assert.deepEqual(newlyDone(new Map([['a', 'done'], ['b', 'open'], ['c', 'open']]), [line('a', 'done'), line('b', 'done'), line('c', 'open'), line('x', 'done')]), ['b'],
+    'only open to done counts; a line first seen done does not settle');
 });

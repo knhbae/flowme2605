@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { useFlows } from '../flows/FlowContext';
 import { RepeatOccurrenceRow } from '../repeat/RepeatList';
 import type {projectRepeats} from '../../../../lib/flow/task-unit/repeat/projection';
@@ -8,7 +8,7 @@ import type { TuDayBlock, TuTaskLine } from '../../../../lib/flow/task-unit/comp
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuConflict, TuDayRecord } from '../../../../lib/flow/task-unit/model/types';
 import { groupTitle } from '../../../../lib/flow/task-unit/compute/workspace';
-import { shouldFoldDone, splitDoneLines } from '../../../../lib/flow/task-unit/compute/today-v4';
+import { DONE_SETTLE_MS, newlyDone, settlingLines, shouldFoldDone, splitDoneLines } from '../../../../lib/flow/task-unit/compute/today-v4';
 import { TuLineList, type LineGroup } from '../line/TuLineList';
 import styles from './TuToday.module.css';
 
@@ -32,6 +32,23 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
   const unit=block.unit ?? (date?'day':'none');
   const instance=useId();
   const [doneOpen,setDoneOpen]=useState(false);
+  // today-v4: a line just marked done stays in place for a moment, then the day folds ("자리 정리").
+  const settleOn=!!v4?.foldDone && !flat;
+  const seen=useRef(new Map<string,string>()),settleTimer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
+  const [settling,setSettling]=useState<ReadonlySet<string>>(()=>new Set());
+  const allLines=settleOn?[...block.unfiled,...block.folders.flatMap(g=>g.lines)]:[];
+  const justDone=settleOn?newlyDone(seen.current,allLines):[];
+  const settleNow=justDone.length?new Set([...settling,...justDone]):settling;
+  useLayoutEffect(()=>{
+    if(!settleOn)return;
+    seen.current=new Map(allLines.filter(l=>!l.depth).map(l=>[l.task.id,l.task.status]));
+    // A save confirmation can re-emit a line that is already settling; only a newly done line restarts the wait.
+    if(!justDone.some(id=>!settling.has(id)))return;
+    setSettling(old=>new Set([...old,...justDone]));
+    clearTimeout(settleTimer.current);
+    settleTimer.current=setTimeout(()=>setSettling(new Set()),DONE_SETTLE_MS);
+  });
+  useEffect(()=>()=>clearTimeout(settleTimer.current),[]);
   const common = {store, onMenu:(id:string)=>menu(id,instance), memoTaskId:menuBlock===instance?memoId:null, onMemoClose};
   function notice(id: string) {
     const issues = conflicts.get(id);
@@ -75,8 +92,9 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
         </>;
       }} /></div>;
   }
-  const fold=!!v4?.foldDone && !flat && shouldFoldDone([block.unfiled,...block.folders.map(g=>g.lines)]);
-  const folded=fold?{unfiled:splitDoneLines(block.unfiled),folders:block.folders.map(g=>({folder:g.folder,...splitDoneLines(g.lines)}))}:null;
+  const [unfiledLines,...folderLines]=settleOn?settlingLines([block.unfiled,...block.folders.map(g=>g.lines)],settleNow):[];
+  const fold=settleOn && shouldFoldDone([unfiledLines,...folderLines]);
+  const folded=fold?{unfiled:splitDoneLines(unfiledLines),folders:block.folders.map((g,i)=>({folder:g.folder,...splitDoneLines(folderLines[i])}))}:null;
   const doneCount=folded?folded.unfiled.done.filter(l=>!l.depth).length+folded.folders.reduce((n,g)=>n+g.done.filter(l=>!l.depth).length,0):0;
   const groupFolders=folded?folded.folders.filter(g=>g.open.length).map(g=>({folder:g.folder,lines:g.open})):[...block.folders];
   const repeatsByFolder=new Map<string,NonNullable<typeof flowRepeats>>();
@@ -93,7 +111,7 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
   const dayName=heading ?? groupTitle(unit,date);
   const headAttrs={'data-tu-place':'','data-tu-unit':unit,'data-tu-date':date??'','data-tu-folder-id':scope??undefined,
     'aria-current':unit==='day' && date === today ? 'date' as const : undefined};
-  return <section className={styles.day+(v4?.sectionClass?' '+v4.sectionClass:'')} data-tu-day={unit==='day' ? date : unit==='none'?'none':undefined} data-tu-block={unit} aria-label={dayName}>
+  return <section className={styles.day+(v4?.sectionClass?' '+v4.sectionClass:'')} data-tu-day={unit==='day' ? date : unit==='none'?'none':undefined} data-tu-block={unit} data-v4-settling={settleOn&&settleNow.size?settleNow.size:undefined} aria-label={dayName}>
     {!flat && (v4?<h2 {...headAttrs} className={v4.headClass}><button type="button" aria-label={dayName+' 할 일 쓰기'} onClick={v4.onHead}>{v4.head}</button></h2>:
       <h2 {...headAttrs}>{unit==='day' && date===today && !heading?'오늘 · ':''}{dayName}</h2>)}
     {before}{group(folded?folded.unfiled.open:block.unfiled, scope, groups)}

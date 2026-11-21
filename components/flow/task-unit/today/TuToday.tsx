@@ -108,6 +108,8 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
   const [editingLongPeriod,setEditingLongPeriod]=useState(false);
   const app=useRef<HTMLElement>(null),view=useRef<HTMLDivElement>(null),initialized=useRef(false);
   const [anchor,setAnchor]=useState(today);
+  // today-v4: the list starts at today unless the person asked for an earlier day; midnight moves it on.
+  const [v4Past,setV4Past]=useState<string|null>(null);
   useEffect(()=>{
     const tablet=matchMedia('(min-width: 700px)'),pc=matchMedia('(min-width: 1100px)');
     const update=()=>{setWide(tablet.matches);setDesktop(pc.matches);};
@@ -178,7 +180,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     .filter(row=>row.unit==='day' && row.status==='open' && row.title.trim()).length:0,[tab,today,repeats,occurrences]);
   const remainingToday=repeatsOpenToday+(calendar.days.get(today)?.filter(row=>row.status==='open' && row.title.trim()).length??0);
   function jump(date:string) {
-    setTab('today');setPanel(null);setAnchor(date);setViewDay(date);
+    setTab('today');setPanel(null);setAnchor(date);setViewDay(date);setV4Past(date<today?date:null);
     const outside=date<range.from || date>range.to;
     if(outside)setRange(todayWindow(date));
     if(view.current && !outside)scrollToDay(view.current,date);
@@ -301,7 +303,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
         onBlurCapture={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node|null))setEditingDrawer(false);}}>
         {panel==='overdue'?<OverduePanel store={store} today={today} model={overdue}/>:panel==='week'?weekDetails():panel==='month'?periodPanel('month'):<>{periodPanel('year')}{render(none)}</>}</section>}
         <div ref={view} className={styles.viewport} data-tu-scroll="days" onScroll={extend}>
-          {preview?<V4Days today={today} start={anchor<today?anchor:today} end={range.to} blocks={projected} render={render}
+          {preview?<V4Days today={today} start={v4Past && v4Past<today?v4Past:today} end={range.to} blocks={projected} render={render}
             repeats={repeats} occurrences={occurrences} paused={paused} memoDays={memosByDay} remainingToday={remainingToday} pinned={anchor}
             dayOptions={date=>({history:history.get(date),before:date===today&&nextFlows.length>0?<FlowHints rows={nextFlows} go={go}/>:null})}/>:
           fixedDays.map(date=><Fragment key={date}>{(['year','month','week'] as const).filter(unit=>periodStart(unit,date)===date).map(unit=>
