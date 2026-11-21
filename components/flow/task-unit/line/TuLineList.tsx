@@ -9,6 +9,7 @@ import { fitText } from './auto-height';
 import { newTaskPlace } from '../../../../lib/flow/task-unit/actions/placement';
 import { deleteOp, insertionKeys, mergePlan, splitPlan, splitSiblingPlace } from './split-merge';
 import { TuLine, type LineActions } from './TuLine';
+import { blankNeedsNewId } from './blank-line';
 
 export type LineGroup = Pick<TuPlace, 'do_date' | 'folder_id' | 'parent_id'> & {do_unit?:TuUnit};
 type Draft = {id: string; after: string; place: TuPlace};
@@ -137,7 +138,7 @@ export function TuLineList(props: TuLineListProps) {
   }, [store]);
 
   useLayoutEffect(() => {
-    if (showBlank && active.current !== tail && ids.includes(tail)) setTail(newTaskId());
+    if (showBlank && blankNeedsNewId(tail, ids, active.current, !!store.getTask(tail))) setTail(newTaskId());
   });
   useLayoutEffect(() => {
     if (focusBlank) container.current?.querySelector<HTMLTextAreaElement>('textarea[data-tu-blank="true"]')?.focus();
