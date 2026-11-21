@@ -9,7 +9,7 @@ import { destinations,downloadText,errorMessage,originalText,reasons,returnDate,
 import { LegacySeriesOriginal } from './LegacySeriesOriginal';
 import { isPreservedSetting } from '../../../../lib/flow/task-unit/migration/types';
 import { PreservedOriginal,preservedTitle } from './PreservedOriginal';
-import { archiveLineContext,existingTask,recommendReview,type ReviewRecommendation } from '../../../../lib/flow/task-unit/compute/today-v4';
+import { archiveLineContext,existingTask,isTaskLine,recommendReview,type ReviewRecommendation } from '../../../../lib/flow/task-unit/compute/today-v4';
 import { openTuDb } from '../../../../lib/flow/task-unit/store/idb';
 import type { TuTask } from '../../../../lib/flow/task-unit/model/types';
 
@@ -70,7 +70,7 @@ function cardInfo(row:SavedReview,archive:MigrationArchive,tasks:readonly TuTask
   const doc=archive.documents.find(d=>d.id===row.doc_id);
   const ctx=archiveLineContext(doc,archive.ledger,archive.folders,row.line_index,row.raw);
   const existing=existingTask(tasks,ctx.title,ctx.date);
-  return {ctx,existing,recommend:recommendReview(!!existing,ctx.date)};
+  return {ctx,existing,recommend:recommendReview(!!existing,ctx.date,isTaskLine(row.raw))};
 }
 function Entry({row,archive,busy,save,card}:{row:SavedReview;archive:MigrationArchive;busy:boolean;save:(r:SavedReview,d:ReviewDecision)=>void;card?:CardInfo}){
   const recommended=row.state==='open'?card?.recommend:null;

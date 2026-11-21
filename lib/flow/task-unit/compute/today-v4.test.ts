@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { addDays } from './dates';
 import {
-  archiveLineContext, dateFromHeader, emptyRunLabel, existingTask, isSimilarTitle, lineTitle, periodRangeLabel, planV4Rows,
+  archiveLineContext, dateFromHeader, isTaskLine, emptyRunLabel, existingTask, isSimilarTitle, lineTitle, periodRangeLabel, planV4Rows,
   previewFromSettings, recommendReview, rememberedPreview, rememberPreview, shouldFoldDone, similarOpenTask, splitDoneLines, titleKey,
   type V4Row,
 } from './today-v4';
@@ -119,6 +119,8 @@ test('확인할 것 context: date header and enclosing folder line, two lines ar
     after: ['  - [ ] 출장비 정산', '  - [x] 상담 메모 정리'], title: '수학과 운영회' });
   assert.equal(archiveLineContext(doc, ledger, folders, 9, '- [ ] 끝').folder, null, 'a sibling of the folder line is outside it');
   assert.equal(archiveLineContext(doc, ledger, folders, 1, '- [ ] 앞 날 일').date, '2026-11-09');
+  const broken = { id: 'd', lines: ['[2026-11-12]', '- [ ] 장보기', '[2026-02-30]', '- [ ] 이상한 줄'].map(text => ({ text })) };
+  assert.equal(archiveLineContext(broken, [], folders, 2, '[2026-02-30]').date, null, 'a broken header has no day');
   const unknown = archiveLineContext(undefined, ledger, folders, 3, '- [ ] 기기 글');
   assert.deepEqual(unknown, { date: null, folder: null, before: [], after: [], title: '기기 글' });
   assert.equal(dateFromHeader('[2026-02-30]'), null);
@@ -132,8 +134,11 @@ test('확인할 것: existing task match and recommendation', () => {
   assert.equal(existingTask(rows, '수학과 운영회', '2026-11-11'), null);
   assert.equal(existingTask(rows, '수학과 운영회', null)?.id, 'a');
   assert.equal(existingTask(rows, '장보기', null), null, 'deleted rows do not count');
-  assert.deepEqual(recommendReview(true, '2026-11-10'), { kind: 'keep' });
-  assert.deepEqual(recommendReview(false, '2026-11-10'), { kind: 'day', day: '2026-11-10' });
-  assert.equal(recommendReview(false, '2026-11-10', false), null);
-  assert.equal(recommendReview(false, null), null);
+  assert.deepEqual(recommendReview(true, '2026-11-10', false), { kind: 'keep' });
+  assert.deepEqual(recommendReview(false, '2026-11-10', true), { kind: 'day', day: '2026-11-10' });
+  assert.equal(recommendReview(false, '2026-11-10', false), null, 'a property or header line is never put on a day');
+  assert.equal(recommendReview(false, null, true), null);
+  assert.equal(isTaskLine('  - [ ] 장보기 목록 정리'), true);
+  assert.equal(isTaskLine('- [x] 끝'), true);
+  for (const raw of ['  - 시간: 25:00', '[2026-02-30]', '- 업무', '자유롭게 적어 둔 메모 한 줄', '- [ ] ']) assert.equal(isTaskLine(raw), false, raw);
 });

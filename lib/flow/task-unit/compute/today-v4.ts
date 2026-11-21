@@ -164,6 +164,8 @@ export function dateFromHeader(raw: string): string | null {
   const m = DATE_HEADER.exec(raw.trim());
   return m && isTuDate(m[1]) ? m[1] : null;
 }
+/** A checkbox list line such as "- [ ] 장보기". Property, memo and header lines are not tasks. */
+export function isTaskLine(raw: string) { return /^\s*[-*+]\s+\[[ xX]\]\s*\S/.test(raw); }
 /** The task text of a line: list mark and checkbox removed. */
 export function lineTitle(raw: string) {
   return raw.replace(/^\s*(?:[-*+]\s+)?(?:\[[ xX]\]\s*)?/, '').trim();
@@ -177,9 +179,11 @@ export function archiveLineContext(doc: DocumentLike | undefined, ledger: readon
   const lines = doc?.lines ?? [];
   const rows = new Map(ledger.filter(r => r.doc_id === doc?.id).map(r => [r.line_index, r]));
   let date: string | null = null, folder: string | null = null;
+  // A broken date header belongs to no earlier day.
+  const ownHeader = /^\s*\[.*\]\s*$/.test(lines[lineIndex]?.text ?? raw);
   const own = indent(lines[lineIndex]?.text ?? raw);
   let level = own;
-  for (let i = lineIndex - 1; i >= 0 && doc; i--) {
+  for (let i = lineIndex - 1; i >= 0 && doc && !ownHeader; i--) {
     const text = lines[i]?.text ?? '';
     const header = dateFromHeader(text);
     const row = rows.get(i);
@@ -204,9 +208,12 @@ export function existingTask<T extends ExistingRow>(rows: readonly T[], title: s
   return rows.find(row => !row.deleted_at && sameText(row.title, title) && (!date || row.do_date === date)) ?? null;
 }
 export type ReviewRecommendation = { kind: 'keep' } | { kind: 'day'; day: string } | null;
-/** Keep the old line when the task already exists; otherwise put it on its known day. */
-export function recommendReview(exists: boolean, date: string | null, allowsDay = true): ReviewRecommendation {
+/**
+ * Keep the old line when the task already exists. Otherwise only a checkbox task line with a known day is put on that day;
+ * anything else has no recommendation and waits for the person.
+ */
+export function recommendReview(exists: boolean, date: string | null, taskLine: boolean): ReviewRecommendation {
   if (exists) return { kind: 'keep' };
-  if (date && allowsDay) return { kind: 'day', day: date };
+  if (date && taskLine) return { kind: 'day', day: date };
   return null;
 }

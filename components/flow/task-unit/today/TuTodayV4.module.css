@@ -50,7 +50,7 @@
 .root :global([data-tu-scroll="days"]) { padding: 0 0 64px; background: var(--v4-bg); }
 .blockWrap { display: contents; }
 .root .section { padding: 0 0 2px; border-block-end: 0; }
-.root .section + .section, .blockWrap + .blockWrap > .section { border-block-start: 10px solid var(--v4-band); }
+.root .section + .section, .blockWrap + .blockWrap > .section, .slim + .blockWrap > .section { border-block-start: 10px solid var(--v4-band); }
 .root .dh { position: sticky; top: 0; z-index: 2; margin: 0; background: var(--v4-bg); font-size: inherit; line-height: 1.3; }
 .dh > button { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 8px; width: 100%; min-height: 44px; padding: 4px 16px; text-align: start; color: var(--v4-ink); }
 .dh > button:active { background: var(--v4-press); }
@@ -78,7 +78,7 @@
 .section :global([data-tu-place]) > div { padding-inline: 6px 4px; }
 .section :global([data-tu-line]) { border-block-start: 1px solid var(--v4-line); }
 .section :global([data-tu-line]:first-child) { border-block-start: 0; }
-.section :global([data-tu-line]) > div:first-child { grid-template-columns: 40px minmax(0,1fr) max-content 34px; }
+.section :global([data-tu-line]) > div:first-child { grid-template-columns: 40px minmax(0,1fr) max-content 38px; }
 .section :global([data-tu-line] textarea) { font-size: 16px; line-height: 24px; padding-block: 9px; min-height: 42px; }
 .section :global([data-tu-line] textarea::placeholder) { color: var(--v4-ink3); }
 .section :global([data-tu-line] button[aria-label="끝냄"] span),
@@ -87,6 +87,9 @@
 .section :global([data-tu-line] button[aria-pressed="true"] + textarea) { color: var(--v4-ink3); }
 .section :global([data-tu-line] [data-tu-handle]) { color: var(--v4-more); }
 .section :global(textarea[data-tu-blank="true"]) { color: var(--v4-ink); }
+/* The line being written is marked by an accent underline instead of a box. */
+.section :global([data-tu-line] textarea:focus-visible) { outline: none; }
+.section :global([data-tu-line]:focus-within) > div:first-child { box-shadow: inset 0 -1.5px 0 var(--v4-acc); }
 /* B folder block */
 .section :global(section[data-tu-folder]) { margin: 4px 12px 6px; padding: 0 4px 2px; border: 0; border-radius: 12px; background: var(--v4-tint); }
 .section :global(section[data-tu-folder] [data-tu-line]) { border-block-start: 0; }

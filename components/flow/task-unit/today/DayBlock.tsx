@@ -16,7 +16,7 @@ export type BlockOptions = {
   heading?: string; folderId?:string|null; showBlank?:boolean; flat?:boolean; showGroupMove?:boolean;
   before?:React.ReactNode;children?:React.ReactNode; history?:readonly {title:string;record:TuDayRecord}[];
   /** today-v4 preview only: a header row that opens this block's write line, and done tasks folded from three on. */
-  v4?:{head:React.ReactNode;headClass:string;onHead:()=>void;focusBlank:boolean;foldDone:boolean;foldClass:string;sectionClass?:string};
+  v4?:{head:React.ReactNode;headClass:string;onHead:()=>void;folderBlank:boolean;foldDone:boolean;foldClass:string;sectionClass?:string};
 };
 export type RenderBlock = (block:TuDayBlock,options?:BlockOptions)=>React.ReactNode;
 type Props = BlockOptions & {
@@ -50,7 +50,7 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
       {issues?.map(c => <button type="button" key={c.id} onClick={() => choose(c.id)}>두 기기에서 고침</button>)}
     </div>;
   }
-  function group(lines: TuTaskLine[], folderId: string|null, beforeBlank?: React.ReactNode, blank=showBlank, focus=false) {
+  function group(lines: TuTaskLine[], folderId: string|null, beforeBlank?: React.ReactNode, blank=showBlank) {
     const place = {do_unit:unit,do_date:date, folder_id:folderId, parent_id:null};
     const roots: string[] = [];
     const children = new Map<string,string[]>();
@@ -62,7 +62,7 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
       }
     }
     return <div data-tu-place="" data-tu-unit={unit} data-tu-date={date??''} data-tu-folder-id={folderId??''} data-tu-parent-id="">
-      <TuLineList {...common} ids={roots} place={place} showBlank={blank} focusBlank={focus}
+      <TuLineList {...common} ids={roots} place={place} showBlank={blank}
       beforeBlank={beforeBlank} onEditing={id => editing(id, place)} renderAfter={id => {
         const childIds = children.get(id) ?? [];
         const adding = menuBlock===instance && childOf===id;
@@ -88,7 +88,7 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
   const groups = groupFolders.map(({folder,lines}) => <section key={folder.id} className={styles.folder} data-tu-folder={folder.id}>
     <div className={styles.groupHead} data-tu-folder-target={folder.id}><h3>{folder.title}</h3>
       {flowHead&&flows?.imports.filter(i=>i.folderId===folder.id&&!i.undone).map(i=>{const ids=new Set(lines.filter(l=>!l.depth).map(l=>l.task.id));for(const r of repeatsByFolder.get(folder.id)??[])ids.add(r.repeat.id);const item=i.items.find(row=>ids.has(row.id));const index=i.flow.steps.findIndex(s=>s.id===item?.stepId);return index<0?null:<small key={i.id}> · {i.flow.steps.length}개 중 {index+1}번째</small>;})}
-      {showGroupMove && lines.length>0 && !store.readOnly && <button type="button" aria-label={folder.title+' 묶음 옮기기'} onClick={()=>moveGroup(lines.filter(line=>!line.depth).map(line=>line.task.id))}>묶음 옮기기</button>}</div>{group(lines, folder.id,(repeatsByFolder.get(folder.id)??[]).map(r=><RepeatOccurrenceRow key={r.repeat.id+r.day} {...{store,today}} repeat={r.repeat} day={r.day} occurrence={r.occurrence} projected={r}/>))}
+      {showGroupMove && lines.length>0 && !store.readOnly && <button type="button" aria-label={folder.title+' 묶음 옮기기'} onClick={()=>moveGroup(lines.filter(line=>!line.depth).map(line=>line.task.id))}>묶음 옮기기</button>}</div>{group(lines, folder.id,(repeatsByFolder.get(folder.id)??[]).map(r=><RepeatOccurrenceRow key={r.repeat.id+r.day} {...{store,today}} repeat={r.repeat} day={r.day} occurrence={r.occurrence} projected={r}/>),v4?v4.folderBlank&&showBlank:showBlank)}
   </section>);
   const dayName=heading ?? groupTitle(unit,date);
   const headAttrs={'data-tu-place':'','data-tu-unit':unit,'data-tu-date':date??'','data-tu-folder-id':scope??undefined,
@@ -96,7 +96,7 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
   return <section className={styles.day+(v4?.sectionClass?' '+v4.sectionClass:'')} data-tu-day={unit==='day' ? date : unit==='none'?'none':undefined} data-tu-block={unit} aria-label={dayName}>
     {!flat && (v4?<h2 {...headAttrs} className={v4.headClass}><button type="button" aria-label={dayName+' 할 일 쓰기'} onClick={v4.onHead}>{v4.head}</button></h2>:
       <h2 {...headAttrs}>{unit==='day' && date===today && !heading?'오늘 · ':''}{dayName}</h2>)}
-    {before}{group(folded?folded.unfiled.open:block.unfiled, scope, groups, showBlank, !!v4?.focusBlank)}
+    {before}{group(folded?folded.unfiled.open:block.unfiled, scope, groups)}
     {children}
     {folded && doneCount>0 && <div className={v4!.foldClass} data-open={doneOpen||undefined}>
       <button type="button" aria-expanded={doneOpen} onClick={()=>setDoneOpen(!doneOpen)}>

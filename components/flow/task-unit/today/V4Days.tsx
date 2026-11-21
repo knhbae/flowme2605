@@ -42,14 +42,16 @@ export function V4Days({ today, start, end, blocks, render, repeats, occurrences
     writing === blockKey(unit, date) || (unit === 'day' && (date === pinned || memoDays.has(date)));
   const rows = planV4Rows({ start, end, today, expanded, dayHasContent: date => has('day', date), periodHasContent: (unit, date) => has(unit, date) });
   function write(key: string) {
-    // Focus inside the tap so the phone keyboard opens.
+    // Render and focus inside the tap so the phone keyboard opens. The day's own write line is its last blank line;
+    // folder groups come before it.
     flushSync(() => setWriting(key));
+    const blanks = document.querySelector('[data-tu-v4-block="' + key + '"]')?.querySelectorAll<HTMLTextAreaElement>('textarea[data-tu-blank="true"]');
+    blanks?.[blanks.length - 1]?.focus();
   }
   function closeIfIdle(key: string, el: HTMLElement) {
     setTimeout(() => {
       if (el.contains(document.activeElement)) return;
-      const blank = el.querySelector<HTMLTextAreaElement>('textarea[data-tu-blank="true"]');
-      if (blank?.value) return;
+      if ([...el.querySelectorAll<HTMLTextAreaElement>('textarea[data-tu-blank="true"]')].some(t => t.value)) return;
       setWriting(w => w === key ? null : w);
     }, 0);
   }
@@ -59,11 +61,11 @@ export function V4Days({ today, start, end, blocks, render, repeats, occurrences
   function block(unit: TuUnit, date: string, head: ReactNode, extra: Pick<BlockOptions, 'history' | 'before'> = {}) {
     const key = blockKey(unit, date);
     const isToday = unit === 'day' && date === today;
-    return <div key={key} className={v4.blockWrap} onBlurCapture={e => { if (writing === key) closeIfIdle(key, e.currentTarget); }}>
+    return <div key={key} className={v4.blockWrap} data-tu-v4-block={key} onBlurCapture={e => { if (writing === key) closeIfIdle(key, e.currentTarget); }}>
       {render(getBlock(blocks, unit, date), {
         ...extra, heading: unit === 'day' ? undefined : todayPeriodLabel(unit as PeriodUnit, date, today), showGroupMove: unit === 'day',
         showBlank: isToday || writing === key,
-        v4: { head, headClass: v4.dh + (isToday ? ' ' + v4.today : ''), onHead: () => write(key), focusBlank: writing === key,
+        v4: { head, headClass: v4.dh + (isToday ? ' ' + v4.today : ''), onHead: () => write(key), folderBlank: isToday,
           foldDone: unit === 'day', foldClass: v4.donef, sectionClass: v4.section },
       })}
     </div>;
