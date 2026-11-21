@@ -18,13 +18,15 @@ export function rememberPreview(storage: KeyStore | undefined, owner: string, on
 export function rememberedPreview(storage: KeyStore | undefined, owner: string): boolean {
   try { return storage?.getItem(cacheKey(owner)) === UI_PREVIEW_TODAY_V4; } catch { return false; }
 }
-export type PreviewAnswer = { kind: 'settings'; settings: TuJsonObject | null | undefined } | { kind: 'unreachable' };
 /**
- * The server decides whenever it answers; the remembered copy is used only when the server cannot be reached.
- * Any answer without the flag clears the copy.
+ * - settings: a successful open. It decides, and the remembered copy follows it.
+ * - offline: the device is offline (a network error or navigator.onLine false). Only the 오늘 screen may use the copy.
+ * - unsure: anything else (5xx, 4xx, a malformed reply, a timeout). The old screen shows; the copy is left as it is.
  */
-export function previewFromAnswer(storage: KeyStore | undefined, owner: string, answer: PreviewAnswer): boolean {
-  if (answer.kind === 'unreachable') return rememberedPreview(storage, owner);
+export type PreviewAnswer = { kind: 'settings'; settings: TuJsonObject | null | undefined } | { kind: 'offline' } | { kind: 'unsure' };
+export function previewFromAnswer(storage: KeyStore | undefined, owner: string, answer: PreviewAnswer, allowCopy: boolean): boolean {
+  if (answer.kind === 'unsure') return false;
+  if (answer.kind === 'offline') return allowCopy && rememberedPreview(storage, owner);
   const on = previewFromSettings(answer.settings);
   rememberPreview(storage, owner, on);
   return on;
@@ -200,7 +202,7 @@ export function archiveLineContext(doc: DocumentLike | undefined, ledger: readon
   lineIndex: number, raw: string, around = 2) {
   const lines = doc?.lines ?? [];
   const rows = new Map(ledger.filter(r => r.doc_id === doc?.id).map(r => [r.line_index, r]));
-  let date: string | null = null, folder: string | null = null;
+  let date: string | null = null, folder: string | null = null, folderKey: string | null = null;
   // A broken date header belongs to no earlier day.
   const ownHeader = /^\s*\[.*\]\s*$/.test(lines[lineIndex]?.text ?? raw);
   const own = indent(lines[lineIndex]?.text ?? raw);
@@ -215,19 +217,25 @@ export function archiveLineContext(doc: DocumentLike | undefined, ledger: readon
     if (depth >= level) continue;
     level = depth;
     if (!folder && (row?.kind === 'folder-line' || row?.kind === 'folder-name-line') && row.dest_id)
-      folder = folders.find(f => f.id === row.dest_id)?.title ?? null;
+      { folder = folders.find(f => f.id === row.dest_id)?.title ?? null; folderKey = folder === null ? null : row.dest_id; }
   }
   const valid = doc && lines[lineIndex] !== undefined;
   const before = valid ? lines.slice(Math.max(0, lineIndex - around), lineIndex).map(l => l.text) : [];
   const after = valid ? lines.slice(lineIndex + 1, lineIndex + 1 + around).map(l => l.text) : [];
-  return { date, folder, before, after, title: lineTitle(raw) };
+  return { date, folder, folderId: folderKey, before, after, title: lineTitle(raw) };
 }
-type ExistingRow = Pick<TuTask, 'id' | 'title' | 'status' | 'deleted_at' | 'do_date' | 'do_unit'>;
+type ExistingRow = Pick<TuTask, 'id' | 'title' | 'status' | 'deleted_at' | 'do_date' | 'do_unit' | 'folder_id'>;
 const sameText = (a: string, b: string) => plain(a).replace(/\s+/g, ' ').trim() === plain(b).replace(/\s+/g, ' ').trim();
-/** A task in the new screen with the same title, on the same day when the line's day is known. */
-export function existingTask<T extends ExistingRow>(rows: readonly T[], title: string, date: string | null): T | null {
+/**
+ * The same task in the new screen: same title on the line's day; when the day is unknown, the only task with that
+ * title in the line's folder (folderless lines compare with folderless tasks). Anything less certain is no match.
+ */
+export function existingTask<T extends ExistingRow>(rows: readonly T[], title: string, date: string | null, folderId: string | null = null): T | null {
   if (!title) return null;
-  return rows.find(row => !row.deleted_at && sameText(row.title, title) && (!date || row.do_date === date)) ?? null;
+  const same = rows.filter(row => !row.deleted_at && sameText(row.title, title));
+  if (date) return same.find(row => row.do_date === date) ?? null;
+  const inFolder = same.filter(row => row.folder_id === folderId);
+  return inFolder.length === 1 ? inFolder[0] : null;
 }
 export type ReviewRecommendation = { kind: 'keep' } | null;
 /**

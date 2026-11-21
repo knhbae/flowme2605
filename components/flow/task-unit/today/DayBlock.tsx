@@ -16,7 +16,7 @@ export type BlockOptions = {
   heading?: string; folderId?:string|null; showBlank?:boolean; flat?:boolean; showGroupMove?:boolean;
   before?:React.ReactNode;children?:React.ReactNode; history?:readonly {title:string;record:TuDayRecord}[];
   /** today-v4 preview only: a header row that opens this block's write line, and done tasks folded from three on. */
-  v4?:{head:React.ReactNode;headClass:string;onHead:()=>void;foldDone:boolean;foldClass:string;sectionClass?:string};
+  v4?:{head:React.ReactNode;headClass:string;onHead:(e:React.MouseEvent<HTMLButtonElement>)=>void;foldDone:boolean;foldClass:string;sectionClass?:string};
 };
 export type RenderBlock = (block:TuDayBlock,options?:BlockOptions)=>React.ReactNode;
 type Props = BlockOptions & {
@@ -34,7 +34,7 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
   const [doneOpen,setDoneOpen]=useState(false);
   // today-v4: a line just marked done stays in place for a moment, then the day folds ("자리 정리").
   const settleOn=!!v4?.foldDone && !flat;
-  const seen=useRef(new Map<string,string>()),settleTimer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
+  const seen=useRef(new Map<string,string>()),settleTimer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined),reopenTimer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
   const [settling,setSettling]=useState<ReadonlySet<string>>(()=>new Set());
   const allLines=settleOn?[...block.unfiled,...block.folders.flatMap(g=>g.lines)]:[];
   const justDone=settleOn?newlyDone(seen.current,allLines):[];
@@ -42,13 +42,17 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
   useLayoutEffect(()=>{
     if(!settleOn)return;
     seen.current=new Map(allLines.filter(l=>!l.depth).map(l=>[l.task.id,l.task.status]));
+    // A line undone (and still undone a moment later) leaves the wait, so marking it done again starts a fresh one.
+    const reopened=[...settling].filter(id=>seen.current.get(id)!=='done');
+    if(reopened.length){clearTimeout(reopenTimer.current);reopenTimer.current=setTimeout(()=>setSettling(old=>{
+      const next=new Set(old);for(const id of reopened)if(seen.current.get(id)!=='done')next.delete(id);return next.size===old.size?old:next;}),400);}
     // A save confirmation can re-emit a line that is already settling; only a newly done line restarts the wait.
     if(!justDone.some(id=>!settling.has(id)))return;
     setSettling(old=>new Set([...old,...justDone]));
     clearTimeout(settleTimer.current);
     settleTimer.current=setTimeout(()=>setSettling(new Set()),DONE_SETTLE_MS);
   });
-  useEffect(()=>()=>clearTimeout(settleTimer.current),[]);
+  useEffect(()=>()=>{clearTimeout(settleTimer.current);clearTimeout(reopenTimer.current);},[]);
   const common = {store, onMenu:(id:string)=>menu(id,instance), memoTaskId:menuBlock===instance?memoId:null, onMemoClose};
   function notice(id: string) {
     const issues = conflicts.get(id);

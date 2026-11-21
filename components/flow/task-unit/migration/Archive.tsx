@@ -68,7 +68,7 @@ async function localTasks(owner:string):Promise<TuTask[]>{
 function cardInfo(row:SavedReview,archive:MigrationArchive,tasks:readonly TuTask[]):CardInfo{
   const doc=archive.documents.find(d=>d.id===row.doc_id);
   const ctx=archiveLineContext(doc,archive.ledger,archive.folders,row.line_index,row.raw);
-  const existing=existingTask(tasks,ctx.title,ctx.date);
+  const existing=existingTask(tasks,ctx.title,ctx.date,ctx.folderId);
   return {ctx,existing,recommend:recommendReview(!!existing)};
 }
 function Entry({row,archive,busy,save,card}:{row:SavedReview;archive:MigrationArchive;busy:boolean;save:(r:SavedReview,d:ReviewDecision)=>void;card?:CardInfo}){

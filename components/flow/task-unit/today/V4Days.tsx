@@ -45,28 +45,67 @@ function visibleAnchors(): Anchor[] {
   return out;
 }
 
-export function V4Days({ today, start: requestedStart, end, blocks, render, repeats, occurrences, paused, memoDays, remainingToday, dayOptions, pinned }: Props) {
-  // At midnight the list moves on to the new today, but not while someone is writing or composing in a day it would drop.
-  const [start, setStart] = useState(requestedStart);
+/**
+ * The block that holds focus or an IME composition, as "key" or "key#blank" when it started in that block's write line.
+ * It clears only after focus has left, the composition has ended and 300 ms have passed.
+ */
+function useLiveBlock() {
+  const [live, setLive] = useState<string | null>(null);
   useEffect(() => {
-    if (start === requestedStart) return;
-    if (requestedStart < start) { setStart(requestedStart); return; }
-    let composing = false, timer: ReturnType<typeof setTimeout> | undefined;
-    const busy = () => {
-      if (composing) return true;
-      const d = (document.activeElement as HTMLElement | null)?.closest?.('section[data-tu-day]')?.getAttribute('data-tu-day');
-      return !!d && d >= start && d < requestedStart;
+    let composing: string | null = null, timer: ReturnType<typeof setTimeout> | undefined;
+    const keyOf = (el: EventTarget | Element | null) => (el instanceof Element ? el.closest<HTMLElement>('[data-tu-v4-block]')?.dataset.tuV4Block : undefined) ?? null;
+    const isBlank = (el: EventTarget | Element | null) => el instanceof HTMLTextAreaElement && el.dataset.tuBlank === 'true';
+    // Staying in the same block keeps the write-line mark it started with.
+    const mark = (k: string, blank: boolean) => setLive(old => old && old.split('#')[0] === k ? (blank && !old.endsWith('#blank') ? k + '#blank' : old) : blank ? k + '#blank' : k);
+    const settle = () => { clearTimeout(timer); timer = setTimeout(() => { if (composing) return; const k = keyOf(document.activeElement);
+      setLive(old => !k ? null : old && old.split('#')[0] === k ? old : k); }, 300); };
+    const focus = (e: FocusEvent) => { const k = keyOf(e.target); if (k) { clearTimeout(timer); mark(k, isBlank(e.target)); } else settle(); };
+    const begin = (e: CompositionEvent) => { composing = keyOf(e.target); if (composing) { clearTimeout(timer); mark(composing, isBlank(e.target)); } };
+    const end = () => { composing = null; settle(); };
+    document.addEventListener('focusin', focus, true); document.addEventListener('focusout', settle, true);
+    document.addEventListener('compositionstart', begin, true); document.addEventListener('compositionend', end, true);
+    return () => { clearTimeout(timer); document.removeEventListener('focusin', focus, true); document.removeEventListener('focusout', settle, true);
+      document.removeEventListener('compositionstart', begin, true); document.removeEventListener('compositionend', end, true); };
+  }, []);
+  return live;
+}
+/**
+ * After scrolling stops, a header caught mid-push (or a band showing above a header) is finished by the shorter way,
+ * at most one header height, so the topmost day's header ends fully visible under the top bar. Skipped while writing.
+ */
+function useSettledHeader() {
+  useEffect(() => {
+    const view = document.querySelector<HTMLElement>(SCROLLER);
+    if (!view) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const fix = () => {
+      if (document.activeElement instanceof HTMLTextAreaElement && view.contains(document.activeElement)) return;
+      const top = view.getBoundingClientRect().top;
+      const sec = [...view.querySelectorAll<HTMLElement>(':scope > [data-tu-v4-block] > section')].find(s => s.getBoundingClientRect().bottom > top + 0.5);
+      const h = sec?.querySelector<HTMLElement>(':scope > h2');
+      if (!sec || !h) return;
+      const sr = sec.getBoundingClientRect(), hr = h.getBoundingClientRect();
+      if (sr.top > top + 0.5) return; // a fold, month or slim row is at the top
+      const band = parseFloat(getComputedStyle(h).borderTopWidth) || 0, textTop = hr.top + band - top;
+      // Pushed up by the next day: go back by the overshoot, or on to the next row, whichever is shorter.
+      // A band above the header (section top at or above the edge): hide it.
+      let delta = 0;
+      if (textTop < -0.5) { const forward = sr.bottom - top; delta = -textTop <= forward ? textTop : forward; }
+      else if (textTop > 0.5 && textTop <= band + 0.5 && sr.top <= top + 0.5) delta = textTop;
+      if (Math.abs(delta) >= 1) view.scrollBy({ top: delta, behavior: 'smooth' });
     };
-    const check = () => { if (!busy()) setStart(requestedStart); };
-    const later = () => { clearTimeout(timer); timer = setTimeout(check, 300); };
-    const begin = () => { composing = true; }, finish = () => { composing = false; later(); };
-    document.addEventListener('compositionstart', begin, true);
-    document.addEventListener('compositionend', finish, true);
-    document.addEventListener('focusout', later, true);
-    check();
-    return () => { clearTimeout(timer); document.removeEventListener('compositionstart', begin, true);
-      document.removeEventListener('compositionend', finish, true); document.removeEventListener('focusout', later, true); };
-  }, [requestedStart, start]);
+    const native = 'onscrollend' in window;
+    const later = () => { clearTimeout(timer); timer = setTimeout(fix, 160); };
+    if (native) view.addEventListener('scrollend', fix); else view.addEventListener('scroll', later, { passive: true });
+    return () => { clearTimeout(timer); view.removeEventListener('scrollend', fix); view.removeEventListener('scroll', later); };
+  }, []);
+}
+export function V4Days({ today, start: requestedStart, end, blocks, render, repeats, occurrences, paused, memoDays, remainingToday, dayOptions, pinned }: Props) {
+  // A block that holds focus or an active IME composition is "live". Nothing (midnight, a closing write line, a moving
+  // list start) may unmount, re-key or hide its lines until focus leaves and the composition has ended and settled.
+  const liveMark = useLiveBlock(), live = liveMark?.split('#')[0] ?? null, liveBlank = liveMark?.endsWith('#blank') ? live : null;
+  const liveDay = live?.startsWith('day/') ? live.slice(4) : null;
+  const start = liveDay && liveDay < requestedStart ? liveDay : requestedStart;
   const [expanded, setExpanded] = useState<ReadonlySet<string>>(() => new Set());
   const [writing, setWriting] = useState<string | null>(null);
   // Repeat rows decide whether a day or period has anything to show; counts use open rows only.
@@ -80,9 +119,12 @@ export function V4Days({ today, start: requestedStart, end, blocks, render, repe
     }
     return { all, open };
   }, [repeats, occurrences, start, end, today, paused]);
-  const has = (unit: TuUnit, date: string) => rootCount(getBlock(blocks, unit, date)) > 0 || repeatRows.all.has(blockKey(unit, date)) ||
-    writing === blockKey(unit, date) || (unit === 'day' && (date === pinned || memoDays.has(date)));
-  const rows = planV4Rows({ start, end, today, expanded, dayHasContent: date => has('day', date), periodHasContent: (unit, date) => has(unit, date) });
+  const rows = useMemo(() => {
+    const has = (unit: TuUnit, date: string) => rootCount(getBlock(blocks, unit, date)) > 0 || repeatRows.all.has(blockKey(unit, date)) ||
+      writing === blockKey(unit, date) || live === blockKey(unit, date) || (unit === 'day' && (date === pinned || memoDays.has(date)));
+    return planV4Rows({ start, end, today, expanded, dayHasContent: date => has('day', date), periodHasContent: (unit, date) => has(unit, date) });
+  }, [blocks, repeatRows, writing, live, pinned, memoDays, start, end, today, expanded]);
+  useSettledHeader();
   // When rows are added, merged or dropped, keep the row the person is looking at where it was (B5, midnight).
   // The DOM still shows the previous rows while this renders, so the anchors come from what is on screen now.
   const signature = rows.map(r => r.key + (r.kind === 'empty' ? '-' + r.to + (r.expanded ? '+' : '') : '')).join('|');
@@ -104,12 +146,23 @@ export function V4Days({ today, start: requestedStart, end, blocks, render, repe
       break;
     }
   }, [signature]);
-  function write(key: string) {
+  function write(key: string, button: HTMLElement) {
     // Render and focus inside the tap so the phone keyboard opens. The day's own write line is its last blank line;
-    // folder groups come before it.
+    // folder groups come before it. A line that loses its blank slot right after (a save landing, a draft closing)
+    // must not leave focus on the header, so focus is checked again on the next frames.
     flushSync(() => setWriting(key));
-    const blanks = document.querySelector('[data-tu-v4-block="' + key + '"]')?.querySelectorAll<HTMLTextAreaElement>('textarea[data-tu-blank="true"]');
-    blanks?.[blanks.length - 1]?.focus();
+    const target = () => { const all = document.querySelector('[data-tu-v4-block="' + key + '"]')?.querySelectorAll<HTMLTextAreaElement>('textarea[data-tu-blank="true"]'); return all?.[all.length - 1]; };
+    const put = () => { const t = target(); if (!t) return; t.focus({ preventScroll: true }); t.scrollIntoView({ block: 'nearest' }); };
+    put();
+    // Only right after the tap, and only until the person presses anything else: their next tap must win.
+    const until = performance.now() + 300;
+    let pressed = false;
+    const press = () => { pressed = true; };
+    document.addEventListener('pointerdown', press, true); document.addEventListener('keydown', press, true);
+    setTimeout(() => { document.removeEventListener('pointerdown', press, true); document.removeEventListener('keydown', press, true); }, 320);
+    const again = () => { if (pressed || performance.now() > until) return; const a = document.activeElement; if (!a || a === document.body || a === button || button.contains(a)) put(); };
+    requestAnimationFrame(() => { again(); requestAnimationFrame(again); });
+    setTimeout(again, 120);
   }
   function closeIfIdle(key: string, el: HTMLElement) {
     setTimeout(() => {
@@ -127,8 +180,8 @@ export function V4Days({ today, start: requestedStart, end, blocks, render, repe
     return <div key={key} className={v4.blockWrap} data-tu-v4-block={key} data-v4-row={(unit === 'day' ? 'day/' : unit + '/') + date} onBlurCapture={e => { if (writing === key) closeIfIdle(key, e.currentTarget); }}>
       {render(getBlock(blocks, unit, date), {
         ...extra, heading: unit === 'day' ? undefined : todayPeriodLabel(unit as PeriodUnit, date, today), showGroupMove: unit === 'day',
-        showBlank: isToday || writing === key,
-        v4: { head, headClass: v4.dh + (isToday ? ' ' + v4.today : ''), onHead: () => write(key),
+        showBlank: isToday || writing === key || liveBlank === key,
+        v4: { head, headClass: v4.dh + (isToday ? ' ' + v4.today : ''), onHead: e => write(key, e.currentTarget),
           foldDone: unit === 'day', foldClass: v4.donef, sectionClass: v4.section },
       })}
     </div>;
@@ -149,7 +202,7 @@ export function V4Days({ today, start: requestedStart, end, blocks, render, repe
       <span className={v4.wd} data-wd={weekday(date)}>{WEEKDAY[weekday(date) - 1]}</span>{tag && <span className={v4.tag}>{tag}</span>}
       <span className={v4.meta}>{meta}</span></>;
     if (row.slim) return <h2 key={row.key} data-v4-row={'slim/' + date} className={v4.dh + ' ' + v4.slim} data-tu-place="" data-tu-unit="day" data-tu-date={date}>
-      <button type="button" aria-label={Number(date.slice(5, 7)) + '월 ' + Number(date.slice(8)) + '일 할 일 쓰기'} onClick={() => write(blockKey('day', date))}>
+      <button type="button" aria-label={Number(date.slice(5, 7)) + '월 ' + Number(date.slice(8)) + '일 할 일 쓰기'} onClick={e => write(blockKey('day', date), e.currentTarget)}>
         {dayHead(null, '+')}</button></h2>;
     const isToday = date === today;
     const open = openRoots(getBlock(blocks, 'day', date)) + (repeatRows.open.get(blockKey('day', date)) ?? 0);

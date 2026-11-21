@@ -25,6 +25,11 @@ type Screen = {owner: string; kind:'loading'|'closed'|'eligible'|'failed'|'setti
   {owner:string;kind:'returned';store?:TuActiveStore}|{owner:string;kind:'ready';store:TuActiveStore;preview:boolean};
 
 function localStore(){try{return window.localStorage;}catch{return undefined;}}
+/** A network error or a browser that says it is offline; a server reply of any kind is not "offline". */
+function deviceOffline(error:unknown){
+  if(typeof navigator!=='undefined'&&navigator.onLine===false)return true;
+  return error instanceof CannotReachServer&&['tasks-request','getSession','refreshSession'].includes(error.message);
+}
 export function TuLoginGate() {
   return <main className={styles.gate}>
     <h1>할 일을 보려면 로그인해 주세요</h1>
@@ -111,11 +116,10 @@ export function TuApp({config,migration=false,flows=false,accountDeletion=false,
         if (!isTuOpenResult(result)) throw new Error('invalid-open');
         if (!result.ok) {
           if (result.reason === 'unavailable') throw new CannotReachServer();
-          previewFromAnswer(localStore(),id,{kind:'settings',settings:null});
           setScreen({owner:id,kind:result.reason === 'not-enabled' ? 'closed' : result.reason === 'origin-denied' || result.reason === 'signing-config' ? 'settings' : 'failed'});
           return;
         }
-        preview=previewFromAnswer(localStore(),id,{kind:'settings',settings:result.value.settings});
+        preview=previewFromAnswer(localStore(),id,{kind:'settings',settings:result.value.settings},true);
         if (!result.value.exists || result.value.state !== 'moved') {
           if(result.value.state==='returned'){
             // Persist only the server's explicit mode. Never open a sending store to recover this device's writing.
@@ -141,7 +145,8 @@ export function TuApp({config,migration=false,flows=false,accountDeletion=false,
           }}finally{db.close();}
         }catch{/* A writable offline store can still use its in-memory fallback. */}
         if(canceled())return;
-        preview=previewFromAnswer(localStore(),id,{kind:'unreachable'});
+        // When unsure, the old screen. The remembered flag serves only a device that is actually offline.
+        preview=previewFromAnswer(localStore(),id,deviceOffline(error)?{kind:'offline'}:{kind:'unsure'},true);
         store = await createTuStore({owner:id,transport});
       }
       if (canceled()) { store.close(); return; }
@@ -157,7 +162,7 @@ export function TuApp({config,migration=false,flows=false,accountDeletion=false,
     return () => { controller.abort(); watch?.(); active?.close();if(liveStore.current?.owner===id)liveStore.current=null; };
   }, [config,owner,retry,migration]);
   // today-v4 preview on the migration pages: an account that never had the flag renders exactly as before, with no extra
-  // request. One with a remembered flag asks the server first; the copy serves only when the server cannot be reached.
+  // request. One with a remembered flag asks the server first; only a successful answer can turn the preview on here.
   const remembered=!!(migration&&owner&&config&&rememberedPreview(localStore(),owner));
   const [migrationPreview,setMigrationPreview]=useState<{owner:string;on:boolean}|null>(null);
   useEffect(()=>{
@@ -166,10 +171,9 @@ export function TuApp({config,migration=false,flows=false,accountDeletion=false,
     const auth=getAlphaBrowserClient(config).auth;
     void withDeadline(signal=>createTuTransport(auth,id,signal,ownsSession)({kind:'open'}),controller.signal,tuOpenTimeoutMs).then(result=>{
       if(controller.signal.aborted||!ownsSession())return;
-      const answer=isTuOpenResult(result)&&result.ok?{kind:'settings' as const,settings:result.value.settings}:
-        isTuOpenResult(result)&&!result.ok&&result.reason!=='unavailable'?{kind:'settings' as const,settings:null}:{kind:'unreachable' as const};
-      setMigrationPreview({owner:id,on:previewFromAnswer(localStore(),id,answer)});
-    },()=>{if(!controller.signal.aborted&&ownsSession())setMigrationPreview({owner:id,on:previewFromAnswer(localStore(),id,{kind:'unreachable'})});});
+      const answer=isTuOpenResult(result)&&result.ok?{kind:'settings' as const,settings:result.value.settings}:{kind:'unsure' as const};
+      setMigrationPreview({owner:id,on:previewFromAnswer(localStore(),id,answer,false)});
+    },()=>{if(!controller.signal.aborted&&ownsSession())setMigrationPreview({owner:id,on:false});});
     return ()=>controller.abort();
   },[remembered,owner,config]);
   const migrationTransport=useCallback((signal:AbortSignal)=>{

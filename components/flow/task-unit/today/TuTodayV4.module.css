@@ -47,13 +47,14 @@
 .root :global(.tuMigrationBanner) button { margin-inline-start: auto; padding: 0 4px; min-height: 28px; color: var(--v4-ink2); }
 
 /* list */
-.root :global([data-tu-scroll="days"]) { padding: 0 0 64px; background: var(--v4-bg); }
+/* Native scroll anchoring keeps the visible row in place when rows above change height (B5). */
+.root :global([data-tu-scroll="days"]) { padding: 0 0 64px; background: var(--v4-bg); overflow-anchor: auto; }
 .blockWrap { display: contents; }
 .root .section { padding: 0 0 2px; border-block-end: 0; }
 /* The band between two days belongs to the lower day's header and hides above the top edge while it is pinned,
    so a pinned header always sits exactly at the top. Each day section is its own sticky container. */
 .blockWrap + .blockWrap > .section > .dh, .slim + .blockWrap > .section > .dh { border-block-start: 10px solid var(--v4-band); top: -10px; }
-.root .dh { position: sticky; top: 0; z-index: 2; margin: 0; background: var(--v4-bg); font-size: inherit; line-height: 1.3; }
+.root .dh { position: sticky; top: 0; z-index: 3; margin: 0; background: var(--v4-bg); font-size: inherit; line-height: 1.3; }
 .dh > button { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 8px; width: 100%; min-height: 44px; padding: 4px 16px; text-align: start; color: var(--v4-ink); }
 .dh > button:active { background: var(--v4-press); }
 .dn { font-size: 22px; font-weight: 800; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }

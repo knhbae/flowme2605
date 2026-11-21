@@ -123,14 +123,14 @@ test('확인할 것 context: date header and enclosing folder line, two lines ar
     { doc_id: 'd', line_index: 3, kind: 'folder-line', dest_id: 'f-work', raw: '- 업무' }];
   const folders = [{ id: 'f-work', title: '업무' }];
   const ctx = archiveLineContext(doc, ledger, folders, 6, '  - [ ] 수학과 운영회');
-  assert.deepEqual(ctx, { date: '2026-11-10', folder: '업무', before: ['  - [x] 회의실 예약', '  - [ ] 시간표 초안 보내기'],
+  assert.deepEqual(ctx, { date: '2026-11-10', folder: '업무', folderId: 'f-work', before: ['  - [x] 회의실 예약', '  - [ ] 시간표 초안 보내기'],
     after: ['  - [ ] 출장비 정산', '  - [x] 상담 메모 정리'], title: '수학과 운영회' });
   assert.equal(archiveLineContext(doc, ledger, folders, 9, '- [ ] 끝').folder, null, 'a sibling of the folder line is outside it');
   assert.equal(archiveLineContext(doc, ledger, folders, 1, '- [ ] 앞 날 일').date, '2026-11-09');
   const broken = { id: 'd', lines: ['[2026-11-12]', '- [ ] 장보기', '[2026-02-30]', '- [ ] 이상한 줄'].map(text => ({ text })) };
   assert.equal(archiveLineContext(broken, [], folders, 2, '[2026-02-30]').date, null, 'a broken header has no day');
   const unknown = archiveLineContext(undefined, ledger, folders, 3, '- [ ] 기기 글');
-  assert.deepEqual(unknown, { date: null, folder: null, before: [], after: [], title: '기기 글' });
+  assert.deepEqual(unknown, { date: null, folder: null, folderId: null, before: [], after: [], title: '기기 글' });
   assert.equal(dateFromHeader('[2026-02-30]'), null);
   assert.equal(dateFromHeader('[미정]'), null);
   assert.equal(lineTitle('    * [X]  장보기 목록 정리 '), '장보기 목록 정리');
@@ -140,7 +140,12 @@ test('확인할 것: existing task match and recommendation', () => {
   const rows = [task('a', 'done', { title: '수학과  운영회', do_date: '2026-11-10' }), task('b', 'open', { title: '장보기', do_date: '2026-11-12', deleted_at: 'x' })];
   assert.equal(existingTask(rows, '수학과 운영회', '2026-11-10')?.id, 'a');
   assert.equal(existingTask(rows, '수학과 운영회', '2026-11-11'), null);
-  assert.equal(existingTask(rows, '수학과 운영회', null)?.id, 'a');
+  assert.equal(existingTask(rows, '수학과 운영회', null)?.id, 'a', 'unknown day: the only one with that title in the same (no) folder');
+  const twins = [task('x', 'open', { title: '장보기', do_date: '2026-11-01' }), task('y', 'open', { title: '장보기', do_date: '2026-11-08' })];
+  assert.equal(existingTask(twins, '장보기', null), null, 'unknown day and two candidates: no claim');
+  assert.equal(existingTask(twins, '장보기', '2026-11-08')?.id, 'y');
+  assert.equal(existingTask([task('z', 'open', { title: '장보기', folder_id: 'f2' })], '장보기', null, 'f1'), null, 'another folder: no claim');
+  assert.equal(existingTask([task('z', 'open', { title: '장보기', folder_id: 'f1' })], '장보기', null, 'f1')?.id, 'z');
   assert.equal(existingTask(rows, '장보기', null), null, 'deleted rows do not count');
   assert.deepEqual(recommendReview(true), { kind: 'keep' });
   assert.equal(recommendReview(false), null, 'no day recommendation: review/day may create a memo, not a task');
@@ -152,11 +157,14 @@ test('확인할 것: existing task match and recommendation', () => {
 test('gate: the server answer wins online; the remembered copy serves only when unreachable', () => {
   const map = new Map<string, string>();
   const storage = { getItem: (k: string) => map.get(k) ?? null, setItem: (k: string, v: string) => void map.set(k, v), removeItem: (k: string) => void map.delete(k) };
-  assert.equal(previewFromAnswer(storage, 'o', { kind: 'settings', settings: { ui_preview: 'today-v4' } }), true);
-  assert.equal(previewFromAnswer(storage, 'o', { kind: 'unreachable' }), true, 'offline keeps the last answer');
-  assert.equal(previewFromAnswer(storage, 'o', { kind: 'settings', settings: {} }), false, 'the server removed the flag');
+  assert.equal(previewFromAnswer(storage, 'o', { kind: 'settings', settings: { ui_preview: 'today-v4' } }, true), true);
+  assert.equal(previewFromAnswer(storage, 'o', { kind: 'offline' }, true), true, 'an offline 오늘 screen keeps the last answer');
+  assert.equal(previewFromAnswer(storage, 'o', { kind: 'offline' }, false), false, 'the review page never uses the copy');
+  assert.equal(previewFromAnswer(storage, 'o', { kind: 'unsure' }, true), false, '503, 422 or a malformed reply: the old screen');
+  assert.equal(rememberedPreview(storage, 'o'), true, 'an unsure answer leaves the copy alone');
+  assert.equal(previewFromAnswer(storage, 'o', { kind: 'settings', settings: {} }, true), false, 'the server removed the flag');
   assert.equal(rememberedPreview(storage, 'o'), false, 'and the copy is cleared');
-  assert.equal(previewFromAnswer(storage, 'o', { kind: 'unreachable' }), false);
+  assert.equal(previewFromAnswer(storage, 'o', { kind: 'offline' }, true), false);
 });
 
 test('done folding waits: a line just marked done counts as open until the day settles', () => {
