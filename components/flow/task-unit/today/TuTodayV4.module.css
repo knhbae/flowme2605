@@ -378,3 +378,55 @@
 .root .bb > button { min-height: 44px; border-radius: 12px; background: var(--v4-field); font-size: 14px; font-weight: 700; color: var(--v4-ink); }
 .root .bb > button.pri { background: var(--v4-acc); color: var(--v4-onacc); }
 .root .bb > button:disabled { opacity: .45; }
+
+/* ---------- v11 · row status and 자세히 (V11-1/2/3) ---------- */
+/* Row: circle · time (before the title) · title · one status · ···. */
+.root .main5, .section :global([data-tu-line]) > div.main5:first-child, .dueg :global([data-tu-line]) > div.main5:first-child {
+  grid-template-columns: 38px max-content minmax(0, 1fr) max-content 44px; }
+.tmcol { align-self: start; display: flex; align-items: center; min-height: 46px; }
+.root .tmcol > button { min-height: 0; padding: 0 8px 0 0; background: none; border: 0; font-size: 13px; font-variant-numeric: tabular-nums; color: var(--v4-ink2); }
+.tmcol:empty { width: 0; }
+.dueTxt { font-size: 12.5px; color: var(--v4-due); white-space: nowrap; }
+/* Long-press opens 자세히: a line that is not being written does not select its text on a long press. */
+.root :global([data-tu-line] textarea:not(:focus)) { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+/* ⋯ level 1: 자세히 and 오늘은 여기까지, 이어 하기 rows */
+.root .detailRow { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 50px; padding: 0 20px; font-size: 15.5px; font-weight: 700; color: var(--v4-ink); text-align: start; }
+.root .detailRow .sub { font-weight: 400; }
+/* 오늘의 "↪ … 40%까지 · 이어서 →" trace */
+.cont { margin: 0 6px 4px; }
+.contRow { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 10px; font-size: 15px; color: var(--v4-ink3); }
+.contMark { width: 22px; flex: none; text-align: center; color: var(--v4-acc); font-weight: 700; }
+.contT { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.contP { flex: none; font-size: 12.5px; color: var(--v4-ink2); }
+.root .contRow > button { flex: none; min-height: 36px; padding: 0 4px; font-size: 13px; font-weight: 700; color: var(--v4-accd); }
+/* 자세히 보기 (V11-2b): a page over the list; the tab bar stays. */
+.detail { position: absolute; inset: 0; z-index: 6; display: flex; flex-direction: column; background: var(--v4-bg); }
+.dhead { position: relative; flex: none; display: flex; align-items: center; min-height: 48px; padding: env(safe-area-inset-top) 8px 0 12px; border-block-end: 1px solid var(--v4-line); }
+.root .dback { min-height: 44px; padding: 0 6px; font-size: 15px; color: var(--v4-ink2); }
+.root .dmenu { margin-inline-start: auto; min-width: 44px; min-height: 44px; font-size: 18px; letter-spacing: 1px; color: var(--v4-ink); }
+.dpop { position: absolute; top: 46px; right: 8px; z-index: 7; min-width: 180px; padding: 4px 0; border-radius: 14px; background: var(--v4-sheet, var(--v4-bg));
+  box-shadow: 0 8px 24px rgb(0 0 0 / 14%), 0 0 0 1px rgb(0 0 0 / 5%); }
+.root .dpop > button { display: block; width: 100%; min-height: 46px; padding: 0 16px; text-align: start; font-size: 15.5px; color: var(--v4-ink); }
+.root .dpop > .dred { color: var(--v4-red); }
+.dbody { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior-y: contain; padding: 6px 0 112px; }
+.dtitle { padding: 0 6px; }
+.dtitle :global([data-tu-line] textarea) { font-size: 20px; font-weight: 700; line-height: 28px; padding-block: 10px; }
+.dtitle :global([data-tu-line]) > div:first-child { grid-template-columns: 38px max-content minmax(0, 1fr) max-content 44px; }
+.dsec { margin: 8px 6px 0; padding: 4px 4px; border-radius: var(--v4-box-r); background: var(--v4-field); }
+.root .drow { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 46px; padding: 0 10px; font-size: 15px; color: var(--v4-ink); text-align: start; background: none; }
+.root .drow:disabled { opacity: 1; color: var(--v4-ink); }
+.dl { width: 84px; flex: none; font-size: 14px; color: var(--v4-ink2); }
+.dval { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.dmute { color: var(--v4-ink3); }
+.dslider { display: block; width: calc(100% - 20px); margin: 0 10px 6px; accent-color: var(--v4-acc); }
+.qp { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; padding: 2px 10px 10px; }
+.root .qp > button { min-height: 36px; border-radius: 10px; background: var(--v4-bg); font-size: 13.5px; font-weight: 700; color: var(--v4-ink); }
+.root .qp > button[aria-pressed="true"] { background: var(--v4-acc); color: var(--v4-onacc); }
+.root .dtg { position: relative; width: 44px; height: 26px; margin-inline-start: auto; border-radius: 13px; background: var(--v4-cbb); }
+.root .dtg[aria-checked="true"] { background: var(--v4-acc); }
+.dtg > i { position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; transition: left .15s; }
+.dtg[aria-checked="true"] > i { left: 21px; }
+.dmemo { padding: 0 10px 8px; }
+.dmemo :global(textarea) { width: 100%; margin: 0; padding: 10px 12px; border: 0; border-radius: 10px; background: var(--v4-bg); color: var(--v4-ink); font-size: 15px; line-height: 1.55; }
+.dsub { padding: 0 0 4px; }
+.dnone, .derr { padding: 16px; font-size: 14px; color: var(--v4-ink2); }

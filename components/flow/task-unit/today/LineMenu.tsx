@@ -39,11 +39,12 @@ const icons={
   move:svg(<><path className={v4.f} d={FOLDER}/><path d={FOLDER}/><path d="M9 13.5h6M12.8 11.2l2.3 2.3-2.3 2.3"/></>),
   detach:svg(<><path d="M4 7h9M4 12h6"/><path d="M14 13l5 5M19 13l-5 5"/></>),
   original:svg(<><path className={v4.f} d="M5 4.5h14v15H5z"/><path d="M5 4.5h14v15H5z"/><path d="M8.5 9h7M8.5 12.5h7M8.5 16h4"/></>),
+  cont:svg(<><path d="M5 6v6a4 4 0 0 0 4 4h9"/><path d="M15 12.5l3.5 3.5-3.5 3.5"/></>),
   trash:svg(<><path className={v4.f} d="M6.5 7l1 13h9l1-13z"/><path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13"/></>),
 };
-export function LineMenuV4({task,choose,when,close,imported=false,today,nextWeek,dayLabel}:{
-  task:TuTask;choose:(action:MenuAction|'done'|'below')=>void;when:(quick:QuickWhen)=>void;close:()=>void;imported?:boolean;
-  today:string;nextWeek:string;dayLabel:string;
+export function LineMenuV4({task,choose,when,close,imported=false,today,nextWeek,dayLabel,continuable=false}:{
+  task:TuTask;choose:(action:MenuAction|'done'|'below'|'detail'|'continue')=>void;when:(quick:QuickWhen)=>void;close:()=>void;imported?:boolean;
+  today:string;nextWeek:string;dayLabel:string;continuable?:boolean;
 }){
   // Two levels: the first holds the date row and the four frequent actions, 더 보기 holds the rest with 지우기 last.
   const [more,setMore]=useState(false);
@@ -54,7 +55,7 @@ export function LineMenuV4({task,choose,when,close,imported=false,today,nextWeek
   const quick:[QuickWhen,string,boolean][]=[['today','오늘',task.do_unit==='day'&&task.do_date===today],['tomorrow','내일',task.do_unit==='day'&&task.do_date===tomorrowDay],
     ['next-week','다음 주',task.do_unit==='week'&&task.do_date===nextWeek],['pick','날짜 정하기',false]];
   // Icon and label share one tile (review: no label outside the tile).
-  const tile=(action:MenuAction|'done'|'below',label:React.ReactNode,glyph:React.ReactNode,extra:{pressed?:boolean;disabled?:boolean}={})=>
+  const tile=(action:MenuAction|'done'|'below'|'detail'|'continue',label:React.ReactNode,glyph:React.ReactNode,extra:{pressed?:boolean;disabled?:boolean}={})=>
     <button type="button" aria-pressed={extra.pressed} disabled={extra.disabled} onClick={()=>choose(action)}>
       <span className={v4.ico}>{glyph}</span><span className={v4.tlb}>{label}</span></button>;
   const item=(action:MenuAction,label:string,glyph:React.ReactNode,extra:{sub?:string;disabled?:boolean;dim?:boolean}={})=>
@@ -74,6 +75,11 @@ export function LineMenuV4({task,choose,when,close,imported=false,today,nextWeek
         {tile('memo',task.memo?'메모 고치기':'메모',icons.memo)}
         {tile('below','아래에 할 일 추가',icons.below)}
       </div>
+      {/* V11-3: at 1~99% on today or an earlier day, stop here and continue on another day. */}
+      {continuable&&<button type="button" className={v4.detailRow} data-v4-continue="" onClick={()=>choose('continue')}><span className={v4.ti}>{icons.cont}</span>
+        <span>오늘은 여기까지, 이어 하기</span><span className={v4.sub}>{task.percent}%까지</span></button>}
+      {/* V11-2: 자세히 (a long press on the line opens it too). */}
+      <button type="button" className={v4.detailRow} data-v4-detail="" onClick={()=>choose('detail')}><span className={v4.ti}>{icons.memo}</span><span>자세히</span><span className={v4.sub} aria-hidden="true">›</span></button>
       <button type="button" className={v4.moreRow} onClick={()=>setMore(true)}><span>더 보기 ›</span><span className={v4.sub}>하위 할 일, 알림, 복사, 지우기 …</span></button>
     </>:<>
       <div className={v4.menuBack}><button type="button" onClick={()=>setMore(false)}>‹ 뒤로</button><b>더 보기</b><span>{task.title}</span></div>

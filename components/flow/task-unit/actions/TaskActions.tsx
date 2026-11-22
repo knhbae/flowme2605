@@ -6,7 +6,8 @@ import { localToday } from '../../../../lib/flow/task-unit/compute/dates';
 import { newOpId } from '../../../../lib/flow/task-unit/model/ids';
 import type { TuFolderUndoTarget, TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
-import { whenLabel } from '../line/DateSheet';
+import { DateSheet, whenLabel } from '../line/DateSheet';
+import { canContinue, continueOps, shouldAskDone } from '../../../../lib/flow/task-unit/compute/task-detail';
 import { LineMenu, LineMenuV4, type MenuAction, type QuickWhen } from '../today/LineMenu';
 import { usePreview } from '../today/preview-context';
 import { addDays, startOfWeek } from '../../../../lib/flow/task-unit/compute/dates';
@@ -28,7 +29,10 @@ type Controls={openMenu:(id:string)=>void;childOf:string|null;memoId:string|null
   removeFolder:(id:string,withTasks:boolean)=>Promise<boolean>;
   beginSelect:()=>void;selecting:boolean;picking:boolean;selected:ReadonlySet<string>;moveGroup:(ids:readonly string[])=>void;
   /** A menu, move or progress sheet is open (the today-v4 + button hides). */
-  modal:boolean};
+  modal:boolean;
+  /** today-v4 (V11-2): the task shown in 자세히, and what that page does through the same paths as the menu. */
+  detail:string|null;openDetail:(id:string)=>void;closeDetail:()=>void;
+  setPercentFor:(id:string,percent:number)=>void;transfer:(id:string,mode:TransferMode)=>void;remove:(id:string)=>void};
 const Context=createContext<Controls|null>(null);
 export function useOptionalTaskActions(){return useContext(Context);}
 export function useTaskActions(){const context=useContext(Context);if(!context)throw new Error('TaskActionsProvider');return context;}
@@ -50,8 +54,10 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
   const [progress,setProgress]=useState<string|null>(null),[amount,setAmount]=useState(0);
   const [lifted,setLifted]=useState<string|null>(null),[message,setMessage]=useState<Notice|null>(null),[error,setError]=useState('');
   // today-v4: a short notice with one action (알림 on a task without a time).
-  const [hint,setHint]=useState<{text:string;label:string;run:()=>void}|null>(null);
-  useEffect(()=>{if(!hint)return;const t=setTimeout(()=>setHint(null),6000);return ()=>clearTimeout(t);},[hint]);
+  const [hint,setHint]=useState<{text:string;label:string;run:()=>void;close?:string;dismiss?:()=>void}|null>(null);
+  const [detail,setDetail]=useState<string|null>(null),[continuing,setContinuing]=useState<string|null>(null);
+  // A question that waits for an answer (100%) does not close by itself; plain notices close after 6 s.
+  useEffect(()=>{if(!hint || hint.dismiss)return;const t=setTimeout(()=>setHint(null),6000);return ()=>clearTimeout(t);},[hint]);
   // The … menu was opened from a line being written (its edit ended a moment ago): a date change brings focus back to it.
   const fromEditing=useRef(false);
   const scope=useRef<HTMLDivElement>(null),busy=useRef(false);
@@ -134,8 +140,10 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     setMenu(null);deliver({ids:[task.id],mode:'move',direct:false},{when});
     if(preview && fromEditing.current)followLine(task.id,when.do_unit,when.do_date);
   }
-  function chooseV4(action:MenuAction|'done'|'below'){
+  function chooseV4(action:MenuAction|'done'|'below'|'detail'|'continue'){
     if(action==='below'){addBelow();return;}
+    if(action==='detail'){if(task){setMenu(null);setDetail(task.id);}return;}
+    if(action==='continue'){if(task){setMenu(null);setContinuing(task.id);}return;}
     if(action==='notify' && task && !(task.do_time && !task.parent_id)){
       const id=task.id;setMenu(null);
       setHint({text:'시간을 정한 일만 알림을 받을 수 있어요',label:'시간 정하기',run:()=>{setHint(null);start([id],'move');}});return;
@@ -175,6 +183,29 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
       drop:(id,d)=>act.current.deliver({ids:[id],mode:'move',direct:true},d),move:id=>act.current.start([id],'move'),
       done:id=>void act.current.run(()=>batchTasks(store,[id],'done'),'끝냈습니다.')});
   },[store]);
+  // today-v4 (V11-2): a long press on a line that is not being written opens 자세히. A single tap still edits it;
+  // the ··· handle keeps its own long press (drag to move).
+  useEffect(()=>{
+    const el=scope.current;if(!preview || !el)return;
+    let hold:{id:string;x:number;y:number;timer:ReturnType<typeof setTimeout>}|null=null,fired=0;
+    const stop=()=>{if(hold)clearTimeout(hold.timer);hold=null;};
+    const down=(e:PointerEvent)=>{
+      const field=e.target instanceof Element?e.target.closest<HTMLTextAreaElement>('[data-tu-line] textarea[data-tu-title]'):null;
+      stop();if(!field || field===document.activeElement || field.dataset.tuBlank==='true' || live.current.selecting || live.current.transfer)return;
+      const id=field.dataset.tuTitle!;
+      hold={id,x:e.clientX,y:e.clientY,timer:setTimeout(()=>{const h=hold;hold=null;if(!h || !store.getTask(h.id))return;fired=performance.now();
+        if(document.activeElement instanceof HTMLElement)document.activeElement.blur();setMenu(null);setDetail(h.id);},500)};
+    };
+    const move=(e:PointerEvent)=>{if(hold && Math.hypot(e.clientX-hold.x,e.clientY-hold.y)>10)stop();};
+    // The release after a long press must not start editing the line.
+    const swallow=(e:Event)=>{if(performance.now()-fired<700){e.preventDefault();e.stopPropagation();if(e.type==='focusin' && e.target instanceof HTMLElement)e.target.blur();}};
+    el.addEventListener('pointerdown',down,true);el.addEventListener('pointermove',move,true);
+    el.addEventListener('pointerup',stop,true);el.addEventListener('pointercancel',stop,true);el.addEventListener('scroll',stop,true);
+    el.addEventListener('click',swallow,true);el.addEventListener('focusin',swallow,true);el.addEventListener('contextmenu',swallow,true);
+    return ()=>{stop();el.removeEventListener('pointerdown',down,true);el.removeEventListener('pointermove',move,true);
+      el.removeEventListener('pointerup',stop,true);el.removeEventListener('pointercancel',stop,true);el.removeEventListener('scroll',stop,true);
+      el.removeEventListener('click',swallow,true);el.removeEventListener('focusin',swallow,true);el.removeEventListener('contextmenu',swallow,true);};
+  },[preview,store]);
   useEffect(()=>{
     const key=(e:KeyboardEvent)=>{if(e.key==='Escape' && !e.isComposing)cancel();};
     window.addEventListener('keydown',key);return ()=>window.removeEventListener('keydown',key);
@@ -191,11 +222,34 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
   },[menu,progress,transfer]);
   function setPercent(){
     const row=progress && store.getTask(progress);if(!row)return;
-    void run(()=>[{kind:'record.put',id:row.id,base:row.seq,opId:newOpId(),at:Date.now(),day:localToday(),percent:amount}],
-      '진행률 '+amount+'%를 저장했습니다.');
+    savePercent(row.id,amount);
+  }
+  // today-v4 (V11-1): 100% asks first and writes nothing until answered; it never finishes by itself.
+  // 끝냄 saves the day's 100% record (which finishes the task, as before); 그대로 keeps it open at 100%.
+  function savePercent(id:string,percent:number){
+    const row=store.getTask(id);if(!row)return;
+    const record=()=>{const now=store.getTask(id);return now?[{kind:'record.put' as const,id,base:now.seq,opId:newOpId(),at:Date.now(),day:localToday(),percent}]:[];};
+    if(preview && shouldAskDone(row,percent)){
+      cancel();
+      setHint({text:'100%가 됐어요. 끝냄으로 할까요?',label:'끝냄',close:'그대로',
+        run:()=>{setHint(null);void run(record,'끝냈습니다.');},
+        dismiss:()=>{const now=store.getTask(id);if(!now)return;
+          void run(()=>[{kind:'task.set',group:'done',id,base:now.seq,opId:newOpId(),at:Date.now(),value:{status:'open',percent:100,done_on:null}}],'진행률 100%를 저장했습니다.');}});
+      return;
+    }
+    void run(record,'진행률 '+percent+'%를 저장했습니다.');
+  }
+  // 오늘은 여기까지, 이어 하기 (V11-3): one command, the day keeps "N%까지" and where it went.
+  function continueTo(id:string,when:{do_unit:'day'|'week'|'month'|'year'|'none';do_date:string|null;do_time:string|null}){
+    const row=store.getTask(id);setContinuing(null);if(!row || !canContinue(row,localToday()))return;
+    const recorded=store.getDayRecords(id).find(r=>!r.deleted_at && r.day===row.do_date)?.percent??null;
+    void run(()=>continueOps(row,when,localToday(),recorded),'오늘은 '+row.percent+'%까지 했습니다. '+whenLabel(when)+'에 이어 합니다.');
   }
   return <Context.Provider value={{openMenu,childOf,memoId,removeFolder,closeMemo:id=>setMemo(old=>old===id?null:old),selecting,picking:!!transfer?.direct,selected,
-    modal:!!(menu||progress||transfer&&!transfer.direct),
+    modal:!!(menu||progress||transfer&&!transfer.direct||continuing),
+    detail,openDetail:id=>{if(store.getTask(id)){setMenu(null);setDetail(id);}},closeDetail:()=>setDetail(null),
+    setPercentFor:savePercent,transfer:(id,mode)=>start([id],mode),
+    remove:id=>{void run(()=>batchTasks(store,[id],'delete'),'지웠습니다.').then(()=>{if(!store.getTask(id)||store.getTask(id)?.deleted_at)setDetail(old=>old===id?null:old);});},
     beginSelect:()=>{if(!store.readOnly){cancel();setSelecting(true);}},moveGroup:ids=>start(ids)}}>
     <div ref={scope} className={styles.scope} onClickCapture={capture} data-tu-selecting={selecting || undefined}
       data-tu-picking={transfer?.direct || undefined}
@@ -212,11 +266,18 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
       </div>}
       <div data-tu-actions-modal="">
         {task && (preview?<LineMenuV4 task={task} imported={!!folders.find(f=>f.id===task.folder_id)?.source} choose={chooseV4} when={quickWhen} close={cancel}
-          today={localToday()} nextWeek={addDays(startOfWeek(localToday()),7)} dayLabel={groupTitle(task.do_unit,task.do_date)}/>:
+          today={localToday()} nextWeek={addDays(startOfWeek(localToday()),7)} dayLabel={groupTitle(task.do_unit,task.do_date)}
+          continuable={canContinue(task,localToday())}/>:
           <LineMenu task={task} imported={!!folders.find(f=>f.id===task.folder_id)?.source} choose={choose} close={cancel}/>)}
         {current && transfer && !transfer.direct && <MoveSheet title={transfer.ids.length===1?current.title:'고른 할 일 '+transfer.ids.length+'개'}
           maxDay={transfer.mode==='move'&&flows?flows.limit(current):null} onAnchor={current.folder_id&&flows?()=>{cancel();flows.openRun(current.folder_id!,'anchor');}:undefined} mode={transfer.mode} when={current} folders={folders} close={cancel}
           direct={()=>setTransfer({...transfer,direct:true})} choose={when=>deliver(transfer,{when})} chooseFolder={folderId=>deliver(transfer,{folderId})}/>}
+        {continuing && store.getTask(continuing) && <div className={sheet.overlay} onClick={()=>setContinuing(null)}><section className={sheet.sheet} role="dialog" aria-modal="true"
+          aria-label="이어 할 날" onClick={e=>e.stopPropagation()}><h2>오늘은 여기까지, 이어 하기</h2>
+          <p>{store.getTask(continuing)!.title} · {store.getTask(continuing)!.percent}%까지 했습니다. 이어 할 날을 고르세요.</p>
+          <DateSheet startTomorrow value={addDays(localToday(),1)} when={{do_unit:'day',do_date:addDays(localToday(),1),do_time:null}}
+            chooseWhen={when=>continueTo(continuing,when)}/>
+          <button type="button" onClick={()=>setContinuing(null)}>닫기</button></section></div>}
         {progress && <div className={sheet.overlay} onClick={cancel}><section className={sheet.sheet} role="dialog" aria-modal="true"
           aria-label="진행률" onClick={e=>e.stopPropagation()}><h2>진행률</h2>
           <div>{[0,20,40,60,80,100].map(v=><button type="button" key={v} aria-pressed={v===amount} onClick={()=>setAmount(v)}>{v}%</button>)}</div>
@@ -227,7 +288,7 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
       {message && <TaskActionToast key={message.folderDelete?.deleteBatch} store={store} notice={message} dismiss={dismiss}
         failed={()=>setError('되돌리지 못했습니다.')}/>}
       {hint && <div role="status" className={v4.hintToast} data-tu-hint=""><span>{hint.text}</span>
-        <button type="button" onClick={hint.run}>{hint.label}</button><button type="button" aria-label="닫기" onClick={()=>setHint(null)}>✕</button></div>}
+        <button type="button" onClick={hint.run}>{hint.label}</button><button type="button" aria-label={hint.close??'닫기'} onClick={()=>{const h=hint;setHint(null);h.dismiss?.();}}>{hint.close??'✕'}</button></div>}
       {error && <div role="alert" className={styles.error} data-tu-action-bar="">{error} <button type="button" onClick={()=>setError('')}>닫기</button></div>}
     </div>
   </Context.Provider>;

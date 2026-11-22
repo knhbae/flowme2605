@@ -10,6 +10,7 @@ import type { TuConflict, TuDayRecord } from '../../../../lib/flow/task-unit/mod
 import { groupTitle } from '../../../../lib/flow/task-unit/compute/workspace';
 import { DONE_SETTLE_MS, newlyDone, settlingLines, shouldFoldDone, splitDoneLines } from '../../../../lib/flow/task-unit/compute/today-v4';
 import { TuLineList, type LineGroup } from '../line/TuLineList';
+import { usePreview } from './preview-context';
 import styles from './TuToday.module.css';
 
 export type BlockOptions = {
@@ -28,6 +29,8 @@ type Props = BlockOptions & {
 export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId, onMemoClose, editing, heldIds,
   conflicts, showHeld, choose, heading, folderId:scope=null, showBlank=true, flat=false, showGroupMove=false, flowHead,flowFolders,flowRepeats,moveGroup,before,children,v4}: Props) {
   const flows=useFlows(),run=scope&&flows?.imports.find(i=>i.folderId===scope&&!i.undone);
+  // today-v4 (V11-1): the due date is the row's own status there, so it is not repeated under the row.
+  const preview=usePreview();
   const {date} = block;
   const unit=block.unit ?? (date?'day':'none');
   const instance=useId();
@@ -62,9 +65,10 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
     const prior=records.at(-1);
     const source=run&&run.items.find(i=>i.id===id&&!i.parentId),step=source&&run&&run.flow.steps.find(s=>s.id===source.stepId);
     const label=task?.ext.flow_today===today?'기준일이 바뀌어 오늘로':task?.ext.flow_capped===true?'기준일에 맞춤':null;
-    if (!heldIds.has(id) && !issues?.length && !task?.due_date && !prior&&!step&&!label) return null;
+    const due=!preview && task?.due_date;
+    if (!heldIds.has(id) && !issues?.length && !due && !prior&&!step&&!label) return null;
     return <div className={styles.issues}>
-      {task?.due_date && <span>{'마감일 '+(task.due_date===today?'오늘':groupTitle('day',task.due_date))}</span>}
+      {due && task?.due_date && <span>{'마감일 '+(task.due_date===today?'오늘':groupTitle('day',task.due_date))}</span>}
       {step&&<span>원래 {originalWhen(step.when)}</span>}{label&&<span>{label}</span>}
       {prior && <span>{records.length+1}일째, 지난번 {prior.percent}%</span>}
       {heldIds.has(id) && <button type="button" className={styles.failed} onClick={showHeld}>저장 못 함</button>}

@@ -20,6 +20,7 @@ import { RuleEditor } from '../repeat/RuleEditor';
 import styles from './TuLine.module.css';
 import v4 from '../today/TuTodayV4.module.css';
 import { revealLine } from '../today/reveal';
+import { rowStatus } from '../../../../lib/flow/task-unit/compute/task-detail';
 
 /** The line whose edit ended last, and when (today-v4: a … menu opened from a line being written). */
 export const lastEditEnd = { id: '', at: 0 };
@@ -198,14 +199,19 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
     restoreFocus();begin();setRequestedSheet(prior=>({sheet,key:prior.key+1}));
   }
   const props=place();
+  const timeButton=!hints.some(h=>h.sheet==='day') && !props.parent_id && props.do_time ? <button type="button" onMouseDown={e=>e.preventDefault()}
+    onClick={()=>openProperty('day')}>{props.do_time.slice(0,5)}</button> : null;
+  const status=preview && row ? rowStatus({status:row.status,percent:row.percent,due_date:props.due_date??null}) : null;
   return <div ref={shell} className={styles.line} data-tu-line={id} onBlur={event => {
     if (editing.current && !finishingForRepeat.current && !(event.relatedTarget instanceof Node && shell.current?.contains(event.relatedTarget))) end();
   }}>
-    <div className={styles.main + (row?.status === 'done' ? ' ' + styles.complete : row?.status==='skipped'?' '+styles.skipped:'')}>
+    <div className={styles.main + (preview ? ' ' + v4.main5 : '') + (row?.status === 'done' ? ' ' + styles.complete : row?.status==='skipped'?' '+styles.skipped:'')}>
       <button type="button" aria-label={row?.status === 'done' ? '끝냄 취소' : '끝냄'} aria-pressed={row?.status === 'done'}
         className={styles.mark} disabled={!row || store.readOnly} onClick={() => { end(); if (row) void store.setDone(id, row.status !== 'done', localToday()); }}>
         <span aria-hidden="true">{row?.status === 'done' ? '✓' : ''}</span>
       </button>
+      {/* today-v4 (V11-1): the time is written before the title, not as a status. */}
+      {preview && <span className={v4.tmcol}>{timeButton}</span>}
       <textarea ref={field} data-tu-title={id} data-tu-blank={!row} defaultValue={initialTitle.current} rows={1}
         className={styles.title} aria-label={row ? '할 일 제목' : '새 할 일'} placeholder={row ? undefined : '할 일 쓰기'}
         readOnly={store.readOnly} onFocus={begin} onClick={begin}
@@ -222,12 +228,15 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
       <span className={styles.tag}>{hints.map(({sheet,label})=><button key={sheet} type="button" onMouseDown={e=>e.preventDefault()}
           onClick={()=>openProperty(sheet)}>→ {label}</button>)}
         {row?.status==='skipped' && '안 함'}
-        {row?.status==='open' && row.percent>0 && preview && <span className={v4.gauge} aria-hidden="true" style={{'--p': row.percent + '%'} as React.CSSProperties}><i/></span>}
+        {preview ? <>
+          {/* One status only: progress (gauge and %) when there is any, otherwise the due date as plain text. */}
+          {status?.kind==='progress' && <><span className={v4.gauge} aria-hidden="true" style={{'--p': status.percent + '%'} as React.CSSProperties}><i/></span>{status.percent}%</>}
+          {status?.kind==='due' && <span className={v4.dueTxt}>{status.label}</span>}
+        </> : <>
         {row?.status==='open' && row.percent>0 && row.percent+'%'}
-        {!hints.some(h=>h.sheet==='day') && !props.parent_id && props.do_time && <button type="button" onMouseDown={e=>e.preventDefault()}
-          onClick={()=>openProperty('day')}>{props.do_time.slice(0,5)}</button>}
+        {timeButton}
         {showBar && !hints.some(h=>h.sheet==='due') && props.due_date && <button type="button" onMouseDown={e=>e.preventDefault()}
-          onClick={()=>openProperty('due')}>마감 {dayLabel(props.due_date)}</button>}
+          onClick={()=>openProperty('due')}>마감 {dayLabel(props.due_date)}</button>}</>}
       </span>
       <button type="button" className={styles.menu} data-tu-handle="" aria-label="할 일 메뉴" disabled={!row || store.readOnly}
         onClick={() => { end(); actions.menu(id); }}>…</button>

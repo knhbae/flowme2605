@@ -35,11 +35,20 @@ import { upcomingFlows,pausedFolders,visibleTasks } from '../flows/run-model';
 import { preserveAnchor, scrollToDay } from './scroll-anchor';
 import { V4Days } from './V4Days';
 import { PastDays } from './PastDays';
+import { TaskDetail } from './TaskDetail';
 import { revealLine } from './reveal';
 import { PreviewContext } from './preview-context';
 import styles from './TuToday.module.css';
 import v4 from './TuTodayV4.module.css';
 
+/** today-v4 (V11-3): tasks stopped here today and continued on another day: "↪ 제목 · 40%까지 · 이어서 → 11/24". */
+function ContinuedTrace({entries,go}:{entries?:readonly {title:string;record:TuDayRecord}[];go:(day:string)=>void}){
+  const rows=(entries??[]).filter(e=>!e.record.deleted_at && !!e.record.moved_to && e.record.moved_unit==='day' && (e.record.percent??0)>0);
+  if(!rows.length)return null;
+  return <div className={v4.cont}>{rows.map(e=><div key={e.record.task_id} className={v4.contRow} data-v4-continued={e.record.task_id}>
+    <span className={v4.contMark} aria-hidden="true">↪</span><span className={v4.contT}>{e.title}</span><span className={v4.contP}>{e.record.percent}%까지</span>
+    <button type="button" onClick={()=>go(e.record.moved_to!)}>이어서 → {Number(e.record.moved_to!.slice(5,7))}/{Number(e.record.moved_to!.slice(8))}</button></div>)}</div>;
+}
 function FlowHints({rows,go}:{rows:ReturnType<typeof upcomingFlows>;go:(target:DailyTarget)=>void}){
   const links=rows.map(row=><button type="button" key={row.folderId} onClick={()=>go(row)}>{row.folderTitle} · 다음: {shortDayWithWeekday(row.day)} {row.title}</button>);
   return rows.length>3?<details><summary>진행 중 {rows.length}개</summary>{links}</details>:<div aria-label="다음 Flow 할 일">{links}</div>;
@@ -169,6 +178,14 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
   }, [preview]);
 
   useEffect(()=>{setRange(old=>today<old.from || today>old.to?todayWindow(today):old);},[today]);
+  // today-v4: when today moves on (midnight, coming back, or after writing ends), the month label follows it
+  // unless the person was looking at another day (the list keeps its scroll).
+  const lastToday=useRef(today);
+  useEffect(()=>{
+    const before=lastToday.current;lastToday.current=today;
+    if(!preview || before===today)return;
+    setViewDay(v=>v===before?today:v);
+  },[today,preview]);
   const display=useMemo(()=>pin?tasks.map(row=>row.id===pin.id?{...row,...pin.group,sort_key:pin.sort_key??row.sort_key}:row):tasks,[tasks,pin]);
   const native=useMemo(()=>buildTaskBlocks(paused.size?(pin?allTasks.map(row=>row.id===pin.id?{...row,...pin.group,sort_key:pin.sort_key??row.sort_key}:row):allTasks):display,folders),[allTasks,display,folders,paused,pin]);
   const projected=useMemo(()=>buildTaskBlocks(display,folders,today),[display,folders,today]);
@@ -251,6 +268,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
       initialized.current=true;}
   },[tab,anchor,past]);
   function navigate(next:Tab) {
+    actions.closeDetail();
     if(next==='today'){jump(today);return;}
     setPanel(null);setTab(next);setPast(false);setCompact(false);
     if(next==='folders' && tab==='folders')setFolderId(null);
@@ -374,6 +392,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
         {!wide && !(tab==='folders' && folderId) && <button type="button" aria-label="설정" onClick={()=>setSettings(true)}>⚙</button>}
       </header>}
       {migrationEntry?.(settings)}
+      {preview && actions.detail && <TaskDetail key={actions.detail} store={store} id={actions.detail} today={today} backLabel={tabs[tab]}/>}
       {store.readOnly && <p>이 탭에서는 읽을 수만 있습니다.</p>}
       {syncVisible && <p role="status" className={styles.syncNotice}>{syncNotice.kind==='folder-removed'?'폴더가 삭제되어 할 일을 폴더 없이 저장했습니다.':syncNotice.kind==='revived'?'다른 기기에서 지웠던 할 일입니다.':'다른 기기에서 나중에 고친 값을 남겼습니다.'}
         <button type="button" onClick={()=>setNoticeSeen(syncNotice.id)}>닫기</button></p>}
@@ -392,7 +411,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
           {preview?<V4Days today={today} start={v4Past && v4Past<today?v4Past:today} end={v4End} repeatEnd={range.to} control={v4Write} blocks={projected} render={render} due={foldDue}
 
             repeats={repeats} occurrences={occurrences} paused={paused} memoDays={memosByDay} remainingToday={remainingToday} pinned={anchor}
-            dayOptions={date=>({history:history.get(date),before:date===today&&nextFlows.length>0?<FlowHints rows={nextFlows} go={go}/>:null})}/>:
+            dayOptions={date=>({history:history.get(date),before:date===today?<>{nextFlows.length>0&&<FlowHints rows={nextFlows} go={go}/>}<ContinuedTrace entries={history.get(date)} go={jump}/></>:null})}/>:
           fixedDays.map(date=><Fragment key={date}>{(['year','month','week'] as const).filter(unit=>periodStart(unit,date)===date).map(unit=>
             <div key={unit}>{render(getBlock(projected,unit,date),{heading:todayPeriodLabel(unit,date,today)})}</div>)}
             {render(getBlock(projected,'day',date),{heading:date===today?shortDayWithWeekday(date)+' · 오늘 · 남은 일 '+remainingToday+'개':shortDayWithWeekday(date),
