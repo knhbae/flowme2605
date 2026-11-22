@@ -57,6 +57,8 @@ function holdTitleSource(s:Snapshot,journalId:string,entry:TuJournalEntry){
     ops:[],source:{journalId,text:entry.text}});
   return true;
 }
+/** Pull cadence for a visible page: every 8 s while used, about once a minute after 10 minutes without an edit. */
+export const TU_ACTIVE_POLL_MS=8_000,TU_IDLE_POLL_MS=60_000,TU_IDLE_AFTER_MS=600_000;
 export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStore>{
   if(!options.owner.trim())throw new TypeError('owner');
   const now=options.now ?? Date.now;
@@ -445,17 +447,29 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
       if(closed)return;closed=true;sender?.close();for(const timer of timers.values())clearTimeout(timer);
       clearInterval(poll);tabs.close();listeners.clear();globalThis.removeEventListener?.('online',wake);
       globalThis.removeEventListener?.('offline',offline);globalThis.removeEventListener?.('pagehide',suspend);
+      globalThis.removeEventListener?.('focus',wake);globalThis.removeEventListener?.('pageshow',wake);
+      globalThis.removeEventListener?.('pointerdown',touch);
       globalThis.document?.removeEventListener('visibilitychange',visible);
       database.close();
     },
   };
-  const wake=()=>{lastActivity=now();refreshStatus();if(auto)background(api.flush());};
+  // Another device's change arrives on the next pull: right away on coming back (visible, focus, pageshow, online),
+  // every 8 s while this page is visible and used, about once a minute after 10 minutes without an edit, never while
+  // hidden. The server is a home PC behind a tunnel, so the visible interval stays at 8 s rather than shorter.
+  let lastWake=-Infinity,lastPoll=now();
+  const wake=()=>{lastActivity=now();refreshStatus();if(!auto || now()-lastWake<1000)return;lastWake=now();lastPoll=now();background(api.flush());};
   const offline=()=>{refreshStatus();};
   const suspend=()=>{if(auto)background(api.flush());};
   const visible=()=>{if(globalThis.document?.visibilityState==='hidden')suspend();else wake();};
-  const poll=auto && sender?setInterval(()=>{if(now()-lastActivity<600_000 && globalThis.document?.visibilityState!=='hidden')sender?.schedule(0);},20_000):undefined;
+  const touch=()=>{lastActivity=now();};
+  const poll=auto && sender?setInterval(()=>{
+    if(globalThis.document?.visibilityState==='hidden')return;
+    if(now()-lastActivity>=TU_IDLE_AFTER_MS && now()-lastPoll<TU_IDLE_POLL_MS)return;
+    lastPoll=now();sender?.schedule(0);
+  },TU_ACTIVE_POLL_MS):undefined;
   globalThis.addEventListener?.('online',wake);globalThis.addEventListener?.('offline',offline);
-  globalThis.addEventListener?.('pagehide',suspend);
+  globalThis.addEventListener?.('pagehide',suspend);globalThis.addEventListener?.('focus',wake);
+  globalThis.addEventListener?.('pageshow',wake);globalThis.addEventListener?.('pointerdown',touch,{passive:true});
   globalThis.document?.addEventListener('visibilitychange',visible);
   try{await saveSettledJournal();}catch(error){api.close();throw error;}
   const persist=options.persist ?? (globalThis.navigator?.storage?.persist ? ()=>globalThis.navigator.storage.persist() : undefined);
