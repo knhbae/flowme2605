@@ -186,45 +186,61 @@ export function V4Days({ today, start: requestedStart, end: requestedEnd, repeat
   useSettledHeader();
   // When rows are added, merged or dropped, keep the row the person is looking at where it was (B5, midnight).
   // The DOM still shows the previous rows while this renders, so the anchors come from what is on screen now.
-  // The same when the data changes while nothing is written (a line moved to another day, marked done): near the end
-  // of the list that can need more room than the list has, so a temporary end hold covers the difference.
   const signature = rows.map(r => r.key).join('|');
-  const committed = useRef(signature), pendingAnchors = useRef<Anchor[] | null>(null), committedBlocks = useRef(blocks);
-  if ((committed.current !== signature || (committedBlocks.current !== blocks && !liveMark)) && pendingAnchors.current === null) pendingAnchors.current = visibleAnchors();
-  const hold = useRef(0);
-  const setHold = (view: HTMLElement, h: number) => {
-    hold.current = h;
-    if (h) view.style.setProperty('--v4-end-hold', h + 'px'); else view.style.removeProperty('--v4-end-hold');
-  };
+  const committed = useRef(signature), pendingAnchors = useRef<Anchor[] | null>(null);
+  if (committed.current !== signature && pendingAnchors.current === null) pendingAnchors.current = visibleAnchors();
   useLayoutEffect(() => {
     const anchors = pendingAnchors.current;
     pendingAnchors.current = null;
-    const changed = committed.current !== signature || committedBlocks.current !== blocks;
-    committed.current = signature; committedBlocks.current = blocks;
+    if (committed.current === signature) return;
+    committed.current = signature;
     const view = document.querySelector<HTMLElement>(SCROLLER);
-    if (!changed || !view || !anchors) return;
+    if (!view || !anchors) return;
     const top = view.getBoundingClientRect().top;
     for (const a of anchors) {
       const el = view.querySelector(':scope > [data-v4-row="' + CSS.escape(a.key) + '"]');
       if (!el) continue;
       const delta = rowRect(el).top - top - a.offset;
-      if (Math.abs(delta) >= 1) {
-        const fix = anchorScroll({ scrollTop: view.scrollTop, scrollHeight: view.scrollHeight, clientHeight: view.clientHeight, hold: hold.current }, delta);
-        if (fix.hold !== hold.current) setHold(view, fix.hold);
-        view.scrollTop = fix.scrollTop;
-      }
+      if (Math.abs(delta) >= 1) view.scrollTop += delta;
       break;
     }
-  }, [signature, blocks]);
-  // The hold goes away as the person scrolls up (it never covers anything on screen).
+  }, [signature]);
+  // QA P3 (16f367ec, B5): any change in the rows' sizes (a line moved to a day above, a day emptied near the end) keeps
+  // the row the person is looking at in place, before paint. Near the end of the list that can need more room than the
+  // list has: a temporary end hold of exactly the missing amount (only ever below the visible bottom; it shrinks as the
+  // list scrolls up). While a line is written the reveal logic owns the scroll, so the row is only re-recorded.
   useEffect(() => {
     const view = document.querySelector<HTMLElement>(SCROLLER);
     if (!view) return;
-    const release = () => { if (!hold.current) return;
-      const need = heldRoom({ scrollTop: view.scrollTop, scrollHeight: view.scrollHeight, clientHeight: view.clientHeight, hold: hold.current });
-      if (need < hold.current) setHold(view, need); };
-    view.addEventListener('scroll', release, { passive: true });
-    return () => { view.removeEventListener('scroll', release); setHold(view, 0); };
+    let hold = 0, anchor: Anchor | null = null, own = false;
+    const setHold = (h: number) => { hold = h; if (h) view.style.setProperty('--v4-end-hold', h + 'px'); else view.style.removeProperty('--v4-end-hold'); };
+    const box = () => ({ scrollTop: view.scrollTop, scrollHeight: view.scrollHeight, clientHeight: view.clientHeight, hold });
+    const record = () => { anchor = visibleAnchors()[0] ?? null; };
+    const shrink = () => { if (!hold) return; const need = heldRoom(box()); if (need < hold) setHold(need); };
+    const restore = () => {
+      // Writing means a text field in the list has focus (a focused ⋯ or a menu is not writing).
+      const a = document.activeElement, writing = (a instanceof HTMLTextAreaElement || a instanceof HTMLInputElement) && view.contains(a);
+      if (!anchor || writing) { record(); return; }
+      const el = view.querySelector(':scope > [data-v4-row="' + CSS.escape(anchor.key) + '"]');
+      if (el) {
+        const delta = rowRect(el).top - view.getBoundingClientRect().top - anchor.offset;
+        if (Math.abs(delta) >= 1) {
+          const fix = anchorScroll(box(), delta);
+          // The new end room must be laid out before the scroll is set, or the browser clamps it right away.
+          if (fix.hold > hold) { setHold(fix.hold); void view.scrollHeight; }
+          own = true; view.scrollTop = fix.scrollTop;
+        }
+      }
+      shrink(); record();
+    };
+    const sizes = new ResizeObserver(restore);
+    const watch = () => { sizes.disconnect(); for (const row of view.querySelectorAll<HTMLElement>(':scope > [data-v4-row]')) sizes.observe(row.classList.contains(v4.blockWrap) ? (row.firstElementChild as HTMLElement) ?? row : row); };
+    const rowsChanged = new MutationObserver(() => { watch(); restore(); });
+    rowsChanged.observe(view, { childList: true });
+    const onScroll = () => { if (own) { own = false; return; } shrink(); record(); };
+    view.addEventListener('scroll', onScroll, { passive: true });
+    watch(); record();
+    return () => { sizes.disconnect(); rowsChanged.disconnect(); view.removeEventListener('scroll', onScroll); setHold(0); };
   }, []);
   function write(key: string, button: HTMLElement | null, also?: () => void) {
     // Render and focus inside the tap so the phone keyboard opens. The day's own write line is its last blank line;
