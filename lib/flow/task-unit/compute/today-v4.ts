@@ -42,6 +42,11 @@ export type V4Plan = {
   start: string; end: string; today: string;
   dayHasContent: (date: string) => boolean;
   periodHasContent: (unit: PeriodUnit, date: string) => boolean;
+  /**
+   * A period row ("week/2026-11-30") that is being written in. It stays a row before its first day even when that
+   * day is now the start or the period now holds today (midnight), so its lines keep their place until writing ends.
+   */
+  keep?: string;
 };
 // A year bucket stays under 그 밖. A month bucket comes before a week bucket on the same day.
 const PERIODS: readonly PeriodUnit[] = ['month', 'week'];
@@ -64,7 +69,8 @@ export function planV4Rows(plan: V4Plan): V4Row[] {
   for (let date = plan.start; date <= plan.end; date = addDays(date, 1)) {
     const m = date.slice(0, 7);
     for (const unit of PERIODS) {
-      if (date > plan.start && periodStart(unit, date) === date && periodStart(unit, plan.today) !== date && plan.periodHasContent(unit, date))
+      const kept = plan.keep === unit + '/' + date && periodStart(unit, date) === date;
+      if (kept || date > plan.start && periodStart(unit, date) === date && periodStart(unit, plan.today) !== date && plan.periodHasContent(unit, date))
         push({ kind: 'period', key: unit + '/' + date, unit, date }, m);
     }
     if (date === plan.today || date === tomorrow || date === plan.start || plan.dayHasContent(date))
@@ -94,15 +100,17 @@ export function pastDoneCount(rows: readonly PastRow[], today: string) {
   return n;
 }
 /**
- * The past view: days before today that have tasks, newest first, `pages` pages of PAST_PAGE_DAYS days.
+ * The past view: days before today that have tasks (or, from `extraDays`, other traces such as moved or late
+ * records, progress and day memos), newest first, `pages` pages of PAST_PAGE_DAYS days.
  * `more` is the newest day the next page would start from (shown as "M월 D일 이전 더 보기"), or null when nothing is left.
  */
-export function pastPage<T extends PastRow>(rows: readonly T[], today: string, pages: number, perPage = PAST_PAGE_DAYS) {
+export function pastPage<T extends PastRow>(rows: readonly T[], today: string, pages: number, perPage = PAST_PAGE_DAYS, extraDays: Iterable<string> = []) {
   const byDay = new Map<string, T[]>();
   for (const row of rows) if (pastTask(row, today)) {
     const list = byDay.get(row.do_date!);
     if (list) list.push(row); else byDay.set(row.do_date!, [row]);
   }
+  for (const day of extraDays) if (isTuDate(day) && day < today && !byDay.has(day)) byDay.set(day, []);
   const dates = [...byDay.keys()].sort((a, b) => b.localeCompare(a));
   const shown = dates.slice(0, Math.max(1, pages) * perPage);
   const days: PastDay<T>[] = shown.map(date => {

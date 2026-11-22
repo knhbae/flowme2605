@@ -51,6 +51,19 @@ export function splitPlan(id: string, row: TuTask | undefined, parts: string[], 
   return {ops, focusId: blank?.id ?? after, blank};
 }
 
+/**
+ * today-v4 "아래에 할 일 추가": an unsaved line right under a task, in the same place Enter at its end would use
+ * (same day, folder and parent). Nothing is written for the task itself (title, deleted state); only neighbours
+ * may be renumbered when there is no room in the order. The line is saved once something is typed into it.
+ */
+export function belowPlan(row: TuTask, following: readonly TuTask[], suffix: string, visibleDay?: string | null) {
+  const place: TuPlace = {parent_id: row.parent_id, folder_id: row.folder_id, do_date: row.do_date, do_unit: row.do_unit,
+    do_time: row.do_time, due_date: row.due_date, sort_key: row.sort_key};
+  const next = splitSiblingPlace(place, visibleDay);
+  const {keys, reorder} = insertionKeys(1, row.sort_key, following.filter(other => other.id !== row.id), suffix);
+  return {ops: reorder, draft: {id: newTaskId(), after: row.id, place: {...next, sort_key: keys[0]}}};
+}
+
 export function mergePlan(above: TuTask, below: TuTask | undefined, text: string, protectedBelow: boolean) {
   if (protectedBelow || Array.from(above.title + text).length > 2000) return {ops: [], join: above.title.length};
   const ops: TuOp[] = [];

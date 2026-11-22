@@ -233,3 +233,27 @@
 .pastSkip { font-size: 12.5px; color: var(--v4-ink3); }
 .late { flex: none; font-size: 12px; font-weight: 700; color: var(--v4-late); background: var(--v4-latebg); border-radius: 6px; padding: 3px 8px; }
 .loadMore { display: flex; align-items: center; justify-content: center; width: 100%; min-height: 46px; margin-block-start: 8px; font-size: 13.5px; color: var(--v4-ink2); }
+
+/* ---------- v10 round 1 ---------- */
+/* due this week / later this month inside the folded row, marked 마감 */
+.dueg { padding: 2px 0 0; }
+.dueh { padding: 8px 14px 0; font-size: 12.5px; font-weight: 700; color: var(--v4-late); }
+.dueg :global(section) { padding: 0; border: 0; }
+.dueg :global([data-tu-place]) > div { padding-inline: 0 2px; }
+.dueg :global([data-tu-line]) > div:first-child { grid-template-columns: 38px minmax(0,1fr) max-content 44px; }
+.dueg :global([data-tu-line] textarea) { font-size: 16px; line-height: 22px; padding-block: 12px; min-height: 46px; }
+.dueg :global([data-tu-line] [data-tu-handle]) { width: 44px; min-height: 46px; color: var(--v4-more); }
+/* past view: progress, day memos and moved/late traces */
+.pastPct { flex: none; font-size: 12.5px; color: var(--v4-ink2); }
+.pastMemo { display: flex; gap: 8px; margin: 2px 16px 4px 50px; font-size: 14px; color: var(--v4-ink2); overflow-wrap: anywhere; white-space: pre-wrap; }
+.pastMemo > span { flex: none; font-size: 12px; font-weight: 700; color: var(--v4-ink3); padding-top: 1px; }
+.pastTrace { margin: 0 16px 0 50px; font-size: 13.5px; color: var(--v4-ink2); }
+.pastTrace :global(p), .pastTrace :global(summary) { margin: 4px 0; }
+/* date chips: shrink and wrap instead of running past the edge at large text */
+.root .dbar { flex-wrap: wrap; }
+.root .dbar > button { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.root .dbar > .dok { flex: none; }
+.dueg :global([data-tu-line] button[aria-label="끝냄"]), .dueg :global([data-tu-line] button[aria-label="끝냄 취소"]) { min-height: 46px; }
+.dueg :global([data-tu-line] button[aria-label="끝냄"] span), .dueg :global([data-tu-line] button[aria-label="끝냄 취소"] span) { width: 22px; height: 22px; border: 2px solid var(--v4-cbb); }
+.dueg :global([data-tu-line]) { border: 0; }
+.dueg :global([data-tu-line] ~ div) { font-size: 12.5px; color: var(--v4-late); }

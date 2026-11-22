@@ -7,7 +7,7 @@ import type { TuJournalEntry, TuPlace, TuStore } from '../../../../lib/flow/task
 import type { TuTask,TuUnit } from '../../../../lib/flow/task-unit/model/types';
 import { fitText } from './auto-height';
 import { newTaskPlace } from '../../../../lib/flow/task-unit/actions/placement';
-import { deleteOp, insertionKeys, mergePlan, splitPlan, splitSiblingPlace } from './split-merge';
+import { belowPlan, deleteOp, insertionKeys, mergePlan, splitPlan, splitSiblingPlace } from './split-merge';
 import { TuLine, type LineActions } from './TuLine';
 import { blankNeedsNewId } from './blank-line';
 
@@ -21,6 +21,17 @@ export type TuLineListProps = {
 function rowPlace(row: TuTask): TuPlace {
   return {parent_id:row.parent_id,folder_id:row.folder_id,do_date:row.do_date,do_unit:row.do_unit,
     do_time:row.do_time,due_date:row.due_date,sort_key:row.sort_key};
+}
+
+// Rendered lists that can open an unsaved line under one of their tasks ("아래에 할 일 추가" in the today-v4 menu).
+const belowTargets = new Set<{ el: () => HTMLElement | null; insert: (id: string) => boolean }>();
+/** Opens and focuses a new line under task `id` in a visible list showing it. Writes nothing for that task. */
+export function insertLineBelow(id: string): boolean {
+  for (const target of belowTargets) {
+    const el = target.el();
+    if (el && el.getClientRects().length && target.insert(id)) return true;
+  }
+  return false;
 }
 
 export function TuLineList(props: TuLineListProps) {
@@ -140,6 +151,26 @@ export function TuLineList(props: TuLineListProps) {
   useLayoutEffect(() => {
     if (showBlank && blankNeedsNewId(tail, ids, active.current, !!store.getTask(tail))) setTail(newTaskId());
   });
+  useLayoutEffect(() => {
+    const target = { el: () => container.current, insert(id: string) {
+      const state = current.current, row = store.getTask(id);
+      if (!row || row.deleted_at || store.readOnly || !state.visible.includes(id)) return false;
+      const group = state.props.place;
+      const visibleDay = (!group.do_unit || group.do_unit === 'day') ? group.do_date : null;
+      const nextPlace = splitSiblingPlace(rowPlace(row), visibleDay);
+      const following = state.visible.slice(state.visible.indexOf(id) + 1).map(other => store.getTask(other))
+        .filter((other): other is TuTask => !!other && !other.deleted_at && other.parent_id === nextPlace.parent_id &&
+          (!!nextPlace.parent_id || other.folder_id === nextPlace.folder_id && other.do_unit === nextPlace.do_unit && other.do_date === nextPlace.do_date));
+      const plan = belowPlan(row, following, store.deviceId.slice(-2), visibleDay);
+      flushSync(() => { if (plan.ops.length) void store.commitOps(plan.ops); setDraft(plan.draft); });
+      const field = container.current?.querySelector<HTMLTextAreaElement>('textarea[data-tu-title="' + CSS.escape(plan.draft.id) + '"]');
+      if (!field) return false;
+      field.focus(); field.setSelectionRange(0, 0);
+      return true;
+    } };
+    belowTargets.add(target);
+    return () => { belowTargets.delete(target); };
+  }, [store]);
   useLayoutEffect(() => {
     if (focusBlank) container.current?.querySelector<HTMLTextAreaElement>('textarea[data-tu-blank="true"]')?.focus();
   }, [focusBlank]);

@@ -63,6 +63,10 @@ test('V4 rows: this week and this month stay out of the list (folded row above t
   // A week that begins today is this week: in the folded row, not a row before today.
   const monday = planV4Rows({ start: '2026-11-23', end: '2026-11-24', today: '2026-11-23', dayHasContent: () => false, periodHasContent: () => true });
   assert.deepEqual(brief(monday), ['d23', 'd24']);
+  // Midnight while writing in "다음 주 안에": Monday's week is now this week, but the row being written stays a row.
+  const kept = planV4Rows({ start: '2026-11-30', end: '2026-12-01', today: '2026-11-30', dayHasContent: () => false, periodHasContent: () => true, keep: 'week/2026-11-30' });
+  assert.deepEqual(brief(kept), ['pw11-30', 'd30', 'm12', 'pm12-01', 'd01']);
+  assert.deepEqual(brief(planV4Rows({ start: '2026-11-30', end: '2026-12-01', today: '2026-11-30', dayHasContent: () => false, periodHasContent: () => true })), ['d30', 'm12', 'pm12-01', 'd01'], 'released once writing ends');
   assert.equal(periodFold(0, 0), null, 'hidden when both are 0');
   assert.deepEqual(periodFold(2, 0), { week: 2, month: 0 });
   assert.deepEqual(periodFold(0, 1), { week: 0, month: 1 });
@@ -104,6 +108,10 @@ test('past view: newest day first, top-level day tasks before today, paged by da
   assert.equal(pastPage(rows, '2026-11-21', 3, 3).days.length, 6);
   assert.deepEqual(pastPage([], '2026-11-21', 1).days, []);
   assert.equal(pastDoneCount(rows, '2026-11-21'), 5, 'done, top-level, day tasks before today');
+  // Days with only traces (a moved record, progress, a day memo) are listed too, with no tasks.
+  const traced = pastPage(rows, '2026-11-21', 1, 3, ['2026-11-19', '2026-11-17', '2026-11-30', 'not-a-day']);
+  assert.deepEqual(traced.days.map(d => [d.date, d.tasks.length]), [['2026-11-20', 2], ['2026-11-19', 1], ['2026-11-18', 1]]);
+  assert.deepEqual(pastPage(rows, '2026-11-21', 2, 3, ['2026-11-17']).days.map(d => d.date).slice(3, 5), ['2026-11-17', '2026-11-16']);
   // Exactly one full page: no "more" row.
   assert.equal(pastPage(rows.slice(0, 4), '2026-11-21', 1, 3).more, null);
 });

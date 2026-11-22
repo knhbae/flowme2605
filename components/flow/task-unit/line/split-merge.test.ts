@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { TuTask } from '../../../../lib/flow/task-unit/model/types';
 import type { TuPlace } from '../../../../lib/flow/task-unit/model/store-port';
-import { cleanInput, insertionKeys, mergePlan, splitPlan } from './split-merge';
+import { belowPlan, cleanInput, insertionKeys, mergePlan, splitPlan } from './split-merge';
 
 const place: TuPlace = {do_unit: 'day', do_date: '2099-06-01', folder_id: 'group', parent_id: 'parent', sort_key: 'E'};
 const source = {id: 'original', ...place, seq: 7, title: '세탁소 들르기', memo: '찾을 옷'} as TuTask;
@@ -54,4 +54,25 @@ test('합치기는 두 작업을 함께 넣고, 메모·기록·하위 항목 �
 });
 test('클립보드 제어 글자는 제거하고 줄바꿈과 한글 자모를 보존한다', () => {
   assert.equal(cleanInput('엄\u0000마\r\nㄱ\u001f'), '엄마\nㄱ');
+});
+
+test('아래에 할 일 추가: 원래 할 일(제목이 빈 것 포함)에는 아무것도 쓰지 않고, 같은 날·폴더·부모 바로 아래 새 줄을 마련한다', () => {
+  for (const title of ['세탁소 들르기', '']) {
+    const row = {...source, title, parent_id: null, folder_id: 'group', do_unit: 'day', do_date: '2099-06-01', do_time: '09:00', sort_key: 'E'} as TuTask;
+    const next = {...row, id: 'neighbor', sort_key: 'F'};
+    const plan = belowPlan(row, [next], 'ab', '2099-06-01');
+    assert.ok(plan.ops.every(op => op.id !== row.id), 'the source is never written');
+    assert.ok(!plan.ops.some(op => op.kind === 'task.delete'));
+    assert.deepEqual([plan.draft.after, plan.draft.place.parent_id, plan.draft.place.folder_id, plan.draft.place.do_unit, plan.draft.place.do_date],
+      [row.id, null, 'group', 'day', '2099-06-01']);
+    assert.notEqual(plan.draft.id, row.id);
+    assert.ok(row.sort_key < plan.draft.place.sort_key! && plan.draft.place.sort_key! < next.sort_key, 'right under it');
+  }
+  // No room: only the neighbour is renumbered, never the source.
+  const tight = {...source, title: '', sort_key: 'E', parent_id: null} as TuTask;
+  const same = {...tight, id: 'same-key', sort_key: 'E', seq: 3};
+  const plan = belowPlan(tight, [same], 'ab', null);
+  assert.ok(plan.ops.length >= 1 && plan.ops.every(op => op.id === 'same-key' && op.kind === 'task.set'));
+  // A subtask's line stays under the same parent.
+  assert.equal(belowPlan({...source, parent_id: 'parent'} as TuTask, [], 'ab').draft.place.parent_id, 'parent');
 });

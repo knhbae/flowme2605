@@ -12,6 +12,7 @@ import { usePreview } from '../today/preview-context';
 import { addDays, startOfWeek } from '../../../../lib/flow/task-unit/compute/dates';
 import { groupTitle } from '../../../../lib/flow/task-unit/compute/workspace';
 import { MoveSheet } from '../today/MoveSheet';
+import { insertLineBelow } from '../line/TuLineList';
 import {useFlows} from '../flows/FlowContext';
 import { Toast } from '../today/Toast';
 import { dropTarget, listenGestures } from './gestures';
@@ -133,17 +134,13 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     void store.setDone(task.id,done,localToday()).then(()=>setMessage({text:done?'끝냈습니다.':'끝냄을 취소했습니다.'}),
       ()=>setError('저장하지 못했습니다. 다시 시도해 주세요.'));
   }
-  // 아래에 할 일 추가: the same as pressing Enter at the end of the line (a new line under it, same day and folder,
-  // focused). Done inside the tap so the phone keyboard opens.
+  // 아래에 할 일 추가: a new unsaved line right under the task (same day, folder and parent), focused inside the tap so
+  // the phone keyboard opens. No keystroke is sent and the task itself is never written (title or deleted state).
   function addBelow(){
     if(!task || store.readOnly)return;
     const id=task.id;
     flushSync(()=>setMenu(null));
-    const field=[...document.querySelectorAll<HTMLTextAreaElement>('textarea[data-tu-title="'+CSS.escape(id)+'"]')].find(el=>el.getClientRects().length);
-    if(!field){setError('이 줄을 찾지 못했습니다. 줄 끝에서 Enter를 눌러 주세요.');return;}
-    field.focus({preventScroll:true});
-    field.setSelectionRange(field.value.length,field.value.length);
-    field.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',code:'Enter',bubbles:true,cancelable:true}));
+    if(!insertLineBelow(id))setError('이 줄 아래에 새 줄을 열지 못했습니다.');
   }
   function toggle(id:string){setSelected(before=>{const next=new Set(before);if(!next.delete(id))next.add(id);return next;});}
   function capture(e:MouseEvent){

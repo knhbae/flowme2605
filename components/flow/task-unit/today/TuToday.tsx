@@ -155,6 +155,15 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     return last;
   },[preview,display,range.to,today]);
   const pastDone=useMemo(()=>preview?pastDoneCount(tasks,today):0,[preview,tasks,today]);
+  // today-v4: what production lists under 이번 주 마감 (and, by the same rule, later this month) must stay reachable:
+  // the folded 이번 주·이번 달 row counts and shows them, marked 마감.
+  const foldDue=useMemo(()=>{
+    if(!preview)return undefined;
+    const ws=startOfWeek(today),we=addDays(ws,6),ms=today.slice(0,8)+'01',me=addDays(addDays(ms,40).slice(0,8)+'01',-1);
+    const open=tasks.filter(row=>!row.parent_id && !row.deleted_at && row.status==='open' && row.due_date && !(row.do_unit==='none' && row.due_date===today));
+    return {week:open.filter(row=>row.due_date!>=ws && row.due_date!<=we && !(row.do_unit==='week' && row.do_date===ws)),
+      month:open.filter(row=>row.due_date!>we && row.due_date!>=ms && row.due_date!<=me && !(row.do_unit==='month' && row.do_date===ms))};
+  },[preview,tasks,today]);
   const history=useMemo(()=>{
     const map=new Map<string,{title:string;record:TuDayRecord}[]>();
     for(const row of tasks)if(!row.deleted_at)for(const record of store.getDayRecords(row.id)){
@@ -218,12 +227,15 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
   }
   const openFolder=useCallback((id:string|null)=>{setFolderId(id);setTab('folders');},[]);
   // + : a new focused line at the end of today; on a folder page, that folder's line for today. Focus inside the tap (phone keyboard).
+  // Always a new top-level line (never a stale subtask or folder-group blank line), and always back at today first.
   function writeNew(){
     if(tab==='folders' && folderId){
-      const field=app.current?.querySelector<HTMLTextAreaElement>('[data-tu-unit="day"][data-tu-date="'+today+'"][data-tu-folder-id="'+CSS.escape(folderId)+'"] textarea[data-tu-blank="true"]');
+      const all=app.current?.querySelectorAll<HTMLTextAreaElement>('[data-tu-place][data-tu-unit="day"][data-tu-date="'+today+'"][data-tu-folder-id="'+CSS.escape(folderId)+'"][data-tu-parent-id=""] textarea[data-tu-blank="true"]');
+      const field=all?.[all.length-1];
       if(field){field.focus();field.scrollIntoView({block:'nearest'});return;}
     }
-    flushSync(()=>{setSheet(null);setSettings(false);setPanel(null);setPast(false);setTab('today');setV4Past(null);setAnchor(today);setViewDay(today);});
+    flushSync(()=>{setSheet(null);setSettings(false);setPanel(null);setPast(false);setCompact(false);setTab('today');setV4Past(null);setAnchor(today);setViewDay(today);
+      setRange(old=>today<old.from || today>old.to?todayWindow(today):old);});
     v4Write.current?.(blockKey('day',today));
   }
   function go(target:DailyTarget){
@@ -336,7 +348,8 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
       {syncVisible && <p role="status" className={styles.syncNotice}>{syncNotice.kind==='folder-removed'?'폴더가 삭제되어 할 일을 폴더 없이 저장했습니다.':syncNotice.kind==='revived'?'다른 기기에서 지웠던 할 일입니다.':'다른 기기에서 나중에 고친 값을 남겼습니다.'}
         <button type="button" onClick={()=>setNoticeSeen(syncNotice.id)}>닫기</button></p>}
       {!preview && !store.readOnly && !actions.selecting && !actions.picking && <div className={styles.selectTools}><button type="button" onClick={actions.beginSelect}>여러 줄 고르기</button></div>}
-      {tab==='today' && preview && past && <PastDays tasks={tasks} today={today} overdue={overdue.total}
+      {tab==='today' && preview && past && <PastDays tasks={tasks} today={today} overdue={overdue.total} history={history} memos={memosByDay}
+        percentOn={(id,day)=>store.getDayRecords(id).find(r=>!r.deleted_at && r.day===day && r.percent!==null && r.percent>0)?.percent??null}
         openOverdue={()=>{setPast(false);setPanel('overdue');}}/>}
       {tab==='today' && !(preview && past) && <>{(!desktop || editingDrawer) && panel && <section className={styles.periodDrawer} data-tu-pane="" aria-label="기간 목록"
         onFocusCapture={e=>setEditingDrawer(e.target instanceof HTMLTextAreaElement)}
@@ -346,7 +359,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
           {preview && <button type="button" className={v4.pastRow0} data-v4-row="past" onClick={()=>{setCompact(false);setPast(true);}}>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.3-5.6"/><path d="M4 4v4h4"/><path d="M12 8v4l3 2"/></svg>
             <span>지난 날 보기 ›</span></button>}
-          {preview?<V4Days today={today} start={v4Past && v4Past<today?v4Past:today} end={v4End} repeatEnd={range.to} control={v4Write} blocks={projected} render={render}
+          {preview?<V4Days today={today} start={v4Past && v4Past<today?v4Past:today} end={v4End} repeatEnd={range.to} control={v4Write} blocks={projected} render={render} due={foldDue}
             repeats={repeats} occurrences={occurrences} paused={paused} memoDays={memosByDay} remainingToday={remainingToday} pinned={anchor}
             dayOptions={date=>({history:history.get(date),before:date===today&&nextFlows.length>0?<FlowHints rows={nextFlows} go={go}/>:null})}/>:
           fixedDays.map(date=><Fragment key={date}>{(['year','month','week'] as const).filter(unit=>periodStart(unit,date)===date).map(unit=>
