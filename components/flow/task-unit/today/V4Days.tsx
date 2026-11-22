@@ -128,6 +128,8 @@ export function V4Days({ today, start: requestedStart, end: requestedEnd, repeat
   const [tempKey, setTempKey] = useState<string | null>(null);
   // V12-1: thin rows split from a run of empty days stay split while this list is on screen.
   const [split, setSplit] = useState<ReadonlySet<string>>(() => new Set());
+  // A one-day thin row once tapped stays opened as that day's own row (left unwritten too) until the list leaves the screen.
+  const [opened, setOpened] = useState<ReadonlySet<string>>(() => new Set());
   // This week / this month: one folded row above today (V10-1), opened in place (V10-4).
   const [foldOpen, setFoldOpen] = useState(false);
   const weekKey = blockKey('week', periodStart('week', today)), monthKey = blockKey('month', periodStart('month', today));
@@ -151,10 +153,10 @@ export function V4Days({ today, start: requestedStart, end: requestedEnd, repeat
   // due row changing date. It is recomputed once, when writing ends.
   const rowsNow = useMemo(() => {
     const has = (unit: TuUnit, date: string) => rootCount(getBlock(blocks, unit, date)) > 0 || repeatRows.all.has(blockKey(unit, date)) ||
-      writing === blockKey(unit, date) || live === blockKey(unit, date) || tempKey === blockKey(unit, date) || (unit === 'day' && (date === pinned || memoDays.has(date)));
+      writing === blockKey(unit, date) || live === blockKey(unit, date) || tempKey === blockKey(unit, date) || (unit === 'day' && (date === pinned || memoDays.has(date) || opened.has(date)));
     return planV4Rows({ start, end, today, dayHasContent: date => has('day', date), periodHasContent: (unit, date) => has(unit, date),
       emptyUntil: addDays(periodStart('week', today), 6), split, heads: true });
-  }, [blocks, repeatRows, writing, live, tempKey, pinned, memoDays, start, end, today, split]);
+  }, [blocks, repeatRows, writing, live, tempKey, pinned, memoDays, start, end, today, split, opened]);
   const layoutNow = useMemo<Layout>(() => {
     const foldKeys = [weekKey, monthKey].filter(k => !rowsNow.some(r => r.key === k));
     const roots = (key: string) => { const unit = key.slice(0, key.indexOf('/')) as PeriodUnit, block = getBlock(blocks, unit, key.slice(key.indexOf('/') + 1));
@@ -326,7 +328,8 @@ export function V4Days({ today, start: requestedStart, end: requestedEnd, repeat
       const many = row.dates.length > 1;
       return <button type="button" key={row.key} data-v4-row={row.key} data-v4-empty={row.dates.join(' ')} className={v4.emp}
         aria-label={many ? label + ' · 빈 날 펼치기' : label + ' · 할 일 쓰기'}
-        onClick={e => many ? setSplit(old => new Set([...old, ...row.dates])) : write(blockKey('day', row.dates[0]), e.currentTarget)}>
+        onClick={e => many ? setSplit(old => new Set([...old, ...row.dates]))
+          : write(blockKey('day', row.dates[0]), e.currentTarget, () => setOpened(old => new Set([...old, row.dates[0]])))}>
         <span>{label}</span><span className={v4.empPlus} aria-hidden="true">+</span></button>;
     }
     if (row.kind === 'month') return <div key={row.key} data-v4-row={row.key} className={v4.month} role="separator" aria-label={Number(row.month.slice(5, 7)) + '월'}>
