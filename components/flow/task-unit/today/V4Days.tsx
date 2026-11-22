@@ -169,12 +169,14 @@ export function V4Days({ today, start: requestedStart, end: requestedEnd, repeat
     // Shown when the periods hold anything, done tasks included (nothing production lists may become unreachable).
     const fold = periodFold(w.all + dueWeek.length, m.all + dueMonth.length)
       ? { week: w.open + dueWeek.length, month: m.open + dueMonth.length, done: w.done + m.done } : null;
-    return { today, rows: rowsNow, foldKeys, fold, dueWeek, dueMonth };
-  }, [today, rowsNow, weekKey, monthKey, blocks, repeatRows, due]);
+    return { today, rows: rowsNow, foldKeys, fold, dueWeek, dueMonth, split, opened };
+  }, [today, rowsNow, weekKey, monthKey, blocks, repeatRows, due, split, opened]);
   const frozen = useRef<Layout | null>(null);
   // A tap that opens another block (a thin day, a week header) while a line is written: that block joins the layout
   // right away, so its write line gets the caret in the same tap; the line being left is blurred (and saved) by write().
-  if (!liveMark || !frozen.current || (writing && !frozen.current.rows.some(r => r.key === writing))) frozen.current = layoutNow;
+  // A run split or a day opened by a tap shows at once too (both come only from the person's own tap).
+  if (!liveMark || !frozen.current || (writing && !frozen.current.rows.some(r => r.key === writing))
+    || frozen.current.split !== split || frozen.current.opened !== opened) frozen.current = layoutNow;
   const L = frozen.current;
   const rows = L.rows;
   const tomorrowOf = addDays(L.today, 1);
@@ -379,4 +381,5 @@ export function V4Days({ today, start: requestedStart, end: requestedEnd, repeat
   })}</>;
 }
 type DueEntry = { id: string; unit: TuUnit; date: string | null; folderId: string | null; task: TuTask };
-type Layout = { today: string; rows: V4Row[]; foldKeys: string[]; fold: { week: number; month: number; done: number } | null; dueWeek: DueEntry[]; dueMonth: DueEntry[] };
+type Layout = { today: string; rows: V4Row[]; foldKeys: string[]; fold: { week: number; month: number; done: number } | null; dueWeek: DueEntry[]; dueMonth: DueEntry[];
+  split: ReadonlySet<string>; opened: ReadonlySet<string> };
