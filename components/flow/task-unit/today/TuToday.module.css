@@ -153,3 +153,29 @@
   .foldersLayout[data-detail=true]>.folderList {display:none;}
   .mainPane>.viewport {width:100%;max-width:740px;margin-inline:auto;}
 }
+
+/* today-v4 preview on wide screens (V10-8 ~ V10-11). Only under the preview's data-v4-layout, so the default screen is
+   unchanged. A tablet keeps the rail and two columns up to 1279px (also held sideways); the PC layout starts at 1280px. */
+@media(min-width:700px) and (max-width:1279px){
+  .workspace[data-v4-layout]:has(.rightPane) {grid-template-columns:82px minmax(0,1fr) minmax(0,1fr);}
+}
+@media(min-width:1100px) and (max-width:1279px){
+  .workspace[data-v4-layout] {grid-template-columns:82px minmax(0,1fr);}
+  .workspace[data-v4-layout]:has(.rightPane) {grid-template-columns:82px minmax(0,1fr) minmax(0,1fr);}
+  .workspace[data-v4-layout] .rail {padding:8px 4px;} .workspace[data-v4-layout] .rail>button {text-align:center;}
+  .workspace[data-v4-layout] .railFolders {display:none;} .workspace[data-v4-layout] .statusText {display:none;}
+  .workspace[data-v4-layout] .calendarLayout {display:grid;overflow:hidden;} .workspace[data-v4-layout] .calendarLayout .panel {overflow:auto;}
+  .workspace[data-v4-layout] .foldersLayout[data-detail=true] {display:grid;}
+  .workspace[data-v4-layout] .foldersLayout[data-detail=true]>.folderList {display:block;}
+  .workspace[data-v4-layout] .mainPane>.viewport {max-width:none;margin-inline:0;}
+}
+@media(min-width:1280px){
+  .workspace[data-v4-layout],.workspace[data-v4-layout]:has(.rightPane) {grid-template-columns:minmax(200px,15%) minmax(420px,1fr) minmax(0,1.25fr);}
+  .workspace[data-v4-layout] .mainPane>.viewport {max-width:none;}
+  /* The fixed calendar shows titles in each day (V10-10). */
+  .workspace[data-v4-layout] .rightPane .dots {display:none;}
+  .workspace[data-v4-layout] .rightPane .calendarTitles {display:block;width:100%;font-size:11px;line-height:1.45;text-align:start;}
+  .workspace[data-v4-layout] .rightPane .calendarTitles span {display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;}
+  .workspace[data-v4-layout] .rightPane .monthGrid>button {min-height:88px;align-items:stretch;gap:2px;}
+  .workspace[data-v4-layout] .rightPane .monthGrid>button>.number {align-self:flex-start;padding-inline:4px;}
+}

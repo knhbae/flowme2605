@@ -1,0 +1,66 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { opensTempDay, placePopover, previewLayout, sideShown, sideView } from './wide-layout';
+
+test('layouts: phone below 700, tablet up to 1279 (a sideways tablet stays at two columns), PC from 1280', () => {
+  assert.equal(previewLayout(390), 'phone');
+  assert.equal(previewLayout(699), 'phone');
+  assert.equal(previewLayout(700), 'tablet');
+  assert.equal(previewLayout(820), 'tablet');
+  assert.equal(previewLayout(1180), 'tablet');
+  assert.equal(previewLayout(1279), 'tablet');
+  assert.equal(previewLayout(1280), 'pc');
+  assert.equal(previewLayout(1440), 'pc');
+});
+
+test('right column: 오늘 (and 폴더 on PC), any tab while 자세히 is open, never on a phone', () => {
+  assert.equal(sideShown('phone', 'today', 't1'), false);
+  assert.equal(sideShown('tablet', 'today', null), true);
+  assert.equal(sideShown('tablet', 'folders', null), false);
+  assert.equal(sideShown('tablet', 'calendar', null), false);
+  assert.equal(sideShown('tablet', 'calendar', 't1'), true);
+  assert.equal(sideShown('pc', 'folders', null), true);
+  assert.equal(sideShown('pc', 'calendar', null), false);
+});
+
+test('[달력 | 자세히]: 자세히 needs a chosen task; tablet and PC swap the same way (no drawer, no close)', () => {
+  assert.equal(sideView('detail', 't1'), 'detail');
+  assert.equal(sideView('detail', null), 'calendar');
+  assert.equal(sideView('calendar', 't1'), 'calendar');
+});
+
+test('calendar pick: an empty day from today on gets a temporary write line; a past or filled day is only scrolled to', () => {
+  assert.equal(opensTempDay('2028-03-03', '2028-02-29', false), true);
+  assert.equal(opensTempDay('2028-02-29', '2028-02-29', false), true);
+  assert.equal(opensTempDay('2028-03-03', '2028-02-29', true), false);
+  assert.equal(opensTempDay('2028-02-27', '2028-02-29', false), false);
+});
+
+const column = { top: 60, bottom: 900, left: 82, right: 462 };
+test('⋯ popover: right under the row, right-aligned inside the list column, never wider than the column', () => {
+  const row = { top: 200, bottom: 246, left: 82, right: 462 };
+  const p = placePopover(row, column, 900, 300);
+  assert.equal(p.side, 'below');
+  assert.equal(p.top, 252);
+  assert.equal(p.width, 356);
+  assert.equal(p.left, 94);
+  assert.ok(p.left >= column.left && p.left + p.width <= column.right);
+  // A wide PC list column: at most 420 wide, still flush with the row's right end.
+  const wide = placePopover({ top: 200, bottom: 246, left: 220, right: 760 }, { top: 0, bottom: 900, left: 220, right: 760 }, 900, 300);
+  assert.equal(wide.width, 420);
+  assert.equal(wide.left + wide.width, 748);
+});
+
+test('⋯ popover: above the row when it does not fit below; held inside the column when it fits neither way', () => {
+  const low = { top: 700, bottom: 746, left: 82, right: 462 };
+  const p = placePopover(low, column, 900, 300);
+  assert.equal(p.side, 'above');
+  assert.equal(p.top, 700 - 6 - 300);
+  const tall = placePopover({ top: 300, bottom: 346, left: 82, right: 462 }, column, 900, 700);
+  assert.equal(tall.side, 'below');
+  assert.equal(tall.maxHeight, 900 - 12 - 72);
+  assert.ok(tall.top >= 72 && tall.top + Math.min(700, tall.maxHeight) <= 888);
+  // The window is shorter than the column: the window's bottom decides.
+  const shortView = placePopover({ top: 400, bottom: 446, left: 82, right: 462 }, column, 600, 300);
+  assert.equal(shortView.side, 'above');
+});

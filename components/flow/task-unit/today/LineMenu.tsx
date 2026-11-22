@@ -1,4 +1,5 @@
-import { useState } from 'react';
+import { useLayoutEffect, useRef, useState } from 'react';
+import { placePopover, type PopoverPlace } from '../../../../lib/flow/task-unit/compute/wide-layout';
 import type { TuTask } from '../../../../lib/flow/task-unit/model/types';
 import styles from './TuToday.module.css';
 import v4 from './TuTodayV4.module.css';
@@ -42,9 +43,11 @@ const icons={
   cont:svg(<><path d="M5 6v6a4 4 0 0 0 4 4h9"/><path d="M15 12.5l3.5 3.5-3.5 3.5"/></>),
   trash:svg(<><path className={v4.f} d="M6.5 7l1 13h9l1-13z"/><path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13"/></>),
 };
-export function LineMenuV4({task,choose,when,close,imported=false,today,nextWeek,dayLabel,continuable=false}:{
+export function LineMenuV4({task,choose,when,close,imported=false,today,nextWeek,dayLabel,continuable=false,anchor=null}:{
   task:TuTask;choose:(action:MenuAction|'done'|'below'|'detail'|'continue')=>void;when:(quick:QuickWhen)=>void;close:()=>void;imported?:boolean;
   today:string;nextWeek:string;dayLabel:string;continuable?:boolean;
+  /** Wide screens (V10-9): the row the menu belongs to; the menu opens right under it, inside its column. */
+  anchor?:Element|null;
 }){
   // Two levels: the first holds the date row and the four frequent actions, 더 보기 holds the rest with 지우기 last.
   const [more,setMore]=useState(false);
@@ -61,7 +64,19 @@ export function LineMenuV4({task,choose,when,close,imported=false,today,nextWeek
   const item=(action:MenuAction,label:string,glyph:React.ReactNode,extra:{sub?:string;disabled?:boolean;dim?:boolean}={})=>
     <button type="button" disabled={extra.disabled} data-dim={extra.dim||undefined} onClick={()=>choose(action)}><span className={v4.ti}>{glyph}</span><span>{label}</span>{extra.sub&&<span className={v4.sub}>{extra.sub}</span>}</button>;
   const notify=!!task.do_time && root;
-  return <div className={styles.overlay} onClick={close}><section className={styles.sheet+' '+v4.menu} role="dialog" aria-modal="true"
+  const box=useRef<HTMLElement>(null),[place,setPlace]=useState<PopoverPlace|null>(null);
+  const pop=!!anchor;
+  useLayoutEffect(()=>{
+    const row=anchor instanceof HTMLElement && anchor.isConnected?anchor:null,el=box.current;
+    if(!row || !el){setPlace(null);return;}
+    const fit=()=>{const r=(row.firstElementChild??row).getBoundingClientRect(),col=(row.closest('[data-tu-pane]')??document.documentElement).getBoundingClientRect();
+      setPlace(placePopover(r,col,window.innerHeight,el.scrollHeight));};
+    fit();
+    window.addEventListener('resize',fit);document.addEventListener('scroll',fit,true);
+    return ()=>{window.removeEventListener('resize',fit);document.removeEventListener('scroll',fit,true);};
+  },[anchor,more]);
+  return <div className={styles.overlay+(pop?' '+v4.popScrim:'')} onClick={close}><section ref={box} className={styles.sheet+' '+v4.menu+(pop?' '+v4.pop:'')} role="dialog" aria-modal="true"
+    style={pop?place?{top:place.top,left:place.left,width:place.width,maxHeight:place.maxHeight}:{opacity:0}:undefined} data-v4-pop={pop?place?.side??'below':undefined}
     aria-label={more?'할 일 메뉴 더 보기':'할 일 메뉴'} data-tu-menu-level={more?'2':'1'} onClick={e=>e.stopPropagation()}>
     {!more?<>
       <div className={v4.menuTop}><h2>{task.title}</h2><button type="button" onClick={close}>닫기</button></div>

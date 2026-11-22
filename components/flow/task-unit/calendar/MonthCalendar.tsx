@@ -7,8 +7,10 @@ import type { TuFolder, TuTask } from '../../../../lib/flow/task-unit/model/type
 import styles from '../today/TuToday.module.css';
 
 type Props={hiddenFolders?:ReadonlySet<string>;day:string; today:string; tasks:readonly TuTask[]; folder?:TuFolder; small?:boolean; repeats?:readonly TuRepeat[]; occurrences?:readonly TuOccurrence[];
-  select:(day:string)=>void; write?:(day:string)=>void};
-export function MonthCalendar({day,today,tasks,folder,small=false,repeats,occurrences,select,write,hiddenFolders}:Props) {
+  select:(day:string)=>void; write?:(day:string)=>void;
+  /** today-v4 wide screens: a day click (month and arrow-key moves keep using select). */
+  pick?:(day:string)=>void};
+export function MonthCalendar({day,today,tasks,folder,small=false,repeats,occurrences,select,write,pick,hiddenFolders}:Props) {
   const calendar=useRef<HTMLDivElement>(null);
   const index=useMemo(()=>calendarIndex(tasks,today,folder?.id??null),[tasks,today,folder]);
   const grid=useMemo(()=>monthGrid(day),[day]);
@@ -46,7 +48,7 @@ export function MonthCalendar({day,today,tasks,folder,small=false,repeats,occurr
           data-flow-span={!!(start && typeof start==='string' && folder?.end_date && date>=start && date<=folder.end_date)}
           aria-label={groupTitle('day',date)+(rows.length?' · 할 일 '+rows.length+'개':'')+(index.due.has(date)?' · 마감일':'')}
           aria-current={date===today?'date':undefined} aria-pressed={day===date} tabIndex={day===date?0:-1}
-          onClick={()=>select(date)} onKeyDown={event=>key(event,date)}>
+          onClick={()=>(pick??select)(date)} onKeyDown={event=>key(event,date)}>
           <span className={styles.number} data-due={index.due.has(date)}>{Number(date.slice(8))}</span>
           <span className={styles.dots} aria-hidden="true">{rows.slice(0,3).map(row=><i key={row.id} data-status={row.status} data-late={row.late} />)}
             {rows.length>3 && <small>+{rows.length-3}</small>}</span>

@@ -446,3 +446,26 @@
 .dedit input { flex: 1; min-width: 0; min-height: 36px; padding: 0 10px; border: 0; border-radius: 9px; background: var(--v4-bg); color: var(--v4-ink); font: inherit; font-size: 15px; }
 .addf { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 6px 0; }
 .root .addf > button { min-height: 36px; padding: 0 14px; border-radius: 18px; background: var(--v4-field); color: var(--v4-accd); font-size: 14px; font-weight: 600; }
+
+/* ---------- wide screens (V10-8 ~ V10-11; the grid is in TuToday.module.css under [data-v4-layout]) ---------- */
+/* Right column: [달력 | 자세히] on top; 자세히 swaps in for the calendar (tablet and PC alike, no close button). */
+.root .side { display: flex; flex-direction: column; min-height: 0; padding: 0; overflow: hidden; background: var(--v4-bg); border-inline-start: 1px solid var(--v4-line); }
+.seg { flex: none; align-self: flex-start; display: inline-flex; gap: 2px; margin: 10px 12px 6px; padding: 3px; border-radius: 12px; background: var(--v4-field); }
+.root .seg > button { min-height: 34px; padding: 0 18px; border-radius: 9px; font-size: 14px; color: var(--v4-ink2); }
+.root .seg > button[aria-pressed="true"] { background: var(--v4-bg); color: var(--v4-ink); font-weight: 700; box-shadow: 0 1px 3px rgb(0 0 0 / 12%); }
+.root .seg > button:disabled { opacity: .45; }
+.sidecal { flex: 1; min-height: 0; overflow-y: auto; padding: 0 12px 24px; }
+.root .dpane { position: relative; inset: auto; z-index: auto; flex: 1; min-height: 0; }
+.root .dpane .dhead { min-height: 40px; padding-top: 0; justify-content: flex-end; border-block-end: 0; }
+/* The row whose 자세히 is open. */
+.root :global([data-v4-sel]) > div:first-child { background: var(--v4-accbg); border-radius: 10px; }
+/* ⋯ menu (V10-9): a popover under its row, inside the list column; the list behind stays visible. */
+.root div.popScrim:has(> .menu) { background: transparent; }
+.root .pop { position: fixed; margin: 0; padding: 6px 0 10px; border-radius: 16px; overflow-y: auto; overscroll-behavior: contain;
+  box-shadow: 0 12px 32px rgb(0 0 0 / 16%), 0 0 0 1px rgb(0 0 0 / 6%); }
+/* PC: + 할 일 at the right end of the top bar (the round + button is not shown there). */
+.root .rt > .addbtn { margin-inline-start: 6px; min-height: 36px; padding: 0 14px; border-radius: 10px; background: var(--v4-acc); color: var(--v4-onacc); font-size: 14px; font-weight: 700; }
+/* Tablet: the + button stays over the list column, not the right column. */
+.root :global([data-v4-layout="tablet"]):has(:global([data-v4-side])) .fab { right: calc((100vw - 82px) / 2 + 20px); }
+/* A day picked on the calendar with nothing in it (V10-11). */
+.tmpn { margin-inline-start: 10px; font-size: 12.5px; font-weight: 400; color: var(--v4-ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

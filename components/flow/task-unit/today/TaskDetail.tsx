@@ -32,7 +32,8 @@ function ExtraRow({ label, value, editing, setEditing, save, readOnly }: { label
 }
 import v4 from './TuTodayV4.module.css';
 
-export function TaskDetail({ store, id, today, backLabel }: { store: TuStore; id: string; today: string; backLabel: string }) {
+/** pane: inside the wide screens' right column (V10-8/V10-10), where [달력 | 자세히] replaces the back button. */
+export function TaskDetail({ store, id, today, backLabel, pane = false }: { store: TuStore; id: string; today: string; backLabel: string; pane?: boolean }) {
   const actions = useTaskActions();
   const subscribe = useCallback((notify: () => void) => store.subscribeTask(id, notify), [store, id]);
   const getRow = useCallback(() => store.getTask(id), [store, id]);
@@ -42,8 +43,9 @@ export function TaskDetail({ store, id, today, backLabel }: { store: TuStore; id
   const [menu, setMenu] = useState(false), [dueOpen, setDueOpen] = useState(false), [drag, setDrag] = useState<number | null>(null);
   const [repeatDraft, setRepeatDraft] = useState<TuRepeatDraft | null>(null), [error, setError] = useState('');
   const [editingExtra, setEditingExtra] = useState<TuExtraKey | null>(null);
-  const back = <button type="button" className={v4.dback} onClick={actions.closeDetail}>‹ {backLabel}</button>;
-  if (!row || row.deleted_at) return <section className={v4.detail} aria-label="자세히" data-v4-detail-page=""><header className={v4.dhead}>{back}</header>
+  const back = pane ? null : <button type="button" className={v4.dback} onClick={actions.closeDetail}>‹ {backLabel}</button>;
+  const cls = v4.detail + (pane ? ' ' + v4.dpane : '');
+  if (!row || row.deleted_at) return <section className={cls} aria-label="자세히" data-v4-detail-page=""><header className={v4.dhead}>{back}</header>
     <p className={v4.dnone}>이 할 일은 지워졌습니다.</p></section>;
   const place = { do_unit: row.do_unit, do_date: row.do_date, folder_id: row.folder_id, parent_id: row.parent_id };
   const children = tasks.filter(t => t.parent_id === id && !t.deleted_at).sort((a, b) => a.sort_key < b.sort_key ? -1 : a.sort_key > b.sort_key ? 1 : 0);
@@ -67,7 +69,7 @@ export function TaskDetail({ store, id, today, backLabel }: { store: TuStore; id
     try { setRepeatDraft(draftFromLine(store, id, row.title, { ...place, do_time: row.do_time, due_date: row.due_date, sort_key: row.sort_key })); setError(''); }
     catch (e) { setError(e instanceof Error ? e.message : '반복을 열 수 없습니다.'); }
   };
-  return <section className={v4.detail} aria-label="자세히" data-v4-detail-page="">
+  return <section className={cls} aria-label="자세히" data-v4-detail-page="">
     <header className={v4.dhead}>{back}
       <button type="button" className={v4.dmenu} aria-label="복사·옮기기·지우기" aria-expanded={menu} onClick={() => setMenu(!menu)}>⋯</button>
       {menu && <div className={v4.dpop} role="menu">

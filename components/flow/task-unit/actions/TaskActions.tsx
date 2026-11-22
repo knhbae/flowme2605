@@ -47,6 +47,15 @@ export function TaskActionToast({store,notice,dismiss,failed}: {store:TuStore;no
 export function TaskActionsProvider({store,children}:{store:TuStore;children:ReactNode}){
   const flows=useFlows();
   const preview=usePreview();
+  // Wide screens (V10-9): the ⋯ menu opens under its row, so the row it was opened from is kept.
+  const [wide,setWide]=useState(false),[menuAnchor,setMenuAnchor]=useState<Element|null>(null),lastPress=useRef<Element|null>(null);
+  useEffect(()=>{
+    if(!preview)return;
+    const q=matchMedia('(min-width: 700px)'),update=()=>setWide(q.matches);
+    const down=(e:PointerEvent)=>{lastPress.current=e.target instanceof Element?e.target:null;};
+    update();q.addEventListener('change',update);document.addEventListener('pointerdown',down,true);
+    return ()=>{q.removeEventListener('change',update);document.removeEventListener('pointerdown',down,true);};
+  },[preview]);
   const tasks=useSyncExternalStore(store.subscribe,store.getTasks,store.getTasks);
   const folders=useSyncExternalStore(store.subscribe,store.getFolders,store.getFolders);
   const [menu,setMenu]=useState<string|null>(null),[childOf,setChild]=useState<string|null>(null),[memoId,setMemo]=useState<string|null>(null);
@@ -110,7 +119,9 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
   function start(ids:readonly string[],mode:TransferMode='move'){
     if(!ids.length || store.readOnly)return;setMenu(null);setTransfer({ids:[...ids],mode,direct:false});dismiss();setError('');
   }
-  function openMenu(id:string){if(store.readOnly)return;fromEditing.current=lastEditEnd.id===id && Date.now()-lastEditEnd.at<1500;setMenu(id);setChild(null);setMemo(null);setError('');dismiss();}
+  function openMenu(id:string){if(store.readOnly)return;fromEditing.current=lastEditEnd.id===id && Date.now()-lastEditEnd.at<1500;
+    setMenuAnchor([lastPress.current,document.activeElement].map(el=>el instanceof Element?el.closest<HTMLElement>('[data-tu-line]'):null)
+      .find(el=>el?.dataset.tuLine===id)??null);setMenu(id);setChild(null);setMemo(null);setError('');dismiss();}
   function choose(action:MenuAction){
     if(!task || store.readOnly)return;const id=task.id,base=task.seq;
     setMenu(null);
@@ -268,7 +279,7 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
         {!lifted && <button type="button" onClick={cancel}>취소</button>}
       </div>}
       <div data-tu-actions-modal="">
-        {task && (preview?<LineMenuV4 task={task} imported={!!folders.find(f=>f.id===task.folder_id)?.source} choose={chooseV4} when={quickWhen} close={cancel}
+        {task && (preview?<LineMenuV4 anchor={wide?menuAnchor:null} task={task} imported={!!folders.find(f=>f.id===task.folder_id)?.source} choose={chooseV4} when={quickWhen} close={cancel}
           today={localToday()} nextWeek={addDays(startOfWeek(localToday()),7)} dayLabel={groupTitle(task.do_unit,task.do_date)}
           continuable={canContinue(task,localToday())}/>:
           <LineMenu task={task} imported={!!folders.find(f=>f.id===task.folder_id)?.source} choose={choose} close={cancel}/>)}

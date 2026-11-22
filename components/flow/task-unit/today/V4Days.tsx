@@ -12,6 +12,7 @@ import { projectRepeats } from '../../../../lib/flow/task-unit/repeat/projection
 import type { BlockOptions, RenderBlock } from './DayBlock';
 import v4 from './TuTodayV4.module.css';
 import { revealLine } from './reveal';
+import { opensTempDay } from '../../../../lib/flow/task-unit/compute/wide-layout';
 
 const WEEKDAY = '월화수목금토일';
 type Props = {
@@ -26,6 +27,10 @@ type Props = {
   control?: MutableRefObject<((key: string) => void) | null>;
   /** Open tasks with no do-date (or another one) due this week / later this month, shown as 마감 in the folded row. */
   due?: { week: readonly TuTask[]; month: readonly TuTask[] };
+  /** A day picked on the calendar (V10-11); n changes on every pick. An empty day from today on gets a write line. */
+  temp?: { date: string; n: number } | null;
+  /** Called with the picked day when its write line closed with nothing written in it. */
+  dropTemp?: (date: string) => void;
 
   dayOptions: (date: string) => Pick<BlockOptions, 'history' | 'before'>;
 };
@@ -110,7 +115,7 @@ function useSettledHeader() {
     return () => { clearTimeout(timer); view.removeEventListener('scrollend', fix); view.removeEventListener('scroll', later); };
   }, []);
 }
-export function V4Days({ today, start: requestedStart, end: requestedEnd, repeatEnd, blocks, render, repeats, occurrences, paused, memoDays, remainingToday, dayOptions, pinned, control, due }: Props) {
+export function V4Days({ today, start: requestedStart, end: requestedEnd, repeatEnd, blocks, render, repeats, occurrences, paused, memoDays, remainingToday, dayOptions, pinned, control, due, temp, dropTemp }: Props) {
   // Today and tomorrow are always in the list, even after a jump to a far earlier day.
   const end = requestedEnd < addDays(today, 1) ? addDays(today, 1) : requestedEnd;
   // A block that holds focus or an active IME composition is "live". Nothing (midnight, a closing write line, a moving
@@ -119,6 +124,8 @@ export function V4Days({ today, start: requestedStart, end: requestedEnd, repeat
   const liveDay = live?.startsWith('day/') ? live.slice(4) : null;
   const start = liveDay && liveDay < requestedStart ? liveDay : requestedStart;
   const [writing, setWriting] = useState<string | null>(null);
+  // The picked empty day shown with a temporary header (V10-11), as its block key.
+  const [tempKey, setTempKey] = useState<string | null>(null);
   // This week / this month: one folded row above today (V10-1), opened in place (V10-4).
   const [foldOpen, setFoldOpen] = useState(false);
   const weekKey = blockKey('week', periodStart('week', today)), monthKey = blockKey('month', periodStart('month', today));
@@ -142,9 +149,9 @@ export function V4Days({ today, start: requestedStart, end: requestedEnd, repeat
   // due row changing date. It is recomputed once, when writing ends.
   const rowsNow = useMemo(() => {
     const has = (unit: TuUnit, date: string) => rootCount(getBlock(blocks, unit, date)) > 0 || repeatRows.all.has(blockKey(unit, date)) ||
-      writing === blockKey(unit, date) || live === blockKey(unit, date) || (unit === 'day' && (date === pinned || memoDays.has(date)));
+      writing === blockKey(unit, date) || live === blockKey(unit, date) || tempKey === blockKey(unit, date) || (unit === 'day' && (date === pinned || memoDays.has(date)));
     return planV4Rows({ start, end, today, dayHasContent: date => has('day', date), periodHasContent: (unit, date) => has(unit, date) });
-  }, [blocks, repeatRows, writing, live, pinned, memoDays, start, end, today]);
+  }, [blocks, repeatRows, writing, live, tempKey, pinned, memoDays, start, end, today]);
   const layoutNow = useMemo<Layout>(() => {
     const foldKeys = [weekKey, monthKey].filter(k => !rowsNow.some(r => r.key === k));
     const roots = (key: string) => { const unit = key.slice(0, key.indexOf('/')) as PeriodUnit, block = getBlock(blocks, unit, key.slice(key.indexOf('/') + 1));
@@ -187,14 +194,14 @@ export function V4Days({ today, start: requestedStart, end: requestedEnd, repeat
       break;
     }
   }, [signature]);
-  function write(key: string, button: HTMLElement | null) {
+  function write(key: string, button: HTMLElement | null, also?: () => void) {
     // Render and focus inside the tap so the phone keyboard opens. The day's own write line is its last blank line;
     // folder groups come before it. A line that loses its blank slot right after (a save landing, a draft closing)
     // must not leave focus on the header, so focus is checked again on the next frames.
     // First end the line being written elsewhere (this commits an IME composition and saves it), then switch.
     const prior = document.activeElement;
     if (prior instanceof HTMLTextAreaElement && !prior.closest('[data-tu-v4-block="' + key + '"]')) prior.blur();
-    flushSync(() => setWriting(key));
+    flushSync(() => { also?.(); setWriting(key); });
     // The block's own top-level write line (never a subtask's or a folder group's blank line).
     const target = () => { const all = document.querySelector('[data-tu-v4-block="' + key + '"]')?.querySelectorAll<HTMLTextAreaElement>('[data-tu-place][data-tu-parent-id=""][data-tu-folder-id=""] textarea[data-tu-blank="true"]'); return all?.[all.length - 1]; };
     const put = () => { const t = target(); if (!t) return; t.focus({ preventScroll: true }); revealLine(t); };
@@ -218,6 +225,27 @@ export function V4Days({ today, start: requestedStart, end: requestedEnd, repeat
     control.current = key => writeRef.current(key, null);
     return () => { control.current = null; };
   }, [control]);
+  // V10-11: a day picked on the calendar. An empty day from today on gets a temporary header and its write line in the
+  // same render; when writing there ends with nothing written, the header goes away (and the day is no longer kept).
+  const hasContent = (date: string) => rootCount(getBlock(blocks, 'day', date)) > 0 || repeatRows.all.has(blockKey('day', date)) || memoDays.has(date);
+  const contentRef = useRef(hasContent);
+  contentRef.current = hasContent;
+  const tempSeen = useRef(0);
+  useEffect(() => {
+    if (!temp || temp.n === tempSeen.current) return;
+    const key = blockKey('day', temp.date);
+    const frame = requestAnimationFrame(() => {
+      tempSeen.current = temp.n;
+      if (opensTempDay(temp.date, today, contentRef.current(temp.date))) writeRef.current(key, null, () => setTempKey(key));
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [temp, today]);
+  useEffect(() => {
+    if (!tempKey || writing === tempKey || live === tempKey) return;
+    const date = tempKey.slice(tempKey.indexOf('/') + 1);
+    setTempKey(null);
+    if (!contentRef.current(date)) dropTemp?.(date);
+  }, [tempKey, writing, live, dropTemp]);
   useEffect(() => {
     let intent: { key: string; button: HTMLElement; at: number } | null = null;
     const down = (e: PointerEvent) => {
@@ -301,6 +329,7 @@ export function V4Days({ today, start: requestedStart, end: requestedEnd, repeat
       !repeatRows.all.has(key) && !memoDays.has(date);
     const done = isToday && !remainingToday && getBlock(blocks, 'day', date).unfiled.concat(getBlock(blocks, 'day', date).folders.flatMap(g => g.lines)).some(l => !l.depth && l.task.status === 'done');
     const head = emptyTomorrow ? <>{dayHead(tag, '')}<span className={v4.plusf} aria-hidden="true">+</span></>
+      : key === tempKey && !open && rootCount(getBlock(blocks, 'day', date)) === 0 ? <>{dayHead(tag, '')}<span className={v4.tmpn} data-v4-temp="">쓰지 않고 다른 곳을 누르면 사라집니다</span></>
       : dayHead(tag, isToday ? (done ? '다 끝냄' : '남은 일 ' + remainingToday + '개') : open ? open + '개' : '');
     return <Fragment key={row.key}>{isToday && foldRow()}{block('day', date, head, dayOptions(date))}</Fragment>;
   })}</>;
