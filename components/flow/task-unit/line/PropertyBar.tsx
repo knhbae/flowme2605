@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState, type SyntheticEvent } from 'react';
+import { useContext, useEffect, useRef, useState, type SyntheticEvent } from 'react';
+import { CalendarWriteDay } from '../calendar/calendar-write';
+import { dayChip } from '../../../../lib/flow/task-unit/compute/calendar-v12';
 import type { TuFolder, TuWhen } from '../../../../lib/flow/task-unit/model/types';
 import { DateSheet } from './DateSheet';
 import { addDays, localToday, startOfWeek } from '../../../../lib/flow/task-unit/compute/dates';
@@ -18,6 +20,7 @@ export function PropertyBar({when, due, folderId, folders, onDay, onDue, onFolde
 }) {
   const [sheet, setSheet] = useState<PropertySheet|null>(initialSheet??null);
   const preview = usePreview();
+  const calendarDay = useContext(CalendarWriteDay);
   const [extra, setExtra] = useState(initialSheet === 'folder' || initialSheet === 'due');
   const bar = useRef<HTMLDivElement>(null);
   useEffect(()=>{
@@ -94,12 +97,15 @@ export function PropertyBar({when, due, folderId, folders, onDay, onDue, onFolde
       onPointerDown={keepFocus} onMouseDown={keepFocus}>
       {/* The chips scroll sideways inside the bar at large text; 완료 stays pinned at the right. */}
       <div className={v4.dscroll}>
+        {/* calendar-v1 K3: in the calendar the picked day is the one chip; it opens the date sheet. */}
+        {calendarDay ? <button type="button" aria-pressed aria-expanded={sheet === 'day'} data-v12-day-chip="" onClick={() => setSheet(sheet === 'day' ? null : 'day')}>
+          {dayChip(when.do_unit === 'day' && when.do_date ? when.do_date : calendarDay)} ▾</button> : <>
         <button type="button" aria-pressed={on(today)} onClick={() => pick(today)}>오늘</button>
         <button type="button" aria-pressed={on(tomorrow)} onClick={() => pick(tomorrow)}>내일</button>
         {/* 다음 주: the week unit starting next Monday, as the … menu's 다음 주. */}
         <button type="button" aria-pressed={when.do_unit === 'week' && when.do_date === nextWeek}
           onClick={() => { if (maxDay && nextWeek > maxDay) { setSheet('day'); return; } setSheet(null); onDay({do_unit: 'week', do_date: nextWeek, do_time: null}); }}>다음 주</button>
-        <button type="button" aria-expanded={sheet === 'day'} onClick={() => setSheet(sheet === 'day' ? null : 'day')}>날짜 정하기</button>
+        <button type="button" aria-expanded={sheet === 'day'} onClick={() => setSheet(sheet === 'day' ? null : 'day')}>날짜 정하기</button></>}
       </div>
       <button type="button" aria-expanded={extra} className={v4.dmore} onClick={() => { setExtra(!extra); if (extra && sheet !== 'day') setSheet(null); }}>더 보기</button>
       <button type="button" className={v4.dok} onClick={done ?? close}>완료</button>

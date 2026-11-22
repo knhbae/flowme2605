@@ -84,7 +84,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
   const actions=useTaskActions();
   const [today,setToday]=useState(localToday),[range,setRange]=useState(()=>todayWindow(today));
   const shownToday=useRef(today);shownToday.current=today;
-  const [tab,setTab]=useState<Tab>('today'),[day,setDay]=useState(today),[viewDay,setViewDay]=useState(today);
+  const [tab,setTab]=useState<Tab>('today'),[day,setDay]=useState(today),[viewDay,setViewDay]=useState(today),[calendarLabel,setCalendarLabel]=useState('');
   const [folderId,setFolderId]=useState<string|null>(null),[panel,setPanel]=useState<Panel|null>(null);
   const [pin,setPin]=useState<Pin|null>(null),[conflictId,setConflictId]=useState<string|null>(null);
   const [menuBlock,setMenuBlock]=useState<string|null>(null);
@@ -426,6 +426,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
           {tab==='folders' && folderId?<button type="button" className={v4.back} onClick={()=>openFolder(null)}>‹ 폴더</button>:
           <button type="button" className={v4.title} onClick={()=>navigate(tab)}>{tabs[tab]}</button>}
           {tab==='today' && <span className={v4.mon}>· {Number(viewDay.slice(5,7))}월</span>}
+          {tab==='calendar' && calendarLabel && <span className={v4.mon}>· {calendarLabel}</span>}
           {tab==='today' && (compact || desktop || wide && land) && overdueBadge()}
           <div className={v4.rt}><div className={v4.save}><SaveBadge store={store} open={saveOpen} setOpen={setSaveOpen}/></div>
             <button type="button" disabled={store.readOnly} onClick={()=>void store.undo()}>되돌리기</button>
@@ -469,7 +470,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
             {render(getBlock(projected,'day',date),{heading:date===today?shortDayWithWeekday(date)+' · 오늘 · 남은 일 '+remainingToday+'개':shortDayWithWeekday(date),
               showGroupMove:true,history:history.get(date),before:date===today&&nextFlows.length>0?<FlowHints rows={nextFlows} go={go}/>:null})}</Fragment>)}
         </div></>}
-      {tab==='calendar' && <CalendarView {...{day,today,tasks,occurrences}} folders={calendarFolders} repeats={allRepeats} hiddenFolders={paused} select={setDay} blocks={projected} render={render}/>}
+      {tab==='calendar' && <CalendarView {...{day,today,tasks,occurrences,store}} onLabel={setCalendarLabel} folders={calendarFolders} repeats={allRepeats} hiddenFolders={paused} select={setDay} blocks={projected} render={render}/>}
       {tab==='folders' && <FoldersView newFolder={preview?newFolder:undefined} folderMenu={preview?folderMenu:undefined} exportFolder={id=>openExport({kind:'folder',folderId:id})} search={()=>setSheet('search')} {...{store,folders,wide}} tasks={allTasks} day={today} blocks={native} selected={folderId} open={openFolder} render={render}/>}
     </div>
     {preview && wide?sideShown(desktop?'pc':'tablet',tab,actions.detail) && <aside className={styles.rightPane+' '+v4.side} data-tu-pane="" data-v4-side={sideNow} aria-label="달력과 자세히">

@@ -1,0 +1,70 @@
+// today-v4 (calendar-v1, 11/22): what the 캘린더 tab shows for a day and for a month of the year view.
+import { addDays, daysBetween, startOfWeek, weekday } from './dates';
+import { isLate } from './workspace';
+import type { TuTask } from '../model/types';
+
+/** One day cell: teal dots for what is left (up to three, orange when any is late), a grey ✓ once everything is
+ * finished, and a red corner for a due date. */
+export type DayMark = { kind: 'open' | 'done' | null; count: number; late: boolean; due: boolean };
+export function dayMark(rows: readonly { status: string; late: boolean }[], due: boolean): DayMark {
+  const open = rows.filter(row => row.status === 'open');
+  if (open.length) return { kind: 'open', count: Math.min(3, open.length), late: open.some(row => row.late), due };
+  return { kind: rows.length ? 'done' : null, count: 0, late: false, due };
+}
+
+export type MonthCell = 'today' | 'late' | 'open' | 'done' | null;
+export type YearMonth = { month: string; done: number; open: number; late: number; past: boolean; current: boolean;
+  /** Monday-first: blanks before the 1st, then one entry per day. */ lead: number; days: MonthCell[] };
+
+/** Year view: per month the finished count (past months) or what is left, late work, and a bar per day. */
+export function yearMonths(year: string, tasks: readonly TuTask[], folderId: string | null, today: string,
+  missed: readonly { day: string; folderId: string | null }[] = []): YearMonth[] {
+  const byDay = new Map<string, { open: number; done: number; late: number }>();
+  const months = Array.from({ length: 12 }, (_, i) => {
+    const month = year + '-' + String(i + 1).padStart(2, '0'), first = month + '-01';
+    const length = Math.round(daysBetween(first, addDays(first, 32).slice(0, 7) + '-01'));
+    return { month, done: 0, open: 0, late: 0, past: month < today.slice(0, 7), current: month === today.slice(0, 7),
+      lead: weekday(first) - 1, days: [] as MonthCell[], length };
+  });
+  for (const task of tasks) {
+    if (task.parent_id || task.deleted_at || !task.do_date?.startsWith(year + '-') || (folderId && task.folder_id !== folderId)) continue;
+    if (task.do_unit !== 'day' && task.do_unit !== 'week' && task.do_unit !== 'month') continue;
+    const m = months[Number(task.do_date.slice(5, 7)) - 1];
+    const late = task.status === 'open' && isLate(task, today);
+    if (task.status === 'done') m.done++;
+    else if (task.status === 'open') { m.open++; if (late) m.late++; }
+    if (task.do_unit !== 'day') continue;
+    const d = byDay.get(task.do_date) ?? { open: 0, done: 0, late: 0 };
+    if (task.status === 'open') { d.open++; if (late) d.late++; } else if (task.status === 'done') d.done++;
+    byDay.set(task.do_date, d);
+  }
+  for (const row of missed) {
+    if (!row.day.startsWith(year + '-') || (folderId && row.folderId !== folderId)) continue;
+    const m = months[Number(row.day.slice(5, 7)) - 1]; m.open++; m.late++;
+    const d = byDay.get(row.day) ?? { open: 0, done: 0, late: 0 }; d.open++; d.late++; byDay.set(row.day, d);
+  }
+  return months.map(({ length, ...m }) => ({ ...m, days: Array.from({ length }, (_, i) => {
+    const date = m.month + '-' + String(i + 1).padStart(2, '0'), d = byDay.get(date);
+    if (!d || !(d.open + d.done)) return null;
+    if (date === today) return 'today';
+    return d.late ? 'late' : d.open ? 'open' : 'done';
+  }) }));
+}
+
+/** "끝냄 9" for a past month, "남은 일 9" otherwise; late work is added by the caller in its own colour. */
+export function yearMonthLabel(m: YearMonth): string {
+  if (m.past) return m.done ? '끝냄 ' + m.done : '';
+  return m.open ? '남은 일 ' + m.open : m.done ? '끝냄 ' + m.done : '';
+}
+
+/** The week row a picked day sits in (Monday first), for the calendar folded while writing. */
+export function weekOf(day: string): string[] {
+  const start = startOfWeek(day);
+  return Array.from({ length: 7 }, (_, i) => addDays(start, i));
+}
+
+/** "11월 19일 목" */
+export function dayChip(day: string): string {
+  const wd = '월화수목금토일'[weekday(day) - 1];
+  return Number(day.slice(5, 7)) + '월 ' + Number(day.slice(8)) + '일 ' + wd;
+}

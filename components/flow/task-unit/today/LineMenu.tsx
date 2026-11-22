@@ -93,7 +93,8 @@ export function LineMenuV4({task,choose,when,close,imported=false,today,nextWeek
         {tile('done',done?'끝냄 취소':'끝냄',icons.done,{pressed:done})}
         {tile('progress','진행률',icons.progress)}
         {tile('memo',task.memo?'메모 고치기':'메모',icons.memo)}
-        {tile('below','아래에 할 일 추가',icons.below)}
+        {/* calendar-v1 K2: a past day's write line already adds below, so its … menu leaves this out. */}
+        {!pastNote && tile('below','아래에 할 일 추가',icons.below)}
       </div>
       {/* V11-3: at 1~99% on today or an earlier day, stop here and continue on another day. */}
       {continuable&&<button type="button" className={v4.detailRow} data-v4-continue="" onClick={()=>choose('continue')}><span className={v4.ti}>{icons.cont}</span>
