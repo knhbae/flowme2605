@@ -257,3 +257,21 @@
 .dueg :global([data-tu-line] button[aria-label="끝냄"] span), .dueg :global([data-tu-line] button[aria-label="끝냄 취소"] span) { width: 22px; height: 22px; border: 2px solid var(--v4-cbb); }
 .dueg :global([data-tu-line]) { border: 0; }
 .dueg :global([data-tu-line] ~ div) { font-size: 12.5px; color: var(--v4-late); }
+
+/* ---------- v10 round 2 ---------- */
+/* The chip bar never widens the page: chips scroll inside it, 완료 is pinned at the right edge. */
+.root .dbar { flex-wrap: wrap; box-sizing: border-box; max-width: 100%; overflow: hidden; }
+.dscroll { flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 8px; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
+.dscroll::-webkit-scrollbar { display: none; }
+.root .dscroll > button { flex: none; min-height: 36px; padding: 0 14px; border-radius: 10px; background: var(--v4-field); color: var(--v4-ink); font-size: 14px; font-weight: 600; white-space: nowrap; }
+.root .dscroll > button[aria-pressed="true"] { background: var(--v4-acc); color: var(--v4-onacc); }
+.root .dscroll > button[aria-expanded="true"] { background: var(--v4-accbg); color: var(--v4-accd); }
+.root .dscroll > .dmore { background: none; color: var(--v4-ink2); font-weight: 500; padding-inline: 6px; }
+.root .dbar > .dok { flex: none; margin-inline-start: 4px; }
+/* At large text the top row shrinks instead of pushing the page wider. */
+.r1 { min-width: 0; }
+.r1 > * { min-width: 0; }
+.title, .mon { flex: none; }
+.rt { flex: 0 1 auto; min-width: 0; overflow: hidden; }
+.rt > button { white-space: nowrap; }
+.root :global([data-tu-workspace]) { max-width: 100vw; overflow-x: clip; }

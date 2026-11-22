@@ -76,3 +76,11 @@ test('아래에 할 일 추가: 원래 할 일(제목이 빈 것 포함)에는 �
   // A subtask's line stays under the same parent.
   assert.equal(belowPlan({...source, parent_id: 'parent'} as TuTask, [], 'ab').draft.place.parent_id, 'parent');
 });
+
+test('아래에 할 일 추가: 마감 목록의 줄 아래에서는 같은 마감일을 이어받는다', () => {
+  const row = {...source, title: '마감 보고', parent_id: null, folder_id: null, do_unit: 'none', do_date: null, do_time: null, due_date: '2099-06-04', sort_key: 'E'} as TuTask;
+  const plan = belowPlan(row, [], 'ab', null, true);
+  assert.deepEqual([plan.draft.place.do_unit, plan.draft.place.do_date, plan.draft.place.due_date], ['none', null, '2099-06-04']);
+  assert.equal(belowPlan(row, [], 'ab', null).draft.place.due_date, undefined, 'elsewhere no due date is copied');
+  assert.ok(plan.ops.every(op => op.id !== row.id));
+});

@@ -24,9 +24,14 @@ function rowPlace(row: TuTask): TuPlace {
 }
 
 // Rendered lists that can open an unsaved line under one of their tasks ("아래에 할 일 추가" in the today-v4 menu).
-const belowTargets = new Set<{ el: () => HTMLElement | null; insert: (id: string) => boolean }>();
-/** Opens and focuses a new line under task `id` in a visible list showing it. Writes nothing for that task. */
+type BelowTarget = { el: () => HTMLElement | null; insert: (id: string) => boolean };
+const belowTargets = new Set<BelowTarget>();
+// The list whose line opened the … menu: a task shown twice (today and 이번 주 마감) gets its new line where it was acted on.
+let menuSource: BelowTarget | null = null;
+/** Opens and focuses a new line under task `id`, in the list the menu was opened from when it still shows it. */
 export function insertLineBelow(id: string): boolean {
+  const source = menuSource;
+  if (source && belowTargets.has(source)) { const el = source.el(); if (el && el.getClientRects().length && source.insert(id)) return true; }
   for (const target of belowTargets) {
     const el = target.el();
     if (el && el.getClientRects().length && target.insert(id)) return true;
@@ -40,6 +45,7 @@ export function TuLineList(props: TuLineListProps) {
   const [draft, setDraft] = useState<Draft | null>(null);
   const container = useRef<HTMLDivElement>(null);
   const active = useRef<string | null>(null);
+  const belowTarget = useRef<BelowTarget | null>(null);
   const visible = ids.filter(id => !(showBlank && active.current === tail && id === tail));
   if (draft && !visible.includes(draft.id)) {
     const index = visible.indexOf(draft.after);
@@ -143,7 +149,7 @@ export function TuLineList(props: TuLineListProps) {
         }
         focus(previous.id, result.join);
       },
-      menu(id) { current.current.props.onMenu?.(id); },
+      menu(id) { menuSource = belowTarget.current; current.current.props.onMenu?.(id); },
       closeMemo(id) { current.current.props.onMemoClose?.(id); },
     };
   }, [store]);
@@ -161,15 +167,15 @@ export function TuLineList(props: TuLineListProps) {
       const following = state.visible.slice(state.visible.indexOf(id) + 1).map(other => store.getTask(other))
         .filter((other): other is TuTask => !!other && !other.deleted_at && other.parent_id === nextPlace.parent_id &&
           (!!nextPlace.parent_id || other.folder_id === nextPlace.folder_id && other.do_unit === nextPlace.do_unit && other.do_date === nextPlace.do_date));
-      const plan = belowPlan(row, following, store.deviceId.slice(-2), visibleDay);
+      const plan = belowPlan(row, following, store.deviceId.slice(-2), visibleDay, !!container.current?.closest('[data-v4-due]'));
       flushSync(() => { if (plan.ops.length) void store.commitOps(plan.ops); setDraft(plan.draft); });
       const field = container.current?.querySelector<HTMLTextAreaElement>('textarea[data-tu-title="' + CSS.escape(plan.draft.id) + '"]');
       if (!field) return false;
       field.focus(); field.setSelectionRange(0, 0);
       return true;
     } };
-    belowTargets.add(target);
-    return () => { belowTargets.delete(target); };
+    belowTargets.add(target); belowTarget.current = target;
+    return () => { belowTargets.delete(target); if (menuSource === target) menuSource = null; };
   }, [store]);
   useLayoutEffect(() => {
     if (focusBlank) container.current?.querySelector<HTMLTextAreaElement>('textarea[data-tu-blank="true"]')?.focus();

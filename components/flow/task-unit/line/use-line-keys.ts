@@ -92,6 +92,12 @@ export function createLineInput(options: () => Options) {
     },
     begin() { base = store.getTask(id)?.seq ?? 0; settled = field.current?.value ?? ''; store.beginEdit(id); },
     end() { composing = false; pendingBreak = false; afterComposition=undefined; store.endEdit(id); entry = undefined; },
+    /** Ends an IME composition in the app's eyes and records the field's current text (today-v4 commit before a move). */
+    commitComposition(el: HTMLTextAreaElement) {
+      if (!composing) return;
+      composing = false; pendingBreak = false;
+      input(el, false);
+    },
     refreshPlace() {
       if (entry && field.current) note(field.current, composing);
     },

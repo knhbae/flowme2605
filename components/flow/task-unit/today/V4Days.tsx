@@ -5,7 +5,7 @@ import { flushSync } from 'react-dom';
 import { addDays, weekday } from '../../../../lib/flow/task-unit/compute/dates';
 import { blockKey, type TuDayBlock } from '../../../../lib/flow/task-unit/compute/today-window';
 import { getBlock, periodStart, rootCount, todayPeriodLabel, type PeriodUnit, type TaskBlocks } from '../../../../lib/flow/task-unit/compute/workspace';
-import { periodFold, periodRangeLabel, planV4Rows } from '../../../../lib/flow/task-unit/compute/today-v4';
+import { periodFold, periodRangeLabel, planV4Rows, type V4Row } from '../../../../lib/flow/task-unit/compute/today-v4';
 import type { TuOccurrence, TuRepeat } from '../../../../lib/flow/task-unit/model/stage3';
 import type { TuTask, TuUnit } from '../../../../lib/flow/task-unit/model/types';
 import { projectRepeats } from '../../../../lib/flow/task-unit/repeat/projection';
@@ -59,7 +59,9 @@ function useLiveBlock() {
   const [live, setLive] = useState<string | null>(null);
   useEffect(() => {
     let composing: string | null = null, timer: ReturnType<typeof setTimeout> | undefined;
-    const keyOf = (el: EventTarget | Element | null) => (el instanceof Element ? el.closest<HTMLElement>('[data-tu-v4-block]')?.dataset.tuV4Block : undefined) ?? null;
+    // A line inside the list but outside any block (none today) still locks the list, as "list".
+    const keyOf = (el: EventTarget | Element | null) => !(el instanceof Element) ? null
+      : el.closest<HTMLElement>('[data-tu-v4-block]')?.dataset.tuV4Block ?? (el.closest(SCROLLER) && el.matches('textarea, input') ? 'list' : null);
     const isBlank = (el: EventTarget | Element | null) => el instanceof HTMLTextAreaElement && el.dataset.tuBlank === 'true';
     // Staying in the same block keeps the write-line mark it started with.
     const mark = (k: string, blank: boolean) => setLive(old => old && old.split('#')[0] === k ? (blank && !old.endsWith('#blank') ? k + '#blank' : old) : blank ? k + '#blank' : k);
@@ -130,24 +132,36 @@ export function V4Days({ today, start: requestedStart, end: requestedEnd, repeat
     }
     return { all, open };
   }, [repeats, occurrences, projFrom, end, repeatEnd, today, paused]);
-  // A period bucket being written in keeps its DOM where it is (a list row, or a bucket inside the folded row) until
-  // focus leaves and the composition has ended and settled, even when midnight moves it elsewhere.
-  const placed = useRef<{ rows: ReadonlySet<string>; fold: ReadonlySet<string> }>({ rows: new Set(), fold: new Set() });
-  const livePeriod = [live, writing].find(k => !!k && /^(week|month)\//.test(k)) ?? null;
-  const keepRow = livePeriod && placed.current.rows.has(livePeriod) ? livePeriod : undefined;
-  const rows = useMemo(() => {
+  // ---- One writing lock for the whole list (QA2 principle A) ----
+  // The list's structure (which rows exist, their keys and order, which day is today, the folded row and its buckets
+  // and due rows) is computed here as one layout. While any line in the list has focus or an IME composition
+  // (and for 300 ms after both end), the last layout computed before writing began is used as it is, so nothing
+  // the person is writing in is unmounted, re-keyed or moved: midnight, a save landing, a task leaving a period, a
+  // due row changing date. It is recomputed once, when writing ends.
+  const rowsNow = useMemo(() => {
     const has = (unit: TuUnit, date: string) => rootCount(getBlock(blocks, unit, date)) > 0 || repeatRows.all.has(blockKey(unit, date)) ||
       writing === blockKey(unit, date) || live === blockKey(unit, date) || (unit === 'day' && (date === pinned || memoDays.has(date)));
-    return planV4Rows({ start, end, today, keep: keepRow, dayHasContent: date => has('day', date), periodHasContent: (unit, date) => has(unit, date) });
-  }, [blocks, repeatRows, writing, live, pinned, memoDays, start, end, today, keepRow]);
-  const foldKeys: string[] = [];
-  for (const [unit, current] of [['week', weekKey], ['month', monthKey]] as const) {
-    if (livePeriod && livePeriod.startsWith(unit + '/') && livePeriod !== current && !keepRow && placed.current.fold.has(livePeriod)) foldKeys.push(livePeriod);
-    if (!rows.some(r => r.key === current)) foldKeys.push(current);
-  }
-  useLayoutEffect(() => {
-    placed.current = { rows: new Set(rows.filter(r => r.kind === 'period').map(r => r.key)), fold: new Set(foldKeys) };
-  });
+    return planV4Rows({ start, end, today, dayHasContent: date => has('day', date), periodHasContent: (unit, date) => has(unit, date) });
+  }, [blocks, repeatRows, writing, live, pinned, memoDays, start, end, today]);
+  const layoutNow = useMemo<Layout>(() => {
+    const foldKeys = [weekKey, monthKey].filter(k => !rowsNow.some(r => r.key === k));
+    const roots = (key: string) => { const unit = key.slice(0, key.indexOf('/')) as PeriodUnit, block = getBlock(blocks, unit, key.slice(key.indexOf('/') + 1));
+      const lines = block.unfiled.concat(block.folders.flatMap(g => g.lines)).filter(l => !l.depth);
+      return { open: lines.filter(l => l.task.status === 'open').length + (repeatRows.open.get(key) ?? 0), all: lines.length + (repeatRows.all.get(key) ?? 0),
+        done: lines.filter(l => l.task.status === 'done').length }; };
+    const w = foldKeys.includes(weekKey) ? roots(weekKey) : { open: 0, all: 0, done: 0 }, m = foldKeys.includes(monthKey) ? roots(monthKey) : { open: 0, all: 0, done: 0 };
+    const entry = (row: TuTask): DueEntry => ({ id: row.id, unit: row.do_unit, date: row.do_date, folderId: row.folder_id, task: row });
+    const dueWeek = (due?.week ?? []).map(entry), dueMonth = (due?.month ?? []).map(entry);
+    // Shown when the periods hold anything, done tasks included (nothing production lists may become unreachable).
+    const fold = periodFold(w.all + dueWeek.length, m.all + dueMonth.length)
+      ? { week: w.open + dueWeek.length, month: m.open + dueMonth.length, done: w.done + m.done } : null;
+    return { today, rows: rowsNow, foldKeys, fold, dueWeek, dueMonth };
+  }, [today, rowsNow, weekKey, monthKey, blocks, repeatRows, due]);
+  const frozen = useRef<Layout | null>(null);
+  if (!liveMark || !frozen.current) frozen.current = layoutNow;
+  const L = frozen.current;
+  const rows = L.rows;
+  const tomorrowOf = addDays(L.today, 1);
   useSettledHeader();
   // When rows are added, merged or dropped, keep the row the person is looking at where it was (B5, midnight).
   // The DOM still shows the previous rows while this renders, so the anchors come from what is on screen now.
@@ -230,10 +244,10 @@ export function V4Days({ today, start: requestedStart, end: requestedEnd, repeat
   }
   function block(unit: TuUnit, date: string, head: ReactNode, extra: Pick<BlockOptions, 'history' | 'before'> = {}, headClass = v4.dh) {
     const key = blockKey(unit, date);
-    const isToday = unit === 'day' && date === today;
+    const isToday = unit === 'day' && date === L.today;
     return <div key={key} className={v4.blockWrap} data-tu-v4-block={key} data-v4-row={(unit === 'day' ? 'day/' : unit + '/') + date} onBlurCapture={e => { if (writing === key) closeIfIdle(key, e.currentTarget); }}>
       {render(getBlock(blocks, unit, date), {
-        ...extra, heading: unit === 'day' ? undefined : todayPeriodLabel(unit as PeriodUnit, date, today), showGroupMove: unit === 'day',
+        ...extra, heading: unit === 'day' ? undefined : todayPeriodLabel(unit as PeriodUnit, date, L.today), showGroupMove: unit === 'day',
         showBlank: isToday || writing === key || liveBlank === key,
         v4: { head, headClass: headClass + (isToday ? ' ' + v4.today : ''), onHead: e => write(key, e.currentTarget),
           foldDone: unit === 'day', foldClass: v4.donef, sectionClass: v4.section },
@@ -241,27 +255,26 @@ export function V4Days({ today, start: requestedStart, end: requestedEnd, repeat
     </div>;
   }
   function foldRow() {
-    const count = (unit: PeriodUnit) => { const date = periodStart(unit, today);
-      return rows.some(r => r.key === blockKey(unit, date)) ? 0 : openRoots(getBlock(blocks, unit, date)) + (repeatRows.open.get(blockKey(unit, date)) ?? 0); };
-    const week = count('week') + (due?.week.length ?? 0), month = count('month') + (due?.month.length ?? 0);
-    // Writing or composing inside a bucket keeps it open and shown.
-    const busy = !!livePeriod && foldKeys.includes(livePeriod);
-    const fold = periodFold(week, month) ?? (busy ? { week, month } : null);
+    const fold = L.fold;
     if (!fold) return null;
-    const label = <span>이번 주 안에 <b>{fold.week}</b> · 이번 달 안에 <b>{fold.month}</b></span>;
+    // Writing or composing inside the folded row keeps it open.
+    const busy = !!liveMark && (L.foldKeys.includes(live ?? '') || !!live?.startsWith('due/'));
+    const label = <span>이번 주 안에 <b>{fold.week}</b> · 이번 달 안에 <b>{fold.month}</b>{fold.done ? <> · 끝냄 {fold.done}</> : null}</span>;
     if (!foldOpen && !busy) return <button type="button" key="periods" data-v4-row="periods" className={v4.perq} aria-expanded="false" onClick={() => setFoldOpen(true)}>
       {label}<span aria-hidden="true">›</span></button>;
     const bucket = (key: string) => { const unit = key.slice(0, key.indexOf('/')) as PeriodUnit, date = key.slice(key.indexOf('/') + 1);
-      return block(unit, date, <><span className={v4.lb}>{todayPeriodLabel(unit, date, today)}</span><span className={v4.rg}>· {periodRangeLabel(unit, date)}</span></>, {}, v4.gl); };
-    // Due this week / later this month with no do-date there: the same rows production lists under 이번 주 마감.
-    const dueList = (rows: readonly TuTask[] | undefined, title: string) => rows?.length ? <div key={title} className={v4.dueg} data-v4-due={title}>
+      return block(unit, date, <><span className={v4.lb}>{todayPeriodLabel(unit, date, L.today)}</span><span className={v4.rg}>· {periodRangeLabel(unit, date)}</span></>, {}, v4.gl); };
+    // Due this week / later this month: the same rows production lists under 이번 주 마감. Each row keeps the place it
+    // was shown in while it is being written, even if its date changes.
+    const current = new Map([...(due?.week ?? []), ...(due?.month ?? [])].map(row => [row.id, row]));
+    const dueList = (entries: readonly DueEntry[], title: string) => entries.length ? <div key={title} className={v4.dueg} data-v4-due={title}>
       <div className={v4.dueh}>{title}</div>
-      {rows.map(row => <div key={row.id}>{render({ unit: row.do_unit, date: row.do_date, unfiled: [{ task: row, depth: 0 }], folders: [] },
-        { folderId: row.folder_id, flat: true, showBlank: false })}</div>)}</div> : null;
+      {entries.map(e => <div key={e.id} data-tu-v4-block={'due/' + e.id}>{render({ unit: e.unit, date: e.date, unfiled: [{ task: current.get(e.id) ?? e.task, depth: 0 }], folders: [] },
+        { folderId: e.folderId, flat: true, showBlank: false })}</div>)}</div> : null;
     return <div key="periods" data-v4-row="periods" className={v4.perx}>
       <div className={v4.ph2}>{label}<button type="button" aria-expanded="true" onClick={() => setFoldOpen(false)}>접기 ▴</button></div>
-      {foldKeys.filter(k => k.startsWith('week/')).map(bucket)}{dueList(due?.week, '이번 주 마감')}
-      {foldKeys.filter(k => k.startsWith('month/')).map(bucket)}{dueList(due?.month, '이번 달 마감')}
+      {L.foldKeys.filter(k => k.startsWith('week/')).map(bucket)}{dueList(L.dueWeek, '이번 주 마감')}
+      {L.foldKeys.filter(k => k.startsWith('month/')).map(bucket)}{dueList(L.dueMonth, '이번 달 마감')}
     </div>;
   }
   return <>{rows.map(row => {
@@ -269,16 +282,16 @@ export function V4Days({ today, start: requestedStart, end: requestedEnd, repeat
       <b>{Number(row.month.slice(5, 7))}월</b><i /></div>;
     if (row.kind === 'period') {
       const count = openRoots(getBlock(blocks, row.unit, row.date)) + (repeatRows.open.get(blockKey(row.unit, row.date)) ?? 0);
-      return block(row.unit, row.date, <><span className={v4.lb}>{todayPeriodLabel(row.unit, row.date, today)}</span>
+      return block(row.unit, row.date, <><span className={v4.lb}>{todayPeriodLabel(row.unit, row.date, L.today)}</span>
         <span className={v4.rg}>· {periodRangeLabel(row.unit, row.date)}</span><span className={v4.meta}>{count ? count + '개' : ''}</span></>);
     }
     const { date } = row;
     const dayHead = (tag: string | null, meta: string) => <><span className={v4.dn}>{Number(date.slice(8))}</span>
       <span className={v4.wd} data-wd={weekday(date)}>{WEEKDAY[weekday(date) - 1]}</span>{tag && <span className={v4.tag + (tag === '내일' ? ' ' + v4.soft : '')}>{tag}</span>}
       <span className={v4.meta}>{meta}</span></>;
-    const isToday = date === today;
+    const isToday = date === L.today;
     const open = openRoots(getBlock(blocks, 'day', date)) + (repeatRows.open.get(blockKey('day', date)) ?? 0);
-    const isTomorrow = date === addDays(today, 1), key = blockKey('day', date);
+    const isTomorrow = date === tomorrowOf, key = blockKey('day', date);
     const tag = isToday ? '오늘' : isTomorrow ? '내일' : null;
     // An empty tomorrow is one header row with a faint +; tapping it opens writing.
     const emptyTomorrow = isTomorrow && !open && writing !== key && liveBlank !== key && rootCount(getBlock(blocks, 'day', date)) === 0 &&
@@ -289,3 +302,5 @@ export function V4Days({ today, start: requestedStart, end: requestedEnd, repeat
     return <Fragment key={row.key}>{isToday && foldRow()}{block('day', date, head, dayOptions(date))}</Fragment>;
   })}</>;
 }
+type DueEntry = { id: string; unit: TuUnit; date: string | null; folderId: string | null; task: TuTask };
+type Layout = { today: string; rows: V4Row[]; foldKeys: string[]; fold: { week: number; month: number; done: number } | null; dueWeek: DueEntry[]; dueMonth: DueEntry[] };

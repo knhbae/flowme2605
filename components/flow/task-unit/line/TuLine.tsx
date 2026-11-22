@@ -12,6 +12,8 @@ import { MemoBox } from './MemoBox';
 import { PropertyBar,type PropertySheet } from './PropertyBar';
 import {useFlows} from '../flows/FlowContext';
 import { useLineKeys } from './use-line-keys';
+import { usePreview } from '../today/preview-context';
+import { flushSync } from 'react-dom';
 import { createFromLine, draftFromLine } from '../../../../lib/flow/task-unit/repeat/commands';
 import type { TuRepeatDraft } from '../../../../lib/flow/task-unit/model/stage3';
 import { RuleEditor } from '../repeat/RuleEditor';
@@ -32,6 +34,7 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
   const subscribe = useCallback((notify: () => void) => store.subscribeTask(id, notify), [store, id]);
   const getSnapshot = useCallback(() => store.getTask(id), [store, id]);
   const flows=useFlows();
+  const preview = usePreview();
   const row = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
   const initialTitle = useRef(row?.title ?? '');
   const field = useRef<HTMLTextAreaElement>(null);
@@ -105,8 +108,53 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
     setHints([]); setTitleLimited(false); setShowBar(false); setRepeatError('');
     setRequestedSheet({sheet:null,key:0});
   }
+  /**
+   * today-v4 (QA2 principle B): a move never happens under a live line. First the line is committed: the composition
+   * ends, the field's final text is saved to this same id and the edit closes. Then the move is applied, and focus
+   * follows the line to its new place (caret at the end).
+   */
+  function commitThenMove(next: TuPlace, newFolder?: Extract<TuOp, {kind:'folder.put'}>) {
+    const el = field.current;
+    if (!el || store.readOnly) return;
+    keys.commitComposition(el); // the composed text is now the line's recorded input
+    const text = el.value;
+    el.blur();
+    if (editing.current) end();
+    const task = store.getTask(id);
+    if (!task) { // nothing was typed yet: just open the write line at the chosen place
+      override.current = next; restoreFocus(); begin(); return;
+    }
+    // end() saved the final text to this id (endEdit); the move below is queued after it.
+    if(next.folder_id===task.folder_id&&next.do_date!==task.do_date&&flows?.move(task,{do_unit:next.do_unit,do_date:next.do_date,do_time:next.do_time??null}))return;
+    flushSync(() => {
+      if (newFolder) void store.commitOps([newFolder, {kind: 'task.set', id, opId: newOpId(), at: Date.now(), group: 'folder', value: {folder_id: next.folder_id}, base: store.getTask(id)?.seq ?? task.seq}]);
+      else if (task.folder_id !== next.folder_id) void store.setFolder(id, next.folder_id);
+      if (task.do_date !== next.do_date || task.do_unit !== next.do_unit || task.do_time !== next.do_time)
+        void store.moveTask(id, {do_date: next.do_date, do_unit: next.do_unit, do_time: next.do_unit === 'day' ? next.do_time ?? null : null}, next.sort_key, localToday());
+      if (task.due_date !== next.due_date) void store.commitOps([{kind: 'task.set', group: 'due', id, opId: newOpId(), at: Date.now(), base: store.getTask(id)?.seq ?? task.seq, value: {due_date: next.due_date ?? null}}]);
+    });
+    // Focus follows the line: its instance at the new place first, any instance otherwise; tried until it renders.
+    const sel = 'textarea[data-tu-title="' + CSS.escape(id) + '"]';
+    const at = '[data-tu-place][data-tu-unit="' + next.do_unit + '"][data-tu-date="' + (next.do_date ?? '') + '"] ' + sel;
+    const until = performance.now() + 1500;
+    const follow = () => {
+      const a = document.activeElement;
+      if (a && a !== document.body && !(a instanceof HTMLTextAreaElement && a.dataset.tuTitle === id) && a.tagName !== 'BUTTON') return;
+      const target = [...document.querySelectorAll<HTMLTextAreaElement>(at)].find(e => e.getClientRects().length)
+        ?? [...document.querySelectorAll<HTMLTextAreaElement>(sel)].find(e => e.getClientRects().length);
+      // The moved line can mount before the saved title reaches the store: it gets the committed text before focus,
+      // so further typing continues from it and never writes the older title back.
+      const take = (t: HTMLTextAreaElement) => { if (document.activeElement === t) return; if (t.value !== text) { t.value = text; fitText(t); }
+        t.focus({preventScroll: true}); t.setSelectionRange(t.value.length, t.value.length); t.scrollIntoView({block: 'nearest'}); };
+      if (target && (target.closest('[data-tu-place]') as HTMLElement | null)?.dataset.tuDate === (next.do_date ?? '')) { take(target); return; }
+      if (performance.now() < until) requestAnimationFrame(follow);
+      else if (target) take(target);
+    };
+    follow();
+  }
   function changePlace(next: TuPlace, newFolder?: Extract<TuOp, {kind:'folder.put'}>) {
     if (store.readOnly) return;
+    if (preview) { commitThenMove(next, newFolder); return; }
     const original = origin.current ?? place();
     const prior = place();
     const task = store.getTask(id);

@@ -110,10 +110,13 @@ export function PropertyBar({when, due, folderId, folders, onDay, onDue, onFolde
       onDay({do_unit: 'day', do_date: day, do_time: when.do_unit === 'day' ? when.do_time : null}); };
     return <div ref={bar} className={styles.bar + ' ' + v4.dbar} aria-label="줄 속성" role="group" data-tu-date-chips=""
       onPointerDown={keepFocus} onMouseDown={keepFocus}>
-      <button type="button" aria-pressed={on(today)} onClick={() => pick(today)}>오늘</button>
-      <button type="button" aria-pressed={on(tomorrow)} onClick={() => pick(tomorrow)}>내일</button>
-      <button type="button" aria-expanded={sheet === 'day'} onClick={() => setSheet(sheet === 'day' ? null : 'day')}>날짜 정하기</button>
-      <button type="button" aria-expanded={extra} className={v4.dmore} onClick={() => { setExtra(!extra); if (extra && sheet !== 'day') setSheet(null); }}>더 보기</button>
+      {/* The chips scroll sideways inside the bar at large text; 완료 stays pinned at the right. */}
+      <div className={v4.dscroll}>
+        <button type="button" aria-pressed={on(today)} onClick={() => pick(today)}>오늘</button>
+        <button type="button" aria-pressed={on(tomorrow)} onClick={() => pick(tomorrow)}>내일</button>
+        <button type="button" aria-expanded={sheet === 'day'} onClick={() => setSheet(sheet === 'day' ? null : 'day')}>날짜 정하기</button>
+        <button type="button" aria-expanded={extra} className={v4.dmore} onClick={() => { setExtra(!extra); if (extra && sheet !== 'day') setSheet(null); }}>더 보기</button>
+      </div>
       <button type="button" className={v4.dok} onClick={done ?? close}>완료</button>
       {extra && <div className={v4.dextra}>
         <button type="button" aria-expanded={sheet === 'folder'} onClick={() => setSheet(sheet === 'folder' ? null : 'folder')}>폴더</button>
