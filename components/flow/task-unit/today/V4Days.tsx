@@ -153,7 +153,7 @@ export function V4Days({ today, start: requestedStart, end: requestedEnd, repeat
     const has = (unit: TuUnit, date: string) => rootCount(getBlock(blocks, unit, date)) > 0 || repeatRows.all.has(blockKey(unit, date)) ||
       writing === blockKey(unit, date) || live === blockKey(unit, date) || tempKey === blockKey(unit, date) || (unit === 'day' && (date === pinned || memoDays.has(date)));
     return planV4Rows({ start, end, today, dayHasContent: date => has('day', date), periodHasContent: (unit, date) => has(unit, date),
-      emptyUntil: addDays(periodStart('week', today), 6), split });
+      emptyUntil: addDays(periodStart('week', today), 6), split, heads: true });
   }, [blocks, repeatRows, writing, live, tempKey, pinned, memoDays, start, end, today, split]);
   const layoutNow = useMemo<Layout>(() => {
     const foldKeys = [weekKey, monthKey].filter(k => !rowsNow.some(r => r.key === k));
@@ -288,6 +288,13 @@ export function V4Days({ today, start: requestedStart, end: requestedEnd, repeat
       })}
     </div>;
   }
+  // Open tasks in a week (its seven days and its own "그 주 안에" tasks) or in a month (its days and "N월 안에").
+  function periodOpen(unit: 'week' | 'month', first: string) {
+    const last = unit === 'week' ? addDays(first, 6) : addDays(addDays(first.slice(0, 7) + '-28', 4).slice(0, 7) + '-01', -1);
+    let n = openRoots(getBlock(blocks, unit, first)) + (repeatRows.open.get(blockKey(unit, first)) ?? 0);
+    for (let d = first; d <= last; d = addDays(d, 1)) n += openRoots(getBlock(blocks, 'day', d)) + (repeatRows.open.get(blockKey('day', d)) ?? 0);
+    return n;
+  }
   function foldRow() {
     const fold = L.fold;
     if (!fold) return null;
@@ -324,6 +331,25 @@ export function V4Days({ today, start: requestedStart, end: requestedEnd, repeat
     }
     if (row.kind === 'month') return <div key={row.key} data-v4-row={row.key} className={v4.month} role="separator" aria-label={Number(row.month.slice(5, 7)) + '월'}>
       <b>{Number(row.month.slice(5, 7))}월</b><i /></div>;
+    // V12-2: from next week on, a header for a week (tapping opens "그 주 안에") and for a later month.
+    if (row.kind === 'whead') {
+      const ws = row.start, next = ws === addDays(periodStart('week', L.today), 7);
+      const span = periodRangeLabel('week', ws), range = span.includes('월') ? span : Number(ws.slice(5, 7)) + '월 ' + span, count = periodOpen('week', ws);
+      return <button type="button" key={row.key} data-v4-row={row.key} data-v4-whead={ws} className={v4.wkh}
+        aria-label={(next ? '다음 주 · ' : '') + range + ' · 그 주 안에 할 일 쓰기'} onClick={e => write(blockKey('week', ws), e.currentTarget)}>
+        {next && <span className={v4.wkn}>다음 주</span>}<span className={v4.wkr}>{range}</span><span className={v4.meta}>{count ? count + '개' : ''}</span></button>;
+    }
+    if (row.kind === 'mhead') {
+      const label = todayPeriodLabel('month', row.month, L.today, true), count = periodOpen('month', row.month);
+      return <div key={row.key} data-v4-row={row.key} data-v4-mhead={row.month} className={v4.mhd} role="separator" aria-label={label}>
+        <b>{label}</b><span className={v4.meta}>{count ? count + '개' : ''}</span></div>;
+    }
+    if (row.kind === 'period' && row.date > addDays(periodStart('week', L.today), 6)) {
+      // Under its header: "다음 주 안에" / "그 주 안에" / "12월 안에".
+      const label = row.unit === 'week' ? (row.date === addDays(periodStart('week', L.today), 7) ? '다음 주 안에' : '그 주 안에')
+        : todayPeriodLabel('month', row.date, L.today, true) + ' 안에';
+      return block(row.unit, row.date, <span className={v4.lb}>{label}</span>, {}, v4.gl);
+    }
     if (row.kind === 'period') {
       const count = openRoots(getBlock(blocks, row.unit, row.date)) + (repeatRows.open.get(blockKey(row.unit, row.date)) ?? 0);
       return block(row.unit, row.date, <><span className={v4.lb}>{todayPeriodLabel(row.unit, row.date, L.today)}</span>

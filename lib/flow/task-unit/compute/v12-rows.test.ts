@@ -37,3 +37,29 @@ test('without emptyUntil nothing changes (the earlier rows)', () => {
   const rows = planV4Rows({ start: '2026-11-17', end: '2026-11-30', today: '2026-11-17', dayHasContent: d => d === '2026-11-21', periodHasContent: () => false });
   assert.deepEqual(rows.map(r => r.key), ['day/2026-11-17', 'day/2026-11-18', 'day/2026-11-21']);
 });
+
+const headsPlan = (today: string, days: string[], periods: string[], end: string) => planV4Rows({
+  start: today, end, today, dayHasContent: d => days.includes(d), periodHasContent: (u, d) => periods.includes(u + '/' + d),
+  emptyUntil: addDays(periodStart('week', today), 6), heads: true,
+});
+test('V12-2 (the mockup): week/month headers only where there is something; a one-week month drops its week header', () => {
+  assert.deepEqual(keys(headsPlan('2026-11-17', ['2026-11-21', '2026-11-28', '2026-12-12'], ['week/2026-11-23', 'month/2026-12-01', 'month/2027-02-01'], '2027-02-28')), [
+    'day/2026-11-17', 'day/2026-11-18', 'empty:2026-11-19,2026-11-20', 'day/2026-11-21', 'empty:2026-11-22',
+    'whead/2026-11-23', 'week/2026-11-23', 'day/2026-11-28',
+    'mhead/2026-12', 'month/2026-12-01', 'day/2026-12-12',
+    'mhead/2027-02', 'month/2027-02-01',
+  ]);
+});
+test('V12-2: a later month with dated tasks in two weeks keeps both week headers (a week starting in the month before counts by its days)', () => {
+  assert.deepEqual(keys(headsPlan('2026-11-17', ['2026-12-03', '2026-12-12'], ['month/2026-12-01'], '2026-12-31')).slice(3), [
+    'mhead/2026-12', 'month/2026-12-01', 'whead/2026-11-30', 'day/2026-12-03', 'whead/2026-12-07', 'day/2026-12-12',
+  ]);
+});
+test('V12-2: on a Sunday tomorrow is next week: its header comes first, and tomorrow still shows when empty', () => {
+  assert.deepEqual(keys(headsPlan('2026-11-22', [], [], '2026-12-31')), ['day/2026-11-22', 'whead/2026-11-23', 'day/2026-11-23']);
+});
+test('V12-2: an empty week or month has no header; without heads the old rows stay', () => {
+  assert.deepEqual(keys(headsPlan('2026-11-17', ['2027-01-20'], [], '2027-01-31')), ['day/2026-11-17', 'day/2026-11-18', 'empty:2026-11-19,2026-11-20,2026-11-21,2026-11-22', 'mhead/2027-01', 'day/2027-01-20']);
+  const old = planV4Rows({ start: '2026-11-17', end: '2026-12-31', today: '2026-11-17', dayHasContent: d => d === '2026-12-12', periodHasContent: (u, d) => u + '/' + d === 'month/2026-12-01' });
+  assert.deepEqual(old.map(r => r.key), ['day/2026-11-17', 'day/2026-11-18', 'month/2026-12', 'month/2026-12-01', 'day/2026-12-12']);
+});

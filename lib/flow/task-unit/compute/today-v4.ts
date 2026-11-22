@@ -38,7 +38,11 @@ export type V4Row =
   | { kind: 'period'; key: string; unit: PeriodUnit; date: string }
   | { kind: 'day'; key: string; date: string }
   /** V12-1: empty days after tomorrow inside this week, one thin row; consecutive ones share a row unless split. */
-  | { kind: 'empty'; key: string; dates: string[] };
+  | { kind: 'empty'; key: string; dates: string[] }
+  /** V12-2: from next week on, a header for a week that holds anything (start = its Monday). */
+  | { kind: 'whead'; key: string; start: string }
+  /** V12-2: a header for a later month that holds anything (month = its first day); replaces the month divider. */
+  | { kind: 'mhead'; key: string; month: string };
 export type V4Plan = {
   /** First day of the list. Earlier days are never shown. */
   start: string; end: string; today: string;
@@ -53,6 +57,11 @@ export type V4Plan = {
   emptyUntil?: string;
   /** Days whose thin row was split from a run (each shows on its own row). */
   split?: ReadonlySet<string>;
+  /**
+   * V12-2: after this week, weeks and later months that hold anything get a header row; "그 주 안에" / "N월 안에" tasks
+   * sit right under it. In a later month whose tasks fall in one week only, that week's header is left out.
+   */
+  heads?: boolean;
 };
 // A year bucket stays under 그 밖. A month bucket comes before a week bucket on the same day.
 const PERIODS: readonly PeriodUnit[] = ['month', 'week'];
@@ -72,8 +81,40 @@ export function planV4Rows(plan: V4Plan): V4Row[] {
     month = m;
     rows.push(row);
   };
+  // ---- V12-2 headers (only with plan.heads, only after this week) ----
+  const weekEnd = addDays(periodStart('week', plan.today), 6), thisMonth = plan.today.slice(0, 7);
+  const later = (date: string) => !!plan.heads && date > weekEnd;
+  // Per month (after this week): the weeks that hold a dated task in that month, or a "그 주 안에" task starting there.
+  const weeksIn = new Map<string, Set<string>>();
+  if (plan.heads) for (let d = addDays(weekEnd, 1); d <= plan.end; d = addDays(d, 1)) {
+    const ws = periodStart('week', d), has = plan.dayHasContent(d) || (d === ws && plan.periodHasContent('week', ws));
+    if (has) { const set = weeksIn.get(d.slice(0, 7)) ?? new Set<string>(); set.add(ws); weeksIn.set(d.slice(0, 7), set); }
+  }
+  const headed = new Set<string>();
+  const ensureMonth = (m: string) => {
+    if (m <= thisMonth || headed.has('m' + m)) return;
+    headed.add('m' + m); month = m;
+    rows.push({ kind: 'mhead', key: 'mhead/' + m, month: m + '-01' });
+    if (plan.periodHasContent('month', m + '-01')) rows.push({ kind: 'period', key: 'month/' + m + '-01', unit: 'month', date: m + '-01' });
+  };
+  const ensureWeek = (ws: string, m: string) => {
+    ensureMonth(m);
+    if (headed.has('w' + ws)) return;
+    headed.add('w' + ws); month = m;
+    if (!(m > thisMonth && (weeksIn.get(m)?.size ?? 0) <= 1)) rows.push({ kind: 'whead', key: 'whead/' + ws, start: ws });
+    if (plan.periodHasContent('week', ws)) rows.push({ kind: 'period', key: 'week/' + ws, unit: 'week', date: ws });
+  };
   for (let date = plan.start; date <= plan.end; date = addDays(date, 1)) {
     const m = date.slice(0, 7);
+    if (later(date)) {
+      // A month's own tasks show under its header even when no day in it has anything.
+      if (date === m + '-01' && m > thisMonth && plan.periodHasContent('month', date)) ensureMonth(m);
+      const ws = periodStart('week', date);
+      if (date === ws && plan.periodHasContent('week', ws)) ensureWeek(ws, m);
+      // Tomorrow always shows (when today is Sunday it is already next week).
+      if (date === tomorrow || plan.dayHasContent(date)) { ensureWeek(ws, m); month = m; rows.push({ kind: 'day', key: 'day/' + date, date }); }
+      continue;
+    }
     for (const unit of PERIODS) {
       const kept = plan.keep === unit + '/' + date && periodStart(unit, date) === date;
       if (kept || date > plan.start && periodStart(unit, date) === date && periodStart(unit, plan.today) !== date && plan.periodHasContent(unit, date))
