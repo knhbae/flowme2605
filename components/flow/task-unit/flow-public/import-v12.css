@@ -1,0 +1,33 @@
+/* flow-import-v1 import form (preview accounts), inside the public page take panel. Global CSS: ImportFolder is loaded
+   without CSS in unit tests, so the form does not import a CSS module. */
+.tuImp-form { display: flex; flex-direction: column; gap: 6px; }
+.tuImp-ask { font-size: 1.25rem; margin: 0; }
+.tuPublicFlow .tuImp-note { font-size: .9rem; color: var(--muted); margin: 2px 0 6px; }
+.tuTakePanel .tuImp-form .tuImp-link { align-self: flex-start; border: 0; background: none; padding: 4px 0; color: var(--green); font-weight: 600; font-size: .9rem; min-height: 32px; }
+.tuTakePanel .tuImp-date { font-size: 1.05rem; min-height: 44px; }
+.tuTakePanel .tuImp-inline { margin: 4px 0; }
+.tuImp-inline input { flex: 1 1 160px; min-height: 40px; }
+.tuImp-folder { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 44px; margin: 8px 0 4px; padding: 0 12px;
+  border-radius: 10px; background: #f3f6f0; }
+.tuImp-folder b { font-weight: 700; }
+.tuImp-past { margin: 10px 0 4px; padding: 12px; border-radius: 12px; background: #f6f2e8; }
+.tuImp-past h3, .tuImp-h3 { font-size: 1.02rem; margin: 4px 0 8px; }
+.tuImp-bulk { display: flex; flex-wrap: wrap; gap: 6px; }
+.tuTakePanel .tuImp-bulk button.tuImp-strong { color: white; background: var(--green); border-color: var(--green); }
+.tuImp-step { border-top: 1px solid var(--edge); padding: 8px 0 2px; margin-top: 8px; }
+.tuImp-stepTitle { font-weight: 650; display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
+.tuImp-stepTitle small, .tuImp-plan small { font-weight: 400; font-size: .82rem; color: var(--muted); }
+.tuImp-choices { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 4px; margin: 6px 0; }
+.tuTakePanel .tuImp-choices button { min-height: 40px; padding: 6px 2px; text-align: center; font-size: .92rem; }
+.tuTakePanel .tuImp-choices button[aria-pressed="true"] { color: white; background: var(--green); border-color: var(--green); }
+.tuPublicFlow .tuImp-result { font-size: .88rem; margin: 2px 0 4px; color: var(--ink); }
+.tuTakePanel .tuImp-plan { list-style: none; margin: 0; padding: 0; }
+.tuImp-plan > li { border-top: 1px solid var(--edge); padding: 8px 0; }
+.tuImp-plan > li[data-end] .tuImp-when b { color: #a3402e; }
+.tuImp-when { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; }
+.tuImp-endTag { font-size: .8rem; font-weight: 700; color: #a3402e; background: #f8e7e2; border-radius: 6px; padding: 1px 7px; }
+.tuTakePanel .tuImp-plan ul { list-style: none; margin: 4px 0 0; padding: 0; }
+.tuImp-plan ul li { display: flex; flex-wrap: wrap; gap: 6px; align-items: baseline; padding: 2px 0; }
+.tuPublicFlow .tuImp-sum { margin: 10px 0 6px; font-weight: 600; }
+.tuTakePanel .tuImp-go { width: 100%; min-height: 48px; }
+.tuTakePanel .tuTakeLink { border: 0; background: none; padding: 4px 0; color: var(--green); font-weight: 600; }

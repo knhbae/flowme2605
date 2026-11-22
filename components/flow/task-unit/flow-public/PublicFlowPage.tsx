@@ -10,9 +10,11 @@ import { choiceKey,freshChoice,normalizeChoice,recoverChoice,resumeKey,saveChoic
 import { useFlowAccess } from './Access';
 import { PastSteps } from './PastSteps';
 import { ImportFolder } from './ImportFolder';
+import { rememberedPreview } from '../../../../lib/flow/task-unit/compute/today-v4';
 import {FlowReading} from './FlowReading';
 export {FlowReading} from './FlowReading';
 import './public.css';
+import './import-v12.css';
 
 type View='read'|'anchor'|'scope'|'past'|'destination'|'memo'|'calendar'|'login'|'import';
 export function OutputPreview({format,flow,choice,today,back}:{format:'calendar'|'memo';flow:FlowPublic;choice:TakeChoice;today:string;back:()=>void}){
@@ -112,7 +114,11 @@ export function PublicFlowPage({flow,config,take=false,again=false}:Props){
     <FlowReading flow={flow} anchor={choice.anchor} today={today}>
     <div className="tuTakePanel" ref={panel} aria-label="가져가기">
       {storageError&&<p role="status">{storageError}</p>}
-      {(view==='read'||view==='anchor')&&<section><h2>{view==='anchor'?'기준일':'가져가기'}</h2>
+      {/* flow-import-v1: a signed-in preview account goes straight to 내 계획으로 가져오기; the date is asked there by its name. */}
+      {view==='read'&&owner&&rememberedPreview(globalThis.localStorage,owner)&&<section data-v12-take="">
+        <button type="button" className="tuTakePrimary" disabled={!today} onClick={openImport}>내 계획으로 가져오기</button>
+        <p><button type="button" className="tuTakeLink" onClick={()=>setView('scope')}>캘린더나 메모로만 받기</button></p></section>}
+      {(view==='read'&&!(owner&&rememberedPreview(globalThis.localStorage,owner))||view==='anchor')&&<section><h2>{view==='anchor'?'기준일':'가져가기'}</h2>
         <label>기준일 <small>나만 보여요</small><input aria-label="기준일" type="date" value={choice.anchor??''} onChange={e=>change({...choice,anchor:e.target.value||null})}/></label>
         <div className="tuTakeButtons"><button type="button" className="tuTakePrimary" disabled={!today} onClick={()=>setView('scope')}>{view==='read'?'가져가기':'범위 고르기'}</button>
           {owner&&view==='read'&&<button type="button" onClick={openImport}>내 폴더로 가져오기</button>}</div></section>}

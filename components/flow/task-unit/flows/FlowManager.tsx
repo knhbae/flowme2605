@@ -93,7 +93,7 @@ function Imported({item,screen,store,today,send,show,busy,close,say,owner,call}:
       <ul>{preview.map(l=><li key={l.id}>{l.title} · {dayLabel(l.day)} → {dayLabel(l.next)}</li>)}</ul></>:<p>계산할 수 있는 날짜를 골라 주세요.</p>}
       <button disabled={busy||!preview} onClick={()=>void send({kind:resume?'import.resume':'import.anchor',...ref,anchor,today,...(choose&&all?{all:true as const}:{})}).then(r=>{
         if(r){say((resume?'다시 시작했습니다.':'기준일을 바꿨습니다.')+((r.clamped??capped)?' '+(r.clamped??capped)+'개는 오늘로 옮겼어요.':''));close();}
-      })}>{resume?'다시 시작':'기준일 적용'}</button><button onClick={run}>취소</button></>;
+      })}>{resume?'다시 시작':name?'이 날짜로 바꾸기':'기준일 적용'}</button><button onClick={run}>취소</button></>;
   }
   if(screen.kind==='move'){
     const preview=pushPreview(item,lines,screen.taskId,screen.day);
@@ -108,7 +108,7 @@ function Imported({item,screen,store,today,send,show,busy,close,say,owner,call}:
     <button disabled={busy} onClick={()=>void send({kind:'import.undo',...ref}).then(r=>{if(r){say('가져오기를 되돌렸습니다. '+(r.kept??0)+'개를 남겼습니다.');close();}})}>가져오기 되돌리기</button><button onClick={run}>취소</button></>;
   return <><h2>가져온 Flow</h2><p>{item.flow.title} · {item.flow.number}판</p><button onClick={()=>show({kind:'copy',folderId:item.folderId})}>가져온 판 보기</button>
     {item.pausedAt?<button onClick={()=>show({kind:'resume',folderId:item.folderId})}>다시 시작하기</button>:<>
-      <button onClick={()=>show({kind:'anchor',folderId:item.folderId})}>기준일 바꾸기</button>
+      <button onClick={()=>show({kind:'anchor',folderId:item.folderId})}>{v4?(readAnchorName(globalThis.localStorage,item.id)??suggestedAnchorName(item.flow))+' 바꾸기':'기준일 바꾸기'}</button>
       <button disabled={busy} onClick={()=>void send({kind:'import.pause',...ref}).then(r=>{if(r){say('잠시 멈췄습니다. 남은 일은 폴더에서 볼 수 있습니다.');close();}})}>잠시 멈추기</button></>}
     {item.pushChoice&&<button disabled={busy} onClick={()=>void send({kind:'import.resetPush',...ref}).then(r=>{if(r)say('다음에 미룰 때 다시 묻습니다.');})}>미룰 때 다시 묻기</button>}
     {item.canRepeat?<button onClick={()=>show({kind:'again',folderId:item.folderId})}>한 번 더 하기</button>:<p>공개가 끝나서 새 폴더로 다시 가져올 수 없습니다.</p>}
