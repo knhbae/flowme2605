@@ -92,7 +92,7 @@ test('U-04 closed envelopes and wire rows accept database time, detect extra nes
 test('U-05 group map and overlap of parent/order',() => {
   assert.deepEqual(TU_GROUP_FIELDS,{title:['title'],memo:['memo'],when:['do_unit','do_date','do_time'],
     done:['status','percent','done_on'],due:['due_date'],folder:['folder_id'],order:['sort_key'],
-    notify:['notify_off'],parent:['parent_id','sort_key']});
+    notify:['notify_off'],parent:['parent_id','sort_key'],extra:['own_values']}); // extra: 장소·비용·준비물·걸리는 시간 (2026-11-22)
   assert.deepEqual(TU_ASK_GROUPS,['title','memo','when']);
-  assert.deepEqual(TU_LATER_GROUPS,['done','due','folder','order','notify','parent']);
+  assert.deepEqual(TU_LATER_GROUPS,['done','due','folder','order','notify','parent','extra']);
 });
