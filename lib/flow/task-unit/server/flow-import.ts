@@ -151,12 +151,14 @@ export function editImport(s:Snapshot,p:Plan,old:ImportRow,r:Edit,stamp:string){
   }else if(r.kind==='import.anchor'||r.kind==='import.resume'){
     if(r.kind==='import.resume'){demand(i.paused_at,'state');i.paused_at=null;folder({ext:{...f.ext,flow_paused_at:null}});}
     i.anchor_date=r.anchor;
+    // flow-import-v1: changing the anchor keeps hand-moved tasks by default; "모두 다시 계산" (all) re-places them too.
+    const everything=r.kind==='import.resume'||r.all===true;
     for(const m of i.items){
       if(m.parentId)continue;
       const step=steps.get(m.stepId);if(!step)continue;
       const task=tasks.get(m.id),rep=repeats.get(m.id),{date:raw,past}=stepPlacement(step,r.anchor,r.today);
       const date=past?r.today:raw;
-      if(task&&task.folder_id===i.folder_id&&!task.deleted_at&&task.status==='open'&&(r.kind==='import.resume'||!task.moved_by_hand)){
+      if(task&&task.folder_id===i.folder_id&&!task.deleted_at&&task.status==='open'&&(everything||!task.moved_by_hand)){
         if(step.repeat&&date&&task.seq===m.createdSeq&&!s.dayRecords.some(dr=>!dr.deleted_at&&(dr.task_id===task.id||tasks.get(dr.task_id)?.parent_id===task.id))&&!s.tasks.some(c=>c.parent_id===task.id&&!c.deleted_at&&!members.has(c.id))&&!i.items.some(c=>c.parentId===task.id&&tasks.get(c.id)?.seq!==c.createdSeq)){
           const row=repeatRow(p,step,i.folder_id,r.anchor,date,task.origin,stamp);
           p.rows.repeats.push(row);writeTask(task,{deleted_at:stamp,delete_batch:'flow-promote-'+task.id});
@@ -167,7 +169,7 @@ export function editImport(s:Snapshot,p:Plan,old:ImportRow,r:Edit,stamp:string){
           writeTask(task,{do_unit:unit,do_date:date,do_time:unit==='day'?step.time:null,due_date:step.dueOffset===null?null:addDays(r.anchor,step.dueOffset),
             moved_by_hand:false,ext:{...task.ext,flow_today:past?r.today:null,flow_capped:false},groups:{...task.groups,when:mark(p.to+1,stamp)}},true);
         }
-      }else if(rep&&rep.folder_id===i.folder_id&&!rep.stopped_on&&!rep.deleted_at&&date&&(r.kind==='import.resume'||!rep.ext.moved_by_hand)){
+      }else if(rep&&rep.folder_id===i.folder_id&&!rep.stopped_on&&!rep.deleted_at&&date&&(everything||!rep.ext.moved_by_hand)){
         const end=step.repeat?.untilOffset,until=end==null?null:addDays(r.anchor,end);
         writeRepeat(rep,{start_date:date,...(until?{ends:{kind:'until',date:until<date?date:until} as const}:{}),ext:{...rep.ext,moved_by_hand:false,flow_today:past?r.today:null}},true);
       }else continue;

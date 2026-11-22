@@ -17,7 +17,7 @@ export type FlowWrite={epoch:number;requestId:string} & (
   |({kind:'flow.withdraw'|'draft.discard'}&FlowRef)
   |({kind:'import.create';flowId:string;versionId:string}&Take)
   |({kind:'import.again'}&ImportRef&Take)
-  |({kind:'import.anchor'|'import.resume';anchor:string;today:string}&ImportRef)
+  |({kind:'import.anchor'|'import.resume';anchor:string;today:string;all?:true}&ImportRef)
   |({kind:'import.pause'|'import.undo'|'import.restore'|'import.resetPush'}&ImportRef)
   |({kind:'import.move';taskId:string;day:string;today:string;time?:string|null;push:'one'|'all';remember:boolean}&ImportRef));
 export type FlowRequest={kind:'list'}|FlowWrite;

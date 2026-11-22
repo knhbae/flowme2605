@@ -60,7 +60,7 @@ export function validFlowRequest(x:unknown):x is FlowRequest{
     case 'import.create':return shape('flowId versionId choice folderName today')&&isPublicKey(x.flowId)&&isVersionKey(x.versionId)&&take();
     case 'import.again':return shape('importId base choice folderName today')&&i&&take();
     case 'import.pause':case 'import.undo':case 'import.restore':case 'import.resetPush':return shape('importId base')&&i;
-    case 'import.anchor':case 'import.resume':return shape('importId base anchor today')&&i&&isTuDate(x.anchor)&&isTuDate(x.today);
+    case 'import.anchor':case 'import.resume':return shape('importId base anchor today','all')&&i&&isTuDate(x.anchor)&&isTuDate(x.today)&&(x.all===undefined||x.all===true&&x.kind==='import.anchor');
     case 'import.move':return shape('importId base taskId day today push remember','time')&&(x.time===undefined||x.time===null||clock(x.time))&&i&&id(x.taskId)&&isTuDate(x.day)&&isTuDate(x.today)&&['one','all'].includes(String(x.push))&&typeof x.remember==='boolean';
     default:return false;
   }
