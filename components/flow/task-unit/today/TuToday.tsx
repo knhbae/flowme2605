@@ -34,7 +34,6 @@ import { upcomingFlows,pausedFolders,visibleTasks } from '../flows/run-model';
 import { preserveAnchor, scrollToDay } from './scroll-anchor';
 import { V4Days } from './V4Days';
 import { PastDays } from './PastDays';
-import { FolderForm } from '../folders/FolderForm';
 import { PreviewContext } from './preview-context';
 import styles from './TuToday.module.css';
 import v4 from './TuTodayV4.module.css';
@@ -113,8 +112,8 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
   const [anchor,setAnchor]=useState(today);
   // today-v4: the list starts at today unless the person asked for an earlier day; midnight moves it on.
   const [v4Past,setV4Past]=useState<string|null>(null);
-  // today-v4: the past-days view (a page inside 오늘), the + button's sheet, and its 새 폴더 form.
-  const [past,setPast]=useState(false),[fab,setFab]=useState(false),[newFolder,setNewFolder]=useState(false);
+  // today-v4: the past-days view (a page inside 오늘) and the top bar shrunk to one line while the list is scrolled.
+  const [past,setPast]=useState(false),[compact,setCompact]=useState(false);
   const [typing,setTyping]=useState(false);
   const v4Write=useRef<((key:string)=>void)|null>(null);
   useEffect(()=>{
@@ -214,13 +213,12 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
   },[tab,anchor,past]);
   function navigate(next:Tab) {
     if(next==='today'){jump(today);return;}
-    setPanel(null);setTab(next);setPast(false);
+    setPanel(null);setTab(next);setPast(false);setCompact(false);
     if(next==='folders' && tab==='folders')setFolderId(null);
   }
   const openFolder=useCallback((id:string|null)=>{setFolderId(id);setTab('folders');},[]);
-  // + → 할 일 쓰기: today's write line; on a folder page, that folder's line for today. Focus inside the tap (phone keyboard).
+  // + : a new focused line at the end of today; on a folder page, that folder's line for today. Focus inside the tap (phone keyboard).
   function writeNew(){
-    setFab(false);
     if(tab==='folders' && folderId){
       const field=app.current?.querySelector<HTMLTextAreaElement>('[data-tu-unit="day"][data-tu-date="'+today+'"][data-tu-folder-id="'+CSS.escape(folderId)+'"] textarea[data-tu-blank="true"]');
       if(field){field.focus();field.scrollIntoView({block:'nearest'});return;}
@@ -268,6 +266,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     const top=el.getBoundingClientRect().top;
     const visible=Array.from(el.querySelectorAll<HTMLElement>('[data-tu-day]')).find(node=>node.getBoundingClientRect().bottom>top+2)?.dataset.tuDay;
     if(visible && visible!=='none')setViewDay(visible);
+    if(preview)setCompact(was=>was?el.scrollTop>4:el.scrollTop>24);
     if(!preview && el.scrollTop<48)preserveAnchor(el,()=>flushSync(()=>setRange(old=>extendWindow(old,'before'))));
     else if(el.scrollHeight-el.clientHeight-el.scrollTop<48)setRange(old=>extendWindow(old,'after'));
   }
@@ -299,6 +298,10 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     ['overdue','밀린 일',overdue.total],['week',todayPeriodLabel('week',viewDay,today,true),weekRows],
     ['month',todayPeriodLabel('month',viewDay,today,true),monthRows],['other','그 밖',otherRows]];
   const syncVisible=syncNotice && syncNotice.id!==noticeSeen;
+  function overdueBadge(){
+    if(desktop || !(overdue.total>0 || panel==='overdue'))return null;
+    return <button type="button" className={v4.odb} aria-expanded={panel==='overdue'} onClick={()=>setPanel(panel==='overdue'?null:'overdue')}>밀린 일 <b>{overdue.total}</b></button>;
+  }
   return <main ref={app} className={styles.workspace} data-tu-workspace="">
     <nav className={styles.rail} aria-label="화면 이동">{nav()}
       {wide && <button type="button" onClick={()=>setSheet('search')}>찾기</button>}
@@ -308,21 +311,18 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     <div className={styles.mainPane} data-tu-pane="">
       {preview && tab==='today' && past?<header className={v4.top}>
         <div className={v4.r1}><button type="button" className={v4.back} onClick={()=>setPast(false)}>‹ 오늘</button>
-          <div className={v4.save}><SaveBadge store={store} open={saveOpen} setOpen={setSaveOpen}/></div></div>
-        <div className={v4.pastTitle2}><h1>지난 날</h1><span>최근 날부터</span></div>
-      </header>:preview?<header className={v4.top}>
+          <div className={v4.rt}><div className={v4.save}><SaveBadge store={store} open={saveOpen} setOpen={setSaveOpen}/></div></div></div>
+        <div className={v4.pastTitle2}><h1>지난 날</h1><span>어제까지 끝낸 일 {pastDone}개</span></div>
+      </header>:preview?<header className={v4.top+(compact && tab==='today'?' '+v4.cmp:'')} data-v4-top={compact && tab==='today'?'compact':'full'}>
         <div className={v4.r1}>
           <button type="button" className={v4.title} onClick={()=>navigate(tab)}>{tabs[tab]}</button>
           {tab==='today' && <span className={v4.mon}>· {Number(viewDay.slice(5,7))}월</span>}
-          <div className={v4.save}><SaveBadge store={store} open={saveOpen} setOpen={setSaveOpen}/></div>
-          <div className={v4.acts}><button type="button" disabled={store.readOnly} onClick={()=>void store.undo()}>되돌리기</button>
+          {tab==='today' && compact && overdueBadge()}
+          <div className={v4.rt}><div className={v4.save}><SaveBadge store={store} open={saveOpen} setOpen={setSaveOpen}/></div>
+            <button type="button" disabled={store.readOnly} onClick={()=>void store.undo()}>되돌리기</button>
             {!wide && !(tab==='folders' && folderId) && <button type="button" onClick={()=>setSettings(true)}>메뉴</button>}</div>
         </div>
-        {tab==='today' && <div className={v4.r2}>
-          {!desktop && panelButtons.filter(([key,,count])=>count>0 || panel===key).map(([key,name,n])=>
-            <button type="button" key={key} className={key==='overdue'?v4.od:undefined} aria-expanded={panel===key} onClick={()=>setPanel(panel===key?null:key)}>{name} <b>{n}</b>개</button>)}
-          {!store.readOnly && !actions.selecting && !actions.picking && <button type="button" className={v4.sel} onClick={actions.beginSelect}>여러 줄 고르기</button>}
-        </div>}
+        {tab==='today' && !compact && !desktop && (overdue.total>0 || panel==='overdue') && <div className={v4.r2}>{overdueBadge()}</div>}
       </header>:<header className={styles.top}>
         <button type="button" className={styles.todayLink} onClick={()=>navigate(tab)}>{tabs[tab]}</button>
         {tab==='today' && !desktop && panelButtons.filter(([key,,count])=>count>0 || panel===key).map(([key,name,n])=>
@@ -336,16 +336,16 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
       {syncVisible && <p role="status" className={styles.syncNotice}>{syncNotice.kind==='folder-removed'?'폴더가 삭제되어 할 일을 폴더 없이 저장했습니다.':syncNotice.kind==='revived'?'다른 기기에서 지웠던 할 일입니다.':'다른 기기에서 나중에 고친 값을 남겼습니다.'}
         <button type="button" onClick={()=>setNoticeSeen(syncNotice.id)}>닫기</button></p>}
       {!preview && !store.readOnly && !actions.selecting && !actions.picking && <div className={styles.selectTools}><button type="button" onClick={actions.beginSelect}>여러 줄 고르기</button></div>}
-      {tab==='today' && preview && past && <PastDays store={store} tasks={tasks} today={today} overdue={overdue.total}
+      {tab==='today' && preview && past && <PastDays tasks={tasks} today={today} overdue={overdue.total}
         openOverdue={()=>{setPast(false);setPanel('overdue');}}/>}
       {tab==='today' && !(preview && past) && <>{(!desktop || editingDrawer) && panel && <section className={styles.periodDrawer} data-tu-pane="" aria-label="기간 목록"
         onFocusCapture={e=>setEditingDrawer(e.target instanceof HTMLTextAreaElement)}
         onBlurCapture={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node|null))setEditingDrawer(false);}}>
         {panel==='overdue'?<OverduePanel store={store} today={today} model={overdue}/>:panel==='week'?weekDetails():panel==='month'?periodPanel('month'):<>{periodPanel('year')}{render(none)}</>}</section>}
         <div ref={view} className={styles.viewport} data-tu-scroll="days" onScroll={extend}>
-          {preview && <button type="button" className={v4.pastRow0} data-v4-row="past" onClick={()=>setPast(true)}>
+          {preview && <button type="button" className={v4.pastRow0} data-v4-row="past" onClick={()=>{setCompact(false);setPast(true);}}>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.3-5.6"/><path d="M4 4v4h4"/><path d="M12 8v4l3 2"/></svg>
-            <b>지난 날 보기 ›</b><span>어제까지 끝낸 일 {pastDone}개</span></button>}
+            <span>지난 날 보기 ›</span></button>}
           {preview?<V4Days today={today} start={v4Past && v4Past<today?v4Past:today} end={v4End} repeatEnd={range.to} control={v4Write} blocks={projected} render={render}
             repeats={repeats} occurrences={occurrences} paused={paused} memoDays={memosByDay} remainingToday={remainingToday} pinned={anchor}
             dayOptions={date=>({history:history.get(date),before:date===today&&nextFlows.length>0?<FlowHints rows={nextFlows} go={go}/>:null})}/>:
@@ -365,16 +365,8 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
       {desktop && overdue.total>0 && <OverduePanel store={store} today={today} model={overdue}/>}{weekDetails()}{periodPanel('month')}{(desktop || editingLongPeriod) && <div data-tu-long-periods="">{periodPanel('year')}{render(none)}</div>}
     </aside>}
     <nav className={styles.bottomNav} aria-label="탭">{nav()}</nav>
-    {preview && !store.readOnly && !typing && !actions.modal && !actions.selecting && !actions.picking && !settings && !sheet && !saveOpen && !conflict && !newFolder &&
-      <button type="button" className={v4.fab} data-open={fab||undefined} aria-label={fab?'닫기':'새로 만들기'} aria-expanded={fab} onClick={()=>setFab(!fab)}><span aria-hidden="true">+</span></button>}
-    {preview && fab && <div className={styles.overlay+' '+v4.fabScrim} onClick={()=>setFab(false)}>
-      <section className={styles.sheet+' '+v4.fabSheet} role="dialog" aria-label="새로 만들기" onClick={e=>e.stopPropagation()}>
-        <button type="button" onClick={writeNew}><span className={v4.bi}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg></span>
-          <span><b>할 일 쓰기</b><small>{tab==='folders' && folderId?'이 폴더의 오늘에 씁니다.':'오늘에 씁니다. 날짜는 쓰면서 바꿀 수 있습니다.'}</small></span></button>
-        <button type="button" onClick={()=>{setFab(false);setNewFolder(true);}}><span className={v4.bi}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/><path d="M12 11v5M9.5 13.5h5"/></svg></span>
-          <span><b>새 폴더</b><small>이름을 정하고 바로 만듭니다.</small></span></button>
-      </section></div>}
-    {preview && newFolder && <FolderForm store={store} open={id=>{setNewFolder(false);openFolder(id);}} close={()=>setNewFolder(false)}/>}
+    {preview && !store.readOnly && !typing && !actions.modal && !actions.selecting && !actions.picking && !settings && !sheet && !saveOpen && !conflict &&
+      <button type="button" className={v4.fab} aria-label="할 일 쓰기" data-v4-fab="" onClick={writeNew}><span aria-hidden="true">+</span></button>}
     {conflict && <ConflictPick store={store} conflict={conflict} close={()=>setConflictId(null)}/>}
     {sheet==='search' && <SearchSheet store={store} go={go} close={()=>setSheet(null)}/>}
     {sheet==='completed' && <CompletedSheet store={store} today={today} go={go} close={()=>setSheet(null)}/>}
@@ -394,7 +386,10 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
         });
       }}/>}
     {settings && <div className={styles.overlay} onClick={()=>setSettings(false)}><section className={styles.sheet} role="dialog" aria-label="설정" onClick={e=>e.stopPropagation()}>
-      <h2>설정</h2><div id="tu-migration-settings"/>
+      <h2>설정</h2>{preview && <>
+        {!store.readOnly && <button type="button" onClick={()=>{setSettings(false);actions.beginSelect();}}>여러 줄 고르기</button>}
+        <button type="button" onClick={()=>{setSettings(false);setPast(false);setTab('today');setPanel('other');}}>그 밖 {otherRows}개</button></>}
+      <div id="tu-migration-settings"/>
       <button type="button" onClick={()=>{setSettings(false);setSheet('notifications');}}>알림</button>
       <button type="button" disabled>캘린더 연결 · 준비 중</button>
       <button type="button" onClick={()=>{setSettings(false);setSheet('completed');}}>끝낸 일 보기</button>

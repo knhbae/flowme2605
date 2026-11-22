@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { addDays } from './dates';
 import {
-  archiveLineContext, dateFromHeader, isTaskLine, existingTask, pastDayMeta, pastDoneCount, pastPage, isSimilarTitle, lineTitle, periodRangeLabel, planV4Rows,
+  archiveLineContext, dateFromHeader, isTaskLine, existingTask, pastDayMeta, periodFold, pastDoneCount, pastPage, isSimilarTitle, lineTitle, periodRangeLabel, planV4Rows,
   newlyDone, previewFromAnswer, previewFromSettings, recommendReview, settlingLines, rememberedPreview, rememberPreview, shouldFoldDone, similarOpenTask, splitDoneLines, titleKey,
   type V4Row,
 } from './today-v4';
@@ -13,7 +13,7 @@ const task = (id: string, status: TuTask['status'] = 'open', extra: Partial<TuTa
   ({ id, title: id, status, parent_id: null, folder_id: null, deleted_at: null, do_unit: 'day', do_date: '2026-11-21', ...extra }) as TuTask;
 const line = (id: string, status: TuTask['status'], depth = 0): TuTaskLine => ({ task: task(id, status), depth });
 const brief = (rows: V4Row[]) => rows.map(r => r.kind === 'day' ? 'd' + r.date.slice(8)
-  : r.kind === 'month' ? 'm' + r.month.slice(5, 7) : (r.current ? 'c' : 'p') + r.unit[0] + r.date.slice(5));
+  : r.kind === 'month' ? 'm' + r.month.slice(5, 7) : 'p' + r.unit[0] + r.date.slice(5));
 
 test('V4 gate reads only the exact today-v4 value', () => {
   assert.equal(previewFromSettings({ ui_preview: 'today-v4' }), true);
@@ -56,13 +56,16 @@ test('V4 rows: an earlier start day shows; days in between only with content', (
   assert.deepEqual(brief(rows), ['d15', 'd18', 'd21', 'd22']);
 });
 
-test('V4 rows: this week and this month sit right under today; later buckets before their first day; years stay out', () => {
+test('V4 rows: this week and this month stay out of the list (folded row above today); later buckets before their first day; years stay out', () => {
   const rows = planV4Rows({ start: '2026-11-25', end: '2026-12-02', today: '2026-11-25', dayHasContent: () => false,
     periodHasContent: (unit, date) => (unit === 'week' && (date === '2026-11-23' || date === '2026-11-30')) || (unit === 'month' && date === '2026-11-01') || (unit === 'month' && date === '2026-12-01') });
-  assert.deepEqual(brief(rows), ['d25', 'cw11-23', 'cm11-01', 'd26', 'pw11-30', 'm12', 'pm12-01']);
-  // A week that begins today is this week: under today, not before it.
+  assert.deepEqual(brief(rows), ['d25', 'd26', 'pw11-30', 'm12', 'pm12-01']);
+  // A week that begins today is this week: in the folded row, not a row before today.
   const monday = planV4Rows({ start: '2026-11-23', end: '2026-11-24', today: '2026-11-23', dayHasContent: () => false, periodHasContent: () => true });
-  assert.deepEqual(brief(monday), ['d23', 'cw11-23', 'cm11-01', 'd24']);
+  assert.deepEqual(brief(monday), ['d23', 'd24']);
+  assert.equal(periodFold(0, 0), null, 'hidden when both are 0');
+  assert.deepEqual(periodFold(2, 0), { week: 2, month: 0 });
+  assert.deepEqual(periodFold(0, 1), { week: 0, month: 1 });
   // Empty current buckets do not show.
   const none = planV4Rows({ start: '2026-11-23', end: '2026-11-24', today: '2026-11-23', dayHasContent: () => false, periodHasContent: () => false });
   assert.deepEqual(brief(none), ['d23', 'd24']);

@@ -4,8 +4,8 @@ import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type M
 import { flushSync } from 'react-dom';
 import { addDays, weekday } from '../../../../lib/flow/task-unit/compute/dates';
 import { blockKey, type TuDayBlock } from '../../../../lib/flow/task-unit/compute/today-window';
-import { getBlock, rootCount, todayPeriodLabel, type PeriodUnit, type TaskBlocks } from '../../../../lib/flow/task-unit/compute/workspace';
-import { periodRangeLabel, planV4Rows } from '../../../../lib/flow/task-unit/compute/today-v4';
+import { getBlock, periodStart, rootCount, todayPeriodLabel, type PeriodUnit, type TaskBlocks } from '../../../../lib/flow/task-unit/compute/workspace';
+import { periodFold, periodRangeLabel, planV4Rows } from '../../../../lib/flow/task-unit/compute/today-v4';
 import type { TuOccurrence, TuRepeat } from '../../../../lib/flow/task-unit/model/stage3';
 import type { TuUnit } from '../../../../lib/flow/task-unit/model/types';
 import { projectRepeats } from '../../../../lib/flow/task-unit/repeat/projection';
@@ -111,17 +111,21 @@ export function V4Days({ today, start: requestedStart, end, repeatEnd, blocks, r
   const liveDay = live?.startsWith('day/') ? live.slice(4) : null;
   const start = liveDay && liveDay < requestedStart ? liveDay : requestedStart;
   const [writing, setWriting] = useState<string | null>(null);
+  // This week / this month: one folded row above today (V10-1), opened in place (V10-4).
+  const [foldOpen, setFoldOpen] = useState(false);
+  const weekKey = blockKey('week', periodStart('week', today)), monthKey = blockKey('month', periodStart('month', today));
+  const projFrom = [start, periodStart('week', today), periodStart('month', today)].sort()[0];
   // Repeat rows decide whether a day or period has anything to show; counts use open rows only.
   const repeatRows = useMemo(() => {
     const all = new Map<string, number>(), open = new Map<string, number>();
-    for (const row of projectRepeats(repeats, occurrences, start, repeatEnd < end ? repeatEnd : end, today)) {
+    for (const row of projectRepeats(repeats, occurrences, projFrom, repeatEnd < end ? repeatEnd : end, today)) {
       if (row.repeat.folder_id && paused.has(row.repeat.folder_id)) continue;
       const key = blockKey(row.unit, row.day);
       all.set(key, (all.get(key) ?? 0) + 1);
       if (row.status === 'open') open.set(key, (open.get(key) ?? 0) + 1);
     }
     return { all, open };
-  }, [repeats, occurrences, start, end, repeatEnd, today, paused]);
+  }, [repeats, occurrences, projFrom, end, repeatEnd, today, paused]);
   const rows = useMemo(() => {
     const has = (unit: TuUnit, date: string) => rootCount(getBlock(blocks, unit, date)) > 0 || repeatRows.all.has(blockKey(unit, date)) ||
       writing === blockKey(unit, date) || live === blockKey(unit, date) || (unit === 'day' && (date === pinned || memoDays.has(date)));
@@ -182,8 +186,8 @@ export function V4Days({ today, start: requestedStart, end, repeatEnd, blocks, r
   useEffect(() => {
     let intent: { key: string; button: HTMLElement; at: number } | null = null;
     const down = (e: PointerEvent) => {
-      const button = e.target instanceof Element ? e.target.closest<HTMLElement>(SCROLLER + ' h2[data-tu-date] > button, ' + SCROLLER + ' button[data-v4-ghost]') : null;
-      const h = button?.hasAttribute('data-v4-ghost') ? button : button?.parentElement;
+      const button = e.target instanceof Element ? e.target.closest<HTMLElement>(SCROLLER + ' h2[data-tu-date] > button') : null;
+      const h = button?.parentElement;
       intent = button && h ? { key: (h.dataset.tuUnit || 'day') + '/' + h.dataset.tuDate, button, at: performance.now() } : null;
     };
     const cancel = () => { intent = null; };
@@ -206,16 +210,34 @@ export function V4Days({ today, start: requestedStart, end, repeatEnd, blocks, r
       setWriting(w => w === key ? null : w);
     }, 0);
   }
-  function block(unit: TuUnit, date: string, head: ReactNode, extra: Pick<BlockOptions, 'history' | 'before'> = {}) {
+  function block(unit: TuUnit, date: string, head: ReactNode, extra: Pick<BlockOptions, 'history' | 'before'> = {}, headClass = v4.dh) {
     const key = blockKey(unit, date);
     const isToday = unit === 'day' && date === today;
     return <div key={key} className={v4.blockWrap} data-tu-v4-block={key} data-v4-row={(unit === 'day' ? 'day/' : unit + '/') + date} onBlurCapture={e => { if (writing === key) closeIfIdle(key, e.currentTarget); }}>
       {render(getBlock(blocks, unit, date), {
         ...extra, heading: unit === 'day' ? undefined : todayPeriodLabel(unit as PeriodUnit, date, today), showGroupMove: unit === 'day',
         showBlank: isToday || writing === key || liveBlank === key,
-        v4: { head, headClass: v4.dh + (isToday ? ' ' + v4.today : ''), onHead: e => write(key, e.currentTarget),
+        v4: { head, headClass: headClass + (isToday ? ' ' + v4.today : ''), onHead: e => write(key, e.currentTarget),
           foldDone: unit === 'day', foldClass: v4.donef, sectionClass: v4.section },
       })}
+    </div>;
+  }
+  function foldRow() {
+    const count = (unit: PeriodUnit) => { const date = periodStart(unit, today);
+      return openRoots(getBlock(blocks, unit, date)) + (repeatRows.open.get(blockKey(unit, date)) ?? 0); };
+    const week = count('week'), month = count('month');
+    // Writing or composing inside a bucket keeps it open and shown.
+    const busy = [weekKey, monthKey].some(k => k === live || k === writing);
+    const fold = periodFold(week, month) ?? (busy ? { week, month } : null);
+    if (!fold) return null;
+    const label = <span>이번 주 안에 <b>{fold.week}</b> · 이번 달 안에 <b>{fold.month}</b></span>;
+    if (!foldOpen && !busy) return <button type="button" key="periods" data-v4-row="periods" className={v4.perq} aria-expanded="false" onClick={() => setFoldOpen(true)}>
+      {label}<span aria-hidden="true">›</span></button>;
+    const bucket = (unit: PeriodUnit) => { const date = periodStart(unit, today);
+      return block(unit, date, <><span className={v4.lb}>{todayPeriodLabel(unit, date, today)}</span><span className={v4.rg}>· {periodRangeLabel(unit, date)}</span></>, {}, v4.gl); };
+    return <div key="periods" data-v4-row="periods" className={v4.perx}>
+      <div className={v4.ph2}>{label}<button type="button" aria-expanded="true" onClick={() => setFoldOpen(false)}>접기 ▴</button></div>
+      {bucket('week')}{bucket('month')}
     </div>;
   }
   return <>{rows.map(row => {
@@ -228,20 +250,18 @@ export function V4Days({ today, start: requestedStart, end, repeatEnd, blocks, r
     }
     const { date } = row;
     const dayHead = (tag: string | null, meta: string) => <><span className={v4.dn}>{Number(date.slice(8))}</span>
-      <span className={v4.wd} data-wd={weekday(date)}>{WEEKDAY[weekday(date) - 1]}</span>{tag && <span className={v4.tag}>{tag}</span>}
+      <span className={v4.wd} data-wd={weekday(date)}>{WEEKDAY[weekday(date) - 1]}</span>{tag && <span className={v4.tag + (tag === '내일' ? ' ' + v4.soft : '')}>{tag}</span>}
       <span className={v4.meta}>{meta}</span></>;
     const isToday = date === today;
     const open = openRoots(getBlock(blocks, 'day', date)) + (repeatRows.open.get(blockKey('day', date)) ?? 0);
     const isTomorrow = date === addDays(today, 1), key = blockKey('day', date);
     const tag = isToday ? '오늘' : isTomorrow ? '내일' : null;
-    // An empty tomorrow shows its header and one quiet row that opens its write line.
-    const ghost = isTomorrow && !open && writing !== key && liveBlank !== key && rootCount(getBlock(blocks, 'day', date)) === 0 &&
-      !repeatRows.all.has(key) && !memoDays.has(date)
-      ? <button type="button" className={v4.ghost} data-v4-ghost="" data-tu-unit="day" data-tu-date={date} onClick={e => write(key, e.currentTarget)}>
-        <span aria-hidden="true">+</span>눌러서 할 일 쓰기</button> : null;
+    // An empty tomorrow is one header row with a faint +; tapping it opens writing.
+    const emptyTomorrow = isTomorrow && !open && writing !== key && liveBlank !== key && rootCount(getBlock(blocks, 'day', date)) === 0 &&
+      !repeatRows.all.has(key) && !memoDays.has(date);
     const done = isToday && !remainingToday && getBlock(blocks, 'day', date).unfiled.concat(getBlock(blocks, 'day', date).folders.flatMap(g => g.lines)).some(l => !l.depth && l.task.status === 'done');
-    const options = dayOptions(date);
-    return <Fragment key={row.key}>{block('day', date, dayHead(tag, isToday ? (done ? '다 끝냄' : '남은 일 ' + remainingToday + '개') : open ? open + '개' : isTomorrow ? '0개' : ''),
-      ghost ? { ...options, before: <>{options.before}{ghost}</> } : options)}</Fragment>;
+    const head = emptyTomorrow ? <>{dayHead(tag, '')}<span className={v4.plusf} aria-hidden="true">+</span></>
+      : dayHead(tag, isToday ? (done ? '다 끝냄' : '남은 일 ' + remainingToday + '개') : open ? open + '개' : '');
+    return <Fragment key={row.key}>{isToday && foldRow()}{block('day', date, head, dayOptions(date))}</Fragment>;
   })}</>;
 }

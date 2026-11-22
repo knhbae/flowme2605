@@ -68,6 +68,31 @@ export function PropertyBar({when, due, folderId, folders, onDay, onDue, onFolde
     viewport.addEventListener('scroll', follow);
     return () => { viewport.removeEventListener('resize', follow); viewport.removeEventListener('scroll', follow); };
   }, []);
+  // today-v4 (review fix 1): the line being written stays visible above the chip bar and the keyboard, with one row
+  // of room. Re-checked when the keyboard resizes the visual viewport, when focus moves to another line (Enter), and
+  // after the keyboard animation (iOS has no scrollend), never per keystroke.
+  useEffect(() => {
+    if (!preview) return;
+    const viewport = window.visualViewport;
+    let frame = 0;
+    const reveal = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(() => {
+      const field = document.activeElement;
+      if (!(field instanceof HTMLTextAreaElement) || !bar.current) return;
+      let view = field.parentElement;
+      while (view && !(view.scrollHeight > view.clientHeight && /auto|scroll/.test(getComputedStyle(view).overflowY))) view = view.parentElement;
+      if (!view) return;
+      const r = field.getBoundingClientRect(), room = 46;
+      const bottom = Math.min(bar.current.getBoundingClientRect().top, viewport ? viewport.offsetTop + viewport.height : innerHeight);
+      const top = view.getBoundingClientRect().top + 56; // under a pinned day header
+      if (r.bottom + room > bottom) view.scrollTop += r.bottom + room - bottom;
+      else if (r.top < top) view.scrollTop -= top - r.top;
+    }); };
+    reveal();
+    const timers = [setTimeout(reveal, 350), setTimeout(reveal, 800)];
+    viewport?.addEventListener('resize', reveal);
+    document.addEventListener('focusin', reveal);
+    return () => { cancelAnimationFrame(frame); timers.forEach(clearTimeout); viewport?.removeEventListener('resize', reveal); document.removeEventListener('focusin', reveal); };
+  }, [preview]);
   const keepFocus = (event: SyntheticEvent) => {
     if (event.target instanceof Element && event.target.closest('button')) event.preventDefault();
   };
@@ -85,7 +110,6 @@ export function PropertyBar({when, due, folderId, folders, onDay, onDue, onFolde
       onDay({do_unit: 'day', do_date: day, do_time: when.do_unit === 'day' ? when.do_time : null}); };
     return <div ref={bar} className={styles.bar + ' ' + v4.dbar} aria-label="줄 속성" role="group" data-tu-date-chips=""
       onPointerDown={keepFocus} onMouseDown={keepFocus}>
-      <span className={v4.dlb}>날짜</span>
       <button type="button" aria-pressed={on(today)} onClick={() => pick(today)}>오늘</button>
       <button type="button" aria-pressed={on(tomorrow)} onClick={() => pick(tomorrow)}>내일</button>
       <button type="button" aria-expanded={sheet === 'day'} onClick={() => setSheet(sheet === 'day' ? null : 'day')}>날짜 정하기</button>

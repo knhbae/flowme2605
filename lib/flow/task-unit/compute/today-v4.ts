@@ -35,7 +35,7 @@ export function previewFromAnswer(storage: KeyStore | undefined, owner: string, 
 // ---------- list rows ----------
 export type V4Row =
   | { kind: 'month'; key: string; month: string }
-  | { kind: 'period'; key: string; unit: PeriodUnit; date: string; current: boolean }
+  | { kind: 'period'; key: string; unit: PeriodUnit; date: string }
   | { kind: 'day'; key: string; date: string };
 export type V4Plan = {
   /** First day of the list. Earlier days are never shown. */
@@ -45,13 +45,12 @@ export type V4Plan = {
 };
 // A year bucket stays under 그 밖. A month bucket comes before a week bucket on the same day.
 const PERIODS: readonly PeriodUnit[] = ['month', 'week'];
-// The periods holding today sit right under today's block, week first.
-const CURRENT: readonly PeriodUnit[] = ['week', 'month'];
 /**
  * Today and tomorrow always show (and the start day, when the list was opened at an earlier day). Any other day
  * shows only when it has something in it; empty days are left out entirely. A month divider sits only between
- * two shown rows of different months. A later period bucket comes just before its first day, and this week's and
- * this month's buckets come right under today; each only when it has something in it.
+ * two shown rows of different months. A later period bucket comes just before its first day, only when it has
+ * something in it. The periods holding today (this week, this month) are not rows: they sit in one folded row above
+ * today (see periodFold).
  */
 export function planV4Rows(plan: V4Plan): V4Row[] {
   const rows: V4Row[] = [];
@@ -66,16 +65,17 @@ export function planV4Rows(plan: V4Plan): V4Row[] {
     const m = date.slice(0, 7);
     for (const unit of PERIODS) {
       if (date > plan.start && periodStart(unit, date) === date && periodStart(unit, plan.today) !== date && plan.periodHasContent(unit, date))
-        push({ kind: 'period', key: unit + '/' + date, unit, date, current: false }, m);
+        push({ kind: 'period', key: unit + '/' + date, unit, date }, m);
     }
     if (date === plan.today || date === tomorrow || date === plan.start || plan.dayHasContent(date))
       push({ kind: 'day', key: 'day/' + date, date }, m);
-    if (date === plan.today) for (const unit of CURRENT) {
-      const first = periodStart(unit, date);
-      if (plan.periodHasContent(unit, first)) push({ kind: 'period', key: unit + '/' + first, unit, date: first, current: true }, m);
-    }
   }
   return rows;
+}
+/** The folded "이번 주 안에 N · 이번 달 안에 N" row above today; hidden (null) when both are 0. */
+export function periodFold(week: number, month: number) {
+  if (week <= 0 && month <= 0) return null;
+  return { week: Math.max(0, week), month: Math.max(0, month) };
 }
 
 // ---------- past days ----------
