@@ -50,9 +50,9 @@ test('V12-2 (the mockup): week/month headers only where there is something; a on
     'mhead/2027-02', 'month/2027-02-01',
   ]);
 });
-test('V12-2: a later month with dated tasks in two weeks keeps both week headers (a week starting in the month before counts by its days)', () => {
+test('V12-2: a later month with dated tasks in two weeks keeps both week headers; the week from 11/30 comes before 12월 (dates order)', () => {
   assert.deepEqual(keys(headsPlan('2026-11-17', ['2026-12-03', '2026-12-12'], ['month/2026-12-01'], '2026-12-31')).slice(3), [
-    'mhead/2026-12', 'month/2026-12-01', 'whead/2026-11-30', 'day/2026-12-03', 'whead/2026-12-07', 'day/2026-12-12',
+    'whead/2026-11-30', 'mhead/2026-12', 'month/2026-12-01', 'day/2026-12-03', 'whead/2026-12-07', 'day/2026-12-12',
   ]);
 });
 test('V12-2: on a Sunday tomorrow is next week: its header comes first, and tomorrow still shows when empty', () => {
@@ -62,4 +62,20 @@ test('V12-2: an empty week or month has no header; without heads the old rows st
   assert.deepEqual(keys(headsPlan('2026-11-17', ['2027-01-20'], [], '2027-01-31')), ['day/2026-11-17', 'day/2026-11-18', 'empty:2026-11-19,2026-11-20,2026-11-21,2026-11-22', 'mhead/2027-01', 'day/2027-01-20']);
   const old = planV4Rows({ start: '2026-11-17', end: '2026-12-31', today: '2026-11-17', dayHasContent: d => d === '2026-12-12', periodHasContent: (u, d) => u + '/' + d === 'month/2026-12-01' });
   assert.deepEqual(old.map(r => r.key), ['day/2026-11-17', 'day/2026-11-18', 'month/2026-12', 'month/2026-12-01', 'day/2026-12-12']);
+});
+
+test('V12-2 (QA, repeat gap): next week starting in November with its first task in December: the week header comes first', () => {
+  // Monday 11/23: next week is 11/30~12/6 and its first task is on 12/1.
+  assert.deepEqual(keys(headsPlan('2026-11-23', ['2026-12-01', '2026-12-03', '2026-12-08'], [], '2026-12-31')).filter(k => !k.startsWith('day/2026-11') && !k.startsWith('empty')), [
+    'whead/2026-11-30', 'mhead/2026-12', 'day/2026-12-01', 'day/2026-12-03', 'whead/2026-12-07', 'day/2026-12-08',
+  ]);
+});
+
+test('repeats on the today list: up to the end of this week only (later ones stay on the calendar)', () => {
+  const { repeatOnTodayList } = require('./today-v4') as typeof import('./today-v4');
+  assert.equal(repeatOnTodayList('2026-11-26', '2026-11-23'), true, 'this week');
+  assert.equal(repeatOnTodayList('2026-11-29', '2026-11-23'), true, 'Sunday, the end of this week');
+  assert.equal(repeatOnTodayList('2026-11-30', '2026-11-23'), false, 'next week');
+  assert.equal(repeatOnTodayList('2026-11-23', '2026-11-22'), true, 'on a Sunday tomorrow (next week) still shows, with its repeats');
+  assert.equal(repeatOnTodayList('2026-11-24', '2026-11-22'), false, 'the day after tomorrow next week does not');
 });

@@ -4,7 +4,7 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, use
 import { flushSync } from 'react-dom';
 import { addDays, localToday, startOfWeek } from '../../../../lib/flow/task-unit/compute/dates';
 import { blockKey, buildTaskBlocks, extendWindow, todayWindow } from '../../../../lib/flow/task-unit/compute/today-window';
-import { pastDoneCount } from '../../../../lib/flow/task-unit/compute/today-v4';
+import { pastDoneCount, repeatOnTodayList } from '../../../../lib/flow/task-unit/compute/today-v4';
 import { checkCommand, transferTasks } from '../../../../lib/flow/task-unit/actions/commands';
 import { calendarIndex, getBlock, periodStart, rootCount, shortDayWithWeekday, todayPeriodLabel, type PeriodUnit } from '../../../../lib/flow/task-unit/compute/workspace';
 import { activeHeldOps, type TuStore } from '../../../../lib/flow/task-unit/model/store-port';
@@ -254,7 +254,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     setPin({id,group:base,sort_key:row?.sort_key});
   }
   const render:RenderBlock=(block,options={})=><DayBlock key={(block.unit??'day')+'/'+block.date+'/'+(options.folderId??'')}
-    {...options} flowFolders={folders} flowRepeats={!options.flat&&options.folderId===undefined?flowRepeatBlocks.get((block.unit??'day')+block.date):undefined} flowHead={tab==='today'&&block.date===today} {...{block,store,today,editing,heldIds}} conflicts={issueMap}
+    {...options} flowFolders={folders} flowRepeats={!options.flat&&options.folderId===undefined&&!(preview&&tab==='today'&&!past&&block.date&&!repeatOnTodayList(block.date,today))?flowRepeatBlocks.get((block.unit??'day')+block.date):undefined} flowHead={tab==='today'&&block.date===today} {...{block,store,today,editing,heldIds}} conflicts={issueMap}
     childOf={actions.childOf} memoId={actions.memoId} menuBlock={menuBlock} menu={(id,instance)=>{setMenuBlock(instance);actions.openMenu(id);}} moveGroup={actions.moveGroup}
     onMemoClose={actions.closeMemo} showHeld={()=>setSaveOpen(true)} choose={setConflictId}>
       {!options.flat && tab!=='folders' && block.date && block.unit!=='none' && block.unit!=='year' && <RepeatList store={store} omitFolders={tab==='today'&&options.folderId===undefined&&flowRepeatBlocks.has((block.unit??'day')+block.date)?flowRuns:undefined} hiddenFolders={paused} from={block.date} to={block.date} unit={block.unit??'day'} folderId={options.folderId}/>}

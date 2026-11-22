@@ -5,7 +5,7 @@ import { flushSync } from 'react-dom';
 import { addDays, weekday } from '../../../../lib/flow/task-unit/compute/dates';
 import { blockKey, type TuDayBlock } from '../../../../lib/flow/task-unit/compute/today-window';
 import { getBlock, periodStart, rootCount, todayPeriodLabel, type PeriodUnit, type TaskBlocks } from '../../../../lib/flow/task-unit/compute/workspace';
-import { periodFold, periodRangeLabel, planV4Rows, type V4Row } from '../../../../lib/flow/task-unit/compute/today-v4';
+import { periodFold, periodRangeLabel, planV4Rows, repeatOnTodayList, type V4Row } from '../../../../lib/flow/task-unit/compute/today-v4';
 import type { TuOccurrence, TuRepeat } from '../../../../lib/flow/task-unit/model/stage3';
 import type { TuTask, TuUnit } from '../../../../lib/flow/task-unit/model/types';
 import { projectRepeats } from '../../../../lib/flow/task-unit/repeat/projection';
@@ -140,6 +140,7 @@ export function V4Days({ today, start: requestedStart, end: requestedEnd, repeat
     const all = new Map<string, number>(), open = new Map<string, number>();
     for (const row of projectRepeats(repeats, occurrences, projFrom, repeatEnd < end ? repeatEnd : end, today)) {
       if (row.repeat.folder_id && paused.has(row.repeat.folder_id)) continue;
+      if (!repeatOnTodayList(row.day, today)) continue;
       const key = blockKey(row.unit, row.day);
       all.set(key, (all.get(key) ?? 0) + 1);
       if (row.status === 'open') open.set(key, (open.get(key) ?? 0) + 1);

@@ -86,9 +86,12 @@ export function planV4Rows(plan: V4Plan): V4Row[] {
   const later = (date: string) => !!plan.heads && date > weekEnd;
   // Per month (after this week): the weeks that hold a dated task in that month, or a "그 주 안에" task starting there.
   const weeksIn = new Map<string, Set<string>>();
+  // The month a later week belongs to: the month of its first task (a week from 11/30 holding only 12/3 is December's).
+  const weekMonth = new Map<string, string>();
   if (plan.heads) for (let d = addDays(weekEnd, 1); d <= plan.end; d = addDays(d, 1)) {
-    const ws = periodStart('week', d), has = plan.dayHasContent(d) || (d === ws && plan.periodHasContent('week', ws));
-    if (has) { const set = weeksIn.get(d.slice(0, 7)) ?? new Set<string>(); set.add(ws); weeksIn.set(d.slice(0, 7), set); }
+    const ws = periodStart('week', d), has = d === tomorrow || plan.dayHasContent(d) || (d === ws && plan.periodHasContent('week', ws));
+    if (has) { const set = weeksIn.get(d.slice(0, 7)) ?? new Set<string>(); set.add(ws); weeksIn.set(d.slice(0, 7), set);
+      if (!weekMonth.has(ws)) weekMonth.set(ws, d.slice(0, 7)); }
   }
   const headed = new Set<string>();
   const ensureMonth = (m: string) => {
@@ -97,22 +100,20 @@ export function planV4Rows(plan: V4Plan): V4Row[] {
     rows.push({ kind: 'mhead', key: 'mhead/' + m, month: m + '-01' });
     if (plan.periodHasContent('month', m + '-01')) rows.push({ kind: 'period', key: 'month/' + m + '-01', unit: 'month', date: m + '-01' });
   };
-  const ensureWeek = (ws: string, m: string) => {
-    ensureMonth(m);
-    if (headed.has('w' + ws)) return;
-    headed.add('w' + ws); month = m;
-    if (!(m > thisMonth && (weeksIn.get(m)?.size ?? 0) <= 1)) rows.push({ kind: 'whead', key: 'whead/' + ws, start: ws });
-    if (plan.periodHasContent('week', ws)) rows.push({ kind: 'period', key: 'week/' + ws, unit: 'week', date: ws });
-  };
+  // Headers follow dates: a week header on its Monday, a month header on its 1st (the month first when both fall on the
+  // same day). In a later month whose tasks fall in one week only, that week has no header of its own.
   for (let date = plan.start; date <= plan.end; date = addDays(date, 1)) {
     const m = date.slice(0, 7);
     if (later(date)) {
-      // A month's own tasks show under its header even when no day in it has anything.
-      if (date === m + '-01' && m > thisMonth && plan.periodHasContent('month', date)) ensureMonth(m);
-      const ws = periodStart('week', date);
-      if (date === ws && plan.periodHasContent('week', ws)) ensureWeek(ws, m);
+      if (date === m + '-01' && m > thisMonth && ((weeksIn.get(m)?.size ?? 0) > 0 || plan.periodHasContent('month', date))) ensureMonth(m);
+      const ws = periodStart('week', date), wm = weekMonth.get(ws);
+      if (date === ws && wm && !headed.has('w' + ws)) {
+        headed.add('w' + ws);
+        if (!(wm > thisMonth && (weeksIn.get(wm)?.size ?? 0) <= 1)) rows.push({ kind: 'whead', key: 'whead/' + ws, start: ws });
+        if (plan.periodHasContent('week', ws)) rows.push({ kind: 'period', key: 'week/' + ws, unit: 'week', date: ws });
+      }
       // Tomorrow always shows (when today is Sunday it is already next week).
-      if (date === tomorrow || plan.dayHasContent(date)) { ensureWeek(ws, m); month = m; rows.push({ kind: 'day', key: 'day/' + date, date }); }
+      if (date === tomorrow || plan.dayHasContent(date)) { ensureMonth(m); month = m; rows.push({ kind: 'day', key: 'day/' + date, date }); }
       continue;
     }
     for (const unit of PERIODS) {
@@ -370,4 +371,13 @@ export function inBatches<T>(items: readonly T[], size = 20): T[][] {
   const out: T[][] = [];
   for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
   return out;
+}
+
+/**
+ * Repeat occurrences on the today list: only up to the end of this week (11/22 decision). Later ones stay on the
+ * calendar; they make no week or month header and no row, so a weekly repeat does not run the list into next year.
+ */
+export function repeatOnTodayList(day: string, today: string): boolean {
+  // Tomorrow always shows on the list, so its repeats do too (on a Sunday it is already next week).
+  return day <= addDays(periodStart('week', today), 6) || day === addDays(today, 1);
 }
