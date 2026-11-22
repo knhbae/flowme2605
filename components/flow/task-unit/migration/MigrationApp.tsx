@@ -4,6 +4,7 @@ import { createPortal } from 'react-dom';
 import type { MigrationArchive,MigrationInfo,MigrationRequest,MigrationSource,ReviewDecision } from '../../../../lib/flow/task-unit/migration/session';
 import { MigrationSteps,Preview } from './Preview';
 import { previewInWorker,sourceDocuments,type PreviewResult } from './work';
+import { usePreview } from '../today/preview-context';
 import { Documents,Reviews,ReturnScreen } from './Archive';
 import { inBatches } from '../../../../lib/flow/task-unit/compute/today-v4';
 import { browserDeviceLines } from './device';
@@ -113,17 +114,22 @@ export function MigrationWorkspace({client,owner,backup,preview=false}:{client:M
     {submission?<CommitStatus submission={submission} retry={()=>void sendCommit(submission,submission.status==='refused'?'refused':'uncertain')} refresh={()=>setAttempt(n=>n+1)}/>:
       page.kind==='preview'?<Preview key={page.source.sourceToken} source={page.source} initial={page.initial} {...{owner,busy}} refresh={()=>setAttempt(n=>n+1)} commit={(request,total)=>sendCommit({request,total,epoch:page.epoch},'initial')}/>:null}
     {page.kind==='failed'&&<button type="button" onClick={()=>setAttempt(n=>n+1)}>다시 읽기</button>}
-    {page.kind==='moved'&&<><nav aria-label="옮긴 글"><a href="/alpha">오늘</a><button type="button" aria-current={view==='reviews'?'page':undefined} onClick={()=>setView('reviews')}>확인할 것</button>
+    {page.kind==='moved'&&<>{preview?<nav aria-label="옮긴 글" className="tuV4MigNav"><a href="/alpha" className="tuV4Back">‹ 오늘</a>
+      {view==='reviews'?<button type="button" className="tuV4Quiet" onClick={()=>setView('archive')}>예전 글 보기</button>:
+        <button type="button" className="tuV4Quiet" onClick={()=>setView('reviews')}>확인할 것 보기</button>}</nav>:
+      <nav aria-label="옮긴 글"><a href="/alpha">오늘</a><button type="button" aria-current={view==='reviews'?'page':undefined} onClick={()=>setView('reviews')}>확인할 것</button>
       <button type="button" aria-current={view==='archive'?'page':undefined} onClick={()=>setView('archive')}>예전 글</button>
-      {canReturn&&<button type="button" aria-current={view==='return'?'page':undefined} onClick={()=>setView('return')}>옛 화면으로 돌아가기 · {returnDate(page.info)}까지</button>}</nav>
+      {canReturn&&<button type="button" aria-current={view==='return'?'page':undefined} onClick={()=>setView('return')}>옛 화면으로 돌아가기 · {returnDate(page.info)}까지</button>}</nav>}
       {view==='archive'?<Documents archive={page.archive} {...{params,owner,backup}}/>:view==='return'?<ReturnScreen {...{client,owner}} info={page.info} returned={()=>{if(live.current)window.location.assign('/alpha/old');}}/>:
         <Reviews archive={page.archive} owner={owner} busy={busy||page.info.state!=='moved'} save={(row,decision)=>void mutate({kind:'review',id:page.archive.id,reviewId:row.id,decision})}
           device={lines=>void mutate({kind:'device',id:page.archive.id,lines})}
-          preview={preview} bulk={preview?(items,progress)=>bulk(page.archive.id,items,progress):undefined}/>}</>}
+          preview={preview} bulk={preview?(items,progress)=>bulk(page.archive.id,items,progress):undefined}/>}
+      {preview&&canReturn&&view!=='return'&&<p className="tuV4ReturnLine"><button type="button" onClick={()=>setView('return')}>옛 화면으로 돌아가기 · {returnDate(page.info)}까지</button></p>}</>}
     {page.kind==='failed'&&<a href="/alpha">FlowMe로 돌아가기</a>}</>;
 }
 export function MigrationEntry({settings,...props}:Config&{settings:boolean}){
   const client=useClient(props);
+  const preview=usePreview();
   const [state,setState]=useState<{info:MigrationInfo;remaining:number;device:number;unread:boolean}|null>(null),[closed,setClosed]=useState(false);
   useEffect(()=>{
     if(!client)return;const controller=new AbortController();let active=true;
@@ -150,6 +156,11 @@ export function MigrationEntry({settings,...props}:Config&{settings:boolean}){
     <a href={root+'?view=archive'}>예전 글 보기</a></div>,slots.top)}
     {state&&slots?.bottom&&canReturn&&createPortal(<div className="tuMigrationLinks"><a href={root+'?view=return'}>옛 화면으로 돌아가기 · {returnDate(state.info)}까지</a></div>,slots.bottom)}</>;
   if(!state||closed&&!state.device&&!state.unread)return null;
+  const close=()=>{try{localStorage.setItem('flowme:tu:migration-banner:'+props.owner+':'+state.info.id,'1');}catch{}setClosed(true);};
+  // today-v4 (V10): one compact line; the lines left on this device stay in it until checked.
+  if(preview)return <div className="tuMigrationBanner" aria-label="옮긴 글" data-v4-migration-banner=""><a href={root+'?view=reviews'}>예전 화면에서 옮겨 왔어요 · 확인할 것 {state.remaining}개
+    {(state.device>0||state.unread)?' · '+(state.unread?'기기에 남은 글 확인':'이 기기에 남은 글 '+state.device+'줄'):''} ›</a>
+    <button type="button" aria-label="닫기" onClick={close}>✕</button></div>;
   const {counts,movedCount}=state.info;
   return <div className="tuMigrationBanner" aria-label="옮긴 글"><span>옮겨진 것 {movedCount??(counts?counts.tasks+counts.folders+counts.dayMemos:0)}개</span> · <a href={root+'?view=reviews'}>확인할 것 {state.remaining}개</a> · <a href={root+'?view=archive'}>예전 글 보기</a>
     {(state.device>0||state.unread)&&<a href={root+'?view=reviews'}>{state.unread?'기기에 남은 글 확인':'이 기기에 남은 글 '+state.device+'줄'}</a>}

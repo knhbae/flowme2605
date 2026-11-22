@@ -48,3 +48,11 @@
   .tuMigration[data-tu-preview] .tuV4Bundle > p,.tuMigration[data-tu-preview] .tuV4Rec small,.tuMigration[data-tu-preview] .tuV4Bf{color:#a2adaa}
   .tuMigration[data-tu-preview] .tuV4SaveBar{background:#111413}.tuMigration[data-tu-preview] .tuV4SaveBar button{background:#3fb6a8;color:#06201d}
 }
+
+/* today-v4 preview: 확인할 것 top navigation in the v10 tone (classes appear only on the preview path) */
+.tuMigration .tuV4MigNav{display:flex;align-items:center;justify-content:space-between;gap:.6rem;min-height:44px;margin:-.4rem 0 -.6rem}
+.tuMigration .tuV4MigNav a.tuV4Back{padding:.5rem 0;text-decoration:none;font-size:.95rem;color:var(--flowme-text-secondary,#58625f)}
+.tuMigration .tuV4MigNav .tuV4Quiet{border:0;background:none;padding:.5rem 0;font-size:.9rem;color:#1d6b65}
+.tuMigration .tuV4ReturnLine{margin:2.2rem 0 .5rem;text-align:center}
+.tuMigration .tuV4ReturnLine button{border:0;background:none;padding:.4rem;font-size:.8rem;color:var(--flowme-text-secondary,#8d939b)}
+@media (prefers-color-scheme: dark){.tuMigration[data-tu-preview] .tuV4MigNav .tuV4Quiet{color:#5db3a8}}
