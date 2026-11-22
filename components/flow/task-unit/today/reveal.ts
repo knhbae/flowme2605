@@ -27,10 +27,23 @@ export function visibleBand(field: Element) {
   const bottom = Math.min(v.bottom, vv ? vv.offsetTop + vv.height : innerHeight, bar && bar.height ? bar.top : Infinity) - MARGIN;
   return { view, top, bottom };
 }
+/**
+ * While writing, the list gets room under its last row equal to the part of the list hidden under the chip bar and
+ * the keyboard (+16px): at the end of a long list the scroll is already at its maximum and could not lift the last
+ * line otherwise. Removed when writing ends (clearSpacer).
+ */
+function spacer(view: HTMLElement, band: { bottom: number }) {
+  const hidden = Math.max(0, Math.ceil(view.getBoundingClientRect().bottom - band.bottom));
+  if (view.style.getPropertyValue('--v4-kb-space') !== hidden + 'px') view.style.setProperty('--v4-kb-space', hidden + 'px');
+}
+export function clearSpacer() {
+  for (const view of document.querySelectorAll<HTMLElement>('[data-tu-scroll], [data-detail] > section[data-tu-pane]')) view.style.removeProperty('--v4-kb-space');
+}
 /** Scrolls the line's list so the whole line (or at least its top, when the band is shorter) is inside the band. */
 export function revealLine(field: Element) {
   const band = visibleBand(field);
   if (!band) return;
+  if (document.querySelector('[data-tu-date-chips]')) spacer(band.view, band);
   const r = (field.closest('[data-tu-line]') ?? field).getBoundingClientRect();
   let delta = 0;
   if (r.bottom > band.bottom) delta = r.bottom - band.bottom;
@@ -57,7 +70,7 @@ export function watchReveal(getField: () => Element | null, ms = 1500) {
   document.addEventListener('focusin', extend);
   const timers = [setTimeout(check, 350), setTimeout(check, 800)];
   check();
-  return () => { stopped = true; cancelAnimationFrame(frame); timers.forEach(clearTimeout);
+  return () => { stopped = true; cancelAnimationFrame(frame); timers.forEach(clearTimeout); clearSpacer();
     vv?.removeEventListener('resize', extend); vv?.removeEventListener('scroll', check);
     list?.removeEventListener('scroll', check); list?.removeEventListener('touchstart', touched); list?.removeEventListener('wheel', touched);
     document.removeEventListener('focusin', extend); };

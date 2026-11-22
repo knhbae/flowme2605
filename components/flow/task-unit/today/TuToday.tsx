@@ -185,9 +185,12 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
   const foldDue=useMemo(()=>{
     if(!preview)return undefined;
     const ws=startOfWeek(today),we=addDays(ws,6),ms=today.slice(0,8)+'01',me=addDays(addDays(ms,40).slice(0,8)+'01',-1);
-    // A task done today shows once, in today's block; other due tasks show in the folded row's due lists.
+    // One place only: a task whose own place is in the list (a day from today on, this or a later week/month bucket)
+    // shows there; the due lists hold the rest (no do-date, an earlier day, a year bucket), marked 마감.
+    const ownPlaceShown=(row:typeof tasks[number])=>!!row.do_date && (row.do_unit==='day' ? row.do_date>=today
+      : (row.do_unit==='week'||row.do_unit==='month') && row.do_date>=periodStart(row.do_unit,today));
     const open=tasks.filter(row=>!row.parent_id && !row.deleted_at && row.status==='open' && row.due_date && !(row.do_unit==='none' && row.due_date===today)
-      && !(row.do_unit==='day' && row.do_date===today));
+      && !ownPlaceShown(row));
     return {week:open.filter(row=>row.due_date!>=ws && row.due_date!<=we && !(row.do_unit==='week' && row.do_date===ws)),
       month:open.filter(row=>row.due_date!>we && row.due_date!>=ms && row.due_date!<=me && !(row.do_unit==='month' && row.do_date===ms))};
   },[preview,tasks,today]);

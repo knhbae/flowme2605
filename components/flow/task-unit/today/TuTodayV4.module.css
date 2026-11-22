@@ -335,3 +335,14 @@
 .mon { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; }
 .r1 > .odb { flex: 0 1 auto; min-width: 0; overflow: hidden; }
 .rt { flex: none; overflow: visible; }
+
+/* ---------- p3 (persona simulation) ---------- */
+/* F10: room under the last row while writing (set by reveal.ts as --v4-kb-space). */
+.root :global([data-tu-scroll="days"]), .root :global([data-detail] > section[data-tu-pane]), .pastView { padding-block-end: calc(112px + var(--v4-kb-space, 0px)); }
+/* Chip row: the date chips scroll with a fade at the right edge; 더 보기 and 완료 stay pinned at the right. */
+.dscroll { padding-inline-end: 20px; -webkit-mask-image: linear-gradient(to left, transparent 0, #000 20px); mask-image: linear-gradient(to left, transparent 0, #000 20px); }
+.root .dbar > .dmore { flex: none; background: none; color: var(--v4-ink2); font-weight: 500; padding-inline: 6px; min-height: 36px; font-size: 14px; white-space: nowrap; }
+/* At large text the month gives way before the title; "오늘" stays whole. */
+.title { min-width: 2.2em; flex-shrink: 1; }
+.mon { flex-shrink: 20; }
+.r1 > .odb { flex-shrink: 5; }

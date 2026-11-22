@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type SyntheticEvent } from 'react';
 import type { TuFolder, TuWhen } from '../../../../lib/flow/task-unit/model/types';
 import { DateSheet } from './DateSheet';
-import { addDays, localToday } from '../../../../lib/flow/task-unit/compute/dates';
+import { addDays, localToday, startOfWeek } from '../../../../lib/flow/task-unit/compute/dates';
 import { usePreview } from '../today/preview-context';
 import v4 from '../today/TuTodayV4.module.css';
 import { watchReveal } from '../today/reveal';
@@ -86,7 +86,7 @@ export function PropertyBar({when, due, folderId, folders, onDay, onDue, onFolde
   if (preview) {
     // today-v4 (V8-4): date chips above the keyboard. A chip moves the line through the same path as 하는 날; the tap
     // never takes focus, so the keyboard and an IME composition stay.
-    const today = localToday(), tomorrow = addDays(today, 1);
+    const today = localToday(), tomorrow = addDays(today, 1), nextWeek = addDays(startOfWeek(today), 7);
     const on = (day: string) => when.do_unit === 'day' && when.do_date === day;
     const pick = (day: string) => { if (maxDay && day > maxDay) { setSheet('day'); return; } setSheet(null);
       onDay({do_unit: 'day', do_date: day, do_time: when.do_unit === 'day' ? when.do_time : null}); };
@@ -96,9 +96,12 @@ export function PropertyBar({when, due, folderId, folders, onDay, onDue, onFolde
       <div className={v4.dscroll}>
         <button type="button" aria-pressed={on(today)} onClick={() => pick(today)}>오늘</button>
         <button type="button" aria-pressed={on(tomorrow)} onClick={() => pick(tomorrow)}>내일</button>
+        {/* 다음 주: the week unit starting next Monday, as the … menu's 다음 주. */}
+        <button type="button" aria-pressed={when.do_unit === 'week' && when.do_date === nextWeek}
+          onClick={() => { if (maxDay && nextWeek > maxDay) { setSheet('day'); return; } setSheet(null); onDay({do_unit: 'week', do_date: nextWeek, do_time: null}); }}>다음 주</button>
         <button type="button" aria-expanded={sheet === 'day'} onClick={() => setSheet(sheet === 'day' ? null : 'day')}>날짜 정하기</button>
-        <button type="button" aria-expanded={extra} className={v4.dmore} onClick={() => { setExtra(!extra); if (extra && sheet !== 'day') setSheet(null); }}>더 보기</button>
       </div>
+      <button type="button" aria-expanded={extra} className={v4.dmore} onClick={() => { setExtra(!extra); if (extra && sheet !== 'day') setSheet(null); }}>더 보기</button>
       <button type="button" className={v4.dok} onClick={done ?? close}>완료</button>
       {extra && <div className={v4.dextra}>
         <button type="button" aria-expanded={sheet === 'folder'} onClick={() => setSheet(sheet === 'folder' ? null : 'folder')}>폴더</button>
