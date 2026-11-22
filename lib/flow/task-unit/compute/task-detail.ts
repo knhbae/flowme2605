@@ -40,3 +40,8 @@ export function continueOps(row: ContinueRow, to: TuWhen, today: string, recorde
 export function followToday(viewDay: string, previousToday: string, today: string) {
   return viewDay === previousToday ? today : viewDay;
 }
+
+/** V12-3: a task dated on a day before today: its date changes only in 밀린 일 (자세히 locks 언제, ⋯ shows a note). */
+export function pastDated(row: { do_unit: string; do_date: string | null }, today: string): boolean {
+  return row.do_unit === 'day' && !!row.do_date && row.do_date < today;
+}

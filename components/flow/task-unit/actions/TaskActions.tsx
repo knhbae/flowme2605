@@ -9,7 +9,7 @@ import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import { DateSheet, whenLabel } from '../line/DateSheet';
 import { canContinue, continueOps, shouldAskDone } from '../../../../lib/flow/task-unit/compute/task-detail';
 import { LineMenu, LineMenuV4, type MenuAction, type QuickWhen } from '../today/LineMenu';
-import { usePreview } from '../today/preview-context';
+import { openOverdue, usePreview } from '../today/preview-context';
 import { addDays, startOfWeek } from '../../../../lib/flow/task-unit/compute/dates';
 import { groupTitle } from '../../../../lib/flow/task-unit/compute/workspace';
 import { MoveSheet } from '../today/MoveSheet';
@@ -49,6 +49,7 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
   const preview=usePreview();
   // Wide screens (V10-9): the ⋯ menu opens under its row, so the row it was opened from is kept.
   const [wide,setWide]=useState(false),[menuAnchor,setMenuAnchor]=useState<Element|null>(null),lastPress=useRef<Element|null>(null);
+  const [menuInPast,setMenuInPast]=useState(false);
   useEffect(()=>{
     if(!preview)return;
     const q=matchMedia('(min-width: 700px)'),update=()=>setWide(q.matches);
@@ -120,8 +121,9 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     if(!ids.length || store.readOnly)return;setMenu(null);setTransfer({ids:[...ids],mode,direct:false});dismiss();setError('');
   }
   function openMenu(id:string){if(store.readOnly)return;fromEditing.current=lastEditEnd.id===id && Date.now()-lastEditEnd.at<1500;
-    setMenuAnchor([lastPress.current,document.activeElement].map(el=>el instanceof Element?el.closest<HTMLElement>('[data-tu-line]'):null)
-      .find(el=>el?.dataset.tuLine===id)??null);setMenu(id);setChild(null);setMemo(null);setError('');dismiss();}
+    const from=[lastPress.current,document.activeElement].map(el=>el instanceof Element?el.closest<HTMLElement>('[data-tu-line]'):null)
+      .find(el=>el?.dataset.tuLine===id)??null;
+    setMenuAnchor(from);setMenuInPast(!!from?.closest('[data-tu-scroll="past"]'));setMenu(id);setChild(null);setMemo(null);setError('');dismiss();}
   function choose(action:MenuAction){
     if(!task || store.readOnly)return;const id=task.id,base=task.seq;
     setMenu(null);
@@ -279,7 +281,7 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
         {!lifted && <button type="button" onClick={cancel}>취소</button>}
       </div>}
       <div data-tu-actions-modal="">
-        {task && (preview?<LineMenuV4 anchor={wide?menuAnchor:null} task={task} imported={!!folders.find(f=>f.id===task.folder_id)?.source} choose={chooseV4} when={quickWhen} close={cancel}
+        {task && (preview?<LineMenuV4 anchor={wide?menuAnchor:null} pastNote={menuInPast?()=>{cancel();openOverdue();}:undefined} task={task} imported={!!folders.find(f=>f.id===task.folder_id)?.source} choose={chooseV4} when={quickWhen} close={cancel}
           today={localToday()} nextWeek={addDays(startOfWeek(localToday()),7)} dayLabel={groupTitle(task.do_unit,task.do_date)}
           continuable={canContinue(task,localToday())}/>:
           <LineMenu task={task} imported={!!folders.find(f=>f.id===task.folder_id)?.source} choose={choose} close={cancel}/>)}

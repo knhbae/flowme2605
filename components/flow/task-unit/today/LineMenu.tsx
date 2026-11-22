@@ -43,9 +43,11 @@ const icons={
   cont:svg(<><path d="M5 6v6a4 4 0 0 0 4 4h9"/><path d="M15 12.5l3.5 3.5-3.5 3.5"/></>),
   trash:svg(<><path className={v4.f} d="M6.5 7l1 13h9l1-13z"/><path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13"/></>),
 };
-export function LineMenuV4({task,choose,when,close,imported=false,today,nextWeek,dayLabel,continuable=false,anchor=null}:{
+export function LineMenuV4({task,choose,when,close,imported=false,today,nextWeek,dayLabel,continuable=false,anchor=null,pastNote}:{
   task:TuTask;choose:(action:MenuAction|'done'|'below'|'detail'|'continue')=>void;when:(quick:QuickWhen)=>void;close:()=>void;imported?:boolean;
   today:string;nextWeek:string;dayLabel:string;continuable?:boolean;
+  /** V12-3: opened from the past view: a note and a link to 밀린 일 instead of the date row. */
+  pastNote?:()=>void;
   /** Wide screens (V10-9): the row the menu belongs to; the menu opens right under it, inside its column. */
   anchor?:Element|null;
 }){
@@ -83,7 +85,8 @@ export function LineMenuV4({task,choose,when,close,imported=false,today,nextWeek
       <div className={v4.menuMeta}>{dayLabel}</div>
       {/* V12-6: 자세히 is the first item (the row's status text opens nothing; a long press on the line opens it too). */}
       <button type="button" className={v4.detailRow+' '+v4.detailFirst} data-v4-detail="" onClick={()=>choose('detail')}><span className={v4.ti}>{icons.memo}</span><span>자세히</span><span className={v4.sub} aria-hidden="true">›</span></button>
-      {root && <><div className={v4.qlabel} id="tu-v4-quick">날짜 바꾸기</div>
+      {root && pastNote && <p className={v4.pastNote} data-v4-past-note="">날짜는 밀린 일에서 바꿉니다. <button type="button" onClick={pastNote}>밀린 일 열기 ›</button></p>}
+      {root && !pastNote && <><div className={v4.qlabel} id="tu-v4-quick">날짜 바꾸기</div>
         <div className={v4.qd} role="group" aria-labelledby="tu-v4-quick">{quick.map(([key,label,on])=>
           <button type="button" key={key} aria-pressed={key==='pick'?undefined:on} onClick={()=>when(key)}>{label}</button>)}</div></>}
       <div className={v4.tiles}>

@@ -7,7 +7,7 @@ import type { TuJournalEntry, TuPlace, TuStore } from '../../../../lib/flow/task
 import type { TuTask,TuUnit } from '../../../../lib/flow/task-unit/model/types';
 import { fitText } from './auto-height';
 import { newTaskPlace } from '../../../../lib/flow/task-unit/actions/placement';
-import { belowPlan, deleteOp, insertionKeys, mergePlan, plainForMerge, protectedBelow, splitPlan, splitSiblingPlace } from './split-merge';
+import { belowPlan, createdTaskIds, deleteOp, insertionKeys, mergePlan, plainForMerge, protectedBelow, splitPlan, splitSiblingPlace } from './split-merge';
 import { TuLine, type LineActions } from './TuLine';
 import { blankNeedsNewId } from './blank-line';
 
@@ -17,6 +17,8 @@ export type TuLineListProps = {
   store: TuStore; ids: readonly string[]; place: LineGroup; showBlank?: boolean; focusBlank?: boolean;
   onMenu?: (id: string) => void; onEditing?: (id: string | null) => void; renderAfter?: (id: string) => ReactNode;
   memoTaskId?: string | null; onMemoClose?: (id: string) => void; beforeBlank?: ReactNode;
+  /** V12-7: a past day's list: a task written here is created as done on this day (unticking sends it to 밀린 일). */
+  createDone?: string;
 };
 function rowPlace(row: TuTask): TuPlace {
   return {parent_id:row.parent_id,folder_id:row.folder_id,do_date:row.do_date,do_unit:row.do_unit,
@@ -77,7 +79,10 @@ export function TuLineList(props: TuLineListProps) {
     function commit(ops: readonly TuOp[], id: string, entry?: TuJournalEntry) {
       if (ops.length) {
         // The store packs up to 500 operations per command inside a single local transaction.
-        void store.commitOps(ops, entry ? {id, entry} : undefined);
+        const doneOn = current.current.props.createDone, made = doneOn ? createdTaskIds(ops) : [];
+        const done = store.commitOps(ops, entry ? {id, entry} : undefined);
+        if (doneOn && made.length) void done.then(() => { for (const task of made) if (store.getTask(task)?.status === 'open') void store.setDone(task, true, doneOn).catch(() => {}); }, () => {});
+        else void done;
       } else if (entry) {
         const text = store.getTask(id)?.title ?? '';
         if (entry.text !== text) store.noteInput(id, {...entry, text, caret: Math.min(text.length, entry.caret)});

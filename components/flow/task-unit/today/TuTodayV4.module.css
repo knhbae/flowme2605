@@ -577,3 +577,8 @@
 .wkr { font-size: 14px; color: var(--v4-ink2); }
 .mhd { display: flex; align-items: baseline; gap: 8px; min-height: 52px; padding: 18px 16px 6px; }
 .mhd b { font-size: 20px; font-weight: 800; letter-spacing: -.02em; color: var(--v4-ink); }
+/* V12-3/7: the past view's hint, lines, and the notes that send date changes to 밀린 일. */
+.phint { margin: 8px 12px 4px; padding: 10px 12px; border-radius: 12px; background: var(--v4-field); font-size: 13px; line-height: 1.55; color: var(--v4-ink2); }
+.root .phint > button, .root .pastNote > button { display: inline; min-height: 0; margin-inline-start: 4px; padding: 0; font-size: 13px; font-weight: 700; color: var(--v4-accd); }
+.pastLines { padding: 0 6px 6px; }
+.pastNote { margin: 4px 20px 10px; font-size: 13px; color: var(--v4-ink2); }

@@ -8,7 +8,8 @@ import { newOpId } from '../../../../lib/flow/task-unit/model/ids';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import type { TuRepeatDraft } from '../../../../lib/flow/task-unit/model/stage3';
-import { QUICK_PERCENTS } from '../../../../lib/flow/task-unit/compute/task-detail';
+import { pastDated, QUICK_PERCENTS } from '../../../../lib/flow/task-unit/compute/task-detail';
+import { openOverdue } from './preview-context';
 import { createFromLine, draftFromLine } from '../../../../lib/flow/task-unit/repeat/commands';
 import { useTaskActions } from '../actions/TaskActions';
 import { DateSheet, dayLabel, whenLabel } from '../line/DateSheet';
@@ -82,7 +83,10 @@ export function TaskDetail({ store, id, today, backLabel, pane = false }: { stor
       {/* The title is edited here as on the list (same line). */}
       <div className={v4.dtitle}><TuLineList store={store} ids={[id]} place={place} onMenu={actions.openMenu} /></div>
       <div className={v4.dsec} data-v4-dsec="when">
-        <button type="button" className={v4.drow} onClick={() => actions.transfer(id, 'move')}><span className={v4.dl}>언제</span><span className={v4.dval}>{whenLabel(row)}</span><span aria-hidden="true">›</span></button>
+        {pastDated(row, today) ? <>
+          <div className={v4.drow} data-v4-when-locked=""><span className={v4.dl}>언제</span><span className={v4.dval + ' ' + v4.dmute}>{whenLabel(row)} · 지난 날</span><span aria-hidden="true">🔒</span></div>
+          <p className={v4.pastNote}>날짜는 밀린 일에서 바꿉니다. <button type="button" onClick={() => { actions.closeDetail(); openOverdue(); }}>밀린 일 열기 ›</button></p></>
+        : <button type="button" className={v4.drow} onClick={() => actions.transfer(id, 'move')}><span className={v4.dl}>언제</span><span className={v4.dval}>{whenLabel(row)}</span><span aria-hidden="true">›</span></button>}
         <button type="button" className={v4.drow} aria-expanded={dueOpen} onClick={() => setDueOpen(!dueOpen)}><span className={v4.dl}>마감</span>
           <span className={v4.dval + (row.due_date ? '' : ' ' + v4.dmute)}>{row.due_date ? dayLabel(row.due_date) : '없음'}</span><span aria-hidden="true">›</span></button>
         {dueOpen && <DateSheet due value={row.due_date} choose={value => { setDueOpen(false); setDue(value); }} />}

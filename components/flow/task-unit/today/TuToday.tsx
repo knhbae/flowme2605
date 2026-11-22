@@ -38,7 +38,7 @@ import { V4Days } from './V4Days';
 import { PastDays } from './PastDays';
 import { TaskDetail } from './TaskDetail';
 import { revealLine } from './reveal';
-import { PreviewContext } from './preview-context';
+import { OPEN_OVERDUE_EVENT, PreviewContext } from './preview-context';
 import styles from './TuToday.module.css';
 import v4 from './TuTodayV4.module.css';
 
@@ -153,6 +153,12 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
   },[preview]);
   // 자세히 chosen: on a wide screen the right column turns to it, and its row is marked in the list.
   useEffect(()=>{if(actions.detail)setSideAsk('detail');},[actions.detail]);
+  // V12-3: "밀린 일 열기" from the past view's notes.
+  useEffect(()=>{
+    if(!preview)return;
+    const open=()=>{setPast(false);setTab('today');setPanel('overdue');};
+    window.addEventListener(OPEN_OVERDUE_EVENT,open);return ()=>window.removeEventListener(OPEN_OVERDUE_EVENT,open);
+  },[preview]);
   useEffect(()=>{
     const area=app.current,id=actions.detail;if(!preview || !wide || !id || !area)return;
     const rows=[...area.querySelectorAll<HTMLElement>('[data-tu-line="'+CSS.escape(id)+'"]')].filter(el=>!el.closest('[data-v4-side]'));
@@ -416,7 +422,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
       {syncVisible && <p role="status" className={styles.syncNotice}>{syncNotice.kind==='folder-removed'?'폴더가 삭제되어 할 일을 폴더 없이 저장했습니다.':syncNotice.kind==='revived'?'다른 기기에서 지웠던 할 일입니다.':'다른 기기에서 나중에 고친 값을 남겼습니다.'}
         <button type="button" onClick={()=>setNoticeSeen(syncNotice.id)}>닫기</button></p>}
       {!preview && !store.readOnly && !actions.selecting && !actions.picking && <div className={styles.selectTools}><button type="button" onClick={actions.beginSelect}>여러 줄 고르기</button></div>}
-      {tab==='today' && preview && past && <PastDays tasks={tasks} today={today} overdue={overdue.total} history={history} memos={memosByDay}
+      {tab==='today' && preview && past && <PastDays store={store} tasks={tasks} today={today} overdue={overdue.total} history={history} memos={memosByDay}
         percentOn={(id,day)=>store.getDayRecords(id).find(r=>!r.deleted_at && r.day===day && r.percent!==null && r.percent>0)?.percent??null}
         openOverdue={()=>{setPast(false);setPanel('overdue');}}/>}
       {tab==='today' && !(preview && past) && <>{(preview || !desktop || editingDrawer) && panel && <section className={styles.periodDrawer} data-tu-pane="" aria-label="기간 목록"

@@ -94,3 +94,8 @@ export function mergePlan(above: TuTask, below: TuTask | undefined, text: string
   if (below) ops.push(deleteOp(below));
   return {ops, join: above.title.length};
 }
+
+/** V12-7: the tasks a commit creates (written on a past day they are then marked done on that day). */
+export function createdTaskIds(ops: readonly TuOp[]): string[] {
+  return ops.filter(op => op.kind === 'task.put').map(op => op.id);
+}

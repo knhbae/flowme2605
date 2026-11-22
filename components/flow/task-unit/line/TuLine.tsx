@@ -202,6 +202,8 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
   const timeButton=!hints.some(h=>h.sheet==='day') && !props.parent_id && props.do_time ? <button type="button" onMouseDown={e=>e.preventDefault()}
     onClick={()=>openProperty('day')}>{props.do_time.slice(0,5)}</button> : null;
   const status=preview && row ? rowStatus({status:row.status,percent:row.percent,due_date:props.due_date??null}) : null;
+  // V12-3: a line dated before today (the past view): an open one shows 밀림; its date is not changed here (no chips).
+  const pastLine=preview && props.do_unit==='day' && !!props.do_date && props.do_date<localToday();
   return <div ref={shell} className={styles.line} data-tu-line={id} onBlur={event => {
     if (editing.current && !finishingForRepeat.current && !(event.relatedTarget instanceof Node && shell.current?.contains(event.relatedTarget))) end();
   }}>
@@ -230,8 +232,9 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
         {row?.status==='skipped' && '안 함'}
         {preview ? <>
           {/* One status only: progress (gauge and %) when there is any, otherwise the due date as plain text. */}
+          {pastLine && row?.status==='open' ? <span className={v4.late} data-v4-late="">밀림</span> : <>
           {status?.kind==='progress' && <><span className={v4.gauge} aria-hidden="true" style={{'--p': status.percent + '%'} as React.CSSProperties}><i/></span>{status.percent}%</>}
-          {status?.kind==='due' && <span className={v4.dueTxt}>{status.label}</span>}
+          {status?.kind==='due' && <span className={v4.dueTxt}>{status.label}</span>}</>}
         </> : <>
         {row?.status==='open' && row.percent>0 && row.percent+'%'}
         {timeButton}
@@ -252,7 +255,7 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
         }}
         close={() => { setMemoFocus(false); actions.closeMemo(id); }} />
     </div>}
-    {showBar && !props.parent_id && <PropertyBar maxDay={row&&flows?.limit(row)} onAnchor={row?.folder_id&&flows?()=>flows.openRun(row.folder_id!,'anchor'):undefined} key={requestedSheet.key} initialSheet={requestedSheet.sheet}
+    {showBar && !props.parent_id && !pastLine && <PropertyBar maxDay={row&&flows?.limit(row)} onAnchor={row?.folder_id&&flows?()=>flows.openRun(row.folder_id!,'anchor'):undefined} key={requestedSheet.key} initialSheet={requestedSheet.sheet}
       when={{...props,do_time:props.do_time??null}} due={props.due_date??null} folderId={props.folder_id} folders={store.getFolders()}
       onDay={when=>changePlace({...place(),...when})} onDue={due_date=>changePlace({...place(),due_date})}
       onRepeat={button=>keys.afterComposition(()=>{
