@@ -12,11 +12,16 @@ import {originalWhen} from '../flows/run-model';
 import { describeOccurrence, projectRepeats, repeatHistory } from '../../../../lib/flow/task-unit/repeat/projection';
 import { RuleEditor, RepeatDialog } from './RuleEditor';
 import styles from './Repeat.module.css';
+import { openOverdue, usePreview } from '../today/preview-context';
+import { folderRepeatUsable } from '../../../../lib/flow/task-unit/compute/repeat-v12';
 
 type Edit='menu'|'title'|'date'|'time'|'progress'|'rule'|'stop'|'delete';
 type Scope='title'|'date'|'time';
-type RowProps={store:TuStore;repeat:TuRepeat;day:string;occurrence?:TuOccurrence;today?:string;projected?:ReturnType<typeof describeOccurrence>};
-export function RepeatOccurrenceRow({store,repeat,day,occurrence,today=localToday(),projected}:RowProps){
+type RowProps={store:TuStore;repeat:TuRepeat;day:string;occurrence?:TuOccurrence;today?:string;projected?:ReturnType<typeof describeOccurrence>;
+  /** today-v4 past view: dates change only in 밀린 일; late: this is the repeat's latest missed occurrence (밀림). */
+  past?:boolean;late?:boolean};
+export function RepeatOccurrenceRow({store,repeat,day,occurrence,today=localToday(),projected,past=false,late=false}:RowProps){
+  const preview=usePreview();
   const [edit,setEdit]=useState<Edit|null>(null),[scope,setScope]=useState<Scope|null>(null);
   const [value,setValue]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false);
   const lock=useRef(false);
@@ -63,7 +68,12 @@ export function RepeatOccurrenceRow({store,repeat,day,occurrence,today=localToda
     });
   }
   const pastRule=Boolean(repeat.deleted_at || repeat.stopped_on && day>=repeat.stopped_on);
-  const options:[Edit,string][]=[['title','제목 고치기'],['date','옮기기'],...(view.unit==='day'?[['time','시간 바꾸기'] as [Edit,string]]:[]),
+  const options:[Edit,string][]=preview?[
+    // today-v4 (V12-6 for repeats): 자세히 first — a repeat's details are its editor, from this occurrence on.
+    ...(!pastRule&&!past?[['rule','자세히'] as [Edit,string]]:[]),['title','제목 고치기'],...(!past?[['date','옮기기'] as [Edit,string]]:[]),
+    ...(view.unit==='day'?[['time','시간 바꾸기'] as [Edit,string]]:[]),['progress','진행률'],
+    ...(!pastRule?[['stop','반복 그만두기'],['delete','반복 지우기']] as [Edit,string][]:[])]:
+    [['title','제목 고치기'],['date','옮기기'],...(view.unit==='day'?[['time','시간 바꾸기'] as [Edit,string]]:[]),
     ['progress','진행률'],...(!pastRule?[['rule','반복 바꾸기'],['stop','반복 그만두기'],['delete','반복 지우기']] as [Edit,string][]:[])];
   const disabled=store.readOnly||busy;
   const status=view.status==='missed'?'하지 않음':view.status==='skipped'?'이번은 안 함':view.percent && view.percent<100?view.percent+'%':'';
@@ -75,6 +85,7 @@ export function RepeatOccurrenceRow({store,repeat,day,occurrence,today=localToda
       <button type="button" className={styles.title} disabled={disabled} onClick={()=>open('title')}>{view.title}</button>
       {view.time && <button className={styles.tag} type="button" disabled={disabled} onClick={()=>open('time')}>{view.time.slice(0,5)}</button>}
       <span className={styles.tag}>반복</span>{Boolean(status) && <span className={styles.tag}>{status}</span>}
+      {preview && late && <span className={styles.tag} data-v4-late="">밀림</span>}
       <button className={styles.more} type="button" aria-label="반복 할 일 메뉴" disabled={disabled} onClick={()=>open('menu')}>…</button>
     </div>
     {Boolean(repeat.checklist.length) && <ul className={styles.children}>{repeat.checklist.map(item=><li key={item.id}><label>
@@ -83,6 +94,7 @@ export function RepeatOccurrenceRow({store,repeat,day,occurrence,today=localToda
       }}/>{item.title}</label></li>)}</ul>}
     {(occurrence?occurrence.memo:repeat.memo) && <p className={styles.memo}>{occurrence?occurrence.memo:repeat.memo}</p>}
     {edit==='menu' && <RepeatDialog title="반복 할 일" close={close}><div className={styles.menu}>
+      {preview && past && <p data-v4-past-note="">날짜는 밀린 일에서 바꿉니다. <button type="button" onClick={()=>{close();openOverdue();}}>밀린 일 열기 ›</button></p>}
       {options.map(([key,name])=><button key={key} type="button" disabled={disabled} onClick={()=>open(key)}>{name}</button>)}
       <button disabled={disabled} type="button" onClick={()=>void run(()=>setOccurrence(store,repeat,day,{status:view.status==='skipped'?'open':'skipped',percent:0}))}>
         {view.status==='skipped'?'다시 하기':'이번은 안 함'}</button>
@@ -117,6 +129,7 @@ export function RepeatList({store,from,to,unit,folderId,repeatId,hiddenFolders,o
 }
 
 export function FolderRepeats({store,folderId,today=localToday()}:{store:TuStore;folderId:string|null;today?:string}){
+  const preview=usePreview();
   const repeats=useSyncExternalStore(store.subscribe,store.getRepeats,store.getRepeats);
   const occurrences=useSyncExternalStore(store.subscribe,store.getOccurrences,store.getOccurrences);
   const flows=useFlows(),run=flows?.imports.find(i=>i.folderId===folderId&&!i.undone);
@@ -132,7 +145,8 @@ export function FolderRepeats({store,folderId,today=localToday()}:{store:TuStore
       let day=active?nextOccurrence(schedule,from):history.byRule.get(rule.id)?.has(from)?from:null;
       while(day){
         const row=history.owner(rule,day);
-        if(row.occurrence?.status!=='detached'){
+        // today-v4: after a tick the card moves on to the next open occurrence (never a detached one).
+        if(folderRepeatUsable(row.occurrence?.status,preview)){
           const key=row.repeat.id+'|'+day;
           if(row.repeat.folder_id===folderId && (active || !cards.has(key)))cards.set(key,{rule,row,active});
           break;
@@ -141,9 +155,9 @@ export function FolderRepeats({store,folderId,today=localToday()}:{store:TuStore
       }
     }
     return [...cards.values()];
-  },[repeats,occurrences,folderId,today]);
+  },[repeats,occurrences,folderId,today,preview]);
   function sourceWhen(id:string){const item=run?.items.find(i=>i.id===id);const step=item&&run?.flow.steps.find(s=>s.id===item.stepId);return step?'원래 '+originalWhen(step.when):'';}
-  return <>{rows.map(({rule,row,active})=><section key={row.repeat.id+'|'+row.day} className={styles.folder}>{sourceWhen(rule.id)&&<small>{sourceWhen(rule.id)}</small>}<h3>
+  return <>{rows.map(({rule,row,active})=><section key={row.repeat.id+'|'+row.day} className={styles.folder} data-tu-repeat-card={preview?'':undefined}>{sourceWhen(rule.id)&&<small>{sourceWhen(rule.id)}</small>}<h3>
     <button type="button" disabled={store.readOnly || !active} onClick={()=>setEditing({repeat:rule,day:row.day})}>{ruleLabel(rule.rule)}</button></h3>
     <RepeatOccurrenceRow store={store} {...row} today={today}/></section>)}
     {editing && <RuleEditor draft={{...getDraft(editing.repeat),start_date:editing.day,ends:remainingEnd(editing.repeat,editing.day)}} minDay={editing.day}

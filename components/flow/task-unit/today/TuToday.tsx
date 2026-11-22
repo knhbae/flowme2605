@@ -11,7 +11,8 @@ import { activeHeldOps, type TuStore } from '../../../../lib/flow/task-unit/mode
 import type { TuConflict, TuDayRecord } from '../../../../lib/flow/task-unit/model/types';
 import { TaskActionsProvider, useTaskActions } from '../actions/TaskActions';
 import { RepeatList } from '../repeat/RepeatList';
-import { projectRepeats } from '../../../../lib/flow/task-unit/repeat/projection';
+import { missedRepeats, projectRepeats } from '../../../../lib/flow/task-unit/repeat/projection';
+import { pastRepeatDays, pastRepeatDone } from '../../../../lib/flow/task-unit/compute/repeat-v12';
 import type { NoticeRow } from '../../../../lib/flow/task-unit/compute/notification-plan';
 import { SearchSheet,CompletedSheet,TrashSheet,AccountSheet,highlightDailyTarget,type DailyTarget } from '../daily/DailyScreens';
 import { OverduePanel,useOverdue,DayHistory } from '../daily/OverduePanel';
@@ -213,7 +214,16 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     for(const row of display)if(!row.deleted_at && row.do_date && row.do_date>last && row.do_date<=cap)last=row.do_date;
     return last;
   },[preview,display,range.to,today]);
-  const pastDone=useMemo(()=>preview?pastDoneCount(tasks,today):0,[preview,tasks,today]);
+  // V12-3/7 for repeats (QA P2, 11/22): the past view lists past occurrences (done, skipped, missed) on their days; only a
+  // repeat's latest missed one is 밀림 (11/18). Done ones count in "어제까지 끝낸 일".
+  const pastRepeats=useMemo(()=>{
+    if(!preview||!past)return null;
+    const live=repeats.filter(r=>!(r.folder_id&&paused.has(r.folder_id)));
+    const rows=projectRepeats(live,occurrences,addDays(today,-366),addDays(today,-1),today);
+    const late=new Set(missedRepeats(live,occurrences,today).map(r=>r.repeat.id+'|'+r.day));
+    return {days:pastRepeatDays(rows,late,today),done:pastRepeatDone(rows,today)};
+  },[preview,past,repeats,occurrences,today,paused]);
+  const pastDone=useMemo(()=>preview?pastDoneCount(tasks,today):0,[preview,tasks,today])+(pastRepeats?.done??0);
   // today-v4: what production lists under 이번 주 마감 (and, by the same rule, later this month) must stay reachable:
   // the folded 이번 주·이번 달 row counts and shows them, marked 마감.
   const foldDue=useMemo(()=>{
@@ -422,7 +432,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
       {syncVisible && <p role="status" className={styles.syncNotice}>{syncNotice.kind==='folder-removed'?'폴더가 삭제되어 할 일을 폴더 없이 저장했습니다.':syncNotice.kind==='revived'?'다른 기기에서 지웠던 할 일입니다.':'다른 기기에서 나중에 고친 값을 남겼습니다.'}
         <button type="button" onClick={()=>setNoticeSeen(syncNotice.id)}>닫기</button></p>}
       {!preview && !store.readOnly && !actions.selecting && !actions.picking && <div className={styles.selectTools}><button type="button" onClick={actions.beginSelect}>여러 줄 고르기</button></div>}
-      {tab==='today' && preview && past && <PastDays store={store} tasks={tasks} today={today} overdue={overdue.total} history={history} memos={memosByDay}
+      {tab==='today' && preview && past && <PastDays store={store} repeatDays={pastRepeats?.days} tasks={tasks} today={today} overdue={overdue.total} history={history} memos={memosByDay}
         percentOn={(id,day)=>store.getDayRecords(id).find(r=>!r.deleted_at && r.day===day && r.percent!==null && r.percent>0)?.percent??null}
         openOverdue={()=>{setPast(false);setPanel('overdue');}}/>}
       {tab==='today' && !(preview && past) && <>{(preview || !desktop || editingDrawer) && panel && <section className={styles.periodDrawer} data-tu-pane="" aria-label="기간 목록"

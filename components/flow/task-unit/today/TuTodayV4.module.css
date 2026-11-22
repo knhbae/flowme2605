@@ -584,3 +584,7 @@
 .pastNote { margin: 4px 20px 10px; font-size: 13px; color: var(--v4-ink2); }
 /* QA P3 (16f367ec): the temporary end hold that keeps the view still when a line leaves a day near the list end. */
 .root :global([data-tu-scroll="days"]) { padding-block-end: calc(24px + var(--v4-kb-space, 0px) + var(--v4-end-hold, 0px)); }
+/* Repeats on v12 screens (QA repeat gap, 11/22): ⋯ 44x44, the folder page's rule header lined up, past-view rows. */
+.root :global([data-tu-repeat] button[aria-label="반복 할 일 메뉴"]) { min-width: 44px; min-height: 44px; }
+.root :global([data-tu-repeat-card] > h3) { padding-inline-start: 16px; }
+.pastRepeat { padding: 0 6px 0 14px; }

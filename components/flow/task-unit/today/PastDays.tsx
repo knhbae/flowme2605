@@ -12,11 +12,14 @@ import v4 from './TuTodayV4.module.css';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import { TuLineList } from '../line/TuLineList';
 import { useTaskActions } from '../actions/TaskActions';
+import { RepeatOccurrenceRow } from '../repeat/RepeatList';
+import type { projectRepeats } from '../../../../lib/flow/task-unit/repeat/projection';
+type RepeatDays = ReadonlyMap<string, { row: ReturnType<typeof projectRepeats>[number]; late: boolean }[]>;
 
 const WEEKDAY = '월화수목금토일';
 type History = ReadonlyMap<string, { title: string; record: TuDayRecord }[]>;
-export function PastDays({ store, tasks, today, overdue, openOverdue, history, memos }: {
-  store: TuStore; tasks: readonly TuTask[]; today: string; overdue: number; openOverdue: () => void;
+export function PastDays({ store, tasks, today, overdue, openOverdue, history, memos, repeatDays }: {
+  store: TuStore; tasks: readonly TuTask[]; repeatDays?: RepeatDays; today: string; overdue: number; openOverdue: () => void;
   history: History; memos: ReadonlyMap<string | null, readonly TuDayMemo[]>; percentOn: (id: string, day: string) => number | null;
 }) {
   const [pages, setPages] = useState(1);
@@ -25,8 +28,9 @@ export function PastDays({ store, tasks, today, overdue, openOverdue, history, m
     const days: string[] = [];
     for (const [day, entries] of history) if (day < today && entries.some(e => !e.record.deleted_at)) days.push(day);
     for (const [day, list] of memos) if (day && day < today && list.some(m => !m.deleted_at && m.body.trim())) days.push(day);
+    for (const day of repeatDays?.keys() ?? []) days.push(day);
     return days;
-  }, [history, memos, today]);
+  }, [history, memos, today, repeatDays]);
   const { days, more } = pastPage(tasks, today, pages, undefined, traces);
   const md = (d: string) => Number(d.slice(5, 7)) + '월 ' + Number(d.slice(8)) + '일';
   return <div className={v4.pastView} data-tu-scroll="past">
@@ -46,6 +50,8 @@ export function PastDays({ store, tasks, today, overdue, openOverdue, history, m
       <div className={v4.section + ' ' + v4.pastLines} data-tu-place="" data-tu-unit="day" data-tu-date={day.date} data-tu-folder-id="" data-tu-parent-id="">
         <TuLineList store={store} ids={day.tasks.map(row => row.id)} place={{ do_unit: 'day', do_date: day.date, folder_id: null, parent_id: null }}
           showBlank createDone={day.date} onMenu={actions.openMenu} /></div>
+      {(repeatDays?.get(day.date) ?? []).map(({ row, late }) => <div key={row.repeat.id + '|' + row.day} className={v4.pastRepeat}>
+        <RepeatOccurrenceRow store={store} repeat={row.repeat} day={row.day} occurrence={row.occurrence} today={today} projected={row} past late={late} /></div>)}
       {(memos.get(day.date) ?? []).filter(m => !m.deleted_at && m.body.trim()).map(m =>
         <p key={m.id} className={v4.pastMemo} data-tu-past-memo={m.id}><span>메모</span>{m.body}</p>)}
       {history.get(day.date) && <div className={v4.pastTrace}><DayHistory entries={history.get(day.date)!} today={today} day={day.date}/></div>}

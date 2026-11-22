@@ -29,6 +29,7 @@ export type FolderCard = {
   next: { title: string; when: string; late: boolean } | null;
 };
 /** One card from the folder summary the list already computes (open tasks come earliest date first). */
+// Repeats are left out of these counts on purpose (11/22 decision): the card counts the folder's tasks only.
 export function folderCard(summary: { late: number; week: number; done: number; rows: readonly unknown[]; open: readonly TuTask[] },
   imported: boolean, today: string): FolderCard {
   const next = summary.open[0];
