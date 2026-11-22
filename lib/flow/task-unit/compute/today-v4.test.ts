@@ -118,6 +118,11 @@ test('past view: newest day first, top-level day tasks before today, paged by da
   assert.deepEqual(pastPage(rows, '2026-11-21', 1, 3, [], '2026-11-16').days.map(d => d.date).slice(-2), ['2026-11-16', '2026-11-10']);
   assert.deepEqual(pastPage(rows, '2026-11-21', 1, 3, [], '2026-11-12').days.map(d => d.date).slice(-2), ['2026-11-16', '2026-11-10'], 'an empty day: the nearest earlier one');
   assert.equal(pastPage(rows, '2026-11-21', 1, 3, [], '2026-11-19').days.length, 3, 'within the first page: unchanged');
+  // The next 이전 더 보기 after a jump adds a page beyond what the jump reached (it used to add nothing once).
+  const many = Array.from({ length: 30 }, (_, i) => t('m' + i, '2026-10-' + String(i + 1).padStart(2, '0')));
+  const jumped = pastPage(many, '2026-11-21', 1, 7, [], '2026-10-10').days.length;
+  assert.equal(jumped, 22, 'back to 10/10 and one more day');
+  assert.equal(pastPage(many, '2026-11-21', 2, 7, [], '2026-10-10').days.length, 29, 'one click: seven more days');
 });
 
 test('done folding: three or more done tasks fold, their subtasks move with them, order is kept', () => {

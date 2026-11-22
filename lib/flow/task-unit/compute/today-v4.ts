@@ -169,7 +169,8 @@ export function pastPage<T extends PastRow>(rows: readonly T[], today: string, p
   for (const day of extraDays) if (isTuDate(day) && day < today && !byDay.has(day)) byDay.set(day, []);
   const dates = [...byDay.keys()].sort((a, b) => b.localeCompare(a));
   const reached = reach ? dates.filter(d => d >= reach).length + 1 : 0;
-  const shown = dates.slice(0, Math.max(Math.max(1, pages) * perPage, reached));
+  // Pages count on from what a jump reached, so the first 이전 더 보기 after it adds days (Codex P3 on 3489f442).
+  const shown = dates.slice(0, Math.max(Math.max(1, pages) * perPage, reached ? reached + (Math.max(1, pages) - 1) * perPage : 0));
   const days: PastDay<T>[] = shown.map(date => {
     const tasks = byDay.get(date)!.sort((a, b) => a.sort_key < b.sort_key ? -1 : a.sort_key > b.sort_key ? 1 : a.id.localeCompare(b.id));
     return { date, tasks, done: tasks.filter(t => t.status === 'done').length };

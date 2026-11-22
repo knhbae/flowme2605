@@ -421,6 +421,8 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     <div className={styles.mainPane} data-tu-pane="">
       {preview && tab==='today' && past?<header className={v4.top}>
         <div className={v4.r1}><button type="button" className={v4.back} onClick={()=>setPast(false)}>‹ 오늘</button>
+          {/* V12-D2: on PC and a tablet held sideways the badge sits on this row, as on 오늘 (it opens the right column). */}
+          {(desktop || wide && land) && overdueBadge()}
           <div className={v4.rt}><div className={v4.save}><SaveBadge store={store} open={saveOpen} setOpen={setSaveOpen}/></div></div></div>
         <div className={v4.pastTitle2}><h1>지난 날</h1><span>어제까지 끝낸 일 {pastDone}개</span></div>
       </header>:preview?<header className={v4.top+(compact && tab==='today'?' '+v4.cmp:'')} data-v4-top={compact && tab==='today'?'compact':'full'}>

@@ -1,5 +1,5 @@
 'use client';
-import { useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { Fragment, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuRepeat, TuOccurrence } from '../../../../lib/flow/task-unit/model/stage3';
 import type { TuUnit } from '../../../../lib/flow/task-unit/model/types';
@@ -95,8 +95,9 @@ export function RepeatOccurrenceRow({store,repeat,day,occurrence,today=localToda
       }}/>{item.title}</label></li>)}</ul>}
     {(occurrence?occurrence.memo:repeat.memo) && <p className={styles.memo}>{occurrence?occurrence.memo:repeat.memo}</p>}
     {edit==='menu' && <RepeatDialog title="반복 할 일" close={close}><div className={styles.menu}>
-      {preview && past && <p data-v4-past-note="">날짜는 밀린 일에서 바꿉니다. <button type="button" onClick={()=>{close();openOverdue();}}>밀린 일 열기 ›</button></p>}
-      {options.map(([key,name])=><button key={key} type="button" disabled={disabled} onClick={()=>open(key)}>{name}</button>)}
+      {/* Past view: 자세히 first, then the note that sends date changes to 밀린 일 (the same order as other past rows). */}
+      {options.map(([key,name],i)=><Fragment key={key}><button type="button" disabled={disabled} onClick={()=>open(key)}>{name}</button>
+        {preview && past && i===0 && <p data-v4-past-note="">날짜는 밀린 일에서 바꿉니다. <button type="button" onClick={()=>{close();openOverdue();}}>밀린 일 열기 ›</button></p>}</Fragment>)}
       <button disabled={disabled} type="button" onClick={()=>void run(()=>setOccurrence(store,repeat,day,{status:view.status==='skipped'?'open':'skipped',percent:0}))}>
         {view.status==='skipped'?'다시 하기':'이번은 안 함'}</button>
     </div></RepeatDialog>}
