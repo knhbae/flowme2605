@@ -12,9 +12,16 @@ import type { TuRepeat, TuOccurrence } from '../../../../lib/flow/task-unit/mode
 import { YearCalendar } from './YearCalendar';
 import { MonthCalendar } from './MonthCalendar';
 import styles from '../today/TuToday.module.css';
+import { CalendarV12 } from './CalendarV12';
+import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 
 type Props={hiddenFolders?:ReadonlySet<string>;day:string;today:string;select:(date:string)=>void;tasks:readonly TuTask[];folders:readonly TuFolder[];blocks:TaskBlocks;render:RenderBlock;repeats:readonly TuRepeat[];occurrences:readonly TuOccurrence[]};
-export function CalendarView({day,today,select,tasks,folders,blocks,render,repeats,occurrences,hiddenFolders}:Props) {
+/** today-v4 preview accounts get the calendar-v1 tab (CalendarV12); everyone else keeps this one unchanged. */
+export function CalendarView(props:Props & {store?:TuStore;onLabel?:(label:string)=>void}) {
+  const preview=usePreview();
+  return preview && props.store?<CalendarV12 {...props} store={props.store}/>:<CalendarClassic {...props}/>;
+}
+function CalendarClassic({day,today,select,tasks,folders,blocks,render,repeats,occurrences,hiddenFolders}:Props) {
   const [filter,setFilter]=useState('');
   const [annual,setAnnual]=useState(false);
   const missed=useMemo(()=>annual?missedRepeats(repeats,occurrences,today).filter(r=>!r.repeat.folder_id||!hiddenFolders?.has(r.repeat.folder_id)).map(row=>({day:row.day,folderId:row.repeat.folder_id})):

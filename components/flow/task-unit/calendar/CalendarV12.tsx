@@ -1,0 +1,192 @@
+'use client';
+// today-v4 preview: the 캘린더 tab per calendar-v1 (11/22). One control row ([달|년], folder chip, i, 오늘, ‹ ›), day cells
+// with four marks, the picked day's lines (a past day keeps the past-day rules), the week's and month's period tasks in a
+// folded row under it, the grid folded to the picked week while writing on an empty day, and a year of month tiles.
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
+import { addDays, weekday } from '../../../../lib/flow/task-unit/compute/dates';
+import { dayMark, weekOf, yearMonthLabel, yearMonths } from '../../../../lib/flow/task-unit/compute/calendar-v12';
+import { calendarIndex, getBlock, groupTitle, isLate, monthGrid, periodStart, rootCount, shiftMonth, todayPeriodLabel, type TaskBlocks }
+  from '../../../../lib/flow/task-unit/compute/workspace';
+import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
+import type { TuOccurrence, TuRepeat } from '../../../../lib/flow/task-unit/model/stage3';
+import type { TuFolder, TuTask } from '../../../../lib/flow/task-unit/model/types';
+import { missedRepeats, projectRepeats } from '../../../../lib/flow/task-unit/repeat/projection';
+import { useTaskActions } from '../actions/TaskActions';
+import { TuLineList } from '../line/TuLineList';
+import type { RenderBlock } from '../today/DayBlock';
+import { openOverdue } from '../today/preview-context';
+import styles from '../today/TuToday.module.css';
+import v4 from '../today/TuTodayV4.module.css';
+import cal from './CalendarV12.module.css';
+
+const WD = '월화수목금토일';
+type Props = { hiddenFolders?: ReadonlySet<string>; day: string; today: string; select: (date: string) => void; tasks: readonly TuTask[];
+  folders: readonly TuFolder[]; blocks: TaskBlocks; render: RenderBlock; repeats: readonly TuRepeat[]; occurrences: readonly TuOccurrence[];
+  store: TuStore; onLabel?: (label: string) => void };
+
+function Keys() {
+  return <ul className={cal.keys}>
+    <li><i className={cal.dot}/>남은 일</li><li><em className={cal.check}>✓</em>다 끝냄</li>
+    <li><i className={cal.dot} data-late="true"/>밀림</li><li><i className={cal.corner}/>마감</li></ul>;
+}
+
+export function CalendarV12({ day, today, select, tasks, folders, blocks, render, repeats, occurrences, hiddenFolders, store, onLabel }: Props) {
+  const [filter, setFilter] = useState('');
+  const [annual, setAnnual] = useState(false);
+  const [legend, setLegend] = useState(false), [sheet, setSheet] = useState(false), [periodOpen, setPeriodOpen] = useState(false);
+  const [writing, setWriting] = useState<string | null>(null), [full, setFull] = useState(false);
+  const editor = useRef<HTMLDivElement>(null), gridRef = useRef<HTMLDivElement>(null);
+  const actions = useTaskActions();
+  const live = folders.filter(item => !item.deleted_at);
+  const folder = live.find(item => item.id === filter);
+  const scope = folder?.id ?? null;
+  const year = day.slice(0, 4), month = Number(day.slice(5, 7));
+  useEffect(() => { onLabel?.(annual ? year + '년' : year + '년 ' + month + '월'); }, [onLabel, annual, year, month]);
+  useEffect(() => () => onLabel?.(''), [onLabel]);
+  useEffect(() => { setPeriodOpen(false); }, [day, scope]);
+
+  // Day marks: the same rows as before (tasks on the day, a deadline-only task on today, repeats), now four kinds.
+  const index = useMemo(() => calendarIndex(tasks, today, scope), [tasks, today, scope]);
+  const grid = useMemo(() => monthGrid(day), [day]);
+  const rowsByDay = useMemo(() => {
+    const days = new Map<string, { status: string; late: boolean }[]>();
+    for (const [date, rows] of index.days) days.set(date, rows.map(row => ({ status: row.status, late: isLate(row, today) })));
+    for (const row of projectRepeats(repeats, occurrences, grid[0], grid[grid.length - 1], today)) {
+      if (row.status === 'open' && row.repeat.folder_id && hiddenFolders?.has(row.repeat.folder_id)) continue;
+      if (row.unit !== 'day' || (scope && row.repeat.folder_id !== scope)) continue;
+      const rows = days.get(row.day) ?? [];
+      rows.push({ status: row.status, late: row.status === 'open' && row.day < today }); days.set(row.day, rows);
+    }
+    return days;
+  }, [index, repeats, occurrences, grid, scope, today, hiddenFolders]);
+  const missed = useMemo(() => annual ? missedRepeats(repeats, occurrences, today)
+    .filter(r => !r.repeat.folder_id || !hiddenFolders?.has(r.repeat.folder_id)).map(row => ({ day: row.day, folderId: row.repeat.folder_id })) : [],
+  [annual, repeats, occurrences, today, hiddenFolders]);
+  const months = useMemo(() => annual ? yearMonths(year, tasks, scope, today, missed) : [], [annual, year, tasks, scope, today, missed]);
+
+  const dayBlock = getBlock(blocks, 'day', day, scope), filled = rootCount(dayBlock) > 0, past = day < today;
+  const blankOf = (date: string) => editor.current?.querySelector<HTMLTextAreaElement>('[data-tu-day="' + date + '"] textarea[data-tu-blank="true"]');
+  function pick(date: string) {
+    const empty = date >= today && rootCount(getBlock(blocks, 'day', date, scope)) === 0;
+    flushSync(() => { select(date); setWriting(empty ? date : null); setFull(false); });
+    if (empty) blankOf(date)?.focus();
+  }
+  function closeIfIdle(el: HTMLElement) {
+    setTimeout(() => {
+      if (el.contains(document.activeElement)) return;
+      if ([...el.querySelectorAll<HTMLTextAreaElement>('textarea[data-tu-blank="true"]')].some(t => t.value)) return;
+      setWriting(null);
+    }, 0);
+  }
+  function key(event: React.KeyboardEvent<HTMLButtonElement>, date: string) {
+    const offsets: Record<string, number> = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 };
+    if (event.key === 'Enter') { event.preventDefault(); pick(date); return; }
+    const next = event.key in offsets ? addDays(date, offsets[event.key]) : event.key === 'PageUp' ? shiftMonth(date, -1) : event.key === 'PageDown' ? shiftMonth(date, 1) : null;
+    if (!next) return;
+    event.preventDefault(); select(next);
+    requestAnimationFrame(() => gridRef.current?.querySelector<HTMLButtonElement>('[data-tu-calendar-date="' + next + '"]')?.focus());
+  }
+  function cell(date: string) {
+    const rows = rowsByDay.get(date) ?? [], mark = dayMark(rows, index.due.has(date));
+    const other = date.slice(0, 7) !== day.slice(0, 7);
+    return <button type="button" key={date} data-tu-calendar-date={date} data-other={other} data-past={!other && date < today}
+      data-we={weekday(date) >= 6} aria-current={date === today ? 'date' : undefined} aria-pressed={day === date} tabIndex={day === date ? 0 : -1}
+      aria-label={groupTitle('day', date) + (mark.kind === 'open' ? ' · 남은 일' + (mark.late ? ', 밀림' : '') : mark.kind === 'done' ? ' · 다 끝냄' : '') + (mark.due ? ' · 마감' : '')}
+      onClick={() => pick(date)} onKeyDown={event => key(event, date)}>
+      <b>{Number(date.slice(8))}</b>
+      <span className={cal.marks} aria-hidden="true">{mark.kind === 'open' ? Array.from({ length: mark.count }, (_, i) => <i key={i} className={cal.dot} data-late={mark.late}/>) :
+        mark.kind === 'done' ? <em className={cal.check}>✓</em> : null}</span>
+      {mark.due && <i className={cal.corner} aria-hidden="true"/>}
+    </button>;
+  }
+
+  const folded = !annual && writing === day && !full;
+  const control = <div className={cal.ctl} role="toolbar" aria-label="달력 조작">
+    <span className={cal.seg}><button type="button" aria-pressed={!annual} onClick={() => setAnnual(false)}>달</button>
+      <button type="button" aria-pressed={annual} onClick={() => { setAnnual(true); setLegend(false); }}>년</button></span>
+    {live.length > 0 && <button type="button" className={cal.chip} data-on={!!folder} aria-haspopup="dialog" aria-label={'폴더: ' + (folder?.title ?? '모든 폴더')}
+      onClick={() => setSheet(true)}>{folder?.title ?? '모든 폴더'} ▾</button>}
+    <span className={cal.nav}>
+      {!annual && <button type="button" className={cal.info} aria-label="달력 표시의 뜻" aria-expanded={legend} onClick={() => setLegend(!legend)}><span>i</span></button>}
+      <button type="button" className={cal.today} onClick={() => select(today)}>{annual ? '올해' : '오늘'}</button>
+      <button type="button" aria-label={annual ? '지난해' : '지난달'} onClick={() => select(annual ? (Number(year) - 1) + '-01-01' : shiftMonth(day, -1))}>‹</button>
+      <button type="button" aria-label={annual ? '다음 해' : '다음 달'} onClick={() => select(annual ? (Number(year) + 1) + '-01-01' : shiftMonth(day, 1))}>›</button>
+    </span></div>;
+  const folderSheet = sheet && <div className={styles.overlay} onClick={() => setSheet(false)}>
+    <section className={styles.sheet + ' ' + v4.menu} role="dialog" aria-modal="true" aria-label="폴더 고르기" onClick={e => e.stopPropagation()}>
+      <div className={v4.menuTop}><h2>폴더로 걸러 보기</h2><button type="button" onClick={() => setSheet(false)}>닫기</button></div>
+      <div className={cal.sheetList}>
+        <button type="button" aria-pressed={!folder} onClick={() => { setFilter(''); setSheet(false); }}>모든 폴더</button>
+        {live.map(item => <button type="button" key={item.id} aria-pressed={folder?.id === item.id} onClick={() => { setFilter(item.id); setSheet(false); }}>{item.title}</button>)}
+      </div></section></div>;
+
+  if (annual) {
+    const yearBlock = getBlock(blocks, 'year', periodStart('year', day), scope), yearCount = rootCount(yearBlock);
+    return <section className={cal.wrap + ' ' + styles.panel} data-tu-pane="" aria-label="년 보기" data-v12-calendar="year">
+      {control}{folderSheet}
+      {yearCount > 0 && <div className={cal.yearPeriod}>{render(yearBlock, { folderId: scope, showBlank: false, v4: {
+        head: <><span className={v4.lb}>{year}년 안에</span><span className={v4.meta}>{yearCount}개</span></>, headClass: v4.dh, onHead: () => {},
+        foldDone: true, foldClass: v4.donef, sectionClass: v4.section } })}</div>}
+      <div className={cal.months}>{months.map(m => {
+        const label = yearMonthLabel(m);
+        return <button type="button" key={m.month} data-current={m.current} data-past={m.past}
+          aria-label={Number(m.month.slice(5)) + '월' + (label ? ' · ' + label : '') + (m.late ? ' · 밀림 ' + m.late : '')}
+          onClick={() => { select(m.current ? today : m.month + '-01'); setAnnual(false); }}>
+          <strong>{Number(m.month.slice(5))}월</strong>
+          <small>{label}{m.late > 0 && <>{label ? ' · ' : ''}<i>밀림 {m.late}</i></>}</small>
+          <span className={cal.mini} aria-hidden="true">{Array.from({ length: m.lead }, (_, i) => <i key={'x' + i} data-c="x"/>)}
+            {m.days.map((c, i) => <i key={i} data-c={c ?? undefined}/>)}</span>
+        </button>;
+      })}</div>
+      <ul className={cal.yearKeys} aria-label="년 보기 표시의 뜻"><li><i style={{ background: 'var(--v4-acc)' }}/>남은 일</li>
+        <li><i style={{ background: '#b9c3c0' }}/>끝낸 날</li><li><i style={{ background: '#c2853a' }}/>밀린 일이 있는 날</li></ul>
+    </section>;
+  }
+
+  const roots = [...dayBlock.unfiled, ...dayBlock.folders.flatMap(group => group.lines)].filter(line => !line.depth);
+  const open = roots.filter(line => line.task.status === 'open').length;
+  const weekBlock = getBlock(blocks, 'week', periodStart('week', day), scope), monthBlock = getBlock(blocks, 'month', periodStart('month', day), scope);
+  const weekCount = rootCount(weekBlock), monthCount = rootCount(monthBlock);
+  const weekLabel = todayPeriodLabel('week', day, today) + ' 안에', monthLabel = month + '월 안에';
+  const tag = day === today ? '오늘' : day === addDays(today, 1) ? '내일' : null;
+  const head = <><span className={v4.dn}>{Number(day.slice(8))}</span><span className={v4.wd}>{WD[weekday(day) - 1]}</span>
+    {tag && <span className={v4.tag + (tag === '내일' ? ' ' + v4.soft : '')}>{tag}</span>}
+    {filled ? <span className={v4.meta}>{day === today ? '남은 일 ' + open + '개' : open ? open + '개' : '다 끝냄'}</span> : <span className={v4.tmpn}>이 날은 비어 있습니다</span>}</>;
+  const periodHead = (label: string, count: number) => <><span className={v4.lb}>{label}</span><span className={v4.meta}>{count}개</span></>;
+  return <div className={cal.wrap} data-v12-calendar="month">
+    <section className={styles.panel} data-tu-pane="" aria-label="달력" style={{ flex: 'none' }}>
+      {control}{folderSheet}
+      {legend && <div className={cal.legend} role="note"><b>달력 표시의 뜻</b><Keys/></div>}
+      <div ref={gridRef} className={cal.grid} data-tu-calendar="month">
+        <div className={cal.weekdays} aria-hidden="true">{WD.split('').map(label => <span key={label}>{label}</span>)}</div>
+        <div className={cal.cells}>{(folded ? weekOf(day) : grid).map(cell)}</div>
+      </div>
+      {folded && <button type="button" className={cal.unfold} onPointerDown={e => e.preventDefault()} onClick={() => setFull(true)}>달력 전체 보기 ▾</button>}
+    </section>
+    <div className={cal.dayPanel + ' ' + v4.calday} ref={editor} data-tu-pane="" aria-label="고른 날의 할 일"
+      onBlurCapture={e => { if (writing === day) closeIfIdle(e.currentTarget); }}>
+      {past ? <>
+        <p className={cal.pastHint} data-v12-past-hint="">지난 날 · 날짜 바꾸기는 <button type="button" onClick={openOverdue}>밀린 일에서 ›</button></p>
+        {/* V12-3/7 rules: the … menu points to 밀린 일 (data-tu-scroll="past"), the write line makes a task done on that day. */}
+        <div data-tu-scroll="past" data-tu-day={day}>
+          <h2 className={cal.pastHead}>{Number(day.slice(8))}<span>{WD[weekday(day) - 1]}</span>{roots.length > 0 && <em>{roots.length}개</em>}</h2>
+          <div className={v4.section + ' ' + v4.pastLines} data-tu-place="" data-tu-unit="day" data-tu-date={day} data-tu-folder-id={scope ?? ''} data-tu-parent-id="">
+            <TuLineList key={day + '/' + (scope ?? '')} store={store} ids={roots.map(line => line.task.id)}
+              place={{ do_unit: 'day', do_date: day, folder_id: scope, parent_id: null }} showBlank createDone={day} onMenu={actions.openMenu}/></div>
+        </div></> :
+        (filled || writing === day) && render(dayBlock, { folderId: scope, showBlank: true, v4: { head, headClass: v4.dh + (day === today ? ' ' + v4.today : '') + (filled ? '' : ' ' + v4.tmpd),
+          onHead: () => { if (filled) blankOf(day)?.focus(); else pick(day); }, foldDone: true, foldClass: v4.donef, sectionClass: v4.section } })}
+      {!past && writing !== day && weekCount + monthCount > 0 && <>
+        <button type="button" className={cal.period} aria-expanded={periodOpen} data-v12-period="" onClick={() => setPeriodOpen(!periodOpen)}>
+          <span>{weekCount > 0 && <>{weekLabel} <b>{weekCount}</b></>}{weekCount > 0 && monthCount > 0 && ' · '}{monthCount > 0 && <>{monthLabel} <b>{monthCount}</b></>}</span>
+          <span aria-hidden="true">{periodOpen ? '접기 ▴' : '›'}</span></button>
+        {periodOpen && <>
+          {weekCount > 0 && render(weekBlock, { folderId: scope, showBlank: false, v4: { head: periodHead(weekLabel, weekCount), headClass: v4.dh, onHead: () => {},
+            foldDone: true, foldClass: v4.donef, sectionClass: v4.section } })}
+          {monthCount > 0 && render(monthBlock, { folderId: scope, showBlank: false, v4: { head: periodHead(monthLabel, monthCount), headClass: v4.dh, onHead: () => {},
+            foldDone: true, foldClass: v4.donef, sectionClass: v4.section } })}
+        </>}</>}
+    </div>
+  </div>;
+}
