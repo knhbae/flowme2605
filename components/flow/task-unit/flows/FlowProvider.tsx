@@ -11,6 +11,7 @@ import styles from '../today/TuToday.module.css';
 import flowStyles from './Flows.module.css';
 import v4 from '../today/TuTodayV4.module.css';
 import {PreviewContext} from '../today/preview-context';
+import {keyboardInset} from '../today/reveal';
 
 const noImports:readonly FlowImport[]=[];
 function sourceImport(value:TuJson){return value&&typeof value==='object'&&!Array.isArray(value)&&typeof value.import_id==='string'?value.import_id:null;}
@@ -32,6 +33,17 @@ export function FlowProvider({store,owner,base,transport,refresh,children,publis
   const controller=useRef<AbortController|null>(null),readCount=useRef(0),locked=useRef(false);
   const last=useRef<{key:string;requestId:string}|null>(null),snapshot=useRef<FlowState|null>(null);
   const modal=useRef<HTMLElement>(null);
+  // Preview: while the sheet is open, its bottom (and the pinned 초안 저장) stays above the on-screen keyboard, measured
+  // from the visual viewport as the writing spacer does (F10).
+  const [keyboard,setKeyboard]=useState(0);
+  const sheetOpen=!!screen;
+  useEffect(()=>{
+    const vv=window.visualViewport;
+    if(!preview||!sheetOpen||!vv){setKeyboard(0);return;}
+    const update=()=>setKeyboard(keyboardInset(vv,window.innerHeight));
+    update();vv.addEventListener('resize',update);vv.addEventListener('scroll',update);
+    return ()=>{vv.removeEventListener('resize',update);vv.removeEventListener('scroll',update);};
+  },[preview,sheetOpen]);
   const accept=(value:FlowState)=>{snapshot.current=value;setState(value);};
   const load=useCallback(async()=>{
     const sequence=++readCount.current,control=controller.current;
@@ -107,7 +119,9 @@ export function FlowProvider({store,owner,base,transport,refresh,children,publis
       openRun:(folderId:string,action?:'anchor'|'copy')=>open({kind:action??'run',folderId})};
   },[state,imports,store,transport,refresh,load,base]);
   return <FlowContext.Provider value={access}>{children}
-    {screen&&(()=>{const sheet=<div className={styles.overlay}><section ref={modal} tabIndex={-1} className={styles.sheet+' '+flowStyles.sheet+(preview?' '+v4.flowSheet:'')} role="dialog" aria-modal="true" aria-label="Flow 관리">
+    {screen&&(()=>{const sheet=<div className={styles.overlay} style={preview&&keyboard?{paddingBottom:keyboard}:undefined}><section ref={modal} tabIndex={-1}
+      className={styles.sheet+' '+flowStyles.sheet+(preview?' '+v4.flowSheet:'')} style={preview&&keyboard?{maxHeight:'calc(86dvh - '+keyboard+'px)'}:undefined}
+      data-v4-keyboard={preview&&keyboard?keyboard:undefined} role="dialog" aria-modal="true" aria-label="Flow 관리">
       {preview&&<div className={v4.flowTop}><button type="button" aria-label="닫기" disabled={busy} onClick={()=>setScreen(null)}>✕</button></div>}
       {state?<FlowManager key={screen.kind+('id' in screen?screen.id:'folderId' in screen?screen.folderId:'')} {...{screen,store,state,send,busy,owner,base,publishing}} call={call} show={s=>{setError('');setScreen(s);}} close={()=>setScreen(null)} say={setNotice} today={localToday()}/>:!error&&<p role="status">Flow를 불러오고 있습니다.</p>}
       {error&&<p role="alert">{error} <button disabled={busy} onClick={()=>void load()}>목록 다시 읽기</button></p>}

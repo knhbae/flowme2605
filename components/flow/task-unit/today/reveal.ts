@@ -3,6 +3,13 @@
 // bar's top, the visual viewport's bottom (the keyboard), the list's bottom (-16px). The browser's own
 // scroll-to-focus ignores the sticky header and the chip bar, so this runs after it as well (see watchReveal).
 const MARGIN = 16;
+/**
+ * How much of the layout viewport's bottom the on-screen keyboard hides: the layout height minus the visual viewport's
+ * bottom (offsetTop + height). 0 without a keyboard or without visualViewport.
+ */
+export function keyboardInset(vv: { offsetTop: number; height: number } | null | undefined, layoutHeight: number): number {
+  return vv ? Math.max(0, Math.round(layoutHeight - (vv.offsetTop + vv.height))) : 0;
+}
 
 function scroller(el: Element): HTMLElement | null {
   let view = el.parentElement;
