@@ -20,6 +20,8 @@ import { periodRangeLabel } from '../../../../lib/flow/task-unit/compute/today-v
 import { todayPeriodLabel, type PeriodUnit } from '../../../../lib/flow/task-unit/compute/workspace';
 import { usePreview } from '../today/preview-context';
 import v4 from '../today/TuTodayV4.module.css';
+import { doneRecord } from '../../../../lib/flow/task-unit/compute/done-record';
+import { DoneRecordCard } from './DoneRecordCard';
 
 type Props={store:TuStore; folders:readonly TuFolder[];tasks:readonly TuTask[];day:string;blocks:TaskBlocks;
   selected:string|null;open:(id:string|null)=>void;render:RenderBlock;wide:boolean;search:()=>void;exportFolder?:(id:string)=>void;
@@ -86,7 +88,7 @@ export function FolderMenuSheet({title,folderId,readOnly,imported,flows,edit,exp
 }
 function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,remove,exportFolder,folderMenu}:Props & {folder:TuFolder;edit:()=>void;remove:(withTasks:boolean)=>void}) {
   const [extras,setExtras]=useState<TuWhen[]>([]), [past,setPast]=useState(false), [datePicker,setDatePicker]=useState(false);
-  const [deleting,setDeleting]=useState(false);
+  const [deleting,setDeleting]=useState(false),[askRecord,setAskRecord]=useState(0);
   const detail=useRef<HTMLElement>(null), initial=useRef(false);
   // today-v4 (V11-6): the folder menu sheet and the block whose write line was opened from its header.
   const preview=usePreview();
@@ -175,7 +177,10 @@ function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,re
         {flows&&imported && <div className={v4.fps}><button type="button" disabled={store.readOnly} aria-label={anchorLabel+'. 기준일 바꾸기'}
           onClick={()=>flows.openRun(folder.id,'anchor')}>{anchorLabel}</button>{run?.pausedAt||folder.ext.flow_paused_at?' · 잠시 멈춤':''}</div>}
       </header>
-      {menu && <FolderMenuSheet title={folder.title} folderId={folder.id} readOnly={store.readOnly} imported={imported} flows={flows}
+      {/* V12-4: 끝낸 기록. With tasks still open, the menu's Flow로 내기 shows this card first. */}
+      <DoneRecordCard folderId={folder.id} tasks={tasks} readOnly={store.readOnly} startDraft={flows?.startDraft} ask={askRecord}/>
+      {menu && <FolderMenuSheet title={folder.title} folderId={folder.id} readOnly={store.readOnly} imported={imported}
+        flows={flows && {...flows,startDraft:id=>{const r=doneRecord(tasks,id);if(r.total && r.open)setAskRecord(n=>n+1);else flows.startDraft(id);}}}
         edit={edit} exportFolder={exportFolder} pickDate={()=>setDatePicker(true)} close={()=>setMenu(false)}
         remove={()=>{if(summary.rows.length)setDeleting(true);else void remove(false);}}/>}
       {datePicker && <DateSheet value={day} when={{do_date:day,do_unit:'day',do_time:null}} chooseWhen={choose}/>}
