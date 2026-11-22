@@ -5,12 +5,15 @@ import { projectRepeats } from '../../../../lib/flow/task-unit/repeat/projection
 import type { TuRepeat, TuOccurrence } from '../../../../lib/flow/task-unit/model/stage3';
 import type { TuFolder, TuTask } from '../../../../lib/flow/task-unit/model/types';
 import styles from '../today/TuToday.module.css';
+import { calendarDots } from '../../../../lib/flow/task-unit/compute/tabs-v4';
 
 type Props={hiddenFolders?:ReadonlySet<string>;day:string; today:string; tasks:readonly TuTask[]; folder?:TuFolder; small?:boolean; repeats?:readonly TuRepeat[]; occurrences?:readonly TuOccurrence[];
   select:(day:string)=>void; write?:(day:string)=>void;
   /** today-v4 wide screens: a day click (month and arrow-key moves keep using select). */
-  pick?:(day:string)=>void};
-export function MonthCalendar({day,today,tasks,folder,small=false,repeats,occurrences,select,write,pick,hiddenFolders}:Props) {
+  pick?:(day:string)=>void;
+  /** today-v4 (V11-4): up to three dots, teal while anything is left that day, grey once all is finished. */
+  v4Dots?:boolean};
+export function MonthCalendar({day,today,tasks,folder,small=false,repeats,occurrences,select,write,pick,hiddenFolders,v4Dots=false}:Props) {
   const calendar=useRef<HTMLDivElement>(null);
   const index=useMemo(()=>calendarIndex(tasks,today,folder?.id??null),[tasks,today,folder]);
   const grid=useMemo(()=>monthGrid(day),[day]);
@@ -50,8 +53,9 @@ export function MonthCalendar({day,today,tasks,folder,small=false,repeats,occurr
           aria-current={date===today?'date':undefined} aria-pressed={day===date} tabIndex={day===date?0:-1}
           onClick={()=>(pick??select)(date)} onKeyDown={event=>key(event,date)}>
           <span className={styles.number} data-due={index.due.has(date)}>{Number(date.slice(8))}</span>
+          {v4Dots?<span className={styles.dots} aria-hidden="true" data-v4-dots={calendarDots(rows)?.tone}>{Array.from({length:calendarDots(rows)?.count??0},(_,i)=><i key={i}/>)}</span>:
           <span className={styles.dots} aria-hidden="true">{rows.slice(0,3).map(row=><i key={row.id} data-status={row.status} data-late={row.late} />)}
-            {rows.length>3 && <small>+{rows.length-3}</small>}</span>
+            {rows.length>3 && <small>+{rows.length-3}</small>}</span>}
           {!small && <span className={styles.calendarTitles} aria-hidden="true">{rows.slice(0,rows.length>3?2:3).map(row=><span key={row.id}>{row.title}</span>)}
             {rows.length>3 && <small>+{rows.length-2}</small>}</span>}
         </button>;

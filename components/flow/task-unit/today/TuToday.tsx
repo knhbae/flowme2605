@@ -143,6 +143,8 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
   // (an empty one gets a temporary write line; once it goes away the day is no longer kept in the list).
   const [sideAsk,setSideAsk]=useState<SideView>('calendar'),[calDay,setCalDay]=useState<string|null>(null);
   const [temp,setTemp]=useState<{date:string;n:number}|null>(null),[unpin,setUnpin]=useState<string|null>(null);
+  // V11-5: "+ 새 폴더" lives in the folder tab's top bar; FoldersView opens its form when this counts up.
+  const [newFolder,setNewFolder]=useState(0);
   useEffect(()=>{
     if(!preview)return;
     const check=()=>setTimeout(()=>{const a=document.activeElement;setTyping(!!a && (a instanceof HTMLTextAreaElement || a instanceof HTMLInputElement) && !!app.current?.contains(a));},0);
@@ -400,6 +402,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
           {tab==='today' && (compact || wide) && overdueBadge()}
           <div className={v4.rt}><div className={v4.save}><SaveBadge store={store} open={saveOpen} setOpen={setSaveOpen}/></div>
             <button type="button" disabled={store.readOnly} onClick={()=>void store.undo()}>되돌리기</button>
+            {tab==='folders' && !folderId && <button type="button" className={v4.addbtn2} data-v4-new-folder="" disabled={store.readOnly} onClick={()=>setNewFolder(n=>n+1)}>+ 새 폴더</button>}
             {!wide && !(tab==='folders' && folderId) && <button type="button" onClick={()=>setSettings(true)}>메뉴</button>}
             {desktop && <button type="button" className={v4.addbtn} data-v4-add="" disabled={store.readOnly} onClick={writeNew}>+ 할 일</button>}</div>
         </div>
@@ -439,7 +442,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
               showGroupMove:true,history:history.get(date),before:date===today&&nextFlows.length>0?<FlowHints rows={nextFlows} go={go}/>:null})}</Fragment>)}
         </div></>}
       {tab==='calendar' && <CalendarView {...{day,today,tasks,occurrences}} folders={calendarFolders} repeats={allRepeats} hiddenFolders={paused} select={setDay} blocks={projected} render={render}/>}
-      {tab==='folders' && <FoldersView exportFolder={id=>openExport({kind:'folder',folderId:id})} search={()=>setSheet('search')} {...{store,folders,wide}} tasks={allTasks} day={today} blocks={native} selected={folderId} open={openFolder} render={render}/>}
+      {tab==='folders' && <FoldersView newFolder={preview?newFolder:undefined} exportFolder={id=>openExport({kind:'folder',folderId:id})} search={()=>setSheet('search')} {...{store,folders,wide}} tasks={allTasks} day={today} blocks={native} selected={folderId} open={openFolder} render={render}/>}
     </div>
     {preview && wide?sideShown(desktop?'pc':'tablet',tab,actions.detail) && <aside className={styles.rightPane+' '+v4.side} data-tu-pane="" data-v4-side={sideNow} aria-label="달력과 자세히">
       {/* [달력 | 자세히] (V10-8/V10-10): the same on tablet and PC; 자세히 swaps in here, with no close button. */}
@@ -448,7 +451,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
         <button type="button" aria-pressed={sideNow==='detail'} disabled={!actions.detail} onClick={()=>setSideAsk('detail')}>자세히</button></div>
       {sideNow==='detail' && actions.detail?<TaskDetail key={actions.detail} store={store} id={actions.detail} today={today} backLabel={tabs[tab]} pane/>:
         <div className={v4.sidecal}><MonthCalendar day={calDay??viewDay} {...{today,occurrences}} repeats={allRepeats} hiddenFolders={paused} tasks={tasks}
-          select={setCalDay} pick={pickDay} write={pickDay} small={!desktop}/></div>}
+          select={setCalDay} pick={pickDay} write={pickDay} small={!desktop} v4Dots/></div>}
     </aside>:(wide && (desktop || tab==='today') || editingSide) && <aside className={styles.rightPane} data-tu-pane="" aria-label="기간별 할 일"
       data-keep-editor={editingSide}
       onFocusCapture={e=>{setEditingSide(e.target instanceof HTMLTextAreaElement);setEditingLongPeriod(!!(e.target instanceof HTMLTextAreaElement && e.target.closest('[data-tu-long-periods]')));}}

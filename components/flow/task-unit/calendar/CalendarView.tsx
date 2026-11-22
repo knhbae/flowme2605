@@ -1,6 +1,10 @@
 import { useRef, useState } from 'react';
+import { flushSync } from 'react-dom';
+import { addDays, weekday } from '../../../../lib/flow/task-unit/compute/dates';
+import { usePreview } from '../today/preview-context';
+import v4 from '../today/TuTodayV4.module.css';
 import type { TuTask, TuFolder } from '../../../../lib/flow/task-unit/model/types';
-import { getBlock, periodStart, type TaskBlocks } from '../../../../lib/flow/task-unit/compute/workspace';
+import { getBlock, periodStart, rootCount, type TaskBlocks } from '../../../../lib/flow/task-unit/compute/workspace';
 import type { RenderBlock } from '../today/DayBlock';
 import { useMemo } from 'react';
 import { missedRepeats } from '../../../../lib/flow/task-unit/repeat/projection';
@@ -17,6 +21,28 @@ export function CalendarView({day,today,select,tasks,folders,blocks,render,repea
     [],[annual,repeats,occurrences,today,hiddenFolders]);
   const folder=folders.find(item=>item.id===filter && !item.deleted_at);
   const editor=useRef<HTMLDivElement>(null);
+  const preview=usePreview();
+  // today-v4 (V11-4): the picked day as a header row with its lines and a write line at the end. Tapping an empty day
+  // opens its write line under a tinted "이 날은 비어 있습니다" header; leaving it unwritten closes it again.
+  const [writing,setWriting]=useState<string|null>(null);
+  const dayBlock=getBlock(blocks,'day',day,folder?.id),filled=rootCount(dayBlock)>0;
+  const blankOf=(date:string)=>editor.current?.querySelector<HTMLTextAreaElement>('[data-tu-day="'+date+'"] textarea[data-tu-blank="true"]');
+  function pick(date:string){
+    const empty=rootCount(getBlock(blocks,'day',date,folder?.id))===0;
+    flushSync(()=>{select(date);setWriting(empty?date:null);});
+    if(empty)blankOf(date)?.focus();
+  }
+  function closeIfIdle(el:HTMLElement){
+    setTimeout(()=>{if(el.contains(document.activeElement))return;
+      if([...el.querySelectorAll<HTMLTextAreaElement>('textarea[data-tu-blank="true"]')].some(t=>t.value))return;setWriting(null);},0);
+  }
+  function dayHead(){
+    const open=dayBlock.unfiled.concat(dayBlock.folders.flatMap(g=>g.lines)).filter(l=>!l.depth && l.task.status==='open').length;
+    const tag=day===today?'오늘':day===addDays(today,1)?'내일':null;
+    return <><span className={v4.dn}>{Number(day.slice(8))}</span><span className={v4.wd}>{'월화수목금토일'[weekday(day)-1]}</span>
+      {tag && <span className={v4.tag+(tag==='내일'?' '+v4.soft:'')}>{tag}</span>}
+      {filled?<span className={v4.meta}>{day===today?'남은 일 '+open+'개':open?open+'개':'다 끝냄'}</span>:<span className={v4.tmpn}>이 날은 비어 있습니다</span>}</>;
+  }
   function write(date:string) {
     select(date);
     requestAnimationFrame(()=>editor.current?.querySelector<HTMLTextAreaElement>('[data-tu-day="'+date+'"] textarea[data-tu-blank="true"]')?.focus());
@@ -32,9 +58,15 @@ export function CalendarView({day,today,select,tasks,folders,blocks,render,repea
       {annual?<YearCalendar day={day} tasks={tasks} folderId={folder?.id??null} missed={missed} selectYear={select}
         openMonth={date=>{select(date);setAnnual(false);}}>
         {render(getBlock(blocks,'year',periodStart('year',day),folder?.id),{folderId:folder?.id})}</YearCalendar>:
-        <MonthCalendar hiddenFolders={hiddenFolders} {...{tasks,today,day,select,folder,write,repeats,occurrences}}/>}
+        <MonthCalendar hiddenFolders={hiddenFolders} {...{tasks,today,day,select,folder,repeats,occurrences}} write={preview?pick:write} pick={preview?pick:undefined} v4Dots={preview}/>}
     </section>
-    {!annual && <div className={styles.panel} ref={editor} data-tu-pane="" aria-label="고른 날의 할 일">
+    {!annual && preview && <div className={styles.panel+' '+v4.calday} ref={editor} data-tu-pane="" aria-label="고른 날의 할 일"
+      onBlurCapture={e=>{if(writing===day)closeIfIdle(e.currentTarget);}}>
+      {(filled || writing===day) && render(dayBlock,{folderId:folder?.id,showBlank:true,v4:{head:dayHead(),
+        headClass:v4.dh+(day===today?' '+v4.today:'')+(filled?'':' '+v4.tmpd),onHead:()=>{if(filled)blankOf(day)?.focus();else pick(day);},
+        foldDone:true,foldClass:v4.donef,sectionClass:v4.section}})}
+    </div>}
+    {!annual && !preview && <div className={styles.panel} ref={editor} data-tu-pane="" aria-label="고른 날의 할 일">
       {render(getBlock(blocks,'day',day,folder?.id),{folderId:folder?.id})}
       {(['month','week'] as const).map(unit=><div key={unit}>{render(getBlock(blocks,unit,periodStart(unit,day),folder?.id),{folderId:folder?.id})}</div>)}
     </div>}

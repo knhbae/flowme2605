@@ -469,3 +469,40 @@
 .root :global([data-v4-layout="tablet"]):has(:global([data-v4-side])) .fab { right: calc((100vw - 82px) / 2 + 20px); }
 /* A day picked on the calendar with nothing in it (V10-11). */
 .tmpn { margin-inline-start: 10px; font-size: 12.5px; font-weight: 400; color: var(--v4-ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+/* ---------- v11 priority 4: calendar tab (V11-4) ---------- */
+.root :global([data-v4-dots]) { justify-content: center; gap: 3px; min-height: 6px; }
+.root :global([data-v4-dots]) i { width: 5px; height: 5px; border-radius: 50%; }
+.root :global([data-v4-dots="open"]) i { background: var(--v4-acc); }
+.root :global([data-v4-dots="done"]) i { background: var(--v4-ink3); }
+.root .calday { padding: 0; }
+/* An empty day picked on the calendar: a tinted header over its write line. */
+.root .tmpd > button { background: var(--v4-accbg); }
+
+/* ---------- v11 priority 4: folder tab (V11-5 / V11-6) ---------- */
+.root .rt > .addbtn2 { min-height: 34px; padding: 0 12px; border-radius: 10px; background: var(--v4-accbg); color: var(--v4-accd); font-size: 14px; font-weight: 700; }
+.root .fcard { display: flex; flex-direction: column; align-items: stretch; gap: 4px; padding: 14px 16px; border: 0; border-radius: var(--v4-box-r); background: var(--v4-field); text-align: start; }
+.fn { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 16px; }
+.fn strong { font-weight: 700; overflow-wrap: anywhere; }
+.ftg { font-size: 12.5px; font-weight: 500; color: var(--v4-ink2); white-space: nowrap; }
+.fs { display: flex; align-items: center; gap: 6px; font-size: 13.5px; color: var(--v4-ink2); }
+.fs b { color: var(--v4-late); font-weight: 700; }
+.fbar { display: inline-block; width: 72px; height: 4px; border-radius: 2px; background: var(--v4-line); overflow: hidden; }
+.fbar > i { display: block; height: 100%; background: var(--v4-acc); }
+.fx { font-size: 14px; color: var(--v4-ink); overflow-wrap: anywhere; }
+.fk { color: var(--v4-ink3); margin-inline-end: 4px; }
+.fdt { color: var(--v4-ink2); }
+.latet { margin-inline-start: 6px; font-size: 12.5px; font-weight: 700; color: var(--v4-late); }
+/* Folder page */
+.root .fpage { padding: 0 0 112px; background: var(--v4-bg); }
+.fph { padding: 0 12px 8px 16px; }
+.fpr1 { display: flex; align-items: center; min-height: 44px; }
+.root .fmenu { margin-inline-start: auto; min-height: 44px; padding: 0 6px; font-size: 14px; color: var(--v4-ink2); }
+.fpt { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.fpt h2 { margin: 0; font-size: 24px; font-weight: 800; letter-spacing: -.02em; overflow-wrap: anywhere; }
+.fpmemo { margin: 4px 0 0; font-size: 14px; color: var(--v4-ink2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.fps { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-block-start: 6px; font-size: 13.5px; color: var(--v4-ink2); }
+.root .fps a, .root .fps > button { min-height: 32px; padding: 0; color: var(--v4-accd); font-size: 13.5px; }
+.root .pastf { display: flex; align-items: center; justify-content: space-between; width: calc(100% - 12px); min-height: 46px; margin: 4px 6px 6px; padding: 0 14px;
+  border-radius: var(--v4-box-r); background: var(--v4-field); font-size: 14px; color: var(--v4-ink2); text-align: start; }
+.pastf b { color: var(--v4-ink); }
