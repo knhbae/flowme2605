@@ -12,8 +12,6 @@ import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuOccurrence, TuRepeat } from '../../../../lib/flow/task-unit/model/stage3';
 import type { TuFolder, TuTask } from '../../../../lib/flow/task-unit/model/types';
 import { missedRepeats, projectRepeats } from '../../../../lib/flow/task-unit/repeat/projection';
-import { useTaskActions } from '../actions/TaskActions';
-import { TuLineList } from '../line/TuLineList';
 import type { RenderBlock } from '../today/DayBlock';
 import { openOverdue } from '../today/preview-context';
 import styles from '../today/TuToday.module.css';
@@ -38,10 +36,11 @@ export function CalendarV12({ day, today, select, tasks, folders, blocks, render
   const [legend, setLegend] = useState(false), [sheet, setSheet] = useState(false), [periodOpen, setPeriodOpen] = useState(false);
   const [writing, setWriting] = useState<string | null>(null), [full, setFull] = useState(false);
   const editor = useRef<HTMLDivElement>(null), gridRef = useRef<HTMLDivElement>(null);
-  const actions = useTaskActions();
   const live = folders.filter(item => !item.deleted_at);
   const folder = live.find(item => item.id === filter);
   const scope = folder?.id ?? null;
+  // render() reads folderId undefined as "every folder" (repeats and day memos of all folders); null would mean unfiled only.
+  const only = folder?.id;
   const year = day.slice(0, 4), month = Number(day.slice(5, 7));
   // The top bar shares its row with the save state: this year's months go without the year.
   useEffect(() => { onLabel?.(annual ? year + '년' : (year === today.slice(0, 4) ? '' : year + '년 ') + month + '월'); }, [onLabel, annual, year, month, today]);
@@ -56,7 +55,7 @@ export function CalendarV12({ day, today, select, tasks, folders, blocks, render
     for (const [date, rows] of index.days) days.set(date, rows.map(row => ({ status: row.status, late: isLate(row, today) })));
     for (const row of projectRepeats(repeats, occurrences, grid[0], grid[grid.length - 1], today)) {
       if (row.status === 'open' && row.repeat.folder_id && hiddenFolders?.has(row.repeat.folder_id)) continue;
-      if (row.unit !== 'day' || (scope && row.repeat.folder_id !== scope)) continue;
+      if (row.unit !== 'day' || row.status === 'detached' || (scope && row.repeat.folder_id !== scope)) continue;
       const rows = days.get(row.day) ?? [];
       rows.push({ status: row.status, late: row.status === 'open' && row.day < today }); days.set(row.day, rows);
     }
@@ -68,6 +67,8 @@ export function CalendarV12({ day, today, select, tasks, folders, blocks, render
   const months = useMemo(() => annual ? yearMonths(year, tasks, scope, today, missed) : [], [annual, year, tasks, scope, today, missed]);
 
   const dayBlock = getBlock(blocks, 'day', day, scope), filled = rootCount(dayBlock) > 0, past = day < today;
+  // A day with only a repeat still opens its block (the repeat rows are drawn inside it).
+  const marked = (rowsByDay.get(day)?.length ?? 0) > 0;
   const blankOf = (date: string) => editor.current?.querySelector<HTMLTextAreaElement>('[data-tu-day="' + date + '"] textarea[data-tu-blank="true"]');
   function pick(date: string) {
     const empty = date >= today && rootCount(getBlock(blocks, 'day', date, scope)) === 0;
@@ -127,7 +128,7 @@ export function CalendarV12({ day, today, select, tasks, folders, blocks, render
     const yearBlock = getBlock(blocks, 'year', periodStart('year', day), scope), yearCount = rootCount(yearBlock);
     return <section className={cal.wrap + ' ' + styles.panel} data-tu-pane="" aria-label="년 보기" data-v12-calendar="year">
       {control}{folderSheet}
-      {yearCount > 0 && <div className={cal.yearPeriod}>{render(yearBlock, { folderId: scope, showBlank: false, v4: {
+      {yearCount > 0 && <div className={cal.yearPeriod}>{render(yearBlock, { folderId: only, showBlank: false, v4: {
         head: <><span className={v4.lb}>{year}년 안에</span><span className={v4.meta}>{yearCount}개</span></>, headClass: v4.dh, onHead: () => {},
         foldDone: true, foldClass: v4.donef, sectionClass: v4.section } })}</div>}
       <div className={cal.months}>{months.map(m => {
@@ -172,23 +173,22 @@ export function CalendarV12({ day, today, select, tasks, folders, blocks, render
       onBlurCapture={e => { if (writing === day) closeIfIdle(e.currentTarget); }}>
       {past ? <>
         <p className={cal.pastHint} data-v12-past-hint="">지난 날 · 날짜 바꾸기는 <button type="button" onClick={openOverdue}>밀린 일에서 ›</button></p>
-        {/* V12-3/7 rules: the … menu points to 밀린 일 (data-tu-scroll="past"), the write line makes a task done on that day. */}
+        {/* V12-3/7 rules: the … menu points to 밀린 일 (data-tu-scroll="past"), the write line makes a task done on that day.
+            The same block as other days, so sub-tasks, repeats and that day's memos show (Codex QA 3489f442 P2). */}
         <div data-tu-scroll="past" data-tu-day={day}>
-          <h2 className={cal.pastHead}>{Number(day.slice(8))}<span>{WD[weekday(day) - 1]}</span>{roots.length > 0 && <em>{roots.length}개</em>}</h2>
-          <div className={v4.section + ' ' + v4.pastLines} data-tu-place="" data-tu-unit="day" data-tu-date={day} data-tu-folder-id={scope ?? ''} data-tu-parent-id="">
-            <TuLineList key={day + '/' + (scope ?? '')} store={store} ids={roots.map(line => line.task.id)}
-              place={{ do_unit: 'day', do_date: day, folder_id: scope, parent_id: null }} showBlank createDone={day} onMenu={actions.openMenu}/></div>
+          {render(dayBlock, { folderId: only, showBlank: true, createDone: day, v4: { head, headClass: v4.dh, onHead: () => blankOf(day)?.focus(),
+            foldDone: true, foldClass: v4.donef, sectionClass: v4.section } })}
         </div></> :
-        (filled || writing === day) && <CalendarWriteDay.Provider value={day}>{render(dayBlock, { folderId: scope, showBlank: true, v4: { head, headClass: v4.dh + (day === today ? ' ' + v4.today : '') + (filled ? '' : ' ' + v4.tmpd),
+        (filled || marked || writing === day) && <CalendarWriteDay.Provider value={day}>{render(dayBlock, { folderId: only, showBlank: true, v4: { head, headClass: v4.dh + (day === today ? ' ' + v4.today : '') + (filled ? '' : ' ' + v4.tmpd),
           onHead: () => { if (filled) blankOf(day)?.focus(); else pick(day); }, foldDone: true, foldClass: v4.donef, sectionClass: v4.section } })}</CalendarWriteDay.Provider>}
       {!past && writing !== day && weekCount + monthCount > 0 && <>
         <button type="button" className={cal.period} aria-expanded={periodOpen} data-v12-period="" onClick={() => setPeriodOpen(!periodOpen)}>
           <span>{weekCount > 0 && <>{weekLabel} <b>{weekCount}</b></>}{weekCount > 0 && monthCount > 0 && ' · '}{monthCount > 0 && <>{monthLabel} <b>{monthCount}</b></>}</span>
           <span aria-hidden="true">{periodOpen ? '접기 ▴' : '›'}</span></button>
         {periodOpen && <>
-          {weekCount > 0 && render(weekBlock, { folderId: scope, showBlank: false, v4: { head: periodHead(weekLabel, weekCount), headClass: v4.dh, onHead: () => {},
+          {weekCount > 0 && render(weekBlock, { folderId: only, showBlank: false, v4: { head: periodHead(weekLabel, weekCount), headClass: v4.dh, onHead: () => {},
             foldDone: true, foldClass: v4.donef, sectionClass: v4.section } })}
-          {monthCount > 0 && render(monthBlock, { folderId: scope, showBlank: false, v4: { head: periodHead(monthLabel, monthCount), headClass: v4.dh, onHead: () => {},
+          {monthCount > 0 && render(monthBlock, { folderId: only, showBlank: false, v4: { head: periodHead(monthLabel, monthCount), headClass: v4.dh, onHead: () => {},
             foldDone: true, foldClass: v4.donef, sectionClass: v4.section } })}
         </>}</>}
     </div>

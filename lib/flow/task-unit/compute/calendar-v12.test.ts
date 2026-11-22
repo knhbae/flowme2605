@@ -17,6 +17,12 @@ test('calendar-v1 day marks: teal dots up to three, orange when any is late, ✓
   assert.deepEqual(dayMark([{ status: 'done', late: false }, { status: 'skipped', late: false }], true), { kind: 'done', count: 0, late: false, due: true });
 });
 
+test('calendar-v1 day marks: a single unfinished past repeat (missed) is left and late, not ✓ (Codex QA 3489f442 P3)', () => {
+  assert.deepEqual(dayMark([{ status: 'missed', late: false }], false), { kind: 'open', count: 1, late: true, due: false });
+  assert.deepEqual(dayMark([{ status: 'missed', late: false }, { status: 'done', late: false }], false).kind, 'open');
+  assert.equal(dayMark([{ status: 'skipped', late: false }], false).kind, 'done');
+});
+
 test('calendar-v1 year view: done for past months, left and late for the rest, one bar per day, Monday-first lead', () => {
   const months = yearMonths('2026', [
     task({ do_date: '2026-10-05', status: 'done', done_on: '2026-10-05' }), task({ do_date: '2026-10-23' }),

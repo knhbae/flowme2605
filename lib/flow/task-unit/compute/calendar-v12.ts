@@ -13,8 +13,9 @@ export function periodLabels(day: string, today: string): { week: string; month:
  * finished, and a red corner for a due date. */
 export type DayMark = { kind: 'open' | 'done' | null; count: number; late: boolean; due: boolean };
 export function dayMark(rows: readonly { status: string; late: boolean }[], due: boolean): DayMark {
-  const open = rows.filter(row => row.status === 'open');
-  if (open.length) return { kind: 'open', count: Math.min(3, open.length), late: open.some(row => row.late), due };
+  // A repeat's unfinished past occurrence is 'missed': still left, and late (Codex QA 3489f442 P3).
+  const open = rows.filter(row => row.status === 'open' || row.status === 'missed');
+  if (open.length) return { kind: 'open', count: Math.min(3, open.length), late: open.some(row => row.late || row.status === 'missed'), due };
   return { kind: rows.length ? 'done' : null, count: 0, late: false, due };
 }
 
