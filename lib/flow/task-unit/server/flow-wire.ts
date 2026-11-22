@@ -41,6 +41,11 @@ export function validPublic(x:unknown):x is FlowPublic{
   const {flowId,versionId,number,publishedAt,...draft}=x;
   return isPublicKey(flowId)&&isVersionKey(versionId)&&integer(number,1,1e9)&&typeof publishedAt==='string'&&Number.isFinite(Date.parse(publishedAt))&&validDraft(draft);
 }
+/** flow-import-v1: past-step choices sent with the first date of an undated import (step id → choice). */
+function pastMap(x:unknown):boolean{
+  return obj(x)&&Object.keys(x).length<=500&&Object.entries(x).every(([k,v])=>id(k)&&
+    fields(v,'action','day')&&(v.action==='date'?isTuDate(v.day):['today','done','omit'].includes(String(v.action))&&v.day===undefined));
+}
 function choice(x:unknown):x is TakeChoice{
   return fields(x,'anchor selected past')&&(x.anchor===null||isTuDate(x.anchor))&&Array.isArray(x.selected)&&x.selected.length>0&&x.selected.length<=500
     &&x.selected.every(id)&&unique(x.selected)&&obj(x.past)&&Object.entries(x.past).every(([k,v])=>x.selected instanceof Array&&x.selected.includes(k)&&
@@ -60,7 +65,8 @@ export function validFlowRequest(x:unknown):x is FlowRequest{
     case 'import.create':return shape('flowId versionId choice folderName today')&&isPublicKey(x.flowId)&&isVersionKey(x.versionId)&&take();
     case 'import.again':return shape('importId base choice folderName today')&&i&&take();
     case 'import.pause':case 'import.undo':case 'import.restore':case 'import.resetPush':return shape('importId base')&&i;
-    case 'import.anchor':case 'import.resume':return shape('importId base anchor today','all')&&i&&isTuDate(x.anchor)&&isTuDate(x.today)&&(x.all===undefined||x.all===true&&x.kind==='import.anchor');
+    case 'import.anchor':case 'import.resume':return shape('importId base anchor today','all past')&&i&&isTuDate(x.anchor)&&isTuDate(x.today)&&(x.all===undefined||x.all===true&&x.kind==='import.anchor')
+      &&(x.past===undefined||x.kind==='import.anchor'&&pastMap(x.past));
     case 'import.move':return shape('importId base taskId day today push remember','time')&&(x.time===undefined||x.time===null||clock(x.time))&&i&&id(x.taskId)&&isTuDate(x.day)&&isTuDate(x.today)&&['one','all'].includes(String(x.push))&&typeof x.remember==='boolean';
     default:return false;
   }

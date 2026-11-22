@@ -1,4 +1,4 @@
-import type {FlowDraft,FlowPublic,TakeChoice} from './types';
+import type {FlowDraft,FlowPublic,PastChoice,TakeChoice} from './types';
 
 export type OwnedFlow={id:string;folderId:string;seq:number;archived:boolean;published:FlowPublic|null;
   draft:(FlowDraft & {versionId:string;number:number})|null};
@@ -17,7 +17,7 @@ export type FlowWrite={epoch:number;requestId:string} & (
   |({kind:'flow.withdraw'|'draft.discard'}&FlowRef)
   |({kind:'import.create';flowId:string;versionId:string}&Take)
   |({kind:'import.again'}&ImportRef&Take)
-  |({kind:'import.anchor'|'import.resume';anchor:string;today:string;all?:true}&ImportRef)
+  |({kind:'import.anchor'|'import.resume';anchor:string;today:string;all?:true;past?:Record<string,PastChoice>}&ImportRef)
   |({kind:'import.pause'|'import.undo'|'import.restore'|'import.resetPush'}&ImportRef)
   |({kind:'import.move';taskId:string;day:string;today:string;time?:string|null;push:'one'|'all';remember:boolean}&ImportRef));
 export type FlowRequest={kind:'list'}|FlowWrite;

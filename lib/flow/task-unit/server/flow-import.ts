@@ -2,7 +2,7 @@ import {randomUUID} from 'node:crypto';
 import type {FlowItem,FlowWrite} from '../flow/api';
 import type {FlowPublic,FlowStep,TakeChoice} from '../flow/types';
 import {resolveFlowSelection,shiftedPlacement,stepPlacement} from '../flow/projection';
-import {addDays,daysBetween} from '../compute/dates';
+import {addDays,daysBetween,isTuDate} from '../compute/dates';
 import {decide} from '../model/conflict';
 import {normalizedFolderTitle} from '../model/folders';
 import type {TuFolder,TuRepeat,TuTask} from '../model/types';
@@ -150,14 +150,33 @@ export function editImport(s:Snapshot,p:Plan,old:ImportRow,r:Edit,stamp:string){
     }
   }else if(r.kind==='import.anchor'||r.kind==='import.resume'){
     if(r.kind==='import.resume'){demand(i.paused_at,'state');i.paused_at=null;folder({ext:{...f.ext,flow_paused_at:null}});}
+    // flow-import-v1: the first date after an undated import gets the same past-step choices as a normal import
+    // (default 오늘로; 했어요 · 다른 날 · 빼기). Only then: once dated, the anchor change keeps its plain rules.
+    const choices=r.kind==='import.anchor'?r.past:undefined;
+    demand(!choices||old.anchor_date===null,'state');
+    const limit=flow.anchor==='last'?r.anchor:null;
     i.anchor_date=r.anchor;
     // flow-import-v1: changing the anchor keeps hand-moved tasks by default; "모두 다시 계산" (all) re-places them too.
     const everything=r.kind==='import.resume'||r.all===true;
-    for(const m of i.items){
+    for(const m of [...i.items]){
       if(m.parentId)continue;
       const step=steps.get(m.stepId);if(!step)continue;
       const task=tasks.get(m.id),rep=repeats.get(m.id),{date:raw,past}=stepPlacement(step,r.anchor,r.today);
-      const date=past?r.today:raw;
+      const pick=past&&task?choices?.[step.id]:undefined;
+      if(pick?.action==='date')demand(isTuDate(pick.day)&&pick.day>=r.today&&(!limit||pick.day<=limit),'invalid');
+      const date=past?(pick?.action==='date'?pick.day!:pick?.action==='done'?raw:r.today):raw;
+      if(task&&pick&&(pick.action==='omit'||pick.action==='done')&&task.folder_id===i.folder_id&&!task.deleted_at&&task.status==='open'){
+        const kids=i.items.filter(c=>c.parentId===task.id).map(c=>tasks.get(c.id)).filter((c):c is TuTask=>!!c&&!c.deleted_at);
+        if(pick.action==='omit'){
+          writeTask(task,{deleted_at:stamp,delete_batch:'flow-omit-'+task.id});
+          for(const child of kids)writeTask(child,{deleted_at:stamp,delete_batch:'flow-omit-'+task.id});
+          i.items=i.items.filter(c=>c.id!==task.id&&c.parentId!==task.id);
+        }else{
+          writeTask(task,{status:'done',percent:100,done_on:r.today,do_unit:'day',do_date:date,do_time:null,first_date:date,
+            groups:{...task.groups,when:mark(p.to+1,stamp),done:mark(p.to+1,stamp)}},true);
+        }
+        affected++;continue;
+      }
       if(task&&task.folder_id===i.folder_id&&!task.deleted_at&&task.status==='open'&&(everything||!task.moved_by_hand)){
         if(step.repeat&&date&&task.seq===m.createdSeq&&!s.dayRecords.some(dr=>!dr.deleted_at&&(dr.task_id===task.id||tasks.get(dr.task_id)?.parent_id===task.id))&&!s.tasks.some(c=>c.parent_id===task.id&&!c.deleted_at&&!members.has(c.id))&&!i.items.some(c=>c.parentId===task.id&&tasks.get(c.id)?.seq!==c.createdSeq)){
           const row=repeatRow(p,step,i.folder_id,r.anchor,date,task.origin,stamp);
@@ -167,13 +186,13 @@ export function editImport(s:Snapshot,p:Plan,old:ImportRow,r:Edit,stamp:string){
         }else{
           const unit=date?(past?'day':step.when.unit):'none';
           writeTask(task,{do_unit:unit,do_date:date,do_time:unit==='day'?step.time:null,due_date:step.dueOffset===null?null:addDays(r.anchor,step.dueOffset),
-            moved_by_hand:false,ext:{...task.ext,flow_today:past?r.today:null,flow_capped:false},groups:{...task.groups,when:mark(p.to+1,stamp)}},true);
+            moved_by_hand:false,ext:{...task.ext,flow_today:past&&date===r.today?r.today:null,flow_capped:false},groups:{...task.groups,when:mark(p.to+1,stamp)}},true);
         }
       }else if(rep&&rep.folder_id===i.folder_id&&!rep.stopped_on&&!rep.deleted_at&&date&&(everything||!rep.ext.moved_by_hand)){
         const end=step.repeat?.untilOffset,until=end==null?null:addDays(r.anchor,end);
         writeRepeat(rep,{start_date:date,...(until?{ends:{kind:'until',date:until<date?date:until} as const}:{}),ext:{...rep.ext,moved_by_hand:false,flow_today:past?r.today:null}},true);
       }else continue;
-      affected++;if(past)clamped++;
+      affected++;if(past&&date===r.today)clamped++;
     }
   }
   if(p.rows.folders.length&&f.seq===old.flow_ref.folderSeq)i.flow_ref.folderSeq=p.rows.folders[0].seq;
