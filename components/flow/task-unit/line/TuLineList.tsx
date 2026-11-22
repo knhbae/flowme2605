@@ -7,7 +7,7 @@ import type { TuJournalEntry, TuPlace, TuStore } from '../../../../lib/flow/task
 import type { TuTask,TuUnit } from '../../../../lib/flow/task-unit/model/types';
 import { fitText } from './auto-height';
 import { newTaskPlace } from '../../../../lib/flow/task-unit/actions/placement';
-import { belowPlan, deleteOp, insertionKeys, mergePlan, splitPlan, splitSiblingPlace } from './split-merge';
+import { belowPlan, deleteOp, insertionKeys, mergePlan, plainForMerge, protectedBelow, splitPlan, splitSiblingPlace } from './split-merge';
 import { TuLine, type LineActions } from './TuLine';
 import { blankNeedsNewId } from './blank-line';
 
@@ -88,8 +88,7 @@ export function TuLineList(props: TuLineListProps) {
       if (id === current.current.tail) setTail(newTaskId());
     }
     function isProtected(id: string, row: TuTask | undefined) {
-      return !!row && (Boolean(row.memo) || store.getDayRecords(id).some(record => !record.deleted_at)
-        || store.getTasks().some(task => task.parent_id === id && !task.deleted_at));
+      return protectedBelow(store, id, row);
     }
     function finish(id: string, el: HTMLTextAreaElement, entry?: TuJournalEntry) {
       const row = store.getTask(id);
@@ -141,7 +140,8 @@ export function TuLineList(props: TuLineListProps) {
         const i = state.visible.indexOf(id);
         const previous = state.visible.slice(0, i).reverse().map(key => store.getTask(key)).find(row => row && !row.deleted_at);
         const row = store.getTask(id);
-        if (!previous) { if (!el.value && !isProtected(id, row)) finish(id, el, entry); return; }
+        // With no line above, an emptied line is removed only when it is plain too (same rule as a merge).
+        if (!previous) { if (!el.value && !isProtected(id, row) && (!row || plainForMerge(row, row))) finish(id, el, entry); return; }
         const protectedRow = isProtected(id, row);
         const result = mergePlan(previous, row, el.value, protectedRow);
         if (result.ops.length || !row) {

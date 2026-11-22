@@ -45,12 +45,14 @@ test('같은 순서 키인 이웃은 새 줄 뒤에 다시 놓는다', () => {
   assert.ok('E' < keys[0] && keys[0] < op.value.sort_key && op.value.sort_key < 'F');
 });
 test('합치기는 두 작업을 함께 넣고, 메모·기록·하위 항목 보호 시 커서만 이동한다', () => {
-  const below = {...source, id:'below', title:'빵 사기'};
+  // A plain lower line (open, 0%, no memo/due/time/own values, never moved); a memo alone now keeps it (merge guard).
+  const below = {...source, id:'below', title:'빵 사기', memo:null, status:'open', percent:0, postpone_count:0, first_date:null, due_date:null, do_time:null, own_values:null} as TuTask;
   const above = {...source, title:'우유 사기'};
   const result = mergePlan(above, below, below.title, false);
   assert.equal(result.join, above.title.length);
   assert.deepEqual(result.ops.map(op => op.kind), ['task.set', 'task.delete']);
   assert.deepEqual(mergePlan(above, below, below.title, true), {ops:[], join:above.title.length});
+  assert.deepEqual(mergePlan(above, {...below, memo:'찾을 옷'}, below.title, false), {ops:[], join:above.title.length});
 });
 test('클립보드 제어 글자는 제거하고 줄바꿈과 한글 자모를 보존한다', () => {
   assert.equal(cleanInput('엄\u0000마\r\nㄱ\u001f'), '엄마\nㄱ');

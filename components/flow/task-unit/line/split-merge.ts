@@ -3,7 +3,7 @@ import { insertionKeys } from '../../../../lib/flow/task-unit/actions/insertion'
 import { newTaskPlace } from '../../../../lib/flow/task-unit/actions/placement';
 export { insertionKeys };
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
-import type { TuPlace } from '../../../../lib/flow/task-unit/model/store-port';
+import type { TuPlace, TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuTask } from '../../../../lib/flow/task-unit/model/types';
 
 export function cleanInput(text: string) {
@@ -66,8 +66,28 @@ export function belowPlan(row: TuTask, following: readonly TuTask[], suffix: str
   return {ops: reorder, draft: {id: newTaskId(), after: row.id, place: {...next, sort_key: keys[0]}}};
 }
 
+/**
+ * Backspace at the start of a line may fold the lower task into the line above only when the lower one is a plain line:
+ * the same place (day / period / folder) and level as the line above, open at 0%, never moved, and holding nothing but
+ * its title (no memo, due date, time or own values). Children and day records are checked by the caller (they need the
+ * store). Anything else is never merged or deleted; the caret only moves to the end of the line above.
+ */
+/** What a line keeps that only the store knows: a memo, a day record (progress or move history) or a child task. */
+export function protectedBelow(store: Pick<TuStore, 'getDayRecords' | 'getTasks'>, id: string, row: TuTask | undefined): boolean {
+  return !!row && (Boolean(row.memo) || store.getDayRecords(id).some(record => !record.deleted_at)
+    || store.getTasks().some(task => task.parent_id === id && !task.deleted_at));
+}
+export function plainForMerge(above: TuTask, below: TuTask): boolean {
+  const own = below.own_values;
+  return below.do_unit === above.do_unit && below.do_date === above.do_date && below.folder_id === above.folder_id
+    && below.parent_id === above.parent_id
+    && below.status === 'open' && below.percent === 0
+    && below.postpone_count === 0 && (!below.first_date || below.first_date === below.do_date)
+    && !below.memo && !below.due_date && !below.do_time
+    && (own === null || own === undefined || (typeof own === 'object' && !Array.isArray(own) && Object.keys(own).length === 0));
+}
 export function mergePlan(above: TuTask, below: TuTask | undefined, text: string, protectedBelow: boolean) {
-  if (protectedBelow || Array.from(above.title + text).length > 2000) return {ops: [], join: above.title.length};
+  if (protectedBelow || (below && !plainForMerge(above, below)) || Array.from(above.title + text).length > 2000) return {ops: [], join: above.title.length};
   const ops: TuOp[] = [];
   if (text) ops.push({kind: 'task.set', id: above.id, group: 'title', value: {title: above.title + text},
     base: above.seq, at: Date.now(), opId: newOpId()});
