@@ -19,6 +19,7 @@ import { openOverdue } from '../today/preview-context';
 import styles from '../today/TuToday.module.css';
 import v4 from '../today/TuTodayV4.module.css';
 import cal from './CalendarV12.module.css';
+import { CalendarWriteDay } from './calendar-write';
 
 const WD = '월화수목금토일';
 type Props = { hiddenFolders?: ReadonlySet<string>; day: string; today: string; select: (date: string) => void; tasks: readonly TuTask[];
@@ -42,7 +43,8 @@ export function CalendarV12({ day, today, select, tasks, folders, blocks, render
   const folder = live.find(item => item.id === filter);
   const scope = folder?.id ?? null;
   const year = day.slice(0, 4), month = Number(day.slice(5, 7));
-  useEffect(() => { onLabel?.(annual ? year + '년' : year + '년 ' + month + '월'); }, [onLabel, annual, year, month]);
+  // The top bar shares its row with the save state: this year's months go without the year.
+  useEffect(() => { onLabel?.(annual ? year + '년' : (year === today.slice(0, 4) ? '' : year + '년 ') + month + '월'); }, [onLabel, annual, year, month, today]);
   useEffect(() => () => onLabel?.(''), [onLabel]);
   useEffect(() => { setPeriodOpen(false); }, [day, scope]);
 
@@ -152,7 +154,9 @@ export function CalendarV12({ day, today, select, tasks, folders, blocks, render
   const tag = day === today ? '오늘' : day === addDays(today, 1) ? '내일' : null;
   const head = <><span className={v4.dn}>{Number(day.slice(8))}</span><span className={v4.wd}>{WD[weekday(day) - 1]}</span>
     {tag && <span className={v4.tag + (tag === '내일' ? ' ' + v4.soft : '')}>{tag}</span>}
-    {filled ? <span className={v4.meta}>{day === today ? '남은 일 ' + open + '개' : open ? open + '개' : '다 끝냄'}</span> : <span className={v4.tmpn}>이 날은 비어 있습니다</span>}</>;
+    {filled ? <span className={v4.meta}>{day === today ? '남은 일 ' + open + '개' : open ? open + '개' : '다 끝냄'}</span> : <span className={v4.tmpn}>이 날은 비어 있습니다</span>}
+    {/* K3: with a folder filter, what is written here goes into that folder. */}
+    {folder && writing === day && <span className={cal.into} data-v12-into="">{folder.title}</span>}</>;
   const periodHead = (label: string, count: number) => <><span className={v4.lb}>{label}</span><span className={v4.meta}>{count}개</span></>;
   return <div className={cal.wrap} data-v12-calendar="month">
     <section className={styles.panel} data-tu-pane="" aria-label="달력" style={{ flex: 'none' }}>
@@ -175,8 +179,8 @@ export function CalendarV12({ day, today, select, tasks, folders, blocks, render
             <TuLineList key={day + '/' + (scope ?? '')} store={store} ids={roots.map(line => line.task.id)}
               place={{ do_unit: 'day', do_date: day, folder_id: scope, parent_id: null }} showBlank createDone={day} onMenu={actions.openMenu}/></div>
         </div></> :
-        (filled || writing === day) && render(dayBlock, { folderId: scope, showBlank: true, v4: { head, headClass: v4.dh + (day === today ? ' ' + v4.today : '') + (filled ? '' : ' ' + v4.tmpd),
-          onHead: () => { if (filled) blankOf(day)?.focus(); else pick(day); }, foldDone: true, foldClass: v4.donef, sectionClass: v4.section } })}
+        (filled || writing === day) && <CalendarWriteDay.Provider value={day}>{render(dayBlock, { folderId: scope, showBlank: true, v4: { head, headClass: v4.dh + (day === today ? ' ' + v4.today : '') + (filled ? '' : ' ' + v4.tmpd),
+          onHead: () => { if (filled) blankOf(day)?.focus(); else pick(day); }, foldDone: true, foldClass: v4.donef, sectionClass: v4.section } })}</CalendarWriteDay.Provider>}
       {!past && writing !== day && weekCount + monthCount > 0 && <>
         <button type="button" className={cal.period} aria-expanded={periodOpen} data-v12-period="" onClick={() => setPeriodOpen(!periodOpen)}>
           <span>{weekCount > 0 && <>{weekLabel} <b>{weekCount}</b></>}{weekCount > 0 && monthCount > 0 && ' · '}{monthCount > 0 && <>{monthLabel} <b>{monthCount}</b></>}</span>

@@ -42,6 +42,7 @@
 .cells .corner { position: absolute; top: 3px; right: 5px; }
 .unfold { align-self: flex-end; margin: 0 12px 4px; min-height: 32px; padding: 0 4px; border: 0; background: none; font: inherit; font-size: 12.5px; color: var(--v4-ink3); }
 
+.into { margin-left: 8px; flex: none; font-size: 12px; font-weight: 700; color: var(--v4-accd); background: var(--v4-accbg); border-radius: 6px; padding: 2px 8px; }
 .dayPanel { border-top: 1px solid var(--v4-line); margin-top: 2px; }
 .pastHint { display: flex; align-items: center; gap: 6px; min-height: 34px; margin: 6px 16px 4px; padding: 0 4px 0 12px; border-radius: 10px;
   background: var(--v4-accbg); color: var(--v4-accd); font-size: 13px; }
