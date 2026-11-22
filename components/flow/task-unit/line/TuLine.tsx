@@ -19,6 +19,7 @@ import type { TuRepeatDraft } from '../../../../lib/flow/task-unit/model/stage3'
 import { RuleEditor } from '../repeat/RuleEditor';
 import styles from './TuLine.module.css';
 import v4 from '../today/TuTodayV4.module.css';
+import { revealLine } from '../today/reveal';
 
 /** The line whose edit ended last, and when (today-v4: a … menu opened from a line being written). */
 export const lastEditEnd = { id: '', at: 0 };
@@ -32,7 +33,7 @@ export function followLine(id: string, unit: string, date: string | null, text?:
   const at = '[data-tu-place][data-tu-unit="' + unit + '"][data-tu-date="' + (date ?? '') + '"] ' + sel;
   const until = performance.now() + 1500;
   const take = (t: HTMLTextAreaElement) => { if (document.activeElement === t) return; if (text !== undefined && t.value !== text) { t.value = text; fitText(t); }
-    t.focus({preventScroll: true}); t.setSelectionRange(t.value.length, t.value.length); t.scrollIntoView({block: 'nearest'}); };
+    t.focus({preventScroll: true}); t.setSelectionRange(t.value.length, t.value.length); revealLine(t); };
   const step = () => {
     const a = document.activeElement;
     if (a && a !== document.body && !(a instanceof HTMLTextAreaElement && a.dataset.tuTitle === id) && a.tagName !== 'BUTTON') return;

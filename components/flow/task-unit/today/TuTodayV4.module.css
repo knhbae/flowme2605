@@ -321,3 +321,17 @@
 .root .hintToast > button:first-of-type { color: var(--v4-accbg); }
 @media (min-width: 700px) { .hintToast { left: auto; width: 360px; bottom: 24px; } }
 .root .ls > button[data-dim] { opacity: .45; }
+
+/* ---------- p2: real-phone fixes ---------- */
+/* The app frame is pinned to the viewport: whatever the content height or how far the document itself scrolls
+   (Samsung Internet's toolbar, a short past-days page), the tab bar stays at the bottom edge. Lists scroll inside. */
+.root :global([data-tu-workspace]) { position: fixed; inset: 0; width: auto; height: auto; max-width: none; overflow: hidden; }
+.root :global([data-tu-scroll]), .pastView { overscroll-behavior-y: contain; }
+/* The browser's own scroll-to-focus keeps clear of the pinned day header and the chip bar. */
+.root :global([data-tu-scroll="days"]) { scroll-padding-top: 68px; scroll-padding-bottom: 72px; }
+/* 150% text: the top row never wraps; the title area gives way first, 되돌리기 and 메뉴 stay whole. */
+.r1 { flex-wrap: nowrap; }
+.title { flex: 0 1 auto; min-width: 1.5em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.mon { flex: 0 1 auto; min-width: 0; overflow: hidden; white-space: nowrap; }
+.r1 > .odb { flex: 0 1 auto; min-width: 0; overflow: hidden; }
+.rt { flex: none; overflow: visible; }

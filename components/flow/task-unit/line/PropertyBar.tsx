@@ -4,6 +4,7 @@ import { DateSheet } from './DateSheet';
 import { addDays, localToday } from '../../../../lib/flow/task-unit/compute/dates';
 import { usePreview } from '../today/preview-context';
 import v4 from '../today/TuTodayV4.module.css';
+import { watchReveal } from '../today/reveal';
 import { FolderSheet } from './FolderSheet';
 import styles from './PropertyBar.module.css';
 
@@ -68,30 +69,11 @@ export function PropertyBar({when, due, folderId, folders, onDay, onDue, onFolde
     viewport.addEventListener('scroll', follow);
     return () => { viewport.removeEventListener('resize', follow); viewport.removeEventListener('scroll', follow); };
   }, []);
-  // today-v4 (review fix 1): the line being written stays visible above the chip bar and the keyboard, with one row
-  // of room. Re-checked when the keyboard resizes the visual viewport, when focus moves to another line (Enter), and
-  // after the keyboard animation (iOS has no scrollend), never per keystroke.
+  // today-v4: the line being written stays fully inside the visible band (under the pinned day header, above this
+  // bar and the keyboard), by geometry, re-checked on keyboard resizes, focus moves and the browser's own scrolling.
   useEffect(() => {
     if (!preview) return;
-    const viewport = window.visualViewport;
-    let frame = 0;
-    const reveal = () => { cancelAnimationFrame(frame); frame = requestAnimationFrame(() => {
-      const field = document.activeElement;
-      if (!(field instanceof HTMLTextAreaElement) || !bar.current) return;
-      let view = field.parentElement;
-      while (view && !(view.scrollHeight > view.clientHeight && /auto|scroll/.test(getComputedStyle(view).overflowY))) view = view.parentElement;
-      if (!view) return;
-      const r = field.getBoundingClientRect(), room = 46;
-      const bottom = Math.min(bar.current.getBoundingClientRect().top, viewport ? viewport.offsetTop + viewport.height : innerHeight);
-      const top = view.getBoundingClientRect().top + 56; // under a pinned day header
-      if (r.bottom + room > bottom) view.scrollTop += r.bottom + room - bottom;
-      else if (r.top < top) view.scrollTop -= top - r.top;
-    }); };
-    reveal();
-    const timers = [setTimeout(reveal, 350), setTimeout(reveal, 800)];
-    viewport?.addEventListener('resize', reveal);
-    document.addEventListener('focusin', reveal);
-    return () => { cancelAnimationFrame(frame); timers.forEach(clearTimeout); viewport?.removeEventListener('resize', reveal); document.removeEventListener('focusin', reveal); };
+    return watchReveal(() => document.activeElement instanceof HTMLTextAreaElement ? document.activeElement : null);
   }, [preview]);
   const keepFocus = (event: SyntheticEvent) => {
     if (event.target instanceof Element && event.target.closest('button')) event.preventDefault();

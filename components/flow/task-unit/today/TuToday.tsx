@@ -35,6 +35,7 @@ import { upcomingFlows,pausedFolders,visibleTasks } from '../flows/run-model';
 import { preserveAnchor, scrollToDay } from './scroll-anchor';
 import { V4Days } from './V4Days';
 import { PastDays } from './PastDays';
+import { revealLine } from './reveal';
 import { PreviewContext } from './preview-context';
 import styles from './TuToday.module.css';
 import v4 from './TuTodayV4.module.css';
@@ -69,6 +70,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
   const syncNotice=useSyncExternalStore(store.subscribeStatus,store.getSyncNotice,store.getSyncNotice);
   const actions=useTaskActions();
   const [today,setToday]=useState(localToday),[range,setRange]=useState(()=>todayWindow(today));
+  const shownToday=useRef(today);shownToday.current=today;
   const [tab,setTab]=useState<Tab>('today'),[day,setDay]=useState(today),[viewDay,setViewDay]=useState(today);
   const [folderId,setFolderId]=useState<string|null>(null),[panel,setPanel]=useState<Panel|null>(null);
   const [pin,setPin]=useState<Pin|null>(null),[conflictId,setConflictId]=useState<string|null>(null);
@@ -139,18 +141,32 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
   },[]);
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout>;
+    // today-v4: while a line is being written, a new day waits until writing ends (the writing lock); timers sleep in
+    // the background, so coming back (focus, pageshow) also recomputes today.
+    // Lines added under the shown day after it ended (Enter carried on across midnight) are offered to move to today.
+    let waiting=false,snap:{day:string;ids:Set<string>}|null=null;
+    const dayRoots=(day:string)=>store.getTasks().filter(t=>!t.deleted_at && !t.parent_id && t.do_unit==='day' && t.do_date===day).map(t=>t.id);
+    const writingNow=()=>preview && (()=>{const a=document.activeElement;return (a instanceof HTMLTextAreaElement || a instanceof HTMLInputElement) && !!a.closest('[data-tu-workspace]');})();
+    const after=()=>{setTimeout(()=>{if(writingNow())return;waiting=false;document.removeEventListener('focusout',after);
+      const s=snap;snap=null;update();
+      if(s && localToday()!==s.day){const fresh=dayRoots(s.day).filter(id=>!s.ids.has(id));if(fresh.length)setLateLines({day:s.day,ids:fresh});}},350);};
+    const gated=()=>{if(writingNow()){if(!waiting){waiting=true;const day=shownToday.current;snap={day,ids:new Set(dayRoots(day))};document.addEventListener('focusout',after);}return;}update();};
     const update = () => {
       clearTimeout(timer);
       const current = new Date();
       setToday(localToday(current));
       const midnight = new Date(current);
       midnight.setHours(24,0,0,0);
-      timer = setTimeout(update, Math.max(1,midnight.getTime() - current.getTime()));
+      timer = setTimeout(gated, Math.max(1,midnight.getTime() - current.getTime()));
     };
-    const visible = () => { if (document.visibilityState === 'visible') update(); };
+    const visible = () => { if (document.visibilityState === 'visible') gated(); };
     update(); document.addEventListener('visibilitychange', visible);
-    return () => { clearTimeout(timer); document.removeEventListener('visibilitychange',visible); };
-  }, []);
+    if(!preview)return () => { clearTimeout(timer); document.removeEventListener('visibilitychange',visible); };
+    const back=()=>{if(document.visibilityState==='visible')gated();};
+    window.addEventListener('focus',back);window.addEventListener('pageshow',back);
+    return () => { clearTimeout(timer); document.removeEventListener('visibilitychange',visible);
+      window.removeEventListener('focus',back);window.removeEventListener('pageshow',back);document.removeEventListener('focusout',after); };
+  }, [preview]);
 
   useEffect(()=>{setRange(old=>today<old.from || today>old.to?todayWindow(today):old);},[today]);
   const display=useMemo(()=>pin?tasks.map(row=>row.id===pin.id?{...row,...pin.group,sort_key:pin.sort_key??row.sort_key}:row):tasks,[tasks,pin]);
@@ -243,7 +259,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     if(tab==='folders' && folderId){
       const all=app.current?.querySelectorAll<HTMLTextAreaElement>('[data-tu-place][data-tu-unit="day"][data-tu-date="'+today+'"][data-tu-folder-id="'+CSS.escape(folderId)+'"][data-tu-parent-id=""] textarea[data-tu-blank="true"]');
       const field=all?.[all.length-1];
-      if(field){field.focus();field.scrollIntoView({block:'nearest'});return;}
+      if(field){field.focus({preventScroll:true});revealLine(field);return;}
     }
     flushSync(()=>{setSheet(null);setSettings(false);setPanel(null);setPast(false);setCompact(false);setTab('today');setV4Past(null);setAnchor(today);setViewDay(today);
       setRange(old=>today<old.from || today>old.to?todayWindow(today):old);});
@@ -371,7 +387,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.3-5.6"/><path d="M4 4v4h4"/><path d="M12 8v4l3 2"/></svg>
             <span>지난 날 보기 ›</span></button>}
           {preview?<V4Days today={today} start={v4Past && v4Past<today?v4Past:today} end={v4End} repeatEnd={range.to} control={v4Write} blocks={projected} render={render} due={foldDue}
-            onLateLines={(day,ids)=>setLateLines({day,ids})}
+
             repeats={repeats} occurrences={occurrences} paused={paused} memoDays={memosByDay} remainingToday={remainingToday} pinned={anchor}
             dayOptions={date=>({history:history.get(date),before:date===today&&nextFlows.length>0?<FlowHints rows={nextFlows} go={go}/>:null})}/>:
           fixedDays.map(date=><Fragment key={date}>{(['year','month','week'] as const).filter(unit=>periodStart(unit,date)===date).map(unit=>

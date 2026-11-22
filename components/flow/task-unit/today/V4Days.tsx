@@ -11,6 +11,7 @@ import type { TuTask, TuUnit } from '../../../../lib/flow/task-unit/model/types'
 import { projectRepeats } from '../../../../lib/flow/task-unit/repeat/projection';
 import type { BlockOptions, RenderBlock } from './DayBlock';
 import v4 from './TuTodayV4.module.css';
+import { revealLine } from './reveal';
 
 const WEEKDAY = '월화수목금토일';
 type Props = {
@@ -25,8 +26,7 @@ type Props = {
   control?: MutableRefObject<((key: string) => void) | null>;
   /** Open tasks with no do-date (or another one) due this week / later this month, shown as 마감 in the folded row. */
   due?: { week: readonly TuTask[]; month: readonly TuTask[] };
-  /** Called once writing ends after midnight, with the lines that were added under the old day meanwhile. */
-  onLateLines?: (day: string, ids: string[]) => void;
+
   dayOptions: (date: string) => Pick<BlockOptions, 'history' | 'before'>;
 };
 const openRoots = (block: TuDayBlock) => block.unfiled.filter(l => !l.depth && l.task.status === 'open').length +
@@ -110,7 +110,7 @@ function useSettledHeader() {
     return () => { clearTimeout(timer); view.removeEventListener('scrollend', fix); view.removeEventListener('scroll', later); };
   }, []);
 }
-export function V4Days({ today, start: requestedStart, end: requestedEnd, repeatEnd, blocks, render, repeats, occurrences, paused, memoDays, remainingToday, dayOptions, pinned, control, due, onLateLines }: Props) {
+export function V4Days({ today, start: requestedStart, end: requestedEnd, repeatEnd, blocks, render, repeats, occurrences, paused, memoDays, remainingToday, dayOptions, pinned, control, due }: Props) {
   // Today and tomorrow are always in the list, even after a jump to a far earlier day.
   const end = requestedEnd < addDays(today, 1) ? addDays(today, 1) : requestedEnd;
   // A block that holds focus or an active IME composition is "live". Nothing (midnight, a closing write line, a moving
@@ -164,20 +164,7 @@ export function V4Days({ today, start: requestedStart, end: requestedEnd, repeat
   const L = frozen.current;
   const rows = L.rows;
   const tomorrowOf = addDays(L.today, 1);
-  // Writing carried on across midnight: remember the old day's lines at that moment; when writing ends, the lines
-  // added since are reported (they were saved under the old day, as typed; the person may move them to today).
-  const dayRoots = (day: string) => { const b = getBlock(blocks, 'day', day);
-    return b.unfiled.concat(b.folders.flatMap(g => g.lines)).filter(l => !l.depth).map(l => l.task.id); };
-  const midnight = useRef<{ day: string; ids: Set<string> } | null>(null);
-  if (liveMark && L.today !== today && !midnight.current) midnight.current = { day: L.today, ids: new Set(dayRoots(L.today)) };
-  const lateRef = useRef(onLateLines); lateRef.current = onLateLines;
-  const rootsRef = useRef(dayRoots); rootsRef.current = dayRoots;
-  useEffect(() => {
-    if (liveMark || !midnight.current) return;
-    const m = midnight.current; midnight.current = null;
-    const fresh = rootsRef.current(m.day).filter(id => !m.ids.has(id));
-    if (fresh.length) lateRef.current?.(m.day, fresh);
-  }, [liveMark]);
+
   useSettledHeader();
   // When rows are added, merged or dropped, keep the row the person is looking at where it was (B5, midnight).
   // The DOM still shows the previous rows while this renders, so the anchors come from what is on screen now.
@@ -210,7 +197,7 @@ export function V4Days({ today, start: requestedStart, end: requestedEnd, repeat
     flushSync(() => setWriting(key));
     // The block's own top-level write line (never a subtask's or a folder group's blank line).
     const target = () => { const all = document.querySelector('[data-tu-v4-block="' + key + '"]')?.querySelectorAll<HTMLTextAreaElement>('[data-tu-place][data-tu-parent-id=""][data-tu-folder-id=""] textarea[data-tu-blank="true"]'); return all?.[all.length - 1]; };
-    const put = () => { const t = target(); if (!t) return; t.focus({ preventScroll: true }); t.scrollIntoView({ block: 'nearest' }); };
+    const put = () => { const t = target(); if (!t) return; t.focus({ preventScroll: true }); revealLine(t); };
     put();
     // Only right after the tap, and only until the person presses anything else: their next tap must win.
     const until = performance.now() + 300;
