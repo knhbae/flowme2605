@@ -10,7 +10,7 @@ import { FolderRepeats } from '../repeat/RepeatList';
 import type { RenderBlock } from '../today/DayBlock';
 import { useTaskActions } from '../actions/TaskActions';
 import { FolderForm } from './FolderForm';
-import { useFlows } from '../flows/FlowContext';
+import { useFlows, type FlowAccess } from '../flows/FlowContext';
 import { FolderIcon, folderColors } from './FolderIcon';
 import styles from '../today/TuToday.module.css';
 import { flushSync } from 'react-dom';
@@ -61,6 +61,28 @@ function sourceLink(folder:TuFolder) {
   const url=source.url??source.source_url;
   if(typeof url!=='string')return null;
   try {const parsed=new URL(url);return ['https:','http:'].includes(parsed.protocol)?parsed.href:null;}catch{return null;}
+}
+/**
+ * today-v4 (V11-6): the folder menu sheet. 고치기 · 내보내기 · Flow로 내기 (the existing draft flow, kept for the
+ * "my records → Flow" PoC) · 가져온 Flow 옵션 · 날짜 골라 쓰기, then 지우기 in red. No hooks, so it can be checked as is.
+ */
+export function FolderMenuSheet({title,folderId,readOnly,imported,flows,edit,exportFolder,pickDate,remove,close}:{
+  title:string;folderId:string;readOnly:boolean;imported:boolean;flows:Pick<FlowAccess,'startDraft'|'openRun'>|null;
+  edit:()=>void;exportFolder?:(id:string)=>void;pickDate:()=>void;remove:()=>void;close:()=>void;
+}){
+  const act=(run:()=>void)=>()=>{close();run();};
+  return <div className={styles.overlay} onClick={close}><section className={styles.sheet+' '+v4.menu} role="dialog" aria-modal="true"
+    aria-label="폴더 메뉴" data-v4-folder-menu="" onClick={e=>e.stopPropagation()}>
+    <div className={v4.menuTop}><h2>폴더 메뉴 · {title}</h2><button type="button" onClick={close}>닫기</button></div>
+    <div className={v4.ls}>
+      <button type="button" disabled={readOnly} onClick={act(edit)}>고치기</button>
+      {exportFolder && <button type="button" onClick={act(()=>exportFolder(folderId))}>내보내기</button>}
+      {flows && <button type="button" disabled={readOnly} data-v4-flow-draft="" onClick={act(()=>flows.startDraft(folderId))}>Flow로 내기</button>}
+      {flows && imported && <button type="button" disabled={readOnly} onClick={act(()=>flows.openRun(folderId))}>가져온 Flow 옵션</button>}
+      <button type="button" disabled={readOnly} onClick={act(pickDate)}>날짜 골라 쓰기</button>
+    </div>
+    <div className={v4.ls+' '+v4.del}><button type="button" disabled={readOnly} onClick={act(remove)}>지우기</button></div>
+  </section></div>;
 }
 function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,remove,exportFolder}:Props & {folder:TuFolder;edit:()=>void;remove:(withTasks:boolean)=>void}) {
   const [extras,setExtras]=useState<TuWhen[]>([]), [past,setPast]=useState(false), [datePicker,setDatePicker]=useState(false);
@@ -153,18 +175,9 @@ function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,re
         {flows&&imported && <div className={v4.fps}><button type="button" disabled={store.readOnly} aria-label={anchorLabel+'. 기준일 바꾸기'}
           onClick={()=>flows.openRun(folder.id,'anchor')}>{anchorLabel}</button>{run?.pausedAt||folder.ext.flow_paused_at?' · 잠시 멈춤':''}</div>}
       </header>
-      {menu && <div className={styles.overlay} onClick={()=>setMenu(false)}><section className={styles.sheet+' '+v4.menu} role="dialog" aria-modal="true"
-        aria-label="폴더 메뉴" data-v4-folder-menu="" onClick={e=>e.stopPropagation()}>
-        <div className={v4.menuTop}><h2>폴더 메뉴 · {folder.title}</h2><button type="button" onClick={()=>setMenu(false)}>닫기</button></div>
-        <div className={v4.ls}>
-          <button type="button" disabled={store.readOnly} onClick={()=>{setMenu(false);edit();}}>고치기</button>
-          {exportFolder && <button type="button" onClick={()=>{setMenu(false);exportFolder(folder.id);}}>내보내기</button>}
-          {flows && <button type="button" disabled={store.readOnly} onClick={()=>{setMenu(false);flows.startDraft(folder.id);}}>Flow로 내기</button>}
-          {flows && imported && <button type="button" disabled={store.readOnly} onClick={()=>{setMenu(false);flows.openRun(folder.id);}}>가져온 Flow 옵션</button>}
-          <button type="button" disabled={store.readOnly} onClick={()=>{setMenu(false);setDatePicker(true);}}>날짜 골라 쓰기</button>
-        </div>
-        <div className={v4.ls+' '+v4.del}><button type="button" disabled={store.readOnly} onClick={()=>{setMenu(false);if(summary.rows.length)setDeleting(true);else void remove(false);}}>지우기</button></div>
-      </section></div>}
+      {menu && <FolderMenuSheet title={folder.title} folderId={folder.id} readOnly={store.readOnly} imported={imported} flows={flows}
+        edit={edit} exportFolder={exportFolder} pickDate={()=>setDatePicker(true)} close={()=>setMenu(false)}
+        remove={()=>{if(summary.rows.length)setDeleting(true);else void remove(false);}}/>}
       {datePicker && <DateSheet value={day} when={{do_date:day,do_unit:'day',do_time:null}} chooseWhen={choose}/>}
       {deleting && <div className={styles.overlay}><section className={styles.sheet} role="dialog" aria-label="폴더 지우기"><h2>폴더 안의 할 일은 어떻게 할까요?</h2>
         <button type="button" onClick={()=>void remove(false)}>할 일은 폴더 없이 남기기</button><button type="button" onClick={()=>void remove(true)}>할 일도 같이 지우기</button>
