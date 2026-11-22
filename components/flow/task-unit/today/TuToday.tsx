@@ -144,7 +144,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
   const [sideAsk,setSideAsk]=useState<SideView>('calendar'),[calDay,setCalDay]=useState<string|null>(null);
   const [temp,setTemp]=useState<{date:string;n:number}|null>(null),[unpin,setUnpin]=useState<string|null>(null);
   // V11-5: "+ 새 폴더" lives in the folder tab's top bar; FoldersView opens its form when this counts up.
-  const [newFolder,setNewFolder]=useState(0);
+  const [newFolder,setNewFolder]=useState(0),[folderMenu,setFolderMenu]=useState(0);
   useEffect(()=>{
     if(!preview)return;
     const check=()=>setTimeout(()=>{const a=document.activeElement;setTyping(!!a && (a instanceof HTMLTextAreaElement || a instanceof HTMLInputElement) && !!app.current?.contains(a));},0);
@@ -287,7 +287,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
       initialized.current=true;}
   },[tab,anchor,past]);
   // A day picked on the wide screens' calendar: scrolled to, and an empty one from today on opens a write line (V10-11).
-  function pickDay(date:string){jump(date);setTemp(old=>({date,n:(old?.n??0)+1}));}
+  function pickDay(date:string){jump(date);setCalDay(date);setTemp(old=>({date,n:(old?.n??0)+1}));}
   function navigate(next:Tab) {
     actions.closeDetail();
     if(next==='today'){jump(today);return;}
@@ -397,11 +397,13 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
         <div className={v4.pastTitle2}><h1>지난 날</h1><span>어제까지 끝낸 일 {pastDone}개</span></div>
       </header>:preview?<header className={v4.top+(compact && tab==='today'?' '+v4.cmp:'')} data-v4-top={compact && tab==='today'?'compact':'full'}>
         <div className={v4.r1}>
-          <button type="button" className={v4.title} onClick={()=>navigate(tab)}>{tabs[tab]}</button>
+          {tab==='folders' && folderId?<button type="button" className={v4.back} onClick={()=>openFolder(null)}>‹ 폴더</button>:
+          <button type="button" className={v4.title} onClick={()=>navigate(tab)}>{tabs[tab]}</button>}
           {tab==='today' && <span className={v4.mon}>· {Number(viewDay.slice(5,7))}월</span>}
           {tab==='today' && (compact || wide) && overdueBadge()}
           <div className={v4.rt}><div className={v4.save}><SaveBadge store={store} open={saveOpen} setOpen={setSaveOpen}/></div>
             <button type="button" disabled={store.readOnly} onClick={()=>void store.undo()}>되돌리기</button>
+            {tab==='folders' && folderId && <button type="button" className={v4.fmenu} aria-haspopup="dialog" data-v4-folder-menu-open="" onClick={()=>setFolderMenu(n=>n+1)}>⋯ 폴더 메뉴</button>}
             {tab==='folders' && !folderId && <button type="button" className={v4.addbtn2} data-v4-new-folder="" disabled={store.readOnly} onClick={()=>setNewFolder(n=>n+1)}>+ 새 폴더</button>}
             {!wide && !(tab==='folders' && folderId) && <button type="button" onClick={()=>setSettings(true)}>메뉴</button>}
             {desktop && <button type="button" className={v4.addbtn} data-v4-add="" disabled={store.readOnly} onClick={writeNew}>+ 할 일</button>}</div>
@@ -442,7 +444,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
               showGroupMove:true,history:history.get(date),before:date===today&&nextFlows.length>0?<FlowHints rows={nextFlows} go={go}/>:null})}</Fragment>)}
         </div></>}
       {tab==='calendar' && <CalendarView {...{day,today,tasks,occurrences}} folders={calendarFolders} repeats={allRepeats} hiddenFolders={paused} select={setDay} blocks={projected} render={render}/>}
-      {tab==='folders' && <FoldersView newFolder={preview?newFolder:undefined} exportFolder={id=>openExport({kind:'folder',folderId:id})} search={()=>setSheet('search')} {...{store,folders,wide}} tasks={allTasks} day={today} blocks={native} selected={folderId} open={openFolder} render={render}/>}
+      {tab==='folders' && <FoldersView newFolder={preview?newFolder:undefined} folderMenu={preview?folderMenu:undefined} exportFolder={id=>openExport({kind:'folder',folderId:id})} search={()=>setSheet('search')} {...{store,folders,wide}} tasks={allTasks} day={today} blocks={native} selected={folderId} open={openFolder} render={render}/>}
     </div>
     {preview && wide?sideShown(desktop?'pc':'tablet',tab,actions.detail) && <aside className={styles.rightPane+' '+v4.side} data-tu-pane="" data-v4-side={sideNow} aria-label="달력과 자세히">
       {/* [달력 | 자세히] (V10-8/V10-10): the same on tablet and PC; 자세히 swaps in here, with no close button. */}

@@ -23,8 +23,8 @@ import v4 from '../today/TuTodayV4.module.css';
 
 type Props={store:TuStore; folders:readonly TuFolder[];tasks:readonly TuTask[];day:string;blocks:TaskBlocks;
   selected:string|null;open:(id:string|null)=>void;render:RenderBlock;wide:boolean;search:()=>void;exportFolder?:(id:string)=>void;
-  /** today-v4: counts up when the top bar's "+ 새 폴더" is pressed. */
-  newFolder?:number};
+  /** today-v4: count up when the top bar's "+ 새 폴더" / "⋯ 폴더 메뉴" is pressed (only a change after mount acts). */
+  newFolder?:number;folderMenu?:number};
 function folderPath(folder:TuFolder,folders:readonly TuFolder[]) {
   const parent=folder.parent_id && folders.find(other=>other.id===folder.parent_id && !other.deleted_at);
   return (parent?parent.title+' › ':'')+folder.title;
@@ -84,13 +84,15 @@ export function FolderMenuSheet({title,folderId,readOnly,imported,flows,edit,exp
     <div className={v4.ls+' '+v4.del}><button type="button" disabled={readOnly} onClick={act(remove)}>지우기</button></div>
   </section></div>;
 }
-function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,remove,exportFolder}:Props & {folder:TuFolder;edit:()=>void;remove:(withTasks:boolean)=>void}) {
+function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,remove,exportFolder,folderMenu}:Props & {folder:TuFolder;edit:()=>void;remove:(withTasks:boolean)=>void}) {
   const [extras,setExtras]=useState<TuWhen[]>([]), [past,setPast]=useState(false), [datePicker,setDatePicker]=useState(false);
   const [deleting,setDeleting]=useState(false);
   const detail=useRef<HTMLElement>(null), initial=useRef(false);
   // today-v4 (V11-6): the folder menu sheet and the block whose write line was opened from its header.
   const preview=usePreview();
   const [menu,setMenu]=useState(false),[writing,setWriting]=useState<string|null>(null);
+  const menuAsked=useRef(folderMenu);
+  useEffect(()=>{if(folderMenu!==menuAsked.current){menuAsked.current=folderMenu;setMenu(true);}},[folderMenu]);
   const flows=useFlows();
   const run=flows?.imports.find(i=>i.folderId===folder.id&&!i.undone);
   const {date:end,name:endName,imported}=folderTiming(folder,run);
@@ -163,8 +165,6 @@ function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,re
     const memo=typeof folder.ext.memo==='string'?folder.ext.memo:'';
     return <section className={styles.folderDetail+' '+v4.fpage} ref={detail} data-tu-pane="" aria-label={folder.title} data-v4-folder-page="">
       <header className={v4.fph}>
-        <div className={v4.fpr1}><button type="button" className={v4.back} onClick={()=>open(null)}>‹ 폴더</button>
-          <button type="button" className={v4.fmenu} aria-haspopup="dialog" onClick={()=>setMenu(true)}>⋯ 폴더 메뉴</button></div>
         <div className={v4.fpt}><h2>{folderPath(folder,folders)}</h2>
           {!!folder.source && <span className={v4.ftg}>{authorDeleted?'작성자가 지운 Flow':'가져온 Flow'}</span>}</div>
         {memo && <p className={v4.fpmemo}>{memo}</p>}
@@ -250,7 +250,9 @@ export function FoldersView(props:Props) {
       Number(b.item.pinned)-Number(a.item.pinned) || (sort==='이름'?a.item.title.localeCompare(b.item.title,'ko'):sort==='최근 고침'?b.item.updated_at.localeCompare(a.item.updated_at):a.item.sort_key.localeCompare(b.item.sort_key)));
   },[folders,tasks,day,sort,imports]);
   useEffect(()=>{if(selected && !folder)open(null);},[selected,folder,open]);
-  useEffect(()=>{if(newFolder)setForm('new');},[newFolder]);
+  // Only a press after this view mounted opens the form (the count survives tab switches).
+  const newAsked=useRef(newFolder);
+  useEffect(()=>{if(newFolder!==newAsked.current){newAsked.current=newFolder;setForm('new');}},[newFolder]);
   function card({item,endName,summary}:typeof list[number]) {
     if(preview){
       // V11-5: "밀린 일 n · 이번 주 n" (an imported Flow: a thin bar with done/total), then "다음 제목 (날짜)" with 밀림.

@@ -506,3 +506,12 @@
 .root .pastf { display: flex; align-items: center; justify-content: space-between; width: calc(100% - 12px); min-height: 46px; margin: 4px 6px 6px; padding: 0 14px;
   border-radius: var(--v4-box-r); background: var(--v4-field); font-size: 14px; color: var(--v4-ink2); text-align: start; }
 .pastf b { color: var(--v4-ink); }
+
+/* Browser-pass fixes (tablet/PC, folder page) */
+.root .menu { word-break: keep-all; }
+.root .pop .qd > button { white-space: nowrap; font-size: 13.5px; padding-inline: 4px; }
+.root .rt > .fmenu { min-height: 44px; padding: 0 6px; font-size: 14px; color: var(--v4-ink2); }
+.root .fph { padding-top: 4px; }
+/* 자세히 in the right column: its ⋯ sits on the [달력 | 자세히] row instead of a row of its own. */
+.root .dpane .dhead { position: absolute; top: -46px; right: 6px; z-index: 2; min-height: 44px; padding: 0; background: none; }
+.root .dpane .dbody { padding-top: 0; }
