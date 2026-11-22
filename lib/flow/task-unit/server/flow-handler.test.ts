@@ -92,6 +92,26 @@ test('stage6 import commits folder, dated roots, child, repeat and connection to
   const file=memoryBackupV2(b,new MemoryMigration(db,new Map()),stamp);assert.ok(isBackupDocument(file,b));assert.equal(Object.keys(file.tables).length,15);
   assert.equal(file.tables.tu_flow_imports_v1.length,1);assert.equal(file.tables.tu_flows_v1.length,0);
 });
+test('flow-import-v1: changing the anchor keeps hand-moved tasks unless "모두 다시 계산" (all) is chosen; done tasks never move',()=>{
+  const {db,op,run,publish,take}=fixture();publish();
+  const res=run(b,take()),i=res.imports[0];
+  const rows=()=>db.flowSnapshot(b).tasks,byTitle=(t:string)=>rows().find(r=>r.title===t)!;
+  const moved=byTitle(draft.steps[1].title),done=byTitle(draft.steps[3].title);
+  assert.equal(op(b,{kind:'task.move',id:moved.id,opId:newOpId(),base:moved.seq,at:stamp,today,to:{do_unit:'day',do_date:'2026-12-11',do_time:null},sort_key:moved.sort_key}).result,'applied');
+  assert.equal(byTitle(draft.steps[1].title).moved_by_hand,true);
+  assert.equal(op(b,{kind:'task.set',group:'done',id:done.id,opId:newOpId(),base:done.seq,at:stamp,value:{status:'done',percent:100,done_on:today}}).result,'applied');
+  const kept=run(b,{kind:'import.anchor',importId:i.id,base:db.flowSnapshot(b).imports[0].seq,anchor:'2026-12-20',today});
+  assert.equal(byTitle(draft.steps[1].title).do_date,'2026-12-11','hand-moved task stays');
+  assert.equal(byTitle(draft.steps[0].title).do_date,'2026-12-12','the rest moves (-8 days)');
+  assert.equal(byTitle(draft.steps[3].title).do_date,'2026-12-15','a done task keeps its day');
+  const all=run(b,{kind:'import.anchor',importId:i.id,base:kept.imports[0].seq,anchor:'2026-12-22',today,all:true});
+  assert.equal(byTitle(draft.steps[1].title).do_date,'2026-12-17','re-placed from the anchor (-5 days)');
+  assert.equal(byTitle(draft.steps[1].title).moved_by_hand,false);
+  assert.equal(byTitle(draft.steps[3].title).do_date,'2026-12-15');
+  assert.ok((all.affected??0)>(kept.affected??0));
+  assert.throws(()=>run(b,{kind:'import.anchor',importId:i.id,base:all.imports[0].seq,anchor:'2026-12-22',today,all:false}),/invalid/);
+  assert.throws(()=>run(b,{kind:'import.pause',importId:i.id,base:all.imports[0].seq,all:true}),/invalid/);
+});
 test('stage6 undated repeat keeps the rule, promotes on anchor and late undo protects a new child, day history and folder notes',()=>{
   const {db,op,run,publish,take}=fixture();publish();
   const res=run(b,take(null)),i=res.imports[0];let rows=db.flowSnapshot(b);

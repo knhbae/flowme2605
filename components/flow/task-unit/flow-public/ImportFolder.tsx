@@ -7,6 +7,9 @@ import type { FlowImport,FlowReply,FlowState,FlowWrite } from '../../../../lib/f
 import type { PrivateCall } from './Access';
 import { nextFolderName,visibleDate } from './choices';
 import { PastSteps } from './PastSteps';
+import { rememberedPreview } from '../../../../lib/flow/task-unit/compute/today-v4';
+import { readAnchorName, saveAnchorName, suggestedAnchorName } from './anchor-name';
+import { ImportV12 } from './ImportV12';
 
 function stateOf(reply:unknown):FlowState {
   const result=reply as FlowReply|undefined;
@@ -64,6 +67,10 @@ export function ImportFolder({owner,flow,choice,today,call,onChange,carried,onDo
   const [undone,setUndone]=useState<{affected:number;kept:number}|null>(null);
   const job=useRef<AbortController|null>(null),locked=useRef(false);
   const started=useRef(choice);
+  // flow-import-v1: preview accounts (the device copy of the account's preview flag) get the new form.
+  const [preview]=useState(()=>typeof window!=='undefined'&&rememberedPreview(window.localStorage,owner));
+  const [anchorName,setAnchorNameState]=useState(()=>(typeof window!=='undefined'&&readAnchorName(window.localStorage,flow.flowId))||suggestedAnchorName(flow));
+  const setAnchorName=(n:string)=>{setAnchorNameState(n);if(typeof window!=='undefined')saveAnchorName(window.localStorage,flow.flowId,n);};
   const key='flowme:take:write:'+owner+':'+flow.flowId+':'+flow.versionId+':'+(previous?.id??'public');
   useEffect(()=>{
     const controller=new AbortController();setMessage('');
@@ -112,6 +119,7 @@ export function ImportFolder({owner,flow,choice,today,call,onChange,carried,onDo
         setUndone({affected:next.affected!,kept:next.kept!});
       }else{
         const confirmed=importReceipt(next,flow);setReceipt(confirmed);onDone();
+        if(preview)saveAnchorName(window.localStorage,confirmed.id,anchorName);
       }
       setPending(null);
       try{window.sessionStorage.removeItem(key);}catch{/* The confirmed receipt is already visible. */}
@@ -128,6 +136,10 @@ export function ImportFolder({owner,flow,choice,today,call,onChange,carried,onDo
     <a href={'/alpha?'+new URLSearchParams({folderId:receipt.folderId})}>가져온 폴더 열기</a>
     <button type="button" disabled={busy} onClick={()=>void write()}>↶ 가져오기 되돌리기</button>
     {message&&<p role="alert">{message} <button type="button" onClick={()=>refresh(n=>n+1)}>최신 내용 확인</button></p>}</section>;
+  if(preview)return <section>{state?<ImportV12 {...{flow,choice,today,onChange,anchorName,setAnchorName,busy}} folderName={name} setFolderName={setName}
+      dayCounts={state.dayCounts} ready={!!plan?.length&&!!name.trim()} write={()=>void write()}/>:!message&&<p role="status">내 폴더와 일정을 읽고 있습니다.</p>}
+    {message&&<p role="alert">{message} <button type="button" onClick={()=>refresh(n=>n+1)}>다시 확인</button></p>}
+    <button type="button" disabled={busy} onClick={onBack}>다른 곳에 넣기</button></section>;
   return <section><h2>내 폴더로 가져오기</h2>
     {state?<fieldset disabled={busy}><label>폴더 이름<input value={name} maxLength={100} onChange={e=>setName(e.target.value)}/></label>
       <label>기준일 {carried&&choice.anchor&&choice.anchor===started.current.anchor&&<small>(앞에서 넣음)</small>}<input type="date" value={choice.anchor??''} onChange={e=>onChange({...choice,anchor:e.target.value||null})}/></label>

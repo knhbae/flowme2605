@@ -11,6 +11,8 @@ import {anchorPreview,importLines,originalWhen,pushPreview} from './run-model';
 import {dayLabel} from '../line/DateSheet';
 import {ruleLabel} from '../../../../lib/flow/task-unit/repeat/engine';
 import {isTuDate} from '../../../../lib/flow/task-unit/compute/dates';
+import {usePreview} from '../today/preview-context';
+import {anchorQuestion,readAnchorName,suggestedAnchorName} from '../flow-public/anchor-name';
 
 export type FlowScreen={kind:'library'}|{kind:'author-start';folderId:string}|{kind:'edit';id?:string;folderId:string;draft:FlowDraft}|
   {kind:'owned'|'publish'|'withdraw'|'discard';id:string}|{kind:'run'|'anchor'|'resume'|'undo'|'again'|'copy';folderId:string}|
@@ -67,7 +69,8 @@ export function pickDraft(source:FlowDraft):FlowDraft{
   const {title,summary,source:credit,authorLabel,steps,anchor}=source;return {title,summary,authorLabel,steps,anchor,source:credit};
 }
 function Imported({item,screen,store,today,send,show,busy,close,say,owner,call}:Props&{item:FlowImport}){
-  const [anchor,setAnchor]=useState(item.anchor??today);
+  const [anchor,setAnchor]=useState(item.anchor??today),[all,setAll]=useState(false);
+  const v4=usePreview();
   const lines=importLines(item,store.getTasks(),store.getRepeats());
   const ref={importId:item.id,base:item.seq};
   const run=()=>show({kind:'run',folderId:item.folderId});
@@ -75,15 +78,22 @@ function Imported({item,screen,store,today,send,show,busy,close,say,owner,call}:
   if(screen.kind==='again'&&item.canRepeat)return <RepeatImport entry={item} {...{owner,call,today}} onBack={run}/>;
   if(screen.kind==='anchor'||screen.kind==='resume'){
     const resume=screen.kind==='resume';let preview:ReturnType<typeof anchorPreview>|null=null;
-    if(isTuDate(anchor)){try{preview=anchorPreview(lines,anchor,today,resume);}catch{/* Dates outside the supported calendar cannot be submitted. */}}
+    // flow-import-v1 (preview): hand-moved tasks stay by default; "모두 다시 계산하기" re-places them too. Done tasks never move.
+    const manual=lines.filter(l=>l.open&&l.manual).length,choose=v4&&!resume&&manual>0,everything=resume||choose&&all;
+    if(isTuDate(anchor)){try{preview=anchorPreview(lines,anchor,today,everything);}catch{/* Dates outside the supported calendar cannot be submitted. */}}
     const capped=preview?.filter(l=>l.clamped).length??0;
-    return <><h2>{resume?'기준일을 정하고 다시 시작하기':'기준일 바꾸기'}</h2><label>새 기준일<input type="date" value={anchor} onChange={e=>setAnchor(e.target.value)}/></label>
-      {preview?<><p>{preview.length}개를 다시 놓습니다. {resume?'손으로 옮긴 할 일도 함께 다시 놓습니다.':'손으로 옮긴 할 일과 끝낸 일은 제자리에 둡니다.'}</p>
+    const name=v4?readAnchorName(globalThis.localStorage,item.id)??suggestedAnchorName(item.flow):null;
+    return <><h2>{name?(item.anchor?name+' 바꾸기':anchorQuestion(name)):resume?'기준일을 정하고 다시 시작하기':'기준일 바꾸기'}</h2>
+      <label>{name?(item.anchor?'새 날짜':'날짜'):'새 기준일'}<input type="date" value={anchor} onChange={e=>setAnchor(e.target.value)}/></label>
+      {choose&&<div role="radiogroup" aria-label="직접 옮긴 할 일" data-flow-anchor-choice="">
+        <label><input type="radio" name="flow-anchor-all" checked={!all} onChange={()=>setAll(false)}/>직접 옮긴 {manual}개는 그대로, 나머지만 옮기기</label>
+        <label><input type="radio" name="flow-anchor-all" checked={all} onChange={()=>setAll(true)}/>모두 다시 계산하기</label></div>}
+      {preview?<><p>{preview.length}개를 다시 놓습니다. {everything?'손으로 옮긴 할 일도 함께 다시 놓습니다.':'손으로 옮긴 할 일과 끝낸 일은 제자리에 둡니다.'}{choose&&all?' 끝낸 일은 그대로입니다.':''}</p>
       {capped>0&&<p>그중 {capped}개는 이미 지난 날이라 오늘로 옵니다.</p>}
       <ul>{preview.map(l=><li key={l.id}>{l.title} · {dayLabel(l.day)} → {dayLabel(l.next)}</li>)}</ul></>:<p>계산할 수 있는 날짜를 골라 주세요.</p>}
-      <button disabled={busy||!preview} onClick={()=>void send({kind:resume?'import.resume':'import.anchor',...ref,anchor,today}).then(r=>{
+      <button disabled={busy||!preview} onClick={()=>void send({kind:resume?'import.resume':'import.anchor',...ref,anchor,today,...(choose&&all?{all:true as const}:{})}).then(r=>{
         if(r){say((resume?'다시 시작했습니다.':'기준일을 바꿨습니다.')+((r.clamped??capped)?' '+(r.clamped??capped)+'개는 오늘로 옮겼어요.':''));close();}
-      })}>{resume?'다시 시작':'기준일 적용'}</button><button onClick={run}>취소</button></>;
+      })}>{resume?'다시 시작':name?'이 날짜로 바꾸기':'기준일 적용'}</button><button onClick={run}>취소</button></>;
   }
   if(screen.kind==='move'){
     const preview=pushPreview(item,lines,screen.taskId,screen.day);
@@ -98,7 +108,7 @@ function Imported({item,screen,store,today,send,show,busy,close,say,owner,call}:
     <button disabled={busy} onClick={()=>void send({kind:'import.undo',...ref}).then(r=>{if(r){say('가져오기를 되돌렸습니다. '+(r.kept??0)+'개를 남겼습니다.');close();}})}>가져오기 되돌리기</button><button onClick={run}>취소</button></>;
   return <><h2>가져온 Flow</h2><p>{item.flow.title} · {item.flow.number}판</p><button onClick={()=>show({kind:'copy',folderId:item.folderId})}>가져온 판 보기</button>
     {item.pausedAt?<button onClick={()=>show({kind:'resume',folderId:item.folderId})}>다시 시작하기</button>:<>
-      <button onClick={()=>show({kind:'anchor',folderId:item.folderId})}>기준일 바꾸기</button>
+      <button onClick={()=>show({kind:'anchor',folderId:item.folderId})}>{v4?(readAnchorName(globalThis.localStorage,item.id)??suggestedAnchorName(item.flow))+' 바꾸기':'기준일 바꾸기'}</button>
       <button disabled={busy} onClick={()=>void send({kind:'import.pause',...ref}).then(r=>{if(r){say('잠시 멈췄습니다. 남은 일은 폴더에서 볼 수 있습니다.');close();}})}>잠시 멈추기</button></>}
     {item.pushChoice&&<button disabled={busy} onClick={()=>void send({kind:'import.resetPush',...ref}).then(r=>{if(r)say('다음에 미룰 때 다시 묻습니다.');})}>미룰 때 다시 묻기</button>}
     {item.canRepeat?<button onClick={()=>show({kind:'again',folderId:item.folderId})}>한 번 더 하기</button>:<p>공개가 끝나서 새 폴더로 다시 가져올 수 없습니다.</p>}
