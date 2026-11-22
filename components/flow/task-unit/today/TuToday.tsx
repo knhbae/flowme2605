@@ -267,7 +267,8 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     {...options} flowFolders={folders} flowRepeats={!options.flat&&options.folderId===undefined&&!(preview&&tab==='today'&&!past&&block.date&&!repeatOnTodayList(block.date,today))?flowRepeatBlocks.get((block.unit??'day')+block.date):undefined} flowHead={tab==='today'&&block.date===today} {...{block,store,today,editing,heldIds}} conflicts={issueMap}
     childOf={actions.childOf} memoId={actions.memoId} menuBlock={menuBlock} menu={(id,instance)=>{setMenuBlock(instance);actions.openMenu(id);}} moveGroup={actions.moveGroup}
     onMemoClose={actions.closeMemo} showHeld={()=>setSaveOpen(true)} choose={setConflictId}>
-      {!options.flat && tab!=='folders' && block.date && block.unit!=='none' && block.unit!=='year' && <RepeatList store={store} omitFolders={tab==='today'&&options.folderId===undefined&&flowRepeatBlocks.has((block.unit??'day')+block.date)?flowRuns:undefined} hiddenFolders={paused} from={block.date} to={block.date} unit={block.unit??'day'} folderId={options.folderId}/>}
+      {!options.flat && tab!=='folders' && block.date && block.unit!=='none' && block.unit!=='year'
+        && !(preview&&tab==='today'&&!past&&!repeatOnTodayList(block.date,today)) && <RepeatList store={store} omitFolders={tab==='today'&&options.folderId===undefined&&flowRepeatBlocks.has((block.unit??'day')+block.date)?flowRuns:undefined} hiddenFolders={paused} from={block.date} to={block.date} unit={block.unit??'day'} folderId={options.folderId}/>}
       {!options.flat && (block.unit==='day'||block.unit==='none') && (memosByDay.get(block.date)??[])
         .filter(memo=>options.folderId===undefined || memo.folder_id===options.folderId)
         .map(memo=><DayMemo key={memo.id} store={store} owner={owner} row={memo}/>)}
