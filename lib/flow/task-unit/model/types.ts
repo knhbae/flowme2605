@@ -3,7 +3,7 @@ export type TuJson = null | boolean | number | string | TuJson[] | { [key: strin
 export type TuJsonObject = { [key: string]: TuJson };
 export type TuUnit = 'none' | 'day' | 'week' | 'month' | 'year';
 export type TuStatus = 'open' | 'done' | 'skipped';
-export type TuGroup = 'title' | 'memo' | 'when' | 'done' | 'due' | 'folder' | 'order' | 'notify' | 'parent' | 'extra';
+export type TuGroup = 'title' | 'memo' | 'when' | 'done' | 'due' | 'folder' | 'order' | 'notify' | 'parent';
 export type TuAskGroup = 'title' | 'memo' | 'when';
 export type TuMark = { s: number; t: number; d: string };
 export type TuGroups = Partial<Record<TuGroup, TuMark>>;
@@ -37,8 +37,6 @@ export type TuGroupValues = {
   done: Pick<TuTask, 'status' | 'percent' | 'done_on'>; due: Pick<TuTask, 'due_date'>;
   folder: Pick<TuTask, 'folder_id'>; order: Pick<TuTask, 'sort_key'>; notify: Pick<TuTask, 'notify_off'>;
   parent: Pick<TuTask, 'parent_id' | 'sort_key'>;
-  /** 장소 · 비용 · 준비물 · 걸리는 시간 (model/task-extra.ts), in own_values. */
-  extra: Pick<TuTask, 'own_values'>;
 };
 export type TuConflictValue = TuGroupValues[TuAskGroup];
 export type TuOtherValue = { d: string; t: number; v: TuConflictValue };

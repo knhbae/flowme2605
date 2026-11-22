@@ -1,4 +1,3 @@
-import { isExtraValues } from './task-extra';
 import { isTuDate, weekday } from '../compute/dates';
 import { TU_GROUP_FIELDS } from './groups';
 import { TU_MEMO_LIMIT, TU_TITLE_LIMIT } from './limits';
@@ -68,7 +67,6 @@ const groupShapes: Record<TuGroup, Shape> = {
   done: {status: oneOf('open','done','skipped'), percent, done_on: date},
   due: {due_date: date}, folder: {folder_id: nullable(id)}, order: {sort_key: order},
   notify: {notify_off: bool}, parent: {parent_id: nullable(id), sort_key: order},
-  extra: {own_values: isExtraValues},
 };
 function validWhen(x: Dict): boolean {
   const d = x.do_date ?? null;
