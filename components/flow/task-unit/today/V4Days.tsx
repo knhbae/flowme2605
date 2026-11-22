@@ -12,6 +12,7 @@ import { projectRepeats } from '../../../../lib/flow/task-unit/repeat/projection
 import type { BlockOptions, RenderBlock } from './DayBlock';
 import v4 from './TuTodayV4.module.css';
 import { revealLine } from './reveal';
+import { anchorScroll, heldRoom } from './scroll-anchor';
 import { opensTempDay } from '../../../../lib/flow/task-unit/compute/wide-layout';
 
 const WEEKDAY = '월화수목금토일';
@@ -184,25 +185,46 @@ export function V4Days({ today, start: requestedStart, end: requestedEnd, repeat
   useSettledHeader();
   // When rows are added, merged or dropped, keep the row the person is looking at where it was (B5, midnight).
   // The DOM still shows the previous rows while this renders, so the anchors come from what is on screen now.
+  // The same when the data changes while nothing is written (a line moved to another day, marked done): near the end
+  // of the list that can need more room than the list has, so a temporary end hold covers the difference.
   const signature = rows.map(r => r.key).join('|');
-  const committed = useRef(signature), pendingAnchors = useRef<Anchor[] | null>(null);
-  if (committed.current !== signature && pendingAnchors.current === null) pendingAnchors.current = visibleAnchors();
+  const committed = useRef(signature), pendingAnchors = useRef<Anchor[] | null>(null), committedBlocks = useRef(blocks);
+  if ((committed.current !== signature || (committedBlocks.current !== blocks && !liveMark)) && pendingAnchors.current === null) pendingAnchors.current = visibleAnchors();
+  const hold = useRef(0);
+  const setHold = (view: HTMLElement, h: number) => {
+    hold.current = h;
+    if (h) view.style.setProperty('--v4-end-hold', h + 'px'); else view.style.removeProperty('--v4-end-hold');
+  };
   useLayoutEffect(() => {
     const anchors = pendingAnchors.current;
     pendingAnchors.current = null;
-    if (committed.current === signature) return;
-    committed.current = signature;
+    const changed = committed.current !== signature || committedBlocks.current !== blocks;
+    committed.current = signature; committedBlocks.current = blocks;
     const view = document.querySelector<HTMLElement>(SCROLLER);
-    if (!view || !anchors) return;
+    if (!changed || !view || !anchors) return;
     const top = view.getBoundingClientRect().top;
     for (const a of anchors) {
       const el = view.querySelector(':scope > [data-v4-row="' + CSS.escape(a.key) + '"]');
       if (!el) continue;
       const delta = rowRect(el).top - top - a.offset;
-      if (Math.abs(delta) >= 1) view.scrollTop += delta;
+      if (Math.abs(delta) >= 1) {
+        const fix = anchorScroll({ scrollTop: view.scrollTop, scrollHeight: view.scrollHeight, clientHeight: view.clientHeight, hold: hold.current }, delta);
+        if (fix.hold !== hold.current) setHold(view, fix.hold);
+        view.scrollTop = fix.scrollTop;
+      }
       break;
     }
-  }, [signature]);
+  }, [signature, blocks]);
+  // The hold goes away as the person scrolls up (it never covers anything on screen).
+  useEffect(() => {
+    const view = document.querySelector<HTMLElement>(SCROLLER);
+    if (!view) return;
+    const release = () => { if (!hold.current) return;
+      const need = heldRoom({ scrollTop: view.scrollTop, scrollHeight: view.scrollHeight, clientHeight: view.clientHeight, hold: hold.current });
+      if (need < hold.current) setHold(view, need); };
+    view.addEventListener('scroll', release, { passive: true });
+    return () => { view.removeEventListener('scroll', release); setHold(view, 0); };
+  }, []);
   function write(key: string, button: HTMLElement | null, also?: () => void) {
     // Render and focus inside the tap so the phone keyboard opens. The day's own write line is its last blank line;
     // folder groups come before it. A line that loses its blank slot right after (a save landing, a draft closing)

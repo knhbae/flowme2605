@@ -582,3 +582,5 @@
 .root .phint > button, .root .pastNote > button { display: inline; min-height: 0; margin-inline-start: 4px; padding: 0; font-size: 13px; font-weight: 700; color: var(--v4-accd); }
 .pastLines { padding: 0 6px 6px; }
 .pastNote { margin: 4px 20px 10px; font-size: 13px; color: var(--v4-ink2); }
+/* QA P3 (16f367ec): the temporary end hold that keeps the view still when a line leaves a day near the list end. */
+.root :global([data-tu-scroll="days"]) { padding-block-end: calc(24px + var(--v4-kb-space, 0px) + var(--v4-end-hold, 0px)); }
