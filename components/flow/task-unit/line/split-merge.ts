@@ -99,3 +99,13 @@ export function mergePlan(above: TuTask, below: TuTask | undefined, text: string
 export function createdTaskIds(ops: readonly TuOp[]): string[] {
   return ops.filter(op => op.kind === 'task.put').map(op => op.id);
 }
+/**
+ * Marks the created tasks done on the past day. If that second step fails (or never gets to run), the task simply stays
+ * open on its past day, which is 밀린 일: it is never lost.
+ */
+export async function markCreatedDone(store: Pick<TuStore, 'getTask' | 'setDone'>, ids: readonly string[], day: string) {
+  for (const id of ids) {
+    if (store.getTask(id)?.status !== 'open') continue;
+    try { await store.setDone(id, true, day); } catch { /* stays open: shown in 밀린 일 */ }
+  }
+}

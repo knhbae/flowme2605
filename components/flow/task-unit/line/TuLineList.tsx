@@ -7,7 +7,7 @@ import type { TuJournalEntry, TuPlace, TuStore } from '../../../../lib/flow/task
 import type { TuTask,TuUnit } from '../../../../lib/flow/task-unit/model/types';
 import { fitText } from './auto-height';
 import { newTaskPlace } from '../../../../lib/flow/task-unit/actions/placement';
-import { belowPlan, createdTaskIds, deleteOp, insertionKeys, mergePlan, plainForMerge, protectedBelow, splitPlan, splitSiblingPlace } from './split-merge';
+import { belowPlan, createdTaskIds, deleteOp, markCreatedDone, insertionKeys, mergePlan, plainForMerge, protectedBelow, splitPlan, splitSiblingPlace } from './split-merge';
 import { TuLine, type LineActions } from './TuLine';
 import { blankNeedsNewId } from './blank-line';
 
@@ -81,7 +81,7 @@ export function TuLineList(props: TuLineListProps) {
         // The store packs up to 500 operations per command inside a single local transaction.
         const doneOn = current.current.props.createDone, made = doneOn ? createdTaskIds(ops) : [];
         const done = store.commitOps(ops, entry ? {id, entry} : undefined);
-        if (doneOn && made.length) void done.then(() => { for (const task of made) if (store.getTask(task)?.status === 'open') void store.setDone(task, true, doneOn).catch(() => {}); }, () => {});
+        if (doneOn && made.length) void done.then(() => markCreatedDone(store, made, doneOn), () => {});
         else void done;
       } else if (entry) {
         const text = store.getTask(id)?.title ?? '';

@@ -66,3 +66,22 @@ test('⋯ opened from the past view: a note with a link to 밀린 일 instead of
   assert.ok(plain.includes('날짜 바꾸기') && !plain.includes('밀린 일 열기'));
   assert.ok(plain.indexOf('자세히') < plain.indexOf('날짜 바꾸기'), '자세히 first (V12-6)');
 });
+
+test('if marking done fails, the task written on a past day stays open there, in 밀린 일, never lost', async () => {
+  const { markCreatedDone } = req('../line/split-merge') as typeof import('../line/split-merge');
+  const s = await open();
+  try {
+    const id = newTaskId(), ops = [{kind: 'task.put' as const, id, opId: newOpId(), at: Date.now(),
+      row: {...newTaskPlace({do_unit: 'day', do_date: past, folder_id: null, parent_id: null, sort_key: 'M'}), title: '빠뜨린 일'}}];
+    await s.commitOps(ops);
+    const failing = {getTask: s.getTask, setDone: async () => { throw Error('offline or refused'); }};
+    await markCreatedDone(failing, createdTaskIds(ops), past);
+    const row = s.getTask(id)! as TuTask;
+    assert.equal(row.deleted_at, null, 'kept');
+    assert.deepEqual([row.status, row.do_date], ['open', past]);
+    assert.equal(isLate(row, today), true, 'shown in 밀린 일');
+    // Offline (no sync, autoSync off): the local store still marks it done on that day.
+    await markCreatedDone(s, [id], past);
+    assert.deepEqual([s.getTask(id)!.status, s.getTask(id)!.done_on], ['done', past]);
+  } finally { s.close(); }
+});
