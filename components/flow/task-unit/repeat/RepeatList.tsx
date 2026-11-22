@@ -70,7 +70,8 @@ export function RepeatOccurrenceRow({store,repeat,day,occurrence,today=localToda
   const pastRule=Boolean(repeat.deleted_at || repeat.stopped_on && day>=repeat.stopped_on);
   const options:[Edit,string][]=preview?[
     // today-v4 (V12-6 for repeats): 자세히 first — a repeat's details are its editor, from this occurrence on.
-    ...(!pastRule&&!past?[['rule','자세히'] as [Edit,string]]:[]),['title','제목 고치기'],...(!past?[['date','옮기기'] as [Edit,string]]:[]),
+    // Past view too (Codex P2 on 74549ac3): 자세히 first, the same as on 오늘; only 옮기기 is left out there.
+    ...(!pastRule?[['rule','자세히'] as [Edit,string]]:[]),['title','제목 고치기'],...(!past?[['date','옮기기'] as [Edit,string]]:[]),
     ...(view.unit==='day'?[['time','시간 바꾸기'] as [Edit,string]]:[]),['progress','진행률'],
     ...(!pastRule?[['stop','반복 그만두기'],['delete','반복 지우기']] as [Edit,string][]:[])]:
     [['title','제목 고치기'],['date','옮기기'],...(view.unit==='day'?[['time','시간 바꾸기'] as [Edit,string]]:[]),

@@ -12,7 +12,7 @@ import type { TuConflict, TuDayRecord } from '../../../../lib/flow/task-unit/mod
 import { TaskActionsProvider, useTaskActions } from '../actions/TaskActions';
 import { RepeatList } from '../repeat/RepeatList';
 import { missedRepeats, projectRepeats } from '../../../../lib/flow/task-unit/repeat/projection';
-import { pastRepeatDays, pastRepeatDone } from '../../../../lib/flow/task-unit/compute/repeat-v12';
+import { pastRepeatDays, pastRepeatDone, pastRepeatFrom } from '../../../../lib/flow/task-unit/compute/repeat-v12';
 import type { NoticeRow } from '../../../../lib/flow/task-unit/compute/notification-plan';
 import { SearchSheet,CompletedSheet,TrashSheet,AccountSheet,highlightDailyTarget,type DailyTarget } from '../daily/DailyScreens';
 import { OverduePanel,useOverdue,DayHistory } from '../daily/OverduePanel';
@@ -230,7 +230,9 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
   const pastRepeats=useMemo(()=>{
     if(!preview||!past)return null;
     const live=repeats.filter(r=>!(r.folder_id&&paused.has(r.folder_id)));
-    const rows=projectRepeats(live,occurrences,addDays(today,-366),addDays(today,-1),today);
+    // As far back as the tasks go (Codex P2): the past view pages by day, so the whole history is fine here.
+    const ids=new Set(live.map(r=>r.id)),from=pastRepeatFrom(live,occurrences.filter(o=>ids.has(o.repeat_id)),today);
+    const rows=from?projectRepeats(live,occurrences,from,addDays(today,-1),today):[];
     const late=new Set(missedRepeats(live,occurrences,today).map(r=>r.repeat.id+'|'+r.day));
     return {days:pastRepeatDays(rows,late,today),done:pastRepeatDone(rows,today)};
   },[preview,past,repeats,occurrences,today,paused]);

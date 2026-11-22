@@ -26,3 +26,12 @@ export function pastRepeatDone(rows: readonly RepeatRowLike[], today: string): n
 export function folderRepeatUsable(status: string | undefined, skipFinished: boolean): boolean {
   return status !== 'detached' && !(skipFinished && (status === 'done' || status === 'skipped'));
 }
+/**
+ * Past view (Codex QA P2 on 74549ac3): repeat history reaches as far back as tasks do, so no fixed window. The earliest day
+ * any repeat (or a recorded occurrence of one) could show; null when there is nothing before today.
+ */
+export function pastRepeatFrom(repeats: readonly { start_date: string }[], occurrences: readonly { day: string }[], today: string): string | null {
+  let from: string | null = null;
+  for (const d of [...repeats.map(r => r.start_date), ...occurrences.map(o => o.day)]) if (d && d < today && (!from || d < from)) from = d;
+  return from;
+}

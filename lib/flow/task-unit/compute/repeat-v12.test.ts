@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { folderRepeatUsable, pastRepeatDays, pastRepeatDone } from './repeat-v12';
+import { folderRepeatUsable, pastRepeatDays, pastRepeatDone, pastRepeatFrom } from './repeat-v12';
 
 const today = '2026-11-23';
 const row = (id: string, day: string, status: string) => ({ repeat: { id }, day, status });
@@ -26,4 +26,11 @@ test('folder page: after a tick the card moves on to the next open occurrence (p
   assert.equal(folderRepeatUsable('detached', true), false);
   assert.equal(folderRepeatUsable('done', false), true, 'the default screen keeps showing it (unchanged)');
   assert.equal(folderRepeatUsable('detached', false), false);
+});
+
+test('past view: repeat history starts at the earliest repeat or recorded occurrence, not a fixed 366 days back (Codex P2)', () => {
+  assert.equal(pastRepeatFrom([], [], today), null);
+  assert.equal(pastRepeatFrom([{ start_date: '2026-11-30' }], [], today), null, 'starts after today: nothing past');
+  assert.equal(pastRepeatFrom([{ start_date: '2025-10-01' }, { start_date: '2026-03-01' }], [], today), '2025-10-01', 'older than 366 days');
+  assert.equal(pastRepeatFrom([{ start_date: '2026-03-01' }], [{ day: '2024-12-31' }, { day: '2026-12-01' }], today), '2024-12-31', 'an occurrence kept from an older rule');
 });
