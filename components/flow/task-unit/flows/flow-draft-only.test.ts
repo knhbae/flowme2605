@@ -44,3 +44,16 @@ test('with publishing open (the public flag), the draft page is unchanged', () =
     assert.ok(render('publish',publishing).includes('확인하고 공개하기'));
   }
 });
+
+test('draft editor, preview account: new line under the title and 초안 저장 in a pinned bar; others unchanged', () => {
+  const {DraftEditor}=req('./Author') as typeof import('./Author');
+  const {PreviewContext}=req('../today/preview-context') as typeof import('../today/preview-context');
+  const editor=React.createElement(DraftEditor,{initial:draft,folderId:'folder-1',busy:false,send:async()=>null,after:()=>{}});
+  const preview=renderToStaticMarkup(React.createElement(PreviewContext.Provider,{value:true},editor));
+  assert.ok(preview.includes('폴더 할 일은 그대로 두고, 남에게 줄 초안만 따로 고칩니다.'));
+  assert.match(preview,/<div [^>]*data-flow-savebar=""><button type="button">초안 저장<\/button><\/div>/);
+  assert.ok(!preview.includes('여기서 고쳐도 폴더의 할 일은 그대로 남습니다.'));
+  const plain=renderToStaticMarkup(editor);
+  assert.ok(plain.includes('여기서 고쳐도 폴더의 할 일은 그대로 남습니다.'));
+  assert.ok(!plain.includes('data-flow-savebar'));assert.match(plain,/>단계 추가<\/button><button type="button">초안 저장<\/button>$/);
+});

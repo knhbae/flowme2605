@@ -6,6 +6,8 @@ import {folderDraft} from '../../../../lib/flow/task-unit/flow/tasks';
 import type {TuStore} from '../../../../lib/flow/task-unit/model/store-port';
 import type {FlowCommand,SendCommand} from './FlowContext';
 import {originalWhen} from './run-model';
+import {usePreview} from '../today/preview-context';
+import v4 from '../today/TuTodayV4.module.css';
 
 export function signableDraft(store:TuStore,folderId:string,anchor:'first'|'last'){
   return folderDraft({tasks:[...store.getTasks()],folders:[...store.getFolders()],dayRecords:[],repeats:[...store.getRepeats()]},folderId,anchor);
@@ -31,6 +33,7 @@ function newStep():FlowStep{
 export function DraftEditor({initial,owned,folderId,send,after,busy}:{initial:FlowDraft;owned?:OwnedFlow;folderId:string;send:SendCommand;after:(id:string)=>void;busy:boolean}){
   const [draft,setDraft]=useState(initial);
   const [original]=useState(owned);
+  const preview=usePreview();
   const set=(change:Partial<FlowDraft>)=>setDraft(current=>({...current,...change}));
   function editStep(id:string,change:Partial<FlowStep>){setDraft(current=>editDraftStep(current,id,change));}
   function shift(index:number,delta:number){const steps=[...draft.steps];[steps[index],steps[index+delta]]=[steps[index+delta],steps[index]];set({steps});}
@@ -39,7 +42,7 @@ export function DraftEditor({initial,owned,folderId,send,after,busy}:{initial:Fl
     const result=await send(authorCommand(folderId,draft,original));
     if(result?.flowId||result&&owned)after(result.flowId??owned!.id);
   }
-  return <><h2>Flow 초안 고치기</h2><p>여기서 고쳐도 폴더의 할 일은 그대로 남습니다.</p>
+  return <><h2>Flow 초안 고치기</h2><p>{preview?'폴더 할 일은 그대로 두고, 남에게 줄 초안만 따로 고칩니다.':'여기서 고쳐도 폴더의 할 일은 그대로 남습니다.'}</p>
     <label>Flow 제목<input value={draft.title} onChange={e=>set({title:e.target.value})}/></label>
     <label>소개<textarea value={draft.summary} onChange={e=>set({summary:e.target.value})}/></label>
     <label>작성자 이름<input value={draft.authorLabel} onChange={e=>set({authorLabel:e.target.value})}/></label>
@@ -73,6 +76,8 @@ export function DraftEditor({initial,owned,folderId,send,after,busy}:{initial:Fl
       <button type="button" disabled={!i} onClick={()=>shift(i,-1)}>위로</button><button type="button" disabled={i===draft.steps.length-1} onClick={()=>shift(i,1)}>아래로</button>
       <button type="button" onClick={()=>set({steps:draft.steps.filter(step=>step.id!==s.id)})}>단계 빼기</button>
     </fieldset>)}
-    <button type="button" onClick={()=>set({steps:[...draft.steps,newStep()]})}>단계 추가</button><button type="button" disabled={!ready||busy} onClick={()=>void save()}>초안 저장</button></>;
+    <button type="button" onClick={()=>set({steps:[...draft.steps,newStep()]})}>단계 추가</button>
+    {preview?<div className={v4.flowSave} data-flow-savebar=""><button type="button" disabled={!ready||busy} onClick={()=>void save()}>초안 저장</button></div>:
+      <button type="button" disabled={!ready||busy} onClick={()=>void save()}>초안 저장</button>}</>;
 }
 

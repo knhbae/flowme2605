@@ -540,3 +540,23 @@
 .root .navAdd:disabled > span { opacity: .45; }
 .root .navAdd[data-v4-hidden] { visibility: hidden; }
 @media (max-width: 699px) { .hintToast { right: 12px; } }
+
+/* Flow sheet for a preview account (Flow로 내기, 초안 고치기, the draft page): the app's light/dark tokens, a ✕ at the top,
+   초안 저장 pinned at the bottom while the fields scroll. */
+.root .flowSheet { background: var(--v4-sheet); color: var(--v4-ink); padding-top: 0; padding-bottom: 0; }
+.root .flowSheet::after { content: ''; flex: none; height: max(18px, env(safe-area-inset-bottom)); }
+.root .flowSheet input:not([type=checkbox]), .root .flowSheet textarea, .root .flowSheet select { background: var(--v4-sheetfield); color: var(--v4-ink); border-color: var(--v4-line); }
+.root .flowSheet fieldset { border-color: var(--v4-line); }
+.root .flowSheet small, .root .flowSheet legend { color: var(--v4-ink2); }
+.root .flowSheet button { color: var(--v4-accd); }
+.root .flowSheet button:disabled { color: var(--v4-ink3); }
+.root .flowSheet button:hover, .root .flowSheet button:focus-visible { background: var(--v4-press); }
+.flowTop { position: sticky; top: 0; z-index: 2; display: flex; justify-content: flex-end; margin: 0 -18px; padding: 4px 6px 0; background: var(--v4-sheet); }
+.root .flowTop > button { min-width: 44px; min-height: 44px; padding: 0; font-size: 18px; color: var(--v4-ink2); }
+.flowSave { position: sticky; bottom: 0; z-index: 2; margin: 4px -18px 0; padding: 10px 18px; background: var(--v4-sheet); border-block-start: 1px solid var(--v4-line); }
+.root .flowSave > button { width: 100%; min-height: 48px; border-radius: 12px; background: var(--v4-acc); color: var(--v4-onacc); font-size: 16px; font-weight: 700; text-align: center; }
+.root .flowSave > button:hover, .root .flowSave > button:focus-visible { background: var(--v4-acc); }
+.root .flowSave > button:disabled { opacity: .45; color: var(--v4-onacc); }
+/* Phone tab bar: a hairline between 폴더 and the round +, so the + is not read as a fourth tab. */
+.root .navAdd { position: relative; }
+.root .navAdd::before { content: ''; position: absolute; left: 0; top: 11px; bottom: 11px; width: 1px; background: var(--v4-line); }
