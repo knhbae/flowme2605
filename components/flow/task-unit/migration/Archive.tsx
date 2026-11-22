@@ -9,7 +9,7 @@ import { destinations,downloadText,errorMessage,originalText,reasons,returnDate,
 import { LegacySeriesOriginal } from './LegacySeriesOriginal';
 import { isPreservedSetting } from '../../../../lib/flow/task-unit/migration/types';
 import { PreservedOriginal,preservedTitle } from './PreservedOriginal';
-import { archiveLineContext,existingTask,recommendReview,type ReviewRecommendation } from '../../../../lib/flow/task-unit/compute/today-v4';
+import { archiveLineContext,existingTask,recommendReview,recommendedSaves,reviewBundles,type ReviewRecommendation } from '../../../../lib/flow/task-unit/compute/today-v4';
 import { openTuDb } from '../../../../lib/flow/task-unit/store/idb';
 import type { TuTask } from '../../../../lib/flow/task-unit/model/types';
 
@@ -102,11 +102,13 @@ function Entry({row,archive,busy,save,card}:{row:SavedReview;archive:MigrationAr
     {kind==='folder'&&<select aria-label="둘 폴더" value={folder} onChange={e=>setFolder(e.target.value)}><option value="">폴더 고르기</option>{archive.folders.map(f=><option value={f.id} key={f.id}>{f.title}</option>)}</select>}
     <button type="button" disabled={busy||!decision} onClick={()=>decision&&save(row,decision)}>선택 저장</button></li>;
 }
-type Bulk=(items:{row:SavedReview;decision:ReviewDecision}[])=>void;
+type Bulk=(items:{row:SavedReview;decision:ReviewDecision}[],progress?:(done:number,total:number)=>void)=>Promise<void>|void;
 const generic=(row:SavedReview)=>row.reason!=='legacy-series-preserved'&&!isPreservedSetting(row.reason)&&row.reason!=='duplicate-folder';
 export function Reviews({archive,owner,busy,save,device,preview=false,bulk}:{archive:MigrationArchive;owner:string;busy:boolean;save:(r:SavedReview,d:ReviewDecision)=>void;device:(lines:DeviceLine[])=>void;preview?:boolean;bulk?:Bulk}){
   const [scan,setScan]=useState<Awaited<ReturnType<typeof browserDeviceLines>>|null>(null);
   const [tasks,setTasks]=useState<TuTask[]|null>(null);
+  // v11 (V11-8): which bundle is opened to its lines, and the progress of a bulk save.
+  const [opened,setOpened]=useState<'no-place'|'device'|null>(null),[progress,setProgress]=useState<{done:number;total:number}|null>(null);
   useEffect(()=>{
     if(!preview)return;let active=true;
     void localTasks(owner).then(rows=>{if(active)setTasks(rows);},()=>{if(active)setTasks([]);});
@@ -122,24 +124,42 @@ export function Reviews({archive,owner,busy,save,device,preview=false,bulk}:{arc
   const known=new Set(archive.reviews.filter(r=>r.source==='device').map(key));
   const left=(scan?.lines??[]).filter(l=>!known.has(key(l)));
   const kept=archive.reviews.filter(r=>r.state==='kept'),open=archive.reviews.filter(r=>r.state==='open');
-  return <><h1>확인할 것 {open.length}개</h1>{!scan&&<p role="status">기기에 남은 글을 확인하고 있습니다.</p>}{scan&&!scan.ok&&<p role="alert">기기에 남은 글을 모두 읽지 못했습니다. 기기의 저장 설정을 확인해 주세요.</p>}
+  const bundles=cards?reviewBundles(open.filter(generic),r=>!!cards.get(r.id)?.existing):null;
+  const saves=bundles&&cards?recommendedSaves(bundles,r=>cards.get(r.id)?.recommend??null):[];
+  function runBulk(items:{row:SavedReview;decision:ReviewDecision}[]){
+    if(!bulk||!items.length||busy)return;
+    setProgress({done:0,total:items.length});
+    void Promise.resolve(bulk(items,(done,total)=>setProgress({done,total}))).finally(()=>setProgress(null));
+  }
+  const lines=(rows:SavedReview[])=><ul>{rows.map(row=><Entry key={row.id} {...{row,archive,busy,save}} card={cards?.get(row.id)}/>)}</ul>;
+  return <>{bundles?<><h1>확인할 것</h1><p className="tuV4Sub">묶음 {bundles.bundleCount}개 · 하나씩 볼 것 {bundles.singles.length+open.filter(r=>!generic(r)).length}개</p></>
+    :<h1>확인할 것 {open.length}개</h1>}{!scan&&<p role="status">기기에 남은 글을 확인하고 있습니다.</p>}{scan&&!scan.ok&&<p role="alert">기기에 남은 글을 모두 읽지 못했습니다. 기기의 저장 설정을 확인해 주세요.</p>}
     {left.length>0&&<section><h2>이 기기에 남은 글 {left.length}줄</h2><ul>{left.map(l=><li key={key(l)}><pre>{l.raw}</pre></li>)}</ul>
       <button type="button" disabled={busy||!scan?.ok} onClick={()=>device(left)}>확인할 것에 넣기</button></section>}
-    {cards?(['device','migration'] as const).map(source=>{
-      const rows=open.filter(r=>r.source===source&&generic(r));
-      if(!rows.length)return null;
-      // Bulk only keeps lines whose task already exists; anything that would write a task or memo stays one card at a time.
-      const pick=rows.flatMap(r=>cards.get(r.id)?.recommend?.kind==='keep'?[{row:r,decision:{kind:'keep'} as ReviewDecision}]:[]);
-      return <section key={source} className="tuV4Group"><div className="tuV4GroupHead"><div><h2>{source==='device'?'기기에 남은 글':'옮길 때 확인할 줄'} {rows.length}개</h2>
-        <p>{pick.length?'새 화면에 이미 있는 줄 '+pick.length+'개':'새 화면에서 같은 일을 찾지 못했습니다. 한 줄씩 골라 주세요.'}</p></div>
-        {pick.length>0&&bulk&&<button type="button" disabled={busy} onClick={()=>{
-          if(window.confirm('새 화면에 이미 있는 '+pick.length+'줄을 예전 글에 그대로 둘까요? 할 일이나 메모는 새로 만들지 않습니다.'))bulk(pick);
-        }}>이미 있는 {pick.length}줄 그대로 두기</button>}</div>
-        <ul>{rows.map(row=><Entry key={row.id} {...{row,archive,busy,save}} card={cards.get(row.id)}/>)}</ul></section>;
-    }):preview?<p role="status">새 화면의 할 일과 비교하고 있습니다.</p>:null}
+    {bundles?<>
+      {bundles.noPlace.length>0&&<section className="tuV4Bundle" data-v4-bundle="no-place">
+        <h2>예전 글에 그대로 둔 글 <span>{bundles.noPlace.length}줄</span></h2>
+        <p>새 화면에서 둘 자리를 찾지 못한 줄입니다. 지워지지 않고 예전 글에 그대로 남아 있습니다.</p>
+        <div className="tuV4Rec"><span className="tuV4Rd" aria-hidden="true"/><span><b>예전 글에 그대로 두기 (추천)</b><small>나중에 필요한 줄만 골라 옮길 수 있습니다.</small></span></div>
+        <div className="tuV4Bf"><span>{bundles.noPlace.length}줄 한꺼번에</span>
+          <button type="button" aria-expanded={opened==='no-place'} onClick={()=>setOpened(opened==='no-place'?null:'no-place')}>보기 ›</button></div>
+        {opened==='no-place'&&lines(bundles.noPlace)}</section>}
+      {bundles.deviceExisting.length>0&&<section className="tuV4Bundle" data-v4-bundle="device">
+        <h2>기기에 남은 글 <span>{bundles.deviceExisting.length}줄</span></h2>
+        <p>이미 새 화면에 있어요. 따로 옮길 것은 없습니다.</p>
+        <div className="tuV4Bf"><button type="button" className="tuV4Okb" disabled={busy||!bulk} onClick={()=>runBulk(bundles.deviceExisting.map(row=>({row,decision:{kind:'keep'}})))}>확인 끝으로 닫기</button>
+          <button type="button" aria-expanded={opened==='device'} onClick={()=>setOpened(opened==='device'?null:'device')}>보기 ›</button></div>
+        {opened==='device'&&lines(bundles.deviceExisting)}</section>}
+      {bundles.singles.length>0&&lines(bundles.singles)}
+    </>:preview?<p role="status">새 화면의 할 일과 비교하고 있습니다.</p>:null}
     {cards?<ul>{open.filter(r=>!generic(r)).map(row=><Entry key={row.id} {...{row,archive,busy,save}}/>)}</ul>:
       !preview&&<ul>{open.map(row=><Entry key={row.id} {...{row,archive,busy,save}}/>)}</ul>}
-    <details><summary>그대로 둔 것 {kept.length}개</summary><ul>{kept.map(row=><Entry key={row.id} {...{row,archive,busy,save}}/>)}</ul></details></>;
+    <details><summary>그대로 둔 것 {kept.length}개</summary><ul>{kept.map(row=><Entry key={row.id} {...{row,archive,busy,save}}/>)}</ul></details>
+    {bundles&&bulk&&<div className="tuV4SaveBar" data-v4-savebar="">
+      {progress&&<p role="status"><progress value={progress.done} max={progress.total}/> {progress.done}/{progress.total}줄 저장</p>}
+      <button type="button" disabled={busy||!saves.length} onClick={()=>{
+        if(window.confirm(saves.length+'줄을 추천대로 저장할까요? 모두 예전 글에 그대로 두고, 할 일이나 메모는 새로 만들지 않습니다.'))runBulk(saves);
+      }}>추천대로 모두 저장{saves.length?' · '+saves.length+'줄':''}</button></div>}</>;
 }
 export function ReturnScreen({info,client,owner,returned}:{info:MigrationInfo;client:MigrationClient;owner:string;returned:()=>void}){
   const canReturn=useReturnWindow(info);

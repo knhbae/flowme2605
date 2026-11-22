@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { addDays } from './dates';
 import {
-  archiveLineContext, dateFromHeader, isTaskLine, existingTask, pastDayMeta, periodFold, pastDoneCount, pastPage, isSimilarTitle, lineTitle, periodRangeLabel, planV4Rows,
+  archiveLineContext, dateFromHeader, isTaskLine, existingTask, inBatches, recommendedSaves, reviewBundles, pastDayMeta, periodFold, pastDoneCount, pastPage, isSimilarTitle, lineTitle, periodRangeLabel, planV4Rows,
   newlyDone, previewFromAnswer, previewFromSettings, recommendReview, settlingLines, rememberedPreview, rememberPreview, shouldFoldDone, similarOpenTask, splitDoneLines, titleKey,
   type V4Row,
 } from './today-v4';
@@ -221,4 +221,24 @@ test('done folding waits: a line just marked done counts as open until the day s
   assert.equal(shouldFoldDone(settlingLines([undone], new Set(['c']))), false, 'undone within the wait: nothing folds');
   assert.deepEqual(newlyDone(new Map([['a', 'done'], ['b', 'open'], ['c', 'open']]), [line('a', 'done'), line('b', 'done'), line('c', 'open'), line('x', 'done')]), ['b'],
     'only open to done counts; a line first seen done does not settle');
+});
+
+test('확인할 것 bundles: no-place lines and device lines already in the new screen become two cards; the rest stay single', () => {
+  const r = (id: string, reason: string, source: 'device' | 'migration' = 'migration') => ({ id, reason, source });
+  const rows = [r('n1', 'no-place-text'), r('n2', 'no-place-text'), r('n3', 'no-place-text'),
+    r('d1', 'device-leftover', 'device'), r('d2', 'device-leftover', 'device'), r('d3', 'device-leftover', 'device'),
+    r('s1', 'bad-date-header'), r('s2', 'scope-mismatch'), r('nd', 'no-place-text', 'device')];
+  const exists = new Set(['d1', 'd2', 's1']);
+  const b = reviewBundles(rows, x => exists.has(x.id));
+  assert.deepEqual(b.noPlace.map(x => x.id), ['n1', 'n2', 'n3', 'nd']);
+  assert.deepEqual(b.deviceExisting.map(x => x.id), ['d1', 'd2']);
+  assert.deepEqual(b.singles.map(x => x.id), ['d3', 's1', 's2']);
+  assert.equal(b.bundleCount, 2);
+  assert.equal(reviewBundles([r('s', 'bad-property')], () => true).bundleCount, 0);
+  // 추천대로 모두 저장: only keep decisions, never a memo or a day/folder move.
+  const saves = recommendedSaves(b, x => x.id === 's1' ? recommendReview(true) : recommendReview(false));
+  assert.deepEqual(saves.map(x => x.row.id), ['n1', 'n2', 'n3', 'nd', 'd1', 'd2', 's1']);
+  assert.ok(saves.every(x => x.decision.kind === 'keep'), 'no memo, no day, no folder');
+  assert.deepEqual(inBatches([1, 2, 3, 4, 5], 2), [[1, 2], [3, 4], [5]]);
+  assert.deepEqual(inBatches([], 20), []);
 });

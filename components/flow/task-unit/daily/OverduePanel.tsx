@@ -13,6 +13,7 @@ import { missedRepeats } from '../../../../lib/flow/task-unit/repeat/projection'
 import { DateSheet } from '../line/DateSheet';
 import {useFlows} from '../flows/FlowContext';
 import { similarOpenTask } from '../../../../lib/flow/task-unit/compute/today-v4';
+import { bulkMessage, bulkOps, bulkWhen, groupOverdue, needsSkipConfirm, showAllToToday, type BulkAction, type OverdueGroupKey } from '../../../../lib/flow/task-unit/compute/overdue-bulk';
 import { usePreview } from '../today/preview-context';
 import v4 from '../today/TuTodayV4.module.css';
 import styles from './Daily.module.css';
@@ -35,6 +36,8 @@ export function useOverdue(store:TuStore,today:string,paused?:ReadonlySet<string
 export function OverduePanel({store,today,model}:{store:TuStore;today:string;model:ReturnType<typeof useOverdue>}) {
   const [older,setOlder]=useState(false),[menu,setMenu]=useState<string|null>(null),[picker,setPicker]=useState<string|null>(null);
   const [busy,setBusy]=useState(false),[notice,setNotice]=useState(''),[undo,setUndo]=useState<TuCommandUndoTarget|null>(null);
+  // today-v4 (v11): groups opened past their first rows, and the 고르기 selection (null = not selecting).
+  const [opened,setOpened]=useState<ReadonlySet<OverdueGroupKey>>(()=>new Set()),[picked,setPicked]=useState<ReadonlySet<string>|null>(null);
   const flows=useFlows();
   const preview=usePreview();
   const lock=useRef(false);
@@ -79,6 +82,28 @@ export function OverduePanel({store,today,model}:{store:TuStore;today:string;mod
     }
     void run(()=>model.items.flatMap(item=>changes(item,{do_unit:'day',do_date:today,do_time:timeOf(item)})),'밀린 일을 오늘로 옮겼습니다.');
   }
+  function skipOps(item:OverdueItem):TuOp[]{
+    const head={id:item.id,opId:newOpId(),at:Date.now()};
+    if(item.kind==='repeat' && item.date){
+      const occurrence=store.getOccurrences().find(row=>row.repeat_id===item.id && row.day===item.date);
+      return [{...head,kind:'occ.put',day:item.date,base:occurrence?.seq??0,value:{status:'skipped'}}];
+    }
+    const row=store.getTask(item.id);return row?[{...head,kind:'task.set',group:'done',base:row.seq,value:{status:'skipped',percent:0,done_on:null}}]:[];
+  }
+  // One command for the whole set (one 되돌리기 restores every item); the per-item paths are the existing ones.
+  function bulk(items:readonly OverdueItem[],action:BulkAction,group?:string){
+    if(!items.length || busy)return;
+    if(action==='skip' && needsSkipConfirm(items.length) && !window.confirm(items.length+'개를 안 하기로 할까요?'))return;
+    if(action==='today'||action==='tomorrow')for(const item of items){
+      const row=item.kind==='task'&&store.getTask(item.id);const max=row&&flows?.limit(row);const day=bulkWhen(action,today).do_date!;
+      if(row&&max&&day>max&&flows?.move(row,{do_unit:'day',do_date:day,do_time:row.do_time}))return;
+    }
+    void run(()=>bulkOps(items,item=>{
+      if(action==='skip')return skipOps(item);
+      const when=bulkWhen(action,today);
+      return changes(item,when.do_unit==='day'?{...when,do_time:timeOf(item)}:when);
+    }),bulkMessage(action,items.length,group)).then(()=>setPicked(null));
+  }
   function entry(item:OverdueItem) {
     const id=item.kind+item.id,primary=nextOverdueWhen(item,today);
     const row=item.kind==='task'?store.getTask(item.id):null;
@@ -108,6 +133,46 @@ export function OverduePanel({store,today,model}:{store:TuStore;today:string;mod
       {menu===id && picker===id && <DateSheet maxDay={row&&flows?.limit(row)} onAnchor={row?.folder_id&&flows?()=>flows.openRun(row.folder_id!,'anchor'):undefined} value={item.date} when={{do_unit:item.unit,do_date:item.date,do_time:timeOf(item)}}
         chooseWhen={move}/>}
     </div>;
+  }
+  if(preview){
+    // v11 (V11-7): grouped by how late (어제 · 이번 주 · 그 전), each group cleaned up at once; 고르기 for a few.
+    const all=[...model.items,...model.older];
+    const groups=groupOverdue(all);
+    const key=(i:OverdueItem)=>i.kind+':'+i.id;
+    const chosen=picked?all.filter(i=>picked.has(key(i))):[];
+    const toggle=(i:OverdueItem)=>setPicked(old=>{const next=new Set(old);if(!next.delete(key(i)))next.add(key(i));return next;});
+    const undoButton=canUndo && undo && <button type="button" disabled={busy || store.readOnly} onClick={()=>{
+      setUndo(null);void store.undo(undo).then(()=>setNotice('되돌렸습니다.'),()=>setNotice('되돌리지 못했습니다.'));}}>되돌리기</button>;
+    return <section className={styles.overdue+' '+v4.odp} aria-label="밀린 일" data-v4-overdue={picked?'pick':'groups'}>
+      {picked?<div className={v4.odfix}><div className={v4.odh}><h2>밀린 일 고르기</h2><button type="button" onClick={()=>setPicked(null)}>취소</button></div>
+        <p className={v4.odsub}>처리할 일을 고르세요.</p></div>
+      :<><div className={v4.odh}><h2>밀린 일</h2><span className={v4.odc}>{model.total}</span></div>
+        <p className={v4.odsub}>오래된 정도로 묶었습니다. 묶음마다 한 번에 처리할 수 있습니다.</p></>}
+      {groups.map(g=>{
+        const open=opened.has(g.key),big=!showAllToToday(g.items.length,open);
+        const rows=picked||open?g.items:big?[]:g.items.slice(0,3);
+        return <div key={g.key} className={v4.og} data-v4-group={g.key}>
+          <div className={v4.gh}>{g.label}<span>{g.items.length}개</span></div>
+          {!picked&&<div className={v4.ga}>
+            {big?<button type="button" onClick={()=>setOpened(o=>new Set(o).add(g.key))}>{g.items.length}개 펼치기</button>
+              :<button type="button" disabled={busy||store.readOnly} onClick={()=>bulk(g.items,'today',g.label)}>모두 오늘로</button>}
+            <button type="button" disabled={busy||store.readOnly} onClick={()=>bulk(g.items,'undated',g.label)}>모두 날짜 없이</button>
+            <button type="button" disabled={store.readOnly} onClick={()=>setPicked(new Set())}>고르기</button></div>}
+          {picked?rows.map(item=><button type="button" key={key(item)} role="checkbox" aria-checked={picked.has(key(item))} className={v4.pickRow} onClick={()=>toggle(item)}>
+              <span className={v4.sq} aria-hidden="true"/><span className={v4.pt}>{item.title}</span><span className={v4.pd}>{item.date?Number(item.date.slice(5,7))+'/'+Number(item.date.slice(8)):''}</span></button>)
+            :rows.map(entry)}
+          {!picked&&!big&&!open&&g.items.length>rows.length&&<button type="button" className={v4.morex} onClick={()=>setOpened(o=>new Set(o).add(g.key))}>{g.items.length-rows.length}개 더 보기 ›</button>}
+        </div>;})}
+      {picked&&<div className={v4.selbar} data-v4-selbar="">
+        <div className={v4.sc}><span><b>{chosen.length}개</b> 고름</span>
+          <button type="button" onClick={()=>setPicked(chosen.length?new Set():new Set(all.map(key)))}>{chosen.length?'고른 것 풀기':'모두 고르기'}</button></div>
+        <div className={v4.bb}>
+          <button type="button" className={v4.pri} disabled={!chosen.length||busy} onClick={()=>bulk(chosen,'today')}>오늘로</button>
+          <button type="button" disabled={!chosen.length||busy} onClick={()=>bulk(chosen,'tomorrow')}>내일로</button>
+          <button type="button" disabled={!chosen.length||busy} onClick={()=>bulk(chosen,'undated')}>날짜 없이</button>
+          <button type="button" disabled={!chosen.length||busy} onClick={()=>bulk(chosen,'skip')}>안 하기</button></div></div>}
+      {notice&&<div role="status" className={v4.hintToast} data-tu-overdue-toast=""><span>{notice}</span>{undoButton}</div>}
+    </section>;
   }
   return <section className={styles.overdue} aria-label="밀린 일"><h2>밀린 일 {model.total}개</h2>
     {model.items.length>1 && <button type="button" disabled={busy||store.readOnly} onClick={moveAll}>밀린 일을 모두 오늘로</button>}

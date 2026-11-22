@@ -26,3 +26,25 @@
   .tuMigration[data-tu-preview] .tuV4Ctx{background:#1b1c1f}.tuMigration[data-tu-preview] .tuV4Ctx .hit{background:#121315}
   .tuMigration[data-tu-preview] .tuV4Match span{background:#1b3532;color:#5db3a8}.tuMigration[data-tu-preview] .tuV4GroupHead button{color:#5db3a8}
 }
+/* v11 (V11-8): bundles in 확인할 것 (preview only; these classes appear only on the preview path) */
+.tuV4Sub{margin:-.3rem 0 .6rem;font-size:.85rem;color:var(--flowme-text-secondary,#58625f)}
+.tuMigration .tuV4Bundle{margin:.75rem 0 0;padding:1rem;border-radius:14px;background:#f1f4f3}
+.tuMigration .tuV4Bundle h2{margin:0;font-size:1rem;font-weight:800}.tuMigration .tuV4Bundle h2 span{color:#0a5a53}
+.tuMigration .tuV4Bundle > p{margin:.25rem 0 0;font-size:.82rem;line-height:1.5;color:#58625f}
+.tuV4Rec{display:flex;align-items:center;gap:.65rem;margin-top:.75rem;padding:.75rem;border-radius:12px;background:#fff}
+.tuV4Rec b{font-size:.9rem}.tuV4Rec small{display:block;margin-top:.1rem;font-size:.78rem;color:#58625f}
+.tuV4Rd{width:20px;height:20px;flex:none;border-radius:50%;border:6px solid #0f766e;box-sizing:border-box}
+.tuV4Bf{display:flex;align-items:center;justify-content:space-between;gap:.5rem;margin-top:.75rem;font-size:.875rem;color:#58625f}
+.tuMigration .tuV4Bf button{min-height:36px;padding:0 .6rem;border:0;background:none;color:#0a5a53;font-weight:700}
+.tuMigration .tuV4Bf .tuV4Okb{padding:0 .9rem;border-radius:10px;background:#fff}
+.tuMigration .tuV4Bundle ul{margin-top:.6rem}
+.tuV4SaveBar{position:sticky;bottom:0;margin-top:1rem;padding:.75rem 0 max(.75rem,env(safe-area-inset-bottom));background:var(--flowme-bg,#fff)}
+.tuMigration .tuV4SaveBar button{width:100%;min-height:48px;border:0;border-radius:12px;background:#0f766e;color:#fff;font-size:1rem;font-weight:700}
+.tuMigration .tuV4SaveBar button:disabled{opacity:.5}
+.tuV4SaveBar p{margin:0 0 .5rem;font-size:.85rem}
+@media (prefers-color-scheme:dark){
+  .tuMigration[data-tu-preview] .tuV4Bundle{background:#1b2220}.tuMigration[data-tu-preview] .tuV4Rec,.tuMigration[data-tu-preview] .tuV4Bf .tuV4Okb{background:#111413}
+  .tuMigration[data-tu-preview] .tuV4Bundle h2 span,.tuMigration[data-tu-preview] .tuV4Bf button{color:#8fdcd1}
+  .tuMigration[data-tu-preview] .tuV4Bundle > p,.tuMigration[data-tu-preview] .tuV4Rec small,.tuMigration[data-tu-preview] .tuV4Bf{color:#a2adaa}
+  .tuMigration[data-tu-preview] .tuV4SaveBar{background:#111413}.tuMigration[data-tu-preview] .tuV4SaveBar button{background:#3fb6a8;color:#06201d}
+}

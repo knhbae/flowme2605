@@ -5,6 +5,7 @@ import type { MigrationArchive,MigrationInfo,MigrationRequest,MigrationSource,Re
 import { MigrationSteps,Preview } from './Preview';
 import { previewInWorker,sourceDocuments,type PreviewResult } from './work';
 import { Documents,Reviews,ReturnScreen } from './Archive';
+import { inBatches } from '../../../../lib/flow/task-unit/compute/today-v4';
 import { browserDeviceLines } from './device';
 import { useReturnWindow } from './return-window';
 import './migration.css';
@@ -96,9 +97,11 @@ export function MigrationWorkspace({client,owner,backup,preview=false}:{client:M
     });
   }
   // today-v4 preview: apply each card's recommendation through the same review save, one item at a time.
-  async function bulk(id:string,items:{row:{id:string};decision:ReviewDecision}[]){
+  async function bulk(id:string,items:{row:{id:string};decision:ReviewDecision}[],progress?:(done:number,total:number)=>void){
     await run(async()=>{
-      try{for(const {row,decision} of items)await client.write({kind:'review',id,reviewId:row.id,decision});}
+      // Through the existing save path, one review at a time, in batches of 20 with progress after each batch.
+      try{let done=0;for(const batch of inBatches(items,20)){for(const {row,decision} of batch)await client.write({kind:'review',id,reviewId:row.id,decision});
+        done+=batch.length;progress?.(done,items.length);}}
       finally{
         const archive=await client.archive();
         if(archive.id===id&&live.current)setPage(prev=>prev.kind==='moved'?{...prev,archive}:prev);
@@ -116,7 +119,7 @@ export function MigrationWorkspace({client,owner,backup,preview=false}:{client:M
       {view==='archive'?<Documents archive={page.archive} {...{params,owner,backup}}/>:view==='return'?<ReturnScreen {...{client,owner}} info={page.info} returned={()=>{if(live.current)window.location.assign('/alpha/old');}}/>:
         <Reviews archive={page.archive} owner={owner} busy={busy||page.info.state!=='moved'} save={(row,decision)=>void mutate({kind:'review',id:page.archive.id,reviewId:row.id,decision})}
           device={lines=>void mutate({kind:'device',id:page.archive.id,lines})}
-          preview={preview} bulk={preview?items=>void bulk(page.archive.id,items):undefined}/>}</>}
+          preview={preview} bulk={preview?(items,progress)=>bulk(page.archive.id,items,progress):undefined}/>}</>}
     {page.kind==='failed'&&<a href="/alpha">FlowMe로 돌아가기</a>}</>;
 }
 export function MigrationEntry({settings,...props}:Config&{settings:boolean}){

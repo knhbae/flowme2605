@@ -289,3 +289,32 @@ export type ReviewRecommendation = { kind: 'keep' } | null;
 export function recommendReview(exists: boolean): ReviewRecommendation {
   return exists ? { kind: 'keep' } : null;
 }
+
+// ---------- 확인할 것 bundles (v11 priority 2) ----------
+type BundleRow = { id: string; reason: string; source: 'device' | 'migration' };
+/**
+ * - noPlace: lines kept in the old text because they had no date or folder ("no-place-text"): one card, 그대로 두기.
+ * - deviceExisting: lines left on this device whose task is already in the new screen: one card, 확인 끝으로 닫기.
+ * - singles: everything else keeps its own card with context.
+ */
+export function reviewBundles<T extends BundleRow>(rows: readonly T[], exists: (row: T) => boolean) {
+  const noPlace = rows.filter(r => r.reason === 'no-place-text');
+  const deviceExisting = rows.filter(r => r.reason !== 'no-place-text' && r.source === 'device' && exists(r));
+  const singles = rows.filter(r => !noPlace.includes(r) && !deviceExisting.includes(r));
+  return { noPlace, deviceExisting, singles, bundleCount: Number(noPlace.length > 0) + Number(deviceExisting.length > 0) };
+}
+/**
+ * 추천대로 모두 저장: the two bundles and every single card whose recommendation is 그대로 두기 are kept; nothing else is
+ * saved (no memo, no day or folder move: a day choice would become a day memo on the server).
+ */
+export function recommendedSaves<T extends BundleRow>(b: { noPlace: readonly T[]; deviceExisting: readonly T[]; singles: readonly T[] },
+  recommend: (row: T) => ReviewRecommendation) {
+  const keep = { kind: 'keep' } as const;
+  return [...b.noPlace, ...b.deviceExisting, ...b.singles.filter(r => recommend(r)?.kind === 'keep')].map(row => ({ row, decision: keep }));
+}
+/** Split into batches (the save path writes one review at a time; progress is shown per batch). */
+export function inBatches<T>(items: readonly T[], size = 20): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
+  return out;
+}
