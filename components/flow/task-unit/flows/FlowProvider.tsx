@@ -15,7 +15,9 @@ function sourceImport(value:TuJson){return value&&typeof value==='object'&&!Arra
 function reason(code:string){return /stale|conflict|base|epoch/.test(code)?'다른 기기에서 고쳤습니다. 창을 다시 열어 최신 상태를 확인해 주세요.':
   /author|source|invalid|validation/.test(code)?'제목, 작성자 이름, 출처와 단계의 시점을 확인해 주세요.':
   /limit|cap/.test(code)?'가져올 수 있는 개수나 날짜 범위를 확인해 주세요.':'변경을 저장하지 못했습니다. 연결을 확인한 뒤 다시 시도해 주세요.';}
-export function FlowProvider({store,owner,base,transport,refresh,children}:{base:ShareBase;owner:string;store:TuStore;transport:FlowTransport;refresh:()=>Promise<void>;children:ReactNode}){
+export function FlowProvider({store,owner,base,transport,refresh,children,publishing=true}:{base:ShareBase;owner:string;store:TuStore;transport:FlowTransport;refresh:()=>Promise<void>;children:ReactNode;
+  /** false: the preview account's private drafts only (no public Flow pages); the publish button stays closed. */
+  publishing?:boolean}){
   const [state,setState]=useState<FlowState|null>(null),[screen,setScreen]=useState<FlowScreen|null>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false);
   const [notice,setNotice]=useState(''),[limitFolder,setLimitFolder]=useState<string|null>(null);
   const [foldersVisible,setFoldersVisible]=useState(false);
@@ -102,7 +104,7 @@ export function FlowProvider({store,owner,base,transport,refresh,children}:{base
   },[state,imports,store,transport,refresh,load,base]);
   return <FlowContext.Provider value={access}>{children}
     {screen&&<div className={styles.overlay}><section ref={modal} tabIndex={-1} className={styles.sheet+' '+flowStyles.sheet} role="dialog" aria-modal="true" aria-label="Flow 관리">
-      {state?<FlowManager key={screen.kind+('id' in screen?screen.id:'folderId' in screen?screen.folderId:'')} {...{screen,store,state,send,busy,owner,base}} call={call} show={s=>{setError('');setScreen(s);}} close={()=>setScreen(null)} say={setNotice} today={localToday()}/>:!error&&<p role="status">Flow를 불러오고 있습니다.</p>}
+      {state?<FlowManager key={screen.kind+('id' in screen?screen.id:'folderId' in screen?screen.folderId:'')} {...{screen,store,state,send,busy,owner,base,publishing}} call={call} show={s=>{setError('');setScreen(s);}} close={()=>setScreen(null)} say={setNotice} today={localToday()}/>:!error&&<p role="status">Flow를 불러오고 있습니다.</p>}
       {error&&<p role="alert">{error} <button disabled={busy} onClick={()=>void load()}>목록 다시 읽기</button></p>}
       {notice&&<p role="status">{notice}</p>}
       <button disabled={busy} onClick={()=>setScreen(null)}>닫기</button></section></div>}

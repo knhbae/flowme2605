@@ -204,7 +204,9 @@ export function TuApp({config,migration=false,flows=false,accountDeletion=false,
     if(!config || currentOwner.current!==owner)throw Error('unsent');
     const result=await getAlphaBrowserClient(config).auth.signOut({scope:'local'});
     if(result.error)throw result.error;
-  }}/>;return flows?<FlowProvider key={owner} base={publicShareBase} owner={owner} store={screen.store} transport={flowRequest} refresh={screen.store.flush}>{workspace}</FlowProvider>:workspace;}
+  }}/>;// Flow: everything with the public flag; without it, a preview account still gets private drafts (Flow로 내기 and the
+    // draft editor; the server allows only drafts, for that account's own settings). Other accounts: no Flow, as before.
+    return flows||screen.preview?<FlowProvider key={owner} base={publicShareBase} owner={owner} store={screen.store} transport={flowRequest} refresh={screen.store.flush} publishing={flows}>{workspace}</FlowProvider>:workspace;}
   return <main className={styles.gate}><p>{screen.kind==='returned'?'이 계정은 옛 화면으로 돌아갔습니다.':screen.kind==='eligible' ? '새 화면으로 옮길 수 있어요.' : screen.kind === 'closed' ? '이 계정은 새 화면을 쓰지 않습니다.' : screen.kind === 'settings' ? '서버 연결 설정을 확인한 뒤 다시 시도해 주세요. 이 기기에 보관한 내용은 그대로 있습니다.' : '할 일을 열지 못했습니다.'}</p>
     {screen.kind==='returned'&&<ReturnedRecovery key={owner} owner={owner} liveText={screen.store?.localUnsentText}/>}
     {config&&(screen.kind==='eligible'||screen.kind==='returned')&&<LegacyAccountTextExport

@@ -15,7 +15,10 @@ import {isTuDate} from '../../../../lib/flow/task-unit/compute/dates';
 export type FlowScreen={kind:'library'}|{kind:'author-start';folderId:string}|{kind:'edit';id?:string;folderId:string;draft:FlowDraft}|
   {kind:'owned'|'publish'|'withdraw'|'discard';id:string}|{kind:'run'|'anchor'|'resume'|'undo'|'again'|'copy';folderId:string}|
   {kind:'move';folderId:string;taskId:string;day:string;time:string|null};
-type Props={base:ShareBase;screen:FlowScreen;owner:string;call:FlowTransport;store:TuStore;state:FlowState;today:string;show:(s:FlowScreen)=>void;send:SendCommand;close:()=>void;busy:boolean;say:(s:string)=>void};
+type Props={base:ShareBase;screen:FlowScreen;owner:string;call:FlowTransport;store:TuStore;state:FlowState;today:string;show:(s:FlowScreen)=>void;send:SendCommand;close:()=>void;busy:boolean;say:(s:string)=>void;
+  /** false: private drafts only (anonymous public Flow pages are not approved); publishing stays closed. */
+  publishing?:boolean};
+export const PUBLISH_CLOSED='공개는 아직 열려 있지 않습니다. 초안만 만들고 고칠 수 있어요.';
 export function FlowManager(p:Props){
   const {screen,state,show,store,send,busy}=p;
   const [basis,setBasis]=useState<'first'|'last'>('first');
@@ -36,10 +39,11 @@ export function FlowManager(p:Props){
   const item='folderId' in screen?state.imports.find(i=>i.folderId===screen.folderId&&!i.undone):null;
   return item?<Imported {...p} item={item}/>:<p>가져온 폴더를 찾지 못했습니다.</p>;
 }
-function Owned({flow:f,screen,show,send,busy,base}:Props&{flow:OwnedFlow}){
-  const data=f.draft??f.published;
+export function Owned({flow:f,screen,show,send,busy,base,publishing:open}:Props&{flow:OwnedFlow}){
+  const data=f.draft??f.published,publishing=open!==false;
   if(!data)return <p>남아 있는 판이 없습니다.</p>;
   const back=()=>show({kind:'owned',id:f.id});
+  if(screen.kind==='publish'&&!publishing)return <><p data-flow-publish-closed="">{PUBLISH_CLOSED}</p><button onClick={back}>돌아가기</button></>;
   if(screen.kind==='publish')return <><h2>이 Flow를 공개할까요?</h2><p>링크를 아는 누구나 아래 내용을 보고 가져갈 수 있습니다.</p><h3>{data.title}</h3>
     {data.summary&&<p>{data.summary}</p>}<p>{data.authorLabel} · {data.steps.length}단계</p>{data.source.label&&<p>출처 {data.source.label} {data.source.url}</p>}<ol>{data.steps.map(s=><li key={s.id}>{s.title} · {originalWhen(s.when)} {s.time}
       {s.dueOffset!==null&&<small> · 마감 {originalWhen({unit:'day',offset:s.dueOffset})}</small>}
@@ -52,7 +56,9 @@ function Owned({flow:f,screen,show,send,busy,base}:Props&{flow:OwnedFlow}){
   return <><h2>{data.title}</h2><p>{f.draft?'초안 '+f.draft.number+'판':f.archived?'공개 내림':f.published?.number+'판 공개 중'}</p>
     {f.published&&!f.archived&&<a href={publicFlowPath(base,f.id)}>공개 페이지 보기</a>}
     {f.draft?<><button onClick={()=>show({kind:'edit',folderId:f.folderId,id:f.id,draft:pickDraft(f.draft!)})}>초안 고치기</button>
-      <button onClick={()=>show({kind:'publish',id:f.id})}>공개하기</button><button onClick={()=>show({kind:'discard',id:f.id})}>초안 버리기</button></>:
+      {publishing?<button onClick={()=>show({kind:'publish',id:f.id})}>공개하기</button>:
+        <><button disabled aria-describedby="flow-publish-closed">공개하기</button><p id="flow-publish-closed" data-flow-publish-closed="">{PUBLISH_CLOSED}</p></>}
+      <button onClick={()=>show({kind:'discard',id:f.id})}>초안 버리기</button></>:
       <button onClick={()=>show({kind:'edit',id:f.id,folderId:f.folderId,draft:pickDraft(data)})}>새 판으로 다시 내기</button>}
     {f.published&&!f.archived&&<button onClick={()=>show({kind:'withdraw',id:f.id})}>공개 내리기</button>}
     <button onClick={()=>show({kind:'library'})}>내가 낸 Flow 목록</button></>;

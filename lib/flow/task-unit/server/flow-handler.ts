@@ -9,11 +9,27 @@ import {validFlowRequest,validPublic} from './flow-wire';
 import {localFixtureOrigin} from './tasks-handler';
 import {readTuJson} from './validate-batch';
 import type {TuMemoryBackend} from './memory-backend';
+import {previewFromSettings} from '../compute/today-v4';
+import type {TuJsonObject} from '../model/types';
 
 type Env=Record<string,string|undefined>;
 const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'};
 const failure=(reason:string,status=400)=>Response.json({ok:false,reason},{status,headers});
 const hash=(r:FlowWrite)=>createHash('sha256').update(canonicalJson(r)).digest('hex');
+const notFound=()=>new Response(null,{status:404,headers});
+/**
+ * Without FLOWME_ALPHA_TU_PUBLIC (anonymous public Flow pages are not approved), the Flow API answers only private
+ * drafts, and only for an account whose own settings name the preview (tu_accounts_v1.settings.ui_preview ===
+ * "today-v4", read on the server, never from the request). Publish, withdraw and every import stay 404 as before.
+ */
+export const DRAFT_ONLY_KINDS:ReadonlySet<string>=new Set(['list','draft.create','draft.save','draft.discard']);
+export function draftOnlyAllowed(kind:string,settings:unknown):boolean{
+  return DRAFT_ONLY_KINDS.has(kind)&&!!settings&&typeof settings==='object'&&!Array.isArray(settings)&&previewFromSettings(settings as TuJsonObject);
+}
+function memorySettings(repo:TuMemoryBackend,owner:string):unknown{
+  const reply=repo.handle(owner,{kind:'open'});
+  return reply.ok&&reply.value&&'settings' in reply.value?reply.value.settings:null;
+}
 export function memoryFlow(repo:TuMemoryBackend,owner:string,request:unknown,now=Date.now()){
   demand(!repo.accountErased(owner),'unauthenticated');
   demand(validFlowRequest(request),'invalid');
@@ -29,17 +45,24 @@ export function memoryFlow(repo:TuMemoryBackend,owner:string,request:unknown,now
 }
 export function createFlowHandler(env:Env,fetcher:typeof fetch=fetch,local?:TuMemoryBackend){
   return async(request:Request)=>{
-    if(env.FLOWME_ALPHA_TU!=='enabled'||env.FLOWME_ALPHA_TU_PUBLIC!=='enabled')return new Response(null,{status:404,headers});
+    if(env.FLOWME_ALPHA_TU!=='enabled')return notFound();
+    // Draft-only mode: anything that is not a private draft request of a preview account answers as before (404).
+    const open=env.FLOWME_ALPHA_TU_PUBLIC==='enabled';
     const url=new URL(request.url),memory=env.FLOWME_ALPHA_TU_BACKEND==='memory',config=memory?null:readAlphaAuthConfig(env);
-    if(!memory&&!config)return failure('unavailable',503);
-    if(request.method!=='POST'||url.search||request.headers.get('content-type')?.split(';')[0].trim().toLowerCase()!=='application/json')return failure('invalid');
-    if(!(memory?localFixtureOrigin(env,url,request):alphaRequestOrigin(config!,request)))return failure('origin-denied');
+    if(!memory&&!config)return open?failure('unavailable',503):notFound();
+    if(request.method!=='POST'||url.search||request.headers.get('content-type')?.split(';')[0].trim().toLowerCase()!=='application/json')return open?failure('invalid'):notFound();
+    if(!(memory?localFixtureOrigin(env,url,request):alphaRequestOrigin(config!,request)))return open?failure('origin-denied'):notFound();
     const auth=request.headers.get('authorization')??'',fixture=/^Bearer tu-local-fixture\.(00000000-0000-4000-8000-[a-f0-9]{12})$/.exec(auth);
-    if(!/^Bearer [a-zA-Z0-9_.-]{20,8192}$/.test(auth)||(memory?!fixture:auth.startsWith('Bearer tu-local-fixture.')))return failure('unauthenticated',401);
+    if(!/^Bearer [a-zA-Z0-9_.-]{20,8192}$/.test(auth)||(memory?!fixture:auth.startsWith('Bearer tu-local-fixture.')))return open?failure('unauthenticated',401):notFound();
     try{
       const body=await readTuJson(request);
+      if(!open&&(!validFlowRequest(body)||!DRAFT_ONLY_KINDS.has(body.kind)))return notFound();
       demand(validFlowRequest(body),'invalid');
-      if(memory&&fixture)return Response.json({ok:true,value:memoryFlow(local??(await import('./memory-backend')).localTuBackend,fixture[1],body)},{headers});
+      if(memory&&fixture){
+        const repo=local??(await import('./memory-backend')).localTuBackend;
+        if(!open&&!draftOnlyAllowed(body.kind,memorySettings(repo,fixture[1])))return notFound();
+        return Response.json({ok:true,value:memoryFlow(repo,fixture[1],body)},{headers});
+      }
       if(!config)return failure('unavailable',503);
       const call=async(path:string,data?:object)=>{
         const response=await fetcher(config.url+path,{method:data?'POST':'GET',cache:'no-store',redirect:'error',signal:AbortSignal.timeout(30000),
@@ -48,6 +71,11 @@ export function createFlowHandler(env:Env,fetcher:typeof fetch=fetch,local?:TuMe
       };
       const user=await call('/auth/v1/user');
       demand(typeof user?.id==='string'&&/^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/.test(user.id)&&user.is_anonymous===false,'unauthenticated');
+      if(!open){
+        // The account's own settings, through the same read the today screen opens with (no request field is trusted).
+        const account=await call('/rest/v1/rpc/flowme_tu_open_v1',{});
+        if(!(account?.ok===true&&draftOnlyAllowed(body.kind,account.value?.settings)))return notFound();
+      }
       const data=await call('/rest/v1/rpc/flowme_tu_flow_read_v1',{request_key:body.kind==='list'?null:body.requestId,
         source_flow:body.kind==='import.create'?body.flowId:null,source_version:body.kind==='import.create'?body.versionId:null});
       demand(data?.ok===true&&data.subject===user.id,data?.reason==='unauthenticated'?'unauthenticated':'unavailable');
