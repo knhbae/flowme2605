@@ -476,8 +476,8 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
       {/* [달력 | 자세히] (V10-8/V10-10): the same on tablet and PC; 자세히 swaps in here, with no close button. */}
       {sideNow==='overdue'?<div className={v4.sideOd} data-v4-side-overdue="">
         {/* V12-D6: 밀린 일 in the right column; the list stays in view. 닫기 goes back to the calendar. */}
-        <div className={v4.sideOdHead}><h4>밀린 일</h4><span>{overdue.total}</span>
-          <button type="button" onClick={()=>setPanel(null)}>닫기 ✕</button></div>
+        {/* The panel has its own "밀린 일 N" heading; only 닫기 is added, at its top right. */}
+        <button type="button" className={v4.sideOdClose} onClick={()=>setPanel(null)}>닫기 ✕</button>
         <OverduePanel store={store} today={today} model={overdue}/></div>:<>
       <div className={v4.seg} role="group" aria-label="오른쪽 칸">
         <button type="button" aria-pressed={sideNow==='calendar'} onClick={()=>setSideAsk('calendar')}>달력</button>
