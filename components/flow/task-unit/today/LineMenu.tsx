@@ -57,8 +57,8 @@ export function LineMenuV4({task,choose,when,close,imported=false,today,nextWeek
   const tile=(action:MenuAction|'done'|'below',label:React.ReactNode,glyph:React.ReactNode,extra:{pressed?:boolean;disabled?:boolean}={})=>
     <button type="button" aria-pressed={extra.pressed} disabled={extra.disabled} onClick={()=>choose(action)}>
       <span className={v4.ico}>{glyph}</span><span className={v4.tlb}>{label}</span></button>;
-  const item=(action:MenuAction,label:string,glyph:React.ReactNode,extra:{sub?:string;disabled?:boolean}={})=>
-    <button type="button" disabled={extra.disabled} onClick={()=>choose(action)}><span className={v4.ti}>{glyph}</span><span>{label}</span>{extra.sub&&<span className={v4.sub}>{extra.sub}</span>}</button>;
+  const item=(action:MenuAction,label:string,glyph:React.ReactNode,extra:{sub?:string;disabled?:boolean;dim?:boolean}={})=>
+    <button type="button" disabled={extra.disabled} data-dim={extra.dim||undefined} onClick={()=>choose(action)}><span className={v4.ti}>{glyph}</span><span>{label}</span>{extra.sub&&<span className={v4.sub}>{extra.sub}</span>}</button>;
   const notify=!!task.do_time && root;
   return <div className={styles.overlay} onClick={close}><section className={styles.sheet+' '+v4.menu} role="dialog" aria-modal="true"
     aria-label={more?'할 일 메뉴 더 보기':'할 일 메뉴'} data-tu-menu-level={more?'2':'1'} onClick={e=>e.stopPropagation()}>
@@ -79,7 +79,8 @@ export function LineMenuV4({task,choose,when,close,imported=false,today,nextWeek
       <div className={v4.menuBack}><button type="button" onClick={()=>setMore(false)}>‹ 뒤로</button><b>더 보기</b><span>{task.title}</span></div>
       <div className={v4.ls}>
         {root && item('child','하위 할 일 추가',icons.child)}
-        {item('notify',notify&&task.notify_off?'알림 받기':notify?'이 일은 알리지 않기':'알림',icons.bell,{disabled:!notify,sub:notify?undefined:'시간을 정한 일만'})}
+        {/* Without a time it looks off but still answers: a short notice offers to set a time. */}
+        {item('notify',notify&&task.notify_off?'알림 받기':notify?'이 일은 알리지 않기':'알림',icons.bell,{disabled:!root,dim:root&&!notify,sub:notify?undefined:'시간을 정한 일만'})}
         {item('skip',task.status==='skipped'?'다시 하기':'안 하기',icons.skip)}
         {root && item('copy','복사',icons.copy)}
         {task.parent_id?item('detach','따로 떼어 내기',icons.detach):!imported && !task.origin && item('folder','폴더로 만들기',icons.folder)}

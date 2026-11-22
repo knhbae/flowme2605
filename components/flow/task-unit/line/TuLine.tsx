@@ -18,7 +18,32 @@ import { createFromLine, draftFromLine } from '../../../../lib/flow/task-unit/re
 import type { TuRepeatDraft } from '../../../../lib/flow/task-unit/model/stage3';
 import { RuleEditor } from '../repeat/RuleEditor';
 import styles from './TuLine.module.css';
+import v4 from '../today/TuTodayV4.module.css';
 
+/** The line whose edit ended last, and when (today-v4: a … menu opened from a line being written). */
+export const lastEditEnd = { id: '', at: 0 };
+/**
+ * today-v4: focus follows a line to its new place after a move — its instance at that place first, any instance
+ * otherwise, tried until it renders (about 1.5 s). `text`, when given, is put in the field first so typing continues
+ * from what was committed even if the saved title has not reached the store yet.
+ */
+export function followLine(id: string, unit: string, date: string | null, text?: string) {
+  const sel = 'textarea[data-tu-title="' + CSS.escape(id) + '"]';
+  const at = '[data-tu-place][data-tu-unit="' + unit + '"][data-tu-date="' + (date ?? '') + '"] ' + sel;
+  const until = performance.now() + 1500;
+  const take = (t: HTMLTextAreaElement) => { if (document.activeElement === t) return; if (text !== undefined && t.value !== text) { t.value = text; fitText(t); }
+    t.focus({preventScroll: true}); t.setSelectionRange(t.value.length, t.value.length); t.scrollIntoView({block: 'nearest'}); };
+  const step = () => {
+    const a = document.activeElement;
+    if (a && a !== document.body && !(a instanceof HTMLTextAreaElement && a.dataset.tuTitle === id) && a.tagName !== 'BUTTON') return;
+    const target = [...document.querySelectorAll<HTMLTextAreaElement>(at)].find(e => e.getClientRects().length)
+      ?? [...document.querySelectorAll<HTMLTextAreaElement>(sel)].find(e => e.getClientRects().length);
+    if (target && (target.closest('[data-tu-place]') as HTMLElement | null)?.dataset.tuDate === (date ?? '')) { take(target); return; }
+    if (performance.now() < until) requestAnimationFrame(step);
+    else if (target) take(target);
+  };
+  step();
+}
 export type LineActions = {
   place(id: string): TuPlace;
   editing(id: string, active: boolean): void;
@@ -97,6 +122,7 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
   }
   function end() {
     if (!editing.current) return;
+    lastEditEnd.id = id; lastEditEnd.at = Date.now();
     const el = field.current;
     const before = store.getTask(id)?.title ?? '';
     leavingTitle.current = el && el.value !== before ? {before, typed:el.value} : null;
@@ -133,24 +159,8 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
         void store.moveTask(id, {do_date: next.do_date, do_unit: next.do_unit, do_time: next.do_unit === 'day' ? next.do_time ?? null : null}, next.sort_key, localToday());
       if (task.due_date !== next.due_date) void store.commitOps([{kind: 'task.set', group: 'due', id, opId: newOpId(), at: Date.now(), base: store.getTask(id)?.seq ?? task.seq, value: {due_date: next.due_date ?? null}}]);
     });
-    // Focus follows the line: its instance at the new place first, any instance otherwise; tried until it renders.
-    const sel = 'textarea[data-tu-title="' + CSS.escape(id) + '"]';
-    const at = '[data-tu-place][data-tu-unit="' + next.do_unit + '"][data-tu-date="' + (next.do_date ?? '') + '"] ' + sel;
-    const until = performance.now() + 1500;
-    const follow = () => {
-      const a = document.activeElement;
-      if (a && a !== document.body && !(a instanceof HTMLTextAreaElement && a.dataset.tuTitle === id) && a.tagName !== 'BUTTON') return;
-      const target = [...document.querySelectorAll<HTMLTextAreaElement>(at)].find(e => e.getClientRects().length)
-        ?? [...document.querySelectorAll<HTMLTextAreaElement>(sel)].find(e => e.getClientRects().length);
-      // The moved line can mount before the saved title reaches the store: it gets the committed text before focus,
-      // so further typing continues from it and never writes the older title back.
-      const take = (t: HTMLTextAreaElement) => { if (document.activeElement === t) return; if (t.value !== text) { t.value = text; fitText(t); }
-        t.focus({preventScroll: true}); t.setSelectionRange(t.value.length, t.value.length); t.scrollIntoView({block: 'nearest'}); };
-      if (target && (target.closest('[data-tu-place]') as HTMLElement | null)?.dataset.tuDate === (next.do_date ?? '')) { take(target); return; }
-      if (performance.now() < until) requestAnimationFrame(follow);
-      else if (target) take(target);
-    };
-    follow();
+    // Focus follows the line, with the committed text in the field (the saved title may not have reached the store).
+    followLine(id, next.do_unit ?? 'day', next.do_date ?? null, text);
   }
   function changePlace(next: TuPlace, newFolder?: Extract<TuOp, {kind:'folder.put'}>) {
     if (store.readOnly) return;
@@ -211,6 +221,7 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
       <span className={styles.tag}>{hints.map(({sheet,label})=><button key={sheet} type="button" onMouseDown={e=>e.preventDefault()}
           onClick={()=>openProperty(sheet)}>→ {label}</button>)}
         {row?.status==='skipped' && '안 함'}
+        {row?.status==='open' && row.percent>0 && preview && <span className={v4.gauge} aria-hidden="true" style={{'--p': row.percent + '%'} as React.CSSProperties}><i/></span>}
         {row?.status==='open' && row.percent>0 && row.percent+'%'}
         {!hints.some(h=>h.sheet==='day') && !props.parent_id && props.do_time && <button type="button" onMouseDown={e=>e.preventDefault()}
           onClick={()=>openProperty('day')}>{props.do_time.slice(0,5)}</button>}

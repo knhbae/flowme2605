@@ -5,6 +5,7 @@ import { flushSync } from 'react-dom';
 import { addDays, localToday, startOfWeek } from '../../../../lib/flow/task-unit/compute/dates';
 import { blockKey, buildTaskBlocks, extendWindow, todayWindow } from '../../../../lib/flow/task-unit/compute/today-window';
 import { pastDoneCount } from '../../../../lib/flow/task-unit/compute/today-v4';
+import { checkCommand, transferTasks } from '../../../../lib/flow/task-unit/actions/commands';
 import { calendarIndex, getBlock, periodStart, rootCount, shortDayWithWeekday, todayPeriodLabel, type PeriodUnit } from '../../../../lib/flow/task-unit/compute/workspace';
 import { activeHeldOps, type TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuConflict, TuDayRecord } from '../../../../lib/flow/task-unit/model/types';
@@ -114,6 +115,14 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
   const [v4Past,setV4Past]=useState<string|null>(null);
   // today-v4: the past-days view (a page inside 오늘) and the top bar shrunk to one line while the list is scrolled.
   const [past,setPast]=useState(false),[compact,setCompact]=useState(false);
+  // Lines added under yesterday's date while writing carried on across midnight: offer to move them to today.
+  const [lateLines,setLateLines]=useState<{day:string;ids:string[]}|null>(null);
+  useEffect(()=>{if(!lateLines)return;const t=setTimeout(()=>setLateLines(null),10000);return ()=>clearTimeout(t);},[lateLines]);
+  function moveLateLines(){
+    const late=lateLines;setLateLines(null);if(!late || store.readOnly)return;
+    const ids=late.ids.filter(id=>{const row=store.getTask(id);return row && !row.deleted_at && row.do_unit==='day' && row.do_date===late.day;});
+    if(ids.length)void store.commitOps(checkCommand(transferTasks(store,ids,{when:{do_unit:'day',do_date:today,do_time:null}},'move'))).catch(()=>{});
+  }
   const [typing,setTyping]=useState(false);
   const v4Write=useRef<((key:string)=>void)|null>(null);
   useEffect(()=>{
@@ -160,7 +169,9 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
   const foldDue=useMemo(()=>{
     if(!preview)return undefined;
     const ws=startOfWeek(today),we=addDays(ws,6),ms=today.slice(0,8)+'01',me=addDays(addDays(ms,40).slice(0,8)+'01',-1);
-    const open=tasks.filter(row=>!row.parent_id && !row.deleted_at && row.status==='open' && row.due_date && !(row.do_unit==='none' && row.due_date===today));
+    // A task done today shows once, in today's block; other due tasks show in the folded row's due lists.
+    const open=tasks.filter(row=>!row.parent_id && !row.deleted_at && row.status==='open' && row.due_date && !(row.do_unit==='none' && row.due_date===today)
+      && !(row.do_unit==='day' && row.do_date===today));
     return {week:open.filter(row=>row.due_date!>=ws && row.due_date!<=we && !(row.do_unit==='week' && row.do_date===ws)),
       month:open.filter(row=>row.due_date!>we && row.due_date!>=ms && row.due_date!<=me && !(row.do_unit==='month' && row.do_date===ms))};
   },[preview,tasks,today]);
@@ -360,6 +371,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.3-5.6"/><path d="M4 4v4h4"/><path d="M12 8v4l3 2"/></svg>
             <span>지난 날 보기 ›</span></button>}
           {preview?<V4Days today={today} start={v4Past && v4Past<today?v4Past:today} end={v4End} repeatEnd={range.to} control={v4Write} blocks={projected} render={render} due={foldDue}
+            onLateLines={(day,ids)=>setLateLines({day,ids})}
             repeats={repeats} occurrences={occurrences} paused={paused} memoDays={memosByDay} remainingToday={remainingToday} pinned={anchor}
             dayOptions={date=>({history:history.get(date),before:date===today&&nextFlows.length>0?<FlowHints rows={nextFlows} go={go}/>:null})}/>:
           fixedDays.map(date=><Fragment key={date}>{(['year','month','week'] as const).filter(unit=>periodStart(unit,date)===date).map(unit=>
@@ -380,6 +392,8 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     <nav className={styles.bottomNav} aria-label="탭">{nav()}</nav>
     {preview && !store.readOnly && !typing && !actions.modal && !actions.selecting && !actions.picking && !settings && !sheet && !saveOpen && !conflict &&
       <button type="button" className={v4.fab} aria-label="할 일 쓰기" data-v4-fab="" onClick={writeNew}><span aria-hidden="true">+</span></button>}
+    {preview && lateLines && <div role="status" className={v4.hintToast} data-tu-late-lines=""><span>어제 날짜로 저장했어요</span>
+      <button type="button" onClick={moveLateLines}>오늘로</button><button type="button" aria-label="닫기" onClick={()=>setLateLines(null)}>✕</button></div>}
     {conflict && <ConflictPick store={store} conflict={conflict} close={()=>setConflictId(null)}/>}
     {sheet==='search' && <SearchSheet store={store} go={go} close={()=>setSheet(null)}/>}
     {sheet==='completed' && <CompletedSheet store={store} today={today} go={go} close={()=>setSheet(null)}/>}

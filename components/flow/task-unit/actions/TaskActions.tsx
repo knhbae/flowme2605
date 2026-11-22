@@ -13,6 +13,8 @@ import { addDays, startOfWeek } from '../../../../lib/flow/task-unit/compute/dat
 import { groupTitle } from '../../../../lib/flow/task-unit/compute/workspace';
 import { MoveSheet } from '../today/MoveSheet';
 import { insertLineBelow } from '../line/TuLineList';
+import { followLine, lastEditEnd } from '../line/TuLine';
+import v4 from '../today/TuTodayV4.module.css';
 import {useFlows} from '../flows/FlowContext';
 import { Toast } from '../today/Toast';
 import { dropTarget, listenGestures } from './gestures';
@@ -47,6 +49,11 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
   const [transfer,setTransfer]=useState<Transfer|null>(null),[selecting,setSelecting]=useState(false),[selected,setSelected]=useState<ReadonlySet<string>>(new Set());
   const [progress,setProgress]=useState<string|null>(null),[amount,setAmount]=useState(0);
   const [lifted,setLifted]=useState<string|null>(null),[message,setMessage]=useState<Notice|null>(null),[error,setError]=useState('');
+  // today-v4: a short notice with one action (알림 on a task without a time).
+  const [hint,setHint]=useState<{text:string;label:string;run:()=>void}|null>(null);
+  useEffect(()=>{if(!hint)return;const t=setTimeout(()=>setHint(null),6000);return ()=>clearTimeout(t);},[hint]);
+  // The … menu was opened from a line being written (its edit ended a moment ago): a date change brings focus back to it.
+  const fromEditing=useRef(false);
   const scope=useRef<HTMLDivElement>(null),busy=useRef(false);
   const dismiss=useCallback(()=>setMessage(null),[]);
   const task=tasks.find(r=>r.id===menu && !r.deleted_at);
@@ -97,7 +104,7 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
   function start(ids:readonly string[],mode:TransferMode='move'){
     if(!ids.length || store.readOnly)return;setMenu(null);setTransfer({ids:[...ids],mode,direct:false});dismiss();setError('');
   }
-  function openMenu(id:string){if(store.readOnly)return;setMenu(id);setChild(null);setMemo(null);setError('');dismiss();}
+  function openMenu(id:string){if(store.readOnly)return;fromEditing.current=lastEditEnd.id===id && Date.now()-lastEditEnd.at<1500;setMenu(id);setChild(null);setMemo(null);setError('');dismiss();}
   function choose(action:MenuAction){
     if(!task || store.readOnly)return;const id=task.id,base=task.seq;
     setMenu(null);
@@ -125,9 +132,14 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     const when=quick==='today'?{do_unit:'day' as const,do_date:day}:quick==='tomorrow'?{do_unit:'day' as const,do_date:addDays(day,1)}:
       {do_unit:'week' as const,do_date:addDays(startOfWeek(day),7)};
     setMenu(null);deliver({ids:[task.id],mode:'move',direct:false},{when});
+    if(preview && fromEditing.current)followLine(task.id,when.do_unit,when.do_date);
   }
   function chooseV4(action:MenuAction|'done'|'below'){
     if(action==='below'){addBelow();return;}
+    if(action==='notify' && task && !(task.do_time && !task.parent_id)){
+      const id=task.id;setMenu(null);
+      setHint({text:'시간을 정한 일만 알림을 받을 수 있어요',label:'시간 정하기',run:()=>{setHint(null);start([id],'move');}});return;
+    }
     if(action!=='done'){choose(action);return;}
     if(!task || store.readOnly)return;
     const done=task.status!=='done';setMenu(null);
@@ -214,6 +226,8 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
       </div>
       {message && <TaskActionToast key={message.folderDelete?.deleteBatch} store={store} notice={message} dismiss={dismiss}
         failed={()=>setError('되돌리지 못했습니다.')}/>}
+      {hint && <div role="status" className={v4.hintToast} data-tu-hint=""><span>{hint.text}</span>
+        <button type="button" onClick={hint.run}>{hint.label}</button><button type="button" aria-label="닫기" onClick={()=>setHint(null)}>✕</button></div>}
       {error && <div role="alert" className={styles.error} data-tu-action-bar="">{error} <button type="button" onClick={()=>setError('')}>닫기</button></div>}
     </div>
   </Context.Provider>;

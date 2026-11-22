@@ -275,3 +275,49 @@
 .rt { flex: 0 1 auto; min-width: 0; overflow: hidden; }
 .rt > button { white-space: nowrap; }
 .root :global([data-tu-workspace]) { max-width: 100vw; overflow-x: clip; }
+
+/* ---------- polish p1 (3차 검토) ---------- */
+.root { --v4-due: #8a4b00; --v4-donetx: #9ca3af; --v4-latebg2: #fef3c7; --v4-latetx: #b45309; --v4-gauge: #d5e6e2; }
+@media (prefers-color-scheme: dark) { .root { --v4-due: #f2c47a; --v4-donetx: #6b7280; --v4-latebg2: #3a2a0c; --v4-latetx: #fcd34d; --v4-gauge: #284541; } }
+/* 1. The + button sits in a right-side slot of the tab bar, so it never covers a count or ··· in the list. */
+@media (max-width: 699px) {
+  .root :global(nav[aria-label="탭"]) { padding-inline-end: 72px; }
+  .fab { width: 46px; height: 46px; right: 14px; bottom: env(safe-area-inset-bottom); box-shadow: 0 2px 8px var(--v4-shadow); }
+  .fab > span { font-size: 28px; }
+}
+/* 8. Active tab: colour only, no filled background. */
+.root :global(nav[aria-label="탭"] button[aria-current]) { background: none; color: var(--v4-acc); font-weight: 700; }
+/* 2. One vertical axis: circles at x=16 and titles at x=46 at the top level, in folder blocks, the folded row and due rows. */
+/* Folder blocks sit inside the day list (8px left padding): -2px puts the box at x=6, so its circles land on x=16. */
+.section :global(section[data-tu-folder]) { margin: 6px 4px 8px -2px; padding: 2px 6px 6px 2px; }
+.section :global(section[data-tu-folder] [data-tu-folder-target]) { padding-inline: 8px 0; gap: 8px; }
+.section :global(section[data-tu-folder] h3) { gap: 8px; }
+.perq { width: calc(100% - 12px); margin: 2px 6px 4px; padding: 0 10px; }
+.perx { margin: 2px 6px 6px; padding: 0 6px 6px 2px; }
+.ph2 { padding-inline-start: 8px; }
+.gl > button { padding: 6px 8px 0; }
+.dueh { padding: 8px 8px 0; color: var(--v4-due); }
+.pastOd { width: calc(100% - 12px); margin: 12px 6px 4px; padding: 0 10px; }
+.donef > button { gap: 8px; }
+.pastRow { gap: 8px; }
+.pastMemo, .pastTrace { margin-inline-start: 46px; }
+/* 6. Due text: darker, at least 4.5:1 in both themes. */
+.dueg :global([data-tu-line] ~ div) { color: var(--v4-due); }
+/* 9. Done tasks: lighter text. */
+.section :global([data-tu-line] button[aria-pressed="true"] + textarea), .dueg :global([data-tu-line] button[aria-pressed="true"] + textarea) { color: var(--v4-donetx); }
+.pastRow[data-status="done"] .pastTitle { color: var(--v4-donetx); }
+/* 10. 밀림 badge. */
+.late { background: var(--v4-latebg2); color: var(--v4-latetx); }
+/* 3. Progress gauge next to the percentage. */
+.gauge { display: inline-block; position: relative; width: 36px; height: 4px; margin-inline-end: 6px; border-radius: 2px; background: var(--v4-gauge); overflow: hidden; vertical-align: middle; }
+.gauge > i { position: absolute; inset: 0 auto 0 0; width: var(--p); background: var(--v4-acc); border-radius: 2px; }
+/* 4. Saved: a circled check icon. */
+.svIcon { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; vertical-align: middle; }
+/* 7 / P3: short notices with one action. */
+.hintToast { position: fixed; left: 12px; right: 12px; bottom: calc(60px + env(safe-area-inset-bottom)); z-index: 17; display: flex; align-items: center; gap: 8px;
+  padding: 10px 8px 10px 14px; border-radius: 12px; background: var(--v4-ink); color: var(--v4-bg); font-size: 14px; box-shadow: 0 4px 16px rgb(0 0 0 / 18%); }
+.hintToast > span { flex: 1; min-width: 0; }
+.root .hintToast > button { flex: none; min-height: 36px; padding: 0 10px; border-radius: 8px; color: var(--v4-bg); font-weight: 700; background: none; }
+.root .hintToast > button:first-of-type { color: var(--v4-accbg); }
+@media (min-width: 700px) { .hintToast { left: auto; width: 360px; bottom: 24px; } }
+.root .ls > button[data-dim] { opacity: .45; }

@@ -2,6 +2,8 @@ import { useState, useSyncExternalStore } from 'react';
 import { submittedDetail } from '../../../../lib/flow/task-unit/compute/held-text';
 import { activeHeldOps, type TuSaveState, type TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import styles from './TuToday.module.css';
+import v4 from './TuTodayV4.module.css';
+import { usePreview } from './preview-context';
 const labels: Record<TuSaveState, string> = {saved:'저장됨',saving:'저장 중',offline:'연결 끊김',failed:'저장 못 함',conflict:'다른 기기에서 고침','memo-draft':'저장 안 한 메모'};
 const icons: Record<TuSaveState, string> = {saved:'✓',saving:'◷',offline:'↯',failed:'!',conflict:'⇄','memo-draft':'◷'};
 const descriptions: Record<TuSaveState,string> = {
@@ -12,6 +14,7 @@ const descriptions: Record<TuSaveState,string> = {
 };
 export function SaveBadge({store, open, setOpen}: {store: TuStore; open: boolean; setOpen: (open: boolean) => void}) {
   const status = useSyncExternalStore(store.subscribeStatus, store.getStatus, store.getStatus);
+  const preview = usePreview();
   const held = useSyncExternalStore(store.subscribeStatus, store.getHeld, store.getHeld);
   const occurrences=useSyncExternalStore(store.subscribe,store.getOccurrences,store.getOccurrences);
   const [manual, setManual] = useState<string | null>(null);
@@ -51,7 +54,7 @@ export function SaveBadge({store, open, setOpen}: {store: TuStore; open: boolean
   }
   return <>
     <button type="button" data-tu-status={status.state} aria-label={label + count} onClick={() => setOpen(true)}>
-      <span aria-hidden="true">{icons[status.state]}</span> <span className={styles.statusText}>{label}</span>{count}
+      <span aria-hidden="true">{preview && status.state === 'saved' ? <svg className={v4.svIcon} viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M8.3 12.2l2.5 2.5 5-5.2"/></svg> : icons[status.state]}</span> <span className={styles.statusText}>{label}</span>{count}
     </button>
     {held.some(command => command.source) && <div className={styles.recoveryNotice}>
       <span role="status">2,000자를 넘긴 줄의 원문을 보관했습니다.</span>
