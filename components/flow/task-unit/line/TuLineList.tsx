@@ -159,6 +159,15 @@ export function TuLineList(props: TuLineListProps) {
     };
   }, [store]);
 
+  // V12-7: on a past day's list the write line's task (saved through the input journal) is marked done on that day as
+  // soon as it exists. Lines created by Enter go through commit() above. A failed step leaves it open in 밀린 일.
+  const markedDone = useRef(new Set<string>());
+  useLayoutEffect(() => {
+    const day = props.createDone;
+    if (!day || markedDone.current.has(tail) || store.getTask(tail)?.status !== 'open') return;
+    markedDone.current.add(tail);
+    void markCreatedDone(store, [tail], day);
+  });
   useLayoutEffect(() => {
     if (showBlank && blankNeedsNewId(tail, ids, active.current, !!store.getTask(tail))) setTail(newTaskId());
   });
