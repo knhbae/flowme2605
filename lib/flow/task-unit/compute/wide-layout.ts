@@ -7,15 +7,30 @@ export function previewLayout(width: number): PreviewLayout {
   return width >= PC_MIN ? 'pc' : width >= TABLET_MIN ? 'tablet' : 'phone';
 }
 
-export type SideView = 'calendar' | 'detail';
+export type SideView = 'calendar' | 'detail' | 'overdue';
 /** The right column shows on 오늘 (and 폴더 on PC), and on any tab while a task's 자세히 is open. Never on a phone. */
 export function sideShown(layout: PreviewLayout, tab: 'today' | 'calendar' | 'folders', detail: string | null): boolean {
   if (layout === 'phone') return false;
   return tab === 'today' || layout === 'pc' && tab === 'folders' || !!detail;
 }
 /** 자세히 only when it was asked for and a task is chosen; the calendar otherwise. */
-export function sideView(asked: SideView, detail: string | null): SideView {
-  return asked === 'detail' && detail ? 'detail' : 'calendar';
+export function sideView(asked: SideView, detail: string | null, overdue = false): SideView {
+  // V12-D6: 밀린 일 opens in the right column on tablet and PC (the list stays in view); 닫기 goes back to the calendar.
+  return asked === 'detail' && detail ? 'detail' : overdue ? 'overdue' : 'calendar';
+}
+/** V12-D2: on a wide screen a past day picked on the calendar opens 지난 날 보기 at that day (the calendar is always beside it). */
+export function opensPastView(date: string, today: string, layout: PreviewLayout): boolean {
+  return layout !== 'phone' && date < today;
+}
+/**
+ * V12-D5: the PC folder page's calendar shows only that folder's tasks; its "이 폴더 기간으로" goes to this month when
+ * the folder has a task in it, else to its next open task, else to its last dated task (a finished folder's end).
+ */
+export function folderHomeDay(tasks: readonly { do_date: string | null; status: string }[], today: string): string {
+  const dated = tasks.filter(t => t.do_date).map(t => ({ date: t.do_date!, open: t.status === 'open' }));
+  if (!dated.length || dated.some(t => t.date.slice(0, 7) === today.slice(0, 7))) return today;
+  const next = dated.filter(t => t.open && t.date >= today).map(t => t.date).sort()[0];
+  return next ?? dated.map(t => t.date).sort().at(-1)!;
 }
 
 /**

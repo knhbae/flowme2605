@@ -2,7 +2,7 @@
 // today-v4 preview: the past-days view (V10-5). A record of earlier days, newest first. Late work is handled only in
 // 밀린 일 (the row on top opens it); here an unfinished task just carries a "밀림" label. This is where moved and late
 // traces, progress and day memos of past days show (the same DayHistory the default screen uses).
-import { useMemo, useState } from 'react';
+import { useLayoutEffect, useMemo, useState } from 'react';
 import { addDays, weekday } from '../../../../lib/flow/task-unit/compute/dates';
 import { pastDayMeta, pastPage } from '../../../../lib/flow/task-unit/compute/today-v4';
 import type { TuDayMemo } from '../../../../lib/flow/task-unit/model/stage3';
@@ -18,8 +18,10 @@ type RepeatDays = ReadonlyMap<string, { row: ReturnType<typeof projectRepeats>[n
 
 const WEEKDAY = '월화수목금토일';
 type History = ReadonlyMap<string, { title: string; record: TuDayRecord }[]>;
-export function PastDays({ store, tasks, today, overdue, openOverdue, history, memos, repeatDays }: {
-  store: TuStore; tasks: readonly TuTask[]; repeatDays?: RepeatDays; today: string; overdue: number; openOverdue: () => void;
+export function PastDays({ store, tasks, today, overdue, openOverdue, history, memos, repeatDays, focus }: {
+  store: TuStore; tasks: readonly TuTask[]; repeatDays?: RepeatDays;
+  /** Wide screens (V12-D2): a past day picked on the calendar; the view opens there (or at the nearest earlier day). */
+  focus?: { date: string; n: number } | null; today: string; overdue: number; openOverdue: () => void;
   history: History; memos: ReadonlyMap<string | null, readonly TuDayMemo[]>; percentOn: (id: string, day: string) => number | null;
 }) {
   const [pages, setPages] = useState(1);
@@ -31,7 +33,14 @@ export function PastDays({ store, tasks, today, overdue, openOverdue, history, m
     for (const day of repeatDays?.keys() ?? []) days.push(day);
     return days;
   }, [history, memos, today, repeatDays]);
-  const { days, more } = pastPage(tasks, today, pages, undefined, traces);
+  const { days, more } = pastPage(tasks, today, pages, undefined, traces, focus?.date);
+  useLayoutEffect(() => {
+    if (!focus) return;
+    const at = days.find(d => d.date <= focus.date);
+    const el = at && document.querySelector<HTMLElement>('[data-tu-scroll="past"] [data-tu-past-day="' + at.date + '"]');
+    el?.scrollIntoView({ block: 'start' });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focus?.n]);
   const md = (d: string) => Number(d.slice(5, 7)) + '월 ' + Number(d.slice(8)) + '일';
   return <div className={v4.pastView} data-tu-scroll="past">
     {overdue > 0 && <button type="button" className={v4.pastOd} onClick={openOverdue}><span>밀린 일 {overdue}개 처리하기</span><span aria-hidden="true">›</span></button>}
@@ -39,7 +48,7 @@ export function PastDays({ store, tasks, today, overdue, openOverdue, history, m
     <p className={v4.phint} data-v4-past-hint="">지난 날에서도 글자를 고치고, 끝냄을 표시하고, 빠뜨린 일을 덧붙여 쓸 수 있습니다. 날짜를 바꾸는 일은 밀린 일에서 합니다.
       <button type="button" onClick={openOverdue}>밀린 일 열기 ›</button></p>
     {!days.length && <p className={v4.pastNone}>지난 날에 적힌 할 일이 없습니다.</p>}
-    {days.map((day, i) => <section key={day.date} className={v4.pastDay} aria-label={md(day.date)}>
+    {days.map((day, i) => <section key={day.date} className={v4.pastDay} aria-label={md(day.date)} data-tu-past-day={day.date}>
       {i > 0 && <div className={v4.dv} aria-hidden="true"/>}
       <h2 className={v4.pastHead}><span className={v4.dn}>{Number(day.date.slice(8))}</span>
         <span className={v4.wd} data-wd={weekday(day.date)}>{WEEKDAY[weekday(day.date) - 1]}</span>

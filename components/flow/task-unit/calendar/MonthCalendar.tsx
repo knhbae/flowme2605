@@ -12,8 +12,10 @@ type Props={hiddenFolders?:ReadonlySet<string>;day:string; today:string; tasks:r
   /** today-v4 wide screens: a day click (month and arrow-key moves keep using select). */
   pick?:(day:string)=>void;
   /** today-v4 (V11-4): up to three dots, teal while anything is left that day, grey once all is finished. */
-  v4Dots?:boolean};
-export function MonthCalendar({day,today,tasks,folder,small=false,repeats,occurrences,select,write,pick,hiddenFolders,v4Dots=false}:Props) {
+  v4Dots?:boolean;
+  /** today-v4 PC folder page (V12-D5): only this folder's tasks; "이 폴더 기간으로" goes to this day, an empty month says so. */
+  folderHome?:string};
+export function MonthCalendar({day,today,tasks,folder,small=false,repeats,occurrences,select,write,pick,hiddenFolders,v4Dots=false,folderHome}:Props) {
   const calendar=useRef<HTMLDivElement>(null);
   const index=useMemo(()=>calendarIndex(tasks,today,folder?.id??null),[tasks,today,folder]);
   const grid=useMemo(()=>monthGrid(day),[day]);
@@ -42,6 +44,8 @@ export function MonthCalendar({day,today,tasks,folder,small=false,repeats,occurr
   return <div ref={calendar} className={styles.monthCalendar} data-tu-calendar={small?'small':'month'}>
     <div className={styles.monthHead}><button type="button" aria-label="지난달" onClick={()=>select(shiftMonth(day,-1))}>‹</button>
       <h2>{day.slice(0,4)}년 {Number(day.slice(5,7))}월</h2><button type="button" aria-label="다음 달" onClick={()=>select(shiftMonth(day,1))}>›</button></div>
+    {folder && folderHome && <div data-v4-folder-cal=""><span>이 폴더의 할 일만</span>
+      <button type="button" onClick={()=>select(folderHome)}>이 폴더 기간으로</button></div>}
     <div className={styles.monthGrid}>
       {'월화수목금토일'.split('').map((label,i)=><span key={label} className={styles.weekday} data-weekday={i+1}>{label}</span>)}
       {grid.map(date=>{
@@ -60,5 +64,7 @@ export function MonthCalendar({day,today,tasks,folder,small=false,repeats,occurr
             {rows.length>3 && <small>+{rows.length-2}</small>}</span>}
         </button>;
       })}
-    </div></div>;
+    </div>
+    {folder && folderHome && ![...marks].some(([date,rows])=>rows.length>0 && date.slice(0,7)===day.slice(0,7)) &&
+      <p data-v4-folder-empty="">이 폴더의 {Number(day.slice(5,7))}월 할 일 없음</p>}</div>;
 }

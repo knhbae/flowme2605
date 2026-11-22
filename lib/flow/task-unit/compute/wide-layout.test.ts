@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { opensTempDay, placePopover, previewLayout, sideShown, sideView } from './wide-layout';
+import { folderHomeDay, opensPastView, opensTempDay, placePopover, previewLayout, sideShown, sideView } from './wide-layout';
 
 test('layouts: phone below 700, tablet up to 1279 (a sideways tablet stays at two columns), PC from 1280', () => {
   assert.equal(previewLayout(390), 'phone');
@@ -63,4 +63,28 @@ test('⋯ popover: above the row when it does not fit below; held inside the col
   // The window is shorter than the column: the window's bottom decides.
   const shortView = placePopover({ top: 400, bottom: 446, left: 82, right: 462 }, column, 600, 300);
   assert.equal(shortView.side, 'above');
+});
+
+test('V12-D6: 밀린 일 takes the right column until it is closed; 자세히 asked for still wins', () => {
+  assert.equal(sideView('calendar', null, true), 'overdue');
+  assert.equal(sideView('calendar', 't1', true), 'overdue');
+  assert.equal(sideView('detail', 't1', true), 'detail');
+  assert.equal(sideView('detail', null, true), 'overdue');
+  assert.equal(sideView('calendar', 't1'), 'calendar');
+});
+
+test('V12-D2: a past day picked on a wide calendar opens 지난 날 보기; the phone and today on keep the list', () => {
+  assert.equal(opensPastView('2026-11-09', '2026-11-22', 'tablet'), true);
+  assert.equal(opensPastView('2026-11-21', '2026-11-22', 'pc'), true);
+  assert.equal(opensPastView('2026-11-22', '2026-11-22', 'pc'), false);
+  assert.equal(opensPastView('2026-11-09', '2026-11-22', 'phone'), false);
+});
+
+test('V12-D5: "이 폴더 기간으로" goes to this month, else the next open task, else the last dated task', () => {
+  const t = (do_date: string | null, status = 'open') => ({ do_date, status });
+  assert.equal(folderHomeDay([], '2026-11-22'), '2026-11-22');
+  assert.equal(folderHomeDay([t(null)], '2026-11-22'), '2026-11-22');
+  assert.equal(folderHomeDay([t('2026-11-03', 'done'), t('2027-01-10')], '2026-11-22'), '2026-11-22', 'a task this month');
+  assert.equal(folderHomeDay([t('2026-10-01', 'done'), t('2027-01-10'), t('2026-12-20')], '2026-11-22'), '2026-12-20');
+  assert.equal(folderHomeDay([t('2026-09-28', 'done'), t('2026-10-18', 'done'), t('2026-10-02', 'skipped')], '2026-11-22'), '2026-10-18', 'a finished folder');
 });

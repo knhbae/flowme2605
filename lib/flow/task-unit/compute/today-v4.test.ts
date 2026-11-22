@@ -114,6 +114,10 @@ test('past view: newest day first, top-level day tasks before today, paged by da
   assert.deepEqual(pastPage(rows, '2026-11-21', 2, 3, ['2026-11-17']).days.map(d => d.date).slice(3, 5), ['2026-11-17', '2026-11-16']);
   // Exactly one full page: no "more" row.
   assert.equal(pastPage(rows.slice(0, 4), '2026-11-21', 1, 3).more, null);
+  // V12-D2: a day picked on the calendar is reached on the first page, with the next earlier day under it.
+  assert.deepEqual(pastPage(rows, '2026-11-21', 1, 3, [], '2026-11-16').days.map(d => d.date).slice(-2), ['2026-11-16', '2026-11-10']);
+  assert.deepEqual(pastPage(rows, '2026-11-21', 1, 3, [], '2026-11-12').days.map(d => d.date).slice(-2), ['2026-11-16', '2026-11-10'], 'an empty day: the nearest earlier one');
+  assert.equal(pastPage(rows, '2026-11-21', 1, 3, [], '2026-11-19').days.length, 3, 'within the first page: unchanged');
 });
 
 test('done folding: three or more done tasks fold, their subtasks move with them, order is kept', () => {

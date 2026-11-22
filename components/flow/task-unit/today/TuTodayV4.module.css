@@ -588,3 +588,16 @@
 .root :global([data-tu-repeat] button[aria-label="반복 할 일 메뉴"]) { min-width: 44px; min-height: 44px; }
 .root :global([data-tu-repeat-card] > h3) { padding-inline-start: 16px; }
 .pastRepeat { padding: 0 6px 0 14px; }
+/* v12 tablet/PC (V12-D1~D6, 11/22): PC ⋯ faint until its row is hovered; 밀린 일 in the right column; the folder-only calendar. */
+.root :global([data-v4-layout="pc"] [data-tu-line] [data-tu-handle]) { opacity: .4; transition: opacity .12s; }
+.root :global([data-v4-layout="pc"] [data-tu-line]:hover [data-tu-handle]),
+.root :global([data-v4-layout="pc"] [data-tu-line] [data-tu-handle]:focus-visible),
+.root :global([data-v4-layout="pc"] [data-tu-line] [data-tu-handle][aria-expanded="true"]) { opacity: 1; }
+.sideOd { display: flex; flex-direction: column; min-height: 0; overflow: auto; }
+.sideOdHead { display: flex; align-items: center; gap: 8px; padding: 12px 16px 8px; }
+.sideOdHead h4 { margin: 0; font-size: 17px; font-weight: 800; color: var(--v4-ink); }
+.sideOdHead span { min-width: 22px; padding: 1px 7px; border-radius: 11px; background: var(--v4-accbg); font-size: 13px; font-weight: 800; text-align: center; }
+.root .sideOdHead button { margin-inline-start: auto; min-height: 36px; padding: 0 10px; font-size: 14px; color: var(--v4-ink2); }
+.root :global([data-v4-folder-cal]) { display: flex; align-items: center; gap: 8px; padding: 0 8px 8px; font-size: 13px; color: var(--v4-ink2); }
+.root :global([data-v4-folder-cal] button) { margin-inline-start: auto; min-height: 32px; padding: 0 10px; border-radius: 16px; background: var(--v4-field); font-size: 13px; font-weight: 700; color: var(--v4-ink); }
+.root :global([data-v4-folder-empty]) { margin: 8px; padding: 10px 12px; border-radius: 12px; background: var(--v4-field); font-size: 13px; color: var(--v4-ink2); text-align: center; }

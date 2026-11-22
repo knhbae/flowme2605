@@ -34,7 +34,7 @@ import { SaveBadge } from './SaveBadge';
 import { useFlows } from '../flows/FlowContext';
 import { upcomingFlows,pausedFolders,visibleTasks } from '../flows/run-model';
 import { markJump, preserveAnchor, scrollToDay } from './scroll-anchor';
-import { sideShown, sideView, type SideView } from '../../../../lib/flow/task-unit/compute/wide-layout';
+import { folderHomeDay, opensPastView, sideShown, sideView, type SideView } from '../../../../lib/flow/task-unit/compute/wide-layout';
 import { V4Days } from './V4Days';
 import { PastDays } from './PastDays';
 import { TaskDetail } from './TaskDetail';
@@ -121,7 +121,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     return [...tasks,...virtual.map(item=>({id:item.repeat.id,title:item.title,parent_id:null,status:'open' as const,
       do_unit:item.unit,do_date:item.day,do_time:item.time,due_date:null,notify_off:item.repeat.notify_off,deleted_at:null}))];
   },[sheet,tasks,repeats,occurrences,today]);
-  const [wide,setWide]=useState(false),[desktop,setDesktop]=useState(false);
+  const [wide,setWide]=useState(false),[desktop,setDesktop]=useState(false),[land,setLand]=useState(false);
   const [editingSide,setEditingSide]=useState(false),[editingDrawer,setEditingDrawer]=useState(false);
   const [editingLongPeriod,setEditingLongPeriod]=useState(false);
   const app=useRef<HTMLElement>(null),view=useRef<HTMLDivElement>(null),initialized=useRef(false);
@@ -143,23 +143,34 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
   // (an empty one gets a temporary write line; once it goes away the day is no longer kept in the list).
   const [sideAsk,setSideAsk]=useState<SideView>('calendar'),[calDay,setCalDay]=useState<string|null>(null);
   const [temp,setTemp]=useState<{date:string;n:number}|null>(null),[unpin,setUnpin]=useState<string|null>(null);
+  // V12-D2: a past day picked on a wide calendar opens 지난 날 보기 there.
+  const [pastFocus,setPastFocus]=useState<{date:string;n:number}|null>(null);
+  // V12-D5: the PC folder page's calendar opens at the folder's own period.
+  useEffect(()=>{
+    if(!(preview && desktop && tab==='folders'))return;
+    setCalDay(folderId?folderHomeDay(allTasks.filter(row=>row.folder_id===folderId && !row.deleted_at && !row.parent_id),today):null);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[preview,desktop,tab,folderId]);
   // V11-5: "+ 새 폴더" lives in the folder tab's top bar; FoldersView opens its form when this counts up.
   const [newFolder,setNewFolder]=useState(0),[folderMenu,setFolderMenu]=useState(0);
   useEffect(()=>{
     // today-v4: a tablet held sideways stays at two columns; the PC layout starts at 1280px.
     const tablet=matchMedia('(min-width: 700px)'),pc=matchMedia(preview?'(min-width: 1280px)':'(min-width: 1100px)');
-    const update=()=>{setWide(tablet.matches);setDesktop(pc.matches);};
-    update();tablet.addEventListener('change',update);pc.addEventListener('change',update);
-    return ()=>{tablet.removeEventListener('change',update);pc.removeEventListener('change',update);};
+    // V12-D2: a tablet held sideways has the 밀린 일 badge on the first row, next to the title.
+    const sideways=matchMedia('(orientation: landscape)');
+    const update=()=>{setWide(tablet.matches);setDesktop(pc.matches);setLand(sideways.matches);};
+    update();for(const q of [tablet,pc,sideways])q.addEventListener('change',update);
+    return ()=>{for(const q of [tablet,pc,sideways])q.removeEventListener('change',update);};
   },[preview]);
   // 자세히 chosen: on a wide screen the right column turns to it, and its row is marked in the list.
   useEffect(()=>{if(actions.detail)setSideAsk('detail');},[actions.detail]);
   // V12-3: "밀린 일 열기" from the past view's notes.
   useEffect(()=>{
     if(!preview)return;
-    const open=()=>{setPast(false);setTab('today');setPanel('overdue');};
+    // On a wide screen 밀린 일 opens in the right column, so the past view can stay (V12-D6).
+    const open=()=>{if(!wide)setPast(false);setTab('today');setPanel('overdue');setSideAsk('calendar');};
     window.addEventListener(OPEN_OVERDUE_EVENT,open);return ()=>window.removeEventListener(OPEN_OVERDUE_EVENT,open);
-  },[preview]);
+  },[preview,wide]);
   useEffect(()=>{
     const area=app.current,id=actions.detail;if(!preview || !wide || !id || !area)return;
     const rows=[...area.querySelectorAll<HTMLElement>('[data-tu-line="'+CSS.escape(id)+'"]')].filter(el=>!el.closest('[data-v4-side]'));
@@ -297,7 +308,10 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
       initialized.current=true;}
   },[tab,anchor,past]);
   // A day picked on the wide screens' calendar: scrolled to, and an empty one from today on opens a write line (V10-11).
-  function pickDay(date:string){jump(date);setCalDay(date);setTemp(old=>({date,n:(old?.n??0)+1}));}
+  function pickDay(date:string){
+    if(preview && opensPastView(date,today,desktop?'pc':wide?'tablet':'phone')){
+      setTab('today');setPanel(null);setPast(true);setCompact(false);setCalDay(date);setPastFocus(old=>({date,n:(old?.n??0)+1}));return;}
+    jump(date);setCalDay(date);setTemp(old=>({date,n:(old?.n??0)+1}));}
   function navigate(next:Tab) {
     actions.closeDetail();
     if(next==='today'){jump(today);return;}
@@ -391,9 +405,11 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
   const syncVisible=syncNotice && syncNotice.id!==noticeSeen;
   function overdueBadge(){
     if(!(overdue.total>0 || panel==='overdue'))return null;
-    return <button type="button" className={v4.odb} aria-expanded={panel==='overdue'} onClick={()=>setPanel(panel==='overdue'?null:'overdue')}>밀린 일 <b>{overdue.total}</b></button>;
+    return <button type="button" className={v4.odb} aria-expanded={panel==='overdue'} onClick={()=>{setPanel(panel==='overdue'?null:'overdue');if(wide)setSideAsk('calendar');}}>밀린 일 <b>{overdue.total}</b></button>;
   }
-  const sideNow=sideView(sideAsk,actions.detail);
+  const sideNow=sideView(sideAsk,actions.detail,preview && wide && tab==='today' && panel==='overdue');
+  // V12-D5: on PC the folder page's calendar shows only that folder's tasks.
+  const sideFolder=preview && desktop && tab==='folders' && folderId?folders.find(row=>row.id===folderId):undefined;
   return <main ref={app} className={styles.workspace} data-tu-workspace="" data-v4-layout={preview?(desktop?'pc':wide?'tablet':'phone'):undefined}>
     <nav className={styles.rail} aria-label="화면 이동">{nav()}
       {wide && <button type="button" onClick={()=>setSheet('search')}>찾기</button>}
@@ -410,7 +426,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
           {tab==='folders' && folderId?<button type="button" className={v4.back} onClick={()=>openFolder(null)}>‹ 폴더</button>:
           <button type="button" className={v4.title} onClick={()=>navigate(tab)}>{tabs[tab]}</button>}
           {tab==='today' && <span className={v4.mon}>· {Number(viewDay.slice(5,7))}월</span>}
-          {tab==='today' && (compact || desktop) && overdueBadge()}
+          {tab==='today' && (compact || desktop || wide && land) && overdueBadge()}
           <div className={v4.rt}><div className={v4.save}><SaveBadge store={store} open={saveOpen} setOpen={setSaveOpen}/></div>
             <button type="button" disabled={store.readOnly} onClick={()=>void store.undo()}>되돌리기</button>
             {tab==='folders' && folderId && <button type="button" className={v4.fmenu} aria-haspopup="dialog" data-v4-folder-menu-open="" onClick={()=>setFolderMenu(n=>n+1)}>⋯ 폴더 메뉴</button>}
@@ -418,7 +434,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
             {!wide && !(tab==='folders' && folderId) && <button type="button" onClick={()=>setSettings(true)}>메뉴</button>}
             {wide && <button type="button" className={v4.addbtn} data-v4-add="" disabled={store.readOnly} onClick={writeNew}>+ 할 일</button>}</div>
         </div>
-        {tab==='today' && !compact && !desktop && (overdue.total>0 || panel==='overdue') && <div className={v4.r2}>{overdueBadge()}</div>}
+        {tab==='today' && !compact && !desktop && !(wide && land) && (overdue.total>0 || panel==='overdue') && <div className={v4.r2}>{overdueBadge()}</div>}
       </header>:<header className={styles.top}>
         <button type="button" className={styles.todayLink} onClick={()=>navigate(tab)}>{tabs[tab]}</button>
         {tab==='today' && !desktop && panelButtons.filter(([key,,count])=>count>0 || panel===key).map(([key,name,n])=>
@@ -435,8 +451,8 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
       {!preview && !store.readOnly && !actions.selecting && !actions.picking && <div className={styles.selectTools}><button type="button" onClick={actions.beginSelect}>여러 줄 고르기</button></div>}
       {tab==='today' && preview && past && <PastDays store={store} repeatDays={pastRepeats?.days} tasks={tasks} today={today} overdue={overdue.total} history={history} memos={memosByDay}
         percentOn={(id,day)=>store.getDayRecords(id).find(r=>!r.deleted_at && r.day===day && r.percent!==null && r.percent>0)?.percent??null}
-        openOverdue={()=>{setPast(false);setPanel('overdue');}}/>}
-      {tab==='today' && !(preview && past) && <>{(preview || !desktop || editingDrawer) && panel && <section className={styles.periodDrawer} data-tu-pane="" aria-label="기간 목록"
+        focus={wide?pastFocus:null} openOverdue={()=>{if(!wide)setPast(false);setPanel('overdue');setSideAsk('calendar');}}/>}
+      {tab==='today' && !(preview && past) && <>{(preview || !desktop || editingDrawer) && panel && !(preview && wide && panel==='overdue') && <section className={styles.periodDrawer} data-tu-pane="" aria-label="기간 목록"
         onFocusCapture={e=>setEditingDrawer(e.target instanceof HTMLTextAreaElement)}
         onBlurCapture={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node|null))setEditingDrawer(false);}}>
         {panel==='overdue'?<OverduePanel store={store} today={today} model={overdue}/>:panel==='week'?weekDetails():panel==='month'?periodPanel('month'):<>{periodPanel('year')}{render(none)}</>}</section>}
@@ -458,12 +474,18 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     </div>
     {preview && wide?sideShown(desktop?'pc':'tablet',tab,actions.detail) && <aside className={styles.rightPane+' '+v4.side} data-tu-pane="" data-v4-side={sideNow} aria-label="달력과 자세히">
       {/* [달력 | 자세히] (V10-8/V10-10): the same on tablet and PC; 자세히 swaps in here, with no close button. */}
+      {sideNow==='overdue'?<div className={v4.sideOd} data-v4-side-overdue="">
+        {/* V12-D6: 밀린 일 in the right column; the list stays in view. 닫기 goes back to the calendar. */}
+        <div className={v4.sideOdHead}><h4>밀린 일</h4><span>{overdue.total}</span>
+          <button type="button" onClick={()=>setPanel(null)}>닫기 ✕</button></div>
+        <OverduePanel store={store} today={today} model={overdue}/></div>:<>
       <div className={v4.seg} role="group" aria-label="오른쪽 칸">
         <button type="button" aria-pressed={sideNow==='calendar'} onClick={()=>setSideAsk('calendar')}>달력</button>
         <button type="button" aria-pressed={sideNow==='detail'} disabled={!actions.detail} onClick={()=>setSideAsk('detail')}>자세히</button></div>
       {sideNow==='detail' && actions.detail?<TaskDetail key={actions.detail} store={store} id={actions.detail} today={today} backLabel={tabs[tab]} pane/>:
-        <div className={v4.sidecal}><MonthCalendar day={calDay??viewDay} {...{today,occurrences}} repeats={allRepeats} hiddenFolders={paused} tasks={tasks}
-          select={setCalDay} pick={pickDay} write={pickDay} small={!desktop} v4Dots/></div>}
+        <div className={v4.sidecal}><MonthCalendar day={calDay??viewDay} {...{today,occurrences}} repeats={allRepeats} hiddenFolders={paused}
+          tasks={sideFolder?allTasks:tasks} folder={sideFolder} folderHome={sideFolder?folderHomeDay(allTasks.filter(row=>row.folder_id===sideFolder.id && !row.deleted_at && !row.parent_id),today):undefined}
+          select={setCalDay} pick={sideFolder?setCalDay:pickDay} write={sideFolder?undefined:pickDay} small={!desktop} v4Dots/></div>}</>}
     </aside>:(wide && (desktop || tab==='today') || editingSide) && <aside className={styles.rightPane} data-tu-pane="" aria-label="기간별 할 일"
       data-keep-editor={editingSide}
       onFocusCapture={e=>{setEditingSide(e.target instanceof HTMLTextAreaElement);setEditingLongPeriod(!!(e.target instanceof HTMLTextAreaElement && e.target.closest('[data-tu-long-periods]')));}}

@@ -158,7 +158,9 @@ export function pastDoneCount(rows: readonly PastRow[], today: string) {
  * records, progress and day memos), newest first, `pages` pages of PAST_PAGE_DAYS days.
  * `more` is the newest day the next page would start from (shown as "M월 D일 이전 더 보기"), or null when nothing is left.
  */
-export function pastPage<T extends PastRow>(rows: readonly T[], today: string, pages: number, perPage = PAST_PAGE_DAYS, extraDays: Iterable<string> = []) {
+export function pastPage<T extends PastRow>(rows: readonly T[], today: string, pages: number, perPage = PAST_PAGE_DAYS, extraDays: Iterable<string> = [],
+  /** V12-D2: a day picked on the calendar; every day back to it is shown (plus the next one before it, if any). */
+  reach?: string) {
   const byDay = new Map<string, T[]>();
   for (const row of rows) if (pastTask(row, today)) {
     const list = byDay.get(row.do_date!);
@@ -166,7 +168,8 @@ export function pastPage<T extends PastRow>(rows: readonly T[], today: string, p
   }
   for (const day of extraDays) if (isTuDate(day) && day < today && !byDay.has(day)) byDay.set(day, []);
   const dates = [...byDay.keys()].sort((a, b) => b.localeCompare(a));
-  const shown = dates.slice(0, Math.max(1, pages) * perPage);
+  const reached = reach ? dates.filter(d => d >= reach).length + 1 : 0;
+  const shown = dates.slice(0, Math.max(Math.max(1, pages) * perPage, reached));
   const days: PastDay<T>[] = shown.map(date => {
     const tasks = byDay.get(date)!.sort((a, b) => a.sort_key < b.sort_key ? -1 : a.sort_key > b.sort_key ? 1 : a.id.localeCompare(b.id));
     return { date, tasks, done: tasks.filter(t => t.status === 'done').length };
