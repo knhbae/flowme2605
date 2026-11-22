@@ -108,10 +108,13 @@ test('the original public tab resumes the saved selection after synthetic sign-i
 });
 test('late actions and unbounded imports show editable choices; clipping, reordering and place counts follow the same projection',()=>{
   const late={...flow,steps:[-9,-8,-7,-6,2].map((n,i)=>step('id'+i,'할 일 '+i,'day',n))};
-  const pick={...freshChoice(late),anchor:today,past:{id0:{action:'date' as const,day:addDays(today,1)}}};
+  // The anchor is today here, so a past step can go no later than today (the anchor of a Flow counted back from it).
+  const pick={...freshChoice(late),anchor:today,past:{id0:{action:'date' as const,day:today}}};
+  assert.throws(()=>resolveFlowSelection(late,{...pick,past:{id0:{action:'date',day:addDays(today,1)}}},today));
   const page=render(PastSteps,{flow:late,choice:pick,today,onChange:()=>{}});
   for(const label of ['이미 지난 할 일 4개','모두 오늘로','모두 했어요','하루에 하나씩 나눠 놓기','날짜 고르기','빼기'])assert(page.includes(label),label);
-  assert(page.includes('max="2026-12-31"'));assert(page.includes('min="2026-12-30"'));
+  // flow-import-v1 (11/22): a past step may go up to the anchor of a Flow counted back from it, not only before the next step.
+  assert(page.includes('max="'+today+'"'));assert(page.includes('min="2026-12-30"'));
   const undated=freshChoice(late);assert.deepEqual(placement(late,undated,today),[{date:null,end:null,count:5}]);
   assert.equal(placement(late,pick,today).reduce((sum,row)=>sum+row.count,0),resolveFlowSelection(late,pick,today).steps.length);
 });

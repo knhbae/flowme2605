@@ -112,6 +112,29 @@ test('flow-import-v1: changing the anchor keeps hand-moved tasks unless "모두 
   assert.throws(()=>run(b,{kind:'import.anchor',importId:i.id,base:all.imports[0].seq,anchor:'2026-12-22',today,all:false}),/invalid/);
   assert.throws(()=>run(b,{kind:'import.pause',importId:i.id,base:all.imports[0].seq,all:true}),/invalid/);
 });
+test('flow-import-v1 (Codex QA 3489f442): the first date after an undated import takes per-step past choices',()=>{
+  const {db,run,publish,take}=fixture();publish();
+  const res=run(b,take(null)),i=res.imports[0];
+  const byStep=(stepId:string)=>{const item=db.flowSnapshot(b).imports[0].items.find(m=>m.stepId===stepId&&!m.parentId);return item&&db.flowSnapshot(b).tasks.find(t=>t.id===item.id);};
+  const kid=db.flowSnapshot(b).tasks.find(t=>t.parent_id===byStep('step-m8')!.id)!;
+  // Anchor 11/21 (today 11/19): -8 and -5 are past. 했어요 for -8, 다른 날 11/20 for -5 (later than nothing but within the anchor).
+  assert.throws(()=>run(b,{kind:'import.anchor',importId:i.id,base:i.seq,anchor:'2026-11-21',today,past:{'step-m5':{action:'date',day:'2026-11-22'}}}),/invalid/,'past the anchor');
+  assert.throws(()=>run(b,{kind:'import.resume',importId:i.id,base:i.seq,anchor:'2026-11-21',today,past:{}}),/invalid/,'only on import.anchor');
+  const anchored=run(b,{kind:'import.anchor',importId:i.id,base:i.seq,anchor:'2026-11-21',today,past:{'step-m8':{action:'done'},'step-m5':{action:'date',day:'2026-11-20'}}});
+  const done=byStep('step-m8')!;
+  assert.deepEqual([done.status,done.done_on,done.do_date],['done',today,'2026-11-13']);
+  assert.equal(byStep('step-m5')!.do_date,'2026-11-20');
+  assert.equal(byStep('step-0')!.do_date,'2026-11-21');
+  assert.equal(db.flowSnapshot(b).tasks.find(t=>t.id===kid.id)?.deleted_at,null,'the sub-task stays');
+  // Once dated, choices are refused: a later anchor change keeps its plain rules.
+  assert.throws(()=>run(b,{kind:'import.anchor',importId:i.id,base:anchored.imports[0].seq,anchor:'2026-11-25',today,past:{}}),/state/);
+  // 빼기 removes that step's task and its sub-tasks from the folder.
+  const second=fixture();second.publish();const r2=second.run(b,second.take(null)),i2=r2.imports[0];
+  second.run(b,{kind:'import.anchor',importId:i2.id,base:i2.seq,anchor:'2026-11-21',today,past:{'step-m8':{action:'omit'}}});
+  const s2=second.db.flowSnapshot(b);
+  assert.ok(s2.tasks.filter(t=>t.title===draft.steps[0].title||t.title==='준비물').every(t=>t.deleted_at));
+  assert.ok(!s2.imports[0].items.some(m=>m.stepId==='step-m8'));
+});
 test('stage6 undated repeat keeps the rule, promotes on anchor and late undo protects a new child, day history and folder notes',()=>{
   const {db,op,run,publish,take}=fixture();publish();
   const res=run(b,take(null)),i=res.imports[0];let rows=db.flowSnapshot(b);

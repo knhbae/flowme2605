@@ -27,8 +27,12 @@ test('late items preserve Flow order, bounded redistribution, omitted and comple
   assert.deepEqual(resolveFlowSelection(flow,choice,today).steps.slice(0,4).map(x=>x.date),Array(4).fill(today));
   const spread=spreadPast(flow,choice,today);
   assert.deepEqual(resolveFlowSelection(flow,spread,today).steps.slice(0,4).map(x=>x.date),[today,'2024-03-02','2024-03-03','2024-03-04']);
-  assert.deepEqual(pastDateBounds(flow,spread,'d',today),{min:'2024-03-03',max:'2024-03-04'});
-  spread.past.d={action:'date',day:'2024-03-05'};assert.throws(()=>resolveFlowSelection(flow,spread,today));
+  // flow-import-v1: any day from today to the anchor; a day after the next step is allowed (the order changes), after the anchor is not.
+  assert.deepEqual(pastDateBounds(flow,spread,'d',today),{min:today,max:'2024-03-05'});
+  spread.past.a={action:'date',day:'2024-03-04'};assert.equal(resolveFlowSelection(flow,spread,today).steps[0].date,'2024-03-04');
+  spread.past.d={action:'date',day:'2024-03-05'};assert.equal(resolveFlowSelection(flow,spread,today).steps[3].date,'2024-03-05');
+  spread.past.d={action:'date',day:'2024-03-06'};assert.throws(()=>resolveFlowSelection(flow,spread,today));
+  delete spread.past.a;
   spread.past.d={action:'done'};spread.past.b={action:'omit'};const rows=resolveFlowSelection(flow,spread,today);
   assert.deepEqual(rows.omitted,['b']);assert.equal(rows.steps.find(r=>r.step.id==='d')?.done,true);
   const calendar=publicCalendarSource(flow,spread,today)!;

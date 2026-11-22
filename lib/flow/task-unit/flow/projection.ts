@@ -38,27 +38,34 @@ function selection(flow:FlowDraft,choice:TakeChoice,today:string){
 }
 
 type Slots=ReturnType<typeof selection>;
-function bounds(rows:Slots,choice:TakeChoice,index:number,today:string){
-  let min=today,max:string|null=null;
+/**
+ * flow-import-v1 (11/22): a past step may go to any day from today up to the anchor of a Flow counted back from it
+ * (a later day than the next step is allowed; the screen says the order changes). keepOrder is for 하루씩 나누기, which
+ * still lays the steps out in Flow order before the next step.
+ */
+function bounds(rows:Slots,choice:TakeChoice,index:number,today:string,limit:string|null,keepOrder=false){
+  let min=today,max:string|null=limit;
+  if(!keepOrder)return {min,max};
   for(let i=0;i<index;i++){
     const prev=rows[i],picked=choice.past[prev.step.id];
     if(prev.past&&picked?.action==='date'&&picked.day&&picked.day>min)min=picked.day;
   }
   for(const next of rows.slice(index+1)){
-    if(!next.past&&next.date!==null){max=addDays(next.date,-1);break;}
+    if(!next.past&&next.date!==null){const before=addDays(next.date,-1);if(max===null||before<max)max=before;break;}
   }
   return {min,max};
 }
+const anchorLimit=(draft:FlowDraft,choice:TakeChoice)=>draft.anchor==='last'?choice.anchor:null;
 export function pastDateBounds(draft:FlowDraft,choice:TakeChoice,stepId:string,today:string){
   const rows=selection(draft,choice,today),index=rows.findIndex(r=>r.step.id===stepId);
-  return index>=0&&rows[index].past?bounds(rows,choice,index,today):null;
+  return index>=0&&rows[index].past?bounds(rows,choice,index,today,anchorLimit(draft,choice)):null;
 }
 export function spreadPast(draft:FlowDraft,choice:TakeChoice,today:string):TakeChoice{
   const rows=selection(draft,choice,today),next={...choice,past:{...choice.past}};
   let day=today;
   for(const [i,row] of rows.entries()){
     if(!row.past)continue;
-    const {min,max}=bounds(rows,next,i,today);
+    const {min,max}=bounds(rows,next,i,today,anchorLimit(draft,choice),true);
     if(day<min)day=min;
     if(max!==null&&day>max)day=max;
     if(day<min||day===today)next.past[row.step.id]={action:'today'};
@@ -78,7 +85,7 @@ export function resolveFlowSelection(draft:FlowDraft,choice:TakeChoice,today:str
       if(pick?.action==='omit'){result.omitted.push(step.id);continue;}
       if(pick?.action==='done')done=true;
       else if(pick?.action==='date'){
-        const {min,max}=bounds(rows,choice,i,today);
+        const {min,max}=bounds(rows,choice,i,today,anchorLimit(draft,choice));
         if(!isTuDate(pick.day)||pick.day<min||max!==null&&pick.day>max)throw RangeError('past date outside available range');
         day=pick.day;
       }else day=today;

@@ -3,7 +3,7 @@ import {RepeatImport} from '../flow-public/RepeatImport';
 import {FlowReading} from '../flow-public/FlowReading';
 import {publicFlowPath,type FlowTransport,type ShareBase} from './FlowContext';
 import type {FlowImport,FlowState,OwnedFlow} from '../../../../lib/flow/task-unit/flow/api';
-import type {FlowDraft} from '../../../../lib/flow/task-unit/flow/types';
+import type {FlowDraft,PastChoice} from '../../../../lib/flow/task-unit/flow/types';
 import type {TuStore} from '../../../../lib/flow/task-unit/model/store-port';
 import type {SendCommand} from './FlowContext';
 import {DraftEditor,signableDraft} from './Author';
@@ -69,7 +69,7 @@ export function pickDraft(source:FlowDraft):FlowDraft{
   const {title,summary,source:credit,authorLabel,steps,anchor}=source;return {title,summary,authorLabel,steps,anchor,source:credit};
 }
 function Imported({item,screen,store,today,send,show,busy,close,say,owner,call}:Props&{item:FlowImport}){
-  const [anchor,setAnchor]=useState(item.anchor??today),[all,setAll]=useState(false);
+  const [anchor,setAnchor]=useState(item.anchor??today),[all,setAll]=useState(false),[past,setPast]=useState<Record<string,PastChoice>>({});
   const v4=usePreview();
   const lines=importLines(item,store.getTasks(),store.getRepeats());
   const ref={importId:item.id,base:item.seq};
@@ -81,7 +81,15 @@ function Imported({item,screen,store,today,send,show,busy,close,say,owner,call}:
     // flow-import-v1 (preview): hand-moved tasks stay by default; "모두 다시 계산하기" re-places them too. Done tasks never move.
     const manual=lines.filter(l=>l.open&&l.manual).length,choose=v4&&!resume&&manual>0,everything=resume||choose&&all;
     if(isTuDate(anchor)){try{preview=anchorPreview(lines,anchor,today,everything);}catch{/* Dates outside the supported calendar cannot be submitted. */}}
-    const capped=preview?.filter(l=>l.clamped).length??0;
+    // flow-import-v1 (Codex QA 3489f442): the first date after an undated import asks what to do with past steps, as an import does.
+    const first=v4&&!resume&&!item.anchor,pastLines=first?preview?.filter(l=>l.clamped&&l.kind==='task')??[]:[];
+    const pickOf=(stepId:string):PastChoice=>past[stepId]??{action:'today'};
+    const maxDay=item.flow.anchor==='last'?anchor:undefined;
+    const placed=(l:NonNullable<typeof preview>[number])=>{const p=pastLines.includes(l)?pickOf(l.step.id):null;
+      return p?.action==='omit'?'빼기':p?.action==='done'?'끝냄':p?.action==='date'&&p.day?dayLabel(p.day):dayLabel(l.next);};
+    const sentPast=Object.fromEntries(pastLines.map(l=>[l.step.id,pickOf(l.step.id)]).filter(([,p])=>(p as PastChoice).action!=='today'));
+    const badDate=pastLines.some(l=>{const p=pickOf(l.step.id);return p.action==='date'&&(!isTuDate(p.day)||p.day<today||!!maxDay&&p.day>maxDay);});
+    const capped=preview?.filter(l=>l.clamped&&(!pastLines.includes(l)||pickOf(l.step.id).action==='today')).length??0;
     const name=v4?readAnchorName(globalThis.localStorage,item.id)??suggestedAnchorName(item.flow):null;
     return <><h2>{name?(item.anchor?name+' 바꾸기':anchorQuestion(name)):resume?'기준일을 정하고 다시 시작하기':'기준일 바꾸기'}</h2>
       <label>{name?(item.anchor?'새 날짜':'날짜'):'새 기준일'}<input type="date" value={anchor} onChange={e=>setAnchor(e.target.value)}/></label>
@@ -89,9 +97,20 @@ function Imported({item,screen,store,today,send,show,busy,close,say,owner,call}:
         <label><input type="radio" name="flow-anchor-all" checked={!all} onChange={()=>setAll(false)}/>직접 옮긴 {manual}개는 그대로, 나머지만 옮기기</label>
         <label><input type="radio" name="flow-anchor-all" checked={all} onChange={()=>setAll(true)}/>모두 다시 계산하기</label></div>}
       {preview?<><p>{preview.length}개를 다시 놓습니다. {everything?'손으로 옮긴 할 일도 함께 다시 놓습니다.':'손으로 옮긴 할 일과 끝낸 일은 제자리에 둡니다.'}{choose&&all?' 끝낸 일은 그대로입니다.':''}</p>
+      {pastLines.length>0&&<div data-flow-first-past="" role="group" aria-label="이미 지난 단계">
+        <h3>이미 지난 단계 {pastLines.length}개</h3>
+        <p><button type="button" onClick={()=>setPast(Object.fromEntries(pastLines.map(l=>[l.step.id,{action:'today'}])))}>모두 오늘로</button>
+          <button type="button" onClick={()=>setPast(Object.fromEntries(pastLines.map(l=>[l.step.id,{action:'done'}])))}>모두 했어요</button></p>
+        {pastLines.map(l=>{const p=pickOf(l.step.id);return <div key={l.id} data-flow-first-step={l.step.id}><b>{l.title}</b>
+          <span role="group" aria-label={l.title+' 처리'}>{([['today','오늘로'],['done','했어요'],['date','다른 날'],['omit','빼기']] as const).map(([action,label])=>
+            <button type="button" key={action} aria-pressed={p.action===action} onClick={()=>setPast({...past,[l.step.id]:action==='date'?{action,day:p.day??today}:{action}})}>{label}</button>)}</span>
+          {p.action==='date'&&<input type="date" aria-label={l.title+' 둘 날짜'} value={p.day??''} min={today} max={maxDay}
+            onChange={e=>setPast({...past,[l.step.id]:{action:'date',day:e.target.value}})}/>}</div>;})}
+      </div>}
       {capped>0&&<p>그중 {capped}개는 이미 지난 날이라 오늘로 옵니다.</p>}
-      <ul>{preview.map(l=><li key={l.id}>{l.title} · {dayLabel(l.day)} → {dayLabel(l.next)}</li>)}</ul></>:<p>계산할 수 있는 날짜를 골라 주세요.</p>}
-      <button disabled={busy||!preview} onClick={()=>void send({kind:resume?'import.resume':'import.anchor',...ref,anchor,today,...(choose&&all?{all:true as const}:{})}).then(r=>{
+      <ul>{preview.map(l=><li key={l.id}>{l.title} · {dayLabel(l.day)} → {placed(l)}</li>)}</ul></>:<p>계산할 수 있는 날짜를 골라 주세요.</p>}
+      <button disabled={busy||!preview||badDate} onClick={()=>void send({kind:resume?'import.resume':'import.anchor',...ref,anchor,today,...(choose&&all?{all:true as const}:{}),
+        ...(first&&Object.keys(sentPast).length?{past:sentPast as Record<string,PastChoice>}:{})}).then(r=>{
         if(r){say((resume?'다시 시작했습니다.':'기준일을 바꿨습니다.')+((r.clamped??capped)?' '+(r.clamped??capped)+'개는 오늘로 옮겼어요.':''));close();}
       })}>{resume?'다시 시작':name?'이 날짜로 바꾸기':'기준일 적용'}</button><button onClick={run}>취소</button></>;
   }
