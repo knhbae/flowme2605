@@ -21,3 +21,12 @@ test('hold release: it shrinks as the list scrolls up and is gone once the real 
   assert.equal(heldRoom(box(1300, 118)), 67, 'scrolled up 51px: 67px still below the real end');
   assert.equal(heldRoom(box(1200, 118)), 0, 'the real end is below the screen: no hold');
 });
+
+test('a deliberate jump (calendar day, 오늘) is taken once by the anchor, then normal anchoring resumes', async () => {
+  const { markJump, takeJump } = await import('./scroll-anchor');
+  const view = {} as HTMLElement;
+  assert.equal(takeJump(view), false, 'no jump: the anchor puts the row back');
+  markJump(view);
+  assert.equal(takeJump(view), true, 'the jump: the new place is recorded as given');
+  assert.equal(takeJump(view), false, 'only once');
+});

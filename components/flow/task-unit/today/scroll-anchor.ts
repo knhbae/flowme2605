@@ -6,9 +6,19 @@ export function preserveAnchor(view: HTMLElement, change: () => void) {
   change();
   if (day && before !== undefined) view.scrollTop += day.getBoundingClientRect().top - before;
 }
+/**
+ * A deliberate jump (a day picked on the calendar, 오늘): the row-size anchor must take the new place as given, not put
+ * the old row back. The mark lives until the rows' observers have seen the change (cleared on the next frame).
+ */
+const jumped = new WeakSet<HTMLElement>();
+export function markJump(view: HTMLElement) {
+  jumped.add(view);
+  if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => jumped.delete(view));
+}
+export function takeJump(view: HTMLElement) { return jumped.delete(view); }
 export function scrollToDay(view: HTMLElement, day: string) {
   const target = view.querySelector<HTMLElement>('[data-tu-day="' + day + '"]');
-  if (target) view.scrollTop += target.getBoundingClientRect().top - view.getBoundingClientRect().top;
+  if (target) { markJump(view); view.scrollTop += target.getBoundingClientRect().top - view.getBoundingClientRect().top; }
 }
 
 type ScrollBox = { scrollTop: number; scrollHeight: number; clientHeight: number; hold: number };

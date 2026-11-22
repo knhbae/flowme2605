@@ -33,7 +33,7 @@ import { DayBlock, type RenderBlock } from './DayBlock';
 import { SaveBadge } from './SaveBadge';
 import { useFlows } from '../flows/FlowContext';
 import { upcomingFlows,pausedFolders,visibleTasks } from '../flows/run-model';
-import { preserveAnchor, scrollToDay } from './scroll-anchor';
+import { markJump, preserveAnchor, scrollToDay } from './scroll-anchor';
 import { sideShown, sideView, type SideView } from '../../../../lib/flow/task-unit/compute/wide-layout';
 import { V4Days } from './V4Days';
 import { PastDays } from './PastDays';
@@ -293,7 +293,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
   useLayoutEffect(()=>{
     if(tab==='today' && view.current){
       // today-v4: the list opens at its top (the 지난 날 보기 row, then today).
-      if(preview && anchor===today)view.current.scrollTop=0;else scrollToDay(view.current,anchor);
+      if(preview && anchor===today){markJump(view.current);view.current.scrollTop=0;}else scrollToDay(view.current,anchor);
       initialized.current=true;}
   },[tab,anchor,past]);
   // A day picked on the wide screens' calendar: scrolled to, and an empty one from today on opens a write line (V10-11).

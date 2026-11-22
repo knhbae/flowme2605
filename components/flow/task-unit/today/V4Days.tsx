@@ -12,7 +12,7 @@ import { projectRepeats } from '../../../../lib/flow/task-unit/repeat/projection
 import type { BlockOptions, RenderBlock } from './DayBlock';
 import v4 from './TuTodayV4.module.css';
 import { revealLine } from './reveal';
-import { anchorScroll, heldRoom } from './scroll-anchor';
+import { anchorScroll, heldRoom, takeJump } from './scroll-anchor';
 import { opensTempDay } from '../../../../lib/flow/task-unit/compute/wide-layout';
 
 const WEEKDAY = '월화수목금토일';
@@ -220,7 +220,7 @@ export function V4Days({ today, start: requestedStart, end: requestedEnd, repeat
     const restore = () => {
       // Writing means a text field in the list has focus (a focused ⋯ or a menu is not writing).
       const a = document.activeElement, writing = (a instanceof HTMLTextAreaElement || a instanceof HTMLInputElement) && view.contains(a);
-      if (!anchor || writing) { record(); return; }
+      if (!anchor || writing || takeJump(view)) { record(); return; }
       const el = view.querySelector(':scope > [data-v4-row="' + CSS.escape(anchor.key) + '"]');
       if (el) {
         const delta = rowRect(el).top - view.getBoundingClientRect().top - anchor.offset;
