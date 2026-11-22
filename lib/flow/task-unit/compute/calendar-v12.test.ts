@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { dayChip, dayMark, weekOf, yearMonthLabel, yearMonths } from './calendar-v12';
+import { dayChip, dayMark, periodLabels, weekOf, yearMonthLabel, yearMonths } from './calendar-v12';
 import type { TuTask } from '../model/types';
 
 const today = '2026-11-17';
@@ -43,6 +43,16 @@ test('calendar-v1 year view: a folder filter and missed repeats', () => {
   assert.deepEqual([months[10].open, months[10].late], [2, 1]);
   assert.equal(months[10].days[9], 'late');
   assert.equal(months[10].days[10], null);
+});
+
+test('calendar-v1: the folded period row says 안에 once (QA 11/22: "이번 주 안에 안에 1")', () => {
+  assert.deepEqual(periodLabels('2026-11-19', today), { week: '이번 주 안에', month: '11월 안에' });
+  assert.equal(periodLabels('2026-11-26', today).week, '다음 주 안에');
+  assert.equal(periodLabels('2026-12-09', today).week, '12월 7일 ~ 13일 안에');
+  for (const d of ['2026-11-19', '2026-11-26', '2026-12-02', '2027-01-04']) {
+    const { week, month } = periodLabels(d, today);
+    assert.equal(week.split('안에').length, 2, week); assert.equal(month.split('안에').length, 2, month);
+  }
 });
 
 test('calendar-v1: the picked week (Monday first) and the date chip', () => {

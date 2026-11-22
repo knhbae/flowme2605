@@ -1,7 +1,13 @@
 // today-v4 (calendar-v1, 11/22): what the 캘린더 tab shows for a day and for a month of the year view.
 import { addDays, daysBetween, startOfWeek, weekday } from './dates';
-import { isLate } from './workspace';
+import { isLate, todayPeriodLabel } from './workspace';
 import type { TuTask } from '../model/types';
+
+/** The folded row under a picked day: "이번 주 안에" / "다음 주 안에" / "11/30 ~ 6일 안에" and "11월 안에".
+ * todayPeriodLabel already ends in " 안에" (11/22 QA found "이번 주 안에 안에"). */
+export function periodLabels(day: string, today: string): { week: string; month: string } {
+  return { week: todayPeriodLabel('week', day, today), month: Number(day.slice(5, 7)) + '월 안에' };
+}
 
 /** One day cell: teal dots for what is left (up to three, orange when any is late), a grey ✓ once everything is
  * finished, and a red corner for a due date. */

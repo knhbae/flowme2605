@@ -5,8 +5,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { addDays, weekday } from '../../../../lib/flow/task-unit/compute/dates';
-import { dayMark, weekOf, yearMonthLabel, yearMonths } from '../../../../lib/flow/task-unit/compute/calendar-v12';
-import { calendarIndex, getBlock, groupTitle, isLate, monthGrid, periodStart, rootCount, shiftMonth, todayPeriodLabel, type TaskBlocks }
+import { dayMark, periodLabels, weekOf, yearMonthLabel, yearMonths } from '../../../../lib/flow/task-unit/compute/calendar-v12';
+import { calendarIndex, getBlock, groupTitle, isLate, monthGrid, periodStart, rootCount, shiftMonth, type TaskBlocks }
   from '../../../../lib/flow/task-unit/compute/workspace';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuOccurrence, TuRepeat } from '../../../../lib/flow/task-unit/model/stage3';
@@ -150,7 +150,7 @@ export function CalendarV12({ day, today, select, tasks, folders, blocks, render
   const open = roots.filter(line => line.task.status === 'open').length;
   const weekBlock = getBlock(blocks, 'week', periodStart('week', day), scope), monthBlock = getBlock(blocks, 'month', periodStart('month', day), scope);
   const weekCount = rootCount(weekBlock), monthCount = rootCount(monthBlock);
-  const weekLabel = todayPeriodLabel('week', day, today) + ' 안에', monthLabel = month + '월 안에';
+  const { week: weekLabel, month: monthLabel } = periodLabels(day, today);
   const tag = day === today ? '오늘' : day === addDays(today, 1) ? '내일' : null;
   const head = <><span className={v4.dn}>{Number(day.slice(8))}</span><span className={v4.wd}>{WD[weekday(day) - 1]}</span>
     {tag && <span className={v4.tag + (tag === '내일' ? ' ' + v4.soft : '')}>{tag}</span>}
