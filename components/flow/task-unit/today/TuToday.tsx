@@ -42,12 +42,14 @@ import styles from './TuToday.module.css';
 import v4 from './TuTodayV4.module.css';
 
 /** today-v4 (V11-3): tasks stopped here today and continued on another day: "↪ 제목 · 40%까지 · 이어서 → 11/24". */
-function ContinuedTrace({entries,go}:{entries?:readonly {title:string;record:TuDayRecord}[];go:(day:string)=>void}){
-  const rows=(entries??[]).filter(e=>!e.record.deleted_at && !!e.record.moved_to && e.record.moved_unit==='day' && (e.record.percent??0)>0);
+// 이어 하기 (V11-3) leaves "↪ title N%까지 · 이어서 → where" on the day it stopped: a day, or this/next week, a month, a year.
+function ContinuedTrace({entries,go,today}:{entries?:readonly {title:string;record:TuDayRecord}[];go:(day:string)=>void;today:string}){
+  const rows=(entries??[]).filter(e=>!e.record.deleted_at && !!e.record.moved_to && !!e.record.moved_unit && e.record.moved_unit!=='none' && (e.record.percent??0)>0);
+  const where=(r:TuDayRecord)=>r.moved_unit==='day'?Number(r.moved_to!.slice(5,7))+'/'+Number(r.moved_to!.slice(8)):todayPeriodLabel(r.moved_unit as PeriodUnit,r.moved_to!,today,true);
   if(!rows.length)return null;
   return <div className={v4.cont}>{rows.map(e=><div key={e.record.task_id} className={v4.contRow} data-v4-continued={e.record.task_id}>
     <span className={v4.contMark} aria-hidden="true">↪</span><span className={v4.contT}>{e.title}</span><span className={v4.contP}>{e.record.percent}%까지</span>
-    <button type="button" onClick={()=>go(e.record.moved_to!)}>이어서 → {Number(e.record.moved_to!.slice(5,7))}/{Number(e.record.moved_to!.slice(8))}</button></div>)}</div>;
+    <button type="button" onClick={()=>go(e.record.moved_to!)}>이어서 → {where(e.record)}</button></div>)}</div>;
 }
 function FlowHints({rows,go}:{rows:ReturnType<typeof upcomingFlows>;go:(target:DailyTarget)=>void}){
   const links=rows.map(row=><button type="button" key={row.folderId} onClick={()=>go(row)}>{row.folderTitle} · 다음: {shortDayWithWeekday(row.day)} {row.title}</button>);
@@ -411,7 +413,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
           {preview?<V4Days today={today} start={v4Past && v4Past<today?v4Past:today} end={v4End} repeatEnd={range.to} control={v4Write} blocks={projected} render={render} due={foldDue}
 
             repeats={repeats} occurrences={occurrences} paused={paused} memoDays={memosByDay} remainingToday={remainingToday} pinned={anchor}
-            dayOptions={date=>({history:history.get(date),before:date===today?<>{nextFlows.length>0&&<FlowHints rows={nextFlows} go={go}/>}<ContinuedTrace entries={history.get(date)} go={jump}/></>:null})}/>:
+            dayOptions={date=>({history:history.get(date),before:date===today?<>{nextFlows.length>0&&<FlowHints rows={nextFlows} go={go}/>}<ContinuedTrace entries={history.get(date)} go={jump} today={today}/></>:null})}/>:
           fixedDays.map(date=><Fragment key={date}>{(['year','month','week'] as const).filter(unit=>periodStart(unit,date)===date).map(unit=>
             <div key={unit}>{render(getBlock(projected,unit,date),{heading:todayPeriodLabel(unit,date,today)})}</div>)}
             {render(getBlock(projected,'day',date),{heading:date===today?shortDayWithWeekday(date)+' · 오늘 · 남은 일 '+remainingToday+'개':shortDayWithWeekday(date),
@@ -428,7 +430,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
       {desktop && overdue.total>0 && <OverduePanel store={store} today={today} model={overdue}/>}{weekDetails()}{periodPanel('month')}{(desktop || editingLongPeriod) && <div data-tu-long-periods="">{periodPanel('year')}{render(none)}</div>}
     </aside>}
     <nav className={styles.bottomNav} aria-label="탭">{nav()}</nav>
-    {preview && !store.readOnly && !typing && !actions.modal && !actions.selecting && !actions.picking && !settings && !sheet && !saveOpen && !conflict &&
+    {preview && !store.readOnly && !typing && !(actions.detail && !wide) && !actions.modal && !actions.selecting && !actions.picking && !settings && !sheet && !saveOpen && !conflict &&
       <button type="button" className={v4.fab} aria-label="할 일 쓰기" data-v4-fab="" onClick={writeNew}><span aria-hidden="true">+</span></button>}
     {preview && lateLines && <div role="status" className={v4.hintToast} data-tu-late-lines=""><span>어제 날짜로 저장했어요</span>
       <button type="button" onClick={moveLateLines}>오늘로</button><button type="button" aria-label="닫기" onClick={()=>setLateLines(null)}>✕</button></div>}

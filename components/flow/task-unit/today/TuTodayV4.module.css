@@ -430,3 +430,14 @@
 .dmemo :global(textarea) { width: 100%; margin: 0; padding: 10px 12px; border: 0; border-radius: 10px; background: var(--v4-bg); color: var(--v4-ink); font-size: 15px; line-height: 1.55; }
 .dsub { padding: 0 0 4px; }
 .dnone, .derr { padding: 16px; font-size: 14px; color: var(--v4-ink2); }
+
+/* 이어 하기 sheet (V11-3): the shared date picker with the v4 look. */
+.root .contSheet { background: var(--v4-sheet); color: var(--v4-ink); }
+.root .contSheet h2 { font-size: 18px; font-weight: 700; }
+.root .contSheet > p { margin: 4px 0 12px; font-size: 14px; color: var(--v4-ink2); }
+.root .contSheet section[role="group"] > div:first-child > button { white-space: nowrap; word-break: keep-all; color: var(--v4-ink); }
+.root .contSheet section[role="group"] > div:first-child > button small { display: block; color: var(--v4-ink2); }
+.root .contSheet section[role="group"] > div:not(:first-child) > button { min-height: 40px; margin: 8px 6px 0 0; padding: 0 14px; border-radius: 10px;
+  background: var(--v4-sheetfield); color: var(--v4-ink); font-size: 14px; }
+/* 자세히: the title line's own ⋯ (the header has one) and the empty 하위 할 일 line's ⋯ are not shown. */
+.dtitle :global([data-tu-handle]), .dsub :global([data-tu-line]:has(textarea[data-tu-blank="true"]) [data-tu-handle]) { visibility: hidden; }

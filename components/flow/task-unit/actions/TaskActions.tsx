@@ -187,7 +187,7 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
   // the ··· handle keeps its own long press (drag to move).
   useEffect(()=>{
     const el=scope.current;if(!preview || !el)return;
-    let hold:{id:string;x:number;y:number;timer:ReturnType<typeof setTimeout>}|null=null,fired=0;
+    let hold:{id:string;x:number;y:number;timer:ReturnType<typeof setTimeout>}|null=null,fired=0,released=0;
     const stop=()=>{if(hold)clearTimeout(hold.timer);hold=null;};
     const down=(e:PointerEvent)=>{
       const field=e.target instanceof Element?e.target.closest<HTMLTextAreaElement>('[data-tu-line] textarea[data-tu-title]'):null;
@@ -197,13 +197,16 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
         if(document.activeElement instanceof HTMLElement)document.activeElement.blur();setMenu(null);setDetail(h.id);},500)};
     };
     const move=(e:PointerEvent)=>{if(hold && Math.hypot(e.clientX-hold.x,e.clientY-hold.y)>10)stop();};
-    // The release after a long press must not start editing the line.
-    const swallow=(e:Event)=>{if(performance.now()-fired<700){e.preventDefault();e.stopPropagation();if(e.type==='focusin' && e.target instanceof HTMLElement)e.target.blur();}};
+    // The release after a long press must not start editing the line: what comes while the finger is still down, and the
+    // click right after it is lifted. The next real tap (on 자세히's back button, say) is not swallowed.
+    const up=()=>{stop();if(fired && released<fired)released=performance.now();};
+    const swallow=(e:Event)=>{const now=performance.now();
+      if(fired && (released<fired?now-fired<3000:now-released<150)){e.preventDefault();e.stopPropagation();if(e.type==='focusin' && e.target instanceof HTMLElement)e.target.blur();}};
     el.addEventListener('pointerdown',down,true);el.addEventListener('pointermove',move,true);
-    el.addEventListener('pointerup',stop,true);el.addEventListener('pointercancel',stop,true);el.addEventListener('scroll',stop,true);
+    el.addEventListener('pointerup',up,true);el.addEventListener('pointercancel',up,true);el.addEventListener('scroll',stop,true);
     el.addEventListener('click',swallow,true);el.addEventListener('focusin',swallow,true);el.addEventListener('contextmenu',swallow,true);
     return ()=>{stop();el.removeEventListener('pointerdown',down,true);el.removeEventListener('pointermove',move,true);
-      el.removeEventListener('pointerup',stop,true);el.removeEventListener('pointercancel',stop,true);el.removeEventListener('scroll',stop,true);
+      el.removeEventListener('pointerup',up,true);el.removeEventListener('pointercancel',up,true);el.removeEventListener('scroll',stop,true);
       el.removeEventListener('click',swallow,true);el.removeEventListener('focusin',swallow,true);el.removeEventListener('contextmenu',swallow,true);};
   },[preview,store]);
   useEffect(()=>{
@@ -272,7 +275,7 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
         {current && transfer && !transfer.direct && <MoveSheet title={transfer.ids.length===1?current.title:'고른 할 일 '+transfer.ids.length+'개'}
           maxDay={transfer.mode==='move'&&flows?flows.limit(current):null} onAnchor={current.folder_id&&flows?()=>{cancel();flows.openRun(current.folder_id!,'anchor');}:undefined} mode={transfer.mode} when={current} folders={folders} close={cancel}
           direct={()=>setTransfer({...transfer,direct:true})} choose={when=>deliver(transfer,{when})} chooseFolder={folderId=>deliver(transfer,{folderId})}/>}
-        {continuing && store.getTask(continuing) && <div className={sheet.overlay} onClick={()=>setContinuing(null)}><section className={sheet.sheet} role="dialog" aria-modal="true"
+        {continuing && store.getTask(continuing) && <div className={sheet.overlay} onClick={()=>setContinuing(null)}><section className={sheet.sheet+' '+v4.contSheet} role="dialog" aria-modal="true"
           aria-label="이어 할 날" onClick={e=>e.stopPropagation()}><h2>오늘은 여기까지, 이어 하기</h2>
           <p>{store.getTask(continuing)!.title} · {store.getTask(continuing)!.percent}%까지 했습니다. 이어 할 날을 고르세요.</p>
           <DateSheet startTomorrow value={addDays(localToday(),1)} when={{do_unit:'day',do_date:addDays(localToday(),1),do_time:null}}
