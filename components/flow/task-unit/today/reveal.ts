@@ -7,6 +7,25 @@ const MARGIN = 16;
  * How much of the layout viewport's bottom the on-screen keyboard hides: the layout height minus the visual viewport's
  * bottom (offsetTop + height). 0 without a keyboard or without visualViewport.
  */
+/**
+ * How far to scroll so a field [top, bottom] sits inside [edge, floor]: positive moves content up. A field taller than
+ * the band keeps its top at the edge.
+ */
+export function fitDelta(field: { top: number; bottom: number }, edge: number, floor: number): number {
+  if (field.bottom > floor) return Math.max(0, Math.min(field.bottom - floor, field.top - edge));
+  if (field.top < edge) return field.top - edge;
+  return 0;
+}
+/** The Flow draft sheet (preview): keep the focused field between the ✕ row and the pinned 초안 저장 bar. */
+export function keepFieldInSheet(sheet: HTMLElement) {
+  const a = document.activeElement;
+  if (!(a instanceof HTMLElement) || !sheet.contains(a) || !/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return;
+  const s = sheet.getBoundingClientRect(), head = sheet.querySelector('[data-flow-top]')?.getBoundingClientRect();
+  const bar = sheet.querySelector('[data-flow-savebar]')?.getBoundingClientRect();
+  const edge = (head ? head.bottom : s.top) + 8, floor = Math.min(bar && bar.height ? bar.top : s.bottom, s.bottom) - 8;
+  const delta = fitDelta(a.getBoundingClientRect(), edge, floor);
+  if (Math.abs(delta) >= 1) sheet.scrollTop += delta;
+}
 export function keyboardInset(vv: { offsetTop: number; height: number } | null | undefined, layoutHeight: number): number {
   return vv ? Math.max(0, Math.round(layoutHeight - (vv.offsetTop + vv.height))) : 0;
 }

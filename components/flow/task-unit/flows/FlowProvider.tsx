@@ -11,7 +11,7 @@ import styles from '../today/TuToday.module.css';
 import flowStyles from './Flows.module.css';
 import v4 from '../today/TuTodayV4.module.css';
 import {PreviewContext} from '../today/preview-context';
-import {keyboardInset} from '../today/reveal';
+import {keepFieldInSheet,keyboardInset} from '../today/reveal';
 
 const noImports:readonly FlowImport[]=[];
 function sourceImport(value:TuJson){return value&&typeof value==='object'&&!Array.isArray(value)&&typeof value.import_id==='string'?value.import_id:null;}
@@ -44,6 +44,19 @@ export function FlowProvider({store,owner,base,transport,refresh,children,publis
     update();vv.addEventListener('resize',update);vv.addEventListener('scroll',update);
     return ()=>{vv.removeEventListener('resize',update);vv.removeEventListener('scroll',update);};
   },[preview,sheetOpen]);
+  // QA P2 (c91eb363): the field being written stays between the ✕ row and the save bar — on focus, on input, when the
+  // keyboard changes, and once more after the browser's own caret scroll (which ignores the pinned bar).
+  useEffect(()=>{
+    const sheet=modal.current,vv=window.visualViewport;
+    if(!preview||!sheetOpen||!sheet)return;
+    let timer:ReturnType<typeof setTimeout>|undefined;
+    const run=()=>keepFieldInSheet(sheet);
+    const later=()=>{requestAnimationFrame(run);clearTimeout(timer);timer=setTimeout(run,120);};
+    sheet.addEventListener('focusin',later);sheet.addEventListener('input',later);vv?.addEventListener('resize',later);vv?.addEventListener('scroll',later);
+    later();
+    return ()=>{clearTimeout(timer);sheet.removeEventListener('focusin',later);sheet.removeEventListener('input',later);
+      vv?.removeEventListener('resize',later);vv?.removeEventListener('scroll',later);};
+  },[preview,sheetOpen,keyboard]);
   const accept=(value:FlowState)=>{snapshot.current=value;setState(value);};
   const load=useCallback(async()=>{
     const sequence=++readCount.current,control=controller.current;
@@ -122,7 +135,7 @@ export function FlowProvider({store,owner,base,transport,refresh,children,publis
     {screen&&(()=>{const sheet=<div className={styles.overlay} style={preview&&keyboard?{paddingBottom:keyboard}:undefined}><section ref={modal} tabIndex={-1}
       className={styles.sheet+' '+flowStyles.sheet+(preview?' '+v4.flowSheet:'')} style={preview&&keyboard?{maxHeight:'calc(86dvh - '+keyboard+'px)'}:undefined}
       data-v4-keyboard={preview&&keyboard?keyboard:undefined} role="dialog" aria-modal="true" aria-label="Flow 관리">
-      {preview&&<div className={v4.flowTop}><button type="button" aria-label="닫기" disabled={busy} onClick={()=>setScreen(null)}>✕</button></div>}
+      {preview&&<div className={v4.flowTop} data-flow-top=""><button type="button" aria-label="닫기" disabled={busy} onClick={()=>setScreen(null)}>✕</button></div>}
       {state?<FlowManager key={screen.kind+('id' in screen?screen.id:'folderId' in screen?screen.folderId:'')} {...{screen,store,state,send,busy,owner,base,publishing}} call={call} show={s=>{setError('');setScreen(s);}} close={()=>setScreen(null)} say={setNotice} today={localToday()}/>:!error&&<p role="status">Flow를 불러오고 있습니다.</p>}
       {error&&<p role="alert">{error} <button disabled={busy} onClick={()=>void load()}>목록 다시 읽기</button></p>}
       {notice&&<p role="status">{notice}</p>}

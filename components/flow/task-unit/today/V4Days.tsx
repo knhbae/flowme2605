@@ -172,7 +172,9 @@ export function V4Days({ today, start: requestedStart, end: requestedEnd, repeat
     return { today, rows: rowsNow, foldKeys, fold, dueWeek, dueMonth };
   }, [today, rowsNow, weekKey, monthKey, blocks, repeatRows, due]);
   const frozen = useRef<Layout | null>(null);
-  if (!liveMark || !frozen.current) frozen.current = layoutNow;
+  // A tap that opens another block (a thin day, a week header) while a line is written: that block joins the layout
+  // right away, so its write line gets the caret in the same tap; the line being left is blurred (and saved) by write().
+  if (!liveMark || !frozen.current || (writing && !frozen.current.rows.some(r => r.key === writing))) frozen.current = layoutNow;
   const L = frozen.current;
   const rows = L.rows;
   const tomorrowOf = addDays(L.today, 1);
@@ -326,7 +328,7 @@ export function V4Days({ today, start: requestedStart, end: requestedEnd, repeat
       // (no keyboard), and the day tapped next is written in.
       const label = row.dates.map(d => Number(d.slice(8)) + ' ' + WEEKDAY[weekday(d) - 1]).join(' · ');
       const many = row.dates.length > 1;
-      return <button type="button" key={row.key} data-v4-row={row.key} data-v4-empty={row.dates.join(' ')} className={v4.emp}
+      return <button type="button" key={row.key} data-v4-row={row.key} data-v4-empty={row.dates.join(' ')} className={v4.emp} onMouseDown={e => e.preventDefault()}
         aria-label={many ? label + ' · 빈 날 펼치기' : label + ' · 할 일 쓰기'}
         onClick={e => many ? setSplit(old => new Set([...old, ...row.dates]))
           : write(blockKey('day', row.dates[0]), e.currentTarget, () => setOpened(old => new Set([...old, row.dates[0]])))}>
@@ -338,7 +340,7 @@ export function V4Days({ today, start: requestedStart, end: requestedEnd, repeat
     if (row.kind === 'whead') {
       const ws = row.start, next = ws === addDays(periodStart('week', L.today), 7);
       const span = periodRangeLabel('week', ws), range = span.includes('월') ? span : Number(ws.slice(5, 7)) + '월 ' + span, count = periodOpen('week', ws);
-      return <button type="button" key={row.key} data-v4-row={row.key} data-v4-whead={ws} className={v4.wkh}
+      return <button type="button" key={row.key} data-v4-row={row.key} data-v4-whead={ws} className={v4.wkh} onMouseDown={e => e.preventDefault()}
         aria-label={(next ? '다음 주 · ' : '') + range + ' · 그 주 안에 할 일 쓰기'} onClick={e => write(blockKey('week', ws), e.currentTarget)}>
         {next && <span className={v4.wkn}>다음 주</span>}<span className={v4.wkr}>{range}</span><span className={v4.meta}>{count ? count + '개' : ''}</span></button>;
     }
