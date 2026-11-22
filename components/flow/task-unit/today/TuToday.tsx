@@ -137,7 +137,6 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     const ids=late.ids.filter(id=>{const row=store.getTask(id);return row && !row.deleted_at && row.do_unit==='day' && row.do_date===late.day;});
     if(ids.length)void store.commitOps(checkCommand(transferTasks(store,ids,{when:{do_unit:'day',do_date:today,do_time:null}},'move'))).catch(()=>{});
   }
-  const [typing,setTyping]=useState(false);
   const v4Write=useRef<((key:string)=>void)|null>(null);
   // Wide screens (V10-8~11): the right column's [달력 | 자세히], the month it shows, and a day picked on the calendar
   // (an empty one gets a temporary write line; once it goes away the day is no longer kept in the list).
@@ -145,12 +144,6 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
   const [temp,setTemp]=useState<{date:string;n:number}|null>(null),[unpin,setUnpin]=useState<string|null>(null);
   // V11-5: "+ 새 폴더" lives in the folder tab's top bar; FoldersView opens its form when this counts up.
   const [newFolder,setNewFolder]=useState(0),[folderMenu,setFolderMenu]=useState(0);
-  useEffect(()=>{
-    if(!preview)return;
-    const check=()=>setTimeout(()=>{const a=document.activeElement;setTyping(!!a && (a instanceof HTMLTextAreaElement || a instanceof HTMLInputElement) && !!app.current?.contains(a));},0);
-    document.addEventListener('focusin',check);document.addEventListener('focusout',check);
-    return ()=>{document.removeEventListener('focusin',check);document.removeEventListener('focusout',check);};
-  },[preview]);
   useEffect(()=>{
     // today-v4: a tablet held sideways stays at two columns; the PC layout starts at 1280px.
     const tablet=matchMedia('(min-width: 700px)'),pc=matchMedia(preview?'(min-width: 1280px)':'(min-width: 1100px)');
@@ -400,15 +393,15 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
           {tab==='folders' && folderId?<button type="button" className={v4.back} onClick={()=>openFolder(null)}>‹ 폴더</button>:
           <button type="button" className={v4.title} onClick={()=>navigate(tab)}>{tabs[tab]}</button>}
           {tab==='today' && <span className={v4.mon}>· {Number(viewDay.slice(5,7))}월</span>}
-          {tab==='today' && (compact || wide) && overdueBadge()}
+          {tab==='today' && (compact || desktop) && overdueBadge()}
           <div className={v4.rt}><div className={v4.save}><SaveBadge store={store} open={saveOpen} setOpen={setSaveOpen}/></div>
             <button type="button" disabled={store.readOnly} onClick={()=>void store.undo()}>되돌리기</button>
             {tab==='folders' && folderId && <button type="button" className={v4.fmenu} aria-haspopup="dialog" data-v4-folder-menu-open="" onClick={()=>setFolderMenu(n=>n+1)}>⋯ 폴더 메뉴</button>}
             {tab==='folders' && !folderId && <button type="button" className={v4.addbtn2} data-v4-new-folder="" disabled={store.readOnly} onClick={()=>setNewFolder(n=>n+1)}>+ 새 폴더</button>}
             {!wide && !(tab==='folders' && folderId) && <button type="button" onClick={()=>setSettings(true)}>메뉴</button>}
-            {desktop && <button type="button" className={v4.addbtn} data-v4-add="" disabled={store.readOnly} onClick={writeNew}>+ 할 일</button>}</div>
+            {wide && <button type="button" className={v4.addbtn} data-v4-add="" disabled={store.readOnly} onClick={writeNew}>+ 할 일</button>}</div>
         </div>
-        {tab==='today' && !compact && !wide && (overdue.total>0 || panel==='overdue') && <div className={v4.r2}>{overdueBadge()}</div>}
+        {tab==='today' && !compact && !desktop && (overdue.total>0 || panel==='overdue') && <div className={v4.r2}>{overdueBadge()}</div>}
       </header>:<header className={styles.top}>
         <button type="button" className={styles.todayLink} onClick={()=>navigate(tab)}>{tabs[tab]}</button>
         {tab==='today' && !desktop && panelButtons.filter(([key,,count])=>count>0 || panel===key).map(([key,name,n])=>
@@ -461,9 +454,11 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
       <MonthCalendar day={viewDay} {...{today,occurrences}} repeats={allRepeats} hiddenFolders={paused} tasks={tasks} select={jump} small/>
       {desktop && overdue.total>0 && <OverduePanel store={store} today={today} model={overdue}/>}{weekDetails()}{periodPanel('month')}{(desktop || editingLongPeriod) && <div data-tu-long-periods="">{periodPanel('year')}{render(none)}</div>}
     </aside>}
-    <nav className={styles.bottomNav} aria-label="탭">{nav()}</nav>
-    {preview && !desktop && !store.readOnly && !typing && !(actions.detail && !wide) && !actions.modal && !actions.selecting && !actions.picking && !settings && !sheet && !saveOpen && !conflict &&
-      <button type="button" className={v4.fab} aria-label="할 일 쓰기" data-v4-fab="" onClick={writeNew}><span aria-hidden="true">+</span></button>}
+    <nav className={styles.bottomNav} aria-label="탭">{nav()}
+      {/* today-v4 (QA P2, 11/22): the phone's + is the tab bar's last slot, a round button that is not a tab, so nothing
+          floats over the list. Same action as before; kept in place but hidden on the 자세히 page. */}
+      {preview && !wide && <button type="button" className={v4.navAdd} aria-label="할 일 쓰기" data-v4-fab="" disabled={store.readOnly}
+        aria-hidden={actions.detail?true:undefined} tabIndex={actions.detail?-1:undefined} data-v4-hidden={actions.detail?'':undefined} onClick={writeNew}><span aria-hidden="true">+</span></button>}</nav>
     {preview && lateLines && <div role="status" className={v4.hintToast} data-tu-late-lines=""><span>어제 날짜로 저장했어요</span>
       <button type="button" onClick={moveLateLines}>오늘로</button><button type="button" aria-label="닫기" onClick={()=>setLateLines(null)}>✕</button></div>}
     {conflict && <ConflictPick store={store} conflict={conflict} close={()=>setConflictId(null)}/>}
