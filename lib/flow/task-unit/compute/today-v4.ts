@@ -36,7 +36,9 @@ export function previewFromAnswer(storage: KeyStore | undefined, owner: string, 
 export type V4Row =
   | { kind: 'month'; key: string; month: string }
   | { kind: 'period'; key: string; unit: PeriodUnit; date: string }
-  | { kind: 'day'; key: string; date: string };
+  | { kind: 'day'; key: string; date: string }
+  /** V12-1: empty days after tomorrow inside this week, one thin row; consecutive ones share a row unless split. */
+  | { kind: 'empty'; key: string; dates: string[] };
 export type V4Plan = {
   /** First day of the list. Earlier days are never shown. */
   start: string; end: string; today: string;
@@ -47,6 +49,10 @@ export type V4Plan = {
    * day is now the start or the period now holds today (midnight), so its lines keep their place until writing ends.
    */
   keep?: string;
+  /** V12-1: up to this day (the end of this week), an empty day after tomorrow is a thin "empty" row instead of nothing. */
+  emptyUntil?: string;
+  /** Days whose thin row was split from a run (each shows on its own row). */
+  split?: ReadonlySet<string>;
 };
 // A year bucket stays under 그 밖. A month bucket comes before a week bucket on the same day.
 const PERIODS: readonly PeriodUnit[] = ['month', 'week'];
@@ -75,6 +81,12 @@ export function planV4Rows(plan: V4Plan): V4Row[] {
     }
     if (date === plan.today || date === tomorrow || date === plan.start || plan.dayHasContent(date))
       push({ kind: 'day', key: 'day/' + date, date }, m);
+    else if (plan.emptyUntil && date > tomorrow && date <= plan.emptyUntil) {
+      const last = rows[rows.length - 1];
+      if (last?.kind === 'empty' && last.dates[last.dates.length - 1] === addDays(date, -1) && last.dates[0].slice(0, 7) === m
+        && !plan.split?.has(date) && !plan.split?.has(last.dates[0])) last.dates.push(date);
+      else push({ kind: 'empty', key: 'empty/' + date, dates: [date] }, m);
+    }
   }
   return rows;
 }

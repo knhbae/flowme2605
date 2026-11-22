@@ -81,6 +81,8 @@ export function LineMenuV4({task,choose,when,close,imported=false,today,nextWeek
     {!more?<>
       <div className={v4.menuTop}><h2>{task.title}</h2><button type="button" onClick={close}>닫기</button></div>
       <div className={v4.menuMeta}>{dayLabel}</div>
+      {/* V12-6: 자세히 is the first item (the row's status text opens nothing; a long press on the line opens it too). */}
+      <button type="button" className={v4.detailRow+' '+v4.detailFirst} data-v4-detail="" onClick={()=>choose('detail')}><span className={v4.ti}>{icons.memo}</span><span>자세히</span><span className={v4.sub} aria-hidden="true">›</span></button>
       {root && <><div className={v4.qlabel} id="tu-v4-quick">날짜 바꾸기</div>
         <div className={v4.qd} role="group" aria-labelledby="tu-v4-quick">{quick.map(([key,label,on])=>
           <button type="button" key={key} aria-pressed={key==='pick'?undefined:on} onClick={()=>when(key)}>{label}</button>)}</div></>}
@@ -93,8 +95,6 @@ export function LineMenuV4({task,choose,when,close,imported=false,today,nextWeek
       {/* V11-3: at 1~99% on today or an earlier day, stop here and continue on another day. */}
       {continuable&&<button type="button" className={v4.detailRow} data-v4-continue="" onClick={()=>choose('continue')}><span className={v4.ti}>{icons.cont}</span>
         <span>오늘은 여기까지, 이어 하기</span><span className={v4.sub}>{task.percent}%까지</span></button>}
-      {/* V11-2: 자세히 (a long press on the line opens it too). */}
-      <button type="button" className={v4.detailRow} data-v4-detail="" onClick={()=>choose('detail')}><span className={v4.ti}>{icons.memo}</span><span>자세히</span><span className={v4.sub} aria-hidden="true">›</span></button>
       <button type="button" className={v4.moreRow} onClick={()=>setMore(true)}><span>더 보기 ›</span><span className={v4.sub}>하위 할 일, 알림, 복사, 지우기 …</span></button>
     </>:<>
       <div className={v4.menuBack}><button type="button" onClick={()=>setMore(false)}>‹ 뒤로</button><b>더 보기</b><span>{task.title}</span></div>

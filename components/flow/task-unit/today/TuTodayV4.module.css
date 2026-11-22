@@ -560,3 +560,12 @@
 /* Phone tab bar: a hairline between 폴더 and the round +, so the + is not read as a fourth tab. */
 .root .navAdd { position: relative; }
 .root .navAdd::before { content: ''; position: absolute; left: 0; top: 11px; bottom: 11px; width: 1px; background: var(--v4-line); }
+
+/* ---------- v12 ---------- */
+/* V12-1: an empty day (or a run of them) after tomorrow inside this week: one thin date-only row. */
+.root .emp { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 36px; padding: 0 16px; font-size: 14px; color: var(--v4-ink3); text-align: start; }
+.root .emp:active { background: var(--v4-press); }
+.empPlus { margin-inline-start: auto; font-size: 18px; color: var(--v4-ink3); }
+/* V12-6: every ⋯ is at least 44px wide and tall. */
+.root :global([data-tu-line] [data-tu-handle]) { min-width: 44px; min-height: 44px; }
+.root .detailFirst { margin-block-end: 4px; }

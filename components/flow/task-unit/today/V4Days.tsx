@@ -126,6 +126,8 @@ export function V4Days({ today, start: requestedStart, end: requestedEnd, repeat
   const [writing, setWriting] = useState<string | null>(null);
   // The picked empty day shown with a temporary header (V10-11), as its block key.
   const [tempKey, setTempKey] = useState<string | null>(null);
+  // V12-1: thin rows split from a run of empty days stay split while this list is on screen.
+  const [split, setSplit] = useState<ReadonlySet<string>>(() => new Set());
   // This week / this month: one folded row above today (V10-1), opened in place (V10-4).
   const [foldOpen, setFoldOpen] = useState(false);
   const weekKey = blockKey('week', periodStart('week', today)), monthKey = blockKey('month', periodStart('month', today));
@@ -150,8 +152,9 @@ export function V4Days({ today, start: requestedStart, end: requestedEnd, repeat
   const rowsNow = useMemo(() => {
     const has = (unit: TuUnit, date: string) => rootCount(getBlock(blocks, unit, date)) > 0 || repeatRows.all.has(blockKey(unit, date)) ||
       writing === blockKey(unit, date) || live === blockKey(unit, date) || tempKey === blockKey(unit, date) || (unit === 'day' && (date === pinned || memoDays.has(date)));
-    return planV4Rows({ start, end, today, dayHasContent: date => has('day', date), periodHasContent: (unit, date) => has(unit, date) });
-  }, [blocks, repeatRows, writing, live, tempKey, pinned, memoDays, start, end, today]);
+    return planV4Rows({ start, end, today, dayHasContent: date => has('day', date), periodHasContent: (unit, date) => has(unit, date),
+      emptyUntil: addDays(periodStart('week', today), 6), split });
+  }, [blocks, repeatRows, writing, live, tempKey, pinned, memoDays, start, end, today, split]);
   const layoutNow = useMemo<Layout>(() => {
     const foldKeys = [weekKey, monthKey].filter(k => !rowsNow.some(r => r.key === k));
     const roots = (key: string) => { const unit = key.slice(0, key.indexOf('/')) as PeriodUnit, block = getBlock(blocks, unit, key.slice(key.indexOf('/') + 1));
@@ -309,6 +312,16 @@ export function V4Days({ today, start: requestedStart, end: requestedEnd, repeat
     </div>;
   }
   return <>{rows.map(row => {
+    if (row.kind === 'empty') {
+      // V12-1: a single empty day opens its write line inside the tap; a run of days splits into one thin row per day
+      // (no keyboard), and the day tapped next is written in.
+      const label = row.dates.map(d => Number(d.slice(8)) + ' ' + WEEKDAY[weekday(d) - 1]).join(' · ');
+      const many = row.dates.length > 1;
+      return <button type="button" key={row.key} data-v4-row={row.key} data-v4-empty={row.dates.join(' ')} className={v4.emp}
+        aria-label={many ? label + ' · 빈 날 펼치기' : label + ' · 할 일 쓰기'}
+        onClick={e => many ? setSplit(old => new Set([...old, ...row.dates])) : write(blockKey('day', row.dates[0]), e.currentTarget)}>
+        <span>{label}</span><span className={v4.empPlus} aria-hidden="true">+</span></button>;
+    }
     if (row.kind === 'month') return <div key={row.key} data-v4-row={row.key} className={v4.month} role="separator" aria-label={Number(row.month.slice(5, 7)) + '월'}>
       <b>{Number(row.month.slice(5, 7))}월</b><i /></div>;
     if (row.kind === 'period') {
