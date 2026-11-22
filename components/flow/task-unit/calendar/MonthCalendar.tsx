@@ -6,6 +6,7 @@ import type { TuRepeat, TuOccurrence } from '../../../../lib/flow/task-unit/mode
 import type { TuFolder, TuTask } from '../../../../lib/flow/task-unit/model/types';
 import styles from '../today/TuToday.module.css';
 import { calendarDots } from '../../../../lib/flow/task-unit/compute/tabs-v4';
+import { folderPeriodInMonth } from '../../../../lib/flow/task-unit/compute/wide-layout';
 
 type Props={hiddenFolders?:ReadonlySet<string>;day:string; today:string; tasks:readonly TuTask[]; folder?:TuFolder; small?:boolean; repeats?:readonly TuRepeat[]; occurrences?:readonly TuOccurrence[];
   select:(day:string)=>void; write?:(day:string)=>void;
@@ -65,6 +66,6 @@ export function MonthCalendar({day,today,tasks,folder,small=false,repeats,occurr
         </button>;
       })}
     </div>
-    {folder && folderHome && ![...marks].some(([date,rows])=>rows.length>0 && date.slice(0,7)===day.slice(0,7)) &&
+    {folder && folderHome && ![...marks].some(([date,rows])=>rows.length>0 && date.slice(0,7)===day.slice(0,7)) && !folderPeriodInMonth(tasks,folder.id,day) &&
       <p data-v4-folder-empty="">이 폴더의 {Number(day.slice(5,7))}월 할 일 없음</p>}</div>;
 }

@@ -1,3 +1,5 @@
+import { endOfMonth, periodEnd } from './dates';
+import type { TuUnit } from '../model/types';
 // today-v4 preview on wide screens (V10-8 ~ V10-11, Gemini 2차): tablet and PC behave the same. A left rail (PC: a side
 // bar with folders), the list, and a right column that is the calendar until a task's 자세히 is chosen; [달력 | 자세히]
 // switches between them and there is no close button. A tablet held sideways stays at two columns below 1280px.
@@ -61,4 +63,15 @@ export function placePopover(row: Box, column: Box, viewHeight: number, height: 
   const above = row.top - gap - height;
   if (above >= lo) return { top: above, left, width, maxHeight, side: 'above' };
   return { top: Math.max(lo, hi - Math.min(height, maxHeight)), left, width, maxHeight, side: 'below' };
+}
+
+/**
+ * V12-D5 (Codex P2 on 3489f442): the folder calendar's month is not empty while a week, month or year task of the folder
+ * overlaps it, even with no day dots (the dots are only for day tasks).
+ */
+export function folderPeriodInMonth(tasks: readonly { folder_id: string | null; parent_id: string | null; deleted_at: string | null;
+  do_unit: string; do_date: string | null }[], folderId: string, day: string): boolean {
+  const start = day.slice(0, 8) + '01', end = endOfMonth(day);
+  return tasks.some(t => !t.deleted_at && !t.parent_id && t.folder_id === folderId && t.do_unit !== 'day' && t.do_unit !== 'none' && !!t.do_date
+    && t.do_date <= end && (periodEnd(t.do_unit as TuUnit, t.do_date) ?? t.do_date) >= start);
 }

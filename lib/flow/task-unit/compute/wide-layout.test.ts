@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { folderHomeDay, opensPastView, opensTempDay, placePopover, previewLayout, sideShown, sideView } from './wide-layout';
+import { folderHomeDay, folderPeriodInMonth, opensPastView, opensTempDay, placePopover, previewLayout, sideShown, sideView } from './wide-layout';
 
 test('layouts: phone below 700, tablet up to 1279 (a sideways tablet stays at two columns), PC from 1280', () => {
   assert.equal(previewLayout(390), 'phone');
@@ -87,4 +87,14 @@ test('V12-D5: "이 폴더 기간으로" goes to this month, else the next open t
   assert.equal(folderHomeDay([t('2026-11-03', 'done'), t('2027-01-10')], '2026-11-22'), '2026-11-22', 'a task this month');
   assert.equal(folderHomeDay([t('2026-10-01', 'done'), t('2027-01-10'), t('2026-12-20')], '2026-11-22'), '2026-12-20');
   assert.equal(folderHomeDay([t('2026-09-28', 'done'), t('2026-10-18', 'done'), t('2026-10-02', 'skipped')], '2026-11-22'), '2026-10-18', 'a finished folder');
+});
+
+test('V12-D5: a folder month with only a week (or month, year) task is not "할 일 없음" (Codex P2 on 3489f442)', () => {
+  const t = (do_unit: string, do_date: string | null, extra = {}) => ({ folder_id: 'f', parent_id: null, deleted_at: null, do_unit, do_date, ...extra });
+  assert.equal(folderPeriodInMonth([t('week', '2026-11-16')], 'f', '2026-11-01'), true);
+  assert.equal(folderPeriodInMonth([t('week', '2026-11-30')], 'f', '2026-12-10'), true, 'a week running into December');
+  assert.equal(folderPeriodInMonth([t('month', '2026-11-01')], 'f', '2026-12-01'), false);
+  assert.equal(folderPeriodInMonth([t('year', '2026-01-01')], 'f', '2026-07-01'), true);
+  assert.equal(folderPeriodInMonth([t('day', '2026-11-16'), t('none', null)], 'f', '2026-11-01'), false, 'day tasks are the dots');
+  assert.equal(folderPeriodInMonth([t('week', '2026-11-16', { folder_id: 'g' }), t('week', '2026-11-16', { deleted_at: 'x' }), t('week', '2026-11-16', { parent_id: 'p' })], 'f', '2026-11-01'), false);
 });
