@@ -21,13 +21,14 @@ test('입학 준비 opens on 3월 2일 and reads 3개월 · 할 일 9개 · 입�
   assert.equal(cardLine(view, model), '3개월 · 할 일 9개');
 });
 
-test('걷기: 매주 3번 · 6주 chip, sample days 11/30 · 12/18 · 1/6 named as the mockup does', () => {
+test('걷기 (주 3회, no days): 매주 3번 · 6주 chip; stored as one 매주 안에 week a week, so 6 calendar entries', () => {
   const { view, model } = preview(example('v6-walk3'));
   assert.deepEqual(planChips(view, model).map((c) => c.text), ['할 일 3개', '매주 3번 · 6주']);
-  assert.equal(model.occurrences.length, 18);
+  assert.equal(model.occurrences.length, 6);
+  assert.equal(calendarCountLine(model), '반복 포함, 달력에는 6번 들어가요');
   const days = sampleDays(model);
-  assert.deepEqual(days.map((d) => d.date), ['2026-11-30', '2026-12-18', '2027-01-06']);
-  assert.equal(days[2].label, '마지막 일정 전 회차');
+  assert.deepEqual(days.map((d) => d.date), ['2026-11-30', '2026-12-21', '2027-01-09']);
+  assert.equal(days[2].label, '마지막 전날');
 });
 
 test('순서만 and 매년 chips', () => {

@@ -18,7 +18,8 @@ import { buildPlanView, type PlanView, type ViewPhase, type ViewTask } from '../
 import {
   buildPreviewModel, calendarCountLine, parseTimeRange, planChips, rangeText, repeatLine,
 } from '../../../../lib/flow/task-unit/authoring/preview/model';
-import { planToFlowDraft, type PlanImport } from '../../../../lib/flow/task-unit/authoring/to-flow-draft';
+import { pastStepLimit, pastSteps, planToFlowDraft, type PastStep, type PlanImport } from '../../../../lib/flow/task-unit/authoring/to-flow-draft';
+import type { PastChoice } from '../../../../lib/flow/task-unit/flow/types';
 import { composingKey } from './ime';
 import {
   CategoryCover, PlanPreview, isOutsideShape, loadExampleShape, runOutsideAction, saveExampleShape, shapeDef, type ShapeId,
@@ -46,6 +47,8 @@ type Props = {
   onInsert: (request: PlanImport) => void;
   /** A put is in progress (the button waits). */
   inserting?: boolean;
+  /** This plan went in: the bottom bar says so and offers 되돌리기 instead of the button. */
+  done?: { count: number; undo: () => void } | null;
 };
 
 type SheetState =
@@ -56,6 +59,7 @@ type SheetState =
   | { type: 'meta'; focus: 'title' | 'kind' }
   | { type: 'topMenu' }
   | { type: 'pasteAsk'; text: string }
+  | { type: 'past'; request: PlanImport; steps: PastStep[] }
   | null;
 
 const KIND_CHIPS: { kind: PlanKind; label: string; sub: string }[] = [
@@ -260,7 +264,15 @@ export function PlanScreen(p: Props) {
   };
 
   // "할 일 N개 넣기": the plan as shown becomes the import draft (to-flow-draft.ts); PlanAuthoring puts it via FlowAccess.putPlan.
-  const insert = () => p.onInsert(planToFlowDraft(view));
+  const request = useMemo(() => planToFlowDraft(view), [view]);
+  // Steps already over would land on today; ask first, as 가져오기 does (지난 단계 고르기), so what goes in is what was chosen.
+  const insert = () => {
+    const past = pastSteps(request, today);
+    if (past.length) { setPastPick({}); setSheet({ type: 'past', request, steps: past }); }
+    else p.onInsert(request);
+  };
+  const [pastPick, setPastPick] = useState<Record<string, PastChoice>>({});
+  const yearlyNote = view.kind === 'calendar' ? request.lossy.find((l) => l.startsWith('매년')) ?? null : null;
   const n = view.includedCount;
   const dateLabel = view.kind === 'repeat' ? '시작하는 날' : view.anchorLabel;
   const chips = planChips(view, model);
@@ -521,6 +533,38 @@ export function PlanScreen(p: Props) {
     </Sheet>;
   }
 
+  function pastSheet(req: PlanImport, steps: PastStep[]) {
+    const limit = pastStepLimit(req);
+    const pickOf = (id: string): PastChoice => pastPick[id] ?? { action: 'today' };
+    const setAll = (action: 'today' | 'done') => setPastPick(Object.fromEntries(steps.map((st) => [st.id, { action }])));
+    const bad = steps.some((st) => { const c = pickOf(st.id); return c.action === 'date' && (!c.day || c.day < today || (limit !== null && c.day > limit)); });
+    const count = req.choice.selected.length - steps.filter((st) => pickOf(st.id).action === 'omit').length;
+    return <Sheet title={'이미 지난 할 일 ' + steps.length + '개'} onClose={() => setSheet(null)}>
+      <div className={s.sheetBody} data-plan-past="">
+        <p className={s.sub}>지난 일은 우선 오늘에 놓습니다. 하나씩 바꿀 수도 있어요.</p>
+        <div className={s.row}><button type="button" className={s.tool} onClick={() => setAll('today')}>모두 오늘로</button>
+          <button type="button" className={s.tool} onClick={() => setAll('done')}>모두 했어요</button></div>
+        {steps.map((st) => {
+          const c = pickOf(st.id);
+          return <div key={st.id} className={s.pastRow}>
+            <span className={s.pastTitle}>{st.title}<small>{rangeText(st.date, st.date, view.kind)}</small></span>
+            <select aria-label={st.title + ' 지난 일 처리'} value={c.action} onChange={(e) => {
+              const action = e.target.value as PastChoice['action'];
+              setPastPick({ ...pastPick, [st.id]: action === 'date' ? { action, day: today } : { action } });
+            }}><option value="today">오늘로</option><option value="date" disabled={limit !== null && limit < today}>날짜 고르기</option>
+              <option value="done">했어요</option><option value="omit">빼기</option></select>
+            {c.action === 'date' && <input type="date" aria-label={st.title + ' 둘 날짜'} value={c.day ?? ''} min={today} max={limit ?? undefined}
+              onChange={(e) => setPastPick({ ...pastPick, [st.id]: { action: 'date', day: e.target.value } })} />}
+          </div>;
+        })}
+        {bad && <p className={s.hint} role="status">고른 날짜를 다시 봐 주세요. 오늘부터{limit ? ' ' + rangeText(limit, limit, view.kind) + '까지' : ''} 고를 수 있어요.</p>}
+        <button type="button" className={s.primary} disabled={bad || count === 0} data-plan-past-put=""
+          onClick={() => { setSheet(null); p.onInsert({ ...req, choice: { ...req.choice, past: Object.fromEntries(steps.map((st) => [st.id, pickOf(st.id)])) } }); }}>
+          {count > 0 ? '할 일 ' + count + '개 넣기' : '넣을 할 일이 없어요'}</button>
+      </div>
+    </Sheet>;
+  }
+
   // --- screen ---------------------------------------------------------------------------------------------------------
 
   return <>
@@ -564,12 +608,18 @@ export function PlanScreen(p: Props) {
       </div>
     </main>
     <div className={s.bottom}><div className={s.bottomIn}>
+      {p.done ? <div className={s.donePill} role="status" data-plan-done={p.done.count}>
+        <span>할 일 {p.done.count}개 넣었어요 · <button type="button" className={s.doneUndo} onClick={p.done.undo}>되돌리기</button></span>
+        <button type="button" className={s.doneCopy} onClick={p.onCopy}>계획 글 복사</button>
+      </div> : <>
       <button type="button" className={s.primary} disabled={!n || p.inserting} onClick={insert} data-plan-insert={n}>
         {p.inserting ? '넣는 중…' : n > 0 ? '할 일 ' + n + '개 넣기' : '할 일 넣기'}</button>
       {countLine && <p className={s.bottomSub} data-plan-count-line="">{countLine}</p>}
+      {yearlyNote && <p className={s.bottomSub} data-plan-yearly-note="">{yearlyNote}</p>}
       {outside && <button type="button" className={s.extLink} aria-label={outside.auxAria} data-plan-outside={outside.id}
         onClick={() => { void runOutsideAction(outside.id, model).then((message) => { if (message) p.toast({ message }); }); }}>
         <span>다른 곳에 쓰기:</span><span className={s.extAct}>{outside.aux}</span></button>}
+      </>}
     </div></div>
 
     {sheet?.type === 'topMenu' && <MenuSheet title="더 보기" onClose={() => setSheet(null)} items={[
@@ -589,6 +639,7 @@ export function PlanScreen(p: Props) {
       onApply={(text) => { apply(text); setSheet({ type: 'task', line: sheetTask.lineIndex }); }} onClose={() => setSheet({ type: 'task', line: sheetTask.lineIndex })} />}
     {sheet?.type === 'detail' && sheetTask && <DetailSheet task={sheetTask} text={plan.text}
       onApply={(text) => apply(text)} onClose={() => setSheet({ type: 'task', line: sheetTask.lineIndex })} />}
+    {sheet?.type === 'past' && pastSheet(sheet.request, sheet.steps)}
     {sheet?.type === 'pasteAsk' && <Sheet title="단계까지 그대로 넣을까요?" onClose={() => setSheet(null)}>
       <p className={s.sub}>붙여 넣은 글에 단계(## 제목이나 들여쓴 줄)가 있어요.</p>
       <div className={s.row}>

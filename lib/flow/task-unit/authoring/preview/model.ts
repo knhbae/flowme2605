@@ -24,9 +24,14 @@ export type PreviewItem = {
   title: string;
   /** Every calendar day this task lands on (a weekly "주 N회" uses its days, or the usual days for N when none are set). */
   dates: string[];
-  /** A task that spans several days (이번 주 안에, 3월 중): shown as a band, not a dot per day. */
+  /** A task that spans several days (이번 주 안에, 3월 중): shown as a band, not a dot per day. For a "매주 안에" task, its first week. */
   period: { start: string; end: string } | null;
   repeat: boolean;
+  /**
+   * "주 N회" with no days chosen: saved as one "매주 안에" task a week (to-flow-draft: a period-only weekly repeat from the
+   * week the task starts to its last day), so the preview shows one week band a week, `dates` holding each week's Monday.
+   */
+  perWeek: boolean;
   /** iCalendar RRULE for a repeat or a 매년 task; null otherwise. */
   rrule: string | null;
   /** The date words shown above the title: 12/2(수) · 12/2~12/8 · 매주 월·수·금 · 6주 · 3월. '' when undated. */
@@ -50,7 +55,8 @@ export type PreviewItem = {
   optional: boolean;
 };
 
-export type PreviewOccurrence = { date: string; item: PreviewItem; period: boolean };
+/** One calendar entry: a day, or a span from `date` to `end` (a period task, or one week of a "매주 안에" task). */
+export type PreviewOccurrence = { date: string; end: string; item: PreviewItem; period: boolean };
 
 export type PreviewPhaseGroup = { title: string; phaseIndex: number | null; items: PreviewItem[] };
 
@@ -69,7 +75,7 @@ export type PreviewModel = {
   hasTimed: boolean;
   /** "할 일 N개": tasks that go in. */
   taskCount: number;
-  /** "달력에는 M번": the calendar entries the put makes (view.entryCount). */
+  /** "달력에는 M번": the calendar entries the put makes (a day, a period task, a week of a 매주 안에 task each). */
   calendarCount: number;
   hasRepeat: boolean;
 };
@@ -165,15 +171,6 @@ export function repeatLine(when: PlanWhen, time: ClockInfo | null, picked: reado
   return '';
 }
 
-/** Weeks of a "주 N회" task on its chosen days (or the usual days for N). */
-function weeklyDates(when: Extract<PlanWhen, { kind: 'weekly' }>, days: readonly number[]): string[] {
-  const out: string[] = [];
-  for (const chunk of when.chunks) {
-    for (let d = chunk.start; d <= chunk.end; d = addDays(d, 1)) if (days.includes(isoWeekday(d))) out.push(d);
-  }
-  return out;
-}
-
 /** The day a "마감: …" line means: D-30 · 3일 전 · 전날 · 당일 · 12월 14일 · 14일; else the task's last day. */
 export function dueDateOf(value: string, base: string | null, fallback: string | null): string | null {
   const s = value.trim();
@@ -227,15 +224,29 @@ function itemOf(t: ViewTask, phaseIndex: number | null, phaseTitle: string, view
   let rrule: string | null = null;
   let dateText = '';
   let dateCsv = '';
+  let perWeek = false;
+  // What the put stores as a whole week or month (to-flow-draft stepFor) keeps no time of day: the time goes to the notes.
+  let dayless = false;
   const repeat = kind !== 'none' && (w.kind === 'weekly' || w.kind === 'repeat');
   if (kind !== 'none') {
     if (w.kind === 'weekly') {
-      const days = t.weekdays && t.weekdays.length ? t.weekdays : defaultWeekdays(w.count, t.title + ' ' + view.title);
-      dates = weeklyDates(w, days);
-      dateText = repeatLine(w, null, t.weekdays && t.weekdays.length ? t.weekdays : null);
-      dateCsv = dates.length ? dateText + ' (' + dates[0] + '~' + dates[dates.length - 1] + ')' : dateText;
-      const by = [...days].sort((a, b) => a - b).map((d) => ICS_DAY[d]).filter(Boolean);
-      if (dates.length > 1 && by.length) rrule = 'FREQ=WEEKLY;BYDAY=' + by.join(',') + ';COUNT=' + dates.length;
+      const chosen = (w.weekdays ?? []).slice(0, w.count);
+      if (chosen.length) {
+        // Saved as a weekly repeat on those days from the first such day to the last day (to-flow-draft stepFor).
+        const days = [...chosen].sort((a, b) => a - b);
+        for (let d = w.start; d <= w.end; d = addDays(d, 1)) if (days.includes(isoWeekday(d))) dates.push(d);
+        dateText = repeatLine(w, null, chosen);
+        const by = days.map((d) => ICS_DAY[d]).filter(Boolean);
+        if (dates.length > 1 && by.length) rrule = 'FREQ=WEEKLY;BYDAY=' + by.join(',') + ';COUNT=' + dates.length;
+      } else {
+        perWeek = true;
+        dayless = true;
+        for (let d = mondayOf(w.start); d <= w.end; d = addDays(d, 7)) dates.push(d);
+        if (dates.length) period = { start: dates[0], end: addDays(dates[0], 6) };
+        dateText = repeatLine(w, null, null);
+        if (dates.length > 1) rrule = 'FREQ=WEEKLY;COUNT=' + dates.length;
+      }
+      dateCsv = dates.length ? dateText + ' (' + dates[0] + '~' + (perWeek ? addDays(dates[dates.length - 1], 6) : dates[dates.length - 1]) + ')' : dateText;
     } else if (w.kind === 'repeat') {
       dates = w.dates.slice();
       dateText = repeatLine(w, null, null);
@@ -256,12 +267,17 @@ function itemOf(t: ViewTask, phaseIndex: number | null, phaseTitle: string, view
     } else if (w.kind === 'range') {
       dates = [w.start];
       if (w.start !== w.end) period = { start: w.start, end: w.end };
+      dayless = isWholeMonth(w.start, w.end) || (isoWeekday(w.start) === 1 && daysBetween(w.start, w.end) === 6);
       dateText = rangeText(w.start, w.end, kind);
       dateCsv = kind === 'calendar' ? dateText : w.start === w.end ? w.start : w.start + '~' + w.end;
       if (kind === 'calendar') rrule = 'FREQ=YEARLY';
     }
   }
 
+  if (dayless && time) {
+    notes.unshift('시각: ' + time.label);
+    time = null;
+  }
   const memoParts = [...notes, ...cautions.map((v) => '주의: ' + v)];
   if (checks.length) memoParts.push('확인: ' + checks.join(', '));
   if (duration.length) memoParts.push('걸리는 시간: ' + duration.join(', '));
@@ -272,7 +288,7 @@ function itemOf(t: ViewTask, phaseIndex: number | null, phaseTitle: string, view
   const dueDate = due.length && kind !== 'none' ? dueDateOf(due[0], base, last) : null;
 
   return {
-    id: t.id, lineIndex: t.lineIndex, phaseIndex, phaseTitle, title: t.title || t.name, dates, period, repeat, rrule,
+    id: t.id, lineIndex: t.lineIndex, phaseIndex, phaseTitle, title: t.title || t.name, dates, period, repeat, perWeek, rrule,
     dateText, dateCsv, time, place: place.join(', '), prep: prep.join(', '), cost: cost.join(', '), duration: duration.join(', '),
     due: due.join(', '), alarms, cautions, checks, notes, memo: memoParts.join(' / '), dueDate, optional: t.optional,
   };
@@ -286,7 +302,9 @@ export function buildPreviewModel(view: PlanView, today: string): PreviewModel {
   const push = (group: PreviewPhaseGroup, item: PreviewItem) => {
     items.push(item);
     group.items.push(item);
-    for (const date of item.dates) occurrences.push({ date, item, period: !!item.period });
+    if (item.perWeek) for (const date of item.dates) occurrences.push({ date, end: addDays(date, 6), item, period: true });
+    else if (item.period) occurrences.push({ date: item.period.start, end: item.period.end, item, period: true });
+    else for (const date of item.dates) occurrences.push({ date, end: date, item, period: false });
   };
   if (view.loose.length) {
     const group: PreviewPhaseGroup = { title: '', phaseIndex: null, items: [] };
@@ -304,7 +322,7 @@ export function buildPreviewModel(view: PlanView, today: string): PreviewModel {
   let tentative = false;
   if (!occurrences.length && items.length) {
     tentative = true;
-    items.forEach((item, i) => occurrences.push({ date: addDays(today, i), item, period: false }));
+    items.forEach((item, i) => { const date = addDays(today, i); occurrences.push({ date, end: date, item, period: false }); });
   }
   const startMin = (o: PreviewOccurrence) => (o.item.time && !o.item.time.allDay && o.item.time.startMin !== null ? o.item.time.startMin : -1);
   occurrences.sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : startMin(a) - startMin(b)));
@@ -314,9 +332,15 @@ export function buildPreviewModel(view: PlanView, today: string): PreviewModel {
     items, byPhase, occurrences, tentative,
     hasTimed: items.some((it) => !!(it.time && !it.time.allDay && it.time.startMin !== null)),
     taskCount: view.includedCount,
-    calendarCount: view.entryCount,
+    // What the put stores: one entry per day, per period task, and per week of a 매주 안에 task.
+    calendarCount: items.reduce((n, it) => n + (it.perWeek ? it.dates.length : it.period ? 1 : it.dates.length), 0),
     hasRepeat: items.some((it) => it.repeat),
   };
+}
+
+/** A span already under way (a 매주 안에 week that began on Monday) counts from today, the first day it can be done. */
+export function firstDayOf(o: PreviewOccurrence, today: string): string {
+  return o.period && o.date < today && o.end >= today ? today : o.date;
 }
 
 // --- numbers on the chips --------------------------------------------------------------------------------------------
@@ -335,12 +359,7 @@ export function planDuration(view: PlanView, model: PreviewModel): string {
     if (!min || d < min) min = d;
     if (!max || d > max) max = d;
   };
-  if (!model.tentative) {
-    for (const it of model.items) {
-      if (it.period) { mark(it.period.start); mark(it.period.end); }
-      else if (it.dates.length) { mark(it.dates[0]); mark(it.dates[it.dates.length - 1]); }
-    }
-  }
+  if (!model.tentative) for (const o of model.occurrences) { mark(firstDayOf(o, model.today)); mark(o.end); }
   if (!min) for (const ph of view.phases) if (ph.included && ph.range) { mark(ph.range.start); mark(ph.range.end); }
   if (min && max) {
     const span = daysBetween(min, max) + 1;
@@ -432,8 +451,8 @@ export function dayItems(model: PreviewModel, date: string): DayItems {
   const seenReg = new Set<string>(), seenRep = new Set<string>();
   for (const occ of model.occurrences) {
     const it = occ.item;
-    if (occ.period && it.period) {
-      if (date >= it.period.start && date <= it.period.end && !seenReg.has(it.id)) { seenReg.add(it.id); regular.push({ item: it, period: true }); }
+    if (occ.period) {
+      if (date >= occ.date && date <= occ.end && !seenReg.has(it.id)) { seenReg.add(it.id); regular.push({ item: it, period: true }); }
     } else if (occ.date === date) {
       if (it.repeat) { if (!seenRep.has(it.id)) { seenRep.add(it.id); repeats.push({ item: it }); } }
       else if (!seenReg.has(it.id)) { seenReg.add(it.id); regular.push({ item: it, period: false }); }
@@ -448,7 +467,7 @@ export function dayItems(model: PreviewModel, date: string): DayItems {
  * show once (mockup pickFlowMeSampleDays, v7.4).
  */
 export function sampleDays(model: PreviewModel): SampleDay[] {
-  const unique = [...new Set(model.occurrences.map((o) => o.date))].sort();
+  const unique = [...new Set(model.occurrences.map((o) => firstDayOf(o, model.today)))].sort();
   if (!unique.length) {
     const t = model.today;
     return [
@@ -459,7 +478,7 @@ export function sampleDays(model: PreviewModel): SampleDay[] {
   }
   const first = unique[0];
   let last = unique[unique.length - 1];
-  for (const o of model.occurrences) if (o.item.period && o.item.period.end > last) last = o.item.period.end;
+  for (const o of model.occurrences) if (o.end > last) last = o.end;
   if (unique.length === 1 && last === first) return [{ key: 'first', label: '할 일 날', short: '할 일 날', date: first }];
   if (unique.length === 2 && last === unique[1]) {
     return [{ key: 'first', label: '첫 할 일 날', short: '첫 날', date: first }, { key: 'last', label: '마지막 날', short: '마지막 날', date: last }];
@@ -574,8 +593,8 @@ export function morningNotice(snap: DaySnapshot): { title: string; lines: [strin
 }
 
 /** "11/23~11/29 · 이번 주 안에" / "이 주 안에" / "기간 안에" / "3월 안에" (mockup formatPeriodAgendaMeta). */
-export function periodAgendaText(item: PreviewItem, model: PreviewModel): string {
-  const p = item.period;
+export function periodAgendaText(item: PreviewItem, model: PreviewModel, span?: { start: string; end: string }): string {
+  const p = span ?? item.period;
   if (!p) return item.dateText || '기간 안에';
   if (model.kind === 'calendar' && isWholeMonth(p.start, p.end)) return Number(p.start.slice(5, 7)) + '월 안에';
   const text = rangeText(p.start, p.end, model.kind);

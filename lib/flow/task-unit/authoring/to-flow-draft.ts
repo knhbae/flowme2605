@@ -165,3 +165,36 @@ export function planToFlowDraft(view: PlanView): PlanImport {
   };
   return { draft, choice: { anchor: base, selected: steps.map((s) => s.id), past: {} }, folderName, lossy: [...new Set(lossy)] };
 }
+
+export type PastStep = { id: string; title: string; date: string };
+
+/**
+ * Steps whose day — or week or month — is already over on `today`, the same rule as flow/projection stepPlacement. The
+ * put would move them to today unless told otherwise, so the screen asks first, as 가져오기 does ("지난 단계 고르기").
+ * Kept here (not imported from flow/projection) so the authoring chunk shares no module with the first load.
+ */
+export function pastSteps(request: PlanImport, today: string): PastStep[] {
+  const anchor = request.choice.anchor;
+  if (!anchor) return [];
+  const out: PastStep[] = [];
+  for (const step of request.draft.steps) {
+    if (!request.choice.selected.includes(step.id) || step.when.unit === 'none') continue;
+    const { unit, offset } = step.when;
+    let start: string, end: string;
+    if (unit === 'day') start = end = addDays(anchor, offset);
+    else if (unit === 'week') { start = addDays(startOfWeek(anchor), offset * 7); end = addDays(start, 6); }
+    else {
+      const total = Number(anchor.slice(0, 4)) * 12 + Number(anchor.slice(5, 7)) - 1 + offset;
+      start = Math.floor(total / 12) + '-' + String((total % 12) + 1).padStart(2, '0') + '-01';
+      const nextTotal = total + 1;
+      end = addDays(Math.floor(nextTotal / 12) + '-' + String((nextTotal % 12) + 1).padStart(2, '0') + '-01', -1);
+    }
+    if (end < today) out.push({ id: step.id, title: step.title, date: start });
+  }
+  return out;
+}
+
+/** The latest day a past step may move to: the plan's date for a plan counted back from it (flow/projection bounds). */
+export function pastStepLimit(request: PlanImport): string | null {
+  return request.draft.anchor === 'last' ? request.choice.anchor : null;
+}
