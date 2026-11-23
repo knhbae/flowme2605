@@ -25,6 +25,20 @@ test('config reader: security definer, empty search_path, the four Vault names, 
   assert.match(down,/drop function if exists public\.flowme_tu_push_config_v1\(\);\s*drop function if exists flowme_private\.tu_push_config_v1\(\);/);
 });
 
+test('service_role has USAGE on flowme_private, so its invoker wrappers reach their private functions (11/23 403)',()=>{
+  const u='20261123130000_flowme_tu_service_role_usage_v1';
+  const grant=read('migrations/'+u+'.sql'),revoke=read('rollback/'+u+'.sql');
+  assert.match(grant,/^grant usage on schema flowme_private to service_role;$/m);
+  assert.match(grant,/ALREADY APPLIED/);
+  assert.match(revoke,/^revoke usage on schema flowme_private from service_role;$/m);
+  for(const sql of [grant,revoke])assert.match(sql,/notify pgrst, 'reload schema';\s*$/);
+  // Nothing wider than USAGE, and nobody else.
+  assert.doesNotMatch(grant,/grant (all|create)|to (anon|authenticated|public)\b/);
+  // Every service_role wrapper is an invoker over flowme_private, which is why the grant is needed.
+  for(const fn of ['flowme_tu_push_config_v1()'])assert.ok(up.includes('grant execute on function public.'+fn+' to service_role;'),fn);
+  assert.ok(push.includes('grant execute on function public.flowme_tu_morning_claim_v1(date), public.flowme_tu_push_drop_v1(jsonb) to service_role;'));
+});
+
 test('vault script: fresh values each run, one transaction, refuses existing secrets unless --rotate, dry-run rolls back',async()=>{
   const a=await makeSecrets(),b=await makeSecrets();
   assert.notEqual(a.private,b.private);assert.notEqual(a.token,b.token);
