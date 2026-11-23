@@ -1,7 +1,10 @@
 import { useEffect,useState } from 'react';
 import type { MigrationInfo } from '../../../../lib/flow/task-unit/migration/session';
+import { useOldScreenClosed } from '../old-screen';
 
 export function useReturnWindow(info:MigrationInfo|null){
+  // 11/23: with the old screen closed there is nowhere to return to; every "옛 화면으로 돌아가기" entry reads this.
+  const oldClosed=useOldScreenClosed();
   const [now,setNow]=useState(Date.now);
   useEffect(()=>{
     if(!info?.canReturn||!info.returnUntil)return;
@@ -13,5 +16,5 @@ export function useReturnWindow(info:MigrationInfo|null){
     document.addEventListener('visibilitychange',refresh);
     return ()=>{clearTimeout(timer);window.removeEventListener('pageshow',refresh);document.removeEventListener('visibilitychange',refresh);};
   },[info]);
-  return !!(info?.canReturn&&info.returnUntil&&Date.parse(info.returnUntil)>now);
+  return !oldClosed&&!!(info?.canReturn&&info.returnUntil&&Date.parse(info.returnUntil)>now);
 }

@@ -61,3 +61,12 @@ test('migration action proof binds the exact serialized request and the authenti
   assert.deepEqual(await result.json(),{ok:false,reason:'return-expired'});
   assert.equal(paths.length,2);
 });
+test('with the old screen closed no account returns to it; moving forward and reading stay open (11/23)',async()=>{
+  const paths:string[]=[];
+  const api=createMigrationHandler({...env,FLOWME_ALPHA_OLD_SCREEN:'closed'},async input=>{const path=new URL(String(input)).pathname;paths.push(path);
+    return path==='/auth/v1/user'?Response.json({id:owner,is_anonymous:false}):Response.json({ok:true,value:{state:'moved'}});});
+  const back=await api(request({kind:'return',id:randomUUID(),expectedCursor:1,exportDigest:'a'.repeat(64)}));
+  assert.equal(back.status,409);assert.deepEqual(await back.json(),{ok:false,reason:'return-closed'});
+  assert.deepEqual(paths,[],'refused before any network call');
+  assert.equal((await api(request({kind:'info'}))).status,200);
+});

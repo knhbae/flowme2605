@@ -1,6 +1,6 @@
 import { NextResponse, type NextRequest } from 'next/server';
 import { alphaHomeLocation, alphaRouteDecision } from '@/lib/flow/integrated-poc/alpha-route-guard';
-import { alphaWorkspaceRoute } from '@/lib/flow/task-unit/alpha-routes';
+import { alphaWorkspaceRoute, oldScreenClosed } from '@/lib/flow/task-unit/alpha-routes';
 
 const notFound = () => new NextResponse('Not Found', { status: 404,
   headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'no-store', 'X-Robots-Tag': 'noindex' } });
@@ -12,7 +12,7 @@ export function middleware(request: NextRequest): NextResponse {
   const decision = alphaRouteDecision(request.nextUrl.pathname);
   if (decision === 'block') return notFound();
   const route = decision === 'home' ? { kind: 'redirect' as const, pathname: '/alpha', status: 307 as const, dropSearch: true } :
-    alphaWorkspaceRoute(request.nextUrl.pathname, request.nextUrl.searchParams, process.env.FLOWME_ALPHA_TU === 'enabled');
+    alphaWorkspaceRoute(request.nextUrl.pathname, request.nextUrl.searchParams, process.env.FLOWME_ALPHA_TU === 'enabled', oldScreenClosed(process.env));
   if (!route || route.kind === 'rewrite') {
     // Next applies the relative beforeFiles rewrites on this request, after middleware.
     // A middleware URL rewrite can proxy to a different Host behind the tunnel and re-enter the 308.
@@ -28,7 +28,8 @@ export function middleware(request: NextRequest): NextResponse {
   if (!home) return notFound();
   const target = new URL(home);
   target.pathname = route.pathname;
-  if (!route.dropSearch) target.search = request.nextUrl.search;
+  if ('search' in route && route.search !== undefined) target.search = route.search;
+  else if (!route.dropSearch) target.search = request.nextUrl.search;
   const response = NextResponse.redirect(target, route.status);
   response.headers.set('Cache-Control', 'no-store');
   return response;

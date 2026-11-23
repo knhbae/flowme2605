@@ -5,6 +5,10 @@
 .tuMigration [aria-current=page]{font-weight:700;text-decoration:underline}.tuMigration button:disabled{opacity:.48}.tuMigration label{display:block;padding:.3rem 0}.tuMigration a{display:inline-block;padding:.5rem .4rem;color:inherit;text-decoration:underline}.tuMigration pre,.tuOriginal span,.tuOriginal a{font:inherit;white-space:pre-wrap;overflow-wrap:anywhere}.tuMigration pre{margin:.4rem 0;padding:.6rem;background:var(--flowme-subtle,#f3f4f1);border-radius:.3rem}.tuOriginal{padding-inline-start:2.4rem}.tuOriginal li[data-highlight]{background:#f9eac7}.tuMigration [role=alert]{border-inline-start:3px solid #a25c30;padding:.5rem .75rem}.tuMigration summary{cursor:pointer}.tuMigrationBanner{padding:.5rem 1rem}.tuMigrationBanner>*{margin-inline-end:.3rem}
 
 .tuMigrationLinks{display:flex;flex-direction:column;gap:.35rem}.tuMigrationLinks a,.tuMigrationBanner a{text-decoration:underline}.tuMigrationBanner button{margin-inline-start:.35rem}
+/* 11/23 old screen closed: the one-time notice wraps instead of scrolling sideways, so its ✕ stays in view at 390px. */
+.tuMigrationBanner.tuMigrationBanner[data-old-screen-closed]{display:flex;align-items:flex-start;white-space:normal;overflow-x:visible}
+.tuMigrationBanner.tuMigrationBanner[data-old-screen-closed]>span{flex:1 1 auto;min-width:0;line-height:1.5}
+.tuMigrationBanner.tuMigrationBanner[data-old-screen-closed]>button{flex:none}
 .tuMigrationSteps{display:flex;flex-wrap:wrap;gap:.4rem 1rem;padding:0;list-style-position:inside}
 .tuMigration ol.tuMigrationSteps li{margin:0;padding:0;border:0}.tuMigrationSteps [aria-current=step]{font-weight:700;text-decoration:underline;text-underline-offset:.22em}
 

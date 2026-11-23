@@ -1,0 +1,45 @@
+﻿import assert from 'node:assert/strict';
+import test from 'node:test';
+import {createRequire} from 'node:module';
+import {readFileSync} from 'node:fs';
+import {join} from 'node:path';
+import React from 'react';
+import {renderToStaticMarkup} from 'react-dom/server';
+import {OldScreenProvider,takeOldScreenNotice} from './old-screen';
+
+const req=createRequire(__filename);req.extensions['.css']=m=>{m.exports={};};
+(globalThis as {React?:typeof React}).React=React; // some modules TuApp pulls in use the classic JSX runtime
+
+test('the notice key is taken once and removed from the address, keeping the rest',()=>{
+  const calls:string[]=[];const hist={state:{k:1},replaceState:(_s:unknown,_t:string,url:string)=>{calls.push(url);}};
+  assert.equal(takeOldScreenNotice({href:'https://a.test/alpha?old=closed&task=t1#x'},hist),true);
+  assert.deepEqual(calls,['/alpha?task=t1#x']);
+  assert.equal(takeOldScreenNotice({href:'https://a.test/alpha?task=t1'},hist),false);
+  assert.equal(takeOldScreenNotice({href:'https://a.test/alpha?old=open'},hist),false);
+  assert.equal(calls.length,1);
+});
+
+test('with the old screen closed the opening screen offers no way back to it',()=>{
+  const {TuOpening}=req('./TuApp') as typeof import('./TuApp');
+  const open=renderToStaticMarkup(React.createElement(TuOpening,{signedIn:true}));
+  assert.ok(open.includes('옛 화면 계속 쓰기'),'unchanged without the variable');
+  const shut=renderToStaticMarkup(React.createElement(OldScreenProvider,{closed:true,children:React.createElement(TuOpening,{signedIn:true})}));
+  assert.ok(!shut.includes('/alpha/old')&&!shut.includes('옛 화면'));
+});
+
+test('every remaining link to /alpha/old is behind the closed check, and the return window reads it (11/23)',()=>{
+  for(const file of ['TuApp.tsx','migration/MigrationApp.tsx','migration/Preview.tsx']){
+    const src=readFileSync(join(__dirname,file),'utf8').split('\n');
+    const links=src.filter(line=>line.includes('href="/alpha/old"'));
+    assert.ok(links.length>0,file);
+    for(const line of links)assert.match(line,/oldClosed/,file+': '+line.trim());
+  }
+  const returning=readFileSync(join(__dirname,'migration/return-window.ts'),'utf8');
+  assert.match(returning,/return !oldClosed&&!!\(info\?\.canReturn/);
+  const app=readFileSync(join(__dirname,'TuApp.tsx'),'utf8');
+  assert.match(app,/const target=oldClosed&&found\?\.startsWith\('\/alpha\/old'\)\?null:found;/,'old bookmarks stay on today; sign-in fragments still reach the callback');
+  const page=readFileSync(join(__dirname,'../../../app/alpha/tu/page.tsx'),'utf8');
+  assert.match(page,/<OldScreenProvider closed=\{oldScreenClosed\(process\.env\)\}>/);
+  const old=readFileSync(join(__dirname,'../../../app/alpha/page.tsx'),'utf8');
+  assert.match(old,/FLOWME_ALPHA_OLD_SCREEN==='closed'\)\(await import\('next\/navigation'\)\)\.redirect\('\/alpha\?old=closed'\)/);
+});

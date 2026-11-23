@@ -22,6 +22,7 @@ import { FlowProvider } from './flows/FlowProvider';
 import type { FlowTransport,ShareBase } from './flows/FlowContext';
 import type { FlowReply,FlowRequest } from '../../../lib/flow/task-unit/flow/api';
 import styles from './today/TuToday.module.css';
+import {OLD_SCREEN_CLOSED_GATE,useOldScreenClosed} from './old-screen';
 
 type Screen = {owner: string; kind:'loading'|'closed'|'eligible'|'failed'|'settings'} |
   {owner:string;kind:'returned';store?:TuActiveStore}|{owner:string;kind:'ready';store:TuActiveStore;preview:boolean};
@@ -40,8 +41,9 @@ export function TuLoginGate() {
 
 /** A PWA has no address bar, so the opening screen of a signed-in account keeps the way back to the old editor. */
 export function TuOpening({signedIn}:{signedIn:boolean}) {
+  const oldClosed=useOldScreenClosed();
   return <main className={styles.gate}><p role="status">할 일을 열고 있습니다.</p>
-    {signedIn && <a href="/alpha/old">옛 화면 계속 쓰기</a>}</main>;
+    {signedIn && !oldClosed && <a href="/alpha/old">옛 화면 계속 쓰기</a>}</main>;
 }
 
 export function TuApp({config,migration=false,flows=false,accountDeletion=false,publicShareBase='/alpha/f'}: {config:AlphaAuthConfig|null;migration?:boolean;flows?:boolean;accountDeletion?:boolean;publicShareBase?:ShareBase}) {
@@ -49,6 +51,7 @@ export function TuApp({config,migration=false,flows=false,accountDeletion=false,
   const currentOwner = useRef<string|null>(null);
   const [screen,setScreen] = useState<Screen>({owner:'',kind:'loading'});
   const [retry,setRetry] = useState(0);
+  const oldClosed=useOldScreenClosed();
   const erasedOwners=useRef(new Set<string>()),liveStore=useRef<{owner:string;store:TuActiveStore}|null>(null);
   const eraseRequest=useCallback<ErasureCall>(async(body,signal)=>{
     if(!accountDeletion&&!(body.kind==='text'&&body.proof===undefined))throw Error('approval-required');
@@ -67,7 +70,9 @@ export function TuApp({config,migration=false,flows=false,accountDeletion=false,
   useEffect(() => {
     const openBookmark=()=>{
       if(window.location.pathname!=='/alpha')return false;
-      const target=legacyBookmarkTarget(window.location.hash,window.location.search);
+      const found=legacyBookmarkTarget(window.location.hash,window.location.search);
+      // A closed old screen has no place to open: an old bookmark stays on today. A sign-in fragment still goes to its callback.
+      const target=oldClosed&&found?.startsWith('/alpha/old')?null:found;
       if(target)window.location.replace(target);
       return !!target;
     };
@@ -96,7 +101,7 @@ export function TuApp({config,migration=false,flows=false,accountDeletion=false,
       }).data.subscription;
     } catch { currentOwner.current = null; setOwner(null); }
     return () => {window.removeEventListener('hashchange',openBookmark);window.removeEventListener('storage',changed);subscription?.unsubscribe();currentOwner.current=null;};
-  }, [config]);
+  }, [config,oldClosed]);
 
   useEffect(() => {
     if (migration || !owner || !config) return;
@@ -233,6 +238,7 @@ export function TuApp({config,migration=false,flows=false,accountDeletion=false,
     {(screen.kind==='eligible'||screen.kind==='returned') && <a href="/alpha/migration">미리 보기</a>}
     {screen.kind==='returned' && <a href="/alpha/migration?view=archive">예전 글 보기</a>}
     {(screen.kind === 'failed' || screen.kind === 'settings') && <button type="button" onClick={() => setRetry(n => n + 1)}>다시 시도</button>}
-    <a href="/alpha/old">옛 화면 계속 쓰기</a>
+    {!oldClosed?<a href="/alpha/old">옛 화면 계속 쓰기</a>:screen.kind!=='failed'&&screen.kind!=='settings'&&<><p data-old-screen-closed="">{OLD_SCREEN_CLOSED_GATE}</p>
+      {screen.kind!=='returned'&&<a href="/alpha/original">예전 글 보기</a>}</>}
   </main>;
 }

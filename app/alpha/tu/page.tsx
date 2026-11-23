@@ -6,6 +6,8 @@ import TuBench from '@/components/flow/task-unit/line/bench';
 import { readAlphaAuthConfig } from '@/lib/flow/integrated-poc/alpha-auth/config';
 import { approvedPublicRoute } from '@/components/flow/task-unit/flow-public/route';
 import { allowsBenchHeaders } from './bench-request';
+import { OldScreenProvider } from '@/components/flow/task-unit/old-screen';
+import { oldScreenClosed } from '@/lib/flow/task-unit/alpha-routes';
 
 export const dynamic = 'force-dynamic';
 export const metadata: Metadata = {title:'오늘 · FlowMe', robots:{index:false,follow:false},manifest:'/alpha/manifest.webmanifest',
@@ -26,5 +28,7 @@ export default async function TuPage({searchParams}: {searchParams:Promise<Recor
       !process.env.FLOWME_ALPHA_HOSTING && process.env.VERCEL_ENV !== 'production') {
     if (allowsBenchHeaders(await headers())) return <TuBench count={Number(bench)} />;
   }
-  return <TuApp config={readAlphaAuthConfig(process.env)} migration={migration==='1'} accountDeletion={process.env.FLOWME_ALPHA_TU_ACCOUNT_DELETE==='enabled'} flows={process.env.FLOWME_ALPHA_TU_PUBLIC==='enabled'} publicShareBase={approvedPublicRoute(process.env)?'/f':'/alpha/f'}/>;
+  return <OldScreenProvider closed={oldScreenClosed(process.env)}>
+    <TuApp config={readAlphaAuthConfig(process.env)} migration={migration==='1'} accountDeletion={process.env.FLOWME_ALPHA_TU_ACCOUNT_DELETE==='enabled'} flows={process.env.FLOWME_ALPHA_TU_PUBLIC==='enabled'} publicShareBase={approvedPublicRoute(process.env)?'/f':'/alpha/f'}/>
+  </OldScreenProvider>;
 }
