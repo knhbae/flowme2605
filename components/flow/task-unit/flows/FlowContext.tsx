@@ -1,13 +1,17 @@
 import {createContext,useContext} from 'react';
 import type {FlowImport,FlowState,FlowRequest,FlowReply,FlowWrite} from '../../../../lib/flow/task-unit/flow/api';
 import type {TuTask,TuWhen} from '../../../../lib/flow/task-unit/model/types';
+import type {PlanPut,PlanPutResult} from '../../../../lib/flow/task-unit/flow/plan-ops';
 type Strip<T>=T extends unknown?Omit<T,'requestId'|'epoch'>:never;
 export type FlowCommand=Strip<FlowWrite>;
 export type FlowTransport=(body:FlowRequest,signal:AbortSignal)=>Promise<FlowReply>;
 export type ShareBase='/f'|'/alpha/f';
 export function publicFlowPath(base:ShareBase,flowId:string){return base+'/'+encodeURIComponent(flowId);}
 export type FlowAccess={base:ShareBase;state:FlowState|null;imports:readonly FlowImport[];setFoldersVisible:(visible:boolean)=>void;openLibrary:()=>void;startDraft:(folderId:string)=>void;
-  openRun:(folderId:string,action?:'anchor'|'copy')=>void;limit:(task:TuTask)=>string|null;move:(task:TuTask,when:TuWhen)=>boolean};
+  openRun:(folderId:string,action?:'anchor'|'copy')=>void;limit:(task:TuTask)=>string|null;move:(task:TuTask,when:TuWhen)=>boolean;
+  /** "내 달력에 넣기" for an unpublished plan (개발-C): one new folder with the plan placed like an import, saved as ordinary
+   * edits (lib/flow/task-unit/flow/plan-ops.ts). Rejects with PlanPutError: invalid | folder-name | empty | limit. */
+  putPlan:(request:PlanPut)=>Promise<PlanPutResult>};
 export const FlowContext=createContext<FlowAccess|null>(null);
 export const useFlows=()=>useContext(FlowContext);
 export type SendCommand=(body:FlowCommand)=>Promise<FlowState|null>;

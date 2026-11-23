@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {createRequire} from 'node:module';
+import {readFileSync} from 'node:fs';
+import {join} from 'node:path';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {decide} from '../../../../lib/flow/task-unit/model/conflict';
@@ -92,6 +94,28 @@ test('folder publication and second edition take the public allowlist; private m
   const copy=html({kind:'copy',folderId});assert(copy.includes(item.flow.steps[0].title));assert(!copy.includes('?version='));
   assert.match(html({kind:'undo',folderId}),/고쳤거나 끝낸 일/);
 });
+test('the publish confirm shows every field that goes public, the source as published (Codex P2-2)',()=>{
+  const {cleanSource}=req('../../../../lib/flow/task-unit/flow/source') as typeof import('../../../../lib/flow/task-unit/flow/source');
+  const base=entry().flow,store={getTasks:()=>tasks,getFolders:()=>[folder],getRepeats:()=>[],getSettings:()=>({})} as unknown as TuStore;
+  const step={...base.steps[0],title:'견적 받기',description:'세 곳에 묻기',completion:'견적서 3장',caution:'계약금 주의',sourceUrl:'https://example.org/step',
+    time:'09:30',dueOffset:-2,subchecks:[{id:'c1',title:'사진 찍어 두기'},{id:'c2',title:'날짜 맞추기'}]};
+  const render=(source:typeof base.source)=>{
+    const draft={...pickDraft(base),title:'우리집 연습',summary:'소개 한 줄',authorLabel:'만든 사람',source,steps:[step]};
+    const state:FlowState={epoch:1,cursor:1,flows:[{id:'mine',folderId,seq:2,archived:false,published:null,draft:{...draft,number:1,versionId:'v'}}],imports:[],dayCounts:{},folderNames:[]};
+    return renderToStaticMarkup(React.createElement(FlowManager,{screen:{kind:'publish',id:'mine'},store,state,today,owner:'synthetic',base:'/f',
+      call:async()=>({ok:true as const,value:state}),busy:false,send:async()=>null,say:()=>{},close:()=>{},show:()=>{}}));
+  };
+  const page=render({kind:'official',label:'',url:'https://source.example/a'});
+  for(const value of ['우리집 연습','소개 한 줄','만든 사람','공식 자료','https://source.example/a','마지막 날',step.title,step.description,step.completion,
+    step.caution,step.sourceUrl,'09:30','사진 찍어 두기','날짜 맞추기'])assert(page.includes(value),value);
+  const mine=render({kind:'mine',label:'예전 출처',url:'https://left.example/over'});
+  assert(mine.includes('내가 만든 글'));assert(!mine.includes('left.example'));assert(!mine.includes('예전 출처'));
+  // Switching the kind in the editor drops what "mine" would hide; other kinds keep both values.
+  assert.deepEqual(cleanSource({kind:'mine',label:'x',url:'https://x.example'}),{kind:'mine',label:'',url:''});
+  assert.deepEqual(cleanSource({kind:'permission',label:'x',url:'https://x.example'}),{kind:'permission',label:'x',url:'https://x.example'});
+  const editor=readFileSync(join(__dirname,'Author.tsx'),'utf8');
+  assert.match(editor,/set\(\{source:cleanSource\(\{\.\.\.draft\.source,kind:e\.target\.value/);
+});
 test('first draft and fresh edition preserve every public editorial field, and the editor exposes the saved value',()=>{
   const item=entry(),step={...item.flow.steps[0],completion:'연습 완료 기준',caution:'연습 주의',sourceUrl:'https://example.org/stage',dueOffset:-7};
   const published={...item.flow,steps:[step]},copy=pickDraft(published);
@@ -114,7 +138,7 @@ test('a day with only an imported repeated step has one Flow folder heading and 
   const {DayBlock}=req('../today/DayBlock') as typeof import('../today/DayBlock');
   const children=React.createElement(DayBlock,{store,today,block:{unit:'day',date:today,unfiled:[],folders:[]},showBlank:false,flowHead:true,flowFolders:[folder],
     flowRepeats:projectRepeats([rule],[],today,today,today),menu:()=>{},menuBlock:null,childOf:null,memoId:null,onMemoClose:()=>{},editing:()=>{},heldIds:new Set<string>(),conflicts:new Map(),showHeld:()=>{},choose:()=>{},moveGroup:()=>{}});
-  const html=renderToStaticMarkup(React.createElement(FlowContext.Provider,{value:{base:'/alpha/f',state:null,imports:[item],limit:()=>null,move:()=>false,setFoldersVisible:()=>{},openRun:()=>{},openLibrary:()=>{},startDraft:()=>{}} satisfies FlowAccess},children));
+  const html=renderToStaticMarkup(React.createElement(FlowContext.Provider,{value:{base:'/alpha/f',state:null,imports:[item],limit:()=>null,move:()=>false,setFoldersVisible:()=>{},openRun:()=>{},openLibrary:()=>{},startDraft:()=>{},putPlan:async()=>{throw Error('unused');}} satisfies FlowAccess},children));
   const text=html.replace(/<[^>]+>/g,'');
   assert.match(text,/우리집 연습 · 4개 중 2번째/);assert.equal((html.match(/data-tu-folder="/g)??[]).length,1);assert.match(html,/data-tu-repeat="repeat-fixture"/);
 });

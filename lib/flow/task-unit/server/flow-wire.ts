@@ -2,6 +2,7 @@ import {isTuDate} from '../compute/dates';
 import {isTuOp} from '../model/wire';
 import type {FlowDraft,FlowPublic,FlowStep,TakeChoice} from '../flow/types';
 import type {FlowRequest} from '../flow/api';
+import {isSourceKind} from '../flow/source';
 
 type Obj=Record<string,unknown>;
 const obj=(x:unknown):x is Obj=>!!x&&typeof x==='object'&&!Array.isArray(x);
@@ -32,7 +33,7 @@ function step(x:unknown):x is FlowStep{
 }
 export function validDraft(x:unknown):x is FlowDraft{
   return fields(x,'title summary authorLabel source anchor steps')&&line(x.title,100)&&text(x.summary,20000)&&line(x.authorLabel,100)
-    &&fields(x.source,'kind label url')&&['mine','official','permission'].includes(String(x.source.kind))&&line(x.source.label,500)&&url(x.source.url)
+    &&fields(x.source,'kind label url')&&isSourceKind(x.source.kind)&&line(x.source.label,500)&&url(x.source.url)
     &&(x.anchor==='first'||x.anchor==='last')&&Array.isArray(x.steps)&&x.steps.length<=500&&x.steps.every(step)&&unique(x.steps.map(s=>s.id))
     &&x.steps.reduce((n,s)=>n+1+s.subchecks.length,0)<=500;
 }
