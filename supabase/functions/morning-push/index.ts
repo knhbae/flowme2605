@@ -9,10 +9,13 @@
 // POST {"mode":"test"} with the signed-in user's access token: the "지금 시험 보내기" button. Sends to that user's own
 //   subscriptions only (flowme_tu_push_test_v1 runs as the user and checks the preview flag). Allowed at any hour.
 //
-// Secrets (Edge Function secrets, set by the operator): VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT,
-// MORNING_PUSH_CRON_TOKEN. SUPABASE_URL, SUPABASE_ANON_KEY and SUPABASE_SERVICE_ROLE_KEY are provided by the runtime.
+// Secrets: VAPID_PUBLIC_KEY, VAPID_PRIVATE_KEY, VAPID_SUBJECT, MORNING_PUSH_CRON_TOKEN. An Edge Function secret wins when
+// set; otherwise the value comes from the Vault through flowme_tu_push_config_v1 (service_role only, one call per
+// request, 20261123120000). Any value missing in both: 500, without saying which. SUPABASE_URL, SUPABASE_ANON_KEY and
+// SUPABASE_SERVICE_ROLE_KEY are provided by the runtime.
 import { koreaDay, morningText, quietHour, type MorningDay } from '../_shared/morning/summary.ts';
 import { sendPush, type PushSubscriptionKeys, type VapidKeys } from '../_shared/morning/webpush.ts';
+import { loadPushConfig } from '../_shared/morning/config.ts';
 
 type Row = MorningDay & { owner: string; subs: PushSubscriptionKeys[] };
 type Tally = { sent: number; failed: number; skipped: number; gone: { owner: string; endpoint: string }[] };
@@ -53,12 +56,15 @@ Deno.serve(async (request: Request) => {
   if (request.method !== 'POST') return json({ ok: false, reason: 'method' }, 405);
   let body: { mode?: unknown };
   try { body = await request.json(); } catch { return json({ ok: false, reason: 'invalid' }, 400); }
-  const keys: VapidKeys = { publicKey: env('VAPID_PUBLIC_KEY'), privateKey: env('VAPID_PRIVATE_KEY'), subject: env('VAPID_SUBJECT') };
+  const config = await loadPushConfig(name => Deno.env.get(name),
+    () => { const service = env('SUPABASE_SERVICE_ROLE_KEY'); return rpc('flowme_tu_push_config_v1', {}, service, service); });
+  if (!config) return json({ ok: false, reason: 'unavailable' }, 500);
+  const keys: VapidKeys = config.keys;
   const bearer = (request.headers.get('authorization') ?? '').replace(/^Bearer\s+/i, '');
   const now = new Date(), day = koreaDay(now);
   try {
     if (body.mode === 'daily') {
-      if (!bearer || !equal(bearer, env('MORNING_PUSH_CRON_TOKEN'))) return json({ ok: false, reason: 'unauthenticated' }, 401);
+      if (!bearer || !equal(bearer, config.cronToken)) return json({ ok: false, reason: 'unauthenticated' }, 401);
       if (quietHour(now)) return json({ ok: true, sent: 0, failed: 0, skipped: 0, dropped: 0, reason: 'quiet' });
       const service = env('SUPABASE_SERVICE_ROLE_KEY');
       const rows = await rpc('flowme_tu_morning_claim_v1', { day }, service, service) as Row[];
