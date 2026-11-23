@@ -227,7 +227,9 @@ export function V4Days({ today, start: requestedStart, end: requestedEnd, repeat
   useEffect(() => {
     const view = document.querySelector<HTMLElement>(SCROLLER);
     if (!view) return;
-    let hold = 0, anchor: Anchor | null = null, own = false;
+    // own: the scrollTop this code set last; only a scroll event that lands there is its own (a correction that did not
+    // move the list fires no event, and must not swallow the person's next scroll — D4 b5end).
+    let hold = 0, anchor: Anchor | null = null, own: number | null = null;
     const setHold = (h: number) => { hold = h; if (h) view.style.setProperty('--v4-end-hold', h + 'px'); else view.style.removeProperty('--v4-end-hold'); };
     const box = () => ({ scrollTop: view.scrollTop, scrollHeight: view.scrollHeight, clientHeight: view.clientHeight, hold });
     const record = () => { anchor = visibleAnchors()[0] ?? null; };
@@ -243,7 +245,7 @@ export function V4Days({ today, start: requestedStart, end: requestedEnd, repeat
           const fix = anchorScroll(box(), delta);
           // The new end room must be laid out before the scroll is set, or the browser clamps it right away.
           if (fix.hold > hold) { setHold(fix.hold); void view.scrollHeight; }
-          own = true; view.scrollTop = fix.scrollTop;
+          view.scrollTop = fix.scrollTop; own = view.scrollTop;
         }
       }
       shrink(); record();
@@ -252,7 +254,7 @@ export function V4Days({ today, start: requestedStart, end: requestedEnd, repeat
     const watch = () => { sizes.disconnect(); for (const row of view.querySelectorAll<HTMLElement>(':scope > [data-v4-row]')) sizes.observe(row.classList.contains(v4.blockWrap) ? (row.firstElementChild as HTMLElement) ?? row : row); };
     const rowsChanged = new MutationObserver(() => { watch(); restore(); });
     rowsChanged.observe(view, { childList: true });
-    const onScroll = () => { if (own) { own = false; return; } shrink(); record(); };
+    const onScroll = () => { const mine = own !== null && Math.abs(view.scrollTop - own) < 1; own = null; if (mine) return; shrink(); record(); };
     view.addEventListener('scroll', onScroll, { passive: true });
     watch(); record();
     return () => { sizes.disconnect(); rowsChanged.disconnect(); view.removeEventListener('scroll', onScroll); setHold(0); };
