@@ -81,6 +81,8 @@ export interface TuStore {
   /** Split, merge, paste and folder creation share one local transaction, split into wire commands of at most 500 ops. */
   commitOps(ops: readonly TuOp[], consumedInput?: TuConsumedInput): Promise<void>;
   canUndoCommand(target:TuCommandUndoTarget):boolean;
+  /** today-v4 D (11/23): the rows the next plain undo() would touch, for "최근 변경 되돌리기 · 제목". Read only. */
+  peekUndo?():{ids:string[]}|null;
   undo(target?:TuFolderUndoTarget|TuCommandUndoTarget): Promise<void>;
   beginEdit(id: string): void;
   /** The journal key for a memo input is 'memo:' + its task id. */

@@ -389,7 +389,9 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     restoreFolder:id=>commit([{...head(id),kind:'folder.restore'}]),
     resolveConflict:(id,choose,otherDevice)=>commit([{...head(id),kind:'conflict.resolve',choose,...(otherDevice?{otherDevice}:{}),
       ...(choose==='both' && memory.getConflicts().find(c=>c.id===id)?.grp!=='memo'?{copyId:newTaskId()}:{})}]),
-    commitOps:commit, canUndoCommand:target=>writable() && commandUndoIndex(snapshot,target)>=0, async undo(target){
+    commitOps:commit, canUndoCommand:target=>writable() && commandUndoIndex(snapshot,target)>=0,
+    peekUndo:()=>{const last=writable()?snapshot.meta.undo.at(-1):undefined;return last?{ids:[...new Set(last.ops.map(op=>op.id))]}:null;},
+    async undo(target){
       if(!writable()){if(target)throw new Error('읽기 전용입니다.');return;}
       if(activeEdit){const e=journal.entries().get(activeEdit);if(e)await saveInput(activeEdit,e,editSession);}
       let applied=false;

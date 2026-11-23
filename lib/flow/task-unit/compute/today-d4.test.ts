@@ -1,0 +1,67 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { doneText, eulReul, euroRo, folderMoveCount, monthDay, movedFrom, movedText, quickDays, repeatOnDList, slashDay, startsWithTomorrow,
+  tomorrowBar, undoTarget, weekendOf, writePrefix } from './today-d4';
+
+test('D4 copy: 을/를 and 으로/로 follow the last sound; dates first', () => {
+  assert.equal(eulReul('치과 예약 확인'), '을');
+  assert.equal(eulReul('내일 준비물 챙기기'), '를');
+  assert.equal(eulReul('보고서 v2'), '를', 'digits read aloud: 이');
+  assert.equal(eulReul('회의 3'), '을', '삼');
+  assert.equal(euroRo('11월 30일'), '로', 'ㄹ takes 로');
+  assert.equal(euroRo('다음 주 월요일'), '로');
+  assert.equal(euroRo('집'), '으로');
+  assert.equal(euroRo('회사'), '로');
+  assert.equal(movedText('2026-11-30', 1), '11월 30일로 옮겼어요');
+  assert.equal(movedText('2026-12-02', 2), '12월 2일로 2건 옮겼어요');
+  assert.equal(doneText('치과 예약 확인', true), '“치과 예약 확인”을 끝냈어요');
+  assert.equal(doneText('우유 사기', false), '“우유 사기”를 다시 남은 일로 돌렸어요');
+  assert.equal(monthDay('2026-12-02'), '12월 2일');
+  assert.equal(slashDay('2026-11-04'), '11/4');
+  assert.equal(writePrefix('2026-12-02'), '12월 2일(수)에');
+});
+
+test('D4 tomorrow bar: one title, a count from two, repeats only → 내일 반복 보기, 이후 N건 when tomorrow is empty', () => {
+  assert.deepEqual(tomorrowBar(['치과 예약 확인'], 1, 3), { label: '내일 · 치과 예약 확인 ↓', action: 'scroll', sub: null });
+  assert.deepEqual(tomorrowBar(['a', 'b'], 0, 0), { label: '내일 · 2건 ↓', action: 'scroll', sub: null });
+  assert.deepEqual(tomorrowBar([], 1, 1), { label: '내일 반복 보기 ›', action: 'day', sub: '이후 1건' });
+  assert.deepEqual(tomorrowBar([], 0, 0), { label: '내일 · 0건 ↓', action: 'scroll', sub: null });
+});
+
+test('D4 repeats on the list: today only', () => {
+  assert.equal(repeatOnDList('2026-11-23', '2026-11-23'), true);
+  assert.equal(repeatOnDList('2026-11-24', '2026-11-23'), false);
+});
+
+test('D4 date list: 오늘 · 내일 · 이번 주말 · 다음 주 월요일 (Monday start)', () => {
+  assert.deepEqual(quickDays('2026-11-23').map(q => [q.label, q.date, q.meta]), [
+    ['오늘', '2026-11-23', '11/23 (월)'], ['내일', '2026-11-24', '11/24 (화)'], ['이번 주말', '2026-11-28', '11/28 (토)'], ['다음 주 월요일', '2026-11-30', '11/30 (월)']]);
+  assert.equal(weekendOf('2026-11-27'), '2026-11-28', 'Friday: tomorrow');
+  assert.equal(weekendOf('2026-11-28'), '2026-11-29', 'Saturday: Sunday');
+  assert.equal(weekendOf('2026-11-29'), '2026-12-05', 'Sunday: next Saturday');
+  assert.equal(quickDays('2026-11-29')[3].date, '2026-11-30', 'Sunday: next Monday is tomorrow');
+});
+
+test('D4 "M/D에서 옮김": the latest late move record that led to the current day', () => {
+  const r = (day: string, moved_to: string | null, late_days: number | null, at_ms = 0, deleted_at: string | null = null) =>
+    ({ day, moved_to, moved_unit: 'day', late_days, deleted_at, at_ms });
+  const task = { do_unit: 'day', do_date: '2026-11-24' };
+  assert.equal(movedFrom(task, [r('2026-11-21', '2026-11-24', 3)]), '11/21에서 옮김');
+  assert.equal(movedFrom(task, [r('2026-11-19', '2026-11-24', 5, 1), r('2026-11-21', '2026-11-24', 3, 2)]), '11/21에서 옮김', 'latest');
+  assert.equal(movedFrom(task, [r('2026-11-23', '2026-11-24', null)]), null, 'moved from today: not late');
+  assert.equal(movedFrom(task, [r('2026-11-21', '2026-11-25', 3)]), null, 'moved on again');
+  assert.equal(movedFrom(task, [r('2026-11-21', '2026-11-24', 3, 0, 'x')]), null, 'deleted record');
+  assert.equal(movedFrom({ do_unit: 'week', do_date: '2026-11-24' }, [r('2026-11-21', '2026-11-24', 3)]), null, 'unit differs');
+});
+
+test('D4 small rules: "내일…" lines, the undo title, N건 옮기기 from two', () => {
+  assert.equal(startsWithTomorrow('내일 아이 준비물 챙기기'), true);
+  assert.equal(startsWithTomorrow('내일'), true);
+  assert.equal(startsWithTomorrow('내일모레 회의'), false);
+  assert.equal(startsWithTomorrow('모레 내일'), false);
+  const titles = new Map([['t1', ''], ['t2', '보고서 초안 보내기']]);
+  assert.equal(undoTarget(['t1', 't2'], id => titles.get(id)), '보고서 초안 보내기');
+  assert.equal(undoTarget(['x'], () => undefined), null);
+  assert.equal(folderMoveCount(1), null);
+  assert.equal(folderMoveCount(3), 3);
+});
