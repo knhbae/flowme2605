@@ -2,9 +2,15 @@ import { useEffect, useState } from 'react';
 import { notificationPlan,type NotificationPreferences,type NoticePreview,type NoticeRow } from '../../../../lib/flow/task-unit/compute/notification-plan';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import styles from './Settings.module.css';
+import { usePreview } from '../today/preview-context';
+import { MorningPush } from './MorningPush';
+import type { PushCall } from './push-client';
 
-type Props={store:TuStore;owner:string;day:string;rows:readonly NoticeRow[];overdue:number;close:()=>void;open:(item:NoticePreview)=>void};
-export function NotificationSettings({store,owner,day,rows,overdue,close,open}:Props){
+type Props={store:TuStore;owner:string;day:string;rows:readonly NoticeRow[];overdue:number;close:()=>void;open:(item:NoticePreview)=>void;
+  /** today-v4 preview (step 1, 11/23): the server-sent morning summary switch. */
+  push?:PushCall};
+export function NotificationSettings({store,owner,day,rows,overdue,close,open,push}:Props){
+  const v4=usePreview();
   const [opened]=useState<NotificationPreferences>(()=>({...store.getSettings().notifications}));
   const [prefs,setPrefs]=useState(opened);
   const deviceKey='flowme:tu:notifications:'+owner+':'+store.deviceId;
@@ -28,6 +34,7 @@ export function NotificationSettings({store,owner,day,rows,overdue,close,open}:P
   const leadChoices=[5,10,30,60];
   return <div className={styles.overlay}><form role="dialog" aria-modal="true" aria-label="알림" className={styles.sheet} onSubmit={save}>
     <h2>알림</h2>
+    {v4&&push&&<MorningPush call={push} readOnly={store.readOnly}/>}
     <label><input type="checkbox" disabled={store.readOnly||busy} checked={device} onChange={e=>setDevice(e.target.checked)}/>이 기기에서 알림 받기</label>
     <fieldset disabled={store.readOnly||busy}><legend>계정의 알림</legend>
       {toggle('morning','아침 요약')}{prefs.morning&&clock('morningTime','시각','아침 요약 시각')}

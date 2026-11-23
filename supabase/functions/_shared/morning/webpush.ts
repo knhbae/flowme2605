@@ -1,0 +1,72 @@
+// Web Push without a library: VAPID (RFC 8292, ES256 JWT) and message encryption (RFC 8291, aes128gcm), WebCrypto only.
+// Runs in the Supabase Edge runtime (Deno) and in Node 20+ for the unit tests. No imports.
+
+export type PushSubscriptionKeys = { endpoint: string; p256dh: string; auth: string };
+export type VapidKeys = { publicKey: string; privateKey: string; subject: string };
+
+const enc = new TextEncoder();
+export function b64url(bytes: Uint8Array): string {
+  let s = ''; for (const b of bytes) s += String.fromCharCode(b);
+  return btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+export function fromB64url(text: string): Uint8Array {
+  const s = text.replace(/-/g, '+').replace(/_/g, '/'), pad = s.length % 4 ? '='.repeat(4 - s.length % 4) : '';
+  const raw = atob(s + pad), out = new Uint8Array(raw.length);
+  for (let i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+  return out;
+}
+const concat = (...parts: Uint8Array[]) => {
+  const out = new Uint8Array(parts.reduce((n, p) => n + p.length, 0)); let at = 0;
+  for (const p of parts) { out.set(p, at); at += p.length; }
+  return out;
+};
+const subtle = () => globalThis.crypto.subtle;
+
+async function hkdf(salt: Uint8Array, ikm: Uint8Array, info: Uint8Array, length: number): Promise<Uint8Array> {
+  const key = await subtle().importKey('raw', ikm, 'HKDF', false, ['deriveBits']);
+  return new Uint8Array(await subtle().deriveBits({ name: 'HKDF', hash: 'SHA-256', salt, info }, key, length * 8));
+}
+
+/** RFC 8291 §3–4: one record, aes128gcm, the sender's public key as keyid. */
+export async function encryptPayload(sub: Pick<PushSubscriptionKeys, 'p256dh' | 'auth'>, payload: Uint8Array,
+  seed?: { sender: CryptoKeyPair; salt: Uint8Array }): Promise<Uint8Array> {
+  const uaPublic = fromB64url(sub.p256dh), authSecret = fromB64url(sub.auth);
+  if (uaPublic.length !== 65 || uaPublic[0] !== 4 || authSecret.length !== 16) throw new RangeError('subscription keys');
+  const sender = seed?.sender ?? await subtle().generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']) as CryptoKeyPair;
+  const asPublic = new Uint8Array(await subtle().exportKey('raw', sender.publicKey));
+  const uaKey = await subtle().importKey('raw', uaPublic, { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+  const shared = new Uint8Array(await subtle().deriveBits({ name: 'ECDH', public: uaKey }, sender.privateKey, 256));
+  const ikm = await hkdf(authSecret, shared, concat(enc.encode('WebPush: info\0'), uaPublic, asPublic), 32);
+  const salt = seed?.salt ?? globalThis.crypto.getRandomValues(new Uint8Array(16));
+  const cek = await hkdf(salt, ikm, enc.encode('Content-Encoding: aes128gcm\0'), 16);
+  const nonce = await hkdf(salt, ikm, enc.encode('Content-Encoding: nonce\0'), 12);
+  const key = await subtle().importKey('raw', cek, 'AES-GCM', false, ['encrypt']);
+  const sealed = new Uint8Array(await subtle().encrypt({ name: 'AES-GCM', iv: nonce }, key, concat(payload, new Uint8Array([2]))));
+  const header = new Uint8Array(21); header.set(salt, 0); new DataView(header.buffer).setUint32(16, 4096); header[20] = 65;
+  return concat(header, asPublic, sealed);
+}
+
+/** RFC 8292: "vapid t=<jwt>, k=<public key>" for the push service's origin, valid 12 hours. */
+export async function vapidAuthorization(endpoint: string, keys: VapidKeys, now = Date.now()): Promise<string> {
+  const pub = fromB64url(keys.publicKey);
+  if (pub.length !== 65 || pub[0] !== 4) throw new RangeError('vapid public key');
+  const jwk = { kty: 'EC', crv: 'P-256', d: keys.privateKey, x: b64url(pub.slice(1, 33)), y: b64url(pub.slice(33, 65)), ext: true };
+  const signer = await subtle().importKey('jwk', jwk, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
+  const head = b64url(enc.encode(JSON.stringify({ typ: 'JWT', alg: 'ES256' })));
+  const claims = b64url(enc.encode(JSON.stringify({ aud: new URL(endpoint).origin, exp: Math.floor(now / 1000) + 12 * 3600, sub: keys.subject })));
+  const signature = new Uint8Array(await subtle().sign({ name: 'ECDSA', hash: 'SHA-256' }, signer, enc.encode(head + '.' + claims)));
+  return 'vapid t=' + head + '.' + claims + '.' + b64url(signature) + ', k=' + keys.publicKey;
+}
+
+export type PushResult = { endpoint: string; status: number; gone: boolean };
+/** Sends one message. 404/410 mean the subscription is gone and should be deleted. */
+export async function sendPush(sub: PushSubscriptionKeys, message: unknown, keys: VapidKeys, fetcher: typeof fetch = fetch): Promise<PushResult> {
+  const url = new URL(sub.endpoint);
+  if (url.protocol !== 'https:') throw new RangeError('endpoint');
+  const body = await encryptPayload(sub, enc.encode(JSON.stringify(message)));
+  const response = await fetcher(url.href, { method: 'POST', redirect: 'error', headers: {
+    Authorization: await vapidAuthorization(url.href, keys), 'Content-Encoding': 'aes128gcm', 'Content-Type': 'application/octet-stream',
+    TTL: String(4 * 3600), Urgency: 'normal' }, body });
+  await response.body?.cancel();
+  return { endpoint: sub.endpoint, status: response.status, gone: response.status === 404 || response.status === 410 };
+}

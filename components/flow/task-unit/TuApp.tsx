@@ -1,4 +1,6 @@
 'use client';
+import type {PushCall} from './settings/push-client';
+import type {PushReply,PushRequest} from '../../../lib/flow/task-unit/server/push-handler';
 import { useCallback,useEffect, useRef, useState } from 'react';
 import {useAccountErasure} from './account/use-account-erasure';
 import {AccountRemovalResult,LegacyAccountTextExport} from './account/AccountDeletion';
@@ -184,6 +186,11 @@ export function TuApp({config,migration=false,flows=false,accountDeletion=false,
     const send=createTuEndpointTransport<{kind:'backup'}>('/api/alpha/tasks/backup',getAlphaBrowserClient(config).auth,owner,signal,()=>currentOwner.current===owner);
     return send({kind:'backup'});
   },[config,owner]);
+  const pushRequest=useCallback<PushCall>(async(body,signal)=>{
+    if(!config||!owner||currentOwner.current!==owner)throw Error('session-changed');
+    const send=createTuEndpointTransport<PushRequest>('/api/alpha/tasks/push',getAlphaBrowserClient(config).auth,owner,signal,()=>currentOwner.current===owner);
+    return await send(body) as PushReply;
+  },[config,owner]);
   const flowRequest=useCallback<FlowTransport>(async(body,signal)=>{
     if(!config||!owner||currentOwner.current!==owner)throw Error('session-changed');
     const request=createTuEndpointTransport<FlowRequest>('/api/alpha/flows',getAlphaBrowserClient(config).auth,owner,signal,()=>currentOwner.current===owner);
@@ -200,7 +207,7 @@ export function TuApp({config,migration=false,flows=false,accountDeletion=false,
     return <MigrationGate key={owner} owner={owner} transport={migrationTransport} backup={backup} preview={migrationPreview.on}/>;
   }
   if (!owner || screen.owner !== owner || screen.kind === 'loading') return <TuOpening signedIn={!!owner}/>;
-  if (screen.kind === 'ready') {const workspace=<TuToday key={owner} preview={screen.preview} erasure={accountDeletion&&config?{owner,store:screen.store,isCurrent:()=>currentOwner.current===owner,call:eraseRequest,commit:erasure.commit}:undefined} store={screen.store} owner={owner} backup={backup} migrationEntry={config?(settings)=><MigrationEntry owner={owner} transport={migrationTransport} settings={settings}/>:undefined} signOut={async()=>{
+  if (screen.kind === 'ready') {const workspace=<TuToday key={owner} preview={screen.preview} erasure={accountDeletion&&config?{owner,store:screen.store,isCurrent:()=>currentOwner.current===owner,call:eraseRequest,commit:erasure.commit}:undefined} store={screen.store} owner={owner} backup={backup} push={pushRequest} migrationEntry={config?(settings)=><MigrationEntry owner={owner} transport={migrationTransport} settings={settings}/>:undefined} signOut={async()=>{
     if(!config || currentOwner.current!==owner)throw Error('unsent');
     const result=await getAlphaBrowserClient(config).auth.signOut({scope:'local'});
     if(result.error)throw result.error;

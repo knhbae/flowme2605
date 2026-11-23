@@ -1,7 +1,8 @@
 type Route = { kind: 'rewrite'; pathname: string; migration?: true } |
   { kind: 'redirect'; pathname: string; status: 307 | 308; dropSearch?: true };
 
-const tuHomeKeys = new Set(['task', 'folderId', 'bench', 'legacyRead', 'migration', '_rsc']);
+// 'from': the morning summary notification opens /alpha?from=morning (step 1, 11/23).
+const tuHomeKeys = new Set(['task', 'folderId', 'bench', 'legacyRead', 'migration', 'from', '_rsc']);
 const archiveKeys = new Set(['view', 'doc', 'line']);
 const authResponseKeys = new Set(['code', 'sb_flow_id', 'access_token', 'refresh_token', 'token_hash',
   'provider_token', 'provider_refresh_token', 'id_token', 'error', 'error_code', 'error_description']);

@@ -1,0 +1,61 @@
+// FlowMe morning summary (NOTIFY-PLAN-DRAFT-20261123 §2, DECISIONS-NOW "알림"): title 1 line + body up to 2 lines,
+// no guilt words. Pure: shared by the morning-push Edge Function (Deno) and the unit tests (Node). No imports.
+
+/** One account's day, as flowme_private.tu_morning_rows_internal_v1 returns it. */
+export type MorningDay = {
+  /** Open root tasks on today (day unit) or due today, counted once. */
+  total: number;
+  /** Open root tasks due today. */
+  due: number;
+  /** Open root tasks on an earlier day (day unit). */
+  overdue: number;
+  /** The first task due today. */
+  firstDue: string | null;
+  /** The earliest task with a time today. */
+  firstTimed: { time: string; title: string } | null;
+  /** The first two titles of today's tasks, in day order. */
+  titles: string[];
+};
+export type MorningText = { title: string; body: string };
+
+const short = (text: string, max = 20) => {
+  const clean = text.replace(/\s+/g, ' ').trim();
+  return Array.from(clean).length > max ? Array.from(clean).slice(0, max - 1).join('') + '…' : clean;
+};
+const hhmm = (time: string) => time.slice(0, 5);
+
+/**
+ * null means "send nothing": a day with no task and no due date today, including a day with only overdue tasks
+ * (approved 11/23: overdue-only days are skipped).
+ */
+export function morningText(day: MorningDay): MorningText | null {
+  const total = Math.max(0, day.total | 0), due = Math.max(0, day.due | 0), overdue = Math.max(0, day.overdue | 0);
+  if (!total && !due) return null;
+  const title = total <= due
+    ? '오늘 마감 ' + due + '개'
+    : '오늘 할 일 ' + total + '개' + (due ? ' · 마감 ' + due + '개' : overdue ? ' · 지난 일 ' + overdue + '개' : '');
+  const lines: string[] = [];
+  let shown = 0;
+  if (due && day.firstDue) { lines.push('마감: ' + short(day.firstDue)); shown = 1; }
+  else if (day.firstTimed) { lines.push(hhmm(day.firstTimed.time) + ' ' + short(day.firstTimed.title)); shown = 1; }
+  else if (day.titles.length) { const two = day.titles.slice(0, 2); lines.push('오늘: ' + two.map(t => short(t, 14)).join(', ')); shown = two.length; }
+  const rest = Math.max(0, Math.max(total, due) - shown);
+  if (lines[0]?.startsWith('마감: ') && day.firstTimed && day.firstTimed.title !== day.firstDue) {
+    lines.push(hhmm(day.firstTimed.time) + ' ' + short(day.firstTimed.title) + (rest > 1 ? ' 외 ' + (rest - 1) + '개' : ''));
+  } else if (overdue && total > due) {
+    lines.push('지난 일 ' + overdue + '개는 열어서 천천히 골라요');
+  } else if (rest > 0) {
+    lines.push('그 밖에 ' + rest + '개');
+  }
+  return { title, body: lines.join('\n') };
+}
+
+/** 22:00–07:00 (Korea) never gets a scheduled morning summary. */
+export function quietHour(now: Date): boolean {
+  const hour = (now.getUTCHours() + 9) % 24;
+  return hour >= 22 || hour < 7;
+}
+/** The Korean calendar day of an instant, YYYY-MM-DD. */
+export function koreaDay(now: Date): string {
+  return new Date(now.getTime() + 9 * 3600_000).toISOString().slice(0, 10);
+}

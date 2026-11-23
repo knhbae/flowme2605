@@ -1,4 +1,6 @@
 'use client';
+import { useMorningArrival } from '../settings/morning-arrival';
+import type { PushCall } from '../settings/push-client';
 import { useWorkspaceTasks } from '../use-workspace-tasks';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { flushSync } from 'react-dom';
@@ -61,14 +63,14 @@ type Tab='today'|'calendar'|'folders';
 type Panel='overdue'|'week'|'month'|'other';
 type Pin={id:string;group:LineGroup;sort_key?:string};
 const tabs:Record<Tab,string>={today:'오늘',calendar:'캘린더',folders:'폴더'};
-type WorkspaceProps={preview?:boolean;erasure?:ErasureAccess;backup?:RequestBackup;migrationEntry?:(settings:boolean)=>React.ReactNode;store:TuStore;owner:string;signOut:()=>Promise<void>};
+type WorkspaceProps={preview?:boolean;erasure?:ErasureAccess;backup?:RequestBackup;push?:PushCall;migrationEntry?:(settings:boolean)=>React.ReactNode;store:TuStore;owner:string;signOut:()=>Promise<void>};
 type Sheet='search'|'completed'|'trash'|'account'|'erase'|'notifications'|'export';
 export function TuToday(props:WorkspaceProps) {
   const tree=<TaskActionsProvider store={props.store}><Workspace {...props}/></TaskActionsProvider>;
   // today-v4 is a test-account preview. Without the account flag the tree is exactly the default screen.
   return props.preview?<PreviewContext.Provider value={true}><div className={v4.root} data-tu-preview="today-v4">{tree}</div></PreviewContext.Provider>:tree;
 }
-function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=false}:WorkspaceProps) {
+function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=false,push}:WorkspaceProps) {
   const allTasks=useWorkspaceTasks(store);
   const flows=useFlows();
   const folders=useSyncExternalStore(store.subscribe,store.getFolders,store.getFolders);
@@ -125,6 +127,8 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
   const [editingSide,setEditingSide]=useState(false),[editingDrawer,setEditingDrawer]=useState(false);
   const [editingLongPeriod,setEditingLongPeriod]=useState(false);
   const app=useRef<HTMLElement>(null),view=useRef<HTMLDivElement>(null),initialized=useRef(false);
+  // Morning summary step 1: opened from the notification (/alpha?from=morning), due-today rows and 밀린 일 glow briefly.
+  useMorningArrival(preview,app,tasks.filter(task=>task.due_date===today && task.status==='open' && !task.deleted_at).map(task=>task.id));
   const [anchor,setAnchor]=useState(today);
   // today-v4: the list starts at today unless the person asked for an earlier day; midnight moves it on.
   const [v4Past,setV4Past]=useState<string|null>(null);
@@ -512,7 +516,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     {sheet==='export' && <ExportSheet {...{store,owner,today,backup}} initial={exportScope} openSave={()=>{setSheet(null);setSaveOpen(true);}} close={()=>setSheet(null)}/>}
     {sheet==='account' && <AccountSheet store={store} signOut={signOut} erase={erasure?()=>setSheet('erase'):undefined} close={()=>setSheet(null)}/>}
     {sheet==='erase'&&erasure&&<AccountDeletion access={erasure} backup={backup} today={today} close={()=>setSheet('account')}/>}
-    {sheet==='notifications' && <NotificationSettings store={store} owner={owner} day={today} rows={notificationRows} overdue={overdue.total} close={()=>setSheet(null)}
+    {sheet==='notifications' && <NotificationSettings store={store} owner={owner} push={push} day={today} rows={notificationRows} overdue={overdue.total} close={()=>setSheet(null)}
       open={item=>{setSheet(null);jump(item.targetDay);if(item.kind==='morning' && (preview || !desktop) && overdue.total)setPanel('overdue');
         if(item.taskId)highlightDailyTarget({kind:repeats.some(row=>row.id===item.taskId)?'repeat':'task',id:item.taskId,day:item.targetDay,unit:'day',folderId:null});
         else requestAnimationFrame(()=>{
