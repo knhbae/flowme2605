@@ -1,6 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { waitActive } from './push-client';
+
+test('old-screen sign-out unsubscribes this browser directly, without loading other code (QA e6f5d9a1)', () => {
+  const src = readFileSync(join(process.cwd(), 'components/flow/integrated-poc/AlphaAuthPanel.tsx'), 'utf8');
+  const signOut = src.slice(src.indexOf('async function signOut('), src.indexOf('auth/v1/logout?scope=local'));
+  assert.match(signOut, /navigator\.serviceWorker\?\.getRegistration\('\/alpha\/'\)\.then\(r => r\?\.pushManager\.getSubscription\(\)\)\.then\(s => s\?\.unsubscribe\(\)\)/);
+  assert.ok(!src.includes('push-client'), 'no import of the push code, static or lazy: the flag-off /alpha bundle stays free of it');
+});
 
 // A registration whose worker moves through its states, as the browser reports them.
 function registration(start: ServiceWorkerState | 'none', activeAtStart = false) {

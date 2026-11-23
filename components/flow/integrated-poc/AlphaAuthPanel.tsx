@@ -262,16 +262,10 @@ export function AlphaAuthPanel({ config, callback = false, loginOnly=false, writ
         logoutViewOwner.current = readAlphaLogoutViewOwner(localStorage, stored.data.session.user.id) ?? { ownerId: stored.data.session.user.id, documentIds: [] };
       if (!logoutViewOwner.current) logoutViewOwner.current = readAlphaLogoutViewOwner(localStorage);
       const tokenToRevoke = stored.data.session?.access_token ?? logoutToken.current;
-      // Morning summary (11/23): this browser stops receiving the account's pushes, as on the new screen's sign-out.
-      // Nothing happens when this browser never turned it on (no registration for /alpha/). The push code is loaded only
-      // then, so the old screen's bundle carries none of it (G-02).
-      if (tokenToRevoke && typeof navigator !== 'undefined' && navigator.serviceWorker) {
-        const registered = await navigator.serviceWorker.getRegistration('/alpha/').catch(() => undefined);
-        if (registered) {
-          const push = await import('../task-unit/settings/push-client').catch(() => null);
-          await push?.forgetDevice(push.tokenPushCall(tokenToRevoke)).catch(() => undefined);
-        }
-      }
+      // Morning summary (11/23): this browser stops receiving the account's pushes, directly here (no other code is
+      // loaded). The server row is left: the next send to the dead endpoint answers 410 and the server removes it.
+      // Nothing happens when this browser never turned it on.
+      await navigator.serviceWorker?.getRegistration('/alpha/').then(r => r?.pushManager.getSubscription()).then(s => s?.unsubscribe()).catch(() => false);
       if (tokenToRevoke && config) {
         // Revoke before SDK cleanup: this SDK also drops its local session on
         // a server 500, which would otherwise lose reload-safe retry credentials.
