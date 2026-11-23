@@ -14,9 +14,8 @@ import { anchorLineFor } from '../../../../lib/flow/task-unit/authoring/plan-doc
 import { buildPlanView } from '../../../../lib/flow/task-unit/authoring/plan-view';
 import { buildPreviewModel, cardLine } from '../../../../lib/flow/task-unit/authoring/preview/model';
 import type { PlanImport } from '../../../../lib/flow/task-unit/authoring/to-flow-draft';
-import { PlanPutError } from '../../../../lib/flow/task-unit/flow/plan-ops';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
-import { useFlows } from '../flows/FlowContext';
+import type { FlowAccess } from '../flows/FlowContext';
 import { useCompositionGuard } from './ime';
 import { PlanScreen, type SaveState, type WorkingPlan } from './PlanScreen';
 import { TextScreen } from './TextScreen';
@@ -68,10 +67,18 @@ const PUT_FAILED: Record<string, string> = {
   invalid: '계획을 넣지 못했어요. 글로 쓰기에서 내용을 확인해 주세요.',
 };
 
-export default function PlanAuthoring({ store, today, onClose }: { store: TuStore; today: string; onClose: () => void }) {
+/** After a put the screen shows "할 일 N개 넣었어요 · 되돌리기" in place of the button, one per example or draft. */
+export type PutDone = { key: string; count: number; firstOpId: string };
+
+/** PlanPutError's reason, read by shape: importing plan-ops here would put a first-load module in this lazy chunk. */
+function putReason(e: unknown): string | null {
+  const reason = e && typeof e === 'object' && 'reason' in e ? (e as { reason: unknown }).reason : null;
+  return typeof reason === 'string' && reason in PUT_FAILED ? reason : null;
+}
+
+export default function PlanAuthoring({ store, today, flows, onClose }: { store: TuStore; today: string; flows: FlowAccess | null; onClose: () => void }) {
   const rootRef = useRef<HTMLDivElement>(null);
   useCompositionGuard(rootRef);
-  const flows = useFlows();
   const deviceId = store.deviceId;
   const box = useMemo(() => draftBox(safeStorage(), deviceId), [deviceId]);
   const [stack, setStack] = useState<Screen[]>([{ kind: 'start' }]);
@@ -83,6 +90,10 @@ export default function PlanAuthoring({ store, today, onClose }: { store: TuStor
   const [toast, setToast] = useState<Toast | null>(null);
   const [putting, setPutting] = useState(false);
   const puttingRef = useRef(false);
+  const [done, setDone] = useState<PutDone[]>([]);
+  const doneRef = useRef<PutDone[]>([]);
+  /** A message to show once the browser's back step lands (one set before it would be cleared by the pop). */
+  const afterPop = useRef<Toast | null>(null);
   const [drafts, setDrafts] = useState<PlanDraft[]>(() => box.list());
   const screen = stack[stack.length - 1];
 
@@ -97,7 +108,8 @@ export default function PlanAuthoring({ store, today, onClose }: { store: TuStor
       const depth = (event.state as { flowmePlan?: number } | null)?.flowmePlan;
       if (!depth) closeRef.current();
       else setStack((prev) => (depth < prev.length ? prev.slice(0, depth) : prev));
-      setToast(null);
+      setToast(afterPop.current);
+      afterPop.current = null;
     };
     window.addEventListener('popstate', pop);
     return () => window.removeEventListener('popstate', pop);
@@ -183,8 +195,8 @@ export default function PlanAuthoring({ store, today, onClose }: { store: TuStor
     pending.current = null;
     box.remove(gone.id);
     setDrafts(box.list());
+    afterPop.current = { message: '쓰던 계획을 지웠어요.', undo: () => { box.save(gone); setDrafts(box.list()); setToast(null); } };
     back();
-    setToast({ message: '쓰던 계획을 지웠어요.', undo: () => { box.save(gone); setDrafts(box.list()); setToast(null); } });
   };
   const copy = async (text: string) => {
     const ok = await copyText(text);
@@ -198,21 +210,24 @@ export default function PlanAuthoring({ store, today, onClose }: { store: TuStor
   }, [toast]);
 
   // "내 달력에 넣기": one new folder with the plan's tasks and repeats, through the store like any edit. The draft stays.
-  const undoPut = async (firstOpId: string) => {
+  const setDoneList = (next: PutDone[]) => { doneRef.current = next; setDone(next); };
+  const undoPut = async (entry: PutDone) => {
     setToast(null);
-    if (!store.canUndoCommand({ firstOpId })) {
+    if (!store.canUndoCommand({ firstOpId: entry.firstOpId })) {
       setToast({ message: '그사이 넣은 할 일을 고쳐서 한 번에 되돌릴 수 없어요. 폴더에서 직접 지워 주세요.' });
       return;
     }
     try {
-      await store.undo({ firstOpId });
+      await store.undo({ firstOpId: entry.firstOpId });
+      setDoneList(doneRef.current.filter((d) => d !== entry));
       setToast({ message: '넣은 할 일을 모두 뺐어요.' });
     } catch {
       setToast({ message: '되돌리지 못했어요. 폴더에서 직접 지워 주세요.' });
     }
   };
-  const put = async (request: PlanImport) => {
-    if (puttingRef.current) return;
+  // One put per example or draft until it is undone: a second tap cannot run another put whose refusal would hide 되돌리기.
+  const put = async (key: string, request: PlanImport) => {
+    if (puttingRef.current || doneRef.current.some((d) => d.key === key)) return;
     if (!flows || store.readOnly) {
       setToast({ message: store.readOnly ? '지금은 읽기 전용이라 넣을 수 없어요.' : '지금은 넣을 수 없어요. 앱을 다시 열어 주세요.' });
       return;
@@ -221,13 +236,20 @@ export default function PlanAuthoring({ store, today, onClose }: { store: TuStor
     setPutting(true);
     try {
       const result = await flows.putPlan({ draft: request.draft, choice: request.choice, folderName: request.folderName, today });
-      setToast({ message: '할 일 ' + result.affected + '개 넣었어요.', undo: () => { void undoPut(result.firstOpId); } });
+      setDoneList([...doneRef.current.filter((d) => d.key !== key), { key, count: result.affected, firstOpId: result.firstOpId }]);
+      setToast(null);
     } catch (e) {
-      setToast({ message: e instanceof PlanPutError ? PUT_FAILED[e.reason] ?? PUT_FAILED.invalid : '넣지 못했어요. 잠시 뒤 다시 해 주세요.' });
+      const reason = putReason(e);
+      setToast({ message: reason ? PUT_FAILED[reason] : '넣지 못했어요. 잠시 뒤 다시 해 주세요.' });
     } finally {
       puttingRef.current = false;
       setPutting(false);
     }
+  };
+
+  const doneFor = (key: string) => {
+    const d = done.find((x) => x.key === key);
+    return d ? { count: d.count, undo: () => { void undoPut(d); } } : null;
   };
 
   let content: ReactNode;
@@ -240,11 +262,11 @@ export default function PlanAuthoring({ store, today, onClose }: { store: TuStor
     content = item && work ? <PlanScreen key={'ex-' + screen.id} mode="example" example={item} plan={work} today={today}
       onChange={(next) => setExamples((prev) => ({ ...prev, [screen.id]: next }))} onBack={back} toast={showToast}
       onEditExample={() => editExample(screen.id)} onCopy={() => copy(work.text)} inserting={putting}
-      onInsert={(request) => { void put(request); }} /> : null;
+      done={doneFor('ex:' + screen.id)} onInsert={(request) => { void put('ex:' + screen.id, request); }} /> : null;
   } else if (screen.kind === 'edit' && draft) {
     content = <PlanScreen key={'ed-' + draft.id} mode="edit" plan={draft} today={today} saveState={saveState} onChange={updateDraft}
       onBack={back} toast={showToast} onText={(paste) => push({ kind: 'text', paste })} onCopy={() => copy(draft.text)}
-      onRemove={removeDraft} inserting={putting} onInsert={(request) => { flush(); void put(request); }} />;
+      onRemove={removeDraft} inserting={putting} done={doneFor('ed:' + draft.id)} onInsert={(request) => { flush(); void put('ed:' + draft.id, request); }} />;
   } else if (screen.kind === 'text' && draft) {
     content = <TextScreen key={'tx-' + draft.id} text={draft.text} paste={screen.paste} saveState={saveState}
       onChange={(text) => updateDraft({ text, anchorDate: draft.anchorDate, on: draft.on, picks: draft.picks })} onDone={back} />;

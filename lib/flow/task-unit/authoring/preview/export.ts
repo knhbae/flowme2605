@@ -73,7 +73,9 @@ export function durationMinutes(value: string): number | null {
 function timedSpan(it: PreviewItem): { start: number; end: number } | null {
   if (!isTimed(it)) return null;
   const start = it.time!.startMin!;
-  const end = it.time!.endMin !== null && it.time!.endMin > start ? it.time!.endMin : Math.min(24 * 60, start + (durationMinutes(it.duration) ?? 30));
+  // An end earlier than the start is the next day (23:30~01:00 ends at 01:00 the next morning).
+  const endMin = it.time!.endMin;
+  const end = endMin !== null && endMin !== start ? (endMin > start ? endMin : endMin + 24 * 60) : start + (durationMinutes(it.duration) ?? 30);
   return { start, end };
 }
 
@@ -95,18 +97,16 @@ const stepMonth = ({ y, m }: MonthKey, by: number): MonthKey => {
 };
 const monthLabel = ({ y, m }: MonthKey) => y + '년 ' + m + '월';
 
-function periodItems(model: PreviewModel): PreviewItem[] {
-  const out: PreviewItem[] = [];
-  for (const o of model.occurrences) if (o.period && o.item.period && !out.includes(o.item)) out.push(o.item);
-  return out;
-}
-const pointOccurrences = (model: PreviewModel) => model.occurrences.filter((o) => !(o.period && o.item.period));
+/** A span on the calendar: a period task, or one week of a 매주 안에 task. */
+type Span = { item: PreviewItem; start: string; end: string };
+const periodSpans = (model: PreviewModel): Span[] => model.occurrences.filter((o) => o.period).map((o) => ({ item: o.item, start: o.date, end: o.end }));
+const pointOccurrences = (model: PreviewModel) => model.occurrences.filter((o) => !o.period);
 
 /** Entries between two days, both ends counted: point occurrences in it plus period tasks that overlap it. */
 function countBetween(model: PreviewModel, from: string, to: string): number {
   let n = 0;
   for (const o of pointOccurrences(model)) if (o.date >= from && o.date <= to) n++;
-  for (const it of periodItems(model)) if (it.period!.start <= to && it.period!.end >= from) n++;
+  for (const sp of periodSpans(model)) if (sp.start <= to && sp.end >= from) n++;
   return n;
 }
 
@@ -127,7 +127,7 @@ export function calendarMonths(model: PreviewModel, current: MonthKey = defaultM
     if (cmp(k, min) < 0) min = k;
     if (cmp(k, max) > 0) max = k;
   };
-  for (const o of model.occurrences) { widen(o.date); if (o.item.period) widen(o.item.period.end); }
+  for (const o of model.occurrences) { widen(o.date); widen(o.end); }
   const out: MonthOption[] = [];
   for (let k = min, i = 0; i < 18; i++, k = stepMonth(k, 1)) {
     const count = countBetween(model, firstOfMonth(k.y, k.m), lastOfMonth(k.y, k.m));
@@ -169,9 +169,9 @@ export type MonthGrid = {
 
 const AGENDA_MAX = 12;
 
-function agendaOf(model: PreviewModel, periods: PreviewItem[], points: { date: string; item: PreviewItem }[], sort: boolean): Pick<MonthGrid, 'agenda' | 'moreText'> {
+function agendaOf(model: PreviewModel, periods: Span[], points: { date: string; item: PreviewItem }[], sort: boolean): Pick<MonthGrid, 'agenda' | 'moreText'> {
   const all: (AgendaEntry & { at: string })[] = [
-    ...periods.map((it) => ({ id: it.id + ':p', period: true, meta: periodAgendaText(it, model), title: it.title, at: it.period!.start })),
+    ...periods.map((sp) => ({ id: sp.item.id + ':p:' + sp.start, period: true, meta: periodAgendaText(sp.item, model, sp), title: sp.item.title, at: sp.start })),
     ...points.map((o) => ({ id: o.item.id + ':' + o.date, period: false, meta: pointDateText(o.date, model) + ' · ' + (timeLabel(o.item) || '하루 종일'), title: o.item.title, at: o.date })),
   ];
   if (sort) all.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : 0));
@@ -195,16 +195,16 @@ export function monthGrid(model: PreviewModel, month: MonthKey = defaultMonth(mo
     list.push(o);
     byDay.set(o.date, list);
   }
-  const periods = periodItems(model).filter((it) => it.period!.start <= last && it.period!.end >= first);
+  const periods = periodSpans(model).filter((sp) => sp.start <= last && sp.end >= first);
 
   const cells: MonthCell[] = [];
   for (let i = 0; i < total; i++) {
     const date = addDays(gridStart, i);
     const col = i % 7;
     const points = (byDay.get(date) ?? []).length;
-    const covering = periods.filter((it) => date >= it.period!.start && date <= it.period!.end);
+    const covering = periods.filter((sp) => date >= sp.start && date <= sp.end);
     const band = covering.length
-      ? { start: col === 0 || covering.some((it) => it.period!.start === date), end: col === 6 || covering.some((it) => it.period!.end === date) }
+      ? { start: col === 0 || covering.some((sp) => sp.start === date), end: col === 6 || covering.some((sp) => sp.end === date) }
       : null;
     const n = points + covering.length;
     cells.push({
@@ -217,7 +217,7 @@ export function monthGrid(model: PreviewModel, month: MonthKey = defaultMonth(mo
   let agenda: Pick<MonthGrid, 'agenda' | 'moreText'> | null = null;
   if (selected) {
     const dayPoints = byDay.get(selected) ?? [];
-    const dayPeriods = periods.filter((it) => selected >= it.period!.start && selected <= it.period!.end);
+    const dayPeriods = periods.filter((sp) => selected >= sp.start && selected <= sp.end);
     if (dayPoints.length || dayPeriods.length) agenda = agendaOf(model, dayPeriods, dayPoints, false);
   }
   agenda = agenda ?? agendaOf(model, periods, monthPoints, true);
@@ -256,7 +256,7 @@ export function calendarWeeks(model: PreviewModel, current: string = defaultWeek
   for (const o of model.occurrences) {
     if (o.date < min) min = o.date;
     if (o.date > max) max = o.date;
-    if (o.item.period && o.item.period.end > max) max = o.item.period.end;
+    if (o.end > max) max = o.end;
   }
   const end = mondayOf(max);
   const out: WeekOption[] = [];
@@ -297,7 +297,7 @@ export const HOUR_REM = 2.5;
 /** The week timetable (mockup renderCalendarPreviewHtml, week view). */
 export function weekGrid(model: PreviewModel, monday: string = defaultWeek(model)): WeekGrid {
   const sunday = addDays(monday, 6);
-  const periods = periodItems(model).filter((it) => it.period!.start <= sunday && it.period!.end >= monday);
+  const periods = periodSpans(model).filter((sp) => sp.start <= sunday && sp.end >= monday);
   const points = pointOccurrences(model).filter((o) => o.date >= monday && o.date <= sunday);
   const days: WeekGrid['days'] = [];
   const allDay: string[][] = [];
@@ -309,7 +309,7 @@ export function weekGrid(model: PreviewModel, monday: string = defaultWeek(model
     const ad: string[] = [];
     const tm: (typeof timed)[number] = [];
     for (const o of list) {
-      const span = timedSpan(o.item);
+      const whole = timedSpan(o.item), span = whole && { start: whole.start, end: Math.min(whole.end, 24 * 60) }; // past midnight: cut at 24:00 on this grid
       if (span) {
         any = true;
         minM = Math.min(minM, span.start);
@@ -337,7 +337,7 @@ export function weekGrid(model: PreviewModel, monday: string = defaultWeek(model
     title: weekRangeLabel(monday),
     countText: '이 주 일정 ' + (points.length + periods.length) + '건',
     periodLabel: '이번 주 안에',
-    periods: periods.map((it) => it.title + ' (' + rangeText(it.period!.start, it.period!.end, model.kind) + ')'),
+    periods: periods.map((sp) => sp.item.title + ' (' + rangeText(sp.start, sp.end, model.kind) + ')'),
     days,
     allDay: allDay.some((l) => l.length) ? allDay : null,
     hours,

@@ -94,28 +94,30 @@ test('a plan in order only is laid one a day from today and says so', () => {
   assert.ok(unfold(ics).includes('DTSTART;VALUE=DATE:20261130'));
 });
 
-test('walk3: 18 days, weekly RRULE with COUNT, a week timetable', () => {
+test('walk3 (주 3회, no days): one 매주 안에 week a week as stored, all-day weekly events, the time in the note', () => {
   const m = modelOf('v6-walk3');
-  assert.equal(m.occurrences.length, 18);
-  assert.equal(m.hasTimed, true);
+  assert.equal(m.occurrences.length, 6);
+  assert.ok(m.occurrences.every((o) => o.period));
+  assert.equal(m.hasTimed, false);
   const evs = events(buildIcs(m, STAMP));
   assert.equal(evs.length, 3);
   for (const ev of evs) {
-    const rr = ev.find((l) => l.startsWith('RRULE:'));
-    assert.match(rr ?? '', /^RRULE:FREQ=WEEKLY;BYDAY=[A-Z,]+;COUNT=\d+$/);
-    assert.ok(ev.some((l) => l.startsWith('DTSTART;TZID=Asia/Seoul:')));
+    assert.ok(ev.includes('RRULE:FREQ=WEEKLY;COUNT=2'));
+    assert.ok(ev.some((l) => l.startsWith('DTSTART;VALUE=DATE:')));
+    assert.ok(ev.some((l) => /^DESCRIPTION:.*시각: /.test(l)));
   }
-  const total = evs.reduce((n, ev) => n + Number(/COUNT=(\d+)/.exec(ev.find((l) => l.startsWith('RRULE:'))!)![1]), 0);
-  assert.equal(total, 18);
+  const mg = monthGrid(m, { y: 2026, m: 12 });
+  assert.ok(mg.cells.filter((c) => c.inMonth && c.band).length >= 28, 'week bands across December');
+});
 
+test('talk: a week timetable with time bars inside the track', () => {
+  const m = modelOf('v6-talk');
+  assert.equal(m.hasTimed, true);
   const wk = weekGrid(m);
-  assert.equal(wk.title, '11/30(월)~12/6(일)');
-  assert.equal(wk.countText, '이 주 일정 3건');
-  assert.equal(wk.days[0].label, '월 11/30');
-  assert.equal(wk.bars.flat().length, 3);
+  assert.ok(wk.bars.flat().length >= 1);
   assert.ok(wk.hours.length >= 5);
   assert.ok(wk.bars.flat().every((b) => b.topRem >= 0 && b.topRem + b.heightRem <= wk.trackRem));
-  assert.ok(calendarWeeks(m).length >= 6);
+  assert.ok(calendarWeeks(m).length >= 4);
 });
 
 test('talk .ics: a TZID timed event with LOCATION and VALARM; CRLF, folded at 75 octets, stable UIDs', () => {
@@ -170,7 +172,7 @@ test('csv: BOM, CRLF, empty columns dropped, ISO dates, 단계 column', () => {
   assert.equal(rows[rows.length - 1], '');
   assert.ok(rows[1].includes('2026-12-01~2026-12-31'));
   const walk = buildCsv(modelOf('v6-walk3')).slice(1).split('\r\n')[0];
-  assert.equal(walk, '단계,할 일,날짜,시각,준비물,메모');
+  assert.equal(walk, '단계,할 일,날짜,준비물,메모');
   assert.equal(csvCell('a,b'), '"a,b"');
   assert.equal(csvCell('say "hi"'), '"say ""hi"""');
   assert.equal(csvCell('=SUM(A1)'), "'=SUM(A1)");
