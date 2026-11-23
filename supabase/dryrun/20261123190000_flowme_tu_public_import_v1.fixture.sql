@@ -3,6 +3,8 @@
 -- current version, explicit current and previous version, unknown Flow, withdrawn and draft-only Flows, and a counter
 -- that skips the author, counts an account once, skips an undone import and hides fewer than 3 from anon.
 -- Expected end: ERROR:  FIXTURE_OK. Nothing is kept either way.
+-- Refuses before any write unless the session says it is a disposable database (Codex r2): the local runner sets
+-- flowme.fixture_db=yes for this one session (PGOPTIONS); nothing sets it on the real database.
 begin;
 set local lock_timeout='3s';
 set local statement_timeout='60s';
@@ -15,6 +17,9 @@ declare
  f4 text:='flow-'||gen_random_uuid(); v5 text:='fver-'||gen_random_uuid();
  got jsonb; n integer;
 begin
+ if current_setting('flowme.fixture_db',true) is distinct from 'yes' then
+  raise exception 'FIXTURE_REFUSED: not marked as a disposable database (flowme.fixture_db=yes); nothing was written';
+ end if;
  insert into auth.users(id) values(a),(o1),(o2),(o3),(o4);
  insert into flowme_private.tu_accounts_v1(owner_id,state,epoch,seq) select x,'moved',1,1 from unnest(array[a,o1,o2,o3,o4]) x;
  insert into flowme_private.tu_flows_v1(owner_id,id,source_folder_id,current_version_id,archived,seq,created_at,updated_at) values

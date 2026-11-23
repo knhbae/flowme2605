@@ -66,6 +66,21 @@ test('a "mine" source never carries a hidden name or address into a saved or pub
   run(a,{kind:'flow.publish',flowId,base:save.flows[0].seq,confirmed:true});
   assert.deepEqual(db.publishedFlow(flowId)!.source,kept);
 });
+test('Codex r2: the source kind is one of three strings on input, and a stored draft is checked again before it goes public',async()=>{
+  const {validDraft}=await import('./flow-wire');const {cleanSource}=await import('../flow/source');const {planFlow}=await import('./flow-plan');
+  const leftover={label:'숨은 이름',url:'https://left.example/over'};
+  for(const kind of [['mine'],{toString:()=>'mine'},7,null,'MINE','mine ','other'])
+    assert.equal(validDraft({...draft,source:{kind,...leftover}}),false,JSON.stringify(kind));
+  for(const kind of ['mine','official','permission'])assert.ok(validDraft({...draft,source:{kind,...leftover}}),kind);
+  // Whatever slips in, only official/permission keep a name and an address.
+  for(const kind of [['mine'],7,'MINE','mine'])assert.deepEqual(cleanSource({kind,...leftover} as never),{kind:'mine',label:'',url:''});
+  const {db,run,created,flowId}=fixture();
+  const s=db.flowSnapshot(a),bad=structuredClone(s);
+  for(const v of bad.versions)if(v.flow_id===flowId&&v.status==='draft')(v.source as {kind:unknown}).kind=['mine'];
+  assert.throws(()=>planFlow(bad,{kind:'flow.publish',flowId,base:created.flows[0].seq,confirmed:true,requestId:randomUUID(),epoch:1},null,stamp),/source-required/);
+  run(a,{kind:'flow.publish',flowId,base:created.flows[0].seq,confirmed:true});
+  assert.equal(db.publishedFlow(flowId)!.source.kind,'mine','an ordinary stored draft still publishes');
+});
 test('reanchor and resume preserve active periods for tasks and repeats, and push-all keeps week/month units',()=>{
   const step=(id:string,unit:'week'|'month',repeat:FlowStep['repeat']=null)=>({...when(0),id,title:id,when:{unit,offset:0},time:null,repeat});
   const definition:FlowDraft={...draft,anchor:'first',steps:[when(0),step('week','week'),step('month','month'),

@@ -103,5 +103,10 @@ test('success paths are checked on synthetic rows for a disposable database only
     'withdrawn Flow answered','draft-only Flow answered','expected 3 (author skipped, one account once, undone skipped)',
     'fewer than 3 importers reached anon','private exact count lost','withdrawing did not close the Flow','ext or owner id in the public answer'])
     assert.ok(fx.includes(check),check);
+  // Codex r2: the disposable-database mark is checked before the first write, so a run on the real database writes nothing.
+  const guard=fx.indexOf("if current_setting('flowme.fixture_db',true) is distinct from 'yes' then"),firstWrite=fx.search(/insert into|update |delete from/i);
+  assert.ok(guard>0&&firstWrite>guard,'mark check comes before the first write');
+  assert.match(fx.slice(guard,firstWrite),/raise exception 'FIXTURE_REFUSED: [^']*';\s*end if;/);
+  assert.doesNotMatch(fx,/set_config\('flowme\.fixture_db'|set (local )?flowme\.fixture_db/i,'the file never marks itself');
   assert.match(read('approval/step6-close-public-read.sql'),/revoke execute on function public\.flowme_tu_flow_importers_v1\(text\) from anon;/,'the emergency close also closes the count');
 });

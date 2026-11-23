@@ -4,7 +4,7 @@ import type {FlowWrite} from '../flow/api';
 import type {FlowDraft,FlowPublic} from '../flow/types';
 import {blankRows,demand,type Plan,type Snapshot,type Version} from './flow-state';
 import {createImport,editImport} from './flow-import';
-import {cleanSource} from '../flow/source';
+import {cleanSource,isSourceKind} from '../flow/source';
 
 export function planFlow(s:Snapshot,r:FlowWrite,published:FlowPublic|null,now=Date.now()):Plan{
   demand(s.state==='moved','not-enabled');demand(s.epoch===r.epoch,'epoch-mismatch');
@@ -50,6 +50,9 @@ export function planFlow(s:Snapshot,r:FlowWrite,published:FlowPublic|null,now=Da
     if(r.kind==='draft.discard'){p.removedDrafts.push(draft.id);if(!h.current_version_id)h.archived=true;}
     else if(r.kind==='draft.save')save(r.draft,draft);
     else{
+      // Codex r2: a stored draft is checked like new input before it can go public; cleanSource below then drops any
+      // name or address its kind does not show.
+      demand(isSourceKind(draft.source?.kind),'source-required');
       demand(r.kind==='flow.publish'&&r.confirmed&&draft.title.trim()&&draft.steps.length&&draft.steps.every(s=>s.title.trim())&&
         (draft.source.kind==='mine'||draft.source.label.trim()&&draft.source.url.trim()),'source-required');
       demand(draft.steps.every(step=>!step.repeat||step.when.unit!=='none'),'invalid-step');
