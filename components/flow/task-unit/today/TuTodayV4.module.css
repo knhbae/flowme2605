@@ -16,9 +16,9 @@
 }
 @media (prefers-color-scheme: dark) {
   .root {
-    --v4-bg: #111413; --v4-ink: #e7ecea; --v4-ink2: #a2adaa; --v4-ink3: #75807d;
+    --v4-bg: #111413; --v4-ink: #e7ecea; --v4-ink2: #a2adaa; --v4-ink3: #8f9a97; /* review 11/23: at least #8B949E */
     --v4-acc: #3fb6a8; --v4-accd: #8fdcd1; --v4-accbg: #173733; --v4-tint: #15201e; --v4-onacc: #06201d;
-    --v4-line: #232a28; --v4-field: #1b2220; --v4-cbb: #4f5956; --v4-more: #5d6865; --v4-press: #1a211f;
+    --v4-line: #232a28; --v4-field: #1b2220; --v4-cbb: #4f5956; --v4-more: #7d8885; --v4-press: #1a211f;
     --v4-late: #e7b866; --v4-latebg: #33291a; --v4-red: #ff8a7a; --v4-redbg: #3a1d1a; --v4-sat: #7fb0e6; --v4-sun: #ef8a8f;
     --v4-shadow: rgb(0 0 0 / 45%); --v4-sheet: #1a201f; --v4-sheetfield: #262f2d; --v4-scrim: rgb(0 0 0 / 55%);
     color-scheme: dark;

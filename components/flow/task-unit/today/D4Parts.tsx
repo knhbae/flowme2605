@@ -102,11 +102,12 @@ export function TopMenu({ store, close, showDone, setShowDone, doneCount, pc, ti
   titleOf: () => string | null;
 }) {
   const last = titleOf(), can = !store.readOnly && last !== null;
+  // Review 11/23: the menu is 보기; 되돌리기 is its first row (still findable after the 5 s notice is gone).
   const undoRow = <button type="button" className={d4.item} disabled={!can} data-v4-undo-last="" onClick={() => { close(); void store.undo(); }}>
     <span>최근 변경 되돌리기{last ? ' · ' + last : ''}</span>{can ? pc && <span className={d4.meta}>Ctrl+Z</span> : <span className={d4.meta}>변경 없음</span>}</button>;
   const doneRow = <button type="button" className={d4.item} aria-pressed={showDone} data-v4-show-done="" onClick={() => { setShowDone(!showDone); close(); }}>
     <span>끝낸 일 보기 · {doneCount}개</span>{showDone && <span className={d4.meta}>✓ 켜짐</span>}</button>;
-  return <D4Sheet title="보기·되돌리기" close={close}>{can ? <>{undoRow}<div className={d4.divider} />{doneRow}</> : <>{doneRow}<div className={d4.divider} />{undoRow}</>}</D4Sheet>;
+  return <D4Sheet title="보기" close={close}>{undoRow}<div className={d4.divider} />{doneRow}</D4Sheet>;
 }
 
 /**
@@ -141,4 +142,37 @@ export function FolderMoveSheet({ store, folderTitle, day, ids, close }: { store
     <QuickDayList today={today} skip={day} count={chosen.length} verb="로 옮기기" pick={to => void move(to)} />
     {error && <p role="alert" className={d4.error}>{error}</p>}
   </D4Sheet>;
+}
+
+/** Review 11/23: a folder subtitle (▾) opens this: N건 옮기기 when two or more are open, and 폴더 열기. */
+export function FolderHeadMenu({ folderTitle, day, count, move, open, close }: { folderTitle: string; day: string | null; count: number; move: () => void; open: () => void; close: () => void }) {
+  return <D4Sheet title={folderTitle + (day ? ' · ' + monthDay(day) : '')} close={close}>
+    {count >= 2 && <button type="button" className={d4.item} data-v4-folder-move="" onClick={move}><span>{count}건 옮기기</span><span className={d4.meta}>날짜 고르기 ›</span></button>}
+    <button type="button" className={d4.item} data-v4-folder-open="" onClick={open}><span>폴더 열기</span><span className={d4.meta}>›</span></button>
+  </D4Sheet>;
+}
+
+/**
+ * Review 11/23 (tablet/PC): another day picked on the right calendar is listed under it, in the same ○ rows as the list
+ * (tick, title → 자세히, ⋯ menu). Today is not repeated here (it is the list in the middle). Writing goes through + 할 일.
+ */
+export function SideDayList({ store, day, today, lines, repeats, folderTitle, openMenu, openDetail }: {
+  store: TuStore; day: string; today: string; lines: readonly { task: { id: string; title: string; status: string; folder_id: string | null } }[];
+  repeats: React.ReactNode; folderTitle: (id: string) => string | null; openMenu: (id: string) => void; openDetail: (id: string) => void;
+}) {
+  const groups = new Map<string | null, typeof lines[number][]>();
+  for (const l of lines) { const k = l.task.folder_id; groups.set(k, [...(groups.get(k) ?? []), l]); }
+  const ordered = [...groups.entries()].sort(([a], [b]) => (a === null ? -1 : b === null ? 1 : 0));
+  const open = lines.filter(l => l.task.status === 'open').length;
+  const row = ({ task }: typeof lines[number]) => <div key={task.id} className={d4.sideRow} data-v4-side-line={task.id} data-done={task.status === 'done' || undefined}>
+    <button type="button" className={d4.sideCheck} aria-label={task.status === 'done' ? '끝냄 취소' : '끝냄'} aria-pressed={task.status === 'done'} disabled={store.readOnly}
+      onClick={() => void store.setDone(task.id, task.status !== 'done', localToday())}><span aria-hidden="true">{task.status === 'done' ? '✓' : ''}</span></button>
+    <button type="button" className={d4.sideTitle} onClick={() => openDetail(task.id)}>{task.title || '제목 없음'}</button>
+    <button type="button" className={d4.sideMore} aria-label="할 일 메뉴" disabled={store.readOnly} onClick={() => openMenu(task.id)}>⋯</button></div>;
+  return <section className={d4.sideDay} aria-label={monthDay(day) + ' 할 일'} data-v4-side-day={day}>
+    <h3 className={d4.sideHead}><span>{monthDay(day)} ({'월화수목금토일'[weekday(day) - 1]})</span><span className={d4.meta}>{open ? open + '개' : ''}</span></h3>
+    {!lines.length && !repeats && <p className={d4.sideEmpty}>예정 없음 · 위 + 할 일로 이 날에 쓸 수 있어요</p>}
+    {ordered.map(([k, ls]) => <div key={k ?? 'none'}>{k && <div className={d4.sideFolder}>{folderTitle(k) ?? ''}</div>}{ls.map(row)}</div>)}
+    {repeats}
+  </section>;
 }

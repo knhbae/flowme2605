@@ -76,7 +76,6 @@
 
 /* ---------- top bar: 오늘 11월 23일 월 · + 할 일 · 보기·되돌리기; 밀린 일 and old-screen lines as quiet links ---------- */
 .top > div:first-child { flex-wrap: wrap; row-gap: 0; }
-.subdate { font-size: 15px; font-weight: 500; color: var(--v4-ink2); white-space: nowrap; }
 .links { display: flex; flex-wrap: wrap; align-items: center; column-gap: 16px; min-height: 36px; }
 .link { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 2px; background: none; font-size: 14px;
   color: var(--v4-ink2); text-decoration: none; white-space: nowrap; }
@@ -101,21 +100,35 @@
 .emptyNote { margin-inline-start: auto; padding-inline-start: 8px; font-size: 13px; font-weight: 400; color: var(--v4-ink3); white-space: nowrap; }
 
 /* ---------- day block: N건 옮기기, today's repeats, "M/D에서 옮김" ---------- */
-:global(section[data-tu-folder] [data-tu-folder-target]) button.folderMove.folderMove { margin-inline-start: auto; min-height: 44px; padding: 0 8px;
-  font-size: 13px; font-weight: 500; color: var(--v4-accd); }
-.repeatSec { margin: 10px 0 0; padding-top: 2px; border-top: 1px solid var(--v4-line); }
-.repeatLabel { display: flex; align-items: center; gap: 6px; min-height: 34px; padding-inline: 16px; font-size: 13px; font-weight: 600; color: var(--v4-ink2); }
 .movedFrom { font-size: 12px; color: var(--v4-ink3); }
 .ask { gap: 4px; }
 
 /* Phone: the whole top row fits 390px (오늘 · date · ✓ · + 할 일 · 보기·되돌리기); it wraps only with big text. */
 :global([data-v4-layout="phone"]) .top > div:first-child { gap: 4px; }
 :global([data-v4-layout="phone"]) .title.title { font-size: 23px; }
-:global([data-v4-layout="phone"]) .subdate { font-size: 13.5px; margin-inline-start: 2px; }
 :global([data-v4-layout="phone"]) .add.add { margin-inline-start: 2px; padding: 0 12px; }
 :global([data-v4-layout="phone"]) .menuBtn.menuBtn { padding: 0 0 0 6px; font-size: 13.5px; }
-/* Today's repeats: no "반복" tag inside their own group. */
-.repeatSec :global([data-tu-repeat]) span[class*="tag"]:first-of-type { display: none; }
-/* Today's repeat rows share the task rows' circle column; the label lines up with the folder subtitles. */
-.repeatSec :global([data-tu-repeat]) { padding-inline-start: 7px; }
-.repeatSec > .repeatLabel { padding-inline: 6px 16px; }
+
+/* ---------- review 11/23 ---------- */
+/* A folder subtitle is a button with a small ▾ (its menu holds N건 옮기기 and 폴더 열기). */
+.folderHead { display: inline-flex; align-items: center; gap: 4px; min-height: 44px; padding: 0 8px 0 0; background: none; font: inherit; color: inherit; }
+.caret { font-size: 11px; color: var(--v4-ink3); }
+/* Today's repeats: one folded "반복 N" row at the bottom of today; open, its rows share the task rows' circle column. */
+.repeatFold { margin: 6px 0 0; }
+.repeatFoldRow { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 0 12px 0 6px; background: none; font-size: 14px; color: var(--v4-ink2); text-align: start; }
+.repeatFoldRow > span:nth-child(2) { flex: 1; }
+.repeatFold :global([data-tu-repeat]) { padding-inline-start: 7px; }
+.repeatFold :global([data-tu-repeat]) span[class*="tag"]:first-of-type { display: none; }
+/* Tablet/PC: another day picked on the right calendar, listed under it in the same ○ rows. */
+.sideDay { margin: 8px 0 0; padding: 4px 4px 12px; border-top: 1px solid var(--v4-line); }
+.sideHead { display: flex; align-items: baseline; gap: 8px; margin: 0; padding: 10px 8px 4px; font-size: 16px; font-weight: 800; color: var(--v4-ink); }
+.sideHead > span:first-child { flex: 1; }
+.sideFolder { padding: 8px 8px 2px; font-size: 13px; font-weight: 600; color: var(--v4-ink2); }
+.sideRow { display: flex; align-items: center; gap: 2px; min-height: 46px; }
+.sideCheck { flex: none; display: grid; place-items: center; width: 44px; height: 44px; background: none; }
+.sideCheck > span { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; border: 1.5px solid var(--v4-cbb); font-size: 12px; color: var(--v4-onacc); }
+.sideCheck[aria-pressed="true"] > span { background: var(--v4-acc); border-color: transparent; }
+.sideTitle { flex: 1; min-width: 0; min-height: 44px; padding: 0 4px; background: none; text-align: start; font-size: 16px; color: var(--v4-ink); overflow-wrap: anywhere; }
+.sideRow[data-done] .sideTitle { color: var(--v4-ink3); text-decoration: line-through; }
+.sideMore { flex: none; width: 44px; min-height: 44px; background: none; color: var(--v4-more); font-size: 18px; }
+.sideEmpty { margin: 6px 8px; font-size: 14px; color: var(--v4-ink3); }
