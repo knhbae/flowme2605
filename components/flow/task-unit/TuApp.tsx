@@ -216,7 +216,7 @@ export function TuApp({config,migration=false,flows=false,accountDeletion=false,
     return <MigrationGate key={owner} owner={owner} transport={migrationTransport} backup={backup} preview={migrationPreview.on}/>;
   }
   if (!owner || screen.owner !== owner || screen.kind === 'loading') return <TuOpening signedIn={!!owner}/>;
-  if (screen.kind === 'ready') {const workspace=<TuToday key={owner} preview={screen.preview} erasure={accountDeletion&&config?{owner,store:screen.store,isCurrent:()=>currentOwner.current===owner,call:eraseRequest,commit:erasure.commit}:undefined} store={screen.store} owner={owner} backup={backup} push={pushRequest} migrationEntry={config?(settings)=><MigrationEntry owner={owner} transport={migrationTransport} settings={settings}/>:undefined} signOut={async()=>{
+  if (screen.kind === 'ready') {const workspace=<TuToday key={owner} preview={screen.preview} erasure={accountDeletion&&config?{owner,store:screen.store,isCurrent:()=>currentOwner.current===owner,call:eraseRequest,commit:erasure.commit}:undefined} store={screen.store} owner={owner} backup={backup} push={pushRequest} migrationEntry={config?(settings,onLink)=><MigrationEntry owner={owner} transport={migrationTransport} settings={settings} onLink={onLink}/>:undefined} signOut={async()=>{
     if(!config || currentOwner.current!==owner)throw Error('unsent');
     // Morning summary: this browser stops receiving this account's pushes (preview accounts; nothing if never turned on).
     if(screen.preview)await forgetDevice(pushRequest).catch(()=>undefined);

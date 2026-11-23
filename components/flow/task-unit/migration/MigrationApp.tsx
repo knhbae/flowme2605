@@ -127,7 +127,9 @@ export function MigrationWorkspace({client,owner,backup,preview=false}:{client:M
       {preview&&canReturn&&view!=='return'&&<p className="tuV4ReturnLine"><button type="button" onClick={()=>setView('return')}>옛 화면으로 돌아가기 · {returnDate(page.info)}까지</button></p>}</>}
     {page.kind==='failed'&&<a href="/alpha">FlowMe로 돌아가기</a>}</>;
 }
-export function MigrationEntry({settings,...props}:Config&{settings:boolean}){
+export function MigrationEntry({settings,onLink,...props}:Config&{settings:boolean;
+  /** today-v4 D (11/23): the band becomes the top bar's "예전 화면의 글 N개 ›" link (gone once everything is checked). */
+  onLink?:(link:{href:string;count:number}|null)=>void}){
   const client=useClient(props);
   const preview=usePreview();
   const [state,setState]=useState<{info:MigrationInfo;remaining:number;device:number;unread:boolean}|null>(null),[closed,setClosed]=useState(false);
@@ -150,11 +152,14 @@ export function MigrationEntry({settings,...props}:Config&{settings:boolean}){
     return ()=>{active=false;controller.abort();};
   },[client,props.owner]);
   const canReturn=useReturnWindow(state?.info??null);
+  const linkCount=state?state.remaining+state.device:0;
+  useEffect(()=>{if(!onLink || settings)return;onLink(state && (linkCount>0 || state.unread)?{href:root+'?view=reviews',count:linkCount}:null);},[onLink,settings,state,linkCount]);
   const [slots,setSlots]=useState<{top:HTMLElement|null;bottom:HTMLElement|null}|null>(null);
   useEffect(()=>{setSlots(settings?{top:document.getElementById('tu-migration-settings'),bottom:document.getElementById('tu-migration-return')}:null);},[settings]);
   if(settings)return <>{state&&slots?.top&&createPortal(<div className="tuMigrationLinks"><a href={root+'?view=reviews'}>확인할 것</a>
     <a href={root+'?view=archive'}>예전 글 보기</a></div>,slots.top)}
     {state&&slots?.bottom&&canReturn&&createPortal(<div className="tuMigrationLinks"><a href={root+'?view=return'}>옛 화면으로 돌아가기 · {returnDate(state.info)}까지</a></div>,slots.bottom)}</>;
+  if(onLink && !settings)return null;
   if(!state||closed&&!state.device&&!state.unread)return null;
   const close=()=>{try{localStorage.setItem('flowme:tu:migration-banner:'+props.owner+':'+state.info.id,'1');}catch{}setClosed(true);};
   // today-v4 (V10): one compact line; the lines left on this device stay in it until checked.

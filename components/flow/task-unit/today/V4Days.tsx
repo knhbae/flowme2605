@@ -5,14 +5,16 @@ import { flushSync } from 'react-dom';
 import { addDays, weekday } from '../../../../lib/flow/task-unit/compute/dates';
 import { blockKey, type TuDayBlock } from '../../../../lib/flow/task-unit/compute/today-window';
 import { getBlock, periodStart, rootCount, todayPeriodLabel, type PeriodUnit, type TaskBlocks } from '../../../../lib/flow/task-unit/compute/workspace';
-import { periodFold, periodRangeLabel, planV4Rows, repeatOnTodayList, type V4Row } from '../../../../lib/flow/task-unit/compute/today-v4';
+import { periodFold, periodRangeLabel, planV4Rows, type V4Row } from '../../../../lib/flow/task-unit/compute/today-v4';
+import { repeatOnDList, tomorrowBar } from '../../../../lib/flow/task-unit/compute/today-d4';
+import d4 from './TodayD4.module.css';
 import type { TuOccurrence, TuRepeat } from '../../../../lib/flow/task-unit/model/stage3';
 import type { TuTask, TuUnit } from '../../../../lib/flow/task-unit/model/types';
 import { projectRepeats } from '../../../../lib/flow/task-unit/repeat/projection';
 import type { BlockOptions, RenderBlock } from './DayBlock';
 import v4 from './TuTodayV4.module.css';
 import { revealLine } from './reveal';
-import { anchorScroll, heldRoom, takeJump } from './scroll-anchor';
+import { anchorScroll, heldRoom, markJump, takeJump } from './scroll-anchor';
 import { opensTempDay } from '../../../../lib/flow/task-unit/compute/wide-layout';
 
 const WEEKDAY = '월화수목금토일';
@@ -34,6 +36,8 @@ type Props = {
   dropTemp?: (date: string) => void;
 
   dayOptions: (date: string) => Pick<BlockOptions, 'history' | 'before'>;
+  /** D (11/23): "내일 반복 보기 ›" opens that day (its repeats are not listed). */
+  openDay?: (date: string) => void;
 };
 const openRoots = (block: TuDayBlock) => block.unfiled.filter(l => !l.depth && l.task.status === 'open').length +
   block.folders.reduce((n, g) => n + g.lines.filter(l => !l.depth && l.task.status === 'open').length, 0);
@@ -116,7 +120,7 @@ function useSettledHeader() {
     return () => { clearTimeout(timer); view.removeEventListener('scrollend', fix); view.removeEventListener('scroll', later); };
   }, []);
 }
-export function V4Days({ today, start: requestedStart, end: requestedEnd, repeatEnd, blocks, render, repeats, occurrences, paused, memoDays, remainingToday, dayOptions, pinned, control, due, temp, dropTemp }: Props) {
+export function V4Days({ today, start: requestedStart, end: requestedEnd, repeatEnd, blocks, render, repeats, occurrences, paused, memoDays, remainingToday, dayOptions, pinned, control, due, temp, dropTemp, openDay }: Props) {
   // Today and tomorrow are always in the list, even after a jump to a far earlier day.
   const end = requestedEnd < addDays(today, 1) ? addDays(today, 1) : requestedEnd;
   // A block that holds focus or an active IME composition is "live". Nothing (midnight, a closing write line, a moving
@@ -140,13 +144,24 @@ export function V4Days({ today, start: requestedStart, end: requestedEnd, repeat
     const all = new Map<string, number>(), open = new Map<string, number>();
     for (const row of projectRepeats(repeats, occurrences, projFrom, repeatEnd < end ? repeatEnd : end, today)) {
       if (row.repeat.folder_id && paused.has(row.repeat.folder_id)) continue;
-      if (!repeatOnTodayList(row.day, today)) continue;
+      // D (11/23): only today's occurrences are listed; later ones stay on the calendar.
+      if (!repeatOnDList(row.day, today)) continue;
       const key = blockKey(row.unit, row.day);
       all.set(key, (all.get(key) ?? 0) + 1);
       if (row.status === 'open') open.set(key, (open.get(key) ?? 0) + 1);
     }
     return { all, open };
   }, [repeats, occurrences, projFrom, end, repeatEnd, today, paused]);
+  const laterRepeats = useMemo(() => {
+    const tomorrow = addDays(today, 1);
+    let tomorrowCount = 0, any = false;
+    for (const row of projectRepeats(repeats, occurrences, tomorrow, addDays(today, 7), today)) {
+      if (row.repeat.folder_id && paused.has(row.repeat.folder_id)) continue;
+      any = true;
+      if (row.day === tomorrow && row.unit === 'day' && row.status === 'open') tomorrowCount++;
+    }
+    return { tomorrow: tomorrowCount, any };
+  }, [repeats, occurrences, today, paused]);
   // ---- One writing lock for the whole list (QA2 principle A) ----
   // The list's structure (which rows exist, their keys and order, which day is today, the folded row and its buckets
   // and due rows) is computed here as one layout. While any line in the list has focus or an IME composition
@@ -242,6 +257,47 @@ export function V4Days({ today, start: requestedStart, end: requestedEnd, repeat
     watch(); record();
     return () => { sizes.disconnect(); rowsChanged.disconnect(); view.removeEventListener('scroll', onScroll); setHold(0); };
   }, []);
+  // D (11/23): today fills the first screen; the tomorrow bar sits at its bottom. Measured when not writing (the keyboard
+  // must not shrink it under the caret) and kept as a CSS variable on the list.
+  const isFirstToday = rows.some(r => r.kind === 'day' && r.date === L.today);
+  useLayoutEffect(() => {
+    const view = document.querySelector<HTMLElement>(SCROLLER);
+    if (!view || !isFirstToday) return;
+    const measure = () => {
+      const a = document.activeElement;
+      if ((a instanceof HTMLTextAreaElement || a instanceof HTMLInputElement) && view.contains(a)) return;
+      const sec = view.querySelector<HTMLElement>(':scope > [data-v4-row="day/' + L.today + '"] > section');
+      const bar = view.querySelector<HTMLElement>(':scope > [data-v4-row="tomorrow-bar"]');
+      if (!sec) return;
+      const top = sec.getBoundingClientRect().top - view.getBoundingClientRect().top + view.scrollTop;
+      const fill = Math.max(0, Math.floor(view.clientHeight - top - (bar?.offsetHeight ?? 0)));
+      view.style.setProperty('--v4-today-fill', fill + 'px');
+    };
+    measure();
+    const sizes = new ResizeObserver(measure);
+    sizes.observe(view);
+    return () => sizes.disconnect();
+  }, [isFirstToday, L.today]);
+  function goTomorrow() {
+    const view = document.querySelector<HTMLElement>(SCROLLER), tomorrow = addDays(L.today, 1);
+    const row = view?.querySelector<HTMLElement>(':scope > [data-v4-row="day/' + tomorrow + '"]');
+    if (!view || !row) return;
+    markJump(view);
+    view.scrollTo({ top: view.scrollTop + rowRect(row).top - view.getBoundingClientRect().top, behavior: 'smooth' });
+  }
+  function tomorrowRow() {
+    const tomorrow = addDays(L.today, 1), tb = getBlock(blocks, 'day', tomorrow);
+    const titles = tb.unfiled.concat(tb.folders.flatMap(g => g.lines)).filter(l => !l.depth && l.task.status === 'open').map(l => l.task.title.trim() || '제목 없음');
+    let later = 0;
+    for (const r of rows) if (r.kind === 'day' && r.date > tomorrow) later += openRoots(getBlock(blocks, 'day', r.date));
+    const bar = tomorrowBar(titles, laterRepeats.tomorrow, later);
+    return <Fragment key="tomorrow-bar">
+      <button type="button" data-v4-row="tomorrow-bar" className={d4.tomorrowBar} data-v4-tomorrow={bar.action}
+        onClick={() => bar.action === 'day' ? openDay?.(tomorrow) : goTomorrow()}>
+        <span className={d4.tomorrowMain}>{bar.label}</span>{bar.sub && <span className={d4.meta}>{bar.sub}</span>}</button>
+      {laterRepeats.any && <div data-v4-row="repeat-hint" className={d4.repeatHint}><span aria-hidden="true">↻</span>이후 반복은 숨김 · 날짜를 누르면 보여요</div>}
+    </Fragment>;
+  }
   function write(key: string, button: HTMLElement | null, also?: () => void) {
     // Render and focus inside the tap so the phone keyboard opens. The day's own write line is its last blank line;
     // folder groups come before it. A line that loses its blank slot right after (a save landing, a draft closing)
@@ -329,7 +385,7 @@ export function V4Days({ today, start: requestedStart, end: requestedEnd, repeat
         ...extra, heading: unit === 'day' ? undefined : todayPeriodLabel(unit as PeriodUnit, date, L.today), showGroupMove: unit === 'day',
         showBlank: isToday || writing === key || liveBlank === key,
         v4: { head, headClass: headClass + (isToday ? ' ' + v4.today : ''), onHead: e => write(key, e.currentTarget),
-          foldDone: unit === 'day', foldClass: v4.donef, sectionClass: v4.section },
+          foldDone: unit === 'day', hideDone: unit === 'day', foldClass: v4.donef, sectionClass: v4.section + (isToday ? ' ' + d4.todayArea : '') },
       })}
     </div>;
   }
@@ -373,7 +429,7 @@ export function V4Days({ today, start: requestedStart, end: requestedEnd, repeat
         aria-label={many ? label + ' · 빈 날 펼치기' : label + ' · 할 일 쓰기'}
         onClick={e => many ? setSplit(old => new Set([...old, ...row.dates]))
           : write(blockKey('day', row.dates[0]), e.currentTarget, () => setOpened(old => new Set([...old, row.dates[0]])))}>
-        <span>{label}</span><span className={v4.empPlus} aria-hidden="true">+</span></button>;
+        <span>{label}</span><span className={d4.emptyNote}>예정 없음</span></button>;
     }
     if (row.kind === 'month') return <div key={row.key} data-v4-row={row.key} className={v4.month} role="separator" aria-label={Number(row.month.slice(5, 7)) + '월'}>
       <b>{Number(row.month.slice(5, 7))}월</b><i /></div>;
@@ -413,10 +469,10 @@ export function V4Days({ today, start: requestedStart, end: requestedEnd, repeat
     const emptyTomorrow = isTomorrow && !open && writing !== key && liveBlank !== key && rootCount(getBlock(blocks, 'day', date)) === 0 &&
       !repeatRows.all.has(key) && !memoDays.has(date);
     const done = isToday && !remainingToday && getBlock(blocks, 'day', date).unfiled.concat(getBlock(blocks, 'day', date).folders.flatMap(g => g.lines)).some(l => !l.depth && l.task.status === 'done');
-    const head = emptyTomorrow ? <>{dayHead(tag, '')}<span className={v4.plusf} aria-hidden="true">+</span></>
+    const head = emptyTomorrow ? <>{dayHead(tag, '')}<span className={d4.emptyNote}>예정 없음</span></>
       : key === tempKey && !open && rootCount(getBlock(blocks, 'day', date)) === 0 ? <>{dayHead(tag, '')}<span className={v4.tmpn} data-v4-temp="">쓰지 않고 다른 곳을 누르면 사라집니다</span></>
       : dayHead(tag, isToday ? (done ? '다 끝냄' : '남은 일 ' + remainingToday + '개') : open ? open + '개' : '');
-    return <Fragment key={row.key}>{isToday && foldRow()}{block('day', date, head, dayOptions(date))}</Fragment>;
+    return <Fragment key={row.key}>{isToday && foldRow()}{block('day', date, head, dayOptions(date))}{isToday && tomorrowRow()}</Fragment>;
   })}</>;
 }
 type DueEntry = { id: string; unit: TuUnit; date: string | null; folderId: string | null; task: TuTask };

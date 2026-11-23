@@ -599,3 +599,15 @@
 .root :global([data-v4-folder-cal]) { display: flex; align-items: center; gap: 8px; padding: 0 8px 8px; font-size: 13px; color: var(--v4-ink2); }
 .root :global([data-v4-folder-cal] button) { margin-inline-start: auto; min-height: 32px; padding: 0 10px; border-radius: 16px; background: var(--v4-field); font-size: 13px; font-weight: 700; color: var(--v4-ink); }
 .root :global([data-v4-folder-empty]) { margin: 8px; padding: 10px 12px; border-radius: 12px; background: var(--v4-field); font-size: 13px; color: var(--v4-ink2); text-align: center; }
+
+/* ---------- D (4th round, 11/23): a folder is a quiet subtitle, not a tinted box ---------- */
+.section :global(section[data-tu-folder]) { margin: 12px 4px 2px -2px; padding: 0; border-radius: 0; background: none; }
+.section :global(section[data-tu-folder] [data-tu-folder-target]) { min-height: 36px; padding-inline: 10px 0; }
+.section :global(section[data-tu-folder] h3) { font-size: 13px; font-weight: 600; color: var(--v4-ink2); }
+.section :global(section[data-tu-folder] h3)::before { width: 16px; height: 14px; background: var(--v4-ink3); }
+/* D: repeats on the calendars are faint (a dot, or a faint title on a wide calendar). */
+.root :global([data-v4-dots] i[data-v4-repeat-dot]) { background: var(--v4-acc); opacity: .35; }
+.root :global([data-tu-calendar-date] span[data-repeat]) { opacity: .45; }
+/* Big text (150%): the 이어 하기 trace wraps its 50%까지 · 이어서 part under the title instead of squeezing the title. */
+.contRow { flex-wrap: wrap; row-gap: 0; }
+.contT { flex: 1 1 9em; }

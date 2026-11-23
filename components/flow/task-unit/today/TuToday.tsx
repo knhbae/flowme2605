@@ -6,7 +6,8 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, use
 import { flushSync } from 'react-dom';
 import { addDays, localToday, startOfWeek } from '../../../../lib/flow/task-unit/compute/dates';
 import { blockKey, buildTaskBlocks, extendWindow, todayWindow } from '../../../../lib/flow/task-unit/compute/today-window';
-import { pastDoneCount, repeatOnTodayList } from '../../../../lib/flow/task-unit/compute/today-v4';
+import { pastDoneCount } from '../../../../lib/flow/task-unit/compute/today-v4';
+import { monthDay, repeatOnDList, startsWithTomorrow, undoTarget, writePrefix } from '../../../../lib/flow/task-unit/compute/today-d4';
 import { checkCommand, transferTasks } from '../../../../lib/flow/task-unit/actions/commands';
 import { calendarIndex, getBlock, periodStart, rootCount, shortDayWithWeekday, todayPeriodLabel, type PeriodUnit } from '../../../../lib/flow/task-unit/compute/workspace';
 import { activeHeldOps, type TuStore } from '../../../../lib/flow/task-unit/model/store-port';
@@ -41,7 +42,9 @@ import { V4Days } from './V4Days';
 import { PastDays } from './PastDays';
 import { TaskDetail } from './TaskDetail';
 import { revealLine } from './reveal';
-import { OPEN_OVERDUE_EVENT, PreviewContext } from './preview-context';
+import { OPEN_OVERDUE_EVENT, PreviewContext, ShowDoneContext, snack } from './preview-context';
+import { D4Snackbar, FolderMoveSheet, TopMenu } from './D4Parts';
+import d4 from './TodayD4.module.css';
 import styles from './TuToday.module.css';
 import v4 from './TuTodayV4.module.css';
 
@@ -63,12 +66,23 @@ type Tab='today'|'calendar'|'folders';
 type Panel='overdue'|'week'|'month'|'other';
 type Pin={id:string;group:LineGroup;sort_key?:string};
 const tabs:Record<Tab,string>={today:'오늘',calendar:'캘린더',folders:'폴더'};
-type WorkspaceProps={preview?:boolean;erasure?:ErasureAccess;backup?:RequestBackup;push?:PushCall;migrationEntry?:(settings:boolean)=>React.ReactNode;store:TuStore;owner:string;signOut:()=>Promise<void>};
+type MigrationLink={href:string;count:number};
+type WorkspaceProps={preview?:boolean;erasure?:ErasureAccess;backup?:RequestBackup;push?:PushCall;migrationEntry?:(settings:boolean,onLink?:(link:MigrationLink|null)=>void)=>React.ReactNode;store:TuStore;owner:string;signOut:()=>Promise<void>};
 type Sheet='search'|'completed'|'trash'|'account'|'erase'|'notifications'|'export';
 export function TuToday(props:WorkspaceProps) {
   const tree=<TaskActionsProvider store={props.store}><Workspace {...props}/></TaskActionsProvider>;
   // today-v4 is a test-account preview. Without the account flag the tree is exactly the default screen.
   return props.preview?<PreviewContext.Provider value={true}><div className={v4.root} data-tu-preview="today-v4">{tree}</div></PreviewContext.Provider>:tree;
+}
+const NAV_PATHS:Record<string,React.ReactNode>={
+  today:<><rect x="4" y="5" width="16" height="15" rx="2.5"/><path d="M8 3v4M16 3v4M4 10h16"/><path d="M10 15l1.5 1.5L15 13"/></>,
+  calendar:<><rect x="4" y="5" width="16" height="15" rx="2.5"/><path d="M8 3v4M16 3v4M4 10h16M8 14h.01M12 14h.01M16 14h.01M8 17h.01M12 17h.01"/></>,
+  folders:<path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/>,
+  search:<><circle cx="11" cy="11" r="6.5"/><path d="M20 20l-4.3-4.3"/></>,
+  settings:<><circle cx="12" cy="12" r="3"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8"/></>,
+};
+function navIcon(key:string){
+  return <svg viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round">{NAV_PATHS[key]}</svg>;
 }
 function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=false,push}:WorkspaceProps) {
   const allTasks=useWorkspaceTasks(store);
@@ -96,6 +110,11 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     if(!settings&&window.location.pathname==='/alpha/settings')window.history.replaceState(window.history.state,'','/alpha');
   },[settings]);
   const [sheet,setSheet]=useState<Sheet|null>(null);
+  // today-v4 D (11/23): 끝낸 일 보기, the 보기·되돌리기 menu, a folder's N건 옮기기, the old screen's link, the day + 할 일 aims at.
+  const [showDone,setShowDone]=useState(false),[topMenu,setTopMenu]=useState(false);
+  const [folderMove,setFolderMove]=useState<{folder:{id:string;title:string};ids:readonly string[];day:string|null}|null>(null);
+  const [migLink,setMigLink]=useState<MigrationLink|null>(null),[aimDay,setAimDay]=useState<string|null>(null);
+  const [askTomorrow,setAskTomorrow]=useState<string|null>(null);
   const [exportScope,setExportScope]=useState<TuExportScope>({kind:'all'});
   function openExport(scope:TuExportScope){setExportScope(scope);setSettings(false);setSheet('export');}
   const overdue=useOverdue(store,today,paused);
@@ -166,6 +185,32 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     update();for(const q of [tablet,pc,sideways])q.addEventListener('change',update);
     return ()=>{for(const q of [tablet,pc,sideways])q.removeEventListener('change',update);};
   },[preview]);
+  // D (11/23, 민정): a line written on today that starts with "내일" asks once, when the line is left, whether it goes to
+  // tomorrow. Only lines made in this visit (an old task never asks), and never while it is still being written.
+  const seenAtStart=useRef<Set<string>|null>(null),askedTomorrow=useRef(new Set<string>());
+  useEffect(()=>{
+    if(!preview)return;
+    if(!seenAtStart.current)seenAtStart.current=new Set(store.getTasks().map(t=>t.id));
+    const left=(e:FocusEvent)=>{
+      const id=e.target instanceof HTMLTextAreaElement?e.target.dataset.tuTitle:undefined;if(!id)return;
+      setTimeout(()=>{
+        const row=store.getTask(id),day=localToday();
+        if(!row || row.deleted_at || row.parent_id || row.status!=='open' || row.do_unit!=='day' || row.do_date!==day)return;
+        if(seenAtStart.current?.has(id) || askedTomorrow.current.has(id) || !startsWithTomorrow(row.title))return;
+        if(document.activeElement instanceof HTMLTextAreaElement && document.activeElement.dataset.tuTitle===id)return;
+        askedTomorrow.current.add(id);setAskTomorrow(id);
+      },60);
+    };
+    document.addEventListener('focusout',left,true);return ()=>document.removeEventListener('focusout',left,true);
+  },[preview,store]);
+  useEffect(()=>{if(!askTomorrow)return;const t=setTimeout(()=>setAskTomorrow(null),12000);return ()=>clearTimeout(t);},[askTomorrow]);
+  async function tomorrowYes(id:string){
+    setAskTomorrow(null);const row=store.getTask(id);if(!row || store.readOnly)return;
+    const to=addDays(localToday(),1);
+    try{const ops=checkCommand(transferTasks(store,[id],{when:{do_unit:'day',do_date:to}},'move'));if(!ops.length)return;
+      await store.commitOps(ops);snack({text:monthDay(to)+'에 넣었어요',sub:'“'+row.title+'”',view:to,undo:{firstOpId:ops[0].opId}});}
+    catch{snack({text:'옮기지 못했어요'});}
+  }
   // 자세히 chosen: on a wide screen the right column turns to it, and its row is marked in the list.
   useEffect(()=>{if(actions.detail)setSideAsk('detail');},[actions.detail]);
   // V12-3: "밀린 일 열기" from the past view's notes.
@@ -281,16 +326,25 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     setPin({id,group:base,sort_key:row?.sort_key});
   }
   const render:RenderBlock=(block,options={})=><DayBlock key={(block.unit??'day')+'/'+block.date+'/'+(options.folderId??'')}
-    {...options} flowFolders={folders} flowRepeats={!options.flat&&options.folderId===undefined&&!(preview&&tab==='today'&&!past&&block.date&&!repeatOnTodayList(block.date,today))?flowRepeatBlocks.get((block.unit??'day')+block.date):undefined} flowHead={tab==='today'&&block.date===today} {...{block,store,today,editing,heldIds}} conflicts={issueMap}
+    {...options} flowFolders={folders} flowRepeats={!options.flat&&options.folderId===undefined&&!(preview&&tab==='today'&&!past&&block.date&&!repeatOnDList(block.date,today))?flowRepeatBlocks.get((block.unit??'day')+block.date):undefined} flowHead={tab==='today'&&block.date===today} {...{block,store,today,editing,heldIds}} conflicts={issueMap}
+    folderMove={preview?(folder,ids,day)=>setFolderMove({folder,ids,day}):undefined}
+    repeats={dRepeats(block,options)}
     childOf={actions.childOf} memoId={actions.memoId} menuBlock={menuBlock} menu={(id,instance)=>{setMenuBlock(instance);actions.openMenu(id);}} moveGroup={actions.moveGroup}
     onMemoClose={actions.closeMemo} showHeld={()=>setSaveOpen(true)} choose={setConflictId}>
-      {!options.flat && tab!=='folders' && block.date && block.unit!=='none' && block.unit!=='year'
-        && !(preview&&tab==='today'&&!past&&!repeatOnTodayList(block.date,today)) && <RepeatList store={store} omitFolders={tab==='today'&&options.folderId===undefined&&flowRepeatBlocks.has((block.unit??'day')+block.date)?flowRuns:undefined} hiddenFolders={paused} from={block.date} to={block.date} unit={block.unit??'day'} folderId={options.folderId}/>}
+      {!options.flat && tab!=='folders' && block.date && block.unit!=='none' && block.unit!=='year' && !dRepeats(block,options)
+        && !(preview&&tab==='today'&&!past&&!repeatOnDList(block.date,today)) && <RepeatList store={store} omitFolders={tab==='today'&&options.folderId===undefined&&flowRepeatBlocks.has((block.unit??'day')+block.date)?flowRuns:undefined} hiddenFolders={paused} from={block.date} to={block.date} unit={block.unit??'day'} folderId={options.folderId}/>}
       {!options.flat && (block.unit==='day'||block.unit==='none') && (memosByDay.get(block.date)??[])
         .filter(memo=>options.folderId===undefined || memo.folder_id===options.folderId)
         .map(memo=><DayMemo key={memo.id} store={store} owner={owner} row={memo}/>)}
       {options.history && block.date && <DayHistory entries={options.history} today={today} day={block.date}/>}
     </DayBlock>;
+  // D: today's repeats on the today list are their own "반복" group above the write line (when there are any).
+  const todayRepeatCount=useMemo(()=>preview?projectRepeats(repeats,occurrences,today,today,today).filter(r=>r.unit==='day' && !(r.status==='open'&&r.repeat.folder_id&&paused.has(r.repeat.folder_id))).length:0,
+    [preview,repeats,occurrences,today,paused]);
+  function dRepeats(block:Parameters<RenderBlock>[0],options:Parameters<RenderBlock>[1]={}){
+    if(!preview || tab!=='today' || past || options.flat || options.folderId!==undefined || (block.unit??'day')!=='day' || block.date!==today || !todayRepeatCount)return undefined;
+    return <RepeatList store={store} omitFolders={flowRepeatBlocks.has('day'+today)?flowRuns:undefined} hiddenFolders={paused} from={today} to={today} unit="day"/>;
+  }
   const weekDue=useMemo(()=>{
     const start=startOfWeek(viewDay),end=addDays(start,6);
     return tasks.filter(row=>!row.parent_id && !row.deleted_at && row.status==='open' && row.due_date && row.due_date>=start && row.due_date<=end &&
@@ -315,11 +369,12 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
   },[tab,anchor,past]);
   // A day picked on the wide screens' calendar: scrolled to, and an empty one from today on opens a write line (V10-11).
   function pickDay(date:string){
+    if(preview)setAimDay(date>today?date:null);
     if(preview && opensPastView(date,today,desktop?'pc':wide?'tablet':'phone')){
       setTab('today');setPanel(null);setPast(true);setCompact(false);setCalDay(date);setPastFocus(old=>({date,n:(old?.n??0)+1}));return;}
     jump(date);setCalDay(date);setTemp(old=>({date,n:(old?.n??0)+1}));}
   function navigate(next:Tab) {
-    actions.closeDetail();
+    actions.closeDetail();setAimDay(null);
     if(next==='today'){jump(today);return;}
     setPanel(null);setTab(next);setPast(false);setCompact(false);
     if(next==='folders' && tab==='folders')setFolderId(null);
@@ -327,7 +382,17 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
   const openFolder=useCallback((id:string|null)=>{setFolderId(id);setTab('folders');},[]);
   // + : a new focused line at the end of today; on a folder page, that folder's line for today. Focus inside the tap (phone keyboard).
   // Always a new top-level line (never a stale subtask or folder-group blank line), and always back at today first.
+  // D (11/23): the day + 할 일 writes into: the day picked on the calendar (phone calendar tab, or a wide screen's side
+  // calendar), else today. Its button then reads "+ 12월 2일(수)에" with ✕ to go back to today.
+  const aim=preview?(tab==='calendar'?(day!==today?day:null):tab==='today' && wide && aimDay && aimDay>today?aimDay:null):null;
   function writeNew(){
+    if(preview && aim && tab==='calendar'){
+      const area=app.current;
+      const field=[...(area?.querySelectorAll<HTMLTextAreaElement>('[data-tu-place][data-tu-unit="day"][data-tu-date="'+aim+'"][data-tu-parent-id=""] textarea[data-tu-blank="true"]')??[])].at(-1);
+      if(field){field.focus({preventScroll:true});revealLine(field);return;}
+      area?.querySelector<HTMLButtonElement>('h2[data-tu-date="'+aim+'"] > button')?.click();return;
+    }
+    if(preview && aim && tab==='today'){pickDay(aim);v4Write.current?.(blockKey('day',aim));return;}
     if(tab==='folders' && folderId){
       const all=app.current?.querySelectorAll<HTMLTextAreaElement>('[data-tu-place][data-tu-unit="day"][data-tu-date="'+today+'"][data-tu-folder-id="'+CSS.escape(folderId)+'"][data-tu-parent-id=""] textarea[data-tu-blank="true"]');
       const field=all?.[all.length-1];
@@ -390,7 +455,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
       if(event.key==='Escape'){setSheet(null);setSettings(false);setSaveOpen(false);setConflictId(null);setPanel(null);}
       if(event.defaultPrevented || event.isComposing || event.key.toLowerCase()!=='z' || !(event.ctrlKey||event.metaKey) || event.altKey || event.shiftKey)return;
       if(event.target instanceof HTMLElement && event.target.closest('input, textarea, [contenteditable="true"], [role="dialog"]'))return;
-      event.preventDefault();if(!store.readOnly)void store.undo();
+      event.preventDefault();if(!store.readOnly)void store.undo().then(()=>{if(preview)snack({text:'되돌렸어요'});});
     };
     window.addEventListener('keydown',key);return()=>window.removeEventListener('keydown',key);
   },[store,wide]);
@@ -409,6 +474,18 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     ['overdue','밀린 일',overdue.total],['week',todayPeriodLabel('week',viewDay,today,true),weekRows],
     ['month',todayPeriodLabel('month',viewDay,today,true),monthRows],['other','그 밖',otherRows]];
   const syncVisible=syncNotice && syncNotice.id!==noticeSeen;
+  // D: "● 밀린 일 N ›" and "● 예전 화면의 글 N개 ›" (gone once all are checked).
+  function links(){
+    return <>{(overdue.total>0 || panel==='overdue') && <button type="button" className={d4.link} aria-expanded={panel==='overdue'} data-v4-overdue-link=""
+      onClick={()=>{setPanel(panel==='overdue'?null:'overdue');if(wide)setSideAsk('calendar');}}><i className={d4.dotLate} aria-hidden="true"/>밀린 일 {overdue.total}<span aria-hidden="true"> ›</span></button>}
+      {migLink && <a className={d4.link} href={migLink.href} data-v4-migration-link=""><i className={d4.dotOld} aria-hidden="true"/>예전 화면의 글 {migLink.count}개<span aria-hidden="true"> ›</span></a>}</>;
+  }
+  const todayLabel=monthDay(today)+' '+'월화수목금토일'[(new Date(today+'T12:00:00Z').getUTCDay()+6)%7];
+  // 끝낸 일 보기 · N개: today's done tasks and repeat occurrences.
+  const doneToday=useMemo(()=>(calendar.days.get(today)?.filter(r=>r.status==='done').length??0)+
+    (preview?projectRepeats(repeats,occurrences,today,today,today).filter(r=>r.status==='done').length:0),[calendar,today,preview,repeats,occurrences]);
+  const undoTitle=()=>{const p=store.peekUndo?.();if(!p)return null;
+    return undoTarget(p.ids,id=>store.getTask(id)?.title??store.getRepeats().find(r=>r.id===id)?.title??store.getFolders().find(f=>f.id===id)?.title)??'';};
   function overdueBadge(){
     if(!(overdue.total>0 || panel==='overdue'))return null;
     return <button type="button" className={v4.odb} aria-expanded={panel==='overdue'} onClick={()=>{setPanel(panel==='overdue'?null:'overdue');if(wide)setSideAsk('calendar');}}>밀린 일 <b>{overdue.total}</b></button>;
@@ -416,7 +493,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
   const sideNow=sideView(sideAsk,actions.detail,preview && wide && tab==='today' && panel==='overdue');
   // V12-D5: on PC the folder page's calendar shows only that folder's tasks.
   const sideFolder=preview && desktop && tab==='folders' && folderId?folders.find(row=>row.id===folderId):undefined;
-  return <main ref={app} className={styles.workspace} data-tu-workspace="" data-v4-layout={preview?(desktop?'pc':wide?'tablet':'phone'):undefined}>
+  return <ShowDoneContext.Provider value={preview && showDone}><main ref={app} className={styles.workspace} data-tu-workspace="" data-v4-layout={preview?(desktop?'pc':wide?'tablet':'phone'):undefined}>
     <nav className={styles.rail} aria-label="화면 이동">{nav()}
       {wide && <button type="button" onClick={()=>setSheet('search')}>찾기</button>}
       <div className={styles.railFolders}>{folders.filter(row=>!row.deleted_at).map(row=><button type="button" key={row.id} data-tu-folder-target={row.id} onClick={()=>openFolder(row.id)}>
@@ -429,21 +506,24 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
           {(desktop || wide && land) && overdueBadge()}
           <div className={v4.rt}><div className={v4.save}><SaveBadge store={store} open={saveOpen} setOpen={setSaveOpen}/></div></div></div>
         <div className={v4.pastTitle2}><h1>지난 날</h1><span>어제까지 끝낸 일 {pastDone}개</span></div>
-      </header>:preview?<header className={v4.top+(compact && tab==='today'?' '+v4.cmp:'')} data-v4-top={compact && tab==='today'?'compact':'full'}>
+      </header>:preview?<header className={v4.top+' '+d4.top+(compact && tab==='today'?' '+v4.cmp:'')} data-v4-top={compact && tab==='today'?'compact':'full'}>
+        {/* D (11/23): 오늘 11월 23일 월 · + 할 일 · 보기·되돌리기; 밀린 일 and the old screen's lines are quiet text links. */}
         <div className={v4.r1}>
           {tab==='folders' && folderId?<button type="button" className={v4.back} onClick={()=>openFolder(null)}>‹ 폴더</button>:
-          <button type="button" className={v4.title} onClick={()=>navigate(tab)}>{tabs[tab]}</button>}
-          {tab==='today' && <span className={v4.mon}>· {Number(viewDay.slice(5,7))}월</span>}
+          <button type="button" className={v4.title+' '+d4.title} onClick={()=>navigate(tab)}>{tabs[tab]}</button>}
+          {tab==='today' && <span className={v4.mon+' '+d4.subdate}>{todayLabel}</span>}
           {tab==='calendar' && calendarLabel && <span className={v4.mon}>· {calendarLabel}</span>}
-          {tab==='today' && (compact || desktop || wide && land) && overdueBadge()}
+          {tab==='today' && (compact || wide) && links()}
           <div className={v4.rt}><div className={v4.save}><SaveBadge store={store} open={saveOpen} setOpen={setSaveOpen}/></div>
-            <button type="button" disabled={store.readOnly} onClick={()=>void store.undo()}>되돌리기</button>
+            {tab==='folders' && <button type="button" disabled={store.readOnly} onClick={()=>void store.undo()}>되돌리기</button>}
             {tab==='folders' && folderId && <button type="button" className={v4.fmenu} aria-haspopup="dialog" data-v4-folder-menu-open="" onClick={()=>setFolderMenu(n=>n+1)}>⋯ 폴더 메뉴</button>}
             {tab==='folders' && !folderId && <button type="button" className={v4.addbtn2} data-v4-new-folder="" disabled={store.readOnly} onClick={()=>setNewFolder(n=>n+1)}>+ 새 폴더</button>}
-            {!wide && !(tab==='folders' && folderId) && <button type="button" onClick={()=>setSettings(true)}>메뉴</button>}
-            {wide && <button type="button" className={v4.addbtn} data-v4-add="" disabled={store.readOnly} onClick={writeNew}>+ 할 일</button>}</div>
+            {(tab!=='folders' || wide) && <button type="button" className={v4.addbtn+' '+d4.add} data-v4-add="" data-v4-aim={aim??undefined} disabled={store.readOnly} onClick={writeNew}>
+              {aim?'+ '+writePrefix(aim):'+ 할 일'}</button>}
+            {aim && tab==='today' && <button type="button" className={d4.aimX} aria-label="오늘에 쓰기로" onClick={()=>setAimDay(null)}>✕</button>}
+            {tab!=='folders' && <button type="button" className={d4.menuBtn} aria-haspopup="dialog" data-v4-top-menu="" onClick={()=>setTopMenu(true)}>보기·되돌리기</button>}</div>
         </div>
-        {tab==='today' && !compact && !desktop && !(wide && land) && (overdue.total>0 || panel==='overdue') && <div className={v4.r2}>{overdueBadge()}</div>}
+        {tab==='today' && !compact && !wide && (overdue.total>0 || panel==='overdue' || !!migLink) && <div className={v4.r2+' '+d4.links}>{links()}</div>}
       </header>:<header className={styles.top}>
         <button type="button" className={styles.todayLink} onClick={()=>navigate(tab)}>{tabs[tab]}</button>
         {tab==='today' && !desktop && panelButtons.filter(([key,,count])=>count>0 || panel===key).map(([key,name,n])=>
@@ -452,7 +532,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
         <SaveBadge store={store} open={saveOpen} setOpen={setSaveOpen}/>
         {!wide && !(tab==='folders' && folderId) && <button type="button" aria-label="설정" onClick={()=>setSettings(true)}>⚙</button>}
       </header>}
-      {migrationEntry?.(settings)}
+      {migrationEntry?.(settings,preview?setMigLink:undefined)}
       {preview && !wide && actions.detail && <TaskDetail key={actions.detail} store={store} id={actions.detail} today={today} backLabel={tabs[tab]}/>}
       {store.readOnly && <p>이 탭에서는 읽을 수만 있습니다.</p>}
       {syncVisible && <p role="status" className={styles.syncNotice}>{syncNotice.kind==='folder-removed'?'폴더가 삭제되어 할 일을 폴더 없이 저장했습니다.':syncNotice.kind==='revived'?'다른 기기에서 지웠던 할 일입니다.':'다른 기기에서 나중에 고친 값을 남겼습니다.'}
@@ -472,6 +552,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
           {preview?<V4Days today={today} start={v4Past && v4Past<today?v4Past:today} end={v4End} repeatEnd={range.to} control={v4Write} blocks={projected} render={render} due={foldDue}
 
             repeats={repeats} occurrences={occurrences} paused={paused} memoDays={memosByDay} remainingToday={remainingToday} pinned={anchor===unpin?undefined:anchor} temp={temp} dropTemp={setUnpin}
+            openDay={date=>{navigate('calendar');setDay(date);}}
             dayOptions={date=>({history:history.get(date),before:date===today?<>{nextFlows.length>0&&<FlowHints rows={nextFlows} go={go}/>}<ContinuedTrace entries={history.get(date)} go={jump} today={today}/></>:null})}/>:
           fixedDays.map(date=><Fragment key={date}>{(['year','month','week'] as const).filter(unit=>periodStart(unit,date)===date).map(unit=>
             <div key={unit}>{render(getBlock(projected,unit,date),{heading:todayPeriodLabel(unit,date,today)})}</div>)}
@@ -502,11 +583,18 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
       <MonthCalendar day={viewDay} {...{today,occurrences}} repeats={allRepeats} hiddenFolders={paused} tasks={tasks} select={jump} small/>
       {desktop && overdue.total>0 && <OverduePanel store={store} today={today} model={overdue}/>}{weekDetails()}{periodPanel('month')}{(desktop || editingLongPeriod) && <div data-tu-long-periods="">{periodPanel('year')}{render(none)}</div>}
     </aside>}
-    <nav className={styles.bottomNav} aria-label="탭">{nav()}
-      {/* today-v4 (QA P2, 11/22): the phone's + is the tab bar's last slot, a round button that is not a tab, so nothing
-          floats over the list. Same action as before; kept in place but hidden on the 자세히 page. */}
-      {preview && !wide && <button type="button" className={v4.navAdd} aria-label="할 일 쓰기" data-v4-fab="" disabled={store.readOnly}
-        aria-hidden={actions.detail?true:undefined} tabIndex={actions.detail?-1:undefined} data-v4-hidden={actions.detail?'':undefined} onClick={writeNew}><span aria-hidden="true">+</span></button>}</nav>
+    {preview?<nav className={styles.bottomNav+' '+d4.nav} aria-label="탭">
+      {/* D (11/23): 오늘 · 캘린더 · 폴더 · 찾기 · 설정. + 할 일 is in the top bar (no round button). */}
+      {(Object.keys(tabs) as Tab[]).map(key=><button type="button" key={key} data-tu-tab={key} aria-current={tab===key?'page':undefined} onClick={()=>navigate(key)}>{navIcon(key)}<span>{tabs[key]}</span></button>)}
+      <button type="button" data-v4-nav="search" onClick={()=>setSheet('search')}>{navIcon('search')}<span>찾기</span></button>
+      <button type="button" data-v4-nav="settings" onClick={()=>setSettings(true)}>{navIcon('settings')}<span>설정</span></button></nav>
+    :<nav className={styles.bottomNav} aria-label="탭">{nav()}</nav>}
+    {preview && <D4Snackbar store={store} view={date=>{if(date<today)pickDay(date);else jump(date);}}/>}
+    {preview && topMenu && <TopMenu store={store} close={()=>setTopMenu(false)} showDone={showDone} setShowDone={setShowDone} doneCount={doneToday} pc={desktop} titleOf={undoTitle}/>}
+    {preview && folderMove && <FolderMoveSheet store={store} folderTitle={folderMove.folder.title} day={folderMove.day} ids={folderMove.ids} close={()=>setFolderMove(null)}/>}
+    {preview && askTomorrow && store.getTask(askTomorrow) && <div role="status" className={v4.hintToast+' '+d4.ask} data-v4-ask-tomorrow="">
+      <span>내일({Number(addDays(today,1).slice(5,7))}/{Number(addDays(today,1).slice(8))})에 넣을까요?</span>
+      <button type="button" onClick={()=>void tomorrowYes(askTomorrow)}>예</button><button type="button" onClick={()=>setAskTomorrow(null)}>오늘에 두기</button></div>}
     {preview && lateLines && <div role="status" className={v4.hintToast} data-tu-late-lines=""><span>어제 날짜로 저장했어요</span>
       <button type="button" onClick={moveLateLines}>오늘로</button><button type="button" aria-label="닫기" onClick={()=>setLateLines(null)}>✕</button></div>}
     {conflict && <ConflictPick store={store} conflict={conflict} close={()=>setConflictId(null)}/>}
@@ -540,5 +628,5 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
       <button type="button" onClick={()=>{setSettings(false);setSheet('account');}}>계정</button>
       <div id="tu-migration-return"/>
       <button type="button" onClick={()=>setSettings(false)}>닫기</button></section></div>}
-  </main>;
+  </main></ShowDoneContext.Provider>;
 }
