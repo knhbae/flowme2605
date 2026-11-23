@@ -13,7 +13,7 @@ import {
   setPhaseName, setPhaseOptional, setPhaseToken, setTaskName, setTaskOptional, setTaskToken, setTitle, splitLines, type PlanKind,
 } from '../../../../lib/flow/task-unit/authoring/plan-doc';
 import { buildPlanView, type PlanView, type PlanWhen, type ViewPhase, type ViewTask } from '../../../../lib/flow/task-unit/authoring/plan-view';
-import { previewImport, type ImportPlan } from '../../../../lib/flow/task-unit/authoring/to-import';
+import { planToFlowDraft, type PlanImport } from '../../../../lib/flow/task-unit/authoring/to-flow-draft';
 import { composingKey } from './ime';
 import { DetailSheet, MenuSheet, RepeatSheet, Sheet } from './Sheets';
 import s from './authoring.module.css';
@@ -35,7 +35,9 @@ type Props = {
   onText?: (paste: boolean) => void;
   onCopy: () => void;
   onRemove?: () => void;
-  onInsert: (plan: ImportPlan) => void;
+  onInsert: (request: PlanImport) => void;
+  /** A put is in progress (the button waits). */
+  inserting?: boolean;
 };
 
 type Editing = { type: 'task' | 'phase'; line: number } | null;
@@ -240,8 +242,8 @@ export function PlanScreen(p: Props) {
     addRef.current?.focus();
   };
 
-  // MERGE POINT: with the flow-import "from draft" write, send previewImport(view, today).request instead of previewing.
-  const insert = () => p.onInsert(previewImport(view, today));
+  // "내 달력에 넣기": the plan as shown becomes the import draft (to-flow-draft.ts); PlanAuthoring puts it via FlowAccess.putPlan.
+  const insert = () => p.onInsert(planToFlowDraft(view));
   const n = view.entryCount;
   const kindLabel = view.kind === 'repeat' ? '시작하는 날' : view.anchorLabel;
   const dated = view.kind === 'date' || view.kind === 'repeat';
@@ -465,8 +467,8 @@ export function PlanScreen(p: Props) {
       </div>
     </main>
     <div className={s.bottom}><div className={s.bottomIn}>
-      <button type="button" className={s.primary} disabled={!view.includedCount} onClick={insert} data-plan-insert={n}>
-        {n > 0 ? '내 달력에 ' + n + '개 넣기' : '내 달력에 넣기'}</button>
+      <button type="button" className={s.primary} disabled={!view.includedCount || p.inserting} onClick={insert} data-plan-insert={n}>
+        {p.inserting ? '넣는 중…' : n > 0 ? '내 달력에 ' + n + '개 넣기' : '내 달력에 넣기'}</button>
     </div></div>
 
     {sheet?.type === 'topMenu' && <MenuSheet title="더 보기" onClose={() => setSheet(null)} items={[

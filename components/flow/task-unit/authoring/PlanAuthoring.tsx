@@ -3,15 +3,18 @@
  * 계획 만들기 v6.2 (preview accounts only). A full screen over the app with three places: the start screen (직접 만들기,
  * 예시 찾기, 대표 예시, 분야별 예시, 쓰던 계획), an example, and the plan being written (finished view ↔ 글로 쓰기).
  * The plan text is the source of truth; drafts autosave on this device apart from the account's tasks and folders.
- * "내 달력에 넣기" shows what it will make and writes nothing until the flow-import server changes land (see to-import.ts).
+ * "내 달력에 넣기" puts the plan into the user's FlowMe as one ordinary folder through FlowAccess.putPlan (개발-A, ordinary
+ * store edits, offline included); 되돌리기 undoes exactly that command (folder, tasks and repeats).
  */
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { CATEGORIES, featured, indexCatalog, loadCatalog, searchCatalog, type CatalogItem } from '../../../../lib/flow/task-unit/authoring/catalog';
 import { draftBox, isBlankPlanText, newDraftId, type PlanDraft } from '../../../../lib/flow/task-unit/authoring/drafts';
 import { anchorLineFor } from '../../../../lib/flow/task-unit/authoring/plan-doc';
-import { longDate, shortDate, shortDateWeekday } from '../../../../lib/flow/task-unit/authoring/plan-dates';
-import type { ImportEntry, ImportPlan } from '../../../../lib/flow/task-unit/authoring/to-import';
+import type { PlanImport } from '../../../../lib/flow/task-unit/authoring/to-flow-draft';
+import { PlanPutError } from '../../../../lib/flow/task-unit/flow/plan-ops';
+import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
+import { useFlows } from '../flows/FlowContext';
 import { useCompositionGuard } from './ime';
 import { PlanScreen, type SaveState, type WorkingPlan } from './PlanScreen';
 import { TextScreen } from './TextScreen';
@@ -55,9 +58,18 @@ function timeAgo(at: number, now: number): string {
   return Math.round(hours / 24) + '일 전';
 }
 
-export default function PlanAuthoring({ deviceId, today, onClose }: { deviceId: string; today: string; onClose: () => void }) {
+const PUT_FAILED: Record<string, string> = {
+  'folder-name': '같은 이름의 폴더가 이미 있어요. 계획 이름을 바꾼 뒤 다시 넣어 주세요.',
+  empty: '넣을 할 일이 없어요.',
+  limit: '할 일이나 폴더가 너무 많아 넣지 못했어요.',
+  invalid: '계획을 넣지 못했어요. 글로 쓰기에서 내용을 확인해 주세요.',
+};
+
+export default function PlanAuthoring({ store, today, onClose }: { store: TuStore; today: string; onClose: () => void }) {
   const rootRef = useRef<HTMLDivElement>(null);
   useCompositionGuard(rootRef);
+  const flows = useFlows();
+  const deviceId = store.deviceId;
   const box = useMemo(() => draftBox(safeStorage(), deviceId), [deviceId]);
   const [stack, setStack] = useState<Screen[]>([{ kind: 'start' }]);
   const [catalog, setCatalog] = useState<CatalogItem[] | null>(null);
@@ -66,7 +78,8 @@ export default function PlanAuthoring({ deviceId, today, onClose }: { deviceId: 
   const [draft, setDraft] = useState<PlanDraft | null>(null);
   const [saveState, setSaveState] = useState<SaveState>('new');
   const [toast, setToast] = useState<Toast | null>(null);
-  const [result, setResult] = useState<{ plan: ImportPlan; text: string } | null>(null);
+  const [putting, setPutting] = useState(false);
+  const puttingRef = useRef(false);
   const [drafts, setDrafts] = useState<PlanDraft[]>(() => box.list());
   const screen = stack[stack.length - 1];
 
@@ -177,9 +190,42 @@ export default function PlanAuthoring({ deviceId, today, onClose }: { deviceId: 
   const showToast = useCallback((t: Toast | null) => setToast(t), []);
   useEffect(() => {
     if (!toast) return;
-    const timer = setTimeout(() => setToast(null), toast.undo ? 6000 : 3500);
+    const timer = setTimeout(() => setToast(null), toast.undo ? 8000 : 4000);
     return () => clearTimeout(timer);
   }, [toast]);
+
+  // "내 달력에 넣기": one new folder with the plan's tasks and repeats, through the store like any edit. The draft stays.
+  const undoPut = async (firstOpId: string) => {
+    setToast(null);
+    if (!store.canUndoCommand({ firstOpId })) {
+      setToast({ message: '그사이 넣은 할 일을 고쳐서 한 번에 되돌릴 수 없어요. 폴더에서 직접 지워 주세요.' });
+      return;
+    }
+    try {
+      await store.undo({ firstOpId });
+      setToast({ message: '넣은 할 일을 모두 뺐어요.' });
+    } catch {
+      setToast({ message: '되돌리지 못했어요. 폴더에서 직접 지워 주세요.' });
+    }
+  };
+  const put = async (request: PlanImport) => {
+    if (puttingRef.current) return;
+    if (!flows || store.readOnly) {
+      setToast({ message: store.readOnly ? '지금은 읽기 전용이라 넣을 수 없어요.' : '지금은 넣을 수 없어요. 앱을 다시 열어 주세요.' });
+      return;
+    }
+    puttingRef.current = true;
+    setPutting(true);
+    try {
+      const result = await flows.putPlan({ draft: request.draft, choice: request.choice, folderName: request.folderName, today });
+      setToast({ message: '할 일 ' + result.affected + '개 넣었어요.', undo: () => { void undoPut(result.firstOpId); } });
+    } catch (e) {
+      setToast({ message: e instanceof PlanPutError ? PUT_FAILED[e.reason] ?? PUT_FAILED.invalid : '넣지 못했어요. 잠시 뒤 다시 해 주세요.' });
+    } finally {
+      puttingRef.current = false;
+      setPutting(false);
+    }
+  };
 
   let content: ReactNode;
   if (screen.kind === 'start') {
@@ -190,12 +236,12 @@ export default function PlanAuthoring({ deviceId, today, onClose }: { deviceId: 
     const work = examples[screen.id];
     content = item && work ? <PlanScreen key={'ex-' + screen.id} mode="example" example={item} plan={work} today={today}
       onChange={(next) => setExamples((prev) => ({ ...prev, [screen.id]: next }))} onBack={back} toast={showToast}
-      onEditExample={() => editExample(screen.id)} onCopy={() => copy(work.text)}
-      onInsert={(plan) => setResult({ plan, text: work.text })} /> : null;
+      onEditExample={() => editExample(screen.id)} onCopy={() => copy(work.text)} inserting={putting}
+      onInsert={(request) => { void put(request); }} /> : null;
   } else if (screen.kind === 'edit' && draft) {
     content = <PlanScreen key={'ed-' + draft.id} mode="edit" plan={draft} today={today} saveState={saveState} onChange={updateDraft}
       onBack={back} toast={showToast} onText={(paste) => push({ kind: 'text', paste })} onCopy={() => copy(draft.text)}
-      onRemove={removeDraft} onInsert={(plan) => { flush(); setResult({ plan, text: draft.text }); }} />;
+      onRemove={removeDraft} inserting={putting} onInsert={(request) => { flush(); void put(request); }} />;
   } else if (screen.kind === 'text' && draft) {
     content = <TextScreen key={'tx-' + draft.id} text={draft.text} paste={screen.paste} saveState={saveState}
       onChange={(text) => updateDraft({ text, anchorDate: draft.anchorDate, on: draft.on, picks: draft.picks })} onDone={back} />;
@@ -205,7 +251,6 @@ export default function PlanAuthoring({ deviceId, today, onClose }: { deviceId: 
 
   return createPortal(<div ref={rootRef} className={s.root} role="dialog" aria-modal="true" aria-label="계획 만들기" data-plan-authoring="">
     {content}
-    {result && <ResultSheet plan={result.plan} onCopy={() => copy(result.text)} onClose={() => setResult(null)} />}
     {toast && <div className={s.toast} role="status" aria-live="polite"><span>{toast.message}</span>
       {toast.undo && <button type="button" onClick={toast.undo}>되돌리기</button>}
       {toast.action && <button type="button" onClick={toast.action.run}>{toast.action.label}</button>}</div>}
@@ -272,29 +317,4 @@ function StartScreen({ catalog, failed, drafts, now, onClose, onNew, onExample, 
       </div>
     </main>
   </>;
-}
-
-function entryWhen(e: ImportEntry): string {
-  if (!e.date) return '날짜 없음';
-  if (e.unit === 'month') return Number(e.date.slice(5, 7)) + '월 중';
-  if (e.unit === 'week') return shortDate(e.date) + ' 주';
-  return shortDateWeekday(e.date);
-}
-
-function ResultSheet({ plan, onCopy, onClose }: { plan: ImportPlan; onCopy: () => void; onClose: () => void }) {
-  const ref = useRef<HTMLElement>(null);
-  useEffect(() => { ref.current?.focus(); }, []);
-  const rows = plan.entries.slice(0, 40);
-  return <div className={s.scrim} onClick={onClose}>
-    <section ref={ref} tabIndex={-1} className={s.sheet} role="dialog" aria-modal="true" aria-label="내 달력에 넣기" onClick={(e) => e.stopPropagation()}
-      onKeyDown={(e) => { if (e.key === 'Escape') onClose(); }} data-plan-result="">
-      <div className={s.sheetHead}><h2>내 달력에 넣기</h2><button type="button" className={s.topBtn} onClick={onClose}>닫기</button></div>
-      <p className={s.warnNote}>아직 가져오기 연결 전이라 실제로 넣지는 않았어요. 연결되면 이 버튼이 아래 내용을 바로 넣어요.</p>
-      <p className={s.sub}>폴더 <b>{plan.folderName}</b> 하나에 할 일 {plan.entries.length}개{plan.calendarCount !== plan.entries.length ? ' (달력 ' + plan.calendarCount + '개)' : ''}가 들어가요.
-        {plan.anchor ? ' ' + plan.anchor.label + ': ' + longDate(plan.anchor.date) : ''}</p>
-      <ul className={s.list}>{rows.map((e, i) => <li key={i}><span>{entryWhen(e)}</span><span>{e.title}{e.repeat ? <small className={s.detail}> · 반복 {e.repeat}</small> : null}{e.past ? <small className={s.detail}> · 지난 날짜(넣을 때 고르기)</small> : null}{e.phase ? <small className={s.detail}> · {e.phase}</small> : null}</span></li>)}</ul>
-      {plan.entries.length > rows.length && <p className={s.hint}>…그리고 {plan.entries.length - rows.length}개 더</p>}
-      <div className={s.row}><button type="button" className={s.tool} onClick={onCopy}>계획 글 복사</button></div>
-    </section>
-  </div>;
 }
