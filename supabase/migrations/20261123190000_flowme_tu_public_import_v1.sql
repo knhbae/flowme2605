@@ -11,7 +11,7 @@
 --   the app gates FLOWME_ALPHA_TU_PUBLIC / FLOWME_ALPHA_TU_PUBLIC_APPROVAL, the TS anchor limits in flow-import.ts, and the
 --   anchor name (stored as folder.ext.baseName through the signed flowme_tu_flow_publish_v1 plan, which already writes ext).
 -- anon gets no schema usage, no table access and no other function. flowme_tu_flow_read_v1 / _publish_v1 stay authenticated.
--- Emergency close of the public read: supabase/approval/step6-close-public-read.sql, plus revoking the importers grant.
+-- Emergency close: supabase/approval/step6-close-public-read.sql (closes the public read and, since 11/23, the count).
 
 begin;
 set local lock_timeout='2s';
@@ -29,7 +29,9 @@ revoke all on function public.flowme_tu_flow_public_v1(text,text) from public,an
 grant execute on function public.flowme_tu_flow_public_v1(text,text) to anon;
 
 -- "N명이 가져갔어요": accounts other than the author that imported this Flow and did not undo it. A number only, and only
--- while the Flow is readable (null otherwise, so it does not reveal unpublished Flows).
+-- while the Flow is readable (null otherwise, so it does not reveal unpublished Flows). anon never sees fewer than 3
+-- (Codex security review P2-3): with a link shared among a few people, 0-2 would tell who took it. The exact count stays
+-- in the private function.
 create index tu_flow_imports_by_flow_v1 on flowme_private.tu_flow_imports_v1((flow_ref#>>'{flow,flowId}'));
 create function flowme_private.tu_flow_importers_v1(source_flow text) returns integer language sql stable security definer set search_path='' set row_security=off
 as $count$
@@ -40,7 +42,8 @@ as $count$
 $count$;
 revoke all on function flowme_private.tu_flow_importers_v1(text) from public,anon,authenticated,service_role;
 create function public.flowme_tu_flow_importers_v1(flow_id text) returns integer language sql stable security definer set search_path=''
-as $count$ select case when flow_id ~ '^flow-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$' then flowme_private.tu_flow_importers_v1(flow_id) end;$count$;
+as $count$ select case when c.n>=3 then c.n end
+  from (select case when flow_id ~ '^flow-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$' then flowme_private.tu_flow_importers_v1(flow_id) end as n) c;$count$;
 revoke all on function public.flowme_tu_flow_importers_v1(text) from public,anon,authenticated,service_role;
 grant execute on function public.flowme_tu_flow_importers_v1(text) to anon;
 

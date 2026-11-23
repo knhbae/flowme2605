@@ -32,7 +32,8 @@ test('public wrappers: security definer, empty search_path, id shape checked bef
   assert.ok(up.includes("create or replace function public.flowme_tu_flow_public_v1(flow_id text,version_id text default null) returns jsonb language sql stable security definer set search_path=''"));
   assert.ok(up.includes(`select case when flow_id ~ '^flow-${uuid}$' and (version_id is null or version_id ~ '^fver-${uuid}$')\n  then flowme_private.tu_flow_public_v1(flow_id,version_id) end;`));
   assert.ok(up.includes("create function public.flowme_tu_flow_importers_v1(flow_id text) returns integer language sql stable security definer set search_path=''"));
-  assert.ok(up.includes(`select case when flow_id ~ '^flow-${uuid}$' then flowme_private.tu_flow_importers_v1(flow_id) end;`));
+  assert.ok(up.includes(`select case when c.n>=3 then c.n end\n  from (select case when flow_id ~ '^flow-${uuid}$' then flowme_private.tu_flow_importers_v1(flow_id) end as n) c;`),
+    'anon never gets fewer than 3 (Codex P2-3); the private counter stays exact');
 });
 
 test('importers: a number of other accounts, not undone, only while the Flow is readable',()=>{
@@ -87,4 +88,20 @@ test('dry run: the same statements in one transaction, checked as anon, always u
   assert.match(dry,/set local role anon;got:=public\.flowme_tu_flow_public_v1\(f\.id,null\)/);
   assert.match(dry,/raise exception 'anon read a private table';\s*exception when insufficient_privilege then null;/);
   assert.doesNotMatch(dry.slice(dry.indexOf('do $check$')),/insert into|update |delete from/i,'no fixture rows on the real database');
+  // Codex P2-4: an empty answer fails, NULL never slips through a comparison, and the floor is checked.
+  assert.match(dry,/if got is null or jsonb_typeof\(got\) is distinct from 'object' then raise exception 'a readable Flow answered nothing'/);
+  assert.match(dry,/from jsonb_object_keys\(got\) k\) is distinct from array\[/);
+  assert.doesNotMatch(dry,/\)\s*<>\s*array\[/);
+  assert.match(dry,/if n is not null and n<3 then raise exception 'importers below 3 reached anon'/);
+});
+
+test('success paths are checked on synthetic rows for a disposable database only, and never kept (Codex P2-4)',()=>{
+  const fx=read('dryrun/'+n+'.fixture.sql');
+  assert.match(fx,/^-- Only for a disposable database, AFTER /);
+  assert.match(fx,/^begin;$/m);assert.match(fx,/raise exception 'FIXTURE_OK';\nend;\$fixture\$;\nrollback;\n$/);
+  for(const check of ['current version not served','explicit current version not served','previous version served','unknown Flow answered',
+    'withdrawn Flow answered','draft-only Flow answered','expected 3 (author skipped, one account once, undone skipped)',
+    'fewer than 3 importers reached anon','private exact count lost','withdrawing did not close the Flow','ext or owner id in the public answer'])
+    assert.ok(fx.includes(check),check);
+  assert.match(read('approval/step6-close-public-read.sql'),/revoke execute on function public\.flowme_tu_flow_importers_v1\(text\) from anon;/,'the emergency close also closes the count');
 });

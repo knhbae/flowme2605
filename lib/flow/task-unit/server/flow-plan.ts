@@ -4,6 +4,7 @@ import type {FlowWrite} from '../flow/api';
 import type {FlowDraft,FlowPublic} from '../flow/types';
 import {blankRows,demand,type Plan,type Snapshot,type Version} from './flow-state';
 import {createImport,editImport} from './flow-import';
+import {cleanSource} from '../flow/source';
 
 export function planFlow(s:Snapshot,r:FlowWrite,published:FlowPublic|null,now=Date.now()):Plan{
   demand(s.state==='moved','not-enabled');demand(s.epoch===r.epoch,'epoch-mismatch');
@@ -33,14 +34,14 @@ export function planFlow(s:Snapshot,r:FlowWrite,published:FlowPublic|null,now=Da
     seq:0,created_at:stamp,updated_at:stamp};
   const versions=s.versions.filter(v=>v.flow_id===h.id);
   const draft=versions.find(v=>v.status==='draft');
-  const save=(d:FlowDraft,v:Version)=>{p.rows.versions.push({...v,title:d.title,summary:d.summary,anchor:d.anchor,source:d.source,author_label:d.authorLabel,
+  const save=(d:FlowDraft,v:Version)=>{p.rows.versions.push({...v,title:d.title,summary:d.summary,anchor:d.anchor,source:cleanSource(d.source),author_label:d.authorLabel,
     steps:d.steps,seq:++p.to});p.outcome.versionId=v.id;};
   if(r.kind==='draft.create'){
     demand(h0||s.folders.some(f=>f.id===r.folderId&&!f.deleted_at),'folder-missing');
     demand(!h0||h.source_folder_id===r.folderId,'folder-missing');
     demand(!draft,'draft-exists');h.source_folder_id=r.folderId;
     const v:Version={id:'fver-'+randomUUID(),flow_id:h.id,number:1+Math.max(0,...versions.map(v=>v.number)),status:'draft',title:'',summary:'',
-      anchor:r.draft.anchor,source:r.draft.source,author_label:'',steps:[],ext:{},seq:0,created_at:stamp,published_at:null};
+      anchor:r.draft.anchor,source:cleanSource(r.draft.source),author_label:'',steps:[],ext:{},seq:0,created_at:stamp,published_at:null};
     save(r.draft,v);
   }else if(r.kind==='flow.withdraw'){
     demand(h.current_version_id&&!h.archived,'not-published');h.archived=true;
@@ -52,7 +53,8 @@ export function planFlow(s:Snapshot,r:FlowWrite,published:FlowPublic|null,now=Da
       demand(r.kind==='flow.publish'&&r.confirmed&&draft.title.trim()&&draft.steps.length&&draft.steps.every(s=>s.title.trim())&&
         (draft.source.kind==='mine'||draft.source.label.trim()&&draft.source.url.trim()),'source-required');
       demand(draft.steps.every(step=>!step.repeat||step.when.unit!=='none'),'invalid-step');
-      p.rows.versions.push({...draft,status:'published',published_at:stamp,seq:++p.to});
+      // A draft saved before cleanSource existed may still carry a hidden name or address: published as the confirm shows it.
+      p.rows.versions.push({...draft,source:cleanSource(draft.source),status:'published',published_at:stamp,seq:++p.to});
       h.current_version_id=draft.id;h.archived=false;p.outcome.versionId=draft.id;
     }
   }

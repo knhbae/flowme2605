@@ -64,5 +64,33 @@ test('the middleware answers 404, a 307 to /alpha on the public host, or passes 
 test('the middleware runs on every path: no matcher narrows it', () => {
   const source = readFileSync(new URL('../../../middleware.ts', import.meta.url), 'utf8');
   assert.doesNotMatch(source, /export const config/);
-  assert.match(source, /alphaRouteDecision\(request\.nextUrl\.pathname\)/);
+  assert.match(source, /alphaRouteDecision\(request\.nextUrl\.pathname, process\.env\)/);
+});
+
+test('public Flow links pass the middleware only as /f/<flow UUIDv4> under the approved public read (Codex P2-1)', () => {
+  const id = 'flow-0f8fad5b-d9cb-469f-a165-70867728950e';
+  const approved = { FLOWME_ALPHA_TU: 'enabled', FLOWME_ALPHA_TU_PUBLIC: 'enabled', FLOWME_ALPHA_TU_PUBLIC_APPROVAL: 'approved' };
+  const keys = [...Object.keys(approved), 'FLOWME_ALPHA_TU_BACKEND'];
+  const saved = Object.fromEntries(keys.map(k => [k, process.env[k]]));
+  const run = (path: string, env: Record<string, string | undefined>) => {
+    for (const k of keys) { if (env[k] === undefined) delete process.env[k]; else process.env[k] = env[k]; }
+    return middleware(new NextRequest(`http://127.0.0.1:3105${path}`, { headers: { host: 'alpha.wikiplans.com', 'x-forwarded-proto': 'https' } }));
+  };
+  try {
+    for (const path of ['/f/' + id, '/f/' + id + '?version=fver-0f8fad5b-d9cb-469f-a165-70867728950e&take=1']) {
+      const open = run(path, approved);
+      assert.equal(open.status, 200, path);
+      assert.equal(open.headers.get('x-middleware-next'), '1', path);
+    }
+    // Legacy /f pages, near-miss ids and anything below the id stay closed even when approved.
+    for (const path of ['/f/passport', '/f/moving-d30', '/f/', '/f', '/f/' + id + '/', '/f/' + id + '/x', '/f/' + id.toUpperCase(),
+      '/f/flow-0f8fad5b-d9cb-169f-a165-70867728950e', '/f/fver-0f8fad5b-d9cb-469f-a165-70867728950e', '/f/' + id + '%2f..', '/F/' + id])
+      assert.equal(run(path, approved).status, 404, path);
+    // Without the full approval, or on the memory fixture backend, the link is closed as before.
+    for (const env of [{}, { ...approved, FLOWME_ALPHA_TU_PUBLIC_APPROVAL: undefined }, { ...approved, FLOWME_ALPHA_TU_PUBLIC: undefined },
+      { ...approved, FLOWME_ALPHA_TU: undefined }, { ...approved, FLOWME_ALPHA_TU_BACKEND: 'memory' }])
+      assert.equal(run('/f/' + id, env).status, 404, JSON.stringify(env));
+  } finally {
+    for (const k of keys) { if (saved[k] === undefined) delete process.env[k]; else process.env[k] = saved[k]; }
+  }
 });

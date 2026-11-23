@@ -9,7 +9,7 @@ const notFound = () => new NextResponse('Not Found', { status: 404,
 // unauthenticated /api/content-flow-review writer stay in the build but answer 404;
 // only the old local PoC at /my stays open (alpha-route-guard.ts).
 export function middleware(request: NextRequest): NextResponse {
-  const decision = alphaRouteDecision(request.nextUrl.pathname);
+  const decision = alphaRouteDecision(request.nextUrl.pathname, process.env);
   if (decision === 'block') return notFound();
   const route = decision === 'home' ? { kind: 'redirect' as const, pathname: '/alpha', status: 307 as const, dropSearch: true } :
     alphaWorkspaceRoute(request.nextUrl.pathname, request.nextUrl.searchParams, process.env.FLOWME_ALPHA_TU === 'enabled');

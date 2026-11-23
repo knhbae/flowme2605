@@ -10,6 +10,7 @@ import {DraftEditor,signableDraft} from './Author';
 import {anchorPreview,importLines,originalWhen,pushPreview} from './run-model';
 import {dayLabel} from '../line/DateSheet';
 import {ruleLabel} from '../../../../lib/flow/task-unit/repeat/engine';
+import {cleanSource,SOURCE_KIND_LABEL} from '../../../../lib/flow/task-unit/flow/source';
 import {isTuDate} from '../../../../lib/flow/task-unit/compute/dates';
 import {usePreview} from '../today/preview-context';
 import {anchorQuestion,readAnchorName,suggestedAnchorName} from '../flow-public/anchor-name';
@@ -46,8 +47,14 @@ export function Owned({flow:f,screen,show,send,busy,base,publishing:open}:Props&
   if(!data)return <p>남아 있는 판이 없습니다.</p>;
   const back=()=>show({kind:'owned',id:f.id});
   if(screen.kind==='publish'&&!publishing)return <><p data-flow-publish-closed="">{PUBLISH_CLOSED}</p><button onClick={back}>돌아가기</button></>;
-  if(screen.kind==='publish')return <><h2>이 Flow를 공개할까요?</h2><p>링크를 아는 누구나 아래 내용을 보고 가져갈 수 있습니다.</p><h3>{data.title}</h3>
-    {data.summary&&<p>{data.summary}</p>}<p>{data.authorLabel} · {data.steps.length}단계</p>{data.source.label&&<p>출처 {data.source.label} {data.source.url}</p>}<ol>{data.steps.map(s=><li key={s.id}>{s.title} · {originalWhen(s.when)} {s.time}
+  // Codex security review P2-2 (11/23): every field that goes public is on this screen, the source as it will be published.
+  const credit=cleanSource(data.source);
+  if(screen.kind==='publish')return <><h2>이 Flow를 공개할까요?</h2><p>링크를 아는 누구나 아래 내용을 보고 가져갈 수 있습니다.</p>
+    <dl data-flow-publish-fields=""><dt>제목</dt><dd>{data.title}</dd>{data.summary&&<><dt>소개</dt><dd>{data.summary}</dd></>}
+      <dt>작성자</dt><dd>{data.authorLabel||'표시 안 함'}</dd>
+      <dt>출처</dt><dd>{SOURCE_KIND_LABEL[credit.kind]}{credit.label&&' · '+credit.label}{credit.url&&' · '+credit.url}</dd>
+      <dt>기준일</dt><dd>{data.anchor==='first'?'첫날':'마지막 날'} · {data.steps.length}단계</dd></dl>
+    <ol>{data.steps.map(s=><li key={s.id}>{s.title} · {originalWhen(s.when)} {s.time}
       {s.dueOffset!==null&&<small> · 마감 {originalWhen({unit:'day',offset:s.dueOffset})}</small>}
       {s.repeat&&<small> · {ruleLabel(s.repeat.rule)} {s.repeat.count?s.repeat.count+'번':s.repeat.untilOffset!==null?originalWhen({unit:'day',offset:s.repeat.untilOffset})+'까지':''}</small>}
       {s.description&&<p>{s.description}</p>}{s.completion&&<p>끝내는 기준 · {s.completion}</p>}{s.caution&&<p>주의할 점 · {s.caution}</p>}{s.sourceUrl&&<p>단계 출처 · {s.sourceUrl}</p>}{s.subchecks.length>0&&<ul>{s.subchecks.map(c=><li key={c.id}>{c.title}</li>)}</ul>}</li>)}</ol>

@@ -55,6 +55,17 @@ test('stage6 author snapshots, ownership, source checks, immutable history and r
   assert.throws(()=>run(b,{kind:'import.again',today,choice:dup.choice,importId:b1.importId,base:b1.imports[0].seq,folderName:'내린 뒤'}),/not-found/);
   assert.equal(db.flowSnapshot(b).folders.length,2);
 });
+test('a "mine" source never carries a hidden name or address into a saved or published version (Codex P2-2)',()=>{
+  const leftover={kind:'mine' as const,label:'예전 출처',url:'https://left.example/over'};
+  const {db,run,created,flowId}=fixture({...draft,source:leftover});
+  const saved=db.flowSnapshot(a).versions.find(v=>v.flow_id===flowId)!;
+  assert.deepEqual(saved.source,{kind:'mine',label:'',url:''});
+  const kept={kind:'official' as const,label:'정부24',url:'https://www.gov.kr/x'};
+  const save=run(a,{kind:'draft.save',flowId,base:created.flows[0].seq,draft:{...draft,source:kept}});
+  assert.deepEqual(db.flowSnapshot(a).versions.find(v=>v.flow_id===flowId&&v.status==='draft')!.source,kept,'other kinds keep name and address');
+  run(a,{kind:'flow.publish',flowId,base:save.flows[0].seq,confirmed:true});
+  assert.deepEqual(db.publishedFlow(flowId)!.source,kept);
+});
 test('reanchor and resume preserve active periods for tasks and repeats, and push-all keeps week/month units',()=>{
   const step=(id:string,unit:'week'|'month',repeat:FlowStep['repeat']=null)=>({...when(0),id,title:id,when:{unit,offset:0},time:null,repeat});
   const definition:FlowDraft={...draft,anchor:'first',steps:[when(0),step('week','week'),step('month','month'),

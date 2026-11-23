@@ -1,6 +1,10 @@
 -- Dry run of 20261123190000_flowme_tu_public_import_v1 against the real database: applies the change inside one transaction, checks it as anon on the
 -- existing rows (counts and shapes only, no text is returned), then always undoes everything with DRYRUN_OK.
 -- Expected end: ERROR:  DRYRUN_OK. Any other error is a failure. Writes no fixture rows.
+-- Run with psql -v ON_ERROR_STOP=1 -f: psql stops at DRYRUN_OK and the closing connection rolls back. A client that sends
+-- the file as one simple query never reaches the final ROLLBACK, so it must roll back or disconnect itself.
+-- Production has no readable Flow yet (11/23), so the success path is checked by the .fixture.sql file on a disposable
+-- database; here every existing Flow is checked as it is.
 begin;
 set local lock_timeout='2s';
 set local statement_timeout='60s';
@@ -18,7 +22,9 @@ revoke all on function public.flowme_tu_flow_public_v1(text,text) from public,an
 grant execute on function public.flowme_tu_flow_public_v1(text,text) to anon;
 
 -- "N명이 가져갔어요": accounts other than the author that imported this Flow and did not undo it. A number only, and only
--- while the Flow is readable (null otherwise, so it does not reveal unpublished Flows).
+-- while the Flow is readable (null otherwise, so it does not reveal unpublished Flows). anon never sees fewer than 3
+-- (Codex security review P2-3): with a link shared among a few people, 0-2 would tell who took it. The exact count stays
+-- in the private function.
 create index tu_flow_imports_by_flow_v1 on flowme_private.tu_flow_imports_v1((flow_ref#>>'{flow,flowId}'));
 create function flowme_private.tu_flow_importers_v1(source_flow text) returns integer language sql stable security definer set search_path='' set row_security=off
 as $count$
@@ -29,7 +35,8 @@ as $count$
 $count$;
 revoke all on function flowme_private.tu_flow_importers_v1(text) from public,anon,authenticated,service_role;
 create function public.flowme_tu_flow_importers_v1(flow_id text) returns integer language sql stable security definer set search_path=''
-as $count$ select case when flow_id ~ '^flow-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$' then flowme_private.tu_flow_importers_v1(flow_id) end;$count$;
+as $count$ select case when c.n>=3 then c.n end
+  from (select case when flow_id ~ '^flow-[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$' then flowme_private.tu_flow_importers_v1(flow_id) end as n) c;$count$;
 revoke all on function public.flowme_tu_flow_importers_v1(text) from public,anon,authenticated,service_role;
 grant execute on function public.flowme_tu_flow_importers_v1(text) to anon;
 
@@ -83,9 +90,11 @@ begin
   set local role anon;got:=public.flowme_tu_flow_public_v1(f.id,null);n:=public.flowme_tu_flow_importers_v1(f.id);reset role;
   if f.can then
    readable:=readable+1;
-   if (select array_agg(k order by k collate "C") from jsonb_object_keys(got) k)<>array['anchor','authorLabel','flowId','number','publishedAt','source','steps','summary','title','versionId'] then raise exception 'unexpected keys for a readable Flow';end if;
+   -- Codex P2-4: an empty answer for a readable Flow is a failure, and NULL keys never pass a comparison.
+   if got is null or jsonb_typeof(got) is distinct from 'object' then raise exception 'a readable Flow answered nothing';end if;
+   if (select array_agg(k order by k collate "C") from jsonb_object_keys(got) k) is distinct from array['anchor','authorLabel','flowId','number','publishedAt','source','steps','summary','title','versionId']::text[] then raise exception 'unexpected keys for a readable Flow';end if;
    if position(f.owner_id::text in got::text)>0 then raise exception 'owner id in the public answer';end if;
-   if n is null or n<0 then raise exception 'importers missing for a readable Flow';end if;
+   if n is not null and n<3 then raise exception 'importers below 3 reached anon';end if;
   elsif got is not null or n is not null then raise exception 'an unreadable Flow answered anon';end if;
  end loop;
  set local role anon;

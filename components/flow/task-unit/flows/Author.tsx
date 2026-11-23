@@ -3,6 +3,7 @@ import type {FlowDraft,FlowStep} from '../../../../lib/flow/task-unit/flow/types
 import type {OwnedFlow} from '../../../../lib/flow/task-unit/flow/api';
 import {ruleLabel} from '../../../../lib/flow/task-unit/repeat/engine';
 import {folderDraft} from '../../../../lib/flow/task-unit/flow/tasks';
+import {cleanSource} from '../../../../lib/flow/task-unit/flow/source';
 import type {TuStore} from '../../../../lib/flow/task-unit/model/store-port';
 import type {FlowCommand,SendCommand} from './FlowContext';
 import {originalWhen} from './run-model';
@@ -46,7 +47,7 @@ export function DraftEditor({initial,owned,folderId,send,after,busy}:{initial:Fl
     <label>Flow 제목<input value={draft.title} onChange={e=>set({title:e.target.value})}/></label>
     <label>소개<textarea value={draft.summary} onChange={e=>set({summary:e.target.value})}/></label>
     <label>작성자 이름<input value={draft.authorLabel} onChange={e=>set({authorLabel:e.target.value})}/></label>
-    <label>출처<select value={draft.source.kind} onChange={e=>set({source:{...draft.source,kind:e.target.value as FlowDraft['source']['kind']}})}>
+    <label>출처<select value={draft.source.kind} onChange={e=>set({source:cleanSource({...draft.source,kind:e.target.value as FlowDraft['source']['kind']})})}>
       <option value="mine">내가 만든 글</option><option value="official">공식 자료</option><option value="permission">허락받은 자료</option></select></label>
     {draft.source.kind!=='mine'&&<><label>출처 이름<input value={draft.source.label} onChange={e=>set({source:{...draft.source,label:e.target.value}})}/></label>
       <label>출처 주소<input type="url" value={draft.source.url} onChange={e=>set({source:{...draft.source,url:e.target.value}})}/></label></>}
