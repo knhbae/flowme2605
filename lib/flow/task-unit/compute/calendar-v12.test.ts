@@ -9,16 +9,16 @@ const task = (o: Partial<TuTask>): TuTask => ({ id: 't' + (++n), title: '할 일
   do_unit: 'day', do_date: today, do_time: null, done_on: null, due_date: null, percent: 0, ...o } as TuTask);
 
 test('calendar-v1 day marks: teal dots up to three, orange when any is late, ✓ when all finished, a due corner', () => {
-  assert.deepEqual(dayMark([], false), { kind: null, count: 0, late: false, due: false });
-  assert.deepEqual(dayMark([], true), { kind: null, count: 0, late: false, due: true });
-  assert.deepEqual(dayMark([{ status: 'open', late: false }, { status: 'done', late: false }], false), { kind: 'open', count: 1, late: false, due: false });
+  assert.deepEqual(dayMark([], false), { kind: null, count: 0, late: false, due: false, faint: false });
+  assert.deepEqual(dayMark([], true), { kind: null, count: 0, late: false, due: true, faint: false });
+  assert.deepEqual(dayMark([{ status: 'open', late: false }, { status: 'done', late: false }], false), { kind: 'open', count: 1, late: false, due: false, faint: false });
   assert.deepEqual(dayMark(Array.from({ length: 5 }, () => ({ status: 'open', late: false })), false).count, 3);
   assert.equal(dayMark([{ status: 'open', late: true }, { status: 'open', late: false }], false).late, true);
-  assert.deepEqual(dayMark([{ status: 'done', late: false }, { status: 'skipped', late: false }], true), { kind: 'done', count: 0, late: false, due: true });
+  assert.deepEqual(dayMark([{ status: 'done', late: false }, { status: 'skipped', late: false }], true), { kind: 'done', count: 0, late: false, due: true, faint: false });
 });
 
 test('calendar-v1 day marks: a single unfinished past repeat (missed) is left and late, not ✓ (Codex QA 3489f442 P3)', () => {
-  assert.deepEqual(dayMark([{ status: 'missed', late: false }], false), { kind: 'open', count: 1, late: true, due: false });
+  assert.deepEqual(dayMark([{ status: 'missed', late: false }], false), { kind: 'open', count: 1, late: true, due: false, faint: false });
   assert.deepEqual(dayMark([{ status: 'missed', late: false }, { status: 'done', late: false }], false).kind, 'open');
   assert.equal(dayMark([{ status: 'skipped', late: false }], false).kind, 'done');
 });
@@ -64,4 +64,11 @@ test('calendar-v1: the folded period row says 안에 once (QA 11/22: "이번 주
 test('calendar-v1: the picked week (Monday first) and the date chip', () => {
   assert.deepEqual(weekOf('2026-11-19'), ['2026-11-16', '2026-11-17', '2026-11-18', '2026-11-19', '2026-11-20', '2026-11-21', '2026-11-22']);
   assert.equal(dayChip('2026-11-19'), '11월 19일 목');
+});
+
+test('today-v4 D: an open repeat (not late) is one faint dot; tasks keep their teal dots; a missed repeat stays late', () => {
+  assert.deepEqual(dayMark([{ status: 'open', late: false, repeat: true }], false), { kind: 'open', count: 0, late: false, due: false, faint: true });
+  assert.deepEqual(dayMark([{ status: 'open', late: false }, { status: 'open', late: false, repeat: true }], false), { kind: 'open', count: 1, late: false, due: false, faint: true });
+  assert.deepEqual(dayMark([{ status: 'missed', late: false, repeat: true }], false), { kind: 'open', count: 1, late: true, due: false, faint: false });
+  assert.deepEqual(dayMark([{ status: 'done', late: false, repeat: true }], false).kind, 'done');
 });

@@ -102,3 +102,5 @@
   .mini i[data-c="today"] { background: #8fdcd1; }
   .legend { box-shadow: 0 6px 18px rgb(0 0 0 / 45%), 0 0 0 1px rgb(255 255 255 / 6%); }
 }
+/* today-v4 D (11/23): repeats are a faint dot (they are not listed after today). */
+.dot[data-faint] { opacity: .35; }

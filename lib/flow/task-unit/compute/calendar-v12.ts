@@ -11,12 +11,15 @@ export function periodLabels(day: string, today: string): { week: string; month:
 
 /** One day cell: teal dots for what is left (up to three, orange when any is late), a grey ✓ once everything is
  * finished, and a red corner for a due date. */
-export type DayMark = { kind: 'open' | 'done' | null; count: number; late: boolean; due: boolean };
-export function dayMark(rows: readonly { status: string; late: boolean }[], due: boolean): DayMark {
+export type DayMark = { kind: 'open' | 'done' | null; count: number; late: boolean; due: boolean;
+  /** today-v4 D (11/23): an open repeat that is not late is one faint dot (repeats are not listed after today). */
+  faint: boolean };
+export function dayMark(rows: readonly { status: string; late: boolean; repeat?: boolean }[], due: boolean): DayMark {
   // A repeat's unfinished past occurrence is 'missed': still left, and late (Codex QA 3489f442 P3).
   const open = rows.filter(row => row.status === 'open' || row.status === 'missed');
-  if (open.length) return { kind: 'open', count: Math.min(3, open.length), late: open.some(row => row.late || row.status === 'missed'), due };
-  return { kind: rows.length ? 'done' : null, count: 0, late: false, due };
+  const quiet = open.filter(row => row.repeat && !row.late && row.status !== 'missed'), counted = open.filter(row => !quiet.includes(row));
+  if (open.length) return { kind: 'open', count: Math.min(3, counted.length), late: counted.some(row => row.late || row.status === 'missed'), due, faint: quiet.length > 0 };
+  return { kind: rows.length ? 'done' : null, count: 0, late: false, due, faint: false };
 }
 
 export type MonthCell = 'today' | 'late' | 'open' | 'done' | null;

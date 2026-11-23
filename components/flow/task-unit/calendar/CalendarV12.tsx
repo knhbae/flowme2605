@@ -51,13 +51,13 @@ export function CalendarV12({ day, today, select, tasks, folders, blocks, render
   const index = useMemo(() => calendarIndex(tasks, today, scope), [tasks, today, scope]);
   const grid = useMemo(() => monthGrid(day), [day]);
   const rowsByDay = useMemo(() => {
-    const days = new Map<string, { status: string; late: boolean }[]>();
+    const days = new Map<string, { status: string; late: boolean; repeat?: boolean }[]>();
     for (const [date, rows] of index.days) days.set(date, rows.map(row => ({ status: row.status, late: isLate(row, today) })));
     for (const row of projectRepeats(repeats, occurrences, grid[0], grid[grid.length - 1], today)) {
       if (row.status === 'open' && row.repeat.folder_id && hiddenFolders?.has(row.repeat.folder_id)) continue;
       if (row.unit !== 'day' || row.status === 'detached' || (scope && row.repeat.folder_id !== scope)) continue;
       const rows = days.get(row.day) ?? [];
-      rows.push({ status: row.status, late: row.status === 'open' && row.day < today }); days.set(row.day, rows);
+      rows.push({ status: row.status, late: row.status === 'open' && row.day < today, repeat: true }); days.set(row.day, rows);
     }
     return days;
   }, [index, repeats, occurrences, grid, scope, today, hiddenFolders]);
@@ -98,7 +98,8 @@ export function CalendarV12({ day, today, select, tasks, folders, blocks, render
       aria-label={groupTitle('day', date) + (mark.kind === 'open' ? ' · 남은 일' + (mark.late ? ', 밀림' : '') : mark.kind === 'done' ? ' · 다 끝냄' : '') + (mark.due ? ' · 마감' : '')}
       onClick={() => pick(date)} onKeyDown={event => key(event, date)}>
       <b>{Number(date.slice(8))}</b>
-      <span className={cal.marks} aria-hidden="true">{mark.kind === 'open' ? Array.from({ length: mark.count }, (_, i) => <i key={i} className={cal.dot} data-late={mark.late}/>) :
+      <span className={cal.marks} aria-hidden="true">{mark.kind === 'open' ? <>{Array.from({ length: mark.count }, (_, i) => <i key={i} className={cal.dot} data-late={mark.late}/>)}
+        {mark.faint && <i className={cal.dot} data-faint="" data-v4-repeat-dot=""/>}</> :
         mark.kind === 'done' ? <em className={cal.check}>✓</em> : null}</span>
       {mark.due && <i className={cal.corner} aria-hidden="true"/>}
     </button>;
@@ -179,7 +180,7 @@ export function CalendarV12({ day, today, select, tasks, folders, blocks, render
           {render(dayBlock, { folderId: only, showBlank: true, createDone: day, v4: { head, headClass: v4.dh, onHead: () => blankOf(day)?.focus(),
             foldDone: true, foldClass: v4.donef, sectionClass: v4.section } })}
         </div></> :
-        (filled || marked || writing === day) && <CalendarWriteDay.Provider value={day}>{render(dayBlock, { folderId: only, showBlank: true, v4: { head, headClass: v4.dh + (day === today ? ' ' + v4.today : '') + (filled ? '' : ' ' + v4.tmpd),
+        (filled || marked || writing === day) && <CalendarWriteDay.Provider value={day}>{render(dayBlock, { folderId: only, showBlank: true, showGroupMove: true, v4: { head, headClass: v4.dh + (day === today ? ' ' + v4.today : '') + (filled ? '' : ' ' + v4.tmpd),
           onHead: () => { if (filled) blankOf(day)?.focus(); else pick(day); }, foldDone: true, foldClass: v4.donef, sectionClass: v4.section } })}</CalendarWriteDay.Provider>}
       {!past && writing !== day && weekCount + monthCount > 0 && <>
         <button type="button" className={cal.period} aria-expanded={periodOpen} data-v12-period="" onClick={() => setPeriodOpen(!periodOpen)}>

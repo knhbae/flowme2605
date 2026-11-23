@@ -21,13 +21,13 @@ export function MonthCalendar({day,today,tasks,folder,small=false,repeats,occurr
   const index=useMemo(()=>calendarIndex(tasks,today,folder?.id??null),[tasks,today,folder]);
   const grid=useMemo(()=>monthGrid(day),[day]);
   const marks=useMemo(()=>{
-    const days=new Map<string,Array<{id:string;title:string;status:string;late:boolean}>>();
+    const days=new Map<string,Array<{id:string;title:string;status:string;late:boolean;repeat?:boolean}>>();
     for(const [date,rows] of index.days)days.set(date,rows.map(row=>({id:row.id,title:row.title,status:row.status,late:isLate(row,today)})));
     if(repeats && occurrences)for(const row of projectRepeats(repeats,occurrences,grid[0],grid[grid.length-1],today)){
       if(row.status==='open'&&row.repeat.folder_id&&hiddenFolders?.has(row.repeat.folder_id))continue;
       if(row.unit!=='day'||(folder&&row.repeat.folder_id!==folder.id))continue;
       const rows=days.get(row.day)??[];
-      rows.push({id:row.repeat.id,title:row.title,status:row.status,late:row.status==='open'&&row.day<today});days.set(row.day,rows);
+      rows.push({id:row.repeat.id,title:row.title,status:row.status,late:row.status==='open'&&row.day<today,repeat:true});days.set(row.day,rows);
     }
     return days;
   },[index,repeats,occurrences,grid,folder,today,hiddenFolders]);
@@ -58,10 +58,12 @@ export function MonthCalendar({day,today,tasks,folder,small=false,repeats,occurr
           aria-current={date===today?'date':undefined} aria-pressed={day===date} tabIndex={day===date?0:-1}
           onClick={()=>(pick??select)(date)} onKeyDown={event=>key(event,date)}>
           <span className={styles.number} data-due={index.due.has(date)}>{Number(date.slice(8))}</span>
-          {v4Dots?<span className={styles.dots} aria-hidden="true" data-v4-dots={calendarDots(rows)?.tone}>{Array.from({length:calendarDots(rows)?.count??0},(_,i)=><i key={i}/>)}</span>:
+          {/* today-v4 D (11/23): repeats are a faint dot / faint title (not listed after today). */}
+          {v4Dots?<span className={styles.dots} aria-hidden="true" data-v4-dots={calendarDots(rows.filter(r=>!r.repeat))?.tone}>{Array.from({length:calendarDots(rows.filter(r=>!r.repeat))?.count??0},(_,i)=><i key={i}/>)}
+            {rows.some(r=>r.repeat && r.status==='open' && !r.late) && <i data-v4-repeat-dot=""/>}</span>:
           <span className={styles.dots} aria-hidden="true">{rows.slice(0,3).map(row=><i key={row.id} data-status={row.status} data-late={row.late} />)}
             {rows.length>3 && <small>+{rows.length-3}</small>}</span>}
-          {!small && <span className={styles.calendarTitles} aria-hidden="true">{rows.slice(0,rows.length>3?2:3).map(row=><span key={row.id}>{row.title}</span>)}
+          {!small && <span className={styles.calendarTitles} aria-hidden="true">{rows.slice(0,rows.length>3?2:3).map(row=><span key={row.id} data-repeat={row.repeat?'':undefined}>{row.title}</span>)}
             {rows.length>3 && <small>+{rows.length-2}</small>}</span>}
         </button>;
       })}
