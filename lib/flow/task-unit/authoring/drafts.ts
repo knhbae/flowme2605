@@ -1,0 +1,102 @@
+/**
+ * 계획 만들기 drafts: kept on this device under their own key, apart from the account's tasks and folders (autosave
+ * never writes there). One key per account store on this browser (the store's deviceId lives in that account's local
+ * database), so two accounts on one browser do not see each other's drafts.
+ */
+export type PlanDraft = {
+  id: string;
+  text: string;
+  /** The plan's date the user chose; null = the plan's default. */
+  anchorDate: string | null;
+  on: string[];
+  picks: Record<string, string>;
+  /** The example it started from, if any. */
+  from: string | null;
+  createdAt: number;
+  updatedAt: number;
+};
+
+export type DraftStorage = Pick<Storage, 'getItem' | 'setItem'>;
+
+const PREFIX = 'flowme-plan-drafts/1:';
+
+export function draftKey(deviceId: string): string {
+  return PREFIX + deviceId;
+}
+
+export function isDraft(value: unknown): value is PlanDraft {
+  if (!value || typeof value !== 'object') return false;
+  const d = value as Record<string, unknown>;
+  return typeof d.id === 'string' && typeof d.text === 'string' && (d.anchorDate === null || typeof d.anchorDate === 'string') &&
+    Array.isArray(d.on) && d.on.every((x) => typeof x === 'string') && !!d.picks && typeof d.picks === 'object' &&
+    (d.from === null || typeof d.from === 'string') && typeof d.createdAt === 'number' && typeof d.updatedAt === 'number';
+}
+
+export function newDraftId(): string {
+  const rand = typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : Math.random().toString(36).slice(2) + Date.now().toString(36);
+  return 'plan-' + rand;
+}
+
+export type DraftBox = {
+  list(): PlanDraft[];
+  get(id: string): PlanDraft | null;
+  /** Saves (inserts or replaces) one draft. false when the browser refused it or the stored list could not be read. */
+  save(draft: PlanDraft): boolean;
+  remove(id: string): boolean;
+};
+
+type Stored = { ok: true; rows: unknown[] } | { ok: false };
+
+export function draftBox(storage: DraftStorage | null | undefined, deviceId: string): DraftBox {
+  const key = draftKey(deviceId);
+  const read = (): Stored => {
+    if (!storage) return { ok: false };
+    try {
+      const raw = storage.getItem(key);
+      if (!raw) return { ok: true, rows: [] };
+      const parsed: unknown = JSON.parse(raw);
+      return Array.isArray(parsed) ? { ok: true, rows: parsed } : { ok: false };
+    } catch {
+      return { ok: false };
+    }
+  };
+  // Rows this version cannot read are kept as they are; a list it cannot parse is never written over.
+  const write = (rows: unknown[]): boolean => {
+    if (!storage) return false;
+    try {
+      storage.setItem(key, JSON.stringify(rows));
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  const drafts = (): PlanDraft[] => {
+    const stored = read();
+    return stored.ok ? stored.rows.filter(isDraft) : [];
+  };
+  return {
+    list: () => drafts().sort((a, b) => b.updatedAt - a.updatedAt),
+    get: (id) => drafts().find((d) => d.id === id) ?? null,
+    save(draft) {
+      const stored = read();
+      if (!stored.ok) return false;
+      const rows = stored.rows.filter((row) => !(isDraft(row) && row.id === draft.id));
+      rows.push(draft);
+      return write(rows);
+    },
+    remove(id) {
+      const stored = read();
+      if (!stored.ok) return false;
+      const rows = stored.rows.filter((row) => !(isDraft(row) && row.id === id));
+      return rows.length === stored.rows.length ? true : write(rows);
+    },
+  };
+}
+
+/** A draft is worth keeping once it has a name or any line beyond the 기준 line. */
+export function isBlankPlanText(text: string): boolean {
+  return text.split('\n').every((line, i) => {
+    const t = line.trim();
+    return !t || (i <= 1 && /^(?:기준\s*없음|기준\s*날.*|매년\s*달력)$/.test(t));
+  });
+}

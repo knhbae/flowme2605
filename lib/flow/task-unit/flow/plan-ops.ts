@@ -15,7 +15,9 @@ import {occurrencesBetween} from '../repeat/engine';
 import {validDraft} from '../server/flow-wire';
 
 export type PlanPut={draft:FlowDraft;choice:TakeChoice;folderName:string;today:string};
-export type PlanPutResult={folderId:string;affected:number;tasks:number;repeats:number;doneSkipped:number};
+/** firstOpId (개발-C): the command's first op, so the screen's 되돌리기 can undo exactly this put with store.undo({firstOpId})
+ * — the folder, its tasks and its repeats (deleting the folder alone keeps the repeats). */
+export type PlanPutResult={folderId:string;firstOpId:string;affected:number;tasks:number;repeats:number;doneSkipped:number};
 export type PlanPutReason='invalid'|'folder-name'|'empty'|'limit';
 export class PlanPutError extends Error{constructor(readonly reason:PlanPutReason){super(reason);}}
 type Current={folders:readonly TuFolder[];tasks:readonly TuTask[];repeats:readonly TuRepeat[]};
@@ -65,5 +67,5 @@ export function planPutOps(current:Current,r:PlanPut,at=Date.now(),ids:Ids=defau
     }
   }
   if(current.tasks.length+tasks>50000||current.repeats.length+repeats>5000)throw new PlanPutError('limit');
-  return {ops,folderId,affected:selected.steps.length,tasks,repeats,doneSkipped};
+  return {ops,folderId,firstOpId:ops[0].opId,affected:selected.steps.length,tasks,repeats,doneSkipped};
 }
