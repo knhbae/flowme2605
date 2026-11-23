@@ -1,69 +1,51 @@
 /**
- * "내 달력에 넣기": what a plan becomes in the user's FlowMe — one folder named after the plan, and its included tasks
- * with their dates. Pure.
+ * "내 달력에 넣기" preview: what the plan becomes in the user's FlowMe, computed by the same code the server import runs
+ * (planToFlowDraft → resolveFlowSelection, as in createImport). The stand-in sheet shows this; nothing is written.
  *
- * MERGE POINT (개발-A, claude/dev-a-public-import-20261123): the real write goes through the flow-import path
- * (lib/flow/task-unit/server/flow-import.ts, FlowWrite 'import.create'). Until that branch's three server changes land,
- * the screen only shows this plan of the import (a stand-in) and writes nothing.
+ * MERGE POINT (개발-A, claude/dev-a-public-import-20261123): when the server takes a draft without publishing it, the
+ * screen sends `planToFlowDraft(view)` — {draft, choice, folderName} plus today — instead of opening the preview
+ * (PlanScreen `insert` → PlanAuthoring `onInsert`). See to-flow-draft.ts for the mapping.
  */
-import type { PlanView, ViewTask } from './plan-view';
+import { resolveFlowSelection } from '../flow/projection';
+import { ruleLabel } from '../repeat/engine';
+import type { PlanView } from './plan-view';
+import { planToFlowDraft, type PlanImport } from './to-flow-draft';
 
 export type ImportEntry = {
   title: string;
   phase: string | null;
-  /** day = one date; week = a week to do it `count` times; period = between start and end; none = no date. */
-  when:
-    | { unit: 'day'; date: string }
-    | { unit: 'week'; start: string; end: string; count: number; weekdays: number[] | null }
-    | { unit: 'period'; start: string; end: string }
-    | { unit: 'none' };
-  time: string | null;
-  details: string[];
-  checks: string[];
+  unit: 'day' | 'week' | 'month' | 'none';
+  date: string | null;
+  /** The plan placed it before today; the import asks what to do with it (오늘로 · 했어요 · 다른 날 · 빼기). */
+  past: boolean;
+  repeat: string | null;
+  checks: number;
 };
 
-export type ImportPlan = { folderName: string; anchor: { label: string; date: string } | null; entries: ImportEntry[]; calendarCount: number };
+export type ImportPlan = {
+  folderName: string;
+  anchor: { label: string; date: string } | null;
+  entries: ImportEntry[];
+  /** The "내 달력에 N개 넣기" number. */
+  calendarCount: number;
+  request: PlanImport;
+};
 
-function entriesOf(task: ViewTask, phase: string | null): ImportEntry[] {
-  const time = task.details.find((d) => d.key === 'time')?.value ?? null;
-  const details = task.details.filter((d) => d.kind !== 'check' && d.key !== 'time' && d.key !== 'repeat').map((d) => d.label + ': ' + d.value);
-  const checks = task.details.filter((d) => d.kind === 'check').map((d) => d.value);
-  const base = { title: task.title || task.name, phase, time, details, checks };
-  const w = task.when;
-  switch (w.kind) {
-    case 'day': return [{ ...base, when: { unit: 'day', date: w.date } }];
-    case 'repeat': return w.dates.map((date) => ({ ...base, when: { unit: 'day' as const, date } }));
-    case 'weekly': {
-      const out: ImportEntry[] = [];
-      for (let i = 0; i < w.weeks; i++) {
-        const start = addWeeks(w.start, i);
-        const endCandidate = addWeeks(w.start, i + 1, -1);
-        const end = endCandidate > w.end ? w.end : endCandidate;
-        out.push({ ...base, when: { unit: 'week', start, end, count: w.count, weekdays: w.weekdays } });
-      }
-      return out;
-    }
-    case 'range': return [{ ...base, when: { unit: 'period', start: w.start, end: w.end } }];
-    default: return [{ ...base, when: { unit: 'none' } }];
-  }
-}
-
-function addWeeks(date: string, weeks: number, extraDays = 0): string {
-  return new Date(new Date(date + 'T12:00:00.000Z').getTime() + (weeks * 7 + extraDays) * 86_400_000).toISOString().slice(0, 10);
-}
-
-/** The folder and tasks "내 달력에 넣기" makes from the plan as it is shown (only included items). */
-export function planToImport(view: PlanView): ImportPlan {
-  const entries: ImportEntry[] = [];
-  for (const task of view.loose) if (task.included) entries.push(...entriesOf(task, null));
-  for (const phase of view.phases) {
-    if (!phase.included) continue;
-    for (const task of phase.tasks) if (task.included) entries.push(...entriesOf(task, phase.title || null));
-  }
+export function previewImport(view: PlanView, today: string): ImportPlan {
+  const request = planToFlowDraft(view);
+  const placed = request.draft.steps.length ? resolveFlowSelection(request.draft, request.choice, today).steps : [];
+  const entries = placed.map(({ step, date, wasPast }): ImportEntry => {
+    const phase = /^단계 · (.+)$/m.exec(step.description)?.[1] ?? null;
+    return {
+      title: step.title, phase, unit: date ? (wasPast ? 'day' : step.when.unit) : 'none', date, past: wasPast,
+      repeat: step.repeat ? ruleLabel(step.repeat.rule) : null, checks: step.subchecks.length,
+    };
+  });
   return {
-    folderName: view.title.trim() || '제목 없는 계획',
-    anchor: view.anchorDate && (view.kind === 'date' || view.kind === 'repeat') ? { label: view.anchorLabel, date: view.anchorDate } : null,
+    folderName: request.folderName,
+    anchor: request.choice.anchor && (view.kind === 'date' || view.kind === 'repeat') ? { label: view.anchorLabel, date: request.choice.anchor } : null,
     entries,
     calendarCount: view.entryCount,
+    request,
   };
 }

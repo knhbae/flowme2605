@@ -13,7 +13,7 @@ import {
   setPhaseName, setPhaseOptional, setPhaseToken, setTaskName, setTaskOptional, setTaskToken, setTitle, splitLines, type PlanKind,
 } from '../../../../lib/flow/task-unit/authoring/plan-doc';
 import { buildPlanView, type PlanView, type PlanWhen, type ViewPhase, type ViewTask } from '../../../../lib/flow/task-unit/authoring/plan-view';
-import { planToImport, type ImportPlan } from '../../../../lib/flow/task-unit/authoring/to-import';
+import { previewImport, type ImportPlan } from '../../../../lib/flow/task-unit/authoring/to-import';
 import { composingKey } from './ime';
 import { DetailSheet, MenuSheet, RepeatSheet, Sheet } from './Sheets';
 import s from './authoring.module.css';
@@ -240,7 +240,8 @@ export function PlanScreen(p: Props) {
     addRef.current?.focus();
   };
 
-  const insert = () => p.onInsert(planToImport(view));
+  // MERGE POINT: with the flow-import "from draft" write, send previewImport(view, today).request instead of previewing.
+  const insert = () => p.onInsert(previewImport(view, today));
   const n = view.entryCount;
   const kindLabel = view.kind === 'repeat' ? '시작하는 날' : view.anchorLabel;
   const dated = view.kind === 'date' || view.kind === 'repeat';

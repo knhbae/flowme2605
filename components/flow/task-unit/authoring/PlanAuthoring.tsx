@@ -275,11 +275,10 @@ function StartScreen({ catalog, failed, drafts, now, onClose, onNew, onExample, 
 }
 
 function entryWhen(e: ImportEntry): string {
-  const w = e.when;
-  if (w.unit === 'day') return shortDateWeekday(w.date);
-  if (w.unit === 'week') return shortDate(w.start) + '~' + shortDate(w.end) + ' ' + w.count + '회';
-  if (w.unit === 'period') return shortDate(w.start) + '~' + shortDate(w.end);
-  return '날짜 없음';
+  if (!e.date) return '날짜 없음';
+  if (e.unit === 'month') return Number(e.date.slice(5, 7)) + '월 중';
+  if (e.unit === 'week') return shortDate(e.date) + ' 주';
+  return shortDateWeekday(e.date);
 }
 
 function ResultSheet({ plan, onCopy, onClose }: { plan: ImportPlan; onCopy: () => void; onClose: () => void }) {
@@ -293,7 +292,7 @@ function ResultSheet({ plan, onCopy, onClose }: { plan: ImportPlan; onCopy: () =
       <p className={s.warnNote}>아직 가져오기 연결 전이라 실제로 넣지는 않았어요. 연결되면 이 버튼이 아래 내용을 바로 넣어요.</p>
       <p className={s.sub}>폴더 <b>{plan.folderName}</b> 하나에 할 일 {plan.entries.length}개{plan.calendarCount !== plan.entries.length ? ' (달력 ' + plan.calendarCount + '개)' : ''}가 들어가요.
         {plan.anchor ? ' ' + plan.anchor.label + ': ' + longDate(plan.anchor.date) : ''}</p>
-      <ul className={s.list}>{rows.map((e, i) => <li key={i}><span>{entryWhen(e)}</span><span>{e.title}{e.phase ? <small className={s.detail}> · {e.phase}</small> : null}</span></li>)}</ul>
+      <ul className={s.list}>{rows.map((e, i) => <li key={i}><span>{entryWhen(e)}</span><span>{e.title}{e.repeat ? <small className={s.detail}> · 반복 {e.repeat}</small> : null}{e.past ? <small className={s.detail}> · 지난 날짜(넣을 때 고르기)</small> : null}{e.phase ? <small className={s.detail}> · {e.phase}</small> : null}</span></li>)}</ul>
       {plan.entries.length > rows.length && <p className={s.hint}>…그리고 {plan.entries.length - rows.length}개 더</p>}
       <div className={s.row}><button type="button" className={s.tool} onClick={onCopy}>계획 글 복사</button></div>
     </section>

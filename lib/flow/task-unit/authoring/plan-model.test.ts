@@ -8,7 +8,7 @@ import {
   setTaskOptional, setTaskToken, setTitle, splitLines,
 } from './plan-doc';
 import { buildPlanView, type PlanSettings } from './plan-view';
-import { planToImport } from './to-import';
+import { previewImport } from './to-import';
 
 const catalog = catalogJson as CatalogItem[];
 const TODAY = '2026-11-23';
@@ -186,13 +186,15 @@ test('phase dates mixed with the plan date show the note; deleting and moving ke
 test('import plan: one folder, included tasks only, entry count equals the button N', () => {
   const walk = byId('v6-walk3');
   const view = buildPlanView(walk.text, base);
-  const plan = planToImport(view);
+  const plan = previewImport(view, TODAY);
   assert.equal(plan.folderName, '주 3회 걷기 6주');
   assert.deepEqual(plan.anchor, { label: '시작하는 날', date: '2026-11-30' });
   assert.equal(plan.calendarCount, 18);
-  assert.equal(plan.entries.length, 6);
-  assert.ok(plan.entries.every((e) => e.when.unit === 'week' && e.when.count === 3));
-  assert.ok(plan.entries[0].details.includes('준비물: 편한 운동화, 가벼운 겉옷'));
+  assert.deepEqual(plan.entries.map((e) => [e.unit, e.date, e.repeat, e.phase]), [
+    ['week', '2026-11-30', '매주 안에', '가볍게 걷기 습관 들이기'], ['week', '2026-12-14', '매주 안에', '보폭 넓혀 빠르게 걷기'],
+    ['week', '2026-12-28', '매주 안에', '40분 꾸준히 완주하기'],
+  ]);
+  assert.ok(plan.request.draft.steps[0].description.includes('준비물: 편한 운동화, 가벼운 겉옷'));
 });
 
 test('search: body text and everyday wordings', () => {

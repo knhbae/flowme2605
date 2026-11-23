@@ -1,5 +1,7 @@
-/* 계획 만들기 v6.2 (preview accounts). Same palette as today-v4 (teal #0f766e), rem type so 150% text scales,
-   44px targets, follows the phone's dark mode. */
+/* 계획 만들기 v6.2 (preview accounts) — SKELETON STYLES, provisional (총괄 11/23 20:3x): layout, spacing and type size
+   follow the UI principles document and the v7 mockup when they come, and change here only. What must stay: rem type
+   (150% text), 44px targets, dark mode from the phone, the today-v4 palette (teal #0f766e). Behavior lives in the
+   components and data-plan-* hooks, not in these classes. */
 .root {
   --a-bg: #fff; --a-ink: #131716; --a-ink2: #58625f; --a-ink3: #8a9491;
   --a-acc: #0f766e; --a-accd: #0a5a53; --a-accbg: #e1f2ee; --a-tint: #f0f7f5; --a-onacc: #fff;

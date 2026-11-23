@@ -1,0 +1,167 @@
+/**
+ * "내 달력에 넣기" → the existing flow-import path. A plan (as shown, with its date and choices) becomes the FlowDraft and
+ * TakeChoice that `createImport` (lib/flow/task-unit/server/flow-import.ts) already turns into one folder plus its tasks
+ * and repeats. Pure; no I/O.
+ *
+ * MERGE POINT (개발-A, claude/dev-a-public-import-20261123): `import.create` takes only a published flowId/versionId. The
+ * authoring screen needs a write that takes this draft without publishing it (e.g. `import.fromDraft` {draft, choice,
+ * folderName, today}) and runs the same createImport. Until then the screen shows `previewImport()` and writes nothing.
+ *
+ * Mapping (each choice listed in `lossy` when it is not exact):
+ * - 정해진 날 plan → anchor 'last' at the plan's date; 반복 plan → 'first' at its start day; 순서만 → no date (anchor null);
+ *   매년 → 'first' at the coming occurrence of the earliest task (FlowMe's 다시 가져오기 brings next year's).
+ * - one day → {day, offset}; a whole month → {month}; a Monday–Sunday week → {week}; any other span → its first day with
+ *   the last day as the due date.
+ * - 매주 요일 / 매일 / N일마다 → a repeat rule until the last day; 주 N회 with days → weekly on those days; 주 N회 without
+ *   days → "매주 안에" (one week task a week) with "주 N회" in the note.
+ * - 시각 → the start time (the end time goes to the note); 마감 → the due offset; "- " lines → sub-checks; 주의 → caution;
+ *   the phase name and other details ("장소: …") → the note.
+ */
+import type { FlowDraft, FlowStep, TakeChoice } from '../flow/types';
+import type { TuRepeatRule } from '../model/stage3';
+import type { FlowTask } from './flow-text';
+import { chipDate } from './plan-chips';
+import { addDays, daysBetween, isoWeekday, isWholeMonth } from './plan-dates';
+import type { PlanView, ViewPhase, ViewTask } from './plan-view';
+
+export type PlanImport = {
+  draft: FlowDraft;
+  choice: TakeChoice;
+  folderName: string;
+  /** Things that did not carry over exactly, in plain words (shown to QA and in the report, not to users). */
+  lossy: string[];
+};
+
+const startOfWeek = (date: string) => addDays(date, 1 - isoWeekday(date));
+const monthDiff = (from: string, to: string) =>
+  (Number(to.slice(0, 4)) - Number(from.slice(0, 4))) * 12 + Number(to.slice(5, 7)) - Number(from.slice(5, 7));
+const oneLine = (s: string, max: number) => s.replace(/\s*[\r\n]+\s*/g, ' ').trim().slice(0, max);
+const CLOCK_RE = /(?:^|\D)([01]?\d|2[0-3]):([0-5]\d)/;
+
+function clockOf(value: string | undefined): string | null {
+  const m = value ? CLOCK_RE.exec(value) : null;
+  return m ? m[1].padStart(2, '0') + ':' + m[2] : null;
+}
+
+function earliestDate(view: PlanView): string | null {
+  let min: string | null = null;
+  const see = (d: string | null) => { if (d && (!min || d < min)) min = d; };
+  for (const t of [...view.loose, ...view.phases.flatMap((p) => p.tasks)]) {
+    if (!t.included) continue;
+    const w = t.when;
+    see(w.kind === 'day' ? w.date : w.kind === 'range' || w.kind === 'repeat' || w.kind === 'weekly' ? w.start : null);
+  }
+  return min;
+}
+
+/** The date steps count from: the plan's date, or for 매년 the earliest coming task; null for 순서만. */
+function baseOf(view: PlanView): string | null {
+  if (view.kind === 'none') return null;
+  if (view.kind === 'calendar') return earliestDate(view);
+  return view.anchorDate;
+}
+
+function repeatRule(task: FlowTask | undefined): TuRepeatRule | null {
+  const t = task?.timing;
+  if (!t || t.kind !== 'repeat') return null;
+  if (t.pattern === 'daily') return { freq: 'daily' };
+  if (t.pattern === 'every-n-days') return t.intervalDays === 1 ? { freq: 'daily' } : { freq: 'daily', interval: t.intervalDays };
+  return { freq: 'weekly', weekdays: [...t.weekdays] };
+}
+
+function stepFor(t: ViewTask, phase: ViewPhase | null, source: FlowTask | undefined, base: string | null, view: PlanView,
+  index: number, lossy: string[]): FlowStep {
+  const title = oneLine(t.title || t.name || '(이름 없음)', 2000);
+  const notes: string[] = [];
+  if (phase?.title) notes.push('단계 · ' + phase.title);
+  const timeValue = t.details.find((d) => d.key === 'time')?.value;
+  let time = clockOf(timeValue);
+  if (timeValue && (/~/.test(timeValue) || !time)) notes.push('시각: ' + timeValue);
+  const dueValue = t.details.find((d) => d.key === 'due')?.value;
+  const anchor = phase?.ownDate ?? base;
+  let dueOffset: number | null = null;
+  if (dueValue && base) {
+    const due = chipDate(dueValue, anchor);
+    if (due) dueOffset = daysBetween(base, due);
+    else notes.push('마감: ' + dueValue);
+    const dueClock = clockOf(dueValue);
+    if (due && dueClock) notes.push('마감 시각: ' + dueClock);
+  } else if (dueValue) notes.push('마감: ' + dueValue);
+  for (const d of t.details) {
+    if (d.kind === 'field' && d.key && !['time', 'due', 'repeat', 'check'].includes(d.key)) notes.push(d.label + ': ' + d.value);
+    else if (d.kind === 'memo') notes.push(d.value);
+  }
+  const checkField = t.details.find((d) => d.key === 'check');
+  const checks = [
+    ...t.details.filter((d) => d.kind === 'check').map((d) => d.value),
+    ...(checkField ? checkField.value.split(/\s*,\s*/) : []),
+  ].map((c) => oneLine(c, 2000)).filter(Boolean);
+  const caution = t.details.filter((d) => d.kind === 'caution').map((d) => d.value).join('\n').slice(0, 2000);
+
+  let when: FlowStep['when'] = { unit: 'none', offset: 0 };
+  let repeat: FlowStep['repeat'] = null;
+  const w = t.when;
+  if (base) {
+    if (w.kind === 'day') when = { unit: 'day', offset: daysBetween(base, w.date) };
+    else if (w.kind === 'range') {
+      if (isWholeMonth(w.start, w.end)) when = { unit: 'month', offset: monthDiff(base, w.start) };
+      else if (w.start === startOfWeek(w.start) && daysBetween(w.start, w.end) === 6) {
+        when = { unit: 'week', offset: daysBetween(startOfWeek(base), w.start) / 7 };
+      } else {
+        when = { unit: 'day', offset: daysBetween(base, w.start) };
+        if (dueOffset === null && w.end !== w.start) dueOffset = daysBetween(base, w.end);
+      }
+    } else if (w.kind === 'repeat') {
+      const rule = repeatRule(source);
+      if (rule && w.dates.length) {
+        when = { unit: 'day', offset: daysBetween(base, w.dates[0]) };
+        repeat = { rule, untilOffset: daysBetween(base, w.end), count: null };
+      }
+    } else if (w.kind === 'weekly') {
+      const days = (w.weekdays ?? []).slice(0, w.count);
+      if (days.length) {
+        let first = w.start;
+        while (!days.includes(isoWeekday(first)) && first < w.end) first = addDays(first, 1);
+        when = { unit: 'day', offset: daysBetween(base, first) };
+        repeat = { rule: { freq: 'weekly', weekdays: [...days].sort((a, b) => a - b) }, untilOffset: daysBetween(base, w.end), count: null };
+        if (days.length < w.count) lossy.push(`"${title}": 주 ${w.count}회 중 요일 ${days.length}개만 골라 그 요일만 넣어요`);
+      } else {
+        when = { unit: 'week', offset: daysBetween(startOfWeek(base), startOfWeek(w.start)) / 7 };
+        repeat = { rule: { freq: 'weekly', period_only: true }, untilOffset: daysBetween(base, w.end), count: null };
+        notes.unshift('주 ' + w.count + '회');
+        lossy.push(`"${title}": 요일 없는 주 ${w.count}회 → 매주 안에 한 건 (설명에 "주 ${w.count}회")`);
+      }
+    }
+  }
+  if (when.unit !== 'day') {
+    if (time) lossy.push(`"${title}": 날짜가 하루가 아니라 시각 ${time}은 설명으로`);
+    if (time && !notes.some((n) => n.startsWith('시각:'))) notes.push('시각: ' + timeValue);
+    time = null;
+  }
+  if (view.kind === 'calendar' && w.kind !== 'none') lossy.push('매년 하는 일은 올해 한 번만 들어가요 (다음 해는 다시 가져오기)');
+  if (phase?.title) lossy.push(`단계 "${phase.title}"는 그 할 일들의 설명 첫 줄로`);
+  return {
+    id: 'step-' + (index + 1), title, description: notes.join('\n').slice(0, 20000), completion: '', sourceUrl: '', caution, when, time,
+    dueOffset, subchecks: checks.map((c, i) => ({ id: 'check-' + (index + 1) + '-' + (i + 1), title: c })), repeat,
+  };
+}
+
+/** The draft and choice for createImport, from the plan exactly as the screen shows it (included items only). */
+export function planToFlowDraft(view: PlanView): PlanImport {
+  const base = baseOf(view);
+  const byLine = new Map(view.doc.tasks.map((t) => [t.lineIndex, t]));
+  const lossy: string[] = [];
+  const steps: FlowStep[] = [];
+  const push = (t: ViewTask, phase: ViewPhase | null) => {
+    if (!t.included) return;
+    steps.push(stepFor(t, phase, byLine.get(t.lineIndex), base, view, steps.length, lossy));
+  };
+  for (const t of view.loose) push(t, null);
+  for (const phase of view.phases) if (phase.included) for (const t of phase.tasks) push(t, phase);
+  const folderName = oneLine(view.title, 100) || '제목 없는 계획';
+  const draft: FlowDraft = {
+    title: folderName, summary: '', authorLabel: '', source: { kind: 'mine', label: '', url: '' },
+    anchor: view.kind === 'date' ? 'last' : 'first', steps,
+  };
+  return { draft, choice: { anchor: base, selected: steps.map((s) => s.id), past: {} }, folderName, lossy: [...new Set(lossy)] };
+}
