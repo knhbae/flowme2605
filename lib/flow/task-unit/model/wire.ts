@@ -25,7 +25,9 @@ export type TuOpenResult = TuResult<TuOpenValue>;
 export type TuPullResult = TuResult<TuPullValue>;
 export type TuLookupResult = TuResult<TuLookupValue>;
 export type TuRequest<Op = TuOp> = {kind: 'open'} | {kind: 'lookup'; batchId: string} | {kind: 'pull'; cursor: number; max: number}
-  | {kind: 'apply'; batch: TuBatch<Op>};
+  | {kind: 'apply'; batch: TuBatch<Op>}
+  /** 11/23: a brand-new account starts in the new structure (flowme_tu_start_v1); answers like open. */
+  | {kind: 'start'};
 
 type Dict = Record<string, unknown>;
 type Check = (x: unknown) => boolean;
@@ -177,6 +179,7 @@ export function isTuRequestEnvelope(x: unknown): x is TuRequest<IdentifiedOp> {
   if (!object(x)) return false;
   switch (x.kind) {
     case 'open': return fields(x, {kind: oneOf('open')});
+    case 'start': return fields(x, {kind: oneOf('start')});
     case 'pull': return fields(x, {kind: oneOf('pull'), cursor: nat, max: int(1, 2000)});
     case 'lookup': return fields(x, {kind: oneOf('lookup'), batchId: token});
     case 'apply': return fields(x, {kind: oneOf('apply'), batch: isTuBatchEnvelope});

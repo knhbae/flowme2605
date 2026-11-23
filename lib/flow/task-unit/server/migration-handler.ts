@@ -7,6 +7,7 @@ import { validMigrationRequest } from './migration-request';
 import { readTuJson } from './validate-batch';
 import { runMigration, type MigrationRepository } from './migration-service';
 import { legacyCloseActive } from '../legacy-close/gate';
+import { oldScreenClosed } from '../alpha-routes';
 
 type Env=Record<string,string|undefined>;
 const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'};
@@ -27,6 +28,8 @@ export function createMigrationHandler(env:Env,fetcher:typeof fetch=fetch,fixtur
     if(!authorization||!/^Bearer [A-Za-z0-9_.-]{20,8192}$/.test(authorization))return bad('unauthenticated',401);
     const body=await readTuJson(request);
     if(!validMigrationRequest(body))return bad('invalid',400);
+    // 11/23: with the old screen closed no account goes back to it, whatever its return window says. Moving forward stays.
+    if(body.kind==='return'&&oldScreenClosed(env))return bad('return-closed',409);
     try {
       let repo:MigrationRepository,owner:string;
       if(memory){

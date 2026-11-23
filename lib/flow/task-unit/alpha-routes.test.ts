@@ -71,3 +71,40 @@ test('home selection stays inside Next route matching, preserving the tunnel Hos
     else process.env.FLOWME_ALPHA_TU=previous;
   }
 });
+
+test('old screen closed (11/23): its addresses land on /alpha?old=closed; the notice key opens the new screen', async () => {
+  const closed = (path: string, enabled = true) => { const url = new URL(path, 'https://alpha.example.test'); return alphaWorkspaceRoute(url.pathname, url.searchParams, enabled, true); };
+  const notice = { kind: 'redirect', pathname: '/alpha', status: 307, search: '?old=closed' };
+  for (const path of ['/alpha/old', '/alpha/old?view=day&doc=d', '/alpha?doc=d', '/alpha?personalWorkspacePoc=v1', '/alpha?view=x&line=2'])
+    assert.deepEqual(closed(path), notice, path);
+  for (const path of ['/alpha?old=closed', '/alpha?old=closed&task=t-1'])
+    for (const shut of [true, false]) {
+      const url = new URL(path, 'https://alpha.example.test');
+      assert.deepEqual(alphaWorkspaceRoute(url.pathname, url.searchParams, true, shut), { kind: 'rewrite', pathname: '/alpha/tu' }, path);
+    }
+  assert.deepEqual(route('/alpha?old=open'), { kind: 'redirect', pathname: '/alpha/old', status: 307 }, 'only old=closed is a new-screen key');
+  assert.deepEqual(closed('/alpha/migration'), { kind: 'rewrite', pathname: '/alpha/tu', migration: true }, 'moving an old account stays open');
+  assert.deepEqual(closed('/alpha/old', false), { kind: 'redirect', pathname: '/alpha', status: 307 }, 'new screen off: as before');
+  assert.deepEqual(closed('/alpha?code=abc'), { kind: 'redirect', pathname: '/auth/callback', status: 307, dropSearch: true });
+  const { oldScreenClosed } = await import('./alpha-routes');
+  assert.equal(oldScreenClosed({ FLOWME_ALPHA_TU: 'enabled', FLOWME_ALPHA_OLD_SCREEN: 'closed' }), true);
+  for (const env of [{}, { FLOWME_ALPHA_TU: 'enabled' }, { FLOWME_ALPHA_OLD_SCREEN: 'closed' }, { FLOWME_ALPHA_TU: 'enabled', FLOWME_ALPHA_OLD_SCREEN: 'yes' }])
+    assert.equal(oldScreenClosed(env), false, JSON.stringify(env));
+  // Through the middleware: the redirect carries only the notice key, on the public host.
+  const saved = { tu: process.env.FLOWME_ALPHA_TU, old: process.env.FLOWME_ALPHA_OLD_SCREEN };
+  try {
+    process.env.FLOWME_ALPHA_TU = 'enabled'; process.env.FLOWME_ALPHA_OLD_SCREEN = 'closed';
+    const run = (path: string) => middleware(new NextRequest('http://127.0.0.1:3105' + path, { headers: { host: 'alpha.wikiplans.com', 'x-forwarded-proto': 'https' } }));
+    for (const path of ['/alpha/old?view=day', '/alpha?doc=d']) {
+      const res = run(path);
+      assert.equal(res.status, 307, path);
+      assert.equal(res.headers.get('location'), 'https://alpha.wikiplans.com/alpha?old=closed', path);
+    }
+    assert.equal(run('/alpha?old=closed').headers.get('x-middleware-next'), '1');
+    delete process.env.FLOWME_ALPHA_OLD_SCREEN;
+    assert.equal(run('/alpha/old?view=day').headers.get('x-middleware-next'), '1', 'without the variable the old screen opens as before');
+  } finally {
+    if (saved.tu === undefined) delete process.env.FLOWME_ALPHA_TU; else process.env.FLOWME_ALPHA_TU = saved.tu;
+    if (saved.old === undefined) delete process.env.FLOWME_ALPHA_OLD_SCREEN; else process.env.FLOWME_ALPHA_OLD_SCREEN = saved.old;
+  }
+});

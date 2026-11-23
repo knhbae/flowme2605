@@ -5,6 +5,7 @@ import type { DeviceLine,MigrationArchive,MigrationChanges,MigrationInfo,ReviewD
 import { isTuDate } from '../../../../lib/flow/task-unit/compute/dates';
 import { browserDeviceLines,checkReturnWrites } from './device';
 import { useReturnWindow } from './return-window';
+import { useOldScreenClosed } from '../old-screen';
 import { destinations,downloadText,errorMessage,originalText,reasons,returnDate,root,type MigrationClient } from './client';
 import { LegacySeriesOriginal } from './LegacySeriesOriginal';
 import { isPreservedSetting } from '../../../../lib/flow/task-unit/migration/types';
@@ -162,7 +163,7 @@ export function Reviews({archive,owner,busy,save,device,preview=false,bulk}:{arc
       }}>추천대로 모두 저장{saves.length?' · '+saves.length+'줄':''}</button></div>}</>;
 }
 export function ReturnScreen({info,client,owner,returned}:{info:MigrationInfo;client:MigrationClient;owner:string;returned:()=>void}){
-  const canReturn=useReturnWindow(info);
+  const canReturn=useReturnWindow(info),oldClosed=useOldScreenClosed();
   const [changes,setChanges]=useState<MigrationChanges|null>(null),[downloaded,setDownloaded]=useState(false),[confirmed,setConfirmed]=useState(false);
   const [message,setMessage]=useState(''),[busy,setBusy]=useState(false),[attempt,setAttempt]=useState(0);
   useEffect(()=>{let active=true;setChanges(null);setDownloaded(false);setConfirmed(false);
@@ -183,7 +184,7 @@ export function ReturnScreen({info,client,owner,returned}:{info:MigrationInfo;cl
       const result=await client.info();if(result.state!=='returned')throw Error('unconfirmed');returned();
     }catch(e){setMessage(errorMessage(e));}finally{setBusy(false);}
   }
-  return <><h1>옛 화면으로 돌아가기</h1>{!canReturn?<p>{info.legacyClosed?errorMessage(Error('return-closed')):'돌아갈 수 있는 기한이 지났습니다. 예전 글은 계속 볼 수 있습니다.'}</p>:<>
+  return <><h1>옛 화면으로 돌아가기</h1>{!canReturn?<p>{info.legacyClosed||oldClosed?errorMessage(Error('return-closed')):'돌아갈 수 있는 기한이 지났습니다. 예전 글은 계속 볼 수 있습니다.'}</p>:<>
     <p>{returnDate(info)}까지 돌아갈 수 있습니다. 옮긴 뒤 새로 쓴 글과 바꾼 내용을 먼저 파일로 받으세요. 옛 화면에서는 옮기기 전의 글이 열립니다.</p>
     {changes&&<><h2>옮긴 뒤 바뀐 글</h2><pre>{changes.text.split('\n전체 기록\n')[0]||'바뀐 글이 없습니다.'}</pre>
       <button type="button" disabled={busy} onClick={()=>{try{downloadText('FlowMe-옮긴-뒤-바뀐-글.txt',changes.text);setDownloaded(true);}catch(e){setMessage(errorMessage(e));}}}>새로 쓴 글 내려받기</button>

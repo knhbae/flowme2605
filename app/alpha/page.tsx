@@ -19,6 +19,9 @@ export function generateMetadata(): Metadata {
 // F6-B1 (11/9): paper, as the screens are now.
 export const viewport: Viewport = { themeColor: '#fbfaf7' };
 export default async function AlphaPage() {
+  // 11/23 the old screen is closed (FLOWME_ALPHA_OLD_SCREEN=closed). The middleware already sends /alpha/old away; this
+  // covers any other way into the old page. The redirect lands on the new screen, which shows the one-line notice.
+  if(process.env.FLOWME_ALPHA_TU==='enabled'&&process.env.FLOWME_ALPHA_OLD_SCREEN==='closed')(await import('next/navigation')).redirect('/alpha?old=closed');
   if(process.env.FLOWME_ALPHA_TU==='enabled'&&process.env.FLOWME_ALPHA_TU_LEGACY_CLOSE==='approved'){
     const {headers}=await import('next/headers'),{legacyCloseActive}=await import('@/lib/flow/task-unit/legacy-close/gate');
     if(await legacyCloseActive(process.env,await headers()))(await import('next/navigation')).redirect('/alpha/legacy');
