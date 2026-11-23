@@ -57,10 +57,10 @@ export type RelativeOffsetTiming = TimingSpan & {
   notation: 'korean' | 'd-day';
 };
 
-/** Rule 3: 당일, 전날, 다음 날, D-day */
+/** Rule 3: 당일, 전날, 다음 날, D-day (v6.2: 디데이, 이튿날, 전전날 = -2) */
 export type AnchorDayTiming = TimingSpan & {
   kind: 'anchor-day';
-  offsetDays: -1 | 0 | 1;
+  offsetDays: -2 | -1 | 0 | 1;
 };
 
 /** Rule 4: 1일째, 3일째, 10일차 */
@@ -99,12 +99,28 @@ export type WeeklyCountTiming = TimingSpan & {
   count: number;
 };
 
-/** Rule 8: 5월, 10월, 매년 10월, 5~6월 (anchor kind 'calendar' only) */
+/**
+ * Rule 8: 5월, 10월, 매년 10월, 5~6월 (anchor kind 'calendar' only).
+ * v6.2: "5월 15일" / "매년 11월 20일" carry `day` (a single day of that month).
+ */
 export type CalendarMonthTiming = TimingSpan & {
   kind: 'calendar-month';
   startMonth: number;
   endMonth: number;
   yearly: boolean;
+  day?: number;
+};
+
+/**
+ * v6.2 Rule 9 (anchor kind 'date'): 12월 14일, 2027년 3월 3일. On a task: that day. On a phase: the phase's own date
+ * (예: 과목별 시험일) — tasks under it count 전날 · 3일 전 · 2주 전 from this date instead of the document anchor.
+ * Without a year, the year that puts the day nearest the anchor is used.
+ */
+export type AbsoluteDateTiming = TimingSpan & {
+  kind: 'absolute-date';
+  year: number | null;
+  month: number;
+  day: number;
 };
 
 export type FlowTiming =
@@ -115,13 +131,19 @@ export type FlowTiming =
   | RepeatTiming
   | WeekdayInWeekTiming
   | WeeklyCountTiming
-  | CalendarMonthTiming;
+  | CalendarMonthTiming
+  | AbsoluteDateTiming;
 
 export type FlowPhaseVariant =
   | { kind: 'optional' }
   | { kind: 'choice'; group: string };
 
-export type FlowNoteKind = 'caution' | 'bullet' | 'text';
+export type FlowNoteKind = 'caution' | 'bullet' | 'field' | 'text';
+
+/** v6.2 task details ("세부 정보"): an indented "이름: 값" line with a known name. Unknown names stay 'text' notes. */
+export type FlowFieldKey =
+  | 'time' | 'due' | 'repeat' | 'alarm' | 'place' | 'note' | 'color' | 'priority' | 'tz'
+  | 'cost' | 'prep' | 'duration' | 'check';
 
 export type FlowNote = {
   lineIndex: number;
@@ -130,17 +152,27 @@ export type FlowNote = {
   text: string;
   /** Content with "주의:" or "- " prefix stripped. */
   content: string;
+  /** Present when kind === 'field': the canonical key, the name as written, and the value after the colon. */
+  field?: { key: FlowFieldKey; name: string; value: string };
 };
 
 export type FlowTask = {
   id: string;
   lineIndex: number;
   raw: string;
-  /** Line text after stripping leading indentation and "☐" prefix. */
+  /** Line text after stripping leading indentation, list markers ("☐", "-", "1.") and a leading "[선택]". */
   text: string;
   /** Task title with recognized timing words stripped. */
   title: string;
   timing: FlowTiming | null;
+  /** v6.2: where `timing` came from — the task line, or its "반복:" detail line when the line has none. */
+  timingSource?: 'line' | 'repeat-field';
+  /** v6.2: a "[선택]" task, left out unless its id is in `include.optional`. */
+  optional?: boolean;
+  /** v6.2: weekdays written in the 반복 detail ("주 4회 (월·화·목·토)"), Monday = 1. */
+  weekdays?: IsoWeekday[];
+  /** v6.2: weeks written in the 반복 detail ("· 6주"), used when the task's phase has no range. */
+  repeatWeeks?: number;
   phaseId: string | null;
   phaseTitle: string | null;
   notes: FlowNote[];
@@ -150,9 +182,13 @@ export type FlowPhase = {
   id: string;
   lineIndex: number;
   raw: string;
-  /** Line text after stripping leading indentation and "●" prefix. */
+  /** Line text after stripping leading indentation and "●" / "## " prefix. */
   text: string;
-  /** Phase title with [선택] markers and recognized timing words stripped. */
+  /**
+   * Phase title with [선택] markers stripped. v6.2: a timing word is taken out only when a "·" or ":" separates it
+   * from the name ("4~3주 전 · 주제 정하기" → "주제 정하기", "운영체제 · 12월 14일" → "운영체제"); otherwise it is part of the
+   * name ("출발 2주 전", "전날").
+   */
   title: string;
   timing: FlowTiming | null;
   /** Optional or pick-one variant marker parsed from [선택] / [선택: 그룹]. */
@@ -231,7 +267,7 @@ export type WeeklyCountWeek = DateRange & {
 };
 
 export type ResolveDatesSelection = {
-  /** IDs of `[선택]` optional phases to include. */
+  /** IDs of `[선택]` optional phases (and, since v6.2, `[선택]` tasks) to include. */
   optional?: readonly string[];
   /** Map from `[선택: 그룹]` group name to the chosen option/phase ID (selection is by ID only). */
   groups?: Readonly<Record<string, string | null | undefined>>;
@@ -239,6 +275,11 @@ export type ResolveDatesSelection = {
 
 export type ResolveDatesOptions = {
   include?: ResolveDatesSelection;
+  /**
+   * v6.2: weeks counted from the anchor for a repeat or "주 N회" task whose phase has no range (a 반복 plan without
+   * phases: "주 4회 홈트 6주"). A task's own "반복: … · N주" wins. Unset keeps the old behavior (no dates).
+   */
+  defaultRepeatWeeks?: number;
 };
 
 export type ResolvedTaskNoneReason =
@@ -432,6 +473,15 @@ const WEEKLY_COUNT_PARTICLE_RE =
 
 const PRECEDED_BY_SAENGHU_RE = /생후\s*$/;
 const PRECEDED_BY_COMPLETION_RE = /(?:끝낸\s*뒤|끝낸\s*후|완료\s*후)\s*$/;
+
+/** v6.2: native Korean day counts used with 전/뒤/후 (하루 전, 사흘 뒤, 보름 전). */
+const KOREAN_DAY_WORDS: Record<string, number> = {
+  하루: 1, 이틀: 2, 사흘: 3, 나흘: 4, 닷새: 5, 엿새: 6, 이레: 7, 열흘: 10, 보름: 15,
+};
+/** v6.2: month counts written as words (한 달 전, 석 달 전, 두 개월 뒤). */
+const KOREAN_MONTH_WORDS: Record<string, number> = {
+  한: 1, 두: 2, 세: 3, 석: 3, 네: 4, 넉: 4, 다섯: 5, 여섯: 6,
+};
 
 const WEEKDAY_MAP: Record<string, IsoWeekday> = {
   월: 1,
@@ -830,6 +880,19 @@ export function parseTiming(
   if (anchorKind === 'calendar') {
     const reMonth = /(?:(매년)\s*)?(?<!\d)(\d+)(?:\s*[~～–-]\s*(\d+))?\s*월/g;
     let m: RegExpExecArray | null;
+    // v6.2: 5월 15일, 매년 11월 20일 (one day of that month)
+    const reMonthDay = /(?:(매년)\s*)?(?<!\d)(\d{1,2})\s*월\s*(\d{1,2})\s*일/g;
+    while ((m = reMonthDay.exec(text)) !== null) {
+      const start = m.index;
+      const end = start + m[0].length;
+      const yearly = m[1] !== undefined;
+      const month = Number(m[2]);
+      const day = Number(m[3]);
+      const validStart = yearly ? hasValidBefore(text, start) : hasValidNumericStart(text, start);
+      if (validStart && month >= 1 && month <= 12 && day >= 1 && day <= 31 && hasValidAfter(text, end, false)) {
+        push({ kind: 'calendar-month', startMonth: month, endMonth: month, yearly, day, raw: m[0], start, end }, 60);
+      }
+    }
     while ((m = reMonth.exec(text)) !== null) {
       const start = m.index;
       const end = start + m[0].length;
@@ -911,9 +974,70 @@ export function parseTiming(
     }
   }
 
-  // Rule 2a: Korean relative offset (2주 전, 8~7주 전, 4-3주 전, 3일 전, 1일 뒤, 2달 전, 1개월 뒤, 1개월 안에)
+  // v6.2 Rule 9: absolute dates (12월 14일, 2027년 3월 3일) — a fixed day, or a phase's own date.
   {
-    const re = /(?<!\d)(\d+)(?:\s*[~～–-]\s*(\d+))?\s*(일|주|달|개월)\s*(전|뒤|후)/g;
+    const re = /(?:(?<!\d)(\d{4})\s*년\s*)?(?<!\d)(\d{1,2})월\s*(\d{1,2})\s*일(?!\s*(?:째|차|마다|전|뒤|후))/g;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(text)) !== null) {
+      const start = m.index;
+      const end = start + m[0].length;
+      const year = m[1] !== undefined ? Number(m[1]) : null;
+      const month = Number(m[2]);
+      const day = Number(m[3]);
+      if (
+        month >= 1 && month <= 12 && day >= 1 && day <= 31 &&
+        (year === null || (year >= 1 && year <= 9999)) &&
+        hasValidNumericStart(text, start) &&
+        hasValidAfter(text, end, false)
+      ) {
+        push({ kind: 'absolute-date', year, month, day, raw: m[0], start, end }, 65);
+      }
+    }
+  }
+
+  // v6.2: everyday Korean amounts — 하루/이틀/…/보름 전, 일주일·한 주·두 주 전, 한 달·석 달 전, 반년 전.
+  {
+    const pushWord = (start: number, raw: string, unit: 'day' | 'week' | 'month', n: number, dirRaw: string) => {
+      const end = start + raw.length;
+      if (!hasValidBefore(text, start) || !hasValidAfter(text, end, false)) return;
+      push({ kind: 'relative-offset', unit, direction: dirRaw === '전' ? 'before' : 'after', from: n, to: n, isRange: false,
+        notation: 'korean', raw, start, end }, 50);
+    };
+    let m: RegExpExecArray | null;
+    const reDay = /(하루|이틀|사흘|나흘|닷새|엿새|이레|열흘|보름)\s*(전|뒤|후)/g;
+    while ((m = reDay.exec(text)) !== null) pushWord(m.index, m[0], 'day', KOREAN_DAY_WORDS[m[1]], m[2]);
+    const reWeek = /(일\s*주일|한\s*주일?|두\s*주일?|세\s*주일?|네\s*주일?)\s*(전|뒤|후)/g;
+    while ((m = reWeek.exec(text)) !== null) {
+      const word = m[1].replace(/\s+/g, '');
+      const n = word.startsWith('일') || word.startsWith('한') ? 1 : word.startsWith('두') ? 2 : word.startsWith('세') ? 3 : 4;
+      pushWord(m.index, m[0], 'week', n, m[2]);
+    }
+    const reMonth = /(한|두|세|석|네|넉|다섯|여섯)\s*(?:달|개월)\s*(전|뒤|후)/g;
+    while ((m = reMonth.exec(text)) !== null) pushWord(m.index, m[0], 'month', KOREAN_MONTH_WORDS[m[1]], m[2]);
+    const reHalf = /반\s*년\s*(전|뒤|후)/g;
+    while ((m = reHalf.exec(text)) !== null) pushWord(m.index, m[0], 'month', 6, m[1]);
+  }
+
+  // v6.2: 6주간, 6주 동안, 1주~2주 (weeks counted from the anchor, like 1~6주차)
+  {
+    const re = /(?<!\d)(\d+)\s*주\s*(?:[~～–-]\s*(\d+)\s*주(?:차)?(?!\s*(?:일|전|뒤|후))|(간|동안))/g;
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(text)) !== null) {
+      const start = m.index;
+      const end = start + m[0].length;
+      const n1 = Number(m[1]);
+      const n2 = m[2] !== undefined ? Number(m[2]) : n1;
+      const from = m[2] !== undefined ? Math.min(n1, n2) : 1;
+      const to = m[2] !== undefined ? Math.max(n1, n2) : n1;
+      if (from >= 1 && hasValidNumericStart(text, start) && hasValidAfter(text, end, false)) {
+        push({ kind: 'week-number', startWeek: from, endWeek: to, raw: m[0], start, end }, 48);
+      }
+    }
+  }
+
+  // Rule 2a: Korean relative offset (2주 전, 8~7주 전, 4-3주 전, 3일 전, 1일 뒤, 2달 전, 1개월 뒤, 1개월 안에; v6.2: 2주일 전)
+  {
+    const re = /(?<!\d)(\d+)(?:\s*[~～–-]\s*(\d+))?\s*(일|주일|주|달|개월)\s*(전|뒤|후)/g;
     let m: RegExpExecArray | null;
     while ((m = re.exec(text)) !== null) {
       const start = m.index;
@@ -931,7 +1055,7 @@ export function parseTiming(
         hasValidNumericStart(text, start) &&
         hasValidAfter(text, end, false)
       ) {
-        const unit = unitRaw === '일' ? 'day' : unitRaw === '주' ? 'week' : 'month';
+        const unit = unitRaw === '일' ? 'day' : unitRaw === '주' || unitRaw === '주일' ? 'week' : 'month';
         const direction = dirRaw === '전' ? 'before' : 'after';
         push(
           {
@@ -1021,15 +1145,17 @@ export function parseTiming(
     }
   }
 
-  // Rule 3: 당일, 전날, 다음 날, 다음날, D-day (case-insensitive)
+  // Rule 3: 당일, 전날, 다음 날, 다음날, D-day (case-insensitive); v6.2: 디데이, 이튿날, 전전날·그전날 (-2)
   {
-    const reKo = /(당일|전날|다음\s*날)/g;
+    const reKo = /(당일|전날|다음\s*날|디데이|이튿\s*날|전전\s*날|그전\s*날)/g;
     let m: RegExpExecArray | null;
     while ((m = reKo.exec(text)) !== null) {
       const start = m.index;
       const end = start + m[0].length;
       if (hasValidBefore(text, start) && hasValidAfter(text, end, false)) {
-        const offsetDays: -1 | 0 | 1 = m[1] === '전날' ? -1 : m[1] === '당일' ? 0 : 1;
+        const word = m[1].replace(/\s+/g, '');
+        const offsetDays: -2 | -1 | 0 | 1 =
+          word === '전날' ? -1 : word === '당일' || word === '디데이' ? 0 : word === '전전날' || word === '그전날' ? -2 : 1;
         push({ kind: 'anchor-day', offsetDays, raw: m[0], start, end }, 45);
       }
     }
@@ -1233,10 +1359,36 @@ const ANCHOR_DATE_COLON_PREFIX_RE = /^기준\s*날\s*[:：]\s*/;
 const ANCHOR_DATE_BARE_RE = /^기준\s*날$/;
 const ANCHOR_CALENDAR_RE = /^(?:기준\s*[:：]\s*)?매년\s*달력(?:\s*[:：]\s*(\d{4})년?)?$/;
 const ANCHOR_NONE_RE = /^(?:기준\s*[:：]\s*)?기준\s*없음$|^기준\s*[:：]\s*없음$/;
-const PHASE_PREFIX_RE = /^●\s*/;
-const TASK_PREFIX_RE = /^☐\s*/;
+/** "●" or a pasted markdown heading ("## 출발 2주 전"); v6.2 drops the marks from the phase name. */
+const PHASE_PREFIX_RE = /^(?:●\s*|#{1,6}[ \t]+)/;
+/** A single "# " on the first line is the plan's name. */
+const TITLE_HEADING_RE = /^#[ \t]+(?=\S)/;
+/** Boxed task markers: ☐, and v6.2 pasted checklists (☑, □, ■, [ ], [x]). */
+const TASK_PREFIX_RE = /^(?:[☐☑□■]|\[[ xX]\])\s*/;
 const CAUTION_PREFIX_RE = /^주의\s*[:：]\s*/;
 const BULLET_PREFIX_RE = /^-\s+/;
+/**
+ * v6.2: list markers from pasted notes ("- ", "* ", "• ", "1. ", "2) "). Deeper than the task above, a marked line is that
+ * task's check item; otherwise it is a task of its own.
+ */
+const LIST_PREFIX_RE = /^(?:[-*•]|\d{1,3}[.)])[ \t]+(?=\S)/;
+/** v6.2 detail names ("이름: 값"), matched after whitespace is collapsed. Unknown names stay plain notes. */
+const FIELD_KEYS: Record<string, FlowFieldKey> = {
+  시각: 'time', 시간: 'time', '끝 시각': 'time', 끝시각: 'time', '하루 종일': 'time', 하루종일: 'time', 종일: 'time',
+  마감: 'due', 마감일: 'due',
+  반복: 'repeat',
+  알림: 'alarm', '미리 알림': 'alarm', 미리알림: 'alarm',
+  장소: 'place', 위치: 'place',
+  메모: 'note', 설명: 'note', 세부정보: 'note', '세부 정보': 'note',
+  색: 'color', 색상: 'color',
+  중요도: 'priority',
+  시간대: 'tz',
+  비용: 'cost',
+  준비물: 'prep',
+  '걸리는 시간': 'duration', 걸리는시간: 'duration', '소요 시간': 'duration', 소요시간: 'duration',
+  '확인 목록': 'check', 확인목록: 'check',
+};
+const FIELD_LINE_RE = /^([^:：]{1,12}?)\s*[:：]\s*(.*)$/;
 
 const NON_CONDITION_TTAE_RE = /(?:물때|손때|기름때|찌든때)$/;
 const NON_CONDITION_RAMYEON_NOUN_RE = /^(?:봉지라면|비빔라면|볶음라면|짜장라면|우동라면|사발라면|컵라면|신라면|진라면|열라면|라면)$/;
@@ -1596,13 +1748,18 @@ function makeNote(lineIndex: number, trimmed: string): FlowNote {
       content: trimmed.slice(cautionLen).trim(),
     };
   }
-  if (BULLET_PREFIX_RE.test(trimmed)) {
+  const listMarker = BULLET_PREFIX_RE.exec(trimmed) ?? LIST_PREFIX_RE.exec(trimmed) ?? TASK_PREFIX_RE.exec(trimmed);
+  if (listMarker) {
     return {
       lineIndex,
       kind: 'bullet',
       text: trimmed,
-      content: trimmed.replace(BULLET_PREFIX_RE, '').trim(),
+      content: trimmed.slice(listMarker[0].length).trim(),
     };
+  }
+  const field = parseFieldLine(trimmed);
+  if (field) {
+    return { lineIndex, kind: 'field', text: trimmed, content: field.value, field };
   }
   return {
     lineIndex,
@@ -1610,6 +1767,73 @@ function makeNote(lineIndex: number, trimmed: string): FlowNote {
     text: trimmed,
     content: trimmed,
   };
+}
+
+/** v6.2: "장소: 3층 회의실" → {key:'place', name:'장소', value:'3층 회의실'}; "하루 종일" alone is a time detail. */
+export function parseFieldLine(trimmed: string): { key: FlowFieldKey; name: string; value: string } | null {
+  if (/^하루\s*종일$/.test(trimmed)) return { key: 'time', name: '시각', value: '하루 종일' };
+  const head = trimmed.length > MAX_HEADING_SCAN_LEN ? trimmed.slice(0, MAX_HEADING_SCAN_LEN) : trimmed;
+  const m = FIELD_LINE_RE.exec(head);
+  if (!m) return null;
+  const name = m[1].trim().replace(/\s+/g, ' ');
+  const key = FIELD_KEYS[name];
+  if (!key) return null;
+  const value = trimmed.slice(head.length - m[2].length).trim();
+  if (!value) return null;
+  return { key, name, value };
+}
+
+/** v6.2: strips a leading "[선택]" from a task line (a pick-one "[선택: 묶음]" stays a phase-only marker). */
+function parseTaskOptional(text: string): { optional: boolean; text: string } {
+  if (!text.startsWith('[선택]')) return { optional: false, text };
+  const rest = text.slice(4).trimStart();
+  return rest ? { optional: true, text: rest } : { optional: false, text };
+}
+
+/** v6.2: "주 4회 (월·화·목·토) · 6주" → weekdays [1,2,4,6] and 6 weeks. */
+function parseRepeatFieldExtras(value: string): { weekdays?: IsoWeekday[]; weeks?: number } {
+  const out: { weekdays?: IsoWeekday[]; weeks?: number } = {};
+  const paren = /\(([^)]{1,40})\)/.exec(value);
+  if (paren) {
+    const days = new Set<IsoWeekday>();
+    for (const ch of paren[1]) {
+      const wd = parseWeekdayChar(ch);
+      if (wd) days.add(wd);
+    }
+    if (days.size) out.weekdays = [...days].sort((a, b) => a - b);
+  }
+  const weeks = /(?:^|[·,\s])(\d{1,2})\s*주(?:\s*(?:간|동안))?\s*$/.exec(value);
+  if (weeks) {
+    const n = Number(weeks[1]);
+    if (n >= 1 && n <= MAX_RANGE_WEEKS) out.weeks = n;
+  }
+  return out;
+}
+
+/**
+ * v6.2 phase names: a recognized timing word is dropped from the name only when "·" or ":" separates it from the rest
+ * ("1주차 · 적응하기" → "적응하기"); "출발 2주 전" and "전날" keep their words.
+ */
+function phaseTitleFrom(text: string, timing: FlowTiming | null): string {
+  if (!timing) return text.trim();
+  const before = text.slice(0, timing.start).trim();
+  const after = text.slice(timing.end).trim();
+  const sep = /^[·ㆍ:：]/;
+  if (!before && sep.test(after) && after.replace(/^[·ㆍ:：\s]+/, '').trim()) return stripTimingFromText(text, timing);
+  if (!after && /[·ㆍ:：]$/.test(before) && before.replace(/[·ㆍ:：\s]+$/, '').trim()) return stripTimingFromText(text, timing);
+  return text.trim();
+}
+
+/**
+ * v6.2: 당일 · 전날 · 다음 날 on a phase date the phase only when they stand alone ("전날", "전날 · 짐 챙기기");
+ * "이사 당일" and "입학 직전과 당일" are names.
+ */
+function isStandalonePhaseDay(text: string, timing: FlowTiming): boolean {
+  if (timing.kind !== 'anchor-day') return true;
+  if (/[가-힣A-Za-z0-9]/.test(text.slice(0, timing.start))) return false;
+  const after = text.slice(timing.end);
+  if (!/[가-힣A-Za-z0-9]/.test(after)) return true;
+  return /^\s*[·ㆍ:：]/.test(after);
 }
 
 /**
@@ -1660,6 +1884,7 @@ export function parseFlowText(
 
   let phaseSeq = 0;
   let taskSeq = 0;
+  const firstContentLine = rawLines.findIndex((line) => line.trim() !== '');
 
   for (let i = 0; i < rawLines.length; i++) {
     const raw = rawLines[i];
@@ -1679,9 +1904,10 @@ export function parseFlowText(
       !inBody &&
       !hasTitle &&
       indent === 0 &&
-      !PHASE_PREFIX_RE.test(trimmed) &&
+      (!PHASE_PREFIX_RE.test(trimmed) || (i === firstContentLine && TITLE_HEADING_RE.test(trimmed))) &&
       !isPhaseVariantPrefixed(trimmed) &&
       !TASK_PREFIX_RE.test(trimmed) &&
+      !LIST_PREFIX_RE.test(trimmed) &&
       !isNotePrefixed(trimmed)
     ) {
       layer = 'title';
@@ -1691,8 +1917,9 @@ export function parseFlowText(
       layer = 'phase';
     } else if (indent === 0 && isPhaseVariantPrefixed(trimmed) && !TASK_PREFIX_RE.test(trimmed)) {
       layer = 'phase';
-    } else if (TASK_PREFIX_RE.test(trimmed)) {
-      layer = 'task';
+    } else if (TASK_PREFIX_RE.test(trimmed) || LIST_PREFIX_RE.test(trimmed)) {
+      // v6.2: a list line deeper than the task above is that task's check item; otherwise it is a task.
+      layer = currentTask !== null && currentTaskIndent !== null && indent > currentTaskIndent ? 'note' : 'task';
     } else if (isNotePrefixed(trimmed)) {
       layer = 'note';
     } else if (indent > 0) {
@@ -1706,8 +1933,10 @@ export function parseFlowText(
       const next = findNextNonBlank(rawLines, i);
       const nextIsChildTask =
         next !== null &&
-        ((next.indent > 0 && !isNotePrefixed(next.trimmed) && !PHASE_PREFIX_RE.test(next.trimmed)) ||
-          TASK_PREFIX_RE.test(next.trimmed));
+        ((next.indent > 0 && !isNotePrefixed(next.trimmed) && !LIST_PREFIX_RE.test(next.trimmed) && !PHASE_PREFIX_RE.test(next.trimmed)) ||
+          TASK_PREFIX_RE.test(next.trimmed) ||
+          // v6.2: a pasted heading line followed by a list at the same level ("출발 준비\n- 비자") is a phase.
+          (next.indent === 0 && LIST_PREFIX_RE.test(next.trimmed)));
 
       if (nextIsChildTask) {
         layer = 'phase';
@@ -1726,9 +1955,9 @@ export function parseFlowText(
     }
 
     if (layer === 'title') {
-      title = trimmed;
+      title = trimmed.replace(TITLE_HEADING_RE, '');
       hasTitle = true;
-      parsedLines.push({ lineIndex: i, raw, layer: 'title', text: trimmed, timing: null });
+      parsedLines.push({ lineIndex: i, raw, layer: 'title', text: title, timing: null });
       continue;
     }
 
@@ -1749,11 +1978,12 @@ export function parseFlowText(
     if (layer === 'phase') {
       const content = trimmed.replace(PHASE_PREFIX_RE, '').trim();
       const variantRes = parsePhaseVariant(content);
-      const bodyTiming = parseTiming(variantRes.text, 'phase', timingOptions);
+      const parsedTiming = parseTiming(variantRes.text, 'phase', timingOptions);
+      const bodyTiming = parsedTiming && isStandalonePhaseDay(variantRes.text, parsedTiming) ? parsedTiming : null;
       const timing: FlowTiming | null = bodyTiming
         ? { ...bodyTiming, start: bodyTiming.start + variantRes.offset, end: bodyTiming.end + variantRes.offset }
         : null;
-      const phaseTitle = stripTimingFromText(variantRes.text, bodyTiming);
+      const phaseTitle = phaseTitleFrom(variantRes.text, bodyTiming);
       const isCondition = timing === null && isConditionHeading(phaseTitle);
       phaseSeq += 1;
       const phase: FlowPhase = variantRes.variant
@@ -1790,8 +2020,11 @@ export function parseFlowText(
     }
 
     if (layer === 'task') {
-      const isBoxed = TASK_PREFIX_RE.test(trimmed);
-      const content = trimmed.replace(TASK_PREFIX_RE, '').trim();
+      const marker = TASK_PREFIX_RE.exec(trimmed) ?? LIST_PREFIX_RE.exec(trimmed);
+      const isBoxed = marker !== null;
+      const marked = marker ? trimmed.slice(marker[0].length).trim() : trimmed;
+      const optionalRes = parseTaskOptional(marked);
+      const content = optionalRes.text;
       const timing = parseTiming(content, 'task', timingOptions);
       const taskTitle = stripTimingFromText(content, timing);
       taskSeq += 1;
@@ -1802,6 +2035,8 @@ export function parseFlowText(
         text: content,
         title: taskTitle,
         timing,
+        ...(timing ? { timingSource: 'line' as const } : {}),
+        ...(optionalRes.optional ? { optional: true } : {}),
         phaseId: currentPhase ? currentPhase.id : null,
         phaseTitle: currentPhase ? currentPhase.title : null,
         notes: [],
@@ -1825,6 +2060,19 @@ export function parseFlowText(
     const note = makeNote(i, trimmed);
     if (currentTask) {
       currentTask.notes.push(note);
+      // v6.2: one repeat setting — "반복: 주 4회 (월·화·목·토) · 6주" under a task reads like the same words on its line.
+      if (note.field?.key === 'repeat') {
+        const extras = parseRepeatFieldExtras(note.field.value);
+        if (extras.weekdays) currentTask.weekdays = extras.weekdays;
+        if (extras.weeks) currentTask.repeatWeeks = extras.weeks;
+        if (!currentTask.timing) {
+          const fieldTiming = parseTiming(note.field.value, 'task', timingOptions);
+          if (fieldTiming) {
+            currentTask.timing = fieldTiming;
+            currentTask.timingSource = 'repeat-field';
+          }
+        }
+      }
     } else if (currentPhase) {
       currentPhase.notes.push(note);
     }
@@ -1881,7 +2129,26 @@ function finalizeRange(start: string | null, end: string | null): RangeResolutio
   return { ok: true, range: ordered };
 }
 
+/** v6.2: 12월 14일 → the nearest such day to the anchor (a year away at most), or the written year. */
+function resolveAbsoluteDate(timing: AbsoluteDateTiming, anchor: ISODate): ISODate | null {
+  const anchorYear = Number(anchor.slice(0, 4));
+  const at = (year: number) =>
+    year >= 1 && year <= 9999 && timing.day <= daysInMonth(year, timing.month) ? formatYmd(year, timing.month, timing.day) : null;
+  if (timing.year !== null) return at(timing.year);
+  const same = at(anchorYear);
+  if (!same) return at(anchorYear + 1) ?? at(anchorYear - 1);
+  const diff = daysBetween(anchor, same);
+  if (diff > 270) return at(anchorYear - 1) ?? same;
+  if (diff < -270) return at(anchorYear + 1) ?? same;
+  return same;
+}
+
 function resolveCalendarMonthRange(timing: CalendarMonthTiming, year: number): RangeResolution {
+  if (timing.day !== undefined) {
+    if (timing.day > daysInMonth(year, timing.startMonth)) return { ok: false, reason: 'out-of-range' };
+    const day = formatYmd(year, timing.startMonth, timing.day);
+    return finalizeRange(day, day);
+  }
   const start = formatYmd(year, timing.startMonth, 1);
   const end = formatYmd(year, timing.endMonth, daysInMonth(year, timing.endMonth));
   return finalizeRange(start, end);
@@ -1965,12 +2232,24 @@ function resolveRangeTiming(timing: FlowTiming | null, anchorKind: ConcreteAncho
       const d = tryAddDays(anchor, timing.day - 1);
       return finalizeRange(d, d);
     }
+    case 'absolute-date': {
+      const d = resolveAbsoluteDate(timing, anchor);
+      return finalizeRange(d, d);
+    }
     case 'repeat':
     case 'weekday-in-week':
     case 'weekly-count':
     case 'calendar-month':
       return { ok: true, range: null };
   }
+}
+
+/** v6.2: the weeks a repeat / 주 N회 task spans when its phase has no range ("반복: 주 4회 · 6주", or the plan's N주). */
+function fallbackRepeatRange(task: FlowTask, anchor: ISODate, defaultWeeks: number | undefined): DateRange | null {
+  const weeks = task.repeatWeeks ?? defaultWeeks;
+  if (!weeks || !Number.isSafeInteger(weeks) || weeks < 1 || weeks > MAX_RANGE_WEEKS) return null;
+  const end = tryAddDays(anchor, weeks * 7 - 1);
+  return end ? { start: anchor, end } : null;
 }
 
 function splitRangeIntoWeeks(range: DateRange, targetCount: number): WeeklyCountWeek[] | null {
@@ -2063,6 +2342,7 @@ function resolveTaskSchedule(
   phaseRange: DateRange | null,
   phaseRangeError: 'out-of-range' | 'range-too-large' | undefined,
   anchorKind: ConcreteAnchorKind,
+  defaultRepeatWeeks?: number,
 ): ResolvedTaskSchedule {
   if (anchorKind.kind === 'none') {
     return { kind: 'none', reason: 'anchor-none' };
@@ -2075,6 +2355,7 @@ function resolveTaskSchedule(
       const res = resolveCalendarMonthRange(timing, anchorKind.year);
       if (!res.ok) return { kind: 'none', reason: res.reason };
       if (!res.range) return { kind: 'none', reason: 'out-of-range' };
+      if (timing.day !== undefined) return { kind: 'day', date: res.range.start };
       return { kind: 'range', start: res.range.start, end: res.range.end, inherited: false };
     }
     if (phaseRange) {
@@ -2144,24 +2425,31 @@ function resolveTaskSchedule(
       return { kind: 'day', date };
     }
     case 'repeat': {
-      if (!phaseRange) {
+      const repeatRange = phaseRange ?? (phaseRangeError ? null : fallbackRepeatRange(task, anchor, defaultRepeatWeeks));
+      if (!repeatRange) {
         return { kind: 'none', reason: phaseRangeError ?? 'missing-phase-range' };
       }
-      const dates = expandRepeatInRange(timing, phaseRange);
+      const dates = expandRepeatInRange(timing, repeatRange);
       if (!dates) {
         return { kind: 'none', reason: 'repeat-limit-exceeded' };
       }
-      return { kind: 'repeat', dates, range: { ...phaseRange } };
+      return { kind: 'repeat', dates, range: { ...repeatRange } };
     }
     case 'weekly-count': {
-      if (!phaseRange) {
+      const repeatRange = phaseRange ?? (phaseRangeError ? null : fallbackRepeatRange(task, anchor, defaultRepeatWeeks));
+      if (!repeatRange) {
         return { kind: 'none', reason: phaseRangeError ?? 'missing-phase-range' };
       }
-      const weeks = splitRangeIntoWeeks(phaseRange, timing.count);
+      const weeks = splitRangeIntoWeeks(repeatRange, timing.count);
       if (!weeks) {
         return { kind: 'none', reason: 'out-of-range' };
       }
-      return { kind: 'weekly-count', count: timing.count, weeks, range: { ...phaseRange } };
+      return { kind: 'weekly-count', count: timing.count, weeks, range: { ...repeatRange } };
+    }
+    case 'absolute-date': {
+      const date = resolveAbsoluteDate(timing, anchor);
+      if (!date) return { kind: 'none', reason: 'out-of-range' };
+      return { kind: 'day', date };
     }
     case 'weekday-in-week': {
       if (timing.weekNumber !== null) {
@@ -2249,9 +2537,10 @@ function buildResolvedTask(
   phaseRangeError: 'out-of-range' | 'range-too-large' | undefined,
   anchorKind: ConcreteAnchorKind | null,
   anchorFailureReason?: 'missing-anchor' | 'invalid-anchor',
+  defaultRepeatWeeks?: number,
 ): ResolvedTask {
   const schedule: ResolvedTaskSchedule = anchorKind
-    ? resolveTaskSchedule(task, phaseRange, phaseRangeError, anchorKind)
+    ? resolveTaskSchedule(task, phaseRange, phaseRangeError, anchorKind, defaultRepeatWeeks)
     : { kind: 'none', reason: anchorFailureReason ?? 'invalid-anchor' };
   const dates =
     schedule.kind === 'day'
@@ -2510,6 +2799,11 @@ export function resolveDates(
 
   const selection = selectIncludedPhases(doc.phases, effectiveOptions?.include);
   warnings.push(...selection.warnings);
+  // v6.2: "[선택]" tasks follow the same rule as "[선택]" phases — kept unless a selection is given without them.
+  const include = effectiveOptions?.include;
+  const optionalIds = new Set(include?.optional ?? []);
+  const includeTask = (task: FlowTask) => !task.optional || !include || optionalIds.has(task.id);
+  const defaultRepeatWeeks = effectiveOptions?.defaultRepeatWeeks;
   const selectedPhases = selection.phases;
   const includedPhaseIds = new Set(selectedPhases.map((p) => p.id));
 
@@ -2539,8 +2833,13 @@ export function resolveDates(
       });
     }
     phaseRangeById.set(phase.id, { range, rangeError });
-    const resolvedTasks = phase.tasks.map((task) => {
-      const resolved = buildResolvedTask(task, range, rangeError, concreteAnchor, anchorFailureReason);
+    // v6.2: a phase with its own date (과목 · 12월 14일) is the anchor its tasks count from.
+    const taskAnchor: ConcreteAnchorKind | null =
+      concreteAnchor && concreteAnchor.kind === 'date' && phase.timing?.kind === 'absolute-date' && range
+        ? { ...concreteAnchor, exampleDate: range.start }
+        : concreteAnchor;
+    const resolvedTasks = phase.tasks.filter(includeTask).map((task) => {
+      const resolved = buildResolvedTask(task, range, rangeError, taskAnchor, anchorFailureReason, defaultRepeatWeeks);
       if (resolved.warning) warnings.push(resolved.warning);
       resolvedByTaskId.set(task.id, resolved);
       return resolved;
@@ -2551,8 +2850,8 @@ export function resolveDates(
     resolvedPhases.push(resolvedPhase);
   }
 
-  const resolvedUnphased = doc.unphasedTasks.map((task) => {
-    const resolved = buildResolvedTask(task, null, undefined, concreteAnchor, anchorFailureReason);
+  const resolvedUnphased = doc.unphasedTasks.filter(includeTask).map((task) => {
+    const resolved = buildResolvedTask(task, null, undefined, concreteAnchor, anchorFailureReason, defaultRepeatWeeks);
     if (resolved.warning) warnings.push(resolved.warning);
     resolvedByTaskId.set(task.id, resolved);
     return resolved;
@@ -2569,6 +2868,7 @@ export function resolveDates(
     if (task.phaseId !== null && !includedPhaseIds.has(task.phaseId)) {
       continue;
     }
+    if (!includeTask(task)) continue;
     const info = task.phaseId ? phaseRangeById.get(task.phaseId) : undefined;
     const resolved = buildResolvedTask(
       task,
@@ -2576,6 +2876,7 @@ export function resolveDates(
       info?.rangeError,
       concreteAnchor,
       anchorFailureReason,
+      defaultRepeatWeeks,
     );
     if (resolved.warning) warnings.push(resolved.warning);
     allTasks.push(resolved);
