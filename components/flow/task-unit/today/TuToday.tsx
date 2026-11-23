@@ -328,7 +328,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     setPin({id,group:base,sort_key:row?.sort_key});
   }
   const render:RenderBlock=(block,options={})=><DayBlock key={(block.unit??'day')+'/'+block.date+'/'+(options.folderId??'')}
-    {...options} flowFolders={folders} flowRepeats={!options.flat&&options.folderId===undefined&&!(preview&&tab==='today'&&!past&&block.date&&!repeatOnDList(block.date,today))?flowRepeatBlocks.get((block.unit??'day')+block.date):undefined} flowHead={tab==='today'&&block.date===today} {...{block,store,today,editing,heldIds}} conflicts={issueMap}
+    {...options} flowFolders={folders} flowRepeats={!options.flat&&options.folderId===undefined&&!(preview&&tab==='today'&&!past&&block.date&&!repeatOnDList(block.date,today,block.unit??'day'))?flowRepeatBlocks.get((block.unit??'day')+block.date):undefined} flowHead={tab==='today'&&block.date===today} {...{block,store,today,editing,heldIds}} conflicts={issueMap}
     folderMove={preview?(folder,ids,day)=>setFolderMove({folder,ids,day,step:'menu'}):undefined}
     childOf={actions.childOf} memoId={actions.memoId} menuBlock={menuBlock} menu={(id,instance)=>{setMenuBlock(instance);actions.openMenu(id);}} moveGroup={actions.moveGroup}
     onMemoClose={actions.closeMemo} showHeld={()=>setSaveOpen(true)} choose={setConflictId}
@@ -337,7 +337,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
           <span aria-hidden="true">↻</span><span>반복 {todayRepeatCount}</span><span className={d4.meta}>{repeatOpen?'접기 ▴':'›'}</span></button>
         {repeatOpen && dRepeats(block,options)}</div>}>
       {!options.flat && tab!=='folders' && block.date && block.unit!=='none' && block.unit!=='year' && !dRepeats(block,options)
-        && !(preview&&tab==='today'&&!past&&!repeatOnDList(block.date,today)) && <RepeatList store={store} omitFolders={tab==='today'&&options.folderId===undefined&&flowRepeatBlocks.has((block.unit??'day')+block.date)?flowRuns:undefined} hiddenFolders={paused} from={block.date} to={block.date} unit={block.unit??'day'} folderId={options.folderId}/>}
+        && !(preview&&tab==='today'&&!past&&!repeatOnDList(block.date,today,block.unit??'day')) && <RepeatList store={store} omitFolders={tab==='today'&&options.folderId===undefined&&flowRepeatBlocks.has((block.unit??'day')+block.date)?flowRuns:undefined} hiddenFolders={paused} from={block.date} to={block.date} unit={block.unit??'day'} folderId={options.folderId}/>}
       {!options.flat && (block.unit==='day'||block.unit==='none') && (memosByDay.get(block.date)??[])
         .filter(memo=>options.folderId===undefined || memo.folder_id===options.folderId)
         .map(memo=><DayMemo key={memo.id} store={store} owner={owner} row={memo}/>)}

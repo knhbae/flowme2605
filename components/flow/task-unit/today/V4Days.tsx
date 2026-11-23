@@ -144,8 +144,9 @@ export function V4Days({ today, start: requestedStart, end: requestedEnd, repeat
     const all = new Map<string, number>(), open = new Map<string, number>();
     for (const row of projectRepeats(repeats, occurrences, projFrom, repeatEnd < end ? repeatEnd : end, today)) {
       if (row.repeat.folder_id && paused.has(row.repeat.folder_id)) continue;
-      // D (11/23): only today's occurrences are listed; later ones stay on the calendar.
-      if (!repeatOnDList(row.day, today)) continue;
+      // D (11/23): only the occurrences due now are listed (a 매주/매달 안에 one for its whole week or month); later
+      // ones stay on the calendar.
+      if (!repeatOnDList(row.day, today, row.unit)) continue;
       const key = blockKey(row.unit, row.day);
       all.set(key, (all.get(key) ?? 0) + 1);
       if (row.status === 'open') open.set(key, (open.get(key) ?? 0) + 1);

@@ -28,9 +28,15 @@ test('D4 tomorrow bar: one title, a count from two, repeats only → 내일 반�
   assert.deepEqual(tomorrowBar([], 0, 0), { label: '내일 · 0건 ↓', action: 'scroll', sub: null });
 });
 
-test('D4 repeats on the list: today only', () => {
+test('D4 repeats on the list: a day repeat today only; 매주/매달 안에 for its whole week or month', () => {
   assert.equal(repeatOnDList('2026-11-23', '2026-11-23'), true);
   assert.equal(repeatOnDList('2026-11-24', '2026-11-23'), false);
+  assert.equal(repeatOnDList('2026-11-24', '2026-11-23', 'day'), false);
+  for (const today of ['2026-11-23', '2026-11-24', '2026-11-26', '2026-11-29']) assert.equal(repeatOnDList('2026-11-23', today, 'week'), true, today);
+  assert.equal(repeatOnDList('2026-11-30', '2026-11-29', 'week'), false, 'next week stays off');
+  assert.equal(repeatOnDList('2026-11-16', '2026-11-23', 'week'), false, 'last week stays off (밀린 일 has it)');
+  for (const today of ['2026-11-01', '2026-11-24', '2026-11-30']) assert.equal(repeatOnDList('2026-11-01', today, 'month'), true, today);
+  assert.equal(repeatOnDList('2026-12-01', '2026-11-30', 'month'), false);
 });
 
 test('D4 date list: 오늘 · 내일 · 이번 주말 · 다음 주 월요일 (Monday start)', () => {

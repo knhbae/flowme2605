@@ -55,8 +55,17 @@ export function tomorrowBar(titles: readonly string[], repeats: number, later: n
   return { label: '내일 · 0건 ↓', action: 'scroll', sub };
 }
 
-/** Repeats on the D list: only today's occurrences (later ones stay on the calendar as faint dots). */
-export function repeatOnDList(day: string, today: string): boolean { return day === today; }
+/**
+ * Repeats on the D list: only the occurrences that are due now; later ones stay on the calendar as faint dots.
+ * A day repeat is due on its day. A "매주 안에" / "매달 안에" repeat (period_only) has its occurrence on the week's Monday
+ * or the month's 1st and is due for that whole week or month, so it shows on every day of it ("이번 주 안에",
+ * "이번 달 안에"), not only on its Monday or 1st (Codex int-20261124c P1). Next week's or month's stays off the list.
+ */
+export function repeatOnDList(day: string, today: string, unit: string = 'day'): boolean {
+  if (unit === 'week') return startOfWeek(day) === startOfWeek(today);
+  if (unit === 'month') return day.slice(0, 7) === today.slice(0, 7);
+  return day === today;
+}
 
 export type QuickDay = { key: 'today' | 'tomorrow' | 'weekend' | 'next-monday'; label: string; date: string; meta: string };
 /** "이번 주말": this week's Saturday; on Saturday it is Sunday, on Sunday next Saturday. */
