@@ -1,6 +1,7 @@
 /**
- * 계획 만들기 v6.2 examples: the 96 FlowMe-written plans of content/FLOW-CONTENT-v2-20261123.json (fact-check notes
- * kept in `check`) plus the mockup's 3 hand-written ones. Search reads titles, fields, one-liners and the plan text,
+ * 계획 만들기 v6.2 examples: the 96 FlowMe-written plans of content/FLOW-CONTENT-v3-20261123.json (11/23: task titles
+ * about 20 characters, the cut words kept as "메모:" lines; fact-check notes kept in `check`) plus the mockup's 3 hand-written
+ * ones, in catalog-v62.json. Search reads titles, fields, one-liners and the plan text,
  * with everyday words folded together (주 3회 ↔ 일주일에 세 번, 한 달 ↔ 4주, 해마다 ↔ 매년).
  */
 export type CatalogItem = {
