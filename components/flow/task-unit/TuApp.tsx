@@ -22,7 +22,7 @@ import { FlowProvider } from './flows/FlowProvider';
 import type { FlowTransport,ShareBase } from './flows/FlowContext';
 import type { FlowReply,FlowRequest } from '../../../lib/flow/task-unit/flow/api';
 import styles from './today/TuToday.module.css';
-import {OLD_SCREEN_CLOSED_GATE,useOldScreenClosed} from './old-screen';
+import {OLD_SCREEN_CLOSED_GATE,closedBookmarkTarget,useOldScreenClosed} from './old-screen';
 
 type Screen = {owner: string; kind:'loading'|'closed'|'eligible'|'failed'|'settings'} |
   {owner:string;kind:'returned';store?:TuActiveStore}|{owner:string;kind:'ready';store:TuActiveStore;preview:boolean};
@@ -71,8 +71,9 @@ export function TuApp({config,migration=false,flows=false,accountDeletion=false,
     const openBookmark=()=>{
       if(window.location.pathname!=='/alpha')return false;
       const found=legacyBookmarkTarget(window.location.hash,window.location.search);
-      // A closed old screen has no place to open: an old bookmark stays on today. A sign-in fragment still goes to its callback.
-      const target=oldClosed&&found?.startsWith('/alpha/old')?null:found;
+      // A closed old screen has no place to open: an old bookmark lands on /alpha?old=closed (today, notice once), like a
+      // query bookmark. A sign-in fragment still goes to its callback.
+      const target=closedBookmarkTarget(found,oldClosed);
       if(target)window.location.replace(target);
       return !!target;
     };

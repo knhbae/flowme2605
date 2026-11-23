@@ -21,7 +21,8 @@ export function OriginalDocuments({owner,config,current}:{owner:string;config:Co
       const auth=getAlphaBrowserClient(config).auth;
       const migration=migrationClient(createTuEndpointTransport('/api/alpha/tasks/migration',auth,owner,signal,active));
       const info=await migration.info();
-      if(info.state!=='moved')throw Error('changed');
+      // 11/23 (old screen closed): an account not yet moved reads its original here too; the text read checks the same version.
+      if(info.state!=='moved'&&info.state!=='legacy')throw Error('changed');
       const read=createTuEndpointTransport('/api/alpha/tasks/account',auth,owner,signal,active);
       const rows=currentLegacyText(await read({kind:'text'}),owner,info);
       if(active())setDocuments(rows);
