@@ -9,7 +9,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { CatalogItem } from '../../../../lib/flow/task-unit/authoring/catalog';
 import { MONTHS, calendarToken, chipDate, parseCalendarToken, phaseChips, sameToken, taskChips } from '../../../../lib/flow/task-unit/authoring/plan-chips';
-import { dateWords, isIsoDate, shortDate } from '../../../../lib/flow/task-unit/authoring/plan-dates';
+import { dateWords, isIsoDate, shortDate, shortDateWeekday } from '../../../../lib/flow/task-unit/authoring/plan-dates';
 import {
   addPhase, addTask, deletePhaseLine, deleteTask, looksStructured, moveTask, normalizeText, pastedTaskNames, setKind,
   setPhaseName, setPhaseOptional, setPhaseToken, setTaskName, setTaskOptional, setTaskToken, setTitle, splitLines, type PlanKind,
@@ -18,7 +18,7 @@ import { buildPlanView, type PlanView, type ViewPhase, type ViewTask } from '../
 import {
   buildPreviewModel, calendarCountLine, parseTimeRange, planChips, rangeText, repeatLine,
 } from '../../../../lib/flow/task-unit/authoring/preview/model';
-import { pastStepLimit, pastSteps, planToFlowDraft, type PastStep, type PlanImport } from '../../../../lib/flow/task-unit/authoring/to-flow-draft';
+import { movedRepeat, pastStepLimit, pastSteps, planToFlowDraft, type MovedRepeat, type PastStep, type PlanImport } from '../../../../lib/flow/task-unit/authoring/to-flow-draft';
 import type { PastChoice } from '../../../../lib/flow/task-unit/flow/types';
 import { composingKey } from './ime';
 import {
@@ -533,6 +533,12 @@ export function PlanScreen(p: Props) {
     </Sheet>;
   }
 
+  // A past repeat put on a day keeps its rule and length from there; the row says where it really starts and ends.
+  const movedLine = (m: MovedRepeat, day: string) => {
+    const at = (d: string) => shortDateWeekday(d) + (m.period ? ' 주' : '');
+    const from = (!m.period && m.first !== day ? '다음 회차 ' : '') + at(m.first);
+    return m.count === 1 ? from + ' 한 번' : from + '부터 ' + at(m.last) + '까지 · ' + m.count + '번';
+  };
   function pastSheet(req: PlanImport, steps: PastStep[]) {
     const limit = pastStepLimit(req);
     const pickOf = (id: string): PastChoice => pastPick[id] ?? { action: 'today' };
@@ -546,8 +552,11 @@ export function PlanScreen(p: Props) {
           <button type="button" className={s.tool} onClick={() => setAll('done')}>모두 했어요</button></div>
         {steps.map((st) => {
           const c = pickOf(st.id);
+          const day = c.action === 'today' ? today : c.action === 'date' && c.day && isIsoDate(c.day) ? c.day : null;
+          const moved = st.repeat && day ? movedRepeat(req, st.id, day) : null;
           return <div key={st.id} className={s.pastRow}>
-            <span className={s.pastTitle}>{st.title}<small>{rangeText(st.date, st.date, view.kind)}</small></span>
+            <span className={s.pastTitle}>{st.title}<small>{rangeText(st.date, st.date, view.kind)}</small>
+              {moved && <small data-plan-past-moved="">{movedLine(moved, day!)}</small>}</span>
             <select aria-label={st.title + ' 지난 일 처리'} value={c.action} onChange={(e) => {
               const action = e.target.value as PastChoice['action'];
               setPastPick({ ...pastPick, [st.id]: action === 'date' ? { action, day: today } : { action } });

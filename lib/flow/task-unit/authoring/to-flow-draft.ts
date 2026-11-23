@@ -166,7 +166,18 @@ export function planToFlowDraft(view: PlanView): PlanImport {
   return { draft, choice: { anchor: base, selected: steps.map((s) => s.id), past: {} }, folderName, lossy: [...new Set(lossy)] };
 }
 
-export type PastStep = { id: string; title: string; date: string };
+export type PastStep = { id: string; title: string; date: string; repeat: boolean };
+
+/** A step's first day and the last day of its day, week or month (flow/projection stepDate + periodEnd). */
+function stepSpan(step: FlowStep, anchor: string): { start: string; end: string } | null {
+  const { unit, offset } = step.when;
+  if (unit === 'none') return null;
+  if (unit === 'day') { const d = addDays(anchor, offset); return { start: d, end: d }; }
+  if (unit === 'week') { const start = addDays(startOfWeek(anchor), offset * 7); return { start, end: addDays(start, 6) }; }
+  const total = Number(anchor.slice(0, 4)) * 12 + Number(anchor.slice(5, 7)) - 1 + offset;
+  const monthOf = (n: number) => String(Math.floor(n / 12)).padStart(4, '0') + '-' + String((n % 12) + 1).padStart(2, '0') + '-01';
+  return { start: monthOf(total), end: addDays(monthOf(total + 1), -1) };
+}
 
 /**
  * Steps whose day — or week or month — is already over on `today`, the same rule as flow/projection stepPlacement. The
@@ -178,20 +189,56 @@ export function pastSteps(request: PlanImport, today: string): PastStep[] {
   if (!anchor) return [];
   const out: PastStep[] = [];
   for (const step of request.draft.steps) {
-    if (!request.choice.selected.includes(step.id) || step.when.unit === 'none') continue;
-    const { unit, offset } = step.when;
-    let start: string, end: string;
-    if (unit === 'day') start = end = addDays(anchor, offset);
-    else if (unit === 'week') { start = addDays(startOfWeek(anchor), offset * 7); end = addDays(start, 6); }
-    else {
-      const total = Number(anchor.slice(0, 4)) * 12 + Number(anchor.slice(5, 7)) - 1 + offset;
-      start = Math.floor(total / 12) + '-' + String((total % 12) + 1).padStart(2, '0') + '-01';
-      const nextTotal = total + 1;
-      end = addDays(Math.floor(nextTotal / 12) + '-' + String((nextTotal % 12) + 1).padStart(2, '0') + '-01', -1);
-    }
-    if (end < today) out.push({ id: step.id, title: step.title, date: start });
+    if (!request.choice.selected.includes(step.id)) continue;
+    const span = stepSpan(step, anchor);
+    if (span && span.end < today) out.push({ id: step.id, title: step.title, date: span.start, repeat: !!step.repeat });
   }
   return out;
+}
+
+/** Whether a rule the plan text makes falls on `day` (a series starting `start`); null for a rule it never makes. */
+function onRule(rule: TuRepeatRule, start: string, day: string): boolean | null {
+  const wd = isoWeekday(day);
+  if (rule.freq === 'daily') return rule.interval ? daysBetween(start, day) % rule.interval === 0 : true;
+  if (rule.freq === 'weekdays' && !rule.interval) return wd <= 5;
+  if (rule.freq === 'weekly' && !rule.interval) return rule.period_only ? wd === 1 : (rule.weekdays ?? []).includes(wd);
+  return null;
+}
+
+export type MovedRepeat = { first: string; last: string; count: number; period: boolean };
+
+/**
+ * Where a past repeat goes when put on `day` by 오늘로 or 날짜 고르기: flow/plan-ops movedSeries, kept here for the sheet
+ * (no first-load module). It starts that day (a "매주 안에" series in that week), keeps its rule and length, stays within a
+ * plan's date when the plan counts back from it, and keeps at least its first day. The sheet shows the first and last
+ * days and the count; authoring/preview/past-repeat.test.ts checks them against the stored series expanded by the repeat engine.
+ */
+export function movedRepeat(request: PlanImport, stepId: string, day: string): MovedRepeat | null {
+  const anchor = request.choice.anchor;
+  const step = request.draft.steps.find((s) => s.id === stepId);
+  const span = step && anchor ? stepSpan(step, anchor) : null;
+  if (!step?.repeat || !anchor || !span) return null;
+  const { rule, untilOffset, count } = step.repeat;
+  if (rule.period_only && rule.freq !== 'weekly') return null;
+  const start = rule.period_only ? startOfWeek(day) : day;
+  const until = untilOffset === null ? null : addDays(anchor, untilOffset);
+  let end = until === null ? null : addDays(start, Math.max(0, daysBetween(span.start, until)));
+  const cap = request.draft.anchor === 'last' ? (until !== null && until > anchor ? until : anchor) : null;
+  if (end !== null && cap !== null && end > cap) end = cap;
+  let first: string | null = null;
+  for (let d = start, i = 0; i < 400 && !first; d = addDays(d, 1), i++) {
+    const on = onRule(rule, start, d);
+    if (on === null) return null;
+    if (on) first = d;
+  }
+  if (!first) return null;
+  if (end !== null && end < first) end = first;
+  let last = first, n = 0;
+  for (let d = first; (end === null || d <= end) && (count === null || n < count) && n < 5000; d = addDays(d, 1)) {
+    if (onRule(rule, start, d)) { n++; last = d; }
+    if (end === null && count === null) break;
+  }
+  return { first, last, count: n, period: !!rule.period_only };
 }
 
 /** The latest day a past step may move to: the plan's date for a plan counted back from it (flow/projection bounds). */

@@ -236,7 +236,8 @@ export default function PlanAuthoring({ store, today, flows, onClose }: { store:
     setPutting(true);
     try {
       const result = await flows.putPlan({ draft: request.draft, choice: request.choice, folderName: request.folderName, today });
-      setDoneList([...doneRef.current.filter((d) => d.key !== key), { key, count: result.affected, firstOpId: result.firstOpId }]);
+      // "N개 넣었어요" counts what went in and shows up (each top task, each repeat with a day), not what was picked.
+      setDoneList([...doneRef.current.filter((d) => d.key !== key), { key, count: result.placed, firstOpId: result.firstOpId }]);
       setToast(null);
     } catch (e) {
       const reason = putReason(e);
