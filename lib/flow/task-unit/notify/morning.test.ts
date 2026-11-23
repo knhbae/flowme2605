@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { koreaDay, morningText, quietHour, type MorningDay } from '../../../../supabase/functions/_shared/morning/summary.ts';
-import { b64url, encryptPayload, fromB64url, vapidAuthorization } from '../../../../supabase/functions/_shared/morning/webpush.ts';
+import { allowedPushEndpoint, b64url, encryptPayload, fromB64url, PUSH_HOSTS, sendPush, vapidAuthorization } from '../../../../supabase/functions/_shared/morning/webpush.ts';
+import { PUSH_HOSTS as APP_PUSH_HOSTS } from '../server/push-handler';
 
 const day = (o: Partial<MorningDay>): MorningDay => ({ total: 0, due: 0, overdue: 0, firstDue: null, firstTimed: null, titles: [], ...o });
 
@@ -13,10 +14,22 @@ test('morning summary: a day with only a due task (example 2)', () => {
   assert.deepEqual(morningText(day({ total: 1, due: 1, firstDue: '어린이집 서류 제출', titles: ['어린이집 서류 제출'] })),
     { title: '오늘 마감 1개', body: '마감: 어린이집 서류 제출' });
 });
-test('morning summary: tasks today with earlier unfinished work, no guilt words (example 3)', () => {
+test('morning summary: tasks today with earlier unfinished work, no guilt words and no count (example 3, QA P3)', () => {
   const text = morningText(day({ total: 2, overdue: 3, titles: ['장보기', '팀 회의 자료'] }))!;
-  assert.deepEqual(text, { title: '오늘 할 일 2개 · 지난 일 3개', body: '오늘: 장보기, 팀 회의 자료\n지난 일 3개는 열어서 천천히 골라요' });
-  assert.ok(!/밀렸|놓쳤|못 끝/.test(text.title + text.body));
+  assert.deepEqual(text, { title: '오늘 할 일 2개', body: '오늘: 장보기, 팀 회의 자료\n지난 일도 있어요. 열어서 천천히 골라요' });
+  assert.ok(!/밀렸|놓쳤|못 끝|\d+개는/.test(text.title + text.body));
+  assert.ok(!/지난 일 \d/.test(morningText(day({ total: 1, overdue: 9, titles: ['a'] }))!.title), 'the app badge counts repeats too: no number');
+});
+test('only known browser push services are ever contacted', async () => {
+  for (const ok of ['https://fcm.googleapis.com/fcm/send/abc', 'https://updates.push.services.mozilla.com/wpush/v2/x', 'https://web.push.apple.com/QA',
+    'https://wns2-par02p.notify.windows.com/w/?token=x']) assert.ok(allowedPushEndpoint(ok), ok);
+  for (const bad of ['http://fcm.googleapis.com/x', 'https://fcm.googleapis.com:8443/x', 'https://evil.example/fcm.googleapis.com', 'https://fcm.googleapis.com.evil.example/x',
+    'https://user:pw@fcm.googleapis.com/x', 'https://127.0.0.1/x', 'not a url']) assert.ok(!allowedPushEndpoint(bad), bad);
+  let called = 0;
+  await assert.rejects(sendPush({ endpoint: 'https://evil.example/x', p256dh: 'B'.repeat(87), auth: 'A'.repeat(22) }, {}, { publicKey: '', privateKey: '', subject: '' },
+    (async () => { called++; return new Response(null); }) as typeof fetch), /endpoint/);
+  assert.equal(called, 0);
+  assert.equal(PUSH_HOSTS.source, APP_PUSH_HOSTS.source, 'the app server and the Edge Function share one list');
 });
 test('morning summary: an overdue-only day and an empty day send nothing', () => {
   assert.equal(morningText(day({ overdue: 5 })), null);

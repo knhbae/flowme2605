@@ -44,7 +44,27 @@ test('the morning switch saves and removes this browser\'s subscription (preview
   assert.equal((await handle(post(preview, { kind: 'set', subscription: { ...sub, endpoint: 'http://x.example/1' } }))).status, 400);
 });
 
-test('/alpha?from=morning opens the new screen (not the old one)', () => {
+test('only from=morning opens the new screen; any other "from" keeps the old route (QA P3)', () => {
   assert.deepEqual(alphaWorkspaceRoute('/alpha', new URLSearchParams('from=morning'), true), { kind: 'rewrite', pathname: '/alpha/tu' });
-  assert.equal(alphaWorkspaceRoute('/alpha', new URLSearchParams('nope=1'), true)?.kind, 'redirect');
+  assert.deepEqual(alphaWorkspaceRoute('/alpha', new URLSearchParams('from=morning&task=t1'), true), { kind: 'rewrite', pathname: '/alpha/tu' });
+  for (const q of ['from=campaign', 'from=', 'from=morning&from=morning', 'nope=1'])
+    assert.deepEqual(alphaWorkspaceRoute('/alpha', new URLSearchParams(q), true), { kind: 'redirect', pathname: '/alpha/old', status: 307 }, q);
+});
+
+test('subscriptions only to known push services, and one account per browser endpoint (QA P1-3, P2)', async () => {
+  memoryPush().subs.clear();
+  const other = '00000000-0000-4000-8000-0000000000a3';
+  const db = new TuMemoryBackend([preview, other]);
+  for (const owner of [preview, other]) {
+    db.installMigration(owner, { tasks: [], folders: [], dayRecords: [] }, 0, 1);
+    db.accounts.get(owner)!.s3.set('preferences:account', { id: 'account', settings: { ui_preview: 'today-v4' }, seq: 0, updated_at: new Date().toISOString() } as never);
+  }
+  const handle = createTuPushHandler(env, fetch, db);
+  assert.equal((await handle(post(preview, { kind: 'set', subscription: { ...sub, endpoint: 'https://push.example.org/send/1' } }))).status, 400);
+  assert.equal((await handle(post(preview, { kind: 'set', subscription: sub }))).status, 200);
+  // Another account turns the switch on in the same browser: the endpoint is now only theirs.
+  assert.equal((await handle(post(other, { kind: 'set', subscription: sub }))).status, 200);
+  assert.equal(memoryPush().subs.get(preview)?.has(sub.endpoint), false);
+  assert.equal(memoryPush().subs.get(other)?.has(sub.endpoint), true);
+  assert.equal(((await (await handle(post(preview, { kind: 'state', endpoint: sub.endpoint }))).json()) as { value: { on: boolean } }).value.on, false);
 });

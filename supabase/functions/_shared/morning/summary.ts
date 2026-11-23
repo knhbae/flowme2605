@@ -7,7 +7,7 @@ export type MorningDay = {
   total: number;
   /** Open root tasks due today. */
   due: number;
-  /** Open root tasks on an earlier day (day unit). */
+  /** Open root tasks that are late as the app's 밀린 일 counts them (repeats excluded); used only as "any or none". */
   overdue: number;
   /** The first task due today. */
   firstDue: string | null;
@@ -31,9 +31,11 @@ const hhmm = (time: string) => time.slice(0, 5);
 export function morningText(day: MorningDay): MorningText | null {
   const total = Math.max(0, day.total | 0), due = Math.max(0, day.due | 0), overdue = Math.max(0, day.overdue | 0);
   if (!total && !due) return null;
+  // Earlier unfinished work is mentioned without a number: the app's 밀린 일 badge also counts missed repeats, which the
+  // server summary does not (Codex QA a0011803 P3), so two different numbers would show.
   const title = total <= due
     ? '오늘 마감 ' + due + '개'
-    : '오늘 할 일 ' + total + '개' + (due ? ' · 마감 ' + due + '개' : overdue ? ' · 지난 일 ' + overdue + '개' : '');
+    : '오늘 할 일 ' + total + '개' + (due ? ' · 마감 ' + due + '개' : '');
   const lines: string[] = [];
   let shown = 0;
   if (due && day.firstDue) { lines.push('마감: ' + short(day.firstDue)); shown = 1; }
@@ -43,7 +45,7 @@ export function morningText(day: MorningDay): MorningText | null {
   if (lines[0]?.startsWith('마감: ') && day.firstTimed && day.firstTimed.title !== day.firstDue) {
     lines.push(hhmm(day.firstTimed.time) + ' ' + short(day.firstTimed.title) + (rest > 1 ? ' 외 ' + (rest - 1) + '개' : ''));
   } else if (overdue && total > due) {
-    lines.push('지난 일 ' + overdue + '개는 열어서 천천히 골라요');
+    lines.push('지난 일도 있어요. 열어서 천천히 골라요');
   } else if (rest > 0) {
     lines.push('그 밖에 ' + rest + '개');
   }

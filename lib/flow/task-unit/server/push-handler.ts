@@ -20,12 +20,21 @@ const fail = (reason: string, status: number) => reply({ ok: false, reason }, st
 const localOwner = /^Bearer tu-local-fixture\.(00000000-0000-4000-8000-[a-f0-9]{12})$/;
 const key = /^[A-Za-z0-9_-]+$/;
 
+/**
+ * Known browser push services only (Chrome/Samsung/Edge-on-Android: FCM, Firefox: Mozilla, Safari: Apple, Edge on
+ * Windows: WNS). The same list is in supabase/functions/_shared/morning/webpush.ts and the migration's set function.
+ */
+export const PUSH_HOSTS = /^(fcm\.googleapis\.com|[a-z0-9-]+\.push\.services\.mozilla\.com|web\.push\.apple\.com|[a-z0-9-]+\.notify\.windows\.com)$/;
+export function allowedPushEndpoint(endpoint: string): boolean {
+  try { const url = new URL(endpoint); return url.protocol === 'https:' && !url.port && !url.username && !url.password && PUSH_HOSTS.test(url.hostname); }
+  catch { return false; }
+}
 export function validSubscription(x: unknown): x is PushSubscriptionJson {
   if (!x || typeof x !== 'object' || Array.isArray(x)) return false;
   const s = x as Record<string, unknown>;
   if (Object.keys(s).sort().join() !== 'auth,endpoint,p256dh') return false;
   if (typeof s.endpoint !== 'string' || s.endpoint.length > 1000 || !/^https:\/\/\S{6,990}$/.test(s.endpoint)) return false;
-  try { if (new URL(s.endpoint).protocol !== 'https:') return false; } catch { return false; }
+  if (!allowedPushEndpoint(s.endpoint)) return false;
   return typeof s.p256dh === 'string' && key.test(s.p256dh) && s.p256dh.length >= 80 && s.p256dh.length <= 100 &&
     typeof s.auth === 'string' && key.test(s.auth) && s.auth.length >= 16 && s.auth.length <= 30;
 }
@@ -51,6 +60,8 @@ export function memoryPushReply(owner: string, body: PushRequest, publicKey: str
   const store = memoryPush(), mine = store.subs.get(owner) ?? new Map<string, PushSubscriptionJson>();
   const on = (endpoint?: string) => endpoint ? mine.has(endpoint) : mine.size > 0;
   if (body.kind === 'set') {
+    // One owner per endpoint: a browser that another account used is now this account's.
+    for (const [other, subs] of store.subs) if (other !== owner) subs.delete(body.subscription.endpoint);
     mine.delete(body.subscription.endpoint); mine.set(body.subscription.endpoint, body.subscription);
     while (mine.size > 5) mine.delete(mine.keys().next().value!);
     store.subs.set(owner, mine);
@@ -112,6 +123,8 @@ export function createTuPushHandler(env: Env, fetcher: typeof fetch = fetch, loc
         : body.kind === 'remove' ? await call('/rest/v1/rpc/flowme_tu_push_remove_v1', { target: body.endpoint ?? null })
         : await call('/rest/v1/rpc/flowme_tu_push_state_v1', { target: body.endpoint ?? null });
       if (rpc.status === 404) return fail('not-ready', 503);
+      // The database checks the preview flag too; a flag turned off there answers like a missing endpoint.
+      if (rpc.data?.reason === 'not-enabled') return new Response(null, { status: 404, headers });
       if (!rpc.data?.ok) return fail(rpc.data?.reason ?? 'unavailable', rpc.data?.reason === 'invalid' ? 400 : 503);
       return reply({ ok: true, value: { on: !!rpc.data.value?.on, publicKey } });
     } catch (e) {

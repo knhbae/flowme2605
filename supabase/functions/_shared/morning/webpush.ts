@@ -58,11 +58,17 @@ export async function vapidAuthorization(endpoint: string, keys: VapidKeys, now 
   return 'vapid t=' + head + '.' + claims + '.' + b64url(signature) + ', k=' + keys.publicKey;
 }
 
+/** Known browser push services only (same list as lib/flow/task-unit/server/push-handler.ts PUSH_HOSTS). */
+export const PUSH_HOSTS = /^(fcm\.googleapis\.com|[a-z0-9-]+\.push\.services\.mozilla\.com|web\.push\.apple\.com|[a-z0-9-]+\.notify\.windows\.com)$/;
+export function allowedPushEndpoint(endpoint: string): boolean {
+  try { const url = new URL(endpoint); return url.protocol === 'https:' && !url.port && !url.username && !url.password && PUSH_HOSTS.test(url.hostname); }
+  catch { return false; }
+}
 export type PushResult = { endpoint: string; status: number; gone: boolean };
-/** Sends one message. 404/410 mean the subscription is gone and should be deleted. */
+/** Sends one message. 404/410 mean the subscription is gone and should be deleted. Unknown hosts are never contacted. */
 export async function sendPush(sub: PushSubscriptionKeys, message: unknown, keys: VapidKeys, fetcher: typeof fetch = fetch): Promise<PushResult> {
+  if (!allowedPushEndpoint(sub.endpoint)) throw new RangeError('endpoint');
   const url = new URL(sub.endpoint);
-  if (url.protocol !== 'https:') throw new RangeError('endpoint');
   const body = await encryptPayload(sub, enc.encode(JSON.stringify(message)));
   const response = await fetcher(url.href, { method: 'POST', redirect: 'error', headers: {
     Authorization: await vapidAuthorization(url.href, keys), 'Content-Encoding': 'aes128gcm', 'Content-Type': 'application/octet-stream',
