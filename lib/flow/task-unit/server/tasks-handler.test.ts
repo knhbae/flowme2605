@@ -168,3 +168,35 @@ for (const scenario of TU_APPLY_CASES) test(scenario.id + ' shared scenario thro
     assert.ok(isTuApplyResult(result)); return result;
   }});
 });
+
+test('start (11/23): calls flowme_tu_start_v1 and answers like open; an old-screen account becomes not-enabled', async () => {
+  const value = {exists:true,state:'moved',epoch:62754,seq:0,purgeFloor:0,schemaVersion:1,settings:{tu_start:'new-v1'}};
+  const started = mock(fakeUser, () => ({ok:true,value}));
+  const res = await started.handle(req({kind:'start'}));
+  assert.equal(res.status,200);
+  assert.deepEqual(await res.json(),{ok:true,value});
+  assert.deepEqual(started.paths,['/auth/v1/user','/rest/v1/rpc/flowme_tu_start_v1']);
+  const legacy = mock(fakeUser, () => ({ok:false,reason:'has-legacy'}));
+  assert.deepEqual(await (await legacy.handle(req({kind:'start'}))).json(),{ok:false,reason:'not-enabled'});
+  const odd = mock(fakeUser, () => ({ok:false,reason:'something-else'}));
+  assert.equal((await odd.handle(req({kind:'start'}))).status,503,'unknown answers stay unavailable');
+  assert.equal((await started.handle(req({kind:'start',extra:1}))).status,400);
+  // Anonymous sessions never reach the function.
+  const anonymous = mock({id:owner,is_anonymous:true}, () => { throw Error('must not be called'); });
+  assert.equal((await anonymous.handle(req({kind:'start'}))).status,401);
+});
+
+test('start on the synthetic backend: a new owner gets an account, a migration source owner and an existing owner do not change', async () => {
+  const {TuMemoryBackend} = await import('./memory-backend');
+  const fresh = '00000000-0000-4000-8000-0000000000f1', old = '00000000-0000-4000-8000-0000000000f2', existing = '00000000-0000-4000-8000-000000000001';
+  const db = new TuMemoryBackend([existing]);
+  db.noteLegacy(old);
+  const open = (who:string) => db.handle(who,{kind:'open'}) as {ok:boolean;value?:{exists:boolean;state:string}};
+  assert.equal(open(fresh).value?.exists,false);
+  const s = db.handle(fresh,{kind:'start'});
+  assert.ok(isTuOpenResult(s) && s.ok && s.value.exists && s.value.state === 'moved');
+  assert.equal(open(fresh).value?.exists,true);
+  assert.deepEqual(db.handle(old,{kind:'start'}),{ok:false,reason:'not-enabled'});
+  assert.equal(open(old).value?.exists,false);
+  assert.deepEqual(db.handle(existing,{kind:'start'}),db.handle(existing,{kind:'open'}));
+});

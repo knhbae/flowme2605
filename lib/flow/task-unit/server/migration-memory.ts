@@ -26,7 +26,10 @@ function appendDevice(frame:Frame,lines:DeviceLine[]){
 export class MemoryMigration {
   private history=new Map<string,Frame[]>();
   constructor(readonly backend:TuMemoryBackend,readonly source:Map<string,{account:MigrationAccount;revision:number}>,private now=Date.now,
-    private social:MigrationPublicSource={identities:new Map(),repository:{flows:[],versions:[]}}){}
+    private social:MigrationPublicSource={identities:new Map(),repository:{flows:[],versions:[]}}){
+    // These owners have an old-screen account, so a new-account start leaves them to the move (as flowme_tu_start_v1 does).
+    for(const owner of source.keys())backend.noteLegacy(owner);
+  }
   accountLegacy(owner:string){
     const raw=this.source.get(owner),refs=publishedFlowRefs(this.social,owner),alias=this.social.identities.get(owner),repo=this.social.repository;
     const heads=(repo?.flows??[]).filter(f=>f.ownerId===alias),ids=new Set(heads.map(f=>f.id));

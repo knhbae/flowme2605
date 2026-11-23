@@ -43,3 +43,12 @@ test('every remaining link to /alpha/old is behind the closed check, and the ret
   const old=readFileSync(join(__dirname,'../../../app/alpha/page.tsx'),'utf8');
   assert.match(old,/FLOWME_ALPHA_OLD_SCREEN==='closed'\)\(await import\('next\/navigation'\)\)\.redirect\('\/alpha\?old=closed'\)/);
 });
+
+test('a brand-new account starts in the new structure only when open says it has nothing; any other start answer keeps the gate',()=>{
+  const app=readFileSync(join(__dirname,'TuApp.tsx'),'utf8');
+  const start=app.slice(app.indexOf('if (!result.value.exists) {'),app.indexOf('state === \'moved\') result = started;')+40);
+  assert.match(start,/\(\{kind:'start'\}\)/);
+  assert.match(start,/\.catch\(\(\) => null\)/,'a failed start is not an error screen');
+  assert.match(start,/if \(isTuOpenResult\(started\) && started\.ok && started\.value\.exists && started\.value\.state === 'moved'\) result = started;/);
+  assert.ok(app.indexOf("({kind:'open'})")<app.indexOf("({kind:'start'})"),'open first, start only after it');
+});

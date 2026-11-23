@@ -9,7 +9,7 @@ import { MigrationGate,MigrationEntry } from './migration/MigrationApp';
 import { getAlphaBrowserClient } from '../../../lib/flow/integrated-poc/alpha-auth/browser-client';
 import {ALPHA_AUTH_STORAGE_KEY,type AlphaAuthConfig} from '../../../lib/flow/integrated-poc/alpha-auth/config';
 import {legacyBookmarkTarget} from '../../../lib/flow/task-unit/entry-location';
-import { isTuOpenResult } from '../../../lib/flow/task-unit/model/wire';
+import { isTuOpenResult, type TuOpenResult } from '../../../lib/flow/task-unit/model/wire';
 import { createTuStore, type TuActiveStore } from '../../../lib/flow/task-unit/store/create-store';
 import { openTuDb } from '../../../lib/flow/task-unit/store/idb';
 import { acceptOpen } from '../../../lib/flow/task-unit/store/sender';
@@ -117,13 +117,21 @@ export function TuApp({config,migration=false,flows=false,accountDeletion=false,
       setScreen({owner:id,kind:'loading'});
       let store:TuActiveStore,preview=false;
       try {
-        const result = await withDeadline(signal => createTuTransport(auth, id, signal, ownsSession)({kind:'open'}), controller.signal, tuOpenTimeoutMs);
+        const opened = await withDeadline(signal => createTuTransport(auth, id, signal, ownsSession)({kind:'open'}), controller.signal, tuOpenTimeoutMs);
         if (canceled()) return;
-        if (!isTuOpenResult(result)) throw new Error('invalid-open');
-        if (!result.ok) {
-          if (result.reason === 'unavailable') throw new CannotReachServer();
-          setScreen({owner:id,kind:result.reason === 'not-enabled' ? 'closed' : result.reason === 'origin-denied' || result.reason === 'signing-config' ? 'settings' : 'failed'});
+        if (!isTuOpenResult(opened)) throw new Error('invalid-open');
+        if (!opened.ok) {
+          if (opened.reason === 'unavailable') throw new CannotReachServer();
+          setScreen({owner:id,kind:opened.reason === 'not-enabled' ? 'closed' : opened.reason === 'origin-denied' || opened.reason === 'signing-config' ? 'settings' : 'failed'});
           return;
+        }
+        let result: Extract<TuOpenResult,{ok:true}> = opened;
+        if (!result.value.exists) {
+          // 11/23 (flowme_tu_start_v1): a brand-new account, with nothing here and nothing on the old screen, starts in the
+          // new structure. An old-screen account, or a start that fails, keeps the move gate below as before.
+          const started = await withDeadline(signal => createTuTransport(auth, id, signal, ownsSession)({kind:'start'}), controller.signal, tuOpenTimeoutMs).catch(() => null);
+          if (canceled()) return;
+          if (isTuOpenResult(started) && started.ok && started.value.exists && started.value.state === 'moved') result = started;
         }
         preview=previewFromAnswer(localStore(),id,{kind:'settings',settings:result.value.settings},true);
         if (!result.value.exists || result.value.state !== 'moved') {

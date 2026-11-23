@@ -245,16 +245,26 @@ export class TuMemoryBackend {
 
   constructor(owners: readonly string[] = fixtures, private readonly now = Date.now) {
     const stamp=new Date(now()).toISOString();
-    for (const owner of owners) this.accounts.set(owner, {
-      createdAt:stamp,updatedAt:stamp,floor:0,s3:new Map(),seq: 0, tasks: new Map(), folders: new Map(), records: new Map(), conflicts: new Map(), ops: new Map(),
-    });
+    for (const owner of owners) this.accounts.set(owner, this.emptyAccount(stamp));
   }
+  private emptyAccount(stamp:string):Account{
+    return {createdAt:stamp,updatedAt:stamp,floor:0,s3:new Map(),seq: 0, tasks: new Map(), folders: new Map(), records: new Map(), conflicts: new Map(), ops: new Map()};
+  }
+  /** Owners that have an old-screen account here (the synthetic migration sources): start leaves them to the move. */
+  private legacyOwners=new Set<string>();
+  noteLegacy(owner:string){this.legacyOwners.add(owner);}
 
   handle(owner: string, req: TuRequest<TuServerOp>): TuOpenResult | TuPullResult | TuLookupResult | TuApplyResult {
     if(this.accountErased(owner))return {ok:false,reason:'unauthenticated'};
     let account = this.accounts.get(owner);
     const mode=this.modes.get(owner),epoch=mode?.epoch??1;
-    if (req.kind === 'open') return ok<TuOpenValue>({ exists: !!account, state: mode?.state??(account ? 'moved' : 'legacy'),
+    // Same rule as flowme_tu_start_v1 (20261123200000): only an owner with no account anywhere gets one; the server maps
+    // its has-legacy answer to not-enabled, as here.
+    if (req.kind === 'start' && !account) {
+      if (this.legacyOwners.has(owner) || mode) return {ok:false, reason:'not-enabled'};
+      account = this.emptyAccount(new Date(this.now()).toISOString());this.accounts.set(owner, account);
+    }
+    if (req.kind === 'open' || req.kind === 'start') return ok<TuOpenValue>({ exists: !!account, state: mode?.state??(account ? 'moved' : 'legacy'),
       epoch: account ? epoch : 0, seq: account?.seq ?? 0, purgeFloor:account?.floor??0,schemaVersion:1,settings:(account?.s3.get('preferences:account') as TuPreferenceRow|undefined)?.settings??{} });
     if (req.kind === 'lookup') {
       const receipts = [...(account?.ops.values() ?? [])].filter(r => r.batchId === req.batchId)
