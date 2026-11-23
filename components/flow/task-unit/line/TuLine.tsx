@@ -12,7 +12,8 @@ import { MemoBox } from './MemoBox';
 import { PropertyBar,type PropertySheet } from './PropertyBar';
 import {useFlows} from '../flows/FlowContext';
 import { useLineKeys } from './use-line-keys';
-import { usePreview } from '../today/preview-context';
+import { snack, usePreview } from '../today/preview-context';
+import { doneText } from '../../../../lib/flow/task-unit/compute/today-d4';
 import { flushSync } from 'react-dom';
 import { createFromLine, draftFromLine } from '../../../../lib/flow/task-unit/repeat/commands';
 import type { TuRepeatDraft } from '../../../../lib/flow/task-unit/model/stage3';
@@ -209,7 +210,9 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
   }}>
     <div className={styles.main + (preview ? ' ' + v4.main5 : '') + (row?.status === 'done' ? ' ' + styles.complete : row?.status==='skipped'?' '+styles.skipped:'')}>
       <button type="button" aria-label={row?.status === 'done' ? '끝냄 취소' : '끝냄'} aria-pressed={row?.status === 'done'}
-        className={styles.mark} disabled={!row || store.readOnly} onClick={() => { end(); if (row) void store.setDone(id, row.status !== 'done', localToday()); }}>
+        className={styles.mark} disabled={!row || store.readOnly} onClick={() => { end(); if (!row) return; const done = row.status !== 'done', title = row.title;
+          // today-v4 D: "“X”를 끝냈어요 · 되돌리기" for 5 s (undoing it offers 다시 끝내기).
+          void store.setDone(id, done, localToday()).then(() => { if (preview && title.trim()) snack({ text: doneText(title, done), undo: 'last', redoDone: done ? id : undefined }); }); }}>
         <span aria-hidden="true">{row?.status === 'done' ? '✓' : ''}</span>
       </button>
       {/* today-v4 (V11-1): the time is written before the title, not as a status. */}

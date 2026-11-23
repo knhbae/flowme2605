@@ -9,7 +9,8 @@ import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import { DateSheet, whenLabel } from '../line/DateSheet';
 import { canContinue, continueOps, shouldAskDone } from '../../../../lib/flow/task-unit/compute/task-detail';
 import { LineMenu, LineMenuV4, type MenuAction, type QuickWhen } from '../today/LineMenu';
-import { openOverdue, usePreview } from '../today/preview-context';
+import { openOverdue, snack, usePreview, type Snack } from '../today/preview-context';
+import { doneText, movedText } from '../../../../lib/flow/task-unit/compute/today-d4';
 import { addDays, startOfWeek } from '../../../../lib/flow/task-unit/compute/dates';
 import { groupTitle } from '../../../../lib/flow/task-unit/compute/workspace';
 import { MoveSheet } from '../today/MoveSheet';
@@ -23,7 +24,9 @@ import { deleteFolderForUndo,isFolderDeletionCurrent } from './folder-delete';
 import sheet from '../today/TuToday.module.css';
 import styles from './TaskActions.module.css';
 
-type Transfer={ids:readonly string[];mode:TransferMode;direct:boolean};
+type Transfer={ids:readonly string[];mode:TransferMode;direct:boolean;
+  /** today-v4 D: opened from the menu's 날짜 고르기, so the month is shown at once. */
+  calendar?:boolean};
 type Notice={text:string;folderDelete?:TuFolderUndoTarget};
 type Controls={openMenu:(id:string)=>void;childOf:string|null;memoId:string|null;closeMemo:(id:string)=>void;
   removeFolder:(id:string,withTasks:boolean)=>Promise<boolean>;
@@ -83,10 +86,12 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     const observer=new MutationObserver(update);observer.observe(el,{childList:true,subtree:true});return ()=>observer.disconnect();
   },[selecting,selected]);
   function cancel(){setMenu(null);setTransfer(null);setProgress(null);setSelecting(false);setSelected(new Set());setLifted(null);setError('');}
-  async function run(make:()=>TuOp[],success:string){
+  async function run(make:()=>TuOp[],success:string,d4?:(target:{firstOpId:string})=>Snack){
     if(busy.current || store.readOnly)return;
     setError('');busy.current=true;
-    try{const ops=checkCommand(make());if(ops.length){await store.commitOps(ops);setMessage({text:success});}cancel();}
+    try{const ops=checkCommand(make());if(ops.length){await store.commitOps(ops);
+      // today-v4 D: the shared 5 s notice ("11월 30일로 옮겼어요 · 보기", 되돌리기) instead of the toast.
+      if(preview && d4)snack(d4({firstOpId:ops[0].opId}));else setMessage({text:success});}cancel();}
     catch(e){setError(e instanceof RangeError?e.message:'저장하지 못했습니다. 다시 시도해 주세요.');}
     finally{busy.current=false;}
   }
@@ -115,7 +120,11 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     const action=t.mode==='copy'?'복사했습니다.':'옮겼습니다.';
     const where=d.when?whenLabel({...d.when,do_time:d.when.do_time??null}):undefined;
     const prefix=d.when?.do_unit==='none'?'날짜 없음으로 ':d.when?.do_unit==='day'?where+'로 ':where?where+' 할 일로 ':'';
-    void run(()=>transferTasks(store,t.ids,d,t.mode),prefix+action);
+    const first=store.getTask(t.ids[0])?.title??'';
+    const sub=t.ids.length===1?(first?'“'+first+'”':undefined):'“'+first+'” 외 '+(t.ids.length-1)+'건';
+    const day=d.when?.do_unit==='day'&&d.when.do_date&&t.mode==='move'?d.when.do_date:null;
+    void run(()=>transferTasks(store,t.ids,d,t.mode),prefix+action,
+      target=>day?{text:movedText(day,t.ids.length),sub,view:day,undo:target}:{text:(prefix+action).replace('옮겼습니다.','옮겼어요').replace('복사했습니다.','복사했어요'),sub,undo:target});
   }
   function start(ids:readonly string[],mode:TransferMode='move'){
     if(!ids.length || store.readOnly)return;setMenu(null);setTransfer({ids:[...ids],mode,direct:false});dismiss();setError('');
@@ -146,7 +155,7 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
   // today-v4 menu: the quick date row moves through the same path as 옮기기; 날짜 정하기 opens the move sheet.
   function quickWhen(quick:QuickWhen){
     if(!task || store.readOnly)return;
-    if(quick==='pick'){start([task.id],'move');return;}
+    if(quick==='pick'){start([task.id],'move');if(preview)setTransfer(old=>old?{...old,calendar:true}:old);return;}
     const day=localToday();
     const when=quick==='today'?{do_unit:'day' as const,do_date:day}:quick==='tomorrow'?{do_unit:'day' as const,do_date:addDays(day,1)}:
       {do_unit:'week' as const,do_date:addDays(startOfWeek(day),7)};
@@ -164,7 +173,8 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     if(action!=='done'){choose(action);return;}
     if(!task || store.readOnly)return;
     const done=task.status!=='done';setMenu(null);
-    void store.setDone(task.id,done,localToday()).then(()=>setMessage({text:done?'끝냈습니다.':'끝냄을 취소했습니다.'}),
+    const title=task.title,id=task.id;
+    void store.setDone(task.id,done,localToday()).then(()=>preview?snack({text:doneText(title,done),undo:'last',redoDone:done?id:undefined}):setMessage({text:done?'끝냈습니다.':'끝냄을 취소했습니다.'}),
       ()=>setError('저장하지 못했습니다. 다시 시도해 주세요.'));
   }
   // 아래에 할 일 추가: a new unsaved line right under the task (same day, folder and parent), focused inside the tap so
@@ -285,7 +295,7 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
           today={localToday()} nextWeek={addDays(startOfWeek(localToday()),7)} dayLabel={groupTitle(task.do_unit,task.do_date)}
           continuable={canContinue(task,localToday())}/>:
           <LineMenu task={task} imported={!!folders.find(f=>f.id===task.folder_id)?.source} choose={choose} close={cancel}/>)}
-        {current && transfer && !transfer.direct && <MoveSheet title={transfer.ids.length===1?current.title:'고른 할 일 '+transfer.ids.length+'개'}
+        {current && transfer && !transfer.direct && <MoveSheet calendar={transfer.calendar} title={transfer.ids.length===1?current.title:'고른 할 일 '+transfer.ids.length+'개'}
           maxDay={transfer.mode==='move'&&flows?flows.limit(current):null} onAnchor={current.folder_id&&flows?()=>{cancel();flows.openRun(current.folder_id!,'anchor');}:undefined} mode={transfer.mode} when={current} folders={folders} close={cancel}
           direct={()=>setTransfer({...transfer,direct:true})} choose={when=>deliver(transfer,{when})} chooseFolder={folderId=>deliver(transfer,{folderId})}/>}
         {continuing && store.getTask(continuing) && <div className={sheet.overlay} onClick={()=>setContinuing(null)}><section className={sheet.sheet+' '+v4.contSheet} role="dialog" aria-modal="true"

@@ -58,7 +58,7 @@ export function LineMenuV4({task,choose,when,close,imported=false,today,nextWeek
   const tomorrow=new Date(today+'T12:00:00Z');tomorrow.setUTCDate(tomorrow.getUTCDate()+1);
   const tomorrowDay=tomorrow.toISOString().slice(0,10);
   const quick:[QuickWhen,string,boolean][]=[['today','오늘',task.do_unit==='day'&&task.do_date===today],['tomorrow','내일',task.do_unit==='day'&&task.do_date===tomorrowDay],
-    ['next-week','다음 주',task.do_unit==='week'&&task.do_date===nextWeek],['pick','날짜 정하기',false]];
+    ['next-week','다음 주',task.do_unit==='week'&&task.do_date===nextWeek],['pick','날짜 고르기',false]];
   // Icon and label share one tile (review: no label outside the tile).
   const tile=(action:MenuAction|'done'|'below'|'detail'|'continue',label:React.ReactNode,glyph:React.ReactNode,extra:{pressed?:boolean;disabled?:boolean}={})=>
     <button type="button" aria-pressed={extra.pressed} disabled={extra.disabled} onClick={()=>choose(action)}>

@@ -14,12 +14,12 @@ export function whenLabel(when:TuWhen){
   if(when.do_unit==='year')return day.slice(0,4)+'년 안에';
   return dayLabel(day)+(when.do_time?' '+when.do_time.slice(0,5):'');
 }
-export function DateSheet({value,when,choose,chooseWhen,due=false,startTomorrow=false,maxDay,onAnchor}:{
-  startTomorrow?:boolean;
+export function DateSheet({value,when,choose,chooseWhen,due=false,startTomorrow=false,maxDay,onAnchor,calendarOpen=false}:{
+  startTomorrow?:boolean;calendarOpen?:boolean;
   value:string|null;maxDay?:string|null;onAnchor?:()=>void;when?:TuWhen;choose?:(day:string|null)=>void;chooseWhen?:(when:TuWhen,timeChanged:boolean)=>void;due?:boolean;
 }){
   const today=localToday(),week=startOfWeek(today);
-  const [expanded,setExpanded]=useState(false);
+  const [expanded,setExpanded]=useState(calendarOpen);
   const [month,setMonth]=useState(()=>(value??today).slice(0,7)+'-01');
   const [time,setTime]=useState(when?.do_time?.slice(0,5)??'');
   const [timeChanged,setTimeChanged]=useState(false);
