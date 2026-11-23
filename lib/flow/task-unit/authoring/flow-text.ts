@@ -280,6 +280,11 @@ export type ResolveDatesOptions = {
    * phases: "주 4회 홈트 6주"). A task's own "반복: … · N주" wins. Unset keeps the old behavior (no dates).
    */
   defaultRepeatWeeks?: number;
+  /**
+   * v6.2: a task's own "· N주" under a one-day phase or no phase counts back from that day (정해진 날 plans: the weeks
+   * before the exam). Unset counts forward (반복 plans: from the start day).
+   */
+  repeatWeeksBack?: boolean;
 };
 
 export type ResolvedTaskNoneReason =
@@ -2252,6 +2257,39 @@ function fallbackRepeatRange(task: FlowTask, anchor: ISODate, defaultWeeks: numb
   return end ? { start: anchor, end } : null;
 }
 
+/**
+ * v6.2: where a repeat / 주 N회 task runs. Weeks written in its 반복 detail ("· 2주") count from the start of a phase that
+ * spans a week or more; under a one-day phase (시험일, 전날) or with no phase they count back from that day in a 정해진 날
+ * plan (`weeksBack`, "the 2 weeks before the exam") and forward in a 반복 plan. Without written weeks: the phase range,
+ * or `defaultRepeatWeeks` from the anchor.
+ */
+function taskRepeatRange(
+  task: FlowTask,
+  phaseRange: DateRange | null,
+  phaseRangeError: 'out-of-range' | 'range-too-large' | undefined,
+  anchor: ISODate,
+  defaultWeeks: number | undefined,
+  weeksBack: boolean,
+): DateRange | null {
+  if (phaseRangeError) return null;
+  const weeks = task.repeatWeeks;
+  if (weeks && Number.isSafeInteger(weeks) && weeks >= 1 && weeks <= MAX_RANGE_WEEKS) {
+    if (phaseRange && daysBetween(phaseRange.start, phaseRange.end) >= 6) {
+      const end = tryAddDays(phaseRange.start, weeks * 7 - 1);
+      return end ? { start: phaseRange.start, end } : null;
+    }
+    const base = phaseRange ? phaseRange.start : anchor;
+    if (weeksBack) {
+      const start = tryAddDays(base, -weeks * 7);
+      const end = tryAddDays(base, -1);
+      return start && end ? { start, end } : null;
+    }
+    const end = tryAddDays(base, weeks * 7 - 1);
+    return end ? { start: base, end } : null;
+  }
+  return phaseRange ?? fallbackRepeatRange(task, anchor, defaultWeeks);
+}
+
 function splitRangeIntoWeeks(range: DateRange, targetCount: number): WeeklyCountWeek[] | null {
   const totalDays = daysBetween(range.start, range.end);
   if (totalDays < 0) return [];
@@ -2343,6 +2381,7 @@ function resolveTaskSchedule(
   phaseRangeError: 'out-of-range' | 'range-too-large' | undefined,
   anchorKind: ConcreteAnchorKind,
   defaultRepeatWeeks?: number,
+  weeksBack = false,
 ): ResolvedTaskSchedule {
   if (anchorKind.kind === 'none') {
     return { kind: 'none', reason: 'anchor-none' };
@@ -2425,7 +2464,7 @@ function resolveTaskSchedule(
       return { kind: 'day', date };
     }
     case 'repeat': {
-      const repeatRange = phaseRange ?? (phaseRangeError ? null : fallbackRepeatRange(task, anchor, defaultRepeatWeeks));
+      const repeatRange = taskRepeatRange(task, phaseRange, phaseRangeError, anchor, defaultRepeatWeeks, weeksBack);
       if (!repeatRange) {
         return { kind: 'none', reason: phaseRangeError ?? 'missing-phase-range' };
       }
@@ -2436,7 +2475,7 @@ function resolveTaskSchedule(
       return { kind: 'repeat', dates, range: { ...repeatRange } };
     }
     case 'weekly-count': {
-      const repeatRange = phaseRange ?? (phaseRangeError ? null : fallbackRepeatRange(task, anchor, defaultRepeatWeeks));
+      const repeatRange = taskRepeatRange(task, phaseRange, phaseRangeError, anchor, defaultRepeatWeeks, weeksBack);
       if (!repeatRange) {
         return { kind: 'none', reason: phaseRangeError ?? 'missing-phase-range' };
       }
@@ -2538,9 +2577,10 @@ function buildResolvedTask(
   anchorKind: ConcreteAnchorKind | null,
   anchorFailureReason?: 'missing-anchor' | 'invalid-anchor',
   defaultRepeatWeeks?: number,
+  weeksBack = false,
 ): ResolvedTask {
   const schedule: ResolvedTaskSchedule = anchorKind
-    ? resolveTaskSchedule(task, phaseRange, phaseRangeError, anchorKind, defaultRepeatWeeks)
+    ? resolveTaskSchedule(task, phaseRange, phaseRangeError, anchorKind, defaultRepeatWeeks, weeksBack)
     : { kind: 'none', reason: anchorFailureReason ?? 'invalid-anchor' };
   const dates =
     schedule.kind === 'day'
@@ -2804,6 +2844,7 @@ export function resolveDates(
   const optionalIds = new Set(include?.optional ?? []);
   const includeTask = (task: FlowTask) => !task.optional || !include || optionalIds.has(task.id);
   const defaultRepeatWeeks = effectiveOptions?.defaultRepeatWeeks;
+  const weeksBack = effectiveOptions?.repeatWeeksBack === true;
   const selectedPhases = selection.phases;
   const includedPhaseIds = new Set(selectedPhases.map((p) => p.id));
 
@@ -2839,7 +2880,7 @@ export function resolveDates(
         ? { ...concreteAnchor, exampleDate: range.start }
         : concreteAnchor;
     const resolvedTasks = phase.tasks.filter(includeTask).map((task) => {
-      const resolved = buildResolvedTask(task, range, rangeError, taskAnchor, anchorFailureReason, defaultRepeatWeeks);
+      const resolved = buildResolvedTask(task, range, rangeError, taskAnchor, anchorFailureReason, defaultRepeatWeeks, weeksBack);
       if (resolved.warning) warnings.push(resolved.warning);
       resolvedByTaskId.set(task.id, resolved);
       return resolved;
@@ -2851,7 +2892,7 @@ export function resolveDates(
   }
 
   const resolvedUnphased = doc.unphasedTasks.filter(includeTask).map((task) => {
-    const resolved = buildResolvedTask(task, null, undefined, concreteAnchor, anchorFailureReason, defaultRepeatWeeks);
+    const resolved = buildResolvedTask(task, null, undefined, concreteAnchor, anchorFailureReason, defaultRepeatWeeks, weeksBack);
     if (resolved.warning) warnings.push(resolved.warning);
     resolvedByTaskId.set(task.id, resolved);
     return resolved;
@@ -2877,6 +2918,7 @@ export function resolveDates(
       concreteAnchor,
       anchorFailureReason,
       defaultRepeatWeeks,
+      weeksBack,
     );
     if (resolved.warning) warnings.push(resolved.warning);
     allTasks.push(resolved);

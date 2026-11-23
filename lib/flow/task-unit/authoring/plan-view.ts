@@ -210,7 +210,7 @@ export function defaultAnchorDate(doc: FlowTextDoc, kind: PlanKind, today: strin
   if (kind !== 'date') return null;
   const first = addDays(today, 28);
   const { include } = selectionFor(doc, sel);
-  const start = earliest(resolveDates(doc, first, { include, defaultRepeatWeeks: repeatWeeks }));
+  const start = earliest(resolveDates(doc, first, { include, defaultRepeatWeeks: repeatWeeks, repeatWeeksBack: true }));
   return start && start < today ? addDays(first, daysBetween(start, today)) : first;
 }
 
@@ -298,7 +298,7 @@ export function buildPlanView(text: string, settings: PlanSettings): PlanView {
   if (kind === 'date' || kind === 'repeat') {
     anchorDate = settings.anchorDate && isIsoDate(settings.anchorDate)
       ? settings.anchorDate : defaultAnchorDate(doc, kind, settings.today, settings, repeatWeeks);
-    primary = indexResolution(resolveDates(doc, anchorDate!, { include, defaultRepeatWeeks: repeatWeeks }));
+    primary = indexResolution(resolveDates(doc, anchorDate!, { include, defaultRepeatWeeks: repeatWeeks, repeatWeeksBack: kind === 'date' }));
   } else if (kind === 'calendar') {
     // 매년: each month is the coming one — this year's unless it has already passed.
     const year = Number(settings.today.slice(0, 4));

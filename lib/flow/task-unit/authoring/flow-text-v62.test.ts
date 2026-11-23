@@ -194,3 +194,21 @@ test('v6.2 calendar plans read "5월 15일" as one day', () => {
   ]);
   assert.equal(doc.tasks[0].title, '자동차 보험 갱신');
 });
+
+test('v6.2 a repeat detail\'s weeks: from a long phase\'s start, back from a one-day phase in a 정해진 날 plan, forward in a 반복 plan', () => {
+  const text = [
+    '기말', '기준 날: 시험 날', '',
+    '운영체제 · 12월 14일', '  요약 노트', '    반복: 주 3회 (수·금·토) · 2주',
+    '4~3주 전 · 기본서', '  문제 풀기', '    반복: 주 2회 · 3주',
+    '  복습', '    반복: 매주 월 · 1주',
+  ].join('\n');
+  const doc = parseFlowText(text);
+  const back = resolveDates(doc, '2026-12-21', { repeatWeeksBack: true });
+  const [notes, drill, review] = back.tasks;
+  assert.deepEqual(notes.range, { start: '2026-11-30', end: '2026-12-13' });
+  assert.equal(entries(notes.schedule), 6);
+  assert.deepEqual(drill.range, { start: '2026-11-23', end: '2026-12-13' });
+  assert.deepEqual(review.range, { start: '2026-11-23', end: '2026-11-29' });
+  const forward = resolveDates(doc, '2026-12-21');
+  assert.deepEqual(forward.tasks[0].range, { start: '2026-12-14', end: '2026-12-27' });
+});

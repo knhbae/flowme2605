@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { addDays, isTuDate, periodEnd } from '../../../../lib/flow/task-unit/compute/dates';
 import { blockKey } from '../../../../lib/flow/task-unit/compute/today-window';
 import { folderSummary, getBlock, shortDay, shortDayWithWeekday, type TaskBlocks } from '../../../../lib/flow/task-unit/compute/workspace';
@@ -20,6 +20,8 @@ import { periodRangeLabel } from '../../../../lib/flow/task-unit/compute/today-v
 import { todayPeriodLabel, type PeriodUnit } from '../../../../lib/flow/task-unit/compute/workspace';
 import { usePreview } from '../today/preview-context';
 import v4 from '../today/TuTodayV4.module.css';
+// 계획 만들기 v6.2 (preview accounts only): its code loads only when a preview account opens the folder list.
+const PlanEntry = lazy(() => import('../authoring/PlanEntry').then((m) => ({ default: m.PlanEntry })));
 import { doneRecord } from '../../../../lib/flow/task-unit/compute/done-record';
 import { DoneRecordCard } from './DoneRecordCard';
 
@@ -290,6 +292,7 @@ export function FoldersView(props:Props) {
       {!wide&&<button type="button" aria-label="찾기" onClick={props.search}><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg></button>}
       {flows&&!store.readOnly&&libraryLabel&&<button onClick={flows.openLibrary}>{libraryLabel}</button>}
       <div className={styles.tools}><h2>내 폴더</h2>{!preview && <button type="button" disabled={store.readOnly} onClick={()=>setForm('new')}>＋ 새 폴더</button>}
+      {preview && <Suspense fallback={null}><PlanEntry deviceId={store.deviceId} today={day}/></Suspense>}
       <select aria-label="폴더 정렬" value={sort} onChange={e=>setSort(e.target.value)}>{['순서','이름','최근 고침'].map(label=><option key={label}>{label}</option>)}</select>
       {wide && <button type="button" onClick={()=>setGrid(!grid)}>{grid?'목록 보기':'카드 보기'}</button>}</div>
       <div className={wide && grid?styles.cardGrid:styles.cardList}>{list.filter(row=>!row.summary.finished && !row.summary.ended).map(card)}</div>

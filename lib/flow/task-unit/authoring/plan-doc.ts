@@ -340,6 +340,18 @@ export function setPhaseToken(text: string, lineIndex: number, token: string | n
   return join(lines);
 }
 
+/** Marks a phase "[선택]" (left out until turned on) or takes the mark off. A pick-one "[선택: 묶음]" mark is kept. */
+export function setPhaseOptional(text: string, lineIndex: number, optional: boolean): string {
+  const doc = parsePlan(text);
+  const phase = findPhase(doc, lineIndex);
+  if (!phase || phase.variant?.kind === 'choice') return text;
+  const lines = splitLines(text);
+  const parts = phaseLineParts(phase);
+  parts.variant = optional ? '[선택] ' : '';
+  lines[lineIndex] = buildPhaseLine(parts);
+  return join(lines);
+}
+
 /** Removes a phase line; its tasks join the phase above (or become phase-less). */
 export function deletePhaseLine(text: string, lineIndex: number): string {
   const lines = splitLines(text);
