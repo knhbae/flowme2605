@@ -1,0 +1,201 @@
+/* 계획 만들기 v7.5 "다른 곳에 쓰기" shapes (캘린더 · 표 · 메모 · 노션), from the v7.5 mockup's v7-cal / v7-wk / v7-table /
+   v7-memo / v7-notion styles. Colors only through the host's --a-* variables (light/dark set by the host). Type in rem,
+   four sizes (1.5 / 1.125 / 1 / 0.8125rem), weights 400/700; only the table and the week timetable scroll sideways,
+   inside their own boxes. */
+
+.sr { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; border: 0; }
+.empty { margin: 0; padding: .875rem 0; font-size: .8125rem; line-height: 1.5; color: var(--a-ink2); }
+.hint { margin: .5rem 0 0; font-size: .8125rem; line-height: 1.5; color: var(--a-ink3); }
+
+/* --- 캘린더 --- */
+.calCard {
+  display: flex; flex-direction: column; gap: .75rem; min-width: 0;
+  padding: 1rem; border: 1px solid var(--a-line); border-radius: 16px; background: var(--a-bg);
+}
+.calTop { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; }
+.pick {
+  position: relative; display: inline-flex; align-items: center; gap: .35rem; flex: none;
+  min-width: 44px; min-height: 44px; padding: 0 .75rem; border: 1.5px solid var(--a-line); border-radius: 10px;
+  background: var(--a-field); color: var(--a-ink); font-size: 1rem; font-weight: 700; white-space: nowrap; cursor: pointer;
+}
+.pick:focus-within { outline: 2px solid var(--a-acc); outline-offset: 1px; }
+.pick:active { border-color: var(--a-acc); background: var(--a-accbg); }
+.chev { font-size: .8125rem; color: var(--a-ink2); }
+/* The native month list sits over the chip, invisible: the chip shows "2026년 12월 ▾", the phone shows its own list. */
+.pick select {
+  position: absolute; inset: -2px; width: calc(100% + 4px); height: calc(100% + 4px); min-height: 44px; margin: 0; padding: 0;
+  border: 0; opacity: 0; cursor: pointer; font-size: 1rem;
+}
+.pick select:focus-visible { outline: none; }
+.calCount { font-size: .8125rem; line-height: 1.4; color: var(--a-ink2); }
+.subBar { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.switch {
+  display: inline-flex; align-items: center; gap: 2px; flex: none;
+  min-height: 44px; padding: 3px; border: 1px solid var(--a-line); border-radius: 12px; background: var(--a-field);
+}
+.seg {
+  display: inline-flex; align-items: center; justify-content: center; min-height: 2.25rem; padding: 0 .75rem;
+  border-radius: 9px; font-size: .8125rem; font-weight: 700; color: var(--a-ink2); white-space: nowrap;
+}
+.seg[data-on] { background: var(--a-bg); color: var(--a-acc); box-shadow: 0 1px 3px color-mix(in srgb, var(--a-ink) 12%, transparent); }
+.calNote {
+  padding: .625rem .75rem; border: 1px solid var(--a-line); border-radius: 12px; background: var(--a-field);
+  font-size: .8125rem; line-height: 1.5; color: var(--a-ink2);
+}
+.wdRow {
+  display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; padding-bottom: .25rem;
+  text-align: center; font-size: .8125rem; font-weight: 700; color: var(--a-ink3);
+}
+.wdRow span:last-child { color: var(--a-red); }
+.grid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; }
+.cell {
+  position: relative; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; gap: 3px;
+  min-width: 0; min-height: 2.875rem; padding: 4px 2px 3px; overflow: hidden;
+  border: 1px solid transparent; border-radius: 8px; background: none; color: var(--a-ink); font: inherit; text-align: center;
+}
+button.cell { min-height: 2.875rem; cursor: pointer; }
+.cell[data-out] { opacity: .35; }
+.cell[data-has] { background: var(--a-field); border-color: var(--a-line); }
+.cell[data-sel] { background: var(--a-accbg); border-color: var(--a-acc); }
+.dnum { font-size: .8125rem; font-weight: 400; line-height: 1.25; font-variant-numeric: tabular-nums; }
+.cell[data-has] .dnum { font-weight: 700; color: var(--a-acc); }
+.dots { display: flex; align-items: center; justify-content: center; gap: 3px; min-height: 8px; }
+.dot { flex: none; width: 6px; height: 6px; border-radius: 50%; background: var(--a-acc); }
+.cnt { font-size: .8125rem; font-weight: 700; line-height: 1.1; color: var(--a-acc); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.band {
+  width: calc(100% + 4px); height: 5px; margin-top: auto; border-radius: 0;
+  background: color-mix(in srgb, var(--a-acc) 28%, var(--a-line));
+}
+.band[data-start] { width: calc(100% + 1px); margin-left: auto; border-radius: 3px 0 0 3px; }
+.band[data-end] { width: calc(100% + 1px); margin-right: auto; border-radius: 0 3px 3px 0; }
+.band[data-start][data-end] { width: 80%; margin: auto 0 0; border-radius: 3px; }
+.cell[data-sel] .band { background: var(--a-acc); }
+
+.agenda { display: flex; flex-direction: column; gap: .5rem; padding-top: .625rem; border-top: 1px solid var(--a-line); }
+.agItem {
+  display: flex; flex-direction: column; gap: .15rem; min-width: 0;
+  padding: .625rem .75rem; border: 1px solid var(--a-line); border-radius: 12px; background: var(--a-field);
+}
+.agItem[data-period] { background: var(--a-bg); border-left: 3.5px solid var(--a-acc); }
+.agMeta { font-size: .8125rem; font-weight: 700; color: var(--a-acc); font-variant-numeric: tabular-nums; }
+.agTitle { font-size: 1rem; font-weight: 400; line-height: 1.45; color: var(--a-ink); }
+
+/* --- 주 시간표 (sideways scrolling stays inside .wkScroll) --- */
+.wkPeriod {
+  display: flex; flex-direction: column; gap: .35rem;
+  padding: .625rem .75rem; border: 1px solid var(--a-line); border-left: 3.5px solid var(--a-acc); border-radius: 12px; background: var(--a-field);
+}
+.wkPeriodLbl { font-size: .8125rem; font-weight: 700; color: var(--a-acc); }
+.wkPeriodList { display: flex; flex-wrap: wrap; gap: .375rem; }
+.wkPill { padding: .2rem .55rem; border: 1px solid var(--a-line); border-radius: 8px; background: var(--a-bg); font-size: .8125rem; line-height: 1.4; color: var(--a-ink); }
+.wkScroll {
+  width: 100%; max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain;
+  border: 1px solid var(--a-line); border-radius: 12px; background: var(--a-bg);
+}
+.wkScroll:focus-visible { outline: 2px solid var(--a-acc); outline-offset: 1px; }
+.wkInner { display: flex; flex-direction: column; min-width: 34rem; }
+.wkRow { display: grid; grid-template-columns: 3.5rem repeat(7, minmax(4.25rem, 1fr)); position: relative; }
+.wkRow:first-child { border-bottom: 1px solid var(--a-line); background: var(--a-field); }
+.wkRow[data-allday] { border-bottom: 1.5px solid color-mix(in srgb, var(--a-acc) 28%, var(--a-line)); background: var(--a-field); }
+.wkHd {
+  padding: .5rem .25rem; border-left: 1px solid var(--a-line); text-align: center;
+  font-size: .8125rem; font-weight: 700; color: var(--a-ink2); font-variant-numeric: tabular-nums;
+}
+.wkHd:first-child { border-left: 0; }
+.wkHd[data-has] { color: var(--a-acc); background: var(--a-accbg); }
+.wkAllDayLbl {
+  display: flex; align-items: center; justify-content: center; padding: .45rem .25rem; text-align: center;
+  font-size: .8125rem; font-weight: 700; line-height: 1.25; color: var(--a-ink3);
+}
+.wkAllDayCell { display: flex; flex-direction: column; gap: 3px; min-width: 0; padding: .35rem .2rem; border-left: 1px solid var(--a-line); }
+.wkChip {
+  padding: .2rem .35rem; border: 1px solid var(--a-line); border-radius: 6px; background: var(--a-accbg);
+  font-size: .8125rem; font-weight: 700; line-height: 1.25; color: var(--a-acc);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.wkHours { position: relative; margin-top: .5rem; background: var(--a-bg); }
+.wkHour {
+  position: absolute; left: 0; right: 4px; transform: translateY(-50%); text-align: right;
+  font-size: .8125rem; line-height: 1; color: var(--a-ink3); font-variant-numeric: tabular-nums;
+}
+.wkCol { position: relative; margin-top: .5rem; border-left: 1px solid var(--a-line); }
+.wkLine { position: absolute; left: 0; right: 0; height: 1px; background: var(--a-line); }
+.wkBar {
+  position: absolute; left: 2px; right: 2px; overflow: hidden; padding: 2px 4px;
+  border-left: 3px solid var(--a-acc); border-radius: 6px; background: var(--a-accbg); color: var(--a-ink);
+  font-size: .8125rem; line-height: 1.25;
+}
+.wkBar strong { display: block; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.wkBar span:not(.sr) { display: block; color: var(--a-ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; }
+
+/* --- 표: a phase is a heading row; a phone shows 할 일 | 날짜, 640px and wider the other non-empty columns --- */
+.tableWrap {
+  width: 100%; max-width: 100%; overflow-x: auto; -webkit-overflow-scrolling: touch; overscroll-behavior-x: contain;
+  border: 1px solid var(--a-line); border-radius: 16px; background: var(--a-bg);
+}
+.tableWrap:focus-visible { outline: 2px solid var(--a-acc); outline-offset: 1px; }
+.table { width: 100%; border-collapse: collapse; font-size: .8125rem; line-height: 1.5; }
+.table thead th {
+  padding: .625rem .75rem; border-bottom: 1.5px solid var(--a-line); background: var(--a-field);
+  text-align: left; font-weight: 700; color: var(--a-ink2); white-space: nowrap;
+}
+.phaseRow th {
+  padding: .5rem .75rem; border-top: 1px solid var(--a-line); border-bottom: 1px solid var(--a-line);
+  background: var(--a-tint); text-align: left; font-weight: 700; color: var(--a-acc);
+}
+.table tbody tr:first-child.phaseRow th { border-top: 0; }
+.phaseDate { font-weight: 400; color: var(--a-ink2); }
+.table td {
+  padding: .625rem .75rem; border-bottom: 1px solid var(--a-line); vertical-align: top; color: var(--a-ink);
+  word-break: keep-all; overflow-wrap: break-word;
+}
+.table tr:last-child td { border-bottom: 0; }
+.nowrap { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.table td.colTask { font-weight: 700; }
+.table td.colDate { color: var(--a-ink2); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.table td.colMemo { min-width: 10rem; color: var(--a-ink2); }
+.table .wideOnly { display: none; }
+@media (min-width: 640px) {
+  .table { width: max-content; min-width: 100%; }
+  .table .wideOnly { display: table-cell; }
+  .table td { max-width: 16rem; }
+  .table td.colTask { min-width: 10rem; }
+}
+
+/* --- 메모 --- */
+.memoBox {
+  display: flex; flex-direction: column; gap: .15rem; min-width: 0;
+  padding: 1.125rem 1rem; border: 1px solid var(--a-line); border-radius: 16px; background: var(--a-field);
+}
+.memoLine {
+  font-size: 1rem; font-weight: 400; line-height: 1.6; color: var(--a-ink);
+  white-space: pre-wrap; word-break: keep-all; overflow-wrap: anywhere;
+}
+.memoLine[data-kind="head"] { font-weight: 700; }
+.memoLine[data-kind="note"] { color: var(--a-ink3); }
+.memoGap { height: .625rem; }
+
+/* --- 노션 --- */
+.notion {
+  display: flex; flex-direction: column; gap: .625rem; min-width: 0;
+  padding: 1.25rem 1.125rem; border: 1px solid var(--a-line); border-radius: 16px; background: var(--a-bg);
+}
+.nH1 { font-size: 1.5rem; font-weight: 700; line-height: 1.35; letter-spacing: -.02em; color: var(--a-ink); overflow-wrap: anywhere; }
+.nMeta {
+  padding: .5rem .75rem; border-left: 3px solid color-mix(in srgb, var(--a-acc) 28%, var(--a-line)); border-radius: 8px;
+  background: var(--a-field); font-size: .8125rem; line-height: 1.5; color: var(--a-ink2);
+}
+.nH2 {
+  margin-top: .625rem; padding-bottom: .35rem; border-bottom: 1px solid var(--a-line);
+  font-size: 1.125rem; font-weight: 700; line-height: 1.4; color: var(--a-ink);
+}
+.nList { display: flex; flex-direction: column; gap: .5rem; }
+.nItem { display: flex; flex-direction: column; gap: .25rem; min-width: 0; }
+.nRow { display: flex; align-items: flex-start; gap: .5rem; font-size: 1rem; line-height: 1.5; color: var(--a-ink); overflow-wrap: anywhere; }
+.nBox { flex: none; width: 1.125rem; height: 1.125rem; margin-top: .22rem; border: 1.5px solid var(--a-ink3); border-radius: 4px; background: var(--a-bg); }
+.nDate {
+  display: inline-block; margin-right: .35rem; padding: .05rem .4rem; border: 1px solid var(--a-line); border-radius: 6px;
+  background: var(--a-field); font-size: .8125rem; font-weight: 700; color: var(--a-acc); font-variant-numeric: tabular-nums;
+}
+.nSubs { display: flex; flex-direction: column; gap: .2rem; padding-left: 1.75rem; font-size: .8125rem; line-height: 1.5; color: var(--a-ink2); overflow-wrap: anywhere; }
+.nSubs [data-kind="warn"] { font-weight: 700; color: var(--a-ink); }

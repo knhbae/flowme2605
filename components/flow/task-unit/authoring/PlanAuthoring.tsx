@@ -11,6 +11,8 @@ import { createPortal } from 'react-dom';
 import { CATEGORIES, featured, indexCatalog, loadCatalog, searchCatalog, type CatalogItem } from '../../../../lib/flow/task-unit/authoring/catalog';
 import { draftBox, isBlankPlanText, newDraftId, type PlanDraft } from '../../../../lib/flow/task-unit/authoring/drafts';
 import { anchorLineFor } from '../../../../lib/flow/task-unit/authoring/plan-doc';
+import { buildPlanView } from '../../../../lib/flow/task-unit/authoring/plan-view';
+import { buildPreviewModel, cardLine } from '../../../../lib/flow/task-unit/authoring/preview/model';
 import type { PlanImport } from '../../../../lib/flow/task-unit/authoring/to-flow-draft';
 import { PlanPutError } from '../../../../lib/flow/task-unit/flow/plan-ops';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
@@ -18,6 +20,7 @@ import { useFlows } from '../flows/FlowContext';
 import { useCompositionGuard } from './ime';
 import { PlanScreen, type SaveState, type WorkingPlan } from './PlanScreen';
 import { TextScreen } from './TextScreen';
+import { CategoryCover } from './preview/PlanPreview';
 import s from './authoring.module.css';
 
 type Screen = { kind: 'start' } | { kind: 'example'; id: string } | { kind: 'edit' } | { kind: 'text'; paste: boolean };
@@ -229,7 +232,7 @@ export default function PlanAuthoring({ store, today, onClose }: { store: TuStor
 
   let content: ReactNode;
   if (screen.kind === 'start') {
-    content = <StartScreen catalog={catalog} failed={catalogFailed} drafts={drafts} now={Date.now()} onClose={back}
+    content = <StartScreen catalog={catalog} failed={catalogFailed} drafts={drafts} now={Date.now()} today={today} onClose={back}
       onNew={startNew} onExample={openExample} onDraft={openDraft} />;
   } else if (screen.kind === 'example') {
     const item = catalog?.find((x) => x.id === screen.id);
@@ -257,8 +260,25 @@ export default function PlanAuthoring({ store, today, onClose }: { store: TuStor
   </div>, document.body);
 }
 
-function StartScreen({ catalog, failed, drafts, now, onClose, onNew, onExample, onDraft }: {
-  catalog: CatalogItem[] | null; failed: boolean; drafts: PlanDraft[]; now: number;
+/** "3개월 · 할 일 9개" under an example card, worked out once per example. */
+const cardLines = new Map<string, string>();
+function cardLineOf(x: CatalogItem, today: string): string {
+  const key = x.id + '@' + today;
+  let line = cardLines.get(key);
+  if (line === undefined) {
+    try {
+      const view = buildPlanView(x.text, { today, anchorDate: null, on: [], picks: {} });
+      line = cardLine(view, buildPreviewModel(view, today));
+    } catch {
+      line = '';
+    }
+    cardLines.set(key, line);
+  }
+  return line;
+}
+
+function StartScreen({ catalog, failed, drafts, now, today, onClose, onNew, onExample, onDraft }: {
+  catalog: CatalogItem[] | null; failed: boolean; drafts: PlanDraft[]; now: number; today: string;
   onClose: () => void; onNew: () => void; onExample: (id: string) => void; onDraft: (id: string) => void;
 }) {
   const [query, setQuery] = useState('');
@@ -284,12 +304,12 @@ function StartScreen({ catalog, failed, drafts, now, onClose, onNew, onExample, 
       <h1>계획 만들기</h1>
     </header>
     <main className={s.main} data-plan-start="">
-      <div className={s.wrap}>
+      <div className={s.wrap + ' ' + s.startWrap}>
         <button type="button" className={s.primary} onClick={onNew} data-plan-new="">＋ 직접 만들기</button>
         <div className={s.search}>
           <label className={s.sr} htmlFor="plan-search">예시 찾기</label>
           <input id="plan-search" type="search" value={query} placeholder="예시 찾기" autoComplete="off" enterKeyHint="search"
-            onChange={(e) => { setQuery(e.target.value); setLimit(24); }} />
+            onFocus={() => setBrowsing(true)} onChange={(e) => { setQuery(e.target.value); setLimit(24); }} />
           {q && <button type="button" className={s.clear} aria-label="찾는 말 지우기" onClick={() => setQuery('')}>✕</button>}
         </div>
         {drafts.length > 0 && !q && <section className={s.drafts} aria-label="쓰던 계획">
@@ -308,8 +328,9 @@ function StartScreen({ catalog, failed, drafts, now, onClose, onNew, onExample, 
           {cat && <button type="button" className={s.link} onClick={() => setCat(null)}>전체 예시에서 찾기</button>}</p>}
         <div className={s.cards}>
           {shown.map((x) => <button type="button" key={x.id} className={s.card} onClick={() => onExample(x.id)} data-plan-example={x.id}>
-            <span>{showAll && <span className={s.cardCat}>{x.cat}</span>}<span className={s.cardTitle}>{x.title}</span><span className={s.cardDesc}>{x.desc}</span></span>
-            <span className={s.chev} aria-hidden="true">›</span></button>)}
+            <CategoryCover cat={x.cat} compact />
+            {showAll && <span className={s.cardCat}>{x.cat}</span>}<span className={s.cardTitle}>{x.title}</span>
+            <span className={s.cardSub}>{cardLineOf(x, today)}</span></button>)}
         </div>
         {catalog && !showAll && <button type="button" className={s.more} onClick={() => setBrowsing(true)}>분야별로 예시 더 찾기</button>}
         {showAll && !q && items.length > shown.length && <button type="button" className={s.more} onClick={() => setLimit((n) => n + 24)}>

@@ -33,7 +33,7 @@ export type PlanWhen =
   | { kind: 'day'; date: string; relative: string | null }
   | { kind: 'range'; start: string; end: string; inherited: boolean }
   | { kind: 'repeat'; dates: string[]; start: string; end: string; pattern: string }
-  | { kind: 'weekly'; count: number; start: string; end: string; weeks: number; weekdays: number[] | null }
+  | { kind: 'weekly'; count: number; start: string; end: string; weeks: number; weekdays: number[] | null; chunks: { start: string; end: string; count: number }[] }
   | { kind: 'none'; hint: string | null };
 
 export type PlanDetail = {
@@ -100,6 +100,8 @@ export type PlanView = {
   undatedCount: number;
   /** Phase dates and the plan's date are both in use (the "단계 날짜가 우선이며…" note). */
   mixedPhaseDates: boolean;
+  /** Every dated phase has its own date and nothing uses the plan's date (각 단계의 시험일 기준으로 계산돼요). */
+  onlyPhaseDates: boolean;
 };
 
 const FIELD_LABELS: Record<FlowFieldKey, string> = {
@@ -211,8 +213,21 @@ export function defaultAnchorDate(doc: FlowTextDoc, kind: PlanKind, today: strin
   const first = addDays(today, 28);
   const { include } = selectionFor(doc, sel);
   const start = earliest(resolveDates(doc, first, { include, defaultRepeatWeeks: repeatWeeks, repeatWeeksBack: true }));
-  return start && start < today ? addDays(first, daysBetween(start, today)) : first;
+  const floor = start && start < today ? addDays(first, daysBetween(start, today)) : first;
+  // v7.5: a day everyone shares opens on that day (입학식 → 3월 2일), the nearest year that starts nothing in the past.
+  const label = doc.anchor.kind === 'date' ? doc.anchor.label : '';
+  const fixed = FIXED_ANCHOR_DAYS.find((f) => f.re.test(label));
+  if (fixed) {
+    for (let year = Number(today.slice(0, 4)); year <= Number(today.slice(0, 4)) + 2; year++) {
+      const day = year + '-' + fixed.md;
+      const s = earliest(resolveDates(doc, day, { include, defaultRepeatWeeks: repeatWeeks, repeatWeeksBack: true }));
+      if (day >= today && (!s || s >= today)) return day;
+    }
+  }
+  return floor;
 }
+
+const FIXED_ANCHOR_DAYS = [{ re: /입학식/, md: '03-02' }];
 
 function repeatPattern(task: FlowTask): string {
   const t = task.timing;
@@ -253,7 +268,7 @@ function whenOf(task: FlowTask, resolved: ResolvedTask | undefined, kind: PlanKi
     case 'weekly-count':
       return {
         when: { kind: 'weekly', count: schedule.count, start: schedule.range.start, end: schedule.range.end, weeks: schedule.weeks.length,
-          weekdays: task.weekdays ?? null },
+          weekdays: task.weekdays ?? null, chunks: schedule.weeks.map((w) => ({ start: w.start, end: w.end, count: w.count })) },
         entries: weeklyEntries(schedule, task.weekdays ?? null),
       };
     default: {
@@ -370,6 +385,6 @@ export function buildPlanView(text: string, settings: PlanSettings): PlanView {
     phaseDateLabel: phaseDateFieldLabel(doc.title, anchorName),
     phases, loose, choiceGroups, taskCount, includedCount,
     entryCount: kind === 'none' ? includedCount : entryCount,
-    undatedCount, mixedPhaseDates: hasPhaseDates && usesPlanDate,
+    undatedCount, mixedPhaseDates: hasPhaseDates && usesPlanDate, onlyPhaseDates: hasPhaseDates && !usesPlanDate,
   };
 }
