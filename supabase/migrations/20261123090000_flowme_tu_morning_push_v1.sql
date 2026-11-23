@@ -105,10 +105,12 @@ begin
   delete from flowme_private.tu_push_v1 p where p.owner_id = actor and p.endpoint <> ep and p.endpoint in (
     select q.endpoint from flowme_private.tu_push_v1 q where q.owner_id = actor and q.endpoint <> ep order by q.updated_at desc offset 4);
   -- One owner per endpoint: the account that saves it last owns it (another account's row on this browser is replaced).
-  insert into flowme_private.tu_push_v1 (endpoint, owner_id, p256dh, auth, morning)
+  -- Today's "sent" mark stays when the same account saves the same endpoint again (no second send that day); it is
+  -- cleared only when the endpoint changes owner. SET expressions read the row as it was before this update.
+  insert into flowme_private.tu_push_v1 as p (endpoint, owner_id, p256dh, auth, morning)
   values (ep, actor, sub->>'p256dh', sub->>'auth', true)
   on conflict (endpoint) do update set owner_id = excluded.owner_id, p256dh = excluded.p256dh, auth = excluded.auth,
-    morning = true, last_sent_on = null, updated_at = now();
+    morning = true, last_sent_on = case when p.owner_id = excluded.owner_id then p.last_sent_on end, updated_at = now();
   return '{"ok":true,"value":{"on":true}}'::jsonb;
 end;
 $set$;

@@ -36,6 +36,10 @@ begin
  if jsonb_array_length(claimed)<>1 then raise exception 'first claim: %',claimed;end if;
  set local role service_role;claimed:=public.flowme_tu_morning_claim_v1(current_date);reset role;
  if jsonb_array_length(claimed)<>0 then raise exception 'claimed twice on one day';end if;
+ -- The same owner saving the same endpoint again keeps today's mark (b is still the session user here).
+ set local role authenticated;reply:=public.flowme_tu_push_set_v1(sub);reset role;
+ set local role service_role;claimed:=public.flowme_tu_morning_claim_v1(current_date);reset role;
+ if jsonb_array_length(claimed)<>0 then raise exception 'same owner saving again sends twice';end if;
  -- Drop is owner-scoped: a's pair does not remove b's row.
  set local role service_role;reply:=public.flowme_tu_push_drop_v1(jsonb_build_array(jsonb_build_object('owner',a,'endpoint',ep)));reset role;
  if not exists(select 1 from flowme_private.tu_push_v1 p where p.endpoint=ep) then raise exception 'drop crossed owners';end if;

@@ -19,8 +19,7 @@ import type { AlphaAuthenticatedWritingPorts } from '@/lib/flow/integrated-poc/a
 import { AlphaPrivacyNotice } from './AlphaPrivacyNotice';
 import { ProgramFlowMark, ProgramIcon } from './icons';
 import { readPrivacyContact } from '@/lib/flow/integrated-poc/privacy-notice';
-import { forgetProgramReturn, rememberProgramReturn, takeProgramReturn } from '@/lib/flow/integrated-poc/program-share-link';
-/** This tab's storage, which survives the sign-in redirect; null where the browser refuses it. */
+import { forgetProgramReturn, rememberProgramReturn, takeProgramReturn } from '@/lib/flow/integrated-poc/program-share-link';/** This tab's storage, which survives the sign-in redirect; null where the browser refuses it. */
 const tabStorage = () => { try { return window.sessionStorage; } catch { return null; } };
 const AccountWriting = React.lazy(() => import('./AlphaAppWritingWorkspace'));
 
@@ -263,6 +262,16 @@ export function AlphaAuthPanel({ config, callback = false, loginOnly=false, writ
         logoutViewOwner.current = readAlphaLogoutViewOwner(localStorage, stored.data.session.user.id) ?? { ownerId: stored.data.session.user.id, documentIds: [] };
       if (!logoutViewOwner.current) logoutViewOwner.current = readAlphaLogoutViewOwner(localStorage);
       const tokenToRevoke = stored.data.session?.access_token ?? logoutToken.current;
+      // Morning summary (11/23): this browser stops receiving the account's pushes, as on the new screen's sign-out.
+      // Nothing happens when this browser never turned it on (no registration for /alpha/). The push code is loaded only
+      // then, so the old screen's bundle carries none of it (G-02).
+      if (tokenToRevoke && typeof navigator !== 'undefined' && navigator.serviceWorker) {
+        const registered = await navigator.serviceWorker.getRegistration('/alpha/').catch(() => undefined);
+        if (registered) {
+          const push = await import('../task-unit/settings/push-client').catch(() => null);
+          await push?.forgetDevice(push.tokenPushCall(tokenToRevoke)).catch(() => undefined);
+        }
+      }
       if (tokenToRevoke && config) {
         // Revoke before SDK cleanup: this SDK also drops its local session on
         // a server 500, which would otherwise lose reload-safe retry credentials.

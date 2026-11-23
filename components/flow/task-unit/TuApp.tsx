@@ -1,5 +1,5 @@
 'use client';
-import {forgetDevice,type PushCall} from './settings/push-client';
+import {forgetDevice,reconcileDevice,type PushCall} from './settings/push-client';
 import type {PushReply,PushRequest} from '../../../lib/flow/task-unit/server/push-handler';
 import { useCallback,useEffect, useRef, useState } from 'react';
 import {useAccountErasure} from './account/use-account-erasure';
@@ -191,6 +191,15 @@ export function TuApp({config,migration=false,flows=false,accountDeletion=false,
     const send=createTuEndpointTransport<PushRequest>('/api/alpha/tasks/push',getAlphaBrowserClient(config).auth,owner,signal,()=>currentOwner.current===owner);
     return await send(body) as PushReply;
   },[config,owner]);
+  // Morning summary (preview): when the new screen opens, a subscription on this browser that the server does not hold
+  // for this account is dropped (another account's, or one removed elsewhere). Nothing runs for anyone else.
+  const readyPreview=screen.kind==='ready'&&screen.owner===owner&&!!screen.preview;
+  useEffect(()=>{
+    if(!readyPreview)return;
+    const controller=new AbortController();
+    void reconcileDevice(pushRequest,controller.signal).catch(()=>undefined);
+    return ()=>controller.abort();
+  },[readyPreview,pushRequest]);
   const flowRequest=useCallback<FlowTransport>(async(body,signal)=>{
     if(!config||!owner||currentOwner.current!==owner)throw Error('session-changed');
     const request=createTuEndpointTransport<FlowRequest>('/api/alpha/flows',getAlphaBrowserClient(config).auth,owner,signal,()=>currentOwner.current===owner);

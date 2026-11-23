@@ -40,6 +40,10 @@ test('preview flag in the database, one owner per endpoint, owner-scoped cleanup
   assert.match(claim,/update flowme_private\.tu_push_v1 p set last_sent_on = today/);assert.match(claim,/p\.last_sent_on is distinct from today/);
   assert.match(claim,/tu_push_preview_internal_v1\(p\.owner_id\)/);
   assert.match(up,/endpoint text primary key/);assert.match(up,/on conflict \(endpoint\) do update set owner_id = excluded\.owner_id/);
+  // QA 75d90d0b P2-3: saving the same endpoint again keeps today's sent mark; only a new owner clears it.
+  assert.match(up,/last_sent_on = case when p\.owner_id = excluded\.owner_id then p\.last_sent_on end/);
+  assert.doesNotMatch(up,/last_sent_on = null/);
+  assert.match(dry,/same owner saving again sends twice/);
   assert.match(between(up,'create function flowme_private.tu_push_drop_v1(','$drop$;'),/p\.owner_id = x\.owner_id and p\.endpoint = x\.endpoint/);
   assert.match(up,/grant execute on function public\.flowme_tu_morning_claim_v1\(date\), public\.flowme_tu_push_drop_v1\(jsonb\) to service_role;/);
   assert.doesNotMatch(up,/flowme_tu_morning_claim_v1\(date\)[^;]*to authenticated|flowme_tu_push_drop_v1\(jsonb\)[^;]*to authenticated/);

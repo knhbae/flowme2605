@@ -80,6 +80,28 @@ export async function turnOff(call: PushCall, signal: AbortSignal): Promise<bool
   await sub?.unsubscribe().catch(() => false);
   return true;
 }
+/** A push call with a bare access token, for screens without the TU transport (the old screen's sign-out). */
+export function tokenPushCall(token: string, fetcher: typeof fetch = fetch): PushCall {
+  return async (body, signal) => {
+    const res = await fetcher('/api/alpha/tasks/push', { method: 'POST', cache: 'no-store', credentials: 'omit', redirect: 'error', signal,
+      headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + token }, body: JSON.stringify(body) });
+    const reply = await res.json().catch(() => null) as PushReply | null;
+    return reply && typeof reply.ok === 'boolean' ? reply : { ok: false, reason: res.status === 404 ? 'not-found' : 'unavailable' };
+  };
+}
+/**
+ * Opening the new screen: a subscription on this browser that the server does not hold for this account (it was another
+ * account's, or it was removed elsewhere) is dropped here, so this browser never shows someone else's summary.
+ * Only a clear "not on" answer drops it; a failed check leaves it for next time.
+ */
+export async function reconcileDevice(call: PushCall, signal: AbortSignal): Promise<'kept' | 'dropped' | 'none'> {
+  const sub = await currentSubscription().catch(() => null);
+  if (!sub) return 'none';
+  const reply = await call({ kind: 'state', endpoint: sub.endpoint }, signal);
+  if (signal.aborted || !reply.ok || reply.value.on) return 'kept';
+  await sub.unsubscribe().catch(() => false);
+  return 'dropped';
+}
 /**
  * Signing out: this browser stops receiving the account's summary. The server copy is removed while the session still
  * works (best effort, a few seconds at most); the browser subscription is dropped either way, so a later push to it
