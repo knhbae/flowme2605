@@ -1,0 +1,69 @@
+// "내 달력에 넣기" for a plan that is not published (11/23, 개발-C's authoring screen). The server's import.create needs a
+// published version, so this builds the same placement as createImport (server/flow-import.ts) out of ordinary
+// task/folder/repeat operations and sends them through the store like any other edit. No DB change.
+// Differences from a published import: there is no import row, so the folder is an ordinary folder (no 기준일 바꾸기,
+// 가져오기 취소 or 함께 밀기), and tasks carry no Flow origin.
+import type {FlowDraft,TakeChoice} from './types';
+import type {TuOp} from '../model/ops';
+import type {TuFolder,TuTask} from '../model/types';
+import type {TuRepeat,TuRepeatDraft} from '../model/stage3';
+import {resolveFlowSelection} from './projection';
+import {addDays,isTuDate} from '../compute/dates';
+import {normalizedFolderTitle} from '../model/folders';
+import {newFolderId,newOpId,newRepeatId,newTaskId} from '../model/ids';
+import {occurrencesBetween} from '../repeat/engine';
+import {validDraft} from '../server/flow-wire';
+
+export type PlanPut={draft:FlowDraft;choice:TakeChoice;folderName:string;today:string};
+export type PlanPutResult={folderId:string;affected:number;tasks:number;repeats:number;doneSkipped:number};
+export type PlanPutReason='invalid'|'folder-name'|'empty'|'limit';
+export class PlanPutError extends Error{constructor(readonly reason:PlanPutReason){super(reason);}}
+type Current={folders:readonly TuFolder[];tasks:readonly TuTask[];repeats:readonly TuRepeat[]};
+type Ids={folder:()=>string;task:()=>string;repeat:()=>string;op:()=>string};
+const defaultIds:Ids={folder:newFolderId,task:newTaskId,repeat:newRepeatId,op:newOpId};
+// Same keys as createImport: folders after the existing ones, steps in plan order.
+const rank=(n:number)=>n.toString(36).padStart(8,'0');
+
+/** The operations for one plan, checked the way createImport checks an import (same folder-name, empty and size rules). */
+export function planPutOps(current:Current,r:PlanPut,at=Date.now(),ids:Ids=defaultIds):{ops:TuOp[]}&PlanPutResult{
+  const name=r.folderName.trim();
+  if(!validDraft(r.draft)||!isTuDate(r.today)||!name||name.length>100||/[\r\n]/.test(name)||(r.choice.anchor!==null&&!isTuDate(r.choice.anchor))
+    ||!Array.isArray(r.choice.selected)||!r.choice.selected.length||r.choice.selected.length>500)throw new PlanPutError('invalid');
+  if(current.folders.some(f=>!f.deleted_at&&!f.parent_id&&normalizedFolderTitle(f.title)===normalizedFolderTitle(name)))throw new PlanPutError('folder-name');
+  if(current.folders.length>=1000)throw new PlanPutError('limit');
+  const selected=resolveFlowSelection(r.draft,r.choice,r.today);
+  if(!selected.steps.length)throw new PlanPutError('empty');
+  const head=(id:string)=>({id,opId:ids.op(),at});
+  const folderId=ids.folder();
+  const ops:TuOp[]=[{...head(folderId),kind:'folder.put',row:{title:name,sort_key:rank(current.folders.length)}}];
+  let tasks=0,repeats=0,doneSkipped=0;
+  const done=(id:string)=>ops.push({...head(id),kind:'task.set',group:'done',base:0,value:{status:'done',percent:100,done_on:r.today}});
+  for(const [index,{step,date,done:isDone,dueDate,wasPast}] of selected.steps.entries()){
+    if(step.repeat&&date&&r.choice.anchor){
+      const rule=step.repeat,end=rule.untilOffset===null?null:addDays(r.choice.anchor,rule.untilOffset);
+      const row:TuRepeatDraft={title:step.title,memo:step.description||null,folder_id:folderId,time:step.time,
+        checklist:step.subchecks.map(c=>({id:c.id,title:c.title})),rule:rule.rule,start_date:date,
+        ends:end?{kind:'until',date:end<date?date:end}:rule.count?{kind:'count',count:rule.count}:{kind:'none'}};
+      const id=ids.repeat();ops.push({...head(id),kind:'repeat.put',row});repeats++;
+      if(isDone){
+        // The store refuses a done mark on a day the rule does not schedule; leave such a past day open instead.
+        const scheduled=!rule.rule.interval&&occurrencesBetween({rule:row.rule,start_date:date,ends:row.ends,stopped_on:null,deleted_at:null},date,date).length>0;
+        if(scheduled)ops.push({...head(id),kind:'occ.put',day:date,base:0,value:{status:'done',percent:100,done_on:r.today,title_snapshot:step.title}});
+        else doneSkipped++;
+      }
+      continue;
+    }
+    const unit=date?(wasPast&&!isDone?'day':step.when.unit):'none',rootId=ids.task();
+    ops.push({...head(rootId),kind:'task.put',row:{title:step.title,memo:step.description||null,folder_id:folderId,parent_id:null,
+      do_unit:unit,do_date:date,do_time:unit==='day'?step.time:null,due_date:dueDate,sort_key:rank(index)}});tasks++;
+    if(isDone)done(rootId);
+    for(const [n,child] of step.subchecks.entries()){
+      const childId=ids.task();
+      ops.push({...head(childId),kind:'task.put',row:{title:child.title,memo:null,folder_id:null,parent_id:rootId,do_unit:'none',do_date:null,
+        do_time:null,due_date:null,sort_key:rank(n)}});tasks++;
+      if(isDone)done(childId);
+    }
+  }
+  if(current.tasks.length+tasks>50000||current.repeats.length+repeats>5000)throw new PlanPutError('limit');
+  return {ops,folderId,affected:selected.steps.length,tasks,repeats,doneSkipped};
+}

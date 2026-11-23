@@ -5,6 +5,7 @@ import {importLines,pushPreview} from './run-model';
 import {localToday} from '../../../../lib/flow/task-unit/compute/dates';
 import type {FlowImport,FlowState} from '../../../../lib/flow/task-unit/flow/api';
 import type {TuStore} from '../../../../lib/flow/task-unit/model/store-port';
+import {planPutOps,type PlanPut} from '../../../../lib/flow/task-unit/flow/plan-ops';
 import type {TuJson,TuTask,TuWhen} from '../../../../lib/flow/task-unit/model/types';
 import {dayLabel} from '../line/DateSheet';
 import styles from '../today/TuToday.module.css';
@@ -128,8 +129,15 @@ export function FlowProvider({store,owner,base,transport,refresh,children,publis
         if(r){setLimitFolder(null);setNotice((item.pushChoice==='all'?'뒤의 일도 같이 밀었습니다.':'이 일만 옮겼습니다.')+(r.clamped?' '+r.clamped+'개는 기준일에 맞췄습니다.':''));}
       });return true;
     }
+    // 개발-C "내 달력에 넣기": the plan's operations go through the store like any edit (offline included); no Flow request.
+    async function putPlan(request:PlanPut){
+      if(store.readOnly)throw Error('read-only');
+      const {ops,...result}=planPutOps({folders:store.getFolders(),tasks:store.getTasks(),repeats:store.getRepeats()},request);
+      await store.commitOps(ops);
+      return result;
+    }
     return {base,state,imports,limit,move,setFoldersVisible,openLibrary:()=>open({kind:'library'}),startDraft:(folderId:string)=>open({kind:'author-start',folderId}),
-      openRun:(folderId:string,action?:'anchor'|'copy')=>open({kind:action??'run',folderId})};
+      openRun:(folderId:string,action?:'anchor'|'copy')=>open({kind:action??'run',folderId}),putPlan};
   },[state,imports,store,transport,refresh,load,base]);
   return <FlowContext.Provider value={access}>{children}
     {screen&&(()=>{const sheet=<div className={styles.overlay} style={preview&&keyboard?{paddingBottom:keyboard}:undefined}><section ref={modal} tabIndex={-1}
