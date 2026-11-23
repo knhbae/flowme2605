@@ -12,6 +12,12 @@ export function OldScreenProvider({ closed, children }: { closed: boolean; child
 }
 export function useOldScreenClosed(): boolean { return useContext(OldScreen); }
 
+/** Fragments never reach the server, so an old hash bookmark (/alpha#flowme/space) is sent here to the same address a
+ * query bookmark gets from the server: /alpha?old=closed, which shows the notice once. Anything else is unchanged. */
+export function closedBookmarkTarget(found: string | null, closed: boolean): string | null {
+  return closed && found?.startsWith('/alpha/old') ? '/alpha?old=closed' : found;
+}
+
 /** True once per page load when the old screen's address sent the browser here (/alpha?old=closed); the key is removed
  * from the address so a reload does not show the notice again. */
 export function takeOldScreenNotice(loc: Pick<Location, 'href'> = location, hist: Pick<History, 'replaceState' | 'state'> = history): boolean {

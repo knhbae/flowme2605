@@ -38,7 +38,7 @@ export function alphaWorkspaceRoute(pathname: string, params: URLSearchParams, e
   if (pathname !== '/alpha') return null;
   const migration = params.get('migration') === '1';
   const legacyQuery = [...params.keys()].some(key => !tuHomeKeys.has(key) && !morningArrival(key, params.getAll(key))
-    && !oldClosedArrival(key, params.getAll(key)) && !(migration && archiveKeys.has(key)));
+    && !(closed && oldClosedArrival(key, params.getAll(key))) && !(migration && archiveKeys.has(key)));
   if (legacyQuery) return closed ? toClosedNotice : { kind: 'redirect', pathname: '/alpha/old', status: 307 };
   return { kind: 'rewrite', pathname: '/alpha/tu' };
 }

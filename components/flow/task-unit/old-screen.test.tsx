@@ -5,7 +5,8 @@ import {readFileSync} from 'node:fs';
 import {join} from 'node:path';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
-import {OldScreenProvider,takeOldScreenNotice} from './old-screen';
+import {OldScreenProvider,closedBookmarkTarget,takeOldScreenNotice} from './old-screen';
+import {legacyBookmarkTarget} from '../../../lib/flow/task-unit/entry-location';
 
 const req=createRequire(__filename);req.extensions['.css']=m=>{m.exports={};};
 (globalThis as {React?:typeof React}).React=React; // some modules TuApp pulls in use the classic JSX runtime
@@ -17,6 +18,21 @@ test('the notice key is taken once and removed from the address, keeping the res
   assert.equal(takeOldScreenNotice({href:'https://a.test/alpha?task=t1'},hist),false);
   assert.equal(takeOldScreenNotice({href:'https://a.test/alpha?old=open'},hist),false);
   assert.equal(calls.length,1);
+});
+
+test('Codex QA P2: an old hash bookmark lands on /alpha?old=closed like a query one; sign-in and today fragments do not',()=>{
+  const at=(hash:string,search='',closed=true)=>closedBookmarkTarget(legacyBookmarkTarget(hash,search),closed);
+  for(const [hash,search] of [['#flowme/space',''],['#flowme/space','?task=t1'],['#flowme/flow/f1',''],['#flowme/community','']])
+    assert.equal(at(hash,search),'/alpha?old=closed',hash+search);
+  assert.equal(at('','?old=closed'),null,'the landing address is not a bookmark again');
+  assert.equal(at('#access_token=x&refresh_token=y'),'/auth/callback','a sign-in fragment still reaches its callback');
+  assert.equal(at(''),null);
+  assert.equal(at('#flowme/space','',false),'/alpha/old#flowme/space','variable off: as before');
+});
+
+test('Codex QA P1: the gate\'s 예전 글 보기 (/alpha/original) reads an account that is not moved yet',()=>{
+  const original=readFileSync(join(__dirname,'legacy-close/AccountOriginal.tsx'),'utf8');
+  assert.match(original,/if\(info\.state!=='moved'&&info\.state!=='legacy'\)throw Error\('changed'\);/);
 });
 
 test('with the old screen closed the opening screen offers no way back to it',()=>{
@@ -37,7 +53,7 @@ test('every remaining link to /alpha/old is behind the closed check, and the ret
   const returning=readFileSync(join(__dirname,'migration/return-window.ts'),'utf8');
   assert.match(returning,/return !oldClosed&&!!\(info\?\.canReturn/);
   const app=readFileSync(join(__dirname,'TuApp.tsx'),'utf8');
-  assert.match(app,/const target=oldClosed&&found\?\.startsWith\('\/alpha\/old'\)\?null:found;/,'old bookmarks stay on today; sign-in fragments still reach the callback');
+  assert.match(app,/const target=closedBookmarkTarget\(found,oldClosed\);/,'old bookmarks land on the notice address; sign-in fragments still reach the callback');
   const page=readFileSync(join(__dirname,'../../../app/alpha/tu/page.tsx'),'utf8');
   assert.match(page,/<OldScreenProvider closed=\{oldScreenClosed\(process\.env\)\}>/);
   const old=readFileSync(join(__dirname,'../../../app/alpha/page.tsx'),'utf8');
