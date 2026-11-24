@@ -46,16 +46,32 @@ export function nestTask(data: Data, row: TuTask, parentId: string, today = loca
     ops.push({ ...head(row.id), kind: 'task.move', base: row.seq, today, to: { do_unit: 'none', do_date: null, do_time: null }, sort_key: place.sort_key });
   return checkCommand(ops);
 }
-/** 메모 on a line: its text joins the memo of the task above (a new memo line) and the line's own task, if any, goes. */
+/** The memo of the task above with `add` as new lines. It must fit whole (Codex P1: nothing is cut off). */
+function grownMemo(parent: TuTask, add: string): string {
+  const memo = parent.memo ? parent.memo + '\n' + add : add;
+  if (clipTuText(memo, TU_MEMO_LIMIT) !== memo) throw new RangeError('위 할 일의 메모가 20,000자를 넘어 옮기지 못했어요. 할 일로 남겨 둘게요.');
+  return memo;
+}
+/**
+ * 메모 on a line: its text — and the line's own memo, when its task had one — joins the memo of the task above as new
+ * lines, and the line's own task, if any, goes. When that would not fit the memo limit, nothing changes (it throws).
+ */
 export function taskToMemo(data: Data, row: TuTask | undefined, parentId: string, text: string): TuOp[] {
   const parent = data.getTask(parentId);
   if (!parent || parent.deleted_at) throw new RangeError('위 할 일을 찾을 수 없습니다.');
   if (row && children(data.getTasks(), row.id).length) throw new RangeError('하위 할 일이 있는 할 일은 메모로 바꿀 수 없습니다.');
-  const add = text.trim(), ops: TuOp[] = [];
-  if (add) ops.push({ ...head(parent.id), kind: 'task.set', base: parent.seq, group: 'memo',
-    value: { memo: clipTuText(parent.memo ? parent.memo + '\n' + add : add, TU_MEMO_LIMIT) } });
+  const own = row && !row.deleted_at && row.memo?.trim() ? row.memo : '';
+  const add = [text.trim(), own].filter(Boolean).join('\n'), ops: TuOp[] = [];
+  if (add) ops.push({ ...head(parent.id), kind: 'task.set', base: parent.seq, group: 'memo', value: { memo: grownMemo(parent, add) } });
   if (row && !row.deleted_at) ops.push({ ...head(row.id), kind: 'task.delete', base: row.seq, deleteBatch: newCmdId() });
   return ops.length ? checkCommand(ops) : [];
+}
+/** Enter (or pasted lines) inside a memo line: the lines before the caret join the memo of the task above. */
+export function memoAppend(data: Data, parentId: string, text: string): TuOp[] {
+  const parent = data.getTask(parentId);
+  if (!parent || parent.deleted_at) throw new RangeError('위 할 일을 찾을 수 없습니다.');
+  const add = text.split('\n').map(line => line.trim()).filter(Boolean).join('\n');
+  return add ? checkCommand([{ ...head(parent.id), kind: 'task.set', base: parent.seq, group: 'memo', value: { memo: grownMemo(parent, add) } }]) : [];
 }
 /**
  * The task a memo line left behind when its first save was already running as the line was turned into a memo (the
