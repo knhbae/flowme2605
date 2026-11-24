@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { newTaskId } from '../model/ids';
+import { newOpId, newTaskId } from '../model/ids';
 import { compareOrder } from '../model/sort-key';
 import { TuMemoryBackend } from '../server/memory-backend';
 import { createTuStore, type TuActiveStore } from '../store/create-store';
@@ -11,12 +11,17 @@ import { detachTo, memoAppend, nestTask, nestedPlace, promotedPlace, strayMemoTa
 // 줄 쓰기 v2.1: → 하위로 · ← 위로 · 메모 change the line being written; these are the commands that follow when it is left.
 const owner = 'line-kind-synthetic', clock = Date.parse('2026-11-24T03:00:00Z'), today = '2026-11-24';
 const place = { do_unit: 'day' as const, do_date: today, do_time: null, due_date: null, folder_id: null, parent_id: null };
+/** apply requests wait while held (a slow or stalled save); pull reads what the server holds. */
+const server = { backend: null as TuMemoryBackend | null, held: false, waiting: [] as (() => void)[] };
+function release() { server.held = false; for (const go of server.waiting.splice(0)) go(); }
 async function fixture(work: (s: TuActiveStore) => Promise<void>) {
   const backend = new TuMemoryBackend([owner], () => clock), storage = new Map<string, string>();
+  server.backend = backend; server.held = false; server.waiting = [];
   const s = await createTuStore({ owner, database: memoryDatabase({ durable: true }), autoSync: false, tabs: {}, now: () => clock,
     open: { exists: true, state: 'moved', epoch: 1, seq: 0, purgeFloor: 0, settings: {}, schemaVersion: 1 },
     storage: { getItem: k => storage.get(k) ?? null, setItem: (k, v) => { storage.set(k, v); }, removeItem: k => { storage.delete(k); } },
-    transport: async req => backend.handle(owner, req), wait: async () => {} });
+    transport: async req => { if (server.held && req.kind === 'apply') await new Promise<void>(go => server.waiting.push(go)); return backend.handle(owner, req); },
+    wait: async () => {} });
   try { await work(s); } finally { s.close(); }
 }
 const settle = async (s: TuActiveStore) => { await s.flush(); assert.deepEqual(s.getHeld().map(h => h.reason), []); };
@@ -80,10 +85,32 @@ test('a first save already running when the line became a memo: the task it leav
     const stray = await task(s, '수건은 따로', 'K');
     await s.commitOps(taskToMemo(s, undefined, p, '수건은 따로')); await settle(s);
     assert.equal(s.getTask(p)!.memo, '수건은 따로');
-    assert.deepEqual(strayMemoTask(s, stray, '다른 글'), [], 'only a task with the memo text');
-    await s.commitOps(strayMemoTask(s, stray, '수건은 따로')); await settle(s);
+    assert.deepEqual(strayMemoTask(s, stray, '다른 글', p), [], 'only a task with the memo text');
+    await s.commitOps(strayMemoTask(s, stray, '수건은 따로', p)); await settle(s);
     assert.ok(!s.getTasks().some(t => t.id === stray && !t.deleted_at));
-    assert.deepEqual(strayMemoTask(s, stray, '수건은 따로'), [], 'nothing left to remove');
+    assert.deepEqual(strayMemoTask(s, stray, '수건은 따로', p), [], 'nothing left to remove');
+  });
+});
+
+test('Codex P1 (24e): a memo turned back with Ctrl+Z while its save waits keeps the line, with its last title', async () => {
+  await fixture(async s => {
+    const p = await task(s, '지연 부모', 'J'), line = await task(s, '지연 초안', 'K'), text = '지연 초안 수정';
+    server.held = true;
+    // What leaving the memo line sends for a saved task: its last title edit first, then the memo (parent memo + delete).
+    await s.commitOps([{ kind: 'task.set', group: 'title', id: line, opId: newOpId(), at: clock, base: s.getTask(line)!.seq, value: { title: text } }]);
+    await s.commitOps(taskToMemo(s, s.getTask(line), p, text));
+    const sending = s.flush(); // the save is under way and waits
+    await s.undo(); // Ctrl+Z before it lands
+    assert.deepEqual([s.getTask(line)?.deleted_at ?? null, s.getTask(line)?.title, s.getTask(p)?.memo ?? null], [null, text, null], 'back on screen');
+    // The sweep after a conversion (for a first save that was already running) must not take the task the undo brought back.
+    const stray = strayMemoTask(s, line, text, p);
+    assert.deepEqual(stray, [], 'the memo was undone, so the line is not a stray');
+    if (stray.length) await s.commitOps(stray);
+    release(); await sending; await settle(s);
+    const pulled = server.backend!.handle(owner, { kind: 'pull', cursor: 0, max: 2000 }) as { ok: true; value: { rows: { tasks: { id: string; title: string; memo: string | null; deleted_at: string | null }[] } } };
+    const rows = new Map(pulled.value.rows.tasks.map(r => [r.id, r]));
+    assert.deepEqual([rows.get(line)?.deleted_at ?? null, rows.get(line)?.title, rows.get(p)?.memo ?? null], [null, text, null], 'and on the server');
+    assert.deepEqual([s.getTask(line)?.deleted_at ?? null, s.getTask(p)?.memo ?? null], [null, null], 'and after syncing');
   });
 });
 

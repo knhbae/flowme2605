@@ -75,11 +75,13 @@ export function memoAppend(data: Data, parentId: string, text: string): TuOp[] {
 }
 /**
  * The task a memo line left behind when its first save was already running as the line was turned into a memo (the
- * save could not be taken back): it goes too. Only that line's own task, and only when it has no sub-tasks.
+ * save could not be taken back): it goes too. Only that line's own task, only when it has no sub-tasks, and only while
+ * the memo still holds the text: a memo turned back (Ctrl+Z, Codex P1 24e) brings the task back and it stays.
  */
-export function strayMemoTask(data: Data, id: string, text: string): TuOp[] {
-  const row = data.getTask(id);
-  if (!row || row.deleted_at || row.title.trim() !== text.trim() || children(data.getTasks(), id).length) return [];
+export function strayMemoTask(data: Data, id: string, text: string, parentId: string): TuOp[] {
+  const row = data.getTask(id), parent = data.getTask(parentId), line = text.trim();
+  if (!row || row.deleted_at || row.title.trim() !== line || children(data.getTasks(), id).length) return [];
+  if (!parent || parent.deleted_at || !(parent.memo ?? '').split('\n').some(l => l.trim() === line)) return [];
   return [{ ...head(id), kind: 'task.delete', base: row.seq, deleteBatch: newCmdId() }];
 }
 /** A sub-task given another day: it leaves its parent as a task on that day (in the parent's folder). */
