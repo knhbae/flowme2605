@@ -90,7 +90,7 @@ function stepFor(t: ViewTask, phase: ViewPhase | null, source: FlowTask | undefi
     if (due && dueClock) notes.push('마감 시각: ' + dueClock);
   } else if (dueValue) notes.push('마감: ' + dueValue);
   for (const d of t.details) {
-    if (d.kind === 'field' && d.key && !['time', 'due', 'repeat', 'check'].includes(d.key)) notes.push(d.label + ': ' + d.value);
+    if (d.kind === 'field' && d.key && !['time', 'due', 'repeat', 'check'].includes(d.key) && !(d.key === 'goal' && t.goal)) notes.push(d.label + ': ' + d.value);
     else if (d.kind === 'memo') notes.push(d.value);
   }
   const checkField = t.details.find((d) => d.key === 'check');
@@ -153,6 +153,8 @@ function stepFor(t: ViewTask, phase: ViewPhase | null, source: FlowTask | undefi
   return {
     id: 'step-' + (index + 1), title, description: notes.join('\n').slice(0, 20000), completion: '', sourceUrl: '', caution, when, time,
     dueOffset, subchecks: checks.map((c, i) => ({ id: 'check-' + (index + 1) + '-' + (i + 1), title: c })), repeat,
+    // 기록 종류 v3: the "목표:" line as the step's goal (an import gives it to the task or repeat; nothing recorded travels).
+    ...(t.goal ? { goal: { target: t.goal.target, unit: t.goal.unit } } : {}),
   };
 }
 
