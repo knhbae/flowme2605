@@ -16,6 +16,7 @@ import { snack } from '../preview-context';
 import { GoalEditor, RecordChip, RecordRing, RecordSheet, SuggestChip } from './RecordParts';
 import { occurrenceRecordOp, occurrenceView, projected, recordHistory, checkOps, runningTimer, taskGoalOp, taskPercentOps, taskRecordOp, taskView, type RecordChange } from './record-model';
 import s from './record.module.css';
+import v4 from '../TuTodayV4.module.css';
 
 /** Re-reads on any store change (a day record can change without the task row changing). */
 function useStoreTick(store: TuStore) {
@@ -30,7 +31,8 @@ function writeTask(store: TuStore, id: string, change: RecordChange, notice?: st
   const task = store.getTask(id);
   if (!task || store.readOnly) return;
   const view = viewOf(store, task), day = onDay ?? localToday();
-  const ops: TuOp[] = view.mode === 'pct' ? taskPercentOps(task, view, projected(view, change), day) : [taskRecordOp(task, task.seq, day, view, change)];
+  const ops: TuOp[] = view.mode === 'pct' ? taskPercentOps(task, view, projected(view, change), day, change.kind === 'set' ? change.base : undefined)
+    : [taskRecordOp(task, task.seq, day, view, change)].filter((op): op is TuOp => !!op);
   if (!ops.length) return;
   void store.commitOps(ops).then(() => { if (notice) snack({ text: notice, undo: 'last' }); }, () => snack({ text: '저장하지 못했어요. 다시 해 주세요.' }));
 }
@@ -47,7 +49,10 @@ const plusNotice = (view: RecordView) => {
   return after.notice ?? '+1' + (view.goal?.unit ?? '') + ' · ' + amountText({ ...view, amount: after.amount });
 };
 
-/** The sheet over the screen (bottom sheet on a phone, centered on wide screens). */
+/**
+ * The sheet over the screen (bottom sheet on a phone, centered on wide screens). It is placed in <body> inside the
+ * today-v4 root class, so it takes the screen's colours and dark mode (Codex int-g P2: it was white in dark mode).
+ */
 function Overlay({ close, children }: { close: () => void; children: ReactNode }) {
   useEffect(() => {
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.isComposing) close(); };
@@ -55,17 +60,19 @@ function Overlay({ close, children }: { close: () => void; children: ReactNode }
     return () => window.removeEventListener('keydown', key);
   }, [close]);
   if (typeof document === 'undefined') return null;
-  return createPortal(<div className={s.scrim} data-record-scrim="" onClick={close}>
-    <div className={s.panel} onClick={e => e.stopPropagation()}>{children}</div></div>, document.body);
+  return createPortal(<div className={v4.root}><div className={s.scrim} data-record-scrim="" onClick={close}>
+    <div className={s.panel} onClick={e => e.stopPropagation()}>{children}</div></div></div>, document.body);
 }
 
 /** 기록 창 for a task: number, − +, quick values, timer, the earlier days, 여기까지 / 저장. */
 export function RecordSheetFor({ store, id, close }: { store: TuStore; id: string; close: () => void }) {
   useStoreTick(store);
+  // What the sheet opened with: its save sends only the change over it (another device's +1 meanwhile is kept).
+  const [opened] = useState(() => { const t = store.getTask(id); return { amount: t ? viewOf(store, t).amount : 0, base: t?.seq ?? 0 }; });
   const task = store.getTask(id);
   if (!task) return null;
   const view = viewOf(store, task), unit = view.goal?.unit ?? '%';
-  const save = (result: RecordResult) => { close(); writeTask(store, id, { kind: 'set', result }, (result.notice ?? '기록했어요 · ' + amountText({ ...view, amount: result.amount }))); };
+  const save = (result: RecordResult) => { close(); writeTask(store, id, { kind: 'set', result, from: opened.amount, base: opened.base }, (result.notice ?? '기록했어요 · ' + amountText({ ...view, amount: result.amount }))); };
   const timer = () => {
     close();
     const at = new Date().toISOString();
@@ -145,7 +152,8 @@ export function RecordMenuRow({ store, id, close, className, subClass }: { store
   return <button type="button" className={className} data-record-part-menu="" onClick={() => {
     close();
     const result = setAmount(view, view.amount, { part: true });
-    writeTask(store, id, { kind: 'set', result }, result.notice);
+    // Only the end goes (the number shown stays as stored, so a +1 not yet seen here is not overwritten).
+    writeTask(store, id, { kind: 'set', result, from: view.amount, base: task.seq }, result.notice);
   }}><span>여기까지 하고 끝내기</span><span className={subClass}>{amountText(view)}</span></button>;
 }
 
@@ -182,28 +190,30 @@ export function RecordDetail({ store, id, rowClass, labelClass }: { store: TuSto
  */
 export function OccurrenceRecord({ part, store, repeat, day, occurrence, unit, disabled }: { part: 'ring' | 'chip'; store: TuStore; repeat: TuRepeat; day: string;
   occurrence?: TuOccurrence; unit: 'day' | 'week' | 'month'; disabled?: boolean }) {
-  const [open, setOpen] = useState(false);
+  // The record sheet, with what it opened with (its save sends only the change over it).
+  const [opened, setOpened] = useState<{ amount: number; base: number } | null>(null);
   const view = occurrenceView(repeat, occurrence, unit);
   if (view.mode === 'check') return null;
-  if (part === 'ring') return <RecordRing view={view} title={repeat.title} disabled={disabled || store.readOnly} onTap={() => {
-    const result = ringResult(view);
-    if (!store.readOnly) void store.commitOps([occurrenceRecordOp(repeat, occurrence, day, view, { kind: 'set', result })])
-      .then(() => { if (result.notice) snack({ text: result.notice, undo: 'last' }); }, () => snack({ text: '저장하지 못했어요. 다시 해 주세요.' }));
-  }} />;
   const write = (change: RecordChange, notice?: string) => {
-    if (store.readOnly) return;
-    void store.commitOps([occurrenceRecordOp(repeat, occurrence, day, view, change)])
+    const op = store.readOnly ? null : occurrenceRecordOp(repeat, occurrence, day, view, change);
+    if (op) void store.commitOps([op])
       .then(() => { if (notice) snack({ text: notice, undo: 'last' }); }, () => snack({ text: '저장하지 못했어요. 다시 해 주세요.' }));
   };
+  if (part === 'ring') return <RecordRing view={view} title={repeat.title} disabled={disabled || store.readOnly} onTap={() => {
+    const result = ringResult(view);
+    write({ kind: 'set', result }, result.notice);
+  }} />;
+  const close = () => setOpened(null);
   const timer = () => {
-    setOpen(false);
+    close();
     const at = new Date().toISOString();
     if (occurrence?.started_at) write({ kind: 'timer-stop', from: occurrence.started_at, at }, '타이머를 멈추고 기록했어요');
     else write({ kind: 'timer-start', at }, '타이머를 시작했어요 · 앱을 닫아도 세요');
   };
   return <>
-    <RecordChip view={view} title={repeat.title} disabled={disabled} onSheet={() => setOpen(true)} onPlus={() => write({ kind: 'add', add: 1 }, plusNotice(view))} />
-    {open && <Overlay close={() => setOpen(false)}><RecordSheet view={view} title={repeat.title} onClose={() => setOpen(false)} onTimer={timer}
-      onSave={result => { setOpen(false); write({ kind: 'set', result }, (result.notice ?? '기록했어요 · ' + amountText({ ...view, amount: result.amount }))); }} /></Overlay>}
+    <RecordChip view={view} title={repeat.title} disabled={disabled} onSheet={() => setOpened({ amount: view.amount, base: occurrence?.seq ?? 0 })}
+      onPlus={() => write({ kind: 'add', add: 1 }, plusNotice(view))} />
+    {opened && <Overlay close={close}><RecordSheet view={view} title={repeat.title} onClose={close} onTimer={timer}
+      onSave={result => { close(); write({ kind: 'set', result, from: opened.amount, base: opened.base }, (result.notice ?? '기록했어요 · ' + amountText({ ...view, amount: result.amount }))); }} /></Overlay>}
   </>;
 }

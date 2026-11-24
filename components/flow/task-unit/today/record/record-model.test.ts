@@ -43,14 +43,14 @@ test('what the person does becomes record.put / occ.put / task.set extra the wir
   assert.deepEqual([stop.started, stop.add], [{ from: '2026-11-24T03:00:00.000Z', to: null }, 25]);
   const occ = occurrenceRecordOp(repeat, { seq: 2, amount: 2, status: 'open', percent: 67 } as unknown as TuOccurrence, '2026-11-23',
     occurrenceView(repeat, { amount: 2, status: 'open', percent: 67 } as unknown as TuOccurrence, 'week'), { kind: 'add', add: 1 }) as Record<string, unknown>;
-  assert.deepEqual([occ.kind, occ.add, (occ.value as Record<string, unknown>).status, (occ.value as Record<string, unknown>).done_kind], ['occ.put', 1, 'done', 'full'],
-    '이번 주 3/3회 ends the occurrence');
+  assert.deepEqual([occ.kind, occ.add, (occ.value as Record<string, unknown>).status, (occ.value as Record<string, unknown>).done_kind], ['occ.put', 1, undefined, undefined],
+    'Codex int-g P1: the +1 that reaches 3/3회 carries no end (the server ends it), so a second device\'s +1 is not lost');
   const goal = taskGoalOp(task({ duration: '30분' }), { target: 8, unit: '잔' }) as Record<string, unknown>;
   assert.deepEqual(goal.value, { own_values: { duration: '30분', goal: { target: 8, unit: '잔' } } });
-  for (const op of [plus, part, full, reopen, start, stop, occ, goal]) assert.ok(isTuOp(op), JSON.stringify(op));
+  for (const op of [plus, part, full, reopen, start, stop, occ, goal]) assert.ok(isTuOp(op!), JSON.stringify(op));
 });
 
-test('진행률 keeps its percent and done commands; 체크 clears the percent a goal left; older percents read as 진행률', () => {
+test('진행률 is one record.put; 체크 clears the percent a goal left; older percents read as 진행률', () => {
   const report = task(null, { percent: 40 });
   const view = taskView(report, [], '2026-11-24');
   assert.deepEqual([view.mode, view.amount], ['pct', 40], 'an older task with 40% and no goal is 진행률');
@@ -58,15 +58,19 @@ test('진행률 keeps its percent and done commands; 체크 clears the percent a
   const set = taskPercentOps(report, view, { amount: 60, done: false }, '2026-11-24') as Record<string, unknown>[];
   assert.deepEqual(set.map(o => [o.kind, o.percent]), [['record.put', 60]]);
   const fill = taskPercentOps(report, view, { amount: 100, done: true }, '2026-11-24') as Record<string, unknown>[];
-  assert.deepEqual(fill.map(o => o.kind), ['record.put', 'task.set']);
+  assert.deepEqual(fill.map(o => [o.kind, o.percent, o.end]), [['record.put', 100, 'full']]);
+  const no = taskPercentOps(report, view, { amount: 100, done: false }, '2026-11-24') as Record<string, unknown>[];
+  assert.deepEqual(no.map(o => [o.kind, o.percent, o.end]), [['record.put', 100, 'open']], 'Codex int-g P1: 아니요 at 100 stays open');
+  const part = taskPercentOps(report, view, { amount: 40, done: true }, '2026-11-24') as Record<string, unknown>[];
+  assert.deepEqual(part.map(o => [o.kind, o.end, o.amount, (o.value as { own_values?: unknown } | undefined)?.own_values]),
+    [['task.set', undefined, undefined, { goal: { target: 100, unit: '%' } }], ['record.put', 'partial', 40, undefined]], 'Codex int-g P1: 여기까지 40% ends partial with its number');
   const reopen = taskPercentOps(task(null, { percent: 100, status: 'done' }), { ...view, amount: 100, done: true }, { amount: 100, done: false }, '2026-11-24') as Record<string, unknown>[];
-  assert.deepEqual(reopen.map(o => [o.kind, (o.value as Record<string, unknown>)?.status, (o.value as Record<string, unknown>)?.percent]), [['task.set', 'open', 100]],
-    '완료 풀기 keeps the number');
+  assert.deepEqual(reopen.map(o => [o.kind, o.percent, o.end]), [['record.put', 100, 'open']], '완료 풀기 keeps the number');
   const water = task({ goal: { target: 8, unit: '잔' } }, { percent: 37 });
   assert.deepEqual(checkOps(water, 'check').map(o => (o as { value: unknown }).value), [{ status: 'open', percent: 0, done_on: null }]);
   assert.deepEqual(checkOps(water, 'goal'), []);
   assert.equal(recordHistory([record('2026-11-22', 5), record('2026-11-23', 6), record('2026-11-24', 2)], '2026-11-24', '잔'), '11/23 6잔 · 11/22 5잔');
-  for (const op of [...set, ...fill, ...reopen, ...checkOps(water, 'check')]) assert.ok(isTuOp(op), JSON.stringify(op));
+  for (const op of [...set, ...fill, ...no, ...part, ...reopen, ...checkOps(water, 'check')]) assert.ok(isTuOp(op), JSON.stringify(op));
 });
 
 test('a running timer stops on the day it started, with the start exactly as saved', () => {
@@ -78,4 +82,22 @@ test('a running timer stops on the day it started, with the start exactly as sav
   assert.equal(view.timerStartedAt, Date.parse(saved));
   const stop = taskRecordOp(walk, 4, '2026-11-23', view, { kind: 'timer-stop', from: saved, at: '2026-11-23T15:10:00.000Z' }) as Record<string, unknown>;
   assert.deepEqual([stop.day, stop.started, stop.add], ['2026-11-23', { from: saved, to: null }, 20]);
+});
+
+test('Codex int-g: the record sheet sends only its change; the timer adds at most 720 minutes', () => {
+  const water = task({ goal: { target: 8, unit: '잔' } });
+  const view = taskView(water, [record('2026-11-24', 4)], '2026-11-24');
+  const sheet = taskRecordOp(water, 9, '2026-11-24', view, { kind: 'set', result: { amount: 5, done: false }, from: 3, base: 4 }) as Record<string, unknown>;
+  assert.deepEqual([sheet.add, sheet.amount, sheet.base, sheet.end], [2, undefined, 4, undefined], 'opened at 3, saved 5: +2 over what the store holds now');
+  assert.equal(taskRecordOp(water, 9, '2026-11-24', view, { kind: 'set', result: { amount: 3, done: false }, from: 3, base: 4 }), null, 'nothing changed: nothing sent');
+  const end = taskRecordOp(water, 9, '2026-11-24', view, { kind: 'set', result: { amount: 4, done: true }, from: 4, base: 4 }) as Record<string, unknown>;
+  assert.deepEqual([end.add, end.amount, end.end, end.base], [undefined, undefined, 'partial', 4], '여기까지 alone: only the end, over the version seen');
+  const occ = occurrenceRecordOp(repeat, { seq: 7, amount: 2, status: 'open', percent: 67 } as unknown as TuOccurrence, '2026-11-23',
+    occurrenceView(repeat, { amount: 2, status: 'open', percent: 67 } as unknown as TuOccurrence, 'week'), { kind: 'set', result: { amount: 1, done: false }, from: 2, base: 5 }) as Record<string, unknown>;
+  assert.deepEqual([occ.add, (occ.value as Record<string, unknown>).amount, occ.base], [-1, undefined, 5]);
+  for (const op of [sheet, end, occ]) assert.ok(isTuOp(op as never), JSON.stringify(op));
+  const walkTask = task({ goal: { target: 30, unit: '분' } });
+  const walk = taskView(walkTask, [record('2026-11-23', 0, '2026-11-23T00:00:00.000Z')], '2026-11-24');
+  const long = taskRecordOp(walkTask, 4, '2026-11-23', walk, { kind: 'timer-stop', from: '2026-11-23T00:00:00.000Z', at: '2026-11-24T05:00:00.000Z' }) as Record<string, unknown>;
+  assert.equal(long.add, 720, 'a timer left running for 29 hours adds 720 minutes');
 });
