@@ -1,0 +1,262 @@
+'use client';
+// 원하는 줄에 쓰기 v3.3 (11/24 21:0x 확정): a tap between lines writes there. Brief WRITE-ANYWHERE-v3-NOTES §11; mockup
+// style-mockup/write-anywhere-v3.html; Gemini 21:2x check (GEMINI-REVIEW-WRITE-ANYWHERE-V33): a title takes focus only from
+// a tap on its lines (±4px), so a tap in a gap never brings the keyboard up first; the new line is mounted and focused inside
+// the tap (flushSync); while a popup is open the first tap elsewhere only closes it; the new folder name keeps a Korean
+// composition's Enter and a second Enter out. Preview accounts only (loaded with the today-v4 parts), one click listener on
+// the day list; pointerdown is never stopped (long press, ⋯ drag and swipe keep working), only its focus default for gaps.
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { keyBetween } from '../../../../lib/flow/task-unit/model/sort-key';
+import { newFolderId } from '../../../../lib/flow/task-unit/model/ids';
+import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
+import { WA_GUIDE, waHit, type WaHit, type WaLayout, type WaLine } from '../../../../lib/flow/task-unit/compute/write-anywhere';
+import { insertLineBelow } from '../line/TuLineList';
+import { normalizedFolder } from '../line/FolderSheet';
+import { pendingFolder } from '../line/line-return';
+import { snack } from './preview-context';
+import s from './write-anywhere.module.css';
+
+/** A title's lines on screen (±4px): a tap there edits it; elsewhere on the field is a gap. */
+export function glyphBox(field: HTMLTextAreaElement): { top: number; bottom: number } {
+  const r = field.getBoundingClientRect(), cs = getComputedStyle(field);
+  const fs = parseFloat(cs.fontSize) || 16, lh = parseFloat(cs.lineHeight) || fs * 1.4;
+  const pt = parseFloat(cs.paddingTop) || 0, pb = parseFloat(cs.paddingBottom) || 0;
+  const rows = Math.max(1, Math.round((field.clientHeight - pt - pb) / lh)), first = r.top + field.clientTop + pt;
+  return { top: first + (lh - fs) / 2 - 4, bottom: first + rows * lh - (lh - fs) / 2 + 4 };
+}
+/** The day's lines and folder heads as the hit test wants them. */
+function measure(day: Element): WaLayout {
+  const lines: WaLine[] = [];
+  for (const el of day.querySelectorAll<HTMLElement>('[data-tu-line]')) {
+    const field = el.querySelector<HTMLTextAreaElement>('textarea[data-tu-title]');
+    if (!field || field.dataset.tuBlank === 'true' || !el.getClientRects().length) continue;
+    const place = el.closest<HTMLElement>('[data-tu-place]'), g = glyphBox(field);
+    let contentBottom = g.bottom;
+    const memo = el.querySelector('textarea[aria-label="메모"]');
+    if (memo) contentBottom = Math.max(contentBottom, memo.getBoundingClientRect().bottom);
+    // The notes after a task's line (moved from, 저장 못 함 …) belong to its bundle; its sub-tasks come in as lines.
+    for (let n = el.nextElementSibling; n && !n.matches('[data-tu-line], section'); n = n.nextElementSibling)
+      if (!n.hasAttribute('data-tu-place')) contentBottom = Math.max(contentBottom, n.getBoundingClientRect().bottom);
+    lines.push({ id: field.dataset.tuTitle!, parent: place?.dataset.tuParentId || null, folder: place?.dataset.tuFolderId || null,
+      glyphTop: g.top, glyphBottom: g.bottom, contentBottom });
+  }
+  for (const root of lines) if (!root.parent) for (const sub of lines) if (sub.parent === root.id) root.contentBottom = Math.max(root.contentBottom ?? 0, sub.glyphBottom);
+  const folders = [...day.querySelectorAll<HTMLElement>('section[data-tu-folder]')].map(section => {
+    const r = (section.querySelector('[data-tu-folder-target]') ?? section).getBoundingClientRect();
+    return { id: section.dataset.tuFolder!, headTop: r.top, headBottom: r.bottom };
+  });
+  return { lines, folders };
+}
+
+type Choice = { label: string; run: () => void };
+/**
+ * `above`: where it hangs from when there is no room below (a date head's top; else `y`). `anchor`: the date head it
+ * belongs to; it follows that head when the list moves (a composition ending elsewhere can shift the list right after).
+ */
+type Pop = { y: number; above?: number; anchor?: HTMLElement; grab?: boolean; side: 'above' | 'below'; plus?: { label: string; run: () => void }; choices?: Choice[]; newFolder?: { day: string } };
+/** The top choices for a day (date head, start line, above everything), opened by V4Days. */
+export const waTop: { open?: (day: string, anchor: HTMLElement) => void } = {};
+export const GUIDE_KEY = 'flowme-write-anywhere-guide/1';
+const guideSeen = () => { try { return localStorage.getItem(GUIDE_KEY) === 'seen'; } catch { return true; } };
+
+/**
+ * The line and the buttons a tap between lines brings, for the day list under `root`. `writeNoFolder(day, anchor)` opens
+ * the day's no-folder write line (V4Days.write).
+ */
+export function WriteAnywhere({ store, root, writeNoFolder, onWrite }: {
+  store: TuStore; root: () => HTMLElement | null; writeNoFolder: (day: string, anchor: HTMLElement | null) => void;
+  /** A write started from a gap (the first-time guide closes once that writing ends). */
+  onWrite?: () => void;
+}) {
+  const [pop, setPop] = useState<Pop | null>(null);
+  const popRef = useRef<Pop | null>(null);
+  popRef.current = pop;
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const hide = () => { clearTimeout(timer.current); setPop(null); };
+  // Where the list stood when the popup opened: only a real move closes it (a scroll event can land just after the tap).
+  const openTop = useRef(0);
+  const show = (next: Pop, ms: number) => {
+    clearTimeout(timer.current); openTop.current = root()?.scrollTop ?? 0; setPop(next); timer.current = setTimeout(() => setPop(null), ms);
+  };
+  const folders = () => store.getFolders().filter(f => !f.deleted_at);
+  const title = (id: string) => folders().find(f => f.id === id)?.title ?? '폴더';
+  const dayOf = (el: Element | null) => el?.closest<HTMLElement>('section[data-tu-day]')?.dataset.tuDay ?? null;
+  const go = (run: () => void) => { hide(); onWrite?.(); run(); };
+  function noFolder(day: string, anchor: HTMLElement | null) {
+    writeNoFolder('day/' + day, anchor); snack({ text: '폴더 없이 써요' });
+  }
+  function folderChoices(folder: string, after: string | null, day: string): Choice[] {
+    return [
+      { label: title(folder) + '에 할 일', run: () => go(() => { if (!after || !insertLineBelow(after)) noFolder(day, null); }) },
+      { label: '새 폴더', run: () => setPop(p => p && { ...p, choices: undefined, newFolder: { day } }) },
+      { label: '폴더 없이 할 일', run: () => go(() => noFolder(day, null)) },
+    ];
+  }
+  function topChoices(day: string, dayEl: Element | null): Choice[] {
+    const layout = dayEl ? measure(dayEl) : { lines: [], folders: [] };
+    const first = layout.folders[0], lastOfFirst = first ? [...layout.lines].reverse().find(l => !l.parent && l.folder === first.id)?.id ?? null : null;
+    const out: Choice[] = [{ label: '폴더 없이 할 일', run: () => go(() => noFolder(day, null)) },
+      { label: '새 폴더', run: () => setPop(p => p && { ...p, choices: undefined, newFolder: { day } }) }];
+    if (first && lastOfFirst) out.push({ label: title(first.id) + '에 할 일', run: () => go(() => { insertLineBelow(lastOfFirst); }) });
+    return out;
+  }
+  function popFor(hit: WaHit, day: string, dayEl: Element): Pop | null {
+    if (hit.kind === 'task') return { y: hit.y, side: 'below', plus: { label: '새 할 일', run: () => go(() => { insertLineBelow(hit.after); }) } };
+    if (hit.kind === 'sub') return { y: hit.y, side: 'below', plus: { label: '하위 할 일', run: () => go(() => { insertLineBelow(hit.after); }) } };
+    if (hit.kind === 'folder-end') return { y: hit.y, side: 'below', choices: folderChoices(hit.folder, hit.after, day) };
+    if (hit.kind === 'top') return { y: hit.y, side: 'below', choices: topChoices(day, dayEl) };
+    return null;
+  }
+  useEffect(() => {
+    waTop.open = (day, anchor) => {
+      const dayEl = anchor.closest('section[data-tu-day]'), view = root();
+      // A line being written elsewhere ends first (its composition is kept on that line), and the choices take the focus:
+      // the next key must not go on into that line (imefocus), and the keyboard waits for a choice.
+      const prior = document.activeElement;
+      if (prior instanceof HTMLTextAreaElement && view?.contains(prior)) prior.blur();
+      // That ending can move the list under the finger: a head pushed off the list comes back first.
+      let r = anchor.getBoundingClientRect();
+      const top = view?.getBoundingClientRect().top ?? 0;
+      if (view && (r.bottom < top + 4 || r.top > window.innerHeight - 4)) { view.scrollTop += r.top - top - 8; r = anchor.getBoundingClientRect(); }
+      show({ y: r.bottom, above: r.top, anchor, grab: true, side: 'below', choices: topChoices(day, dayEl) }, 6000);
+    };
+    return () => { waTop.open = undefined; };
+  });
+  useEffect(() => {
+    const el = root();
+    if (!el) return;
+    // Gemini 21:2x: wider folder bands (the bottom inside a folder box, under a bundle's memo) while this is on.
+    el.classList.add(s.on);
+    let closing = false, downY = 0, downAt = -1e9;
+    // Gemini 21:2x: a tap outside an open popup only closes it; a tap on a title outside its lines does not focus it (no
+    // keyboard before the gap decides). pointerdown itself goes on (long press, drag, swipe).
+    const down = (e: PointerEvent) => {
+      // A closing press that brought no click (a drag, a press the browser kept) must not eat the next tap's click.
+      closing = false; downY = e.clientY; downAt = e.timeStamp;
+      const t = e.target instanceof Element ? e.target : null;
+      if (popRef.current && !t?.closest('[data-wa-pop]')) { closing = true; e.preventDefault(); hide(); return; }
+      const field = t?.closest<HTMLTextAreaElement>('textarea[data-tu-title]');
+      if (field && el.contains(field) && field !== document.activeElement && field.dataset.tuBlank !== 'true' && !field.readOnly) {
+        const g = glyphBox(field);
+        if (e.clientY < g.top || e.clientY > g.bottom) e.preventDefault();
+      }
+    };
+    const swallow = (e: MouseEvent) => { if (!closing) return; closing = false; e.preventDefault(); e.stopPropagation(); };
+    const click = (e: MouseEvent) => {
+      if (e.defaultPrevented || store.readOnly) return;
+      const t = e.target instanceof Element ? e.target : null;
+      if (!t || t.closest('button, a, input, select, label, [role="switch"], [data-tu-line-board], [data-wa-pop], [data-v4-detail-page]')) return;
+      if (t instanceof HTMLTextAreaElement && t === document.activeElement) return;
+      const dayEl = t.closest('section[data-tu-day]'), day = dayOf(t);
+      if (!dayEl || !day) return;
+      // The finger's own point: a touch click can be moved onto the nearby title (the browser's touch adjustment), which
+      // would read a gap tap as a title tap after pointerdown already kept the title from focusing.
+      const hit = waHit(measure(dayEl), e.timeStamp - downAt < 1000 ? downY : e.clientY);
+      if (!hit || hit.kind === 'title') return;
+      const next = popFor(hit, day, dayEl);
+      if (next) show(next, next.plus ? 4000 : 6000);
+    };
+    const scrolled = () => {
+      const p = popRef.current;
+      if (!p) return;
+      if (p.anchor?.isConnected) {
+        const r = p.anchor.getBoundingClientRect();
+        if (r.bottom < 0 || r.top > window.innerHeight) { hide(); return; }
+        const y = p.side === 'below' ? r.bottom : r.top;
+        if (Math.abs(y - p.y) >= 1) setPop(q => q && { ...q, y, above: r.top });
+        return;
+      }
+      if (Math.abs(el.scrollTop - openTop.current) > 24) hide();
+    };
+    document.addEventListener('pointerdown', down, true);
+    document.addEventListener('click', swallow, true);
+    el.addEventListener('click', click);
+    el.addEventListener('scroll', scrolled, { passive: true });
+    return () => { el.classList.remove(s.on); document.removeEventListener('pointerdown', down, true); document.removeEventListener('click', swallow, true);
+      el.removeEventListener('click', click); el.removeEventListener('scroll', scrolled); };
+  }, [root, store]);
+  // No room below (a head at the bottom of the screen, the keyboard up): it opens above instead, before it is painted.
+  const box = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (!el || !pop || pop.side !== 'below') return;
+    const vv = window.visualViewport, limit = (vv ? vv.offsetTop + vv.height : window.innerHeight) - 8;
+    if (el.getBoundingClientRect().bottom > limit) setPop(p => p && { ...p, side: 'above', y: p.above ?? p.y });
+  }, [pop]);
+  // Choices from a date head hold the focus (not a button: a line that just ended takes focus back from body or a button).
+  useLayoutEffect(() => {
+    const el = box.current;
+    if (pop?.grab && el && !el.contains(document.activeElement)) el.focus({ preventScroll: true });
+  }, [pop]);
+  if (!pop || typeof document === 'undefined') return null;
+  const list = root()?.getBoundingClientRect();
+  return createPortal(<div className={s.layer} data-wa-pop="">
+    <div className={s.line} style={{ top: pop.y - 1, left: (list?.left ?? 0) + 44, right: Math.max(0, window.innerWidth - (list?.right ?? window.innerWidth)) + 44 }} />
+    <div ref={box} tabIndex={-1} className={s.pop} style={{ top: pop.side === 'below' ? pop.y + 3 : undefined, bottom: pop.side === 'above' ? window.innerHeight - pop.y + 3 : undefined,
+      right: Math.max(0, window.innerWidth - (list?.right ?? window.innerWidth)) + 8 }}>
+      {pop.plus && <button type="button" className={s.plus} data-wa-plus="" onClick={pop.plus.run}><span aria-hidden="true">+</span>{pop.plus.label}</button>}
+      {pop.choices && <div className={s.menu} role="group" aria-label="어디에 쓸까요">{pop.choices.map((c, i) =>
+        <button type="button" key={c.label} className={i === 0 ? s.pri : undefined} data-wa-choice={i} onClick={c.run}>{c.label}</button>)}</div>}
+      {pop.newFolder && <NewFolder store={store} day={pop.newFolder.day} done={(folder, created) => {
+        hide(); onWrite?.();
+        pendingFolder.id = folder; pendingFolder.created = created; pendingFolder.at = Date.now();
+        writeNoFolder('day/' + pop.newFolder!.day, null);
+      }} />}
+    </div>
+  </div>, document.body);
+}
+
+/** [새 폴더]: its name, then the first task's line in it. Enter in a composition or a second Enter does nothing. */
+function NewFolder({ store, done }: { store: TuStore; day: string; done: (folder: string, created: boolean) => void }) {
+  const [name, setName] = useState('');
+  const composing = useRef(false), sent = useRef(false);
+  const submit = () => {
+    const title = name.normalize('NFC').trim().replace(/\s+/g, ' ');
+    if (sent.current || !title || store.readOnly) return;
+    sent.current = true;
+    const folders = store.getFolders().filter(f => !f.deleted_at);
+    const same = folders.find(f => normalizedFolder(f.title) === normalizedFolder(title));
+    if (same) { done(same.id, false); return; }
+    const id = newFolderId(), last = folders.reduce<string | null>((k, f) => k === null || k < f.sort_key ? f.sort_key : k, null);
+    void store.putFolder(id, title, keyBetween(last, null, store.deviceId.slice(-2)) ?? (last || 'U')).catch(() => {});
+    done(id, true);
+  };
+  return <form className={s.newFolder} data-wa-new-folder="" onSubmit={e => { e.preventDefault(); }}>
+    <input autoFocus aria-label="새 폴더 이름" placeholder="새 폴더 이름" maxLength={100} value={name} enterKeyHint="done"
+      onChange={e => { sent.current = false; setName(e.target.value); }}
+      onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }}
+      onKeyDown={e => { if (e.key !== 'Enter') return; e.preventDefault(); if (composing.current || e.nativeEvent.isComposing || e.keyCode === 229) return; submit(); }} />
+    <button type="button" onClick={submit} disabled={!name.trim()}>만들기</button>
+  </form>;
+}
+
+/**
+ * The first-time guide at the top of today (once per device): on a day with a task, not while something is being written
+ * (an empty day's first task brings it once that writing ends). [알겠어요] closes it; a write started from a gap while it
+ * shows closes it when that writing ends. `gapWrites` counts the gap writes (V4Days).
+ */
+export function WriteGuide({ show, writing, gapWrites }: { show: boolean; writing: boolean; gapWrites: number }): ReactNode {
+  const [open, setOpen] = useState(() => !guideSeen());
+  // It first shows only while nothing is written; once shown it stays through a write (closing it then would move lines).
+  const [shown, setShown] = useState(false);
+  useEffect(() => { if (open && show && !writing) setShown(true); }, [open, show, writing]);
+  const close = () => { try { localStorage.setItem(GUIDE_KEY, 'seen'); } catch { /* storage off */ } setOpen(false); };
+  // A gap write counts only if it started while the guide showed (not the empty day's first write, made before it showed),
+  // and it closes the guide when that writing ends (the write starts a moment before its line takes focus).
+  const seen = useRef(gapWrites), armed = useRef(false), wasWriting = useRef(writing);
+  useEffect(() => {
+    if (gapWrites !== seen.current) { seen.current = gapWrites; if (shown) armed.current = true; }
+    if (wasWriting.current && !writing && armed.current && open) { armed.current = false; close(); }
+    wasWriting.current = writing;
+  }, [gapWrites, writing, shown, open]);
+  if (!open || !shown || !show) return null;
+  return <div className={s.guide} role="note" data-wa-guide=""><span>{WA_GUIDE}</span>
+    <button type="button" onClick={close}>알겠어요</button></div>;
+}
+
+/** An empty today: a faint start line under the head; a tap offers where to write (the top choices). */
+export function StartLine({ onOpen }: { onOpen: (button: HTMLElement) => void }) {
+  return <button type="button" className={s.start} data-wa-start="" onClick={e => onOpen(e.currentTarget)}>
+    <span aria-hidden="true">+</span>빈 곳을 눌러 할 일을 시작해요</button>;
+}
