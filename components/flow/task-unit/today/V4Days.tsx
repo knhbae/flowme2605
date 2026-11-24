@@ -14,6 +14,7 @@ import { projectRepeats } from '../../../../lib/flow/task-unit/repeat/projection
 import type { BlockOptions, RenderBlock } from './DayBlock';
 import v4 from './TuTodayV4.module.css';
 import { revealLine } from './reveal';
+import { useUndoWatch } from './undo-watch';
 import { anchorScroll, heldRoom, markJump, takeJump } from './scroll-anchor';
 import { opensTempDay } from '../../../../lib/flow/task-unit/compute/wide-layout';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
@@ -128,6 +129,8 @@ export function V4Days({ today, start: requestedStart, end: requestedEnd, repeat
   // A block that holds focus or an active IME composition is "live". Nothing (midnight, a closing write line, a moving
   // list start) may unmount, re-key or hide its lines until focus leaves and the composition has ended and settled.
   const liveMark = useLiveBlock(), live = liveMark?.split('#')[0] ?? null, liveBlank = liveMark?.endsWith('#blank') ? live : null;
+  // 기록 종류 v3 (총괄 11/25): a snack 되돌리기 the server kept from happening says so (undo-watch; the day block carries the store).
+  useUndoWatch(render(getBlock(blocks, 'day', today), {}));
   const liveDay = live?.startsWith('day/') ? live.slice(4) : null;
   const start = liveDay && liveDay < requestedStart ? liveDay : requestedStart;
   const [writing, setWriting] = useState<string | null>(null);
