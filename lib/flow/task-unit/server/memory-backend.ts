@@ -82,6 +82,7 @@ function operation(a: Account, op: TuServerOp, batch: TuBatch<TuServerOp>, now: 
       getOccurrences:function*(id){for(const row of a.s3.values())if('repeat_id' in row && row.repeat_id===id)yield row;},
       getS3Effect:id=>{const r=a.ops.get(id);return r?.s3Effect?{effect:r.s3Effect,undone:r.undone}:undefined;},
       getTask: id => a.tasks.get(id), getFolder: id => a.folders.get(id), getRecord: (id, day) => a.records.get(recordKey(id, day)),
+      getLastRecord:(id,day)=>{let best;for(const r of a.records.values())if(r.task_id===id&&!r.deleted_at&&r.day<=day&&r.amount!=null&&(!best||r.day>best.day))best=r;return best;},
       folders:()=>a.folders.values(),tasks:()=>a.tasks.values(),
       getConflict:id=>a.conflicts.get(id),getOpenConflict:(id,grp)=>openConflicts(a).find(c=>c.entity_id===id && c.grp===grp),
       getResolution:id=>{const p=a.ops.get(id);return p?.resolutionEffect?{effect:p.resolutionEffect,undone:p.undone}:undefined;},
