@@ -6,7 +6,7 @@ import type {FlowImport,FlowState,OwnedFlow} from '../../../../lib/flow/task-uni
 import type {FlowDraft,PastChoice} from '../../../../lib/flow/task-unit/flow/types';
 import type {TuStore} from '../../../../lib/flow/task-unit/model/store-port';
 import type {SendCommand} from './FlowContext';
-import {DraftEditor,signableDraft} from './Author';
+import {DraftEditor,draftWithPlan} from './Author';
 import {anchorPreview,importLines,originalWhen,pushPreview} from './run-model';
 import {dayLabel} from '../line/DateSheet';
 import {ruleLabel} from '../../../../lib/flow/task-unit/repeat/engine';
@@ -36,7 +36,7 @@ export function FlowManager(p:Props){
   }
   if(screen.kind==='author-start')return <><h2>폴더에서 Flow로 내기</h2><p>할 일 제목과 하위 확인, 반복, 일정의 간격을 초안에 담습니다. 개인 메모와 진행 기록, 실제 날짜는 공개되지 않습니다.</p>
     <label>날짜를 셀 기준<select value={basis} onChange={e=>setBasis(e.target.value as typeof basis)}><option value="first">첫날</option><option value="last">마지막 날</option></select></label>
-    <button onClick={()=>show({kind:'edit',folderId:screen.folderId,draft:signableDraft(store,screen.folderId,basis)})}>초안 만들기</button></>;
+    <button onClick={()=>void draftWithPlan(store,screen.folderId,basis).then(draft=>show({kind:'edit',folderId:screen.folderId,draft}))}>초안 만들기</button></>;
   if(screen.kind==='edit')return <DraftEditor {...{busy,send}} initial={screen.draft} folderId={screen.folderId} owned={state.flows.find(f=>f.id===screen.id)} after={id=>show({kind:'owned',id})}/>;
   if('id' in screen){const f=state.flows.find(row=>row.id===screen.id);return f?<Owned {...p} flow={f}/>:<p>이 Flow를 찾지 못했습니다.</p>;}
   const item='folderId' in screen?state.imports.find(i=>i.folderId===screen.folderId&&!i.undone):null;
