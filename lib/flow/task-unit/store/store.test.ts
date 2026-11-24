@@ -562,3 +562,23 @@ test('U-38 a previous epoch journal entry is held before its id can address a di
     assert.ok(!f.ls.getItem(journalKey(owner)));
   }finally{r.close();}
 });
+test('U-39 (Codex int-g r4) the reading app\'s progress undo after another device\'s write is skipped: the device shows the server copy, nothing held or lost',async()=>{
+  await using(async(f,s)=>{
+    const id=newTaskId();f.remote([put(id,'보고서')]);await s.flush();
+    await s.setProgress(id,30,today);await s.flush();
+    // Another device records 80% since; this device has not pulled yet and undoes its 30% (applied here at once).
+    f.remote([{kind:'record.put',id,opId:newOpId(),at:now+1,base:0,day:today,percent:80}]);
+    await s.undo();
+    assert.equal(s.getTask(id)?.percent,0,'the local undo shows at once');
+    await s.flush();
+    assert.equal(s.getSyncNotice()?.kind,'kept-other');
+    assert.deepEqual([s.getTask(id)?.percent,s.getDayRecords(id).find(r=>r.day===today)?.percent],[80,80],'the server copy: the other device\'s 80%');
+    const st=await f.database.read();
+    assert.deepEqual([st.outbox.size,st.held.size,s.getHasUnsent()],[0,0,false]);
+    // Without a write since, the undo runs and puts back exactly what its command found: 80%.
+    await s.setProgress(id,50,today);await s.flush();
+    assert.equal(s.getTask(id)?.percent,50);
+    await s.undo();await s.flush();await s.flush();
+    assert.deepEqual([s.getTask(id)?.percent,s.getDayRecords(id).find(r=>r.day===today)?.percent],[80,80]);
+  });
+});
