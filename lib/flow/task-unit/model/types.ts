@@ -31,6 +31,9 @@ export type TuDayRecord = SoftDeleted & {
   moved_unit: TuUnit | null; late_days: number | null; memo: string | null; do_time: string | null;
   done_subtask_ids: TuJson; source: 'user' | 'migration'; ext: TuJsonObject;
   at_ms: number | null; device_id: string | null;
+  /** 기록 종류 v3 (model/goal.ts, 20261124140000): the task's recorded number as of this day (a one-off task carries it
+   *  to the end, like percent), a running timer's start, and how a done task ended. Absent or null on older rows. */
+  amount?: number | null; started_at?: string | null; done_kind?: import('./goal').TuDoneKind | null;
 };
 export type TuGroupValues = {
   title: Pick<TuTask, 'title'>; memo: Pick<TuTask, 'memo'>; when: TuWhen;
