@@ -3,6 +3,7 @@ import { intervalSchedule,occurrencesBetween } from '../repeat/engine';
 import type { TuDecision,TuDecisionContext } from './conflict';
 import type { S3Change,S3Effect,S3Kind,S3Row,Stage3Op,Stage3Tables,TuDayMemo,TuOccurrence,TuPreferenceRow,TuRepeat,TuRepeatDraft } from './stage3';
 import { occurrenceKey } from './stage3';
+import { addAmount, goalPercent, meetsGoal } from './goal';
 import type { TuJsonObject,TuMark } from './types';
 
 export type Stage3Context={
@@ -124,7 +125,11 @@ export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisi
         saved.s>op.base && saved.d!==mark.d)return reject('exists');
       textMarks[field]={s:mark.s,d:mark.d};
     }
-    if(existing && existing.seq>op.base && existing.device_id!==mark.d && !item && existing.at_ms>mark.t){
+    // 기록 종류 v3: an add lands on what the occurrence holds now (not kept against base); a timer moves only while the stored
+    // start is still startedFrom.
+    const additive=op.add!==undefined && !Object.hasOwn(patch,'amount') && !Object.hasOwn(patch,'status');
+    if(Object.hasOwn(op,'startedFrom') && (existing?.started_at??null)!==op.startedFrom)return {result:'kept-other'};
+    if(existing && existing.seq>op.base && existing.device_id!==mark.d && !item && !additive && existing.at_ms>mark.t){
       if(!writingText.length)return {result:'kept-other'};
       if(Object.keys(patch).length>writingText.length)return reject('exists');
     }
@@ -132,6 +137,14 @@ export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisi
       done_on:null,done_item_ids:[],detached_task_id:null,memo:old?.memo??null,ext:{},...(prev?.deleted_at?{}:prev),...patch,
       at_ms:mark.t,device_id:mark.d,...update,deleted_at:null};
     row.ext={...row.ext,textMarks};
+    const goal=old?.goal??null,progress=op.add!==undefined||['amount','started_at','done_kind'].some(k=>Object.hasOwn(patch,k));
+    if(op.add!==undefined)row.amount=addAmount(existing?.amount??null,op.add);
+    if(progress && goal && goal.unit!=='%' && !Object.hasOwn(patch,'status')){
+      // Counts, time and amounts end on their own at the goal and open again below it; 여기까지 stays (Gemini 3차).
+      if(meetsGoal(row.amount,goal)){row.status='done';row.done_kind='full';}
+      else if(existing?.status==='done' && existing.done_kind==='partial')row.status='done';
+      else if(row.status==='done')row.status='open';
+    }
     // Current clients send their local completion day. Seoul is the fallback for older commands.
     if(item)row.done_item_ids=item.done?Array.from(new Set([...row.done_item_ids,item.id])):row.done_item_ids.filter(id=>id!==item.id);
     if(row.status==='done'){row.percent=100;row.done_on=patch.done_on??prev?.done_on??new Date(mark.t+9*3600000).toISOString().slice(0,10);}
@@ -141,6 +154,12 @@ export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisi
       row.percent=Math.round(100*row.done_item_ids.length/old.checklist.length);
       row.status=row.percent===100?'done':'open';
       row.done_on=row.status==='done'?(patch.done_on??prev?.done_on??new Date(mark.t+9*3600000).toISOString().slice(0,10)):null;
+    }
+    if(progress||row.done_kind!=null){
+      if(row.status!=='done')row.done_kind=null;
+      else if(meetsGoal(row.amount,goal)||!row.done_kind)row.done_kind='full';
+      // The older screens read percent: 100 when done (above), else the number over the goal, at most 100.
+      if(row.status==='open' && goal && goal.unit!=='%' && row.amount!=null)row.percent=goalPercent(row.amount,goal)!;
     }
     if(row.status==='detached' && !row.detached_task_id || row.detached_task_id && row.status!=='detached')return reject('shape');
     const task=row.detached_task_id?ctx.getTask?.(row.detached_task_id):undefined;

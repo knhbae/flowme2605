@@ -3,8 +3,10 @@ import {compareOrder} from '../model/sort-key';
 import type {TuRepeat,TuRows,TuTask} from '../model/types';
 import {isMigratedRepeatSource} from '../repeat/source';
 import type {FlowDraft,FlowStep} from './types';
+import {readGoal} from '../model/task-extra';
+import type {TuGoal} from '../model/goal';
 
-type Item={title:string;unit:FlowStep['when']['unit'];day:string|null;time:string|null;due:string|null;
+type Item={goal:TuGoal|null;title:string;unit:FlowStep['when']['unit'];day:string|null;time:string|null;due:string|null;
   checks:string[];repeat:TuRepeat|null};
 
 function relative(unit:Item['unit'],base:string|null,day:string|null):FlowStep['when']{
@@ -38,10 +40,10 @@ export function folderDraft(rows:TuRows,folderId:string,anchor:'first'|'last'):F
     visited.add(t.id);const checks:string[]=[];collectChecks(t.id,checks);
     const unit=t.do_unit==='year'?'none':t.do_unit;
     items.push({title:t.title,unit,day:unit==='none'?null:t.do_date,time:t.do_time?.slice(0,5)??null,
-      due:t.due_date,checks,repeat:null});
+      due:t.due_date,checks,repeat:null,goal:readGoal(t.own_values)});
   }
   for(const r of (rows.repeats??[]).filter(r=>r.folder_id===folderId&&!r.deleted_at&&!r.stopped_on).sort((a,b)=>a.start_date.localeCompare(b.start_date)||a.id.localeCompare(b.id))){
-    items.push({title:r.title,unit:'day',day:r.start_date,time:r.time?.slice(0,5)??null,due:null,checks:r.checklist.map(c=>c.title),repeat:r});
+    items.push({title:r.title,unit:'day',day:r.start_date,time:r.time?.slice(0,5)??null,due:null,checks:r.checklist.map(c=>c.title),repeat:r,goal:r.goal??null});
   }
   let days=items.map(i=>i.day).filter(isTuDate).sort();
   if(!days.length)days=items.map(i=>i.due).filter(isTuDate).sort();
@@ -52,7 +54,7 @@ export function folderDraft(rows:TuRows,folderId:string,anchor:'first'|'last'):F
       when:relative(item.unit,base,item.day),time:item.time,dueOffset:item.due&&base?daysBetween(base,item.due):null,
       subchecks:item.checks.map((title,i)=>({id:'check-'+(index+1)+'-'+(i+1),title})),
       repeat:r?{rule:structuredClone(r.rule),untilOffset:r.ends.kind==='until'&&base?daysBetween(base,r.ends.date):null,
-        count:r.ends.kind==='count'?r.ends.count:null}:null};
+        count:r.ends.kind==='count'?r.ends.count:null}:null,...(item.goal?{goal:item.goal}:{})};
   });
   return {title:folder.title,summary:'',authorLabel:'',source:{kind:'mine',label:'',url:''},anchor,steps};
 }

@@ -20,7 +20,19 @@ export type TuFolderPatch = Partial<{title:string;sort_key:string;memo:string|nu
 export type TuFolderPutOp = OpHead<'folder.put'> & { row: {title:string;sort_key:string} & TuFolderPatch };
 export type TuFolderOp = TuFolderPutOp | (OpHead<'folder.set'> & {base:number;value:TuFolderPatch}) |
   (OpHead<'folder.delete'> & {base:number;withTasks:boolean;deleteBatch:string}) | (OpHead<'folder.restore'> & {deleteBatch?:string});
-export type TuRecordOp = OpHead<'record.put'> & {base:number;day:string;percent:number;undoOf?:string};
+/**
+ * record.put. percent as before (older devices send only this). 기록 종류 v3 (20261124140000, model/goal.ts) adds:
+ * - amount: the number as of this day, kept against base (a number typed in);
+ * - add: added to the number the task holds when it lands (+1, +10분, a stopped timer), so two devices both count and a
+ *   resent op (same opId) counts once; not with amount;
+ * - started: a timer starts ({from:null,to:now}) or stops ({from:start,to:null}); written only while the stored start is
+ *   still from. A stopped timer's minutes come as add on the day it started (at most TIMER_MAX_MINUTES);
+ * - end: 'full' (goal met, or the circle filling it), 'partial' (여기까지), 'open' (완료 풀기). Without it a goal task
+ *   ends when the number meets the goal and opens again below it; 진행률 (unit %) follows percent 100 as before.
+ * With a goal the server writes percent from the number (at most 100) for the older screens and the folder ring.
+ */
+export type TuRecordOp = OpHead<'record.put'> & {base:number;day:string;percent:number;undoOf?:string;
+  amount?:number;add?:number;started?:{from:string|null;to:string|null};end?:'full'|'partial'|'open'};
 export type TuResolveOp = OpHead<'conflict.resolve'> & { choose: 'kept' | 'other' | 'both'; otherDevice?: string; copyId?:string };
 export type TuReopenOp=OpHead<'conflict.reopen'> & {undoOf:string};
 export type TuOp = TuPutOp | TuSetOp | TuMoveOp | TuDeleteOp | TuRestoreOp | TuFolderOp | TuResolveOp | TuRecordOp | TuReopenOp | import('./stage3').Stage3Op;

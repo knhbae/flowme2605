@@ -30,6 +30,8 @@ export type TuDecisionContext = Stage3Context & {
   getOpenConflict?:(id:string,group:TuAskGroup)=>TuConflict|undefined;
   optimistic?:boolean;
   getRecord?: (id: string, day: string) => TuDayRecord | undefined;
+  /** 기록 종류 v3: the latest record of this task on or before the day that holds a number (a one-off task carries it). */
+  getLastRecord?: (id: string, day: string) => TuDayRecord | undefined;
   getMove?: (opId: string) => TuPriorMove | undefined;
   taskCount?: number;
   folderCount?: number;

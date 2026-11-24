@@ -28,6 +28,7 @@ export function localOp(s:Snapshot,op:TuOp,now:number,undoContext?:Inverse) {
     }},
     getS3Effect:id=>(undoContext?[...s.meta.undo,undoContext]:s.meta.undo).flatMap(u=>u.s3??[]).findLast(r=>r.opId===id),
     getRecord:(id,day)=>value<TuDayRecord>(s,'record',id+'|'+day),
+    getLastRecord:(id,day)=>{let best;for(const r of Array.from(s.rows.values()).flatMap(r=>r.kind==='record'?[r.value as TuDayRecord]:[]))if(r.task_id===id&&!r.deleted_at&&r.day<=day&&r.amount!=null&&(!best||r.day>best.day))best=r;return best;},
     tasks:()=>Array.from(s.rows.values()).flatMap(r=>r.kind==='task'?[r.value as TuTask]:[]),
     folders:()=>Array.from(s.rows.values()).flatMap(r=>r.kind==='folder'?[r.value as TuFolder]:[]),
     optimistic:true,getConflict:id=>value<TuConflict>(s,'conflict',id),
