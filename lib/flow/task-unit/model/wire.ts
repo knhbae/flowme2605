@@ -1,4 +1,5 @@
 import { isExtraValues } from './task-extra';
+import { isAmount, isAmountDelta, isGoal } from './goal';
 import { isTuDate, weekday } from '../compute/dates';
 import { TU_GROUP_FIELDS } from './groups';
 import { TU_MEMO_LIMIT, TU_TITLE_LIMIT } from './limits';
@@ -114,10 +115,13 @@ const rule:Check=v=>{
 const ends:Check=v=>fields(v,{kind:oneOf('none')}) || fields(v,{kind:oneOf('until'),date:isTuDate}) ||
   fields(v,{kind:oneOf('count'),count:int(1,1000000)});
 const repeatRequired={title:title(TU_TITLE_LIMIT,1),start_date:isTuDate,rule,ends};
-const repeatOptional={memo:nullable(str(TU_MEMO_LIMIT)),folder_id:nullable(id),time:nullable(time),checklist,notify_off:bool};
+const repeatOptional={memo:nullable(str(TU_MEMO_LIMIT)),folder_id:nullable(id),time:nullable(time),checklist,notify_off:bool,goal:nullable(isGoal)};
 const repeatDraft:Check=v=>fields(v,repeatRequired,repeatOptional) && ((v.ends as Dict).kind!=='until' || String((v.ends as Dict).date)>=String(v.start_date));
 const occurrenceFields={status:oneOf('open','done','skipped','detached'),percent,time:nullable(time),title_snapshot:title(TU_TITLE_LIMIT,1),
-  done_on:date,done_item_ids:(x:unknown)=>Array.isArray(x)&&x.length<=500&&x.every(id)&&unique(x),detached_task_id:nullable(id),memo:nullable(str(TU_MEMO_LIMIT))};
+  done_on:date,done_item_ids:(x:unknown)=>Array.isArray(x)&&x.length<=500&&x.every(id)&&unique(x),detached_task_id:nullable(id),memo:nullable(str(TU_MEMO_LIMIT)),
+  amount:nullable(isAmount),started_at:nullable(stamp),done_kind:nullable(oneOf('full','partial'))};
+// 기록 종류 v3: a timer starts (from null) or stops (to null), never both null or both set.
+const timerMove:Check=v=>fields(v,{from:nullable(stamp),to:nullable(stamp)})&&((v as Dict).from===null)!==((v as Dict).to===null);
 const memoFields={day:date,body:str(TU_MEMO_LIMIT),folder_id:nullable(id),sort_key:order};
 const clock:Check=x=>typeof x==='string'&&/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/.test(x);
 const settingsFields={displayName:title(100),notifications:nonempty({morning:bool,morningTime:clock,timed:bool,leadMinutes:int(0,1440),
@@ -130,8 +134,14 @@ export function isTuOp(x: unknown): x is TuOp {
     case 'repeat.stop':return fields(x,{...opHead,base:nat,day:isTuDate});
     case 'repeat.delete':case 'memo.delete':return fields(x,{...opHead,base:nat,deleteBatch:token});
     case 'repeat.restore':case 'memo.restore':case 'trash.purge':return fields(x,opHead);
-    case 'occ.put':return fields(x,{...opHead,base:nat,day:isTuDate,value:nonempty({...occurrenceFields,item:v=>fields(v,{id,done:bool})})}) &&
-      !(Object.hasOwn(x.value as object,'item') && Object.hasOwn(x.value as object,'done_item_ids'));
+    case 'occ.put':{
+      // 기록 종류 v3: add (+1, a stopped timer) may come with an empty value; amount (set) and add (+) never together.
+      const valueShape={...occurrenceFields,item:(v:unknown)=>fields(v,{id,done:bool})};
+      return fields(x,{...opHead,base:nat,day:isTuDate,value:v=>fields(v,{},valueShape)},{add:isAmountDelta,startedFrom:nullable(stamp)}) &&
+        (Object.keys(x.value as object).length>0||Object.hasOwn(x,'add')) && !(Object.hasOwn(x.value as object,'amount')&&Object.hasOwn(x,'add')) &&
+        !(Object.hasOwn(x,'startedFrom')&&!Object.hasOwn(x.value as object,'started_at')) &&
+        !(Object.hasOwn(x.value as object,'item') && Object.hasOwn(x.value as object,'done_item_ids'));
+    }
     case 'memo.put':return fields(x,{...opHead,row:v=>fields(v,{day:date,body:str(TU_MEMO_LIMIT)},{folder_id:nullable(id),sort_key:order})});
     case 'memo.set':return fields(x,{...opHead,base:nat,value:nonempty(memoFields)});
     case 'settings.set':return x.id==='account' && fields(x,{...opHead,base:nat,value:nonempty(settingsFields)});
@@ -153,7 +163,11 @@ export function isTuOp(x: unknown): x is TuOp {
       return fields(x,{...opHead,base:nat,value:v=>fields(v,{}, {...folderProperties,title:folderTitle,sort_key:order}) && Object.keys(v).length>0});
     case 'folder.delete': return fields(x,{...opHead,base:nat,withTasks:bool,deleteBatch:token});
     case 'folder.restore': return fields(x,opHead,{deleteBatch:token});
-    case 'record.put': return fields(x,{...opHead,base:nat,day:isTuDate,percent},{undoOf:token});
+    case 'record.put':
+      // 기록 종류 v3 fields are optional (older devices send percent only); amount and add never together; an undo carries none.
+      return fields(x,{...opHead,base:nat,day:isTuDate,percent},{undoOf:token,amount:isAmount,add:isAmountDelta,started:timerMove,end:oneOf('full','partial','open')}) &&
+        !(Object.hasOwn(x,'amount')&&Object.hasOwn(x,'add')) &&
+        !(Object.hasOwn(x,'undoOf')&&['amount','add','started','end'].some(k=>Object.hasOwn(x,k)));
     case 'conflict.reopen':return fields(x,{...opHead,undoOf:token});
     case 'conflict.resolve':
       return fields(x, {...opHead, choose: oneOf('kept','other','both')}, {otherDevice: dev,copyId:id}) && (!('copyId' in x) || x.choose==='both');

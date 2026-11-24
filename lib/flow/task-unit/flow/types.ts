@@ -5,6 +5,9 @@ export type FlowStep = {
   id:string; title:string; description:string; completion:string; sourceUrl:string; caution:string;
   when:{unit:Exclude<TuUnit,'year'>;offset:number}; time:string|null; dueOffset:number|null;
   subchecks:{id:string;title:string}[]; repeat:{rule:TuRepeatRule;untilOffset:number|null;count:number|null}|null;
+  /** 기록 종류 v3 (model/goal.ts): the step's goal; an import gives it to the task or repeat it makes. Recorded numbers never
+   *  go into a Flow. Absent on steps published before. */
+  goal?:import('../model/goal').TuGoal|null;
 };
 export type FlowSource={kind:'mine'|'official'|'permission';label:string;url:string};
 export const FLOW_COVERS=['bag','walk','car','box'] as const;
