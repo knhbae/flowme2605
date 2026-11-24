@@ -131,6 +131,11 @@ function Row({ title, meta, done }: { title: string; meta?: string; done?: boole
   </div>;
 }
 
+// 기록 종류 v3: a task with a goal shows the today screen's count, from zero ("0/8잔"); recorded numbers are never previewed.
+function goalChip(it: { goalText: string | null }): string {
+  return it.goalText ? '0/' + it.goalText : '';
+}
+
 function startOf(label: string | undefined): string {
   return label ? label.split('~')[0] : '';
 }
@@ -159,7 +164,7 @@ export function FlowMePreview({ model }: { model: PreviewModel }) {
         {snap.regular.length > 0 && <div className={f.folder}>
           <div className={f.fhead} data-plan=""><FolderIcon /><span>{planTitle}</span></div>
           {snap.regular.slice(0, 2).map((r) => <Row key={r.item.id} title={r.item.title}
-            meta={startOf(r.item.time?.label) || (r.period ? '이번 주' : '')} />)}
+            meta={goalChip(r.item) || startOf(r.item.time?.label) || (r.period ? '이번 주' : '')} />)}
           {snap.regular.length > 2 && <div className={f.more}>외 {snap.regular.length - 2}개</div>}
         </div>}
         <div className={f.folder} data-dim="">
@@ -168,7 +173,7 @@ export function FlowMePreview({ model }: { model: PreviewModel }) {
         </div>
         {snap.repeats.length > 0 ? <div className={f.rep}>
           <div className={f.repLabel}><RepeatIcon /><span>{planTitle} · 오늘 회차만</span></div>
-          <Row title={snap.repeats[0].item.title} meta={startOf(snap.repeats[0].item.time?.label)} />
+          <Row title={snap.repeats[0].item.title} meta={goalChip(snap.repeats[0].item) || startOf(snap.repeats[0].item.time?.label)} />
           {snap.repeats.length > 1 && <div className={f.more}>외 반복 {snap.repeats.length - 1}개</div>}
         </div> : snap.dimmedRepeat && <div className={f.rep} data-dim="">
           <div className={f.repLabel}><RepeatIcon /><span>{snap.dimmedRepeat.label}</span></div>

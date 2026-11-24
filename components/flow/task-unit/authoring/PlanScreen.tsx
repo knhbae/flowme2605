@@ -16,13 +16,14 @@ import {
 } from '../../../../lib/flow/task-unit/authoring/plan-doc';
 import { buildPlanView, type PlanView, type ViewPhase, type ViewTask } from '../../../../lib/flow/task-unit/authoring/plan-view';
 import {
-  buildPreviewModel, calendarCountLine, parseTimeRange, planChips, rangeText, repeatLine, shownDetails,
+  buildPreviewModel, calendarCountLine, parseTimeRange, planChips, rangeText, repeatLine, shownDetails, taskGoalLabel,
 } from '../../../../lib/flow/task-unit/authoring/preview/model';
 import { pastSteps, planToFlowDraft, type PlanImport } from '../../../../lib/flow/task-unit/authoring/to-flow-draft';
 import {
   NO_CHOICES, applyPutChoices, monthPicks, needsPutSheet, phaseSpanToken, putBad, putChanged, putPreview, putSummary, setPhaseSpan,
   type PutChoices,
 } from '../../../../lib/flow/task-unit/authoring/put-choices';
+import { goalText } from '../../../../lib/flow/task-unit/authoring/goal';
 import { composingKey } from './ime';
 import { PutChoiceRows } from './PutChoiceRows';
 import {
@@ -148,7 +149,7 @@ function detailLines(t: ViewTask): { text: string; warn?: boolean }[] {
   // 주 안에 아무 때나 shows no time or alarm, as the preview and what is stored (Codex 24e P2).
   const details = shownDetails(t);
   for (const d of details) {
-    if (d.kind !== 'field' || !d.key || d.key === 'repeat' || d.key === 'time') continue;
+    if (d.kind !== 'field' || !d.key || d.key === 'repeat' || d.key === 'time' || d.key === 'goal') continue;
     if (d.key === 'place') first.push(d.value);
     else if (d.key === 'alarm') first.push('알림 ' + d.value);
     else if (d.key === 'due') first.push('마감 ' + d.value);
@@ -321,13 +322,16 @@ export function PlanScreen(p: Props) {
   const taskRow = (t: ViewTask, i: number) => {
     const line = dateLineOf(t, view.kind);
     const details = detailLines(t);
+    // 기록 종류 v3: the goal beside the name ("하루 8잔"); 순서만 has no repeat to count by, so just the goal.
+    const goal = t.goal ? (view.kind === 'none' ? goalText(t.goal) : taskGoalLabel(t)) : null;
     const title = t.title || t.name || '할 일 적기';
     const open = !edit && openTasks.has(t.lineIndex);
     const canExpand = !edit && (details.length > 0 || title.length > 34);
     const inner = <>
       {line.text && <span className={s.taskDate} data-tone={line.tone}>{line.text}</span>}
       <span className={s.taskTitleRow}>{view.kind === 'none' && !edit ? <span className={s.num}>{i + 1}.</span> : <span className={s.checkDot} aria-hidden="true" />}
-        <span className={s.taskTitle}>{title}</span></span>
+        <span className={s.taskTitle}>{title}</span>
+        {goal && <span className={s.goalChip} data-plan-goal="">{goal}</span>}</span>
       {edit && details.length > 0 && <span className={s.moreHint}>세부 정보 {details.length}개</span>}
       {canExpand && <span className={s.moreHint}>{open ? '접기 ▴' : details.length ? '세부 정보 ' + details.length + '개 ▾' : '전체 보기 ▾'}</span>}
     </>;

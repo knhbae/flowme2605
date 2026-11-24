@@ -22,7 +22,7 @@ export const NOTE_INDENT = '    ';
 /** Field names written for each detail key (the "이름" of "이름: 값"). */
 export const FIELD_NAMES: Record<FlowFieldKey, string> = {
   time: '시각', due: '마감', repeat: '반복', alarm: '알림', place: '장소', note: '메모', color: '색', priority: '중요도',
-  tz: '시간대', cost: '비용', prep: '준비물', duration: '걸리는 시간', check: '확인 목록',
+  tz: '시간대', cost: '비용', prep: '준비물', duration: '걸리는 시간', check: '확인 목록', goal: '목표',
 };
 
 export function normalizeText(text: string): string {
