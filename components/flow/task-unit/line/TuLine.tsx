@@ -101,7 +101,10 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
     void store.putFolder(op.id, op.row.title, op.row.sort_key);
   }
   const keys = useLineKeys({id, store, field, place,
-    split: (parts, caret, entry) => { if (field.current) actions.split(id, field.current, parts, caret, place(), entry, preview ? v21.current?.nextKind() : undefined); },
+    split: (parts, caret, entry) => {
+      if (!field.current || (preview && v21.current?.memoSplit(parts))) return;
+      actions.split(id, field.current, parts, caret, place(), entry, preview ? v21.current?.nextKind() : undefined);
+    },
     back: entry => { if (field.current) { v21.current?.off(); actions.back(id, field.current, entry); } },
     finish: entry => { if (field.current) actions.finish(id, field.current, entry); },
     limit: () => setTitleLimited(true),
@@ -169,6 +172,8 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
     if (editing.current) end();
     const task = store.getTask(id);
     if (!task) { // nothing was typed yet: just open the write line at the chosen place
+      // A folder made for it here is made now (Codex P2: otherwise its tasks would point to a folder that never came).
+      if (newFolder) void store.commitOps([newFolder]).catch(() => {});
       override.current = next; restoreFocus(); begin(); return;
     }
     // end() saved the final text to this id (endEdit); the move below is queued after it.
@@ -215,6 +220,8 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
     restoreFocus();
   }
   function openProperty(sheet:PropertySheet){
+    // 줄 쓰기 v2.1: on the preview board the time before the title opens the 날짜 panel (Codex P3).
+    if (preview && v21.current) { restoreFocus(); begin(); v21.current.openDate(); return; }
     restoreFocus();begin();setRequestedSheet(prior=>({sheet,key:prior.key+1}));
   }
   function createFolder(title: string) {

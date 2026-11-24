@@ -6,7 +6,7 @@ import { TuMemoryBackend } from '../server/memory-backend';
 import { createTuStore, type TuActiveStore } from '../store/create-store';
 import { memoryDatabase } from '../store/idb';
 import { detachTask } from './commands';
-import { detachTo, nestTask, nestedPlace, promotedPlace, strayMemoTask, taskToMemo } from './line-kind';
+import { detachTo, memoAppend, nestTask, nestedPlace, promotedPlace, strayMemoTask, taskToMemo } from './line-kind';
 
 // 줄 쓰기 v2.1: → 하위로 · ← 위로 · 메모 change the line being written; these are the commands that follow when it is left.
 const owner = 'line-kind-synthetic', clock = Date.parse('2026-11-24T03:00:00Z'), today = '2026-11-24';
@@ -96,5 +96,24 @@ test('a sub-task given another day leaves its parent as a task on that day, in t
     await s.commitOps(detachTo(s, s.getTask(kid)!, { do_unit: 'day', do_date: '2026-11-25', do_time: null }, today)); await settle(s);
     const row = s.getTask(kid)!;
     assert.deepEqual([row.parent_id, row.folder_id, row.do_unit, row.do_date], [null, folder, 'day', '2026-11-25']);
+  });
+});
+
+test('Codex P1: a memo that would pass 20,000 characters changes nothing; a task\'s own memo moves with its title', async () => {
+  await fixture(async s => {
+    const p = await task(s, '긴 메모 할 일', 'J');
+    await s.commitOps([{ kind: 'task.set', group: 'memo', id: p, opId: 'op-' + newTaskId(), at: clock, base: s.getTask(p)!.seq, value: { memo: '가'.repeat(19_995) } }]);
+    await settle(s);
+    const line = await task(s, '여섯 글자 줄', 'K');
+    assert.throws(() => taskToMemo(s, s.getTask(line), p, '여섯 글자 줄'), /20,000자/);
+    assert.throws(() => memoAppend(s, p, '여섯 글자 줄'), /20,000자/);
+    const q = await task(s, '빨래', 'L');
+    const own = await task(s, '수건', 'M');
+    await s.commitOps([{ kind: 'task.set', group: 'memo', id: own, opId: 'op-' + newTaskId(), at: clock, base: s.getTask(own)!.seq, value: { memo: '흰 것만' } }]);
+    await settle(s);
+    await s.commitOps(taskToMemo(s, s.getTask(own), q, '수건')); await settle(s);
+    assert.equal(s.getTask(q)!.memo, '수건\n흰 것만');
+    await s.commitOps(memoAppend(s, q, '첫 줄\n\n둘째 줄')); await settle(s);
+    assert.equal(s.getTask(q)!.memo, '수건\n흰 것만\n첫 줄\n둘째 줄', 'lines before the caret join as memo lines');
   });
 });

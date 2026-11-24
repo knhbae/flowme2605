@@ -3,12 +3,13 @@
 // follow when the line is left. TuLine loads this lazily, so other accounts do not download it (first load as before).
 // The field stays the same element throughout (Samsung keyboard: Korean composition and the keyboard stay); only the
 // line's kind and look change. Mockup planning/20261117-talk/style-mockup/line-input-v2.html; brief LINE-INPUT-v2-NOTES §8.
-import { useLayoutEffect, useRef, useState, type MutableRefObject, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type MutableRefObject, type RefObject } from 'react';
 import { localToday, weekday } from '../../../../lib/flow/task-unit/compute/dates';
 import { BOARD_LABEL, boardKeys, dateChoiceOn, dateChoices, dateValue, emptyEnter, folderChoices, linePlaceholder, OUT_NOTICE,
   REPEAT_CHOICES, type DateChoice, type LineSlot } from '../../../../lib/flow/task-unit/compute/line-input';
 import { detachTask } from '../../../../lib/flow/task-unit/actions/commands';
-import { nestTask, nestedPlace, promotedPlace, strayMemoTask, taskToMemo } from '../../../../lib/flow/task-unit/actions/line-kind';
+import { detachTo, memoAppend, nestTask, nestedPlace, promotedPlace, strayMemoTask, taskToMemo } from '../../../../lib/flow/task-unit/actions/line-kind';
+import { newOpId } from '../../../../lib/flow/task-unit/model/ids';
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import { compareOrder } from '../../../../lib/flow/task-unit/model/sort-key';
 import type { TuRepeatDraft } from '../../../../lib/flow/task-unit/model/stage3';
@@ -20,7 +21,7 @@ import { fitText } from './auto-height';
 import { DateSheet } from './DateSheet';
 import { FolderSheet } from './FolderSheet';
 import { LineBoard, type BoardItem } from './LineBoard';
-import type { LineActions, StartKind } from './TuLine';
+import { followLine, type LineActions, type StartKind } from './TuLine';
 
 type Kind = { k: 'task' } | { k: 'sub'; parent: string } | { k: 'memo'; parent: string };
 type Panel = 'folder' | 'folder-sheet' | 'date' | 'date-sheet' | 'repeat' | null;
@@ -36,8 +37,36 @@ export type V21Handle = {
   beforeEnd(): boolean;
   /** After the edit closed: a sub-task line joins its parent, a sub-task turned back into a task leaves it. */
   afterEnd(): void;
+  /** Enter in the middle of a memo line, or pasted lines: the lines before join the memo, the rest stays; true when handled. */
+  memoSplit(parts: string[]): boolean;
+  /** The time before the title was tapped: the 날짜 panel opens. */
+  openDate(): void;
 };
-type Keys = { refreshPlace(): void; commitComposition(el: HTMLTextAreaElement): void; currentInput(): { id: string; entry: import('../../../../lib/flow/task-unit/model/store-port').TuJournalEntry } | undefined };
+type Keys = { refreshPlace(): void; commitComposition(el: HTMLTextAreaElement): void; input(el: HTMLTextAreaElement, composing: boolean): void;
+  currentInput(): { id: string; entry: import('../../../../lib/flow/task-unit/model/store-port').TuJournalEntry } | undefined };
+// Codex P2 (24e review): a memo line's kind and parent are kept on this device too, so a line that closes without its
+// edit ending (the page goes away) still goes into the memo when the app opens next. The text itself is in the journal.
+const MEMO_LINE = 'flowme-line-memo/1:';
+function noteMemoLine(id: string, parent: string | null) {
+  try { if (parent) localStorage.setItem(MEMO_LINE + id, JSON.stringify({ parent, at: Date.now() })); else localStorage.removeItem(MEMO_LINE + id); } catch { /* no storage */ }
+}
+const sweptStores = new WeakSet<object>();
+/** Memo lines left as tasks by a page that closed while they were written: they join their task's memo now. */
+function settleMemoLines(store: TuStore, editingId: () => string | null) {
+  let keys: string[] = [];
+  try { keys = Object.keys(localStorage).filter(k => k.startsWith(MEMO_LINE)); } catch { return; }
+  for (const key of keys) {
+    const lineId = key.slice(MEMO_LINE.length);
+    let note: { parent?: string; at?: number } = {};
+    try { note = JSON.parse(localStorage.getItem(key) ?? '{}'); } catch { /* broken note */ }
+    const row = store.getTask(lineId), old = Date.now() - (note.at ?? 0) > 864e5;
+    if (lineId === editingId()) continue;
+    if (!note.parent || !row || row.deleted_at) { if (old || row?.deleted_at || !note.parent) noteMemoLine(lineId, null); continue; }
+    try { const ops = taskToMemo(store, row, note.parent, row.title); if (ops.length) void store.commitOps(ops).catch(() => {}); }
+    catch { /* too long or gone: it stays a task */ }
+    noteMemoLine(lineId, null);
+  }
+}
 export type V21Context = {
   id: string; store: TuStore; row: TuTask | undefined; actions: LineActions; keys: Keys;
   field: RefObject<HTMLTextAreaElement | null>; shell: RefObject<HTMLDivElement | null>; chosenHost: RefObject<HTMLSpanElement | null>;
@@ -81,10 +110,19 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
     else if (now && !now.parent_id) override.current = now;
     else override.current = data.parent_id ? promotedPlace(store, data.parent_id) : null;
     kindRef.current = next; kindOff.current = false; setKindShown(next); setPanel(null);
+    noteMemoLine(id, next.k === 'memo' ? next.parent : null);
     keys.refreshPlace();
     ctx.restoreFocus();
   }
   function reset() { kindRef.current = null; kindOff.current = false; setKindShown(null); setLeft(false); setPanel(null); }
+  useEffect(() => {
+    if (sweptStores.has(store)) return;
+    sweptStores.add(store);
+    const editingId = () => (document.activeElement as HTMLElement | null)?.closest?.('[data-tu-line]')?.getAttribute('data-tu-line') ?? null;
+    settleMemoLines(store, editingId);
+    const later = setTimeout(() => settleMemoLines(store, editingId), 4000); // the journal may still be replaying
+    return () => clearTimeout(later);
+  }, [store]);
   const pendingKind = (): Kind | null => store.readOnly || kindOff.current ? null : kindRef.current ?? (ctx.startKind ? { k: 'memo', parent: ctx.startKind.parent } : null);
 
   handle.current = {
@@ -102,19 +140,44 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
       snack({ text: OUT_NOTICE[step] });
       return true;
     },
-    off() { kindOff.current = true; },
+    off() { kindOff.current = true; noteMemoLine(id, null); },
+    openDate() { setPanel('date'); },
+    memoSplit(parts) {
+      const kind = currentKind(), el = field.current;
+      if (kind.k !== 'memo' || !el || parts.length < 2) return false;
+      // Codex P2: the lines before the caret join the memo; the rest stays in this same line (no task for it).
+      const rest = parts[parts.length - 1];
+      try {
+        const ops = memoAppend(store, kind.parent, parts.slice(0, -1).join('\n'));
+        if (ops.length) void store.commitOps(ops).catch(() => {});
+        el.value = rest;
+      } catch (error) {
+        snack({ text: error instanceof Error ? error.message : '메모에 넣지 못했습니다.' });
+        el.value = parts.join(' ');
+      }
+      el.setSelectionRange(0, 0); fitText(el);
+      queueMicrotask(() => { if (field.current === el) keys.input(el, false); });
+      return true;
+    },
     beforeEnd() {
       const kind = pendingKind(), el = field.current;
       if (kind?.k !== 'memo' || !el) return false;
       keys.commitComposition(el);
-      const text = el.value;
+      const text = el.value, saved = store.getTask(id);
       let ops: TuOp[] = [];
-      try { ops = taskToMemo(store, store.getTask(id), kind.parent, text); }
-      catch (error) { snack({ text: error instanceof Error ? error.message : '메모로 바꾸지 못했습니다.' }); return false; }
+      try { ops = taskToMemo(store, saved, kind.parent, text); }
+      catch (error) { snack({ text: error instanceof Error ? error.message : '메모로 바꾸지 못했습니다.' }); noteMemoLine(id, null); return false; }
       if (!ops.length) return false;
+      noteMemoLine(id, null);
+      let input = keys.currentInput();
+      // Codex P2: a saved task's last title edit is kept as its own change first, so undoing the memo brings it back
+      // with that title.
+      if (saved && !saved.deleted_at && input && saved.title !== text) {
+        void store.commitOps([{ kind: 'task.set', group: 'title', id, opId: newOpId(), at: Date.now(), base: input.entry.base, value: { title: text } }], input).catch(() => {});
+        input = undefined;
+      }
       // The typed input goes with the memo (a save still waiting is cancelled). A first save already running when the
       // line was left cannot be taken back: once saves settle, a task it left for this line goes as well.
-      const input = keys.currentInput();
       const settle = (store as Partial<{ flush(): Promise<void> }>).flush;
       const sweep = () => {
         // Only that save's task: this line's id, the memo text as its title, and the line not being written again.
@@ -130,7 +193,7 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
     },
     afterEnd() {
       const kind = pendingKind();
-      reset();
+      reset(); noteMemoLine(id, null);
       if (!kind || kind.k === 'memo') return;
       const saved = store.getTask(id);
       try {
@@ -155,6 +218,7 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
   }
   const chosenKey = chosen.filter(Boolean).join('\u0000');
   useLayoutEffect(() => {
+    if (k.k === 'memo' && ctx.isEditing() && !kindOff.current) noteMemoLine(id, k.parent);
     const el = field.current, shell = ctx.shell.current, host = ctx.chosenHost.current;
     if (el && el.placeholder !== placeholder) el.placeholder = placeholder;
     if (shell) {
@@ -169,7 +233,22 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
   // ---- the board ----
   function moveTo(when: TuWhen, fromSub: boolean) {
     setPanel(null);
-    // A sub-task given another day leaves its parent as a task on that day (11/17: sub-tasks share the parent's day).
+    // A sub-task given another day leaves its parent as a task on that day (11/17: sub-tasks share the parent's day),
+    // in one change so one 되돌리기 brings it back (Codex P2).
+    const el = field.current, saved = store.getTask(id);
+    if (fromSub && el && saved && !saved.deleted_at) {
+      keys.commitComposition(el);
+      const text = el.value;
+      kindOff.current = true;
+      el.blur(); // the edit closes and saves the text; nothing else follows from it
+      try {
+        const ops = detachTo(store, store.getTask(id) ?? saved, when, localToday());
+        if (ops.length) void store.commitOps(ops).catch(() => {});
+      } catch (error) { snack({ text: error instanceof Error ? error.message : '줄을 옮기지 못했습니다.' }); return; }
+      snack({ text: '다른 날이라 할 일로 뺐어요' });
+      followLine(id, when.do_unit, when.do_date, text);
+      return;
+    }
     if (fromSub) { setKind({ k: 'task' }); snack({ text: '다른 날이라 할 일로 뺐어요' }); }
     ctx.changePlace({ ...ctx.place(), ...when });
   }
