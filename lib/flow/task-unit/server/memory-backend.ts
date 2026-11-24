@@ -89,7 +89,7 @@ function operation(a: Account, op: TuServerOp, batch: TuBatch<TuServerOp>, now: 
       getResolution:id=>{const p=a.ops.get(id);return p?.resolutionEffect?{effect:p.resolutionEffect,undone:p.undone}:undefined;},
       getProgress:id=>{
         const r=a.ops.get(id);
-        return r?.progressEffect && r.device ? {id:r.entity,device:r.device,effect:r.progressEffect,undone:r.undone}:undefined;
+        return r?.progressEffect && r.device ? {id:r.entity,device:r.device,effect:r.progressEffect,undone:r.undone,seq:r.seq}:undefined;
       },
       getMove: id => {
         const r = a.ops.get(id);
@@ -109,7 +109,12 @@ function operation(a: Account, op: TuServerOp, batch: TuBatch<TuServerOp>, now: 
     ...(decision.conflictId ? {conflictId: decision.conflictId} : {}) };
   if (decision.result === 'rejected') return answer;
   if(op.kind==='trash.purge' && !purgeExpired(a,now))answer.result='noop';
-  for(const [i,change] of (decision.s3??[]).entries())a.s3.set(s3Key(change.kind,change.key),{...change.row,seq:i===0 && !decision.row?a.seq:++a.seq});
+  for(const [i,change] of (decision.s3??[]).entries()){
+    const seq=i===0 && !decision.row?a.seq:++a.seq;
+    a.s3.set(s3Key(change.kind,change.key),{...change.row,seq});
+    // The undo reads the row as stored (its seq tells whether anything wrote it since).
+    const entry=decision.s3Effect?.entries[i];if(entry)entry.after={...entry.after,seq};
+  }
   if (decision.row) a.tasks.set(decision.row.id, decision.row);
   const related=decision.ancestors??[];
   if(op.kind==='task.delete'||op.kind==='task.restore'||op.kind==='folder.delete'||op.kind==='folder.restore'||op.kind==='folder.set'){
