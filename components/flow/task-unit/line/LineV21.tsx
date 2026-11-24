@@ -8,7 +8,7 @@ import { localToday, weekday } from '../../../../lib/flow/task-unit/compute/date
 import { BOARD_LABEL, boardKeys, dateChoiceOn, dateChoices, dateValue, emptyEnter, folderChoices, linePlaceholder, OUT_NOTICE,
   REPEAT_CHOICES, type DateChoice, type LineSlot } from '../../../../lib/flow/task-unit/compute/line-input';
 import { detachTask } from '../../../../lib/flow/task-unit/actions/commands';
-import { detachTo, memoLines, nestTask, nestedPlace, promotedPlace, strayMemoTask, taskToMemo } from '../../../../lib/flow/task-unit/actions/line-kind';
+import { detachTo, memoAppend, memoFits, nestTask, nestedPlace, promotedPlace, strayMemoTask, taskToMemo } from '../../../../lib/flow/task-unit/actions/line-kind';
 import { newOpId } from '../../../../lib/flow/task-unit/model/ids';
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import { compareOrder } from '../../../../lib/flow/task-unit/model/sort-key';
@@ -39,6 +39,8 @@ export type V21Handle = {
   afterEnd(): void;
   /** Enter in the middle of a memo line, or pasted lines: the lines before join the memo, the rest stays; true when handled. */
   memoSplit(parts: string[]): boolean;
+  /** Before an edit is taken: a memo line whose text no longer fits the memo above becomes an ordinary task line. */
+  fitMemo(text: string): void;
   /** The time before the title was tapped: the 날짜 panel opens. */
   openDate(): void;
 };
@@ -47,6 +49,8 @@ type Keys = { refreshPlace(): void; commitComposition(el: HTMLTextAreaElement): 
 // Codex P2 (24e review): a memo line's kind and parent are kept on this device too, so a line that closes without its
 // edit ending (the page goes away) still goes into the memo when the app opens next. The text itself is in the journal.
 const MEMO_LINE = 'flowme-line-memo/1:';
+/** Codex P1 (r3·r4): the memo above cannot take this line, so it is written as an ordinary task line. */
+const MEMO_FULL = '메모가 가득 찼어요. 할 일로 씁니다.';
 function noteMemoLine(id: string, parent: string | null) {
   try { if (parent) localStorage.setItem(MEMO_LINE + id, JSON.stringify({ parent, at: Date.now() })); else localStorage.removeItem(MEMO_LINE + id); } catch { /* no storage */ }
 }
@@ -162,19 +166,30 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
       const kind = currentKind(), el = field.current;
       if (kind.k !== 'memo' || !el || parts.length < 2) return false;
       // Codex P2: the lines before the caret join the memo; the rest stays in this same line (no task for it).
-      const plan = memoLines(store, kind.parent, parts);
-      if ('notice' in plan) {
-        // Codex P1 (r3): they do not fit the memo above. Nothing is joined or cut: the line becomes a task line and the
-        // split goes on as Enter on a task line, each line a task of its own, whole.
-        snack({ text: plan.notice });
-        setKind({ k: 'task' });
+      const rest = parts[parts.length - 1];
+      try {
+        const ops = memoAppend(store, kind.parent, parts.slice(0, -1).join('\n'));
+        if (ops.length) void store.commitOps(ops).catch(() => {});
+        el.value = rest;
+      } catch (error) {
+        // Nothing is joined or cut (Codex P1 r3): the lines are split as on a task line.
+        snack({ text: error instanceof Error ? error.message : '메모에 넣지 못했습니다.' });
         return false;
       }
-      if (plan.ops.length) void store.commitOps(plan.ops).catch(() => {});
-      el.value = plan.rest;
       el.setSelectionRange(0, 0); fitText(el);
       queueMicrotask(() => { if (field.current === el) keys.input(el, false); });
       return true;
+    },
+    fitMemo(text) {
+      const kind = currentKind();
+      if (kind.k !== 'memo' || store.readOnly) return;
+      const saved = store.getTask(id);
+      if (memoFits(store, kind.parent, text, saved && !saved.deleted_at ? saved.memo : null)) return;
+      // Codex P1 (r3·r4): it no longer fits the memo above. Before the edit is taken (no journal write here), the line
+      // becomes an ordinary task line, so the split, paste and save that follow are the task line's own.
+      kindRef.current = { k: 'task' }; kindOff.current = false; setKindShown(kindRef.current); setPanel(null);
+      noteMemoLine(id, null);
+      snack({ text: MEMO_FULL });
     },
     beforeEnd() {
       const kind = pendingKind(), el = field.current;
@@ -329,7 +344,12 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
     switch (key) {
       case 'sub': return { key, label: name, onClick: () => { const t = aboveTarget(); if (t) setKind({ k: 'sub', parent: t }); } };
       case 'up': case 'task': return { key, label: name, onClick: () => setKind({ k: 'task' }) };
-      case 'memo': return { key, label: name, onClick: () => { const t = k.k === 'sub' ? k.parent : aboveTarget(); if (t) setKind({ k: 'memo', parent: t }); } };
+      case 'memo': {
+        // Codex P1 (r3·r4): a memo above with no room for this line takes no memo line (메모 가득 찼어요).
+        const t = k.k === 'sub' ? k.parent : aboveTarget(), full = !!t && !memoFits(store, t, field.current?.value ?? '', row && !row.deleted_at ? row.memo : null);
+        return { key, label: name, disabled: full, value: full ? '가득 찼어요' : undefined,
+          onClick: () => { if (t && !full) setKind({ k: 'memo', parent: t }); } };
+      }
       case 'folder': return { key, label: name, value: slot.folder ?? '없음', onClick: () => setPanel('folder') };
       case 'date': return { key, label: name, value: k.k === 'sub' ? '위 할 일과 같이' : dateValue(p, today), onClick: () => setPanel('date') };
       default: return { key, label: name, value: '안 함', onClick: () => setPanel('repeat') };
