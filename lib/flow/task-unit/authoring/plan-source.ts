@@ -47,7 +47,10 @@ export type PlanPage = {
 export type SourceStorage = Pick<Storage, 'getItem' | 'setItem'>;
 const PREFIX = 'flowme-plan-sources/1:';
 const MAX = 50;
+/** A Flow's plan text holds at most this many characters, counted as code points (not UTF-16 units), the same unit as
+ * the server's check (flow-wire, Codex int-20261124e P2). */
 export const PLAN_TEXT_MAX = 20000;
+export const planTextLength = (text: string): number => Array.from(text).length;
 
 export function planSourceKey(deviceId: string): string {
   return PREFIX + deviceId;
@@ -146,13 +149,13 @@ export type PublishPlanFields = { planText: string; page: PlanPage; same: boolea
 
 /**
  * What a publish of `folderId` can add to its draft: the plan text that went in and default page words. null when this
- * device has no source for the folder, or the text is empty or too long for a Flow (20,000).
+ * device has no source for the folder, or the text is empty or too long for a Flow (20,000 code points).
  */
 export function publishPlanFields(storage: SourceStorage | null | undefined, deviceId: string, folderId: string,
   topTitles: readonly string[] | null): PublishPlanFields | null {
   const source = planSourceBox(storage, deviceId).get(folderId);
   if (!source) return null;
   const planText = source.text.replace(/\r\n?/g, '\n');
-  if (!planText.trim() || planText.length > PLAN_TEXT_MAX) return null;
+  if (!planText.trim() || planTextLength(planText) > PLAN_TEXT_MAX) return null;
   return { planText, page: defaultPage(source), same: topTitles === null || sameTitles(source.titles, topTitles), source };
 }
