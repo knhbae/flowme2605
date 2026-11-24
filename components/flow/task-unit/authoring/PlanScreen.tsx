@@ -48,7 +48,8 @@ type Props = {
   onText?: (paste: boolean) => void;
   onCopy: () => void;
   onRemove?: () => void;
-  onInsert: (request: PlanImport) => void;
+  /** request: what goes in; source: the plan text, date and choices it was made from (kept for 공개 later, plan-source.ts). */
+  onInsert: (request: PlanImport, source: WorkingPlan) => void;
   /** A put is in progress (the button waits). */
   inserting?: boolean;
   /** This plan went in: the bottom bar says so and offers 되돌리기 instead of the button. */
@@ -275,7 +276,7 @@ export function PlanScreen(p: Props) {
   const insert = () => {
     const ask = edit ? pastSteps(request, today).length > 0 : needsPutSheet(plan, today);
     if (ask) { p.toast(null); setChoices(NO_CHOICES); setSheet({ type: 'put' }); }
-    else p.onInsert(request);
+    else p.onInsert(request, plan);
   };
   const yearlyNote = view.kind === 'calendar' ? request.lossy.find((l) => l.startsWith('매년')) ?? null : null;
   const n = view.includedCount;
@@ -566,7 +567,7 @@ export function PlanScreen(p: Props) {
       if (applied.text !== plan.text || applied.anchorDate !== plan.anchorDate) {
         p.onChange({ ...plan, text: applied.text, anchorDate: applied.anchorDate, on: [...applied.on], picks: { ...applied.picks } });
       }
-      p.onInsert(request);
+      p.onInsert(request, { ...plan, text: applied.text, anchorDate: applied.anchorDate, on: [...applied.on], picks: { ...applied.picks } });
     };
     return <Sheet title="넣기 전 확인" onClose={() => setSheet(null)}>
       <div className={s.sheetBody} data-plan-put="">

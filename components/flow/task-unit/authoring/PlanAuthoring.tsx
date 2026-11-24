@@ -10,6 +10,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } fro
 import { createPortal } from 'react-dom';
 import { CATEGORIES, featured, indexCatalog, loadCatalog, searchCatalog, type CatalogItem } from '../../../../lib/flow/task-unit/authoring/catalog';
 import { draftBox, isBlankPlanText, newDraftId, type PlanDraft } from '../../../../lib/flow/task-unit/authoring/drafts';
+import { leftNote, planSourceBox } from '../../../../lib/flow/task-unit/authoring/plan-source';
 import { anchorLineFor } from '../../../../lib/flow/task-unit/authoring/plan-doc';
 import { buildPlanView } from '../../../../lib/flow/task-unit/authoring/plan-view';
 import { buildPreviewModel, cardLine } from '../../../../lib/flow/task-unit/authoring/preview/model';
@@ -68,7 +69,7 @@ const PUT_FAILED: Record<string, string> = {
 };
 
 /** After a put the screen shows "할 일 N개 넣었어요 · 되돌리기" in place of the button, one per example or draft. */
-export type PutDone = { key: string; count: number; firstOpId: string };
+export type PutDone = { key: string; count: number; firstOpId: string; folderId: string };
 
 /** PlanPutError's reason, read by shape: importing plan-ops here would put a first-load module in this lazy chunk. */
 function putReason(e: unknown): string | null {
@@ -81,6 +82,7 @@ export default function PlanAuthoring({ store, today, flows, onClose }: { store:
   useCompositionGuard(rootRef);
   const deviceId = store.deviceId;
   const box = useMemo(() => draftBox(safeStorage(), deviceId), [deviceId]);
+  const sources = useMemo(() => planSourceBox(safeStorage(), deviceId), [deviceId]);
   const [stack, setStack] = useState<Screen[]>([{ kind: 'start' }]);
   const [catalog, setCatalog] = useState<CatalogItem[] | null>(null);
   const [catalogFailed, setCatalogFailed] = useState(false);
@@ -220,13 +222,14 @@ export default function PlanAuthoring({ store, today, flows, onClose }: { store:
     try {
       await store.undo({ firstOpId: entry.firstOpId });
       setDoneList(doneRef.current.filter((d) => d !== entry));
+      sources.drop(entry.folderId);
       setToast({ message: '넣은 할 일을 모두 뺐어요.' });
     } catch {
       setToast({ message: '되돌리지 못했어요. 폴더에서 직접 지워 주세요.' });
     }
   };
   // One put per example or draft until it is undone: a second tap cannot run another put whose refusal would hide 되돌리기.
-  const put = async (key: string, request: PlanImport) => {
+  const put = async (key: string, request: PlanImport, source: WorkingPlan, example: CatalogItem | null) => {
     if (puttingRef.current || doneRef.current.some((d) => d.key === key)) return;
     if (!flows || store.readOnly) {
       setToast({ message: store.readOnly ? '지금은 읽기 전용이라 넣을 수 없어요.' : '지금은 넣을 수 없어요. 앱을 다시 열어 주세요.' });
@@ -237,7 +240,12 @@ export default function PlanAuthoring({ store, today, flows, onClose }: { store:
     try {
       const result = await flows.putPlan({ draft: request.draft, choice: request.choice, folderName: request.folderName, today });
       // "N개 넣었어요" counts what went in and shows up (each top task, each repeat with a day), not what was picked.
-      setDoneList([...doneRef.current.filter((d) => d.key !== key), { key, count: result.placed, firstOpId: result.firstOpId }]);
+      setDoneList([...doneRef.current.filter((d) => d.key !== key), { key, count: result.placed, firstOpId: result.firstOpId, folderId: result.folderId }]);
+      // The text that went in, under the new folder: a later 공개 of that folder can send it as planText (plan-source.ts).
+      const omitted = new Set(Object.entries(request.choice.past).filter(([, c]) => c.action === 'omit').map(([id]) => id));
+      sources.keep({ v: 1, folderId: result.folderId, text: source.text, anchorDate: request.choice.anchor, on: [...source.on], picks: { ...source.picks },
+        from: example?.id ?? null, cat: example?.cat ?? null, left: example ? leftNote(example.check) : '',
+        titles: request.draft.steps.filter((st) => request.choice.selected.includes(st.id) && !omitted.has(st.id)).map((st) => st.title), at: Date.now() });
       setToast(null);
     } catch (e) {
       const reason = putReason(e);
@@ -263,11 +271,11 @@ export default function PlanAuthoring({ store, today, flows, onClose }: { store:
     content = item && work ? <PlanScreen key={'ex-' + screen.id} mode="example" example={item} plan={work} today={today}
       onChange={(next) => setExamples((prev) => ({ ...prev, [screen.id]: next }))} onBack={back} toast={showToast}
       onEditExample={() => editExample(screen.id)} onCopy={() => copy(work.text)} inserting={putting}
-      done={doneFor('ex:' + screen.id)} onInsert={(request) => { void put('ex:' + screen.id, request); }} /> : null;
+      done={doneFor('ex:' + screen.id)} onInsert={(request, source) => { void put('ex:' + screen.id, request, source, item); }} /> : null;
   } else if (screen.kind === 'edit' && draft) {
     content = <PlanScreen key={'ed-' + draft.id} mode="edit" plan={draft} today={today} saveState={saveState} onChange={updateDraft}
       onBack={back} toast={showToast} onText={(paste) => push({ kind: 'text', paste })} onCopy={() => copy(draft.text)}
-      onRemove={removeDraft} inserting={putting} done={doneFor('ed:' + draft.id)} onInsert={(request) => { flush(); void put('ed:' + draft.id, request); }} />;
+      onRemove={removeDraft} inserting={putting} done={doneFor('ed:' + draft.id)} onInsert={(request, source) => { flush(); void put('ed:' + draft.id, request, source, catalog?.find((x) => x.id === draft.from) ?? null); }} />;
   } else if (screen.kind === 'text' && draft) {
     content = <TextScreen key={'tx-' + draft.id} text={draft.text} paste={screen.paste} saveState={saveState}
       onChange={(text) => updateDraft({ text, anchorDate: draft.anchorDate, on: draft.on, picks: draft.picks })} onDone={back} />;
