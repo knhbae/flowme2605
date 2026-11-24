@@ -54,3 +54,19 @@ test('above everything: the top choices; a day with only folders', () => {
   assert.equal(waHit(onlyFolders, 105)?.kind, 'top', 'upper half of the first head with nothing above: the top');
   assert.equal(waHit(onlyFolders, 200)?.kind, 'folder-end');
 });
+
+test('rows over the list (above the day\'s own head) are not the top; between the head and the first line is', () => {
+  const withHead: WaLayout = { ...layout, headBottom: 70 };
+  assert.equal(waHit(withHead, 40), null);
+  assert.equal(waHit(withHead, 80)?.kind, 'top');
+});
+
+test('a sub-task\'s memo belongs to it: no band inside it, the band starts below it (Gemini review P2-10)', () => {
+  const memo: WaLayout = { lines: [
+    { id: 'c', parent: null, folder: null, glyphTop: 100, glyphBottom: 124 },
+    { id: 'c1', parent: 'c', folder: null, glyphTop: 140, glyphBottom: 164, contentBottom: 200 },
+    { id: 'c2', parent: 'c', folder: null, glyphTop: 220, glyphBottom: 244 },
+  ], folders: [] };
+  assert.equal(waHit(memo, 180), null, 'inside c1\'s memo');
+  assert.equal(waHit(memo, 210)?.kind, 'sub');
+});

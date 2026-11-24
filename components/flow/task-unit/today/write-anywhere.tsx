@@ -4,11 +4,11 @@
 // a tap on its lines (±4px), so a tap in a gap never brings the keyboard up first; the new line is mounted and focused inside
 // the tap (flushSync); while a popup is open the first tap elsewhere only closes it; the new folder name keeps a Korean
 // composition's Enter and a second Enter out. Preview accounts only (loaded with the today-v4 parts), one click listener on
-// the day list; pointerdown is never stopped (long press, ⋯ drag and swipe keep working), only its focus default for gaps.
+// the day list. Gemini Neon's review of 4085914e (agy-research/review-4085914e, 11/24 23:xx) is answered in the int-h report.
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { createPortal } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
 import { keyBetween } from '../../../../lib/flow/task-unit/model/sort-key';
-import { newFolderId } from '../../../../lib/flow/task-unit/model/ids';
+import { newFolderId, newOpId } from '../../../../lib/flow/task-unit/model/ids';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import { WA_GUIDE, waHit, type WaHit, type WaLayout, type WaLine } from '../../../../lib/flow/task-unit/compute/write-anywhere';
 import { insertLineBelow } from '../line/TuLineList';
@@ -41,20 +41,25 @@ function measure(day: Element): WaLayout {
     lines.push({ id: field.dataset.tuTitle!, parent: place?.dataset.tuParentId || null, folder: place?.dataset.tuFolderId || null,
       glyphTop: g.top, glyphBottom: g.bottom, contentBottom });
   }
-  for (const root of lines) if (!root.parent) for (const sub of lines) if (sub.parent === root.id) root.contentBottom = Math.max(root.contentBottom ?? 0, sub.glyphBottom);
+  // A bundle ends below its last sub-task's memo too (Gemini review P2-10).
+  for (const root of lines) if (!root.parent) for (const sub of lines) if (sub.parent === root.id)
+    root.contentBottom = Math.max(root.contentBottom ?? 0, sub.contentBottom ?? sub.glyphBottom);
   const folders = [...day.querySelectorAll<HTMLElement>('section[data-tu-folder]')].map(section => {
     const r = (section.querySelector('[data-tu-folder-target]') ?? section).getBoundingClientRect();
     return { id: section.dataset.tuFolder!, headTop: r.top, headBottom: r.bottom };
   });
-  return { lines, folders };
+  const head = day.querySelector(':scope > h2');
+  return { lines, folders, headBottom: head?.getBoundingClientRect().bottom };
 }
 
 type Choice = { label: string; run: () => void };
 /**
  * `above`: where it hangs from when there is no room below (a date head's top; else `y`). `anchor`: the date head it
  * belongs to; it follows that head when the list moves (a composition ending elsewhere can shift the list right after).
+ * `hold`: the new folder name is being written — no timer, no closing on a scroll. `pin`: its top, clamped on screen.
  */
-type Pop = { y: number; above?: number; anchor?: HTMLElement; grab?: boolean; side: 'above' | 'below'; plus?: { label: string; run: () => void }; choices?: Choice[]; newFolder?: { day: string } };
+type Pop = { y: number; above?: number; anchor?: HTMLElement; grab?: boolean; hold?: boolean; pin?: number; side: 'above' | 'below';
+  plus?: { label: string; run: () => void }; choices?: Choice[]; newFolder?: { day: string } };
 /** The top choices for a day (date head, start line, above everything), opened by V4Days. */
 export const waTop: { open?: (day: string, anchor: HTMLElement) => void } = {};
 export const GUIDE_KEY = 'flowme-write-anywhere-guide/1';
@@ -83,28 +88,57 @@ export function WriteAnywhere({ store, root, writeNoFolder, onWrite }: {
   const title = (id: string) => folders().find(f => f.id === id)?.title ?? '폴더';
   const dayOf = (el: Element | null) => el?.closest<HTMLElement>('section[data-tu-day]')?.dataset.tuDay ?? null;
   const go = (run: () => void) => { hide(); onWrite?.(); run(); };
-  function noFolder(day: string, anchor: HTMLElement | null) {
-    writeNoFolder('day/' + day, anchor); snack({ text: '폴더 없이 써요' });
+  /**
+   * 폴더 없이 할 일 (§11-3: the no-folder write line at the top): right under the day's last no-folder task when it has one
+   * (the line is written where it stays), else the day's own write line (Gemini review P2-8).
+   */
+  function noFolder(day: string, dayEl: Element | null) {
+    const last = dayEl ? [...measure(dayEl).lines].reverse().find(l => !l.parent && !l.folder)?.id : undefined;
+    if (!last || !insertLineBelow(last)) writeNoFolder('day/' + day, null);
+    snack({ text: '폴더 없이 써요' });
   }
-  function folderChoices(folder: string, after: string | null, day: string): Choice[] {
+  /** A line in `folder` with no task of it to write under (only repeats, or the start line's recent folder). */
+  function folderLine(folder: string, day: string) {
+    pendingFolder.id = folder; pendingFolder.created = false; pendingFolder.opId = ''; pendingFolder.at = Date.now();
+    writeNoFolder('day/' + day, null);
+  }
+  /** [새 폴더]: the name field, mounted and focused inside this tap (the phone keyboard); no timer while it is written. */
+  function toNewFolder(day: string) {
+    clearTimeout(timer.current);
+    flushSync(() => setPop(p => p && { ...p, choices: undefined, plus: undefined, newFolder: { day }, hold: true }));
+    document.querySelector<HTMLInputElement>('[data-wa-new-folder] input')?.focus();
+  }
+  /** The folder of the task written last, for an empty day's start line (the mockup's "최근 폴더"). */
+  function recentFolder(): string | null {
+    const live = new Set(folders().map(f => f.id));
+    let best: { id: string; at: string } | null = null;
+    for (const t of store.getTasks()) {
+      if (t.deleted_at || !t.folder_id || !live.has(t.folder_id)) continue;
+      const at = String((t as { updated_at?: string }).updated_at ?? (t as { created_at?: string }).created_at ?? '');
+      if (!best || at > best.at) best = { id: t.folder_id, at };
+    }
+    return best?.id ?? null;
+  }
+  function folderChoices(folder: string, after: string | null, day: string, dayEl: Element | null): Choice[] {
     return [
-      { label: title(folder) + '에 할 일', run: () => go(() => { if (!after || !insertLineBelow(after)) noFolder(day, null); }) },
-      { label: '새 폴더', run: () => setPop(p => p && { ...p, choices: undefined, newFolder: { day } }) },
-      { label: '폴더 없이 할 일', run: () => go(() => noFolder(day, null)) },
+      { label: title(folder) + '에 할 일', run: () => go(() => { if (!after || !insertLineBelow(after)) folderLine(folder, day); }) },
+      { label: '새 폴더', run: () => toNewFolder(day) },
+      { label: '폴더 없이 할 일', run: () => go(() => noFolder(day, dayEl)) },
     ];
   }
   function topChoices(day: string, dayEl: Element | null): Choice[] {
     const layout = dayEl ? measure(dayEl) : { lines: [], folders: [] };
     const first = layout.folders[0], lastOfFirst = first ? [...layout.lines].reverse().find(l => !l.parent && l.folder === first.id)?.id ?? null : null;
-    const out: Choice[] = [{ label: '폴더 없이 할 일', run: () => go(() => noFolder(day, null)) },
-      { label: '새 폴더', run: () => setPop(p => p && { ...p, choices: undefined, newFolder: { day } }) }];
-    if (first && lastOfFirst) out.push({ label: title(first.id) + '에 할 일', run: () => go(() => { insertLineBelow(lastOfFirst); }) });
+    const out: Choice[] = [{ label: '폴더 없이 할 일', run: () => go(() => noFolder(day, dayEl)) },
+      { label: '새 폴더', run: () => toNewFolder(day) }];
+    if (first) out.push({ label: title(first.id) + '에 할 일', run: () => go(() => { if (!lastOfFirst || !insertLineBelow(lastOfFirst)) folderLine(first.id, day); }) });
+    else { const recent = recentFolder(); if (recent) out.push({ label: title(recent) + '에 할 일', run: () => go(() => folderLine(recent, day)) }); }
     return out;
   }
   function popFor(hit: WaHit, day: string, dayEl: Element): Pop | null {
     if (hit.kind === 'task') return { y: hit.y, side: 'below', plus: { label: '새 할 일', run: () => go(() => { insertLineBelow(hit.after); }) } };
     if (hit.kind === 'sub') return { y: hit.y, side: 'below', plus: { label: '하위 할 일', run: () => go(() => { insertLineBelow(hit.after); }) } };
-    if (hit.kind === 'folder-end') return { y: hit.y, side: 'below', choices: folderChoices(hit.folder, hit.after, day) };
+    if (hit.kind === 'folder-end') return { y: hit.y, side: 'below', choices: folderChoices(hit.folder, hit.after, day, dayEl) };
     if (hit.kind === 'top') return { y: hit.y, side: 'below', choices: topChoices(day, dayEl) };
     return null;
   }
@@ -128,26 +162,34 @@ export function WriteAnywhere({ store, root, writeNoFolder, onWrite }: {
     if (!el) return;
     // Gemini 21:2x: wider folder bands (the bottom inside a folder box, under a bundle's memo) while this is on.
     el.classList.add(s.on);
-    let closing = false, downY = 0, downAt = -1e9;
-    // Gemini 21:2x: a tap outside an open popup only closes it; a tap on a title outside its lines does not focus it (no
-    // keyboard before the gap decides). pointerdown itself goes on (long press, drag, swipe).
+    let closing = false, downY = 0, downAt = -1e9, blocked: HTMLTextAreaElement | null = null;
+    // Gemini 21:2x: a tap outside an open popup only closes it — its pointerdown, touchstart and click go no further (no
+    // focus, long press, swipe or drag under it; Gemini review P1-5). A tap on a title outside its lines does not focus it
+    // and does not start its edit (P1-1); other pointerdowns go on (long press, ⋯ drag, swipe).
     const down = (e: PointerEvent) => {
       // A closing press that brought no click (a drag, a press the browser kept) must not eat the next tap's click.
-      closing = false; downY = e.clientY; downAt = e.timeStamp;
+      closing = false; blocked = null; downY = e.clientY; downAt = e.timeStamp;
       const t = e.target instanceof Element ? e.target : null;
-      if (popRef.current && !t?.closest('[data-wa-pop]')) { closing = true; e.preventDefault(); hide(); return; }
+      if (popRef.current && !t?.closest('[data-wa-pop]')) { closing = true; e.preventDefault(); e.stopPropagation(); hide(); return; }
       const field = t?.closest<HTMLTextAreaElement>('textarea[data-tu-title]');
       if (field && el.contains(field) && field !== document.activeElement && field.dataset.tuBlank !== 'true' && !field.readOnly) {
         const g = glyphBox(field);
-        if (e.clientY < g.top || e.clientY > g.bottom) e.preventDefault();
+        if (e.clientY < g.top || e.clientY > g.bottom) { e.preventDefault(); blocked = field; }
       }
     };
-    const swallow = (e: MouseEvent) => { if (!closing) return; closing = false; e.preventDefault(); e.stopPropagation(); };
+    const touch = (e: TouchEvent) => { if (closing) e.stopPropagation(); };
+    // Esc closes it (keyboards; the line being written keeps its own Esc for the next press).
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape' && popRef.current) { e.preventDefault(); e.stopPropagation(); hide(); } };
+    const swallow = (e: MouseEvent) => { if (!closing) return; closing = false; e.preventDefault(); e.stopImmediatePropagation(); };
     const click = (e: MouseEvent) => {
-      if (e.defaultPrevented || store.readOnly) return;
       const t = e.target instanceof Element ? e.target : null;
-      if (!t || t.closest('button, a, input, select, label, [role="switch"], [data-tu-line-board], [data-wa-pop], [data-v4-detail-page]')) return;
-      if (t instanceof HTMLTextAreaElement && t === document.activeElement) return;
+      // The title kept from focusing is not edited by this click either (its own click handler would start the edit).
+      if (blocked && t && blocked.contains(t)) e.stopPropagation();
+      blocked = null;
+      if (e.defaultPrevented || store.readOnly) return;
+      if (!t || t.closest('button, a, input, select, label, [role="switch"], [data-tu-line-board], [data-wa-pop], [data-wa-guide], [data-v4-detail-page]')) return;
+      // A memo (or any other field) is edited as usual; a title being written stays as it is.
+      if (t instanceof HTMLTextAreaElement && (t === document.activeElement || !t.hasAttribute('data-tu-title'))) return;
       const dayEl = t.closest('section[data-tu-day]'), day = dayOf(t);
       if (!dayEl || !day) return;
       // The finger's own point: a touch click can be moved onto the nearby title (the browser's touch adjustment), which
@@ -159,7 +201,7 @@ export function WriteAnywhere({ store, root, writeNoFolder, onWrite }: {
     };
     const scrolled = () => {
       const p = popRef.current;
-      if (!p) return;
+      if (!p || p.hold) return;
       if (p.anchor?.isConnected) {
         const r = p.anchor.getBoundingClientRect();
         if (r.bottom < 0 || r.top > window.innerHeight) { hide(); return; }
@@ -169,20 +211,34 @@ export function WriteAnywhere({ store, root, writeNoFolder, onWrite }: {
       }
       if (Math.abs(el.scrollTop - openTop.current) > 24) hide();
     };
-    document.addEventListener('pointerdown', down, true);
-    document.addEventListener('click', swallow, true);
+    window.addEventListener('pointerdown', down, true);
+    window.addEventListener('touchstart', touch, { capture: true, passive: true });
+    window.addEventListener('click', swallow, true);
+    window.addEventListener('keydown', key, true);
     el.addEventListener('click', click);
     el.addEventListener('scroll', scrolled, { passive: true });
-    return () => { el.classList.remove(s.on); document.removeEventListener('pointerdown', down, true); document.removeEventListener('click', swallow, true);
-      el.removeEventListener('click', click); el.removeEventListener('scroll', scrolled); };
+    return () => { el.classList.remove(s.on); window.removeEventListener('pointerdown', down, true); window.removeEventListener('touchstart', touch, true);
+      window.removeEventListener('click', swallow, true); window.removeEventListener('keydown', key, true); el.removeEventListener('click', click); el.removeEventListener('scroll', scrolled); };
   }, [root, store]);
-  // No room below (a head at the bottom of the screen, the keyboard up): it opens above instead, before it is painted.
+  // On screen: no room below (a head at the bottom of the screen, the keyboard up) opens it above instead, before it is
+  // painted; above, it never goes past the top. Again when the keyboard comes or goes (Gemini review P2-9).
   const box = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const el = box.current;
-    if (!el || !pop || pop.side !== 'below') return;
-    const vv = window.visualViewport, limit = (vv ? vv.offsetTop + vv.height : window.innerHeight) - 8;
-    if (el.getBoundingClientRect().bottom > limit) setPop(p => p && { ...p, side: 'above', y: p.above ?? p.y });
+    if (!el || !pop) return;
+    const vv = window.visualViewport;
+    const fit = () => {
+      const r = el.getBoundingClientRect(), top = (vv?.offsetTop ?? 0) + 8, limit = (vv ? vv.offsetTop + vv.height : window.innerHeight) - 8;
+      setPop(p => {
+        if (!p) return p;
+        if (p.side === 'below' && r.bottom > limit) return { ...p, side: 'above', y: p.above ?? p.y };
+        if (p.side === 'above' && r.top < top && p.pin === undefined) return { ...p, pin: top };
+        return p;
+      });
+    };
+    fit();
+    vv?.addEventListener('resize', fit); vv?.addEventListener('scroll', fit);
+    return () => { vv?.removeEventListener('resize', fit); vv?.removeEventListener('scroll', fit); };
   }, [pop]);
   // Choices from a date head hold the focus (not a button: a line that just ended takes focus back from body or a button).
   useLayoutEffect(() => {
@@ -191,42 +247,46 @@ export function WriteAnywhere({ store, root, writeNoFolder, onWrite }: {
   }, [pop]);
   if (!pop || typeof document === 'undefined') return null;
   const list = root()?.getBoundingClientRect();
+  const place = pop.pin !== undefined ? { top: pop.pin } : pop.side === 'below' ? { top: pop.y + 3 } : { bottom: window.innerHeight - pop.y + 3 };
   return createPortal(<div className={s.layer} data-wa-pop="">
     <div className={s.line} style={{ top: pop.y - 1, left: (list?.left ?? 0) + 44, right: Math.max(0, window.innerWidth - (list?.right ?? window.innerWidth)) + 44 }} />
-    <div ref={box} tabIndex={-1} className={s.pop} style={{ top: pop.side === 'below' ? pop.y + 3 : undefined, bottom: pop.side === 'above' ? window.innerHeight - pop.y + 3 : undefined,
-      right: Math.max(0, window.innerWidth - (list?.right ?? window.innerWidth)) + 8 }}>
+    <div ref={box} tabIndex={-1} className={s.pop} style={{ ...place, right: Math.max(0, window.innerWidth - (list?.right ?? window.innerWidth)) + 8 }}>
       {pop.plus && <button type="button" className={s.plus} data-wa-plus="" onClick={pop.plus.run}><span aria-hidden="true">+</span>{pop.plus.label}</button>}
       {pop.choices && <div className={s.menu} role="group" aria-label="어디에 쓸까요">{pop.choices.map((c, i) =>
         <button type="button" key={c.label} className={i === 0 ? s.pri : undefined} data-wa-choice={i} onClick={c.run}>{c.label}</button>)}</div>}
-      {pop.newFolder && <NewFolder store={store} day={pop.newFolder.day} done={(folder, created) => {
+      {pop.newFolder && <NewFolder store={store} day={pop.newFolder.day} done={(folder, created, opId) => {
         hide(); onWrite?.();
-        pendingFolder.id = folder; pendingFolder.created = created; pendingFolder.at = Date.now();
+        pendingFolder.id = folder; pendingFolder.created = created; pendingFolder.opId = opId; pendingFolder.at = Date.now();
         writeNoFolder('day/' + pop.newFolder!.day, null);
       }} />}
     </div>
   </div>, document.body);
 }
 
-/** [새 폴더]: its name, then the first task's line in it. Enter in a composition or a second Enter does nothing. */
-function NewFolder({ store, done }: { store: TuStore; day: string; done: (folder: string, created: boolean) => void }) {
+/**
+ * [새 폴더]: its name, then the first task's line in it. The form's own submit (Enter, the keyboard's 완료) makes it, never
+ * a Korean composition's Enter, and only once; the name is read from the field itself (a composition's last syllable can
+ * reach the field just before). Gemini review P1-4.
+ */
+function NewFolder({ store, done }: { store: TuStore; day: string; done: (folder: string, created: boolean, opId: string) => void }) {
   const [name, setName] = useState('');
-  const composing = useRef(false), sent = useRef(false);
+  const field = useRef<HTMLInputElement>(null), composing = useRef(false), sent = useRef(false);
   const submit = () => {
-    const title = name.normalize('NFC').trim().replace(/\s+/g, ' ');
+    const title = (field.current?.value ?? name).normalize('NFC').trim().replace(/\s+/g, ' ');
     if (sent.current || !title || store.readOnly) return;
     sent.current = true;
     const folders = store.getFolders().filter(f => !f.deleted_at);
     const same = folders.find(f => normalizedFolder(f.title) === normalizedFolder(title));
-    if (same) { done(same.id, false); return; }
-    const id = newFolderId(), last = folders.reduce<string | null>((k, f) => k === null || k < f.sort_key ? f.sort_key : k, null);
-    void store.putFolder(id, title, keyBetween(last, null, store.deviceId.slice(-2)) ?? (last || 'U')).catch(() => {});
-    done(id, true);
+    if (same) { done(same.id, false, ''); return; }
+    const id = newFolderId(), opId = newOpId(), last = folders.reduce<string | null>((k, f) => k === null || k < f.sort_key ? f.sort_key : k, null);
+    void store.commitOps([{ kind: 'folder.put', id, opId, at: Date.now(), row: { title, sort_key: keyBetween(last, null, store.deviceId.slice(-2)) ?? (last || 'U') } }]).catch(() => {});
+    done(id, true, opId);
   };
-  return <form className={s.newFolder} data-wa-new-folder="" onSubmit={e => { e.preventDefault(); }}>
-    <input autoFocus aria-label="새 폴더 이름" placeholder="새 폴더 이름" maxLength={100} value={name} enterKeyHint="done"
+  return <form className={s.newFolder} data-wa-new-folder="" onSubmit={e => { e.preventDefault(); if (!composing.current) submit(); }}>
+    <input ref={field} autoFocus aria-label="새 폴더 이름" placeholder="새 폴더 이름" maxLength={100} value={name} enterKeyHint="done"
       onChange={e => { sent.current = false; setName(e.target.value); }}
       onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }}
-      onKeyDown={e => { if (e.key !== 'Enter') return; e.preventDefault(); if (composing.current || e.nativeEvent.isComposing || e.keyCode === 229) return; submit(); }} />
+      onKeyDown={e => { if (e.key === 'Enter' && (composing.current || e.nativeEvent.isComposing || e.keyCode === 229)) e.stopPropagation(); }} />
     <button type="button" onClick={submit} disabled={!name.trim()}>만들기</button>
   </form>;
 }
