@@ -125,11 +125,11 @@ export function taskEditParts(task: FlowTask): { token: string | null; rest: str
   return { token: null, rest: task.text };
 }
 
-function taskBlockEnd(task: FlowTask): number {
+export function taskBlockEnd(task: FlowTask): number {
   return task.notes.reduce((end, note) => Math.max(end, note.lineIndex), task.lineIndex);
 }
 
-function phaseBlockEnd(phase: FlowPhase): number {
+export function phaseBlockEnd(phase: FlowPhase): number {
   let end = phase.notes.reduce((e, n) => Math.max(e, n.lineIndex), phase.lineIndex);
   for (const task of phase.tasks) end = Math.max(end, taskBlockEnd(task));
   return end;
@@ -217,7 +217,7 @@ export function moveTask(text: string, lineIndex: number, direction: -1 | 1): st
 }
 
 /** Where the body (phases and tasks) starts: after the name, the 기준 line and blank lines under them. */
-function headerEnd(doc: FlowTextDoc, lines: readonly string[]): number {
+export function headerEnd(doc: FlowTextDoc, lines: readonly string[]): number {
   let end = -1;
   for (const line of doc.lines) {
     if (line.layer === 'title' || line.layer === 'anchor') end = Math.max(end, line.lineIndex);

@@ -222,3 +222,48 @@
 .putSum { margin: 0; font-size: 1.125rem; font-weight: 700; }
 .putHead { margin: 0; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: .25rem .5rem; font-size: 1rem; font-weight: 700; }
 .putVal { font-size: .8125rem; font-weight: 400; color: var(--a-ink2); }
+
+/* 줄 쓰기 v2.1 (11/24): one's own plan as its lines (mockup line-input-v2.html, flow screen). 단계 줄 with a number,
+   할 일, 하위 할 일 and 메모 indented under their task, the line being written in place, and the shared board
+   (line/LineBoard) above the keyboard, in this screen's colors. */
+.lines {
+  --v4-bg: var(--a-bg); --v4-line: var(--a-line); --v4-field: var(--a-field); --v4-ink: var(--a-ink); --v4-ink2: var(--a-ink2);
+  --v4-acc: var(--a-acc); --v4-onacc: var(--a-onacc); --v4-accbg: var(--a-accbg); --v4-accd: var(--a-accd);
+  display: flex; flex-direction: column;
+}
+.lines .task { padding: .5rem 0; border-bottom: 0; }
+.stageRow { display: flex; align-items: center; gap: .5rem; margin-top: .75rem; padding-bottom: .25rem; border-bottom: 1px solid var(--a-line); }
+.stageRow:first-child { margin-top: 0; }
+.stageRow[data-off="true"] { opacity: .6; }
+.stageBtn { flex: 1; min-width: 0; display: flex; align-items: center; gap: .625rem; padding: .375rem 0; text-align: start; }
+.stageNum { flex: none; width: 26px; height: 26px; border-radius: 50%; border: 2px solid var(--a-acc); color: var(--a-accd); font-size: .8125rem; font-weight: 700; display: grid; place-items: center; line-height: 1; }
+.lineSub, .lineMemo { display: flex; align-items: flex-start; gap: .5rem; width: 100%; padding: .375rem 0 .375rem 1.625rem; text-align: start; }
+.lineSub[data-off="true"], .lineMemo[data-off="true"] { opacity: .6; }
+.lineMemo { color: var(--a-ink2); font-size: .8125rem; }
+.lineMark { flex: none; width: 18px; height: 18px; margin-top: .22rem; border: 2px solid var(--a-line2); border-radius: 50%; }
+.lineSub .lineMark, .writeRow[data-kind="sub"] .lineMark { width: 16px; height: 16px; border-radius: 5px; }
+.lineMemo .lineMark, .writeRow[data-kind="memo"] .lineMark { width: 3px; height: auto; align-self: stretch; margin: .125rem .4375rem; border: 0; border-radius: 2px; background: var(--a-line2); }
+.lineText { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.writeRow { display: flex; align-items: flex-start; gap: .5rem; flex-wrap: wrap; min-height: 44px; padding: .5rem .375rem; margin: .125rem 0; border-radius: 10px; background: var(--a-tint); }
+.writeRow[data-kind="sub"], .writeRow[data-kind="memo"] { padding-left: 1.625rem; }
+.writeRow[data-kind="memo"] { color: var(--a-ink2); }
+.writeRow[data-kind="stage"] { margin-top: .75rem; font-weight: 700; }
+.lineInput { flex: 1 1 10rem; min-width: 0; min-height: 1.5em; margin: 0; padding: 0; border: 0; outline: 0; background: transparent; resize: none; overflow: hidden;
+  font-size: 1rem; line-height: 1.5; field-sizing: content; }
+.writeRow[data-kind="memo"] .lineInput { font-size: .8125rem; }
+.lineInput::placeholder { color: var(--a-ink3); opacity: 1; font-weight: 400; }
+.lineTags { display: flex; flex-wrap: wrap; gap: .25rem; flex-basis: 100%; padding-left: 1.625rem; }
+.lineTag { font-size: .8125rem; color: var(--a-accd); background: var(--a-accbg); border-radius: 6px; padding: 0 .375rem; white-space: nowrap; }
+.addLine { display: flex; align-items: center; gap: .625rem; width: 100%; margin-top: .5rem; padding: .5rem .375rem; color: var(--a-ink2); text-align: start; font-size: 1rem; }
+.addLine span { width: 18px; display: grid; place-items: center; font-weight: 700; color: var(--a-acc); font-size: 1.125rem; }
+.lineSheet { display: flex; flex-direction: column; gap: .5rem; padding: .25rem 0; }
+.lineSheet select, .lineSheet input { min-height: 44px; }
+.writeHere { width: 100%; border-radius: 12px; border: 1.5px dashed var(--a-line2) !important; color: var(--a-accd); font-weight: 700; font-size: 1rem; }
+/* The board sits over this screen's bottom bar while a line is written, and at the bottom on wide screens too. */
+.lines [data-tu-line-board] { z-index: 66; }
+@media (min-width: 700px) {
+  .lines [data-tu-line-board] { inset: auto 0 var(--tu-keyboard-inset, 0px) 0; width: auto; border-block: 1px solid var(--a-line) 0; }
+  .lines [data-tu-line-board] > div { max-width: 37.5rem; margin-inline: auto; }
+}
+/* The line being written is marked by its tinted row; the field's own focus ring (the app's !important one too, as today's line does) would double it. */
+.writeRow .lineInput:focus-visible { outline: none !important; }
