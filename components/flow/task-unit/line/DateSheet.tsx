@@ -1,7 +1,54 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { addDays, endOfMonth, localToday, startOfWeek, weekday } from '../../../../lib/flow/task-unit/compute/dates';
 import type { TuWhen } from '../../../../lib/flow/task-unit/model/types';
 import styles from './PropertyBar.module.css';
+
+export type DateSheetTimeState = { time: string; committed: string; changed: boolean };
+
+export function hasSelectedDay(when: TuWhen | undefined, value: string | null, due = false): value is string {
+  return !due && when?.do_unit === 'day' && !!value;
+}
+export function initTimeState(when?: TuWhen): DateSheetTimeState {
+  const initial = when?.do_time?.slice(0, 5) ?? '';
+  return { time: initial, committed: initial, changed: false };
+}
+export function changeTimeState(state: DateSheetTimeState, next: string): DateSheetTimeState {
+  return { ...state, time: next, changed: true };
+}
+export function commitTimeState(
+  state: DateSheetTimeState,
+  when: TuWhen | undefined,
+  value: string | null,
+  due = false,
+): { state: DateSheetTimeState; commit: { when: TuWhen; timeChanged: true } | null } {
+  if (!hasSelectedDay(when, value, due) || state.time === state.committed) return { state, commit: null };
+  return {
+    state: { time: state.time, committed: state.time, changed: true },
+    commit: { when: { do_unit: 'day', do_date: value, do_time: state.time || null }, timeChanged: true },
+  };
+}
+export function clearTimeState(
+  state: DateSheetTimeState,
+  when: TuWhen | undefined,
+  value: string | null,
+  due = false,
+): { state: DateSheetTimeState; commit: { when: TuWhen; timeChanged: true } | null } {
+  if (!hasSelectedDay(when, value, due)) return { state: { ...state, time: '', changed: true }, commit: null };
+  return {
+    state: { time: '', committed: '', changed: true },
+    commit: { when: { do_unit: 'day', do_date: value, do_time: null }, timeChanged: true },
+  };
+}
+export function pickWhenValue(
+  state: DateSheetTimeState,
+  do_unit: TuWhen['do_unit'],
+  do_date: string | null,
+): { when: TuWhen; timeChanged: boolean } {
+  return {
+    when: { do_unit, do_date, do_time: do_unit === 'day' && state.time ? state.time : null },
+    timeChanged: state.changed,
+  };
+}
 
 export function dayLabel(day: string | null) {
   return day ? Number(day.slice(5, 7)) + '월 ' + Number(day.slice(8)) + '일' : '날짜 없음';
@@ -14,27 +61,61 @@ export function whenLabel(when:TuWhen){
   if(when.do_unit==='year')return day.slice(0,4)+'년 안에';
   return dayLabel(day)+(when.do_time?' '+when.do_time.slice(0,5):'');
 }
-export function DateSheet({value,when,choose,chooseWhen,due=false,startTomorrow=false,maxDay,onAnchor,calendarOpen=false}:{
+export function DateSheet({value,when,choose,chooseWhen,due=false,startTomorrow=false,maxDay,onAnchor,calendarOpen=false,commitTimeOnly=false}:{
   startTomorrow?:boolean;calendarOpen?:boolean;
+  /**
+   * The sheet edits a task's own day (PropertyBar, LineV21, MoveSheet): a time changed alone is saved on that day (blur,
+   * 확인, 시간 없음). Off where the day is still to be chosen (이어 하기 preset to tomorrow, 밀린 일, 폴더 계획 넣기): the time
+   * then waits for a day to be picked, as before.
+   */
+  commitTimeOnly?:boolean;
   value:string|null;maxDay?:string|null;onAnchor?:()=>void;when?:TuWhen;choose?:(day:string|null)=>void;chooseWhen?:(when:TuWhen,timeChanged:boolean)=>void;due?:boolean;
 }){
   const today=localToday(),week=startOfWeek(today);
   const [expanded,setExpanded]=useState(calendarOpen);
   const [month,setMonth]=useState(()=>(value??today).slice(0,7)+'-01');
-  const [time,setTime]=useState(when?.do_time?.slice(0,5)??'');
-  const [timeChanged,setTimeChanged]=useState(false);
+  const [timeState,setTimeState]=useState(()=>initTimeState(when));
+  const timeRef=useRef(timeState);
+  const sheetRef=useRef<HTMLElement>(null);
   const last=endOfMonth(month);
+  const hasDay=commitTimeOnly && hasSelectedDay(when,value,due);
+  const dirty=hasDay && timeState.time!==timeState.committed;
+  function updateTime(next:DateSheetTimeState){timeRef.current=next;setTimeState(next);}
+  function onTimeChange(next:string){updateTime(changeTimeState(timeRef.current,next));}
+  function commitTime(){
+    if(!hasDay)return;
+    const result=commitTimeState(timeRef.current,when,value,due);
+    updateTime(result.state);
+    if(result.commit)chooseWhen?.(result.commit.when,result.commit.timeChanged);
+  }
+  function onTimeBlur(relatedTarget:EventTarget|null){
+    if(typeof Node!=='undefined' && relatedTarget instanceof Node && sheetRef.current?.contains(relatedTarget))return;
+    commitTime();
+  }
+  function clearTime(){
+    if(!hasDay){updateTime({...timeRef.current,time:'',changed:true});return;}
+    const result=clearTimeState(timeRef.current,when,value,due);
+    updateTime(result.state);
+    if(result.commit)chooseWhen?.(result.commit.when,result.commit.timeChanged);
+  }
   function pick(do_unit:TuWhen['do_unit'],do_date:string|null){
     if(do_date&&maxDay&&do_date>maxDay)return;
-    chooseWhen?.({do_unit,do_date,do_time:do_unit==='day' && time?time:null},timeChanged);choose?.(do_date);
+    const picked=pickWhenValue(timeRef.current,do_unit,do_date);
+    chooseWhen?.(picked.when,picked.timeChanged);choose?.(do_date);
   }
-  return <section className={styles.sheet} role="group" aria-label={due?'마감일 고르기':'하는 날 고르기'}>
+  return <section ref={sheetRef} className={styles.sheet} role="group" aria-label={due?'마감일 고르기':'하는 날 고르기'}>
     <div className={styles.week}>{Array.from({length:7},(_,i)=>{
       const offset=startTomorrow?i+1:i;
       const day=addDays(today,offset);
       return <button key={day} type="button" disabled={!!maxDay&&day>maxDay} aria-pressed={day===value && (!when || when.do_unit==='day')} onClick={()=>pick('day',day)}>
         {offset===0?'오늘':offset===1?'내일':['월','화','수','목','금','토','일'][weekday(day)-1]}<small>{Number(day.slice(8))}</small></button>;
     })}</div>
+    {!due && <div>
+      <label>시간 <input type="time" value={timeState.time} onChange={e=>onTimeChange(e.target.value)} onBlur={e=>onTimeBlur(e.relatedTarget)}/></label>
+      {dirty && <button type="button" onMouseDown={e=>e.preventDefault()} onClick={commitTime}>확인</button>}
+      {!!timeState.time && <button type="button" onMouseDown={e=>e.preventDefault()} onClick={clearTime}>시간 없음</button>}
+    </div>}
+    {!due && !hasDay && <p>날짜를 고르면 이 시간으로 저장돼요</p>}
     <div>{!due && <><button type="button" disabled={!!maxDay&&week>maxDay} onClick={()=>pick('week',week)}>이번 주 안에</button>
       <button type="button" disabled={!!maxDay&&addDays(week,7)>maxDay} onClick={()=>pick('week',addDays(week,7))}>다음 주 안에</button></>}
       <button type="button" aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}>달력</button>
@@ -44,7 +125,6 @@ export function DateSheet({value,when,choose,chooseWhen,due=false,startTomorrow=
       <div className={styles.month}><button type="button" aria-label="지난달" onClick={()=>setMonth(addDays(month,-1).slice(0,7)+'-01')}>‹</button>
         <span>{month.slice(0,4)}년 {Number(month.slice(5,7))}월</span>
         <button type="button" aria-label="다음 달" onClick={()=>setMonth(addDays(last,1))}>›</button></div>
-      {!due && <label>시간 <input type="time" value={time} onChange={e=>{setTime(e.target.value);setTimeChanged(true);}}/></label>}
       <div className={styles.calendar}>
         {Array.from({length:weekday(month)-1},(_,i)=><span key={'space'+i}/>)}
         {Array.from({length:Number(last.slice(8))},(_,i)=>{

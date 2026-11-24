@@ -322,7 +322,7 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
       expanded: c.key === 'pick' ? panel === 'date-sheet' : undefined, onClick: () => pickDate(c) })), back('날짜')];
     label = '날짜 고르기';
     if (panel === 'date-sheet') sheet = <>
-      <DateSheet value={sub ? null : p.do_date} when={sub ? undefined : { do_unit: p.do_unit, do_date: p.do_date, do_time: p.do_time ?? null }}
+      <DateSheet commitTimeOnly value={sub ? null : p.do_date} when={sub ? undefined : { do_unit: p.do_unit, do_date: p.do_date, do_time: p.do_time ?? null }}
         maxDay={ctx.maxDay} onAnchor={ctx.onAnchor} chooseWhen={w => moveTo(w, sub)} />
       {!sub && <DateSheet due value={p.due_date ?? null} choose={due => { setPanel(null); ctx.changePlace({ ...ctx.place(), due_date: due }); }} />}</>;
   } else if (panel === 'folder' || panel === 'folder-sheet') {
