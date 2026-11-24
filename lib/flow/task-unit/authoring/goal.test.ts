@@ -13,10 +13,10 @@ import { buildPlanView } from './plan-view';
 import { buildCsv, buildIcs, buildNotionMarkdown, detailLines, visibleTableCols } from './preview/export';
 import { buildPreviewModel, taskGoalLabel } from './preview/model';
 import { planToFlowDraft } from './to-flow-draft';
-import { planPutOps } from '../flow/plan-ops';
+import { planPutOps, stepDuration } from '../flow/plan-ops';
 import { newBatchId, newCmdId, newDeviceId } from '../model/ids';
 import type { TuOp } from '../model/ops';
-import { readGoal } from '../model/task-extra';
+import { readExtra, readGoal } from '../model/task-extra';
 import { isTuOp } from '../model/wire';
 import { TuMemoryBackend } from '../server/memory-backend';
 import { validDraft } from '../server/flow-wire';
@@ -123,4 +123,46 @@ test('put: the goal travels as FlowStep.goal; a repeat stores it on its row, a t
   assert.ok(reply.ok && reply.value && 'results' in reply.value);
   const results = (reply.value as { results: { result: string }[] }).results;
   assert.ok(results.every((r) => r.result === 'applied'), JSON.stringify(results.filter((r) => r.result !== 'applied')));
+});
+
+test('Codex 24g P2: 요일 없는 주 N회 counts the week (goal N회) and 걸리는 시간 travels; days or a "목표:" line keep their own', () => {
+  const plan = ['걷기 계획', '기준 날: 시작하는 날', '', '1~6주차 · 걷기',
+    '  주 3회 걷기', '    걸리는 시간: 30분',
+    '  스트레칭', '    반복: 주 3회 (월·수·금) · 6주',
+    '  주 2회 달리기', '    목표: 한 주에 90분',
+    '  운동화 사기', '    걸리는 시간: 1시간', '    목표: 3회'].join('\n');
+  const view = buildPlanView(plan, { today: TODAY, anchorDate: '2026-11-30', on: [], picks: {} });
+  const tasks = view.phases[0].tasks;
+  // The chip: 이번 주 0/3회 (한 주에 3회); with days each day is a check; a "목표:" line wins; the text is untouched.
+  assert.deepEqual(tasks.map((t) => [t.title, t.goal, taskGoalLabel(t)]), [
+    ['걷기', { target: 3, unit: '회' }, '한 주에 3회'], ['스트레칭', null, null], ['달리기', { target: 90, unit: '분' }, '한 주에 90분'],
+    ['운동화 사기', { target: 3, unit: '회' }, '목표 3회'],
+  ]);
+  assert.ok(!plan.includes('목표: 3회\n') && plan.split('목표:').length === 3, 'no "목표:" line written for the count');
+  const request = planToFlowDraft(view);
+  const steps = request.draft.steps;
+  assert.deepEqual(steps.map((s) => s.goal ?? null), [{ target: 3, unit: '회' }, null, { target: 90, unit: '분' }, { target: 3, unit: '회' }]);
+  assert.equal(stepDuration(steps[0].description), '30분');
+  assert.ok(validDraft(request.draft), 'the server accepts the draft (no new step field)');
+  const { ops } = planPutOps({ tasks: [], folders: [], repeats: [] }, { ...request, today: TODAY });
+  // The repeat: goal 3회 on its row; its memo keeps "걸리는 시간: 30분" (a repeat has no 걸리는 시간 field) for the record sheet.
+  const walk = ops.find((o) => o.kind === 'repeat.put' && o.row.title === '걷기') as Extract<TuOp, { kind: 'repeat.put' }>;
+  assert.deepEqual([walk.row.goal, stepDuration(walk.row.memo)], [{ target: 3, unit: '회' }, '30분']);
+  assert.deepEqual(walk.row.rule, { freq: 'weekly', period_only: true });
+  const stretch = ops.find((o) => o.kind === 'repeat.put' && o.row.title === '스트레칭') as Extract<TuOp, { kind: 'repeat.put' }>;
+  assert.equal(stretch.row.goal ?? null, null);
+  // A task: goal and 걸리는 시간 in own_values (one task.set extra), and the line leaves its memo.
+  const shoes = ops.find((o) => o.kind === 'task.put' && o.row.title === '운동화 사기') as Extract<TuOp, { kind: 'task.put' }>;
+  const extra = ops.filter((o) => o.kind === 'task.set' && o.id === shoes.id) as Extract<TuOp, { kind: 'task.set' }>[];
+  assert.equal(extra.length, 1);
+  assert.deepEqual(readExtra((extra[0].value as { own_values: unknown }).own_values), { duration: '1시간', goal: { target: 3, unit: '회' } });
+  assert.equal(stepDuration(shoes.row.memo), null);
+  // The local server takes every op.
+  const owner = '00000000-0000-4000-8000-000000000001';
+  const db = new TuMemoryBackend([owner], () => Date.parse(TODAY + 'T03:00:00Z'));
+  const reply = db.handle(owner, { kind: 'apply', batch: { schema: 'flowme-tu-batch/1', epoch: 1, cursor: 0, batchId: newBatchId(), deviceId: newDeviceId(), commands: [{ cmdId: newCmdId(), ops }] } });
+  assert.ok(reply.ok && reply.value && 'results' in reply.value);
+  const results = (reply.value as { results: { result: string }[] }).results;
+  assert.ok(results.every((r) => r.result === 'applied'), JSON.stringify(results.filter((r) => r.result !== 'applied')));
+  assert.deepEqual([stepDuration('메모\n걸리는 시간:  45 \n끝'), stepDuration('걸리는 시간:'), stepDuration(null)], ['45', null, null]);
 });

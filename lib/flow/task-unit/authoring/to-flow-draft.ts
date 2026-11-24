@@ -136,7 +136,8 @@ function stepFor(t: ViewTask, phase: ViewPhase | null, source: FlowTask | undefi
         when = { unit: 'week', offset: daysBetween(startOfWeek(base), startOfWeek(w.start)) / 7 };
         repeat = { rule: { freq: 'weekly', period_only: true }, untilOffset: daysBetween(base, w.end), count: null };
         notes.unshift('주 ' + w.count + '회');
-        lossy.push(`"${title}": 요일 없는 주 ${w.count}회 → 매주 안에 한 건 (설명에 "주 ${w.count}회")`);
+        // 기록 종류 v3: the count is the occurrence's goal (이번 주 0/N회, plan-view); the note stays for an app without it.
+        lossy.push(`"${title}": 요일 없는 주 ${w.count}회 → 매주 안에 한 건 (한 주에 ${t.goal ? t.goal.target + t.goal.unit : w.count + '회'})`);
       }
     }
   }
