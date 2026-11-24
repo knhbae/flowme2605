@@ -13,6 +13,8 @@ import {normalizedFolderTitle} from '../model/folders';
 import {newFolderId,newOpId,newRepeatId,newTaskId} from '../model/ids';
 import {nextOccurrence,occurrencesBetween} from '../repeat/engine';
 import {movedSeries} from './moved-series';
+import {isGoal} from '../model/goal';
+import {nextGoal} from '../model/task-extra';
 import {validDraft} from '../server/flow-wire';
 
 /** keep (개발-C, 계획 시작을 이번 주로): steps that stay on the day the plan gives them even when it is already over — the
@@ -64,7 +66,8 @@ export function planPutOps(current:Current,r:PlanPut,at=Date.now(),ids:Ids=defau
       }else if(end!==null&&end<start)end=start;
       const row:TuRepeatDraft={title:step.title,memo:step.description||null,folder_id:folderId,time:step.time,
         checklist:step.subchecks.map(c=>({id:c.id,title:c.title})),rule:rule.rule,start_date:start,
-        ends:end?{kind:'until',date:end}:rule.count?{kind:'count',count:rule.count}:{kind:'none'}};
+        ends:end?{kind:'until',date:end}:rule.count?{kind:'count',count:rule.count}:{kind:'none'},
+        ...(step.goal&&isGoal(step.goal)?{goal:{target:step.goal.target,unit:step.goal.unit}}:{})};
       const id=ids.repeat();ops.push({...head(id),kind:'repeat.put',row});repeats++;
       const schedule={rule:row.rule,start_date:start,ends:row.ends,stopped_on:null,deleted_at:null};
       if(nextOccurrence(schedule,start)!==null)placed++;
@@ -79,6 +82,8 @@ export function planPutOps(current:Current,r:PlanPut,at=Date.now(),ids:Ids=defau
     const unit=date?(wasPast&&!isDone?'day':step.when.unit):'none',rootId=ids.task();
     ops.push({...head(rootId),kind:'task.put',row:{title:step.title,memo:step.description||null,folder_id:folderId,parent_id:null,
       do_unit:unit,do_date:date,do_time:unit==='day'?step.time:null,due_date:dueDate,sort_key:rank(index)}});tasks++;placed++;
+    // 기록 종류 v3: the step's goal in the new task's own_values (task-extra nextGoal), as the edit sheet would set it.
+    if(step.goal&&isGoal(step.goal))ops.push({...head(rootId),kind:'task.set',group:'extra',base:0,value:{own_values:nextGoal(null,step.goal)}});
     if(isDone)done(rootId);
     for(const [n,child] of step.subchecks.entries()){
       const childId=ids.task();

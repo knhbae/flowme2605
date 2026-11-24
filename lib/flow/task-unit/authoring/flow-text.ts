@@ -3,6 +3,7 @@
  * Implements the 1st-wave Korean natural-language timing & structure rules from
  * FLOW-AUTHORING-RETHINK-v2-20261123 (§2–§6).
  */
+import { parseGoal, type Goal } from './goal';
 
 export type ISODate = string;
 
@@ -148,7 +149,7 @@ export type FlowNoteKind = 'caution' | 'bullet' | 'field' | 'text';
 /** v6.2 task details ("세부 정보"): an indented "이름: 값" line with a known name. Unknown names stay 'text' notes. */
 export type FlowFieldKey =
   | 'time' | 'due' | 'repeat' | 'alarm' | 'place' | 'note' | 'color' | 'priority' | 'tz'
-  | 'cost' | 'prep' | 'duration' | 'check';
+  | 'cost' | 'prep' | 'duration' | 'check' | 'goal';
 
 export type FlowNote = {
   lineIndex: number;
@@ -178,6 +179,8 @@ export type FlowTask = {
   weekdays?: IsoWeekday[];
   /** v6.2: weeks written in the 반복 detail ("· 6주"), used when the task's phase has no range. */
   repeatWeeks?: number;
+  /** 기록 종류 v3: the "목표: 8잔" detail (a number and a unit; a period word is read and dropped). */
+  goal?: Goal;
   phaseId: string | null;
   phaseTitle: string | null;
   notes: FlowNote[];
@@ -1417,6 +1420,7 @@ const FIELD_KEYS: Record<string, FlowFieldKey> = {
   준비물: 'prep',
   '걸리는 시간': 'duration', 걸리는시간: 'duration', '소요 시간': 'duration', 소요시간: 'duration',
   '확인 목록': 'check', 확인목록: 'check',
+  목표: 'goal',
 };
 const FIELD_LINE_RE = /^([^:：]{1,12}?)\s*[:：]\s*(.*)$/;
 
@@ -2091,6 +2095,10 @@ export function parseFlowText(
     if (currentTask) {
       currentTask.notes.push(note);
       // v6.2: one repeat setting — "반복: 주 4회 (월·화·목·토) · 6주" under a task reads like the same words on its line.
+      if (note.field?.key === 'goal') {
+        const goal = parseGoal(note.field.value);
+        if (goal) currentTask.goal = goal;
+      }
       if (note.field?.key === 'repeat') {
         const extras = parseRepeatFieldExtras(note.field.value);
         if (extras.weekdays) currentTask.weekdays = extras.weekdays;

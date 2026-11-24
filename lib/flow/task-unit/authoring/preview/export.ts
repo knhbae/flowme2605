@@ -39,6 +39,7 @@ export function detailLines(it: PreviewItem): DetailLine[] {
   field('장소', it.place);
   field('준비물', it.prep);
   field('비용', it.cost);
+  field('목표', it.goalText ?? '');
   field('걸리는 시간', it.duration);
   field('마감', it.due);
   for (const a of it.alarms) field('알림', a);
@@ -350,11 +351,11 @@ export function weekGrid(model: PreviewModel, monday: string = defaultWeek(model
 
 // --- 표 모양 ---------------------------------------------------------------------------------------------------------
 
-export type TableColKey = 'phase' | 'title' | 'date' | 'time' | 'place' | 'prep' | 'cost' | 'memo';
+export type TableColKey = 'phase' | 'title' | 'date' | 'time' | 'goal' | 'place' | 'prep' | 'cost' | 'memo';
 
 export const TABLE_COLS: readonly { key: TableColKey; label: string }[] = [
   { key: 'phase', label: '단계' }, { key: 'title', label: '할 일' }, { key: 'date', label: '날짜' }, { key: 'time', label: '시각' },
-  { key: 'place', label: '장소' }, { key: 'prep', label: '준비물' }, { key: 'cost', label: '비용' }, { key: 'memo', label: '메모' },
+  { key: 'goal', label: '목표' }, { key: 'place', label: '장소' }, { key: 'prep', label: '준비물' }, { key: 'cost', label: '비용' }, { key: 'memo', label: '메모' },
 ];
 
 /** A task's cell text for a column; `file` uses the table file's ISO dates. */
@@ -364,6 +365,7 @@ function cellOf(it: PreviewItem, key: TableColKey, file: boolean): string {
     case 'title': return it.title;
     case 'date': return file ? it.dateCsv : it.dateText;
     case 'time': return timeLabel(it);
+    case 'goal': return it.goalText ?? '';
     case 'place': return it.place;
     case 'prep': return it.prep;
     case 'cost': return it.cost;
@@ -622,6 +624,7 @@ export function buildIcs(model: PreviewModel, stampUtc: string): string {
     if (it.place) lines.push('LOCATION:' + icsEscape(it.place));
     const desc: string[] = [];
     if (it.period && it.dateText) desc.push('기간: ' + it.dateText);
+    if (it.goalText) desc.push('목표: ' + it.goalText);
     if (it.prep) desc.push('준비물: ' + it.prep);
     if (it.cost) desc.push('비용: ' + it.cost);
     if (it.duration) desc.push('걸리는 시간: ' + it.duration);

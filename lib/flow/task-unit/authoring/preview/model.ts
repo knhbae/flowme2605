@@ -10,6 +10,7 @@
  */
 import { addDays, daysBetween, isoWeekday, isWholeMonth, shortDate, shortDateWeekday, weekdayName } from '../plan-dates';
 import type { PlanKind } from '../plan-doc';
+import { goalLabel, goalText, type GoalPer } from '../goal';
 import type { PlanView, PlanWhen, ViewTask } from '../plan-view';
 
 export type ClockInfo = { allDay: boolean; startMin: number | null; endMin: number | null; label: string };
@@ -43,6 +44,9 @@ export type PreviewItem = {
   prep: string;
   cost: string;
   duration: string;
+  /** 기록 종류 v3: the chip beside the task ("하루 8잔", "한 번 30분", "한 주에 90분", "목표 300쪽") and the goal itself. */
+  goal: string | null;
+  goalText: string | null;
   due: string;
   alarms: string[];
   cautions: string[];
@@ -155,6 +159,24 @@ export function rangeText(start: string, end: string, kind: PlanKind): string {
 
 const weekdayList = (days: readonly number[]) => [...days].sort((a, b) => a - b).map(weekdayName).join('·');
 
+/**
+ * When a task's goal counts from zero again (v3 brief: the period comes from the repeat): each day for 매일 · 요일 · N일마다
+ * (everyDay for 매일, read "하루"; otherwise "한 번"), each week for 요일 없는 주 N회, else until the task is done.
+ */
+export function goalPerOf(t: Pick<ViewTask, 'when' | 'weekdays'>): { per: GoalPer; everyDay: boolean } {
+  const w = t.when;
+  if (w.kind === 'repeat') return { per: 'day', everyDay: w.pattern === '매일' };
+  if (w.kind === 'weekly') return isWeekAny(t) ? { per: 'week', everyDay: false } : { per: 'day', everyDay: false };
+  return { per: 'task', everyDay: false };
+}
+
+/** The goal chip of a task as shown (the authoring rows, the public page): "하루 8잔" …; null without a goal. */
+export function taskGoalLabel(t: Pick<ViewTask, 'when' | 'weekdays' | 'goal'>): string | null {
+  if (!t.goal) return null;
+  const { per, everyDay } = goalPerOf(t);
+  return goalLabel(t.goal, per, everyDay);
+}
+
 /** v7.8 "주 안에 아무 때나": a 주 N회 task without days. It has no day, so no time of day and no alarm anywhere. */
 export function isWeekAny(t: Pick<ViewTask, 'when' | 'weekdays'>): boolean {
   return t.when.kind === 'weekly' && !(t.weekdays ?? []).slice(0, t.when.count).length;
@@ -226,6 +248,7 @@ function itemOf(t: ViewTask, phaseIndex: number | null, phaseTitle: string, view
     else if (d.key === 'prep') prep.push(v);
     else if (d.key === 'cost') cost.push(v);
     else if (d.key === 'duration') duration.push(v);
+    else if (d.key === 'goal') continue; // the goal has its own chip and line (goal / goalText)
     else if (d.key === 'due') due.push(v);
     else if (d.key === 'alarm') alarms.push(v);
     else if (d.key === 'check') checks.push(v);
@@ -297,7 +320,7 @@ function itemOf(t: ViewTask, phaseIndex: number | null, phaseTitle: string, view
     notes.unshift('시각: ' + time.label);
     time = null;
   }
-  const memoParts = [...notes, ...cautions.map((v) => '주의: ' + v)];
+  const memoParts = [...(t.goal ? ['목표: ' + goalText(t.goal)] : []), ...notes, ...cautions.map((v) => '주의: ' + v)];
   if (checks.length) memoParts.push('확인: ' + checks.join(', '));
   if (duration.length) memoParts.push('걸리는 시간: ' + duration.join(', '));
   if (due.length) memoParts.push('마감: ' + due.join(', '));
@@ -310,6 +333,7 @@ function itemOf(t: ViewTask, phaseIndex: number | null, phaseTitle: string, view
     id: t.id, lineIndex: t.lineIndex, phaseIndex, phaseTitle, title: t.title || t.name, dates, period, repeat, perWeek, rrule,
     dateText, dateCsv, time, place: place.join(', '), prep: prep.join(', '), cost: cost.join(', '), duration: duration.join(', '),
     due: due.join(', '), alarms, cautions, checks, notes, memo: memoParts.join(' / '), dueDate, optional: t.optional,
+    goal: kind === 'none' ? (t.goal ? goalText(t.goal) : null) : taskGoalLabel(t), goalText: t.goal ? goalText(t.goal) : null,
   };
 }
 

@@ -222,3 +222,5 @@
 .putSum { margin: 0; font-size: 1.125rem; font-weight: 700; }
 .putHead { margin: 0; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: .25rem .5rem; font-size: 1rem; font-weight: 700; }
 .putVal { font-size: .8125rem; font-weight: 400; color: var(--a-ink2); }
+/* 기록 종류 v3: the goal beside a task's name ("하루 8잔"). Text, not a button; it never shrinks the name to nothing. */
+.goalChip { flex: none; align-self: center; max-width: 45%; padding: .0625rem .5rem; border-radius: 999px; background: var(--a-accbg); color: var(--a-accd); font-size: .8125rem; font-weight: 700; line-height: 1.5; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

@@ -12,6 +12,7 @@ import {
   type ResolvedTask,
   type ResolvedTaskSchedule,
 } from './flow-text';
+import type { Goal } from './goal';
 import { parsePlan, phaseLineParts, planKindOf, taskEditParts, type PlanKind } from './plan-doc';
 import { addDays, daysBetween, isIsoDate, isoWeekday, nextMonday } from './plan-dates';
 
@@ -59,6 +60,8 @@ export type ViewTask = {
   entries: number;
   details: PlanDetail[];
   repeatValue: string | null;
+  /** 기록 종류 v3: the "목표: 8잔" detail, read (null when there is none or it is not a number and a unit). */
+  goal: Goal | null;
   weekdays: number[] | null;
 };
 
@@ -106,7 +109,7 @@ export type PlanView = {
 
 const FIELD_LABELS: Record<FlowFieldKey, string> = {
   time: '시각', due: '마감', repeat: '반복', alarm: '알림', place: '장소', note: '메모', color: '색', priority: '중요도',
-  tz: '시간대', cost: '비용', prep: '준비물', duration: '걸리는 시간', check: '확인',
+  tz: '시간대', cost: '비용', prep: '준비물', duration: '걸리는 시간', check: '확인', goal: '목표',
 };
 
 export function optionKeyOfTask(task: FlowTask): string {
@@ -354,7 +357,7 @@ export function buildPlanView(text: string, settings: PlanSettings): PlanView {
     return {
       id: task.id, lineIndex: task.lineIndex, title: task.title, name: rest, token,
       optional: !!task.optional, included, optionKey, when, entries: included ? entries : 0,
-      details: detailsOf(task), repeatValue: repeatNote?.field?.value ?? null, weekdays: task.weekdays ?? null,
+      details: detailsOf(task), repeatValue: repeatNote?.field?.value ?? null, weekdays: task.weekdays ?? null, goal: task.goal ?? null,
     };
   };
 
