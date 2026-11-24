@@ -69,7 +69,7 @@ export function RecordSheet({ view, title, onSave, onTimer, onClose, history }: 
   };
   const timerLabel = view.timerStartedAt != null ? (count && view.durationMin ? '■ 멈추고 1' + unit + ' 더하기' : '■ 멈추고 기록')
     : count && view.durationMin ? '▶ ' + view.durationMin + '분 타이머 (걸리는 시간)' : '▶ 시작 (앱을 닫아도 셈)';
-  return <section className={s.sheet} role="dialog" aria-label={title + ' 기록'} data-record-sheet="">
+  return <section className={s.sheet} role="dialog" aria-modal="true" aria-label={title + ' 기록'} data-record-sheet="">
     <header><h2>{title} 기록</h2><button type="button" onClick={onClose}>닫기</button></header>
     <p className={s.sub}>{view.mode === 'pct' ? '진행률' : periodWord(view.period) + '목표 ' + round(view.goal?.target ?? 0) + unit}</p>
     <div className={s.stepper}>

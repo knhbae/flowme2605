@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { isTuOp } from '../../../../../lib/flow/task-unit/model/wire';
 import type { TuDayRecord, TuOccurrence, TuRepeat, TuTask } from '../../../../../lib/flow/task-unit/model/types';
-import { checkOps, durationMinutes, legacyPercent, occurrenceRecordOp, occurrenceView, recordHistory, taskGoalOp, taskPercentOps, taskRecordOp, taskView } from './record-model';
+import { checkOps, durationMinutes, legacyPercent, runningTimer, occurrenceRecordOp, occurrenceView, recordHistory, taskGoalOp, taskPercentOps, taskRecordOp, taskView } from './record-model';
 
 const task = (own: unknown, extra: Partial<TuTask> = {}) => ({ id: 'task-00000000-0000-4000-8000-000000000001', seq: 4, status: 'open', percent: 0,
   own_values: own, title: '물 마시기', ...extra }) as unknown as TuTask;
@@ -67,4 +67,15 @@ test('진행률 keeps its percent and done commands; 체크 clears the percent a
   assert.deepEqual(checkOps(water, 'goal'), []);
   assert.equal(recordHistory([record('2026-11-22', 5), record('2026-11-23', 6), record('2026-11-24', 2)], '2026-11-24', '잔'), '11/23 6잔 · 11/22 5잔');
   for (const op of [...set, ...fill, ...reopen, ...checkOps(water, 'check')]) assert.ok(isTuOp(op), JSON.stringify(op));
+});
+
+test('a running timer stops on the day it started, with the start exactly as saved', () => {
+  const saved = '2026-11-23T14:50:00.000+00:00';
+  assert.deepEqual(runningTimer([record('2026-11-23', 10, saved), record('2026-11-24', null)], '2026-11-24'), { day: '2026-11-23', startedAt: saved });
+  assert.equal(runningTimer([record('2026-11-24', 3)], '2026-11-24'), null);
+  const walk = task({ goal: { target: 30, unit: '분' } });
+  const view = taskView(walk, [record('2026-11-23', 10, saved)], '2026-11-24');
+  assert.equal(view.timerStartedAt, Date.parse(saved));
+  const stop = taskRecordOp(walk, 4, '2026-11-23', view, { kind: 'timer-stop', from: saved, at: '2026-11-23T15:10:00.000Z' }) as Record<string, unknown>;
+  assert.deepEqual([stop.day, stop.started, stop.add], ['2026-11-23', { from: saved, to: null }, 20]);
 });

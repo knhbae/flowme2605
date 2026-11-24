@@ -13,7 +13,7 @@ import type { TuStore } from '../../../../../lib/flow/task-unit/model/store-port
 import type { TuTask } from '../../../../../lib/flow/task-unit/model/types';
 import { snack } from '../preview-context';
 import { GoalEditor, RecordChip, RecordRing, RecordSheet, SuggestChip } from './RecordParts';
-import { occurrenceRecordOp, occurrenceView, projected, recordHistory, checkOps, taskGoalOp, taskPercentOps, taskRecordOp, taskView, type RecordChange } from './record-model';
+import { occurrenceRecordOp, occurrenceView, projected, recordHistory, checkOps, runningTimer, taskGoalOp, taskPercentOps, taskRecordOp, taskView, type RecordChange } from './record-model';
 import s from './record.module.css';
 
 /** Re-reads on any store change (a day record can change without the task row changing). */
@@ -25,10 +25,10 @@ const viewOf = (store: TuStore, task: TuTask) => taskView(task, store.getDayReco
 
 
 /** Writes one change to a task, then the notice with 되돌리기. */
-function writeTask(store: TuStore, id: string, change: RecordChange, notice?: string) {
+function writeTask(store: TuStore, id: string, change: RecordChange, notice?: string, onDay?: string) {
   const task = store.getTask(id);
   if (!task || store.readOnly) return;
-  const view = viewOf(store, task), day = localToday();
+  const view = viewOf(store, task), day = onDay ?? localToday();
   const ops: TuOp[] = view.mode === 'pct' ? taskPercentOps(task, view, projected(view, change), day) : [taskRecordOp(task, task.seq, day, view, change)];
   if (!ops.length) return;
   void store.commitOps(ops).then(() => { if (notice) snack({ text: notice, undo: 'last' }); }, () => snack({ text: '저장하지 못했어요. 다시 해 주세요.' }));
@@ -55,7 +55,7 @@ function Overlay({ close, children }: { close: () => void; children: ReactNode }
   }, [close]);
   if (typeof document === 'undefined') return null;
   return createPortal(<div className={s.scrim} data-record-scrim="" onClick={close}>
-    <div className={s.panel} role="dialog" aria-modal="true" aria-label="기록" onClick={e => e.stopPropagation()}>{children}</div></div>, document.body);
+    <div className={s.panel} onClick={e => e.stopPropagation()}>{children}</div></div>, document.body);
 }
 
 /** 기록 창 for a task: number, − +, quick values, timer, the earlier days, 여기까지 / 저장. */
@@ -68,7 +68,9 @@ export function RecordSheetFor({ store, id, close }: { store: TuStore; id: strin
   const timer = () => {
     close();
     const at = new Date().toISOString();
-    if (view.timerStartedAt != null) writeTask(store, id, { kind: 'timer-stop', from: new Date(view.timerStartedAt).toISOString(), at }, '타이머를 멈추고 기록했어요');
+    // The stop carries the start exactly as saved, on the day it started (the store adds only when they match).
+    const running = runningTimer(store.getDayRecords(id), localToday());
+    if (running) writeTask(store, id, { kind: 'timer-stop', from: running.startedAt, at }, '타이머를 멈추고 기록했어요', running.day);
     else writeTask(store, id, { kind: 'timer-start', at }, '타이머를 시작했어요 · 앱을 닫아도 세요');
   };
   return <Overlay close={close}><RecordSheet view={view} title={task.title} onSave={save} onTimer={timer} onClose={close}
@@ -194,7 +196,7 @@ export function OccurrenceRecord({ part, store, repeat, day, occurrence, unit, d
   const timer = () => {
     setOpen(false);
     const at = new Date().toISOString();
-    if (view.timerStartedAt != null) write({ kind: 'timer-stop', from: new Date(view.timerStartedAt).toISOString(), at }, '타이머를 멈추고 기록했어요');
+    if (occurrence?.started_at) write({ kind: 'timer-stop', from: occurrence.started_at, at }, '타이머를 멈추고 기록했어요');
     else write({ kind: 'timer-start', at }, '타이머를 시작했어요 · 앱을 닫아도 세요');
   };
   return <>

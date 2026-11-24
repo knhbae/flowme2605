@@ -24,10 +24,18 @@ export function taskView(task: TuTask, records: readonly TuDayRecord[], today: s
   // An older task with a percent and no goal is 진행률 (it was set through the old progress sheet).
   if (!goal) return legacyPercent(task) ? { mode: 'pct', goal: null, amount: task.percent, period: 'task', done } : { mode: 'check', goal: null, amount: 0, period: 'task', done };
   const live = records.filter(r => !r.deleted_at && r.day <= today).sort((a, b) => a.day.localeCompare(b.day));
-  const withAmount = [...live].reverse().find(r => r.amount != null), timer = [...live].reverse().find(r => r.started_at);
+  const withAmount = [...live].reverse().find(r => r.amount != null), timer = runningTimer(records, today);
   const pct = goal.unit === '%';
   return { mode: pct ? 'pct' : 'goal', goal: pct ? null : goal, amount: pct ? task.percent : withAmount?.amount ?? 0, period: 'task', done,
-    durationMin: durationMinutes(readExtra(task.own_values).duration), timerStartedAt: ms(timer?.started_at) };
+    durationMin: durationMinutes(readExtra(task.own_values).duration), timerStartedAt: ms(timer?.startedAt) };
+}
+/**
+ * A task's running timer: the day record holding it and the start exactly as saved. The stop goes to that day (a timer
+ * past midnight counts on the day it started) with that start, which the store matches before adding (two devices stop once).
+ */
+export function runningTimer(records: readonly TuDayRecord[], today: string): { day: string; startedAt: string } | null {
+  const held = records.filter(r => !r.deleted_at && r.day <= today && r.started_at).sort((a, b) => a.day.localeCompare(b.day)).at(-1);
+  return held?.started_at ? { day: held.day, startedAt: held.started_at } : null;
 }
 /** A repeat occurrence's record: 날마다 for a daily or weekday repeat, 한 주마다 for a weekly one without days. */
 export function occurrenceView(repeat: TuRepeat, occurrence: TuOccurrence | undefined, unit: 'day' | 'week' | 'month'): RecordView {
