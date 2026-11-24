@@ -57,6 +57,7 @@ export type Stage3Tables={repeat:TuRepeat;occurrence:TuOccurrence;dayMemo:TuDayM
 export type S3Kind=keyof Stage3Tables;
 export type S3Row=Stage3Tables[S3Kind];
 export type S3Change={kind:S3Kind;key:string;row:S3Row};
-export type S3Effect={id:string;device:string;entries:{kind:S3Kind;key:string;before:S3Row|null;after:S3Row}[]};
+/** A round's entry (Neon review of 17819716) keeps before as the changed fields only, ver, and after as {seq}. */
+export type S3Effect={id:string;device:string;entries:{kind:S3Kind;key:string;before:S3Row|Partial<TuOccurrence>|null;after:S3Row|{seq:number};ver?:number}[]};
 export const occurrenceKey=(id:string,day:string)=>id+'|'+day;
 export const isStage3=(op:{kind:string}):op is Stage3Op=>/^(repeat\.|occ\.|memo\.|settings\.|stage3\.|trash\.)/.test(op.kind);

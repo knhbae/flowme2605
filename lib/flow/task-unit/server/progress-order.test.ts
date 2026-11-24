@@ -316,7 +316,9 @@ test('random order (Codex int-g r4): every undo puts the record back exactly as 
         : pick === 3 ? { end: (['full', 'partial', 'open'] as const)[rnd(3)], percent: rnd(101) } : pick === 4 ? { add: 1 + rnd(2), end: 'full', percent: 100 }
         : pick === 5 ? { amount: rnd(13), end: 'partial' }
         : rec?.started_at ? { add: 5 + rnd(30), started: { from: rec.started_at, to: null } } : { started: { from: null, to: new Date(T0 - 3600000 * (1 + rnd(5))).toISOString() } };
-      const op = put(f, extra, d) as Done['op'];
+      // Client times and bases vary (Neon review of 17819716): an offline device sends an older base, a clock runs behind.
+      const cursor = f.snap().cursor;
+      const op = { ...put(f, extra, d), at: T0 - rnd(60), base: rnd(3) ? cursor : Math.max(0, cursor - 1 - rnd(6)) } as Done['op'];
       const result = f.apply(op, device);
       trail.push(`${i}: ${device} ${d.slice(8)} ${JSON.stringify(extra)} → ${result}`);
       done.push({ op, device, before: pre, after: state(f), result, at: i, undo: false });
@@ -369,7 +371,8 @@ test('random order (Codex int-g r4): every undo puts the round back exactly as i
       const value = pick === 0 ? { status: 'done', done_on: d } : pick === 1 ? { status: 'open' } : pick === 2 ? { status: 'skipped' }
         : pick === 3 ? { memo: '메모 ' + rnd(4) } : pick === 4 ? { amount: rnd(5) } : pick === 5 ? { status: 'done', done_on: d, done_kind: 'partial' } : {};
       const add = pick >= 6 ? 1 + rnd(2) : rnd(4) === 0 ? 1 : 0;
-      const op = occPut(rid, value, add ? { add } : {}, d) as Done['op'];
+      const cursor = f.snap().cursor;
+      const op = { ...occPut(rid, value, add ? { add } : {}, d), at: T0 - rnd(60), base: rnd(3) ? cursor : Math.max(0, cursor - 1 - rnd(6)) } as Done['op'];
       const result = f.apply(op, device);
       trail.push(`${i}: ${device} ${d.slice(8)} ${JSON.stringify(value)}${add ? ' +' + add : ''} → ${result}`);
       done.push({ op, day: d, device, before: pre, after: state(f), result, at: i, undo: false });

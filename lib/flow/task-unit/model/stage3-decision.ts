@@ -5,6 +5,20 @@ import type { S3Change,S3Effect,S3Kind,S3Row,Stage3Op,Stage3Tables,TuDayMemo,TuO
 import { occurrenceKey } from './stage3';
 import { addAmount, goalPercent, meetsGoal, sameValue, timerCap } from './goal';
 import type { TuJsonObject,TuMark } from './types';
+import { rowVersion, withVersion, withoutVersion } from './version';
+
+/**
+ * A receipt entry (기록 종류 v3, Neon review of 17819716 P2-2): a round keeps only the before values of the fields its command
+ * changed, the round's version before it (ver) and the seq it left (after) — never the whole row, whose memo can be 20,000
+ * characters. Other rows keep before and after as they were.
+ */
+function effectEntry(kind:S3Kind,key:string,before:S3Row|null,after:S3Row):S3Effect['entries'][number]{
+  if(kind!=='occurrence')return {kind,key,before,after};
+  if(!before)return {kind,key,before:null,after:{seq:after.seq}};
+  const changed=Object.keys({...before,...after}).filter(k=>k!=='seq'&&k!=='updated_at'&&k!=='created_at'&&
+    !sameValue(Reflect.get(before,k)??null,Reflect.get(after,k)??null));
+  return {kind,key,before:Object.fromEntries(changed.map(k=>[k,Reflect.get(before,k)??null])),ver:rowVersion(before as TuOccurrence),after:{seq:after.seq}};
+}
 
 export type Stage3Context={
   getS3?:<K extends S3Kind>(kind:K,key:string)=>Stage3Tables[K]|undefined;
@@ -43,7 +57,7 @@ export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisi
   const get=ctx.getS3,changes:S3Change[]=[];
   const write=<K extends S3Kind>(kind:K,key:string,row:Stage3Tables[K])=>changes.push({kind,key,row});
   const result=():TuDecision=>({result:'applied',s3:changes,s3Effect:{id:op.id,device:mark.d,entries:changes.map(c=>
-    ({kind:c.kind,key:c.key,before:get?.(c.kind,c.key)??null,after:c.row}))}});
+    effectEntry(c.kind,c.key,get?.(c.kind,c.key)??null,c.row))}});
   const update={seq:mark.s,updated_at:stamp},created={...update,created_at:stamp,deleted_at:null};
   const entity={...created,origin:null,ext:{},delete_batch:null,groups:{change:mark}};
   const reject=(reason:'missing'|'exists'|'date'|'id'|'folder-missing'|'shape'|'undo-missing'|'limit'):TuDecision=>({result:'rejected',reason});
@@ -66,15 +80,18 @@ export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisi
       }
       if('settings' in current || 'settings' in e.after)return reject('undo-missing');
       if(e.kind==='occurrence'){
-        // 기록 종류 v3 (Codex int-g r4, 총괄 11/25): an undo runs only while nobody has changed the round since the command — the
-        // row, its writer (at_ms, device_id) and ext included, is still exactly what the command left — and then puts the round
-        // back exactly as the command found it (writer included, so the command before it can be undone next); a round the
-        // command made goes. Otherwise nothing changes and the undo answers kept-other. The device's own store applies it and
-        // the server's answer settles it.
-        const cur=current as TuOccurrence,before=e.before as TuOccurrence|null,after=e.after as TuOccurrence;
-        const own=(r:object)=>Object.fromEntries(Object.entries(r).filter(([k])=>k!=='seq'&&k!=='updated_at'&&k!=='created_at'));
-        if(!ctx.optimistic && !sameValue(own(cur),own(after)))return {result:'kept-other'};
-        write('occurrence',e.key,before?{...before,...update}:{...cur,deleted_at:stamp,...update});continue;
+        // 기록 종류 v3 (Codex int-g r4, 총괄 11/25; Neon review of 17819716): an undo runs only while nobody has written the round
+        // since the command — its version (seq, or the version an undo put back) is still the one the command left — and then
+        // puts back every field the command changed, its writer (at_ms, device_id) included, and the version the round had, so
+        // the command before it can be undone next; a round the command made goes. Otherwise nothing changes (kept-other).
+        // Receipts from before Neon's review keep whole rows; they read the same way. The device's own store applies it and the
+        // server's answer settles it.
+        const cur=current as TuOccurrence,before=e.before as Partial<TuOccurrence>|null;
+        if(!ctx.optimistic && rowVersion(cur)!==e.after.seq)return {result:'kept-other'};
+        if(!before){write('occurrence',e.key,{...cur,deleted_at:stamp,...update});continue;}
+        const back={...cur,...before,...update} as TuOccurrence;
+        back.ext=withVersion(before.ext??cur.ext,e.ver??rowVersion(before as TuOccurrence),mark.s);
+        write('occurrence',e.key,back);continue;
       }
       const keys=Object.keys(e.after).filter(k=>!systemKeys.has(k) && (!e.before || !same(Reflect.get(e.before,k),Reflect.get(e.after,k))));
       if(!ctx.optimistic && keys.some(k=>!same(Reflect.get(current,k),Reflect.get(e.after,k))))return {result:'kept-other'};
@@ -141,7 +158,7 @@ export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisi
     // change elsewhere the add still lands and that change keeps its ending.
     const additive=op.add!==undefined;
     if(Object.hasOwn(op,'startedFrom') && (existing?.started_at??null)!==op.startedFrom)return {result:'kept-other'};
-    if(existing && existing.seq>op.base && existing.device_id!==mark.d && !item && existing.at_ms>mark.t){
+    if(existing && rowVersion(existing)>op.base && existing.device_id!==mark.d && !item && existing.at_ms>mark.t){
       if(additive){delete patch.status;delete patch.percent;delete patch.done_on;delete patch.done_kind;}
       else if(!writingText.length)return {result:'kept-other'};
       else if(Object.keys(patch).length>writingText.length)return reject('exists');
@@ -149,7 +166,7 @@ export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisi
     const row:TuOccurrence={...created,repeat_id:op.id,day:op.day,status:'open',percent:0,time:old?.time??null,title_snapshot:old?.title??'',
       done_on:null,done_item_ids:[],detached_task_id:null,memo:old?.memo??null,ext:{},...(prev?.deleted_at?{}:prev),...patch,
       at_ms:mark.t,device_id:mark.d,...update,deleted_at:null};
-    row.ext={...row.ext,textMarks};
+    row.ext={...withoutVersion(row.ext),textMarks};
     const goal=old?.goal??null,progress=op.add!==undefined||['amount','started_at','done_kind'].some(k=>Object.hasOwn(patch,k));
     const stops=!!op.startedFrom && patch.started_at===null;
     if(op.add!==undefined)row.amount=addAmount(existing?.amount??null,stops?timerCap(op.add,goal):op.add);

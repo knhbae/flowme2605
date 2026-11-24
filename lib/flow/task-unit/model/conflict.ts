@@ -261,6 +261,9 @@ export function decide(row: TuTask | undefined | null, op: TuOp, deviceId: strin
     return decision;
   }
   if (sameFields(current, value) && (op.kind !== 'task.move' || current.sort_key === op.sort_key)) {
+    // 기록 종류 v3 (Neon review of 17819716, 총괄 11/25): a check with the value the task already has still writes the done mark,
+    // the record version an undo reads, so another device's undo leaves this device's 완료. A resent opId never gets here.
+    if (op.kind === 'task.set' && group === 'done' && !revived) return write('done', {});
     if (!revived) return {result: 'noop'};
     return {result: 'revived', ...revival, ...(op.kind === 'task.move' ? {effect: previousPlacement(current)} : {})};
   }

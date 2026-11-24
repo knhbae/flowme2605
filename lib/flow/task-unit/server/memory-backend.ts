@@ -7,7 +7,7 @@ import { decide, type TuMoveEffect } from '../model/conflict';
 import type { ProgressEffect } from '../model/progress';
 import type { ResolutionEffect } from '../model/resolution';
 import type { TuBatch, TuOpResult, TuRejectReason } from '../model/ops';
-import type { TuConflict, TuDayRecord, TuFolder, TuRows, TuTask } from '../model/types';
+import type { TuConflict, TuDayRecord, TuFolder, TuJsonObject, TuRows, TuTask } from '../model/types';
 import type { TuApplyResult, TuLookupResult, TuOpenResult, TuOpenValue, TuPullResult, TuPullValue, TuRequest } from '../model/wire';
 import type { TuServerOp } from './validate-batch';
 
@@ -111,7 +111,9 @@ function operation(a: Account, op: TuServerOp, batch: TuBatch<TuServerOp>, now: 
   if(op.kind==='trash.purge' && !purgeExpired(a,now))answer.result='noop';
   for(const [i,change] of (decision.s3??[]).entries()){
     const seq=i===0 && !decision.row?a.seq:++a.seq;
-    a.s3.set(s3Key(change.kind,change.key),{...change.row,seq});
+    const ext=(change.row as {ext?:TuJsonObject}).ext,version=ext?.version as {s:number;row:number}|undefined;
+    const row=version && version.row===change.row.seq && seq!==change.row.seq?{...change.row,ext:{...ext,version:{...version,row:seq}}}:change.row;
+    a.s3.set(s3Key(change.kind,change.key),{...row,seq});
     // The undo reads the row as stored (its seq tells whether anything wrote it since).
     const entry=decision.s3Effect?.entries[i];if(entry)entry.after={...entry.after,seq};
   }
@@ -235,7 +237,7 @@ export class TuMemoryBackend {
       operations:[...(a?.ops.values()??[])].sort((x,y)=>x.seq-y.seq||textOrder(x.answer.opId,y.answer.opId)).map(r=>{
         const payload=JSON.parse(r.payload);
         const resolution=r.resolutionEffect;
-        const effect=r.s3Effect?{stage3:r.s3Effect.entries}:resolution?{before:resolution.before,s:resolution.seq,copyId:resolution.copyId??null}
+        const effect=r.s3Effect?{stage3:r.s3Effect.entries,v3:true}:resolution?{before:resolution.before,s:resolution.seq,copyId:resolution.copyId??null}
           :r.progressEffect??r.effect??(r.answer.conflictId?{conflictId:r.answer.conflictId}:null);
         return {op_id:r.answer.opId,cmd_id:r.cmdId,batch_id:r.batchId,epoch:r.epoch,seq:r.seq,device_id:r.device,kind:payload.kind,entity_id:r.entity,payload,
           result:r.answer.result,effect:r.flowOutcome??(r.manualBefore!==undefined?{...effect,manualBefore:r.manualBefore}:r.answer.reason?{reason:r.answer.reason}:r.undoneBy?{...effect,undone_by:r.undoneBy}:effect??null),
