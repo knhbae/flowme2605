@@ -90,6 +90,45 @@ test('Codex 11/24 P1: a save that leaves the keys out keeps them (older editor, 
   assert.deepEqual(Object.keys(pickDraft(base)).sort(),['anchor','authorLabel','source','steps','summary','title']);
 });
 
+test('Codex int-e r3 P2: a 새 판 whose step moved goes without the plan text, so the public page and 넣기 date from the steps it lists',()=>{
+  const {db,run}=fixture();
+  const {editDraftStep,chooseStepUnit,savedDraft,authorCommand}=req('../../../../components/flow/task-unit/flows/Author') as typeof import('../../../../components/flow/task-unit/flows/Author');
+  const folderId=newFolderId();
+  assert.ok(db.handle(author,{kind:'apply',batch:{schema:'flowme-tu-batch/1',epoch:1,cursor:db.flowSnapshot(author).cursor,batchId:newBatchId(),deviceId:newDeviceId(),
+    commands:[{cmdId:newCmdId(),ops:[{kind:'folder.put',id:folderId,opId:newOpId(),at:stamp,row:{title:'입학 준비',sort_key:'A'}}]}]}}).ok);
+  const created=run(author,{kind:'draft.create',draft:{...base,planText:item.text,page},folderId}),flowId=created.flowId!;
+  const owned=run(author,{kind:'flow.publish',flowId,base:created.flows.find(f=>f.id===flowId)!.seq,confirmed:true}).flows.find(f=>f.id===flowId)!;
+  assert.equal(db.publishedFlow(flowId)!.planText,item.text);
+  // 새 판으로 다시 내기 opens pickDraft(published). Words around the steps, or a step moved and moved back, keep the text.
+  const opened=pickDraft(owned.published!),s1=opened.steps[0];
+  assert.equal(savedDraft(opened,{...opened,summary:'소개만 고침',authorLabel:'다른 이름'}).planText,item.text);
+  const moved=editDraftStep(editDraftStep(opened,s1.id,chooseStepUnit(s1,'day')),s1.id,{when:{unit:'day',offset:-88}});
+  assert.equal(savedDraft(opened,editDraftStep(moved,s1.id,{when:s1.when})).planText,item.text,'moved back: the same steps');
+  const reordered={...opened,steps:[Object.fromEntries(Object.entries(s1).reverse()) as typeof s1,...opened.steps.slice(1)]};
+  assert.equal(savedDraft(opened,reordered).planText,item.text,'key order is not a change');
+  // The first step moved to 88일 전: the text (3개월 전) would date it otherwise, so this version goes without it.
+  const sent=authorCommand(folderId,savedDraft(opened,moved),owned);
+  assert.equal(sent.kind,'draft.create');
+  if(sent.kind!=='draft.create')return;
+  assert.deepEqual([sent.draft.planText,sent.draft.page],[null,null]);
+  assert.ok(validDraft(sent.draft));
+  const drafted=run(author,sent);
+  assert.equal(drafted.flows.find(f=>f.id===flowId)!.draft!.planText,undefined,'the publish confirmation shows no plan text');
+  run(author,{kind:'flow.publish',flowId,base:drafted.flows.find(f=>f.id===flowId)!.seq,confirmed:true});
+  const second=db.publishedFlow(flowId)!;
+  assert.equal(second.number,2);
+  assert.ok(!('planText' in second)&&!('page' in second),'the public page lists the steps (PublicFlowPage without planText)');
+  assert.deepEqual(second.steps[0].when,{unit:'day',offset:-88});
+  // 입학식 2027-03-02: the moved task lands 88 days before (Codex saw 12/2, the old text's day).
+  assert.ok(run(taker,{kind:'import.create',flowId,versionId:second.versionId,folderName:'가져온 입학 준비',today,
+    choice:{anchor:'2027-03-02',selected:second.steps.map(s=>s.id),past:{}}}).importId);
+  assert.equal(db.flowSnapshot(taker).tasks.find(t=>!t.deleted_at&&!t.parent_id&&t.title===s1.title)!.do_date,'2026-12-04');
+  // The editor saves through savedDraft (초안 고치기 and 새 판 both) and says so once a step changed.
+  const editor=readFileSync(join(__dirname,'../../../../components/flow/task-unit/flows/Author.tsx'),'utf8');
+  assert.match(editor,/send\(authorCommand\(folderId,savedDraft\(opened,draft\),original\)\)/);
+  assert.match(editor,/\{dropsPlan&&<p data-flow-plan-dropped=""/);
+});
+
 test('wire: plan text and page words are checked like every other field',()=>{
   assert.ok(validDraft({...base,planText:item.text,page}));
   assert.ok(validDraft(base),'both stay optional');
