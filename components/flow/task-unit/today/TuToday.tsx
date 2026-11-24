@@ -2,7 +2,7 @@
 import { useMorningArrival } from '../settings/morning-arrival';
 import type { PushCall } from '../settings/push-client';
 import { useWorkspaceTasks } from '../use-workspace-tasks';
-import { Fragment, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps } from 'react';
+import { Fragment, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type ComponentType } from 'react';
 import { flushSync } from 'react-dom';
 import { addDays, localToday, startOfWeek } from '../../../../lib/flow/task-unit/compute/dates';
 import { blockKey, buildTaskBlocks, extendWindow, todayWindow } from '../../../../lib/flow/task-unit/compute/today-window';
@@ -47,14 +47,15 @@ import v4 from './TuTodayV4.module.css';
 
 // today-v4 (preview accounts only): the day list, 지난 날 보기 and 자세히 render only after the preview check, so they load
 // then; a non-preview account's first load leaves them out (11/24 first-load budget, Codex int-g P2). One chunk for the
-// three keeps the shared webpack runtime (G-02) to one more entry.
+// three keeps the shared webpack runtime (G-02) to one more entry, and one helper for the three wrappers keeps this
+// file's own code small (G-02 counts it too: int-g r3 was 19 B over with three hand-written wrappers).
 const parts = () => import('./v4-parts');
-const V4DaysPart = lazy(() => parts().then(m => ({ default: m.V4Days })));
-const PastDaysPart = lazy(() => parts().then(m => ({ default: m.PastDays })));
-const TaskDetailPart = lazy(() => parts().then(m => ({ default: m.TaskDetail })));
-const V4Days = (p: ComponentProps<typeof import('./V4Days').V4Days>) => <Suspense fallback={null}><V4DaysPart {...p} /></Suspense>;
-const PastDays = (p: ComponentProps<typeof import('./PastDays').PastDays>) => <Suspense fallback={null}><PastDaysPart {...p} /></Suspense>;
-const TaskDetail = (p: ComponentProps<typeof import('./TaskDetail').TaskDetail>) => <Suspense fallback={null}><TaskDetailPart {...p} /></Suspense>;
+type Parts = typeof import('./v4-parts');
+function part<K extends 'V4Days' | 'PastDays' | 'TaskDetail'>(key: K) {
+  const Part = lazy(() => parts().then(m => ({ default: m[key] as ComponentType<object> })));
+  return (p: ComponentProps<Parts[K]>) => <Suspense fallback={null}><Part {...(p as object)} /></Suspense>;
+}
+const V4Days = part('V4Days'), PastDays = part('PastDays'), TaskDetail = part('TaskDetail');
 
 /** today-v4 (V11-3): tasks stopped here today and continued on another day: "↪ 제목 · 40%까지 · 이어서 → 11/24". */
 // 이어 하기 (V11-3) leaves "↪ title N%까지 · 이어서 → where" on the day it stopped: a day, or this/next week, a month, a year.
