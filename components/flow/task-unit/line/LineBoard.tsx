@@ -7,7 +7,6 @@
 // With a physical keyboard (11/24 19:3x, tablet feedback) it is `inline`: one small row right under the line, not pinned
 // over the list, its keys shown on the buttons. From the line Ctrl+. moves onto it; ←→↑↓ move, Enter picks, Esc goes back.
 import { useEffect, useLayoutEffect, useRef, type KeyboardEvent, type ReactNode, type SyntheticEvent } from 'react';
-import { boardColumns, boardRows } from '../../../../lib/flow/task-unit/compute/line-input';
 import { watchReveal } from '../today/reveal';
 import styles from './LineBoard.module.css';
 
@@ -33,13 +32,14 @@ export function LineBoard({ items, label, done, sheet, reveal = true, inline = f
   inline?: boolean; doneHint?: string;
   /** Esc on the board: back to the text. */
   onEscape?: () => void;
-  /** A row above the buttons (자동 완성: up to three earlier titles). */
+  /** A row above the buttons (자동 완성: up to two earlier titles); given even when empty, it keeps its height. */
   chips?: ReactNode;
 }) {
   const bar = useRef<HTMLDivElement>(null);
   /** The board is being used from the keyboard: after a pick changes the cells, focus stays on the board. */
   const byKeys = useRef(false);
-  const rows = inline ? 1 : boardRows(items.length), columns = inline ? items.length + 1 : boardColumns(items.length);
+  // 총괄 11/25: one row of buttons, here too (it scrolls sideways; 완료 stays at the right).
+  const rows = 1, columns = items.length + 1;
   useEffect(() => {
     const el = bar.current, pane = el?.closest<HTMLElement>('[data-tu-pane]');
     if (!el || !pane || inline) return;
@@ -107,12 +107,11 @@ export function LineBoard({ items, label, done, sheet, reveal = true, inline = f
     byKeys.current = false;
     if (event.target instanceof Element && event.target.closest('button') && !event.target.closest('[data-board-sheet]')) event.preventDefault();
   };
-  const grid = rows === 1 || columns !== 3 ? { gridTemplateColumns: 'repeat(' + columns + ', minmax(0, 1fr))' } : undefined;
   return <div ref={bar} className={styles.board + (inline ? ' ' + styles.inline : '')} role="group" aria-label={label} data-tu-line-board=""
     data-rows={rows} data-board-inline={inline ? '' : undefined} onPointerDown={keepFocus} onMouseDown={keepFocus} onKeyDown={keyDown}>
     {sheet && <div className={styles.sheet} data-board-sheet="">{sheet}</div>}
-    {chips && <div className={styles.chips} data-board-chips="">{chips}</div>}
-    <div className={styles.grid + (rows === 1 ? ' ' + styles.one : '')} style={inline ? undefined : grid}>
+    {chips !== undefined && chips !== null && <div className={styles.chips} data-board-chips="">{chips}</div>}
+    <div className={styles.grid + (rows === 1 ? ' ' + styles.one : '')} data-board-row="">
       {items.map(item => <button key={item.key} type="button" data-board-key={item.key} disabled={item.disabled}
         className={styles.cell + (item.back ? ' ' + styles.back : '')} aria-pressed={item.pressed} aria-expanded={item.expanded}
         aria-keyshortcuts={inline && item.hint ? item.hint.replace('Ctrl+', 'Control+').replace('⌘', 'Meta+').replace('⇧Tab', 'Shift+Tab') : undefined}

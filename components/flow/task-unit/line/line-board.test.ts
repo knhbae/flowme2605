@@ -15,17 +15,17 @@ const board = (keys: string[]) => renderToStaticMarkup(React.createElement(LineB
   items: keys.map(key => ({ key, label: BOARD_LABEL[key as keyof typeof BOARD_LABEL] ?? key, value: key === 'date' ? '오늘' : undefined, onClick: noop })) }));
 const cells = (html: string) => [...html.matchAll(/data-board-key="([^"]+)"/g)].map(m => m[1]);
 
-test('줄 쓰기 v2.1 board: 완료 is always last; three choices or fewer make one row, more make two', () => {
+test('줄 쓰기 v2.1 board: 완료 is always last; one row of buttons (it scrolls sideways, 총괄 11/25)', () => {
   const after = board(boardKeys({ kind: 'task', above: true, folder: null }));
   assert.deepEqual(cells(after), ['sub', 'memo', 'folder', 'date', 'repeat', 'more', 'done']);
-  assert.match(after, /data-rows="2"/);
-  assert.match(after, /grid-template-columns:repeat\(4, minmax\(0, 1fr\)\)/, 'seven cells: two rows of four (never a third row)');
+  assert.match(after, /data-rows="1"/);
+  assert.doesNotMatch(after, /grid-template-columns/, 'no grid of rows');
   assert.match(after, /더.보기/);
   assert.match(after, /→ 하위로/);
   assert.match(after, /<small[^>]*>오늘<\/small>/, 'the value sits under its button');
   const sub = board(boardKeys({ kind: 'sub', above: true, folder: null }));
   assert.deepEqual(cells(sub), ['up', 'memo', 'date', 'more', 'done']);
-  assert.match(sub, /data-rows="2"/);
+  assert.match(sub, /data-rows="1"/);
   const memo = board(boardKeys({ kind: 'memo', above: true, folder: null }));
   assert.deepEqual(cells(memo), ['task', 'done']);
   assert.match(memo, /할 일로/);

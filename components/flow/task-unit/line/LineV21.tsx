@@ -402,7 +402,7 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
     if (!ctx.board || panel || k.k === 'memo' || !typed) return [];
     const past = store.getTasks().filter(task => !task.deleted_at && task.id !== id && task.title.trim())
       .map(task => ({ title: task.title, folderId: task.parent_id ? null : task.folder_id, doneOrSeenAt: task.done_on ?? task.do_date ?? task.updated_at.slice(0, 10) }));
-    return suggestTasks(typed, past, { today: localToday(), folderId: p.folder_id ?? null, limit: 3 }).filter(s => s.title.trim() !== typed);
+    return suggestTasks(typed, past, { today: localToday(), folderId: p.folder_id ?? null, limit: 3 }).filter(s => s.title.trim() !== typed).slice(0, 2);
   }, [query, ctx.board, panel, k.k, store, id, p.folder_id]);
   useLayoutEffect(() => {
     if (k.k === 'memo' && ctx.isEditing() && !kindOff.current) noteMemoLine(id, k.parent);
@@ -525,8 +525,10 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
   const hints = physical ? keyHints(isMac()) : null;
   if (hints) items = items.map(item => hints[item.key as keyof typeof hints] ? { ...item, hint: hints[item.key as keyof typeof hints] } : item);
   const folderTitle = (folderId: string | null) => folderId ? store.getFolders().find(f => f.id === folderId && !f.deleted_at)?.title ?? null : null;
-  const chips = suggestions.length && roomy && !panel ? suggestions.map(s => <button type="button" key={s.title} data-line-suggest="" onClick={() => pickSuggestion(s)}>
+  // 총괄 11/25: up to two chips; above the phone keyboard their row stays (empty or not) so the buttons never move.
+  const chipButtons = suggestions.length && roomy && !panel ? suggestions.map(s => <button type="button" key={s.title} data-line-suggest="" onClick={() => pickSuggestion(s)}>
     {s.title}{s.folderId && s.folderId !== p.folder_id && folderTitle(s.folderId) ? <small>{folderTitle(s.folderId)}</small> : null}</button>) : null;
+  const chips = physical ? chipButtons : panel ? null : <>{chipButtons}</>;
   return <LineBoard items={items} label={label} sheet={sheet} done={() => field.current?.blur()} inline={physical} doneHint={hints?.done}
     onEscape={() => ctx.restoreFocus()} chips={chips} />;
 }

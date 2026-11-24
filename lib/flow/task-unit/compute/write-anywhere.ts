@@ -66,5 +66,5 @@ export function waHit(layout: WaLayout, y: number): WaHit | null {
   }
   return null;
 }
-/** The first-time guide (Gemini 21:2x wording, chosen by the orchestrator). */
-export const WA_GUIDE = '할 일 사이를 누르면 바로 쓰고, 폴더 끝·사이를 누르면 새 폴더도 고를 수 있어요.';
+/** The first-time guide, one line (Gemini web review of the built screens 11/25, chosen by the orchestrator). */
+export const WA_GUIDE = '할 일 사이를 누르면 그 자리에 바로 써요';

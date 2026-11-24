@@ -43,7 +43,17 @@
 .key { font: inherit; font-size: 11px; font-weight: 600; line-height: 1.4; padding: 0 4px; border-radius: 4px;
   border: 1px solid var(--v4-line, #e5e7eb); color: var(--v4-ink2, #58625f); background: var(--v4-bg, #fff); white-space: nowrap; }
 .inline .name { white-space: nowrap; }
-/* 자동 완성 (11/24): up to three earlier titles above the buttons; one row, it never takes the buttons' place. */
+/* 총괄 11/25 (Gemini web review): above the phone keyboard, two rows at most — the 자동 완성 row, kept at its height even
+   when empty (nothing moves while a syllable is composed), and one row of buttons that scrolls sideways, 완료 held at
+   the right. */
+.board:not(.inline) .grid { display: flex; gap: 6px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: none; }
+.board:not(.inline) .grid::-webkit-scrollbar { display: none; }
+.board:not(.inline) .cell { flex: none; min-width: 76px; }
+.board:not(.inline) .done { position: sticky; inset-inline-end: 0; min-width: 64px; background: var(--v4-bg, var(--flowme-surface, #fff));
+  box-shadow: -10px 0 10px -8px rgb(0 0 0 / 22%); }
+.board:not(.inline) .chips { height: 42px; box-sizing: border-box; overflow: hidden; }
+.board:not(.inline) .chips button { flex: 0 1 auto; max-width: calc(50% - 3px); }
+/* 자동 완성 (11/24): earlier titles above the buttons; one row, it never takes the buttons' place. */
 .chips { display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none; padding-block-end: 6px; }
 .chips button { flex: none; max-width: 70%; min-height: 36px; padding: 0 12px; border: 1px solid var(--v4-line, #eceeed); border-radius: 999px;
   background: var(--v4-bg, #fff); color: var(--v4-ink, #131716); font: inherit; font-size: 13.5px; white-space: nowrap; overflow: hidden;
