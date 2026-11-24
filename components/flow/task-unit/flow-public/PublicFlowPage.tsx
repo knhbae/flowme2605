@@ -1,5 +1,6 @@
 'use client';
-import { useEffect,useRef,useState } from 'react';
+import { Suspense,lazy,useEffect,useRef,useState } from 'react';
+import { flowInfo,keepExamplePut } from '../../../../lib/flow/task-unit/flow/public-examples';
 import type { AlphaAuthConfig } from '../../../../lib/flow/integrated-poc/alpha-auth/config';
 import { localToday } from '../../../../lib/flow/task-unit/compute/dates';
 import { publicCalendarSource,publicMemo,resolveFlowSelection } from '../../../../lib/flow/task-unit/flow/projection';
@@ -52,7 +53,18 @@ export function OutputPreview({format,flow,choice,today,back}:{format:'calendar'
     {result&&<p role="status">{result}</p>}<button type="button" onClick={back}>다른 곳에 넣기</button></section>;
 }
 type Props={flow:FlowPublic;config:AlphaAuthConfig|null;take?:boolean;again?:boolean};
-export function PublicFlowPage({flow,config,take=false,again=false}:Props){
+// 공개 Flow v4.2 (20261124100000): a Flow published with its plan text is shown through the plan engine; every other Flow
+// keeps this page as it was. Loaded only for such a Flow, so the page below does not carry the plan engine.
+const PublicPlanPage=lazy(()=>import('./PublicPlanPage').then(m=>({default:m.PublicPlanPage})));
+const seoulToday=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Seoul',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date());
+export function PublicFlowPage(props:Props){
+  const {flow,config}=props;
+  const [today]=useState(seoulToday);
+  if(!flow.planText)return <ClassicFlowPage {...props}/>;
+  return <Suspense fallback={null}><PublicPlanPage text={flow.planText} info={flowInfo(flow)} config={config} today={today} initialAnchor={null}
+    onPut={async put=>{keepExamplePut(window.localStorage,put,Date.now(),flow.versionId);return 'handoff';}}/></Suspense>;
+}
+function ClassicFlowPage({flow,config,take=false,again=false}:Props){
   const {owner,call}=useFlowAccess(config);
   const [view,setView]=useState<View>('read'),[choice,setChoice]=useState<TakeChoice>(()=>freshChoice(flow));
   const [today,setToday]=useState(''),[storageError,warn]=useState(''),[carried,setCarried]=useState(false);

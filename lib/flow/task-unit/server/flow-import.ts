@@ -8,7 +8,7 @@ import {decide} from '../model/conflict';
 import {normalizedFolderTitle} from '../model/folders';
 import type {TuRepeatRule} from '../model/stage3';
 import type {TuFolder,TuRepeat,TuTask} from '../model/types';
-import {demand,type ImportRow,type Snapshot,type Plan} from './flow-state';
+import {demand,importCopy,type ImportRow,type Snapshot,type Plan} from './flow-state';
 
 type Take={choice:TakeChoice;folderName:string;today:string};
 const rank=(n:number)=>n.toString(36).padStart(8,'0');
@@ -66,7 +66,7 @@ export function createImport(s:Snapshot,p:Plan,flow:FlowPublic,r:Take,stamp:stri
     }
   }
   demand(s.tasks.length+p.rows.tasks.length<=50000&&s.repeats.length+p.rows.repeats.length<=5000,'limit');
-  p.rows.imports.push({id,folder_id:folderId,flow_ref:{flow,undone:false,folderSeq:folder.seq},anchor_date:r.choice.anchor,items,paused_at:null,push_choice:null,
+  p.rows.imports.push({id,folder_id:folderId,flow_ref:{flow:importCopy(flow),undone:false,folderSeq:folder.seq},anchor_date:r.choice.anchor,items,paused_at:null,push_choice:null,
     seq:++p.to,created_at:stamp,updated_at:stamp});
   p.outcome={importId:id,folderId,affected:selected.steps.length};
 }
