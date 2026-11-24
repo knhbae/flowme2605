@@ -182,6 +182,8 @@ function restartable(view: PlanView, today: string): boolean {
 // --- the sheet's numbers and the put ----------------------------------------------------------------------------------
 
 export type PutPreview = {
+  /** The plan as written and shown (before the choices): the rows list its 주 N회 tasks and "N개월 전" phases. */
+  base: PlanView;
   /** The plan as it goes in (choices applied) and its preview. */
   view: PlanView;
   model: PreviewModel;
@@ -212,9 +214,7 @@ export function putPreview(plan: PlanInput, choices: PutChoices, today: string):
   const base = planToFlowDraft(view);
   const past = pastSteps(base, today);
   const mode = pastModeOf(before, choices);
-  const pick = (st: PastStep): PastChoice => mode === 'each' ? choices.pastEach[st.id] ?? { action: 'today' }
-    : mode === 'done' ? { action: 'done' } : mode === 'skip' ? { action: 'omit' } : { action: 'today' };
-  const pastChoice = Object.fromEntries(past.map((st) => [st.id, pick(st)]));
+  const pastChoice = Object.fromEntries(past.map((st) => [st.id, pastChoiceOf(mode, choices, st.id)]));
   const request: PlanImport = { ...base, choice: { ...base.choice, past: pastChoice } };
 
   const model = buildPreviewModel(view, today);
@@ -230,7 +230,7 @@ export function putPreview(plan: PlanInput, choices: PutChoices, today: string):
     calendar += step.repeat ? movedRepeat(request, step.id, day)?.count ?? 1 : 1;
   });
   const changed = applied.text !== plan.text || applied.anchorDate !== plan.anchorDate || (past.length > 0 && mode !== 'today' && mode !== 'restart');
-  return { view, model, request, pastBefore, past, pastMode: mode, tasks, calendar, anchorBefore: plan.anchorDate ?? before.anchorDate,
+  return { base: before, view, model, request, pastBefore, past, pastMode: mode, tasks, calendar, anchorBefore: plan.anchorDate ?? before.anchorDate,
     anchorAfter: applied.anchorDate ?? view.anchorDate, changed };
 }
 
@@ -238,4 +238,30 @@ export function putPreview(plan: PlanInput, choices: PutChoices, today: string):
 export function needsPutSheet(plan: PlanInput, today: string): boolean {
   const view = buildPlanView(plan.text, { today, anchorDate: plan.anchorDate, on: plan.on, picks: plan.picks });
   return weeklyPicks(view).length > 0 || monthPicks(view).length > 0 || pastSteps(planToFlowDraft(view), today).length > 0;
+}
+
+/** What one step already over gets with these choices (the sheet's "할 일마다" row shows it). */
+export function pastChoiceOf(mode: PastMode, choices: PutChoices, id: string): PastChoice {
+  return mode === 'each' ? choices.pastEach[id] ?? { action: 'today' }
+    : mode === 'done' ? { action: 'done' } : mode === 'skip' ? { action: 'omit' } : { action: 'today' };
+}
+
+/** A day picked for a step that is not today..the plan's date (a plan counted back from it): the put waits. */
+export function putBad(pv: PutPreview, choices: PutChoices, today: string): boolean {
+  if (pv.pastMode !== 'each') return false;
+  const limit = pv.request.draft.anchor === 'last' ? pv.request.choice.anchor : null;
+  return pv.pastBefore.some((st) => {
+    const c = pastChoiceOf('each', choices, st.id);
+    return c.action === 'date' && (!c.day || c.day < today || (limit !== null && c.day > limit));
+  });
+}
+
+/** Whether the person changed anything (the sheet says "바꾼 대로 들어가요" instead of "만든 사람이 정한 대로"). */
+export function putChanged(plan: PlanInput, choices: PutChoices, today: string): boolean {
+  return choices.past !== null || applyPutChoices(plan, { ...choices, past: 'today' }, today).text !== plan.text;
+}
+
+/** "할 일 N개 · 달력에 M번" */
+export function putSummary(pv: PutPreview): string {
+  return '할 일 ' + pv.tasks + '개 · 달력에 ' + pv.calendar + '번';
 }

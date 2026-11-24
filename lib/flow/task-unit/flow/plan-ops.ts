@@ -6,12 +6,13 @@
 import type {FlowDraft,TakeChoice} from './types';
 import type {TuOp} from '../model/ops';
 import type {TuFolder,TuTask} from '../model/types';
-import type {TuRepeat,TuRepeatDraft,TuRepeatRule} from '../model/stage3';
+import type {TuRepeat,TuRepeatDraft} from '../model/stage3';
 import {resolveFlowSelection,stepDate} from './projection';
-import {addDays,daysBetween,isTuDate,startOfWeek} from '../compute/dates';
+import {addDays,isTuDate} from '../compute/dates';
 import {normalizedFolderTitle} from '../model/folders';
 import {newFolderId,newOpId,newRepeatId,newTaskId} from '../model/ids';
 import {nextOccurrence,occurrencesBetween} from '../repeat/engine';
+import {movedSeries} from './moved-series';
 import {validDraft} from '../server/flow-wire';
 
 export type PlanPut={draft:FlowDraft;choice:TakeChoice;folderName:string;today:string};
@@ -27,21 +28,9 @@ const defaultIds:Ids={folder:newFolderId,task:newTaskId,repeat:newRepeatId,op:ne
 // Same keys as createImport: folders after the existing ones, steps in plan order.
 const rank=(n:number)=>n.toString(36).padStart(8,'0');
 
-/**
- * A repeat whose first day is over, put on a later day by 오늘로 or 날짜 고르기 (Codex QA int-20261124b P1). It starts that
- * day — a "매주 안에" or "매달 안에" series in the week or month holding it — with its own rule, and keeps its length (6주
- * stays 6주). In a plan counted back from its date (cap) it does not run past that date, or past its own end when that was
- * later. It always keeps its first day on or after the picked one. authoring/to-flow-draft.ts movedRepeat mirrors this for
- * the sheet, which shows that first day; authoring/preview/past-repeat.test.ts checks the two agree.
- */
-export function movedSeries(rule:TuRepeatRule,from:string,until:string|null,day:string,cap:string|null){
-  const start=rule.period_only?(rule.freq==='monthly'?day.slice(0,8)+'01':startOfWeek(day)):day;
-  let end=until===null?null:addDays(start,Math.max(0,daysBetween(from,until)));
-  if(end!==null&&cap!==null&&end>cap)end=cap;
-  const first=nextOccurrence({rule,start_date:start,ends:{kind:'none'},stopped_on:null,deleted_at:null},start);
-  if(end!==null&&first!==null&&end<first)end=first;
-  return {start,end,first};
-}
+// movedSeries lives in ./moved-series (shared with 가져오기, server/flow-import.ts); re-exported here for the authoring
+// screen and its tests. authoring/to-flow-draft.ts movedRepeat mirrors it for the sheet (authoring/preview/past-repeat.test.ts).
+export {movedSeries};
 
 /** The operations for one plan, checked the way createImport checks an import (same folder-name, empty and size rules). */
 export function planPutOps(current:Current,r:PlanPut,at=Date.now(),ids:Ids=defaultIds):{ops:TuOp[]}&PlanPutResult{
