@@ -136,6 +136,21 @@ test('Codex P1 (r3·r4): a memo above with no room takes no memo line — the li
   });
 });
 
+test('Codex r5: the 메모 button and the conversion count the same length (a task\'s own memo with its spaces)', async () => {
+  await fixture(async s => {
+    const setMemo = async (id: string, memo: string) => { await s.commitOps([{ kind: 'task.set', group: 'memo', id, opId: newOpId(), at: clock, base: s.getTask(id)!.seq, value: { memo } }]); await settle(s); };
+    const p = await task(s, '거의 찬 부모', 'J'), line = await task(s, '가', 'K');
+    await setMemo(p, '마'.repeat(19994)); await setMemo(line, '  내용  ');
+    // 19,994 + the new line + "가" + the new line + "  내용  " = 20,003: the button says no, and so does the conversion.
+    assert.equal(memoFits(s, p, '가', s.getTask(line)!.memo), false);
+    assert.throws(() => taskToMemo(s, s.getTask(line), p, '가'), /20,000자/);
+    // Nine characters less and both say yes.
+    await setMemo(p, '마'.repeat(19985));
+    assert.equal(memoFits(s, p, '가', s.getTask(line)!.memo), true);
+    assert.equal(taskToMemo(s, s.getTask(line), p, '가').length, 2);
+  });
+});
+
 test('a sub-task given another day leaves its parent as a task on that day, in the parent\'s folder', async () => {
   await fixture(async s => {
     const folder = 'folder-' + newTaskId().slice(5);

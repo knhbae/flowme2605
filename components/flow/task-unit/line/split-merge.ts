@@ -94,6 +94,16 @@ export function mergePlan(above: TuTask, below: TuTask | undefined, text: string
   if (below) ops.push(deleteOp(below));
   return {ops, join: above.title.length};
 }
+/**
+ * Backspace at the start of a line: what is committed and whether the line goes. A line not saved yet goes only when
+ * its text went into the line above or it was empty. When the merge is refused (it would pass 2,000 characters, or the
+ * line is not plain) nothing is committed and the line stays with its text; only the caret moves up (Codex r5: the 24
+ * characters typed under a 2,000-character title were dropped with the line).
+ */
+export function backPlan(above: TuTask, below: TuTask | undefined, text: string, protectedBelow: boolean) {
+  const plan = mergePlan(above, below, text, protectedBelow);
+  return { ...plan, discard: plan.ops.length > 0 || (!below && !text) };
+}
 
 /** V12-7: the tasks a commit creates (written on a past day they are then marked done on that day). */
 export function createdTaskIds(ops: readonly TuOp[]): string[] {
