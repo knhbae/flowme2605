@@ -3,7 +3,7 @@ import { intervalSchedule,occurrencesBetween } from '../repeat/engine';
 import type { TuDecision,TuDecisionContext } from './conflict';
 import type { S3Change,S3Effect,S3Kind,S3Row,Stage3Op,Stage3Tables,TuDayMemo,TuOccurrence,TuPreferenceRow,TuRepeat,TuRepeatDraft } from './stage3';
 import { occurrenceKey } from './stage3';
-import { addAmount, goalPercent, meetsGoal, sameValue, timerCap, type TuGoal } from './goal';
+import { addAmount, goalPercent, meetsGoal, sameValue, timerCap } from './goal';
 import type { TuJsonObject,TuMark } from './types';
 
 export type Stage3Context={
@@ -15,31 +15,6 @@ const uuid='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const validId=(prefix:string,id:string)=>new RegExp('^'+prefix+'-'+uuid+'$').test(id);
 const same=(a:unknown,b:unknown)=>JSON.stringify(a)===JSON.stringify(b);
 const systemKeys=new Set(['seq','created_at','updated_at','at_ms','device_id','groups']);
-const seoulDay=(t:number)=>new Date(t+9*3600000).toISOString().slice(0,10);
-/**
- * 기록 종류 v3: an occurrence's ending from its number and the repeat's goal (not %): met ends it (full), below opens it again,
- * 여기까지 (partial) stays. Used after an undo that changed the number. Without such a goal the ending is left as it is.
- */
-function endByGoal(row:TuOccurrence,goal:TuGoal|null,t:number,noneIsZero=false){
-  const amount=row.amount??(noneIsZero?0:null);
-  if(goal && goal.unit!=='%' && amount!=null){
-    if(meetsGoal(amount,goal)){row.status='done';row.done_kind='full';}
-    else if(row.status==='done' && row.done_kind!=='partial')row.status='open';
-    if(row.status==='open')row.percent=goalPercent(amount,goal)!;
-  }
-  if(row.status==='done'){row.percent=100;row.done_on=row.done_on??seoulDay(t);}
-  else {row.done_on=null;row.done_kind=null;}
-}
-/**
- * An occurrence's ending (status and what goes with it) and its timer, each with the mark of the last command that set it
- * (ext.endMark, ext.startMark; memo and title have ext.textMarks). An undo puts a group back only while its mark is still
- * the undone command's, whatever the values (Codex int-g r3). Only a command that sets the ending itself takes endMark (a
- * status, 여기까지, a checklist item); an ending the goal gives a number is written without it, since nobody chose it.
- */
-const endingKeys=['status','percent','done_on','done_kind','done_item_ids'];
-const progressKeys=['amount','started_at',...endingKeys];
-const markOf=(r:TuOccurrence|null|undefined,key:string,field?:string)=>{
-  const m=r?.ext?.[key];return field?m && typeof m==='object' && !Array.isArray(m)?(m as TuJsonObject)[field]??null:null:m??null;};
 function undoSettings(before:TuJsonObject,after:TuJsonObject,current:TuJsonObject,optimistic:boolean):TuJsonObject|null{
   const next={...current};
   for(const key of new Set([...Object.keys(before),...Object.keys(after)])){
@@ -91,39 +66,15 @@ export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisi
       }
       if('settings' in current || 'settings' in e.after)return reject('undo-missing');
       if(e.kind==='occurrence'){
-        // 기록 종류 v3 (Codex int-g r2·r3): an undo puts back only what its command wrote, and only while no other command has
-        // written it since, whatever the values: the ending while ext.endMark is still the command's, the timer while
-        // ext.startMark is, memo and title while their textMarks are, other fields while they still hold what it wrote; the
-        // number by the command's own change (exactly back while the round is still the command's); then the goal decides the
-        // ending again. A round the command made goes only if nothing has written it since.
+        // 기록 종류 v3 (Codex int-g r4, 총괄 11/25): an undo runs only while nobody has changed the round since the command — the
+        // row, its writer (at_ms, device_id) and ext included, is still exactly what the command left — and then puts the round
+        // back exactly as the command found it (writer included, so the command before it can be undone next); a round the
+        // command made goes. Otherwise nothing changes and the undo answers kept-other. The device's own store applies it and
+        // the server's answer settles it.
         const cur=current as TuOccurrence,before=e.before as TuOccurrence|null,after=e.after as TuOccurrence;
-        // On the server the marks say who wrote last; the device's own store has no server seq, so it reads the values.
-        const opt=!!ctx.optimistic,own=(r:object)=>Object.fromEntries(Object.entries(r).filter(([k])=>!systemKeys.has(k)&&k!=='ext'));
-        const untouched=opt?sameValue(own(cur),own(after)):cur.seq===after.seq;
-        if(!before && untouched){write('occurrence',e.key,{...cur,deleted_at:stamp,...update});continue;}
-        const base:Record<string,unknown>=before??{status:'open',percent:0,done_on:null,done_item_ids:[],amount:null,started_at:null,done_kind:null};
-        const row:TuOccurrence={...cur,...update,ext:{...cur.ext}};
-        const owns=(key:string,field?:string)=>untouched||(opt?key==='endMark'?endingKeys.every(k=>sameValue(Reflect.get(cur,k)??null,Reflect.get(after,k)??null))
-          :key==='startMark'?sameValue(cur.started_at??null,after.started_at??null):sameValue(Reflect.get(cur,field!)??null,Reflect.get(after,field!)??null)
-          :sameValue(markOf(cur,key,field),markOf(after,key,field)));
-        const changed=(k:string)=>!sameValue(Reflect.get(base,k)??null,Reflect.get(after,k)??null);
-        const marks=row.ext as TuJsonObject;
-        const endingBack=endingKeys.some(changed) && owns('endMark');
-        if(endingBack){for(const k of endingKeys)Reflect.set(row,k,Reflect.get(base,k)??null);marks.endMark={s:mark.s,d:mark.d};}
-        if(changed('started_at') && owns('startMark')){row.started_at=(base.started_at as string|null)??null;marks.startMark={s:mark.s,d:mark.d};}
-        for(const k of Object.keys(after)){
-          if(systemKeys.has(k) || progressKeys.includes(k) || k==='ext' || !before || !changed(k))continue;
-          const text=k==='memo'||k==='title_snapshot';
-          if(text?owns('textMarks',k):sameValue(Reflect.get(cur,k)??null,Reflect.get(after,k)??null))Reflect.set(row,k,Reflect.get(base,k)??null);
-        }
-        if(changed('amount'))row.amount=untouched?(base.amount as number|null)??null:addAmount(cur.amount??null,-((after.amount??0)-((base.amount as number|null)??0)));
-        // The goal decides the ending again when the round's number does not match it: an ending put back belongs to the
-        // number before the command, one kept to the number before this undo (no number counts as 0).
-        const matched=endingBack?(base.amount as number|null)??0:cur.amount??0;
-        if((row.amount??0)!==matched)endByGoal(row,get?.('repeat',cur.repeat_id)?.goal??null,mark.t,true);
-        else if(row.status==='done'){row.percent=100;row.done_on=row.done_on??seoulDay(mark.t);}
-        else {row.done_on=null;row.done_kind=null;}
-        write('occurrence',e.key,row);continue;
+        const own=(r:object)=>Object.fromEntries(Object.entries(r).filter(([k])=>k!=='seq'&&k!=='updated_at'&&k!=='created_at'));
+        if(!ctx.optimistic && !sameValue(own(cur),own(after)))return {result:'kept-other'};
+        write('occurrence',e.key,before?{...before,...update}:{...cur,deleted_at:stamp,...update});continue;
       }
       const keys=Object.keys(e.after).filter(k=>!systemKeys.has(k) && (!e.before || !same(Reflect.get(e.before,k),Reflect.get(e.after,k))));
       if(!ctx.optimistic && keys.some(k=>!same(Reflect.get(current,k),Reflect.get(e.after,k))))return {result:'kept-other'};
@@ -200,9 +151,6 @@ export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisi
       at_ms:mark.t,device_id:mark.d,...update,deleted_at:null};
     row.ext={...row.ext,textMarks};
     const goal=old?.goal??null,progress=op.add!==undefined||['amount','started_at','done_kind'].some(k=>Object.hasOwn(patch,k));
-    // The marks of the last command that wrote the ending and the timer (Codex int-g r3): an undo reads them, not the values.
-    if(endingKeys.some(k=>Object.hasOwn(patch,k))||item)row.ext={...row.ext,endMark:{s:mark.s,d:mark.d}};
-    if(Object.hasOwn(patch,'started_at'))row.ext={...row.ext,startMark:{s:mark.s,d:mark.d}};
     const stops=!!op.startedFrom && patch.started_at===null;
     if(op.add!==undefined)row.amount=addAmount(existing?.amount??null,stops?timerCap(op.add,goal):op.add);
     if(progress && goal && goal.unit!=='%' && !Object.hasOwn(patch,'status')){
