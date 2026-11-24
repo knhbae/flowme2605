@@ -70,7 +70,9 @@ test('walk: a 반복 plan from its start day; 주 3회 without days becomes 매�
   assert.deepEqual(first.repeat, { rule: { freq: 'weekly', period_only: true }, untilOffset: 13, count: null });
   assert.match(first.description, /^주 3회\n단계 · 가볍게 걷기 습관 들이기/);
   assert.match(first.description, /준비물: 편한 운동화, 가벼운 겉옷/);
-  assert.match(first.description, /시각: 19:30~20:00/);
+  // v7.8: 주 안에 아무 때나 has no day, so no time of day (and no alarm) goes in, not even in the note.
+  assert.doesNotMatch(first.description, /시각|알림/);
+  assert.equal(first.time, null);
   assert.equal(rows.repeats.length, 3);
   assert.deepEqual(rows.repeats.map((r) => [r.start_date, r.ends]), [
     ['2026-11-30', { kind: 'until', date: '2026-12-13' }], ['2026-12-14', { kind: 'until', date: '2026-12-27' }], ['2026-12-28', { kind: 'until', date: '2027-01-10' }],

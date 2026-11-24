@@ -1,8 +1,9 @@
 'use client';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { FlowFieldKey } from '../../../../lib/flow/task-unit/authoring/flow-text';
-import { addNoteLine, setField, setNoteLine, setTaskToken, tokenKind, FIELD_NAMES } from '../../../../lib/flow/task-unit/authoring/plan-doc';
+import { addNoteLine, findTask, parsePlan, setField, setNoteLine, setTaskToken, tokenKind, FIELD_NAMES } from '../../../../lib/flow/task-unit/authoring/plan-doc';
 import { planWeeks, type PlanView, type ViewTask } from '../../../../lib/flow/task-unit/authoring/plan-view';
+import { exampleWeekdays, toggleDay, type WeekMode } from '../../../../lib/flow/task-unit/authoring/put-choices';
 import { composingKey } from './ime';
 import s from './authoring.module.css';
 
@@ -58,26 +59,50 @@ function initialRepeat(task: ViewTask, view: PlanView) {
     alarm: task.details.find((d) => d.key === 'alarm')?.value ?? '' };
 }
 
-/** v6.1/6.2: the one place to set a repeat — how often, which days (none on by default), how many weeks, time, alarm. */
+/** Takes every "이름: …" line of one kind off a task (an alarm may be written more than once). */
+function clearField(text: string, line: number, key: FlowFieldKey): string {
+  let t = text;
+  for (let i = 0; i < 20; i++) {
+    const task = findTask(parsePlan(t), line);
+    if (!task?.notes.some((n) => n.field?.key === key)) break;
+    t = setField(t, line, key, null);
+  }
+  return t;
+}
+
+/**
+ * v6.1/6.2 + v7.8: the one place to set a repeat — how often; for 주 N회 how it goes in ([주 안에 아무 때나 | 요일 정하기]:
+ * one "매주 안에" task a week, or those days; the person putting the plan in may change it); which days; how many weeks;
+ * time · alarm. 아무 때나 has no day, so the time · alarm box hides and saving takes the 시각/알림 lines out.
+ */
 export function RepeatSheet({ task, view, text, onApply, onClose }: {
   task: ViewTask; view: PlanView; text: string; onApply: (text: string) => void; onClose: () => void;
 }) {
   const init = useRef(initialRepeat(task, view)).current;
   const [freq, setFreq] = useState<Freq>(init.freq);
   const [count, setCount] = useState(init.count || 3);
+  const [mode, setMode] = useState<WeekMode>(init.freq === 'count' && init.days.length ? 'days' : 'any');
   const [days, setDays] = useState<number[]>(init.days);
   const [weeks, setWeeks] = useState(init.weeks);
   const [start, setStart] = useState(init.start);
   const [end, setEnd] = useState(init.end);
   const [alarm, setAlarm] = useState(init.alarm);
+  const words = task.title + ' ' + task.name + ' ' + view.title;
+  const anyWeek = freq === 'count' && mode === 'any';
+  const showDays = freq === 'days' || (freq === 'count' && mode === 'days');
   const ordered = (list: number[]) => WEEKDAYS.filter((d) => list.includes(d)).map((d) => WD[d]).join('·');
-  const pressDay = (d: number) => {
-    if (days.includes(d)) { setDays(days.filter((x) => x !== d)); return; }
-    const next = [...days, d];
-    // 주 N회: the day pressed first goes off when one more is pressed (no notice).
-    setDays(freq === 'count' && next.length > count ? next.slice(next.length - count) : next);
+  // 주 N회: the day pressed first goes off when one more is pressed (no notice).
+  const pressDay = (d: number) => setDays(freq === 'count' ? toggleDay(days, d, count) : days.includes(d) ? days.filter((x) => x !== d) : [...days, d]);
+  const pickMode = (m: WeekMode) => {
+    setMode(m);
+    if (m === 'days' && !days.length) setDays(exampleWeekdays(count, words));
   };
-  const value = freq === 'count' ? '주 ' + count + '회' + (days.length ? ' (' + ordered(days) + ')' : '') + ' · ' + weeks + '주'
+  const pickCount = (n: number) => {
+    setFreq('count');
+    setCount(n);
+    setDays(mode === 'days' && freq === 'count' && !days.length ? exampleWeekdays(n, words) : days.slice(Math.max(0, days.length - n)));
+  };
+  const value = freq === 'count' ? '주 ' + count + '회' + (mode === 'days' && days.length ? ' (' + ordered(days) + ')' : '') + ' · ' + weeks + '주'
     : freq === 'days' && days.length ? '매주 ' + ordered(days) + ' · ' + weeks + '주'
     : freq === 'daily' ? '매일 · ' + weeks + '주' : '';
   const stripLineToken = (t: string) => {
@@ -87,40 +112,54 @@ export function RepeatSheet({ task, view, text, onApply, onClose }: {
   const save = () => {
     let t = stripLineToken(text);
     t = setField(t, task.lineIndex, 'repeat', value || null);
-    const time = start ? (end ? start + '~' + end : start) : null;
-    if (time !== (init.start ? (init.end ? init.start + '~' + init.end : init.start) : null)) t = setField(t, task.lineIndex, 'time', time);
-    if (alarm !== init.alarm) t = setField(t, task.lineIndex, 'alarm', alarm || null);
+    if (anyWeek) {
+      t = clearField(clearField(t, task.lineIndex, 'time'), task.lineIndex, 'alarm');
+    } else {
+      const time = start ? (end ? start + '~' + end : start) : null;
+      if (time !== (init.start ? (init.end ? init.start + '~' + init.end : init.start) : null)) t = setField(t, task.lineIndex, 'time', time);
+      if (alarm !== init.alarm) t = setField(t, task.lineIndex, 'alarm', alarm || null);
+    }
     onApply(t);
   };
+  const alarmOptions = ['', ...ALARMS, ...(alarm && !ALARMS.includes(alarm) ? [alarm] : [])];
   return <Sheet title="반복" onClose={onClose}>
     <p className={s.sub}><b>{task.title || task.name}</b></p>
     <div className={s.row} role="group" aria-label="얼마나 자주">
       <button type="button" className={s.chip} aria-pressed={freq === 'daily'} onClick={() => setFreq('daily')}>매일</button>
       {[1, 2, 3, 4, 5, 6].map((n) => <button type="button" key={n} className={s.chip} aria-pressed={freq === 'count' && count === n}
-        onClick={() => { setFreq('count'); setCount(n); setDays(days.slice(Math.max(0, days.length - n))); }}>주 {n}회</button>)}
-      <button type="button" className={s.chip} aria-pressed={freq === 'days'} onClick={() => setFreq('days')}>요일 정하기</button>
+        onClick={() => pickCount(n)}>주 {n}회</button>)}
+      <button type="button" className={s.chip} aria-pressed={freq === 'days'} onClick={() => setFreq('days')}>매주 요일</button>
     </div>
-    {(freq === 'count' || freq === 'days') && <>
+    {freq === 'count' && <div className={s.pickBox} data-plan-repeat-mode={mode}>
+      <p className={s.groupLabel}>주 {count}회를 어떻게 넣을까요</p>
+      <div className={s.pick2} role="group" aria-label={'주 ' + count + '회 넣는 방식'}>
+        <button type="button" aria-pressed={mode === 'any'} onClick={() => pickMode('any')}>주 안에 아무 때나</button>
+        <button type="button" aria-pressed={mode === 'days'} onClick={() => pickMode('days')}>요일 정하기</button>
+      </div>
+      <p className={s.pickNote}>{mode === 'any'
+        ? '매주 한 건으로 들어가고, 그 주 안에 ' + count + '번 하면 돼요. 정한 날이 없어서 시각·알림은 없어요. 가져가는 사람이 요일을 정할 수도 있어요.'
+        : '고른 요일마다 따로 들어가요. 가져가는 사람이 바꿀 수 있어요.'}</p>
+    </div>}
+    {showDays && <>
       <div className={s.weekdays} role="group" aria-label="요일">{WEEKDAYS.map((d) => <button type="button" key={d}
         aria-pressed={days.includes(d)} onClick={() => pressDay(d)}>{WD[d]}</button>)}</div>
-      <p className={s.hint}>{freq === 'count' ? (days.length < count ? '요일 ' + days.length + '/' + count + '개. 안 고르면 주마다 ' + count + '번으로 넣어요.' : '고른 요일에 넣어요.')
+      <p className={s.hint}>{freq === 'count' ? (days.length < count ? '요일 ' + days.length + '/' + count + '개 골랐어요.' : '고른 요일마다 넣어요.')
         : days.length ? '매주 ' + ordered(days) : '요일을 골라 주세요.'}</p>
     </>}
     {freq && <><p className={s.groupLabel}>몇 주 동안</p>
       <div className={s.row}>{WEEK_CHOICES.map((w) => <button type="button" key={w} className={s.chip} aria-pressed={weeks === w} onClick={() => setWeeks(w)}>{w}주</button>)}</div></>}
-    <p className={s.groupLabel}>시각 (없어도 돼요)</p>
-    <div className={s.times}>
-      <input type="time" aria-label="시작 시각" value={start} onChange={(e) => setStart(e.target.value)} />
-      <span aria-hidden="true">~</span>
-      <input type="time" aria-label="끝 시각" value={end} onChange={(e) => setEnd(e.target.value)} />
-    </div>
-    <p className={s.groupLabel}>알림</p>
+    {!anyWeek && <div className={s.pickBox} data-plan-repeat-time="">
+      <p className={s.groupLabel}>시각 · 알림 (선택)</p>
+      <div className={s.times}>
+        <input type="time" aria-label="시작 시각" value={start} onChange={(e) => setStart(e.target.value)} />
+        <span aria-hidden="true">~</span>
+        <input type="time" aria-label="끝 시각" value={end} onChange={(e) => setEnd(e.target.value)} />
+      </div>
+      <select aria-label="알림" value={alarm} onChange={(e) => setAlarm(e.target.value)}>
+        {alarmOptions.map((a) => <option key={a} value={a}>{a || '알림 없음'}</option>)}</select>
+    </div>}
     <div className={s.row}>
-      <button type="button" className={s.chip} aria-pressed={!alarm} onClick={() => setAlarm('')}>없음</button>
-      {ALARMS.map((a) => <button type="button" key={a} className={s.chip} aria-pressed={alarm === a} onClick={() => setAlarm(a)}>{a}</button>)}
-    </div>
-    <div className={s.row}>
-      <button type="button" className={s.addBtn} onClick={save} disabled={freq === 'days' && !days.length}>저장</button>
+      <button type="button" className={s.addBtn} onClick={save} disabled={showDays && !days.length}>저장</button>
       {(task.repeatValue || init.freq) && <button type="button" className={s.tool + ' ' + s.danger}
         onClick={() => onApply(setField(stripLineToken(text), task.lineIndex, 'repeat', null))}>반복 없애기</button>}
     </div>

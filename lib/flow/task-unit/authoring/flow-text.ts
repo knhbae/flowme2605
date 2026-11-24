@@ -55,6 +55,11 @@ export type RelativeOffsetTiming = TimingSpan & {
   to: number;
   isRange: boolean;
   notation: 'korean' | 'd-day';
+  /**
+   * v7.8: "3개월 전부터 2주", "석 달 전부터 1주간" — from the same day N months off, for M weeks (7M days). A plain
+   * "3개월 전" phase is the whole month.
+   */
+  spanWeeks?: number;
 };
 
 /** Rule 3: 당일, 전날, 다음 날, D-day (v6.2: 디데이, 이튿날, 전전날 = -2) */
@@ -1077,6 +1082,26 @@ export function parseTiming(
           },
           50,
         );
+      }
+    }
+
+    // v7.8: N개월 전부터 M주 / 석 달 전부터 M주 (뒤·후, M주간 · M주 동안, M 1~12): longer than "N개월 전", so it wins.
+    const reSpan = /(?<!\d)(\d+|한|두|세|석|네|넉|다섯|여섯)\s*(?:달|개월)\s*(전|뒤|후)\s*부터\s*(\d{1,2})\s*주(?:\s*(?:간|동안))?/g;
+    while ((m = reSpan.exec(text)) !== null) {
+      const start = m.index;
+      const end = start + m[0].length;
+      const numeric = /^\d/.test(m[1]);
+      const n = numeric ? Number(m[1]) : KOREAN_MONTH_WORDS[m[1]];
+      const weeks = Number(m[3]);
+      const beforeSlice = text.slice(Math.max(0, start - 10), start);
+      if (
+        n >= 1 && weeks >= 1 && weeks <= 12 &&
+        !PRECEDED_BY_SAENGHU_RE.test(beforeSlice) &&
+        (numeric ? hasValidNumericStart(text, start) : hasValidBefore(text, start)) &&
+        hasValidAfter(text, end, false)
+      ) {
+        push({ kind: 'relative-offset', unit: 'month', direction: m[2] === '전' ? 'before' : 'after', from: n, to: n,
+          isRange: false, notation: 'korean', spanWeeks: weeks, raw: m[0], start, end }, 55);
       }
     }
 
@@ -2186,6 +2211,12 @@ function resolveRangeTiming(timing: FlowTiming | null, anchorKind: ConcreteAncho
       const lo = Math.min(timing.from, timing.to);
       const hi = Math.max(timing.from, timing.to);
 
+      if (timing.spanWeeks && timing.unit === 'month' && timing.direction !== 'within') {
+        // v7.8: the same day N months off, for M weeks.
+        const first = tryAddMonthsClamped(anchor, (timing.direction === 'before' ? -1 : 1) * timing.from);
+        return finalizeRange(first, first ? tryAddDays(first, timing.spanWeeks * 7 - 1) : null);
+      }
+
       if (timing.direction === 'within') {
         if (hi > 15) {
           return { ok: false, reason: 'range-too-large' };
@@ -2431,8 +2462,8 @@ function resolveTaskSchedule(
       };
     }
     case 'relative-offset': {
-      // Explicit range (e.g. "4~3주 전") or within-N-months ("1개월 안에") on a task line resolves as a range.
-      if (timing.isRange || timing.direction === 'within') {
+      // Explicit range (e.g. "4~3주 전"), within-N-months ("1개월 안에") or v7.8 "3개월 전부터 2주" on a task line resolves as a range.
+      if (timing.isRange || timing.direction === 'within' || timing.spanWeeks) {
         const res = resolveRangeTiming(timing, anchorKind);
         if (!res.ok) return { kind: 'none', reason: res.reason };
         if (!res.range) return { kind: 'none', reason: 'out-of-range' };
