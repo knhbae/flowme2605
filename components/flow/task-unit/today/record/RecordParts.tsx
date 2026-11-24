@@ -54,15 +54,20 @@ const round = (v: number) => Math.round(v * 10) / 10;
  * The record sheet: the number, − +, quick values, the timer, this period's record, and [여기까지 끝내기 | 저장].
  * 진행률 reaching 100 asks "끝냄으로 할까요?" before ending; lowering a reached goal reopens it.
  */
-export function RecordSheet({ view, title, onSave, onTimer, onClose, history }: {
+export function RecordSheet({ view, title, onSave, onTimer, onClose, history, stale = null }: {
   view: RecordView; title: string; onSave: (result: RecordResult) => void; onTimer?: () => void; onClose: () => void;
   /** One line under the numbers, e.g. "어제 30%". */
   history?: string | null;
+  /** 진행률 another device saved while this sheet was open: saving asks first (Codex int-g r2 P2). */
+  stale?: number | null;
 }) {
   const [draft, setDraft] = useState(view.amount), [asking, setAsking] = useState(false);
+  const [overwrite, setOverwrite] = useState<{ part: boolean } | null>(null);
   const unit = view.mode === 'pct' ? '%' : view.goal?.unit ?? '', step = stepOf(view), ended = isEnded(shapeOf(view));
   const count = unit && quickOf(view)[0].label === '+1' + unit;
-  const save = (part = false) => {
+  const save = (part = false, sure = false) => {
+    if (stale !== null && !sure && Math.round(draft) !== stale) { setOverwrite({ part }); return; }
+    setOverwrite(null);
     const result = setAmount(view, draft, { part });
     if (result.ask === 'end-100') { setAsking(true); return; }
     onSave(result);
@@ -86,7 +91,10 @@ export function RecordSheet({ view, title, onSave, onTimer, onClose, history }: 
       <p>{view.mode === 'pct' ? '100%가 되면 끝냄으로 할지 먼저 물어요.' : count && view.durationMin
         ? '타이머는 걸리는 시간을 알려 줄 뿐, 시간은 세지 않아요. 멈추면 1' + unit + '이 더해져요.' : '목표를 채우면 끝냄이 돼요. 넘겨도 계속 기록돼요.'}</p>
     </div>
-    {asking ? <div className={s.ask} role="alert"><p>100%가 됐어요. 끝냄으로 할까요?</p>
+    {overwrite ? <div className={s.ask} role="alert" data-record-stale=""><p>다른 기기에서 {stale}%로 바뀌었어요. {Math.round(draft)}%로 바꿀까요?</p>
+      <button type="button" onClick={() => { setOverwrite(null); setDraft(stale ?? draft); }}>{stale}% 그대로</button>
+      <button type="button" className={s.pri} onClick={() => save(overwrite.part, true)}>{Math.round(draft)}%로 바꾸기</button></div>
+    : asking ? <div className={s.ask} role="alert"><p>100%가 됐어요. 끝냄으로 할까요?</p>
       <button type="button" onClick={() => { setAsking(false); onSave({ amount: 100, done: false }); }}>아니요</button>
       <button type="button" className={s.pri} onClick={() => onSave({ amount: 100, done: true, notice: '100% 끝냈어요' })}>끝냄</button></div>
       : <footer>

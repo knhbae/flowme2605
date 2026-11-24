@@ -21,6 +21,8 @@ export type RecordView = {
   durationMin?: number | null;
   /** When a timer was started (ms), or null. */
   timerStartedAt?: number | null;
+  /** Ended by 여기까지 (done_kind partial): it keeps that look even after the goal is lowered (Codex int-g r2 P2). */
+  part?: boolean;
 };
 export type UnitKind = 'pct' | 'min' | 'hour' | 'count' | 'amount';
 export const COUNT_UNITS: readonly string[] = ['번', '회', '잔', '개', '세트', '알', '장'];
@@ -70,7 +72,7 @@ export type RecordShape = 'none' | 'prog' | 'partdone' | 'reach' | 'over';
 export function shapeOf(v: RecordView): RecordShape {
   if (v.mode === 'check') return v.done ? 'reach' : 'none';
   const g = goalOf(v);
-  if (v.done) return v.amount < g.target ? 'partdone' : v.mode !== 'pct' && v.amount > g.target ? 'over' : 'reach';
+  if (v.done) return v.part || v.amount < g.target ? 'partdone' : v.mode !== 'pct' && v.amount > g.target ? 'over' : 'reach';
   return v.amount > 0 ? 'prog' : 'none';
 }
 export const isEnded = (s: RecordShape) => s === 'reach' || s === 'over' || s === 'partdone';
@@ -106,7 +108,8 @@ export type RecordResult = {
  * goal it is a plain end. 진행률 stops at 100 and asks before ending.
  */
 export function setAmount(v: RecordView, value: number, opts: { part?: boolean } = {}): RecordResult {
-  const g = goalOf(v), amount = Math.max(0, Math.min(v.mode === 'pct' ? 100 : TARGET_MAX, round(value)));
+  // 진행률 is a whole percent (the record command takes no fraction; Codex int-g r2 P3: 42.5 was refused).
+  const g = goalOf(v), amount = Math.max(0, Math.min(v.mode === 'pct' ? 100 : TARGET_MAX, v.mode === 'pct' ? Math.round(value) : round(value)));
   if (v.mode === 'check') return { amount: v.amount, done: v.done };
   if (opts.part) return amount < g.target
     ? { amount, done: true, notice: amountText({ ...v, amount }) + '에서 여기까지로 끝냈어요' }
@@ -117,7 +120,7 @@ export function setAmount(v: RecordView, value: number, opts: { part?: boolean }
   }
   if (amount >= g.target) return { amount, done: true, notice: v.done ? undefined : periodWord(v.period) + round(g.target) + g.unit + ' 다 채웠어요 · 끝냄' };
   // Below the goal: a goal that was reached reopens; an early end (여기까지) stays ended at the new amount.
-  const wasPart = v.done && v.amount < g.target;
+  const wasPart = v.done && (!!v.part || v.amount < g.target);
   return { amount, done: wasPart };
 }
 /** 여기까지 is offered only while the amount is below the goal and the task is not ended (Gemini 3rd). */
