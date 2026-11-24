@@ -21,6 +21,8 @@ import { fitText } from './auto-height';
 import { DateSheet } from './DateSheet';
 import { FolderSheet } from './FolderSheet';
 import { LineBoard, type BoardItem } from './LineBoard';
+// 줄 쓰기 v2.1 (11/24 feedback): ↑·↓ across lines load with this part (preview accounts only).
+import './line-arrows';
 import { followLine, type LineActions, type StartKind } from './TuLine';
 
 type Kind = { k: 'task' } | { k: 'sub'; parent: string } | { k: 'memo'; parent: string };

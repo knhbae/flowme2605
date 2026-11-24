@@ -2,6 +2,8 @@ import { useLayoutEffect, useRef, useState } from 'react';
 import { clipTuText, TU_MEMO_LIMIT } from '../../../../lib/flow/task-unit/model/limits';
 import type { TuStore, TuPlace } from '../../../../lib/flow/task-unit/model/store-port';
 import { fitText, observeText } from './auto-height';
+import { arrowAcross } from './arrow-slot';
+import { usePreview } from '../today/preview-context';
 import styles from './TuLine.module.css';
 
 export function MemoBox({id, store, memo, open, close, place, onEditing}: {
@@ -9,6 +11,7 @@ export function MemoBox({id, store, memo, open, close, place, onEditing}: {
   place: () => TuPlace; onEditing: (active: boolean) => void;
 }) {
   const ref = useRef<HTMLTextAreaElement>(null);
+  const preview = usePreview();
   const [limited, setLimited] = useState(false);
   const initialMemo = useRef(memo ?? '');
   const composing = useRef(false);
@@ -62,6 +65,8 @@ export function MemoBox({id, store, memo, open, close, place, onEditing}: {
     onBlur={() => { end(); setLimited(false); close(); }}
     onKeyDown={event => {
       if (store.readOnly || composing.current || event.nativeEvent.isComposing || event.keyCode === 229) return;
+      // 줄 쓰기 v2.1 (preview, 11/24 feedback): ↑·↓ on the memo's first or last row move to the line above or below.
+      if (preview && arrowAcross(event)) { event.preventDefault(); return; }
       if (event.key === 'Backspace' && event.currentTarget.value === '') {
         event.preventDefault(); save(event.currentTarget,false); end(); close();
       }

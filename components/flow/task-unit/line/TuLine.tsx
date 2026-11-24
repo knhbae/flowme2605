@@ -13,6 +13,7 @@ import { MemoBox } from './MemoBox';
 import { PropertyBar,type PropertySheet } from './PropertyBar';
 import {useFlows} from '../flows/FlowContext';
 import { useLineKeys } from './use-line-keys';
+import { arrowAcross } from './arrow-slot';
 import { snack, usePreview } from '../today/preview-context';
 import { doneText } from '../../../../lib/flow/task-unit/compute/today-d4';
 import { flushSync } from 'react-dom';
@@ -125,6 +126,8 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
     outward: () => preview && !!v21.current?.outward(),
     // 줄 쓰기 v2.1 (Codex P1 r3·r4): a memo line that no longer fits the memo above is a task line before the edit is taken.
     check: preview ? text => v21.current?.fitMemo(text) : undefined,
+    // 줄 쓰기 v2.1 (11/24 feedback): ↑·↓ on the first or last row move to the line above or below (preview accounts).
+    arrow: preview ? arrowAcross : undefined,
   });
 
   useLayoutEffect(() => { if (field.current) return observeText(field.current); }, []);

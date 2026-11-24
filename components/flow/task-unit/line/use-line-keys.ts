@@ -18,6 +18,8 @@ type Options = {
    * that no longer fits the memo above becomes an ordinary task line first and the edit runs the task line's path.
    */
   check?: (text: string) => void;
+  /** 줄 쓰기 v2.1 (preview, 11/24 feedback): ↑·↓ on the line's first or last row move to the line above or below; true when moved. */
+  arrow?: (event: KeyboardEvent<HTMLTextAreaElement>) => boolean;
 };
 
 function limitTitles(text: string): string {
@@ -129,6 +131,7 @@ export function createLineInput(options: () => Options) {
     key(event: KeyboardEvent<HTMLTextAreaElement>) {
       if (store.readOnly || event.nativeEvent.isComposing || composing || event.keyCode === 229) return;
       if (event.key === 'Enter') { event.preventDefault(); enter(); return; }
+      if (options().arrow?.(event)) { event.preventDefault(); return; }
       const el = event.currentTarget;
       if (event.key === 'Backspace' && el.selectionStart === 0 && el.selectionEnd === 0) {
         event.preventDefault();
