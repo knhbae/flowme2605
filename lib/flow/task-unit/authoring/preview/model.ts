@@ -155,6 +155,19 @@ export function rangeText(start: string, end: string, kind: PlanKind): string {
 
 const weekdayList = (days: readonly number[]) => [...days].sort((a, b) => a - b).map(weekdayName).join('·');
 
+/** v7.8 "주 안에 아무 때나": a 주 N회 task without days. It has no day, so no time of day and no alarm anywhere. */
+export function isWeekAny(t: Pick<ViewTask, 'when' | 'weekdays'>): boolean {
+  return t.when.kind === 'weekly' && !(t.weekdays ?? []).slice(0, t.when.count).length;
+}
+
+/**
+ * The details a task shows when opened (the authoring screen's rows, the public Flow page's 할 일 상세): as written, but
+ * without 시각 and 알림 on a 주 안에 아무 때나 task — the same as the preview, the .ics and what is stored (Codex 24e P2).
+ */
+export function shownDetails(t: Pick<ViewTask, 'when' | 'weekdays' | 'details'>): ViewTask['details'] {
+  return isWeekAny(t) ? t.details.filter((d) => d.key !== 'time' && d.key !== 'alarm') : t.details;
+}
+
 /** "매주 월·수·금 · 6주", "매일 · 3주", "매주 안에 3번 · 6주" (+ " · 19:30~20:00", never on a 매주 안에 task). */
 export function repeatLine(when: PlanWhen, time: ClockInfo | null, picked: readonly number[] | null): string {
   const tm = time?.label ? ' · ' + time.label : '';

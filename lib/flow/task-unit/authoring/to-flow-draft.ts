@@ -30,6 +30,8 @@ export type PlanImport = {
   folderName: string;
   /** Things that did not carry over exactly, in plain words (shown to QA and in the report, not to users). */
   lossy: string[];
+  /** Steps that keep their own day even when it is over (계획 시작을 이번 주로; flow/plan-ops PlanPut.keep). */
+  keep?: string[];
 };
 
 const startOfWeek = (date: string) => addDays(date, 1 - isoWeekday(date));
