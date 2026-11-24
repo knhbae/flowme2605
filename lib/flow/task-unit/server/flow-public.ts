@@ -1,5 +1,5 @@
 import type {FlowPublic} from '../flow/types';
-import {isPublicKey,isVersionKey,validPublic} from './flow-wire';
+import {isPublicKey,isVersionKey,lenientPublic} from './flow-wire';
 import {localFixtureOrigin} from './tasks-handler';
 
 export function createPublicFlowReader(env:Record<string,string|undefined>,fetcher:typeof fetch=fetch){
@@ -18,7 +18,9 @@ export function createPublicFlowReader(env:Record<string,string|undefined>,fetch
         headers:{apikey:key,'Content-Type':'application/json'},body:JSON.stringify({flow_id:flowId,version_id:versionId??null})});
       if(!res.ok)return null;
       const value:unknown=await res.json();
-      return validPublic(value)&&value.flowId===flowId&&(!versionId||value.versionId===versionId)?value:null;
+      // Codex review 11/24 P3: a bad plan text or page word costs that value, not the Flow.
+      const flow=lenientPublic(value);
+      return flow&&flow.flowId===flowId&&(!versionId||flow.versionId===versionId)?flow:null;
     }catch{return null;}
   };
 }

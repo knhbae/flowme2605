@@ -1,7 +1,7 @@
 import type {FlowDraft,FlowPage,FlowPublic} from '../flow/types';
 import type {FlowImport,FlowItem,FlowOutcome,FlowState} from '../flow/api';
 import type {TuDayMemo,TuDayRecord,TuFolder,TuOccurrence,TuRepeat,TuTask} from '../model/types';
-import {validPublic} from './flow-wire';
+import {lenientPublic,validPublic} from './flow-wire';
 
 export type FlowHead={id:string;source_folder_id:string;current_version_id:string|null;archived:boolean;derived_from:null;seq:number;created_at:string;updated_at:string};
 export type Version={id:string;flow_id:string;number:number;status:'draft'|'published';title:string;summary:string;
@@ -12,8 +12,16 @@ export type VersionExt={planText?:string;page?:FlowPage};
 export function versionExt(d:Pick<FlowDraft,'planText'|'page'>):VersionExt{
   return {...(typeof d.planText==='string'?{planText:d.planText}:{}),...(d.page&&typeof d.page==='object'?{page:d.page}:{})};
 }
+/** A save's ext (Codex review 11/24 P1): a value sets the key, null removes it, a key left out keeps what the version had
+ *  (so an editor that does not know them, like the older one, never drops them). */
+export function nextExt(prev:VersionExt|undefined,d:Pick<FlowDraft,'planText'|'page'>):VersionExt{
+  const out:VersionExt=versionExt(prev??{});
+  if(d.planText===null)delete out.planText;else if(typeof d.planText==='string')out.planText=d.planText;
+  if(d.page===null)delete out.page;else if(d.page)out.page=d.page;
+  return out;
+}
 /** What an import keeps of the Flow it came from (flow_ref.flow): the steps it runs again, not the plan text or page words
- *  (up to 20KB that the import never reads; old readers see the shape they know). */
+ *  (up to 20,000 characters the import never reads; old readers see the shape they know). */
 export function importCopy(flow:FlowPublic):FlowPublic{
   const {planText:_t,page:_p,...rest}=flow;
   return rest;
@@ -28,8 +36,7 @@ export function blankRows():Rows{return {heads:[],versions:[],imports:[],tasks:[
 export function draftOf(v:Version):FlowDraft{return {title:v.title,summary:v.summary,anchor:v.anchor,steps:v.steps,source:v.source,authorLabel:v.author_label,...versionExt(v.ext??{})};}
 export function publicVersion(v:Version|undefined):FlowPublic|null{
   if(!v||v.status!=='published'||!v.published_at)return null;
-  const data={...draftOf(v),flowId:v.flow_id,versionId:v.id,number:v.number,publishedAt:v.published_at};
-  return validPublic(data)?data:null;
+  return lenientPublic({...draftOf(v),flowId:v.flow_id,versionId:v.id,number:v.number,publishedAt:v.published_at});
 }
 export function exportState(s:Snapshot,outcome:FlowOutcome={}):FlowState{
   const flows=s.heads.map(h=>{

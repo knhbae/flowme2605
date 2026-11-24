@@ -41,7 +41,8 @@ export function parsePublicPut(raw: string | null, now: number): PublicPut | nul
   const x = record(raw);
   if (!x || x.v !== 1 || !isLine(x.id, 140) || !/^[A-Za-z0-9-]+$/.test(x.id) || !choices(x) || typeof x.at !== 'number' || now - x.at > PUT_FRESH_MS || x.at - now > 60_000) return null;
   if (x.versionId !== undefined && !(typeof x.versionId === 'string' && /^fver-[0-9a-f-]{36}$/.test(x.versionId))) return null;
-  if (x.text !== undefined && !(typeof x.text === 'string' && x.text.trim() && x.text.length <= PLAN_TEXT_MAX && !x.text.includes('\u0000'))) return null;
+  // Characters (code points), the unit of the write check and the public projection (Codex review 11/24 P2).
+  if (x.text !== undefined && !(typeof x.text === 'string' && x.text.trim() && [...x.text].length <= PLAN_TEXT_MAX && !x.text.includes('\u0000'))) return null;
   return x as unknown as PublicPut;
 }
 

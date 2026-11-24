@@ -20,7 +20,8 @@ export type PublicInfo = {
   /** 해 본 사람: shown from 3. */
   tried: number;
   cover: { kind: CoverKind; label: string } | null;
-  source: { warn: string; where: string; left: string; checked: string };
+  /** cited: the source the author named (공식 자료 · 교육청 안내) and its link, shown in 출처와 주의. */
+  source: { warn: string; where: string; left: string; checked: string; cited?: { label: string; url: string | null } | null };
   /** The plan's date in one word for task labels: 입학 (→ 입학 7일 전, 입학 전날). */
   anchorShort: string;
 };

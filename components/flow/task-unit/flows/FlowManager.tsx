@@ -53,7 +53,12 @@ export function Owned({flow:f,screen,show,send,busy,base,publishing:open}:Props&
     <dl data-flow-publish-fields=""><dt>제목</dt><dd>{data.title}</dd>{data.summary&&<><dt>소개</dt><dd>{data.summary}</dd></>}
       <dt>작성자</dt><dd>{data.authorLabel||'표시 안 함'}</dd>
       <dt>출처</dt><dd>{SOURCE_KIND_LABEL[credit.kind]}{credit.label&&' · '+credit.label}{credit.url&&' · '+credit.url}</dd>
-      <dt>기준일</dt><dd>{data.anchor==='first'?'첫날':'마지막 날'} · {data.steps.length}단계</dd></dl>
+      <dt>기준일</dt><dd>{data.anchor==='first'?'첫날':'마지막 날'} · {data.steps.length}단계</dd>
+      {/* Codex review 11/24 P1: a draft with the plan text and page words shows them, as they will be published. */}
+      {data.planText&&<><dt>계획 글</dt><dd data-flow-publish-plan="" style={{whiteSpace:'pre-wrap'}}>{data.planText}</dd></>}
+      {data.page&&<><dt>공개 페이지 정보</dt><dd data-flow-publish-page="">{[data.page.check&&'확인 필요 · '+data.page.check,data.page.warn&&'주의 · '+data.page.warn,
+        data.page.where&&'확인할 곳 · '+data.page.where,data.page.left&&'남은 확인 · '+data.page.left,data.page.checkedOn&&'확인 날짜 · '+data.page.checkedOn,
+        data.page.cover&&'그림 · '+data.page.cover.label].filter(Boolean).map(line=><p key={line as string}>{line}</p>)}</dd></>}</dl>
     <ol>{data.steps.map(s=><li key={s.id}>{s.title} · {originalWhen(s.when)} {s.time}
       {s.dueOffset!==null&&<small> · 마감 {originalWhen({unit:'day',offset:s.dueOffset})}</small>}
       {s.repeat&&<small> · {ruleLabel(s.repeat.rule)} {s.repeat.count?s.repeat.count+'번':s.repeat.untilOffset!==null?originalWhen({unit:'day',offset:s.repeat.untilOffset})+'까지':''}</small>}
@@ -72,8 +77,11 @@ export function Owned({flow:f,screen,show,send,busy,base,publishing:open}:Props&
     {f.published&&!f.archived&&<button onClick={()=>show({kind:'withdraw',id:f.id})}>공개 내리기</button>}
     <button onClick={()=>show({kind:'library'})}>내가 낸 Flow 목록</button></>;
 }
+/** The draft the editor starts from. The plan text and page words go along (Codex review 11/24 P1): 초안 고치기 and 새 판으로
+ *  다시 내기 keep them; only an explicit null on a save would remove them. */
 export function pickDraft(source:FlowDraft):FlowDraft{
-  const {title,summary,source:credit,authorLabel,steps,anchor}=source;return {title,summary,authorLabel,steps,anchor,source:credit};
+  const {title,summary,source:credit,authorLabel,steps,anchor,planText,page}=source;
+  return {title,summary,authorLabel,steps,anchor,source:credit,...(typeof planText==='string'?{planText}:{}),...(page?{page}:{})};
 }
 function Imported({item,screen,store,today,send,show,busy,close,say,owner,call}:Props&{item:FlowImport}){
   const [anchor,setAnchor]=useState(item.anchor??today),[all,setAll]=useState(false),[past,setPast]=useState<Record<string,PastChoice>>({});

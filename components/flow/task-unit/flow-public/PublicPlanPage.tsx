@@ -187,7 +187,9 @@ export function PublicPlanPage({ text, info, config, today: serverToday, initial
 
   const sourceBody = <div className={s.src}>
     {info.source.warn && <p className={s.warnbox}>{info.source.warn}</p>}
-    <p>{info.source.where}</p>
+    {info.source.where && <p>{info.source.where}</p>}
+    {info.source.cited && <p data-public-cited="">출처: {info.source.cited.url
+      ? <a href={info.source.cited.url} target="_blank" rel="noopener noreferrer" referrerPolicy="no-referrer">{info.source.cited.label} ↗</a> : info.source.cited.label}</p>}
     {info.source.left && <p>{info.source.left}</p>}
     {info.source.checked && <p>{info.source.checked}</p>}
   </div>;

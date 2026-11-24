@@ -37,14 +37,25 @@ const EXAMPLES: Record<string, Own> = {
   },
 };
 
-/** A published Flow that carries its plan text (20261124100000): the page words from the Flow itself. */
+const SOURCE_WORD: Record<string, string> = { official: '공식 자료', permission: '허락받은 자료', mine: '' };
+/** A link the page may show: http(s) only, no user name or password in it. */
+function safeLink(url: string): string | null {
+  try { const u = new URL(url); return (u.protocol === 'https:' || u.protocol === 'http:') && !u.username && !u.password ? u.href : null; } catch { return null; }
+}
+/**
+ * A published Flow that carries its plan text (20261124100000): the page words from the Flow itself. Who wrote it is the
+ * author's name, whatever kind of source they cited (Codex review 11/24 P2: an author may pick 공식 자료 for a document
+ * they quote); the cited source goes to 출처와 주의 with its link.
+ */
 export function flowInfo(flow: { flowId: string; summary: string; authorLabel: string; source: { kind: string; label: string; url: string };
-  page?: { check: string; warn: string; where: string; left: string; checkedOn: string | null; cover: { kind: CoverKind; label: string } | null } }, tried = 0): PublicInfo {
-  const p = flow.page;
-  const trust = flow.source.kind === 'official' ? 'FlowMe가 정리' : flow.authorLabel ? flow.authorLabel + ' 정리' : '직접 만든 계획';
-  const where = p?.where || (flow.source.label ? '출처: ' + flow.source.label : '');
+  page?: { check: string; warn: string; where: string; left: string; checkedOn: string | null; cover: { kind: CoverKind; label: string } | null } | null }, tried = 0): PublicInfo {
+  const p = flow.page ?? undefined;
+  const author = flow.authorLabel.trim();
+  const trust = author === 'FlowMe' ? 'FlowMe가 정리' : author ? author + ' 정리' : '작성자 표시 안 함';
+  const url = flow.source.kind !== 'mine' && flow.source.url ? safeLink(flow.source.url) : null;
+  const cited = flow.source.kind !== 'mine' && (flow.source.label || url) ? { label: [SOURCE_WORD[flow.source.kind], flow.source.label].filter(Boolean).join(' · ') || '원문', url } : null;
   return { id: flow.flowId, tried, line: flow.summary, trust, check: p?.check ?? '', anchorShort: '', cover: p?.cover ?? null,
-    source: { warn: p?.warn ?? '', where: where || '만든 사람이 정리한 계획이에요.', left: p?.left ?? '', checked: p?.checkedOn ? '확인 날짜 ' + p.checkedOn : '' } };
+    source: { warn: p?.warn ?? '', where: p?.where || (cited ? '' : '만든 사람이 정리한 계획이에요.'), left: p?.left ?? '', checked: p?.checkedOn ? '확인 날짜 ' + p.checkedOn : '', cited } };
 }
 
 export function exampleInfo(item: { id: string; desc: string }, tried = 0): PublicInfo {
