@@ -33,6 +33,13 @@ function writeTask(store: TuStore, id: string, change: RecordChange, notice?: st
   if (!ops.length) return;
   void store.commitOps(ops).then(() => { if (notice) snack({ text: notice, undo: 'last' }); }, () => snack({ text: '저장하지 못했어요. 다시 해 주세요.' }));
 }
+/** The ring (and the ⋯ menu's 끝냄): a goal fills to the goal and ends, an ended one reopens with its number. */
+export function ringTask(store: TuStore, id: string) {
+  const task = store.getTask(id);
+  if (!task) return;
+  const result = ringResult(viewOf(store, task));
+  writeTask(store, id, { kind: 'set', result }, result.notice ?? (result.done ? '끝냈어요' : '완료를 풀었어요'));
+}
 /** What a tap on +1 says: "+1잔 · 4/8잔", or the goal met. */
 const plusNotice = (view: RecordView) => {
   const after = projected(view, { kind: 'add', add: 1 });
@@ -92,8 +99,7 @@ function LineRing({ store, task, disabled, onBefore }: LineSlot & { task: TuTask
   }, [part]);
   return <span ref={host} className={s.ringHost}><RecordRing view={view} title={task.title} disabled={disabled} onTap={() => {
     onBefore?.();
-    const result = ringResult(view);
-    writeTask(store, task.id, { kind: 'set', result }, result.notice);
+    ringTask(store, task.id);
   }} /></span>;
 }
 
@@ -143,21 +149,24 @@ export function RecordMenuRow({ store, id, close, className, subClass }: { store
 export function RecordDetail({ store, id, rowClass, labelClass }: { store: TuStore; id: string; rowClass?: string; labelClass?: string }) {
   useStoreTick(store);
   const [sheet, setSheet] = useState(false);
+  // 목표 chosen but no number and unit yet: the editor shows the goal fields until they make a goal.
+  const [draft, setDraft] = useState<RecordMode | null>(null);
   const task = store.getTask(id);
   if (!task) return null;
-  const view = viewOf(store, task);
+  const view = viewOf(store, task), mode = draft ?? view.mode;
   const change = (mode: RecordMode, goal: Goal | null) => {
     const now = store.getTask(id);
     if (!now || store.readOnly) return;
-    if (mode === 'goal' && !goal) return; // wait for a number and a unit
+    if (mode === 'goal' && !goal) { setDraft('goal'); return; } // wait for a number and a unit
+    setDraft(null);
     if (mode === view.mode && JSON.stringify(goal) === JSON.stringify(mode === 'pct' ? { target: 100, unit: '%' } : view.goal)) return;
     void store.commitOps([taskGoalOp(now, goal), ...checkOps(now, mode)]).then(() => snack({ text: mode === 'check' ? '체크로 바꿨어요' : mode === 'pct' ? '진행률로 바꿨어요' : '목표를 ' + goal!.target + goal!.unit + '로 했어요', undo: 'last' }), () => {});
   };
   return <>
     <div className={rowClass}><span className={labelClass}>기록</span></div>
-    <GoalEditor key={view.mode + JSON.stringify(view.goal)} mode={view.mode} goal={view.goal} period={view.period} onChange={change}
-      onRecord={() => setSheet(true)} disabled={store.readOnly}>
-      <p className={s.sub} data-record-today="">{view.mode === 'pct' ? '진행률 ' : '기록 '}{amountText(view)}{view.done ? (view.amount < (view.goal?.target ?? 100) ? ' · 여기까지' : ' · 끝냄') : ''}</p>
+    <GoalEditor key={view.mode + JSON.stringify(view.goal)} mode={mode} goal={view.goal} period={view.period} onChange={change}
+      onRecord={view.mode === mode ? () => setSheet(true) : undefined} disabled={store.readOnly}>
+      {view.mode !== 'check' && <p className={s.sub} data-record-today="">{view.mode === 'pct' ? '진행률 ' : '기록 '}{amountText(view)}{view.done ? (view.amount < (view.goal?.target ?? 100) ? ' · 여기까지' : ' · 끝냄') : ''}</p>}
     </GoalEditor>
     {sheet && <RecordSheetFor store={store} id={id} close={() => setSheet(false)} />}
   </>;
