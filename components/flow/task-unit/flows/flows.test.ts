@@ -163,7 +163,7 @@ test('초안 만들기 carries the plan text 계획 만들기 put in on this dev
   const state:FlowState={epoch:1,cursor:1,flows:[{id:'mine',folderId,seq:2,archived:false,published:null,draft:{...carried,number:1,versionId:'v'}}],imports:[],dayCounts:{},folderNames:[]};
   const view=renderToStaticMarkup(React.createElement(FlowManager,{screen:{kind:'publish',id:'mine'},store,state,today,owner:'synthetic',base:'/alpha/f',
     call:async()=>({ok:true as const,value:state}),busy:false,send:async()=>null,say:()=>{},close:()=>{},show:()=>{}}));
-  assert.match(view,/<dt>계획 글<\/dt><dd data-flow-publish-plan=""/);
+  assert.match(view,/<dt>Flow 글<\/dt><dd data-flow-publish-plan=""/);
   assert.ok(view.includes('기준 날: 이사 날'),'the plan text as it will be published');
   // The folder changed since (other titles): the draft goes as before, without the text.
   assert.ok(planSourceBox(storage,'dev-a').keep({v:1,folderId:folder.id,text,anchorDate:'2026-12-01',on:[],picks:{},from:null,cat:null,left:'',titles:['다른 할 일'],at:2}));

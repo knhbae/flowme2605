@@ -149,7 +149,7 @@ test('page words for a published Flow: summary, who wrote it, check, sources, pi
   const info=flowInfo({flowId:'flow-x',summary:'한 줄',authorLabel:'FlowMe',source:{kind:'mine',label:'',url:''},page});
   assert.deepEqual([info.line,info.trust,info.check,info.cover,info.source.checked,info.tried],['한 줄','FlowMe가 정리','학교별 확인 필요',page.cover,'확인 날짜 2026-11-23',0]);
   const mine=flowInfo({flowId:'flow-y',summary:'',authorLabel:'은비',source:{kind:'mine',label:'',url:''}});
-  assert.deepEqual([mine.trust,mine.check,mine.cover,mine.source.where],['은비 정리','',null,'만든 사람이 정리한 계획이에요.']);
+  assert.deepEqual([mine.trust,mine.check,mine.cover,mine.source.where],['은비 정리','',null,'만든 사람이 정리한 Flow예요.']);
   // Codex 11/24 P2: 공식 자료 cited by someone else is not 'FlowMe가 정리'; the cited source and its link reach 출처와 주의.
   const cites=flowInfo({flowId:'flow-z',summary:'',authorLabel:'은비',source:{kind:'official',label:'교육청 안내',url:'https://example.invalid/notice'}});
   assert.deepEqual([cites.trust,cites.source.cited],['은비 정리',{label:'공식 자료 · 교육청 안내',url:'https://example.invalid/notice'}]);
@@ -169,7 +169,7 @@ test('Codex 11/24 P3: reading is lenient: a bad plan text or page word costs tha
 
 test('Codex 11/24 P1: the publish confirmation shows the plan text and page words that will be published',()=>{
   const src=readFileSync(join(__dirname,'../../../../components/flow/task-unit/flows/FlowManager.tsx'),'utf8');
-  assert.ok(src.includes(`{data.planText&&<><dt>계획 글</dt><dd data-flow-publish-plan="" style={{whiteSpace:'pre-wrap'}}>{data.planText}</dd></>}`));
+  assert.ok(src.includes(`{data.planText&&<><dt>Flow 글</dt><dd data-flow-publish-plan="" style={{whiteSpace:'pre-wrap'}}>{data.planText}</dd></>}`));
   assert.ok(src.includes('data-flow-publish-page=""'));
 });
 

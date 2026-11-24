@@ -90,7 +90,7 @@ export function CompletedSheet({store,today,go,close}:SheetProps & Navigate & {t
       setMenu(null);
     }catch{setError(true);}
   }
-  return <DailyDialog title="끝낸 일 보기" close={close}>
+  return <DailyDialog title="끝낸 기록" close={close}>
     <div className={styles.filters}><label>기간 <select value={period} onChange={e=>setPeriod(e.target.value as typeof period)}>
       <option value="week">이번 주</option><option value="month">이번 달</option><option value="all">전체</option></select></label>
       <label>폴더 <select value={folder} onChange={e=>setFolder(e.target.value)}><option value="">모든 폴더</option>

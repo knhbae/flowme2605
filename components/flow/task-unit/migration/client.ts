@@ -28,7 +28,7 @@ const migrationIssues:Record<string,string>={
   'invalid-space':'예전 문서의 보관 정보나 실행 목록을 읽을 수 없습니다.',
   'invalid-answers':'함께 적용할 수 없는 선택입니다. 문서나 폴더 선택을 확인해 주세요.',
   'legacy-series':'예전 반복 일정의 규칙이나 연결된 할 일을 확인할 수 없습니다.',
-  'recurrence-plans':'저장된 반복 계획의 규칙이나 항목을 읽을 수 없습니다.',
+  'recurrence-plans':'저장된 반복 일정의 규칙이나 항목을 읽을 수 없습니다.',
   'unsupported-recurrence-execution':'반복 기록에 읽을 수 없는 날짜나 회차 정보가 있습니다.',
   'legacy-execution-adapter-required':'예전 방식으로 저장한 실행 순서나 문서 연결이 있습니다.',
   'invalid-timeline-order':'저장된 할 일 순서를 읽을 수 없습니다.',

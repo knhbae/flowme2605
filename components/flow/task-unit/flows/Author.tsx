@@ -107,7 +107,7 @@ export function DraftEditor({initial,owned,folderId,send,after,busy}:{initial:Fl
       <button type="button" onClick={()=>set({steps:draft.steps.filter(step=>step.id!==s.id)})}>단계 빼기</button>
     </fieldset>)}
     <button type="button" onClick={()=>set({steps:[...draft.steps,newStep()]})}>단계 추가</button>
-    {dropsPlan&&<p data-flow-plan-dropped="" role="status">단계를 고쳐서 이 판에는 계획 글을 싣지 않아요. 공개 페이지와 가져오기는 고친 단계대로 됩니다.</p>}
+    {dropsPlan&&<p data-flow-plan-dropped="" role="status">단계를 고쳐서 이 판에는 Flow 글을 싣지 않아요. 공개 페이지와 가져오기는 고친 단계대로 됩니다.</p>}
     {preview?<div className={v4.flowSave} data-flow-savebar=""><button type="button" disabled={!ready||busy} onClick={()=>void save()}>초안 저장</button></div>:
       <button type="button" disabled={!ready||busy} onClick={()=>void save()}>초안 저장</button>}</>;
 }

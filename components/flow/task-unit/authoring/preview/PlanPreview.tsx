@@ -104,7 +104,7 @@ export function ShapePicker({ value, onPick, shapes = SHAPES }: { value: ShapeId
 // --- "FlowMe에서" ----------------------------------------------------------------------------------------------------
 
 const SLIDES = [
-  { title: '하루 화면', cap: '내 하루에 이 계획이 섞여 들어오는 모습' },
+  { title: '하루 화면', cap: '내 하루에 이 Flow가 섞여 들어오는 모습' },
   { title: '폴더 진행', cap: '중간쯤 진행했을 때 폴더 안에서 보는 모습' },
   { title: '아침 알림', cap: '그 날 아침 8시에 받는 요약 알림 모양' },
 ] as const;
