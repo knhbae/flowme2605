@@ -7,7 +7,7 @@ import { newOpId } from '../../../../lib/flow/task-unit/model/ids';
 import type { TuFolderUndoTarget, TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import { DateSheet, whenLabel } from '../line/DateSheet';
-import { canContinue, continueOps, shouldAskDone } from '../../../../lib/flow/task-unit/compute/task-detail';
+import { continueDay, continueDays, continueNote, continueOps, continuedCommand, shouldAskDone } from '../../../../lib/flow/task-unit/compute/task-detail';
 import { LineMenu, LineMenuV4, type MenuAction, type QuickWhen } from '../today/LineMenu';
 import { openOverdue, snack, usePreview, type Snack } from '../today/preview-context';
 import { doneText, movedText } from '../../../../lib/flow/task-unit/compute/today-d4';
@@ -71,7 +71,7 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
   const [lifted,setLifted]=useState<string|null>(null),[message,setMessage]=useState<Notice|null>(null),[error,setError]=useState('');
   // today-v4: a short notice with one action (알림 on a task without a time).
   const [hint,setHint]=useState<{text:string;label:string;run:()=>void;close?:string;dismiss?:()=>void}|null>(null);
-  const [detail,setDetail]=useState<string|null>(null),[continuing,setContinuing]=useState<string|null>(null);
+  const [detail,setDetail]=useState<string|null>(null),[continuing,setContinuing]=useState<string|null>(null),[continuePick,setContinuePick]=useState(false);
   // A question that waits for an answer (100%) does not close by itself; plain notices close after 6 s.
   useEffect(()=>{if(!hint || hint.dismiss)return;const t=setTimeout(()=>setHint(null),6000);return ()=>clearTimeout(t);},[hint]);
   // The … menu was opened from a line being written (its edit ended a moment ago): a date change brings focus back to it.
@@ -272,11 +272,14 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     }
     void run(record,'진행률 '+percent+'%를 저장했습니다.');
   }
-  // 오늘은 여기까지, 이어 하기 (V11-3): one command, the day keeps "N%까지" and where it went.
+  // 다른 날 이어 하기 (V11-3, 정리 v1): one command, the day keeps "N%까지" (or the number) and where it went.
+  const noteOf=(id:string)=>{const row=store.getTask(id);return row?continueNote(row,store.getDayRecords(id),localToday()):null;};
   function continueTo(id:string,when:{do_unit:'day'|'week'|'month'|'year'|'none';do_date:string|null;do_time:string|null}){
-    const row=store.getTask(id);setContinuing(null);if(!row || !canContinue(row,localToday()))return;
+    const row=store.getTask(id),note=noteOf(id);setContinuing(null);setContinuePick(false);if(!row || !note)return;
     const recorded=store.getDayRecords(id).find(r=>!r.deleted_at && r.day===row.do_date)?.percent??null;
-    void run(()=>continueOps(row,when,localToday(),recorded),'오늘은 '+row.percent+'%까지 했습니다. '+whenLabel(when)+'에 이어 합니다.');
+    const ops=continueOps(row,when,localToday(),recorded);
+    continuedCommand.set(row.id,ops[0].opId);
+    void run(()=>ops,note+' 했어요. '+(when.do_unit==='day'&&when.do_date?continueDay(when.do_date):whenLabel(when))+'에 이어 해요.');
   }
   return <Context.Provider value={{openMenu,childOf,memoId,removeFolder,closeMemo:id=>setMemo(old=>old===id?null:old),selecting,picking:!!transfer?.direct,selected,
     modal:!!(menu||progress||record||transfer&&!transfer.direct||continuing),
@@ -300,18 +303,22 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
       <div data-tu-actions-modal="">
         {task && (preview?<LineMenuV4 anchor={wide?menuAnchor:null} pastNote={menuInPast?()=>{cancel();openOverdue();}:undefined} task={task} imported={!!folders.find(f=>f.id===task.folder_id)?.source} choose={chooseV4} when={quickWhen} close={cancel}
           today={localToday()} nextWeek={addDays(startOfWeek(localToday()),7)} dayLabel={groupTitle(task.do_unit,task.do_date)}
-          continuable={canContinue(task,localToday())}
+          continueNote={noteOf(task.id)}
           recordRow={recordTask(task)?<Suspense fallback={null}><RecordMenuRow store={store} id={task.id} close={cancel} className={v4.detailRow} subClass={v4.sub}/></Suspense>:undefined}/>:
           <LineMenu task={task} imported={!!folders.find(f=>f.id===task.folder_id)?.source} choose={choose} close={cancel}/>)}
         {current && transfer && !transfer.direct && <MoveSheet calendar={transfer.calendar} title={transfer.ids.length===1?current.title:'고른 할 일 '+transfer.ids.length+'개'}
           maxDay={transfer.mode==='move'&&flows?flows.limit(current):null} onAnchor={current.folder_id&&flows?()=>{cancel();flows.openRun(current.folder_id!,'anchor');}:undefined} mode={transfer.mode} when={current} folders={folders} close={cancel}
           direct={()=>setTransfer({...transfer,direct:true})} choose={when=>deliver(transfer,{when})} chooseFolder={folderId=>deliver(transfer,{folderId})}/>}
-        {continuing && store.getTask(continuing) && <div className={sheet.overlay} onClick={()=>setContinuing(null)}><section className={sheet.sheet+' '+v4.contSheet} role="dialog" aria-modal="true"
-          aria-label="이어 할 날" onClick={e=>e.stopPropagation()}><h2>오늘은 여기까지, 이어 하기</h2>
-          <p>{store.getTask(continuing)!.title} · {store.getTask(continuing)!.percent}%까지 했습니다. 이어 할 날을 고르세요.</p>
+        {continuing && store.getTask(continuing) && <div className={sheet.overlay} onClick={()=>{setContinuing(null);setContinuePick(false);}}><section className={sheet.sheet+' '+v4.contSheet} role="dialog" aria-modal="true"
+          aria-label="다른 날 이어 하기" data-v4-continue-sheet="" onClick={e=>e.stopPropagation()}><h2>다른 날 이어 하기</h2>
+          <p>{store.getTask(continuing)!.title} · {noteOf(continuing)} 했어요. 이어 할 날을 고르세요.</p>
+          {/* 정리 v1: 내일 · 모레 · 다음 주 월 · 날짜 고르기 (the date sheet). */}
+          {!continuePick?<div className={v4.contDays} role="group" aria-label="이어 할 날">{continueDays(localToday()).map(d=>
+            <button type="button" key={d.key} data-v4-continue-day={d.key} onClick={()=>continueTo(continuing,d.when)}>{d.label}<small>{continueDay(d.when.do_date!)}</small></button>)}
+            <button type="button" data-v4-continue-day="pick" onClick={()=>setContinuePick(true)}>날짜 고르기</button></div>:
           <DateSheet startTomorrow value={addDays(localToday(),1)} when={{do_unit:'day',do_date:addDays(localToday(),1),do_time:null}}
-            chooseWhen={when=>continueTo(continuing,when)}/>
-          <button type="button" onClick={()=>setContinuing(null)}>닫기</button></section></div>}
+            chooseWhen={when=>continueTo(continuing,when)}/>}
+          <button type="button" onClick={()=>{setContinuing(null);setContinuePick(false);}}>닫기</button></section></div>}
         {record && <Suspense fallback={null}><RecordSheetFor store={store} id={record} close={()=>setRecord(null)}/></Suspense>}
         {progress && <div className={sheet.overlay} onClick={cancel}><section className={sheet.sheet} role="dialog" aria-modal="true"
           aria-label="진행률" onClick={e=>e.stopPropagation()}><h2>진행률</h2>

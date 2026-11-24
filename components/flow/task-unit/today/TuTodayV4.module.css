@@ -439,6 +439,11 @@
 .root .contSheet section[role="group"] > div:first-child > button small { display: block; color: var(--v4-ink2); }
 .root .contSheet section[role="group"] > div:not(:first-child) > button { min-height: 40px; margin: 8px 6px 0 0; padding: 0 14px; border-radius: 10px;
   background: var(--v4-sheetfield); color: var(--v4-ink); font-size: 14px; }
+/* 정리 v1: 내일 · 모레 · 다음 주 월 · 날짜 고르기, two by two. */
+.root .contDays { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; }
+.root .contDays > button { min-height: 52px; padding: 4px 8px; border-radius: 12px; background: var(--v4-sheetfield); color: var(--v4-ink);
+  font-size: 15px; font-weight: 700; word-break: keep-all; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.root .contDays > button small { font-size: 12.5px; font-weight: 500; color: var(--v4-ink2); }
 /* 자세히: the title line's own ⋯ (the header has one) and the empty 하위 할 일 line's ⋯ are not shown. */
 .dtitle :global([data-tu-handle]), .dsub :global([data-tu-line]:has(textarea[data-tu-blank="true"]) [data-tu-handle]) { visibility: hidden; }
 /* 장소 · 비용 · 준비물 · 걸리는 시간 (own_values) */

@@ -7,6 +7,7 @@ import { flushSync } from 'react-dom';
 import { addDays, localToday, startOfWeek } from '../../../../lib/flow/task-unit/compute/dates';
 import { blockKey, buildTaskBlocks, extendWindow, todayWindow } from '../../../../lib/flow/task-unit/compute/today-window';
 import { pastDoneCount } from '../../../../lib/flow/task-unit/compute/today-v4';
+import { continueDay, continuedCommand, traceNote } from '../../../../lib/flow/task-unit/compute/task-detail';
 import { monthDay, repeatOnDList, startsWithTomorrow, undoTarget, writePrefix } from '../../../../lib/flow/task-unit/compute/today-d4';
 import { checkCommand, transferTasks } from '../../../../lib/flow/task-unit/actions/commands';
 import { calendarIndex, getBlock, periodStart, rootCount, shortDayWithWeekday, todayPeriodLabel, type PeriodUnit } from '../../../../lib/flow/task-unit/compute/workspace';
@@ -59,13 +60,16 @@ const V4Days = part('V4Days'), PastDays = part('PastDays'), TaskDetail = part('T
 
 /** today-v4 (V11-3): tasks stopped here today and continued on another day: "↪ 제목 · 40%까지 · 이어서 → 11/24". */
 // 이어 하기 (V11-3) leaves "↪ title N%까지 · 이어서 → where" on the day it stopped: a day, or this/next week, a month, a year.
-function ContinuedTrace({entries,go,today}:{entries?:readonly {title:string;record:TuDayRecord}[];go:(day:string)=>void;today:string}){
-  const rows=(entries??[]).filter(e=>!e.record.deleted_at && !!e.record.moved_to && !!e.record.moved_unit && e.record.moved_unit!=='none' && (e.record.percent??0)>0);
-  const where=(r:TuDayRecord)=>r.moved_unit==='day'?Number(r.moved_to!.slice(5,7))+'/'+Number(r.moved_to!.slice(8)):todayPeriodLabel(r.moved_unit as PeriodUnit,r.moved_to!,today,true);
+// 정리 v1 (다른 날 이어 하기): "↪ 제목 · 11/25(수)에 이어서 · 120/300쪽까지" with 되돌리기 while this device can still undo it.
+function ContinuedTrace({entries,go,today,note,undo}:{entries?:readonly {title:string;record:TuDayRecord}[];go:(day:string)=>void;today:string;
+  note:(id:string,record:TuDayRecord)=>string|null;undo:(id:string)=>(()=>void)|null}){
+  const rows=(entries??[]).filter(e=>!e.record.deleted_at && !!e.record.moved_to && !!e.record.moved_unit && e.record.moved_unit!=='none')
+    .map(e=>({...e,text:note(e.record.task_id,e.record)})).filter(e=>!!e.text);
+  const where=(r:TuDayRecord)=>r.moved_unit==='day'?continueDay(r.moved_to!):todayPeriodLabel(r.moved_unit as PeriodUnit,r.moved_to!,today,true);
   if(!rows.length)return null;
-  return <div className={v4.cont}>{rows.map(e=><div key={e.record.task_id} className={v4.contRow} data-v4-continued={e.record.task_id}>
-    <span className={v4.contMark} aria-hidden="true">↪</span><span className={v4.contT}>{e.title}</span><span className={v4.contP}>{e.record.percent}%까지</span>
-    <button type="button" onClick={()=>go(e.record.moved_to!)}>이어서 → {where(e.record)}</button></div>)}</div>;
+  return <div className={v4.cont}>{rows.map(e=>{const back=undo(e.record.task_id);return <div key={e.record.task_id} className={v4.contRow} data-v4-continued={e.record.task_id}>
+    <span className={v4.contMark} aria-hidden="true">↪</span><span className={v4.contT}>{e.title} · {where(e.record)}에 이어서</span><span className={v4.contP}>{e.text}</span>
+    {back?<button type="button" data-v4-continued-undo="" onClick={back}>되돌리기</button>:<button type="button" onClick={()=>go(e.record.moved_to!)}>보기 ›</button>}</div>;})}</div>;
 }
 function FlowHints({rows,go}:{rows:ReturnType<typeof upcomingFlows>;go:(target:DailyTarget)=>void}){
   const links=rows.map(row=><button type="button" key={row.folderId} onClick={()=>go(row)}>{row.folderTitle} · 다음: {shortDayWithWeekday(row.day)} {row.title}</button>);
@@ -186,7 +190,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     // eslint-disable-next-line react-hooks/exhaustive-deps
   },[preview,desktop,tab,folderId]);
   // V11-5: "+ 새 폴더" lives in the folder tab's top bar; FoldersView opens its form when this counts up.
-  const [newFolder,setNewFolder]=useState(0),[folderMenu,setFolderMenu]=useState(0);
+  const [newFolder,setNewFolder]=useState(0),[folderMenu,setFolderMenu]=useState(0),[folderView,setFolderView]=useState(0);
   useEffect(()=>{
     // today-v4: a tablet held sideways stays at two columns; the PC layout starts at 1280px.
     const tablet=matchMedia('(min-width: 700px)'),pc=matchMedia(preview?'(min-width: 1280px)':'(min-width: 1100px)');
@@ -319,6 +323,10 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     }
     return map;
   },[tasks,store]);
+  // 정리 v1 (다른 날 이어 하기): the trace's record text, and its 되돌리기 while this device can still undo that command.
+  const traceOf=(id:string,record:TuDayRecord)=>traceNote(record,store.getDayRecords(id),store.getTask(id));
+  const continuedUndo=(id:string)=>{const first=continuedCommand.get(id);
+    return first && store.canUndoCommand({firstOpId:first})?()=>{continuedCommand.drop(id);void store.undo({firstOpId:first});}:null;};
   const fixedDays=useMemo(()=>{
     const days:string[]=[];
     for(let date=range.from;date<=range.to;date=addDays(date,1))days.push(date);
@@ -535,6 +543,8 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
             {tab==='folders' && <button type="button" disabled={store.readOnly} onClick={()=>void store.undo()}>되돌리기</button>}
             {tab==='folders' && folderId && <button type="button" className={v4.fmenu} aria-haspopup="dialog" data-v4-folder-menu-open="" onClick={()=>setFolderMenu(n=>n+1)}>⋯ 폴더 메뉴</button>}
             {tab==='folders' && !folderId && <button type="button" className={v4.addbtn2} data-v4-new-folder="" disabled={store.readOnly} onClick={()=>setNewFolder(n=>n+1)}>+ 새 폴더</button>}
+            {/* 정리 v1: the folder list's [보기] (정리하기 · 정렬 · 끝난 폴더 보기). */}
+            {tab==='folders' && !folderId && <button type="button" className={d4.menuBtn} aria-haspopup="dialog" data-v4-folder-view-open="" onClick={()=>setFolderView(n=>n+1)}>보기</button>}
             {(tab!=='folders' || wide) && <button type="button" className={v4.addbtn+' '+d4.add} data-v4-add="" data-v4-aim={aim??undefined} disabled={store.readOnly} onClick={writeNew}>
               {aim?'+ '+writePrefix(aim):'+ 할 일'}</button>}
             {aim && tab==='today' && <button type="button" className={d4.aimX} aria-label="오늘에 쓰기로" onClick={()=>setAimDay(null)}>✕</button>}
@@ -570,14 +580,14 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
 
             repeats={repeats} occurrences={occurrences} paused={paused} memoDays={memosByDay} remainingToday={remainingToday} pinned={anchor===unpin?undefined:anchor} temp={temp} dropTemp={setUnpin}
             openDay={date=>{navigate('calendar');setDay(date);}}
-            dayOptions={date=>({history:history.get(date),before:date===today?<>{nextFlows.length>0&&<FlowHints rows={nextFlows} go={go}/>}<ContinuedTrace entries={history.get(date)} go={jump} today={today}/></>:null})}/>:
+            dayOptions={date=>({history:history.get(date),before:date===today?<>{nextFlows.length>0&&<FlowHints rows={nextFlows} go={go}/>}<ContinuedTrace entries={history.get(date)} go={jump} today={today} note={traceOf} undo={continuedUndo}/></>:null})}/>:
           fixedDays.map(date=><Fragment key={date}>{(['year','month','week'] as const).filter(unit=>periodStart(unit,date)===date).map(unit=>
             <div key={unit}>{render(getBlock(projected,unit,date),{heading:todayPeriodLabel(unit,date,today)})}</div>)}
             {render(getBlock(projected,'day',date),{heading:date===today?shortDayWithWeekday(date)+' · 오늘 · 남은 일 '+remainingToday+'개':shortDayWithWeekday(date),
               showGroupMove:true,history:history.get(date),before:date===today&&nextFlows.length>0?<FlowHints rows={nextFlows} go={go}/>:null})}</Fragment>)}
         </div></>}
       {tab==='calendar' && <CalendarView {...{day,today,tasks,occurrences,store}} onLabel={setCalendarLabel} folders={calendarFolders} repeats={allRepeats} hiddenFolders={paused} select={setDay} blocks={projected} render={render}/>}
-      {tab==='folders' && <FoldersView newFolder={preview?newFolder:undefined} folderMenu={preview?folderMenu:undefined} exportFolder={id=>openExport({kind:'folder',folderId:id})} search={()=>setSheet('search')} {...{store,folders,wide}} tasks={allTasks} day={today} blocks={native} selected={folderId} open={openFolder} render={render}/>}
+      {tab==='folders' && <FoldersView newFolder={preview?newFolder:undefined} folderMenu={preview?folderMenu:undefined} folderView={preview?folderView:undefined} exportFolder={id=>openExport({kind:'folder',folderId:id})} search={()=>setSheet('search')} {...{store,folders,wide}} tasks={allTasks} day={today} blocks={native} selected={folderId} open={openFolder} render={render}/>}
     </div>
     {preview && wide?sideShown(desktop?'pc':'tablet',tab,actions.detail) && <aside className={styles.rightPane+' '+v4.side} data-tu-pane="" data-v4-side={sideNow} aria-label="달력과 자세히">
       {/* [달력 | 자세히] (V10-8/V10-10): the same on tablet and PC; 자세히 swaps in here, with no close button. */}

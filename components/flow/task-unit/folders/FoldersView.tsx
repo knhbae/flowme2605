@@ -23,13 +23,17 @@ import v4 from '../today/TuTodayV4.module.css';
 // 계획 만들기 (preview accounts only): its code loads only when a preview account opens the folder list. It gets the
 // store and FlowAccess from here and imports nothing the first load already has, so other accounts load the same files.
 const PlanEntry = lazy(() => import('../authoring/PlanEntry').then((m) => ({ default: m.PlanEntry })));
+// 정리 v1 (preview accounts only): the folder tab's 정리 mode loads only when [보기] › 정리하기 opens it.
+const OrganizeMode = lazy(() => import('./OrganizeMode').then((m) => ({ default: m.OrganizeMode })));
 import { doneRecord } from '../../../../lib/flow/task-unit/compute/done-record';
 import { DoneRecordCard } from './DoneRecordCard';
 
 type Props={store:TuStore; folders:readonly TuFolder[];tasks:readonly TuTask[];day:string;blocks:TaskBlocks;
   selected:string|null;open:(id:string|null)=>void;render:RenderBlock;wide:boolean;search:()=>void;exportFolder?:(id:string)=>void;
   /** today-v4: count up when the top bar's "+ 새 폴더" / "⋯ 폴더 메뉴" is pressed (only a change after mount acts). */
-  newFolder?:number;folderMenu?:number};
+  newFolder?:number;folderMenu?:number;
+  /** 정리 v1: count up when the folder list's [보기] is pressed (정리하기 · 정렬 · 끝난 폴더 보기). */
+  folderView?:number};
 function folderPath(folder:TuFolder,folders:readonly TuFolder[]) {
   const parent=folder.parent_id && folders.find(other=>other.id===folder.parent_id && !other.deleted_at);
   return (parent?parent.title+' › ':'')+folder.title;
@@ -229,7 +233,7 @@ function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,re
   </section>;
 }
 export function FoldersView(props:Props) {
-  const {store,folders,tasks,selected,open,day,wide,newFolder}=props;
+  const {store,folders,tasks,selected,open,day,wide,newFolder,folderView}=props;
   const preview=usePreview();
   const {removeFolder}=useTaskActions(),flows=useFlows();
   const setFoldersVisible=flows?.setFoldersVisible;
@@ -261,6 +265,9 @@ export function FoldersView(props:Props) {
   // Only a press after this view mounted opens the form (the count survives tab switches).
   const newAsked=useRef(newFolder);
   useEffect(()=>{if(newFolder!==newAsked.current){newAsked.current=newFolder;setForm('new');}},[newFolder]);
+  const [viewSheet,setViewSheet]=useState(false),[organizing,setOrganizing]=useState(false);
+  const viewAsked=useRef(folderView);
+  useEffect(()=>{if(folderView!==viewAsked.current){viewAsked.current=folderView;setViewSheet(true);}},[folderView]);
   function card({item,endName,summary}:typeof list[number]) {
     if(preview){
       // V11-5: "밀린 일 n · 이번 주 n" (an imported Flow: a thin bar with done/total), then "다음 제목 (날짜)" with 밀림.
@@ -290,6 +297,7 @@ export function FoldersView(props:Props) {
   }
   return <div className={styles.foldersLayout} data-detail={!!folder}>
     <section className={styles.folderList} aria-label="폴더 목록" data-tu-pane="">
+      {preview && organizing?<Suspense fallback={null}><OrganizeMode store={store} folders={folders} tasks={tasks} published={publishedFolders} close={()=>setOrganizing(false)}/></Suspense>:<>
       {!wide&&<button type="button" aria-label="찾기" onClick={props.search}><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg></button>}
       {flows&&!store.readOnly&&libraryLabel&&<button onClick={flows.openLibrary}>{libraryLabel}</button>}
       <div className={styles.tools}><h2>내 폴더</h2>{!preview && <button type="button" disabled={store.readOnly} onClick={()=>setForm('new')}>＋ 새 폴더</button>}
@@ -299,7 +307,16 @@ export function FoldersView(props:Props) {
       <div className={wide && grid?styles.cardGrid:styles.cardList}>{list.filter(row=>!row.summary.finished && !row.summary.ended).map(card)}</div>
       {list.some(row=>row.summary.finished || row.summary.ended) && <><button type="button" onClick={()=>setCompleted(!completed)} aria-expanded={completed}>끝난 폴더</button>
         {completed && list.filter(row=>row.summary.finished || row.summary.ended).map(card)}</>}
+      </>}
     </section>
+    {preview && viewSheet && <div className={styles.overlay} onClick={()=>setViewSheet(false)}><section className={styles.sheet+' '+v4.menu} role="dialog" aria-modal="true"
+      aria-label="폴더 보기" data-v4-folder-view="" onClick={e=>e.stopPropagation()}>
+      <div className={v4.menuTop}><h2>폴더 보기</h2><button type="button" onClick={()=>setViewSheet(false)}>닫기</button></div>
+      <div className={v4.ls}>
+        <button type="button" disabled={store.readOnly} data-v4-organize="" onClick={()=>{setViewSheet(false);open(null);setOrganizing(true);}}>정리하기<span className={v4.sub}> 합치기 · 다른 폴더로 · 하위로</span></button>
+        {['순서','이름','최근 고침'].map(label=><button type="button" key={label} aria-pressed={sort===label} onClick={()=>{setSort(label);setViewSheet(false);}}>정렬: {label}</button>)}
+        {list.some(row=>row.summary.finished || row.summary.ended) && <button type="button" aria-pressed={completed} onClick={()=>{setCompleted(!completed);setViewSheet(false);}}>끝난 폴더 보기</button>}
+      </div></section></div>}
     {folder && <FolderDetail key={folder.id} {...props} folder={folder} edit={()=>setForm('edit')} remove={async withTasks=>{
       if(await removeFolder(folder.id,withTasks) && currentFolder.current===folder.id)open(null);
     }}/>}
