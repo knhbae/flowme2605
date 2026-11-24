@@ -155,14 +155,3 @@ export function cleanGoal(target: number, unit: string): Goal | null {
   return { target: round(target), unit: u };
 }
 
-/**
- * The goal suggested right after a line is written ("물 8잔" → 목표로 · 8잔). Never turned into a goal by itself; not
- * offered for times before/after (30분 전), counted things (3곳, 2부, 2가지, 5명, 2팩) or shopping (사기 · 주문).
- */
-export function suggestGoal(title: string): Goal | null {
-  const m = /(\d+(?:\.\d+)?)\s*(잔|번|회|개|세트|알|장|분|시간|쪽|km|문제|회독|페이지|단어)(?![가-힣]*\s*(전|후|뒤|안에))/.exec(title);
-  if (!m) return null;
-  if (/(전|후|뒤|안에|째)/.test(title.slice(m.index + m[0].length, m.index + m[0].length + 3))) return null;
-  if (/(사기|사 오기|주문|팩)/.test(title)) return null;
-  return { target: Number(m[1]), unit: m[2] };
-}

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { amountText, canEndHere, chipTap, chipText, cleanGoal, hasTimer, periodNote, quickOf, ringResult, ringTap, setAmount, shapeOf,
-  stepOf, suggestGoal, timerAdds, timerText, unitKind, type RecordView } from './record-kind';
+  stepOf, timerAdds, timerText, unitKind, type RecordView } from './record-kind';
 
 const water: RecordView = { mode: 'goal', goal: { target: 8, unit: '잔' }, amount: 3, period: 'day', done: false };
 const walk: RecordView = { mode: 'goal', goal: { target: 30, unit: '분' }, amount: 10, period: 'day', done: false };
@@ -10,13 +10,7 @@ const book: RecordView = { mode: 'goal', goal: { target: 300, unit: '쪽' }, amo
 const report: RecordView = { mode: 'pct', goal: null, amount: 40, period: 'task', done: false };
 const run: RecordView = { mode: 'goal', goal: { target: 3, unit: '회' }, amount: 1, period: 'week', done: false, durationMin: 30 };
 
-test('기록 종류: the suggestion chip follows the mockup\'s 12 cases', () => {
-  for (const [title, want] of [['물 8잔', '8잔'], ['걷기 30분', '30분'], ['책 20쪽', '20쪽'], ['팔굽혀펴기 30개', '30개'], ['수학 20문제', '20문제']])
-    assert.deepEqual(suggestGoal(title), { target: Number(want.replace(/\D+$/, '')), unit: want.replace(/^[\d.]+/, '') }, title);
-  for (const title of ['회의 30분 전 자료 보내기', '우유 2팩', '견적 3곳', '이력서 2부', '3일째', '2가지', '5명'])
-    assert.equal(suggestGoal(title), null, title);
-});
-
+// The suggestion chip's rules (the mockup's 12 cases and more) are 개발-C's authoring/goal-suggest.ts, tested there.
 test('units decide the step, the quick values and the timer (시간 adds +30분 as 0.5)', () => {
   assert.deepEqual([unitKind('goal', '잔'), unitKind('goal', '분'), unitKind('goal', '시간'), unitKind('pct', '%'), unitKind('goal', '쪽')],
     ['count', 'min', 'hour', 'pct', 'amount']);

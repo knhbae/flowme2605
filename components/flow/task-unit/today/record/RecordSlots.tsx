@@ -5,8 +5,9 @@
 // occ.put, task.set extra); 진행률 keeps its percent and done commands (V11-1).
 import { useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { amountText, canEndHere, ringResult, setAmount, suggestGoal, type Goal, type RecordMode, type RecordResult, type RecordView } from '../../../../../lib/flow/task-unit/compute/record-kind';
+import { amountText, canEndHere, ringResult, setAmount, type Goal, type RecordMode, type RecordResult, type RecordView } from '../../../../../lib/flow/task-unit/compute/record-kind';
 import { localToday } from '../../../../../lib/flow/task-unit/compute/dates';
+import { suggestGoal } from '../../../../../lib/flow/task-unit/authoring/goal-suggest';
 import type { TuOp } from '../../../../../lib/flow/task-unit/model/ops';
 import type { TuOccurrence, TuRepeat } from '../../../../../lib/flow/task-unit/model/stage3';
 import type { TuStore } from '../../../../../lib/flow/task-unit/model/store-port';
@@ -117,7 +118,8 @@ function LineChip({ store, task, disabled }: LineSlot & { task: TuTask }) {
 
 /** "목표로 · 8잔" on a check line just written; any other tap hides it for good, adopting it makes the goal (되돌리기). */
 function LineSuggest({ store, task, onDone }: LineSlot & { task: TuTask }) {
-  const goal = suggestGoal(task.title), host = useRef<HTMLSpanElement>(null);
+  // 개발-C's rules (goal-suggest.ts): 물 8잔 → 8잔; not 30분 전, 2번 버스, 우유 2팩, 견적 3곳 ….
+  const found = suggestGoal(task.title), goal: Goal | null = found ? { target: found.target, unit: found.unit } : null, host = useRef<HTMLSpanElement>(null);
   const show = !!goal && task.status === 'open' && !store.readOnly;
   useEffect(() => {
     if (!show) return;
