@@ -1,0 +1,126 @@
+'use client';
+// 기록 종류 v3 (11/24), preview accounts only and loaded lazily: the ring, the record chip, the suggestion chip, the
+// record sheet and the goal editor. Presentational: they read a RecordView and report what the person did; the today
+// screen applies it through the task/occurrence commands (model and commands are 개발-A's).
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { amountText, canEndHere, chipTap, chipText, cleanGoal, hasTimer, isEnded, periodNote, periodWord, quickOf, ringPercent,
+  setAmount, shapeOf, showsPlus, stepOf, UNIT_CHIPS, UNIT_LIMIT, type Goal, type RecordMode, type RecordPeriod, type RecordResult,
+  type RecordView } from '../../../../../lib/flow/task-unit/compute/record-kind';
+import s from './record.module.css';
+
+/** The ring before the title: 끝냄 for a check task; for a goal it fills to the goal and ends, and reopens an ended one. */
+export function RecordRing({ view, title, onTap, disabled }: { view: RecordView; title: string; onTap: () => void; disabled?: boolean }) {
+  const shape = shapeOf(view), ended = isEnded(shape), p = ringPercent(view);
+  const label = title + (ended ? ' 완료 풀기' : view.mode === 'check' ? ' 끝냄' : ' 목표만큼 채워 끝내기');
+  return <button type="button" className={s.ring} data-record-ring={shape} aria-label={label} aria-pressed={ended} disabled={disabled} onClick={onTap}>
+    <span className={s.ringMark} data-shape={shape} style={{ '--p': p + '%' } as React.CSSProperties} aria-hidden="true">{ended ? '✓' : ''}</span>
+  </button>;
+}
+
+const LONG_PRESS_MS = 500;
+/**
+ * The chip at the end of the line: the amount ("3/8잔", "40%", "120/300쪽 · 여기까지", "▶ 12:05" while a timer runs).
+ * A tap adds one for a count goal still running, otherwise opens the record sheet; a long press (0.5 s) always opens
+ * it, and the click that follows the long press is dropped.
+ */
+export function RecordChip({ view, title, onPlus, onSheet, disabled }: { view: RecordView; title: string; onPlus: () => void; onSheet: () => void; disabled?: boolean }) {
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined), longFired = useRef(false);
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (view.timerStartedAt == null) return;
+    const tick = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(tick);
+  }, [view.timerStartedAt]);
+  useEffect(() => () => clearTimeout(timer.current), []);
+  const shape = shapeOf(view), plus = showsPlus(view), unit = view.goal?.unit ?? '';
+  const label = title + ' ' + periodWord(view.period) + amountText(view) + (plus ? ', 1' + unit + ' 더하기(길게 누르면 기록 창)' : ', 기록 창 열기');
+  const start = () => { longFired.current = false; clearTimeout(timer.current); timer.current = setTimeout(() => { longFired.current = true; onSheet(); }, LONG_PRESS_MS); };
+  const stop = () => clearTimeout(timer.current);
+  return <button type="button" className={s.chip} data-record-chip={shape} aria-label={label} disabled={disabled}
+    onPointerDown={start} onPointerUp={stop} onPointerLeave={stop} onPointerCancel={stop} onContextMenu={e => e.preventDefault()}
+    onClick={() => { if (longFired.current) { longFired.current = false; return; } if (chipTap(view) === 'plus') onPlus(); else onSheet(); }}>
+    <span>{chipText(view, now)}</span>{plus && <span className={s.plus}>+1</span>}
+  </button>;
+}
+
+/** "목표로 · 8잔": offered once, on the line just written; nothing becomes a goal until it is tapped. */
+export function SuggestChip({ goal, onAdopt }: { goal: Goal; onAdopt: () => void }) {
+  return <button type="button" className={s.chip + ' ' + s.suggest} data-record-suggest="" aria-label={goal.target + goal.unit + '을 목표로 쓰기'} onClick={onAdopt}>
+    목표로 · <b>{goal.target + goal.unit}</b></button>;
+}
+
+const round = (v: number) => Math.round(v * 10) / 10;
+/**
+ * The record sheet: the number, − +, quick values, the timer, this period's record, and [여기까지 끝내기 | 저장].
+ * 진행률 reaching 100 asks "끝냄으로 할까요?" before ending; lowering a reached goal reopens it.
+ */
+export function RecordSheet({ view, title, onSave, onTimer, onClose, history }: {
+  view: RecordView; title: string; onSave: (result: RecordResult) => void; onTimer?: () => void; onClose: () => void;
+  /** One line under the numbers, e.g. "어제 30%". */
+  history?: string | null;
+}) {
+  const [draft, setDraft] = useState(view.amount), [asking, setAsking] = useState(false);
+  const unit = view.mode === 'pct' ? '%' : view.goal?.unit ?? '', step = stepOf(view), ended = isEnded(shapeOf(view));
+  const count = unit && quickOf(view)[0].label === '+1' + unit;
+  const save = (part = false) => {
+    const result = setAmount(view, draft, { part });
+    if (result.ask === 'end-100') { setAsking(true); return; }
+    onSave(result);
+  };
+  const timerLabel = view.timerStartedAt != null ? (count && view.durationMin ? '■ 멈추고 1' + unit + ' 더하기' : '■ 멈추고 기록')
+    : count && view.durationMin ? '▶ ' + view.durationMin + '분 타이머 (걸리는 시간)' : '▶ 시작 (앱을 닫아도 셈)';
+  return <section className={s.sheet} role="dialog" aria-label={title + ' 기록'} data-record-sheet="">
+    <header><h2>{title} 기록</h2><button type="button" onClick={onClose}>닫기</button></header>
+    <p className={s.sub}>{view.mode === 'pct' ? '진행률' : periodWord(view.period) + '목표 ' + round(view.goal?.target ?? 0) + unit}</p>
+    <div className={s.stepper}>
+      <button type="button" aria-label={step + unit + ' 빼기'} onClick={() => setDraft(v => Math.max(0, round(v - step)))}>−</button>
+      <input type="number" inputMode="decimal" min={0} step={step} value={draft} aria-label={periodWord(view.period) + '한 만큼(' + unit + ')'}
+        onChange={e => setDraft(Number(e.target.value) || 0)} />
+      <span>{unit}</span>
+      <button type="button" aria-label={step + unit + ' 더하기'} onClick={() => setDraft(v => round(v + step))}>+</button>
+    </div>
+    <div className={s.quick}>{quickOf(view).map(q => <button type="button" key={q.label} onClick={() => setDraft(v => round(v + q.add))}>{q.label}</button>)}</div>
+    {hasTimer(view) && onTimer && <div className={s.quick}><button type="button" className={s.acc} data-record-timer="" onClick={onTimer}>{timerLabel}</button></div>}
+    <div className={s.hist}>
+      <p>{periodWord(view.period)}기록 {amountText(view)}{history ? ' · ' + history : ''}</p>
+      <p>{view.mode === 'pct' ? '100%가 되면 끝냄으로 할지 먼저 물어요.' : count && view.durationMin
+        ? '타이머는 걸리는 시간을 알려 줄 뿐, 시간은 세지 않아요. 멈추면 1' + unit + '이 더해져요.' : '목표를 채우면 끝냄이 돼요. 넘겨도 계속 기록돼요.'}</p>
+    </div>
+    {asking ? <div className={s.ask} role="alert"><p>100%가 됐어요. 끝냄으로 할까요?</p>
+      <button type="button" onClick={() => { setAsking(false); onSave({ amount: 100, done: false }); }}>아니요</button>
+      <button type="button" className={s.pri} onClick={() => onSave({ amount: 100, done: true, notice: '100% 끝냈어요' })}>끝냄</button></div>
+      : <footer>
+        {!ended && canEndHere(view, draft) ? <button type="button" data-record-part="" onClick={() => save(true)}>여기까지 끝내기</button>
+          : <button type="button" onClick={onClose}>취소</button>}
+        <button type="button" className={s.pri} data-record-save="" onClick={() => save()}>저장</button></footer>}
+  </section>;
+}
+
+/** The edit sheet's record part: [체크 | 진행률 | 목표], the goal (number and a unit typed in, up to 10), the note, 기록 바꾸기. */
+export function GoalEditor({ mode, goal, period, repeatLabel, onChange, onRecord, disabled, children }: {
+  mode: RecordMode; goal: Goal | null; period: RecordPeriod; repeatLabel?: string | null;
+  onChange: (mode: RecordMode, goal: Goal | null) => void; onRecord?: () => void; disabled?: boolean;
+  /** The line "오늘 기록 3/8잔" above 기록 바꾸기. */
+  children?: ReactNode;
+}) {
+  const [target, setTarget] = useState(String(goal?.target ?? '')), [unit, setUnit] = useState(goal?.unit ?? '');
+  const commit = (t = target, u = unit) => { const g = cleanGoal(Number(t), u); if (g) onChange('goal', g); };
+  return <div className={s.goal} data-record-goal="">
+    <div className={s.seg} role="group" aria-label="기록 방식">
+      {([['check', '체크'], ['pct', '진행률'], ['goal', '목표']] as const).map(([m, label]) => <button type="button" key={m} aria-pressed={mode === m} disabled={disabled}
+        onClick={() => onChange(m, m === 'goal' ? cleanGoal(Number(target), unit) : m === 'pct' ? { target: 100, unit: '%' } : null)}>{label}</button>)}
+    </div>
+    {mode === 'goal' && <>
+      <div className={s.goalRow}>
+        <input type="number" inputMode="decimal" min={0.5} step={0.5} value={target} aria-label="목표 숫자" disabled={disabled}
+          onChange={e => setTarget(e.target.value)} onBlur={() => commit()} />
+        <input type="text" value={unit} maxLength={UNIT_LIMIT} aria-label="단위(직접 입력)" placeholder="단위" disabled={disabled}
+          onChange={e => setUnit(e.target.value)} onBlur={() => commit()} />
+      </div>
+      <div className={s.unitChips} role="group" aria-label="자주 쓰는 단위">{UNIT_CHIPS.map(u => <button type="button" key={u} aria-pressed={unit === u} disabled={disabled}
+        onClick={() => { setUnit(u); commit(target, u); }}>{u}</button>)}</div>
+      <p className={s.note} data-record-note="">{periodNote(period, unit, repeatLabel)}</p>
+    </>}
+    {mode !== 'check' && <div className={s.recordRow}>{children}{onRecord && <button type="button" className={s.acc} data-record-open="" disabled={disabled} onClick={onRecord}>기록 바꾸기</button>}</div>}
+  </div>;
+}
