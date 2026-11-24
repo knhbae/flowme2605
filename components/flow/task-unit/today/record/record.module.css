@@ -60,3 +60,9 @@
 .partTitle.partTitle.partTitle { text-decoration: none; }
 .suggestHost { display: inline-flex; margin-inline-start: 6px; }
 .suggestHost > .chip { font-size: 12.5px; }
+/* today-v4 paints a pressed circle solid (.section [data-tu-line] button[aria-pressed] span, 0,3,2); 여기까지 keeps its brown ring. */
+.ring[aria-pressed="true"] .ringMark[data-shape="partdone"] { border-color: transparent; color: var(--part);
+  background: conic-gradient(var(--part) var(--p), color-mix(in srgb, var(--part) 22%, transparent) 0); }
+/* In a repeat row (.line button: 4px corners, no background, 0,1,1) the chip keeps its pill and its resting colour. */
+.chip[data-record-chip] { border-radius: 999px; }
+.chip[data-record-chip="none"] { background: var(--v4-field, #f1f4f3); }
