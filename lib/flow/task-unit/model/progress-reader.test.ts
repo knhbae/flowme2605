@@ -105,8 +105,7 @@ test('a goal stays through what this app edits: extra values and a repeat edit; 
   assert.ok(isTuOp({ kind: 'occ.put', id: 'repeat-' + randomUUID(), opId: newOpId(), at: T0, base: 3, day, value: {}, add: 1 }));
 });
 
-test('Codex reader HOLD: moving a round or making a task a repeat puts no new value on the new row (percent only, as before)', () => {
-  assert.equal(PROGRESS_STAGE, 1, 'this branch is the reading app');
+test('Codex reader HOLD: the reading app (stage 1) moves a round or makes a task a repeat with no new value on the new row; the writing app (stage 2) carries them', () => {
   const { db } = fixture(), snap = db.flowSnapshot(owner);
   const repeat = { ...snap.repeats[0], goal } as TuRepeat, occurrence = { ...snap.occurrences[0], status: 'done', percent: 100, done_on: day,
     amount: 2.5, started_at: null, done_kind: 'partial' } as TuOccurrence;
@@ -114,9 +113,16 @@ test('Codex reader HOLD: moving a round or making a task a repeat puts no new va
   const store = { deviceId: 'device-ab', getTasks: () => [task], getTask: (id: string) => (id === task.id ? task : undefined),
     getOccurrences: () => [occurrence] } as unknown as TuStore;
   const ops = detachOps(store, repeat, day, { do_unit: 'day', do_date: '2026-11-26', do_time: null }, occurrence);
-  assert.deepEqual(ops.map((o) => o.kind), ['task.put', 'task.set', 'occ.put'], 'the task, its done state, the round marked moved');
-  assert.deepEqual((ops[1] as { group?: string; value?: unknown }).value, { status: 'done', percent: 100, done_on: day });
-  assert.ok(!/"(amount|goal|started|end|done_kind|started_at|add)"/.test(JSON.stringify(ops)), JSON.stringify(ops));
   const draft = draftFromLine(store, task.id, task.title, { do_unit: 'day', do_date: day, do_time: null, sort_key: 'A', folder_id: task.folder_id, parent_id: null }, day);
-  assert.ok(!('goal' in draft), 'a task made a repeat: no goal on the new repeat (it stays on the task, undo brings it back)');
+  if (PROGRESS_STAGE === 1) {
+    assert.deepEqual(ops.map((o) => o.kind), ['task.put', 'task.set', 'occ.put'], 'the task, its done state, the round marked moved');
+    assert.deepEqual((ops[1] as { group?: string; value?: unknown }).value, { status: 'done', percent: 100, done_on: day });
+    assert.ok(!/"(amount|goal|started|end|done_kind|started_at|add)"/.test(JSON.stringify(ops)), JSON.stringify(ops));
+    assert.ok(!('goal' in draft), 'a task made a repeat: no goal on the new repeat (it stays on the task, undo brings it back)');
+  } else {
+    assert.deepEqual(ops.map((o) => o.kind), ['task.put', 'task.set', 'record.put', 'task.set', 'occ.put']);
+    assert.deepEqual((ops[1] as { value?: unknown }).value, { own_values: { goal } });
+    assert.deepEqual([(ops[2] as { amount?: number }).amount, (ops[2] as { end?: string }).end], [2.5, 'partial']);
+    assert.deepEqual(draft.goal, goal);
+  }
 });
