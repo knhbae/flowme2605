@@ -163,3 +163,31 @@ test('property 3: a timer past midnight gives the same days and percents in ever
   });
   assert.ok(n1 === 9 && n2 === 12);
 });
+
+test('property 1 (개발-B r4): A\'s +1 fills the goal, B\'s held +1 lands after; undoing A\'s leaves B\'s and the goal decides — 3/3 done, round and task', () => {
+  // A round of a 3회 repeat at 2/3. Both devices send the screen's 완료 with their +1; B's has the older client time (held).
+  const rid = 'repeat-' + newOpId().slice(3);
+  const done = { status: 'done', done_on: day, done_kind: 'full', percent: 100 };
+  const a: Step[] = [{ device: 'a', key: 'A +1', make: () => ({ kind: 'occ.put', id: rid, opId: newOpId(), at: T0, base: 0, day, value: done, add: 1 }) as TuOp },
+    { device: 'a', key: 'A undo', make: (_f, sent) => ({ kind: 'stage3.undo', id: rid, opId: newOpId(), at: T0, undoOf: (sent.get('A +1') as { opId: string }).opId }) as TuOp }];
+  const b: Step[] = [{ device: 'b', key: 'B +1 (held)', make: () => ({ kind: 'occ.put', id: rid, opId: newOpId(), at: T0 - 1, base: 0, day, value: done, add: 1 }) as TuOp }];
+  const n1 = run((f) => {
+    f.apply({ kind: 'repeat.put', id: rid, opId: newOpId(), at: T0, row: { title: '운동', folder_id: f.folderId, rule: { freq: 'daily' }, start_date: day,
+      ends: { kind: 'none' }, goal: { target: 3, unit: '회' } } } as TuOp, 'setup');
+    f.apply({ kind: 'occ.put', id: rid, opId: newOpId(), at: T0 - 5, base: 0, day, value: {}, add: 2 } as TuOp, 'setup');
+  }, [a, b], (f, order) => {
+    const occ = f.snap().occurrences.find((o) => o.repeat_id === rid && o.day === day && !o.deleted_at)!;
+    assert.deepEqual([occ.amount, occ.status, occ.done_kind, occ.percent], [3, 'done', 'full', 100], order);
+  });
+  // The same on a task: A's +1 with 끝냄, B's held +1.
+  const ta: Step[] = [{ device: 'a', key: 'A +1 끝냄', make: (f) => put(f, { add: 1, end: 'full', percent: 100 }) },
+    { device: 'a', key: 'A undo', make: (f, sent) => undoOf(f, sent, 'A +1 끝냄') }];
+  const tb: Step[] = [{ device: 'b', key: 'B +1 (held)', make: (f) => ({ ...put(f, { add: 1 }), at: T0 - 1 }) as TuOp }];
+  const n2 = run((f) => {
+    f.apply(goalOp(f, 3, '회'), 'setup');
+    f.apply({ ...put(f, { add: 2 }), at: T0 - 5 } as TuOp, 'setup');
+  }, [ta, tb], (f, order) => {
+    assert.deepEqual([f.record()?.amount, f.row().status, f.row().percent, f.record()?.done_kind, f.record()?.percent], [3, 'done', 100, 'full', 100], order);
+  });
+  assert.ok(n1 === 9 && n2 === 9);
+});

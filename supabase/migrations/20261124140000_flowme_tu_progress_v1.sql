@@ -52,9 +52,9 @@ declare bad text;
 begin
  select string_agg(e.f,', ' order by e.f) into bad from (values
   ('tu_operation_before_flow_v1',array['352461ee41da31b24e9efa37d95c603f','14e085c0d2b96202c526361525d27e49']),
-  ('tu_progress_stage2',array['50fd01e132202e540295db9177391c84','7a6e4c5fae1b9f641325f98277356242']),
+  ('tu_progress_stage2',array['50fd01e132202e540295db9177391c84','91604afc514b532c2b527f134a392d99']),
   ('tu_value_internal_v1',array['820de9b30fe120d349663a63629dc32a','982f974ea195e1c25e50c1b8a69f5b44']),
-  ('tu_dispatch_stage3',array['d0fe79034f29189a0e99c971e18333ff','281bf6a751bf93df4e39f0033ebf6a3b']),
+  ('tu_dispatch_stage3',array['d0fe79034f29189a0e99c971e18333ff','7cd0a1a13df44747ae2aa7f6eb244b40']),
   ('tu_repeat_valid_stage3',array['39852e01ba7824a9d24a28b43427f956','5d463276ef67768c51de5f43564d0bd8']),
   ('tu_write_stage3',array['65012035b64b5eb5ccc940ed4ba1c1f1','4d0b20b51a33b6ef37cab80fd62402bf']),
   ('tu_backup_document_v1',array['9649a1d573b598a1242360368fe1bc43','39003259cba544674366f5e08a8c9cdc','3cfdef31d9cffcc265969ae03cea1fb9']),
@@ -237,7 +237,7 @@ declare
   live boolean; goal jsonb; amt numeric; started timestamptz; kind text; st text; carried numeric; add_value numeric;
   e jsonb; a jsonb; cur_done jsonb; owner_s bigint; owns_ending boolean:=false; owns_record boolean:=false;
   writes_ending boolean:=false; sets_ending boolean:=false; writes_start boolean:=false; number_changed boolean:=false;
-  prev_amount numeric; total numeric; left_total numeric; day_change numeric; carry numeric; moved jsonb:='[]'; undo_moved jsonb;
+  prev_amount numeric; total numeric; total_now numeric; matched numeric; end_s bigint; day_change numeric; carry numeric; moved jsonb:='[]'; undo_moved jsonb;
   r_day date; r_amount numeric; r_pct integer; r_next numeric; r_by numeric; r_new_pct integer; back numeric;
 begin
   if not flowme_private.tu_uint_internal_v1(op->'percent') or (op->>'percent')::numeric>100
@@ -282,7 +282,11 @@ begin
     update flowme_private.tu_ops_v1 o set effect=o.effect||pg_catalog.jsonb_build_object('undone_by',op->>'opId')
       where o.owner_id=actor and o.op_id=original.op_id;
     e:=original.effect; a:=e->'after'; owner_s:=coalesce((e->>'s')::bigint,original.seq);
-    owns_ending:=coalesce((task.groups->'done'->>'s')::bigint=owner_s,false);
+    -- The ending is put back while the done mark is still the one the command left (its own when it set the ending, the
+    -- earlier one when the goal derived it).
+    end_s:=case when a is null or not e ? 'endS' then owner_s else (e->>'endS')::bigint end;
+    owns_ending:=(a is null or e->'done' is distinct from a->'done' or coalesce(e->'done_kind','null'::jsonb) is distinct from coalesce(a->'done_kind','null'::jsonb))
+      and (task.groups->'done'->>'s')::bigint is not distinct from end_s;
     owns_record:=coalesce(rec.task_id is not null and rec.seq=owner_s,false);
     if owns_ending then
       done_values:=e->'done'; pct:=(e->>'percent')::integer; writes_ending:=true; sets_ending:=true;
@@ -322,6 +326,8 @@ begin
   end if;
   -- Later days move with this day's change, each by what the day before it actually moved; an undo moves the days its command
   -- moved back by exactly that.
+  total_now:=coalesce((select r.amount from flowme_private.tu_day_records_v1 r where r.owner_id=actor and r.task_id=tid
+    and r.day>day_key and r.deleted_at is null and r.amount is not null order by r.day desc limit 1),carried);
   day_change:=pg_catalog.round(coalesce(amt,prev_amount,0)-coalesce(carried,0),2);
   total:=coalesce(amt,prev_amount); carry:=day_change;
   for r_day,r_amount,r_pct in select r.day,r.amount,r.percent from flowme_private.tu_day_records_v1 r
@@ -357,11 +363,12 @@ begin
       'done_on',case when st='done' then coalesce(case when task.status='done' then task.done_on end,day_key) end);
   end if;
   if op ? 'undoOf' then
-    -- The goal decides the ending again when the last day's number is not what the undone command left (it changed since,
-    -- or this undo changed it); a number this undo took away counts as 0.
-    left_total:=case when a is not null then coalesce((e->>'total')::numeric,(a->>'amount')::numeric) end;
+    -- The goal decides again when the number does not match the ending: one put back belongs to the last day's number before
+    -- the command (totalBefore), one kept to the number before this undo; no number counts as 0.
     if number_changed and total is null then total:=0; end if;
-    if goal is not null and total is not null and (number_changed or total is distinct from left_total) then
+    matched:=case when owns_ending then coalesce((e->>'totalBefore')::numeric,case when a is not null then (e->>'from')::numeric end) else total_now end;
+    if goal is not null and coalesce(total,0)<>coalesce(matched,0) then
+      total:=coalesce(total,0);
       st:=done_values->>'status';
       if total>=(goal->>'target')::numeric then st:='done'; kind:='full';
       elsif st='done' and kind is distinct from 'partial' then st:='open'; end if;
@@ -382,7 +389,8 @@ begin
     if coalesce(amt,prev_amount) is not null then pct:=greatest(0,least(100,pg_catalog.floor(coalesce(amt,prev_amount)*100/(goal->>'target')::numeric)))::integer;
     elsif op ? 'undoOf' or v3 then pct:=0; end if;
   elsif writes_ending and not op ? 'undoOf' and v3 then pct:=(done_values->>'percent')::integer; end if;
-  prev:=prev||pg_catalog.jsonb_build_object('from',carried,'s',n,'total',total,'after',pg_catalog.jsonb_build_object('done',done_values,
+  prev:=prev||pg_catalog.jsonb_build_object('from',carried,'s',n,'total',total,'totalBefore',total_now,
+    'endS',case when sets_ending then n else (task.groups->'done'->>'s')::bigint end,'after',pg_catalog.jsonb_build_object('done',done_values,
     'percent',pct,'amount',amt,'started_at',started,'done_kind',kind))
     ||case when pg_catalog.jsonb_array_length(moved)>0 then pg_catalog.jsonb_build_object('moved',moved) else '{}'::jsonb end;
   revived:=flowme_private.tu_revive_internal_v1(tid,n);
@@ -488,7 +496,7 @@ declare
   actor uuid:=auth.uid(); cmd text:=op->>'kind'; rid text:=op->>'id'; n bigint:=(mark->>'s')::bigint; device text:=mark->>'d';
   required text[]:=array['opId','kind','id','at']; k text; key_id text:=rid; target date; now_day date;
   draft jsonb:=op->'row'; patch jsonb:=op->'value'; old jsonb; fresh jsonb; template jsonb; item jsonb; field text; note text;
-  stamp jsonb:=jsonb_build_object('seq',n,'updated_at',now()); entity jsonb; repeat_defaults jsonb; progress_goal jsonb; add_value numeric; base_row jsonb; untouched boolean; amount_rule numeric;
+  stamp jsonb:=jsonb_build_object('seq',n,'updated_at',now()); entity jsonb; repeat_defaults jsonb; progress_goal jsonb; add_value numeric; base_row jsonb; untouched boolean; amount_rule numeric; end_back boolean;
   entries jsonb:='[]'; entry jsonb; effect jsonb:='[]'; rec flowme_private.tu_ops_v1%rowtype; curr jsonb; back jsonb;
   checklist jsonb; saved jsonb; previous jsonb; path_key text[]; ids jsonb; folder text; linked jsonb; touched_task boolean:=false; text_marks jsonb; text_field text; prior_mark jsonb; incoming_fields integer;
 begin
@@ -545,7 +553,7 @@ begin
         -- command's own change (exactly back while the round is still the command's). Then, when the round's number is not what
         -- the command left, the goal (not %) decides the ending again (a number taken away counts as 0). A round the command made
         -- goes only if nothing has written it since.
-        untouched:=curr->'seq' is not distinct from saved->'seq';
+        untouched:=curr->'seq' is not distinct from saved->'seq'; end_back:=false;
         if previous='null'::jsonb and untouched then
           back:=back||jsonb_build_object('deleted_at',now());
         else
@@ -555,7 +563,7 @@ begin
              and (untouched or curr#>'{ext,endMark}' is not distinct from saved#>'{ext,endMark}') then
             back:=back||jsonb_build_object('status',base_row->'status','percent',base_row->'percent','done_on',coalesce(base_row->'done_on','null'),
               'done_kind',coalesce(base_row->'done_kind','null'),'done_item_ids',coalesce(base_row->'done_item_ids','[]'));
-            back:=jsonb_set(back,'{ext,endMark}',jsonb_build_object('s',n,'d',device),true);
+            back:=jsonb_set(back,'{ext,endMark}',jsonb_build_object('s',n,'d',device),true); end_back:=true;
           end if;
           if coalesce(base_row->'started_at','null') is distinct from coalesce(saved->'started_at','null')
              and (untouched or curr#>'{ext,startMark}' is not distinct from saved#>'{ext,startMark}') then
@@ -577,7 +585,9 @@ begin
               else to_jsonb(greatest(0,least(1000000,round(coalesce((curr->>'amount')::numeric,0)
                 -(coalesce((saved->>'amount')::numeric,0)-coalesce((base_row->>'amount')::numeric,0)),2)))) end,true);
           end if;
-          if coalesce(back->'amount','null') is distinct from coalesce(saved->'amount','null') then
+          -- The goal decides again when the number does not match the ending: one put back belongs to the number before the
+          -- command, one kept to the number before this undo (no number counts as 0).
+          if coalesce((back->>'amount')::numeric,0)<>(case when end_back then coalesce((base_row->>'amount')::numeric,0) else coalesce((curr->>'amount')::numeric,0) end) then
             template:=flowme_private.tu_read_stage3('repeat',curr->>'repeat_id');
             progress_goal:=case when jsonb_typeof(template->'goal')='object' and template#>>'{goal,unit}'<>'%' then template->'goal' end;
             amount_rule:=coalesce((back->>'amount')::numeric,0);
