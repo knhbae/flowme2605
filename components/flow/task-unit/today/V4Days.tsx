@@ -339,6 +339,10 @@ export function V4Days({ today, start: requestedStart, end: requestedEnd, repeat
   const scroller = useCallback(() => document.querySelector<HTMLElement>(SCROLLER), []);
   // Whether a line is being written in the list (the first-time guide waits for it), and whether a gap started a write.
   const [typing, setTyping] = useState(false), [gapWrites, setGapWrites] = useState(0);
+  // The blocks whose bottom write line showed in the last render: a live line keeps it (a composition outlasting the
+  // write), but a line written elsewhere in the day (a gap's + 새 할 일, an Enter) does not bring it up — it is any empty
+  // line to useLiveBlock (int-h: two empty lines on 폴더 없이 할 일).
+  const tailShown = useRef(new Set<string>());
   useEffect(() => {
     const el = scroller();
     if (!el) return;
@@ -402,7 +406,8 @@ export function V4Days({ today, start: requestedStart, end: requestedEnd, repeat
   function block(unit: TuUnit, date: string, head: ReactNode, extra: Pick<BlockOptions, 'history' | 'before'> = {}, headClass = v4.dh) {
     const key = blockKey(unit, date);
     const isToday = unit === 'day' && date === L.today;
-    const shown = writing === key || liveBlank === key, empty = rootCount(getBlock(blocks, unit, date)) === 0 && !repeatRows.all.has(key);
+    const shown = writing === key || liveBlank === key && tailShown.current.has(key), empty = rootCount(getBlock(blocks, unit, date)) === 0 && !repeatRows.all.has(key);
+    if (shown) tailShown.current.add(key); else tailShown.current.delete(key);
     // 원하는 줄에 쓰기 v3.3: a day with tasks has no bottom write line (taps between lines write); an empty today starts from
     // its start line; the first-time guide sits under today's head.
     const top = !isToday ? null : empty ? (shown ? null : <StartLine onOpen={button => openHead(key, button)} />)
