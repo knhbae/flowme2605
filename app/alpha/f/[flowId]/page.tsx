@@ -2,7 +2,7 @@ import type { Metadata } from 'next';
 import { headers } from 'next/headers';
 import { notFound } from 'next/navigation';
 import { readAlphaAuthConfig } from '@/lib/flow/integrated-poc/alpha-auth/config';
-import { readPublishedFlow } from '@/lib/flow/task-unit/server/flow-public';
+import { readFlowImporters,readPublishedFlow } from '@/lib/flow/task-unit/server/flow-public';
 import { PublicFlowPage } from '@/components/flow/task-unit/flow-public/PublicFlowPage';
 import { allowsPublicFixture,anonymousRequest,publicRoute,type TakeParams } from '@/components/flow/task-unit/flow-public/route';
 
@@ -16,5 +16,7 @@ export default async function FlowPage({params,searchParams}:{params:Promise<{fl
   if(!request)notFound();
   const flow=await readPublishedFlow(flowId,request,typeof query.version==='string'?query.version:undefined);
   if(!flow)notFound();
-  return <PublicFlowPage key={flow.versionId} flow={flow} config={readAlphaAuthConfig(process.env)} take={query.take==='1'} again={query.again==='1'}/>;
+  // 해 본 사람 (v4.2 page only, which shows it): the same local check as the read, null below 3.
+  const tried=flow.planText?await readFlowImporters(flowId,anonymousRequest(route,await headers())!):null;
+  return <PublicFlowPage key={flow.versionId} flow={flow} config={readAlphaAuthConfig(process.env)} take={query.take==='1'} again={query.again==='1'} tried={tried}/>;
 }

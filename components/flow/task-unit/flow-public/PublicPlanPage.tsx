@@ -19,6 +19,7 @@ import {
   firstTask, introButton, isOn, phaseRows, publicPlan, publicTimeline, summaryLine, toggle,
   type PhaseRow, type PublicInfo, type Selection, type TimelineRow,
 } from '../../../../lib/flow/task-unit/flow/public-plan';
+import { PUBLIC_RESUME_KEY, keepResume, parseResume } from '../../../../lib/flow/task-unit/flow/public-put';
 import { PlanPreview, SHAPES, isOutsideShape, runOutsideAction, shapeDef, type ShapeId } from '../authoring/preview/PlanPreview';
 import { useFlowAccess } from './Access';
 import { PublicCover } from './PublicCover';
@@ -109,6 +110,27 @@ export function PublicPlanPage({ text, info, config, today: serverToday, initial
   }, [sheet]);
   // Signing in (in the other tab) while 로그인 is open goes on to 넣기 확인.
   useEffect(() => { if (owner && sheet === 'login') setSheet('confirm'); }, [owner, sheet]);
+  // Back on this page after signing in (총괄 11/24): the choices made before 넣기 come back and 넣기 확인 opens again.
+  const [resuming, setResuming] = useState(false);
+  useEffect(() => {
+    let kept = null;
+    try { kept = parseResume(window.localStorage.getItem(PUBLIC_RESUME_KEY), info.id, Date.now()); } catch { /* storage off */ }
+    if (!kept) return;
+    setAnchorDate(kept.anchorDate); setDated(kept.dated); setSelection({ on: kept.on, picks: kept.picks }); setFolderName(kept.folderName);
+    setScreen('date'); setResuming(true);
+    try { window.history.pushState({ ...(window.history.state ?? {}), flowmePublic: 'date' }, ''); } catch { /* no history */ }
+  }, [info.id]);
+  useEffect(() => {
+    if (!resuming || !owner) return;
+    setResuming(false); setSheet('confirm');
+    try { window.localStorage.removeItem(PUBLIC_RESUME_KEY); } catch { /* storage off */ }
+  }, [resuming, owner]);
+  const openPut = () => {
+    if (owner) { setSheet('confirm'); return; }
+    try { keepResume(window.localStorage, { id: info.id, anchorDate, dated, on: [...selection.on], picks: { ...selection.picks }, folderName: folderName.trim() || view.title }); }
+    catch { /* storage off: the login sheet still works in this tab */ }
+    setSheet('login');
+  };
   useEffect(() => {
     if (!toast) return;
     const t = setTimeout(() => setToast(null), 2400);
@@ -131,6 +153,8 @@ export function PublicPlanPage({ text, info, config, today: serverToday, initial
   };
   const toDate = () => {
     setScreen('date'); setOpenPhase(null); setOpenTask(null);
+    // 매년 has no date to put in: seeing it in the calendar is what turns its first screen to the coming months.
+    if (view.kind === 'calendar') setDated(true);
     try { window.history.pushState({ ...(window.history.state ?? {}), flowmePublic: 'date' }, ''); } catch { /* no history */ }
     window.scrollTo(0, 0);
   };
@@ -150,6 +174,7 @@ export function PublicPlanPage({ text, info, config, today: serverToday, initial
     const folder = folderName.trim() || view.title;
     setPutting(true);
     try {
+      try { window.localStorage.removeItem(PUBLIC_RESUME_KEY); } catch { /* storage off */ }
       const kind = await onPut({ id: info.id, request: { ...request, folderName: folder }, anchorDate: view.anchorDate, selection });
       setPut({ count: n, folder, first: first ? first.when : '', kind });
       setSheet('done');
@@ -275,7 +300,7 @@ export function PublicPlanPage({ text, info, config, today: serverToday, initial
         {sourceOpen && <div className={s.foldBody}>{sourceBody}</div>}</div>
     </main>
     <div className={s.bottom}>
-      <button type="button" className={s.primary} disabled={!n} onClick={() => setSheet(owner ? 'confirm' : 'login')} data-public-put-open="">내 FlowMe에 할 일 {n}개 넣기</button>
+      <button type="button" className={s.primary} disabled={!n} onClick={openPut} data-public-put-open="">내 FlowMe에 할 일 {n}개 넣기</button>
       {countLine && <p className={s.bottomSub}>{countLine}</p>}
       {outside && <button type="button" className={s.extLink} aria-label={outside.auxAria} data-public-outside={outside.id}
         onClick={() => { if (outside.id === 'calendar') setSheet('ics'); else void runOutsideAction(outside.id, model).then((m) => { if (m) setToast(m); }); }}>
@@ -328,10 +353,10 @@ export function PublicPlanPage({ text, info, config, today: serverToday, initial
     <p className={s.doneH}>할 일 {put.count}개 넣었어요</p>
     <p className={s.doneP}>‘{put.folder}’ 폴더에 들어갔어요.{put.first ? ' 첫 할 일은 ' + put.first + '이에요.' : ''}</p>
     <div className={s.shActions}><a className={s.primary} href="/alpha" style={{ textDecoration: 'none', display: 'block' }}>내 오늘 화면 보기</a></div></>)
-    // Dev route: nothing went in yet. Say so instead of "넣었어요" (the app side of the hand-off is the next change).
-    : sheetFrame('넣을 준비를 했어요', <>
-      <p className={s.doneP} data-public-handoff="">‘{put.folder}’ 폴더로 할 일 {put.count}개를 넣을 선택을 이 기기에 보관했어요. 앱에서 이어 넣는 연결은 아직 준비 중이에요.</p>
-      <div className={s.shActions}><button type="button" className={s.primary} onClick={() => setSheet(null)}>닫기</button></div></>);
+    // Handed to the app, which puts it in and says how it went; nothing is claimed here.
+    : sheetFrame('내 FlowMe로 가요', <>
+      <p className={s.doneP} data-public-handoff="">‘{put.folder}’ 폴더로 할 일 {put.count}개를 내 FlowMe에서 넣어요.</p>
+      <div className={s.shActions}><a className={s.primary} href="/alpha" style={{ textDecoration: 'none', display: 'block' }}>내 FlowMe 열기</a></div></>);
 
   return <div className={s.root} data-public-plan={info.id} data-public-step={screen}>
     <div className={s.app}>{screen === 'intro' ? intro : dateScreen}</div>

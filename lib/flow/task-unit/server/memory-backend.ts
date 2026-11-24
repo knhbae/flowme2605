@@ -172,6 +172,13 @@ export class TuMemoryBackend {
     }
     return null;
   }
+  /** As flowme_private.tu_flow_importers_v1 (20261123190000): accounts other than the author that imported this readable
+   *  Flow and did not undo it; null when the Flow is not readable. The public reader hides fewer than 3. */
+  flowImporters(id:string):number|null{
+    const author=[...this.accounts.entries()].find(([,a])=>a.flowHeads?.some(h=>h.id===id))?.[0];
+    if(!author||!this.publishedFlow(id))return null;
+    return [...this.accounts.entries()].filter(([owner,a])=>owner!==author&&a.flowImports?.some(i=>i.flow_ref.flow?.flowId===id&&!i.flow_ref.undone)).length;
+  }
   flowReceipt(owner:string,key:string){return this.accounts.get(owner)?.flowReceipts?.get(key)??null;}
   commitFlow(owner:string,p:Plan,id:string,hash:string,kind:string){
     const a=this.accounts.get(owner),head=this.migrationHead(owner);

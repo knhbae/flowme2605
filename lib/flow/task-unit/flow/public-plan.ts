@@ -151,6 +151,9 @@ function rowName(view: PlanView, phase: ViewPhase | null): string {
 export function publicTimeline(plan: Pick<PublicPlan, 'full'>, dated: boolean, today: string): Timeline {
   const view = plan.full;
   const abs = dated && (view.kind === 'date' || view.kind === 'repeat') && !!view.anchorDate;
+  // 매년 (총괄 11/24): month order until the visitor has looked at it in their calendar; then the coming months first, as
+  // the engine places them (this month 지금, then the next), and the months already past this year below with 내년.
+  const yearly = dated && view.kind === 'calendar';
   const anchor = view.anchorDate;
   type Draft = TimelineRow & { i: number; k: number; token: string | null };
   const drafts: Draft[] = [];
@@ -163,13 +166,19 @@ export function publicTimeline(plan: Pick<PublicPlan, 'full'>, dated: boolean, t
   });
   let key = -Infinity;
   for (const r of drafts) {
-    if (r.span) key = view.kind === 'calendar' && !abs ? Number(r.span.start.slice(5, 7)) : Date.parse(r.span.start) / 864e5;
+    if (r.span) key = view.kind === 'calendar' && !yearly ? Number(r.span.start.slice(5, 7)) : Date.parse(r.span.start) / 864e5;
     r.k = key;
   }
   drafts.sort((x, y) => x.k - y.k || x.i - y.i);
   let num = 0;
   for (const r of drafts) {
     if (!r.optional) r.num = ++num;
+    if (yearly) {
+      r.when = r.span ? monthOf(r.span.start) : r.token ?? '';
+      r.state = !r.span ? 'none' : r.span.start <= today && r.span.end >= today ? 'now' : r.span.end < today ? 'past' : 'later';
+      r.rel = r.span && r.span.start.slice(0, 4) > today.slice(0, 4) ? '내년' : '';
+      continue;
+    }
     if (!abs) {
       r.when = view.kind === 'calendar' ? (r.span ? monthOf(r.span.start) : r.token ?? '')
         : view.kind === 'none' ? ''
@@ -189,7 +198,7 @@ export function publicTimeline(plan: Pick<PublicPlan, 'full'>, dated: boolean, t
   let nextIdx = rows.findIndex((r) => r.state === 'later');
   if (nextIdx < 0 && nowIdx < 0) nextIdx = rows.length;
   const anyDated = rows.some((r) => !!r.span);
-  let todayAt = !abs || !anyDated || nowIdx >= 0 ? -1 : nextIdx;
+  let todayAt = !(abs || yearly) || !anyDated || nowIdx >= 0 ? -1 : nextIdx;
   let todayFirst = false;
   let start: string | null = null;
   if (view.kind === 'repeat') {
@@ -197,7 +206,7 @@ export function publicTimeline(plan: Pick<PublicPlan, 'full'>, dated: boolean, t
     if (abs && todayAt === 0 && anchor && anchor > today) { todayFirst = true; todayAt = -1; }
   }
   const end = isTarget(view) ? (abs && anchor ? shortDate(anchor) + ' ' + anchorWord(view) : anchorWord(view)) : null;
-  return { rows, optional, start, end, todayAt, todayFirst, dated: abs };
+  return { rows, optional, start, end, todayAt, todayFirst, dated: abs || yearly };
 }
 
 /** "3개월 · 할 일 9개 · 해 본 사람 142명"; the count only from 3 people. */

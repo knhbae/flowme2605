@@ -37,20 +37,6 @@ const EXAMPLES: Record<string, Own> = {
   },
 };
 
-/**
- * PUT CONNECTION (dev route): what 넣기 keeps on this device for the app to put in — the example and the visitor's
- * choices, not the plan text (the app has the same catalog). The app side that reads it is the next change.
- */
-export const EXAMPLE_PUT_KEY = 'flowme-public-put/v1';
-/** id: the example's catalog id, or a published Flow's flowId (then versionId names the version whose plan text was shown). */
-export type ExamplePut = { v: 1; id: string; versionId?: string; anchorDate: string | null; on: string[]; picks: Record<string, string>; folderName: string; at: number };
-export function keepExamplePut(storage: Pick<Storage, 'setItem'>, put: { id: string; anchorDate: string | null; selection: { on: readonly string[]; picks: Readonly<Record<string, string>> }; request: { folderName: string } },
-  at = Date.now(), versionId?: string): ExamplePut {
-  const kept: ExamplePut = { v: 1, id: put.id, ...(versionId ? { versionId } : {}), anchorDate: put.anchorDate, on: [...put.selection.on], picks: { ...put.selection.picks }, folderName: put.request.folderName, at };
-  storage.setItem(EXAMPLE_PUT_KEY, JSON.stringify(kept));
-  return kept;
-}
-
 /** A published Flow that carries its plan text (20261124100000): the page words from the Flow itself. */
 export function flowInfo(flow: { flowId: string; summary: string; authorLabel: string; source: { kind: string; label: string; url: string };
   page?: { check: string; warn: string; where: string; left: string; checkedOn: string | null; cover: { kind: CoverKind; label: string } | null } }, tried = 0): PublicInfo {

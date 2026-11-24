@@ -1,6 +1,7 @@
 'use client';
 import { Suspense,lazy,useEffect,useRef,useState } from 'react';
-import { flowInfo,keepExamplePut } from '../../../../lib/flow/task-unit/flow/public-examples';
+import { flowInfo } from '../../../../lib/flow/task-unit/flow/public-examples';
+import { keepPublicPut } from '../../../../lib/flow/task-unit/flow/public-put';
 import type { AlphaAuthConfig } from '../../../../lib/flow/integrated-poc/alpha-auth/config';
 import { localToday } from '../../../../lib/flow/task-unit/compute/dates';
 import { publicCalendarSource,publicMemo,resolveFlowSelection } from '../../../../lib/flow/task-unit/flow/projection';
@@ -52,7 +53,9 @@ export function OutputPreview({format,flow,choice,today,back}:{format:'calendar'
       {manual&&<label>길게 눌러 복사하세요<textarea ref={fallback} readOnly value={memo}/></label>}</>:<p>캘린더 파일을 받으려면 기준일을 넣어 주세요.</p>}
     {result&&<p role="status">{result}</p>}<button type="button" onClick={back}>다른 곳에 넣기</button></section>;
 }
-type Props={flow:FlowPublic;config:AlphaAuthConfig|null;take?:boolean;again?:boolean};
+type Props={flow:FlowPublic;config:AlphaAuthConfig|null;take?:boolean;again?:boolean;
+  /** 해 본 사람 (flowme_tu_flow_importers_v1: null below 3), read by the page's server route. */
+  tried?:number|null};
 // 공개 Flow v4.2 (20261124100000): a Flow published with its plan text is shown through the plan engine; every other Flow
 // keeps this page as it was. Loaded only for such a Flow, so the page below does not carry the plan engine.
 const PublicPlanPage=lazy(()=>import('./PublicPlanPage').then(m=>({default:m.PublicPlanPage})));
@@ -61,8 +64,9 @@ export function PublicFlowPage(props:Props){
   const {flow,config}=props;
   const [today]=useState(seoulToday);
   if(!flow.planText)return <ClassicFlowPage {...props}/>;
-  return <Suspense fallback={null}><PublicPlanPage text={flow.planText} info={flowInfo(flow)} config={config} today={today} initialAnchor={null}
-    onPut={async put=>{keepExamplePut(window.localStorage,put,Date.now(),flow.versionId);return 'handoff';}}/></Suspense>;
+  const text=flow.planText;
+  return <Suspense fallback={null}><PublicPlanPage text={text} info={flowInfo(flow,props.tried??0)} config={config} today={today} initialAnchor={null}
+    onPut={async put=>{keepPublicPut(window.localStorage,put,{versionId:flow.versionId,text});window.location.assign('/alpha');return 'handoff';}}/></Suspense>;
 }
 function ClassicFlowPage({flow,config,take=false,again=false}:Props){
   const {owner,call}=useFlowAccess(config);
