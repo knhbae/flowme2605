@@ -3,3 +3,6 @@
 export { V4Days } from './V4Days';
 export { PastDays } from './PastDays';
 export { TaskDetail } from './TaskDetail';
+// The record parts (ring, chip, sheet) load right after, before the first tap: a weekly goal's ring shown as the plain
+// button while they load lost its first tap (Codex int-g r2 P2).
+if (typeof window !== 'undefined') void import('./record/RecordSlots').catch(() => {});

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { isTuOp } from '../../../../../lib/flow/task-unit/model/wire';
 import type { TuDayRecord, TuOccurrence, TuRepeat, TuTask } from '../../../../../lib/flow/task-unit/model/types';
-import { hasTimer } from '../../../../../lib/flow/task-unit/compute/record-kind';
+import { chipText, hasTimer, setAmount, shapeOf } from '../../../../../lib/flow/task-unit/compute/record-kind';
 import { checkOps, durationMinutes, legacyPercent, runningTimer, occurrenceRecordOp, occurrenceView, recordHistory, repeatDuration, taskGoalOp, taskPercentOps, taskRecordOp, taskView } from './record-model';
 
 const task = (own: unknown, extra: Partial<TuTask> = {}) => ({ id: 'task-00000000-0000-4000-8000-000000000001', seq: 4, status: 'open', percent: 0,
@@ -111,4 +111,35 @@ test('개발-C 460349eb: a repeat\'s 걸리는 시간 comes from its memo line, 
   const view = occurrenceView(walk, { amount: 1, status: 'open', percent: 33 } as unknown as TuOccurrence, 'week');
   assert.deepEqual([view.durationMin, hasTimer(view)], [30, true]);
   assert.equal(occurrenceView(repeat, undefined, 'week').durationMin, null);
+});
+
+const partRecord = (day: string, amount: number) => ({ task_id: 't', day, amount, started_at: null, done_kind: 'partial', deleted_at: null }) as unknown as TuDayRecord;
+test('Codex int-g r2 P2: 여기까지 keeps its look after the goal is lowered or the kind changes; 진행률 at most 100', () => {
+  const lowered = taskView(task({ goal: { target: 3, unit: '잔' } }, { status: 'done', percent: 100 }), [partRecord('2026-11-24', 4)], '2026-11-24');
+  assert.deepEqual([lowered.part, shapeOf(lowered), chipText(lowered)], [true, 'partdone', '4/3잔 · 여기까지'], 'not 넘김');
+  const toPct = taskView(task({ goal: { target: 100, unit: '%' } }, { status: 'done', percent: 100 }), [partRecord('2026-11-24', 120)], '2026-11-24');
+  assert.deepEqual([toPct.mode, toPct.amount, shapeOf(toPct)], ['pct', 100, 'partdone'], '300쪽 ended at 120, now 진행률: not 120%');
+  const toCheck = taskView(task(null, { status: 'done', percent: 100 }), [partRecord('2026-11-24', 120)], '2026-11-24');
+  assert.equal(toCheck.mode, 'check', 'turned into 체크: a check, not 120%');
+  const occ = occurrenceView(repeat, { amount: 2, status: 'done', percent: 100, done_kind: 'partial' } as unknown as TuOccurrence, 'week');
+  assert.deepEqual([occ.part, shapeOf(occ)], [true, 'partdone']);
+  assert.deepEqual(setAmount({ ...lowered, done: true }, 2), { amount: 2, done: true }, 'lowered further, an early end stays ended');
+  assert.equal(setAmount(toPct, 42.5).amount, 43, '진행률 is a whole percent (Codex P3: 42.5 was refused)');
+});
+
+test('Codex int-g r2: a weekly occurrence ended on Wednesday has Wednesday as its 완료일; an ending sheet sends the number, not an add', () => {
+  const week = occurrenceView(repeat, { seq: 3, amount: 2, status: 'open', percent: 67 } as unknown as TuOccurrence, 'week');
+  const ring = occurrenceRecordOp(repeat, { seq: 3, amount: 2, status: 'open', percent: 67 } as unknown as TuOccurrence, '2026-11-23', week,
+    { kind: 'set', result: { amount: 3, done: true } }, '2026-11-25') as Record<string, unknown>;
+  assert.deepEqual([(ring.value as Record<string, unknown>).done_on, (ring.value as Record<string, unknown>).amount], ['2026-11-25', 3]);
+  const part = occurrenceRecordOp(repeat, { seq: 3, amount: 0, status: 'open', percent: 0 } as unknown as TuOccurrence, '2026-11-23',
+    occurrenceView(repeat, { seq: 3, amount: 0, status: 'open', percent: 0 } as unknown as TuOccurrence, 'week'),
+    { kind: 'set', result: { amount: 2, done: true }, from: 0, base: 3 }, '2026-11-25') as Record<string, unknown>;
+  assert.deepEqual([part.add, (part.value as Record<string, unknown>).amount, (part.value as Record<string, unknown>).done_kind, part.base], [undefined, 2, 'partial', 3],
+    'Codex P1: 0 → 2 and 여기까지 in one save: the number and the end, no add (the server dropped the end of an add)');
+  const water = task({ goal: { target: 8, unit: '잔' } });
+  const end = taskRecordOp(water, 9, '2026-11-24', taskView(water, [record('2026-11-24', 3)], '2026-11-24'),
+    { kind: 'set', result: { amount: 5, done: true }, from: 3, base: 4 }) as Record<string, unknown>;
+  assert.deepEqual([end.add, end.amount, end.end, end.base], [undefined, 5, 'partial', 4]);
+  for (const op of [ring, part, end]) assert.ok(isTuOp(op as never), JSON.stringify(op));
 });

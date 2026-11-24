@@ -81,7 +81,9 @@ export function RecordSheetFor({ store, id, close }: { store: TuStore; id: strin
     if (running) writeTask(store, id, { kind: 'timer-stop', from: running.startedAt, at }, '타이머를 멈추고 기록했어요', running.day);
     else writeTask(store, id, { kind: 'timer-start', at }, '타이머를 시작했어요 · 앱을 닫아도 세요');
   };
-  return <Overlay close={close}><RecordSheet view={view} title={task.title} onSave={save} onTimer={timer} onClose={close}
+  // 진행률 changed on another device while the sheet was open: the sheet asks before writing over it (Codex int-g r2 P2).
+  const stale = view.mode === 'pct' && view.amount !== opened.amount ? view.amount : null;
+  return <Overlay close={close}><RecordSheet view={view} title={task.title} onSave={save} onTimer={timer} onClose={close} stale={stale}
     history={view.mode === 'goal' ? recordHistory(store.getDayRecords(id), localToday(), unit) : null} /></Overlay>;
 }
 
@@ -195,7 +197,7 @@ export function OccurrenceRecord({ part, store, repeat, day, occurrence, unit, d
   const view = occurrenceView(repeat, occurrence, unit);
   if (view.mode === 'check') return null;
   const write = (change: RecordChange, notice?: string) => {
-    const op = store.readOnly ? null : occurrenceRecordOp(repeat, occurrence, day, view, change);
+    const op = store.readOnly ? null : occurrenceRecordOp(repeat, occurrence, day, view, change, localToday());
     if (op) void store.commitOps([op])
       .then(() => { if (notice) snack({ text: notice, undo: 'last' }); }, () => snack({ text: '저장하지 못했어요. 다시 해 주세요.' }));
   };
@@ -214,6 +216,7 @@ export function OccurrenceRecord({ part, store, repeat, day, occurrence, unit, d
     <RecordChip view={view} title={repeat.title} disabled={disabled} onSheet={() => setOpened({ amount: view.amount, base: occurrence?.seq ?? 0 })}
       onPlus={() => write({ kind: 'add', add: 1 }, plusNotice(view))} />
     {opened && <Overlay close={close}><RecordSheet view={view} title={repeat.title} onClose={close} onTimer={timer}
+      stale={view.mode === 'pct' && view.amount !== opened.amount ? view.amount : null}
       onSave={result => { close(); write({ kind: 'set', result, from: opened.amount, base: opened.base }, (result.notice ?? '기록했어요 · ' + amountText({ ...view, amount: result.amount }))); }} /></Overlay>}
   </>;
 }

@@ -22,14 +22,17 @@ export const legacyPercent = (task: Pick<TuTask, 'percent' | 'status'>) => task.
 export function taskView(task: TuTask, records: readonly TuDayRecord[], today: string): RecordView {
   const goal = readGoal(task.own_values), done = task.status === 'done';
   const live = records.filter(r => !r.deleted_at && r.day <= today).sort((a, b) => a.day.localeCompare(b.day));
-  // 진행률 ended by 여기까지 keeps its percent as the record's amount (a done task's percent reads 100; Codex int-g P1).
-  const last = live.at(-1), partPct = done && last?.done_kind === 'partial' && last.amount != null ? last.amount : null;
-  // An older task with a percent and no goal is 진행률 (it was set through the old progress sheet).
-  if (!goal) return legacyPercent(task) || partPct != null ? { mode: 'pct', goal: null, amount: partPct ?? task.percent, period: 'task', done }
+  // Ended by 여기까지 (done_kind partial): it keeps that look (Codex int-g r2 P2). 진행률 ended so keeps its percent as the
+  // record's amount (a done task's percent reads 100), at most 100 (a goal of 300쪽 ended at 120 and turned into 진행률).
+  const last = live.at(-1), part = done && last?.done_kind === 'partial';
+  const partPct = part && last?.amount != null ? Math.min(100, last.amount) : null;
+  // An older task with a percent and no goal is 진행률 (it was set through the old progress sheet). 여기까지 gives an older
+  // one the 100 '%' goal, so a task without a goal and a partial record was turned into 체크: it reads as 체크.
+  if (!goal) return legacyPercent(task) ? { mode: 'pct', goal: null, amount: task.percent, period: 'task', done }
     : { mode: 'check', goal: null, amount: 0, period: 'task', done };
   const withAmount = [...live].reverse().find(r => r.amount != null), timer = runningTimer(records, today);
   const pct = goal.unit === '%';
-  return { mode: pct ? 'pct' : 'goal', goal: pct ? null : goal, amount: pct ? partPct ?? task.percent : withAmount?.amount ?? 0, period: 'task', done,
+  return { mode: pct ? 'pct' : 'goal', goal: pct ? null : goal, amount: pct ? partPct ?? task.percent : withAmount?.amount ?? 0, period: 'task', done, part,
     durationMin: durationMinutes(readExtra(task.own_values).duration), timerStartedAt: ms(timer?.startedAt) };
 }
 /**
@@ -52,8 +55,9 @@ export function occurrenceView(repeat: TuRepeat, occurrence: TuOccurrence | unde
   const goal = repeat.goal ?? null, done = occurrence?.status === 'done';
   const period: RecordPeriod = unit === 'week' ? 'week' : unit === 'day' ? 'day' : 'task';
   if (!goal) return { mode: 'check', goal: null, amount: 0, period, done };
-  const pct = goal.unit === '%', part = done && occurrence?.done_kind === 'partial' && occurrence.amount != null;
-  return { mode: pct ? 'pct' : 'goal', goal: pct ? null : goal, amount: (pct ? (part ? occurrence?.amount : occurrence?.percent) : occurrence?.amount) ?? 0, period, done,
+  const pct = goal.unit === '%', part = done && occurrence?.done_kind === 'partial';
+  const amount = pct ? (part && occurrence?.amount != null ? Math.min(100, occurrence.amount) : occurrence?.percent) : occurrence?.amount;
+  return { mode: pct ? 'pct' : 'goal', goal: pct ? null : goal, amount: amount ?? 0, period, done, part,
     durationMin: repeatDuration(repeat.memo), timerStartedAt: ms(occurrence?.started_at) };
 }
 
@@ -96,7 +100,8 @@ export function taskRecordOp(task: TuTask, base: number, day: string, view: Reco
     else {
       const diff = diffOf(result.amount, change.from);
       if (!diff && !end) return null;
-      Object.assign(op, diff ? { add: diff } : {}, change.base !== undefined ? { base: change.base } : {});
+      // An end never rides on an add (Codex int-g r2 P1): the number itself, over the version the sheet saw.
+      Object.assign(op, end ? (diff ? { amount: result.amount } : {}) : { add: diff }, change.base !== undefined ? { base: change.base } : {});
     }
     if (end) Object.assign(op, { end });
   }
@@ -111,20 +116,24 @@ export function taskRecordOp(task: TuTask, base: number, day: string, view: Reco
  * int-g P1: the end made a second device's +1 lose). 진행률's 여기까지 keeps its percent as the amount. Null when a
  * record sheet changed nothing.
  */
-export function occurrenceRecordOp(repeat: TuRepeat, occurrence: TuOccurrence | undefined, day: string, view: RecordView, change: RecordChange): TuOp | null {
+export function occurrenceRecordOp(repeat: TuRepeat, occurrence: TuOccurrence | undefined, day: string, view: RecordView, change: RecordChange,
+  pressedOn = day): TuOp | null {
   const result = projected(view, change), additive = change.kind === 'add' || change.kind === 'timer-stop';
   const end = additive ? undefined : endOf(view, result), pct = view.mode === 'pct';
   const sheet = change.kind === 'set' && change.from !== undefined && !pct;
   const diff = change.kind === 'set' && sheet ? diffOf(result.amount, change.from!) : 0;
   if (sheet && !diff && !end) return null;
   const value: Record<string, unknown> = {};
-  if (change.kind === 'set' && !sheet && (!pct || end === 'partial')) value.amount = result.amount;
+  // The sheet sends only its change as an add, unless it ends: an end never rides on an add (Codex int-g r2 P1), so an
+  // ending sheet sends the number itself over the version it saw. The ring and 진행률's 여기까지 send the number.
+  if (change.kind === 'set' && (sheet ? !!end && !!diff : !pct || end === 'partial')) value.amount = result.amount;
   if (change.kind === 'timer-start') value.started_at = change.at;
   if (change.kind === 'timer-stop') value.started_at = null;
+  // 완료일 is the day it was ended (a week's occurrence ended on Wednesday: Wednesday, not its Monday; Codex int-g r2 P2).
   if (end) Object.assign(value, end === 'open' ? { status: 'open', done_on: null, done_kind: null }
-    : { status: 'done', done_on: day, done_kind: end });
+    : { status: 'done', done_on: pressedOn, done_kind: end });
   value.percent = goalPercent(result.amount, repeat.goal ?? null) ?? occurrence?.percent ?? 0;
-  const add = change.kind === 'add' ? change.add : change.kind === 'timer-stop' ? timerAdds(view, Date.parse(change.from), Date.parse(change.at)) : diff;
+  const add = change.kind === 'add' ? change.add : change.kind === 'timer-stop' ? timerAdds(view, Date.parse(change.from), Date.parse(change.at)) : end ? 0 : diff;
   const base = change.kind === 'set' && change.base !== undefined ? change.base : occurrence?.seq ?? 0;
   return { ...head(repeat.id), kind: 'occ.put', base, day, value,
     ...(add ? { add } : {}), ...(change.kind === 'timer-stop' ? { startedFrom: change.from } : {}) } as TuOp;

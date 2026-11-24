@@ -38,6 +38,8 @@
 .pri { background: var(--v4-acc, #0f766e) !important; color: var(--v4-onacc, #fff) !important; }
 .hist p { margin: 2px 0; font-size: .8125rem; color: var(--v4-ink2, #58625f); }
 .sheet footer, .ask { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+/* At large text a label wraps between its words ("여기까지 / 끝내기"), never inside one (Codex int-g r2 P3). */
+.sheet footer button, .ask button { word-break: keep-all; }
 .ask p { grid-column: 1 / -1; margin: 0; font-weight: 700; }
 .goal { display: grid; gap: 10px; }
 .seg { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
