@@ -6,10 +6,11 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import catalog from '../../../../lib/flow/task-unit/authoring/catalog-v62.json';
 import type { CatalogItem } from '../../../../lib/flow/task-unit/authoring/catalog';
 import { exampleInfo } from '../../../../lib/flow/task-unit/flow/public-examples';
+import { buildPlanView } from '../../../../lib/flow/task-unit/authoring/plan-view';
 
 const req = createRequire(__filename); req.extensions['.css'] = (m) => { m.exports = {}; };
 (globalThis as { React?: typeof React }).React = React;
-const { PublicPlanPage } = req('./PublicPlanPage') as typeof import('./PublicPlanPage');
+const { PublicPlanPage, TaskDetails } = req('./PublicPlanPage') as typeof import('./PublicPlanPage');
 const items = catalog as CatalogItem[];
 
 function page(id: string, anchor: string | null = null) {
@@ -40,4 +41,16 @@ test('?anchor= opens with the date in: real days, D-, 오늘 and the button name
   for (const words of ['12/1~12/31', 'D-91', '>오늘<', '3/2 입학식', '입학식 3/2 기준으로 보기']) assert.ok(html.includes(words), words);
   const walk = page('v6-walk3', '2026-11-30');
   assert.ok(walk.indexOf('>오늘<') < walk.indexOf('11/30 시작') && walk.includes('11/30 시작으로 보기'));
+});
+
+test('Codex 24e P2: 주 안에 아무 때나 opens with no 시각 or 알림, as 계획 만들기; 요일 정하기 brings them back', () => {
+  const text = ['주 3회 걷기 6주', '기준 날: 시작하는 날', '', '1~2주차 · 가볍게 걷기', '  주 3회 저녁 30분 걷기', '    시각: 19:30~20:00', '    알림: 10분 전',
+    '    준비물: 편한 운동화', '    주의: 대화가 가능한 속도'].join('\n');
+  const task = buildPlanView(text, { today: '2026-11-24', anchorDate: null, on: [], picks: {} }).phases[0].tasks[0];
+  assert.equal(task.when.kind, 'weekly');
+  const any = renderToStaticMarkup(React.createElement(TaskDetails, { task: { ...task, weekdays: [] } }));
+  assert.ok(!any.includes('19:30') && !any.includes('알림') && !any.includes('10분 전'), any);
+  assert.ok(any.includes('편한 운동화') && any.includes('대화가 가능한 속도'), 'the other details stay');
+  const days = renderToStaticMarkup(React.createElement(TaskDetails, { task: { ...task, weekdays: [1, 3, 5] } }));
+  assert.ok(days.includes('19:30~20:00') && days.includes('10분 전'), days);
 });
