@@ -8,7 +8,7 @@ import { BOARD_LABEL, boardKeys } from '../../../../lib/flow/task-unit/compute/l
 const req = createRequire(__filename);
 req.extensions['.css'] = m => { m.exports = {}; };
 Object.assign(globalThis, { React });
-const { LineBoard } = req('./LineBoard') as typeof import('./LineBoard');
+const { LineBoard, nextCell } = req('./LineBoard') as typeof import('./LineBoard');
 const noop = () => {};
 const board = (keys: string[]) => renderToStaticMarkup(React.createElement(LineBoard, {
   label: '이 줄에서 할 수 있는 것', done: noop,
@@ -17,15 +17,29 @@ const cells = (html: string) => [...html.matchAll(/data-board-key="([^"]+)"/g)].
 
 test('줄 쓰기 v2.1 board: 완료 is always last; three choices or fewer make one row, more make two', () => {
   const after = board(boardKeys({ kind: 'task', above: true, folder: null }));
-  assert.deepEqual(cells(after), ['sub', 'memo', 'folder', 'date', 'repeat', 'done']);
+  assert.deepEqual(cells(after), ['sub', 'memo', 'folder', 'date', 'repeat', 'more', 'done']);
   assert.match(after, /data-rows="2"/);
+  assert.match(after, /grid-template-columns:repeat\(4, minmax\(0, 1fr\)\)/, 'seven cells: two rows of four (never a third row)');
+  assert.match(after, /더.보기/);
   assert.match(after, /→ 하위로/);
   assert.match(after, /<small[^>]*>오늘<\/small>/, 'the value sits under its button');
   const sub = board(boardKeys({ kind: 'sub', above: true, folder: null }));
-  assert.deepEqual(cells(sub), ['up', 'memo', 'date', 'done']);
-  assert.match(sub, /data-rows="1"/);
-  assert.match(sub, /grid-template-columns:repeat\(4, minmax\(0, 1fr\)\)/);
+  assert.deepEqual(cells(sub), ['up', 'memo', 'date', 'more', 'done']);
+  assert.match(sub, /data-rows="2"/);
   const memo = board(boardKeys({ kind: 'memo', above: true, folder: null }));
   assert.deepEqual(cells(memo), ['task', 'done']);
   assert.match(memo, /할 일로/);
+});
+
+test('physical keyboard (11/24 19:3x): the board under the line is one row with its keys; arrows move between cells', () => {
+  const html = renderToStaticMarkup(React.createElement(LineBoard, { label: '이 줄에서 할 수 있는 것', done: noop, inline: true, doneHint: 'Esc',
+    items: [{ key: 'sub', label: '→ 하위로', hint: 'Tab', onClick: noop }, { key: 'memo', label: '메모', hint: 'Ctrl+M', onClick: noop },
+      { key: 'date', label: '날짜', value: '오늘', onClick: noop }] }));
+  assert.match(html, /data-board-inline=""/); assert.match(html, /data-rows="1"/);
+  assert.deepEqual([...html.matchAll(/<kbd[^>]*>([^<]+)<\/kbd>/g)].map(m => m[1]), ['Tab', 'Ctrl+M', 'Esc']);
+  assert.match(html, /aria-keyshortcuts="Control\+M"/);
+  assert.doesNotMatch(board(['sub', 'memo']), /<kbd/, 'the on-screen keyboard board shows no keys');
+  // Seven cells in two rows of four: → moves on, ↓ goes four on, nothing past either end.
+  assert.deepEqual([nextCell(0, 'ArrowRight', 7, 4), nextCell(1, 'ArrowDown', 7, 4), nextCell(5, 'ArrowUp', 7, 4), nextCell(6, 'ArrowRight', 7, 4),
+    nextCell(0, 'ArrowLeft', 7, 4), nextCell(3, 'ArrowDown', 7, 4), nextCell(2, 'Enter', 7, 4)], [1, 5, 1, 6, 0, 6, null]);
 });

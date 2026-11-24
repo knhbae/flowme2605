@@ -1,71 +1,44 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import type { KeyboardEvent } from 'react';
-import type { TuPlace, TuStore } from '../../../../lib/flow/task-unit/model/store-port';
-import { arrowAcross, lineArrows } from './arrow-slot';
-import { landing, moveAcross, onEdge, toSpots } from './line-arrows';
-import { createLineInput } from './use-line-keys';
+import { arrowKey, compositionEnd, compositionStart, landing, onEdge, toSpots } from './line-arrows';
 
-// 줄 쓰기 v2.1 (live feedback 11/24 19:2x): ↑·↓ move between lines on the first or last row a line shows.
-type Fake = { key: string; keyCode?: number; composing?: boolean; shift?: boolean; alt?: boolean; ctrl?: boolean; meta?: boolean };
-const area = { value: '오늘 할 일', selectionStart: 3, selectionEnd: 3, setSelectionRange() {} } as unknown as HTMLTextAreaElement;
-function event(f: Fake, prevented: { v: boolean }) {
-  return { key: f.key, keyCode: f.keyCode ?? 0, nativeEvent: { isComposing: !!f.composing }, currentTarget: area,
-    shiftKey: !!f.shift, altKey: !!f.alt, ctrlKey: !!f.ctrl, metaKey: !!f.meta, preventDefault() { prevented.v = true; } } as unknown as KeyboardEvent<HTMLTextAreaElement>;
-}
-function lineInput(arrow: (e: KeyboardEvent<HTMLTextAreaElement>) => boolean) {
-  const place: TuPlace = { do_unit: 'day', do_date: '2099-05-01', folder_id: null, parent_id: null, sort_key: 'X' };
-  const store = { getTask: () => ({ seq: 1 }), beginEdit() {}, endEdit() {}, noteInput() {} } as unknown as TuStore;
-  const splits: string[][] = [];
-  const control = createLineInput(() => ({ id: 'a', store, field: { current: area }, place: () => place,
-    split: parts => splits.push(parts), back() {}, finish() {}, limit() {}, arrow }));
-  control.begin();
-  const key = (f: Fake) => { const prevented = { v: false }; control.key(event(f, prevented)); return prevented.v; };
-  return { control, key, splits };
-}
+// 줄 쓰기 v2.1 (live feedback 11/24 19:2x): ↑·↓ move between lines on the first or last row a line shows. The listener sits
+// on the document (loaded with LineV21, preview accounts only); arrowKey decides for each key.
+type Fake = { key: string; keyCode?: number; composing?: boolean; shift?: boolean; alt?: boolean; ctrl?: boolean; meta?: boolean; target?: object; prevented?: boolean };
+const field = (o: { preview?: boolean; readOnly?: boolean; tag?: string; kind?: boolean } = {}) => ({ tagName: o.tag ?? 'TEXTAREA', readOnly: !!o.readOnly,
+  matches: () => o.kind !== false, closest: (s: string) => s === '[data-tu-preview]' && o.preview !== false ? {} : null });
+const ev = (f: Fake) => ({ key: f.key, keyCode: f.keyCode ?? 0, isComposing: !!f.composing, shiftKey: !!f.shift, altKey: !!f.alt, ctrlKey: !!f.ctrl,
+  metaKey: !!f.meta, target: (f.target ?? field()) as unknown as EventTarget, defaultPrevented: !!f.prevented });
 
-test('↑·↓ go to the arrow hook, which stops the browser move only when the caret left the line', () => {
-  const seen: string[] = []; let moved = true;
-  const { key } = lineInput(e => { seen.push(e.key); return moved && (e.key === 'ArrowUp' || e.key === 'ArrowDown'); });
-  assert.equal(key({ key: 'ArrowUp' }), true);
-  assert.equal(key({ key: 'ArrowDown' }), true);
+test('↑·↓ alone on a preview write line or memo go to the move, which says whether the caret left the line', () => {
+  const asked: boolean[] = []; let moved = true;
+  const move = (_el: HTMLTextAreaElement, up: boolean) => { asked.push(up); return moved; };
+  assert.equal(arrowKey(ev({ key: 'ArrowUp' }), move), true);
+  assert.equal(arrowKey(ev({ key: 'ArrowDown' }), move), true);
   moved = false;
-  assert.equal(key({ key: 'ArrowUp' }), false, 'inside a wrapped line (not on the edge row) the browser moves the caret');
-  assert.deepEqual(seen, ['ArrowUp', 'ArrowDown', 'ArrowUp']);
+  assert.equal(arrowKey(ev({ key: 'ArrowUp' }), move), false, 'inside a wrapped line (not on the edge row) the browser moves the caret');
+  assert.deepEqual(asked, [true, false, true]);
 });
 
-test('during a Korean composition ↑·↓ are left alone (isComposing, 229, or between compositionstart and end)', t => {
-  const old = Object.getOwnPropertyDescriptor(globalThis, 'CSS');
-  Object.defineProperty(globalThis, 'CSS', { configurable: true, value: { supports: () => true } });
-  t.after(() => { if (old) Object.defineProperty(globalThis, 'CSS', old); else Reflect.deleteProperty(globalThis, 'CSS'); });
-  let calls = 0;
-  const { control, key } = lineInput(() => { calls++; return true; });
-  assert.equal(key({ key: 'ArrowUp', keyCode: 229 }), false);
-  assert.equal(key({ key: 'ArrowDown', composing: true }), false);
-  control.compositionStart();
-  assert.equal(key({ key: 'ArrowUp', keyCode: 38 }), false);
-  control.compositionEnd(area);
+test('left to the browser: modifiers, other keys, other fields, a non-preview screen, read-only, already handled', () => {
+  let calls = 0; const move = () => { calls++; return true; };
+  for (const f of [{ key: 'ArrowUp', shift: true }, { key: 'ArrowDown', alt: true }, { key: 'ArrowUp', ctrl: true }, { key: 'ArrowDown', meta: true },
+    { key: 'ArrowLeft' }, { key: 'a' }, { key: 'ArrowUp', target: field({ preview: false }) }, { key: 'ArrowUp', target: field({ readOnly: true }) },
+    { key: 'ArrowUp', target: field({ tag: 'INPUT' }) }, { key: 'ArrowUp', target: field({ kind: false }) }, { key: 'ArrowUp', prevented: true }] as Fake[])
+    assert.equal(arrowKey(ev(f), move), false, JSON.stringify(f));
   assert.equal(calls, 0);
-  assert.equal(key({ key: 'ArrowUp', keyCode: 38 }), true, 'after the composition ends the key moves again');
-  assert.equal(calls, 1);
 });
 
-test('arrowAcross: only ↑ or ↓ alone, and only once the preview part filled in the move', t => {
-  const before = lineArrows.move;
-  t.after(() => { lineArrows.move = before; });
-  const asked: boolean[] = [];
-  lineArrows.move = (_el, up) => { asked.push(up); return true; };
-  const run = (f: Fake) => arrowAcross(event(f, { v: false }));
-  assert.equal(run({ key: 'ArrowUp' }), true); assert.equal(run({ key: 'ArrowDown' }), true);
-  for (const f of [{ key: 'ArrowUp', shift: true }, { key: 'ArrowDown', alt: true }, { key: 'ArrowUp', ctrl: true },
-    { key: 'ArrowDown', meta: true }, { key: 'ArrowLeft' }, { key: 'a' }]) assert.equal(run(f), false, JSON.stringify(f));
-  assert.deepEqual(asked, [true, false]);
-  lineArrows.move = undefined;
-  assert.equal(run({ key: 'ArrowUp' }), false, 'without the preview part the browser keeps its own move');
-});
-
-test('importing the preview part fills in the move', () => {
-  assert.equal(lineArrows.move, moveAcross);
+test('during a Korean composition ↑·↓ are left alone (isComposing, 229, or between compositionstart and end)', () => {
+  let calls = 0; const move = () => { calls++; return true; };
+  const target = field();
+  assert.equal(arrowKey(ev({ key: 'ArrowUp', keyCode: 229, target }), move), false);
+  assert.equal(arrowKey(ev({ key: 'ArrowDown', composing: true, target }), move), false);
+  compositionStart({ target: target as unknown as EventTarget });
+  assert.equal(arrowKey(ev({ key: 'ArrowUp', keyCode: 38, target }), move), false);
+  compositionEnd({ target: target as unknown as EventTarget });
+  assert.equal(calls, 0);
+  assert.equal(arrowKey(ev({ key: 'ArrowUp', keyCode: 38, target }), move), true, 'after the composition ends the key moves again');
 });
 
 // Rows from measured boxes: one row (a short title), and a title wrapped over three rows.

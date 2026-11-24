@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { boardKeys, boardRows, dateChoiceOn, dateChoices, dateValue, emptyEnter, folderChoices, linePlaceholder, type LineSlot } from './line-input';
+import { boardColumns, boardKeys, boardRows, dateChoiceOn, dateChoices, dateValue, emptyEnter, folderChoices, keyHints, linePlaceholder, quickTimes, type LineSlot } from './line-input';
 
 const slot = (s: Partial<LineSlot>): LineSlot => ({ kind: 'task', above: false, folder: null, ...s });
 
@@ -14,20 +14,23 @@ test('줄 쓰기 v2.1: the hint says where the line writes', () => {
   assert.equal(linePlaceholder(slot({ kind: 'memo', above: true })), '메모');
 });
 
-test('the board: what this line can do, 3 or fewer in one row, more in two', () => {
-  const cases: [Partial<LineSlot>, string[], 1 | 2][] = [
-    [{}, ['folder', 'date', 'repeat'], 1],
-    [{ above: true }, ['sub', 'memo', 'folder', 'date', 'repeat'], 2],
-    [{ above: true, folder: '회사' }, ['sub', 'memo', 'folder', 'date', 'repeat'], 2],
-    [{ above: true, hasChildren: true }, ['folder', 'date', 'repeat'], 1],
-    [{ kind: 'sub', above: true }, ['up', 'memo', 'date'], 1],
-    [{ kind: 'memo', above: true }, ['task'], 1],
+test('the board: what this line can do, 3 or fewer in one row, more in two; 더 보기 last before 완료 (11/24 19:5x)', () => {
+  const cases: [Partial<LineSlot>, string[], 1 | 2, number][] = [
+    [{}, ['folder', 'date', 'repeat', 'more'], 2, 3],
+    [{ above: true }, ['sub', 'memo', 'folder', 'date', 'repeat', 'more'], 2, 4],
+    [{ above: true, folder: '회사' }, ['sub', 'memo', 'folder', 'date', 'repeat', 'more'], 2, 4],
+    [{ above: true, hasChildren: true }, ['folder', 'date', 'repeat', 'more'], 2, 3],
+    [{ kind: 'sub', above: true }, ['up', 'memo', 'date', 'more'], 2, 3],
+    [{ kind: 'memo', above: true }, ['task'], 1, 2],
   ];
-  for (const [s, keys, rows] of cases) {
+  for (const [s, keys, rows, columns] of cases) {
     assert.deepEqual(boardKeys(slot(s)), keys, JSON.stringify(s));
     assert.equal(boardRows(keys.length), rows, JSON.stringify(s));
+    assert.equal(boardColumns(keys.length), columns, 'never a third row: ' + JSON.stringify(s));
   }
   assert.equal(boardRows(4), 2, 'a panel (four choices and ← name) is two rows with 완료');
+  assert.equal(boardColumns(6), 4, 'the 날짜 panel with 시간 (five choices and ← 날짜) and 완료: seven cells in two rows of four');
+  assert.equal(boardColumns(3), 4, 'one row holds every cell');
 });
 
 test('Enter on an empty line steps out one level: 하위·메모 → 할 일 → out of the folder → end', () => {
@@ -41,7 +44,7 @@ test('Enter on an empty line steps out one level: 하위·메모 → 할 일 →
 test('the 날짜 panel follows the line: on another day nothing is marked and 오늘 is a move (Gemini 3rd review)', () => {
   const today = '2026-11-24';
   const choices = dateChoices(today, false);
-  assert.deepEqual(choices.map(c => c.label), ['오늘', '내일', '다음 주', '날짜·마감 정하기']);
+  assert.deepEqual(choices.map(c => c.label), ['오늘', '내일', '다음 주', '시간', '날짜·마감 정하기']);
   const onDay = (date: string) => choices.filter(c => dateChoiceOn(c, { do_unit: 'day', do_date: date })).map(c => c.key);
   assert.deepEqual(onDay('2026-11-24'), ['today']);
   assert.deepEqual(onDay('2026-11-25'), ['tomorrow']);
@@ -62,4 +65,17 @@ test('the 폴더 panel: the line\'s folder first, two shown, the rest behind 다
   assert.deepEqual(folderChoices(folders, 'c'), { shown: [{ id: 'c' }, { id: 'a' }], more: true });
   assert.deepEqual(folderChoices(folders.slice(0, 2), null), { shown: [{ id: 'a' }, { id: 'b' }], more: false });
   assert.deepEqual(folderChoices([], null), { shown: [], more: false });
+});
+
+test('시간 (11/24 19:5x): quick times 30 minutes apart, from the next half hour today or from 09:00 on another day', () => {
+  assert.deepEqual(quickTimes(true, 14 * 60 + 10), ['14:30', '15:00', '15:30', '16:00', '16:30', '17:00']);
+  assert.deepEqual(quickTimes(true, 14 * 60 + 30), ['15:00', '15:30', '16:00', '16:30', '17:00', '17:30'], 'at 14:30 the next is 15:00');
+  assert.deepEqual(quickTimes(false, 22 * 60), ['09:00', '09:30', '10:00', '10:30', '11:00', '11:30']);
+  assert.deepEqual(quickTimes(true, 23 * 60 + 10), ['23:30'], 'none past midnight');
+  assert.deepEqual(dateChoices('2026-11-24', true).map(c => c.key), ['same', 'tomorrow', 'next-week', 'pick'], 'a sub-task has no 시간 (its parent\'s day)');
+});
+
+test('physical keyboard (11/24 19:3x): the keys shown on the board under the line', () => {
+  assert.deepEqual(keyHints(false), { sub: 'Tab', up: '⇧Tab', memo: 'Ctrl+M', task: 'Ctrl+M', done: 'Esc' });
+  assert.equal(keyHints(true).memo, '⌘M');
 });

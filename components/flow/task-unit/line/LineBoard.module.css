@@ -12,7 +12,9 @@
   font: inherit; font-size: 14px; font-weight: 600; line-height: 1.2; text-align: center; word-break: keep-all; cursor: pointer;
 }
 .cell:disabled { opacity: .45; cursor: default; }
-.name, .value { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* A label wraps between its words rather than being cut (four columns, large text: nothing is cut off); a value stays one line. */
+.name { max-width: 100%; overflow-wrap: anywhere; }
+.value { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .value { font-size: 11.5px; font-weight: 500; color: var(--v4-ink2, #58625f); }
 .cell[aria-pressed="true"] { background: var(--v4-acc, #0f766e); color: var(--v4-onacc, #fff); }
 .cell[aria-pressed="true"] .value { color: inherit; }
@@ -27,3 +29,17 @@
     border-block: 0 1px solid var(--v4-line, #eceeed); }
   .grid { max-width: 560px; }
 }
+/* A physical keyboard (11/24 19:3x): one small row right under the line being written, not pinned over the list; the
+   keys that do the same from the line are shown on the buttons. */
+.inline { position: static; inset: auto; width: auto; margin: 4px 0 6px; padding: 0; border: 0; background: none; container-type: normal; }
+/* One row when it fits; a narrow pane wraps the rest onto a second line rather than hiding 더 보기 and 완료. */
+.inline .grid { display: flex; flex-wrap: wrap; gap: 4px; max-width: none; }
+.inline .cell { flex: none; min-height: 32px; flex-direction: row; gap: 6px; padding: 2px 10px; border-radius: 8px; font-size: 13px; }
+.inline .value { font-size: 12px; }
+.inline .value::before { content: '· '; }
+.inline .done { font-size: 13px; }
+.inline .cell:focus-visible { outline: 2px solid var(--v4-acc, #0f766e); outline-offset: 1px; }
+.inline .sheet { max-height: none; }
+.key { font: inherit; font-size: 11px; font-weight: 600; line-height: 1.4; padding: 0 4px; border-radius: 4px;
+  border: 1px solid var(--v4-line, #e5e7eb); color: var(--v4-ink2, #58625f); background: var(--v4-bg, #fff); white-space: nowrap; }
+.inline .name { white-space: nowrap; }

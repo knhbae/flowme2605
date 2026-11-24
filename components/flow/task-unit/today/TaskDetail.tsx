@@ -3,7 +3,7 @@
 // through the existing paths (task.set due/notify, record.put progress, move/copy/delete via the task actions,
 // MemoBox for the memo, line lists for the title and 하위 할 일, the repeat editor). 장소 · 비용 · 준비물 · 걸리는 시간 are
 // the task's own extra values (task.set group "extra", own_values; owner-approved 2026-11-22).
-import { lazy, Suspense, useCallback, useState, useSyncExternalStore } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { newOpId } from '../../../../lib/flow/task-unit/model/ids';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
@@ -16,6 +16,7 @@ import { createFromLine, draftFromLine } from '../../../../lib/flow/task-unit/re
 import { useTaskActions } from '../actions/TaskActions';
 import { DateSheet, dayLabel, whenLabel } from '../line/DateSheet';
 import { MemoBox } from '../line/MemoBox';
+import { returnToLine } from '../line/line-return';
 import { TuLineList } from '../line/TuLineList';
 import { RuleEditor } from '../repeat/RuleEditor';
 import { nextExtra, readExtra, TU_EXTRA_LABELS, TU_EXTRA_LIMIT, type TuExtraKey } from '../../../../lib/flow/task-unit/model/task-extra';
@@ -37,6 +38,8 @@ import v4 from './TuTodayV4.module.css';
 
 /** pane: inside the wide screens' right column (V10-8/V10-10), where [달력 | 자세히] replaces the back button. */
 export function TaskDetail({ store, id, today, backLabel, pane = false }: { store: TuStore; id: string; today: string; backLabel: string; pane?: boolean }) {
+  // 줄 쓰기 v2.1 더 보기 (11/24 19:5x): when 자세히 opened from a line closes, the caret goes back to that line.
+  useEffect(() => () => returnToLine(id), [id]);
   const actions = useTaskActions();
   const subscribe = useCallback((notify: () => void) => store.subscribeTask(id, notify), [store, id]);
   const getRow = useCallback(() => store.getTask(id), [store, id]);

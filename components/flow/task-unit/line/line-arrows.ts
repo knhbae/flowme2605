@@ -1,9 +1,9 @@
 // 줄 쓰기 v2.1 (live feedback 11/24 19:2x): ↑ on the first row a line shows moves to the line above it on the screen, ↓ on
 // its last row to the line below — tasks, sub-tasks, memos and the empty write line, across day blocks and folders.
 // Folded groups are not rendered, so they are passed over. The caret lands nearest the same spot across (else at the
-// end). Inside a line that wraps, ↑·↓ keep the browser's own move. Loaded with LineV21 (preview accounts only).
+// end). Inside a line that wraps, ↑·↓ keep the browser's own move. Loaded with LineV21 (preview accounts only): it listens
+// on the document itself, so the screens every account loads carry nothing for it.
 import { revealLine } from '../today/reveal';
-import { lineArrows } from './arrow-slot';
 
 /** A caret position: the row it is on (0 = first) and its distance from the field's left inner edge. */
 export type Spot = { row: number; left: number };
@@ -82,4 +82,25 @@ export function moveAcross(el: HTMLTextAreaElement, up: boolean): boolean {
   return true;
 }
 
-lineArrows.move = moveAcross;
+/** The fields being composed (Korean IME): ↑·↓ belong to the composition there. */
+const composing = new WeakSet<EventTarget>();
+type Key = Pick<KeyboardEvent, 'key' | 'keyCode' | 'isComposing' | 'shiftKey' | 'altKey' | 'ctrlKey' | 'metaKey' | 'target' | 'defaultPrevented'>;
+/**
+ * ↑ or ↓ alone on a write line or a memo of a preview screen, outside a composition: moves across lines (true when it
+ * did; the browser's own move is then stopped). `move` is moveAcross (a stand-in in tests).
+ */
+export function arrowKey(e: Key, move: (el: HTMLTextAreaElement, up: boolean) => boolean = moveAcross): boolean {
+  const up = e.key === 'ArrowUp';
+  if ((!up && e.key !== 'ArrowDown') || e.defaultPrevented || e.isComposing || e.keyCode === 229) return false;
+  if (e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || (e.target && composing.has(e.target))) return false;
+  const el = e.target as HTMLTextAreaElement | null;
+  if (!el || el.tagName !== 'TEXTAREA' || el.readOnly || !el.matches(FIELDS) || !el.closest('[data-tu-preview]')) return false;
+  return move(el, up);
+}
+export const compositionStart = (e: Pick<Event, 'target'>) => { if (e.target) composing.add(e.target); };
+export const compositionEnd = (e: Pick<Event, 'target'>) => { if (e.target) composing.delete(e.target); };
+if (typeof document !== 'undefined') {
+  document.addEventListener('compositionstart', compositionStart, true);
+  document.addEventListener('compositionend', compositionEnd, true);
+  document.addEventListener('keydown', e => { if (arrowKey(e)) e.preventDefault(); });
+}
