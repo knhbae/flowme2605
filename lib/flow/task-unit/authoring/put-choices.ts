@@ -187,12 +187,18 @@ export type PutPreview = {
   /** The plan as it goes in (choices applied) and its preview. */
   view: PlanView;
   model: PreviewModel;
+  /** What FlowAccess.putPlan gets; `keep` holds the steps 계획 시작을 이번 주로 leaves on their own day. */
   request: PlanImport;
-  /** Steps over before the choice (what the "이미 지난 할 일 N개" row counts). */
-  pastBefore: PastStep[];
-  /** Steps still over in what goes in (after 계획 시작을 이번 주로 there may be none). */
+  /**
+   * Steps over in the plan with these 반복 and 기간 choices, at its own date: what "이미 지난 할 일 N개" lists and asks about
+   * (a shorter phase can make one; Codex 24e P1). The rows, the checks and the put all come from this one selection.
+   */
+  pastAsked: PastStep[];
+  /** Steps over in what goes in; after 계획 시작을 이번 주로 they keep their own day (request.keep). */
   past: PastStep[];
   pastMode: PastMode;
+  /** Calendar entries each item makes as it is stored, by its line in `view` (0 when left out). */
+  entries: ReadonlyMap<number, number>;
   /** "할 일 N개": what goes in (each top task, each repeat), and "달력에 M번". */
   tasks: number;
   calendar: number;
@@ -203,35 +209,44 @@ export type PutPreview = {
 };
 
 const entriesOf = (it: PreviewItem) => (it.perWeek ? it.dates.length : it.period ? 1 : it.dates.length);
+const sameInput = (a: PlanInput, b: PlanInput) => a.text === b.text && a.anchorDate === b.anchorDate;
 
 /** What goes in with these choices: the request for FlowAccess.putPlan and the numbers the sheet shows. */
 export function putPreview(plan: PlanInput, choices: PutChoices, today: string): PutPreview {
-  const before = buildPlanView(plan.text, { today, anchorDate: plan.anchorDate, on: plan.on, picks: plan.picks });
-  const pastBefore = pastSteps(planToFlowDraft(before), today);
+  const viewOf = (p: PlanInput) => buildPlanView(p.text, { today, anchorDate: p.anchorDate, on: p.on, picks: p.picks });
+  const before = viewOf(plan);
+  const mode = pastModeOf(before, choices);
+  const asked = applyPutChoices(plan, { ...choices, past: 'today' }, today);
+  const askedView = sameInput(asked, plan) ? before : viewOf(asked);
+  const pastAsked = pastSteps(planToFlowDraft(askedView), today);
   const applied = applyPutChoices(plan, choices, today);
-  const view = applied.text === plan.text && applied.anchorDate === plan.anchorDate ? before
-    : buildPlanView(applied.text, { today, anchorDate: applied.anchorDate, on: applied.on, picks: applied.picks });
+  const restarted = applied.anchorDate !== asked.anchorDate;
+  const view = restarted ? viewOf(applied) : askedView;
   const base = planToFlowDraft(view);
   const past = pastSteps(base, today);
-  const mode = pastModeOf(before, choices);
-  const pastChoice = Object.fromEntries(past.map((st) => [st.id, pastChoiceOf(mode, choices, st.id)]));
-  const request: PlanImport = { ...base, choice: { ...base.choice, past: pastChoice } };
+  // 계획 시작을 이번 주로: what still falls before today (this Monday's day, a series from Monday) stays where the plan puts
+  // it, as the preview shows (Codex 24e P2); otherwise each step over gets the chosen way.
+  const pastChoice: Record<string, PastChoice> = restarted ? {} : Object.fromEntries(past.map((st) => [st.id, pastChoiceOf(mode, choices, st.id)]));
+  const request: PlanImport = { ...base, choice: { ...base.choice, past: pastChoice }, ...(restarted && past.length ? { keep: past.map((st) => st.id) } : {}) };
 
   const model = buildPreviewModel(view, today);
-  const pastById = new Map(past.map((st) => [st.id, st]));
+  const pastIds = new Set(past.map((st) => st.id));
+  const entries = new Map<number, number>();
   let tasks = 0, calendar = 0;
   base.draft.steps.forEach((step, i) => {
     const it = model.items[i];
     const c = pastChoice[step.id];
-    if (c?.action === 'omit') return;
-    tasks++;
-    if (!c || c.action === 'done' || !pastById.has(step.id)) { calendar += it ? entriesOf(it) : 1; return; }
-    const day = c.action === 'today' ? today : c.day ?? today;
-    calendar += step.repeat ? movedRepeat(request, step.id, day)?.count ?? 1 : 1;
+    let n: number;
+    if (c?.action === 'omit') n = 0;
+    else if (!c || c.action === 'done' || !pastIds.has(step.id)) n = it ? entriesOf(it) : 1;
+    else n = step.repeat ? movedRepeat(request, step.id, c.action === 'date' && c.day ? c.day : today)?.count ?? 1 : 1;
+    if (c?.action !== 'omit') tasks++;
+    calendar += n;
+    if (it) entries.set(it.lineIndex, n);
   });
-  const changed = applied.text !== plan.text || applied.anchorDate !== plan.anchorDate || (past.length > 0 && mode !== 'today' && mode !== 'restart');
-  return { base: before, view, model, request, pastBefore, past, pastMode: mode, tasks, calendar, anchorBefore: plan.anchorDate ?? before.anchorDate,
-    anchorAfter: applied.anchorDate ?? view.anchorDate, changed };
+  const changed = !sameInput(applied, plan) || (pastAsked.length > 0 && mode !== 'today' && mode !== 'restart');
+  return { base: before, view, model, request, pastAsked, past, pastMode: mode, entries, tasks, calendar,
+    anchorBefore: plan.anchorDate ?? before.anchorDate, anchorAfter: applied.anchorDate ?? view.anchorDate, changed };
 }
 
 /** Whether "할 일 N개 넣기" asks first: a 주 N회 task, a "N개월 전" phase, or a step already over. */
@@ -246,11 +261,15 @@ export function pastChoiceOf(mode: PastMode, choices: PutChoices, id: string): P
     : mode === 'done' ? { action: 'done' } : mode === 'skip' ? { action: 'omit' } : { action: 'today' };
 }
 
-/** A day picked for a step that is not today..the plan's date (a plan counted back from it): the put waits. */
+/**
+ * The put waits: 요일 정하기 with no day on (Codex 24e P2), or a day picked for a step that is not today..the plan's date
+ * (a plan counted back from it).
+ */
 export function putBad(pv: PutPreview, choices: PutChoices, today: string): boolean {
+  if (weeklyPicks(pv.base).some((w) => { const c = choices.week[w.task.lineIndex]; return c?.mode === 'days' && !c.days.length; })) return true;
   if (pv.pastMode !== 'each') return false;
   const limit = pv.request.draft.anchor === 'last' ? pv.request.choice.anchor : null;
-  return pv.pastBefore.some((st) => {
+  return pv.pastAsked.some((st) => {
     const c = pastChoiceOf('each', choices, st.id);
     return c.action === 'date' && (!c.day || c.day < today || (limit !== null && c.day > limit));
   });

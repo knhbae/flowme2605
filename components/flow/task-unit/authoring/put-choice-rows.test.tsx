@@ -57,3 +57,11 @@ test('the request the public page puts is the plan with the choices written in',
   assert.equal(pv.request.draft.steps[0].when.unit, 'day');
   assert.equal(applyPutChoices(plan, choices, TODAY).text.split('\n')[line], '3개월 전부터 1주 · 취학통지서·예비소집 챙기기');
 });
+
+test('Codex 24e P3: saving 아무 때나 takes every alarm line off the task, however many', () => {
+  const { clearField } = req('./Sheets') as typeof import('./Sheets');
+  const lines = ['걷기', '기준 날: 시작하는 날', '', '  주 3회 걷기', ...Array.from({ length: 25 }, (_, i) => '    알림: ' + (i + 1) + '분 전'), '    장소: 공원', '  스트레칭'];
+  const out = clearField(lines.join('\n'), 3, 'alarm');
+  assert.deepEqual(out.split('\n'), ['걷기', '기준 날: 시작하는 날', '', '  주 3회 걷기', '    장소: 공원', '  스트레칭']);
+  assert.equal(clearField(out, 3, 'alarm'), out);
+});

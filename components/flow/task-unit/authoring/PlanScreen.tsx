@@ -16,7 +16,7 @@ import {
 } from '../../../../lib/flow/task-unit/authoring/plan-doc';
 import { buildPlanView, type PlanView, type ViewPhase, type ViewTask } from '../../../../lib/flow/task-unit/authoring/plan-view';
 import {
-  buildPreviewModel, calendarCountLine, parseTimeRange, planChips, rangeText, repeatLine,
+  buildPreviewModel, calendarCountLine, parseTimeRange, planChips, rangeText, repeatLine, shownDetails,
 } from '../../../../lib/flow/task-unit/authoring/preview/model';
 import { pastSteps, planToFlowDraft, type PlanImport } from '../../../../lib/flow/task-unit/authoring/to-flow-draft';
 import {
@@ -127,7 +127,7 @@ function DateInput({ value, onCommit, id, label }: { value: string | null; onCom
 
 /** The small grey line above a task's title: 12/2(수) · 3일 전 · 19:30, 매주 월·수·금 · 6주, 12/2~12/8, 날짜 없음. */
 function dateLineOf(t: ViewTask, kind: PlanKind): { text: string; tone: 'rep' | 'none' | '' } {
-  const timeValue = t.details.find((d) => d.key === 'time')?.value;
+  const timeValue = shownDetails(t).find((d) => d.key === 'time')?.value;
   const time = timeValue ? parseTimeRange(timeValue) : null;
   const tm = time?.label ? ' · ' + time.label : '';
   if (kind === 'none') return { text: time?.label ?? '', tone: '' };
@@ -145,7 +145,9 @@ function dateLineOf(t: ViewTask, kind: PlanKind): { text: string; tone: 'rep' | 
 function detailLines(t: ViewTask): { text: string; warn?: boolean }[] {
   const out: { text: string; warn?: boolean }[] = [];
   const first: string[] = [];
-  for (const d of t.details) {
+  // 주 안에 아무 때나 shows no time or alarm, as the preview and what is stored (Codex 24e P2).
+  const details = shownDetails(t);
+  for (const d of details) {
     if (d.kind !== 'field' || !d.key || d.key === 'repeat' || d.key === 'time') continue;
     if (d.key === 'place') first.push(d.value);
     else if (d.key === 'alarm') first.push('알림 ' + d.value);
@@ -560,14 +562,11 @@ export function PlanScreen(p: Props) {
     const pv = putPreview(plan, choices, today);
     const bad = putBad(pv, choices, today);
     const go = () => {
-      // The plan's date (계획 시작을 이번 주로) and the copy with the choices become this plan's only now, as it goes in.
+      // The plan's date (계획 시작을 이번 주로) and the copy with the choices become this plan's only once it went in:
+      // PlanAuthoring writes them after putPlan succeeds (Codex 24e P2: a refused put changed nothing).
       const applied = applyPutChoices(plan, choices, today);
-      const request = pv.request;
       setSheet(null);
-      if (applied.text !== plan.text || applied.anchorDate !== plan.anchorDate) {
-        p.onChange({ ...plan, text: applied.text, anchorDate: applied.anchorDate, on: [...applied.on], picks: { ...applied.picks } });
-      }
-      p.onInsert(request, { ...plan, text: applied.text, anchorDate: applied.anchorDate, on: [...applied.on], picks: { ...applied.picks } });
+      p.onInsert(pv.request, { ...plan, text: applied.text, anchorDate: applied.anchorDate, on: [...applied.on], picks: { ...applied.picks } });
     };
     return <Sheet title="넣기 전 확인" onClose={() => setSheet(null)}>
       <div className={s.sheetBody} data-plan-put="">

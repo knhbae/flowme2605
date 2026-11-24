@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import type { FlowFieldKey } from '../../../../lib/flow/task-unit/authoring/flow-text';
-import { addNoteLine, findTask, parsePlan, setField, setNoteLine, setTaskToken, tokenKind, FIELD_NAMES } from '../../../../lib/flow/task-unit/authoring/plan-doc';
+import { addNoteLine, findTask, parsePlan, setField, setNoteLine, setTaskToken, splitLines, tokenKind, FIELD_NAMES } from '../../../../lib/flow/task-unit/authoring/plan-doc';
 import { planWeeks, type PlanView, type ViewTask } from '../../../../lib/flow/task-unit/authoring/plan-view';
 import { exampleWeekdays, toggleDay, type WeekMode } from '../../../../lib/flow/task-unit/authoring/put-choices';
 import { composingKey } from './ime';
@@ -59,15 +59,11 @@ function initialRepeat(task: ViewTask, view: PlanView) {
     alarm: task.details.find((d) => d.key === 'alarm')?.value ?? '' };
 }
 
-/** Takes every "이름: …" line of one kind off a task (an alarm may be written more than once). */
-function clearField(text: string, line: number, key: FlowFieldKey): string {
-  let t = text;
-  for (let i = 0; i < 20; i++) {
-    const task = findTask(parsePlan(t), line);
-    if (!task?.notes.some((n) => n.field?.key === key)) break;
-    t = setField(t, line, key, null);
-  }
-  return t;
+/** Takes every "이름: …" line of one kind off a task, however many (an alarm may be written more than once; Codex 24e P3). */
+export function clearField(text: string, line: number, key: FlowFieldKey): string {
+  const task = findTask(parsePlan(text), line);
+  const drop = new Set((task?.notes ?? []).filter((n) => n.field?.key === key).map((n) => n.lineIndex));
+  return drop.size ? splitLines(text).filter((_, i) => !drop.has(i)).join('\n') : text;
 }
 
 /**

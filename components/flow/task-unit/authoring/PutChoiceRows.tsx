@@ -73,8 +73,9 @@ export function PutChoiceRows({ today, choices, onChoices, pv, rows = {} }: {
       for (const x of group) week[x.w.task.lineIndex] = { mode: 'days', days };
       set({ week });
     };
+    // Counted as stored: after the past choice moved, kept or left out a step (Codex 24e P2), not from the plan as shown.
     const after = weeklyPicks(pv.view);
-    const entries = after.reduce((n, w) => n + (pv.model.items.find((i) => i.lineIndex === w.task.lineIndex)?.dates.length ?? 0), 0);
+    const entries = after.reduce((n, w) => n + (pv.entries.get(w.task.lineIndex) ?? 0), 0);
     const weeks = after.reduce((n, w) => n + w.weeks, 0);
     const why = mode === 'any'
       ? weeks + '주 동안 주마다 한 건씩 들어가서 달력에 ' + entries + '번이에요. ' + (counts.length === 1 ? '그 주 안에 ' + counts[0] + '번 하면 돼요.' : '그 주 안에 정한 횟수만큼 하면 돼요.')
@@ -93,6 +94,7 @@ export function PutChoiceRows({ today, choices, onChoices, pv, rows = {} }: {
           {counts.length > 1 && <p className={s.groupLabel}>주 {count}회 요일</p>}
           <div className={s.weekdays} role="group" aria-label={'주 ' + count + '회 요일 ' + count + '개 고르기'}>{[1, 2, 3, 4, 5, 6, 7].map((d) =>
             <button type="button" key={d} aria-pressed={first.days.includes(d)} onClick={() => pressDay(count, d)}>{dayText([d])}</button>)}</div>
+          {!first.days.length && <p className={s.hint} role="status" data-plan-put-noday="">요일을 하나 이상 골라 주세요.</p>}
         </div>;
       })}
       <p className={s.pickNote} data-plan-put-why="">{why}</p>
@@ -154,13 +156,13 @@ export function PutChoiceRows({ today, choices, onChoices, pv, rows = {} }: {
   }
 
   // 이미 지난 할 일.
-  const pn = rows.past === false ? 0 : pv.pastBefore.length;
+  const pn = rows.past === false ? 0 : pv.pastAsked.length;
   if (pn) {
     const rep = isRepeatPlan(view);
     const mode = pv.pastMode;
     const limit = pastStepLimit(pv.request);
     const derived = (id: string) => pastChoiceOf(mode, choices, id);
-    const setEach = (id: string, c: PastChoice) => set({ past: 'each', pastEach: { ...Object.fromEntries(pv.pastBefore.map((st) => [st.id, derived(st.id)])), [id]: c } });
+    const setEach = (id: string, c: PastChoice) => set({ past: 'each', pastEach: { ...Object.fromEntries(pv.pastAsked.map((st) => [st.id, derived(st.id)])), [id]: c } });
     const bad = putBad(pv, choices, today);
     const options: [PastMode, string][] = [
       ...(rep ? [['restart', '계획 시작을 이번 주로 (순서 유지)'] as [PastMode, string]] : []),
@@ -181,7 +183,7 @@ export function PutChoiceRows({ today, choices, onChoices, pv, rows = {} }: {
       <p className={s.pickNote} data-plan-past-note="">{note}</p>
       <details className={s.putEach} data-plan-put-each="past" open={mode === 'each' || undefined}>
         <summary>할 일마다 고르기</summary>
-        {pv.pastBefore.map((st) => {
+        {pv.pastAsked.map((st) => {
           const c = derived(st.id);
           const day = c.action === 'today' ? today : c.action === 'date' && c.day && isIsoDate(c.day) ? c.day : null;
           const moved = st.repeat && day && mode !== 'restart' ? movedRepeat(pv.request, st.id, day) : null;

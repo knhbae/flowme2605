@@ -22,11 +22,12 @@ import { parsePlan } from '../plan-doc';
 import { addDays, daysBetween, isoWeekday } from '../plan-dates';
 import { buildPlanView } from '../plan-view';
 import {
-  applyPutChoices, exampleWeekdays, monthPicks, needsPutSheet, putPreview, setPhaseSpan, setWeekMode, startOfWeek, weeklyPicks,
+  NO_CHOICES, applyPutChoices, exampleWeekdays, monthPicks, needsPutSheet, putBad, putPreview, setPhaseSpan, setWeekMode, startOfWeek, weeklyPicks,
   type PastMode, type PutChoices, type WeekMode,
 } from '../put-choices';
+import { movedRepeat } from '../to-flow-draft';
 import { buildIcs } from './export';
-import { buildPreviewModel } from './model';
+import { shownDetails } from './model';
 
 const TODAY = '2026-11-24';
 const owner = '00000000-0000-4000-8000-000000000001';
@@ -106,18 +107,31 @@ function check(label: string, text: string, anchorDate: string | null, today: st
       else assert.deepEqual(r, m.month, label + ': 그 달 안에');
     }
   }
-  // Nothing over: every stored day is a preview day (as put-parity.test.ts, with the choices applied).
-  if (!pv.past.length) {
-    const model = buildPreviewModel(pv.view, today);
-    let ri = 0, ti = 0;
-    for (const it of model.items) {
-      const step = pv.request.draft.steps.find((s) => s.title === it.title)!;
-      if (step.repeat) assert.deepEqual(expand(repeats[ri++]), it.dates, label + ' ' + it.title);
-      else assert.deepEqual(roots[ti++].do_date, it.dates[0] ?? null, label + ' ' + it.title);
+  // Every step, past or not, against what is stored (Codex 24e P2: the combinations with steps over are compared too).
+  // Not over, or kept by 계획 시작을 이번 주로 → the preview's days; 오늘로 → today (a series from today, as the sheet's
+  // moved line says); 했어요 → its own days; 빼고 넣기 → not stored. Each step's count is the sheet's (pv.entries).
+  const steps = pv.request.draft.steps;
+  const pastIds = new Set(pv.past.map((st) => st.id));
+  const keep = new Set(pv.request.keep ?? []);
+  let ri = 0, ti = 0;
+  steps.forEach((step, i) => {
+    const it = pv.model.items[i];
+    const c = pv.request.choice.past[step.id];
+    if (c?.action === 'omit') return;
+    const got = step.repeat ? expand(repeats[ri++]) : [roots[ti++].do_date].filter((d): d is string => d !== null);
+    const name = label + ' ' + step.title;
+    const moved = pastIds.has(step.id) && !keep.has(step.id) && c?.action !== 'done';
+    if (!moved) assert.deepEqual(got, step.repeat ? it.dates : it.dates.slice(0, 1), name + ': stored days = preview days');
+    else if (!step.repeat) assert.deepEqual(got, [c?.action === 'date' && c.day ? c.day : today], name + ': moved to the picked day');
+    else {
+      const m = movedRepeat(pv.request, step.id, c?.action === 'date' && c.day ? c.day : today)!;
+      assert.deepEqual([got[0], got[got.length - 1], got.length], [m.first, m.last, m.count], name + ': moved series = the sheet\'s line');
     }
-  }
-  if (pv.pastMode === 'restart' && pv.pastBefore.length) {
+    assert.equal(step.repeat ? got.length : got.length ? 1 : 0, pv.entries.get(it.lineIndex) ?? -1, name + ': the sheet counts it as stored');
+  });
+  if (pv.pastMode === 'restart' && pv.pastAsked.length) {
     assert.equal(pv.anchorAfter, startOfWeek(today), label + ': 계획 시작을 이번 주로 → this week\'s Monday');
+    assert.equal(pv.past.length, (pv.request.keep ?? []).length, label + ': what is still over keeps its day');
   }
   return { pv, res };
 }
@@ -176,7 +190,7 @@ test('all 99 examples × (아무 때나 | 요일) × (그 달 | 그날부터 2�
         const out = check(x.id + ' ' + anchor + ' ' + JSON.stringify(combo), x.text, anchor, TODAY, combo);
         if (!out) continue;
         runs++;
-        if (out.pv.pastBefore.length) withPast++;
+        if (out.pv.pastAsked.length) withPast++;
         if (out.pv.pastMode === 'restart' && out.pv.anchorAfter !== out.pv.anchorBefore) restarted++;
       }
     }
@@ -195,7 +209,7 @@ test('걷기: 아무 때나 6번, 요일 정하기 18번 (주 3번 × 6주); sta
   assert.deepEqual([any.tasks, any.calendar, days.tasks, days.calendar], [3, 6, 3, 18]);
   const started = { ...plan, anchorDate: '2026-11-02' };
   const restart = putPreview(started, choicesFor(walk, '2026-11-02', TODAY, { week: null, span: null, past: null }), TODAY);
-  assert.deepEqual([restart.pastMode, restart.pastBefore.length, restart.anchorBefore, restart.anchorAfter, restart.tasks, restart.calendar],
+  assert.deepEqual([restart.pastMode, restart.pastAsked.length, restart.anchorBefore, restart.anchorAfter, restart.tasks, restart.calendar],
     ['restart', 2, '2026-11-02', '2026-11-23', 3, 6]);
   assert.equal(restart.past.length, 0, 'nothing is over once the plan starts this week');
   const skip = putPreview(started, choicesFor(walk, '2026-11-02', TODAY, { week: null, span: null, past: 'skip' }), TODAY);
@@ -262,4 +276,57 @@ test('a [선택] "N개월 전" phase that was on stays on when 그날부터 M주
   const pv = putPreview(plan, choices, TODAY);
   assert.equal(pv.tasks, 2);
   assert.deepEqual(pv.view.phases[0].range, { start: '2027-01-15', end: '2027-01-28' });
+});
+
+test('Codex 24e P1: a shorter phase that puts a step in the past is asked about, and the put uses that same answer', () => {
+  const text = ['입학 준비', '기준 날: 입학식 날', '', '3개월 전 · 서류', '  서류 떼기'].join('\n');
+  const plan = { text, anchorDate: '2027-03-02', on: [] as string[], picks: {} };
+  const today = '2026-12-16';
+  const whole = putPreview(plan, NO_CHOICES, today);
+  assert.equal(whole.pastAsked.length, 0, 'December as a whole is not over on 12/16');
+  const line = monthPicks(whole.base)[0].phase.lineIndex;
+  const twoWeeks: PutChoices = { ...NO_CHOICES, span: { [line]: 2 } };
+  const pv = putPreview(plan, twoWeeks, today);
+  assert.deepEqual(pv.pastAsked.map((st) => st.title), ['서류 떼기'], 'the sheet now lists it');
+  assert.deepEqual(pv.past.map((st) => st.id), pv.pastAsked.map((st) => st.id), 'and the put asks about the same steps');
+  const skip = putPreview(plan, { ...twoWeeks, past: 'skip' }, today);
+  assert.equal(skip.tasks, 0, '빼고 넣기 leaves it out');
+  const { ops } = planPutOps(EMPTY, { ...pv.request, today });
+  const row = ops.find((o) => o.kind === 'task.put') as Extract<TuOp, { kind: 'task.put' }>;
+  assert.equal(row.row.do_date, today);
+  assert.ok(!row.row.due_date || row.row.due_date >= row.row.do_date!, 'no due date before the day it moved to: ' + row.row.due_date);
+});
+
+test('Codex 24e P2: 계획 시작을 이번 주로 on Tuesday keeps this Monday\'s 월·수·금 day, and the sheet counts what is stored', () => {
+  const walk = byId('v6-walk3');
+  const plan = { text: walk, anchorDate: '2026-10-05', on: [] as string[], picks: {} };
+  const today = '2026-11-24';
+  const view = buildPlanView(walk, { today, anchorDate: '2026-10-05', on: [], picks: {} });
+  const week = Object.fromEntries(weeklyPicks(view).map((w) => [w.task.lineIndex, { mode: 'days' as const, days: [1, 3, 5] }]));
+  const pv = putPreview(plan, { ...NO_CHOICES, week }, today);
+  assert.equal(pv.pastMode, 'restart');
+  assert.equal(pv.anchorAfter, '2026-11-23');
+  const { ops } = planPutOps(EMPTY, { ...pv.request, today });
+  const series = ops.filter((o) => o.kind === 'repeat.put').map((o) => expand((o as Extract<TuOp, { kind: 'repeat.put' }>).row));
+  assert.equal(series[0][0], '2026-11-23', 'the first day stays this Monday, as the preview shows');
+  assert.deepEqual(series[0], pv.model.items[0].dates);
+  const sheetCount = weeklyPicks(pv.view).reduce((n, w) => n + (pv.entries.get(w.task.lineIndex) ?? 0), 0);
+  assert.equal(sheetCount, series.reduce((n, d) => n + d.length, 0));
+  apply(ops);
+});
+
+test('Codex 24e P2: 요일 정하기 with every day off cannot be put; a 주 안에 아무 때나 task shows no time or alarm when opened', () => {
+  const walk = byId('v6-walk3');
+  const plan = { text: walk, anchorDate: '2026-11-30', on: [] as string[], picks: {} };
+  const view = buildPlanView(walk, { today: TODAY, anchorDate: '2026-11-30', on: [], picks: {} });
+  const line = weeklyPicks(view)[0].task.lineIndex;
+  const none: PutChoices = { ...NO_CHOICES, week: { [line]: { mode: 'days', days: [] } } };
+  assert.equal(putBad(putPreview(plan, none, TODAY), none, TODAY), true);
+  const one: PutChoices = { ...NO_CHOICES, week: { [line]: { mode: 'days', days: [2] } } };
+  assert.equal(putBad(putPreview(plan, one, TODAY), one, TODAY), false);
+  const text = ['저녁 걷기', '기준 날: 시작하는 날', '', '  주 3회 걷기', '    반복: 주 3회 · 2주', '    시각: 19:30', '    알림: 10분 전', '    장소: 공원'].join('\n');
+  const any = buildPlanView(text, { today: TODAY, anchorDate: '2026-11-30', on: [], picks: {} }).loose[0];
+  assert.deepEqual(shownDetails(any).map((d) => d.label), ['반복', '장소']);
+  const days = buildPlanView(text.replace('주 3회 · 2주', '주 3회 (월·수·금) · 2주'), { today: TODAY, anchorDate: '2026-11-30', on: [], picks: {} }).loose[0];
+  assert.deepEqual(shownDetails(days).map((d) => d.label), ['반복', '시각', '알림', '장소']);
 });

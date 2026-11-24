@@ -15,7 +15,9 @@ import {nextOccurrence,occurrencesBetween} from '../repeat/engine';
 import {movedSeries} from './moved-series';
 import {validDraft} from '../server/flow-wire';
 
-export type PlanPut={draft:FlowDraft;choice:TakeChoice;folderName:string;today:string};
+/** keep (개발-C, 계획 시작을 이번 주로): steps that stay on the day the plan gives them even when it is already over — the
+ * plan starts this Monday, so what falls between Monday and today stays there instead of moving to today (Codex 24e P2). */
+export type PlanPut={draft:FlowDraft;choice:TakeChoice;folderName:string;today:string;keep?:readonly string[]};
 /** firstOpId (개발-C): the command's first op, so the screen's 되돌리기 can undo exactly this put with store.undo({firstOpId})
  * — the folder, its tasks and its repeats (deleting the folder alone keeps the repeats). placed: the plan's items that went
  * in and show up — each top task, and each repeat with at least one day (the screen's "N개 넣었어요"). */
@@ -45,8 +47,14 @@ export function planPutOps(current:Current,r:PlanPut,at=Date.now(),ids:Ids=defau
   const folderId=ids.folder();
   const ops:TuOp[]=[{...head(folderId),kind:'folder.put',row:{title:name,sort_key:rank(current.folders.length)}}];
   let tasks=0,repeats=0,doneSkipped=0,placed=0;
+  const keep=new Set(Array.isArray(r.keep)?r.keep.filter(id=>typeof id==='string'):[]);
   const done=(id:string)=>ops.push({...head(id),kind:'task.set',group:'done',base:0,value:{status:'done',percent:100,done_on:r.today}});
-  for(const [index,{step,date,done:isDone,dueDate,wasPast}] of selected.steps.entries()){
+  for(const [index,picked] of selected.steps.entries()){
+    const {step,done:isDone}=picked;
+    let {date,dueDate,wasPast}=picked;
+    if(wasPast&&!isDone&&keep.has(step.id)&&r.choice.anchor){date=stepDate(step,r.choice.anchor)??date;wasPast=false;}
+    // A step moved to a later day keeps no due date before that day (Codex 24e P1: do 12/16, due 12/15).
+    if(wasPast&&date&&dueDate&&dueDate<date)dueDate=date;
     if(step.repeat&&date&&r.choice.anchor){
       const rule=step.repeat,anchor=r.choice.anchor;
       let start=date,end=rule.untilOffset===null?null:addDays(anchor,rule.untilOffset);

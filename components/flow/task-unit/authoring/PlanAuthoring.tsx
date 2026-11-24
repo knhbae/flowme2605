@@ -229,7 +229,8 @@ export default function PlanAuthoring({ store, today, flows, onClose }: { store:
     }
   };
   // One put per example or draft until it is undone: a second tap cannot run another put whose refusal would hide 되돌리기.
-  const put = async (key: string, request: PlanImport, source: WorkingPlan, example: CatalogItem | null) => {
+  /** commit: writes the plan as it went in (the choices of 넣기 전 확인, 계획 시작을 이번 주로) — called only once the put succeeded. */
+  const put = async (key: string, request: PlanImport, source: WorkingPlan, example: CatalogItem | null, commit: (next: WorkingPlan) => void) => {
     if (puttingRef.current || doneRef.current.some((d) => d.key === key)) return;
     if (!flows || store.readOnly) {
       setToast({ message: store.readOnly ? '지금은 읽기 전용이라 넣을 수 없어요.' : '지금은 넣을 수 없어요. 앱을 다시 열어 주세요.' });
@@ -238,7 +239,8 @@ export default function PlanAuthoring({ store, today, flows, onClose }: { store:
     puttingRef.current = true;
     setPutting(true);
     try {
-      const result = await flows.putPlan({ draft: request.draft, choice: request.choice, folderName: request.folderName, today });
+      const result = await flows.putPlan({ draft: request.draft, choice: request.choice, folderName: request.folderName, today, ...(request.keep ? { keep: request.keep } : {}) });
+      commit(source);
       // "N개 넣었어요" counts what went in and shows up (each top task, each repeat with a day), not what was picked.
       setDoneList([...doneRef.current.filter((d) => d.key !== key), { key, count: result.placed, firstOpId: result.firstOpId, folderId: result.folderId }]);
       // The text that went in, under the new folder: a later 공개 of that folder can send it as planText (plan-source.ts).
@@ -271,11 +273,15 @@ export default function PlanAuthoring({ store, today, flows, onClose }: { store:
     content = item && work ? <PlanScreen key={'ex-' + screen.id} mode="example" example={item} plan={work} today={today}
       onChange={(next) => setExamples((prev) => ({ ...prev, [screen.id]: next }))} onBack={back} toast={showToast}
       onEditExample={() => editExample(screen.id)} onCopy={() => copy(work.text)} inserting={putting}
-      done={doneFor('ex:' + screen.id)} onInsert={(request, source) => { void put('ex:' + screen.id, request, source, item); }} /> : null;
+      done={doneFor('ex:' + screen.id)} onInsert={(request, source) => { void put('ex:' + screen.id, request, source, item, (next) => {
+        if (next.text !== work.text || next.anchorDate !== work.anchorDate) setExamples((prev) => ({ ...prev, [screen.id]: next }));
+      }); }} /> : null;
   } else if (screen.kind === 'edit' && draft) {
     content = <PlanScreen key={'ed-' + draft.id} mode="edit" plan={draft} today={today} saveState={saveState} onChange={updateDraft}
       onBack={back} toast={showToast} onText={(paste) => push({ kind: 'text', paste })} onCopy={() => copy(draft.text)}
-      onRemove={removeDraft} inserting={putting} done={doneFor('ed:' + draft.id)} onInsert={(request, source) => { flush(); void put('ed:' + draft.id, request, source, catalog?.find((x) => x.id === draft.from) ?? null); }} />;
+      onRemove={removeDraft} inserting={putting} done={doneFor('ed:' + draft.id)} onInsert={(request, source) => { flush(); void put('ed:' + draft.id, request, source, catalog?.find((x) => x.id === draft.from) ?? null, (next) => {
+        if (next.text !== draft.text || next.anchorDate !== draft.anchorDate) updateDraft(next);
+      }); }} />;
   } else if (screen.kind === 'text' && draft) {
     content = <TextScreen key={'tx-' + draft.id} text={draft.text} paste={screen.paste} saveState={saveState}
       onChange={(text) => updateDraft({ text, anchorDate: draft.anchorDate, on: draft.on, picks: draft.picks })} onDone={back} />;
