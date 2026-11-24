@@ -10,7 +10,7 @@ import { newBatchId, newCmdId, newDeviceId } from '../model/ids';
 import type { TuOp } from '../model/ops';
 import { TuMemoryBackend } from '../server/memory-backend';
 import catalog from './catalog-v62.json';
-import { defaultPage, isPlanSource, leftNote, planSourceBox, planSourceKey, publishPlanFields, type PlanSource } from './plan-source';
+import { defaultPage, isPlanSource, leftNote, planSourceBox, planSourceKey, planTextLength, publishPlanFields, type PlanSource } from './plan-source';
 import { NO_CHOICES, applyPutChoices, putPreview } from './put-choices';
 
 const TODAY = '2026-11-24';
@@ -95,4 +95,10 @@ test('put 입학 준비 (12/2부터 1주) → the folder\'s steps, as Author bui
   // A text too long for a Flow is not offered.
   planSourceBox(st, 'dev').keep({ ...kept, folderId: 'long', text: 'x\n'.repeat(10001) });
   assert.equal(publishPlanFields(st, 'dev', 'long', null), null);
+  // Counted in code points: 20,000 emoji (40,000 UTF-16 units) still fit; one more does not.
+  planSourceBox(st, 'dev').keep({ ...kept, folderId: 'emoji', text: '🏃'.repeat(20000) });
+  assert.notEqual(publishPlanFields(st, 'dev', 'emoji', null), null);
+  planSourceBox(st, 'dev').keep({ ...kept, folderId: 'emoji2', text: '🏃'.repeat(20001) });
+  assert.equal(publishPlanFields(st, 'dev', 'emoji2', null), null);
+  assert.equal(planTextLength('가🏃'), 2);
 });
