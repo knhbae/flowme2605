@@ -11,7 +11,11 @@ import { newBatchId, newCmdId, newFolderId, newOpId, newTaskId } from './ids';
 import type { TuOp } from './ops';
 import { isTuOp, isTuRows } from './wire';
 import { isExtraValues, nextExtra, readExtra } from './task-extra';
-import { getDraft } from '../repeat/commands';
+import { detachOps, draftFromLine, getDraft } from '../repeat/commands';
+import { PROGRESS_STAGE } from './progress-stage';
+import type { TuStore } from './store-port';
+import type { TuOccurrence, TuRepeat } from './stage3';
+import type { TuTask } from './types';
 import { folderDraft } from '../flow/tasks';
 import { isBackupDocument } from '../server/backup-format';
 import { memoryBackupV2 } from '../server/backup-memory';
@@ -99,4 +103,20 @@ test('a goal stays through what this app edits: extra values and a repeat edit; 
   // A held command from the writing app (a +1) still reads as a command after going back to this app.
   assert.ok(isTuOp({ kind: 'record.put', id: newTaskId(), opId: newOpId(), at: T0, base: 3, day, percent: 0, add: 1 }));
   assert.ok(isTuOp({ kind: 'occ.put', id: 'repeat-' + randomUUID(), opId: newOpId(), at: T0, base: 3, day, value: {}, add: 1 }));
+});
+
+test('Codex reader HOLD: moving a round or making a task a repeat puts no new value on the new row (percent only, as before)', () => {
+  assert.equal(PROGRESS_STAGE, 1, 'this branch is the reading app');
+  const { db } = fixture(), snap = db.flowSnapshot(owner);
+  const repeat = { ...snap.repeats[0], goal } as TuRepeat, occurrence = { ...snap.occurrences[0], status: 'done', percent: 100, done_on: day,
+    amount: 2.5, started_at: null, done_kind: 'partial' } as TuOccurrence;
+  const task = { ...snap.tasks[0], own_values: { place: '집', goal } } as TuTask;
+  const store = { deviceId: 'device-ab', getTasks: () => [task], getTask: (id: string) => (id === task.id ? task : undefined),
+    getOccurrences: () => [occurrence] } as unknown as TuStore;
+  const ops = detachOps(store, repeat, day, { do_unit: 'day', do_date: '2026-11-26', do_time: null }, occurrence);
+  assert.deepEqual(ops.map((o) => o.kind), ['task.put', 'task.set', 'occ.put'], 'the task, its done state, the round marked moved');
+  assert.deepEqual((ops[1] as { group?: string; value?: unknown }).value, { status: 'done', percent: 100, done_on: day });
+  assert.ok(!/"(amount|goal|started|end|done_kind|started_at|add)"/.test(JSON.stringify(ops)), JSON.stringify(ops));
+  const draft = draftFromLine(store, task.id, task.title, { do_unit: 'day', do_date: day, do_time: null, sort_key: 'A', folder_id: task.folder_id, parent_id: null }, day);
+  assert.ok(!('goal' in draft), 'a task made a repeat: no goal on the new repeat (it stays on the task, undo brings it back)');
 });
