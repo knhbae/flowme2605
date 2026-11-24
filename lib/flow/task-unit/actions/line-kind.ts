@@ -74,14 +74,16 @@ export function memoAppend(data: Data, parentId: string, text: string): TuOp[] {
   return add ? checkCommand([{ ...head(parent.id), kind: 'task.set', base: parent.seq, group: 'memo', value: { memo: grownMemo(parent, add) } }]) : [];
 }
 /**
- * Enter (or pasted lines) inside a memo line, decided before anything changes: the lines before the caret join the memo
- * of the task above and the last one stays in the line. When they do not fit that memo (or the task is gone), nothing
- * is joined or cut: the answer is a notice, and every line stays a task line of its own, whole (Codex P1 r3: joining
- * them made one title over 2,000 characters and its end was cut off).
+ * Codex P1 (r3·r4): whether a memo line may stay a memo line — its text (all its lines, and a saved task's own memo)
+ * fits the memo of the task above, together at most 20,000 characters. An empty line counts as one character, so a full
+ * memo takes no memo line at all. When it does not fit, the line is an ordinary task line and nothing goes to the memo.
  */
-export function memoLines(data: Data, parentId: string, parts: readonly string[]): { ops: TuOp[]; rest: string } | { notice: string } {
-  try { return { ops: memoAppend(data, parentId, parts.slice(0, -1).join('\n')), rest: parts[parts.length - 1] ?? '' }; }
-  catch (error) { return { notice: error instanceof Error ? error.message : '메모에 넣지 못했어요. 줄마다 할 일로 남겨 둘게요.' }; }
+export function memoFits(data: Data, parentId: string, text: string, own?: string | null): boolean {
+  const parent = data.getTask(parentId);
+  if (!parent || parent.deleted_at) return false;
+  const add = [...text.split('\n').map(line => line.trim()), own?.trim() ?? ''].filter(Boolean).join('\n') || ' ';
+  const memo = parent.memo ? parent.memo + '\n' + add : add;
+  return clipTuText(memo, TU_MEMO_LIMIT) === memo;
 }
 /**
  * The task a memo line left behind when its first save was already running as the line was turned into a memo (the

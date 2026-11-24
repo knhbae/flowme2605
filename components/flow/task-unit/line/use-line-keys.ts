@@ -13,6 +13,11 @@ type Options = {
   limit: () => void;
   /** 줄 쓰기 v2.1: Enter on the empty line steps out one level first (하위·메모 → 할 일, out of a folder); true when it did. */
   outward?: () => boolean;
+  /**
+   * 줄 쓰기 v2.1 (Codex P1 r3·r4): the line's whole text before an edit is taken (typing, paste, Enter), so a memo line
+   * that no longer fits the memo above becomes an ordinary task line first and the edit runs the task line's path.
+   */
+  check?: (text: string) => void;
 };
 
 function limitTitles(text: string): string {
@@ -47,6 +52,7 @@ export function createLineInput(options: () => Options) {
     const el = field.current;
     if (!el || store.readOnly) return;
     if (!el.value) { if (options().outward?.()) return; options().finish(entry); return; }
+    options().check?.(el.value);
     divide([el.value.slice(0, el.selectionStart), el.value.slice(el.selectionEnd)], 0);
   }
 
@@ -62,6 +68,7 @@ export function createLineInput(options: () => Options) {
     if (store.readOnly) return;
     const inComposition = composing || eventComposing;
     if (!inComposition) {
+      options().check?.(el.value);
       const cleaned = cleanInput(el.value);
       let limited = cleaned.length > TU_TITLE_LIMIT ? limitTitles(cleaned) : cleaned;
       if (limited !== cleaned) {

@@ -110,6 +110,8 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
     limit: () => setTitleLimited(true),
     // 줄 쓰기 v2.1: Enter on the empty line steps out one level (하위·메모 → 할 일 → out of the folder) before writing ends.
     outward: () => preview && !!v21.current?.outward(),
+    // 줄 쓰기 v2.1 (Codex P1 r3·r4): a memo line that no longer fits the memo above is a task line before the edit is taken.
+    check: preview ? text => v21.current?.fitMemo(text) : undefined,
   });
 
   useLayoutEffect(() => { if (field.current) return observeText(field.current); }, []);
