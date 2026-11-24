@@ -68,6 +68,14 @@ export function addAmount(current: number | null | undefined, delta: number): nu
   const sum = Math.round(((current ?? 0) + delta) * 100) / 100;
   return Math.max(0, Math.min(AMOUNT_MAX, sum));
 }
+/**
+ * What a stopped timer may add: at most TIMER_MAX_MINUTES (720분, or 12 for '시간'). The server and the store apply it to the
+ * add a timer stop sends (record.put started.to null, occ.put startedFrom with started_at null), whatever the screen sent.
+ */
+export function timerCap(add:number,goal:TuGoal|null|undefined):number{
+  const cap=goal?.unit==='분'?TIMER_MAX_MINUTES:goal?.unit==='시간'?TIMER_MAX_MINUTES/60:null;
+  return cap!==null && add>cap?cap:add;
+}
 /** A stopped timer's minutes (or hours for '시간'), from its start, capped at TIMER_MAX_MINUTES. */
 export function timerAmount(startedAt: string, stoppedAt: string, unit: string): number {
   const minutes = Math.max(0, Math.min(TIMER_MAX_MINUTES, (Date.parse(stoppedAt) - Date.parse(startedAt)) / 60_000));

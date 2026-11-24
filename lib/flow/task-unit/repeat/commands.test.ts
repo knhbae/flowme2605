@@ -10,6 +10,7 @@ import { createFromLine, detachOccurrence, detachOps, draftFromLine, getDraft, o
 import { projectRepeats } from './projection';
 import { occurrencesBetween } from './engine';
 import type { TuRequest } from '../model/wire';
+import { readGoal } from '../model/task-extra';
 
 const today='2026-11-18',date2='2026-11-19',date3='2026-11-20';
 const clock=Date.parse(today+'T12:00:00Z'),owner='step3-repeat-synthetic';
@@ -151,5 +152,29 @@ test('trash excludes undone repeat creation, split and detach (including childre
     assert.deepEqual(trash().map(t=>t.id),[manual]);assert.equal(trash()[0].family.length,2);
     await s.commitOps([{kind:'repeat.delete',opId:newOpId(),id:series.id,at:clock,base:s.getRepeats().find(r=>r.id===series.id)!.seq,deleteBatch:newBatchId()}]);await settle(s);
     assert.deepEqual(s.getRepeats().filter(showDeletedRepeat).map(r=>r.id),[series.id]);
+  });
+});
+
+test('Codex int-g P1: a task made a repeat, an edit from a round on, and a moved round all keep the goal; the moved round keeps its number',async()=>{
+  await fixture(async s=>{
+    const goal={target:8,unit:'잔'},task=newTaskId();
+    await s.commitOps([{kind:'task.put',id:task,opId:newOpId(),at:clock,row:{title:'물',sort_key:'A',do_unit:'day',do_date:today}},
+      {kind:'task.set',id:task,opId:newOpId(),at:clock,base:0,group:'extra',value:{own_values:{goal}}}]);await settle(s);
+    const draft=draftFromLine(s,task,'물',place,today);
+    assert.deepEqual(draft.goal,goal,'하루 8잔 → 날마다 8잔');
+    await createFromLine(s,task,draft);await settle(s);
+    const r=s.getRepeats()[0];assert.deepEqual([r.goal,getDraft(r).goal],[goal,goal]);
+    await splitSeries(s,r,date2,{...getDraft(r),time:'08:00',start_date:date2});await settle(s);
+    assert.deepEqual(s.getRepeats().find(x=>x.prev_repeat_id===r.id)?.goal,goal,'이번부터 바꾸기 keeps it');
+    const plain=newTaskId();await createFromLine(s,plain,draftFromLine(s,plain,'체크만',place,today));await settle(s);
+    const check=s.getRepeats().find(x=>x.title==='체크만')!;assert.ok(!('goal' in getDraft(check)),'no goal, no key');
+    // 3/8잔 on today's round, then the round moves to another day: the task has the goal and the 3, still open.
+    await s.commitOps([{kind:'occ.put',id:r.id,opId:newOpId(),at:clock,base:0,day:today,value:{},add:3}]);await settle(s);
+    assert.equal(occurrenceOf(s,r.id,today)?.amount,3);
+    await detachOccurrence(s,s.getRepeats().find(x=>x.id===r.id)!,today,{do_unit:'day',do_date:date3,do_time:null});await settle(s);
+    const moved=s.getTask(occurrenceOf(s,r.id,today)!.detached_task_id!)!;
+    assert.deepEqual([readGoal(moved.own_values),moved.status,moved.percent],[goal,'open',37]);
+    assert.deepEqual(s.getDayRecords(moved.id).filter(x=>!x.deleted_at).map(x=>[x.day,x.amount,x.done_kind]),[[today,3,null]]);
+    const kid=s.getTasks().find(t=>t.parent_id===moved.id);assert.equal(kid,undefined);
   });
 });
