@@ -29,6 +29,8 @@ export function localOp(s:Snapshot,op:TuOp,now:number,undoContext?:Inverse) {
     getS3Effect:id=>(undoContext?[...s.meta.undo,undoContext]:s.meta.undo).flatMap(u=>u.s3??[]).findLast(r=>r.opId===id),
     getRecord:(id,day)=>value<TuDayRecord>(s,'record',id+'|'+day),
     getLastRecord:(id,day)=>{let best;for(const r of Array.from(s.rows.values()).flatMap(r=>r.kind==='record'?[r.value as TuDayRecord]:[]))if(r.task_id===id&&!r.deleted_at&&r.day<=day&&r.amount!=null&&(!best||r.day>best.day))best=r;return best;},
+    getLaterRecords:(id,day)=>Array.from(s.rows.values()).flatMap(r=>r.kind==='record'?[r.value as TuDayRecord]:[])
+      .filter(r=>r.task_id===id&&!r.deleted_at&&r.day>day&&r.amount!=null).sort((x,y)=>x.day.localeCompare(y.day)),
     tasks:()=>Array.from(s.rows.values()).flatMap(r=>r.kind==='task'?[r.value as TuTask]:[]),
     folders:()=>Array.from(s.rows.values()).flatMap(r=>r.kind==='folder'?[r.value as TuFolder]:[]),
     optimistic:true,getConflict:id=>value<TuConflict>(s,'conflict',id),
@@ -57,6 +59,7 @@ export function localOp(s:Snapshot,op:TuOp,now:number,undoContext?:Inverse) {
   for (const parent of result.ancestors ?? []) putValue(s,'task',parent.id,parent,true);
   if (result.folder) putValue(s,'folder',result.folder.id,result.folder,true);
   if (result.record) putValue(s,'record',result.record.task_id+'|'+result.record.day,result.record,true);
+  for (const later of result.laterRecords ?? []) putValue(s,'record',later.task_id+'|'+later.day,later,true);
   if (result.conflict && result.conflict.resolved_at) s.rows.delete(rowKey('conflict',result.conflict.id));
   else if(result.conflict && (op.kind==='conflict.resolve'||op.kind==='conflict.reopen'))putValue(s,'conflict',result.conflict.id,result.conflict,true);
   return result;

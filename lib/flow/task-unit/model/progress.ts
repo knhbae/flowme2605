@@ -54,7 +54,13 @@ export function decideProgress(task:TuTask, op:TuRecordOp, mark:TuMark, stamp:st
 
   const goalAny=readGoal(task.own_values),goal=goalAny && goalAny.unit!=='%'?goalAny:null;
   // A one-off task carries its number from day to day, like percent: the first record of a day starts from the last one.
-  const carried=live?.amount ?? ctx.getLastRecord?.(task.id,op.day)?.amount ?? null;
+  // The records stay cumulative: a change to one day's number moves every later day's number by the same amount (a timer
+  // past midnight stopped late, a +1 that synced late, their undo), and the ending reads the last day's number.
+  const earlier=ctx.getLastRecord?.(task.id,addDays(op.day,-1))?.amount ?? null;
+  const carried=live?.amount ?? earlier;
+  const later=ctx.getLaterRecords?.(task.id,op.day)??[];
+  const shiftOf=(next:number|null)=>Math.round(((next??earlier??0)-(carried??0))*100)/100;
+  const totalOf=(next:number|null)=>later.length?addAmount(later.at(-1)!.amount??null,shiftOf(next)):next??earlier;
   const now:ProgressFields={done:{status:task.status,percent:task.percent,done_on:task.done_on},percent:live?.percent??null,
     amount:live?.amount??null,startedAt:live?.started_at??null,doneKind:live?.done_kind??null};
   let done:TuGroupValues['done']=now.done, percent:number|null=now.percent;
@@ -72,7 +78,8 @@ export function decideProgress(task:TuTask, op:TuRecordOp, mark:TuMark, stamp:st
     const changed=!same(before.amount,a.amount);
     // The number: back to what it was if nobody changed it since, else only this command's change comes off.
     if(changed)amount=same(now.amount,a.amount)?before.amount:addAmount(carried,-((a.amount??0)-(e.from??0)));
-    if(changed && goal && amount!==null){({done,doneKind}=endByGoal(done,doneKind,amount,goal,op.day));percent=done.percent;}
+    const total=totalOf(amount);
+    if(changed && goal && total!==null){({done,doneKind}=endByGoal(done,doneKind,total,goal,op.day));percent=done.percent;}
     if(done.status!=='done')doneKind=null;
     tombstone=!e.hadRecord && !!old && old.seq===e.s;
   }else if(!progressFields(op)){
@@ -84,22 +91,23 @@ export function decideProgress(task:TuTask, op:TuRecordOp, mark:TuMark, stamp:st
     else if(op.add!==undefined)amount=addAmount(carried,op.started?.from && op.started.to===null?timerCap(op.add,goal):op.add);
     else amount=carried;
     if(op.started)startedAt=op.started.to;
+    const total=totalOf(amount);
     const wasDone=task.status==='done';
     let status:TuTask['status'];
     if(end==='open')status='open';
     else if(end==='full'||end==='partial')status='done';
-    else if(goal)status=meetsGoal(amount,goal)?'done':wasDone && doneKind==='partial'?'done':'open';
+    else if(goal)status=meetsGoal(total,goal)?'done':wasDone && doneKind==='partial'?'done':'open';
     // An add without such a goal leaves the ending as it is.
     else if(additive)status=task.status;
     else status=op.percent===100?'done':'open';
     // How it ended: the goal met (or the circle) is full; 여기까지 below the goal is partial (at or over the goal it is full,
     // Gemini 3차); a number change that keeps it done keeps how it ended.
     if(status!=='done')doneKind=null;
-    else if(end==='full'||meetsGoal(amount,goal))doneKind='full';
+    else if(end==='full'||meetsGoal(total,goal))doneKind='full';
     else if(end==='partial')doneKind='partial';
     else doneKind=doneKind??'full';
     // The older screens and the folder ring read percent: 100 when done, else the number over the goal (at most 100).
-    percent=status==='done'?100:goal && amount!==null ? goalPercent(amount,goal)! : additive ? task.percent : op.percent;
+    percent=status==='done'?100:goal && total!==null ? goalPercent(total,goal)! : additive ? task.percent : op.percent;
     done={percent,status,done_on:status==='done'?(wasDone&&task.done_on?task.done_on:op.day):null};
   }
   const progressEffect:ProgressEffect={day:op.day,done:now.done,percent:old?.deleted_at?null:old?.percent??null,hadRecord:!!live,
@@ -110,6 +118,8 @@ export function decideProgress(task:TuTask, op:TuRecordOp, mark:TuMark, stamp:st
   // Rows written by older devices keep their older shape: the new columns appear only once a number, timer or ending is used.
   if(progressFields(op)||amount!==null||startedAt!==null||doneKind!==null||(old && 'amount' in old)){record.amount=amount;record.started_at=startedAt;record.done_kind=doneKind;}
   if(tombstone && !record.moved_unit && record.memo===null && record.do_time===null && record.done_subtask_ids===null)record.deleted_at=stamp;
+  const shift=shiftOf(amount);
+  const laterRecords=shift?later.map(r=>({...r,amount:addAmount(r.amount??null,shift),seq:mark.s,updated_at:stamp})):[];
   return {result:task.deleted_at?'revived':'applied',row:{...task,...done,deleted_at:null,delete_batch:null,seq:mark.s,updated_at:stamp,
-    groups:{...task.groups,done:mark}},record,progressEffect,...(op.undoOf?{undoneProgress:op.undoOf}:{})};
+    groups:{...task.groups,done:mark}},record,progressEffect,...(laterRecords.length?{laterRecords}:{}),...(op.undoOf?{undoneProgress:op.undoOf}:{})};
 }
