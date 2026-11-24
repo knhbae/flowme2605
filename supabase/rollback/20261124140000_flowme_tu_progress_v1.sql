@@ -1,5 +1,8 @@
--- Undo 20261124140000_flowme_tu_progress_v1: eight functions get their deployed bodies back verbatim (from the migrations named in the
--- migration header). The three that send rows to the app (tu_page_internal_v1, tu_migration_rows_v1, tu_flow_read_v1) get
+-- Undo 20261124140000_flowme_tu_progress_v1: six functions get their deployed bodies back verbatim (from the migrations named in the
+-- migration header). tu_progress_stage2 and tu_dispatch_stage3 get theirs with one refusal added: an undo of a receipt this
+-- migration wrote (a record.put effect with s, a stage3 effect with v3) is refused (undo-missing) and changes nothing, since
+-- the deployed bodies cannot put its new fields back (Neon review of 17819716, P1-4). The three that send rows to the app
+-- (tu_page_internal_v1, tu_migration_rows_v1, tu_flow_read_v1) get
 -- their deployed bodies with amount/started_at/done_kind/goal always removed: the new columns stay (nullable, kept for a
 -- re-apply) and the older app checks row keys exactly. The helper functions go. Recorded numbers stay in the columns, unread.
 -- The backup function (tu_backup_document_v1) gets its deployed body that also writes those kept columns on rows that have
@@ -18,10 +21,10 @@ do $base$
 declare bad text;
 begin
  select string_agg(e.f,', ' order by e.f) into bad from (values
-  ('tu_operation_before_flow_v1',array['352461ee41da31b24e9efa37d95c603f','14e085c0d2b96202c526361525d27e49']),
-  ('tu_progress_stage2',array['50fd01e132202e540295db9177391c84','698963d781b33d3307a0e5c6b4ef9450']),
+  ('tu_operation_before_flow_v1',array['352461ee41da31b24e9efa37d95c603f','f4a4a6364df4bb82d500c18117a76112']),
+  ('tu_progress_stage2',array['50fd01e132202e540295db9177391c84','b5f80bfa6439f99865eb210b844328f9','ead574f1ba86d2923996d5dcc048a8bf']),
   ('tu_value_internal_v1',array['820de9b30fe120d349663a63629dc32a','982f974ea195e1c25e50c1b8a69f5b44']),
-  ('tu_dispatch_stage3',array['d0fe79034f29189a0e99c971e18333ff','fb79db397e7c1e7ca4c73b19f93b38ce']),
+  ('tu_dispatch_stage3',array['d0fe79034f29189a0e99c971e18333ff','58b754ddb053920dbe9794d9761e0c97','84cc2f9dfe290bda05dd1f88ef12b73e']),
   ('tu_repeat_valid_stage3',array['39852e01ba7824a9d24a28b43427f956','5d463276ef67768c51de5f43564d0bd8']),
   ('tu_write_stage3',array['65012035b64b5eb5ccc940ed4ba1c1f1','4d0b20b51a33b6ef37cab80fd62402bf']),
   ('tu_backup_document_v1',array['9649a1d573b598a1242360368fe1bc43','39003259cba544674366f5e08a8c9cdc','3cfdef31d9cffcc265969ae03cea1fb9']),
@@ -136,7 +139,7 @@ begin
     select o.* into original from flowme_private.tu_ops_v1 o join flowme_private.tu_accounts_v1 a on a.owner_id=o.owner_id and a.epoch=o.epoch
       where o.owner_id=actor and o.op_id=op->>'undoOf' and o.kind='record.put' and o.entity_id=tid and o.device_id=mark->>'d';
     if original.op_id is null or original.result not in ('applied','revived') or original.effect->>'day' is distinct from op->>'day'
-       or original.effect ? 'undone_by' then raise exception using errcode='TU001',message='undo-missing'; end if;
+       or original.effect ? 'undone_by' or original.effect ? 's' then raise exception using errcode='TU001',message='undo-missing'; end if;
     done_values:=original.effect->'done'; pct:=(original.effect->>'percent')::integer;
     tombstone:=not (original.effect->>'hadRecord')::boolean and rec.moved_unit is null and rec.memo is null and rec.do_time is null and rec.done_subtask_ids is null;
     update flowme_private.tu_ops_v1 o set effect=o.effect||pg_catalog.jsonb_build_object('undone_by',op->>'opId')
@@ -269,7 +272,7 @@ begin
   if cmd='trash.purge' then return flowme_private.tu_purge_stage3(n); end if;
   if cmd='stage3.undo' then
     select p.* into rec from flowme_private.tu_ops_v1 p where p.owner_id=actor and p.op_id=op->>'undoOf' and p.entity_id=rid and p.device_id=device
-      and p.result='applied' and p.effect ? 'stage3' and not(p.effect ? 'undone_by')
+      and p.result='applied' and p.effect ? 'stage3' and not(p.effect ? 'undone_by') and not(p.effect ? 'v3')
       and p.epoch=(select a.epoch from flowme_private.tu_accounts_v1 a where a.owner_id=actor);
     if not found then raise exception using errcode='TU001',message='undo-missing'; end if;
     for entry in select e from jsonb_array_elements(rec.effect->'stage3') e loop

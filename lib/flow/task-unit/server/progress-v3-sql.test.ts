@@ -1,7 +1,8 @@
 /**
  * 20261124140000 (기록 종류 v3), static: the migration only adds nullable columns and replaces twelve functions plus six
  * helpers with no grants; every row sender sends the new keys only with values; the guard knows each deployed body; the
- * rollback restores eight deployed bodies verbatim, the three row senders with the new keys always removed and the backup
+ * rollback restores six deployed bodies verbatim, the record and stage3 functions with one refusal each (an undo of a receipt the
+ * migration wrote is refused, Neon review of 17819716 P1-4), the three row senders with the new keys always removed and the backup
  * function writing the kept columns on rows that have a value (Codex int-g r2); the dry run
  * runs the migration and always rolls back; the SQL limits are the app's (model/goal.ts). Applied, rolled back and
  * re-applied on a local Postgres 17 by D:\flowme-claude-scratch\dev-a-progress\local\run.ps1 (not part of this test).
@@ -114,11 +115,23 @@ test('SQL: the guard knows each deployed body; the migration, its rollback and i
   assert.ok(migration.indexOf(guard)<migration.indexOf('alter table'),'checked before anything changes');
 });
 
-test('SQL: the rollback restores eight deployed bodies verbatim, the three senders with the new keys always removed, the backup with the kept columns',()=>{
+test('SQL: the rollback restores six deployed bodies verbatim, two with one refusal, the three senders with the new keys always removed, the backup with the kept columns',()=>{
+  const refusing:Record<string,[string,string]>={
+    tu_progress_stage2:[" or original.effect ? 's' then raise exception using errcode='TU001',message='undo-missing'"," then raise exception using errcode='TU001',message='undo-missing'"],
+    tu_dispatch_stage3:[" and not(p.effect ? 'v3')",''],
+  };
   for(const [fn,block] of Object.entries(deployed)){
-    if(senders.includes(fn)||fn==='tu_backup_document_v1')continue;
+    if(senders.includes(fn)||fn==='tu_backup_document_v1'||fn in refusing)continue;
     assert.ok(rollback.includes(block),fn+': deployed body and its revoke, verbatim');
   }
+  // Neon review of 17819716 (P1-4): after the rollback an undo of a receipt the migration wrote is refused, nothing else changes.
+  for(const [fn,[added,plain]] of Object.entries(refusing)){
+    const back=blockIn(rollback,fn);
+    assert.equal(back.split(added).length,2,fn+': the refusal, once');
+    assert.ok(deployed[fn].startsWith(back.replace(added,plain)),fn+': the deployed body once the refusal is taken out');
+  }
+  assert.ok(blockIn(migration,'tu_dispatch_stage3').includes("jsonb_build_object('stage3',effect,'v3',true)"),'v3 receipts are marked');
+  assert.match(blockIn(migration,'tu_progress_stage2'),/'s',n,'mark',task.groups->'done'/,'record.put receipts carry s');
   // Codex int-g r2: after the rollback the columns stay, so a backup made then still carries the numbers and goals (only on
   // rows that have them, read through to_jsonb so a later column drop does not break it); otherwise the deployed body.
   const backup=blockIn(rollback,'tu_backup_document_v1');
