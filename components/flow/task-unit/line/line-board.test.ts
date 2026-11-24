@@ -43,3 +43,21 @@ test('physical keyboard (11/24 19:3x): the board under the line is one row with 
   assert.deepEqual([nextCell(0, 'ArrowRight', 7, 4), nextCell(1, 'ArrowDown', 7, 4), nextCell(5, 'ArrowUp', 7, 4), nextCell(6, 'ArrowRight', 7, 4),
     nextCell(0, 'ArrowLeft', 7, 4), nextCell(3, 'ArrowDown', 7, 4), nextCell(2, 'Enter', 7, 4)], [1, 5, 1, 6, 0, 6, null]);
 });
+
+test('자동 완성 (11/24): up to three earlier titles sit in their own row above the buttons', () => {
+  const html = renderToStaticMarkup(React.createElement(LineBoard, { label: '이 줄에서 할 수 있는 것', done: noop,
+    items: [{ key: 'date', label: '날짜', onClick: noop }],
+    chips: ['장보기', '장보기 목록 정리'].map(title => React.createElement('button', { key: title, type: 'button', 'data-line-suggest': '' }, title)) }));
+  assert.match(html, /data-board-chips=""/);
+  assert.ok(html.indexOf('data-board-chips') < html.indexOf('data-board-key="date"'), 'above the buttons');
+  assert.equal([...html.matchAll(/data-line-suggest=""/g)].length, 2);
+  assert.doesNotMatch(board(['date']), /data-board-chips/, 'no row without suggestions');
+});
+
+test('폴더 판 다른 폴더 (11/24): one field finds folders by the engine (초성 too) or names a new one', () => {
+  const { FolderPick } = req('./FolderPick') as typeof import('./FolderPick');
+  const folders = [{ id: 'a', title: '회사', deleted_at: null }, { id: 'b', title: '장보기', deleted_at: null }, { id: 'c', title: '운동', deleted_at: null }] as never[];
+  const html = renderToStaticMarkup(React.createElement(FolderPick, { folders, lastUsed: new Map(), value: null, choose: noop, create: noop }));
+  assert.match(html, /폴더 찾기 · 새 폴더 이름/); assert.match(html, /폴더 없음/);
+  assert.deepEqual([...html.matchAll(/<button[^>]*>([^<]+)<\/button>/g)].map(m => m[1]), ['폴더 없음', '회사', '장보기', '운동']);
+});

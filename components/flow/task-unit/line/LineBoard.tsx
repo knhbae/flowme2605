@@ -25,7 +25,7 @@ export function nextCell(index: number, key: string, count: number, columns: num
   if (!step) return null;
   return Math.max(0, Math.min(count - 1, index + step));
 }
-export function LineBoard({ items, label, done, sheet, reveal = true, inline = false, doneHint, onEscape }: {
+export function LineBoard({ items, label, done, sheet, reveal = true, inline = false, doneHint, onEscape, chips }: {
   items: readonly BoardItem[]; label: string; done: () => void;
   /** A larger picker (날짜·마감 정하기, 다른 폴더) shown above the board. */
   sheet?: ReactNode; reveal?: boolean;
@@ -33,6 +33,8 @@ export function LineBoard({ items, label, done, sheet, reveal = true, inline = f
   inline?: boolean; doneHint?: string;
   /** Esc on the board: back to the text. */
   onEscape?: () => void;
+  /** A row above the buttons (자동 완성: up to three earlier titles). */
+  chips?: ReactNode;
 }) {
   const bar = useRef<HTMLDivElement>(null);
   /** The board is being used from the keyboard: after a pick changes the cells, focus stays on the board. */
@@ -109,6 +111,7 @@ export function LineBoard({ items, label, done, sheet, reveal = true, inline = f
   return <div ref={bar} className={styles.board + (inline ? ' ' + styles.inline : '')} role="group" aria-label={label} data-tu-line-board=""
     data-rows={rows} data-board-inline={inline ? '' : undefined} onPointerDown={keepFocus} onMouseDown={keepFocus} onKeyDown={keyDown}>
     {sheet && <div className={styles.sheet} data-board-sheet="">{sheet}</div>}
+    {chips && <div className={styles.chips} data-board-chips="">{chips}</div>}
     <div className={styles.grid + (rows === 1 ? ' ' + styles.one : '')} style={inline ? undefined : grid}>
       {items.map(item => <button key={item.key} type="button" data-board-key={item.key} disabled={item.disabled}
         className={styles.cell + (item.back ? ' ' + styles.back : '')} aria-pressed={item.pressed} aria-expanded={item.expanded}
