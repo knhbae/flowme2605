@@ -1,5 +1,36 @@
 # 지금 FlowMe
 
+## 지금 운영 (맨 위 한 단락만 최신, 11/24 10:5x 갱신)
+
+- 운영 **`511d7678` / `yMMSXUbz3yZRtINCkFQob`** (claude/int-20261124d), 배포 11/24 09:42:42 시작 · **09:46:12 완료**(영수증 `D:\flowme-work\codex\codex-qa-int-20261124d\release\TU-DEPLOY-RESULT.json`). 사용자 예고: 09:3x "10분 뒤(09:45쯤) 배포" 메시지(전날 23:5x 배포도 같은 방식으로 예고). 복귀 `codex-qa-int-20261123b-r2\release`(48d75165), 그 전 `codex-package-push-key-20261123`. 셋 다 정리 금지.
+- DB: 11/24 09:58 계획 글 공개 사영 마이그레이션 `20261124100000` 적용(사용자 승인, 드라이런·백업·롤백은 아래 11/24 오전 갱신과 `D:\flowme-claude-scratch\db-backups\20261124-flow-plan-text`).
+- 진행 중: int-20261124e(계획 만들기 v7.8·줄 쓰기 v2.1·공개 Flow v4.2) 통합과 Codex 사전 리뷰 고침. 기능별 상태는 `D:\flowme-claude-scratch\planning\20261117-talk\EXPERIENCE-MAP.md`. 자세한 경과는 아래 날짜별 갱신(이전 기록은 당시 판).
+
+## 11/23 밤 갱신 (총괄)
+
+- 운영(11/23 23:52): **`48d75165` / `zAgKzBu1QJSPY6TdCletj`** (claude/int-20261123b). 오늘 화면 D4(위 바 "예전 화면의 글 N개 ›" 링크, 폰 아래 탭 설정), 예전 화면 닫기(env `FLOWME_ALPHA_OLD_SCREEN=closed`: /alpha/old와 옛 북마크·해시 북마크 → `/alpha?old=closed`, 안내 한 줄 1회; 옮기지 않은 계정은 옮기기 화면과 "예전 글 보기" 그대로), 새 가입은 옮기기 없이 새 구조로 시작(`tu_start_v1`). 공개 Flow `/f`·가져오기 코드는 들어 있지만 env `FLOWME_ALPHA_TU_PUBLIC`·`_APPROVAL` 꺼짐(/f 404). 아침 요약 푸시 공개 키 env 유지.
+- 경로: 개발-B 합치기 → Codex QA r1 HOLD(P1 미이전 계정 원문 못 읽음, P2 해시 북마크 안내 없음, P3 닫힘 꺼짐에서 ?old=closed 처리 차이) → 개발-A `cd0661ae` → 개발-B r2 → Codex QA r2 READY(운영 Inspect INSPECTED, pins 3,489,755B) → 총괄 배포(137초, DEPLOYED). 배포 뒤 /alpha 200, /alpha/old 307, /f 404, 운영 buildId 확인.
+- 운영 폴더 `D:\flowme-work\codex\codex-qa-int-20261123b-r2\release`, 복귀 `D:\flowme-work\codex\codex-package-push-key-20261123\release`(`c216846e` / `WhBlLGFSa98d_I3w2wUDe`). 둘 다 정리 금지.
+- 미확인: 실제 폰 한글 입력, 실제 계정 가입, 실제 푸시 수신(첫 08:00 크론 실행 확인 필요).
+- 기획: 계획 만들기 v7.4(아티팩트 6rHCaDmxjAxfkemXiC6UWt), 공개 Flow 페이지 v2. Gemini 웹 비평 반영해 UX-Claude가 v7.5·공개 v3 작업 중 → 개발-C.
+
+## 11/22 새벽 갱신 (총괄) — 아래 11/11 내용은 기록으로만
+
+- 운영(11/23 03:5x): **`b758e418` / `atks4Fa4nscrcxj_bkMoY`**. 캘린더 지난 날짜에 하위 할 일·반복·메모 표시, '모든 폴더'에 폴더 반복·메모 유지, 끝내지 않은 지난 반복에 ✓ 없음, 주·월·연만 있는 폴더 달력의 '할 일 없음' 수정, Flow 가져오기 '다른 날'을 다음 단계보다 늦게 고를 수 있음(순서 안내), 날짜 없이 가져온 뒤 첫 기준일에 지난 단계 고르기, 지난 날 배지·메뉴 순서·'이전 더 보기' 수정. 운영 폴더 `D:\flowme-work\codex\codex-qa-b758e418-20261123\release\tu-launch-root`, 복귀 `cand-b39f8142`(정리 금지). Codex CLI QA(기능 전부 통과) → D: 0.79GB라 패키지 보류 → 끝난 .next 138개 정리(26.7GB) → 패키지·실런처 3104·운영 Inspect READY → 총괄이 패키지 명령으로 배포(151초, DEPLOYED). 시험 계정에서 오늘·캘린더 화면 확인, /alpha/old 200, /f 404. **pins 파일 4,035,811B / 4,194,304B — 다음 패키지 전에 줄여야 함.** /alpha 새로고침 30초 지연은 36회 재측정에서 재현 안 됨(원인 미확정).
+- 운영(11/22 17:10): **`16f367ec` / `y5WceTYjBfY-ZgXSiEjMS`**. 폰은 + 버튼이 아래 탭 줄 맨 오른쪽으로, 태블릿·PC는 위 막대 "+ 할 일"로 옮겼다(떠 있는 버튼 없음). 미리 보기 계정은 Flow 비공개 초안을 만들 수 있다(공개·/f/·가져가기는 계속 막힘, 공개하기 버튼 꺼짐과 안내). 운영 폴더 `D:\flowme-work\claude\qa-v10\cand-16f367ec\release\tu-launch-root`, 복귀 `cand-3ac093ae`(둘 다 정리 금지). 배포 뒤 시험 계정에서 탭 줄 +와 초안 만들기·공개 꺼짐을 총괄이 직접 확인했다. 본 계정·시험 계정 모두 미리 보기 켬(ui_preview). 새 P3: 목록 끝 근처에서 위 날로 옮기면 화면이 113px 내려감(이전 51px).
+- 운영(11/22 21:20): **`b39f8142` / `748RU-2PNGJlvHWpSIHqF` = v12 전체**. 이번 주 빈 날 접은 줄, 다음 주부터 할 일 있는 주·달 머리줄, … 첫 칸 자세히(상태 표시는 보기만), 지난 날 고치기·덧붙여 쓰기(끝냄으로 생김, 날짜는 밀린 일에서), 폴더 끝낸 기록 카드(개발-A), Flow 시트 키보드 수정이 들어갔다. 복귀 `cand-8748250c`. 21:10 첫 시도는 새 세대가 뜬 직후 경로 확인에서 HOLD → 자동 복구(약 12초)됐다. 터널 재연결 경쟁으로 보이며, 재시도 때 경로 로그를 확인했다. 배포 도구의 pins 파일이 4MB 한도에 닿음(이번만 압축) → 다음다음 배포 전에 정리 필요.
+- 운영(11/22 17:54): **`f98c9324` / `VZx3Y855JHXaPSwGsCX-s`**, 운영 폴더 `cand-f98c9324`, 복귀 `cand-16f367ec`(셋 다 정리 금지). 19:39 `8748250c` / `hv9euZ9I96GJ9lp9_EO67` 운영(Flow 초안 시트 다크 모드·닫기·고정 저장 막대, 탭 줄 + 앞 구분선; Gemini 검토 반영), 복귀 `cand-f98c9324`. 다음 후보 `c91eb363`(폰 키보드 위로 저장 막대). f98c9324 내용: Backspace 줄 합치기는 글자만 있는 줄일 때만(끝냄·마감·옮긴 적·메모·하위·추가 값이 있으면 합치지 않고 커서만 윗줄 끝으로). 그동안은 합친 아랫줄이 알림 없이 복구함으로 갔다(되돌리기·복구함으로 복원 가능).
+- 기획(11/22 오후): Gemini Neon과 6라운드 대화 → `PLAN-v3-POC-DRAFT.md`, `GEMINI-DIALOGUE-20261122.md`. 다음 PoC "내 기록을 Flow로"는 백지 먼저, 60%/35% 세 구간 판정. 폴더 영수증 손 시험 `RECEIPT-HANDMADE-20261122.md`. v12 시안(빈 날 접힌 줄·주/달 머리줄·지난 날 고치기·영수증) 작업 중. .ics 폰 시험 파일 `D:\flowme-claude-scratch\poc-ics\`.
+- 운영(11/22 12:02): **v10 폰 미리 보기 `910ac2ae` / `GRzmUnb3A4iQBM0NXEbI9`** — Claude QA 세션이 QA·배포(사용자: 11/22 23시까지 코덱스 대신 클로드). 운영 폴더 `D:\flowme-work\claude\qa-v10\cand-910ac2ae\release\tu-launch-root`(정리 금지). 미리 보기는 여전히 시험 계정만. 남은 P3: 자정 넘어 Enter로 이어 쓰면 어제 칸에 저장, … 메뉴로 날짜 바꾸면 포커스 안 돌아옴.
+- 그 전: **dev-b 후속 `a3474f1e` / `ZpDgo09ublY8E1vTW4EX2`** (11/22 03:02: 미리 보기 게이트를 진짜 오프라인일 때만 기억값 사용, 머리줄 탭 포커스 수정). 그 아래 dev-b 미리 보기 `691baddb` / `G7fr-1ET29gxysZgW4oX2` (02:29), 그 아래 dev-a 수정 `78442484` / `JtYwtTMla96WXf_i2w2co`(00:24: 부분 중복 감지 + 두 줄 버그 B1 + 계정 확인 3가지). 복귀 세대 = 78442484. 새 구조(TU) 켬: `/alpha` 새 화면, `/alpha/old` 옛 편집기.
+- 본 계정은 11/19 새 구조로 옮김(옛 화면 복귀 기한 12/3). 시험 계정도 11/21 옮김.
+- 새 오늘 화면(v4: 날짜 머리줄·빈 날 접기·새 … 메뉴·비슷한 일 안내·확인할 것 맥락)은 `tu_accounts_v1.settings.ui_preview="today-v4"`인 계정만 켜짐 = 시험 계정만. 본 계정과 다른 계정은 화면 그대로.
+- 알려진 P3: 기능을 끈 `/alpha`의 초기 JS가 next8보다 109바이트 큼(화면·TU 표식 같음, 총괄이 받음). 실제 폰 한글 입력·iOS는 아직 미확인.
+- 역할(11/21 사용자): 개발 = Claude 개발 세션, Codex = QA·검증·배포 준비만.
+- 기획 원본: `D:\flowme-claude-scratch\planning\20261117-talk\` (DECISIONS-NOW.md, style-mockup/REDESIGN-TODAY.md·SPEC-TODAY.md, BACKBATCH-DESIGN.md, feedback/FEEDBACK.md). 밤샘 기록: `D:\flowme-claude-scratch\reports\overnight-20261121.md`.
+
+---
+
 2026-11-11 00:10 총괄(Claude) 갱신 · ★ = 사용자가 결정하거나 직접 할 일
 
 ## 한눈에
@@ -253,3 +284,18 @@
 - 11/14 20:10 가벼운 반영 44회차 DEPLOYED: e5515bf1 / -JUAgEoUWz2Mvkswn1ieh(82b7e11b 위). 들어간 것: W-TXT-11 마감 다가오는 일 묶음, W-TXT-10 새 글 날짜 제목, UX 작은 수정, 다른 폴더 이어감 표기. 지난 할 일 불러오기는 기본 끔(켜면 입력 경로 비용, 원인 미확정). Codex QA_GO, PACKAGE d5bdbd0d, perfkit 2쌍 PASS(확정 -12%). appRoot는 D:/flowme-work/codex/next7-codex-20261114-01a168e3/points/clean-final/product(Codex 폴더, 지우지 말 것). 되돌리기는 82b7e11b(next-qa5…/points/final-clean). CPU 7%, 10경로 기대값, DB 0.
 - 11/14 23:15 가벼운 반영 45회차 DEPLOYED: 146c47ef / _l9z17IIU36iagi_JR-rI. 지난 할 일 불러오기를 기본 켬으로 바꿨다. 원인은 저장 ACK 갱신이 입력 창과 겹친 것이었다. 고친 것: ref 연결, dirty 동안 타이머 0, 대상 줄만 색인. Codex QA_GO, PACKAGE dbf1af59, 6배 전체 −4%~+2%. appRoot는 D:/flowme-work/codex/next8-codex-20261114-01a168e3/points/clean-on3/product(Codex 폴더, 지우지 말 것). 되돌리기 대상은 e5515bf1(next7…/points/clean-final/product). CPU 7%, 10경로 기대값, DB 0.
 - 11/14 22:57 Codex 리팩토링 점검: 범위를 좁힌 리팩토링은 필요하다. 1순위는 숨은 화면의 계산·갱신 경계, 2순위는 ProgramTextEditor 입력 인계, 3순위는 AlphaWorkspace ACK 판정 분리다. 먼저 저장·복구·Undo·전환 연결 시험을 보강해야 한다. 이 작업은 Codex refactor1 묶음으로 진행 중이다.
+
+- 운영 DB(11/23 10:4x): 아침 요약 푸시 마이그레이션 `20261123090000_flowme_tu_morning_push_v1` 적용(사용자 승인 11/23). 표 `flowme_private.tu_push_v1`, 함수 14개, pg_cron 1.6.4·pg_net 0.20.4 설치, cron `flowme-morning-push` `0 23 * * *`, 계정 삭제 가드에 tu_push_v1 추가(나머지 본문 md5 동일). 적용 전 스키마 백업 `D:\flowme-claude-scratch\dumps\schema-before-morning-push-20261123.sql`, 롤백 SQL은 dev-a-morning-push 브랜치 `supabase/rollback/`. Vault `flowme_morning_push_url` 등록. Edge Function `morning-push` v1 배포(verify_jwt 끔, 자체 토큰 인증). 비밀 값(VAPID 2개, subject, cron 토큰)은 사용자 입력 대기 — 그 전에는 함수가 500을 돌려준다. 앱은 ebda2376 QA 중.
+- 운영(11/23 11:1x): **`ebda2376` / `e4xqQLrEj_0TF3umFy7Ud`** = 아침 요약 웹 푸시 1단계(미리 보기 계정만: 알림 시트 '아침 요약 받기'·'지금 시험 보내기', /alpha?from=morning 강조, 옛 화면 로그아웃 시 구독 해제). 운영 폴더 `D:\flowme-work\codex\codex-qa-morning-push-20261123\release\tu-launch-root`, 복귀 `codex-qa-b758e418-20261123\release`(둘 다 정리 금지). Codex QA r4 READY, 총괄이 패키지 명령으로 배포(115초, DEPLOYED). /alpha 200·/alpha/old 200·/f 404. 공개 키 환경 값이 없어 스위치는 '서버 준비 전' 상태 — 사용자 비밀 값 입력 뒤 공개 키를 넣은 패키지로 다시 배포. pins는 경로 압축으로 2,957,236B(한도 4,194,304B). 플래그 없는 /alpha 초기 JS +190B(P3 수용). 내장 브라우저 로그인이 풀려 시험 계정 화면 확인은 못 함(로그인 화면·콘솔 오류 0만 확인).
+- 운영 DB(11/23 13:xx): 사용자 승인으로 비밀 값을 사람 손 없이 넣었다. 마이그레이션 `20261123120000_flowme_tu_push_config_v1`(Vault 읽기 함수, service_role 전용) 적용, `scripts/alpha/push-secrets-to-vault.mjs`가 VAPID 2개·subject·cron 토큰을 만들어 Vault에 바로 넣음(값은 아무도 보지 않음, 공개 키만 출력). Edge Function `morning-push` v2(c216846e) 배포. 적용 뒤 RPC 403 → 원인은 service_role에 flowme_private USAGE 없음(1단계 claim/drop도 08:00에 실패할 상태였음). 사용자 승인으로 `grant usage on schema flowme_private to service_role` 적용(스키마 표 30개 권한은 0 그대로). 확인: 무인증 호출 401, 크론 명령 수동 1회 200 {"ok":true,"sent":0}(구독 0건). 남은 것: 공개 키를 넣은 앱 재포장(Codex)·배포, 폰 실기.
+- 운영(11/23 13:5x): **`c216846e` 앱(ebda2376 앱 + 공개 키 환경 값) / `WhBlLGFSa98d_I3w2wUDe`**. 폴더 `D:\flowme-work\codex\codex-package-push-key-20261123\release`, 복귀 `codex-qa-morning-push-20261123\release`(ebda2376, 둘 다 정리 금지). Codex 실런처 3104·Inspect 1회 통과: 알림 스위치가 '서버 준비 전' 대신 브라우저 권한 요청으로 넘어감, 플래그 없는 9화면 동일, G-02 0B. 총괄이 10분 예고 뒤 배포(124초, DEPLOYED, CPU 19%). /alpha 200·/alpha/old 200·/f 404, 시험 계정 로딩·콘솔 오류 0. 남은 것: 폰에서 홈 화면 추가 → 알림 켜기 → 시험 보내기, 첫 08:00 발송 확인.
+- 운영 DB(11/23 21:xx): 사용자 승인으로 `20261123200000_flowme_tu_start_v1` 적용(새로 가입한 계정이 예전 화면을 거치지 않고 새 구조에서 시작; 본인·로그인 세션만, anon 불가, 예전 데이터가 있으면 has-legacy로 아무것도 안 함). 운영 dry-run 통과 뒤 적용, TU 계정 수 2 그대로. 롤백 SQL은 claude/dev-a-legacy-close-20261123 브랜치 supabase/rollback/. 앱 연결은 다음 배포에서. 같은 날 예전 화면 닫기(A안, env FLOWME_ALPHA_OLD_SCREEN=closed, 데이터 유지)와 공개 Flow 읽기·가져오기 마이그레이션(Codex 보안 r1 FIX → 수정 db3ee1a3, r2 점검 중)이 준비됨.
+- 운영 DB(11/23 21:2x): 사용자 승인(공개 Flow, 가져오기 서버 3건)으로 `20261123190000_flowme_tu_public_import_v1` 적용(SHA256 c7ecc84c…). Codex 보안 r1 FIX(P2 4) → db3ee1a3, r2 FIX 2건 → c4ae1ff9(마이그레이션 본문 변경 없음). 운영 dry-run DRYRUN_OK(Flow 3, 지금 읽을 수 있는 것 0). anon 실행은 flowme_tu_flow_public_v1·flowme_tu_flow_importers_v1 두 개뿐, 가져간 수 3 미만은 NULL. 공개된 Flow가 0개라 지금 보이는 것 없음. 앱 env(FLOWME_ALPHA_TU_PUBLIC + APPROVAL)는 아직 끔. 비상 닫기: claude/dev-a-public-import-20261123의 supabase/approval/step6-close-public-read.sql, 롤백은 supabase/rollback/.
+
+## 11/24 오전 갱신 (총괄)
+- 운영(11/24 09:4x): **`511d7678` / `yMMSXUbz3yZRtINCkFQob`** = 48d75165 + 계획 만들기 v7.5(미리 보기 계정만, FoldersView PlanEntry) + 지난 할 일 시트·넣기 되돌리기·반복 옮기기(movedSeries) + 오늘 D4 기간 반복 표시 고침. 폴더 `D:\flowme-work\codex\codex-qa-int-20261124d\release`, 복귀 `codex-qa-int-20261123b-r2\release`(48d75165), 그 전 세대 `codex-package-push-key-20261123`. 셋 다 정리 금지. DB 변경 없음.
+- 고친 운영 버그: 11/23 D4 배포부터 미리 보기 계정 오늘 화면에서 '매주 안에' 반복은 월요일에만, '매달 안에'는 1일에만 보였다(today-d4 repeatOnDList가 회차 날짜==오늘만 남김). 이제 그 주·그 달 내내.
+- QA 경과: Codex 24a HOLD(주간 반복 미리 보기≠저장, 지난 일정) → 24b HOLD(지난 반복 0회, 간격 반복 완료 누락) → 24c HOLD(위 D4 버그) → 24d PASS. 패키지 Inspect 중 CPU 78.9% 한 표본은 총괄이 허용.
+- 남은 것: 주 중간에 새로 만든 '매주 안에'의 첫 주 누락(개발-B), 계획 만들기 v7.8(개발-C)·줄 쓰기 v2.1(개발-B)·공개 Flow v4.2 + 계획 글 공개 마이그레이션(개발-A, 사용자 승인 11/24) 개발 중.
+- 아침 알림: 11/24 08:00 크론 정상 실행, 구독 0대라 발송 0건.
+- 운영 DB(11/24 09:58): 사용자 승인으로 `20261124100000_flowme_tu_flow_plan_text_v1` 적용. 공개 사영 함수 tu_flow_project_v1만 바뀜(버전 ext에 planText·page가 있을 때만 두 키 추가, 표·권한·행 변화 없음). 드라이런 DRYRUN_OK flows=3, 적용 뒤 권한 같음, 새 키 가진 행 0. 롤백 SQL·이전 md5는 D:\flowme-claude-scratch\db-backups\20261124-flow-plan-text.

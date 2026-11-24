@@ -9,7 +9,7 @@
 | 공개 주소 | `https://alpha.wikiplans.com/alpha` |
 | 내부 앱 | `127.0.0.1:3105` (`next start`) |
 | 상태 확인 | `http://127.0.0.1:13105/status` (supervisor, 이 PC에서만) |
-| 운영 빌드 | F12 2차 `PhVfdfBFHe5j51I5GKNTn`, 커밋 `b918b5c5` (11/12 20:06 KST, 가벼운 반영 41회차, 실행 이름 + W-CARRY-10 + 복구함 수정) |
+| 운영 빌드 | 여기에 적지 않는다. [now.md](./now.md) 맨 위 "지금 운영" 단락이 유일한 출처다. (11/12 `b918b5c5` 기록은 당시 판) |
 | appRoot | `D:/flowme-work/etc/f12bt-qa-20261112/product` |
 | 되돌리기 대상 | 복구함 수정 `gc1RlUnD0sbMl5CpRxI-M` / `8d1c88e6` (`D:/flowme-work/etc/trashfix-qa-20261112/` 아래 product). 그 전 F12 1차 `45d1faec` product도 보존 |
 | 쓰기 UI 설정 | `nativeAuthoringUi: enabled` |
