@@ -31,7 +31,7 @@ function repeatRow(p:Plan,flow:FlowPublic,step:FlowStep,folderId:string,anchor:s
   const rule=step.repeat!,{start,ends}=series(flow,step,rule.rule,anchor,date,moved);
   const seq=++p.to;
   return {id:'repeat-'+randomUUID(),folder_id:folderId,title:step.title,memo:step.description||null,time:step.time,checklist:step.subchecks,rule:rule.rule,start_date:start,
-    ends,stopped_on:null,prev_repeat_id:null,notify_off:false,
+    ends,stopped_on:null,prev_repeat_id:null,notify_off:false,...(step.goal?{goal:{target:step.goal.target,unit:step.goal.unit}}:{}),
     origin,ext:{},groups:{definition:mark(seq,stamp)},seq,created_at:stamp,updated_at:stamp,deleted_at:null,delete_batch:null};
 }
 export function createImport(s:Snapshot,p:Plan,flow:FlowPublic,r:Take,stamp:string){
@@ -56,7 +56,7 @@ export function createImport(s:Snapshot,p:Plan,flow:FlowPublic,r:Take,stamp:stri
     const unit=date?(wasPast&&!done?'day':step.when.unit):'none',seq=++p.to;
     const root:TuTask={id:'task-'+randomUUID(),folder_id:folderId,parent_id:null,title:step.title,memo:step.description||null,status:done?'done':'open',percent:done?100:0,
       done_on:done?r.today:null,do_unit:unit,do_date:date,do_time:unit==='day'?step.time:null,due_date:dueDate,wait_since:null,sort_key:rank(index),first_date:date,
-      postpone_count:0,moved_by_hand:false,notify_off:false,repeat_from:null,origin,own_values:null,ext:{},groups:{when:mark(seq,stamp)},
+      postpone_count:0,moved_by_hand:false,notify_off:false,repeat_from:null,origin,own_values:step.goal?{goal:{target:step.goal.target,unit:step.goal.unit}}:null,ext:{},groups:{when:mark(seq,stamp)},
       seq,created_at:stamp,updated_at:stamp,deleted_at:null,delete_batch:null};
     p.rows.tasks.push(root);items.push({id:root.id,kind:'task',stepId:step.id,createdSeq:seq});
     for(const [n,child] of step.subchecks.entries()){

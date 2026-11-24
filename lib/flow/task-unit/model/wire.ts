@@ -115,11 +115,14 @@ const rule:Check=v=>{
 const ends:Check=v=>fields(v,{kind:oneOf('none')}) || fields(v,{kind:oneOf('until'),date:isTuDate}) ||
   fields(v,{kind:oneOf('count'),count:int(1,1000000)});
 const repeatRequired={title:title(TU_TITLE_LIMIT,1),start_date:isTuDate,rule,ends};
-const repeatOptional={memo:nullable(str(TU_MEMO_LIMIT)),folder_id:nullable(id),time:nullable(time),checklist,notify_off:bool,goal:nullable(isGoal)};
-const repeatDraft:Check=v=>fields(v,repeatRequired,repeatOptional) && ((v.ends as Dict).kind!=='until' || String((v.ends as Dict).date)>=String(v.start_date));
+const repeatOptional={memo:nullable(str(TU_MEMO_LIMIT)),folder_id:nullable(id),time:nullable(time),checklist,notify_off:bool};
+// 기록 종류 v3: optional on drafts and on rows (rows written before have no goal).
+const repeatGoal={goal:nullable(isGoal)};
+const repeatDraft:Check=v=>fields(v,repeatRequired,{...repeatOptional,...repeatGoal}) && ((v.ends as Dict).kind!=='until' || String((v.ends as Dict).date)>=String(v.start_date));
 const occurrenceFields={status:oneOf('open','done','skipped','detached'),percent,time:nullable(time),title_snapshot:title(TU_TITLE_LIMIT,1),
-  done_on:date,done_item_ids:(x:unknown)=>Array.isArray(x)&&x.length<=500&&x.every(id)&&unique(x),detached_task_id:nullable(id),memo:nullable(str(TU_MEMO_LIMIT)),
-  amount:nullable(isAmount),started_at:nullable(stamp),done_kind:nullable(oneOf('full','partial'))};
+  done_on:date,done_item_ids:(x:unknown)=>Array.isArray(x)&&x.length<=500&&x.every(id)&&unique(x),detached_task_id:nullable(id),memo:nullable(str(TU_MEMO_LIMIT))};
+// 기록 종류 v3: optional on patches and on rows (records and occurrences written before have none).
+const progressFields={amount:nullable(isAmount),started_at:nullable(stamp),done_kind:nullable(oneOf('full','partial'))};
 // 기록 종류 v3: a timer starts (from null) or stops (to null), never both null or both set.
 const timerMove:Check=v=>fields(v,{from:nullable(stamp),to:nullable(stamp)})&&((v as Dict).from===null)!==((v as Dict).to===null);
 const memoFields={day:date,body:str(TU_MEMO_LIMIT),folder_id:nullable(id),sort_key:order};
@@ -136,7 +139,7 @@ export function isTuOp(x: unknown): x is TuOp {
     case 'repeat.restore':case 'memo.restore':case 'trash.purge':return fields(x,opHead);
     case 'occ.put':{
       // 기록 종류 v3: add (+1, a stopped timer) may come with an empty value; amount (set) and add (+) never together.
-      const valueShape={...occurrenceFields,item:(v:unknown)=>fields(v,{id,done:bool})};
+      const valueShape={...occurrenceFields,...progressFields,item:(v:unknown)=>fields(v,{id,done:bool})};
       return fields(x,{...opHead,base:nat,day:isTuDate,value:v=>fields(v,{},valueShape)},{add:isAmountDelta,startedFrom:nullable(stamp)}) &&
         (Object.keys(x.value as object).length>0||Object.hasOwn(x,'add')) && !(Object.hasOwn(x.value as object,'amount')&&Object.hasOwn(x,'add')) &&
         !(Object.hasOwn(x,'startedFrom')&&!Object.hasOwn(x.value as object,'started_at')) &&
@@ -220,7 +223,7 @@ export function isTuFolder(x: unknown): x is TuFolder {
 export function isTuDayRecord(x: unknown): x is TuDayRecord {
   return fields(x, {...deletable, task_id: id, day: isTuDate, percent: nullable(percent), moved_to: date, moved_unit: nullable(unit),
     late_days: nullable(nat), memo: nullable(str(TU_MEMO_LIMIT)), do_time: nullable(time), done_subtask_ids: json,
-    source: oneOf('user', 'migration'), ext: jsonObject, at_ms: nullable(millis), device_id: nullable(dev)});
+    source: oneOf('user', 'migration'), ext: jsonObject, at_ms: nullable(millis), device_id: nullable(dev)}, progressFields);
 }
 export function isTuConflict(x: unknown): x is TuConflict {
   if (!object(x)) return false;
@@ -233,8 +236,8 @@ const entity={...deletable,id,groups:dynamicGroups,ext:jsonObject,origin:json,de
 const rowNames=['tasks','folders','dayRecords','repeats','occurrences','dayMemos','preferences'] as const;
 function knownRows(x:Dict):Dict{return Object.fromEntries(rowNames.filter(k=>Object.hasOwn(x,k)).map(k=>[k,x[k]]));}
 const rows:Check=x=>object(x) && fields(knownRows(x),{tasks:array(isTuTask),folders:array(isTuFolder),dayRecords:array(isTuDayRecord)},{
-  repeats:array(r=>fields(r,{...entity,...repeatRequired,...repeatOptional,prev_repeat_id:nullable(id),stopped_on:date})),
-  occurrences:array(r=>fields(r,{...deletable,...occurrenceFields,repeat_id:id,day:isTuDate,at_ms:millis,device_id:dev,ext:jsonObject})),
+  repeats:array(r=>fields(r,{...entity,...repeatRequired,...repeatOptional,prev_repeat_id:nullable(id),stopped_on:date},repeatGoal)),
+  occurrences:array(r=>fields(r,{...deletable,...occurrenceFields,repeat_id:id,day:isTuDate,at_ms:millis,device_id:dev,ext:jsonObject},progressFields)),
   dayMemos:array(r=>fields(r,{...entity,...memoFields})),preferences:array(r=>fields(r,{id:oneOf('account'),settings:jsonObject,seq:nat,updated_at:stamp}))});
 export function isTuRows(value:unknown):value is TuRows{return rows(value);}
 const conflicts = array(x => isTuConflict(x) && x.resolved_at === null);
