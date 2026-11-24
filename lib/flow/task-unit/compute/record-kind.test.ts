@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { amountText, canEndHere, chipTap, chipText, cleanGoal, hasTimer, periodNote, quickOf, ringResult, ringTap, setAmount, shapeOf,
+import { amountText, canEndHere, chipTap, endedPart, chipText, cleanGoal, hasTimer, periodNote, quickOf, ringResult, ringTap, setAmount, shapeOf,
   stepOf, timerAdds, timerText, unitKind, type RecordView } from './record-kind';
 
 const water: RecordView = { mode: 'goal', goal: { target: 8, unit: '잔' }, amount: 3, period: 'day', done: false };
@@ -75,4 +75,14 @@ test('the edit sheet: the goal written, and the note on which count resets', () 
   assert.match(periodNote('day', '잔', '매일'), /^매일 반복이라 날마다 0부터 세요\. 칩을 한 번 누를 때마다 \+1/);
   assert.match(periodNote('week', '회'), /한 주마다 0부터/);
   assert.match(periodNote('task', '쪽'), /끝날 때까지 쌓여요.*칩을 누르면 기록 창/);
+});
+
+test('endedPart: one answer for the chip, the title and 자세히 (Codex int-g r3 P2)', () => {
+  assert.equal(endedPart({ ...water, amount: 4, done: true, part: true, goal: { target: 3, unit: '잔' } }), true, '여기까지, then the goal lowered under it');
+  assert.equal(shapeOf({ ...water, amount: 4, done: true, part: true, goal: { target: 3, unit: '잔' } }), 'partdone');
+  assert.equal(endedPart({ ...water, mode: 'pct', goal: { target: 100, unit: '%' }, amount: 100, done: true, part: true }), true, '여기까지, then 진행률');
+  assert.equal(endedPart({ ...water, amount: 5, done: true }), true, 'ended under the goal');
+  assert.equal(endedPart({ ...water, amount: 8, done: true }), false, 'reached');
+  assert.equal(endedPart({ ...water, amount: 5, done: false, part: true }), false, 'not ended');
+  assert.equal(endedPart({ ...water, mode: 'check', goal: null, amount: 0, done: true, part: true }), false, '체크 has no 여기까지');
 });

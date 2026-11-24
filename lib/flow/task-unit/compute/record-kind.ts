@@ -69,10 +69,15 @@ export function ringPercent(v: RecordView): number {
 
 /** The five looks: 아직 안 함 · 하는 중 · 여기까지 · 목표 달성 · 넘김 (ended comes from done, not from the amount). */
 export type RecordShape = 'none' | 'prog' | 'partdone' | 'reach' | 'over';
+/**
+ * Ended as 여기까지: ended by 여기까지 (done_kind partial, kept even when the goal is lowered under it or the kind becomes
+ * 진행률) or ended under the goal. The chip, the title (no strike) and 자세히 all read this (Codex int-g r3 P2).
+ */
+export const endedPart = (v: RecordView) => v.done && v.mode !== 'check' && (!!v.part || v.amount < goalOf(v).target);
 export function shapeOf(v: RecordView): RecordShape {
   if (v.mode === 'check') return v.done ? 'reach' : 'none';
   const g = goalOf(v);
-  if (v.done) return v.part || v.amount < g.target ? 'partdone' : v.mode !== 'pct' && v.amount > g.target ? 'over' : 'reach';
+  if (v.done) return endedPart(v) ? 'partdone' : v.mode !== 'pct' && v.amount > g.target ? 'over' : 'reach';
   return v.amount > 0 ? 'prog' : 'none';
 }
 export const isEnded = (s: RecordShape) => s === 'reach' || s === 'over' || s === 'partdone';
