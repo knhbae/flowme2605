@@ -74,6 +74,16 @@ export function memoAppend(data: Data, parentId: string, text: string): TuOp[] {
   return add ? checkCommand([{ ...head(parent.id), kind: 'task.set', base: parent.seq, group: 'memo', value: { memo: grownMemo(parent, add) } }]) : [];
 }
 /**
+ * Enter (or pasted lines) inside a memo line, decided before anything changes: the lines before the caret join the memo
+ * of the task above and the last one stays in the line. When they do not fit that memo (or the task is gone), nothing
+ * is joined or cut: the answer is a notice, and every line stays a task line of its own, whole (Codex P1 r3: joining
+ * them made one title over 2,000 characters and its end was cut off).
+ */
+export function memoLines(data: Data, parentId: string, parts: readonly string[]): { ops: TuOp[]; rest: string } | { notice: string } {
+  try { return { ops: memoAppend(data, parentId, parts.slice(0, -1).join('\n')), rest: parts[parts.length - 1] ?? '' }; }
+  catch (error) { return { notice: error instanceof Error ? error.message : '메모에 넣지 못했어요. 줄마다 할 일로 남겨 둘게요.' }; }
+}
+/**
  * The task a memo line left behind when its first save was already running as the line was turned into a memo (the
  * save could not be taken back): it goes too. Only that line's own task, only when it has no sub-tasks, and only while
  * the memo still holds the text: a memo turned back (Ctrl+Z, Codex P1 24e) brings the task back and it stays.
