@@ -3,12 +3,14 @@
 // through the existing paths (task.set due/notify, record.put progress, move/copy/delete via the task actions,
 // MemoBox for the memo, line lists for the title and 하위 할 일, the repeat editor). 장소 · 비용 · 준비물 · 걸리는 시간 are
 // the task's own extra values (task.set group "extra", own_values; owner-approved 2026-11-22).
-import { useCallback, useState, useSyncExternalStore } from 'react';
+import { lazy, Suspense, useCallback, useState, useSyncExternalStore } from 'react';
 import { newOpId } from '../../../../lib/flow/task-unit/model/ids';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import type { TuRepeatDraft } from '../../../../lib/flow/task-unit/model/stage3';
-import { pastDated, QUICK_PERCENTS } from '../../../../lib/flow/task-unit/compute/task-detail';
+import { pastDated } from '../../../../lib/flow/task-unit/compute/task-detail';
+// 기록 종류 v3: [체크 | 진행률 | 목표], the goal and 기록 바꾸기 (the old slider moved to the record sheet), loaded lazily.
+const RecordDetail = lazy(() => import('./record/RecordSlots').then(m => ({ default: m.RecordDetail })));
 import { openOverdue } from './preview-context';
 import { createFromLine, draftFromLine } from '../../../../lib/flow/task-unit/repeat/commands';
 import { useTaskActions } from '../actions/TaskActions';
@@ -41,7 +43,7 @@ export function TaskDetail({ store, id, today, backLabel, pane = false }: { stor
   const row = useSyncExternalStore(subscribe, getRow, getRow);
   const tasks = useSyncExternalStore(store.subscribe, store.getTasks, store.getTasks);
   const folders = useSyncExternalStore(store.subscribe, store.getFolders, store.getFolders);
-  const [menu, setMenu] = useState(false), [dueOpen, setDueOpen] = useState(false), [drag, setDrag] = useState<number | null>(null);
+  const [menu, setMenu] = useState(false), [dueOpen, setDueOpen] = useState(false);
   const [repeatDraft, setRepeatDraft] = useState<TuRepeatDraft | null>(null), [error, setError] = useState('');
   const [editingExtra, setEditingExtra] = useState<TuExtraKey | null>(null);
   const back = pane ? null : <button type="button" className={v4.dback} onClick={actions.closeDetail}>‹ {backLabel}</button>;
@@ -64,8 +66,6 @@ export function TaskDetail({ store, id, today, backLabel, pane = false }: { stor
     save({ kind: 'task.set', group: 'extra', id, opId: newOpId(), at: Date.now(), base: now.seq, value: { own_values: next } }); };
   const setNotify = (notify_off: boolean) => { const now = store.getTask(id); if (!now || store.readOnly) return;
     save({ kind: 'task.set', group: 'notify', id, opId: newOpId(), at: Date.now(), base: now.seq, value: { notify_off } }); };
-  const commitDrag = () => { if (drag !== null && drag !== row.percent) actions.setPercentFor(id, drag); setDrag(null); };
-  const percent = drag ?? row.percent;
   const openRepeat = () => {
     try { setRepeatDraft(draftFromLine(store, id, row.title, { ...place, do_time: row.do_time, due_date: row.due_date, sort_key: row.sort_key })); setError(''); }
     catch (e) { setError(e instanceof Error ? e.message : '반복을 열 수 없습니다.'); }
@@ -90,11 +90,7 @@ export function TaskDetail({ store, id, today, backLabel, pane = false }: { stor
         <button type="button" className={v4.drow} aria-expanded={dueOpen} onClick={() => setDueOpen(!dueOpen)}><span className={v4.dl}>마감</span>
           <span className={v4.dval + (row.due_date ? '' : ' ' + v4.dmute)}>{row.due_date ? dayLabel(row.due_date) : '없음'}</span><span aria-hidden="true">›</span></button>
         {dueOpen && <DateSheet due value={row.due_date} choose={value => { setDueOpen(false); setDue(value); }} />}
-        <div className={v4.drow}><span className={v4.dl}>진행률</span><span className={v4.dval}><b>{percent}%</b></span></div>
-        <input className={v4.dslider} type="range" min={0} max={100} step={5} value={percent} aria-label="진행률" disabled={store.readOnly}
-          onChange={e => setDrag(Number(e.target.value))} onPointerUp={commitDrag} onKeyUp={commitDrag} onBlur={commitDrag} />
-        <div className={v4.qp} role="group" aria-label="진행률 빠르게">{QUICK_PERCENTS.map(p =>
-          <button type="button" key={p} aria-pressed={row.percent === p} disabled={store.readOnly} onClick={() => actions.setPercentFor(id, p)}>{p}</button>)}</div>
+        <Suspense fallback={null}><RecordDetail store={store} id={id} rowClass={v4.drow} labelClass={v4.dl} /></Suspense>
       </div>
       <div className={v4.dsec} data-v4-dsec="setup">
         <button type="button" className={v4.drow} disabled={!root || store.readOnly} onClick={openRepeat}><span className={v4.dl}>반복</span>

@@ -1,5 +1,5 @@
 'use client';
-import { Fragment, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { Fragment, lazy, Suspense, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuRepeat, TuOccurrence } from '../../../../lib/flow/task-unit/model/stage3';
 import type { TuUnit } from '../../../../lib/flow/task-unit/model/types';
@@ -15,6 +15,8 @@ import styles from './Repeat.module.css';
 import { openOverdue, usePreview } from '../today/preview-context';
 import { folderRepeatUsable } from '../../../../lib/flow/task-unit/compute/repeat-v12';
 
+// 기록 종류 v3 (preview accounts): a repeat with a goal shows its occurrence's number (ring and chip), loaded lazily.
+const OccurrenceRecord = lazy(() => import('../today/record/RecordSlots').then(m => ({ default: m.OccurrenceRecord })));
 type Edit='menu'|'title'|'date'|'time'|'progress'|'rule'|'stop'|'delete';
 type Scope='title'|'date'|'time';
 type RowProps={store:TuStore;repeat:TuRepeat;day:string;occurrence?:TuOccurrence;today?:string;projected?:ReturnType<typeof describeOccurrence>;
@@ -27,6 +29,8 @@ export function RepeatOccurrenceRow({store,repeat,day,occurrence,today=localToda
   const lock=useRef(false);
   const titleBase=useRef(0);
   const view=projected??describeOccurrence(intervalSchedule(repeat,store.getOccurrences()),day,occurrence,today);
+  const recordUnit=view.unit==='week'||view.unit==='month'?view.unit:'day';
+  const goalRow=preview && !!repeat.goal && (view.status==='open'||view.status==='done');
   const close=()=>{if(!lock.current){setEdit(null);setScope(null);setError('');}};
   async function run(action:()=>Promise<void>){
     if(lock.current)return;
@@ -72,20 +76,22 @@ export function RepeatOccurrenceRow({store,repeat,day,occurrence,today=localToda
     // today-v4 (V12-6 for repeats): 자세히 first — a repeat's details are its editor, from this occurrence on.
     // Past view too (Codex P2 on 74549ac3): 자세히 first, the same as on 오늘; only 옮기기 is left out there.
     ...(!pastRule?[['rule','자세히'] as [Edit,string]]:[]),['title','제목 고치기'],...(!past?[['date','옮기기'] as [Edit,string]]:[]),
-    ...(view.unit==='day'?[['time','시간 바꾸기'] as [Edit,string]]:[]),['progress','진행률'],
+    ...(view.unit==='day'?[['time','시간 바꾸기'] as [Edit,string]]:[]),...(repeat.goal?[]:[['progress','진행률'] as [Edit,string]]),
     ...(!pastRule?[['stop','반복 그만두기'],['delete','반복 지우기']] as [Edit,string][]:[])]:
     [['title','제목 고치기'],['date','옮기기'],...(view.unit==='day'?[['time','시간 바꾸기'] as [Edit,string]]:[]),
     ['progress','진행률'],...(!pastRule?[['rule','반복 바꾸기'],['stop','반복 그만두기'],['delete','반복 지우기']] as [Edit,string][]:[])];
   const disabled=store.readOnly||busy;
-  const status=view.status==='missed'?'하지 않음':view.status==='skipped'?'이번은 안 함':view.percent && view.percent<100?view.percent+'%':'';
+  const status=view.status==='missed'?'하지 않음':view.status==='skipped'?'이번은 안 함':!goalRow && view.percent && view.percent<100?view.percent+'%':'';
   const editName=options.find(([key])=>key===edit)?.[1]??'반복 할 일';
+  const mark=<button type="button" className={styles.mark} aria-label={view.status==='done'?'끝냄 취소':'끝냄'} aria-pressed={view.status==='done'} disabled={disabled}
+    onClick={()=>void run(()=>setOccurrence(store,repeat,day,{status:view.status==='done'?'open':'done',percent:view.status==='done'?0:100}))}>{view.status==='done'?'✓':''}</button>;
   return <div className={styles.occ} data-tu-repeat={repeat.id} data-tu-occ-day={day} data-tu-occ-status={view.status}>
     <div className={styles.line}>
-      <button type="button" className={styles.mark} aria-label={view.status==='done'?'끝냄 취소':'끝냄'} aria-pressed={view.status==='done'} disabled={disabled}
-        onClick={()=>void run(()=>setOccurrence(store,repeat,day,{status:view.status==='done'?'open':'done',percent:view.status==='done'?0:100}))}>{view.status==='done'?'✓':''}</button>
+      {goalRow?<Suspense fallback={mark}><OccurrenceRecord part="ring" store={store} repeat={repeat} day={day} occurrence={occurrence} unit={recordUnit} disabled={disabled}/></Suspense>:mark}
       <button type="button" className={styles.title} disabled={disabled} onClick={()=>open('title')}>{view.title}</button>
       {view.time && <button className={styles.tag} type="button" disabled={disabled} onClick={()=>open('time')}>{view.time.slice(0,5)}</button>}
       <span className={styles.tag}>반복</span>{Boolean(status) && <span className={styles.tag}>{status}</span>}
+      {goalRow && <Suspense fallback={null}><OccurrenceRecord part="chip" store={store} repeat={repeat} day={day} occurrence={occurrence} unit={recordUnit} disabled={disabled}/></Suspense>}
       {preview && late && <span className={styles.tag} data-v4-late="">밀림</span>}
       <button className={styles.more} type="button" aria-label="반복 할 일 메뉴" disabled={disabled} onClick={()=>open('menu')}>…</button>
     </div>

@@ -1,0 +1,196 @@
+'use client';
+// 기록 종류 v3 on the today screen (preview accounts, loaded lazily): the ring and chip on a line, the record sheet,
+// the goal suggestion under a line just written, the ⋯ menu's 여기까지 row, the goal editor in 자세히 and a repeat
+// occurrence's number. They read the store and write through 개발-A's commands (record.put amount · add · started · end,
+// occ.put, task.set extra); 진행률 keeps its percent and done commands (V11-1).
+import { useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { amountText, canEndHere, ringResult, setAmount, suggestGoal, type Goal, type RecordMode, type RecordResult, type RecordView } from '../../../../../lib/flow/task-unit/compute/record-kind';
+import { localToday } from '../../../../../lib/flow/task-unit/compute/dates';
+import type { TuOp } from '../../../../../lib/flow/task-unit/model/ops';
+import type { TuOccurrence, TuRepeat } from '../../../../../lib/flow/task-unit/model/stage3';
+import type { TuStore } from '../../../../../lib/flow/task-unit/model/store-port';
+import type { TuTask } from '../../../../../lib/flow/task-unit/model/types';
+import { snack } from '../preview-context';
+import { GoalEditor, RecordChip, RecordRing, RecordSheet, SuggestChip } from './RecordParts';
+import { occurrenceRecordOp, occurrenceView, projected, recordHistory, checkOps, taskGoalOp, taskPercentOps, taskRecordOp, taskView, type RecordChange } from './record-model';
+import s from './record.module.css';
+
+/** Re-reads on any store change (a day record can change without the task row changing). */
+function useStoreTick(store: TuStore) {
+  const [, tick] = useReducer((n: number) => n + 1, 0);
+  useEffect(() => store.subscribe(tick), [store]);
+}
+const viewOf = (store: TuStore, task: TuTask) => taskView(task, store.getDayRecords(task.id), localToday());
+
+
+/** Writes one change to a task, then the notice with 되돌리기. */
+function writeTask(store: TuStore, id: string, change: RecordChange, notice?: string) {
+  const task = store.getTask(id);
+  if (!task || store.readOnly) return;
+  const view = viewOf(store, task), day = localToday();
+  const ops: TuOp[] = view.mode === 'pct' ? taskPercentOps(task, view, projected(view, change), day) : [taskRecordOp(task, task.seq, day, view, change)];
+  if (!ops.length) return;
+  void store.commitOps(ops).then(() => { if (notice) snack({ text: notice, undo: 'last' }); }, () => snack({ text: '저장하지 못했어요. 다시 해 주세요.' }));
+}
+/** What a tap on +1 says: "+1잔 · 4/8잔", or the goal met. */
+const plusNotice = (view: RecordView) => {
+  const after = projected(view, { kind: 'add', add: 1 });
+  return after.notice ?? '+1' + (view.goal?.unit ?? '') + ' · ' + amountText({ ...view, amount: after.amount });
+};
+
+/** The sheet over the screen (bottom sheet on a phone, centered on wide screens). */
+function Overlay({ close, children }: { close: () => void; children: ReactNode }) {
+  useEffect(() => {
+    const key = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.isComposing) close(); };
+    window.addEventListener('keydown', key);
+    return () => window.removeEventListener('keydown', key);
+  }, [close]);
+  if (typeof document === 'undefined') return null;
+  return createPortal(<div className={s.scrim} data-record-scrim="" onClick={close}>
+    <div className={s.panel} role="dialog" aria-modal="true" aria-label="기록" onClick={e => e.stopPropagation()}>{children}</div></div>, document.body);
+}
+
+/** 기록 창 for a task: number, − +, quick values, timer, the earlier days, 여기까지 / 저장. */
+export function RecordSheetFor({ store, id, close }: { store: TuStore; id: string; close: () => void }) {
+  useStoreTick(store);
+  const task = store.getTask(id);
+  if (!task) return null;
+  const view = viewOf(store, task), unit = view.goal?.unit ?? '%';
+  const save = (result: RecordResult) => { close(); writeTask(store, id, { kind: 'set', result }, (result.notice ?? '기록했어요 · ' + amountText({ ...view, amount: result.amount }))); };
+  const timer = () => {
+    close();
+    const at = new Date().toISOString();
+    if (view.timerStartedAt != null) writeTask(store, id, { kind: 'timer-stop', from: new Date(view.timerStartedAt).toISOString(), at }, '타이머를 멈추고 기록했어요');
+    else writeTask(store, id, { kind: 'timer-start', at }, '타이머를 시작했어요 · 앱을 닫아도 세요');
+  };
+  return <Overlay close={close}><RecordSheet view={view} title={task.title} onSave={save} onTimer={timer} onClose={close}
+    history={view.mode === 'goal' ? recordHistory(store.getDayRecords(id), localToday(), unit) : null} /></Overlay>;
+}
+
+type LineSlot = { part: 'ring' | 'chip' | 'suggest'; store: TuStore; id: string; disabled?: boolean;
+  /** The ring ends the line's edit first (as the plain circle does); the suggestion hides itself through onDone. */
+  onBefore?: () => void; onDone?: () => void };
+/** One lazy entry for the today line (TuLine): the ring, the chip with its sheet, or the goal suggestion. */
+export function RecordSlot(props: LineSlot) {
+  useStoreTick(props.store);
+  const task = props.store.getTask(props.id);
+  if (!task) return null;
+  if (props.part === 'ring') return <LineRing {...props} task={task} />;
+  if (props.part === 'chip') return <LineChip {...props} task={task} />;
+  return <LineSuggest {...props} task={task} />;
+}
+
+function LineRing({ store, task, disabled, onBefore }: LineSlot & { task: TuTask }) {
+  const view = viewOf(store, task), host = useRef<HTMLSpanElement>(null);
+  const part = view.done && view.mode !== 'check' && view.amount < (view.goal?.target ?? 100);
+  // 여기까지 is ended but the title is not struck through (the line keeps .complete for its colour).
+  useLayoutEffect(() => {
+    const title = host.current?.closest('[data-tu-line]')?.querySelector<HTMLElement>('textarea[data-tu-title]');
+    title?.classList.toggle(s.partTitle, part);
+    return () => title?.classList.remove(s.partTitle);
+  }, [part]);
+  return <span ref={host} className={s.ringHost}><RecordRing view={view} title={task.title} disabled={disabled} onTap={() => {
+    onBefore?.();
+    const result = ringResult(view);
+    writeTask(store, task.id, { kind: 'set', result }, result.notice);
+  }} /></span>;
+}
+
+function LineChip({ store, task, disabled }: LineSlot & { task: TuTask }) {
+  const [open, setOpen] = useState(false);
+  const view = viewOf(store, task);
+  return <>
+    <RecordChip view={view} title={task.title} disabled={disabled} onSheet={() => setOpen(true)}
+      onPlus={() => writeTask(store, task.id, { kind: 'add', add: 1 }, plusNotice(view))} />
+    {open && <RecordSheetFor store={store} id={task.id} close={() => setOpen(false)} />}
+  </>;
+}
+
+/** "목표로 · 8잔" on a check line just written; any other tap hides it for good, adopting it makes the goal (되돌리기). */
+function LineSuggest({ store, task, onDone }: LineSlot & { task: TuTask }) {
+  const goal = suggestGoal(task.title), host = useRef<HTMLSpanElement>(null);
+  const show = !!goal && task.status === 'open' && !store.readOnly;
+  useEffect(() => {
+    if (!show) return;
+    const away = (e: PointerEvent) => { if (!(e.target instanceof Node && host.current?.contains(e.target))) onDone?.(); };
+    document.addEventListener('pointerdown', away, true);
+    return () => document.removeEventListener('pointerdown', away, true);
+  }, [show, onDone]);
+  if (!show) return null;
+  return <span ref={host} className={s.suggestHost}><SuggestChip goal={goal!} onAdopt={() => {
+    onDone?.();
+    const now = store.getTask(task.id);
+    if (!now) return;
+    void store.commitOps([taskGoalOp(now, goal!)]).then(() => snack({ text: goal!.target + goal!.unit + '을 목표로 했어요', undo: 'last' }), () => {});
+  }} /></span>;
+}
+
+/** The ⋯ menu's row for a goal or 진행률 task not ended yet: "여기까지 하고 끝내기 (3/8잔)". */
+export function RecordMenuRow({ store, id, close, className, subClass }: { store: TuStore; id: string; close: () => void; className?: string; subClass?: string }) {
+  const task = store.getTask(id);
+  if (!task || store.readOnly) return null;
+  const view = viewOf(store, task);
+  if (view.mode === 'check' || !canEndHere(view)) return null;
+  return <button type="button" className={className} data-record-part-menu="" onClick={() => {
+    close();
+    const result = setAmount(view, view.amount, { part: true });
+    writeTask(store, id, { kind: 'set', result }, result.notice);
+  }}><span>여기까지 하고 끝내기</span><span className={subClass}>{amountText(view)}</span></button>;
+}
+
+/** 자세히: [체크 | 진행률 | 목표], the goal's number and unit, the period note, 오늘 기록 and 기록 바꾸기. */
+export function RecordDetail({ store, id, rowClass, labelClass }: { store: TuStore; id: string; rowClass?: string; labelClass?: string }) {
+  useStoreTick(store);
+  const [sheet, setSheet] = useState(false);
+  const task = store.getTask(id);
+  if (!task) return null;
+  const view = viewOf(store, task);
+  const change = (mode: RecordMode, goal: Goal | null) => {
+    const now = store.getTask(id);
+    if (!now || store.readOnly) return;
+    if (mode === 'goal' && !goal) return; // wait for a number and a unit
+    if (mode === view.mode && JSON.stringify(goal) === JSON.stringify(mode === 'pct' ? { target: 100, unit: '%' } : view.goal)) return;
+    void store.commitOps([taskGoalOp(now, goal), ...checkOps(now, mode)]).then(() => snack({ text: mode === 'check' ? '체크로 바꿨어요' : mode === 'pct' ? '진행률로 바꿨어요' : '목표를 ' + goal!.target + goal!.unit + '로 했어요', undo: 'last' }), () => {});
+  };
+  return <>
+    <div className={rowClass}><span className={labelClass}>기록</span></div>
+    <GoalEditor key={view.mode + JSON.stringify(view.goal)} mode={view.mode} goal={view.goal} period={view.period} onChange={change}
+      onRecord={() => setSheet(true)} disabled={store.readOnly}>
+      <p className={s.sub} data-record-today="">{view.mode === 'pct' ? '진행률 ' : '기록 '}{amountText(view)}{view.done ? (view.amount < (view.goal?.target ?? 100) ? ' · 여기까지' : ' · 끝냄') : ''}</p>
+    </GoalEditor>
+    {sheet && <RecordSheetFor store={store} id={id} close={() => setSheet(false)} />}
+  </>;
+}
+
+/**
+ * A repeat occurrence with a goal on the today screen, through occ.put: the ring (fills to the goal, or reopens) and the
+ * chip (+1 for counts) with its sheet. 이번 주 3회 is one counter on the week's occurrence.
+ */
+export function OccurrenceRecord({ part, store, repeat, day, occurrence, unit, disabled }: { part: 'ring' | 'chip'; store: TuStore; repeat: TuRepeat; day: string;
+  occurrence?: TuOccurrence; unit: 'day' | 'week' | 'month'; disabled?: boolean }) {
+  const [open, setOpen] = useState(false);
+  const view = occurrenceView(repeat, occurrence, unit);
+  if (view.mode === 'check') return null;
+  if (part === 'ring') return <RecordRing view={view} title={repeat.title} disabled={disabled || store.readOnly} onTap={() => {
+    const result = ringResult(view);
+    if (!store.readOnly) void store.commitOps([occurrenceRecordOp(repeat, occurrence, day, view, { kind: 'set', result })])
+      .then(() => { if (result.notice) snack({ text: result.notice, undo: 'last' }); }, () => snack({ text: '저장하지 못했어요. 다시 해 주세요.' }));
+  }} />;
+  const write = (change: RecordChange, notice?: string) => {
+    if (store.readOnly) return;
+    void store.commitOps([occurrenceRecordOp(repeat, occurrence, day, view, change)])
+      .then(() => { if (notice) snack({ text: notice, undo: 'last' }); }, () => snack({ text: '저장하지 못했어요. 다시 해 주세요.' }));
+  };
+  const timer = () => {
+    setOpen(false);
+    const at = new Date().toISOString();
+    if (view.timerStartedAt != null) write({ kind: 'timer-stop', from: new Date(view.timerStartedAt).toISOString(), at }, '타이머를 멈추고 기록했어요');
+    else write({ kind: 'timer-start', at }, '타이머를 시작했어요 · 앱을 닫아도 세요');
+  };
+  return <>
+    <RecordChip view={view} title={repeat.title} disabled={disabled} onSheet={() => setOpen(true)} onPlus={() => write({ kind: 'add', add: 1 }, plusNotice(view))} />
+    {open && <Overlay close={() => setOpen(false)}><RecordSheet view={view} title={repeat.title} onClose={() => setOpen(false)} onTimer={timer}
+      onSave={result => { setOpen(false); write({ kind: 'set', result }, (result.notice ?? '기록했어요 · ' + amountText({ ...view, amount: result.amount }))); }} /></Overlay>}
+  </>;
+}

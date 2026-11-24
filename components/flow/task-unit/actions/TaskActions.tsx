@@ -1,5 +1,5 @@
 'use client';
-import { createContext, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react';
+import { createContext, lazy, Suspense, useCallback, useContext, useEffect, useRef, useState, useSyncExternalStore, type MouseEvent, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { batchTasks, checkCommand, convertToFolder, detachTask, transferTasks, type Destination, type TransferMode } from '../../../../lib/flow/task-unit/actions/commands';
 import { localToday } from '../../../../lib/flow/task-unit/compute/dates';
@@ -15,7 +15,10 @@ import { addDays, startOfWeek } from '../../../../lib/flow/task-unit/compute/dat
 import { groupTitle } from '../../../../lib/flow/task-unit/compute/workspace';
 import { MoveSheet } from '../today/MoveSheet';
 import { insertLineBelow } from '../line/TuLineList';
-import { followLine, lastEditEnd } from '../line/TuLine';
+import { followLine, lastEditEnd, recordTask } from '../line/TuLine';
+// 기록 종류 v3 (preview accounts): the record sheet and the menu's 여기까지 row load only for them.
+const RecordSheetFor = lazy(() => import('../today/record/RecordSlots').then(m => ({ default: m.RecordSheetFor })));
+const RecordMenuRow = lazy(() => import('../today/record/RecordSlots').then(m => ({ default: m.RecordMenuRow })));
 import v4 from '../today/TuTodayV4.module.css';
 import {useFlows} from '../flows/FlowContext';
 import { Toast } from '../today/Toast';
@@ -64,7 +67,7 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
   const folders=useSyncExternalStore(store.subscribe,store.getFolders,store.getFolders);
   const [menu,setMenu]=useState<string|null>(null),[childOf,setChild]=useState<string|null>(null),[memoId,setMemo]=useState<string|null>(null);
   const [transfer,setTransfer]=useState<Transfer|null>(null),[selecting,setSelecting]=useState(false),[selected,setSelected]=useState<ReadonlySet<string>>(new Set());
-  const [progress,setProgress]=useState<string|null>(null),[amount,setAmount]=useState(0);
+  const [progress,setProgress]=useState<string|null>(null),[amount,setAmount]=useState(0),[record,setRecord]=useState<string|null>(null);
   const [lifted,setLifted]=useState<string|null>(null),[message,setMessage]=useState<Notice|null>(null),[error,setError]=useState('');
   // today-v4: a short notice with one action (알림 on a task without a time).
   const [hint,setHint]=useState<{text:string;label:string;run:()=>void;close?:string;dismiss?:()=>void}|null>(null);
@@ -85,7 +88,7 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     update();const el=scope.current;if(!el)return;
     const observer=new MutationObserver(update);observer.observe(el,{childList:true,subtree:true});return ()=>observer.disconnect();
   },[selecting,selected]);
-  function cancel(){setMenu(null);setTransfer(null);setProgress(null);setSelecting(false);setSelected(new Set());setLifted(null);setError('');}
+  function cancel(){setMenu(null);setTransfer(null);setProgress(null);setRecord(null);setSelecting(false);setSelected(new Set());setLifted(null);setError('');}
   async function run(make:()=>TuOp[],success:string,d4?:(target:{firstOpId:string})=>Snack){
     if(busy.current || store.readOnly)return;
     setError('');busy.current=true;
@@ -166,6 +169,8 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     if(action==='below'){addBelow();return;}
     if(action==='detail'){if(task){setMenu(null);setDetail(task.id);}return;}
     if(action==='continue'){if(task){setMenu(null);setContinuing(task.id);}return;}
+    // 기록 바꾸기: the record sheet for a goal or 진행률 task; a check task opens 자세히, where its record kind is chosen.
+    if(action==='progress'){if(task && !store.readOnly){setMenu(null);if(recordTask(task))setRecord(task.id);else setDetail(task.id);}return;}
     if(action==='notify' && task && !(task.do_time && !task.parent_id)){
       const id=task.id;setMenu(null);
       setHint({text:'시간을 정한 일만 알림을 받을 수 있어요',label:'시간 정하기',run:()=>{setHint(null);start([id],'move');}});return;
@@ -272,7 +277,7 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     void run(()=>continueOps(row,when,localToday(),recorded),'오늘은 '+row.percent+'%까지 했습니다. '+whenLabel(when)+'에 이어 합니다.');
   }
   return <Context.Provider value={{openMenu,childOf,memoId,removeFolder,closeMemo:id=>setMemo(old=>old===id?null:old),selecting,picking:!!transfer?.direct,selected,
-    modal:!!(menu||progress||transfer&&!transfer.direct||continuing),
+    modal:!!(menu||progress||record||transfer&&!transfer.direct||continuing),
     detail,openDetail:id=>{if(store.getTask(id)){setMenu(null);setDetail(id);}},closeDetail:()=>setDetail(null),
     setPercentFor:savePercent,transfer:(id,mode)=>start([id],mode),
     remove:id=>{void run(()=>batchTasks(store,[id],'delete'),'지웠습니다.').then(()=>{if(!store.getTask(id)||store.getTask(id)?.deleted_at)setDetail(old=>old===id?null:old);});},
@@ -293,7 +298,8 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
       <div data-tu-actions-modal="">
         {task && (preview?<LineMenuV4 anchor={wide?menuAnchor:null} pastNote={menuInPast?()=>{cancel();openOverdue();}:undefined} task={task} imported={!!folders.find(f=>f.id===task.folder_id)?.source} choose={chooseV4} when={quickWhen} close={cancel}
           today={localToday()} nextWeek={addDays(startOfWeek(localToday()),7)} dayLabel={groupTitle(task.do_unit,task.do_date)}
-          continuable={canContinue(task,localToday())}/>:
+          continuable={canContinue(task,localToday())}
+          recordRow={recordTask(task)?<Suspense fallback={null}><RecordMenuRow store={store} id={task.id} close={cancel} className={v4.detailRow} subClass={v4.sub}/></Suspense>:undefined}/>:
           <LineMenu task={task} imported={!!folders.find(f=>f.id===task.folder_id)?.source} choose={choose} close={cancel}/>)}
         {current && transfer && !transfer.direct && <MoveSheet calendar={transfer.calendar} title={transfer.ids.length===1?current.title:'고른 할 일 '+transfer.ids.length+'개'}
           maxDay={transfer.mode==='move'&&flows?flows.limit(current):null} onAnchor={current.folder_id&&flows?()=>{cancel();flows.openRun(current.folder_id!,'anchor');}:undefined} mode={transfer.mode} when={current} folders={folders} close={cancel}
@@ -304,6 +310,7 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
           <DateSheet startTomorrow value={addDays(localToday(),1)} when={{do_unit:'day',do_date:addDays(localToday(),1),do_time:null}}
             chooseWhen={when=>continueTo(continuing,when)}/>
           <button type="button" onClick={()=>setContinuing(null)}>닫기</button></section></div>}
+        {record && <Suspense fallback={null}><RecordSheetFor store={store} id={record} close={()=>setRecord(null)}/></Suspense>}
         {progress && <div className={sheet.overlay} onClick={cancel}><section className={sheet.sheet} role="dialog" aria-modal="true"
           aria-label="진행률" onClick={e=>e.stopPropagation()}><h2>진행률</h2>
           <div>{[0,20,40,60,80,100].map(v=><button type="button" key={v} aria-pressed={v===amount} onClick={()=>setAmount(v)}>{v}%</button>)}</div>

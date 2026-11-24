@@ -16,10 +16,13 @@ export function durationMinutes(text: string | undefined): number | null {
   const total = (h ? Number(h[1]) * 60 : 0) + (m ? Number(m[1]) : 0) || (plain ? Number(plain[1]) : 0);
   return total > 0 ? total : null;
 }
+/** A percent written before goals (1~99, or 100 while still open); a done task at 100 is a plain check. Same rule as TuLine's. */
+export const legacyPercent = (task: Pick<TuTask, 'percent' | 'status'>) => task.percent > 0 && !(task.status === 'done' && task.percent === 100);
 /** A task's record: its goal, the number as of today (a one-off task carries it to its end), a running timer. */
 export function taskView(task: TuTask, records: readonly TuDayRecord[], today: string): RecordView {
   const goal = readGoal(task.own_values), done = task.status === 'done';
-  if (!goal) return { mode: 'check', goal: null, amount: 0, period: 'task', done };
+  // An older task with a percent and no goal is 진행률 (it was set through the old progress sheet).
+  if (!goal) return legacyPercent(task) ? { mode: 'pct', goal: null, amount: task.percent, period: 'task', done } : { mode: 'check', goal: null, amount: 0, period: 'task', done };
   const live = records.filter(r => !r.deleted_at && r.day <= today).sort((a, b) => a.day.localeCompare(b.day));
   const withAmount = [...live].reverse().find(r => r.amount != null), timer = [...live].reverse().find(r => r.started_at);
   const pct = goal.unit === '%';
@@ -84,4 +87,28 @@ export function occurrenceRecordOp(repeat: TuRepeat, occurrence: TuOccurrence | 
 /** task.set extra: the goal (or none) chosen in the edit sheet; 진행률 is the 100 '%' goal. */
 export function taskGoalOp(task: TuTask, goal: Goal | null): TuOp {
   return { ...head(task.id), kind: 'task.set', group: 'extra', base: task.seq, value: { own_values: nextGoal(task.own_values, goal) } } as TuOp;
+}
+/**
+ * 진행률 (a '%' goal, or an older task with a percent and no goal) keeps the commands it had (V11-1): the day's percent
+ * through record.put, and the end through task.set done. A reopen keeps the percent (완료 풀기, 숫자 그대로).
+ */
+export function taskPercentOps(task: TuTask, view: RecordView, result: RecordResult, day: string): TuOp[] {
+  const ops: TuOp[] = [];
+  if (result.amount !== view.amount || (result.done && !view.done && result.amount === 100))
+    ops.push({ ...head(task.id), kind: 'record.put', base: task.seq, day, percent: result.amount } as TuOp);
+  if (result.done !== view.done) ops.push({ ...head(task.id), kind: 'task.set', group: 'done', base: task.seq,
+    value: { status: result.done ? 'done' : 'open', percent: result.amount, done_on: result.done ? day : null } } as TuOp);
+  return ops;
+}
+/** The line shown in the record sheet: the latest earlier days with a number (a repeat-less task counts on). */
+export function recordHistory(records: readonly TuDayRecord[], today: string, unit: string): string | null {
+  const earlier = records.filter(r => !r.deleted_at && r.day < today && r.amount != null).sort((a, b) => b.day.localeCompare(a.day)).slice(0, 2);
+  return earlier.length ? earlier.map(r => Number(r.day.slice(5, 7)) + '/' + Number(r.day.slice(8)) + ' ' + r.amount + unit).join(' · ') : null;
+}
+/** Back to 체크: the percent a goal or 진행률 left goes back to the plain one (0 open, 100 done), or the line would still read as 진행률. */
+export function checkOps(task: TuTask, mode: 'check' | 'pct' | 'goal'): TuOp[] {
+  if (mode !== 'check' || task.status === 'skipped') return [];
+  const percent = task.status === 'done' ? 100 : 0;
+  return task.percent === percent ? [] : [{ ...head(task.id), kind: 'task.set', group: 'done', base: task.seq,
+    value: { status: task.status, percent, done_on: task.status === 'done' ? task.done_on ?? null : null } } as TuOp];
 }

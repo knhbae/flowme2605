@@ -43,13 +43,15 @@ const icons={
   cont:svg(<><path d="M5 6v6a4 4 0 0 0 4 4h9"/><path d="M15 12.5l3.5 3.5-3.5 3.5"/></>),
   trash:svg(<><path className={v4.f} d="M6.5 7l1 13h9l1-13z"/><path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13"/></>),
 };
-export function LineMenuV4({task,choose,when,close,imported=false,today,nextWeek,dayLabel,continuable=false,anchor=null,pastNote}:{
+export function LineMenuV4({task,choose,when,close,imported=false,today,nextWeek,dayLabel,continuable=false,anchor=null,pastNote,recordRow}:{
   task:TuTask;choose:(action:MenuAction|'done'|'below'|'detail'|'continue')=>void;when:(quick:QuickWhen)=>void;close:()=>void;imported?:boolean;
   today:string;nextWeek:string;dayLabel:string;continuable?:boolean;
   /** V12-3: opened from the past view: a note and a link to 밀린 일 instead of the date row. */
   pastNote?:()=>void;
   /** Wide screens (V10-9): the row the menu belongs to; the menu opens right under it, inside its column. */
   anchor?:Element|null;
+  /** 기록 종류 v3: "여기까지 하고 끝내기 (3/8잔)" for a goal or 진행률 task not ended (loaded with the record parts). */
+  recordRow?:React.ReactNode;
 }){
   // Two levels: the first holds the date row and the four frequent actions, 더 보기 holds the rest with 지우기 last.
   const [more,setMore]=useState(false);
@@ -91,7 +93,7 @@ export function LineMenuV4({task,choose,when,close,imported=false,today,nextWeek
           <button type="button" key={key} aria-pressed={key==='pick'?undefined:on} onClick={()=>when(key)}>{label}</button>)}</div></>}
       <div className={v4.tiles}>
         {tile('done',done?'끝냄 취소':'끝냄',icons.done,{pressed:done})}
-        {tile('progress','진행률',icons.progress)}
+        {tile('progress','기록 바꾸기',icons.progress)}
         {tile('memo',task.memo?'메모 고치기':'메모',icons.memo)}
         {/* calendar-v1 K2: a past day's write line already adds below, so its … menu leaves this out. */}
         {!pastNote && tile('below','아래에 할 일 추가',icons.below)}
@@ -99,6 +101,7 @@ export function LineMenuV4({task,choose,when,close,imported=false,today,nextWeek
       {/* V11-3: at 1~99% on today or an earlier day, stop here and continue on another day. */}
       {continuable&&<button type="button" className={v4.detailRow} data-v4-continue="" onClick={()=>choose('continue')}><span className={v4.ti}>{icons.cont}</span>
         <span>오늘은 여기까지, 이어 하기</span><span className={v4.sub}>{task.percent}%까지</span></button>}
+      {recordRow}
       <button type="button" className={v4.moreRow} onClick={()=>setMore(true)}><span>더 보기 ›</span><span className={v4.sub}>하위 할 일, 알림, 복사, 지우기 …</span></button>
     </>:<>
       <div className={v4.menuBack}><button type="button" onClick={()=>setMore(false)}>‹ 뒤로</button><b>더 보기</b><span>{task.title}</span></div>

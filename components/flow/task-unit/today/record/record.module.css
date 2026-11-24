@@ -49,3 +49,14 @@
 .unitChips button { min-width: 44px; padding: 0 10px; }
 .recordRow { display: grid; gap: 6px; }
 .recordRow button { min-height: 44px; border: 0; border-radius: 10px; font: inherit; font-weight: 700; }
+.scrim { position: fixed; inset: 0; z-index: 30; display: grid; align-items: end; background: rgb(0 0 0 / .35); }
+.panel { max-height: 85dvh; overflow: auto; border-radius: 16px 16px 0 0; background: var(--v4-bg, #fff); padding-bottom: env(safe-area-inset-bottom); }
+@media (min-width: 700px) { .scrim { align-items: center; justify-items: center; } .panel { width: min(440px, 92vw); border-radius: 16px; } }
+/* On a today line the ring sits in the 38px first column, the same size as the plain circle. */
+.ringHost { display: contents; }
+.ringHost > .ring { min-width: 38px; width: 38px; min-height: 42px; }
+.ring:disabled { cursor: default; opacity: .5; }
+/* 여기까지: ended, but the title is not struck through. */
+.partTitle.partTitle.partTitle { text-decoration: none; }
+.suggestHost { display: inline-flex; margin-inline-start: 6px; }
+.suggestHost > .chip { font-size: 12.5px; }

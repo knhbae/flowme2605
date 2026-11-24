@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { isTuOp } from '../../../../../lib/flow/task-unit/model/wire';
 import type { TuDayRecord, TuOccurrence, TuRepeat, TuTask } from '../../../../../lib/flow/task-unit/model/types';
-import { durationMinutes, occurrenceRecordOp, occurrenceView, taskGoalOp, taskRecordOp, taskView } from './record-model';
+import { checkOps, durationMinutes, legacyPercent, occurrenceRecordOp, occurrenceView, recordHistory, taskGoalOp, taskPercentOps, taskRecordOp, taskView } from './record-model';
 
 const task = (own: unknown, extra: Partial<TuTask> = {}) => ({ id: 'task-00000000-0000-4000-8000-000000000001', seq: 4, status: 'open', percent: 0,
   own_values: own, title: '물 마시기', ...extra }) as unknown as TuTask;
@@ -48,4 +48,23 @@ test('what the person does becomes record.put / occ.put / task.set extra the wir
   const goal = taskGoalOp(task({ duration: '30분' }), { target: 8, unit: '잔' }) as Record<string, unknown>;
   assert.deepEqual(goal.value, { own_values: { duration: '30분', goal: { target: 8, unit: '잔' } } });
   for (const op of [plus, part, full, reopen, start, stop, occ, goal]) assert.ok(isTuOp(op), JSON.stringify(op));
+});
+
+test('진행률 keeps its percent and done commands; 체크 clears the percent a goal left; older percents read as 진행률', () => {
+  const report = task(null, { percent: 40 });
+  const view = taskView(report, [], '2026-11-24');
+  assert.deepEqual([view.mode, view.amount], ['pct', 40], 'an older task with 40% and no goal is 진행률');
+  assert.equal(legacyPercent({ percent: 100, status: 'done' } as TuTask), false, 'a plain done task (100) stays a check');
+  const set = taskPercentOps(report, view, { amount: 60, done: false }, '2026-11-24') as Record<string, unknown>[];
+  assert.deepEqual(set.map(o => [o.kind, o.percent]), [['record.put', 60]]);
+  const fill = taskPercentOps(report, view, { amount: 100, done: true }, '2026-11-24') as Record<string, unknown>[];
+  assert.deepEqual(fill.map(o => o.kind), ['record.put', 'task.set']);
+  const reopen = taskPercentOps(task(null, { percent: 100, status: 'done' }), { ...view, amount: 100, done: true }, { amount: 100, done: false }, '2026-11-24') as Record<string, unknown>[];
+  assert.deepEqual(reopen.map(o => [o.kind, (o.value as Record<string, unknown>)?.status, (o.value as Record<string, unknown>)?.percent]), [['task.set', 'open', 100]],
+    '완료 풀기 keeps the number');
+  const water = task({ goal: { target: 8, unit: '잔' } }, { percent: 37 });
+  assert.deepEqual(checkOps(water, 'check').map(o => (o as { value: unknown }).value), [{ status: 'open', percent: 0, done_on: null }]);
+  assert.deepEqual(checkOps(water, 'goal'), []);
+  assert.equal(recordHistory([record('2026-11-22', 5), record('2026-11-23', 6), record('2026-11-24', 2)], '2026-11-24', '잔'), '11/23 6잔 · 11/22 5잔');
+  for (const op of [...set, ...fill, ...reopen, ...checkOps(water, 'check')]) assert.ok(isTuOp(op), JSON.stringify(op));
 });
