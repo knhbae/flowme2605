@@ -69,8 +69,10 @@ const guideSeen = () => { try { return localStorage.getItem(GUIDE_KEY) === 'seen
  * The line and the buttons a tap between lines brings, for the day list under `root`. `writeNoFolder(day, anchor)` opens
  * the day's no-folder write line (V4Days.write).
  */
-export function WriteAnywhere({ store, root, writeNoFolder, onWrite }: {
+export function WriteAnywhere({ store, root, writeNoFolder, writeInFolder, onWrite }: {
   store: TuStore; root: () => HTMLElement | null; writeNoFolder: (day: string, anchor: HTMLElement | null) => void;
+  /** A folder's own write line, its box shown while it is written (V4Days.writeIn): where the task shows once saved. */
+  writeInFolder: (day: string, folder: string) => void;
   /** A write started from a gap (the first-time guide closes once that writing ends). */
   onWrite?: () => void;
 }) {
@@ -89,18 +91,16 @@ export function WriteAnywhere({ store, root, writeNoFolder, onWrite }: {
   const dayOf = (el: Element | null) => el?.closest<HTMLElement>('section[data-tu-day]')?.dataset.tuDay ?? null;
   const go = (run: () => void) => { hide(); onWrite?.(); run(); };
   /**
-   * 폴더 없이 할 일: the day's own no-folder write line (§11-3 "V4Days write와 같은 길"). It opens after the folder boxes; opening a
-   * line under the last no-folder task instead (Gemini review P2-8) lost the line's 날짜 → 오늘 tag (line21), so that waits
-   * for the orchestrator's call on where the write line sits.
+   * 폴더 없이 할 일: the day's own no-folder write line (§11-3 "V4Days write와 같은 길"), which sits at the end of the day's
+   * no-folder tasks, before the folder boxes — where the task shows once saved (총괄 11/25 on Gemini review P2-8).
    */
   function noFolder(day: string) {
     writeNoFolder('day/' + day, null);
     snack({ text: '폴더 없이 써요' });
   }
-  /** A line in `folder` with no task of it to write under (only repeats, or the start line's recent folder). */
+  /** A line in `folder` with no task of it to write under (only repeats, or the start line's recent folder): its own line. */
   function folderLine(folder: string, day: string) {
-    pendingFolder.id = folder; pendingFolder.created = false; pendingFolder.opId = ''; pendingFolder.at = Date.now();
-    writeNoFolder('day/' + day, null);
+    writeInFolder('day/' + day, folder);
   }
   /** [새 폴더]: the name field, mounted and focused inside this tap (the phone keyboard); no timer while it is written. */
   function toNewFolder(day: string) {
@@ -256,8 +256,9 @@ export function WriteAnywhere({ store, root, writeNoFolder, onWrite }: {
         <button type="button" key={c.label} className={i === 0 ? s.pri : undefined} data-wa-choice={i} onClick={c.run}>{c.label}</button>)}</div>}
       {pop.newFolder && <NewFolder store={store} day={pop.newFolder.day} done={(folder, created, opId) => {
         hide(); onWrite?.();
-        pendingFolder.id = folder; pendingFolder.created = created; pendingFolder.opId = opId; pendingFolder.at = Date.now();
-        writeNoFolder('day/' + pop.newFolder!.day, null);
+        // The new folder's own line, in its box (where its first task shows); left empty, the folder goes again (LineV21).
+        if (created) { pendingFolder.id = folder; pendingFolder.created = true; pendingFolder.opId = opId; pendingFolder.at = Date.now(); }
+        writeInFolder('day/' + pop.newFolder!.day, folder);
       }} />}
     </div>
   </div>, document.body);
