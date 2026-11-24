@@ -1,0 +1,51 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { isTuOp } from '../../../../../lib/flow/task-unit/model/wire';
+import type { TuDayRecord, TuOccurrence, TuRepeat, TuTask } from '../../../../../lib/flow/task-unit/model/types';
+import { durationMinutes, occurrenceRecordOp, occurrenceView, taskGoalOp, taskRecordOp, taskView } from './record-model';
+
+const task = (own: unknown, extra: Partial<TuTask> = {}) => ({ id: 'task-00000000-0000-4000-8000-000000000001', seq: 4, status: 'open', percent: 0,
+  own_values: own, title: '물 마시기', ...extra }) as unknown as TuTask;
+const record = (day: string, amount: number | null, started_at: string | null = null) => ({ task_id: 't', day, amount, started_at, deleted_at: null }) as unknown as TuDayRecord;
+const repeat = { id: 'repeat-00000000-0000-4000-8000-000000000002', goal: { target: 3, unit: '회' } } as unknown as TuRepeat;
+
+test('기록 종류: a task and an occurrence read as the record view', () => {
+  assert.equal(taskView(task(null), [], '2026-11-24').mode, 'check');
+  const water = taskView(task({ goal: { target: 8, unit: '잔' } }), [record('2026-11-23', 5), record('2026-11-24', 3)], '2026-11-24');
+  assert.deepEqual([water.mode, water.amount, water.goal], ['goal', 3, { target: 8, unit: '잔' }]);
+  const carried = taskView(task({ goal: { target: 300, unit: '쪽' } }), [record('2026-11-20', 120)], '2026-11-24');
+  assert.equal(carried.amount, 120, 'a one-off task carries its number to its end');
+  const report = taskView(task({ goal: { target: 100, unit: '%' } }, { percent: 40 }), [], '2026-11-24');
+  assert.deepEqual([report.mode, report.amount], ['pct', 40]);
+  const running = taskView(task({ goal: { target: 30, unit: '분' }, duration: '30분' }), [record('2026-11-24', 10, '2026-11-24T03:00:00.000Z')], '2026-11-24');
+  assert.equal(running.timerStartedAt, Date.parse('2026-11-24T03:00:00.000Z'));
+  assert.deepEqual([durationMinutes('30분'), durationMinutes('1시간 30분'), durationMinutes('45'), durationMinutes('오래')], [30, 90, 45, null]);
+  const week = occurrenceView(repeat, { amount: 1, status: 'open', percent: 33 } as unknown as TuOccurrence, 'week');
+  assert.deepEqual([week.period, week.amount, week.goal], ['week', 1, { target: 3, unit: '회' }]);
+});
+
+test('what the person does becomes record.put / occ.put / task.set extra the wire accepts', () => {
+  const water = task({ goal: { target: 8, unit: '잔' } });
+  const view = taskView(water, [record('2026-11-24', 3)], '2026-11-24');
+  const plus = taskRecordOp(water, 4, '2026-11-24', view, { kind: 'add', add: 1 }) as Record<string, unknown>;
+  assert.deepEqual([plus.kind, plus.add, plus.amount, plus.percent], ['record.put', 1, undefined, 50]);
+  const part = taskRecordOp(water, 4, '2026-11-24', view, { kind: 'set', result: { amount: 3, done: true } }) as Record<string, unknown>;
+  assert.deepEqual([part.amount, part.end], [3, 'partial']);
+  const full = taskRecordOp(water, 4, '2026-11-24', view, { kind: 'set', result: { amount: 8, done: true } }) as Record<string, unknown>;
+  assert.deepEqual([full.amount, full.end, full.percent], [8, 'full', 100]);
+  const reopen = taskRecordOp(water, 4, '2026-11-24', { ...view, amount: 8, done: true }, { kind: 'set', result: { amount: 5, done: false } }) as Record<string, unknown>;
+  assert.equal(reopen.end, 'open');
+  const start = taskRecordOp(water, 4, '2026-11-24', view, { kind: 'timer-start', at: '2026-11-24T03:00:00.000Z' }) as Record<string, unknown>;
+  assert.deepEqual(start.started, { from: null, to: '2026-11-24T03:00:00.000Z' });
+  const walkTask = task({ goal: { target: 30, unit: '분' } });
+  const walk = taskView(walkTask, [record('2026-11-24', 10, '2026-11-24T03:00:00.000Z')], '2026-11-24');
+  const stop = taskRecordOp(walkTask, 4, '2026-11-24', walk, { kind: 'timer-stop', from: '2026-11-24T03:00:00.000Z', at: '2026-11-24T03:25:00.000Z' }) as Record<string, unknown>;
+  assert.deepEqual([stop.started, stop.add], [{ from: '2026-11-24T03:00:00.000Z', to: null }, 25]);
+  const occ = occurrenceRecordOp(repeat, { seq: 2, amount: 2, status: 'open', percent: 67 } as unknown as TuOccurrence, '2026-11-23',
+    occurrenceView(repeat, { amount: 2, status: 'open', percent: 67 } as unknown as TuOccurrence, 'week'), { kind: 'add', add: 1 }) as Record<string, unknown>;
+  assert.deepEqual([occ.kind, occ.add, (occ.value as Record<string, unknown>).status, (occ.value as Record<string, unknown>).done_kind], ['occ.put', 1, 'done', 'full'],
+    '이번 주 3/3회 ends the occurrence');
+  const goal = taskGoalOp(task({ duration: '30분' }), { target: 8, unit: '잔' }) as Record<string, unknown>;
+  assert.deepEqual(goal.value, { own_values: { duration: '30분', goal: { target: 8, unit: '잔' } } });
+  for (const op of [plus, part, full, reopen, start, stop, occ, goal]) assert.ok(isTuOp(op), JSON.stringify(op));
+});
