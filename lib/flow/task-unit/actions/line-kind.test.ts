@@ -1,0 +1,85 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { newTaskId } from '../model/ids';
+import { compareOrder } from '../model/sort-key';
+import { TuMemoryBackend } from '../server/memory-backend';
+import { createTuStore, type TuActiveStore } from '../store/create-store';
+import { memoryDatabase } from '../store/idb';
+import { detachTask, detachTo, nestTask, nestedPlace, promotedPlace, taskToMemo } from './commands';
+
+// 줄 쓰기 v2.1: → 하위로 · ← 위로 · 메모 change the line being written; these are the commands that follow when it is left.
+const owner = 'line-kind-synthetic', clock = Date.parse('2026-11-24T03:00:00Z'), today = '2026-11-24';
+const place = { do_unit: 'day' as const, do_date: today, do_time: null, due_date: null, folder_id: null, parent_id: null };
+async function fixture(work: (s: TuActiveStore) => Promise<void>) {
+  const backend = new TuMemoryBackend([owner], () => clock), storage = new Map<string, string>();
+  const s = await createTuStore({ owner, database: memoryDatabase({ durable: true }), autoSync: false, tabs: {}, now: () => clock,
+    open: { exists: true, state: 'moved', epoch: 1, seq: 0, purgeFloor: 0, settings: {}, schemaVersion: 1 },
+    storage: { getItem: k => storage.get(k) ?? null, setItem: (k, v) => { storage.set(k, v); }, removeItem: k => { storage.delete(k); } },
+    transport: async req => backend.handle(owner, req), wait: async () => {} });
+  try { await work(s); } finally { s.close(); }
+}
+const settle = async (s: TuActiveStore) => { await s.flush(); assert.deepEqual(s.getHeld().map(h => h.reason), []); };
+async function task(s: TuActiveStore, title: string, sort_key: string, extra: Partial<typeof place> = {}) {
+  const id = newTaskId(); await s.putTask(id, { ...place, ...extra, title, sort_key }); await settle(s); return id;
+}
+
+test('→ 하위로: a written task becomes the last sub-task of the task above; its date and folder follow the parent', async () => {
+  await fixture(async s => {
+    const folder = 'folder-' + newTaskId().slice(5);
+    await s.putFolder(folder, '집', 'K'); await settle(s);
+    const p = await task(s, '빨래 돌리기', 'J', { folder_id: folder });
+    const first = await task(s, '세제 사기', 'J5');
+    await s.commitOps(nestTask(s, s.getTask(first)!, p, today)); await settle(s);
+    const second = await task(s, '건조대 펴기', 'K', { folder_id: folder });
+    await s.commitOps(nestTask(s, s.getTask(second)!, p, today)); await settle(s);
+    const kids = s.getTasks().filter(t => t.parent_id === p && !t.deleted_at).sort(compareOrder);
+    assert.deepEqual(kids.map(t => t.title), ['세제 사기', '건조대 펴기'], 'in the order they were nested');
+    for (const kid of kids) assert.deepEqual([kid.folder_id, kid.do_unit, kid.do_date], [null, 'none', null]);
+    assert.deepEqual(nestTask(s, s.getTask(first)!, p, today), [], 'already there');
+    assert.throws(() => nestTask(s, s.getTask(p)!, first, today), /하위 할 일이 있는/);
+  });
+});
+
+test('← 위로 · 할 일로: a sub-task line becomes a task right after its parent, on the parent\'s day', async () => {
+  await fixture(async s => {
+    const p = await task(s, '여행 준비', 'J'); const q = await task(s, '다음 일', 'L');
+    const kid = newTaskId(); const np = nestedPlace(s, p)!;
+    await s.putTask(kid, { ...np, title: '여권 확인' }); await settle(s);
+    const promoted = promotedPlace(s, p)!;
+    assert.deepEqual([promoted.parent_id, promoted.do_unit, promoted.do_date], [null, 'day', today]);
+    assert.ok(promoted.sort_key > s.getTask(p)!.sort_key && promoted.sort_key < s.getTask(q)!.sort_key, 'between the parent and the next task');
+    await s.commitOps(detachTask(s, s.getTask(kid)!, today)); await settle(s);
+    const row = s.getTask(kid)!;
+    assert.deepEqual([row.parent_id, row.do_unit, row.do_date], [null, 'day', today]);
+  });
+});
+
+test('메모: the line\'s text joins the memo of the task above as a new memo line, and its own task goes', async () => {
+  await fixture(async s => {
+    const p = await task(s, '빨래 돌리기', 'J');
+    const line = await task(s, '수건은 따로', 'K');
+    await s.commitOps(taskToMemo(s, s.getTask(line), p, '수건은 따로')); await settle(s);
+    assert.equal(s.getTask(p)!.memo, '수건은 따로');
+    assert.ok(!s.getTasks().some(t => t.id === line && !t.deleted_at), 'the line\'s own task is gone');
+    // A line typed but not saved yet: its input is taken with the memo, so no task is made for it.
+    const fresh = newTaskId(), entry = { text: '흰 옷 먼저', caret: 5, base: 0, at: clock, place: { ...place, sort_key: 'K5' } };
+    s.beginEdit(fresh); s.noteInput(fresh, entry, false);
+    await s.commitOps(taskToMemo(s, s.getTask(fresh), p, '흰 옷 먼저'), { id: fresh, entry });
+    s.endEdit(fresh); await settle(s); await new Promise(r => setTimeout(r, 500)); await settle(s);
+    assert.equal(s.getTask(p)!.memo, '수건은 따로\n흰 옷 먼저');
+    assert.equal(s.getTask(fresh), undefined);
+    assert.deepEqual(taskToMemo(s, undefined, p, '   '), [], 'an empty memo line changes nothing');
+  });
+});
+
+test('a sub-task given another day leaves its parent as a task on that day, in the parent\'s folder', async () => {
+  await fixture(async s => {
+    const folder = 'folder-' + newTaskId().slice(5);
+    await s.putFolder(folder, '회사', 'K'); await settle(s);
+    const p = await task(s, '출장 준비', 'J', { folder_id: folder });
+    const kid = newTaskId(); await s.putTask(kid, { ...nestedPlace(s, p)!, title: '보고서 출력' }); await settle(s);
+    await s.commitOps(detachTo(s, s.getTask(kid)!, { do_unit: 'day', do_date: '2026-11-25', do_time: null }, today)); await settle(s);
+    const row = s.getTask(kid)!;
+    assert.deepEqual([row.parent_id, row.folder_id, row.do_unit, row.do_date], [null, folder, 'day', '2026-11-25']);
+  });
+});

@@ -11,6 +11,8 @@ type Options = {
   back: (entry: TuJournalEntry | undefined) => void;
   finish: (entry: TuJournalEntry | undefined) => void;
   limit: () => void;
+  /** 줄 쓰기 v2.1: Enter on the empty line steps out one level first (하위·메모 → 할 일, out of a folder); true when it did. */
+  outward?: () => boolean;
 };
 
 function limitTitles(text: string): string {
@@ -44,7 +46,7 @@ export function createLineInput(options: () => Options) {
   function enter() {
     const el = field.current;
     if (!el || store.readOnly) return;
-    if (!el.value) { options().finish(entry); return; }
+    if (!el.value) { if (options().outward?.()) return; options().finish(entry); return; }
     divide([el.value.slice(0, el.selectionStart), el.value.slice(el.selectionEnd)], 0);
   }
 

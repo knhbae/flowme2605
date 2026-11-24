@@ -8,11 +8,12 @@ import type { TuTask,TuUnit } from '../../../../lib/flow/task-unit/model/types';
 import { fitText } from './auto-height';
 import { newTaskPlace } from '../../../../lib/flow/task-unit/actions/placement';
 import { belowPlan, createdTaskIds, deleteOp, markCreatedDone, insertionKeys, mergePlan, plainForMerge, protectedBelow, splitPlan, splitSiblingPlace } from './split-merge';
-import { TuLine, type LineActions } from './TuLine';
+import { TuLine, type LineActions, type StartKind } from './TuLine';
 import { blankNeedsNewId } from './blank-line';
 
 export type LineGroup = Pick<TuPlace, 'do_date' | 'folder_id' | 'parent_id'> & {do_unit?:TuUnit};
-type Draft = {id: string; after: string; place: TuPlace};
+/** 줄 쓰기 v2.1: `kind` — the line after a memo line starts as a memo line too. */
+type Draft = {id: string; after: string; place: TuPlace; kind?: StartKind};
 export type TuLineListProps = {
   store: TuStore; ids: readonly string[]; place: LineGroup; showBlank?: boolean; focusBlank?: boolean;
   onMenu?: (id: string) => void; onEditing?: (id: string | null) => void; renderAfter?: (id: string) => ReactNode;
@@ -48,9 +49,15 @@ export function TuLineList(props: TuLineListProps) {
   const container = useRef<HTMLDivElement>(null);
   const active = useRef<string | null>(null);
   const belowTarget = useRef<BelowTarget | null>(null);
-  const visible = ids.filter(id => !(showBlank && active.current === tail && id === tail));
+  // 줄 쓰기 v2.1: a sub-task line being written in this (top-level) list keeps the place it was opened at; its sub-task
+  // order key would otherwise move it among the tasks while it is written.
+  const heldDraft = draft && !props.place.parent_id && draft.place.parent_id && active.current === draft.id ? draft.id : null;
+  const visible = ids.filter(id => !(showBlank && active.current === tail && id === tail) && id !== heldDraft);
   if (draft && !visible.includes(draft.id)) {
-    const index = visible.indexOf(draft.after);
+    // 줄 쓰기 v2.1: the line it follows may have just become a sub-task or a memo of the task above (and left this
+    // list); the new line then stays right after that task.
+    let index = visible.indexOf(draft.after);
+    if (index < 0) { const anchor = draft.kind?.parent ?? draft.place.parent_id; if (anchor) index = visible.indexOf(anchor); }
     visible.splice(index < 0 ? visible.length : index + 1, 0, draft.id);
   }
   if (showBlank && !visible.includes(tail)) visible.push(tail);
@@ -111,7 +118,7 @@ export function TuLineList(props: TuLineListProps) {
           setDraft(previous => previous?.id === id ? null : previous);
         }
       },
-      split(id, el, parts, caret, where, entry) {
+      split(id, el, parts, caret, where, entry, nextKind) {
         const state = current.current;
         const group=state.props.place;
         const visibleDay=(!group.do_unit || group.do_unit==='day')?group.do_date:null;
@@ -131,7 +138,7 @@ export function TuLineList(props: TuLineListProps) {
           commit(result.ops, id, entry);
           if (result.blank) {
             if (!following.length && state.props.showBlank) setTail(result.blank.id);
-            setDraft(result.blank);
+            setDraft(nextKind ? {...result.blank, kind: nextKind} : result.blank);
           } else if (result.focusId !== id && !nextPlace.parent_id && (nextPlace.do_date !== group.do_date ||
             nextPlace.folder_id !== group.folder_id)) {
             // A split can finish while the destination day is outside the rendered date window.
@@ -196,8 +203,11 @@ export function TuLineList(props: TuLineListProps) {
   }, [focusBlank]);
   useLayoutEffect(() => () => { if (active.current) store.endEdit(active.current); }, [store]);
 
-  const lines = visible.map(id => <Fragment key={id}>
-      <TuLine id={id} store={store} actions={actions} openMemo={props.memoTaskId === id} />
+  // 줄 쓰기 v2.1: the task right above each line in this list (→ 하위로 and 메모 attach to it).
+  const above = (index: number) => { for (let i = index - 1; i >= 0; i--) { const row = store.getTask(visible[i]); if (row && !row.deleted_at) return row.id; } return null; };
+  const lines = visible.map((id, index) => <Fragment key={id}>
+      <TuLine id={id} store={store} actions={actions} openMemo={props.memoTaskId === id} above={above(index)}
+        startKind={draft?.id === id ? draft.kind : undefined} nested={!!props.place.parent_id} />
       {props.renderAfter?.(id)}
     </Fragment>);
   if (props.beforeBlank) {
