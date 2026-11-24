@@ -2,7 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { isTuOp } from '../../../../../lib/flow/task-unit/model/wire';
 import type { TuDayRecord, TuOccurrence, TuRepeat, TuTask } from '../../../../../lib/flow/task-unit/model/types';
-import { checkOps, durationMinutes, legacyPercent, runningTimer, occurrenceRecordOp, occurrenceView, recordHistory, taskGoalOp, taskPercentOps, taskRecordOp, taskView } from './record-model';
+import { hasTimer } from '../../../../../lib/flow/task-unit/compute/record-kind';
+import { checkOps, durationMinutes, legacyPercent, runningTimer, occurrenceRecordOp, occurrenceView, recordHistory, repeatDuration, taskGoalOp, taskPercentOps, taskRecordOp, taskView } from './record-model';
 
 const task = (own: unknown, extra: Partial<TuTask> = {}) => ({ id: 'task-00000000-0000-4000-8000-000000000001', seq: 4, status: 'open', percent: 0,
   own_values: own, title: '물 마시기', ...extra }) as unknown as TuTask;
@@ -100,4 +101,14 @@ test('Codex int-g: the record sheet sends only its change; the timer adds at mos
   const walk = taskView(walkTask, [record('2026-11-23', 0, '2026-11-23T00:00:00.000Z')], '2026-11-24');
   const long = taskRecordOp(walkTask, 4, '2026-11-23', walk, { kind: 'timer-stop', from: '2026-11-23T00:00:00.000Z', at: '2026-11-24T05:00:00.000Z' }) as Record<string, unknown>;
   assert.equal(long.add, 720, 'a timer left running for 29 hours adds 720 minutes');
+});
+
+test('개발-C 460349eb: a repeat\'s 걸리는 시간 comes from its memo line, so 주 3회 걷기 · 30분 gets the 30분 helper timer', () => {
+  assert.equal(repeatDuration('공원 한 바퀴\n걸리는 시간: 30분'), 30);
+  assert.equal(repeatDuration('걸리는 시간:  1시간 30분  \n다른 줄'), 90);
+  assert.deepEqual([repeatDuration(null), repeatDuration('시간 날 때'), repeatDuration('걸리는 시간: 오래')], [null, null, null]);
+  const walk = { ...repeat, memo: '걸리는 시간: 30분' } as unknown as TuRepeat;
+  const view = occurrenceView(walk, { amount: 1, status: 'open', percent: 33 } as unknown as TuOccurrence, 'week');
+  assert.deepEqual([view.durationMin, hasTimer(view)], [30, true]);
+  assert.equal(occurrenceView(repeat, undefined, 'week').durationMin, null);
 });

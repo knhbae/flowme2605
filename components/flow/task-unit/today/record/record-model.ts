@@ -40,6 +40,13 @@ export function runningTimer(records: readonly TuDayRecord[], today: string): { 
   const held = records.filter(r => !r.deleted_at && r.day <= today && r.started_at).sort((a, b) => a.day.localeCompare(b.day)).at(-1);
   return held?.started_at ? { day: held.day, startedAt: held.started_at } : null;
 }
+/**
+ * A repeat's 걸리는 시간: a repeat row has no field for it, so a plan's 넣기 leaves it as the memo line "걸리는 시간: 30분"
+ * (개발-C 460349eb; the same rule as flow/plan-ops stepDuration, copied so plan-ops stays off the today screen).
+ */
+export function repeatDuration(memo: string | null | undefined): number | null {
+  return durationMinutes(/^걸리는 시간:[ \t]*(\S.*?)[ \t]*$/m.exec(memo ?? '')?.[1]);
+}
 /** A repeat occurrence's record: 날마다 for a daily or weekday repeat, 한 주마다 for a weekly one without days. */
 export function occurrenceView(repeat: TuRepeat, occurrence: TuOccurrence | undefined, unit: 'day' | 'week' | 'month'): RecordView {
   const goal = repeat.goal ?? null, done = occurrence?.status === 'done';
@@ -47,7 +54,7 @@ export function occurrenceView(repeat: TuRepeat, occurrence: TuOccurrence | unde
   if (!goal) return { mode: 'check', goal: null, amount: 0, period, done };
   const pct = goal.unit === '%', part = done && occurrence?.done_kind === 'partial' && occurrence.amount != null;
   return { mode: pct ? 'pct' : 'goal', goal: pct ? null : goal, amount: (pct ? (part ? occurrence?.amount : occurrence?.percent) : occurrence?.amount) ?? 0, period, done,
-    timerStartedAt: ms(occurrence?.started_at) };
+    durationMin: repeatDuration(repeat.memo), timerStartedAt: ms(occurrence?.started_at) };
 }
 
 /**
