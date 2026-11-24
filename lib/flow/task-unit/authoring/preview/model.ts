@@ -155,12 +155,13 @@ export function rangeText(start: string, end: string, kind: PlanKind): string {
 
 const weekdayList = (days: readonly number[]) => [...days].sort((a, b) => a - b).map(weekdayName).join('·');
 
-/** "매주 월·수·금 · 6주", "매일 · 3주", "매주 3회 · 6주" (+ " · 19:30~20:00"). */
+/** "매주 월·수·금 · 6주", "매일 · 3주", "매주 안에 3번 · 6주" (+ " · 19:30~20:00", never on a 매주 안에 task). */
 export function repeatLine(when: PlanWhen, time: ClockInfo | null, picked: readonly number[] | null): string {
   const tm = time?.label ? ' · ' + time.label : '';
   if (when.kind === 'weekly') {
-    const days = picked && picked.length ? picked : null;
-    const head = days ? (days.length === when.count ? '매주 ' + weekdayList(days) : '매주 ' + when.count + '회(' + weekdayList(days) + ')') : '매주 ' + when.count + '회';
+    const days = picked && picked.length ? picked.slice(0, when.count) : null;
+    if (!days) return '매주 안에 ' + when.count + '번 · ' + when.weeks + '주';
+    const head = days.length === when.count ? '매주 ' + weekdayList(days) : '매주 ' + when.count + '회(' + weekdayList(days) + ')';
     return head + ' · ' + when.weeks + '주' + tm;
   }
   if (when.kind === 'repeat') {
@@ -274,6 +275,11 @@ function itemOf(t: ViewTask, phaseIndex: number | null, phaseTitle: string, view
     }
   }
 
+  // v7.8: "주 안에 아무 때나" has no day, so no time of day and no alarm anywhere (preview, table, memo, Notion, .ics).
+  if (perWeek) {
+    time = null;
+    alarms.length = 0;
+  }
   if (dayless && time) {
     notes.unshift('시각: ' + time.label);
     time = null;

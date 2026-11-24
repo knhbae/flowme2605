@@ -94,7 +94,7 @@ test('a plan in order only is laid one a day from today and says so', () => {
   assert.ok(unfold(ics).includes('DTSTART;VALUE=DATE:20261130'));
 });
 
-test('walk3 (주 3회, no days): one 매주 안에 week a week as stored, all-day weekly events, the time in the note', () => {
+test('walk3 (주 3회, no days): one 매주 안에 week a week as stored, all-day weekly events, no time or alarm (v7.8)', () => {
   const m = modelOf('v6-walk3');
   assert.equal(m.occurrences.length, 6);
   assert.ok(m.occurrences.every((o) => o.period));
@@ -104,7 +104,7 @@ test('walk3 (주 3회, no days): one 매주 안에 week a week as stored, all-da
   for (const ev of evs) {
     assert.ok(ev.includes('RRULE:FREQ=WEEKLY;COUNT=2'));
     assert.ok(ev.some((l) => l.startsWith('DTSTART;VALUE=DATE:')));
-    assert.ok(ev.some((l) => /^DESCRIPTION:.*시각: /.test(l)));
+    assert.ok(!ev.some((l) => /시각|VALARM/.test(l)));
   }
   const mg = monthGrid(m, { y: 2026, m: 12 });
   assert.ok(mg.cells.filter((c) => c.inMonth && c.band).length >= 28, 'week bands across December');

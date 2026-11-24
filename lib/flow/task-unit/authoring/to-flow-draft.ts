@@ -101,6 +101,11 @@ function stepFor(t: ViewTask, phase: ViewPhase | null, source: FlowTask | undefi
   let when: FlowStep['when'] = { unit: 'none', offset: 0 };
   let repeat: FlowStep['repeat'] = null;
   const w = t.when;
+  // v7.8: "주 안에 아무 때나" (주 N회 without days) has no day, so it keeps no time of day and no alarm (as preview/model).
+  const weekAny = !!base && w.kind === 'weekly' && !(w.weekdays ?? []).slice(0, w.count).length;
+  if (weekAny) {
+    for (let i = notes.length - 1; i >= 0; i--) if (/^(?:시각|알림): /.test(notes[i])) notes.splice(i, 1);
+  }
   if (base) {
     if (w.kind === 'day') when = { unit: 'day', offset: daysBetween(base, w.date) };
     else if (w.kind === 'range') {
@@ -133,7 +138,10 @@ function stepFor(t: ViewTask, phase: ViewPhase | null, source: FlowTask | undefi
       }
     }
   }
-  if (when.unit !== 'day') {
+  if (weekAny) {
+    if (time) lossy.push(`"${title}": 주 안에 아무 때나라 시각 ${time}과 알림은 넣지 않아요`);
+    time = null;
+  } else if (when.unit !== 'day') {
     if (time) lossy.push(`"${title}": 날짜가 하루가 아니라 시각 ${time}은 설명으로`);
     if (time && !notes.some((n) => n.startsWith('시각:'))) notes.push('시각: ' + timeValue);
     time = null;
