@@ -52,14 +52,45 @@ function measure(day: Element): WaLayout {
   return { lines, folders, headBottom: head?.getBoundingClientRect().bottom };
 }
 
+/**
+ * Gemini web review of the built screens (11/25, 총괄): the line goes halfway between the ink of the rows around the gap
+ * (title glyphs, the 50% chip, a memo — never across them), and the buttons sit under the row below or, with no room,
+ * over the row above: neither row's title is covered. Rows: the date head, the guide, task lines, folder heads.
+ */
+type Row = { inkTop: number; inkBottom: number; boxTop: number; boxBottom: number };
+function rowsOf(day: Element): Row[] {
+  const rows: Row[] = [];
+  const box = (el: Element) => { const r = el.getBoundingClientRect(); return { inkTop: r.top, inkBottom: r.bottom, boxTop: r.top, boxBottom: r.bottom }; };
+  for (const el of day.querySelectorAll(':scope > h2, [data-wa-guide], section[data-tu-folder] [data-tu-folder-target]')) if (el.getClientRects().length) rows.push(box(el));
+  for (const el of day.querySelectorAll<HTMLElement>('[data-tu-line]')) {
+    const field = el.querySelector<HTMLTextAreaElement>('textarea[data-tu-title]');
+    if (!field || field.dataset.tuBlank === 'true' || !el.getClientRects().length) continue;
+    const g = glyphBox(field), r = el.getBoundingClientRect();
+    let inkTop = g.top + 4, inkBottom = g.bottom - 4;
+    for (const part of el.querySelectorAll('[data-record-chip], textarea[aria-label="메모"]')) {
+      const p = part.getBoundingClientRect();
+      if (p.height) { inkTop = Math.min(inkTop, p.top); inkBottom = Math.max(inkBottom, p.bottom); }
+    }
+    rows.push({ inkTop, inkBottom, boxTop: r.top, boxBottom: r.bottom });
+  }
+  return rows.sort((a, b) => a.inkTop - b.inkTop);
+}
+/** Where the line, the buttons below (`top`) and the buttons flipped above (their bottom, `above`) go for a gap at `y`. */
+function gapAt(day: Element, y: number): { line: number; top: number; above: number } {
+  const rows = rowsOf(day), prev = [...rows].reverse().find(r => r.inkBottom <= y), next = rows.find(r => r.inkTop >= y);
+  const line = prev && next ? (prev.inkBottom + next.inkTop) / 2 : prev ? prev.inkBottom + 8 : next ? next.inkTop - 8 : y;
+  return { line, top: (next ? next.boxBottom : line) + 4, above: (prev ? prev.boxTop : line) - 4 };
+}
+
 type Choice = { label: string; run: () => void };
 /**
- * `above`: where it hangs from when there is no room below (a date head's top; else `y`). `anchor`: the date head it
- * belongs to; it follows that head when the list moves (a composition ending elsewhere can shift the list right after).
- * `hold`: the new folder name is being written — no timer, no closing on a scroll. `pin`: its top, clamped on screen.
+ * `line`: the line's y; `top`: the buttons' top below the next row; `above`: their bottom edge over the row before, when
+ * there is no room below. `anchor`: the date head it belongs to; it follows that head when the list moves (a composition
+ * ending elsewhere can shift the list right after), from `anchorAt`. `hold`: the new folder name is being written — no
+ * timer, no closing on a scroll. `pin`: its top, clamped on screen.
  */
-type Pop = { y: number; above?: number; anchor?: HTMLElement; grab?: boolean; hold?: boolean; pin?: number; side: 'above' | 'below';
-  plus?: { label: string; run: () => void }; choices?: Choice[]; newFolder?: { day: string } };
+type Pop = { line: number; top: number; above: number; anchor?: HTMLElement; anchorAt?: number; grab?: boolean; hold?: boolean; pin?: number;
+  side: 'above' | 'below'; plus?: { label: string; run: () => void }; choices?: Choice[]; newFolder?: { day: string } };
 /** The top choices for a day (date head, start line, above everything), opened by V4Days. */
 export const waTop: { open?: (day: string, anchor: HTMLElement) => void } = {};
 export const GUIDE_KEY = 'flowme-write-anywhere-guide/1';
@@ -126,20 +157,22 @@ export function WriteAnywhere({ store, root, writeNoFolder, writeInFolder, onWri
       { label: '폴더 없이 할 일', run: () => go(() => noFolder(day)) },
     ];
   }
-  function topChoices(day: string, dayEl: Element | null): Choice[] {
-    const layout = dayEl ? measure(dayEl) : { lines: [], folders: [] };
-    const first = layout.folders[0], lastOfFirst = first ? [...layout.lines].reverse().find(l => !l.parent && l.folder === first.id)?.id ?? null : null;
-    const out: Choice[] = [{ label: '폴더 없이 할 일', run: () => go(() => noFolder(day)) },
-      { label: '새 폴더', run: () => toNewFolder(day) }];
-    if (first) out.push({ label: title(first.id) + '에 할 일', run: () => go(() => { if (!lastOfFirst || !insertLineBelow(lastOfFirst)) folderLine(first.id, day); }) });
-    else { const recent = recentFolder(); if (recent) out.push({ label: title(recent) + '에 할 일', run: () => go(() => folderLine(recent, day)) }); }
+  /**
+   * The top choices (a date head, above the first line): [폴더 없이 할 일] [새 폴더] only (Gemini 11/25 review, 총괄: the
+   * line there is at the top, so "첫 폴더에 할 일" did not match it). An empty day's start line adds the recent folder (mockup).
+   */
+  function topChoices(day: string, startLine = false): Choice[] {
+    const out: Choice[] = [{ label: '폴더 없이 할 일', run: () => go(() => noFolder(day)) }, { label: '새 폴더', run: () => toNewFolder(day) }];
+    const recent = startLine ? recentFolder() : null;
+    if (recent) out.push({ label: title(recent) + '에 할 일', run: () => go(() => folderLine(recent, day)) });
     return out;
   }
-  function popFor(hit: WaHit, day: string, dayEl: Element): Pop | null {
-    if (hit.kind === 'task') return { y: hit.y, side: 'below', plus: { label: '새 할 일', run: () => go(() => { insertLineBelow(hit.after); }) } };
-    if (hit.kind === 'sub') return { y: hit.y, side: 'below', plus: { label: '하위 할 일', run: () => go(() => { insertLineBelow(hit.after); }) } };
-    if (hit.kind === 'folder-end') return { y: hit.y, side: 'below', choices: folderChoices(hit.folder, hit.after, day) };
-    if (hit.kind === 'top') return { y: hit.y, side: 'below', choices: topChoices(day, dayEl) };
+  function popFor(hit: WaHit, day: string, dayEl: Element, y: number): Pop | null {
+    const at = { ...gapAt(dayEl, y), side: 'below' as const };
+    if (hit.kind === 'task') return { ...at, plus: { label: '새 할 일', run: () => go(() => { insertLineBelow(hit.after); }) } };
+    if (hit.kind === 'sub') return { ...at, plus: { label: '하위 할 일', run: () => go(() => { insertLineBelow(hit.after); }) } };
+    if (hit.kind === 'folder-end') return { ...at, choices: folderChoices(hit.folder, hit.after, day) };
+    if (hit.kind === 'top') return { ...at, choices: topChoices(day) };
     return null;
   }
   useEffect(() => {
@@ -153,7 +186,8 @@ export function WriteAnywhere({ store, root, writeNoFolder, writeInFolder, onWri
       let r = anchor.getBoundingClientRect();
       const top = view?.getBoundingClientRect().top ?? 0;
       if (view && (r.bottom < top + 4 || r.top > window.innerHeight - 4)) { view.scrollTop += r.top - top - 8; r = anchor.getBoundingClientRect(); }
-      show({ y: r.bottom, above: r.top, anchor, grab: true, side: 'below', choices: topChoices(day, dayEl) }, 6000);
+      const at = dayEl && !anchor.hasAttribute('data-wa-start') ? gapAt(dayEl, r.bottom + 1) : { line: r.bottom + 2, top: r.bottom + 4, above: r.top - 4 };
+      show({ ...at, anchor, anchorAt: r.bottom, grab: true, side: 'below', choices: topChoices(day, anchor.hasAttribute('data-wa-start')) }, 6000);
     };
     return () => { waTop.open = undefined; };
   });
@@ -194,9 +228,9 @@ export function WriteAnywhere({ store, root, writeNoFolder, writeInFolder, onWri
       if (!dayEl || !day) return;
       // The finger's own point: a touch click can be moved onto the nearby title (the browser's touch adjustment), which
       // would read a gap tap as a title tap after pointerdown already kept the title from focusing.
-      const hit = waHit(measure(dayEl), e.timeStamp - downAt < 1000 ? downY : e.clientY);
+      const y = e.timeStamp - downAt < 1000 ? downY : e.clientY, hit = waHit(measure(dayEl), y);
       if (!hit || hit.kind === 'title') return;
-      const next = popFor(hit, day, dayEl);
+      const next = popFor(hit, day, dayEl, y);
       if (next) show(next, next.plus ? 4000 : 6000);
     };
     const scrolled = () => {
@@ -205,8 +239,8 @@ export function WriteAnywhere({ store, root, writeNoFolder, writeInFolder, onWri
       if (p.anchor?.isConnected) {
         const r = p.anchor.getBoundingClientRect();
         if (r.bottom < 0 || r.top > window.innerHeight) { hide(); return; }
-        const y = p.side === 'below' ? r.bottom : r.top;
-        if (Math.abs(y - p.y) >= 1) setPop(q => q && { ...q, y, above: r.top });
+        const d = r.bottom - (p.anchorAt ?? r.bottom);
+        if (Math.abs(d) >= 1) setPop(q => q && { ...q, line: q.line + d, top: q.top + d, above: q.above + d, pin: q.pin === undefined ? undefined : q.pin + d, anchorAt: r.bottom });
         return;
       }
       if (Math.abs(el.scrollTop - openTop.current) > 24) hide();
@@ -231,7 +265,7 @@ export function WriteAnywhere({ store, root, writeNoFolder, writeInFolder, onWri
       const r = el.getBoundingClientRect(), top = (vv?.offsetTop ?? 0) + 8, limit = (vv ? vv.offsetTop + vv.height : window.innerHeight) - 8;
       setPop(p => {
         if (!p) return p;
-        if (p.side === 'below' && r.bottom > limit) return { ...p, side: 'above', y: p.above ?? p.y };
+        if (p.side === 'below' && r.bottom > limit) return { ...p, side: 'above' };
         if (p.side === 'above' && r.top < top && p.pin === undefined) return { ...p, pin: top };
         return p;
       });
@@ -247,9 +281,9 @@ export function WriteAnywhere({ store, root, writeNoFolder, writeInFolder, onWri
   }, [pop]);
   if (!pop || typeof document === 'undefined') return null;
   const list = root()?.getBoundingClientRect();
-  const place = pop.pin !== undefined ? { top: pop.pin } : pop.side === 'below' ? { top: pop.y + 3 } : { bottom: window.innerHeight - pop.y + 3 };
+  const place = pop.pin !== undefined ? { top: pop.pin } : pop.side === 'below' ? { top: pop.top } : { bottom: window.innerHeight - pop.above };
   return createPortal(<div className={s.layer} data-wa-pop="">
-    <div className={s.line} style={{ top: pop.y - 1, left: (list?.left ?? 0) + 44, right: Math.max(0, window.innerWidth - (list?.right ?? window.innerWidth)) + 44 }} />
+    <div className={s.line} data-wa-line="" style={{ top: pop.line - 1, left: (list?.left ?? 0) + 44, right: Math.max(0, window.innerWidth - (list?.right ?? window.innerWidth)) + 44 }} />
     <div ref={box} tabIndex={-1} className={s.pop} style={{ ...place, right: Math.max(0, window.innerWidth - (list?.right ?? window.innerWidth)) + 8 }}>
       {pop.plus && <button type="button" className={s.plus} data-wa-plus="" onClick={pop.plus.run}><span aria-hidden="true">+</span>{pop.plus.label}</button>}
       {pop.choices && <div className={s.menu} role="group" aria-label="어디에 쓸까요">{pop.choices.map((c, i) =>
