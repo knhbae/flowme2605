@@ -55,7 +55,7 @@ export function Owned({flow:f,screen,show,send,busy,base,publishing:open}:Props&
       <dt>출처</dt><dd>{SOURCE_KIND_LABEL[credit.kind]}{credit.label&&' · '+credit.label}{credit.url&&' · '+credit.url}</dd>
       <dt>기준일</dt><dd>{data.anchor==='first'?'첫날':'마지막 날'} · {data.steps.length}단계</dd>
       {/* Codex review 11/24 P1: a draft with the plan text and page words shows them, as they will be published. */}
-      {data.planText&&<><dt>계획 글</dt><dd data-flow-publish-plan="" style={{whiteSpace:'pre-wrap'}}>{data.planText}</dd></>}
+      {data.planText&&<><dt>Flow 글</dt><dd data-flow-publish-plan="" style={{whiteSpace:'pre-wrap'}}>{data.planText}</dd></>}
       {data.page&&<><dt>공개 페이지 정보</dt><dd data-flow-publish-page="">{[data.page.check&&'확인 필요 · '+data.page.check,data.page.warn&&'주의 · '+data.page.warn,
         data.page.where&&'확인할 곳 · '+data.page.where,data.page.left&&'남은 확인 · '+data.page.left,data.page.checkedOn&&'확인 날짜 · '+data.page.checkedOn,
         data.page.cover&&'그림 · '+data.page.cover.label].filter(Boolean).map(line=><p key={line as string}>{line}</p>)}</dd></>}</dl>

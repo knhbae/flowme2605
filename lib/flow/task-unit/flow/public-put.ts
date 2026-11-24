@@ -58,7 +58,7 @@ export function parseResume(raw: string | null, id: string, now: number): Public
 
 /** "입학 준비", "입학 준비 2", … : the first name no folder uses yet (the put refuses a name already in use). */
 export function freeFolderName(name: string, taken: (name: string) => boolean): string {
-  const base = name.trim().slice(0, 96) || '가져온 계획';
+  const base = name.trim().slice(0, 96) || '가져온 폴더';
   if (!taken(base)) return base;
   for (let n = 2; n < 100; n++) if (!taken(base + ' ' + n)) return base + ' ' + n;
   return base + ' ' + Date.now().toString(36).slice(-4);

@@ -54,7 +54,7 @@ test('the app puts what the page showed: the same draft 계획 만들기 makes, 
   assert.equal(placed,11);
   assert.equal(await publicPutText({...put,versionId:'fver-11111111-1111-4111-8111-111111111111'}),null,'a published Flow without its text: nothing to put');
   assert.equal(freeFolderName('입학 준비',n=>['입학 준비','입학 준비 2'].includes(n)),'입학 준비 3');
-  assert.equal(freeFolderName('  ',()=>false),'가져온 계획');
+  assert.equal(freeFolderName('  ',()=>false),'가져온 폴더');
 });
 
 test('넣기 before signing in: the same page comes back to 넣기 확인 with the same choices, for 30 minutes',()=>{

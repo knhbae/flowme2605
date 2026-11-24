@@ -132,7 +132,7 @@ function ClassicFlowPage({flow,config,take=false,again=false}:Props){
       {storageError&&<p role="status">{storageError}</p>}
       {/* flow-import-v1: a signed-in preview account goes straight to 내 계획으로 가져오기; the date is asked there by its name. */}
       {view==='read'&&owner&&rememberedPreview(globalThis.localStorage,owner)&&<section data-v12-take="">
-        <button type="button" className="tuTakePrimary" disabled={!today} onClick={openImport}>내 계획으로 가져오기</button>
+        <button type="button" className="tuTakePrimary" disabled={!today} onClick={openImport}>내 폴더로 가져오기</button>
         <p><button type="button" className="tuTakeLink" onClick={()=>setView('scope')}>캘린더나 메모로만 받기</button></p></section>}
       {(view==='read'&&!(owner&&rememberedPreview(globalThis.localStorage,owner))||view==='anchor')&&<section><h2>{view==='anchor'?'기준일':'가져가기'}</h2>
         <label>기준일 <small>나만 보여요</small><input aria-label="기준일" type="date" value={choice.anchor??''} onChange={e=>change({...choice,anchor:e.target.value||null})}/></label>
