@@ -1,8 +1,10 @@
 // today-v4 (preview accounts only): the parts the today screen loads after the preview check, as one chunk (one entry in
-// the shared webpack runtime, which counts toward G-02). TuToday imports this file dynamically only.
+// the shared webpack runtime, which counts toward G-02). Imported dynamically only via v4Part (preview-context.ts).
 export { V4Days } from './V4Days';
 export { PastDays } from './PastDays';
 export { TaskDetail } from './TaskDetail';
+export { ContinueSheet, ContinuedTrace, FolderViewSheet } from './ContinueParts';
+export { OrganizeMode } from '../folders/OrganizeMode';
 // The record parts (ring, chip, sheet) load right after, before the first tap: a weekly goal's ring shown as the plain
 // button while they load lost its first tap (Codex int-g r2 P2).
 if (typeof window !== 'undefined') void import('./record/RecordSlots').catch(() => {});

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { doneText, eulReul, euroRo, folderMoveCount, monthDay, movedFrom, movedText, quickDays, repeatOnDList, slashDay, startsWithTomorrow,
+import { doneText, eulReul, euroRo, folderMoveCount, gwaWa, monthDay, movedFrom, movedText, quickDays, repeatOnDList, slashDay, startsWithTomorrow,
   tomorrowBar, undoTarget, weekendOf, writePrefix } from './today-d4';
 
 test('D4 copy: 을/를 and 으로/로 follow the last sound; dates first', () => {
@@ -19,6 +19,39 @@ test('D4 copy: 을/를 and 으로/로 follow the last sound; dates first', () =>
   assert.equal(monthDay('2026-12-02'), '12월 2일');
   assert.equal(slashDay('2026-11-04'), '11/4');
   assert.equal(writePrefix('2026-12-02'), '12월 2일(수)에');
+});
+
+test('particles for Hangul, digits, and Latin letters (을/를, 으로/로, 과/와)', () => {
+  const cases: [string, '을' | '를', '으로' | '로', '과' | '와'][] = [
+    ['폴더', '를', '로', '와'],
+    ['회사', '를', '로', '와'],
+    ['PPT', '를', '로', '와'],
+    ['회의2', '를', '로', '와'],
+    ['서울', '을', '로', '과'],
+    ['Mom', '을', '으로', '과'],
+    ['1월', '을', '로', '과'],
+    // Digits 0..9: 0 영, 1 일(ㄹ), 2 이, 3 삼, 4 사, 5 오, 6 육, 7 칠(ㄹ), 8 팔(ㄹ), 9 구
+    ['항목0', '을', '으로', '과'],
+    ['항목1', '을', '로', '과'],
+    ['항목3', '을', '으로', '과'],
+    ['항목4', '를', '로', '와'],
+    ['항목5', '를', '로', '와'],
+    ['항목6', '을', '으로', '과'],
+    ['항목7', '을', '로', '과'],
+    ['항목8', '을', '로', '과'],
+    ['항목9', '를', '로', '와'],
+    // Latin L/M/N/R (L·R → ㄹ) vs others
+    ['URL', '을', '로', '과'],
+    ['PR', '을', '로', '과'],
+    ['Plan', '을', '으로', '과'],
+    ['QA', '를', '로', '와'],
+    ['"Mom"', '을', '으로', '과'],
+  ];
+  for (const [word, eul, ro, wa] of cases) {
+    assert.equal(eulReul(word), eul, word + ' 을/를');
+    assert.equal(euroRo(word), ro, word + ' 으로/로');
+    assert.equal(gwaWa(word), wa, word + ' 과/와');
+  }
 });
 
 test('D4 tomorrow bar: one title, a count from two, repeats only → 내일 반복 보기, 이후 N건 when tomorrow is empty', () => {

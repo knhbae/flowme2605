@@ -1,4 +1,4 @@
-import { createContext, useContext } from 'react';
+import { createContext, createElement, lazy, Suspense, useContext, useState, type ComponentProps, type ComponentType, type ReactNode } from 'react';
 /** True only inside the test-account "today-v4" preview. */
 export const PreviewContext = createContext(false);
 export const usePreview = () => useContext(PreviewContext);
@@ -22,3 +22,17 @@ export function snack(s: Snack) { if (typeof window !== 'undefined') window.disp
 /** D: 끝낸 일 보기 (보기·되돌리기 menu). Off: done lines leave the list after a moment; on: they stay in place. */
 export const ShowDoneContext = createContext(false);
 export const useShowDone = () => useContext(ShowDoneContext);
+
+// Shared lazy wrapper for preview-only parts (all bundled into one v4-parts chunk so non-preview first load stays clean).
+// Once loaded, cached parts render synchronously; before load, a non-interactive fallback prevents double-taps.
+type V4Parts = typeof import('./v4-parts');
+let partsCache: V4Parts | null = null;
+let partsLoad: Promise<V4Parts> | null = null;
+const loadParts = () => partsLoad ?? (partsLoad = import('./v4-parts').then(m => (partsCache = m), e => { partsLoad = null; throw e; }));
+export function v4Part<K extends keyof V4Parts>(key: K, fallback: ReactNode = null) {
+  const Part = lazy(() => loadParts().then(m => ({ default: m[key] as ComponentType<object> })));
+  return function V4Part(p: ComponentProps<V4Parts[K]>) {
+    const [Comp] = useState(() => (partsCache ? (partsCache[key] as ComponentType<object>) : null));
+    return Comp ? createElement(Comp, p as object) : createElement(Suspense, { fallback }, createElement(Part, p as object));
+  };
+}

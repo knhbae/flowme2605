@@ -5,7 +5,8 @@ import { checkCommand } from '../actions/commands';
 import { createTuStore } from '../store/create-store';
 import { memoryDatabase } from '../store/idb';
 import { addDays } from './dates';
-import { amountAsOf, canContinue, continueDay, continueDays, continueNote, continueOps, followToday, QUICK_PERCENTS, rowStatus, shouldAskDone, traceNote } from './task-detail';
+import { canContinue, continueNote, followToday, QUICK_PERCENTS, rowStatus, shouldAskDone } from './task-detail';
+import { amountAsOf, continueDay, continueDays, continueOps, traceNote } from './continue-day';
 
 const today = '2028-02-29';
 function testStore() {

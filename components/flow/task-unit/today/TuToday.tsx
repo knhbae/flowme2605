@@ -2,12 +2,11 @@
 import { useMorningArrival } from '../settings/morning-arrival';
 import type { PushCall } from '../settings/push-client';
 import { useWorkspaceTasks } from '../use-workspace-tasks';
-import { Fragment, lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentProps, type ComponentType } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { flushSync } from 'react-dom';
 import { addDays, localToday, startOfWeek } from '../../../../lib/flow/task-unit/compute/dates';
 import { blockKey, buildTaskBlocks, extendWindow, todayWindow } from '../../../../lib/flow/task-unit/compute/today-window';
 import { pastDoneCount } from '../../../../lib/flow/task-unit/compute/today-v4';
-import { continueDay, continuedCommand, traceNote } from '../../../../lib/flow/task-unit/compute/task-detail';
 import { monthDay, repeatOnDList, startsWithTomorrow, undoTarget, writePrefix } from '../../../../lib/flow/task-unit/compute/today-d4';
 import { checkCommand, transferTasks } from '../../../../lib/flow/task-unit/actions/commands';
 import { calendarIndex, getBlock, periodStart, rootCount, shortDayWithWeekday, todayPeriodLabel, type PeriodUnit } from '../../../../lib/flow/task-unit/compute/workspace';
@@ -40,37 +39,14 @@ import { upcomingFlows,pausedFolders,visibleTasks } from '../flows/run-model';
 import { markJump, preserveAnchor, scrollToDay } from './scroll-anchor';
 import { folderHomeDay, opensPastView, sideShown, sideView, type SideView } from '../../../../lib/flow/task-unit/compute/wide-layout';
 import { revealLine } from './reveal';
-import { OPEN_OVERDUE_EVENT, PreviewContext, ShowDoneContext, snack } from './preview-context';
+import { OPEN_OVERDUE_EVENT, PreviewContext, ShowDoneContext, snack, v4Part } from './preview-context';
 import { D4Snackbar, FolderHeadMenu, FolderMoveSheet, SideDayList, TopMenu } from './D4Parts';
 import d4 from './TodayD4.module.css';
 import styles from './TuToday.module.css';
 import v4 from './TuTodayV4.module.css';
 
-// today-v4 (preview accounts only): the day list, 지난 날 보기 and 자세히 render only after the preview check, so they load
-// then; a non-preview account's first load leaves them out (11/24 first-load budget, Codex int-g P2). One chunk for the
-// three keeps the shared webpack runtime (G-02) to one more entry, and one helper for the three wrappers keeps this
-// file's own code small (G-02 counts it too: int-g r3 was 19 B over with three hand-written wrappers).
-const parts = () => import('./v4-parts');
-type Parts = typeof import('./v4-parts');
-function part<K extends 'V4Days' | 'PastDays' | 'TaskDetail'>(key: K) {
-  const Part = lazy(() => parts().then(m => ({ default: m[key] as ComponentType<object> })));
-  return (p: ComponentProps<Parts[K]>) => <Suspense fallback={null}><Part {...(p as object)} /></Suspense>;
-}
-const V4Days = part('V4Days'), PastDays = part('PastDays'), TaskDetail = part('TaskDetail');
-
-/** today-v4 (V11-3): tasks stopped here today and continued on another day: "↪ 제목 · 40%까지 · 이어서 → 11/24". */
-// 이어 하기 (V11-3) leaves "↪ title N%까지 · 이어서 → where" on the day it stopped: a day, or this/next week, a month, a year.
-// 정리 v1 (다른 날 이어 하기): "↪ 제목 · 11/25(수)에 이어서 · 120/300쪽까지" with 되돌리기 while this device can still undo it.
-function ContinuedTrace({entries,go,today,note,undo}:{entries?:readonly {title:string;record:TuDayRecord}[];go:(day:string)=>void;today:string;
-  note:(id:string,record:TuDayRecord)=>string|null;undo:(id:string)=>(()=>void)|null}){
-  const rows=(entries??[]).filter(e=>!e.record.deleted_at && !!e.record.moved_to && !!e.record.moved_unit && e.record.moved_unit!=='none')
-    .map(e=>({...e,text:note(e.record.task_id,e.record)})).filter(e=>!!e.text);
-  const where=(r:TuDayRecord)=>r.moved_unit==='day'?continueDay(r.moved_to!):todayPeriodLabel(r.moved_unit as PeriodUnit,r.moved_to!,today,true);
-  if(!rows.length)return null;
-  return <div className={v4.cont}>{rows.map(e=>{const back=undo(e.record.task_id);return <div key={e.record.task_id} className={v4.contRow} data-v4-continued={e.record.task_id}>
-    <span className={v4.contMark} aria-hidden="true">↪</span><span className={v4.contT}>{e.title} · {where(e.record)}에 이어서</span><span className={v4.contP}>{e.text}</span>
-    {back?<button type="button" data-v4-continued-undo="" onClick={back}>되돌리기</button>:<button type="button" onClick={()=>go(e.record.moved_to!)}>보기 ›</button>}</div>;})}</div>;
-}
+// today-v4 (preview accounts only): the day list, 지난 날 보기, 자세히 and ContinuedTrace live in the shared v4-parts chunk.
+const V4Days = v4Part('V4Days'), PastDays = v4Part('PastDays'), TaskDetail = v4Part('TaskDetail'), ContinuedTrace = v4Part('ContinuedTrace');
 function FlowHints({rows,go}:{rows:ReturnType<typeof upcomingFlows>;go:(target:DailyTarget)=>void}){
   const links=rows.map(row=><button type="button" key={row.folderId} onClick={()=>go(row)}>{row.folderTitle} · 다음: {shortDayWithWeekday(row.day)} {row.title}</button>);
   return rows.length>3?<details><summary>진행 중 {rows.length}개</summary>{links}</details>:<div aria-label="다음 Flow 할 일">{links}</div>;
@@ -323,10 +299,6 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     }
     return map;
   },[tasks,store]);
-  // 정리 v1 (다른 날 이어 하기): the trace's record text, and its 되돌리기 while this device can still undo that command.
-  const traceOf=(id:string,record:TuDayRecord)=>traceNote(record,store.getDayRecords(id),store.getTask(id));
-  const continuedUndo=(id:string)=>{const first=continuedCommand.get(id);
-    return first && store.canUndoCommand({firstOpId:first})?()=>{continuedCommand.drop(id);void store.undo({firstOpId:first});}:null;};
   const fixedDays=useMemo(()=>{
     const days:string[]=[];
     for(let date=range.from;date<=range.to;date=addDays(date,1))days.push(date);
@@ -580,7 +552,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
 
             repeats={repeats} occurrences={occurrences} paused={paused} memoDays={memosByDay} remainingToday={remainingToday} pinned={anchor===unpin?undefined:anchor} temp={temp} dropTemp={setUnpin}
             openDay={date=>{navigate('calendar');setDay(date);}}
-            dayOptions={date=>({history:history.get(date),before:date===today?<>{nextFlows.length>0&&<FlowHints rows={nextFlows} go={go}/>}<ContinuedTrace entries={history.get(date)} go={jump} today={today} note={traceOf} undo={continuedUndo}/></>:null})}/>:
+            dayOptions={date=>({history:history.get(date),before:date===today?<>{nextFlows.length>0&&<FlowHints rows={nextFlows} go={go}/>}<ContinuedTrace store={store} entries={history.get(date)} go={jump} today={today}/></>:null})}/>:
           fixedDays.map(date=><Fragment key={date}>{(['year','month','week'] as const).filter(unit=>periodStart(unit,date)===date).map(unit=>
             <div key={unit}>{render(getBlock(projected,unit,date),{heading:todayPeriodLabel(unit,date,today)})}</div>)}
             {render(getBlock(projected,'day',date),{heading:date===today?shortDayWithWeekday(date)+' · 오늘 · 남은 일 '+remainingToday+'개':shortDayWithWeekday(date),

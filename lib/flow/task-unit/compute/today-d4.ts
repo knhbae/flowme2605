@@ -4,7 +4,7 @@ import { addDays, startOfWeek, weekday } from './dates';
 
 const WEEKDAY = '월화수목금토일';
 
-/** A final Hangul syllable (or digit, read aloud) that has a final consonant. Trailing quotes and punctuation are skipped. */
+/** A final Hangul syllable, digit, or Latin letter (read aloud) that has a final consonant. Trailing quotes and punctuation are skipped. */
 function lastSound(text: string): { batchim: boolean; rieul: boolean } {
   const clean = String(text ?? '').replace(/[\s"'”’)\]}>.,!?…]+$/u, '');
   if (!clean) return { batchim: false, rieul: false };
@@ -18,12 +18,19 @@ function lastSound(text: string): { batchim: boolean; rieul: boolean } {
     const d = ch - 0x30;
     return { batchim: [0, 1, 3, 6, 7, 8].includes(d), rieul: [1, 7, 8].includes(d) };
   }
+  const last = clean[clean.length - 1].toUpperCase();
+  if (last >= 'A' && last <= 'Z') {
+    // L(엘) · M(엠) · N(엔) · R(알) end in a consonant; L · R in ㄹ.
+    return { batchim: 'LMNR'.includes(last), rieul: last === 'L' || last === 'R' };
+  }
   return { batchim: false, rieul: false };
 }
 /** 을/를 after the word. */
 export function eulReul(text: string): '을' | '를' { return lastSound(text).batchim ? '을' : '를'; }
 /** 으로/로 after the word (ㄹ takes 로). */
 export function euroRo(text: string): '으로' | '로' { const s = lastSound(text); return s.batchim && !s.rieul ? '으로' : '로'; }
+/** 과/와 after the word. */
+export function gwaWa(text: string): '과' | '와' { return lastSound(text).batchim ? '과' : '와'; }
 
 /** "11월 30일". */
 export function monthDay(date: string): string { return Number(date.slice(5, 7)) + '월 ' + Number(date.slice(8)) + '일'; }
