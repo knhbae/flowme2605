@@ -22,7 +22,7 @@ import { fitText } from './auto-height';
 import { DateSheet } from './DateSheet';
 import { LineBoard, type BoardItem } from './LineBoard';
 import { isMac, usePhysicalKeyboard } from './keyboard-kind';
-import { lineReturn } from './line-return';
+import { lineReturn, pendingFolder } from './line-return';
 import { TimePanel } from './TimePanel';
 import { FolderPick } from './FolderPick';
 import { suggestTasks, type TaskSuggestion } from '../../../../lib/flow/task-unit/compute/suggest';
@@ -117,6 +117,18 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
   const physical = usePhysicalKeyboard(ctx.board);
   /** 알림 chosen on a line not saved yet: applied once its task exists (when the edit ends). */
   const notifyOff = useRef<boolean | null>(null), [, redraw] = useReducer((n: number) => n + 1, 0);
+  // 원하는 줄에 쓰기 [새 폴더] (11/24): the no-folder line opened for a new folder writes into it; the folder made for it
+  // goes again when this line ends with nothing written (the orchestrator's choice on Gemini's 21:2x check).
+  const madeFolder = useRef<string | null>(null);
+  useEffect(() => {
+    if (!ctx.board || !pendingFolder.id || Date.now() - pendingFolder.at > 3000 || store.getTask(id)) return;
+    const folder = pendingFolder.id, created = pendingFolder.created;
+    pendingFolder.id = '';
+    // changePlace first ends the (empty) line and opens it again in the folder: marking the folder before it would make that
+    // first end delete the folder just made.
+    ctx.changePlace({ ...ctx.place(), folder_id: folder });
+    madeFolder.current = created ? folder : null;
+  }, [ctx.board, id]); // eslint-disable-line react-hooks/exhaustive-deps
   // 자동 완성 (11/24): what is typed in the line, for up to three earlier titles above the board.
   const [query, setQuery] = useState('');
   useEffect(() => {
@@ -338,7 +350,9 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
       return true;
     },
     afterEnd() {
-      const kind = pendingKind(), off = notifyOff.current;
+      const kind = pendingKind(), off = notifyOff.current, made = madeFolder.current, wrote = !!field.current?.value.trim();
+      madeFolder.current = null;
+      if (made && !wrote && !store.getTasks().some(task => !task.deleted_at && task.folder_id === made)) void store.deleteFolder(made, false).catch(() => {});
       reset(); noteMemoLine(id, null);
       notifyOff.current = null;
       if (off !== null) {

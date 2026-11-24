@@ -1,0 +1,30 @@
+/* 원하는 줄에 쓰기 v3.3: the line and the buttons a tap between lines brings; the first-time guide. Today-v4 tokens. */
+.layer { position: fixed; inset: 0; z-index: 40; pointer-events: none; }
+.line { position: fixed; height: 0; border-top: 2px solid var(--v4-acc, #0f766e); }
+.pop { position: fixed; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; pointer-events: auto;
+  filter: drop-shadow(0 4px 10px rgb(0 0 0 / 20%)); max-width: calc(100vw - 16px); outline: none; }
+.plus { display: inline-flex; align-items: center; gap: 6px; min-height: 48px; padding: 0 18px 0 12px; border: 0; border-radius: 999px;
+  background: var(--v4-acc, #0f766e); color: var(--v4-onacc, #fff); font: inherit; font-size: 1rem; font-weight: 700; cursor: pointer; }
+.plus span { font-size: 1.25rem; line-height: 1; }
+.menu { display: flex; flex-direction: column; gap: 6px; min-width: 12.5rem; padding: 6px; border: 1px solid var(--v4-line, #eceeed);
+  border-radius: 16px; background: var(--v4-bg, #fff); }
+.menu button { min-height: 48px; padding: 0 14px; border: 0; border-radius: 12px; background: var(--v4-field, #f1f4f3);
+  color: var(--v4-ink, #131716); font: inherit; font-size: 1rem; font-weight: 600; text-align: start; cursor: pointer; word-break: keep-all; }
+.menu .pri { background: var(--v4-acc, #0f766e); color: var(--v4-onacc, #fff); }
+.newFolder { display: flex; gap: 6px; padding: 6px; border: 1px solid var(--v4-line, #eceeed); border-radius: 16px; background: var(--v4-bg, #fff); }
+.newFolder input { min-width: 0; min-height: 44px; padding: 0 10px; border: 1px solid var(--v4-line, #eceeed); border-radius: 10px; font: inherit;
+  background: var(--v4-bg, #fff); color: var(--v4-ink, #131716); }
+.newFolder button { min-height: 44px; padding: 0 14px; border: 0; border-radius: 10px; background: var(--v4-acc, #0f766e);
+  color: var(--v4-onacc, #fff); font: inherit; font-weight: 700; }
+.newFolder button:disabled { opacity: .45; }
+.guide { display: flex; align-items: center; gap: 6px; margin: 4px 0 6px; padding: 4px 4px 4px 12px; border-radius: 12px;
+  background: var(--v4-accbg, #e1f2ee); color: var(--v4-accd, #0a5a53); font-size: .875rem; word-break: keep-all; }
+.guide span { flex: 1; }
+.guide button { flex: none; min-height: 44px; padding: 0 12px; border: 0; border-radius: 10px; background: none; color: inherit; font: inherit; font-weight: 700; }
+.start { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 48px; padding: 0 12px; border: 0; border-radius: 10px;
+  background: none; color: var(--v4-ink3, #97a19e); font: inherit; font-size: 1rem; text-align: start; cursor: pointer; }
+.start span { width: 22px; height: 22px; display: grid; place-items: center; border: 2px dashed var(--v4-cbb, #c2c9c6); border-radius: 50%;
+  font-weight: 700; color: var(--v4-acc, #0f766e); }
+/* Gemini 21:2x: wider bands at folder boundaries (inside the bottom of a folder box) and under a bundle that ends with a memo. */
+.on :global(section[data-tu-folder]) { padding-bottom: 10px; }
+.on :global([data-tu-line]:has(textarea[aria-label="메모"])) { padding-bottom: 8px; }

@@ -15,3 +15,8 @@ export function returnToLine(id: string) {
     field.focus({ preventScroll: true }); field.setSelectionRange(field.value.length, field.value.length); revealLine(field);
   });
 }
+/**
+ * 원하는 줄에 쓰기 [새 폴더] (11/24): the folder the next no-folder write line goes into, and whether it was just made for it
+ * (made and left empty, it goes again: the orchestrator's choice on Gemini's 21:2x check).
+ */
+export const pendingFolder = { id: '', created: false, at: 0 };
