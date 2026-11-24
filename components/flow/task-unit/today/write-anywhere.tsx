@@ -186,7 +186,8 @@ export function WriteAnywhere({ store, root, writeNoFolder, writeInFolder, onWri
       let r = anchor.getBoundingClientRect();
       const top = view?.getBoundingClientRect().top ?? 0;
       if (view && (r.bottom < top + 4 || r.top > window.innerHeight - 4)) { view.scrollTop += r.top - top - 8; r = anchor.getBoundingClientRect(); }
-      const at = dayEl && !anchor.hasAttribute('data-wa-start') ? gapAt(dayEl, r.bottom + 1) : { line: r.bottom + 2, top: r.bottom + 4, above: r.top - 4 };
+      const headBottom = (anchor.closest('h2') ?? anchor).getBoundingClientRect().bottom;
+      const at = dayEl && !anchor.hasAttribute('data-wa-start') ? gapAt(dayEl, headBottom + 1) : { line: r.bottom + 2, top: r.bottom + 4, above: r.top - 4 };
       show({ ...at, anchor, anchorAt: r.bottom, grab: true, side: 'below', choices: topChoices(day, anchor.hasAttribute('data-wa-start')) }, 6000);
     };
     return () => { waTop.open = undefined; };
