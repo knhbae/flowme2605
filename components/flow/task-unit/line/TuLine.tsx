@@ -269,7 +269,7 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
   // 기록 종류 v3 (preview): a task with a goal, or an older one with a percent, shows the ring and the chip (RecordSlots).
   const goalSet = !!row && !!(row.own_values as {goal?: unknown} | null)?.goal;
   const recordLine = preview && !!row && recordTask(row);
-  const mark = <button type="button" aria-label={row?.status === 'done' ? '끝냄 취소' : '끝냄'} aria-pressed={row?.status === 'done'}
+  const mark = <button type="button" aria-label={row?.status === 'done' ? '끝냄 취소' : '끝냄'} aria-pressed={row?.status === 'done'} data-record-wait={recordLine ? 't' + id : undefined}
     className={styles.mark} disabled={!row || store.readOnly} onClick={() => { end(); if (!row) return; const done = row.status !== 'done', title = row.title;
           // today-v4 D: "“X”를 끝냈어요 · 되돌리기" for 5 s (undoing it offers 다시 끝내기).
           void store.setDone(id, done, localToday()).then(() => { if (preview && title.trim()) snack({ text: doneText(title, done), undo: 'last', redoDone: done ? id : undefined }); }); }}>

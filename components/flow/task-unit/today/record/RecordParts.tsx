@@ -63,14 +63,25 @@ export function RecordSheet({ view, title, onSave, onTimer, onClose, history, st
 }) {
   const [draft, setDraft] = useState(view.amount), [asking, setAsking] = useState(false);
   const [overwrite, setOverwrite] = useState<{ part: boolean } | null>(null);
+  // The other device's value already answered ("N%로 바꾸기" or "N% 그대로"): asked once.
+  const [answered, setAnswered] = useState<number | null>(null);
+  const newer = stale !== null && stale !== answered;
   const unit = view.mode === 'pct' ? '%' : view.goal?.unit ?? '', step = stepOf(view), ended = isEnded(shapeOf(view));
   const count = unit && quickOf(view)[0].label === '+1' + unit;
   const save = (part = false, sure = false) => {
-    if (stale !== null && !sure && Math.round(draft) !== stale) { setOverwrite({ part }); return; }
+    if (newer && !sure && Math.round(draft) !== stale) { setOverwrite({ part }); return; }
+    if (sure) setAnswered(stale);
     setOverwrite(null);
     const result = setAmount(view, draft, { part });
     if (result.ask === 'end-100') { setAsking(true); return; }
     onSave(result);
+  };
+  // 100%가 됐어요 · 끝냄으로 할까요?: another device's value that came while it waited is asked first, as in 저장 (Codex
+  // int-g r3 P2: 끝냄 wrote 100 over the 80 saved meanwhile).
+  const confirm = (end: boolean) => {
+    if (newer && stale !== 100) { setAsking(false); setDraft(100); setOverwrite({ part: false }); return; }
+    if (!end) setAsking(false);
+    onSave(end ? { amount: 100, done: true, notice: '100% 끝냈어요' } : { amount: 100, done: false });
   };
   const timerLabel = view.timerStartedAt != null ? (count && view.durationMin ? '■ 멈추고 1' + unit + ' 더하기' : '■ 멈추고 기록')
     : count && view.durationMin ? '▶ ' + view.durationMin + '분 타이머 (걸리는 시간)' : '▶ 시작 (앱을 닫아도 셈)';
@@ -92,11 +103,11 @@ export function RecordSheet({ view, title, onSave, onTimer, onClose, history, st
         ? '타이머는 걸리는 시간을 알려 줄 뿐, 시간은 세지 않아요. 멈추면 1' + unit + '이 더해져요.' : '목표를 채우면 끝냄이 돼요. 넘겨도 계속 기록돼요.'}</p>
     </div>
     {overwrite ? <div className={s.ask} role="alert" data-record-stale=""><p>다른 기기에서 {stale}%로 바뀌었어요. {Math.round(draft)}%로 바꿀까요?</p>
-      <button type="button" onClick={() => { setOverwrite(null); setDraft(stale ?? draft); }}>{stale}% 그대로</button>
+      <button type="button" onClick={() => { setOverwrite(null); setAnswered(stale); setDraft(stale ?? draft); }}>{stale}% 그대로</button>
       <button type="button" className={s.pri} onClick={() => save(overwrite.part, true)}>{Math.round(draft)}%로 바꾸기</button></div>
     : asking ? <div className={s.ask} role="alert"><p>100%가 됐어요. 끝냄으로 할까요?</p>
-      <button type="button" onClick={() => { setAsking(false); onSave({ amount: 100, done: false }); }}>아니요</button>
-      <button type="button" className={s.pri} onClick={() => onSave({ amount: 100, done: true, notice: '100% 끝냈어요' })}>끝냄</button></div>
+      <button type="button" onClick={() => confirm(false)}>아니요</button>
+      <button type="button" className={s.pri} onClick={() => confirm(true)}>끝냄</button></div>
       : <footer>
         {!ended && canEndHere(view, draft) ? <button type="button" data-record-part="" onClick={() => save(true)}>여기까지 끝내기</button>
           : <button type="button" onClick={onClose}>취소</button>}
