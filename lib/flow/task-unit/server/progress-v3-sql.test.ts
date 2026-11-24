@@ -1,7 +1,8 @@
 /**
  * 20261124140000 (기록 종류 v3), static: the migration only adds nullable columns and replaces twelve functions plus six
  * helpers with no grants; every row sender sends the new keys only with values; the guard knows each deployed body; the
- * rollback restores nine deployed bodies verbatim and the three row senders with the new keys always removed; the dry run
+ * rollback restores eight deployed bodies verbatim, the three row senders with the new keys always removed and the backup
+ * function writing the kept columns on rows that have a value (Codex int-g r2); the dry run
  * runs the migration and always rolls back; the SQL limits are the app's (model/goal.ts). Applied, rolled back and
  * re-applied on a local Postgres 17 by D:\flowme-claude-scratch\dev-a-progress\local\run.ps1 (not part of this test).
  */
@@ -113,11 +114,19 @@ test('SQL: the guard knows each deployed body; the migration, its rollback and i
   assert.ok(migration.indexOf(guard)<migration.indexOf('alter table'),'checked before anything changes');
 });
 
-test('SQL: the rollback restores nine deployed bodies verbatim and the three senders with the new keys always removed',()=>{
+test('SQL: the rollback restores eight deployed bodies verbatim, the three senders with the new keys always removed, the backup with the kept columns',()=>{
   for(const [fn,block] of Object.entries(deployed)){
-    if(senders.includes(fn))continue;
+    if(senders.includes(fn)||fn==='tu_backup_document_v1')continue;
     assert.ok(rollback.includes(block),fn+': deployed body and its revoke, verbatim');
   }
+  // Codex int-g r2: after the rollback the columns stay, so a backup made then still carries the numbers and goals (only on
+  // rows that have them, read through to_jsonb so a later column drop does not break it); otherwise the deployed body.
+  const backup=blockIn(rollback,'tu_backup_document_v1');
+  for(const t of ['tu_day_records_v1','tu_repeats_v1','tu_occurrences_v1'])
+    assert.ok(backup.includes("'"+t+"',coalesce((select jsonb_agg((to_jsonb(row_data)-'v3')||row_data.v3 order by"),t);
+  assert.ok(!/\br\.(amount|started_at|done_kind|goal)\b/.test(backup)&&!backup.includes('tu_quiet_'),'no column or helper named');
+  const plainBackup=backup.replace(/\(to_jsonb\(row_data\)-'v3'\)\|\|row_data\.v3/g,'to_jsonb(row_data)').replace(/,\n {8}case when coalesce\(to_jsonb\(r\)[^\n]*(\n {10}else [^\n]*)? end v3/g,'');
+  assert.ok(deployed.tu_backup_document_v1.startsWith(plainBackup),'the deployed body once the kept columns are taken out');
   for(const fn of senders){
     const back=blockIn(rollback,fn);
     assert.ok(back.includes("-array['amount','started_at','done_kind']")&&back.includes("-'goal'"),fn);

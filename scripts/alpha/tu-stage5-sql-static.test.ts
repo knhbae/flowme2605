@@ -56,7 +56,10 @@ test('operator restoration binds only the target owner and the complete fixed ta
   assert.match(restore,/auth\.uid\(\) is distinct from actor[\s\S]*u\.id=actor for key share/);
   assert.doesNotMatch(restore,/\b(?:grant|commit|truncate|delete from|update flowme_private|on conflict|security definer)\b/i);
   assert.match(restore,/restore-target-not-empty[\s\S]*target<>all\(table_names\)[\s\S]*insert into/);
-  assert.match(restore,/tu_keys_internal_v1\(item,fields\)[\s\S]*jsonb_populate_recordset[\s\S]*replace\(rows_in::text,owner_ref,actor::text\)/);
+  // 기록 종류 v3 (20261124140000): the nullable columns a table may or may not have are named once; a row carries them only
+  // where the table has them, and a row that leaves them out restores them as null.
+  assert.ok(restore.includes(`added constant jsonb:='{"tu_day_records_v1":["amount","started_at","done_kind"],"tu_occurrences_v1":["amount","started_at","done_kind"],"tu_repeats_v1":["goal"]}';`));
+  assert.match(restore,/tu_keys_internal_v1\(item,fields,present_fields\)[\s\S]*unnest\(fields\|\|present_fields\)[\s\S]*jsonb_populate_recordset[\s\S]*replace\(rows_in::text,owner_ref,actor::text\)/);
   assert.match(restore,/when unique_violation then raise exception 'restore-identity-conflict'/);
 });
 test('operator round trip compares re-exported headers and rows, allowing v1 on v2 only when both Flow tables are empty',()=>{

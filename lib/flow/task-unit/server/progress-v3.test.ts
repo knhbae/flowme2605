@@ -15,6 +15,8 @@ import { memoryBackupV2 } from './backup-memory';
 import { MemoryMigration } from './migration-memory';
 import { memoryFlow } from './flow-handler';
 import { randomUUID } from 'node:crypto';
+import { decideProgress } from '../model/progress';
+import type { TuRecordOp } from '../model/ops';
 
 const owner = '00000000-0000-4000-8000-000000000001', T0 = Date.UTC(2026, 10, 24, 3), day = '2026-11-24';
 function fixture() {
@@ -88,7 +90,7 @@ test('a timer stopped on two devices records once; a one-off task carries its nu
   const plus = put(cups, f.row(cups).seq, { add: 1 }) as TuOp & { opId: string };
   f.apply(plus);
   f.apply({ kind: 'record.put', id: cups, opId: newOpId(), at: T0, base: f.row(cups).seq, day, percent: 0, undoOf: plus.opId } as TuOp);
-  assert.equal(f.record(cups)?.amount, 0, 'undone: only that +1 comes off (the row stays, another device may have added to it)');
+  assert.equal(f.record(cups), undefined, 'undone with nothing changed since: the record it made goes (Codex int-g r2: field by field, all back)');
 });
 
 test('Codex int-g P1: an add is its own increment — two devices both count, and undoing one takes back only its own', () => {
@@ -131,15 +133,71 @@ test('Codex int-g P1: an add is its own increment — two devices both count, an
   assert.equal(f.apply({ kind: 'stage3.undo', id: repeatId, opId: newOpId(), at: T0 + 3, undoOf: earlier.opId } as TuOp, 'device-a').result, 'applied');
   assert.deepEqual([occ()!.amount, occ()!.status], [1, 'done']);
   assert.equal(f.apply({ kind: 'stage3.undo', id: repeatId, opId: newOpId(), at: T0 + 4, undoOf: later.opId } as TuOp, 'device-b').result, 'applied');
-  assert.deepEqual([occ()!.amount, occ()!.status, occ()!.percent, occ()!.done_on, occ()!.done_kind], [0, 'open', 0, null, null]);
+  assert.ok(occ()!.deleted_at, 'the round device-b made, now as it left it: undoing it removes it (the screen shows 0, open)');
 
-  // The ending sent with an add is only the screen's guess: below the goal it stays open.
-  const three = 'repeat-' + newOpId().slice(3);
-  f.apply({ kind: 'repeat.put', id: three, opId: newOpId(), at: T0, row: { title: '걷기', folder_id: f.folderId, rule: { freq: 'daily' },
-    start_date: day, ends: { kind: 'none' }, goal: { target: 3, unit: '회' } } } as TuOp);
-  f.apply({ kind: 'occ.put', id: three, opId: newOpId(), at: T0, base: 0, day, value: { status: 'done', done_on: day, done_kind: 'full', percent: 100 }, add: 1 } as TuOp);
-  const walked = f.snap().occurrences.find((o) => o.repeat_id === three)!;
-  assert.deepEqual([walked.amount, walked.status, walked.percent, walked.done_kind], [1, 'open', 33, null]);
+  // Every field of a command applies (Codex int-g r2): 0 → 2 with 여기까지 on a 5-times goal stores 2 and done · partial.
+  const five = 'repeat-' + newOpId().slice(3);
+  f.apply({ kind: 'repeat.put', id: five, opId: newOpId(), at: T0, row: { title: '걷기', folder_id: f.folderId, rule: { freq: 'daily' },
+    start_date: day, ends: { kind: 'none' }, goal: { target: 5, unit: '회' } } } as TuOp);
+  const part = { kind: 'occ.put', id: five, opId: newOpId(), at: T0, base: 0, day, value: { status: 'done', done_on: day, done_kind: 'partial', percent: 40 }, add: 2 } as TuOp & { opId: string };
+  assert.equal(f.apply(part, 'device-a').result, 'applied');
+  const walked = () => f.snap().occurrences.find((o) => o.repeat_id === five)!;
+  assert.deepEqual([walked().amount, walked().status, walked().percent, walked().done_kind], [2, 'done', 100, 'partial']);
+  // Another device adds 1 later; undoing the first command takes off its 2 and puts back its ending (nobody changed it since).
+  f.apply({ kind: 'occ.put', id: five, opId: newOpId(), at: T0 + 9, base: walked().seq, day, value: {}, add: 1 } as TuOp, 'device-b');
+  assert.deepEqual([walked().amount, walked().status, walked().done_kind], [3, 'done', 'partial'], '여기까지 stays below the goal');
+  assert.equal(f.apply({ kind: 'stage3.undo', id: five, opId: newOpId(), at: T0 + 10, undoOf: part.opId } as TuOp, 'device-a').result, 'applied');
+  assert.deepEqual([walked().amount, walked().status, walked().percent, walked().done_kind, walked().deleted_at], [1, 'open', 20, null, null], "device-b's 1 stays");
+  // With a newer change elsewhere the add still lands, and that change keeps its ending.
+  f.apply({ kind: 'occ.put', id: five, opId: newOpId(), at: T0 + 20, base: walked().seq, day, value: { status: 'skipped' } } as TuOp, 'device-b');
+  assert.equal(f.apply({ kind: 'occ.put', id: five, opId: newOpId(), at: T0 - 5, base: 0, day, value: { status: 'done', done_kind: 'partial', done_on: day, percent: 40 }, add: 1 } as TuOp, 'device-a').result, 'applied');
+  assert.deepEqual([walked().amount, walked().status], [2, 'skipped']);
+});
+
+test('Codex int-g r2: an undo puts back only what its command changed — a percent-only command (the reading app) leaves the number another device recorded', () => {
+  const f = fixture(), id = f.task('보고서', null);
+  const thirty = put(id, f.row(id).seq, { percent: 30 }) as TuOp & { opId: string };
+  assert.equal(f.apply(thirty, 'device-a').result, 'applied');
+  f.apply({ kind: 'task.set', id, opId: newOpId(), at: T0 + 1, base: f.row(id).seq, group: 'extra', value: { own_values: nextGoal(null, { target: 5, unit: '회' }) } } as TuOp, 'device-b');
+  f.apply({ ...put(id, f.row(id).seq, { add: 1 }), percent: 20, at: T0 + 2 } as TuOp, 'device-b');
+  assert.deepEqual([f.record(id)!.amount, f.row(id).percent], [1, 20]);
+  assert.equal(f.apply({ ...put(id, 0, { undoOf: thirty.opId }), at: T0 + 3 } as TuOp, 'device-a').result, 'applied');
+  assert.deepEqual([f.record(id)!.amount, f.row(id).status, f.row(id).percent], [1, 'open', 20], 'the 1 stays; the 20% device-b left stays');
+  // A number set (8) then an add elsewhere (+1): undoing the set takes off only its change (5 → 8 is +3): 9 → 6.
+  const cups = f.task('물', { target: 10, unit: '잔' });
+  f.apply(put(cups, f.row(cups).seq, { amount: 5 }), 'device-a');
+  const eight = put(cups, f.row(cups).seq, { amount: 8 }) as TuOp & { opId: string };
+  f.apply(eight, 'device-a');
+  f.apply({ ...put(cups, f.row(cups).seq, { add: 1 }), at: T0 + 5 } as TuOp, 'device-b');
+  f.apply({ ...put(cups, 0, { undoOf: eight.opId }), at: T0 + 6 } as TuOp, 'device-a');
+  assert.deepEqual([f.record(cups)!.amount, f.row(cups).percent], [6, 60]);
+  // The same with an ending: 7/8 then the circle (8, full) on device-a, +1 on device-b (9); undoing the circle: 8, still full.
+  const read = f.task('읽기', { target: 8, unit: '쪽' });
+  f.apply(put(read, f.row(read).seq, { amount: 7 }), 'device-a');
+  const circle = put(read, f.row(read).seq, { amount: 8, end: 'full' }) as TuOp & { opId: string };
+  f.apply(circle, 'device-a');
+  f.apply({ ...put(read, f.row(read).seq, { add: 1 }), at: T0 + 7 } as TuOp, 'device-b');
+  f.apply({ ...put(read, 0, { undoOf: circle.opId }), at: T0 + 8 } as TuOp, 'device-a');
+  assert.deepEqual([f.record(read)!.amount, f.row(read).status, f.record(read)!.done_kind], [8, 'done', 'full'], '9 − 1 = 8 still meets the goal');
+});
+
+test('Codex int-g r2: undoing a percent-only command recorded before the migration puts back its ending and percent, never the number', () => {
+  const f = fixture(), id = f.task('물', { target: 8, unit: '잔' });
+  f.apply(put(id, f.row(id).seq, { add: 3 }), 'device-b');
+  const task = f.row(id), rec = f.record(id)!;
+  const legacy = { day, done: { status: 'open' as const, percent: 0, done_on: null }, percent: null, hadRecord: false };
+  const undo = { kind: 'record.put', id, opId: newOpId(), at: T0, base: task.seq, day, percent: 0, undoOf: 'op-before' } as TuRecordOp;
+  const d = decideProgress(task, undo, { s: task.seq + 1, d: 'device-a', t: T0 }, new Date(T0).toISOString(), {
+    getRecord: () => rec, getProgress: () => ({ id, device: 'device-a', effect: legacy }) });
+  assert.equal(d.result, 'applied');
+  const out = d as { record: { amount?: number | null; deleted_at: string | null }; row: { status: string; percent: number } };
+  assert.deepEqual([out.record.amount, out.record.deleted_at, out.row.status, out.row.percent], [3, null, 'open', 0], 'the 3 stays; the row stays');
+});
+
+test('Codex int-g r2: a task add with 여기까지 in one command stores both', () => {
+  const f = fixture(), id = f.task('팔굽혀펴기', { target: 5, unit: '회' });
+  f.apply(put(id, f.row(id).seq, { add: 2, end: 'partial' }));
+  assert.deepEqual([f.record(id)!.amount, f.row(id).status, f.row(id).percent, f.record(id)!.done_kind], [2, 'done', 100, 'partial']);
 });
 
 test('a stopped timer adds at most 12 hours (720분), on a task and on an occurrence; undoing the stop runs the timer again', () => {
@@ -150,7 +208,7 @@ test('a stopped timer adds at most 12 hours (720분), on a task and on an occurr
   f.apply(stop);
   assert.deepEqual([f.record(id)!.amount, f.record(id)!.started_at], [720, null]);
   f.apply({ kind: 'record.put', id, opId: newOpId(), at: T0, base: f.row(id).seq, day, percent: 0, undoOf: stop.opId } as TuOp);
-  assert.deepEqual([f.record(id)!.amount, f.record(id)!.started_at, f.row(id).status], [0, start, 'open']);
+  assert.deepEqual([f.record(id)!.amount, f.record(id)!.started_at, f.row(id).status], [null, start, 'open']);
   const hours = 'repeat-' + newOpId().slice(3);
   f.apply({ kind: 'repeat.put', id: hours, opId: newOpId(), at: T0, row: { title: '독서', folder_id: f.folderId, rule: { freq: 'daily' },
     start_date: day, ends: { kind: 'none' }, goal: { target: 2, unit: '시간' } } } as TuOp);

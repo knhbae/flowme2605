@@ -63,6 +63,11 @@ export function goalPercent(amount: number | null | undefined, goal: TuGoal | nu
 export function meetsGoal(amount: number | null | undefined, goal: TuGoal | null | undefined): boolean {
   return !!goal && goal.unit !== '%' && amount != null && amount >= goal.target;
 }
+/** Equal by value, whatever the key order (rows and groups are built in different orders). */
+export function sameValue(a:unknown,b:unknown):boolean{
+  const c=(x:unknown)=>JSON.stringify(x??null,(_k,v:unknown)=>v&&typeof v==='object'&&!Array.isArray(v)?Object.fromEntries(Object.entries(v).sort(([p],[q])=>p<q?-1:p>q?1:0)):v);
+  return c(a)===c(b);
+}
 /** Adds with two-decimal rounding, kept within 0 … AMOUNT_MAX. */
 export function addAmount(current: number | null | undefined, delta: number): number {
   const sum = Math.round(((current ?? 0) + delta) * 100) / 100;
