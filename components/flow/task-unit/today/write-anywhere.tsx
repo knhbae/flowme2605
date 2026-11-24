@@ -89,12 +89,12 @@ export function WriteAnywhere({ store, root, writeNoFolder, onWrite }: {
   const dayOf = (el: Element | null) => el?.closest<HTMLElement>('section[data-tu-day]')?.dataset.tuDay ?? null;
   const go = (run: () => void) => { hide(); onWrite?.(); run(); };
   /**
-   * 폴더 없이 할 일 (§11-3: the no-folder write line at the top): right under the day's last no-folder task when it has one
-   * (the line is written where it stays), else the day's own write line (Gemini review P2-8).
+   * 폴더 없이 할 일: the day's own no-folder write line (§11-3 "V4Days write와 같은 길"). It opens after the folder boxes; opening a
+   * line under the last no-folder task instead (Gemini review P2-8) lost the line's 날짜 → 오늘 tag (line21), so that waits
+   * for the orchestrator's call on where the write line sits.
    */
-  function noFolder(day: string, dayEl: Element | null) {
-    const last = dayEl ? [...measure(dayEl).lines].reverse().find(l => !l.parent && !l.folder)?.id : undefined;
-    if (!last || !insertLineBelow(last)) writeNoFolder('day/' + day, null);
+  function noFolder(day: string) {
+    writeNoFolder('day/' + day, null);
     snack({ text: '폴더 없이 써요' });
   }
   /** A line in `folder` with no task of it to write under (only repeats, or the start line's recent folder). */
@@ -119,17 +119,17 @@ export function WriteAnywhere({ store, root, writeNoFolder, onWrite }: {
     }
     return best?.id ?? null;
   }
-  function folderChoices(folder: string, after: string | null, day: string, dayEl: Element | null): Choice[] {
+  function folderChoices(folder: string, after: string | null, day: string): Choice[] {
     return [
       { label: title(folder) + '에 할 일', run: () => go(() => { if (!after || !insertLineBelow(after)) folderLine(folder, day); }) },
       { label: '새 폴더', run: () => toNewFolder(day) },
-      { label: '폴더 없이 할 일', run: () => go(() => noFolder(day, dayEl)) },
+      { label: '폴더 없이 할 일', run: () => go(() => noFolder(day)) },
     ];
   }
   function topChoices(day: string, dayEl: Element | null): Choice[] {
     const layout = dayEl ? measure(dayEl) : { lines: [], folders: [] };
     const first = layout.folders[0], lastOfFirst = first ? [...layout.lines].reverse().find(l => !l.parent && l.folder === first.id)?.id ?? null : null;
-    const out: Choice[] = [{ label: '폴더 없이 할 일', run: () => go(() => noFolder(day, dayEl)) },
+    const out: Choice[] = [{ label: '폴더 없이 할 일', run: () => go(() => noFolder(day)) },
       { label: '새 폴더', run: () => toNewFolder(day) }];
     if (first) out.push({ label: title(first.id) + '에 할 일', run: () => go(() => { if (!lastOfFirst || !insertLineBelow(lastOfFirst)) folderLine(first.id, day); }) });
     else { const recent = recentFolder(); if (recent) out.push({ label: title(recent) + '에 할 일', run: () => go(() => folderLine(recent, day)) }); }
@@ -138,7 +138,7 @@ export function WriteAnywhere({ store, root, writeNoFolder, onWrite }: {
   function popFor(hit: WaHit, day: string, dayEl: Element): Pop | null {
     if (hit.kind === 'task') return { y: hit.y, side: 'below', plus: { label: '새 할 일', run: () => go(() => { insertLineBelow(hit.after); }) } };
     if (hit.kind === 'sub') return { y: hit.y, side: 'below', plus: { label: '하위 할 일', run: () => go(() => { insertLineBelow(hit.after); }) } };
-    if (hit.kind === 'folder-end') return { y: hit.y, side: 'below', choices: folderChoices(hit.folder, hit.after, day, dayEl) };
+    if (hit.kind === 'folder-end') return { y: hit.y, side: 'below', choices: folderChoices(hit.folder, hit.after, day) };
     if (hit.kind === 'top') return { y: hit.y, side: 'below', choices: topChoices(day, dayEl) };
     return null;
   }
