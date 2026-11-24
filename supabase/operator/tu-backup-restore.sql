@@ -21,12 +21,17 @@ declare
     ["tu_flows_v1","id source_folder_id current_version_id archived derived_from seq created_at updated_at"],
     ["tu_flow_versions_v1","id flow_id number status title summary anchor steps source author_label ext seq created_at published_at"]
   ]';
+  -- 기록 종류 v3 (20261124140000): nullable columns a table may or may not have. A backup made before that migration has
+  -- none of these keys and restores them as null; one made after it restores them wherever the columns exist (also after
+  -- its rollback, which keeps the columns). The manifest above stays the columns every installation has.
+  added constant jsonb:='{"tu_day_records_v1":["amount","started_at","done_kind"],"tu_occurrences_v1":["amount","started_at","done_kind"],"tu_repeats_v1":["goal"]}';
   flow_tables constant text[]:=array['tu_flows_v1','tu_flow_versions_v1'];
   wire_format text:=doc->>'format'; owner_ref text:=doc->>'ownerRef';
   has_heads boolean:=to_regclass('flowme_private.tu_flows_v1') is not null;
   has_versions boolean:=to_regclass('flowme_private.tu_flow_versions_v1') is not null;
   table_names text[]; spec jsonb; target text; fields text[]; actual_fields text[]; key_fields text[]; columns_sql text;
-  rows_in jsonb; actual jsonb; populated boolean; inserted bigint;
+  rows_in jsonb; actual jsonb; populated boolean; inserted bigint; optional_fields text[]; present_fields text[];
+  added_table text; plain_doc jsonb; plain_actual jsonb;
 begin
   if actor is null or auth.uid() is distinct from actor then raise exception 'restore-owner-mismatch';end if;
   perform 1 from auth.users u where u.id=actor for key share;
@@ -52,7 +57,14 @@ begin
     fields:=string_to_array(spec->>1,' ');
     select array_agg(a.attname::text) into actual_fields from pg_catalog.pg_attribute a
       where a.attrelid=to_regclass(format('flowme_private.%I',target)) and a.attnum>0 and not a.attisdropped;
-    if actual_fields is null or not actual_fields @> (fields||array['owner_id']) or not (fields||array['owner_id']) @> actual_fields
+    select coalesce(array_agg(x),'{}') into optional_fields from jsonb_array_elements_text(coalesce(added->target,'[]')) x;
+    -- The table has every manifest column, and beyond them only the added columns (which it may have or not).
+    present_fields:=coalesce(array(select x from unnest(optional_fields) x where x=any(actual_fields)),'{}');
+    if actual_fields is null or not actual_fields @> (fields||array['owner_id']) or not (fields||present_fields||array['owner_id']) @> actual_fields
+      then raise exception 'restore-schema-mismatch';end if;
+    -- A backup carrying added values needs their columns: restoring it into a table without them would drop them.
+    if exists(select 1 from jsonb_array_elements(case when jsonb_typeof(doc->'tables'->target)='array' then doc->'tables'->target else '[]' end) r(item),
+        unnest(optional_fields) x where item ? x and not x=any(present_fields))
       then raise exception 'restore-schema-mismatch';end if;
     execute format('select exists(select 1 from flowme_private.%I where owner_id=$1)',target) into populated using actor;
     if populated then raise exception 'restore-target-not-empty';end if;
@@ -64,14 +76,15 @@ begin
     rows_in:=doc->'tables'->target;
     if jsonb_typeof(rows_in) is distinct from 'array' then raise exception 'restore-invalid-rows';end if;
     if doc->'counts'->target is distinct from to_jsonb(jsonb_array_length(rows_in)) or exists(
-      select 1 from jsonb_array_elements(rows_in) r(item) where flowme_private.tu_keys_internal_v1(item,fields) is not true
+      select 1 from jsonb_array_elements(rows_in) r(item) where flowme_private.tu_keys_internal_v1(item,fields,present_fields) is not true
         or (item ? 'seq' and (not flowme_private.tu_uint_internal_v1(item->'seq') or item->'seq'>doc->'cursor'))
         or exists(select 1 from unnest(key_fields) k(key_name) where case when key_name='line_index'
           then not flowme_private.tu_uint_internal_v1(item->key_name)
           else jsonb_typeof(item->key_name) is distinct from 'string' or nullif(item->>key_name,'') is null end))
       then raise exception 'restore-invalid-rows';end if;
     if jsonb_array_length(rows_in)=0 then continue;end if;
-    select string_agg(format('%I',name),',' order by ord) into columns_sql from unnest(fields) with ordinality c(name,ord);
+    -- Added columns a row leaves out are restored as null (jsonb_populate_recordset), which is what they held before.
+    select string_agg(format('%I',name),',' order by ord) into columns_sql from unnest(fields||present_fields) with ordinality c(name,ord);
     -- Only identifiers from the fixed manifest enter the statement. The backup supplies bound JSON values.
     execute format('insert into flowme_private.%1$I(owner_id,%2$s) select $1,%2$s from jsonb_populate_recordset(null::flowme_private.%1$I,$2)',
       target,columns_sql) using actor,replace(rows_in::text,owner_ref,actor::text)::jsonb;
@@ -89,7 +102,20 @@ begin
       or actual#>'{tables,tu_flow_versions_v1}' is distinct from '[]'::jsonb then raise exception 'restore-schema-mismatch';end if;
     actual:=actual||jsonb_build_object('format',wire_format,'tables',(actual->'tables')-flow_tables,'counts',(actual->'counts')-flow_tables);
   end if;
-  if (actual-'exportedAt') is distinct from (doc-'exportedAt') then raise exception 'restore-round-trip-mismatch';end if;
+  if (actual-'exportedAt') is distinct from (doc-'exportedAt') then
+    -- After the 기록 종류 v3 rollback the backup function no longer writes the added columns (they stay in the tables,
+    -- restored above but unread): then, and only then, the files are compared without them.
+    plain_doc:=doc-'exportedAt'; plain_actual:=actual-'exportedAt';
+    for added_table in select jsonb_object_keys(added) loop
+      if exists(select 1 from jsonb_array_elements(coalesce(plain_actual->'tables'->added_table,'[]')) r(item),
+          jsonb_array_elements_text(added->added_table) x where item ? x) then raise exception 'restore-round-trip-mismatch';end if;
+      if jsonb_typeof(plain_doc->'tables'->added_table)='array' then
+        plain_doc:=jsonb_set(plain_doc,array['tables',added_table],coalesce((select jsonb_agg(item-array(select jsonb_array_elements_text(added->added_table)) order by ord)
+          from jsonb_array_elements(plain_doc->'tables'->added_table) with ordinality r(item,ord)),'[]'));
+      end if;
+    end loop;
+    if plain_actual is distinct from plain_doc then raise exception 'restore-round-trip-mismatch';end if;
+  end if;
 exception when unique_violation then raise exception 'restore-identity-conflict';
   when data_exception or integrity_constraint_violation then raise exception 'restore-invalid-data';
 end;

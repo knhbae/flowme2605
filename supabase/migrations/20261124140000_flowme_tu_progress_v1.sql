@@ -11,9 +11,11 @@
 -- Functions (the deployed body each replaces, verbatim in the rollback):
 --   tu_operation_before_flow_v1  (20261118135916, renamed in 20261119160300)  record.put takes amount, add, started, end
 --   tu_progress_stage2           (20261118132420)  the record.put rules (add on what the task holds; timer guarded by its
---                                                  start; goal met ends, below opens, 여기까지 stays; percent ≤ 100)
+--                                                  start; goal met ends, below opens, 여기까지 stays; percent ≤ 100; an
+--                                                  add's undo takes back only that add; a timer stop adds ≤ 12 hours)
 --   tu_value_internal_v1         (20261122053322)  own_values.goal
 --   tu_dispatch_stage3           (20261118143816)  occ.put add, startedFrom, amount, started_at, done_kind, the goal rules
+--                                                  (an add's ending is the server's; its stage3.undo takes back only it)
 --   tu_repeat_valid_stage3       (20261118144806)  repeat goal
 --   tu_write_stage3              (20261118135916)  writes the new columns
 --   tu_backup_document_v1        (20261119160300)  the backup file carries the new columns
@@ -28,6 +30,11 @@
 -- before, and checks row keys exactly, so a row is sent without amount/started_at/done_kind/goal while it has none of
 -- them (every row until the new app writes one). The backup file follows the same rule. percent and status stay in step
 -- for the older screens (100 when done, else the number over the goal, at most 100).
+-- Once the new app writes a number, an app from before 기록 종류 (1a40d545 and earlier) rejects the page holding that row
+-- (Codex int-g P1). Deploy order: the app that reads and keeps the new keys without writing them
+-- (claude/dev-a-progress-reader-20261124) first, then this migration, then the app that writes them; going back from the
+-- writing app goes to the reading one. supabase/operator/tu-backup-restore.sql restores backups made before or after this
+-- (and after its rollback, which keeps the columns).
 
 begin;
 set local lock_timeout='2s';
@@ -39,9 +46,9 @@ declare bad text;
 begin
  select string_agg(e.f,', ' order by e.f) into bad from (values
   ('tu_operation_before_flow_v1',array['352461ee41da31b24e9efa37d95c603f','14e085c0d2b96202c526361525d27e49']),
-  ('tu_progress_stage2',array['50fd01e132202e540295db9177391c84','3cdc58c9ad86195eb108b04e019cced0']),
+  ('tu_progress_stage2',array['50fd01e132202e540295db9177391c84','ed64318ed4cd90ee6112b2f10d399170']),
   ('tu_value_internal_v1',array['820de9b30fe120d349663a63629dc32a','982f974ea195e1c25e50c1b8a69f5b44']),
-  ('tu_dispatch_stage3',array['d0fe79034f29189a0e99c971e18333ff','a6f02d82536f3698b40fdbea0d4e7c83']),
+  ('tu_dispatch_stage3',array['d0fe79034f29189a0e99c971e18333ff','c4a5b5a684f152161bf606760bddd00e']),
   ('tu_repeat_valid_stage3',array['39852e01ba7824a9d24a28b43427f956','5d463276ef67768c51de5f43564d0bd8']),
   ('tu_write_stage3',array['65012035b64b5eb5ccc940ed4ba1c1f1','4d0b20b51a33b6ef37cab80fd62402bf']),
   ('tu_backup_document_v1',array['9649a1d573b598a1242360368fe1bc43','39003259cba544674366f5e08a8c9cdc']),
@@ -200,6 +207,8 @@ as $progress$
 -- ends at its goal and opens again below it; 여기까지 (partial) stays; percent is 100 when done, else the number over the
 -- goal (at most 100). A one-off task carries its number: the first record of a day starts from the last one before it.
 -- Ops without these keys (older devices) behave exactly as before.
+-- An add is its own increment (Codex int-g P1): never kept against base, and undoing it takes back only that add (adds from
+-- other devices stay; effect.added), after which the goal decides the ending again. A timer stop adds at most 12 hours.
 declare
   actor uuid:=auth.uid(); tid text:=op->>'id'; n bigint:=(mark->>'s')::bigint;
   day_key date; pct integer; now_ms bigint:=(mark->>'t')::bigint;
@@ -210,6 +219,7 @@ declare
   v3 boolean:=op ?| array['amount','add','started','end'];
   additive boolean:=op ? 'add' and not op ? 'amount' and not op ? 'end';
   live boolean; goal jsonb; amt numeric; started timestamptz; kind text; st text; carried numeric;
+  undo_add boolean:=false; add_value numeric; added numeric; timer_from text;
 begin
   if not flowme_private.tu_uint_internal_v1(op->'percent') or (op->>'percent')::numeric>100
      or op->>'day' is null or not flowme_private.tu_date_internal_v1(op->'day') then raise exception using errcode='TU001',message='shape'; end if;
@@ -227,7 +237,12 @@ begin
   select t.* into task from flowme_private.tu_tasks_v1 t where t.owner_id=actor and t.id=tid;
   if not found then raise exception using errcode='TU001',message='missing'; end if;
   select r.* into rec from flowme_private.tu_day_records_v1 r where r.owner_id=actor and r.task_id=tid and r.day=day_key;
-  if not additive and (((task.groups->'done'->>'s')::bigint>(op->>'base')::bigint and task.groups->'done'->>'d'<>mark->>'d'
+  if op ? 'undoOf' then
+    select o.* into original from flowme_private.tu_ops_v1 o join flowme_private.tu_accounts_v1 a on a.owner_id=o.owner_id and a.epoch=o.epoch
+      where o.owner_id=actor and o.op_id=op->>'undoOf' and o.kind='record.put' and o.entity_id=tid and o.device_id=mark->>'d';
+    undo_add:=coalesce(original.effect ? 'added',false);
+  end if;
+  if not additive and not undo_add and (((task.groups->'done'->>'s')::bigint>(op->>'base')::bigint and task.groups->'done'->>'d'<>mark->>'d'
       and (task.groups->'done'->>'t')::bigint>now_ms)
       or (rec.seq>(op->>'base')::bigint and rec.device_id<>mark->>'d' and rec.at_ms>now_ms)) then return '{"result":"kept-other"}'; end if;
   live:=rec.task_id is not null and rec.deleted_at is null;
@@ -239,24 +254,34 @@ begin
     'done',pg_catalog.jsonb_build_object('status',task.status,'percent',task.percent,'done_on',task.done_on),
     'amount',amt,'started_at',started,'done_kind',kind);
   if op ? 'undoOf' then
-    select o.* into original from flowme_private.tu_ops_v1 o join flowme_private.tu_accounts_v1 a on a.owner_id=o.owner_id and a.epoch=o.epoch
-      where o.owner_id=actor and o.op_id=op->>'undoOf' and o.kind='record.put' and o.entity_id=tid and o.device_id=mark->>'d';
     if original.op_id is null or original.result not in ('applied','revived') or original.effect->>'day' is distinct from op->>'day'
        or original.effect ? 'undone_by' then raise exception using errcode='TU001',message='undo-missing'; end if;
+    update flowme_private.tu_ops_v1 o set effect=o.effect||pg_catalog.jsonb_build_object('undone_by',op->>'opId')
+      where o.owner_id=actor and o.op_id=original.op_id;
+  end if;
+  if op ? 'undoOf' and not undo_add then
     done_values:=original.effect->'done'; pct:=(original.effect->>'percent')::integer;
     amt:=(original.effect->>'amount')::numeric; started:=(original.effect->>'started_at')::timestamptz; kind:=original.effect->>'done_kind';
     tombstone:=not (original.effect->>'hadRecord')::boolean and rec.moved_unit is null and rec.memo is null and rec.do_time is null and rec.done_subtask_ids is null;
-    update flowme_private.tu_ops_v1 o set effect=o.effect||pg_catalog.jsonb_build_object('undone_by',op->>'opId')
-      where o.owner_id=actor and o.op_id=original.op_id;
-  elsif not v3 then
+  elsif not v3 and not undo_add then
     done_values:=pg_catalog.jsonb_build_object('status',case when pct=100 then 'done' else 'open' end,'percent',pct,
       'done_on',case when pct=100 then day_key end);
   else
     goal:=case when pg_catalog.jsonb_typeof(task.own_values->'goal')='object' then task.own_values->'goal' end;
     carried:=coalesce(amt,(select r.amount from flowme_private.tu_day_records_v1 r where r.owner_id=actor and r.task_id=tid
       and r.day<=day_key and r.deleted_at is null and r.amount is not null order by r.day desc limit 1));
-    if op ? 'amount' then amt:=(op->>'amount')::numeric;
-    elsif op ? 'add' then amt:=greatest(0,least(1000000,pg_catalog.round(coalesce(carried,0)+(op->>'add')::numeric,2)));
+    if undo_add then
+      amt:=greatest(0,least(1000000,pg_catalog.round(coalesce(carried,0)-(original.effect->>'added')::numeric,2)));
+      if original.effect ? 'timerFrom' and started is null then started:=(original.effect->>'timerFrom')::timestamptz; end if;
+    elsif op ? 'amount' then amt:=(op->>'amount')::numeric;
+    elsif op ? 'add' then
+      add_value:=(op->>'add')::numeric;
+      if op#>'{started,to}'='null'::jsonb and op#>'{started,from}'<>'null'::jsonb then
+        timer_from:=op#>>'{started,from}';
+        add_value:=least(add_value,case when goal->>'unit'='분' then 720 when goal->>'unit'='시간' then 12 else add_value end);
+      end if;
+      amt:=greatest(0,least(1000000,pg_catalog.round(coalesce(carried,0)+add_value,2)));
+      added:=amt-coalesce(carried,0);
     else amt:=carried; end if;
     if op ? 'started' then started:=(op#>>'{started,to}')::timestamptz; end if;
     if op->>'end'='open' then st:='open';
@@ -264,6 +289,8 @@ begin
     elsif goal is not null and goal->>'unit'<>'%' then
       st:=case when amt is not null and amt>=(goal->>'target')::numeric then 'done'
                when task.status='done' and kind='partial' then 'done' else 'open' end;
+    -- An add without such a goal (or undoing one) leaves the ending as it is.
+    elsif additive or undo_add then st:=task.status;
     else st:=case when pct=100 then 'done' else 'open' end; end if;
     if st<>'done' then kind:=null;
     elsif op->>'end'='full' or (goal is not null and goal->>'unit'<>'%' and amt is not null and amt>=(goal->>'target')::numeric) then kind:='full';
@@ -271,9 +298,13 @@ begin
     else kind:=coalesce(kind,'full'); end if;
     pct:=case when st='done' then 100
               when goal is not null and goal->>'unit'<>'%' and amt is not null then greatest(0,least(100,pg_catalog.floor(amt*100/(goal->>'target')::numeric)))::integer
+              when additive or undo_add then task.percent
               else pct end;
     done_values:=pg_catalog.jsonb_build_object('status',st,'percent',pct,
       'done_on',case when st='done' then coalesce(case when task.status='done' then task.done_on end,day_key) end);
+  end if;
+  if added is not null then
+    prev:=prev||pg_catalog.jsonb_build_object('added',added)||case when timer_from is not null then pg_catalog.jsonb_build_object('timerFrom',timer_from) else '{}'::jsonb end;
   end if;
   revived:=flowme_private.tu_revive_internal_v1(tid,n);
   perform flowme_private.tu_write_internal_v1(tid,done_values,pg_catalog.jsonb_build_object('done',mark),n);
@@ -373,7 +404,7 @@ declare
   actor uuid:=auth.uid(); cmd text:=op->>'kind'; rid text:=op->>'id'; n bigint:=(mark->>'s')::bigint; device text:=mark->>'d';
   required text[]:=array['opId','kind','id','at']; k text; key_id text:=rid; target date; now_day date;
   draft jsonb:=op->'row'; patch jsonb:=op->'value'; old jsonb; fresh jsonb; template jsonb; item jsonb; field text; note text;
-  stamp jsonb:=jsonb_build_object('seq',n,'updated_at',now()); entity jsonb; repeat_defaults jsonb; progress_goal jsonb;
+  stamp jsonb:=jsonb_build_object('seq',n,'updated_at',now()); entity jsonb; repeat_defaults jsonb; progress_goal jsonb; added numeric; add_value numeric;
   entries jsonb:='[]'; entry jsonb; effect jsonb:='[]'; rec flowme_private.tu_ops_v1%rowtype; curr jsonb; back jsonb;
   checklist jsonb; saved jsonb; previous jsonb; path_key text[]; ids jsonb; folder text; linked jsonb; touched_task boolean:=false; text_marks jsonb; text_field text; prior_mark jsonb; incoming_fields integer;
 begin
@@ -421,6 +452,26 @@ begin
         end loop;
         if back#>'{settings,notifications}'='{}'::jsonb and previous#>'{settings,notifications}' is null then back:=back#-'{settings,notifications}';end if;
         entries:=entries||jsonb_build_array(jsonb_build_object('kind','preferences','key','account','row',back));
+        continue;
+      end if;
+      if entry ? 'added' then
+        -- 20261124140000 (Codex int-g P1): undoing an add takes back only that add, so adds from other devices stay; the goal
+        -- (not %) then decides the ending again. A timer the add stopped runs again if nothing has restarted it since.
+        back:=back||jsonb_build_object('amount',greatest(0,least(1000000,round(coalesce((curr->>'amount')::numeric,0)-(entry->>'added')::numeric,2))));
+        if previous<>'null'::jsonb and previous->>'started_at' is not null and saved->>'started_at' is null and curr->>'started_at' is null then
+          back:=back||jsonb_build_object('started_at',previous->'started_at');end if;
+        template:=flowme_private.tu_read_stage3('repeat',curr->>'repeat_id');
+        progress_goal:=case when jsonb_typeof(template->'goal')='object' and template#>>'{goal,unit}'<>'%' then template->'goal' end;
+        if progress_goal is not null then
+          if (back->>'amount')::numeric>=(progress_goal->>'target')::numeric then back:=back||'{"status":"done","done_kind":"full"}'::jsonb;
+          elsif back->>'status'='done' and back->>'done_kind' is distinct from 'partial' then back:=back||'{"status":"open"}'::jsonb;end if;
+          if back->>'status'='done' then
+            back:=back||jsonb_build_object('percent',100,'done_on',coalesce(back->>'done_on',((to_timestamp((mark->>'t')::double precision/1000) at time zone 'Asia/Seoul')::date)::text));
+          elsif back->>'status'='open' then
+            back:=back||jsonb_build_object('done_on',null,'done_kind',null,'percent',greatest(0,least(100,floor((back->>'amount')::numeric*100/(progress_goal->>'target')::numeric)))::integer);
+          end if;
+        end if;
+        entries:=entries||jsonb_build_array(jsonb_build_object('kind',entry->>'kind','key',entry->>'key','row',back));
         continue;
       end if;
       for field in select jsonb_object_keys(saved-array['seq','created_at','updated_at','groups','device_id','at_ms']) loop
@@ -516,6 +567,9 @@ begin
         -- 20261124140000: a timer moves only while the stored start is still startedFrom (two devices stopping it count once).
         if op ? 'startedFrom' and (case when old->>'deleted_at' is null then (old->>'started_at')::timestamptz end) is distinct from (op->>'startedFrom')::timestamptz then
           return '{"result":"kept-other"}';end if;
+        -- 20261124140000 (Codex int-g P1): an add is its own increment. The ending sent with it is only the screen's guess; the
+        -- total and the goal set it below, and the add is never kept against base.
+        if op ? 'add' then patch:=patch-array['status','percent','done_on','done_kind'];end if;
         checklist:=coalesce(template->'checklist','[]');
         -- Current clients send their device-local completion day. Seoul is the fallback for older commands.
         now_day:=(to_timestamp((mark->>'t')::double precision/1000) at time zone 'Asia/Seoul')::date;
@@ -543,7 +597,7 @@ begin
         end loop;
         if old->>'deleted_at' is null and old->>'device_id'<>device and (old->>'seq')::bigint>(op->>'base')::bigint
           and (old->>'at_ms')::bigint>(mark->>'t')::bigint and not(patch ? 'item')
-          and not (op ? 'add' and not patch ?| array['amount','status']) then
+          and not op ? 'add' then
           if incoming_fields=0 then return '{"result":"kept-other"}';end if;
           if exists(select 1 from jsonb_object_keys(patch) as property_name(name)
             where property_name.name not in ('memo','title_snapshot')) then raise exception using errcode='TU001',message='exists'; end if;
@@ -552,7 +606,15 @@ begin
         fresh:=fresh||(patch-'item')||jsonb_build_object('at_ms',(mark->>'t')::bigint,'device_id',device,'deleted_at',null);
         -- 20261124140000: an add lands on what the occurrence holds now; with a goal (not %) it ends at the goal and opens below
         -- it; 여기까지 (partial) stays (lib/flow/task-unit/model/stage3-decision.ts).
-        if op ? 'add' then fresh:=fresh||jsonb_build_object('amount',greatest(0,least(1000000,round(coalesce((fresh->>'amount')::numeric,0)+(op->>'add')::numeric,2))));end if;
+        -- A stopped timer adds at most 12 hours (720분, 12시간). added: what the add put on, for its undo.
+        if op ? 'add' then
+          add_value:=(op->>'add')::numeric;
+          if op->'startedFrom'<>'null'::jsonb and patch->'started_at'='null'::jsonb then
+            add_value:=least(add_value,case when template#>>'{goal,unit}'='분' then 720 when template#>>'{goal,unit}'='시간' then 12 else add_value end);end if;
+          added:=coalesce((fresh->>'amount')::numeric,0);
+          fresh:=fresh||jsonb_build_object('amount',greatest(0,least(1000000,round(added+add_value,2))));
+          added:=(fresh->>'amount')::numeric-added;
+        end if;
         progress_goal:=case when jsonb_typeof(template->'goal')='object' and template#>>'{goal,unit}'<>'%' then template->'goal' end;
         if (op ? 'add' or patch ?| array['amount','started_at','done_kind']) and progress_goal is not null and not patch ? 'status' and fresh->>'amount' is not null then
           if (fresh->>'amount')::numeric>=(progress_goal->>'target')::numeric then fresh:=fresh||'{"status":"done","done_kind":"full"}'::jsonb;
@@ -606,7 +668,8 @@ begin
     old:=flowme_private.tu_read_stage3(entry->>'kind',entry->>'key');
     perform flowme_private.tu_write_stage3(entry->>'kind',(entry->'row')||stamp||jsonb_build_object('seq',n));
     effect:=effect||jsonb_build_array(jsonb_build_object('kind',entry->>'kind','key',entry->>'key','before',old,
-      'after',flowme_private.tu_read_stage3(entry->>'kind',entry->>'key')));
+      'after',flowme_private.tu_read_stage3(entry->>'kind',entry->>'key'))
+      ||case when added is not null and entry->>'kind'='occurrence' then jsonb_build_object('added',added) else '{}'::jsonb end);
     n:=n+1;
   end loop;
   if cmd='stage3.undo' then

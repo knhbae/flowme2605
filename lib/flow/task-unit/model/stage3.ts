@@ -40,7 +40,9 @@ export type OccPatch=Partial<Pick<TuOccurrence,'status'|'percent'|'time'|'done_o
 /**
  * occ.put, 기록 종류 v3 (20261124140000). value.amount sets the number (kept against base like the other fields);
  * add (+1, +10분, a stopped timer) is added to whatever the occurrence holds when it lands, so two devices both count and a
- * resent op (same opId) counts once. startedFrom: value.started_at is written only while the stored started_at is still this
+ * resent op (same opId) counts once. An add is its own increment: the server sets the ending from the total and the goal, so
+ * value.status · percent · done_on · done_kind sent with it are only the screen's guess and are not stored; undoing it takes
+ * back only that add (Codex int-g P1). A stopped timer adds at most 12 hours (720분 · 12시간). startedFrom: value.started_at is written only while the stored started_at is still this
  * (a timer stopped on two devices records once). The server writes percent from amount and the repeat's goal (at most 100).
  */
 export type OccProgress={add?:number;startedFrom?:string|null};
@@ -54,6 +56,7 @@ export type Stage3Tables={repeat:TuRepeat;occurrence:TuOccurrence;dayMemo:TuDayM
 export type S3Kind=keyof Stage3Tables;
 export type S3Row=Stage3Tables[S3Kind];
 export type S3Change={kind:S3Kind;key:string;row:S3Row};
-export type S3Effect={id:string;device:string;entries:{kind:S3Kind;key:string;before:S3Row|null;after:S3Row}[]};
+/** added: what an occ.put add put on the occurrence (after the 0 … 1,000,000 bounds); its undo takes back only that much. */
+export type S3Effect={id:string;device:string;entries:{kind:S3Kind;key:string;before:S3Row|null;after:S3Row;added?:number}[]};
 export const occurrenceKey=(id:string,day:string)=>id+'|'+day;
 export const isStage3=(op:{kind:string}):op is Stage3Op=>/^(repeat\.|occ\.|memo\.|settings\.|stage3\.|trash\.)/.test(op.kind);

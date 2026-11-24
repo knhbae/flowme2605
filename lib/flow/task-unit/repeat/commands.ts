@@ -7,6 +7,7 @@ import type { TuOp } from '../model/ops';
 import type { TuConsumedInput, TuPlace, TuStore } from '../model/store-port';
 import type { TuOccurrence,TuRepeat,TuRepeatDraft,TuRepeatEnd,TuRepeatRule,TuWhen } from '../model/types';
 import { compareOrder,keyBetween,rekey } from '../model/sort-key';
+import { nextGoal, readGoal } from '../model/task-extra';
 import { occurrenceCountThrough, periodOnlyStart, repeatUnit } from './engine';
 
 type OccValue=Extract<TuOp,{kind:'occ.put'}>['value'];
@@ -21,9 +22,10 @@ export function validateRepeatDraft(draft:TuRepeatDraft){
 }
 const head=(id:string)=>({id,opId:newOpId(),at:Date.now()});
 export const occurrenceOf=(store:TuStore,id:string,day:string)=>store.getOccurrences().find(o=>o.repeat_id===id && o.day===day && !o.deleted_at);
+/** 기록 종류 v3 (Codex int-g P1): an edit (이번부터 바꾸기) keeps the repeat's goal; a repeat without one sends none. */
 export function getDraft(repeat:TuRepeat):TuRepeatDraft{
   return {title:repeat.title,folder_id:repeat.folder_id,memo:repeat.memo,time:repeat.time,checklist:repeat.checklist.map(c=>({...c})),
-    rule:repeat.rule,start_date:repeat.start_date,ends:repeat.ends,notify_off:repeat.notify_off};
+    rule:repeat.rule,start_date:repeat.start_date,ends:repeat.ends,notify_off:repeat.notify_off,...(repeat.goal?{goal:{...repeat.goal}}:{})};
 }
 export function remainingEnd(repeat:TuRepeat,day:string):TuRepeatEnd{
   if(repeat.ends.kind!=='count')return repeat.ends;
@@ -35,9 +37,11 @@ export function draftFromLine(store:TuStore,id:string,title:string,place:TuPlace
   const row=store.getTask(id);if(row?.parent_id || place.parent_id)throw new RangeError('상위 할 일에서 반복을 정해 주세요.');
   const start=place.do_date && place.do_date>today?place.do_date:today;
   const children=store.getTasks().filter(t=>t.parent_id===id && !t.deleted_at).sort(compareOrder);
+  // 기록 종류 v3 (Codex int-g P1): a task that becomes a repeat keeps its goal (하루 8잔 → 날마다 8잔).
+  const goal=readGoal(row?.own_values);
   return {title,folder_id:place.folder_id,time:place.do_time??null,memo:row?.memo??null,
     checklist:children.map(t=>({id:t.id,title:t.title})),rule:{freq:'daily'},ends:{kind:'none'},
-    start_date:start,notify_off:row?.notify_off??false};
+    start_date:start,notify_off:row?.notify_off??false,...(goal?{goal}:{})};
 }
 export function createFromLine(store:TuStore,id:string,draft:TuRepeatDraft,input?:TuConsumedInput){
   validateRepeatDraft(draft);
@@ -74,6 +78,16 @@ export function detachOps(store:TuStore,repeat:TuRepeat,day:string,when:TuWhen,o
   const ops:TuOp[]=[{...head(id),kind:'task.put',row:{title:occurrence?.title_snapshot??repeat.title,memo:occurrence?occurrence.memo:repeat.memo,
     folder_id:repeat.folder_id,sort_key,...when}}];
   if(repeat.notify_off)ops.push({...head(id),kind:'task.set',group:'notify',base:0,value:{notify_off:true}});
+  // 기록 종류 v3 (Codex int-g P1): the moved round keeps the repeat's goal and what was recorded on it (the number, how it
+  // ended, a running timer), as that task's record on the round's day (today at the latest: records are kept up to today).
+  const goal=repeat.goal??null;
+  if(goal)ops.push({...head(id),kind:'task.set',group:'extra',base:0,value:{own_values:nextGoal(null,goal)}});
+  if(goal && occurrence && (occurrence.amount!=null || occurrence.started_at || occurrence.done_kind)){
+    const today=localToday(),end=occurrence.status==='done'?(occurrence.done_kind==='partial'?'partial' as const:'full' as const):undefined;
+    ops.push({...head(id),kind:'record.put',base:0,day:day<=today?day:today,percent:occurrence.percent,
+      ...(occurrence.amount!=null?{amount:occurrence.amount}:{}),...(end?{end}:{}),
+      ...(occurrence.started_at?{started:{from:null,to:occurrence.started_at}}:{})});
+  }
   const keys=rekey(repeat.checklist.length);
   for(const [index,item] of repeat.checklist.entries()){
     const child=newTaskId();

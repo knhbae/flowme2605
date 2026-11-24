@@ -3,7 +3,7 @@ import { intervalSchedule,occurrencesBetween } from '../repeat/engine';
 import type { TuDecision,TuDecisionContext } from './conflict';
 import type { S3Change,S3Effect,S3Kind,S3Row,Stage3Op,Stage3Tables,TuDayMemo,TuOccurrence,TuPreferenceRow,TuRepeat,TuRepeatDraft } from './stage3';
 import { occurrenceKey } from './stage3';
-import { addAmount, goalPercent, meetsGoal } from './goal';
+import { addAmount, goalPercent, meetsGoal, timerCap, type TuGoal } from './goal';
 import type { TuJsonObject,TuMark } from './types';
 
 export type Stage3Context={
@@ -15,6 +15,18 @@ const uuid='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const validId=(prefix:string,id:string)=>new RegExp('^'+prefix+'-'+uuid+'$').test(id);
 const same=(a:unknown,b:unknown)=>JSON.stringify(a)===JSON.stringify(b);
 const systemKeys=new Set(['seq','created_at','updated_at','at_ms','device_id','groups']);
+const seoulDay=(t:number)=>new Date(t+9*3600000).toISOString().slice(0,10);
+/**
+ * 기록 종류 v3: an occurrence's ending from its number and the repeat's goal (not %): met ends it (full), below opens it again,
+ * 여기까지 (partial) stays. Used after an add and after undoing one. Without such a goal the ending is left as it is.
+ */
+function endByGoal(row:TuOccurrence,goal:TuGoal|null,t:number){
+  if(!goal || goal.unit==='%' || row.amount==null)return;
+  if(meetsGoal(row.amount,goal)){row.status='done';row.done_kind='full';}
+  else if(row.status==='done' && row.done_kind!=='partial')row.status='open';
+  if(row.status==='done'){row.percent=100;row.done_on=row.done_on??seoulDay(t);}
+  else if(row.status==='open'){row.done_on=null;row.done_kind=null;row.percent=goalPercent(row.amount,goal)!;}
+}
 function undoSettings(before:TuJsonObject,after:TuJsonObject,current:TuJsonObject,optimistic:boolean):TuJsonObject|null{
   const next={...current};
   for(const key of new Set([...Object.keys(before),...Object.keys(after)])){
@@ -42,8 +54,8 @@ function occurrenceTextMarks(prev:TuOccurrence|undefined):TuJsonObject{
 export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisionContext):TuDecision{
   const get=ctx.getS3,changes:S3Change[]=[];
   const write=<K extends S3Kind>(kind:K,key:string,row:Stage3Tables[K])=>changes.push({kind,key,row});
-  const result=():TuDecision=>({result:'applied',s3:changes,s3Effect:{id:op.id,device:mark.d,entries:changes.map(c=>
-    ({kind:c.kind,key:c.key,before:get?.(c.kind,c.key)??null,after:c.row}))}});
+  const result=(added?:number):TuDecision=>({result:'applied',s3:changes,s3Effect:{id:op.id,device:mark.d,entries:changes.map(c=>
+    ({kind:c.kind,key:c.key,before:get?.(c.kind,c.key)??null,after:c.row,...(added!==undefined && c.kind==='occurrence'?{added}:{})}))}});
   const update={seq:mark.s,updated_at:stamp},created={...update,created_at:stamp,deleted_at:null};
   const entity={...created,origin:null,ext:{},delete_batch:null,groups:{change:mark}};
   const reject=(reason:'missing'|'exists'|'date'|'id'|'folder-missing'|'shape'|'undo-missing'|'limit'):TuDecision=>({result:'rejected',reason});
@@ -65,6 +77,15 @@ export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisi
         write('preferences',e.key,{...row,...update,settings});continue;
       }
       if('settings' in current || 'settings' in e.after)return reject('undo-missing');
+      if(e.added!==undefined && e.kind==='occurrence'){
+        // 기록 종류 v3 (Codex int-g P1): undoing an add takes back only that add, so adds from other devices stay; the goal then
+        // decides the ending again. A timer the add stopped runs again if nothing has restarted it since.
+        const cur=current as TuOccurrence,before=e.before as TuOccurrence|null,after=e.after as TuOccurrence;
+        const row:TuOccurrence={...cur,...update,amount:addAmount(cur.amount??null,-e.added)};
+        if(before?.started_at && !after.started_at && !cur.started_at)row.started_at=before.started_at;
+        endByGoal(row,get?.('repeat',cur.repeat_id)?.goal??null,mark.t);
+        write('occurrence',e.key,row);continue;
+      }
       const keys=Object.keys(e.after).filter(k=>!systemKeys.has(k) && (!e.before || !same(Reflect.get(e.before,k),Reflect.get(e.after,k))));
       if(!ctx.optimistic && keys.some(k=>!same(Reflect.get(current,k),Reflect.get(e.after,k))))return {result:'kept-other'};
       let row:Exclude<S3Row,TuPreferenceRow>;
@@ -112,6 +133,9 @@ export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisi
     if(!old && !prev)return reject('missing');
     if((!prev || prev.deleted_at) && !scheduled(op.day))return reject('date');
     const {item,...patch}=op.value;
+    // 기록 종류 v3 (Codex int-g P1): an add is its own increment. The ending sent with it is only the screen's guess; the total
+    // and the goal set it below, and the add is never kept against base.
+    if(op.add!==undefined){delete patch.status;delete patch.percent;delete patch.done_on;delete patch.done_kind;}
     if(prev?.status==='detached' && !prev.deleted_at && patch.detached_task_id && prev.detached_task_id!==patch.detached_task_id)return reject('exists');
     if(old && (item && !old.checklist.some(i=>i.id===item.id) || patch.done_item_ids?.some(id=>!old.checklist.some(i=>i.id===id))))return reject('shape');
     const existing=prev?.deleted_at?undefined:prev;
@@ -127,7 +151,7 @@ export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisi
     }
     // 기록 종류 v3: an add lands on what the occurrence holds now (not kept against base); a timer moves only while the stored
     // start is still startedFrom.
-    const additive=op.add!==undefined && !Object.hasOwn(patch,'amount') && !Object.hasOwn(patch,'status');
+    const additive=op.add!==undefined;
     if(Object.hasOwn(op,'startedFrom') && (existing?.started_at??null)!==op.startedFrom)return {result:'kept-other'};
     if(existing && existing.seq>op.base && existing.device_id!==mark.d && !item && !additive && existing.at_ms>mark.t){
       if(!writingText.length)return {result:'kept-other'};
@@ -138,7 +162,9 @@ export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisi
       at_ms:mark.t,device_id:mark.d,...update,deleted_at:null};
     row.ext={...row.ext,textMarks};
     const goal=old?.goal??null,progress=op.add!==undefined||['amount','started_at','done_kind'].some(k=>Object.hasOwn(patch,k));
-    if(op.add!==undefined)row.amount=addAmount(existing?.amount??null,op.add);
+    const stops=!!op.startedFrom && patch.started_at===null;
+    const added=op.add===undefined?undefined:Math.round((addAmount(existing?.amount??null,stops?timerCap(op.add,goal):op.add)-(existing?.amount??0))*100)/100;
+    if(added!==undefined)row.amount=addAmount(existing?.amount??null,added);
     if(progress && goal && goal.unit!=='%' && !Object.hasOwn(patch,'status')){
       // Counts, time and amounts end on their own at the goal and open again below it; 여기까지 stays (Gemini 3차).
       if(meetsGoal(row.amount,goal)){row.status='done';row.done_kind='full';}
@@ -165,7 +191,7 @@ export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisi
     const task=row.detached_task_id?ctx.getTask?.(row.detached_task_id):undefined;
     if(row.detached_task_id && (!task || task.deleted_at || task.repeat_from && !same(task.repeat_from,{repeat_id:op.id,day:op.day})))return reject('missing');
     write('occurrence',key,row);
-    return {...result(),...(task?{row:{...task,repeat_from:{repeat_id:op.id,day:op.day},...update}}:{})};
+    return {...result(added),...(task?{row:{...task,repeat_from:{repeat_id:op.id,day:op.day},...update}}:{})};
   }
   if(!old)return reject('missing');
   if(op.kind==='repeat.restore' && !old.deleted_at || op.kind==='repeat.delete' && old.deleted_at)return {result:'noop'};

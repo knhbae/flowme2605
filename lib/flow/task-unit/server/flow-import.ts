@@ -60,8 +60,9 @@ export function createImport(s:Snapshot,p:Plan,flow:FlowPublic,r:Take,stamp:stri
       seq,created_at:stamp,updated_at:stamp,deleted_at:null,delete_batch:null};
     p.rows.tasks.push(root);items.push({id:root.id,kind:'task',stepId:step.id,createdSeq:seq});
     for(const [n,child] of step.subchecks.entries()){
+      // A sub-check has no goal of its own (Codex int-g P2: the step's goal stays on its task).
       const row:TuTask={...root,id:'task-'+randomUUID(),parent_id:root.id,folder_id:null,title:child.title,memo:null,do_unit:'none',do_date:null,do_time:null,
-        first_date:null,due_date:null,sort_key:rank(n),groups:{},seq:++p.to};
+        first_date:null,due_date:null,sort_key:rank(n),own_values:null,groups:{},seq:++p.to};
       p.rows.tasks.push(row);items.push({id:row.id,kind:'task',stepId:step.id,createdSeq:row.seq,parentId:root.id});
     }
   }

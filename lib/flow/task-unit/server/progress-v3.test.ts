@@ -13,6 +13,8 @@ import { isBackupDocument } from './backup-format';
 import { TuMemoryBackend } from './memory-backend';
 import { memoryBackupV2 } from './backup-memory';
 import { MemoryMigration } from './migration-memory';
+import { memoryFlow } from './flow-handler';
+import { randomUUID } from 'node:crypto';
 
 const owner = '00000000-0000-4000-8000-000000000001', T0 = Date.UTC(2026, 10, 24, 3), day = '2026-11-24';
 function fixture() {
@@ -86,7 +88,76 @@ test('a timer stopped on two devices records once; a one-off task carries its nu
   const plus = put(cups, f.row(cups).seq, { add: 1 }) as TuOp & { opId: string };
   f.apply(plus);
   f.apply({ kind: 'record.put', id: cups, opId: newOpId(), at: T0, base: f.row(cups).seq, day, percent: 0, undoOf: plus.opId } as TuOp);
-  assert.equal(f.record(cups)?.amount ?? null, null, 'undone');
+  assert.equal(f.record(cups)?.amount, 0, 'undone: only that +1 comes off (the row stays, another device may have added to it)');
+});
+
+test('Codex int-g P1: an add is its own increment — two devices both count, and undoing one takes back only its own', () => {
+  const f = fixture();
+  // A count task at 5: both devices +1 (7), then the first device undoes its +1 → 6, the other device's +1 stays.
+  const id = f.task('팔굽혀펴기', { target: 20, unit: '회' });
+  f.apply(put(id, f.row(id).seq, { amount: 5 }));
+  const base = f.row(id).seq;
+  const a = { ...put(id, base, { add: 1 }), at: T0 + 3 } as TuOp & { opId: string };
+  assert.equal(f.apply(a, 'device-a').result, 'applied');
+  assert.equal(f.apply({ ...put(id, base, { add: 1 }), at: T0 + 4 } as TuOp, 'device-b').result, 'applied');
+  assert.equal(f.record(id)!.amount, 7);
+  const undo = { kind: 'record.put', id, opId: newOpId(), at: T0 + 5, base, day, percent: 0, undoOf: a.opId } as TuOp;
+  assert.equal(f.apply(undo, 'device-a').result, 'applied');
+  assert.deepEqual([f.record(id)!.amount, f.row(id).status, f.row(id).percent], [6, 'open', 30], '5 + 1 + 1, the first undone: 6');
+  assert.equal(f.apply({ ...undo, opId: newOpId() } as TuOp, 'device-a').result, 'rejected', 'one undo per add');
+
+  // Reaching the goal then undoing below it opens it again; the other device's add keeps it at the goal.
+  const cups = f.task('물', { target: 2, unit: '잔' });
+  const cupBase = f.row(cups).seq;
+  const one = put(cups, cupBase, { add: 1 }) as TuOp & { opId: string };
+  f.apply(one, 'device-a');
+  f.apply(put(cups, cupBase, { add: 1 }), 'device-b');
+  assert.deepEqual([f.record(cups)!.amount, f.row(cups).status], [2, 'done']);
+  f.apply({ kind: 'record.put', id: cups, opId: newOpId(), at: T0, base: cupBase, day, percent: 0, undoOf: one.opId } as TuOp, 'device-a');
+  assert.deepEqual([f.record(cups)!.amount, f.row(cups).status, f.row(cups).percent, f.record(cups)!.done_kind], [1, 'open', 50, null]);
+
+  // A repeat occurrence: the later tap reaches the server first, both sent the screen's ending (done) with their +1.
+  const repeatId = 'repeat-' + newOpId().slice(3);
+  f.apply({ kind: 'repeat.put', id: repeatId, opId: newOpId(), at: T0, row: { title: '보리차', folder_id: f.folderId, rule: { freq: 'daily' },
+    start_date: day, ends: { kind: 'none' }, goal: { target: 1, unit: '회' } } } as TuOp);
+  const occ = () => f.snap().occurrences.find((o) => o.repeat_id === repeatId && o.day === day);
+  const tap = (at: number) => ({ kind: 'occ.put', id: repeatId, opId: newOpId(), at, base: 0, day,
+    value: { status: 'done', done_on: day, done_kind: 'full', percent: 100 }, add: 1 }) as TuOp & { opId: string };
+  const earlier = tap(T0 + 1), later = tap(T0 + 2);
+  assert.equal(f.apply(later, 'device-b').result, 'applied');
+  assert.equal(f.apply(earlier, 'device-a').result, 'applied', 'the earlier tap is not kept against base');
+  assert.deepEqual([occ()!.amount, occ()!.status, occ()!.done_kind], [2, 'done', 'full']);
+  // Undoing device-a's +1 takes back 1 (2 → 1, still at the goal); undoing device-b's too opens it at 0.
+  assert.equal(f.apply({ kind: 'stage3.undo', id: repeatId, opId: newOpId(), at: T0 + 3, undoOf: earlier.opId } as TuOp, 'device-a').result, 'applied');
+  assert.deepEqual([occ()!.amount, occ()!.status], [1, 'done']);
+  assert.equal(f.apply({ kind: 'stage3.undo', id: repeatId, opId: newOpId(), at: T0 + 4, undoOf: later.opId } as TuOp, 'device-b').result, 'applied');
+  assert.deepEqual([occ()!.amount, occ()!.status, occ()!.percent, occ()!.done_on, occ()!.done_kind], [0, 'open', 0, null, null]);
+
+  // The ending sent with an add is only the screen's guess: below the goal it stays open.
+  const three = 'repeat-' + newOpId().slice(3);
+  f.apply({ kind: 'repeat.put', id: three, opId: newOpId(), at: T0, row: { title: '걷기', folder_id: f.folderId, rule: { freq: 'daily' },
+    start_date: day, ends: { kind: 'none' }, goal: { target: 3, unit: '회' } } } as TuOp);
+  f.apply({ kind: 'occ.put', id: three, opId: newOpId(), at: T0, base: 0, day, value: { status: 'done', done_on: day, done_kind: 'full', percent: 100 }, add: 1 } as TuOp);
+  const walked = f.snap().occurrences.find((o) => o.repeat_id === three)!;
+  assert.deepEqual([walked.amount, walked.status, walked.percent, walked.done_kind], [1, 'open', 33, null]);
+});
+
+test('a stopped timer adds at most 12 hours (720분), on a task and on an occurrence; undoing the stop runs the timer again', () => {
+  const f = fixture(), id = f.task('공부', { target: 60, unit: '분' });
+  const start = '2026-11-23T03:00:00.000Z';
+  f.apply(put(id, f.row(id).seq, { started: { from: null, to: start } }));
+  const stop = put(id, f.row(id).seq, { add: 1500, started: { from: start, to: null } }) as TuOp & { opId: string };
+  f.apply(stop);
+  assert.deepEqual([f.record(id)!.amount, f.record(id)!.started_at], [720, null]);
+  f.apply({ kind: 'record.put', id, opId: newOpId(), at: T0, base: f.row(id).seq, day, percent: 0, undoOf: stop.opId } as TuOp);
+  assert.deepEqual([f.record(id)!.amount, f.record(id)!.started_at, f.row(id).status], [0, start, 'open']);
+  const hours = 'repeat-' + newOpId().slice(3);
+  f.apply({ kind: 'repeat.put', id: hours, opId: newOpId(), at: T0, row: { title: '독서', folder_id: f.folderId, rule: { freq: 'daily' },
+    start_date: day, ends: { kind: 'none' }, goal: { target: 2, unit: '시간' } } } as TuOp);
+  f.apply({ kind: 'occ.put', id: hours, opId: newOpId(), at: T0, base: 0, day, value: { started_at: start } } as TuOp);
+  const seq = f.snap().occurrences.find((o) => o.repeat_id === hours)!.seq;
+  f.apply({ kind: 'occ.put', id: hours, opId: newOpId(), at: T0, base: seq, day, value: { started_at: null }, startedFrom: start, add: 30 } as TuOp);
+  assert.equal(f.snap().occurrences.find((o) => o.repeat_id === hours)!.amount, 12, '12시간 at most');
 });
 
 test('older devices: percent-only record.put works as before on every task', () => {
@@ -126,6 +197,25 @@ test('a Flow carries goals, never numbers: folder → steps with goals; an impor
   const draft = folderDraft({ tasks: snap.tasks, folders: snap.folders, dayRecords: snap.dayRecords, repeats: snap.repeats }, f.folderId, 'first');
   assert.deepEqual(draft.steps[0].goal, { target: 8, unit: '잔' });
   assert.ok(!JSON.stringify(draft).includes('amount'), 'no recorded number in the Flow');
+});
+
+test('Codex int-g P2: an import gives a step goal to its task only, not to the sub-checks under it; numbers stay behind', () => {
+  const f = fixture(), id = f.task('물 마시기', { target: 8, unit: '잔' });
+  f.apply({ kind: 'task.put', id: newTaskId(), opId: newOpId(), at: T0, row: { title: '컵 씻기', parent_id: id, sort_key: 'A', do_unit: 'none' } } as TuOp);
+  f.apply(put(id, f.row(id).seq, { add: 3 }));
+  const snap = f.snap();
+  const draft = folderDraft({ tasks: snap.tasks, folders: snap.folders, dayRecords: snap.dayRecords, repeats: snap.repeats }, f.folderId, 'first');
+  const run = (body: Record<string, unknown>) => memoryFlow(f.db, owner, { requestId: randomUUID(), epoch: 1, ...body }, T0);
+  const created = run({ kind: 'draft.create', draft: { ...draft, summary: '하루 8잔', authorLabel: 'FlowMe' }, folderId: f.folderId }), flowId = created.flowId!;
+  run({ kind: 'flow.publish', flowId, base: created.flows.find((x) => x.id === flowId)!.seq, confirmed: true });
+  const flow = f.db.publishedFlow(flowId)!;
+  assert.deepEqual([flow.steps[0].goal, flow.steps[0].subchecks.map((c) => c.title)], [{ target: 8, unit: '잔' }, ['컵 씻기']]);
+  const res = run({ kind: 'import.create', flowId, versionId: flow.versionId, folderName: '가져온 물', today: day, choice: { anchor: day, selected: flow.steps.map((x) => x.id), past: {} } });
+  const folderId = f.db.flowSnapshot(owner).imports.find((x) => x.id === res.importId)!.folder_id;
+  const tasks = f.snap().tasks.filter((t) => t.folder_id === folderId || f.snap().tasks.some((p) => p.id === t.parent_id && p.folder_id === folderId));
+  const root = tasks.find((t) => !t.parent_id)!, kid = tasks.find((t) => t.parent_id === root.id)!;
+  assert.deepEqual([root.own_values, kid.own_values], [{ goal: { target: 8, unit: '잔' } }, null]);
+  assert.ok(!f.snap().dayRecords.some((r) => tasks.some((t) => t.id === r.task_id)), 'the 3 cups stay with the author');
 });
 
 test('backups carry the numbers and goals, and still take files made before (rows without the new columns)', () => {
