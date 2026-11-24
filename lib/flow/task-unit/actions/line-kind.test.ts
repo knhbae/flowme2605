@@ -6,7 +6,7 @@ import { TuMemoryBackend } from '../server/memory-backend';
 import { createTuStore, type TuActiveStore } from '../store/create-store';
 import { memoryDatabase } from '../store/idb';
 import { detachTask } from './commands';
-import { detachTo, memoAppend, nestTask, nestedPlace, promotedPlace, strayMemoTask, taskToMemo } from './line-kind';
+import { detachTo, memoAppend, memoLines, nestTask, nestedPlace, promotedPlace, strayMemoTask, taskToMemo } from './line-kind';
 
 // 줄 쓰기 v2.1: → 하위로 · ← 위로 · 메모 change the line being written; these are the commands that follow when it is left.
 const owner = 'line-kind-synthetic', clock = Date.parse('2026-11-24T03:00:00Z'), today = '2026-11-24';
@@ -111,6 +111,28 @@ test('Codex P1 (24e): a memo turned back with Ctrl+Z while its save waits keeps 
     const rows = new Map(pulled.value.rows.tasks.map(r => [r.id, r]));
     assert.deepEqual([rows.get(line)?.deleted_at ?? null, rows.get(line)?.title, rows.get(p)?.memo ?? null], [null, text, null], 'and on the server');
     assert.deepEqual([s.getTask(line)?.deleted_at ?? null, s.getTask(p)?.memo ?? null], [null, null], 'and after syncing');
+  });
+});
+
+test('Codex P1 (r3): lines pasted under a full memo are not joined or cut; each stays a whole task after saving and reloading', async () => {
+  await fixture(async s => {
+    const full = '마'.repeat(20000), p = await task(s, '가득 찬 메모의 부모', 'J');
+    await s.commitOps([{ kind: 'task.set', group: 'memo', id: p, opId: newOpId(), at: clock, base: s.getTask(p)!.seq, value: { memo: full } }]); await settle(s);
+    const parts = ['붙여넣기 A'.padEnd(1500, '가'), '붙여넣기 B'.padEnd(1500, '나')];
+    const plan = memoLines(s, p, parts);
+    assert.ok('notice' in plan, 'they do not fit the memo above');
+    assert.match(plan.notice, /20,000자/);
+    // What the line does then: Enter as on a task line, each line a task of its own (the first keeps this line's id).
+    const line = newTaskId(), next = newTaskId();
+    await s.putTask(line, { ...place, title: parts[0], sort_key: 'K' }); await s.putTask(next, { ...place, title: parts[1], sort_key: 'L' }); await settle(s);
+    const pulled = server.backend!.handle(owner, { kind: 'pull', cursor: 0, max: 2000 }) as { ok: true; value: { rows: { tasks: { id: string; title: string; memo: string | null; deleted_at: string | null }[] } } };
+    const rows = new Map(pulled.value.rows.tasks.map(r => [r.id, r]));
+    assert.deepEqual([rows.get(line)?.title.length, rows.get(next)?.title.length, rows.get(p)?.memo?.length], [1500, 1500, 20000], 'every character kept');
+    assert.deepEqual([rows.get(line)?.title, rows.get(next)?.title], parts);
+    // Lines that fit still join the memo, and the last one stays in the line.
+    const roomy = await task(s, '여유 있는 부모', 'M'), ok = memoLines(s, roomy, ['하나', '둘', '셋']);
+    assert.ok('ops' in ok); assert.equal(ok.rest, '셋');
+    assert.deepEqual(memoLines(s, 'task-00000000-0000-4000-8000-00000000dead', ['하나', '둘']), { notice: '위 할 일을 찾을 수 없습니다.' }, 'a task above that is gone: lines stay tasks');
   });
 });
 

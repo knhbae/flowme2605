@@ -8,7 +8,7 @@ import { localToday, weekday } from '../../../../lib/flow/task-unit/compute/date
 import { BOARD_LABEL, boardKeys, dateChoiceOn, dateChoices, dateValue, emptyEnter, folderChoices, linePlaceholder, OUT_NOTICE,
   REPEAT_CHOICES, type DateChoice, type LineSlot } from '../../../../lib/flow/task-unit/compute/line-input';
 import { detachTask } from '../../../../lib/flow/task-unit/actions/commands';
-import { detachTo, memoAppend, nestTask, nestedPlace, promotedPlace, strayMemoTask, taskToMemo } from '../../../../lib/flow/task-unit/actions/line-kind';
+import { detachTo, memoLines, nestTask, nestedPlace, promotedPlace, strayMemoTask, taskToMemo } from '../../../../lib/flow/task-unit/actions/line-kind';
 import { newOpId } from '../../../../lib/flow/task-unit/model/ids';
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import { compareOrder } from '../../../../lib/flow/task-unit/model/sort-key';
@@ -162,15 +162,16 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
       const kind = currentKind(), el = field.current;
       if (kind.k !== 'memo' || !el || parts.length < 2) return false;
       // Codex P2: the lines before the caret join the memo; the rest stays in this same line (no task for it).
-      const rest = parts[parts.length - 1];
-      try {
-        const ops = memoAppend(store, kind.parent, parts.slice(0, -1).join('\n'));
-        if (ops.length) void store.commitOps(ops).catch(() => {});
-        el.value = rest;
-      } catch (error) {
-        snack({ text: error instanceof Error ? error.message : '메모에 넣지 못했습니다.' });
-        el.value = parts.join(' ');
+      const plan = memoLines(store, kind.parent, parts);
+      if ('notice' in plan) {
+        // Codex P1 (r3): they do not fit the memo above. Nothing is joined or cut: the line becomes a task line and the
+        // split goes on as Enter on a task line, each line a task of its own, whole.
+        snack({ text: plan.notice });
+        setKind({ k: 'task' });
+        return false;
       }
+      if (plan.ops.length) void store.commitOps(plan.ops).catch(() => {});
+      el.value = plan.rest;
       el.setSelectionRange(0, 0); fitText(el);
       queueMicrotask(() => { if (field.current === el) keys.input(el, false); });
       return true;
