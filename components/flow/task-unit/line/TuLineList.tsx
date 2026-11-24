@@ -18,6 +18,8 @@ export type TuLineListProps = {
   store: TuStore; ids: readonly string[]; place: LineGroup; showBlank?: boolean; focusBlank?: boolean;
   onMenu?: (id: string) => void; onEditing?: (id: string | null) => void; renderAfter?: (id: string) => ReactNode;
   memoTaskId?: string | null; onMemoClose?: (id: string) => void; beforeBlank?: ReactNode;
+  /** today-v4: the write line comes before `beforeBlank` (the folder groups), where its task shows once saved. */
+  blankFirst?: boolean;
   /** V12-7: a past day's list: a task written here is created as done on this day (unticking sends it to 밀린 일). */
   createDone?: string;
 };
@@ -212,7 +214,7 @@ export function TuLineList(props: TuLineListProps) {
     </Fragment>);
   if (props.beforeBlank) {
     const blankIndex = showBlank ? visible.indexOf(tail) : -1;
-    lines.splice(blankIndex < 0 ? lines.length : blankIndex, 0, <Fragment key="folder-groups">{props.beforeBlank}</Fragment>);
+    lines.splice(blankIndex < 0 ? lines.length : blankIndex + (props.blankFirst ? 1 : 0), 0, <Fragment key="folder-groups">{props.beforeBlank}</Fragment>);
   }
   return <div ref={container}>{lines}</div>;
 }
