@@ -31,24 +31,53 @@ function step(x:unknown):x is FlowStep{
   return r===null||fields(r,'rule untilOffset count')&&(r.untilOffset===null||offset(r.untilOffset))&&(r.count===null||integer(r.count,1,1000000))
     &&(r.untilOffset===null||r.count===null)&&isTuOp({kind:'repeat.put',id:'validation',opId:'validation',at:1,row:{title:'_',rule:r.rule,start_date:'2000-01-01',ends:{kind:'none'}}});
 }
+/**
+ * Plan text and page words are measured in characters (Unicode code points), the unit the public projection's
+ * char_length uses (20261124100000, applied 11/24): one number, one unit on both sides (Codex review 11/24 P2). 20,000
+ * characters is at most 80KB of UTF-8 (60KB of Hangul); the longest FlowMe example is 1,139 characters.
+ */
+export const PLAN_TEXT_MAX=20000;
+const chars=(x:string)=>[...x].length;
+const ctext=(x:unknown,max:number):x is string=>typeof x==='string'&&chars(x)<=max&&!x.includes('\u0000');
+const cline=(x:unknown,max:number):x is string=>ctext(x,max)&&!/[\r\n]/.test(x);
+const planText=(x:unknown):x is string=>ctext(x,PLAN_TEXT_MAX)&&x.trim().length>0;
 /** 공개 Flow v4.2 page words (20261124100000): exactly these keys, plain text, one of the drawn pictures. */
 export function validPage(x:unknown):x is FlowPage{
-  return fields(x,'check warn where left checkedOn cover')&&line(x.check,40)&&text(x.warn,1000)&&text(x.where,1000)&&text(x.left,1000)
+  return fields(x,'check warn where left checkedOn cover')&&cline(x.check,40)&&ctext(x.warn,1000)&&ctext(x.where,1000)&&ctext(x.left,1000)
     &&(x.checkedOn===null||isTuDate(x.checkedOn))
-    &&(x.cover===null||fields(x.cover,'kind label')&&(FLOW_COVERS as readonly unknown[]).includes(x.cover.kind)&&line(x.cover.label,60));
+    &&(x.cover===null||fields(x.cover,'kind label')&&(FLOW_COVERS as readonly unknown[]).includes(x.cover.kind)&&cline(x.cover.label,60));
 }
-export const PLAN_TEXT_MAX=20000;
+/** planText / page: a value sets it; null (on a save) removes it; leaving the key out keeps what the version has. */
 export function validDraft(x:unknown):x is FlowDraft{
   return fields(x,'title summary authorLabel source anchor steps','planText page')&&line(x.title,100)&&text(x.summary,20000)&&line(x.authorLabel,100)
     &&fields(x.source,'kind label url')&&isSourceKind(x.source.kind)&&line(x.source.label,500)&&url(x.source.url)
     &&(x.anchor==='first'||x.anchor==='last')&&Array.isArray(x.steps)&&x.steps.length<=500&&x.steps.every(step)&&unique(x.steps.map(s=>s.id))
     &&x.steps.reduce((n,s)=>n+1+s.subchecks.length,0)<=500
-    &&(x.planText===undefined||text(x.planText,PLAN_TEXT_MAX)&&x.planText.trim().length>0)&&(x.page===undefined||validPage(x.page));
+    &&(x.planText===undefined||x.planText===null||planText(x.planText))&&(x.page===undefined||x.page===null||validPage(x.page));
 }
 export function validPublic(x:unknown):x is FlowPublic{
   if(!obj(x))return false;
   const {flowId,versionId,number,publishedAt,...draft}=x;
   return isPublicKey(flowId)&&isVersionKey(versionId)&&integer(number,1,1e9)&&typeof publishedAt==='string'&&Number.isFinite(Date.parse(publishedAt))&&validDraft(draft);
+}
+const firstLine=(x:string,max:number)=>[...x.split(/\r?\n/)[0]].slice(0,max).join('');
+const clip=(x:unknown,max:number)=>typeof x==='string'?[...x.replace(/\u0000/g,'')].slice(0,max).join(''):'';
+/**
+ * Reading a published Flow (Codex review 11/24 P3): the plan text and page words are extras, so a value that the write
+ * checks would refuse (stored some other way) costs only that value, never the Flow. A bad plan text is left out (the
+ * page as before); page words are cut to their size, a bad date or picture becomes null. Everything else as validPublic.
+ */
+export function lenientPublic(x:unknown):FlowPublic|null{
+  if(!obj(x))return null;
+  const {planText:t,page:p,...rest}=x;
+  const out:Obj={...rest};
+  if(planText(t))out.planText=t;
+  if(obj(p)){
+    const cover=obj(p.cover)&&(FLOW_COVERS as readonly unknown[]).includes(p.cover.kind)&&typeof p.cover.label==='string'?{kind:p.cover.kind,label:firstLine(p.cover.label,60)}:null;
+    out.page={check:typeof p.check==='string'?firstLine(p.check,40):'',warn:clip(p.warn,1000),where:clip(p.where,1000),left:clip(p.left,1000),
+      checkedOn:isTuDate(p.checkedOn)?p.checkedOn:null,cover};
+  }
+  return validPublic(out)?out:null;
 }
 /** flow-import-v1: past-step choices sent with the first date of an undated import (step id → choice). */
 function pastMap(x:unknown):boolean{

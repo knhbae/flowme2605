@@ -15,8 +15,9 @@ export const FLOW_COVERS=['bag','walk','car','box'] as const;
  */
 export type FlowPage={check:string;warn:string;where:string;left:string;checkedOn:string|null;cover:{kind:typeof FLOW_COVERS[number];label:string}|null};
 /** planText / page (optional, 20261124100000): the plan as written in 계획 만들기, shown on the public page through the plan
- *  engine; a Flow without them is shown as before. Stored in the version's ext; the public projection names both keys. */
-export type FlowDraft={title:string;summary:string;authorLabel:string;source:FlowSource;anchor:'first'|'last';steps:FlowStep[];planText?:string;page?:FlowPage};
+ *  engine; a Flow without them is shown as before. Stored in the version's ext; the public projection names both keys.
+ *  On a save, leaving a key out keeps what the version has; null removes it (only when the author says so). */
+export type FlowDraft={title:string;summary:string;authorLabel:string;source:FlowSource;anchor:'first'|'last';steps:FlowStep[];planText?:string|null;page?:FlowPage|null};
 export type FlowPublic=FlowDraft & {flowId:string;versionId:string;number:number;publishedAt:string};
 export type PastChoice={action:'today'|'date'|'done'|'omit';day?:string};
 export type TakeChoice={anchor:string|null;selected:string[];past:Record<string,PastChoice>};

@@ -6,6 +6,8 @@ import {localToday} from '../../../../lib/flow/task-unit/compute/dates';
 import type {FlowImport,FlowState} from '../../../../lib/flow/task-unit/flow/api';
 import type {TuStore} from '../../../../lib/flow/task-unit/model/store-port';
 import {planPutOps,type PlanPut} from '../../../../lib/flow/task-unit/flow/plan-ops';
+import {PUBLIC_PUT_KEY,freeFolderName,parsePublicPut} from '../../../../lib/flow/task-unit/flow/public-put';
+import {normalizedFolderTitle} from '../../../../lib/flow/task-unit/model/folders';
 import type {TuJson,TuTask,TuWhen} from '../../../../lib/flow/task-unit/model/types';
 import {dayLabel} from '../line/DateSheet';
 import styles from '../today/TuToday.module.css';
@@ -139,7 +141,39 @@ export function FlowProvider({store,owner,base,transport,refresh,children,publis
     return {base,state,imports,limit,move,setFoldersVisible,openLibrary:()=>open({kind:'library'}),startDraft:(folderId:string)=>open({kind:'author-start',folderId}),
       openRun:(folderId:string,action?:'anchor'|'copy')=>open({kind:action??'run',folderId}),putPlan};
   },[state,imports,store,transport,refresh,load,base]);
+  // 공개 Flow → 내 FlowMe (총괄 11/24): a put the public page kept goes in here once, as 계획 만들기 puts a plan (putPlan).
+  // Claimed first (removed from the device), so a second tab or a remount never puts it twice. The plan engine loads only
+  // when one is kept.
+  const [publicPut,setPublicPut]=useState<{count:number;folder:string;firstOpId:string}|{failed:string}|null>(null);
+  useEffect(()=>{
+    let raw:string|null=null;
+    try{raw=localStorage.getItem(PUBLIC_PUT_KEY);if(raw!==null)localStorage.removeItem(PUBLIC_PUT_KEY);}catch{return;}
+    const kept=parsePublicPut(raw,Date.now());
+    if(!kept)return;
+    void (async()=>{
+      try{
+        const {publicPutText,publicPutRequest}=await import('../../../../lib/flow/task-unit/flow/public-put-request');
+        const text=await publicPutText(kept);
+        if(!text){setPublicPut({failed:'넣을 계획을 찾지 못했어요. 공개 페이지에서 다시 넣어 주세요.'});return;}
+        if(store.readOnly){setPublicPut({failed:'지금은 읽기 전용이라 넣지 못했어요. 공개 페이지에서 다시 넣어 주세요.'});return;}
+        const taken=(name:string)=>store.getFolders().some(f=>!f.deleted_at&&!f.parent_id&&normalizedFolderTitle(f.title)===normalizedFolderTitle(name));
+        const folder=freeFolderName(kept.folderName,taken);
+        const {ops,...result}=planPutOps({folders:store.getFolders(),tasks:store.getTasks(),repeats:store.getRepeats()},publicPutRequest(kept,text,localToday(),folder));
+        await store.commitOps(ops);
+        setPublicPut({count:result.placed,folder,firstOpId:result.firstOpId});
+      }catch{setPublicPut({failed:'넣지 못했어요. 공개 페이지에서 다시 넣어 주세요.'});}
+    })();
+  },[store]);
+  async function undoPublicPut(firstOpId:string){
+    if(!store.canUndoCommand({firstOpId})){setPublicPut({failed:'그사이 고친 할 일이 있어 한 번에 되돌릴 수 없어요. 폴더에서 직접 지워 주세요.'});return;}
+    try{await store.undo({firstOpId});setPublicPut(null);setNotice('넣은 할 일을 모두 뺐어요.');}
+    catch{setPublicPut({failed:'되돌리지 못했어요. 폴더에서 직접 지워 주세요.'});}
+  }
   return <FlowContext.Provider value={access}>{children}
+    {publicPut&&('failed' in publicPut
+      ?<aside className={flowStyles.notice} role="alert" data-public-put-failed="">{publicPut.failed}<button onClick={()=>setPublicPut(null)}>닫기</button></aside>
+      :<aside className={flowStyles.notice} role="status" data-public-put-done="">‘{publicPut.folder}’ 폴더에 할 일 {publicPut.count}개를 넣었어요
+        <button onClick={()=>void undoPublicPut(publicPut.firstOpId)}>되돌리기</button><button onClick={()=>setPublicPut(null)}>닫기</button></aside>)}
     {screen&&(()=>{const sheet=<div className={styles.overlay} style={preview&&keyboard?{paddingBottom:keyboard}:undefined}><section ref={modal} tabIndex={-1}
       className={styles.sheet+' '+flowStyles.sheet+(preview?' '+v4.flowSheet:'')} style={preview&&keyboard?{maxHeight:'calc(86dvh - '+keyboard+'px)'}:undefined}
       data-v4-keyboard={preview&&keyboard?keyboard:undefined} role="dialog" aria-modal="true" aria-label="Flow 관리">

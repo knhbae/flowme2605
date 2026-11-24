@@ -16,7 +16,13 @@ import type {FlowDraft,FlowPage} from '../flow/types';
 import {flowInfo} from '../flow/public-examples';
 import {newBatchId,newCmdId,newDeviceId,newFolderId,newOpId} from '../model/ids';
 import {memoryFlow} from './flow-handler';
-import {validDraft,validPage,validPublic} from './flow-wire';
+import {lenientPublic,validDraft,validPage,validPublic} from './flow-wire';
+import {createRequire} from 'node:module';
+import React from 'react';
+
+const req=createRequire(__filename);req.extensions['.css']=m=>{m.exports={};};
+(globalThis as {React?:typeof React}).React=React;
+const {pickDraft}=req('../../../../components/flow/task-unit/flows/FlowManager') as typeof import('../../../../components/flow/task-unit/flows/FlowManager');
 import {TuMemoryBackend} from './memory-backend';
 
 const author='00000000-0000-4000-8000-000000000001',taker='00000000-0000-4000-8000-000000000002',stamp=Date.UTC(2026,10,24),today='2026-11-24';
@@ -67,31 +73,62 @@ test('the import keeps the steps it runs, not the plan text or page words; impor
   assert.equal(db.flowSnapshot(taker).tasks.filter(t=>!t.parent_id&&!t.deleted_at).length+db.flowSnapshot(taker).repeats.length,9);
 });
 
-test('a draft saved without the plan text drops it; a draft is never public',()=>{
+test('Codex 11/24 P1: a save that leaves the keys out keeps them (older editor, 새 판); null removes them; a draft is never public',()=>{
   const {db,run}=fixture();
   const folderId=(()=>{const id=newFolderId();db.handle(author,{kind:'apply',batch:{schema:'flowme-tu-batch/1',epoch:1,cursor:0,batchId:newBatchId(),deviceId:newDeviceId(),
     commands:[{cmdId:newCmdId(),ops:[{kind:'folder.put',id,opId:newOpId(),at:stamp,row:{title:'초안 폴더',sort_key:'A'}}]}]}});return id;})();
   const created=run(author,{kind:'draft.create',draft:{...base,planText:item.text},folderId}),flowId=created.flowId!;
   assert.equal(db.publishedFlow(flowId),null);
   assert.equal(created.flows.find(f=>f.id===flowId)!.draft!.planText,item.text);
-  const saved=run(author,{kind:'draft.save',flowId,base:created.flows.find(f=>f.id===flowId)!.seq,draft:base});
-  assert.equal(saved.flows.find(f=>f.id===flowId)!.draft!.planText,undefined);
+  const kept=run(author,{kind:'draft.save',flowId,base:created.flows.find(f=>f.id===flowId)!.seq,draft:{...base,summary:'소개만 고침'}});
+  assert.equal(kept.flows.find(f=>f.id===flowId)!.draft!.planText,item.text,'kept');
+  const removed=run(author,{kind:'draft.save',flowId,base:kept.flows.find(f=>f.id===flowId)!.seq,draft:{...base,planText:null,page:null}});
+  assert.equal(removed.flows.find(f=>f.id===flowId)!.draft!.planText,undefined,'removed only when asked');
+  // 초안 고치기 / 새 판으로 다시 내기 start from pickDraft, which carries both keys.
+  const picked=pickDraft({...base,planText:item.text,page});
+  assert.deepEqual([picked.planText,picked.page],[item.text,page]);
+  assert.deepEqual(Object.keys(pickDraft(base)).sort(),['anchor','authorLabel','source','steps','summary','title']);
 });
 
 test('wire: plan text and page words are checked like every other field',()=>{
   assert.ok(validDraft({...base,planText:item.text,page}));
   assert.ok(validDraft(base),'both stay optional');
-  for(const bad of [{planText:''},{planText:'   '},{planText:'x'.repeat(20001)},{planText:'a\u0000b'},{page:{...page,extra:1}},{page:{...page,cover:{kind:'tank',label:'x'}}},
+  assert.ok(validDraft({...base,planText:null,page:null}),'null: remove on a save');
+  // Codex 11/24 P2: one unit, characters (code points), as the projection's char_length: 20,000 Hangul or emoji pass.
+  assert.ok(validDraft({...base,planText:'가'.repeat(20000)}));
+  assert.ok(validDraft({...base,planText:'😀'.repeat(20000)}),'40,000 UTF-16 units, 20,000 characters');
+  for(const bad of [{planText:''},{planText:'   '},{planText:'x'.repeat(20001)},{planText:'가'.repeat(20001)},{planText:'😀'.repeat(20001)},{planText:'a\u0000b'},{page:{...page,extra:1}},{page:{...page,cover:{kind:'tank',label:'x'}}},
     {page:{...page,checkedOn:'11/23'}},{page:{...page,check:'두 줄\n확인'}},{page:{...page,warn:'w'.repeat(1001)}},{page:{...page,cover:{kind:'bag'}}},{secret:'x'}])
     assert.equal(validDraft({...base,...bad}),false,JSON.stringify(bad).slice(0,60));
   assert.ok(validPage({...page,cover:null,checkedOn:null,check:''}));
 });
 
 test('page words for a published Flow: summary, who wrote it, check, sources, picture',()=>{
-  const info=flowInfo({flowId:'flow-x',summary:'한 줄',authorLabel:'FlowMe',source:{kind:'official',label:'',url:''},page});
+  const info=flowInfo({flowId:'flow-x',summary:'한 줄',authorLabel:'FlowMe',source:{kind:'mine',label:'',url:''},page});
   assert.deepEqual([info.line,info.trust,info.check,info.cover,info.source.checked,info.tried],['한 줄','FlowMe가 정리','학교별 확인 필요',page.cover,'확인 날짜 2026-11-23',0]);
   const mine=flowInfo({flowId:'flow-y',summary:'',authorLabel:'은비',source:{kind:'mine',label:'',url:''}});
   assert.deepEqual([mine.trust,mine.check,mine.cover,mine.source.where],['은비 정리','',null,'만든 사람이 정리한 계획이에요.']);
+  // Codex 11/24 P2: 공식 자료 cited by someone else is not 'FlowMe가 정리'; the cited source and its link reach 출처와 주의.
+  const cites=flowInfo({flowId:'flow-z',summary:'',authorLabel:'은비',source:{kind:'official',label:'교육청 안내',url:'https://example.invalid/notice'}});
+  assert.deepEqual([cites.trust,cites.source.cited],['은비 정리',{label:'공식 자료 · 교육청 안내',url:'https://example.invalid/notice'}]);
+  assert.equal(flowInfo({flowId:'flow-w',summary:'',authorLabel:'',source:{kind:'official',label:'x',url:'javascript:alert(1)'}}).source.cited?.url,null,'only http(s) links');
+  assert.equal(flowInfo({flowId:'flow-v',summary:'',authorLabel:'',source:{kind:'mine',label:'',url:''}}).trust,'작성자 표시 안 함');
+});
+
+test('Codex 11/24 P3: reading is lenient: a bad plan text or page word costs that value, not the Flow',()=>{
+  const flow={...base,flowId:'flow-11111111-1111-4111-8111-111111111111',versionId:'fver-11111111-1111-4111-8111-111111111111',number:1,publishedAt:'2026-11-24T00:00:00.000Z'};
+  const read=lenientPublic({...flow,planText:'   ',page:{check:'두 줄\n확인',warn:7,where:'w',left:'',checkedOn:'2026-13-45',cover:{kind:'tank',label:'x'},extra:1}})!;
+  assert.ok(read,'the Flow still reads');
+  assert.equal(read.planText,undefined);
+  assert.deepEqual(read.page,{check:'두 줄',warn:'',where:'w',left:'',checkedOn:null,cover:null});
+  assert.deepEqual(lenientPublic({...flow,planText:item.text,page})!.page,page,'good values pass unchanged');
+  assert.equal(lenientPublic({...flow,steps:'x'}),null,'the old fields are as strict as before');
+});
+
+test('Codex 11/24 P1: the publish confirmation shows the plan text and page words that will be published',()=>{
+  const src=readFileSync(join(__dirname,'../../../../components/flow/task-unit/flows/FlowManager.tsx'),'utf8');
+  assert.ok(src.includes(`{data.planText&&<><dt>계획 글</dt><dd data-flow-publish-plan="" style={{whiteSpace:'pre-wrap'}}>{data.planText}</dd></>}`));
+  assert.ok(src.includes('data-flow-publish-page=""'));
 });
 
 // --- SQL files (static) --------------------------------------------------------------------------------------------

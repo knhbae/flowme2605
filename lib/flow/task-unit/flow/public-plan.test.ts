@@ -3,7 +3,8 @@ import test from 'node:test';
 import catalog from '../authoring/catalog-v62.json';
 import type { CatalogItem } from '../authoring/catalog';
 import { planToFlowDraft } from '../authoring/to-flow-draft';
-import { EXAMPLE_PUT_KEY, exampleInfo, keepExamplePut } from './public-examples';
+import { exampleInfo } from './public-examples';
+import { PUBLIC_PUT_KEY, keepPublicPut } from './public-put';
 import { firstTask, introButton, phaseRows, publicPlan, publicTimeline, summaryLine, taskLabel, toggle } from './public-plan';
 import { publicExampleRoute } from '../../../../components/flow/task-unit/flow-public/route';
 
@@ -41,7 +42,11 @@ test('after a date is put in: real days, D- (not on a step that is over), 오늘
   const walk = rows('v6-walk3', '2026-11-30');
   assert.deepEqual(walk.line[0], '1|11/30~12/13|1~2주차|later|가볍게 걷기 습관 들이기');
   assert.deepEqual([walk.tl.start, walk.tl.todayFirst, walk.tl.todayAt], ['11/30 시작', true, -1], 'a repeat starting after today: 오늘, then 11/30 시작');
-  assert.equal(rows('C-21', '2027-03-02').tl.dated, false, '매년 has no date to put in');
+  // 매년 once seen in the calendar (총괄 11/24): the coming month first, the months already past this year below as 내년.
+  const car = rows('C-21', '2027-03-02');
+  assert.deepEqual(car.line, ['1|11월||now|겨울철 한파 대비 점검하기', '2|1월|내년|later|보험 만기·자동차 검사 확인', '3|3월|내년|later|봄철 세차와 필터 점검하기',
+    '4|6월|내년|later|장마·여름 대비 점검하기']);
+  assert.deepEqual([car.tl.dated, car.tl.todayAt], [true, -1], '지금 on 11월, no separate 오늘 mark');
 });
 
 test('[선택] steps go to their own group, unnumbered; numbers and 오늘 count the steps everyone does', () => {
@@ -101,7 +106,7 @@ test('page words: the four mockup examples keep theirs; any other example gets i
   const info = exampleInfo(other);
   assert.deepEqual([info.line, info.tried, info.check, info.cover], [other.desc, 0, '', null]);
   const kept: Record<string, string> = {};
-  const put = keepExamplePut({ setItem: (k, v) => { kept[k] = v; } }, { id: 'C-01', anchorDate: '2027-03-02', selection: { on: ['p:x'], picks: {} }, request: { folderName: '입학 준비' } }, 1);
-  assert.deepEqual(JSON.parse(kept[EXAMPLE_PUT_KEY]), put);
+  const put = keepPublicPut({ setItem: (k, v) => { kept[k] = v; } }, { id: 'C-01', anchorDate: '2027-03-02', selection: { on: ['p:x'], picks: {} }, request: { folderName: '입학 준비' } }, {}, 1);
+  assert.deepEqual(JSON.parse(kept[PUBLIC_PUT_KEY]), put);
   assert.deepEqual(put, { v: 1, id: 'C-01', anchorDate: '2027-03-02', on: ['p:x'], picks: {}, folderName: '입학 준비', at: 1 });
 });

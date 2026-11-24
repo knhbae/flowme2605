@@ -2,7 +2,7 @@ import {addDays} from '../compute/dates';
 import {randomUUID} from 'node:crypto';
 import type {FlowWrite} from '../flow/api';
 import type {FlowDraft,FlowPublic} from '../flow/types';
-import {blankRows,demand,versionExt,type Plan,type Snapshot,type Version} from './flow-state';
+import {blankRows,demand,nextExt,type Plan,type Snapshot,type Version} from './flow-state';
 import {createImport,editImport} from './flow-import';
 import {cleanSource,isSourceKind} from '../flow/source';
 
@@ -34,9 +34,9 @@ export function planFlow(s:Snapshot,r:FlowWrite,published:FlowPublic|null,now=Da
     seq:0,created_at:stamp,updated_at:stamp};
   const versions=s.versions.filter(v=>v.flow_id===h.id);
   const draft=versions.find(v=>v.status==='draft');
-  // ext: the plan text and page words (20261124100000) when the draft has them; a save without them clears them.
+  // ext: the plan text and page words (20261124100000): a value sets, null removes, a key left out keeps (Codex 11/24 P1).
   const save=(d:FlowDraft,v:Version)=>{p.rows.versions.push({...v,title:d.title,summary:d.summary,anchor:d.anchor,source:cleanSource(d.source),author_label:d.authorLabel,
-    steps:d.steps,ext:versionExt(d),seq:++p.to});p.outcome.versionId=v.id;};
+    steps:d.steps,ext:nextExt(v.ext,d),seq:++p.to});p.outcome.versionId=v.id;};
   if(r.kind==='draft.create'){
     demand(h0||s.folders.some(f=>f.id===r.folderId&&!f.deleted_at),'folder-missing');
     demand(!h0||h.source_folder_id===r.folderId,'folder-missing');

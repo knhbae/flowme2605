@@ -5,7 +5,7 @@ import {canonicalJson} from '../../integrated-poc/alpha-persistence/json';
 import type {FlowWrite} from '../flow/api';
 import {FlowError,demand,exportState,nextRows,type Snapshot} from './flow-state';
 import {planFlow} from './flow-plan';
-import {validFlowRequest,validPublic} from './flow-wire';
+import {lenientPublic,validFlowRequest} from './flow-wire';
 import {localFixtureOrigin} from './tasks-handler';
 import {readTuJson} from './validate-batch';
 import type {TuMemoryBackend} from './memory-backend';
@@ -84,7 +84,7 @@ export function createFlowHandler(env:Env,fetcher:typeof fetch=fetch,local?:TuMe
       demand(s.epoch===body.epoch,'epoch-mismatch');
       const digest=hash(body);
       if(data.receipt){demand(data.receipt.hash===digest,'idempotency-conflict');return Response.json({ok:true,value:exportState(s,data.receipt.outcome)},{headers});}
-      const p=planFlow(s,body,validPublic(data.published)?data.published:null);
+      const p=planFlow(s,body,lenientPublic(data.published));
       const key=env.FLOWME_ALPHA_M3_SIGNING_KEY;
       demand(key&&/^[a-f0-9]{64}$/.test(key),'signing-config');
       const raw=canonicalJson({plan:p,kind:body.kind,requestId:body.requestId,hash:digest});
