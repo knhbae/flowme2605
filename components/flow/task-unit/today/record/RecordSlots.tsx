@@ -5,12 +5,13 @@
 // occ.put, task.set extra); 진행률 keeps its percent and done commands (V11-1).
 import { useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { amountText, canEndHere, ringResult, setAmount, type Goal, type RecordMode, type RecordResult, type RecordView } from '../../../../../lib/flow/task-unit/compute/record-kind';
+import { amountText, canEndHere, endedPart, ringResult, setAmount, type Goal, type RecordMode, type RecordResult, type RecordView } from '../../../../../lib/flow/task-unit/compute/record-kind';
 import { localToday } from '../../../../../lib/flow/task-unit/compute/dates';
 import { suggestGoal } from '../../../../../lib/flow/task-unit/authoring/goal-suggest';
 import type { TuOp } from '../../../../../lib/flow/task-unit/model/ops';
 import type { TuOccurrence, TuRepeat } from '../../../../../lib/flow/task-unit/model/stage3';
 import type { TuStore } from '../../../../../lib/flow/task-unit/model/store-port';
+import { takePress } from './press-wait';
 import type { TuTask } from '../../../../../lib/flow/task-unit/model/types';
 import { snack } from '../preview-context';
 import { GoalEditor, RecordChip, RecordRing, RecordSheet, SuggestChip } from './RecordParts';
@@ -102,17 +103,15 @@ export function RecordSlot(props: LineSlot) {
 
 function LineRing({ store, task, disabled, onBefore }: LineSlot & { task: TuTask }) {
   const view = viewOf(store, task), host = useRef<HTMLSpanElement>(null);
-  const part = view.done && view.mode !== 'check' && view.amount < (view.goal?.target ?? 100);
+  const part = endedPart(view);
+  const tap = useWaitedTap('t' + task.id, () => { onBefore?.(); ringTask(store, task.id); });
   // 여기까지 is ended but the title is not struck through (the line keeps .complete for its colour).
   useLayoutEffect(() => {
     const title = host.current?.closest('[data-tu-line]')?.querySelector<HTMLElement>('textarea[data-tu-title]');
     title?.classList.toggle(s.partTitle, part);
     return () => title?.classList.remove(s.partTitle);
   }, [part]);
-  return <span ref={host} className={s.ringHost}><RecordRing view={view} title={task.title} disabled={disabled} onTap={() => {
-    onBefore?.();
-    ringTask(store, task.id);
-  }} /></span>;
+  return <span ref={host} className={s.ringHost}><RecordRing view={view} title={task.title} disabled={disabled} onTap={tap} /></span>;
 }
 
 function LineChip({ store, task, disabled }: LineSlot & { task: TuTask }) {
@@ -180,7 +179,7 @@ export function RecordDetail({ store, id, rowClass, labelClass }: { store: TuSto
     <div className={rowClass}><span className={labelClass}>기록</span></div>
     <GoalEditor key={view.mode + JSON.stringify(view.goal)} mode={mode} goal={view.goal} period={view.period} onChange={change}
       onRecord={view.mode === mode ? () => setSheet(true) : undefined} disabled={store.readOnly}>
-      {view.mode !== 'check' && <p className={s.sub} data-record-today="">{view.mode === 'pct' ? '진행률 ' : '기록 '}{amountText(view)}{view.done ? (view.amount < (view.goal?.target ?? 100) ? ' · 여기까지' : ' · 끝냄') : ''}</p>}
+      {view.mode !== 'check' && <p className={s.sub} data-record-today="">{view.mode === 'pct' ? '진행률 ' : '기록 '}{amountText(view)}{view.done ? (endedPart(view) ? ' · 여기까지' : ' · 끝냄') : ''}</p>}
     </GoalEditor>
     {sheet && <RecordSheetFor store={store} id={id} close={() => setSheet(false)} />}
   </>;
@@ -190,21 +189,32 @@ export function RecordDetail({ store, id, rowClass, labelClass }: { store: TuSto
  * A repeat occurrence with a goal on the today screen, through occ.put: the ring (fills to the goal, or reopens) and the
  * chip (+1 for counts) with its sheet. 이번 주 3회 is one counter on the week's occurrence.
  */
+/**
+ * The ring's tap, and a press the row's stand-in kept while the ring loaded (press-wait), run once as it comes; a click
+ * right after that run is the same press (Codex int-g r3 P2).
+ */
+function useWaitedTap(key: string, run: () => void) {
+  const runRef = useRef(run), ranAt = useRef(0);
+  runRef.current = run;
+  useEffect(() => { if (key && takePress(key)) { ranAt.current = Date.now(); runRef.current(); } }, [key]);
+  return () => { if (Date.now() - ranAt.current < 600) return; runRef.current(); };
+}
 export function OccurrenceRecord({ part, store, repeat, day, occurrence, unit, disabled }: { part: 'ring' | 'chip'; store: TuStore; repeat: TuRepeat; day: string;
   occurrence?: TuOccurrence; unit: 'day' | 'week' | 'month'; disabled?: boolean }) {
   // The record sheet, with what it opened with (its save sends only the change over it).
   const [opened, setOpened] = useState<{ amount: number; base: number } | null>(null);
   const view = occurrenceView(repeat, occurrence, unit);
-  if (view.mode === 'check') return null;
+  const ringTap = useWaitedTap(part === 'ring' ? 'o' + repeat.id + '/' + day : '', () => {
+    const result = ringResult(view);
+    write({ kind: 'set', result }, result.notice);
+  });
   const write = (change: RecordChange, notice?: string) => {
     const op = store.readOnly ? null : occurrenceRecordOp(repeat, occurrence, day, view, change, localToday());
     if (op) void store.commitOps([op])
       .then(() => { if (notice) snack({ text: notice, undo: 'last' }); }, () => snack({ text: '저장하지 못했어요. 다시 해 주세요.' }));
   };
-  if (part === 'ring') return <RecordRing view={view} title={repeat.title} disabled={disabled || store.readOnly} onTap={() => {
-    const result = ringResult(view);
-    write({ kind: 'set', result }, result.notice);
-  }} />;
+  if (view.mode === 'check') return null;
+  if (part === 'ring') return <RecordRing view={view} title={repeat.title} disabled={disabled || store.readOnly} onTap={ringTap} />;
   const close = () => setOpened(null);
   const timer = () => {
     close();

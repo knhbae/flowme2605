@@ -83,7 +83,7 @@ export function RepeatOccurrenceRow({store,repeat,day,occurrence,today=localToda
   const disabled=store.readOnly||busy;
   const status=view.status==='missed'?'하지 않음':view.status==='skipped'?'이번은 안 함':!goalRow && view.percent && view.percent<100?view.percent+'%':'';
   const editName=options.find(([key])=>key===edit)?.[1]??'반복 할 일';
-  const mark=<button type="button" className={styles.mark} aria-label={view.status==='done'?'끝냄 취소':'끝냄'} aria-pressed={view.status==='done'} disabled={disabled}
+  const mark=<button type="button" className={styles.mark} data-record-wait={goalRow?'o'+repeat.id+'/'+day:undefined} aria-label={view.status==='done'?'끝냄 취소':'끝냄'} aria-pressed={view.status==='done'} disabled={disabled}
     onClick={()=>void run(()=>setOccurrence(store,repeat,day,{status:view.status==='done'?'open':'done',percent:view.status==='done'?0:100}))}>{view.status==='done'?'✓':''}</button>;
   return <div className={styles.occ} data-tu-repeat={repeat.id} data-tu-occ-day={day} data-tu-occ-status={view.status}>
     <div className={styles.line}>
