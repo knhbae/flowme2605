@@ -1,11 +1,11 @@
 # 지금 FlowMe
 
-## 지금 운영 (맨 위 한 단락만 최신, 11/24 18:1x 갱신)
+## 지금 운영 (맨 위 한 단락만 최신, 11/24 20:2x 갱신)
 
-- 운영 **`1a40d545` / `TBwoKqV4IeYzq6mSgfDsW`** (claude/int-20261124f), 배포 11/24 18:15 시작 · 18:18 완료(영수증 `D:\flowme-work\codex\codex-qa-int-20261124f\release\TU-DEPLOY-RESULT.json`). 사용자 예고: 18:0x "10분 뒤 배포". 복귀 `codex-qa-int-20261124e-r5\release`(07d1c3d0), 그 전 `codex-qa-int-20261124d\release`(511d7678). 셋 다 정리 금지.
-- = 07d1c3d0(계획 만들기 v7.8, 줄 쓰기 v2.1, 공개 Flow v4.2 화면·플래그 꺼짐) + 제목 상한 Backspace·메모 버튼 고침(3b97b756) + 공개 새 판 날짜(36ad1fc0). Codex 1회 READY. DB 변경 없음.
-- DB: 11/24 09:58 계획 글 공개 사영 `20261124100000` 적용. 기록 종류 `20261124140000_flowme_tu_progress_v1`은 승인됨·적용 전(통합 int-20261124g QA 뒤 백업 → 드라이런 → 적용 → 앱 배포 순서).
-- 진행 중: 기록 종류 통합(int-20261124g, 개발-B), 계획 만들기 쓰는 줄(개발-C), 원하는 줄에 쓰기·정리·메뉴 트리(폰·태블릿·PC) 기획(UX-Claude). 기능별 상태는 `D:\flowme-claude-scratch\planning\20261117-talk\EXPERIENCE-MAP.md`.
+- 운영 **`445c1010` / `0RY6RWb-bPBLKq17-S6KY`** (claude/dev-a-progress-reader-20261124 = int-20261124f + 기록 종류 1단계 읽기), 배포 11/24 20:15 시작 · 20:18 완료(영수증 `D:\flowme-work\codex\codex-qa-reader-r2-20261124\release\TU-DEPLOY-RESULT.json`). 사용자 예고: 20:0x "10분 뒤 배포". 복귀 `codex-qa-int-20261124f\release`(1a40d545), 그 전 `codex-qa-int-20261124e-r5\release`(07d1c3d0). 셋 다 정리 금지.
+- 기록 종류 3단계 배포: ① 새 필드를 읽기만 하는 앱(지금 운영, 화면 변화 없음) → ② 마이그레이션 `20261124140000_flowme_tu_progress_v1`(승인됨, 백업·드라이런 뒤) → ③ 기록 종류 앱(int-20261124g r2, 첫 로드 줄이는 중). ③에서 문제가 나면 ①로 되돌림. Codex reader QA에서 남은 '이번부터 바꾸기' goal 경로는 DB 적용 전엔 목표가 없어 도달 불가로 수용.
+- DB: 11/24 09:58 계획 글 공개 사영 `20261124100000` 적용.
+- 진행 중: 통합 int-20261124g r2(개발-B), 화살표·단축키·시간·더 보기·자동 완성(개발-B 대기열), 원하는 줄에 쓰기 v3(D1 두 단계)·정리·메뉴 트리 기획(UX-Claude). 기능별 상태는 `D:\flowme-claude-scratch\planning\20261117-talk\EXPERIENCE-MAP.md`.
 ## 11/23 밤 갱신 (총괄)
 
 - 운영(11/23 23:52): **`48d75165` / `zAgKzBu1QJSPY6TdCletj`** (claude/int-20261123b). 오늘 화면 D4(위 바 "예전 화면의 글 N개 ›" 링크, 폰 아래 탭 설정), 예전 화면 닫기(env `FLOWME_ALPHA_OLD_SCREEN=closed`: /alpha/old와 옛 북마크·해시 북마크 → `/alpha?old=closed`, 안내 한 줄 1회; 옮기지 않은 계정은 옮기기 화면과 "예전 글 보기" 그대로), 새 가입은 옮기기 없이 새 구조로 시작(`tu_start_v1`). 공개 Flow `/f`·가져오기 코드는 들어 있지만 env `FLOWME_ALPHA_TU_PUBLIC`·`_APPROVAL` 꺼짐(/f 404). 아침 요약 푸시 공개 키 env 유지.
