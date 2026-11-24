@@ -2,18 +2,20 @@
 /**
  * 계획 만들기 v7.5: one plan on screen, as an example (예시 보기: cover, title, chips, the plan's date, "보는 모양" with
  * FlowMe에서 first, 고치기 at the top right) or being written (계획 고치기 / 직접 만들기: title card, the plan's date or 날짜
- * 방식, phases as folded 72px cards opened one at a time, each task edited in its own sheet, autosave). Every change is a
- * line edit of the plan text (plan-doc), so nothing else moves. The preview (every shape but the editable 할 일 list) is
- * one component shared with the public Flow page later: ./preview/PlanPreview.
+ * 방식, the plan written line by line, each written line opening its own sheet, autosave). Every change is a line edit of
+ * the plan text (plan-doc), so nothing else moves. 줄 쓰기 v2.1 (11/24): the 할 일 list of one's own plan is ./PlanLines —
+ * 단계 줄, 할 일, 하위 할 일, 메모, with the shared board above the keyboard. The preview (every shape but the editable 할 일
+ * list) is one component shared with the public Flow page: ./preview/PlanPreview.
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { CatalogItem } from '../../../../lib/flow/task-unit/authoring/catalog';
 import { MONTHS, calendarToken, chipDate, parseCalendarToken, phaseChips, sameToken, taskChips } from '../../../../lib/flow/task-unit/authoring/plan-chips';
 import { dateWords, isIsoDate, shortDate } from '../../../../lib/flow/task-unit/authoring/plan-dates';
 import {
-  addPhase, addTask, deletePhaseLine, deleteTask, looksStructured, moveTask, normalizeText, pastedTaskNames, setKind,
+  addTask, deletePhaseLine, deleteTask, moveTask, normalizeText, pastedTaskNames, setKind,
   setPhaseName, setPhaseOptional, setPhaseToken, setTaskName, setTaskOptional, setTaskToken, setTitle, splitLines, type PlanKind,
 } from '../../../../lib/flow/task-unit/authoring/plan-doc';
+import { afterTask, stageEnd } from '../../../../lib/flow/task-unit/authoring/plan-line';
 import { buildPlanView, type PlanView, type ViewPhase, type ViewTask } from '../../../../lib/flow/task-unit/authoring/plan-view';
 import {
   buildPreviewModel, calendarCountLine, parseTimeRange, planChips, rangeText, repeatLine, shownDetails, taskGoalLabel,
@@ -25,6 +27,7 @@ import {
 } from '../../../../lib/flow/task-unit/authoring/put-choices';
 import { goalText } from '../../../../lib/flow/task-unit/authoring/goal';
 import { composingKey } from './ime';
+import { PlanLines, type PlanLinesControl } from './PlanLines';
 import { PutChoiceRows } from './PutChoiceRows';
 import {
   CategoryCover, PlanPreview, isOutsideShape, loadExampleShape, runOutsideAction, saveExampleShape, shapeDef, type ShapeId,
@@ -59,9 +62,7 @@ type Props = {
 
 type SheetState =
   | { type: 'task' | 'repeat' | 'detail' | 'taskMenu'; line: number }
-  | { type: 'addTask'; phase: number }
   | { type: 'phase'; line: number }
-  | { type: 'addPhase' }
   | { type: 'meta'; focus: 'title' | 'kind' }
   | { type: 'topMenu' }
   | { type: 'pasteAsk'; text: string }
@@ -178,14 +179,12 @@ export function PlanScreen(p: Props) {
   const [shape, setShapeState] = useState<ShapeId>(() => (edit ? 'todo' : loadExampleShape()));
   // 직접 만들기 keeps its simple first form until the first task or phase goes in (not while the name is being typed).
   const [fresh, setFresh] = useState(() => edit && view.taskCount === 0 && view.phases.length === 0 && !view.title.trim());
-  const [addToken, setAddToken] = useState<string | null>(null);
-  const [phaseDate, setPhaseDate] = useState<string | null>(null);
-  const addRef = useRef<HTMLInputElement>(null);
-  const sheetAddRef = useRef<HTMLInputElement>(null);
-  const phaseNameRef = useRef<HTMLInputElement>(null);
   const mainRef = useRef<HTMLElement>(null);
+  const lines = useRef<PlanLinesControl | null>(null);
+  // 줄 쓰기: the line being written. The first form waits until it is left, so the field is never remounted mid-word.
+  const [writing, setWriting] = useState(false);
 
-  useEffect(() => { if (fresh && (view.taskCount > 0 || view.phases.length > 0)) setFresh(false); }, [fresh, view.taskCount, view.phases.length]);
+  useEffect(() => { if (fresh && !writing && (view.taskCount > 0 || view.phases.length > 0)) setFresh(false); }, [fresh, writing, view.taskCount, view.phases.length]);
 
   const setShape = (id: ShapeId) => {
     setShapeState(id);
@@ -218,19 +217,6 @@ export function PlanScreen(p: Props) {
     return { text: next, line: line + splitLines(next).length - before };
   };
 
-  /** Adds one task: to a phase (the add sheet) or, with no named phases, to the plan's list (the inline field). */
-  const addOne = (el: HTMLInputElement | null, phaseIdx: number | null) => {
-    const name = el?.value.trim();
-    if (!el || !name) return;
-    let text = plan.text;
-    if (addToken && view.kind === 'none') text = setKind(text, 'date');
-    const phases = phaseIdx !== null ? viewOf(text).phases : [];
-    const where = phaseIdx !== null && phases[phaseIdx] ? { phaseLine: phases[phaseIdx].lineIndex } : {};
-    apply(addTask(text, addToken ? addToken + ' ' + name : name, where).text);
-    el.value = '';
-    setAddToken(null);
-    el.focus();
-  };
   const addMany = (names: string[], phaseIdx: number | null) => {
     let text = plan.text;
     for (const name of names) {
@@ -246,29 +232,14 @@ export function PlanScreen(p: Props) {
     apply(trimmed + '\n\n' + block);
     p.toast({ message: '단계까지 그대로 넣었어요.' });
   };
-  const onPasteInto = (phaseIdx: number | null) => (e: React.ClipboardEvent<HTMLInputElement>) => {
-    const pasted = e.clipboardData.getData('text');
-    if (!pasted.trim().includes('\n')) return;
-    e.preventDefault();
-    if (looksStructured(pasted) && phaseIdx === null) setSheet({ type: 'pasteAsk', text: pasted });
-    else addMany(pastedTaskNames(pasted), phaseIdx);
-  };
-  const addPhaseNow = () => {
-    const name = phaseNameRef.current?.value.trim();
-    if (!name) return;
-    const r = addPhase(plan.text, name);
-    let text = r.text;
-    if (phaseDate && (view.kind === 'date' || view.kind === 'none')) {
-      const next = withDateKind(text, r.lineIndex);
-      text = setPhaseToken(next.text, next.line, dateWords(phaseDate, view.anchorDate), true);
-    }
-    apply(text);
-    const index = viewOf(text).phases.length - 1;
-    setPhaseDate(null);
-    // v7.4: the new phase opens with its 할 일 추가 sheet, and the list stays in the 할 일 shape.
-    setOpenPhase(index);
+  /** 줄 쓰기 starts a new line there (the list in the 할 일 shape, every sheet closed). */
+  const writeAt = (at: number | null) => {
+    setSheet(null);
+    const go = () => { if (at === null) lines.current?.startEnd(); else lines.current?.start(at); };
+    // In the same tap when the list is on screen, so the phone's keyboard comes up with the focus (iOS needs the gesture).
+    if (lines.current && shape === 'todo') { go(); return; }
     setShapeState('todo');
-    setSheet({ type: 'addTask', phase: index });
+    requestAnimationFrame(go);
   };
 
   // "할 일 N개 넣기": the plan as shown becomes the import draft (to-flow-draft.ts); PlanAuthoring puts it via FlowAccess.putPlan.
@@ -327,12 +298,14 @@ export function PlanScreen(p: Props) {
     const title = t.title || t.name || '할 일 적기';
     const open = !edit && openTasks.has(t.lineIndex);
     const canExpand = !edit && (details.length > 0 || title.length > 34);
+    // 줄 쓰기: 하위 할 일 and 메모 lines show as lines of their own under the task; the hint counts the rest.
+    const editCount = details.length - t.details.filter((d) => d.kind === 'check' || d.kind === 'memo').length;
     const inner = <>
       {line.text && <span className={s.taskDate} data-tone={line.tone}>{line.text}</span>}
       <span className={s.taskTitleRow}>{view.kind === 'none' && !edit ? <span className={s.num}>{i + 1}.</span> : <span className={s.checkDot} aria-hidden="true" />}
         <span className={s.taskTitle}>{title}</span>
         {goal && <span className={s.goalChip} data-plan-goal="">{goal}</span>}</span>
-      {edit && details.length > 0 && <span className={s.moreHint}>세부 정보 {details.length}개</span>}
+      {edit && editCount > 0 && <span className={s.moreHint}>세부 정보 {editCount}개</span>}
       {canExpand && <span className={s.moreHint}>{open ? '접기 ▴' : details.length ? '세부 정보 ' + details.length + '개 ▾' : '전체 보기 ▾'}</span>}
     </>;
     return <div key={t.lineIndex} className={s.task} data-open={open} data-off={!t.included} data-plan-task={t.lineIndex}>
@@ -352,18 +325,23 @@ export function PlanScreen(p: Props) {
     </div>;
   };
 
-  const inlineAdd = (label: string) => <div className={s.addBox} data-plan-add="">
-    <label className={s.fieldLabel} htmlFor="plan-add">{label}</label>
-    <div className={s.addRow}>
-      <input ref={addRef} id="plan-add" type="text" placeholder={view.kind === 'calendar' ? '예: 자동차 점검' : view.taskCount ? '다음 할 일' : '할 일 적기'}
-        autoComplete="off" enterKeyHint="enter"
-        onKeyDown={(e) => { if (e.key === 'Enter' && !composingKey(e)) { e.preventDefault(); addOne(addRef.current, null); } }}
-        onPaste={onPasteInto(null)} />
-      <button type="button" className={s.addBtn} onClick={() => addOne(addRef.current, null)} data-plan-add-button="">추가</button>
-    </div>
-  </div>;
-
-  const splitButton = (label: string) => <button type="button" className={s.splitBtn} onClick={() => { setPhaseDate(null); setSheet({ type: 'addPhase' }); }} data-plan-split="">{label}</button>;
+  /** 줄 쓰기: a stage line of one's own plan (tap → 단계 고치기), numbered among the stages shown. */
+  const stageRow = (ph: ViewPhase, n: number) => {
+    const range = ph.ownDate ? rangeText(ph.ownDate, ph.ownDate, view.kind) : ph.range && view.kind !== 'none' ? rangeText(ph.range.start, ph.range.end, view.kind) : '';
+    const meta: string[] = [];
+    if (range && ph.title.trim() !== range) meta.push(range);
+    meta.push('할 일 ' + ph.tasks.length + '개');
+    const name = ph.title || '(이름 없는 단계)';
+    return <div key={'p' + ph.lineIndex} className={s.stageRow} data-off={!ph.included} data-plan-phase={ph.lineIndex}>
+      <button type="button" className={s.stageBtn} aria-label={'단계 고치기: ' + name} data-plan-phase-edit=""
+        onClick={() => setSheet({ type: 'phase', line: ph.lineIndex })}>
+        <span className={s.stageNum} aria-hidden="true">{n}</span>
+        <span className={s.phaseMain}><span className={s.phaseName}>{name}</span>
+          <span className={s.phaseMeta}>{meta.join(' · ')}{ph.optional && <> · <span className={s.optTag}>{ph.included ? '선택 · 포함' : '선택 · 꺼짐'}</span></>}</span></span>
+      </button>
+      {ph.optional && <OptToggle on={ph.included} label={ph.title} text="선택 포함" onToggle={() => toggle(ph.optionKey)} />}
+    </div>;
+  };
 
   const phaseCard = (ph: ViewPhase, idx: number) => {
     const isOpen = openPhase === idx;
@@ -380,22 +358,25 @@ export function PlanScreen(p: Props) {
         <span className={s.phaseChev} aria-hidden="true">›</span>
       </button>
       {isOpen && <div className={s.phaseBody}>
-        {(edit || ph.optional) && <div className={s.phaseBar}>
-          {ph.optional ? <OptToggle on={ph.included} label={ph.title} text="선택 포함" onToggle={() => toggle(ph.optionKey)} /> : <span />}
-          {edit && <button type="button" className={s.link} onClick={() => setSheet({ type: 'phase', line: ph.lineIndex })} data-plan-phase-edit="">단계 고치기</button>}
+        {ph.optional && <div className={s.phaseBar}>
+          <OptToggle on={ph.included} label={ph.title} text="선택 포함" onToggle={() => toggle(ph.optionKey)} />
         </div>}
         {!ph.included ? <p className={s.hint}>선택 일정 {ph.tasks.length}개 · 필요할 때 위 ‘선택 포함’을 켜서 넣어요.</p>
           : ph.tasks.length ? ph.tasks.map(taskRow) : <p className={s.hint}>아직 할 일이 없어요.</p>}
-        {edit && ph.included && <button type="button" className={s.addTaskBtn} onClick={() => { setAddToken(null); setSheet({ type: 'addTask', phase: idx }); }} data-plan-add-task="">+ 할 일 추가</button>}
       </div>}
     </div>;
   };
 
+  // One's own plan is written line by line (줄 쓰기 v2.1); an example keeps its folded phase cards.
+  const planLines = <PlanLines view={view} text={plan.text} today={today} apply={(text) => apply(text)} toast={(message) => p.toast(message ? { message } : null)}
+    taskRow={(t) => taskRow(t, 0)} stageRow={stageRow} openTask={(line) => setSheet({ type: 'task', line })}
+    openRepeat={(line) => setSheet({ type: 'repeat', line })} pasteAsk={(text) => setSheet({ type: 'pasteAsk', text })}
+    control={lines} onWriting={setWriting} />;
   const todo = <div data-plan-body="">
-    {(!hasNamedPhases || view.loose.length > 0) && view.loose.length > 0 && <div className={s.looseList}>{view.loose.map(taskRow)}</div>}
-    {hasNamedPhases && <div className={s.phases}>{view.phases.filter((ph) => !(ph.choice && !ph.included)).map((ph) => phaseCard(ph, view.phases.indexOf(ph)))}</div>}
-    {edit && !hasNamedPhases && inlineAdd('할 일')}
-    {edit && splitButton(hasNamedPhases ? '+ 단계 추가' : '+ 단계로 나누기')}
+    {edit ? planLines : <>
+      {view.loose.length > 0 && <div className={s.looseList}>{view.loose.map(taskRow)}</div>}
+      {hasNamedPhases && <div className={s.phases}>{view.phases.filter((ph) => !(ph.choice && !ph.included)).map((ph) => phaseCard(ph, view.phases.indexOf(ph)))}</div>}
+    </>}
     {view.kind !== 'none' && view.undatedCount > 0 && <p className={s.dateNote}>날짜가 없는 할 일 {view.undatedCount}개는 목록에만 남아요.</p>}
     {!edit && view.taskCount === 0 && <p className={s.empty}>할 일이 없어요.</p>}
   </div>;
@@ -446,36 +427,8 @@ export function PlanScreen(p: Props) {
           <button type="button" className={s.tool} onClick={() => { const text = moveTask(plan.text, t.lineIndex, 1); apply(text); setSheet(null); }}>아래로 옮기기</button>
           <button type="button" className={s.tool + ' ' + s.danger} onClick={() => { setSheet(null); applyWithUndo(deleteTask(plan.text, t.lineIndex), '할 일을 지웠어요.'); }}>지우기</button>
         </div>
-      </div>
-    </Sheet>;
-  }
-
-  function addTaskSheet(idx: number) {
-    const ph = view.phases[idx];
-    if (!ph) return null;
-    return <Sheet title={(ph.title || '이 단계') + '에 할 일 추가'} onClose={() => setSheet(null)}>
-      <div className={s.sheetBody} data-plan-add-sheet="">
-        <div className={s.addRow}>
-          <input ref={sheetAddRef} type="text" aria-label="할 일" placeholder={ph.tasks.length ? '다음 할 일' : '예: 강의노트 정리'} autoComplete="off" autoFocus enterKeyHint="enter"
-            onKeyDown={(e) => { if (e.key === 'Enter' && !composingKey(e)) { e.preventDefault(); addOne(sheetAddRef.current, idx); } }}
-            onPaste={onPasteInto(idx)} />
-          <button type="button" className={s.addBtn} onClick={() => addOne(sheetAddRef.current, idx)} data-plan-add-button="">추가</button>
-        </div>
-        {view.kind !== 'calendar' && view.kind !== 'repeat' && <div className={s.row} role="group" aria-label="날짜 (고르지 않아도 돼요)">
-          {taskChips(view.kind).map((chip) => {
-            const d = view.kind === 'none' ? null : chipDate(chip, ph.ownDate ?? view.anchorDate);
-            return <button type="button" key={chip} className={s.dateChip} aria-pressed={addToken === chip}
-              onClick={() => setAddToken(addToken === chip ? null : chip)}>{chip}{d && <small>{shortDate(d)}</small>}</button>;
-          })}
-        </div>}
-        {view.kind === 'calendar' && <div className={s.row}>
-          <select aria-label="월" value={parseCalendarToken(addToken)?.month ?? ''} onChange={(e) => setAddToken(e.target.value ? calendarToken(Number(e.target.value), parseCalendarToken(addToken)?.day ?? 0) : null)}>
-            <option value="">월 고르기</option>{MONTHS.map((m) => <option key={m} value={m}>{m}월</option>)}</select>
-          <select aria-label="일" value={parseCalendarToken(addToken)?.day ?? 0} disabled={!addToken}
-            onChange={(e) => { const c = parseCalendarToken(addToken); if (c) setAddToken(calendarToken(c.month, Number(e.target.value))); }}>
-            <option value={0}>그 달 전체</option>{Array.from({ length: 31 }, (_, i) => i + 1).map((d) => <option key={d} value={d}>{d}일</option>)}</select>
-        </div>}
-        {ph.tasks.length > 0 && <p className={s.hint}>이 단계 할 일 {ph.tasks.length}개 · 다 넣었으면 닫기를 눌러 주세요.</p>}
+        {/* 줄 쓰기: a new line right after this task (and its 하위 할 일 · 메모). */}
+        <button type="button" className={s.writeHere} data-plan-write-after="" onClick={() => writeAt(afterTask(plan.text, t.lineIndex))}>+ 아래에 할 일 쓰기</button>
       </div>
     </Sheet>;
   }
@@ -524,20 +477,7 @@ export function PlanScreen(p: Props) {
             applyWithUndo(deletePhaseLine(plan.text, ph.lineIndex), '단계를 지웠어요. 할 일은 남겼어요.');
           }}>단계 지우기</button>
         </div>
-      </div>
-    </Sheet>;
-  }
-
-  function addPhaseSheet() {
-    return <Sheet title={hasNamedPhases ? '단계 추가' : '단계로 나누기'} onClose={() => setSheet(null)}>
-      <div className={s.sheetBody} data-plan-phase-form="">
-        <label className={s.fieldLabel} htmlFor="plan-phase-name">단계 이름
-          <input ref={phaseNameRef} id="plan-phase-name" type="text" autoComplete="off" autoFocus placeholder="예: 운영체제, 1주차"
-            onKeyDown={(e) => { if (e.key === 'Enter' && !composingKey(e)) { e.preventDefault(); addPhaseNow(); } }} /></label>
-        {(view.kind === 'date' || view.kind === 'none') && <label className={s.fieldLabel}>{view.phaseDateLabel} (고르지 않아도 돼요)
-          <input type="date" value={phaseDate ?? ''} onChange={(e) => setPhaseDate(isIsoDate(e.target.value) ? e.target.value : null)} /></label>}
-        {!hasNamedPhases && view.taskCount > 0 && <p className={s.hint}>지금까지 적은 할 일은 이 단계에 들어가요.</p>}
-        <div className={s.row}><button type="button" className={s.addBtn} onClick={addPhaseNow}>단계 추가</button></div>
+        {ph.included && <button type="button" className={s.writeHere} data-plan-write-stage="" onClick={() => writeAt(stageEnd(plan.text, ph.lineIndex))}>+ 이 단계에 할 일 쓰기</button>}
       </div>
     </Sheet>;
   }
@@ -606,7 +546,7 @@ export function PlanScreen(p: Props) {
         </div> : fresh ? <div className={s.freshHead}>
           <label className={s.fieldLabel} htmlFor="plan-title">계획 이름
             <LiveInput id="plan-title" big value={view.title} label="계획 이름" placeholder="예: 기말고사 준비"
-              onCommit={(v) => apply(setTitle(plan.text, v))} onEnter={() => addRef.current?.focus()} /></label>
+              onCommit={(v) => apply(setTitle(plan.text, v))} onEnter={() => writeAt(null)} /></label>
           <div className={s.pasteBar}><span>적어 둔 글이 있나요?</span>
             <button type="button" className={s.link} onClick={() => p.onText?.(true)} data-plan-paste="">붙여 넣기</button></div>
         </div> : <div className={s.editHead}>
@@ -618,11 +558,7 @@ export function PlanScreen(p: Props) {
         {dateRow}
         {choiceRows}
 
-        {fresh ? <div className={s.freshBody}>
-          {view.loose.length > 0 && <div className={s.looseList}>{view.loose.map(taskRow)}</div>}
-          {inlineAdd('할 일')}
-          {splitButton('+ 단계로 나누기')}
-        </div> : <PlanPreview model={model} shape={shape} onShape={setShape} todo={todo}
+        {fresh ? <div className={s.freshBody}>{planLines}</div> : <PlanPreview model={model} shape={shape} onShape={setShape} todo={todo}
           hint={edit && shape !== 'todo' ? '할 일 모양으로 바꾸면 고칠 수 있어요.' : null} />}
 
         {!edit && p.example?.check && <p className={s.note}>몇몇 내용은 아직 확인하는 중이에요. 기관·회사 안내를 한 번 더 봐 주세요.</p>}
@@ -652,9 +588,7 @@ export function PlanScreen(p: Props) {
       { label: '지우기', danger: true, run: () => applyWithUndo(deleteTask(plan.text, sheetTask.lineIndex), '할 일을 지웠어요.') },
     ]} />}
     {sheet?.type === 'task' && sheetTask && taskSheet(sheetTask)}
-    {sheet?.type === 'addTask' && addTaskSheet(sheet.phase)}
     {sheet?.type === 'phase' && (() => { const ph = view.phases.find((x) => x.lineIndex === sheet.line); return ph ? phaseSheet(ph) : null; })()}
-    {sheet?.type === 'addPhase' && addPhaseSheet()}
     {sheet?.type === 'meta' && metaSheet(sheet.focus)}
     {sheet?.type === 'repeat' && sheetTask && <RepeatSheet task={sheetTask} view={view} text={plan.text}
       onApply={(text) => { apply(text); setSheet({ type: 'task', line: sheetTask.lineIndex }); }} onClose={() => setSheet({ type: 'task', line: sheetTask.lineIndex })} />}

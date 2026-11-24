@@ -22,7 +22,8 @@ export function useCompositionGuard(root: RefObject<HTMLElement | null>): RefObj
     const end = () => { timer = setTimeout(() => { composing.current = false; }, 0); };
     const down = (event: PointerEvent) => {
       const target = event.target instanceof Element ? event.target.closest('button') : null;
-      held = composing.current && target instanceof HTMLButtonElement && !target.disabled ? target : null;
+      // The 줄 쓰기 board (PlanLines) takes the field's text with the syllable as it is and keeps the field: no blur here.
+      held = composing.current && target instanceof HTMLButtonElement && !target.disabled && !target.closest('[data-tu-line-board]') ? target : null;
     };
     const click = (event: MouseEvent) => {
       if (!held || !(event.target instanceof Node) || !held.contains(event.target)) return;
