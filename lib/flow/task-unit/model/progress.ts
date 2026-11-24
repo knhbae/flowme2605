@@ -20,11 +20,13 @@ export type ProgressFields={done:TuGroupValues['done'];percent:number|null;amoun
  *
  * Only a command that sets the ending itself takes the done mark (a percent, 끝냄, 여기까지, 완료 풀기, the undo that puts an
  * ending back); an ending the goal gives a number (an add, a number set) is written without taking it, since nobody chose it.
- * So when the last day's number is no longer what the undone command left (total), the goal decides the ending again.
+ * The ending is put back while the mark is still the one the command left (endS: its own, or the earlier one when the goal
+ * derived it). Then the goal decides again when the number does not match the ending: an ending put back belongs to the last
+ * day's number before the command (totalBefore), one kept to the number before the undo (none counts as 0).
  */
 export type ProgressEffect={day:string;done:TuGroupValues['done'];percent:number|null;hadRecord:boolean;
   amount?:number|null;startedAt?:string|null;doneKind?:TuDoneKind|null;after?:ProgressFields;from?:number|null;s?:number;
-  moved?:{day:string;by:number}[];total?:number|null};
+  moved?:{day:string;by:number}[];total?:number|null;endS?:number|null;totalBefore?:number|null};
 
 const progressFields=(op:TuRecordOp)=>op.amount!==undefined||op.add!==undefined||op.started!==undefined||op.end!==undefined;
 const round2=(x:number)=>Math.round(x*100)/100;
@@ -71,13 +73,15 @@ export function decideProgress(task:TuTask, op:TuRecordOp, mark:TuMark, stamp:st
   let done:TuGroupValues['done']=now.done, percent:number|null=now.percent;
   let amount:number|null=now.amount, startedAt:string|null=now.startedAt, doneKind:TuDoneKind|null=now.doneKind;
   // writesEnding: the done group's values are written; setsEnding: this command chose the ending, so it takes the done mark.
-  let writesEnding=false, setsEnding=false, writesStart=false, tombstone=false, numberChanged=false;
+  let writesEnding=false, setsEnding=false, writesStart=false, tombstone=false, numberChanged=false, endingBack=false;
   if(prior){
     const e=prior.effect,a=e.after,s=e.s??prior.seq;
     // On the server the marks say who wrote last; the device's own store has no server seq, so it reads the values there and
     // the server's answer settles it.
     const opt=!!ctx.optimistic;
-    const ownsEnding=opt?!!a && same(now.done,a.done) && same(now.doneKind,a.doneKind):current?.s===s;
+    const endS=a?Object.hasOwn(e,'endS')?e.endS??null:s:s,endingChanged=!a||!same([e.done,e.doneKind??null],[a.done,a.doneKind]);
+    const ownsEnding=endingChanged && (opt?!!a && same(now.done,a.done) && same(now.doneKind,a.doneKind):(current?.s??null)===endS);
+    endingBack=ownsEnding;
     const ownsRecord=!!old && (opt?!!a && same([now.amount,now.startedAt,now.percent],[a.amount,a.startedAt,a.percent]):old.seq===s);
     if(ownsEnding){done=e.done;percent=e.percent;writesEnding=setsEnding=true;if(a)doneKind=e.doneKind??null;}
     if(a){
@@ -105,6 +109,7 @@ export function decideProgress(task:TuTask, op:TuRecordOp, mark:TuMark, stamp:st
   // moved back by exactly that); the ending reads the last day's number.
   const dayChange=round2((amount??earlier??0)-(carried??0));
   const undoMoved=prior?.effect.moved;
+  const totalNow=later.length?later.at(-1)!.amount:now.amount??earlier;
   let carry=dayChange,total=amount??earlier;
   const moved:{day:string;by:number}[]=[],laterRecords:TuDayRecord[]=[];
   for(const r of later){
@@ -135,10 +140,11 @@ export function decideProgress(task:TuTask, op:TuRecordOp, mark:TuMark, stamp:st
   }
   // After an undo the goal decides the ending again when the last day's number is not what the undone command left (it
   // changed since, or this undo changed it) — an ending put back from before a number came in follows the number.
-  const left=prior?.effect.after?prior.effect.total??prior.effect.after.amount:null;
-  // A number this undo took away counts as 0 (the task had none before it).
+  // After an undo the goal decides again when the number does not match the ending: one put back belongs to the number
+  // before the command, one kept to the number before this undo (no number counts as 0).
   if(prior && numberChanged && total===null)total=0;
-  if(prior && goal && total!==null && (numberChanged||!same(total,left))){({done,doneKind}=endByGoal(done,doneKind,total,goal,op.day));writesEnding=true;}
+  const matched=endingBack?prior?.effect.totalBefore??(prior?.effect.after?prior.effect.from??null:null):totalNow;
+  if(prior && goal && (total??0)!==(matched??0)){total=total??0;({done,doneKind}=endByGoal(done,doneKind,total,goal,op.day));writesEnding=true;}
   if(done.status!=='done')doneKind=null;
   // With a goal (not %), percent is the number over the goal, at most 100: the task's from the last day's number (100 when
   // done), each day's from that day's own number — the same whatever order the commands came in (Codex int-g r3).
@@ -149,7 +155,7 @@ export function decideProgress(task:TuTask, op:TuRecordOp, mark:TuMark, stamp:st
   else if(writesEnding && !prior && progressFields(op))percent=done.percent;
   const progressEffect:ProgressEffect={day:op.day,done:now.done,percent:old?.deleted_at?null:old?.percent??null,hadRecord:!!live,
     amount:now.amount,startedAt:now.startedAt,doneKind:now.doneKind,after:{done,percent,amount,startedAt,doneKind},from:carried,s:mark.s,
-    total,...(moved.length?{moved}:{})};
+    total,endS:setsEnding?mark.s:current?.s??null,totalBefore:totalNow,...(moved.length?{moved}:{})};
   const ext:TuJsonObject={...(old?.ext??{}),...(writesStart?{startedBy:mark.s}:{})};
   const record:TuDayRecord={moved_to:null,moved_unit:null,late_days:null,memo:null,do_time:null,done_subtask_ids:null,
     source:'user',created_at:stamp,...old,ext,task_id:task.id,day:op.day,percent,seq:mark.s,at_ms:mark.t,

@@ -108,7 +108,8 @@ export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisi
           :sameValue(markOf(cur,key,field),markOf(after,key,field)));
         const changed=(k:string)=>!sameValue(Reflect.get(base,k)??null,Reflect.get(after,k)??null);
         const marks=row.ext as TuJsonObject;
-        if(endingKeys.some(changed) && owns('endMark')){for(const k of endingKeys)Reflect.set(row,k,Reflect.get(base,k)??null);marks.endMark={s:mark.s,d:mark.d};}
+        const endingBack=endingKeys.some(changed) && owns('endMark');
+        if(endingBack){for(const k of endingKeys)Reflect.set(row,k,Reflect.get(base,k)??null);marks.endMark={s:mark.s,d:mark.d};}
         if(changed('started_at') && owns('startMark')){row.started_at=(base.started_at as string|null)??null;marks.startMark={s:mark.s,d:mark.d};}
         for(const k of Object.keys(after)){
           if(systemKeys.has(k) || progressKeys.includes(k) || k==='ext' || !before || !changed(k))continue;
@@ -116,9 +117,10 @@ export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisi
           if(text?owns('textMarks',k):sameValue(Reflect.get(cur,k)??null,Reflect.get(after,k)??null))Reflect.set(row,k,Reflect.get(base,k)??null);
         }
         if(changed('amount'))row.amount=untouched?(base.amount as number|null)??null:addAmount(cur.amount??null,-((after.amount??0)-((base.amount as number|null)??0)));
-        // The goal decides the ending again when the round's number is not what the undone command left (it changed since,
-        // or this undo changed it); a number taken away counts as 0.
-        if(!sameValue(row.amount??null,after.amount??null))endByGoal(row,get?.('repeat',cur.repeat_id)?.goal??null,mark.t,true);
+        // The goal decides the ending again when the round's number does not match it: an ending put back belongs to the
+        // number before the command, one kept to the number before this undo (no number counts as 0).
+        const matched=endingBack?(base.amount as number|null)??0:cur.amount??0;
+        if((row.amount??0)!==matched)endByGoal(row,get?.('repeat',cur.repeat_id)?.goal??null,mark.t,true);
         else if(row.status==='done'){row.percent=100;row.done_on=row.done_on??seoulDay(mark.t);}
         else {row.done_on=null;row.done_kind=null;}
         write('occurrence',e.key,row);continue;
