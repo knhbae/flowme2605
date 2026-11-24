@@ -12,7 +12,7 @@
  */
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import type { AlphaAuthConfig } from '../../../../lib/flow/integrated-poc/alpha-auth/config';
-import { calendarCountLine } from '../../../../lib/flow/task-unit/authoring/preview/model';
+import { calendarCountLine, shownDetails } from '../../../../lib/flow/task-unit/authoring/preview/model';
 import { planToFlowDraft, type PlanImport } from '../../../../lib/flow/task-unit/authoring/to-flow-draft';
 import type { ViewTask } from '../../../../lib/flow/task-unit/authoring/plan-view';
 import {
@@ -58,10 +58,12 @@ function Switch({ on, label, onToggle }: { on: boolean; label: string; onToggle:
   return <button type="button" className={s.sw} role="switch" aria-checked={on} aria-label={label} onClick={onToggle}><i /></button>;
 }
 
-function TaskDetails({ task }: { task: ViewTask }) {
-  const warn = task.details.filter((d) => d.kind === 'caution');
-  const fields = task.details.filter((d) => (d.kind === 'field' && d.key !== 'repeat') || d.kind === 'memo');
-  const checks = task.details.filter((d) => d.kind === 'check');
+export function TaskDetails({ task }: { task: ViewTask }) {
+  // 주 안에 아무 때나 has no day, so no 시각 or 알림: the same model value as 계획 만들기 and what goes in (Codex 24e P2).
+  const details = shownDetails(task);
+  const warn = details.filter((d) => d.kind === 'caution');
+  const fields = details.filter((d) => (d.kind === 'field' && d.key !== 'repeat') || d.kind === 'memo');
+  const checks = details.filter((d) => d.kind === 'check');
   return <>
     {warn.map((d) => <div key={d.lineIndex} className={s.field} data-warn=""><span className={s.fLbl}>주의</span><span className={s.fVal}>{d.value}</span></div>)}
     {fields.map((d) => <div key={d.lineIndex} className={s.field}><span className={s.fLbl}>{d.kind === 'memo' ? '메모' : d.label}</span><span className={s.fVal}>{d.value}</span></div>)}

@@ -52,9 +52,9 @@ function noteMemoLine(id: string, parent: string | null) {
 }
 const sweptStores = new WeakSet<object>();
 /** Memo lines left as tasks by a page that closed while they were written: they join their task's memo now. */
-function settleMemoLines(store: TuStore, editingId: () => string | null) {
+function settleMemoLines(store: TuStore, editingId: () => string | null, only?: string) {
   let keys: string[] = [];
-  try { keys = Object.keys(localStorage).filter(k => k.startsWith(MEMO_LINE)); } catch { return; }
+  try { keys = Object.keys(localStorage).filter(k => k.startsWith(MEMO_LINE) && (!only || k === MEMO_LINE + only)); } catch { return; }
   for (const key of keys) {
     const lineId = key.slice(MEMO_LINE.length);
     let note: { parent?: string; at?: number } = {};
@@ -66,6 +66,16 @@ function settleMemoLines(store: TuStore, editingId: () => string | null) {
     catch { /* too long or gone: it stays a task */ }
     noteMemoLine(lineId, null);
   }
+}
+const activeLineId = () => (document.activeElement as HTMLElement | null)?.closest?.('[data-tu-line]')?.getAttribute('data-tu-line') ?? null;
+/**
+ * Codex P2 (24e): a memo line that goes away while it is written without its edit ending (another view in the same
+ * tab: no blur reaches it) finishes the way a reload does, once its typed text is saved.
+ */
+function settleLater(store: TuStore, id: string) {
+  const run = () => settleMemoLines(store, activeLineId, id);
+  const settle = (store as Partial<{ flush(): Promise<void> }>).flush;
+  void Promise.race([settle ? settle.call(store).catch(() => {}) : undefined, new Promise(done => setTimeout(done, 2000))]).then(run, run);
 }
 export type V21Context = {
   id: string; store: TuStore; row: TuTask | undefined; actions: LineActions; keys: Keys;
@@ -118,11 +128,17 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
   useEffect(() => {
     if (sweptStores.has(store)) return;
     sweptStores.add(store);
-    const editingId = () => (document.activeElement as HTMLElement | null)?.closest?.('[data-tu-line]')?.getAttribute('data-tu-line') ?? null;
-    settleMemoLines(store, editingId);
-    const later = setTimeout(() => settleMemoLines(store, editingId), 4000); // the journal may still be replaying
+    settleMemoLines(store, activeLineId);
+    const later = setTimeout(() => settleMemoLines(store, activeLineId), 4000); // the journal may still be replaying
     return () => clearTimeout(later);
   }, [store]);
+  // Codex P2 (24e): the line goes away still marked as a memo line (오늘 → 캘린더 in the same tab: no blur, no end):
+  // it joins the memo once its typed text is saved, as after a reload, instead of staying a task until the next reload.
+  useLayoutEffect(() => () => {
+    let marked = false;
+    try { marked = !store.readOnly && localStorage.getItem(MEMO_LINE + id) !== null; } catch { /* no storage */ }
+    if (marked) settleLater(store, id);
+  }, [store, id]);
   const pendingKind = (): Kind | null => store.readOnly || kindOff.current ? null : kindRef.current ?? (ctx.startKind ? { k: 'memo', parent: ctx.startKind.parent } : null);
 
   handle.current = {
@@ -181,8 +197,10 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
       const settle = (store as Partial<{ flush(): Promise<void> }>).flush;
       const sweep = () => {
         // Only that save's task: this line's id, the memo text as its title, and the line not being written again.
-        if (ctx.isEditing()) return;
-        const stray = strayMemoTask(store, id, text);
+        // A task already saved went with the memo itself (its delete is in ops), so there is nothing to sweep, and a
+        // memo turned back with Ctrl+Z before the saves settled keeps the task it brought back (Codex P1 24e).
+        if (ctx.isEditing() || (saved && !saved.deleted_at)) return;
+        const stray = strayMemoTask(store, id, text, kind.parent);
         if (stray.length) void store.commitOps(stray).catch(() => {});
       };
       void store.commitOps(ops, input)

@@ -97,6 +97,9 @@ test('wire: plan text and page words are checked like every other field',()=>{
   // Codex 11/24 P2: one unit, characters (code points), as the projection's char_length: 20,000 Hangul or emoji pass.
   assert.ok(validDraft({...base,planText:'가'.repeat(20000)}));
   assert.ok(validDraft({...base,planText:'😀'.repeat(20000)}),'40,000 UTF-16 units, 20,000 characters');
+  // 총괄 11/24: the one limit is 20,000 code points (Array.from length), not UTF-16 units or bytes.
+  assert.ok(validDraft({...base,planText:'가'.repeat(19999)+'😀'}),'20,000 code points, 20,001 UTF-16 units');
+  assert.equal(validDraft({...base,planText:'가'.repeat(20000)+'😀'}),false,'20,001 code points');
   for(const bad of [{planText:''},{planText:'   '},{planText:'x'.repeat(20001)},{planText:'가'.repeat(20001)},{planText:'😀'.repeat(20001)},{planText:'a\u0000b'},{page:{...page,extra:1}},{page:{...page,cover:{kind:'tank',label:'x'}}},
     {page:{...page,checkedOn:'11/23'}},{page:{...page,check:'두 줄\n확인'}},{page:{...page,warn:'w'.repeat(1001)}},{page:{...page,cover:{kind:'bag'}}},{secret:'x'}])
     assert.equal(validDraft({...base,...bad}),false,JSON.stringify(bad).slice(0,60));
