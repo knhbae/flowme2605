@@ -4,6 +4,7 @@ import type {OwnedFlow} from '../../../../lib/flow/task-unit/flow/api';
 import {ruleLabel} from '../../../../lib/flow/task-unit/repeat/engine';
 import {folderDraft} from '../../../../lib/flow/task-unit/flow/tasks';
 import {cleanSource} from '../../../../lib/flow/task-unit/flow/source';
+import {validPage} from '../../../../lib/flow/task-unit/server/flow-wire';
 import type {TuStore} from '../../../../lib/flow/task-unit/model/store-port';
 import type {FlowCommand,SendCommand} from './FlowContext';
 import {originalWhen} from './run-model';
@@ -12,6 +13,21 @@ import v4 from '../today/TuTodayV4.module.css';
 
 export function signableDraft(store:TuStore,folderId:string,anchor:'first'|'last'){
   return folderDraft({tasks:[...store.getTasks()],folders:[...store.getFolders()],dayRecords:[],repeats:[...store.getRepeats()]},folderId,anchor);
+}
+/**
+ * 초안 만들기 (공개 Flow v4.2, 총괄 11/24): a folder that 계획 만들기 put in on this device also carries its plan text and
+ * page words into the draft, but only while the folder still holds what the text says (the same top titles, 개발-C
+ * publishPlanFields `same`). Anything else — another device, a changed folder, no record — gives the draft as before. The
+ * publish confirmation then shows the plan text that will go public. The record reader loads only here (first load).
+ */
+export async function draftWithPlan(store:TuStore,folderId:string,anchor:'first'|'last',storage:Pick<Storage,'getItem'|'setItem'>|null=null):Promise<FlowDraft>{
+  const draft=signableDraft(store,folderId,anchor);
+  try{
+    const {publishPlanFields}=await import('../../../../lib/flow/task-unit/authoring/plan-source');
+    const fields=publishPlanFields(storage??window.localStorage,store.deviceId,folderId,draft.steps.map(st=>st.title));
+    if(!fields?.same)return draft;
+    return {...draft,planText:fields.planText,...(validPage(fields.page)?{page:fields.page}:{})};
+  }catch{return draft;}
 }
 export function editDraftStep(draft:FlowDraft,id:string,change:Partial<FlowStep>):FlowDraft{
   return {...draft,steps:draft.steps.map(step=>step.id===id?{...step,...change}:step)};
