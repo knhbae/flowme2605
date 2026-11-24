@@ -32,6 +32,18 @@ export async function draftWithPlan(store:TuStore,folderId:string,anchor:'first'
 export function editDraftStep(draft:FlowDraft,id:string,change:Partial<FlowStep>):FlowDraft{
   return {...draft,steps:draft.steps.map(step=>step.id===id?{...step,...change}:step)};
 }
+/** Steps compared by value, as the wire sends them (key order and undefined fields aside). */
+const canon=(x:unknown)=>JSON.stringify(x,(_k,v:unknown)=>v&&typeof v==='object'&&!Array.isArray(v)?Object.fromEntries(Object.entries(v).sort(([a],[b])=>a<b?-1:a>b?1:0)):v);
+export function sameSteps(a:readonly FlowStep[],b:readonly FlowStep[]):boolean{return canon(a)===canon(b);}
+/**
+ * Codex int-e r3 P2 (11/24): a version's plan text is what its public page shows and what 넣기 dates from, so it goes only
+ * with the steps it came with. Once a step changes here (its day, time, repeat, title or checks, the order, a step added or
+ * taken out), the saved draft drops the text and page words (null removes them on the server): the public page then shows
+ * the steps the publish confirmation lists, and 넣기 dates from them.
+ */
+export function savedDraft(opened:FlowDraft,draft:FlowDraft):FlowDraft{
+  return typeof draft.planText==='string'&&!sameSteps(opened.steps,draft.steps)?{...draft,planText:null,page:null}:draft;
+}
 export function chooseStepUnit(step:FlowStep,unit:FlowStep['when']['unit']):Partial<FlowStep>{
   return {when:{unit,offset:unit==='none'?0:step.when.offset},time:unit==='day'?step.time:null,...(unit==='none'?{repeat:null}:{})};
 }
@@ -49,14 +61,15 @@ function newStep():FlowStep{
 }
 export function DraftEditor({initial,owned,folderId,send,after,busy}:{initial:FlowDraft;owned?:OwnedFlow;folderId:string;send:SendCommand;after:(id:string)=>void;busy:boolean}){
   const [draft,setDraft]=useState(initial);
-  const [original]=useState(owned);
+  const [original]=useState(owned),[opened]=useState(initial);
   const preview=usePreview();
+  const dropsPlan=savedDraft(opened,draft)!==draft;
   const set=(change:Partial<FlowDraft>)=>setDraft(current=>({...current,...change}));
   function editStep(id:string,change:Partial<FlowStep>){setDraft(current=>editDraftStep(current,id,change));}
   function shift(index:number,delta:number){const steps=[...draft.steps];[steps[index],steps[index+delta]]=[steps[index+delta],steps[index]];set({steps});}
   const ready=draft.title.trim()&&draft.steps.length&&draft.steps.every(s=>s.title.trim()&&s.subchecks.every(c=>c.title.trim()));
   async function save(){
-    const result=await send(authorCommand(folderId,draft,original));
+    const result=await send(authorCommand(folderId,savedDraft(opened,draft),original));
     if(result?.flowId||result&&owned)after(result.flowId??owned!.id);
   }
   return <><h2>Flow 초안 고치기</h2><p>{preview?'폴더 할 일은 그대로 두고, 남에게 줄 초안만 따로 고칩니다.':'여기서 고쳐도 폴더의 할 일은 그대로 남습니다.'}</p>
@@ -94,6 +107,7 @@ export function DraftEditor({initial,owned,folderId,send,after,busy}:{initial:Fl
       <button type="button" onClick={()=>set({steps:draft.steps.filter(step=>step.id!==s.id)})}>단계 빼기</button>
     </fieldset>)}
     <button type="button" onClick={()=>set({steps:[...draft.steps,newStep()]})}>단계 추가</button>
+    {dropsPlan&&<p data-flow-plan-dropped="" role="status">단계를 고쳐서 이 판에는 계획 글을 싣지 않아요. 공개 페이지와 가져오기는 고친 단계대로 됩니다.</p>}
     {preview?<div className={v4.flowSave} data-flow-savebar=""><button type="button" disabled={!ready||busy} onClick={()=>void save()}>초안 저장</button></div>:
       <button type="button" disabled={!ready||busy} onClick={()=>void save()}>초안 저장</button>}</>;
 }
