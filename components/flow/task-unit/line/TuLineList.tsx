@@ -7,7 +7,7 @@ import type { TuJournalEntry, TuPlace, TuStore } from '../../../../lib/flow/task
 import type { TuTask,TuUnit } from '../../../../lib/flow/task-unit/model/types';
 import { fitText } from './auto-height';
 import { newTaskPlace } from '../../../../lib/flow/task-unit/actions/placement';
-import { belowPlan, createdTaskIds, deleteOp, markCreatedDone, insertionKeys, mergePlan, plainForMerge, protectedBelow, splitPlan, splitSiblingPlace } from './split-merge';
+import { belowPlan, createdTaskIds, deleteOp, markCreatedDone, insertionKeys, backPlan, plainForMerge, protectedBelow, splitPlan, splitSiblingPlace } from './split-merge';
 import { TuLine, type LineActions, type StartKind } from './TuLine';
 import { blankNeedsNewId } from './blank-line';
 
@@ -155,8 +155,8 @@ export function TuLineList(props: TuLineListProps) {
         // With no line above, an emptied line is removed only when it is plain too (same rule as a merge).
         if (!previous) { if (!el.value && !isProtected(id, row) && (!row || plainForMerge(row, row))) finish(id, el, entry); return; }
         const protectedRow = isProtected(id, row);
-        const result = mergePlan(previous, row, el.value, protectedRow);
-        if (result.ops.length || !row) {
+        const result = backPlan(previous, row, el.value, protectedRow);
+        if (result.discard) {
           flushSync(() => { commit(result.ops, id, entry); discard(id); });
         }
         focus(previous.id, result.join);

@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { TuTask } from '../../../../lib/flow/task-unit/model/types';
 import type { TuPlace } from '../../../../lib/flow/task-unit/model/store-port';
-import { belowPlan, cleanInput, insertionKeys, mergePlan, splitPlan } from './split-merge';
+import { backPlan, belowPlan, cleanInput, insertionKeys, mergePlan, splitPlan } from './split-merge';
 
 const place: TuPlace = {do_unit: 'day', do_date: '2099-06-01', folder_id: 'group', parent_id: 'parent', sort_key: 'E'};
 const source = {id: 'original', ...place, seq: 7, title: '세탁소 들르기', memo: '찾을 옷'} as TuTask;
@@ -53,6 +53,17 @@ test('합치기는 두 작업을 함께 넣고, 메모·기록·하위 항목 �
   assert.deepEqual(result.ops.map(op => op.kind), ['task.set', 'task.delete']);
   assert.deepEqual(mergePlan(above, below, below.title, true), {ops:[], join:above.title.length});
   assert.deepEqual(mergePlan(above, {...below, memo:'찾을 옷'}, below.title, false), {ops:[], join:above.title.length});
+});
+test('Codex r5: Backspace under a 2,000-character title keeps a line not saved yet and its text; only the caret moves', () => {
+  const full = {...source, title:'가'.repeat(2000)}, typed = '아래 줄에 쓴 스물네 글자 정도의 할 일 제목';
+  const refused = backPlan(full, undefined, typed, false);
+  assert.deepEqual([refused.ops, refused.discard, refused.join], [[], false, 2000], 'not merged, not dropped (24 characters were lost)');
+  const fits = backPlan({...source, title:'가'.repeat(1976)}, undefined, '나'.repeat(24), false);
+  assert.deepEqual([fits.ops.map(op => op.kind), fits.discard], [['task.set'], true], 'fits: the text joins the title above and the line goes');
+  assert.equal(backPlan(full, undefined, '', false).discard, true, 'an empty line not saved yet still goes');
+  const saved = {...source, id:'below', title:'빵', memo:null, status:'open', percent:0, postpone_count:0, first_date:null, due_date:null, do_time:null, own_values:null} as TuTask;
+  assert.deepEqual([backPlan(full, saved, '빵', false).discard, backPlan(full, saved, '빵', false).ops], [false, []], 'a saved line over the limit stays too');
+  assert.deepEqual(backPlan({...source, title:'우유'}, saved, '빵', false).ops.map(op => op.kind), ['task.set', 'task.delete']);
 });
 test('클립보드 제어 글자는 제거하고 줄바꿈과 한글 자모를 보존한다', () => {
   assert.equal(cleanInput('엄\u0000마\r\nㄱ\u001f'), '엄마\nㄱ');

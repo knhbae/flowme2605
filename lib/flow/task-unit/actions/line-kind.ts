@@ -46,10 +46,20 @@ export function nestTask(data: Data, row: TuTask, parentId: string, today = loca
     ops.push({ ...head(row.id), kind: 'task.move', base: row.seq, today, to: { do_unit: 'none', do_date: null, do_time: null }, sort_key: place.sort_key });
   return checkCommand(ops);
 }
+/**
+ * What a memo line adds to the memo above: its lines (each trimmed, empty ones dropped) and, for a saved task, its own
+ * memo as it is (spaces kept). The 메모 button (memoFits) and the conversion (taskToMemo, memoAppend) both count this.
+ */
+function memoAddition(text: string, own?: string | null): string {
+  return [...text.split('\n').map(line => line.trim()).filter(Boolean), ...(own?.trim() ? [own] : [])].join('\n');
+}
+/** The memo of the task above with `add` as new lines; it fits when nothing would be cut at 20,000 characters. */
+const withAddition = (parent: TuTask, add: string) => parent.memo ? parent.memo + '\n' + add : add;
+const fitsMemo = (memo: string) => clipTuText(memo, TU_MEMO_LIMIT) === memo;
 /** The memo of the task above with `add` as new lines. It must fit whole (Codex P1: nothing is cut off). */
 function grownMemo(parent: TuTask, add: string): string {
-  const memo = parent.memo ? parent.memo + '\n' + add : add;
-  if (clipTuText(memo, TU_MEMO_LIMIT) !== memo) throw new RangeError('위 할 일의 메모가 20,000자를 넘어 옮기지 못했어요. 할 일로 남겨 둘게요.');
+  const memo = withAddition(parent, add);
+  if (!fitsMemo(memo)) throw new RangeError('위 할 일의 메모가 20,000자를 넘어 옮기지 못했어요. 할 일로 남겨 둘게요.');
   return memo;
 }
 /**
@@ -60,8 +70,7 @@ export function taskToMemo(data: Data, row: TuTask | undefined, parentId: string
   const parent = data.getTask(parentId);
   if (!parent || parent.deleted_at) throw new RangeError('위 할 일을 찾을 수 없습니다.');
   if (row && children(data.getTasks(), row.id).length) throw new RangeError('하위 할 일이 있는 할 일은 메모로 바꿀 수 없습니다.');
-  const own = row && !row.deleted_at && row.memo?.trim() ? row.memo : '';
-  const add = [text.trim(), own].filter(Boolean).join('\n'), ops: TuOp[] = [];
+  const add = memoAddition(text, row && !row.deleted_at ? row.memo : null), ops: TuOp[] = [];
   if (add) ops.push({ ...head(parent.id), kind: 'task.set', base: parent.seq, group: 'memo', value: { memo: grownMemo(parent, add) } });
   if (row && !row.deleted_at) ops.push({ ...head(row.id), kind: 'task.delete', base: row.seq, deleteBatch: newCmdId() });
   return ops.length ? checkCommand(ops) : [];
@@ -70,7 +79,7 @@ export function taskToMemo(data: Data, row: TuTask | undefined, parentId: string
 export function memoAppend(data: Data, parentId: string, text: string): TuOp[] {
   const parent = data.getTask(parentId);
   if (!parent || parent.deleted_at) throw new RangeError('위 할 일을 찾을 수 없습니다.');
-  const add = text.split('\n').map(line => line.trim()).filter(Boolean).join('\n');
+  const add = memoAddition(text);
   return add ? checkCommand([{ ...head(parent.id), kind: 'task.set', base: parent.seq, group: 'memo', value: { memo: grownMemo(parent, add) } }]) : [];
 }
 /**
@@ -81,9 +90,8 @@ export function memoAppend(data: Data, parentId: string, text: string): TuOp[] {
 export function memoFits(data: Data, parentId: string, text: string, own?: string | null): boolean {
   const parent = data.getTask(parentId);
   if (!parent || parent.deleted_at) return false;
-  const add = [...text.split('\n').map(line => line.trim()), own?.trim() ?? ''].filter(Boolean).join('\n') || ' ';
-  const memo = parent.memo ? parent.memo + '\n' + add : add;
-  return clipTuText(memo, TU_MEMO_LIMIT) === memo;
+  // The same addition and the same grown memo as the conversion (Codex r5: trimmed own memo let the button say yes).
+  return fitsMemo(withAddition(parent, memoAddition(text, own) || ' '));
 }
 /**
  * The task a memo line left behind when its first save was already running as the line was turned into a memo (the
