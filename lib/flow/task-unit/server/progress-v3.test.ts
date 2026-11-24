@@ -194,6 +194,22 @@ test('Codex int-g r2: undoing a percent-only command recorded before the migrati
   assert.deepEqual([out.record.amount, out.record.deleted_at, out.row.status, out.row.percent], [3, null, 'open', 0], 'the 3 stays; the row stays');
 });
 
+test('Codex int-g r2 P2: a one-off task stays cumulative — a timer past midnight stopped after the next day was recorded moves that day too, in either order', () => {
+  const day1 = '2026-11-23', day2 = '2026-11-24', start = '2026-11-23T14:55:00.000Z';
+  for (const stopFirst of [true, false]) {
+    const f = fixture(), id = f.task('공부', { target: 60, unit: '분' });
+    f.apply(put(id, f.row(id).seq, { started: { from: null, to: start } }, day1), 'device-a');
+    const stop = put(id, 0, { add: 30, started: { from: start, to: null } }, day1) as TuOp & { opId: string };
+    const ten = () => f.apply({ ...put(id, f.row(id).seq, { add: 10 }, day2), at: T0 + 1 } as TuOp, 'device-b');
+    if (stopFirst) { f.apply(stop, 'device-a'); ten(); } else { ten(); f.apply(stop, 'device-a'); }
+    assert.deepEqual([f.record(id, day1)!.amount, f.record(id, day2)!.amount, f.row(id).percent, f.row(id).status], [30, 40, 66, 'open'],
+      stopFirst ? 'stop first' : 'stop last: day 2 moves by the 30 too');
+    // Undoing the stop takes its 30 off day 1 and day 2, and the timer runs again.
+    f.apply({ kind: 'record.put', id, opId: newOpId(), at: T0 + 2, base: 0, day: day1, percent: 0, undoOf: stop.opId } as TuOp, 'device-a');
+    assert.deepEqual([f.record(id, day1)?.amount ?? null, f.record(id, day1)?.started_at, f.record(id, day2)!.amount, f.row(id).percent], [null, start, 10, 16]);
+  }
+});
+
 test('Codex int-g r2: a task add with 여기까지 in one command stores both', () => {
   const f = fixture(), id = f.task('팔굽혀펴기', { target: 5, unit: '회' });
   f.apply(put(id, f.row(id).seq, { add: 2, end: 'partial' }));

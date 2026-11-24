@@ -16,7 +16,7 @@ declare bad text;
 begin
  select string_agg(e.f,', ' order by e.f) into bad from (values
   ('tu_operation_before_flow_v1',array['352461ee41da31b24e9efa37d95c603f','14e085c0d2b96202c526361525d27e49']),
-  ('tu_progress_stage2',array['50fd01e132202e540295db9177391c84','a181090a2da9e06f28e3d455f09857c6']),
+  ('tu_progress_stage2',array['50fd01e132202e540295db9177391c84','832203774645a0cf0f175c2743af55af']),
   ('tu_value_internal_v1',array['820de9b30fe120d349663a63629dc32a','982f974ea195e1c25e50c1b8a69f5b44']),
   ('tu_dispatch_stage3',array['d0fe79034f29189a0e99c971e18333ff','6a8edd132a7a2755d2659527e8eabebd']),
   ('tu_repeat_valid_stage3',array['39852e01ba7824a9d24a28b43427f956','5d463276ef67768c51de5f43564d0bd8']),
@@ -182,6 +182,8 @@ as $progress$
 -- nobody changed since goes back, a field changed since stays, and the number takes off only that command's change; then
 -- the goal decides the ending again. Effects from before this migration (percent-only commands) have no after: their undo
 -- puts back the ending and the day's percent only.
+-- A one-off task's records stay cumulative: a change to one day's number moves every later day's number by the same amount
+-- (a timer past midnight stopped late, a +1 that synced late, their undo), and the ending reads the last day's number.
 declare
   actor uuid:=auth.uid(); tid text:=op->>'id'; n bigint:=(mark->>'s')::bigint;
   day_key date; pct integer; now_ms bigint:=(mark->>'t')::bigint;
@@ -194,6 +196,7 @@ declare
   stale boolean; ending text:=op->>'end';
   live boolean; goal jsonb; amt numeric; started timestamptz; kind text; st text; carried numeric; add_value numeric;
   e jsonb; a jsonb; now_values jsonb; cur_done jsonb; amount_changed boolean:=false;
+  prev_amount numeric; later_last numeric; shift numeric:=0; total numeric;
 begin
   if not flowme_private.tu_uint_internal_v1(op->'percent') or (op->>'percent')::numeric>100
      or op->>'day' is null or not flowme_private.tu_date_internal_v1(op->'day') then raise exception using errcode='TU001',message='shape'; end if;
@@ -227,8 +230,11 @@ begin
     'percent',case when rec.deleted_at is null then rec.percent end,'done',cur_done,
     'amount',amt,'started_at',started,'done_kind',kind);
   goal:=case when pg_catalog.jsonb_typeof(task.own_values->'goal')='object' and task.own_values#>>'{goal,unit}'<>'%' then task.own_values->'goal' end;
-  carried:=coalesce(amt,(select r.amount from flowme_private.tu_day_records_v1 r where r.owner_id=actor and r.task_id=tid
-    and r.day<=day_key and r.deleted_at is null and r.amount is not null order by r.day desc limit 1));
+  prev_amount:=(select r.amount from flowme_private.tu_day_records_v1 r where r.owner_id=actor and r.task_id=tid
+    and r.day<day_key and r.deleted_at is null and r.amount is not null order by r.day desc limit 1);
+  later_last:=(select r.amount from flowme_private.tu_day_records_v1 r where r.owner_id=actor and r.task_id=tid
+    and r.day>day_key and r.deleted_at is null and r.amount is not null order by r.day desc limit 1);
+  carried:=coalesce(amt,prev_amount);
   if op ? 'undoOf' then
     select o.* into original from flowme_private.tu_ops_v1 o join flowme_private.tu_accounts_v1 a on a.owner_id=o.owner_id and a.epoch=o.epoch
       where o.owner_id=actor and o.op_id=op->>'undoOf' and o.kind='record.put' and o.entity_id=tid and o.device_id=mark->>'d';
@@ -257,12 +263,14 @@ begin
         else amt:=greatest(0,least(1000000,pg_catalog.round(coalesce(carried,0)-(coalesce((a->>'amount')::numeric,0)-coalesce((e->>'from')::numeric,0)),2)));
         end if;
       end if;
-      if amount_changed and goal is not null and amt is not null then
+      shift:=pg_catalog.round(coalesce(amt,prev_amount,0)-coalesce(carried,0),2);
+      total:=case when later_last is not null then greatest(0,least(1000000,pg_catalog.round(later_last+shift,2))) else coalesce(amt,prev_amount) end;
+      if amount_changed and goal is not null and total is not null then
         st:=done_values->>'status';
-        if amt>=(goal->>'target')::numeric then st:='done'; kind:='full';
+        if total>=(goal->>'target')::numeric then st:='done'; kind:='full';
         elsif st='done' and kind is distinct from 'partial' then st:='open'; end if;
         done_values:=pg_catalog.jsonb_build_object('status',st,
-          'percent',case when st='done' then 100 when st='open' then greatest(0,least(100,pg_catalog.floor(amt*100/(goal->>'target')::numeric)))::integer
+          'percent',case when st='done' then 100 when st='open' then greatest(0,least(100,pg_catalog.floor(total*100/(goal->>'target')::numeric)))::integer
             else (done_values->>'percent')::integer end,
           'done_on',case when st='done' then coalesce(done_values->>'done_on',day_key::text) end);
         pct:=(done_values->>'percent')::integer;
@@ -284,20 +292,22 @@ begin
       amt:=greatest(0,least(1000000,pg_catalog.round(coalesce(carried,0)+add_value,2)));
     else amt:=carried; end if;
     if op ? 'started' then started:=(op#>>'{started,to}')::timestamptz; end if;
+    shift:=pg_catalog.round(coalesce(amt,prev_amount,0)-coalesce(carried,0),2);
+    total:=case when later_last is not null then greatest(0,least(1000000,pg_catalog.round(later_last+shift,2))) else coalesce(amt,prev_amount) end;
     if ending='open' then st:='open';
     elsif ending in ('full','partial') then st:='done';
     elsif goal is not null then
-      st:=case when amt is not null and amt>=(goal->>'target')::numeric then 'done'
+      st:=case when total is not null and total>=(goal->>'target')::numeric then 'done'
                when task.status='done' and kind='partial' then 'done' else 'open' end;
     -- An add without such a goal leaves the ending as it is.
     elsif additive then st:=task.status;
     else st:=case when pct=100 then 'done' else 'open' end; end if;
     if st<>'done' then kind:=null;
-    elsif ending='full' or (goal is not null and amt is not null and amt>=(goal->>'target')::numeric) then kind:='full';
+    elsif ending='full' or (goal is not null and total is not null and total>=(goal->>'target')::numeric) then kind:='full';
     elsif ending='partial' then kind:='partial';
     else kind:=coalesce(kind,'full'); end if;
     pct:=case when st='done' then 100
-              when goal is not null and amt is not null then greatest(0,least(100,pg_catalog.floor(amt*100/(goal->>'target')::numeric)))::integer
+              when goal is not null and total is not null then greatest(0,least(100,pg_catalog.floor(total*100/(goal->>'target')::numeric)))::integer
               when additive then task.percent
               else pct end;
     done_values:=pg_catalog.jsonb_build_object('status',st,'percent',pct,
@@ -311,6 +321,10 @@ begin
     values(actor,tid,day_key,pct,n,now_ms,mark->>'d',case when tombstone then pg_catalog.now() end,amt,started,kind)
     on conflict (owner_id,task_id,day) do update set percent=excluded.percent,seq=n,at_ms=now_ms,device_id=mark->>'d',
       deleted_at=excluded.deleted_at,updated_at=pg_catalog.now(),amount=excluded.amount,started_at=excluded.started_at,done_kind=excluded.done_kind;
+  if shift<>0 then
+    update flowme_private.tu_day_records_v1 r set amount=greatest(0,least(1000000,pg_catalog.round(r.amount+shift,2))),seq=n,updated_at=pg_catalog.now()
+      where r.owner_id=actor and r.task_id=tid and r.day>day_key and r.deleted_at is null and r.amount is not null;
+  end if;
   return pg_catalog.jsonb_build_object('result',case when revived then 'revived' else 'applied' end,'effect',prev);
 end;
 $progress$;

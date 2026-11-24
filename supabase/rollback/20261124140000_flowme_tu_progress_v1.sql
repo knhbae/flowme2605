@@ -19,7 +19,7 @@ declare bad text;
 begin
  select string_agg(e.f,', ' order by e.f) into bad from (values
   ('tu_operation_before_flow_v1',array['352461ee41da31b24e9efa37d95c603f','14e085c0d2b96202c526361525d27e49']),
-  ('tu_progress_stage2',array['50fd01e132202e540295db9177391c84','a181090a2da9e06f28e3d455f09857c6']),
+  ('tu_progress_stage2',array['50fd01e132202e540295db9177391c84','832203774645a0cf0f175c2743af55af']),
   ('tu_value_internal_v1',array['820de9b30fe120d349663a63629dc32a','982f974ea195e1c25e50c1b8a69f5b44']),
   ('tu_dispatch_stage3',array['d0fe79034f29189a0e99c971e18333ff','6a8edd132a7a2755d2659527e8eabebd']),
   ('tu_repeat_valid_stage3',array['39852e01ba7824a9d24a28b43427f956','5d463276ef67768c51de5f43564d0bd8']),

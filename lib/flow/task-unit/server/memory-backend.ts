@@ -83,6 +83,7 @@ function operation(a: Account, op: TuServerOp, batch: TuBatch<TuServerOp>, now: 
       getS3Effect:id=>{const r=a.ops.get(id);return r?.s3Effect?{effect:r.s3Effect,undone:r.undone}:undefined;},
       getTask: id => a.tasks.get(id), getFolder: id => a.folders.get(id), getRecord: (id, day) => a.records.get(recordKey(id, day)),
       getLastRecord:(id,day)=>{let best;for(const r of a.records.values())if(r.task_id===id&&!r.deleted_at&&r.day<=day&&r.amount!=null&&(!best||r.day>best.day))best=r;return best;},
+      getLaterRecords:(id,day)=>[...a.records.values()].filter(r=>r.task_id===id&&!r.deleted_at&&r.day>day&&r.amount!=null).sort((x,y)=>x.day.localeCompare(y.day)),
       folders:()=>a.folders.values(),tasks:()=>a.tasks.values(),
       getConflict:id=>a.conflicts.get(id),getOpenConflict:(id,grp)=>openConflicts(a).find(c=>c.entity_id===id && c.grp===grp),
       getResolution:id=>{const p=a.ops.get(id);return p?.resolutionEffect?{effect:p.resolutionEffect,undone:p.undone}:undefined;},
@@ -116,6 +117,7 @@ function operation(a: Account, op: TuServerOp, batch: TuBatch<TuServerOp>, now: 
   } else for (const parent of related) a.tasks.set(parent.id,parent);
   if (decision.folder) a.folders.set(decision.folder.id, decision.folder);
   if (decision.record) a.records.set(recordKey(decision.record.task_id, decision.record.day), decision.record);
+  for (const later of decision.laterRecords ?? []) a.records.set(recordKey(later.task_id, later.day), later);
   if (decision.conflict) a.conflicts.set(decision.conflict.id, decision.conflict);
   if (decision.undoneOpId) {
     const original = a.ops.get(decision.undoneOpId)!;

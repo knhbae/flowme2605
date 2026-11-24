@@ -32,6 +32,8 @@ export type TuDecisionContext = Stage3Context & {
   getRecord?: (id: string, day: string) => TuDayRecord | undefined;
   /** 기록 종류 v3: the latest record of this task on or before the day that holds a number (a one-off task carries it). */
   getLastRecord?: (id: string, day: string) => TuDayRecord | undefined;
+  /** 기록 종류 v3: this task's live records after the day that hold a number, oldest first (they move with an earlier day). */
+  getLaterRecords?: (id: string, day: string) => TuDayRecord[];
   getMove?: (opId: string) => TuPriorMove | undefined;
   taskCount?: number;
   folderCount?: number;
@@ -41,6 +43,8 @@ export type TuDecisionContext = Stage3Context & {
 export type TuDecision = {
   result: TuOutcome; reason?: TuRejectReason; row?: TuTask; folder?: TuFolder;
   ancestors?: TuTask[]; conflict?: TuConflict; conflictId?: string; record?: TuDayRecord;
+  /** 기록 종류 v3: later day records of the same task whose number moved with this one (a one-off task's number runs on). */
+  laterRecords?: TuDayRecord[];
   s3?:S3Change[];s3Effect?:S3Effect;undoneS3?:string;
   effect?: TuMoveEffect; undoneOpId?: string;
   progressEffect?:ProgressEffect; undoneProgress?:string;
