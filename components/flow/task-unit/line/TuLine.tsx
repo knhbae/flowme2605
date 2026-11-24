@@ -59,6 +59,8 @@ const LineV21 = lazy(() => import('./LineV21').then(m => ({ default: m.LineV21 }
 let lineV21Requested = false;
 // 기록 종류 v3 (preview accounts): the ring, the chip and its record sheet, and the goal suggestion load only for them.
 const RecordSlot = lazy(() => import('../today/record/RecordSlots').then(m => ({ default: m.RecordSlot })));
+/** 기록 종류 v3: the line just written, kept here too since its row may render as a new TuLine after Enter. */
+const justWritten = { id: '', at: 0 };
 export type LineActions = {
   place(id: string): TuPlace;
   editing(id: string, active: boolean): void;
@@ -95,7 +97,9 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
   const [repeatDraft,setRepeatDraft]=useState<TuRepeatDraft|null>(null);
   const [repeatError,setRepeatError]=useState('');
   /** 기록 종류 v3: this line was just written with a number in it (the goal suggestion may show until another tap). */
-  const [fresh,setFresh]=useState(false);
+  const [fresh,setFresh]=useState(() => preview && justWritten.id === id && Date.now() - justWritten.at < 4000);
+  /** The title when this edit began (Enter saves the title before the edit ends, so "just written" compares with this). */
+  const beganWith=useRef('');
   const place = () => override.current ?? actions.place(id);
   const hideSuggest = useCallback(() => setFresh(false), []);
   const restoreFocus = () => { if (field.current !== document.activeElement) field.current?.focus({preventScroll: true}); };
@@ -143,6 +147,7 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
     if (store.readOnly) return;
     if (!editing.current) {
       editing.current = true;
+      beganWith.current = store.getTask(id)?.title ?? '';
       origin.current = actions.place(id);
       keys.begin();
       actions.editing(id, true);
@@ -158,7 +163,7 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
     const memoDone = preview && !!v21.current?.beforeEnd();
     const before = store.getTask(id)?.title ?? '';
     leavingTitle.current = !memoDone && el && el.value !== before ? {before, typed:el.value} : null;
-    if (preview && !memoDone && el && el.value !== before && /[0-9]/.test(el.value)) setFresh(true);
+    if (preview && !memoDone && el && el.value !== beganWith.current && /[0-9]/.test(el.value)) { justWritten.id = id; justWritten.at = Date.now(); setFresh(true); }
     editing.current = false;
     keys.end();
     actions.editing(id, false);
