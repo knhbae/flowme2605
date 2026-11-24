@@ -1,0 +1,122 @@
+// 기록 종류 v3, preview accounts (lazy): reads a task or a repeat occurrence as a RecordView and turns what the person
+// did into the commands of 개발-A's interface (model/goal.ts; record.put / occ.put amount · add · started · end, the
+// goal in own_values / the repeat). The store and server apply them (migration 20261124140000).
+import { setAmount, timerAdds, type Goal, type RecordPeriod, type RecordResult, type RecordView } from '../../../../../lib/flow/task-unit/compute/record-kind';
+import { goalPercent } from '../../../../../lib/flow/task-unit/model/goal';
+import { newOpId } from '../../../../../lib/flow/task-unit/model/ids';
+import type { TuOp } from '../../../../../lib/flow/task-unit/model/ops';
+import { nextGoal, readExtra, readGoal } from '../../../../../lib/flow/task-unit/model/task-extra';
+import type { TuDayRecord, TuOccurrence, TuRepeat, TuTask } from '../../../../../lib/flow/task-unit/model/types';
+
+const ms = (iso: string | null | undefined) => iso ? Date.parse(iso) : null;
+/** 걸리는 시간 written as "30분", "1시간 30분", "45" → minutes; anything else gives no helper timer. */
+export function durationMinutes(text: string | undefined): number | null {
+  if (!text) return null;
+  const h = /(\d+(?:\.\d+)?)\s*시간/.exec(text), m = /(\d+)\s*분/.exec(text), plain = /^\s*(\d+)\s*$/.exec(text);
+  const total = (h ? Number(h[1]) * 60 : 0) + (m ? Number(m[1]) : 0) || (plain ? Number(plain[1]) : 0);
+  return total > 0 ? total : null;
+}
+/** A percent written before goals (1~99, or 100 while still open); a done task at 100 is a plain check. Same rule as TuLine's. */
+export const legacyPercent = (task: Pick<TuTask, 'percent' | 'status'>) => task.percent > 0 && !(task.status === 'done' && task.percent === 100);
+/** A task's record: its goal, the number as of today (a one-off task carries it to its end), a running timer. */
+export function taskView(task: TuTask, records: readonly TuDayRecord[], today: string): RecordView {
+  const goal = readGoal(task.own_values), done = task.status === 'done';
+  // An older task with a percent and no goal is 진행률 (it was set through the old progress sheet).
+  if (!goal) return legacyPercent(task) ? { mode: 'pct', goal: null, amount: task.percent, period: 'task', done } : { mode: 'check', goal: null, amount: 0, period: 'task', done };
+  const live = records.filter(r => !r.deleted_at && r.day <= today).sort((a, b) => a.day.localeCompare(b.day));
+  const withAmount = [...live].reverse().find(r => r.amount != null), timer = runningTimer(records, today);
+  const pct = goal.unit === '%';
+  return { mode: pct ? 'pct' : 'goal', goal: pct ? null : goal, amount: pct ? task.percent : withAmount?.amount ?? 0, period: 'task', done,
+    durationMin: durationMinutes(readExtra(task.own_values).duration), timerStartedAt: ms(timer?.startedAt) };
+}
+/**
+ * A task's running timer: the day record holding it and the start exactly as saved. The stop goes to that day (a timer
+ * past midnight counts on the day it started) with that start, which the store matches before adding (two devices stop once).
+ */
+export function runningTimer(records: readonly TuDayRecord[], today: string): { day: string; startedAt: string } | null {
+  const held = records.filter(r => !r.deleted_at && r.day <= today && r.started_at).sort((a, b) => a.day.localeCompare(b.day)).at(-1);
+  return held?.started_at ? { day: held.day, startedAt: held.started_at } : null;
+}
+/** A repeat occurrence's record: 날마다 for a daily or weekday repeat, 한 주마다 for a weekly one without days. */
+export function occurrenceView(repeat: TuRepeat, occurrence: TuOccurrence | undefined, unit: 'day' | 'week' | 'month'): RecordView {
+  const goal = repeat.goal ?? null, done = occurrence?.status === 'done';
+  const period: RecordPeriod = unit === 'week' ? 'week' : unit === 'day' ? 'day' : 'task';
+  if (!goal) return { mode: 'check', goal: null, amount: 0, period, done };
+  const pct = goal.unit === '%';
+  return { mode: pct ? 'pct' : 'goal', goal: pct ? null : goal, amount: (pct ? occurrence?.percent : occurrence?.amount) ?? 0, period, done,
+    timerStartedAt: ms(occurrence?.started_at) };
+}
+
+/** What the person did to the number: set it (sheet, ring), add (+1, quick add), or start / stop a timer. */
+export type RecordChange =
+  | { kind: 'set'; result: RecordResult }
+  | { kind: 'add'; add: number }
+  | { kind: 'timer-start'; at: string }
+  | { kind: 'timer-stop'; from: string; at: string };
+const head = (id: string) => ({ id, opId: newOpId(), at: Date.now() });
+/** The end a result means for a goal: full (met or filled), partial (여기까지), open (완료 풀기), none (no change). */
+function endOf(view: RecordView, result: RecordResult): 'full' | 'partial' | 'open' | undefined {
+  if (result.done && !view.done) return result.amount < (view.goal?.target ?? 100) ? 'partial' : 'full';
+  if (!result.done && view.done) return 'open';
+  if (result.done && view.done && view.amount < (view.goal?.target ?? 100) && result.amount >= (view.goal?.target ?? 100)) return 'full';
+  return undefined;
+}
+/** The number after a change, as the screen shows it before the store answers. */
+export function projected(view: RecordView, change: RecordChange, now = Date.now()): RecordResult {
+  if (change.kind === 'set') return change.result;
+  if (change.kind === 'add') return setAmount(view, view.amount + change.add);
+  if (change.kind === 'timer-stop') return setAmount(view, view.amount + timerAdds(view, Date.parse(change.from), now));
+  return { amount: view.amount, done: view.done };
+}
+/** record.put for a task with a goal (진행률 keeps its percent commands; this is the goal path). */
+export function taskRecordOp(task: TuTask, base: number, day: string, view: RecordView, change: RecordChange): TuOp {
+  const goal = view.goal, result = projected(view, change);
+  const op: TuOp = { ...head(task.id), kind: 'record.put', base, day, percent: goalPercent(result.amount, goal) ?? task.percent };
+  if (change.kind === 'set') Object.assign(op, { amount: result.amount }, endOf(view, result) ? { end: endOf(view, result) } : {});
+  else if (change.kind === 'add') Object.assign(op, { add: change.add });
+  else if (change.kind === 'timer-start') Object.assign(op, { started: { from: null, to: change.at } });
+  else Object.assign(op, { started: { from: change.from, to: null }, add: timerAdds(view, Date.parse(change.from), Date.parse(change.at)) || undefined });
+  return op;
+}
+/** occ.put for a repeat occurrence with a goal: the number (or +), how it ended, and the timer's start. */
+export function occurrenceRecordOp(repeat: TuRepeat, occurrence: TuOccurrence | undefined, day: string, view: RecordView, change: RecordChange): TuOp {
+  const result = projected(view, change), end = endOf(view, result);
+  const value: Record<string, unknown> = {};
+  if (change.kind === 'set') value.amount = result.amount;
+  if (change.kind === 'timer-start') value.started_at = change.at;
+  if (change.kind === 'timer-stop') value.started_at = null;
+  if (end) Object.assign(value, end === 'open' ? { status: 'open', done_on: null, done_kind: null }
+    : { status: 'done', done_on: day, done_kind: end });
+  value.percent = goalPercent(result.amount, repeat.goal ?? null) ?? occurrence?.percent ?? 0;
+  const add = change.kind === 'add' ? change.add : change.kind === 'timer-stop' ? timerAdds(view, Date.parse(change.from), Date.parse(change.at)) : 0;
+  return { ...head(repeat.id), kind: 'occ.put', base: occurrence?.seq ?? 0, day, value,
+    ...(add ? { add } : {}), ...(change.kind === 'timer-stop' ? { startedFrom: change.from } : {}) } as TuOp;
+}
+/** task.set extra: the goal (or none) chosen in the edit sheet; 진행률 is the 100 '%' goal. */
+export function taskGoalOp(task: TuTask, goal: Goal | null): TuOp {
+  return { ...head(task.id), kind: 'task.set', group: 'extra', base: task.seq, value: { own_values: nextGoal(task.own_values, goal) } } as TuOp;
+}
+/**
+ * 진행률 (a '%' goal, or an older task with a percent and no goal) keeps the commands it had (V11-1): the day's percent
+ * through record.put, and the end through task.set done. A reopen keeps the percent (완료 풀기, 숫자 그대로).
+ */
+export function taskPercentOps(task: TuTask, view: RecordView, result: RecordResult, day: string): TuOp[] {
+  const ops: TuOp[] = [];
+  if (result.amount !== view.amount || (result.done && !view.done && result.amount === 100))
+    ops.push({ ...head(task.id), kind: 'record.put', base: task.seq, day, percent: result.amount } as TuOp);
+  if (result.done !== view.done) ops.push({ ...head(task.id), kind: 'task.set', group: 'done', base: task.seq,
+    value: { status: result.done ? 'done' : 'open', percent: result.amount, done_on: result.done ? day : null } } as TuOp);
+  return ops;
+}
+/** The line shown in the record sheet: the latest earlier days with a number (a repeat-less task counts on). */
+export function recordHistory(records: readonly TuDayRecord[], today: string, unit: string): string | null {
+  const earlier = records.filter(r => !r.deleted_at && r.day < today && r.amount != null).sort((a, b) => b.day.localeCompare(a.day)).slice(0, 2);
+  return earlier.length ? earlier.map(r => Number(r.day.slice(5, 7)) + '/' + Number(r.day.slice(8)) + ' ' + r.amount + unit).join(' · ') : null;
+}
+/** Back to 체크: the percent a goal or 진행률 left goes back to the plain one (0 open, 100 done), or the line would still read as 진행률. */
+export function checkOps(task: TuTask, mode: 'check' | 'pct' | 'goal'): TuOp[] {
+  if (mode !== 'check' || task.status === 'skipped') return [];
+  const percent = task.status === 'done' ? 100 : 0;
+  return task.percent === percent ? [] : [{ ...head(task.id), kind: 'task.set', group: 'done', base: task.seq,
+    value: { status: task.status, percent, done_on: task.status === 'done' ? task.done_on ?? null : null } } as TuOp];
+}

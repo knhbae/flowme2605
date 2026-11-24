@@ -5,6 +5,7 @@ import { newFolderId, newOpId } from '../../../../lib/flow/task-unit/model/ids';
 import { keyBetween } from '../../../../lib/flow/task-unit/model/sort-key';
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import type { TuJournalEntry, TuPlace, TuStore } from '../../../../lib/flow/task-unit/model/store-port';
+import type { TuTask } from '../../../../lib/flow/task-unit/model/types';
 import { fitText, observeText } from './auto-height';
 import { dayLabel,whenLabel } from './DateSheet';
 import { normalizedFolder } from './FolderSheet';
@@ -24,6 +25,9 @@ import v4 from '../today/TuTodayV4.module.css';
 import { revealLine } from '../today/reveal';
 import { rowStatus } from '../../../../lib/flow/task-unit/compute/task-detail';
 
+/** 기록 종류 v3: a task with a goal, or an older one with a percent (not a plain 100% done), records a number. */
+export const recordTask = (row: Pick<TuTask, 'own_values' | 'percent' | 'status'>) => row.status !== 'skipped' &&
+  (!!(row.own_values as {goal?: unknown} | null)?.goal || (row.percent > 0 && !(row.status === 'done' && row.percent === 100)));
 /** The line whose edit ended last, and when (today-v4: a … menu opened from a line being written). */
 export const lastEditEnd = { id: '', at: 0 };
 /**
@@ -53,6 +57,10 @@ export type StartKind = { k: 'memo'; parent: string };
 // 줄 쓰기 v2.1 (preview accounts): the write line's kind, hint and board (LineV21) load only for them.
 const LineV21 = lazy(() => import('./LineV21').then(m => ({ default: m.LineV21 })));
 let lineV21Requested = false;
+// 기록 종류 v3 (preview accounts): the ring, the chip and its record sheet, and the goal suggestion load only for them.
+const RecordSlot = lazy(() => import('../today/record/RecordSlots').then(m => ({ default: m.RecordSlot })));
+/** 기록 종류 v3: the line just written, kept here too since its row may render as a new TuLine after Enter. */
+const justWritten = { id: '', at: 0 };
 export type LineActions = {
   place(id: string): TuPlace;
   editing(id: string, active: boolean): void;
@@ -88,7 +96,12 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
   const [titleLimited, setTitleLimited] = useState(false);
   const [repeatDraft,setRepeatDraft]=useState<TuRepeatDraft|null>(null);
   const [repeatError,setRepeatError]=useState('');
+  /** 기록 종류 v3: this line was just written with a number in it (the goal suggestion may show until another tap). */
+  const [fresh,setFresh]=useState(() => preview && justWritten.id === id && Date.now() - justWritten.at < 4000);
+  /** The title when this edit began (Enter saves the title before the edit ends, so "just written" compares with this). */
+  const beganWith=useRef('');
   const place = () => override.current ?? actions.place(id);
+  const hideSuggest = useCallback(() => setFresh(false), []);
   const restoreFocus = () => { if (field.current !== document.activeElement) field.current?.focus({preventScroll: true}); };
   // 줄 쓰기 v2.1 (preview accounts): LineV21 holds the line's kind and board; TuLine asks it through this handle.
   const v21 = useRef<V21Handle | null>(null);
@@ -136,11 +149,13 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
     if (store.readOnly) return;
     if (!editing.current) {
       editing.current = true;
+      beganWith.current = store.getTask(id)?.title ?? '';
       origin.current = actions.place(id);
       keys.begin();
       actions.editing(id, true);
     }
     setShowBar(true);
+    setFresh(false);
   }
   function end() {
     if (!editing.current) return;
@@ -150,6 +165,7 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
     const memoDone = preview && !!v21.current?.beforeEnd();
     const before = store.getTask(id)?.title ?? '';
     leavingTitle.current = !memoDone && el && el.value !== before ? {before, typed:el.value} : null;
+    if (preview && !memoDone && el && el.value !== beganWith.current && /[0-9]/.test(el.value)) { justWritten.id = id; justWritten.at = Date.now(); setFresh(true); }
     editing.current = false;
     keys.end();
     actions.editing(id, false);
@@ -250,6 +266,15 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
   const status=preview && row ? rowStatus({status:row.status,percent:row.percent,due_date:props.due_date??null}) : null;
   // V12-3: a line dated before today (the past view): an open one shows 밀림; its date is not changed here (no chips).
   const pastLine=preview && props.do_unit==='day' && !!props.do_date && props.do_date<localToday();
+  // 기록 종류 v3 (preview): a task with a goal, or an older one with a percent, shows the ring and the chip (RecordSlots).
+  const goalSet = !!row && !!(row.own_values as {goal?: unknown} | null)?.goal;
+  const recordLine = preview && !!row && recordTask(row);
+  const mark = <button type="button" aria-label={row?.status === 'done' ? '끝냄 취소' : '끝냄'} aria-pressed={row?.status === 'done'}
+    className={styles.mark} disabled={!row || store.readOnly} onClick={() => { end(); if (!row) return; const done = row.status !== 'done', title = row.title;
+          // today-v4 D: "“X”를 끝냈어요 · 되돌리기" for 5 s (undoing it offers 다시 끝내기).
+          void store.setDone(id, done, localToday()).then(() => { if (preview && title.trim()) snack({ text: doneText(title, done), undo: 'last', redoDone: done ? id : undefined }); }); }}>
+        <span aria-hidden="true">{row?.status === 'done' ? '✓' : ''}</span>
+      </button>;
   const v21Context: V21Context | null = preview ? { id, store, row, actions, keys, field, shell, chosenHost, override,
     pendingFolderTitle: () => pendingFolder.current?.row.title ?? null, above, startKind, nested, board: showBar && !pastLine,
     place, restoreFocus, changePlace: next => changePlace(next), createFolder, openRuleEditor, setRepeatError,
@@ -259,12 +284,7 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
     if (editing.current && !finishingForRepeat.current && !(event.relatedTarget instanceof Node && shell.current?.contains(event.relatedTarget))) end();
   }}>
     <div className={styles.main + (preview ? ' ' + v4.main5 : '') + (row?.status === 'done' ? ' ' + styles.complete : row?.status==='skipped'?' '+styles.skipped:'')}>
-      <button type="button" aria-label={row?.status === 'done' ? '끝냄 취소' : '끝냄'} aria-pressed={row?.status === 'done'}
-        className={styles.mark} disabled={!row || store.readOnly} onClick={() => { end(); if (!row) return; const done = row.status !== 'done', title = row.title;
-          // today-v4 D: "“X”를 끝냈어요 · 되돌리기" for 5 s (undoing it offers 다시 끝내기).
-          void store.setDone(id, done, localToday()).then(() => { if (preview && title.trim()) snack({ text: doneText(title, done), undo: 'last', redoDone: done ? id : undefined }); }); }}>
-        <span aria-hidden="true">{row?.status === 'done' ? '✓' : ''}</span>
-      </button>
+      {recordLine ? <Suspense fallback={mark}><RecordSlot part="ring" store={store} id={id} disabled={store.readOnly} onBefore={end} /></Suspense> : mark}
       {/* today-v4 (V11-1): the time is written before the title, not as a status. */}
       {preview && <span className={v4.tmcol}>{timeButton}</span>}
       <textarea ref={field} data-tu-title={id} data-tu-blank={!row} defaultValue={initialTitle.current} rows={1}
@@ -287,8 +307,10 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
           <span ref={chosenHost} className={styles.chosen} />
           {/* One status only: progress (gauge and %) when there is any, otherwise the due date as plain text. */}
           {pastLine && row?.status==='open' ? <span className={v4.late} data-v4-late="">밀림</span> : <>
-          {status?.kind==='progress' && <><span className={v4.gauge} aria-hidden="true" style={{'--p': status.percent + '%'} as React.CSSProperties}><i/></span>{status.percent}%</>}
+          {recordLine ? <Suspense fallback={null}><RecordSlot part="chip" store={store} id={id} disabled={store.readOnly} /></Suspense>
+            : status?.kind==='progress' && <><span className={v4.gauge} aria-hidden="true" style={{'--p': status.percent + '%'} as React.CSSProperties}><i/></span>{status.percent}%</>}
           {status?.kind==='due' && <span className={v4.dueTxt}>{status.label}</span>}</>}
+          {fresh && row && !goalSet && !recordLine && <Suspense fallback={null}><RecordSlot part="suggest" store={store} id={id} onDone={hideSuggest} /></Suspense>}
         </> : <>
         {row?.status==='open' && row.percent>0 && row.percent+'%'}
         {timeButton}
