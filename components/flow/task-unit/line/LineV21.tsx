@@ -1,0 +1,241 @@
+'use client';
+// 줄 쓰기 v2.1 (11/24, approved 09:17), preview accounts only: the write line's kind, hint, board and the commands that
+// follow when the line is left. TuLine loads this lazily, so other accounts do not download it (first load as before).
+// The field stays the same element throughout (Samsung keyboard: Korean composition and the keyboard stay); only the
+// line's kind and look change. Mockup planning/20261117-talk/style-mockup/line-input-v2.html; brief LINE-INPUT-v2-NOTES §8.
+import { useLayoutEffect, useRef, useState, type MutableRefObject, type RefObject } from 'react';
+import { localToday, weekday } from '../../../../lib/flow/task-unit/compute/dates';
+import { BOARD_LABEL, boardKeys, dateChoiceOn, dateChoices, dateValue, emptyEnter, folderChoices, linePlaceholder, OUT_NOTICE,
+  REPEAT_CHOICES, type DateChoice, type LineSlot } from '../../../../lib/flow/task-unit/compute/line-input';
+import { detachTask } from '../../../../lib/flow/task-unit/actions/commands';
+import { nestTask, nestedPlace, promotedPlace, strayMemoTask, taskToMemo } from '../../../../lib/flow/task-unit/actions/line-kind';
+import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
+import { compareOrder } from '../../../../lib/flow/task-unit/model/sort-key';
+import type { TuRepeatDraft } from '../../../../lib/flow/task-unit/model/stage3';
+import type { TuPlace, TuStore } from '../../../../lib/flow/task-unit/model/store-port';
+import type { TuTask, TuWhen } from '../../../../lib/flow/task-unit/model/types';
+import { createFromLine, draftFromLine } from '../../../../lib/flow/task-unit/repeat/commands';
+import { snack } from '../today/preview-context';
+import { fitText } from './auto-height';
+import { DateSheet } from './DateSheet';
+import { FolderSheet } from './FolderSheet';
+import { LineBoard, type BoardItem } from './LineBoard';
+import type { LineActions, StartKind } from './TuLine';
+
+type Kind = { k: 'task' } | { k: 'sub'; parent: string } | { k: 'memo'; parent: string };
+type Panel = 'folder' | 'folder-sheet' | 'date' | 'date-sheet' | 'repeat' | null;
+/** What TuLine asks of this part while the line is written. */
+export type V21Handle = {
+  /** The kind of the line an Enter makes (a memo line makes a memo line; a sub-task line's place says so itself). */
+  nextKind(): StartKind | undefined;
+  /** Enter on the empty line: steps out one level; true when it did. */
+  outward(): boolean;
+  /** The line is merged into the one above (Backspace): nothing follows. */
+  off(): void;
+  /** Before the edit closes: a memo line's text goes into the task above's memo; true when the field was taken. */
+  beforeEnd(): boolean;
+  /** After the edit closed: a sub-task line joins its parent, a sub-task turned back into a task leaves it. */
+  afterEnd(): void;
+};
+type Keys = { refreshPlace(): void; commitComposition(el: HTMLTextAreaElement): void; currentInput(): { id: string; entry: import('../../../../lib/flow/task-unit/model/store-port').TuJournalEntry } | undefined };
+export type V21Context = {
+  id: string; store: TuStore; row: TuTask | undefined; actions: LineActions; keys: Keys;
+  field: RefObject<HTMLTextAreaElement | null>; shell: RefObject<HTMLDivElement | null>; chosenHost: RefObject<HTMLSpanElement | null>;
+  override: MutableRefObject<TuPlace | null>; pendingFolderTitle: () => string | null;
+  above: string | null; startKind?: StartKind; nested: boolean; board: boolean; isEditing: () => boolean;
+  place: () => TuPlace; restoreFocus: () => void; changePlace: (next: TuPlace) => void; createFolder: (title: string) => void;
+  openRuleEditor: (button: HTMLButtonElement) => void; setRepeatError: (text: string) => void;
+  maxDay: string | null | undefined; onAnchor: (() => void) | undefined; clearLeaving: () => void;
+};
+
+export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | null>; ctx: V21Context }) {
+  const { id, store, row, actions, keys, field, override } = ctx;
+  const kindRef = useRef<Kind | null>(null), kindOff = useRef(false);
+  const [, setKindShown] = useState<Kind | null>(null);
+  const [left, setLeft] = useState(false);
+  const [panel, setPanel] = useState<Panel>(null);
+  /** The line's kind: as chosen on the board, else from where it is (a sub-task's line, a memo line made by Enter). */
+  function currentKind(): Kind {
+    if (kindRef.current) return kindRef.current;
+    const base = ctx.place();
+    if (base.parent_id) return { k: 'sub', parent: base.parent_id };
+    if (ctx.startKind) return { k: 'memo', parent: ctx.startKind.parent };
+    return { k: 'task' };
+  }
+  /** The task → 하위로 and 메모 attach to: the task above (its own parent when it is a sub-task). */
+  function aboveTarget(): string | null {
+    const above = ctx.above ? store.getTask(ctx.above) : undefined;
+    if (!above || above.deleted_at || above.id === id) return null;
+    return above.parent_id ?? above.id;
+  }
+  function slotNow(full = false): LineSlot {
+    const k = currentKind(), p = ctx.place();
+    const folder = k.k === 'task' && p.folder_id ? store.getFolders().find(f => f.id === p.folder_id && !f.deleted_at)?.title ?? ctx.pendingFolderTitle() : null;
+    return { kind: k.k, above: !!aboveTarget(), folder, leftFolder: left && !p.folder_id,
+      hasChildren: full && !!row && store.getTasks().some(t => t.parent_id === id && !t.deleted_at) };
+  }
+  /** Changes what the line is, in place. A line with nothing saved yet is written straight into its new place. */
+  function setKind(next: Kind) {
+    const data = actions.place(id), now = override.current;
+    if (next.k === 'sub') override.current = nestedPlace(store, next.parent) ?? now;
+    else if (now && !now.parent_id) override.current = now;
+    else override.current = data.parent_id ? promotedPlace(store, data.parent_id) : null;
+    kindRef.current = next; kindOff.current = false; setKindShown(next); setPanel(null);
+    keys.refreshPlace();
+    ctx.restoreFocus();
+  }
+  function reset() { kindRef.current = null; kindOff.current = false; setKindShown(null); setLeft(false); setPanel(null); }
+  const pendingKind = (): Kind | null => store.readOnly || kindOff.current ? null : kindRef.current ?? (ctx.startKind ? { k: 'memo', parent: ctx.startKind.parent } : null);
+
+  handle.current = {
+    nextKind() { const k = currentKind(); return k.k === 'memo' ? { k: 'memo', parent: k.parent } : undefined; },
+    outward() {
+      if (store.readOnly) return false;
+      const step = emptyEnter(slotNow());
+      if (step === 'finish') return false;
+      if (step === 'to-task') setKind({ k: 'task' });
+      else {
+        override.current = { ...ctx.place(), folder_id: null }; setLeft(true);
+        if (row?.folder_id) void store.setFolder(id, null);
+        keys.refreshPlace();
+      }
+      snack({ text: OUT_NOTICE[step] });
+      return true;
+    },
+    off() { kindOff.current = true; },
+    beforeEnd() {
+      const kind = pendingKind(), el = field.current;
+      if (kind?.k !== 'memo' || !el) return false;
+      keys.commitComposition(el);
+      const text = el.value;
+      let ops: TuOp[] = [];
+      try { ops = taskToMemo(store, store.getTask(id), kind.parent, text); }
+      catch (error) { snack({ text: error instanceof Error ? error.message : '메모로 바꾸지 못했습니다.' }); return false; }
+      if (!ops.length) return false;
+      // The typed input goes with the memo (a save still waiting is cancelled). A first save already running when the
+      // line was left cannot be taken back: once saves settle, a task it left for this line goes as well.
+      const input = keys.currentInput();
+      const settle = (store as Partial<{ flush(): Promise<void> }>).flush;
+      const sweep = () => {
+        // Only that save's task: this line's id, the memo text as its title, and the line not being written again.
+        if (ctx.isEditing()) return;
+        const stray = strayMemoTask(store, id, text);
+        if (stray.length) void store.commitOps(stray).catch(() => {});
+      };
+      void store.commitOps(ops, input)
+        .then(() => Promise.race([settle ? settle.call(store).catch(() => {}) : undefined, new Promise(done => setTimeout(done, 2000))]))
+        .then(sweep, sweep);
+      el.value = ''; fitText(el); ctx.clearLeaving();
+      return true;
+    },
+    afterEnd() {
+      const kind = pendingKind();
+      reset();
+      if (!kind || kind.k === 'memo') return;
+      const saved = store.getTask(id);
+      try {
+        const ops = !saved || saved.deleted_at ? [] : kind.k === 'sub' ? nestTask(store, saved, kind.parent, localToday())
+          : saved.parent_id ? detachTask(store, saved, localToday()) : [];
+        if (ops.length) void store.commitOps(ops).catch(() => {});
+      } catch (error) { snack({ text: error instanceof Error ? error.message : '줄을 옮기지 못했습니다.' }); }
+    },
+  };
+  useLayoutEffect(() => () => { if (handle.current) handle.current = null; }, [handle]);
+
+  // The hint, the line's look and the values chosen for a line not written yet (they show at its end when large text
+  // hides them on the board). TuLine leaves these to this part for preview accounts.
+  const k = currentKind(), p = ctx.place();
+  const placeholder = linePlaceholder(slotNow());
+  const indent = k.k !== 'task' && !ctx.nested;
+  const chosen: string[] = [];
+  if (ctx.board && override.current && k.k === 'task') {
+    const base = actions.place(id);
+    if (p.do_date !== base.do_date || p.do_unit !== base.do_unit) chosen.push(dateValue(p, localToday()));
+    if (p.folder_id && p.folder_id !== base.folder_id) chosen.push(store.getFolders().find(f => f.id === p.folder_id)?.title ?? ctx.pendingFolderTitle() ?? '');
+  }
+  const chosenKey = chosen.filter(Boolean).join('\u0000');
+  useLayoutEffect(() => {
+    const el = field.current, shell = ctx.shell.current, host = ctx.chosenHost.current;
+    if (el && el.placeholder !== placeholder) el.placeholder = placeholder;
+    if (shell) {
+      shell.dataset.tuLineKind = k.k;
+      if (indent) shell.dataset.tuLineIndent = ''; else delete shell.dataset.tuLineIndent;
+    }
+    if (host) host.replaceChildren(...(chosenKey ? chosenKey.split('\u0000') : []).map(text => {
+      const span = document.createElement('span'); span.dataset.tuLineChosen = ''; span.textContent = text; return span; }));
+  });
+  if (!ctx.board) return null;
+
+  // ---- the board ----
+  function moveTo(when: TuWhen, fromSub: boolean) {
+    setPanel(null);
+    // A sub-task given another day leaves its parent as a task on that day (11/17: sub-tasks share the parent's day).
+    if (fromSub) { setKind({ k: 'task' }); snack({ text: '다른 날이라 할 일로 뺐어요' }); }
+    ctx.changePlace({ ...ctx.place(), ...when });
+  }
+  function pickDate(choice: DateChoice) {
+    const kind = currentKind(), at = ctx.place();
+    if (choice.key === 'same') { setPanel(null); ctx.restoreFocus(); return; }
+    if (choice.key === 'pick' || !choice.when) { setPanel(panel === 'date-sheet' ? 'date' : 'date-sheet'); return; }
+    if (ctx.maxDay && choice.when.do_date > ctx.maxDay) { setPanel('date-sheet'); return; }
+    moveTo({ do_unit: choice.when.do_unit, do_date: choice.when.do_date, do_time: choice.when.do_unit === 'day' ? at.do_time ?? null : null }, kind.k === 'sub');
+  }
+  function pickFolder(folderId: string | null) { setPanel(null); setLeft(false); ctx.changePlace({ ...ctx.place(), folder_id: folderId }); }
+  function pickRepeat(key: (typeof REPEAT_CHOICES)[number]['key'], button: HTMLButtonElement) {
+    if (key === 'none') { setPanel(null); ctx.restoreFocus(); return; }
+    if (key === 'pick') { setPanel(null); ctx.openRuleEditor(button); return; }
+    const el = field.current;
+    if (!el) return;
+    keys.commitComposition(el);
+    const text = el.value;
+    let draft: TuRepeatDraft;
+    try { draft = draftFromLine(store, id, text, ctx.place()); } catch (e) { ctx.setRepeatError(e instanceof Error ? e.message : '반복을 만들 수 없습니다.'); return; }
+    const day = weekday(draft.start_date);
+    const rule = key === 'daily' ? { freq: 'daily' as const } : { freq: 'weekly' as const, weekdays: [day] };
+    setPanel(null);
+    const made = Promise.resolve(createFromLine(store, id, { ...draft, rule }, keys.currentInput()));
+    el.blur();
+    ctx.clearLeaving(); el.value = ''; fitText(el);
+    void made.then(() => snack({ text: '“' + text.trim() + '” ' + (key === 'daily' ? '매일' : '매주 ' + '월화수목금토일'[day - 1] + '요일') + ' 반복으로 만들었어요' }),
+      e => ctx.setRepeatError(e instanceof Error ? e.message : '반복을 만들지 못했습니다.'));
+  }
+  const today = localToday(), slot = slotNow(true);
+  const back = (title: string): BoardItem => ({ key: 'back', label: '← ' + title, back: true, onClick: () => { setPanel(null); ctx.restoreFocus(); } });
+  let items: BoardItem[], label = '이 줄에서 할 수 있는 것', sheet: React.ReactNode = null;
+  if (panel === 'date' || panel === 'date-sheet') {
+    const sub = k.k === 'sub';
+    items = [...dateChoices(today, sub).map((c): BoardItem => ({ key: 'date-' + c.key, label: c.label,
+      pressed: c.key === 'pick' ? undefined : sub ? c.key === 'same' : dateChoiceOn(c, p),
+      expanded: c.key === 'pick' ? panel === 'date-sheet' : undefined, onClick: () => pickDate(c) })), back('날짜')];
+    label = '날짜 고르기';
+    if (panel === 'date-sheet') sheet = <>
+      <DateSheet value={sub ? null : p.do_date} when={sub ? undefined : { do_unit: p.do_unit, do_date: p.do_date, do_time: p.do_time ?? null }}
+        maxDay={ctx.maxDay} onAnchor={ctx.onAnchor} chooseWhen={w => moveTo(w, sub)} />
+      {!sub && <DateSheet due value={p.due_date ?? null} choose={due => { setPanel(null); ctx.changePlace({ ...ctx.place(), due_date: due }); }} />}</>;
+  } else if (panel === 'folder' || panel === 'folder-sheet') {
+    const folders = store.getFolders().filter(f => !f.deleted_at).sort(compareOrder);
+    const { shown, more } = folderChoices(folders, p.folder_id);
+    items = [{ key: 'folder-none', label: '폴더 없음', pressed: !p.folder_id, onClick: () => pickFolder(null) },
+      ...shown.map((f): BoardItem => ({ key: 'folder-' + f.id, label: f.title, pressed: p.folder_id === f.id, onClick: () => pickFolder(f.id) })),
+      { key: 'folder-more', label: more ? '다른 폴더' : '+ 새 폴더', expanded: panel === 'folder-sheet', onClick: () => setPanel(panel === 'folder-sheet' ? 'folder' : 'folder-sheet') },
+      back('폴더')];
+    label = '폴더 고르기';
+    if (panel === 'folder-sheet') sheet = <FolderSheet value={p.folder_id} folders={store.getFolders()} choose={pickFolder}
+      create={title => { setPanel(null); ctx.createFolder(title); }} />;
+  } else if (panel === 'repeat') {
+    items = [...REPEAT_CHOICES.map((c): BoardItem => ({ key: 'repeat-' + c.key, label: c.label, pressed: c.key === 'none' ? true : undefined,
+      onClick: button => pickRepeat(c.key, button) })), back('반복')];
+    label = '반복 고르기';
+  } else items = boardKeys(slot).map((key): BoardItem => {
+    const name = BOARD_LABEL[key];
+    switch (key) {
+      case 'sub': return { key, label: name, onClick: () => { const t = aboveTarget(); if (t) setKind({ k: 'sub', parent: t }); } };
+      case 'up': case 'task': return { key, label: name, onClick: () => setKind({ k: 'task' }) };
+      case 'memo': return { key, label: name, onClick: () => { const t = k.k === 'sub' ? k.parent : aboveTarget(); if (t) setKind({ k: 'memo', parent: t }); } };
+      case 'folder': return { key, label: name, value: slot.folder ?? '없음', onClick: () => setPanel('folder') };
+      case 'date': return { key, label: name, value: k.k === 'sub' ? '위 할 일과 같이' : dateValue(p, today), onClick: () => setPanel('date') };
+      default: return { key, label: name, value: '안 함', onClick: () => setPanel('repeat') };
+    }
+  });
+  return <LineBoard items={items} label={label} sheet={sheet} done={() => field.current?.blur()} />;
+}

@@ -1,9 +1,9 @@
 import { localToday } from '../compute/dates';
 import { newCmdId, newFolderId, newOpId, newTaskId } from '../model/ids';
-import { TU_BATCH_TARGET_BYTES, TU_MEMO_LIMIT, clipTuText } from '../model/limits';
+import { TU_BATCH_TARGET_BYTES } from '../model/limits';
 import { normalizedFolderTitle } from '../model/folders';
 import type { TuOp } from '../model/ops';
-import type { TuPlace, TuStore } from '../model/store-port';
+import type { TuStore } from '../model/store-port';
 import { compareOrder, keyBetween } from '../model/sort-key';
 import type { TuTask, TuWhen } from '../model/types';
 import { insertionKeys } from './insertion';
@@ -27,13 +27,13 @@ export function checkCommand(ops:TuOp[]):TuOp[] {
     throw new RangeError('한 번에 보낼 수 있는 글의 양을 넘었습니다. 더 적은 줄을 골라 주세요.');
   return ops;
 }
-function children(rows:readonly TuTask[],parent:string){return rows.filter(row=>row.parent_id===parent && visible(row)).sort(compareOrder);}
-function between(data:Data,peerRows:TuTask[],after?:TuTask,count=1){
+export function children(rows:readonly TuTask[],parent:string){return rows.filter(row=>row.parent_id===parent && visible(row)).sort(compareOrder);}
+export function between(data:Data,peerRows:TuTask[],after?:TuTask,count=1){
   peerRows.sort(compareOrder);
   const start=after?peerRows.findIndex(row=>row.id===after.id)+1:0;
   return insertionKeys(count,after?.sort_key??null,peerRows.slice(start),data.deviceId.slice(-2));
 }
-function effective(data:Data,row:TuTask){
+export function effective(data:Data,row:TuTask){
   const seen=new Set<string>();
   let root=row;
   while(root.parent_id){if(seen.has(root.id))throw new RangeError('하위 할 일의 위치를 확인해 주세요.');
@@ -94,60 +94,6 @@ export function transferTasks(data:Data,ids:readonly string[],destination:Destin
     }
   }
   return checkCommand(ops);
-}
-// ---- 줄 쓰기 v2.1: the buttons that change the line being written (→ 하위로 · ← 위로 · 메모) ----
-/** A sub-task's place under `parentId`, after its last sub-task (dates and folder follow the parent). */
-export function nestedPlace(data:Data,parentId:string):TuPlace|null{
-  const parent=data.getTask(parentId);
-  if(!parent || parent.deleted_at || parent.parent_id)return null;
-  const last=children(data.getTasks(),parentId).at(-1);
-  const sort_key=keyBetween(last?.sort_key??null,null,data.deviceId.slice(-2))??insertionKeys(1,last?.sort_key??null,[],data.deviceId.slice(-2)).keys[0];
-  return {...newTaskPlace({parent_id:parentId,folder_id:null,do_unit:'none',do_date:null,do_time:null,due_date:null,sort_key}),due_date:null};
-}
-/** A task's place right after `parentId` among its own peers (the place ← 위로 gives a sub-task). */
-export function promotedPlace(data:Data,parentId:string):TuPlace|null{
-  const parent=data.getTask(parentId);
-  if(!parent || parent.deleted_at)return null;
-  const root=effective(data,parent);
-  const peers=data.getTasks().filter(item=>visible(item) && !item.parent_id && item.folder_id===root.folder_id &&
-    item.do_unit===root.do_unit && item.do_date===root.do_date);
-  const {keys:[sort_key]}=between(data,peers,root);
-  return {parent_id:null,folder_id:root.folder_id,do_unit:root.do_unit,do_date:root.do_date,do_time:null,due_date:null,sort_key};
-}
-/** → 하위로 on a written line: it becomes the last sub-task of the task above; its own date and folder give way to the parent's. */
-export function nestTask(data:Data,row:TuTask,parentId:string,today=localToday()):TuOp[]{
-  if(row.parent_id===parentId)return [];
-  if(parentId===row.id || children(data.getTasks(),row.id).length)throw new RangeError('하위 할 일이 있는 할 일은 하위로 옮길 수 없습니다.');
-  const place=nestedPlace(data,parentId);
-  if(!place)throw new RangeError('위 할 일을 찾을 수 없습니다.');
-  const ops:TuOp[]=[{...head(row.id),kind:'task.set',base:row.seq,group:'parent',value:{parent_id:parentId,sort_key:place.sort_key}}];
-  if(row.folder_id!==null)ops.push({...head(row.id),kind:'task.set',base:row.seq,group:'folder',value:{folder_id:null}});
-  if(row.do_unit!=='none' || row.do_date!==null || row.do_time!==null)
-    ops.push({...head(row.id),kind:'task.move',base:row.seq,today,to:{do_unit:'none',do_date:null,do_time:null},sort_key:place.sort_key});
-  return checkCommand(ops);
-}
-/** 메모 on a line: its text joins the memo of the task above (a new memo line) and the line's own task, if any, goes. */
-export function taskToMemo(data:Data,row:TuTask|undefined,parentId:string,text:string):TuOp[]{
-  const parent=data.getTask(parentId);
-  if(!parent || parent.deleted_at)throw new RangeError('위 할 일을 찾을 수 없습니다.');
-  if(row && children(data.getTasks(),row.id).length)throw new RangeError('하위 할 일이 있는 할 일은 메모로 바꿀 수 없습니다.');
-  const add=text.trim(),ops:TuOp[]=[];
-  if(add)ops.push({...head(parent.id),kind:'task.set',base:parent.seq,group:'memo',
-    value:{memo:clipTuText(parent.memo?parent.memo+'\n'+add:add,TU_MEMO_LIMIT)}});
-  if(row && !row.deleted_at)ops.push({...head(row.id),kind:'task.delete',base:row.seq,deleteBatch:newCmdId()});
-  return ops.length?checkCommand(ops):[];
-}
-/** A sub-task given another day: it leaves its parent as a task on that day (in the parent's folder). */
-export function detachTo(data:Data,row:TuTask,when:TuWhen,today=localToday()):TuOp[]{
-  const root=effective(data,row);
-  const peers=data.getTasks().filter(item=>visible(item) && !item.parent_id && item.folder_id===root.folder_id &&
-    item.do_unit===when.do_unit && item.do_date===when.do_date);
-  const {keys:[sort_key],reorder}=between(data,peers,peers.sort(compareOrder).at(-1));
-  const ops:TuOp[]=[...reorder];
-  if(row.parent_id)ops.push({...head(row.id),kind:'task.set',base:row.seq,group:'parent',value:{parent_id:null,sort_key}});
-  if(row.folder_id!==root.folder_id)ops.push({...head(row.id),kind:'task.set',base:row.seq,group:'folder',value:{folder_id:root.folder_id}});
-  if(!sameWhen(when,row))ops.push({...head(row.id),kind:'task.move',base:row.seq,today,to:when,sort_key});
-  return ops.length?checkCommand(ops):[];
 }
 export function detachTask(data:Data,row:TuTask,today=localToday()):TuOp[]{
   if(!row.parent_id)return [];

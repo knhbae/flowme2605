@@ -37,3 +37,5 @@
 .line[data-tu-line-indent] > .main { padding-inline-start: 28px; }
 .line[data-tu-line-kind="memo"] .title { font-size: .94em; color: var(--v4-ink2, var(--flowme-text-muted, #58625f)); }
 .line[data-tu-line-kind="memo"] > .main > .mark { visibility: hidden; }
+.chosen > [data-tu-line-chosen] { margin-inline-start: 6px; font-size: 12.5px; color: var(--v4-ink2, #58625f); white-space: nowrap; }
+.chosen:empty { display: none; }

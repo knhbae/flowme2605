@@ -5,7 +5,8 @@ import { compareOrder } from '../model/sort-key';
 import { TuMemoryBackend } from '../server/memory-backend';
 import { createTuStore, type TuActiveStore } from '../store/create-store';
 import { memoryDatabase } from '../store/idb';
-import { detachTask, detachTo, nestTask, nestedPlace, promotedPlace, taskToMemo } from './commands';
+import { detachTask } from './commands';
+import { detachTo, nestTask, nestedPlace, promotedPlace, strayMemoTask, taskToMemo } from './line-kind';
 
 // 줄 쓰기 v2.1: → 하위로 · ← 위로 · 메모 change the line being written; these are the commands that follow when it is left.
 const owner = 'line-kind-synthetic', clock = Date.parse('2026-11-24T03:00:00Z'), today = '2026-11-24';
@@ -69,6 +70,20 @@ test('메모: the line\'s text joins the memo of the task above as a new memo li
     assert.equal(s.getTask(p)!.memo, '수건은 따로\n흰 옷 먼저');
     assert.equal(s.getTask(fresh), undefined);
     assert.deepEqual(taskToMemo(s, undefined, p, '   '), [], 'an empty memo line changes nothing');
+  });
+});
+
+test('a first save already running when the line became a memo: the task it leaves goes once saves settle', async () => {
+  await fixture(async s => {
+    const p = await task(s, '빨래 돌리기', 'J');
+    // The save of the typed line is already under way (its task appears) when the memo takes the line.
+    const stray = await task(s, '수건은 따로', 'K');
+    await s.commitOps(taskToMemo(s, undefined, p, '수건은 따로')); await settle(s);
+    assert.equal(s.getTask(p)!.memo, '수건은 따로');
+    assert.deepEqual(strayMemoTask(s, stray, '다른 글'), [], 'only a task with the memo text');
+    await s.commitOps(strayMemoTask(s, stray, '수건은 따로')); await settle(s);
+    assert.ok(!s.getTasks().some(t => t.id === stray && !t.deleted_at));
+    assert.deepEqual(strayMemoTask(s, stray, '수건은 따로'), [], 'nothing left to remove');
   });
 });
 
