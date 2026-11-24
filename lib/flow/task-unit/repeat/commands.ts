@@ -8,6 +8,7 @@ import type { TuConsumedInput, TuPlace, TuStore } from '../model/store-port';
 import type { TuOccurrence,TuRepeat,TuRepeatDraft,TuRepeatEnd,TuRepeatRule,TuWhen } from '../model/types';
 import { compareOrder,keyBetween,rekey } from '../model/sort-key';
 import { nextGoal, readGoal } from '../model/task-extra';
+import { PROGRESS_STAGE } from '../model/progress-stage';
 import { occurrenceCountThrough, periodOnlyStart, repeatUnit } from './engine';
 
 type OccValue=Extract<TuOp,{kind:'occ.put'}>['value'];
@@ -37,8 +38,9 @@ export function draftFromLine(store:TuStore,id:string,title:string,place:TuPlace
   const row=store.getTask(id);if(row?.parent_id || place.parent_id)throw new RangeError('상위 할 일에서 반복을 정해 주세요.');
   const start=place.do_date && place.do_date>today?place.do_date:today;
   const children=store.getTasks().filter(t=>t.parent_id===id && !t.deleted_at).sort(compareOrder);
-  // 기록 종류 v3 (Codex int-g P1): a task that becomes a repeat keeps its goal (하루 8잔 → 날마다 8잔).
-  const goal=readGoal(row?.own_values);
+  // 기록 종류 v3 (Codex int-g P1): a task that becomes a repeat keeps its goal (하루 8잔 → 날마다 8잔). Not in the reading
+  // app (PROGRESS_STAGE 1): it puts no new value on a new row; the goal stays on the task it deletes (undo brings it back).
+  const goal=PROGRESS_STAGE>=2?readGoal(row?.own_values):null;
   return {title,folder_id:place.folder_id,time:place.do_time??null,memo:row?.memo??null,
     checklist:children.map(t=>({id:t.id,title:t.title})),rule:{freq:'daily'},ends:{kind:'none'},
     start_date:start,notify_off:row?.notify_off??false,...(goal?{goal}:{})};
@@ -80,7 +82,8 @@ export function detachOps(store:TuStore,repeat:TuRepeat,day:string,when:TuWhen,o
   if(repeat.notify_off)ops.push({...head(id),kind:'task.set',group:'notify',base:0,value:{notify_off:true}});
   // 기록 종류 v3 (Codex int-g P1): the moved round keeps the repeat's goal and what was recorded on it (the number, how it
   // ended, a running timer), as that task's record on the round's day (today at the latest: records are kept up to today).
-  const goal=repeat.goal??null;
+  // Not in the reading app (PROGRESS_STAGE 1, Codex reader HOLD): only the percent as before; the numbers stay on the round.
+  const goal=PROGRESS_STAGE>=2?repeat.goal??null:null;
   if(goal)ops.push({...head(id),kind:'task.set',group:'extra',base:0,value:{own_values:nextGoal(null,goal)}});
   if(goal && occurrence && (occurrence.amount!=null || occurrence.started_at || occurrence.done_kind)){
     const today=localToday(),end=occurrence.status==='done'?(occurrence.done_kind==='partial'?'partial' as const:'full' as const):undefined;
