@@ -1,8 +1,11 @@
--- Undo 20261124140000_flowme_tu_progress_v1: nine functions get their deployed bodies back verbatim (from the migrations named in the
+-- Undo 20261124140000_flowme_tu_progress_v1: eight functions get their deployed bodies back verbatim (from the migrations named in the
 -- migration header). The three that send rows to the app (tu_page_internal_v1, tu_migration_rows_v1, tu_flow_read_v1) get
 -- their deployed bodies with amount/started_at/done_kind/goal always removed: the new columns stay (nullable, kept for a
 -- re-apply) and the older app checks row keys exactly. The helper functions go. Recorded numbers stay in the columns, unread.
--- Dropping the columns loses them and needs its own approval (the three senders work unchanged after it):
+-- The backup function (tu_backup_document_v1) gets its deployed body that also writes those kept columns on rows that have
+-- a value (Codex int-g r2: a backup made after the rollback keeps the numbers; supabase/operator/tu-backup-restore.sql puts
+-- them back), read through to_jsonb so it keeps working if the columns are dropped.
+-- Dropping the columns loses them and needs its own approval (the three senders and the backup work unchanged after it):
 --   alter table flowme_private.tu_day_records_v1 drop column amount, drop column started_at, drop column done_kind;
 --   alter table flowme_private.tu_occurrences_v1 drop column amount, drop column started_at, drop column done_kind;
 --   alter table flowme_private.tu_repeats_v1 drop column goal;
@@ -16,12 +19,12 @@ declare bad text;
 begin
  select string_agg(e.f,', ' order by e.f) into bad from (values
   ('tu_operation_before_flow_v1',array['352461ee41da31b24e9efa37d95c603f','14e085c0d2b96202c526361525d27e49']),
-  ('tu_progress_stage2',array['50fd01e132202e540295db9177391c84','ed64318ed4cd90ee6112b2f10d399170']),
+  ('tu_progress_stage2',array['50fd01e132202e540295db9177391c84','a181090a2da9e06f28e3d455f09857c6']),
   ('tu_value_internal_v1',array['820de9b30fe120d349663a63629dc32a','982f974ea195e1c25e50c1b8a69f5b44']),
-  ('tu_dispatch_stage3',array['d0fe79034f29189a0e99c971e18333ff','c4a5b5a684f152161bf606760bddd00e']),
+  ('tu_dispatch_stage3',array['d0fe79034f29189a0e99c971e18333ff','6a8edd132a7a2755d2659527e8eabebd']),
   ('tu_repeat_valid_stage3',array['39852e01ba7824a9d24a28b43427f956','5d463276ef67768c51de5f43564d0bd8']),
   ('tu_write_stage3',array['65012035b64b5eb5ccc940ed4ba1c1f1','4d0b20b51a33b6ef37cab80fd62402bf']),
-  ('tu_backup_document_v1',array['9649a1d573b598a1242360368fe1bc43','39003259cba544674366f5e08a8c9cdc']),
+  ('tu_backup_document_v1',array['9649a1d573b598a1242360368fe1bc43','39003259cba544674366f5e08a8c9cdc','3cfdef31d9cffcc265969ae03cea1fb9']),
   ('tu_flow_publish_v1',array['8dc9116739fc7742e3091c2a642851e1','39a7de22c157a08df4b7d6f80236127a']),
   ('tu_flow_project_v1',array['55d6f64fcd54f80f836c3425c53bd7f9','d6c7473e7f3094cf8a7912c119a5dc1c']),
   ('tu_page_internal_v1',array['1f63dd4f9e7757a27b2e72758e21ff43','5ebcfc7e60108255a9c581061471f065','c3b62d6fb219a49926252810e795e5de']),
@@ -554,10 +557,12 @@ begin
         r.moved_by_hand,r.notify_off,r.repeat_from,r.origin,r.own_values,r.ext,r.groups,r.seq,
         r.created_at,r.updated_at,r.deleted_at,r.delete_batch
         from flowme_private.tu_tasks_v1 r where r.owner_id=actor) row_data),'[]'::jsonb),
-    'tu_day_records_v1',coalesce((select jsonb_agg(to_jsonb(row_data) order by row_data.seq,row_data.task_id,row_data.day) from (
+    'tu_day_records_v1',coalesce((select jsonb_agg((to_jsonb(row_data)-'v3')||row_data.v3 order by row_data.seq,row_data.task_id,row_data.day) from (
       select r.task_id,r.day,r.percent,r.moved_to,r.moved_unit,r.late_days,r.memo,r.do_time,
         r.done_subtask_ids,r.source,r.ext,r.at_ms,r.device_id,r.seq,r.created_at,r.updated_at,
-        r.deleted_at
+        r.deleted_at,
+        case when coalesce(to_jsonb(r)->'amount','null')='null' and coalesce(to_jsonb(r)->'started_at','null')='null' and coalesce(to_jsonb(r)->'done_kind','null')='null' then '{}'::jsonb
+          else jsonb_build_object('amount',to_jsonb(r)->'amount','started_at',to_jsonb(r)->'started_at','done_kind',to_jsonb(r)->'done_kind') end v3
         from flowme_private.tu_day_records_v1 r where r.owner_id=actor) row_data),'[]'::jsonb),
     'tu_ops_v1',coalesce((select jsonb_agg(to_jsonb(row_data) order by row_data.seq,row_data.op_id) from (
       select r.op_id,r.cmd_id,r.batch_id,r.epoch,r.seq,r.device_id,r.kind,r.entity_id,
@@ -567,15 +572,18 @@ begin
       select r.id,r.entity,r.entity_id,r.grp,r.kept,r.other,r.ext,r.seq,
         r.created_at,r.updated_at,r.resolved_at,r.resolution,r.resolved_by
         from flowme_private.tu_conflicts_v1 r where r.owner_id=actor) row_data),'[]'::jsonb),
-    'tu_repeats_v1',coalesce((select jsonb_agg(to_jsonb(row_data) order by row_data.seq,row_data.id) from (
+    'tu_repeats_v1',coalesce((select jsonb_agg((to_jsonb(row_data)-'v3')||row_data.v3 order by row_data.seq,row_data.id) from (
       select r.id,r.folder_id,r.title,r.memo,r."time",r.checklist,r.rule,r.start_date,
         r.ends,r.stopped_on,r.prev_repeat_id,r.notify_off,r.origin,r.ext,r.groups,r.delete_batch,
-        r.seq,r.created_at,r.updated_at,r.deleted_at
+        r.seq,r.created_at,r.updated_at,r.deleted_at,
+        case when coalesce(to_jsonb(r)->'goal','null')='null' then '{}'::jsonb else jsonb_build_object('goal',to_jsonb(r)->'goal') end v3
         from flowme_private.tu_repeats_v1 r where r.owner_id=actor) row_data),'[]'::jsonb),
-    'tu_occurrences_v1',coalesce((select jsonb_agg(to_jsonb(row_data) order by row_data.seq,row_data.repeat_id,row_data.day) from (
+    'tu_occurrences_v1',coalesce((select jsonb_agg((to_jsonb(row_data)-'v3')||row_data.v3 order by row_data.seq,row_data.repeat_id,row_data.day) from (
       select r.repeat_id,r.day,r.status,r.percent,r."time",r.title_snapshot,r.done_on,r.done_item_ids,
         r.detached_task_id,r.memo,r.ext,r.at_ms,r.device_id,r.seq,r.created_at,r.updated_at,
-        r.deleted_at
+        r.deleted_at,
+        case when coalesce(to_jsonb(r)->'amount','null')='null' and coalesce(to_jsonb(r)->'started_at','null')='null' and coalesce(to_jsonb(r)->'done_kind','null')='null' then '{}'::jsonb
+          else jsonb_build_object('amount',to_jsonb(r)->'amount','started_at',to_jsonb(r)->'started_at','done_kind',to_jsonb(r)->'done_kind') end v3
         from flowme_private.tu_occurrences_v1 r where r.owner_id=actor) row_data),'[]'::jsonb),
     'tu_day_memos_v1',coalesce((select jsonb_agg(to_jsonb(row_data) order by row_data.seq,row_data.id) from (
       select r.id,r.day,r.folder_id,r.body,r.sort_key,r.origin,r.ext,r.groups,
