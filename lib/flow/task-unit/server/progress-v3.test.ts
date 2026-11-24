@@ -133,7 +133,8 @@ test('Codex int-g P1: an add is its own increment — two devices both count, an
   assert.equal(f.apply({ kind: 'stage3.undo', id: repeatId, opId: newOpId(), at: T0 + 3, undoOf: earlier.opId } as TuOp, 'device-a').result, 'applied');
   assert.deepEqual([occ()!.amount, occ()!.status], [1, 'done']);
   assert.equal(f.apply({ kind: 'stage3.undo', id: repeatId, opId: newOpId(), at: T0 + 4, undoOf: later.opId } as TuOp, 'device-b').result, 'applied');
-  assert.ok(occ()!.deleted_at, 'the round device-b made, now as it left it: undoing it removes it (the screen shows 0, open)');
+  assert.deepEqual([occ()!.amount, occ()!.status, occ()!.percent, occ()!.done_on, occ()!.done_kind, occ()!.deleted_at], [0, 'open', 0, null, null, null],
+    'the undo of device-a wrote the round since, so undoing device-b takes off its 1 and the goal opens it; the round stays');
 
   // Every field of a command applies (Codex int-g r2): 0 → 2 with 여기까지 on a 5-times goal stores 2 and done · partial.
   const five = 'repeat-' + newOpId().slice(3);
@@ -181,17 +182,25 @@ test('Codex int-g r2: an undo puts back only what its command changed — a perc
   assert.deepEqual([f.record(read)!.amount, f.row(read).status, f.record(read)!.done_kind], [8, 'done', 'full'], '9 − 1 = 8 still meets the goal');
 });
 
-test('Codex int-g r2: undoing a percent-only command recorded before the migration puts back its ending and percent, never the number', () => {
+test('Codex int-g r2·r3: undoing a percent-only command recorded before the migration puts back its ending only while nobody wrote it since, never the number', () => {
   const f = fixture(), id = f.task('물', { target: 8, unit: '잔' });
+  const legacy = { day, done: { status: 'open' as const, percent: 0, done_on: null }, percent: null, hadRecord: false };
+  // Nobody wrote it since (the task's done mark is still that command's seq): ending back, the record it made goes.
+  f.apply(put(id, f.row(id).seq, { percent: 30 }), 'device-a');
+  const mine = f.row(id), mineRec = f.record(id)!;
+  const undo = { kind: 'record.put', id, opId: newOpId(), at: T0, base: mine.seq, day, percent: 0, undoOf: 'op-before' } as TuRecordOp;
+  const ctx = (seq: number, rec: typeof mineRec) => ({ getRecord: () => rec, getProgress: () => ({ id, device: 'device-a', effect: legacy, seq }) });
+  const back = decideProgress(mine, undo, { s: mine.seq + 1, d: 'device-a', t: T0 }, new Date(T0).toISOString(), ctx(mine.groups.done!.s, mineRec)) as
+    { result: string; record: { deleted_at: string | null }; row?: { status: string; percent: number } };
+  assert.deepEqual([back.result, back.row?.status, back.row?.percent, !!back.record.deleted_at], ['applied', 'open', 0, true]);
+  // Device-b wrote it since (+3 on the 8-cup goal): its 3, its open 37% stay.
   f.apply(put(id, f.row(id).seq, { add: 3 }), 'device-b');
   const task = f.row(id), rec = f.record(id)!;
-  const legacy = { day, done: { status: 'open' as const, percent: 0, done_on: null }, percent: null, hadRecord: false };
-  const undo = { kind: 'record.put', id, opId: newOpId(), at: T0, base: task.seq, day, percent: 0, undoOf: 'op-before' } as TuRecordOp;
-  const d = decideProgress(task, undo, { s: task.seq + 1, d: 'device-a', t: T0 }, new Date(T0).toISOString(), {
-    getRecord: () => rec, getProgress: () => ({ id, device: 'device-a', effect: legacy }) });
-  assert.equal(d.result, 'applied');
-  const out = d as { record: { amount?: number | null; deleted_at: string | null }; row: { status: string; percent: number } };
-  assert.deepEqual([out.record.amount, out.record.deleted_at, out.row.status, out.row.percent], [3, null, 'open', 0], 'the 3 stays; the row stays');
+  const d = decideProgress(task, undo, { s: task.seq + 1, d: 'device-a', t: T0 }, new Date(T0).toISOString(), ctx(mine.groups.done!.s, rec)) as
+    { result: string; record: { amount?: number | null; deleted_at: string | null; percent: number | null }; row?: unknown };
+  // Its ending goes back (device-b's +3 did not choose one), then the goal decides from the 3 cups: open, 37%; the 3 stays.
+  const row = d.row as { status: string; percent: number } | undefined;
+  assert.deepEqual([d.result, d.record.amount, d.record.deleted_at, d.record.percent, row?.status, row?.percent, task.percent], ['applied', 3, null, 37, 'open', 37, 37]);
 });
 
 test('Codex int-g r2 P2: a one-off task stays cumulative — a timer past midnight stopped after the next day was recorded moves that day too, in either order', () => {

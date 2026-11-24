@@ -24,7 +24,8 @@ export type TuDecisionContext = Stage3Context & {
   getFolder?: (id: string) => TuFolder | undefined;
   folders?:()=>Iterable<TuFolder>;
   tasks?:()=>Iterable<TuTask>;
-  getProgress?:(opId:string)=>{id:string;device:string;effect:ProgressEffect;undone?:boolean}|undefined;
+  /** seq: the op's own seq (its receipt), which names it in the task's done mark when its effect has no s (before v3). */
+  getProgress?:(opId:string)=>{id:string;device:string;effect:ProgressEffect;undone?:boolean;seq?:number}|undefined;
   getResolution?:(opId:string)=>{effect:ResolutionEffect;undone?:boolean}|undefined;
   getConflict?:(id:string)=>TuConflict|undefined;
   getOpenConflict?:(id:string,group:TuAskGroup)=>TuConflict|undefined;
