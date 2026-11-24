@@ -1,11 +1,23 @@
-import type {FlowDraft,FlowPublic} from '../flow/types';
+import type {FlowDraft,FlowPage,FlowPublic} from '../flow/types';
 import type {FlowImport,FlowItem,FlowOutcome,FlowState} from '../flow/api';
 import type {TuDayMemo,TuDayRecord,TuFolder,TuOccurrence,TuRepeat,TuTask} from '../model/types';
 import {validPublic} from './flow-wire';
 
 export type FlowHead={id:string;source_folder_id:string;current_version_id:string|null;archived:boolean;derived_from:null;seq:number;created_at:string;updated_at:string};
 export type Version={id:string;flow_id:string;number:number;status:'draft'|'published';title:string;summary:string;
-  anchor:FlowDraft['anchor'];steps:FlowDraft['steps'];source:FlowDraft['source'];author_label:string;ext:Record<string,never>;seq:number;created_at:string;published_at:string|null};
+  anchor:FlowDraft['anchor'];steps:FlowDraft['steps'];source:FlowDraft['source'];author_label:string;ext:VersionExt;seq:number;created_at:string;published_at:string|null};
+/** A version's ext (tu_flow_versions_v1.ext): {} before 20261124100000; since then the plan text and page words when the
+ *  draft has them. The public projection (flowme_private.tu_flow_project_v1) names these two keys and nothing else. */
+export type VersionExt={planText?:string;page?:FlowPage};
+export function versionExt(d:Pick<FlowDraft,'planText'|'page'>):VersionExt{
+  return {...(typeof d.planText==='string'?{planText:d.planText}:{}),...(d.page&&typeof d.page==='object'?{page:d.page}:{})};
+}
+/** What an import keeps of the Flow it came from (flow_ref.flow): the steps it runs again, not the plan text or page words
+ *  (up to 20KB that the import never reads; old readers see the shape they know). */
+export function importCopy(flow:FlowPublic):FlowPublic{
+  const {planText:_t,page:_p,...rest}=flow;
+  return rest;
+}
 export type ImportRow={id:string;folder_id:string;flow_ref:{flow:FlowPublic;undone:boolean;folderSeq:number};anchor_date:string|null;items:FlowItem[];
   paused_at:string|null;push_choice:'one'|'all'|null;seq:number;created_at:string;updated_at:string};
 export type Snapshot={state:string;epoch:number;cursor:number;heads:FlowHead[];versions:Version[];imports:ImportRow[];repeatableFlows:string[];
@@ -13,7 +25,7 @@ export type Snapshot={state:string;epoch:number;cursor:number;heads:FlowHead[];v
 export type Rows=Pick<Snapshot,'heads'|'versions'|'imports'|'tasks'|'folders'|'repeats'|'occurrences'|'dayRecords'>;
 export type Plan={rows:Rows;removedDrafts:string[];from:number;to:number;epoch:number;outcome:FlowOutcome;publication:{id:string;version:string|null}|null};
 export function blankRows():Rows{return {heads:[],versions:[],imports:[],tasks:[],folders:[],repeats:[],occurrences:[],dayRecords:[]};}
-export function draftOf(v:Version):FlowDraft{return {title:v.title,summary:v.summary,anchor:v.anchor,steps:v.steps,source:v.source,authorLabel:v.author_label};}
+export function draftOf(v:Version):FlowDraft{return {title:v.title,summary:v.summary,anchor:v.anchor,steps:v.steps,source:v.source,authorLabel:v.author_label,...versionExt(v.ext??{})};}
 export function publicVersion(v:Version|undefined):FlowPublic|null{
   if(!v||v.status!=='published'||!v.published_at)return null;
   const data={...draftOf(v),flowId:v.flow_id,versionId:v.id,number:v.number,publishedAt:v.published_at};

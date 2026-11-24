@@ -7,7 +7,16 @@ export type FlowStep = {
   subchecks:{id:string;title:string}[]; repeat:{rule:TuRepeatRule;untilOffset:number|null;count:number|null}|null;
 };
 export type FlowSource={kind:'mine'|'official'|'permission';label:string;url:string};
-export type FlowDraft={title:string;summary:string;authorLabel:string;source:FlowSource;anchor:'first'|'last';steps:FlowStep[]};
+export const FLOW_COVERS=['bag','walk','car','box'] as const;
+/**
+ * 공개 Flow v4.2 (11/24, migration 20261124100000): the page's own words besides the plan. 한 줄 소개 is `summary`, who wrote
+ * it is `source`/`authorLabel`, 해 본 사람 is the importers count; this holds the rest: "학교별 확인 필요" (check, '' = none),
+ * 주의 · 확인할 곳 · 남은 확인 (warn, where, left), the check date, and one of the drawn pictures.
+ */
+export type FlowPage={check:string;warn:string;where:string;left:string;checkedOn:string|null;cover:{kind:typeof FLOW_COVERS[number];label:string}|null};
+/** planText / page (optional, 20261124100000): the plan as written in 계획 만들기, shown on the public page through the plan
+ *  engine; a Flow without them is shown as before. Stored in the version's ext; the public projection names both keys. */
+export type FlowDraft={title:string;summary:string;authorLabel:string;source:FlowSource;anchor:'first'|'last';steps:FlowStep[];planText?:string;page?:FlowPage};
 export type FlowPublic=FlowDraft & {flowId:string;versionId:string;number:number;publishedAt:string};
 export type PastChoice={action:'today'|'date'|'done'|'omit';day?:string};
 export type TakeChoice={anchor:string|null;selected:string[];past:Record<string,PastChoice>};

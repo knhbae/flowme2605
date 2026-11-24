@@ -1,21 +1,37 @@
 import {randomUUID} from 'node:crypto';
 import type {FlowItem,FlowWrite} from '../flow/api';
 import type {FlowPublic,FlowStep,TakeChoice} from '../flow/types';
-import {resolveFlowSelection,shiftedPlacement,stepPlacement} from '../flow/projection';
+import {resolveFlowSelection,shiftedPlacement,stepDate,stepPlacement} from '../flow/projection';
+import {movedSeries} from '../flow/moved-series';
 import {addDays,daysBetween,isTuDate} from '../compute/dates';
 import {decide} from '../model/conflict';
 import {normalizedFolderTitle} from '../model/folders';
+import type {TuRepeatRule} from '../model/stage3';
 import type {TuFolder,TuRepeat,TuTask} from '../model/types';
-import {demand,type ImportRow,type Snapshot,type Plan} from './flow-state';
+import {demand,importCopy,type ImportRow,type Snapshot,type Plan} from './flow-state';
 
 type Take={choice:TakeChoice;folderName:string;today:string};
 const rank=(n:number)=>n.toString(36).padStart(8,'0');
 const mark=(seq:number,stamp:string)=>({s:seq,d:'flow',t:Date.parse(stamp)});
-function repeatRow(p:Plan,step:FlowStep,folderId:string,anchor:string,date:string,origin:TuTask['origin'],stamp:string):TuRepeat{
-  const rule=step.repeat!,end=rule.untilOffset===null?null:addDays(anchor,rule.untilOffset);
+/** A date counted back from (정해진 날) caps a moved series there, or at its own end when that was later. */
+const capOf=(flow:FlowPublic,anchor:string|null,end:string|null)=>flow.anchor==='last'&&anchor?(end!==null&&end>anchor?end:anchor):null;
+/**
+ * The days of a repeat step placed on `date` from `anchor`. One whose first day is over and goes to a later day (오늘로,
+ * 날짜 고르기, a date change) keeps its rule and length from there and always has a day (movedSeries, as 계획 만들기
+ * does, 11/24). Before, its end was cut to that day: one day, and none when the rule skipped it.
+ */
+function series(flow:FlowPublic,step:FlowStep,rule:TuRepeatRule,anchor:string,date:string,moved:boolean){
+  const r=step.repeat!;
+  let start=date,end=r.untilOffset===null?null:addDays(anchor,r.untilOffset);
+  if(moved)({start,end}=movedSeries(rule,stepDate(step,anchor)??date,end,date,capOf(flow,anchor,end)));
+  else if(end!==null&&end<start)end=start;
+  return {start,ends:end?{kind:'until',date:end} as const:r.count?{kind:'count',count:r.count} as const:{kind:'none'} as const};
+}
+function repeatRow(p:Plan,flow:FlowPublic,step:FlowStep,folderId:string,anchor:string,date:string,moved:boolean,origin:TuTask['origin'],stamp:string):TuRepeat{
+  const rule=step.repeat!,{start,ends}=series(flow,step,rule.rule,anchor,date,moved);
   const seq=++p.to;
-  return {id:'repeat-'+randomUUID(),folder_id:folderId,title:step.title,memo:step.description||null,time:step.time,checklist:step.subchecks,rule:rule.rule,start_date:date,
-    ends:end?{kind:'until',date:end<date?date:end}:rule.count?{kind:'count',count:rule.count}:{kind:'none'},stopped_on:null,prev_repeat_id:null,notify_off:false,
+  return {id:'repeat-'+randomUUID(),folder_id:folderId,title:step.title,memo:step.description||null,time:step.time,checklist:step.subchecks,rule:rule.rule,start_date:start,
+    ends,stopped_on:null,prev_repeat_id:null,notify_off:false,
     origin,ext:{},groups:{definition:mark(seq,stamp)},seq,created_at:stamp,updated_at:stamp,deleted_at:null,delete_batch:null};
 }
 export function createImport(s:Snapshot,p:Plan,flow:FlowPublic,r:Take,stamp:string){
@@ -32,7 +48,7 @@ export function createImport(s:Snapshot,p:Plan,flow:FlowPublic,r:Take,stamp:stri
   for(const [index,res] of selected.steps.entries()){
     const {step,date,done,dueDate,wasPast}=res,origin={import_id:id,step_id:step.id,offset:step.when.offset};
     if(step.repeat&&date&&r.choice.anchor){
-      const row=repeatRow(p,step,folderId,r.choice.anchor,date,origin,stamp);p.rows.repeats.push(row);
+      const row=repeatRow(p,flow,step,folderId,r.choice.anchor,date,wasPast&&!done,origin,stamp);p.rows.repeats.push(row);
       if(done)p.rows.occurrences.push({repeat_id:row.id,day:date,status:'done',percent:100,time:step.time,title_snapshot:step.title,done_on:r.today,
         done_item_ids:[],detached_task_id:null,memo:null,ext:{},at_ms:Date.parse(stamp),device_id:'flow',seq:++p.to,created_at:stamp,updated_at:stamp,deleted_at:null});
       items.push({id:row.id,kind:'repeat',stepId:step.id,createdSeq:row.seq});continue;
@@ -50,7 +66,7 @@ export function createImport(s:Snapshot,p:Plan,flow:FlowPublic,r:Take,stamp:stri
     }
   }
   demand(s.tasks.length+p.rows.tasks.length<=50000&&s.repeats.length+p.rows.repeats.length<=5000,'limit');
-  p.rows.imports.push({id,folder_id:folderId,flow_ref:{flow,undone:false,folderSeq:folder.seq},anchor_date:r.choice.anchor,items,paused_at:null,push_choice:null,
+  p.rows.imports.push({id,folder_id:folderId,flow_ref:{flow:importCopy(flow),undone:false,folderSeq:folder.seq},anchor_date:r.choice.anchor,items,paused_at:null,push_choice:null,
     seq:++p.to,created_at:stamp,updated_at:stamp});
   p.outcome={importId:id,folderId,affected:selected.steps.length};
 }
@@ -145,7 +161,11 @@ export function editImport(s:Snapshot,p:Plan,old:ImportRow,r:Edit,stamp:string){
         else if(cap)writeTask(task,{moved_by_hand:true,ext:{...task.ext,flow_capped:true}});
         if(decision.record)p.rows.dayRecords.push({...decision.record,seq:++p.to});
       }
-      if(rep)writeRepeat(rep,{start_date:day,ext:{...rep.ext,moved_by_hand:true,flow_capped:cap}});
+      if(rep){
+        // Its end moves with it (same length, never no day); it used to stay, so a series pushed past it had no day.
+        const until=rep.ends.kind==='until'?rep.ends.date:null,moved=movedSeries(rep.rule,current,until,day,capOf(flow,i.anchor_date,until));
+        writeRepeat(rep,{start_date:moved.start,...(moved.end!==null?{ends:{kind:'until',date:moved.end} as const}:{}),ext:{...rep.ext,moved_by_hand:true,flow_capped:cap}});
+      }
       affected++;
     }
   }else if(r.kind==='import.anchor'||r.kind==='import.resume'){
@@ -179,7 +199,7 @@ export function editImport(s:Snapshot,p:Plan,old:ImportRow,r:Edit,stamp:string){
       }
       if(task&&task.folder_id===i.folder_id&&!task.deleted_at&&task.status==='open'&&(everything||!task.moved_by_hand)){
         if(step.repeat&&date&&task.seq===m.createdSeq&&!s.dayRecords.some(dr=>!dr.deleted_at&&(dr.task_id===task.id||tasks.get(dr.task_id)?.parent_id===task.id))&&!s.tasks.some(c=>c.parent_id===task.id&&!c.deleted_at&&!members.has(c.id))&&!i.items.some(c=>c.parentId===task.id&&tasks.get(c.id)?.seq!==c.createdSeq)){
-          const row=repeatRow(p,step,i.folder_id,r.anchor,date,task.origin,stamp);
+          const row=repeatRow(p,flow,step,i.folder_id,r.anchor,date,past,task.origin,stamp);
           p.rows.repeats.push(row);writeTask(task,{deleted_at:stamp,delete_batch:'flow-promote-'+task.id});
           for(const c of i.items.filter(c=>c.parentId===task.id)){const child=tasks.get(c.id);if(child)writeTask(child,{deleted_at:stamp,delete_batch:'flow-promote-'+task.id});}
           i.items=i.items.filter(c=>c.parentId!==task.id);m.id=row.id;m.kind='repeat';m.createdSeq=row.seq;
@@ -188,9 +208,9 @@ export function editImport(s:Snapshot,p:Plan,old:ImportRow,r:Edit,stamp:string){
           writeTask(task,{do_unit:unit,do_date:date,do_time:unit==='day'?step.time:null,due_date:step.dueOffset===null?null:addDays(r.anchor,step.dueOffset),
             moved_by_hand:false,ext:{...task.ext,flow_today:past&&date===r.today?r.today:null,flow_capped:false},groups:{...task.groups,when:mark(p.to+1,stamp)}},true);
         }
-      }else if(rep&&rep.folder_id===i.folder_id&&!rep.stopped_on&&!rep.deleted_at&&date&&(everything||!rep.ext.moved_by_hand)){
-        const end=step.repeat?.untilOffset,until=end==null?null:addDays(r.anchor,end);
-        writeRepeat(rep,{start_date:date,...(until?{ends:{kind:'until',date:until<date?date:until} as const}:{}),ext:{...rep.ext,moved_by_hand:false,flow_today:past?r.today:null}},true);
+      }else if(rep&&step.repeat&&rep.folder_id===i.folder_id&&!rep.stopped_on&&!rep.deleted_at&&date&&(everything||!rep.ext.moved_by_hand)){
+        const {start,ends}=series(flow,step,rep.rule,r.anchor,date,past);
+        writeRepeat(rep,{start_date:start,...(ends.kind==='until'?{ends}:{}),ext:{...rep.ext,moved_by_hand:false,flow_today:past?r.today:null}},true);
       }else continue;
       affected++;if(past&&date===r.today)clamped++;
     }

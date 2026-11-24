@@ -1,6 +1,6 @@
 import {isTuDate} from '../compute/dates';
 import {isTuOp} from '../model/wire';
-import type {FlowDraft,FlowPublic,FlowStep,TakeChoice} from '../flow/types';
+import {FLOW_COVERS,type FlowDraft,type FlowPage,type FlowPublic,type FlowStep,type TakeChoice} from '../flow/types';
 import type {FlowRequest} from '../flow/api';
 import {isSourceKind} from '../flow/source';
 
@@ -31,11 +31,19 @@ function step(x:unknown):x is FlowStep{
   return r===null||fields(r,'rule untilOffset count')&&(r.untilOffset===null||offset(r.untilOffset))&&(r.count===null||integer(r.count,1,1000000))
     &&(r.untilOffset===null||r.count===null)&&isTuOp({kind:'repeat.put',id:'validation',opId:'validation',at:1,row:{title:'_',rule:r.rule,start_date:'2000-01-01',ends:{kind:'none'}}});
 }
+/** 공개 Flow v4.2 page words (20261124100000): exactly these keys, plain text, one of the drawn pictures. */
+export function validPage(x:unknown):x is FlowPage{
+  return fields(x,'check warn where left checkedOn cover')&&line(x.check,40)&&text(x.warn,1000)&&text(x.where,1000)&&text(x.left,1000)
+    &&(x.checkedOn===null||isTuDate(x.checkedOn))
+    &&(x.cover===null||fields(x.cover,'kind label')&&(FLOW_COVERS as readonly unknown[]).includes(x.cover.kind)&&line(x.cover.label,60));
+}
+export const PLAN_TEXT_MAX=20000;
 export function validDraft(x:unknown):x is FlowDraft{
-  return fields(x,'title summary authorLabel source anchor steps')&&line(x.title,100)&&text(x.summary,20000)&&line(x.authorLabel,100)
+  return fields(x,'title summary authorLabel source anchor steps','planText page')&&line(x.title,100)&&text(x.summary,20000)&&line(x.authorLabel,100)
     &&fields(x.source,'kind label url')&&isSourceKind(x.source.kind)&&line(x.source.label,500)&&url(x.source.url)
     &&(x.anchor==='first'||x.anchor==='last')&&Array.isArray(x.steps)&&x.steps.length<=500&&x.steps.every(step)&&unique(x.steps.map(s=>s.id))
-    &&x.steps.reduce((n,s)=>n+1+s.subchecks.length,0)<=500;
+    &&x.steps.reduce((n,s)=>n+1+s.subchecks.length,0)<=500
+    &&(x.planText===undefined||text(x.planText,PLAN_TEXT_MAX)&&x.planText.trim().length>0)&&(x.page===undefined||validPage(x.page));
 }
 export function validPublic(x:unknown):x is FlowPublic{
   if(!obj(x))return false;
