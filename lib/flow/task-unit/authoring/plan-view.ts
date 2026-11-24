@@ -342,6 +342,13 @@ export function buildPlanView(text: string, settings: PlanSettings): PlanView {
   const pickedKeys = new Set(choiceGroups.map((g) => g.picked));
   let taskCount = 0, includedCount = 0, entryCount = 0, undatedCount = 0;
 
+  /**
+   * 기록 종류 v3 (Codex 24g P2): 요일 없는 주 N회 counts the week's times (이번 주 0/N회) unless a "목표:" line says
+   * otherwise ("한 주에 90분"). Only the view holds it, so the chip, the exports and the put agree and the text stays as written.
+   */
+  const weekCount = (when: PlanWhen): Goal | null =>
+    when.kind === 'weekly' && !(when.weekdays ?? []).slice(0, when.count).length ? { target: when.count, unit: '회' } : null;
+
   const viewTask = (task: FlowTask, phaseIncluded: boolean): ViewTask => {
     const optionKey = optionKeyOfTask(task);
     const included = phaseIncluded && (!task.optional || on.has(optionKey));
@@ -357,7 +364,7 @@ export function buildPlanView(text: string, settings: PlanSettings): PlanView {
     return {
       id: task.id, lineIndex: task.lineIndex, title: task.title, name: rest, token,
       optional: !!task.optional, included, optionKey, when, entries: included ? entries : 0,
-      details: detailsOf(task), repeatValue: repeatNote?.field?.value ?? null, weekdays: task.weekdays ?? null, goal: task.goal ?? null,
+      details: detailsOf(task), repeatValue: repeatNote?.field?.value ?? null, weekdays: task.weekdays ?? null, goal: task.goal ?? weekCount(when),
     };
   };
 

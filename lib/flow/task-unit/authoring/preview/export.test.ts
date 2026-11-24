@@ -172,7 +172,8 @@ test('csv: BOM, CRLF, empty columns dropped, ISO dates, 단계 column', () => {
   assert.equal(rows[rows.length - 1], '');
   assert.ok(rows[1].includes('2026-12-01~2026-12-31'));
   const walk = buildCsv(modelOf('v6-walk3')).slice(1).split('\r\n')[0];
-  assert.equal(walk, '단계,할 일,날짜,준비물,메모');
+  // 기록 종류 v3 (Codex 24g P2): 요일 없는 주 3회 counts the week, so its 목표 (3회) is a column.
+  assert.equal(walk, '단계,할 일,날짜,목표,준비물,메모');
   assert.equal(csvCell('a,b'), '"a,b"');
   assert.equal(csvCell('say "hi"'), '"say ""hi"""');
   assert.equal(csvCell('=SUM(A1)'), "'=SUM(A1)");
@@ -195,7 +196,7 @@ test('table: phone shows 할 일 | 날짜, wide adds the non-empty columns; a sh
   assert.equal(t.hint, '총 9개 할 일 · 넓은 화면이나 표 파일(.csv)에는 모든 열이 나와요.');
 
   const talk = tableModel(modelOf('v6-talk'));
-  assert.deepEqual(talk.columns.map((c) => c.label), ['할 일', '날짜', '시각', '장소', '준비물', '메모']);
+  assert.deepEqual(talk.columns.map((c) => c.label), ['할 일', '날짜', '시각', '목표', '장소', '준비물', '메모']);
   // An undated task in a dated plan shows a dash.
   const move = tableModel(modelOf('v6-move'));
   assert.ok(move.groups.every((g2) => g2.rows.every((r) => r.cells.find((c) => c.key === 'date')!.text === '—')));

@@ -14,7 +14,7 @@ import {newFolderId,newOpId,newRepeatId,newTaskId} from '../model/ids';
 import {nextOccurrence,occurrencesBetween} from '../repeat/engine';
 import {movedSeries} from './moved-series';
 import {isGoal} from '../model/goal';
-import {nextGoal} from '../model/task-extra';
+import {nextExtra,nextGoal} from '../model/task-extra';
 import {validDraft} from '../server/flow-wire';
 
 /** keep (개발-C, 계획 시작을 이번 주로): steps that stay on the day the plan gives them even when it is already over — the
@@ -31,6 +31,16 @@ type Ids={folder:()=>string;task:()=>string;repeat:()=>string;op:()=>string};
 const defaultIds:Ids={folder:newFolderId,task:newTaskId,repeat:newRepeatId,op:newOpId};
 // Same keys as createImport: folders after the existing ones, steps in plan order.
 const rank=(n:number)=>n.toString(36).padStart(8,'0');
+/** The plan's "걸리는 시간: 30분" detail as the step description writes it (authoring/to-flow-draft: label: value, one line). */
+const DURATION_LINE=/^걸리는 시간:[ \t]*\S.*$/gm;
+/**
+ * 기록 종류 v3 (Codex 24g P2): a step's 걸리는 시간 ("30분"), or null. A task keeps it in own_values.duration; a repeat has
+ * no such field and keeps the line in its memo, where the record sheet can read it the same way (first such line).
+ */
+export function stepDuration(description:string|null|undefined):string|null{
+  const m=/^걸리는 시간:[ \t]*(\S.*?)[ \t]*$/m.exec(description??'');
+  return m?m[1]:null;
+}
 
 // movedSeries lives in ./moved-series (shared with 가져오기, server/flow-import.ts); re-exported here for the authoring
 // screen and its tests. authoring/to-flow-draft.ts movedRepeat mirrors it for the sheet (authoring/preview/past-repeat.test.ts).
@@ -80,10 +90,15 @@ export function planPutOps(current:Current,r:PlanPut,at=Date.now(),ids:Ids=defau
       continue;
     }
     const unit=date?(wasPast&&!isDone?'day':step.when.unit):'none',rootId=ids.task();
-    ops.push({...head(rootId),kind:'task.put',row:{title:step.title,memo:step.description||null,folder_id:folderId,parent_id:null,
+    // 기록 종류 v3 (Codex 24g P2): a "걸리는 시간:" line becomes the task's own 걸리는 시간 (the record sheet's helper timer)
+    // and leaves the memo; a repeat has no such field, so it keeps the line in its memo (stepDuration reads it back).
+    const duration=stepDuration(step.description),memo=duration?step.description.replace(DURATION_LINE,'').replace(/^\n+|\n+$/g,'').replace(/\n{2,}/g,'\n'):step.description;
+    ops.push({...head(rootId),kind:'task.put',row:{title:step.title,memo:memo||null,folder_id:folderId,parent_id:null,
       do_unit:unit,do_date:date,do_time:unit==='day'?step.time:null,due_date:dueDate,sort_key:rank(index)}});tasks++;placed++;
-    // 기록 종류 v3: the step's goal in the new task's own_values (task-extra nextGoal), as the edit sheet would set it.
-    if(step.goal&&isGoal(step.goal))ops.push({...head(rootId),kind:'task.set',group:'extra',base:0,value:{own_values:nextGoal(null,step.goal)}});
+    // 기록 종류 v3: the step's goal (and 걸리는 시간) in the new task's own_values (task-extra), as the edit sheet would set them.
+    let own=step.goal&&isGoal(step.goal)?nextGoal(null,step.goal):null;
+    if(duration)own=nextExtra(own,'duration',duration);
+    if(own)ops.push({...head(rootId),kind:'task.set',group:'extra',base:0,value:{own_values:own}});
     if(isDone)done(rootId);
     for(const [n,child] of step.subchecks.entries()){
       const childId=ids.task();
