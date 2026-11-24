@@ -7,7 +7,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { parseFlowText } from './flow-text';
 import { GOAL_TARGET_MAX, GOAL_UNIT_MAX, goalKind, isGoal } from '../model/goal';
-import { TARGET_MAX, UNIT_MAX, goalLabel, parseGoal, suggestGoal } from './goal';
+import { TARGET_MAX, UNIT_MAX, goalLabel, parseGoal } from './goal';
+import { suggestGoal } from './goal-suggest';
 import { buildPlanView } from './plan-view';
 import { buildCsv, buildIcs, buildNotionMarkdown, detailLines, visibleTableCols } from './preview/export';
 import { buildPreviewModel, taskGoalLabel } from './preview/model';
@@ -24,7 +25,11 @@ const TODAY = '2026-11-24';
 
 test('suggestion: the mockup\'s 12 lines — five read as goals, seven do not', () => {
   const yes: [string, number, string][] = [['물 8잔', 8, '잔'], ['걷기 30분', 30, '분'], ['책 20쪽', 20, '쪽'], ['팔굽혀펴기 30개', 30, '개'], ['수학 20문제', 20, '문제']];
-  for (const [title, target, unit] of yes) assert.deepEqual(suggestGoal(title), { target, unit }, title);
+  for (const [title, target, unit] of yes) {
+    const s = suggestGoal(title);
+    assert.deepEqual(s && { target: s.target, unit: s.unit }, { target, unit }, title);
+    assert.ok(isGoal({ target: s!.target, unit: s!.unit }), title);
+  }
   for (const title of ['회의 30분 전', '우유 2팩', '견적 3곳', '이력서 2부', '3일째', '2가지', '5명']) assert.equal(suggestGoal(title), null, title);
   // And the words the brief lists: 후 · 뒤 · 안에 · 사기 · 주문.
   for (const title of ['운동 10분 후 스트레칭', '30분 뒤 다시 보기', '1시간 안에 끝내기', '물 2개 사기', '커피 3잔 주문']) assert.equal(suggestGoal(title), null, title);

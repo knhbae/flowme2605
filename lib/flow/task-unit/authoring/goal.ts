@@ -3,8 +3,8 @@
  * progress-types-v3.html): a task's goal is a number and a unit ("8잔", "30분", "300쪽"). The unit decides how it is
  * recorded (횟수 +1, 분·시간 with a timer, the rest in the record window); the period is never written — it comes from the
  * repeat (매일·요일 → each day, 요일 없는 주 N회 → each week, no repeat → until it is done).
- * Pure and small: the plan parser (flow-text "목표:" lines), the preview and the public page, and the today screen's
- * suggestion chip ("목표로 · 8잔", 개발-B) share it. The goal is 개발-A's TuGoal (model/goal.ts: kinds, limits, isGoal);
+ * Pure and small: the plan parser (flow-text "목표:" lines), the preview and the public page share it; the today screen's
+ * suggestion chip ("목표로 · 8잔", 개발-B) is goal-suggest.ts. The goal is 개발-A's TuGoal (model/goal.ts: kinds, limits, isGoal);
  * only its type is imported, so the authoring chunk shares no code with the first load.
  */
 import type { TuGoal } from '../model/goal';
@@ -59,18 +59,4 @@ export function goalLine(goal: Goal): string {
   return '목표: ' + goalText(goal);
 }
 
-const SUGGEST_RE = /(\d+)\s*(잔|번|회|개|세트|알|장|분|시간|쪽|km|문제|회독|페이지|단어)(?![가-힣]*\s*(?:전|후|뒤|안에))/;
-
-/**
- * The today screen's suggestion ("목표로 · 8잔") for a line just written: a number and a unit that reads like a goal.
- * Not for a time before or after something (회의 30분 전, 3일째), a count of places, copies, kinds or people (견적 3곳,
- * 이력서 2부, 2가지, 5명 — not goal units), or shopping (우유 2팩, 사기, 주문). Writing alone never sets a goal (v2).
- */
-export function suggestGoal(title: string): Goal | null {
-  const m = SUGGEST_RE.exec(title);
-  if (!m) return null;
-  const after = title.slice(m.index + m[0].length, m.index + m[0].length + 3);
-  if (/(?:전|후|뒤|안에|째)/.test(after)) return null;
-  if (/(?:사기|사 오기|주문|팩)/.test(title)) return null;
-  return { target: Number(m[1]), unit: m[2] };
-}
+// The today screen's "목표로 · 8잔" suggestion is goal-suggest.ts (Gemini Neon, reviewed).
