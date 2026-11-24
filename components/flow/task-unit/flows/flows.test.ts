@@ -148,3 +148,24 @@ test('date chooser disables every quick date past the cutoff and links to changi
   assert.ok((html.match(/disabled=""/g)??[]).length>=9);
 });
 
+test('초안 만들기 carries the plan text 계획 만들기 put in on this device, only while the folder still holds it; the publish view shows it (총괄 11/24)',async()=>{
+  const {draftWithPlan}=req('./Author') as typeof import('./Author');
+  const {planSourceBox}=await import('../../../../lib/flow/task-unit/authoring/plan-source');
+  const m=new Map<string,string>(),storage={getItem:(k:string)=>m.get(k)??null,setItem:(k:string,v:string)=>{m.set(k,v);}};
+  const store={deviceId:'dev-a',getTasks:()=>tasks,getFolders:()=>[folder],getRepeats:()=>[],getSettings:()=>({displayName:'연습 이름'})} as unknown as TuStore;
+  const plain=signableDraft(store,folder.id,'last');
+  assert.deepEqual(await draftWithPlan(store,folder.id,'last',storage),plain,'no record on this device: as before');
+  const text='우리집 연습\n기준 날: 이사 날\n\n  '+plain.steps.map(s=>s.title).join('\n  ');
+  assert.ok(planSourceBox(storage,'dev-a').keep({v:1,folderId:folder.id,text,anchorDate:'2026-12-01',on:[],picks:{},from:null,cat:null,left:'',titles:plain.steps.map(s=>s.title),at:1}));
+  const carried=await draftWithPlan(store,folder.id,'last',storage);
+  assert.equal(carried.planText,text);
+  assert.ok(validDraft(carried),'the wire takes it');
+  const state:FlowState={epoch:1,cursor:1,flows:[{id:'mine',folderId,seq:2,archived:false,published:null,draft:{...carried,number:1,versionId:'v'}}],imports:[],dayCounts:{},folderNames:[]};
+  const view=renderToStaticMarkup(React.createElement(FlowManager,{screen:{kind:'publish',id:'mine'},store,state,today,owner:'synthetic',base:'/alpha/f',
+    call:async()=>({ok:true as const,value:state}),busy:false,send:async()=>null,say:()=>{},close:()=>{},show:()=>{}}));
+  assert.match(view,/<dt>계획 글<\/dt><dd data-flow-publish-plan=""/);
+  assert.ok(view.includes('기준 날: 이사 날'),'the plan text as it will be published');
+  // The folder changed since (other titles): the draft goes as before, without the text.
+  assert.ok(planSourceBox(storage,'dev-a').keep({v:1,folderId:folder.id,text,anchorDate:'2026-12-01',on:[],picks:{},from:null,cat:null,left:'',titles:['다른 할 일'],at:2}));
+  assert.equal((await draftWithPlan(store,folder.id,'last',storage)).planText,undefined);
+});

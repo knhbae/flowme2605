@@ -65,12 +65,30 @@ test('넣기 before signing in: the same page comes back to 넣기 확인 with t
   assert.equal(parseResume(raw,'C-01',now+RESUME_FRESH_MS+1),null,'too old');
 });
 
-test('the app claims the kept put before reading it, and loads the plan engine only then (first load unchanged)',()=>{
+test('first load: the app checks one key; the receiver, its checks and the plan engine load only when a put is kept (총괄 11/24)',()=>{
   const src=readFileSync(join(__dirname,'../../../../components/flow/task-unit/flows/FlowProvider.tsx'),'utf8');
-  assert.match(src,/raw=localStorage\.getItem\(PUBLIC_PUT_KEY\);if\(raw!==null\)localStorage\.removeItem\(PUBLIC_PUT_KEY\);/);
-  assert.match(src,/await import\('\.\.\/\.\.\/\.\.\/\.\.\/lib\/flow\/task-unit\/flow\/public-put-request'\)/);
-  assert.doesNotMatch(src,/from '[^']*public-put-request'/);
+  assert.equal(PUBLIC_PUT_KEY,'flowme-public-put/v1');
+  assert.ok(src.includes(`localStorage.getItem('${PUBLIC_PUT_KEY}')===null`),'the same key as public-put.ts');
+  assert.ok(src.includes("import('./public-put-receive')"));
+  for(const name of ['public-put','public-put-request','public-put-receive','model/folders'])
+    assert.doesNotMatch(src,new RegExp("^import \\{[^}]*\\} from '[^']*"+name+"'","m"),name+' is not in the first load');
   assert.doesNotMatch(readFileSync(join(__dirname,'public-put.ts'),'utf8'),/^import /m,'the key module imports nothing');
+});
+
+test('the receiver claims the kept put, puts it once into a free folder name, and says how it went',async()=>{
+  const {receivePublicPut}=await import('../../../../components/flow/task-unit/flows/public-put-receive');
+  const m=new Map<string,string>(),storage={getItem:(k:string)=>m.get(k)??null,setItem:(k:string,v:string)=>{m.set(k,v);},removeItem:(k:string)=>{m.delete(k);}};
+  keepPublicPut(storage,{...source,request:{folderName:'입학 준비'}},{},now);
+  const committed:unknown[]=[];
+  const store={readOnly:false,getFolders:()=>[{id:'f0',title:'입학 준비',parent_id:null,deleted_at:null}],getTasks:()=>[],getRepeats:()=>[],
+    commitOps:async(ops:unknown[])=>{committed.push(...ops);}} as never;
+  const result=await receivePublicPut(store,storage,now+1000,today);
+  assert.deepEqual(result&&'count' in result?[result.count,result.folder]:result,[11,'입학 준비 2']);
+  assert.ok(committed.length>11);
+  assert.equal(m.has(PUBLIC_PUT_KEY),false,'claimed');
+  assert.equal(await receivePublicPut(store,storage,now+2000,today),null,'never twice');
+  keepPublicPut(storage,source,{},now);
+  assert.deepEqual(await receivePublicPut({...(store as object),readOnly:true} as never,storage,now,today),{failed:'지금은 읽기 전용이라 넣지 못했어요. 공개 페이지에서 다시 넣어 주세요.'});
 });
 
 test('해 본 사람: other accounts that took a readable Flow and did not undo it; shown from 3',async()=>{
