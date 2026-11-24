@@ -1,4 +1,4 @@
-import { addDays, daysBetween, endOfMonth, isTuDate, periodEnd, weekday } from '../compute/dates';
+import { addDays, daysBetween, endOfMonth, isTuDate, periodEnd, startOfWeek, weekday } from '../compute/dates';
 import type { TuOccurrence,TuRepeat,TuRepeatRule } from '../model/types';
 
 type Schedule=Pick<TuRepeat,'rule'|'start_date'|'ends'|'stopped_on'|'deleted_at'>;
@@ -6,6 +6,21 @@ const min=(a:string,b:string)=>a<b?a:b;
 const max=(a:string,b:string)=>a>b?a:b;
 export const repeatUnit=(rule:TuRepeatRule):'day'|'week'|'month'=>rule.period_only && rule.freq==='weekly'?'week':
   rule.period_only && rule.freq==='monthly'?'month':'day';
+/**
+ * A "매주 안에" / "매달 안에" series (period_only) has its round on the week's Monday or the month's 1st, so it starts with
+ * the week or month that holds its chosen first day: that week or month is its first round (started on a Wednesday, it
+ * is due this week, not from next Monday). The same rule as flow/plan-ops movedSeries. Other rules start on the day.
+ */
+export function periodOnlyStart(rule:TuRepeatRule,day:string){
+  return rule.period_only?(rule.freq==='monthly'?day.slice(0,8)+'01':startOfWeek(day)):day;
+}
+/** Under 시작하는 날 in the rule editor: "11/23(월) 주부터" / "11월부터" for a period series (the round it starts with). */
+export function periodStartLabel(rule:TuRepeatRule,day:string,today?:string):string|null{
+  if(!rule.period_only || !isTuDate(day))return null;
+  const start=periodOnlyStart(rule,day);
+  if(rule.freq==='monthly')return (today && today.slice(0,4)!==start.slice(0,4)?Number(start.slice(0,4))+'년 ':'')+Number(start.slice(5,7))+'월부터';
+  return Number(start.slice(5,7))+'/'+Number(start.slice(8))+'(월) 주부터';
+}
 const days=(rule:TuRepeatRule)=>rule.freq==='daily'?[1,2,3,4,5,6,7]:rule.freq==='weekdays'?[1,2,3,4,5]:
   rule.period_only?[1]:[...new Set(rule.weekdays??[])].sort((a,b)=>a-b);
 const monthIndex=(day:string)=>(Number(day.slice(0,4))-1)*12+Number(day.slice(5,7))-1;

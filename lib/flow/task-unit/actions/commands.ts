@@ -27,13 +27,13 @@ export function checkCommand(ops:TuOp[]):TuOp[] {
     throw new RangeError('한 번에 보낼 수 있는 글의 양을 넘었습니다. 더 적은 줄을 골라 주세요.');
   return ops;
 }
-function children(rows:readonly TuTask[],parent:string){return rows.filter(row=>row.parent_id===parent && visible(row)).sort(compareOrder);}
-function between(data:Data,peerRows:TuTask[],after?:TuTask,count=1){
+export function children(rows:readonly TuTask[],parent:string){return rows.filter(row=>row.parent_id===parent && visible(row)).sort(compareOrder);}
+export function between(data:Data,peerRows:TuTask[],after?:TuTask,count=1){
   peerRows.sort(compareOrder);
   const start=after?peerRows.findIndex(row=>row.id===after.id)+1:0;
   return insertionKeys(count,after?.sort_key??null,peerRows.slice(start),data.deviceId.slice(-2));
 }
-function effective(data:Data,row:TuTask){
+export function effective(data:Data,row:TuTask){
   const seen=new Set<string>();
   let root=row;
   while(root.parent_id){if(seen.has(root.id))throw new RangeError('하위 할 일의 위치를 확인해 주세요.');

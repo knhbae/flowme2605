@@ -1,5 +1,5 @@
 'use client';
-import { memo, useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { lazy, memo, Suspense, useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { localToday } from '../../../../lib/flow/task-unit/compute/dates';
 import { newFolderId, newOpId } from '../../../../lib/flow/task-unit/model/ids';
 import { keyBetween } from '../../../../lib/flow/task-unit/model/sort-key';
@@ -19,6 +19,7 @@ import { createFromLine, draftFromLine } from '../../../../lib/flow/task-unit/re
 import type { TuRepeatDraft } from '../../../../lib/flow/task-unit/model/stage3';
 import { RuleEditor } from '../repeat/RuleEditor';
 import styles from './TuLine.module.css';
+import type { V21Context, V21Handle } from './LineV21';
 import v4 from '../today/TuTodayV4.module.css';
 import { revealLine } from '../today/reveal';
 import { rowStatus } from '../../../../lib/flow/task-unit/compute/task-detail';
@@ -47,17 +48,24 @@ export function followLine(id: string, unit: string, date: string | null, text?:
   };
   step();
 }
+/** 줄 쓰기 v2.1: a new line made by Enter on a memo line is a memo line of the same task. */
+export type StartKind = { k: 'memo'; parent: string };
+// 줄 쓰기 v2.1 (preview accounts): the write line's kind, hint and board (LineV21) load only for them.
+const LineV21 = lazy(() => import('./LineV21').then(m => ({ default: m.LineV21 })));
+let lineV21Requested = false;
 export type LineActions = {
   place(id: string): TuPlace;
   editing(id: string, active: boolean): void;
-  split(id: string, field: HTMLTextAreaElement, parts: string[], caret: number, place: TuPlace, entry?: TuJournalEntry): void;
+  split(id: string, field: HTMLTextAreaElement, parts: string[], caret: number, place: TuPlace, entry?: TuJournalEntry, nextKind?: StartKind): void;
   back(id: string, field: HTMLTextAreaElement, entry?: TuJournalEntry): void;
   finish(id: string, field: HTMLTextAreaElement, entry?: TuJournalEntry): void;
   menu(id: string): void;
   closeMemo(id: string): void;
 };
-export const TuLine = memo(function TuLine({id, store, actions, openMemo = false}: {
+export const TuLine = memo(function TuLine({id, store, actions, openMemo = false, above = null, startKind, nested = false}: {
   id: string; store: TuStore; actions: LineActions; openMemo?: boolean;
+  /** 줄 쓰기 v2.1: the task right above in the same list, how a new line starts, and whether the list is a sub-task list. */
+  above?: string | null; startKind?: StartKind; nested?: boolean;
 }) {
   const subscribe = useCallback((notify: () => void) => store.subscribeTask(id, notify), [store, id]);
   const getSnapshot = useCallback(() => store.getTask(id), [store, id]);
@@ -82,6 +90,10 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
   const [repeatError,setRepeatError]=useState('');
   const place = () => override.current ?? actions.place(id);
   const restoreFocus = () => { if (field.current !== document.activeElement) field.current?.focus({preventScroll: true}); };
+  // 줄 쓰기 v2.1 (preview accounts): LineV21 holds the line's kind and board; TuLine asks it through this handle.
+  const v21 = useRef<V21Handle | null>(null);
+  const chosenHost = useRef<HTMLSpanElement>(null);
+  if (preview && !lineV21Requested) { lineV21Requested = true; void import('./LineV21').catch(() => { lineV21Requested = false; }); }
   function ensureFolder() {
     if (!pendingFolder.current) return;
     const op = pendingFolder.current;
@@ -89,10 +101,12 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
     void store.putFolder(op.id, op.row.title, op.row.sort_key);
   }
   const keys = useLineKeys({id, store, field, place,
-    split: (parts, caret, entry) => { if (field.current) actions.split(id, field.current, parts, caret, place(), entry); },
-    back: entry => { if (field.current) actions.back(id, field.current, entry); },
+    split: (parts, caret, entry) => { if (field.current) actions.split(id, field.current, parts, caret, place(), entry, preview ? v21.current?.nextKind() : undefined); },
+    back: entry => { if (field.current) { v21.current?.off(); actions.back(id, field.current, entry); } },
     finish: entry => { if (field.current) actions.finish(id, field.current, entry); },
     limit: () => setTitleLimited(true),
+    // 줄 쓰기 v2.1: Enter on the empty line steps out one level (하위·메모 → 할 일 → out of the folder) before writing ends.
+    outward: () => preview && !!v21.current?.outward(),
   });
 
   useLayoutEffect(() => { if (field.current) return observeText(field.current); }, []);
@@ -127,11 +141,15 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
     if (!editing.current) return;
     lastEditEnd.id = id; lastEditEnd.at = Date.now();
     const el = field.current;
+    // 줄 쓰기 v2.1: a memo line's text goes into the memo of the task above with the typed input (no task is made for it).
+    const memoDone = preview && !!v21.current?.beforeEnd();
     const before = store.getTask(id)?.title ?? '';
-    leavingTitle.current = el && el.value !== before ? {before, typed:el.value} : null;
+    leavingTitle.current = !memoDone && el && el.value !== before ? {before, typed:el.value} : null;
     editing.current = false;
     keys.end();
     actions.editing(id, false);
+    // A sub-task line joins the task above; a sub-task turned back into a task leaves it (after its text is saved).
+    if (preview) v21.current?.afterEnd();
     override.current = null;
     pendingFolder.current = null;
     setHints([]); setTitleLimited(false); setShowBar(false); setRepeatError('');
@@ -199,12 +217,35 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
   function openProperty(sheet:PropertySheet){
     restoreFocus();begin();setRequestedSheet(prior=>({sheet,key:prior.key+1}));
   }
+  function createFolder(title: string) {
+    const folders = store.getFolders();
+    const existing = folders.find(folder => !folder.deleted_at && normalizedFolder(folder.title) === normalizedFolder(title));
+    if (existing) { changePlace({...place(), folder_id: existing.id}); return; }
+    const id = newFolderId();
+    const last = folders.reduce<string | null>((k, f) => k === null || k < f.sort_key ? f.sort_key : k, null);
+    const sort_key = keyBetween(last, null, store.deviceId.slice(-2)) ?? (last || 'U');
+    changePlace({...place(), folder_id: id}, {kind: 'folder.put', id, row: {title, sort_key}, opId: newOpId(), at: Date.now()});
+  }
+  function openRuleEditor(button: HTMLButtonElement) {
+    keys.afterComposition(()=>{
+      try{setRepeatDraft(draftFromLine(store,id,field.current?.value??'',place()));setRepeatError('');}
+      catch(e){setRepeatError(e instanceof Error?e.message:'반복을 열 수 없습니다.');}
+    },()=>{
+      finishingForRepeat.current=true;
+      try{button.focus({preventScroll:true});}finally{finishingForRepeat.current=false;}
+    });
+  }
   const props=place();
   const timeButton=!hints.some(h=>h.sheet==='day') && !props.parent_id && props.do_time ? <button type="button" onMouseDown={e=>e.preventDefault()}
     onClick={()=>openProperty('day')}>{props.do_time.slice(0,5)}</button> : null;
   const status=preview && row ? rowStatus({status:row.status,percent:row.percent,due_date:props.due_date??null}) : null;
   // V12-3: a line dated before today (the past view): an open one shows 밀림; its date is not changed here (no chips).
   const pastLine=preview && props.do_unit==='day' && !!props.do_date && props.do_date<localToday();
+  const v21Context: V21Context | null = preview ? { id, store, row, actions, keys, field, shell, chosenHost, override,
+    pendingFolderTitle: () => pendingFolder.current?.row.title ?? null, above, startKind, nested, board: showBar && !pastLine,
+    place, restoreFocus, changePlace: next => changePlace(next), createFolder, openRuleEditor, setRepeatError,
+    maxDay: row ? flows?.limit(row) : undefined, onAnchor: row?.folder_id && flows ? () => flows.openRun(row.folder_id!, 'anchor') : undefined,
+    clearLeaving: () => { leavingTitle.current = null; }, isEditing: () => editing.current } : null;
   return <div ref={shell} className={styles.line} data-tu-line={id} onBlur={event => {
     if (editing.current && !finishingForRepeat.current && !(event.relatedTarget instanceof Node && shell.current?.contains(event.relatedTarget))) end();
   }}>
@@ -234,6 +275,7 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
           onClick={()=>openProperty(sheet)}>→ {label}</button>)}
         {row?.status==='skipped' && '안 함'}
         {preview ? <>
+          <span ref={chosenHost} className={styles.chosen} />
           {/* One status only: progress (gauge and %) when there is any, otherwise the due date as plain text. */}
           {pastLine && row?.status==='open' ? <span className={v4.late} data-v4-late="">밀림</span> : <>
           {status?.kind==='progress' && <><span className={v4.gauge} aria-hidden="true" style={{'--p': status.percent + '%'} as React.CSSProperties}><i/></span>{status.percent}%</>}
@@ -258,25 +300,14 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
         }}
         close={() => { setMemoFocus(false); actions.closeMemo(id); }} />
     </div>}
-    {showBar && !props.parent_id && !pastLine && <PropertyBar maxDay={row&&flows?.limit(row)} onAnchor={row?.folder_id&&flows?()=>flows.openRun(row.folder_id!,'anchor'):undefined} key={requestedSheet.key} initialSheet={requestedSheet.sheet}
+    {/* 줄 쓰기 v2.1 (preview accounts): the hint, the line's kind and the board above the keyboard, sub-task lines included. */}
+    {v21Context && <Suspense fallback={null}><LineV21 handle={v21} ctx={v21Context} /></Suspense>}
+    {!preview && showBar && !props.parent_id && !pastLine && <PropertyBar maxDay={row&&flows?.limit(row)} onAnchor={row?.folder_id&&flows?()=>flows.openRun(row.folder_id!,'anchor'):undefined} key={requestedSheet.key} initialSheet={requestedSheet.sheet}
       when={{...props,do_time:props.do_time??null}} due={props.due_date??null} folderId={props.folder_id} folders={store.getFolders()}
       onDay={when=>changePlace({...place(),...when})} onDue={due_date=>changePlace({...place(),due_date})}
-      onRepeat={button=>keys.afterComposition(()=>{
-        try{setRepeatDraft(draftFromLine(store,id,field.current?.value??'',place()));setRepeatError('');}
-        catch(e){setRepeatError(e instanceof Error?e.message:'반복을 열 수 없습니다.');}
-      },()=>{
-        finishingForRepeat.current=true;
-        try{button.focus({preventScroll:true});}finally{finishingForRepeat.current=false;}
-      })}
-      onFolder={folder => changePlace({...place(), folder_id: folder})} createFolder={title => {
-        const folders = store.getFolders();
-        const existing = folders.find(folder => !folder.deleted_at && normalizedFolder(folder.title) === normalizedFolder(title));
-        if (existing) { changePlace({...place(), folder_id: existing.id}); return; }
-        const id = newFolderId();
-        const last = folders.reduce<string | null>((k, f) => k === null || k < f.sort_key ? f.sort_key : k, null);
-        const sort_key = keyBetween(last, null, store.deviceId.slice(-2)) ?? (last || 'U');
-        changePlace({...place(), folder_id: id}, {kind: 'folder.put', id, row: {title, sort_key}, opId: newOpId(), at: Date.now()});
-      }} close={() => { restoreFocus(); setShowBar(false); }} done={() => field.current?.blur()} />}
+      onRepeat={openRuleEditor}
+      onFolder={folder => changePlace({...place(), folder_id: folder})} createFolder={createFolder}
+      close={() => { restoreFocus(); setShowBar(false); }} done={() => field.current?.blur()} />}
     {repeatDraft && <RuleEditor draft={repeatDraft} minDay={localToday()} close={()=>setRepeatDraft(null)}
       save={draft=>createFromLine(store,id,draft,keys.currentInput())}/>}
   </div>;

@@ -83,3 +83,12 @@ test('timed normal tasks expose the notification toggle and edited occurrences r
     assert.match(html(RepeatList,{store,from:'2026-11-23',to:'2026-11-23',today}),/검토하기/);
   });
 });
+test('rule editor: a 매주/매달 안에 series names the week or month it starts with under 시작하는 날',()=>{
+  const base={title:'걷기',folder_id:null,memo:null,time:null,checklist:[],notify_off:false,ends:{kind:'none'} as const};
+  const week=html(RuleEditor,{draft:{...base,rule:{freq:'weekly',period_only:true},start_date:'2026-11-25'},minDay:'2026-11-25',save:async()=>{},close:noop});
+  assert.match(week,/data-tu-period-start="">11\/23\(월\) 주부터</);assert.ok(week.includes('시작하는 날'));
+  const month=html(RuleEditor,{draft:{...base,rule:{freq:'monthly',period_only:true},start_date:'2026-11-25'},minDay:'2026-11-25',save:async()=>{},close:noop});
+  assert.match(month,/data-tu-period-start="">11월부터</);
+  const days=html(RuleEditor,{draft:{...base,rule:{freq:'weekly',weekdays:[3]},start_date:'2026-11-25'},minDay:'2026-11-25',save:async()=>{},close:noop});
+  assert.doesNotMatch(days,/data-tu-period-start/);
+});
