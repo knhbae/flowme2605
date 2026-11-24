@@ -2,6 +2,7 @@
 // Mockup planning/20261117-talk/style-mockup/progress-types-v3.html; brief PROGRESS-TYPES-v1-NOTES-20261124.md
 // "개발 브리프용 변경 목록"; Gemini 3rd review (lowering below the goal reopens; a running timer shows on the chip).
 // Pure: the screen reads a RecordView (from the task, its day record or occurrence) and gets back what to show and do.
+import { timerAmount } from '../model/goal';
 
 /** What the person chose: 체크 | 진행률 | 목표 (진행률 is stored as a 100 '%' goal). */
 export type RecordMode = 'check' | 'pct' | 'goal';
@@ -128,11 +129,16 @@ export function ringResult(v: RecordView): RecordResult {
   if (tap === 'reopen') return { amount: v.amount, done: false, notice: '완료를 풀었어요' };
   return { amount: Math.max(v.amount, g.target), done: true, notice: amountText({ ...v, amount: Math.max(v.amount, g.target) }) + ' 끝냈어요' };
 }
-/** The timer: minutes and hours add the time run; a count task with a 걸리는 시간 adds one. */
+/**
+ * The timer: minutes and hours add the time run, at most 720 minutes (개발-A's timerAmount: a forgotten timer does not
+ * add days; Codex int-g P2); a count task with a 걸리는 시간 adds one.
+ */
 export function timerAdds(v: RecordView, startedAt: number, now: number): number {
-  const k = unitKind(v.mode, goalOf(v).unit), ms = Math.max(0, now - startedAt);
-  if (k === 'min') return Math.round(ms / 60000);
-  if (k === 'hour') return Math.round(ms / 360000) / 10;
+  const k = unitKind(v.mode, goalOf(v).unit);
+  if (k === 'min' || k === 'hour') {
+    const run = timerAmount(new Date(startedAt).toISOString(), new Date(Math.max(startedAt, now)).toISOString(), k === 'hour' ? '시간' : '분');
+    return k === 'min' ? Math.round(run) : round(run);
+  }
   return k === 'count' && v.durationMin ? 1 : 0;
 }
 export const hasTimer = (v: RecordView) => v.mode === 'goal' && (['min', 'hour'].includes(unitKind(v.mode, goalOf(v).unit)) || (unitKind(v.mode, goalOf(v).unit) === 'count' && !!v.durationMin));
@@ -154,4 +160,3 @@ export function cleanGoal(target: number, unit: string): Goal | null {
   if (!Number.isFinite(target) || target <= 0 || target > TARGET_MAX || !u || [...u].length > UNIT_LIMIT || /[\0\uD800-\uDFFF]/u.test(u)) return null;
   return { target: round(target), unit: u };
 }
-
