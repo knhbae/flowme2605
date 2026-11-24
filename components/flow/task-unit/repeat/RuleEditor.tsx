@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'rea
 import { isTuDate, weekday } from '../../../../lib/flow/task-unit/compute/dates';
 import type { TuRepeatDraft, TuRepeatEnd, TuRepeatRule } from '../../../../lib/flow/task-unit/model/stage3';
 import { newTaskId } from '../../../../lib/flow/task-unit/model/ids';
-import { repeatUnit,ruleLabel } from '../../../../lib/flow/task-unit/repeat/engine';
+import { periodStartLabel,repeatUnit,ruleLabel } from '../../../../lib/flow/task-unit/repeat/engine';
 import styles from './Repeat.module.css';
 
 export const weekdays=['월','화','수','목','금','토','일'];
@@ -66,6 +66,7 @@ export function RuleEditor({draft,minDay,save,close}:{draft:TuRepeatDraft;minDay
       <label>요일<select value={rule.nth.weekday} onChange={e=>setRule({...rule,nth:{week:rule.nth!.week,weekday:Number(e.target.value)}})}>{weekdays.map((n,i)=>
         <option key={n} value={i+1}>{n}요일</option>)}</select></label></div>}
     <label>시작하는 날<input type="date" required value={start} min={minDay} onChange={e=>setStart(e.target.value)}/></label>
+    {periodStartLabel(rule,start,minDay) && <small data-tu-period-start="">{periodStartLabel(rule,start,minDay)}</small>}
     {repeatUnit(rule)==='day' && <label>시간<input type="time" value={time} onChange={e=>setTime(e.target.value)}/></label>}
     <label>끝<select value={ends.kind} onChange={e=>setEnds(e.target.value==='until'?{kind:'until',date:currentDay}:e.target.value==='count'?{kind:'count',count:1}:{kind:'none'})}>
       <option value="none">없음</option><option value="until">날짜까지</option><option value="count">횟수</option></select></label>

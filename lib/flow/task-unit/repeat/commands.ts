@@ -7,7 +7,7 @@ import type { TuOp } from '../model/ops';
 import type { TuConsumedInput, TuPlace, TuStore } from '../model/store-port';
 import type { TuOccurrence,TuRepeat,TuRepeatDraft,TuRepeatEnd,TuRepeatRule,TuWhen } from '../model/types';
 import { compareOrder,keyBetween,rekey } from '../model/sort-key';
-import { occurrenceCountThrough, repeatUnit } from './engine';
+import { occurrenceCountThrough, periodOnlyStart, repeatUnit } from './engine';
 
 type OccValue=Extract<TuOp,{kind:'occ.put'}>['value'];
 export function validateRepeatDraft(draft:TuRepeatDraft){
@@ -39,8 +39,11 @@ export function draftFromLine(store:TuStore,id:string,title:string,place:TuPlace
     checklist:children.map(t=>({id:t.id,title:t.title})),rule:{freq:'daily'},ends:{kind:'none'},
     start_date:start,notify_off:row?.notify_off??false};
 }
-export function createFromLine(store:TuStore,id:string,row:TuRepeatDraft,input?:TuConsumedInput){
-  validateRepeatDraft(row);
+export function createFromLine(store:TuStore,id:string,draft:TuRepeatDraft,input?:TuConsumedInput){
+  validateRepeatDraft(draft);
+  // A new 매주/매달 안에 series starts with the week or month holding the chosen day, so that week or month is its first
+  // round (created on a Wednesday it is due this week; it used to start next Monday). Existing series are not touched.
+  const row={...draft,start_date:periodOnlyStart(draft.rule,draft.start_date)};
   const task=store.getTask(id);
   const ops:TuOp[]=[{...head(newRepeatId()),kind:'repeat.put',row}];
   if(task && !task.deleted_at)ops.push({...head(id),kind:'task.delete',base:task.seq,deleteBatch:newBatchId()});
