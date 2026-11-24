@@ -12,7 +12,8 @@ export type WaLine = { id: string; parent: string | null; folder: string | null;
   contentBottom?: number };
 /** A folder's head on screen (its title row), in order. */
 export type WaFolder = { id: string; headTop: number; headBottom: number };
-export type WaLayout = { lines: readonly WaLine[]; folders: readonly WaFolder[] };
+/** `headBottom`: the bottom of the day's own date head; a tap above it (rows over the list) is not the top. */
+export type WaLayout = { lines: readonly WaLine[]; folders: readonly WaFolder[]; headBottom?: number };
 export type WaHit =
   | { kind: 'title'; id: string }
   | { kind: 'task'; after: string; y: number }
@@ -40,14 +41,19 @@ export function waHit(layout: WaLayout, y: number): WaHit | null {
   // Sub-task lines of one task: between two of them, + 하위 할 일; between the task and its first, nothing.
   for (const root of roots) {
     const subs = lines.filter(l => l.parent === root.id);
-    if (!subs.length || y < root.glyphBottom || y > subs[subs.length - 1].glyphBottom) continue;
+    // A sub-task's memo belongs to it (Gemini review P2-10): the band starts below it.
+    const end = (l: WaLine) => Math.max(l.glyphBottom, l.contentBottom ?? l.glyphBottom);
+    if (!subs.length || y < root.glyphBottom || y > end(subs[subs.length - 1])) continue;
     if (y < subs[0].glyphTop) return null;
-    for (let i = 0; i < subs.length - 1; i++) if (y > subs[i].glyphBottom && y < subs[i + 1].glyphTop) return { kind: 'sub', after: subs[i].id, y: (subs[i].glyphBottom + subs[i + 1].glyphTop) / 2 };
+    for (let i = 0; i < subs.length - 1; i++) {
+      if (y <= end(subs[i])) return null;
+      if (y < subs[i + 1].glyphTop) return { kind: 'sub', after: subs[i].id, y: (end(subs[i]) + subs[i + 1].glyphTop) / 2 };
+    }
   }
   const first = roots[0];
   const firstHead = layout.folders[0];
   const top = Math.min(first?.glyphTop ?? Infinity, firstHead?.headTop ?? Infinity);
-  if (y < top) return { kind: 'top', y: top };
+  if (y < top) return layout.headBottom !== undefined && y < layout.headBottom ? null : { kind: 'top', y: top };
   // Between a bundle's end and the next task (or folder head) below it.
   for (let i = 0; i < roots.length; i++) {
     const r = roots[i], end = Math.max(r.glyphBottom, r.contentBottom ?? r.glyphBottom), next = roots[i + 1];

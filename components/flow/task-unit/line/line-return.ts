@@ -17,6 +17,7 @@ export function returnToLine(id: string) {
 }
 /**
  * 원하는 줄에 쓰기 [새 폴더] (11/24): the folder the next no-folder write line goes into, and whether it was just made for it
- * (made and left empty, it goes again: the orchestrator's choice on Gemini's 21:2x check).
+ * (made and left empty, it goes again: the orchestrator's choice on Gemini's 21:2x check) with the op that made it (its
+ * undo takes it back without a deletion of its own: no 되돌리기 entry, Gemini review P2-7).
  */
-export const pendingFolder = { id: '', created: false, at: 0 };
+export const pendingFolder = { id: '', created: false, opId: '', at: 0 };
