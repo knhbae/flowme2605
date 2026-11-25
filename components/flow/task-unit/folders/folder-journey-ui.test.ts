@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { createRequire } from 'node:module';
+import path from 'node:path';
 import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
@@ -15,6 +17,7 @@ Object.assign(globalThis, { React });
 const { FolderJourneyList } = req('./FolderJourneyList') as typeof import('./FolderJourneyList');
 const { FolderJourneyDetail } = req('./FolderJourneyDetail') as typeof import('./FolderJourneyDetail');
 const { FolderJourneyFlowSheet } = req('./FolderJourneyParts') as typeof import('./FolderJourneyParts');
+const { FolderDateListShell, finishFolderLineEdit } = req('./FoldersView') as typeof import('./FoldersView');
 
 const TODAY = '2026-11-25';
 
@@ -202,4 +205,72 @@ test('연 화면과 Flow 고치기 화면: 시안 문구와 순서 일치 (공�
   assert.ok(editHtml.includes('이 Flow로 새 폴더 만들기'));
   assert.ok(editHtml.includes('>저장<'));
   assert.ok(!editHtml.includes('공개하기'), 'no publish button in stage 1');
+});
+
+test('날짜별 목록: "‹ 요약 보기"가 스크롤 영역([data-tu-pane]) 바깥 위에 있어 넓은 화면 편집 도구에 가려지지 않는다', () => {
+  const html = renderToStaticMarkup(React.createElement(FolderDateListShell, {
+    title: '회사 일',
+    onBack: () => {},
+  }, React.createElement('div', { 'data-tu-line': 't1' }, '편집 줄')));
+
+  const backIdx = html.indexOf('data-journey-back-summary=""');
+  const paneIdx = html.indexOf('data-tu-pane=""');
+  const scrollIdx = html.indexOf('data-tu-scroll="folder"');
+  const lineIdx = html.indexOf('data-tu-line="t1"');
+  assert.ok(backIdx >= 0 && paneIdx > backIdx && scrollIdx > backIdx && lineIdx > paneIdx, html);
+  assert.ok(html.includes('‹ 요약 보기'));
+  assert.ok(html.includes('회사 일 · 날짜별 목록'));
+
+  // Wide split layout is scoped to >=700px (matching LineBoard) so phone layout stays unchanged.
+  const css = fs.readFileSync(path.join(__dirname, '../today/TuTodayV4.module.css'), 'utf8');
+  assert.match(css, /@media \(min-width: 700px\)[\s\S]*fpageFull[\s\S]*fpageScroll/);
+});
+
+test('날짜별 목록: 편집 중 "‹ 요약 보기" 클릭 시 먼저 완료 버튼/blur로 편집을 끝낸 뒤 요약으로 돌아간다', () => {
+  // 1. LineBoard mounted: clicks "완료" first, which blurs the line field; does not double-blur.
+  const log1: string[] = [];
+  let active1: Element | null = {
+    closest: (sel: string) => (sel === '[data-tu-line]' ? ({} as Element) : null),
+    blur: () => { log1.push('field-blur'); active1 = null; },
+  } as unknown as Element;
+  const doneButton = {
+    click: () => {
+      log1.push('done-click');
+      (active1 as unknown as { blur: () => void } | null)?.blur();
+    },
+  };
+  const container1 = {
+    querySelector: (sel: string) => (sel === '[data-tu-line-board] button[data-board-key="done"]' ? doneButton : null),
+    contains: (node: Node | null) => node === active1,
+  } as unknown as HTMLElement;
+  finishFolderLineEdit(container1, () => active1);
+  log1.push('back');
+  assert.deepEqual(log1, ['done-click', 'field-blur', 'back']);
+
+  // 2. Active line field without LineBoard (e.g. memo / past line / sheet input): blurs directly.
+  const log2: string[] = [];
+  const active2 = {
+    closest: (sel: string) => (sel === '[data-tu-line]' ? ({} as Element) : null),
+    blur: () => { log2.push('direct-blur'); },
+  } as unknown as Element;
+  const container2 = {
+    querySelector: () => null,
+    contains: (node: Node | null) => node === active2,
+  } as unknown as HTMLElement;
+  finishFolderLineEdit(container2, () => active2);
+  log2.push('back');
+  assert.deepEqual(log2, ['direct-blur', 'back']);
+
+  // 3. Focus outside the folder detail container: leaves unrelated element alone.
+  const log3: string[] = [];
+  const outside = {
+    closest: () => ({} as Element),
+    blur: () => { log3.push('outside-blur'); },
+  } as unknown as Element;
+  const container3 = {
+    querySelector: () => null,
+    contains: () => false,
+  } as unknown as HTMLElement;
+  finishFolderLineEdit(container3, () => outside);
+  assert.deepEqual(log3, []);
 });

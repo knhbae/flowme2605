@@ -623,3 +623,17 @@
 .journeyModeBar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 16px; border-block-end: 1px solid var(--v4-line); }
 .root .journeyModeBar > button { min-height: 40px; padding: 0 6px; font-size: 14px; font-weight: 700; color: var(--v4-accd); }
 .journeyModeBar > span { font-size: 14px; color: var(--v4-ink2); font-weight: 600; }
+/* Wide screens (>=700px, where LineBoard fixes to the top of its [data-tu-pane]): keep the summary bar
+   pinned above the scroll pane so the toolbar starts below it and never covers "‹ 요약 보기".
+   Phone layout (<700px) stays a single scrolling pane as before. */
+@media (min-width: 700px) {
+  .root :global([data-detail]) > section.fpageFull[data-tu-pane] {
+    display: flex; flex-direction: column; overflow: hidden; padding-block-end: 0;
+  }
+  .fpageFull > .journeyModeBar { flex: none; background: var(--v4-bg); }
+  .root .fpageFull > .journeyModeBar > button { flex: none; white-space: nowrap; }
+  .fpageScroll {
+    flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden;
+    overscroll-behavior-y: contain; padding-block-end: calc(24px + var(--v4-kb-space, 0px));
+  }
+}

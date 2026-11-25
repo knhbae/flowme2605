@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { addDays, isTuDate, periodEnd } from '../../../../lib/flow/task-unit/compute/dates';
 import { blockKey } from '../../../../lib/flow/task-unit/compute/today-window';
 import { folderSummary, getBlock, shortDay, shortDayWithWeekday, type TaskBlocks } from '../../../../lib/flow/task-unit/compute/workspace';
@@ -97,6 +97,37 @@ export function FolderMenuSheet({title,folderId,readOnly,imported,hasFlow=false,
     <div className={v4.ls+' '+v4.del}><button type="button" disabled={readOnly} onClick={act(remove)}>지우기</button></div>
   </section></div>;
 }
+/**
+ * Finishes an active line edit inside the folder date-list the same way LineBoard's "완료" does
+ * (clicking the toolbar's done button if mounted, then blurring any still-focused line field).
+ */
+export function finishFolderLineEdit(
+  container: Pick<HTMLElement, 'querySelector' | 'contains'> | null,
+  getActive: () => Element | null = () => (typeof document !== 'undefined' ? document.activeElement : null),
+) {
+  if (!container) return;
+  const doneButton = container.querySelector<HTMLButtonElement>('[data-tu-line-board] button[data-board-key="done"]');
+  if (doneButton) doneButton.click();
+  const focused = getActive();
+  if (focused && typeof (focused as HTMLElement).blur === 'function' && container.contains(focused) && focused.closest('[data-tu-line]')) {
+    (focused as HTMLElement).blur();
+  }
+}
+/**
+ * Folder date-list shell: keeps the "‹ 요약 보기" bar outside and above the [data-tu-pane] scroll container
+ * so LineBoard on wide screens (>=700px) anchors below it and never covers the summary button.
+ */
+export function FolderDateListShell({ title, onBack, children }: {
+  title: string; onBack: () => void; children?: ReactNode;
+}) {
+  return <>
+    <div className={v4.journeyModeBar}>
+      <button type="button" data-journey-back-summary="" onClick={onBack}>‹ 요약 보기</button>
+      <span>{title} · 날짜별 목록</span>
+    </div>
+    <div className={v4.fpageScroll} data-tu-pane="" data-tu-scroll="folder">{children}</div>
+  </>;
+}
 function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,remove,exportFolder,folderMenu}:Props & {folder:TuFolder;edit:()=>void;remove:(withTasks:boolean)=>void}) {
   const [extras,setExtras]=useState<TuWhen[]>([]), [past,setPast]=useState(false), [datePicker,setDatePicker]=useState(false);
   const [deleting,setDeleting]=useState(false);
@@ -176,7 +207,8 @@ function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,re
           showBlank:isToday || when.do_unit==='none' || writing===key || extraKeys.has(key),
           v4:{head:head(when),headClass:v4.dh+(isToday?' '+v4.today:''),onHead:()=>write(key),foldDone:when.do_unit==='day',foldClass:v4.donef,sectionClass:v4.section}})}</div>;
     };
-    return <section className={styles.folderDetail+' '+v4.fpage} ref={detail} data-tu-pane="" aria-label={folder.title} data-v4-folder-page="">
+    const backToSummary=()=>{finishFolderLineEdit(detail.current);setWriting(null);setFullList(false);};
+    return <section className={styles.folderDetail+' '+v4.fpage+(fullList?' '+v4.fpageFull:'')} ref={detail} data-tu-pane="" aria-label={folder.title} data-v4-folder-page="">
       {!fullList ? (
         <FolderJourneyDetail
           folder={folder}
@@ -194,11 +226,7 @@ function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,re
           setFlowSheetOpen={setFlowSheet}
         />
       ) : (
-        <>
-          <div className={v4.journeyModeBar}>
-            <button type="button" data-journey-back-summary="" onClick={()=>setFullList(false)}>‹ 요약 보기</button>
-            <span>{folder.title} · 날짜별 목록</span>
-          </div>
+        <FolderDateListShell title={folder.title} onBack={backToSummary}>
           {flows&&imported && <div className={v4.fph}><div className={v4.fps}><button type="button" disabled={store.readOnly} aria-label={anchorLabel+'. 기준일 바꾸기'}
             onClick={()=>flows.openRun(folder.id,'anchor')}>{anchorLabel}</button>{run?.pausedAt||folder.ext.flow_paused_at?' · 잠시 멈춤':''}</div></div>}
           <FolderRepeats store={store} folderId={folder.id} today={day}/>
@@ -207,7 +235,7 @@ function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,re
           {!empty && past && plan.past.map(key=>{const when=groups.find(item=>blockKey(item.do_unit,item.do_date)===key);return when?block(when):null;})}
           {empty?block({do_unit:'day',do_date:day,do_time:null}):plan.rows.map(row=>row.kind==='month'?
             <div key={row.key} className={v4.month} role="separator" aria-label={Number(row.month.slice(5,7))+'월'}><b>{Number(row.month.slice(5,7))}월</b><i/></div>:block(row.when))}
-        </>
+        </FolderDateListShell>
       )}
       {menu && <FolderMenuSheet title={folder.title} folderId={folder.id} readOnly={store.readOnly} imported={imported} hasFlow={!!ownedFlow?.draft}
         flows={flows && {...flows,startDraft:()=>{setFullList(false);setFlowSheet(true);}}}
