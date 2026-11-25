@@ -2,7 +2,11 @@
    Preview accounts only; loaded lazily inside the v4-parts chunk. Uses the app's light/dark --v4-* tokens. */
 
 .listWrap { padding: 4px 16px 24px; }
-.listTools { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 2px 0 8px; }
+.listTools { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin: 2px 0 8px; }
+.toolBtn {
+  min-height: 44px; padding: 0 4px; border: 0; background: none;
+  color: var(--v4-accd); font-size: 0.875rem; font-weight: 600; cursor: pointer;
+}
 .sec { font-size: 0.875rem; font-weight: 700; color: var(--v4-ink2); margin: 14px 0 8px; display: flex; justify-content: space-between; align-items: baseline; }
 .sec:first-child { margin-top: 4px; }
 .sec small { font-weight: 500; font-size: 0.75rem; color: var(--v4-ink3); }

@@ -1,7 +1,7 @@
 // today-v4 preview, v11 priority 4 (V11-4 ~ V11-6, Gemini 5차): the calendar tab and the folder tab.
 import { periodEnd } from './dates';
 import { blockKey } from './today-window';
-import { isLate, todayPeriodLabel, type PeriodUnit } from './workspace';
+import { todayPeriodLabel, type PeriodUnit } from './workspace';
 import type { TuStatus, TuTask, TuWhen } from '../model/types';
 
 // ---------- V11-4 calendar ----------
@@ -20,24 +20,6 @@ export function whenShort(task: Pick<TuTask, 'do_unit' | 'do_date'>, today: stri
   if (!task.do_date || task.do_unit === 'none') return '날짜 없음';
   if (task.do_unit === 'day') return task.do_date === today ? '오늘' : Number(task.do_date.slice(5, 7)) + '/' + Number(task.do_date.slice(8));
   return todayPeriodLabel(task.do_unit as PeriodUnit, task.do_date, today, true);
-}
-export type FolderCard = {
-  late: number; week: number;
-  /** Imported Flow folders: a thin bar with "done/total" (in place of 이번 주). */
-  progress: { done: number; total: number } | null;
-  /** "다음 제목 (날짜)", marked 밀림 when that next task is overdue. */
-  next: { title: string; when: string; late: boolean } | null;
-};
-/** One card from the folder summary the list already computes (open tasks come earliest date first). */
-// Repeats are left out of these counts on purpose (11/22 decision): the card counts the folder's tasks only.
-export function folderCard(summary: { late: number; week: number; done: number; rows: readonly unknown[]; open: readonly TuTask[] },
-  imported: boolean, today: string): FolderCard {
-  const next = summary.open[0];
-  return {
-    late: summary.late, week: summary.week,
-    progress: imported ? { done: summary.done, total: summary.rows.length } : null,
-    next: next ? { title: next.title, when: whenShort(next, today), late: isLate(next, today) } : null,
-  };
 }
 
 // ---------- V11-6 folder page ----------

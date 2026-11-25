@@ -252,4 +252,69 @@ test('[그 뒤 기록 넣기] 뒤 초안 저장(draft.save): 단일 초안 갱�
   assert.equal(afterSave.savedLabel, '11/25 저장');
   assert.equal(afterSave.sinceCount, 0);
   assert.equal(afterSave.headerText, 'Flow · 11/25 저장');
+
+  // Finishing another task later on the SAME day (11/25 15:00 KST) counts in "그 뒤 기록"
+  clock.ms = Date.UTC(2026, 10, 25, 6, 0, 0);
+  const t6 = newTaskId();
+  const resSameDay = applyOp([
+    { kind: 'task.put', id: t6, opId: newOpId(), at: clock.ms, row: { title: '저장 뒤 같은 날 끝낸 일', folder_id: folderId, parent_id: null, do_unit: 'day', do_date: '2026-11-25', sort_key: 'a5' } },
+    { kind: 'task.set', id: t6, opId: newOpId(), at: clock.ms, base: 0, group: 'done', value: { status: 'done', percent: 100, done_on: '2026-11-25' } },
+  ]);
+  assert.ok(resSameDay.every(r => r.result === 'applied'));
+  const snap4 = backend.flowSnapshot(OWNER);
+  const afterSameDay = flowSinceSaved({ folderId, savedAt: owned2.draft.savedAt, tasks: snap4.tasks });
+  assert.equal(afterSameDay.sinceCount, 1);
+  assert.equal(afterSameDay.headerText, 'Flow · 11/25 저장 · 그 뒤 기록 1개');
+});
+
+test('기한 미루기(folder.set end_date): 적용 뒤 firstOpId로 되돌리면 원래 끝나는 날로 복원됨', async () => {
+  const clock = { ms: Date.UTC(2026, 10, 25, 1, 0, 0) };
+  const { backend, transport } = makeEnv(clock);
+  const open = backend.handle(OWNER, { kind: 'open' });
+  assert.ok(open.ok && open.value && 'exists' in open.value);
+
+  const data = new Map<string, string>();
+  const storage = {
+    getItem: (k: string) => data.get(k) ?? null,
+    setItem: (k: string, v: string) => { data.set(k, v); },
+    removeItem: (k: string) => { data.delete(k); },
+  };
+  const store = await createTuStore({
+    owner: OWNER,
+    open: open.value,
+    storage,
+    database: memoryDatabase({ durable: true }),
+    transport,
+    autoSync: false,
+    now: () => clock.ms,
+    online: () => true,
+  });
+  try {
+    const folderId = newFolderId();
+    await store.putFolder(folderId, '이사 준비', 'a0', { end_date: '2026-11-22' });
+    await store.flush();
+
+    const folder = store.getFolders().find(f => f.id === folderId)!;
+    assert.equal(folder.end_date, '2026-11-22');
+
+    const op: TuOp = {
+      kind: 'folder.set',
+      id: folderId,
+      opId: newOpId(),
+      at: clock.ms,
+      base: folder.seq,
+      value: { end_date: '2026-12-02' },
+    };
+    await store.commitOps([op]);
+    await store.flush();
+    assert.equal(store.getFolders().find(f => f.id === folderId)?.end_date, '2026-12-02');
+    assert.equal(store.canUndoCommand({ firstOpId: op.opId }), true);
+
+    await store.undo({ firstOpId: op.opId });
+    await store.flush();
+    assert.equal(store.getFolders().find(f => f.id === folderId)?.end_date, '2026-11-22');
+    assert.equal(backend.flowSnapshot(OWNER).folders.find(f => f.id === folderId)?.end_date, '2026-11-22');
+  } finally {
+    store.close();
+  }
 });

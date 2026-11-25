@@ -303,7 +303,9 @@ export function FoldersView(props:Props) {
       {preview && organizing?<OrganizeMode store={store} folders={folders} tasks={tasks} published={publishedFolders} close={()=>setOrganizing(false)}/>:
       preview?<FolderJourneyList store={store} folders={folders} tasks={tasks} today={day} imports={imports} selected={selected} sort={sort}
         completed={completed} setCompleted={setCompleted} open={open}
-        planEntry={<Suspense fallback={null}><PlanEntry store={store} today={day} flows={flows}/></Suspense>}/>:<>
+        planEntry={<Suspense fallback={null}><PlanEntry store={store} today={day} flows={flows}/></Suspense>}
+        libraryLabel={flows&&!store.readOnly?libraryLabel:null}
+        openLibrary={flows?.openLibrary}/>:<>
       {!wide&&<button type="button" aria-label="찾기" onClick={props.search}><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg></button>}
       {flows&&!store.readOnly&&libraryLabel&&<button onClick={flows.openLibrary}>{libraryLabel}</button>}
       <div className={styles.tools}><h2>내 폴더</h2><button type="button" disabled={store.readOnly} onClick={()=>setForm('new')}>＋ 새 폴더</button>

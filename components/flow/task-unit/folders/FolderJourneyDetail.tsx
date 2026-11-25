@@ -5,7 +5,7 @@
 // Loaded lazily inside the v4-parts chunk.
 import { useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { checkCommand } from '../../../../lib/flow/task-unit/actions/commands';
-import { addDays, isTuDate } from '../../../../lib/flow/task-unit/compute/dates';
+import { addDays, daysBetween, isTuDate } from '../../../../lib/flow/task-unit/compute/dates';
 import { buildFolderCard } from '../../../../lib/flow/task-unit/compute/folder-journey';
 import {
   flowSinceSaved,
@@ -28,6 +28,7 @@ import {
   FolderJourneyReuseSheet,
   SecondLineView,
   StatusTagView,
+  useStoreTick,
 } from './FolderJourneyParts';
 import s from './FolderJourney.module.css';
 
@@ -62,6 +63,7 @@ export function FolderJourneyDetail({
 }) {
   const repeats = useSyncExternalStore(store.subscribe, store.getRepeats, store.getRepeats);
   const occurrences = useSyncExternalStore(store.subscribe, store.getOccurrences, store.getOccurrences);
+  const storeTick = useStoreTick(store);
 
   const folderTasks = useMemo(
     () => tasks.filter(t => !t.parent_id && t.folder_id === folder.id),
@@ -78,7 +80,9 @@ export function FolderJourneyDetail({
   );
   const dayRecords = useMemo(
     () => folderTasks.flatMap(t => store.getDayRecords(t.id)),
-    [folderTasks, store],
+    // Re-read when store notifies (day records can change without the task row changing).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [folderTasks, store, storeTick],
   );
 
   const card = useMemo(() => {
@@ -173,11 +177,26 @@ export function FolderJourneyDetail({
 
   async function savePostpone() {
     if (!isTuDate(nextEndDate) || store.readOnly || busy) return;
+    if (nextEndDate === folder.end_date) {
+      setPostponeOpen(false);
+      return;
+    }
     setBusy(true);
     try {
-      await store.updateFolder(folder.id, { end_date: nextEndDate });
+      const op: TuOp = {
+        kind: 'folder.set',
+        id: folder.id,
+        opId: newOpId(),
+        at: Date.now(),
+        base: folder.seq,
+        value: { end_date: nextEndDate },
+      };
+      await store.commitOps([op]);
       setPostponeOpen(false);
-      snack({ text: `끝나는 날을 ${slashDay(nextEndDate)}로 미뤘어요` });
+      snack({
+        text: `끝나는 날을 ${slashDay(nextEndDate)}로 미뤘어요`,
+        undo: { firstOpId: op.opId },
+      });
     } finally {
       setBusy(false);
     }
@@ -188,9 +207,17 @@ export function FolderJourneyDetail({
     setBusy(true);
     try {
       if (openRootTasks.length === 0) {
-        await store.updateFolder(folder.id, { end_date: null });
+        const op: TuOp = {
+          kind: 'folder.set',
+          id: folder.id,
+          opId: newOpId(),
+          at: Date.now(),
+          base: folder.seq,
+          value: { end_date: null },
+        };
+        await store.commitOps([op]);
         setFinishOpen(false);
-        snack({ text: '기한을 정리했어요' });
+        snack({ text: '기한을 정리했어요', undo: { firstOpId: op.opId } });
         return;
       }
       const at = Date.now();
@@ -225,6 +252,7 @@ export function FolderJourneyDetail({
   };
 
   const memo = typeof folder.ext.memo === 'string' ? folder.ext.memo : '';
+  const overdueDays = card.overdue && card.endDate ? Math.max(1, Math.round(daysBetween(card.endDate, today))) : 0;
 
   return (
     <div className={s.openWrap} data-journey-open={folder.id}>
@@ -253,7 +281,7 @@ export function FolderJourneyDetail({
         {/* 3. (기한 지남) 정리 줄 */}
         {card.overdue && card.endDate && (
           <div className={s.alert} data-journey-overdue-bar="">
-            <p>끝나는 날({slashDay(card.endDate)})이 지났어요.</p>
+            <p>기한이 {overdueDays}일 지났어요. 남은 일 {openRootTasks.length}개</p>
             <div className={s.acts2}>
               <button
                 type="button"
@@ -427,7 +455,7 @@ export function FolderJourneyDetail({
 
       {/* 기한 미루기 dialog */}
       {postponeOpen && (
-        <div className={s.flowOverlay} onClick={() => setPostponeOpen(false)}>
+        <div className={s.flowOverlay} onClick={() => { if (!busy) setPostponeOpen(false); }}>
           <section
             className={s.flowModal}
             role="dialog"
@@ -446,7 +474,7 @@ export function FolderJourneyDetail({
                 <button type="button" className={s.pri} disabled={!isTuDate(nextEndDate) || busy} onClick={() => void savePostpone()}>
                   바꾸기
                 </button>
-                <button type="button" onClick={() => setPostponeOpen(false)}>취소</button>
+                <button type="button" disabled={busy} onClick={() => setPostponeOpen(false)}>취소</button>
               </div>
             </div>
           </section>
@@ -455,7 +483,7 @@ export function FolderJourneyDetail({
 
       {/* 여기서 끝내기 dialog */}
       {finishOpen && (
-        <div className={s.flowOverlay} onClick={() => setFinishOpen(false)}>
+        <div className={s.flowOverlay} onClick={() => { if (!busy) setFinishOpen(false); }}>
           <section
             className={s.flowModal}
             role="dialog"

@@ -1,7 +1,7 @@
 'use client';
 // 폴더 탭 여정판 1단계 (FOLDER-DIRECTION-v2.3.md): shared badges, rhythm line, Flow 고치기 & 이 Flow로 새 폴더 만들기.
 // Loaded lazily inside the v4-parts chunk (preview accounts only).
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { isTuDate } from '../../../../lib/flow/task-unit/compute/dates';
 import type { SecondLine, StatusTag } from '../../../../lib/flow/task-unit/compute/folder-journey';
 import {
@@ -22,6 +22,16 @@ import type { FlowAccess } from '../flows/FlowContext';
 import { pickDraft } from '../flows/FlowManager';
 import { snack } from '../today/preview-context';
 import s from './FolderJourney.module.css';
+
+/** Subscribe to any store change (day records can change without the task row changing). */
+export function useStoreTick(store: TuStore): number {
+  const version = useRef(0);
+  const subscribe = useCallback((onStoreChange: () => void) => store.subscribe(() => {
+    version.current += 1;
+    onStoreChange();
+  }), [store]);
+  return useSyncExternalStore(subscribe, () => version.current, () => 0);
+}
 
 export function StatusTagView({ tag }: { tag: StatusTag }) {
   if (tag.kind === 'overdue') return <span className={s.warnt}>{tag.text}</span>;
@@ -88,6 +98,7 @@ const PUT_ERROR_TEXT: Record<string, string> = {
   empty: '넣을 단계가 없어요.',
   limit: '할 일이나 폴더가 너무 많아 만들지 못했어요.',
   invalid: '단계 내용을 확인한 뒤 다시 시도해 주세요.',
+  'read-only': '이 탭에서는 읽을 수만 있어 새 폴더를 만들지 못했어요.',
 };
 
 /** [이 Flow로 새 폴더 만들기] sheet: choose starting day & folder name -> plan-ops put -> new folder + 되돌리기. */
@@ -119,6 +130,7 @@ export function FolderJourneyReuseSheet({
     [cleanName, existing],
   );
   const canCreate = !busy && !store.readOnly && !!cleanName && cleanName.length <= 100 && !duplicate && draft.steps.length > 0 && (!hasDated || isTuDate(startDay));
+  const safeClose = () => { if (!busy) close(); };
 
   async function submit() {
     if (!canCreate) return;
@@ -139,14 +151,16 @@ export function FolderJourneyReuseSheet({
         undo: { firstOpId: result.firstOpId },
       });
     } catch (e) {
-      const reason = e && typeof e === 'object' && 'reason' in e ? String((e as { reason: unknown }).reason) : '';
+      const reason = e && typeof e === 'object' && 'reason' in e
+        ? String((e as { reason: unknown }).reason)
+        : e instanceof Error ? e.message : '';
       setError(PUT_ERROR_TEXT[reason] ?? '새 폴더를 만들지 못했어요. 다시 시도해 주세요.');
       setBusy(false);
     }
   }
 
   return (
-    <div className={s.flowOverlay} onClick={close}>
+    <div className={s.flowOverlay} onClick={safeClose}>
       <section
         className={s.flowModal}
         role="dialog"
@@ -154,11 +168,11 @@ export function FolderJourneyReuseSheet({
         aria-label="이 Flow로 새 폴더 만들기"
         data-journey-reuse-sheet=""
         onClick={e => e.stopPropagation()}
-        onKeyDown={e => { if (e.key === 'Escape' && !busy) close(); }}
+        onKeyDown={e => { if (e.key === 'Escape') safeClose(); }}
       >
         <div className={s.flowBar}>
           <span className={s.spacer} />
-          <button type="button" disabled={busy} onClick={close}>닫기</button>
+          <button type="button" disabled={busy} onClick={safeClose}>닫기</button>
         </div>
         <div className={s.dialogBody}>
           <h3>이 Flow로 새 폴더 만들기</h3>
@@ -168,6 +182,7 @@ export function FolderJourneyReuseSheet({
             <input
               type="text"
               maxLength={100}
+              disabled={busy}
               value={folderName}
               onChange={e => setFolderName(e.target.value)}
               data-journey-reuse-name=""
@@ -179,18 +194,19 @@ export function FolderJourneyReuseSheet({
               시작하는 날
               <input
                 type="date"
+                disabled={busy}
                 value={startDay}
                 onChange={e => setStartDay(e.target.value)}
                 data-journey-reuse-start=""
               />
             </label>
           )}
-          {error && <p className={s.err} role="alert">{error}</p>}
+          {error && <p className={s.err} role="alert" data-journey-reuse-error="">{error}</p>}
           <div className={s.dialogBtns}>
             <button type="button" className={s.pri} disabled={!canCreate} data-journey-reuse-submit="" onClick={() => void submit()}>
               {busy ? '만드는 중…' : '새 폴더 만들기'}
             </button>
-            <button type="button" disabled={busy} onClick={close}>취소</button>
+            <button type="button" disabled={busy} onClick={safeClose}>취소</button>
           </div>
         </div>
       </section>
@@ -310,7 +326,7 @@ export function FolderJourneyFlowSheet({
 
   return (
     <>
-      <div className={s.flowOverlay} onClick={close}>
+      <div className={s.flowOverlay} onClick={() => { if (!busy && !reusing) close(); }}>
         <section
           className={s.flowModal}
           role="dialog"

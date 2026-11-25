@@ -24,7 +24,7 @@ function makeStore(folders: TuFolder[], tasks: TuTask[]): TuStore {
     readOnly: false,
     getFolders: () => folders,
     getTasks: () => tasks,
-    getTask: id => tasks.find(t => t.id === id),
+    getTask: (id: string) => tasks.find(t => t.id === id),
     getDayRecords: () => [],
     getRepeats: () => [],
     getOccurrences: () => [],
@@ -74,8 +74,11 @@ test('목록 화면: 3줄 카드에 내부 버튼 없음, 📌 고정, 막 끝�
     completed: false,
     setCompleted: () => {},
     open: () => {},
+    libraryLabel: '내가 낸 Flow',
+    openLibrary: () => {},
   }));
 
+  assert.ok(html.includes('내가 낸 Flow'));
   assert.ok(html.includes('진행 중 2'));
   assert.ok(html.includes('📌 회사 일'));
   assert.ok(html.includes('밀린 일 1'));
@@ -90,6 +93,21 @@ test('목록 화면: 3줄 카드에 내부 버튼 없음, 📌 고정, 막 끝�
   for (const card of cards) {
     assert.equal((card.match(/<button/g) ?? []).length, 1, 'no nested buttons inside list card');
   }
+
+  const undoneHtml = renderToStaticMarkup(React.createElement(FolderJourneyList, {
+    store: makeStore(folders, tasks),
+    folders,
+    tasks,
+    today: TODAY,
+    selected: null,
+    sort: '순서',
+    completed: false,
+    setCompleted: () => {},
+    open: () => {},
+    libraryLabel: '가져오기 취소한 Flow',
+    openLibrary: () => {},
+  }));
+  assert.ok(undoneHtml.includes('가져오기 취소한 Flow'));
 });
 
 test('연 화면과 Flow 고치기 화면: 시안 문구와 순서 일치 (공개 버튼 없음)', () => {
@@ -149,6 +167,7 @@ test('연 화면과 Flow 고치기 화면: 시안 문구와 순서 일치 (공�
   }));
   const openOrder = [
     '기한 지남 · 11/22',
+    '기한이 3일 지났어요. 남은 일 1개',
     '기한 미루기',
     '여기서 끝내기',
     '11/20 저장',

@@ -262,8 +262,19 @@ export type FlowSinceSummary = {
   refillLabel: string;
 };
 
+function toTimestampMs(value: string | Date | number | null | undefined): number | null {
+  if (value === null || value === undefined || value === '') return null;
+  // Date-only strings (YYYY-MM-DD) have no time component -> keep day-level counting.
+  if (typeof value === 'string' && isTuDate(value)) return null;
+  const ms = value instanceof Date ? value.getTime() : typeof value === 'number' ? value : Date.parse(value);
+  return Number.isFinite(ms) ? ms : null;
+}
+
 /**
- * Flow 줄의 "11/20 저장 · 그 뒤 기록 n개": counts ONLY items finished strictly after the saved day (Asia/Seoul).
+ * Flow 줄의 "11/20 저장 · 그 뒤 기록 n개": counts finished items whose completion time is strictly after
+ * the saved time (including items finished later on the saved day).
+ * Uses `task.groups.done.t` and `occurrence.at_ms` when available (and `savedAt` includes a time);
+ * falls back to day-level comparison (`done_on > savedDay` / `day > savedDay`) when only dates exist.
  */
 export function flowSinceSaved(input: {
   folderId: string;
@@ -273,13 +284,20 @@ export function flowSinceSaved(input: {
   occurrences?: readonly TuOccurrence[];
 }): FlowSinceSummary {
   const savedDay = seoulDate(input.savedAt);
+  const savedMs = toTimestampMs(input.savedAt);
   const savedLabel = savedDay ? `${slashDay(savedDay)} 저장` : '저장됨';
   let sinceCount = 0;
 
   if (savedDay) {
     for (const t of input.tasks) {
       if (t.deleted_at || t.parent_id || t.folder_id !== input.folderId) continue;
-      if (t.status === 'done' && isTuDate(t.done_on) && t.done_on > savedDay) sinceCount++;
+      if (t.status !== 'done') continue;
+      const doneMs = t.groups?.done?.t;
+      if (savedMs !== null && typeof doneMs === 'number' && Number.isFinite(doneMs) && doneMs > 0) {
+        if (doneMs > savedMs) sinceCount++;
+      } else if (isTuDate(t.done_on) && t.done_on > savedDay) {
+        sinceCount++;
+      }
     }
     const repeatIds = new Set(
       (input.repeats ?? []).filter(r => !r.deleted_at && r.folder_id === input.folderId).map(r => r.id),
@@ -287,7 +305,13 @@ export function flowSinceSaved(input: {
     if (repeatIds.size > 0) {
       for (const o of input.occurrences ?? []) {
         if (o.deleted_at || !repeatIds.has(o.repeat_id)) continue;
-        if (o.status === 'done' && isTuDate(o.day) && o.day > savedDay) sinceCount++;
+        if (o.status !== 'done') continue;
+        if (savedMs !== null && typeof o.at_ms === 'number' && Number.isFinite(o.at_ms) && o.at_ms > 0) {
+          if (o.at_ms > savedMs) sinceCount++;
+        } else {
+          const occDay = isTuDate(o.done_on) ? o.done_on : (isTuDate(o.day) ? o.day : null);
+          if (occDay && occDay > savedDay) sinceCount++;
+        }
       }
     }
   }

@@ -7,7 +7,7 @@ import { folderJourneyList, type FolderJourneyCard } from '../../../../lib/flow/
 import type { FlowImport } from '../../../../lib/flow/task-unit/flow/api';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuFolder, TuTask } from '../../../../lib/flow/task-unit/model/types';
-import { SecondLineView, StatusTagView } from './FolderJourneyParts';
+import { SecondLineView, StatusTagView, useStoreTick } from './FolderJourneyParts';
 import s from './FolderJourney.module.css';
 
 export function FolderJourneyList({
@@ -22,6 +22,8 @@ export function FolderJourneyList({
   setCompleted,
   open,
   planEntry,
+  libraryLabel,
+  openLibrary,
 }: {
   store: TuStore;
   folders: readonly TuFolder[];
@@ -34,13 +36,18 @@ export function FolderJourneyList({
   setCompleted: (next: boolean) => void;
   open: (id: string) => void;
   planEntry?: React.ReactNode;
+  libraryLabel?: string | null;
+  openLibrary?: () => void;
 }) {
   const repeats = useSyncExternalStore(store.subscribe, store.getRepeats, store.getRepeats);
   const occurrences = useSyncExternalStore(store.subscribe, store.getOccurrences, store.getOccurrences);
+  const storeTick = useStoreTick(store);
 
   const dayRecords = useMemo(
     () => tasks.flatMap(t => (!t.parent_id && t.folder_id ? store.getDayRecords(t.id) : [])),
-    [tasks, store],
+    // Re-read when store notifies (day records can change without the task row changing).
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [tasks, store, storeTick],
   );
 
   const { importAnchors, importedFolderIds } = useMemo(() => {
@@ -100,7 +107,16 @@ export function FolderJourneyList({
 
   return (
     <div className={s.listWrap} data-journey-list="">
-      {planEntry && <div className={s.listTools}>{planEntry}</div>}
+      {(planEntry || (libraryLabel && openLibrary)) && (
+        <div className={s.listTools} data-journey-list-tools="">
+          {planEntry}
+          {libraryLabel && openLibrary && (
+            <button type="button" className={s.toolBtn} data-journey-library="" onClick={openLibrary}>
+              {libraryLabel}
+            </button>
+          )}
+        </div>
+      )}
       <div className={s.sec}>진행 중 {active.length}</div>
       {active.length === 0 && journey.recentlyEnded.length === 0 && journey.collapsedEnded.length === 0 && (
         <p className={s.emptyList}>아직 폴더가 없어요. 위에서 새 폴더를 만들어 보세요.</p>

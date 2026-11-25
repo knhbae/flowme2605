@@ -71,7 +71,7 @@ function repeat(id: string, folder_id: string, title: string): TuRepeat {
   };
 }
 
-function occ(repeat_id: string, day: string, status: TuOccurrence['status'], title_snapshot = '걷기'): TuOccurrence {
+function occ(repeat_id: string, day: string, status: TuOccurrence['status'], title_snapshot = '걷기', over: Partial<TuOccurrence> = {}): TuOccurrence {
   return {
     repeat_id,
     day,
@@ -90,6 +90,7 @@ function occ(repeat_id: string, day: string, status: TuOccurrence['status'], tit
     created_at: day + 'T00:00:00Z',
     updated_at: day + 'T00:00:00Z',
     deleted_at: null,
+    ...over,
   };
 }
 
@@ -169,27 +170,31 @@ test('지금까지 한 것: 끝냄 줄과 날짜별 변경 묶음(더함 · 미�
   assert.equal(c23.summaryText, '11/23 일정 1건 바꿈');
 });
 
-test('Flow 줄의 "그 뒤 기록 n개": 저장일 뒤 끝냄만 셈 (한국 시간 기준)', () => {
+test('Flow 줄의 "그 뒤 기록 n개": 저장 시각 뒤 끝냄(저장 당일 이후 시각 포함)을 세고 시각이 없으면 날짜 단위로 셈', () => {
   const fId = 'f1';
   const rep = repeat('r1', fId, '걷기');
+  const mark = (iso: string) => ({ done: { s: 2, t: Date.parse(iso), d: 'dev-1' } });
   const tasks = [
     // Done BEFORE saved day (11/19) -> NOT counted
-    task('t1', fId, '예전 끝냄', { status: 'done', done_on: '2026-11-19' }),
-    // Done ON saved day (11/20) -> NOT counted (only strictly after saved day)
-    task('t2', fId, '저장날 끝냄', { status: 'done', done_on: '2026-11-20' }),
-    // Done AFTER saved day (11/21, 11/25) -> COUNTED (2)
+    task('t1', fId, '예전 끝냄', { status: 'done', done_on: '2026-11-19', groups: mark('2026-11-19T10:00:00+09:00') }),
+    // Done ON saved day BEFORE savedAt (11/20 00:20 KST < 00:30 KST) -> NOT counted
+    task('t2', fId, '저장 전 끝냄', { status: 'done', done_on: '2026-11-20', groups: mark('2026-11-20T00:20:00+09:00') }),
+    // Done ON saved day AFTER savedAt (11/20 14:00 KST > 00:30 KST) -> COUNTED (+1)
+    task('t2b', fId, '저장 당일 뒤 끝냄', { status: 'done', done_on: '2026-11-20', groups: mark('2026-11-20T14:00:00+09:00') }),
+    // Done AFTER saved day without groups.done timestamp -> day-level fallback -> COUNTED (+1)
     task('t3', fId, '뒤 끝냄 1', { status: 'done', done_on: '2026-11-21' }),
-    task('t4', fId, '뒤 끝냄 2', { status: 'done', done_on: '2026-11-25' }),
+    // Done AFTER saved day with timestamp (11/25 08:00 KST) -> COUNTED (+1)
+    task('t4', fId, '뒤 끝냄 2', { status: 'done', done_on: '2026-11-25', groups: mark('2026-11-25T08:00:00+09:00') }),
     // Open / skipped / deleted after saved day -> NOT counted
     task('t5', fId, '아직 열림', { status: 'open', do_date: '2026-11-26' }),
     task('t6', fId, '건너뜀', { status: 'skipped', done_on: '2026-11-22' }),
     task('t7', fId, '지워짐', { status: 'done', done_on: '2026-11-23', deleted_at: '2026-11-24T00:00:00Z' }),
     // Another folder -> NOT counted
-    task('t8', 'other', '다른 폴더', { status: 'done', done_on: '2026-11-25' }),
+    task('t8', 'other', '다른 폴더', { status: 'done', done_on: '2026-11-25', groups: mark('2026-11-25T10:00:00+09:00') }),
   ];
   const occurrences = [
-    occ('r1', '2026-11-20', 'done'),    // on saved day -> NOT counted
-    occ('r1', '2026-11-22', 'done'),    // after saved day -> COUNTED (+1)
+    occ('r1', '2026-11-20', 'done', '걷기', { at_ms: Date.parse('2026-11-20T00:10:00+09:00') }), // before savedAt -> NOT counted
+    occ('r1', '2026-11-22', 'done', '걷기', { at_ms: Date.parse('2026-11-22T09:00:00+09:00') }), // after savedAt -> COUNTED (+1)
     occ('r1', '2026-11-23', 'skipped'), // skipped -> NOT counted
   ];
 
@@ -203,9 +208,29 @@ test('Flow 줄의 "그 뒤 기록 n개": 저장일 뒤 끝냄만 셈 (한국 시
   });
   assert.equal(summary.savedDay, '2026-11-20');
   assert.equal(summary.savedLabel, '11/20 저장');
-  assert.equal(summary.sinceCount, 3); // t3, t4, occ(11/22)
-  assert.equal(summary.headerText, 'Flow · 11/20 저장 · 그 뒤 기록 3개');
-  assert.equal(summary.refillLabel, '그 뒤 기록 3개 넣기');
+  assert.equal(summary.sinceCount, 4); // t2b (same day later), t3 (date fallback), t4, occ(11/22)
+  assert.equal(summary.headerText, 'Flow · 11/20 저장 · 그 뒤 기록 4개');
+  assert.equal(summary.refillLabel, '그 뒤 기록 4개 넣기');
+
+  // Same-day occurrence finished AFTER savedAt -> COUNTED
+  const withSameDayOcc = flowSinceSaved({
+    folderId: fId,
+    savedAt: '2026-11-19T15:30:00Z',
+    tasks: [],
+    repeats: [rep],
+    occurrences: [occ('r1', '2026-11-20', 'done', '걷기', { at_ms: Date.parse('2026-11-20T09:00:00+09:00') })],
+  });
+  assert.equal(withSameDayOcc.sinceCount, 1);
+
+  // Date-only savedAt falls back to day-level counting (same day excluded)
+  const dateOnly = flowSinceSaved({
+    folderId: fId,
+    savedAt: '2026-11-20',
+    tasks,
+    repeats: [rep],
+    occurrences,
+  });
+  assert.equal(dateOnly.sinceCount, 3); // t3, t4, occ(11/22) — excludes same-day t2b
 
   // When 0 records after save -> no "그 뒤 기록" suffix
   const fresh = flowSinceSaved({
