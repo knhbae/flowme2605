@@ -93,7 +93,9 @@ const diffOf = (to: number, from: number) => Math.round((to - from) * 100) / 100
  */
 export function taskRecordOp(task: TuTask, base: number, day: string, view: RecordView, change: RecordChange): TuOp | null {
   const goal = view.goal, result = projected(view, change);
-  const op: TuOp = { ...head(task.id), kind: 'record.put', base, day, percent: goalPercent(result.amount, goal) ?? task.percent };
+  // A timer start changes neither the ending nor the percent (Codex r5b): it sends the percent the task already has.
+  const percent = change.kind === 'timer-start' ? task.percent : goalPercent(result.amount, goal) ?? task.percent;
+  const op: TuOp = { ...head(task.id), kind: 'record.put', base, day, percent };
   if (change.kind === 'set') {
     const end = endOf(view, result);
     if (change.from === undefined) Object.assign(op, { amount: result.amount });
@@ -132,7 +134,8 @@ export function occurrenceRecordOp(repeat: TuRepeat, occurrence: TuOccurrence | 
   // 완료일 is the day it was ended (a week's occurrence ended on Wednesday: Wednesday, not its Monday; Codex int-g r2 P2).
   if (end) Object.assign(value, end === 'open' ? { status: 'open', done_on: null, done_kind: null }
     : { status: 'done', done_on: pressedOn, done_kind: end });
-  value.percent = goalPercent(result.amount, repeat.goal ?? null) ?? occurrence?.percent ?? 0;
+  // A timer start changes neither how it ended nor its percent (Codex r5b): it sends the timer alone.
+  if (change.kind !== 'timer-start') value.percent = goalPercent(result.amount, repeat.goal ?? null) ?? occurrence?.percent ?? 0;
   const add = change.kind === 'add' ? change.add : change.kind === 'timer-stop' ? timerAdds(view, Date.parse(change.from), Date.parse(change.at)) : end ? 0 : diff;
   const base = change.kind === 'set' && change.base !== undefined ? change.base : occurrence?.seq ?? 0;
   return { ...head(repeat.id), kind: 'occ.put', base, day, value,
