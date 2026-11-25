@@ -24,7 +24,7 @@ begin
   ('tu_write_stage3',array['65012035b64b5eb5ccc940ed4ba1c1f1','4d0b20b51a33b6ef37cab80fd62402bf']),
   ('tu_backup_document_v1',array['9649a1d573b598a1242360368fe1bc43','39003259cba544674366f5e08a8c9cdc','3cfdef31d9cffcc265969ae03cea1fb9']),
   ('tu_flow_publish_v1',array['8dc9116739fc7742e3091c2a642851e1','39a7de22c157a08df4b7d6f80236127a']),
-  ('tu_flow_project_v1',array['55d6f64fcd54f80f836c3425c53bd7f9','d6c7473e7f3094cf8a7912c119a5dc1c']),
+  ('tu_flow_project_v1',array['55d6f64fcd54f80f836c3425c53bd7f9','d6c7473e7f3094cf8a7912c119a5dc1c','b257c5aef883dae1d778089cb839bb4e']),
   ('tu_page_internal_v1',array['1f63dd4f9e7757a27b2e72758e21ff43','5ebcfc7e60108255a9c581061471f065','c3b62d6fb219a49926252810e795e5de']),
   ('tu_migration_rows_v1',array['2036fbfa4e0dd3acc39076614f61ab9a','fb1b697b3fed65e9bc11282152383752','dad11fc3ac912f3e90269dae4d30ba22']),
   ('tu_flow_read_v1',array['c01b1c9132dc034708daff68ff24a405','3e5758a6a3223ecae34071675f2c25aa','a59b97e84d22a5aaf688e5a9fe6ef3f4'])

@@ -123,7 +123,13 @@ test('SQL: the guard knows each deployed body; the migration, its rollback and i
   }
   assert.match(guard,/md5\(replace\(p\.prosrc,E'\\r',''\)\)=any\(e\.ok\)/);
   assert.match(guard,/raise exception 'BASE_CHANGED: %'/);
-  assert.ok(rollback.includes(guard)&&dryrun.includes(guard));
+  // 총괄 11/25: production's tu_flow_project_v1 differs from the repo body of 20261124100000 only in one comment (two lines
+  // written as one; md5 b257c5ae…). The apply and the dry run accept it too; the rollback guard does not (it runs after the apply).
+  const production="'b257c5aef883dae1d778089cb839bb4e'";
+  assert.ok(guard.split('\n').find(l=>l.startsWith("  ('tu_flow_project_v1',"))!.includes(production),'the apply accepts production tu_flow_project_v1');
+  assert.equal(guard.split(production).length,2,'only for tu_flow_project_v1');
+  assert.ok(dryrun.includes(guard)&&rollback.includes(guard.replace(','+production,'')));
+  assert.ok(!rollback.includes(production),'the rollback guard is as before');
   assert.ok(migration.indexOf(guard)<migration.indexOf('alter table'),'checked before anything changes');
 });
 
