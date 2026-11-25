@@ -16,7 +16,7 @@ export type LineSlot = {
   /** The line's task has sub-tasks of its own, so it cannot become a sub-task or a memo. */
   hasChildren?: boolean;
 };
-export type BoardKey = 'sub' | 'up' | 'memo' | 'task' | 'folder' | 'date' | 'repeat';
+export type BoardKey = 'sub' | 'up' | 'memo' | 'task' | 'folder' | 'date' | 'repeat' | 'more';
 
 /** The hint in the empty line: where it writes. */
 export function linePlaceholder(s: LineSlot): string {
@@ -26,20 +26,51 @@ export function linePlaceholder(s: LineSlot): string {
   if (s.leftFolder) return '폴더 없이 할 일 쓰기';
   return s.above ? '다음 할 일' : '할 일 쓰기';
 }
-/** The buttons above the keyboard for this line, in order; 완료 always comes after them. */
+/**
+ * The buttons above the keyboard for this line, in order; 완료 always comes after them. 더 보기 (11/24 19:5x, approved)
+ * opens 자세히 for the line's task, so a memo line has none.
+ */
 export function boardKeys(s: LineSlot): BoardKey[] {
   if (s.kind === 'memo') return ['task'];
-  if (s.kind === 'sub') return ['up', 'memo', 'date'];
+  if (s.kind === 'sub') return ['up', 'memo', 'date', 'more'];
   const keys: BoardKey[] = [];
   if (s.above && !s.hasChildren) keys.push('sub', 'memo');
-  keys.push('folder', 'date', 'repeat');
+  keys.push('folder', 'date', 'repeat', 'more');
   return keys;
 }
-/** One row (with 완료, four cells at most) for three choices or fewer; three columns in two rows otherwise. */
+/** One row (with 완료, four cells at most) for three choices or fewer; two rows otherwise. */
 export function boardRows(choices: number): 1 | 2 { return choices <= 3 ? 1 : 2; }
+/** Columns: every cell in one row; in two rows three columns, or more so the board never takes a third row (7 cells → 4). */
+export function boardColumns(choices: number): number {
+  const cells = choices + 1;
+  return boardRows(choices) === 1 ? cells : Math.max(3, Math.ceil(cells / 2));
+}
+/**
+ * The keys a physical keyboard uses on the line being written (11/24 19:3x feedback, rules by the orchestrator): shown on
+ * the buttons of the board under the line. Ctrl+. moves to the board (←→↑↓, Enter), Esc goes back to the text.
+ */
+export function keyHints(mac: boolean): Partial<Record<BoardKey | 'done', string>> {
+  const mod = mac ? '⌘' : 'Ctrl+';
+  return { sub: 'Tab', up: '⇧Tab', memo: mod + 'M', task: mod + 'M', done: 'Esc' };
+}
+export type ShortcutKey = { key: string; code?: string; shiftKey?: boolean; ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean };
+export type LineShortcut = 'sub' | 'up' | 'memo' | 'board' | 'close-panel' | 'done' | 'stay';
+/**
+ * What a key does on the line being written: Tab → 하위로 (where offered), Shift+Tab ← 위로 (a 하위 or 메모 line), Ctrl/⌘+M
+ * 메모 ↔ 할 일, Ctrl/⌘+. onto the board, Esc closes an open panel, else 완료. Tab never leaves the line ('stay'). Null:
+ * the key is the line's or the browser's.
+ */
+export function lineShortcut(e: ShortcutKey, s: { kind: LineKind; canSub: boolean; panelOpen: boolean }): LineShortcut | null {
+  const mod = !!(e.ctrlKey || e.metaKey);
+  if (e.key === 'Tab' && !mod && !e.altKey) return e.shiftKey ? (s.kind !== 'task' ? 'up' : 'stay') : s.canSub ? 'sub' : 'stay';
+  if (mod && !e.altKey && !e.shiftKey && (e.code === 'KeyM' || e.key === 'm' || e.key === 'M')) return 'memo';
+  if (mod && !e.altKey && (e.code === 'Period' || e.key === '.')) return 'board';
+  if (e.key === 'Escape' && !mod && !e.altKey) return s.panelOpen ? 'close-panel' : 'done';
+  return null;
+}
 /** Labels keep their words together at large text (no-break spaces). */
 export const BOARD_LABEL: Record<BoardKey, string> = {
-  sub: '→ 하위로', up: '← 위로', memo: '메모', task: '할 일로', folder: '폴더', date: '날짜', repeat: '반복',
+  sub: '→ 하위로', up: '← 위로', memo: '메모', task: '할 일로', folder: '폴더', date: '날짜', repeat: '반복', more: '더 보기',
 };
 /** Enter on an empty line goes one step out: 하위 · 메모 → 할 일, a folder's line → out of the folder, then writing ends. */
 export function emptyEnter(s: LineSlot): 'to-task' | 'leave-folder' | 'finish' {
@@ -66,14 +97,18 @@ export function dateValue(when: When, today: string): string {
   if (d === addDays(today, 1)) return '내일';
   return slash(d) + '(' + WEEKDAY[weekday(d) - 1] + ')';
 }
-export type DateChoice = { key: 'today' | 'tomorrow' | 'next-week' | 'same' | 'pick'; label: string;
+export type DateChoice = { key: 'today' | 'tomorrow' | 'next-week' | 'same' | 'time' | 'pick'; label: string;
   when?: { do_unit: 'day' | 'week'; do_date: string } };
-/** The 날짜 panel: 오늘 · 내일 · 다음 주 · 날짜·마감 정하기; a sub-task's starts with 위 할 일과 같이. */
+/**
+ * The 날짜 panel: 오늘 · 내일 · 다음 주 · 시간 · 날짜·마감 정하기; a sub-task's starts with 위 할 일과 같이 and has no 시간
+ * (sub-tasks share their parent's day). 시간 (11/24 19:5x, approved) opens the time and 알림 below the board.
+ */
 export function dateChoices(today: string, sub: boolean): DateChoice[] {
   const tomorrow: DateChoice = { key: 'tomorrow', label: '내일', when: { do_unit: 'day', do_date: addDays(today, 1) } };
   const nextWeek: DateChoice = { key: 'next-week', label: '다음 주', when: { do_unit: 'week', do_date: addDays(startOfWeek(today), 7) } };
   if (sub) return [{ key: 'same', label: '위 할 일과 같이' }, tomorrow, nextWeek, { key: 'pick', label: '날짜 정하기' }];
-  return [{ key: 'today', label: '오늘', when: { do_unit: 'day', do_date: today } }, tomorrow, nextWeek, { key: 'pick', label: '날짜·마감 정하기' }];
+  return [{ key: 'today', label: '오늘', when: { do_unit: 'day', do_date: today } }, tomorrow, nextWeek, { key: 'time', label: '시간' },
+    { key: 'pick', label: '날짜·마감 정하기' }];
 }
 /**
  * Whether a date choice is the line's date now. It is the line's own date, so on another day's line (11/26) no 오늘 is
@@ -94,4 +129,14 @@ export function folderChoices<F extends { id: string }>(folders: readonly F[], c
   const mine = current ? folders.filter(f => f.id === current) : [];
   const shown = [...mine, ...folders.filter(f => f.id !== current)].slice(0, 2);
   return { shown, more: folders.length > shown.length };
+}
+/**
+ * The 시간 panel's quick times, 30 minutes apart: on today's line from the next half hour (not past 23:30), on another
+ * day from 09:00. Six of them; any other time is typed in the time field.
+ */
+export function quickTimes(onToday: boolean, nowMinutes: number, count = 6): string[] {
+  const start = onToday ? Math.min(23 * 60 + 30, Math.ceil((nowMinutes + 1) / 30) * 30) : 9 * 60;
+  const out: string[] = [];
+  for (let m = start; m < 24 * 60 && out.length < count; m += 30) out.push(String(Math.floor(m / 60)).padStart(2, '0') + ':' + String(m % 60).padStart(2, '0'));
+  return out;
 }

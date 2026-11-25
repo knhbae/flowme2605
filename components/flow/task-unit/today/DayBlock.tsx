@@ -23,7 +23,9 @@ export type BlockOptions = {
   /** today-v4 preview only: a header row that opens this block's write line, and done tasks folded from three on. */
   v4?:{head:React.ReactNode;headClass:string;onHead:(e:React.MouseEvent<HTMLButtonElement>)=>void;foldDone:boolean;foldClass:string;sectionClass?:string;
     /** D (11/23), the today list only: done lines leave after the settle wait unless 끝낸 일 보기 is on (no "끝낸 일 N개" row). */
-    hideDone?:boolean};
+    hideDone?:boolean;
+    /** 원하는 줄에 쓰기: the folder whose write line is open (shown even with nothing in it yet, as it will show once saved). */
+    writeFolder?:string|null};
   /** calendar-v1 K2: a past day's write line makes its task done on that day (as the past view's list does). */
   createDone?:string;
 };
@@ -103,7 +105,7 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
       }
     }
     return <div data-tu-place="" data-tu-unit={unit} data-tu-date={date??''} data-tu-folder-id={folderId??''} data-tu-parent-id="">
-      <TuLineList {...common} ids={roots} place={place} showBlank={blank} createDone={createDone}
+      <TuLineList {...common} ids={roots} place={place} showBlank={blank} createDone={createDone} blankFirst={!!v4&&folderId===scope}
       beforeBlank={beforeBlank} onEditing={id => editing(id, base)} renderAfter={id => {
         const childIds = children.get(id) ?? [];
         const adding = menuBlock===instance && childOf===id;
@@ -129,6 +131,7 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
     if(!repeatsByFolder.has(id)&&!groupFolders.some(g=>g.folder.id===id)){const folder=flowFolders?.find(f=>f.id===id&&!f.deleted_at);if(folder)groupFolders.push({folder,lines:[]});}
     const rows=repeatsByFolder.get(id)??[];rows.push(row);repeatsByFolder.set(id,rows);
   }
+  if(v4?.writeFolder&&!groupFolders.some(g=>g.folder.id===v4.writeFolder)){const folder=store.getFolders().find(f=>f.id===v4.writeFolder&&!f.deleted_at);if(folder)groupFolders.push({folder,lines:[]});}
   const groups = groupFolders.map(({folder,lines}) => <section key={folder.id} className={styles.folder} data-tu-folder={folder.id}>
     <div className={styles.groupHead} data-tu-folder-target={folder.id}>{preview && folderMove && showGroupMove && !store.readOnly
       ?<h3><button type="button" className={d4.folderHead} aria-haspopup="dialog" data-v4-folder-head="" aria-label={folder.title+' 폴더 메뉴'}
@@ -136,7 +139,7 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
         {folder.title}<span className={d4.caret} aria-hidden="true">▾</span></button></h3>:<h3>{folder.title}</h3>}
       {flowHead&&flows?.imports.filter(i=>i.folderId===folder.id&&!i.undone).map(i=>{const ids=new Set(lines.filter(l=>!l.depth).map(l=>l.task.id));for(const r of repeatsByFolder.get(folder.id)??[])ids.add(r.repeat.id);const item=i.items.find(row=>ids.has(row.id));const index=i.flow.steps.findIndex(s=>s.id===item?.stepId);return index<0?null:<small key={i.id}> · {i.flow.steps.length}개 중 {index+1}번째</small>;})}
       {showGroupMove && lines.length>0 && !store.readOnly && !(preview && folderMove) &&
-        <button type="button" aria-label={folder.title+' 묶음 옮기기'} onClick={()=>moveGroup(lines.filter(line=>!line.depth).map(line=>line.task.id))}>묶음 옮기기</button>}</div>{group(lines, folder.id,(repeatsByFolder.get(folder.id)??[]).map(r=><RepeatOccurrenceRow key={r.repeat.id+r.day} {...{store,today}} repeat={r.repeat} day={r.day} occurrence={r.occurrence} projected={r}/>),v4?false:showBlank)}
+        <button type="button" aria-label={folder.title+' 묶음 옮기기'} onClick={()=>moveGroup(lines.filter(line=>!line.depth).map(line=>line.task.id))}>묶음 옮기기</button>}</div>{group(lines, folder.id,(repeatsByFolder.get(folder.id)??[]).map(r=><RepeatOccurrenceRow key={r.repeat.id+r.day} {...{store,today}} repeat={r.repeat} day={r.day} occurrence={r.occurrence} projected={r}/>),v4?v4.writeFolder===folder.id:showBlank)}
   </section>);
   const dayName=heading ?? groupTitle(unit,date);
   const headAttrs={'data-tu-place':'','data-tu-unit':unit,'data-tu-date':date??'','data-tu-folder-id':scope??undefined,

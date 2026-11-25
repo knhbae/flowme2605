@@ -4,7 +4,7 @@ import { reasons } from './client';
 
 const settings:Record<string,string>={
   'space.savedBindings':'예전 문서 연결','space.legacySnapshot':'예전 화면에 보관된 사본',
-  'space.recurrencePlans':'예전 반복 계획','space.recurrenceExecution.entries':'예전 회차별 실행 기록',
+  'space.recurrencePlans':'예전 반복 일정','space.recurrenceExecution.entries':'예전 회차별 실행 기록',
   'space.copies':'가져온 Flow의 예전 설정','space.personalAuthoring.flows':'내가 만든 Flow의 예전 버전',
   'space.text.flows':'예전 Flow의 문서 정보'
 };

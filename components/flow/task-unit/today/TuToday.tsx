@@ -647,7 +647,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
       <div id="tu-migration-settings"/>
       <button type="button" onClick={()=>{setSettings(false);setSheet('notifications');}}>알림</button>
       <button type="button" disabled>캘린더 연결 · 준비 중</button>
-      <button type="button" onClick={()=>{setSettings(false);setSheet('completed');}}>끝낸 일 보기</button>
+      <button type="button" onClick={()=>{setSettings(false);setSheet('completed');}}>끝낸 기록</button>
       <button type="button" onClick={()=>{setSettings(false);setSheet('trash');}}>복구함</button>
       <button type="button" onClick={()=>openExport({kind:'all'})}>글로 내보내기</button>
       <button type="button" onClick={()=>{setSettings(false);setSheet('account');}}>계정</button>

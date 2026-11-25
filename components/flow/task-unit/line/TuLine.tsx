@@ -184,6 +184,13 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
   function commitThenMove(next: TuPlace, newFolder?: Extract<TuOp, {kind:'folder.put'}>) {
     const el = field.current;
     if (!el || store.readOnly) return;
+    const now = place();
+    if (!el.value && !store.getTask(id) && next.do_date === now.do_date && next.do_unit === now.do_unit && next.do_time === now.do_time && next.due_date === now.due_date) {
+      // An empty line given only a folder keeps its edit: leaving it would drop the phone keyboard, which a later focus
+      // does not bring back (원하는 줄에 쓰기 [새 폴더], Gemini review P1-3).
+      if (newFolder) void store.commitOps([newFolder]).catch(() => {});
+      override.current = next; keys.refreshPlace(); setHints([]); restoreFocus(); return;
+    }
     keys.commitComposition(el); // the composed text is now the line's recorded input
     const text = el.value;
     el.blur();

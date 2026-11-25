@@ -55,12 +55,12 @@ export function flowInfo(flow: { flowId: string; summary: string; authorLabel: s
   const url = flow.source.kind !== 'mine' && flow.source.url ? safeLink(flow.source.url) : null;
   const cited = flow.source.kind !== 'mine' && (flow.source.label || url) ? { label: [SOURCE_WORD[flow.source.kind], flow.source.label].filter(Boolean).join(' · ') || '원문', url } : null;
   return { id: flow.flowId, tried, line: flow.summary, trust, check: p?.check ?? '', anchorShort: '', cover: p?.cover ?? null,
-    source: { warn: p?.warn ?? '', where: p?.where || (cited ? '' : '만든 사람이 정리한 계획이에요.'), left: p?.left ?? '', checked: p?.checkedOn ? '확인 날짜 ' + p.checkedOn : '', cited } };
+    source: { warn: p?.warn ?? '', where: p?.where || (cited ? '' : '만든 사람이 정리한 Flow예요.'), left: p?.left ?? '', checked: p?.checkedOn ? '확인 날짜 ' + p.checkedOn : '', cited } };
 }
 
 export function exampleInfo(item: { id: string; desc: string }, tried = 0): PublicInfo {
   const own = EXAMPLES[item.id];
   if (own) return { id: item.id, tried, ...own };
   return { id: item.id, tried, line: item.desc, trust: 'FlowMe가 정리', check: '', anchorShort: '', cover: null,
-    source: { warn: '', where: 'FlowMe가 정리한 계획이에요.', left: '', checked: '' } };
+    source: { warn: '', where: 'FlowMe가 정리한 Flow예요.', left: '', checked: '' } };
 }

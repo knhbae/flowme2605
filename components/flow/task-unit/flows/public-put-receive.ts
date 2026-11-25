@@ -21,7 +21,7 @@ export async function receivePublicPut(store: Pick<TuStore, 'readOnly' | 'getFol
   try {
     const { publicPutText, publicPutRequest } = await import('../../../../lib/flow/task-unit/flow/public-put-request');
     const text = await publicPutText(kept);
-    if (!text) return { failed: '넣을 계획을 찾지 못했어요. ' + AGAIN };
+    if (!text) return { failed: '넣을 Flow를 찾지 못했어요. ' + AGAIN };
     if (store.readOnly) return { failed: '지금은 읽기 전용이라 넣지 못했어요. ' + AGAIN };
     const taken = (name: string) => store.getFolders().some((f) => !f.deleted_at && !f.parent_id && normalizedFolderTitle(f.title) === normalizedFolderTitle(name));
     const folder = freeFolderName(kept.folderName, taken);

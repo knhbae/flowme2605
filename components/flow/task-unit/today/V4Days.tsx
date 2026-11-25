@@ -1,6 +1,6 @@
 'use client';
 // today-v4 preview: one header row per day from today, empty days left out (today and tomorrow always), sticky headers (CSS only).
-import { Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type ReactElement, type ReactNode } from 'react';
 import { flushSync } from 'react-dom';
 import { addDays, weekday } from '../../../../lib/flow/task-unit/compute/dates';
 import { blockKey, type TuDayBlock } from '../../../../lib/flow/task-unit/compute/today-window';
@@ -17,6 +17,8 @@ import { revealLine } from './reveal';
 import { useUndoWatch } from './undo-watch';
 import { anchorScroll, heldRoom, markJump, takeJump } from './scroll-anchor';
 import { opensTempDay } from '../../../../lib/flow/task-unit/compute/wide-layout';
+import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
+import { StartLine, WriteAnywhere, WriteGuide, waTop } from './write-anywhere';
 
 const WEEKDAY = '월화수목금토일';
 type Props = {
@@ -330,6 +332,41 @@ export function V4Days({ today, start: requestedStart, end: requestedEnd, repeat
   // may land beside the header. A tap that started on a header still opens that header's write line, inside the tap.
   const writeRef = useRef(write);
   writeRef.current = write;
+  // 원하는 줄에 쓰기 v3.3 (11/24 21:0x): a day head, the start line of an empty day and a tap above everything offer where to
+  // write (WriteAnywhere's top choices) instead of opening the no-folder line straight away. Period heads still write.
+  const openHead = (key: string, button: HTMLElement | null) => {
+    if (key.startsWith('day/') && waTop.open && button) waTop.open(key.slice(4), button); else write(key, button);
+  };
+  // The store, from the block renderer's own element (TuToday gives it to every DayBlock), so TuToday stays as it is.
+  const store = (render(getBlock(blocks, 'day', L.today), {}) as ReactElement<{ store: TuStore }>).props.store;
+  const scroller = useCallback(() => document.querySelector<HTMLElement>(SCROLLER), []);
+  // Whether a line is being written in the list (the first-time guide waits for it), and whether a gap started a write.
+  const [typing, setTyping] = useState(false), [gapWrites, setGapWrites] = useState(0);
+  // 원하는 줄에 쓰기 (총괄 11/25): a write line opens where its task shows once saved. A folder's line (a new folder, or one
+  // with nothing in it today) is that folder's own write line, its box shown while it is written.
+  const [writeFolder, setWriteFolder] = useState<{ key: string; folder: string } | null>(null);
+  function writeIn(key: string, folder: string) {
+    const prior = document.activeElement;
+    if (prior instanceof HTMLTextAreaElement && !prior.closest('[data-tu-v4-block="' + key + '"]')) prior.blur();
+    flushSync(() => { setWriteFolder({ key, folder }); setWriting(key); });
+    const put = () => {
+      const t = document.querySelector<HTMLTextAreaElement>('[data-tu-v4-block="' + key + '"] [data-tu-place][data-tu-folder-id="' + CSS.escape(folder) + '"][data-tu-parent-id=""] textarea[data-tu-blank="true"]');
+      if (!t || t === document.activeElement) return;
+      t.focus({ preventScroll: true }); revealLine(t);
+    };
+    put(); requestAnimationFrame(() => { put(); requestAnimationFrame(put); });
+  }
+  // The blocks whose bottom write line showed in the last render: a live line keeps it (a composition outlasting the
+  // write), but a line written elsewhere in the day (a gap's + 새 할 일, an Enter) does not bring it up — it is any empty
+  // line to useLiveBlock (int-h: two empty lines on 폴더 없이 할 일).
+  const tailShown = useRef(new Set<string>());
+  useEffect(() => {
+    const el = scroller();
+    if (!el) return;
+    const sync = () => setTimeout(() => setTyping(document.activeElement instanceof HTMLTextAreaElement && el.contains(document.activeElement)), 0);
+    el.addEventListener('focusin', sync); el.addEventListener('focusout', sync);
+    return () => { el.removeEventListener('focusin', sync); el.removeEventListener('focusout', sync); };
+  }, [scroller]);
   useLayoutEffect(() => {
     if (!control) return;
     control.current = key => writeRef.current(key, null);
@@ -369,7 +406,7 @@ export function V4Days({ today, start: requestedStart, end: requestedEnd, repeat
       if (!hit || performance.now() - hit.at > 1000 || !hit.button.isConnected) return;
       if (e.target instanceof Node && hit.button.contains(e.target)) return;
       e.preventDefault(); e.stopPropagation();
-      writeRef.current(hit.key, hit.button);
+      if (hit.key.startsWith('day/') && waTop.open) waTop.open(hit.key.slice(4), hit.button); else writeRef.current(hit.key, hit.button);
     };
     document.addEventListener('pointerdown', down, true); document.addEventListener('pointercancel', cancel, true);
     document.addEventListener('click', click, true);
@@ -381,16 +418,24 @@ export function V4Days({ today, start: requestedStart, end: requestedEnd, repeat
       if (el.contains(document.activeElement)) return;
       if ([...el.querySelectorAll<HTMLTextAreaElement>('textarea[data-tu-blank="true"]')].some(t => t.value)) return;
       setWriting(w => w === key ? null : w);
+      setWriteFolder(f => f?.key === key ? null : f);
     }, 0);
   }
   function block(unit: TuUnit, date: string, head: ReactNode, extra: Pick<BlockOptions, 'history' | 'before'> = {}, headClass = v4.dh) {
     const key = blockKey(unit, date);
     const isToday = unit === 'day' && date === L.today;
+    const shown = writing === key || liveBlank === key && tailShown.current.has(key), empty = rootCount(getBlock(blocks, unit, date)) === 0 && !repeatRows.all.has(key);
+    if (shown) tailShown.current.add(key); else tailShown.current.delete(key);
+    // 원하는 줄에 쓰기 v3.3: a day with tasks has no bottom write line (taps between lines write); an empty today starts from
+    // its start line; the first-time guide sits under today's head.
+    const top = !isToday ? null : empty ? (shown ? null : <StartLine onOpen={button => openHead(key, button)} />)
+      : <WriteGuide show writing={typing} gapWrites={gapWrites} />;
     return <div key={key} className={v4.blockWrap} data-tu-v4-block={key} data-v4-row={(unit === 'day' ? 'day/' : unit + '/') + date} onBlurCapture={e => { if (writing === key) closeIfIdle(key, e.currentTarget); }}>
       {render(getBlock(blocks, unit, date), {
-        ...extra, heading: unit === 'day' ? undefined : todayPeriodLabel(unit as PeriodUnit, date, L.today), showGroupMove: unit === 'day',
-        showBlank: isToday || writing === key || liveBlank === key,
-        v4: { head, headClass: headClass + (isToday ? ' ' + v4.today : ''), onHead: e => write(key, e.currentTarget),
+        ...extra, before: top ? <>{extra.before}{top}</> : extra.before,
+        heading: unit === 'day' ? undefined : todayPeriodLabel(unit as PeriodUnit, date, L.today), showGroupMove: unit === 'day',
+        showBlank: shown && writeFolder?.key !== key,
+        v4: { head, headClass: headClass + (isToday ? ' ' + v4.today : ''), onHead: e => openHead(key, e.currentTarget), writeFolder: writeFolder?.key === key ? writeFolder.folder : null,
           foldDone: unit === 'day', hideDone: unit === 'day', foldClass: v4.donef, sectionClass: v4.section + (isToday ? ' ' + d4.todayArea : '') },
       })}
     </div>;
@@ -479,7 +524,7 @@ export function V4Days({ today, start: requestedStart, end: requestedEnd, repeat
       : key === tempKey && !open && rootCount(getBlock(blocks, 'day', date)) === 0 ? <>{dayHead(tag, '')}<span className={v4.tmpn} data-v4-temp="">쓰지 않고 다른 곳을 누르면 사라집니다</span></>
       : dayHead(tag, isToday ? (done ? '다 끝냄' : '남은 일 ' + remainingToday + '개') : open ? open + '개' : '');
     return <Fragment key={row.key}>{isToday && foldRow()}{block('day', date, head, dayOptions(date))}{isToday && tomorrowRow()}</Fragment>;
-  })}</>;
+  })}<WriteAnywhere store={store} root={scroller} writeNoFolder={(key, anchor) => write(key, anchor)} writeInFolder={writeIn} onWrite={() => setGapWrites(n => n + 1)} /></>;
 }
 type DueEntry = { id: string; unit: TuUnit; date: string | null; folderId: string | null; task: TuTask };
 type Layout = { today: string; rows: V4Row[]; foldKeys: string[]; fold: { week: number; month: number; done: number } | null; dueWeek: DueEntry[]; dueMonth: DueEntry[];
