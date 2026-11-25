@@ -1,0 +1,257 @@
+/* 폴더 탭 여정판 1단계 (FOLDER-DIRECTION-v2.3.md & style-mockup/folder-direction-v2.3.html).
+   Preview accounts only; loaded lazily inside the v4-parts chunk. Uses the app's light/dark --v4-* tokens. */
+
+.listWrap { padding: 4px 16px 24px; }
+.listTools { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; margin: 2px 0 8px; }
+.toolBtn {
+  min-height: 44px; padding: 0 4px; border: 0; background: none;
+  color: var(--v4-accd); font-size: 0.875rem; font-weight: 600; cursor: pointer;
+}
+.sec { font-size: 0.875rem; font-weight: 700; color: var(--v4-ink2); margin: 14px 0 8px; display: flex; justify-content: space-between; align-items: baseline; }
+.sec:first-child { margin-top: 4px; }
+.sec small { font-weight: 500; font-size: 0.75rem; color: var(--v4-ink3); }
+
+/* 3-line journey card (no buttons inside card) */
+.card {
+  display: block; width: 100%; text-align: left; background: var(--v4-bg);
+  border: 1px solid var(--v4-line); border-radius: 16px; padding: 12px 14px; margin: 0 0 10px;
+  color: var(--v4-ink); font: inherit; cursor: pointer;
+}
+.card:active { background: var(--v4-press); }
+.card[aria-current="true"] { border-color: var(--v4-acc); background: var(--v4-tint); }
+.overdue {
+  border-color: var(--v4-latebg);
+  background: linear-gradient(var(--v4-latebg), var(--v4-latebg)) top / 100% 4px no-repeat, var(--v4-bg);
+}
+.cardTop { display: flex; align-items: center; gap: 6px; font-weight: 700; font-size: 1rem; }
+.cardTop b { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 700; color: var(--v4-ink); }
+.tags { display: flex; gap: 4px; flex-wrap: wrap; justify-content: flex-end; flex-shrink: 0; }
+.dday {
+  font-size: 0.75rem; font-weight: 700; color: var(--v4-accd); background: var(--v4-accbg);
+  border-radius: 8px; padding: 2px 8px; white-space: nowrap;
+}
+.warnt {
+  font-size: 0.75rem; font-weight: 700; color: var(--v4-late); background: var(--v4-latebg);
+  border-radius: 8px; padding: 2px 8px; white-space: nowrap;
+}
+.tag { font-size: 0.75rem; font-weight: 500; color: var(--v4-ink2); white-space: nowrap; }
+
+/* 2nd line: 7-day rhythm dots or trace / last date */
+.rh { display: flex; align-items: center; gap: 8px; font-size: 0.875rem; color: var(--v4-ink2); margin-top: 4px; min-width: 0; }
+.d7 { display: inline-flex; gap: 3px; flex: none; align-items: center; }
+.d7 i { width: 9px; height: 9px; border-radius: 50%; background: var(--v4-gauge); display: block; }
+.d7 i.f { background: var(--v4-acc); }
+.d7 i.t { box-shadow: 0 0 0 2px var(--v4-bg), 0 0 0 3.5px var(--v4-acc); }
+.rh span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.tr { font-size: 0.875rem; color: var(--v4-ink2); margin-top: 4px; overflow-wrap: anywhere; }
+
+/* 3rd line: next task */
+.nx { font-size: 0.875rem; color: var(--v4-ink); margin-top: 3px; overflow-wrap: anywhere; }
+.nx::before { content: "→ "; color: var(--v4-acc); font-weight: 700; }
+.nxDim { color: var(--v4-ink3); }
+.nxDim::before { color: var(--v4-ink3); }
+
+/* Recently ended (<= 7d) row & collapsed ended toggle */
+.endrow {
+  display: flex; justify-content: space-between; align-items: center; gap: 8px; width: 100%;
+  min-height: 52px; padding: 0 14px; border-radius: 14px; background: var(--v4-tint);
+  border: 1px solid var(--v4-gauge); font-size: 0.875rem; margin: 0 0 10px; text-align: left; cursor: pointer;
+}
+.endrow b { color: var(--v4-ink); font-weight: 700; overflow-wrap: anywhere; }
+.endrow span { color: var(--v4-accd); font-weight: 700; white-space: nowrap; flex: none; }
+.fold {
+  display: flex; justify-content: space-between; align-items: center; width: 100%;
+  min-height: 48px; padding: 0 4px; color: var(--v4-ink2); font-size: 0.875rem; font-weight: 700;
+  border: 0; border-top: 1px solid var(--v4-line); margin-top: 6px; background: none; text-align: left; cursor: pointer;
+}
+.emptyList { padding: 24px 8px; font-size: 0.875rem; color: var(--v4-ink2); text-align: center; }
+
+/* ---------- Opened folder screen ---------- */
+.openWrap { padding: 4px 16px 28px; background: var(--v4-bg); }
+.fh { padding: 2px 0 8px; }
+.fhTitle { margin: 0 0 4px; font-size: 1.375rem; font-weight: 800; letter-spacing: -0.02em; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; color: var(--v4-ink); }
+.fhMemo { margin: 4px 0 0; font-size: 0.875rem; color: var(--v4-ink2); white-space: pre-wrap; overflow-wrap: anywhere; }
+.fhMeta { margin: 6px 0 0; font-size: 0.8125rem; color: var(--v4-ink2); display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+.fhMeta a, .fhMeta button { color: var(--v4-accd); font-size: 0.8125rem; font-weight: 600; background: none; border: 0; padding: 0; min-height: 32px; cursor: pointer; }
+
+/* Overdue cleanup banner */
+.alert { border-radius: 14px; padding: 12px 14px; margin: 8px 0 6px; background: var(--v4-latebg); color: var(--v4-ink); }
+.alert p { margin: 0 0 8px; font-size: 0.875rem; }
+.acts2 { display: flex; gap: 8px; flex-wrap: wrap; }
+.acts2 button {
+  min-height: 44px; display: inline-flex; align-items: center; padding: 0 14px; border-radius: 10px;
+  font-size: 0.875rem; font-weight: 700; background: var(--v4-bg); border: 1px solid var(--v4-line); color: var(--v4-ink); cursor: pointer;
+}
+.acts2 button.pri { background: var(--v4-acc); color: var(--v4-onacc); border-color: var(--v4-acc); }
+.acts2 button:disabled { opacity: 0.45; }
+
+/* Flow row */
+.flowrow {
+  border-radius: 12px; background: var(--v4-tint); border: 1px solid var(--v4-gauge);
+  padding: 10px 12px; margin: 8px 0 4px; font-size: 0.875rem; color: var(--v4-ink);
+}
+.flowrow b { color: var(--v4-accd); }
+.fbtns { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.fbtns button {
+  min-height: 44px; display: inline-flex; align-items: center; padding: 0 12px; border-radius: 10px;
+  background: var(--v4-bg); border: 1px solid var(--v4-line); font-weight: 700; font-size: 0.875rem;
+  color: var(--v4-ink); white-space: nowrap; cursor: pointer;
+}
+.fbtns button:disabled { opacity: 0.45; }
+
+/* Next 3 tasks */
+.step {
+  display: flex; align-items: center; gap: 10px; min-height: 48px;
+  border-bottom: 1px solid var(--v4-line); font-size: 1rem; color: var(--v4-ink);
+}
+.stepCheck {
+  width: 36px; height: 44px; display: grid; place-items: center; flex: none;
+  background: none; border: 0; padding: 0; cursor: pointer; margin-left: -6px;
+}
+.stepCheck i { width: 20px; height: 20px; border-radius: 50%; border: 2px solid var(--v4-cbb); display: block; }
+.stepCheck:active i { background: var(--v4-accbg); border-color: var(--v4-acc); }
+.stepTitle { flex: 1; min-width: 0; overflow-wrap: anywhere; padding: 10px 0; text-align: left; background: none; border: 0; color: inherit; font: inherit; cursor: pointer; }
+.step small { color: var(--v4-ink2); font-size: 0.75rem; flex: none; white-space: nowrap; }
+.stepLate { color: var(--v4-late); font-weight: 700; }
+.stepEmpty { padding: 12px 0; font-size: 0.875rem; color: var(--v4-ink3); }
+
+/* Quick inline add form */
+.quickAdd { display: flex; gap: 6px; margin: 8px 0 4px; align-items: center; }
+.quickAdd input {
+  flex: 1; min-width: 0; min-height: 44px; padding: 0 12px; border-radius: 10px;
+  border: 1.5px solid var(--v4-acc); background: var(--v4-bg); color: var(--v4-ink); font: inherit; font-size: 0.9375rem;
+}
+.quickAdd button {
+  min-height: 44px; padding: 0 14px; border-radius: 10px; font-weight: 700; font-size: 0.875rem;
+  background: var(--v4-acc); color: var(--v4-onacc); border: 0; cursor: pointer; flex: none;
+}
+.quickAdd button.cancel { background: var(--v4-field); color: var(--v4-ink2); }
+
+/* [+ 할 일] [남은 일 n개 ›] */
+.tools2 { display: flex; gap: 8px; margin: 10px 0 6px; }
+.tools2 button {
+  flex: 1; min-height: 44px; display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 12px; font-size: 0.875rem; font-weight: 700; background: var(--v4-field);
+  color: var(--v4-ink); border: 0; cursor: pointer; padding: 0 10px;
+}
+.tools2 button.a { background: var(--v4-accbg); color: var(--v4-accd); }
+.tools2 button:disabled { opacity: 0.45; }
+
+/* Back bar when switched to full date-grouped list */
+.modeBar {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  padding: 6px 16px; border-bottom: 1px solid var(--v4-line); background: var(--v4-bg);
+}
+.modeBar button { min-height: 40px; padding: 0 8px; border: 0; background: none; color: var(--v4-accd); font-weight: 700; font-size: 0.875rem; cursor: pointer; }
+.modeBar span { font-size: 0.875rem; color: var(--v4-ink2); font-weight: 600; }
+
+/* 지금까지 한 것 timeline */
+.tl { position: relative; padding-left: 30px; margin-top: 6px; }
+.tl::before { content: ""; position: absolute; left: 8px; top: 6px; bottom: 6px; width: 2px; background: var(--v4-line); }
+.ev { position: relative; display: flex; gap: 8px; min-height: 40px; align-items: baseline; font-size: 0.875rem; padding: 6px 0; }
+.ev::before {
+  content: attr(data-m); position: absolute; left: -30px; top: 6px; width: 18px; height: 18px;
+  border-radius: 50%; background: var(--v4-acc); border: 2px solid var(--v4-acc);
+  font-size: 10px; line-height: 14px; text-align: center; color: var(--v4-onacc); font-weight: 700;
+}
+.ev em { font-style: normal; color: var(--v4-ink3); font-size: 0.75rem; width: 2.6rem; flex: none; }
+.evBody { flex: 1; min-width: 0; color: var(--v4-ink2); text-align: left; background: none; border: 0; padding: 0; font: inherit; cursor: pointer; }
+.evBody b { color: var(--v4-ink); font-weight: 600; }
+.evMore { margin: 4px 0 0; padding: 0; list-style: none; color: var(--v4-ink2); font-size: 0.8125rem; }
+.evMore li { padding: 2px 0; }
+.grp {
+  display: flex; justify-content: space-between; align-items: center; width: 100%;
+  min-height: 40px; font-size: 0.875rem; color: var(--v4-ink3); border-radius: 10px;
+  padding: 0 4px; background: none; border: 0; text-align: left; cursor: pointer;
+}
+.grpItems { margin: 0 0 8px; padding: 6px 10px; border-radius: 10px; background: var(--v4-field); font-size: 0.8125rem; color: var(--v4-ink2); list-style: none; }
+.grpItems li { padding: 2px 0; }
+.histEmpty { font-size: 0.875rem; color: var(--v4-ink3); padding: 8px 0; }
+
+/* ---------- Flow 고치기 & 새 폴더 만들기 sheets ---------- */
+.flowOverlay {
+  position: fixed; inset: 0; z-index: 40; background: var(--v4-scrim);
+  display: flex; align-items: flex-end; justify-content: center;
+}
+@media (min-width: 700px) { .flowOverlay { align-items: center; } }
+.flowModal {
+  width: 100%; max-width: 520px; max-height: 90dvh; background: var(--v4-sheet); color: var(--v4-ink);
+  border-radius: 20px 20px 0 0; display: flex; flex-direction: column; overflow: hidden;
+  box-shadow: 0 -6px 24px rgb(0 0 0 / 18%);
+}
+@media (min-width: 700px) { .flowModal { border-radius: 20px; } }
+.flowBar { flex: none; display: flex; align-items: center; gap: 8px; padding: 8px 16px; border-bottom: 1px solid var(--v4-line); }
+.flowBar button { min-height: 44px; padding: 0 8px; border: 0; background: none; color: var(--v4-ink2); font-size: 0.875rem; font-weight: 600; cursor: pointer; }
+.flowBar .spacer { flex: 1; }
+.flowScroll { flex: 1; min-height: 0; overflow-y: auto; padding: 12px 16px 20px; }
+.flowTitle { margin: 0 0 6px; font-size: 1.25rem; font-weight: 800; color: var(--v4-ink); }
+.saved { font-size: 0.875rem; color: var(--v4-ink2); margin: 0 0 10px; line-height: 1.5; }
+.saved b { color: var(--v4-ink); }
+.refill {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%;
+  min-height: 52px; border-radius: 12px; background: var(--v4-accbg); color: var(--v4-accd);
+  font-weight: 700; font-size: 0.875rem; padding: 0 14px; margin: 8px 0 12px; border: 0; cursor: pointer; text-align: left;
+}
+.refillConfirm {
+  border-radius: 12px; padding: 12px 14px; margin: 8px 0 12px; background: var(--v4-latebg); color: var(--v4-ink); font-size: 0.875rem;
+}
+.refillConfirm p { margin: 0 0 8px; }
+.fstep { display: flex; gap: 10px; align-items: center; min-height: 48px; border-bottom: 1px solid var(--v4-line); font-size: 0.9375rem; }
+.fstep em { font-style: normal; flex: none; width: 4.5rem; font-size: 0.75rem; color: var(--v4-ink2); }
+.fstepTitle { flex: 1; min-width: 0; background: none; border: 0; padding: 8px 0; text-align: left; color: var(--v4-ink); font: inherit; cursor: pointer; overflow-wrap: anywhere; }
+.fstepNew { font-size: 0.75rem; color: var(--v4-accd); font-weight: 700; margin-left: 6px; }
+.fstepEdit { padding: 10px 12px; margin: 6px 0 10px; border-radius: 12px; background: var(--v4-field); display: flex; flex-direction: column; gap: 8px; }
+.fstepEdit label { display: flex; flex-direction: column; gap: 4px; font-size: 0.8125rem; color: var(--v4-ink2); }
+.fstepEdit input, .fstepEdit select, .fstepEdit textarea {
+  min-height: 40px; padding: 6px 10px; border-radius: 10px; border: 1px solid var(--v4-line);
+  background: var(--v4-bg); color: var(--v4-ink); font: inherit; font-size: 0.875rem;
+}
+.fstepBtns { display: flex; flex-wrap: wrap; gap: 6px; }
+.fstepBtns button {
+  min-height: 36px; padding: 0 10px; border-radius: 8px; border: 1px solid var(--v4-line);
+  background: var(--v4-bg); color: var(--v4-ink); font-size: 0.8125rem; font-weight: 600; cursor: pointer;
+}
+.fstepBtns button.del { color: var(--v4-red); }
+.moreSteps {
+  display: flex; justify-content: space-between; align-items: center; width: 100%;
+  min-height: 48px; font-size: 0.875rem; font-weight: 700; color: var(--v4-accd);
+  background: none; border: 0; padding: 0 2px; cursor: pointer;
+}
+.addStepBtn {
+  margin-top: 10px; min-height: 44px; padding: 0 14px; border-radius: 10px;
+  border: 1px dashed var(--v4-cbb); background: none; color: var(--v4-accd); font-weight: 700; font-size: 0.875rem; cursor: pointer;
+}
+.bottom2 {
+  flex: none; display: flex; gap: 8px; padding: 10px 16px max(12px, env(safe-area-inset-bottom));
+  border-top: 1px solid var(--v4-line); background: var(--v4-sheet);
+}
+.bottom2 button {
+  flex: 1; min-height: 48px; display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 12px; font-weight: 700; font-size: 0.875rem; background: var(--v4-field);
+  color: var(--v4-ink); border: 0; text-align: center; padding: 0 8px; cursor: pointer;
+}
+.bottom2 button.pri { background: var(--v4-acc); color: var(--v4-onacc); }
+.bottom2 button:disabled { opacity: 0.45; }
+
+/* Small confirmation / picker dialog */
+.dialogBody { padding: 16px; display: flex; flex-direction: column; gap: 10px; }
+.dialogBody h3 { margin: 0; font-size: 1.125rem; font-weight: 700; }
+.dialogBody p { margin: 0; font-size: 0.875rem; color: var(--v4-ink2); line-height: 1.5; }
+.dialogField { display: flex; flex-direction: column; gap: 4px; font-size: 0.875rem; color: var(--v4-ink2); }
+.dialogField input {
+  min-height: 44px; padding: 0 12px; border-radius: 10px; border: 1px solid var(--v4-line);
+  background: var(--v4-field); color: var(--v4-ink); font: inherit; font-size: 0.9375rem;
+}
+.err { color: var(--v4-red); font-size: 0.875rem; margin: 4px 0 0; }
+.dialogBtns { display: flex; flex-direction: column; gap: 8px; margin-top: 4px; }
+.dialogBtns button {
+  min-height: 46px; border-radius: 12px; border: 1px solid var(--v4-line); background: var(--v4-field);
+  color: var(--v4-ink); font-weight: 700; font-size: 0.9375rem; cursor: pointer; padding: 0 14px;
+}
+.dialogBtns button.pri { background: var(--v4-acc); color: var(--v4-onacc); border-color: var(--v4-acc); }
+.dialogBtns button:disabled { opacity: 0.45; }
+
+/* Folder menu v2.3 highlight & subtitle */
+.menuFlow { flex-direction: column !important; align-items: flex-start !important; justify-content: center; gap: 2px !important; padding-top: 10px !important; padding-bottom: 10px !important; }
+.menuFlow strong { color: var(--v4-accd); font-weight: 700; font-size: 1rem; }
+.menuFlow small { font-weight: 500; font-size: 0.75rem; color: var(--v4-ink2); line-height: 1.4; }

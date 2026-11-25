@@ -439,6 +439,11 @@
 .root .contSheet section[role="group"] > div:first-child > button small { display: block; color: var(--v4-ink2); }
 .root .contSheet section[role="group"] > div:not(:first-child) > button { min-height: 40px; margin: 8px 6px 0 0; padding: 0 14px; border-radius: 10px;
   background: var(--v4-sheetfield); color: var(--v4-ink); font-size: 14px; }
+/* 정리 v1: 내일 · 모레 · 다음 주 월 · 날짜 고르기, two by two. */
+.root .contDays { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-bottom: 12px; }
+.root .contDays > button { min-height: 52px; padding: 4px 8px; border-radius: 12px; background: var(--v4-sheetfield); color: var(--v4-ink);
+  font-size: 15px; font-weight: 700; word-break: keep-all; display: flex; flex-direction: column; align-items: center; justify-content: center; }
+.root .contDays > button small { font-size: 12.5px; font-weight: 500; color: var(--v4-ink2); }
 /* 자세히: the title line's own ⋯ (the header has one) and the empty 하위 할 일 line's ⋯ are not shown. */
 .dtitle :global([data-tu-handle]), .dsub :global([data-tu-line]:has(textarea[data-tu-blank="true"]) [data-tu-handle]) { visibility: hidden; }
 /* 장소 · 비용 · 준비물 · 걸리는 시간 (own_values) */
@@ -611,3 +616,24 @@
 /* Big text (150%): the 이어 하기 trace wraps its 50%까지 · 이어서 part under the title instead of squeezing the title. */
 .contRow { flex-wrap: wrap; row-gap: 0; }
 .contT { flex: 1 1 9em; }
+/* 폴더 탭 여정판 v2.3: folder menu Flow item (highlighted top row with subtitle) and full-list back bar. */
+.root .ls > button.flowMi { flex-direction: column; align-items: flex-start; justify-content: center; gap: 2px; padding-block: 10px; }
+.flowMi strong { color: var(--v4-accd); font-weight: 700; font-size: 16px; }
+.flowMi small { font-size: 12.5px; font-weight: 500; color: var(--v4-ink2); line-height: 1.4; }
+.journeyModeBar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 16px; border-block-end: 1px solid var(--v4-line); }
+.root .journeyModeBar > button { min-height: 40px; padding: 0 6px; font-size: 14px; font-weight: 700; color: var(--v4-accd); }
+.journeyModeBar > span { font-size: 14px; color: var(--v4-ink2); font-weight: 600; }
+/* Wide screens (>=700px, where LineBoard fixes to the top of its [data-tu-pane]): keep the summary bar
+   pinned above the scroll pane so the toolbar starts below it and never covers "‹ 요약 보기".
+   Phone layout (<700px) stays a single scrolling pane as before. */
+@media (min-width: 700px) {
+  .root :global([data-detail]) > section.fpageFull[data-tu-pane] {
+    display: flex; flex-direction: column; overflow: hidden; padding-block-end: 0;
+  }
+  .fpageFull > .journeyModeBar { flex: none; background: var(--v4-bg); }
+  .root .fpageFull > .journeyModeBar > button { flex: none; white-space: nowrap; }
+  .fpageScroll {
+    flex: 1; min-height: 0; overflow-y: auto; overflow-x: hidden;
+    overscroll-behavior-y: contain; padding-block-end: calc(24px + var(--v4-kb-space, 0px));
+  }
+}

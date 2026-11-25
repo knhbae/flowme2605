@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { addDays, isTuDate, periodEnd } from '../../../../lib/flow/task-unit/compute/dates';
 import { blockKey } from '../../../../lib/flow/task-unit/compute/today-window';
 import { folderSummary, getBlock, shortDay, shortDayWithWeekday, type TaskBlocks } from '../../../../lib/flow/task-unit/compute/workspace';
@@ -15,21 +15,26 @@ import { FolderIcon, folderColors } from './FolderIcon';
 import styles from '../today/TuToday.module.css';
 import { flushSync } from 'react-dom';
 import { weekday } from '../../../../lib/flow/task-unit/compute/dates';
-import { folderCard, folderPagePlan } from '../../../../lib/flow/task-unit/compute/tabs-v4';
+import { folderPagePlan } from '../../../../lib/flow/task-unit/compute/tabs-v4';
 import { periodRangeLabel } from '../../../../lib/flow/task-unit/compute/today-v4';
 import { todayPeriodLabel, type PeriodUnit } from '../../../../lib/flow/task-unit/compute/workspace';
-import { usePreview } from '../today/preview-context';
+import { usePreview, v4Part } from '../today/preview-context';
 import v4 from '../today/TuTodayV4.module.css';
 // 계획 만들기 (preview accounts only): its code loads only when a preview account opens the folder list. It gets the
 // store and FlowAccess from here and imports nothing the first load already has, so other accounts load the same files.
 const PlanEntry = lazy(() => import('../authoring/PlanEntry').then((m) => ({ default: m.PlanEntry })));
-import { doneRecord } from '../../../../lib/flow/task-unit/compute/done-record';
-import { DoneRecordCard } from './DoneRecordCard';
+// 정리 v1 & 여정판 1단계 (preview accounts only): loaded lazily inside the shared v4-parts chunk.
+const OrganizeMode = v4Part('OrganizeMode', <div aria-busy="true" />);
+const FolderViewSheet = v4Part('FolderViewSheet', <div className={styles.overlay} aria-busy="true" />);
+const FolderJourneyList = v4Part('FolderJourneyList', <div aria-busy="true" />);
+const FolderJourneyDetail = v4Part('FolderJourneyDetail', <div aria-busy="true" />);
 
 type Props={store:TuStore; folders:readonly TuFolder[];tasks:readonly TuTask[];day:string;blocks:TaskBlocks;
   selected:string|null;open:(id:string|null)=>void;render:RenderBlock;wide:boolean;search:()=>void;exportFolder?:(id:string)=>void;
   /** today-v4: count up when the top bar's "+ 새 폴더" / "⋯ 폴더 메뉴" is pressed (only a change after mount acts). */
-  newFolder?:number;folderMenu?:number};
+  newFolder?:number;folderMenu?:number;
+  /** 정리 v1: count up when the folder list's [보기] is pressed (정리하기 · 정렬 · 끝난 폴더 보기). */
+  folderView?:number};
 function folderPath(folder:TuFolder,folders:readonly TuFolder[]) {
   const parent=folder.parent_id && folders.find(other=>other.id===folder.parent_id && !other.deleted_at);
   return (parent?parent.title+' › ':'')+folder.title;
@@ -68,11 +73,11 @@ function sourceLink(folder:TuFolder) {
   try {const parsed=new URL(url);return ['https:','http:'].includes(parsed.protocol)?parsed.href:null;}catch{return null;}
 }
 /**
- * today-v4 (V11-6): the folder menu sheet. 고치기 · 내보내기 · Flow로 내기 (the existing draft flow, kept for the
- * "my records → Flow" PoC) · 가져온 Flow 옵션 · 날짜 골라 쓰기, then 지우기 in red. No hooks, so it can be checked as is.
+ * 폴더 탭 여정판 v2.3: the folder menu sheet. Flow로 만들기(or Flow 고치기 when already created) at top ->
+ * 폴더 수정 · 내보내기 · (가져온 Flow 옵션) · 날짜 골라 쓰기, then 지우기 in red. No hooks, so it can be checked as is.
  */
-export function FolderMenuSheet({title,folderId,readOnly,imported,flows,edit,exportFolder,pickDate,remove,close}:{
-  title:string;folderId:string;readOnly:boolean;imported:boolean;flows:Pick<FlowAccess,'startDraft'|'openRun'>|null;
+export function FolderMenuSheet({title,folderId,readOnly,imported,hasFlow=false,flows,edit,exportFolder,pickDate,remove,close}:{
+  title:string;folderId:string;readOnly:boolean;imported:boolean;hasFlow?:boolean;flows:Pick<FlowAccess,'startDraft'|'openRun'>|null;
   edit:()=>void;exportFolder?:(id:string)=>void;pickDate:()=>void;remove:()=>void;close:()=>void;
 }){
   const act=(run:()=>void)=>()=>{close();run();};
@@ -80,9 +85,12 @@ export function FolderMenuSheet({title,folderId,readOnly,imported,flows,edit,exp
     aria-label="폴더 메뉴" data-v4-folder-menu="" onClick={e=>e.stopPropagation()}>
     <div className={v4.menuTop}><h2>폴더 메뉴 · {title}</h2><button type="button" onClick={close}>닫기</button></div>
     <div className={v4.ls}>
-      <button type="button" disabled={readOnly} onClick={act(edit)}>고치기</button>
+      {flows && <button type="button" className={v4.flowMi} disabled={readOnly} data-v4-flow-draft="" onClick={act(()=>flows.startDraft(folderId))}>
+        <strong>{hasFlow?'Flow 고치기':'Flow로 만들기'}</strong>
+        {!hasFlow && <small>지금까지 한 일로 다시 쓸 수 있는 계획을 만들어요. 공개하지 않고 나만 써도 돼요.</small>}
+      </button>}
+      <button type="button" disabled={readOnly} onClick={act(edit)}>폴더 수정</button>
       {exportFolder && <button type="button" onClick={act(()=>exportFolder(folderId))}>내보내기</button>}
-      {flows && <button type="button" disabled={readOnly} data-v4-flow-draft="" onClick={act(()=>flows.startDraft(folderId))}>Flow로 내기</button>}
       {flows && imported && <button type="button" disabled={readOnly} onClick={act(()=>flows.openRun(folderId))}>가져온 Flow 옵션</button>}
       <button type="button" disabled={readOnly} onClick={act(pickDate)}>날짜 골라 쓰기</button>
     </div>
@@ -96,17 +104,50 @@ export function folderExtraTime(extras: readonly TuWhen[], when: Pick<TuWhen, 'd
   if (when.do_unit !== 'day') return null;
   return extras.find(item => item.do_unit === 'day' && item.do_date === when.do_date)?.do_time ?? null;
 }
+/**
+ * Finishes an active line edit inside the folder date-list the same way LineBoard's "완료" does
+ * (clicking the toolbar's done button if mounted, then blurring any still-focused line field).
+ */
+export function finishFolderLineEdit(
+  container: Pick<HTMLElement, 'querySelector' | 'contains'> | null,
+  getActive: () => Element | null = () => (typeof document !== 'undefined' ? document.activeElement : null),
+) {
+  if (!container) return;
+  const doneButton = container.querySelector<HTMLButtonElement>('[data-tu-line-board] button[data-board-key="done"]');
+  if (doneButton) doneButton.click();
+  const focused = getActive();
+  if (focused && typeof (focused as HTMLElement).blur === 'function' && container.contains(focused) && focused.closest('[data-tu-line]')) {
+    (focused as HTMLElement).blur();
+  }
+}
+/**
+ * Folder date-list shell: keeps the "‹ 요약 보기" bar outside and above the [data-tu-pane] scroll container
+ * so LineBoard on wide screens (>=700px) anchors below it and never covers the summary button.
+ */
+export function FolderDateListShell({ title, onBack, children }: {
+  title: string; onBack: () => void; children?: ReactNode;
+}) {
+  return <>
+    <div className={v4.journeyModeBar}>
+      <button type="button" data-journey-back-summary="" onClick={onBack}>‹ 요약 보기</button>
+      <span>{title} · 날짜별 목록</span>
+    </div>
+    <div className={v4.fpageScroll} data-tu-pane="" data-tu-scroll="folder">{children}</div>
+  </>;
+}
 function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,remove,exportFolder,folderMenu}:Props & {folder:TuFolder;edit:()=>void;remove:(withTasks:boolean)=>void}) {
   const [extras,setExtras]=useState<TuWhen[]>([]), [past,setPast]=useState(false), [datePicker,setDatePicker]=useState(false);
-  const [deleting,setDeleting]=useState(false),[askRecord,setAskRecord]=useState(0);
+  const [deleting,setDeleting]=useState(false);
   const detail=useRef<HTMLElement>(null), initial=useRef(false);
-  // today-v4 (V11-6): the folder menu sheet and the block whose write line was opened from its header.
+  // today-v4 & 여정판 1단계: folder menu sheet, journey summary vs full date-grouped list, Flow edit sheet.
   const preview=usePreview();
   const [menu,setMenu]=useState(false),[writing,setWriting]=useState<string|null>(null);
+  const [fullList,setFullList]=useState(false),[flowSheet,setFlowSheet]=useState(false);
   const menuAsked=useRef(folderMenu);
   useEffect(()=>{if(folderMenu!==menuAsked.current){menuAsked.current=folderMenu;setMenu(true);}},[folderMenu]);
   const flows=useFlows();
   const run=flows?.imports.find(i=>i.folderId===folder.id&&!i.undone);
+  const ownedFlow=flows?.state?.flows.find(f=>f.folderId===folder.id&&!f.archived&&!!f.draft);
   const {date:end,name:endName,imported}=folderTiming(folder,run);
   const summary=useMemo(()=>folderSummary(end===folder.end_date?folder:{...folder,end_date:end},tasks,day),[folder,end,tasks,day]);
   const anchorLabel=(endName??'기준일')+' '+(end?shortDayWithWeekday(end)+'요일':'없음')+
@@ -134,7 +175,7 @@ function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,re
     }
   },[day,groups,pastGroups]);
   function choose(when:TuWhen) {
-    setExtras(previous=>folderExtraWhens(previous,when));if(!preview)setPast(true);setDatePicker(false);
+    setExtras(previous=>folderExtraWhens(previous,when));if(!preview)setPast(true);else setFullList(true);setDatePicker(false);
     requestAnimationFrame(()=>{
       const field=detail.current?.querySelector<HTMLTextAreaElement>('[data-tu-unit="'+when.do_unit+'"][data-tu-date="'+(when.do_date??'')+'"] textarea[data-tu-blank="true"]');
       field?.focus();
@@ -143,12 +184,11 @@ function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,re
   const authorDeleted=!!folder.source&&typeof folder.source==='object'&&!Array.isArray(folder.source)&&folder.source.kind==='author-deleted';
   const link=authorDeleted?null:sourceLink(folder);
   if(preview){
-    // V11-6: header rows like 오늘 (date / period / 날짜 없음 last), past blocks folded into one row, a folder menu sheet.
+    // 여정판 1단계: journey view by default; [남은 일 n개 ›] or 날짜 골라 쓰기 opens the date-grouped full list.
     const roots=(when:TuWhen)=>getBlock(blocks,when.do_unit,when.do_date,folder.id).unfiled.filter(line=>line.depth===0).map(line=>line.task);
     const plan=folderPagePlan(groups,roots,day);
     const empty=summary.rows.length===0;
     const extraKeys=new Set(extras.map(when=>blockKey(when.do_unit,when.do_date)));
-    const percent=summary.rows.length?Math.round(summary.done*100/summary.rows.length):0;
     const write=(key:string)=>{
       flushSync(()=>setWriting(key));
       const all=detail.current?.querySelector('[data-v4-fblock="'+key+'"]')?.querySelectorAll<HTMLTextAreaElement>('[data-tu-place][data-tu-parent-id=""] textarea[data-tu-blank="true"]');
@@ -174,35 +214,44 @@ function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,re
           showBlank:isToday || when.do_unit==='none' || writing===key || extraKeys.has(key),
           v4:{head:head(when),headClass:v4.dh+(isToday?' '+v4.today:''),onHead:()=>write(key),foldDone:when.do_unit==='day',foldClass:v4.donef,sectionClass:v4.section}})}</div>;
     };
-    const memo=typeof folder.ext.memo==='string'?folder.ext.memo:'';
-    return <section className={styles.folderDetail+' '+v4.fpage} ref={detail} data-tu-pane="" aria-label={folder.title} data-v4-folder-page="">
-      <header className={v4.fph}>
-        <div className={v4.fpt}><h2>{folderPath(folder,folders)}</h2>
-          {!!folder.source && <span className={v4.ftg}>{authorDeleted?'작성자가 지운 Flow':'가져온 Flow'}</span>}</div>
-        {memo && <p className={v4.fpmemo}>{memo}</p>}
-        {(!!folder.source || !!end) && summary.rows.length>0 && <div className={v4.fps}>
-          <span className={v4.fbar} role="progressbar" aria-label="폴더 진행" aria-valuenow={percent} aria-valuemin={0} aria-valuemax={100}><i style={{width:percent+'%'}}/></span>
-          {summary.done}/{summary.rows.length} 끝냄
-          {link?<> · <a href={link} target="_blank" rel="noreferrer">원래 Flow 보기 ›</a></>:run && flows?<> · <button type="button" onClick={()=>flows.openRun(folder.id,'copy')}>원래 Flow 보기 ›</button></>:null}</div>}
-        {flows&&imported && <div className={v4.fps}><button type="button" disabled={store.readOnly} aria-label={anchorLabel+'. 기준일 바꾸기'}
-          onClick={()=>flows.openRun(folder.id,'anchor')}>{anchorLabel}</button>{run?.pausedAt||folder.ext.flow_paused_at?' · 잠시 멈춤':''}</div>}
-      </header>
-      {/* V12-4: 끝낸 기록. With tasks still open, the menu's Flow로 내기 shows this card first. */}
-      <DoneRecordCard folderId={folder.id} tasks={tasks} readOnly={store.readOnly} startDraft={flows?.startDraft} ask={askRecord}/>
-      {menu && <FolderMenuSheet title={folder.title} folderId={folder.id} readOnly={store.readOnly} imported={imported}
-        flows={flows && {...flows,startDraft:id=>{const r=doneRecord(tasks,id);if(r.total && r.open)setAskRecord(n=>n+1);else flows.startDraft(id);}}}
+    const backToSummary=()=>{finishFolderLineEdit(detail.current);setWriting(null);setFullList(false);};
+    return <section className={styles.folderDetail+' '+v4.fpage+(fullList?' '+v4.fpageFull:'')} ref={detail} data-tu-pane="" aria-label={folder.title} data-v4-folder-page="">
+      {!fullList ? (
+        <FolderJourneyDetail
+          folder={folder}
+          store={store}
+          tasks={tasks}
+          today={day}
+          flows={flows}
+          run={run}
+          owned={ownedFlow}
+          sourceLink={link}
+          authorDeleted={authorDeleted}
+          openFolder={id => open(id)}
+          openFullList={() => setFullList(true)}
+          flowSheetOpen={flowSheet}
+          setFlowSheetOpen={setFlowSheet}
+        />
+      ) : (
+        <FolderDateListShell title={folder.title} onBack={backToSummary}>
+          {flows&&imported && <div className={v4.fph}><div className={v4.fps}><button type="button" disabled={store.readOnly} aria-label={anchorLabel+'. 기준일 바꾸기'}
+            onClick={()=>flows.openRun(folder.id,'anchor')}>{anchorLabel}</button>{run?.pausedAt||folder.ext.flow_paused_at?' · 잠시 멈춤':''}</div></div>}
+          <FolderRepeats store={store} folderId={folder.id} today={day}/>
+          {!empty && plan.pastCount>0 && <button type="button" className={v4.pastf} aria-expanded={past} data-v4-row="folder-past" onClick={()=>setPast(!past)}>
+            <span><b>지난 일 {plan.pastCount}개</b> · 끝냄 {plan.pastDone}, 밀림 {plan.pastLate}</span><span aria-hidden="true">{past?'▴':'›'}</span></button>}
+          {!empty && past && plan.past.map(key=>{const when=groups.find(item=>blockKey(item.do_unit,item.do_date)===key);return when?block(when):null;})}
+          {empty?block({do_unit:'day',do_date:day,do_time:null}):plan.rows.map(row=>row.kind==='month'?
+            <div key={row.key} className={v4.month} role="separator" aria-label={Number(row.month.slice(5,7))+'월'}><b>{Number(row.month.slice(5,7))}월</b><i/></div>:block(row.when))}
+        </FolderDateListShell>
+      )}
+      {menu && <FolderMenuSheet title={folder.title} folderId={folder.id} readOnly={store.readOnly} imported={imported} hasFlow={!!ownedFlow?.draft}
+        flows={flows && {...flows,startDraft:()=>{setFullList(false);setFlowSheet(true);}}}
         edit={edit} exportFolder={exportFolder} pickDate={()=>setDatePicker(true)} close={()=>setMenu(false)}
         remove={()=>{if(summary.rows.length)setDeleting(true);else void remove(false);}}/>}
       {datePicker && <DateSheet value={day} when={{do_date:day,do_unit:'day',do_time:null}} chooseWhen={choose}/>}
       {deleting && <div className={styles.overlay}><section className={styles.sheet} role="dialog" aria-label="폴더 지우기"><h2>폴더 안의 할 일은 어떻게 할까요?</h2>
         <button type="button" onClick={()=>void remove(false)}>할 일은 폴더 없이 남기기</button><button type="button" onClick={()=>void remove(true)}>할 일도 같이 지우기</button>
         <button type="button" onClick={()=>setDeleting(false)}>취소</button></section></div>}
-      <FolderRepeats store={store} folderId={folder.id} today={day}/>
-      {!empty && plan.pastCount>0 && <button type="button" className={v4.pastf} aria-expanded={past} data-v4-row="folder-past" onClick={()=>setPast(!past)}>
-        <span><b>지난 일 {plan.pastCount}개</b> · 끝냄 {plan.pastDone}, 밀림 {plan.pastLate}</span><span aria-hidden="true">{past?'▴':'›'}</span></button>}
-      {!empty && past && plan.past.map(key=>{const when=groups.find(item=>blockKey(item.do_unit,item.do_date)===key);return when?block(when):null;})}
-      {empty?block({do_unit:'day',do_date:day,do_time:null}):plan.rows.map(row=>row.kind==='month'?
-        <div key={row.key} className={v4.month} role="separator" aria-label={Number(row.month.slice(5,7))+'월'}><b>{Number(row.month.slice(5,7))}월</b><i/></div>:block(row.when))}
     </section>;
   }
   return <section className={styles.folderDetail} ref={detail} data-tu-pane="" aria-label={folder.title}>
@@ -236,7 +285,7 @@ function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,re
   </section>;
 }
 export function FoldersView(props:Props) {
-  const {store,folders,tasks,selected,open,day,wide,newFolder}=props;
+  const {store,folders,tasks,selected,open,day,wide,newFolder,folderView}=props;
   const preview=usePreview();
   const {removeFolder}=useTaskActions(),flows=useFlows();
   const setFoldersVisible=flows?.setFoldersVisible;
@@ -268,21 +317,10 @@ export function FoldersView(props:Props) {
   // Only a press after this view mounted opens the form (the count survives tab switches).
   const newAsked=useRef(newFolder);
   useEffect(()=>{if(newFolder!==newAsked.current){newAsked.current=newFolder;setForm('new');}},[newFolder]);
+  const [viewSheet,setViewSheet]=useState(false),[organizing,setOrganizing]=useState(false);
+  const viewAsked=useRef(folderView);
+  useEffect(()=>{if(folderView!==viewAsked.current){viewAsked.current=folderView;setViewSheet(true);}},[folderView]);
   function card({item,endName,summary}:typeof list[number]) {
-    if(preview){
-      // V11-5: "밀린 일 n · 이번 주 n" (an imported Flow: a thin bar with done/total), then "다음 제목 (날짜)" with 밀림.
-      const c=folderCard(summary,!!item.source,day);
-      return <button type="button" key={item.id} className={styles.folderCard+' '+v4.fcard} aria-current={folder?.id===item.id?'true':undefined}
-        data-tu-folder-target={item.id} data-v4-folder-card={item.id} onClick={()=>open(item.id)}>
-        <span className={v4.fn}><FolderIcon icon={item.icon??(item.source?'flow':'folder')} color={item.color} size={20}/>
-          <strong>{item.pinned?'⌖ ':''}{folderPath(item,folders)}</strong>
-          {!!item.source && <span className={v4.ftg}>가져온 Flow</span>}{publishedFolders.has(item.id) && <span className={v4.ftg}>공개 중</span>}</span>
-        <span className={v4.fs}>{c.late?<b>밀린 일 {c.late}</b>:'밀린 일 0'} · {c.progress?<><span className={v4.fbar}><i style={{width:(c.progress.total?Math.round(c.progress.done*100/c.progress.total):0)+'%'}}/></span>
-          {c.progress.done}/{c.progress.total}</>:'이번 주 '+c.week}</span>
-        {c.next && <span className={v4.fx}><span className={v4.fk}>다음</span> {c.next.title} <span className={v4.fdt}>({c.next.when})</span>
-          {c.next.late && <span className={v4.latet}>밀림</span>}</span>}
-      </button>;
-    }
     return <button type="button" key={item.id} className={styles.folderCard} aria-current={folder?.id===item.id?'true':undefined}
       data-tu-folder-target={item.id} onClick={()=>open(item.id)}>
       <FolderIcon icon={item.icon??(item.source?'flow':'folder')} color={item.color}/>
@@ -297,16 +335,28 @@ export function FoldersView(props:Props) {
   }
   return <div className={styles.foldersLayout} data-detail={!!folder}>
     <section className={styles.folderList} aria-label="폴더 목록" data-tu-pane="">
+      {preview && organizing?<OrganizeMode store={store} folders={folders} tasks={tasks} published={publishedFolders} close={()=>setOrganizing(false)}/>:
+      preview?<FolderJourneyList store={store} folders={folders} tasks={tasks} today={day} imports={imports} selected={selected} sort={sort}
+        completed={completed} setCompleted={setCompleted} open={open}
+        planEntry={<Suspense fallback={null}><PlanEntry store={store} today={day} flows={flows}/></Suspense>}
+        libraryLabel={flows&&!store.readOnly?libraryLabel:null}
+        openLibrary={flows?.openLibrary}/>:<>
       {!wide&&<button type="button" aria-label="찾기" onClick={props.search}><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg></button>}
       {flows&&!store.readOnly&&libraryLabel&&<button onClick={flows.openLibrary}>{libraryLabel}</button>}
-      <div className={styles.tools}><h2>내 폴더</h2>{!preview && <button type="button" disabled={store.readOnly} onClick={()=>setForm('new')}>＋ 새 폴더</button>}
-      {preview && <Suspense fallback={null}><PlanEntry store={store} today={day} flows={flows}/></Suspense>}
+      <div className={styles.tools}><h2>내 폴더</h2><button type="button" disabled={store.readOnly} onClick={()=>setForm('new')}>＋ 새 폴더</button>
       <select aria-label="폴더 정렬" value={sort} onChange={e=>setSort(e.target.value)}>{['순서','이름','최근 고침'].map(label=><option key={label}>{label}</option>)}</select>
       {wide && <button type="button" onClick={()=>setGrid(!grid)}>{grid?'목록 보기':'카드 보기'}</button>}</div>
       <div className={wide && grid?styles.cardGrid:styles.cardList}>{list.filter(row=>!row.summary.finished && !row.summary.ended).map(card)}</div>
       {list.some(row=>row.summary.finished || row.summary.ended) && <><button type="button" onClick={()=>setCompleted(!completed)} aria-expanded={completed}>끝난 폴더</button>
         {completed && list.filter(row=>row.summary.finished || row.summary.ended).map(card)}</>}
+      </>}
     </section>
+    {preview && viewSheet && <FolderViewSheet readOnly={store.readOnly} sort={sort} completed={completed}
+      hasCompleted={list.some(row=>row.summary.finished || row.summary.ended)}
+      onOrganize={()=>{setViewSheet(false);open(null);setOrganizing(true);}}
+      onSort={label=>{setSort(label);setViewSheet(false);}}
+      onToggleCompleted={()=>{setCompleted(!completed);setViewSheet(false);}}
+      close={()=>setViewSheet(false)}/>}
     {folder && <FolderDetail key={folder.id} {...props} folder={folder} edit={()=>setForm('edit')} remove={async withTasks=>{
       if(await removeFolder(folder.id,withTasks) && currentFolder.current===folder.id)open(null);
     }}/>}

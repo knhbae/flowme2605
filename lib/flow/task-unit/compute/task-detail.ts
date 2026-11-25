@@ -1,8 +1,7 @@
 // today-v4 preview (v11 priority 3): the task row's one status, the 100% question, 자세히 rows, and
-// "오늘은 여기까지, 이어 하기" built from existing ops only (record.put + task.move).
-import { newOpId } from '../model/ids';
-import type { TuOp } from '../model/ops';
-import type { TuTask, TuWhen } from '../model/types';
+// the menu's "다른 날 이어 하기" eligibility check (the sheet and trace compute live in continue-day.ts, lazy-loaded).
+import { readGoal } from '../model/task-extra';
+import type { TuDayRecord, TuTask } from '../model/types';
 
 type StatusRow = Pick<TuTask, 'status' | 'percent' | 'due_date'>;
 export type RowStatus = { kind: 'progress'; percent: number } | { kind: 'due'; label: string } | null;
@@ -19,22 +18,27 @@ export function shouldAskDone(row: Pick<TuTask, 'status'>, percent: number) {
 }
 export const QUICK_PERCENTS = [0, 20, 40, 60, 80, 100] as const;
 
-type ContinueRow = Pick<TuTask, 'id' | 'seq' | 'status' | 'percent' | 'parent_id' | 'do_unit' | 'do_date' | 'sort_key'>;
-/** 오늘은 여기까지, 이어 하기: an open top-level day task, 1~99% done, on today or an earlier day. */
-export function canContinue(row: ContinueRow, today: string) {
-  return row.status === 'open' && !row.parent_id && row.percent >= 1 && row.percent <= 99 && row.do_unit === 'day' && !!row.do_date && row.do_date <= today;
-}
+type ContinueRow = Pick<TuTask, 'id' | 'seq' | 'status' | 'percent' | 'parent_id' | 'do_unit' | 'do_date' | 'sort_key'> & Partial<Pick<TuTask, 'own_values'>>;
+type DayAmount = Pick<TuDayRecord, 'day' | 'deleted_at'> & { amount?: number | null };
+const num = (n: number) => String(Math.round(n * 100) / 100);
 /**
- * One command: the progress is recorded on the task's day (unless that day's record already holds it), then the
- * task moves to the chosen day. The move keeps that record on the old day with where it went (moved_to), so the old day shows
- * "↪ … 40%까지 · 이어서 → M/D" and the task continues from the same progress on the new day.
+ * 다른 날 이어 하기 (정리 v1, 11/24): an open top-level day task on today or an earlier day that has a record — 진행률
+ * 1~99%, or a number toward its goal (횟수 · 시간 · 양). Its side text: "40%까지", "120/300쪽까지"; null when it cannot
+ * (a check-only task changes its date the usual way).
  */
-export function continueOps(row: ContinueRow, to: TuWhen, today: string, recordedOnDay: number | null, at = Date.now()): TuOp[] {
-  const ops: TuOp[] = [];
-  const day = row.do_date ?? today;
-  if (recordedOnDay !== row.percent) ops.push({ kind: 'record.put', id: row.id, base: row.seq, opId: newOpId(), at, day, percent: row.percent });
-  ops.push({ kind: 'task.move', id: row.id, base: row.seq, opId: newOpId(), at, today, to, sort_key: row.sort_key });
-  return ops;
+export function continueNote(row: ContinueRow, records: readonly DayAmount[], today: string): string | null {
+  if (row.status !== 'open' || row.parent_id || row.do_unit !== 'day' || !row.do_date || row.do_date > today) return null;
+  const goal = readGoal(row.own_values);
+  if (goal && goal.unit !== '%') {
+    let best: DayAmount | undefined;
+    for (const r of records) if (!r.deleted_at && r.day <= today && r.amount != null && (!best || r.day > best.day)) best = r;
+    const amount = best?.amount ?? 0;
+    return amount > 0 ? num(amount) + '/' + num(goal.target) + goal.unit + '까지' : null;
+  }
+  return row.percent >= 1 && row.percent <= 99 ? row.percent + '%까지' : null;
+}
+export function canContinue(row: ContinueRow, today: string, records: readonly DayAmount[] = []) {
+  return continueNote(row, records, today) !== null;
 }
 /** The month label follows today when the person was looking at today; another day they scrolled to stays. */
 export function followToday(viewDay: string, previousToday: string, today: string) {

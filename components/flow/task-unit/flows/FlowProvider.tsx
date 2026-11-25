@@ -1,9 +1,11 @@
 import {useCallback,useEffect,useMemo,useRef,useState,useSyncExternalStore,type ReactNode} from 'react';
 import {FlowContext,type FlowCommand,type FlowTransport,type ShareBase} from './FlowContext';
 import {FlowManager,type FlowScreen} from './FlowManager';
+import {authorCommand} from './Author';
 import {importLines,pushPreview} from './run-model';
 import {localToday} from '../../../../lib/flow/task-unit/compute/dates';
-import type {FlowImport,FlowState} from '../../../../lib/flow/task-unit/flow/api';
+import type {FlowImport,FlowState,OwnedFlow} from '../../../../lib/flow/task-unit/flow/api';
+import type {FlowDraft} from '../../../../lib/flow/task-unit/flow/types';
 import type {TuStore} from '../../../../lib/flow/task-unit/model/store-port';
 import {planPutOps,type PlanPut} from '../../../../lib/flow/task-unit/flow/plan-ops';
 import type {PublicPutResult} from './public-put-receive';
@@ -137,8 +139,13 @@ export function FlowProvider({store,owner,base,transport,refresh,children,publis
       await store.commitOps(ops);
       return result;
     }
+    async function saveDraft(folderId:string,draft:FlowDraft,owned?:Pick<OwnedFlow,'id'|'seq'|'draft'>){
+      if(!snapshot.current)await load();
+      const target=owned??snapshot.current?.flows.find(f=>f.folderId===folderId&&f.draft);
+      return send(authorCommand(folderId,draft,target));
+    }
     return {base,state,imports,limit,move,setFoldersVisible,openLibrary:()=>open({kind:'library'}),startDraft:(folderId:string)=>open({kind:'author-start',folderId}),
-      openRun:(folderId:string,action?:'anchor'|'copy')=>open({kind:action??'run',folderId}),putPlan};
+      openRun:(folderId:string,action?:'anchor'|'copy')=>open({kind:action??'run',folderId}),putPlan,saveDraft};
   },[state,imports,store,transport,refresh,load,base]);
   // 공개 Flow → 내 FlowMe (총괄 11/24): a put the public page kept goes in here once (public-put-receive.ts). The first
   // load holds only this key check (the string is PUBLIC_PUT_KEY of flow/public-put.ts; public-put.test.ts checks); the

@@ -1,0 +1,365 @@
+// 폴더 탭 여정판 1단계 (FOLDER-DIRECTION-v2.3.md): pure calculations for the opened folder screen & Flow reuse.
+import { addDays, isTuDate, weekday } from './dates';
+import {
+  nextOpenRepeatDay,
+  rankNextCandidates,
+  seoulDate,
+  seoulToday,
+} from './folder-journey';
+import { slashDay } from './today-d4';
+import { isLate, todayPeriodLabel, type PeriodUnit } from './workspace';
+import { normalizedFolderTitle } from '../model/folders';
+import { compareOrder } from '../model/sort-key';
+import type { FlowDraft, TakeChoice } from '../flow/types';
+import type { TuDayRecord, TuFolder, TuOccurrence, TuRepeat, TuTask, TuUnit } from '../model/types';
+import { repeatUnit } from '../repeat/engine';
+
+const WEEKDAYS_KO = '월화수목금토일';
+
+export type OpenNextItem = {
+  id: string;
+  kind: 'task' | 'repeat';
+  title: string;
+  date: string | null;
+  unit: TuUnit;
+  whenLabel: string | null;
+  late: boolean;
+};
+
+/** Date label for the opened folder's 다음 할 일 rows: "오늘", "11/26(수)", period label, or null. */
+export function openWhenLabel(unit: TuUnit, date: string | null, today: string): string | null {
+  if (!date || unit === 'none' || !isTuDate(date)) return null;
+  if (unit !== 'day') return todayPeriodLabel(unit as PeriodUnit, date, today, true);
+  if (date === today) return '오늘';
+  return `${slashDay(date)}(${WEEKDAYS_KO[weekday(date) - 1]})`;
+}
+
+/** Top N (default 3) open items for the opened folder screen. */
+export function folderNextItems(
+  folderId: string,
+  tasks: readonly TuTask[],
+  repeats: readonly TuRepeat[],
+  occurrences: readonly TuOccurrence[],
+  todayInput: string | Date | number,
+  limit = 3,
+): { items: OpenNextItem[]; remainingCount: number } {
+  const today = seoulToday(todayInput);
+  const openTasks = tasks.filter(t => !t.deleted_at && !t.parent_id && t.folder_id === folderId && t.status === 'open');
+  const activeRepeats = repeats.filter(r => !r.deleted_at && !r.stopped_on && r.folder_id === folderId);
+  const occsByRepeat = new Map<string, TuOccurrence[]>();
+  for (const o of occurrences) {
+    if (o.deleted_at) continue;
+    const list = occsByRepeat.get(o.repeat_id) ?? [];
+    list.push(o);
+    occsByRepeat.set(o.repeat_id, list);
+  }
+  const candidates = [
+    ...openTasks.map(t => ({
+      id: t.id,
+      kind: 'task' as const,
+      title: t.title,
+      date: t.do_unit === 'none' ? null : t.do_date,
+      unit: t.do_unit,
+      late: isLate(t, today),
+      sortKey: t.sort_key,
+    })),
+    ...activeRepeats.flatMap(r => {
+      const day = nextOpenRepeatDay(r, occsByRepeat.get(r.id) ?? [], today);
+      if (!day) return [];
+      return [{
+        id: r.id,
+        kind: 'repeat' as const,
+        title: r.title,
+        date: day,
+        unit: repeatUnit(r.rule),
+        late: false,
+        sortKey: day,
+      }];
+    }),
+  ];
+  const ranked = rankNextCandidates(candidates, today);
+  const items: OpenNextItem[] = ranked.slice(0, limit).map(c => ({
+    id: c.id,
+    kind: c.kind,
+    title: c.title,
+    date: c.date,
+    unit: c.unit,
+    whenLabel: openWhenLabel(c.unit, c.date, today),
+    late: c.late,
+  }));
+  return { items, remainingCount: openTasks.length };
+}
+
+export type HistoryDoneItem = { id: string; title: string; kind: 'task' | 'repeat' };
+export type HistoryChangeItem = {
+  id: string;
+  kind: 'added' | 'moved' | 'removed';
+  title: string;
+  movedTo?: string | null;
+};
+
+export type HistoryEntry =
+  | {
+      kind: 'done';
+      date: string;
+      dateLabel: string;
+      items: HistoryDoneItem[];
+      leadTitle: string;
+      extraCount: number;
+    }
+  | {
+      kind: 'changes';
+      date: string;
+      dateLabel: string;
+      added: number;
+      moved: number;
+      removed: number;
+      total: number;
+      summaryText: string;
+      items: HistoryChangeItem[];
+    };
+
+/**
+ * 지금까지 한 것: done-focused timeline with per-day collapsed change bundles (더함 · 미룸 · 뺌).
+ * Ordered newest date first; on the same date, the done row comes before the changes bundle.
+ */
+export function folderHistory(input: {
+  folderId: string;
+  tasks: readonly TuTask[];
+  repeats?: readonly TuRepeat[];
+  occurrences?: readonly TuOccurrence[];
+  dayRecords?: readonly TuDayRecord[];
+  today?: string | Date | number;
+}): HistoryEntry[] {
+  const { folderId, tasks } = input;
+  const repeats = (input.repeats ?? []).filter(r => r.folder_id === folderId);
+  const repeatById = new Map(repeats.map(r => [r.id, r]));
+  const folderTaskList = tasks.filter(t => !t.parent_id && t.folder_id === folderId);
+  const taskById = new Map(folderTaskList.map(t => [t.id, t]));
+
+  const doneByDay = new Map<string, HistoryDoneItem[]>();
+  const changesByDay = new Map<string, { added: number; moved: number; removed: number; items: HistoryChangeItem[] }>();
+  const ensureChange = (day: string) => {
+    let bucket = changesByDay.get(day);
+    if (!bucket) {
+      bucket = { added: 0, moved: 0, removed: 0, items: [] };
+      changesByDay.set(day, bucket);
+    }
+    return bucket;
+  };
+  const pushDone = (day: string, item: HistoryDoneItem) => {
+    const list = doneByDay.get(day);
+    if (list) list.push(item); else doneByDay.set(day, [item]);
+  };
+
+  // Sort tasks deterministically for leadTitle and item order
+  const orderedTasks = [...folderTaskList].sort((a, b) =>
+    (b.updated_at ?? '').localeCompare(a.updated_at ?? '') || compareOrder(a, b),
+  );
+
+  for (const t of orderedTasks) {
+    if (t.deleted_at) {
+      const delDay = seoulDate(t.deleted_at);
+      if (delDay) {
+        const b = ensureChange(delDay);
+        b.removed++;
+        b.items.push({ id: t.id, kind: 'removed', title: t.title });
+      }
+      continue;
+    }
+    if (t.status === 'done' && isTuDate(t.done_on)) {
+      pushDone(t.done_on, { id: t.id, title: t.title, kind: 'task' });
+    } else if (t.status === 'skipped') {
+      const skipDay = isTuDate(t.done_on) ? t.done_on : seoulDate(t.updated_at);
+      if (skipDay) {
+        const b = ensureChange(skipDay);
+        b.removed++;
+        b.items.push({ id: t.id, kind: 'removed', title: t.title });
+      }
+    }
+    const createdDay = seoulDate(t.created_at);
+    if (createdDay && t.status !== 'skipped') {
+      const b = ensureChange(createdDay);
+      b.added++;
+      b.items.push({ id: t.id, kind: 'added', title: t.title });
+    }
+  }
+
+  for (const o of input.occurrences ?? []) {
+    if (o.deleted_at || !isTuDate(o.day)) continue;
+    const rep = repeatById.get(o.repeat_id);
+    if (!rep) continue;
+    const title = o.title_snapshot || rep.title;
+    if (o.status === 'done') {
+      pushDone(o.day, { id: `${o.repeat_id}|${o.day}`, title, kind: 'repeat' });
+    } else if (o.status === 'skipped') {
+      const b = ensureChange(o.day);
+      b.removed++;
+      b.items.push({ id: `${o.repeat_id}|${o.day}`, kind: 'removed', title });
+    }
+  }
+
+  for (const rec of input.dayRecords ?? []) {
+    if (rec.deleted_at || !rec.moved_to || !isTuDate(rec.day)) continue;
+    const t = taskById.get(rec.task_id);
+    if (!t) continue;
+    const b = ensureChange(rec.day);
+    b.moved++;
+    b.items.push({ id: `${rec.task_id}|${rec.day}`, kind: 'moved', title: t.title, movedTo: rec.moved_to });
+  }
+
+  const allDays = [...new Set([...doneByDay.keys(), ...changesByDay.keys()])].sort((a, b) => b.localeCompare(a));
+  const out: HistoryEntry[] = [];
+  for (const date of allDays) {
+    const dateLabel = slashDay(date);
+    const doneItems = doneByDay.get(date);
+    if (doneItems && doneItems.length > 0) {
+      out.push({
+        kind: 'done',
+        date,
+        dateLabel,
+        items: doneItems,
+        leadTitle: doneItems[0].title,
+        extraCount: doneItems.length - 1,
+      });
+    }
+    const change = changesByDay.get(date);
+    if (change) {
+      const total = change.added + change.moved + change.removed;
+      if (total > 0) {
+        let summaryText: string;
+        if (change.moved > 0 && change.added === 0 && change.removed === 0) {
+          summaryText = `${dateLabel} 일정 ${change.moved}건 바꿈`;
+        } else {
+          const parts: string[] = [];
+          if (change.added > 0) parts.push(`더함 ${change.added}`);
+          if (change.moved > 0) parts.push(`미룸 ${change.moved}`);
+          if (change.removed > 0) parts.push(`뺌 ${change.removed}`);
+          summaryText = `${dateLabel} ${parts.join(' · ')}`;
+        }
+        out.push({
+          kind: 'changes',
+          date,
+          dateLabel,
+          added: change.added,
+          moved: change.moved,
+          removed: change.removed,
+          total,
+          summaryText,
+          items: change.items,
+        });
+      }
+    }
+  }
+  return out;
+}
+
+export type FlowSinceSummary = {
+  savedDay: string | null;
+  savedLabel: string;
+  sinceCount: number;
+  headerText: string;
+  refillLabel: string;
+};
+
+function toTimestampMs(value: string | Date | number | null | undefined): number | null {
+  if (value === null || value === undefined || value === '') return null;
+  // Date-only strings (YYYY-MM-DD) have no time component -> keep day-level counting.
+  if (typeof value === 'string' && isTuDate(value)) return null;
+  const ms = value instanceof Date ? value.getTime() : typeof value === 'number' ? value : Date.parse(value);
+  return Number.isFinite(ms) ? ms : null;
+}
+
+/**
+ * Flow 줄의 "11/20 저장 · 그 뒤 기록 n개": counts finished items whose completion time is strictly after
+ * the saved time (including items finished later on the saved day).
+ * Uses `task.groups.done.t` and `occurrence.at_ms` when available (and `savedAt` includes a time);
+ * falls back to day-level comparison (`done_on > savedDay` / `day > savedDay`) when only dates exist.
+ */
+export function flowSinceSaved(input: {
+  folderId: string;
+  savedAt: string | Date | number | null | undefined;
+  tasks: readonly TuTask[];
+  repeats?: readonly TuRepeat[];
+  occurrences?: readonly TuOccurrence[];
+}): FlowSinceSummary {
+  const savedDay = seoulDate(input.savedAt);
+  const savedMs = toTimestampMs(input.savedAt);
+  const savedLabel = savedDay ? `${slashDay(savedDay)} 저장` : '저장됨';
+  let sinceCount = 0;
+
+  if (savedDay) {
+    for (const t of input.tasks) {
+      if (t.deleted_at || t.parent_id || t.folder_id !== input.folderId) continue;
+      if (t.status !== 'done') continue;
+      const doneMs = t.groups?.done?.t;
+      if (savedMs !== null && typeof doneMs === 'number' && Number.isFinite(doneMs) && doneMs > 0) {
+        if (doneMs > savedMs) sinceCount++;
+      } else if (isTuDate(t.done_on) && t.done_on > savedDay) {
+        sinceCount++;
+      }
+    }
+    const repeatIds = new Set(
+      (input.repeats ?? []).filter(r => !r.deleted_at && r.folder_id === input.folderId).map(r => r.id),
+    );
+    if (repeatIds.size > 0) {
+      for (const o of input.occurrences ?? []) {
+        if (o.deleted_at || !repeatIds.has(o.repeat_id)) continue;
+        if (o.status !== 'done') continue;
+        if (savedMs !== null && typeof o.at_ms === 'number' && Number.isFinite(o.at_ms) && o.at_ms > 0) {
+          if (o.at_ms > savedMs) sinceCount++;
+        } else {
+          const occDay = isTuDate(o.done_on) ? o.done_on : (isTuDate(o.day) ? o.day : null);
+          if (occDay && occDay > savedDay) sinceCount++;
+        }
+      }
+    }
+  }
+
+  const headerText = sinceCount > 0 ? `Flow · ${savedLabel} · 그 뒤 기록 ${sinceCount}개` : `Flow · ${savedLabel}`;
+  const refillLabel = sinceCount > 0 ? `그 뒤 기록 ${sinceCount}개 넣기` : '폴더 할 일로 다시 채우기';
+  return { savedDay, savedLabel, sinceCount, headerText, refillLabel };
+}
+
+/** Generate a non-colliding folder name (max 100 chars) against existing live top-level folders. */
+export function uniqueFolderName(baseName: string, folders: readonly Pick<TuFolder, 'title' | 'deleted_at' | 'parent_id'>[]): string {
+  const clean = baseName.replace(/\s*[\r\n]+\s*/g, ' ').trim().slice(0, 100) || '새 폴더';
+  const taken = new Set(
+    folders.filter(f => !f.deleted_at && !f.parent_id).map(f => normalizedFolderTitle(f.title)),
+  );
+  if (!taken.has(normalizedFolderTitle(clean))) return clean;
+  for (let n = 2; n < 10000; n++) {
+    const suffix = ` ${n}`;
+    const candidate = clean.slice(0, Math.max(1, 100 - suffix.length)).trimEnd() + suffix;
+    if (!taken.has(normalizedFolderTitle(candidate))) return candidate;
+  }
+  return clean;
+}
+
+/**
+ * Compute the anchor date for `planPutOps` when the user picks a starting day ("시작하는 날").
+ * If the draft has dated steps and its anchor is 'last' (negative offsets), shifts the anchor forward so the
+ * earliest day-offset step lands on `startDay`. If all steps are undated, returns null.
+ */
+export function anchorForStartDay(draft: FlowDraft, startDay: string): string | null {
+  const hasDated = draft.steps.some(s => s.when.unit !== 'none');
+  if (!hasDated) return null;
+  if (!isTuDate(startDay)) throw new RangeError('date');
+  if (draft.anchor === 'first') return startDay;
+  let minOffset = 0;
+  for (const s of draft.steps) {
+    if (s.when.unit === 'day' && s.when.offset < minOffset) minOffset = s.when.offset;
+    else if (s.when.unit === 'week' && s.when.offset * 7 < minOffset) minOffset = s.when.offset * 7;
+    else if (s.when.unit === 'month' && s.when.offset * 30 < minOffset) minOffset = s.when.offset * 30;
+  }
+  return minOffset < 0 ? addDays(startDay, -minOffset) : startDay;
+}
+
+/** Build a ready-to-submit TakeChoice for reusing a draft from `startDay`. */
+export function reuseTakeChoice(draft: FlowDraft, startDay: string): TakeChoice {
+  return {
+    anchor: anchorForStartDay(draft, startDay),
+    selected: draft.steps.map(s => s.id),
+    past: {},
+  };
+}

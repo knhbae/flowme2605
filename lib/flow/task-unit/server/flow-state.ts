@@ -42,7 +42,7 @@ export function exportState(s:Snapshot,outcome:FlowOutcome={}):FlowState{
   const flows=s.heads.map(h=>{
     const v=s.versions.find(v=>v.flow_id===h.id&&v.status==='draft');
     return {id:h.id,folderId:h.source_folder_id,seq:h.seq,archived:h.archived,published:publicVersion(s.versions.find(v=>v.id===h.current_version_id)),
-      draft:v?{...draftOf(v),versionId:v.id,number:v.number}:null};
+      draft:v?{...draftOf(v),versionId:v.id,number:v.number,savedAt:h.updated_at||v.created_at}:null};
   }).filter(h=>h.draft||h.published);
   const imports:FlowImport[]=s.imports.filter(i=>validPublic(i.flow_ref.flow)).map(i=>({id:i.id,folderId:i.folder_id,flowId:i.flow_ref.flow.flowId,
     versionId:i.flow_ref.flow.versionId,flow:i.flow_ref.flow,canRepeat:s.repeatableFlows.includes(i.flow_ref.flow.flowId),undone:i.flow_ref.undone,anchor:i.anchor_date,items:i.items,pushChoice:i.push_choice,seq:i.seq,pausedAt:i.paused_at}));
