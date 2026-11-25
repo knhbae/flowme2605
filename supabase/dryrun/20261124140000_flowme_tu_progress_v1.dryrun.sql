@@ -16,10 +16,10 @@ declare bad text;
 begin
  select string_agg(e.f,', ' order by e.f) into bad from (values
   ('tu_operation_before_flow_v1',array['352461ee41da31b24e9efa37d95c603f','103ccd4a213f69227998836e89c77642','6f2fae01456b8e4040cf34d3e067c628']),
-  ('tu_progress_stage2',array['50fd01e132202e540295db9177391c84','a5f63afc6568809c47700fb0353f6918','ead574f1ba86d2923996d5dcc048a8bf']),
+  ('tu_progress_stage2',array['50fd01e132202e540295db9177391c84','4e7eb906627344da5811bbdfcf607283','ead574f1ba86d2923996d5dcc048a8bf']),
   ('tu_move_effect_internal_v1',array['208b4f773c96a7c22f9d62ee129cf6fc','285c46ba42cb0c994e3017beaa6d1311']),
   ('tu_value_internal_v1',array['820de9b30fe120d349663a63629dc32a','982f974ea195e1c25e50c1b8a69f5b44']),
-  ('tu_dispatch_stage3',array['d0fe79034f29189a0e99c971e18333ff','a5966c29e14565907e7426accc08bad8','84cc2f9dfe290bda05dd1f88ef12b73e']),
+  ('tu_dispatch_stage3',array['d0fe79034f29189a0e99c971e18333ff','b78f947f53664d7c034601702c9ff7ff','84cc2f9dfe290bda05dd1f88ef12b73e']),
   ('tu_repeat_valid_stage3',array['39852e01ba7824a9d24a28b43427f956','5d463276ef67768c51de5f43564d0bd8']),
   ('tu_write_stage3',array['65012035b64b5eb5ccc940ed4ba1c1f1','4d0b20b51a33b6ef37cab80fd62402bf']),
   ('tu_backup_document_v1',array['9649a1d573b598a1242360368fe1bc43','39003259cba544674366f5e08a8c9cdc','3cfdef31d9cffcc265969ae03cea1fb9']),
@@ -139,10 +139,14 @@ create or replace function flowme_private.tu_day_record_version_v1()
 returns trigger language plpgsql volatile security invoker set search_path = ''
 as $version$
 begin
+  -- r10 (Neon r6f P1): a write that puts the row back (an undo; ext.version names this very write) keeps the versions it was
+  -- given, recVer as before the undone command or none (then the row reads the version the undo put back).
+  if (NEW.ext#>>'{version,row}')::bigint=NEW.seq then return NEW; end if;
   if coalesce(NEW.ext ? 'recVer',false) and NEW.ext->'recVer' is distinct from OLD.ext->'recVer' then return NEW; end if;
   NEW.ext:=coalesce(NEW.ext,'{}'::jsonb)||pg_catalog.jsonb_build_object('recVer',
     case when (NEW.percent,NEW.amount,NEW.started_at,NEW.done_kind) is distinct from (OLD.percent,OLD.amount,OLD.started_at,OLD.done_kind)
-      then NEW.seq else coalesce((OLD.ext->>'recVer')::bigint,OLD.seq) end);
+      then NEW.seq else coalesce((OLD.ext->>'recVer')::bigint,
+        case when (OLD.ext#>>'{version,row}')::bigint=OLD.seq then (OLD.ext#>>'{version,s}')::bigint else OLD.seq end) end);
   return NEW;
 end;
 $version$;
@@ -152,16 +156,21 @@ create or replace trigger tu_day_record_version_v1 before update on flowme_priva
 -- 기록 종류 v3 r9 (Neon r6e P2-2, 총괄 11/25): a round's record version, ext.recVer (model/version.ts
 -- withOccurrenceRecordVersion), the day rows' rule: a write of its record fields (status, percent, ending, number, timer,
 -- checked items, deletion) sets it to the round's seq; any other write (a memo) carries it — a round without one gets its seq,
--- the version it had; a write that sets recVer itself keeps it. An insert keeps what it is given (the operator restore).
+-- the version it had; a write that sets recVer itself keeps it, an undo keeps what it puts back. An insert keeps what it is
+-- given (the operator restore); a round the app makes gets its record version in tu_dispatch_stage3's write loop (r10).
 create or replace function flowme_private.tu_occ_record_version_v1()
 returns trigger language plpgsql volatile security invoker set search_path = ''
 as $version$
 begin
+  -- r10 (Neon r6f P1): a write that puts the row back (an undo; ext.version names this very write) keeps the versions it was
+  -- given, recVer as before the undone command or none (then the row reads the version the undo put back).
+  if (NEW.ext#>>'{version,row}')::bigint=NEW.seq then return NEW; end if;
   if coalesce(NEW.ext ? 'recVer',false) and NEW.ext->'recVer' is distinct from OLD.ext->'recVer' then return NEW; end if;
   NEW.ext:=coalesce(NEW.ext,'{}'::jsonb)||pg_catalog.jsonb_build_object('recVer',
     case when (NEW.status,NEW.percent,NEW.done_on,NEW.done_kind,NEW.amount,NEW.started_at,NEW.done_item_ids,NEW.deleted_at)
       is distinct from (OLD.status,OLD.percent,OLD.done_on,OLD.done_kind,OLD.amount,OLD.started_at,OLD.done_item_ids,OLD.deleted_at)
-      then NEW.seq else coalesce((OLD.ext->>'recVer')::bigint,OLD.seq) end);
+      then NEW.seq else coalesce((OLD.ext->>'recVer')::bigint,
+        case when (OLD.ext#>>'{version,row}')::bigint=OLD.seq then (OLD.ext#>>'{version,s}')::bigint else OLD.seq end) end);
   return NEW;
 end;
 $version$;
@@ -305,8 +314,8 @@ as $progress$
 -- r7 (Neon audit of every record writer): a day row's record version is ext.recVer, written only by record writes (this
 -- function); a move keeps it, and keeps the row's writer and time. The stale check reads it, so a record.put made offline
 -- before a move is not turned away by the move. A timer start or stop never reopens a done task.
--- r8 (Codex r6d P1-3): a record.put that revives the task (or its deleted ancestors) keeps how each was (deleted_at,
--- delete_batch, folder) in its effect; its undo deletes them again, as they were.
+-- r10 (총괄 11/25, Neon r6f): a record.put that revived a deleted task (or its ancestors) is not undone: its undo is kept-other
+-- and the task stays live; deleting it again is the user's own step.
 declare
   actor uuid:=auth.uid(); tid text:=op->>'id'; n bigint:=(mark->>'s')::bigint;
   day_key date; pct integer; now_ms bigint:=(mark->>'t')::bigint;
@@ -322,7 +331,7 @@ declare
   prev_amount numeric; total numeric; day_change numeric; carry numeric; later_before jsonb:='[]'; b jsonb;
   r_day date; r_amount numeric; r_pct integer; r_next numeric; r_new_pct integer; r_ver bigint;
   rec_ver bigint; rec_rver bigint; t_ver bigint; w_at bigint:=now_ms; w_dev text:=mark->>'d'; w_ver jsonb; unmark boolean:=false;
-  w_rver jsonb:=pg_catalog.to_jsonb((mark->>'s')::bigint); del_rows jsonb; r_rver bigint;
+  w_rver jsonb:=pg_catalog.to_jsonb((mark->>'s')::bigint); r_rver bigint;
 begin
   if not flowme_private.tu_uint_internal_v1(op->'percent') or (op->>'percent')::numeric>100
      or op->>'day' is null or not flowme_private.tu_date_internal_v1(op->'day') then raise exception using errcode='TU001',message='shape'; end if;
@@ -361,6 +370,8 @@ begin
     if original.op_id is null or original.result not in ('applied','revived') or original.effect->>'day' is distinct from op->>'day'
        or original.effect ? 'undone_by' then raise exception using errcode='TU001',message='undo-missing'; end if;
     e:=original.effect;
+    -- A record that revived a deleted task is not undone (r10): nothing is deleted again.
+    if original.result='revived' then return '{"result":"kept-other"}'; end if;
     -- Only while nobody has changed the task's record state since the command: the task row's version is still the command's
     -- and no day row of the task has a newer one.
     -- A deleted task was changed since (the command left it live), whatever the versions say (a delete made while this
@@ -368,15 +379,6 @@ begin
     if task.deleted_at is not null or t_ver is distinct from coalesce((e->>'s')::bigint,original.seq)
        or exists(select 1 from flowme_private.tu_day_records_v1 r where r.owner_id=actor and r.task_id=tid
          and (case when (r.ext#>>'{version,row}')::bigint=r.seq then (r.ext#>>'{version,s}')::bigint else r.seq end)>coalesce((e->>'s')::bigint,original.seq)) then
-      return '{"result":"kept-other"}'; end if;
-    -- r9 (Neon r6e P1): every task the command revived (e->'del') too — still live, its version the command's, none of its
-    -- day rows newer. One of them changed since: the whole undo is skipped, nothing is put back.
-    if e ? 'del' and exists(select 1 from pg_catalog.jsonb_array_elements(e->'del') x(v)
-        left join flowme_private.tu_tasks_v1 t on t.owner_id=actor and t.id=x.v->>0
-        where x.v->>0<>tid and (t.id is null or t.deleted_at is not null
-          or coalesce((t.ext->>'recVer')::bigint,(t.groups->'done'->>'s')::bigint,t.seq) is distinct from coalesce((e->>'s')::bigint,original.seq)
-          or exists(select 1 from flowme_private.tu_day_records_v1 r where r.owner_id=actor and r.task_id=t.id
-            and (case when (r.ext#>>'{version,row}')::bigint=r.seq then (r.ext#>>'{version,s}')::bigint else r.seq end)>coalesce((e->>'s')::bigint,original.seq)))) then
       return '{"result":"kept-other"}'; end if;
     update flowme_private.tu_ops_v1 o set effect=o.effect||pg_catalog.jsonb_build_object('undone_by',op->>'opId')
       where o.owner_id=actor and o.op_id=original.op_id;
@@ -476,24 +478,12 @@ begin
       if coalesce(amt,prev_amount) is not null then pct:=greatest(0,least(100,pg_catalog.floor(coalesce(amt,prev_amount)*100/(goal->>'target')::numeric)))::integer;
       elsif v3 then pct:=0; end if;
     elsif writes_ending and v3 then pct:=(done_values->>'percent')::integer; end if;
-    select pg_catalog.jsonb_agg(pg_catalog.jsonb_build_array(t.id,t.deleted_at,t.delete_batch,t.folder_id)) into del_rows
-      from flowme_private.tu_tasks_v1 t where t.owner_id=actor and t.deleted_at is not null and t.id in (
-        with recursive chain(id,parent_id) as (
-          select x.id,x.parent_id from flowme_private.tu_tasks_v1 x where x.owner_id=actor and x.id=tid
-          union select p.id,p.parent_id from chain c join flowme_private.tu_tasks_v1 p on p.owner_id=actor and p.id=c.parent_id)
-        select c.id from chain c);
-    prev:=prev||case when del_rows is not null then pg_catalog.jsonb_build_object('del',del_rows) else '{}'::jsonb end;
     prev:=prev||pg_catalog.jsonb_build_object('s',n,'mark',task.groups->'done','tver',t_ver)
       ||case when rec.task_id is not null then pg_catalog.jsonb_build_object('at',rec.at_ms,'dev',rec.device_id,'ver',rec_ver,'rver',rec_rver) else '{}'::jsonb end
       ||case when pg_catalog.jsonb_array_length(later_before)>0 then pg_catalog.jsonb_build_object('later',later_before) else '{}'::jsonb end;
   end if;
   revived:=flowme_private.tu_revive_internal_v1(tid,n);
   perform flowme_private.tu_write_internal_v1(tid,done_values,case when unmark then '{}'::jsonb else pg_catalog.jsonb_build_object('done',done_mark) end,n);
-  -- What the command revived goes back to deleted, as it was (r8).
-  if op ? 'undoOf' and e ? 'del' then
-    update flowme_private.tu_tasks_v1 t set deleted_at=(x.v->>1)::timestamptz,delete_batch=x.v->>2,folder_id=x.v->>3,seq=n,updated_at=pg_catalog.now()
-      from pg_catalog.jsonb_array_elements(e->'del') x(v) where t.owner_id=actor and t.id=x.v->>0;
-  end if;
   -- An undo puts back the task's record version before its command (tu_record_version_v1 keeps a recVer set this way), and a
   -- task that had no done mark has none again.
   if op ? 'undoOf' and (unmark or e ? 'tver') then
@@ -938,6 +928,14 @@ begin
     if entry->>'kind'='occurrence' then
       row_data:=jsonb_set(row_data,'{ext}',(coalesce(row_data->'ext','{}'::jsonb)-'version')
         ||case when entry ? 'ver' then jsonb_build_object('version',jsonb_build_object('s',entry->'ver','row',n)) else '{}'::jsonb end);
+      -- r10 (Neon r6f P2-1): a round this write makes starts at record version 0 unless it holds a record, then its seq (an
+      -- insert trigger would change the rows the operator restore puts back).
+      if old is null and not coalesce((row_data->'ext') ? 'recVer',false) then
+        row_data:=jsonb_set(row_data,'{ext,recVer}',to_jsonb(case when coalesce(row_data->>'status','open')<>'open'
+          or coalesce((row_data->>'percent')::numeric,0)<>0 or row_data->>'amount' is not null or row_data->>'started_at' is not null
+          or row_data->>'done_kind' is not null or row_data->>'done_on' is not null
+          or jsonb_array_length(coalesce(row_data->'done_item_ids','[]'::jsonb))>0 then n else 0 end));
+      end if;
     end if;
     perform flowme_private.tu_write_stage3(entry->>'kind',row_data);
     fresh_row:=flowme_private.tu_read_stage3(entry->>'kind',entry->>'key');

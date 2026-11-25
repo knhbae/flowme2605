@@ -10,7 +10,8 @@ import type { TuBatch, TuOpResult, TuRejectReason } from '../model/ops';
 import type { TuConflict, TuDayRecord, TuFolder, TuJsonObject, TuRows, TuTask } from '../model/types';
 import type { TuApplyResult, TuLookupResult, TuOpenResult, TuOpenValue, TuPullResult, TuPullValue, TuRequest } from '../model/wire';
 import type { TuServerOp } from './validate-batch';
-import { withDayRecordVersion, withOccurrenceRecordVersion, withRecordVersion } from '../model/version';
+import { newOccurrenceRecordVersion, withDayRecordVersion, withOccurrenceRecordVersion, withRecordVersion } from '../model/version';
+import { sameValue } from '../model/goal';
 
 type Receipt = {
   flowOutcome?:FlowOutcome; manualBefore?:boolean;
@@ -91,7 +92,7 @@ function operation(a: Account, op: TuServerOp, batch: TuBatch<TuServerOp>, now: 
       getResolution:id=>{const p=a.ops.get(id);return p?.resolutionEffect?{effect:p.resolutionEffect,undone:p.undone}:undefined;},
       getProgress:id=>{
         const r=a.ops.get(id);
-        return r?.progressEffect && r.device ? {id:r.entity,device:r.device,effect:r.progressEffect,undone:r.undone,seq:r.seq}:undefined;
+        return r?.progressEffect && r.device ? {id:r.entity,device:r.device,effect:r.progressEffect,undone:r.undone,seq:r.seq,result:r.answer.result}:undefined;
       },
       getMove: id => {
         const r = a.ops.get(id);
@@ -114,11 +115,16 @@ function operation(a: Account, op: TuServerOp, batch: TuBatch<TuServerOp>, now: 
     const seq=i===0 && !decision.row?a.seq:++a.seq;
     const ext=(change.row as {ext?:TuJsonObject}).ext,version=ext?.version as {s:number;row:number}|undefined;
     const row=version && version.row===change.row.seq && seq!==change.row.seq?{...change.row,ext:{...ext,version:{...version,row:seq}}}:change.row;
-    // 기록 종류 v3 r9: a round's record version moves or carries as a day row's does (the SQL trigger does the same).
-    const k=s3Key(change.kind,change.key),stored={...row,seq} as typeof row;
-    a.s3.set(k,change.kind==='occurrence'?withOccurrenceRecordVersion(a.s3.get(k) as never,stored as never):stored);
-    // The undo reads the row as stored (its seq tells whether anything wrote it since).
+    // 기록 종류 v3 r9–r10: a round's record version moves or carries as a day row's does (the SQL trigger does the same); a new
+    // round starts at 0 or its seq (SQL: the write loop); an undo keeps what it puts back.
+    const k=s3Key(change.kind,change.key),stored={...row,seq} as typeof row,prev=a.s3.get(k);
+    const final=change.kind!=='occurrence'?stored:prev?withOccurrenceRecordVersion(prev as never,stored as never):newOccurrenceRecordVersion(stored as never);
+    a.s3.set(k,final);
+    // The undo reads the row as stored (its seq tells whether anything wrote it since). A round's receipt keeps its ext as it
+    // was when this write changed it — the record version included (r10, Neon r6f P1; SQL compares the row as written).
     const entry=decision.s3Effect?.entries[i];if(entry)entry.after={...entry.after,seq};
+    if(change.kind==='occurrence' && prev && entry?.before && !Object.hasOwn(entry.before,'ext')
+      && !sameValue((prev as {ext?:unknown}).ext??null,(final as {ext?:unknown}).ext??null))entry.before={...entry.before,ext:(prev as {ext?:TuJsonObject}).ext} as typeof entry.before;
   }
   // 기록 종류 v3 r6: every task write moves or carries its record version (model/version.ts; the SQL trigger does the same).
   const putTask=(row:TuTask)=>a.tasks.set(row.id,withRecordVersion(a.tasks.get(row.id),row));
