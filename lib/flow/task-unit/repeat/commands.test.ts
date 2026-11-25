@@ -178,3 +178,21 @@ test('Codex int-g P1: a task made a repeat, an edit from a round on, and a moved
     const kid=s.getTasks().find(t=>t.parent_id===moved.id);assert.equal(kid,undefined);
   });
 });
+test('Neon audit P1-6 (r7): moving a goal round with a number out and undoing it puts the round back and removes the task',async()=>{
+  await fixture(async s=>{
+    const goal={target:8,unit:'잔'},task=newTaskId();
+    await s.commitOps([{kind:'task.put',id:task,opId:newOpId(),at:clock,row:{title:'물',sort_key:'A',do_unit:'day',do_date:today}},
+      {kind:'task.set',id:task,opId:newOpId(),at:clock,base:0,group:'extra',value:{own_values:{goal}}}]);await settle(s);
+    await createFromLine(s,task,draftFromLine(s,task,'물',place,today));await settle(s);
+    const r=s.getRepeats()[0];
+    await s.commitOps([{kind:'occ.put',id:r.id,opId:newOpId(),at:clock,base:0,day:today,value:{status:'done',done_on:today,done_kind:'partial'},add:3}]);await settle(s);
+    await detachOccurrence(s,s.getRepeats().find(x=>x.id===r.id)!,today,{do_unit:'day',do_date:date3,do_time:null});await settle(s);
+    const moved=s.getTask(occurrenceOf(s,r.id,today)!.detached_task_id!)!;
+    assert.deepEqual([moved.status,s.getDayRecords(moved.id).find(x=>!x.deleted_at)?.amount],['done',3]);
+    // The undo deletes the task it made (no record or check undo on it, which the server would count as later writes).
+    await s.undo();await settle(s);
+    assert.ok(s.getTask(moved.id)?.deleted_at,'the moved task goes');
+    const back=occurrenceOf(s,r.id,today)!;
+    assert.deepEqual([back.status,back.amount,back.done_kind,back.detached_task_id],['done',3,'partial',null],'the round as it was');
+  });
+});

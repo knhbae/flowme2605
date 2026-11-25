@@ -114,10 +114,11 @@ function moveRecord(row: TuTask, op: TuMoveOp, mark: TuMark, stamp: string, ctx:
   effect.postponed = true;
   effect.record_prev = old ?? null;
   const end = periodEnd(row.do_unit, row.do_date)!;
-  return { percent: null, memo: null, do_time: null, done_subtask_ids: null, source: 'user', ext: {}, created_at: stamp,
-    ...old, task_id: row.id, day: row.do_date, moved_to: op.to.do_date, moved_unit: op.to.do_unit,
-    late_days: end < op.today ? daysBetween(end, op.today) : null, at_ms: mark.t, device_id: mark.d,
-    deleted_at: null, seq: mark.s, updated_at: stamp };
+  // 기록 종류 v3 r7 (Neon audit P2-4): a move is no record write — the day row keeps its writer, time and record version (a row
+  // the move makes has record version 0), so a record.put made offline before it is not turned away by it.
+  return { percent: null, memo: null, do_time: null, done_subtask_ids: null, source: 'user', ext: { recVer: 0 }, created_at: stamp,
+    at_ms: mark.t, device_id: mark.d, ...old, task_id: row.id, day: row.do_date, moved_to: op.to.do_date, moved_unit: op.to.do_unit,
+    late_days: end < op.today ? daysBetween(end, op.today) : null, deleted_at: null, seq: mark.s, updated_at: stamp };
 }
 /** For resolve, row is the conflict's entity and openConflict may be a resolved conflict (idempotent noop).
  * For folder.put, the row argument is unused; getFolder checks for an existing ID.
@@ -259,7 +260,8 @@ export function decide(row: TuTask | undefined | null, op: TuOp, deviceId: strin
         const independent=record.percent!==null||record.memo!==null||record.do_time!==null||record.done_subtask_ids!==null||
           record.amount!=null||record.started_at!=null||record.done_kind!=null;
         decision.record={...record,moved_to:before?.moved_to??null,moved_unit:before?.moved_unit??null,late_days:before?.late_days??null,
-          deleted_at:(!before||before.deleted_at)&&!independent?stamp:null,...update};
+          // A row someone deleted since stays deleted (Neon audit P2-3): the move undo puts back only the placement.
+          deleted_at:(!before||before.deleted_at)&&!independent?stamp:record.deleted_at,...update};
       }
     }
     return decision;

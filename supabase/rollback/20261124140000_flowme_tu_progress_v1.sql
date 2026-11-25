@@ -22,10 +22,10 @@ declare bad text;
 begin
  select string_agg(e.f,', ' order by e.f) into bad from (values
   ('tu_operation_before_flow_v1',array['352461ee41da31b24e9efa37d95c603f','f4a4a6364df4bb82d500c18117a76112']),
-  ('tu_progress_stage2',array['50fd01e132202e540295db9177391c84','750fcee57f574c0b335d60f2845c1d29','ead574f1ba86d2923996d5dcc048a8bf']),
-  ('tu_move_effect_internal_v1',array['208b4f773c96a7c22f9d62ee129cf6fc','30361c659ee42dd23705e12280594a1a']),
+  ('tu_progress_stage2',array['50fd01e132202e540295db9177391c84','770d37d9766c0346245491d48dffe560','ead574f1ba86d2923996d5dcc048a8bf']),
+  ('tu_move_effect_internal_v1',array['208b4f773c96a7c22f9d62ee129cf6fc','285c46ba42cb0c994e3017beaa6d1311']),
   ('tu_value_internal_v1',array['820de9b30fe120d349663a63629dc32a','982f974ea195e1c25e50c1b8a69f5b44']),
-  ('tu_dispatch_stage3',array['d0fe79034f29189a0e99c971e18333ff','68d76cea2cab875961a164d4a5c25f6f','84cc2f9dfe290bda05dd1f88ef12b73e']),
+  ('tu_dispatch_stage3',array['d0fe79034f29189a0e99c971e18333ff','d13529bfa45f41fb58ca88625b15731b','84cc2f9dfe290bda05dd1f88ef12b73e']),
   ('tu_repeat_valid_stage3',array['39852e01ba7824a9d24a28b43427f956','5d463276ef67768c51de5f43564d0bd8']),
   ('tu_write_stage3',array['65012035b64b5eb5ccc940ed4ba1c1f1','4d0b20b51a33b6ef37cab80fd62402bf']),
   ('tu_backup_document_v1',array['9649a1d573b598a1242360368fe1bc43','39003259cba544674366f5e08a8c9cdc','3cfdef31d9cffcc265969ae03cea1fb9']),

@@ -4,7 +4,7 @@ import { addAmount, goalPercent, meetsGoal, timerCap, type TuDoneKind } from './
 import type { TuRecordOp } from './ops';
 import { readGoal } from './task-extra';
 import type { TuDayRecord, TuGroupValues, TuMark, TuTask } from './types';
-import { rowVersion, taskVersion, withVersion, withoutVersion } from './version';
+import { recordVersion, rowVersion, taskVersion, withVersion, withoutVersion } from './version';
 
 /**
  * What an undo puts back (기록 종류 v3; Codex int-g r4, 총괄 11/25): the task's record state exactly as the command found it —
@@ -32,7 +32,7 @@ import { rowVersion, taskVersion, withVersion, withoutVersion } from './version'
  */
 export type ProgressEffect={day:string;done:TuGroupValues['done'];percent:number|null;hadRecord:boolean;
   amount?:number|null;startedAt?:string|null;doneKind?:TuDoneKind|null;s?:number;mark?:TuMark|null;
-  at?:number|null;dev?:string|null;ver?:number;tver?:number;later?:[string,number|null,number|null,number][]};
+  at?:number|null;dev?:string|null;ver?:number;rver?:number;tver?:number;later?:[string,number|null,number|null,number][]};
 
 const progressFields=(op:TuRecordOp)=>op.amount!==undefined||op.add!==undefined||op.started!==undefined||op.end!==undefined;
 const round2=(x:number)=>Math.round(x*100)/100;
@@ -44,7 +44,7 @@ export function decideProgress(task:TuTask, op:TuRecordOp, mark:TuMark, stamp:st
   const prior=op.undoOf ? ctx.getProgress?.(op.undoOf) : undefined;
   const additive=op.add!==undefined && op.amount===undefined;
   const stale=!!((current && current.s>op.base && current.d!==mark.d && current.t>mark.t) ||
-     (old && !old.deleted_at && rowVersion(old)>op.base && old.device_id!==mark.d && (old.at_ms??0)>mark.t));
+     (old && !old.deleted_at && recordVersion(old)>op.base && old.device_id!==mark.d && (old.at_ms??0)>mark.t));
   // An add lands on whatever the task holds now; with a newer change elsewhere that change keeps its ending (every field of a
   // command applies, the add always).
   if(stale && !additive && !op.undoOf)return {result:'kept-other'};
@@ -66,7 +66,10 @@ export function decideProgress(task:TuTask, op:TuRecordOp, mark:TuMark, stamp:st
     // The record's writer and version as the command found them (effects from before Neon's review have none).
     if(e.ver!==undefined){record.at_ms=e.at??null;record.device_id=e.dev??null;record.ext=withVersion(record.ext,e.ver,mark.s);}
     else record.ext=withoutVersion(record.ext);
-    if(!e.hadRecord && !record.moved_unit && record.memo===null && record.do_time===null && record.done_subtask_ids===null){
+    // The record version too (r7): back to the command's before, or this undo's own for an effect that has none.
+    record.ext={...record.ext,recVer:e.rver??mark.s};
+    if(!e.hadRecord && !record.moved_unit && record.memo===null && record.do_time===null && record.done_subtask_ids===null &&
+       record.amount==null && record.started_at==null && record.done_kind==null){
       record.deleted_at=stamp;
       // A day row the command made goes with version 0 ("none"), so the command before it can still be undone.
       if(e.s!==undefined && e.ver===undefined)record.ext=withVersion(record.ext,0,mark.s);
@@ -123,7 +126,8 @@ export function decideProgress(task:TuTask, op:TuRecordOp, mark:TuMark, stamp:st
     let status:TuTask['status'];
     if(end==='open')status='open';
     else if(end==='full'||end==='partial')status='done';
-    else if(goal)status=meetsGoal(total,goal)?'done':wasDone && doneKind==='partial'?'done':'open';
+    // A timer start or stop never reopens it (Neon audit P1-5, 총괄 11/25); a number reaching the goal still ends it.
+    else if(goal)status=meetsGoal(total,goal)?'done':wasDone && (doneKind==='partial'||!!op.started)?'done':'open';
     // An add without such a goal leaves the ending as it is.
     else if(additive)status=task.status;
     else status=op.percent===100?'done':'open';
@@ -146,10 +150,10 @@ export function decideProgress(task:TuTask, op:TuRecordOp, mark:TuMark, stamp:st
   const progressEffect:ProgressEffect={day:op.day,done:{status:task.status,percent:task.percent,done_on:task.done_on},
     percent:old?.deleted_at?null:old?.percent??null,hadRecord:!!live,amount:live?.amount??null,startedAt:live?.started_at??null,
     doneKind:live?.done_kind??null,s:mark.s,mark:current??null,tver:taskVersion(task),
-    ...(old?{at:old.at_ms??null,dev:old.device_id??null,ver:rowVersion(old)}:{}),...(laterBefore.length?{later:laterBefore}:{})};
+    ...(old?{at:old.at_ms??null,dev:old.device_id??null,ver:rowVersion(old),rver:recordVersion(old)}:{}),...(laterBefore.length?{later:laterBefore}:{})};
   const record:TuDayRecord={moved_to:null,moved_unit:null,late_days:null,memo:null,do_time:null,done_subtask_ids:null,source:'user',ext:{},
     created_at:stamp,...old,task_id:task.id,day:op.day,percent,seq:mark.s,at_ms:mark.t,device_id:mark.d,updated_at:stamp,deleted_at:null};
-  record.ext=withoutVersion(record.ext);
+  record.ext={...withoutVersion(record.ext),recVer:mark.s};
   // Rows written by older devices keep their older shape: the new columns appear only once a number, timer or ending is used.
   if(progressFields(op)||amount!==null||startedAt!==null||doneKind!==null||(old && 'amount' in old)){record.amount=amount;record.started_at=startedAt;record.done_kind=doneKind;}
   // Every record.put writes the done group with its mark (a timer alone with the values as they are): the mark is the task's

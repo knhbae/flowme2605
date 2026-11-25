@@ -16,7 +16,7 @@ import { newBatchId, newCmdId } from '../model/ids';
 import type { TuOp } from '../model/ops';
 import { TuMemoryBackend } from './memory-backend';
 
-type Step = { key: string; dev: string; result: string; op: Record<string, unknown> };
+type Step = { key: string; dev: string; result: string; op: Record<string, unknown>; atShift?: number };
 type Scenario = { name: string; setup: string; steps: Step[]; final?: Record<string, Record<string, unknown>> };
 const spec = JSON.parse(readFileSync(join(__dirname, 'progress-r6-scenarios.json'), 'utf8')) as
   { setups: Record<string, Record<string, unknown>[]>; scenarios: Scenario[] };
@@ -27,9 +27,9 @@ const ids = (setup: string) => ({ id: (setup.startsWith('repeat') ? 'repeat' : '
   id2: 'repeat-6e000000-0000-4000-8000-000000000002', f1: 'folder-6e000000-0000-4000-8000-000000000011', f2: 'folder-6e000000-0000-4000-8000-000000000012' });
 
 /** The scenario's op with its tokens filled in (the same rules as the PostgreSQL run). */
-function fill(op: Record<string, unknown>, setup: string, base: number, at: number): TuOp {
+function fill(op: Record<string, unknown>, setup: string, base: number, at: number, base0 = base): TuOp {
   const i = ids(setup);
-  const t = JSON.stringify(op).replaceAll('"@BASE"', String(base)).replaceAll('@ID2', i.id2).replaceAll('@ID', i.id)
+  const t = JSON.stringify(op).replaceAll('"@BASE0"', String(base0)).replaceAll('"@BASE"', String(base)).replaceAll('@ID2', i.id2).replaceAll('@ID', i.id)
     .replaceAll('@F1', i.f1).replaceAll('@F2', i.f2).replaceAll('@D-1', day(-1)).replaceAll('@D0', day(0)).replaceAll('@D1', day(1))
     .replace(/@OP:([a-z0-9]+)/g, 'op-r6-$1');
   return { ...(JSON.parse(t) as Record<string, unknown>), at } as TuOp;
@@ -48,9 +48,9 @@ function brief(db: TuMemoryBackend, setup: string) {
 }
 function runMemory(sc: Scenario) {
   const db = new TuMemoryBackend([owner], () => NOW);
-  let n = 0;
-  const send = (op: Record<string, unknown>, dev: string) => {
-    const filled = fill(op, sc.setup, db.flowSnapshot(owner).cursor, NOW - 600000 + (n++) * 1000);
+  let n = 0, base0 = 0;
+  const send = (op: Record<string, unknown>, dev: string, shift = 0) => {
+    const filled = fill(op, sc.setup, db.flowSnapshot(owner).cursor, NOW - 600000 + (n++) * 1000 + shift, base0);
     const reply = db.handle(owner, { kind: 'apply', batch: { schema: 'flowme-tu-batch/1', epoch: 1, cursor: db.flowSnapshot(owner).cursor,
       batchId: newBatchId(), deviceId: 'device-' + dev, commands: [{ cmdId: newCmdId(), ops: [{ ...filled, opId: (filled as { opId?: string }).opId ?? 'op-r6-setup-' + n }] }] } });
     assert.ok(reply.ok && reply.value && 'results' in reply.value, JSON.stringify(reply));
@@ -58,7 +58,8 @@ function runMemory(sc: Scenario) {
     return r.result + (r.reason ? ':' + r.reason : '');
   };
   for (const op of spec.setups[sc.setup]) assert.equal(send(op, 'S'), 'applied', sc.name + ': setup ' + JSON.stringify(op));
-  return { db, steps: sc.steps.map((st) => ({ key: st.key, result: send({ ...st.op, opId: 'op-r6-' + st.key }, st.dev), brief: brief(db, sc.setup) })) };
+  base0 = db.flowSnapshot(owner).cursor;
+  return { db, steps: sc.steps.map((st) => ({ key: st.key, result: send({ ...st.op, opId: 'op-r6-' + st.key }, st.dev, st.atShift ?? 0), brief: brief(db, sc.setup) })) };
 }
 
 const dump: Record<string, unknown> = {};
