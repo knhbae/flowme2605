@@ -16,7 +16,7 @@ import d4 from './TodayD4.module.css';
 import styles from './TuToday.module.css';
 
 export type BlockOptions = {
-  heading?: string; folderId?:string|null; showBlank?:boolean; flat?:boolean; showGroupMove?:boolean;
+  heading?: string; folderId?:string|null; doTime?:string|null; showBlank?:boolean; flat?:boolean; showGroupMove?:boolean;
   before?:React.ReactNode;children?:React.ReactNode;
   /** today-v4 D: a row after the folder groups, above the write line (today's folded "반복 N"). */
   tail?:React.ReactNode; history?:readonly {title:string;record:TuDayRecord}[];
@@ -37,7 +37,7 @@ type Props = BlockOptions & {
   folderMove?:(folder:{id:string;title:string},ids:readonly string[],day:string|null)=>void;
 };
 export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId, onMemoClose, editing, heldIds,
-  conflicts, showHeld, choose, heading, folderId:scope=null, showBlank=true, flat=false, showGroupMove=false, flowHead,flowFolders,flowRepeats,moveGroup,before,children,v4,createDone,folderMove,tail}: Props) {
+  conflicts, showHeld, choose, heading, folderId:scope=null, doTime=null, showBlank=true, flat=false, showGroupMove=false, flowHead,flowFolders,flowRepeats,moveGroup,before,children,v4,createDone,folderMove,tail}: Props) {
   const flows=useFlows(),run=scope&&flows?.imports.find(i=>i.folderId===scope&&!i.undone);
   // today-v4 (V11-1): the due date is the row's own status there, so it is not repeated under the row.
   const preview=usePreview();
@@ -91,7 +91,8 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
     </div>;
   }
   function group(lines: TuTaskLine[], folderId: string|null, beforeBlank?: React.ReactNode, blank=showBlank) {
-    const place = {do_unit:unit,do_date:date, folder_id:folderId, parent_id:null};
+    const base = {do_unit:unit,do_date:date, folder_id:folderId, parent_id:null};
+    const place = unit==='day' && doTime ? {...base, do_time:doTime} : base;
     const roots: string[] = [];
     const children = new Map<string,string[]>();
     for (const {task,depth} of lines) {
@@ -103,10 +104,10 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
     }
     return <div data-tu-place="" data-tu-unit={unit} data-tu-date={date??''} data-tu-folder-id={folderId??''} data-tu-parent-id="">
       <TuLineList {...common} ids={roots} place={place} showBlank={blank} createDone={createDone}
-      beforeBlank={beforeBlank} onEditing={id => editing(id, place)} renderAfter={id => {
+      beforeBlank={beforeBlank} onEditing={id => editing(id, base)} renderAfter={id => {
         const childIds = children.get(id) ?? [];
         const adding = menuBlock===instance && childOf===id;
-        const childPlace = {...place, parent_id:id};
+        const childPlace = {...base, parent_id:id};
         return <>{notice(id)}
           {(childIds.length > 0 || adding) && <div className={styles.children} data-tu-place="" data-tu-unit={unit} data-tu-date={date??''} data-tu-folder-id={folderId??''} data-tu-parent-id={id}>
             <TuLineList {...common} ids={childIds} place={childPlace} showBlank={adding} focusBlank={adding}
