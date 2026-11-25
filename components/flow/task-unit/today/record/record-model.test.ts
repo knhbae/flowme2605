@@ -38,6 +38,14 @@ test('what the person does becomes record.put / occ.put / task.set extra the wir
   assert.equal(reopen.end, 'open');
   const start = taskRecordOp(water, 4, '2026-11-24', view, { kind: 'timer-start', at: '2026-11-24T03:00:00.000Z' }) as Record<string, unknown>;
   assert.deepEqual(start.started, { from: null, to: '2026-11-24T03:00:00.000Z' });
+  // Codex r5b: a timer start sends the timer and the percent the task already has, never a percent of its own.
+  const doneWater = task({ goal: { target: 8, unit: '잔' } }, { status: 'done', percent: 100 });
+  const doneStart = taskRecordOp(doneWater, 4, '2026-11-24', taskView(doneWater, [], '2026-11-24'), { kind: 'timer-start', at: '2026-11-24T03:00:00.000Z' }) as Record<string, unknown>;
+  assert.deepEqual([doneStart.percent, doneStart.end, doneStart.amount, doneStart.add], [100, undefined, undefined, undefined]);
+  const roundStart = occurrenceRecordOp(repeat, { seq: 2, amount: null, status: 'done', percent: 100 } as unknown as TuOccurrence, '2026-11-24',
+    occurrenceView(repeat, { amount: null, status: 'done', percent: 100 } as unknown as TuOccurrence, 'day'), { kind: 'timer-start', at: '2026-11-24T03:00:00.000Z' }) as Record<string, unknown>;
+  assert.deepEqual(roundStart.value, { started_at: '2026-11-24T03:00:00.000Z' }, 'a round\'s timer start sends the timer alone (no percent, no ending)');
+  assert.ok(isTuOp(doneStart as never) && isTuOp(roundStart as never));
   const walkTask = task({ goal: { target: 30, unit: '분' } });
   const walk = taskView(walkTask, [record('2026-11-24', 10, '2026-11-24T03:00:00.000Z')], '2026-11-24');
   const stop = taskRecordOp(walkTask, 4, '2026-11-24', walk, { kind: 'timer-stop', from: '2026-11-24T03:00:00.000Z', at: '2026-11-24T03:25:00.000Z' }) as Record<string, unknown>;
