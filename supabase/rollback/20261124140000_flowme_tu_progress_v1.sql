@@ -1,7 +1,9 @@
--- Undo 20261124140000_flowme_tu_progress_v1: seven functions get their deployed bodies back verbatim (from the migrations named in the
+-- Undo 20261124140000_flowme_tu_progress_v1: six functions get their deployed bodies back verbatim (from the migrations named in the
 -- migration header). tu_progress_stage2 and tu_dispatch_stage3 get theirs with one refusal added: an undo of a receipt this
 -- migration wrote (a record.put effect with s, a stage3 effect with v3) is refused (undo-missing) and changes nothing, since
--- the deployed bodies cannot put its new fields back (Neon review of 17819716, P1-4). The three that send rows to the app
+-- the deployed bodies cannot put its new fields back (Neon review of 17819716, P1-4). tu_operation_before_flow_v1 gets its
+-- deployed body refusing every undo while rolled back (Codex r6d); the re-apply voids the receipts issued before it.
+-- The three that send rows to the app
 -- (tu_page_internal_v1, tu_migration_rows_v1, tu_flow_read_v1) get
 -- their deployed bodies with amount/started_at/done_kind/goal always removed: the new columns stay (nullable, kept for a
 -- re-apply) and the older app checks row keys exactly. The helper functions go. Recorded numbers stay in the columns, unread.
@@ -21,11 +23,11 @@ do $base$
 declare bad text;
 begin
  select string_agg(e.f,', ' order by e.f) into bad from (values
-  ('tu_operation_before_flow_v1',array['352461ee41da31b24e9efa37d95c603f','f4a4a6364df4bb82d500c18117a76112']),
-  ('tu_progress_stage2',array['50fd01e132202e540295db9177391c84','770d37d9766c0346245491d48dffe560','ead574f1ba86d2923996d5dcc048a8bf']),
+  ('tu_operation_before_flow_v1',array['352461ee41da31b24e9efa37d95c603f','103ccd4a213f69227998836e89c77642','6f2fae01456b8e4040cf34d3e067c628']),
+  ('tu_progress_stage2',array['50fd01e132202e540295db9177391c84','8de1fae55129c4a24fc4b2201ee32bbe','ead574f1ba86d2923996d5dcc048a8bf']),
   ('tu_move_effect_internal_v1',array['208b4f773c96a7c22f9d62ee129cf6fc','285c46ba42cb0c994e3017beaa6d1311']),
   ('tu_value_internal_v1',array['820de9b30fe120d349663a63629dc32a','982f974ea195e1c25e50c1b8a69f5b44']),
-  ('tu_dispatch_stage3',array['d0fe79034f29189a0e99c971e18333ff','d13529bfa45f41fb58ca88625b15731b','84cc2f9dfe290bda05dd1f88ef12b73e']),
+  ('tu_dispatch_stage3',array['d0fe79034f29189a0e99c971e18333ff','8bf68271b8765f7cd51289fbc17516d1','84cc2f9dfe290bda05dd1f88ef12b73e']),
   ('tu_repeat_valid_stage3',array['39852e01ba7824a9d24a28b43427f956','5d463276ef67768c51de5f43564d0bd8']),
   ('tu_write_stage3',array['65012035b64b5eb5ccc940ed4ba1c1f1','4d0b20b51a33b6ef37cab80fd62402bf']),
   ('tu_backup_document_v1',array['9649a1d573b598a1242360368fe1bc43','39003259cba544674366f5e08a8c9cdc','3cfdef31d9cffcc265969ae03cea1fb9']),
@@ -51,6 +53,9 @@ declare
   task flowme_private.tu_tasks_v1%rowtype;
   new_seq bigint := (mark->>'s')::bigint;
 begin
+  -- 20261124140000 rollback (Codex r6d, 총괄 11/25): while rolled back every undo is refused and changes nothing; the re-apply
+  -- voids the receipts issued before it.
+  if op ? 'undoOf' then raise exception using errcode='TU001',message='undo-missing'; end if;
   if kind_name in ('repeat.put','repeat.stop','repeat.split','repeat.delete','repeat.restore','occ.put','memo.put','memo.set','memo.delete','memo.restore','settings.set','stage3.undo','trash.purge') then
     return flowme_private.tu_dispatch_stage3(op,mark);
   end if;
@@ -901,6 +906,9 @@ drop function if exists flowme_private.tu_amount_valid_v1(jsonb);
 drop function if exists flowme_private.tu_amount_delta_valid_v1(jsonb);
 drop trigger if exists tu_record_version_v1 on flowme_private.tu_tasks_v1;
 drop function if exists flowme_private.tu_record_version_v1();
+drop trigger if exists tu_day_record_version_v1 on flowme_private.tu_day_records_v1;
+drop function if exists flowme_private.tu_day_record_version_v1();
+drop function if exists flowme_private.tu_undo_floor_v1();
 drop function if exists flowme_private.tu_stamp_valid_v1(jsonb);
 drop function if exists flowme_private.tu_quiet_progress_v1(numeric,timestamptz,text);
 drop function if exists flowme_private.tu_quiet_goal_v1(jsonb);

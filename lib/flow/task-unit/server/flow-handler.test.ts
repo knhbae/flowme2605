@@ -106,7 +106,14 @@ test('stage6 import commits folder, dated roots, child, repeat and connection to
   assert.equal(before.folders.length,1);assert.equal(before.tasks.length,4);assert.equal(before.repeats.length,1);assert.equal(i.items.length,5);
   assert.equal(before.tasks.find(t=>t.parent_id===root.id)?.folder_id,null);
   assert.equal(root.memo,'공개 설명');assert.equal(root.do_date,'2026-12-07');
-  assert.equal(op(b,{kind:'task.move',id:root.id,opId:newOpId(),base:root.seq,at:stamp,today,to:{do_unit:'day',do_date:'2026-12-16',do_time:null},sort_key:'A'}).reason,'date');
+  // A plain move past an anchor='last' Flow's anchor date lands, as in SQL since 20261123190000 (owner approval; Codex r6d P2).
+  // Its undo puts the task back before the rest of this test.
+  const past=newOpId(),device=newDeviceId();
+  assert.equal(op(b,{kind:'task.move',id:root.id,opId:past,base:root.seq,at:stamp,today,to:{do_unit:'day',do_date:'2026-12-16',do_time:null},sort_key:'A'},device).result,'applied');
+  const movedRoot=db.flowSnapshot(b).tasks.find(r=>r.id===root.id)!;assert.equal(movedRoot.do_date,'2026-12-16');
+  const back=op(b,{kind:'task.move',id:root.id,opId:newOpId(),base:movedRoot.seq,at:stamp,today,to:{do_unit:'day',do_date:'2026-12-07',do_time:null},sort_key:'A',undoOf:past},device);
+  assert.equal(back.result,'applied');
+  assert.equal(db.flowSnapshot(b).tasks.find(r=>r.id===root.id)?.do_date,'2026-12-07');
   const moved=run(b,{kind:'import.move',taskId:root.id,importId:i.id,base:i.seq,day:'2026-12-14',time:'09:22',today,push:'all',remember:true});
   assert.equal(moved.clamped,3);assert.equal(db.flowSnapshot(b).tasks.find(r=>r.id===root.id)?.do_time?.slice(0,5),'09:22');
   const anchored=run(b,{kind:'import.anchor',importId:i.id,base:moved.imports[0].seq,anchor:'2026-12-25',today});assert.equal(anchored.affected,0);

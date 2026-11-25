@@ -1,5 +1,5 @@
 {
-  "about": "기록 종류 v3 r6 (Codex r5b HOLD, 총괄 11/25): for each command that changes a task's or a round's record state, A records, B runs that command, A undoes: skipped (kept-other). Run on the memory backend by progress-r6.test.ts and on PostgreSQL by the dev-A local run, which compares both step by step. Tokens: @ID task or repeat, @ID2 the repeat a split makes, @F1 @F2 folders, @Dn the day n days from the backend's today (UTC), @OP:key a step's opId, @BASE the account seq when sent, @BASE0 the account seq right after the setup (a device that has seen nothing since). A step's atShift moves its client time by that many ms (written earlier, sent later).",
+  "about": "기록 종류 v3 r6 (Codex r5b HOLD, 총괄 11/25): for each command that changes a task's or a round's record state, A records, B runs that command, A undoes: skipped (kept-other). Run on the memory backend by progress-r6.test.ts and on PostgreSQL by the dev-A local run, which compares both step by step. Tokens: @ID task or repeat, @ID2 the repeat a split makes, @F1 @F2 folders, @Dn the day n days from the backend's today (UTC), @OP:key a step's opId, @BASE the account seq when sent, @BASE0 the account seq right after the setup (a device that has seen nothing since). r8 (Codex r6d): a record that revives a task, undone at once, deletes it again; a round timer start without startedFrom lands only while none runs. @AFTER:key the account seq right after that step. A step's atShift moves its client time by that many ms (written earlier, sent later).",
   "setups": {
    "task-goal": [
     {
@@ -1556,6 +1556,239 @@
       "status": "done",
       "percent": 100,
       "kind": "full"
+     }
+    }
+   },
+   {
+    "name": "a record that revives a deleted task, undone at once: the task is deleted again (Codex r6d P1-3)",
+    "setup": "task-goal",
+    "steps": [
+     {
+      "key": "b",
+      "dev": "B",
+      "result": "applied",
+      "op": {
+       "kind": "task.delete",
+       "id": "@ID",
+       "base": "@BASE",
+       "deleteBatch": "batch-r8"
+      }
+     },
+     {
+      "key": "a",
+      "dev": "A",
+      "result": "revived",
+      "op": {
+       "kind": "record.put",
+       "id": "@ID",
+       "base": "@BASE",
+       "day": "@D0",
+       "percent": 7,
+       "amount": 4
+      }
+     },
+     {
+      "key": "u",
+      "dev": "A",
+      "result": "applied",
+      "op": {
+       "kind": "record.put",
+       "id": "@ID",
+       "base": "@BASE",
+       "day": "@D0",
+       "percent": 0,
+       "undoOf": "@OP:a"
+      }
+     }
+    ],
+    "final": {
+     "task": {
+      "deleted": true,
+      "folder": true
+     }
+    }
+   },
+   {
+    "name": "a record that revives a task from a deleted folder, undone: deleted again, back in its folder (Codex r6d P1-3)",
+    "setup": "task-goal",
+    "steps": [
+     {
+      "key": "b",
+      "dev": "B",
+      "result": "applied",
+      "op": {
+       "kind": "folder.delete",
+       "id": "@F1",
+       "base": "@BASE",
+       "withTasks": true,
+       "deleteBatch": "batch-r8f"
+      }
+     },
+     {
+      "key": "a",
+      "dev": "A",
+      "result": "revived",
+      "op": {
+       "kind": "record.put",
+       "id": "@ID",
+       "base": "@BASE",
+       "day": "@D0",
+       "percent": 7,
+       "amount": 4
+      }
+     },
+     {
+      "key": "u",
+      "dev": "A",
+      "result": "applied",
+      "op": {
+       "kind": "record.put",
+       "id": "@ID",
+       "base": "@BASE",
+       "day": "@D0",
+       "percent": 0,
+       "undoOf": "@OP:a"
+      }
+     }
+    ],
+    "final": {
+     "task": {
+      "deleted": true,
+      "folder": true
+     }
+    }
+   },
+   {
+    "name": "a round timer start without startedFrom never lands over a running one (Codex r6d P1-5)",
+    "setup": "repeat-time",
+    "steps": [
+     {
+      "key": "a",
+      "dev": "A",
+      "result": "applied",
+      "op": {
+       "kind": "occ.put",
+       "id": "@ID",
+       "base": 0,
+       "day": "@D0",
+       "value": {
+        "started_at": "@D0T00:10:00.000Z"
+       },
+       "startedFrom": null
+      }
+     },
+     {
+      "key": "b",
+      "dev": "B",
+      "result": "kept-other",
+      "op": {
+       "kind": "occ.put",
+       "id": "@ID",
+       "base": 0,
+       "day": "@D0",
+       "value": {
+        "started_at": "@D0T00:20:00.000Z"
+       }
+      }
+     },
+     {
+      "key": "c",
+      "dev": "B",
+      "result": "kept-other",
+      "op": {
+       "kind": "occ.put",
+       "id": "@ID",
+       "base": 0,
+       "day": "@D0",
+       "value": {
+        "started_at": "@D0T00:20:00.000Z"
+       },
+       "startedFrom": null
+      }
+     }
+    ],
+    "final": {
+     "round0": {
+      "started": true
+     }
+    }
+   },
+   {
+    "name": "a round timer start without startedFrom still lands while none runs (Codex r6d P1-5)",
+    "setup": "repeat-time",
+    "steps": [
+     {
+      "key": "a",
+      "dev": "A",
+      "result": "applied",
+      "op": {
+       "kind": "occ.put",
+       "id": "@ID",
+       "base": 0,
+       "day": "@D0",
+       "value": {
+        "started_at": "@D0T00:10:00.000Z"
+       }
+      }
+     }
+    ],
+    "final": {
+     "round0": {
+      "started": true
+     }
+    }
+   },
+   {
+    "name": "a reader's percent row written after the migration, another device's move, then a number written offline after seeing that row (control for Codex r6d P1-4)",
+    "setup": "task-goal",
+    "steps": [
+     {
+      "key": "r",
+      "dev": "R",
+      "result": "applied",
+      "op": {
+       "kind": "record.put",
+       "id": "@ID",
+       "base": "@BASE",
+       "day": "@D0",
+       "percent": 30
+      }
+     },
+     {
+      "key": "b",
+      "dev": "B",
+      "result": "applied",
+      "op": {
+       "kind": "task.move",
+       "id": "@ID",
+       "base": "@BASE",
+       "today": "@D0",
+       "to": {
+        "do_unit": "day",
+        "do_date": "@D1",
+        "do_time": null
+       },
+       "sort_key": "A"
+      }
+     },
+     {
+      "key": "a",
+      "dev": "A",
+      "result": "applied",
+      "op": {
+       "kind": "record.put",
+       "id": "@ID",
+       "base": "@AFTER:r",
+       "day": "@D0",
+       "percent": 12,
+       "amount": 7
+      },
+      "atShift": -3000
+     }
+    ],
+    "final": {
+     "day0": {
+      "amount": 7
      }
     }
    }

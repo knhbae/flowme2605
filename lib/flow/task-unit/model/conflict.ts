@@ -211,9 +211,14 @@ export function decide(row: TuTask | undefined | null, op: TuOp, deviceId: strin
   const current = row.deleted_at !== null ? revive(row) : row;
   const revival: Partial<TuDecision> = { ...(current !== row ? {row: current} : {}), ...(ancestors.length ? {ancestors} : {}) };
   if(op.kind==='record.put'){
+    // 기록 종류 v3 r8 (Codex r6d P1-3): a record.put that revives the task (or its deleted ancestors) keeps in its effect how each
+    // of them was, so its undo deletes them again.
+    const del:[string,string|null,string|null,string|null][]=revived && !op.undoOf
+      ? [...(row.deleted_at!==null?[row]:[]),...ancestors.map(t=>ctx.getTask?.(t.id)??t)].map(t=>[t.id,t.deleted_at,t.delete_batch,t.folder_id]) : [];
     const progress=decideProgress(current,op,mark,stamp,ctx);
     if(!progress.row)return progress;
-    return {...progress,result:revived?'revived':'applied',ancestors};
+    if(del.length && progress.progressEffect)progress.progressEffect.del=del;
+    return {...progress,result:revived?'revived':'applied',ancestors:[...ancestors,...(progress.ancestors??[])]};
   }
   if (op.kind === 'task.restore'){
     const members=descendants(row.id,ctx).filter(t=>t.deleted_at && row.delete_batch && t.delete_batch===row.delete_batch);

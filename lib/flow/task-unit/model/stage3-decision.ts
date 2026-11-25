@@ -159,6 +159,8 @@ export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisi
     // change elsewhere the add still lands and that change keeps its ending.
     const additive=op.add!==undefined;
     if(Object.hasOwn(op,'startedFrom') && (existing?.started_at??null)!==op.startedFrom)return {result:'kept-other'};
+    // A start sent without startedFrom (older screens) lands only while no timer runs (Codex r6d P1-5): never over another's.
+    if(!Object.hasOwn(op,'startedFrom') && Object.hasOwn(patch,'started_at') && patch.started_at!=null && (existing?.started_at??null)!==null)return {result:'kept-other'};
     if(existing && rowVersion(existing)>op.base && existing.device_id!==mark.d && !item && existing.at_ms>mark.t){
       if(additive){delete patch.status;delete patch.percent;delete patch.done_on;delete patch.done_kind;}
       else if(!writingText.length)return {result:'kept-other'};
