@@ -56,9 +56,25 @@ const OCCURRENCE_RECORD_FIELDS = ['status', 'percent', 'done_on', 'done_kind', '
 type Versioned = { seq: number; ext: TuJsonObject } & Record<string, unknown>;
 function carryRecordVersion<T extends Versioned>(fields: readonly string[], old: T | undefined, row: T): T {
   const same = (a: unknown, b: unknown) => sameValue(a ?? null, b ?? null);
-  if (!old || (typeof row.ext?.recVer === 'number' && !same(old.ext?.recVer, row.ext?.recVer))) return row;
+  if (!old) return row;
+  // A write that puts a row back (an undo; its ext.version names this very write) keeps the versions it was given (r10, Neon
+  // r6f P1): recVer as before the undone command, or none — then the row reads the version the undo put back.
+  const put = row.ext?.version;
+  if (put && typeof put === 'object' && !Array.isArray(put) && put.row === row.seq) return row;
+  if (typeof row.ext?.recVer === 'number' && !same(old.ext?.recVer, row.ext?.recVer)) return row;
   const changed = fields.some((k) => !same(old[k], row[k]));
-  return { ...row, ext: { ...row.ext, recVer: changed ? row.seq : typeof old.ext?.recVer === 'number' ? old.ext.recVer : old.seq } };
+  return { ...row, ext: { ...row.ext, recVer: changed ? row.seq : recordVersion(old) } };
+}
+/**
+ * A round a write makes (r10, Neon r6f P2-1): record version 0 unless it holds a record (status other than open, a percent, a
+ * number, a timer, an ending, checked items), then its seq. A round given one keeps it. (SQL: tu_dispatch_stage3's write loop.)
+ */
+export function newOccurrenceRecordVersion<T extends Versioned>(row: T): T {
+  if (typeof row.ext?.recVer === 'number') return row;
+  const items = row.done_item_ids;
+  const record = (row.status ?? 'open') !== 'open' || Number(row.percent ?? 0) !== 0 || row.amount != null || row.started_at != null
+    || row.done_kind != null || row.done_on != null || (Array.isArray(items) && items.length > 0);
+  return { ...row, ext: { ...row.ext, recVer: record ? row.seq : 0 } };
 }
 /**
  * A round as the server stores it (기록 종류 v3 r9, Neon r6e P2-2): the same rule as a day row. A write of its record fields

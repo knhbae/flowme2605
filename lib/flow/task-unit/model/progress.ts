@@ -32,8 +32,7 @@ import { recordVersion, rowVersion, taskVersion, withVersion, withoutVersion } f
  */
 export type ProgressEffect={day:string;done:TuGroupValues['done'];percent:number|null;hadRecord:boolean;
   amount?:number|null;startedAt?:string|null;doneKind?:TuDoneKind|null;s?:number;mark?:TuMark|null;
-  at?:number|null;dev?:string|null;ver?:number;rver?:number;tver?:number;later?:[string,number|null,number|null,number,number?][];
-  del?:[string,string|null,string|null,string|null][]};
+  at?:number|null;dev?:string|null;ver?:number;rver?:number;tver?:number;later?:[string,number|null,number|null,number,number?][]};
 
 const progressFields=(op:TuRecordOp)=>op.amount!==undefined||op.add!==undefined||op.started!==undefined||op.end!==undefined;
 const round2=(x:number)=>Math.round(x*100)/100;
@@ -58,10 +57,10 @@ export function decideProgress(task:TuTask, op:TuRecordOp, mark:TuMark, stamp:st
     // Only while nobody has changed the task's record state since: the done mark is still the command's. The device's own store
     // has no server seq, so it applies the undo and the server's answer settles it.
     const at=e.s??prior.seq??-1;
-    // Every row the command touched (Neon r6e P1): the task and its day rows, and every task it revived (effect.del) — each
-    // still live, its version the command's, none of its day rows newer. One changed since: the whole undo is skipped.
-    const untouched=(t:TuTask|undefined)=>!!t && !t.deleted_at && taskVersion(t)===at && !(ctx.getRecords?.(t.id)??[]).some(r=>rowVersion(r)>at);
-    if(!ctx.optimistic && (!untouched(task) || (e.del??[]).some(([id])=>id!==task.id && !untouched(ctx.getTask?.(id)))))return {result:'kept-other'};
+    // A record that revived a deleted task is not undone (r10, 총괄 11/25): the task stays live; deleting it is the user's own
+    // step. So no undo deletes anything again, and nothing it revived needs checking.
+    if(!ctx.optimistic && prior.result==='revived')return {result:'kept-other'};
+    if(!ctx.optimistic && (!!task.deleted_at || taskVersion(task)!==at || (ctx.getRecords?.(task.id)??[]).some(r=>rowVersion(r)>at)))return {result:'kept-other'};
     const laterRecords=(e.later??[]).flatMap(([day,amount,percent,ver,rver])=>{const r=ctx.getRecord?.(task.id,day);
       return r?[{...r,amount,percent,seq:mark.s,updated_at:stamp,ext:{...withVersion(r.ext,ver,mark.s),...(rver!==undefined?{recVer:rver}:{})}}]:[];});
     const record:TuDayRecord={moved_to:null,moved_unit:null,late_days:null,memo:null,do_time:null,done_subtask_ids:null,source:'user',ext:{},
@@ -82,14 +81,9 @@ export function decideProgress(task:TuTask, op:TuRecordOp, mark:TuMark, stamp:st
     // from before this migration names no mark: the undo writes its own.
     const {done:_done,...unmarked}=task.groups;
     const groups='mark' in e && !e.mark?unmarked:{...task.groups,done:e.mark??mark};
-    // A task (and ancestors) the command revived is deleted again, as it was (Codex r6d P1-3).
-    const was=new Map((e.del??[]).map(d=>[d[0],d]));
-    const own=was.get(task.id);
-    const row={...task,...e.done,deleted_at:own?own[1]:null,delete_batch:own?own[2]:null,...(own?{folder_id:own[3]}:{}),seq:mark.s,updated_at:stamp,groups,
+    const row={...task,...e.done,deleted_at:null,delete_batch:null,seq:mark.s,updated_at:stamp,groups,
       ...(e.tver!==undefined?{ext:{...task.ext,recVer:e.tver}}:{})};
-    const ancestors=[...was.values()].filter(d=>d[0]!==task.id).flatMap(([id,at,batch,folder])=>{const t=ctx.getTask?.(id);
-      return t?[{...t,deleted_at:at,delete_batch:batch,folder_id:folder,seq:mark.s,updated_at:stamp}]:[];});
-    return {result:task.deleted_at?'revived':'applied',row,record,...(laterRecords.length?{laterRecords}:{}),...(ancestors.length?{ancestors}:{}),undoneProgress:op.undoOf};
+    return {result:task.deleted_at?'revived':'applied',row,record,...(laterRecords.length?{laterRecords}:{}),undoneProgress:op.undoOf};
   }
   // A timer starts or stops only while the stored start is still what this device saw (two devices stopping it count once).
   if(op.started && (live?.started_at??null)!==op.started.from)return {result:'kept-other'};

@@ -9,6 +9,7 @@ import { TU_MEMO_LIMIT } from './limits';
 import { reopenConflict, type ResolutionEffect } from './resolution';
 import type { TuMoveOp, TuOp, TuOutcome, TuPutOp, TuRejectReason } from './ops';
 import type { TuAskGroup, TuConflict, TuConflictValue, TuDayRecord, TuFolder, TuGroup, TuGroups, TuMark, TuTask, TuWhen } from './types';
+import { recordVersion } from './version';
 import { isTuOp } from './wire';
 
 export type TuMoveEffect = {
@@ -25,7 +26,7 @@ export type TuDecisionContext = Stage3Context & {
   folders?:()=>Iterable<TuFolder>;
   tasks?:()=>Iterable<TuTask>;
   /** seq: the op's own seq (its receipt), which names it in the task's done mark when its effect has no s (before v3). */
-  getProgress?:(opId:string)=>{id:string;device:string;effect:ProgressEffect;undone?:boolean;seq?:number}|undefined;
+  getProgress?:(opId:string)=>{id:string;device:string;effect:ProgressEffect;undone?:boolean;seq?:number;result?:string}|undefined;
   getResolution?:(opId:string)=>{effect:ResolutionEffect;undone?:boolean}|undefined;
   getConflict?:(id:string)=>TuConflict|undefined;
   getOpenConflict?:(id:string,group:TuAskGroup)=>TuConflict|undefined;
@@ -120,7 +121,7 @@ function moveRecord(row: TuTask, op: TuMoveOp, mark: TuMark, stamp: string, ctx:
     at_ms: mark.t, device_id: mark.d, ...old, task_id: row.id, day: row.do_date, moved_to: op.to.do_date, moved_unit: op.to.do_unit,
     late_days: end < op.today ? daysBetween(end, op.today) : null, deleted_at: null, seq: mark.s, updated_at: stamp,
     // The row's own record version, carried (Neon r6e P2-3): one from before 20261124140000 gets the seq it had.
-    ext: old ? { ...old.ext, recVer: typeof old.ext?.recVer === 'number' ? old.ext.recVer : old.seq } : { recVer: 0 } };
+    ext: old ? { ...old.ext, recVer: recordVersion(old) } : { recVer: 0 } };
 }
 /** For resolve, row is the conflict's entity and openConflict may be a resolved conflict (idempotent noop).
  * For folder.put, the row argument is unused; getFolder checks for an existing ID.
@@ -213,15 +214,10 @@ export function decide(row: TuTask | undefined | null, op: TuOp, deviceId: strin
   const current = row.deleted_at !== null ? revive(row) : row;
   const revival: Partial<TuDecision> = { ...(current !== row ? {row: current} : {}), ...(ancestors.length ? {ancestors} : {}) };
   if(op.kind==='record.put'){
-    // 기록 종류 v3 r8 (Codex r6d P1-3): a record.put that revives the task (or its deleted ancestors) keeps in its effect how each
-    // of them was, so its undo deletes them again.
-    const del:[string,string|null,string|null,string|null][]=revived && !op.undoOf
-      ? [...(row.deleted_at!==null?[row]:[]),...ancestors.map(t=>ctx.getTask?.(t.id)??t)].map(t=>[t.id,t.deleted_at,t.delete_batch,t.folder_id]) : [];
     // An undo is decided on the task as it is (Neon r6e P2-1): a deleted task is not revived first, as in SQL.
     const progress=decideProgress(op.undoOf?row:current,op,mark,stamp,ctx);
     if(!progress.row)return progress;
-    if(del.length && progress.progressEffect)progress.progressEffect.del=del;
-    return {...progress,result:revived?'revived':'applied',ancestors:[...ancestors,...(progress.ancestors??[])]};
+    return {...progress,result:revived?'revived':'applied',ancestors};
   }
   if (op.kind === 'task.restore'){
     const members=descendants(row.id,ctx).filter(t=>t.deleted_at && row.delete_batch && t.delete_batch===row.delete_batch);
