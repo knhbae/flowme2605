@@ -88,24 +88,28 @@ export function FlowProvider({store,owner,base,transport,refresh,children,publis
     };panel?.addEventListener('keydown',key);return ()=>{panel?.removeEventListener('keydown',key);if(prev?.isConnected)prev.focus({preventScroll:true});};
   },[screen?.kind]);
   function open(next:FlowScreen){setNotice('');setLimitFolder(null);setError('');setScreen(next);void load();}
-  async function send(body:FlowCommand){
+  async function sendReply(body:FlowCommand,silentError=false){
     const control=controller.current,current=snapshot.current;
     if(!control||!current||locked.current||store.readOnly)return null;
-    locked.current=true;setBusy(true);setError('');++readCount.current;
+    locked.current=true;setBusy(true);if(!silentError)setError('');++readCount.current;
     const key=JSON.stringify([current.epoch,body]);
     if(last.current?.key!==key)last.current={key,requestId:crypto.randomUUID()};
     try{
       await refresh();
       if(control.signal.aborted)return null;
-      if(store.getHasUnsent()){setError('이 기기의 글을 먼저 저장해야 합니다. 저장 상태를 확인해 주세요.');return null;}
+      if(store.getHasUnsent()){if(!silentError)setError('이 기기의 글을 먼저 저장해야 합니다. 저장 상태를 확인해 주세요.');return {ok:false as const,reason:'unsent'};}
       const result=await transport({...body,epoch:current.epoch,requestId:last.current.requestId},control.signal);
       if(control.signal.aborted)return null;
-      if(!result.ok){setError(reason(result.reason));return null;}
+      if(!result.ok){if(!silentError)setError(reason(result.reason));return result;}
       accept(result.value);last.current=null;
       if(body.kind.startsWith('import.'))await refresh();
-      return result.value;
-    }catch{if(!control.signal.aborted)setError('연결을 확인한 뒤 다시 시도해 주세요.');return null;}
+      return result;
+    }catch{if(!control.signal.aborted&&!silentError)setError('연결을 확인한 뒤 다시 시도해 주세요.');return null;}
     finally{locked.current=false;if(!control.signal.aborted)setBusy(false);}
+  }
+  async function send(body:FlowCommand){
+    const result=await sendReply(body,false);
+    return result?.ok?result.value:null;
   }
   const call=useCallback<FlowTransport>(async(request,signal)=>{
     if(request.kind!=='list'){await refresh();if(store.getHasUnsent()||store.readOnly)throw Error('unsent');}
@@ -139,10 +143,22 @@ export function FlowProvider({store,owner,base,transport,refresh,children,publis
       await store.commitOps(ops);
       return result;
     }
-    async function saveDraft(folderId:string,draft:FlowDraft,owned?:Pick<OwnedFlow,'id'|'seq'|'draft'>){
+    async function saveDraft(folderId:string,draft:FlowDraft,owned?:Pick<OwnedFlow,'id'|'seq'|'draft'>,onError?:(reason:string)=>void){
       if(!snapshot.current)await load();
-      const target=owned??snapshot.current?.flows.find(f=>f.folderId===folderId&&f.draft);
-      return send(authorCommand(folderId,draft,target));
+      // Never substitute a newer remote draft when the caller opened without one (Codex int-i r2 P1-1).
+      if(!owned&&snapshot.current?.flows.some(f=>f.folderId===folderId&&!f.archived&&f.draft)){
+        await load();
+        onError?.('stale');
+        return null;
+      }
+      const reply=await sendReply(authorCommand(folderId,draft,owned),!!onError);
+      if(!reply)return null;
+      if(!reply.ok){
+        if(/stale|conflict|base|epoch/.test(reply.reason))await load();
+        onError?.(reply.reason);
+        return null;
+      }
+      return reply.value;
     }
     return {base,state,imports,limit,move,setFoldersVisible,openLibrary:()=>open({kind:'library'}),startDraft:(folderId:string)=>open({kind:'author-start',folderId}),
       openRun:(folderId:string,action?:'anchor'|'copy')=>open({kind:action??'run',folderId}),putPlan,saveDraft};

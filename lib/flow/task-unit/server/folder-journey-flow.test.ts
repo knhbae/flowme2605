@@ -318,3 +318,76 @@ test('기한 미루기(folder.set end_date): 적용 뒤 firstOpId로 되돌리�
     store.close();
   }
 });
+
+test('Flow 초안 A/B 동시 편집(Codex int-i r2 P1-1): B가 먼저 저장하면 A의 옛 base 저장은 stale 거부되고, 시트 재조정 시 B의 단계를 보존하고 A 편집은 내가 고친 것에 남김', async () => {
+  const clock = { ms: Date.UTC(2026, 10, 25, 1, 0, 0) };
+  const { backend, applyOp, flow } = makeEnv(clock);
+
+  const folderId = newFolderId();
+  const t1 = newTaskId();
+  const t2 = newTaskId();
+  const resInit = applyOp([
+    { kind: 'folder.put', id: folderId, opId: newOpId(), at: clock.ms, row: { title: '회사 일', sort_key: 'a0' } },
+    { kind: 'task.put', id: t1, opId: newOpId(), at: clock.ms, row: { title: '첫째 단계', folder_id: folderId, parent_id: null, do_unit: 'day', do_date: '2026-11-25', sort_key: 'a0' } },
+    { kind: 'task.put', id: t2, opId: newOpId(), at: clock.ms, row: { title: '둘째 단계', folder_id: folderId, parent_id: null, do_unit: 'day', do_date: '2026-11-26', sort_key: 'a1' } },
+  ]);
+  assert.ok(resInit.every(r => r.result === 'applied'));
+
+  const snap0 = backend.flowSnapshot(OWNER);
+  const initialDraft = folderDraft({ folders: snap0.folders, tasks: snap0.tasks, dayRecords: [], repeats: snap0.repeats }, folderId, 'first');
+  const created = flow({ kind: 'draft.create', folderId, draft: initialDraft });
+  // Both A and B open the same draft at its initial seq (analogous to seq 200 in QA report)
+  const ownedAtOpenA = created.flows.find(f => f.folderId === folderId)!;
+  const ownedAtOpenB = structuredClone(ownedAtOpenA);
+  assert.ok(ownedAtOpenA.draft && ownedAtOpenB.draft);
+
+  // B edits the second step and saves -> seq moves forward (200 -> 202)
+  const bDraft: FlowDraft = {
+    ...initialDraft,
+    steps: initialDraft.steps.map((st, idx) => (idx === 1 ? { ...st, title: 'B가 고친 둘째 단계' } : st)),
+  };
+  const afterB = flow({ kind: 'draft.save', flowId: ownedAtOpenB.id, base: ownedAtOpenB.seq, draft: bDraft });
+  const ownedAfterB = afterB.flows.find(f => f.folderId === folderId)!;
+  assert.ok(ownedAfterB.seq > ownedAtOpenA.seq);
+  assert.equal(ownedAfterB.draft?.steps[1].title, 'B가 고친 둘째 단계');
+
+  // Case 1: A edits step 1 without reloading and sends its opened base seq -> server rejects with stale, B's step 2 stays intact
+  const aStaleDraft: FlowDraft = {
+    ...initialDraft,
+    steps: initialDraft.steps.map((st, idx) => (idx === 0 ? { ...st, title: 'A가 고친 첫째 단계' } : st)),
+  };
+  assert.throws(
+    () => flow({ kind: 'draft.save', flowId: ownedAtOpenA.id, base: ownedAtOpenA.seq, draft: aStaleDraft }),
+    /stale/,
+  );
+  const afterStaleReject = memoryFlow(backend, OWNER, { kind: 'list' }, clock.ms);
+  assert.equal(afterStaleReject.flows.find(f => f.folderId === folderId)?.draft?.steps[1].title, 'B가 고친 둘째 단계');
+
+  // Case 2 (QA visibilitychange reload path): A reloads list while open, receives ownedAfterB
+  // A's sheet reconciles to latest steps (picking up B's step 2), then A edits step 1 and saves -> BOTH changes survive
+  const { createRequire } = await import('node:module');
+  const req = createRequire(__filename);
+  req.extensions['.css'] = (m: NodeJS.Module) => { m.exports = {}; };
+  const { reconcileRemoteDraft } = req('../../../../components/flow/task-unit/folders/FolderJourneyParts') as typeof import('../../../../components/flow/task-unit/folders/FolderJourneyParts');
+
+  const reconciledWithEdits = reconcileRemoteDraft({
+    baseOwned: ownedAtOpenA,
+    currentOwned: ownedAfterB,
+    opened: initialDraft,
+    draft: aStaleDraft,
+    fallbackDraft: () => initialDraft,
+  });
+  assert.equal(reconciledWithEdits.moved, true);
+  assert.equal(reconciledWithEdits.nextBaseOwned?.seq, ownedAfterB.seq);
+  assert.deepEqual(reconciledWithEdits.nextDraft.steps.map(st => st.title), ['첫째 단계', 'B가 고친 둘째 단계']);
+  assert.deepEqual(reconciledWithEdits.edits, ['단계 이름 · 첫째 단계 → A가 고친 첫째 단계']);
+
+  // After reloading latest steps, A applies its edit to step 1 and saves against ownedAfterB.seq -> both A and B preserved
+  const mergedDraft: FlowDraft = {
+    ...reconciledWithEdits.nextDraft,
+    steps: reconciledWithEdits.nextDraft.steps.map((st, idx) => (idx === 0 ? { ...st, title: 'A가 고친 첫째 단계' } : st)),
+  };
+  const afterA = flow({ kind: 'draft.save', flowId: ownedAfterB.id, base: ownedAfterB.seq, draft: mergedDraft });
+  const finalOwned = afterA.flows.find(f => f.folderId === folderId)!;
+  assert.deepEqual(finalOwned.draft?.steps.map(st => st.title), ['A가 고친 첫째 단계', 'B가 고친 둘째 단계']);
+});

@@ -12,8 +12,10 @@ import { newCmdId, newOpId } from '../model/ids';
 import type { TuOp } from '../model/ops';
 import { compareOrder } from '../model/sort-key';
 import type { TuStore } from '../model/store-port';
-import type { TuFolder, TuTask } from '../model/types';
+import type { TuFolder, TuGroup, TuMark, TuTask } from '../model/types';
 import { between, checkCommand, children, detachTask, effective, transferTasks } from './commands';
+
+export const ORGANIZE_UNDO_KEPT_OTHER = '다른 기기에서 바뀌어서 되돌리지 않았어요';
 
 export type OrganizeData = Pick<TuStore, 'getTask' | 'getTasks' | 'getFolders' | 'getRepeats' | 'deviceId'>;
 export type OrganizePick = { kind: 'folder' | 'task'; id: string };
@@ -177,38 +179,102 @@ export function organizeStep(data: OrganizeData, ops: TuOp[], label: string): Or
   }
   return { ops, label, tasks, folders };
 }
+function changedByOther(mark: TuMark | undefined, base: number, deviceId: string): boolean {
+  return mark !== undefined && mark.s > base && mark.d !== deviceId;
+}
+function taskChangedByOther(now: TuTask, before: TuTask, touched: ReadonlySet<TuGroup>, deviceId: string): boolean {
+  const watch = new Set<TuGroup>(touched);
+  // Moving a task in/out of a parent couples parent, folder, and when (a sub-task has no own date or folder).
+  if (watch.has('parent')) { watch.add('folder'); watch.add('when'); }
+  // Moving a task's folder also conflicts if another device nested it under a parent.
+  if (watch.has('folder')) watch.add('parent');
+  for (const g of watch) {
+    if (changedByOther(now.groups[g], before.seq, deviceId)) return true;
+  }
+  return false;
+}
+export type OrganizeUndoPlan = { ops: TuOp[]; keptOther: boolean };
 /**
  * The undo of one 정리 change, as its own command: the folders it put in the trash come back with the same id, then each
- * task goes back where it was. Only this change is taken back: a group another device changed since (its latest mark is
- * not this device's) is left as that device left it (Codex 24g: an undo takes off only its own change). A folder or task
- * that is gone is passed over. Read the server's latest first (store flush), since a folder change wins by time.
+ * task goes back where it was. Only this change is taken back: any row whose touched (or structurally coupled) group was
+ * changed by another device since the original base version is left untouched (keptOther = true). Each revert op carries
+ * the pre-step base version so a racing change on the server is also kept-other instead of overwritten (Codex int-i r2 P1-2).
  */
-export function organizeUndoOps(data: OrganizeData, step: OrganizeStep, deviceId: string, today = localToday()): TuOp[] {
+export function organizeUndoPlan(data: OrganizeData, step: OrganizeStep, deviceId: string, today = localToday()): OrganizeUndoPlan {
   const ops: TuOp[] = [];
+  let keptOther = false;
+  const touchedByTask = new Map<string, Set<TuGroup>>();
+  for (const op of step.ops) {
+    if (op.kind === 'task.move') {
+      const set = touchedByTask.get(op.id) ?? new Set<TuGroup>();
+      set.add('when');
+      touchedByTask.set(op.id, set);
+    } else if (op.kind === 'task.set') {
+      const set = touchedByTask.get(op.id) ?? new Set<TuGroup>();
+      set.add(op.group);
+      touchedByTask.set(op.id, set);
+    }
+  }
+  const blockedTasks = new Set<string>();
+  for (const [id, touched] of touchedByTask) {
+    const before = step.tasks[id], now = data.getTask(id);
+    if (!before || !now || now.deleted_at) continue;
+    if (taskChangedByOther(now, before, touched, deviceId)) {
+      blockedTasks.add(id);
+      keptOther = true;
+      continue;
+    }
+    if (touched.has('parent') && before.parent_id) {
+      const parent = data.getTask(before.parent_id);
+      if (!parent || parent.deleted_at) {
+        blockedTasks.add(id);
+        keptOther = true;
+      }
+    }
+  }
   for (const op of [...step.ops].reverse()) {
-    if (op.kind === 'folder.delete') { ops.push({ ...head(op.id), kind: 'folder.restore', deleteBatch: op.deleteBatch }); continue; }
+    if (op.kind === 'folder.delete') {
+      const now = data.getFolders().find(f => f.id === op.id);
+      if (!now || !now.deleted_at || now.delete_batch !== op.deleteBatch) {
+        keptOther = true;
+        continue;
+      }
+      ops.push({ ...head(op.id), kind: 'folder.restore', deleteBatch: op.deleteBatch });
+      continue;
+    }
     if (op.kind === 'folder.set') {
       const before = step.folders[op.id], now = liveFolder(data, op.id);
-      if (before && now && op.value.title !== undefined && now.title === op.value.title)
-        ops.push({ ...head(op.id), kind: 'folder.set', base: now.seq, value: { title: before.title } });
+      if (!before || !now || op.value.title === undefined) continue;
+      if (changedByOther(now.groups.title, before.seq, deviceId) || now.title !== op.value.title) {
+        keptOther = true;
+        continue;
+      }
+      const prevAt = Math.max(0, (before.groups.title?.t ?? 1) - 1);
+      ops.push({ ...head(op.id), at: prevAt, kind: 'folder.set', base: before.seq, value: { title: before.title } });
       continue;
     }
     const before = step.tasks[op.id], now = data.getTask(op.id);
-    if (!before || !now || now.deleted_at) continue;
+    if (!before || !now || now.deleted_at || blockedTasks.has(op.id)) continue;
     if (op.kind === 'task.move') {
-      // The move's own undo (the server checks it is this device's move and asks when 언제 changed elsewhere).
-      ops.push({ ...head(op.id), kind: 'task.move', base: now.seq, today, to: { do_unit: before.do_unit, do_date: before.do_date, do_time: before.do_time },
+      // Revert against before.seq (the pre-step base), so any other device's later move becomes kept-other on the server.
+      ops.push({ ...head(op.id), kind: 'task.move', base: before.seq, today, to: { do_unit: before.do_unit, do_date: before.do_date, do_time: before.do_time },
         sort_key: before.sort_key, undoOf: op.opId });
       continue;
     }
     if (op.kind !== 'task.set') continue;
-    if (now.groups[op.group]?.d !== deviceId) continue;
     const value = op.group === 'folder' ? { folder_id: before.folder_id } : op.group === 'parent' ? { parent_id: before.parent_id, sort_key: before.sort_key }
       : op.group === 'order' ? { sort_key: before.sort_key } : null;
-    if (value) ops.push({ ...head(op.id), kind: 'task.set', base: now.seq, group: op.group, value } as TuOp);
+    const prevAt = Math.max(0, (before.groups[op.group]?.t ?? 1) - 1);
+    if (value) ops.push({ ...head(op.id), at: prevAt, kind: 'task.set', base: before.seq, group: op.group, value } as TuOp);
   }
-  // Folders first (a task can only go back into a folder that is there), then the tasks, latest change first.
-  return checkCommand([...ops.filter(o => o.kind.startsWith('folder.')), ...ops.filter(o => !o.kind.startsWith('folder.'))]);
+  // Folders first (a task can only go back into a folder that is there), then task.move undo before coupled task.set ops.
+  const folderOps = ops.filter(o => o.kind.startsWith('folder.'));
+  const taskMoves = ops.filter(o => o.kind === 'task.move');
+  const taskOthers = ops.filter(o => !o.kind.startsWith('folder.') && o.kind !== 'task.move');
+  return { ops: checkCommand([...folderOps, ...taskMoves, ...taskOthers]), keptOther };
+}
+export function organizeUndoOps(data: OrganizeData, step: OrganizeStep, deviceId: string, today = localToday()): TuOp[] {
+  return organizeUndoPlan(data, step, deviceId, today).ops;
 }
 
 /** 위로 빼기: a 하위 할 일 back to a task of its own, right after its task (same date and folder). */

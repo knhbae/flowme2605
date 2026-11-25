@@ -14,7 +14,7 @@ export type FlowAccess={base:ShareBase;state:FlowState|null;imports:readonly Flo
    * edits (lib/flow/task-unit/flow/plan-ops.ts). Rejects with PlanPutError: invalid | folder-name | empty | limit. */
   putPlan:(request:PlanPut)=>Promise<PlanPutResult>;
   /** 폴더 탭 여정판 1단계: save or create a folder's private Flow draft directly (uses tu_flow_versions_v1 draft). */
-  saveDraft?:(folderId:string,draft:FlowDraft,owned?:Pick<OwnedFlow,'id'|'seq'|'draft'>)=>Promise<FlowState|null>};
+  saveDraft?:(folderId:string,draft:FlowDraft,owned?:Pick<OwnedFlow,'id'|'seq'|'draft'>,onError?:(reason:string)=>void)=>Promise<FlowState|null>};
 export const FlowContext=createContext<FlowAccess|null>(null);
 export const useFlows=()=>useContext(FlowContext);
 export type SendCommand=(body:FlowCommand)=>Promise<FlowState|null>;

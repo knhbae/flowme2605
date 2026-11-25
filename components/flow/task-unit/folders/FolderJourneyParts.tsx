@@ -1,7 +1,7 @@
 'use client';
 // 폴더 탭 여정판 1단계 (FOLDER-DIRECTION-v2.3.md): shared badges, rhythm line, Flow 고치기 & 이 Flow로 새 폴더 만들기.
 // Loaded lazily inside the v4-parts chunk (preview accounts only).
-import { useCallback, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { isTuDate } from '../../../../lib/flow/task-unit/compute/dates';
 import type { SecondLine, StatusTag } from '../../../../lib/flow/task-unit/compute/folder-journey';
 import {
@@ -17,7 +17,7 @@ import { normalizedFolderTitle } from '../../../../lib/flow/task-unit/model/fold
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuFolder, TuOccurrence, TuRepeat, TuTask } from '../../../../lib/flow/task-unit/model/types';
 import { ruleLabel } from '../../../../lib/flow/task-unit/repeat/engine';
-import { chooseStepRepeat, chooseStepUnit, editDraftStep, savedDraft } from '../flows/Author';
+import { chooseStepRepeat, chooseStepUnit, editDraftStep, sameSteps, savedDraft } from '../flows/Author';
 import type { FlowAccess } from '../flows/FlowContext';
 import { pickDraft } from '../flows/FlowManager';
 import { snack } from '../today/preview-context';
@@ -215,6 +215,67 @@ export function FolderJourneyReuseSheet({
 }
 
 const INITIAL_VISIBLE_STEPS = 5;
+export const FLOW_REMOTE_CHANGED_TEXT = '다른 기기에서 이 Flow를 고쳤어요';
+
+/** True when the remote draft version changed since the sheet was opened or last reloaded. */
+export function hasDraftMoved(
+  base: Pick<OwnedFlow, 'id' | 'seq' | 'draft'> | undefined,
+  current: Pick<OwnedFlow, 'id' | 'seq' | 'draft'> | undefined,
+): boolean {
+  if (!base?.draft && !current?.draft) return false;
+  if (!base?.draft || !current?.draft) return true;
+  return base.id !== current.id || base.seq !== current.seq || base.draft.versionId !== current.draft.versionId;
+}
+
+/** Human-readable list of unsaved local edits made between the loaded draft and the user's current copy. */
+export function diffDraftEdits(before: FlowDraft, after: FlowDraft): string[] {
+  const edits: string[] = [];
+  if (before.title !== after.title) {
+    edits.push(`제목 · ${after.title || '(제목 없음)'}`);
+  }
+  const beforeById = new Map(before.steps.map(st => [st.id, st]));
+  const afterById = new Map(after.steps.map(st => [st.id, st]));
+  for (const st of after.steps) {
+    const prev = beforeById.get(st.id);
+    if (!prev) {
+      edits.push(`단계 추가 · ${st.title || '(제목 없음)'}`);
+    } else if (prev.title !== st.title) {
+      edits.push(`단계 이름 · ${prev.title || '(제목 없음)'} → ${st.title || '(제목 없음)'}`);
+    } else if (!sameSteps([prev], [st])) {
+      edits.push(`단계 고침 · ${st.title || '(제목 없음)'}`);
+    }
+  }
+  for (const st of before.steps) {
+    if (!afterById.has(st.id)) {
+      edits.push(`단계 뺌 · ${st.title || '(제목 없음)'}`);
+    }
+  }
+  const keptBefore = before.steps.filter(st => afterById.has(st.id)).map(st => st.id);
+  const keptAfter = after.steps.filter(st => beforeById.has(st.id)).map(st => st.id);
+  if (keptBefore.length > 1 && keptBefore.some((id, idx) => keptAfter[idx] !== id)) {
+    edits.push('단계 순서 바꿈');
+  }
+  return edits;
+}
+
+/**
+ * Reconcile an open Flow edit sheet with a newer remote draft version:
+ * reloads the latest steps and keeps the user's unsaved edits in a separate list so stale steps are never saved with a newer seq.
+ */
+export function reconcileRemoteDraft(args: {
+  baseOwned?: OwnedFlow;
+  currentOwned?: OwnedFlow;
+  opened: FlowDraft;
+  draft: FlowDraft;
+  fallbackDraft: () => FlowDraft;
+}): { moved: boolean; nextBaseOwned?: OwnedFlow; nextDraft: FlowDraft; edits: string[] } {
+  if (!hasDraftMoved(args.baseOwned, args.currentOwned)) {
+    return { moved: false, nextBaseOwned: args.baseOwned, nextDraft: args.draft, edits: [] };
+  }
+  const nextDraft = args.currentOwned?.draft ? pickDraft(args.currentOwned.draft) : args.fallbackDraft();
+  const edits = diffDraftEdits(args.opened, args.draft);
+  return { moved: true, nextBaseOwned: args.currentOwned, nextDraft, edits };
+}
 
 /**
  * Flow 고치기 / Flow로 만들기 screen (FOLDER-DIRECTION-v2.3.md Task 6 & mockup phone 3).
@@ -243,6 +304,14 @@ export function FolderJourneyFlowSheet({
   openFolder: (id: string) => void;
   close: () => void;
 }) {
+  const buildFolderDraft = useCallback(
+    () => folderDraft(
+      { tasks: [...store.getTasks()], folders: [...store.getFolders()], dayRecords: [], repeats: [...store.getRepeats()] },
+      folder.id,
+      'first',
+    ),
+    [folder.id, store],
+  );
   const initialDraft = useMemo<FlowDraft>(() => {
     if (owned?.draft) return pickDraft(owned.draft);
     return folderDraft(
@@ -252,10 +321,14 @@ export function FolderJourneyFlowSheet({
     );
     // Built once on open so live edits don't overwrite the editor state.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [folder.id, owned?.draft?.versionId]);
+  }, [folder.id]);
 
+  // Freeze the owned draft version this sheet loaded from; never send stale steps under a newer seq.
+  const [baseOwned, setBaseOwned] = useState<OwnedFlow | undefined>(() => owned);
   const [draft, setDraft] = useState<FlowDraft>(initialDraft);
-  const [opened] = useState<FlowDraft>(initialDraft);
+  const [opened, setOpened] = useState<FlowDraft>(initialDraft);
+  const [remoteNotice, setRemoteNotice] = useState(false);
+  const [myEdits, setMyEdits] = useState<string[]>([]);
   const [editingStepId, setEditingStepId] = useState<string | null>(null);
   const [showAll, setShowAll] = useState(false);
   const [confirmRefill, setConfirmRefill] = useState(false);
@@ -264,9 +337,32 @@ export function FolderJourneyFlowSheet({
   const [error, setError] = useState('');
   const [reusing, setReusing] = useState(false);
 
+  // When another device saves while this sheet is open, reload the latest steps and preserve unsaved edits in "내가 고친 것".
+  useEffect(() => {
+    if (busy || !hasDraftMoved(baseOwned, owned)) return;
+    const reconciled = reconcileRemoteDraft({
+      baseOwned,
+      currentOwned: owned,
+      opened,
+      draft,
+      fallbackDraft: buildFolderDraft,
+    });
+    if (!reconciled.moved) return;
+    setBaseOwned(reconciled.nextBaseOwned);
+    setOpened(reconciled.nextDraft);
+    setDraft(reconciled.nextDraft);
+    setEditingStepId(null);
+    setConfirmRefill(false);
+    setError('');
+    setRemoteNotice(true);
+    if (reconciled.edits.length > 0) {
+      setMyEdits(prev => Array.from(new Set([...prev, ...reconciled.edits])));
+    }
+  }, [baseOwned, owned, busy, opened, draft, buildFolderDraft]);
+
   const flowInfo = useMemo(
-    () => owned?.draft ? flowSinceSaved({ folderId: folder.id, savedAt: owned.draft.savedAt, tasks, repeats, occurrences }) : null,
-    [folder.id, owned?.draft, tasks, repeats, occurrences],
+    () => baseOwned?.draft ? flowSinceSaved({ folderId: folder.id, savedAt: baseOwned.draft.savedAt, tasks, repeats, occurrences }) : null,
+    [folder.id, baseOwned?.draft, tasks, repeats, occurrences],
   );
 
   const minOffset = useMemo(() => minDayOffset(draft.steps), [draft.steps]);
@@ -310,9 +406,20 @@ export function FolderJourneyFlowSheet({
     setError('');
     try {
       const payload = savedDraft(opened, { ...draft, source: cleanSource(draft.source) });
-      const res = await flows.saveDraft(folder.id, payload, owned);
+      let failReason = '';
+      // Always save against baseOwned (the version loaded into this editor), never a newer remote seq.
+      const res = await flows.saveDraft(folder.id, payload, baseOwned, r => { failReason = r; });
       if (!res) {
-        setError('저장하지 못했어요. 연결과 입력을 확인한 뒤 다시 시도해 주세요.');
+        if (/stale|conflict|base|epoch/.test(failReason)) {
+          setRemoteNotice(true);
+          const edits = diffDraftEdits(opened, draft);
+          if (edits.length > 0 && !hasDraftMoved(baseOwned, owned)) {
+            setMyEdits(prev => (prev.length ? prev : edits));
+          }
+          setError('');
+        } else {
+          setError('저장하지 못했어요. 연결과 입력을 확인한 뒤 다시 시도해 주세요.');
+        }
         setBusy(false);
         return;
       }
@@ -342,6 +449,22 @@ export function FolderJourneyFlowSheet({
             <button type="button" disabled={busy} onClick={close}>닫기</button>
           </div>
           <div className={s.flowScroll}>
+            {remoteNotice && (
+              <div className={s.refillConfirm} role="alert" data-journey-flow-conflict="">
+                <p><b>{FLOW_REMOTE_CHANGED_TEXT}</b>. 최신 단계를 다시 불러왔어요.</p>
+                {myEdits.length > 0 && (
+                  <div className={s.myEdits} data-journey-flow-my-edits="">
+                    <p><b>내가 고친 것</b></p>
+                    <ul>
+                      {myEdits.map((item, idx) => <li key={idx}>{item}</li>)}
+                    </ul>
+                  </div>
+                )}
+                <div className={s.acts2}>
+                  <button type="button" onClick={() => { setRemoteNotice(false); setMyEdits([]); }}>확인</button>
+                </div>
+              </div>
+            )}
             <div className={s.fh}>
               <h4 className={s.flowTitle}>{draft.title || folder.title} Flow</h4>
               {flowInfo ? (

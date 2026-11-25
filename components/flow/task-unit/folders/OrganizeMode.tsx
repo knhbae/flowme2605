@@ -8,8 +8,8 @@ import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { shortDayWithWeekday } from '../../../../lib/flow/task-unit/compute/workspace';
 import { eulReul, euroRo, gwaWa } from '../../../../lib/flow/task-unit/compute/today-d4';
 import {
-  MERGE_BLOCK_TEXT, canNestUnder, folderRepeats, folderTasks, liftOps, mergeBlock, mergeCounts, mergeFoldersOps, mergeGroup, moveToFolderOps,
-  nestSummary, nestUnderOps, organizeBar, organizeStep, organizeUndoOps, type OrganizePick, type OrganizeStep,
+  MERGE_BLOCK_TEXT, ORGANIZE_UNDO_KEPT_OTHER, canNestUnder, folderRepeats, folderTasks, liftOps, mergeBlock, mergeCounts, mergeFoldersOps, mergeGroup, moveToFolderOps,
+  nestSummary, nestUnderOps, organizeBar, organizeStep, organizeUndoPlan, type OrganizePick, type OrganizeStep,
 } from '../../../../lib/flow/task-unit/actions/organize';
 import { children } from '../../../../lib/flow/task-unit/actions/commands';
 import { localToday } from '../../../../lib/flow/task-unit/compute/dates';
@@ -122,10 +122,24 @@ export function OrganizeMode({ store, folders, tasks, published, close }: {
     try {
       // The server's latest first: a change another device made since stays as it is.
       await (store as Partial<{ flush(): Promise<void> }>).flush?.call(store).catch(() => {});
-      const ops = organizeUndoOps(store, step, store.deviceId, localToday());
-      if (ops.length) await store.commitOps(ops);
+      const plan = organizeUndoPlan(store, step, store.deviceId, localToday());
+      let serverKeptOther = false;
+      if (plan.ops.length) {
+        const beforeNotice = store.getSyncNotice?.()?.id;
+        const opIds = new Set(plan.ops.map(o => o.opId));
+        await store.commitOps(plan.ops);
+        await (store as Partial<{ flush(): Promise<void> }>).flush?.call(store).catch(() => {});
+        const afterNotice = store.getSyncNotice?.();
+        if (afterNotice && afterNotice.id !== beforeNotice && afterNotice.kind === 'kept-other' && opIds.has(afterNotice.id)) {
+          serverKeptOther = true;
+        }
+      }
       setSteps(prev => prev.slice(0, -1));
-      say('되돌렸어요 · ' + step.label, false);
+      if (!plan.ops.length || serverKeptOther) {
+        say(ORGANIZE_UNDO_KEPT_OTHER, false);
+      } else {
+        say('되돌렸어요 · ' + step.label, false);
+      }
     } catch (error) {
       say(error instanceof Error ? error.message : '되돌리지 못했어요.', false);
     } finally { setBusy(false); }
