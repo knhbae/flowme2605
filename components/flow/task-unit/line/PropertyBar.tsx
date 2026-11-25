@@ -82,7 +82,7 @@ export function PropertyBar({when, due, folderId, folders, onDay, onDue, onFolde
     if (event.target instanceof Element && event.target.closest('button')) event.preventDefault();
   };
   const sheets = <>
-    {sheet === 'day' && <DateSheet value={when.do_date} {...{maxDay,onAnchor}} when={when} chooseWhen={value => { onDay(value); setSheet(null); }} />}
+    {sheet === 'day' && <DateSheet commitTimeOnly value={when.do_date} {...{maxDay,onAnchor}} when={when} chooseWhen={value => { onDay(value); setSheet(null); }} />}
     {sheet === 'due' && <DateSheet due value={due} choose={value=>{onDue(value);setSheet(null);}}/>}
     {sheet === 'folder' && <FolderSheet value={folderId} folders={folders}
       choose={value => { onFolder(value); setSheet(null); }} create={title => { createFolder(title); setSheet(null); }} />}</>;
