@@ -381,3 +381,151 @@ test('P3 날짜 표기: 월 시작일·버킷 날짜·빈 날·임시 줄·달�
   }));
   assert.ok(sheetPickDec1.includes('12월 1일 화에 쓰기'));
 });
+
+test('P2 r3 회귀(Codex 390x540 재현): 목록 끝 근처 접힌 12월 버킷이 맨 위에 있을 때 반복 스크롤 읽기에도 날짜 머리·스크롤 한계가 교대하지 않는다', () => {
+  // Codex repro fixture: today 2026-11-25, 4 tasks in collapsed 12월 bucket, 1 task in open 2월 bucket.
+  const tasks = [
+    mkTask('t1', '주간 회의', { do_date: '2026-11-25' }),
+    mkTask('t2', '보고서 초안 제출', { do_date: '2026-12-01' }),
+    mkTask('m1', '연말 정산 서류 모으기', { do_unit: 'month', do_date: '2026-12-01' }),
+    mkTask('d1', '치과 예약', { do_date: '2026-12-04' }),
+    mkTask('d2', '엄마 생신 선물 사기', { do_date: '2026-12-18' }),
+    mkTask('d3', '가족 저녁', { do_date: '2026-12-18' }),
+    mkTask('f1', '2월 합성 일정', { do_date: '2027-02-08' }),
+  ];
+
+  // 390x540 viewport model derived from the actual rendered phoneTop DOM:
+  // header (52) + phoneTop padding (4) + dateHead (44) + aheadRow (44 if kept in DOM) + bottomNav (54).
+  const VIEWPORT_H = 540, HEADER_H = 52, NAV_H = 54, SCROLL_CONTENT_H = 1132;
+  const contentNodes = [
+    { y: 0, h: 739, dataset: { tuDay: '2026-12-01' } },
+    { y: 739, h: 44, dataset: { tuDay: '2026-12-02' } },
+    { y: 791, h: 48, dataset: { v4Bucket: '2026-12-01', v4BucketFrom: '2026-12-03' } },
+    { y: 847, h: 48, dataset: { v4Bucket: '2027-01-01', v4BucketFrom: '2027-01-01' } },
+    { y: 903, h: 229, dataset: { v4Bucket: '2027-02-01', v4BucketFrom: '2027-02-01' } },
+  ];
+  const measurePhoneTopHeight = (html: string) => {
+    assert.ok(html.includes('data-v4-date-head=""'));
+    const hasAheadSlot = html.includes('data-v4-ahead-row=');
+    return 4 + 44 + (hasAheadSlot ? 44 : 0);
+  };
+
+  let viewDay: string | undefined = TODAY;
+  let topBucket: string | null = null;
+  let scrollTop = 790; // Right at maxScrollTop = 790, placing collapsed 12월 bucket at relativeTop = 1.
+
+  const trace: Array<{ scrollTop: number; maxScroll: number; head: string; shortcutVisible: boolean; bucket: string | null }> = [];
+  for (let pass = 0; pass < 5; pass++) {
+    const html = renderV4(tasks, {
+      initialOpenBuckets: ['2027-02-01'],
+      viewDay,
+      topBucket,
+    });
+    const listTop = HEADER_H + measurePhoneTopHeight(html);
+    const clientHeight = VIEWPORT_H - listTop - NAV_H;
+    const maxScroll = Math.max(0, SCROLL_CONTENT_H - clientHeight);
+    scrollTop = Math.min(scrollTop, maxScroll);
+
+    const fakeView = {
+      getBoundingClientRect: () => ({ top: listTop }),
+      querySelectorAll: () => contentNodes.map(n => ({
+        dataset: n.dataset,
+        getBoundingClientRect: () => ({ top: listTop + n.y - scrollTop, bottom: listTop + n.y + n.h - scrollTop }),
+      })),
+    } as unknown as HTMLElement;
+
+    const hit = readTopVisible(fakeView, true);
+    if (hit.day) viewDay = hit.day;
+    if (hit.day || hit.bucket) topBucket = hit.bucket;
+
+    const nextHtml = renderV4(tasks, {
+      initialOpenBuckets: ['2027-02-01'],
+      viewDay,
+      topBucket,
+    });
+    const headMatch = /data-v4-date-head=""[^>]*><b>([^<]+)<\/b>/.exec(nextHtml);
+    assert.ok(headMatch, 'date head markup present');
+    trace.push({
+      scrollTop,
+      maxScroll,
+      head: headMatch[1],
+      shortcutVisible: nextHtml.includes('data-v4-ahead=""'),
+      bucket: hit.bucket,
+    });
+  }
+
+  for (const step of trace) {
+    assert.deepEqual(step, {
+      scrollTop: 790,
+      maxScroll: 790,
+      head: '12월',
+      shortcutVisible: false,
+      bucket: '2026-12-01',
+    }, 'head, shortcut, scrollTop, and maxScroll stay locked with no alternation');
+  }
+});
+
+test('상단 고정 영역 높이 불변: 바로가기 표시/숨김 및 스크롤 상태에서 레이아웃 공간·비포커스 숨김·폰 헤더 고정을 유지한다', () => {
+  const tasks = [
+    mkTask('t1', '주간 회의', { do_date: '2026-11-25' }),
+    mkTask('m1', '연말 정산 서류 모으기', { do_unit: 'month', do_date: '2026-12-01' }),
+    mkTask('d1', '치과 예약', { do_date: '2026-12-04' }),
+  ];
+
+  // 1. Visible shortcut (at today with tasks through next month)
+  const visibleHtml = renderV4(tasks, { viewDay: TODAY, topBucket: null });
+  // 2. Hidden shortcut while scrolled into a bucket
+  const hiddenByScrollHtml = renderV4(tasks, { viewDay: '2026-12-03', topBucket: '2026-12-01' });
+  // 3. Hidden shortcut when aheadCount === 0
+  const hiddenByZeroHtml = renderV4([mkTask('t1', '주간 회의', { do_date: '2026-11-25' })], { viewDay: TODAY, topBucket: null });
+
+  const aheadSlot = (html: string) => {
+    const start = html.indexOf('data-v4-ahead-row=');
+    assert.ok(start >= 0, 'aheadRow slot must always remain mounted');
+    const divEnd = html.indexOf('</div>', start);
+    return html.slice(start, divEnd + 6);
+  };
+
+  const visSlot = aheadSlot(visibleHtml);
+  assert.ok(visSlot.includes('data-v4-ahead-row="visible"'));
+  assert.ok(visSlot.includes('data-v4-ahead=""'));
+  assert.ok(visSlot.includes('다음 달까지 2개 ›'));
+  assert.ok(!visSlot.includes('aria-hidden="true"'));
+  assert.ok(!visSlot.includes('tabindex="-1"'));
+  assert.ok(!visSlot.includes('disabled'));
+
+  for (const [label, html] of [['in-bucket', hiddenByScrollHtml], ['zero-count', hiddenByZeroHtml]] as const) {
+    const hidSlot = aheadSlot(html);
+    assert.ok(hidSlot.includes('data-v4-ahead-row="hidden"'), label + ' keeps aheadRow slot');
+    assert.ok(hidSlot.includes('<button type="button"'), label + ' keeps button element for identical height');
+    assert.ok(hidSlot.includes('data-v4-ahead-hidden="true"'), label + ' marks button hidden');
+    assert.ok(hidSlot.includes('aria-hidden="true"'), label + ' hides from assistive tech');
+    assert.ok(hidSlot.includes('tabindex="-1"'), label + ' removes from tab order');
+    assert.ok(hidSlot.includes('disabled=""'), label + ' disables hidden button');
+    assert.ok(!hidSlot.includes('data-v4-ahead=""'), label + ' omits active shortcut marker');
+    assert.ok(!hidSlot.includes('다음 달까지'), label + ' hides shortcut text');
+  }
+
+  // CSS rules guarantee identical offset and height (visibility: hidden, never display: none) and single-line date head.
+  const css = fs.readFileSync(path.join(__dirname, 'TuTodayV4.module.css'), 'utf8');
+  const rule = (sel: string) => {
+    const idx = css.indexOf(sel);
+    assert.ok(idx >= 0, 'missing CSS rule ' + sel);
+    return css.slice(idx, css.indexOf('}', idx) + 1);
+  };
+  assert.match(rule('.aheadRow {'), /min-height:\s*44px/);
+  assert.match(rule('.root .aheadBtn {'), /min-height:\s*44px/);
+  assert.match(rule('.root .aheadBtn {'), /white-space:\s*nowrap/);
+  const hiddenRule = rule('.root .aheadBtnHidden');
+  assert.match(hiddenRule, /visibility:\s*hidden/);
+  assert.match(hiddenRule, /pointer-events:\s*none/);
+  assert.doesNotMatch(hiddenRule, /display:\s*none/);
+  assert.match(rule('.root .phoneDateHead {'), /flex-wrap:\s*nowrap/);
+  assert.match(rule('.phoneDateHead b {'), /white-space:\s*nowrap/);
+
+  // TuToday fixed header never compacts or toggles .r2 while scrolling on phone (!wide).
+  const tuToday = fs.readFileSync(path.join(__dirname, 'TuToday.tsx'), 'utf8');
+  assert.ok(tuToday.includes('if(preview && wide)setCompact('), 'phone scroll must not compact header');
+  assert.ok(tuToday.includes("const compactTop=preview && wide && compact && tab==='today';"), 'compactTop is wide-only');
+  assert.ok(tuToday.includes("data-v4-top={compactTop?'compact':'full'}"), 'phone header stays full height');
+});

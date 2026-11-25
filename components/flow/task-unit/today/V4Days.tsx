@@ -596,12 +596,20 @@ export function V4Days({
     </div>;
   }
   const inBucketView = activePhoneBucketMonth(L.today, viewDay, topBucket) !== null;
+  const showAhead = aheadCount > 0 && !inBucketView;
   const phoneTop = phone ? <div className={v4.phoneTop} data-v4-phone-top="">
     <button type="button" className={v4.phoneDateHead} data-v4-date-head=""
       onClick={() => setCalSheet({ mode: 'jump', initial: viewDay ?? L.today })}>
       <b>{phoneDateHeadLabel(L.today, viewDay, topBucket)}</b><span aria-hidden="true">📅</span></button>
-    {aheadCount > 0 && !inBucketView && <div className={v4.aheadRow}>
-      <button type="button" className={v4.aheadBtn} data-v4-ahead="" onClick={scrollToBuckets}>다음 달까지 {aheadCount}개 ›</button></div>}
+    <div className={v4.aheadRow} data-v4-ahead-row={showAhead ? 'visible' : 'hidden'}>
+      <button type="button"
+        className={[v4.aheadBtn, !showAhead && v4.aheadBtnHidden].filter(Boolean).join(' ') || undefined}
+        data-v4-ahead={showAhead ? '' : undefined}
+        data-v4-ahead-hidden={showAhead ? undefined : 'true'}
+        aria-hidden={showAhead ? undefined : 'true'}
+        tabIndex={showAhead ? undefined : -1}
+        disabled={!showAhead}
+        onClick={showAhead ? scrollToBuckets : undefined}>{showAhead ? `다음 달까지 ${aheadCount}개 ›` : '\u00a0'}</button></div>
   </div> : null;
 
   return <>{phoneTop && (headHost && typeof document !== 'undefined' ? createPortal(phoneTop, headHost) : phoneTop)}{rows.map(row => {

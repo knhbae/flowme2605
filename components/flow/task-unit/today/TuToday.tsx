@@ -443,7 +443,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     const hit=readTopVisible(el,preview);
     if(hit.day)setViewDay(hit.day);
     if(preview && (hit.day || hit.bucket))setTopBucket(hit.bucket);
-    if(preview)setCompact(was=>was?el.scrollTop>4:el.scrollTop>24);
+    if(preview && wide)setCompact(was=>was?el.scrollTop>4:el.scrollTop>24);
     if(!preview && el.scrollTop<48)preserveAnchor(el,()=>flushSync(()=>setRange(old=>extendWindow(old,'before'))));
     else if(el.scrollHeight-el.clientHeight-el.scrollTop<48)setRange(old=>extendWindow(old,'after'));
   }
@@ -493,6 +493,8 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
   const sideNow=sideView(sideAsk,actions.detail,preview && wide && tab==='today' && panel==='overdue');
   // V12-D5: on PC the folder page's calendar shows only that folder's tasks.
   const sideFolder=preview && desktop && tab==='folders' && folderId?folders.find(row=>row.id===folderId):undefined;
+  // On phone preview, the fixed top area never compacts or hides rows on scroll so the scroll container's top and height stay constant.
+  const compactTop=preview && wide && compact && tab==='today';
   return <ShowDoneContext.Provider value={preview && showDone}><main ref={app} className={styles.workspace} data-tu-workspace="" data-v4-layout={preview?(desktop?'pc':wide?'tablet':'phone'):undefined}>
     <nav className={styles.rail} aria-label="화면 이동">{nav()}
       {wide && <button type="button" onClick={()=>setSheet('search')}>찾기</button>}
@@ -506,13 +508,13 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
           {(desktop || wide && land) && overdueBadge()}
           <div className={v4.rt}><div className={v4.save}><SaveBadge store={store} open={saveOpen} setOpen={setSaveOpen}/></div></div></div>
         <div className={v4.pastTitle2}><h1>지난 날</h1><span>어제까지 끝낸 일 {pastDone}개</span></div>
-      </header>:preview?<header className={v4.top+' '+d4.top+(compact && tab==='today'?' '+v4.cmp:'')} data-v4-top={compact && tab==='today'?'compact':'full'}>
+      </header>:preview?<header className={v4.top+' '+d4.top+(compactTop?' '+v4.cmp:'')} data-v4-top={compactTop?'compact':'full'}>
         {/* D (11/23, review): 오늘 · + 할 일 · 보기 (the date is in the day header once); 밀린 일 and the old screen's lines are quiet links. */}
         <div className={v4.r1}>
           {tab==='folders' && folderId?<button type="button" className={v4.back} onClick={()=>openFolder(null)}>‹ 폴더</button>:
           <button type="button" className={v4.title+' '+d4.title} onClick={()=>navigate(tab)}>{tabs[tab]}</button>}
           {tab==='calendar' && calendarLabel && <span className={v4.mon}>· {calendarLabel}</span>}
-          {tab==='today' && (compact || wide) && links()}
+          {tab==='today' && (compactTop || wide) && links()}
           <div className={v4.rt}><div className={v4.save}><SaveBadge store={store} open={saveOpen} setOpen={setSaveOpen}/></div>
             {tab==='folders' && <button type="button" disabled={store.readOnly} onClick={()=>void store.undo()}>되돌리기</button>}
             {tab==='folders' && folderId && <button type="button" className={v4.fmenu} aria-haspopup="dialog" data-v4-folder-menu-open="" onClick={()=>setFolderMenu(n=>n+1)}>⋯ 폴더 메뉴</button>}
@@ -524,7 +526,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
             {aim && tab==='today' && <button type="button" className={d4.aimX} aria-label="오늘에 쓰기로" onClick={()=>setAimDay(null)}>✕</button>}
             {tab!=='folders' && <button type="button" className={d4.menuBtn} aria-haspopup="dialog" data-v4-top-menu="" onClick={()=>setTopMenu(true)}>보기</button>}</div>
         </div>
-        {tab==='today' && !compact && !wide && (overdue.total>0 || panel==='overdue' || !!migLink) && <div className={v4.r2+' '+d4.links}>{links()}</div>}
+        {tab==='today' && !compactTop && !wide && (overdue.total>0 || panel==='overdue' || !!migLink) && <div className={v4.r2+' '+d4.links}>{links()}</div>}
       </header>:<header className={styles.top}>
         <button type="button" className={styles.todayLink} onClick={()=>navigate(tab)}>{tabs[tab]}</button>
         {tab==='today' && !desktop && panelButtons.filter(([key,,count])=>count>0 || panel===key).map(([key,name,n])=>

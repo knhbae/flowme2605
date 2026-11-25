@@ -641,12 +641,13 @@
 /* ---------- Future View v1.2 (phone stage 1: 7-day empty rows, month buckets, date head & calendar sheet) ---------- */
 .phoneHeadHost { flex: none; background: var(--v4-bg); }
 .phoneTop { padding: 2px 16px 2px; background: var(--v4-bg); }
-.root .phoneDateHead { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 44px; padding: 0 12px; border-radius: 12px;
+.root .phoneDateHead { display: flex; align-items: center; flex-wrap: nowrap; gap: 6px; width: 100%; min-height: 44px; padding: 0 12px; border-radius: 12px;
   background: var(--v4-field); font-size: 14px; color: var(--v4-ink2); text-align: start; }
-.phoneDateHead b { color: var(--v4-ink); font-size: 16px; font-weight: 700; }
-.phoneDateHead span { margin-inline-start: auto; }
-.aheadRow { display: flex; justify-content: flex-end; }
-.root .aheadBtn { display: inline-flex; align-items: center; min-height: 44px; padding: 0 4px; background: none; font-size: 14px; font-weight: 700; color: var(--v4-accd); }
+.phoneDateHead b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--v4-ink); font-size: 16px; font-weight: 700; }
+.phoneDateHead span { flex: none; margin-inline-start: auto; }
+.aheadRow { display: flex; justify-content: flex-end; min-height: 44px; }
+.root .aheadBtn { display: inline-flex; align-items: center; min-height: 44px; padding: 0 4px; background: none; font-size: 14px; font-weight: 700; color: var(--v4-accd); white-space: nowrap; }
+.root .aheadBtnHidden, .root .aheadBtn[data-v4-ahead-hidden="true"] { visibility: hidden; pointer-events: none; }
 .dm { font-size: 15px; font-weight: 700; color: var(--v4-ink2); }
 .root .empRow { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 0 16px; border-block-end: 1px dashed var(--v4-line);
   font-size: 14px; color: var(--v4-ink3); text-align: start; background: none; }
