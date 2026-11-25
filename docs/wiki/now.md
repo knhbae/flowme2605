@@ -1,13 +1,19 @@
 ﻿# 지금 FlowMe
 
-## 지금 운영 (맨 위 한 단락만 최신, 11/25 15:5x 갱신)
+## 지금 운영 (맨 위 한 단락만 최신, 11/25 17:5x 갱신)
 
-- 운영: **`c42b8502` 앱 / `L6TLmaA6m9T_pE2v_QVUO`** (`claude/int-20261124g-r6g`: 기록 종류 v3 — 횟수·시간·양 목표와 기록, 미리 보기 계정. 시간 핫픽스 dfafc8e4와 폴더 날짜 시간 수정 dfb3ad5b 포함). 앱 코드는 ef03d135와 같고, c42b8502는 SQL 가드만 다르다.
-  - 배포: 11/25 15:4x. 영수증 `D:\flowme-work\codex\codex-qa-int-20261124g-r6g-browser\run-20261125-132518\release\TU-DEPLOY-RESULT.json`. 사용자에게는 15:3x에 "10분 뒤 배포"로 알렸다.
-  - QA: 데이터 계층은 Gemini Neon High가 로컬 PG로 PASS(Codex가 OpenAI 필터에 막혀 나눔). 브라우저와 패키징은 Codex READY.
-- DB: 15:3x 마이그레이션 `20261124140000_flowme_tu_progress_v1` 적용(사용자가 SQL Editor로 실행, SHA 4fcb9c00…). 함수 md5 23/23 일치, 데이터는 백업과 같음. 기록: `D:\flowme-claude-scratch\db-backups\20261125-progress-v1\APPLIED.md`. 백업 스키마 flowme_backup_20261125, flowme_backup_20261125b.
-- 복귀: 1순위 `codex-qa-time-fix-20261125\release`(dfafc8e4), 2순위 `codex-qa-reader-r2-20261124\release`(445c1010). **마이그레이션 뒤에는 445c1010보다 아래(1a40d545 등)로 되돌리지 않는다.** 모두 정리 금지.
-- 다음: r6g P2 두 건(되돌린 행이 되살아날 때 recVer)은 새 마이그레이션으로 고친다. 줄 묶음 int-h와 폴더 여정판(e626177a)은 r6g 위로 통합한다.
+- 운영: **`de40392d` / `Z2FkHeHf7DlJoNvS-xb4t`** (`claude/int-20261125i-r3`). r6g 위에 아래가 더해졌다. 새 기능은 모두 미리보기 계정만 대상이다.
+  - 줄 묶음: 원하는 줄에 쓰기 v3.3과 Gemini 수정, 자동 완성, 단축키·↑↓, 용어
+  - 정리 v1과 지연 조각
+  - 폴더 여정판 1단계(Gemini Neon 작성, 개발-C 검토)
+  - 기록 P2 수정
+  - 비미리보기 화면에서는 '끝낸 일 보기'가 '끝낸 기록'으로 바뀐 것만 다르다(결정 15).
+- 배포: 11/25 17:4x. 영수증 `D:\flowme-work\codex\codex-qa-int-20261125i-r3\run-20261125-171352\release\TU-DEPLOY-RESULT.json`.
+- QA: Codex r2 HOLD(P1 2건) → r3 READY. 데이터 계층은 Neon PASS(r2).
+- DB: 17:2x에 `20261125160000_flowme_tu_record_revive_v1`을 적용했다. 총괄이 Chrome에서 SQL Editor에 붙여 넣는 방식이었다. 바뀐 것은 트리거 두 개의 본문이며 md5가 일치한다. 기록은 `db-backups\20261125-revive-v1\APPLIED.md`, 백업은 flowme_backup_20261125c다. 그 전 15:3x에 `20261124140000`을 적용했다.
+- 복귀 순서: `codex-qa-int-20261124g-r6g-browser\run-20261125-132518\release`(r6g) → time-fix(dfafc8e4) → reader-r2(445c1010). **445c1010 아래로는 되돌리지 않는다.** 이 폴더들은 모두 정리 금지.
+- 주의: Supabase 조직이 지난 주기에 Egress를 넘었다. 유예는 11/29까지다. 이번 주기 사용량은 0.085/5GB, DB는 153MB다.
+- 다음: 미래 보기 + PC 일·주 달력 기획, 반복 할 일 고치기 기획, 선택 이동 다듬기.
 ## 11/23 밤 갱신 (총괄)
 
 - 운영(11/23 23:52): **`48d75165` / `zAgKzBu1QJSPY6TdCletj`** (claude/int-20261123b). 오늘 화면 D4(위 바 "예전 화면의 글 N개 ›" 링크, 폰 아래 탭 설정), 예전 화면 닫기(env `FLOWME_ALPHA_OLD_SCREEN=closed`: /alpha/old와 옛 북마크·해시 북마크 → `/alpha?old=closed`, 안내 한 줄 1회; 옮기지 않은 계정은 옮기기 화면과 "예전 글 보기" 그대로), 새 가입은 옮기기 없이 새 구조로 시작(`tu_start_v1`). 공개 Flow `/f`·가져오기 코드는 들어 있지만 env `FLOWME_ALPHA_TU_PUBLIC`·`_APPROVAL` 꺼짐(/f 404). 아침 요약 푸시 공개 키 env 유지.
