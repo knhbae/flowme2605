@@ -10,7 +10,7 @@ import type { TuBatch, TuOpResult, TuRejectReason } from '../model/ops';
 import type { TuConflict, TuDayRecord, TuFolder, TuJsonObject, TuRows, TuTask } from '../model/types';
 import type { TuApplyResult, TuLookupResult, TuOpenResult, TuOpenValue, TuPullResult, TuPullValue, TuRequest } from '../model/wire';
 import type { TuServerOp } from './validate-batch';
-import { withDayRecordVersion, withRecordVersion } from '../model/version';
+import { withDayRecordVersion, withOccurrenceRecordVersion, withRecordVersion } from '../model/version';
 
 type Receipt = {
   flowOutcome?:FlowOutcome; manualBefore?:boolean;
@@ -114,7 +114,9 @@ function operation(a: Account, op: TuServerOp, batch: TuBatch<TuServerOp>, now: 
     const seq=i===0 && !decision.row?a.seq:++a.seq;
     const ext=(change.row as {ext?:TuJsonObject}).ext,version=ext?.version as {s:number;row:number}|undefined;
     const row=version && version.row===change.row.seq && seq!==change.row.seq?{...change.row,ext:{...ext,version:{...version,row:seq}}}:change.row;
-    a.s3.set(s3Key(change.kind,change.key),{...row,seq});
+    // 기록 종류 v3 r9: a round's record version moves or carries as a day row's does (the SQL trigger does the same).
+    const k=s3Key(change.kind,change.key),stored={...row,seq} as typeof row;
+    a.s3.set(k,change.kind==='occurrence'?withOccurrenceRecordVersion(a.s3.get(k) as never,stored as never):stored);
     // The undo reads the row as stored (its seq tells whether anything wrote it since).
     const entry=decision.s3Effect?.entries[i];if(entry)entry.after={...entry.after,seq};
   }
@@ -209,7 +211,7 @@ export class TuMemoryBackend {
     for(const r of p.rows.dayRecords){const k=recordKey(r.task_id,r.day);draft.records.set(k,withDayRecordVersion(draft.records.get(k),r));}
     for(const r of p.rows.folders)draft.folders.set(r.id,r);
     for(const r of p.rows.repeats)draft.s3.set(s3Key('repeat',r.id),r);
-    for(const r of p.rows.occurrences)draft.s3.set(s3Key('occurrence',r.repeat_id+'|'+r.day),r);
+    for(const r of p.rows.occurrences){const k=s3Key('occurrence',r.repeat_id+'|'+r.day);draft.s3.set(k,withOccurrenceRecordVersion(draft.s3.get(k) as never,r as never));}
     draft.seq=p.to;draft.updatedAt=stamp;
     draft.flowReceipts=new Map(a.flowReceipts).set(id,{hash,outcome:p.outcome});
     draft.ops.set(key,{payload:JSON.stringify({kind,hash}),batchId:key,cmdId:key,epoch:p.epoch,seq:p.to,entity:p.outcome.flowId??p.outcome.importId??id,

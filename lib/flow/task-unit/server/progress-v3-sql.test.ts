@@ -52,17 +52,19 @@ const deployed:Record<string,string>={
   tu_flow_read_v1:cut('20261119160300_flowme_tu_flows_v1.sql','tu_flow_read_v1'),
 };
 const senders=['tu_page_internal_v1','tu_migration_rows_v1','tu_flow_read_v1'];
-const helpers=['tu_goal_valid_v1','tu_amount_valid_v1','tu_amount_delta_valid_v1','tu_stamp_valid_v1','tu_quiet_progress_v1','tu_quiet_goal_v1','tu_record_version_v1','tu_day_record_version_v1','tu_undo_floor_v1'];
+const helpers=['tu_goal_valid_v1','tu_amount_valid_v1','tu_amount_delta_valid_v1','tu_stamp_valid_v1','tu_quiet_progress_v1','tu_quiet_goal_v1','tu_record_version_v1','tu_day_record_version_v1','tu_undo_floor_v1','tu_occ_record_version_v1'];
 /** r6 (Codex r5b): the one trigger, which keeps a task's record version (model/version.ts withRecordVersion does the same). */
 const triggers=['create or replace trigger tu_record_version_v1 before update on flowme_private.tu_tasks_v1\n  for each row execute function flowme_private.tu_record_version_v1();',
   // r8 (Codex r6d): the day rows' record version.
-  'create or replace trigger tu_day_record_version_v1 before update on flowme_private.tu_day_records_v1\n  for each row execute function flowme_private.tu_day_record_version_v1();'];
+  'create or replace trigger tu_day_record_version_v1 before update on flowme_private.tu_day_records_v1\n  for each row execute function flowme_private.tu_day_record_version_v1();',
+  // r9 (Neon r6e P2-2): the rounds' record version.
+  'create or replace trigger tu_occ_record_version_v1 before update on flowme_private.tu_occurrences_v1\n  for each row execute function flowme_private.tu_occ_record_version_v1();'];
 /** A file's text with every function block and DO block taken out: what is left runs as plain statements. */
 const outside=(sql:string)=>code(sql).replace(/create or replace function[\s\S]*?\nas (\$[a-z0-9_]*\$)[\s\S]*?\1;/g,'').replace(/do (\$[a-z0-9_]*\$)[\s\S]*?\1;/g,'');
 /** The block for one function in a generated file. */
 const blockIn=(sql:string,fn:string)=>{const i=sql.indexOf('create or replace function flowme_private.'+fn+'(');assert.ok(i>=0,fn);const tag=/\nas (\$[a-z0-9_]*\$)/.exec(sql.slice(i))![1];return sql.slice(i,sql.indexOf(tag,sql.indexOf(tag,i)+tag.length)+tag.length+1);};
 
-test('SQL: additive only: three tables get nullable columns, tu_tasks_v1 and tu_day_records_v1 one trigger each; no drop, grant, policy, table, index or data change',()=>{
+test('SQL: additive only: three tables get nullable columns, tu_tasks_v1, tu_day_records_v1 and tu_occurrences_v1 one trigger each; no drop, grant, policy, table, index or data change',()=>{
   let plain=outside(migration);
   for(const t of triggers){assert.equal(plain.split(t).length,2,'a record-version trigger, once: '+t.slice(26,60));plain=plain.replace(t,'');}
   // r8: the undo floor is decided and written in two DO blocks (a comment on tu_undo_floor_v1), no data written.
@@ -163,6 +165,7 @@ test('SQL: the rollback restores six deployed bodies verbatim, three with one re
   for(const word of [/drop column/i,/drop table/i,/\balter\b/i,/\bgrant\b/i])assert.doesNotMatch(plain,word,String(word));
   assert.ok(plain.includes('drop trigger if exists tu_record_version_v1 on flowme_private.tu_tasks_v1;'),'the trigger goes with the rollback');
   assert.ok(plain.includes('drop trigger if exists tu_day_record_version_v1 on flowme_private.tu_day_records_v1;'),'the day-row trigger goes with the rollback');
+  assert.ok(plain.includes('drop trigger if exists tu_occ_record_version_v1 on flowme_private.tu_occurrences_v1;'),'the round trigger goes with the rollback');
   assert.match(rollback,/--\s+alter table flowme_private\.tu_day_records_v1 drop column amount/,'the column drop is written out, commented, for its own approval');
 });
 

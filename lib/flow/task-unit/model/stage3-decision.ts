@@ -5,7 +5,7 @@ import type { S3Change,S3Effect,S3Kind,S3Row,Stage3Op,Stage3Tables,TuDayMemo,TuO
 import { occurrenceKey } from './stage3';
 import { addAmount, goalPercent, meetsGoal, sameValue, timerCap } from './goal';
 import type { TuJsonObject,TuMark } from './types';
-import { rowVersion, withVersion, withoutVersion } from './version';
+import { recordVersion, rowVersion, withVersion, withoutVersion } from './version';
 
 /**
  * A receipt entry (기록 종류 v3, Neon review of 17819716 P2-2): a round keeps only the before values of the fields its command
@@ -161,7 +161,8 @@ export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisi
     if(Object.hasOwn(op,'startedFrom') && (existing?.started_at??null)!==op.startedFrom)return {result:'kept-other'};
     // A start sent without startedFrom (older screens) lands only while no timer runs (Codex r6d P1-5): never over another's.
     if(!Object.hasOwn(op,'startedFrom') && Object.hasOwn(patch,'started_at') && patch.started_at!=null && (existing?.started_at??null)!==null)return {result:'kept-other'};
-    if(existing && rowVersion(existing)>op.base && existing.device_id!==mark.d && !item && existing.at_ms>mark.t){
+    // The round's record version (r9, Neon r6e P2-2): a memo or another non-record write does not make a number stale.
+    if(existing && recordVersion(existing)>op.base && existing.device_id!==mark.d && !item && existing.at_ms>mark.t){
       if(additive){delete patch.status;delete patch.percent;delete patch.done_on;delete patch.done_kind;}
       else if(!writingText.length)return {result:'kept-other'};
       else if(Object.keys(patch).length>writingText.length)return reject('exists');

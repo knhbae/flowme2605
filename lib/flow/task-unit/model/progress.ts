@@ -58,7 +58,10 @@ export function decideProgress(task:TuTask, op:TuRecordOp, mark:TuMark, stamp:st
     // Only while nobody has changed the task's record state since: the done mark is still the command's. The device's own store
     // has no server seq, so it applies the undo and the server's answer settles it.
     const at=e.s??prior.seq??-1;
-    if(!ctx.optimistic && (!!task.deleted_at || taskVersion(task)!==at || (ctx.getRecords?.(task.id)??[]).some(r=>rowVersion(r)>at)))return {result:'kept-other'};
+    // Every row the command touched (Neon r6e P1): the task and its day rows, and every task it revived (effect.del) — each
+    // still live, its version the command's, none of its day rows newer. One changed since: the whole undo is skipped.
+    const untouched=(t:TuTask|undefined)=>!!t && !t.deleted_at && taskVersion(t)===at && !(ctx.getRecords?.(t.id)??[]).some(r=>rowVersion(r)>at);
+    if(!ctx.optimistic && (!untouched(task) || (e.del??[]).some(([id])=>id!==task.id && !untouched(ctx.getTask?.(id)))))return {result:'kept-other'};
     const laterRecords=(e.later??[]).flatMap(([day,amount,percent,ver,rver])=>{const r=ctx.getRecord?.(task.id,day);
       return r?[{...r,amount,percent,seq:mark.s,updated_at:stamp,ext:{...withVersion(r.ext,ver,mark.s),...(rver!==undefined?{recVer:rver}:{})}}]:[];});
     const record:TuDayRecord={moved_to:null,moved_unit:null,late_days:null,memo:null,do_time:null,done_subtask_ids:null,source:'user',ext:{},

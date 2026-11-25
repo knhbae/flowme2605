@@ -13,7 +13,8 @@ import test from 'node:test';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { newBatchId, newCmdId } from '../model/ids';
-import type { TuDayRecord } from '../model/types';
+import type { TuDayRecord, TuTask } from '../model/types';
+import { decide } from '../model/conflict';
 import type { TuOp } from '../model/ops';
 import { TuMemoryBackend } from './memory-backend';
 
@@ -30,7 +31,7 @@ const ids = (setup: string) => ({ id: (setup.startsWith('repeat') ? 'repeat' : '
 /** The scenario's op with its tokens filled in (the same rules as the PostgreSQL run). */
 function fill(op: Record<string, unknown>, setup: string, base: number, at: number, base0 = base, after: Record<string, number> = {}): TuOp {
   const i = ids(setup);
-  const t = JSON.stringify(op).replaceAll('"@BASE0"', String(base0)).replaceAll('"@BASE"', String(base)).replaceAll('@ID2', i.id2).replaceAll('@ID', i.id)
+  const t = JSON.stringify(op).replaceAll('"@BASE0"', String(base0)).replaceAll('"@BASE"', String(base)).replaceAll('@ID2', i.id2).replaceAll('@ID', i.id).replaceAll('@C', 'task-6e000000-0000-4000-8000-000000000003')
     .replaceAll('@F1', i.f1).replaceAll('@F2', i.f2).replaceAll('@D-1', day(-1)).replaceAll('@D0', day(0)).replaceAll('@D1', day(1))
     .replace(/@OP:([a-z0-9]+)/g, 'op-r6-$1').replace(/"@AFTER:([a-z0-9]+)"/g, (_m, k: string) => String(after[k]));
   return { ...(JSON.parse(t) as Record<string, unknown>), at } as TuOp;
@@ -114,5 +115,54 @@ test('r8: a day row from before the migration keeps its record version through a
   const day0 = [...rows(db).values()].find((r) => r.task_id.startsWith('task-6e') && r.day === day(0))!;
   assert.equal(day0.amount, 5, "A's offline number lands");
   assert.ok(legacySeq > 0);
+});
+/**
+ * Neon r6e P2-1: a task recorded and deleted before 20261124140000 has no recVer; its version reads the done mark's s, which a
+ * delete then left alone. The undo of that record is decided on the task as it is — deleted: kept-other, still deleted (SQL
+ * does the same). Before r9 the memory model revived it first and the undo answered revived.
+ */
+test('r9: the undo of a record on a task deleted before the migration is kept-other, the task stays deleted (Neon r6e P2-1)', () => {
+  const tasks = (db: TuMemoryBackend) => (db as unknown as { accounts: Map<string, { tasks: Map<string, TuTask> }> }).accounts.get(owner)!.tasks;
+  let deletedAt: string | null = null;
+  const sc: Scenario = { name: 'legacy deleted task, undo', setup: 'task-plain', steps: [
+    { key: 'a', dev: 'A', result: 'applied', op: { kind: 'record.put', id: '@ID', base: '@BASE', day: '@D0', percent: 30 } },
+    { key: 'b', dev: 'B', result: 'applied', op: { kind: 'task.delete', id: '@ID', base: '@BASE', deleteBatch: 'batch-legacy' } },
+    { key: 'u', dev: 'A', result: 'kept-other', op: { kind: 'record.put', id: '@ID', base: '@BASE', day: '@D0', percent: 0, undoOf: '@OP:a' } },
+  ] };
+  const { db, steps } = runMemory(sc, {
+    // The task as 20261124140000 finds it: deleted, no recVer.
+    u: (d, op) => {
+      const m = tasks(d);
+      for (const [k, t] of m) if (t.id.startsWith('task-6e')) { const { recVer: _drop, ...ext } = t.ext as Record<string, unknown>; deletedAt = t.deleted_at; m.set(k, { ...t, ext } as TuTask); }
+      return op;
+    },
+  });
+  assert.deepEqual(steps.map((st) => st.result), ['applied', 'applied', 'kept-other']);
+  const task = db.flowSnapshot(owner).tasks.find((t) => t.id.startsWith('task-6e'))!;
+  assert.ok(deletedAt);
+  assert.equal(task.deleted_at, deletedAt, 'still deleted, as it was');
+});
+/**
+ * Neon r6e P2-3: decide() alone, with no memory backend after it: a move of a task whose day row has no recVer (written before
+ * 20261124140000) keeps that row's seq as its record version, so A's number, written offline after seeing the row on a clock
+ * behind its writer, still lands on the moved row.
+ */
+test('r9: decide() alone: a move keeps a legacy day row\'s record version (Neon r6e P2-3)', () => {
+  const sc: Scenario = { name: 'legacy row for decide()', setup: 'task-goal', steps: [
+    { key: 'b', dev: 'B', result: 'applied', op: { kind: 'record.put', id: '@ID', base: '@BASE', day: '@D0', percent: 6, amount: 4 } },
+  ] };
+  const { db } = runMemory(sc);
+  const snap = db.flowSnapshot(owner);
+  const task = snap.tasks.find((t) => t.id.startsWith('task-6e'))!;
+  const live = snap.dayRecords.find((r) => r.task_id === task.id && r.day === day(0))!;
+  const legacy = { ...live, ext: {} } as TuDayRecord;
+  const at = live.at_ms!;
+  const move = fill({ kind: 'task.move', id: '@ID', opId: 'op-r9-move', base: task.seq, today: '@D0', to: { do_unit: 'day', do_date: '@D1', do_time: null }, sort_key: 'L' }, 'task-goal', task.seq, at + 5000);
+  const afterMove = decide(task, move, 'device-B', at + 5000, null, { seq: task.seq + 1, getRecord: () => legacy });
+  assert.equal(afterMove.result, 'applied');
+  assert.equal(afterMove.record?.ext?.recVer, legacy.seq, 'the move carries the seq the row had');
+  const offline = fill({ kind: 'record.put', id: '@ID', opId: 'op-r9-abs', base: task.seq, day: '@D0', percent: 11, amount: 7 }, 'task-goal', task.seq, at - 2000);
+  const outcome = decide(afterMove.row!, offline, 'device-A', at + 6000, null, { seq: task.seq + 2, getRecord: () => afterMove.record });
+  assert.equal(outcome.result, 'applied');
 });
 test.after(() => { if (process.env.TU_R6_DUMP) writeFileSync(process.env.TU_R6_DUMP, JSON.stringify({ today: TODAY, scenarios: dump }, null, 1)); });
