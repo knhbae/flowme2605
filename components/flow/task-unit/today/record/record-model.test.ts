@@ -45,7 +45,12 @@ test('what the person does becomes record.put / occ.put / task.set extra the wir
   const roundStart = occurrenceRecordOp(repeat, { seq: 2, amount: null, status: 'done', percent: 100 } as unknown as TuOccurrence, '2026-11-24',
     occurrenceView(repeat, { amount: null, status: 'done', percent: 100 } as unknown as TuOccurrence, 'day'), { kind: 'timer-start', at: '2026-11-24T03:00:00.000Z' }) as Record<string, unknown>;
   assert.deepEqual(roundStart.value, { started_at: '2026-11-24T03:00:00.000Z' }, 'a round\'s timer start sends the timer alone (no percent, no ending)');
-  assert.ok(isTuOp(doneStart as never) && isTuOp(roundStart as never));
+  // Codex r6d P1-5: a round's start always says which start it saw, so it never lands over one another device saved meanwhile.
+  assert.ok(Object.hasOwn(roundStart, 'startedFrom') && roundStart.startedFrom === null, 'a start over no timer sends startedFrom null');
+  const firstStart = occurrenceRecordOp(repeat, undefined, '2026-11-24', occurrenceView(repeat, undefined, 'day'),
+    { kind: 'timer-start', at: '2026-11-24T03:00:00.000Z' }) as Record<string, unknown>;
+  assert.ok(Object.hasOwn(firstStart, 'startedFrom') && firstStart.startedFrom === null, 'a round not made yet: startedFrom null');
+  assert.ok(isTuOp(doneStart as never) && isTuOp(roundStart as never) && isTuOp(firstStart as never));
   const walkTask = task({ goal: { target: 30, unit: '분' } });
   const walk = taskView(walkTask, [record('2026-11-24', 10, '2026-11-24T03:00:00.000Z')], '2026-11-24');
   const stop = taskRecordOp(walkTask, 4, '2026-11-24', walk, { kind: 'timer-stop', from: '2026-11-24T03:00:00.000Z', at: '2026-11-24T03:25:00.000Z' }) as Record<string, unknown>;
