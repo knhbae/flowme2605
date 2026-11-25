@@ -49,6 +49,20 @@ export function withRecordVersion<T extends { seq: number; ext: TuJsonObject; gr
   const changed = RECORD_FIELDS.some((k) => !same(old[k], row[k])) || !same(goal(old.own_values), goal(row.own_values)) || !same(old.groups.done, row.groups.done);
   return changed ? { ...row, ext: { ...row.ext, recVer: row.seq } } : row;
 }
+/** The day-row fields whose change is a record write (the SQL trigger tu_day_record_version_v1 reads the same). */
+const DAY_RECORD_FIELDS = ['percent', 'amount', 'started_at', 'done_kind'] as const;
+/**
+ * A day row as the server stores it (기록 종류 v3 r8, Codex r6d P1-4): every day-row write passes here. A write of its record
+ * fields moves ext.recVer to the row's seq; any other write (a move, its undo) carries it — a row without one (made before
+ * 20261124140000) gets its seq, the version it had; a write that set recVer itself (record.put, its undo) keeps it. A new row
+ * keeps what it is given, as the SQL trigger (UPDATE only) does: a row without recVer reads its seq.
+ */
+export function withDayRecordVersion<T extends { seq: number; ext: TuJsonObject } & Record<string, unknown>>(old: T | undefined, row: T): T {
+  const same = (a: unknown, b: unknown) => sameValue(a ?? null, b ?? null);
+  if (!old || (typeof row.ext?.recVer === 'number' && !same(old.ext?.recVer, row.ext?.recVer))) return row;
+  const changed = DAY_RECORD_FIELDS.some((k) => !same(old[k], row[k]));
+  return { ...row, ext: { ...row.ext, recVer: changed ? row.seq : typeof old.ext?.recVer === 'number' ? old.ext.recVer : old.seq } };
+}
 export function withVersion(ext: TuJsonObject | null | undefined, s: number, row: number): TuJsonObject {
   return { ...withoutVersion(ext), version: { s, row } };
 }

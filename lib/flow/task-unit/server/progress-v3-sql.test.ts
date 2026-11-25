@@ -1,8 +1,8 @@
 /**
  * 20261124140000 (기록 종류 v3), static: the migration only adds nullable columns and replaces thirteen functions plus six
  * helpers with no grants; every row sender sends the new keys only with values; the guard knows each deployed body; the
- * rollback restores seven deployed bodies verbatim, the record and stage3 functions with one refusal each (an undo of a receipt the
- * migration wrote is refused, Neon review of 17819716 P1-4), the three row senders with the new keys always removed and the backup
+ * rollback restores six deployed bodies verbatim, the record and stage3 functions with one refusal each (an undo of a receipt the
+ * migration wrote is refused, Neon review of 17819716 P1-4) and the operation function refusing every undo (Codex r6d), the three row senders with the new keys always removed and the backup
  * function writing the kept columns on rows that have a value (Codex int-g r2); the dry run
  * runs the migration and always rolls back; the SQL limits are the app's (model/goal.ts). Applied, rolled back and
  * re-applied on a local Postgres 17 by D:\flowme-claude-scratch\dev-a-progress\local\run.ps1 (not part of this test).
@@ -52,17 +52,22 @@ const deployed:Record<string,string>={
   tu_flow_read_v1:cut('20261119160300_flowme_tu_flows_v1.sql','tu_flow_read_v1'),
 };
 const senders=['tu_page_internal_v1','tu_migration_rows_v1','tu_flow_read_v1'];
-const helpers=['tu_goal_valid_v1','tu_amount_valid_v1','tu_amount_delta_valid_v1','tu_stamp_valid_v1','tu_quiet_progress_v1','tu_quiet_goal_v1','tu_record_version_v1'];
+const helpers=['tu_goal_valid_v1','tu_amount_valid_v1','tu_amount_delta_valid_v1','tu_stamp_valid_v1','tu_quiet_progress_v1','tu_quiet_goal_v1','tu_record_version_v1','tu_day_record_version_v1','tu_undo_floor_v1'];
 /** r6 (Codex r5b): the one trigger, which keeps a task's record version (model/version.ts withRecordVersion does the same). */
-const trigger='create or replace trigger tu_record_version_v1 before update on flowme_private.tu_tasks_v1\n  for each row execute function flowme_private.tu_record_version_v1();';
+const triggers=['create or replace trigger tu_record_version_v1 before update on flowme_private.tu_tasks_v1\n  for each row execute function flowme_private.tu_record_version_v1();',
+  // r8 (Codex r6d): the day rows' record version.
+  'create or replace trigger tu_day_record_version_v1 before update on flowme_private.tu_day_records_v1\n  for each row execute function flowme_private.tu_day_record_version_v1();'];
 /** A file's text with every function block and DO block taken out: what is left runs as plain statements. */
 const outside=(sql:string)=>code(sql).replace(/create or replace function[\s\S]*?\nas (\$[a-z0-9_]*\$)[\s\S]*?\1;/g,'').replace(/do (\$[a-z0-9_]*\$)[\s\S]*?\1;/g,'');
 /** The block for one function in a generated file. */
 const blockIn=(sql:string,fn:string)=>{const i=sql.indexOf('create or replace function flowme_private.'+fn+'(');assert.ok(i>=0,fn);const tag=/\nas (\$[a-z0-9_]*\$)/.exec(sql.slice(i))![1];return sql.slice(i,sql.indexOf(tag,sql.indexOf(tag,i)+tag.length)+tag.length+1);};
 
-test('SQL: additive only: three tables get nullable columns and tu_tasks_v1 one trigger; no drop, grant, policy, table, index or data change',()=>{
-  assert.equal(outside(migration).split(trigger).length,2,'the record-version trigger, once');
-  const plain=outside(migration).replace(trigger,'');
+test('SQL: additive only: three tables get nullable columns, tu_tasks_v1 and tu_day_records_v1 one trigger each; no drop, grant, policy, table, index or data change',()=>{
+  let plain=outside(migration);
+  for(const t of triggers){assert.equal(plain.split(t).length,2,'a record-version trigger, once: '+t.slice(26,60));plain=plain.replace(t,'');}
+  // r8: the undo floor is decided and written in two DO blocks (a comment on tu_undo_floor_v1), no data written.
+  assert.match(migration,/do \$floor\$[\s\S]*?set_config\('flowme\.undo_floor'[\s\S]*?\$floor\$;/);
+  assert.match(migration,/comment on function flowme_private\.tu_undo_floor_v1\(\) is %L/);
   const alters=[...plain.matchAll(/alter table ([a-z0-9_.]+)\n([\s\S]*?);/g)];
   assert.deepEqual(alters.map(a=>a[1]),['flowme_private.tu_day_records_v1','flowme_private.tu_occurrences_v1','flowme_private.tu_repeats_v1']);
   for(const a of alters)for(const clause of a[2].split(/,\n/))assert.match(clause.trim(),/^add column if not exists [a-z_]+ [a-z]+ null( check \(.*\))?$/,clause);
@@ -120,10 +125,12 @@ test('SQL: the guard knows each deployed body; the migration, its rollback and i
   assert.ok(migration.indexOf(guard)<migration.indexOf('alter table'),'checked before anything changes');
 });
 
-test('SQL: the rollback restores seven deployed bodies verbatim, two with one refusal, the three senders with the new keys always removed, the backup with the kept columns',()=>{
+test('SQL: the rollback restores six deployed bodies verbatim, three with one refusal, the three senders with the new keys always removed, the backup with the kept columns',()=>{
   const refusing:Record<string,[string,string]>={
     tu_progress_stage2:[" or original.effect ? 's' then raise exception using errcode='TU001',message='undo-missing'"," then raise exception using errcode='TU001',message='undo-missing'"],
     tu_dispatch_stage3:[" and not(p.effect ? 'v3')",''],
+    // r8 (Codex r6d): while rolled back, every undo is refused.
+    tu_operation_before_flow_v1:["  -- 20261124140000 rollback (Codex r6d, 총괄 11/25): while rolled back every undo is refused and changes nothing; the re-apply\n  -- voids the receipts issued before it.\n  if op ? 'undoOf' then raise exception using errcode='TU001',message='undo-missing'; end if;\n",''],
   };
   for(const [fn,block] of Object.entries(deployed)){
     if(senders.includes(fn)||fn==='tu_backup_document_v1'||fn in refusing)continue;
@@ -155,6 +162,7 @@ test('SQL: the rollback restores seven deployed bodies verbatim, two with one re
   assert.deepEqual([...plain.matchAll(/drop function if exists flowme_private\.([a-z0-9_]+)\(/g)].map(m=>m[1]).sort(),[...helpers].sort());
   for(const word of [/drop column/i,/drop table/i,/\balter\b/i,/\bgrant\b/i])assert.doesNotMatch(plain,word,String(word));
   assert.ok(plain.includes('drop trigger if exists tu_record_version_v1 on flowme_private.tu_tasks_v1;'),'the trigger goes with the rollback');
+  assert.ok(plain.includes('drop trigger if exists tu_day_record_version_v1 on flowme_private.tu_day_records_v1;'),'the day-row trigger goes with the rollback');
   assert.match(rollback,/--\s+alter table flowme_private\.tu_day_records_v1 drop column amount/,'the column drop is written out, commented, for its own approval');
 });
 

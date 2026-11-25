@@ -10,7 +10,7 @@ import type { TuBatch, TuOpResult, TuRejectReason } from '../model/ops';
 import type { TuConflict, TuDayRecord, TuFolder, TuJsonObject, TuRows, TuTask } from '../model/types';
 import type { TuApplyResult, TuLookupResult, TuOpenResult, TuOpenValue, TuPullResult, TuPullValue, TuRequest } from '../model/wire';
 import type { TuServerOp } from './validate-batch';
-import { withRecordVersion } from '../model/version';
+import { withDayRecordVersion, withRecordVersion } from '../model/version';
 
 type Receipt = {
   flowOutcome?:FlowOutcome; manualBefore?:boolean;
@@ -102,7 +102,6 @@ function operation(a: Account, op: TuServerOp, batch: TuBatch<TuServerOp>, now: 
   if((op.kind==='task.move'||op.kind==='conflict.resolve'&&conflict?.grp==='when')&&decision.row){
     const row=decision.row,old=a.tasks.get(row.id),imported=a.flowImports?.find(i=>!i.flow_ref.undone&&i.items.some(m=>m.id===row.id));
     if(imported&&old&&(row.do_date!==old.do_date||row.do_time!==old.do_time||row.do_unit!==old.do_unit)){
-      if(imported.flow_ref.flow.anchor==='last'&&imported.anchor_date&&row.do_date&&row.do_date>imported.anchor_date)return {opId:op.opId,result:'rejected',reason:'date'};
       manualBefore=old.moved_by_hand;
       row.moved_by_hand=op.kind==='task.move'&&op.undoOf?(a.ops.get(op.undoOf)?.manualBefore??true):true;
     }
@@ -127,8 +126,10 @@ function operation(a: Account, op: TuServerOp, batch: TuBatch<TuServerOp>, now: 
     for(const member of related.slice().sort((x,y)=>textOrder(x.id,y.id)))putTask({...member,seq:++a.seq});
   } else for (const parent of related) putTask(parent);
   if (decision.folder) a.folders.set(decision.folder.id, decision.folder);
-  if (decision.record) a.records.set(recordKey(decision.record.task_id, decision.record.day), decision.record);
-  for (const later of decision.laterRecords ?? []) a.records.set(recordKey(later.task_id, later.day), later);
+  // 기록 종류 v3 r8: every day-row write moves or carries its record version (model/version.ts; the SQL trigger does the same).
+  const putRecord=(r:TuDayRecord)=>{const k=recordKey(r.task_id,r.day);a.records.set(k,withDayRecordVersion(a.records.get(k),r));};
+  if (decision.record) putRecord(decision.record);
+  for (const later of decision.laterRecords ?? []) putRecord(later);
   if (decision.conflict) a.conflicts.set(decision.conflict.id, decision.conflict);
   if (decision.undoneOpId) {
     const original = a.ops.get(decision.undoneOpId)!;
@@ -205,7 +206,7 @@ export class TuMemoryBackend {
     draft.flowVersions=upsert(a.flowVersions?.filter(v=>!p.removedDrafts.includes(v.id)),p.rows.versions);
     draft.flowImports=upsert(a.flowImports,p.rows.imports);
     for(const r of p.rows.tasks)draft.tasks.set(r.id,withRecordVersion(draft.tasks.get(r.id),r));
-    for(const r of p.rows.dayRecords)draft.records.set(recordKey(r.task_id,r.day),r);
+    for(const r of p.rows.dayRecords){const k=recordKey(r.task_id,r.day);draft.records.set(k,withDayRecordVersion(draft.records.get(k),r));}
     for(const r of p.rows.folders)draft.folders.set(r.id,r);
     for(const r of p.rows.repeats)draft.s3.set(s3Key('repeat',r.id),r);
     for(const r of p.rows.occurrences)draft.s3.set(s3Key('occurrence',r.repeat_id+'|'+r.day),r);
