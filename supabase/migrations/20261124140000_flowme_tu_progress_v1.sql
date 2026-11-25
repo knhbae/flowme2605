@@ -65,10 +65,10 @@ declare bad text;
 begin
  select string_agg(e.f,', ' order by e.f) into bad from (values
   ('tu_operation_before_flow_v1',array['352461ee41da31b24e9efa37d95c603f','103ccd4a213f69227998836e89c77642','6f2fae01456b8e4040cf34d3e067c628']),
-  ('tu_progress_stage2',array['50fd01e132202e540295db9177391c84','8de1fae55129c4a24fc4b2201ee32bbe','ead574f1ba86d2923996d5dcc048a8bf']),
+  ('tu_progress_stage2',array['50fd01e132202e540295db9177391c84','a5f63afc6568809c47700fb0353f6918','ead574f1ba86d2923996d5dcc048a8bf']),
   ('tu_move_effect_internal_v1',array['208b4f773c96a7c22f9d62ee129cf6fc','285c46ba42cb0c994e3017beaa6d1311']),
   ('tu_value_internal_v1',array['820de9b30fe120d349663a63629dc32a','982f974ea195e1c25e50c1b8a69f5b44']),
-  ('tu_dispatch_stage3',array['d0fe79034f29189a0e99c971e18333ff','8bf68271b8765f7cd51289fbc17516d1','84cc2f9dfe290bda05dd1f88ef12b73e']),
+  ('tu_dispatch_stage3',array['d0fe79034f29189a0e99c971e18333ff','a5966c29e14565907e7426accc08bad8','84cc2f9dfe290bda05dd1f88ef12b73e']),
   ('tu_repeat_valid_stage3',array['39852e01ba7824a9d24a28b43427f956','5d463276ef67768c51de5f43564d0bd8']),
   ('tu_write_stage3',array['65012035b64b5eb5ccc940ed4ba1c1f1','4d0b20b51a33b6ef37cab80fd62402bf']),
   ('tu_backup_document_v1',array['9649a1d573b598a1242360368fe1bc43','39003259cba544674366f5e08a8c9cdc','3cfdef31d9cffcc265969ae03cea1fb9']),
@@ -198,6 +198,25 @@ $version$;
 revoke all on function flowme_private.tu_day_record_version_v1() from public, anon, authenticated, service_role;
 create or replace trigger tu_day_record_version_v1 before update on flowme_private.tu_day_records_v1
   for each row execute function flowme_private.tu_day_record_version_v1();
+-- 기록 종류 v3 r9 (Neon r6e P2-2, 총괄 11/25): a round's record version, ext.recVer (model/version.ts
+-- withOccurrenceRecordVersion), the day rows' rule: a write of its record fields (status, percent, ending, number, timer,
+-- checked items, deletion) sets it to the round's seq; any other write (a memo) carries it — a round without one gets its seq,
+-- the version it had; a write that sets recVer itself keeps it. An insert keeps what it is given (the operator restore).
+create or replace function flowme_private.tu_occ_record_version_v1()
+returns trigger language plpgsql volatile security invoker set search_path = ''
+as $version$
+begin
+  if coalesce(NEW.ext ? 'recVer',false) and NEW.ext->'recVer' is distinct from OLD.ext->'recVer' then return NEW; end if;
+  NEW.ext:=coalesce(NEW.ext,'{}'::jsonb)||pg_catalog.jsonb_build_object('recVer',
+    case when (NEW.status,NEW.percent,NEW.done_on,NEW.done_kind,NEW.amount,NEW.started_at,NEW.done_item_ids,NEW.deleted_at)
+      is distinct from (OLD.status,OLD.percent,OLD.done_on,OLD.done_kind,OLD.amount,OLD.started_at,OLD.done_item_ids,OLD.deleted_at)
+      then NEW.seq else coalesce((OLD.ext->>'recVer')::bigint,OLD.seq) end);
+  return NEW;
+end;
+$version$;
+revoke all on function flowme_private.tu_occ_record_version_v1() from public, anon, authenticated, service_role;
+create or replace trigger tu_occ_record_version_v1 before update on flowme_private.tu_occurrences_v1
+  for each row execute function flowme_private.tu_occ_record_version_v1();
 -- 기록 종류 v3 r8 (Codex r6d P1-1·2, 총괄 11/25): the time before which undo receipts are void. The re-apply after a rollback sets
 -- it to the re-apply's time (a comment on this function, written by the migration), so an undo of anything done before it — while
 -- rolled back the record versions were not kept — changes nothing (kept-other). The first apply sets none: receipts from before
@@ -398,6 +417,15 @@ begin
     if task.deleted_at is not null or t_ver is distinct from coalesce((e->>'s')::bigint,original.seq)
        or exists(select 1 from flowme_private.tu_day_records_v1 r where r.owner_id=actor and r.task_id=tid
          and (case when (r.ext#>>'{version,row}')::bigint=r.seq then (r.ext#>>'{version,s}')::bigint else r.seq end)>coalesce((e->>'s')::bigint,original.seq)) then
+      return '{"result":"kept-other"}'; end if;
+    -- r9 (Neon r6e P1): every task the command revived (e->'del') too — still live, its version the command's, none of its
+    -- day rows newer. One of them changed since: the whole undo is skipped, nothing is put back.
+    if e ? 'del' and exists(select 1 from pg_catalog.jsonb_array_elements(e->'del') x(v)
+        left join flowme_private.tu_tasks_v1 t on t.owner_id=actor and t.id=x.v->>0
+        where x.v->>0<>tid and (t.id is null or t.deleted_at is not null
+          or coalesce((t.ext->>'recVer')::bigint,(t.groups->'done'->>'s')::bigint,t.seq) is distinct from coalesce((e->>'s')::bigint,original.seq)
+          or exists(select 1 from flowme_private.tu_day_records_v1 r where r.owner_id=actor and r.task_id=t.id
+            and (case when (r.ext#>>'{version,row}')::bigint=r.seq then (r.ext#>>'{version,s}')::bigint else r.seq end)>coalesce((e->>'s')::bigint,original.seq)))) then
       return '{"result":"kept-other"}'; end if;
     update flowme_private.tu_ops_v1 o set effect=o.effect||pg_catalog.jsonb_build_object('undone_by',op->>'opId')
       where o.owner_id=actor and o.op_id=original.op_id;
@@ -875,8 +903,9 @@ begin
             end if;
           end if;
         end loop;
-        -- 20261124140000 (Neon review of 17819716): the round's version (after an undo, the one it put back) against base.
-        if old->>'deleted_at' is null and old->>'device_id'<>device and (case when (old#>>'{ext,version,row}')::bigint=(old->>'seq')::bigint then (old#>>'{ext,version,s}')::bigint else (old->>'seq')::bigint end)>(op->>'base')::bigint
+        -- 20261124140000 (Neon review of 17819716): the round's version (after an undo, the one it put back) against base;
+        -- r9 (Neon r6e P2-2): its record version when it has one, so a memo or another non-record write does not make a number stale.
+        if old->>'deleted_at' is null and old->>'device_id'<>device and coalesce((old#>>'{ext,recVer}')::bigint,case when (old#>>'{ext,version,row}')::bigint=(old->>'seq')::bigint then (old#>>'{ext,version,s}')::bigint else (old->>'seq')::bigint end)>(op->>'base')::bigint
           and (old->>'at_ms')::bigint>(mark->>'t')::bigint and not(patch ? 'item') then
           -- 20261124140000 (Codex int-g r2): every field of a command applies; with a newer change elsewhere an add still lands
           -- and that change keeps its ending.

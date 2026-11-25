@@ -1,5 +1,5 @@
 {
-  "about": "기록 종류 v3 r6 (Codex r5b HOLD, 총괄 11/25): for each command that changes a task's or a round's record state, A records, B runs that command, A undoes: skipped (kept-other). Run on the memory backend by progress-r6.test.ts and on PostgreSQL by the dev-A local run, which compares both step by step. Tokens: @ID task or repeat, @ID2 the repeat a split makes, @F1 @F2 folders, @Dn the day n days from the backend's today (UTC), @OP:key a step's opId, @BASE the account seq when sent, @BASE0 the account seq right after the setup (a device that has seen nothing since). r8 (Codex r6d): a record that revives a task, undone at once, deletes it again; a round timer start without startedFrom lands only while none runs. @AFTER:key the account seq right after that step. A step's atShift moves its client time by that many ms (written earlier, sent later).",
+  "about": "기록 종류 v3 r6 (Codex r5b HOLD, 총괄 11/25): for each command that changes a task's or a round's record state, A records, B runs that command, A undoes: skipped (kept-other). Run on the memory backend by progress-r6.test.ts and on PostgreSQL by the dev-A local run, which compares both step by step. Tokens: @ID task or repeat, @ID2 the repeat a split makes, @F1 @F2 folders, @Dn the day n days from the backend's today (UTC), @OP:key a step's opId, @BASE the account seq when sent, @BASE0 the account seq right after the setup (a device that has seen nothing since). r8 (Codex r6d): a record that revives a task, undone at once, deletes it again; a round timer start without startedFrom lands only while none runs. @C the child task (setup task-parent), @AFTER:key the account seq right after that step. A step's atShift moves its client time by that many ms (written earlier, sent later).",
   "setups": {
    "task-goal": [
     {
@@ -120,6 +120,29 @@
        "target": 60,
        "unit": "분"
       }
+     }
+    }
+   ],
+   "task-parent": [
+    {
+     "kind": "task.put",
+     "id": "@ID",
+     "row": {
+      "title": "상위",
+      "do_unit": "day",
+      "do_date": "@D-1",
+      "sort_key": "A"
+     }
+    },
+    {
+     "kind": "task.put",
+     "id": "@C",
+     "row": {
+      "title": "하위",
+      "parent_id": "@ID",
+      "do_unit": "none",
+      "do_date": null,
+      "sort_key": "A"
      }
     }
    ]
@@ -1788,6 +1811,305 @@
     ],
     "final": {
      "day0": {
+      "amount": 7
+     }
+    }
+   },
+   {
+    "name": "a child's record revives its deleted parent; B moves the parent and records on it; A's undo of the child's record is skipped (Neon r6e P1)",
+    "setup": "task-parent",
+    "steps": [
+     {
+      "key": "b1",
+      "dev": "B",
+      "result": "applied",
+      "op": {
+       "kind": "task.delete",
+       "id": "@ID",
+       "base": "@BASE",
+       "deleteBatch": "batch-r9"
+      }
+     },
+     {
+      "key": "a",
+      "dev": "A",
+      "result": "revived",
+      "op": {
+       "kind": "record.put",
+       "id": "@C",
+       "base": "@BASE0",
+       "day": "@D-1",
+       "percent": 50,
+       "add": 5
+      }
+     },
+     {
+      "key": "b2",
+      "dev": "B",
+      "result": "applied",
+      "op": {
+       "kind": "task.move",
+       "id": "@ID",
+       "base": "@BASE",
+       "today": "@D0",
+       "to": {
+        "do_unit": "day",
+        "do_date": "@D0",
+        "do_time": null
+       },
+       "sort_key": "B"
+      }
+     },
+     {
+      "key": "b3",
+      "dev": "B",
+      "result": "applied",
+      "op": {
+       "kind": "record.put",
+       "id": "@ID",
+       "base": "@BASE",
+       "day": "@D0",
+       "percent": 30,
+       "amount": 20
+      }
+     },
+     {
+      "key": "u",
+      "dev": "A",
+      "result": "kept-other",
+      "op": {
+       "kind": "record.put",
+       "id": "@C",
+       "base": "@BASE",
+       "day": "@D-1",
+       "percent": 0,
+       "undoOf": "@OP:a"
+      }
+     }
+    ],
+    "final": {
+     "task": {
+      "deleted": false,
+      "do_date": 0
+     },
+     "day0": {
+      "amount": 20
+     }
+    }
+   },
+   {
+    "name": "… B only records on the revived parent: A's undo of the child's record is still skipped (Neon r6e P1)",
+    "setup": "task-parent",
+    "steps": [
+     {
+      "key": "b1",
+      "dev": "B",
+      "result": "applied",
+      "op": {
+       "kind": "task.delete",
+       "id": "@ID",
+       "base": "@BASE",
+       "deleteBatch": "batch-r9"
+      }
+     },
+     {
+      "key": "a",
+      "dev": "A",
+      "result": "revived",
+      "op": {
+       "kind": "record.put",
+       "id": "@C",
+       "base": "@BASE0",
+       "day": "@D-1",
+       "percent": 50,
+       "add": 5
+      }
+     },
+     {
+      "key": "b2",
+      "dev": "B",
+      "result": "applied",
+      "op": {
+       "kind": "record.put",
+       "id": "@ID",
+       "base": "@BASE",
+       "day": "@D-1",
+       "percent": 30,
+       "amount": 20
+      }
+     },
+     {
+      "key": "u",
+      "dev": "A",
+      "result": "kept-other",
+      "op": {
+       "kind": "record.put",
+       "id": "@C",
+       "base": "@BASE",
+       "day": "@D-1",
+       "percent": 0,
+       "undoOf": "@OP:a"
+      }
+     }
+    ],
+    "final": {
+     "task": {
+      "deleted": false
+     }
+    }
+   },
+   {
+    "name": "control: a child's record revives its deleted parent, undone at once: both are deleted again",
+    "setup": "task-parent",
+    "steps": [
+     {
+      "key": "b1",
+      "dev": "B",
+      "result": "applied",
+      "op": {
+       "kind": "task.delete",
+       "id": "@ID",
+       "base": "@BASE",
+       "deleteBatch": "batch-r9"
+      }
+     },
+     {
+      "key": "a",
+      "dev": "A",
+      "result": "revived",
+      "op": {
+       "kind": "record.put",
+       "id": "@C",
+       "base": "@BASE0",
+       "day": "@D-1",
+       "percent": 50,
+       "add": 5
+      }
+     },
+     {
+      "key": "u",
+      "dev": "A",
+      "result": "applied",
+      "op": {
+       "kind": "record.put",
+       "id": "@C",
+       "base": "@BASE",
+       "day": "@D-1",
+       "percent": 0,
+       "undoOf": "@OP:a"
+      }
+     }
+    ],
+    "final": {
+     "task": {
+      "deleted": true
+     }
+    }
+   },
+   {
+    "name": "a memo on a round does not make a number written offline after seeing the round stale (Neon r6e P2-2)",
+    "setup": "repeat-time",
+    "steps": [
+     {
+      "key": "r",
+      "dev": "A",
+      "result": "applied",
+      "op": {
+       "kind": "occ.put",
+       "id": "@ID",
+       "base": 0,
+       "day": "@D0",
+       "value": {
+        "amount": 5
+       }
+      }
+     },
+     {
+      "key": "m",
+      "dev": "B",
+      "result": "applied",
+      "op": {
+       "kind": "occ.put",
+       "id": "@ID",
+       "base": "@BASE",
+       "day": "@D0",
+       "value": {
+        "memo": "메모"
+       }
+      }
+     },
+     {
+      "key": "c",
+      "dev": "C",
+      "result": "applied",
+      "op": {
+       "kind": "occ.put",
+       "id": "@ID",
+       "base": "@AFTER:r",
+       "day": "@D0",
+       "value": {
+        "amount": 9
+       }
+      },
+      "atShift": -3000
+     }
+    ],
+    "final": {
+     "round0": {
+      "amount": 9
+     }
+    }
+   },
+   {
+    "name": "control: a number another device recorded on the round meanwhile still wins over the offline one",
+    "setup": "repeat-time",
+    "steps": [
+     {
+      "key": "r",
+      "dev": "A",
+      "result": "applied",
+      "op": {
+       "kind": "occ.put",
+       "id": "@ID",
+       "base": 0,
+       "day": "@D0",
+       "value": {
+        "amount": 5
+       }
+      }
+     },
+     {
+      "key": "m",
+      "dev": "B",
+      "result": "applied",
+      "op": {
+       "kind": "occ.put",
+       "id": "@ID",
+       "base": "@BASE",
+       "day": "@D0",
+       "value": {
+        "amount": 7
+       }
+      }
+     },
+     {
+      "key": "c",
+      "dev": "C",
+      "result": "kept-other",
+      "op": {
+       "kind": "occ.put",
+       "id": "@ID",
+       "base": "@AFTER:r",
+       "day": "@D0",
+       "value": {
+        "amount": 9
+       }
+      },
+      "atShift": -3000
+     }
+    ],
+    "final": {
+     "round0": {
       "amount": 7
      }
     }

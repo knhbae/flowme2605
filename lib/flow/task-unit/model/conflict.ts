@@ -116,9 +116,11 @@ function moveRecord(row: TuTask, op: TuMoveOp, mark: TuMark, stamp: string, ctx:
   const end = periodEnd(row.do_unit, row.do_date)!;
   // 기록 종류 v3 r7 (Neon audit P2-4): a move is no record write — the day row keeps its writer, time and record version (a row
   // the move makes has record version 0), so a record.put made offline before it is not turned away by it.
-  return { percent: null, memo: null, do_time: null, done_subtask_ids: null, source: 'user', ext: { recVer: 0 }, created_at: stamp,
+  return { percent: null, memo: null, do_time: null, done_subtask_ids: null, source: 'user', created_at: stamp,
     at_ms: mark.t, device_id: mark.d, ...old, task_id: row.id, day: row.do_date, moved_to: op.to.do_date, moved_unit: op.to.do_unit,
-    late_days: end < op.today ? daysBetween(end, op.today) : null, deleted_at: null, seq: mark.s, updated_at: stamp };
+    late_days: end < op.today ? daysBetween(end, op.today) : null, deleted_at: null, seq: mark.s, updated_at: stamp,
+    // The row's own record version, carried (Neon r6e P2-3): one from before 20261124140000 gets the seq it had.
+    ext: old ? { ...old.ext, recVer: typeof old.ext?.recVer === 'number' ? old.ext.recVer : old.seq } : { recVer: 0 } };
 }
 /** For resolve, row is the conflict's entity and openConflict may be a resolved conflict (idempotent noop).
  * For folder.put, the row argument is unused; getFolder checks for an existing ID.
@@ -215,7 +217,8 @@ export function decide(row: TuTask | undefined | null, op: TuOp, deviceId: strin
     // of them was, so its undo deletes them again.
     const del:[string,string|null,string|null,string|null][]=revived && !op.undoOf
       ? [...(row.deleted_at!==null?[row]:[]),...ancestors.map(t=>ctx.getTask?.(t.id)??t)].map(t=>[t.id,t.deleted_at,t.delete_batch,t.folder_id]) : [];
-    const progress=decideProgress(current,op,mark,stamp,ctx);
+    // An undo is decided on the task as it is (Neon r6e P2-1): a deleted task is not revived first, as in SQL.
+    const progress=decideProgress(op.undoOf?row:current,op,mark,stamp,ctx);
     if(!progress.row)return progress;
     if(del.length && progress.progressEffect)progress.progressEffect.del=del;
     return {...progress,result:revived?'revived':'applied',ancestors:[...ancestors,...(progress.ancestors??[])]};
