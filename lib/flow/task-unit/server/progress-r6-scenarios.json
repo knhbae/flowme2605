@@ -1,5 +1,5 @@
 {
-  "about": "기록 종류 v3 r6 (Codex r5b HOLD, 총괄 11/25): for each command that changes a task's or a round's record state, A records, B runs that command, A undoes: skipped (kept-other). Run on the memory backend by progress-r6.test.ts and on PostgreSQL by the dev-A local run, which compares both step by step. Tokens: @ID task or repeat, @ID2 the repeat a split makes, @F1 @F2 folders, @Dn the day n days from the backend's today (UTC), @OP:key a step's opId, @BASE the account seq when sent, @AT the step's client time.",
+  "about": "기록 종류 v3 r6 (Codex r5b HOLD, 총괄 11/25): for each command that changes a task's or a round's record state, A records, B runs that command, A undoes: skipped (kept-other). Run on the memory backend by progress-r6.test.ts and on PostgreSQL by the dev-A local run, which compares both step by step. Tokens: @ID task or repeat, @ID2 the repeat a split makes, @F1 @F2 folders, @Dn the day n days from the backend's today (UTC), @OP:key a step's opId, @BASE the account seq when sent, @BASE0 the account seq right after the setup (a device that has seen nothing since). A step's atShift moves its client time by that many ms (written earlier, sent later).",
   "setups": {
    "task-goal": [
     {
@@ -1219,6 +1219,343 @@
       "status": "done",
       "percent": 100,
       "started": true
+     }
+    }
+   },
+   {
+    "name": "folder.delete with its tasks (폴더 삭제)",
+    "setup": "task-goal",
+    "steps": [
+     {
+      "key": "a",
+      "dev": "A",
+      "result": "applied",
+      "op": {
+       "kind": "record.put",
+       "id": "@ID",
+       "base": "@BASE",
+       "day": "@D0",
+       "percent": 8,
+       "amount": 5
+      }
+     },
+     {
+      "key": "b",
+      "dev": "B",
+      "result": "applied",
+      "op": {
+       "kind": "folder.delete",
+       "id": "@F1",
+       "base": "@BASE",
+       "withTasks": true,
+       "deleteBatch": "batch-f"
+      }
+     },
+     {
+      "key": "u",
+      "dev": "A",
+      "result": "kept-other",
+      "op": {
+       "kind": "record.put",
+       "id": "@ID",
+       "base": "@BASE",
+       "day": "@D0",
+       "percent": 0,
+       "undoOf": "@OP:a"
+      }
+     }
+    ],
+    "final": {
+     "task": {
+      "deleted": true
+     },
+     "day0": {
+      "amount": 5
+     }
+    }
+   },
+   {
+    "name": "a check with the same value that revives a deleted task",
+    "setup": "task-plain",
+    "steps": [
+     {
+      "key": "a",
+      "dev": "A",
+      "result": "applied",
+      "op": {
+       "kind": "record.put",
+       "id": "@ID",
+       "base": "@BASE",
+       "day": "@D0",
+       "percent": 100
+      }
+     },
+     {
+      "key": "b1",
+      "dev": "B",
+      "result": "applied",
+      "op": {
+       "kind": "task.delete",
+       "id": "@ID",
+       "base": "@BASE",
+       "deleteBatch": "batch-r7"
+      }
+     },
+     {
+      "key": "b2",
+      "dev": "B",
+      "result": "revived",
+      "op": {
+       "kind": "task.set",
+       "id": "@ID",
+       "base": "@BASE",
+       "group": "done",
+       "value": {
+        "status": "done",
+        "percent": 100,
+        "done_on": "@D0"
+       }
+      }
+     },
+     {
+      "key": "u",
+      "dev": "A",
+      "result": "kept-other",
+      "op": {
+       "kind": "record.put",
+       "id": "@ID",
+       "base": "@BASE",
+       "day": "@D0",
+       "percent": 0,
+       "undoOf": "@OP:a"
+      }
+     }
+    ],
+    "final": {
+     "task": {
+      "status": "done",
+      "deleted": false
+     }
+    }
+   },
+   {
+    "name": "a number written offline before another device's move still lands (Neon P2-4)",
+    "setup": "task-goal",
+    "steps": [
+     {
+      "key": "b",
+      "dev": "B",
+      "result": "applied",
+      "op": {
+       "kind": "task.move",
+       "id": "@ID",
+       "base": "@BASE",
+       "today": "@D0",
+       "to": {
+        "do_unit": "day",
+        "do_date": "@D1",
+        "do_time": null
+       },
+       "sort_key": "A"
+      }
+     },
+     {
+      "key": "a",
+      "dev": "A",
+      "result": "applied",
+      "op": {
+       "kind": "record.put",
+       "id": "@ID",
+       "base": "@BASE0",
+       "day": "@D0",
+       "percent": 8,
+       "amount": 5
+      },
+      "atShift": -1500
+     }
+    ],
+    "final": {
+     "day0": {
+      "amount": 5
+     }
+    }
+   },
+   {
+    "name": "… but not over a newer number another device recorded (stale still holds after a move)",
+    "setup": "task-goal",
+    "steps": [
+     {
+      "key": "c",
+      "dev": "C",
+      "result": "applied",
+      "op": {
+       "kind": "record.put",
+       "id": "@ID",
+       "base": "@BASE",
+       "day": "@D0",
+       "percent": 5,
+       "amount": 3
+      }
+     },
+     {
+      "key": "b",
+      "dev": "B",
+      "result": "applied",
+      "op": {
+       "kind": "task.move",
+       "id": "@ID",
+       "base": "@BASE",
+       "today": "@D0",
+       "to": {
+        "do_unit": "day",
+        "do_date": "@D1",
+        "do_time": null
+       },
+       "sort_key": "A"
+      }
+     },
+     {
+      "key": "a",
+      "dev": "A",
+      "result": "kept-other",
+      "op": {
+       "kind": "record.put",
+       "id": "@ID",
+       "base": "@BASE0",
+       "day": "@D0",
+       "percent": 8,
+       "amount": 5
+      },
+      "atShift": -2500
+     }
+    ],
+    "final": {
+     "day0": {
+      "amount": 3
+     }
+    }
+   },
+   {
+    "name": "a timer start and stop keep a done task done (Neon P1-5)",
+    "setup": "task-goal",
+    "steps": [
+     {
+      "key": "a",
+      "dev": "A",
+      "result": "applied",
+      "op": {
+       "kind": "record.put",
+       "id": "@ID",
+       "base": "@BASE",
+       "day": "@D0",
+       "percent": 100,
+       "amount": 20,
+       "end": "full"
+      }
+     },
+     {
+      "key": "s",
+      "dev": "B",
+      "result": "applied",
+      "op": {
+       "kind": "record.put",
+       "id": "@ID",
+       "base": "@BASE",
+       "day": "@D0",
+       "percent": 0,
+       "started": {
+        "from": null,
+        "to": "@D0T00:10:00.000Z"
+       }
+      }
+     },
+     {
+      "key": "t",
+      "dev": "B",
+      "result": "applied",
+      "op": {
+       "kind": "record.put",
+       "id": "@ID",
+       "base": "@BASE",
+       "day": "@D0",
+       "percent": 0,
+       "add": 10,
+       "started": {
+        "from": "@D0T00:10:00.000Z",
+        "to": null
+       }
+      }
+     }
+    ],
+    "final": {
+     "task": {
+      "status": "done",
+      "percent": 100
+     },
+     "day0": {
+      "amount": 30,
+      "kind": "full"
+     }
+    }
+   },
+   {
+    "name": "a timer start and stop keep a done round done (Neon P1-5)",
+    "setup": "repeat-time",
+    "steps": [
+     {
+      "key": "a",
+      "dev": "A",
+      "result": "applied",
+      "op": {
+       "kind": "occ.put",
+       "id": "@ID",
+       "base": 0,
+       "day": "@D0",
+       "value": {
+        "amount": 20,
+        "status": "done",
+        "done_kind": "full",
+        "done_on": "@D0"
+       }
+      }
+     },
+     {
+      "key": "s",
+      "dev": "B",
+      "result": "applied",
+      "op": {
+       "kind": "occ.put",
+       "id": "@ID",
+       "base": 0,
+       "day": "@D0",
+       "value": {
+        "started_at": "@D0T00:10:00.000Z"
+       }
+      }
+     },
+     {
+      "key": "t",
+      "dev": "B",
+      "result": "applied",
+      "op": {
+       "kind": "occ.put",
+       "id": "@ID",
+       "base": 0,
+       "day": "@D0",
+       "value": {
+        "started_at": null
+       },
+       "startedFrom": "@D0T00:10:00.000Z",
+       "add": 10
+      }
+     }
+    ],
+    "final": {
+     "round0": {
+      "amount": 30,
+      "status": "done",
+      "percent": 100,
+      "kind": "full"
      }
     }
    }

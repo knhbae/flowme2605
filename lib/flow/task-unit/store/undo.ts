@@ -44,9 +44,14 @@ export function applyLocal(s:Snapshot,ops:readonly TuOp[],now:number,logUndo:boo
   const detached=new Map<string,string>();
   for(const op of ops)if(op.kind==='occ.put'&&op.value.status==='detached'&&op.value.detached_task_id)
     detached.set(op.value.detached_task_id,detachedUndoBatch(op.opId));
+  // 기록 종류 v3 r7 (Neon audit P1-6): a task this command makes goes back by its delete alone. Undoing what the same command
+  // then wrote on it (a record, a check) is not needed, and the server would count those writes as later changes.
+  const created=new Set<string>();
   for (const op of ops) {
     const row = value<TuTask>(s,'task',op.id);
-    const back = inverseFor(op,row,value<TuFolder>(s,'folder',op.id),now);
+    const madeHere=op.kind!=='task.put' && created.has(op.id);
+    if(op.kind==='task.put' && !row)created.add(op.id);
+    const back = madeHere ? undefined : inverseFor(op,row,value<TuFolder>(s,'folder',op.id),now);
     if(op.kind==='task.put'&&back?.kind==='task.delete'){
       const batch=detached.get(op.id)??(op.row.parent_id?detached.get(op.row.parent_id):undefined);
       if(batch)back.deleteBatch=batch;

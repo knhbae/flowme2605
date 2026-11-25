@@ -12,6 +12,15 @@ export function rowVersion(r: { seq: number; ext?: TuJsonObject | null }): numbe
   if (v && typeof v === 'object' && !Array.isArray(v) && typeof v.s === 'number' && v.row === r.seq) return v.s;
   return r.seq;
 }
+/**
+ * A day row's record version (기록 종류 v3 r7, Neon audit): ext.recVer, the seq of the last command that wrote its record fields
+ * (record.put, its undo); a move or its undo keeps it (a row a move makes has 0). The stale check of record.put reads it
+ * together with the row's writer and time, which a move keeps too. Rows without it read their row version.
+ */
+export function recordVersion(r: { seq: number; ext?: TuJsonObject | null }): number {
+  const v = r.ext?.recVer;
+  return typeof v === 'number' ? v : rowVersion(r);
+}
 export function withoutVersion(ext: TuJsonObject | null | undefined): TuJsonObject {
   const { version: _version, ...rest } = ext ?? {};
   return rest;

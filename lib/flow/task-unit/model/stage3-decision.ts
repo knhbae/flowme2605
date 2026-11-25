@@ -175,7 +175,8 @@ export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisi
     if(progress && goal && goal.unit!=='%' && !Object.hasOwn(patch,'status') && row.amount!=null){
       // Counts, time and amounts end on their own at the goal and open again below it; 여기까지 stays (Gemini 3차).
       if(meetsGoal(row.amount,goal)){row.status='done';row.done_kind='full';}
-      else if(existing?.status==='done' && existing.done_kind==='partial')row.status='done';
+      // A timer start or stop never reopens it (Neon audit P1-5, 총괄 11/25); a number reaching the goal still ends it.
+      else if(existing?.status==='done' && (existing.done_kind==='partial'||Object.hasOwn(patch,'started_at')))row.status='done';
       else if(row.status==='done')row.status='open';
     }
     // Current clients send their local completion day. Seoul is the fallback for older commands.

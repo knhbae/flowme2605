@@ -204,7 +204,7 @@ export class TuMemoryBackend {
     draft.flowHeads=upsert(a.flowHeads,p.rows.heads);
     draft.flowVersions=upsert(a.flowVersions?.filter(v=>!p.removedDrafts.includes(v.id)),p.rows.versions);
     draft.flowImports=upsert(a.flowImports,p.rows.imports);
-    for(const r of p.rows.tasks)draft.tasks.set(r.id,r);
+    for(const r of p.rows.tasks)draft.tasks.set(r.id,withRecordVersion(draft.tasks.get(r.id),r));
     for(const r of p.rows.dayRecords)draft.records.set(recordKey(r.task_id,r.day),r);
     for(const r of p.rows.folders)draft.folders.set(r.id,r);
     for(const r of p.rows.repeats)draft.s3.set(s3Key('repeat',r.id),r);
