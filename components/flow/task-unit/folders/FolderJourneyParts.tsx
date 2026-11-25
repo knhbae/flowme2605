@@ -1,0 +1,532 @@
+'use client';
+// 폴더 탭 여정판 1단계 (FOLDER-DIRECTION-v2.3.md): shared badges, rhythm line, Flow 고치기 & 이 Flow로 새 폴더 만들기.
+// Loaded lazily inside the v4-parts chunk (preview accounts only).
+import { useMemo, useState } from 'react';
+import { isTuDate } from '../../../../lib/flow/task-unit/compute/dates';
+import type { SecondLine, StatusTag } from '../../../../lib/flow/task-unit/compute/folder-journey';
+import {
+  flowSinceSaved,
+  reuseTakeChoice,
+  uniqueFolderName,
+} from '../../../../lib/flow/task-unit/compute/folder-journey-open';
+import type { OwnedFlow } from '../../../../lib/flow/task-unit/flow/api';
+import { cleanSource } from '../../../../lib/flow/task-unit/flow/source';
+import { folderDraft } from '../../../../lib/flow/task-unit/flow/tasks';
+import type { FlowDraft, FlowStep } from '../../../../lib/flow/task-unit/flow/types';
+import { normalizedFolderTitle } from '../../../../lib/flow/task-unit/model/folders';
+import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
+import type { TuFolder, TuOccurrence, TuRepeat, TuTask } from '../../../../lib/flow/task-unit/model/types';
+import { ruleLabel } from '../../../../lib/flow/task-unit/repeat/engine';
+import { chooseStepRepeat, chooseStepUnit, editDraftStep, savedDraft } from '../flows/Author';
+import type { FlowAccess } from '../flows/FlowContext';
+import { pickDraft } from '../flows/FlowManager';
+import { snack } from '../today/preview-context';
+import s from './FolderJourney.module.css';
+
+export function StatusTagView({ tag }: { tag: StatusTag }) {
+  if (tag.kind === 'overdue') return <span className={s.warnt}>{tag.text}</span>;
+  if (tag.kind === 'dday') return <span className={s.dday}>{tag.text}</span>;
+  return <span className={s.tag}>{tag.text}</span>;
+}
+
+export function SecondLineView({ line }: { line: SecondLine | null }) {
+  if (!line) return null;
+  if (line.kind === 'rhythm') {
+    return <div className={s.rh} data-journey-rhythm="">
+      <span className={s.d7} aria-hidden="true">
+        {line.dots.map(dot => (
+          <i
+            key={dot.date}
+            className={(dot.done ? s.f : '') + (dot.isToday ? ' ' + s.t : '')}
+            data-done={dot.done ? '1' : undefined}
+            data-today={dot.isToday ? '1' : undefined}
+          />
+        ))}
+      </span>
+      <span>{line.text}</span>
+    </div>;
+  }
+  return <div className={s.tr} data-journey-trace="">{line.text}</div>;
+}
+
+function minDayOffset(steps: readonly FlowStep[]): number {
+  let min = 0;
+  let saw = false;
+  for (const step of steps) {
+    if (step.when.unit === 'day') {
+      if (!saw || step.when.offset < min) { min = step.when.offset; saw = true; }
+    }
+  }
+  return saw ? min : 0;
+}
+
+function stepDayLabel(step: FlowStep, minOffset: number): string {
+  if (step.when.unit === 'none') return '날짜 없음';
+  if (step.when.unit === 'day') return (step.when.offset - minOffset + 1) + '일째';
+  if (step.when.unit === 'week') return step.when.offset >= 0 ? (step.when.offset + 1) + '주째' : Math.abs(step.when.offset) + '주 전';
+  return step.when.offset >= 0 ? (step.when.offset + 1) + '달째' : Math.abs(step.when.offset) + '달 전';
+}
+
+function createEmptyStep(): FlowStep {
+  return {
+    id: 'step-' + crypto.randomUUID(),
+    title: '',
+    description: '',
+    completion: '',
+    sourceUrl: '',
+    caution: '',
+    when: { unit: 'day', offset: 0 },
+    time: null,
+    dueOffset: null,
+    subchecks: [],
+    repeat: null,
+  };
+}
+
+const PUT_ERROR_TEXT: Record<string, string> = {
+  'folder-name': '같은 이름의 폴더가 이미 있어요. 다른 이름을 적어 주세요.',
+  empty: '넣을 단계가 없어요.',
+  limit: '할 일이나 폴더가 너무 많아 만들지 못했어요.',
+  invalid: '단계 내용을 확인한 뒤 다시 시도해 주세요.',
+};
+
+/** [이 Flow로 새 폴더 만들기] sheet: choose starting day & folder name -> plan-ops put -> new folder + 되돌리기. */
+export function FolderJourneyReuseSheet({
+  draft,
+  store,
+  flows,
+  today,
+  openFolder,
+  close,
+}: {
+  draft: FlowDraft;
+  store: TuStore;
+  flows: FlowAccess;
+  today: string;
+  openFolder: (id: string) => void;
+  close: () => void;
+}) {
+  const existing = store.getFolders();
+  const [folderName, setFolderName] = useState(() => uniqueFolderName(draft.title, existing));
+  const [startDay, setStartDay] = useState(today);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+
+  const hasDated = useMemo(() => draft.steps.some(step => step.when.unit !== 'none'), [draft.steps]);
+  const cleanName = folderName.replace(/\s*[\r\n]+\s*/g, ' ').trim();
+  const duplicate = useMemo(
+    () => !!cleanName && existing.some(f => !f.deleted_at && !f.parent_id && normalizedFolderTitle(f.title) === normalizedFolderTitle(cleanName)),
+    [cleanName, existing],
+  );
+  const canCreate = !busy && !store.readOnly && !!cleanName && cleanName.length <= 100 && !duplicate && draft.steps.length > 0 && (!hasDated || isTuDate(startDay));
+
+  async function submit() {
+    if (!canCreate) return;
+    setBusy(true);
+    setError('');
+    try {
+      const cleanDraft: FlowDraft = {
+        ...pickDraft(draft),
+        source: cleanSource(draft.source),
+      };
+      const choice = reuseTakeChoice(cleanDraft, startDay);
+      const result = await flows.putPlan({ draft: cleanDraft, choice, folderName: cleanName, today });
+      close();
+      openFolder(result.folderId);
+      snack({
+        text: `‘${cleanName}’ 폴더를 만들었어요`,
+        sub: `할 일 ${result.placed}개를 넣었어요`,
+        undo: { firstOpId: result.firstOpId },
+      });
+    } catch (e) {
+      const reason = e && typeof e === 'object' && 'reason' in e ? String((e as { reason: unknown }).reason) : '';
+      setError(PUT_ERROR_TEXT[reason] ?? '새 폴더를 만들지 못했어요. 다시 시도해 주세요.');
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className={s.flowOverlay} onClick={close}>
+      <section
+        className={s.flowModal}
+        role="dialog"
+        aria-modal="true"
+        aria-label="이 Flow로 새 폴더 만들기"
+        data-journey-reuse-sheet=""
+        onClick={e => e.stopPropagation()}
+        onKeyDown={e => { if (e.key === 'Escape' && !busy) close(); }}
+      >
+        <div className={s.flowBar}>
+          <span className={s.spacer} />
+          <button type="button" disabled={busy} onClick={close}>닫기</button>
+        </div>
+        <div className={s.dialogBody}>
+          <h3>이 Flow로 새 폴더 만들기</h3>
+          <p>{hasDated ? '시작하는 날을 고르면 새 폴더가 생겨요.' : '날짜 없이 순서대로 새 폴더에 들어가요.'} 단계 {draft.steps.length}개가 들어가요.</p>
+          <label className={s.dialogField}>
+            새 폴더 이름
+            <input
+              type="text"
+              maxLength={100}
+              value={folderName}
+              onChange={e => setFolderName(e.target.value)}
+              data-journey-reuse-name=""
+            />
+          </label>
+          {duplicate && <p className={s.err} role="status">같은 이름의 폴더가 이미 있어요.</p>}
+          {hasDated && (
+            <label className={s.dialogField}>
+              시작하는 날
+              <input
+                type="date"
+                value={startDay}
+                onChange={e => setStartDay(e.target.value)}
+                data-journey-reuse-start=""
+              />
+            </label>
+          )}
+          {error && <p className={s.err} role="alert">{error}</p>}
+          <div className={s.dialogBtns}>
+            <button type="button" className={s.pri} disabled={!canCreate} data-journey-reuse-submit="" onClick={() => void submit()}>
+              {busy ? '만드는 중…' : '새 폴더 만들기'}
+            </button>
+            <button type="button" disabled={busy} onClick={close}>취소</button>
+          </div>
+        </div>
+      </section>
+    </div>
+  );
+}
+
+const INITIAL_VISIBLE_STEPS = 5;
+
+/**
+ * Flow 고치기 / Flow로 만들기 screen (FOLDER-DIRECTION-v2.3.md Task 6 & mockup phone 3).
+ * Saves into the existing `tu_flow_versions_v1` draft store. No publish button in stage 1.
+ */
+export function FolderJourneyFlowSheet({
+  folder,
+  owned,
+  store,
+  flows,
+  tasks,
+  repeats,
+  occurrences,
+  today,
+  openFolder,
+  close,
+}: {
+  folder: TuFolder;
+  owned?: OwnedFlow;
+  store: TuStore;
+  flows: FlowAccess;
+  tasks: readonly TuTask[];
+  repeats: readonly TuRepeat[];
+  occurrences: readonly TuOccurrence[];
+  today: string;
+  openFolder: (id: string) => void;
+  close: () => void;
+}) {
+  const initialDraft = useMemo<FlowDraft>(() => {
+    if (owned?.draft) return pickDraft(owned.draft);
+    return folderDraft(
+      { tasks: [...tasks], folders: [...store.getFolders()], dayRecords: [], repeats: [...repeats] },
+      folder.id,
+      'first',
+    );
+    // Built once on open so live edits don't overwrite the editor state.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [folder.id, owned?.draft?.versionId]);
+
+  const [draft, setDraft] = useState<FlowDraft>(initialDraft);
+  const [opened] = useState<FlowDraft>(initialDraft);
+  const [editingStepId, setEditingStepId] = useState<string | null>(null);
+  const [showAll, setShowAll] = useState(false);
+  const [confirmRefill, setConfirmRefill] = useState(false);
+  const [newStepTitles, setNewStepTitles] = useState<ReadonlySet<string>>(() => new Set());
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [reusing, setReusing] = useState(false);
+
+  const flowInfo = useMemo(
+    () => owned?.draft ? flowSinceSaved({ folderId: folder.id, savedAt: owned.draft.savedAt, tasks, repeats, occurrences }) : null,
+    [folder.id, owned?.draft, tasks, repeats, occurrences],
+  );
+
+  const minOffset = useMemo(() => minDayOffset(draft.steps), [draft.steps]);
+  const visibleSteps = showAll ? draft.steps : draft.steps.slice(0, INITIAL_VISIBLE_STEPS);
+  const hiddenCount = Math.max(0, draft.steps.length - visibleSteps.length);
+
+  const set = (patch: Partial<FlowDraft>) => setDraft(prev => ({ ...prev, ...patch }));
+  const editStep = (id: string, patch: Partial<FlowStep>) => setDraft(prev => editDraftStep(prev, id, patch));
+  const shiftStep = (index: number, delta: number) => {
+    const next = [...draft.steps];
+    const target = index + delta;
+    if (target < 0 || target >= next.length) return;
+    [next[index], next[target]] = [next[target], next[index]];
+    set({ steps: next });
+  };
+
+  function refillFromFolder() {
+    const existingTitles = new Set(draft.steps.map(st => st.title.trim()));
+    const fresh = folderDraft(
+      { tasks: [...store.getTasks()], folders: [...store.getFolders()], dayRecords: [], repeats: [...store.getRepeats()] },
+      folder.id,
+      draft.anchor,
+    );
+    const added = new Set(fresh.steps.map(st => st.title.trim()).filter(t => t && !existingTitles.has(t)));
+    setNewStepTitles(added);
+    setDraft(prev => ({ ...prev, steps: fresh.steps }));
+    setConfirmRefill(false);
+    setShowAll(true);
+    setEditingStepId(null);
+  }
+
+  const ready = !!draft.title.trim() && draft.steps.length > 0 && draft.steps.every(st => st.title.trim() && st.subchecks.every(c => c.title.trim()));
+
+  async function save() {
+    if (!ready || busy || store.readOnly) return;
+    if (!flows.saveDraft) {
+      setError('지금은 저장할 수 없어요.');
+      return;
+    }
+    setBusy(true);
+    setError('');
+    try {
+      const payload = savedDraft(opened, { ...draft, source: cleanSource(draft.source) });
+      const res = await flows.saveDraft(folder.id, payload, owned);
+      if (!res) {
+        setError('저장하지 못했어요. 연결과 입력을 확인한 뒤 다시 시도해 주세요.');
+        setBusy(false);
+        return;
+      }
+      snack({ text: 'Flow를 저장했어요' });
+      close();
+    } catch {
+      setError('저장하지 못했어요. 다시 시도해 주세요.');
+      setBusy(false);
+    }
+  }
+
+  return (
+    <>
+      <div className={s.flowOverlay} onClick={close}>
+        <section
+          className={s.flowModal}
+          role="dialog"
+          aria-modal="true"
+          aria-label={owned?.draft ? 'Flow 고치기' : 'Flow로 만들기'}
+          data-journey-flow-sheet=""
+          onClick={e => e.stopPropagation()}
+          onKeyDown={e => { if (e.key === 'Escape' && !busy && !reusing) close(); }}
+        >
+          <div className={s.flowBar}>
+            <button type="button" disabled={busy} onClick={close}>‹ {folder.title}</button>
+            <span className={s.spacer} />
+            <button type="button" disabled={busy} onClick={close}>닫기</button>
+          </div>
+          <div className={s.flowScroll}>
+            <div className={s.fh}>
+              <h4 className={s.flowTitle}>{draft.title || folder.title} Flow</h4>
+              {flowInfo ? (
+                <p className={s.saved} data-journey-flow-notice="">
+                  <b>{flowInfo.savedLabel}</b> · 저장하면 이 Flow 하나가 바뀌어요. 이전 저장은 남지 않아요.
+                </p>
+              ) : (
+                <p className={s.saved} data-journey-flow-notice="">
+                  지금까지 한 일로 다시 쓸 수 있는 계획을 만들어요. 저장하면 이 Flow 하나가 바뀌어요. 이전 저장은 남지 않아요.
+                </p>
+              )}
+            </div>
+
+            {owned?.draft && !confirmRefill && (
+              <button
+                type="button"
+                className={s.refill}
+                disabled={busy}
+                data-journey-flow-refill=""
+                onClick={() => setConfirmRefill(true)}
+              >
+                <span>{flowInfo?.refillLabel ?? '폴더 할 일로 다시 채우기'}</span>
+                <span aria-hidden="true">›</span>
+              </button>
+            )}
+
+            {confirmRefill && (
+              <div className={s.refillConfirm} role="region" aria-label="단계 다시 채우기 확인" data-journey-refill-confirm="">
+                <p>폴더의 지금 할 일로 단계 목록을 다시 채울까요? 손으로 고친 단계가 바뀔 수 있어요.</p>
+                <div className={s.acts2}>
+                  <button type="button" className={s.pri} data-journey-refill-ok="" onClick={refillFromFolder}>다시 채우기</button>
+                  <button type="button" onClick={() => setConfirmRefill(false)}>취소</button>
+                </div>
+              </div>
+            )}
+
+            <div className={s.sec}>
+              <span>단계</span>
+              <small>시작하는 날에서 며칠째</small>
+            </div>
+
+            {draft.steps.length === 0 && (
+              <p className={s.stepEmpty}>아직 단계가 없어요. 아래에서 단계를 추가해 보세요.</p>
+            )}
+
+            {visibleSteps.map((step, index) => {
+              const isOpen = editingStepId === step.id;
+              const isNew = newStepTitles.has(step.title.trim());
+              return (
+                <div key={step.id} data-journey-flow-step={step.id}>
+                  <div className={s.fstep}>
+                    <em>{stepDayLabel(step, minOffset)}</em>
+                    <button
+                      type="button"
+                      className={s.fstepTitle}
+                      aria-expanded={isOpen}
+                      onClick={() => setEditingStepId(isOpen ? null : step.id)}
+                    >
+                      {step.title || '(제목 없음)'}
+                      {isNew && <span className={s.fstepNew}> 새로</span>}
+                    </button>
+                  </div>
+                  {isOpen && (
+                    <div className={s.fstepEdit}>
+                      <label>
+                        단계 이름
+                        <input
+                          type="text"
+                          value={step.title}
+                          onChange={e => editStep(step.id, { title: e.target.value })}
+                        />
+                      </label>
+                      <label>
+                        시점
+                        <select
+                          value={step.when.unit}
+                          onChange={e => editStep(step.id, chooseStepUnit(step, e.target.value as FlowStep['when']['unit']))}
+                        >
+                          <option value="none">{step.repeat ? '날짜 없음 (반복 해제)' : '날짜 없음'}</option>
+                          <option value="day">일</option>
+                          <option value="week">주</option>
+                          <option value="month">달</option>
+                        </select>
+                      </label>
+                      {step.when.unit !== 'none' && (
+                        <label>
+                          {step.when.unit === 'day' ? '며칠째 (1 = 시작하는 날)' : '간격 (0부터)'}
+                          <input
+                            type="number"
+                            step="1"
+                            value={step.when.unit === 'day' ? step.when.offset - minOffset + 1 : step.when.offset}
+                            onChange={e => {
+                              const n = Number(e.target.value);
+                              if (!Number.isSafeInteger(n)) return;
+                              const offset = step.when.unit === 'day' ? n - 1 + minOffset : n;
+                              editStep(step.id, { when: { ...step.when, offset } });
+                            }}
+                          />
+                        </label>
+                      )}
+                      {step.when.unit === 'day' && (
+                        <label>
+                          시간
+                          <input
+                            type="time"
+                            value={step.time ?? ''}
+                            onChange={e => editStep(step.id, { time: e.target.value || null })}
+                          />
+                        </label>
+                      )}
+                      <label>
+                        반복
+                        <select
+                          value={step.repeat?.rule.freq ?? ''}
+                          onChange={e => editStep(step.id, chooseStepRepeat(step, e.target.value as NonNullable<FlowStep['repeat']>['rule']['freq'] | ''))}
+                        >
+                          <option value="">반복 없음</option>
+                          <option value="daily">매일</option>
+                          <option value="weekdays">평일</option>
+                          <option value="weekly">매주</option>
+                          <option value="monthly">매달</option>
+                          <option value="yearly">매년</option>
+                        </select>
+                      </label>
+                      {step.repeat && <small>{ruleLabel(step.repeat.rule)}</small>}
+                      <div className={s.fstepBtns}>
+                        <button type="button" disabled={index === 0} onClick={() => shiftStep(index, -1)}>위로</button>
+                        <button type="button" disabled={index === draft.steps.length - 1} onClick={() => shiftStep(index, 1)}>아래로</button>
+                        <button
+                          type="button"
+                          className={s.del}
+                          onClick={() => {
+                            set({ steps: draft.steps.filter(st => st.id !== step.id) });
+                            setEditingStepId(null);
+                          }}
+                        >
+                          단계 빼기
+                        </button>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              );
+            })}
+
+            {hiddenCount > 0 && (
+              <button type="button" className={s.moreSteps} onClick={() => setShowAll(true)}>
+                <span>단계 {hiddenCount}개 더 보기</span>
+                <span aria-hidden="true">›</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              className={s.addStepBtn}
+              disabled={busy}
+              onClick={() => {
+                const created = createEmptyStep();
+                set({ steps: [...draft.steps, created] });
+                setShowAll(true);
+                setEditingStepId(created.id);
+              }}
+            >
+              + 단계 추가
+            </button>
+
+            {error && <p className={s.err} role="alert">{error}</p>}
+          </div>
+
+          <div className={s.bottom2}>
+            <button
+              type="button"
+              disabled={!ready || busy || store.readOnly}
+              data-journey-flow-reuse=""
+              onClick={() => setReusing(true)}
+            >
+              이 Flow로 새 폴더 만들기
+            </button>
+            <button
+              type="button"
+              className={s.pri}
+              disabled={!ready || busy || store.readOnly}
+              data-journey-flow-save=""
+              onClick={() => void save()}
+            >
+              {busy ? '저장 중…' : '저장'}
+            </button>
+          </div>
+        </section>
+      </div>
+
+      {reusing && (
+        <FolderJourneyReuseSheet
+          draft={draft}
+          store={store}
+          flows={flows}
+          today={today}
+          openFolder={openFolder}
+          close={() => { setReusing(false); close(); }}
+        />
+      )}
+    </>
+  );
+}

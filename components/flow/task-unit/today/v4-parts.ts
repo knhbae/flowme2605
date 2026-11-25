@@ -5,6 +5,8 @@ export { PastDays } from './PastDays';
 export { TaskDetail } from './TaskDetail';
 export { ContinueSheet, ContinuedTrace, FolderViewSheet } from './ContinueParts';
 export { OrganizeMode } from '../folders/OrganizeMode';
+export { FolderJourneyList } from '../folders/FolderJourneyList';
+export { FolderJourneyDetail } from '../folders/FolderJourneyDetail';
 // The record parts (ring, chip, sheet) load right after, before the first tap: a weekly goal's ring shown as the plain
 // button while they load lost its first tap (Codex int-g r2 P2).
 if (typeof window !== 'undefined') void import('./record/RecordSlots').catch(() => {});

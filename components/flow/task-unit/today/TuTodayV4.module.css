@@ -616,3 +616,10 @@
 /* Big text (150%): the 이어 하기 trace wraps its 50%까지 · 이어서 part under the title instead of squeezing the title. */
 .contRow { flex-wrap: wrap; row-gap: 0; }
 .contT { flex: 1 1 9em; }
+/* 폴더 탭 여정판 v2.3: folder menu Flow item (highlighted top row with subtitle) and full-list back bar. */
+.root .ls > button.flowMi { flex-direction: column; align-items: flex-start; justify-content: center; gap: 2px; padding-block: 10px; }
+.flowMi strong { color: var(--v4-accd); font-weight: 700; font-size: 16px; }
+.flowMi small { font-size: 12.5px; font-weight: 500; color: var(--v4-ink2); line-height: 1.4; }
+.journeyModeBar { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 16px; border-block-end: 1px solid var(--v4-line); }
+.root .journeyModeBar > button { min-height: 40px; padding: 0 6px; font-size: 14px; font-weight: 700; color: var(--v4-accd); }
+.journeyModeBar > span { font-size: 14px; color: var(--v4-ink2); font-weight: 600; }
