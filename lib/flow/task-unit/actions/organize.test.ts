@@ -9,9 +9,10 @@ import { TuMemoryBackend } from '../server/memory-backend';
 import { createTuStore } from '../store/create-store';
 import { memoryDatabase } from '../store/idb';
 import {
-  MERGE_BLOCK_TEXT, canNestUnder, liftOps, mergeBlock, mergeCounts, mergeFoldersOps, mergeGroup, moveToFolderOps, nestSummary, nestUnderOps,
-  organizeBar, organizeStep, organizeUndoOps, type OrganizeData, type OrganizeStep,
+  MERGE_BLOCK_TEXT, ORGANIZE_UNDO_KEPT_OTHER, canNestUnder, liftOps, mergeBlock, mergeCounts, mergeFoldersOps, mergeGroup, moveToFolderOps, nestSummary, nestUnderOps,
+  organizeBar, organizeStep, organizeUndoOps, organizeUndoPlan, type OrganizeData, type OrganizeStep,
 } from './organize';
+import { continueOps } from '../compute/continue-day';
 
 const owner = 'organize-synthetic', day = '2026-11-24', now = Date.parse(day + 'T03:00:00Z');
 const open: TuOpenValue = { exists: true, state: 'moved', epoch: 1, seq: 0, purgeFloor: 0, settings: {}, schemaVersion: 1 };
@@ -157,5 +158,157 @@ test('다른 폴더로 · 다른 할 일 아래로 (with its own 하위, one lev
     assert.equal(s.getTask(k1)!.parent_id, report);
     await undoStep(s, nest);
     assert.deepEqual([s.getTask(upload)!.parent_id, s.getTask(upload)!.folder_id, s.getTask(upload)!.do_date, s.getTask(k1)!.parent_id], [null, work, '2026-11-25', upload]);
+  } finally { s.close(); }
+});
+
+test('A/B race (Codex int-i r2 P1-2): 위로 빼기 후 다른 기기가 날짜를 11/28로 바꾸면 동기화 후 되돌리기는 건너뛰고, 동기화 전 경합은 SQL 규칙(when 충돌 카드 · 11/28 유지 · parent 되돌리기 적용)을 따름', async () => {
+  const f = fixture(), s = await f.start();
+  try {
+    const work = await folder(s, '회사', 'K');
+    const parent = await task(s, '위 할 일', 'K', { folder_id: work, do_date: '2026-11-25' });
+    const sub = await task(s, '하위 할 일', 'K', { parent_id: parent, do_unit: 'none', do_date: null });
+    const beforeLiftSeq = s.getTask(sub)!.seq;
+    // A pulls sub out to 2026-11-25
+    const lift = await step(s, liftOps(s, sub, '2026-11-25'));
+    assert.equal(s.getTask(sub)!.parent_id, null);
+    assert.equal(s.getTask(sub)!.folder_id, work);
+    assert.equal(s.getTask(sub)!.do_date, '2026-11-25');
+
+    // Timing 2 (in-flight race): build revert ops BEFORE pulling B's 11/28 move
+    const racePlan = organizeUndoPlan(s, lift, s.deviceId, '2026-11-25');
+    assert.equal(racePlan.keptOther, false);
+    assert.ok(racePlan.ops.length > 0);
+    for (const op of racePlan.ops) {
+      if ('base' in op) assert.equal(op.base, beforeLiftSeq, 'revert ops must carry pre-step base, not current seq');
+    }
+
+    // Device B moves the lifted task to 2026-11-28 on the server
+    const peer = newDeviceId();
+    const serverBeforeB = f.rows().tasks.find(t => t.id === sub)!;
+    f.send([{
+      ...head(sub), kind: 'task.move', base: serverBeforeB.seq, today: '2026-11-25',
+      to: { do_unit: 'day', do_date: '2026-11-28', do_time: null }, sort_key: serverBeforeB.sort_key,
+    }], peer);
+    const serverAfterB = f.rows().tasks.find(t => t.id === sub)!;
+    assert.equal(serverAfterB.do_date, '2026-11-28');
+    assert.ok(serverAfterB.seq > serverBeforeB.seq);
+
+    // Send the pre-built race revert command to the server: matches SQL tu_edit_internal_v1
+    // (date undo becomes a 'when' conflict card, B's 11/28 stays on the row, and the parent/folder undo applies).
+    await s.commitOps(racePlan.ops);
+    await s.flush();
+    assert.equal(s.getHeld().length, 0);
+    const subConflicts = s.getConflicts().filter(c => c.entity_id === sub);
+    assert.equal(subConflicts.length, 1);
+    assert.equal(subConflicts[0].grp, 'when');
+    assert.deepEqual(subConflicts[0].kept, { do_unit: 'day', do_date: '2026-11-28', do_time: null });
+    assert.deepEqual(subConflicts[0].other.map(o => o.v), [{ do_unit: 'none', do_date: null, do_time: null }]);
+    const afterRace = f.rows().tasks.find(t => t.id === sub)!;
+    assert.deepEqual([afterRace.parent_id, afterRace.folder_id, afterRace.do_date], [parent, null, '2026-11-28']);
+
+    // Timing 1 (synced before undo, as OrganizeMode does after flush): plan produces no ops and flags keptOther
+    const syncedPlan = organizeUndoPlan(s, lift, s.deviceId, '2026-11-25');
+    assert.deepEqual(syncedPlan, { ops: [], keptOther: true });
+    assert.equal(ORGANIZE_UNDO_KEPT_OTHER, '다른 기기에서 바뀌어서 되돌리지 않았어요');
+  } finally { s.close(); }
+});
+
+test('A/B race across all organize undo paths: 다른 할 일 아래로 · 다른 폴더로 · 폴더 합치기 · 다른 날 이어 하기', async () => {
+  const f = fixture(), s = await f.start();
+  try {
+    const work = await folder(s, '회사', 'K'), home = await folder(s, '집', 'L'), extra = await folder(s, '기타', 'M');
+    const peer = newDeviceId();
+
+    // 1. 다른 할 일 아래로 (nestUnderOps): A nests t1 under target, then B lifts t1 out to 11/28
+    // SQL result: when undo makes a 'when' conflict card (B's 11/28 stays), parent/folder undos are kept-other.
+    const target = await task(s, '위 할 일', 'K', { folder_id: work, do_date: '2026-11-25' });
+    const t1 = await task(s, '넣을 일', 'L', { folder_id: work, do_date: '2026-11-25' });
+    const nest = await step(s, nestUnderOps(s, [t1], target, '2026-11-25'));
+    const nestRace = organizeUndoPlan(s, nest, s.deviceId, '2026-11-25');
+    const cur1 = f.rows().tasks.find(t => t.id === t1)!;
+    f.send([
+      { ...head(t1), kind: 'task.set', group: 'parent', base: cur1.seq, value: { parent_id: null, sort_key: 'Z' } },
+      { ...head(t1), kind: 'task.set', group: 'folder', base: cur1.seq, value: { folder_id: home } },
+      { ...head(t1), kind: 'task.move', base: cur1.seq, today: '2026-11-25', to: { do_unit: 'day', do_date: '2026-11-28', do_time: null }, sort_key: 'Z' },
+    ], peer);
+    await s.commitOps(nestRace.ops);
+    await s.flush();
+    const t1Conflicts = s.getConflicts().filter(c => c.entity_id === t1);
+    assert.equal(t1Conflicts.length, 1);
+    assert.equal(t1Conflicts[0].grp, 'when');
+    assert.deepEqual(t1Conflicts[0].kept, { do_unit: 'day', do_date: '2026-11-28', do_time: null });
+    const afterT1 = f.rows().tasks.find(t => t.id === t1)!;
+    assert.deepEqual([afterT1.parent_id, afterT1.folder_id, afterT1.do_date], [null, home, '2026-11-28']);
+    assert.deepEqual(organizeUndoPlan(s, nest, s.deviceId, '2026-11-25'), { ops: [], keptOther: true });
+
+    // 2. 다른 폴더로 (moveToFolderOps on subtask): A moves subtask to home, then B moves its date to 11/28
+    // SQL result: when undo makes a 'when' conflict card (B's 11/28 stays), parent/folder undo applies; synced plan skips.
+    const sub2 = await task(s, '하위 이동', 'K', { parent_id: target, do_unit: 'none', do_date: null });
+    const moveSub = await step(s, moveToFolderOps(s, [sub2], home, '2026-11-25'));
+    const moveSubRace = organizeUndoPlan(s, moveSub, s.deviceId, '2026-11-25');
+    const cur2 = f.rows().tasks.find(t => t.id === sub2)!;
+    f.send([{
+      ...head(sub2), kind: 'task.move', base: cur2.seq, today: '2026-11-25',
+      to: { do_unit: 'day', do_date: '2026-11-28', do_time: null }, sort_key: cur2.sort_key,
+    }], peer);
+    await s.commitOps(moveSubRace.ops);
+    await s.flush();
+    const sub2Conflicts = s.getConflicts().filter(c => c.entity_id === sub2);
+    assert.equal(sub2Conflicts.length, 1);
+    assert.equal(sub2Conflicts[0].grp, 'when');
+    assert.deepEqual(sub2Conflicts[0].kept, { do_unit: 'day', do_date: '2026-11-28', do_time: null });
+    const afterSub2 = f.rows().tasks.find(t => t.id === sub2)!;
+    assert.deepEqual([afterSub2.parent_id, afterSub2.folder_id, afterSub2.do_date], [target, null, '2026-11-28']);
+    assert.deepEqual(organizeUndoPlan(s, moveSub, s.deviceId, '2026-11-25'), { ops: [], keptOther: true });
+
+    // 3. 다른 폴더로 (top-level): A moves t3 work -> home, B moves t3 home -> extra -> undo keeps extra (both race and synced)
+    const t3 = await task(s, '폴더 이동', 'M', { folder_id: work, do_date: '2026-11-25' });
+    const moveTop = await step(s, moveToFolderOps(s, [t3], home, '2026-11-25'));
+    const moveTopRace = organizeUndoPlan(s, moveTop, s.deviceId, '2026-11-25');
+    const cur3 = f.rows().tasks.find(t => t.id === t3)!;
+    f.send([{ ...head(t3), kind: 'task.set', group: 'folder', base: cur3.seq, value: { folder_id: extra } }], peer);
+    await s.commitOps(moveTopRace.ops);
+    await s.flush();
+    assert.equal(s.getConflicts().filter(c => c.entity_id === t3).length, 0);
+    assert.equal(s.getTask(t3)!.folder_id, extra);
+    assert.deepEqual(organizeUndoPlan(s, moveTop, s.deviceId, '2026-11-25'), { ops: [], keptOther: true });
+
+    // 4. 폴더 합치기 (mergeFoldersOps): A merges side -> work with rename '회사 일', B renames work -> '새 회사' and moves task -> undo keeps B's changes
+    const side = await folder(s, '회사 일', 'N');
+    const t4 = await task(s, '합칠 일', 'K', { folder_id: side, do_date: '2026-11-25' });
+    const merge = await step(s, mergeFoldersOps(s, [side], work, '회사 일'));
+    const mergeRace = organizeUndoPlan(s, merge, s.deviceId, '2026-11-25');
+    const curWork = f.rows().folders.find(x => x.id === work)!;
+    const cur4 = f.rows().tasks.find(t => t.id === t4)!;
+    f.send([
+      { ...head(work), kind: 'folder.set', base: curWork.seq, value: { title: '새 회사' } },
+      { ...head(t4), kind: 'task.set', group: 'folder', base: cur4.seq, value: { folder_id: extra } },
+    ], peer);
+    await s.commitOps(mergeRace.ops);
+    await s.flush();
+    assert.equal(s.getFolders().find(x => x.id === work)!.title, '새 회사');
+    assert.equal(s.getTask(t4)!.folder_id, extra);
+
+    // 5. 다른 날 이어 하기 (continueOps + store.undo): A continues t5 11/25 -> 11/26, B moves t5 to 11/28
+    // SQL result on in-flight race: 'when' conflict card, B's 11/28 stays on the row, dayRecord keeps moved_to.
+    const t5 = await task(s, '이어 할 일', 'P', { folder_id: work, do_date: '2026-11-25' });
+    await commit(s, [{ ...head(t5), kind: 'record.put', base: s.getTask(t5)!.seq, day: '2026-11-25', percent: 40 }]);
+    const contOps = continueOps(s.getTask(t5)!, { do_unit: 'day', do_date: '2026-11-26', do_time: null }, '2026-11-25', 40, now);
+    const firstOpId = await commit(s, contOps);
+    assert.equal(s.getTask(t5)!.do_date, '2026-11-26');
+    const cur5 = f.rows().tasks.find(t => t.id === t5)!;
+    f.send([{
+      ...head(t5), kind: 'task.move', base: cur5.seq, today: '2026-11-25',
+      to: { do_unit: 'day', do_date: '2026-11-28', do_time: null }, sort_key: cur5.sort_key,
+    }], peer);
+    assert.equal(s.canUndoCommand({ firstOpId }), true);
+    await s.undo({ firstOpId });
+    await s.flush();
+    const t5Conflicts = s.getConflicts().filter(c => c.entity_id === t5);
+    assert.equal(t5Conflicts.length, 1);
+    assert.equal(t5Conflicts[0].grp, 'when');
+    assert.deepEqual(t5Conflicts[0].kept, { do_unit: 'day', do_date: '2026-11-28', do_time: null });
+    assert.equal(f.rows().tasks.find(t => t.id === t5)!.do_date, '2026-11-28');
+    assert.equal(f.rows().dayRecords.find(r => r.task_id === t5 && r.day === '2026-11-25')?.moved_to, '2026-11-26');
   } finally { s.close(); }
 });

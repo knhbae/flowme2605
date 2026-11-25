@@ -196,6 +196,10 @@
   border-radius: 12px; padding: 12px 14px; margin: 8px 0 12px; background: var(--v4-latebg); color: var(--v4-ink); font-size: 0.875rem;
 }
 .refillConfirm p { margin: 0 0 8px; }
+.myEdits { margin: 8px 0; padding: 8px 10px; border-radius: 10px; background: var(--v4-bg); }
+.myEdits p { margin: 0 0 4px; font-size: 0.8125rem; }
+.myEdits ul { margin: 0; padding-left: 18px; font-size: 0.8125rem; color: var(--v4-ink2); }
+.myEdits li { padding: 1px 0; }
 .fstep { display: flex; gap: 10px; align-items: center; min-height: 48px; border-bottom: 1px solid var(--v4-line); font-size: 0.9375rem; }
 .fstep em { font-style: normal; flex: none; width: 4.5rem; font-size: 0.75rem; color: var(--v4-ink2); }
 .fstepTitle { flex: 1; min-width: 0; background: none; border: 0; padding: 8px 0; text-align: left; color: var(--v4-ink); font: inherit; cursor: pointer; overflow-wrap: anywhere; }

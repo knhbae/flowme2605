@@ -4,6 +4,7 @@
 // - ContinuedTrace: "↪ 제목 · M/D(요일)에 이어서 · …" row on today (moved out of TuToday.tsx)
 // - FolderViewSheet: the folder tab's [보기] sheet (moved out of FoldersView.tsx)
 import { useRef, useState } from 'react';
+import { ORGANIZE_UNDO_KEPT_OTHER } from '../../../../lib/flow/task-unit/actions/organize';
 import { addDays, localToday } from '../../../../lib/flow/task-unit/compute/dates';
 import { continueDay, continueDays, continueOps, continuedCommand, traceNote } from '../../../../lib/flow/task-unit/compute/continue-day';
 import { todayPeriodLabel, type PeriodUnit } from '../../../../lib/flow/task-unit/compute/workspace';
@@ -11,6 +12,7 @@ import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuDayRecord, TuWhen } from '../../../../lib/flow/task-unit/model/types';
 import { DateSheet, whenLabel } from '../line/DateSheet';
+import { snack } from './preview-context';
 import sheet from './TuToday.module.css';
 import v4 from './TuTodayV4.module.css';
 
@@ -61,7 +63,26 @@ export function ContinuedTrace({ store, entries, go, today }: {
       if (undoing.current.has(id)) return;
       undoing.current.add(id);
       continuedCommand.drop(id);
-      void store.undo({ firstOpId: first }).finally(() => { undoing.current.delete(id); });
+      void (async () => {
+        await (store as Partial<{ flush(): Promise<void> }>).flush?.call(store).catch(() => {});
+        const cur = store.getTask(id);
+        if (cur && cur.groups.when && cur.groups.when.d !== store.deviceId) {
+          snack({ text: ORGANIZE_UNDO_KEPT_OTHER });
+          return;
+        }
+        const beforeNotice = store.getSyncNotice?.()?.id;
+        try {
+          await store.undo({ firstOpId: first });
+        } catch {
+          snack({ text: '되돌리지 못했어요' });
+          return;
+        }
+        await (store as Partial<{ flush(): Promise<void> }>).flush?.call(store).catch(() => {});
+        const afterNotice = store.getSyncNotice?.();
+        if (afterNotice && afterNotice.id !== beforeNotice && afterNotice.kind === 'kept-other' && afterNotice.taskId === id) {
+          snack({ text: ORGANIZE_UNDO_KEPT_OTHER });
+        }
+      })().finally(() => { undoing.current.delete(id); });
     } : null;
     return <div key={id} className={v4.contRow} data-v4-continued={id}>
       <span className={v4.contMark} aria-hidden="true">↪</span><span className={v4.contT}>{e.title} · {where(e.record)}에 이어서</span><span className={v4.contP}>{e.text}</span>

@@ -16,7 +16,13 @@ Object.assign(globalThis, { React });
 
 const { FolderJourneyList } = req('./FolderJourneyList') as typeof import('./FolderJourneyList');
 const { FolderJourneyDetail } = req('./FolderJourneyDetail') as typeof import('./FolderJourneyDetail');
-const { FolderJourneyFlowSheet } = req('./FolderJourneyParts') as typeof import('./FolderJourneyParts');
+const {
+  FLOW_REMOTE_CHANGED_TEXT,
+  FolderJourneyFlowSheet,
+  diffDraftEdits,
+  hasDraftMoved,
+  reconcileRemoteDraft,
+} = req('./FolderJourneyParts') as typeof import('./FolderJourneyParts');
 const { FolderDateListShell, finishFolderLineEdit } = req('./FoldersView') as typeof import('./FoldersView');
 
 const TODAY = '2026-11-25';
@@ -273,4 +279,68 @@ test('날짜별 목록: 편집 중 "‹ 요약 보기" 클릭 시 먼저 완료 
   } as unknown as HTMLElement;
   finishFolderLineEdit(container3, () => outside);
   assert.deepEqual(log3, []);
+});
+
+test('Flow 초안 시트: 다른 기기 저장 감지, 최신 단계 재불러오기, 내가 고친 것 목록 및 baseOwned 고정 검증', () => {
+  const step = (id: string, title: string, offset: number) => ({
+    id, title, description: '', completion: '', sourceUrl: '', caution: '',
+    when: { unit: 'day' as const, offset }, time: null, dueOffset: null, subchecks: [], repeat: null,
+  });
+  const baseDraft = {
+    title: '회사 일', summary: '', authorLabel: '', source: { kind: 'mine' as const, label: '', url: '' }, anchor: 'first' as const,
+    steps: [step('s1', '첫째 단계', 0), step('s2', '둘째 단계', 1)],
+  };
+  const v200: OwnedFlow = {
+    id: 'flow-00000000-0000-4000-8000-000000000001',
+    folderId: 'f1',
+    seq: 200,
+    archived: false,
+    published: null,
+    draft: { ...baseDraft, versionId: 'fver-00000000-0000-4000-8000-000000000001', number: 1, savedAt: '2026-11-25T01:00:00Z' },
+  };
+  const v202: OwnedFlow = {
+    ...v200,
+    seq: 202,
+    draft: {
+      ...v200.draft!,
+      steps: [step('s1', '첫째 단계', 0), step('s2', 'B가 바꾼 둘째', 1)],
+      savedAt: '2026-11-25T02:00:00Z',
+    },
+  };
+
+  assert.equal(FLOW_REMOTE_CHANGED_TEXT, '다른 기기에서 이 Flow를 고쳤어요');
+  assert.equal(hasDraftMoved(v200, v200), false);
+  assert.equal(hasDraftMoved(v200, v202), true);
+  assert.equal(hasDraftMoved(undefined, v200), true);
+  assert.equal(hasDraftMoved(v200, undefined), true);
+
+  const editedByA = {
+    ...baseDraft,
+    steps: [step('s1', 'A가 바꾼 첫째', 0), step('s2', '둘째 단계', 1), step('s3', '새 단계', 2)],
+  };
+  assert.deepEqual(diffDraftEdits(baseDraft, editedByA), [
+    '단계 이름 · 첫째 단계 → A가 바꾼 첫째',
+    '단계 추가 · 새 단계',
+  ]);
+
+  const rec = reconcileRemoteDraft({
+    baseOwned: v200,
+    currentOwned: v202,
+    opened: baseDraft,
+    draft: editedByA,
+    fallbackDraft: () => baseDraft,
+  });
+  assert.equal(rec.moved, true);
+  assert.equal(rec.nextBaseOwned?.seq, 202);
+  assert.deepEqual(rec.nextDraft.steps.map(st => st.title), ['첫째 단계', 'B가 바꾼 둘째']);
+  assert.deepEqual(rec.edits, ['단계 이름 · 첫째 단계 → A가 바꾼 첫째', '단계 추가 · 새 단계']);
+
+  // Verify sheet saves against frozen baseOwned (never prop owned) and displays conflict notice & 내가 고친 것.
+  const partsSrc = fs.readFileSync(path.join(__dirname, 'FolderJourneyParts.tsx'), 'utf8');
+  assert.match(partsSrc, /flows\.saveDraft\(folder\.id,\s*payload,\s*baseOwned/);
+  assert.ok(partsSrc.includes('내가 고친 것'));
+  assert.ok(partsSrc.includes('data-journey-flow-conflict=""'));
+  const providerSrc = fs.readFileSync(path.join(__dirname, '../flows/FlowProvider.tsx'), 'utf8');
+  assert.ok(!providerSrc.includes('const target=owned??snapshot.current'));
+  assert.match(providerSrc, /if\(!owned&&snapshot\.current\?\.flows\.some\([\s\S]*?await load\(\);[\s\S]*?onError\?\.\('stale'\);/);
 });
