@@ -1,0 +1,227 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import test from 'node:test';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { buildTaskBlocks } from '../../../../lib/flow/task-unit/compute/today-window';
+import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
+import type { TuTask } from '../../../../lib/flow/task-unit/model/types';
+import type { RenderBlock } from './DayBlock';
+
+// Node's static React renderer has no browser stylesheet loader.
+const req = createRequire(__filename);
+req.extensions['.css'] = m => { m.exports = {}; };
+Object.assign(globalThis, { React });
+
+const { V4Days, bucketMonthWriteKey } = req('./V4Days') as typeof import('./V4Days');
+const { PhoneCalendarSheet, phoneCalendarQuickChips } = req('./PhoneCalendarSheet') as typeof import('./PhoneCalendarSheet');
+
+const TODAY = '2026-11-25';
+
+const mkTask = (id: string, title: string, over: Partial<TuTask> = {}): TuTask => ({
+  id, parent_id: null, folder_id: null, title, sort_key: id, groups: {}, ext: {}, delete_batch: null,
+  do_unit: 'day', do_date: TODAY, do_time: null, memo: null, status: 'open', percent: 0,
+  done_on: null, due_date: null, wait_since: null, first_date: null, postpone_count: 0,
+  moved_by_hand: false, notify_off: false, repeat_from: null, origin: null, own_values: null,
+  seq: 1, created_at: '2026-11-01T00:00:00Z', updated_at: '2026-11-01T00:00:00Z', deleted_at: null,
+  ...over,
+});
+
+function makeStore(tasks: TuTask[]): TuStore {
+  return {
+    deviceId: 'device-1',
+    readOnly: false,
+    getFolders: () => [],
+    getTasks: () => tasks,
+    getTask: (id: string) => tasks.find(t => t.id === id),
+    getDayRecords: () => [],
+    getRepeats: () => [],
+    getOccurrences: () => [],
+    getDayMemos: () => [],
+    getConflicts: () => [],
+    subscribe: () => () => {},
+  } as unknown as TuStore;
+}
+
+const makeRender = (store: TuStore): RenderBlock => (block, options = {}) => {
+  const roots = block.unfiled.filter(l => !l.depth).map(l => l.task.title);
+  return React.createElement('section', {
+    'data-test-block': (block.unit ?? 'day') + '/' + (block.date ?? ''),
+    'data-tu-day': block.unit === 'day' ? block.date : undefined,
+    store,
+  } as Record<string, unknown>,
+    options.v4?.head ? React.createElement('h2', null, options.v4.head) : null,
+    roots.map(t => React.createElement('div', { key: t }, t)),
+    options.showBlank ? React.createElement('textarea', { 'data-tu-blank': 'true' }) : null,
+  );
+};
+
+function renderV4(tasks: TuTask[], extra: Partial<React.ComponentProps<typeof V4Days>> = {}) {
+  const store = makeStore(tasks);
+  const blocks = buildTaskBlocks(tasks, [], TODAY);
+  return renderToStaticMarkup(React.createElement(V4Days, {
+    today: TODAY,
+    start: TODAY,
+    end: '2027-02-28',
+    repeatEnd: '2026-12-23',
+    blocks,
+    render: makeRender(store),
+    repeats: [],
+    occurrences: [],
+    paused: new Set<string>(),
+    memoDays: new Set<string>(),
+    remainingToday: tasks.filter(t => t.do_unit === 'day' && t.do_date === TODAY && t.status === 'open').length,
+    dayOptions: () => ({}),
+    phone: true,
+    ...extra,
+  }));
+}
+
+test('V4Days 폰 첫 화면: 날짜 머리, "다음 달까지 4개 ›", 7일 빈 칸 "+ 쓰기", 접힌 달 버킷', () => {
+  // Exact scenario from mockup ① & ② (today = 2026-11-25)
+  const tasks = [
+    mkTask('t1', '주간 회의', { do_date: '2026-11-25' }),
+    mkTask('t2', '은행 들르기', { do_date: '2026-11-26' }),
+    mkTask('t3', '가족 점심', { do_date: '2026-11-28' }),
+    mkTask('t4', '보고서 초안 제출', { do_date: '2026-12-01' }),
+    // Bucket 12월 남은 날: 1 month task + 3 dated tasks = 4
+    mkTask('m1', '연말 정산 서류 모으기', { do_unit: 'month', do_date: '2026-12-01' }),
+    mkTask('d1', '치과 예약', { do_date: '2026-12-04' }),
+    mkTask('d2', '엄마 생신 선물 사기', { do_date: '2026-12-18' }),
+    mkTask('d3', '가족 저녁', { do_date: '2026-12-18' }),
+    // Bucket 2월: 1 task (must NOT count in "다음 달까지")
+    mkTask('f1', '건강검진 예약', { do_date: '2027-02-10' }),
+  ];
+
+  const html = renderV4(tasks);
+
+  // Date head & "다음 달까지 4개 ›"
+  assert.ok(html.includes('오늘 · 11월 25일 수'), 'date head wording matches mockup');
+  assert.ok(html.includes('다음 달까지 4개 ›'), 'counts 12월 남은 날 only (12/01 in 7-day window and 2월 excluded)');
+
+  // Empty "+ 쓰기" rows in the 7-day window
+  for (const label of ['27일 금', '29일 일', '30일 월', '2일 수']) {
+    assert.ok(html.includes(label), 'empty day row ' + label);
+  }
+  assert.ok(html.includes('+ 쓰기'));
+
+  // Collapsed buckets: 12월 남은 날 (4개 ›), 1월 (비어 있음), 2월 (1개 ›), and no 3월
+  assert.ok(html.includes('12월 남은 날'));
+  assert.ok(html.includes('4개 ›'));
+  assert.ok(html.includes('1월') && html.includes('비어 있음'));
+  assert.ok(html.includes('2월') && html.includes('1개 ›'));
+  assert.ok(html.includes('날짜 고르기'));
+  assert.ok(!html.includes('data-v4-bucket="2027-03-01"'), 'empty 4th month is omitted');
+
+  // Collapsed 12월 남은 날 hides its inner tasks until expanded
+  assert.ok(!html.includes('연말 정산 서류 모으기'));
+  assert.ok(!html.includes('치과 예약'));
+  assert.ok(!html.includes('+ 12월 안에 쓰기'));
+});
+
+test('V4Days 버킷 펼치기/접기: 펼치면 "N월 안에" → 날짜별 할 일 → "+ N월 안에 쓰기" 순으로 표시', () => {
+  const tasks = [
+    mkTask('m1', '연말 정산 서류 모으기', { do_unit: 'month', do_date: '2026-12-01' }),
+    mkTask('d1', '치과 예약', { do_date: '2026-12-04' }),
+    mkTask('d2', '엄마 생신 선물 사기', { do_date: '2026-12-18' }),
+    mkTask('d3', '가족 저녁', { do_date: '2026-12-18' }),
+  ];
+
+  const collapsed = renderV4(tasks, { initialOpenBuckets: [] });
+  assert.ok(collapsed.includes('data-v4-bucket="2026-12-01" data-v4-bucket-open="false"'));
+  assert.ok(collapsed.includes('aria-expanded="false"'));
+  assert.ok(!collapsed.includes('data-v4-bucket-body="2026-12-01"'));
+
+  const expanded = renderV4(tasks, { initialOpenBuckets: ['2026-12-01'] });
+  assert.ok(expanded.includes('data-v4-bucket="2026-12-01" data-v4-bucket-open="true"'));
+  assert.ok(expanded.includes('aria-expanded="true"'));
+  assert.ok(expanded.includes('4개 ▴'));
+
+  const order = [
+    '12월 안에',
+    '연말 정산 서류 모으기',
+    '치과 예약',
+    '엄마 생신 선물 사기',
+    '가족 저녁',
+    '+ 12월 안에 쓰기',
+  ].map(s => expanded.indexOf(s));
+  assert.ok(order.every(i => i >= 0), expanded);
+  assert.deepEqual([...order].sort((a, b) => a - b), order, 'month tasks first, then dated days, then + N월 안에 쓰기');
+});
+
+test('V4Days 빈 버킷 쓰기 대상은 해당 달 블록("month/YYYY-MM-01")이다', () => {
+  assert.equal(bucketMonthWriteKey({ month: '2027-01-01' }), 'month/2027-01-01');
+  const html = renderV4([]);
+  // Empty 1월 bucket button targets month/2027-01-01 directly
+  assert.ok(html.includes('data-v4-bucket-toggle="2027-01-01" data-v4-bucket-target="month/2027-01-01"'));
+  assert.ok(html.includes('data-v4-bucket-toggle="2027-02-01" data-v4-bucket-target="month/2027-02-01"'));
+  // And when n === 0 through next month, "다음 달까지" is hidden
+  assert.ok(!html.includes('다음 달까지'), '"다음 달까지 n개 ›" hides when n is 0');
+});
+
+test('V4Days "다음 달까지 n개 ›": 2월에만 할 일이 있으면 숨기고, 12월에 생기면 표시한다', () => {
+  const onlyFeb = renderV4([mkTask('f1', '건강검진', { do_date: '2027-02-10' })]);
+  assert.ok(!onlyFeb.includes('다음 달까지'), '2월 is beyond next month so n = 0 -> hidden');
+
+  const withDecMonthOnly = renderV4([mkTask('m1', '연말 정산', { do_unit: 'month', do_date: '2026-12-01' })]);
+  assert.ok(withDecMonthOnly.includes('다음 달까지 1개 ›'));
+
+  // Scrolled into December buckets: date head shows "12월"
+  const scrolled = renderV4([mkTask('m1', '연말 정산', { do_unit: 'month', do_date: '2026-12-01' })], { viewDay: '2026-12-03' });
+  assert.ok(scrolled.includes('<b>12월</b>'));
+  assert.ok(!scrolled.includes('다음 달까지'), 'hidden once already scrolled into bucket view');
+});
+
+test('PhoneCalendarSheet: 빠른 칩(오늘/다음 주/다음 달/석 달 뒤), 할 일 점, 이동 버튼 문구, 44px 터치 영역', () => {
+  const chips = phoneCalendarQuickChips(TODAY);
+  assert.deepEqual(chips, [
+    { key: 'today', label: '오늘', date: '2026-11-25' },
+    { key: 'next-week', label: '다음 주', date: '2026-11-30' },
+    { key: 'next-month', label: '다음 달', date: '2026-12-01' },
+    { key: 'three-months', label: '석 달 뒤', date: '2027-02-01' },
+  ]);
+
+  const dots = new Set(['2026-12-01', '2026-12-04', '2026-12-18']);
+  const jumpHtml = renderToStaticMarkup(React.createElement(PhoneCalendarSheet, {
+    today: TODAY,
+    initial: '2026-12-20',
+    mode: 'jump',
+    hasDot: d => dots.has(d),
+    onConfirm: () => {},
+    onClose: () => {},
+  }));
+  assert.ok(jumpHtml.includes('aria-label="날짜로 가기"'));
+  assert.ok(jumpHtml.includes('2026년 12월'));
+  for (const label of ['오늘', '다음 주', '다음 달', '석 달 뒤']) assert.ok(jumpHtml.includes(label));
+  assert.ok(jumpHtml.includes('data-v4-cal-day="2026-12-04" data-dot="true"'));
+  assert.ok(jumpHtml.includes('data-v4-cal-day="2026-12-20" aria-pressed="true"'));
+  assert.ok(jumpHtml.includes('12월 20일 일로 가기'), 'exact wording from mockup ③');
+  assert.ok(jumpHtml.includes('점은 할 일이 있는 날입니다'));
+
+  const pickHtml = renderToStaticMarkup(React.createElement(PhoneCalendarSheet, {
+    today: TODAY,
+    initial: '2026-12-03',
+    mode: 'pick',
+    hasDot: d => dots.has(d),
+    onConfirm: () => {},
+    onClose: () => {},
+  }));
+  assert.ok(pickHtml.includes('aria-label="날짜 고르기"'));
+  assert.ok(pickHtml.includes('12월 3일 목에 쓰기'));
+});
+
+test('게이트 및 44px 터치 영역: 비미리보기 경로 분리, v4Part 지연 로딩, 스타일 최소 높이 확인', () => {
+  const tuToday = fs.readFileSync(path.join(__dirname, 'TuToday.tsx'), 'utf8');
+  assert.ok(tuToday.includes("const V4Days = v4Part('V4Days')"), 'V4Days stays behind v4Part lazy gate');
+  assert.ok(tuToday.includes('preview && !wide && <div ref={setPhoneHeadHost}'), 'phone head host is preview-only and phone-only');
+
+  const css = fs.readFileSync(path.join(__dirname, 'TuTodayV4.module.css'), 'utf8');
+  for (const sel of ['.phoneDateHead', '.aheadBtn', '.empRow', '.bucketPick', '.bucketAdd', '.calHead button', '.calQuick button', '.calDay']) {
+    const idx = css.indexOf(sel);
+    assert.ok(idx >= 0, 'missing selector ' + sel);
+    const block = css.slice(idx, css.indexOf('}', idx));
+    assert.match(block, /min-height:\s*(44|48)px/, sel + ' keeps >= 44px touch target');
+  }
+});

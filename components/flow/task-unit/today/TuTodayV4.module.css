@@ -637,3 +637,59 @@
     overscroll-behavior-y: contain; padding-block-end: calc(24px + var(--v4-kb-space, 0px));
   }
 }
+
+/* ---------- Future View v1.2 (phone stage 1: 7-day empty rows, month buckets, date head & calendar sheet) ---------- */
+.phoneHeadHost { flex: none; background: var(--v4-bg); }
+.phoneTop { padding: 2px 16px 2px; background: var(--v4-bg); }
+.root .phoneDateHead { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 44px; padding: 0 12px; border-radius: 12px;
+  background: var(--v4-field); font-size: 14px; color: var(--v4-ink2); text-align: start; }
+.phoneDateHead b { color: var(--v4-ink); font-size: 16px; font-weight: 700; }
+.phoneDateHead span { margin-inline-start: auto; }
+.aheadRow { display: flex; justify-content: flex-end; }
+.root .aheadBtn { display: inline-flex; align-items: center; min-height: 44px; padding: 0 4px; background: none; font-size: 14px; font-weight: 700; color: var(--v4-accd); }
+.dm { font-size: 15px; font-weight: 700; color: var(--v4-ink2); }
+.root .empRow { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 0 16px; border-block-end: 1px dashed var(--v4-line);
+  font-size: 14px; color: var(--v4-ink3); text-align: start; background: none; }
+.root .empRow:active { background: var(--v4-press); }
+.empRow b { font-weight: 600; color: var(--v4-ink2); min-width: 4.6em; }
+.empWrite { margin-inline-start: auto; color: var(--v4-accd); font-weight: 600; }
+.bucketWrap { margin: 8px 16px 0; }
+.bucket { display: flex; align-items: center; gap: 6px; min-height: 48px; padding: 2px 6px 2px 0; border-radius: 12px; background: var(--v4-tint); font-size: 14px; }
+.bucketEmpty { background: none; border: 1px dashed var(--v4-line); color: var(--v4-ink3); }
+.bucketOpen { border-radius: 12px 12px 0 0; }
+.root .bucketToggle { flex: 1; min-width: 0; display: flex; align-items: center; gap: 4px; min-height: 48px; padding: 0 4px 0 12px;
+  background: none; text-align: start; color: var(--v4-ink); }
+.bucketToggle b { font-size: 16px; font-weight: 700; }
+.bucketEmpty .bucketToggle b { color: var(--v4-ink2); font-weight: 600; }
+.bucketEmptyHint { color: var(--v4-ink3); font-weight: 400; }
+.bucketCount { margin-inline-start: auto; color: var(--v4-ink2); white-space: nowrap; }
+.root .bucketPick { flex: none; min-height: 44px; padding: 0 10px; border-radius: 10px; border: 1.5px solid var(--v4-acc);
+  background: var(--v4-bg); color: var(--v4-accd); font-size: 12.5px; font-weight: 700; white-space: nowrap; }
+.bucketBody { border: 1px solid var(--v4-tint); border-top: 0; border-radius: 0 0 12px 12px; padding: 0 4px 6px; margin-block-end: 4px; }
+.bucketBody .dh { position: static; top: auto; border-block-start: 0; background: transparent; }
+.bucketBody .dh > button { min-height: 44px; padding: 4px 10px; }
+.bucketSub { font-size: 12.5px; font-weight: 700; color: var(--v4-accd); }
+.root .bucketAdd { display: flex; align-items: center; width: 100%; min-height: 44px; padding: 0 10px; background: none;
+  color: var(--v4-accd); font-size: 14px; font-weight: 600; text-align: start; }
+.calScrim { position: fixed; inset: 0; z-index: 30; display: flex; align-items: flex-end; justify-content: center; background: var(--v4-scrim); }
+.calSheet { width: 100%; max-width: 520px; max-height: min(88dvh, 680px); overflow-y: auto; background: var(--v4-sheet); color: var(--v4-ink);
+  border-radius: 20px 20px 0 0; padding: 10px 16px max(18px, env(safe-area-inset-bottom)); }
+.calGrab { width: 40px; height: 5px; border-radius: 3px; background: var(--v4-cbb); margin: 0 auto 8px; }
+.calHead { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
+.calHead span { flex: 1; text-align: center; font-size: 17px; font-weight: 700; }
+.root .calHead button { min-width: 44px; min-height: 44px; border-radius: 10px; background: var(--v4-sheetfield); color: var(--v4-ink); font-size: 18px; }
+.calQuick { display: flex; gap: 6px; margin: 0 0 8px; flex-wrap: wrap; }
+.root .calQuick button { min-height: 44px; padding: 0 12px; border-radius: 10px; background: var(--v4-sheetfield); color: var(--v4-ink); font-size: 14px; font-weight: 600; }
+.root .calQuick button[aria-pressed="true"] { background: var(--v4-accbg); color: var(--v4-accd); }
+.calGrid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; text-align: center; }
+.calWd { font-size: 12px; color: var(--v4-ink3); padding: 4px 0; }
+.root .calDay { position: relative; min-height: 44px; display: flex; align-items: center; justify-content: center; border-radius: 10px;
+  background: none; color: var(--v4-ink); font-size: 14px; font-variant-numeric: tabular-nums; }
+.root .calDay[data-other="true"] { color: var(--v4-cbb); }
+.root .calDay[aria-current="date"] { font-weight: 800; color: var(--v4-acc); }
+.root .calDay[data-dot="true"]::after { content: ""; position: absolute; bottom: 5px; width: 5px; height: 5px; border-radius: 50%; background: var(--v4-acc); }
+.root .calDay[aria-pressed="true"] { background: var(--v4-acc); color: var(--v4-onacc); font-weight: 700; }
+.root .calDay[aria-pressed="true"][data-dot="true"]::after { background: var(--v4-onacc); }
+.root .calGo { display: block; width: 100%; min-height: 48px; margin-block-start: 10px; border-radius: 12px; background: var(--v4-acc); color: var(--v4-onacc);
+  font-size: 16px; font-weight: 700; }
+.calHint { margin: 8px 0 0; font-size: 12px; color: var(--v4-ink2); text-align: center; }

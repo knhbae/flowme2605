@@ -2,10 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { addDays } from './dates';
 import {
-  archiveLineContext, dateFromHeader, isTaskLine, existingTask, inBatches, recommendedSaves, reviewBundles, pastDayMeta, periodFold, pastDoneCount, pastPage, isSimilarTitle, lineTitle, periodRangeLabel, planV4Rows,
-  newlyDone, previewFromAnswer, previewFromSettings, recommendReview, settlingLines, rememberedPreview, rememberPreview, shouldFoldDone, similarOpenTask, splitDoneLines, titleKey,
-  type V4Row,
+  aheadThroughNextMonth, archiveLineContext, bucketLabel, bucketOpenCount, dateFromHeader, emptyDayLabel, isTaskLine,
+  existingTask, inBatches, recommendedSaves, reviewBundles, pastDayMeta, periodFold, pastDoneCount, pastPage,
+  phoneDateHeadLabel, isSimilarTitle, lineTitle, periodRangeLabel, planV4Rows, readOpenBuckets, repeatOnTodayList,
+  newlyDone, previewFromAnswer, previewFromSettings, recommendReview, settlingLines, rememberedPreview, rememberPreview,
+  shouldFoldDone, similarOpenTask, splitDoneLines, titleKey, writeOpenBuckets,
+  type V4Bucket, type V4Row,
 } from './today-v4';
+import { repeatOnDList } from './today-d4';
 import type { TuTaskLine } from './today-window';
 import type { TuTask } from '../model/types';
 
@@ -250,4 +254,182 @@ test('확인할 것 bundles: no-place lines and device lines already in the new 
   assert.ok(saves.every(x => x.decision.kind === 'keep'), 'no memo, no day, no folder');
   assert.deepEqual(inBatches([1, 2, 3, 4, 5], 2), [[1, 2], [3, 4], [5]]);
   assert.deepEqual(inBatches([], 20), []);
+});
+
+// ---------- Future View v1.2 (phone stage 1) ----------
+const bucketsOf = (rows: readonly V4Row[]) => rows.filter((r): r is V4Bucket => r.kind === 'bucket');
+
+test('Future View v1.2: 7 empty days from tomorrow through +7, one row per day', () => {
+  const today = '2026-11-25';
+  const rows = planV4Rows({
+    start: today, end: '2026-12-31', today,
+    dayHasContent: () => false,
+    periodHasContent: () => false,
+    buckets: true,
+  });
+  assert.equal(rows[0].kind, 'day');
+  assert.equal((rows[0] as { date: string }).date, today);
+  const empties = rows.filter(r => r.kind === 'empty');
+  assert.equal(empties.length, 7, 'tomorrow through +7 days each get one empty row');
+  assert.deepEqual(empties.map(r => (r as { dates: string[] }).dates), [
+    ['2026-11-26'], ['2026-11-27'], ['2026-11-28'], ['2026-11-29'], ['2026-11-30'], ['2026-12-01'], ['2026-12-02'],
+  ]);
+  assert.equal(emptyDayLabel('2026-11-26', today), '내일 · 26일 목');
+  assert.equal(emptyDayLabel('2026-11-27', today), '27일 금');
+  assert.equal(emptyDayLabel('2026-12-01', today), '12월 1일 화');
+  assert.equal(emptyDayLabel('2026-12-02', today), '2일 수');
+});
+
+test('Future View v1.2: a day exactly 8 days ahead goes into a bucket, while +7 stays in the daily list', () => {
+  const today = '2026-11-25';
+  const day7 = addDays(today, 7); // 2026-12-02
+  const day8 = addDays(today, 8); // 2026-12-03
+  assert.equal(day7, '2026-12-02');
+  assert.equal(day8, '2026-12-03');
+  const content = new Set([day7, day8]);
+  const rows = planV4Rows({
+    start: today, end: '2026-12-31', today,
+    dayHasContent: d => content.has(d),
+    periodHasContent: () => false,
+    buckets: true,
+  });
+  assert.ok(rows.some(r => r.kind === 'day' && r.date === day7), '+7 day is a daily row');
+  assert.ok(!rows.some(r => r.kind === 'day' && r.date === day8), '+8 day is not a top-level daily row');
+  const dec = bucketsOf(rows).find(b => b.month === '2026-12-01');
+  assert.ok(dec);
+  assert.equal(dec.partial, true);
+  assert.equal(dec.from, day8);
+  assert.equal(bucketLabel(dec, today), '12월 남은 날');
+  assert.deepEqual(dec.days, [day8]);
+});
+
+test('Future View v1.2: a month with only "N월 안에" tasks appears as a bucket with monthHasContent', () => {
+  const today = '2026-11-25';
+  const rows = planV4Rows({
+    start: today, end: '2027-05-31', today,
+    dayHasContent: () => false,
+    periodHasContent: (unit, date) => unit === 'month' && (date === '2026-12-01' || date === '2027-04-01'),
+    buckets: true,
+  });
+  // "12월 안에" must sit inside the 12월 남은 날 bucket, not as a standalone period row in the 7-day list.
+  assert.ok(!rows.some(r => r.kind === 'period' && r.unit === 'month'));
+  const buckets = bucketsOf(rows);
+  assert.deepEqual(buckets.map(b => b.month), ['2026-12-01', '2027-01-01', '2027-02-01', '2027-04-01']);
+  const dec = buckets[0];
+  assert.equal(dec.monthHasContent, true);
+  assert.deepEqual(dec.days, []);
+  const apr = buckets[3];
+  assert.equal(apr.monthHasContent, true);
+  assert.deepEqual(apr.days, []);
+  assert.equal(bucketLabel(apr, today), '4월');
+  assert.equal(bucketOpenCount(apr, () => 0, (u, d) => (u === 'month' && d === '2027-04-01' ? 2 : 0)), 2);
+});
+
+test('Future View v1.2: year boundary (12월 → 1월) across both the 7-day window and buckets', () => {
+  // Case 1: today 11/25 -> buckets cross 2026-12 -> 2027-01 -> 2027-02
+  const nov = planV4Rows({
+    start: '2026-11-25', end: '2027-02-28', today: '2026-11-25',
+    dayHasContent: () => false, periodHasContent: () => false, buckets: true,
+  });
+  assert.deepEqual(bucketsOf(nov).map(b => [b.month, bucketLabel(b, '2026-11-25')]), [
+    ['2026-12-01', '12월 남은 날'],
+    ['2027-01-01', '1월'],
+    ['2027-02-01', '2월'],
+  ]);
+
+  // Case 2: today 12/28 -> 7-day window crosses Dec 29..Jan 4, bucket starts Jan 5 ("1월 남은 날")
+  const dec = planV4Rows({
+    start: '2026-12-28', end: '2027-04-30', today: '2026-12-28',
+    dayHasContent: d => d === '2027-01-01' || d === '2027-01-05',
+    periodHasContent: (u, d) => u === 'month' && d === '2027-01-01',
+    buckets: true,
+  });
+  assert.ok(dec.some(r => r.kind === 'day' && r.date === '2027-01-01'), 'Jan 1 (+4 days) is in the 7-day window');
+  const decBuckets = bucketsOf(dec);
+  assert.deepEqual(decBuckets.map(b => [b.month, b.from, bucketLabel(b, '2026-12-28')]), [
+    ['2027-01-01', '2027-01-05', '1월 남은 날'],
+    ['2027-02-01', '2027-02-01', '2월'],
+    ['2027-03-01', '2027-03-01', '3월'],
+  ]);
+  assert.deepEqual(decBuckets[0].days, ['2027-01-05']);
+  assert.equal(decBuckets[0].monthHasContent, true);
+});
+
+test('Future View v1.2: empty months up to three months ahead, nothing empty beyond that', () => {
+  const today = '2026-11-25';
+  const rows = planV4Rows({
+    start: today, end: '2027-08-31', today,
+    dayHasContent: d => d === '2027-06-15',
+    periodHasContent: () => false,
+    buckets: true,
+  });
+  // Empty buckets: 2026-12, 2027-01, 2027-02. 2027-03..05 and 2027-07..08 are empty and omitted. 2027-06 has a task so it shows.
+  assert.deepEqual(bucketsOf(rows).map(b => b.month), ['2026-12-01', '2027-01-01', '2027-02-01', '2027-06-01']);
+  // Far future (>= 12 months ahead) gets a year prefix to avoid colliding with this year's month name.
+  assert.equal(bucketLabel({ month: '2027-11-01', partial: false }, today), '2027년 11월');
+});
+
+test('Future View v1.2: repeat occurrences stay listed by existing rules (today only for day repeats, current period for week/month)', () => {
+  const today = '2026-11-25';
+  assert.equal(repeatOnDList('2026-11-25', today, 'day'), true);
+  assert.equal(repeatOnDList('2026-11-26', today, 'day'), false);
+  assert.equal(repeatOnDList('2026-12-03', today, 'day'), false);
+  assert.equal(repeatOnDList('2026-11-23', today, 'week'), true);
+  assert.equal(repeatOnDList('2026-11-30', today, 'week'), false);
+  assert.equal(repeatOnDList('2026-11-01', today, 'month'), true);
+  assert.equal(repeatOnDList('2026-12-01', today, 'month'), false);
+  assert.equal(repeatOnTodayList('2026-11-29', today), true);
+  assert.equal(repeatOnTodayList('2026-11-30', today), false);
+});
+
+test('Future View v1.2: aheadThroughNextMonth, phoneDateHeadLabel, and localStorage bucket persistence', () => {
+  const today = '2026-11-25';
+  const dated = new Map<string, number>([['2026-12-01', 1], ['2026-12-04', 1], ['2026-12-18', 2], ['2027-02-10', 1]]);
+  const rows = planV4Rows({
+    start: today, end: '2027-02-28', today,
+    dayHasContent: d => (dated.get(d) ?? 0) > 0,
+    periodHasContent: (u, d) => u === 'month' && d === '2026-12-01',
+    buckets: true,
+  });
+  const countOf = (b: V4Bucket) => bucketOpenCount(
+    b,
+    d => dated.get(d) ?? 0,
+    (u, d) => (u === 'month' && d === '2026-12-01' ? 1 : 0),
+  );
+  // 12월 남은 날 has 1 ("12월 안에") + 1 (12/04) + 2 (12/18) = 4; 12/01 is in the 7-day window and 2/10 is after next month.
+  assert.equal(aheadThroughNextMonth(rows, today, countOf), 4);
+  assert.equal(phoneDateHeadLabel(today), '오늘 · 11월 25일 수');
+  assert.equal(phoneDateHeadLabel(today, '2026-11-28'), '오늘 · 11월 25일 수');
+  assert.equal(phoneDateHeadLabel(today, '2026-12-03'), '12월');
+  assert.equal(phoneDateHeadLabel(today, '2027-01-01'), '1월');
+
+  // localStorage persistence (including safe fallback when storage throws)
+  const mem = new Map<string, string>();
+  const store = { getItem: (k: string) => mem.get(k) ?? null, setItem: (k: string, v: string) => void mem.set(k, v) };
+  writeOpenBuckets(store, new Set(['2026-12-01', '2027-02-01']));
+  assert.deepEqual([...readOpenBuckets(store)].sort(), ['2026-12-01', '2027-02-01']);
+  const broken = { getItem: () => { throw Error('denied'); }, setItem: () => { throw Error('denied'); } };
+  writeOpenBuckets(broken, new Set(['2026-12-01']));
+  assert.deepEqual([...readOpenBuckets(broken)], []);
+
+  // Mid-month today (11/10): 11월 남은 날 (11/18..30) keeps 이번 달 안에 in the fold row (hasMonthBlock = false),
+  // and aheadThroughNextMonth sums both 11월 남은 날 and 12월.
+  const mid = planV4Rows({
+    start: '2026-11-10', end: '2027-03-31', today: '2026-11-10',
+    dayHasContent: d => d === '2026-11-20' || d === '2026-12-05',
+    periodHasContent: (u, d) => u === 'month' && (d === '2026-11-01' || d === '2026-12-01'),
+    buckets: true,
+  });
+  const midBuckets = bucketsOf(mid);
+  assert.deepEqual(midBuckets.map(b => [b.month, bucketLabel(b, '2026-11-10'), b.hasMonthBlock]), [
+    ['2026-11-01', '11월 남은 날', false],
+    ['2026-12-01', '12월', true],
+    ['2027-01-01', '1월', true],
+    ['2027-02-01', '2월', true],
+  ]);
+  assert.equal(aheadThroughNextMonth(mid, '2026-11-10', b => bucketOpenCount(
+    b,
+    d => (d === '2026-11-20' || d === '2026-12-05' ? 1 : 0),
+    (u, d) => (u === 'month' && (d === '2026-11-01' || d === '2026-12-01') ? 1 : 0),
+  )), 3, '11/20 (1) + 12월 안에 (1) + 12/05 (1) = 3; 이번 달 안에 stays in fold row');
 });

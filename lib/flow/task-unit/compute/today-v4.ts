@@ -1,6 +1,6 @@
 // Pure rules for the test-account-only "today-v4" preview screen.
-import { addDays, isTuDate } from './dates';
-import { periodStart, type PeriodUnit } from './workspace';
+import { addDays, endOfMonth, isTuDate, weekday } from './dates';
+import { monthOf, periodStart, shiftMonth, shortDayWithWeekday, type PeriodUnit } from './workspace';
 import type { TuTaskLine } from './today-window';
 import type { TuJsonObject, TuTask } from '../model/types';
 
@@ -33,16 +33,38 @@ export function previewFromAnswer(storage: KeyStore | undefined, owner: string, 
 }
 
 // ---------- list rows ----------
+/** Future View v1.2 (phone stage 1): a month bucket starting after the 7-day window (8+ days ahead). */
+export type V4Bucket = {
+  kind: 'bucket';
+  key: string;
+  /** First day of the month (YYYY-MM-01). */
+  month: string;
+  /** First day covered by this bucket (equals `month` unless the 7-day window reaches into this month). */
+  from: string;
+  /** Last day of this month (YYYY-MM-DD). */
+  to: string;
+  /** True when the 7-day window already covered the beginning of this month ("N월 남은 날"). */
+  partial: boolean;
+  /** True when this bucket owns the month's "N월 안에" block (false for today's month, which stays in the fold row). */
+  hasMonthBlock: boolean;
+  /** True when the month's "N월 안에" block currently has content. */
+  monthHasContent: boolean;
+  /** Dated days inside [from, to] that have content, in ascending order. */
+  days: string[];
+  /** Week periods (Monday dates) inside [from, to] that have content, in ascending order. */
+  weeks: string[];
+};
 export type V4Row =
   | { kind: 'month'; key: string; month: string }
   | { kind: 'period'; key: string; unit: PeriodUnit; date: string }
   | { kind: 'day'; key: string; date: string }
-  /** V12-1: empty days after tomorrow inside this week, one thin row; consecutive ones share a row unless split. */
+  /** Empty day row (in bucket mode, one row per empty day from tomorrow through +7 days). */
   | { kind: 'empty'; key: string; dates: string[] }
   /** V12-2: from next week on, a header for a week that holds anything (start = its Monday). */
   | { kind: 'whead'; key: string; start: string }
   /** V12-2: a header for a later month that holds anything (month = its first day); replaces the month divider. */
-  | { kind: 'mhead'; key: string; month: string };
+  | { kind: 'mhead'; key: string; month: string }
+  | V4Bucket;
 export type V4Plan = {
   /** First day of the list. Earlier days are never shown. */
   start: string; end: string; today: string;
@@ -62,7 +84,16 @@ export type V4Plan = {
    * sit right under it. In a later month whose tasks fall in one week only, that week's header is left out.
    */
   heads?: boolean;
+  /**
+   * Future View v1.2: tomorrow through 7 days show one row per day (empty days get an individual "+ 쓰기" row);
+   * from 8 days ahead, months become collapsible buckets (replaces V12-2 week/month heads).
+   */
+  buckets?: boolean;
+  /** Empty month buckets are included up to this many months ahead of today's month (default 3). */
+  emptyMonths?: number;
 };
+/** Default number of months ahead that still render an empty month bucket (11/25 user decision: 3 months). */
+export const FUTURE_EMPTY_MONTHS = 3;
 // A year bucket stays under 그 밖. A month bucket comes before a week bucket on the same day.
 const PERIODS: readonly PeriodUnit[] = ['month', 'week'];
 /**
@@ -71,8 +102,11 @@ const PERIODS: readonly PeriodUnit[] = ['month', 'week'];
  * two shown rows of different months. A later period bucket comes just before its first day, only when it has
  * something in it. The periods holding today (this week, this month) are not rows: they sit in one folded row above
  * today (see periodFold).
+ * When `plan.buckets` is true (Future View v1.2), tomorrow through +7 days each get their own row (empty days as
+ * single-day `empty` rows), and days from +8 onward are grouped into monthly `bucket` rows.
  */
 export function planV4Rows(plan: V4Plan): V4Row[] {
+  if (plan.buckets) return planV4BucketRows(plan);
   const rows: V4Row[] = [];
   const tomorrow = addDays(plan.today, 1);
   let month = '';
@@ -131,6 +165,140 @@ export function planV4Rows(plan: V4Plan): V4Row[] {
     }
   }
   return rows;
+}
+function planV4BucketRows(plan: V4Plan): V4Row[] {
+  const rows: V4Row[] = [];
+  const windowEnd = addDays(plan.today, 7);
+  const bucketStart = addDays(plan.today, 8);
+  const thisMonth = monthOf(plan.today);
+  const thisWeek = periodStart('week', plan.today);
+  const emptyMonths = Math.max(0, plan.emptyMonths ?? FUTURE_EMPTY_MONTHS);
+  const lastEmptyMonth = shiftMonth(thisMonth, emptyMonths);
+
+  // 1. Start through today + 7 days: past days (when opened earlier) show only when start or non-empty;
+  //    today always shows; tomorrow through +7 days get one row per day (empty days as single-day empty rows).
+  for (let date = plan.start; date <= windowEnd; date = addDays(date, 1)) {
+    const isWeekStart = periodStart('week', date) === date;
+    const keptWeek = plan.keep === 'week/' + date && isWeekStart;
+    if (keptWeek || (isWeekStart && date > plan.today && date !== thisWeek && plan.periodHasContent('week', date))) {
+      rows.push({ kind: 'period', key: 'week/' + date, unit: 'week', date });
+    }
+    if (date < plan.today) {
+      if (date === plan.start || plan.dayHasContent(date)) rows.push({ kind: 'day', key: 'day/' + date, date });
+    } else if (date === plan.today) {
+      rows.push({ kind: 'day', key: 'day/' + date, date });
+    } else if (plan.dayHasContent(date)) {
+      rows.push({ kind: 'day', key: 'day/' + date, date });
+    } else {
+      rows.push({ kind: 'empty', key: 'empty/' + date, dates: [date] });
+    }
+  }
+
+  // 2. From today + 8 days onward: monthly buckets. Empty months up to `emptyMonths` ahead of today's month
+  //    are always included; months beyond that appear only when they hold dated tasks, "N월 안에" tasks, or week tasks.
+  const firstBucketMonth = monthOf(bucketStart);
+  const endMonth = plan.end >= bucketStart ? monthOf(plan.end) : firstBucketMonth;
+  const lastScanMonth = endMonth > lastEmptyMonth ? endMonth : lastEmptyMonth;
+  for (let m = firstBucketMonth; m <= lastScanMonth; m = shiftMonth(m, 1)) {
+    const from = m === firstBucketMonth ? bucketStart : m;
+    const to = endOfMonth(m);
+    const partial = from > m;
+    const hasMonthBlock = m > thisMonth;
+    const monthHasContent = hasMonthBlock && (plan.periodHasContent('month', m) || plan.keep === 'month/' + m);
+    const days: string[] = [];
+    const weeks: string[] = [];
+    for (let d = from; d <= to; d = addDays(d, 1)) {
+      if (d === periodStart('week', d) && d !== thisWeek && (plan.periodHasContent('week', d) || plan.keep === 'week/' + d)) {
+        weeks.push(d);
+      }
+      if (plan.dayHasContent(d)) days.push(d);
+    }
+    const hasAny = monthHasContent || days.length > 0 || weeks.length > 0;
+    if (m <= lastEmptyMonth || hasAny) {
+      rows.push({
+        kind: 'bucket',
+        key: 'bucket/' + m.slice(0, 7),
+        month: m,
+        from,
+        to,
+        partial,
+        hasMonthBlock,
+        monthHasContent,
+        days,
+        weeks,
+      });
+    }
+  }
+  return rows;
+}
+
+const WEEKDAY_KO = '월화수목금토일';
+/** Label for a month bucket header: "12월 남은 날", "1월", "2월" (year prefix only from 12 months ahead). */
+export function bucketLabel(bucket: Pick<V4Bucket, 'month' | 'partial'>, today: string): string {
+  const monthNum = Number(bucket.month.slice(5, 7));
+  const sameHorizon = bucket.month < shiftMonth(monthOf(today), 12);
+  const prefix = sameHorizon ? '' : bucket.month.slice(0, 4) + '년 ';
+  return prefix + monthNum + (bucket.partial ? '월 남은 날' : '월');
+}
+/** Label for an empty day row inside the 7-day window: "27일 금", "12월 1일 화", "내일 · 26일 목". */
+export function emptyDayLabel(date: string, today: string): string {
+  const wd = WEEKDAY_KO[weekday(date) - 1];
+  const d = Number(date.slice(8));
+  const m = Number(date.slice(5, 7));
+  const core = d === 1 ? m + '월 1일 ' + wd : d + '일 ' + wd;
+  return date === addDays(today, 1) ? '내일 · ' + core : core;
+}
+/** Phone date head label: "오늘 · 11월 25일 수" at the top, or "12월" once scrolled into a later month's buckets. */
+export function phoneDateHeadLabel(today: string, viewDay?: string): string {
+  const bucketStart = addDays(today, 8);
+  if (viewDay && viewDay >= bucketStart && viewDay.slice(0, 7) !== today.slice(0, 7)) {
+    const m = monthOf(viewDay);
+    const sameHorizon = m < shiftMonth(monthOf(today), 12);
+    return (sameHorizon ? '' : m.slice(0, 4) + '년 ') + Number(m.slice(5, 7)) + '월';
+  }
+  return '오늘 · ' + shortDayWithWeekday(today);
+}
+/** Open task count inside a bucket: its "N월 안에" tasks plus its dated tasks (and any week tasks starting inside it). */
+export function bucketOpenCount(
+  bucket: V4Bucket,
+  dayOpen: (date: string) => number,
+  periodOpen: (unit: PeriodUnit, date: string) => number,
+): number {
+  let total = bucket.hasMonthBlock ? periodOpen('month', bucket.month) : 0;
+  for (const ws of bucket.weeks) total += periodOpen('week', ws);
+  for (const d of bucket.days) total += dayOpen(d);
+  return total;
+}
+/** Count for the top "다음 달까지 n개 ›" button: open tasks in buckets up through next month. */
+export function aheadThroughNextMonth(
+  rows: readonly V4Row[],
+  today: string,
+  countOf: (bucket: V4Bucket) => number,
+): number {
+  const limit = shiftMonth(monthOf(today), 1);
+  let total = 0;
+  for (const row of rows) {
+    if (row.kind === 'bucket' && row.month <= limit) total += countOf(row);
+  }
+  return total;
+}
+export const BUCKET_OPEN_KEY = 'flowme:v4:bucket-open:v1';
+export function readOpenBuckets(storage: Pick<Storage, 'getItem'> | undefined): Set<string> {
+  try {
+    const raw = storage?.getItem(BUCKET_OPEN_KEY);
+    if (!raw) return new Set();
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? new Set(parsed.filter((x): x is string => typeof x === 'string')) : new Set();
+  } catch {
+    return new Set();
+  }
+}
+export function writeOpenBuckets(storage: Pick<Storage, 'setItem'> | undefined, open: ReadonlySet<string>) {
+  try {
+    storage?.setItem(BUCKET_OPEN_KEY, JSON.stringify([...open]));
+  } catch {
+    /* Private mode or full storage keeps in-memory state only. */
+  }
 }
 /** The folded "이번 주 안에 N · 이번 달 안에 N" row above today; hidden (null) when both are 0. */
 export function periodFold(week: number, month: number) {
