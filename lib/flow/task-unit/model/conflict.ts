@@ -9,7 +9,7 @@ import { TU_MEMO_LIMIT } from './limits';
 import { reopenConflict, type ResolutionEffect } from './resolution';
 import type { TuMoveOp, TuOp, TuOutcome, TuPutOp, TuRejectReason } from './ops';
 import type { TuAskGroup, TuConflict, TuConflictValue, TuDayRecord, TuFolder, TuGroup, TuGroups, TuMark, TuTask, TuWhen } from './types';
-import { recordVersion } from './version';
+import { dayHasRecord, recordVersion } from './version';
 import { isTuOp } from './wire';
 
 export type TuMoveEffect = {
@@ -121,7 +121,8 @@ function moveRecord(row: TuTask, op: TuMoveOp, mark: TuMark, stamp: string, ctx:
     at_ms: mark.t, device_id: mark.d, ...old, task_id: row.id, day: row.do_date, moved_to: op.to.do_date, moved_unit: op.to.do_unit,
     late_days: end < op.today ? daysBetween(end, op.today) : null, deleted_at: null, seq: mark.s, updated_at: stamp,
     // The row's own record version, carried (Neon r6e P2-3): one from before 20261124140000 gets the seq it had.
-    ext: old ? { ...old.ext, recVer: recordVersion(old) } : { recVer: 0 } };
+    // A deleted row the move brings back is a new row (20261125160000, Neon r6g P2): 0, or the move's seq when it holds a record.
+    ext: old ? { ...old.ext, recVer: old.deleted_at ? (dayHasRecord(old) ? mark.s : 0) : recordVersion(old) } : { recVer: 0 } };
 }
 /** For resolve, row is the conflict's entity and openConflict may be a resolved conflict (idempotent noop).
  * For folder.put, the row argument is unused; getFolder checks for an existing ID.

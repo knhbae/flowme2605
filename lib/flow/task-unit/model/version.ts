@@ -52,9 +52,17 @@ export function withRecordVersion<T extends { seq: number; ext: TuJsonObject; gr
 /** The day-row fields whose change is a record write (the SQL trigger tu_day_record_version_v1 reads the same). */
 const DAY_RECORD_FIELDS = ['percent', 'amount', 'started_at', 'done_kind'] as const;
 /** A round's record fields (the SQL trigger tu_occ_record_version_v1 reads the same). */
-const OCCURRENCE_RECORD_FIELDS = ['status', 'percent', 'done_on', 'done_kind', 'amount', 'started_at', 'done_item_ids', 'deleted_at'] as const;
+const OCCURRENCE_RECORD_FIELDS = ['status', 'percent', 'done_on', 'done_kind', 'amount', 'started_at', 'done_item_ids'] as const;
 type Versioned = { seq: number; ext: TuJsonObject } & Record<string, unknown>;
-function carryRecordVersion<T extends Versioned>(fields: readonly string[], old: T | undefined, row: T): T {
+/** A day row holds a record value (20261125160000: the new-row rule; SQL tu_day_record_version_v1). */
+export const dayHasRecord = (row: Record<string, unknown>) => DAY_RECORD_FIELDS.some((k) => row[k] != null);
+/** A round holds a record (status other than open, a percent, a number, a timer, an ending, checked items). */
+export function occurrenceHasRecord(row: Record<string, unknown>): boolean {
+  const items = row.done_item_ids;
+  return (row.status ?? 'open') !== 'open' || Number(row.percent ?? 0) !== 0 || row.amount != null || row.started_at != null
+    || row.done_kind != null || row.done_on != null || (Array.isArray(items) && items.length > 0);
+}
+function carryRecordVersion<T extends Versioned>(fields: readonly string[], hasRecord: (row: T) => boolean, old: T | undefined, row: T): T {
   const same = (a: unknown, b: unknown) => sameValue(a ?? null, b ?? null);
   if (!old) return row;
   // A write that puts a row back (an undo; its ext.version names this very write) keeps the versions it was given (r10, Neon
@@ -62,6 +70,8 @@ function carryRecordVersion<T extends Versioned>(fields: readonly string[], old:
   const put = row.ext?.version;
   if (put && typeof put === 'object' && !Array.isArray(put) && put.row === row.seq) return row;
   if (typeof row.ext?.recVer === 'number' && !same(old.ext?.recVer, row.ext?.recVer)) return row;
+  // 20261125160000 (Neon r6g P2): a deleted row that comes back is a new row — 0, or its seq when it holds a record value.
+  if (old.deleted_at && !row.deleted_at) return { ...row, ext: { ...row.ext, recVer: hasRecord(row) ? row.seq : 0 } };
   const changed = fields.some((k) => !same(old[k], row[k]));
   return { ...row, ext: { ...row.ext, recVer: changed ? row.seq : recordVersion(old) } };
 }
@@ -71,10 +81,7 @@ function carryRecordVersion<T extends Versioned>(fields: readonly string[], old:
  */
 export function newOccurrenceRecordVersion<T extends Versioned>(row: T): T {
   if (typeof row.ext?.recVer === 'number') return row;
-  const items = row.done_item_ids;
-  const record = (row.status ?? 'open') !== 'open' || Number(row.percent ?? 0) !== 0 || row.amount != null || row.started_at != null
-    || row.done_kind != null || row.done_on != null || (Array.isArray(items) && items.length > 0);
-  return { ...row, ext: { ...row.ext, recVer: record ? row.seq : 0 } };
+  return { ...row, ext: { ...row.ext, recVer: occurrenceHasRecord(row) ? row.seq : 0 } };
 }
 /**
  * A round as the server stores it (기록 종류 v3 r9, Neon r6e P2-2): the same rule as a day row. A write of its record fields
@@ -82,7 +89,7 @@ export function newOccurrenceRecordVersion<T extends Versioned>(row: T): T {
  * memo) carries it, or the round's seq when it has none (made before it). A new round keeps what it is given.
  */
 export function withOccurrenceRecordVersion<T extends Versioned>(old: T | undefined, row: T): T {
-  return carryRecordVersion(OCCURRENCE_RECORD_FIELDS, old, row);
+  return carryRecordVersion(OCCURRENCE_RECORD_FIELDS, occurrenceHasRecord, old, row);
 }
 /**
  * A day row as the server stores it (기록 종류 v3 r8, Codex r6d P1-4): every day-row write passes here. A write of its record
@@ -91,7 +98,7 @@ export function withOccurrenceRecordVersion<T extends Versioned>(old: T | undefi
  * keeps what it is given, as the SQL trigger (UPDATE only) does: a row without recVer reads its seq.
  */
 export function withDayRecordVersion<T extends Versioned>(old: T | undefined, row: T): T {
-  return carryRecordVersion(DAY_RECORD_FIELDS, old, row);
+  return carryRecordVersion(DAY_RECORD_FIELDS, dayHasRecord, old, row);
 }
 export function withVersion(ext: TuJsonObject | null | undefined, s: number, row: number): TuJsonObject {
   return { ...withoutVersion(ext), version: { s, row } };

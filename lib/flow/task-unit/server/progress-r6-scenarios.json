@@ -2357,6 +2357,138 @@
       "deleted": false
      }
     }
+   },
+   {
+    "name": "a round an undo deleted that a memo brings back starts at record version 0: a number written offline before the memo lands (Neon r6g P2-1, 20261125160000)",
+    "setup": "repeat-time",
+    "steps": [
+     {
+      "key": "a",
+      "dev": "A",
+      "result": "applied",
+      "op": {
+       "kind": "occ.put",
+       "id": "@ID",
+       "base": 0,
+       "day": "@D0",
+       "value": {
+        "amount": 10
+       }
+      }
+     },
+     {
+      "key": "au",
+      "dev": "A",
+      "result": "applied",
+      "op": {
+       "kind": "stage3.undo",
+       "id": "@ID",
+       "undoOf": "@OP:a"
+      }
+     },
+     {
+      "key": "m",
+      "dev": "B",
+      "result": "applied",
+      "op": {
+       "kind": "occ.put",
+       "id": "@ID",
+       "base": "@BASE",
+       "day": "@D0",
+       "value": {
+        "memo": "지운 회차에 메모"
+       }
+      }
+     },
+     {
+      "key": "c",
+      "dev": "C",
+      "result": "applied",
+      "op": {
+       "kind": "occ.put",
+       "id": "@ID",
+       "base": "@AFTER:au",
+       "day": "@D0",
+       "value": {
+        "amount": 30
+       }
+      },
+      "atShift": -2000
+     }
+    ],
+    "final": {
+     "round0": {
+      "amount": 30
+     }
+    }
+   },
+   {
+    "name": "a day row an undo deleted that a move brings back starts at record version 0: a number written offline before it lands (Neon r6g P2-2, 20261125160000)",
+    "setup": "task-goal",
+    "steps": [
+     {
+      "key": "a",
+      "dev": "A",
+      "result": "applied",
+      "op": {
+       "kind": "record.put",
+       "id": "@ID",
+       "base": "@BASE",
+       "day": "@D0",
+       "percent": 16,
+       "amount": 10
+      }
+     },
+     {
+      "key": "au",
+      "dev": "A",
+      "result": "applied",
+      "op": {
+       "kind": "record.put",
+       "id": "@ID",
+       "base": "@BASE",
+       "day": "@D0",
+       "percent": 0,
+       "undoOf": "@OP:a"
+      }
+     },
+     {
+      "key": "b",
+      "dev": "B",
+      "result": "applied",
+      "op": {
+       "kind": "task.move",
+       "id": "@ID",
+       "base": "@BASE",
+       "today": "@D0",
+       "to": {
+        "do_unit": "day",
+        "do_date": "@D1",
+        "do_time": null
+       },
+       "sort_key": "B"
+      }
+     },
+     {
+      "key": "c",
+      "dev": "C",
+      "result": "applied",
+      "op": {
+       "kind": "record.put",
+       "id": "@ID",
+       "base": "@BASE0",
+       "day": "@D0",
+       "percent": 50,
+       "amount": 30
+      },
+      "atShift": -3500
+     }
+    ],
+    "final": {
+     "day0": {
+      "amount": 30
+     }
+    }
    }
   ]
 }
