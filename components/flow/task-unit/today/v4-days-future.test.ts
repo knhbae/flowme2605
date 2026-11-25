@@ -17,6 +17,7 @@ Object.assign(globalThis, { React });
 
 const { V4Days, bucketMonthWriteKey } = req('./V4Days') as typeof import('./V4Days');
 const { PhoneCalendarSheet, phoneCalendarQuickChips } = req('./PhoneCalendarSheet') as typeof import('./PhoneCalendarSheet');
+const { readTopVisible } = req('./scroll-anchor') as typeof import('./scroll-anchor');
 
 const TODAY = '2026-11-25';
 
@@ -224,4 +225,159 @@ test('게이트 및 44px 터치 영역: 비미리보기 경로 분리, v4Part �
     const block = css.slice(idx, css.indexOf('}', idx));
     assert.match(block, /min-height:\s*(44|48)px/, sel + ' keeps >= 44px touch target');
   }
+});
+
+test('P2 회귀(Codex 재현): 2026-11-25 기준 12월 버킷(할 일 4개, 펼침/접힘) 위쪽이 목록 위쪽보다 5px 위일 때 날짜 머리는 "12월"이고 "다음 달까지"는 숨긴다', () => {
+  const tasks = [
+    mkTask('t1', '주간 회의', { do_date: '2026-11-25' }),
+    mkTask('t2', '보고서 초안 제출', { do_date: '2026-12-01' }),
+    mkTask('m1', '연말 정산 서류 모으기', { do_unit: 'month', do_date: '2026-12-01' }),
+    mkTask('d1', '치과 예약', { do_date: '2026-12-04' }),
+    mkTask('d2', '엄마 생신 선물 사기', { do_date: '2026-12-18' }),
+    mkTask('d3', '가족 저녁', { do_date: '2026-12-18' }),
+  ];
+
+  // Fake scroll viewport matching the Codex repro geometry (listTop = 120, bucket top 5px above listTop -> 115).
+  type FakeNode = { top: number; bottom: number; dataset: Record<string, string | undefined> };
+  const makeView = (listTop: number, nodes: FakeNode[]) => ({
+    getBoundingClientRect: () => ({ top: listTop }),
+    querySelectorAll: () => nodes.map(n => ({
+      dataset: n.dataset,
+      getBoundingClientRect: () => ({ top: n.top, bottom: n.bottom }),
+    })),
+  }) as unknown as HTMLElement;
+
+  const listTop = 120;
+
+  // 1. Expanded 12월 bucket with top 5px above listTop (Codex exact repro):
+  const expandedView = makeView(listTop, [
+    { top: -220, bottom: -140, dataset: { tuDay: '2026-11-25' } },
+    { top: -140, bottom: -96, dataset: { tuDay: '2026-11-26' } },
+    { top: -40, bottom: 60, dataset: { tuDay: '2026-12-01' } },
+    { top: 60, bottom: 107, dataset: { tuDay: '2026-12-02' } },
+    { top: listTop - 5, bottom: listTop + 340, dataset: { v4Bucket: '2026-12-01', v4BucketFrom: '2026-12-03' } },
+    { top: listTop + 120, bottom: listTop + 210, dataset: { tuDay: '2026-12-04' } },
+    { top: listTop + 210, bottom: listTop + 320, dataset: { tuDay: '2026-12-18' } },
+    { top: listTop + 348, bottom: listTop + 396, dataset: { v4Bucket: '2027-01-01', v4BucketFrom: '2027-01-01' } },
+  ]);
+  const expandedHit = readTopVisible(expandedView, true);
+  assert.deepEqual(expandedHit, { day: '2026-12-03', bucket: '2026-12-01' });
+
+  const expandedHtml = renderV4(tasks, {
+    initialOpenBuckets: ['2026-12-01'],
+    viewDay: expandedHit.day ?? undefined,
+    topBucket: expandedHit.bucket,
+  });
+  assert.ok(expandedHtml.includes('<b>12월</b>'), 'date head must show 12월 when 12월 bucket is at top');
+  assert.ok(!expandedHtml.includes('오늘 · 11월 25일 수'), 'today date head must not remain');
+  assert.ok(!expandedHtml.includes('다음 달까지'), '"다음 달까지 n개 ›" must hide');
+  assert.ok(expandedHtml.includes('data-v4-bucket="2026-12-01" data-v4-bucket-open="true" data-v4-bucket-from="2026-12-03"'));
+
+  // 2. Collapsed 12월 bucket with top 5px above listTop (height 48px -> bottom = listTop + 43):
+  const collapsedView = makeView(listTop, [
+    { top: 60, bottom: 107, dataset: { tuDay: '2026-12-02' } },
+    { top: listTop - 5, bottom: listTop + 43, dataset: { v4Bucket: '2026-12-01', v4BucketFrom: '2026-12-03' } },
+    { top: listTop + 51, bottom: listTop + 99, dataset: { v4Bucket: '2027-01-01', v4BucketFrom: '2027-01-01' } },
+  ]);
+  const collapsedHit = readTopVisible(collapsedView, true);
+  assert.deepEqual(collapsedHit, { day: '2026-12-03', bucket: '2026-12-01' });
+
+  const collapsedHtml = renderV4(tasks, {
+    initialOpenBuckets: [],
+    viewDay: collapsedHit.day ?? undefined,
+    topBucket: collapsedHit.bucket,
+  });
+  assert.ok(collapsedHtml.includes('<b>12월</b>'), 'collapsed 12월 bucket at top also switches head to 12월');
+  assert.ok(!collapsedHtml.includes('다음 달까지'), '"다음 달까지 n개 ›" hides for collapsed bucket too');
+
+  // 3. 12월 1일 inside the 7-day window (above the bucket) stays on today's date head and keeps "다음 달까지 4개 ›":
+  const windowDec1View = makeView(listTop, [
+    { top: listTop - 5, bottom: listTop + 70, dataset: { tuDay: '2026-12-01' } },
+    { top: listTop + 70, bottom: listTop + 114, dataset: { tuDay: '2026-12-02' } },
+    { top: listTop + 122, bottom: listTop + 170, dataset: { v4Bucket: '2026-12-01', v4BucketFrom: '2026-12-03' } },
+  ]);
+  const windowHit = readTopVisible(windowDec1View, true);
+  assert.deepEqual(windowHit, { day: '2026-12-01', bucket: null });
+
+  const windowHtml = renderV4(tasks, {
+    initialOpenBuckets: ['2026-12-01'],
+    viewDay: windowHit.day ?? undefined,
+    topBucket: windowHit.bucket,
+  });
+  assert.ok(windowHtml.includes('<b>오늘 · 11월 25일 수</b>'));
+  assert.ok(windowHtml.includes('다음 달까지 4개 ›'));
+
+  // 4. Scrolling further down to 1월 bucket switches head to "1월":
+  const janView = makeView(listTop, [
+    { top: listTop - 360, bottom: listTop - 10, dataset: { v4Bucket: '2026-12-01', v4BucketFrom: '2026-12-03' } },
+    { top: listTop - 2, bottom: listTop + 46, dataset: { v4Bucket: '2027-01-01', v4BucketFrom: '2027-01-01' } },
+  ]);
+  const janHit = readTopVisible(janView, true);
+  assert.deepEqual(janHit, { day: '2027-01-01', bucket: '2027-01-01' });
+
+  const janHtml = renderV4(tasks, {
+    initialOpenBuckets: ['2026-12-01'],
+    viewDay: janHit.day ?? undefined,
+    topBucket: janHit.bucket,
+  });
+  assert.ok(janHtml.includes('<b>1월</b>'));
+  assert.ok(!janHtml.includes('다음 달까지'));
+});
+
+test('P3 날짜 표기: 월 시작일·버킷 날짜·빈 날·임시 줄·달력 시트 버튼 모두 "N월 D일 요일" 규칙을 지킨다', () => {
+  const plainText = (markup: string) => markup.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+  const dayHeadingHtml = (html: string, date: string) => {
+    const marker = 'data-test-block="day/' + date + '"';
+    const start = html.indexOf(marker);
+    assert.ok(start >= 0, 'missing day block ' + date);
+    const hStart = html.indexOf('<h2>', start);
+    const hEnd = html.indexOf('</h2>', hStart);
+    return html.slice(hStart, hEnd + 5);
+  };
+  const dayHeadingText = (html: string, date: string) => plainText(dayHeadingHtml(html, date));
+
+  const tasks = [
+    mkTask('t1', '주간 회의', { do_date: '2026-11-25' }),
+    mkTask('t4', '보고서 초안 제출', { do_date: '2026-12-01' }),
+    mkTask('d1', '치과 예약', { do_date: '2026-12-04' }),
+    mkTask('d2', '엄마 생신 선물 사기', { do_date: '2026-12-18' }),
+    mkTask('j1', '신년 계획', { do_date: '2027-01-01' }),
+  ];
+
+  // 1. Month-start day in 7-day window (12월 1일 화) and bucket days (12월 4일 금, 12월 18일 금, 1월 1일 금)
+  const html = renderV4(tasks, { initialOpenBuckets: ['2026-12-01', '2027-01-01'] });
+  assert.ok(dayHeadingHtml(html, '2026-12-01').includes('<span>12월</span><span>1일</span><span data-wd="2">화</span>'));
+  assert.equal(dayHeadingText(html, '2026-12-01'), '12월 1일 화 1개');
+  assert.ok(!dayHeadingText(html, '2026-12-01').includes('12월 1 화'), 'must include 일');
+  assert.equal(dayHeadingText(html, '2026-12-04'), '12월 4일 금 1개');
+  assert.equal(dayHeadingText(html, '2026-12-18'), '12월 18일 금 1개');
+  assert.equal(dayHeadingText(html, '2027-01-01'), '1월 1일 금 1개');
+
+  // 2. Empty-day rows (including empty 12월 1일 화)
+  const emptyHtml = renderV4([mkTask('t1', '주간 회의', { do_date: '2026-11-25' })]);
+  assert.ok(emptyHtml.includes('<b>내일 · 26일 목</b>'));
+  assert.ok(emptyHtml.includes('<b>27일 금</b>'));
+  assert.ok(emptyHtml.includes('<b>12월 1일 화</b>'));
+  assert.ok(emptyHtml.includes('<b>2일 수</b>'));
+
+  // 3. Temporary rows (month-start 12/01, bucket 12/20, next-year month-start 01/01)
+  const tempDec1 = renderV4([], { initialTempKey: 'day/2026-12-01' });
+  assert.equal(dayHeadingText(tempDec1, '2026-12-01'), '12월 1일 화 쓰지 않고 다른 곳을 누르면 사라집니다');
+
+  const tempDec20 = renderV4([], { initialOpenBuckets: ['2026-12-01'], initialTempKey: 'day/2026-12-20' });
+  assert.equal(dayHeadingText(tempDec20, '2026-12-20'), '12월 20일 일 쓰지 않고 다른 곳을 누르면 사라집니다');
+
+  const tempJan1 = renderV4([], { initialOpenBuckets: ['2027-01-01'], initialTempKey: 'day/2027-01-01' });
+  assert.equal(dayHeadingText(tempJan1, '2027-01-01'), '1월 1일 금 쓰지 않고 다른 곳을 누르면 사라집니다');
+
+  // 4. Calendar sheet confirm buttons (month-start and regular days, jump and pick modes)
+  const sheetJumpDec1 = renderToStaticMarkup(React.createElement(PhoneCalendarSheet, {
+    today: TODAY, initial: '2026-12-01', mode: 'jump', hasDot: () => false, onConfirm: () => {}, onClose: () => {},
+  }));
+  assert.ok(sheetJumpDec1.includes('12월 1일 화로 가기'));
+
+  const sheetPickDec1 = renderToStaticMarkup(React.createElement(PhoneCalendarSheet, {
+    today: TODAY, initial: '2026-12-01', mode: 'pick', hasDot: () => false, onConfirm: () => {}, onClose: () => {},
+  }));
+  assert.ok(sheetPickDec1.includes('12월 1일 화에 쓰기'));
 });

@@ -35,3 +35,21 @@ export function anchorScroll(s: ScrollBox, delta: number) {
 export function heldRoom(s: ScrollBox) {
   return Math.max(0, Math.ceil(s.scrollTop + s.clientHeight - (s.scrollHeight - s.hold)));
 }
+
+export type TopVisibleTrack = { day: string | null; bucket: string | null };
+export type TrackCandidate = { top: number; bottom: number; day?: string; bucket?: string; bucketFrom?: string };
+/** Pick the first day or month bucket whose bottom sits below the top edge of the scroll viewport. */
+export function pickTopVisible(listTop: number, items: readonly TrackCandidate[]): TopVisibleTrack {
+  const hit = items.find(item => item.bottom > listTop + 2);
+  if (!hit) return { day: null, bucket: null };
+  if (hit.bucket) return { day: hit.bucketFrom ?? hit.bucket, bucket: hit.bucket };
+  return { day: hit.day && hit.day !== 'none' ? hit.day : null, bucket: null };
+}
+export function readTopVisible(view: HTMLElement, includeBuckets: boolean): TopVisibleTrack {
+  const top = view.getBoundingClientRect().top;
+  const nodes = Array.from(view.querySelectorAll<HTMLElement>(includeBuckets ? '[data-tu-day],[data-v4-bucket]' : '[data-tu-day]'));
+  return pickTopVisible(top, nodes.map(node => {
+    const r = node.getBoundingClientRect();
+    return { top: r.top, bottom: r.bottom, day: node.dataset.tuDay, bucket: node.dataset.v4Bucket, bucketFrom: node.dataset.v4BucketFrom };
+  }));
+}

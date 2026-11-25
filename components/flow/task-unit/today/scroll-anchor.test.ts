@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { anchorScroll, heldRoom } from './scroll-anchor';
+import { anchorScroll, heldRoom, pickTopVisible } from './scroll-anchor';
 
 test('anchor: mid-list, the scroll moves by the delta and no hold is needed', () => {
   assert.deepEqual(anchorScroll({ scrollTop: 400, scrollHeight: 3000, clientHeight: 700, hold: 0 }, 51), { scrollTop: 451, hold: 0 });
@@ -29,4 +29,24 @@ test('a deliberate jump (calendar day, 오늘) is taken once by the anchor, then
   markJump(view);
   assert.equal(takeJump(view), true, 'the jump: the new place is recorded as given');
   assert.equal(takeJump(view), false, 'only once');
+});
+
+test('pickTopVisible: tracks the bucket actually at the top (expanded or collapsed) without colliding with 7-day rows', () => {
+  // Dec bucket at top (top = listTop - 5): returns bucket month and bucketFrom even when child days follow.
+  assert.deepEqual(pickTopVisible(100, [
+    { top: 40, bottom: 87, day: '2026-12-02' },
+    { top: 95, bottom: 420, bucket: '2026-12-01', bucketFrom: '2026-12-03' },
+    { top: 180, bottom: 260, day: '2026-12-04' },
+  ]), { day: '2026-12-03', bucket: '2026-12-01' });
+
+  // Dec 1 inside 7-day window at top: bucket is null.
+  assert.deepEqual(pickTopVisible(100, [
+    { top: 95, bottom: 165, day: '2026-12-01' },
+    { top: 173, bottom: 221, bucket: '2026-12-01', bucketFrom: '2026-12-03' },
+  ]), { day: '2026-12-01', bucket: null });
+
+  // Non-preview "none" day section is ignored.
+  assert.deepEqual(pickTopVisible(100, [
+    { top: 95, bottom: 140, day: 'none' },
+  ]), { day: null, bucket: null });
 });

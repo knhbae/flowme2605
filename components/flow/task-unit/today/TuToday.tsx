@@ -9,7 +9,7 @@ import { blockKey, buildTaskBlocks, extendWindow, todayWindow } from '../../../.
 import { pastDoneCount } from '../../../../lib/flow/task-unit/compute/today-v4';
 import { monthDay, repeatOnDList, startsWithTomorrow, undoTarget, writePrefix } from '../../../../lib/flow/task-unit/compute/today-d4';
 import { checkCommand, transferTasks } from '../../../../lib/flow/task-unit/actions/commands';
-import { calendarIndex, getBlock, periodStart, rootCount, shortDayWithWeekday, todayPeriodLabel, type PeriodUnit } from '../../../../lib/flow/task-unit/compute/workspace';
+import { calendarIndex, getBlock, monthOf, periodStart, rootCount, shortDayWithWeekday, todayPeriodLabel, type PeriodUnit } from '../../../../lib/flow/task-unit/compute/workspace';
 import { activeHeldOps, type TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuConflict, TuDayRecord } from '../../../../lib/flow/task-unit/model/types';
 import { TaskActionsProvider, useTaskActions } from '../actions/TaskActions';
@@ -36,7 +36,7 @@ import { DayBlock, type RenderBlock } from './DayBlock';
 import { SaveBadge } from './SaveBadge';
 import { useFlows } from '../flows/FlowContext';
 import { upcomingFlows,pausedFolders,visibleTasks } from '../flows/run-model';
-import { markJump, preserveAnchor, scrollToDay } from './scroll-anchor';
+import { markJump, preserveAnchor, readTopVisible, scrollToDay } from './scroll-anchor';
 import { folderHomeDay, opensPastView, sideShown, sideView, type SideView } from '../../../../lib/flow/task-unit/compute/wide-layout';
 import { revealLine } from './reveal';
 import { OPEN_OVERDUE_EVENT, PreviewContext, ShowDoneContext, snack, v4Part } from './preview-context';
@@ -89,7 +89,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
   const actions=useTaskActions();
   const [today,setToday]=useState(localToday),[range,setRange]=useState(()=>todayWindow(today));
   const shownToday=useRef(today);shownToday.current=today;
-  const [tab,setTab]=useState<Tab>('today'),[day,setDay]=useState(today),[viewDay,setViewDay]=useState(today),[calendarLabel,setCalendarLabel]=useState('');
+  const [tab,setTab]=useState<Tab>('today'),[day,setDay]=useState(today),[viewDay,setViewDay]=useState(today),[topBucket,setTopBucket]=useState<string|null>(null),[calendarLabel,setCalendarLabel]=useState('');
   const [folderId,setFolderId]=useState<string|null>(null),[panel,setPanel]=useState<Panel|null>(null);
   const [pin,setPin]=useState<Pin|null>(null),[conflictId,setConflictId]=useState<string|null>(null);
   const [menuBlock,setMenuBlock]=useState<string|null>(null);
@@ -352,7 +352,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
   const remainingToday=repeatsOpenToday+(calendar.days.get(today)?.filter(row=>row.status==='open' && row.title.trim()).length??0);
   function jump(date:string) {
     setTab('today');setPanel(null);setPast(false);setAnchor(date);setViewDay(date);setV4Past(date<today?date:null);
-    if(preview){setCalDay(null);setUnpin(null);}
+    if(preview){setTopBucket(date>=addDays(today,8)?monthOf(date):null);setCalDay(null);setUnpin(null);}
     const outside=date<range.from || date>range.to;
     if(outside)setRange(todayWindow(date));
     if(view.current && !outside)scrollToDay(view.current,date);
@@ -399,7 +399,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
       const field=all?.[all.length-1];
       if(field){field.focus({preventScroll:true});revealLine(field);return;}
     }
-    flushSync(()=>{setSheet(null);setSettings(false);setPanel(null);setPast(false);setCompact(false);setTab('today');setV4Past(null);setAnchor(today);setViewDay(today);
+    flushSync(()=>{setSheet(null);setSettings(false);setPanel(null);setPast(false);setCompact(false);setTab('today');setV4Past(null);setAnchor(today);setViewDay(today);setTopBucket(null);
       setRange(old=>today<old.from || today>old.to?todayWindow(today):old);});
     v4Write.current?.(blockKey('day',today));
   }
@@ -440,10 +440,9 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
   }
   function extend() {
     const el=view.current;if(!el || !initialized.current)return;
-    const top=el.getBoundingClientRect().top;
-    const visibleNode=Array.from(el.querySelectorAll<HTMLElement>(preview?'[data-tu-day],[data-v4-bucket]':'[data-tu-day]')).find(node=>node.getBoundingClientRect().bottom>top+2);
-    const visible=visibleNode?.dataset.tuDay ?? visibleNode?.dataset.v4Bucket;
-    if(visible && visible!=='none')setViewDay(visible);
+    const hit=readTopVisible(el,preview);
+    if(hit.day)setViewDay(hit.day);
+    if(preview && (hit.day || hit.bucket))setTopBucket(hit.bucket);
     if(preview)setCompact(was=>was?el.scrollTop>4:el.scrollTop>24);
     if(!preview && el.scrollTop<48)preserveAnchor(el,()=>flushSync(()=>setRange(old=>extendWindow(old,'before'))));
     else if(el.scrollHeight-el.clientHeight-el.scrollTop<48)setRange(old=>extendWindow(old,'after'));
@@ -553,7 +552,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.3-5.6"/><path d="M4 4v4h4"/><path d="M12 8v4l3 2"/></svg>
             <span>지난 날 보기 ›</span></button>}
           {preview?<V4Days today={today} start={v4Past && v4Past<today?v4Past:today} end={v4End} repeatEnd={range.to} control={v4Write} blocks={projected} render={render} due={foldDue}
-            phone={!wide} viewDay={viewDay} headHost={phoneHeadHost} onJumpPast={jump}
+            phone={!wide} viewDay={viewDay} topBucket={topBucket} headHost={phoneHeadHost} onJumpPast={jump}
             repeats={repeats} occurrences={occurrences} paused={paused} memoDays={memosByDay} remainingToday={remainingToday} pinned={anchor===unpin?undefined:anchor} temp={temp} dropTemp={setUnpin}
             openDay={date=>{navigate('calendar');setDay(date);}}
             dayOptions={date=>({history:history.get(date),before:date===today?<>{nextFlows.length>0&&<FlowHints rows={nextFlows} go={go}/>}<ContinuedTrace store={store} entries={history.get(date)} go={jump} today={today}/></>:null})}/>:

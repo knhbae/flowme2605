@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { addDays } from './dates';
 import {
-  aheadThroughNextMonth, archiveLineContext, bucketLabel, bucketOpenCount, dateFromHeader, emptyDayLabel, isTaskLine,
+  activePhoneBucketMonth, aheadThroughNextMonth, archiveLineContext, bucketLabel, bucketOpenCount, dateFromHeader, emptyDayLabel, isTaskLine,
   existingTask, inBatches, recommendedSaves, reviewBundles, pastDayMeta, periodFold, pastDoneCount, pastPage,
   phoneDateHeadLabel, isSimilarTitle, lineTitle, periodRangeLabel, planV4Rows, readOpenBuckets, repeatOnTodayList,
   newlyDone, previewFromAnswer, previewFromSettings, recommendReview, settlingLines, rememberedPreview, rememberPreview,
@@ -400,8 +400,14 @@ test('Future View v1.2: aheadThroughNextMonth, phoneDateHeadLabel, and localStor
   assert.equal(aheadThroughNextMonth(rows, today, countOf), 4);
   assert.equal(phoneDateHeadLabel(today), '오늘 · 11월 25일 수');
   assert.equal(phoneDateHeadLabel(today, '2026-11-28'), '오늘 · 11월 25일 수');
+  assert.equal(phoneDateHeadLabel(today, '2026-12-01', null), '오늘 · 11월 25일 수', 'Dec 1 in 7-day window stays on today head');
+  assert.equal(phoneDateHeadLabel(today, '2026-12-01', '2026-12-01'), '12월', '12월 bucket at top switches head to 12월');
   assert.equal(phoneDateHeadLabel(today, '2026-12-03'), '12월');
   assert.equal(phoneDateHeadLabel(today, '2027-01-01'), '1월');
+  assert.equal(phoneDateHeadLabel('2026-11-10', '2026-11-18', '2026-11-01'), '11월', 'mid-month 11월 남은 날 bucket at top shows 11월');
+  assert.equal(activePhoneBucketMonth(today, '2026-12-01', '2026-12-01'), '2026-12-01');
+  assert.equal(activePhoneBucketMonth(today, '2026-12-01', null), null);
+  assert.equal(emptyDayLabel('2026-12-01', '2026-11-30'), '내일 · 12월 1일 화');
 
   // localStorage persistence (including safe fallback when storage throws)
   const mem = new Map<string, string>();

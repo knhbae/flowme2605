@@ -248,11 +248,17 @@ export function emptyDayLabel(date: string, today: string): string {
   const core = d === 1 ? m + '월 1일 ' + wd : d + '일 ' + wd;
   return date === addDays(today, 1) ? '내일 · ' + core : core;
 }
-/** Phone date head label: "오늘 · 11월 25일 수" at the top, or "12월" once scrolled into a later month's buckets. */
-export function phoneDateHeadLabel(today: string, viewDay?: string): string {
-  const bucketStart = addDays(today, 8);
-  if (viewDay && viewDay >= bucketStart && viewDay.slice(0, 7) !== today.slice(0, 7)) {
-    const m = monthOf(viewDay);
+/** Month (YYYY-MM-01) shown in the phone date head when a bucket is at the top, or null in the today/7-day area. */
+export function activePhoneBucketMonth(today: string, viewDay?: string, topBucket?: string | null): string | null {
+  if (topBucket) return monthOf(topBucket);
+  if (topBucket === null) return null;
+  if (viewDay && viewDay >= addDays(today, 8)) return monthOf(viewDay);
+  return null;
+}
+/** Phone date head label: "오늘 · 11월 25일 수" at the top, or "12월" once scrolled into a month bucket. */
+export function phoneDateHeadLabel(today: string, viewDay?: string, topBucket?: string | null): string {
+  const m = activePhoneBucketMonth(today, viewDay, topBucket);
+  if (m) {
     const sameHorizon = m < shiftMonth(monthOf(today), 12);
     return (sameHorizon ? '' : m.slice(0, 4) + '년 ') + Number(m.slice(5, 7)) + '월';
   }

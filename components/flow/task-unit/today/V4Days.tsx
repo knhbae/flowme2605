@@ -6,7 +6,7 @@ import { addDays, weekday } from '../../../../lib/flow/task-unit/compute/dates';
 import { blockKey, type TuDayBlock } from '../../../../lib/flow/task-unit/compute/today-window';
 import { getBlock, monthOf, periodStart, rootCount, todayPeriodLabel, type PeriodUnit, type TaskBlocks } from '../../../../lib/flow/task-unit/compute/workspace';
 import {
-  aheadThroughNextMonth, bucketLabel, bucketOpenCount, emptyDayLabel, periodFold, periodRangeLabel, phoneDateHeadLabel,
+  activePhoneBucketMonth, aheadThroughNextMonth, bucketLabel, bucketOpenCount, emptyDayLabel, periodFold, periodRangeLabel, phoneDateHeadLabel,
   planV4Rows, readOpenBuckets, writeOpenBuckets, type V4Bucket, type V4Row,
 } from '../../../../lib/flow/task-unit/compute/today-v4';
 import { repeatOnDList, tomorrowBar } from '../../../../lib/flow/task-unit/compute/today-d4';
@@ -64,6 +64,8 @@ type Props = {
   phone?: boolean;
   /** Current top visible day while scrolling (used for the phone date head label). */
   viewDay?: string;
+  /** Month (YYYY-MM-01) of the bucket currently at the top of the scroll viewport, or null when a day row is at the top. */
+  topBucket?: string | null;
   /** Optional portal host right under the top header on phone. */
   headHost?: HTMLElement | null;
   /** Called when a past date (< today) is chosen in the phone calendar sheet. */
@@ -72,6 +74,8 @@ type Props = {
   initialOpenBuckets?: readonly string[];
   /** Initial calendar sheet state for tests. */
   initialCalSheet?: { mode: PhoneCalendarMode; initial: string } | null;
+  /** Initial temporary day block key (e.g. "day/2026-12-20") for tests. */
+  initialTempKey?: string | null;
 };
 const openRoots = (block: TuDayBlock) => block.unfiled.filter(l => !l.depth && l.task.status === 'open').length +
   block.folders.reduce((n, g) => n + g.lines.filter(l => !l.depth && l.task.status === 'open').length, 0);
@@ -157,7 +161,7 @@ function useSettledHeader() {
 export function V4Days({
   today, start: requestedStart, end: requestedEnd, repeatEnd, blocks, render, repeats, occurrences, paused, memoDays,
   remainingToday, dayOptions, pinned, control, due, temp, dropTemp, openDay,
-  phone = true, viewDay, headHost, onJumpPast, initialOpenBuckets, initialCalSheet = null,
+  phone = true, viewDay, topBucket, headHost, onJumpPast, initialOpenBuckets, initialCalSheet = null, initialTempKey = null,
 }: Props) {
   // Today and tomorrow are always in the list, even after a jump to a far earlier day.
   const end = requestedEnd < addDays(today, 1) ? addDays(today, 1) : requestedEnd;
@@ -170,7 +174,7 @@ export function V4Days({
   const start = liveDay && liveDay < requestedStart ? liveDay : requestedStart;
   const [writing, setWriting] = useState<string | null>(null);
   // The picked empty day shown with a temporary header (V10-11), as its block key.
-  const [tempKey, setTempKey] = useState<string | null>(null);
+  const [tempKey, setTempKey] = useState<string | null>(initialTempKey);
   // Future View v1.2: expanded month buckets (YYYY-MM-01), kept on this device only via localStorage.
   const [openBuckets, setOpenBuckets] = useState<ReadonlySet<string>>(() =>
     initialOpenBuckets ? new Set(initialOpenBuckets) : readOpenBuckets(typeof localStorage !== 'undefined' ? localStorage : undefined));
@@ -555,7 +559,7 @@ export function V4Days({
   function renderDay(date: string, inBucket = false) {
     const showMonth = inBucket || date.slice(0, 7) !== L.today.slice(0, 7);
     const dayHead = (tag: string | null, meta: string) => <>{showMonth && <span className={v4.dm}>{Number(date.slice(5, 7))}월</span>}
-      <span className={v4.dn}>{Number(date.slice(8))}</span>
+      <span className={v4.dn}>{Number(date.slice(8))}{showMonth ? '일' : ''}</span>
       <span className={v4.wd} data-wd={weekday(date)}>{WEEKDAY[weekday(date) - 1]}</span>{tag && <span className={v4.tag + (tag === '내일' ? ' ' + v4.soft : '')}>{tag}</span>}
       <span className={v4.meta}>{meta}</span></>;
     const isToday = date === L.today;
@@ -591,11 +595,11 @@ export function V4Days({
       {L.foldKeys.filter(k => k.startsWith('month/')).map(bucket)}{dueList(L.dueMonth, '이번 달 마감')}
     </div>;
   }
-  const inBucketView = !!viewDay && viewDay >= addDays(L.today, 8) && viewDay.slice(0, 7) !== L.today.slice(0, 7);
+  const inBucketView = activePhoneBucketMonth(L.today, viewDay, topBucket) !== null;
   const phoneTop = phone ? <div className={v4.phoneTop} data-v4-phone-top="">
     <button type="button" className={v4.phoneDateHead} data-v4-date-head=""
       onClick={() => setCalSheet({ mode: 'jump', initial: viewDay ?? L.today })}>
-      <b>{phoneDateHeadLabel(L.today, viewDay)}</b><span aria-hidden="true">📅</span></button>
+      <b>{phoneDateHeadLabel(L.today, viewDay, topBucket)}</b><span aria-hidden="true">📅</span></button>
     {aheadCount > 0 && !inBucketView && <div className={v4.aheadRow}>
       <button type="button" className={v4.aheadBtn} data-v4-ahead="" onClick={scrollToBuckets}>다음 달까지 {aheadCount}개 ›</button></div>}
   </div> : null;
@@ -619,7 +623,7 @@ export function V4Days({
       const writingHere = writing === monthBlockKey || live === monthBlockKey;
       const isOpen = (openBuckets.has(row.month) && (hasAny || writingHere)) || bucketBusy;
       const showMonthBlock = (row.hasMonthBlock && (row.monthHasContent || writingHere)) || (!row.hasMonthBlock && !foldOpen && writingHere);
-      return <div key={row.key} data-v4-row={row.key} data-v4-bucket={row.month} data-v4-bucket-open={isOpen ? 'true' : 'false'} className={v4.bucketWrap}>
+      return <div key={row.key} data-v4-row={row.key} data-v4-bucket={row.month} data-v4-bucket-open={isOpen ? 'true' : 'false'} data-v4-bucket-from={row.from} className={v4.bucketWrap}>
         <div className={v4.bucket + (!hasAny && !isOpen ? ' ' + v4.bucketEmpty : '') + (isOpen ? ' ' + v4.bucketOpen : '')}>
           <button type="button" className={v4.bucketToggle} data-v4-bucket-toggle={row.month} data-v4-bucket-target={monthBlockKey}
             aria-expanded={hasAny ? isOpen : undefined}
