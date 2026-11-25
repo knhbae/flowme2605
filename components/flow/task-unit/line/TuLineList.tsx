@@ -11,7 +11,7 @@ import { belowPlan, createdTaskIds, deleteOp, markCreatedDone, insertionKeys, ba
 import { TuLine, type LineActions, type StartKind } from './TuLine';
 import { blankNeedsNewId } from './blank-line';
 
-export type LineGroup = Pick<TuPlace, 'do_date' | 'folder_id' | 'parent_id'> & {do_unit?:TuUnit};
+export type LineGroup = Pick<TuPlace, 'do_date' | 'do_time' | 'folder_id' | 'parent_id'> & {do_unit?:TuUnit};
 /** 줄 쓰기 v2.1: `kind` — the line after a memo line starts as a memo line too. */
 type Draft = {id: string; after: string; place: TuPlace; kind?: StartKind};
 export type TuLineListProps = {
@@ -122,7 +122,7 @@ export function TuLineList(props: TuLineListProps) {
         const state = current.current;
         const group=state.props.place;
         const visibleDay=(!group.do_unit || group.do_unit==='day')?group.do_date:null;
-        const nextPlace=splitSiblingPlace(where,visibleDay);
+        const nextPlace=splitSiblingPlace(where,visibleDay,group.do_time);
         const index = state.visible.indexOf(id);
         const following = state.visible.slice(index + 1).map(other => store.getTask(other))
           .filter((row): row is TuTask => {
@@ -184,11 +184,11 @@ export function TuLineList(props: TuLineListProps) {
       if (!row || row.deleted_at || store.readOnly || !state.visible.includes(id)) return false;
       const group = state.props.place;
       const visibleDay = (!group.do_unit || group.do_unit === 'day') ? group.do_date : null;
-      const nextPlace = splitSiblingPlace(rowPlace(row), visibleDay);
+      const nextPlace = splitSiblingPlace(rowPlace(row), visibleDay, group.do_time);
       const following = state.visible.slice(state.visible.indexOf(id) + 1).map(other => store.getTask(other))
         .filter((other): other is TuTask => !!other && !other.deleted_at && other.parent_id === nextPlace.parent_id &&
           (!!nextPlace.parent_id || other.folder_id === nextPlace.folder_id && other.do_unit === nextPlace.do_unit && other.do_date === nextPlace.do_date));
-      const plan = belowPlan(row, following, store.deviceId.slice(-2), visibleDay, !!container.current?.closest('[data-v4-due]'));
+      const plan = belowPlan(row, following, store.deviceId.slice(-2), visibleDay, !!container.current?.closest('[data-v4-due]'), group.do_time);
       flushSync(() => { if (plan.ops.length) void store.commitOps(plan.ops); setDraft(plan.draft); });
       const field = container.current?.querySelector<HTMLTextAreaElement>('textarea[data-tu-title="' + CSS.escape(plan.draft.id) + '"]');
       if (!field) return false;

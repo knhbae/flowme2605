@@ -89,6 +89,13 @@ export function FolderMenuSheet({title,folderId,readOnly,imported,flows,edit,exp
     <div className={v4.ls+' '+v4.del}><button type="button" disabled={readOnly} onClick={act(remove)}>지우기</button></div>
   </section></div>;
 }
+export function folderExtraWhens(previous: readonly TuWhen[], when: TuWhen): TuWhen[] {
+  return [...previous.filter(item => item.do_unit !== when.do_unit || item.do_date !== when.do_date), when];
+}
+export function folderExtraTime(extras: readonly TuWhen[], when: Pick<TuWhen, 'do_unit' | 'do_date'>): string | null {
+  if (when.do_unit !== 'day') return null;
+  return extras.find(item => item.do_unit === 'day' && item.do_date === when.do_date)?.do_time ?? null;
+}
 function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,remove,exportFolder,folderMenu}:Props & {folder:TuFolder;edit:()=>void;remove:(withTasks:boolean)=>void}) {
   const [extras,setExtras]=useState<TuWhen[]>([]), [past,setPast]=useState(false), [datePicker,setDatePicker]=useState(false);
   const [deleting,setDeleting]=useState(false),[askRecord,setAskRecord]=useState(0);
@@ -127,7 +134,7 @@ function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,re
     }
   },[day,groups,pastGroups]);
   function choose(when:TuWhen) {
-    setExtras(previous=>[...previous.filter(item=>item.do_unit!==when.do_unit || item.do_date!==when.do_date),when]);if(!preview)setPast(true);setDatePicker(false);
+    setExtras(previous=>folderExtraWhens(previous,when));if(!preview)setPast(true);setDatePicker(false);
     requestAnimationFrame(()=>{
       const field=detail.current?.querySelector<HTMLTextAreaElement>('[data-tu-unit="'+when.do_unit+'"][data-tu-date="'+(when.do_date??'')+'"] textarea[data-tu-blank="true"]');
       field?.focus();
@@ -163,7 +170,7 @@ function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,re
     const block=(when:TuWhen)=>{
       const key=blockKey(when.do_unit,when.do_date),isToday=when.do_unit==='day' && when.do_date===day;
       return <div key={key} data-v4-fblock={key} onBlurCapture={e=>{if(writing===key)closeIfIdle(key,e.currentTarget);}}>
-        {render(getBlock(blocks,when.do_unit,when.do_date,folder.id),{folderId:folder.id,
+        {render(getBlock(blocks,when.do_unit,when.do_date,folder.id),{folderId:folder.id,doTime:folderExtraTime(extras,when),
           showBlank:isToday || when.do_unit==='none' || writing===key || extraKeys.has(key),
           v4:{head:head(when),headClass:v4.dh+(isToday?' '+v4.today:''),onHead:()=>write(key),foldDone:when.do_unit==='day',foldClass:v4.donef,sectionClass:v4.section}})}</div>;
     };
@@ -224,7 +231,7 @@ function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,re
     {countPast>0 && <button type="button" aria-expanded={past} onClick={()=>setPast(!past)}>지난 일 {countPast}개</button>}
     {groups.map(when=>{
       const key=blockKey(when.do_unit,when.do_date);
-      return !past && pastGroups.has(key)?null:<div key={key}>{render(getBlock(blocks,when.do_unit,when.do_date,folder.id),{folderId:folder.id})}</div>;
+      return !past && pastGroups.has(key)?null:<div key={key}>{render(getBlock(blocks,when.do_unit,when.do_date,folder.id),{folderId:folder.id,doTime:folderExtraTime(extras,when)})}</div>;
     })}
   </section>;
 }

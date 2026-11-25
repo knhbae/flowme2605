@@ -24,11 +24,14 @@ export function deleteOp(row: TuTask): TuOp {
 }
 
 /** The deadline-only source keeps its stored placement. New siblings belong to the day where Enter was pressed. */
-export function splitSiblingPlace(source:TuPlace,visibleDay?:string|null):TuPlace {
+export function splitSiblingPlace(source:TuPlace,visibleDay?:string|null,defaultTime?:string|null):TuPlace {
   const projected=visibleDay && !source.parent_id && source.do_unit==='none' && !source.do_date && source.due_date===visibleDay;
   const next=newTaskPlace(projected?{...source,do_unit:'day',do_date:visibleDay,do_time:null}:{...source,do_time:null});
   delete next.due_date;
-  if(!next.parent_id)delete next.do_time;
+  if(!next.parent_id){
+    if(defaultTime && next.do_unit==='day' && (!visibleDay || next.do_date===visibleDay))next.do_time=defaultTime;
+    else delete next.do_time;
+  }
   return next;
 }
 
@@ -56,10 +59,10 @@ export function splitPlan(id: string, row: TuTask | undefined, parts: string[], 
  * (same day, folder and parent). Nothing is written for the task itself (title, deleted state); only neighbours
  * may be renumbered when there is no room in the order. The line is saved once something is typed into it.
  */
-export function belowPlan(row: TuTask, following: readonly TuTask[], suffix: string, visibleDay?: string | null, keepDue = false) {
+export function belowPlan(row: TuTask, following: readonly TuTask[], suffix: string, visibleDay?: string | null, keepDue = false, defaultTime?: string | null) {
   const place: TuPlace = {parent_id: row.parent_id, folder_id: row.folder_id, do_date: row.do_date, do_unit: row.do_unit,
     do_time: row.do_time, due_date: row.due_date, sort_key: row.sort_key};
-  const next = splitSiblingPlace(place, visibleDay);
+  const next = splitSiblingPlace(place, visibleDay, defaultTime);
   // Under a row of a due list (이번 주 마감), the new line shares its due date so it stays in that list.
   if (keepDue && row.due_date) next.due_date = row.due_date;
   const {keys, reorder} = insertionKeys(1, row.sort_key, following.filter(other => other.id !== row.id), suffix);
