@@ -86,9 +86,10 @@ export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisi
         // the command before it can be undone next; a round the command made goes. Otherwise nothing changes (kept-other).
         // Receipts from before Neon's review keep whole rows; they read the same way. The device's own store applies it and the
         // server's answer settles it.
-        const cur=current as TuOccurrence,before=e.before as Partial<TuOccurrence>|null;
-        if(!ctx.optimistic && rowVersion(cur)!==e.after.seq)return {result:'kept-other'};
-        if(!before){write('occurrence',e.key,{...cur,deleted_at:stamp,...update});continue;}
+        // Codex r5b (r6): the round's repeat is part of its record — an edit or split of the repeat since skips the undo too.
+        const cur=current as TuOccurrence,before=e.before as Partial<TuOccurrence>|null,repeat=get?.('repeat',cur.repeat_id);
+        if(!ctx.optimistic && (rowVersion(cur)!==e.after.seq || !!repeat && repeat.seq>e.after.seq))return {result:'kept-other'};
+        if(!before){write('occurrence',e.key,{...cur,deleted_at:stamp,...update,ext:withVersion(cur.ext,0,mark.s)});continue;}
         const back={...cur,...before,...update} as TuOccurrence;
         back.ext=withVersion(before.ext??cur.ext,e.ver??rowVersion(before as TuOccurrence),mark.s);
         write('occurrence',e.key,back);continue;
@@ -167,10 +168,11 @@ export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisi
       done_on:null,done_item_ids:[],detached_task_id:null,memo:old?.memo??null,ext:{},...(prev?.deleted_at?{}:prev),...patch,
       at_ms:mark.t,device_id:mark.d,...update,deleted_at:null};
     row.ext={...withoutVersion(row.ext),textMarks};
-    const goal=old?.goal??null,progress=op.add!==undefined||['amount','started_at','done_kind'].some(k=>Object.hasOwn(patch,k));
+    // A timer alone never changes how a round ended or its percent (Codex r5b, 총괄 11/25); a number or an ending does.
+    const goal=old?.goal??null,progress=op.add!==undefined||['amount','done_kind'].some(k=>Object.hasOwn(patch,k));
     const stops=!!op.startedFrom && patch.started_at===null;
     if(op.add!==undefined)row.amount=addAmount(existing?.amount??null,stops?timerCap(op.add,goal):op.add);
-    if(progress && goal && goal.unit!=='%' && !Object.hasOwn(patch,'status')){
+    if(progress && goal && goal.unit!=='%' && !Object.hasOwn(patch,'status') && row.amount!=null){
       // Counts, time and amounts end on their own at the goal and open again below it; 여기까지 stays (Gemini 3차).
       if(meetsGoal(row.amount,goal)){row.status='done';row.done_kind='full';}
       else if(existing?.status==='done' && existing.done_kind==='partial')row.status='done';
@@ -189,9 +191,10 @@ export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisi
     if(progress||row.done_kind!=null){
       if(row.status!=='done')row.done_kind=null;
       else if(meetsGoal(row.amount,goal)||!row.done_kind)row.done_kind='full';
-      // The older screens read percent: 100 when done (above), else the number over the goal, at most 100.
-      if(row.status==='open' && goal && goal.unit!=='%' && row.amount!=null)row.percent=goalPercent(row.amount,goal)!;
     }
+    // The older screens read percent: 100 when done (above), else the number over the goal, at most 100 — whatever the
+    // command sent, so a percent sent with a timer (older screens) does not stick.
+    if(row.status==='open' && goal && goal.unit!=='%' && row.amount!=null && !item && !Object.hasOwn(patch,'done_item_ids'))row.percent=goalPercent(row.amount,goal)!;
     if(row.status==='detached' && !row.detached_task_id || row.detached_task_id && row.status!=='detached')return reject('shape');
     const task=row.detached_task_id?ctx.getTask?.(row.detached_task_id):undefined;
     if(row.detached_task_id && (!task || task.deleted_at || task.repeat_from && !same(task.repeat_from,{repeat_id:op.id,day:op.day})))return reject('missing');

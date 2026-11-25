@@ -10,6 +10,7 @@ import type { TuBatch, TuOpResult, TuRejectReason } from '../model/ops';
 import type { TuConflict, TuDayRecord, TuFolder, TuJsonObject, TuRows, TuTask } from '../model/types';
 import type { TuApplyResult, TuLookupResult, TuOpenResult, TuOpenValue, TuPullResult, TuPullValue, TuRequest } from '../model/wire';
 import type { TuServerOp } from './validate-batch';
+import { withRecordVersion } from '../model/version';
 
 type Receipt = {
   flowOutcome?:FlowOutcome; manualBefore?:boolean;
@@ -83,6 +84,7 @@ function operation(a: Account, op: TuServerOp, batch: TuBatch<TuServerOp>, now: 
       getS3Effect:id=>{const r=a.ops.get(id);return r?.s3Effect?{effect:r.s3Effect,undone:r.undone}:undefined;},
       getTask: id => a.tasks.get(id), getFolder: id => a.folders.get(id), getRecord: (id, day) => a.records.get(recordKey(id, day)),
       getLastRecord:(id,day)=>{let best;for(const r of a.records.values())if(r.task_id===id&&!r.deleted_at&&r.day<=day&&r.amount!=null&&(!best||r.day>best.day))best=r;return best;},
+      getRecords:id=>[...a.records.values()].filter(r=>r.task_id===id),
       getLaterRecords:(id,day)=>[...a.records.values()].filter(r=>r.task_id===id&&!r.deleted_at&&r.day>day&&r.amount!=null).sort((x,y)=>x.day.localeCompare(y.day)),
       folders:()=>a.folders.values(),tasks:()=>a.tasks.values(),
       getConflict:id=>a.conflicts.get(id),getOpenConflict:(id,grp)=>openConflicts(a).find(c=>c.entity_id===id && c.grp===grp),
@@ -117,11 +119,13 @@ function operation(a: Account, op: TuServerOp, batch: TuBatch<TuServerOp>, now: 
     // The undo reads the row as stored (its seq tells whether anything wrote it since).
     const entry=decision.s3Effect?.entries[i];if(entry)entry.after={...entry.after,seq};
   }
-  if (decision.row) a.tasks.set(decision.row.id, decision.row);
+  // 기록 종류 v3 r6: every task write moves or carries its record version (model/version.ts; the SQL trigger does the same).
+  const putTask=(row:TuTask)=>a.tasks.set(row.id,withRecordVersion(a.tasks.get(row.id),row));
+  if (decision.row) putTask(decision.row);
   const related=decision.ancestors??[];
   if(op.kind==='task.delete'||op.kind==='task.restore'||op.kind==='folder.delete'||op.kind==='folder.restore'||op.kind==='folder.set'){
-    for(const member of related.slice().sort((x,y)=>textOrder(x.id,y.id)))a.tasks.set(member.id,{...member,seq:++a.seq});
-  } else for (const parent of related) a.tasks.set(parent.id,parent);
+    for(const member of related.slice().sort((x,y)=>textOrder(x.id,y.id)))putTask({...member,seq:++a.seq});
+  } else for (const parent of related) putTask(parent);
   if (decision.folder) a.folders.set(decision.folder.id, decision.folder);
   if (decision.record) a.records.set(recordKey(decision.record.task_id, decision.record.day), decision.record);
   for (const later of decision.laterRecords ?? []) a.records.set(recordKey(later.task_id, later.day), later);

@@ -35,6 +35,8 @@ export type TuDecisionContext = Stage3Context & {
   getLastRecord?: (id: string, day: string) => TuDayRecord | undefined;
   /** 기록 종류 v3: this task's live records after the day that hold a number, oldest first (they move with an earlier day). */
   getLaterRecords?: (id: string, day: string) => TuDayRecord[];
+  /** Every day row of a task, deleted ones included (기록 종류 v3, r6: an undo reads their versions). */
+  getRecords?: (id: string) => TuDayRecord[];
   getMove?: (opId: string) => TuPriorMove | undefined;
   taskCount?: number;
   folderCount?: number;
@@ -253,7 +255,9 @@ export function decide(row: TuTask | undefined | null, op: TuOp, deviceId: strin
       const record = ctx.getRecord?.(op.id, prev.do_date);
       const before=effect.record_prev;
       if(record){
-        const independent=record.percent!==null||record.memo!==null||record.do_time!==null||record.done_subtask_ids!==null;
+        // 기록 종류 v3 (Codex r5b): a number, a timer or an ending is the day's own record too; the row stays.
+        const independent=record.percent!==null||record.memo!==null||record.do_time!==null||record.done_subtask_ids!==null||
+          record.amount!=null||record.started_at!=null||record.done_kind!=null;
         decision.record={...record,moved_to:before?.moved_to??null,moved_unit:before?.moved_unit??null,late_days:before?.late_days??null,
           deleted_at:(!before||before.deleted_at)&&!independent?stamp:null,...update};
       }

@@ -1,0 +1,1226 @@
+{
+  "about": "기록 종류 v3 r6 (Codex r5b HOLD, 총괄 11/25): for each command that changes a task's or a round's record state, A records, B runs that command, A undoes: skipped (kept-other). Run on the memory backend by progress-r6.test.ts and on PostgreSQL by the dev-A local run, which compares both step by step. Tokens: @ID task or repeat, @ID2 the repeat a split makes, @F1 @F2 folders, @Dn the day n days from the backend's today (UTC), @OP:key a step's opId, @BASE the account seq when sent, @AT the step's client time.",
+  "setups": {
+   "task-goal": [
+    {
+     "kind": "folder.put",
+     "id": "@F1",
+     "row": {
+      "title": "기록",
+      "sort_key": "A"
+     }
+    },
+    {
+     "kind": "folder.put",
+     "id": "@F2",
+     "row": {
+      "title": "다른 폴더",
+      "sort_key": "B"
+     }
+    },
+    {
+     "kind": "task.put",
+     "id": "@ID",
+     "row": {
+      "title": "걷기",
+      "do_unit": "day",
+      "do_date": "@D0",
+      "sort_key": "A",
+      "folder_id": "@F1"
+     }
+    },
+    {
+     "kind": "task.set",
+     "id": "@ID",
+     "base": "@BASE",
+     "group": "extra",
+     "value": {
+      "own_values": {
+       "goal": {
+        "target": 60,
+        "unit": "분"
+       }
+      }
+     }
+    }
+   ],
+   "task-plain": [
+    {
+     "kind": "folder.put",
+     "id": "@F1",
+     "row": {
+      "title": "기록",
+      "sort_key": "A"
+     }
+    },
+    {
+     "kind": "task.put",
+     "id": "@ID",
+     "row": {
+      "title": "보고서",
+      "do_unit": "day",
+      "do_date": "@D0",
+      "sort_key": "A",
+      "folder_id": "@F1"
+     }
+    }
+   ],
+   "repeat-goal": [
+    {
+     "kind": "folder.put",
+     "id": "@F1",
+     "row": {
+      "title": "기록",
+      "sort_key": "A"
+     }
+    },
+    {
+     "kind": "repeat.put",
+     "id": "@ID",
+     "row": {
+      "title": "운동",
+      "folder_id": "@F1",
+      "rule": {
+       "freq": "daily"
+      },
+      "start_date": "@D-1",
+      "ends": {
+       "kind": "none"
+      },
+      "goal": {
+       "target": 5,
+       "unit": "회"
+      }
+     }
+    }
+   ],
+   "repeat-time": [
+    {
+     "kind": "folder.put",
+     "id": "@F1",
+     "row": {
+      "title": "기록",
+      "sort_key": "A"
+     }
+    },
+    {
+     "kind": "repeat.put",
+     "id": "@ID",
+     "row": {
+      "title": "독서",
+      "folder_id": "@F1",
+      "rule": {
+       "freq": "daily"
+      },
+      "start_date": "@D-1",
+      "ends": {
+       "kind": "none"
+      },
+      "goal": {
+       "target": 60,
+       "unit": "분"
+      }
+     }
+    }
+   ]
+  },
+  "scenarios": [
+   {
+    "name": "control: nothing between, the undo runs",
+    "setup": "task-goal",
+    "steps": [
+     {
+      "key": "a",
+      "dev": "A",
+      "result": "applied",
+      "op": {
+       "kind": "record.put",
+       "id": "@ID",
+       "base": "@BASE",
+       "day": "@D0",
+       "percent": 8,
+       "amount": 5
+      }
+     },
+     {
+      "key": "u",
+      "dev": "A",
+      "result": "applied",
+      "op": {
+       "kind": "record.put",
+       "id": "@ID",
+       "base": "@BASE",
+       "day": "@D0",
+       "percent": 0,
+       "undoOf": "@OP:a"
+      }
+     }
+    ]
+   },
+   {
+    "name": "task.delete",
+    "setup": "task-goal",
+    "steps": [
+     {
+      "key": "a",
+      "dev": "A",
+      "result": "applied",
+      "op": {
+       "kind": "record.put",
+       "id": "@ID",
+       "base": "@BASE",
+       "day": "@D0",
+       "percent": 8,
+       "amount": 5
+      }
+     },
+     {
+      "key": "b",
+      "dev": "B",
+      "result": "applied",
+      "op": {
+       "kind": "task.delete",
+       "id": "@ID",
+       "base": "@BASE",
+       "deleteBatch": "batch-r6"
+      }
+     },
+     {
+      "key": "u",
+      "dev": "A",
+      "result": "kept-other",
+      "op": {
+       "kind": "record.put",
+       "id": "@ID",
+       "base": "@BASE",
+       "day": "@D0",
+       "percent": 0,
+       "undoOf": "@OP:a"
+      }
+     }
+    ],
+    "final": {
+     "task": {
+      "deleted": true
+     },
+     "day0": {
+      "amount": 5
+     }
+    }
+   },
+   {
+    "name": "task.restore",
+    "setup": "task-goal",
+    "steps": [
+     {
+      "key": "a",
+      "dev": "A",
+      "result": "applied",
+      "op": {
+       "kind": "record.put",
+       "id": "@ID",
+       "base": "@BASE",
+       "day": "@D0",
+       "percent": 8,
+       "amount": 5
+      }
+     },
+     {
+      "key": "b1",
+      "dev": "B",
+      "result": "applied",
+      "op": {
+       "kind": "task.delete",
+       "id": "@ID",
+       "base": "@BASE",
+       "deleteBatch": "batch-r6"
+      }
+     },
+     {
+      "key": "b2",
+      "dev": "B",
+      "result": "applied",
+      "op": {
+       "kind": "task.restore",
+       "id": "@ID"
+      }
+     },
+     {
+      "key": "u",
+      "dev": "A",
+      "result": "kept-other",
+      "op": {
+       "kind": "record.put",
+       "id": "@ID",
+       "base": "@BASE",
+       "day": "@D0",
+       "percent": 0,
+       "undoOf": "@OP:a"
+      }
+     }
+    ],
+    "final": {
+     "task": {
+      "deleted": false
+     },
+     "day0": {
+      "amount": 5
+     }
+    }
+   },
+   {
+    "name": "task.move (미루기)",
+    "setup": "task-goal",
+    "steps": [
+     {
+      "key": "a",
+      "dev": "A",
+      "result": "applied",
+      "op": {
+       "kind": "record.put",
+       "id": "@ID",
+       "base": "@BASE",
+       "day": "@D0",
+       "percent": 8,
+       "amount": 5
+      }
+     },
+     {
+      "key": "b",
+      "dev": "B",
+      "result": "applied",
+      "op": {
+       "kind": "task.move",
+       "id": "@ID",
+       "base": "@BASE",
+       "today": "@D0",
+       "to": {
+        "do_unit": "day",
+        "do_date": "@D1",
+        "do_time": null
+       },
+       "sort_key": "A"
+      }
+     },
+     {
+      "key": "u",
+      "dev": "A",
+      "result": "kept-other",
+      "op": {
+       "kind": "record.put",
+       "id": "@ID",
+       "base": "@BASE",
+       "day": "@D0",
+       "percent": 0,
+       "undoOf": "@OP:a"
+      }
+     }
+    ],
+    "final": {
+     "day0": {
+      "amount": 5
+     }
+    }
+   },
+   {
+    "name": "task.move undo (미루기 되돌리기)",
+    "setup": "task-goal",
+    "steps": [
+     {
+      "key": "a",
+      "dev": "A",
+      "result": "applied",
+      "op": {
+       "kind": "record.put",
+       "id": "@ID",
+       "base": "@BASE",
+       "day": "@D0",
+       "percent": 8,
+       "amount": 5
+      }
+     },
+     {
+      "key": "b1",
+      "dev": "B",
+      "result": "applied",
+      "op": {
+       "kind": "task.move",
+       "id": "@ID",
+       "base": "@BASE",
+       "today": "@D0",
+       "to": {
+        "do_unit": "day",
+        "do_date": "@D1",
+        "do_time": null
+       },
+       "sort_key": "A"
+      }
+     },
+     {
+      "key": "b2",
+      "dev": "B",
+      "result": "applied",
+      "op": {
+       "kind": "task.move",
+       "id": "@ID",
+       "base": "@BASE",
+       "today": "@D0",
+       "to": {
+        "do_unit": "day",
+        "do_date": "@D0",
+        "do_time": null
+       },
+       "sort_key": "A",
+       "undoOf": "@OP:b1"
+      }
+     },
+     {
+      "key": "u",
+      "dev": "A",
+      "result": "kept-other",
+      "op": {
+       "kind": "record.put",
+       "id": "@ID",
+       "base": "@BASE",
+       "day": "@D0",
+       "percent": 0,
+       "undoOf": "@OP:a"
+      }
+     }
+    ],
+    "final": {
+     "day0": {
+      "amount": 5
+     }
+    }
+   },
+   {
+    "name": "task.set folder (폴더 이동)",
+    "setup": "task-goal",
+    "steps": [
+     {
+      "key": "a",
+      "dev": "A",
+      "result": "applied",
+      "op": {
+       "kind": "record.put",
+       "id": "@ID",
+       "base": "@BASE",
+       "day": "@D0",
+       "percent": 8,
+       "amount": 5
+      }
+     },
+     {
+      "key": "b",
+      "dev": "B",
+      "result": "applied",
+      "op": {
+       "kind": "task.set",
+       "id": "@ID",
+       "base": "@BASE",
+       "group": "folder",
+       "value": {
+        "folder_id": "@F2"
+       }
+      }
+     },
+     {
+      "key": "u",
+      "dev": "A",
+      "result": "kept-other",
+      "op": {
+       "kind": "record.put",
+       "id": "@ID",
+       "base": "@BASE",
+       "day": "@D0",
+       "percent": 0,
+       "undoOf": "@OP:a"
+      }
+     }
+    ]
+   },
+   {
+    "name": "timer start (타이머 시작)",
+    "setup": "task-goal",
+    "steps": [
+     {
+      "key": "a",
+      "dev": "A",
+      "result": "applied",
+      "op": {
+       "kind": "record.put",
+       "id": "@ID",
+       "base": "@BASE",
+       "day": "@D0",
+       "percent": 8,
+       "amount": 5
+      }
+     },
+     {
+      "key": "b",
+      "dev": "B",
+      "result": "applied",
+      "op": {
+       "kind": "record.put",
+       "id": "@ID",
+       "base": "@BASE",
+       "day": "@D-1",
+       "percent": 0,
+       "started": {
+        "from": null,
+        "to": "@D-1T01:00:00.000Z"
+       }
+      }
+     },
+     {
+      "key": "u",
+      "dev": "A",
+      "result": "kept-other",
+      "op": {
+       "kind": "record.put",
+       "id": "@ID",
+       "base": "@BASE",
+       "day": "@D0",
+       "percent": 0,
+       "undoOf": "@OP:a"
+      }
+     }
+    ]
+   },
+   {
+    "name": "timer stop (타이머 정지)",
+    "setup": "task-goal",
+    "steps": [
+     {
+      "key": "s",
+      "dev": "B",
+      "result": "applied",
+      "op": {
+       "kind": "record.put",
+       "id": "@ID",
+       "base": "@BASE",
+       "day": "@D0",
+       "percent": 0,
+       "started": {
+        "from": null,
+        "to": "@D0T00:10:00.000Z"
+       }
+      }
+     },
+     {
+      "key": "a",
+      "dev": "A",
+      "result": "applied",
+      "op": {
+       "kind": "record.put",
+       "id": "@ID",
+       "base": "@BASE",
+       "day": "@D0",
+       "percent": 8,
+       "amount": 5
+      }
+     },
+     {
+      "key": "b",
+      "dev": "B",
+      "result": "applied",
+      "op": {
+       "kind": "record.put",
+       "id": "@ID",
+       "base": "@BASE",
+       "day": "@D0",
+       "percent": 0,
+       "add": 20,
+       "started": {
+        "from": "@D0T00:10:00.000Z",
+        "to": null
+       }
+      }
+     },
+     {
+      "key": "u",
+      "dev": "A",
+      "result": "kept-other",
+      "op": {
+       "kind": "record.put",
+       "id": "@ID",
+       "base": "@BASE",
+       "day": "@D0",
+       "percent": 0,
+       "undoOf": "@OP:a"
+      }
+     }
+    ],
+    "final": {
+     "day0": {
+      "amount": 25
+     }
+    }
+   },
+   {
+    "name": "list check (목록 체크)",
+    "setup": "task-plain",
+    "steps": [
+     {
+      "key": "a",
+      "dev": "A",
+      "result": "applied",
+      "op": {
+       "kind": "record.put",
+       "id": "@ID",
+       "base": "@BASE",
+       "day": "@D0",
+       "percent": 40
+      }
+     },
+     {
+      "key": "b",
+      "dev": "B",
+      "result": "applied",
+      "op": {
+       "kind": "task.set",
+       "id": "@ID",
+       "base": "@BASE",
+       "group": "done",
+       "value": {
+        "status": "done",
+        "percent": 100,
+        "done_on": "@D0"
+       }
+      }
+     },
+     {
+      "key": "u",
+      "dev": "A",
+      "result": "kept-other",
+      "op": {
+       "kind": "record.put",
+       "id": "@ID",
+       "base": "@BASE",
+       "day": "@D0",
+       "percent": 0,
+       "undoOf": "@OP:a"
+      }
+     }
+    ],
+    "final": {
+     "task": {
+      "status": "done",
+      "percent": 100
+     }
+    }
+   },
+   {
+    "name": "list check, the same value (목록 체크, 같은 값)",
+    "setup": "task-plain",
+    "steps": [
+     {
+      "key": "a",
+      "dev": "A",
+      "result": "applied",
+      "op": {
+       "kind": "record.put",
+       "id": "@ID",
+       "base": "@BASE",
+       "day": "@D0",
+       "percent": 100
+      }
+     },
+     {
+      "key": "b",
+      "dev": "B",
+      "result": "applied",
+      "op": {
+       "kind": "task.set",
+       "id": "@ID",
+       "base": "@BASE",
+       "group": "done",
+       "value": {
+        "status": "done",
+        "percent": 100,
+        "done_on": "@D0"
+       }
+      }
+     },
+     {
+      "key": "u",
+      "dev": "A",
+      "result": "kept-other",
+      "op": {
+       "kind": "record.put",
+       "id": "@ID",
+       "base": "@BASE",
+       "day": "@D0",
+       "percent": 0,
+       "undoOf": "@OP:a"
+      }
+     }
+    ],
+    "final": {
+     "task": {
+      "status": "done",
+      "percent": 100
+     }
+    }
+   },
+   {
+    "name": "task.set title (not the record: the undo still runs)",
+    "setup": "task-goal",
+    "steps": [
+     {
+      "key": "a",
+      "dev": "A",
+      "result": "applied",
+      "op": {
+       "kind": "record.put",
+       "id": "@ID",
+       "base": "@BASE",
+       "day": "@D0",
+       "percent": 8,
+       "amount": 5
+      }
+     },
+     {
+      "key": "b",
+      "dev": "B",
+      "result": "applied",
+      "op": {
+       "kind": "task.set",
+       "id": "@ID",
+       "base": "@BASE",
+       "group": "title",
+       "value": {
+        "title": "새 이름"
+       }
+      }
+     },
+     {
+      "key": "u",
+      "dev": "A",
+      "result": "applied",
+      "op": {
+       "kind": "record.put",
+       "id": "@ID",
+       "base": "@BASE",
+       "day": "@D0",
+       "percent": 0,
+       "undoOf": "@OP:a"
+      }
+     }
+    ],
+    "final": {
+     "day0": {
+      "deleted": true
+     }
+    }
+   },
+   {
+    "name": "record, title, title back, then the record undone (two undos in a row)",
+    "setup": "task-goal",
+    "steps": [
+     {
+      "key": "a",
+      "dev": "A",
+      "result": "applied",
+      "op": {
+       "kind": "record.put",
+       "id": "@ID",
+       "base": "@BASE",
+       "day": "@D0",
+       "percent": 8,
+       "amount": 5
+      }
+     },
+     {
+      "key": "b",
+      "dev": "A",
+      "result": "applied",
+      "op": {
+       "kind": "task.set",
+       "id": "@ID",
+       "base": "@BASE",
+       "group": "title",
+       "value": {
+        "title": "새 이름"
+       }
+      }
+     },
+     {
+      "key": "c",
+      "dev": "A",
+      "result": "applied",
+      "op": {
+       "kind": "task.set",
+       "id": "@ID",
+       "base": "@BASE",
+       "group": "title",
+       "value": {
+        "title": "걷기"
+       }
+      }
+     },
+     {
+      "key": "u",
+      "dev": "A",
+      "result": "applied",
+      "op": {
+       "kind": "record.put",
+       "id": "@ID",
+       "base": "@BASE",
+       "day": "@D0",
+       "percent": 0,
+       "undoOf": "@OP:a"
+      }
+     }
+    ],
+    "final": {
+     "day0": {
+      "deleted": true
+     }
+    }
+   },
+   {
+    "name": "task.set goal (목표 바꿈)",
+    "setup": "task-goal",
+    "steps": [
+     {
+      "key": "a",
+      "dev": "A",
+      "result": "applied",
+      "op": {
+       "kind": "record.put",
+       "id": "@ID",
+       "base": "@BASE",
+       "day": "@D0",
+       "percent": 8,
+       "amount": 5
+      }
+     },
+     {
+      "key": "b",
+      "dev": "B",
+      "result": "applied",
+      "op": {
+       "kind": "task.set",
+       "id": "@ID",
+       "base": "@BASE",
+       "group": "extra",
+       "value": {
+        "own_values": {
+         "goal": {
+          "target": 30,
+          "unit": "분"
+         }
+        }
+       }
+      }
+     },
+     {
+      "key": "u",
+      "dev": "A",
+      "result": "kept-other",
+      "op": {
+       "kind": "record.put",
+       "id": "@ID",
+       "base": "@BASE",
+       "day": "@D0",
+       "percent": 0,
+       "undoOf": "@OP:a"
+      }
+     }
+    ],
+    "final": {
+     "day0": {
+      "amount": 5
+     }
+    }
+   },
+   {
+    "name": "task.set place (not the record: the undo still runs)",
+    "setup": "task-goal",
+    "steps": [
+     {
+      "key": "a",
+      "dev": "A",
+      "result": "applied",
+      "op": {
+       "kind": "record.put",
+       "id": "@ID",
+       "base": "@BASE",
+       "day": "@D0",
+       "percent": 8,
+       "amount": 5
+      }
+     },
+     {
+      "key": "b",
+      "dev": "B",
+      "result": "applied",
+      "op": {
+       "kind": "task.set",
+       "id": "@ID",
+       "base": "@BASE",
+       "group": "extra",
+       "value": {
+        "own_values": {
+         "goal": {
+          "target": 60,
+          "unit": "분"
+         },
+         "place": "집"
+        }
+       }
+      }
+     },
+     {
+      "key": "u",
+      "dev": "A",
+      "result": "applied",
+      "op": {
+       "kind": "record.put",
+       "id": "@ID",
+       "base": "@BASE",
+       "day": "@D0",
+       "percent": 0,
+       "undoOf": "@OP:a"
+      }
+     }
+    ]
+   },
+   {
+    "name": "move undo keeps another device's timer on the day (Codex r5b P1-3)",
+    "setup": "task-plain",
+    "steps": [
+     {
+      "key": "a",
+      "dev": "A",
+      "result": "applied",
+      "op": {
+       "kind": "task.move",
+       "id": "@ID",
+       "base": "@BASE",
+       "today": "@D0",
+       "to": {
+        "do_unit": "day",
+        "do_date": "@D1",
+        "do_time": null
+       },
+       "sort_key": "A"
+      }
+     },
+     {
+      "key": "b",
+      "dev": "B",
+      "result": "applied",
+      "op": {
+       "kind": "record.put",
+       "id": "@ID",
+       "base": "@BASE",
+       "day": "@D0",
+       "percent": 0,
+       "started": {
+        "from": null,
+        "to": "@D0T01:00:00.000Z"
+       }
+      }
+     },
+     {
+      "key": "u",
+      "dev": "A",
+      "result": "applied",
+      "op": {
+       "kind": "task.move",
+       "id": "@ID",
+       "base": "@BASE",
+       "today": "@D0",
+       "to": {
+        "do_unit": "day",
+        "do_date": "@D0",
+        "do_time": null
+       },
+       "sort_key": "A",
+       "undoOf": "@OP:a"
+      }
+     }
+    ],
+    "final": {
+     "day0": {
+      "started": true,
+      "deleted": false
+     }
+    }
+   },
+   {
+    "name": "round: occ.put (회차 put)",
+    "setup": "repeat-goal",
+    "steps": [
+     {
+      "key": "a",
+      "dev": "A",
+      "result": "applied",
+      "op": {
+       "kind": "occ.put",
+       "id": "@ID",
+       "base": 0,
+       "day": "@D0",
+       "value": {},
+       "add": 1
+      }
+     },
+     {
+      "key": "b",
+      "dev": "B",
+      "result": "applied",
+      "op": {
+       "kind": "occ.put",
+       "id": "@ID",
+       "base": 0,
+       "day": "@D0",
+       "value": {},
+       "add": 1
+      }
+     },
+     {
+      "key": "u",
+      "dev": "A",
+      "result": "kept-other",
+      "op": {
+       "kind": "stage3.undo",
+       "id": "@ID",
+       "undoOf": "@OP:a"
+      }
+     }
+    ],
+    "final": {
+     "round0": {
+      "amount": 2
+     }
+    }
+   },
+   {
+    "name": "round: repeat.split (회차 split, 반복 편집)",
+    "setup": "repeat-goal",
+    "steps": [
+     {
+      "key": "a",
+      "dev": "A",
+      "result": "applied",
+      "op": {
+       "kind": "occ.put",
+       "id": "@ID",
+       "base": 0,
+       "day": "@D0",
+       "value": {},
+       "add": 1
+      }
+     },
+     {
+      "key": "b",
+      "dev": "B",
+      "result": "applied",
+      "op": {
+       "kind": "repeat.split",
+       "id": "@ID",
+       "base": "@BASE",
+       "day": "@D1",
+       "newId": "@ID2",
+       "row": {
+        "title": "운동 (바뀜)",
+        "rule": {
+         "freq": "daily"
+        },
+        "start_date": "@D1",
+        "ends": {
+         "kind": "none"
+        },
+        "goal": {
+         "target": 5,
+         "unit": "회"
+        }
+       }
+      }
+     },
+     {
+      "key": "u",
+      "dev": "A",
+      "result": "kept-other",
+      "op": {
+       "kind": "stage3.undo",
+       "id": "@ID",
+       "undoOf": "@OP:a"
+      }
+     }
+    ],
+    "final": {
+     "round0": {
+      "amount": 1
+     }
+    }
+   },
+   {
+    "name": "round: repeat.stop (반복 멈춤)",
+    "setup": "repeat-goal",
+    "steps": [
+     {
+      "key": "a",
+      "dev": "A",
+      "result": "applied",
+      "op": {
+       "kind": "occ.put",
+       "id": "@ID",
+       "base": 0,
+       "day": "@D0",
+       "value": {},
+       "add": 1
+      }
+     },
+     {
+      "key": "b",
+      "dev": "B",
+      "result": "applied",
+      "op": {
+       "kind": "repeat.stop",
+       "id": "@ID",
+       "base": "@BASE",
+       "day": "@D1"
+      }
+     },
+     {
+      "key": "u",
+      "dev": "A",
+      "result": "kept-other",
+      "op": {
+       "kind": "stage3.undo",
+       "id": "@ID",
+       "undoOf": "@OP:a"
+      }
+     }
+    ],
+    "final": {
+     "round0": {
+      "amount": 1
+     }
+    }
+   },
+   {
+    "name": "round: control, nothing between",
+    "setup": "repeat-goal",
+    "steps": [
+     {
+      "key": "a",
+      "dev": "A",
+      "result": "applied",
+      "op": {
+       "kind": "occ.put",
+       "id": "@ID",
+       "base": 0,
+       "day": "@D0",
+       "value": {},
+       "add": 1
+      }
+     },
+     {
+      "key": "u",
+      "dev": "A",
+      "result": "applied",
+      "op": {
+       "kind": "stage3.undo",
+       "id": "@ID",
+       "undoOf": "@OP:a"
+      }
+     }
+    ],
+    "final": {
+     "round0": {
+      "deleted": true
+     }
+    }
+   },
+   {
+    "name": "round: a timer alone keeps a reader's 완료 (Codex r5b P1-4)",
+    "setup": "repeat-time",
+    "steps": [
+     {
+      "key": "a",
+      "dev": "A",
+      "result": "applied",
+      "op": {
+       "kind": "occ.put",
+       "id": "@ID",
+       "base": 0,
+       "day": "@D0",
+       "value": {
+        "status": "done",
+        "done_on": "@D0"
+       }
+      }
+     },
+     {
+      "key": "b",
+      "dev": "B",
+      "result": "applied",
+      "op": {
+       "kind": "occ.put",
+       "id": "@ID",
+       "base": 0,
+       "day": "@D0",
+       "value": {
+        "started_at": "@D0T01:00:00.000Z"
+       }
+      }
+     }
+    ],
+    "final": {
+     "round0": {
+      "status": "done",
+      "percent": 100,
+      "started": true
+     }
+    }
+   },
+   {
+    "name": "round: a timer with percent 0 from an older screen keeps the 완료",
+    "setup": "repeat-time",
+    "steps": [
+     {
+      "key": "a",
+      "dev": "A",
+      "result": "applied",
+      "op": {
+       "kind": "occ.put",
+       "id": "@ID",
+       "base": 0,
+       "day": "@D0",
+       "value": {
+        "status": "done",
+        "done_on": "@D0"
+       }
+      }
+     },
+     {
+      "key": "b",
+      "dev": "B",
+      "result": "applied",
+      "op": {
+       "kind": "occ.put",
+       "id": "@ID",
+       "base": 0,
+       "day": "@D0",
+       "value": {
+        "started_at": "@D0T01:00:00.000Z",
+        "percent": 0
+       }
+      }
+     }
+    ],
+    "final": {
+     "round0": {
+      "status": "done",
+      "percent": 100,
+      "started": true
+     }
+    }
+   }
+  ]
+}

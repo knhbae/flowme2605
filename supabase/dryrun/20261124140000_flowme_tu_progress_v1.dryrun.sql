@@ -16,9 +16,10 @@ declare bad text;
 begin
  select string_agg(e.f,', ' order by e.f) into bad from (values
   ('tu_operation_before_flow_v1',array['352461ee41da31b24e9efa37d95c603f','f4a4a6364df4bb82d500c18117a76112']),
-  ('tu_progress_stage2',array['50fd01e132202e540295db9177391c84','b5f80bfa6439f99865eb210b844328f9','ead574f1ba86d2923996d5dcc048a8bf']),
+  ('tu_progress_stage2',array['50fd01e132202e540295db9177391c84','750fcee57f574c0b335d60f2845c1d29','ead574f1ba86d2923996d5dcc048a8bf']),
+  ('tu_move_effect_internal_v1',array['208b4f773c96a7c22f9d62ee129cf6fc','30361c659ee42dd23705e12280594a1a']),
   ('tu_value_internal_v1',array['820de9b30fe120d349663a63629dc32a','982f974ea195e1c25e50c1b8a69f5b44']),
-  ('tu_dispatch_stage3',array['d0fe79034f29189a0e99c971e18333ff','58b754ddb053920dbe9794d9761e0c97','84cc2f9dfe290bda05dd1f88ef12b73e']),
+  ('tu_dispatch_stage3',array['d0fe79034f29189a0e99c971e18333ff','68d76cea2cab875961a164d4a5c25f6f','84cc2f9dfe290bda05dd1f88ef12b73e']),
   ('tu_repeat_valid_stage3',array['39852e01ba7824a9d24a28b43427f956','5d463276ef67768c51de5f43564d0bd8']),
   ('tu_write_stage3',array['65012035b64b5eb5ccc940ed4ba1c1f1','4d0b20b51a33b6ef37cab80fd62402bf']),
   ('tu_backup_document_v1',array['9649a1d573b598a1242360368fe1bc43','39003259cba544674366f5e08a8c9cdc','3cfdef31d9cffcc265969ae03cea1fb9']),
@@ -94,6 +95,27 @@ create or replace function flowme_private.tu_quiet_goal_v1(g jsonb)
 returns text[] language sql immutable security invoker set search_path = ''
 as $quiet$ select case when g is null then array['goal'] else '{}'::text[] end; $quiet$;
 revoke all on function flowme_private.tu_quiet_goal_v1(jsonb) from public, anon, authenticated, service_role;
+-- 기록 종류 v3 r6 (Codex r5b · 총괄 11/25): a task's record version, ext.recVer (lib/flow/task-unit/model/version.ts and
+-- server/memory-backend.ts). Every write of a task row passes this trigger: one that changes the task's record state — its
+-- ending and done mark, its deletion, its placement, its folder or its goal — sets recVer to the row's seq; any other write (a
+-- title, a memo, an order, a place) leaves ext as it is; a write that sets recVer itself (an undo putting back the version
+-- before its command) keeps it. Without recVer (a task untouched since before this migration) the done mark's s is the
+-- version. Day rows and rounds need none: every write of them is a record write and their seq is their version.
+create or replace function flowme_private.tu_record_version_v1()
+returns trigger language plpgsql volatile security invoker set search_path = ''
+as $version$
+begin
+  if NEW.ext->'recVer' is distinct from OLD.ext->'recVer' then return NEW; end if;
+  if (NEW.status,NEW.percent,NEW.done_on,NEW.deleted_at,NEW.do_unit,NEW.do_date,NEW.do_time,NEW.folder_id,NEW.own_values->'goal',NEW.groups->'done')
+     is distinct from (OLD.status,OLD.percent,OLD.done_on,OLD.deleted_at,OLD.do_unit,OLD.do_date,OLD.do_time,OLD.folder_id,OLD.own_values->'goal',OLD.groups->'done')
+  then NEW.ext:=coalesce(NEW.ext,'{}'::jsonb)||pg_catalog.jsonb_build_object('recVer',NEW.seq);
+  end if;
+  return NEW;
+end;
+$version$;
+revoke all on function flowme_private.tu_record_version_v1() from public, anon, authenticated, service_role;
+create or replace trigger tu_record_version_v1 before update on flowme_private.tu_tasks_v1
+  for each row execute function flowme_private.tu_record_version_v1();
 
 create or replace function flowme_private.tu_operation_before_flow_v1(op jsonb, mark jsonb)
 returns jsonb language plpgsql volatile security invoker set search_path = ''
@@ -200,6 +222,13 @@ as $progress$
 -- seq) and keeps the earlier version in ext.version {s, row}, which counts while the row's seq is still `row`. The stale check
 -- reads that version and skips deleted records. The effect keeps record fields only; later days as [day, amount, percent,
 -- version], only the days the command moved.
+-- Codex r5b · 총괄 11/25 (r6): "nobody changed the record state" reads versions kept in one place: a day row's version is its
+-- seq (every write of it is a record write), or right after an undo the version it put back (ext.version); a task's is
+-- ext.recVer, set by the trigger tu_record_version_v1 on every write of its record state (ending, done mark, deletion,
+-- placement, folder, goal) and left alone by other writes (the done mark's s for a task untouched since before this). The undo runs only while the task's version is still the command's (a delete, restore, move,
+-- folder move, check or goal change since moves it) and no day row of the task has a newer version (a move,
+-- its undo, a timer, a memo on the day). It puts back the task row's version (effect.tver); a day row the command made goes
+-- with version 0.
 declare
   actor uuid:=auth.uid(); tid text:=op->>'id'; n bigint:=(mark->>'s')::bigint;
   day_key date; pct integer; now_ms bigint:=(mark->>'t')::bigint;
@@ -214,7 +243,7 @@ declare
   e jsonb; cur_done jsonb; done_mark jsonb:=mark; writes_ending boolean:=true;
   prev_amount numeric; total numeric; day_change numeric; carry numeric; later_before jsonb:='[]'; b jsonb;
   r_day date; r_amount numeric; r_pct integer; r_next numeric; r_new_pct integer; r_ver bigint;
-  rec_ver bigint; w_at bigint:=now_ms; w_dev text:=mark->>'d'; w_ver jsonb; unmark boolean:=false;
+  rec_ver bigint; t_ver bigint; w_at bigint:=now_ms; w_dev text:=mark->>'d'; w_ver jsonb; unmark boolean:=false;
 begin
   if not flowme_private.tu_uint_internal_v1(op->'percent') or (op->>'percent')::numeric>100
      or op->>'day' is null or not flowme_private.tu_date_internal_v1(op->'day') then raise exception using errcode='TU001',message='shape'; end if;
@@ -233,6 +262,7 @@ begin
   if not found then raise exception using errcode='TU001',message='missing'; end if;
   select r.* into rec from flowme_private.tu_day_records_v1 r where r.owner_id=actor and r.task_id=tid and r.day=day_key;
   rec_ver:=case when (rec.ext#>>'{version,row}')::bigint=rec.seq then (rec.ext#>>'{version,s}')::bigint else rec.seq end;
+  t_ver:=coalesce((task.ext->>'recVer')::bigint,(task.groups->'done'->>'s')::bigint,task.seq);
   stale:=coalesce(((task.groups->'done'->>'s')::bigint>(op->>'base')::bigint and task.groups->'done'->>'d'<>mark->>'d'
       and (task.groups->'done'->>'t')::bigint>now_ms),false)
     or coalesce((rec.deleted_at is null and rec_ver>(op->>'base')::bigint and rec.device_id<>mark->>'d' and rec.at_ms>now_ms),false);
@@ -251,8 +281,13 @@ begin
     if original.op_id is null or original.result not in ('applied','revived') or original.effect->>'day' is distinct from op->>'day'
        or original.effect ? 'undone_by' then raise exception using errcode='TU001',message='undo-missing'; end if;
     e:=original.effect;
-    -- Only while nobody has changed the task's record state since the command: its done mark is still the command's.
-    if (task.groups->'done'->>'s')::bigint is distinct from coalesce((e->>'s')::bigint,original.seq) then
+    -- Only while nobody has changed the task's record state since the command: the task row's version is still the command's
+    -- and no day row of the task has a newer one.
+    -- A deleted task was changed since (the command left it live), whatever the versions say (a delete made while this
+    -- migration was rolled back moves none).
+    if task.deleted_at is not null or t_ver is distinct from coalesce((e->>'s')::bigint,original.seq)
+       or exists(select 1 from flowme_private.tu_day_records_v1 r where r.owner_id=actor and r.task_id=tid
+         and (case when (r.ext#>>'{version,row}')::bigint=r.seq then (r.ext#>>'{version,s}')::bigint else r.seq end)>coalesce((e->>'s')::bigint,original.seq)) then
       return '{"result":"kept-other"}'; end if;
     update flowme_private.tu_ops_v1 o set effect=o.effect||pg_catalog.jsonb_build_object('undone_by',op->>'opId')
       where o.owner_id=actor and o.op_id=original.op_id;
@@ -270,6 +305,8 @@ begin
     -- The record's writer and version as the command found them (effects from before Neon's review have none).
     if e ? 'ver' then
       w_at:=(e->>'at')::bigint; w_dev:=e->>'dev'; w_ver:=pg_catalog.jsonb_build_object('s',(e->>'ver')::bigint,'row',n);
+    -- A day row the command made goes with version 0 ("none"), so the command before it can still be undone.
+    elsif tombstone and e ? 's' then w_ver:=pg_catalog.jsonb_build_object('s',0,'row',n);
     end if;
     -- The done mark goes back; a task that had none has none again. An effect from before this migration names no mark: the
     -- undo writes its own.
@@ -345,13 +382,19 @@ begin
       if coalesce(amt,prev_amount) is not null then pct:=greatest(0,least(100,pg_catalog.floor(coalesce(amt,prev_amount)*100/(goal->>'target')::numeric)))::integer;
       elsif v3 then pct:=0; end if;
     elsif writes_ending and v3 then pct:=(done_values->>'percent')::integer; end if;
-    prev:=prev||pg_catalog.jsonb_build_object('s',n,'mark',task.groups->'done')
+    prev:=prev||pg_catalog.jsonb_build_object('s',n,'mark',task.groups->'done','tver',t_ver)
       ||case when rec.task_id is not null then pg_catalog.jsonb_build_object('at',rec.at_ms,'dev',rec.device_id,'ver',rec_ver) else '{}'::jsonb end
       ||case when pg_catalog.jsonb_array_length(later_before)>0 then pg_catalog.jsonb_build_object('later',later_before) else '{}'::jsonb end;
   end if;
   revived:=flowme_private.tu_revive_internal_v1(tid,n);
   perform flowme_private.tu_write_internal_v1(tid,done_values,case when unmark then '{}'::jsonb else pg_catalog.jsonb_build_object('done',done_mark) end,n);
-  if unmark then update flowme_private.tu_tasks_v1 t set groups=t.groups-'done' where t.owner_id=actor and t.id=tid; end if;
+  -- An undo puts back the task's record version before its command (tu_record_version_v1 keeps a recVer set this way), and a
+  -- task that had no done mark has none again.
+  if op ? 'undoOf' and (unmark or e ? 'tver') then
+    update flowme_private.tu_tasks_v1 t set groups=case when unmark then t.groups-'done' else t.groups end,
+      ext=case when e ? 'tver' then t.ext||pg_catalog.jsonb_build_object('recVer',(e->>'tver')::bigint) else t.ext end
+      where t.owner_id=actor and t.id=tid;
+  end if;
   insert into flowme_private.tu_day_records_v1 as r(owner_id,task_id,day,percent,seq,at_ms,device_id,deleted_at,amount,started_at,done_kind,ext)
     values(actor,tid,day_key,pct,n,w_at,w_dev,case when tombstone then pg_catalog.now() end,amt,started,kind,
       case when w_ver is null then '{}'::jsonb else pg_catalog.jsonb_build_object('version',w_ver) end)
@@ -362,6 +405,65 @@ begin
 end;
 $progress$;
 revoke all on function flowme_private.tu_progress_stage2(jsonb,jsonb) from public, anon, authenticated, service_role;
+
+create or replace function flowme_private.tu_move_effect_internal_v1(op jsonb, mark jsonb, task flowme_private.tu_tasks_v1,
+  target_when jsonb, original_effect jsonb)
+returns jsonb language plpgsql volatile security invoker set search_path = ''
+as $move$
+declare
+  actor uuid := auth.uid();
+  new_seq bigint := (mark->>'s')::bigint;
+  before_record jsonb;
+  day_end date;
+  today_value date := (op->>'today')::date;
+  target_date date := (target_when->>'do_date')::date;
+  previous jsonb := pg_catalog.jsonb_build_object('do_unit', task.do_unit, 'do_date', task.do_date,
+    'do_time', task.do_time, 'sort_key', task.sort_key, 'first_date', task.first_date);
+  patch jsonb;
+  postponed boolean := false;
+  count_after int := task.postpone_count;
+begin
+  if original_effect is not null then
+    patch := original_effect->'prev';
+    if original_effect->'postponed' = 'true'::jsonb then
+      count_after := greatest(0, count_after - 1);
+      -- Only the placement belongs to the move. A peer may have since recorded progress for this day.
+      before_record:=original_effect->'record_prev';
+      update flowme_private.tu_day_records_v1 r set moved_to=(before_record->>'moved_to')::date,
+        moved_unit=before_record->>'moved_unit',late_days=(before_record->>'late_days')::integer,
+        deleted_at=case when (before_record='null'::jsonb or before_record->>'deleted_at' is not null)
+          and r.percent is null and r.memo is null and r.do_time is null and r.done_subtask_ids is null
+          -- 20261124140000 (Codex r5b): a number, a timer or an ending is the day's own record too; the row stays.
+          and r.amount is null and r.started_at is null and r.done_kind is null then pg_catalog.now() else null end,
+        updated_at=pg_catalog.now(),seq=new_seq where r.owner_id=actor and r.task_id=task.id and r.day=(patch->>'do_date')::date;
+    end if;
+    update flowme_private.tu_ops_v1 o set effect = o.effect || pg_catalog.jsonb_build_object('undone_by', op->>'opId')
+      where o.owner_id = actor and o.op_id = op->>'undoOf';
+  else
+    patch := target_when || pg_catalog.jsonb_build_object('sort_key', op->>'sort_key',
+      'first_date', coalesce(task.first_date, target_date));
+    if task.do_unit <> 'none' and task.do_date <= today_value
+       and (task.do_date is distinct from target_date or task.do_unit <> target_when->>'do_unit') then
+      postponed := true;
+      count_after := count_after + 1;
+      day_end := case task.do_unit when 'week' then task.do_date + 6
+        when 'month' then (task.do_date + interval '1 month' - interval '1 day')::date
+        when 'year' then pg_catalog.make_date(extract(year from task.do_date)::int, 12, 31)
+        else task.do_date end;
+      select pg_catalog.to_jsonb(r) - 'owner_id' into before_record from flowme_private.tu_day_records_v1 r
+        where r.owner_id = actor and r.task_id = task.id and r.day = task.do_date;
+      insert into flowme_private.tu_day_records_v1 as r (owner_id,task_id,day,moved_to,moved_unit,late_days,at_ms,device_id,seq)
+        values (actor,task.id,task.do_date,target_date,target_when->>'do_unit',
+          case when day_end < today_value then today_value - day_end end,(mark->>'t')::bigint,mark->>'d',new_seq)
+        on conflict (owner_id, task_id, day) do update set moved_to = excluded.moved_to, moved_unit = excluded.moved_unit,
+          late_days = excluded.late_days, at_ms = excluded.at_ms, device_id = excluded.device_id,
+          seq = excluded.seq, deleted_at = null, updated_at = pg_catalog.now() where r.owner_id = actor;
+    end if;
+  end if;
+  return pg_catalog.jsonb_build_object('patch', patch || pg_catalog.jsonb_build_object('postpone_count', count_after),
+    'effect', pg_catalog.jsonb_build_object('prev', previous, 'postponed', postponed, 'record_prev', before_record));
+end;
+$move$;
 
 create or replace function flowme_private.tu_value_internal_v1(grp text, val jsonb)
 returns jsonb language plpgsql immutable security invoker set search_path = ''
@@ -505,11 +607,14 @@ begin
         -- round since the command — its version (seq, or the version an undo put back: ext.version {s, row} while the seq is
         -- still row) is still the seq the command left — and then puts back every field the command changed, writer included,
         -- and the version the round had, so the command before it can be undone next; a round the command made goes. Otherwise
-        -- nothing changes (kept-other). Receipts from before Neon's review keep whole rows and read the same way.
-        if (case when (curr#>>'{ext,version,row}')::bigint=(curr->>'seq')::bigint then (curr#>>'{ext,version,s}')::bigint else (curr->>'seq')::bigint end) is distinct from (saved->>'seq')::bigint then
+        -- nothing changes (kept-other). Receipts from before Neon's review keep whole rows and read the same way. Codex r5b (r6):
+        -- the round's repeat is part of its record — an edit, split or stop of the repeat since skips the undo too.
+        if (case when (curr#>>'{ext,version,row}')::bigint=(curr->>'seq')::bigint then (curr#>>'{ext,version,s}')::bigint else (curr->>'seq')::bigint end) is distinct from (saved->>'seq')::bigint
+          or coalesce((flowme_private.tu_read_stage3('repeat',curr->>'repeat_id')->>'seq')::bigint,0)>(saved->>'seq')::bigint then
           return '{"result":"kept-other"}';end if;
         if previous='null'::jsonb then
-          entries:=entries||jsonb_build_array(jsonb_build_object('kind',entry->>'kind','key',entry->>'key','row',curr||jsonb_build_object('deleted_at',now())));
+          -- A round the command made goes with version 0 ("none"), so the command before it can still be undone.
+          entries:=entries||jsonb_build_array(jsonb_build_object('kind',entry->>'kind','key',entry->>'key','row',curr||jsonb_build_object('deleted_at',now()),'ver',0));
         else
           entries:=entries||jsonb_build_array(jsonb_build_object('kind',entry->>'kind','key',entry->>'key','row',curr||previous,
             'ver',coalesce(entry->'ver',to_jsonb((case when (previous#>>'{ext,version,row}')::bigint=(previous->>'seq')::bigint then (previous#>>'{ext,version,s}')::bigint else (previous->>'seq')::bigint end)))));
@@ -656,7 +761,8 @@ begin
           fresh:=fresh||jsonb_build_object('amount',greatest(0,least(1000000,round(coalesce((fresh->>'amount')::numeric,0)+add_value,2))));
         end if;
         progress_goal:=case when jsonb_typeof(template->'goal')='object' and template#>>'{goal,unit}'<>'%' then template->'goal' end;
-        if (op ? 'add' or patch ?| array['amount','started_at','done_kind']) and progress_goal is not null and not patch ? 'status' and fresh->>'amount' is not null then
+        -- Codex r5b (r6): a timer alone never changes how a round ended; a number or an ending does.
+        if (op ? 'add' or patch ?| array['amount','done_kind']) and progress_goal is not null and not patch ? 'status' and fresh->>'amount' is not null then
           if (fresh->>'amount')::numeric>=(progress_goal->>'target')::numeric then fresh:=fresh||'{"status":"done","done_kind":"full"}'::jsonb;
           elsif old->>'deleted_at' is null and old->>'status'='done' and old->>'done_kind'='partial' then fresh:=fresh||'{"status":"done"}'::jsonb;
           elsif fresh->>'status'='done' then fresh:=fresh||'{"status":"open"}'::jsonb;
@@ -685,14 +791,16 @@ begin
         else fresh:=fresh||jsonb_build_object('done_on',null);
           if patch->>'status'='open' and not(patch ? 'percent') and old->>'status'='done' and not(patch ? 'item') then fresh:=fresh||'{"percent":0}'::jsonb;end if;
         end if;
-        if op ? 'add' or patch ?| array['amount','started_at','done_kind'] or fresh->>'done_kind' is not null then
+        if op ? 'add' or patch ?| array['amount','done_kind'] or fresh->>'done_kind' is not null then
           if fresh->>'status'<>'done' then fresh:=fresh||'{"done_kind":null}'::jsonb;
           elsif progress_goal is not null and fresh->>'amount' is not null and (fresh->>'amount')::numeric>=(progress_goal->>'target')::numeric or fresh->>'done_kind' is null then
             fresh:=fresh||'{"done_kind":"full"}'::jsonb;
           end if;
-          if fresh->>'status'='open' and progress_goal is not null and fresh->>'amount' is not null then
-            fresh:=fresh||jsonb_build_object('percent',greatest(0,least(100,floor((fresh->>'amount')::numeric*100/(progress_goal->>'target')::numeric)))::integer);
-          end if;
+        end if;
+        -- An open goal round's percent is its number over the goal, whatever the command sent (a percent sent with a timer by an
+        -- older screen does not stick; Codex r5b).
+        if fresh->>'status'='open' and progress_goal is not null and fresh->>'amount' is not null and not patch ?| array['item','done_item_ids'] then
+          fresh:=fresh||jsonb_build_object('percent',greatest(0,least(100,floor((fresh->>'amount')::numeric*100/(progress_goal->>'target')::numeric)))::integer);
         end if;
         if (fresh->>'status'='detached')<>(fresh->>'detached_task_id' is not null) then raise exception using errcode='TU001',message='shape';end if;
         if fresh->>'detached_task_id' is not null then

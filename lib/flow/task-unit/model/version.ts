@@ -1,3 +1,4 @@
+import { sameValue } from './goal';
 import type { TuJsonObject } from './types';
 
 /**
@@ -14,6 +15,30 @@ export function rowVersion(r: { seq: number; ext?: TuJsonObject | null }): numbe
 export function withoutVersion(ext: TuJsonObject | null | undefined): TuJsonObject {
   const { version: _version, ...rest } = ext ?? {};
   return rest;
+}
+/**
+ * A task's record version (기록 종류 v3 r6): ext.recVer, set by every write of its record state (withRecordVersion; in SQL the
+ * trigger tu_record_version_v1); for a task untouched since before 20261124140000, the done mark's s.
+ */
+export function taskVersion(t: { seq: number; ext?: TuJsonObject | null; groups: { done?: { s: number } } }): number {
+  const v = t.ext?.recVer;
+  return typeof v === 'number' ? v : t.groups.done?.s ?? t.seq;
+}
+/** The task fields whose change moves the task's record version (the SQL trigger tu_record_version_v1 reads the same). */
+const RECORD_FIELDS = ['status', 'percent', 'done_on', 'deleted_at', 'do_unit', 'do_date', 'do_time', 'folder_id'] as const;
+/**
+ * A task row as the server stores it (기록 종류 v3 r6, Codex r5b · 총괄 11/25): every write of a task passes here. One that changes
+ * the task's record state — its ending and done mark, its deletion, its placement, its folder or its goal — sets ext.recVer
+ * to the row's seq; any other write (a title, a memo, an order, a place) leaves ext as it is (a list does not re-render for a
+ * title save); a write that set recVer itself (an undo putting back the version before its command) keeps it.
+ */
+export function withRecordVersion<T extends { seq: number; ext: TuJsonObject; groups: Record<string, unknown>; own_values?: unknown } & Record<string, unknown>>(old: T | undefined, row: T): T {
+  if (!old) return row;
+  const same = (a: unknown, b: unknown) => sameValue(a ?? null, b ?? null);
+  if (!same(old.ext?.recVer, row.ext?.recVer)) return row;
+  const goal = (v: unknown) => v && typeof v === 'object' ? (v as Record<string, unknown>).goal ?? null : null;
+  const changed = RECORD_FIELDS.some((k) => !same(old[k], row[k])) || !same(goal(old.own_values), goal(row.own_values)) || !same(old.groups.done, row.groups.done);
+  return changed ? { ...row, ext: { ...row.ext, recVer: row.seq } } : row;
 }
 export function withVersion(ext: TuJsonObject | null | undefined, s: number, row: number): TuJsonObject {
   return { ...withoutVersion(ext), version: { s, row } };
