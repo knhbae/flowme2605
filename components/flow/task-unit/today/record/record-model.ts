@@ -138,8 +138,11 @@ export function occurrenceRecordOp(repeat: TuRepeat, occurrence: TuOccurrence | 
   if (change.kind !== 'timer-start') value.percent = goalPercent(result.amount, repeat.goal ?? null) ?? occurrence?.percent ?? 0;
   const add = change.kind === 'add' ? change.add : change.kind === 'timer-stop' ? timerAdds(view, Date.parse(change.from), Date.parse(change.at)) : end ? 0 : diff;
   const base = change.kind === 'set' && change.base !== undefined ? change.base : occurrence?.seq ?? 0;
+  // A start always says which start it saw (none: null), so it never lands over a start another device saved meanwhile (Codex
+  // r6d P1-5); a stop says which start it stops.
+  const startedFrom = change.kind === 'timer-start' ? occurrence?.started_at ?? null : change.kind === 'timer-stop' ? change.from : undefined;
   return { ...head(repeat.id), kind: 'occ.put', base, day, value,
-    ...(add ? { add } : {}), ...(change.kind === 'timer-stop' ? { startedFrom: change.from } : {}) } as TuOp;
+    ...(add ? { add } : {}), ...(startedFrom !== undefined ? { startedFrom } : {}) } as TuOp;
 }
 /** task.set extra: the goal (or none) chosen in the edit sheet; 진행률 is the 100 '%' goal. */
 export function taskGoalOp(task: TuTask, goal: Goal | null): TuOp {
