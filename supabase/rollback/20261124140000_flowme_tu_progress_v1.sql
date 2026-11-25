@@ -1,4 +1,4 @@
--- Undo 20261124140000_flowme_tu_progress_v1: six functions get their deployed bodies back verbatim (from the migrations named in the
+-- Undo 20261124140000_flowme_tu_progress_v1: seven functions get their deployed bodies back verbatim (from the migrations named in the
 -- migration header). tu_progress_stage2 and tu_dispatch_stage3 get theirs with one refusal added: an undo of a receipt this
 -- migration wrote (a record.put effect with s, a stage3 effect with v3) is refused (undo-missing) and changes nothing, since
 -- the deployed bodies cannot put its new fields back (Neon review of 17819716, P1-4). The three that send rows to the app
@@ -22,9 +22,10 @@ declare bad text;
 begin
  select string_agg(e.f,', ' order by e.f) into bad from (values
   ('tu_operation_before_flow_v1',array['352461ee41da31b24e9efa37d95c603f','f4a4a6364df4bb82d500c18117a76112']),
-  ('tu_progress_stage2',array['50fd01e132202e540295db9177391c84','b5f80bfa6439f99865eb210b844328f9','ead574f1ba86d2923996d5dcc048a8bf']),
+  ('tu_progress_stage2',array['50fd01e132202e540295db9177391c84','750fcee57f574c0b335d60f2845c1d29','ead574f1ba86d2923996d5dcc048a8bf']),
+  ('tu_move_effect_internal_v1',array['208b4f773c96a7c22f9d62ee129cf6fc','30361c659ee42dd23705e12280594a1a']),
   ('tu_value_internal_v1',array['820de9b30fe120d349663a63629dc32a','982f974ea195e1c25e50c1b8a69f5b44']),
-  ('tu_dispatch_stage3',array['d0fe79034f29189a0e99c971e18333ff','58b754ddb053920dbe9794d9761e0c97','84cc2f9dfe290bda05dd1f88ef12b73e']),
+  ('tu_dispatch_stage3',array['d0fe79034f29189a0e99c971e18333ff','68d76cea2cab875961a164d4a5c25f6f','84cc2f9dfe290bda05dd1f88ef12b73e']),
   ('tu_repeat_valid_stage3',array['39852e01ba7824a9d24a28b43427f956','5d463276ef67768c51de5f43564d0bd8']),
   ('tu_write_stage3',array['65012035b64b5eb5ccc940ed4ba1c1f1','4d0b20b51a33b6ef37cab80fd62402bf']),
   ('tu_backup_document_v1',array['9649a1d573b598a1242360368fe1bc43','39003259cba544674366f5e08a8c9cdc','3cfdef31d9cffcc265969ae03cea1fb9']),
@@ -158,6 +159,63 @@ begin
 end;
 $progress$;
 revoke all on function flowme_private.tu_progress_stage2(jsonb,jsonb) from public, anon, authenticated, service_role;
+
+create or replace function flowme_private.tu_move_effect_internal_v1(op jsonb, mark jsonb, task flowme_private.tu_tasks_v1,
+  target_when jsonb, original_effect jsonb)
+returns jsonb language plpgsql volatile security invoker set search_path = ''
+as $move$
+declare
+  actor uuid := auth.uid();
+  new_seq bigint := (mark->>'s')::bigint;
+  before_record jsonb;
+  day_end date;
+  today_value date := (op->>'today')::date;
+  target_date date := (target_when->>'do_date')::date;
+  previous jsonb := pg_catalog.jsonb_build_object('do_unit', task.do_unit, 'do_date', task.do_date,
+    'do_time', task.do_time, 'sort_key', task.sort_key, 'first_date', task.first_date);
+  patch jsonb;
+  postponed boolean := false;
+  count_after int := task.postpone_count;
+begin
+  if original_effect is not null then
+    patch := original_effect->'prev';
+    if original_effect->'postponed' = 'true'::jsonb then
+      count_after := greatest(0, count_after - 1);
+      -- Only the placement belongs to the move. A peer may have since recorded progress for this day.
+      before_record:=original_effect->'record_prev';
+      update flowme_private.tu_day_records_v1 r set moved_to=(before_record->>'moved_to')::date,
+        moved_unit=before_record->>'moved_unit',late_days=(before_record->>'late_days')::integer,
+        deleted_at=case when (before_record='null'::jsonb or before_record->>'deleted_at' is not null)
+          and r.percent is null and r.memo is null and r.do_time is null and r.done_subtask_ids is null then pg_catalog.now() else null end,
+        updated_at=pg_catalog.now(),seq=new_seq where r.owner_id=actor and r.task_id=task.id and r.day=(patch->>'do_date')::date;
+    end if;
+    update flowme_private.tu_ops_v1 o set effect = o.effect || pg_catalog.jsonb_build_object('undone_by', op->>'opId')
+      where o.owner_id = actor and o.op_id = op->>'undoOf';
+  else
+    patch := target_when || pg_catalog.jsonb_build_object('sort_key', op->>'sort_key',
+      'first_date', coalesce(task.first_date, target_date));
+    if task.do_unit <> 'none' and task.do_date <= today_value
+       and (task.do_date is distinct from target_date or task.do_unit <> target_when->>'do_unit') then
+      postponed := true;
+      count_after := count_after + 1;
+      day_end := case task.do_unit when 'week' then task.do_date + 6
+        when 'month' then (task.do_date + interval '1 month' - interval '1 day')::date
+        when 'year' then pg_catalog.make_date(extract(year from task.do_date)::int, 12, 31)
+        else task.do_date end;
+      select pg_catalog.to_jsonb(r) - 'owner_id' into before_record from flowme_private.tu_day_records_v1 r
+        where r.owner_id = actor and r.task_id = task.id and r.day = task.do_date;
+      insert into flowme_private.tu_day_records_v1 as r (owner_id,task_id,day,moved_to,moved_unit,late_days,at_ms,device_id,seq)
+        values (actor,task.id,task.do_date,target_date,target_when->>'do_unit',
+          case when day_end < today_value then today_value - day_end end,(mark->>'t')::bigint,mark->>'d',new_seq)
+        on conflict (owner_id, task_id, day) do update set moved_to = excluded.moved_to, moved_unit = excluded.moved_unit,
+          late_days = excluded.late_days, at_ms = excluded.at_ms, device_id = excluded.device_id,
+          seq = excluded.seq, deleted_at = null, updated_at = pg_catalog.now() where r.owner_id = actor;
+    end if;
+  end if;
+  return pg_catalog.jsonb_build_object('patch', patch || pg_catalog.jsonb_build_object('postpone_count', count_after),
+    'effect', pg_catalog.jsonb_build_object('prev', previous, 'postponed', postponed, 'record_prev', before_record));
+end;
+$move$;
 
 create or replace function flowme_private.tu_value_internal_v1(grp text, val jsonb)
 returns jsonb language plpgsql immutable security invoker set search_path = ''
@@ -841,6 +899,8 @@ end;$read$;
 drop function if exists flowme_private.tu_goal_valid_v1(jsonb);
 drop function if exists flowme_private.tu_amount_valid_v1(jsonb);
 drop function if exists flowme_private.tu_amount_delta_valid_v1(jsonb);
+drop trigger if exists tu_record_version_v1 on flowme_private.tu_tasks_v1;
+drop function if exists flowme_private.tu_record_version_v1();
 drop function if exists flowme_private.tu_stamp_valid_v1(jsonb);
 drop function if exists flowme_private.tu_quiet_progress_v1(numeric,timestamptz,text);
 drop function if exists flowme_private.tu_quiet_goal_v1(jsonb);

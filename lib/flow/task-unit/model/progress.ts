@@ -4,7 +4,7 @@ import { addAmount, goalPercent, meetsGoal, timerCap, type TuDoneKind } from './
 import type { TuRecordOp } from './ops';
 import { readGoal } from './task-extra';
 import type { TuDayRecord, TuGroupValues, TuMark, TuTask } from './types';
-import { rowVersion, withVersion, withoutVersion } from './version';
+import { rowVersion, taskVersion, withVersion, withoutVersion } from './version';
 
 /**
  * What an undo puts back (기록 종류 v3; Codex int-g r4, 총괄 11/25): the task's record state exactly as the command found it —
@@ -21,10 +21,18 @@ import { rowVersion, withVersion, withoutVersion } from './version';
  * record (and each later day) gets back its writer (at, dev) and its version (ver, see model/version.ts) — so a device that
  * wrote before the command, offline, is judged against what the undo put back. A deleted record never makes a write stale.
  * The effect keeps record fields only; later days as [day, amount, percent, version], only the days the command moved.
+ *
+ * Codex r5b · 총괄 11/25 (r6): "nobody changed the record state" reads versions kept in one place (model/version.ts): a day
+ * row's version is its seq (every write of it is a record write), or right after an undo the version it put back; a task's
+ * is ext.recVer, set on every write of its record state (ending, done mark, deletion, placement, folder, goal) and left alone
+ * by other writes (withRecordVersion; in SQL the trigger tu_record_version_v1). The undo runs only while the task is live and
+ * its version is still the command's (a delete, restore, move, folder move, check or goal change since moves it) and no day
+ * row of the task has a newer version (a move, its undo, a timer, a memo on the day). The task gets back its version too
+ * (tver); a day row the command made goes with version 0.
  */
 export type ProgressEffect={day:string;done:TuGroupValues['done'];percent:number|null;hadRecord:boolean;
   amount?:number|null;startedAt?:string|null;doneKind?:TuDoneKind|null;s?:number;mark?:TuMark|null;
-  at?:number|null;dev?:string|null;ver?:number;later?:[string,number|null,number|null,number][]};
+  at?:number|null;dev?:string|null;ver?:number;tver?:number;later?:[string,number|null,number|null,number][]};
 
 const progressFields=(op:TuRecordOp)=>op.amount!==undefined||op.add!==undefined||op.started!==undefined||op.end!==undefined;
 const round2=(x:number)=>Math.round(x*100)/100;
@@ -48,7 +56,8 @@ export function decideProgress(task:TuTask, op:TuRecordOp, mark:TuMark, stamp:st
     const e=prior.effect;
     // Only while nobody has changed the task's record state since: the done mark is still the command's. The device's own store
     // has no server seq, so it applies the undo and the server's answer settles it.
-    if(!ctx.optimistic && (current?.s??null)!==(e.s??prior.seq??-1))return {result:'kept-other'};
+    const at=e.s??prior.seq??-1;
+    if(!ctx.optimistic && (!!task.deleted_at || taskVersion(task)!==at || (ctx.getRecords?.(task.id)??[]).some(r=>rowVersion(r)>at)))return {result:'kept-other'};
     const laterRecords=(e.later??[]).flatMap(([day,amount,percent,ver])=>{const r=ctx.getRecord?.(task.id,day);
       return r?[{...r,amount,percent,seq:mark.s,updated_at:stamp,ext:withVersion(r.ext,ver,mark.s)}]:[];});
     const record:TuDayRecord={moved_to:null,moved_unit:null,late_days:null,memo:null,do_time:null,done_subtask_ids:null,source:'user',ext:{},
@@ -57,12 +66,17 @@ export function decideProgress(task:TuTask, op:TuRecordOp, mark:TuMark, stamp:st
     // The record's writer and version as the command found them (effects from before Neon's review have none).
     if(e.ver!==undefined){record.at_ms=e.at??null;record.device_id=e.dev??null;record.ext=withVersion(record.ext,e.ver,mark.s);}
     else record.ext=withoutVersion(record.ext);
-    if(!e.hadRecord && !record.moved_unit && record.memo===null && record.do_time===null && record.done_subtask_ids===null)record.deleted_at=stamp;
+    if(!e.hadRecord && !record.moved_unit && record.memo===null && record.do_time===null && record.done_subtask_ids===null){
+      record.deleted_at=stamp;
+      // A day row the command made goes with version 0 ("none"), so the command before it can still be undone.
+      if(e.s!==undefined && e.ver===undefined)record.ext=withVersion(record.ext,0,mark.s);
+    }
     // The done mark goes back too (the record version before the command); a task that had none has none again. An effect
     // from before this migration names no mark: the undo writes its own.
     const {done:_done,...unmarked}=task.groups;
     const groups='mark' in e && !e.mark?unmarked:{...task.groups,done:e.mark??mark};
-    const row={...task,...e.done,deleted_at:null,delete_batch:null,seq:mark.s,updated_at:stamp,groups};
+    const row={...task,...e.done,deleted_at:null,delete_batch:null,seq:mark.s,updated_at:stamp,groups,
+      ...(e.tver!==undefined?{ext:{...task.ext,recVer:e.tver}}:{})};
     return {result:task.deleted_at?'revived':'applied',row,record,...(laterRecords.length?{laterRecords}:{}),undoneProgress:op.undoOf};
   }
   // A timer starts or stops only while the stored start is still what this device saw (two devices stopping it count once).
@@ -131,7 +145,7 @@ export function decideProgress(task:TuTask, op:TuRecordOp, mark:TuMark, stamp:st
   else if(writesEnding && progressFields(op))percent=done.percent;
   const progressEffect:ProgressEffect={day:op.day,done:{status:task.status,percent:task.percent,done_on:task.done_on},
     percent:old?.deleted_at?null:old?.percent??null,hadRecord:!!live,amount:live?.amount??null,startedAt:live?.started_at??null,
-    doneKind:live?.done_kind??null,s:mark.s,mark:current??null,
+    doneKind:live?.done_kind??null,s:mark.s,mark:current??null,tver:taskVersion(task),
     ...(old?{at:old.at_ms??null,dev:old.device_id??null,ver:rowVersion(old)}:{}),...(laterBefore.length?{later:laterBefore}:{})};
   const record:TuDayRecord={moved_to:null,moved_unit:null,late_days:null,memo:null,do_time:null,done_subtask_ids:null,source:'user',ext:{},
     created_at:stamp,...old,task_id:task.id,day:op.day,percent,seq:mark.s,at_ms:mark.t,device_id:mark.d,updated_at:stamp,deleted_at:null};

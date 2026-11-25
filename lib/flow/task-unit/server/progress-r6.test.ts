@@ -1,0 +1,77 @@
+/**
+ * 기록 종류 v3 r6 (Codex r5b HOLD, 총괄 11/25): every write that changes a task's or a round's record state changes the version
+ * an undo reads. For each such command — delete, restore, move, move undo, folder move, timer start and stop, list check (a
+ * new value or the same one), any other write of the task, a round's put, a repeat split or stop — A records, B runs it, A
+ * undoes: skipped (kept-other), A's and B's values stay. Also: a move undo keeps another device's timer on the day, and a
+ * timer alone keeps a round's 완료.
+ *
+ * The steps live in progress-r6-scenarios.json; the dev-A local PostgreSQL run plays the same file and compares each step's
+ * answer and state with this memory backend's (TU_R6_DUMP=<file> writes them out).
+ */
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { readFileSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { newBatchId, newCmdId } from '../model/ids';
+import type { TuOp } from '../model/ops';
+import { TuMemoryBackend } from './memory-backend';
+
+type Step = { key: string; dev: string; result: string; op: Record<string, unknown> };
+type Scenario = { name: string; setup: string; steps: Step[]; final?: Record<string, Record<string, unknown>> };
+const spec = JSON.parse(readFileSync(join(__dirname, 'progress-r6-scenarios.json'), 'utf8')) as
+  { setups: Record<string, Record<string, unknown>[]>; scenarios: Scenario[] };
+const owner = '00000000-0000-4000-8000-000000000001', NOW = Date.now(), TODAY = new Date(NOW).toISOString().slice(0, 10);
+const day = (n: number) => new Date(Date.parse(TODAY) + n * 86400000).toISOString().slice(0, 10);
+const off = (d: string | null | undefined) => d == null ? null : Math.round((Date.parse(d.slice(0, 10)) - Date.parse(TODAY)) / 86400000);
+const ids = (setup: string) => ({ id: (setup.startsWith('repeat') ? 'repeat' : 'task') + '-6e000000-0000-4000-8000-000000000001',
+  id2: 'repeat-6e000000-0000-4000-8000-000000000002', f1: 'folder-6e000000-0000-4000-8000-000000000011', f2: 'folder-6e000000-0000-4000-8000-000000000012' });
+
+/** The scenario's op with its tokens filled in (the same rules as the PostgreSQL run). */
+function fill(op: Record<string, unknown>, setup: string, base: number, at: number): TuOp {
+  const i = ids(setup);
+  const t = JSON.stringify(op).replaceAll('"@BASE"', String(base)).replaceAll('@ID2', i.id2).replaceAll('@ID', i.id)
+    .replaceAll('@F1', i.f1).replaceAll('@F2', i.f2).replaceAll('@D-1', day(-1)).replaceAll('@D0', day(0)).replaceAll('@D1', day(1))
+    .replace(/@OP:([a-z0-9]+)/g, 'op-r6-$1');
+  return { ...(JSON.parse(t) as Record<string, unknown>), at } as TuOp;
+}
+/** The state compared with PostgreSQL: the task, every day row of it, every round, with days as offsets from today. */
+function brief(db: TuMemoryBackend, setup: string) {
+  const s = db.flowSnapshot(owner), i = ids(setup);
+  const task = s.tasks.find((t) => t.id === i.id);
+  return {
+    task: task ? { status: task.status, percent: task.percent, done_on: off(task.done_on), deleted: !!task.deleted_at, do_date: off(task.do_date) } : null,
+    days: s.dayRecords.filter((r) => r.task_id === i.id).sort((a, b) => a.day.localeCompare(b.day))
+      .map((r) => [off(r.day), r.amount ?? null, r.percent ?? null, r.done_kind ?? null, !!r.started_at, off(r.moved_to), !!r.deleted_at]),
+    rounds: s.occurrences.filter((o) => o.repeat_id.startsWith('repeat-6e')).sort((a, b) => (a.repeat_id + a.day).localeCompare(b.repeat_id + b.day))
+      .map((o) => [o.repeat_id.slice(-1), off(o.day), o.amount ?? null, o.status, o.percent, o.done_kind ?? null, !!o.started_at, !!o.deleted_at]),
+  };
+}
+function runMemory(sc: Scenario) {
+  const db = new TuMemoryBackend([owner], () => NOW);
+  let n = 0;
+  const send = (op: Record<string, unknown>, dev: string) => {
+    const filled = fill(op, sc.setup, db.flowSnapshot(owner).cursor, NOW - 600000 + (n++) * 1000);
+    const reply = db.handle(owner, { kind: 'apply', batch: { schema: 'flowme-tu-batch/1', epoch: 1, cursor: db.flowSnapshot(owner).cursor,
+      batchId: newBatchId(), deviceId: 'device-' + dev, commands: [{ cmdId: newCmdId(), ops: [{ ...filled, opId: (filled as { opId?: string }).opId ?? 'op-r6-setup-' + n }] }] } });
+    assert.ok(reply.ok && reply.value && 'results' in reply.value, JSON.stringify(reply));
+    const r = (reply.value.results as { result: string; reason?: string }[])[0];
+    return r.result + (r.reason ? ':' + r.reason : '');
+  };
+  for (const op of spec.setups[sc.setup]) assert.equal(send(op, 'S'), 'applied', sc.name + ': setup ' + JSON.stringify(op));
+  return { db, steps: sc.steps.map((st) => ({ key: st.key, result: send({ ...st.op, opId: 'op-r6-' + st.key }, st.dev), brief: brief(db, sc.setup) })) };
+}
+
+const dump: Record<string, unknown> = {};
+for (const sc of spec.scenarios) test('r6: ' + sc.name, () => {
+  const { steps } = runMemory(sc);
+  dump[sc.name] = steps;
+  for (const [i, st] of sc.steps.entries()) assert.equal(steps[i].result, st.result, sc.name + ': step ' + st.key);
+  const last = steps.at(-1)!.brief;
+  for (const [what, want] of Object.entries(sc.final ?? {})) {
+    const got = what === 'task' ? last.task : what === 'day0' ? (() => { const r = last.days.find((d) => d[0] === 0); return r && { amount: r[1], percent: r[2], kind: r[3], started: r[4], deleted: r[6] }; })()
+      : (() => { const r = last.rounds.find((o) => o[0] === '1' && o[1] === 0); return r && { amount: r[2], status: r[3], percent: r[4], kind: r[5], started: r[6], deleted: r[7] }; })();
+    assert.ok(got, sc.name + ': ' + what);
+    for (const [k, v] of Object.entries(want)) assert.deepEqual((got as Record<string, unknown>)[k], v, sc.name + ': ' + what + '.' + k);
+  }
+});
+test.after(() => { if (process.env.TU_R6_DUMP) writeFileSync(process.env.TU_R6_DUMP, JSON.stringify({ today: TODAY, scenarios: dump }, null, 1)); });
