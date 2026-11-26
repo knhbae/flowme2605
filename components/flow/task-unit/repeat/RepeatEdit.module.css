@@ -537,7 +537,18 @@
   gap: 8px;
   min-height: 44px;
 }
-.subItem input {
+.subCheck {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  accent-color: var(--v4-acc);
+  cursor: pointer;
+}
+.subCheck:disabled {
+  opacity: .45;
+  cursor: default;
+}
+.subItem input[type="text"] {
   flex: 1;
   min-width: 0;
   min-height: 40px;

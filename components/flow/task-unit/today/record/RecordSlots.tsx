@@ -245,3 +245,32 @@ export function OccurrenceRecord({ part, store, repeat, day, occurrence, unit, d
     {sheet}
   </>;
 }
+
+/** 기록 창 for a repeat occurrence (used by unified detail's 오늘 진행 기록 row). Writes through occ.put with base. */
+export function OccurrenceRecordSheet({ store, repeat, day, occurrence, unit, today, close }: {
+  store: TuStore; repeat: TuRepeat; day: string; occurrence?: TuOccurrence;
+  unit: 'day' | 'week' | 'month'; today?: string; close: () => void;
+}) {
+  useStoreTick(store);
+  const [opened] = useState(() => {
+    const view = occurrenceView(repeat, occurrence, unit);
+    return { amount: view.amount, base: occurrence?.seq ?? 0 };
+  });
+  const liveOcc = store.getOccurrences().find(o => o.repeat_id === repeat.id && o.day === day && !o.deleted_at) ?? occurrence;
+  const view = occurrenceView(repeat, liveOcc, unit);
+  if (view.mode === 'check') return null;
+  const write = (change: RecordChange, notice?: string) => {
+    const op = store.readOnly ? null : occurrenceRecordOp(repeat, liveOcc, day, view, change, today ?? localToday());
+    if (op) void store.commitOps([op])
+      .then(() => { if (notice) snack({ text: notice, undo: { firstOpId: op.opId } }); }, () => snack({ text: '저장하지 못했어요. 다시 해 주세요.' }));
+  };
+  const timer = () => {
+    close();
+    const at = new Date().toISOString();
+    if (liveOcc?.started_at) write({ kind: 'timer-stop', from: liveOcc.started_at, at }, '타이머를 멈추고 기록했어요');
+    else write({ kind: 'timer-start', at }, '타이머를 시작했어요 · 앱을 닫아도 세요');
+  };
+  return <Overlay close={close}><RecordSheet view={view} title={liveOcc?.title_snapshot ?? repeat.title} onClose={close} onTimer={timer}
+    stale={view.mode === 'pct' && view.amount !== opened.amount ? view.amount : null}
+    onSave={result => { close(); write({ kind: 'set', result, from: opened.amount, base: opened.base }, (result.notice ?? '기록했어요 · ' + amountText({ ...view, amount: result.amount }))); }} /></Overlay>;
+}

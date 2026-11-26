@@ -105,7 +105,7 @@ export function detailApplyNote(day: string): string {
   const m = Number(day.slice(5, 7));
   const d = Number(day.slice(8));
   const wd = WEEKDAY[weekday(day) - 1];
-  return `이 회차(${m}월 ${d}일 ${wd})부터 앞으로 모두에 적용돼요`;
+  return `제목·목표·언제·어디·메모는 이 회차(${m}월 ${d}일 ${wd})부터 앞으로 모두에 적용돼요`;
 }
 
 export function promoteConfirmInfo(series: TuRepeat, day: string, occurrence: TuOccurrence): PromoteConfirmInfo {
@@ -199,6 +199,28 @@ export function buildOccurrenceEditOp(
   };
   checkCommand([op]);
   return op;
+}
+
+/** Occurrence-scoped check/uncheck command (`occ.put` with observed `base`) for plain check repeats. */
+export function buildOccurrenceCheckOp(
+  repeat: Pick<TuRepeat, 'id'>,
+  day: string,
+  nextDone: boolean,
+  today: string,
+  occurrence?: TuOccurrence,
+  expectedBase?: number,
+): Extract<TuOp, { kind: 'occ.put' }> {
+  return buildOccurrenceEditOp(
+    repeat,
+    day,
+    {
+      status: nextDone ? 'done' : 'open',
+      percent: nextDone ? 100 : 0,
+      done_on: nextDone ? today : null,
+    },
+    occurrence,
+    expectedBase,
+  );
 }
 
 export type PromoteField = 'title' | 'time' | 'memo';

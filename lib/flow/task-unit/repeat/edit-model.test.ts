@@ -372,7 +372,7 @@ test('detach notice wording, detail apply note, and 반복 자세히 memo/folder
   assert.equal(ONCE_TAG, '이번만');
   assert.equal(DETACH_NOTICE, '반복에서 떼어 일반 할 일이 되었어요');
   assert.equal(DETACH_SUB_PREFIX + DETACH_SUB_LINK, '요일 · 날짜를 앞으로 바꾸려면 반복 자세히 ›');
-  assert.equal(detailApplyNote('2026-11-26'), '이 회차(11월 26일 목)부터 앞으로 모두에 적용돼요');
+  assert.equal(detailApplyNote('2026-11-26'), '제목·목표·언제·어디·메모는 이 회차(11월 26일 목)부터 앞으로 모두에 적용돼요');
 
   await withFixture(async ({ store }) => {
     const folderId = newFolderId();
