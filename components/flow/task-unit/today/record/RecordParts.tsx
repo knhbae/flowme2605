@@ -3,16 +3,18 @@
 // record sheet and the goal editor. Presentational: they read a RecordView and report what the person did; the today
 // screen applies it through the task/occurrence commands (model and commands are 개발-A's).
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { amountText, canEndHere, chipTap, chipText, cleanGoal, hasTimer, isEnded, periodNote, periodWord, quickOf, ringPercent,
+import { amountText, canEndHere, chipTap, chipText, cleanGoal, hasTimer, isEnded, periodNote, periodWord, quickOf, recordRingLabel, ringPercent,
   setAmount, shapeOf, showsPlus, stepOf, UNIT_CHIPS, UNIT_LIMIT, type Goal, type RecordMode, type RecordPeriod, type RecordResult,
   type RecordView } from '../../../../../lib/flow/task-unit/compute/record-kind';
 import s from './record.module.css';
 
-/** The ring before the title: 끝냄 for a check task; for a goal it fills to the goal and ends, and reopens an ended one. */
-export function RecordRing({ view, title, onTap, disabled }: { view: RecordView; title: string; onTap: () => void; disabled?: boolean }) {
+/** The ring before the title: opens the record entry sheet for progress/goal tasks (44px+ hit target), or toggles a plain check. */
+export function RecordRing({ view, title: _title, onTap, disabled }: { view: RecordView; title: string; onTap: () => void; disabled?: boolean }) {
   const shape = shapeOf(view), ended = isEnded(shape), p = ringPercent(view);
-  const label = title + (ended ? ' 완료 풀기' : view.mode === 'check' ? ' 끝냄' : ' 목표만큼 채워 끝내기');
-  return <button type="button" className={s.ring} data-record-ring={shape} aria-label={label} aria-pressed={ended} disabled={disabled} onClick={onTap}>
+  const label = recordRingLabel(view);
+  return <button type="button" className={s.ring} data-record-ring={shape} aria-label={label}
+    aria-haspopup={view.mode !== 'check' ? 'dialog' : undefined}
+    aria-pressed={view.mode === 'check' ? ended : undefined} disabled={disabled} onClick={onTap}>
     <span className={s.ringMark} data-shape={shape} style={{ '--p': p + '%' } as React.CSSProperties} aria-hidden="true">{ended ? '✓' : ''}</span>
   </button>;
 }

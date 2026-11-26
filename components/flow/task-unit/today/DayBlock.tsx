@@ -9,6 +9,7 @@ import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuConflict, TuDayRecord } from '../../../../lib/flow/task-unit/model/types';
 import { groupTitle } from '../../../../lib/flow/task-unit/compute/workspace';
 import { DONE_SETTLE_MS, newlyDone, settlingLines, shouldFoldDone, splitDoneLines } from '../../../../lib/flow/task-unit/compute/today-v4';
+import { taskRecordMeta } from '../../../../lib/flow/task-unit/compute/record-kind';
 import { TuLineList, type LineGroup } from '../line/TuLineList';
 import { usePreview, useShowDone } from './preview-context';
 import { movedFrom } from '../../../../lib/flow/task-unit/compute/today-d4';
@@ -76,16 +77,19 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
   function notice(id: string) {
     const issues = conflicts.get(id);
     const task=store.getTask(id);
-    const records=store.getDayRecords(id).filter(record=>!record.deleted_at && record.day<(task?.do_date ?? today) && record.percent!==null)
+    const dayRecords=store.getDayRecords(id);
+    const records=dayRecords.filter(record=>!record.deleted_at && record.day<(task?.do_date ?? today) && record.percent!==null)
       .sort((a,b)=>a.day.localeCompare(b.day));
-    const prior=records.at(-1);
+    const prior=!preview ? records.at(-1) : undefined;
+    const recordMeta=preview && task ? taskRecordMeta(task, dayRecords, today) : null;
     const source=run&&run.items.find(i=>i.id===id&&!i.parentId),step=source&&run&&run.flow.steps.find(s=>s.id===source.stepId);
     const label=task?.ext.flow_today===today?'기준일이 바뀌어 오늘로':task?.ext.flow_capped===true?'기준일에 맞춤':null;
     const due=!preview && task?.due_date;
     // today-v4 D: a task moved out of 밀린 일 says where it came from ("11/21에서 옮김"), from the move's day record.
-    const moved=preview && task?movedFrom(task,store.getDayRecords(id)):null;
-    if (!heldIds.has(id) && !issues?.length && !due && !prior&&!step&&!label&&!moved) return null;
-    return <div className={styles.issues}>
+    const moved=preview && task?movedFrom(task,dayRecords):null;
+    if (!heldIds.has(id) && !issues?.length && !due && !prior && !recordMeta && !step && !label && !moved) return null;
+    return <div className={styles.issues} data-v4-meta-row={preview ? '' : undefined}>
+      {recordMeta && <span data-v4-record-meta="">{recordMeta}</span>}
       {moved && <span className={d4.movedFrom} data-v4-moved-from="">{moved}</span>}
       {due && task?.due_date && <span>{'마감일 '+(task.due_date===today?'오늘':groupTitle('day',task.due_date))}</span>}
       {step&&<span>원래 {originalWhen(step.when)}</span>}{label&&<span>{label}</span>}

@@ -3,12 +3,12 @@
 /* ---------- occurrence row (inline edit + 이번만 tag) ---------- */
 .occ {
   min-width: 0;
-  padding: 0 2px 0 8px;
+  padding: 0 2px 0 5px;
 }
 .row {
   display: flex;
-  align-items: center;
-  gap: 4px;
+  align-items: flex-start;
+  gap: 0;
   min-height: 46px;
   border-radius: 10px;
 }
@@ -20,12 +20,33 @@
   flex: none;
   display: grid;
   place-items: center;
-  width: 38px;
+  width: 44px;
+  min-width: 44px;
   min-height: 46px;
   padding: 0;
   border: 0;
   background: none;
   cursor: pointer;
+}
+.rowTimed .mark,
+.rowTimed :global([data-record-ring]) {
+  margin-top: 10px;
+}
+.titleCol {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+}
+.titleColTimed {
+  padding-top: 8px;
+}
+.timeAbove {
+  display: flex;
+  align-items: center;
+  min-height: 16px;
+  line-height: 16px;
+  margin-bottom: 1px;
 }
 .markCircle {
   display: grid;
@@ -54,7 +75,7 @@
   display: block;
   width: 100%;
   min-height: 46px;
-  padding: 12px 2px;
+  padding: 12px 2px 12px 0;
   border: 0;
   background: transparent;
   color: var(--v4-ink);
@@ -64,6 +85,10 @@
   resize: none;
   overflow: hidden;
   overflow-wrap: anywhere;
+}
+.titleColTimed .titleInput {
+  padding: 0 2px 10px 0;
+  min-height: 32px;
 }
 .titleInput:focus {
   outline: none;
@@ -82,21 +107,28 @@
   align-items: center;
   flex-wrap: nowrap;
   gap: 4px;
+  min-height: 46px;
   white-space: nowrap;
 }
 .timeBtn {
-  min-height: 28px;
-  padding: 0 7px;
+  min-height: 0;
+  padding: 0;
   border: 0;
-  border-radius: 7px;
-  background: var(--v4-field);
-  color: var(--v4-ink2);
+  background: none;
+  color: var(--v4-ink-dim);
   font: inherit;
   font-size: 12px;
   font-variant-numeric: tabular-nums;
-  line-height: 22px;
+  line-height: 16px;
   white-space: nowrap;
   cursor: pointer;
+}
+.recordMeta {
+  margin-top: -4px;
+  padding: 0 12px 6px 44px;
+  font-size: 12.5px;
+  line-height: 1.35;
+  color: var(--v4-ink2);
 }
 .repBadge {
   display: inline-flex;
@@ -174,7 +206,7 @@
 
 .children {
   list-style: none;
-  margin: 0 0 4px 38px;
+  margin: 0 0 4px 44px;
   padding: 0;
   font-size: 14.5px;
 }
@@ -186,7 +218,7 @@
   color: var(--v4-ink);
 }
 .memoWrap {
-  padding: 0 10px 4px 38px;
+  padding: 0 10px 4px 44px;
 }
 .memoInput {
   field-sizing: content;

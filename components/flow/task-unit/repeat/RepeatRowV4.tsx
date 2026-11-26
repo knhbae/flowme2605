@@ -7,6 +7,7 @@
 // - Detach ("이번만 옮기기") -> "반복에서 떼어 일반 할 일이 되었어요 · [되돌리기]" + "요일 · 날짜를 앞으로 바꾸려면 [반복 자세히 ›]"
 import { Fragment, lazy, Suspense, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { addDays, localToday } from '../../../../lib/flow/task-unit/compute/dates';
+import { formatRecordMeta } from '../../../../lib/flow/task-unit/compute/record-kind';
 import { slashDay } from '../../../../lib/flow/task-unit/compute/today-d4';
 import { clipTuText, TU_MEMO_LIMIT, TU_TITLE_LIMIT } from '../../../../lib/flow/task-unit/model/limits';
 import type { TuOccurrence, TuRepeat } from '../../../../lib/flow/task-unit/model/stage3';
@@ -28,6 +29,7 @@ import { cleanInput } from '../line/split-merge';
 import { TimePanel } from '../line/TimePanel';
 import { D4Sheet, QuickDayList } from '../today/D4Parts';
 import { openOverdue, openRepeatDetail, snack } from '../today/preview-context';
+import { occurrenceView } from '../today/record/record-model';
 import s from './RepeatEdit.module.css';
 
 const OccurrenceRecord = lazy(() => import('../today/record/RecordSlots').then(m => ({ default: m.OccurrenceRecord })));
@@ -452,6 +454,7 @@ export function RepeatRowV4({
       : null;
 
   const confirmInfo = modal === 'promote' && occurrence ? promoteConfirmInfo(series, day, occurrence) : null;
+  const goalRecordMeta = goalRow ? formatRecordMeta(occurrenceView(series, occurrence, recordUnit), null) : null;
 
   return (
     <div
@@ -467,127 +470,126 @@ export function RepeatRowV4({
         }
       }}
     >
-      <div className={s.row + (editingLine ? ' ' + s.rowEditing : '')}>
+      <div className={s.row + (editingLine ? ' ' + s.rowEditing : '') + (view.time ? ' ' + s.rowTimed : '')}>
         {goalRow
           ? <Suspense fallback={mark}><OccurrenceRecord part="ring" store={store} repeat={series} day={day} occurrence={occurrence} unit={recordUnit} disabled={disabled} /></Suspense>
           : mark}
-        <textarea
-          ref={titleRef}
-          rows={1}
-          className={s.titleInput}
-          aria-label="반복 할 일 제목"
-          data-v4-repeat-title=""
-          defaultValue={view.title}
-          readOnly={disabled}
-          onFocus={() => {
-            if (disabled) return;
-            titleEditingRef.current = true;
-            titlePendingBlurRef.current = false;
-            titleCancelRef.current = false;
-            titleBaseRef.current = occurrence?.seq ?? 0;
-            repeatBaseRef.current = series.seq;
-            setEditingLine(true);
-          }}
-          onCompositionStart={() => {
-            titleComposingRef.current = true;
-          }}
-          onCompositionEnd={e => {
-            titleComposingRef.current = false;
-            fitText(e.currentTarget);
-            if (titlePendingBlurRef.current) {
+        <div className={s.titleCol + (view.time ? ' ' + s.titleColTimed : '')} data-v4-title-col="">
+          {view.time && (
+            <div className={s.timeAbove} data-v4-time-above="">
+              <button
+                type="button"
+                className={s.timeBtn}
+                disabled={disabled}
+                aria-label="시간 바꾸기"
+                onClick={() => {
+                  timeBaseRef.current = occurrence?.seq ?? 0;
+                  timeRepeatBaseRef.current = series.seq;
+                  titleRef.current?.focus({ preventScroll: true });
+                  setEditingLine(true);
+                  setBoardPanel('time');
+                }}
+              >
+                {view.time.slice(0, 5)}
+              </button>
+            </div>
+          )}
+          <textarea
+            ref={titleRef}
+            rows={1}
+            className={s.titleInput}
+            aria-label="반복 할 일 제목"
+            data-v4-repeat-title=""
+            defaultValue={view.title}
+            readOnly={disabled}
+            onFocus={() => {
+              if (disabled) return;
+              titleEditingRef.current = true;
               titlePendingBlurRef.current = false;
-              titlePendingEnterRef.current = false;
+              titleCancelRef.current = false;
+              titleBaseRef.current = occurrence?.seq ?? 0;
+              repeatBaseRef.current = series.seq;
+              setEditingLine(true);
+            }}
+            onCompositionStart={() => {
+              titleComposingRef.current = true;
+            }}
+            onCompositionEnd={e => {
+              titleComposingRef.current = false;
+              fitText(e.currentTarget);
+              if (titlePendingBlurRef.current) {
+                titlePendingBlurRef.current = false;
+                titlePendingEnterRef.current = false;
+                titleEditingRef.current = false;
+                const value = e.currentTarget.value;
+                const occBase = titleBaseRef.current;
+                const repBase = repeatBaseRef.current;
+                void runExclusive(() => commitTitleText(value, occBase, repBase));
+                return;
+              }
+              if (titlePendingEnterRef.current) {
+                titlePendingEnterRef.current = false;
+                e.currentTarget.blur();
+              }
+            }}
+            onInput={e => {
+              const el = e.currentTarget;
+              if (!titleComposingRef.current && !(e.nativeEvent as InputEvent).isComposing) {
+                const cleaned = cleanInput(el.value);
+                const limited = clipTuText(cleaned, TU_TITLE_LIMIT);
+                if (limited !== el.value) {
+                  const caret = Math.min(el.selectionStart, limited.length);
+                  el.value = limited;
+                  el.setSelectionRange(caret, caret);
+                }
+              }
+              fitText(el);
+            }}
+            onKeyDown={e => {
+              if (disabled) return;
+              if (titleComposingRef.current || e.nativeEvent.isComposing || e.keyCode === 229) {
+                if (e.key === 'Enter') titlePendingEnterRef.current = true;
+                return;
+              }
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                e.currentTarget.blur();
+                return;
+              }
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                titleCancelRef.current = true;
+                e.currentTarget.value = view.title;
+                fitText(e.currentTarget);
+                e.currentTarget.blur();
+              }
+            }}
+            onBlur={e => {
+              if (!titleEditingRef.current) return;
+              if (titleCancelRef.current) {
+                titleEditingRef.current = false;
+                titlePendingEnterRef.current = false;
+                titlePendingBlurRef.current = false;
+                titleCancelRef.current = false;
+                return;
+              }
+              if (titleComposingRef.current) {
+                titlePendingBlurRef.current = true;
+                return;
+              }
               titleEditingRef.current = false;
+              titlePendingEnterRef.current = false;
               const value = e.currentTarget.value;
               const occBase = titleBaseRef.current;
               const repBase = repeatBaseRef.current;
               void runExclusive(() => commitTitleText(value, occBase, repBase));
-              return;
-            }
-            if (titlePendingEnterRef.current) {
-              titlePendingEnterRef.current = false;
-              e.currentTarget.blur();
-            }
-          }}
-          onInput={e => {
-            const el = e.currentTarget;
-            if (!titleComposingRef.current && !(e.nativeEvent as InputEvent).isComposing) {
-              const cleaned = cleanInput(el.value);
-              const limited = clipTuText(cleaned, TU_TITLE_LIMIT);
-              if (limited !== el.value) {
-                const caret = Math.min(el.selectionStart, limited.length);
-                el.value = limited;
-                el.setSelectionRange(caret, caret);
-              }
-            }
-            fitText(el);
-          }}
-          onKeyDown={e => {
-            if (disabled) return;
-            if (titleComposingRef.current || e.nativeEvent.isComposing || e.keyCode === 229) {
-              if (e.key === 'Enter') titlePendingEnterRef.current = true;
-              return;
-            }
-            if (e.key === 'Enter') {
-              e.preventDefault();
-              e.currentTarget.blur();
-              return;
-            }
-            if (e.key === 'Escape') {
-              e.preventDefault();
-              titleCancelRef.current = true;
-              e.currentTarget.value = view.title;
-              fitText(e.currentTarget);
-              e.currentTarget.blur();
-            }
-          }}
-          onBlur={e => {
-            if (!titleEditingRef.current) return;
-            if (titleCancelRef.current) {
-              titleEditingRef.current = false;
-              titlePendingEnterRef.current = false;
-              titlePendingBlurRef.current = false;
-              titleCancelRef.current = false;
-              return;
-            }
-            if (titleComposingRef.current) {
-              titlePendingBlurRef.current = true;
-              return;
-            }
-            titleEditingRef.current = false;
-            titlePendingEnterRef.current = false;
-            const value = e.currentTarget.value;
-            const occBase = titleBaseRef.current;
-            const repBase = repeatBaseRef.current;
-            void runExclusive(() => commitTitleText(value, occBase, repBase));
-          }}
-        />
+            }}
+          />
+        </div>
         <span className={s.badges}>
-          {view.time && (
-            <button
-              type="button"
-              className={s.timeBtn}
-              disabled={disabled}
-              aria-label="시간 바꾸기"
-              onClick={() => {
-                timeBaseRef.current = occurrence?.seq ?? 0;
-                timeRepeatBaseRef.current = series.seq;
-                titleRef.current?.focus({ preventScroll: true });
-                setEditingLine(true);
-                setBoardPanel('time');
-              }}
-            >
-              {view.time.slice(0, 5)}
-            </button>
-          )}
           <span className={s.repBadge} data-v4-repeat-badge="">반복</span>
           {diff.hasAny && <span className={s.onceBadge} data-v4-once-tag="">{ONCE_TAG}</span>}
           {Boolean(status) && <span className={s.statusBadge}>{status}</span>}
-          {goalRow && (
-            <Suspense fallback={null}>
-              <OccurrenceRecord part="chip" store={store} repeat={series} day={day} occurrence={occurrence} unit={recordUnit} disabled={disabled} />
-            </Suspense>
-          )}
           {late && <span className={s.lateBadge} data-v4-late="">밀림</span>}
         </span>
         <button
@@ -603,6 +605,7 @@ export function RepeatRowV4({
           …
         </button>
       </div>
+      {goalRecordMeta && <div className={s.recordMeta} data-v4-record-meta="">{goalRecordMeta}</div>}
 
       {Boolean(liveRepeat.checklist.length) && (
         <ul className={s.children}>

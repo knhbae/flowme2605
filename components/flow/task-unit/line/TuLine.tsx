@@ -289,14 +289,7 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
     place, restoreFocus, changePlace: next => changePlace(next), createFolder, openRuleEditor, setRepeatError,
     maxDay: row ? flows?.limit(row) : undefined, onAnchor: row?.folder_id && flows ? () => flows.openRun(row.folder_id!, 'anchor') : undefined,
     clearLeaving: () => { leavingTitle.current = null; }, isEditing: () => editing.current } : null;
-  return <div ref={shell} className={styles.line} data-tu-line={id} onBlur={event => {
-    if (editing.current && !finishingForRepeat.current && !(event.relatedTarget instanceof Node && shell.current?.contains(event.relatedTarget))) end();
-  }}>
-    <div className={styles.main + (preview ? ' ' + v4.main5 : '') + (row?.status === 'done' ? ' ' + styles.complete : row?.status==='skipped'?' '+styles.skipped:'')}>
-      {recordLine ? <Suspense fallback={mark}><RecordSlot part="ring" store={store} id={id} disabled={store.readOnly} onBefore={end} /></Suspense> : mark}
-      {/* today-v4 (V11-1): the time is written before the title, not as a status. */}
-      {preview && <span className={v4.tmcol}>{timeButton}</span>}
-      <textarea ref={field} data-tu-title={id} data-tu-blank={!row} defaultValue={initialTitle.current} rows={1}
+  const titleField = <textarea ref={field} data-tu-title={id} data-tu-blank={!row} defaultValue={initialTitle.current} rows={1}
         className={styles.title} aria-label={row ? '할 일 제목' : '새 할 일'} placeholder={row ? undefined : '할 일 쓰기'}
         readOnly={store.readOnly} onFocus={begin} onClick={begin}
         onInput={event => {
@@ -308,17 +301,26 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
           keys.input(el, (event.nativeEvent as InputEvent).isComposing);
         }}
         onKeyDown={keys.key} onPaste={event => { if (event.clipboardData.getData('text/plain')) ensureFolder(); keys.paste(event); }}
-        onCompositionStart={keys.compositionStart} onCompositionEnd={event => keys.compositionEnd(event.currentTarget)} />
+        onCompositionStart={keys.compositionStart} onCompositionEnd={event => keys.compositionEnd(event.currentTarget)} />;
+  return <div ref={shell} className={styles.line} data-tu-line={id} onBlur={event => {
+    if (editing.current && !finishingForRepeat.current && !(event.relatedTarget instanceof Node && shell.current?.contains(event.relatedTarget))) end();
+  }}>
+    <div className={styles.main + (preview ? ' ' + v4.main5 + (timeButton ? ' ' + v4.mainTimed : '') : '') + (row?.status === 'done' ? ' ' + styles.complete : row?.status==='skipped'?' '+styles.skipped:'')}
+      data-v4-done={preview && row?.status === 'done' ? '' : undefined}>
+      {recordLine ? <Suspense fallback={mark}><RecordSlot part="ring" store={store} id={id} disabled={store.readOnly} onBefore={end} /></Suspense> : mark}
+      {/* today-v4 (11/26): the time sits as a small muted label above the title so the title uses the full width. */}
+      {preview ? <div className={v4.titleCol + (timeButton ? ' ' + v4.titleColTimed : '')} data-v4-title-col="">
+        {timeButton && <div className={v4.timeAbove} data-v4-time-above="">{timeButton}</div>}
+        {titleField}
+      </div> : titleField}
       <span className={styles.tag}>{hints.map(({sheet,label})=><button key={sheet} type="button" onMouseDown={e=>e.preventDefault()}
           onClick={()=>openProperty(sheet)}>→ {label}</button>)}
         {row?.status==='skipped' && '안 함'}
         {preview ? <>
           <span ref={chosenHost} className={styles.chosen} />
-          {/* One status only: progress (gauge and %) when there is any, otherwise the due date as plain text. */}
-          {pastLine && row?.status==='open' ? <span className={v4.late} data-v4-late="">밀림</span> : <>
-          {recordLine ? <Suspense fallback={null}><RecordSlot part="chip" store={store} id={id} disabled={store.readOnly} /></Suspense>
-            : status?.kind==='progress' && <><span className={v4.gauge} aria-hidden="true" style={{'--p': status.percent + '%'} as React.CSSProperties}><i/></span>{status.percent}%</>}
-          {status?.kind==='due' && <span className={v4.dueTxt}>{status.label}</span>}</>}
+          {/* Preview (11/26): no right-side %/record badge; progress/record entry lives on the left ring and meta line. */}
+          {pastLine && row?.status==='open' ? <span className={v4.late} data-v4-late="">밀림</span>
+            : status?.kind==='due' && <span className={v4.dueTxt}>{status.label}</span>}
           {fresh && row && !goalSet && !recordLine && <Suspense fallback={null}><RecordSlot part="suggest" store={store} id={id} onDone={hideSuggest} /></Suspense>}
         </> : <>
         {row?.status==='open' && row.percent>0 && row.percent+'%'}

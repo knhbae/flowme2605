@@ -90,8 +90,10 @@ export function RecordSheetFor({ store, id, close }: { store: TuStore; id: strin
 
 type LineSlot = { part: 'ring' | 'chip' | 'suggest'; store: TuStore; id: string; disabled?: boolean;
   /** The ring ends the line's edit first (as the plain circle does); the suggestion hides itself through onDone. */
-  onBefore?: () => void; onDone?: () => void };
-/** One lazy entry for the today line (TuLine): the ring, the chip with its sheet, or the goal suggestion. */
+  onBefore?: () => void; onDone?: () => void;
+  /** Optional override invoked when tapping the left ring (defaults to opening RecordSheetFor). */
+  onOpenRecord?: () => void };
+/** One lazy entry for the today line (TuLine): the ring with its record sheet, the chip, or the goal suggestion. */
 export function RecordSlot(props: LineSlot) {
   useStoreTick(props.store);
   const task = props.store.getTask(props.id);
@@ -101,17 +103,26 @@ export function RecordSlot(props: LineSlot) {
   return <LineSuggest {...props} task={task} />;
 }
 
-function LineRing({ store, task, disabled, onBefore }: LineSlot & { task: TuTask }) {
+function LineRing({ store, task, disabled, onBefore, onOpenRecord }: LineSlot & { task: TuTask }) {
+  const [open, setOpen] = useState(false);
   const view = viewOf(store, task), host = useRef<HTMLSpanElement>(null);
   const part = endedPart(view);
-  const tap = useWaitedTap('t' + task.id, () => { onBefore?.(); ringTask(store, task.id); });
+  const openEntry = () => {
+    onBefore?.();
+    if (onOpenRecord) onOpenRecord();
+    else setOpen(true);
+  };
+  const tap = useWaitedTap('t' + task.id, openEntry);
   // 여기까지 is ended but the title is not struck through (the line keeps .complete for its colour).
   useLayoutEffect(() => {
     const title = host.current?.closest('[data-tu-line]')?.querySelector<HTMLElement>('textarea[data-tu-title]');
     title?.classList.toggle(s.partTitle, part);
     return () => title?.classList.remove(s.partTitle);
   }, [part]);
-  return <span ref={host} className={s.ringHost}><RecordRing view={view} title={task.title} disabled={disabled} onTap={tap} /></span>;
+  return <span ref={host} className={s.ringHost}>
+    <RecordRing view={view} title={task.title} disabled={disabled} onTap={tap} />
+    {open && <RecordSheetFor store={store} id={task.id} close={() => setOpen(false)} />}
+  </span>;
 }
 
 function LineChip({ store, task, disabled }: LineSlot & { task: TuTask }) {
@@ -199,22 +210,22 @@ function useWaitedTap(key: string, run: () => void) {
   useEffect(() => { if (key && takePress(key)) { ranAt.current = Date.now(); runRef.current(); } }, [key]);
   return () => { if (Date.now() - ranAt.current < 600) return; runRef.current(); };
 }
-export function OccurrenceRecord({ part, store, repeat, day, occurrence, unit, disabled }: { part: 'ring' | 'chip'; store: TuStore; repeat: TuRepeat; day: string;
-  occurrence?: TuOccurrence; unit: 'day' | 'week' | 'month'; disabled?: boolean }) {
+export function OccurrenceRecord({ part, store, repeat, day, occurrence, unit, disabled, onOpenRecord }: { part: 'ring' | 'chip'; store: TuStore; repeat: TuRepeat; day: string;
+  occurrence?: TuOccurrence; unit: 'day' | 'week' | 'month'; disabled?: boolean; onOpenRecord?: () => void }) {
   // The record sheet, with what it opened with (its save sends only the change over it).
   const [opened, setOpened] = useState<{ amount: number; base: number } | null>(null);
   const view = occurrenceView(repeat, occurrence, unit);
-  const ringTap = useWaitedTap(part === 'ring' ? 'o' + repeat.id + '/' + day : '', () => {
-    const result = ringResult(view);
-    write({ kind: 'set', result }, result.notice);
-  });
+  const openEntry = () => {
+    if (onOpenRecord) onOpenRecord();
+    else setOpened({ amount: view.amount, base: occurrence?.seq ?? 0 });
+  };
+  const ringTap = useWaitedTap(part === 'ring' ? 'o' + repeat.id + '/' + day : '', openEntry);
   const write = (change: RecordChange, notice?: string) => {
     const op = store.readOnly ? null : occurrenceRecordOp(repeat, occurrence, day, view, change, localToday());
     if (op) void store.commitOps([op])
       .then(() => { if (notice) snack({ text: notice, undo: 'last' }); }, () => snack({ text: '저장하지 못했어요. 다시 해 주세요.' }));
   };
   if (view.mode === 'check') return null;
-  if (part === 'ring') return <RecordRing view={view} title={repeat.title} disabled={disabled || store.readOnly} onTap={ringTap} />;
   const close = () => setOpened(null);
   const timer = () => {
     close();
@@ -222,11 +233,13 @@ export function OccurrenceRecord({ part, store, repeat, day, occurrence, unit, d
     if (occurrence?.started_at) write({ kind: 'timer-stop', from: occurrence.started_at, at }, '타이머를 멈추고 기록했어요');
     else write({ kind: 'timer-start', at }, '타이머를 시작했어요 · 앱을 닫아도 세요');
   };
+  const sheet = opened ? <Overlay close={close}><RecordSheet view={view} title={repeat.title} onClose={close} onTimer={timer}
+    stale={view.mode === 'pct' && view.amount !== opened.amount ? view.amount : null}
+    onSave={result => { close(); write({ kind: 'set', result, from: opened.amount, base: opened.base }, (result.notice ?? '기록했어요 · ' + amountText({ ...view, amount: result.amount }))); }} /></Overlay> : null;
+  if (part === 'ring') return <><RecordRing view={view} title={repeat.title} disabled={disabled || store.readOnly} onTap={ringTap} />{sheet}</>;
   return <>
-    <RecordChip view={view} title={repeat.title} disabled={disabled} onSheet={() => setOpened({ amount: view.amount, base: occurrence?.seq ?? 0 })}
+    <RecordChip view={view} title={repeat.title} disabled={disabled} onSheet={openEntry}
       onPlus={() => write({ kind: 'add', add: 1 }, plusNotice(view))} />
-    {opened && <Overlay close={close}><RecordSheet view={view} title={repeat.title} onClose={close} onTimer={timer}
-      stale={view.mode === 'pct' && view.amount !== opened.amount ? view.amount : null}
-      onSave={result => { close(); write({ kind: 'set', result, from: opened.amount, base: opened.base }, (result.notice ?? '기록했어요 · ' + amountText({ ...view, amount: result.amount }))); }} /></Overlay>}
+    {sheet}
   </>;
 }

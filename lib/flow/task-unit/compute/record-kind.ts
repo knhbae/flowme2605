@@ -3,6 +3,8 @@
 // "개발 브리프용 변경 목록"; Gemini 3rd review (lowering below the goal reopens; a running timer shows on the chip).
 // Pure: the screen reads a RecordView (from the task, its day record or occurrence) and gets back what to show and do.
 import { timerAmount } from '../model/goal';
+import { readGoal } from '../model/task-extra';
+import type { TuDayRecord, TuTask } from '../model/types';
 
 /** What the person chose: 체크 | 진행률 | 목표 (진행률 is stored as a 100 '%' goal). */
 export type RecordMode = 'check' | 'pct' | 'goal';
@@ -167,4 +169,106 @@ export function cleanGoal(target: number, unit: string): Goal | null {
   const u = unit.replace(/[\r\n\t]+/g, ' ').trim();
   if (!Number.isFinite(target) || target <= 0 || target > TARGET_MAX || !u || [...u].length > UNIT_LIMIT || /[\0\uD800-\uDFFF]/u.test(u)) return null;
   return { target: round(target), unit: u };
+}
+
+/**
+ * Accessible label for the left record ring (today-v4 preview, 11/26):
+ * - progress: "진행률 35% 기록"
+ * - count/time/amount goal: "3/8잔 기록", "10/30분 기록" (with period prefix for day/week repeats)
+ * - plain check: "끝냄" / "끝냄 취소"
+ */
+export function recordRingLabel(view: RecordView): string {
+  if (view.mode === 'check') return view.done ? '끝냄 취소' : '끝냄';
+  if (view.mode === 'pct') return '진행률 ' + amountText(view) + ' 기록';
+  return periodWord(view.period) + amountText(view) + ' 기록';
+}
+
+function goalValueText(value: number, v: RecordView): string {
+  const g = goalOf(v);
+  if (g.unit === '분' && g.target > 180) return minutes(value);
+  return round(value) + g.unit;
+}
+
+/**
+ * Compact one-line meta text under a preview record task (11/26):
+ * - progress unchanged on day 3: "35% · 3일째"
+ * - progress changed from 20% to 35% on day 3: "20% → 35% · 3일째"
+ * - progress on day 1: "35%"
+ * - count/time/amount goal: "3/8잔", "10/30분" (or "2잔 → 3/8잔 · 2일째" when changed across days)
+ */
+export function formatRecordMeta(
+  view: RecordView,
+  prior?: { value: number; dayCount: number } | null,
+  now = Date.now(),
+): string | null {
+  if (view.mode === 'check') return null;
+  const parts: string[] = [];
+  if (view.timerStartedAt != null) {
+    const running = '▶ ' + timerText(view.timerStartedAt, now);
+    parts.push(view.amount > 0 ? amountText(view) + ' · ' + running : running);
+  } else {
+    const cur = amountText(view);
+    if (prior && prior.dayCount > 1) {
+      const changed = view.mode === 'pct'
+        ? Math.round(prior.value) !== Math.round(view.amount)
+        : round(prior.value) !== round(view.amount);
+      const val = changed
+        ? (view.mode === 'pct' ? Math.round(prior.value) + '%' : goalValueText(prior.value, view)) + ' → ' + cur
+        : cur;
+      parts.push(val);
+      parts.push(prior.dayCount + '일째');
+    } else {
+      parts.push(cur);
+    }
+  }
+  if (endedPart(view)) parts.push('여기까지');
+  return parts.join(' · ');
+}
+
+/** Computes the compact preview meta line for a task and its day records, or null for plain check tasks. */
+export function taskRecordMeta(
+  task: Pick<TuTask, 'status' | 'percent' | 'do_date' | 'own_values'>,
+  records: readonly TuDayRecord[],
+  today: string,
+  now = Date.now(),
+): string | null {
+  if (task.status === 'skipped') return null;
+  const goal = readGoal(task.own_values);
+  const legacyPct = !goal && task.percent > 0 && !(task.status === 'done' && task.percent === 100);
+  if (!goal && !legacyPct) return null;
+
+  const done = task.status === 'done';
+  const live = records.filter(r => !r.deleted_at && r.day <= today).sort((a, b) => a.day.localeCompare(b.day));
+  const last = live.at(-1);
+  const part = done && last?.done_kind === 'partial';
+  const partPct = part && last?.amount != null ? Math.min(100, last.amount) : null;
+
+  let view: RecordView;
+  if (!goal) {
+    view = { mode: 'pct', goal: null, amount: task.percent, period: 'task', done };
+  } else if (goal.unit === '%') {
+    view = { mode: 'pct', goal: null, amount: partPct ?? task.percent, period: 'task', done, part };
+  } else {
+    const withAmount = [...live].reverse().find(r => r.amount != null);
+    const timerRec = [...live].reverse().find(r => r.started_at);
+    view = {
+      mode: 'goal',
+      goal,
+      amount: withAmount?.amount ?? 0,
+      period: 'task',
+      done,
+      part,
+      timerStartedAt: timerRec?.started_at ? Date.parse(timerRec.started_at) : null,
+    };
+  }
+
+  const refDay = task.do_date ?? today;
+  const earlier = view.mode === 'pct'
+    ? records.filter(r => !r.deleted_at && r.day < refDay && r.percent !== null).sort((a, b) => a.day.localeCompare(b.day))
+    : records.filter(r => !r.deleted_at && r.day < refDay && r.amount != null).sort((a, b) => a.day.localeCompare(b.day));
+  const lastEarlier = earlier.at(-1);
+  const prior = lastEarlier
+    ? { value: view.mode === 'pct' ? lastEarlier.percent! : lastEarlier.amount!, dayCount: earlier.length + 1 }
+    : null;
+  return formatRecordMeta(view, prior, now);
 }

@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { amountText, canEndHere, chipTap, endedPart, chipText, cleanGoal, hasTimer, periodNote, quickOf, ringResult, ringTap, setAmount, shapeOf,
-  stepOf, timerAdds, timerText, unitKind, type RecordView } from './record-kind';
+import { amountText, canEndHere, chipTap, endedPart, chipText, cleanGoal, formatRecordMeta, hasTimer, periodNote, quickOf, recordRingLabel, ringResult, ringTap, setAmount, shapeOf,
+  stepOf, taskRecordMeta, timerAdds, timerText, unitKind, type RecordView } from './record-kind';
+import type { TuDayRecord } from '../model/types';
 
 const water: RecordView = { mode: 'goal', goal: { target: 8, unit: '잔' }, amount: 3, period: 'day', done: false };
 const walk: RecordView = { mode: 'goal', goal: { target: 30, unit: '분' }, amount: 10, period: 'day', done: false };
@@ -85,4 +86,56 @@ test('endedPart: one answer for the chip, the title and 자세히 (Codex int-g r
   assert.equal(endedPart({ ...water, amount: 8, done: true }), false, 'reached');
   assert.equal(endedPart({ ...water, amount: 5, done: false, part: true }), false, 'not ended');
   assert.equal(endedPart({ ...water, mode: 'check', goal: null, amount: 0, done: true, part: true }), false, '체크 has no 여기까지');
+});
+
+test('11/26 polish-b: recordRingLabel & formatRecordMeta / taskRecordMeta for progress, count and time', () => {
+  assert.equal(recordRingLabel({ mode: 'pct', goal: null, amount: 35, period: 'task', done: false }), '진행률 35% 기록');
+  assert.equal(recordRingLabel({ mode: 'goal', goal: { target: 8, unit: '잔' }, amount: 3, period: 'task', done: false }), '3/8잔 기록');
+  assert.equal(recordRingLabel(water), '오늘 3/8잔 기록');
+  assert.equal(recordRingLabel(walk), '오늘 10/30분 기록');
+  assert.equal(recordRingLabel({ mode: 'check', goal: null, amount: 0, period: 'task', done: false }), '끝냄');
+  assert.equal(recordRingLabel({ mode: 'check', goal: null, amount: 0, period: 'task', done: true }), '끝냄 취소');
+
+  // Progress meta: unchanged ("35% · 3일째") vs changed ("20% → 35% · 3일째") vs single day ("35%")
+  const p35: RecordView = { mode: 'pct', goal: null, amount: 35, period: 'task', done: false };
+  assert.equal(formatRecordMeta(p35), '35%');
+  assert.equal(formatRecordMeta(p35, { value: 35, dayCount: 3 }), '35% · 3일째');
+  assert.equal(formatRecordMeta(p35, { value: 20, dayCount: 3 }), '20% → 35% · 3일째');
+  assert.equal(formatRecordMeta({ ...p35, done: true, part: true }), '35% · 여기까지');
+
+  // Count and time goals follow the same short pattern
+  assert.equal(formatRecordMeta({ ...water, period: 'task' }), '3/8잔');
+  assert.equal(formatRecordMeta({ ...water, period: 'task' }, { value: 2, dayCount: 2 }), '2잔 → 3/8잔 · 2일째');
+  assert.equal(formatRecordMeta({ ...water, period: 'task' }, { value: 3, dayCount: 2 }), '3/8잔 · 2일째');
+  assert.equal(formatRecordMeta({ ...walk, period: 'task' }), '10/30분');
+  assert.equal(formatRecordMeta({ ...walk, period: 'task', timerStartedAt: 0 }, null, 125_000), '10/30분 · ▶ 2:05');
+  assert.equal(formatRecordMeta({ ...walk, period: 'task', amount: 0, timerStartedAt: 0 }, null, 125_000), '▶ 2:05');
+
+  // taskRecordMeta reads task + day records end to end
+  const mkRec = (day: string, over: Partial<TuDayRecord>): TuDayRecord => ({
+    task_id: 't1', day, percent: null, amount: null, started_at: null, done_kind: null, moved_to: null,
+    deleted_at: null, seq: 1, created_at: day + 'T00:00:00Z', updated_at: day + 'T00:00:00Z', ...over,
+  });
+  const unchangedRecords = [mkRec('2026-11-24', { percent: 15 }), mkRec('2026-11-25', { percent: 35 })];
+  const changedRecords = [mkRec('2026-11-24', { percent: 10 }), mkRec('2026-11-25', { percent: 20 })];
+  assert.equal(
+    taskRecordMeta({ status: 'open', percent: 35, do_date: '2026-11-26', own_values: { goal: { target: 100, unit: '%' } } }, unchangedRecords, '2026-11-26'),
+    '35% · 3일째',
+  );
+  assert.equal(
+    taskRecordMeta({ status: 'open', percent: 35, do_date: '2026-11-26', own_values: { goal: { target: 100, unit: '%' } } }, changedRecords, '2026-11-26'),
+    '20% → 35% · 3일째',
+  );
+  assert.equal(
+    taskRecordMeta({ status: 'open', percent: 0, do_date: '2026-11-26', own_values: { goal: { target: 8, unit: '잔' } } }, [mkRec('2026-11-26', { amount: 3 })], '2026-11-26'),
+    '3/8잔',
+  );
+  assert.equal(
+    taskRecordMeta({ status: 'open', percent: 0, do_date: '2026-11-26', own_values: { goal: { target: 30, unit: '분' } } }, [mkRec('2026-11-26', { amount: 10 })], '2026-11-26'),
+    '10/30분',
+  );
+  assert.equal(
+    taskRecordMeta({ status: 'open', percent: 0, do_date: '2026-11-26', own_values: null }, [], '2026-11-26'),
+    null,
+  );
 });

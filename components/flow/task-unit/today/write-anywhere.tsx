@@ -67,7 +67,7 @@ function rowsOf(day: Element): Row[] {
     if (!field || field.dataset.tuBlank === 'true' || !el.getClientRects().length) continue;
     const g = glyphBox(field), r = el.getBoundingClientRect();
     let inkTop = g.top + 4, inkBottom = g.bottom - 4;
-    for (const part of el.querySelectorAll('[data-record-chip], textarea[aria-label="메모"]')) {
+    for (const part of el.querySelectorAll('[data-record-chip], [data-v4-time-above], textarea[aria-label="메모"]')) {
       const p = part.getBoundingClientRect();
       if (p.height) { inkTop = Math.min(inkTop, p.top); inkBottom = Math.max(inkBottom, p.bottom); }
     }

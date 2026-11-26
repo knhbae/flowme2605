@@ -102,16 +102,18 @@
 .month b { font-size: 13px; font-weight: 700; color: var(--v4-ink2); }
 .month i { flex: 1; height: 1px; background: var(--v4-line); }
 
-/* lines: no hairlines, 46px rows, 22px circles, a light ··· with a 44px target */
-.root :global([data-v4-box] [data-tu-place]) > div, .section :global([data-tu-place]) > div { padding-inline: 8px 2px; }
-.section :global([data-tu-line]) > div:first-child { grid-template-columns: 38px minmax(0,1fr) max-content 44px; column-gap: 0; }
+/* lines: no hairlines, 46px rows, 44px left circle/ring hit target, 22px circles, a light ··· with a 44px target */
+.root :global([data-v4-box] [data-tu-place]) > div, .section :global([data-tu-place]) > div { padding-inline: 5px 2px; }
+.section :global([data-tu-line]) > div:first-child { grid-template-columns: 44px minmax(0,1fr) max-content 44px; column-gap: 0; }
 .section :global([data-tu-line] textarea) { font-size: 16px; line-height: 22px; padding-block: 12px; min-height: 46px; }
 .section :global([data-tu-line] textarea::placeholder) { color: var(--v4-ink3); }
-.section :global([data-tu-line] button[aria-label="끝냄"]), .section :global([data-tu-line] button[aria-label="끝냄 취소"]) { min-height: 46px; }
+.section :global([data-tu-line] button[aria-label="끝냄"]), .section :global([data-tu-line] button[aria-label="끝냄 취소"]) { width: 44px; min-width: 44px; min-height: 46px; }
 .section :global([data-tu-line] button[aria-label="끝냄"] span),
 .section :global([data-tu-line] button[aria-label="끝냄 취소"] span) { width: 22px; height: 22px; border: 2px solid var(--v4-cbb); }
 .section :global([data-tu-line] button[aria-pressed="true"] span) { background: var(--v4-acc); border-color: var(--v4-acc); color: var(--v4-onacc); }
-.section :global([data-tu-line] button[aria-pressed="true"] + textarea) { color: var(--v4-ink3); }
+.section :global([data-tu-line] button[aria-pressed="true"] + textarea),
+.section :global([data-tu-line] [data-v4-done] textarea) { color: var(--v4-ink3); }
+.section :global([data-tu-line] textarea[aria-label="메모"]) { margin-inline-start: 44px; width: calc(100% - 54px); }
 .section :global([data-tu-line] [data-tu-handle]) { width: 44px; min-height: 46px; color: var(--v4-more); font-size: 18px; }
 /* "+ 할 일 쓰기": the write line shows a faint + in the circle column. */
 .section :global([data-tu-line]:has(textarea[data-tu-blank="true"]) button[aria-label="끝냄"]) { opacity: 1; }
@@ -240,7 +242,7 @@
 .dueh { padding: 8px 14px 0; font-size: 12.5px; font-weight: 700; color: var(--v4-late); }
 .dueg :global(section) { padding: 0; border: 0; }
 .dueg :global([data-tu-place]) > div { padding-inline: 0 2px; }
-.dueg :global([data-tu-line]) > div:first-child { grid-template-columns: 38px minmax(0,1fr) max-content 44px; }
+.dueg :global([data-tu-line]) > div:first-child { grid-template-columns: 44px minmax(0,1fr) max-content 44px; }
 .dueg :global([data-tu-line] textarea) { font-size: 16px; line-height: 22px; padding-block: 12px; min-height: 46px; }
 .dueg :global([data-tu-line] [data-tu-handle]) { width: 44px; min-height: 46px; color: var(--v4-more); }
 /* past view: progress, day memos and moved/late traces */
@@ -253,7 +255,7 @@
 .root .dbar { flex-wrap: wrap; }
 .root .dbar > button { flex: 0 1 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .root .dbar > .dok { flex: none; }
-.dueg :global([data-tu-line] button[aria-label="끝냄"]), .dueg :global([data-tu-line] button[aria-label="끝냄 취소"]) { min-height: 46px; }
+.dueg :global([data-tu-line] button[aria-label="끝냄"]), .dueg :global([data-tu-line] button[aria-label="끝냄 취소"]) { width: 44px; min-width: 44px; min-height: 46px; }
 .dueg :global([data-tu-line] button[aria-label="끝냄"] span), .dueg :global([data-tu-line] button[aria-label="끝냄 취소"] span) { width: 22px; height: 22px; border: 2px solid var(--v4-cbb); }
 .dueg :global([data-tu-line]) { border: 0; }
 .dueg :global([data-tu-line] ~ div) { font-size: 12.5px; color: var(--v4-late); }
@@ -304,7 +306,10 @@
 /* 6. Due text: darker, at least 4.5:1 in both themes. */
 .dueg :global([data-tu-line] ~ div) { color: var(--v4-due); }
 /* 9. Done tasks: lighter text. */
-.section :global([data-tu-line] button[aria-pressed="true"] + textarea), .dueg :global([data-tu-line] button[aria-pressed="true"] + textarea) { color: var(--v4-donetx); }
+.section :global([data-tu-line] button[aria-pressed="true"] + textarea),
+.dueg :global([data-tu-line] button[aria-pressed="true"] + textarea),
+.section :global([data-tu-line] [data-v4-done] textarea),
+.dueg :global([data-tu-line] [data-v4-done] textarea) { color: var(--v4-donetx); }
 .pastRow[data-status="done"] .pastTitle { color: var(--v4-donetx); }
 /* 10. 밀림 badge. */
 .late { background: var(--v4-latebg2); color: var(--v4-latetx); }
@@ -379,15 +384,24 @@
 .root .bb > button.pri { background: var(--v4-acc); color: var(--v4-onacc); }
 .root .bb > button:disabled { opacity: .45; }
 
-/* ---------- v11 · row status and 자세히 (V11-1/2/3) ---------- */
-/* Row: circle · time (before the title) · title · one status · ···. */
+/* ---------- v11/polish-b · row layout (time above title, left ring entry, single-line meta) ---------- */
+/* Row: 44px circle/ring · full-width [optional muted time above title] · quiet status · 44px ···. */
 .root .main5, .section :global([data-tu-line]) > div.main5:first-child, .dueg :global([data-tu-line]) > div.main5:first-child {
-  grid-template-columns: 38px max-content minmax(0, 1fr) max-content 44px; }
-.tmcol { align-self: start; display: flex; align-items: center; min-height: 46px; }
-.root .tmcol > button { min-height: 0; padding: 0 8px 0 0; background: none; border: 0; font-size: 13px; font-variant-numeric: tabular-nums; color: var(--v4-ink2); white-space: nowrap; }
+  grid-template-columns: 44px minmax(0, 1fr) max-content 44px; }
+.titleCol { display: flex; flex-direction: column; min-width: 0; }
+.titleColTimed { padding-top: 8px; }
+.timeAbove { display: flex; align-items: center; min-height: 16px; line-height: 16px; margin-bottom: 1px; }
+.root .timeAbove > button { min-height: 0; padding: 0; background: none; border: 0; font-size: 12px; line-height: 16px;
+  font-variant-numeric: tabular-nums; color: var(--v4-ink-dim); white-space: nowrap; text-align: start; cursor: pointer; }
+.section :global([data-tu-line]) .titleColTimed textarea,
+.dueg :global([data-tu-line]) .titleColTimed textarea { padding-block: 0 10px; min-height: 32px; }
+.mainTimed > button:first-child,
+.mainTimed :global([data-record-ring]) { margin-top: 10px; }
+.section :global([data-v4-meta-row]),
+.dueg :global([data-v4-meta-row]) { margin: -4px 0 6px 44px; font-size: 12.5px; line-height: 1.35; color: var(--v4-ink2); gap: 4px 10px; }
+.root :global([data-v4-record-meta]) { color: var(--v4-ink2); white-space: nowrap; }
 .root :global([data-tu-line][data-v4-dragging="true"]) { opacity: .45; }
 .root :global([data-v4-drop-target="true"]) { background: var(--v4-accbg) !important; outline: 2px dashed var(--v4-acc); outline-offset: -2px; border-radius: 10px; }
-.tmcol:empty { width: 0; }
 .dueTxt { font-size: 12.5px; color: var(--v4-due); white-space: nowrap; }
 /* Long-press opens 자세히: a line that is not being written does not select its text on a long press. */
 .root :global([data-tu-line] textarea:not(:focus)) { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
@@ -413,7 +427,7 @@
 .dbody { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior-y: contain; padding: 6px 0 112px; }
 .dtitle { padding: 0 6px; }
 .dtitle :global([data-tu-line] textarea) { font-size: 20px; font-weight: 700; line-height: 28px; padding-block: 10px; }
-.dtitle :global([data-tu-line]) > div:first-child { grid-template-columns: 38px max-content minmax(0, 1fr) max-content 44px; }
+.dtitle :global([data-tu-line]) > div:first-child { grid-template-columns: 44px minmax(0, 1fr) max-content 44px; }
 .dsec { margin: 8px 6px 0; padding: 4px 4px; border-radius: var(--v4-box-r); background: var(--v4-field); }
 .root .drow { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 46px; padding: 0 10px; font-size: 15px; color: var(--v4-ink); text-align: start; background: none; }
 .root .drow:disabled { opacity: 1; color: var(--v4-ink); }
@@ -611,7 +625,7 @@
 .root :global([data-v4-folder-empty]) { margin: 8px; padding: 10px 12px; border-radius: 12px; background: var(--v4-field); font-size: 13px; color: var(--v4-ink2); text-align: center; }
 
 /* ---------- D (4th round, 11/23): a folder is a quiet subtitle, not a tinted box ---------- */
-.section :global(section[data-tu-folder]) { margin: 12px 4px 2px -2px; padding: 0; border-radius: 0; background: none; }
+.section :global(section[data-tu-folder]) { margin: 12px 4px 2px 0; padding: 0; border-radius: 0; background: none; }
 .section :global(section[data-tu-folder] [data-tu-folder-target]) { min-height: 36px; padding-inline: 10px 0; }
 .section :global(section[data-tu-folder] h3) { font-size: 13px; font-weight: 600; color: var(--v4-ink2); }
 .section :global(section[data-tu-folder] h3)::before { width: 16px; height: 14px; background: var(--v4-ink3); }
@@ -671,12 +685,14 @@
 .todayDivider { height: 1px; margin: 0 16px; background: var(--v4-line); }
 .futureRow { display: contents; }
 .root .futureSection :global([data-tu-line] textarea) { color: var(--v4-ink2); padding-block: 10px; min-height: 42px; }
+.root .futureSection :global([data-tu-line]) .titleColTimed { padding-top: 6px; }
+.root .futureSection :global([data-tu-line]) .titleColTimed textarea { padding-block: 0 8px; min-height: 30px; }
 .root .futureSection :global([data-tu-line] textarea:focus) { color: var(--v4-ink); }
-.root .futureSection :global([data-tu-line] button[aria-pressed="true"] + textarea) { color: var(--v4-donetx); }
+.root .futureSection :global([data-tu-line] button[aria-pressed="true"] + textarea),
+.root .futureSection :global([data-tu-line] [data-v4-done] textarea) { color: var(--v4-donetx); }
 .root .futureSection :global([data-tu-line] button[aria-label="끝냄"]),
 .root .futureSection :global([data-tu-line] button[aria-label="끝냄 취소"]),
-.root .futureSection :global([data-tu-line] [data-tu-handle]),
-.root .futureSection .tmcol { min-height: 42px; }
+.root .futureSection :global([data-tu-line] [data-tu-handle]) { min-height: 42px; }
 .dm { font-size: 15px; font-weight: 700; color: var(--v4-ink2); }
 /* Tablet/PC empty day row (unchanged). */
 .root .empRow { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 0 16px; border-block-end: 1px dashed var(--v4-line);
