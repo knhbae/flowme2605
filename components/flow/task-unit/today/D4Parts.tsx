@@ -172,7 +172,7 @@ export function SideDayList({ store, day, today, lines, repeats, folderTitle, op
     <button type="button" className={d4.sideTitle} onClick={() => openDetail(task.id)}>{task.title || '제목 없음'}</button>
     <button type="button" className={d4.sideMore} aria-label="할 일 메뉴" disabled={store.readOnly} onClick={() => openMenu(task.id)}>⋯</button></div>;
   return <section className={d4.sideDay} aria-label={monthDay(day) + ' 할 일'} data-v4-side-day={day}>
-    <h3 className={d4.sideHead}><span>{monthDay(day)} ({'월화수목금토일'[weekday(day) - 1]})</span><span className={d4.meta}>{open ? open + '개' : ''}</span></h3>
+    <h3 className={d4.sideHead}><span>{monthDay(day)} ({'월화수목금토일'[weekday(day) - 1]})</span><span className={d4.meta}>{open ? String(open) : ''}</span></h3>
     {!lines.length && !repeats && <p className={d4.sideEmpty}>예정 없음 · 위 + 할 일로 이 날에 쓸 수 있어요</p>}
     {ordered.map(([k, ls]) => <div key={k ?? 'none'}>{k && <div className={d4.sideFolder}>{folderTitle(k) ?? ''}</div>}{ls.map(row)}</div>)}
     {repeats}

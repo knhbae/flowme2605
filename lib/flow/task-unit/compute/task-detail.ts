@@ -1,5 +1,7 @@
 // today-v4 preview (v11 priority 3): the task row's one status, the 100% question, 자세히 rows, and
 // the menu's "다른 날 이어 하기" eligibility check (the sheet and trace compute live in continue-day.ts, lazy-loaded).
+import { newOpId } from '../model/ids';
+import type { TuSetOp } from '../model/ops';
 import { readGoal } from '../model/task-extra';
 import type { TuDayRecord, TuTask } from '../model/types';
 
@@ -48,4 +50,25 @@ export function followToday(viewDay: string, previousToday: string, today: strin
 /** V12-3: a task dated on a day before today: its date changes only in 밀린 일 (자세히 locks 언제, ⋯ shows a note). */
 export function pastDated(row: { do_unit: string; do_date: string | null }, today: string): boolean {
   return row.do_unit === 'day' && !!row.do_date && row.do_date < today;
+}
+
+/** Past-dated open tasks lock 언제 in 자세히 (changed in 밀린 일); done tasks stay date-editable (e.g. from folder history). */
+export function whenLockedInDetail(row: { do_unit: string; do_date: string | null; status?: string }, today: string): boolean {
+  return row.status !== 'done' && pastDated(row, today);
+}
+
+/**
+ * Uncheck/revive command for a done task (`task.set`, group `done`) carrying the observed task `seq` as `base`,
+ * so version and kept-other rules apply identically to the today list.
+ */
+export function buildUncheckTaskOp(row: Pick<TuTask, 'id' | 'seq'>, at = Date.now()): TuSetOp {
+  return {
+    kind: 'task.set',
+    group: 'done',
+    id: row.id,
+    opId: newOpId(),
+    at,
+    base: row.seq,
+    value: { status: 'open', percent: 0, done_on: null },
+  };
 }

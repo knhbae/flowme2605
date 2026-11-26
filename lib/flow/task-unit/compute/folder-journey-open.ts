@@ -90,7 +90,27 @@ export function folderNextItems(
   return { items, remainingCount: openTasks.length };
 }
 
-export type HistoryDoneItem = { id: string; title: string; kind: 'task' | 'repeat' };
+export type HistoryDoneItem = {
+  id: string;
+  title: string;
+  kind: 'task' | 'repeat';
+  repeatId?: string;
+  day?: string;
+};
+export type HistoryDoneTarget =
+  | { kind: 'task'; id: string }
+  | { kind: 'repeat'; repeatId: string; day: string };
+
+/** Resolve a done item in "지금까지 한 것" to the 자세히 / 반복 자세히 target it opens. */
+export function historyDoneTarget(item: HistoryDoneItem): HistoryDoneTarget | null {
+  if (item.kind === 'repeat') {
+    const sep = item.id.indexOf('|');
+    const repeatId = item.repeatId ?? (sep >= 0 ? item.id.slice(0, sep) : '');
+    const day = item.day ?? (sep >= 0 ? item.id.slice(sep + 1) : '');
+    return repeatId && day ? { kind: 'repeat', repeatId, day } : null;
+  }
+  return item.id ? { kind: 'task', id: item.id } : null;
+}
 export type HistoryChangeItem = {
   id: string;
   kind: 'added' | 'moved' | 'removed';
@@ -191,7 +211,7 @@ export function folderHistory(input: {
     if (!rep) continue;
     const title = o.title_snapshot || rep.title;
     if (o.status === 'done') {
-      pushDone(o.day, { id: `${o.repeat_id}|${o.day}`, title, kind: 'repeat' });
+      pushDone(o.day, { id: `${o.repeat_id}|${o.day}`, title, kind: 'repeat', repeatId: o.repeat_id, day: o.day });
     } else if (o.status === 'skipped') {
       const b = ensureChange(o.day);
       b.removed++;

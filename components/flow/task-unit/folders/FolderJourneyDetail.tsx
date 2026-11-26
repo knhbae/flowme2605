@@ -11,6 +11,8 @@ import {
   flowSinceSaved,
   folderHistory,
   folderNextItems,
+  historyDoneTarget,
+  type HistoryDoneItem,
   type OpenNextItem,
 } from '../../../../lib/flow/task-unit/compute/folder-journey-open';
 import { doneText, slashDay } from '../../../../lib/flow/task-unit/compute/today-d4';
@@ -20,9 +22,10 @@ import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import { keyBetween } from '../../../../lib/flow/task-unit/model/sort-key';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuFolder, TuTask } from '../../../../lib/flow/task-unit/model/types';
+import { useOptionalTaskActions } from '../actions/TaskActions';
 import type { FlowAccess } from '../flows/FlowContext';
 import { pickDraft } from '../flows/FlowManager';
-import { snack } from '../today/preview-context';
+import { openRepeatDetail, snack, type RepeatDetailTarget } from '../today/preview-context';
 import {
   FolderJourneyFlowSheet,
   FolderJourneyReuseSheet,
@@ -46,6 +49,9 @@ export function FolderJourneyDetail({
   openFullList,
   flowSheetOpen,
   setFlowSheetOpen,
+  initialOpenDoneDays,
+  onOpenTask,
+  onOpenRepeat,
 }: {
   folder: TuFolder;
   store: TuStore;
@@ -60,7 +66,11 @@ export function FolderJourneyDetail({
   openFullList: () => void;
   flowSheetOpen: boolean;
   setFlowSheetOpen: (open: boolean) => void;
+  initialOpenDoneDays?: readonly string[];
+  onOpenTask?: (id: string) => void;
+  onOpenRepeat?: (target: RepeatDetailTarget) => void;
 }) {
+  const taskActions = useOptionalTaskActions();
   const repeats = useSyncExternalStore(store.subscribe, store.getRepeats, store.getRepeats);
   const occurrences = useSyncExternalStore(store.subscribe, store.getOccurrences, store.getOccurrences);
   const storeTick = useStoreTick(store);
@@ -117,7 +127,7 @@ export function FolderJourneyDetail({
   const [nextEndDate, setNextEndDate] = useState(() => addDays(today, 7));
   const [finishOpen, setFinishOpen] = useState(false);
   const [reuseOpen, setReuseOpen] = useState(false);
-  const [openDoneDays, setOpenDoneDays] = useState<ReadonlySet<string>>(() => new Set());
+  const [openDoneDays, setOpenDoneDays] = useState<ReadonlySet<string>>(() => new Set(initialOpenDoneDays ?? []));
   const [openChangeDays, setOpenChangeDays] = useState<ReadonlySet<string>>(() => new Set());
   const [busy, setBusy] = useState(false);
 
@@ -250,6 +260,16 @@ export function FolderJourneyDetail({
       return next;
     });
   };
+
+  function openHistoryItem(item: HistoryDoneItem) {
+    const target = historyDoneTarget(item);
+    if (!target) return;
+    if (target.kind === 'repeat') {
+      (onOpenRepeat ?? openRepeatDetail)({ repeatId: target.repeatId, day: target.day });
+      return;
+    }
+    (onOpenTask ?? taskActions?.openDetail)?.(target.id);
+  }
 
   const memo = typeof folder.ext.memo === 'string' ? folder.ext.memo : '';
   const overdueDays = card.overdue && card.endDate ? Math.max(1, Math.round(daysBetween(card.endDate, today))) : 0;
@@ -420,22 +440,55 @@ export function FolderJourneyDetail({
           {history.map(entry => {
             if (entry.kind === 'done') {
               const expanded = openDoneDays.has(entry.date);
+              if (entry.items.length === 1) {
+                const only = entry.items[0];
+                return (
+                  <div key={'done:' + entry.date} className={s.ev} data-m="✓" data-journey-history-done={entry.date}>
+                    <em>{entry.dateLabel}</em>
+                    <div style={{ flex: 1, minWidth: 0 }}>
+                      <button
+                        type="button"
+                        className={s.evBody + ' ' + s.evBodyTap}
+                        data-journey-history-item={only.id}
+                        data-journey-history-kind={only.kind}
+                        onClick={() => openHistoryItem(only)}
+                      >
+                        <b>{entry.leadTitle}</b>
+                        <span className={s.evItemChev} aria-hidden="true">›</span>
+                      </button>
+                    </div>
+                  </div>
+                );
+              }
               return (
                 <div key={'done:' + entry.date} className={s.ev} data-m="✓" data-journey-history-done={entry.date}>
                   <em>{entry.dateLabel}</em>
                   <div style={{ flex: 1, minWidth: 0 }}>
                     <button
                       type="button"
-                      className={s.evBody}
-                      aria-expanded={entry.extraCount > 0 ? expanded : undefined}
-                      onClick={() => { if (entry.extraCount > 0) toggleSet(setOpenDoneDays, entry.date); }}
+                      className={s.evBody + ' ' + s.evBodyTap}
+                      aria-expanded={expanded}
+                      onClick={() => toggleSet(setOpenDoneDays, entry.date)}
                     >
-                      <b>{entry.leadTitle}</b>
-                      {entry.extraCount > 0 ? ` 외 ${entry.extraCount}개` : ''}
+                      <span><b>{entry.leadTitle}</b>{` 외 ${entry.extraCount}개`}</span>
+                      <span className={s.evItemChev} aria-hidden="true">{expanded ? '▴' : '▾'}</span>
                     </button>
-                    {expanded && entry.items.length > 1 && (
+                    {expanded && (
                       <ul className={s.evMore}>
-                        {entry.items.map(it => <li key={it.id}>{it.title}</li>)}
+                        {entry.items.map(it => (
+                          <li key={it.id}>
+                            <button
+                              type="button"
+                              className={s.evItem}
+                              data-journey-history-item={it.id}
+                              data-journey-history-kind={it.kind}
+                              onClick={() => openHistoryItem(it)}
+                            >
+                              <span>{it.title}</span>
+                              <span className={s.evItemChev} aria-hidden="true">›</span>
+                            </button>
+                          </li>
+                        ))}
                       </ul>
                     )}
                   </div>

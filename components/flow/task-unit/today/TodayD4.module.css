@@ -97,7 +97,10 @@
 .tomorrowBar { display: flex; align-items: center; gap: 8px; width: calc(100% - 24px); margin: 0 12px; min-height: 48px; padding: 0 4px;
   border-top: 1px solid var(--v4-line); background: none; font-size: 14px; color: var(--v4-ink2); text-align: start; }
 .tomorrowMain { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.repeatHint { display: flex; align-items: center; gap: 6px; padding: 10px 16px 2px; font-size: 12.5px; color: var(--v4-ink3); }
+.repeatHint { display: flex; align-items: center; gap: 6px; height: 44px; min-height: 44px; max-height: 44px; padding: 0 6px 0 16px; font-size: 12.5px; color: var(--v4-ink3); box-sizing: border-box; }
+.repeatHintText { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.repeatHintClose { flex: none; min-width: 44px; min-height: 44px; display: grid; place-items: center; background: none; color: var(--v4-ink3); font-size: 16px; line-height: 1; }
+.repeatHintHidden { visibility: hidden; pointer-events: none; }
 .emptyNote { margin-inline-start: auto; padding-inline-start: 8px; font-size: 13px; font-weight: 400; color: var(--v4-ink3); white-space: nowrap; }
 
 /* ---------- day block: N건 옮기기, today's repeats, "M/D에서 옮김" ---------- */

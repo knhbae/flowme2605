@@ -405,6 +405,48 @@ export function writeOpenBuckets(storage: Pick<Storage, 'setItem'> | undefined, 
     /* Private mode or full storage keeps in-memory state only. */
   }
 }
+/** Repeat notice ("이후 반복은 숨김 · 날짜를 누르면 보여요"): shown until dismissed once or for the first 3 days. */
+export const REPEAT_HINT_KEY = 'flowme:v4:repeat-hint:v1';
+export const REPEAT_HINT_MAX_DAYS = 3;
+export type RepeatHintState = { dismissed: boolean; firstSeen: string | null };
+export function readRepeatHintState(storage: Pick<Storage, 'getItem'> | undefined): RepeatHintState {
+  try {
+    const raw = storage?.getItem(REPEAT_HINT_KEY);
+    if (!raw) return { dismissed: false, firstSeen: null };
+    if (raw === 'dismissed') return { dismissed: true, firstSeen: null };
+    const parsed = JSON.parse(raw) as { dismissed?: unknown; firstSeen?: unknown } | null;
+    if (!parsed || typeof parsed !== 'object') return { dismissed: false, firstSeen: null };
+    const firstSeen = typeof parsed.firstSeen === 'string' && isTuDate(parsed.firstSeen) ? parsed.firstSeen : null;
+    return { dismissed: parsed.dismissed === true, firstSeen };
+  } catch {
+    return { dismissed: false, firstSeen: null };
+  }
+}
+export function shouldShowRepeatHint(state: RepeatHintState, today: string): boolean {
+  if (state.dismissed) return false;
+  if (state.firstSeen && isTuDate(state.firstSeen) && isTuDate(today)) {
+    return today < addDays(state.firstSeen, REPEAT_HINT_MAX_DAYS);
+  }
+  return true;
+}
+export function recordRepeatHintSeen(storage: Pick<Storage, 'getItem' | 'setItem'> | undefined, today: string) {
+  if (!isTuDate(today)) return;
+  try {
+    const cur = readRepeatHintState(storage);
+    if (cur.dismissed || cur.firstSeen) return;
+    storage?.setItem(REPEAT_HINT_KEY, JSON.stringify({ dismissed: false, firstSeen: today }));
+  } catch {
+    /* Private mode or full storage keeps default state only. */
+  }
+}
+export function dismissRepeatHint(storage: Pick<Storage, 'getItem' | 'setItem'> | undefined) {
+  try {
+    const cur = readRepeatHintState(storage);
+    storage?.setItem(REPEAT_HINT_KEY, JSON.stringify({ dismissed: true, firstSeen: cur.firstSeen }));
+  } catch {
+    /* Private mode or full storage keeps in-memory state only. */
+  }
+}
 /** The folded "이번 주 안에 N · 이번 달 안에 N" row above today; hidden (null) when both are 0. */
 export function periodFold(week: number, month: number) {
   if (week <= 0 && month <= 0) return null;

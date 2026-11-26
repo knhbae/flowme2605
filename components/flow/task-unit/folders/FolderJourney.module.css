@@ -186,9 +186,18 @@
 }
 .ev em { font-style: normal; color: var(--v4-ink3); font-size: 0.75rem; width: 2.6rem; flex: none; }
 .evBody { flex: 1; min-width: 0; color: var(--v4-ink2); text-align: left; background: none; border: 0; padding: 0; font: inherit; cursor: pointer; }
+.evBodyTap { display: flex; align-items: center; justify-content: space-between; gap: 6px; width: 100%; min-height: 36px; border-radius: 8px; }
+.evBodyTap:active { background: var(--v4-press); }
 .evBody b { color: var(--v4-ink); font-weight: 600; }
-.evMore { margin: 4px 0 0; padding: 0; list-style: none; color: var(--v4-ink2); font-size: 0.8125rem; }
-.evMore li { padding: 2px 0; }
+.evMore { margin: 2px 0 0; padding: 0; list-style: none; color: var(--v4-ink2); font-size: 0.875rem; }
+.evMore li { padding: 0; }
+.evItem {
+  display: flex; align-items: center; justify-content: space-between; gap: 6px; width: 100%;
+  min-height: 44px; padding: 4px 6px; border: 0; border-radius: 8px; background: none;
+  color: var(--v4-ink); font: inherit; text-align: left; cursor: pointer;
+}
+.evItem:active { background: var(--v4-press); }
+.evItemChev { flex: none; color: var(--v4-ink3); }
 .grp {
   display: flex; justify-content: space-between; align-items: center; width: 100%;
   min-height: 40px; font-size: 0.875rem; color: var(--v4-ink3); border-radius: 10px;

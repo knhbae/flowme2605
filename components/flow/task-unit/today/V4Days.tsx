@@ -7,8 +7,9 @@ import { blockKey, type TuDayBlock } from '../../../../lib/flow/task-unit/comput
 import { getBlock, monthOf, periodStart, rootCount, todayPeriodLabel, type PeriodUnit, type TaskBlocks } from '../../../../lib/flow/task-unit/compute/workspace';
 import {
   activePhoneBucketMonth, aheadThroughNextMonth, bucketLabel, bucketMonthFoldCount, bucketOpenCount,
-  emptyBucketGroupLabel, emptyDayLabel, emptyRunLabel, groupEmptyBuckets, periodFold, periodRangeLabel,
-  phoneDateHeadLabel, planV4Rows, readOpenBuckets, writeOpenBuckets, type V4Bucket, type V4Row,
+  dismissRepeatHint, emptyBucketGroupLabel, emptyDayLabel, emptyRunLabel, groupEmptyBuckets, periodFold, periodRangeLabel,
+  phoneDateHeadLabel, planV4Rows, readOpenBuckets, readRepeatHintState, recordRepeatHintSeen, shouldShowRepeatHint,
+  writeOpenBuckets, type V4Bucket, type V4Row,
 } from '../../../../lib/flow/task-unit/compute/today-v4';
 import { repeatOnDList, tomorrowBar } from '../../../../lib/flow/task-unit/compute/today-d4';
 import d4 from './TodayD4.module.css';
@@ -85,6 +86,8 @@ type Props = {
   initialExpandedEmpty?: readonly string[];
   /** Initial chosen date being written (sim finding 8) for tests. */
   initialChosenDay?: string | null;
+  /** Optional storage override for repeat-notice dismissal tests. */
+  repeatHintStorage?: Pick<Storage, 'getItem' | 'setItem'>;
 };
 const openRoots = (block: TuDayBlock) => block.unfiled.filter(l => !l.depth && l.task.status === 'open').length +
   block.folders.reduce((n, g) => n + g.lines.filter(l => !l.depth && l.task.status === 'open').length, 0);
@@ -172,6 +175,7 @@ export function V4Days({
   remainingToday, dayOptions, pinned, control, due, temp, dropTemp, openDay,
   phone = true, viewDay, topBucket, headHost, onJumpPast, onOpenPast, onJumpToday,
   initialOpenBuckets, initialCalSheet = null, initialTempKey = null, initialExpandedEmpty, initialChosenDay = null,
+  repeatHintStorage,
 }: Props) {
   // Today and tomorrow are always in the list, even after a jump to a far earlier day.
   const end = requestedEnd < addDays(today, 1) ? addDays(today, 1) : requestedEnd;
@@ -249,6 +253,16 @@ export function V4Days({
     }
     return { tomorrow: tomorrowCount, any };
   }, [repeats, occurrences, today, paused]);
+  // Repeat notice: visible until dismissed once (persisted on this device) or for the first 3 days.
+  // Evaluated once on mount (never changes on scroll); dismissing hides in place without changing list height until next mount/tab open.
+  const hintStorage = repeatHintStorage ?? (typeof localStorage !== 'undefined' ? localStorage : undefined);
+  const [repeatHintAllowed] = useState(() => shouldShowRepeatHint(readRepeatHintState(hintStorage), today));
+  const [repeatHintDismissed, setRepeatHintDismissed] = useState(false);
+  useEffect(() => {
+    if (repeatHintAllowed && laterRepeats.any) recordRepeatHintSeen(hintStorage, today);
+    // Record first-seen day once per mount when shown; never triggers a height change.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [repeatHintAllowed, laterRepeats.any]);
   // ---- One writing lock for the whole list (QA2 principle A) ----
   // The list's structure (which rows exist, their keys and order, which day is today, the folded row and its buckets
   // and due rows) is computed here as one layout. While any line in the list has focus or an IME composition
@@ -381,10 +395,21 @@ export function V4Days({
     markJump(view);
     view.scrollTo({ top: view.scrollTop + rowRect(row).top - view.getBoundingClientRect().top, behavior: 'smooth' });
   }
+  function renderRepeatHint() {
+    if (!repeatHintAllowed || !laterRepeats.any) return null;
+    return <div key="repeat-hint" data-v4-row="repeat-hint"
+      data-v4-repeat-hint={repeatHintDismissed ? 'dismissed' : 'visible'}
+      aria-hidden={repeatHintDismissed || undefined}
+      className={d4.repeatHint + (repeatHintDismissed ? ' ' + d4.repeatHintHidden : '')}>
+      <span aria-hidden="true">↻</span>
+      <span className={d4.repeatHintText}>이후 반복은 숨김 · 날짜를 누르면 보여요</span>
+      <button type="button" className={d4.repeatHintClose} data-v4-repeat-hint-close="" aria-label="반복 안내 닫기"
+        tabIndex={repeatHintDismissed ? -1 : undefined} disabled={repeatHintDismissed}
+        onClick={() => { dismissRepeatHint(hintStorage); setRepeatHintDismissed(true); }}>×</button>
+    </div>;
+  }
   function tomorrowRow() {
-    if (phone) {
-      return laterRepeats.any ? <div key="repeat-hint" data-v4-row="repeat-hint" className={d4.repeatHint}><span aria-hidden="true">↻</span>이후 반복은 숨김 · 날짜를 누르면 보여요</div> : null;
-    }
+    if (phone) return renderRepeatHint();
     const tomorrow = addDays(L.today, 1), tb = getBlock(blocks, 'day', tomorrow);
     const titles = tb.unfiled.concat(tb.folders.flatMap(g => g.lines)).filter(l => !l.depth && l.task.status === 'open').map(l => l.task.title.trim() || '제목 없음');
     let later = 0;
@@ -397,7 +422,7 @@ export function V4Days({
       <button type="button" data-v4-row="tomorrow-bar" className={d4.tomorrowBar} data-v4-tomorrow={bar.action}
         onClick={() => bar.action === 'day' ? openDay?.(tomorrow) : goTomorrow()}>
         <span className={d4.tomorrowMain}>{bar.label}</span>{bar.sub && <span className={d4.meta}>{bar.sub}</span>}</button>
-      {laterRepeats.any && <div data-v4-row="repeat-hint" className={d4.repeatHint}><span aria-hidden="true">↻</span>이후 반복은 숨김 · 날짜를 누르면 보여요</div>}
+      {renderRepeatHint()}
     </Fragment>;
   }
   function write(key: string, button: HTMLElement | null, also?: () => void) {
@@ -550,19 +575,20 @@ export function V4Days({
   function block(unit: TuUnit, date: string, head: ReactNode, extra: Pick<BlockOptions, 'history' | 'before'> = {}, headClass = v4.dh) {
     const key = blockKey(unit, date);
     const isToday = unit === 'day' && date === L.today;
+    const isFuture = date > L.today;
     const shown = writing === key || liveBlank === key && tailShown.current.has(key), empty = rootCount(getBlock(blocks, unit, date)) === 0 && !repeatRows.all.has(key);
     if (shown) tailShown.current.add(key); else tailShown.current.delete(key);
     // 원하는 줄에 쓰기 v3.3: a day with tasks has no bottom write line (taps between lines write); an empty today starts from
     // its start line; the first-time guide sits under today's head.
     const top = !isToday ? null : empty ? (shown ? null : <StartLine onOpen={button => openHead(key, button)} />)
       : <WriteGuide show writing={typing} gapWrites={gapWrites} />;
-    return <div key={key} className={v4.blockWrap} data-tu-v4-block={key} data-v4-row={(unit === 'day' ? 'day/' : unit + '/') + date} onBlurCapture={e => { if (writing === key) closeIfIdle(key, e.currentTarget); }}>
+    return <div key={key} className={v4.blockWrap + (isFuture ? ' ' + v4.futureRow : '')} data-tu-v4-block={key} data-v4-row={(unit === 'day' ? 'day/' : unit + '/') + date} data-v4-future={isFuture ? '' : undefined} onBlurCapture={e => { if (writing === key) closeIfIdle(key, e.currentTarget); }}>
       {render(getBlock(blocks, unit, date), {
         ...extra, before: top ? <>{extra.before}{top}</> : extra.before,
         heading: unit === 'day' ? undefined : todayPeriodLabel(unit as PeriodUnit, date, L.today), showGroupMove: unit === 'day',
         showBlank: shown && writeFolder?.key !== key,
         v4: { head: phone && isToday ? null : head, headClass: headClass + (isToday ? ' ' + v4.today : ''), hideHead: phone && isToday, onHead: e => openHead(key, e.currentTarget), writeFolder: writeFolder?.key === key ? writeFolder.folder : null,
-          foldDone: unit === 'day', hideDone: unit === 'day', foldClass: v4.donef, sectionClass: v4.section + (isToday && !phone ? ' ' + d4.todayArea : '') },
+          foldDone: unit === 'day', hideDone: unit === 'day', foldClass: v4.donef, sectionClass: v4.section + (isToday && !phone ? ' ' + d4.todayArea : '') + (isFuture ? ' ' + v4.futureSection : '') },
       })}
     </div>;
   }
@@ -634,7 +660,7 @@ export function V4Days({
     const done = isToday && !remainingToday && getBlock(blocks, 'day', date).unfiled.concat(getBlock(blocks, 'day', date).folders.flatMap(g => g.lines)).some(l => !l.depth && l.task.status === 'done');
     const head = key === tempKey && !open && rootCount(getBlock(blocks, 'day', date)) === 0
       ? <>{dayHead(tag, '')}<span className={v4.tmpn} data-v4-temp="">쓰지 않고 다른 곳을 누르면 사라집니다</span></>
-      : dayHead(tag, isToday ? (done ? '다 끝냄' : '남은 일 ' + remainingToday + '개') : open ? open + '개' : '');
+      : dayHead(tag, isToday ? (done ? '다 끝냄' : remainingToday ? String(remainingToday) : '') : open ? String(open) : '');
     return block('day', date, head, dayOptions(date));
   }
   function foldRow() {
@@ -653,15 +679,15 @@ export function V4Days({
     if (!foldOpen && !busy && !writingFold) {
       if (phone) {
         const countBadge = fold.week > 0 && fold.month === 0 && !fold.done
-          ? fold.week + ' ›'
+          ? fold.week + ' ▾'
           : fold.week === 0 && fold.month > 0 && !fold.done
-            ? fold.month + ' ›'
-            : '›';
+            ? fold.month + ' ▾'
+            : '▾';
         return <button type="button" key="periods" data-v4-row="periods" data-v4-periods-phone="" className={v4.wkFold} aria-expanded="false" onClick={() => setFoldOpen(true)}>
           {label}<span className={v4.wkMeta} aria-hidden="true">{countBadge}</span></button>;
       }
       return <button type="button" key="periods" data-v4-row="periods" className={v4.perq} aria-expanded="false" onClick={() => setFoldOpen(true)}>
-        {label}<span aria-hidden="true">›</span></button>;
+        {label}<span aria-hidden="true">▾</span></button>;
     }
     const bucket = (key: string) => { const unit = key.slice(0, key.indexOf('/')) as PeriodUnit, date = key.slice(key.indexOf('/') + 1);
       return block(unit, date, <><span className={v4.lb}>{todayPeriodLabel(unit, date, L.today)}</span><span className={v4.rg}>· {periodRangeLabel(unit, date)}</span></>, {}, v4.gl); };
@@ -689,20 +715,26 @@ export function V4Days({
   const phoneTop = phone ? <div className={v4.phoneTop} data-v4-phone-top="">
     <button type="button" className={v4.phoneDateHead} data-v4-date-head=""
       onClick={() => setCalSheet({ mode: 'jump', initial: activeChosenDay ?? viewDay ?? L.today })}>
-      <span aria-hidden="true">📅</span><b>{phoneDateHeadLabel(L.today, viewDay, topBucket, activeChosenDay)}</b></button>
-    <button type="button" className={v4.phoneTopLink + ' ' + v4.phoneTopPast}
-      data-v4-past-btn={inBucketView ? undefined : ''}
-      data-v4-today-btn={inBucketView ? '' : undefined}
-      onClick={inBucketView ? onJumpToday : onOpenPast}>{inBucketView ? '오늘로' : '‹ 지난 날'}</button>
-    <span className={v4.aheadSlot} data-v4-ahead-row={showAhead ? 'visible' : 'hidden'}>
-      <button type="button"
-        className={[v4.phoneTopLink, v4.aheadBtn, !showAhead && v4.aheadBtnHidden].filter(Boolean).join(' ')}
-        data-v4-ahead={showAhead ? '' : undefined}
-        data-v4-ahead-hidden={showAhead ? undefined : 'true'}
-        aria-hidden={showAhead ? undefined : 'true'}
-        tabIndex={showAhead ? undefined : -1}
-        disabled={!showAhead}
-        onClick={showAhead ? scrollToBuckets : undefined}>{showAhead ? `다음 달까지 ${aheadCount} ›` : '\u00a0'}</button></span>
+      <svg className={v4.phoneCalIcon} viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" data-v4-cal-icon="">
+        <rect x="4" y="5" width="16" height="15" rx="2.5" />
+        <path d="M8 3v4M16 3v4M4 10h16" />
+      </svg>
+      <b>{phoneDateHeadLabel(L.today, viewDay, topBucket, activeChosenDay)}</b></button>
+    <div className={v4.phoneTopRight}>
+      <span className={v4.aheadSlot} data-v4-ahead-row={showAhead ? 'visible' : 'hidden'}>
+        <button type="button"
+          className={[v4.phoneTopLink, v4.aheadBtn, !showAhead && v4.aheadBtnHidden].filter(Boolean).join(' ')}
+          data-v4-ahead={showAhead ? '' : undefined}
+          data-v4-ahead-hidden={showAhead ? undefined : 'true'}
+          aria-hidden={showAhead ? undefined : 'true'}
+          tabIndex={showAhead ? undefined : -1}
+          disabled={!showAhead}
+          onClick={showAhead ? scrollToBuckets : undefined}>{showAhead ? `다음 달까지 ${aheadCount} ›` : '\u00a0'}</button></span>
+      <button type="button" className={v4.phoneTopLink + ' ' + v4.phoneTopPast}
+        data-v4-past-btn={inBucketView ? undefined : ''}
+        data-v4-today-btn={inBucketView ? '' : undefined}
+        onClick={inBucketView ? onJumpToday : onOpenPast}>{inBucketView ? '오늘로' : '‹ 지난 날'}</button>
+    </div>
   </div> : null;
 
   const displayRows = phone
@@ -815,7 +847,7 @@ export function V4Days({
                 onClick={() => setBucketOpen(row.month, !isOpen)}>
                 <b>{label}</b>
                 {hasAbove && <span className={v4.bucketAbove} data-v4-bucket-above="">위에 {aboveCount || 1}개 ↑</span>}
-                <span className={v4.bucketPhoneCount}>{count > 0 ? count + '개 ' : ''}{isOpen ? '▴' : '›'}</span>
+                <span className={v4.bucketPhoneCount}>{count > 0 ? count + ' ' : ''}{isOpen ? '▴' : '▾'}</span>
               </button>
             )}
             {isOpen && <div className={v4.bucketBody} data-v4-bucket-body={row.month}>
@@ -843,7 +875,7 @@ export function V4Days({
             <b>{label}</b>
             {!hasAny && !isOpen
               ? <span className={v4.bucketEmptyHint}> · 비어 있음</span>
-              : <span className={v4.bucketCount}>{count > 0 ? count + '개 ' : ''}{isOpen ? '▴' : '›'}</span>}
+              : <span className={v4.bucketCount}>{count > 0 ? count + ' ' : ''}{isOpen ? '▴' : '▾'}</span>}
           </button>
           <button type="button" className={v4.bucketPick} data-v4-bucket-pick={row.month}
             aria-label={label + ' 날짜 고르기'}
@@ -875,7 +907,7 @@ export function V4Days({
     if (row.kind === 'period') {
       const count = periodOpen(row.unit, row.date);
       return block(row.unit, row.date, <><span className={v4.lb}>{todayPeriodLabel(row.unit, row.date, L.today)}</span>
-        <span className={v4.rg}>· {periodRangeLabel(row.unit, row.date)}</span><span className={v4.meta}>{count ? count + '개' : ''}</span></>);
+        <span className={v4.rg}>· {periodRangeLabel(row.unit, row.date)}</span><span className={v4.meta}>{count ? String(count) : ''}</span></>);
     }
     const { date } = row;
     const isToday = date === L.today;

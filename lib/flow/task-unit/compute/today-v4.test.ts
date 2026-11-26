@@ -3,11 +3,12 @@ import assert from 'node:assert/strict';
 import { addDays } from './dates';
 import {
   activePhoneBucketMonth, aheadThroughNextMonth, archiveLineContext, BUCKET_SCROLL_MARGIN_TOP, bucketLabel, bucketMonthFoldCount,
-  bucketOpenCount, dateFromHeader, emptyBucketGroupLabel, emptyDayLabel, emptyRunLabel, groupEmptyBuckets, isBucketEmpty, isTaskLine,
+  bucketOpenCount, dateFromHeader, dismissRepeatHint, emptyBucketGroupLabel, emptyDayLabel, emptyRunLabel, groupEmptyBuckets, isBucketEmpty, isTaskLine,
   existingTask, inBatches, recommendedSaves, reviewBundles, pastDayMeta, periodFold, pastDoneCount, pastPage, PHONE_TOP_ROW_HEIGHT,
-  phoneDateHeadLabel, isSimilarTitle, lineTitle, periodRangeLabel, planV4Rows, readOpenBuckets, repeatOnTodayList,
+  phoneDateHeadLabel, isSimilarTitle, lineTitle, periodRangeLabel, planV4Rows, readOpenBuckets, readRepeatHintState, recordRepeatHintSeen,
+  repeatOnTodayList, REPEAT_HINT_KEY, REPEAT_HINT_MAX_DAYS,
   newlyDone, previewFromAnswer, previewFromSettings, recommendReview, settlingLines, rememberedPreview, rememberPreview,
-  shouldFoldDone, similarOpenTask, splitDoneLines, titleKey, writeOpenBuckets,
+  shouldFoldDone, shouldShowRepeatHint, similarOpenTask, splitDoneLines, titleKey, writeOpenBuckets,
   type V4Bucket, type V4Row,
 } from './today-v4';
 import { repeatOnDList } from './today-d4';
@@ -511,4 +512,41 @@ test('Today Tidy v1.3 (B): empty-day folding, today/tomorrow never folding, mont
   const tailGroup = dec1Grouped.find(r => r.kind === 'bucket-group');
   assert.ok(tailGroup && tailGroup.kind === 'bucket-group');
   assert.equal(emptyBucketGroupLabel(tailGroup.buckets, dec1), '1월~3월');
+});
+
+test('A3 반복 안내 표시/숨김: 처음 3일 동안만 보이고, ×로 닫으면 기기 저장소에 유지되며 저장소 오류에도 안전하다', () => {
+  assert.equal(REPEAT_HINT_MAX_DAYS, 3);
+  const mem = new Map<string, string>();
+  const storage = {
+    getItem: (k: string) => mem.get(k) ?? null,
+    setItem: (k: string, v: string) => { mem.set(k, v); },
+  };
+
+  // Fresh device: visible on day 1, records firstSeen
+  assert.equal(shouldShowRepeatHint(readRepeatHintState(storage), '2026-11-26'), true);
+  recordRepeatHintSeen(storage, '2026-11-26');
+  assert.equal(readRepeatHintState(storage).firstSeen, '2026-11-26');
+  assert.equal(shouldShowRepeatHint(readRepeatHintState(storage), '2026-11-26'), true, 'day 1');
+  assert.equal(shouldShowRepeatHint(readRepeatHintState(storage), '2026-11-27'), true, 'day 2');
+  assert.equal(shouldShowRepeatHint(readRepeatHintState(storage), '2026-11-28'), true, 'day 3');
+  assert.equal(shouldShowRepeatHint(readRepeatHintState(storage), '2026-11-29'), false, 'hidden from day 4');
+
+  // Calling recordRepeatHintSeen on a later day never pushes firstSeen forward
+  recordRepeatHintSeen(storage, '2026-11-28');
+  assert.equal(readRepeatHintState(storage).firstSeen, '2026-11-26');
+
+  // Dismissing once persists immediately even on day 1
+  dismissRepeatHint(storage);
+  assert.equal(readRepeatHintState(storage).dismissed, true);
+  assert.equal(shouldShowRepeatHint(readRepeatHintState(storage), '2026-11-26'), false);
+  assert.ok(mem.has(REPEAT_HINT_KEY));
+
+  // Throwing storage never crashes
+  const broken = {
+    getItem: () => { throw new Error('quota'); },
+    setItem: () => { throw new Error('quota'); },
+  };
+  assert.deepEqual(readRepeatHintState(broken), { dismissed: false, firstSeen: null });
+  recordRepeatHintSeen(broken, '2026-11-26');
+  dismissRepeatHint(broken);
 });

@@ -6,8 +6,13 @@ import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { OwnedFlow } from '../../../../lib/flow/task-unit/flow/api';
+import { decide } from '../../../../lib/flow/task-unit/model/conflict';
+import { newTaskId } from '../../../../lib/flow/task-unit/model/ids';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
-import type { TuFolder, TuTask } from '../../../../lib/flow/task-unit/model/types';
+import type { TuFolder, TuOccurrence, TuRepeat, TuTask } from '../../../../lib/flow/task-unit/model/types';
+import { buildUncheckTaskOp, whenLockedInDetail } from '../../../../lib/flow/task-unit/compute/task-detail';
+import { createTuStore } from '../../../../lib/flow/task-unit/store/create-store';
+import { memoryDatabase } from '../../../../lib/flow/task-unit/store/idb';
 
 // Node's static React renderer has no browser stylesheet loader.
 const req = createRequire(__filename);
@@ -24,6 +29,9 @@ const {
   reconcileRemoteDraft,
 } = req('./FolderJourneyParts') as typeof import('./FolderJourneyParts');
 const { FolderDateListShell, finishFolderLineEdit } = req('./FoldersView') as typeof import('./FoldersView');
+const { TaskDetail } = req('../today/TaskDetail') as typeof import('../today/TaskDetail');
+const { TaskActionsProvider } = req('../actions/TaskActions') as typeof import('../actions/TaskActions');
+const { PreviewContext, SNACK_EVENT } = req('../today/preview-context') as typeof import('../today/preview-context');
 
 const TODAY = '2026-11-25';
 
@@ -347,4 +355,297 @@ test('Flow 초안 시트: 다른 기기 저장 감지, 최신 단계 재불러�
   const providerSrc = fs.readFileSync(path.join(__dirname, '../flows/FlowProvider.tsx'), 'utf8');
   assert.ok(!providerSrc.includes('const target=owned??snapshot.current'));
   assert.match(providerSrc, /if\(!owned&&snapshot\.current\?\.flows\.some\([\s\S]*?await load\(\);[\s\S]*?onError\?\.\('stale'\);/);
+});
+
+/** Collect every React element matching a predicate in a rendered element tree. */
+function findElements(
+  node: React.ReactNode,
+  pred: (el: React.ReactElement<Record<string, unknown>>) => boolean,
+  out: React.ReactElement<Record<string, unknown>>[] = [],
+): React.ReactElement<Record<string, unknown>>[] {
+  if (!node || typeof node !== 'object') return out;
+  if (Array.isArray(node)) {
+    for (const child of node) findElements(child, pred, out);
+    return out;
+  }
+  const el = node as React.ReactElement<Record<string, unknown>>;
+  if (pred(el)) out.push(el);
+  if (el.props && 'children' in el.props) findElements(el.props.children as React.ReactNode, pred, out);
+  return out;
+}
+
+/** Run a function component once with minimal React hook stubs so we can inspect & invoke click handlers directly. */
+function renderTreeWithCtx<P>(Comp: (props: P) => React.ReactNode, props: P): React.ReactNode {
+  const internals = (React as unknown as {
+    __CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE?: { H?: unknown };
+  }).__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
+  const prev = internals?.H;
+  const dispatcher = {
+    useState: (init: unknown) => [typeof init === 'function' ? (init as () => unknown)() : init, () => {}],
+    useMemo: (fn: () => unknown) => fn(),
+    useCallback: (fn: unknown) => fn,
+    useRef: (init: unknown) => ({ current: init }),
+    useEffect: () => {},
+    useLayoutEffect: () => {},
+    useContext: (ctx: { _currentValue?: unknown }) => ctx._currentValue,
+    useSyncExternalStore: (_sub: unknown, getSnap: () => unknown) => getSnap(),
+  };
+  if (internals) internals.H = dispatcher;
+  try {
+    return Comp(props);
+  } finally {
+    if (internals) internals.H = prev;
+  }
+}
+
+test('B. 여정판 "지금까지 한 것": 펼친 날의 끝낸 할 일 탭 -> 해당 task로 자세히 열기, 반복 회차 탭 -> 반복 자세히 열기', () => {
+  const folder = mkFolder('f1', '건강');
+  const tasks = [
+    mkTask('task-done-1', 'f1', '아침 스트레칭', { status: 'done', do_date: '2026-11-23', done_on: '2026-11-23', seq: 7 }),
+    mkTask('task-done-2', 'f1', '저녁 산책', { status: 'done', do_date: '2026-11-23', done_on: '2026-11-23', seq: 9 }),
+    mkTask('task-done-single', 'f1', '물병 씻기', { status: 'done', do_date: '2026-11-22', done_on: '2026-11-22', seq: 4 }),
+  ];
+  const repeat: TuRepeat = {
+    id: 'repeat-00000000-0000-4000-8000-000000000001',
+    title: '영양제 먹기',
+    memo: null,
+    folder_id: 'f1',
+    time: null,
+    checklist: [],
+    rule: { freq: 'daily' },
+    start_date: '2026-11-01',
+    ends: { kind: 'none' },
+    notify_off: false,
+    stopped_on: null,
+    prev_repeat_id: null,
+    seq: 2,
+    created_at: '2026-11-01T00:00:00Z',
+    updated_at: '2026-11-01T00:00:00Z',
+    deleted_at: null,
+    delete_batch: null,
+    origin: null,
+    ext: {},
+    groups: {},
+  };
+  const occ: TuOccurrence = {
+    repeat_id: repeat.id,
+    day: '2026-11-23',
+    status: 'done',
+    percent: 100,
+    time: null,
+    done_on: '2026-11-23',
+    title_snapshot: '영양제 먹기',
+    done_item_ids: [],
+    detached_task_id: null,
+    memo: null,
+    ext: {},
+    at_ms: Date.parse('2026-11-23T09:00:00Z'),
+    device_id: 'device-1',
+    seq: 3,
+    created_at: '2026-11-23T09:00:00Z',
+    updated_at: '2026-11-23T09:00:00Z',
+    deleted_at: null,
+  };
+  const store = {
+    ...makeStore([folder], tasks),
+    getRepeats: () => [repeat],
+    getOccurrences: () => [occ],
+  } as unknown as TuStore;
+
+  const openedTasks: string[] = [];
+  const openedRepeats: Array<{ repeatId: string; day: string }> = [];
+
+  const tree = renderTreeWithCtx(FolderJourneyDetail, {
+    folder,
+    store,
+    tasks,
+    today: TODAY,
+    flows: null,
+    sourceLink: null,
+    authorDeleted: false,
+    openFolder: () => {},
+    openFullList: () => {},
+    flowSheetOpen: false,
+    setFlowSheetOpen: () => {},
+    initialOpenDoneDays: ['2026-11-23'],
+    onOpenTask: id => openedTasks.push(id),
+    onOpenRepeat: target => openedRepeats.push(target),
+  });
+
+  const btnByItem = (itemId: string) =>
+    findElements(tree, el => el.type === 'button' && el.props['data-journey-history-item'] === itemId)[0];
+
+  const btn1 = btnByItem('task-done-1');
+  const btn2 = btnByItem('task-done-2');
+  const btnSingle = btnByItem('task-done-single');
+  const btnRep = btnByItem(`${repeat.id}|2026-11-23`);
+  assert.ok(btn1 && btn2 && btnSingle && btnRep, 'all done tasks and repeat occurrence render as tappable buttons');
+
+  (btn1.props.onClick as () => void)();
+  (btn2.props.onClick as () => void)();
+  (btnSingle.props.onClick as () => void)();
+  (btnRep.props.onClick as () => void)();
+
+  assert.deepEqual(openedTasks, ['task-done-1', 'task-done-2', 'task-done-single']);
+  assert.deepEqual(openedRepeats, [{ repeatId: repeat.id, day: '2026-11-23' }]);
+
+  // Past-dated done task opens 자세히 with editable 언제 (not locked) and "끝냄 취소" button
+  assert.equal(whenLockedInDetail({ do_unit: 'day', do_date: '2026-11-23', status: 'done' }, TODAY), false);
+  assert.equal(whenLockedInDetail({ do_unit: 'day', do_date: '2026-11-23', status: 'open' }, TODAY), true);
+
+  const detailHtml = renderToStaticMarkup(
+    React.createElement(
+      PreviewContext.Provider,
+      { value: true },
+      React.createElement(
+        TaskActionsProvider,
+        {
+          store,
+          children: React.createElement(TaskDetail, {
+            store,
+            id: 'task-done-1',
+            today: TODAY,
+            backLabel: '폴더',
+          }),
+        },
+      ),
+    ),
+  );
+  assert.ok(detailHtml.includes('data-v4-uncheck=""') && detailHtml.includes('끝냄 취소'), 'TaskDetail shows 끝냄 취소 for done tasks');
+  assert.ok(!detailHtml.includes('data-v4-when-locked=""'), 'done task date is editable in 자세히');
+});
+
+test('B. 끝냄 취소: 기존 task.set(done) + base 명령 생성, kept-other 규칙, store 적용 및 되돌리기(undo) 검증', async () => {
+  // 1. Command shape and kept-other rule via decide()
+  const now = Date.UTC(2026, 10, 25, 12);
+  const doneRow = mkTask(newTaskId(), 'f1', '끝낸 할 일', {
+    status: 'done',
+    percent: 100,
+    do_date: '2026-11-23',
+    done_on: '2026-11-23',
+    seq: 5,
+    groups: { done: { s: 5, t: now - 1000, d: 'device-1' } },
+  });
+  const op = buildUncheckTaskOp(doneRow, now);
+  assert.equal(op.kind, 'task.set');
+  assert.equal(op.group, 'done');
+  assert.equal(op.id, doneRow.id);
+  assert.equal(op.base, 5, 'carries observed task seq as base');
+  assert.deepEqual(op.value, { status: 'open', percent: 0, done_on: null });
+
+  const applied = decide(doneRow, op, 'device-1', now, null);
+  assert.equal(applied.result, 'applied');
+  assert.equal(applied.row?.status, 'open');
+  assert.equal(applied.row?.done_on, null);
+
+  // Another device wrote done later than base with a newer timestamp -> kept-other
+  const newerOther: TuTask = {
+    ...doneRow,
+    seq: 8,
+    groups: { done: { s: 8, t: now + 5000, d: 'device-2' } },
+  };
+  const kept = decide(newerOther, op, 'device-1', now, null);
+  assert.equal(kept.result, 'kept-other');
+
+  // 2. Real store round-trip: uncheck + undo restores done state
+  const store = await createTuStore({
+    owner: 'synthetic-folder-history-uncheck',
+    database: memoryDatabase({ durable: true }),
+    autoSync: false,
+    now: () => now,
+    open: { exists: true, state: 'moved', epoch: 1, seq: 0, purgeFloor: 0, settings: {}, schemaVersion: 1 },
+    storage: { getItem: () => null, setItem() {}, removeItem() {} },
+    tabs: {},
+  });
+  try {
+    const id = newTaskId();
+    await store.putTask(id, { title: '회의록 정리', sort_key: 'A', do_unit: 'day', do_date: '2026-11-23' });
+    await store.setDone(id, true, '2026-11-23');
+    const before = store.getTask(id)!;
+    assert.equal(before.status, 'done');
+    assert.equal(before.done_on, '2026-11-23');
+
+    const uncheckOp = buildUncheckTaskOp(before, now + 10);
+    assert.equal(uncheckOp.base, before.seq);
+    await store.commitOps([uncheckOp]);
+    const reopened = store.getTask(id)!;
+    assert.equal(reopened.status, 'open');
+    assert.equal(reopened.percent, 0);
+    assert.equal(reopened.done_on, null);
+
+    await store.undo({ firstOpId: uncheckOp.opId });
+    const restored = store.getTask(id)!;
+    assert.equal(restored.status, 'done');
+    assert.equal(restored.percent, 100);
+    assert.equal(restored.done_on, '2026-11-23');
+
+    // Verify clicking TaskDetail's "끝냄 취소" button commits task.set(done) with base, emits undo snackbar, and undo restores done
+    const snacks: Array<{ text: string; undo?: { firstOpId: string } }> = [];
+    const prevWin = (globalThis as { window?: unknown }).window;
+    const prevCE = (globalThis as { CustomEvent?: unknown }).CustomEvent;
+    class FakeCustomEvent<T = unknown> {
+      type: string;
+      detail: T;
+      constructor(type: string, init?: { detail?: T }) {
+        this.type = type;
+        this.detail = init?.detail as T;
+      }
+    }
+    (globalThis as { CustomEvent?: unknown }).CustomEvent = FakeCustomEvent;
+    (globalThis as { window?: unknown }).window = {
+      dispatchEvent: (ev: { type?: string; detail?: { text: string; undo?: { firstOpId: string } } }) => {
+        if (ev.type === SNACK_EVENT && ev.detail) snacks.push(ev.detail);
+      },
+    };
+    const origUseContext = (React as unknown as {
+      __CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE?: { H?: unknown };
+    }).__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
+    try {
+      const fakeActions = {
+        openMenu: () => {}, childOf: null, memoId: null, closeMemo: () => {},
+        removeFolder: async () => false, beginSelect: () => {}, selecting: false, picking: false,
+        selected: new Set<string>(), moveGroup: () => {}, modal: false, detail: id,
+        openDetail: () => {}, closeDetail: () => {}, setPercentFor: () => {},
+        transfer: () => {}, remove: () => {},
+      };
+      const prevH = origUseContext?.H;
+      if (origUseContext) {
+        origUseContext.H = {
+          useState: (init: unknown) => [typeof init === 'function' ? (init as () => unknown)() : init, () => {}],
+          useMemo: (fn: () => unknown) => fn(),
+          useCallback: (fn: unknown) => fn,
+          useRef: (init: unknown) => ({ current: init }),
+          useEffect: () => {},
+          useLayoutEffect: () => {},
+          useContext: () => fakeActions,
+          useSyncExternalStore: (_sub: unknown, getSnap: () => unknown) => getSnap(),
+        };
+      }
+      let detailTree: React.ReactNode;
+      try {
+        detailTree = TaskDetail({ store, id, today: TODAY, backLabel: '폴더' });
+      } finally {
+        if (origUseContext) origUseContext.H = prevH;
+      }
+      const uncheckBtn = findElements(detailTree, el => el.type === 'button' && 'data-v4-uncheck' in el.props)[0];
+      assert.ok(uncheckBtn, 'TaskDetail renders data-v4-uncheck button');
+      (uncheckBtn.props.onClick as () => void)();
+      await new Promise(resolve => setImmediate(resolve));
+      assert.equal(store.getTask(id)?.status, 'open');
+      assert.equal(store.getTask(id)?.done_on, null);
+      assert.equal(snacks.length, 1);
+      assert.ok(snacks[0].text.includes('다시 남은 일로 돌렸어요'));
+      assert.ok(snacks[0].undo?.firstOpId, 'undo snack carries firstOpId');
+      await store.undo(snacks[0].undo);
+      assert.equal(store.getTask(id)?.status, 'done');
+      assert.equal(store.getTask(id)?.done_on, '2026-11-23');
+    } finally {
+      if (prevWin === undefined) delete (globalThis as { window?: unknown }).window;
+      else (globalThis as { window?: unknown }).window = prevWin;
+      if (prevCE === undefined) delete (globalThis as { CustomEvent?: unknown }).CustomEvent;
+      else (globalThis as { CustomEvent?: unknown }).CustomEvent = prevCE;
+    }
+  } finally {
+    store.close();
+  }
 });

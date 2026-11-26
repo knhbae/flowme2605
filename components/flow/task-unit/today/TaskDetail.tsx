@@ -4,19 +4,22 @@
 // MemoBox for the memo, line lists for the title and 하위 할 일, the repeat editor). 장소 · 비용 · 준비물 · 걸리는 시간 are
 // the task's own extra values (task.set group "extra", own_values; owner-approved 2026-11-22).
 import { lazy, Suspense, useCallback, useEffect, useState, useSyncExternalStore } from 'react';
+import { checkCommand } from '../../../../lib/flow/task-unit/actions/commands';
 import { newOpId } from '../../../../lib/flow/task-unit/model/ids';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import type { TuRepeatDraft } from '../../../../lib/flow/task-unit/model/stage3';
-import { pastDated } from '../../../../lib/flow/task-unit/compute/task-detail';
+import { buildUncheckTaskOp, whenLockedInDetail } from '../../../../lib/flow/task-unit/compute/task-detail';
+import { doneText } from '../../../../lib/flow/task-unit/compute/today-d4';
 // 기록 종류 v3: [체크 | 진행률 | 목표], the goal and 기록 바꾸기 (the old slider moved to the record sheet), loaded lazily.
 const RecordDetail = lazy(() => import('./record/RecordSlots').then(m => ({ default: m.RecordDetail })));
-import { openOverdue } from './preview-context';
+import { openOverdue, snack } from './preview-context';
 import { createFromLine, draftFromLine } from '../../../../lib/flow/task-unit/repeat/commands';
 import { useTaskActions } from '../actions/TaskActions';
 import { DateSheet, dayLabel, whenLabel } from '../line/DateSheet';
 import { MemoBox } from '../line/MemoBox';
 import { returnToLine } from '../line/line-return';
+import { recordTask } from '../line/TuLine';
 import { TuLineList } from '../line/TuLineList';
 import { RuleEditor } from '../repeat/RuleEditor';
 import { nextExtra, readExtra, TU_EXTRA_LABELS, TU_EXTRA_LIMIT, type TuExtraKey } from '../../../../lib/flow/task-unit/model/task-extra';
@@ -73,6 +76,27 @@ export function TaskDetail({ store, id, today, backLabel, pane = false }: { stor
     try { setRepeatDraft(draftFromLine(store, id, row.title, { ...place, do_time: row.do_time, due_date: row.due_date, sort_key: row.sort_key })); setError(''); }
     catch (e) { setError(e instanceof Error ? e.message : '반복을 열 수 없습니다.'); }
   };
+  const uncheckDone = async () => {
+    const now = store.getTask(id);
+    if (!now || now.status !== 'done' || store.readOnly) return;
+    setError('');
+    if (recordTask(now)) {
+      try {
+        const mod = await import('./record/RecordSlots');
+        mod.ringTask(store, id);
+      } catch {
+        setError('저장하지 못했습니다. 다시 시도해 주세요.');
+      }
+      return;
+    }
+    try {
+      const ops = checkCommand([buildUncheckTaskOp(now)]);
+      await store.commitOps(ops);
+      snack({ text: doneText(now.title.trim() || '할 일', false), undo: { firstOpId: ops[0].opId } });
+    } catch {
+      setError('저장하지 못했습니다. 다시 시도해 주세요.');
+    }
+  };
   return <section className={cls} aria-label="자세히" data-v4-detail-page="">
     <header className={v4.dhead}>{back}
       <button type="button" className={v4.dmenu} aria-label="복사·옮기기·지우기" aria-expanded={menu} onClick={() => setMenu(!menu)}>⋯</button>
@@ -85,8 +109,15 @@ export function TaskDetail({ store, id, today, backLabel, pane = false }: { stor
     <div className={v4.dbody}>
       {/* The title is edited here as on the list (same line). */}
       <div className={v4.dtitle}><TuLineList store={store} ids={[id]} place={place} onMenu={actions.openMenu} /></div>
+      {row.status === 'done' && <div className={v4.dsec} data-v4-dsec="done">
+        <button type="button" className={v4.drow + ' ' + v4.duncheck} data-v4-uncheck="" disabled={store.readOnly} onClick={() => void uncheckDone()}>
+          <span className={v4.dl}>상태</span>
+          <span className={v4.dval}>끝냄{row.done_on ? ' · ' + dayLabel(row.done_on) : ''}</span>
+          <span className={v4.duncheckBtn}>끝냄 취소</span>
+        </button>
+      </div>}
       <div className={v4.dsec} data-v4-dsec="when">
-        {pastDated(row, today) ? <>
+        {whenLockedInDetail(row, today) ? <>
           <div className={v4.drow} data-v4-when-locked=""><span className={v4.dl}>언제</span><span className={v4.dval + ' ' + v4.dmute}>{whenLabel(row)} · 지난 날</span><span aria-hidden="true">🔒</span></div>
           <p className={v4.pastNote}>날짜는 밀린 일에서 바꿉니다. <button type="button" onClick={() => { actions.closeDetail(); openOverdue(); }}>밀린 일 열기 ›</button></p></>
         : <button type="button" className={v4.drow} onClick={() => actions.transfer(id, 'move')}><span className={v4.dl}>언제</span><span className={v4.dval}>{whenLabel(row)}</span><span aria-hidden="true">›</span></button>}

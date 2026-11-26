@@ -51,6 +51,7 @@ const makeRender = (store: TuStore): RenderBlock => (block, options = {}) => {
   return React.createElement('section', {
     'data-test-block': (block.unit ?? 'day') + '/' + (block.date ?? ''),
     'data-tu-day': block.unit === 'day' ? block.date : undefined,
+    className: options.v4?.sectionClass,
     store,
   } as Record<string, unknown>,
     options.v4?.head && !options.v4.hideHead ? React.createElement('h2', null, options.v4.head) : null,
@@ -97,8 +98,10 @@ test('V4Days 폰 첫 화면(v1.3 B): 한 줄 상단(44px), "다음 달까지 4 �
 
   const html = renderV4(tasks);
 
-  // Single 44px top row: [📅 11월 25일 수] · [‹ 지난 날] · [다음 달까지 4 ›]
-  assert.ok(html.includes('<span aria-hidden="true">📅</span><b>11월 25일 수</b>'), 'date button omits 오늘 · prefix');
+  // Single 44px top row: [svg 11월 25일 수] ... [다음 달까지 4 ›] [‹ 지난 날]
+  assert.ok(!html.includes('📅'), 'calendar emoji replaced with inline SVG icon');
+  assert.ok(html.includes('data-v4-cal-icon=""') && html.includes('stroke="currentColor"'), 'single-colour inline SVG calendar icon');
+  assert.ok(html.includes('<b>11월 25일 수</b>'), 'date button omits 오늘 · prefix');
   assert.ok(!html.includes('오늘 · 11월 25일 수'), '오늘 is not repeated in date button');
   assert.ok(html.includes('‹ 지난 날'), 'past button lives in top row');
   assert.ok(html.includes('다음 달까지 4 ›'), 'counts 12월 남은 날 only (12/01 in 7-day window and 2월 excluded)');
@@ -118,11 +121,11 @@ test('V4Days 폰 첫 화면(v1.3 B): 한 줄 상단(44px), "다음 달까지 4 �
   assert.ok(html.includes('<b>2일 수</b>'));
   assert.ok(!html.includes('+ 쓰기'), 'no + 쓰기 text on phone empty day rows');
 
-  // Collapsed buckets: 12월 남은 날 (4개 ›), 1월 (비어 있음 ›), 2월 (1개 ›), no [날짜 고르기], no 3월
+  // Collapsed buckets: 12월 남은 날 (4 ▾), 1월 (비어 있음 ›), 2월 (1 ▾), no [날짜 고르기], no 3월
   assert.ok(html.includes('12월 남은 날'));
-  assert.ok(html.includes('4개 ›'));
+  assert.ok(html.includes('4 ▾'));
   assert.ok(html.includes('1월') && html.includes('비어 있음'));
-  assert.ok(html.includes('2월') && html.includes('1개 ›'));
+  assert.ok(html.includes('2월') && html.includes('1 ▾'));
   assert.ok(!html.includes('날짜 고르기'), '날짜 고르기 button removed on phone');
   assert.ok(!html.includes('data-v4-bucket="2027-03-01"'), 'empty 4th month is omitted');
 
@@ -148,7 +151,7 @@ test('V4Days 버킷 펼치기/접기: 펼치면 "N월 안에" → 날짜별 할 
   const expanded = renderV4(tasks, { initialOpenBuckets: ['2026-12-01'] });
   assert.ok(expanded.includes('data-v4-bucket="2026-12-01" data-v4-bucket-open="true"'));
   assert.ok(expanded.includes('aria-expanded="true"'));
-  assert.ok(expanded.includes('4개 ▴'));
+  assert.ok(expanded.includes('4 ▴'));
   assert.ok(expanded.includes('data-v4-bucket-add="2026-12-01" data-v4-bucket-sheet="2026-12-01"'), '+ 12월 안에 쓰기 opens bucket sheet on phone');
 
   const order = [
@@ -263,9 +266,9 @@ test('게이트 및 44px 터치 영역: 비미리보기 경로 분리, v4Part �
     assert.match(block, /min-height:\s*(44|48)px/, sel + ' keeps >= 44px touch target');
   }
   const spacerBlock = css.slice(css.indexOf('.root .todaySpacer'), css.indexOf('}', css.indexOf('.root .todaySpacer')));
-  assert.match(spacerBlock, /height:\s*64px/);
-  assert.match(spacerBlock, /min-height:\s*64px/);
-  assert.match(spacerBlock, /max-height:\s*64px/);
+  assert.match(spacerBlock, /height:\s*32px/);
+  assert.match(spacerBlock, /min-height:\s*32px/);
+  assert.match(spacerBlock, /max-height:\s*32px/);
   const bucketWrapBlock = css.slice(css.indexOf('.bucketWrap {'), css.indexOf('}', css.indexOf('.bucketWrap {')));
   assert.match(bucketWrapBlock, /scroll-margin-top:\s*52px/, 'sim fix 2: scroll-margin-top = 44 + 8 = 52px');
 });
@@ -390,11 +393,11 @@ test('P3 날짜 표기: 월 시작일·버킷 날짜·빈 날·임시 줄·달�
   // 1. Month-start day in 7-day window (12월 1일 화) and bucket days (12월 4일 금, 12월 18일 금, 1월 1일 금)
   const html = renderV4(tasks, { initialOpenBuckets: ['2026-12-01', '2027-01-01'] });
   assert.ok(dayHeadingHtml(html, '2026-12-01').includes('<span>12월</span><span>1일</span><span data-wd="2">화</span>'));
-  assert.equal(dayHeadingText(html, '2026-12-01'), '12월 1일 화 1개');
+  assert.equal(dayHeadingText(html, '2026-12-01'), '12월 1일 화 1');
   assert.ok(!dayHeadingText(html, '2026-12-01').includes('12월 1 화'), 'must include 일');
-  assert.equal(dayHeadingText(html, '2026-12-04'), '12월 4일 금 1개');
-  assert.equal(dayHeadingText(html, '2026-12-18'), '12월 18일 금 1개');
-  assert.equal(dayHeadingText(html, '2027-01-01'), '1월 1일 금 1개');
+  assert.equal(dayHeadingText(html, '2026-12-04'), '12월 4일 금 1');
+  assert.equal(dayHeadingText(html, '2026-12-18'), '12월 18일 금 1');
+  assert.equal(dayHeadingText(html, '2027-01-01'), '1월 1일 금 1');
 
   // 2. Empty-day rows (including empty tomorrow never folded, folded runs, and expanded rows)
   const emptyHtml = renderV4([mkTask('t1', '주간 회의', { do_date: '2026-11-25' })]);
@@ -492,7 +495,7 @@ test('P2 r3 회귀(Codex 390x540 재현): 목록 끝 근처 접힌 12월 버킷�
       viewDay,
       topBucket,
     });
-    const headMatch = /data-v4-date-head=""[^>]*><span aria-hidden="true">📅<\/span><b>([^<]+)<\/b>/.exec(nextHtml);
+    const headMatch = /data-v4-date-head=""[^>]*><svg[^>]*data-v4-cal-icon=""[^>]*>[\s\S]*?<\/svg><b>([^<]+)<\/b>/.exec(nextHtml);
     assert.ok(headMatch, 'date head markup present');
     trace.push({
       scrollTop,
@@ -589,8 +592,9 @@ test('Today Tidy v1.3: 고른 날에 쓰는 동안 📅 버튼에 고른 날이 
   ];
   const html = renderV4(tasks, { today: '2026-11-26', start: '2026-11-26', initialChosenDay: '2026-12-18' });
 
-  // Sim finding 8: chosen date shown in 📅 button while writing
-  assert.ok(html.includes('<span aria-hidden="true">📅</span><b>12월 18일 금</b>'));
+  // Sim finding 8: chosen date shown in calendar button while writing (inline SVG, no emoji)
+  assert.ok(!html.includes('📅'));
+  assert.ok(html.includes('data-v4-cal-icon=""') && html.includes('<b>12월 18일 금</b>'));
 
   // Order on phone: today tasks -> "이번 주 안에" small header -> fixed 64px spacer -> divider -> tomorrow
   const order = [
@@ -659,4 +663,114 @@ test('태블릿/PC(phone: false) 및 비미리보기 렌더링 유지: v1.3 폰 
   const v4Src = fs.readFileSync(path.join(__dirname, 'V4Days.tsx'), 'utf8');
   assert.ok(!v4Src.includes('expandedEmpty') || !v4Src.includes('localStorage.setItem') && !v4Src.includes('writeExpandedEmpty'), 'expandedEmpty stays in component state only');
   assert.ok(v4Src.includes('first.getBoundingClientRect().top - view.getBoundingClientRect().top - 8'), 'sim fix 2: scrollToBuckets stops with 8px clearance');
+});
+
+test('다듬기 A1–A4: 선 아이콘(이모지 없음), 머리/화살표/숫자 통일, 반복 안내 닫기 유지, 32px 고정 여백 및 미래 줄 구분', () => {
+  const tasks = [
+    mkTask('t1', '오늘 할 일', { do_date: '2026-11-26' }),
+    mkTask('w1', '이번 주 할 일', { do_unit: 'week', do_date: '2026-11-23' }),
+    mkTask('t2', '내일 할 일', { do_date: '2026-11-27' }),
+    mkTask('w2', '다음 주 할 일', { do_unit: 'week', do_date: '2026-11-30' }),
+    mkTask('d1', '12월 할 일', { do_date: '2026-12-10' }),
+  ];
+  const dailyRepeat = {
+    id: 'repeat-00000000-0000-4000-8000-000000000001',
+    title: '물 마시기',
+    memo: null,
+    folder_id: null,
+    time: null,
+    checklist: [],
+    rule: { freq: 'daily' as const },
+    start_date: '2026-11-01',
+    ends: { kind: 'none' as const },
+    notify_off: false,
+    stopped_on: null,
+    prev_repeat_id: null,
+    seq: 1,
+    created_at: '2026-11-01T00:00:00Z',
+    updated_at: '2026-11-01T00:00:00Z',
+    deleted_at: null,
+    delete_batch: null,
+    origin: null,
+    ext: {},
+    groups: {},
+  };
+
+  // A1: no 📅 emoji, inline SVG with currentColor, space-between top bar stays 44px, lighter pill background
+  const mem = new Map<string, string>();
+  const hintStorage = {
+    getItem: (k: string) => mem.get(k) ?? null,
+    setItem: (k: string, v: string) => { mem.set(k, v); },
+  };
+  const html = renderV4(tasks, {
+    today: '2026-11-26',
+    start: '2026-11-26',
+    repeats: [dailyRepeat],
+    repeatHintStorage: hintStorage,
+  });
+  assert.ok(!html.includes('📅'), 'A1: no colour calendar emoji');
+  assert.ok(html.includes('<svg') && html.includes('data-v4-cal-icon=""') && html.includes('stroke="currentColor"'), 'A1: single-colour SVG icon');
+  assert.ok(html.indexOf('data-v4-ahead-row=') < html.indexOf('data-v4-past-btn='), 'A1: 지난 날 is right-aligned at the far right');
+
+  // A2: unified fold arrows (▾/▴), bare numbers everywhere, no trailing ▾ after folder names
+  assert.ok(html.includes('이번 주 안에') && html.includes('1 ▾'), 'A2: 이번 주 안에 uses bare count + ▾');
+  assert.ok(html.includes('다음 주 안에') && !html.includes('>1개<'), 'A2: 다음 주 안에 uses bare count without 개');
+  assert.ok(html.includes('12월 남은 날') && html.includes('1 ▾'), 'A2: collapsed bucket uses bare count + ▾');
+  const dayBlockSrc = fs.readFileSync(path.join(__dirname, 'DayBlock.tsx'), 'utf8');
+  assert.ok(!dayBlockSrc.includes('<span className={d4.caret} aria-hidden="true">▾</span>'), 'A2: trailing ▾ removed after folder names');
+
+  // A3: repeat notice appears with × button; once dismissed in storage, next render omits it completely
+  assert.ok(html.includes('이후 반복은 숨김 · 날짜를 누르면 보여요'), 'A3: repeat notice shown initially');
+  assert.ok(html.includes('data-v4-repeat-hint="visible"') && html.includes('data-v4-repeat-hint-close=""'), 'A3: dismiss × button rendered');
+  const { dismissRepeatHint } = req('../../../../lib/flow/task-unit/compute/today-v4') as typeof import('../../../../lib/flow/task-unit/compute/today-v4');
+  dismissRepeatHint(hintStorage);
+  const afterDismiss = renderV4(tasks, {
+    today: '2026-11-26',
+    start: '2026-11-26',
+    repeats: [dailyRepeat],
+    repeatHintStorage: hintStorage,
+  });
+  assert.ok(!afterDismiss.includes('이후 반복은 숨김 · 날짜를 누르면 보여요'), 'A3: dismissed notice stays hidden on next render');
+  assert.ok(!afterDismiss.includes('data-v4-repeat-hint='), 'A3: dismissed notice takes no space on next render');
+
+  // A4: fixed 32px spacer + 1px line, future rows marked (today unmarked)
+  const todayWrap = html.slice(html.indexOf('data-tu-v4-block="day/2026-11-26"'), html.indexOf('data-test-block="day/2026-11-26"'));
+  assert.ok(!todayWrap.includes('data-v4-future=""'), 'A4: today block is not marked as future');
+  const tomorrowWrap = html.slice(html.indexOf('data-tu-v4-block="day/2026-11-27"'), html.indexOf('data-test-block="day/2026-11-27"'));
+  assert.ok(tomorrowWrap.includes('data-v4-future=""'), 'A4: tomorrow block is marked as future');
+  const nextWeekWrap = html.slice(html.indexOf('data-tu-v4-block="week/2026-11-30"'), html.indexOf('data-test-block="week/2026-11-30"'));
+  assert.ok(nextWeekWrap.includes('data-v4-future=""'), 'A4: next-week period block is marked as future');
+
+  const css = fs.readFileSync(path.join(__dirname, 'TuTodayV4.module.css'), 'utf8');
+  const rule = (sel: string) => {
+    const idx = css.indexOf(sel);
+    assert.ok(idx >= 0, 'missing CSS rule ' + sel);
+    return css.slice(idx, css.indexOf('}', idx) + 1);
+  };
+  assert.match(rule('.phoneTop {'), /justify-content:\s*space-between/);
+  assert.match(rule('.phoneTop {'), /height:\s*44px/);
+  assert.match(rule('.root .phoneDateHead {'), /background:\s*var\(--v4-pill\)/);
+  assert.match(rule('.lb {'), /font-size:\s*14px/);
+  assert.match(rule('.lb {'), /font-weight:\s*600/);
+  assert.match(rule('.wkTitle {'), /font-size:\s*14px/);
+  assert.match(rule('.wkTitle {'), /font-weight:\s*600/);
+  assert.match(rule('.rg {'), /font-size:\s*12px/);
+  assert.match(rule('.wkRange {'), /font-size:\s*12px/);
+  assert.match(rule('.root .todaySpacer {'), /height:\s*32px/);
+  assert.match(rule('.root .todaySpacer {'), /min-height:\s*32px/);
+  assert.match(rule('.root .todaySpacer {'), /max-height:\s*32px/);
+  assert.match(rule('.todayDivider {'), /height:\s*1px/);
+  assert.match(rule('.root .futureSection :global([data-tu-line] textarea) {'), /color:\s*var\(--v4-ink2\)/);
+  assert.match(rule('.root .futureSection :global([data-tu-line] textarea) {'), /padding-block:\s*10px/);
+  assert.match(rule('.root .futureSection :global([data-tu-line] textarea) {'), /min-height:\s*42px/);
+
+  const d4Css = fs.readFileSync(path.join(__dirname, 'TodayD4.module.css'), 'utf8');
+  const d4Rule = (sel: string) => {
+    const idx = d4Css.indexOf(sel);
+    assert.ok(idx >= 0, 'missing D4 CSS rule ' + sel);
+    return d4Css.slice(idx, d4Css.indexOf('}', idx) + 1);
+  };
+  assert.match(d4Rule('.repeatHint {'), /height:\s*44px/);
+  assert.match(d4Rule('.repeatHintHidden {'), /visibility:\s*hidden/);
+  assert.doesNotMatch(d4Rule('.repeatHintHidden {'), /display:\s*none/);
 });

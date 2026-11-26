@@ -341,7 +341,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     onMemoClose={actions.closeMemo} showHeld={()=>setSaveOpen(true)} choose={setConflictId}
     tail={dRepeats(block,options) && <div className={d4.repeatFold} data-v4-repeats="">
         <button type="button" className={d4.repeatFoldRow} aria-expanded={repeatOpen} data-v4-repeat-fold="" onClick={()=>setRepeatOpen(o=>!o)}>
-          <span aria-hidden="true">↻</span><span>반복 {todayRepeatCount}</span><span className={d4.meta}>{repeatOpen?'접기 ▴':'›'}</span></button>
+          <span aria-hidden="true">↻</span><span>반복 {todayRepeatCount}</span><span className={d4.meta}>{repeatOpen?'접기 ▴':'▾'}</span></button>
         {repeatOpen && dRepeats(block,options)}</div>}>
       {!options.flat && tab!=='folders' && block.date && block.unit!=='none' && block.unit!=='year' && !dRepeats(block,options)
         && !(preview&&tab==='today'&&!past&&!repeatOnDList(block.date,today,block.unit??'day')) && <RepeatList store={store} omitFolders={tab==='today'&&options.folderId===undefined&&flowRepeatBlocks.has((block.unit??'day')+block.date)?flowRuns:undefined} hiddenFolders={paused} from={block.date} to={block.date} unit={block.unit??'day'} folderId={options.folderId}/>}

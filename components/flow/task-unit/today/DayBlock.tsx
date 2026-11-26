@@ -138,7 +138,7 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
     <div className={styles.groupHead} data-tu-folder-target={folder.id}>{preview && folderMove && showGroupMove && !store.readOnly
       ?<h3><button type="button" className={d4.folderHead} aria-haspopup="dialog" data-v4-folder-head="" aria-label={folder.title+' 폴더 메뉴'}
         onClick={()=>folderMove({id:folder.id,title:folder.title},lines.filter(line=>!line.depth && line.task.status==='open').map(line=>line.task.id),date)}>
-        {folder.title}<span className={d4.caret} aria-hidden="true">▾</span></button></h3>:<h3>{folder.title}</h3>}
+        {folder.title}</button></h3>:<h3>{folder.title}</h3>}
       {flowHead&&flows?.imports.filter(i=>i.folderId===folder.id&&!i.undone).map(i=>{const ids=new Set(lines.filter(l=>!l.depth).map(l=>l.task.id));for(const r of repeatsByFolder.get(folder.id)??[])ids.add(r.repeat.id);const item=i.items.find(row=>ids.has(row.id));const index=i.flow.steps.findIndex(s=>s.id===item?.stepId);return index<0?null:<small key={i.id}> · {i.flow.steps.length}개 중 {index+1}번째</small>;})}
       {showGroupMove && lines.length>0 && !store.readOnly && !(preview && folderMove) &&
         <button type="button" aria-label={folder.title+' 묶음 옮기기'} onClick={()=>moveGroup(lines.filter(line=>!line.depth).map(line=>line.task.id))}>묶음 옮기기</button>}</div>{group(lines, folder.id,(repeatsByFolder.get(folder.id)??[]).map(r=><RepeatOccurrenceRow key={r.repeat.id+r.day} {...{store,today}} repeat={r.repeat} day={r.day} occurrence={r.occurrence} projected={r}/>),v4?v4.writeFolder===folder.id:showBlank)}
@@ -153,7 +153,7 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
     {children}
     {folded && doneCount>0 && !hideDone && <div className={v4!.foldClass} data-open={doneOpen||undefined}>
       <button type="button" aria-expanded={doneOpen} onClick={()=>setDoneOpen(!doneOpen)}>
-        <span aria-hidden="true">✓</span><span>끝낸 일 {doneCount}개</span><span aria-hidden="true">{doneOpen?'접기 ▴':'›'}</span></button>
+        <span aria-hidden="true">✓</span><span>끝낸 일 {doneCount}</span><span aria-hidden="true">{doneOpen?'접기 ▴':'▾'}</span></button>
       {doneOpen && <>{folded.unfiled.done.length>0 && group(folded.unfiled.done, scope, undefined, false)}
         {folded.folders.filter(g=>g.done.length).map(g=><div key={g.folder.id}>{group(g.done, g.folder.id, undefined, false)}</div>)}</>}
     </div>}
