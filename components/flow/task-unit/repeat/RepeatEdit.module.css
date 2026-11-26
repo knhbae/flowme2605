@@ -1,0 +1,713 @@
+/* repeat-edit v1.1 (preview accounts only, loaded via v4-parts). Uses --v4-* tokens from TuTodayV4.module.css. */
+
+/* ---------- occurrence row (inline edit + 이번만 tag) ---------- */
+.occ {
+  min-width: 0;
+  padding: 0 2px 0 8px;
+}
+.row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 46px;
+  border-radius: 10px;
+}
+.rowEditing {
+  background: var(--v4-tint);
+  box-shadow: inset 0 0 0 1.5px var(--v4-acc);
+}
+.mark {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  min-height: 46px;
+  padding: 0;
+  border: 0;
+  background: none;
+  cursor: pointer;
+}
+.markCircle {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2px solid var(--v4-cbb);
+  font-size: 12px;
+  font-weight: 800;
+  color: var(--v4-onacc);
+}
+.mark[aria-pressed="true"] .markCircle {
+  background: var(--v4-acc);
+  border-color: var(--v4-acc);
+}
+.mark:disabled {
+  opacity: .5;
+  cursor: default;
+}
+.titleInput {
+  flex: 1;
+  min-width: 0;
+  field-sizing: content;
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  min-height: 46px;
+  padding: 12px 2px;
+  border: 0;
+  background: transparent;
+  color: var(--v4-ink);
+  font: inherit;
+  font-size: 16px;
+  line-height: 22px;
+  resize: none;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.titleInput:focus {
+  outline: none;
+}
+.occ[data-tu-occ-status="done"] .titleInput,
+.occ[data-tu-occ-status="skipped"] .titleInput,
+.occ[data-tu-occ-status="missed"] .titleInput {
+  color: var(--v4-donetx, var(--v4-ink3));
+  text-decoration: line-through;
+}
+
+/* Inline badges: single-line, fixed height inside the 46px row so toggling 이번만 never causes vertical scroll jumps. */
+.badges {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: nowrap;
+  gap: 4px;
+  white-space: nowrap;
+}
+.timeBtn {
+  min-height: 28px;
+  padding: 0 7px;
+  border: 0;
+  border-radius: 7px;
+  background: var(--v4-field);
+  color: var(--v4-ink2);
+  font: inherit;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  line-height: 22px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.repBadge {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 7px;
+  background: #e8eefb;
+  color: #3d5fb3;
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+}
+@media (prefers-color-scheme: dark) {
+  .repBadge {
+    background: #1c2540;
+    color: #a9bdf2;
+  }
+}
+.onceBadge {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 7px;
+  background: var(--v4-latebg);
+  color: var(--v4-late);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+}
+.statusBadge {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: 7px;
+  background: var(--v4-field);
+  color: var(--v4-ink2);
+  font-size: 12px;
+  line-height: 1;
+  white-space: nowrap;
+}
+.lateBadge {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 6px;
+  background: var(--v4-latebg2, var(--v4-latebg));
+  color: var(--v4-latetx, var(--v4-late));
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+}
+.more {
+  flex: none;
+  min-width: 44px;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--v4-more);
+  font: inherit;
+  font-size: 18px;
+  cursor: pointer;
+}
+.more:disabled {
+  opacity: .45;
+  cursor: default;
+}
+
+.children {
+  list-style: none;
+  margin: 0 0 4px 38px;
+  padding: 0;
+  font-size: 14.5px;
+}
+.children label {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 36px;
+  color: var(--v4-ink);
+}
+.memoWrap {
+  padding: 0 10px 4px 38px;
+}
+.memoInput {
+  field-sizing: content;
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  min-height: 34px;
+  padding: 6px 9px;
+  border: 0;
+  border-inline-start: 2px solid var(--v4-line);
+  background: transparent;
+  color: var(--v4-ink2);
+  font: inherit;
+  font-size: 14.5px;
+  line-height: 1.45;
+  resize: none;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.memoInput:focus {
+  outline: none;
+  border-inline-start-color: var(--v4-acc);
+  color: var(--v4-ink);
+}
+.rowErr {
+  margin: 2px 12px 4px 38px;
+  font-size: 13px;
+  color: var(--v4-red);
+}
+
+/* ---------- occurrence menu & promote confirm (inside D4Sheet) ---------- */
+.menuList {
+  display: flex;
+  flex-direction: column;
+}
+.menuItem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 48px;
+  padding: 6px 8px;
+  border: 0;
+  border-bottom: 1px solid var(--v4-line);
+  background: none;
+  text-align: start;
+  font: inherit;
+  font-size: 16px;
+  color: var(--v4-ink);
+  cursor: pointer;
+}
+.menuItem:last-child {
+  border-bottom: 0;
+}
+.menuItem:disabled {
+  opacity: .45;
+  cursor: default;
+}
+.menuItem > span:first-child {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.menuSub {
+  flex: none;
+  font-size: 12.5px;
+  color: var(--v4-ink3);
+  text-align: end;
+  max-width: 55%;
+  overflow-wrap: anywhere;
+}
+.menuHighlight {
+  color: var(--v4-accd);
+  font-weight: 700;
+}
+.menuHighlight .menuSub {
+  color: var(--v4-accd);
+  font-weight: 500;
+}
+.menuDanger {
+  color: var(--v4-red);
+}
+.pastNote {
+  margin: 6px 8px;
+  font-size: 13px;
+  color: var(--v4-ink2);
+}
+.pastNote button {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--v4-accd);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.confirmText {
+  margin: 4px 8px 10px;
+  font-size: 15px;
+  line-height: 1.5;
+  color: var(--v4-ink);
+  overflow-wrap: anywhere;
+}
+.confirmCheck {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  margin: 0 8px 10px;
+  font-size: 14.5px;
+  color: var(--v4-ink2);
+  cursor: pointer;
+}
+.confirmCheck input {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--v4-acc);
+  flex: none;
+}
+.confirmBtns {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 4px 8px 0;
+}
+.btnSecondary,
+.btnPrimary,
+.btnDanger {
+  min-height: 44px;
+  padding: 0 16px;
+  border-radius: 10px;
+  font: inherit;
+  font-size: 14.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.btnSecondary {
+  border: 1px solid var(--v4-line);
+  background: var(--v4-bg);
+  color: var(--v4-ink);
+}
+.btnPrimary {
+  border: 1px solid var(--v4-acc);
+  background: var(--v4-acc);
+  color: var(--v4-onacc);
+  font-weight: 700;
+}
+.btnPrimary:disabled,
+.btnDanger:disabled,
+.btnSecondary:disabled {
+  opacity: .45;
+  cursor: default;
+}
+.btnDanger {
+  border: 1px solid var(--v4-line);
+  background: var(--v4-bg);
+  color: var(--v4-red);
+}
+
+.progressQuick {
+  display: grid;
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+  gap: 6px;
+  margin: 4px 8px 10px;
+}
+.progressQuick button {
+  min-height: 40px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--v4-sheetfield, var(--v4-field));
+  color: var(--v4-ink);
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.progressQuick button[aria-pressed="true"] {
+  background: var(--v4-acc);
+  color: var(--v4-onacc);
+}
+.progressInputRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 8px 12px;
+  font-size: 15px;
+}
+.progressInputRow input {
+  width: 84px;
+  min-height: 44px;
+  padding: 0 10px;
+  border: 1px solid var(--v4-line);
+  border-radius: 10px;
+  background: var(--v4-sheetfield, var(--v4-field));
+  color: var(--v4-ink);
+  font: inherit;
+}
+
+/* ---------- 반복 자세히 (matches TaskDetail layout & mockup ③) ---------- */
+.detailScrim {
+  position: fixed;
+  inset: 0;
+  z-index: 32;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  background: var(--v4-scrim);
+}
+@media (min-width: 700px) {
+  .detailScrim {
+    align-items: center;
+  }
+}
+.detailSheet {
+  width: 100%;
+  max-width: 560px;
+  max-height: min(90dvh, 780px);
+  display: flex;
+  flex-direction: column;
+  border-radius: 20px 20px 0 0;
+  background: var(--v4-bg);
+  color: var(--v4-ink);
+  box-shadow: 0 -6px 24px rgb(0 0 0 / 18%);
+  overflow: hidden;
+}
+@media (min-width: 700px) {
+  .detailSheet {
+    border-radius: 18px;
+    max-width: 500px;
+  }
+}
+.detailHead {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 52px;
+  padding: 10px 14px 6px 18px;
+}
+.detailHead h2 {
+  flex: 1;
+  margin: 0;
+  font-size: 18px;
+  font-weight: 800;
+}
+.detailHeadBtn {
+  min-height: 44px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--v4-field);
+  color: var(--v4-ink);
+  font: inherit;
+  font-size: 14.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.detailSaveBtn {
+  min-height: 44px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--v4-acc);
+  color: var(--v4-onacc);
+  font: inherit;
+  font-size: 14.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.detailSaveBtn:disabled {
+  opacity: .45;
+  cursor: default;
+}
+.detailNote {
+  flex: none;
+  margin: 0 16px 8px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: var(--v4-tint);
+  color: var(--v4-accd);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+.detailBody {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior-y: contain;
+  padding: 0 16px max(20px, env(safe-area-inset-bottom));
+}
+.detailSec {
+  margin-bottom: 10px;
+  padding: 2px 6px;
+  border-radius: 14px;
+  background: var(--v4-field);
+}
+.detailRow {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 48px;
+  padding: 0 10px;
+  border: 0;
+  border-bottom: 1px solid var(--v4-line);
+  background: none;
+  color: var(--v4-ink);
+  font: inherit;
+  font-size: 15px;
+  text-align: start;
+}
+.detailRowBtn {
+  cursor: pointer;
+}
+.detailRow:last-child {
+  border-bottom: 0;
+}
+.detailLabel {
+  width: 78px;
+  flex: none;
+  font-size: 14px;
+  color: var(--v4-ink2);
+}
+.detailVal {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.detailMute {
+  color: var(--v4-ink3);
+}
+.detailGo {
+  flex: none;
+  color: var(--v4-ink3);
+}
+.detailTitleInput {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  border: 0;
+  background: transparent;
+  color: var(--v4-ink);
+  font: inherit;
+  font-size: 17px;
+  font-weight: 700;
+}
+.detailTitleInput:focus {
+  outline: none;
+}
+.detailExpand {
+  padding: 8px 10px 12px;
+  border-bottom: 1px solid var(--v4-line);
+}
+.detailExpand:last-child {
+  border-bottom: 0;
+}
+.choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.choices button {
+  min-height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--v4-line);
+  border-radius: 10px;
+  background: var(--v4-bg);
+  color: var(--v4-ink);
+  font: inherit;
+  font-size: 14px;
+  cursor: pointer;
+}
+.choices button[aria-pressed="true"] {
+  background: var(--v4-acc);
+  border-color: var(--v4-acc);
+  color: var(--v4-onacc);
+  font-weight: 700;
+}
+.fieldRow {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 6px 0;
+  font-size: 14px;
+  color: var(--v4-ink2);
+}
+.fieldRow input,
+.fieldRow select {
+  min-height: 40px;
+  padding: 0 10px;
+  border: 1px solid var(--v4-line);
+  border-radius: 10px;
+  background: var(--v4-bg);
+  color: var(--v4-ink);
+  font: inherit;
+}
+.folderList {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.folderList button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--v4-bg);
+  color: var(--v4-ink);
+  font: inherit;
+  font-size: 14.5px;
+  text-align: start;
+  cursor: pointer;
+}
+.folderList button[aria-pressed="true"] {
+  background: var(--v4-accbg);
+  color: var(--v4-accd);
+  font-weight: 700;
+}
+.subList {
+  padding: 4px 10px 10px 10px;
+}
+.subItem {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+}
+.subItem input {
+  flex: 1;
+  min-width: 0;
+  min-height: 40px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--v4-bg);
+  color: var(--v4-ink);
+  font: inherit;
+  font-size: 14.5px;
+}
+.subDel {
+  min-width: 36px;
+  min-height: 36px;
+  border: 0;
+  background: none;
+  color: var(--v4-ink3);
+  font: inherit;
+  cursor: pointer;
+}
+.subAdd {
+  min-height: 44px;
+  padding: 0 8px;
+  border: 0;
+  background: none;
+  color: var(--v4-accd);
+  font: inherit;
+  font-size: 14.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+.memoHint {
+  font-size: 12.5px;
+  color: var(--v4-ink3);
+}
+.detailMemoWrap {
+  padding: 0 10px 10px;
+}
+.detailMemo {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 76px;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--v4-bg);
+  color: var(--v4-ink);
+  font: inherit;
+  font-size: 14.5px;
+  line-height: 1.5;
+  resize: vertical;
+}
+.switch {
+  position: relative;
+  width: 44px;
+  height: 26px;
+  margin-inline-start: auto;
+  border: 0;
+  border-radius: 13px;
+  background: var(--v4-cbb);
+  cursor: pointer;
+}
+.switch[aria-checked="true"] {
+  background: var(--v4-acc);
+}
+.switch > i {
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #fff;
+  transition: left .15s;
+}
+.switch[aria-checked="true"] > i {
+  left: 21px;
+}
+.dangerRow {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+.dangerRow button {
+  flex: 1;
+}
+.detailErr {
+  margin: 8px 4px;
+  font-size: 13.5px;
+  color: var(--v4-red);
+}

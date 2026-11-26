@@ -1,0 +1,873 @@
+'use client';
+// repeat-edit v1.1 (preview accounts only, loaded lazily via v4-parts):
+// - Inline title, memo, and time edit -> occ.put (this occurrence only, IME-safe), then "이번 회차만 바꿨어요 · [앞으로 모두에 적용] [되돌리기]"
+// - Small "이번만" tag next to "반복" when this occurrence has this-only changes
+// - Occurrence menu in exact v1.1 order (no "제목 고치기" / "시간 바꾸기")
+// - Promote to all future (notice + menu confirm with memo checkbox defaulting to off) -> single repeat.split with base
+// - Detach ("이번만 옮기기") -> "반복에서 떼어 일반 할 일이 되었어요 · [되돌리기]" + "요일 · 날짜를 앞으로 바꾸려면 [반복 자세히 ›]"
+import { Fragment, lazy, Suspense, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { addDays, localToday } from '../../../../lib/flow/task-unit/compute/dates';
+import { slashDay } from '../../../../lib/flow/task-unit/compute/today-d4';
+import { clipTuText, TU_MEMO_LIMIT, TU_TITLE_LIMIT } from '../../../../lib/flow/task-unit/model/limits';
+import type { TuOccurrence, TuRepeat } from '../../../../lib/flow/task-unit/model/stage3';
+import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
+import { detachOps, occurrenceOf } from '../../../../lib/flow/task-unit/repeat/commands';
+import { intervalSchedule, ruleLabel } from '../../../../lib/flow/task-unit/repeat/engine';
+import { describeOccurrence } from '../../../../lib/flow/task-unit/repeat/projection';
+import {
+  activeSeriesFor, buildDeleteRepeatOp, buildOccurrenceEditOp, buildOccurrenceMenuItems,
+  buildPromoteSplitOp, buildStopSeriesOp, DETACH_NOTICE, DETACH_SUB_LINK, DETACH_SUB_PREFIX,
+  isPastRule, isStalePromoteRepeat, ONCE_EDITED_NOTICE, ONCE_PROMOTE_LABEL, ONCE_TAG,
+  occurrenceThisOnlyDiff, PROMOTE_APPLIED_NOTICE, PROMOTE_CONFLICT_ACTION, PROMOTE_CONFLICT_NOTICE,
+  promoteConfirmInfo, watchPromoteSplit, type OccurrenceMenuKey,
+} from '../../../../lib/flow/task-unit/repeat/edit-model';
+import { fitText, observeText } from '../line/auto-height';
+import { usePhysicalKeyboard } from '../line/keyboard-kind';
+import { LineBoard, type BoardItem } from '../line/LineBoard';
+import { cleanInput } from '../line/split-merge';
+import { TimePanel } from '../line/TimePanel';
+import { D4Sheet, QuickDayList } from '../today/D4Parts';
+import { openOverdue, openRepeatDetail, snack } from '../today/preview-context';
+import s from './RepeatEdit.module.css';
+
+const OccurrenceRecord = lazy(() => import('../today/record/RecordSlots').then(m => ({ default: m.OccurrenceRecord })));
+
+type ModalKind = 'menu' | 'promote' | 'move' | 'progress' | 'stop' | 'delete';
+type BoardPanel = 'date' | 'time' | null;
+
+export type RepeatRowV4Props = {
+  store: TuStore;
+  repeat: TuRepeat;
+  day: string;
+  occurrence?: TuOccurrence;
+  today?: string;
+  projected?: ReturnType<typeof describeOccurrence>;
+  past?: boolean;
+  late?: boolean;
+  /** Optional test hooks for static rendering verification. */
+  initialModal?: ModalKind | null;
+  initialEditing?: boolean;
+};
+
+function boardDateValue(day: string, today: string): string {
+  if (day === today) return '오늘';
+  if (day === addDays(today, 1)) return '내일';
+  return slashDay(day);
+}
+
+export function RepeatRowV4({
+  store, repeat, day, occurrence: occProp, today = localToday(), projected, past = false, late = false,
+  initialModal = null, initialEditing = false,
+}: RepeatRowV4Props) {
+  const repeats = useSyncExternalStore(store.subscribe, store.getRepeats, store.getRepeats);
+  const occurrences = useSyncExternalStore(store.subscribe, store.getOccurrences, store.getOccurrences);
+
+  const liveRepeat = repeats.find(r => r.id === repeat.id) ?? repeat;
+  const occurrence = occProp ?? occurrences.find(o => o.repeat_id === repeat.id && o.day === day && !o.deleted_at);
+  const series = activeSeriesFor(liveRepeat, repeats, occurrences, day);
+  const pastRule = isPastRule(series, day);
+  const diff = occurrenceThisOnlyDiff(series, occurrence);
+  const view = projected ?? describeOccurrence(intervalSchedule(liveRepeat, occurrences), day, occurrence, today);
+  const effectiveMemo = occurrence ? occurrence.memo : liveRepeat.memo;
+  const recordUnit = view.unit === 'week' || view.unit === 'month' ? view.unit : 'day';
+  const goalRow = !!series.goal && (view.status === 'open' || view.status === 'done');
+
+  const [modal, setModal] = useState<ModalKind | null>(initialModal);
+  const [editingLine, setEditingLine] = useState(initialEditing);
+  const [boardPanel, setBoardPanel] = useState<BoardPanel>(null);
+  const [memoOpen, setMemoOpen] = useState(false);
+  const [includeMemo, setIncludeMemo] = useState(false);
+  const [confirmBaseSeq, setConfirmBaseSeq] = useState(series.seq);
+  const [progressValue, setProgressValue] = useState(String(view.percent));
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const physical = usePhysicalKeyboard(editingLine);
+  const shellRef = useRef<HTMLDivElement>(null);
+  const titleRef = useRef<HTMLTextAreaElement>(null);
+  const memoRef = useRef<HTMLTextAreaElement>(null);
+  const lockRef = useRef(false);
+
+  const titleEditingRef = useRef(false);
+  const titleComposingRef = useRef(false);
+  const titlePendingEnterRef = useRef(false);
+  const titlePendingBlurRef = useRef(false);
+  const titleCancelRef = useRef(false);
+  const titleBaseRef = useRef(0);
+  const repeatBaseRef = useRef(series.seq);
+
+  const memoEditingRef = useRef(false);
+  const memoComposingRef = useRef(false);
+  const memoPendingBlurRef = useRef(false);
+  const memoCancelRef = useRef(false);
+  const memoBaseRef = useRef(0);
+  const memoRepeatBaseRef = useRef(series.seq);
+
+  useLayoutEffect(() => {
+    if (titleRef.current) return observeText(titleRef.current);
+  }, []);
+  useLayoutEffect(() => {
+    if (memoRef.current) return observeText(memoRef.current);
+  }, [memoOpen, effectiveMemo !== null]);
+  useLayoutEffect(() => {
+    const el = titleRef.current;
+    if (!el || titleEditingRef.current || el === document.activeElement) return;
+    if (el.value !== view.title) {
+      el.value = view.title;
+      fitText(el);
+    }
+  }, [view.title]);
+  useLayoutEffect(() => {
+    const el = memoRef.current;
+    if (!el || memoEditingRef.current || el === document.activeElement) return;
+    const next = effectiveMemo ?? '';
+    if (el.value !== next) {
+      el.value = next;
+      fitText(el);
+    }
+  }, [effectiveMemo]);
+
+  const disabled = store.readOnly || busy;
+
+  const closeModal = () => {
+    if (!lockRef.current) {
+      setModal(null);
+      setError('');
+    }
+  };
+
+  async function runExclusive(action: () => Promise<void>) {
+    if (lockRef.current || store.readOnly) return;
+    lockRef.current = true;
+    setBusy(true);
+    setError('');
+    try {
+      await action();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '변경을 저장하지 못했습니다.');
+    } finally {
+      lockRef.current = false;
+      setBusy(false);
+    }
+  }
+
+  async function executePromote(opts: { seriesId: string; baseSeq: number; includeMemo: boolean }) {
+    const latestSeries = store.getRepeats().find(r => r.id === opts.seriesId);
+    if (isStalePromoteRepeat(latestSeries, opts.baseSeq, store.deviceId, day)) {
+      snack({
+        text: PROMOTE_CONFLICT_NOTICE,
+        duration: 7000,
+        action: {
+          label: PROMOTE_CONFLICT_ACTION,
+          run: () => openRepeatDetail({ repeatId: opts.seriesId, day }),
+        },
+      });
+      return;
+    }
+    const latestOcc = occurrenceOf(store, repeat.id, day);
+    if (!latestSeries || !latestOcc) return;
+    const op = buildPromoteSplitOp(latestSeries, day, latestOcc, {
+      includeMemo: opts.includeMemo,
+      base: opts.baseSeq,
+    });
+    if (!op) return;
+    watchPromoteSplit({ opId: op.opId, repeatId: latestSeries.id, day });
+    await store.commitOps([op]);
+    snack({
+      text: PROMOTE_APPLIED_NOTICE,
+      undo: { firstOpId: op.opId },
+    });
+  }
+
+  function showOnceNotice(editedField: 'title' | 'time' | 'memo', firstOpId: string, baseSeq: number, targetSeriesId: string) {
+    const latestSeries = store.getRepeats().find(r => r.id === targetSeriesId) ?? series;
+    const latestOcc = occurrenceOf(store, repeat.id, day);
+    const nextDiff = occurrenceThisOnlyDiff(latestSeries, latestOcc);
+    const canPromote = !isPastRule(latestSeries, day) && nextDiff.hasAny;
+    snack({
+      text: ONCE_EDITED_NOTICE,
+      undo: { firstOpId },
+      action: canPromote
+        ? {
+            label: ONCE_PROMOTE_LABEL,
+            run: () => {
+              void executePromote({
+                seriesId: latestSeries.id,
+                baseSeq,
+                includeMemo: editedField === 'memo',
+              }).catch(e => {
+                snack({ text: e instanceof Error ? e.message : '적용하지 못했어요.' });
+              });
+            },
+          }
+        : undefined,
+    });
+  }
+
+  async function commitTitleText(raw: string, occBase: number, repBase: number) {
+    const cleaned = clipTuText(cleanInput(raw), TU_TITLE_LIMIT);
+    const el = titleRef.current;
+    if (!cleaned.trim()) {
+      if (el) { el.value = view.title; fitText(el); }
+      return;
+    }
+    if (cleaned === view.title) return;
+    if (el && el.value !== cleaned) { el.value = cleaned; fitText(el); }
+    const op = buildOccurrenceEditOp(repeat, day, { title_snapshot: cleaned }, occurrence, occBase);
+    await store.commitOps([op]);
+    showOnceNotice('title', op.opId, repBase, series.id);
+  }
+
+  async function commitMemoText(raw: string, occBase: number, repBase: number) {
+    const cleaned = clipTuText(raw.replace(/\u0000/g, ''), TU_MEMO_LIMIT) || null;
+    const before = effectiveMemo || null;
+    if (cleaned === before) {
+      if (!cleaned) setMemoOpen(false);
+      return;
+    }
+    const op = buildOccurrenceEditOp(repeat, day, { memo: cleaned }, occurrence, occBase);
+    await store.commitOps([op]);
+    if (!cleaned) setMemoOpen(false);
+    showOnceNotice('memo', op.opId, repBase, series.id);
+  }
+
+  async function commitTimePick(nextTime: string | null) {
+    const currentShort = view.time?.slice(0, 5) ?? null;
+    const el = titleRef.current;
+    const pendingTitle = el && !titleComposingRef.current ? clipTuText(cleanInput(el.value), TU_TITLE_LIMIT) : view.title;
+    const titleChanged = Boolean(pendingTitle.trim()) && pendingTitle !== view.title;
+    if (nextTime === currentShort && !titleChanged) {
+      setBoardPanel(null);
+      return;
+    }
+    const patch: Parameters<typeof buildOccurrenceEditOp>[2] = { time: nextTime };
+    if (titleChanged) patch.title_snapshot = pendingTitle;
+    const op = buildOccurrenceEditOp(repeat, day, patch, occurrence, titleEditingRef.current ? titleBaseRef.current : occurrence?.seq ?? 0);
+    const repBase = series.seq;
+    await store.commitOps([op]);
+    setBoardPanel(null);
+    showOnceNotice('time', op.opId, repBase, series.id);
+  }
+
+  async function detachToDay(targetDay: string) {
+    const ops = detachOps(
+      store,
+      liveRepeat,
+      day,
+      { do_unit: 'day', do_date: targetDay, do_time: view.unit === 'day' ? view.time : null },
+      occurrence,
+    );
+    const seriesId = series.id;
+    const canDetail = !pastRule;
+    await store.commitOps(ops);
+    setModal(null);
+    setEditingLine(false);
+    setBoardPanel(null);
+    snack({
+      text: DETACH_NOTICE,
+      duration: 7000,
+      undo: { firstOpId: ops[0].opId },
+      subLink: canDetail
+        ? {
+            prefix: DETACH_SUB_PREFIX,
+            label: DETACH_SUB_LINK,
+            run: () => openRepeatDetail({ repeatId: seriesId, day }),
+          }
+        : undefined,
+    });
+  }
+
+  function finishLineEditing() {
+    setEditingLine(false);
+    setBoardPanel(null);
+  }
+
+  function handleMenuAction(key: OccurrenceMenuKey) {
+    setError('');
+    if (key === 'skip') {
+      const nextSkipped = view.status !== 'skipped';
+      void runExclusive(async () => {
+        const op = buildOccurrenceEditOp(repeat, day, { status: nextSkipped ? 'skipped' : 'open', percent: 0 }, occurrence);
+        await store.commitOps([op]);
+        setModal(null);
+        snack({
+          text: nextSkipped ? '이번은 안 하기로 했어요' : '다시 하기로 했어요',
+          undo: { firstOpId: op.opId },
+        });
+      });
+      return;
+    }
+    if (key === 'date') {
+      setModal('move');
+      return;
+    }
+    if (key === 'promote') {
+      setConfirmBaseSeq(series.seq);
+      setIncludeMemo(false);
+      setModal('promote');
+      return;
+    }
+    if (key === 'detail') {
+      setModal(null);
+      openRepeatDetail({ repeatId: series.id, day });
+      return;
+    }
+    if (key === 'progress') {
+      setProgressValue(String(view.percent));
+      setModal('progress');
+      return;
+    }
+    if (key === 'stop' || key === 'delete') {
+      setModal(key);
+    }
+  }
+
+  const menuItems = buildOccurrenceMenuItems({
+    past,
+    pastRule,
+    isSkipped: view.status === 'skipped',
+    hasGoal: !!series.goal,
+    diff,
+  });
+
+  const status = view.status === 'missed'
+    ? '하지 않음'
+    : view.status === 'skipped'
+      ? '이번은 안 함'
+      : !goalRow && view.percent && view.percent < 100
+        ? view.percent + '%'
+        : '';
+
+  const mark = (
+    <button
+      type="button"
+      className={s.mark}
+      data-record-wait={goalRow ? 'o' + repeat.id + '/' + day : undefined}
+      aria-label={view.status === 'done' ? '끝냄 취소' : '끝냄'}
+      aria-pressed={view.status === 'done'}
+      disabled={disabled}
+      onClick={() => {
+        const nextDone = view.status !== 'done';
+        void runExclusive(async () => {
+          const op = buildOccurrenceEditOp(
+            repeat,
+            day,
+            {
+              status: nextDone ? 'done' : 'open',
+              percent: nextDone ? 100 : 0,
+              done_on: nextDone ? localToday() : null,
+            },
+            occurrence,
+          );
+          await store.commitOps([op]);
+          snack({
+            text: nextDone ? `“${view.title}” 끝냈어요` : `“${view.title}” 다시 남은 일로 돌렸어요`,
+            undo: { firstOpId: op.opId },
+          });
+        });
+      }}
+    >
+      <span className={s.markCircle} aria-hidden="true">{view.status === 'done' ? '✓' : ''}</span>
+    </button>
+  );
+
+  // Build inline board items matching mockup ① (.board: 날짜 · 시간 · 메모 · 반복 자세히 · 완료)
+  const boardItems: BoardItem[] = [];
+  if (editingLine && !disabled) {
+    if (!past) {
+      boardItems.push({
+        key: 'date',
+        label: '날짜',
+        value: boardDateValue(day, today),
+        expanded: boardPanel === 'date',
+        onClick: () => setBoardPanel(p => (p === 'date' ? null : 'date')),
+      });
+    }
+    if (view.unit === 'day') {
+      boardItems.push({
+        key: 'time',
+        label: '시간',
+        value: view.time?.slice(0, 5) ?? '없음',
+        expanded: boardPanel === 'time',
+        onClick: () => setBoardPanel(p => (p === 'time' ? null : 'time')),
+      });
+    }
+    boardItems.push({
+      key: 'memo',
+      label: '메모',
+      value: effectiveMemo ? '있음' : undefined,
+      onClick: () => {
+        setMemoOpen(true);
+        setBoardPanel(null);
+        requestAnimationFrame(() => memoRef.current?.focus());
+      },
+    });
+    if (!pastRule) {
+      boardItems.push({
+        key: 'detail',
+        label: '반복',
+        value: '자세히',
+        onClick: () => {
+          const el = titleRef.current;
+          if (el && titleEditingRef.current && !titleComposingRef.current) {
+            void runExclusive(() => commitTitleText(el.value, titleBaseRef.current, repeatBaseRef.current));
+          }
+          finishLineEditing();
+          openRepeatDetail({ repeatId: series.id, day });
+        },
+      });
+    }
+  }
+
+  const now = new Date();
+  const boardSheet = boardPanel === 'time'
+    ? (
+        <TimePanel
+          value={view.time?.slice(0, 5) ?? null}
+          onToday={day === today}
+          nowMinutes={now.getHours() * 60 + now.getMinutes()}
+          choose={t => void runExclusive(() => commitTimePick(t))}
+        />
+      )
+    : boardPanel === 'date'
+      ? (
+          <QuickDayList
+            today={today}
+            skip={day}
+            pick={targetDay => void runExclusive(() => detachToDay(targetDay))}
+          />
+        )
+      : null;
+
+  const confirmInfo = modal === 'promote' && occurrence ? promoteConfirmInfo(series, day, occurrence) : null;
+
+  return (
+    <div
+      ref={shellRef}
+      className={s.occ}
+      data-tu-repeat={repeat.id}
+      data-tu-occ-day={day}
+      data-tu-occ-status={view.status}
+      data-v4-repeat-row=""
+      onBlur={e => {
+        if (editingLine && !(e.relatedTarget instanceof Node && shellRef.current?.contains(e.relatedTarget))) {
+          finishLineEditing();
+        }
+      }}
+    >
+      <div className={s.row + (editingLine ? ' ' + s.rowEditing : '')}>
+        {goalRow
+          ? <Suspense fallback={mark}><OccurrenceRecord part="ring" store={store} repeat={series} day={day} occurrence={occurrence} unit={recordUnit} disabled={disabled} /></Suspense>
+          : mark}
+        <textarea
+          ref={titleRef}
+          rows={1}
+          className={s.titleInput}
+          aria-label="반복 할 일 제목"
+          data-v4-repeat-title=""
+          defaultValue={view.title}
+          readOnly={disabled}
+          onFocus={() => {
+            if (disabled) return;
+            titleEditingRef.current = true;
+            titlePendingBlurRef.current = false;
+            titleCancelRef.current = false;
+            titleBaseRef.current = occurrence?.seq ?? 0;
+            repeatBaseRef.current = series.seq;
+            setEditingLine(true);
+          }}
+          onCompositionStart={() => {
+            titleComposingRef.current = true;
+          }}
+          onCompositionEnd={e => {
+            titleComposingRef.current = false;
+            fitText(e.currentTarget);
+            if (titlePendingBlurRef.current) {
+              titlePendingBlurRef.current = false;
+              titlePendingEnterRef.current = false;
+              titleEditingRef.current = false;
+              const value = e.currentTarget.value;
+              const occBase = titleBaseRef.current;
+              const repBase = repeatBaseRef.current;
+              void runExclusive(() => commitTitleText(value, occBase, repBase));
+              return;
+            }
+            if (titlePendingEnterRef.current) {
+              titlePendingEnterRef.current = false;
+              e.currentTarget.blur();
+            }
+          }}
+          onInput={e => {
+            const el = e.currentTarget;
+            if (!titleComposingRef.current && !(e.nativeEvent as InputEvent).isComposing) {
+              const cleaned = cleanInput(el.value);
+              const limited = clipTuText(cleaned, TU_TITLE_LIMIT);
+              if (limited !== el.value) {
+                const caret = Math.min(el.selectionStart, limited.length);
+                el.value = limited;
+                el.setSelectionRange(caret, caret);
+              }
+            }
+            fitText(el);
+          }}
+          onKeyDown={e => {
+            if (disabled) return;
+            if (titleComposingRef.current || e.nativeEvent.isComposing || e.keyCode === 229) {
+              if (e.key === 'Enter') titlePendingEnterRef.current = true;
+              return;
+            }
+            if (e.key === 'Enter') {
+              e.preventDefault();
+              e.currentTarget.blur();
+              return;
+            }
+            if (e.key === 'Escape') {
+              e.preventDefault();
+              titleCancelRef.current = true;
+              e.currentTarget.value = view.title;
+              fitText(e.currentTarget);
+              e.currentTarget.blur();
+            }
+          }}
+          onBlur={e => {
+            if (!titleEditingRef.current) return;
+            if (titleCancelRef.current) {
+              titleEditingRef.current = false;
+              titlePendingEnterRef.current = false;
+              titlePendingBlurRef.current = false;
+              titleCancelRef.current = false;
+              return;
+            }
+            if (titleComposingRef.current) {
+              titlePendingBlurRef.current = true;
+              return;
+            }
+            titleEditingRef.current = false;
+            titlePendingEnterRef.current = false;
+            const value = e.currentTarget.value;
+            const occBase = titleBaseRef.current;
+            const repBase = repeatBaseRef.current;
+            void runExclusive(() => commitTitleText(value, occBase, repBase));
+          }}
+        />
+        <span className={s.badges}>
+          {view.time && (
+            <button
+              type="button"
+              className={s.timeBtn}
+              disabled={disabled}
+              aria-label="시간 바꾸기"
+              onClick={() => {
+                titleRef.current?.focus({ preventScroll: true });
+                setEditingLine(true);
+                setBoardPanel('time');
+              }}
+            >
+              {view.time.slice(0, 5)}
+            </button>
+          )}
+          <span className={s.repBadge} data-v4-repeat-badge="">반복</span>
+          {diff.hasAny && <span className={s.onceBadge} data-v4-once-tag="">{ONCE_TAG}</span>}
+          {Boolean(status) && <span className={s.statusBadge}>{status}</span>}
+          {goalRow && (
+            <Suspense fallback={null}>
+              <OccurrenceRecord part="chip" store={store} repeat={series} day={day} occurrence={occurrence} unit={recordUnit} disabled={disabled} />
+            </Suspense>
+          )}
+          {late && <span className={s.lateBadge} data-v4-late="">밀림</span>}
+        </span>
+        <button
+          type="button"
+          className={s.more}
+          aria-label="반복 할 일 메뉴"
+          disabled={disabled}
+          onClick={() => {
+            finishLineEditing();
+            setModal('menu');
+          }}
+        >
+          …
+        </button>
+      </div>
+
+      {Boolean(liveRepeat.checklist.length) && (
+        <ul className={s.children}>
+          {liveRepeat.checklist.map(item => (
+            <li key={item.id}>
+              <label>
+                <input
+                  type="checkbox"
+                  checked={view.doneIds.includes(item.id)}
+                  disabled={disabled}
+                  onChange={e => {
+                    const done = e.currentTarget.checked;
+                    void runExclusive(async () => {
+                      const op = buildOccurrenceEditOp(
+                        repeat,
+                        day,
+                        { item: { id: item.id, done }, ...(done ? { done_on: localToday() } : {}) },
+                        occurrence,
+                      );
+                      await store.commitOps([op]);
+                    });
+                  }}
+                />
+                {item.title}
+              </label>
+            </li>
+          ))}
+        </ul>
+      )}
+
+      {(effectiveMemo != null || memoOpen) && (
+        <div className={s.memoWrap}>
+          <textarea
+            ref={memoRef}
+            rows={1}
+            className={s.memoInput}
+            aria-label="반복 회차 메모"
+            data-v4-repeat-memo=""
+            placeholder="이번 회차 메모"
+            defaultValue={effectiveMemo ?? ''}
+            readOnly={disabled}
+            onFocus={() => {
+              if (disabled) return;
+              memoEditingRef.current = true;
+              memoPendingBlurRef.current = false;
+              memoCancelRef.current = false;
+              memoBaseRef.current = occurrence?.seq ?? 0;
+              memoRepeatBaseRef.current = series.seq;
+            }}
+            onCompositionStart={() => {
+              memoComposingRef.current = true;
+            }}
+            onCompositionEnd={e => {
+              memoComposingRef.current = false;
+              fitText(e.currentTarget);
+              if (memoPendingBlurRef.current) {
+                memoPendingBlurRef.current = false;
+                memoEditingRef.current = false;
+                const value = e.currentTarget.value;
+                const occBase = memoBaseRef.current;
+                const repBase = memoRepeatBaseRef.current;
+                void runExclusive(() => commitMemoText(value, occBase, repBase));
+              }
+            }}
+            onInput={e => {
+              const el = e.currentTarget;
+              if (!memoComposingRef.current && !(e.nativeEvent as InputEvent).isComposing) {
+                const limited = clipTuText(el.value, TU_MEMO_LIMIT);
+                if (limited !== el.value) {
+                  const caret = Math.min(el.selectionStart, limited.length);
+                  el.value = limited;
+                  el.setSelectionRange(caret, caret);
+                }
+              }
+              fitText(el);
+            }}
+            onKeyDown={e => {
+              if (memoComposingRef.current || e.nativeEvent.isComposing || e.keyCode === 229) return;
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                memoCancelRef.current = true;
+                e.currentTarget.value = effectiveMemo ?? '';
+                fitText(e.currentTarget);
+                e.currentTarget.blur();
+              }
+            }}
+            onBlur={e => {
+              if (!memoEditingRef.current) return;
+              if (memoCancelRef.current) {
+                memoEditingRef.current = false;
+                memoPendingBlurRef.current = false;
+                memoCancelRef.current = false;
+                return;
+              }
+              if (memoComposingRef.current) {
+                memoPendingBlurRef.current = true;
+                return;
+              }
+              memoEditingRef.current = false;
+              const value = e.currentTarget.value;
+              const occBase = memoBaseRef.current;
+              const repBase = memoRepeatBaseRef.current;
+              void runExclusive(() => commitMemoText(value, occBase, repBase));
+            }}
+          />
+        </div>
+      )}
+
+      {editingLine && !disabled && (
+        <LineBoard
+          items={boardItems}
+          label="반복 회차 편집"
+          sheet={boardSheet}
+          inline={physical}
+          done={() => {
+            titleRef.current?.blur();
+            finishLineEditing();
+          }}
+          onEscape={() => titleRef.current?.focus({ preventScroll: true })}
+        />
+      )}
+
+      {error && !modal && <p role="alert" className={s.rowErr}>{error}</p>}
+
+      {modal === 'menu' && (
+        <D4Sheet title={`${view.title} · ${ruleLabel(series.rule)}`} label="반복 할 일 메뉴" close={closeModal}>
+          <div className={s.menuList} data-v4-repeat-menu="">
+            {menuItems.map((item, i) => (
+              <Fragment key={item.key}>
+                <button
+                  type="button"
+                  className={
+                    s.menuItem +
+                    (item.highlight ? ' ' + s.menuHighlight : '') +
+                    (item.danger ? ' ' + s.menuDanger : '')
+                  }
+                  data-v4-repeat-menu-item={item.key}
+                  disabled={disabled}
+                  onClick={() => handleMenuAction(item.key)}
+                >
+                  <span>{item.label}</span>
+                  {item.sub && <small className={s.menuSub}>{item.sub}</small>}
+                </button>
+                {past && i === 0 && (
+                  <p className={s.pastNote} data-v4-past-note="">
+                    날짜는 밀린 일에서 바꿉니다.{' '}
+                    <button type="button" onClick={() => { closeModal(); openOverdue(); }}>밀린 일 열기 ›</button>
+                  </p>
+                )}
+              </Fragment>
+            ))}
+          </div>
+          {error && <p role="alert" className={s.rowErr}>{error}</p>}
+        </D4Sheet>
+      )}
+
+      {modal === 'promote' && confirmInfo && (
+        <D4Sheet title={ONCE_PROMOTE_LABEL} label="앞으로 모두에 적용 확인" close={closeModal}>
+          <div data-v4-promote-confirm="">
+            <p className={s.confirmText}>{confirmInfo.message}</p>
+            {confirmInfo.memoOption && (
+              <label className={s.confirmCheck}>
+                <input
+                  type="checkbox"
+                  checked={includeMemo}
+                  onChange={e => setIncludeMemo(e.target.checked)}
+                />
+                <span>{confirmInfo.memoOption.label}</span>
+              </label>
+            )}
+            {error && <p role="alert" className={s.rowErr}>{error}</p>}
+            <div className={s.confirmBtns}>
+              <button type="button" className={s.btnSecondary} disabled={busy} onClick={closeModal}>취소</button>
+              <button
+                type="button"
+                className={s.btnPrimary}
+                disabled={disabled || (!confirmInfo.hasNonMemo && !includeMemo)}
+                onClick={() =>
+                  void runExclusive(async () => {
+                    await executePromote({ seriesId: series.id, baseSeq: confirmBaseSeq, includeMemo });
+                    setModal(null);
+                  })
+                }
+              >
+                적용
+              </button>
+            </div>
+          </div>
+        </D4Sheet>
+      )}
+
+      {modal === 'move' && (
+        <D4Sheet title="옮기기" label="이번만 옮기기" close={closeModal}>
+          <p className={s.confirmText}>이번 회차만 일반 할 일로 떼어 옮깁니다.</p>
+          <QuickDayList
+            today={today}
+            skip={day}
+            pick={targetDay => void runExclusive(() => detachToDay(targetDay))}
+          />
+          {error && <p role="alert" className={s.rowErr}>{error}</p>}
+        </D4Sheet>
+      )}
+
+      {modal === 'progress' && (
+        <D4Sheet title="진행률" close={closeModal}>
+          <div className={s.progressQuick}>
+            {[0, 20, 40, 60, 80, 100].map(v => (
+              <button key={v} type="button" aria-pressed={Number(progressValue) === v} onClick={() => setProgressValue(String(v))}>
+                {v}%
+              </button>
+            ))}
+          </div>
+          <label className={s.progressInputRow}>
+            <span>진행률</span>
+            <input
+              type="number"
+              min={0}
+              max={100}
+              step={1}
+              value={progressValue}
+              onChange={e => setProgressValue(e.target.value)}
+            />
+            <span>%</span>
+          </label>
+          {error && <p role="alert" className={s.rowErr}>{error}</p>}
+          <div className={s.confirmBtns}>
+            <button type="button" className={s.btnSecondary} disabled={busy} onClick={closeModal}>취소</button>
+            <button
+              type="button"
+              className={s.btnPrimary}
+              disabled={disabled || progressValue === '' || !Number.isInteger(Number(progressValue)) || Number(progressValue) < 0 || Number(progressValue) > 100}
+              onClick={() => {
+                const percent = Number(progressValue);
+                void runExclusive(async () => {
+                  const op = buildOccurrenceEditOp(
+                    repeat,
+                    day,
+                    { percent, status: percent === 100 ? 'done' : 'open', done_on: percent === 100 ? localToday() : null },
+                    occurrence,
+                  );
+                  await store.commitOps([op]);
+                  setModal(null);
+                  snack({ text: `진행률 ${percent}%를 저장했어요`, undo: { firstOpId: op.opId } });
+                });
+              }}
+            >
+              저장
+            </button>
+          </div>
+        </D4Sheet>
+      )}
+
+      {(modal === 'stop' || modal === 'delete') && (
+        <D4Sheet title={modal === 'stop' ? '반복 그만두기' : '반복 지우기'} close={closeModal}>
+          <p className={s.confirmText}>지난 회차의 기록은 남습니다.</p>
+          {error && <p role="alert" className={s.rowErr}>{error}</p>}
+          <div className={s.confirmBtns}>
+            <button type="button" className={s.btnSecondary} disabled={busy} onClick={closeModal}>취소</button>
+            <button
+              type="button"
+              className={s.btnDanger}
+              disabled={disabled}
+              onClick={() =>
+                void runExclusive(async () => {
+                  const op = modal === 'stop' ? buildStopSeriesOp(series, day, today) : buildDeleteRepeatOp(series);
+                  await store.commitOps([op]);
+                  setModal(null);
+                  snack({
+                    text: modal === 'stop' ? '반복을 그만두었어요' : '반복을 지웠어요',
+                    undo: { firstOpId: op.opId },
+                  });
+                })
+              }
+            >
+              {modal === 'stop' ? '반복 그만두기' : '반복 지우기'}
+            </button>
+          </div>
+        </D4Sheet>
+      )}
+    </div>
+  );
+}

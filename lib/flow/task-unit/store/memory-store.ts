@@ -83,7 +83,7 @@ export function rebuild(s:Snapshot, rows:TuRows, conflicts:readonly TuConflict[]
     if (task && other) putValue(s,'task',task.id,{...task,...other.v},true);
   }
   const held = [...s.held.values()].filter(q=>!q.previousEpoch).map(q=>({...q,ops:activeHeldOps(q).filter(op=>
-    !(q.reason==='exists' && op.kind==='occ.put' && ('title_snapshot' in op.value || 'memo' in op.value)))}));
+    !(q.reason==='exists' && (op.kind==='repeat.split' || op.kind==='occ.put' && ('title_snapshot' in op.value || 'memo' in op.value))))}));
   const pending = [...s.outbox.values(),...held].sort((a,b)=>a.key-b.key);
   for (const cmd of pending) for (const op of cmd.ops) localOp(s,op,now,'undoContext' in cmd ? cmd.undoContext : undefined);
 }

@@ -11,7 +11,7 @@ export function TimePanel({ value, onToday, nowMinutes, choose, alarmOn, setAlar
   /** The line's time ("09:30"), or null. */
   value: string | null; onToday: boolean; nowMinutes: number;
   choose: (time: string | null) => void;
-  alarmOn: boolean; setAlarm: (on: boolean) => void;
+  alarmOn?: boolean; setAlarm?: (on: boolean) => void;
 }) {
   const current = value?.slice(0, 5) ?? null;
   const [typed, setTyped] = useState(current ?? '');
@@ -26,7 +26,7 @@ export function TimePanel({ value, onToday, nowMinutes, choose, alarmOn, setAlar
       <button type="button" onClick={take} disabled={!typed || typed === current}>정하기</button>
       {current && <button type="button" onClick={() => choose(null)}>시간 없음</button>}
     </div>
-    {current && <div className={styles.row} data-line-alarm="">
+    {current && setAlarm && <div className={styles.row} data-line-alarm="">
       <span>알림</span>
       <button type="button" role="switch" aria-checked={alarmOn} className={styles.switch} onClick={() => setAlarm(!alarmOn)}>
         {alarmOn ? '켜짐' : '꺼짐'}</button>

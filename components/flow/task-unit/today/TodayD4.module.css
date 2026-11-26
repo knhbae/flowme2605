@@ -10,6 +10,7 @@
 .snackMain button, .snackUndo { min-height: 44px; padding: 0 6px; background: none; font: inherit; font-weight: 700; color: var(--v4-accbg); }
 .snackMain button { min-height: 32px; padding: 0 2px; text-decoration: underline; text-underline-offset: 3px; }
 .snackSub { margin-top: 2px; font-size: 13px; opacity: .8; overflow-wrap: anywhere; }
+.snackSubLink { min-height: 28px; padding: 0 2px; background: none; font: inherit; font-weight: 700; color: var(--v4-accbg); text-decoration: underline; text-underline-offset: 3px; }
 .snackUndo { flex: none; padding: 0 10px; }
 .snackBar { position: absolute; left: 0; bottom: 0; height: 3px; width: 100%; background: var(--v4-acc); transform-origin: left; animation: d4bar 5s linear forwards; }
 @keyframes d4bar { from { transform: scaleX(1); } to { transform: scaleX(0); } }

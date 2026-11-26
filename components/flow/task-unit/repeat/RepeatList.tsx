@@ -12,9 +12,11 @@ import {originalWhen} from '../flows/run-model';
 import { describeOccurrence, projectRepeats, repeatHistory } from '../../../../lib/flow/task-unit/repeat/projection';
 import { RuleEditor, RepeatDialog } from './RuleEditor';
 import styles from './Repeat.module.css';
-import { openOverdue, usePreview } from '../today/preview-context';
+import { openOverdue, openRepeatDetail, usePreview, v4Part } from '../today/preview-context';
 import { folderRepeatUsable } from '../../../../lib/flow/task-unit/compute/repeat-v12';
 
+// repeat-edit v1.1 (preview accounts only): loaded lazily from the shared v4-parts chunk.
+const RepeatRowV4 = v4Part('RepeatRowV4');
 // 기록 종류 v3 (preview accounts): a repeat with a goal shows its occurrence's number (ring and chip), loaded lazily.
 const OccurrenceRecord = lazy(() => import('../today/record/RecordSlots').then(m => ({ default: m.OccurrenceRecord })));
 type Edit='menu'|'title'|'date'|'time'|'progress'|'rule'|'stop'|'delete';
@@ -22,8 +24,13 @@ type Scope='title'|'date'|'time';
 type RowProps={store:TuStore;repeat:TuRepeat;day:string;occurrence?:TuOccurrence;today?:string;projected?:ReturnType<typeof describeOccurrence>;
   /** today-v4 past view: dates change only in 밀린 일; late: this is the repeat's latest missed occurrence (밀림). */
   past?:boolean;late?:boolean};
-export function RepeatOccurrenceRow({store,repeat,day,occurrence,today=localToday(),projected,past=false,late=false}:RowProps){
+export function RepeatOccurrenceRow(props:RowProps){
   const preview=usePreview();
+  if(preview)return <RepeatRowV4 {...props}/>;
+  return <LegacyRepeatOccurrenceRow {...props}/>;
+}
+function LegacyRepeatOccurrenceRow({store,repeat,day,occurrence,today=localToday(),projected,past=false,late=false}:RowProps){
+  const preview=false;
   const [edit,setEdit]=useState<Edit|null>(null),[scope,setScope]=useState<Scope|null>(null);
   const [value,setValue]=useState(''),[error,setError]=useState(''),[busy,setBusy]=useState(false);
   const lock=useRef(false);
@@ -166,8 +173,8 @@ export function FolderRepeats({store,folderId,today=localToday()}:{store:TuStore
   },[repeats,occurrences,folderId,today,preview]);
   function sourceWhen(id:string){const item=run?.items.find(i=>i.id===id);const step=item&&run?.flow.steps.find(s=>s.id===item.stepId);return step?'원래 '+originalWhen(step.when):'';}
   return <>{rows.map(({rule,row,active})=><section key={row.repeat.id+'|'+row.day} className={styles.folder} data-tu-repeat-card={preview?'':undefined}>{sourceWhen(rule.id)&&<small>{sourceWhen(rule.id)}</small>}<h3>
-    <button type="button" disabled={store.readOnly || !active} onClick={()=>setEditing({repeat:rule,day:row.day})}>{ruleLabel(rule.rule)}</button></h3>
+    <button type="button" disabled={store.readOnly || !active} onClick={()=>{if(preview)openRepeatDetail({repeatId:rule.id,day:row.day});else setEditing({repeat:rule,day:row.day});}}>{ruleLabel(rule.rule)}</button></h3>
     <RepeatOccurrenceRow store={store} {...row} today={today}/></section>)}
-    {editing && <RuleEditor draft={{...getDraft(editing.repeat),start_date:editing.day,ends:remainingEnd(editing.repeat,editing.day)}} minDay={editing.day}
+    {!preview && editing && <RuleEditor draft={{...getDraft(editing.repeat),start_date:editing.day,ends:remainingEnd(editing.repeat,editing.day)}} minDay={editing.day}
       save={row=>splitSeries(store,editing.repeat,editing.day,row)} close={()=>setEditing(null)}/>}</>;
 }

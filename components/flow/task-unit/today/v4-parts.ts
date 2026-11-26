@@ -9,6 +9,8 @@ export { ContinueSheet, ContinuedTrace, FolderViewSheet } from './ContinueParts'
 export { OrganizeMode } from '../folders/OrganizeMode';
 export { FolderJourneyList } from '../folders/FolderJourneyList';
 export { FolderJourneyDetail } from '../folders/FolderJourneyDetail';
+export { RepeatRowV4 } from '../repeat/RepeatRowV4';
+export { RepeatDetailHost } from '../repeat/RepeatDetail';
 // The record parts (ring, chip, sheet) load right after, before the first tap: a weekly goal's ring shown as the plain
 // button while they load lost its first tap (Codex int-g r2 P2).
 // A press on a goal row's stand-in before then is kept and run by the ring (Codex int-g r3 P2).
