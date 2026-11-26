@@ -7,10 +7,12 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { OwnedFlow } from '../../../../lib/flow/task-unit/flow/api';
 import { decide } from '../../../../lib/flow/task-unit/model/conflict';
-import { newOpId, newTaskId } from '../../../../lib/flow/task-unit/model/ids';
+import { newBatchId, newCmdId, newOpId, newTaskId } from '../../../../lib/flow/task-unit/model/ids';
 import type { TuCommandUndoTarget, TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuFolder, TuOccurrence, TuRepeat, TuTask } from '../../../../lib/flow/task-unit/model/types';
+import type { TuRequest } from '../../../../lib/flow/task-unit/model/wire';
 import { buildUncheckTaskOp, whenLockedInDetail } from '../../../../lib/flow/task-unit/compute/task-detail';
+import { TuMemoryBackend } from '../../../../lib/flow/task-unit/server/memory-backend';
 import { createTuStore } from '../../../../lib/flow/task-unit/store/create-store';
 import { memoryDatabase } from '../../../../lib/flow/task-unit/store/idb';
 
@@ -651,17 +653,25 @@ test('B. 끝냄 취소: 기존 task.set(done) + base 명령 생성, kept-other �
   }
 });
 
-test('r2 P2: 진행률 할 일의 끝냄 취소 후 메모 저장 -> 이전 알림의 되돌리기가 메모를 지우지 않고 해당 명령 ID만 대상으로 한다', async () => {
-  const now = Date.UTC(2026, 10, 26, 4, 13, 0);
-  const store = await createTuStore({
-    owner: 'synthetic-progress-uncheck-undo-memo',
+test('r3 P2: 끝냄 취소 후 같은 할 일에 메모를 저장해도 이전 알림의 되돌리기가 메모를 유지한 채 완료 상태·원래 완료일·기록을 복원한다', async () => {
+  let clock = Date.UTC(2026, 10, 26, 4, 13, 0);
+  const owner = 'synthetic-progress-uncheck-undo-memo';
+  const server = new TuMemoryBackend([owner], () => clock);
+  const log: TuRequest[] = [];
+  const open = { exists: true, state: 'moved' as const, epoch: 1, seq: 0, purgeFloor: 0, settings: {}, schemaVersion: 1 };
+  const makeClient = () => createTuStore({
+    owner,
     database: memoryDatabase({ durable: true }),
     autoSync: false,
-    now: () => now,
-    open: { exists: true, state: 'moved', epoch: 1, seq: 0, purgeFloor: 0, settings: {}, schemaVersion: 1 },
+    now: () => clock,
+    open,
     storage: { getItem: () => null, setItem() {}, removeItem() {} },
     tabs: {},
+    wait: async () => {},
+    online: () => true,
+    transport: async req => { log.push(req); return server.handle(owner, req); },
   });
+  const store = await makeClient();
   const snacks: Array<{ text: string; undo?: TuCommandUndoTarget | 'last' }> = [];
   const prevWin = (globalThis as { window?: unknown }).window;
   const prevCE = (globalThis as { CustomEvent?: unknown }).CustomEvent;
@@ -680,61 +690,164 @@ test('r2 P2: 진행률 할 일의 끝냄 취소 후 메모 저장 -> 이전 알�
     },
   };
   try {
-    // 1. Done progress task (goal 100%) from folder history
+    // 1. Done progress task (goal 100%, done_on 2026-11-20) from folder history, synced to server
     const id = newTaskId();
     await store.putTask(id, { title: '진행률 끝냄 취소 합성', sort_key: 'A', do_unit: 'day', do_date: '2026-11-20' });
     await store.commitOps([{
-      kind: 'task.set', group: 'extra', id, opId: newOpId(), at: now, base: store.getTask(id)!.seq,
+      kind: 'task.set', group: 'extra', id, opId: newOpId(), at: clock, base: store.getTask(id)!.seq,
       value: { own_values: { goal: { target: 100, unit: '%' } } },
     }]);
     await store.commitOps([{
-      kind: 'record.put', id, opId: newOpId(), at: now + 1, base: store.getTask(id)!.seq,
+      kind: 'record.put', id, opId: newOpId(), at: clock + 1, base: store.getTask(id)!.seq,
       day: '2026-11-20', percent: 100, end: 'full',
     }]);
+    await store.flush();
     assert.equal(store.getTask(id)?.status, 'done');
     assert.equal(store.getTask(id)?.done_on, '2026-11-20');
     assert.equal(store.getTask(id)?.memo, null);
+    const recordsBefore = store.getDayRecords(id).map(r => ({ day: r.day, percent: r.percent, done_kind: r.done_kind }));
+    assert.deepEqual(recordsBefore, [{ day: '2026-11-20', percent: 100, done_kind: 'full' }]);
 
-    // 2. Press "끝냄 취소" (progress branch: RecordSlots.ringTask)
+    // 2. Press "끝냄 취소" (progress branch: RecordSlots.ringTask), flush
+    clock += 1000;
     await ringTask(store, id);
+    await store.flush();
     assert.equal(store.getTask(id)?.status, 'open');
     assert.equal(store.getTask(id)?.done_on, null);
     assert.equal(snacks.length, 1);
     const cancelUndo = snacks[0].undo;
-    assert.ok(cancelUndo && cancelUndo !== 'last' && typeof cancelUndo.firstOpId === 'string',
-      'progress cancel notice must carry its exact firstOpId, never "last"');
+    if (!cancelUndo || cancelUndo === 'last' || typeof cancelUndo.firstOpId !== 'string') {
+      assert.fail('progress cancel notice must carry its exact firstOpId, never "last"');
+    }
 
-    // 3. Save a memo on the same task
+    // 3. Save a memo on the SAME task, flush
+    clock += 1000;
     const savedMemo = '끝냄 취소 후 별도로 저장한 합성 메모';
     await store.setMemo(id, savedMemo);
+    await store.flush();
     assert.equal(store.getTask(id)?.memo, savedMemo);
+    assert.equal(store.getTask(id)?.status, 'open');
 
-    // 4. Press the old notice's "되돌리기": must NEVER undo the later memo command or clear the memo
-    assert.equal(store.canUndoCommand(cancelUndo), false);
-    await assert.rejects(() => store.undo(cancelUndo), /되돌릴 수 없습니다/);
-    assert.equal(store.getTask(id)?.memo, savedMemo, 'memo saved after 끝냄 취소 must be preserved');
-    assert.equal(store.getTask(id)?.status, 'open', 'later memo command was not undone');
+    // 4. Press the old notice's "되돌리기": must preserve memo AND restore done + original done_on + records
+    clock += 1000;
+    assert.equal(store.canUndoCommand(cancelUndo), true);
+    const logBeforeUndo = log.length;
+    await store.undo(cancelUndo);
+    assert.equal(store.getTask(id)?.memo, savedMemo, 'optimistic undo preserves later memo');
+    assert.equal(store.getTask(id)?.status, 'done', 'optimistic undo restores done status');
+    assert.equal(store.getTask(id)?.done_on, '2026-11-20', 'optimistic undo restores original done_on');
 
-    // 5. When a later write touched a different task, undoing by firstOpId undoes ONLY the cancel command and keeps the other task's memo
-    await ringTask(store, id); // re-complete (done)
-    assert.equal(store.getTask(id)?.status, 'done');
-    const doneOnBefore = store.getTask(id)?.done_on;
+    await store.flush();
+    assert.equal(store.getHeld().length, 0);
+    assert.equal(store.getStatus().state, 'saved');
+    assert.equal(store.getTask(id)?.memo, savedMemo, 'memo saved after 끝냄 취소 stays after server sync');
+    assert.equal(store.getTask(id)?.status, 'done', 'status returns to done after server sync');
+    assert.equal(store.getTask(id)?.percent, 100);
+    assert.equal(store.getTask(id)?.done_on, '2026-11-20', 'original done_on is restored after server sync');
+    assert.deepEqual(
+      store.getDayRecords(id).map(r => ({ day: r.day, percent: r.percent, done_kind: r.done_kind })),
+      recordsBefore,
+      'temporary day record from cancel is removed and original day record is restored',
+    );
+    const undoOps = log
+      .slice(logBeforeUndo)
+      .filter((req): req is Extract<TuRequest, { kind: 'apply' }> => req.kind === 'apply')
+      .flatMap(req => req.batch.commands.flatMap(c => c.ops));
+    assert.equal(undoOps.length, 1);
+    assert.equal(undoOps[0].kind, 'record.put');
+    assert.equal(undoOps[0].kind === 'record.put' ? undoOps[0].undoOf : undefined, cancelUndo.firstOpId);
+
+    // Reload from server confirms persisted state
+    const reloaded = await makeClient();
+    try {
+      await reloaded.flush();
+      assert.equal(reloaded.getTask(id)?.memo, savedMemo);
+      assert.equal(reloaded.getTask(id)?.status, 'done');
+      assert.equal(reloaded.getTask(id)?.done_on, '2026-11-20');
+    } finally {
+      reloaded.close();
+    }
+
+    // 5. Plain check task: "끝냄 취소" -> save memo on same task -> old notice's "되돌리기" keeps memo and restores done + done_on
+    const plainId = newTaskId();
+    await store.putTask(plainId, { title: '일반 끝냄 취소 합성', sort_key: 'B', do_unit: 'day', do_date: '2026-11-20' });
+    await store.setDone(plainId, true, '2026-11-20');
+    await store.flush();
+    assert.equal(store.getTask(plainId)?.done_on, '2026-11-20');
+
+    clock += 1000;
+    const plainUncheck = buildUncheckTaskOp(store.getTask(plainId)!, clock);
+    await store.commitOps([plainUncheck]);
+    await store.flush();
+    assert.equal(store.getTask(plainId)?.status, 'open');
+    assert.equal(store.getTask(plainId)?.done_on, null);
+
+    clock += 1000;
+    await store.setMemo(plainId, '일반 할 일 후속 메모');
+    await store.flush();
+    assert.equal(store.canUndoCommand({ firstOpId: plainUncheck.opId }), true);
+    clock += 1000;
+    await store.undo({ firstOpId: plainUncheck.opId });
+    await store.flush();
+    assert.equal(store.getTask(plainId)?.memo, '일반 할 일 후속 메모');
+    assert.equal(store.getTask(plainId)?.status, 'done');
+    assert.equal(store.getTask(plainId)?.percent, 100);
+    assert.equal(store.getTask(plainId)?.done_on, '2026-11-20');
+
+    // 6. Overlapping later record write on the same task MUST still block local undo
+    clock += 1000;
     await ringTask(store, id); // cancel again
-    const secondCancelUndo = snacks.at(-1)?.undo;
-    assert.ok(secondCancelUndo && secondCancelUndo !== 'last');
+    await store.flush();
+    const blockedUndo = snacks.at(-1)?.undo;
+    if (!blockedUndo || blockedUndo === 'last') assert.fail('second cancel notice carries firstOpId');
+    clock += 1000;
+    await store.setProgress(id, 60, '2026-11-26');
+    await store.flush();
+    assert.equal(store.canUndoCommand(blockedUndo), false, 'later record write blocks older record undo');
+    await assert.rejects(() => store.undo(blockedUndo), /되돌릴 수 없습니다/);
+    assert.equal(store.getTask(id)?.percent, 60);
 
-    const otherId = newTaskId();
-    await store.putTask(otherId, { title: '다른 할 일', sort_key: 'B', do_unit: 'day', do_date: '2026-11-20' });
-    await store.setMemo(otherId, '다른 할 일 메모');
+    // 7. Remote kept-other rule: if another device changes record state after cancel, undo respects kept-other and keeps local memo
+    await store.commitOps([{
+      kind: 'record.put', id, opId: newOpId(), at: ++clock, base: store.getTask(id)!.seq,
+      day: '2026-11-20', percent: 100, end: 'full',
+    }]);
+    await store.flush();
+    assert.equal(store.getTask(id)?.status, 'done');
+    clock += 1000;
+    await ringTask(store, id); // cancel
+    await store.flush();
+    const remoteCancelUndo = snacks.at(-1)?.undo;
+    if (!remoteCancelUndo || remoteCancelUndo === 'last') assert.fail('cancel notice carries firstOpId');
+    clock += 1000;
+    await store.setMemo(id, '원격 경합 중 저장한 메모');
+    await store.flush();
 
-    assert.equal(store.canUndoCommand(secondCancelUndo), true);
-    await store.undo(secondCancelUndo);
-    assert.equal(store.getTask(id)?.status, 'done', 'progress task cancel command undone accurately');
-    assert.equal(store.getTask(id)?.done_on, doneOnBefore);
-    assert.equal(store.getTask(id)?.memo, savedMemo, 'existing memo on the task stays intact');
-    assert.equal(store.getTask(otherId)?.memo, '다른 할 일 메모', 'later memo on another task stays intact');
+    // Peer device writes 50% on server before our device pulls
+    server.handle(owner, {
+      kind: 'apply',
+      batch: {
+        schema: 'flowme-tu-batch/1',
+        batchId: newBatchId(),
+        deviceId: 'peer-device',
+        epoch: 1,
+        cursor: 0,
+        commands: [{
+          cmdId: newCmdId(),
+          ops: [{ kind: 'record.put', id, opId: newOpId(), at: clock + 500, base: 0, day: '2026-11-26', percent: 50 }],
+        }],
+      },
+    });
+    clock += 1000;
+    await store.undo(remoteCancelUndo);
+    await store.flush();
+    assert.equal(store.getSyncNotice()?.kind, 'kept-other', 'remote record change wins via kept-other');
+    assert.equal(store.getTask(id)?.status, 'open');
+    assert.equal(store.getTask(id)?.percent, 50);
+    assert.equal(store.getTask(id)?.memo, '원격 경합 중 저장한 메모');
+    assert.equal(store.getHeld().length, 0);
 
-    // 6. Verify RecordSlots has no remaining undo: 'last' notices
+    // 8. Verify RecordSlots has no remaining undo: 'last' notices
     const slotsSrc = fs.readFileSync(path.join(__dirname, '../today/record/RecordSlots.tsx'), 'utf8');
     assert.ok(!slotsSrc.includes("undo: 'last'"), 'RecordSlots never uses undo: last');
   } finally {

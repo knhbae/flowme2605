@@ -7,6 +7,7 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { buildTaskBlocks } from '../../../../lib/flow/task-unit/compute/today-window';
 import { getBlock } from '../../../../lib/flow/task-unit/compute/workspace';
+import type { RecordView } from '../../../../lib/flow/task-unit/compute/record-kind';
 import type { TuOccurrence, TuRepeat } from '../../../../lib/flow/task-unit/model/stage3';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuDayRecord, TuTask } from '../../../../lib/flow/task-unit/model/types';
@@ -466,7 +467,7 @@ test('3. r2 P2: 실행 중 타이머 메타가 오늘 목록(DayBlock)과 반복
   assert.ok(!repeatRowSrc.includes('setInterval'), 'RepeatRowV4 does not re-render whole row on a timer');
 
   // 2. Idle meta (no running timer): does NOT start an interval or re-render over time.
-  const idleView = { mode: 'goal' as const, goal: { target: 30, unit: '분' }, amount: 10, period: 'task' as const, done: false, timerStartedAt: null };
+  const idleView: RecordView = { mode: 'goal', goal: { target: 30, unit: '분' }, amount: 10, period: 'task', done: false, timerStartedAt: null };
   const idle = mountLeaf(RecordMeta, { view: idleView });
   assert.equal(idle.text(), '10/30분');
   const idleRenders = idle.renderCount();
@@ -476,7 +477,7 @@ test('3. r2 P2: 실행 중 타이머 메타가 오늘 목록(DayBlock)과 반복
 
   // 3. Running timer (0 amount -> "▶ 0:00"): ticks every second (3.2s -> "▶ 0:03"), cleans up when stopped.
   const activeStart = Date.now();
-  const runningView = { mode: 'goal' as const, goal: { target: 30, unit: '분' }, amount: 0, period: 'task' as const, done: false, timerStartedAt: activeStart };
+  const runningView: RecordView = { mode: 'goal', goal: { target: 30, unit: '분' }, amount: 0, period: 'task', done: false, timerStartedAt: activeStart };
   const live = mountLeaf(RecordMeta, { view: runningView });
   assert.equal(live.text(), '▶ 0:00');
   t.mock.timers.tick(1000);
@@ -494,7 +495,7 @@ test('3. r2 P2: 실행 중 타이머 메타가 오늘 목록(DayBlock)과 반복
 
   // 4. Repeat occurrence timer ("10/30분 · ▶ 0:00") ticks and cleans up on unmount.
   const occStart = Date.now();
-  const occView = { mode: 'goal' as const, goal: { target: 30, unit: '분' }, amount: 10, period: 'day' as const, done: false, timerStartedAt: occStart };
+  const occView: RecordView = { mode: 'goal', goal: { target: 30, unit: '분' }, amount: 10, period: 'day', done: false, timerStartedAt: occStart };
   const occLive = mountLeaf(RecordMeta, { view: occView, as: 'div' });
   assert.equal(occLive.text(), '10/30분 · ▶ 0:00');
   t.mock.timers.tick(3000);

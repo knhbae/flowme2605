@@ -3,19 +3,62 @@ import { detachedUndoBatch } from '../compute/trash';
 import { groupValue } from '../model/groups';
 import { folderField } from '../model/folders';
 import { newCmdId, newOpId } from '../model/ids';
-import type { TuFolderPatch, TuOp } from '../model/ops';
+import type { TuFolderPatch, TuOp, TuSetGroup } from '../model/ops';
 import type { TuFolder, TuTask } from '../model/types';
 import type { Inverse, Snapshot } from './idb';
 import { localOp, value } from './memory-store';
 import { activeHeldOps,type TuCommandUndoTarget } from '../model/store-port';
 
-/** A delayed button can undo an older command if newer work did not touch that command's rows. */
+/** Task set groups that do not touch record state (ext.recVer) or day records. */
+const RECORD_SAFE_SET_GROUPS = new Set<TuSetGroup>(['title', 'memo', 'due', 'order', 'notify']);
+
+function hasAncestor(s: Snapshot, id: string, ancestorId: string): boolean {
+  let parent = value<TuTask>(s, 'task', id)?.parent_id ?? null;
+  const seen = new Set([id]);
+  while (parent && !seen.has(parent)) {
+    if (parent === ancestorId) return true;
+    seen.add(parent);
+    parent = value<TuTask>(s, 'task', parent)?.parent_id ?? null;
+  }
+  return false;
+}
+
+function isFieldOnlyTaskOp(op: TuOp): boolean {
+  return op.kind === 'record.put' || (op.kind === 'task.set' && op.group !== 'parent');
+}
+
+function opsConflict(s: Snapshot, targetOp: TuOp, laterOp: TuOp): boolean {
+  if (laterOp.id !== targetOp.id) {
+    if ((laterOp.kind === 'task.restore' || laterOp.kind === 'task.delete') && hasAncestor(s, targetOp.id, laterOp.id)) return true;
+    if (isFieldOnlyTaskOp(targetOp)) return false;
+    return (value<TuTask>(s, 'task', laterOp.id)?.parent_id ?? '') === targetOp.id;
+  }
+  if (targetOp.kind === 'record.put') {
+    return !(laterOp.kind === 'task.set' && RECORD_SAFE_SET_GROUPS.has(laterOp.group));
+  }
+  if (targetOp.kind === 'task.set') {
+    const g = targetOp.group;
+    if (laterOp.kind === 'task.set') {
+      return laterOp.group === g || (g === 'order' && laterOp.group === 'parent') || (g === 'parent' && laterOp.group === 'order');
+    }
+    if (laterOp.kind === 'record.put') {
+      return !RECORD_SAFE_SET_GROUPS.has(g);
+    }
+    if (laterOp.kind === 'task.move') {
+      return g === 'order' || g === 'parent';
+    }
+    return true;
+  }
+  return true;
+}
+
+/** A delayed button can undo an older command if newer work did not touch overlapping rows or field groups. */
 export function commandUndoIndex(s:Snapshot,target:TuCommandUndoTarget){
   const index=s.meta.undo.findLastIndex(entry=>entry.firstOpId===target.firstOpId);
   if(index<0 || [...s.held.values()].some(cmd=>activeHeldOps(cmd).some(op=>op.opId===target.firstOpId)))return -1;
-  const rows=new Set(s.meta.undo[index].ops.map(op=>op.id));
+  const targetOps=s.meta.undo[index].ops;
   const later=s.meta.undo.slice(index+1);
-  if(later.some(entry=>entry.ops.some(op=>rows.has(op.id) || rows.has(value<TuTask>(s,'task',op.id)?.parent_id??''))))return -1;
+  if(later.some(entry=>entry.ops.some(laterOp=>targetOps.some(targetOp=>opsConflict(s,targetOp,laterOp)))))return -1;
   return index;
 }
 
