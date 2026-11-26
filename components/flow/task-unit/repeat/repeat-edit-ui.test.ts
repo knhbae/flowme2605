@@ -70,9 +70,9 @@ const mkOcc = (repeat: TuRepeat, over: Partial<TuOccurrence> = {}): TuOccurrence
 
 const mkFolder = (id: string, title: string): TuFolder => ({
   id,
+  parent_id: null,
   title,
   sort_key: 'J',
-  memo: null,
   color: null,
   icon: null,
   end_date: null,
@@ -84,7 +84,6 @@ const mkFolder = (id: string, title: string): TuFolder => ({
   updated_at: '2026-11-01T00:00:00Z',
   deleted_at: null,
   delete_batch: null,
-  origin: null,
   ext: {},
   groups: {},
 });
@@ -218,10 +217,28 @@ test('RepeatDetail(반복 자세히): 일반 자세히 틀 + 메모·폴더 + �
     repeatId: repeat.id,
     day: TODAY,
     today: TODAY,
+    backLabel: '오늘',
     close: () => {},
   }));
   assert.ok(html.includes('aria-label="반복 자세히"'));
+  assert.ok(html.includes('data-v4-detail-page=""'), 'uses same TaskDetail container');
+  assert.ok(html.includes('data-v4-repeat-detail=""'));
+  assert.ok(!html.includes('role="dialog"'), 'rendered in shared TaskDetail shell, not a separate dialog');
+  assert.ok(html.includes('‹ 오늘'), 'phone container keeps same back button as TaskDetail');
   assert.ok(html.includes('이 회차(11월 26일 목)부터 앞으로 모두에 적용돼요'));
+
+  const paneHtml = renderToStaticMarkup(React.createElement(RepeatDetail, {
+    store,
+    repeatId: repeat.id,
+    day: TODAY,
+    today: TODAY,
+    backLabel: '오늘',
+    pane: true,
+    close: () => {},
+  }));
+  assert.ok(paneHtml.includes('data-v4-detail-page=""'));
+  assert.ok(!paneHtml.includes('‹ 오늘'), 'PC/tablet right-pane omits back button just like TaskDetail');
+  assert.ok(paneHtml.includes('이 회차(11월 26일 목)부터 앞으로 모두에 적용돼요'));
 
   const fieldOrder = [
     '>제목<',
@@ -277,13 +294,15 @@ test('비미리보기(non-preview) 계정: 기존 RepeatOccurrenceRow 유지, �
   assert.ok(repeatListSrc.includes('title="반복 할 일 고치기"'), 'non-preview keeps old scope dialog');
   assert.ok(repeatListSrc.includes('>이번만</button>') && repeatListSrc.includes('>이번부터 앞으로 모두</button>'));
 
-  // Verify TuToday.tsx & v4-parts.ts lazy gating
+  // Verify TuToday.tsx & v4-parts.ts lazy gating and unified detail container
   const tuTodaySrc = fs.readFileSync(path.join(__dirname, '../today/TuToday.tsx'), 'utf8');
+  assert.ok(tuTodaySrc.includes("RepeatDetail = v4Part('RepeatDetail')"), 'RepeatDetail loaded lazily via v4Part');
   assert.ok(tuTodaySrc.includes("RepeatDetailHost = v4Part('RepeatDetailHost')"), 'RepeatDetailHost loaded lazily via v4Part');
   assert.ok(tuTodaySrc.includes('{preview && <RepeatDetailHost store={store} today={today}/>}'), 'RepeatDetailHost is preview-only');
+  assert.ok(tuTodaySrc.includes('<RepeatDetail key={repeatDetail.repeatId+\'|\'+repeatDetail.day}'), 'RepeatDetail mounts in same phone/PC detail slots as TaskDetail');
   const v4PartsSrc = fs.readFileSync(path.join(__dirname, '../today/v4-parts.ts'), 'utf8');
   assert.ok(v4PartsSrc.includes("export { RepeatRowV4 } from '../repeat/RepeatRowV4'"));
-  assert.ok(v4PartsSrc.includes("export { RepeatDetailHost } from '../repeat/RepeatDetail'"));
+  assert.ok(v4PartsSrc.includes("export { RepeatDetail, RepeatDetailHost } from '../repeat/RepeatDetail'"));
 
   // Verify scroll-height stability: fixed snackbar and fixed-height nowrap inline badges
   const repeatCss = fs.readFileSync(path.join(__dirname, 'RepeatEdit.module.css'), 'utf8');

@@ -11,6 +11,7 @@ import {
   type DurationInfo, type PcPanelPref, type PcSideView,
 } from '../../../../lib/flow/task-unit/compute/time-grid';
 import { buildDurationChipOp, buildTimeGridDrop } from '../../../../lib/flow/task-unit/actions/time-grid-commands';
+import { readExtra } from '../../../../lib/flow/task-unit/model/task-extra';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuOccurrence, TuRepeat } from '../../../../lib/flow/task-unit/model/stage3';
 import type { TuTask } from '../../../../lib/flow/task-unit/model/types';
@@ -92,6 +93,7 @@ type PopoverState = {
   taskId: string;
   day: string;
   baseSeq: number;
+  baseDuration: string | null;
   top: number;
   colIndex: number;
 };
@@ -140,7 +142,7 @@ export function PcTimePanel({
     const t = tasks.find(r => r.id === initialPopoverTaskId && !r.deleted_at);
     if (!t || !t.do_date || !t.do_time) return null;
     const startMin = parseTimeMinutes(t.do_time) ?? 9 * 60;
-    return { taskId: t.id, day: t.do_date, baseSeq: t.seq, top: Math.round(timeToPx(startMin)), colIndex: 0 };
+    return { taskId: t.id, day: t.do_date, baseSeq: t.seq, baseDuration: readExtra(t.own_values).duration ?? null, top: Math.round(timeToPx(startMin)), colIndex: 0 };
   });
   const [repeatTip, setRepeatTip] = useState<RepeatTipState | null>(() => (
     initialRepeatTipKey ? { key: initialRepeatTipKey, top: Math.round(timeToPx(19 * 60)), colIndex: 0 } : null
@@ -320,11 +322,11 @@ export function PcTimePanel({
     }
   }, [store, today]);
 
-  const pickDurationChip = useCallback(async (taskId: string, baseSeq: number, chip: string) => {
+  const pickDurationChip = useCallback(async (taskId: string, baseSeq: number, chip: string, baseDuration?: string | null) => {
     setPopover(null);
     if (store.readOnly) return;
     const task = store.getTask(taskId);
-    const res = buildDurationChipOp(task, chip, baseSeq);
+    const res = buildDurationChipOp(task, chip, baseSeq, baseDuration);
     if (!res.ok) return;
     try {
       await store.commitOps(res.ops);
@@ -678,6 +680,7 @@ export function PcTimePanel({
                           taskId: item.id,
                           day: d,
                           baseSeq: item.task.seq,
+                          baseDuration: readExtra(item.task.own_values).duration ?? null,
                           top: item.top,
                           colIndex,
                         }));
@@ -691,7 +694,7 @@ export function PcTimePanel({
                           data-v4-block-kind={item.durationInfo.kind}
                           data-v4-flow-block={isFlow ? 'true' : undefined}
                           onKeyDown={e => {
-                            if (!e.isComposing && (e.key === 'Enter' || e.key === ' ')) {
+                            if (!e.nativeEvent.isComposing && e.keyCode !== 229 && (e.key === 'Enter' || e.key === ' ')) {
                               e.preventDefault();
                               openOnTap();
                             }
@@ -785,7 +788,7 @@ export function PcTimePanel({
                           data-v4-duration-chip={chip}
                           aria-pressed={popInfo.kind === 'duration' && popInfo.raw === chip}
                           disabled={store.readOnly}
-                          onClick={() => void pickDurationChip(popTask.id, popover.baseSeq, chip)}>
+                          onClick={() => void pickDurationChip(popTask.id, popover.baseSeq, chip, popover.baseDuration)}>
                           {chip}
                         </button>
                       ))}

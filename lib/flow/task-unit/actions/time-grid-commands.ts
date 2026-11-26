@@ -171,26 +171,34 @@ export function buildTimeGridDrop(
 /**
  * Builds the `task.set` (group: 'extra') op for picking a duration chip ("30분", "1시간", "2시간").
  * Keeps other `own_values` keys intact, refuses tasks with a time goal, and carries `base` for data safety.
+ * When `baseDuration` is provided and matches the latest store row's `duration`, other already-synced keys
+ * (such as `place`) are merged cleanly against `task.seq`; otherwise `baseSeq` is sent so a stale write
+ * never overwrites another device's change.
  */
 export function buildDurationChipOp(
   task: TuTask | undefined,
   chip: string,
   baseSeq?: number,
+  baseDuration?: string | null,
 ): DurationChipResult {
   if (!task || task.deleted_at) return { ok: false, reason: 'missing' };
   if (readTaskDuration(task.own_values).kind === 'goal') return { ok: false, reason: 'goal' };
   const clean = chip.trim();
   if (!clean) return { ok: false, reason: 'noop' };
-  if (readExtra(task.own_values).duration === clean) return { ok: false, reason: 'noop' };
+  const currentDuration = readExtra(task.own_values).duration ?? null;
+  if (currentDuration === clean) return { ok: false, reason: 'noop' };
 
   const next = nextExtra(task.own_values, 'duration', clean);
+  const effectiveBase = baseSeq === undefined
+    ? task.seq
+    : (baseDuration !== undefined && currentDuration === baseDuration ? task.seq : baseSeq);
   const ops = checkCommand([{
     kind: 'task.set',
     group: 'extra',
     id: task.id,
     opId: newOpId(),
     at: Date.now(),
-    base: baseSeq ?? task.seq,
+    base: effectiveBase,
     value: { own_values: next },
   }]);
   const title = task.title.trim() || '할 일';

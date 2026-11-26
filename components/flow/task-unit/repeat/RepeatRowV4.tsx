@@ -19,7 +19,7 @@ import {
   buildPromoteSplitOp, buildStopSeriesOp, DETACH_NOTICE, DETACH_SUB_LINK, DETACH_SUB_PREFIX,
   isPastRule, isStalePromoteRepeat, ONCE_EDITED_NOTICE, ONCE_PROMOTE_LABEL, ONCE_TAG,
   occurrenceThisOnlyDiff, PROMOTE_APPLIED_NOTICE, PROMOTE_CONFLICT_ACTION, PROMOTE_CONFLICT_NOTICE,
-  promoteConfirmInfo, watchPromoteSplit, type OccurrenceMenuKey,
+  promoteConfirmInfo, watchPromoteSplit, type OccurrenceMenuKey, type PromoteField,
 } from '../../../../lib/flow/task-unit/repeat/edit-model';
 import { fitText, observeText } from '../line/auto-height';
 import { usePhysicalKeyboard } from '../line/keyboard-kind';
@@ -102,6 +102,8 @@ export function RepeatRowV4({
   const memoCancelRef = useRef(false);
   const memoBaseRef = useRef(0);
   const memoRepeatBaseRef = useRef(series.seq);
+  const timeBaseRef = useRef(0);
+  const timeRepeatBaseRef = useRef(series.seq);
 
   useLayoutEffect(() => {
     if (titleRef.current) return observeText(titleRef.current);
@@ -151,7 +153,7 @@ export function RepeatRowV4({
     }
   }
 
-  async function executePromote(opts: { seriesId: string; baseSeq: number; includeMemo: boolean }) {
+  async function executePromote(opts: { seriesId: string; baseSeq: number; includeMemo?: boolean; fields?: readonly PromoteField[] }) {
     const latestSeries = store.getRepeats().find(r => r.id === opts.seriesId);
     if (isStalePromoteRepeat(latestSeries, opts.baseSeq, store.deviceId, day)) {
       snack({
@@ -168,6 +170,7 @@ export function RepeatRowV4({
     if (!latestSeries || !latestOcc) return;
     const op = buildPromoteSplitOp(latestSeries, day, latestOcc, {
       includeMemo: opts.includeMemo,
+      fields: opts.fields,
       base: opts.baseSeq,
     });
     if (!op) return;
@@ -179,11 +182,11 @@ export function RepeatRowV4({
     });
   }
 
-  function showOnceNotice(editedField: 'title' | 'time' | 'memo', firstOpId: string, baseSeq: number, targetSeriesId: string) {
+  function showOnceNotice(editedField: PromoteField, firstOpId: string, baseSeq: number, targetSeriesId: string) {
     const latestSeries = store.getRepeats().find(r => r.id === targetSeriesId) ?? series;
     const latestOcc = occurrenceOf(store, repeat.id, day);
     const nextDiff = occurrenceThisOnlyDiff(latestSeries, latestOcc);
-    const canPromote = !isPastRule(latestSeries, day) && nextDiff.hasAny;
+    const canPromote = !isPastRule(latestSeries, day) && nextDiff[editedField];
     snack({
       text: ONCE_EDITED_NOTICE,
       undo: { firstOpId },
@@ -194,7 +197,7 @@ export function RepeatRowV4({
               void executePromote({
                 seriesId: latestSeries.id,
                 baseSeq,
-                includeMemo: editedField === 'memo',
+                fields: [editedField],
               }).catch(e => {
                 snack({ text: e instanceof Error ? e.message : '적용하지 못했어요.' });
               });
@@ -242,11 +245,14 @@ export function RepeatRowV4({
     }
     const patch: Parameters<typeof buildOccurrenceEditOp>[2] = { time: nextTime };
     if (titleChanged) patch.title_snapshot = pendingTitle;
-    const op = buildOccurrenceEditOp(repeat, day, patch, occurrence, titleEditingRef.current ? titleBaseRef.current : occurrence?.seq ?? 0);
-    const repBase = series.seq;
+    const occBase = titleChanged && titleEditingRef.current
+      ? Math.min(titleBaseRef.current, timeBaseRef.current)
+      : timeBaseRef.current;
+    const op = buildOccurrenceEditOp(repeat, day, patch, occurrence, occBase);
+    const repBase = timeRepeatBaseRef.current;
     await store.commitOps([op]);
     setBoardPanel(null);
-    showOnceNotice('time', op.opId, repBase, series.id);
+    showOnceNotice(nextTime !== currentShort ? 'time' : 'title', op.opId, repBase, series.id);
   }
 
   async function detachToDay(targetDay: string) {
@@ -389,7 +395,13 @@ export function RepeatRowV4({
         label: '시간',
         value: view.time?.slice(0, 5) ?? '없음',
         expanded: boardPanel === 'time',
-        onClick: () => setBoardPanel(p => (p === 'time' ? null : 'time')),
+        onClick: () => {
+          if (boardPanel !== 'time') {
+            timeBaseRef.current = occurrence?.seq ?? 0;
+            timeRepeatBaseRef.current = series.seq;
+          }
+          setBoardPanel(p => (p === 'time' ? null : 'time'));
+        },
       });
     }
     boardItems.push({
@@ -558,6 +570,8 @@ export function RepeatRowV4({
               disabled={disabled}
               aria-label="시간 바꾸기"
               onClick={() => {
+                timeBaseRef.current = occurrence?.seq ?? 0;
+                timeRepeatBaseRef.current = series.seq;
                 titleRef.current?.focus({ preventScroll: true });
                 setEditingLine(true);
                 setBoardPanel('time');

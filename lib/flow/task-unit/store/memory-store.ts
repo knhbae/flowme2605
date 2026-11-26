@@ -6,6 +6,10 @@ import { activeHeldOps } from '../model/store-port';
 import type { TuConflict, TuDayRecord, TuFolder, TuRows, TuTask } from '../model/types';
 import { rowKey, type Inverse, type Kind, type RowValue, type Snapshot, type StoredRow } from './idb';
 
+const previewRepeatSplits = new Set<string>();
+export function markPreviewRepeatSplit(opId: string) { previewRepeatSplits.add(opId); }
+export function unmarkPreviewRepeatSplit(opId: string) { previewRepeatSplits.delete(opId); }
+
 export function value<R extends RowValue>(s:Snapshot,kind:Kind,id:string): R | undefined {
   return s.rows.get(rowKey(kind,id))?.value as R | undefined;
 }
@@ -83,7 +87,8 @@ export function rebuild(s:Snapshot, rows:TuRows, conflicts:readonly TuConflict[]
     if (task && other) putValue(s,'task',task.id,{...task,...other.v},true);
   }
   const held = [...s.held.values()].filter(q=>!q.previousEpoch).map(q=>({...q,ops:activeHeldOps(q).filter(op=>
-    !(q.reason==='exists' && (op.kind==='repeat.split' || op.kind==='occ.put' && ('title_snapshot' in op.value || 'memo' in op.value))))}));
+    !(q.reason==='exists' && (op.kind==='repeat.split' && previewRepeatSplits.has(op.opId) ||
+      op.kind==='occ.put' && ('title_snapshot' in op.value || 'memo' in op.value || 'time' in op.value))))}));
   const pending = [...s.outbox.values(),...held].sort((a,b)=>a.key-b.key);
   for (const cmd of pending) for (const op of cmd.ops) localOp(s,op,now,'undoContext' in cmd ? cmd.undoContext : undefined);
 }

@@ -83,11 +83,13 @@ test('목록 화면: 3줄 카드에 내부 버튼 없음, 📌 고정, 막 끝�
     completed: false,
     setCompleted: () => {},
     open: () => {},
-    libraryLabel: '내가 낸 Flow',
-    openLibrary: () => {},
+    myFlowCount: 2,
+    onOpenFlowHub: () => {},
   }));
 
-  assert.ok(html.includes('내가 낸 Flow'));
+  assert.ok(html.includes('data-flow-entry=""'));
+  assert.ok(html.includes('예시 99 · 내 Flow 2 · 만들기'));
+  assert.ok(!html.includes('내가 낸 Flow'));
   assert.ok(html.includes('진행 중 2'));
   assert.ok(html.includes('📌 회사 일'));
   assert.ok(html.includes('밀린 일 1'));
@@ -103,7 +105,7 @@ test('목록 화면: 3줄 카드에 내부 버튼 없음, 📌 고정, 막 끝�
     assert.equal((card.match(/<button/g) ?? []).length, 1, 'no nested buttons inside list card');
   }
 
-  const undoneHtml = renderToStaticMarkup(React.createElement(FolderJourneyList, {
+  const zeroFlowHtml = renderToStaticMarkup(React.createElement(FolderJourneyList, {
     store: makeStore(folders, tasks),
     folders,
     tasks,
@@ -113,10 +115,12 @@ test('목록 화면: 3줄 카드에 내부 버튼 없음, 📌 고정, 막 끝�
     completed: false,
     setCompleted: () => {},
     open: () => {},
-    libraryLabel: '가져오기 취소한 Flow',
-    openLibrary: () => {},
+    myFlowCount: 0,
+    onOpenFlowHub: () => {},
   }));
-  assert.ok(undoneHtml.includes('가져오기 취소한 Flow'));
+  assert.ok(zeroFlowHtml.includes('data-flow-entry=""'));
+  assert.ok(zeroFlowHtml.includes('예시 99 · 내 Flow 0 · 만들기'));
+  assert.ok(!zeroFlowHtml.includes('내가 낸 Flow'));
 });
 
 test('연 화면과 Flow 고치기 화면: 시안 문구와 순서 일치 (공개 버튼 없음)', () => {
@@ -176,13 +180,13 @@ test('연 화면과 Flow 고치기 화면: 시안 문구와 순서 일치 (공�
   }));
   const openOrder = [
     '기한 지남 · 11/22',
-    '기한이 3일 지났어요. 남은 일 1개',
-    '기한 미루기',
-    '여기서 끝내기',
     '11/20 저장',
     '그 뒤 기록 1개',
     'Flow 고치기',
     '이 Flow로 새 폴더 만들기',
+    '기한이 3일 지났어요. 남은 일 1개',
+    '기한 미루기',
+    '여기서 끝내기',
     '다음 할 일',
     '+ 할 일',
     '남은 일 1개 ›',

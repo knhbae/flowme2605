@@ -6,6 +6,7 @@ import { clipTuText, TU_MEMO_LIMIT, TU_TITLE_LIMIT } from '../model/limits';
 import type { TuOp } from '../model/ops';
 import type { OccPatch, TuOccurrence, TuRepeat, TuRepeatDraft } from '../model/stage3';
 import type { TuHeldCommand, TuStore } from '../model/store-port';
+import { markPreviewRepeatSplit, unmarkPreviewRepeatSplit } from '../store/memory-store';
 import { getDraft, remainingEnd, validateRepeatDraft } from './commands';
 import { intervalSchedule, occurrencesBetween, repeatUnit } from './engine';
 
@@ -200,28 +201,31 @@ export function buildOccurrenceEditOp(
   return op;
 }
 
+export type PromoteField = 'title' | 'time' | 'memo';
+
 export function buildPromoteSplitOp(
   series: TuRepeat,
   day: string,
   occurrence: TuOccurrence,
-  options: { includeMemo: boolean; base?: number },
+  options: { includeMemo?: boolean; fields?: readonly PromoteField[]; base?: number },
 ): Extract<TuOp, { kind: 'repeat.split' }> | null {
   const diff = occurrenceThisOnlyDiff(series, occurrence);
+  const allow = options.fields ? new Set(options.fields) : null;
   const draft: TuRepeatDraft = {
     ...getDraft(series),
     start_date: day,
     ends: remainingEnd(series, day),
   };
   let changed = false;
-  if (diff.title) {
+  if (diff.title && (!allow || allow.has('title'))) {
     draft.title = occurrence.title_snapshot;
     changed = true;
   }
-  if (diff.time) {
+  if (diff.time && (!allow || allow.has('time'))) {
     draft.time = shortTime(occurrence.time);
     changed = true;
   }
-  if (diff.memo && options.includeMemo) {
+  if (diff.memo && (allow ? allow.has('memo') : Boolean(options.includeMemo))) {
     draft.memo = normMemo(occurrence.memo);
     changed = true;
   }
@@ -253,6 +257,7 @@ export function buildRepeatSplitOp(
     row,
   };
   checkCommand([op]);
+  markPreviewRepeatSplit(op.opId);
   return op;
 }
 
@@ -334,6 +339,7 @@ export async function handleHeldPromoteConflicts(
   if (!hits.length) return false;
   for (const { cmd, watch } of hits) {
     watched.delete(watch.opId);
+    unmarkPreviewRepeatSplit(watch.opId);
     if (!store.readOnly) {
       try {
         await store.discardHeld(cmd.cmdId);

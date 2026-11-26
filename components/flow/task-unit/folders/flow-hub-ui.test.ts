@@ -159,7 +159,7 @@ function makeFlows(owned: OwnedFlow[] = []): FlowAccess {
     openRun: () => {},
     limit: () => null,
     move: () => false,
-    putPlan: async () => ({ folderId: 'f-new', firstOpId: 'op-1', affected: 1, placed: 1, doneSkipped: 0 }),
+    putPlan: async () => ({ folderId: 'f-new', firstOpId: 'op-1', affected: 1, placed: 1, tasks: 1, repeats: 0, doneSkipped: 0 }),
     saveDraft: async () => null,
   };
 }
@@ -617,10 +617,9 @@ test('비미리보기 계정 폴더 탭은 변경 없음 (기존 내 폴더 · �
       React.createElement(
         FlowContext.Provider,
         { value: flows },
-        React.createElement(
-          TaskActionsProvider,
-          { store },
-          React.createElement(FoldersView, {
+        React.createElement(TaskActionsProvider, {
+          store,
+          children: React.createElement(FoldersView, {
             store,
             folders: [folder],
             tasks,
@@ -632,7 +631,7 @@ test('비미리보기 계정 폴더 탭은 변경 없음 (기존 내 폴더 · �
             wide: false,
             search: () => {},
           }),
-        ),
+        }),
       ),
     ),
   );
@@ -650,10 +649,9 @@ test('비미리보기 계정 폴더 탭은 변경 없음 (기존 내 폴더 · �
       React.createElement(
         FlowContext.Provider,
         { value: flows },
-        React.createElement(
-          TaskActionsProvider,
-          { store },
-          React.createElement(FoldersView, {
+        React.createElement(TaskActionsProvider, {
+          store,
+          children: React.createElement(FoldersView, {
             store,
             folders: [folder],
             tasks,
@@ -665,7 +663,7 @@ test('비미리보기 계정 폴더 탭은 변경 없음 (기존 내 폴더 · �
             wide: false,
             search: () => {},
           }),
-        ),
+        }),
       ),
     ),
   );
@@ -712,7 +710,7 @@ test('기존 동작 재사용 검증: 새 폴더로 쓰기는 flows.putPlan을, 
       putCalled += 1;
       assert.equal(request.folderName, '집안일 2');
       assert.equal(request.draft.steps.length, 1);
-      return { folderId: 'f-created', firstOpId: 'op-1', affected: 2, placed: 1, doneSkipped: 0 };
+      return { folderId: 'f-created', firstOpId: 'op-1', affected: 2, placed: 1, tasks: 1, repeats: 0, doneSkipped: 0 };
     },
     saveDraft: async (folderId, draft) => {
       saveCalled += 1;

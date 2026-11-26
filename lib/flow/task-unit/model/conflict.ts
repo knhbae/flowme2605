@@ -255,7 +255,11 @@ export function decide(row: TuTask | undefined | null, op: TuOp, deviceId: strin
     if (foreign || (conflict && groupMark?.d !== deviceId)) {
       return recordConflict('when', {do_unit: prev.do_unit, do_date: prev.do_date, do_time: prev.do_time});
     }
-    const decision = write('when', {...prev, postpone_count: Math.max(0,current.postpone_count - Number(effect.postponed))}, true);
+    const sameBucket = current.do_unit === prev.do_unit && current.do_date === prev.do_date;
+    const keepOrder = sameBucket && changedByOther(current.groups.order, op.base, deviceId);
+    const nextPrev = keepOrder ? {...prev, sort_key: current.sort_key} : prev;
+    const writeOrder = !sameBucket || (!keepOrder && nextPrev.sort_key !== current.sort_key);
+    const decision = write('when', {...nextPrev, postpone_count: Math.max(0,current.postpone_count - Number(effect.postponed))}, writeOrder);
     decision.undoneOpId = op.undoOf;
     if (effect.postponed && prev.do_date !== null) {
       const record = ctx.getRecord?.(op.id, prev.do_date);
@@ -271,7 +275,10 @@ export function decide(row: TuTask | undefined | null, op: TuOp, deviceId: strin
     }
     return decision;
   }
-  if (sameFields(current, value) && (op.kind !== 'task.move' || current.sort_key === op.sort_key)) {
+  const sameMoveBucket = op.kind === 'task.move' && current.do_unit === op.to.do_unit && current.do_date === op.to.do_date;
+  const keepMoveOrder = sameMoveBucket && changedByOther(current.groups.order, op.base, deviceId);
+  const moveSortKey = op.kind === 'task.move' ? (keepMoveOrder ? current.sort_key : op.sort_key) : undefined;
+  if (sameFields(current, value) && (op.kind !== 'task.move' || current.sort_key === moveSortKey)) {
     // 기록 종류 v3 (Neon review of 17819716, 총괄 11/25): a check with the value the task already has still writes the done mark,
     // the record version an undo reads, so another device's undo leaves this device's 완료. A resent opId never gets here.
     if (op.kind === 'task.set' && group === 'done' && !revived) return write('done', {});
@@ -280,11 +287,12 @@ export function decide(row: TuTask | undefined | null, op: TuOp, deviceId: strin
   }
   if (isAskGroup(group) && ((conflict && groupMark?.d !== deviceId) || foreign)) return recordConflict(group, value as TuConflictValue);
   if (op.kind === 'task.set') {
-    if (foreign && groupMark && mark.t < groupMark.t) return {result: 'kept-other', ...revival};
+    if (foreign && groupMark && (group === 'extra' || mark.t < groupMark.t)) return {result: 'kept-other', ...revival};
     return write(group, op.value, group === 'parent');
   }
   const effect = previousPlacement(current);
   const record = moveRecord(current, op, mark, stamp, ctx, effect);
-  return {...write('when', {...op.to, sort_key: op.sort_key, first_date: current.first_date ?? op.to.do_date,
-    postpone_count: current.postpone_count + Number(effect.postponed)}, true), effect, ...(record ? {record} : {})};
+  const writeOrder = !sameMoveBucket || (!keepMoveOrder && moveSortKey !== current.sort_key);
+  return {...write('when', {...op.to, sort_key: moveSortKey!, first_date: current.first_date ?? op.to.do_date,
+    postpone_count: current.postpone_count + Number(effect.postponed)}, writeOrder), effect, ...(record ? {record} : {})};
 }

@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { newBatchId, newCmdId, newDeviceId, newFolderId, newOpId, newTaskId } from '../model/ids';
+import { newBatchId, newCmdId, newDeviceId, newFolderId, newOpId, newRepeatId, newTaskId } from '../model/ids';
 import type { TuOp } from '../model/ops';
 import { isTuApplyResult, isTuOp, type TuRequest } from '../model/wire';
 import { TuMemoryBackend } from '../server/memory-backend';
 import { createTuStore, type TuActiveStore } from '../store/create-store';
 import { memoryDatabase } from '../store/idb';
-import { createFromLine, detachOps, draftFromLine, getDraft, occurrenceOf, remainingEnd } from './commands';
+import { createFromLine, detachOps, draftFromLine, getDraft, occurrenceOf, remainingEnd, splitSeries, stopSeries } from './commands';
 import { projectRepeats } from './projection';
 import {
   activeSeriesFor, buildOccurrenceEditOp, buildOccurrenceMenuItems, buildPromoteSplitOp,
@@ -415,4 +415,164 @@ test('detach notice wording, detail apply note, and 반복 자세히 memo/folder
     assert.ok(store.getRepeats().find(r => r.id === nextSeries.id)?.deleted_at);
     assert.equal(store.getRepeats().find(r => r.id === repeat.id)?.stopped_on, null);
   });
+});
+
+test('P1-4 regression (Codex A/B repeat occurrence time edit): stale time edit becomes exists conflict and keeps B time', async () => {
+  let now = Date.parse(TODAY + 'T12:00:00Z');
+  const server = new TuMemoryBackend([OWNER], () => now);
+  const openStore = async () => {
+    const storage = new Map<string, string>();
+    return createTuStore({
+      owner: OWNER,
+      database: memoryDatabase({ durable: true }),
+      autoSync: false,
+      tabs: {},
+      now: () => now,
+      open: { exists: true, state: 'moved', epoch: 1, seq: 0, purgeFloor: 0, settings: {}, schemaVersion: 1 },
+      storage: {
+        getItem: k => storage.get(k) ?? null,
+        setItem: (k, v) => { storage.set(k, v); },
+        removeItem: k => { storage.delete(k); },
+      },
+      transport: async req => server.handle(OWNER, req),
+      wait: async () => {},
+    });
+  };
+  const a = await openStore();
+  const b = await openStore();
+  try {
+    const id = newRepeatId();
+    await a.commitOps([{
+      kind: 'repeat.put', id, opId: newOpId(), at: now,
+      row: { title: 'repeat', rule: { freq: 'daily' }, start_date: TODAY, ends: { kind: 'none' }, time: '09:00' },
+    }]);
+    await a.flush();
+    await b.flush();
+    const repeat = a.getRepeats().find(row => row.id === id)!;
+
+    // B saves 10:00 on TODAY.
+    now += 1_000;
+    await b.commitOps([buildOccurrenceEditOp(repeat, TODAY, { time: '10:00' }, undefined, 0)]);
+    await b.flush();
+    const readServerOcc = () => server.inspectBackup(OWNER).rows.occurrences.find(row => row.repeat_id === id && row.day === TODAY)!;
+    assert.equal(readServerOcc().time?.slice(0, 5), '10:00');
+    assert.equal(a.getOccurrences().some(row => row.repeat_id === id && row.day === TODAY), false);
+
+    // A (unsynced, later timestamp) saves 11:00 with base 0 -> rejected with exists, B's 10:00 stays.
+    now += 1_000;
+    const staleA = buildOccurrenceEditOp(repeat, TODAY, { time: '11:00' }, undefined, 0);
+    await a.commitOps([staleA]);
+    await a.flush();
+    await b.flush();
+
+    assert.equal(readServerOcc().time?.slice(0, 5), '10:00', 'B time is never overwritten by stale A');
+    assert.equal(a.getHeld().length, 1);
+    assert.equal(a.getHeld()[0].reason, 'exists');
+    assert.equal(a.getOccurrences().find(row => row.repeat_id === id && row.day === TODAY)?.time?.slice(0, 5), '10:00');
+
+    // Independent field (memo) edited by A still lands cleanly without overwriting B's 10:00.
+    await a.discardHeld(a.getHeld()[0].cmdId);
+    now += 1_000;
+    await a.commitOps([buildOccurrenceEditOp(repeat, TODAY, { memo: '독립 메모' }, undefined, 0)]);
+    await a.flush();
+    assert.equal(a.getHeld().length, 0);
+    assert.equal(readServerOcc().time?.slice(0, 5), '10:00');
+    assert.equal(readServerOcc().memo, '독립 메모');
+  } finally {
+    a.close();
+    b.close();
+  }
+});
+
+test('P1-5 regression (Codex repeat title notice scope): notice promotes only edited field while menu promotes all listed fields', async () => {
+  await withFixture(async ({ store, backend }) => {
+    const id = newRepeatId();
+    await store.commitOps([{
+      kind: 'repeat.put', id, opId: newOpId(), at: CLOCK,
+      row: { title: 'original title', rule: { freq: 'daily' }, start_date: TODAY, ends: { kind: 'none' }, time: '09:00' },
+    }]);
+    await settle(store);
+    const series = store.getRepeats().find(row => row.id === id)!;
+
+    // 1. User changes occurrence time to 10:00 (this-only), then changes title to 'new title' (this-only).
+    await store.commitOps([buildOccurrenceEditOp(series, TODAY, { time: '10:00' })]);
+    await settle(store);
+    const readOcc = () => occurrenceOf(store, id, TODAY)!;
+    await store.commitOps([buildOccurrenceEditOp(series, TODAY, { title_snapshot: 'new title' }, readOcc())]);
+    await settle(store);
+
+    // 2. Title notice promotes ONLY 'title'; earlier time 10:00 stays this-only and successor keeps 09:00.
+    const titlePromote = buildPromoteSplitOp(series, TODAY, readOcc(), { fields: ['title'], base: series.seq });
+    assert.ok(titlePromote);
+    await store.commitOps([titlePromote]);
+    await settle(store);
+
+    const successor = backend.inspectBackup(OWNER).rows.repeats.find(r => r.prev_repeat_id === id)!;
+    assert.equal(successor.title, 'new title');
+    assert.equal(successor.time?.slice(0, 5), '09:00', 'title notice must not promote earlier time edit');
+
+    // Today's occurrence still shows time as this-only diff against the successor series.
+    const active = activeSeriesFor(
+      store.getRepeats().find(r => r.id === id)!,
+      store.getRepeats(),
+      store.getOccurrences(),
+      TODAY,
+    );
+    assert.equal(active.id, successor.id);
+    assert.deepEqual(occurrenceThisOnlyDiff(active, readOcc()).fields, ['시간']);
+  });
+});
+
+test('P2-1 regression (Codex non-preview exists handling): non-preview splitSeries retains local split projection after exists rejection', async () => {
+  let now = Date.parse(TODAY + 'T12:00:00Z');
+  const server = new TuMemoryBackend([OWNER], () => now);
+  const openStore = async () => {
+    const storage = new Map<string, string>();
+    return createTuStore({
+      owner: OWNER,
+      database: memoryDatabase({ durable: true }),
+      autoSync: false,
+      tabs: {},
+      now: () => now,
+      open: { exists: true, state: 'moved', epoch: 1, seq: 0, purgeFloor: 0, settings: {}, schemaVersion: 1 },
+      storage: {
+        getItem: k => storage.get(k) ?? null,
+        setItem: (k, v) => { storage.set(k, v); },
+        removeItem: k => { storage.delete(k); },
+      },
+      transport: async req => server.handle(OWNER, req),
+      wait: async () => {},
+    });
+  };
+  const a = await openStore();
+  const b = await openStore();
+  try {
+    const id = newRepeatId();
+    const draft = { title: 'original title', rule: { freq: 'daily' }, start_date: TODAY, ends: { kind: 'none' } } as const;
+    await a.commitOps([{ kind: 'repeat.put', id, opId: newOpId(), at: now, row: draft }]);
+    await a.flush();
+    await b.flush();
+    const aSeries = a.getRepeats().find(r => r.id === id)!;
+    const bSeries = b.getRepeats().find(r => r.id === id)!;
+
+    await stopSeries(b, bSeries, DAY2, TODAY);
+    await b.flush();
+
+    // Non-preview RepeatList calls splitSeries directly.
+    await splitSeries(a, aSeries, TODAY, { ...draft, title: 'local conflicting title' });
+    await a.flush();
+
+    const held = a.getHeld()[0];
+    assert.equal(held?.reason, 'exists');
+    const heldSplit = held.ops.find(op => op.kind === 'repeat.split');
+    assert.ok(heldSplit && heldSplit.kind === 'repeat.split');
+    assert.equal(
+      a.getRepeats().some(r => r.id === heldSplit.newId),
+      true,
+      'non-preview held split keeps its local projection after exists rejection',
+    );
+  } finally {
+    a.close();
+    b.close();
+  }
 });

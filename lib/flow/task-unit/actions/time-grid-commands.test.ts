@@ -6,7 +6,8 @@ import { TuMemoryBackend } from '../server/memory-backend';
 import { planFlow } from '../server/flow-plan';
 import { newBatchId, newCmdId, newFolderId, newOpId, newTaskId } from '../model/ids';
 import type { TuPutRow } from '../model/ops';
-import { readExtra } from '../model/task-extra';
+import { readExtra, nextExtra } from '../model/task-extra';
+import { transferTasks } from './commands';
 import { buildDurationChipOp, buildTimeGridDrop, patchDropBase } from './time-grid-commands';
 import { FLOW_DRAG_TIP, isImportedFlowTask, REPEAT_DRAG_TIP } from '../compute/time-grid';
 
@@ -642,5 +643,181 @@ test('P1 regression (Codex A/B stale order on all-day row & list date head): nev
   } finally {
     storeA.close();
     storeB.close();
+  }
+});
+
+test('P1-2 regression (Codex A/B PC time drop vs reorder): same-day time drop preserves B order and undo keeps B order', async () => {
+  let now = Date.parse('2026-11-26T12:00:00Z');
+  const day = '2026-11-26';
+  const server = new TuMemoryBackend([owner], () => now);
+  const openStore = async () => {
+    const storage = new Map<string, string>();
+    return createTuStore({
+      owner,
+      database: memoryDatabase({ durable: true }),
+      autoSync: false,
+      tabs: {},
+      now: () => now,
+      open: { exists: true, state: 'moved', epoch: 1, seq: 0, purgeFloor: 0, settings: {}, schemaVersion: 1 },
+      storage: {
+        getItem: k => storage.get(k) ?? null,
+        setItem: (k, v) => { storage.set(k, v); },
+        removeItem: k => { storage.delete(k); },
+      },
+      transport: async req => server.handle(owner, req),
+      wait: async () => {},
+    });
+  };
+  const a = await openStore();
+  const b = await openStore();
+  try {
+    const id = newTaskId();
+    const peerId = newTaskId();
+    await a.putTask(id, { title: 'a', sort_key: 'G', do_unit: 'day', do_date: day, do_time: '09:00' });
+    await a.putTask(peerId, { title: 'peer', sort_key: 'T', do_unit: 'day', do_date: day });
+    await a.flush();
+    await b.flush();
+
+    const dragStart = a.getTask(id)!;
+    now += 1_000;
+    const reorder = transferTasks(b, [id], { rowId: peerId }, 'move', day);
+    assert.equal(reorder.length, 1);
+    assert.ok(reorder[0].kind === 'task.set' && reorder[0].group === 'order');
+    await b.commitOps(reorder);
+    await b.flush();
+
+    const readServer = () => server.inspectBackup(owner).rows.tasks.find(t => t.id === id)!;
+    const afterB = readServer();
+    assert.ok(afterB.groups.order!.s > dragStart.seq);
+    assert.notEqual(afterB.sort_key, 'G');
+    assert.equal(a.getTask(id)?.sort_key, 'G', 'A has not pulled B reorder yet');
+
+    now += 1_000;
+    const drop = buildTimeGridDrop(
+      a,
+      { kind: 'task', id, baseSeq: dragStart.seq, originDay: day },
+      { kind: 'set-time', day, time: '10:00' },
+      day,
+    );
+    assert.equal(drop.ok, true);
+    if (!drop.ok) return;
+    await a.commitOps(drop.ops);
+    await a.flush();
+    await b.flush();
+
+    const final = readServer();
+    assert.equal(final.do_time, '10:00:00');
+    assert.equal(final.sort_key, afterB.sort_key, 'B order is preserved, never reverted to G');
+    assert.equal(final.groups.order?.d, b.deviceId);
+    assert.equal(a.getTask(id)?.sort_key, afterB.sort_key);
+    assert.equal(b.getTask(id)?.sort_key, afterB.sort_key);
+
+    // Undoing A's time drop restores 09:00 while keeping B's order intact.
+    now += 1_000;
+    await a.undo({ firstOpId: drop.ops[0].opId });
+    await a.flush();
+    await b.flush();
+    const afterUndo = readServer();
+    assert.equal(afterUndo.do_time, '09:00:00');
+    assert.equal(afterUndo.sort_key, afterB.sort_key);
+  } finally {
+    a.close();
+    b.close();
+  }
+});
+
+test('P1-3 regression (Codex A/B duration chip vs place): unsynced chip keeps B place (kept-other), synced chip merges place, stale same-field conflicts', async () => {
+  let now = Date.parse('2026-11-26T12:00:00Z');
+  const day = '2026-11-26';
+  const server = new TuMemoryBackend([owner], () => now);
+  const openStore = async () => {
+    const storage = new Map<string, string>();
+    return createTuStore({
+      owner,
+      database: memoryDatabase({ durable: true }),
+      autoSync: false,
+      tabs: {},
+      now: () => now,
+      open: { exists: true, state: 'moved', epoch: 1, seq: 0, purgeFloor: 0, settings: {}, schemaVersion: 1 },
+      storage: {
+        getItem: k => storage.get(k) ?? null,
+        setItem: (k, v) => { storage.set(k, v); },
+        removeItem: k => { storage.delete(k); },
+      },
+      transport: async req => server.handle(owner, req),
+      wait: async () => {},
+    });
+  };
+  const a = await openStore();
+  const b = await openStore();
+  try {
+    // Case 1: Codex exact sequence — A does NOT pull B's place before picking 30분 (later clock).
+    const id = newTaskId();
+    await a.putTask(id, { title: 'a', sort_key: 'G', do_unit: 'day', do_date: day, do_time: '09:00' });
+    await a.flush();
+    await b.flush();
+    const opened = a.getTask(id)!;
+    const bRow = b.getTask(id)!;
+
+    now += 1_000;
+    await b.commitOps([{
+      kind: 'task.set', group: 'extra', id, opId: newOpId(), at: now, base: bRow.seq,
+      value: { own_values: nextExtra(bRow.own_values, 'place', '시청') },
+    }]);
+    await b.flush();
+
+    now += 1_000;
+    const pick = buildDurationChipOp(a.getTask(id), '30분', opened.seq);
+    assert.equal(pick.ok, true);
+    if (!pick.ok) return;
+    await a.commitOps(pick.ops);
+    await a.flush();
+    await b.flush();
+
+    const readServer = (tid: string) => server.inspectBackup(owner).rows.tasks.find(t => t.id === tid)!;
+    assert.deepEqual(readExtra(readServer(id).own_values), { place: '시청' }, 'B place is never wiped');
+    assert.equal(a.getSyncNotice()?.kind, 'kept-other');
+    assert.deepEqual(readExtra(a.getTask(id)?.own_values), { place: '시청' });
+
+    // Case 2: A pulls B's place while popover is open (baseDuration still matches) -> merges place + duration cleanly.
+    const id2 = newTaskId();
+    await a.putTask(id2, { title: 'b', sort_key: 'H', do_unit: 'day', do_date: day, do_time: '11:00' });
+    await a.flush();
+    await b.flush();
+    const opened2 = a.getTask(id2)!;
+    now += 1_000;
+    await b.commitOps([{
+      kind: 'task.set', group: 'extra', id: id2, opId: newOpId(), at: now, base: b.getTask(id2)!.seq,
+      value: { own_values: nextExtra(b.getTask(id2)!.own_values, 'place', '시청') },
+    }]);
+    await b.flush();
+    await a.flush(); // A receives B's place while popover is open
+    const mergedPick = buildDurationChipOp(a.getTask(id2), '30분', opened2.seq, readExtra(opened2.own_values).duration ?? null);
+    assert.equal(mergedPick.ok, true);
+    if (!mergedPick.ok) return;
+    await a.commitOps(mergedPick.ops);
+    await a.flush();
+    assert.deepEqual(readExtra(readServer(id2).own_values), { place: '시청', duration: '30분' });
+
+    // Case 3: B changes duration while popover is open -> A's stale pick against opened base yields kept-other.
+    const opened3 = a.getTask(id2)!;
+    now += 1_000;
+    await b.flush();
+    await b.commitOps([{
+      kind: 'task.set', group: 'extra', id: id2, opId: newOpId(), at: now, base: b.getTask(id2)!.seq,
+      value: { own_values: nextExtra(b.getTask(id2)!.own_values, 'duration', '2시간') },
+    }]);
+    await b.flush();
+    await a.flush();
+    const staleSameField = buildDurationChipOp(a.getTask(id2), '1시간', opened3.seq, readExtra(opened3.own_values).duration ?? null);
+    assert.equal(staleSameField.ok, true);
+    if (!staleSameField.ok) return;
+    await a.commitOps(staleSameField.ops);
+    await a.flush();
+    assert.deepEqual(readExtra(readServer(id2).own_values), { place: '시청', duration: '2시간' });
+    assert.equal(a.getSyncNotice()?.kind, 'kept-other');
+  } finally {
+    a.close();
+    b.close();
   }
 });

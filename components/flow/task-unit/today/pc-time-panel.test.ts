@@ -302,7 +302,7 @@ test('P1 & P2 & P3: imported Flow block opens normal duration/goal popover (tap 
   assert.ok(!panelSrc.includes('flows.move'), 'PcTimePanel must not route cross-day drops through import.move');
   assert.ok(!panelSrc.includes('useFlows'), 'PcTimePanel does not depend on FlowContext');
   assert.ok(panelSrc.includes("if (finalHover.kind === 'allday' || finalHover.kind === 'list-head')"), 'both allday and list-head drops commit clear-time');
-  assert.ok(panelSrc.includes("if (!e.isComposing && (e.key === 'Enter' || e.key === ' '))"), 'Enter and Space invoke the same openOnTap handler');
+  assert.ok(panelSrc.includes("if (!e.nativeEvent.isComposing && e.keyCode !== 229 && (e.key === 'Enter' || e.key === ' '))"), 'Enter and Space invoke the same openOnTap handler');
   assert.ok(!panelSrc.includes('if (isFlow) {\r\n                          setPopover(null)') && !panelSrc.includes('if (isFlow) {\n                          setPopover(null)'), 'openOnTap does not skip popover for imported Flow blocks');
 
   // P3: CSS hides "길이 미정" before title truncates on narrow blocks and clamps tall block titles to 2 lines

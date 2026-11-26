@@ -39,14 +39,14 @@ import { upcomingFlows,pausedFolders,visibleTasks } from '../flows/run-model';
 import { markJump, preserveAnchor, readTopVisible, scrollToDay } from './scroll-anchor';
 import { folderHomeDay, opensPastView, sideShown, sideView, type SideView } from '../../../../lib/flow/task-unit/compute/wide-layout';
 import { revealLine } from './reveal';
-import { OPEN_OVERDUE_EVENT, PreviewContext, ShowDoneContext, snack, v4Part } from './preview-context';
+import { OPEN_OVERDUE_EVENT, OPEN_REPEAT_DETAIL_EVENT, PreviewContext, ShowDoneContext, snack, v4Part, type RepeatDetailTarget } from './preview-context';
 import { D4Snackbar, FolderHeadMenu, FolderMoveSheet, SideDayList, TopMenu } from './D4Parts';
 import d4 from './TodayD4.module.css';
 import styles from './TuToday.module.css';
 import v4 from './TuTodayV4.module.css';
 
 // today-v4 (preview accounts only): the day list, 지난 날 보기, 자세히 and ContinuedTrace live in the shared v4-parts chunk.
-const V4Days = v4Part('V4Days'), PastDays = v4Part('PastDays'), TaskDetail = v4Part('TaskDetail'), ContinuedTrace = v4Part('ContinuedTrace'), PcTimePanel = v4Part('PcTimePanel'), RepeatDetailHost = v4Part('RepeatDetailHost');
+const V4Days = v4Part('V4Days'), PastDays = v4Part('PastDays'), TaskDetail = v4Part('TaskDetail'), RepeatDetail = v4Part('RepeatDetail'), ContinuedTrace = v4Part('ContinuedTrace'), PcTimePanel = v4Part('PcTimePanel'), RepeatDetailHost = v4Part('RepeatDetailHost');
 function FlowHints({rows,go}:{rows:ReturnType<typeof upcomingFlows>;go:(target:DailyTarget)=>void}){
   const links=rows.map(row=><button type="button" key={row.folderId} onClick={()=>go(row)}>{row.folderTitle} · 다음: {shortDayWithWeekday(row.day)} {row.title}</button>);
   return rows.length>3?<details><summary>진행 중 {rows.length}개</summary>{links}</details>:<div aria-label="다음 Flow 할 일">{links}</div>;
@@ -158,6 +158,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
   // Wide screens (V10-8~11): the right column's [달력 | 자세히], the month it shows, and a day picked on the calendar
   // (an empty one gets a temporary write line; once it goes away the day is no longer kept in the list).
   const [sideAsk,setSideAsk]=useState<SideView>('calendar'),[calDay,setCalDay]=useState<string|null>(null);
+  const [repeatDetail,setRepeatDetail]=useState<RepeatDetailTarget|null>(null);
   const [temp,setTemp]=useState<{date:string;n:number}|null>(null),[unpin,setUnpin]=useState<string|null>(null);
   // V12-D2: a past day picked on a wide calendar opens 지난 날 보기 there.
   const [pastFocus,setPastFocus]=useState<{date:string;n:number}|null>(null);
@@ -205,7 +206,22 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     catch{snack({text:'옮기지 못했어요'});}
   }
   // 자세히 chosen: on a wide screen the right column turns to it, and its row is marked in the list.
-  useEffect(()=>{if(actions.detail)setSideAsk('detail');},[actions.detail]);
+  useEffect(()=>{if(actions.detail){setRepeatDetail(null);setSideAsk('detail');}},[actions.detail]);
+  const closeTaskDetailRef=useRef(actions.closeDetail);
+  closeTaskDetailRef.current=actions.closeDetail;
+  useEffect(()=>{
+    if(!preview)return;
+    const onOpen=(e:Event)=>{
+      const detail=(e as CustomEvent<RepeatDetailTarget>).detail;
+      if(detail?.repeatId && detail?.day){
+        closeTaskDetailRef.current();
+        setRepeatDetail(detail);
+        setSideAsk('detail');
+      }
+    };
+    window.addEventListener(OPEN_REPEAT_DETAIL_EVENT,onOpen);
+    return ()=>window.removeEventListener(OPEN_REPEAT_DETAIL_EVENT,onOpen);
+  },[preview]);
   // V12-3: "밀린 일 열기" from the past view's notes.
   useEffect(()=>{
     if(!preview)return;
@@ -375,7 +391,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
   /** The day in the list: scrolled to; an empty day from today on gets a temporary write line (V10-11). */
   function showDay(date:string){jump(date);setCalDay(date);setTemp(old=>({date,n:(old?.n??0)+1}));}
   function navigate(next:Tab) {
-    actions.closeDetail();setAimDay(null);
+    actions.closeDetail();setRepeatDetail(null);setAimDay(null);
     if(next==='today'){jump(today);return;}
     setPanel(null);setTab(next);setPast(false);setCompact(false);
     if(next==='folders' && tab==='folders')setFolderId(null);
@@ -490,7 +506,8 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     if(!(overdue.total>0 || panel==='overdue'))return null;
     return <button type="button" className={v4.odb} aria-expanded={panel==='overdue'} onClick={()=>{setPanel(panel==='overdue'?null:'overdue');if(wide)setSideAsk('calendar');}}>밀린 일 <b>{overdue.total}</b></button>;
   }
-  const sideNow=sideView(sideAsk,actions.detail,preview && wide && tab==='today' && panel==='overdue');
+  const activeDetail=actions.detail??(repeatDetail?'repeat:'+repeatDetail.repeatId+'|'+repeatDetail.day:null);
+  const sideNow=sideView(sideAsk,activeDetail,preview && wide && tab==='today' && panel==='overdue');
   // V12-D5: on PC the folder page's calendar shows only that folder's tasks.
   const sideFolder=preview && desktop && tab==='folders' && folderId?folders.find(row=>row.id===folderId):undefined;
   // On phone preview, the fixed top area never compacts or hides rows on scroll so the scroll container's top and height stay constant.
@@ -537,6 +554,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
       </header>}
       {migrationEntry?.(settings,preview?setMigLink:undefined)}
       {preview && !wide && actions.detail && <TaskDetail key={actions.detail} store={store} id={actions.detail} today={today} backLabel={tabs[tab]}/>}
+      {preview && !wide && !actions.detail && repeatDetail && <RepeatDetail key={repeatDetail.repeatId+'|'+repeatDetail.day} store={store} repeatId={repeatDetail.repeatId} day={repeatDetail.day} today={today} backLabel={tabs[tab]} close={()=>setRepeatDetail(null)}/>}
       {store.readOnly && <p>이 탭에서는 읽을 수만 있습니다.</p>}
       {syncVisible && <p role="status" className={styles.syncNotice}>{syncNotice.kind==='folder-removed'?'폴더가 삭제되어 할 일을 폴더 없이 저장했습니다.':syncNotice.kind==='revived'?'다른 기기에서 지웠던 할 일입니다.':'다른 기기에서 나중에 고친 값을 남겼습니다.'}
         <button type="button" onClick={()=>setNoticeSeen(syncNotice.id)}>닫기</button></p>}
@@ -568,7 +586,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
       {tab==='calendar' && <CalendarView {...{day,today,tasks,occurrences,store}} onLabel={setCalendarLabel} folders={calendarFolders} repeats={allRepeats} hiddenFolders={paused} select={setDay} blocks={projected} render={render}/>}
       {tab==='folders' && <FoldersView newFolder={preview?newFolder:undefined} folderMenu={preview?folderMenu:undefined} folderView={preview?folderView:undefined} exportFolder={id=>openExport({kind:'folder',folderId:id})} search={()=>setSheet('search')} {...{store,folders,wide}} tasks={allTasks} day={today} blocks={native} selected={folderId} open={openFolder} render={render}/>}
     </div>
-    {preview && wide?sideShown(desktop?'pc':'tablet',tab,actions.detail) && <aside className={styles.rightPane+' '+v4.side} data-tu-pane="" data-v4-side={sideNow} aria-label="달력과 자세히">
+    {preview && wide?sideShown(desktop?'pc':'tablet',tab,activeDetail) && <aside className={styles.rightPane+' '+v4.side} data-tu-pane="" data-v4-side={sideNow} aria-label="달력과 자세히">
       {/* [달력 | 자세히] (V10-8/V10-10): the same on tablet and PC; 자세히 swaps in here, with no close button. */}
       {sideNow==='overdue'?<div className={v4.sideOd} data-v4-side-overdue="">
         {/* V12-D6: 밀린 일 in the right column; the list stays in view. 닫기 goes back to the calendar. */}
@@ -576,7 +594,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
         <button type="button" className={v4.sideOdClose} onClick={()=>setPanel(null)}>닫기 ✕</button>
         <OverduePanel store={store} today={today} model={overdue}/></div>:sideNow==='calendar' && tab==='today'?
         <PcTimePanel store={store} tasks={tasks} repeats={repeats} occurrences={occurrences} paused={paused} today={today}
-          hasDetail={!!actions.detail} onOpenDetail={()=>setSideAsk('detail')}
+          hasDetail={!!activeDetail} onOpenDetail={()=>setSideAsk('detail')}
           modalOpen={actions.modal || settings || !!sheet || topMenu || !!folderMove}
           monthCalendar={<div className={v4.sidecal}><MonthCalendar day={calDay??viewDay} {...{today,occurrences}} repeats={allRepeats} hiddenFolders={paused}
             tasks={tasks} select={setCalDay} pick={pickDay} write={pickDay} small={!desktop} v4Dots/>
@@ -588,8 +606,9 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
                 openMenu={id=>actions.openMenu(id)} openDetail={id=>actions.openDetail(id)}/>;})()}</div>}/>:<>
       <div className={v4.seg} role="group" aria-label="오른쪽 칸">
         <button type="button" aria-pressed={sideNow==='calendar'} onClick={()=>setSideAsk('calendar')}>{tab==='today'?'시간 칸':'달력'}</button>
-        <button type="button" aria-pressed={sideNow==='detail'} disabled={!actions.detail} onClick={()=>setSideAsk('detail')}>자세히</button></div>
+        <button type="button" aria-pressed={sideNow==='detail'} disabled={!activeDetail} onClick={()=>setSideAsk('detail')}>자세히</button></div>
       {sideNow==='detail' && actions.detail?<TaskDetail key={actions.detail} store={store} id={actions.detail} today={today} backLabel={tabs[tab]} pane/>:
+        sideNow==='detail' && repeatDetail?<RepeatDetail key={repeatDetail.repeatId+'|'+repeatDetail.day} store={store} repeatId={repeatDetail.repeatId} day={repeatDetail.day} today={today} backLabel={tabs[tab]} pane close={()=>{setRepeatDetail(null);setSideAsk('calendar');}}/>:
         <div className={v4.sidecal}><MonthCalendar day={calDay??viewDay} {...{today,occurrences}} repeats={allRepeats} hiddenFolders={paused}
           tasks={sideFolder?allTasks:tasks} folder={sideFolder} folderHome={sideFolder?folderHomeDay(allTasks.filter(row=>row.folder_id===sideFolder.id && !row.deleted_at && !row.parent_id),today):undefined}
           select={setCalDay} pick={sideFolder?setCalDay:pickDay} write={sideFolder?undefined:pickDay} small={!desktop} v4Dots/></div>}</>}

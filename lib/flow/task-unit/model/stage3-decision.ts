@@ -45,13 +45,20 @@ function undoSettings(before:TuJsonObject,after:TuJsonObject,current:TuJsonObjec
   }
   return next;
 }
-const textFields=['title_snapshot','memo'] as const;
+const textFields=['title_snapshot','memo','time'] as const;
+function normOccTime(v:string|null|undefined):string|null{
+  if(v==null)return null;
+  const [h,m,raw='00']=v.split(':');
+  const [s,fraction='']=raw.split('.');
+  const decimal=fraction.replace(/0+$/,'');
+  return h+':'+m+':'+s+(decimal?'.'+decimal:'');
+}
 function occurrenceTextMarks(prev:TuOccurrence|undefined):TuJsonObject{
   const saved=prev?.ext.textMarks;
   if(saved && typeof saved==='object' && !Array.isArray(saved))return {...saved};
   // Older rows had one stamp for all fields. Preserve those texts on the first mixed-version edit.
   const prior=prev?{s:prev.seq,d:prev.device_id}:null;
-  return prior?{title_snapshot:prior,memo:prior}:{};
+  return prior?{title_snapshot:prior,memo:prior,time:prior}:{};
 }
 export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisionContext):TuDecision{
   const get=ctx.getS3,changes:S3Change[]=[];
@@ -147,8 +154,9 @@ export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisi
     const textMarks=occurrenceTextMarks(existing);
     const writingText=textFields.filter(k=>Object.hasOwn(patch,k));
     for(const field of writingText){
-      const prior=existing?existing[field]:field==='memo'?old?.memo:old?.title;
-      if(prior===patch[field])continue;
+      const prior=existing?existing[field]:field==='memo'?old?.memo:field==='time'?old?.time:old?.title;
+      const unchanged=field==='time'?normOccTime(prior as string|null|undefined)===normOccTime(patch.time):prior===patch[field];
+      if(unchanged)continue;
       const saved=textMarks[field];
       if(saved && typeof saved==='object' && !Array.isArray(saved) && typeof saved.s==='number' &&
         saved.s>op.base && saved.d!==mark.d)return reject('exists');
