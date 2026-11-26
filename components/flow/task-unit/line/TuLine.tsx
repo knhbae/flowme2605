@@ -24,6 +24,7 @@ import type { V21Context, V21Handle } from './LineV21';
 import v4 from '../today/TuTodayV4.module.css';
 import { revealLine } from '../today/reveal';
 import { rowStatus } from '../../../../lib/flow/task-unit/compute/task-detail';
+import { formatLineTimeLabel } from '../../../../lib/flow/task-unit/compute/line-time';
 
 /** 기록 종류 v3: a task with a goal, or an older one with a percent (not a plain 100% done), records a number. */
 export const recordTask = (row: Pick<TuTask, 'own_values' | 'percent' | 'status'>) => row.status !== 'skipped' &&
@@ -268,8 +269,9 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
     });
   }
   const props=place();
-  const timeButton=!hints.some(h=>h.sheet==='day') && !props.parent_id && props.do_time ? <button type="button" onMouseDown={e=>e.preventDefault()}
-    onClick={()=>openProperty('day')}>{props.do_time.slice(0,5)}</button> : null;
+  const timeText = props.do_time ? (preview ? formatLineTimeLabel(props.do_time, row?.own_values) : props.do_time.slice(0, 5)) : null;
+  const timeButton=!hints.some(h=>h.sheet==='day') && !props.parent_id && timeText ? <button type="button" onMouseDown={e=>e.preventDefault()}
+    onClick={()=>openProperty('day')}>{timeText}</button> : null;
   const status=preview && row ? rowStatus({status:row.status,percent:row.percent,due_date:props.due_date??null}) : null;
   // V12-3: a line dated before today (the past view): an open one shows 밀림; its date is not changed here (no chips).
   const pastLine=preview && props.do_unit==='day' && !!props.do_date && props.do_date<localToday();

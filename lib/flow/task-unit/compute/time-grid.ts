@@ -1,0 +1,255 @@
+// Pure time-grid rules for Future View v1.2 (PC right panel stage 1, preview accounts only).
+import { addDays, startOfWeek, weekday } from './dates';
+import { goalKind } from '../model/goal';
+import { DAY_MINUTES, formatTimeMinutes, parseDurationMinutes, parseTimeMinutes, type DurationInfo } from './line-time';
+// The line label part lives in line-time.ts so TuLine (first load) does not pull these grid rules in.
+export { DAY_MINUTES, formatLineTimeLabel, formatTimeMinutes, parseDurationMinutes, parseTimeMinutes, readTaskDuration, type DurationInfo } from './line-time';
+
+export type PcSideView = 'day' | '3day' | 'week' | 'month';
+export type PcPanelPref = { view: PcSideView; folded: boolean };
+
+export const GRID_START_HOUR = 0;
+export const GRID_END_HOUR = 24;
+export const STEP_MINUTES = 30;
+export const DEFAULT_BLOCK_MINUTES = 30;
+export const DEFAULT_HOUR_PX = 60;
+export const DEFAULT_SCROLL_HOUR = 8;
+export const DURATION_CHIPS = ['30분', '1시간', '2시간'] as const;
+export type DurationChip = (typeof DURATION_CHIPS)[number];
+export const PC_PANEL_STORAGE_KEY = 'flowme:v4:pc-time-panel:v1';
+export const DEFAULT_PC_PANEL_PREF: PcPanelPref = { view: '3day', folded: false };
+export const REPEAT_DRAG_TIP = '↻ 반복은 날짜별 목록에서 옮겨요';
+
+const WEEKDAY_KO = '월화수목금토일';
+const VALID_VIEWS: readonly PcSideView[] = ['day', '3day', 'week', 'month'];
+
+/** Converts minutes from midnight into vertical pixels on the time grid. */
+export function timeToPx(minutes: number, hourPx = DEFAULT_HOUR_PX, startHour = GRID_START_HOUR): number {
+  return ((minutes - startHour * 60) / 60) * hourPx;
+}
+
+/** Converts vertical pixels on the time grid into raw minutes from midnight. */
+export function pxToTimeMinutes(px: number, hourPx = DEFAULT_HOUR_PX, startHour = GRID_START_HOUR): number {
+  return startHour * 60 + (px / hourPx) * 60;
+}
+
+/** Snaps minutes to the nearest step (default 30 min), clamped within [0, 1440]. */
+export function snapMinutes(minutes: number, step = STEP_MINUTES): number {
+  const snapped = Math.round(minutes / step) * step;
+  return Math.max(0, Math.min(DAY_MINUTES, snapped));
+}
+
+/** Converts a Y pixel offset on the grid directly to snapped 30-min start minutes. */
+export function pxToSnappedMinutes(
+  px: number,
+  hourPx = DEFAULT_HOUR_PX,
+  startHour = GRID_START_HOUR,
+  step = STEP_MINUTES,
+): number {
+  return snapMinutes(pxToTimeMinutes(px, hourPx, startHour), step);
+}
+
+/** Formats positive minutes as Korean duration text ("30분", "1시간", "1시간 30분", "2시간"). */
+export function formatDurationMinutes(minutes: number): string {
+  const total = Math.max(1, Math.round(minutes));
+  const h = Math.floor(total / 60);
+  const m = total % 60;
+  if (h > 0 && m > 0) return `${h}시간 ${m}분`;
+  if (h > 0) return `${h}시간`;
+  return `${m}분`;
+}
+
+/** Resolves a repeat occurrence's duration from its time goal or "걸리는 시간:" memo line. */
+export function readRepeatDuration(
+  goal: { target: number; unit: string } | null | undefined,
+  memo: string | null | undefined,
+): DurationInfo {
+  if (goal && goalKind(goal) === 'time') {
+    const minutes = goal.unit === '시간' ? Math.round(goal.target * 60) : Math.round(goal.target);
+    if (Number.isFinite(minutes) && minutes > 0) {
+      return { kind: 'goal', minutes, label: `목표 ${goal.target}${goal.unit}` };
+    }
+  }
+  const raw = /^걸리는 시간:[ \t]*(\S.*?)[ \t]*$/m.exec(memo ?? '')?.[1] ?? null;
+  const parsed = parseDurationMinutes(raw);
+  if (parsed !== null && raw !== null) {
+    return { kind: 'duration', minutes: parsed, raw };
+  }
+  return { kind: 'unknown', raw };
+}
+
+/** Visual block duration in minutes (default 30 min when unknown). */
+export function blockDurationMinutes(info: DurationInfo): number {
+  return info.kind === 'unknown' ? DEFAULT_BLOCK_MINUTES : info.minutes;
+}
+
+/** Visual block height in pixels for a resolved DurationInfo. */
+export function blockHeightPx(
+  info: DurationInfo,
+  hourPx = DEFAULT_HOUR_PX,
+  gapPx = 2,
+  minPx = 26,
+): number {
+  const mins = blockDurationMinutes(info);
+  return Math.max(minPx, Math.round((mins / 60) * hourPx) - gapPx);
+}
+
+/**
+ * True when placing a block at `startMin` would pass 24:00 (midnight).
+ * Per v1.2 spec & mockup: unknown duration ("길이 미정") cannot be placed at/after 23:30;
+ * known duration cannot end strictly past 24:00 (1440 min).
+ */
+export function exceedsMidnight(startMin: number, durationMin: number | null): boolean {
+  if (!Number.isFinite(startMin) || startMin < 0 || startMin >= DAY_MINUTES) return true;
+  if (durationMin === null) return startMin >= DAY_MINUTES - STEP_MINUTES;
+  return startMin + durationMin > DAY_MINUTES;
+}
+
+/**
+ * First 30-min slot minute from which the column is dimmed as "놓을 수 없음" through 24:00.
+ * Returns 1440 when every 30-min slot (00:00..23:30) is valid (e.g., a known 30-min block).
+ */
+export function blockedBandStartMinutes(durationMin: number | null, step = STEP_MINUTES): number {
+  for (let m = 0; m < DAY_MINUTES; m += step) {
+    if (exceedsMidnight(m, durationMin)) return m;
+  }
+  return DAY_MINUTES;
+}
+
+/** Visible dates for a non-month grid view (일 / 3일 / 주). */
+export function gridDays(view: Exclude<PcSideView, 'month'>, anchor: string): string[] {
+  if (view === 'day') return [anchor];
+  if (view === '3day') return [anchor, addDays(anchor, 1), addDays(anchor, 2)];
+  const mon = startOfWeek(anchor);
+  return Array.from({ length: 7 }, (_, i) => addDays(mon, i));
+}
+
+/** Moves the grid anchor backward or forward by one page (1 / 3 / 7 days). */
+export function shiftGridAnchor(view: Exclude<PcSideView, 'month'>, anchor: string, dir: -1 | 1): string {
+  const step = view === 'day' ? 1 : view === '3day' ? 3 : 7;
+  return addDays(anchor, dir * step);
+}
+
+/** Header range label matching mockup wording: "11월 25일 수 ~ 27일 금", "11월 30일 월 ~ 12월 2일 수", "11월 25일 수". */
+export function gridRangeLabel(view: Exclude<PcSideView, 'month'>, anchor: string, today: string): string {
+  const days = gridDays(view, anchor);
+  const first = days[0], last = days[days.length - 1];
+  const wd = (d: string) => WEEKDAY_KO[weekday(d) - 1];
+  const yPrefix = first.slice(0, 4) !== today.slice(0, 4) ? `${first.slice(0, 4)}년 ` : '';
+  const firstText = `${yPrefix}${Number(first.slice(5, 7))}월 ${Number(first.slice(8))}일 ${wd(first)}`;
+  if (first === last) return firstText;
+  if (first.slice(0, 7) === last.slice(0, 7)) {
+    return `${firstText} ~ ${Number(last.slice(8))}일 ${wd(last)}`;
+  }
+  const endY = last.slice(0, 4) !== first.slice(0, 4) ? `${last.slice(0, 4)}년 ` : '';
+  return `${firstText} ~ ${endY}${Number(last.slice(5, 7))}월 ${Number(last.slice(8))}일 ${wd(last)}`;
+}
+
+export type PlacedBlock<T> = T & { top: number; height: number; lane: number; lanes: number };
+
+/** Positions a single day's timed blocks with side-by-side lanes when blocks overlap. */
+export function layoutDayBlocks<T extends { id: string; startMin: number; durationInfo: DurationInfo }>(
+  items: readonly T[],
+  hourPx = DEFAULT_HOUR_PX,
+): PlacedBlock<T>[] {
+  if (!items.length) return [];
+  const sorted = [...items]
+    .map(item => ({
+      item,
+      endMin: Math.min(DAY_MINUTES, item.startMin + blockDurationMinutes(item.durationInfo)),
+    }))
+    .sort((a, b) => a.item.startMin - b.item.startMin || b.endMin - a.endMin || a.item.id.localeCompare(b.item.id));
+
+  const out: PlacedBlock<T>[] = [];
+  let cluster: { item: T; endMin: number; lane: number }[] = [];
+  let clusterEnd = -1;
+  let laneEnds: number[] = [];
+
+  const flush = () => {
+    if (!cluster.length) return;
+    const lanes = laneEnds.length;
+    for (const c of cluster) {
+      out.push({
+        ...c.item,
+        top: Math.round(timeToPx(c.item.startMin, hourPx)),
+        height: blockHeightPx(c.item.durationInfo, hourPx),
+        lane: c.lane,
+        lanes,
+      });
+    }
+    cluster = [];
+    laneEnds = [];
+    clusterEnd = -1;
+  };
+
+  for (const entry of sorted) {
+    if (cluster.length && entry.item.startMin >= clusterEnd) flush();
+    let lane = laneEnds.findIndex(end => end <= entry.item.startMin);
+    if (lane === -1) {
+      lane = laneEnds.length;
+      laneEnds.push(entry.endMin);
+    } else {
+      laneEnds[lane] = entry.endMin;
+    }
+    cluster.push({ item: entry.item, endMin: entry.endMin, lane });
+    if (entry.endMin > clusterEnd) clusterEnd = entry.endMin;
+  }
+  flush();
+  return out;
+}
+
+/** Reads PC right-panel view & folded preference from localStorage (defaults to 3일 + expanded). */
+export function readPcPanelPref(storage: Pick<Storage, 'getItem'> | undefined): PcPanelPref {
+  try {
+    const raw = storage?.getItem(PC_PANEL_STORAGE_KEY);
+    if (!raw) return { ...DEFAULT_PC_PANEL_PREF };
+    const parsed = JSON.parse(raw) as { view?: unknown; folded?: unknown } | null;
+    if (!parsed || typeof parsed !== 'object') return { ...DEFAULT_PC_PANEL_PREF };
+    const view = VALID_VIEWS.includes(parsed.view as PcSideView) ? (parsed.view as PcSideView) : DEFAULT_PC_PANEL_PREF.view;
+    const folded = typeof parsed.folded === 'boolean' ? parsed.folded : DEFAULT_PC_PANEL_PREF.folded;
+    return { view, folded };
+  } catch {
+    return { ...DEFAULT_PC_PANEL_PREF };
+  }
+}
+
+/** Saves PC right-panel view & folded preference to localStorage safely. */
+export function writePcPanelPref(storage: Pick<Storage, 'setItem'> | undefined, pref: PcPanelPref): void {
+  try {
+    storage?.setItem(PC_PANEL_STORAGE_KEY, JSON.stringify({ view: pref.view, folded: pref.folded }));
+  } catch {
+    /* Private mode or full storage keeps in-memory state only. */
+  }
+}
+
+export type PanelKeyCheck = {
+  key: string;
+  code?: string;
+  isComposing?: boolean;
+  keyCode?: number;
+  ctrlKey?: boolean;
+  metaKey?: boolean;
+  altKey?: boolean;
+  defaultPrevented?: boolean;
+  targetEditable?: boolean;
+  modalOpen?: boolean;
+};
+
+/**
+ * Pure guard for the T shortcut toggling the PC right panel.
+ * Refuses during IME composition, inside inputs/textareas/contenteditable, with modifiers, or while a modal is open.
+ */
+export function shouldTogglePcPanelKey(e: PanelKeyCheck): boolean {
+  if (e.defaultPrevented || e.isComposing || e.keyCode === 229) return false;
+  if (e.ctrlKey || e.metaKey || e.altKey) return false;
+  if (e.targetEditable || e.modalOpen) return false;
+  return e.key.toLowerCase() === 't' || e.code === 'KeyT';
+}
+
+/** True when a DOM event target is an editable field where typing should never trigger T. */
+export function isEditableEventTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof Element)) return false;
+  if (target.closest('input, textarea, select, [contenteditable="true"], [contenteditable=""]')) return true;
+  if (target instanceof HTMLElement && target.isContentEditable) return true;
+  return false;
+}

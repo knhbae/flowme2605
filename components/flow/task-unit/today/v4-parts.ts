@@ -2,6 +2,7 @@
 // the shared webpack runtime, which counts toward G-02). Imported dynamically only via v4Part (preview-context.ts).
 export { V4Days } from './V4Days';
 export { PhoneCalendarSheet } from './PhoneCalendarSheet';
+export { PcTimePanel } from './PcTimePanel';
 export { PastDays } from './PastDays';
 export { TaskDetail } from './TaskDetail';
 export { ContinueSheet, ContinuedTrace, FolderViewSheet } from './ContinueParts';

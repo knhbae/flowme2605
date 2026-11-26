@@ -46,7 +46,7 @@ import styles from './TuToday.module.css';
 import v4 from './TuTodayV4.module.css';
 
 // today-v4 (preview accounts only): the day list, 지난 날 보기, 자세히 and ContinuedTrace live in the shared v4-parts chunk.
-const V4Days = v4Part('V4Days'), PastDays = v4Part('PastDays'), TaskDetail = v4Part('TaskDetail'), ContinuedTrace = v4Part('ContinuedTrace');
+const V4Days = v4Part('V4Days'), PastDays = v4Part('PastDays'), TaskDetail = v4Part('TaskDetail'), ContinuedTrace = v4Part('ContinuedTrace'), PcTimePanel = v4Part('PcTimePanel');
 function FlowHints({rows,go}:{rows:ReturnType<typeof upcomingFlows>;go:(target:DailyTarget)=>void}){
   const links=rows.map(row=><button type="button" key={row.folderId} onClick={()=>go(row)}>{row.folderTitle} · 다음: {shortDayWithWeekday(row.day)} {row.title}</button>);
   return rows.length>3?<details><summary>진행 중 {rows.length}개</summary>{links}</details>:<div aria-label="다음 Flow 할 일">{links}</div>;
@@ -572,20 +572,25 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
         {/* V12-D6: 밀린 일 in the right column; the list stays in view. 닫기 goes back to the calendar. */}
         {/* The panel has its own "밀린 일 N" heading; only 닫기 is added, at its top right. */}
         <button type="button" className={v4.sideOdClose} onClick={()=>setPanel(null)}>닫기 ✕</button>
-        <OverduePanel store={store} today={today} model={overdue}/></div>:<>
+        <OverduePanel store={store} today={today} model={overdue}/></div>:sideNow==='calendar' && tab==='today'?
+        <PcTimePanel store={store} tasks={tasks} repeats={repeats} occurrences={occurrences} paused={paused} today={today}
+          hasDetail={!!actions.detail} onOpenDetail={()=>setSideAsk('detail')}
+          modalOpen={actions.modal || settings || !!sheet || topMenu || !!folderMove}
+          monthCalendar={<div className={v4.sidecal}><MonthCalendar day={calDay??viewDay} {...{today,occurrences}} repeats={allRepeats} hiddenFolders={paused}
+            tasks={tasks} select={setCalDay} pick={pickDay} write={pickDay} small={!desktop} v4Dots/>
+            {aimDay && aimDay>today && (()=>{const b=getBlock(projected,'day',aimDay);
+              const lines=[...b.unfiled,...b.folders.flatMap(g=>g.lines)].filter(l=>!l.depth && !l.task.deleted_at);
+              const hasRepeats=projectRepeats(repeats,occurrences,aimDay,aimDay,today).some(r=>r.unit==='day' && !(r.repeat.folder_id&&paused.has(r.repeat.folder_id)));
+              return <SideDayList store={store} day={aimDay} today={today} lines={lines} folderTitle={id=>folders.find(f=>f.id===id)?.title??null}
+                repeats={hasRepeats?<RepeatList store={store} hiddenFolders={paused} from={aimDay} to={aimDay} unit="day"/>:null}
+                openMenu={id=>actions.openMenu(id)} openDetail={id=>actions.openDetail(id)}/>;})()}</div>}/>:<>
       <div className={v4.seg} role="group" aria-label="오른쪽 칸">
-        <button type="button" aria-pressed={sideNow==='calendar'} onClick={()=>setSideAsk('calendar')}>달력</button>
+        <button type="button" aria-pressed={sideNow==='calendar'} onClick={()=>setSideAsk('calendar')}>{tab==='today'?'시간 칸':'달력'}</button>
         <button type="button" aria-pressed={sideNow==='detail'} disabled={!actions.detail} onClick={()=>setSideAsk('detail')}>자세히</button></div>
       {sideNow==='detail' && actions.detail?<TaskDetail key={actions.detail} store={store} id={actions.detail} today={today} backLabel={tabs[tab]} pane/>:
         <div className={v4.sidecal}><MonthCalendar day={calDay??viewDay} {...{today,occurrences}} repeats={allRepeats} hiddenFolders={paused}
           tasks={sideFolder?allTasks:tasks} folder={sideFolder} folderHome={sideFolder?folderHomeDay(allTasks.filter(row=>row.folder_id===sideFolder.id && !row.deleted_at && !row.parent_id),today):undefined}
-          select={setCalDay} pick={sideFolder?setCalDay:pickDay} write={sideFolder?undefined:pickDay} small={!desktop} v4Dots/>
-          {tab==='today' && !sideFolder && aimDay && aimDay>today && (()=>{const b=getBlock(projected,'day',aimDay);
-            const lines=[...b.unfiled,...b.folders.flatMap(g=>g.lines)].filter(l=>!l.depth && !l.task.deleted_at);
-            const hasRepeats=projectRepeats(repeats,occurrences,aimDay,aimDay,today).some(r=>r.unit==='day' && !(r.repeat.folder_id&&paused.has(r.repeat.folder_id)));
-            return <SideDayList store={store} day={aimDay} today={today} lines={lines} folderTitle={id=>folders.find(f=>f.id===id)?.title??null}
-              repeats={hasRepeats?<RepeatList store={store} hiddenFolders={paused} from={aimDay} to={aimDay} unit="day"/>:null}
-              openMenu={id=>actions.openMenu(id)} openDetail={id=>actions.openDetail(id)}/>;})()}</div>}</>}
+          select={setCalDay} pick={sideFolder?setCalDay:pickDay} write={sideFolder?undefined:pickDay} small={!desktop} v4Dots/></div>}</>}
     </aside>:(wide && (desktop || tab==='today') || editingSide) && <aside className={styles.rightPane} data-tu-pane="" aria-label="기간별 할 일"
       data-keep-editor={editingSide}
       onFocusCapture={e=>{setEditingSide(e.target instanceof HTMLTextAreaElement);setEditingLongPeriod(!!(e.target instanceof HTMLTextAreaElement && e.target.closest('[data-tu-long-periods]')));}}

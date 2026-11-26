@@ -158,10 +158,12 @@
    unchanged. A tablet keeps the rail and two columns up to 1279px (also held sideways); the PC layout starts at 1280px. */
 @media(min-width:700px) and (max-width:1279px){
   .workspace[data-v4-layout]:has(.rightPane) {grid-template-columns:82px minmax(0,1fr) minmax(0,1fr);}
+  .workspace[data-v4-layout]:has(.rightPane [data-v4-side-folded="true"]) {grid-template-columns:82px minmax(0,1fr) 44px;}
 }
 @media(min-width:1100px) and (max-width:1279px){
   .workspace[data-v4-layout] {grid-template-columns:82px minmax(0,1fr);}
   .workspace[data-v4-layout]:has(.rightPane) {grid-template-columns:82px minmax(0,1fr) minmax(0,1fr);}
+  .workspace[data-v4-layout]:has(.rightPane [data-v4-side-folded="true"]) {grid-template-columns:82px minmax(0,1fr) 44px;}
   .workspace[data-v4-layout] .rail {padding:8px 4px;} .workspace[data-v4-layout] .rail>button {text-align:center;}
   .workspace[data-v4-layout] .railFolders {display:none;} .workspace[data-v4-layout] .statusText {display:none;}
   .workspace[data-v4-layout] .calendarLayout {display:grid;overflow:hidden;} .workspace[data-v4-layout] .calendarLayout .panel {overflow:auto;}
@@ -171,6 +173,7 @@
 }
 @media(min-width:1280px){
   .workspace[data-v4-layout],.workspace[data-v4-layout]:has(.rightPane) {grid-template-columns:minmax(200px,15%) minmax(420px,1fr) minmax(0,1.25fr);}
+  .workspace[data-v4-layout]:has(.rightPane [data-v4-side-folded="true"]) {grid-template-columns:minmax(200px,15%) minmax(420px,1fr) 44px;}
   .workspace[data-v4-layout] .mainPane>.viewport {max-width:none;}
   /* The fixed calendar shows titles in each day (V10-10). */
   .workspace[data-v4-layout] .rightPane .dots {display:none;}

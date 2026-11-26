@@ -1,0 +1,238 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import test from 'node:test';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import type { TuRepeat } from '../../../../lib/flow/task-unit/model/stage3';
+import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
+import type { TuTask } from '../../../../lib/flow/task-unit/model/types';
+import { shouldTogglePcPanelKey } from '../../../../lib/flow/task-unit/compute/time-grid';
+
+const req = createRequire(__filename);
+req.extensions['.css'] = m => { m.exports = {}; };
+Object.assign(globalThis, { React });
+
+const { PcTimePanel } = req('./PcTimePanel') as typeof import('./PcTimePanel');
+const { TuToday } = req('./TuToday') as typeof import('./TuToday');
+const { TuLine } = req('../line/TuLine') as typeof import('../line/TuLine');
+const { PreviewContext } = req('./preview-context') as typeof import('./preview-context');
+
+const TODAY = '2026-11-25';
+
+const mkTask = (id: string, title: string, over: Partial<TuTask> = {}): TuTask => ({
+  id, parent_id: null, folder_id: null, title, sort_key: id, groups: {}, ext: {}, delete_batch: null,
+  do_unit: 'day', do_date: TODAY, do_time: null, memo: null, status: 'open', percent: 0,
+  done_on: null, due_date: null, wait_since: null, first_date: null, postpone_count: 0,
+  moved_by_hand: false, notify_off: false, repeat_from: null, origin: null, own_values: null,
+  seq: 1, created_at: '2026-11-01T00:00:00Z', updated_at: '2026-11-01T00:00:00Z', deleted_at: null,
+  ...over,
+});
+
+const mkRepeat = (id: string, title: string, time: string): TuRepeat => ({
+  id, title, memo: null, folder_id: null, time, checklist: [],
+  rule: { freq: 'daily' }, start_date: '2026-11-01', ends: { kind: 'none' }, notify_off: false,
+  stopped_on: null, prev_repeat_id: null, goal: null,
+  seq: 1, created_at: '2026-11-01T00:00:00Z', updated_at: '2026-11-01T00:00:00Z', deleted_at: null,
+  ext: {}, delete_batch: null, origin: null, groups: {},
+});
+
+function makeStore(tasks: TuTask[], repeats: TuRepeat[] = []): TuStore {
+  return {
+    deviceId: 'device-1',
+    readOnly: false,
+    getFolders: () => [],
+    getTasks: () => tasks,
+    getTask: (id: string) => tasks.find(t => t.id === id),
+    getDayRecords: () => [],
+    getRepeats: () => repeats,
+    getOccurrences: () => [],
+    getDayMemos: () => [],
+    getConflicts: () => [],
+    getHeld: () => [],
+    getSyncNotice: () => null,
+    getStatus: () => ({ state: 'saved', count: 0 }),
+    getHasUnsent: () => false,
+    getSettings: () => ({ displayName: '', notifications: { morning: false, morningTime: '08:00', timed: false, leadMinutes: 0, evening: false, eveningTime: '21:00', quiet: false, quietFrom: '22:00', quietTo: '07:00' } }),
+    getDayMemoDrafts: () => [],
+    subscribe: () => () => {},
+    subscribeTask: () => () => {},
+    subscribeStatus: () => () => {},
+  } as unknown as TuStore;
+}
+
+test('PcTimePanel default is 3일 and expanded; renders mockup wording, blocks, all-day row, now line, and midnight band', () => {
+  const tasks = [
+    mkTask('t1', '주간 회의', { do_time: '09:00', own_values: { duration: '1시간' } }),
+    mkTask('t2', '점심 약속', { do_time: '12:30' }),
+    mkTask('t3', '장보기', { do_time: null }),
+    mkTask('t4', '독서', { do_time: '20:00', own_values: { goal: { target: 40, unit: '분' } } }),
+    mkTask('t5', '은행 들르기', { do_date: '2026-11-26', do_time: '10:00' }),
+    mkTask('t6', '발표 자료 정리', { do_date: '2026-11-26', do_time: null }),
+    mkTask('t7', '발표', { do_date: '2026-11-27', do_time: '15:00', own_values: { duration: '1시간' } }),
+  ];
+  const repeats = [mkRepeat('r1', '운동', '19:00')];
+  const store = makeStore(tasks, repeats);
+
+  const html = renderToStaticMarkup(React.createElement(PcTimePanel, {
+    store,
+    tasks,
+    repeats,
+    occurrences: [],
+    paused: new Set<string>(),
+    today: TODAY,
+    monthCalendar: React.createElement('div', { 'data-test-month-cal': 'true' }, '월 달력'),
+    nowMinutes: 14 * 60 + 20,
+  }));
+
+  // Default: 3일 view, expanded
+  assert.ok(html.includes('data-v4-time-panel="3day"'));
+  assert.ok(html.includes('data-v4-side-folded="false"'));
+  assert.ok(html.includes('data-v4-time-view="3day" aria-pressed="true"'));
+  for (const label of ['일', '3일', '주', '달']) assert.ok(html.includes('>' + label + '<'));
+  assert.ok(html.includes('⟩ 접기<kbd>T</kbd>'));
+  assert.ok(html.includes('11월 25일 수 ~ 27일 금'));
+
+  // All-day row
+  assert.ok(html.includes('종일'));
+  assert.ok(html.includes('data-v4-allday="2026-11-25"'));
+  assert.ok(html.includes('장보기'));
+  assert.ok(html.includes('발표 자료 정리'));
+
+  // Timed blocks: duration, unknown, time goal, repeat
+  assert.ok(html.includes('09:00\u201310:00'));
+  assert.ok(html.includes('점심 약속') && html.includes('길이 미정'));
+  assert.ok(html.includes('독서') && html.includes('목표 40분'));
+  assert.ok(html.includes('운동 ↻'));
+  assert.ok(html.includes('data-v4-now-line=""'));
+  assert.ok(html.includes('놓을 수 없음'));
+});
+
+test('PcTimePanel folded handle, month view, duration chips popover ("지금: 한참", goal), and repeat tip', () => {
+  const tasks = [
+    mkTask('t1', '점심 약속', { do_time: '12:30' }),
+    mkTask('t2', '청소', { do_time: '14:00', own_values: { duration: '한참' } }),
+    mkTask('t3', '독서', { do_time: '20:00', own_values: { goal: { target: 40, unit: '분' } } }),
+  ];
+  const store = makeStore(tasks);
+  const baseProps = {
+    store, tasks, repeats: [], occurrences: [], paused: new Set<string>(), today: TODAY,
+    monthCalendar: React.createElement('div', { 'data-test-month-cal': 'true' }, '월 달력'),
+    nowMinutes: 600,
+  };
+
+  // Folded state
+  const foldedHtml = renderToStaticMarkup(React.createElement(PcTimePanel, {
+    ...baseProps,
+    initialPref: { view: '3day', folded: true },
+  }));
+  assert.ok(foldedHtml.includes('data-v4-side-folded="true"'));
+  assert.ok(foldedHtml.includes('<b>⟨</b>시간 칸 · T'));
+
+  // Month view renders existing monthCalendar unchanged
+  const monthHtml = renderToStaticMarkup(React.createElement(PcTimePanel, {
+    ...baseProps,
+    initialPref: { view: 'month', folded: false },
+  }));
+  assert.ok(monthHtml.includes('data-v4-time-view="month" aria-pressed="true"'));
+  assert.ok(monthHtml.includes('data-test-month-cal="true"'));
+
+  // Duration popover: no duration -> "지금: 없음" + [30분][1시간][2시간]
+  const popNone = renderToStaticMarkup(React.createElement(PcTimePanel, {
+    ...baseProps,
+    initialPopoverTaskId: 't1',
+  }));
+  assert.ok(popNone.includes('지금: 없음'));
+  assert.ok(popNone.includes('data-v4-duration-chip="30분"'));
+  assert.ok(popNone.includes('data-v4-duration-chip="1시간"'));
+  assert.ok(popNone.includes('data-v4-duration-chip="2시간"'));
+
+  // Duration popover: unparseable text "한참" -> "지금: 한참" + chips
+  const popUnparseable = renderToStaticMarkup(React.createElement(PcTimePanel, {
+    ...baseProps,
+    initialPopoverTaskId: 't2',
+  }));
+  assert.ok(popUnparseable.includes('지금: 한참'));
+  assert.ok(popUnparseable.includes('data-v4-duration-chip="1시간"'));
+
+  // Duration popover: time goal -> shows "목표 40분" instead of chips
+  const popGoal = renderToStaticMarkup(React.createElement(PcTimePanel, {
+    ...baseProps,
+    initialPopoverTaskId: 't3',
+  }));
+  assert.ok(popGoal.includes('data-v4-duration-goal=""'));
+  assert.ok(popGoal.includes('목표 40분'));
+  assert.ok(!popGoal.includes('data-v4-duration-chip='));
+
+  // Repeat tip
+  const repTip = renderToStaticMarkup(React.createElement(PcTimePanel, {
+    ...baseProps,
+    initialRepeatTipKey: 'rep|r1|2026-11-25',
+  }));
+  assert.ok(repTip.includes('↻ 반복은 날짜별 목록에서 옮겨요'));
+});
+
+test('T toggles panel when idle, but never while composing (IME) or typing in a line', () => {
+  let folded = false;
+  const dispatch = (e: Parameters<typeof shouldTogglePcPanelKey>[0]) => {
+    if (shouldTogglePcPanelKey(e)) folded = !folded;
+  };
+  dispatch({ key: 't', isComposing: false, targetEditable: false });
+  assert.equal(folded, true, 'plain T folds the panel');
+  dispatch({ key: 'T', isComposing: true, targetEditable: false });
+  assert.equal(folded, true, 'IME composing T does not toggle');
+  dispatch({ key: 't', keyCode: 229, targetEditable: false });
+  assert.equal(folded, true, 'IME keyCode 229 does not toggle');
+  dispatch({ key: 't', isComposing: false, targetEditable: true });
+  assert.equal(folded, true, 'typing in a line does not toggle');
+  dispatch({ key: 'T', isComposing: false, targetEditable: false });
+  assert.equal(folded, false, 'plain T unfolds the panel again');
+});
+
+test('TuLine time label is gated to preview only: "09:00–10:00" / "12:30" on preview, unchanged "09:00" on non-preview', () => {
+  const tasks = [
+    mkTask('t1', '주간 회의', { do_time: '09:00', own_values: { duration: '1시간' } }),
+    mkTask('t2', '점심 약속', { do_time: '12:30' }),
+    mkTask('t3', '독서', { do_time: '20:00', own_values: { goal: { target: 40, unit: '분' } } }),
+  ];
+  const store = makeStore(tasks);
+  const actionsFor = (t: TuTask) => ({
+    place: () => ({ do_unit: t.do_unit, do_date: t.do_date, do_time: t.do_time, due_date: t.due_date, folder_id: t.folder_id, parent_id: t.parent_id, sort_key: t.sort_key }),
+    editing: () => {}, split: () => {}, back: () => {}, finish: () => {}, menu: () => {}, closeMemo: () => {},
+  });
+
+  const renderLine = (t: TuTask, preview: boolean) => renderToStaticMarkup(
+    React.createElement(PreviewContext.Provider, { value: preview },
+      React.createElement(TuLine, { id: t.id, store, actions: actionsFor(t) })),
+  );
+
+  // Preview account
+  assert.ok(renderLine(tasks[0], true).includes('>09:00\u201310:00</button>'));
+  assert.ok(renderLine(tasks[1], true).includes('>12:30</button>'));
+  assert.ok(renderLine(tasks[2], true).includes('>20:00\u201320:40</button>'));
+
+  // Non-preview account: strictly unchanged "HH:MM"
+  assert.ok(renderLine(tasks[0], false).includes('>09:00</button>'));
+  assert.ok(!renderLine(tasks[0], false).includes('09:00\u201310:00'));
+  assert.ok(renderLine(tasks[2], false).includes('>20:00</button>'));
+});
+
+test('gate & non-preview render unchanged: PcTimePanel is behind v4Part lazy helper and non-preview TuToday stays clean', () => {
+  const tuTodaySrc = fs.readFileSync(path.join(__dirname, 'TuToday.tsx'), 'utf8');
+  assert.ok(tuTodaySrc.includes("PcTimePanel = v4Part('PcTimePanel')"), 'PcTimePanel must load lazily via v4Part');
+  assert.ok(!tuTodaySrc.includes("from './PcTimePanel'"), 'TuToday must not eagerly import PcTimePanel');
+
+  const store = makeStore([mkTask('t1', '주간 회의', { do_time: '09:00', own_values: { duration: '1시간' } })]);
+  const nonPreviewHtml = renderToStaticMarkup(React.createElement(TuToday, {
+    store,
+    owner: 'normal-user',
+    preview: false,
+    signOut: async () => {},
+  }));
+  assert.ok(!nonPreviewHtml.includes('data-tu-preview="today-v4"'));
+  assert.ok(!nonPreviewHtml.includes('data-v4-time-panel'));
+  assert.ok(!nonPreviewHtml.includes('data-v4-side-folded'));
+  assert.ok(nonPreviewHtml.includes('>09:00</button>'));
+  assert.ok(!nonPreviewHtml.includes('09:00\u201310:00'));
+});
