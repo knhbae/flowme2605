@@ -8,6 +8,7 @@ import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import {
   getWatchedPromoteSplits, handleHeldPromoteConflicts, subscribePromoteWatch,
 } from '../../../../lib/flow/task-unit/repeat/edit-model';
+import { drainStagedDetailOps } from '../today/detail-autosave';
 import { openRepeatDetail, snack } from '../today/preview-context';
 import { TaskDetail } from '../today/TaskDetail';
 
@@ -45,6 +46,7 @@ export function RepeatDetail({
 export function RepeatDetailHost({ store }: { store: TuStore; today?: string }) {
   useEffect(() => {
     const check = () => {
+      void drainStagedDetailOps(store);
       void handleHeldPromoteConflicts(store, getWatchedPromoteSplits(), info => {
         snack({
           text: info.notice,

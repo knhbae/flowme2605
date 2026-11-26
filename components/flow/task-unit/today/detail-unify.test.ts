@@ -26,7 +26,9 @@ req.extensions['.css'] = m => { m.exports = {}; };
 Object.assign(globalThis, { React });
 
 const { TaskDetail } = req('./TaskDetail') as typeof import('./TaskDetail');
-const { createDetailAutosave, DETAIL_AUTOSAVE_MS, subscribePageHideFlush } = req('./detail-autosave') as typeof import('./detail-autosave');
+const {
+  createDetailAutosave, DETAIL_AUTOSAVE_MS, drainStagedDetailOps, readStagedDetailOps, subscribePageHideFlush,
+} = req('./detail-autosave') as typeof import('./detail-autosave');
 const { RepeatDetail } = req('../repeat/RepeatDetail') as typeof import('../repeat/RepeatDetail');
 const { RepeatOccurrenceRow } = req('../repeat/RepeatList') as typeof import('../repeat/RepeatList');
 const { PreviewContext, SNACK_EVENT } = req('./preview-context') as typeof import('./preview-context');
@@ -659,17 +661,21 @@ test('6. 한글 IME 조합 종료·입력 디바운스(~600ms)·pagehide/visibil
   assert.equal(ctrl.flush('hide'), false, 'pagehide/visibilitychange flush does not save mid-composition');
   assert.equal(saved.length, 0);
 
-  // Composition ends while still focused -> schedules 600ms debounce, saves when timer fires
+  // Composition ends while still focused -> schedules 0ms save, saves when timer fires
   ctrl.onCompositionEnd('제목 한글');
   const activeAfterEnd = scheduled.filter(t => !t.cleared);
   assert.equal(activeAfterEnd.length, 1);
-  assert.equal(activeAfterEnd[0].ms, 600);
+  assert.equal(activeAfterEnd[0].ms, 0, 'compositionend schedules save at 0 ms');
   assert.equal(saved.length, 0);
+  activeAfterEnd[0].cleared = true;
   activeAfterEnd[0].fn();
-  assert.deepEqual(saved, [{ value: '제목 한글', reason: 'debounce' }]);
+  assert.deepEqual(saved, [{ value: '제목 한글', reason: 'composition' }]);
 
-  // Further input + pagehide/visibilitychange before 600ms -> flushes immediately
+  // Plain typing keeps 600ms debounce, and pagehide/visibilitychange/beforeunload flush immediately
   ctrl.onInput('제목 한글!', false);
+  const activeAfterPlain = scheduled.filter(t => !t.cleared);
+  assert.equal(activeAfterPlain.length, 1);
+  assert.equal(activeAfterPlain[0].ms, 600, 'plain typing keeps 600 ms debounce');
   const prevWin = (globalThis as { window?: unknown }).window;
   const prevDoc = (globalThis as { document?: unknown }).document;
   const winListeners = new Map<string, Set<() => void>>();
@@ -705,6 +711,11 @@ test('6. 한글 IME 조합 종료·입력 디바운스(~600ms)·pagehide/visibil
     ctrl.onInput('제목 한글!!', false);
     for (const fn of winListeners.get('pagehide') ?? []) fn();
     assert.deepEqual(saved.at(-1), { value: '제목 한글!!', reason: 'hide' });
+
+    // Another input flushed via beforeunload
+    ctrl.onInput('제목 한글!!!', false);
+    for (const fn of winListeners.get('beforeunload') ?? []) fn();
+    assert.deepEqual(saved.at(-1), { value: '제목 한글!!!', reason: 'hide' });
   } finally {
     offHide();
     if (prevWin === undefined) delete (globalThis as { window?: unknown }).window;
@@ -1028,4 +1039,206 @@ test('6. 한글 IME 조합 종료·입력 디바운스(~600ms)·pagehide/visibil
       else (globalThis as { document?: unknown }).document = savedDoc;
     }
   });
+});
+
+test('7. r3: compositionend 직후 즉시 pagehide/새로고침 시 일반 제목과 반복 앞으로 제목 모두 동기 내구 경로로 플러시되고 편집 시작 base를 유지한다', async () => {
+  const backend = new TuMemoryBackend([OWNER], () => CLOCK);
+  const requests: TuRequest[] = [];
+  const rawStorage = new Map<string, string>();
+  const storageObj = {
+    get length() { return rawStorage.size; },
+    key: (i: number) => [...rawStorage.keys()][i] ?? null,
+    getItem: (k: string) => rawStorage.get(k) ?? null,
+    setItem: (k: string, v: string) => { rawStorage.set(k, v); },
+    removeItem: (k: string) => { rawStorage.delete(k); },
+  };
+  let abortNextLocalWrite = false;
+  const sharedDb = memoryDatabase({
+    durable: true,
+    beforeComplete(kind) {
+      if (abortNextLocalWrite && kind === 'local') {
+        throw new Error('simulated page-unload IDB abort');
+      }
+    },
+  });
+  const openStore = () => createTuStore({
+    owner: OWNER,
+    database: sharedDb,
+    autoSync: false,
+    tabs: {},
+    now: () => CLOCK,
+    open: { exists: true, state: 'moved', epoch: 1, seq: 0, purgeFloor: 0, settings: {}, schemaVersion: 1 },
+    storage: storageObj,
+    transport: async req => {
+      requests.push(req);
+      return backend.handle(OWNER, req);
+    },
+    wait: async () => {},
+  });
+
+  const savedWin = (globalThis as { window?: unknown }).window;
+  const savedDoc = (globalThis as { document?: unknown }).document;
+  const savedLS = (globalThis as { localStorage?: unknown }).localStorage;
+  const internals = (React as unknown as {
+    __CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE?: { H?: unknown };
+  }).__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
+  const prevH = internals?.H;
+
+  const mountStateful = <P,>(Comp: (props: P) => React.ReactNode, props: P) => {
+    const stateSlots: unknown[] = [];
+    const refSlots: Array<{ current: unknown }> = [];
+    const cleanups: Array<() => void> = [];
+    let stateIdx = 0;
+    let refIdx = 0;
+    const pendingEffects: Array<() => void | (() => void)> = [];
+    if (internals) {
+      internals.H = {
+        useState: (init: unknown) => {
+          const i = stateIdx++;
+          if (!(i in stateSlots)) stateSlots[i] = typeof init === 'function' ? (init as () => unknown)() : init;
+          return [stateSlots[i], (v: unknown) => {
+            stateSlots[i] = typeof v === 'function' ? (v as (prev: unknown) => unknown)(stateSlots[i]) : v;
+          }];
+        },
+        useMemo: (fn: () => unknown) => fn(),
+        useCallback: (fn: unknown) => fn,
+        useRef: (init: unknown) => {
+          const i = refIdx++;
+          if (!(i in refSlots)) refSlots[i] = { current: init };
+          return refSlots[i];
+        },
+        useEffect: (fn: () => void | (() => void)) => { pendingEffects.push(fn); },
+        useLayoutEffect: () => {},
+        useContext: (ctx: { _currentValue?: unknown }) => ctx._currentValue,
+        useSyncExternalStore: (_sub: unknown, getSnap: () => unknown) => getSnap(),
+      };
+    }
+    const tree = Comp(props);
+    for (const eff of pendingEffects) {
+      const c = eff();
+      if (typeof c === 'function') cleanups.push(c);
+    }
+    return { tree, cleanup: () => { for (const c of cleanups) c(); } };
+  };
+
+  let store1: TuActiveStore | null = null;
+  let store2: TuActiveStore | null = null;
+  try {
+    (globalThis as { localStorage?: unknown }).localStorage = storageObj;
+    const winEv = new Map<string, Set<() => void>>();
+    const docEv = new Map<string, Set<() => void>>();
+    (globalThis as { window?: unknown }).window = {
+      addEventListener: (ev: string, fn: () => void) => {
+        if (!winEv.has(ev)) winEv.set(ev, new Set());
+        winEv.get(ev)!.add(fn);
+      },
+      removeEventListener: (ev: string, fn: () => void) => { winEv.get(ev)?.delete(fn); },
+      dispatchEvent: () => {},
+    };
+    (globalThis as { document?: unknown }).document = {
+      visibilityState: 'visible',
+      addEventListener: (ev: string, fn: () => void) => {
+        if (!docEv.has(ev)) docEv.set(ev, new Set());
+        docEv.get(ev)!.add(fn);
+      },
+      removeEventListener: (ev: string, fn: () => void) => { docEv.get(ev)?.delete(fn); },
+    };
+
+    store1 = await openStore();
+    const tid = newTaskId();
+    await store1.putTask(tid, { title: '제목 한글 조합 대기', sort_key: 'J', do_unit: 'day', do_date: TODAY });
+    const repSeedId = newTaskId();
+    const place = { do_unit: 'day' as const, do_date: TODAY, do_time: '09:40', sort_key: 'K', folder_id: null, parent_id: null };
+    await createFromLine(store1, repSeedId, draftFromLine(store1, repSeedId, 'QA 즉시 새로고침 반복', place, TODAY));
+    await store1.flush();
+
+    const normalStartSeq = store1.getTask(tid)!.seq;
+    const origRepeat = store1.getRepeats()[0];
+    const repeatStartSeq = origRepeat.seq;
+    assert.ok(normalStartSeq > 0 && repeatStartSeq > 0);
+    requests.length = 0;
+
+    // (1) Normal title: compositionend -> immediate synchronous pagehide (even if IDB aborts during unload)
+    const normalMounted = mountStateful(TaskDetail, { store: store1, id: tid, today: TODAY, backLabel: '오늘' });
+    const normalInput = findElements(normalMounted.tree, el => el.type === 'input' && el.props['aria-label'] === '제목')[0];
+    assert.ok(normalInput);
+
+    (normalInput.props.onFocus as () => void)();
+    (normalInput.props.onCompositionStart as () => void)();
+    (normalInput.props.onChange as (e: unknown) => void)({ target: { value: '한글 조' }, nativeEvent: { isComposing: true } });
+    // Mid-composition: nothing persisted synchronously in localStorage journal entries
+    assert.equal([...rawStorage.keys()].filter(k => !k.endsWith('|v')).length, 0, 'mid-composition normal title never writes to journal');
+
+    abortNextLocalWrite = true;
+    (normalInput.props.onCompositionEnd as (e: unknown) => void)({ currentTarget: { value: '제목 한글 조합 즉시' } });
+    // Immediately fire pagehide in the very same synchronous tick (before microtask or 600ms debounce)
+    for (const fn of winEv.get('pagehide') ?? []) fn();
+    // LineJournal in localStorage already has the pending title synchronously
+    const journalDump = [...rawStorage.values()].join('\n');
+    assert.ok(journalDump.includes('제목 한글 조합 즉시'), 'normal title durably written synchronously to LineJournal before unload');
+    normalMounted.cleanup();
+
+    // (2) Repeat forward title: compositionend -> immediate synchronous pagehide (even if IDB aborts during unload)
+    const repeatMounted = mountStateful(TaskDetail, {
+      kind: 'repeat', store: store1, repeatId: origRepeat.id, day: TODAY, today: TODAY, backLabel: '오늘', close: () => {},
+    });
+    const repeatInput = findElements(repeatMounted.tree, el => el.type === 'input' && el.props['aria-label'] === '제목')[0];
+    assert.ok(repeatInput);
+
+    (repeatInput.props.onCompositionStart as () => void)();
+    (repeatInput.props.onChange as (e: unknown) => void)({ target: { value: '한글 조' }, nativeEvent: { isComposing: true } });
+    assert.equal(readStagedDetailOps(store1.deviceId, storageObj).length, 0, 'mid-composition repeat title never stages repeat.split');
+
+    (repeatInput.props.onCompositionEnd as (e: unknown) => void)({ currentTarget: { value: '반복 한글 조합 즉시' } });
+    for (const fn of winEv.get('pagehide') ?? []) fn();
+    const stagedBeforeReload = readStagedDetailOps(store1.deviceId, storageObj);
+    assert.equal(stagedBeforeReload.length, 1, 'repeat.split is durably staged synchronously on immediate pagehide');
+    assert.equal(stagedBeforeReload[0].op.kind, 'repeat.split');
+    assert.equal(stagedBeforeReload[0].op.kind === 'repeat.split' ? stagedBeforeReload[0].op.base : -1, repeatStartSeq);
+    assert.equal(stagedBeforeReload[0].op.kind === 'repeat.split' ? stagedBeforeReload[0].op.row.title : '', '반복 한글 조합 즉시');
+    repeatMounted.cleanup();
+
+    // Simulate reload: close old store, allow IDB writes on new page, boot fresh store2 + RepeatDetailHost recovery
+    store1.close();
+    store1 = null;
+    abortNextLocalWrite = false;
+
+    store2 = await openStore();
+    const replayed = await drainStagedDetailOps(store2, storageObj);
+    assert.equal(replayed, 1, 'reloaded workspace replays staged repeat.split');
+    assert.equal(readStagedDetailOps(store2.deviceId, storageObj).length, 0, 'staged entry cleared once committed');
+    await store2.flush();
+
+    // Verify normal title survived immediate reload with edit-start base
+    assert.equal(store2.getTask(tid)!.title, '제목 한글 조합 즉시');
+    const appliedOps = requests
+      .filter((r): r is Extract<TuRequest, { kind: 'apply' }> => r.kind === 'apply')
+      .flatMap(r => r.batch.commands.flatMap(c => c.ops));
+    const normalTitleOps = appliedOps.filter((op): op is Extract<TuOp, { kind: 'task.set'; group: 'title' }> =>
+      op.kind === 'task.set' && op.group === 'title' && op.id === tid);
+    assert.equal(normalTitleOps.length, 1, 'exactly one task.set title op sent after reload');
+    assert.equal(normalTitleOps[0].base, normalStartSeq, 'normal title flush preserves edit-start base');
+
+    // Verify repeat forward title survived immediate reload with edit-start base and preserved old series title
+    const splitOps = appliedOps.filter((op): op is Extract<TuOp, { kind: 'repeat.split' }> => op.kind === 'repeat.split');
+    assert.equal(splitOps.length, 1, 'exactly one repeat.split op sent after reload');
+    assert.equal(splitOps[0].base, repeatStartSeq, 'repeat.split flush preserves edit-start base');
+    assert.equal(store2.getRepeats().find(r => r.id === origRepeat.id)?.title, 'QA 즉시 새로고침 반복', 'old series title preserved');
+    const successor = store2.getRepeats().find(r => r.prev_repeat_id === origRepeat.id);
+    assert.ok(successor, 'successor series created after reload');
+    assert.equal(successor.title, '반복 한글 조합 즉시');
+
+    // Second drain is a strict no-op (no duplicate ops)
+    assert.equal(await drainStagedDetailOps(store2, storageObj), 0);
+  } finally {
+    store1?.close();
+    store2?.close();
+    if (internals) internals.H = prevH;
+    if (savedWin === undefined) delete (globalThis as { window?: unknown }).window;
+    else (globalThis as { window?: unknown }).window = savedWin;
+    if (savedDoc === undefined) delete (globalThis as { document?: unknown }).document;
+    else (globalThis as { document?: unknown }).document = savedDoc;
+    if (savedLS === undefined) delete (globalThis as { localStorage?: unknown }).localStorage;
+    else (globalThis as { localStorage?: unknown }).localStorage = savedLS;
+  }
 });
