@@ -3,7 +3,7 @@ import { recoverFolderCommands } from './folder-recovery';
 import type { TuFolder,TuRows } from '../model/types';
 import { isTuApplyResult, isTuLookupResult, isTuOpenResult, isTuPullResult, type TuOpenValue, type TuRequest } from '../model/wire';
 import type { Held,Queued,Snapshot, WriteKind } from './idb';
-import { completeReceipt, holdRejected, keepPending, nextBatch, resolveQueuedRepeatBases, supersedeHeld } from './outbox';
+import { canReplayBatch, completeReceipt, holdRejected, keepPending, nextBatch, resolveQueuedRepeatBases, supersedeHeld } from './outbox';
 import { putValue,rebuild } from './memory-store';
 
 export type TuTransport = (request:TuRequest)=>Promise<unknown>;
@@ -38,7 +38,7 @@ export function acceptOpen(s:Snapshot,opened:TuOpenValue,now:number,resume=false
     // original operation IDs even if the previous response was lost.
     for (const [id,h] of s.held) {
       if (h.reason !== 'unauthenticated' || h.previousEpoch) continue;
-      s.outbox.set(h.key,{key:h.key,cmdId:h.cmdId,ops:h.ops,createdAt:h.heldAt});
+      s.outbox.set(h.key,{key:h.key,cmdId:h.cmdId,ops:h.ops,createdAt:h.heldAt,trackReceipt:h.trackReceipt,undoContext:h.undoContext});
       s.held.delete(id);
     }
     if(!isSendStop(s.meta.stop)||resume)s.meta.stop=null;
@@ -251,59 +251,57 @@ export class Sender {
       const batch=assigned.meta.batch;
       if(!batch)break;
       let receipt:TuOpResult[] | undefined;
-      {
-        let raw:unknown;
-        try {raw=await this.p.transport({kind:'apply',batch});}
-        catch {
-          this.p.network('offline');
-          for(const delay of [1500,3000]){
-            await this.p.wait(delay);
-            if(this.closed)return;
-            try{receipt=await this.lookup(batch);}catch(e){
-              if(e instanceof TerminalReply || e instanceof AuthenticationRequired)throw e;
-            }
-            if(receipt)break;
-          }
-          if(receipt) {await this.pull({batch,results:receipt});}
-          else {
-            if(this.closed || (await this.p.read()).meta.state==='returned')return;
-            raw=await this.p.transport({kind:'apply',batch});
-          }
-        }
-        if(!receipt){
+      let raw:unknown;
+      try {raw=await this.p.transport({kind:'apply',batch});}
+      catch {
+        this.p.network('offline');
+        for(const delay of [1500,3000]){
+          await this.p.wait(delay);
           if(this.closed)return;
-          if(!isTuApplyResult(raw))throw new Error('apply response');
-          if(!raw.ok){
-            if(raw.reason==='invalid'){
-              state=await this.p.write('ack',s=>{
-                if(s.meta.state==='returned' || s.meta.batch?.batchId!==batch.batchId)return;
-                // The envelope failed before the server could give any per-command results.
-                for(const q of s.outbox.values())if(q.batchId===batch.batchId){
-                  holdRejected(s,q,'shape',this.p.now());
-                }
-                s.meta.batch=null;
-                s.meta.stop='invalid';
-              });
-              return;
-            }
-            await this.fail(raw.reason);
-            if(raw.reason==='epoch-mismatch')await this.pull();
+          try{receipt=await this.lookup(batch);}catch(e){
+            if(e instanceof TerminalReply || e instanceof AuthenticationRequired)throw e;
+          }
+          if(receipt)break;
+        }
+        if(receipt) {await this.pull({batch,results:receipt});}
+        else {
+          if(this.closed || (await this.p.read()).meta.state==='returned')return;
+          raw=await this.p.transport({kind:'apply',batch});
+        }
+      }
+      if(!receipt){
+        if(this.closed)return;
+        if(!isTuApplyResult(raw))throw new Error('apply response');
+        if(!raw.ok){
+          if(raw.reason==='invalid'){
+            state=await this.p.write('ack',s=>{
+              if(s.meta.state==='returned' || s.meta.batch?.batchId!==batch.batchId)return;
+              // The envelope failed before the server could give any per-command results.
+              for(const q of s.outbox.values())if(q.batchId===batch.batchId){
+                holdRejected(s,q,'shape',this.p.now());
+              }
+              s.meta.batch=null;
+              s.meta.stop='invalid';
+            });
             return;
           }
-          const v=raw.value;
-          if(!completeReceipt(batch,v.results,true))throw new Error('incomplete apply');
-          if(v.epoch!==batch.epoch) {await this.p.write('ack',s=>{if(s.meta.state!=='returned')resetGeneration(s,v.epoch,'epoch-mismatch',this.p.now());}); await this.pull();return;}
-          if(v.changed===null){await this.pull({batch,results:v.results});}
-          else await this.p.write('ack',s=>{
-            if(s.meta.state==='returned' || s.meta.batch?.batchId!==batch.batchId)return;
-            acknowledge(s,batch,v.results,this.p.now(),v.changed?.folders);
-            rebuild(s,v.changed ?? EMPTY,v.conflicts,this.p.now());
-            resolveQueuedRepeatBases(s,this.p.now());
-            s.meta.cursor=Math.max(s.meta.cursor,v.seq);
-          });
+          await this.fail(raw.reason);
+          if(raw.reason==='epoch-mismatch')await this.pull();
+          return;
         }
-        needPull=false;
+        const v=raw.value;
+        if(!completeReceipt(batch,v.results,true))throw new Error('incomplete apply');
+        if(v.epoch!==batch.epoch) {await this.p.write('ack',s=>{if(s.meta.state!=='returned')resetGeneration(s,v.epoch,'epoch-mismatch',this.p.now());}); await this.pull();return;}
+        if(v.changed===null){await this.pull({batch,results:v.results});}
+        else await this.p.write('ack',s=>{
+          if(s.meta.state==='returned' || s.meta.batch?.batchId!==batch.batchId)return;
+          acknowledge(s,batch,v.results,this.p.now(),v.changed?.folders);
+          rebuild(s,v.changed ?? EMPTY,v.conflicts,this.p.now());
+          resolveQueuedRepeatBases(s,this.p.now());
+          s.meta.cursor=Math.max(s.meta.cursor,v.seq);
+        });
       }
+      needPull=false;
       this.p.network('ready');
       state=await this.p.read();
       if(state.meta.stop)return;
@@ -318,7 +316,10 @@ export class Sender {
     if(!r.ok) {await this.fail(r.reason);throw new TerminalReply('lookup failed');}
     const results=r.value?.results;
     if(!r.value)return;
-    if(!results || !completeReceipt(batch,results))throw new Error('incomplete batch receipt');
+    if(!results || !completeReceipt(batch,results)) {
+      if(canReplayBatch(batch,this.p.writeExtras,this.p.writeNotes))return;
+      throw new Error('incomplete receipt for a gated batch');
+    }
     const byId=new Map(results.map(r=>[r.opId,r]));
     return batch.commands.flatMap(cmd=>cmd.ops.map(op=>byId.get(op.opId)!));
   }

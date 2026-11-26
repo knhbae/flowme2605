@@ -557,6 +557,25 @@ for (const reached of [true, false]) test('assigned note batch looks up its orig
   } finally { off.close(); }
 });
 
+test('a partial receipt for a disabled note keeps the identical assigned batch until a complete lookup', async () => {
+  const { store, options, backend, note, value } = await noteFixture();
+  await store.commitOps([value]); await store.commitOps([note]);
+  const snap = await options.database.change('meta', s => { nextBatch(s, BASE_MS, true, true); });
+  const batch = snap.meta.batch!;
+  store.close();
+  const requests: TuRequest[] = [];
+  const off = await createTuStore({ ...options, progressNotesWrite: false, transport: async req => {
+    requests.push(req);
+    return req.kind === 'lookup' ? { ok: true, value: { results: [{ opId: value.opId, result: 'applied' }] } } : backend.handle(OWNER, req);
+  } });
+  try {
+    await off.flush();
+    assert.deepEqual(requests.map(r => r.kind), ['lookup']);
+    assert.deepEqual((await options.database.read()).meta.batch, batch);
+    assert.deepEqual([...(await options.database.read()).outbox.values()].map(c => c.ops), [[value], [note]]);
+  } finally { off.close(); }
+});
+
 test('a stale note remains copyable and retryable when the value in the same sheet was accepted', async () => {
   const { store, backend, note, value, task } = await noteFixture();
   try {

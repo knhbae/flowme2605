@@ -52,46 +52,62 @@ function recValuesChange(opened: TuRecordValues, text: string | undefined, write
   return sameRecordValues(opened, next) ? undefined : next;
 }
 
-function commitHideOps(store: TuStore, ops: readonly TuOp[]) {
-  if (!ops.length || store.readOnly) return;
-  for (const op of ops) stageDetailOp(store, op);
-  if (store.durable === false) {
-    for (const op of ops) releaseInFlightDetailOp(store, op.opId);
-    return;
-  }
-  const p = store.commitOps([...ops]);
-  flushStoreNow(store);
-  void p.then(
-    () => {
-      for (const op of ops) clearStagedDetailOp(store, op.opId);
-      flushStoreNow(store);
-    },
-    () => {
-      for (const op of ops) releaseInFlightDetailOp(store, op.opId);
-    },
-  );
+// A failed save belongs to the open sheet until a retry commits or the sheet closes.
+function useSheetJournal(store: TuStore, open = true) {
+  const ids = useRef(new Set<string>()).current;
+  useEffect(() => () => {
+    for (const id of ids) releaseInFlightDetailOp(store, id);
+    ids.clear();
+  }, [store, open, ids]);
+  return ids;
 }
 
-async function commitRecordCommands(store: TuStore, commands: readonly TuOp[][], close: () => void, notice?: string) {
+function stageSheetNote(store: TuStore, op: TuOp, journal: Set<string>) {
+  stageDetailOp(store, op);
+  journal.add(op.opId);
+  return [...journal];
+}
+
+function clearSheetNotes(store: TuStore, journal: Set<string>, committed: readonly string[]) {
+  for (const id of committed) {
+    clearStagedDetailOp(store, id);
+    journal.delete(id);
+  }
+}
+
+function commitHiddenNote(store: TuStore, op: TuOp, journal: Set<string>) {
+  if (store.readOnly) return;
+  const staged = stageSheetNote(store, op, journal);
+  if (store.durable === false) return;
+  const pending = store.commitOps([op]);
+  flushStoreNow(store);
+  void pending.then(() => {
+    clearSheetNotes(store, journal, staged);
+    flushStoreNow(store);
+  }, () => {});
+}
+
+async function commitRecordCommands(store: TuStore, commands: readonly TuOp[][], journal: Set<string>, close: () => void, notice?: string) {
   const note = commands.flat().find(op => op.kind === 'note.put' || op.kind === 'note.delete');
-  if (!commands.length) { close(); return; }
+  if (!commands.length) { clearSheetNotes(store, journal, [...journal]); close(); return; }
   if (!note) {
+    const prior = [...journal];
     close();
     try {
       await store.commitOps(commands[0]);
+      clearSheetNotes(store, journal, prior);
       if (notice) snack({ text: notice, undo: { firstOpId: commands[0][0].opId } });
     } catch { snack({ text: '저장하지 못했어요. 다시 해 주세요.' }); }
     return;
   }
-  stageDetailOp(store, note);
+  const staged = stageSheetNote(store, note, journal);
   try {
     const ids = await store.commitRecordCommands(commands);
-    clearStagedDetailOp(store, note.opId);
+    clearSheetNotes(store, journal, staged);
     close();
     const parts = commands.map(([op], i) => ({ firstOpId: op.opId, cmdId: ids[i], note: op.opId === note.opId }));
     snack({ text: '', record: { undo: false, parts } });
   } catch {
-    releaseInFlightDetailOp(store, note.opId);
     snack({ text: '기기에 저장하지 못했어요. 입력한 내용을 확인하고 다시 저장해 주세요.' });
   }
 }
@@ -156,6 +172,7 @@ export function RecordSheetFor({ store, id, close, progressNotesWrite }: {
   progressNotesWrite?: boolean;
 }) {
   useStoreTick(store);
+  const journal = useSheetJournal(store);
   // What the sheet opened with: its save sends only the change over it (another device's +1 meanwhile is kept).
   const [opened] = useState(() => {
     const t = store.getTask(id);
@@ -192,14 +209,14 @@ export function RecordSheetFor({ store, id, close, progressNotesWrite }: {
       recValues,
       writeNotes,
     });
-    return commitRecordCommands(store, commands, close, notice);
+    return commitRecordCommands(store, commands, journal, close, notice);
   };
   const flushHide = (noteText: string) => {
     if (!writeNotes || store.readOnly) return;
     const recValues = recValuesChange(opened.fields, noteText, writeNotes);
     if (recValues === undefined) return;
     const noteOp = recordNoteOp('task', task.id, today, opened.noteVersion, recValues, writeNotes);
-    if (noteOp) commitHideOps(store, [noteOp]);
+    if (noteOp) commitHiddenNote(store, noteOp, journal);
   };
   const timer = () => {
     close();
@@ -346,6 +363,7 @@ export function OccurrenceRecord({ part, store, repeat, day, occurrence, unit, d
   occurrence?: TuOccurrence; unit: 'day' | 'week' | 'month'; disabled?: boolean; onOpenRecord?: () => void; progressNotesWrite?: boolean }) {
   // The record sheet, with what it opened with (its save sends only the change over it).
   const [opened, setOpened] = useState<({ amount: number; base: number } & ReturnType<typeof openedNote>) | null>(null);
+  const journal = useSheetJournal(store, !!opened);
   const view = occurrenceView(repeat, occurrence, unit);
   const writeNotes = progressNotesWrite ?? PROGRESS_NOTES_WRITE;
   const openEntry = () => {
@@ -372,7 +390,7 @@ export function OccurrenceRecord({ part, store, repeat, day, occurrence, unit, d
     const recValues = recValuesChange(opened.fields, noteText, writeNotes);
     if (recValues === undefined) return;
     const noteOp = recordNoteOp('repeat', repeat.id, day, opened.noteVersion, recValues, writeNotes);
-    if (noteOp) commitHideOps(store, [noteOp]);
+    if (noteOp) commitHiddenNote(store, noteOp, journal);
   };
   const sheet = opened ? <Overlay close={close}><RecordSheet view={view} title={repeat.title} onClose={close} onTimer={timer}
     stale={view.mode === 'pct' && view.amount !== opened.amount ? view.amount : null}
@@ -398,7 +416,7 @@ export function OccurrenceRecord({ part, store, repeat, day, occurrence, unit, d
         recValues,
         writeNotes,
       });
-      return commitRecordCommands(store, commands, close, notice);
+      return commitRecordCommands(store, commands, journal, close, notice);
     }} /></Overlay> : null;
   if (part === 'ring') return <><RecordRing view={view} title={repeat.title} disabled={disabled || store.readOnly} onTap={ringTap} />{sheet}</>;
   return <>
@@ -416,6 +434,7 @@ export function OccurrenceRecordSheet({ store, repeat, day, occurrence, unit, to
   progressNotesWrite?: boolean;
 }) {
   useStoreTick(store);
+  const journal = useSheetJournal(store);
   const [opened] = useState(() => {
     const current = store.getOccurrences().find(o => o.repeat_id === repeat.id && o.day === day && !o.deleted_at) ?? occurrence;
     return { ...openedNote(store, 'repeat', repeat.id, day, current?.ext), amount: occurrenceView(repeat,current,unit).amount, base: current?.seq ?? 0 };
@@ -435,7 +454,7 @@ export function OccurrenceRecordSheet({ store, repeat, day, occurrence, unit, to
     const recValues = recValuesChange(opened.fields, noteText, writeNotes);
     if (recValues === undefined) return;
     const noteOp = recordNoteOp('repeat', repeat.id, day, opened.noteVersion, recValues, writeNotes);
-    if (noteOp) commitHideOps(store, [noteOp]);
+    if (noteOp) commitHiddenNote(store, noteOp, journal);
   };
   const timer = () => {
     close();
@@ -467,6 +486,6 @@ export function OccurrenceRecordSheet({ store, repeat, day, occurrence, unit, to
         recValues,
         writeNotes,
       });
-      return commitRecordCommands(store, commands, close, notice);
+      return commitRecordCommands(store, commands, journal, close, notice);
     }} /></Overlay>;
 }

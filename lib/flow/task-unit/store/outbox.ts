@@ -135,11 +135,14 @@ export function resolveQueuedRepeatBases(s: Snapshot, now = Date.now()) {
     }
   }
 }
-export function holdRejected(s:Snapshot, q:Queued, reason:string, now:number) {
+function heldDraft(q:Queued,reason:string,now:number):Held {
   const previousNote = q.undoContext?.s3?.flatMap(effect => effect.effect.entries).find(entry => entry.kind === 'recordNote')?.before;
-  let latest:Held = {cmdId:q.cmdId,key:q.key,ops:q.ops,reason,heldAt:now,
+  return {cmdId:q.cmdId,key:q.key,ops:q.ops,reason,heldAt:now,
     ...(q.trackReceipt ? {trackReceipt:true,undoContext:q.undoContext} : {}),
     ...(previousNote && 'fields' in previousNote ? {recoveryNote:previousNote.fields.note ?? ''} : {})};
+}
+export function holdRejected(s:Snapshot, q:Queued, reason:string, now:number) {
+  let latest = heldDraft(q,reason,now);
   const edit = q.ops[0];
   if (q.ops.length === 1 && reason === 'missing' && edit?.kind === 'task.set' && edit.group === 'title') {
     // The title was queued while its create was in flight. Both now have a definitive rejection.
@@ -170,6 +173,13 @@ export function holdRejected(s:Snapshot, q:Queued, reason:string, now:number) {
 function gateOpsForSend(ops: readonly TuOp[], writeExtras: boolean, writeNotes: boolean): TuOp[] {
   const gated = writeExtras ? ops : gateCommandOpsForSend(ops, false);
   return gated.filter(op => gateRecordOpForSend(op, writeNotes));
+}
+/** An incomplete server receipt may only be retried with its identical batch. */
+export function canReplayBatch(batch:TuBatch, writeExtras=REPEAT_EXTRAS_WRITE, writeNotes=PROGRESS_NOTES_WRITE) {
+  return batch.commands.every(({ops}) => {
+    const gated = gateOpsForSend(ops, writeExtras, writeNotes);
+    return gated.length === ops.length && gated.every((op,i) => op === ops[i]);
+  });
 }
 export function nextBatch(
   s: Snapshot,
@@ -316,7 +326,7 @@ export function completeReceipt(batch:TuBatch, results:readonly TuOpResult[],ord
   return ids.size===orderedIds.length && ids.size===results.length && actual.size===results.length && [...ids].every(id=>actual.has(id));
 }
 export function keepPending(s:Snapshot,reason:string,now:number,previousEpoch=false) {
-  for (const q of s.outbox.values()) s.held.set(q.cmdId,{cmdId:q.cmdId,key:q.key,ops:q.ops,reason,heldAt:now,previousEpoch});
+  for (const q of s.outbox.values()) s.held.set(q.cmdId,{...heldDraft(q,reason,now),previousEpoch});
   s.outbox.clear();
   s.meta.batch=null;
 }
