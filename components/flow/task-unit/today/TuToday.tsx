@@ -46,7 +46,7 @@ import styles from './TuToday.module.css';
 import v4 from './TuTodayV4.module.css';
 
 // today-v4 (preview accounts only): the day list, 지난 날 보기, 자세히 and ContinuedTrace live in the shared v4-parts chunk.
-const V4Days = v4Part('V4Days'), PastDays = v4Part('PastDays'), TaskDetail = v4Part('TaskDetail'), ContinuedTrace = v4Part('ContinuedTrace'), PcTimePanel = v4Part('PcTimePanel');
+const V4Days = v4Part('V4Days'), PastDays = v4Part('PastDays'), TaskDetail = v4Part('TaskDetail'), ContinuedTrace = v4Part('ContinuedTrace'), PcTimePanel = v4Part('PcTimePanel'), RepeatDetailHost = v4Part('RepeatDetailHost');
 function FlowHints({rows,go}:{rows:ReturnType<typeof upcomingFlows>;go:(target:DailyTarget)=>void}){
   const links=rows.map(row=><button type="button" key={row.folderId} onClick={()=>go(row)}>{row.folderTitle} · 다음: {shortDayWithWeekday(row.day)} {row.title}</button>);
   return rows.length>3?<details><summary>진행 중 {rows.length}개</summary>{links}</details>:<div aria-label="다음 Flow 할 일">{links}</div>;
@@ -605,6 +605,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
       <button type="button" data-v4-nav="settings" onClick={()=>setSettings(true)}>{navIcon('settings')}<span>설정</span></button></nav>
     :<nav className={styles.bottomNav} aria-label="탭">{nav()}</nav>}
     {preview && <D4Snackbar store={store} view={date=>{if(date<today)pickDay(date);else jump(date);}}/>}
+    {preview && <RepeatDetailHost store={store} today={today}/>}
     {preview && topMenu && <TopMenu store={store} close={()=>setTopMenu(false)} showDone={showDone} setShowDone={setShowDone} doneCount={doneToday} pc={desktop} titleOf={undoTitle}/>}
     {preview && folderMove?.step==='menu' && <FolderHeadMenu folderTitle={folderMove.folder.title} day={folderMove.day} count={folderMove.ids.length} close={()=>setFolderMove(null)}
       move={()=>setFolderMove(m=>m && {...m,step:'move'})} open={()=>{const id=folderMove.folder.id;setFolderMove(null);openFolder(id);}}/>}

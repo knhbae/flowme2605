@@ -10,7 +10,7 @@ import { SNACK_EVENT, snack, type Snack } from './preview-context';
 import d4 from './TodayD4.module.css';
 
 /** "되돌리기" for 5 s after a change; 보기 goes to the day it touched. Undoing a done tick offers 다시 끝내기. */
-type Shown = Snack & { n: number; action?: { label: string; run: () => void } };
+type Shown = Snack & { n: number };
 export function D4Snackbar({ store, view }: { store: TuStore; view: (day: string) => void }) {
   const [shown, setShown] = useState<Shown | null>(null);
   const n = useRef(0);
@@ -21,7 +21,8 @@ export function D4Snackbar({ store, view }: { store: TuStore; view: (day: string
   }, []);
   useEffect(() => {
     if (!shown) return;
-    const t = setTimeout(() => setShown(old => old?.n === shown.n ? null : old), 5000);
+    const ms = shown.duration ?? 5000;
+    const t = setTimeout(() => setShown(old => old?.n === shown.n ? null : old), ms);
     return () => clearTimeout(t);
   }, [shown]);
   if (!shown) return null;
@@ -31,7 +32,7 @@ export function D4Snackbar({ store, view }: { store: TuStore; view: (day: string
     const target = s.undo === 'last' ? undefined : s.undo;
     void store.undo(target).then(() => {
       const redo = s.redoDone;
-      setShown({ text: '되돌렸어요', n: ++n.current, ...(redo ? { action: { label: '다시 끝내기', run: () => { setShown(null); void store.setDone(redo, true, localToday()); } } } : {}) });
+      setShown({ text: '되돌렸어요', n: ++n.current, ...(redo ? { action: { label: '다시 끝내기', run: () => { void store.setDone(redo, true, localToday()); } } } : {}) });
     }, () => setShown({ text: '되돌리지 못했어요', n: ++n.current }));
   };
   const action = s.action;
@@ -39,8 +40,9 @@ export function D4Snackbar({ store, view }: { store: TuStore; view: (day: string
     <div className={d4.snackBody}>
       <div className={d4.snackMain}><span>{s.text}</span>
         {s.view && <><span aria-hidden="true"> · </span><button type="button" onClick={() => { setShown(null); view(s.view!); }}>보기</button></>}
-        {action && <><span aria-hidden="true"> · </span><button type="button" onClick={action.run}>{action.label}</button></>}</div>
+        {action && <><span aria-hidden="true"> · </span><button type="button" onClick={() => { setShown(null); action.run(); }}>{action.label}</button></>}</div>
       {s.sub && <div className={d4.snackSub}>{s.sub}</div>}
+      {s.subLink && <div className={d4.snackSub}>{s.subLink.prefix}<button type="button" className={d4.snackSubLink} onClick={() => { setShown(null); s.subLink!.run(); }}>{s.subLink.label}</button></div>}
     </div>
     {s.undo && !store.readOnly && <button type="button" className={d4.snackUndo} onClick={undo}>되돌리기</button>}
     {s.undo && <span className={d4.snackBar} aria-hidden="true" />}

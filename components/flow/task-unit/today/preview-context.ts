@@ -5,6 +5,12 @@ export const usePreview = () => useContext(PreviewContext);
 /** V12-3/7: the past view's notes ("날짜는 밀린 일에서") open 밀린 일 through this window event. */
 export const OPEN_OVERDUE_EVENT = 'flowme:v4-open-overdue';
 export function openOverdue() { if (typeof window !== 'undefined') window.dispatchEvent(new Event(OPEN_OVERDUE_EVENT)); }
+/** repeat-edit v1.1: opens 반복 자세히 for a repeat from this occurrence's day (menu, board, detach/conflict notices). */
+export const OPEN_REPEAT_DETAIL_EVENT = 'flowme:v4-open-repeat-detail';
+export type RepeatDetailTarget = { repeatId: string; day: string };
+export function openRepeatDetail(target: RepeatDetailTarget) {
+  if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent<RepeatDetailTarget>(OPEN_REPEAT_DETAIL_EVENT, { detail: target }));
+}
 
 // today-v4 D (11/23): a short notice after a change (5 s, 되돌리기, an optional 보기), raised from wherever the change
 // was made (a line's check, the menu, 밀린 일, a folder's N건 옮기기) and shown by the workspace.
@@ -13,6 +19,12 @@ export type Snack = {
   text: string; sub?: string;
   /** 보기: the day the change put something on. */
   view?: string;
+  /** An inline action button next to the text (e.g. 앞으로 모두에 적용, 반복 자세히). */
+  action?: { label: string; run: () => void };
+  /** A second-line link (e.g. "요일 · 날짜를 앞으로 바꾸려면 [반복 자세히 ›]"). */
+  subLink?: { prefix?: string; label: string; run: () => void };
+  /** Optional display duration in ms (defaults to 5000). */
+  duration?: number;
   /** What 되돌리기 undoes: one command, or the last change (store.undo() with no target). None: no 되돌리기. */
   undo?: { firstOpId: string } | 'last';
   /** After 되돌리기 of a done tick: "되돌렸어요 · 다시 끝내기" ticks this task again. */
