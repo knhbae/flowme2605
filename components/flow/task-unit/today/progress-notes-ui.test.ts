@@ -78,6 +78,7 @@ function makeMockStore(params: {
   repeats?: TuRepeat[];
   occurrences?: TuOccurrence[];
   onCommit?: (ops: TuOp[]) => void;
+  onLegacy?: (op: TuOp) => void;
 }): TuStore {
   const tasks = params.tasks ?? [];
   const records = params.records ?? [];
@@ -85,6 +86,7 @@ function makeMockStore(params: {
   const repeats = params.repeats ?? [];
   const occurrences = params.occurrences ?? [];
   return {
+    async keepLegacyNote(op: TuOp) { params.onLegacy?.(op); },
     deviceId: 'dev-ui-1',
     readOnly: false,
     getTask: (id: string) => tasks.find(t => t.id === id),
@@ -260,7 +262,7 @@ test('4. Staged note op durability & send-time gate on drainStagedDetailOps + IM
     expected: null, day: TODAY, values: { note: '반복 pagehide 저장' },
   };
 
-  // Gate OFF (default): draining staged note-only ops on reload drops them safely and never commits rec_values
+  // A reload while writes are disabled must leave the original for the next enabled session.
   stageDetailOp(store, stagedRec, undefined, storage);
   stageDetailOp(store, stagedOcc, undefined, storage);
   assert.equal(readStagedDetailOps(store.deviceId, storage).length, 2);
@@ -268,11 +270,9 @@ test('4. Staged note op durability & send-time gate on drainStagedDetailOps + IM
   const replayedOff = await drainStagedDetailOps(reloadedOff, storage, false, false);
   assert.equal(replayedOff, 0);
   assert.equal(committed.length, 0);
-  assert.equal(readStagedDetailOps(reloadedOff.deviceId, storage).length, 0);
+  assert.deepEqual(readStagedDetailOps(reloadedOff.deviceId, storage).map(entry => entry.op), [stagedRec, stagedOcc]);
 
   // Gate ON: draining on reload replays both staged ops cleanly
-  stageDetailOp(store, stagedRec, undefined, storage);
-  stageDetailOp(store, stagedOcc, undefined, storage);
   const reloadedOn = makeMockStore({ tasks: [task], onCommit: ops => committed.push(ops) });
   const replayedOn = await drainStagedDetailOps(reloadedOn, storage, false, true);
   assert.equal(replayedOn, 2);
@@ -302,6 +302,7 @@ test('5. r2 P1: gate-off localStorage draft recovery drops memo-only record.put/
     removeItem: (k: string) => { map.delete(k); },
   };
   const committed: TuOp[][] = [];
+  const held: TuOp[] = [];
   const partialTask = mkTask(newTaskId(), '부분 완료 보고서', {
     status: 'done',
     percent: 100,
@@ -347,6 +348,7 @@ test('5. r2 P1: gate-off localStorage draft recovery drops memo-only record.put/
   assert.equal(readStagedDetailOps(store.deviceId, storage).length, 3);
 
   const reloaded = makeMockStore({
+    onLegacy: op => held.push(op),
     tasks: [partialTask],
     records: [partialRec],
     repeats: [partialRep],
@@ -357,6 +359,8 @@ test('5. r2 P1: gate-off localStorage draft recovery drops memo-only record.put/
   assert.equal(replayed, 0, 'all memo-only drafts on partial items dropped without replay');
   assert.equal(committed.length, 0, 'no value-only record.put or occ.put committed');
   assert.equal(readStagedDetailOps(reloaded.deviceId, storage).length, 0, 'dropped drafts cleared from localStorage');
+
+  assert.deepEqual(held, [memoOnlyRec40, memoOnlyRecAmount40, memoOnlyOcc40]);
 
   // A separate value command is still replayed when the note gate is off.
   const reopenWithNote: TuOp = {
@@ -431,4 +435,20 @@ test('6. r4 P1-2: decideRecordSheetSave keeps partial % and synced 20/20 goal co
     newer: false, stale: null, writeNotes: false, noteText: '무시됨',
   });
   assert.deepEqual(gateOffOutcome, { action: 'save', result: { amount: 60, done: false }, noteText: undefined, noteOnly: false });
+});
+
+test('the non-preview today entry loads the undo notification only via v4-parts', () => {
+  const today = fs.readFileSync(path.join(__dirname, 'TuToday.tsx'), 'utf8');
+  assert.doesNotMatch(today, /import\s*\{[^}]*D4Snackbar[^}]*\}\s*from\s*['"]\.\/D4/);
+  assert.match(today, /v4Part\('D4Snackbar'\)/);
+});
+
+test('the record notice names each confirmed half and waits while either receipt is pending', () => {
+  const { recordReceiptText } = req('./D4Snackbar') as typeof import('./D4Snackbar');
+  const parts = [{note:true, firstOpId:'note'}, {note:false, firstOpId:'value'}];
+  assert.match(recordReceiptText(parts,['applied','pending'],true),/기다리고/);
+  assert.equal(recordReceiptText(parts,['applied','applied'],true),'되돌렸어요');
+  assert.equal(recordReceiptText(parts,['kept-other','applied'],true),'메모를 되돌리지 못했어요. 수치를 되돌렸어요');
+  assert.equal(recordReceiptText(parts,['applied','rejected'],true),'메모를 되돌렸어요. 수치를 되돌리지 못했어요');
+  assert.equal(recordReceiptText(parts,['kept-other','applied'],false),'메모를 저장하지 못했어요. 수치를 저장했어요');
 });

@@ -125,7 +125,8 @@ export function occurrenceRecordOp(repeat: TuRepeat, occurrence: TuOccurrence | 
   const end = additive ? undefined : endOf(view, result), pct = view.mode === 'pct';
   const sheet = change.kind === 'set' && change.from !== undefined && !pct;
   const diff = change.kind === 'set' && sheet ? diffOf(result.amount, change.from!) : 0;
-  if (sheet && !diff && !end) return null;
+  const pctUnchanged = pct && change.kind === 'set' && change.from !== undefined && result.amount === view.amount && result.done === view.done;
+  if ((sheet && !diff || pctUnchanged) && !end) return null;
   const value: Record<string, unknown> = {};
   // The sheet sends only its change as an add, unless it ends: an end never rides on an add (Codex int-g r2 P1), so an
   // ending sheet sends the number itself over the version it saw. The ring and 진행률's 여기까지 send the number.

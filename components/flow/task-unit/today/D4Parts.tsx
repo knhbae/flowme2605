@@ -6,55 +6,8 @@ import { checkCommand, transferTasks } from '../../../../lib/flow/task-unit/acti
 import { addDays, endOfMonth, localToday, weekday } from '../../../../lib/flow/task-unit/compute/dates';
 import { monthDay, movedText, quickDays } from '../../../../lib/flow/task-unit/compute/today-d4';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
-import { SNACK_EVENT, snack, type Snack } from './preview-context';
+import { snack } from './preview-context';
 import d4 from './TodayD4.module.css';
-
-/** "되돌리기" for 5 s after a change; 보기 goes to the day it touched. Undoing a done tick offers 다시 끝내기. */
-type Shown = Snack & { n: number };
-export function D4Snackbar({ store, view }: { store: TuStore; view: (day: string) => void }) {
-  const [shown, setShown] = useState<Shown | null>(null);
-  const n = useRef(0);
-  useEffect(() => {
-    const on = (e: Event) => { const s = (e as CustomEvent<Snack>).detail; if (s) setShown({ ...s, n: ++n.current }); };
-    window.addEventListener(SNACK_EVENT, on);
-    return () => window.removeEventListener(SNACK_EVENT, on);
-  }, []);
-  useEffect(() => {
-    if (!shown) return;
-    const ms = shown.duration ?? 5000;
-    const t = setTimeout(() => setShown(old => old?.n === shown.n ? null : old), ms);
-    return () => clearTimeout(t);
-  }, [shown]);
-  if (!shown) return null;
-  const s = shown;
-  const undo = () => {
-    setShown(null);
-    const target = s.undo === 'last' ? undefined : s.undo;
-    const revert = async () => {
-      let failed = false;
-      for (const command of [target, ...(s.undoNext ?? [])]) {
-        try { await store.undo(command); } catch { failed = true; }
-      }
-      if (failed) throw new Error('undo');
-    };
-    void revert().then(() => {
-      const redo = s.redoDone;
-      setShown({ text: '되돌렸어요', n: ++n.current, ...(redo ? { action: { label: '다시 끝내기', run: () => { void store.setDone(redo, true, localToday()); } } } : {}) });
-    }, () => setShown({ text: '되돌리지 못했어요', n: ++n.current }));
-  };
-  const action = s.action;
-  return <div className={d4.snack} role="status" aria-live="polite" data-v4-snack="" key={s.n}>
-    <div className={d4.snackBody}>
-      <div className={d4.snackMain}><span>{s.text}</span>
-        {s.view && <><span aria-hidden="true"> · </span><button type="button" onClick={() => { setShown(null); view(s.view!); }}>보기</button></>}
-        {action && <><span aria-hidden="true"> · </span><button type="button" onClick={() => { setShown(null); action.run(); }}>{action.label}</button></>}</div>
-      {s.sub && <div className={d4.snackSub}>{s.sub}</div>}
-      {s.subLink && <div className={d4.snackSub}>{s.subLink.prefix}<button type="button" className={d4.snackSubLink} onClick={() => { setShown(null); s.subLink!.run(); }}>{s.subLink.label}</button></div>}
-    </div>
-    {s.undo && !store.readOnly && <button type="button" className={d4.snackUndo} onClick={undo}>되돌리기</button>}
-    {s.undo && <span className={d4.snackBar} aria-hidden="true" />}
-  </div>;
-}
 
 /** A month to pick a day from (날짜 고르기). Monday first, like the rest of the app. */
 export function D4Calendar({ value, pick }: { value: string; pick: (day: string) => void }) {

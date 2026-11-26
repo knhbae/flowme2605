@@ -25,7 +25,7 @@ import { createTuStore } from '../store/create-store';
 import { emptySnapshot, memoryDatabase } from '../store/idb';
 import { enqueue, nextBatch } from '../store/outbox';
 import {
-  recordNoteOp, taskPercentOps, taskView,
+  recordNoteOp, taskPercentOps, taskView, occurrenceView, planOccurrenceRecordSheetCommands,
 } from '../../../../components/flow/task-unit/today/record/record-model';
 
 const OWNER = 'progress-notes-test-owner';
@@ -481,6 +481,7 @@ test('outbox and assigned batches gate note put/delete/undo and discard ambiguou
       for(const q of qs)q.batchId='saved';
     }
     assert.deepEqual(nextBatch(state,BASE_MS,true,write)?.commands.flatMap(c=>c.ops),write?[note,value,del,undo]:[value]);
+    assert.deepEqual([...state.held.values()].map(h=>h.ops),[[legacy],[legacyOcc]]);
   }
 });
 
@@ -510,4 +511,133 @@ test('a task saved with a note can undo both commands in order and reopen from t
   const reopened=await createTuStore(options);
   try {assert.equal(reopened.getTask(task.id)?.percent,20);assert.deepEqual(reopened.getRecordNotes()[0].fields,{});}
   finally {reopened.close();}
+});
+
+async function noteFixture(database = memoryDatabase({ durable: true })) {
+  const backend = setupBackend(BASE_MS + 60000);
+  const task = createGoalTask(backend, '검토', { unit: '%', target: 100 });
+  const open = backend.handle(OWNER, { kind: 'open' }) as TuOpenResult;
+  if (!open.ok) throw new Error('fixture');
+  const options = { owner: OWNER, open: open.value, database, now: () => BASE_MS + 5000,
+    autoSync: false, tabs: {}, progressNotesWrite: true, transport: async (req: TuRequest) => backend.handle(OWNER, req) };
+  const store = await createTuStore(options);
+  await store.flush();
+  const note = recordNoteOp('task', task.id, TODAY, null, { note: 'A가 쓴 원문' }, true)!;
+  const value: TuOp = { id: task.id, kind: 'record.put', at: BASE_MS, day: TODAY, base: task.seq, percent: 40, opId: newOpId() };
+  return { backend, options, store, note, value, task };
+}
+
+test('gate OFF preserves the three unsent note commands and their IDs until the next enabled run', () => {
+  const s = emptySnapshot(), id = newTaskId();
+  const put = recordNoteOp('task', id, TODAY, null, { note: '미전송 원문' }, true)!;
+  const del = recordNoteOp('task', id, TODAY, put.opId, null, true)!;
+  const undo: TuOp = { kind: 'note.undo', id, target: 'task', day: TODAY, opId: newOpId(), at: BASE_MS, undoOf: del.opId };
+  const queued = [put, del, undo].map(op => enqueue(s, [op], BASE_MS, false));
+  assert.equal(nextBatch(s, BASE_MS, true, false), null);
+  assert.deepEqual([...s.outbox.values()], queued);
+  assert.deepEqual(nextBatch(s, BASE_MS, true, true)?.commands.map(c => c.cmdId), queued.map(q => q.cmdId));
+});
+
+for (const reached of [true, false]) test('assigned note batch looks up its original receipt before applying the disabled gate: ' + reached, async () => {
+  const { store, options, backend, note, value } = await noteFixture();
+  await store.commitOps([value]); await store.commitOps([note]);
+  const snap = await options.database.change('meta', s => { nextBatch(s, BASE_MS, true, true); });
+  const batch = snap.meta.batch!;
+  if (reached) backend.handle(OWNER, { kind: 'apply', batch });
+  store.close();
+  const requests: TuRequest[] = [];
+  const off = await createTuStore({ ...options, progressNotesWrite: false, transport: async req => { requests.push(req); return backend.handle(OWNER, req); } });
+  try {
+    await off.flush();
+    assert.deepEqual(requests[0], { kind: 'lookup', batchId: batch.batchId });
+    assert.ok(!requests.some(r => r.kind === 'apply' && r.batch.commands.some(c => c.ops.some(op => op.kind.startsWith('note.')))));
+    const pending = [...(await options.database.read()).outbox.values()];
+    assert.deepEqual(pending.map(c => c.ops), reached ? [] : [[note]]);
+    if (!reached) assert.equal(pending[0].cmdId, batch.commands[1].cmdId);
+  } finally { off.close(); }
+});
+
+test('a stale note remains copyable and retryable when the value in the same sheet was accepted', async () => {
+  const { store, backend, note, value, task } = await noteFixture();
+  try {
+    const peer = recordNoteOp('task', task.id, TODAY, null, { note: 'B의 내용' }, true)!;
+    resultOf(backend, peer, DEV2);
+    await store.commitOps([value]); await store.commitOps([note]); await store.flush();
+    assert.equal(store.getTask(task.id)?.percent, 40);
+    const held = store.getHeld().find(h => h.ops[0]?.opId === note.opId);
+    assert.deepEqual(held?.ops, [note]);
+    assert.equal(store.getRecordNotes()[0].fields.note, 'B의 내용');
+    await store.retryHeld(held!.cmdId); await store.flush();
+    assert.equal(store.getHeld().length, 0);
+    assert.equal(store.getRecordNotes()[0].fields.note, 'A가 쓴 원문');
+  } finally { store.close(); }
+});
+
+test('one undo succeeds and the other keeps a newer note: both receipts and the missed undo survive', async () => {
+  const { store, backend, note, value, task } = await noteFixture();
+  try {
+    await store.commitOps([value]); await store.commitOps([note]); await store.flush();
+    const peer = recordNoteOp('task', task.id, TODAY, note.opId, { note: 'B의 수정' }, true)!;
+    resultOf(backend, peer, DEV2);
+    const ids: string[] = [];
+    for (const op of [note, value]) await store.undo({ firstOpId: op.opId }, id => ids.push(id));
+    await store.flush();
+    assert.equal(store.getRecordNotes()[0].fields.note, 'B의 수정');
+    assert.notEqual(store.getTask(task.id)?.percent, 40);
+    assert.ok(store.getHeld().some(h => h.ops.some(op => op.kind === 'note.undo' && op.undoOf === note.opId)));
+    assert.deepEqual(ids.map(id => store.getCommandReceipt(id)), ['kept-other', 'applied']);
+  } finally { store.close(); }
+});
+
+test('gate OFF: a repeat sheet opened at 20 and saved at the already synced 40 leaves the peer undo intact', () => {
+  const backend = setupBackend(BASE_MS + 60000);
+  const repeat = createGoalRepeat(backend, '반복', { target: 100, unit: '%' });
+  const save = (percent: number, base: number) => ({ kind: 'occ.put' as const, id: repeat.id, opId: newOpId(), at: BASE_MS, day: TODAY, base, value: { percent } });
+  const first = save(20, 0); resultOf(backend, first);
+  const opened = pullAll(backend).occurrences![0];
+  const peer = save(40, opened.seq); resultOf(backend, peer, DEV2);
+  const occ = pullAll(backend).occurrences![0];
+  const view = occurrenceView(repeat, occ, 'day');
+  const commands = planOccurrenceRecordSheetCommands({ repeat, occurrence: occ, day: TODAY, pressedOn: TODAY,
+    view, opened: { amount: 20, base: opened.seq, noteVersion: null }, result: { amount: 40, done: false }, writeNotes: false });
+  assert.deepEqual(commands, []);
+  assert.equal(resultOf(backend, { kind: 'stage3.undo', id: repeat.id, opId: newOpId(), at: BASE_MS, undoOf: peer.opId }, DEV2), 'applied');
+  assert.equal(pullAll(backend).occurrences![0].percent, 20);
+});
+
+test('an aborted local record submission commits neither wire command and can retry the original text', async () => {
+  let abort = false;
+  const database = memoryDatabase({ durable: true, beforeComplete(kind) {
+    if (abort && kind === 'local') throw new Error('storage full');
+  } });
+  const { store, task, note, value } = await noteFixture(database);
+  try {
+    abort = true;
+    await assert.rejects(store.commitRecordCommands([[value], [note]]), /storage full/);
+    assert.equal((await database.read()).outbox.size, 0);
+    assert.equal(store.getTask(task.id)?.percent, task.percent);
+    abort = false;
+    const commands = await store.commitRecordCommands([[value], [note]]);
+    assert.equal(new Set(commands).size, 2);
+    assert.deepEqual(commands.map(id => store.getCommandReceipt(id)), [undefined, undefined]);
+    await store.flush();
+    assert.deepEqual(commands.map(id => store.getCommandReceipt(id)), ['applied', 'applied']);
+    assert.equal(store.getRecordNotes()[0].fields.note, 'A가 쓴 원문');
+  } finally { store.close(); }
+});
+
+test('the note undo can succeed when a more recent value blocks the other undo', async () => {
+  const { store, task, note, value, backend } = await noteFixture();
+  try {
+    await store.commitRecordCommands([[value], [note]]); await store.flush();
+    resultOf(backend, { kind:'record.put', id:task.id, base:store.getTask(task.id)!.seq, percent:75,
+      day:TODAY, at:BASE_MS+20000, opId:newOpId() }, DEV2);
+    const ids: string[] = [];
+    for (const op of [note, value]) await store.undo({ firstOpId:op.opId }, id => ids.push(id));
+    await store.flush();
+    assert.deepEqual(ids.map(id => store.getCommandReceipt(id)), ['applied', 'kept-other']);
+    assert.equal(store.getTask(task.id)?.percent, 75);
+    assert.deepEqual(store.getRecordNotes()[0].fields, {});
+    assert.ok(store.getHeld().some(h => h.ops.some(op => op.kind==='record.put' && op.undoOf===value.opId)));
+  } finally { store.close(); }
 });

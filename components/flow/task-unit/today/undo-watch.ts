@@ -20,6 +20,7 @@ export function useUndoWatch(element: unknown) {
     const press = (e: MouseEvent) => {
       const button = e.target instanceof Element ? e.target.closest('[data-v4-snack] button') : null;
       if (!button || button.textContent?.trim() !== '되돌리기') return;
+      if (button.closest('[data-record-receipts]')) { pending = null; return; }
       pending = { ids: new Set(store.peekUndo?.()?.ids ?? []), at: Date.now(), before: store.getSyncNotice()?.id ?? null };
     };
     const off = store.subscribeStatus(() => {

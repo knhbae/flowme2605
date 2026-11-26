@@ -15,6 +15,7 @@ export function openRepeatDetail(target: RepeatDetailTarget) {
 // today-v4 D (11/23): a short notice after a change (5 s, 되돌리기, an optional 보기), raised from wherever the change
 // was made (a line's check, the menu, 밀린 일, a folder's N건 옮기기) and shown by the workspace.
 export const SNACK_EVENT = 'flowme:v4-snack';
+export type RecordSubmission = { note: boolean; firstOpId: string; cmdId?: string };
 export type Snack = {
   text: string; sub?: string;
   /** 보기: the day the change put something on. */
@@ -27,7 +28,7 @@ export type Snack = {
   duration?: number;
   /** What 되돌리기 undoes: one command, or the last change (store.undo() with no target). None: no 되돌리기. */
   undo?: { firstOpId: string } | 'last';
-  undoNext?: { firstOpId: string }[];
+  record?: { undo: boolean; parts: RecordSubmission[] };
   /** After 되돌리기 of a done tick: "되돌렸어요 · 다시 끝내기" ticks this task again. */
   redoDone?: string;
 };

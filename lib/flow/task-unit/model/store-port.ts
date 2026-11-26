@@ -7,9 +7,11 @@ export type TuSyncNotice = {id:string;kind:'kept-other'|'revived'|'folder-remove
 export type TuJournalEntry = { text: string; caret: number; base: number; at: number; place: TuPlace };
 export type TuSaveState = 'saved' | 'saving' | 'offline' | 'failed' | 'conflict' | 'memo-draft';
 export type TuDayMemoEdit = {id:string;body:string;base:number};
+export type CommandReceipt = 'applied' | 'noop' | 'kept-other' | 'rejected';
 export type TuSaveStatus = { state: TuSaveState; count: number; stopped?:'invalid'|'origin-denied'|'signing-config' };
 export type TuHeldCommand = {
   cmdId: string; ops: TuOp[]; reason: string; heldAt: number; previousEpoch?: boolean; superseded?: string[];
+  recoveryNote?: string;
   supersededFields?:Record<string,string[]>;
   /** Original input that exceeded the title limit. Kept locally for copying, with no operation to replay. */
   source?: {journalId:string; text:string};
@@ -35,6 +37,7 @@ export type TuUnsubscribe = () => void;
 export interface TuStore {
   readonly deviceId: string;
   readonly readOnly: boolean;
+  readonly durable?: boolean;
   getTask(id: string): TuTask | undefined;
   getTasks(): readonly TuTask[];
   getFolders(): readonly TuFolder[];
@@ -81,10 +84,14 @@ export interface TuStore {
   resolveConflict(id: string, choose: 'kept' | 'other' | 'both', otherDevice?: string): Promise<void>;
   /** Split, merge, paste and folder creation share one local transaction, split into wire commands of at most 500 ops. */
   commitOps(ops: readonly TuOp[], consumedInput?: TuConsumedInput): Promise<void>;
+  /** Independent wire commands, each with its own inverse, committed in one local transaction. */
+  keepLegacyNote(op: TuOp): Promise<void>;
+  commitRecordCommands(commands: readonly TuOp[][]): Promise<string[]>;
+  getCommandReceipt(cmdId: string): CommandReceipt | undefined;
   canUndoCommand(target:TuCommandUndoTarget):boolean;
   /** today-v4 D (11/23): the rows the next plain undo() would touch, for "최근 변경 되돌리기 · 제목". Read only. */
   peekUndo?():{ids:string[]}|null;
-  undo(target?:TuFolderUndoTarget|TuCommandUndoTarget): Promise<void>;
+  undo(target?:TuFolderUndoTarget|TuCommandUndoTarget, onQueued?:(cmdId:string)=>void): Promise<void>;
   beginEdit(id: string): void;
   /** The journal key for a memo input is 'memo:' + its task id. */
   noteInput(id: string, entry: TuJournalEntry, composing?: boolean): void;

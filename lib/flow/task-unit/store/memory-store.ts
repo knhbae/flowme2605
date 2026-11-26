@@ -91,7 +91,8 @@ export function rebuild(s:Snapshot, rows:TuRows, conflicts:readonly TuConflict[]
     const task = value<TuTask>(s,'task',c.entity_id);
     if (task && other) putValue(s,'task',task.id,{...task,...other.v},true);
   }
-  const held = [...s.held.values()].filter(q=>!q.previousEpoch).map(q=>({...q,ops:activeHeldOps(q).filter(op=>
+  const held = [...s.held.values()].filter(q=>!q.previousEpoch && !q.trackReceipt).map(q=>({...q,ops:activeHeldOps(q).filter(op=>
+      !op.kind.startsWith('note.') &&
     !(q.reason==='exists' && (op.kind==='repeat.split' && previewRepeatSplits.has(op.opId) ||
       op.kind==='occ.put' && ('title_snapshot' in op.value || 'memo' in op.value || 'time' in op.value))))}));
   const pending = [...s.outbox.values(),...held].sort((a,b)=>a.key-b.key);

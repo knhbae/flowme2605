@@ -31,6 +31,8 @@ export function SaveBadge({store, open, setOpen}: {store: TuStore; open: boolean
   }
   function contents(command: (typeof held)[number]) {
     if (command.source) return command.source.text;
+    if (command.recoveryNote !== undefined) return command.recoveryNote;
+    if (command.ops.length === 1 && command.ops[0].kind === 'note.put') return command.ops[0].values.note;
     return command.ops.map(op => {
       if (op.kind === 'task.put') return [op.row.title,op.row.memo].filter(Boolean).join('\n');
       if (op.kind === 'folder.put') return [op.row.title,op.row.memo].filter(Boolean).join('\n');
@@ -81,6 +83,7 @@ export function SaveBadge({store, open, setOpen}: {store: TuStore; open: boolean
             return [{id:op.opId,day:op.day,text:[...('title_snapshot' in op.value?[row.title_snapshot]:[]),...('memo' in op.value?[row.memo??'']:[])].join('\n')}];
           }):[];
           return <div key={command.cmdId} className={styles.held}>
+            {(command.reason==='legacy-note' || command.ops.some(op=>op.kind.startsWith('note.'))) && <strong>{command.ops[0].kind==='note.undo' ? '되돌리지 못한 메모' : '저장 못 한 메모'}</strong>}
             {command.reason==='folder-name' && <p>같은 이름의 폴더가 있습니다. 필요한 글을 복사해 보관하세요.</p>}
             {command.source && <p>각 줄에 2,000자까지 남겼습니다. 아래에서 원문 전체를 복사할 수 있습니다.</p>}
             {savedVersions.map(v=><div key={v.id}><strong>{v.day} 먼저 저장된 내용</strong>
@@ -89,7 +92,7 @@ export function SaveBadge({store, open, setOpen}: {store: TuStore; open: boolean
             {savedVersions.length>0 && <strong>이 기기에서 고친 내용</strong>}
             <p className={command.source ? styles.heldSource : undefined}>{text || (savedVersions.length?'비어 있음':'글자 없이 바꾼 내용입니다.')}</p>
             {!command.source && !activeHeldOps(command).length && <p>이후에 저장한 내용이 화면에 표시됩니다.</p>}
-            {!command.source && !command.previousEpoch && !command.superseded?.length && <button type="button" disabled={store.readOnly}
+            {!command.source && command.reason!=='legacy-note' && !command.previousEpoch && !command.superseded?.length && <button type="button" disabled={store.readOnly}
               onClick={() => { setRetryFailed(false); void store.retryHeld(command.cmdId).catch(() => setRetryFailed(true)); }}>{savedVersions.length?'이 기기 내용으로 저장':'다시 시도'}</button>}
             <button type="button" onClick={() => void copy(text)}>글로 복사</button>
             <div className={styles.heldDiscard}>

@@ -258,7 +258,7 @@ export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisi
       row.status=row.percent===100?'done':'open';
       row.done_on=row.status==='done'?(patch.done_on??prev?.done_on??new Date(mark.t+9*3600000).toISOString().slice(0,10)):null;
     }
-    if(progress||row.done_kind!=null){
+    if(progress||Object.hasOwn(patch,'status')||!!item||Object.hasOwn(patch,'done_item_ids')){
       if(row.status!=='done')row.done_kind=null;
       else if(meetsGoal(row.amount,goal)||!row.done_kind)row.done_kind='full';
     }

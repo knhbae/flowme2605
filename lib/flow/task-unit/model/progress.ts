@@ -4,6 +4,7 @@ import { addAmount, goalPercent, meetsGoal, timerCap, type TuDoneKind } from './
 import type { TuRecordOp } from './ops';
 import { readGoal } from './task-extra';
 import type { TuDayRecord, TuGroupValues, TuMark, TuTask } from './types';
+import { hasRecordValues } from './record-extra';
 import { recordVersion, rowVersion, taskVersion, withVersion, withoutVersion } from './version';
 
 /**
@@ -72,7 +73,7 @@ export function decideProgress(task:TuTask, op:TuRecordOp, mark:TuMark, stamp:st
     // The record version too (r7): back to the command's before, or this undo's own for an effect that has none.
     record.ext={...record.ext,recVer:e.rver??mark.s};
     if(!e.hadRecord && !record.moved_unit && record.memo===null && record.do_time===null && record.done_subtask_ids===null &&
-       record.amount==null && record.started_at==null && record.done_kind==null){
+       record.amount==null && record.started_at==null && record.done_kind==null && !hasRecordValues(record.ext)){
       record.deleted_at=stamp;
       // A day row the command made goes with version 0 ("none"), so the command before it can still be undone.
       if(e.s!==undefined && e.ver===undefined)record.ext=withVersion(record.ext,0,mark.s);
@@ -107,7 +108,8 @@ export function decideProgress(task:TuTask, op:TuRecordOp, mark:TuMark, stamp:st
     else if(op.add!==undefined)amount=addAmount(carried,op.started?.from && op.started.to===null?timerCap(op.add,goal):op.add);
     else amount=carried;
     if(op.started)startedAt=op.started.to;
-    writesEnding=end!==undefined||op.amount!==undefined||op.add!==undefined;
+    const percentChanged=!goal && op.started===undefined && op.percent!==task.percent;
+    writesEnding=end!==undefined||op.amount!==undefined||op.add!==undefined||percentChanged;
   }
   // Later days move with this day's change, each by what the day before it actually moved (after the 0 … 1,000,000 bounds);
   // the ending reads the last day's number. What they held before goes into the effect.
@@ -146,7 +148,7 @@ export function decideProgress(task:TuTask, op:TuRecordOp, mark:TuMark, stamp:st
   // With a goal (not %), percent is the number over the goal, at most 100: the task's from the last day's number (100 when
   // done), each day's from that day's own cumulative number (0 with none yet; a percent-only command with no number keeps its
   // own) — the same whatever order the commands came in.
-  if(done.status!=='done')doneKind=null;
+  if(writesEnding && done.status!=='done')doneKind=null;
   if(goal && writesEnding)done={...done,percent:done.status==='done'?100:total!==null?goalPercent(total,goal)!:done.percent};
   if(goal){const n=amount??earlier;percent=n!==null?goalPercent(n,goal)!:progressFields(op)?0:percent;}
   else if(writesEnding && progressFields(op))percent=done.percent;

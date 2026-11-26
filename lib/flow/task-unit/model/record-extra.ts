@@ -141,6 +141,13 @@ export function noteFields(row: RecordNote | undefined, legacyExt?: unknown): Tu
 
 /** Earlier unreleased queues sometimes bundled a stale copy of a value with a note.
  * Its intent cannot be reconstructed from the current row. Never replay that snapshot as a value command. */
+export function legacyRecordNote(op: TuOp): string | undefined {
+  const body = op.kind === 'record.put' ? op : op.kind === 'occ.put' ? op.value : undefined;
+  if (!body || !('rec_values' in body)) return undefined;
+  const fields = body.rec_values;
+  return fields && typeof fields === 'object' && 'note' in fields && typeof fields.note === 'string'
+    ? fields.note : undefined;
+}
 export function gateRecordOpForSend(op: TuOp, writeNotes = PROGRESS_NOTES_WRITE): TuOp | null {
   if (op.kind === 'record.put' && Object.hasOwn(op, 'rec_values') ||
       op.kind === 'occ.put' && Object.hasOwn(op.value, 'rec_values')) return null;

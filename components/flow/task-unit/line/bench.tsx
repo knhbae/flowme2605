@@ -73,6 +73,9 @@ function benchStore(count: number): TuStore {
       if (!composing) timers.set(id, setTimeout(() => flush(id), 400));
     },
     endEdit: flush,
+    async keepLegacyNote(){throw new Error('No draft storage in benchmark');},
+    async commitRecordCommands(){throw new Error('Record sheets are unavailable in the line benchmark.');},
+    getCommandReceipt:()=>undefined,
     async commitOps(ops, consumed) {
       if (consumed && journal.get(consumed.id) === consumed.entry) { clearTimer(consumed.id); journal.delete(consumed.id); }
       apply(ops);

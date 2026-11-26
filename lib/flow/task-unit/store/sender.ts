@@ -57,9 +57,20 @@ function acknowledge(s:Snapshot,batch:TuBatch,results:TuOpResult[],now:number,fo
   const rejected:{q:Queued;draft:Held}[]=[];
   for(const q of s.outbox.values()) if(q.batchId===batch.batchId) {
     const answers=commandResults.get(q.cmdId)??[];
-    const failed=answers.find(r=>r.result==='rejected');
+    const preserve=q.trackReceipt || q.ops.some(op=>op.kind.startsWith('note.'));
+    const failed=answers.find(r=>r.result==='rejected' || preserve && (r.result==='kept-other'||r.result==='conflict'));
+    if(q.trackReceipt){
+      const result=failed ? (failed.result==='kept-other'?'kept-other':'rejected') :
+        answers.every(r=>r.result==='noop') ? 'noop' : 'applied';
+      const receipts={...s.meta.recordReceipts,[q.cmdId]:result} as NonNullable<Snapshot['meta']['recordReceipts']>;
+      const ids=Object.keys(receipts);
+      if(ids.length>500)delete receipts[ids[0]];
+      s.meta.recordReceipts=receipts;
+      if(result==='applied' && q.undoContext?.firstOpId)
+        s.meta.undo=s.meta.undo.filter(entry=>entry.firstOpId!==q.undoContext!.firstOpId);
+    }
     if(failed){
-      const draft:Held={cmdId:q.cmdId,key:q.key,ops:q.ops,reason:failed.reason??'internal',heldAt:now};
+      const draft:Held={cmdId:q.cmdId,key:q.key,ops:q.ops,reason:failed.reason??failed.result,heldAt:now};
       s.held.set(q.cmdId,draft);s.outbox.delete(q.key);rejected.push({q,draft});
     }
     else {
@@ -220,14 +231,27 @@ export class Sender {
     // the line journal and does not block previously committed commands.
     while(!this.closed && this.p.online() && (state.outbox.size || state.meta.batch)) {
       const previous=state.meta.batch;
-      const assigned=await this.p.write('meta',s=>{if(s.meta.state==='moved'&&!s.meta.stop)nextBatch(s,this.p.now(),this.p.writeExtras,this.p.writeNotes);});
+      if(previous){
+        const receipt=await this.lookup(previous);
+        if(this.closed)return;
+        if(receipt){
+          await this.pull({batch:previous,results:receipt});
+          needPull=false;state=await this.p.read();
+          if(state.meta.stop)return;
+          continue;
+        }
+      }
+      let changed=false;
+      const assigned=await this.p.write('meta',s=>{
+        changed=s.meta.batch?.batchId!==previous?.batchId;
+        if(!changed && s.meta.state==='moved' && !s.meta.stop)nextBatch(s,this.p.now(),this.p.writeExtras,this.p.writeNotes);
+      });
+      if(changed){state=assigned;continue;}
       if(assigned.meta.state!=='moved' || assigned.meta.stop)return;
       const batch=assigned.meta.batch;
       if(!batch)break;
       let receipt:TuOpResult[] | undefined;
-      if(previous?.batchId===batch.batchId) receipt=await this.lookup(batch);
-      if(receipt) {await this.pull({batch,results:receipt});needPull=false;}
-      else {
+      {
         let raw:unknown;
         try {raw=await this.p.transport({kind:'apply',batch});}
         catch {
@@ -255,8 +279,7 @@ export class Sender {
                 if(s.meta.state==='returned' || s.meta.batch?.batchId!==batch.batchId)return;
                 // The envelope failed before the server could give any per-command results.
                 for(const q of s.outbox.values())if(q.batchId===batch.batchId){
-                  s.held.set(q.cmdId,{cmdId:q.cmdId,key:q.key,ops:q.ops,reason:'shape',heldAt:this.p.now()});
-                  s.outbox.delete(q.key);
+                  holdRejected(s,q,'shape',this.p.now());
                 }
                 s.meta.batch=null;
                 s.meta.stop='invalid';
@@ -294,7 +317,8 @@ export class Sender {
     if(!isTuLookupResult(r))throw new Error('lookup response');
     if(!r.ok) {await this.fail(r.reason);throw new TerminalReply('lookup failed');}
     const results=r.value?.results;
-    if(!results || !completeReceipt(batch,results))return;
+    if(!r.value)return;
+    if(!results || !completeReceipt(batch,results))throw new Error('incomplete batch receipt');
     const byId=new Map(results.map(r=>[r.opId,r]));
     return batch.commands.flatMap(cmd=>cmd.ops.map(op=>byId.get(op.opId)!));
   }

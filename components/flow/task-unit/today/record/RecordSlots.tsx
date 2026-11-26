@@ -55,6 +55,10 @@ function recValuesChange(opened: TuRecordValues, text: string | undefined, write
 function commitHideOps(store: TuStore, ops: readonly TuOp[]) {
   if (!ops.length || store.readOnly) return;
   for (const op of ops) stageDetailOp(store, op);
+  if (store.durable === false) {
+    for (const op of ops) releaseInFlightDetailOp(store, op.opId);
+    return;
+  }
   const p = store.commitOps([...ops]);
   flushStoreNow(store);
   void p.then(
@@ -68,22 +72,28 @@ function commitHideOps(store: TuStore, ops: readonly TuOp[]) {
   );
 }
 
-function commitRecordCommands(store: TuStore, commands: readonly TuOp[][], notice?: string): Promise<void> {
-  if (!commands.length || store.readOnly) return Promise.resolve();
-  return (async () => {
-    const committed: { firstOpId: string }[] = [];
-    let text = notice;
+async function commitRecordCommands(store: TuStore, commands: readonly TuOp[][], close: () => void, notice?: string) {
+  const note = commands.flat().find(op => op.kind === 'note.put' || op.kind === 'note.delete');
+  if (!commands.length) { close(); return; }
+  if (!note) {
+    close();
     try {
-      for (const ops of commands) {
-        if (!ops.length) continue;
-        await store.commitOps(ops);
-        committed.unshift({ firstOpId: ops[0].opId });
-      }
-    } catch {
-      text = committed.length ? '수치는 저장했어요. 한 줄을 다시 저장해 주세요.' : '저장하지 못했어요. 다시 해 주세요.';
-    }
-    if (text) snack({ text, undo: committed[0], undoNext: committed.slice(1) });
-  })();
+      await store.commitOps(commands[0]);
+      if (notice) snack({ text: notice, undo: { firstOpId: commands[0][0].opId } });
+    } catch { snack({ text: '저장하지 못했어요. 다시 해 주세요.' }); }
+    return;
+  }
+  stageDetailOp(store, note);
+  try {
+    const ids = await store.commitRecordCommands(commands);
+    clearStagedDetailOp(store, note.opId);
+    close();
+    const parts = commands.map(([op], i) => ({ firstOpId: op.opId, cmdId: ids[i], note: op.opId === note.opId }));
+    snack({ text: '', record: { undo: false, parts } });
+  } catch {
+    releaseInFlightDetailOp(store, note.opId);
+    snack({ text: '기기에 저장하지 못했어요. 입력한 내용을 확인하고 다시 저장해 주세요.' });
+  }
 }
 
 /** Writes one change to a task, then the notice with 되돌리기. */
@@ -162,7 +172,6 @@ export function RecordSheetFor({ store, id, close, progressNotesWrite }: {
   const writeNotes = progressNotesWrite ?? PROGRESS_NOTES_WRITE;
   const initialNote = opened.fields.note ?? '';
   const save = (result: RecordResult, noteText?: string, meta?: RecordSheetSaveMeta) => {
-    close();
     const recValues = recValuesChange(opened.fields, noteText, writeNotes);
     const noteOnly = Boolean(meta?.noteOnly);
     const numChanged = !noteOnly && (result.amount !== opened.amount || result.done !== view.done);
@@ -183,7 +192,7 @@ export function RecordSheetFor({ store, id, close, progressNotesWrite }: {
       recValues,
       writeNotes,
     });
-    void commitRecordCommands(store, commands, notice);
+    return commitRecordCommands(store, commands, close, notice);
   };
   const flushHide = (noteText: string) => {
     if (!writeNotes || store.readOnly) return;
@@ -369,7 +378,6 @@ export function OccurrenceRecord({ part, store, repeat, day, occurrence, unit, d
     stale={view.mode === 'pct' && view.amount !== opened.amount ? view.amount : null}
     initialNote={initialNote} writeNotes={writeNotes} onFlushHide={flushHide}
     onSave={(result, noteText, meta) => {
-      close();
       const recValues = recValuesChange(opened.fields, noteText, writeNotes);
       const noteOnly = Boolean(meta?.noteOnly);
       const numChanged = !noteOnly && (result.amount !== opened.amount || result.done !== view.done);
@@ -390,7 +398,7 @@ export function OccurrenceRecord({ part, store, repeat, day, occurrence, unit, d
         recValues,
         writeNotes,
       });
-      void commitRecordCommands(store, commands, notice);
+      return commitRecordCommands(store, commands, close, notice);
     }} /></Overlay> : null;
   if (part === 'ring') return <><RecordRing view={view} title={repeat.title} disabled={disabled || store.readOnly} onTap={ringTap} />{sheet}</>;
   return <>
@@ -439,7 +447,6 @@ export function OccurrenceRecordSheet({ store, repeat, day, occurrence, unit, to
     stale={view.mode === 'pct' && view.amount !== opened.amount ? view.amount : null}
     initialNote={initialNote} writeNotes={writeNotes} onFlushHide={flushHide}
     onSave={(result, noteText, meta) => {
-      close();
       const recValues = recValuesChange(opened.fields, noteText, writeNotes);
       const noteOnly = Boolean(meta?.noteOnly);
       const numChanged = !noteOnly && (result.amount !== opened.amount || result.done !== view.done);
@@ -460,6 +467,6 @@ export function OccurrenceRecordSheet({ store, repeat, day, occurrence, unit, to
         recValues,
         writeNotes,
       });
-      void commitRecordCommands(store, commands, notice);
+      return commitRecordCommands(store, commands, close, notice);
     }} /></Overlay>;
 }

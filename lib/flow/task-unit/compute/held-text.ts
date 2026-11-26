@@ -1,5 +1,5 @@
 import type { TuOp } from '../model/ops';
-import { readRecordValues, recordKeys, recordLabel } from '../model/record-extra';
+import { legacyRecordNote, readRecordValues, recordKeys, recordLabel } from '../model/record-extra';
 import { extraKeys, extraLabel, readExtraTexts } from '../model/task-extra';
 
 function extraLines(own: unknown): string[] {
@@ -22,6 +22,8 @@ function recordLines(rec: unknown): string[] {
 
 /** The user's submitted text can differ from the version held by the server. */
 export function submittedDetail(op:TuOp):string|undefined {
+  const legacy=legacyRecordNote(op);
+  if(legacy!==undefined)return legacy;
   switch(op.kind){
     case 'memo.put': return op.row.body;
     case 'memo.set': return op.value.body;

@@ -36,6 +36,7 @@ export async function readReturnedRecovery(owner:string,open:(owner:string)=>Pro
     for(const queued of s.outbox.values())command(queued.ops);
     for(const item of s.meta.batch?.commands??[])command(item.ops);
     for(const held of s.held.values()){
+      if(held.recoveryNote!==undefined)add('undo:'+held.cmdId,held.recoveryNote);
       if(held.source)add('journal:'+held.source.journalId,held.source.text);
       command(held.ops);
     }

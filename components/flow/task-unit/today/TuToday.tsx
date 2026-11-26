@@ -40,12 +40,13 @@ import { markJump, preserveAnchor, readTopVisible, scrollToDay } from './scroll-
 import { folderHomeDay, opensPastView, sideShown, sideView, type SideView } from '../../../../lib/flow/task-unit/compute/wide-layout';
 import { revealLine } from './reveal';
 import { OPEN_OVERDUE_EVENT, OPEN_REPEAT_DETAIL_EVENT, PreviewContext, ShowDoneContext, snack, v4Part, type RepeatDetailTarget } from './preview-context';
-import { D4Snackbar, FolderHeadMenu, FolderMoveSheet, SideDayList, TopMenu } from './D4Parts';
+import { FolderHeadMenu, FolderMoveSheet, SideDayList, TopMenu } from './D4Parts';
 import d4 from './TodayD4.module.css';
 import styles from './TuToday.module.css';
 import v4 from './TuTodayV4.module.css';
 
 // today-v4 (preview accounts only): the day list, 지난 날 보기, 자세히 and ContinuedTrace live in the shared v4-parts chunk.
+const D4Snackbar = v4Part('D4Snackbar');
 const V4Days = v4Part('V4Days'), PastDays = v4Part('PastDays'), TaskDetail = v4Part('TaskDetail'), RepeatDetail = v4Part('RepeatDetail'), ContinuedTrace = v4Part('ContinuedTrace'), PcTimePanel = v4Part('PcTimePanel'), RepeatDetailHost = v4Part('RepeatDetailHost');
 function FlowHints({rows,go}:{rows:ReturnType<typeof upcomingFlows>;go:(target:DailyTarget)=>void}){
   const links=rows.map(row=><button type="button" key={row.folderId} onClick={()=>go(row)}>{row.folderTitle} · 다음: {shortDayWithWeekday(row.day)} {row.title}</button>);

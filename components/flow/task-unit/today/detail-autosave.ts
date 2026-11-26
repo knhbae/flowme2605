@@ -7,7 +7,7 @@
 // - Supports cancel on Escape to drop pending unsaved debounce without committing.
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
-import { gateRecordOpForSend, PROGRESS_NOTES_WRITE } from '../../../../lib/flow/task-unit/model/record-extra';
+import { gateRecordOpForSend, legacyRecordNote, PROGRESS_NOTES_WRITE } from '../../../../lib/flow/task-unit/model/record-extra';
 import { gateRepeatOpForSend, REPEAT_EXTRAS_WRITE } from '../../../../lib/flow/task-unit/model/task-extra';
 import { watchPromoteSplit, type WatchedPromote } from '../../../../lib/flow/task-unit/repeat/edit-model';
 import { markPreviewRepeatSplit } from '../../../../lib/flow/task-unit/store/memory-store';
@@ -338,11 +338,15 @@ export function drainStagedDetailOps(
       if (store.readOnly) break;
       const { op, watch } = entry;
       if (inFlight?.has(op.opId)) continue;
+      if ((!writeNotes || store.durable === false) && op.kind.startsWith('note.')) continue;
       const afterExtras = gateRepeatOpForSend(op, writeExtras);
       const gatedOp = afterExtras
         ? gateRecordOpForSend(afterExtras, writeNotes)
         : null;
       if (!gatedOp) {
+        if (legacyRecordNote(op) !== undefined) {
+          try { await store.keepLegacyNote(op); } catch { continue; }
+        }
         clearStagedDetailOp(store, op.opId, storage);
         continue;
       }

@@ -1,4 +1,4 @@
-import { isStage3 } from '../model/stage3';
+import { isStage3, noteKey, type RecordNote } from '../model/stage3';
 import type { TuDayMemo } from '../model/stage3';
 import { groupValue } from '../model/groups';
 import { newCmdId, newDeviceId, newOpId, newTaskId } from '../model/ids';
@@ -12,7 +12,7 @@ import { memoryDatabase, openTuDb, rowKey, type Snapshot, type TuDatabase, type 
 import { journalKey, LineJournal, type TuStorage } from './line-journal';
 import { DayMemoDrafts } from './day-memo-drafts';
 import { MemoryRows, reapplyPending, value } from './memory-store';
-import { enqueue, freshOps } from './outbox';
+import { enqueue, freshOps, holdRejected } from './outbox';
 import { acceptOpen, isSendStop, Sender, type TuTransport } from './sender';
 import { saveStatus } from './status';
 import { coordinate, type TabOptions } from './tabs';
@@ -138,7 +138,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
   };
   const show=(s:Snapshot,remote:boolean,owned?:ReadonlySet<string>)=>{
     if(closed)return;
-    const stateChanged=snapshot.meta.state!==s.meta.state;
+    const stateChanged=snapshot.meta.state!==s.meta.state || !equal(snapshot.meta.recordReceipts,s.meta.recordReceipts);
     snapshot=s;
     if(pending.size){
       const projection={...s,rows:new Map(s.rows),meta:{...s.meta}};
@@ -311,12 +311,13 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
       const lines:LocalText[]=[...journal.entries()].map(([id,e])=>({id:'journal:'+id,text:e.text}));
       for(const d of dayDrafts.all())lines.push({id:'memo:'+d.id,text:d.body});
       for(const q of [...snapshot.outbox.values(),...snapshot.held.values(),...pending.values()]){
+        if('recoveryNote' in q && q.recoveryNote!==undefined)lines.push({id:'undo:'+q.cmdId,text:q.recoveryNote});
         if('source' in q && q.source)lines.push({id:'journal:'+q.source.journalId,text:q.source.text});
         for(const op of q.ops){const text=opText(op);if(text!==undefined)lines.push({id:'op:'+op.opId,text});}
       }
       return lines;
     },
-    get deviceId(){return snapshot.meta.deviceId;},get readOnly(){return !writable();},
+    get deviceId(){return snapshot.meta.deviceId;},get durable(){return database.durable;},get readOnly(){return !writable();},
     getTask:memory.getTask,getTasks:memory.getTasks,getFolders:memory.getFolders,getDayRecords:memory.getDayRecords,
     getConflicts:memory.getConflicts,subscribe:memory.subscribe,subscribeTask:memory.subscribeTask,
     getHasUnsent:()=>unsent,getRepeats:memory.getRepeats,getOccurrences:memory.getOccurrences,getRecordNotes:memory.getRecordNotes,getDayMemos:memory.getDayMemos,getSettings:memory.getSettings,
@@ -351,15 +352,23 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
       await write('local',s=>{
         const old=s.held.get(cmdId);if(!old || old.source)return;
         // Previous-generation data remains copyable. Reusing an ID in a different generation may alter a different task.
-        if(old.previousEpoch || old.superseded?.length)throw new Error('superseded');
+        if(old.previousEpoch || old.superseded?.length || old.reason==='legacy-note')throw new Error('superseded');
         const ops=freshOps(activeHeldOps(old),now()).map(op=>{
+          if(op.kind==='note.put'||op.kind==='note.delete'){
+            const row=s.rows.get(rowKey('recordNote',noteKey(op.target,op.id,op.day)));
+            const confirmed=(row?.local ? row.local.server : row?.value) as RecordNote|null|undefined;
+            return {...op,expected:confirmed?.version??null};
+          }
           if(op.kind==='task.delete'||op.kind==='folder.set'||op.kind==='folder.delete'||isStage3(op) && 'base' in op)return {...op,base:s.meta.cursor};
           const row=value<TuTask>(s,'task',op.id);
           if(op.kind==='task.set' && row)return {...op,base:row.seq,value:groupValue(row,op.group)} as TuOp;
           if(op.kind==='record.put'){const rec=value<TuDayRecord>(s,'record',op.id+'|'+op.day);return {...op,base:Math.max(row?.seq??0,rec?.seq??0)};}
           return 'base' in op && row?{...op,base:row.seq}:op;
         });
-        s.held.delete(cmdId);applyLocal(s,ops,now(),false);enqueue(s,ops,now(),false);
+        s.held.delete(cmdId);
+        applyLocal(s,ops,now(),!old.undoContext && ops.some(op=>op.kind==='note.put'||op.kind==='note.delete'));
+        const q=enqueue(s,ops,now(),false);
+        if(old.trackReceipt)s.outbox.set(q.key,{...q,trackReceipt:true,undoContext:old.undoContext});
       });
       if(isSendStop(snapshot.meta.stop))await sender?.retry();
       else if(auto)sender?.schedule();
@@ -394,12 +403,37 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     restoreFolder:id=>commit([{...head(id),kind:'folder.restore'}]),
     resolveConflict:(id,choose,otherDevice)=>commit([{...head(id),kind:'conflict.resolve',choose,...(otherDevice?{otherDevice}:{}),
       ...(choose==='both' && memory.getConflicts().find(c=>c.id===id)?.grp!=='memo'?{copyId:newTaskId()}:{})}]),
+    async keepLegacyNote(op){
+      if(!database.durable)throw new Error('local-storage-unavailable');
+      await write('local',s=>{
+        if([...s.held.values()].some(h=>h.ops.some(saved=>saved.opId===op.opId)))return;
+        holdRejected(s,enqueue(s,[op],now(),false),'legacy-note',now());
+      });
+    },
+    async commitRecordCommands(commands){
+      if(!database.durable)throw new Error('local-storage-unavailable');
+      if(!writable())throw new Error('read-only');
+      const generation=snapshot.meta.generation;
+      const ids:string[]=[];
+      await write('local',s=>{
+        if(s.meta.generation!==generation || s.meta.state!=='moved')throw new Error('epoch-mismatch');
+        for(const ops of commands){
+          applyLocal(s,ops,now(),true);
+          const q=enqueue(s,ops,now(),false);
+          s.outbox.set(q.key,{...q,trackReceipt:true});
+          ids.push(q.cmdId);
+        }
+      });
+      syncAfterInput();
+      return ids;
+    },
+    getCommandReceipt:id=>snapshot.meta.recordReceipts?.[id] ?? (snapshot.held.has(id)?'rejected':undefined),
     commitOps:commit, canUndoCommand:target=>writable() && commandUndoIndex(snapshot,target)>=0,
     peekUndo:()=>{const last=writable()?snapshot.meta.undo.at(-1):undefined;return last?{ids:[...new Set(last.ops.map(op=>op.id))]}:null;},
-    async undo(target){
+    async undo(target,onQueued){
       if(!writable()){if(target)throw new Error('읽기 전용입니다.');return;}
       if(activeEdit){const e=journal.entries().get(activeEdit);if(e)await saveInput(activeEdit,e,editSession);}
-      let applied=false;
+      let queuedId:string|undefined;
       await write('local',s=>{
         let index=s.meta.undo.length-1;
         if(target && 'firstOpId' in target){
@@ -413,13 +447,17 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
             entry.ops[0].id===folderId && entry.ops[0].deleteBatch===deleteBatch);
         }
         const back=s.meta.undo[index];if(!back)return;
+        if(back.firstOpId && [...s.outbox.values()].some(q=>q.trackReceipt && q.undoContext?.firstOpId===back.firstOpId))return;
         const ops=freshOps(back.ops,now());
         applyLocal(s,ops,now(),false);
         const q=enqueue(s,ops,now(),false);
-        if(back.moves||back.move||back.progress||back.resolutions||back.s3)s.outbox.set(q.key,{...q,undoContext:{...back,ops:[]}});
-        s.meta.undo=s.meta.undo.filter((_,i)=>i!==index);applied=true;
+        if(onQueued || back.moves||back.move||back.progress||back.resolutions||back.s3)
+          s.outbox.set(q.key,{...q,undoContext:{...back,ops:[]},...(onQueued?{trackReceipt:true}:{})});
+        if(!onQueued)s.meta.undo=s.meta.undo.filter((_,i)=>i!==index);
+        queuedId=q.cmdId;
       });
-      if(target && !applied)throw new Error('이 작업은 되돌릴 수 없습니다.');
+      if(queuedId)onQueued?.(queuedId);
+      if(target && !queuedId)throw new Error('이 작업은 되돌릴 수 없습니다.');
       if(auto)sender?.schedule();
     },
     beginEdit(id){lastActivity=now();if(activeEdit===id)return;if(activeEdit)endEdit(activeEdit);

@@ -4,7 +4,7 @@ import { TU_BATCH_TARGET_BYTES, TU_REQUEST_MAX_BYTES } from '../model/limits';
 import type { TuBatch, TuCommand, TuOp, TuOpResult } from '../model/ops';
 import { type TuRepeat } from '../model/stage3';
 import { activeHeldOps } from '../model/store-port';
-import { gateRecordOpForSend, PROGRESS_NOTES_WRITE } from '../model/record-extra';
+import { gateRecordOpForSend, legacyRecordNote, PROGRESS_NOTES_WRITE } from '../model/record-extra';
 import { gateCommandOpsForSend, REPEAT_EXTRAS_WRITE } from '../model/task-extra';
 import { isTuOp } from '../model/wire';
 import { rowKey, type Held, type Queued, type Snapshot } from './idb';
@@ -136,7 +136,10 @@ export function resolveQueuedRepeatBases(s: Snapshot, now = Date.now()) {
   }
 }
 export function holdRejected(s:Snapshot, q:Queued, reason:string, now:number) {
-  let latest:Held = {cmdId:q.cmdId,key:q.key,ops:q.ops,reason,heldAt:now};
+  const previousNote = q.undoContext?.s3?.flatMap(effect => effect.effect.entries).find(entry => entry.kind === 'recordNote')?.before;
+  let latest:Held = {cmdId:q.cmdId,key:q.key,ops:q.ops,reason,heldAt:now,
+    ...(q.trackReceipt ? {trackReceipt:true,undoContext:q.undoContext} : {}),
+    ...(previousNote && 'fields' in previousNote ? {recoveryNote:previousNote.fields.note ?? ''} : {})};
   const edit = q.ops[0];
   if (q.ops.length === 1 && reason === 'missing' && edit?.kind === 'task.set' && edit.group === 'title') {
     // The title was queued while its create was in flight. Both now have a definitive rejection.
@@ -174,6 +177,11 @@ export function nextBatch(
   writeExtras = REPEAT_EXTRAS_WRITE,
   writeNotes = PROGRESS_NOTES_WRITE,
 ): TuBatch | null {
+  if (s.meta.batch?.commands.some(c => c.ops.some(op => legacyRecordNote(op) !== undefined))) {
+    for (const [key, q] of s.outbox) if (q.batchId === s.meta.batch.batchId)
+      s.outbox.set(key, { ...q, batchId: undefined });
+    s.meta.batch = null;
+  }
   if (s.meta.batch) {
     let changed = false;
     let droppedAny = false;
@@ -188,6 +196,10 @@ export function nextBatch(
       if (droppedAny || !nextCommands.length) {
         for (const [key, q] of s.outbox) {
           if (q.batchId !== s.meta.batch.batchId) continue;
+          if (!writeNotes && q.ops.some(op => op.kind.startsWith('note.'))) {
+            s.outbox.set(key, { ...q, batchId: undefined });
+            continue;
+          }
           const gated = gateOpsForSend(q.ops, writeExtras, writeNotes);
           if (!gated.length) s.outbox.delete(key);
           else s.outbox.set(key, { ...q, ops: gated, batchId: undefined });
@@ -222,6 +234,12 @@ export function nextBatch(
   const batchCreatedRepeats = new Set<string>();
   for (const q of [...s.outbox.values()].sort((a,b)=>a.key-b.key)) {
     if (commands.length >= 200) break;
+    if (q.ops.some(op => legacyRecordNote(op) !== undefined)) {
+      holdRejected(s, q, 'legacy-note', now);
+      continue;
+    }
+    // Leave the whole wire command intact until notes can be sent again.
+    if (!writeNotes && q.ops.some(op => op.kind.startsWith('note.'))) continue;
     let current = q;
     const unresolved = current.ops.filter(op => op.kind === 'repeat.split' && op.base === 0);
     if (unresolved.length) {

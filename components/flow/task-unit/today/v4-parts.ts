@@ -1,5 +1,6 @@
 // today-v4 (preview accounts only): the parts the today screen loads after the preview check, as one chunk (one entry in
 // the shared webpack runtime, which counts toward G-02). Imported dynamically only via v4Part (preview-context.ts).
+export { D4Snackbar } from './D4Snackbar';
 export { V4Days } from './V4Days';
 export { PhoneCalendarSheet } from './PhoneCalendarSheet';
 export { PcTimePanel } from './PcTimePanel';

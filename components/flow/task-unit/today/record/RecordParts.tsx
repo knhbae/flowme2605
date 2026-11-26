@@ -63,7 +63,7 @@ const round = (v: number) => Math.round(v * 10) / 10;
  * 진행률 reaching 100 asks "끝냄으로 할까요?" before ending; lowering a reached goal reopens it.
  */
 export function RecordSheet({ view, title, onSave, onTimer, onClose, history, stale = null, initialNote = '', writeNotes = PROGRESS_NOTES_WRITE, onFlushHide }: {
-  view: RecordView; title: string; onSave: (result: RecordResult, noteText?: string, meta?: RecordSheetSaveMeta) => void; onTimer?: () => void; onClose: () => void;
+  view: RecordView; title: string; onSave: (result: RecordResult, noteText?: string, meta?: RecordSheetSaveMeta) => void | Promise<void>; onTimer?: () => void; onClose: () => void;
   /** One line under the numbers, e.g. "어제 30%". */
   history?: string | null;
   /** 진행률 another device saved while this sheet was open: saving asks first (Codex int-g r2 P2). */
@@ -86,6 +86,16 @@ export function RecordSheet({ view, title, onSave, onTimer, onClose, history, st
   const initialNoteRef = useRef(initialNote);
   const composingRef = useRef(false);
   const savedRef = useRef(false);
+  const submitting = useRef(false);
+  const submit: typeof onSave = (result, text, meta) => {
+    if (submitting.current) return;
+    submitting.current = true;
+    savedRef.current = true;
+    void Promise.resolve(onSave(result, text, meta)).finally(() => {
+      submitting.current = false;
+      savedRef.current = false;
+    });
+  };
   const onFlushHideRef = useRef(onFlushHide);
   onFlushHideRef.current = onFlushHide;
 
@@ -120,16 +130,14 @@ export function RecordSheet({ view, title, onSave, onTimer, onClose, history, st
     if (sure) setAnswered(stale);
     setOverwrite(null);
     if (decision.action === 'ask-end-100') { setAsking(true); return; }
-    savedRef.current = true;
-    onSave(decision.result, decision.noteText, { noteOnly: decision.noteOnly });
+    submit(decision.result, decision.noteText, { noteOnly: decision.noteOnly });
   };
   // 100%가 됐어요 · 끝냄으로 할까요?: another device's value that came while it waited is asked first, as in 저장 (Codex
   // int-g r3 P2: 끝냄 wrote 100 over the 80 saved meanwhile).
   const confirm = (end: boolean) => {
     if (newer && stale !== 100) { setAsking(false); setDraft(100); setOverwrite({ part: false }); return; }
     if (!end) setAsking(false);
-    savedRef.current = true;
-    onSave(end ? { amount: 100, done: true, notice: '100% 끝냈어요' } : { amount: 100, done: false }, writeNotes ? noteRef.current : undefined, { noteOnly: false });
+    submit(end ? { amount: 100, done: true, notice: '100% 끝냈어요' } : { amount: 100, done: false }, writeNotes ? noteRef.current : undefined, { noteOnly: false });
   };
   const timerLabel = view.timerStartedAt != null ? (count && view.durationMin ? '■ 멈추고 1' + unit + ' 더하기' : '■ 멈추고 기록')
     : count && view.durationMin ? '▶ ' + view.durationMin + '분 타이머 (걸리는 시간)' : '▶ 시작 (앱을 닫아도 셈)';

@@ -181,9 +181,14 @@ export function buildOccurrenceEditOp(
   expectedBase?: number,
   writeExtras = REPEAT_EXTRAS_WRITE,
 ): Extract<TuOp, { kind: 'occ.put' }> {
-  const gatedPatch: OccPatch = writeExtras || !Object.hasOwn(patch, 'own_values')
+  let gatedPatch: OccPatch = writeExtras || !Object.hasOwn(patch, 'own_values')
     ? patch
     : (({ own_values: _omit, ...rest }) => rest)(patch);
+  // A pre-v2 editor may still supply the old field. Only independent note commands can write it.
+  if (Object.hasOwn(gatedPatch, 'rec_values')) {
+    const { rec_values, ...valuePatch } = gatedPatch as OccPatch & { rec_values?: unknown };
+    gatedPatch = valuePatch;
+  }
   if (
     gatedPatch.title_snapshot !== undefined &&
     (!gatedPatch.title_snapshot.trim() || /[\r\n]/.test(gatedPatch.title_snapshot) || clipTuText(gatedPatch.title_snapshot, TU_TITLE_LIMIT) !== gatedPatch.title_snapshot)
