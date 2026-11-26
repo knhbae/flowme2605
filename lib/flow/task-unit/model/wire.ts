@@ -1,4 +1,4 @@
-import { isExtraValues } from './task-extra';
+import { isExtraValues, isOccurrenceOwnValues, isRepeatOwnValues } from './task-extra';
 import { isAmount, isAmountDelta, isGoal } from './goal';
 import { isTuDate, weekday } from '../compute/dates';
 import { TU_GROUP_FIELDS } from './groups';
@@ -117,7 +117,8 @@ const ends:Check=v=>fields(v,{kind:oneOf('none')}) || fields(v,{kind:oneOf('unti
 const repeatRequired={title:title(TU_TITLE_LIMIT,1),start_date:isTuDate,rule,ends};
 const repeatOptional={memo:nullable(str(TU_MEMO_LIMIT)),folder_id:nullable(id),time:nullable(time),checklist,notify_off:bool};
 // 기록 종류 v3: optional on drafts and on rows (rows written before have no goal).
-const repeatGoal={goal:nullable(isGoal)};
+// Repeat extras (20261126): optional own_values validated by the same EXTRA_KEYS registry as tasks.
+const repeatGoal={goal:nullable(isGoal),own_values:isRepeatOwnValues};
 const repeatDraft:Check=v=>fields(v,repeatRequired,{...repeatOptional,...repeatGoal}) && ((v.ends as Dict).kind!=='until' || String((v.ends as Dict).date)>=String(v.start_date));
 const occurrenceFields={status:oneOf('open','done','skipped','detached'),percent,time:nullable(time),title_snapshot:title(TU_TITLE_LIMIT,1),
   done_on:date,done_item_ids:(x:unknown)=>Array.isArray(x)&&x.length<=500&&x.every(id)&&unique(x),detached_task_id:nullable(id),memo:nullable(str(TU_MEMO_LIMIT))};
@@ -139,7 +140,8 @@ export function isTuOp(x: unknown): x is TuOp {
     case 'repeat.restore':case 'memo.restore':case 'trash.purge':return fields(x,opHead);
     case 'occ.put':{
       // 기록 종류 v3: add (+1, a stopped timer) may come with an empty value; amount (set) and add (+) never together.
-      const valueShape={...occurrenceFields,...progressFields,item:(v:unknown)=>fields(v,{id,done:bool})};
+      // Repeat extras (20261126): optional own_values override stored in occurrence.ext.own_values, same EXTRA_KEYS registry.
+      const valueShape={...occurrenceFields,...progressFields,item:(v:unknown)=>fields(v,{id,done:bool}),own_values:isOccurrenceOwnValues};
       return fields(x,{...opHead,base:nat,day:isTuDate,value:v=>fields(v,{},valueShape)},{add:isAmountDelta,startedFrom:nullable(stamp)}) &&
         (Object.keys(x.value as object).length>0||Object.hasOwn(x,'add')) && !(Object.hasOwn(x.value as object,'amount')&&Object.hasOwn(x,'add')) &&
         !(Object.hasOwn(x,'startedFrom')&&!Object.hasOwn(x.value as object,'started_at')) &&

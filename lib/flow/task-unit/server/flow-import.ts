@@ -31,7 +31,7 @@ function repeatRow(p:Plan,flow:FlowPublic,step:FlowStep,folderId:string,anchor:s
   const rule=step.repeat!,{start,ends}=series(flow,step,rule.rule,anchor,date,moved);
   const seq=++p.to;
   return {id:'repeat-'+randomUUID(),folder_id:folderId,title:step.title,memo:step.description||null,time:step.time,checklist:step.subchecks,rule:rule.rule,start_date:start,
-    ends,stopped_on:null,prev_repeat_id:null,notify_off:false,...(step.goal?{goal:{target:step.goal.target,unit:step.goal.unit}}:{}),
+    ends,stopped_on:null,prev_repeat_id:null,notify_off:false,...(step.goal?{goal:{target:step.goal.target,unit:step.goal.unit}}:{}),own_values:{},
     origin,ext:{},groups:{definition:mark(seq,stamp)},seq,created_at:stamp,updated_at:stamp,deleted_at:null,delete_batch:null};
 }
 export function createImport(s:Snapshot,p:Plan,flow:FlowPublic,r:Take,stamp:string){

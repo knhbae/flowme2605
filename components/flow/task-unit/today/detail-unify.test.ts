@@ -486,14 +486,15 @@ test('2. 반복 회차 칸(체크·오늘 진행 기록·하위 체크)은 occ.p
   });
 });
 
-test('3. (b) 서버/DB 변경 필요한 칸(반복의 장소·비용·준비물·걸리는 시간): 비활성 안내 또는 미표시, wire 무결성 유지', () => {
+test('3. 반복 추가 값(장소·비용·준비물·걸리는 시간): 활성 편집 가능, 아직 지원하지 않아요 제거, resolver 반영, repeat.split에 own_values 포함', async () => {
   const folder = mkFolder('folder-00000000-0000-4000-8000-000000000001', '건강');
   const task = mkTask('task-00000000-0000-4000-8000-000000000001', '운동', {
     folder_id: folder.id,
     own_values: { place: '헬스장', cost: '1만원' },
   });
-  const repeat = mkRepeat();
-  const store = makeMockStore({ tasks: [task], repeats: [repeat], folders: [folder] });
+  const repeat = mkRepeat({ own_values: { place: '헬스장', cost: '1만원' } });
+  const occWithOverride = mkOcc(repeat, { ext: { own_values: { place: '한강 공원' } } });
+  const store = makeMockStore({ tasks: [task], repeats: [repeat], occurrences: [occWithOverride], folders: [folder] });
 
   const normalHtml = renderToStaticMarkup(
     React.createElement(PreviewContext.Provider, { value: true },
@@ -524,13 +525,47 @@ test('3. (b) 서버/DB 변경 필요한 칸(반복의 장소·비용·준비물�
   assert.ok(normalHtml.includes('data-v4-extra="비용"') && normalHtml.includes('1만원'));
   assert.ok(normalHtml.includes('+ 준비물') && normalHtml.includes('+ 걸리는 시간'));
 
-  // Repeat task shows 장소 disabled with a short note (no clickable button / input) and omits 비용·준비물·걸리는 시간
-  assert.ok(repeatHtml.includes('data-v4-unsupported="place"'));
-  assert.ok(repeatHtml.includes('aria-disabled="true"'));
-  assert.ok(repeatHtml.includes('반복 할 일은 아직 지원하지 않아요'));
-  assert.ok(!repeatHtml.includes('data-v4-extra="장소"'), '장소 is not an editable button on repeat');
-  assert.ok(!repeatHtml.includes('data-v4-addf='), 'normal-only extra chips (비용/준비물/걸리는 시간) are absent on repeat');
-  assert.ok(!repeatHtml.includes('+ 비용') && !repeatHtml.includes('+ 준비물') && !repeatHtml.includes('+ 걸리는 시간'));
+  // Repeat task now enables 장소·비용·준비물·걸리는 시간, removes the unsupported note, and resolves occurrence override
+  assert.ok(!repeatHtml.includes('data-v4-unsupported="place"'));
+  assert.ok(!repeatHtml.includes('아직 지원하지 않아요'));
+  assert.ok(repeatHtml.includes('data-v4-extra="장소"') && repeatHtml.includes('한강 공원'), 'resolver applies occurrence override over template');
+  assert.ok(repeatHtml.includes('data-v4-extra="비용"') && repeatHtml.includes('1만원'), 'non-overridden key falls back to repeat template');
+  assert.ok(repeatHtml.includes('data-v4-addf=""') && repeatHtml.includes('+ 준비물') && repeatHtml.includes('+ 걸리는 시간'));
+
+  // Clicking 저장 on repeat detail builds repeat.split with own_values and base
+  const prevWin = (globalThis as { window?: unknown }).window;
+  const prevCE = (globalThis as { CustomEvent?: unknown }).CustomEvent;
+  (globalThis as { CustomEvent?: unknown }).CustomEvent = class { constructor(public type: string, public init?: unknown) {} };
+  (globalThis as { window?: unknown }).window = { dispatchEvent: () => {}, addEventListener: () => {}, removeEventListener: () => {} };
+  try {
+    const plainStore = makeMockStore({
+      repeats: [mkRepeat({ own_values: { place: '강남 헬스장', duration: '1시간' } })],
+      folders: [folder],
+    });
+    const tree = renderTree(TaskDetail, {
+      kind: 'repeat',
+      store: plainStore,
+      repeatId: repeat.id,
+      day: TODAY,
+      today: TODAY,
+      backLabel: '오늘',
+      close: () => {},
+    });
+    const saveBtn = findElements(tree, el => el.type === 'button' && 'data-v4-repeat-save' in el.props)[0];
+    assert.ok(saveBtn);
+    await (saveBtn.props.onClick as () => Promise<void>)();
+    assert.equal(plainStore.committed.length, 1);
+    const split = plainStore.committed[0][0];
+    assert.equal(split.kind, 'repeat.split');
+    assert.equal(split.kind === 'repeat.split' ? split.base : -1, repeat.seq);
+    assert.deepEqual(split.kind === 'repeat.split' ? split.row.own_values : null, { place: '강남 헬스장', duration: '1시간' });
+    assert.equal(isTuOp(split), true);
+  } finally {
+    if (prevWin === undefined) delete (globalThis as { window?: unknown }).window;
+    else (globalThis as { window?: unknown }).window = prevWin;
+    if (prevCE === undefined) delete (globalThis as { CustomEvent?: unknown }).CustomEvent;
+    else (globalThis as { CustomEvent?: unknown }).CustomEvent = prevCE;
+  }
 });
 
 test('4. 비미리보기(non-preview) 계정은 기존 화면과 동작을 그대로 유지한다', () => {

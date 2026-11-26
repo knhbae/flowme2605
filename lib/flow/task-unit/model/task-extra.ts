@@ -1,43 +1,166 @@
-// A task's own extra values (장소 · 비용 · 준비물 · 걸리는 시간), stored in tu_tasks_v1.own_values through the task.set
-// group "extra". Free text, each up to TU_EXTRA_LIMIT characters; an empty value removes the key.
-// 기록 종류 v3 (11/24): the same object also holds the task's goal, `goal: {target, unit}` (model/goal.ts). Changing a text
-// value keeps the goal and changing the goal keeps the texts, so both always travel as one whole own_values.
+// Shared extra values registry (장소 · 비용 · 준비물 · 걸리는 시간) for BOTH normal tasks (tu_tasks_v1.own_values)
+// and repeats (tu_repeats_v1.own_values + optional occurrence override in tu_occurrences_v1.ext.own_values).
+// Adding a future extra field is a one-line addition to EXTRA_KEYS (and the matching row in SQL tu_own_values_valid_v1).
+// 기록 종류 v3 (11/24): normal tasks also store `goal: {target, unit}` inside own_values (repeats use tu_repeats_v1.goal).
 import { isGoal, type TuGoal } from './goal';
+
+export type ExtraFieldSpec = {
+  /** Korean UI label shown in TaskDetail (normal & repeat). */
+  label: string;
+  /** Value kind; currently 'text' (Unicode code point length between min and max). */
+  type: 'text';
+  /** Minimum Unicode code points (matches SQL char_length). */
+  min: number;
+  /** Maximum Unicode code points (matches SQL char_length). */
+  max: number;
+  /** Detail placement: 'where' (always shown under 어디) or 'more' (shown when set, else "+ label" chip). */
+  section?: 'where' | 'more';
+};
+
+/**
+ * Single shared key registry for task & repeat own_values extras.
+ * Adding a new key here automatically enables validation (tasks, repeats, occurrence overrides),
+ * reading/resolving, and detail UI rows/chips for both tasks and repeats.
+ */
+export const EXTRA_KEYS: Record<'place' | 'cost' | 'supplies' | 'duration', ExtraFieldSpec> & Record<string, ExtraFieldSpec> = {
+  place: { label: '장소', type: 'text', min: 1, max: 500, section: 'where' },
+  cost: { label: '비용', type: 'text', min: 1, max: 500, section: 'more' },
+  supplies: { label: '준비물', type: 'text', min: 1, max: 500, section: 'more' },
+  duration: { label: '걸리는 시간', type: 'text', min: 1, max: 500, section: 'more' },
+};
 
 export const TU_EXTRA_KEYS = ['place', 'cost', 'supplies', 'duration'] as const;
 export type TuExtraKey = typeof TU_EXTRA_KEYS[number];
-export type TuExtraValues = Partial<Record<TuExtraKey, string>> & { goal?: TuGoal };
+export type TuExtraTextValues = Record<string, string>;
+export type TuExtraValues = Partial<Record<TuExtraKey, string>> & { goal?: TuGoal; [key: string]: string | TuGoal | undefined };
 export const TU_EXTRA_LIMIT = 500;
-export const TU_EXTRA_LABELS: Record<TuExtraKey, string> = { place: '장소', cost: '비용', supplies: '준비물', duration: '걸리는 시간' };
+export const TU_EXTRA_LABELS: Record<TuExtraKey, string> = {
+  place: EXTRA_KEYS.place.label,
+  cost: EXTRA_KEYS.cost.label,
+  supplies: EXTRA_KEYS.supplies.label,
+  duration: EXTRA_KEYS.duration.label,
+};
+
+export function extraKeys(): string[] {
+  return Object.keys(EXTRA_KEYS);
+}
+export function extraKeysBySection(section: 'where' | 'more'): string[] {
+  return Object.entries(EXTRA_KEYS)
+    .filter(([, spec]) => (spec.section ?? 'more') === section)
+    .map(([key]) => key);
+}
+export function extraLabel(key: string): string {
+  return EXTRA_KEYS[key]?.label ?? key;
+}
+export function extraLimit(key: string): number {
+  return EXTRA_KEYS[key]?.max ?? TU_EXTRA_LIMIT;
+}
 
 const bad = /[\0\uD800-\uDFFF]/u;
-/** The shape the client, the local server and the SQL function all accept: null, or an object of known keys (text, or the goal). */
-export function isExtraValues(x: unknown): x is TuExtraValues | null {
-  if (x === null) return true;
-  if (typeof x !== 'object' || Array.isArray(x)) return false;
-  return Object.entries(x as Record<string, unknown>).every(([k, v]) => k === 'goal' ? isGoal(v) : (TU_EXTRA_KEYS as readonly string[]).includes(k)
-    && typeof v === 'string' && v.length > 0 && v.length <= TU_EXTRA_LIMIT && !bad.test(v));
+function validExtraFieldValue(v: unknown, spec: ExtraFieldSpec): boolean {
+  if (spec.type === 'text') {
+    if (typeof v !== 'string' || bad.test(v) || v.length > spec.max * 2) return false;
+    const len = [...v].length;
+    return len >= spec.min && len <= spec.max;
+  }
+  return false;
 }
-/** What a row holds today (own_values was unused before; anything unknown is ignored when reading). */
+
+/**
+ * Shared own_values validator (mirrors SQL flowme_private.tu_own_values_valid_v1).
+ * - Tasks: `allowGoal: true`, `allowNull: true` (`isExtraValues`).
+ * - Repeats & occurrence overrides: `allowGoal: false` (`isRepeatOwnValues` / `isOccurrenceOwnValues`).
+ */
+export function isValidOwnValues(x: unknown, options: { allowGoal: boolean; allowNull?: boolean }): boolean {
+  if (x === null) return Boolean(options.allowNull);
+  if (typeof x !== 'object' || Array.isArray(x)) return false;
+  const proto = Object.getPrototypeOf(x);
+  if (proto !== Object.prototype && proto !== null) return false;
+  return Object.entries(x as Record<string, unknown>).every(([k, v]) => {
+    if (k === 'goal') return options.allowGoal && isGoal(v);
+    if (!Object.hasOwn(EXTRA_KEYS, k)) return false;
+    return validExtraFieldValue(v, EXTRA_KEYS[k]);
+  });
+}
+
+/** The shape accepted for task own_values (task.set group 'extra'): null or object of EXTRA_KEYS (+ goal). */
+export function isExtraValues(x: unknown): x is TuExtraValues | null {
+  return isValidOwnValues(x, { allowGoal: true, allowNull: true });
+}
+
+/** The shape accepted for repeat own_values (repeat.put / repeat.split): non-null object of EXTRA_KEYS (no goal). */
+export function isRepeatOwnValues(x: unknown): x is TuExtraTextValues {
+  return isValidOwnValues(x, { allowGoal: false, allowNull: false });
+}
+
+/** The shape accepted for occurrence own_values override (occ.put value.own_values): null or object of EXTRA_KEYS (no goal). */
+export function isOccurrenceOwnValues(x: unknown): x is TuExtraTextValues | null {
+  return isValidOwnValues(x, { allowGoal: false, allowNull: true });
+}
+
+/** Reads only registered text extra fields (ignoring unknown/empty values and goal). */
+export function readExtraTexts(own: unknown): TuExtraTextValues {
+  if (!own || typeof own !== 'object' || Array.isArray(own)) return {};
+  const out: TuExtraTextValues = {};
+  for (const [k, spec] of Object.entries(EXTRA_KEYS)) {
+    const v = (own as Record<string, unknown>)[k];
+    if (validExtraFieldValue(v, spec)) out[k] = v as string;
+  }
+  return out;
+}
+
+/** What a task row holds today (own_values extras + optional goal; anything unknown is ignored when reading). */
 export function readExtra(own: unknown): TuExtraValues {
   if (!own || typeof own !== 'object' || Array.isArray(own)) return {};
-  const out: TuExtraValues = {};
-  for (const k of TU_EXTRA_KEYS) { const v = (own as Record<string, unknown>)[k]; if (typeof v === 'string' && v) out[k] = v; }
+  const out: TuExtraValues = readExtraTexts(own);
   const goal = (own as Record<string, unknown>).goal;
   if (isGoal(goal)) out.goal = goal;
   return out;
 }
+
+/**
+ * Single resolver for reading a repeat's effective extra values (detail view, time grid duration, detach, etc.).
+ * Occurrence override (`occurrence.ext.own_values`) wins per key when present; otherwise falls back to `repeat.own_values`.
+ */
+export function resolveRepeatExtras(
+  repeat: { own_values?: unknown } | null | undefined,
+  occurrence?: { ext?: { own_values?: unknown } | null } | null,
+): TuExtraTextValues {
+  const base = readExtraTexts(repeat?.own_values);
+  const override = readExtraTexts(occurrence?.ext?.own_values);
+  return { ...base, ...override };
+}
+
 /** The task's goal, or null (a plain check task). */
 export function readGoal(own: unknown): TuGoal | null {
   return readExtra(own).goal ?? null;
 }
-/** The whole new value for one change: trimmed, an empty text removes the key, nothing left is null. */
-export function nextExtra(own: unknown, key: TuExtraKey, text: string): TuExtraValues | null {
+
+function cleanExtraText(key: string, text: string): string {
+  const max = extraLimit(key);
+  const collapsed = text.replace(/[\r\n]+/g, ' ').replace(/\0/g, '').trim();
+  const chars = [...collapsed];
+  return chars.length > max ? chars.slice(0, max).join('') : collapsed;
+}
+
+/** Updates one registered extra key on a text-only extras object (used by repeats); empty text removes the key. */
+export function nextExtraTexts(own: unknown, key: string, text: string): TuExtraTextValues {
+  const next = { ...readExtraTexts(own) };
+  if (!Object.hasOwn(EXTRA_KEYS, key)) return next;
+  const clean = cleanExtraText(key, text);
+  if (clean) next[key] = clean; else delete next[key];
+  return next;
+}
+
+/** The whole new value for one task change: trimmed, an empty text removes the key, nothing left is null. */
+export function nextExtra(own: unknown, key: string, text: string): TuExtraValues | null {
   const next = { ...readExtra(own) };
-  const clean = text.replace(/[\r\n]+/g, ' ').trim().slice(0, TU_EXTRA_LIMIT);
+  if (!Object.hasOwn(EXTRA_KEYS, key)) return Object.keys(next).length ? next : null;
+  const clean = cleanExtraText(key, text);
   if (clean) next[key] = clean; else delete next[key];
   return Object.keys(next).length ? next : null;
 }
+
 /** The whole new own_values with this goal (null removes it), the texts kept. Send as task.set group 'extra'. */
 export function nextGoal(own: unknown, goal: TuGoal | null): TuExtraValues | null {
   const next = { ...readExtra(own) };

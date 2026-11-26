@@ -71,7 +71,7 @@ export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisi
   const folderOk=(id:string|null|undefined)=>!id||ctx.getFolder?.(id)?.deleted_at===null;
   const guarded=(row:TuRepeat|TuDayMemo)=>'base' in op && row.seq>op.base && row.groups.change?.d!==mark.d;
   const makeRepeat=(id:string,r:TuRepeatDraft,prev:string|null):TuRepeat=>({...entity,id,folder_id:null,memo:null,time:null,notify_off:false,checklist:[],
-    ...r,prev_repeat_id:prev,stopped_on:null});
+    ...r,own_values:r.own_values?{...r.own_values}:{},prev_repeat_id:prev,stopped_on:null});
   if(op.kind==='trash.purge')return op.id==='account'?{result:'applied'}:reject('id');
   if(op.kind==='stage3.undo'){
     const saved=ctx.getS3Effect?.(op.undoOf);
@@ -147,7 +147,8 @@ export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisi
     const key=occurrenceKey(op.id,op.day),prev=get?.('occurrence',key);
     if(!old && !prev)return reject('missing');
     if((!prev || prev.deleted_at) && !scheduled(op.day))return reject('date');
-    const {item,...patch}=op.value;
+    const {item,own_values:occOwnValues,...patch}=op.value;
+    const hasOwnValues=Object.hasOwn(op.value,'own_values');
     if(prev?.status==='detached' && !prev.deleted_at && patch.detached_task_id && prev.detached_task_id!==patch.detached_task_id)return reject('exists');
     if(old && (item && !old.checklist.some(i=>i.id===item.id) || patch.done_item_ids?.some(id=>!old.checklist.some(i=>i.id===id))))return reject('shape');
     const existing=prev?.deleted_at?undefined:prev;
@@ -173,12 +174,17 @@ export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisi
     if(existing && recordVersion(existing)>op.base && existing.device_id!==mark.d && !item && existing.at_ms>mark.t){
       if(additive){delete patch.status;delete patch.percent;delete patch.done_on;delete patch.done_kind;}
       else if(!writingText.length)return {result:'kept-other'};
-      else if(Object.keys(patch).length>writingText.length)return reject('exists');
+      else if(Object.keys(patch).length+Number(hasOwnValues)>writingText.length)return reject('exists');
     }
     const row:TuOccurrence={...created,repeat_id:op.id,day:op.day,status:'open',percent:0,time:old?.time??null,title_snapshot:old?.title??'',
       done_on:null,done_item_ids:[],detached_task_id:null,memo:old?.memo??null,ext:{},...(prev?.deleted_at?{}:prev),...patch,
       at_ms:mark.t,device_id:mark.d,...update,deleted_at:null};
-    row.ext={...withoutVersion(row.ext),textMarks};
+    const nextExt:TuJsonObject={...withoutVersion(row.ext),textMarks};
+    if(hasOwnValues){
+      if(occOwnValues && Object.keys(occOwnValues).length>0)nextExt.own_values={...occOwnValues};
+      else delete nextExt.own_values;
+    }
+    row.ext=nextExt;
     // A timer alone never changes how a round ended or its percent (Codex r5b, 총괄 11/25); a number or an ending does.
     const goal=old?.goal??null,progress=op.add!==undefined||['amount','done_kind'].some(k=>Object.hasOwn(patch,k));
     const stops=!!op.startedFrom && patch.started_at===null;

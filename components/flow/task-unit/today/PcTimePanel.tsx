@@ -340,7 +340,7 @@ export function PcTimePanel({
         day: occ.day,
         startMin,
         title: occ.title.trim() || '제목 없음',
-        durationInfo: readRepeatDuration(occ.repeat.goal, occ.repeat.memo),
+        durationInfo: readRepeatDuration(occ.repeat.goal, occ.repeat.memo, occ.repeat, occ.occurrence),
         done: occ.status === 'done',
       });
     }

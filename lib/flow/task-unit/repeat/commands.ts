@@ -7,7 +7,7 @@ import type { TuOp } from '../model/ops';
 import type { TuConsumedInput, TuPlace, TuStore } from '../model/store-port';
 import type { TuOccurrence,TuRepeat,TuRepeatDraft,TuRepeatEnd,TuRepeatRule,TuWhen } from '../model/types';
 import { compareOrder,keyBetween,rekey } from '../model/sort-key';
-import { nextGoal, readGoal } from '../model/task-extra';
+import { isRepeatOwnValues, readExtraTexts, readGoal, resolveRepeatExtras } from '../model/task-extra';
 import { PROGRESS_STAGE } from '../model/progress-stage';
 import { occurrenceCountThrough, periodOnlyStart, repeatUnit } from './engine';
 
@@ -20,13 +20,17 @@ export function validateRepeatDraft(draft:TuRepeatDraft){
     throw new RangeError('하위 할 일 제목은 한 줄에 2,000자까지 적을 수 있습니다.');
   if(draft.ends.kind==='count' && (!Number.isSafeInteger(draft.ends.count)||draft.ends.count<1||draft.ends.count>1000000))
     throw new RangeError('반복 횟수는 1번에서 1,000,000번까지 정할 수 있습니다.');
+  if(draft.own_values!==undefined && !isRepeatOwnValues(draft.own_values))
+    throw new RangeError('추가 항목 값을 확인해 주세요.');
 }
 const head=(id:string)=>({id,opId:newOpId(),at:Date.now()});
 export const occurrenceOf=(store:TuStore,id:string,day:string)=>store.getOccurrences().find(o=>o.repeat_id===id && o.day===day && !o.deleted_at);
-/** 기록 종류 v3 (Codex int-g P1): an edit (이번부터 바꾸기) keeps the repeat's goal; a repeat without one sends none. */
+/** 기록 종류 v3 (Codex int-g P1) + repeat extras: an edit (이번부터 바꾸기) keeps the repeat's goal and own_values; empty sends none. */
 export function getDraft(repeat:TuRepeat):TuRepeatDraft{
+  const extras=readExtraTexts(repeat.own_values);
   return {title:repeat.title,folder_id:repeat.folder_id,memo:repeat.memo,time:repeat.time,checklist:repeat.checklist.map(c=>({...c})),
-    rule:repeat.rule,start_date:repeat.start_date,ends:repeat.ends,notify_off:repeat.notify_off,...(repeat.goal?{goal:{...repeat.goal}}:{})};
+    rule:repeat.rule,start_date:repeat.start_date,ends:repeat.ends,notify_off:repeat.notify_off,...(repeat.goal?{goal:{...repeat.goal}}:{}),
+    ...(Object.keys(extras).length?{own_values:extras}:{})};
 }
 export function remainingEnd(repeat:TuRepeat,day:string):TuRepeatEnd{
   if(repeat.ends.kind!=='count')return repeat.ends;
@@ -41,9 +45,11 @@ export function draftFromLine(store:TuStore,id:string,title:string,place:TuPlace
   // 기록 종류 v3 (Codex int-g P1): a task that becomes a repeat keeps its goal (하루 8잔 → 날마다 8잔). Not in the reading
   // app (PROGRESS_STAGE 1): it puts no new value on a new row; the goal stays on the task it deletes (undo brings it back).
   const goal=PROGRESS_STAGE>=2?readGoal(row?.own_values):null;
+  const extras=readExtraTexts(row?.own_values);
   return {title,folder_id:place.folder_id,time:place.do_time??null,memo:row?.memo??null,
     checklist:children.map(t=>({id:t.id,title:t.title})),rule:{freq:'daily'},ends:{kind:'none'},
-    start_date:start,notify_off:row?.notify_off??false,...(goal?{goal}:{})};
+    start_date:start,notify_off:row?.notify_off??false,...(goal?{goal}:{}),
+    ...(Object.keys(extras).length?{own_values:extras}:{})};
 }
 export function createFromLine(store:TuStore,id:string,draft:TuRepeatDraft,input?:TuConsumedInput){
   validateRepeatDraft(draft);
@@ -84,7 +90,9 @@ export function detachOps(store:TuStore,repeat:TuRepeat,day:string,when:TuWhen,o
   // ended, a running timer), as that task's record on the round's day (today at the latest: records are kept up to today).
   // Not in the reading app (PROGRESS_STAGE 1, Codex reader HOLD): only the percent as before; the numbers stay on the round.
   const goal=PROGRESS_STAGE>=2?repeat.goal??null:null;
-  if(goal)ops.push({...head(id),kind:'task.set',group:'extra',base:0,value:{own_values:nextGoal(null,goal)}});
+  const extras=resolveRepeatExtras(repeat,occurrence);
+  const ownValues={...extras,...(goal?{goal}:{})};
+  if(Object.keys(ownValues).length)ops.push({...head(id),kind:'task.set',group:'extra',base:0,value:{own_values:ownValues}});
   if(goal && occurrence && (occurrence.amount!=null || occurrence.started_at || occurrence.done_kind)){
     const today=localToday(),end=occurrence.status==='done'?(occurrence.done_kind==='partial'?'partial' as const:'full' as const):undefined;
     ops.push({...head(id),kind:'record.put',base:0,day:day<=today?day:today,percent:occurrence.percent,

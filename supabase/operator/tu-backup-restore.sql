@@ -21,15 +21,15 @@ declare
     ["tu_flows_v1","id source_folder_id current_version_id archived derived_from seq created_at updated_at"],
     ["tu_flow_versions_v1","id flow_id number status title summary anchor steps source author_label ext seq created_at published_at"]
   ]';
-  -- 기록 종류 v3 (20261124140000): nullable columns a table may or may not have. A backup made before that migration has
-  -- none of these keys and restores them as null; one made after it restores them wherever the columns exist (also after
-  -- its rollback, which keeps the columns). The manifest above stays the columns every installation has.
-  added constant jsonb:='{"tu_day_records_v1":["amount","started_at","done_kind"],"tu_occurrences_v1":["amount","started_at","done_kind"],"tu_repeats_v1":["goal"]}';
+  -- 기록 종류 v3 (20261124140000) + repeat extras (20261126160000): columns a table may or may not have. A backup made before
+  -- those migrations has none of these keys and restores them as null (or '{}' for tu_repeats_v1.own_values); one made after
+  -- restores them wherever the columns exist (also after rollback, which keeps the columns). The manifest stays universal.
+  added constant jsonb:='{"tu_day_records_v1":["amount","started_at","done_kind"],"tu_occurrences_v1":["amount","started_at","done_kind"],"tu_repeats_v1":["goal","own_values"]}';
   flow_tables constant text[]:=array['tu_flows_v1','tu_flow_versions_v1'];
   wire_format text:=doc->>'format'; owner_ref text:=doc->>'ownerRef';
   has_heads boolean:=to_regclass('flowme_private.tu_flows_v1') is not null;
   has_versions boolean:=to_regclass('flowme_private.tu_flow_versions_v1') is not null;
-  table_names text[]; spec jsonb; target text; fields text[]; actual_fields text[]; key_fields text[]; columns_sql text;
+  table_names text[]; spec jsonb; target text; fields text[]; actual_fields text[]; key_fields text[]; columns_sql text; select_sql text;
   rows_in jsonb; actual jsonb; populated boolean; inserted bigint; optional_fields text[]; present_fields text[];
   added_table text; plain_doc jsonb; plain_actual jsonb;
 begin
@@ -83,11 +83,13 @@ begin
           else jsonb_typeof(item->key_name) is distinct from 'string' or nullif(item->>key_name,'') is null end))
       then raise exception 'restore-invalid-rows';end if;
     if jsonb_array_length(rows_in)=0 then continue;end if;
-    -- Added columns a row leaves out are restored as null (jsonb_populate_recordset), which is what they held before.
-    select string_agg(format('%I',name),',' order by ord) into columns_sql from unnest(fields||present_fields) with ordinality c(name,ord);
+    -- Added columns a row leaves out are restored as null (or '{}' for tu_repeats_v1.own_values), which is what they held before.
+    select string_agg(format('%I',name),',' order by ord),
+      string_agg(case when target='tu_repeats_v1' and name='own_values' then format('coalesce(%I,''{}''::jsonb)',name) else format('%I',name) end,',' order by ord)
+      into columns_sql,select_sql from unnest(fields||present_fields) with ordinality c(name,ord);
     -- Only identifiers from the fixed manifest enter the statement. The backup supplies bound JSON values.
-    execute format('insert into flowme_private.%1$I(owner_id,%2$s) select $1,%2$s from jsonb_populate_recordset(null::flowme_private.%1$I,$2)',
-      target,columns_sql) using actor,replace(rows_in::text,owner_ref,actor::text)::jsonb;
+    execute format('insert into flowme_private.%1$I(owner_id,%2$s) select $1,%3$s from jsonb_populate_recordset(null::flowme_private.%1$I,$2)',
+      target,columns_sql,select_sql) using actor,replace(rows_in::text,owner_ref,actor::text)::jsonb;
     get diagnostics inserted=row_count;
     if inserted<>jsonb_array_length(rows_in) then raise exception 'restore-count-mismatch';end if;
   end loop;
