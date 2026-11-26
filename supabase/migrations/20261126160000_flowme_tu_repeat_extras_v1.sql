@@ -7,9 +7,11 @@
 -- authenticated, service_role). Existing task behaviour is byte-identical in result.
 --   tu_repeats_v1                  own_values jsonb not null default '{}' (checked by tu_own_values_valid_v1 when written)
 --   tu_occurrences_v1.ext          may hold own_values overrides (schema only; validated by tu_own_values_valid_v1)
--- Functions replaced (all based on 20261124140000_flowme_tu_progress_v1):
+-- Functions replaced (10 based on 20261124140000_flowme_tu_progress_v1 + tu_migration_fill_v1 from 20261118144806):
+--   tu_goal_valid_v1               rejects leading/trailing Unicode whitespace (e.g. NBSP U+00A0) matching JS String.trim()
 --   tu_value_internal_v1           task extra group delegates own_values validation to tu_own_values_valid_v1(val, true)
---   tu_dispatch_stage3             repeat_defaults sets own_values '{}'; occ.put accepts & validates optional own_values in ext
+--   tu_dispatch_stage3             repeat_defaults sets own_values '{}'; repeat.split inherits old.own_values when omitted;
+--                                  occ.put validates ext.own_values and guards concurrent edits via ext.textMarks.own_values
 --   tu_repeat_valid_stage3         accepts optional own_values validated by tu_own_values_valid_v1(val, false)
 --   tu_write_stage3                writes tu_repeats_v1.own_values (defaults absent/null to '{}')
 --   tu_backup_document_v1          backs up tu_repeats_v1.own_values (quieted when '{}')
@@ -17,29 +19,34 @@
 --   tu_page_internal_v1            sends tu_repeats_v1.own_values only when non-empty (older app shape compatibility)
 --   tu_migration_rows_v1           same for migration rows
 --   tu_flow_read_v1                same for Flow snapshot
+--   tu_migration_fill_v1           coalesces absent/null own_values to '{}' when migrating legacy repeats
 -- New helpers (no grants):
 --   tu_own_values_valid_v1(jsonb, boolean)   single key registry validator shared by tasks, repeats, and occurrence overrides
 --   tu_quiet_repeat_extras_v1(jsonb)         omits own_values key on wire/backup when empty '{}'
+-- Rollout note (same as 20261124140000): apps before 20261126160000 reject repeat rows with non-empty own_values on pull,
+-- so deploy the app that reads own_values in wire.ts before enabling writes of non-empty repeat own_values.
 -- Rollback: supabase/rollback/20261126160000_flowme_tu_repeat_extras_v1.sql — before any rollback of 20261124140000.
 
 begin;
 set local lock_timeout='2s';
 
--- Stop unless every function to be replaced still has the deployed 20261124140000 body (or this change's own, or what its
--- rollback leaves), and the required 20261124140000 helpers are in place. \r is ignored.
+-- Stop unless every function to be replaced still has the deployed production body (or this change's own),
+-- and the required 20261124140000 helpers are in place. \r is ignored.
 do $base$
 declare bad text;
 begin
  select string_agg(e.f,', ' order by e.f) into bad from (values
+  ('tu_goal_valid_v1',array['2014a2852e41de86351373fdda69ddfe','5e4acdf78bb23579c103d94aba90fa07']),
   ('tu_value_internal_v1',array['982f974ea195e1c25e50c1b8a69f5b44','09fdbfda30953370c0c92289e79d12bf']),
-  ('tu_dispatch_stage3',array['b78f947f53664d7c034601702c9ff7ff','27dee127f24b5fc10e32fb52e998a3e4']),
+  ('tu_dispatch_stage3',array['b78f947f53664d7c034601702c9ff7ff','25dd38209b311797ba0020bc5760665c']),
   ('tu_repeat_valid_stage3',array['5d463276ef67768c51de5f43564d0bd8','1ace018136c2310fedd35f06245341a4']),
-  ('tu_write_stage3',array['4d0b20b51a33b6ef37cab80fd62402bf','cd69b18a289b7f55a2645fcff360aff9','89694ffe99f2d00fe6a6067ecd5893de']),
-  ('tu_backup_document_v1',array['39003259cba544674366f5e08a8c9cdc','f7ecd18cbae9292a8461f79c1494553d','0a356b7f04164f6abcaa31a7de25737b']),
+  ('tu_write_stage3',array['4d0b20b51a33b6ef37cab80fd62402bf','cd69b18a289b7f55a2645fcff360aff9']),
+  ('tu_backup_document_v1',array['39003259cba544674366f5e08a8c9cdc','f7ecd18cbae9292a8461f79c1494553d']),
   ('tu_flow_publish_v1',array['39a7de22c157a08df4b7d6f80236127a','7c5f1d804c4d57b9189932abbb946c4e']),
-  ('tu_page_internal_v1',array['5ebcfc7e60108255a9c581061471f065','42e7458fdf09d849359da99357dea9e8','bcd7da83308af69b77c3f70523652798']),
-  ('tu_migration_rows_v1',array['fb1b697b3fed65e9bc11282152383752','189c5bcbbdf91d385f7cda74ac88edc6','34a4ad317eb6ef8216efe384686f734d']),
-  ('tu_flow_read_v1',array['3e5758a6a3223ecae34071675f2c25aa','fa9c54001ed84d601da0a6d818568b5e','1e936f98af1dce6c31ecf13259e89730'])
+  ('tu_page_internal_v1',array['5ebcfc7e60108255a9c581061471f065','42e7458fdf09d849359da99357dea9e8']),
+  ('tu_migration_rows_v1',array['fb1b697b3fed65e9bc11282152383752','189c5bcbbdf91d385f7cda74ac88edc6']),
+  ('tu_flow_read_v1',array['3e5758a6a3223ecae34071675f2c25aa','fa9c54001ed84d601da0a6d818568b5e']),
+  ('tu_migration_fill_v1',array['820f7678775c7f73e82b41433b921304','f29bccb72289777dea11564717373c3c'])
  ) e(f,ok) where not exists(select 1 from pg_catalog.pg_proc p join pg_catalog.pg_namespace n on n.oid=p.pronamespace
    where n.nspname='flowme_private' and p.proname=e.f and pg_catalog.md5(pg_catalog.replace(p.prosrc,E'\r',''))=any(e.ok));
  if bad is not null then raise exception 'BASE_CHANGED: %',bad; end if;
@@ -53,6 +60,24 @@ end;$base$;
 alter table flowme_private.tu_repeats_v1
   add column if not exists own_values jsonb not null default '{}'::jsonb
     check (pg_catalog.jsonb_typeof(own_values) = 'object');
+
+-- Match JS isGoal (String.prototype.trim): reject leading/trailing Unicode whitespace such as NBSP (U+00A0).
+create or replace function flowme_private.tu_goal_valid_v1(g jsonb)
+returns boolean language plpgsql immutable security invoker set search_path = ''
+as $goal$
+declare t numeric; u text;
+begin
+  if pg_catalog.jsonb_typeof(g) <> 'object' or not flowme_private.tu_keys_internal_v1(g, array['target','unit'])
+     or pg_catalog.jsonb_typeof(g->'target') <> 'number' or pg_catalog.jsonb_typeof(g->'unit') <> 'string' then return false; end if;
+  t := (g->>'target')::numeric; u := g->>'unit';
+  if t <= 0 or t > 1000000 or t <> pg_catalog.round(t, 2) then return false; end if;
+  if pg_catalog.char_length(u) < 1 or pg_catalog.char_length(u) > 10
+     or u <> pg_catalog.btrim(u, E' \t\n\r\u000B\u000C\u00A0\u1680\u2000\u2001\u2002\u2003\u2004\u2005\u2006\u2007\u2008\u2009\u200A\u2028\u2029\u202F\u205F\u3000\uFEFF')
+     or u ~ '[[:cntrl:]]' then return false; end if;
+  return u <> '%' or t = 100;
+end;
+$goal$;
+revoke all on function flowme_private.tu_goal_valid_v1(jsonb) from public, anon, authenticated, service_role;
 
 -- Single key registry validator (mirrors EXTRA_KEYS in lib/flow/task-unit/model/task-extra.ts).
 -- Adding a future extra field is one row in the values list below; tasks (allow_goal=true), repeats (allow_goal=false),
@@ -295,7 +320,10 @@ begin
           if flowme_private.tu_read_stage3(k,op->>'newId') is not null then raise exception using errcode='TU001',message='exists';end if;
           if flowme_private.tu_matches_stage3(old,target) is not true or (draft->>'start_date')::date<target then raise exception using errcode='TU001',message='date';end if;
           fresh:=old||jsonb_build_object('ends',jsonb_build_object('kind','until','date',target-1),'stopped_on',target);
-          entries:=jsonb_build_array(jsonb_build_object('kind',k,'key',op->>'newId','row',repeat_defaults||draft||jsonb_build_object('id',op->>'newId','prev_repeat_id',rid)));
+          entries:=jsonb_build_array(jsonb_build_object('kind',k,'key',op->>'newId','row',
+            repeat_defaults
+            ||case when not (draft ? 'own_values') then jsonb_build_object('own_values',coalesce(old->'own_values','{}'::jsonb)) else '{}'::jsonb end
+            ||draft||jsonb_build_object('id',op->>'newId','prev_repeat_id',rid)));
         end if;
       when 'memo.put','memo.set' then
         saved:=case when cmd='memo.put' then draft else patch end;
@@ -354,7 +382,8 @@ begin
           if jsonb_typeof(old#>'{ext,textMarks}')='object' then text_marks:=old#>'{ext,textMarks}';
           else
             prior_mark:=jsonb_build_object('s',old->'seq','d',old->'device_id');
-            text_marks:=jsonb_build_object('title_snapshot',prior_mark,'memo',prior_mark);
+            text_marks:=jsonb_build_object('title_snapshot',prior_mark,'memo',prior_mark)
+              ||case when old->'ext' ? 'own_values' then jsonb_build_object('own_values',prior_mark) else '{}'::jsonb end;
           end if;
         else text_marks:='{}'::jsonb;end if;
         incoming_fields:=0;
@@ -369,6 +398,15 @@ begin
             end if;
           end if;
         end loop;
+        if patch ? 'own_values' then
+          incoming_fields:=incoming_fields+1;
+          if coalesce(fresh#>'{ext,own_values}','{}'::jsonb) is distinct from coalesce(nullif(patch->'own_values','null'::jsonb),'{}'::jsonb) then
+            prior_mark:=text_marks->'own_values';
+            if (prior_mark->>'s')::bigint>(op->>'base')::bigint and prior_mark->>'d'<>device then
+              raise exception using errcode='TU001',message='exists';end if;
+            text_marks:=jsonb_set(text_marks,array['own_values'],jsonb_build_object('s',mark->'s','d',device),true);
+          end if;
+        end if;
         -- 20261124140000 (Neon review of 17819716): the round's version (after an undo, the one it put back) against base;
         -- r9 (Neon r6e P2-2): its record version when it has one, so a memo or another non-record write does not make a number stale.
         if old->>'deleted_at' is null and old->>'device_id'<>device and coalesce((old#>>'{ext,recVer}')::bigint,case when (old#>>'{ext,version,row}')::bigint=(old->>'seq')::bigint then (old#>>'{ext,version,s}')::bigint else (old->>'seq')::bigint end)>(op->>'base')::bigint
@@ -378,7 +416,7 @@ begin
           if op ? 'add' then patch:=patch-array['status','percent','done_on','done_kind'];
           elsif incoming_fields=0 then return '{"result":"kept-other"}';
           elsif exists(select 1 from jsonb_object_keys(patch) as property_name(name)
-            where property_name.name not in ('memo','title_snapshot')) then raise exception using errcode='TU001',message='exists'; end if;
+            where property_name.name not in ('memo','title_snapshot','own_values')) then raise exception using errcode='TU001',message='exists'; end if;
         end if;
         fresh:=fresh||jsonb_build_object('ext',coalesce(fresh->'ext','{}'::jsonb)||jsonb_build_object('textMarks',text_marks));
         if patch ? 'own_values' then
@@ -827,6 +865,44 @@ begin
  return jsonb_build_object('ok',true,'subject',actor,'snapshot',snapshot,'receipt',receipt,
   'published',case when account_row.state='moved' then flowme_private.tu_flow_project_v1(source_flow,source_version) end);
 end;$read$;
+
+create or replace function flowme_private.tu_migration_fill_v1(rows_value jsonb, imports_value jsonb, start_seq bigint)
+returns bigint language plpgsql volatile security invoker set search_path=''
+as $fn$
+declare actor uuid:=auth.uid(); high bigint:=start_seq; inserted_ct integer;
+begin
+  if not flowme_private.tu_keys_internal_v1(rows_value,array['folders','tasks','dayRecords','dayMemos','repeats','occurrences']) then raise exception using errcode='TU004',message='migration-check';end if;
+  insert into flowme_private.tu_folders_v1 select prepared.*
+    from jsonb_array_elements(rows_value->'folders') with ordinality src(item,pos)
+    cross join lateral jsonb_populate_record(null::flowme_private.tu_folders_v1,src.item||jsonb_build_object('owner_id',actor,'seq',high+src.pos,'created_at',now(),'updated_at',now())) prepared;
+  get diagnostics inserted_ct=row_count; high:=high+inserted_ct;
+  insert into flowme_private.tu_tasks_v1 select prepared.*
+    from jsonb_array_elements(rows_value->'tasks') with ordinality src(item,pos)
+    cross join lateral jsonb_populate_record(null::flowme_private.tu_tasks_v1,src.item||jsonb_build_object('owner_id',actor,'seq',high+src.pos,'created_at',now(),'updated_at',now())) prepared;
+  get diagnostics inserted_ct=row_count; high:=high+inserted_ct;
+  insert into flowme_private.tu_day_records_v1 select prepared.*
+    from jsonb_array_elements(rows_value->'dayRecords') with ordinality src(item,pos)
+    cross join lateral jsonb_populate_record(null::flowme_private.tu_day_records_v1,src.item||jsonb_build_object('owner_id',actor,'seq',high+src.pos,'created_at',now(),'updated_at',now())) prepared;
+  get diagnostics inserted_ct=row_count; high:=high+inserted_ct;
+  insert into flowme_private.tu_day_memos_v1 select prepared.*
+    from jsonb_array_elements(rows_value->'dayMemos') with ordinality src(item,pos)
+    cross join lateral jsonb_populate_record(null::flowme_private.tu_day_memos_v1,src.item||jsonb_build_object('owner_id',actor,'seq',high+src.pos,'created_at',now(),'updated_at',now())) prepared;
+  get diagnostics inserted_ct=row_count; high:=high+inserted_ct;
+  insert into flowme_private.tu_repeats_v1 select prepared.*
+    from jsonb_array_elements(rows_value->'repeats') with ordinality src(item,pos)
+    cross join lateral jsonb_populate_record(null::flowme_private.tu_repeats_v1,src.item||jsonb_build_object('owner_id',actor,'seq',high+src.pos,'created_at',now(),'updated_at',now(),'own_values',coalesce(nullif(src.item->'own_values','null'::jsonb),'{}'::jsonb))) prepared;
+  get diagnostics inserted_ct=row_count; high:=high+inserted_ct;
+  insert into flowme_private.tu_occurrences_v1 select prepared.*
+    from jsonb_array_elements(rows_value->'occurrences') with ordinality src(item,pos)
+    cross join lateral jsonb_populate_record(null::flowme_private.tu_occurrences_v1,src.item||jsonb_build_object('owner_id',actor,'seq',high+src.pos,'created_at',now(),'updated_at',now())) prepared;
+  get diagnostics inserted_ct=row_count; high:=high+inserted_ct;
+  insert into flowme_private.tu_flow_imports_v1(owner_id,id,folder_id,flow_ref,anchor_date,items,seq)
+    select actor,src.item->>'id',src.item->>'folder_id',src.item->'flow_ref',(src.item->>'anchor_date')::date,src.item->'items',high+src.pos
+    from jsonb_array_elements(imports_value) with ordinality src(item,pos);
+  get diagnostics inserted_ct=row_count;return high+inserted_ct;
+end;
+$fn$;
+revoke all on function flowme_private.tu_migration_fill_v1(jsonb,jsonb,bigint) from public, anon, authenticated, service_role;
 
 commit;
 

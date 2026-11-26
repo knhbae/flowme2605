@@ -23,7 +23,7 @@ import type { TuRepeatDraft, TuRepeatEnd, TuRepeatRule } from '../../../../lib/f
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import {
   extraKeysBySection, extraLabel, extraLimit, nextExtra, nextExtraTexts, readExtra, readExtraTexts,
-  resolveRepeatExtras, TU_EXTRA_LIMIT, type TuExtraTextValues,
+  TU_EXTRA_LIMIT, type TuExtraTextValues,
 } from '../../../../lib/flow/task-unit/model/task-extra';
 import { createFromLine, draftFromLine, getDraft, remainingEnd } from '../../../../lib/flow/task-unit/repeat/commands';
 import { periodStartLabel, repeatUnit, ruleLabel } from '../../../../lib/flow/task-unit/repeat/engine';
@@ -210,7 +210,7 @@ export function TaskDetail(props: TaskDetailProps) {
   const [memo, setMemo] = useState(initialDraft?.memo ?? '');
   const [notifyOff, setNotifyOff] = useState(initialDraft?.notify_off ?? false);
   const [repExtras, setRepExtras] = useState<TuExtraTextValues>(() =>
-    series ? resolveRepeatExtras(series, occResolution?.occurrence) : {},
+    readExtraTexts(initialDraft?.own_values),
   );
   const repExtrasRef = useRef<TuExtraTextValues>(repExtras);
   repExtrasRef.current = repExtras;
@@ -485,6 +485,7 @@ export function TaskDetail(props: TaskDetailProps) {
     const resolvedGoal: Goal | null =
       repGoalMode === 'pct' ? { target: 100, unit: '%' } : repGoalMode === 'goal' ? repGoal : null;
     const cleanExtras = readExtraTexts(repExtrasRef.current);
+    const hadTemplateExtras = Object.keys(readExtraTexts(series.own_values)).length > 0;
 
     const nextDraft: TuRepeatDraft = {
       title: cleanTitle,
@@ -497,7 +498,7 @@ export function TaskDetail(props: TaskDetailProps) {
       notify_off: notifyOff,
       checklist: items.map(item => ({ ...item, title: item.title.replace(/[\r\n]+/g, ' ').trim() })).filter(item => item.title),
       ...(resolvedGoal ? { goal: resolvedGoal } : {}),
-      ...(Object.keys(cleanExtras).length ? { own_values: cleanExtras } : {}),
+      ...(Object.keys(cleanExtras).length || hadTemplateExtras ? { own_values: cleanExtras } : {}),
     };
 
     setBusy(true);

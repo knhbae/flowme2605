@@ -58,7 +58,7 @@ function occurrenceTextMarks(prev:TuOccurrence|undefined):TuJsonObject{
   if(saved && typeof saved==='object' && !Array.isArray(saved))return {...saved};
   // Older rows had one stamp for all fields. Preserve those texts on the first mixed-version edit.
   const prior=prev?{s:prev.seq,d:prev.device_id}:null;
-  return prior?{title_snapshot:prior,memo:prior,time:prior}:{};
+  return prior?{title_snapshot:prior,memo:prior,time:prior,...(prev?.ext.own_values?{own_values:prior}:{})}:{};
 }
 export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisionContext):TuDecision{
   const get=ctx.getS3,changes:S3Change[]=[];
@@ -163,6 +163,16 @@ export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisi
         saved.s>op.base && saved.d!==mark.d)return reject('exists');
       textMarks[field]={s:mark.s,d:mark.d};
     }
+    if(hasOwnValues){
+      const priorOv=existing?.ext.own_values && typeof existing.ext.own_values==='object' && !Array.isArray(existing.ext.own_values)?existing.ext.own_values:{};
+      const nextOv=occOwnValues && Object.keys(occOwnValues).length>0?occOwnValues:{};
+      if(!sameValue(priorOv,nextOv)){
+        const saved=textMarks.own_values;
+        if(saved && typeof saved==='object' && !Array.isArray(saved) && typeof saved.s==='number' &&
+          saved.s>op.base && saved.d!==mark.d)return reject('exists');
+        textMarks.own_values={s:mark.s,d:mark.d};
+      }
+    }
     // 기록 종류 v3: an add lands on what the occurrence holds now (not kept against base); a timer moves only while the stored
     // start is still startedFrom. Every field of a command applies (Codex int-g r2: an add and 여기까지 both); with a newer
     // change elsewhere the add still lands and that change keeps its ending.
@@ -171,10 +181,11 @@ export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisi
     // A start sent without startedFrom (older screens) lands only while no timer runs (Codex r6d P1-5): never over another's.
     if(!Object.hasOwn(op,'startedFrom') && Object.hasOwn(patch,'started_at') && patch.started_at!=null && (existing?.started_at??null)!==null)return {result:'kept-other'};
     // The round's record version (r9, Neon r6e P2-2): a memo or another non-record write does not make a number stale.
+    const nonRecordCount=writingText.length+Number(hasOwnValues);
     if(existing && recordVersion(existing)>op.base && existing.device_id!==mark.d && !item && existing.at_ms>mark.t){
       if(additive){delete patch.status;delete patch.percent;delete patch.done_on;delete patch.done_kind;}
-      else if(!writingText.length)return {result:'kept-other'};
-      else if(Object.keys(patch).length+Number(hasOwnValues)>writingText.length)return reject('exists');
+      else if(!nonRecordCount)return {result:'kept-other'};
+      else if(Object.keys(patch).length>writingText.length)return reject('exists');
     }
     const row:TuOccurrence={...created,repeat_id:op.id,day:op.day,status:'open',percent:0,time:old?.time??null,title_snapshot:old?.title??'',
       done_on:null,done_item_ids:[],detached_task_id:null,memo:old?.memo??null,ext:{},...(prev?.deleted_at?{}:prev),...patch,
@@ -236,7 +247,10 @@ export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisi
       if(op.row.start_date<op.day||!scheduled(op.day) && !(old.rule.interval && get?.('occurrence',occurrenceKey(op.id,op.day))?.deleted_at===null))return reject('date');
       if(!folderOk(op.row.folder_id))return reject('folder-missing');
       write('repeat',op.id,{...version,ends:{kind:'until',date:addDays(op.day,-1)},stopped_on:op.day});
-      write('repeat',op.newId,makeRepeat(op.newId,op.row,op.id));
+      const nextOwnValues=Object.hasOwn(op.row,'own_values')
+        ?(op.row.own_values?{...op.row.own_values}:{})
+        :(old.own_values?{...old.own_values}:{});
+      write('repeat',op.newId,{...makeRepeat(op.newId,op.row,op.id),own_values:nextOwnValues});
     }
   }
   return result();

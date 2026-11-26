@@ -1,38 +1,56 @@
--- Undo 20261126160000_flowme_tu_repeat_extras_v1: restores the 20261124140000 bodies verbatim for tu_value_internal_v1,
--- tu_dispatch_stage3, tu_repeat_valid_stage3, and tu_flow_publish_v1. Keeps tu_repeats_v1.own_values intact (so no written
--- repeat extras are lost and a re-apply preserves them):
---   tu_write_stage3         defaults absent/null own_values to '{}' so inserts via jsonb_populate_record keep working while
---                           the NOT NULL column stays (and still works if the column is dropped later).
---   tu_page_internal_v1, tu_migration_rows_v1, tu_flow_read_v1
---                           strip 'own_values' from repeat rows so older apps keep exact row keys.
---   tu_backup_document_v1   reads own_values through to_jsonb(r) so backups made after rollback keep non-empty values and
---                           continue working even if the column is dropped.
--- Helper functions tu_own_values_valid_v1 and tu_quiet_repeat_extras_v1 are dropped.
+-- Undo 20261126160000_flowme_tu_repeat_extras_v1:
+-- Restores all 11 replaced functions verbatim to their exact production bodies (10 from 20261124140000_flowme_tu_progress_v1
+-- and tu_migration_fill_v1 from 20261118144806_flowme_tu_migration_v1), drops the two helper functions
+-- (tu_own_values_valid_v1, tu_quiet_repeat_extras_v1), and drops flowme_private.tu_repeats_v1.own_values.
+--
+-- Column rollback decision: DROP flowme_private.tu_repeats_v1.own_values on rollback.
+-- Reason: restoring tu_page_internal_v1, tu_migration_rows_v1, tu_flow_read_v1, tu_write_stage3, and tu_migration_fill_v1
+-- verbatim to their exact production bodies requires the column not to exist:
+--   1) production tu_page_internal_v1 / tu_migration_rows_v1 / tu_flow_read_v1 serialize repeats via to_jsonb(r), which
+--      would emit own_values on every row and fail older app wire checks if the column stayed;
+--   2) production tu_write_stage3 and tu_migration_fill_v1 insert via jsonb_populate_record, which supplies SQL NULL for
+--      omitted keys and bypasses a column DEFAULT, violating NOT NULL if the column stayed.
+-- Take a backup before rolling back if any non-empty repeat own_values have been written.
 -- Run before any rollback of 20261124140000.
--- Dropping the column loses written repeat extras and needs its own approval (all functions above work unchanged after it):
---   alter table flowme_private.tu_repeats_v1 drop column if exists own_values;
 
 begin;
 set local lock_timeout='2s';
 
--- Stop unless every function to be replaced has this migration's body, the 20261124140000 body, or this rollback's body.
+-- Stop unless every function to be replaced has this migration's body or the exact production body.
 do $base$
 declare bad text;
 begin
  select string_agg(e.f,', ' order by e.f) into bad from (values
+  ('tu_goal_valid_v1',array['2014a2852e41de86351373fdda69ddfe','5e4acdf78bb23579c103d94aba90fa07']),
   ('tu_value_internal_v1',array['982f974ea195e1c25e50c1b8a69f5b44','09fdbfda30953370c0c92289e79d12bf']),
-  ('tu_dispatch_stage3',array['b78f947f53664d7c034601702c9ff7ff','27dee127f24b5fc10e32fb52e998a3e4']),
+  ('tu_dispatch_stage3',array['b78f947f53664d7c034601702c9ff7ff','25dd38209b311797ba0020bc5760665c']),
   ('tu_repeat_valid_stage3',array['5d463276ef67768c51de5f43564d0bd8','1ace018136c2310fedd35f06245341a4']),
-  ('tu_write_stage3',array['4d0b20b51a33b6ef37cab80fd62402bf','cd69b18a289b7f55a2645fcff360aff9','89694ffe99f2d00fe6a6067ecd5893de']),
-  ('tu_backup_document_v1',array['39003259cba544674366f5e08a8c9cdc','f7ecd18cbae9292a8461f79c1494553d','0a356b7f04164f6abcaa31a7de25737b']),
+  ('tu_write_stage3',array['4d0b20b51a33b6ef37cab80fd62402bf','cd69b18a289b7f55a2645fcff360aff9']),
+  ('tu_backup_document_v1',array['39003259cba544674366f5e08a8c9cdc','f7ecd18cbae9292a8461f79c1494553d']),
   ('tu_flow_publish_v1',array['39a7de22c157a08df4b7d6f80236127a','7c5f1d804c4d57b9189932abbb946c4e']),
-  ('tu_page_internal_v1',array['5ebcfc7e60108255a9c581061471f065','42e7458fdf09d849359da99357dea9e8','bcd7da83308af69b77c3f70523652798']),
-  ('tu_migration_rows_v1',array['fb1b697b3fed65e9bc11282152383752','189c5bcbbdf91d385f7cda74ac88edc6','34a4ad317eb6ef8216efe384686f734d']),
-  ('tu_flow_read_v1',array['3e5758a6a3223ecae34071675f2c25aa','fa9c54001ed84d601da0a6d818568b5e','1e936f98af1dce6c31ecf13259e89730'])
+  ('tu_page_internal_v1',array['5ebcfc7e60108255a9c581061471f065','42e7458fdf09d849359da99357dea9e8']),
+  ('tu_migration_rows_v1',array['fb1b697b3fed65e9bc11282152383752','189c5bcbbdf91d385f7cda74ac88edc6']),
+  ('tu_flow_read_v1',array['3e5758a6a3223ecae34071675f2c25aa','fa9c54001ed84d601da0a6d818568b5e']),
+  ('tu_migration_fill_v1',array['820f7678775c7f73e82b41433b921304','f29bccb72289777dea11564717373c3c'])
  ) e(f,ok) where not exists(select 1 from pg_catalog.pg_proc p join pg_catalog.pg_namespace n on n.oid=p.pronamespace
    where n.nspname='flowme_private' and p.proname=e.f and pg_catalog.md5(pg_catalog.replace(p.prosrc,E'\r',''))=any(e.ok));
  if bad is not null then raise exception 'BASE_CHANGED: %',bad; end if;
 end;$base$;
+
+create or replace function flowme_private.tu_goal_valid_v1(g jsonb)
+returns boolean language plpgsql immutable security invoker set search_path = ''
+as $goal$
+declare t numeric; u text;
+begin
+  if pg_catalog.jsonb_typeof(g) <> 'object' or not flowme_private.tu_keys_internal_v1(g, array['target','unit'])
+     or pg_catalog.jsonb_typeof(g->'target') <> 'number' or pg_catalog.jsonb_typeof(g->'unit') <> 'string' then return false; end if;
+  t := (g->>'target')::numeric; u := g->>'unit';
+  if t <= 0 or t > 1000000 or t <> pg_catalog.round(t, 2) then return false; end if;
+  if pg_catalog.char_length(u) < 1 or pg_catalog.char_length(u) > 10 or u <> pg_catalog.btrim(u) or u ~ '[[:cntrl:]]' then return false; end if;
+  return u <> '%' or t = 100;
+end;
+$goal$;
+revoke all on function flowme_private.tu_goal_valid_v1(jsonb) from public, anon, authenticated, service_role;
 
 create or replace function flowme_private.tu_value_internal_v1(grp text, val jsonb)
 returns jsonb language plpgsql immutable security invoker set search_path = ''
@@ -486,8 +504,7 @@ declare actor uuid:=auth.uid();
 begin
   case k
   when 'repeat' then
-    insert into flowme_private.tu_repeats_v1 select r.* from jsonb_populate_record(null::flowme_private.tu_repeats_v1,
-        v||jsonb_build_object('owner_id',actor,'own_values',coalesce(nullif(v->'own_values','null'::jsonb),'{}'::jsonb))) r
+    insert into flowme_private.tu_repeats_v1 select r.* from jsonb_populate_record(null::flowme_private.tu_repeats_v1, v||jsonb_build_object('owner_id',actor)) r
       on conflict (owner_id,id) do update set "goal"=excluded."goal", "folder_id"=excluded."folder_id", "title"=excluded."title", "memo"=excluded."memo", "time"=excluded."time", "checklist"=excluded."checklist", "rule"=excluded."rule", "start_date"=excluded."start_date", "ends"=excluded."ends", "stopped_on"=excluded."stopped_on", "prev_repeat_id"=excluded."prev_repeat_id", "notify_off"=excluded."notify_off", "origin"=excluded."origin", "ext"=excluded."ext", "groups"=excluded."groups", "delete_batch"=excluded."delete_batch", "seq"=excluded."seq", "created_at"=excluded."created_at", "updated_at"=excluded."updated_at", "deleted_at"=excluded."deleted_at";
   when 'occurrence' then
     insert into flowme_private.tu_occurrences_v1 select r.* from jsonb_populate_record(null::flowme_private.tu_occurrences_v1, v||jsonb_build_object('owner_id',actor)) r
@@ -538,12 +555,10 @@ begin
       select r.id,r.entity,r.entity_id,r.grp,r.kept,r.other,r.ext,r.seq,
         r.created_at,r.updated_at,r.resolved_at,r.resolution,r.resolved_by
         from flowme_private.tu_conflicts_v1 r where r.owner_id=actor) row_data),'[]'::jsonb),
-    'tu_repeats_v1',coalesce((select jsonb_agg((to_jsonb(row_data)-'extra_ov')||row_data.extra_ov-flowme_private.tu_quiet_goal_v1(row_data.goal) order by row_data.seq,row_data.id) from (
+    'tu_repeats_v1',coalesce((select jsonb_agg(to_jsonb(row_data)-flowme_private.tu_quiet_goal_v1(row_data.goal) order by row_data.seq,row_data.id) from (
       select r.id,r.folder_id,r.title,r.memo,r."time",r.checklist,r.rule,r.start_date,
         r.ends,r.stopped_on,r.prev_repeat_id,r.notify_off,r.origin,r.ext,r.groups,r.delete_batch,r.goal,
-        r.seq,r.created_at,r.updated_at,r.deleted_at,
-        case when coalesce(to_jsonb(r)->'own_values','{}'::jsonb) in ('null'::jsonb,'{}'::jsonb) then '{}'::jsonb
-          else jsonb_build_object('own_values',to_jsonb(r)->'own_values') end extra_ov
+        r.seq,r.created_at,r.updated_at,r.deleted_at
         from flowme_private.tu_repeats_v1 r where r.owner_id=actor) row_data),'[]'::jsonb),
     'tu_occurrences_v1',coalesce((select jsonb_agg(to_jsonb(row_data)-flowme_private.tu_quiet_progress_v1(row_data.amount,row_data.started_at,row_data.done_kind) order by row_data.seq,row_data.repeat_id,row_data.day) from (
       select r.repeat_id,r.day,r.status,r.percent,r."time",r.title_snapshot,r.done_on,r.done_item_ids,
@@ -701,7 +716,7 @@ begin
       'dayRecords', coalesce((select pg_catalog.jsonb_agg(pg_catalog.to_jsonb(r) - 'owner_id' -flowme_private.tu_quiet_progress_v1(r.amount,r.started_at,r.done_kind) order by r.seq, r.task_id collate pg_catalog."C", r.day)
         from flowme_private.tu_day_records_v1 r where r.owner_id = actor and r.seq > cursor_seq and r.seq <= next_seq), '[]'::jsonb)
 ,
-      'repeats', coalesce((select jsonb_agg(to_jsonb(x)-'owner_id'-flowme_private.tu_quiet_goal_v1(x.goal)-'own_values' order by x.seq) from flowme_private.tu_repeats_v1 x where x.owner_id=actor and x.seq>cursor_seq and x.seq<=next_seq),'[]'::jsonb),
+      'repeats', coalesce((select jsonb_agg(to_jsonb(x)-'owner_id'-flowme_private.tu_quiet_goal_v1(x.goal) order by x.seq) from flowme_private.tu_repeats_v1 x where x.owner_id=actor and x.seq>cursor_seq and x.seq<=next_seq),'[]'::jsonb),
       'occurrences', coalesce((select jsonb_agg(to_jsonb(x)-'owner_id'-flowme_private.tu_quiet_progress_v1(x.amount,x.started_at,x.done_kind) order by x.seq) from flowme_private.tu_occurrences_v1 x where x.owner_id=actor and x.seq>cursor_seq and x.seq<=next_seq),'[]'::jsonb),
       'dayMemos', coalesce((select jsonb_agg(to_jsonb(x)-'owner_id' order by x.seq) from flowme_private.tu_day_memos_v1 x where x.owner_id=actor and x.seq>cursor_seq and x.seq<=next_seq),'[]'::jsonb),
       'preferences',coalesce((select jsonb_agg(jsonb_build_object('id','account','seq',a.settings_seq,'updated_at',a.settings_at,'settings',a.settings)) from flowme_private.tu_accounts_v1 a where a.owner_id=actor and a.settings_seq>cursor_seq and a.settings_seq<=next_seq),'[]'::jsonb)
@@ -725,7 +740,7 @@ begin
     'folders',coalesce((select jsonb_agg(to_jsonb(r)-'owner_id' order by r.seq,r.id) from flowme_private.tu_folders_v1 r where r.owner_id=actor and r.seq>after_seq),'[]'::jsonb),
     'tasks',coalesce((select jsonb_agg(to_jsonb(r)-'owner_id' order by r.seq,r.id) from flowme_private.tu_tasks_v1 r where r.owner_id=actor and r.seq>after_seq),'[]'::jsonb),
     'dayRecords',coalesce((select jsonb_agg(to_jsonb(r)-'owner_id'-flowme_private.tu_quiet_progress_v1(r.amount,r.started_at,r.done_kind) order by r.seq,r.task_id,r.day) from flowme_private.tu_day_records_v1 r where r.owner_id=actor and r.seq>after_seq),'[]'::jsonb),
-    'repeats',coalesce((select jsonb_agg(to_jsonb(r)-'owner_id'-flowme_private.tu_quiet_goal_v1(r.goal)-'own_values' order by r.seq,r.id) from flowme_private.tu_repeats_v1 r where r.owner_id=actor and r.seq>after_seq),'[]'::jsonb),
+    'repeats',coalesce((select jsonb_agg(to_jsonb(r)-'owner_id'-flowme_private.tu_quiet_goal_v1(r.goal) order by r.seq,r.id) from flowme_private.tu_repeats_v1 r where r.owner_id=actor and r.seq>after_seq),'[]'::jsonb),
     'occurrences',coalesce((select jsonb_agg(to_jsonb(r)-'owner_id'-flowme_private.tu_quiet_progress_v1(r.amount,r.started_at,r.done_kind) order by r.seq,r.repeat_id,r.day) from flowme_private.tu_occurrences_v1 r where r.owner_id=actor and r.seq>after_seq),'[]'::jsonb),
     'dayMemos',coalesce((select jsonb_agg(to_jsonb(r)-'owner_id' order by r.seq,r.id) from flowme_private.tu_day_memos_v1 r where r.owner_id=actor and r.seq>after_seq),'[]'::jsonb),
     'imports',coalesce((select jsonb_agg(to_jsonb(r)-'owner_id' order by r.seq,r.id) from flowme_private.tu_flow_imports_v1 r where r.owner_id=actor and r.seq>after_seq),'[]'::jsonb),
@@ -753,7 +768,7 @@ begin
     and exists(select 1 from flowme_private.tu_flow_imports_v1 r where r.owner_id=actor and r.flow_ref#>>'{flow,flowId}'=h.id)),'[]'::jsonb),
   'folders',coalesce((select jsonb_agg(to_jsonb(r)-'owner_id' order by r.seq) from flowme_private.tu_folders_v1 r where r.owner_id=actor),'[]'::jsonb),
   'tasks',coalesce((select jsonb_agg(to_jsonb(r)-'owner_id' order by r.seq) from flowme_private.tu_tasks_v1 r where r.owner_id=actor),'[]'::jsonb),
-  'repeats',coalesce((select jsonb_agg(to_jsonb(r)-'owner_id'-flowme_private.tu_quiet_goal_v1(r.goal)-'own_values' order by r.seq) from flowme_private.tu_repeats_v1 r where r.owner_id=actor),'[]'::jsonb),
+  'repeats',coalesce((select jsonb_agg(to_jsonb(r)-'owner_id'-flowme_private.tu_quiet_goal_v1(r.goal) order by r.seq) from flowme_private.tu_repeats_v1 r where r.owner_id=actor),'[]'::jsonb),
   'occurrences',coalesce((select jsonb_agg(to_jsonb(r)-'owner_id'-flowme_private.tu_quiet_progress_v1(r.amount,r.started_at,r.done_kind) order by r.seq) from flowme_private.tu_occurrences_v1 r where r.owner_id=actor),'[]'::jsonb),
   'dayMemos',coalesce((select jsonb_agg(to_jsonb(r)-'owner_id' order by r.seq) from flowme_private.tu_day_memos_v1 r where r.owner_id=actor),'[]'::jsonb),
   'dayRecords',coalesce((select jsonb_agg(to_jsonb(r)-'owner_id'-flowme_private.tu_quiet_progress_v1(r.amount,r.started_at,r.done_kind) order by r.seq) from flowme_private.tu_day_records_v1 r where r.owner_id=actor),'[]'::jsonb)) into snapshot;
@@ -764,8 +779,48 @@ begin
   'published',case when account_row.state='moved' then flowme_private.tu_flow_project_v1(source_flow,source_version) end);
 end;$read$;
 
+create or replace function flowme_private.tu_migration_fill_v1(rows_value jsonb, imports_value jsonb, start_seq bigint)
+returns bigint language plpgsql volatile security invoker set search_path=''
+as $fn$
+declare actor uuid:=auth.uid(); high bigint:=start_seq; inserted_ct integer;
+begin
+  if not flowme_private.tu_keys_internal_v1(rows_value,array['folders','tasks','dayRecords','dayMemos','repeats','occurrences']) then raise exception using errcode='TU004',message='migration-check';end if;
+  insert into flowme_private.tu_folders_v1 select prepared.*
+    from jsonb_array_elements(rows_value->'folders') with ordinality src(item,pos)
+    cross join lateral jsonb_populate_record(null::flowme_private.tu_folders_v1,src.item||jsonb_build_object('owner_id',actor,'seq',high+src.pos,'created_at',now(),'updated_at',now())) prepared;
+  get diagnostics inserted_ct=row_count; high:=high+inserted_ct;
+  insert into flowme_private.tu_tasks_v1 select prepared.*
+    from jsonb_array_elements(rows_value->'tasks') with ordinality src(item,pos)
+    cross join lateral jsonb_populate_record(null::flowme_private.tu_tasks_v1,src.item||jsonb_build_object('owner_id',actor,'seq',high+src.pos,'created_at',now(),'updated_at',now())) prepared;
+  get diagnostics inserted_ct=row_count; high:=high+inserted_ct;
+  insert into flowme_private.tu_day_records_v1 select prepared.*
+    from jsonb_array_elements(rows_value->'dayRecords') with ordinality src(item,pos)
+    cross join lateral jsonb_populate_record(null::flowme_private.tu_day_records_v1,src.item||jsonb_build_object('owner_id',actor,'seq',high+src.pos,'created_at',now(),'updated_at',now())) prepared;
+  get diagnostics inserted_ct=row_count; high:=high+inserted_ct;
+  insert into flowme_private.tu_day_memos_v1 select prepared.*
+    from jsonb_array_elements(rows_value->'dayMemos') with ordinality src(item,pos)
+    cross join lateral jsonb_populate_record(null::flowme_private.tu_day_memos_v1,src.item||jsonb_build_object('owner_id',actor,'seq',high+src.pos,'created_at',now(),'updated_at',now())) prepared;
+  get diagnostics inserted_ct=row_count; high:=high+inserted_ct;
+  insert into flowme_private.tu_repeats_v1 select prepared.*
+    from jsonb_array_elements(rows_value->'repeats') with ordinality src(item,pos)
+    cross join lateral jsonb_populate_record(null::flowme_private.tu_repeats_v1,src.item||jsonb_build_object('owner_id',actor,'seq',high+src.pos,'created_at',now(),'updated_at',now())) prepared;
+  get diagnostics inserted_ct=row_count; high:=high+inserted_ct;
+  insert into flowme_private.tu_occurrences_v1 select prepared.*
+    from jsonb_array_elements(rows_value->'occurrences') with ordinality src(item,pos)
+    cross join lateral jsonb_populate_record(null::flowme_private.tu_occurrences_v1,src.item||jsonb_build_object('owner_id',actor,'seq',high+src.pos,'created_at',now(),'updated_at',now())) prepared;
+  get diagnostics inserted_ct=row_count; high:=high+inserted_ct;
+  insert into flowme_private.tu_flow_imports_v1(owner_id,id,folder_id,flow_ref,anchor_date,items,seq)
+    select actor,src.item->>'id',src.item->>'folder_id',src.item->'flow_ref',(src.item->>'anchor_date')::date,src.item->'items',high+src.pos
+    from jsonb_array_elements(imports_value) with ordinality src(item,pos);
+  get diagnostics inserted_ct=row_count;return high+inserted_ct;
+end;
+$fn$;
+revoke all on function flowme_private.tu_migration_fill_v1(jsonb,jsonb,bigint) from public, anon, authenticated, service_role;
+
 drop function if exists flowme_private.tu_own_values_valid_v1(jsonb, boolean);
 drop function if exists flowme_private.tu_quiet_repeat_extras_v1(jsonb);
+
+alter table flowme_private.tu_repeats_v1 drop column if exists own_values;
 
 commit;
 

@@ -486,14 +486,14 @@ test('2. 반복 회차 칸(체크·오늘 진행 기록·하위 체크)은 occ.p
   });
 });
 
-test('3. 반복 추가 값(장소·비용·준비물·걸리는 시간): 활성 편집 가능, 아직 지원하지 않아요 제거, resolver 반영, repeat.split에 own_values 포함', async () => {
+test('3. 반복 추가 값(장소·비용·준비물·걸리는 시간): 활성 편집 가능, 아직 지원하지 않아요 제거, 회차 덮어쓰기가 반복 틀로 번지지 않음', async () => {
   const folder = mkFolder('folder-00000000-0000-4000-8000-000000000001', '건강');
   const task = mkTask('task-00000000-0000-4000-8000-000000000001', '운동', {
     folder_id: folder.id,
     own_values: { place: '헬스장', cost: '1만원' },
   });
-  const repeat = mkRepeat({ own_values: { place: '헬스장', cost: '1만원' } });
-  const occWithOverride = mkOcc(repeat, { ext: { own_values: { place: '한강 공원' } } });
+  const repeat = mkRepeat({ own_values: { place: '헬스장', cost: '1만원', duration: '1시간' } });
+  const occWithOverride = mkOcc(repeat, { ext: { own_values: { place: '한강 공원', duration: '45분' } } });
   const store = makeMockStore({ tasks: [task], repeats: [repeat], occurrences: [occWithOverride], folders: [folder] });
 
   const normalHtml = renderToStaticMarkup(
@@ -525,26 +525,24 @@ test('3. 반복 추가 값(장소·비용·준비물·걸리는 시간): 활성 
   assert.ok(normalHtml.includes('data-v4-extra="비용"') && normalHtml.includes('1만원'));
   assert.ok(normalHtml.includes('+ 준비물') && normalHtml.includes('+ 걸리는 시간'));
 
-  // Repeat task now enables 장소·비용·준비물·걸리는 시간, removes the unsupported note, and resolves occurrence override
+  // Repeat forward detail shows template own_values (never occurrence override) and removes the unsupported note
   assert.ok(!repeatHtml.includes('data-v4-unsupported="place"'));
   assert.ok(!repeatHtml.includes('아직 지원하지 않아요'));
-  assert.ok(repeatHtml.includes('data-v4-extra="장소"') && repeatHtml.includes('한강 공원'), 'resolver applies occurrence override over template');
-  assert.ok(repeatHtml.includes('data-v4-extra="비용"') && repeatHtml.includes('1만원'), 'non-overridden key falls back to repeat template');
-  assert.ok(repeatHtml.includes('data-v4-addf=""') && repeatHtml.includes('+ 준비물') && repeatHtml.includes('+ 걸리는 시간'));
+  assert.ok(repeatHtml.includes('data-v4-extra="장소"') && repeatHtml.includes('헬스장'), 'repeat detail edits template place, not occurrence override');
+  assert.ok(!repeatHtml.includes('한강 공원'), 'occurrence-only place override stays scoped to occurrence');
+  assert.ok(repeatHtml.includes('data-v4-extra="비용"') && repeatHtml.includes('1만원'));
+  assert.ok(repeatHtml.includes('data-v4-extra="걸리는 시간"') && repeatHtml.includes('1시간'));
+  assert.ok(repeatHtml.includes('data-v4-addf=""') && repeatHtml.includes('+ 준비물'));
 
-  // Clicking 저장 on repeat detail builds repeat.split with own_values and base
+  // P1-5 repro: saving repeat detail on a day with occurrence overrides (place/duration) must NOT leak overrides into repeat.split or tomorrow
   const prevWin = (globalThis as { window?: unknown }).window;
   const prevCE = (globalThis as { CustomEvent?: unknown }).CustomEvent;
   (globalThis as { CustomEvent?: unknown }).CustomEvent = class { constructor(public type: string, public init?: unknown) {} };
   (globalThis as { window?: unknown }).window = { dispatchEvent: () => {}, addEventListener: () => {}, removeEventListener: () => {} };
   try {
-    const plainStore = makeMockStore({
-      repeats: [mkRepeat({ own_values: { place: '강남 헬스장', duration: '1시간' } })],
-      folders: [folder],
-    });
     const tree = renderTree(TaskDetail, {
       kind: 'repeat',
-      store: plainStore,
+      store,
       repeatId: repeat.id,
       day: TODAY,
       today: TODAY,
@@ -554,12 +552,52 @@ test('3. 반복 추가 값(장소·비용·준비물·걸리는 시간): 활성 
     const saveBtn = findElements(tree, el => el.type === 'button' && 'data-v4-repeat-save' in el.props)[0];
     assert.ok(saveBtn);
     await (saveBtn.props.onClick as () => Promise<void>)();
-    assert.equal(plainStore.committed.length, 1);
-    const split = plainStore.committed[0][0];
+    assert.equal(store.committed.length, 1);
+    const split = store.committed[0][0];
     assert.equal(split.kind, 'repeat.split');
     assert.equal(split.kind === 'repeat.split' ? split.base : -1, repeat.seq);
-    assert.deepEqual(split.kind === 'repeat.split' ? split.row.own_values : null, { place: '강남 헬스장', duration: '1시간' });
+    assert.deepEqual(
+      split.kind === 'repeat.split' ? split.row.own_values : null,
+      { place: '헬스장', cost: '1만원', duration: '1시간' },
+      'repeat.split keeps only template own_values and never leaks occurrence override',
+    );
     assert.equal(isTuOp(split), true);
+
+    // End-to-end check against real memory backend: tomorrow projection keeps template values
+    await withFixture(async ({ store: liveStore }) => {
+      const tid = newTaskId();
+      const place = { do_unit: 'day' as const, do_date: TODAY, do_time: '19:00', sort_key: 'J', folder_id: null, parent_id: null };
+      await createFromLine(liveStore, tid, {
+        ...draftFromLine(liveStore, tid, '달리기', place, TODAY),
+        own_values: { place: '헬스장', cost: '1만원', duration: '1시간' },
+      });
+      await liveStore.flush();
+      const liveRep = liveStore.getRepeats()[0];
+      await liveStore.commitOps([{
+        kind: 'occ.put', id: liveRep.id, opId: newOpId(), at: CLOCK, base: 0, day: TODAY,
+        value: { own_values: { place: '한강 공원', duration: '45분' } },
+      }]);
+      await liveStore.flush();
+
+      const liveTree = renderTree(TaskDetail, {
+        kind: 'repeat',
+        store: liveStore,
+        repeatId: liveRep.id,
+        day: TODAY,
+        today: TODAY,
+        backLabel: '오늘',
+        close: () => {},
+      });
+      const liveSave = findElements(liveTree, el => el.type === 'button' && 'data-v4-repeat-save' in el.props)[0];
+      assert.ok(liveSave);
+      await (liveSave.props.onClick as () => Promise<void>)();
+      await liveStore.flush();
+
+      const splitRep = liveStore.getRepeats().find(r => r.prev_repeat_id === liveRep.id)!;
+      assert.deepEqual(splitRep.own_values, { place: '헬스장', cost: '1만원', duration: '1시간' });
+      const tomorrow = projectRepeats(liveStore.getRepeats(), liveStore.getOccurrences(), DAY2, DAY2, TODAY)[0];
+      assert.deepEqual(tomorrow.repeat.own_values, { place: '헬스장', cost: '1만원', duration: '1시간' });
+    });
   } finally {
     if (prevWin === undefined) delete (globalThis as { window?: unknown }).window;
     else (globalThis as { window?: unknown }).window = prevWin;

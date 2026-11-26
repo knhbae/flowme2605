@@ -40,9 +40,9 @@ const primaryKeys:Record<AllTable,string[]>={
 };
 const object=(x:unknown):x is Record<string,unknown>=>!!x&&typeof x==='object'&&!Array.isArray(x);
 const exact=(x:Record<string,unknown>,keys:readonly string[])=>Object.keys(x).length===keys.length&&keys.every(k=>Object.hasOwn(x,k));
-/** 기록 종류 v3 (20261124140000): columns a row may or may not have — files made before the migration lack them. */
+/** 기록 종류 v3 (20261124140000) + repeat extras (20261126160000): columns a row may or may not have — files made before the migration lack them. */
 export const addedBackupColumns:Partial<Record<string,readonly string[]>>={tu_day_records_v1:['amount','started_at','done_kind'],
-  tu_occurrences_v1:['amount','started_at','done_kind'],tu_repeats_v1:['goal']};
+  tu_occurrences_v1:['amount','started_at','done_kind'],tu_repeats_v1:['goal','own_values']};
 const rowColumns=(x:Record<string,unknown>,table:string,keys:readonly string[])=>{
   const added=addedBackupColumns[table]??[],known=new Set([...keys,...added]);
   return keys.every(k=>Object.hasOwn(x,k))&&Object.keys(x).every(k=>known.has(k));

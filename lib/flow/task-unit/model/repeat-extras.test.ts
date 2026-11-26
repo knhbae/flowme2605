@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
+import { createProgramPrivateSpace } from '../../integrated-poc/program-data';
+import { textWorkspaceModel as M } from '../../integrated-poc/text-workspace';
+import { isGoal } from './goal';
 import { newBatchId, newCmdId, newDeviceId, newOpId, newRepeatId, newTaskId } from './ids';
 import type { TuOp } from './ops';
 import {
@@ -13,7 +16,14 @@ import { isTuApplyResult, isTuOp, isTuPullResult, type TuRequest } from './wire'
 import { createFromLine, detachOps, draftFromLine, getDraft, occurrenceOf, remainingEnd, splitSeries } from '../repeat/commands';
 import { buildRepeatSplitOp } from '../repeat/edit-model';
 import { readRepeatDuration } from '../compute/time-grid';
+import { migrationRows } from '../migration/materialize';
+import { planMigration } from '../migration';
+import { previewSource, type MigrationSource } from '../migration/session';
+import { isBackupDocument } from '../server/backup-format';
+import { memoryBackupV2 } from '../server/backup-memory';
 import { TuMemoryBackend } from '../server/memory-backend';
+import { MemoryMigration } from '../server/migration-memory';
+import { runMigration } from '../server/migration-service';
 import { createTuStore, type TuActiveStore } from '../store/create-store';
 import { memoryDatabase } from '../store/idb';
 
@@ -361,29 +371,41 @@ test('5. Resolver & occurrence override: override wins over template in resolver
   });
 });
 
-function extractFunctions(sql: string): Map<string, string> {
-  const out = new Map<string, string>();
+function extractFunctionsWithRanges(sql: string): Map<string, { body: string; startLine: number; endLine: number }> {
+  const out = new Map<string, { body: string; startLine: number; endLine: number }>();
   const re = /create\s+(?:or\s+replace\s+)?function\s+flowme_private\.([a-z0-9_]+)\s*\([^)]*\)\s*returns[\s\S]*?\bas\s+(\$[a-z_]*\$)([\s\S]*?)\2\s*;/gi;
   for (const m of sql.matchAll(re)) {
-    out.set(m[1], m[3]);
+    const startLine = sql.slice(0, m.index!).split('\n').length;
+    const endLine = sql.slice(0, m.index! + m[0].length).split('\n').length;
+    out.set(m[1], { body: m[3], startLine, endLine });
   }
   return out;
 }
 
 const md5 = (src: string) => createHash('md5').update(src.replace(/\r/g, ''), 'utf8').digest('hex');
 
-test('6. SQL migration, rollback, and verification files: exact BASE_CHANGED md5s, shared registry parity, and revokes', () => {
+test('6. SQL migration, rollback, and verification files: exact production rollback bodies, BASE_CHANGED md5s, registry parity, and revokes', () => {
   const root = path.resolve(__dirname, '../../../..');
-  const prevSql = fs.readFileSync(path.join(root, 'supabase/migrations/20261124140000_flowme_tu_progress_v1.sql'), 'utf8');
-  const migSql = fs.readFileSync(path.join(root, 'supabase/migrations/20261126160000_flowme_tu_repeat_extras_v1.sql'), 'utf8');
+  const migDir = path.join(root, 'supabase/migrations');
+  const migSql = fs.readFileSync(path.join(migDir, '20261126160000_flowme_tu_repeat_extras_v1.sql'), 'utf8');
   const rbSql = fs.readFileSync(path.join(root, 'supabase/rollback/20261126160000_flowme_tu_repeat_extras_v1.sql'), 'utf8');
   const verSql = fs.readFileSync(path.join(root, 'supabase/operator/20261126160000_flowme_tu_repeat_extras_v1_verify.sql'), 'utf8');
 
-  const prevFns = extractFunctions(prevSql);
-  const migFns = extractFunctions(migSql);
-  const rbFns = extractFunctions(rbSql);
+  // Scan ALL pre-20261126160000 migrations in chronological order to find the exact production definition for each function
+  const priorFiles = fs.readdirSync(migDir).filter(f => f.endsWith('.sql') && f < '20261126160000').sort();
+  const prodLatest = new Map<string, { file: string; startLine: number; endLine: number; body: string; hash: string }>();
+  for (const file of priorFiles) {
+    const content = fs.readFileSync(path.join(migDir, file), 'utf8');
+    for (const [name, info] of extractFunctionsWithRanges(content)) {
+      prodLatest.set(name, { file, ...info, hash: md5(info.body) });
+    }
+  }
+
+  const migFns = extractFunctionsWithRanges(migSql);
+  const rbFns = extractFunctionsWithRanges(rbSql);
 
   const replaced = [
+    'tu_goal_valid_v1',
     'tu_value_internal_v1',
     'tu_dispatch_stage3',
     'tu_repeat_valid_stage3',
@@ -393,10 +415,24 @@ test('6. SQL migration, rollback, and verification files: exact BASE_CHANGED md5
     'tu_page_internal_v1',
     'tu_migration_rows_v1',
     'tu_flow_read_v1',
+    'tu_migration_fill_v1',
   ];
 
+  // Confirm Codex QA report production MD5 targets for the 9 functions from 20261124140000
+  const codexProdMd5: Record<string, string> = {
+    tu_value_internal_v1: '982f974ea195e1c25e50c1b8a69f5b44',
+    tu_dispatch_stage3: 'b78f947f53664d7c034601702c9ff7ff',
+    tu_repeat_valid_stage3: '5d463276ef67768c51de5f43564d0bd8',
+    tu_write_stage3: '4d0b20b51a33b6ef37cab80fd62402bf',
+    tu_backup_document_v1: '39003259cba544674366f5e08a8c9cdc',
+    tu_flow_publish_v1: '39a7de22c157a08df4b7d6f80236127a',
+    tu_page_internal_v1: '5ebcfc7e60108255a9c581061471f065',
+    tu_migration_rows_v1: 'fb1b697b3fed65e9bc11282152383752',
+    tu_flow_read_v1: '3e5758a6a3223ecae34071675f2c25aa',
+  };
+
   // Verify SQL registry keys & limits match EXTRA_KEYS
-  const ownFn = migFns.get('tu_own_values_valid_v1')!;
+  const ownFn = migFns.get('tu_own_values_valid_v1')?.body;
   assert.ok(ownFn, 'tu_own_values_valid_v1 defined');
   const sqlKeys = [...ownFn.matchAll(/\('([a-z_]+)',\s*'text',\s*(\d+),\s*(\d+)\)/g)].map(m => [m[1], Number(m[2]), Number(m[3])]);
   assert.deepEqual(
@@ -405,34 +441,205 @@ test('6. SQL migration, rollback, and verification files: exact BASE_CHANGED md5
     'SQL tu_own_values_valid_v1 registry matches TS EXTRA_KEYS exactly',
   );
 
-  // Verify revokes & idempotent alter
+  // Verify revokes, idempotent alter, column drop on rollback, and tu_migration_fill_v1 coalesce
   assert.match(migSql, /alter table flowme_private\.tu_repeats_v1\s+add column if not exists own_values jsonb not null default '\{\}'::jsonb/i);
   assert.match(migSql, /revoke all on function flowme_private\.tu_own_values_valid_v1\(jsonb, boolean\) from public, anon, authenticated, service_role;/i);
   assert.match(migSql, /revoke all on function flowme_private\.tu_quiet_repeat_extras_v1\(jsonb\) from public, anon, authenticated, service_role;/i);
+  assert.match(migSql, /revoke all on function flowme_private\.tu_migration_fill_v1\(jsonb,jsonb,bigint\) from public, anon, authenticated, service_role;/i);
+  assert.match(migSql, /revoke all on function flowme_private\.tu_goal_valid_v1\(jsonb\) from public, anon, authenticated, service_role;/i);
+  assert.match(rbSql, /alter table flowme_private\.tu_repeats_v1\s+drop column if exists own_values;/i);
+  assert.match(migFns.get('tu_migration_fill_v1')!.body, /'own_values',coalesce\(nullif\(src\.item->'own_values','null'::jsonb\),'\ \{\}'::jsonb\)|'own_values',coalesce\(nullif\(src\.item->'own_values','null'::jsonb\),'\{\}'::jsonb\)/);
+  assert.match(migFns.get('tu_goal_valid_v1')!.body, /\\u00A0/);
 
-  // Verify every replaced function's old, new, and rollback md5 is present in BASE_CHANGED guards and verify SQL
-  const summary: Record<string, { old: string; next: string; rb: string }> = {};
+  // Verify EVERY replaced function's rollback body matches the exact production body byte-for-byte (CR stripped)
+  const summary: Record<string, { file: string; lines: string; prod: string; next: string; rb: string }> = {};
   for (const name of replaced) {
-    assert.ok(prevFns.has(name), 'missing in 20261124140000: ' + name);
+    const prod = prodLatest.get(name);
+    assert.ok(prod, 'missing production definition before 20261126160000: ' + name);
     assert.ok(migFns.has(name), 'missing in 20261126160000: ' + name);
     assert.ok(rbFns.has(name), 'missing in rollback: ' + name);
-    const oldHash = md5(prevFns.get(name)!);
-    const newHash = md5(migFns.get(name)!);
-    const rbHash = md5(rbFns.get(name)!);
-    summary[name] = { old: oldHash, next: newHash, rb: rbHash };
-    assert.ok(prevSql.includes(oldHash), `20261124140000 self-check for ${name}: ${oldHash}`);
+    const oldHash = prod.hash;
+    const newHash = md5(migFns.get(name)!.body);
+    const rbHash = md5(rbFns.get(name)!.body);
+    summary[name] = { file: prod.file, lines: `L${prod.startLine}-L${prod.endLine}`, prod: oldHash, next: newHash, rb: rbHash };
+    if (codexProdMd5[name]) assert.equal(oldHash, codexProdMd5[name], `production md5 mismatch vs Codex for ${name}`);
+    assert.equal(rbHash, oldHash, `P1-2: rollback body must match exact production body for ${name}`);
     assert.notEqual(oldHash, newHash, `migration actually changes ${name}`);
   }
 
   const missing: string[] = [];
   for (const name of replaced) {
-    const { old: oldHash, next: newHash, rb: rbHash } = summary[name];
-    const expectedSet = [...new Set([oldHash, newHash, rbHash])];
-    for (const h of expectedSet) {
+    const { prod: oldHash, next: newHash } = summary[name];
+    for (const h of [oldHash, newHash]) {
       if (!migSql.includes(h)) missing.push(`mig:${name}:${h}`);
       if (!rbSql.includes(h)) missing.push(`rb:${name}:${h}`);
     }
     if (!verSql.includes(oldHash) || !verSql.includes(newHash)) missing.push(`ver:${name}`);
   }
   assert.deepEqual(missing, [], 'MD5_SUMMARY=' + JSON.stringify(summary));
+});
+
+test('7. r2 P1-1: migrating a legacy account with repeats emits own_values:{} and passes pull + backup validation', async () => {
+  const space = createProgramPrivateSpace();
+  const doc = {
+    id: 'mig-rep-doc',
+    title: '반복 이전',
+    folder: '미분류',
+    folderId: 'folder-unfiled',
+    lines: [
+      { id: 'l-0', text: '[2099-05-13]' },
+      { id: 'l-1', text: '- [ ] 매일 스트레칭 @매일' },
+    ],
+  };
+  space.text.documents.push(doc);
+  for (const item of M.parseDocument(doc, space.text).items) {
+    space.text.itemScopes[item.id] = 'folder-unfiled';
+    if (item.isCanonical) space.text.taskScopes[item.id] = 'folder-unfiled';
+  }
+  const planned = planMigration({ space }, {}, 1);
+  assert.equal(planned.status, 'preview');
+  assert.equal(planned.plan.repeats.length, 1);
+
+  // materialize.ts emits own_values: {} on every migrated repeat row
+  const materialized = migrationRows(planned.plan, 0, '2026-11-26T00:00:00.000Z');
+  assert.equal(materialized.rows.repeats?.length, 1);
+  assert.deepEqual(materialized.rows.repeats?.[0].own_values, {});
+  assert.equal(isTuPullResult({
+    ok: true,
+    value: { state: 'moved', epoch: 1, seq: materialized.seq, next: materialized.seq, done: true, purgeFloor: 0, rows: materialized.rows, conflicts: [] },
+  }), true);
+
+  // End-to-end runMigration + memoryBackupV2 succeeds with repeats
+  const migOwner = '00000000-0000-4000-8000-000000000099';
+  const db = new TuMemoryBackend([], () => CLOCK);
+  const mem = new MemoryMigration(db, new Map([[migOwner, { revision: 2, account: { space } }]]), () => CLOCK);
+  const repo = mem.repo(migOwner);
+  const srcRes = await repo.read('source');
+  assert.ok(srcRes.ok);
+  const src = srcRes.value as MigrationSource;
+  const prev = previewSource(src, {}, []);
+  assert.equal(prev.status, 'preview');
+  const commit = await runMigration({
+    kind: 'commit',
+    id: randomUUID(),
+    expectedRevision: 2,
+    sourceToken: src.sourceToken,
+    previewDigest: prev.previewDigest,
+    answers: {},
+    deviceLines: [],
+  }, repo);
+  assert.equal(commit.ok, true);
+  assert.deepEqual(db.flowSnapshot(migOwner).repeats[0].own_values, {});
+  assert.equal(isBackupDocument(memoryBackupV2(migOwner, mem, CLOCK), migOwner), true);
+});
+
+test('8. r2 P1-3: stale occ.put with own_values does not overwrite newer peer occurrence own_values', () => {
+  const actor = 'occ-conflict-actor';
+  const backend = new TuMemoryBackend([actor], () => CLOCK);
+  const repId = newRepeatId();
+  const devA = newDeviceId();
+  const devB = newDeviceId();
+  const send = (deviceId: string, ops: TuOp[]) => {
+    const res = backend.handle(actor, {
+      kind: 'apply',
+      batch: { schema: 'flowme-tu-batch/1', epoch: 1, cursor: 0, deviceId, batchId: newBatchId(), commands: [{ cmdId: newCmdId(), ops }] },
+    });
+    assert.ok(isTuApplyResult(res) && res.ok);
+    return res.value;
+  };
+
+  send(devA, [{
+    kind: 'repeat.put', id: repId, opId: newOpId(), at: CLOCK,
+    row: { title: '운동', rule: { freq: 'daily' }, start_date: TODAY, ends: { kind: 'none' } },
+  }]);
+  // Seed occurrence at initial seq (mirrors Codex repro where occurrence exists with recVer = 0)
+  const seeded = send(devA, [{
+    kind: 'occ.put', id: repId, opId: newOpId(), at: CLOCK + 1000, base: 0, day: TODAY,
+    value: { memo: '초기 메모' },
+  }]);
+  assert.equal(seeded.results[0].result, 'applied');
+  const baseSeq = seeded.seq;
+  assert.equal(backend.flowSnapshot(actor).occurrences[0].ext.recVer, 0);
+
+  // Device B writes ONLY own_values -> seq advances, recVer stays 0
+  const peerWrite = send(devB, [{
+    kind: 'occ.put', id: repId, opId: newOpId(), at: CLOCK + 5000, base: baseSeq, day: TODAY,
+    value: { own_values: { place: 'QA newer peer' } },
+  }]);
+  assert.equal(peerWrite.results[0].result, 'applied');
+  assert.equal(backend.flowSnapshot(actor).occurrences[0].ext.recVer, 0);
+  assert.deepEqual(backend.flowSnapshot(actor).occurrences[0].ext.own_values, { place: 'QA newer peer' });
+
+  // Device A sends stale base=baseSeq with 1s earlier timestamp -> MUST NOT overwrite B's newer value
+  const staleWrite = send(devA, [{
+    kind: 'occ.put', id: repId, opId: newOpId(), at: CLOCK + 4000, base: baseSeq, day: TODAY,
+    value: { own_values: { place: 'QA older primary' } },
+  }]);
+  assert.equal(staleWrite.results[0].result, 'rejected');
+  assert.equal(staleWrite.results[0].reason, 'exists');
+  assert.deepEqual(backend.flowSnapshot(actor).occurrences[0].ext.own_values, { place: 'QA newer peer' });
+
+  // Unrelated record write (status:'done') from Device A at baseSeq still succeeds without false conflict, preserving B's own_values
+  const recordWrite = send(devA, [{
+    kind: 'occ.put', id: repId, opId: newOpId(), at: CLOCK + 4000, base: baseSeq, day: TODAY,
+    value: { status: 'done', percent: 100 },
+  }]);
+  assert.equal(recordWrite.results[0].result, 'applied');
+  assert.equal(backend.flowSnapshot(actor).occurrences[0].status, 'done');
+  assert.deepEqual(backend.flowSnapshot(actor).occurrences[0].ext.own_values, { place: 'QA newer peer' });
+});
+
+test('9. r2 P1-4, P1-6, P2-2: backups accept repeat own_values, legacy repeat.split inherits own_values, and NBSP goal.unit rejected', () => {
+  const actor = '00000000-0000-4000-8000-000000000077';
+  const db = new TuMemoryBackend([actor], () => CLOCK);
+  const repId = newRepeatId();
+  const splitLegacyId = newRepeatId();
+  const splitClearId = newRepeatId();
+  const dev = newDeviceId();
+  const send = (ops: TuOp[]) => {
+    const res = db.handle(actor, {
+      kind: 'apply',
+      batch: { schema: 'flowme-tu-batch/1', epoch: 1, cursor: 0, deviceId: dev, batchId: newBatchId(), commands: [{ cmdId: newCmdId(), ops }] },
+    });
+    assert.ok(isTuApplyResult(res) && res.ok);
+    return res.value;
+  };
+
+  send([{
+    kind: 'repeat.put', id: repId, opId: newOpId(), at: CLOCK,
+    row: { title: '헬스', rule: { freq: 'daily' }, start_date: TODAY, ends: { kind: 'none' }, own_values: { place: '강남', cost: '8만원' } },
+  }]);
+
+  // P1-4: backup document passes with non-empty own_values and without own_values
+  const backup = memoryBackupV2(actor, new MemoryMigration(db, new Map()), CLOCK);
+  assert.equal(isBackupDocument(backup, actor), true);
+  assert.deepEqual(backup.tables.tu_repeats_v1[0].own_values, { place: '강남', cost: '8만원' });
+  const quieted = structuredClone(backup);
+  delete quieted.tables.tu_repeats_v1[0].own_values;
+  assert.equal(isBackupDocument(quieted, actor), true);
+
+  // P1-6: legacy repeat.split omitting own_values inherits old.own_values on the new active repeat
+  const baseSeq = db.flowSnapshot(actor).repeats[0].seq;
+  const legacySplit = send([{
+    kind: 'repeat.split', id: repId, newId: splitLegacyId, base: baseSeq, day: DAY2, opId: newOpId(), at: CLOCK + 1000,
+    row: { title: '헬스 (구버전 수정)', rule: { freq: 'daily' }, start_date: DAY2, ends: { kind: 'none' } },
+  }]);
+  assert.equal(legacySplit.results[0].result, 'applied');
+  const inherited = db.flowSnapshot(actor).repeats.find(r => r.id === splitLegacyId)!;
+  assert.deepEqual(inherited.own_values, { place: '강남', cost: '8만원' });
+
+  // Explicit own_values: {} on repeat.split clears extras forward
+  const clearSplit = send([{
+    kind: 'repeat.split', id: splitLegacyId, newId: splitClearId, base: inherited.seq, day: DAY2, opId: newOpId(), at: CLOCK + 2000,
+    row: { title: '헬스 (비움)', rule: { freq: 'daily' }, start_date: DAY2, ends: { kind: 'none' }, own_values: {} },
+  }]);
+  assert.equal(clearSplit.results[0].result, 'applied');
+  assert.deepEqual(db.flowSnapshot(actor).repeats.find(r => r.id === splitClearId)?.own_values, {});
+
+  // P2-2: 251 emojis accepted (500 code points, matches SQL char_length) & leading/trailing NBSP goal.unit rejected
+  assert.equal(isExtraValues({ place: '🏃'.repeat(251) }), true);
+  assert.equal(isExtraValues({ place: '🏃'.repeat(501) }), false);
+  assert.equal(isGoal({ target: 8, unit: '\u00A0잔' }), false);
+  assert.equal(isGoal({ target: 8, unit: '잔\u00A0' }), false);
+  assert.equal(isGoal({ target: 8, unit: '\u3000잔' }), false);
 });

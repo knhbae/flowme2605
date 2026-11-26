@@ -37,7 +37,7 @@ export function migrationRows(plan:MigrationPlan,base:number,stamp:string):{rows
     // Legacy settles its first date before storing an active recurring task. Never invent a date for an unsettled draft.
     const start=entry.next_date;if(!start)throw new Error('repeat-start-unknown');
     rows.repeats!.push({...entity(),id:entry.id,title:entry.title,rule:nativeRule(entry,start),start_date:start,ends:{kind:'none'},memo:task?.memo??null,
-      folder_id:task?.folder_id??null,time:task?.do_time??null,checklist:[],notify_off:false,origin:task?.origin??null,stopped_on:null,prev_repeat_id:null});
+      folder_id:task?.folder_id??null,time:task?.do_time??null,checklist:[],notify_off:false,origin:task?.origin??null,stopped_on:null,prev_repeat_id:null,own_values:{}});
     for(const occurrence of entry.occurrences)rows.occurrences!.push({...ver(),repeat_id:entry.id,day:occurrence.day,status:'done',percent:100,
       time:null,done_on:occurrence.day,title_snapshot:occurrence.title_snapshot,done_item_ids:[],detached_task_id:null,memo:null,ext:{},at_ms:0,device_id:'migration'});
   }

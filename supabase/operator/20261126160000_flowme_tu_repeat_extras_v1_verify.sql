@@ -17,15 +17,17 @@ select
     else 'MISMATCH'
   end as status
 from (values
+  ('tu_goal_valid_v1',       '2014a2852e41de86351373fdda69ddfe', '5e4acdf78bb23579c103d94aba90fa07'),
   ('tu_value_internal_v1',   '982f974ea195e1c25e50c1b8a69f5b44', '09fdbfda30953370c0c92289e79d12bf'),
-  ('tu_dispatch_stage3',     'b78f947f53664d7c034601702c9ff7ff', '27dee127f24b5fc10e32fb52e998a3e4'),
+  ('tu_dispatch_stage3',     'b78f947f53664d7c034601702c9ff7ff', '25dd38209b311797ba0020bc5760665c'),
   ('tu_repeat_valid_stage3', '5d463276ef67768c51de5f43564d0bd8', '1ace018136c2310fedd35f06245341a4'),
   ('tu_write_stage3',        '4d0b20b51a33b6ef37cab80fd62402bf', 'cd69b18a289b7f55a2645fcff360aff9'),
   ('tu_backup_document_v1',  '39003259cba544674366f5e08a8c9cdc', 'f7ecd18cbae9292a8461f79c1494553d'),
   ('tu_flow_publish_v1',     '39a7de22c157a08df4b7d6f80236127a', '7c5f1d804c4d57b9189932abbb946c4e'),
   ('tu_page_internal_v1',    '5ebcfc7e60108255a9c581061471f065', '42e7458fdf09d849359da99357dea9e8'),
   ('tu_migration_rows_v1',   'fb1b697b3fed65e9bc11282152383752', '189c5bcbbdf91d385f7cda74ac88edc6'),
-  ('tu_flow_read_v1',        '3e5758a6a3223ecae34071675f2c25aa', 'fa9c54001ed84d601da0a6d818568b5e')
+  ('tu_flow_read_v1',        '3e5758a6a3223ecae34071675f2c25aa', 'fa9c54001ed84d601da0a6d818568b5e'),
+  ('tu_migration_fill_v1',   '820f7678775c7f73e82b41433b921304', 'f29bccb72289777dea11564717373c3c')
 ) as e(f, old_md5, new_md5)
 left join pg_catalog.pg_proc p on p.proname = e.f
 left join pg_catalog.pg_namespace n on n.oid = p.pronamespace and n.nspname = 'flowme_private'
@@ -35,7 +37,7 @@ order by e.f;
 -- =============================================================================
 -- 2. POST-APPLY VERIFICATION (run after applying 20261126160000)
 -- Checks column definition, helper privileges (none for public/anon/authenticated/service_role),
--- and exact md5 of all 9 replaced functions.
+-- and exact md5 of all 11 replaced functions.
 -- =============================================================================
 select
   a.attname as column_name,
@@ -117,6 +119,10 @@ begin
   end if;
   if flowme_private.tu_repeat_valid_stage3(base_repeat || '{"own_values":{"goal":{"target":8,"unit":"잔"}}}'::jsonb) is not false then
     raise exception 'FAIL: repeat with goal inside own_values accepted';
+  end if;
+  -- Goal unit rejects leading/trailing NBSP (U+00A0) matching JS isGoal
+  if flowme_private.tu_goal_valid_v1(pg_catalog.jsonb_build_object('target', 8, 'unit', E'\u00A0잔')) is not false then
+    raise exception 'FAIL: NBSP leading goal.unit accepted';
   end if;
   -- Quiet helper
   if flowme_private.tu_quiet_repeat_extras_v1('{}'::jsonb) <> array['own_values']
