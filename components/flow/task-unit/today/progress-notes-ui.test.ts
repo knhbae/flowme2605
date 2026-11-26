@@ -18,7 +18,7 @@ const req = createRequire(__filename);
 req.extensions['.css'] = m => { m.exports = {}; };
 Object.assign(globalThis, { React });
 
-const { RecordSheet } = req('./record/RecordParts') as typeof import('./record/RecordParts');
+const { decideRecordSheetSave, RecordSheet } = req('./record/RecordParts') as typeof import('./record/RecordParts');
 const { TaskDetail } = req('./TaskDetail') as typeof import('./TaskDetail');
 const { FolderJourneyDetail } = req('../folders/FolderJourneyDetail') as typeof import('../folders/FolderJourneyDetail');
 const { drainStagedDetailOps, readStagedDetailOps, stageDetailOp, subscribePageHideFlush } = req('./detail-autosave') as typeof import('./detail-autosave');
@@ -369,4 +369,65 @@ test('5. r2 P1: gate-off localStorage draft recovery drops memo-only record.put/
   assert.equal(JSON.stringify(committed[0][0]).includes('rec_values'), false);
   assert.equal((committed[0][0] as { end?: string }).end, 'open');
   assert.equal((committed[0][0] as { percent?: number }).percent, 60);
+});
+
+test('6. r4 P1-2: decideRecordSheetSave keeps partial % and synced 20/20 goal completed on note-only save, while value/part edits keep exact step B flow', () => {
+  // 40% 여기까지 partial % view: saving with unchanged draft=40 returns noteOnly=true without un-completing
+  const partialPctView: RecordView = { mode: 'pct', goal: null, amount: 40, period: 'task', done: true, part: true };
+  assert.deepEqual(
+    decideRecordSheetSave({
+      view: partialPctView, openedAmount: 40, draft: 40, part: false, sure: false,
+      newer: false, stale: null, writeNotes: true, noteText: '메모만 수정',
+    }),
+    { action: 'save', result: { amount: 40, done: true }, noteText: '메모만 수정', noteOnly: true },
+  );
+
+  // Goal 20 opened at 3, peer synced 20/20 done: saving with unchanged draft=3 returns noteOnly=true without un-completing
+  const syncedGoalView: RecordView = { mode: 'goal', goal: { target: 20, unit: '회' }, amount: 20, period: 'task', done: true, part: false };
+  assert.deepEqual(
+    decideRecordSheetSave({
+      view: syncedGoalView, openedAmount: 3, draft: 3, part: false, sure: false,
+      newer: false, stale: null, writeNotes: true, noteText: 'A 메모만',
+    }),
+    { action: 'save', result: { amount: 20, done: true }, noteText: 'A 메모만', noteOnly: true },
+  );
+
+  // Stale % opened at 20, peer synced 40: note-only save skips overwrite prompt
+  const syncedPctView: RecordView = { mode: 'pct', goal: null, amount: 40, period: 'task', done: false };
+  assert.deepEqual(
+    decideRecordSheetSave({
+      view: syncedPctView, openedAmount: 20, draft: 20, part: false, sure: false,
+      newer: true, stale: 40, writeNotes: true, noteText: '메모만',
+    }),
+    { action: 'save', result: { amount: 40, done: false }, noteText: '메모만', noteOnly: true },
+  );
+
+  // Changing draft (20 -> 50) when peer synced 40 still triggers overwrite prompt as today
+  assert.deepEqual(
+    decideRecordSheetSave({
+      view: syncedPctView, openedAmount: 20, draft: 50, part: false, sure: false,
+      newer: true, stale: 40, writeNotes: true, noteText: '값도 바꿈',
+    }),
+    { action: 'ask-overwrite', part: false },
+  );
+
+  // Tapping 여기까지 끝내기 (part=true) with unchanged draft=40 still runs value/completion save (noteOnly=false)
+  const openPctView: RecordView = { mode: 'pct', goal: null, amount: 40, period: 'task', done: false };
+  const partOutcome = decideRecordSheetSave({
+    view: openPctView, openedAmount: 40, draft: 40, part: true, sure: false,
+    newer: false, stale: null, writeNotes: true, noteText: '여기까지 메모',
+  });
+  assert.equal(partOutcome.action, 'save');
+  if (partOutcome.action === 'save') {
+    assert.equal(partOutcome.noteOnly, false);
+    assert.equal(partOutcome.result.done, true);
+    assert.equal(partOutcome.noteText, '여기까지 메모');
+  }
+
+  // Gate OFF never emits noteText and keeps exact step B flow
+  const gateOffOutcome = decideRecordSheetSave({
+    view: openPctView, openedAmount: 40, draft: 60, part: false, sure: false,
+    newer: false, stale: null, writeNotes: false, noteText: '무시됨',
+  });
+  assert.deepEqual(gateOffOutcome, { action: 'save', result: { amount: 60, done: false }, noteText: undefined, noteOnly: false });
 });

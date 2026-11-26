@@ -29,7 +29,10 @@ import { TuMemoryBackend } from '../server/memory-backend';
 import { createTuStore } from '../store/create-store';
 import { emptySnapshot, memoryDatabase, rowKey, type Snapshot } from '../store/idb';
 import { enqueue, nextBatch } from '../store/outbox';
-import { occurrenceRecordOp, occurrenceView, taskPercentOps, taskRecordOp, taskView } from '../../../../components/flow/task-unit/today/record/record-model';
+import {
+  decideRecordSheetSave, occurrenceNoteOp, occurrenceRecordOp, occurrenceView, planOccurrenceRecordSheetCommands,
+  planTaskRecordSheetCommands, taskNoteOp, taskPercentOps, taskRecordOp, taskView,
+} from '../../../../components/flow/task-unit/today/record/record-model';
 
 const OWNER = 'progress-notes-test-owner';
 const DEV1 = 'device-pn-1';
@@ -634,6 +637,7 @@ test('7. SQL migration, rollback, and verify files: exact production rollback bo
   assert.match(progSql, /pure_note_shape/, 'tu_progress_stage2 recognizes dedicated note-only shape without percent');
   assert.match(progSql, /noteVer/, 'tu_progress_stage2 tracks ext.noteVer separately');
   assert.match(progSql, /note_stale/, 'tu_progress_stage2 judges note staleness separately');
+  assert.match(progSql, /undo_note_only:=coalesce\(e->'noteOnly'='true'::jsonb,false\);/, 'tu_progress_stage2 coerces missing noteOnly to false (never SQL NULL)');
   assert.match(progSql, /if not note_only and not undo_note_only then/, 'tu_progress_stage2 never updates task on note-only write/undo');
   assert.match(progSql, /if writes_ending and done_values->>'status'<>'done' then kind:=null; end if;/, 'tu_progress_stage2 clears done_kind only when writes_ending');
   assert.match(dispSql, /noteVer/, 'tu_dispatch_stage3 tracks ext.noteVer separately');
@@ -1505,4 +1509,391 @@ test('13. r3 P1-2 (SQL-mirror decide + memory backend): repeat occurrence note n
   assert.equal(occ3.amount, 12);
   assert.equal(readRecordNote(occ3), 'A late note');
   assert.deepEqual(occ3.ext.noteVer, savedNoteVer, 'value write never updates ext.noteVer');
+});
+
+test('14. r4 P1-1 (SQL-mirror decide + memory backend): plain completion undo restores task open/20% and cumulative 60m goal undo recomputes task percent to 16%', () => {
+  // 14a. SQL-mirror decide(): plain completion undo where prior effect has NO noteOnly key
+  const plainTaskId = newTaskId();
+  const doneTask: TuTask = {
+    id: plainTaskId, parent_id: null, folder_id: null, title: '일반 할 일', sort_key: 'A',
+    groups: { done: { s: 3, t: BASE_MS + 2000, d: DEV1 } }, ext: { recVer: 3 }, delete_batch: null,
+    do_unit: 'day', do_date: TODAY, do_time: null, memo: null, status: 'done', percent: 100, done_on: TODAY,
+    due_date: null, wait_since: null, first_date: TODAY, postpone_count: 0, moved_by_hand: false,
+    notify_off: false, repeat_from: null, origin: null, own_values: null, seq: 3,
+    created_at: '2026-11-26T00:00:00Z', updated_at: '2026-11-26T00:00:00Z', deleted_at: null,
+  };
+  const doneRec: TuDayRecord = {
+    task_id: plainTaskId, day: TODAY, percent: 100, amount: null, started_at: null, done_kind: 'full',
+    moved_to: null, moved_unit: null, late_days: null, memo: null, do_time: null, done_subtask_ids: null,
+    source: 'user', ext: { recVer: 3 }, at_ms: BASE_MS + 2000, device_id: DEV1, deleted_at: null, seq: 3,
+    created_at: '2026-11-26T00:00:00Z', updated_at: '2026-11-26T00:00:00Z',
+  };
+  const completeOpId = newOpId();
+  const plainUndoDecision = decide(doneTask, {
+    id: plainTaskId, opId: newOpId(), at: BASE_MS + 3000, kind: 'record.put',
+    base: 3, day: TODAY, percent: 100, undoOf: completeOpId,
+  }, DEV1, BASE_MS + 3000, null, {
+    seq: 4,
+    getRecord: () => doneRec,
+    getRecords: () => [doneRec],
+    getProgress: () => ({
+      id: plainTaskId, device: DEV1, seq: 3, result: 'applied',
+      effect: {
+        day: TODAY,
+        done: { status: 'open', percent: 20, done_on: null },
+        percent: 20,
+        hadRecord: true,
+        amount: null,
+        startedAt: null,
+        doneKind: null,
+        s: 3,
+        mark: { s: 2, t: BASE_MS + 1000, d: DEV1 },
+        tver: 2,
+        at: BASE_MS + 1000,
+        dev: DEV1,
+        ver: 2,
+        rver: 2,
+      },
+    }),
+  });
+  assert.equal(plainUndoDecision.result, 'applied');
+  assert.ok(plainUndoDecision.row, 'SQL-mirror undo MUST update task row');
+  assert.deepEqual([plainUndoDecision.row.status, plainUndoDecision.row.percent, plainUndoDecision.row.done_on], ['open', 20, null]);
+  assert.equal(plainUndoDecision.row.ext.recVer, 2);
+  assert.deepEqual(plainUndoDecision.row.groups.done, { s: 2, t: BASE_MS + 1000, d: DEV1 });
+  assert.equal(plainUndoDecision.record?.percent, 20);
+  assert.equal(plainUndoDecision.record?.done_kind, null);
+
+  // 14b. Memory backend: exact Codex sequence 1 (20% -> 100% end:full -> undoOf completion -> task open/20%/done_on=null + record 20%/done_kind=null)
+  const backend = setupBackend(BASE_MS + 60_000);
+  const plainTask = createGoalTask(backend, '일반 진행률 되돌리기', null);
+  const op20 = newOpId();
+  let res = applyOps(backend, [{
+    id: plainTask.id, opId: op20, at: BASE_MS + 1000, kind: 'record.put',
+    base: plainTask.seq, day: TODAY, percent: 20,
+  }], DEV1);
+  assert.equal(res.ok, true);
+  let t = pullAll(backend).tasks.find(x => x.id === plainTask.id)!;
+  assert.deepEqual([t.status, t.percent, t.done_on], ['open', 20, null]);
+
+  const opComplete = newOpId();
+  res = applyOps(backend, [{
+    id: plainTask.id, opId: opComplete, at: BASE_MS + 2000, kind: 'record.put',
+    base: t.seq, day: TODAY, percent: 100, end: 'full',
+  }], DEV1);
+  assert.equal(res.ok, true);
+  t = pullAll(backend).tasks.find(x => x.id === plainTask.id)!;
+  assert.deepEqual([t.status, t.percent, t.done_on], ['done', 100, TODAY]);
+
+  res = applyOps(backend, [{
+    id: plainTask.id, opId: newOpId(), at: BASE_MS + 3000, kind: 'record.put',
+    base: t.seq, day: TODAY, percent: 100, undoOf: opComplete,
+  }], DEV1);
+  assert.equal(res.ok, true);
+  if (res.ok) assert.equal(res.value.results[0].result, 'applied');
+  let rows = pullAll(backend);
+  t = rows.tasks.find(x => x.id === plainTask.id)!;
+  let rec = rows.dayRecords.find(r => r.task_id === plainTask.id && r.day === TODAY)!;
+  assert.deepEqual([t.status, t.percent, t.done_on], ['open', 20, null], 'memory backend restores task to open / 20% / done_on=null');
+  assert.equal(rec.percent, 20);
+  assert.equal(rec.done_kind, null);
+
+  // Chained undo of op20 also succeeds (task recVer & day record version were restored cleanly)
+  res = applyOps(backend, [{
+    id: plainTask.id, opId: newOpId(), at: BASE_MS + 4000, kind: 'record.put',
+    base: t.seq, day: TODAY, percent: 20, undoOf: op20,
+  }], DEV1);
+  assert.equal(res.ok, true);
+  if (res.ok) assert.equal(res.value.results[0].result, 'applied');
+  rows = pullAll(backend);
+  t = rows.tasks.find(x => x.id === plainTask.id)!;
+  rec = rows.dayRecords.find(r => r.task_id === plainTask.id && r.day === TODAY)!;
+  assert.deepEqual([t.status, t.percent, t.done_on], ['open', 0, null]);
+  assert.ok(rec.deleted_at, 'chained undo tombstones initial record');
+
+  // 14c. SQL-mirror decide() + memory backend: exact Codex sequence 2 (60m cumulative goal: yesterday 30, today 10 -> task 16%; yesterday 5 -> [5,0,0]; undo -> [30,10,16])
+  const YESTERDAY = '2026-11-25';
+  const goalTask = createGoalTask(backend, '60분 누적 목표', { target: 60, unit: '분' });
+  res = applyOps(backend, [{
+    id: goalTask.id, opId: newOpId(), at: BASE_MS + 5000, kind: 'record.put',
+    base: goalTask.seq, day: YESTERDAY, percent: 50, amount: 30,
+  }], DEV1);
+  assert.equal(res.ok, true);
+  t = pullAll(backend).tasks.find(x => x.id === goalTask.id)!;
+  res = applyOps(backend, [{
+    id: goalTask.id, opId: newOpId(), at: BASE_MS + 6000, kind: 'record.put',
+    base: t.seq, day: TODAY, percent: 16, amount: 10,
+  }], DEV1);
+  assert.equal(res.ok, true);
+  rows = pullAll(backend);
+  t = rows.tasks.find(x => x.id === goalTask.id)!;
+  let rYest = rows.dayRecords.find(r => r.task_id === goalTask.id && r.day === YESTERDAY)!;
+  let rToday = rows.dayRecords.find(r => r.task_id === goalTask.id && r.day === TODAY)!;
+  assert.deepEqual([rYest.amount, rToday.amount, t.percent], [30, 10, 16], 'before correction: [30, 10, 16]');
+
+  const corrOpId = newOpId();
+  res = applyOps(backend, [{
+    id: goalTask.id, opId: corrOpId, at: BASE_MS + 7000, kind: 'record.put',
+    base: t.seq, day: YESTERDAY, percent: 8, amount: 5,
+  }], DEV1);
+  assert.equal(res.ok, true);
+  rows = pullAll(backend);
+  t = rows.tasks.find(x => x.id === goalTask.id)!;
+  rYest = rows.dayRecords.find(r => r.task_id === goalTask.id && r.day === YESTERDAY)!;
+  rToday = rows.dayRecords.find(r => r.task_id === goalTask.id && r.day === TODAY)!;
+  assert.deepEqual([rYest.amount, rToday.amount, t.percent], [5, 0, 0], 'after correction: [5, 0, 0]');
+
+  // SQL-mirror decide() on the exact post-correction state
+  const mirrorGoalUndo = decide(t, {
+    id: goalTask.id, opId: newOpId(), at: BASE_MS + 8000, kind: 'record.put',
+    base: t.seq, day: YESTERDAY, percent: 8, undoOf: corrOpId,
+  }, DEV1, BASE_MS + 8000, null, {
+    seq: t.seq + 1,
+    getRecord: (_id, day) => (day === YESTERDAY ? rYest : rToday),
+    getRecords: () => [rYest, rToday],
+    getProgress: () => ({
+      id: goalTask.id, device: DEV1, seq: t.seq, result: 'applied',
+      effect: {
+        day: YESTERDAY,
+        done: { status: 'open', percent: 16, done_on: null },
+        percent: 50,
+        hadRecord: true,
+        amount: 30,
+        startedAt: null,
+        doneKind: null,
+        s: t.seq,
+        mark: { s: t.seq - 1, t: BASE_MS + 6000, d: DEV1 },
+        tver: t.seq - 1,
+        at: BASE_MS + 5000,
+        dev: DEV1,
+        ver: rYest.seq - 2,
+        rver: rYest.seq - 2,
+        later: [[TODAY, 10, 16, rToday.seq - 1, rToday.seq - 1]],
+      },
+    }),
+  });
+  assert.equal(mirrorGoalUndo.result, 'applied');
+  assert.equal(mirrorGoalUndo.row?.percent, 16, 'SQL-mirror restores cumulative goal task percent to 16');
+  assert.equal(mirrorGoalUndo.record?.amount, 30);
+  assert.equal(mirrorGoalUndo.laterRecords?.[0]?.amount, 10);
+
+  // Memory backend undo
+  res = applyOps(backend, [{
+    id: goalTask.id, opId: newOpId(), at: BASE_MS + 8000, kind: 'record.put',
+    base: t.seq, day: YESTERDAY, percent: 8, undoOf: corrOpId,
+  }], DEV1);
+  assert.equal(res.ok, true);
+  if (res.ok) assert.equal(res.value.results[0].result, 'applied');
+  rows = pullAll(backend);
+  t = rows.tasks.find(x => x.id === goalTask.id)!;
+  rYest = rows.dayRecords.find(r => r.task_id === goalTask.id && r.day === YESTERDAY)!;
+  rToday = rows.dayRecords.find(r => r.task_id === goalTask.id && r.day === TODAY)!;
+  assert.deepEqual([rYest.amount, rToday.amount, t.percent], [30, 10, 16], 'after undo: [30, 10, 16]');
+});
+
+test('15. r4 P1-2: record sheet note-only save never un-completes partial % or synced 20/20 goal (task & occurrence), and value+note sends separate commands', () => {
+  const backend = setupBackend(BASE_MS + 60_000);
+
+  // 15a. 40% 여기까지 partial normal % task: editing only the note emits ONLY note-only op and preserves done/100%/partial
+  const partTask = createGoalTask(backend, '부분 완료 % 할 일', { target: 100, unit: '%' });
+  let res = applyOps(backend, [{
+    id: partTask.id, opId: newOpId(), at: BASE_MS + 100, kind: 'record.put',
+    base: partTask.seq, day: TODAY, percent: 40, amount: 40, end: 'partial',
+  }], DEV1);
+  assert.equal(res.ok, true);
+  let rows = pullAll(backend);
+  let t = rows.tasks.find(x => x.id === partTask.id)!;
+  let rec = rows.dayRecords.find(r => r.task_id === partTask.id && r.day === TODAY)!;
+  const partTaskView = taskView(t, [rec], TODAY);
+  const decPartTask = decideRecordSheetSave({
+    view: partTaskView, openedAmount: partTaskView.amount, draft: 40, part: false, sure: false,
+    newer: false, stale: null, writeNotes: true, noteText: 'only changed the note',
+  });
+  assert.equal(decPartTask.action, 'save');
+  if (decPartTask.action !== 'save') throw new Error('expected save');
+  assert.equal(decPartTask.noteOnly, true);
+  const cmdsPartTask = planTaskRecordSheetCommands({
+    task: t, view: partTaskView, day: TODAY, recordBase: Math.max(t.seq, rec.seq),
+    opened: { amount: partTaskView.amount, base: Math.max(t.seq, rec.seq) },
+    result: decPartTask.result, noteOnly: decPartTask.noteOnly,
+    recValues: nextRecordValues(rec.ext, 'note', decPartTask.noteText!), writeNotes: true,
+  });
+  assert.equal(cmdsPartTask.length, 1);
+  assert.equal(cmdsPartTask[0].length, 1);
+  assert.deepEqual(Object.keys(cmdsPartTask[0][0]).sort(), ['at', 'base', 'day', 'id', 'kind', 'opId', 'rec_values']);
+  res = applyOps(backend, cmdsPartTask[0], DEV1);
+  assert.equal(res.ok, true);
+  rows = pullAll(backend);
+  t = rows.tasks.find(x => x.id === partTask.id)!;
+  rec = rows.dayRecords.find(r => r.task_id === partTask.id && r.day === TODAY)!;
+  assert.deepEqual([t.status, t.percent, t.done_on, rec.done_kind, readRecordNote(rec)], ['done', 100, TODAY, 'partial', 'only changed the note']);
+
+  // 15b. 40% 여기까지 partial repeat % occurrence: editing only the note emits ONLY note-only occ.put and preserves done/100%/partial
+  const partRep = createGoalRepeat(backend, '부분 완료 % 반복', { target: 100, unit: '%' });
+  res = applyOps(backend, [{
+    id: partRep.id, opId: newOpId(), at: BASE_MS + 200, kind: 'occ.put',
+    base: 0, day: TODAY, value: { amount: 40, percent: 40, status: 'done', done_kind: 'partial', done_on: TODAY },
+  }], DEV1);
+  assert.equal(res.ok, true);
+  let occ = pullAll(backend).occurrences!.find(o => o.repeat_id === partRep.id && o.day === TODAY)!;
+  const partOccView = occurrenceView(partRep, occ, 'day');
+  const decPartOcc = decideRecordSheetSave({
+    view: partOccView, openedAmount: partOccView.amount, draft: 40, part: false, sure: false,
+    newer: false, stale: null, writeNotes: true, noteText: 'only changed the note',
+  });
+  assert.equal(decPartOcc.action, 'save');
+  if (decPartOcc.action !== 'save') throw new Error('expected save');
+  assert.equal(decPartOcc.noteOnly, true);
+  const cmdsPartOcc = planOccurrenceRecordSheetCommands({
+    repeat: partRep, occurrence: occ, day: TODAY, pressedOn: TODAY, view: partOccView,
+    opened: { amount: partOccView.amount, base: occ.seq },
+    result: decPartOcc.result, noteOnly: decPartOcc.noteOnly,
+    recValues: nextRecordValues(occ.ext, 'note', decPartOcc.noteText!), writeNotes: true,
+  });
+  assert.equal(cmdsPartOcc.length, 1);
+  assert.equal(cmdsPartOcc[0].length, 1);
+  assert.deepEqual((cmdsPartOcc[0][0] as { value: Record<string, unknown> }).value, { rec_values: { note: 'only changed the note' } });
+  res = applyOps(backend, cmdsPartOcc[0], DEV1);
+  assert.equal(res.ok, true);
+  occ = pullAll(backend).occurrences!.find(o => o.repeat_id === partRep.id && o.day === TODAY)!;
+  assert.deepEqual([occ.status, occ.percent, occ.done_on, occ.done_kind, readRecordNote(occ)], ['done', 100, TODAY, 'partial', 'only changed the note']);
+
+  // 15c. Goal 20 normal task: A opens at 3, B syncs 20/20 done, A changes only note -> preserves B's done/full/recVer/device/at_ms
+  const goalTask20 = createGoalTask(backend, '목표 20 할 일', { target: 20, unit: '회' });
+  applyOps(backend, [{
+    id: goalTask20.id, opId: newOpId(), at: BASE_MS + 300, kind: 'record.put',
+    base: goalTask20.seq, day: TODAY, percent: 15, amount: 3,
+  }], DEV1);
+  const openedTaskRows = pullAll(backend);
+  const openedTaskA = openedTaskRows.tasks.find(x => x.id === goalTask20.id)!;
+  const openedRecA = openedTaskRows.dayRecords.find(r => r.task_id === goalTask20.id && r.day === TODAY)!;
+  const openedTaskState = { amount: 3, base: Math.max(openedTaskA.seq, openedRecA.seq) };
+
+  // Device B completes 20/20 while A's sheet is open
+  applyOps(backend, [{
+    id: goalTask20.id, opId: newOpId(), at: BASE_MS + 400, kind: 'record.put',
+    base: openedTaskState.base, day: TODAY, percent: 100, amount: 20, end: 'full',
+  }], DEV2);
+  const syncedTaskRows = pullAll(backend);
+  const syncedTask = syncedTaskRows.tasks.find(x => x.id === goalTask20.id)!;
+  const syncedRec = syncedTaskRows.dayRecords.find(r => r.task_id === goalTask20.id && r.day === TODAY)!;
+  const liveTaskView = taskView(syncedTask, [syncedRec], TODAY);
+  assert.equal(liveTaskView.amount, 20);
+  assert.equal(liveTaskView.done, true);
+
+  // A leaves draft at 3, types only note, saves at a LATER clock
+  const decGoalTask = decideRecordSheetSave({
+    view: liveTaskView, openedAmount: openedTaskState.amount, draft: 3, part: false, sure: false,
+    newer: false, stale: null, writeNotes: true, noteText: 'A typed only this note',
+  });
+  assert.equal(decGoalTask.action, 'save');
+  if (decGoalTask.action !== 'save') throw new Error('expected save');
+  assert.equal(decGoalTask.noteOnly, true);
+  const cmdsGoalTask = planTaskRecordSheetCommands({
+    task: syncedTask, view: liveTaskView, day: TODAY, recordBase: Math.max(syncedTask.seq, syncedRec.seq),
+    opened: openedTaskState, result: decGoalTask.result, noteOnly: decGoalTask.noteOnly,
+    recValues: nextRecordValues(syncedRec.ext, 'note', decGoalTask.noteText!), writeNotes: true,
+  });
+  assert.equal(cmdsGoalTask.length, 1);
+  assert.deepEqual(Object.keys(cmdsGoalTask[0][0]).sort(), ['at', 'base', 'day', 'id', 'kind', 'opId', 'rec_values']);
+  res = applyOps(backend, [{ ...cmdsGoalTask[0][0], at: BASE_MS + 500 }], DEV1);
+  assert.equal(res.ok, true);
+  rows = pullAll(backend);
+  t = rows.tasks.find(x => x.id === goalTask20.id)!;
+  rec = rows.dayRecords.find(r => r.task_id === goalTask20.id && r.day === TODAY)!;
+  assert.deepEqual([t.status, t.percent, t.done_on], ['done', 100, TODAY], 'B completion stays done');
+  assert.deepEqual([rec.amount, rec.percent, rec.done_kind, rec.ext.recVer, rec.device_id, rec.at_ms],
+    [20, 100, 'full', syncedRec.ext.recVer, DEV2, BASE_MS + 400], 'B value metadata stays untouched');
+  assert.equal(readRecordNote(rec), 'A typed only this note');
+
+  // 15d. Goal 20 repeat occurrence: A opens at 3, B syncs 20/20 done, A changes only note -> preserves B's done/full/recVer/device/at_ms
+  const goalRep20 = createGoalRepeat(backend, '목표 20 반복', { target: 20, unit: '회' });
+  applyOps(backend, [{
+    id: goalRep20.id, opId: newOpId(), at: BASE_MS + 600, kind: 'occ.put',
+    base: 0, day: TODAY, value: { amount: 3, percent: 15 },
+  }], DEV1);
+  const openedOccA = pullAll(backend).occurrences!.find(o => o.repeat_id === goalRep20.id && o.day === TODAY)!;
+  const openedOccState = { amount: 3, base: openedOccA.seq };
+
+  applyOps(backend, [{
+    id: goalRep20.id, opId: newOpId(), at: BASE_MS + 700, kind: 'occ.put',
+    base: openedOccA.seq, day: TODAY, value: { amount: 20, percent: 100, status: 'done', done_kind: 'full', done_on: TODAY },
+  }], DEV2);
+  const syncedOcc = pullAll(backend).occurrences!.find(o => o.repeat_id === goalRep20.id && o.day === TODAY)!;
+  const liveOccView = occurrenceView(goalRep20, syncedOcc, 'day');
+
+  const decGoalOcc = decideRecordSheetSave({
+    view: liveOccView, openedAmount: openedOccState.amount, draft: 3, part: false, sure: false,
+    newer: false, stale: null, writeNotes: true, noteText: 'A typed only this note',
+  });
+  assert.equal(decGoalOcc.action, 'save');
+  if (decGoalOcc.action !== 'save') throw new Error('expected save');
+  assert.equal(decGoalOcc.noteOnly, true);
+  const cmdsGoalOcc = planOccurrenceRecordSheetCommands({
+    repeat: goalRep20, occurrence: syncedOcc, day: TODAY, pressedOn: TODAY, view: liveOccView,
+    opened: openedOccState, result: decGoalOcc.result, noteOnly: decGoalOcc.noteOnly,
+    recValues: nextRecordValues(syncedOcc.ext, 'note', decGoalOcc.noteText!), writeNotes: true,
+  });
+  assert.equal(cmdsGoalOcc.length, 1);
+  assert.deepEqual((cmdsGoalOcc[0][0] as { value: Record<string, unknown> }).value, { rec_values: { note: 'A typed only this note' } });
+  res = applyOps(backend, [{ ...cmdsGoalOcc[0][0], at: BASE_MS + 800 }], DEV1);
+  assert.equal(res.ok, true);
+  occ = pullAll(backend).occurrences!.find(o => o.repeat_id === goalRep20.id && o.day === TODAY)!;
+  assert.deepEqual([occ.status, occ.percent, occ.amount, occ.done_on, occ.done_kind, occ.ext.recVer, occ.device_id, occ.at_ms],
+    ['done', 100, 20, TODAY, 'full', syncedOcc.ext.recVer, DEV2, BASE_MS + 700]);
+  assert.equal(readRecordNote(occ), 'A typed only this note');
+
+  // 15e. When value changed TOO, sheet plans TWO separate commands: value command (without rec_values) + separate note-only command
+  const bothTask = createGoalTask(backend, '값과 메모 함께', { target: 20, unit: '회' });
+  const bothView = taskView(bothTask, [], TODAY);
+  const decBothTask = decideRecordSheetSave({
+    view: bothView, openedAmount: 0, draft: 5, part: false, sure: false,
+    newer: false, stale: null, writeNotes: true, noteText: '5회 완료',
+  });
+  assert.equal(decBothTask.action, 'save');
+  if (decBothTask.action !== 'save') throw new Error('expected save');
+  assert.equal(decBothTask.noteOnly, false);
+  const cmdsBothTask = planTaskRecordSheetCommands({
+    task: bothTask, view: bothView, day: TODAY, recordBase: bothTask.seq,
+    opened: { amount: 0, base: bothTask.seq }, result: decBothTask.result, noteOnly: false,
+    recValues: { note: '5회 완료' }, writeNotes: true,
+  });
+  assert.equal(cmdsBothTask.length, 2, 'value+note emits 2 separate commands');
+  assert.equal(Object.hasOwn(cmdsBothTask[0][0], 'rec_values'), false, 'command 1 is exact value command without rec_values');
+  assert.equal((cmdsBothTask[0][0] as { add?: number }).add, 5);
+  assert.deepEqual(Object.keys(cmdsBothTask[1][0]).sort(), ['at', 'base', 'day', 'id', 'kind', 'opId', 'rec_values'], 'command 2 is dedicated note-only command');
+  for (const cmd of cmdsBothTask) {
+    const r = applyOps(backend, cmd, DEV1);
+    assert.equal(r.ok, true);
+    if (r.ok) assert.equal(r.value.results[0].result, 'applied');
+  }
+  const bothRows = pullAll(backend);
+  const bothRec = bothRows.dayRecords.find(r => r.task_id === bothTask.id && r.day === TODAY)!;
+  assert.equal(bothRec.amount, 5);
+  assert.equal(readRecordNote(bothRec), '5회 완료');
+
+  // Same for repeat occurrence: value + note emits 2 separate commands
+  const bothRep = createGoalRepeat(backend, '반복 값과 메모 함께', { target: 20, unit: '회' });
+  const bothOccView = occurrenceView(bothRep, undefined, 'day');
+  const cmdsBothOcc = planOccurrenceRecordSheetCommands({
+    repeat: bothRep, occurrence: undefined, day: TODAY, pressedOn: TODAY, view: bothOccView,
+    opened: { amount: 0, base: 0 }, result: { amount: 7, done: false }, noteOnly: false,
+    recValues: { note: '반복 7회' }, writeNotes: true,
+  });
+  assert.equal(cmdsBothOcc.length, 2, 'occurrence value+note emits 2 separate commands');
+  assert.equal(Object.hasOwn((cmdsBothOcc[0][0] as { value: Record<string, unknown> }).value, 'rec_values'), false);
+  assert.equal((cmdsBothOcc[0][0] as { add?: number }).add, 7);
+  assert.deepEqual((cmdsBothOcc[1][0] as { value: Record<string, unknown> }).value, { rec_values: { note: '반복 7회' } });
+  for (const cmd of cmdsBothOcc) {
+    const r = applyOps(backend, cmd, DEV1);
+    assert.equal(r.ok, true);
+    if (r.ok) assert.equal(r.value.results[0].result, 'applied');
+  }
+  const finalBothOcc = pullAll(backend).occurrences!.find(o => o.repeat_id === bothRep.id && o.day === TODAY)!;
+  assert.equal(finalBothOcc.amount, 7);
+  assert.equal(readRecordNote(finalBothOcc), '반복 7회');
+
+  // Helpers obey gate off
+  assert.equal(taskNoteOp(bothTask, bothTask.seq, TODAY, { note: 'x' }, false), null);
+  assert.equal(occurrenceNoteOp(bothRep, 0, TODAY, { note: 'x' }, false), null);
 });

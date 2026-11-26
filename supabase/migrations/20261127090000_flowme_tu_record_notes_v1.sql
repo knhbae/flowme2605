@@ -32,7 +32,7 @@ declare bad text;
 begin
  select string_agg(e.f,', ' order by e.f) into bad from (values
   ('tu_operation_before_flow_v1',array['103ccd4a213f69227998836e89c77642','19c58fde96502e03da3d32a34b981a49']),
-  ('tu_progress_stage2',array['4e7eb906627344da5811bbdfcf607283','043ab736339c60cfc8477cd1f6344370']),
+  ('tu_progress_stage2',array['4e7eb906627344da5811bbdfcf607283','fb57216fa2942064d82ecd89f6302c15']),
   ('tu_move_effect_internal_v1',array['285c46ba42cb0c994e3017beaa6d1311','de0260aa8c12cfe9394d8360d54d2b3a']),
   ('tu_dispatch_stage3',array['25dd38209b311797ba0020bc5760665c','a104f3752aa3e04443418a2bb7aae2a2'])
  ) e(f,ok) where not exists(select 1 from pg_catalog.pg_proc p join pg_catalog.pg_namespace n on n.oid=p.pronamespace
@@ -233,14 +233,14 @@ begin
     then op->'rec_values' else null end;
   note_stale:=coalesce((prev_note_ver->>'s')::bigint>(op->>'base')::bigint and prev_note_ver->>'d'<>mark->>'d',false);
   pure_note_shape:=not op ? 'undoOf' and has_rv and not op ? 'percent' and not op ?| array['amount','add','started','end'];
-  unchanged_amount_with_note:=has_rv and op ? 'amount' and live and rec.amount is not null and (op->>'amount')::numeric=rec.amount
-    and not op ? 'end' and not op ? 'started';
-  note_only:=pure_note_shape or (
+  unchanged_amount_with_note:=coalesce(has_rv and op ? 'amount' and live and rec.amount is not null and (op->>'amount')::numeric=rec.amount
+    and not op ? 'end' and not op ? 'started',false);
+  note_only:=pure_note_shape or coalesce(
     not op ? 'undoOf' and has_rv and not op ? 'end' and not op ? 'add' and not op ? 'started'
     and (not op ? 'amount' or unchanged_amount_with_note)
     and (goal is not null or (op->>'percent')::integer is not distinct from task.percent
       or (live and ((op->>'percent')::integer is not distinct from rec.percent
-        or (rec.amount is not null and (op->>'percent')::numeric=rec.amount))))
+        or (rec.amount is not null and (op->>'percent')::numeric=rec.amount)))),false
   );
   stale:=coalesce(((task.groups->'done'->>'s')::bigint>(op->>'base')::bigint and task.groups->'done'->>'d'<>mark->>'d'
       and (task.groups->'done'->>'t')::bigint>now_ms),false)
@@ -269,7 +269,7 @@ begin
     e:=original.effect;
     -- A record that revived a deleted task is not undone (r10): nothing is deleted again.
     if original.result='revived' then return '{"result":"kept-other"}'; end if;
-    undo_note_only:=e->'noteOnly'='true'::jsonb;
+    undo_note_only:=coalesce(e->'noteOnly'='true'::jsonb,false);
     if undo_note_only then
       if task.deleted_at is not null
          or (prev_note_ver->>'s')::bigint is distinct from (case when e ? 'noteS' then (e->>'noteS')::bigint else coalesce((e->>'s')::bigint,original.seq) end) then

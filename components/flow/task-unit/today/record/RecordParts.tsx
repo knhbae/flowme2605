@@ -4,11 +4,14 @@
 // screen applies it through the task/occurrence commands (model and commands are 개발-A's).
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { amountText, canEndHere, chipTap, chipText, cleanGoal, hasTimer, isEnded, periodNote, periodWord, quickOf, recordRingLabel, ringPercent,
-  setAmount, shapeOf, showsPlus, stepOf, UNIT_CHIPS, UNIT_LIMIT, type Goal, type RecordMode, type RecordPeriod, type RecordResult,
+  shapeOf, showsPlus, stepOf, UNIT_CHIPS, UNIT_LIMIT, type Goal, type RecordMode, type RecordPeriod, type RecordResult,
   type RecordView } from '../../../../../lib/flow/task-unit/compute/record-kind';
 import { cleanRecordText, PROGRESS_NOTES_WRITE, recordLabel, recordLimit } from '../../../../../lib/flow/task-unit/model/record-extra';
 import { subscribePageHideFlush } from '../detail-autosave';
+import { decideRecordSheetSave, type RecordSheetSaveMeta, type RecordSheetSaveOutcome } from './record-model';
 import s from './record.module.css';
+
+export { decideRecordSheetSave, type RecordSheetSaveMeta, type RecordSheetSaveOutcome };
 
 /** The ring before the title: opens the record entry sheet for progress/goal tasks (44px+ hit target), or toggles a plain check. */
 export function RecordRing({ view, title: _title, onTap, disabled }: { view: RecordView; title: string; onTap: () => void; disabled?: boolean }) {
@@ -54,12 +57,13 @@ export function SuggestChip({ goal, onAdopt }: { goal: Goal; onAdopt: () => void
 }
 
 const round = (v: number) => Math.round(v * 10) / 10;
+
 /**
  * The record sheet: the number, − +, quick values, the timer, this period's record, and [여기까지 끝내기 | 저장].
  * 진행률 reaching 100 asks "끝냄으로 할까요?" before ending; lowering a reached goal reopens it.
  */
 export function RecordSheet({ view, title, onSave, onTimer, onClose, history, stale = null, initialNote = '', writeNotes = PROGRESS_NOTES_WRITE, onFlushHide }: {
-  view: RecordView; title: string; onSave: (result: RecordResult, noteText?: string) => void; onTimer?: () => void; onClose: () => void;
+  view: RecordView; title: string; onSave: (result: RecordResult, noteText?: string, meta?: RecordSheetSaveMeta) => void; onTimer?: () => void; onClose: () => void;
   /** One line under the numbers, e.g. "어제 30%". */
   history?: string | null;
   /** 진행률 another device saved while this sheet was open: saving asks first (Codex int-g r2 P2). */
@@ -75,6 +79,7 @@ export function RecordSheet({ view, title, onSave, onTimer, onClose, history, st
   const [overwrite, setOverwrite] = useState<{ part: boolean } | null>(null);
   // The other device's value already answered ("N%로 바꾸기" or "N% 그대로"): asked once.
   const [answered, setAnswered] = useState<number | null>(null);
+  const openedAmountRef = useRef(view.amount);
   const [note, setNote] = useState(initialNote);
   const noteRef = useRef(note);
   noteRef.current = note;
@@ -100,13 +105,23 @@ export function RecordSheet({ view, title, onSave, onTimer, onClose, history, st
   const count = unit && quickOf(view)[0].label === '+1' + unit;
   const noteMax = recordLimit('note'), noteFieldLabel = recordLabel('note');
   const save = (part = false, sure = false) => {
-    if (newer && !sure && Math.round(draft) !== stale) { setOverwrite({ part }); return; }
+    const decision = decideRecordSheetSave({
+      view,
+      openedAmount: openedAmountRef.current,
+      draft,
+      part,
+      sure,
+      newer,
+      stale,
+      writeNotes,
+      noteText: noteRef.current,
+    });
+    if (decision.action === 'ask-overwrite') { setOverwrite({ part: decision.part }); return; }
     if (sure) setAnswered(stale);
     setOverwrite(null);
-    const result = setAmount(view, draft, { part });
-    if (result.ask === 'end-100') { setAsking(true); return; }
+    if (decision.action === 'ask-end-100') { setAsking(true); return; }
     savedRef.current = true;
-    onSave(result, writeNotes ? noteRef.current : undefined);
+    onSave(decision.result, decision.noteText, { noteOnly: decision.noteOnly });
   };
   // 100%가 됐어요 · 끝냄으로 할까요?: another device's value that came while it waited is asked first, as in 저장 (Codex
   // int-g r3 P2: 끝냄 wrote 100 over the 80 saved meanwhile).
@@ -114,7 +129,7 @@ export function RecordSheet({ view, title, onSave, onTimer, onClose, history, st
     if (newer && stale !== 100) { setAsking(false); setDraft(100); setOverwrite({ part: false }); return; }
     if (!end) setAsking(false);
     savedRef.current = true;
-    onSave(end ? { amount: 100, done: true, notice: '100% 끝냈어요' } : { amount: 100, done: false }, writeNotes ? noteRef.current : undefined);
+    onSave(end ? { amount: 100, done: true, notice: '100% 끝냈어요' } : { amount: 100, done: false }, writeNotes ? noteRef.current : undefined, { noteOnly: false });
   };
   const timerLabel = view.timerStartedAt != null ? (count && view.durationMin ? '■ 멈추고 1' + unit + ' 더하기' : '■ 멈추고 기록')
     : count && view.durationMin ? '▶ ' + view.durationMin + '분 타이머 (걸리는 시간)' : '▶ 시작 (앱을 닫아도 셈)';
@@ -151,7 +166,7 @@ export function RecordSheet({ view, title, onSave, onTimer, onClose, history, st
         ? '타이머는 걸리는 시간을 알려 줄 뿐, 시간은 세지 않아요. 멈추면 1' + unit + '이 더해져요.' : '목표를 채우면 끝냄이 돼요. 넘겨도 계속 기록돼요.'}</p>
     </div>
     {overwrite ? <div className={s.ask} role="alert" data-record-stale=""><p>다른 기기에서 {stale}%로 바뀌었어요. {Math.round(draft)}%로 바꿀까요?</p>
-      <button type="button" onClick={() => { setOverwrite(null); setAnswered(stale); setDraft(stale ?? draft); }}>{stale}% 그대로</button>
+      <button type="button" onClick={() => { setOverwrite(null); setAnswered(stale); setDraft(stale ?? draft); if (stale !== null) openedAmountRef.current = stale; }}>{stale}% 그대로</button>
       <button type="button" className={s.pri} onClick={() => save(overwrite.part, true)}>{Math.round(draft)}%로 바꾸기</button></div>
     : asking ? <div className={s.ask} role="alert"><p>100%가 됐어요. 끝냄으로 할까요?</p>
       <button type="button" onClick={() => confirm(false)}>아니요</button>

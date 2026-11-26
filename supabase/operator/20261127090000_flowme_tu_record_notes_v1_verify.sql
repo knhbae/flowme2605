@@ -18,7 +18,7 @@ select
   end as status
 from (values
   ('tu_operation_before_flow_v1', '103ccd4a213f69227998836e89c77642', '19c58fde96502e03da3d32a34b981a49'),
-  ('tu_progress_stage2',          '4e7eb906627344da5811bbdfcf607283', '043ab736339c60cfc8477cd1f6344370'),
+  ('tu_progress_stage2',          '4e7eb906627344da5811bbdfcf607283', 'fb57216fa2942064d82ecd89f6302c15'),
   ('tu_move_effect_internal_v1',  '285c46ba42cb0c994e3017beaa6d1311', 'de0260aa8c12cfe9394d8360d54d2b3a'),
   ('tu_dispatch_stage3',          '25dd38209b311797ba0020bc5760665c', 'a104f3752aa3e04443418a2bb7aae2a2')
 ) as e(f, old_md5, new_md5)

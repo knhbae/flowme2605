@@ -231,6 +231,127 @@ export function taskPercentOps(
   if (hasNote) op.rec_values = recValues;
   return op.end === 'partial' && !readGoal(task.own_values) ? [taskGoalOp(task, { target: 100, unit: '%' }), op] : [op];
 }
+export type RecordSheetSaveMeta = { noteOnly?: boolean };
+export type RecordSheetSaveOutcome =
+  | { action: 'ask-overwrite'; part: boolean }
+  | { action: 'ask-end-100' }
+  | { action: 'save'; result: RecordResult; noteText?: string; noteOnly: boolean };
+
+/**
+ * Decides what saving the record sheet does:
+ * - When `writeNotes` is on and neither `part` nor the numeric `draft` changed since the sheet opened (`openedAmount`),
+ *   bypasses `setAmount(view, draft)` and stale/end-100 prompts so only the note-only command is emitted and existing or
+ *   synced completion state is never disturbed.
+ * - Otherwise follows the exact value/completion save path.
+ */
+export function decideRecordSheetSave(params: {
+  view: RecordView;
+  openedAmount: number;
+  draft: number;
+  part: boolean;
+  sure: boolean;
+  newer: boolean;
+  stale: number | null;
+  writeNotes: boolean;
+  noteText: string;
+}): RecordSheetSaveOutcome {
+  const { view, openedAmount, draft, part, sure, newer, stale, writeNotes, noteText } = params;
+  if (writeNotes && !part && draft === openedAmount) {
+    return { action: 'save', result: { amount: view.amount, done: view.done }, noteText, noteOnly: true };
+  }
+  if (newer && !sure && Math.round(draft) !== stale) {
+    return { action: 'ask-overwrite', part };
+  }
+  const result = setAmount(view, draft, { part });
+  if (result.ask === 'end-100') {
+    return { action: 'ask-end-100' };
+  }
+  return { action: 'save', result, noteText: writeNotes ? noteText : undefined, noteOnly: false };
+}
+
+/** Dedicated note-only record.put command (only rec_values, no percent/amount/add/started/end). */
+export function taskNoteOp(
+  task: Pick<TuTask, 'id'>,
+  base: number,
+  day: string,
+  recValues: TuRecordValues | null | undefined,
+  writeNotes = PROGRESS_NOTES_WRITE,
+): TuOp | null {
+  if (!writeNotes || recValues === undefined) return null;
+  return { ...head(task.id), kind: 'record.put', base, day, rec_values: recValues };
+}
+/** Dedicated note-only occ.put command (only value.rec_values, no status/percent/amount/add/done_kind). */
+export function occurrenceNoteOp(
+  repeat: Pick<TuRepeat, 'id'>,
+  base: number,
+  day: string,
+  recValues: TuRecordValues | null | undefined,
+  writeNotes = PROGRESS_NOTES_WRITE,
+): TuOp | null {
+  if (!writeNotes || recValues === undefined) return null;
+  return { ...head(repeat.id), kind: 'occ.put', base, day, value: { rec_values: recValues } } as TuOp;
+}
+/**
+ * Plans the command(s) for saving a normal task's record sheet:
+ * - When only the note changed (`noteOnly`), emits ONLY the note-only command and nothing else.
+ * - When the value or completion changed too, emits the value command as today (without `rec_values`), plus a separate note-only command.
+ */
+export function planTaskRecordSheetCommands(params: {
+  task: TuTask;
+  view: RecordView;
+  day: string;
+  recordBase: number;
+  opened: { amount: number; base: number };
+  result: RecordResult;
+  noteOnly?: boolean;
+  recValues?: TuRecordValues | null;
+  writeNotes?: boolean;
+}): TuOp[][] {
+  const { task, view, day, recordBase, opened, result, noteOnly = false, recValues, writeNotes = PROGRESS_NOTES_WRITE } = params;
+  const noteOp = taskNoteOp(task, opened.base, day, recValues, writeNotes);
+  if (noteOnly) return noteOp ? [[noteOp]] : [];
+  const valueOps: TuOp[] = view.mode === 'pct'
+    ? taskPercentOps(task, view, result, day, opened.base, undefined, false)
+    : [taskRecordOp(task, recordBase, day, view, { kind: 'set', result, from: opened.amount, base: opened.base }, false)].filter((op): op is TuOp => !!op);
+  const commands: TuOp[][] = [];
+  if (valueOps.length) commands.push(valueOps);
+  if (noteOp) commands.push([noteOp]);
+  return commands;
+}
+/**
+ * Plans the command(s) for saving a repeat occurrence's record sheet:
+ * - When only the note changed (`noteOnly`), emits ONLY the note-only command and nothing else.
+ * - When the value or completion changed too, emits the value command as today (without `rec_values`), plus a separate note-only command.
+ */
+export function planOccurrenceRecordSheetCommands(params: {
+  repeat: TuRepeat;
+  occurrence: TuOccurrence | undefined;
+  day: string;
+  pressedOn: string;
+  view: RecordView;
+  opened: { amount: number; base: number };
+  result: RecordResult;
+  noteOnly?: boolean;
+  recValues?: TuRecordValues | null;
+  writeNotes?: boolean;
+}): TuOp[][] {
+  const { repeat, occurrence, day, pressedOn, view, opened, result, noteOnly = false, recValues, writeNotes = PROGRESS_NOTES_WRITE } = params;
+  const noteOp = occurrenceNoteOp(repeat, opened.base, day, recValues, writeNotes);
+  if (noteOnly) return noteOp ? [[noteOp]] : [];
+  const valueOp = occurrenceRecordOp(
+    repeat,
+    occurrence,
+    day,
+    view,
+    { kind: 'set', result, from: opened.amount, base: opened.base },
+    pressedOn,
+    false,
+  );
+  const commands: TuOp[][] = [];
+  if (valueOp) commands.push([valueOp]);
+  if (noteOp) commands.push([noteOp]);
+  return commands;
+}
 /** The line shown in the record sheet: the latest earlier days with a number (a repeat-less task counts on). */
 export function recordHistory(records: readonly TuDayRecord[], today: string, unit: string): string | null {
   const valOf = (r: TuDayRecord) => (unit === '%' ? (r.amount ?? r.percent) : r.amount);
