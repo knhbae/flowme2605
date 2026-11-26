@@ -188,7 +188,10 @@ declare
   r_day date; r_amount numeric; r_pct integer; r_next numeric; r_new_pct integer; r_ver bigint;
   rec_ver bigint; rec_rver bigint; t_ver bigint; w_at bigint:=now_ms; w_dev text:=mark->>'d'; w_ver jsonb; unmark boolean:=false;
   w_rver jsonb:=pg_catalog.to_jsonb((mark->>'s')::bigint); r_rver bigint;
-  prev_rv jsonb; next_rv jsonb; undo_rv jsonb;
+  has_rv boolean:=op ? 'rec_values';
+  prev_rv jsonb; next_rv jsonb; undo_rv jsonb; incoming_rv jsonb;
+  prev_rv_mark jsonb; next_rv_mark jsonb; undo_rv_mark jsonb;
+  note_stale boolean:=false; unchanged_amount_with_note boolean:=false; note_only boolean:=false;
 begin
   if not flowme_private.tu_uint_internal_v1(op->'percent') or (op->>'percent')::numeric>100
      or op->>'day' is null or not flowme_private.tu_date_internal_v1(op->'day') then raise exception using errcode='TU001',message='shape'; end if;
@@ -210,21 +213,39 @@ begin
   rec_ver:=case when (rec.ext#>>'{version,row}')::bigint=rec.seq then (rec.ext#>>'{version,s}')::bigint else rec.seq end;
   rec_rver:=coalesce((rec.ext->>'recVer')::bigint,rec_ver);
   t_ver:=coalesce((task.ext->>'recVer')::bigint,(task.groups->'done'->>'s')::bigint,task.seq);
+  live:=rec.task_id is not null and rec.deleted_at is null;
+  goal:=case when pg_catalog.jsonb_typeof(task.own_values->'goal')='object' and task.own_values#>>'{goal,unit}'<>'%' then task.own_values->'goal' end;
+  prev_rv:=case when live and pg_catalog.jsonb_typeof(rec.ext->'rec_values')='object' and rec.ext->'rec_values'<>'{}'::jsonb
+    then rec.ext->'rec_values' else null end;
+  prev_rv_mark:=case when live and pg_catalog.jsonb_typeof(rec.ext->'recValuesMark')='object' then rec.ext->'recValuesMark'
+    when prev_rv is not null then pg_catalog.jsonb_build_object('s',rec_ver,'d',rec.device_id) else null end;
+  incoming_rv:=case when has_rv and pg_catalog.jsonb_typeof(op->'rec_values')='object' and op->'rec_values'<>'{}'::jsonb
+    then op->'rec_values' else null end;
+  note_stale:=coalesce((prev_rv_mark->>'s')::bigint>(op->>'base')::bigint and prev_rv_mark->>'d'<>mark->>'d',false);
+  unchanged_amount_with_note:=has_rv and op ? 'amount' and live and rec.amount is not null and (op->>'amount')::numeric=rec.amount
+    and not op ? 'end' and not op ? 'started';
+  note_only:=not op ? 'undoOf' and has_rv and not op ? 'end' and not op ? 'add' and not op ? 'started'
+    and (not op ? 'amount' or unchanged_amount_with_note)
+    and (goal is not null or (op->>'percent')::integer is not distinct from task.percent);
   stale:=coalesce(((task.groups->'done'->>'s')::bigint>(op->>'base')::bigint and task.groups->'done'->>'d'<>mark->>'d'
       and (task.groups->'done'->>'t')::bigint>now_ms),false)
     or coalesce((rec.deleted_at is null and rec_rver>(op->>'base')::bigint and rec.device_id<>mark->>'d' and rec.at_ms>now_ms),false);
-  if stale and not additive and not op ? 'undoOf' then return '{"result":"kept-other"}'; end if;
-  if stale and additive then ending:=null; end if;
-  live:=rec.task_id is not null and rec.deleted_at is null;
+  if not op ? 'undoOf' then
+    if note_only then
+      if note_stale then return '{"result":"kept-other"}'; end if;
+    else
+      if stale and not additive then return '{"result":"kept-other"}'; end if;
+      if stale and additive then ending:=null; end if;
+    end if;
+  end if;
   amt:=case when live then rec.amount end; started:=case when live then rec.started_at end; kind:=case when live then rec.done_kind end;
-  prev_rv:=case when live and pg_catalog.jsonb_typeof(rec.ext->'rec_values')='object' and rec.ext->'rec_values'<>'{}'::jsonb
-    then rec.ext->'rec_values' else null end;
   next_rv:=prev_rv;
+  next_rv_mark:=prev_rv_mark;
   cur_done:=pg_catalog.jsonb_build_object('status',task.status,'percent',task.percent,'done_on',task.done_on);
   done_values:=cur_done; pct:=case when live then rec.percent end;
   prev:=pg_catalog.jsonb_build_object('day',day_key,'hadRecord',live,
     'percent',case when rec.deleted_at is null then rec.percent end,'done',cur_done,
-    'amount',amt,'started_at',started,'done_kind',kind,'rec_values',prev_rv);
+    'amount',amt,'started_at',started,'done_kind',kind,'rec_values',prev_rv,'rec_values_mark',prev_rv_mark);
   if op ? 'undoOf' then
     select o.* into original from flowme_private.tu_ops_v1 o join flowme_private.tu_accounts_v1 ac on ac.owner_id=o.owner_id and ac.epoch=o.epoch
       where o.owner_id=actor and o.op_id=op->>'undoOf' and o.kind='record.put' and o.entity_id=tid and o.device_id=mark->>'d';
@@ -253,9 +274,15 @@ begin
     else
       undo_rv:=prev_rv;
     end if;
+    if e ? 'rec_values_mark' then
+      undo_rv_mark:=case when pg_catalog.jsonb_typeof(e->'rec_values_mark')='object' then e->'rec_values_mark' else null end;
+    else
+      undo_rv_mark:=prev_rv_mark;
+    end if;
     next_rv:=undo_rv;
     tombstone:=not (e->>'hadRecord')::boolean and rec.moved_unit is null and rec.memo is null and rec.do_time is null and rec.done_subtask_ids is null
       and amt is null and started is null and kind is null and next_rv is null;
+    next_rv_mark:=case when tombstone then null else undo_rv_mark end;
     -- The record version too: back to the command's before, or this undo's own for an effect that has none.
     w_rver:=coalesce(e->'rver',w_rver);
     for b in select x from pg_catalog.jsonb_array_elements(coalesce(e->'later','[]'::jsonb)) x loop
@@ -276,87 +303,95 @@ begin
   else
     -- A timer starts or stops only while the stored start is still what this device saw (two devices stopping it count once).
     if op ? 'started' and started is distinct from (op#>>'{started,from}')::timestamptz then return '{"result":"kept-other"}'; end if;
-    goal:=case when pg_catalog.jsonb_typeof(task.own_values->'goal')='object' and task.own_values#>>'{goal,unit}'<>'%' then task.own_values->'goal' end;
-    prev_amount:=(select r.amount from flowme_private.tu_day_records_v1 r where r.owner_id=actor and r.task_id=tid
-      and r.day<day_key and r.deleted_at is null and r.amount is not null order by r.day desc limit 1);
-    carried:=coalesce(amt,prev_amount);
-    if not v3 then
-      pct:=(op->>'percent')::integer;
-      done_values:=pg_catalog.jsonb_build_object('status',case when pct=100 then 'done' else 'open' end,'percent',pct,
-        'done_on',case when pct=100 then day_key end);
+    if note_only then
+      writes_ending:=false;
+      w_rver:=pg_catalog.to_jsonb(case when live then rec_rver else 0 end);
+      if live then w_at:=rec.at_ms; w_dev:=rec.device_id; end if;
     else
-      if op ? 'amount' then amt:=(op->>'amount')::numeric;
-      elsif op ? 'add' then
-        add_value:=(op->>'add')::numeric;
-        if op#>'{started,to}'='null'::jsonb and op#>'{started,from}'<>'null'::jsonb then
-          add_value:=least(add_value,case when goal->>'unit'='분' then 720 when goal->>'unit'='시간' then 12 else add_value end);
-        end if;
-        amt:=greatest(0,least(1000000,pg_catalog.round(coalesce(carried,0)+add_value,2)));
-      else amt:=carried; end if;
-      if op ? 'started' then started:=(op#>>'{started,to}')::timestamptz; end if;
-      -- The command decides the ending (끝냄 · 여기까지 · 완료 풀기, a number, or a changed percent on a % task); a timer or note alone leaves it.
-      writes_ending:=ending is not null or op ? 'amount' or op ? 'add'
-        or (goal is null and not op ? 'started' and (op->>'percent')::integer is distinct from task.percent);
-    end if;
-    -- Later days move with this day's change, each by what the day before it actually moved; what they held goes into the
-    -- effect for the undo.
-    day_change:=pg_catalog.round(coalesce(amt,prev_amount,0)-coalesce(carried,0),2);
-    total:=coalesce(amt,prev_amount); carry:=day_change;
-    for r_day,r_amount,r_pct,r_ver,r_rver in select r.day,r.amount,r.percent,
-          case when (r.ext#>>'{version,row}')::bigint=r.seq then (r.ext#>>'{version,s}')::bigint else r.seq end,
-          coalesce((r.ext->>'recVer')::bigint,case when (r.ext#>>'{version,row}')::bigint=r.seq then (r.ext#>>'{version,s}')::bigint else r.seq end)
-        from flowme_private.tu_day_records_v1 r
-        where r.owner_id=actor and r.task_id=tid and r.day>day_key and r.deleted_at is null and r.amount is not null order by r.day loop
-      r_next:=case when day_change<>0 then greatest(0,least(1000000,pg_catalog.round(r_amount+carry,2))) else r_amount end;
-      carry:=pg_catalog.round(r_next-r_amount,2);
-      r_new_pct:=case when goal is not null then greatest(0,least(100,pg_catalog.floor(r_next*100/(goal->>'target')::numeric)))::integer else r_pct end;
-      if r_next<>r_amount or r_new_pct is distinct from r_pct then
-        later_before:=later_before||pg_catalog.jsonb_build_array(pg_catalog.jsonb_build_array(r_day,r_amount,r_pct,r_ver,r_rver));
-        update flowme_private.tu_day_records_v1 r set amount=r_next,percent=r_new_pct,seq=n,updated_at=pg_catalog.now(),ext=r.ext-'version'
-          where r.owner_id=actor and r.task_id=tid and r.day=r_day;
+      prev_amount:=(select r.amount from flowme_private.tu_day_records_v1 r where r.owner_id=actor and r.task_id=tid
+        and r.day<day_key and r.deleted_at is null and r.amount is not null order by r.day desc limit 1);
+      carried:=coalesce(amt,prev_amount);
+      if not v3 then
+        pct:=(op->>'percent')::integer;
+        done_values:=pg_catalog.jsonb_build_object('status',case when pct=100 then 'done' else 'open' end,'percent',pct,
+          'done_on',case when pct=100 then day_key end);
+      else
+        if op ? 'amount' then amt:=(op->>'amount')::numeric;
+        elsif op ? 'add' then
+          add_value:=(op->>'add')::numeric;
+          if op#>'{started,to}'='null'::jsonb and op#>'{started,from}'<>'null'::jsonb then
+            add_value:=least(add_value,case when goal->>'unit'='분' then 720 when goal->>'unit'='시간' then 12 else add_value end);
+          end if;
+          amt:=greatest(0,least(1000000,pg_catalog.round(coalesce(carried,0)+add_value,2)));
+        else amt:=carried; end if;
+        if op ? 'started' then started:=(op#>>'{started,to}')::timestamptz; end if;
+        -- The command decides the ending (끝냄 · 여기까지 · 완료 풀기, a number, or a changed percent on a % task); a timer or note alone leaves it.
+        writes_ending:=ending is not null or op ? 'amount' or op ? 'add'
+          or (goal is null and not op ? 'started' and (op->>'percent')::integer is distinct from task.percent);
       end if;
-      total:=r_next;
-    end loop;
-    if v3 and writes_ending then
-      if ending='open' then st:='open';
-      elsif ending in ('full','partial') then st:='done';
-      elsif goal is not null then
-        st:=case when total is not null and total>=(goal->>'target')::numeric then 'done'
-                 when task.status='done' and (kind='partial' or op ? 'started') then 'done' else 'open' end;
-      -- An add without such a goal leaves the ending as it is.
-      elsif additive then st:=task.status;
-      else st:=case when (op->>'percent')::integer=100 then 'done' else 'open' end; end if;
-      if st<>'done' then kind:=null;
-      elsif ending='full' or (goal is not null and total is not null and total>=(goal->>'target')::numeric) then kind:='full';
-      elsif ending='partial' then kind:='partial';
-      else kind:=coalesce(kind,'full'); end if;
-      pct:=case when st='done' then 100 when additive and goal is null then task.percent else (op->>'percent')::integer end;
-      done_values:=pg_catalog.jsonb_build_object('status',st,'percent',pct,
-        'done_on',case when st='done' then coalesce(case when task.status='done' then task.done_on end,day_key) end);
+      -- Later days move with this day's change, each by what the day before it actually moved; what they held goes into the
+      -- effect for the undo.
+      day_change:=pg_catalog.round(coalesce(amt,prev_amount,0)-coalesce(carried,0),2);
+      total:=coalesce(amt,prev_amount); carry:=day_change;
+      for r_day,r_amount,r_pct,r_ver,r_rver in select r.day,r.amount,r.percent,
+            case when (r.ext#>>'{version,row}')::bigint=r.seq then (r.ext#>>'{version,s}')::bigint else r.seq end,
+            coalesce((r.ext->>'recVer')::bigint,case when (r.ext#>>'{version,row}')::bigint=r.seq then (r.ext#>>'{version,s}')::bigint else r.seq end)
+          from flowme_private.tu_day_records_v1 r
+          where r.owner_id=actor and r.task_id=tid and r.day>day_key and r.deleted_at is null and r.amount is not null order by r.day loop
+        r_next:=case when day_change<>0 then greatest(0,least(1000000,pg_catalog.round(r_amount+carry,2))) else r_amount end;
+        carry:=pg_catalog.round(r_next-r_amount,2);
+        r_new_pct:=case when goal is not null then greatest(0,least(100,pg_catalog.floor(r_next*100/(goal->>'target')::numeric)))::integer else r_pct end;
+        if r_next<>r_amount or r_new_pct is distinct from r_pct then
+          later_before:=later_before||pg_catalog.jsonb_build_array(pg_catalog.jsonb_build_array(r_day,r_amount,r_pct,r_ver,r_rver));
+          update flowme_private.tu_day_records_v1 r set amount=r_next,percent=r_new_pct,seq=n,updated_at=pg_catalog.now(),ext=r.ext-'version'
+            where r.owner_id=actor and r.task_id=tid and r.day=r_day;
+        end if;
+        total:=r_next;
+      end loop;
+      if v3 and writes_ending then
+        if ending='open' then st:='open';
+        elsif ending in ('full','partial') then st:='done';
+        elsif goal is not null then
+          st:=case when total is not null and total>=(goal->>'target')::numeric then 'done'
+                   when task.status='done' and (kind='partial' or op ? 'started') then 'done' else 'open' end;
+        -- An add without such a goal leaves the ending as it is.
+        elsif additive then st:=task.status;
+        else st:=case when (op->>'percent')::integer=100 then 'done' else 'open' end; end if;
+        if st<>'done' then kind:=null;
+        elsif ending='full' or (goal is not null and total is not null and total>=(goal->>'target')::numeric) then kind:='full';
+        elsif ending='partial' then kind:='partial';
+        else kind:=coalesce(kind,'full'); end if;
+        pct:=case when st='done' then 100 when additive and goal is null then task.percent else (op->>'percent')::integer end;
+        done_values:=pg_catalog.jsonb_build_object('status',st,'percent',pct,
+          'done_on',case when st='done' then coalesce(case when task.status='done' then task.done_on end,day_key) end);
+      end if;
+      if writes_ending and done_values->>'status'<>'done' then kind:=null; end if;
+      -- With a goal, percent is the number over the goal: the task's from the last day's number (100 when done), each day's from
+      -- that day's cumulative number (0 with none yet; a percent-only command with no number keeps its own).
+      if goal is not null and writes_ending then
+        done_values:=done_values||pg_catalog.jsonb_build_object('percent',case when done_values->>'status'='done' then 100
+          when total is not null then greatest(0,least(100,pg_catalog.floor(total*100/(goal->>'target')::numeric)))::integer
+          else (done_values->>'percent')::integer end);
+      end if;
+      if goal is not null then
+        if coalesce(amt,prev_amount) is not null then pct:=greatest(0,least(100,pg_catalog.floor(coalesce(amt,prev_amount)*100/(goal->>'target')::numeric)))::integer;
+        elsif v3 then pct:=0; end if;
+      elsif writes_ending and v3 then pct:=(done_values->>'percent')::integer; end if;
     end if;
-    if done_values->>'status'<>'done' then kind:=null; end if;
-    -- With a goal, percent is the number over the goal: the task's from the last day's number (100 when done), each day's from
-    -- that day's cumulative number (0 with none yet; a percent-only command with no number keeps its own).
-    if goal is not null and writes_ending then
-      done_values:=done_values||pg_catalog.jsonb_build_object('percent',case when done_values->>'status'='done' then 100
-        when total is not null then greatest(0,least(100,pg_catalog.floor(total*100/(goal->>'target')::numeric)))::integer
-        else (done_values->>'percent')::integer end);
-    end if;
-    if goal is not null then
-      if coalesce(amt,prev_amount) is not null then pct:=greatest(0,least(100,pg_catalog.floor(coalesce(amt,prev_amount)*100/(goal->>'target')::numeric)))::integer;
-      elsif v3 then pct:=0; end if;
-    elsif writes_ending and v3 then pct:=(done_values->>'percent')::integer;
-    elsif op ? 'rec_values' and pct is null then pct:=(op->>'percent')::integer; end if;
-    if op ? 'rec_values' then
-      next_rv:=case when pg_catalog.jsonb_typeof(op->'rec_values')='object' and op->'rec_values'<>'{}'::jsonb
-        then op->'rec_values' else null end;
+    if has_rv and not note_stale and incoming_rv is distinct from prev_rv then
+      next_rv:=incoming_rv;
+      next_rv_mark:=pg_catalog.jsonb_build_object('s',n,'d',mark->>'d');
     end if;
     prev:=prev||pg_catalog.jsonb_build_object('s',n,'mark',task.groups->'done','tver',t_ver)
       ||case when rec.task_id is not null then pg_catalog.jsonb_build_object('at',rec.at_ms,'dev',rec.device_id,'ver',rec_ver,'rver',rec_rver) else '{}'::jsonb end
       ||case when pg_catalog.jsonb_array_length(later_before)>0 then pg_catalog.jsonb_build_object('later',later_before) else '{}'::jsonb end;
   end if;
   revived:=flowme_private.tu_revive_internal_v1(tid,n);
-  perform flowme_private.tu_write_internal_v1(tid,done_values,case when unmark then '{}'::jsonb else pg_catalog.jsonb_build_object('done',done_mark) end,n);
+  perform flowme_private.tu_write_internal_v1(tid,done_values,case when unmark or note_only then '{}'::jsonb else pg_catalog.jsonb_build_object('done',done_mark) end,n);
+  if note_only then
+    update flowme_private.tu_tasks_v1 t set ext=t.ext||pg_catalog.jsonb_build_object('recVer',n)
+      where t.owner_id=actor and t.id=tid;
+  end if;
   -- An undo puts back the task's record version before its command (tu_record_version_v1 keeps a recVer set this way), and a
   -- task that had no done mark has none again.
   if op ? 'undoOf' and (unmark or e ? 'tver') then
@@ -368,13 +403,15 @@ begin
     values(actor,tid,day_key,pct,n,w_at,w_dev,case when tombstone then pg_catalog.now() end,amt,started,kind,
       case when w_ver is null then '{}'::jsonb else pg_catalog.jsonb_build_object('version',w_ver) end
         ||pg_catalog.jsonb_build_object('recVer',w_rver)
-        ||case when next_rv is not null then pg_catalog.jsonb_build_object('rec_values',next_rv) else '{}'::jsonb end)
+        ||case when next_rv is not null then pg_catalog.jsonb_build_object('rec_values',next_rv) else '{}'::jsonb end
+        ||case when next_rv_mark is not null then pg_catalog.jsonb_build_object('recValuesMark',next_rv_mark) else '{}'::jsonb end)
     on conflict (owner_id,task_id,day) do update set percent=excluded.percent,seq=n,at_ms=w_at,device_id=w_dev,
       deleted_at=excluded.deleted_at,updated_at=pg_catalog.now(),amount=excluded.amount,started_at=excluded.started_at,done_kind=excluded.done_kind,
-      ext=(r.ext-'version'-'rec_values')
+      ext=(r.ext-'version'-'rec_values'-'recValuesMark')
         ||case when w_ver is null then '{}'::jsonb else pg_catalog.jsonb_build_object('version',w_ver) end
         ||pg_catalog.jsonb_build_object('recVer',w_rver)
-        ||case when next_rv is not null then pg_catalog.jsonb_build_object('rec_values',next_rv) else '{}'::jsonb end;
+        ||case when next_rv is not null then pg_catalog.jsonb_build_object('rec_values',next_rv) else '{}'::jsonb end
+        ||case when next_rv_mark is not null then pg_catalog.jsonb_build_object('recValuesMark',next_rv_mark) else '{}'::jsonb end;
   return pg_catalog.jsonb_build_object('result',case when revived then 'revived' else 'applied' end,'effect',prev);
 end;
 $progress$;
@@ -455,6 +492,7 @@ declare
   stamp jsonb:=jsonb_build_object('seq',n,'updated_at',now()); entity jsonb; repeat_defaults jsonb; progress_goal jsonb; row_data jsonb; fresh_row jsonb; add_value numeric;
   entries jsonb:='[]'; entry jsonb; effect jsonb:='[]'; rec flowme_private.tu_ops_v1%rowtype; curr jsonb; back jsonb;
   checklist jsonb; saved jsonb; previous jsonb; path_key text[]; ids jsonb; folder text; linked jsonb; touched_task boolean:=false; text_marks jsonb; text_field text; prior_mark jsonb; incoming_fields integer;
+  apply_rec_values boolean:=false; amount_changed boolean:=false;
 begin
   case cmd
     when 'repeat.put','memo.put' then required:=required||array['row'];
@@ -658,13 +696,17 @@ begin
             text_marks:=jsonb_set(text_marks,array['own_values'],jsonb_build_object('s',mark->'s','d',device),true);
           end if;
         end if;
+        apply_rec_values:=false;
         if patch ? 'rec_values' then
           incoming_fields:=incoming_fields+1;
           if coalesce(fresh#>'{ext,rec_values}','{}'::jsonb) is distinct from coalesce(nullif(patch->'rec_values','null'::jsonb),'{}'::jsonb) then
             prior_mark:=text_marks->'rec_values';
-            if (prior_mark->>'s')::bigint>(op->>'base')::bigint and prior_mark->>'d'<>device then
-              raise exception using errcode='TU001',message='exists';end if;
-            text_marks:=jsonb_set(text_marks,array['rec_values'],jsonb_build_object('s',mark->'s','d',device),true);
+            if coalesce((prior_mark->>'s')::bigint>(op->>'base')::bigint and prior_mark->>'d'<>device,false) then
+              if not (op ? 'add') then raise exception using errcode='TU001',message='exists'; end if;
+            else
+              text_marks:=jsonb_set(text_marks,array['rec_values'],jsonb_build_object('s',mark->'s','d',device),true);
+              apply_rec_values:=true;
+            end if;
           end if;
         end if;
         -- 20261124140000 (Neon review of 17819716): the round's version (after an undo, the one it put back) against base;
@@ -686,7 +728,7 @@ begin
             fresh:=jsonb_set(fresh,'{ext}',coalesce(fresh->'ext','{}'::jsonb)||jsonb_build_object('own_values',patch->'own_values'));
           end if;
         end if;
-        if patch ? 'rec_values' then
+        if apply_rec_values then
           if patch->'rec_values'='null'::jsonb or patch->'rec_values'='{}'::jsonb then
             fresh:=jsonb_set(fresh,'{ext}',coalesce(fresh->'ext','{}'::jsonb)-'rec_values');
           else
@@ -704,8 +746,11 @@ begin
           fresh:=fresh||jsonb_build_object('amount',greatest(0,least(1000000,round(coalesce((fresh->>'amount')::numeric,0)+add_value,2))));
         end if;
         progress_goal:=case when jsonb_typeof(template->'goal')='object' and template#>>'{goal,unit}'<>'%' then template->'goal' end;
-        -- Codex r5b (r6): a timer alone never changes how a round ended; a number or an ending does.
-        if (op ? 'add' or patch ?| array['amount','done_kind']) and progress_goal is not null and not patch ? 'status' and fresh->>'amount' is not null then
+        amount_changed:=patch ? 'amount' and not (patch ? 'rec_values' and old is not null and old->>'deleted_at' is null
+          and (patch->>'amount')::numeric is not distinct from (old->>'amount')::numeric
+          and not patch ? 'status' and not patch ? 'done_kind');
+        -- Codex r5b (r6) + 20261127090000: a timer or note alone never changes how a round ended; a number or an ending does.
+        if (op ? 'add' or amount_changed or patch ? 'done_kind') and progress_goal is not null and not patch ? 'status' and fresh->>'amount' is not null then
           if (fresh->>'amount')::numeric>=(progress_goal->>'target')::numeric then fresh:=fresh||'{"status":"done","done_kind":"full"}'::jsonb;
           -- A timer start or stop never reopens it (Neon audit P1-5); a number reaching the goal still ends it.
           elsif old->>'deleted_at' is null and old->>'status'='done' and (old->>'done_kind'='partial' or patch ? 'started_at') then fresh:=fresh||'{"status":"done"}'::jsonb;
@@ -735,7 +780,7 @@ begin
         else fresh:=fresh||jsonb_build_object('done_on',null);
           if patch->>'status'='open' and not(patch ? 'percent') and old->>'status'='done' and not(patch ? 'item') then fresh:=fresh||'{"percent":0}'::jsonb;end if;
         end if;
-        if op ? 'add' or patch ?| array['amount','done_kind'] or fresh->>'done_kind' is not null then
+        if op ? 'add' or amount_changed or patch ?| array['done_kind','status','item','done_item_ids'] then
           if fresh->>'status'<>'done' then fresh:=fresh||'{"done_kind":null}'::jsonb;
           elsif progress_goal is not null and fresh->>'amount' is not null and (fresh->>'amount')::numeric>=(progress_goal->>'target')::numeric or fresh->>'done_kind' is null then
             fresh:=fresh||'{"done_kind":"full"}'::jsonb;

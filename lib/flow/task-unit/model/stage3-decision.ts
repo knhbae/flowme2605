@@ -176,20 +176,27 @@ export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisi
         textMarks.own_values={s:mark.s,d:mark.d};
       }
     }
+    const additive=op.add!==undefined;
+    let applyRecValues=false;
     if(hasRecValues){
       const priorRv=existing?.ext.rec_values && typeof existing.ext.rec_values==='object' && !Array.isArray(existing.ext.rec_values)?existing.ext.rec_values:{};
       const nextRv=occRecValues && Object.keys(occRecValues).length>0?occRecValues:{};
       if(!sameValue(priorRv,nextRv)){
         const saved=textMarks.rec_values;
-        if(saved && typeof saved==='object' && !Array.isArray(saved) && typeof saved.s==='number' &&
-          saved.s>op.base && saved.d!==mark.d)return reject('exists');
-        textMarks.rec_values={s:mark.s,d:mark.d};
+        const noteStale=!!(saved && typeof saved==='object' && !Array.isArray(saved) && typeof saved.s==='number' &&
+          saved.s>op.base && saved.d!==mark.d);
+        if(noteStale){
+          // An additive op keeps the newer stored note (kept-other for the note field) and still applies the add.
+          if(!additive)return reject('exists');
+        }else{
+          textMarks.rec_values={s:mark.s,d:mark.d};
+          applyRecValues=true;
+        }
       }
     }
     // 기록 종류 v3: an add lands on what the occurrence holds now (not kept against base); a timer moves only while the stored
     // start is still startedFrom. Every field of a command applies (Codex int-g r2: an add and 여기까지 both); with a newer
     // change elsewhere the add still lands and that change keeps its ending.
-    const additive=op.add!==undefined;
     if(Object.hasOwn(op,'startedFrom') && (existing?.started_at??null)!==op.startedFrom)return {result:'kept-other'};
     // A start sent without startedFrom (older screens) lands only while no timer runs (Codex r6d P1-5): never over another's.
     if(!Object.hasOwn(op,'startedFrom') && Object.hasOwn(patch,'started_at') && patch.started_at!=null && (existing?.started_at??null)!==null)return {result:'kept-other'};
@@ -208,13 +215,16 @@ export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisi
       if(occOwnValues && Object.keys(occOwnValues).length>0)nextExt.own_values={...occOwnValues};
       else delete nextExt.own_values;
     }
-    if(hasRecValues){
+    if(applyRecValues){
       if(occRecValues && Object.keys(occRecValues).length>0)nextExt.rec_values={...occRecValues};
       else delete nextExt.rec_values;
     }
     row.ext=nextExt;
-    // A timer alone never changes how a round ended or its percent (Codex r5b, 총괄 11/25); a number or an ending does.
-    const goal=old?.goal??null,progress=op.add!==undefined||['amount','done_kind'].some(k=>Object.hasOwn(patch,k));
+    // A timer or note alone never changes how a round ended or its percent (Codex r5b, 총괄 11/25); a number or an ending does.
+    const goal=old?.goal??null;
+    const amountChanged=Object.hasOwn(patch,'amount') && !(hasRecValues && existing && patch.amount===existing.amount
+      && !Object.hasOwn(patch,'status') && !Object.hasOwn(patch,'done_kind'));
+    const progress=op.add!==undefined||amountChanged||Object.hasOwn(patch,'done_kind');
     const stops=!!op.startedFrom && patch.started_at===null;
     if(op.add!==undefined)row.amount=addAmount(existing?.amount??null,stops?timerCap(op.add,goal):op.add);
     if(progress && goal && goal.unit!=='%' && !Object.hasOwn(patch,'status') && row.amount!=null){
@@ -234,7 +244,7 @@ export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisi
       row.status=row.percent===100?'done':'open';
       row.done_on=row.status==='done'?(patch.done_on??prev?.done_on??new Date(mark.t+9*3600000).toISOString().slice(0,10)):null;
     }
-    if(progress||row.done_kind!=null){
+    if(progress||Object.hasOwn(patch,'status')||!!item||Object.hasOwn(patch,'done_item_ids')){
       if(row.status!=='done')row.done_kind=null;
       else if(meetsGoal(row.amount,goal)||!row.done_kind)row.done_kind='full';
     }
