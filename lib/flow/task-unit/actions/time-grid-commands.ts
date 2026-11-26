@@ -1,17 +1,22 @@
 // Pure command builders for the PC time grid (drag drops and duration chip picks).
 // Reuses the existing task.move / transferTasks and task.set(extra) + checkCommand + base-version rules.
 import { localToday } from '../compute/dates';
-import { euroRo, monthDay } from '../compute/today-d4';
+import { taskRecordMetaInput } from '../compute/record-kind';
+import { buildUncheckTaskOp } from '../compute/task-detail';
+import { doneText, euroRo, monthDay } from '../compute/today-d4';
 import {
   blockDurationMinutes, DAY_MINUTES, exceedsMidnight, FLOW_DRAG_TIP, formatDurationMinutes,
   isDurationChipExceedingMidnight, isImportedFlowTask, MIN_DURATION_MINUTES, parseTimeMinutes,
   readTaskDuration, REPEAT_DRAG_TIP,
 } from '../compute/time-grid';
+import { goalPercent } from '../model/goal';
 import { newOpId } from '../model/ids';
 import type { TuOp } from '../model/ops';
+import type { TuOccurrence, TuRepeat } from '../model/stage3';
 import type { TuStore } from '../model/store-port';
 import { nextExtra, readExtra } from '../model/task-extra';
-import type { TuTask } from '../model/types';
+import type { TuDayRecord, TuTask } from '../model/types';
+import { buildOccurrenceCheckOp } from '../repeat/edit-model';
 import { checkCommand, transferTasks } from './commands';
 
 type StoreData = Pick<TuStore, 'getTask' | 'getTasks' | 'getFolders' | 'deviceId'>;
@@ -26,15 +31,19 @@ export type TimeGridDropTarget =
 
 export type TimeGridDropResult =
   | { ok: true; ops: TuOp[]; notice: string; sub?: string; view?: string }
-  | { ok: false; reason: 'repeat' | 'flow' | 'missing' | 'subtask' | 'midnight' | 'noop'; message?: string };
+  | { ok: false; reason: 'repeat' | 'flow' | 'done' | 'missing' | 'subtask' | 'midnight' | 'noop'; message?: string };
 
 export type DurationChipResult =
   | { ok: true; ops: TuOp[]; notice: string }
-  | { ok: false; reason: 'missing' | 'goal' | 'midnight' | 'noop' };
+  | { ok: false; reason: 'missing' | 'done' | 'goal' | 'midnight' | 'noop' };
 
 export type DurationResizeResult =
   | { ok: true; ops: TuOp[]; notice: string; label: string }
-  | { ok: false; reason: 'missing' | 'flow' | 'goal' | 'bounds' | 'noop' };
+  | { ok: false; reason: 'missing' | 'done' | 'flow' | 'goal' | 'bounds' | 'noop' };
+
+export type UncheckCommandResult =
+  | { ok: true; ops: TuOp[]; notice: string }
+  | { ok: false; reason: 'missing' | 'not-done' };
 
 function normalizeHM(time: string | null | undefined): string | null {
   if (!time) return null;
@@ -78,6 +87,7 @@ export function buildTimeGridDrop(
   const row = data.getTask(source.id);
   if (!row || row.deleted_at) return { ok: false, reason: 'missing' };
   if (row.parent_id) return { ok: false, reason: 'subtask' };
+  if (row.status === 'done') return { ok: false, reason: 'done' };
 
   const title = row.title.trim() || '할 일';
   const curDay = row.do_unit === 'day' ? row.do_date : null;
@@ -188,6 +198,7 @@ export function buildDurationChipOp(
   baseDuration?: string | null,
 ): DurationChipResult {
   if (!task || task.deleted_at) return { ok: false, reason: 'missing' };
+  if (task.status === 'done') return { ok: false, reason: 'done' };
   if (readTaskDuration(task.own_values).kind === 'goal') return { ok: false, reason: 'goal' };
   const clean = chip.trim();
   if (!clean) return { ok: false, reason: 'noop' };
@@ -232,6 +243,7 @@ export function buildDurationResizeOp(
   baseDuration?: string | null,
 ): DurationResizeResult {
   if (!task || task.deleted_at) return { ok: false, reason: 'missing' };
+  if (task.status === 'done') return { ok: false, reason: 'done' };
   if (isImportedFlowTask(task)) return { ok: false, reason: 'flow' };
   if (readTaskDuration(task.own_values).kind === 'goal') return { ok: false, reason: 'goal' };
   const mins = Math.round(minutes);
@@ -263,4 +275,100 @@ export function buildDurationResizeOp(
     label,
     notice: `${title} 걸리는 시간을 ${label}${euroRo(label)} 정했어요`,
   };
+}
+
+/**
+ * Unchecks a done task in place (from today's done fold or PC time grid popover), using existing commands with `base`:
+ * - Plain check tasks use `buildUncheckTaskOp` (`task.set`, group `'done'`, `base`).
+ * - Goal / 진행률 / 여기까지 tasks emit `record.put` with `end: 'open'` and `base` so recorded progress is preserved.
+ */
+export function buildUncheckTaskCommand(
+  task: TuTask | undefined,
+  records: readonly TuDayRecord[],
+  today = localToday(),
+  expectedBase?: number,
+): UncheckCommandResult {
+  if (!task || task.deleted_at) return { ok: false, reason: 'missing' };
+  if (task.status !== 'done') return { ok: false, reason: 'not-done' };
+  const base = expectedBase ?? task.seq;
+  const title = task.title.trim() || '할 일';
+  const meta = taskRecordMetaInput(task, records, today);
+  let ops: TuOp[];
+  if (meta && meta.view.mode !== 'check') {
+    const view = meta.view;
+    const at = Date.now();
+    if (view.mode === 'pct') {
+      ops = checkCommand([{
+        kind: 'record.put',
+        id: task.id,
+        opId: newOpId(),
+        at,
+        base,
+        day: today,
+        percent: Math.round(view.amount),
+        end: 'open',
+      } as TuOp]);
+    } else {
+      const percent = goalPercent(view.amount, view.goal) ?? task.percent;
+      ops = checkCommand([{
+        kind: 'record.put',
+        id: task.id,
+        opId: newOpId(),
+        at,
+        base,
+        day: today,
+        percent,
+        amount: view.amount,
+        end: 'open',
+      } as TuOp]);
+    }
+  } else {
+    ops = checkCommand([buildUncheckTaskOp({ id: task.id, seq: base })]);
+  }
+  return { ok: true, ops, notice: doneText(title, false) };
+}
+
+/**
+ * Unchecks a done repeat occurrence in place (from today's done fold or PC time grid popover), using `occ.put` with `base`:
+ * - Plain check repeats use `buildOccurrenceCheckOp(repeat, day, false, today, occurrence, base)`.
+ * - Goal / 여기까지 repeats reopen via `occ.put` with `status: 'open'`, `done_on: null`, `done_kind: null`, preserving amount.
+ */
+export function buildUncheckRepeatCommand(
+  repeat: TuRepeat | undefined,
+  day: string,
+  occurrence: TuOccurrence | undefined,
+  today = localToday(),
+  expectedBase?: number,
+): UncheckCommandResult {
+  if (!repeat || repeat.deleted_at) return { ok: false, reason: 'missing' };
+  if (occurrence?.status !== 'done') return { ok: false, reason: 'not-done' };
+  const base = expectedBase ?? occurrence.seq;
+  const title = (occurrence.title_snapshot || repeat.title).trim() || '할 일';
+  let op: TuOp;
+  if (repeat.goal) {
+    const pct = repeat.goal.unit === '%';
+    const part = occurrence.done_kind === 'partial';
+    const amount = pct
+      ? (part && occurrence.amount != null ? Math.min(100, occurrence.amount) : occurrence.percent)
+      : (occurrence.amount ?? 0);
+    const percent = goalPercent(amount, repeat.goal) ?? occurrence.percent;
+    op = {
+      kind: 'occ.put',
+      id: repeat.id,
+      opId: newOpId(),
+      at: Date.now(),
+      base,
+      day,
+      value: {
+        status: 'open',
+        done_on: null,
+        done_kind: null,
+        percent,
+      },
+    } as TuOp;
+  } else {
+    op = buildOccurrenceCheckOp(repeat, day, false, today, occurrence, base);
+  }
+  const ops = checkCommand([op]);
+  return { ok: true, ops, notice: doneText(title, false) };
 }

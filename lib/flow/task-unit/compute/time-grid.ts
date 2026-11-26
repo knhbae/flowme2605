@@ -434,14 +434,25 @@ export function isDurationChipExceedingMidnight(startMin: number | null | undefi
   return exceedsMidnight(startMin, mins);
 }
 
-/** Only regular (non-repeat, non-imported-Flow, non-time-goal) tasks are resizable on the PC time grid. */
+/** Only open regular (non-repeat, non-imported-Flow, non-time-goal) tasks are resizable on the PC time grid. */
 export function isBlockResizable(
-  item: { kind: 'task' | 'repeat'; durationInfo?: DurationInfo; task?: Partial<Pick<TuTask, 'origin' | 'own_values'>> | null },
+  item: { kind: 'task' | 'repeat'; done?: boolean; durationInfo?: DurationInfo; task?: Partial<Pick<TuTask, 'origin' | 'own_values' | 'status'>> | null },
   readOnly = false,
 ): boolean {
-  if (readOnly || item.kind !== 'task' || isImportedFlowTask(item.task ? { origin: item.task.origin ?? null } : null)) return false;
+  if (readOnly || item.kind !== 'task' || item.done || item.task?.status === 'done') return false;
+  if (isImportedFlowTask(item.task ? { origin: item.task.origin ?? null } : null)) return false;
   const info = item.durationInfo ?? (item.task?.own_values !== undefined ? readTaskDuration(item.task.own_values) : null);
   if (info?.kind === 'goal') return false;
+  return true;
+}
+
+/** Only open non-repeat, non-imported-Flow tasks can be dragged on the PC time grid. */
+export function isBlockDraggable(
+  item: { kind: 'task' | 'repeat'; done?: boolean; task?: Partial<Pick<TuTask, 'origin' | 'status'>> | null },
+  readOnly = false,
+): boolean {
+  if (readOnly || item.kind !== 'task' || item.done || item.task?.status === 'done') return false;
+  if (isImportedFlowTask(item.task ? { origin: item.task.origin ?? null } : null)) return false;
   return true;
 }
 

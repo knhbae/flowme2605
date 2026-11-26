@@ -97,6 +97,9 @@ type Props = {
   initialInlineWriteKey?: string | null;
   /** Optional storage override for repeat-notice dismissal tests. */
   repeatHintStorage?: Pick<Storage, 'getItem' | 'setItem'>;
+  /** Optional test hooks for today's done-fold state. */
+  initialDoneOpen?: boolean;
+  doneOpenStorage?: Pick<Storage, 'getItem' | 'setItem'>;
 };
 const openRoots = (block: TuDayBlock) => block.unfiled.filter(l => !l.depth && l.task.status === 'open').length +
   block.folders.reduce((n, g) => n + g.lines.filter(l => !l.depth && l.task.status === 'open').length, 0);
@@ -190,7 +193,7 @@ export function V4Days({
   remainingToday, dayOptions, pinned, control, due, temp, dropTemp, openDay,
   phone = true, viewDay, topBucket, headHost, onJumpPast, onOpenPast, onJumpToday,
   initialOpenBuckets, initialCalSheet = null, initialTempKey = null, initialExpandedEmpty, initialExpandedBucketGroups, initialChosenDay = null, initialInlineWriteKey = null,
-  repeatHintStorage,
+  repeatHintStorage, initialDoneOpen, doneOpenStorage,
 }: Props) {
   // Today and tomorrow are always in the list, even after a jump to a far earlier day.
   const end = requestedEnd < addDays(today, 1) ? addDays(today, 1) : requestedEnd;
@@ -924,7 +927,7 @@ export function V4Days({
         heading: unit === 'day' ? undefined : todayPeriodLabel(unit as PeriodUnit, date, L.today), showGroupMove: unit === 'day',
         showBlank: shown && writeFolder?.key !== key,
         v4: { head: (phone && isToday) || isInlineEmptyDay ? null : head, headClass: headClass + (isToday ? ' ' + v4.today : ''), hideHead: (phone && isToday) || isInlineEmptyDay, onHead: e => openHead(key, e.currentTarget), nav: navHead, writeFolder: writeFolder?.key === key ? writeFolder.folder : null,
-          foldDone: unit === 'day', hideDone: unit === 'day', foldClass: v4.donef, sectionClass: v4.section + (isToday && !phone ? ' ' + d4.todayArea : '') + (isTodayInline ? ' ' + v4.todayInlineWriteSection + (!phone ? ' ' + v4.todayInlineWide : '') : '') + (isFuture ? ' ' + v4.futureSection : '') + (isInlineEmptyDay ? ' ' + v4.inlineWriteSection : '') },
+          foldDone: unit === 'day', hideDone: false, todayFoldDone: isToday, initialDoneOpen: isToday ? initialDoneOpen : undefined, doneOpenStorage: isToday ? doneOpenStorage : undefined, foldClass: v4.donef, sectionClass: v4.section + (isToday && !phone ? ' ' + d4.todayArea : '') + (isTodayInline ? ' ' + v4.todayInlineWriteSection + (!phone ? ' ' + v4.todayInlineWide : '') : '') + (isFuture ? ' ' + v4.futureSection : '') + (isInlineEmptyDay ? ' ' + v4.inlineWriteSection : '') },
       })}
     </div>;
   }
@@ -993,7 +996,8 @@ export function V4Days({
     const open = dayOpen(date);
     const isTomorrow = date === tomorrowOf, key = blockKey('day', date);
     const tag = isToday ? '오늘' : isTomorrow ? '내일' : null;
-    const done = isToday && !remainingToday && getBlock(blocks, 'day', date).unfiled.concat(getBlock(blocks, 'day', date).folders.flatMap(g => g.lines)).some(l => !l.depth && l.task.status === 'done');
+    const done = isToday && !remainingToday && (getBlock(blocks, 'day', date).unfiled.concat(getBlock(blocks, 'day', date).folders.flatMap(g => g.lines)).some(l => !l.depth && l.task.status === 'done')
+      || (repeatRows.all.get(key) ?? 0) > (repeatRows.open.get(key) ?? 0));
     const head = key === tempKey && !open && rootCount(getBlock(blocks, 'day', date)) === 0
       ? <>{dayHead(tag, '')}<span className={v4.tmpn} data-v4-temp="">쓰지 않고 다른 곳을 누르면 사라집니다</span></>
       : dayHead(tag, isToday ? (done ? '다 끝냄' : remainingToday ? String(remainingToday) : '') : open ? String(open) : '');
