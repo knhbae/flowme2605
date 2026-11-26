@@ -755,13 +755,41 @@ test('8. r2 P1-1: stale numeric add keeps newer stored note (kept-other for note
 
   res = applyOps(backend, [{
     id: rep.id, opId: newOpId(), at: BASE_MS + 1000, kind: 'occ.put',
-    base: 0, day: TODAY, add: 2, value: { rec_values: { note: 'stale occ note' } },
+    base: 0, day: TODAY, add: 2, value: { percent: 40, rec_values: { note: 'stale occ note' } },
   }], DEV1);
   assert.equal(res.ok, true);
   if (res.ok) assert.equal(res.value.results[0].result, 'applied', 'additive occ.put with stale note still applies add');
   let occ = pullAll(backend).occurrences!.find(o => o.repeat_id === rep.id && o.day === TODAY)!;
   assert.equal(occ.amount, 12, 'occ.put add lands over stale base');
   assert.equal(readRecordNote(occ), 'new occ note', 'occ.put keeps newer stored note when base is stale for note');
+
+  // Non-additive record.put with later clock but stale base for note: value applies, stored note preserved
+  const taskLww = createGoalTask(backend, '번역', { target: 100, unit: '쪽' });
+  res = applyOps(backend, [{
+    id: taskLww.id, opId: newOpId(), at: BASE_MS + 2000, kind: 'record.put',
+    base: taskLww.seq, day: TODAY, percent: 10, amount: 10, rec_values: { note: 'B latest note' },
+  }], DEV2);
+  assert.equal(res.ok, true);
+  res = applyOps(backend, [{
+    id: taskLww.id, opId: newOpId(), at: BASE_MS + 5000, kind: 'record.put',
+    base: 0, day: TODAY, percent: 25, amount: 25, rec_values: { note: 'A stale note' },
+  }], DEV1);
+  assert.equal(res.ok, true);
+  if (res.ok) assert.equal(res.value.results[0].result, 'applied');
+  rec = pullAll(backend).dayRecords.find(r => r.task_id === taskLww.id && r.day === TODAY)!;
+  assert.equal(rec.amount, 25);
+  assert.equal(readRecordNote(rec), 'B latest note', 'stale base for note never overwrites newer stored note');
+
+  // Stale add + null clear with later timestamp (clock skew) still keeps stored note
+  res = applyOps(backend, [{
+    id: rep.id, opId: newOpId(), at: BASE_MS + 9000, kind: 'occ.put',
+    base: 0, day: TODAY, add: 3, value: { rec_values: null },
+  }], DEV1);
+  assert.equal(res.ok, true);
+  if (res.ok) assert.equal(res.value.results[0].result, 'applied');
+  occ = pullAll(backend).occurrences!.find(o => o.repeat_id === rep.id && o.day === TODAY)!;
+  assert.equal(occ.amount, 15);
+  assert.equal(readRecordNote(occ), 'new occ note', 'stale occ.put add + null clear keeps stored note');
 
   // Non-additive stale note-only occ.put still rejects with exists
   res = applyOps(backend, [{
@@ -860,14 +888,29 @@ test('9. r2 P1-2: note-only edit (or note + unchanged value) on a past record pr
   assert.equal(pastRec.done_kind, 'partial');
   assert.equal(readRecordNote(pastRec), 'historical annotation');
 
-  // 9b. % task: Nov 25 partial at 40%, Nov 26 reopen at 60%, Nov 25 note-only preserves done_kind='partial'
+  // 9b. % task: Nov 25 partial at 40%, note-only via taskPercentOps preserves done+partial;
+  // then Nov 26 reopen at 60%, then Nov 25 note-only & unchanged amount+note preserve done_kind='partial'
   const pctTask = createGoalTask(backend, '보고서', { target: 100, unit: '%' });
   res = applyOps(backend, [{
     id: pctTask.id, opId: newOpId(), at: BASE_MS + 60, kind: 'record.put',
     base: pctTask.seq, day: YESTERDAY, percent: 40, amount: 40, end: 'partial',
   }]);
   assert.equal(res.ok, true);
-  t = pullAll(backend).tasks.find(x => x.id === pctTask.id)!;
+  rows = pullAll(backend);
+  t = rows.tasks.find(x => x.id === pctTask.id)!;
+  const pctRecs = rows.dayRecords.filter(r => r.task_id === pctTask.id);
+  const pctView = taskView(t, pctRecs, YESTERDAY);
+  const pctNoteOps = taskPercentOps(t, pctView, { amount: 40, done: true }, YESTERDAY, t.seq, { note: '부분 완료 메모' }, true);
+  assert.equal(pctNoteOps.length, 1);
+  res = applyOps(backend, pctNoteOps);
+  assert.equal(res.ok, true);
+  rows = pullAll(backend);
+  t = rows.tasks.find(x => x.id === pctTask.id)!;
+  pastRec = rows.dayRecords.find(r => r.task_id === pctTask.id && r.day === YESTERDAY)!;
+  assert.equal(t.status, 'done', 'note-only edit on partial % task keeps done status');
+  assert.equal(pastRec.done_kind, 'partial', 'note-only edit on partial % task keeps done_kind=partial');
+  assert.equal(readRecordNote(pastRec), '부분 완료 메모');
+
   res = applyOps(backend, [{
     id: pctTask.id, opId: newOpId(), at: BASE_MS + 70, kind: 'record.put',
     base: t.seq, day: TODAY, percent: 60, end: 'open',
@@ -887,6 +930,43 @@ test('9. r2 P1-2: note-only edit (or note + unchanged value) on a past record pr
   assert.equal(pastRec.done_kind, 'partial', '% task past note-only edit preserves done_kind=partial');
   assert.equal(pastRec.amount, 40);
   assert.equal(readRecordNote(pastRec), '과거 진행률 메모');
+
+  // Unchanged amount + note on reopened % task's past partial record also preserves done_kind='partial'
+  res = applyOps(backend, [{
+    id: pctTask.id, opId: newOpId(), at: BASE_MS + 85, kind: 'record.put',
+    base: t.seq, day: YESTERDAY, percent: 40, amount: 40, rec_values: { note: '과거 진행률 메모 2' },
+  }]);
+  assert.equal(res.ok, true);
+  rows = pullAll(backend);
+  t = rows.tasks.find(x => x.id === pctTask.id)!;
+  pastRec = rows.dayRecords.find(r => r.task_id === pctTask.id && r.day === YESTERDAY)!;
+  assert.equal(t.status, 'open');
+  assert.equal(t.percent, 60);
+  assert.equal(pastRec.done_kind, 'partial', '% task past unchanged-amount+note edit preserves done_kind=partial');
+  assert.equal(pastRec.amount, 40);
+  assert.equal(readRecordNote(pastRec), '과거 진행률 메모 2');
+
+  // % task currently ended partial at 40%: note-only op generated by taskPercentOps preserves done/100%/partial
+  const pctPartTask = createGoalTask(backend, '요약', { target: 100, unit: '%' });
+  res = applyOps(backend, [{
+    id: pctPartTask.id, opId: newOpId(), at: BASE_MS + 84, kind: 'record.put',
+    base: pctPartTask.seq, day: TODAY, percent: 40, amount: 40, end: 'partial',
+  }]);
+  assert.equal(res.ok, true);
+  rows = pullAll(backend);
+  t = rows.tasks.find(x => x.id === pctPartTask.id)!;
+  const pctPartView = taskView(t, rows.dayRecords.filter(r => r.task_id === pctPartTask.id), TODAY);
+  const noteOpsFromSheet = taskPercentOps(t, pctPartView, { amount: 40, done: true }, TODAY, t.seq, { note: '여기까지 메모' }, true);
+  assert.equal(noteOpsFromSheet.length, 1);
+  res = applyOps(backend, noteOpsFromSheet);
+  assert.equal(res.ok, true);
+  rows = pullAll(backend);
+  t = rows.tasks.find(x => x.id === pctPartTask.id)!;
+  const partRec = rows.dayRecords.find(r => r.task_id === pctPartTask.id && r.day === TODAY)!;
+  assert.equal(t.status, 'done', 'note-only edit via taskPercentOps on partial % task keeps status=done');
+  assert.equal(t.percent, 100);
+  assert.equal(partRec.done_kind, 'partial', 'note-only edit via taskPercentOps keeps done_kind=partial');
+  assert.equal(readRecordNote(partRec), '여기까지 메모');
 
   // 9c. occ.put: occurrence ended partial keeps done_kind='partial' on note-only and note + unchanged amount
   const rep = createGoalRepeat(backend, '필사', { target: 20, unit: '쪽' });

@@ -222,7 +222,7 @@ export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisi
     row.ext=nextExt;
     // A timer or note alone never changes how a round ended or its percent (Codex r5b, 총괄 11/25); a number or an ending does.
     const goal=old?.goal??null;
-    const amountChanged=Object.hasOwn(patch,'amount') && !(hasRecValues && existing && patch.amount===existing.amount
+    const amountChanged=Object.hasOwn(patch,'amount') && !(hasRecValues && existing && (patch.amount??null)===(existing.amount??null)
       && !Object.hasOwn(patch,'status') && !Object.hasOwn(patch,'done_kind'));
     const progress=op.add!==undefined||amountChanged||Object.hasOwn(patch,'done_kind');
     const stops=!!op.startedFrom && patch.started_at===null;

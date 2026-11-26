@@ -15,9 +15,9 @@ declare bad text;
 begin
  select string_agg(e.f,', ' order by e.f) into bad from (values
   ('tu_operation_before_flow_v1',array['103ccd4a213f69227998836e89c77642','3a489cfa3f56b009b22b762b11b212ab']),
-  ('tu_progress_stage2',array['4e7eb906627344da5811bbdfcf607283','2cd45f95e42e7de24da5f0f87d570b2d']),
+  ('tu_progress_stage2',array['4e7eb906627344da5811bbdfcf607283','f55787ae8705c465c7f84bbb553156e1']),
   ('tu_move_effect_internal_v1',array['285c46ba42cb0c994e3017beaa6d1311','de0260aa8c12cfe9394d8360d54d2b3a']),
-  ('tu_dispatch_stage3',array['25dd38209b311797ba0020bc5760665c','7d3e39768f597618ebbe8841543f8d90'])
+  ('tu_dispatch_stage3',array['25dd38209b311797ba0020bc5760665c','662542f457a2b853484f60f9480726b3'])
  ) e(f,ok) where not exists(select 1 from pg_catalog.pg_proc p join pg_catalog.pg_namespace n on n.oid=p.pronamespace
    where n.nspname='flowme_private' and p.proname=e.f and pg_catalog.md5(pg_catalog.replace(p.prosrc,E'\r',''))=any(e.ok));
  if bad is not null then raise exception 'BASE_CHANGED: %',bad; end if;
