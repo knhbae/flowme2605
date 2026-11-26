@@ -118,14 +118,21 @@ export function RecordSheet({ view, title, onSave, onTimer, onClose, history, st
 }
 
 /** The edit sheet's record part: [체크 | 진행률 | 목표], the goal (number and a unit typed in, up to 10), the note, 기록 바꾸기. */
-export function GoalEditor({ mode, goal, period, repeatLabel, onChange, onRecord, disabled, children }: {
+export function GoalEditor({ mode, goal, period, repeatLabel, onChange, onRecord, disabled, liveGoal = false, children }: {
   mode: RecordMode; goal: Goal | null; period: RecordPeriod; repeatLabel?: string | null;
   onChange: (mode: RecordMode, goal: Goal | null) => void; onRecord?: () => void; disabled?: boolean;
+  /** When true (repeat draft form), report target/unit edits as they are typed so submitting without blur keeps them. */
+  liveGoal?: boolean;
   /** The line "오늘 기록 3/8잔" above 기록 바꾸기. */
   children?: ReactNode;
 }) {
   const [target, setTarget] = useState(String(goal?.target ?? '')), [unit, setUnit] = useState(goal?.unit ?? '');
   const commit = (t = target, u = unit) => { const g = cleanGoal(Number(t), u); if (g) onChange('goal', g); };
+  const updateDraft = (nextT: string, nextU: string) => {
+    setTarget(nextT);
+    setUnit(nextU);
+    if (liveGoal) onChange('goal', cleanGoal(Number(nextT), nextU));
+  };
   return <div className={s.goal} data-record-goal="">
     <div className={s.seg} role="group" aria-label="기록 방식">
       {([['check', '체크'], ['pct', '진행률'], ['goal', '목표']] as const).map(([m, label]) => <button type="button" key={m} aria-pressed={mode === m} disabled={disabled}
@@ -134,14 +141,14 @@ export function GoalEditor({ mode, goal, period, repeatLabel, onChange, onRecord
     {mode === 'goal' && <>
       <div className={s.goalRow}>
         <input type="number" inputMode="decimal" min={0.5} step={0.5} value={target} aria-label="목표 숫자" disabled={disabled}
-          onChange={e => setTarget(e.target.value)} onBlur={() => commit()} />
+          onChange={e => updateDraft(e.target.value, unit)} onBlur={() => commit()} />
         <input type="text" value={unit} maxLength={UNIT_LIMIT} aria-label="단위(직접 입력)" placeholder="단위" disabled={disabled}
-          onChange={e => setUnit(e.target.value)} onBlur={() => commit()} />
+          onChange={e => updateDraft(target, e.target.value)} onBlur={() => commit()} />
       </div>
       <div className={s.unitChips} role="group" aria-label="자주 쓰는 단위">{UNIT_CHIPS.map(u => <button type="button" key={u} aria-pressed={unit === u} disabled={disabled}
         onClick={() => { setUnit(u); commit(target, u); }}>{u}</button>)}</div>
       <p className={s.note} data-record-note="">{periodNote(period, unit, repeatLabel)}</p>
     </>}
-    {mode !== 'check' && <div className={s.recordRow}>{children}{onRecord && <button type="button" className={s.acc} data-record-open="" disabled={disabled} onClick={onRecord}>기록 바꾸기</button>}</div>}
+    {mode !== 'check' && (children || onRecord) && <div className={s.recordRow}>{children}{onRecord && <button type="button" className={s.acc} data-record-open="" disabled={disabled} onClick={onRecord}>기록 바꾸기</button>}</div>}
   </div>;
 }
