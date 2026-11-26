@@ -26,6 +26,8 @@ export interface TuStoreOptions {
   autoSync?:boolean; persist?:()=>Promise<boolean>;
   /** Optional test override for REPEAT_EXTRAS_WRITE at send time (defaults to REPEAT_EXTRAS_WRITE). */
   repeatExtrasWrite?:boolean;
+  /** Optional test override for PROGRESS_NOTES_WRITE at send time (defaults to PROGRESS_NOTES_WRITE). */
+  progressNotesWrite?:boolean;
 }
 export interface TuActiveStore extends TuStore {
   readonly account: {epoch:number;cursor:number;state:Snapshot['meta']['state']};
@@ -293,7 +295,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
   if(options.transport && database.durable){
     sender=new Sender({read:()=>database.read(),write,lead:work=>tabs.lead(work),online,
       now,wait:options.wait ?? (ms=>new Promise(resolve=>setTimeout(resolve,ms))),transport:options.transport,
-      network:state=>{network=state;refreshStatus();},writeExtras:options.repeatExtrasWrite});
+      network:state=>{network=state;refreshStatus();},writeExtras:options.repeatExtrasWrite,writeNotes:options.progressNotesWrite});
   }
   function endEdit(id:string) {
     stopTimer(id);composing.delete(id);

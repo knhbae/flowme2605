@@ -69,3 +69,12 @@
 /* In a repeat row (.line button: 4px corners, no background, 0,1,1) the chip keeps its pill and its resting colour. */
 .chip[data-record-chip] { border-radius: 999px; }
 .chip[data-record-chip="none"] { background: var(--v4-field, #f1f4f3); }
+/* 오늘 한 것 (선택): one-line progress note inside RecordSheet */
+.notefield { display: grid; gap: 4px; }
+.notefield label { font-size: .8125rem; font-weight: 600; color: var(--v4-ink2, #58625f); }
+.notefield label span { font-weight: 400; color: var(--v4-ink3, #97a19e); }
+.notefield input { min-width: 0; min-height: 44px; padding: 0 12px; border: 1.5px solid var(--v4-line, #eceeed); border-radius: 10px;
+  background: var(--v4-field, #f1f4f3); color: var(--v4-ink, #131716); font: inherit; font-size: .9375rem; }
+.notefield input::placeholder { color: var(--v4-ink3, #97a19e); }
+.notefield input:focus { outline: none; border-color: var(--v4-acc, #0f766e); background: var(--v4-bg, #fff); }
+.noteHint { justify-self: end; font-size: .75rem; color: var(--v4-ink3, #97a19e); font-variant-numeric: tabular-nums; }

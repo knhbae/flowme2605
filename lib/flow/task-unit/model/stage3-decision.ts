@@ -58,7 +58,9 @@ function occurrenceTextMarks(prev:TuOccurrence|undefined):TuJsonObject{
   if(saved && typeof saved==='object' && !Array.isArray(saved))return {...saved};
   // Older rows had one stamp for all fields. Preserve those texts on the first mixed-version edit.
   const prior=prev?{s:prev.seq,d:prev.device_id}:null;
-  return prior?{title_snapshot:prior,memo:prior,time:prior,...(prev?.ext.own_values?{own_values:prior}:{})}:{};
+  return prior?{title_snapshot:prior,memo:prior,time:prior,
+    ...(prev?.ext.own_values?{own_values:prior}:{}),
+    ...(prev?.ext.rec_values?{rec_values:prior}:{})}:{};
 }
 export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisionContext):TuDecision{
   const get=ctx.getS3,changes:S3Change[]=[];
@@ -147,8 +149,9 @@ export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisi
     const key=occurrenceKey(op.id,op.day),prev=get?.('occurrence',key);
     if(!old && !prev)return reject('missing');
     if((!prev || prev.deleted_at) && !scheduled(op.day))return reject('date');
-    const {item,own_values:occOwnValues,...patch}=op.value;
+    const {item,own_values:occOwnValues,rec_values:occRecValues,...patch}=op.value;
     const hasOwnValues=Object.hasOwn(op.value,'own_values');
+    const hasRecValues=Object.hasOwn(op.value,'rec_values');
     if(prev?.status==='detached' && !prev.deleted_at && patch.detached_task_id && prev.detached_task_id!==patch.detached_task_id)return reject('exists');
     if(old && (item && !old.checklist.some(i=>i.id===item.id) || patch.done_item_ids?.some(id=>!old.checklist.some(i=>i.id===id))))return reject('shape');
     const existing=prev?.deleted_at?undefined:prev;
@@ -173,6 +176,16 @@ export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisi
         textMarks.own_values={s:mark.s,d:mark.d};
       }
     }
+    if(hasRecValues){
+      const priorRv=existing?.ext.rec_values && typeof existing.ext.rec_values==='object' && !Array.isArray(existing.ext.rec_values)?existing.ext.rec_values:{};
+      const nextRv=occRecValues && Object.keys(occRecValues).length>0?occRecValues:{};
+      if(!sameValue(priorRv,nextRv)){
+        const saved=textMarks.rec_values;
+        if(saved && typeof saved==='object' && !Array.isArray(saved) && typeof saved.s==='number' &&
+          saved.s>op.base && saved.d!==mark.d)return reject('exists');
+        textMarks.rec_values={s:mark.s,d:mark.d};
+      }
+    }
     // 기록 종류 v3: an add lands on what the occurrence holds now (not kept against base); a timer moves only while the stored
     // start is still startedFrom. Every field of a command applies (Codex int-g r2: an add and 여기까지 both); with a newer
     // change elsewhere the add still lands and that change keeps its ending.
@@ -181,7 +194,7 @@ export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisi
     // A start sent without startedFrom (older screens) lands only while no timer runs (Codex r6d P1-5): never over another's.
     if(!Object.hasOwn(op,'startedFrom') && Object.hasOwn(patch,'started_at') && patch.started_at!=null && (existing?.started_at??null)!==null)return {result:'kept-other'};
     // The round's record version (r9, Neon r6e P2-2): a memo or another non-record write does not make a number stale.
-    const nonRecordCount=writingText.length+Number(hasOwnValues);
+    const nonRecordCount=writingText.length+Number(hasOwnValues)+Number(hasRecValues);
     if(existing && recordVersion(existing)>op.base && existing.device_id!==mark.d && !item && existing.at_ms>mark.t){
       if(additive){delete patch.status;delete patch.percent;delete patch.done_on;delete patch.done_kind;}
       else if(!nonRecordCount)return {result:'kept-other'};
@@ -194,6 +207,10 @@ export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisi
     if(hasOwnValues){
       if(occOwnValues && Object.keys(occOwnValues).length>0)nextExt.own_values={...occOwnValues};
       else delete nextExt.own_values;
+    }
+    if(hasRecValues){
+      if(occRecValues && Object.keys(occRecValues).length>0)nextExt.rec_values={...occRecValues};
+      else delete nextExt.rec_values;
     }
     row.ext=nextExt;
     // A timer alone never changes how a round ended or its percent (Codex r5b, 총괄 11/25); a number or an ending does.

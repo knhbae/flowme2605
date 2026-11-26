@@ -31,11 +31,17 @@ import { recordVersion, rowVersion, taskVersion, withVersion, withoutVersion } f
  * (tver); a day row the command made goes with version 0.
  */
 export type ProgressEffect={day:string;done:TuGroupValues['done'];percent:number|null;hadRecord:boolean;
-  amount?:number|null;startedAt?:string|null;doneKind?:TuDoneKind|null;s?:number;mark?:TuMark|null;
+  amount?:number|null;startedAt?:string|null;doneKind?:TuDoneKind|null;recValues?:import('./record-extra').TuRecordValues|null;
+  s?:number;mark?:TuMark|null;
   at?:number|null;dev?:string|null;ver?:number;rver?:number;tver?:number;later?:[string,number|null,number|null,number,number?][]};
 
-const progressFields=(op:TuRecordOp)=>op.amount!==undefined||op.add!==undefined||op.started!==undefined||op.end!==undefined;
+const progressFields=(op:TuRecordOp)=>op.amount!==undefined||op.add!==undefined||op.started!==undefined||op.end!==undefined||op.rec_values!==undefined;
 const round2=(x:number)=>Math.round(x*100)/100;
+function readRecValues(ext:Record<string,unknown>|null|undefined):import('./record-extra').TuRecordValues|null{
+  const v=ext?.rec_values;
+  if(!v || typeof v!=='object' || Array.isArray(v))return null;
+  return Object.keys(v).length?{...(v as import('./record-extra').TuRecordValues)}:null;
+}
 
 export function decideProgress(task:TuTask, op:TuRecordOp, mark:TuMark, stamp:string, ctx:TuDecisionContext):TuDecision {
   if(op.day>addDays(stamp.slice(0,10),1))return {result:'rejected',reason:'today'};
@@ -70,9 +76,13 @@ export function decideProgress(task:TuTask, op:TuRecordOp, mark:TuMark, stamp:st
     if(e.ver!==undefined){record.at_ms=e.at??null;record.device_id=e.dev??null;record.ext=withVersion(record.ext,e.ver,mark.s);}
     else record.ext=withoutVersion(record.ext);
     // The record version too (r7): back to the command's before, or this undo's own for an effect that has none.
-    record.ext={...record.ext,recVer:e.rver??mark.s};
+    const {rec_values:_oldRv,...baseUndoExt}=record.ext;
+    const undoRv='recValues' in e
+      ? (e.recValues && Object.keys(e.recValues).length ? {...e.recValues} : null)
+      : readRecValues(live?.ext);
+    record.ext={...baseUndoExt,recVer:e.rver??mark.s,...(undoRv?{rec_values:undoRv}:{})};
     if(!e.hadRecord && !record.moved_unit && record.memo===null && record.do_time===null && record.done_subtask_ids===null &&
-       record.amount==null && record.started_at==null && record.done_kind==null){
+       record.amount==null && record.started_at==null && record.done_kind==null && !undoRv){
       record.deleted_at=stamp;
       // A day row the command made goes with version 0 ("none"), so the command before it can still be undone.
       if(e.s!==undefined && e.ver===undefined)record.ext=withVersion(record.ext,0,mark.s);
@@ -107,7 +117,8 @@ export function decideProgress(task:TuTask, op:TuRecordOp, mark:TuMark, stamp:st
     else if(op.add!==undefined)amount=addAmount(carried,op.started?.from && op.started.to===null?timerCap(op.add,goal):op.add);
     else amount=carried;
     if(op.started)startedAt=op.started.to;
-    writesEnding=end!==undefined||op.amount!==undefined||op.add!==undefined;
+    const percentChanged=!goal && op.started===undefined && op.percent!==task.percent;
+    writesEnding=end!==undefined||op.amount!==undefined||op.add!==undefined||percentChanged;
   }
   // Later days move with this day's change, each by what the day before it actually moved (after the 0 … 1,000,000 bounds);
   // the ending reads the last day's number. What they held before goes into the effect.
@@ -150,13 +161,19 @@ export function decideProgress(task:TuTask, op:TuRecordOp, mark:TuMark, stamp:st
   if(goal && writesEnding)done={...done,percent:done.status==='done'?100:total!==null?goalPercent(total,goal)!:done.percent};
   if(goal){const n=amount??earlier;percent=n!==null?goalPercent(n,goal)!:progressFields(op)?0:percent;}
   else if(writesEnding && progressFields(op))percent=done.percent;
+  else if(op.rec_values!==undefined && percent===null)percent=op.percent;
+  const prevRecValues=readRecValues(live?.ext);
+  const nextRecValues=op.rec_values!==undefined
+    ? (op.rec_values && Object.keys(op.rec_values).length ? {...op.rec_values} : null)
+    : prevRecValues;
   const progressEffect:ProgressEffect={day:op.day,done:{status:task.status,percent:task.percent,done_on:task.done_on},
     percent:old?.deleted_at?null:old?.percent??null,hadRecord:!!live,amount:live?.amount??null,startedAt:live?.started_at??null,
-    doneKind:live?.done_kind??null,s:mark.s,mark:current??null,tver:taskVersion(task),
+    doneKind:live?.done_kind??null,recValues:prevRecValues,s:mark.s,mark:current??null,tver:taskVersion(task),
     ...(old?{at:old.at_ms??null,dev:old.device_id??null,ver:rowVersion(old),rver:recordVersion(old)}:{}),...(laterBefore.length?{later:laterBefore}:{})};
   const record:TuDayRecord={moved_to:null,moved_unit:null,late_days:null,memo:null,do_time:null,done_subtask_ids:null,source:'user',ext:{},
     created_at:stamp,...old,task_id:task.id,day:op.day,percent,seq:mark.s,at_ms:mark.t,device_id:mark.d,updated_at:stamp,deleted_at:null};
-  record.ext={...withoutVersion(record.ext),recVer:mark.s};
+  const {rec_values:_prevRv,...cleanExt}=withoutVersion(record.ext);
+  record.ext={...cleanExt,recVer:mark.s,...(nextRecValues?{rec_values:nextRecValues}:{})};
   // Rows written by older devices keep their older shape: the new columns appear only once a number, timer or ending is used.
   if(progressFields(op)||amount!==null||startedAt!==null||doneKind!==null||(old && 'amount' in old)){record.amount=amount;record.started_at=startedAt;record.done_kind=doneKind;}
   // Every record.put writes the done group with its mark (a timer alone with the values as they are): the mark is the task's

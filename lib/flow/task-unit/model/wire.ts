@@ -1,4 +1,5 @@
 import { isExtraValues, isOccurrenceOwnValues, isRepeatOwnValues } from './task-extra';
+import { isRecordValues } from './record-extra';
 import { isAmount, isAmountDelta, isGoal } from './goal';
 import { isTuDate, weekday } from '../compute/dates';
 import { TU_GROUP_FIELDS } from './groups';
@@ -141,7 +142,8 @@ export function isTuOp(x: unknown): x is TuOp {
     case 'occ.put':{
       // 기록 종류 v3: add (+1, a stopped timer) may come with an empty value; amount (set) and add (+) never together.
       // Repeat extras (20261126): optional own_values override stored in occurrence.ext.own_values, same EXTRA_KEYS registry.
-      const valueShape={...occurrenceFields,...progressFields,item:(v:unknown)=>fields(v,{id,done:bool}),own_values:isOccurrenceOwnValues};
+      // Progress notes (20261127): optional rec_values stored in occurrence.ext.rec_values, shared RECORD_KEYS registry.
+      const valueShape={...occurrenceFields,...progressFields,item:(v:unknown)=>fields(v,{id,done:bool}),own_values:isOccurrenceOwnValues,rec_values:isRecordValues};
       return fields(x,{...opHead,base:nat,day:isTuDate,value:v=>fields(v,{},valueShape)},{add:isAmountDelta,startedFrom:nullable(stamp)}) &&
         (Object.keys(x.value as object).length>0||Object.hasOwn(x,'add')) && !(Object.hasOwn(x.value as object,'amount')&&Object.hasOwn(x,'add')) &&
         !(Object.hasOwn(x,'startedFrom')&&!Object.hasOwn(x.value as object,'started_at')) &&
@@ -169,10 +171,10 @@ export function isTuOp(x: unknown): x is TuOp {
     case 'folder.delete': return fields(x,{...opHead,base:nat,withTasks:bool,deleteBatch:token});
     case 'folder.restore': return fields(x,opHead,{deleteBatch:token});
     case 'record.put':
-      // 기록 종류 v3 fields are optional (older devices send percent only); amount and add never together; an undo carries none.
-      return fields(x,{...opHead,base:nat,day:isTuDate,percent},{undoOf:token,amount:isAmount,add:isAmountDelta,started:timerMove,end:oneOf('full','partial','open')}) &&
+      // 기록 종류 v3 + progress notes fields are optional (older devices send percent only); amount and add never together; an undo carries none.
+      return fields(x,{...opHead,base:nat,day:isTuDate,percent},{undoOf:token,amount:isAmount,add:isAmountDelta,started:timerMove,end:oneOf('full','partial','open'),rec_values:isRecordValues}) &&
         !(Object.hasOwn(x,'amount')&&Object.hasOwn(x,'add')) &&
-        !(Object.hasOwn(x,'undoOf')&&['amount','add','started','end'].some(k=>Object.hasOwn(x,k)));
+        !(Object.hasOwn(x,'undoOf')&&['amount','add','started','end','rec_values'].some(k=>Object.hasOwn(x,k)));
     case 'conflict.reopen':return fields(x,{...opHead,undoOf:token});
     case 'conflict.resolve':
       return fields(x, {...opHead, choose: oneOf('kept','other','both')}, {otherDevice: dev,copyId:id}) && (!('copyId' in x) || x.choose==='both');
@@ -222,10 +224,11 @@ export function isTuFolder(x: unknown): x is TuFolder {
   return fields(x, {...ordered, title: title(100, 1), color: nullable(str(32)), icon: nullable(str(32)), end_date: date,
     pinned: bool, closed_on: date, source: json});
 }
+const recExt:Check=x=>jsonObject(x) && (!Object.hasOwn(x as Dict,'rec_values') || isRecordValues((x as Dict).rec_values));
 export function isTuDayRecord(x: unknown): x is TuDayRecord {
   return fields(x, {...deletable, task_id: id, day: isTuDate, percent: nullable(percent), moved_to: date, moved_unit: nullable(unit),
     late_days: nullable(nat), memo: nullable(str(TU_MEMO_LIMIT)), do_time: nullable(time), done_subtask_ids: json,
-    source: oneOf('user', 'migration'), ext: jsonObject, at_ms: nullable(millis), device_id: nullable(dev)}, progressFields);
+    source: oneOf('user', 'migration'), ext: recExt, at_ms: nullable(millis), device_id: nullable(dev)}, progressFields);
 }
 export function isTuConflict(x: unknown): x is TuConflict {
   if (!object(x)) return false;
@@ -237,7 +240,7 @@ const dynamicGroups:Check=x=>object(x)&&Object.values(x).every(m=>fields(m,{s:na
 const entity={...deletable,id,groups:dynamicGroups,ext:jsonObject,origin:json,delete_batch:nullable(token)};
 const rowNames=['tasks','folders','dayRecords','repeats','occurrences','dayMemos','preferences'] as const;
 function knownRows(x:Dict):Dict{return Object.fromEntries(rowNames.filter(k=>Object.hasOwn(x,k)).map(k=>[k,x[k]]));}
-const occExt:Check=x=>jsonObject(x) && (!Object.hasOwn(x as Dict,'own_values') || isOccurrenceOwnValues((x as Dict).own_values));
+const occExt:Check=x=>recExt(x) && (!Object.hasOwn(x as Dict,'own_values') || isOccurrenceOwnValues((x as Dict).own_values));
 const rows:Check=x=>object(x) && fields(knownRows(x),{tasks:array(isTuTask),folders:array(isTuFolder),dayRecords:array(isTuDayRecord)},{
   repeats:array(r=>fields(r,{...entity,...repeatRequired,...repeatOptional,prev_repeat_id:nullable(id),stopped_on:date},repeatGoal)),
   occurrences:array(r=>fields(r,{...deletable,...occurrenceFields,repeat_id:id,day:isTuDate,at_ms:millis,device_id:dev,ext:occExt},progressFields)),

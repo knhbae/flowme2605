@@ -1,4 +1,5 @@
 import type { TuOp } from '../model/ops';
+import { readRecordValues, recordKeys, recordLabel } from '../model/record-extra';
 import { extraKeys, extraLabel, readExtraTexts } from '../model/task-extra';
 
 function extraLines(own: unknown): string[] {
@@ -6,6 +7,15 @@ function extraLines(own: unknown): string[] {
   const lines: string[] = [];
   for (const key of extraKeys()) {
     if (texts[key]) lines.push(`${extraLabel(key)}: ${texts[key]}`);
+  }
+  return lines;
+}
+
+function recordLines(rec: unknown): string[] {
+  const texts = readRecordValues(rec);
+  const lines: string[] = [];
+  for (const key of recordKeys()) {
+    if (texts[key]) lines.push(`${recordLabel(key)}: ${texts[key]}`);
   }
   return lines;
 }
@@ -21,11 +31,15 @@ export function submittedDetail(op:TuOp):string|undefined {
         return lines.length ? lines.join('\n') : undefined;
       }
       return undefined;
+    case 'record.put': {
+      const lines = recordLines(op.rec_values);
+      return lines.length ? lines.join('\n') : undefined;
+    }
     case 'repeat.put':
     case 'repeat.split':
       return [op.row.title,op.row.memo,...(op.row.checklist??[]).map(item=>item.title),...extraLines(op.row.own_values)].filter(Boolean).join('\n');
     case 'occ.put':
-      return [op.value.title_snapshot,op.value.memo,...extraLines(op.value.own_values)].filter(Boolean).join('\n');
+      return [op.value.title_snapshot,op.value.memo,...extraLines(op.value.own_values),...recordLines(op.value.rec_values)].filter(Boolean).join('\n') || undefined;
     case 'settings.set': return op.value.displayName;
     default: return undefined;
   }

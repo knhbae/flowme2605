@@ -7,6 +7,7 @@ import type { TuOp } from '../model/ops';
 import type { TuConsumedInput, TuPlace, TuStore } from '../model/store-port';
 import type { TuOccurrence,TuRepeat,TuRepeatDraft,TuRepeatEnd,TuRepeatRule,TuWhen } from '../model/types';
 import { compareOrder,keyBetween,rekey } from '../model/sort-key';
+import { PROGRESS_NOTES_WRITE, readRecordValuesFromExt } from '../model/record-extra';
 import { isRepeatOwnValues, readExtraTexts, readGoal, REPEAT_EXTRAS_WRITE, resolveRepeatExtras, type TuExtraTextValues } from '../model/task-extra';
 import { PROGRESS_STAGE } from '../model/progress-stage';
 import { occurrenceCountThrough, periodOnlyStart, repeatUnit } from './engine';
@@ -76,8 +77,9 @@ export function splitSeries(store:TuStore,repeat:TuRepeat,cut:string,row:TuRepea
 export function stopSeries(store:TuStore,repeat:TuRepeat,day:string,today=localToday()){
   return store.commitOps([{...head(repeat.id),kind:'repeat.stop',base:repeat.seq,day:day>today?day:today}]);
 }
-export function setOccurrence(store:TuStore,repeat:TuRepeat,day:string,value:OccValue,expectedBase?:number,writeExtras=REPEAT_EXTRAS_WRITE){
-  const gatedValue=writeExtras||!Object.hasOwn(value,'own_values')?value:(({own_values:_omit,...rest})=>rest)(value);
+export function setOccurrence(store:TuStore,repeat:TuRepeat,day:string,value:OccValue,expectedBase?:number,writeExtras=REPEAT_EXTRAS_WRITE,writeNotes=PROGRESS_NOTES_WRITE){
+  let gatedValue=writeExtras||!Object.hasOwn(value,'own_values')?value:(({own_values:_omit,...rest})=>rest)(value);
+  if(!writeNotes && Object.hasOwn(gatedValue,'rec_values'))gatedValue=(({rec_values:_omit,...rest})=>rest)(gatedValue);
   if(gatedValue.title_snapshot!==undefined && (!gatedValue.title_snapshot.trim() || /[\r\n]/.test(gatedValue.title_snapshot) ||
     clipTuText(gatedValue.title_snapshot,TU_TITLE_LIMIT)!==gatedValue.title_snapshot))throw new RangeError('제목은 한 줄에 2,000자까지 적을 수 있습니다.');
   const old=occurrenceOf(store,repeat.id,day);
@@ -85,7 +87,7 @@ export function setOccurrence(store:TuStore,repeat:TuRepeat,day:string,value:Occ
     gatedValue.status==='open'?{...gatedValue,done_on:null}:gatedValue.item?.done?{...gatedValue,done_on:localToday()}:gatedValue;
   return store.commitOps([{...head(repeat.id),kind:'occ.put',day,base:expectedBase??old?.seq??0,value:patch}]);
 }
-export function detachOps(store:TuStore,repeat:TuRepeat,day:string,when:TuWhen,occurrence=occurrenceOf(store,repeat.id,day),writeExtras=REPEAT_EXTRAS_WRITE):TuOp[]{
+export function detachOps(store:TuStore,repeat:TuRepeat,day:string,when:TuWhen,occurrence=occurrenceOf(store,repeat.id,day),writeExtras=REPEAT_EXTRAS_WRITE,writeNotes=PROGRESS_NOTES_WRITE):TuOp[]{
   if(occurrence?.status==='detached')throw new RangeError('이미 따로 옮긴 회차입니다.');
   const id=newTaskId(),peers=store.getTasks().filter(t=>!t.deleted_at && !t.parent_id && t.folder_id===repeat.folder_id &&
     t.do_unit===when.do_unit && t.do_date===when.do_date).sort(compareOrder);
@@ -101,11 +103,14 @@ export function detachOps(store:TuStore,repeat:TuRepeat,day:string,when:TuWhen,o
   const extras:TuExtraTextValues=writeExtras?resolveRepeatExtras(repeat,occurrence):{};
   const ownValues={...extras,...(goal?{goal}:{})};
   if(Object.keys(ownValues).length)ops.push({...head(id),kind:'task.set',group:'extra',base:0,value:{own_values:ownValues}});
-  if(goal && occurrence && (occurrence.amount!=null || occurrence.started_at || occurrence.done_kind)){
+  const occRecValues=writeNotes?readRecordValuesFromExt(occurrence?.ext):{};
+  const hasRecNotes=Object.keys(occRecValues).length>0;
+  if((goal && occurrence && (occurrence.amount!=null || occurrence.started_at || occurrence.done_kind)) || (occurrence && hasRecNotes)){
     const today=localToday(),end=occurrence.status==='done'?(occurrence.done_kind==='partial'?'partial' as const:'full' as const):undefined;
     ops.push({...head(id),kind:'record.put',base:0,day:day<=today?day:today,percent:occurrence.percent,
       ...(occurrence.amount!=null?{amount:occurrence.amount}:{}),...(end?{end}:{}),
-      ...(occurrence.started_at?{started:{from:null,to:occurrence.started_at}}:{})});
+      ...(occurrence.started_at?{started:{from:null,to:occurrence.started_at}}:{}),
+      ...(hasRecNotes?{rec_values:occRecValues}:{})});
   }
   const keys=rekey(repeat.checklist.length);
   for(const [index,item] of repeat.checklist.entries()){
@@ -118,8 +123,8 @@ export function detachOps(store:TuStore,repeat:TuRepeat,day:string,when:TuWhen,o
   ops.push({...head(repeat.id),kind:'occ.put',base:occurrence?.seq??0,day,value:{status:'detached',detached_task_id:id}});
   return checkCommand(ops);
 }
-export function detachOccurrence(store:TuStore,repeat:TuRepeat,day:string,when:TuWhen,occurrence?:TuOccurrence,writeExtras=REPEAT_EXTRAS_WRITE){
-  return store.commitOps(detachOps(store,repeat,day,when,occurrence,writeExtras));
+export function detachOccurrence(store:TuStore,repeat:TuRepeat,day:string,when:TuWhen,occurrence?:TuOccurrence,writeExtras=REPEAT_EXTRAS_WRITE,writeNotes=PROGRESS_NOTES_WRITE){
+  return store.commitOps(detachOps(store,repeat,day,when,occurrence,writeExtras,writeNotes));
 }
 export function shiftedRule(rule:TuRepeatRule,original:string,dest:string):TuRepeatRule{
   if(rule.interval && rule.freq==='weekly')return {...rule,weekdays:[weekday(dest)]};

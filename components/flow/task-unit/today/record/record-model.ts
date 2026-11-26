@@ -5,6 +5,7 @@ import { setAmount, timerAdds, type Goal, type RecordPeriod, type RecordResult, 
 import { goalPercent } from '../../../../../lib/flow/task-unit/model/goal';
 import { newOpId } from '../../../../../lib/flow/task-unit/model/ids';
 import type { TuOp } from '../../../../../lib/flow/task-unit/model/ops';
+import { PROGRESS_NOTES_WRITE, type TuRecordValues } from '../../../../../lib/flow/task-unit/model/record-extra';
 import { nextGoal, readExtra, readGoal } from '../../../../../lib/flow/task-unit/model/task-extra';
 import type { TuDayRecord, TuOccurrence, TuRepeat, TuTask } from '../../../../../lib/flow/task-unit/model/types';
 
@@ -67,7 +68,7 @@ export function occurrenceView(repeat: TuRepeat, occurrence: TuOccurrence | unde
  * device's +1 since the sheet opened is kept, and an end is applied only over what the sheet showed (Codex int-g P2).
  */
 export type RecordChange =
-  | { kind: 'set'; result: RecordResult; from?: number; base?: number }
+  | { kind: 'set'; result: RecordResult; from?: number; base?: number; recValues?: TuRecordValues | null }
   | { kind: 'add'; add: number }
   | { kind: 'timer-start'; at: string }
   | { kind: 'timer-stop'; from: string; at: string };
@@ -91,21 +92,31 @@ const diffOf = (to: number, from: number) => Math.round((to - from) * 100) / 100
  * record.put for a task with a goal (진행률 keeps its percent commands; this is the goal path). Null when a record sheet
  * changed nothing.
  */
-export function taskRecordOp(task: TuTask, base: number, day: string, view: RecordView, change: RecordChange): TuOp | null {
+export function taskRecordOp(
+  task: TuTask,
+  base: number,
+  day: string,
+  view: RecordView,
+  change: RecordChange,
+  writeNotes = PROGRESS_NOTES_WRITE,
+): TuOp | null {
   const goal = view.goal, result = projected(view, change);
   // A timer start changes neither the ending nor the percent (Codex r5b): it sends the percent the task already has.
   const percent = change.kind === 'timer-start' ? task.percent : goalPercent(result.amount, goal) ?? task.percent;
   const op: TuOp = { ...head(task.id), kind: 'record.put', base, day, percent };
   if (change.kind === 'set') {
     const end = endOf(view, result);
+    const hasNote = writeNotes && change.recValues !== undefined;
     if (change.from === undefined) Object.assign(op, { amount: result.amount });
     else {
       const diff = diffOf(result.amount, change.from);
-      if (!diff && !end) return null;
+      if (!diff && !end && !hasNote) return null;
       // An end never rides on an add (Codex int-g r2 P1): the number itself, over the version the sheet saw.
-      Object.assign(op, end ? (diff ? { amount: result.amount } : {}) : { add: diff }, change.base !== undefined ? { base: change.base } : {});
+      if (diff || end) Object.assign(op, end ? (diff ? { amount: result.amount } : {}) : { add: diff });
+      if (change.base !== undefined) Object.assign(op, { base: change.base });
     }
     if (end) Object.assign(op, { end });
+    if (hasNote) Object.assign(op, { rec_values: change.recValues });
   }
   else if (change.kind === 'add') Object.assign(op, { add: change.add });
   else if (change.kind === 'timer-start') Object.assign(op, { started: { from: null, to: change.at } });
@@ -118,13 +129,28 @@ export function taskRecordOp(task: TuTask, base: number, day: string, view: Reco
  * int-g P1: the end made a second device's +1 lose). 진행률's 여기까지 keeps its percent as the amount. Null when a
  * record sheet changed nothing.
  */
-export function occurrenceRecordOp(repeat: TuRepeat, occurrence: TuOccurrence | undefined, day: string, view: RecordView, change: RecordChange,
-  pressedOn = day): TuOp | null {
+export function occurrenceRecordOp(
+  repeat: TuRepeat,
+  occurrence: TuOccurrence | undefined,
+  day: string,
+  view: RecordView,
+  change: RecordChange,
+  pressedOn = day,
+  writeNotes = PROGRESS_NOTES_WRITE,
+): TuOp | null {
   const result = projected(view, change), additive = change.kind === 'add' || change.kind === 'timer-stop';
   const end = additive ? undefined : endOf(view, result), pct = view.mode === 'pct';
+  const hasNote = writeNotes && change.kind === 'set' && change.recValues !== undefined;
   const sheet = change.kind === 'set' && change.from !== undefined && !pct;
   const diff = change.kind === 'set' && sheet ? diffOf(result.amount, change.from!) : 0;
-  if (sheet && !diff && !end) return null;
+  const pctUnchanged = pct && change.kind === 'set' && change.from !== undefined && result.amount === view.amount && result.done === view.done;
+  if (sheet && !diff && !end && !hasNote) return null;
+  if (pctUnchanged && !end && !hasNote) return null;
+  const noteOnly = hasNote && ((sheet && !diff && !end) || (pctUnchanged && !end));
+  const base = change.kind === 'set' && change.base !== undefined ? change.base : occurrence?.seq ?? 0;
+  if (noteOnly) {
+    return { ...head(repeat.id), kind: 'occ.put', base, day, value: { rec_values: change.recValues } } as TuOp;
+  }
   const value: Record<string, unknown> = {};
   // The sheet sends only its change as an add, unless it ends: an end never rides on an add (Codex int-g r2 P1), so an
   // ending sheet sends the number itself over the version it saw. The ring and 진행률's 여기까지 send the number.
@@ -136,8 +162,8 @@ export function occurrenceRecordOp(repeat: TuRepeat, occurrence: TuOccurrence | 
     : { status: 'done', done_on: pressedOn, done_kind: end });
   // A timer start changes neither how it ended nor its percent (Codex r5b): it sends the timer alone.
   if (change.kind !== 'timer-start') value.percent = goalPercent(result.amount, repeat.goal ?? null) ?? occurrence?.percent ?? 0;
+  if (hasNote && change.kind === 'set') value.rec_values = change.recValues;
   const add = change.kind === 'add' ? change.add : change.kind === 'timer-stop' ? timerAdds(view, Date.parse(change.from), Date.parse(change.at)) : end ? 0 : diff;
-  const base = change.kind === 'set' && change.base !== undefined ? change.base : occurrence?.seq ?? 0;
   // A start always says which start it saw (none: null), so it never lands over a start another device saved meanwhile (Codex
   // r6d P1-5); a stop says which start it stops.
   const startedFrom = change.kind === 'timer-start' ? occurrence?.started_at ?? null : change.kind === 'timer-stop' ? change.from : undefined;
@@ -155,17 +181,31 @@ export function taskGoalOp(task: TuTask, goal: Goal | null): TuOp {
  * older task without a goal gets the 100 '%' goal with it, so it still reads as 진행률. 완료 풀기 keeps the number.
  * `base` is what the record sheet saw when it opened.
  */
-export function taskPercentOps(task: TuTask, view: RecordView, result: RecordResult, day: string, base = task.seq): TuOp[] {
-  if (result.amount === view.amount && result.done === view.done) return [];
+export function taskPercentOps(
+  task: TuTask,
+  view: RecordView,
+  result: RecordResult,
+  day: string,
+  base = task.seq,
+  recValues?: TuRecordValues | null,
+  writeNotes = PROGRESS_NOTES_WRITE,
+): TuOp[] {
+  const hasNote = writeNotes && recValues !== undefined;
+  const numChanged = result.amount !== view.amount || result.done !== view.done;
+  if (!numChanged && !hasNote) return [];
   const op = { ...head(task.id), kind: 'record.put', base, day, percent: result.amount } as TuOp & Record<string, unknown>;
-  if (result.done) Object.assign(op, result.amount < 100 ? { end: 'partial', amount: result.amount } : { end: 'full' });
-  else if (view.done || result.amount === 100) op.end = 'open';
+  if (numChanged) {
+    if (result.done) Object.assign(op, result.amount < 100 ? { end: 'partial', amount: result.amount } : { end: 'full' });
+    else if (view.done || result.amount === 100 || hasNote) op.end = 'open';
+  }
+  if (hasNote) op.rec_values = recValues;
   return op.end === 'partial' && !readGoal(task.own_values) ? [taskGoalOp(task, { target: 100, unit: '%' }), op] : [op];
 }
 /** The line shown in the record sheet: the latest earlier days with a number (a repeat-less task counts on). */
 export function recordHistory(records: readonly TuDayRecord[], today: string, unit: string): string | null {
-  const earlier = records.filter(r => !r.deleted_at && r.day < today && r.amount != null).sort((a, b) => b.day.localeCompare(a.day)).slice(0, 2);
-  return earlier.length ? earlier.map(r => Number(r.day.slice(5, 7)) + '/' + Number(r.day.slice(8)) + ' ' + r.amount + unit).join(' · ') : null;
+  const valOf = (r: TuDayRecord) => (unit === '%' ? (r.amount ?? r.percent) : r.amount);
+  const earlier = records.filter(r => !r.deleted_at && r.day < today && valOf(r) != null).sort((a, b) => b.day.localeCompare(a.day)).slice(0, 2);
+  return earlier.length ? earlier.map(r => Number(r.day.slice(5, 7)) + '/' + Number(r.day.slice(8)) + ' ' + valOf(r) + unit).join(' · ') : null;
 }
 /** Back to 체크: the percent a goal or 진행률 left goes back to the plain one (0 open, 100 done), or the line would still read as 진행률. */
 export function checkOps(task: TuTask, mode: 'check' | 'pct' | 'goal'): TuOp[] {

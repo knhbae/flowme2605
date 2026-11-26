@@ -40,7 +40,7 @@ export function preferences(view?:TuPreferenceRow):TuPreferences{
     notifications:notificationPreferences(data?.notifications)};
 }
 export type OccPatch=Partial<Pick<TuOccurrence,'status'|'percent'|'time'|'done_on'|'title_snapshot'|'done_item_ids'|'detached_task_id'|'memo'|'amount'|'started_at'|'done_kind'>> &
-  {item?:{id:string;done:boolean};own_values?:import('./task-extra').TuExtraTextValues|null};
+  {item?:{id:string;done:boolean};own_values?:import('./task-extra').TuExtraTextValues|null;rec_values?:import('./record-extra').TuRecordValues|null};
 /**
  * occ.put, 기록 종류 v3 (20261124140000). value.amount sets the number (kept against base like the other fields);
  * add (+1, +10분, a stopped timer) is added to whatever the occurrence holds when it lands, so two devices both count and a

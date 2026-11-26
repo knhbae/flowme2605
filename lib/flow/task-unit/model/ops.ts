@@ -32,7 +32,8 @@ export type TuFolderOp = TuFolderPutOp | (OpHead<'folder.set'> & {base:number;va
  * With a goal the server writes percent from the number (at most 100) for the older screens and the folder ring.
  */
 export type TuRecordOp = OpHead<'record.put'> & {base:number;day:string;percent:number;undoOf?:string;
-  amount?:number;add?:number;started?:{from:string|null;to:string|null};end?:'full'|'partial'|'open'};
+  amount?:number;add?:number;started?:{from:string|null;to:string|null};end?:'full'|'partial'|'open';
+  rec_values?:import('./record-extra').TuRecordValues|null};
 export type TuResolveOp = OpHead<'conflict.resolve'> & { choose: 'kept' | 'other' | 'both'; otherDevice?: string; copyId?:string };
 export type TuReopenOp=OpHead<'conflict.reopen'> & {undoOf:string};
 export type TuOp = TuPutOp | TuSetOp | TuMoveOp | TuDeleteOp | TuRestoreOp | TuFolderOp | TuResolveOp | TuRecordOp | TuReopenOp | import('./stage3').Stage3Op;

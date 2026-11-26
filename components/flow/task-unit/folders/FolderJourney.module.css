@@ -301,3 +301,35 @@
 .menuFlow { flex-direction: column !important; align-items: flex-start !important; justify-content: center; gap: 2px !important; padding-top: 10px !important; padding-bottom: 10px !important; }
 .menuFlow strong { color: var(--v4-accd); font-weight: 700; font-size: 1rem; }
 .menuFlow small { font-weight: 500; font-size: 0.75rem; color: var(--v4-ink2); line-height: 1.4; }
+
+/* Per-task/repeat grouped progress card inside 지금까지 한 것 (no sparkline bar) */
+.pcard {
+  position: relative; margin: 4px 0 10px; padding: 10px 12px 8px;
+  border-radius: 14px; border: 1px solid var(--v4-line); background: var(--v4-bg);
+}
+.pcard::before {
+  content: ""; position: absolute; left: -27px; top: 14px; width: 12px; height: 12px;
+  border-radius: 50%; background: var(--v4-acc); border: 2px solid var(--v4-bg); box-sizing: border-box;
+}
+.pcardHead {
+  display: flex; align-items: baseline; gap: 8px; width: 100%; min-height: 36px;
+  padding: 0; border: 0; background: none; color: var(--v4-ink); font: inherit; text-align: left; cursor: pointer;
+}
+.pcardHead b { flex: 1; min-width: 0; font-size: 0.9375rem; font-weight: 700; overflow-wrap: anywhere; }
+.pcardHead em { flex: none; font-style: normal; font-size: 0.75rem; color: var(--v4-ink3); font-variant-numeric: tabular-nums; }
+.pcardMeta {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
+  margin-bottom: 8px; font-size: 0.78125rem; color: var(--v4-ink2);
+}
+.pcardMeta small { font-size: 0.75rem; color: var(--v4-ink3); }
+.pcardList { display: grid; gap: 5px; padding-top: 6px; border-top: 1px solid var(--v4-line); }
+.pcardRow { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; font-size: 0.84375rem; line-height: 1.45; }
+.pcardDay { flex: none; min-width: 2.4rem; font-size: 0.75rem; color: var(--v4-ink3); font-variant-numeric: tabular-nums; }
+.pcardVal { flex: none; font-size: 0.8125rem; font-weight: 700; color: var(--v4-accd); font-variant-numeric: tabular-nums; }
+.pcardValPart { color: var(--v4-late); }
+.pcardNote { flex: 1 1 140px; min-width: 0; color: var(--v4-ink); overflow-wrap: anywhere; }
+.pcardMore {
+  display: flex; align-items: center; justify-content: center; width: 100%; min-height: 38px;
+  margin-top: 8px; padding: 0 8px; border: 0; border-radius: 10px;
+  background: var(--v4-field); color: var(--v4-accd); font-size: 0.8125rem; font-weight: 700; cursor: pointer;
+}
