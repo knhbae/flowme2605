@@ -1,6 +1,7 @@
 // Pure time-grid rules for Future View v1.2 (PC right panel stage 1, preview accounts only).
 import { addDays, startOfWeek, weekday } from './dates';
 import { goalKind } from '../model/goal';
+import type { TuTask } from '../model/types';
 import { DAY_MINUTES, formatTimeMinutes, parseDurationMinutes, parseTimeMinutes, type DurationInfo } from './line-time';
 // The line label part lives in line-time.ts so TuLine (first load) does not pull these grid rules in.
 export { DAY_MINUTES, formatLineTimeLabel, formatTimeMinutes, parseDurationMinutes, parseTimeMinutes, readTaskDuration, type DurationInfo } from './line-time';
@@ -19,6 +20,15 @@ export type DurationChip = (typeof DURATION_CHIPS)[number];
 export const PC_PANEL_STORAGE_KEY = 'flowme:v4:pc-time-panel:v1';
 export const DEFAULT_PC_PANEL_PREF: PcPanelPref = { view: '3day', folded: false };
 export const REPEAT_DRAG_TIP = '↻ 반복은 날짜별 목록에서 옮겨요';
+export const FLOW_DRAG_TIP = 'Flow 단계는 날짜별 목록에서 옮겨요';
+
+/** True when a task originated from an imported Flow step (carries origin.import_id). */
+export function isImportedFlowTask(task: Pick<TuTask, 'origin'> | null | undefined): boolean {
+  const o = task?.origin;
+  return !!o && typeof o === 'object' && !Array.isArray(o)
+    && typeof (o as { import_id?: unknown }).import_id === 'string'
+    && (o as { import_id: string }).import_id.length > 0;
+}
 
 const WEEKDAY_KO = '월화수목금토일';
 const VALID_VIEWS: readonly PcSideView[] = ['day', '3day', 'week', 'month'];

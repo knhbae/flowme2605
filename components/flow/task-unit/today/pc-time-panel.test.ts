@@ -236,3 +236,48 @@ test('gate & non-preview render unchanged: PcTimePanel is behind v4Part lazy hel
   assert.ok(nonPreviewHtml.includes('>09:00</button>'));
   assert.ok(!nonPreviewHtml.includes('09:00\u201310:00'));
 });
+
+test('P1 & P3: imported Flow block refuses import.move and shows tap tip; narrow blocks hide 길이 미정 and tall blocks wrap 2 lines', () => {
+  const flowTask = mkTask('f1', '앞 단계', {
+    do_time: '09:00',
+    origin: { import_id: 'import-1', step_id: 's1', offset: 0 },
+  });
+  const tallTask = mkTask('t-tall', '긴 회의 제목이 두 줄로 자연스럽게 내려갑니다', {
+    do_time: '10:00',
+    own_values: { duration: '1시간' },
+  });
+  const shortUnknown = mkTask('t-unk', '은행 들르기', { do_time: '12:30' });
+  const tasks = [flowTask, tallTask, shortUnknown];
+  const store = makeStore(tasks);
+
+  const html = renderToStaticMarkup(React.createElement(PcTimePanel, {
+    store,
+    tasks,
+    repeats: [],
+    occurrences: [],
+    paused: new Set<string>(),
+    today: TODAY,
+    monthCalendar: React.createElement('div', null, '월 달력'),
+    initialFlowTipKey: 'f1',
+    nowMinutes: 600,
+  }));
+
+  // Imported Flow step marker & tap tip matching repeat tip style
+  assert.ok(html.includes('data-v4-time-block="f1" data-v4-block-kind="unknown" data-v4-flow-block="true"'));
+  assert.ok(html.includes('data-v4-flow-tip=""'));
+  assert.ok(html.includes('Flow 단계는 날짜별 목록에서 옮겨요'));
+
+  // PcTimePanel never invokes flows.move / import.move
+  const panelSrc = fs.readFileSync(path.join(__dirname, 'PcTimePanel.tsx'), 'utf8');
+  assert.ok(!panelSrc.includes('flows.move'), 'PcTimePanel must not route cross-day drops through import.move');
+  assert.ok(!panelSrc.includes('useFlows'), 'PcTimePanel does not depend on FlowContext');
+
+  // P3: CSS hides "길이 미정" before title truncates on narrow blocks and clamps tall block titles to 2 lines
+  const css = fs.readFileSync(path.join(__dirname, 'PcTimePanel.module.css'), 'utf8');
+  assert.ok(css.includes('container-type: inline-size;'));
+  assert.ok(css.includes('@container (max-width: 148px)'));
+  assert.ok(css.includes('.blockUnknown .blockMeta'));
+  assert.ok(css.includes('-webkit-line-clamp: 2;'));
+  assert.ok(html.includes('긴 회의 제목이 두 줄로 자연스럽게 내려갑니다'));
+  assert.ok(html.includes('은행 들르기') && html.includes('· 길이 미정'));
+});

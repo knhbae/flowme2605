@@ -3,11 +3,12 @@ import assert from 'node:assert/strict';
 import { createTuStore, type TuActiveStore } from '../store/create-store';
 import { memoryDatabase } from '../store/idb';
 import { TuMemoryBackend } from '../server/memory-backend';
-import { newBatchId, newCmdId, newOpId, newTaskId } from '../model/ids';
+import { planFlow } from '../server/flow-plan';
+import { newBatchId, newCmdId, newFolderId, newOpId, newTaskId } from '../model/ids';
 import type { TuPutRow } from '../model/ops';
 import { readExtra } from '../model/task-extra';
 import { buildDurationChipOp, buildTimeGridDrop } from './time-grid-commands';
-import { REPEAT_DRAG_TIP } from '../compute/time-grid';
+import { FLOW_DRAG_TIP, isImportedFlowTask, REPEAT_DRAG_TIP } from '../compute/time-grid';
 
 const today = '2026-11-25';
 const tomorrow = '2026-11-26';
@@ -256,4 +257,180 @@ test('data safety: stale baseSeq never overwrites a newer change from another de
     assert.equal(serverTask.do_date, tomorrow);
     assert.equal(serverTask.do_time, '11:00:00');
   });
+});
+
+test('P1 regression (Codex A/B imported Flow sequence): cross-day drop is refused and stale same-day drop conflicts without overwriting B', async () => {
+  const author = 'flow-author-fixture';
+  const server = new TuMemoryBackend([author, owner], () => clock);
+
+  const openStore = async () => {
+    const storage = new Map<string, string>();
+    return createTuStore({
+      owner,
+      database: memoryDatabase({ durable: true }),
+      autoSync: false,
+      tabs: {},
+      now: () => clock,
+      open: { exists: true, state: 'moved', epoch: 1, seq: 0, purgeFloor: 0, settings: {}, schemaVersion: 1 },
+      storage: {
+        getItem: k => storage.get(k) ?? null,
+        setItem: (k, v) => { storage.set(k, v); },
+        removeItem: k => { storage.delete(k); },
+      },
+      transport: async req => server.handle(owner, req),
+      wait: async () => {},
+    });
+  };
+
+  // 1. Author publishes a 2-step synthetic Flow (step 1 on today 09:00, step 2 on tomorrow 15:00) and owner imports it.
+  const srcFolderId = newFolderId();
+  const folderRes = server.handle(author, {
+    kind: 'apply',
+    batch: {
+      schema: 'flowme-tu-batch/1',
+      epoch: 1,
+      cursor: 0,
+      deviceId: 'device-00000000-0000-4000-8000-0000000000aa',
+      batchId: newBatchId(),
+      commands: [{ cmdId: newCmdId(), ops: [{ kind: 'folder.put', id: srcFolderId, opId: newOpId(), at: clock, row: { title: '원본', sort_key: 'A' } }] }],
+    },
+  } as never);
+  assert.equal(folderRes.ok, true);
+
+  const draft = {
+    title: '합성 Flow',
+    summary: 'QA 재현용',
+    authorLabel: '작성자',
+    source: { kind: 'mine' as const, label: '', url: '' },
+    anchor: 'first' as const,
+    steps: [
+      { id: 's1', title: '앞 단계', description: '', completion: '', sourceUrl: '', caution: '', when: { unit: 'day' as const, offset: 0 }, time: '09:00', dueOffset: null, subchecks: [], repeat: null },
+      { id: 's2', title: '뒤 단계', description: '', completion: '', sourceUrl: '', caution: '', when: { unit: 'day' as const, offset: 1 }, time: '15:00', dueOffset: null, subchecks: [], repeat: null },
+    ],
+  };
+  const createDraftPlan = planFlow(server.flowSnapshot(author), { kind: 'draft.create', epoch: 1, requestId: 'req-draft-1', folderId: srcFolderId, draft }, null, clock);
+  server.commitFlow(author, createDraftPlan, 'req-draft-1', 'h1', 'draft.create');
+  const flowId = createDraftPlan.outcome.flowId!;
+  const headSeq = server.flowSnapshot(author).heads.find(h => h.id === flowId)!.seq;
+
+  const publishPlan = planFlow(server.flowSnapshot(author), { kind: 'flow.publish', epoch: 1, requestId: 'req-pub-1', flowId, base: headSeq, confirmed: true }, null, clock);
+  server.commitFlow(author, publishPlan, 'req-pub-1', 'h2', 'flow.publish');
+  const published = server.publishedFlow(flowId)!;
+  assert.ok(published);
+
+  const importPlan = planFlow(server.flowSnapshot(owner), {
+    kind: 'import.create',
+    epoch: 1,
+    requestId: 'req-imp-1',
+    flowId: published.flowId,
+    versionId: published.versionId,
+    folderName: '가져온 Flow',
+    today,
+    choice: { anchor: today, selected: ['s1', 's2'], past: {} },
+  }, published, clock);
+  server.commitFlow(owner, importPlan, 'req-imp-1', 'h3', 'import.create');
+
+  const storeA = await openStore();
+  const storeB = await openStore();
+  try {
+    await storeA.flush();
+    await storeB.flush();
+
+    const step1 = storeA.getTasks().find(t => t.title === '앞 단계' && !t.deleted_at)!;
+    assert.ok(step1, 'step 1 imported');
+    assert.equal(isImportedFlowTask(step1), true);
+    assert.equal(step1.do_date, today);
+    assert.equal(step1.do_time, '09:00');
+
+    // 2a. Context A changes step 1 on the same day to 11/25 10:00 (uses task.move with base).
+    const moveA = buildTimeGridDrop(
+      storeA,
+      { kind: 'task', id: step1.id, baseSeq: step1.seq, originDay: step1.do_date },
+      { kind: 'set-time', day: today, time: '10:00' },
+      today,
+    );
+    assert.equal(moveA.ok, true);
+    if (!moveA.ok) return;
+    await storeA.commitOps(moveA.ops);
+    await storeA.flush();
+    const seenByA = storeA.getTask(step1.id)!;
+    assert.equal(seenByA.do_time, '10:00:00');
+
+    // 2b. Context B pulls and changes step 1 on the same day to 11/25 11:30.
+    await storeB.flush();
+    const seenByB = storeB.getTask(step1.id)!;
+    assert.equal(seenByB.do_time, '10:00:00');
+    const moveB = buildTimeGridDrop(
+      storeB,
+      { kind: 'task', id: step1.id, baseSeq: seenByB.seq, originDay: seenByB.do_date },
+      { kind: 'set-time', day: today, time: '11:30' },
+      today,
+    );
+    assert.equal(moveB.ok, true);
+    if (!moveB.ok) return;
+    await storeB.commitOps(moveB.ops);
+    await storeB.flush();
+    const seqAfterB = server.inspectBackup(owner).rows.tasks.find(t => t.id === step1.id)!.seq;
+    assert.ok(seqAfterB > seenByA.seq);
+
+    // 3a. Context A (still at stale seq from 10:00) tries to drag step 1 to 11/26 15:00 (cross-day) -> refused!
+    const crossDayTime = buildTimeGridDrop(
+      storeA,
+      { kind: 'task', id: step1.id, baseSeq: seenByA.seq, originDay: today },
+      { kind: 'set-time', day: tomorrow, time: '15:00' },
+      today,
+    );
+    assert.deepEqual(crossDayTime, { ok: false, reason: 'flow', message: FLOW_DRAG_TIP });
+
+    // Cross-day clear-time (to tomorrow all-day or list head) is also refused.
+    const crossDayClear = buildTimeGridDrop(
+      storeA,
+      { kind: 'task', id: step1.id, baseSeq: seenByA.seq, originDay: today },
+      { kind: 'clear-time', day: tomorrow },
+      today,
+    );
+    assert.deepEqual(crossDayClear, { ok: false, reason: 'flow', message: FLOW_DRAG_TIP });
+
+    // Server still keeps B's 11/25 11:30 untouched.
+    const afterRefusal = server.inspectBackup(owner).rows.tasks.find(t => t.id === step1.id)!;
+    assert.equal(afterRefusal.do_date, today);
+    assert.equal(afterRefusal.do_time, '11:30:00');
+    assert.equal(afterRefusal.seq, seqAfterB);
+
+    // 3b. If Context A (still at stale seq) drags step 1 on the SAME day to 15:00, task.move carries base=seenByA.seq
+    // and the server returns a conflict card without overwriting B's 11:30.
+    const staleSameDay = buildTimeGridDrop(
+      storeA,
+      { kind: 'task', id: step1.id, baseSeq: seenByA.seq, originDay: today },
+      { kind: 'set-time', day: today, time: '15:00' },
+      today,
+    );
+    assert.equal(staleSameDay.ok, true);
+    if (!staleSameDay.ok) return;
+    assert.equal(staleSameDay.ops[0].kind, 'task.move');
+    if (staleSameDay.ops[0].kind === 'task.move') {
+      assert.equal(staleSameDay.ops[0].base, seenByA.seq);
+    }
+    const conflictRes = server.handle(owner, {
+      kind: 'apply',
+      batch: {
+        schema: 'flowme-tu-batch/1',
+        epoch: 1,
+        cursor: seenByA.seq,
+        deviceId: storeA.deviceId,
+        batchId: newBatchId(),
+        commands: [{ cmdId: newCmdId(), ops: staleSameDay.ops }],
+      },
+    } as never) as { ok: boolean; value?: { results: { result: string }[]; conflicts: { entity_id: string; grp: string }[] } };
+    assert.equal(conflictRes.ok, true);
+    assert.equal(conflictRes.value?.results[0].result, 'conflict');
+    assert.equal(conflictRes.value?.conflicts.some(c => c.entity_id === step1.id && c.grp === 'when'), true);
+
+    const finalTask = server.inspectBackup(owner).rows.tasks.find(t => t.id === step1.id)!;
+    assert.equal(finalTask.do_date, today);
+    assert.equal(finalTask.do_time, '11:30:00');
+  } finally {
+    storeA.close();
+    storeB.close();
+  }
 });

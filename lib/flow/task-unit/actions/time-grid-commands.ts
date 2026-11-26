@@ -3,7 +3,7 @@
 import { localToday } from '../compute/dates';
 import { euroRo, monthDay } from '../compute/today-d4';
 import {
-  blockDurationMinutes, exceedsMidnight, parseTimeMinutes, readTaskDuration, REPEAT_DRAG_TIP,
+  blockDurationMinutes, exceedsMidnight, FLOW_DRAG_TIP, isImportedFlowTask, parseTimeMinutes, readTaskDuration, REPEAT_DRAG_TIP,
 } from '../compute/time-grid';
 import { newOpId } from '../model/ids';
 import type { TuOp } from '../model/ops';
@@ -15,7 +15,7 @@ import { checkCommand, transferTasks } from './commands';
 type StoreData = Pick<TuStore, 'getTask' | 'getTasks' | 'getFolders' | 'deviceId'>;
 
 export type TimeGridDragSource =
-  | { kind: 'task'; id: string; baseSeq?: number }
+  | { kind: 'task'; id: string; baseSeq?: number; originDay?: string | null }
   | { kind: 'repeat'; repeatId: string; day: string };
 
 export type TimeGridDropTarget =
@@ -24,7 +24,7 @@ export type TimeGridDropTarget =
 
 export type TimeGridDropResult =
   | { ok: true; ops: TuOp[]; notice: string; sub?: string; view?: string }
-  | { ok: false; reason: 'repeat' | 'missing' | 'subtask' | 'midnight' | 'noop'; message?: string };
+  | { ok: false; reason: 'repeat' | 'flow' | 'missing' | 'subtask' | 'midnight' | 'noop'; message?: string };
 
 export type DurationChipResult =
   | { ok: true; ops: TuOp[]; notice: string }
@@ -66,6 +66,13 @@ export function buildTimeGridDrop(
   const curDay = row.do_unit === 'day' ? row.do_date : null;
   const curTime = normalizeHM(row.do_time);
   const base = source.baseSeq ?? row.seq;
+  const sameDay = curDay === drop.day && (source.originDay === undefined || source.originDay === drop.day);
+
+  // Imported Flow steps cannot move across days from the time grid because import.move does not carry the task's base seq.
+  // Same-day time edits remain allowed since they use task.move with base.
+  if (isImportedFlowTask(row) && !sameDay) {
+    return { ok: false, reason: 'flow', message: FLOW_DRAG_TIP };
+  }
 
   if (drop.kind === 'set-time') {
     const startMin = parseTimeMinutes(drop.time);
@@ -80,7 +87,6 @@ export function buildTimeGridDrop(
       return { ok: false, reason: 'noop' };
     }
 
-    const sameDay = curDay === drop.day;
     let ops: TuOp[];
     if (sameDay) {
       ops = checkCommand([{
@@ -114,7 +120,6 @@ export function buildTimeGridDrop(
   }
 
   // drop.kind === 'clear-time'
-  const sameDay = curDay === drop.day;
   if (sameDay && curTime === null) {
     return { ok: false, reason: 'noop' };
   }

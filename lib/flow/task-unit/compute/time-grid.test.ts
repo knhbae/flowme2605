@@ -2,8 +2,8 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   blockedBandStartMinutes, blockDurationMinutes, blockHeightPx, DEFAULT_HOUR_PX,
-  DEFAULT_PC_PANEL_PREF, exceedsMidnight, formatDurationMinutes, formatLineTimeLabel,
-  formatTimeMinutes, gridDays, gridRangeLabel, layoutDayBlocks, parseDurationMinutes,
+  DEFAULT_PC_PANEL_PREF, exceedsMidnight, FLOW_DRAG_TIP, formatDurationMinutes, formatLineTimeLabel,
+  formatTimeMinutes, gridDays, gridRangeLabel, isImportedFlowTask, layoutDayBlocks, parseDurationMinutes,
   parseTimeMinutes, pxToSnappedMinutes, pxToTimeMinutes, readPcPanelPref, readTaskDuration,
   shiftGridAnchor, shouldTogglePcPanelKey, snapMinutes, timeToPx, writePcPanelPref,
 } from './time-grid';
@@ -166,4 +166,12 @@ test('grid dates, range labels, overlapping lanes, localStorage prefs, and T sho
   assert.equal(shouldTogglePcPanelKey({ key: 't', ctrlKey: true }), false);
   assert.equal(shouldTogglePcPanelKey({ key: 't', metaKey: true }), false);
   assert.equal(shouldTogglePcPanelKey({ key: 'a' }), false);
+
+  // Imported Flow step detection and tip wording
+  assert.equal(FLOW_DRAG_TIP, 'Flow 단계는 날짜별 목록에서 옮겨요');
+  assert.equal(isImportedFlowTask({ origin: { import_id: 'import-1', step_id: 's1', offset: 0 } }), true);
+  assert.equal(isImportedFlowTask({ origin: null }), false);
+  assert.equal(isImportedFlowTask({ origin: {} }), false);
+  assert.equal(isImportedFlowTask({ origin: { import_id: '' } }), false);
+  assert.equal(isImportedFlowTask(undefined), false);
 });

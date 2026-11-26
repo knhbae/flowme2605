@@ -293,6 +293,7 @@
 
 .block {
   position: absolute;
+  container-type: inline-size;
   border: 0;
   border-radius: 8px;
   background: var(--tg-blk);
@@ -309,12 +310,43 @@
   user-select: none;
   z-index: 1;
 }
+.blockRow {
+  display: flex;
+  align-items: baseline;
+  gap: 3px;
+  width: 100%;
+  min-width: 0;
+}
 .blockTitle {
   display: block;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-weight: 600;
+}
+.blockRow .blockTitle {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.blockRow .blockMeta {
+  flex: 0 100 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.blockTitleTall {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+@container (max-width: 148px) {
+  .blockUnknown .blockMeta {
+    display: none;
+  }
 }
 .blockSub {
   display: block;
