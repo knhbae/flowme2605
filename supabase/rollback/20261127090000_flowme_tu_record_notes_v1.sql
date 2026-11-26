@@ -4,6 +4,7 @@
 --  20261126160000 for tu_dispatch_stage3) and drops only the new helper tu_record_values_valid_v1(jsonb).
 -- Does NOT drop any columns and does NOT delete or clear any user data in ext.rec_values.
 -- Run this BEFORE any rollback of 20261126160000_flowme_tu_repeat_extras_v1.sql.
+-- 되돌리기 기간 중 메모 되돌리기는 메모를 복원하지 않을 수 있음(재적용 후 수동 확인)
 
 begin;
 set local lock_timeout='2s';

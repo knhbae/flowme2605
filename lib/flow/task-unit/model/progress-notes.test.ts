@@ -607,8 +607,18 @@ test('7. SQL migration, rollback, and verify files: exact production rollback bo
   assert.doesNotMatch(stripSqlComments(rbSql), /\bdrop\s+column\b/i, 'rollback must NEVER drop any column');
   assert.doesNotMatch(stripSqlComments(rbSql), /\bdelete\s+from\b/i, 'rollback must NEVER delete user data');
   assert.doesNotMatch(stripSqlComments(rbSql), /\btruncate\b/i, 'rollback must NEVER truncate user data');
+  assert.match(rbSql, /되돌리기 기간 중 메모 되돌리기는 메모를 복원하지 않을 수 있음\(재적용 후 수동 확인\)/, 'rollback header documents accepted P1-3 rollback-period undo note');
   const rbDrops = [...rbSql.matchAll(/drop\s+function\s+if\s+exists\s+flowme_private\.([a-z0-9_]+)\s*\([^)]*\)\s*;/gi)].map(m => m[1]);
   assert.deepEqual(rbDrops, ['tu_record_values_valid_v1'], 'rollback drops ONLY tu_record_values_valid_v1');
+
+  // Verify r2 SQL invariants (P1-1 separate rec_values judgment & P1-2 done_kind guarded by writes_ending)
+  const progSql = migFns.get('tu_progress_stage2')!.body;
+  const dispSql = migFns.get('tu_dispatch_stage3')!.body;
+  assert.match(progSql, /recValuesMark/, 'tu_progress_stage2 tracks recValuesMark separately');
+  assert.match(progSql, /note_stale/, 'tu_progress_stage2 judges note staleness separately');
+  assert.match(progSql, /if writes_ending and done_values->>'status'<>'done' then kind:=null; end if;/, 'tu_progress_stage2 clears done_kind only when writes_ending');
+  assert.match(dispSql, /apply_rec_values/, 'tu_dispatch_stage3 judges rec_values separately on additive occ.put');
+  assert.match(dispSql, /amount_changed/, 'tu_dispatch_stage3 avoids recomputing done_kind on note-only/unchanged-amount occ.put');
 
   // Verify EVERY replaced function's rollback body matches the exact production body byte-for-byte (CR-stripped)
   const summary: Record<string, { file: string; lines: string; prod: string; next: string; rb: string }> = {};
@@ -635,4 +645,277 @@ test('7. SQL migration, rollback, and verify files: exact production rollback bo
     if (!verSql.includes(oldHash) || !verSql.includes(newHash)) missing.push(`ver:${name}`);
   }
   assert.deepEqual(missing, [], 'MD5_SUMMARY=' + JSON.stringify(summary));
+});
+
+test('8. r2 P1-1: stale numeric add keeps newer stored note (kept-other for note field) and still applies add on both record.put and occ.put', () => {
+  const backend = setupBackend();
+
+  // 8a. record.put exact Codex QA repro: DEV2 saves amount=10 + "new note"; stale DEV1 sends add=2 + "stale note"
+  const task = createGoalTask(backend, '독서', { target: 100, unit: '쪽' });
+  let res = applyOps(backend, [{
+    id: task.id, opId: newOpId(), at: BASE_MS + 2000, kind: 'record.put',
+    base: task.seq, day: TODAY, percent: 10, amount: 10, rec_values: { note: 'new note' },
+  }], DEV2);
+  assert.equal(res.ok, true);
+  if (res.ok) assert.equal(res.value.results[0].result, 'applied');
+
+  // Stale add with earlier timestamp + stale note
+  res = applyOps(backend, [{
+    id: task.id, opId: newOpId(), at: BASE_MS + 1000, kind: 'record.put',
+    base: 0, day: TODAY, percent: 12, add: 2, rec_values: { note: 'stale note' },
+  }], DEV1);
+  assert.equal(res.ok, true);
+  if (res.ok) assert.equal(res.value.results[0].result, 'applied');
+  let rows = pullAll(backend);
+  let rec = rows.dayRecords.find(r => r.task_id === task.id && r.day === TODAY)!;
+  assert.equal(rec.amount, 12, 'add still applies over stale base');
+  assert.equal(readRecordNote(rec), 'new note', 'newer stored note is preserved (not overwritten by stale add)');
+
+  // Stale add even with later wall-clock timestamp (clock skew) or null clear still keeps stored note
+  res = applyOps(backend, [{
+    id: task.id, opId: newOpId(), at: BASE_MS + 9000, kind: 'record.put',
+    base: 0, day: TODAY, percent: 14, add: 2, rec_values: { note: 'clock skew stale' },
+  }], DEV1);
+  assert.equal(res.ok, true);
+  if (res.ok) assert.equal(res.value.results[0].result, 'applied');
+  res = applyOps(backend, [{
+    id: task.id, opId: newOpId(), at: BASE_MS + 9500, kind: 'record.put',
+    base: 0, day: TODAY, percent: 16, add: 2, rec_values: null,
+  }], DEV1);
+  assert.equal(res.ok, true);
+  if (res.ok) assert.equal(res.value.results[0].result, 'applied');
+  rows = pullAll(backend);
+  rec = rows.dayRecords.find(r => r.task_id === task.id && r.day === TODAY)!;
+  assert.equal(rec.amount, 16);
+  assert.equal(readRecordNote(rec), 'new note', 'stale add/clear never overwrites or clears newer note');
+
+  // Stale note-only write from DEV1 returns kept-other and keeps stored note
+  res = applyOps(backend, [{
+    id: task.id, opId: newOpId(), at: BASE_MS + 9600, kind: 'record.put',
+    base: 0, day: TODAY, percent: 16, rec_values: { note: 'stale note-only' },
+  }], DEV1);
+  assert.equal(res.ok, true);
+  if (res.ok) assert.equal(res.value.results[0].result, 'kept-other');
+  assert.equal(readRecordNote(pullAll(backend).dayRecords.find(r => r.task_id === task.id && r.day === TODAY)!), 'new note');
+
+  // Current base add + note updates BOTH amount and note
+  const curSeq = pullAll(backend).dayRecords.find(r => r.task_id === task.id && r.day === TODAY)!.seq;
+  res = applyOps(backend, [{
+    id: task.id, opId: newOpId(), at: BASE_MS + 9700, kind: 'record.put',
+    base: curSeq, day: TODAY, percent: 19, add: 3, rec_values: { note: 'current note' },
+  }], DEV1);
+  assert.equal(res.ok, true);
+  if (res.ok) assert.equal(res.value.results[0].result, 'applied');
+  rec = pullAll(backend).dayRecords.find(r => r.task_id === task.id && r.day === TODAY)!;
+  assert.equal(rec.amount, 19);
+  assert.equal(readRecordNote(rec), 'current note');
+
+  // 8b. Field independence on record.put: DEV2 wrote ONLY amount=10 (no note); DEV1 stale base=0 sends add=2 + note -> BOTH apply
+  const taskNoNote = createGoalTask(backend, '운동', { target: 60, unit: '분' });
+  res = applyOps(backend, [{
+    id: taskNoNote.id, opId: newOpId(), at: BASE_MS + 2000, kind: 'record.put',
+    base: taskNoNote.seq, day: TODAY, percent: 16, amount: 10,
+  }], DEV2);
+  assert.equal(res.ok, true);
+  res = applyOps(backend, [{
+    id: taskNoNote.id, opId: newOpId(), at: BASE_MS + 1000, kind: 'record.put',
+    base: 0, day: TODAY, percent: 20, add: 2, rec_values: { note: 'A note on value-only' },
+  }], DEV1);
+  assert.equal(res.ok, true);
+  if (res.ok) assert.equal(res.value.results[0].result, 'applied');
+  rec = pullAll(backend).dayRecords.find(r => r.task_id === taskNoNote.id && r.day === TODAY)!;
+  assert.equal(rec.amount, 12);
+  assert.equal(readRecordNote(rec), 'A note on value-only', 'base is current for note when peer only wrote amount');
+
+  // Reverse independence: DEV2 wrote ONLY note (no value); DEV1 with base=0 and earlier timestamp writes amount=15 -> BOTH preserved
+  const taskNoteFirst = createGoalTask(backend, '공부', { target: 60, unit: '분' });
+  res = applyOps(backend, [{
+    id: taskNoteFirst.id, opId: newOpId(), at: BASE_MS + 2000, kind: 'record.put',
+    base: taskNoteFirst.seq, day: TODAY, percent: 0, rec_values: { note: 'B note first' },
+  }], DEV2);
+  assert.equal(res.ok, true);
+  res = applyOps(backend, [{
+    id: taskNoteFirst.id, opId: newOpId(), at: BASE_MS + 1000, kind: 'record.put',
+    base: 0, day: TODAY, percent: 25, amount: 15,
+  }], DEV1);
+  assert.equal(res.ok, true);
+  if (res.ok) assert.equal(res.value.results[0].result, 'applied');
+  rec = pullAll(backend).dayRecords.find(r => r.task_id === taskNoteFirst.id && r.day === TODAY)!;
+  assert.equal(rec.amount, 15, 'note-only write never makes a concurrent value write stale');
+  assert.equal(readRecordNote(rec), 'B note first', 'value write without rec_values preserves stored note');
+
+  // 8c. occ.put P1-1: DEV2 saves amount=10 + "new occ note"; stale DEV1 sends add=2 + "stale occ note" -> add applies, note kept
+  const rep = createGoalRepeat(backend, '매일 독서', { target: 30, unit: '쪽' });
+  res = applyOps(backend, [{
+    id: rep.id, opId: newOpId(), at: BASE_MS + 2000, kind: 'occ.put',
+    base: 0, day: TODAY, value: { amount: 10, rec_values: { note: 'new occ note' } },
+  }], DEV2);
+  assert.equal(res.ok, true);
+  if (res.ok) assert.equal(res.value.results[0].result, 'applied');
+
+  res = applyOps(backend, [{
+    id: rep.id, opId: newOpId(), at: BASE_MS + 1000, kind: 'occ.put',
+    base: 0, day: TODAY, add: 2, value: { rec_values: { note: 'stale occ note' } },
+  }], DEV1);
+  assert.equal(res.ok, true);
+  if (res.ok) assert.equal(res.value.results[0].result, 'applied', 'additive occ.put with stale note still applies add');
+  let occ = pullAll(backend).occurrences!.find(o => o.repeat_id === rep.id && o.day === TODAY)!;
+  assert.equal(occ.amount, 12, 'occ.put add lands over stale base');
+  assert.equal(readRecordNote(occ), 'new occ note', 'occ.put keeps newer stored note when base is stale for note');
+
+  // Non-additive stale note-only occ.put still rejects with exists
+  res = applyOps(backend, [{
+    id: rep.id, opId: newOpId(), at: BASE_MS + 3000, kind: 'occ.put',
+    base: 0, day: TODAY, value: { rec_values: { note: 'stale occ note-only' } },
+  }], DEV1);
+  assert.equal(res.ok, true);
+  if (res.ok) assert.deepEqual(res.value.results[0], { opId: res.value.results[0].opId, result: 'rejected', reason: 'exists' });
+  assert.equal(readRecordNote(pullAll(backend).occurrences!.find(o => o.repeat_id === rep.id && o.day === TODAY)!), 'new occ note');
+
+  // occ.put field independence: DEV2 wrote ONLY amount=10 (no note); DEV1 stale base=0 sends add=2 + note -> BOTH apply
+  const repNoNote = createGoalRepeat(backend, '매일 걷기', { target: 30, unit: '분' });
+  res = applyOps(backend, [{
+    id: repNoNote.id, opId: newOpId(), at: BASE_MS + 2000, kind: 'occ.put',
+    base: 0, day: TODAY, value: { amount: 10 },
+  }], DEV2);
+  assert.equal(res.ok, true);
+  res = applyOps(backend, [{
+    id: repNoNote.id, opId: newOpId(), at: BASE_MS + 1000, kind: 'occ.put',
+    base: 0, day: TODAY, add: 2, value: { rec_values: { note: 'A occ note' } },
+  }], DEV1);
+  assert.equal(res.ok, true);
+  if (res.ok) assert.equal(res.value.results[0].result, 'applied');
+  occ = pullAll(backend).occurrences!.find(o => o.repeat_id === repNoNote.id && o.day === TODAY)!;
+  assert.equal(occ.amount, 12);
+  assert.equal(readRecordNote(occ), 'A occ note');
+});
+
+test('9. r2 P1-2: note-only edit (or note + unchanged value) on a past record preserves done_kind and end state', () => {
+  const backend = setupBackend();
+  const YESTERDAY = '2026-11-25';
+
+  // 9a. Exact Codex QA repro on goal task: Nov 25 amount=10 + end=partial, Nov 26 end=open, then Nov 25 note-only
+  const task = createGoalTask(backend, '책 읽기', { target: 100, unit: '쪽' });
+  let res = applyOps(backend, [{
+    id: task.id, opId: newOpId(), at: BASE_MS + 10, kind: 'record.put',
+    base: task.seq, day: YESTERDAY, percent: 10, amount: 10, end: 'partial',
+  }]);
+  assert.equal(res.ok, true);
+  let rows = pullAll(backend);
+  let t = rows.tasks.find(x => x.id === task.id)!;
+  assert.equal(t.status, 'done');
+  assert.equal(rows.dayRecords.find(r => r.task_id === task.id && r.day === YESTERDAY)!.done_kind, 'partial');
+
+  // Reopen on Nov 26
+  res = applyOps(backend, [{
+    id: task.id, opId: newOpId(), at: BASE_MS + 20, kind: 'record.put',
+    base: t.seq, day: TODAY, percent: 10, end: 'open',
+  }]);
+  assert.equal(res.ok, true);
+  rows = pullAll(backend);
+  t = rows.tasks.find(x => x.id === task.id)!;
+  assert.equal(t.status, 'open');
+
+  // Note-only edit on Nov 25 -> MUST keep done_kind='partial' and amount=10 and task.status='open'
+  const noteOp1 = newOpId();
+  res = applyOps(backend, [{
+    id: task.id, opId: noteOp1, at: BASE_MS + 30, kind: 'record.put',
+    base: t.seq, day: YESTERDAY, percent: t.percent, rec_values: { note: 'historical annotation' },
+  }]);
+  assert.equal(res.ok, true);
+  if (res.ok) assert.equal(res.value.results[0].result, 'applied');
+  rows = pullAll(backend);
+  t = rows.tasks.find(x => x.id === task.id)!;
+  let pastRec = rows.dayRecords.find(r => r.task_id === task.id && r.day === YESTERDAY)!;
+  assert.equal(t.status, 'open', 'note-only edit on past day leaves task.status untouched');
+  assert.equal(pastRec.amount, 10);
+  assert.equal(pastRec.done_kind, 'partial', 'P1-2: note-only edit on past record MUST preserve done_kind=partial');
+  assert.equal(readRecordNote(pastRec), 'historical annotation');
+
+  // Note + unchanged amount=10 (without end) on Nov 25 -> STILL preserves done_kind='partial'
+  const noteOp2 = newOpId();
+  res = applyOps(backend, [{
+    id: task.id, opId: noteOp2, at: BASE_MS + 40, kind: 'record.put',
+    base: t.seq, day: YESTERDAY, percent: t.percent, amount: 10, rec_values: { note: 'historical annotation 2' },
+  }]);
+  assert.equal(res.ok, true);
+  if (res.ok) assert.equal(res.value.results[0].result, 'applied');
+  rows = pullAll(backend);
+  t = rows.tasks.find(x => x.id === task.id)!;
+  pastRec = rows.dayRecords.find(r => r.task_id === task.id && r.day === YESTERDAY)!;
+  assert.equal(t.status, 'open');
+  assert.equal(pastRec.amount, 10);
+  assert.equal(pastRec.done_kind, 'partial', 'note + unchanged amount MUST preserve done_kind=partial');
+  assert.equal(readRecordNote(pastRec), 'historical annotation 2');
+
+  // Undo noteOp2 restores prior note while keeping done_kind='partial' and task.status='open'
+  res = applyOps(backend, [{
+    id: task.id, opId: newOpId(), at: BASE_MS + 50, kind: 'record.put',
+    base: t.seq, day: YESTERDAY, percent: t.percent, undoOf: noteOp2,
+  }]);
+  assert.equal(res.ok, true);
+  if (res.ok) assert.equal(res.value.results[0].result, 'applied');
+  rows = pullAll(backend);
+  pastRec = rows.dayRecords.find(r => r.task_id === task.id && r.day === YESTERDAY)!;
+  assert.equal(pastRec.done_kind, 'partial');
+  assert.equal(readRecordNote(pastRec), 'historical annotation');
+
+  // 9b. % task: Nov 25 partial at 40%, Nov 26 reopen at 60%, Nov 25 note-only preserves done_kind='partial'
+  const pctTask = createGoalTask(backend, '보고서', { target: 100, unit: '%' });
+  res = applyOps(backend, [{
+    id: pctTask.id, opId: newOpId(), at: BASE_MS + 60, kind: 'record.put',
+    base: pctTask.seq, day: YESTERDAY, percent: 40, amount: 40, end: 'partial',
+  }]);
+  assert.equal(res.ok, true);
+  t = pullAll(backend).tasks.find(x => x.id === pctTask.id)!;
+  res = applyOps(backend, [{
+    id: pctTask.id, opId: newOpId(), at: BASE_MS + 70, kind: 'record.put',
+    base: t.seq, day: TODAY, percent: 60, end: 'open',
+  }]);
+  assert.equal(res.ok, true);
+  t = pullAll(backend).tasks.find(x => x.id === pctTask.id)!;
+  res = applyOps(backend, [{
+    id: pctTask.id, opId: newOpId(), at: BASE_MS + 80, kind: 'record.put',
+    base: t.seq, day: YESTERDAY, percent: t.percent, rec_values: { note: '과거 진행률 메모' },
+  }]);
+  assert.equal(res.ok, true);
+  rows = pullAll(backend);
+  t = rows.tasks.find(x => x.id === pctTask.id)!;
+  pastRec = rows.dayRecords.find(r => r.task_id === pctTask.id && r.day === YESTERDAY)!;
+  assert.equal(t.status, 'open');
+  assert.equal(t.percent, 60);
+  assert.equal(pastRec.done_kind, 'partial', '% task past note-only edit preserves done_kind=partial');
+  assert.equal(pastRec.amount, 40);
+  assert.equal(readRecordNote(pastRec), '과거 진행률 메모');
+
+  // 9c. occ.put: occurrence ended partial keeps done_kind='partial' on note-only and note + unchanged amount
+  const rep = createGoalRepeat(backend, '필사', { target: 20, unit: '쪽' });
+  res = applyOps(backend, [{
+    id: rep.id, opId: newOpId(), at: BASE_MS + 90, kind: 'occ.put',
+    base: 0, day: YESTERDAY, value: { amount: 10, status: 'done', done_kind: 'partial', done_on: YESTERDAY },
+  }]);
+  assert.equal(res.ok, true);
+  let occ = pullAll(backend).occurrences!.find(o => o.repeat_id === rep.id && o.day === YESTERDAY)!;
+  assert.equal(occ.done_kind, 'partial');
+
+  res = applyOps(backend, [{
+    id: rep.id, opId: newOpId(), at: BASE_MS + 100, kind: 'occ.put',
+    base: occ.seq, day: YESTERDAY, value: { rec_values: { note: '회차 과거 메모' } },
+  }]);
+  assert.equal(res.ok, true);
+  occ = pullAll(backend).occurrences!.find(o => o.repeat_id === rep.id && o.day === YESTERDAY)!;
+  assert.equal(occ.status, 'done');
+  assert.equal(occ.done_kind, 'partial');
+  assert.equal(readRecordNote(occ), '회차 과거 메모');
+
+  res = applyOps(backend, [{
+    id: rep.id, opId: newOpId(), at: BASE_MS + 110, kind: 'occ.put',
+    base: occ.seq, day: YESTERDAY, value: { amount: 10, rec_values: { note: '회차 과거 메모 2' } },
+  }]);
+  assert.equal(res.ok, true);
+  occ = pullAll(backend).occurrences!.find(o => o.repeat_id === rep.id && o.day === YESTERDAY)!;
+  assert.equal(occ.status, 'done');
+  assert.equal(occ.done_kind, 'partial');
+  assert.equal(occ.amount, 10);
+  assert.equal(readRecordNote(occ), '회차 과거 메모 2');
 });
