@@ -30,7 +30,14 @@ export function D4Snackbar({ store, view }: { store: TuStore; view: (day: string
   const undo = () => {
     setShown(null);
     const target = s.undo === 'last' ? undefined : s.undo;
-    void store.undo(target).then(() => {
+    const revert = async () => {
+      let failed = false;
+      for (const command of [target, ...(s.undoNext ?? [])]) {
+        try { await store.undo(command); } catch { failed = true; }
+      }
+      if (failed) throw new Error('undo');
+    };
+    void revert().then(() => {
       const redo = s.redoDone;
       setShown({ text: '되돌렸어요', n: ++n.current, ...(redo ? { action: { label: '다시 끝내기', run: () => { void store.setDone(redo, true, localToday()); } } } : {}) });
     }, () => setShown({ text: '되돌리지 못했어요', n: ++n.current }));

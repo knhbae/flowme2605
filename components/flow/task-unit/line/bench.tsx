@@ -57,7 +57,7 @@ function benchStore(count: number): TuStore {
   const store: TuStore = {
     deviceId, readOnly: false, getTask: id => rows.get(id), getTasks: () => snapshot,
     getDayRecords: () => empty, getFolders: () => folderSnapshot, getConflicts: () => empty,
-    getRepeats:()=>empty,getOccurrences:()=>empty,getDayMemos:()=>empty,getSettings:()=>defaultPreferences,getHasUnsent:()=>journal.size>0,
+    getRepeats:()=>empty,getOccurrences:()=>empty,getRecordNotes:()=>empty, getDayMemos:()=>empty,getSettings:()=>defaultPreferences,getHasUnsent:()=>journal.size>0,
     getDayMemoDrafts:()=>empty,editDayMemoDraft(){},async saveDayMemoDraft(){},
     async updateSettings(){},async putDayMemo(){},async updateDayMemo(){},async deleteDayMemo(){},async restoreDayMemo(){},async purgeExpired(){},
     getStatus: () => ({state: journal.size ? 'saving' : 'saved', count: journal.size}), getHeld: () => empty,getSyncNotice:()=>null,

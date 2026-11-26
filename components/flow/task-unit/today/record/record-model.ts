@@ -7,7 +7,7 @@ import { newOpId } from '../../../../../lib/flow/task-unit/model/ids';
 import type { TuOp } from '../../../../../lib/flow/task-unit/model/ops';
 import { PROGRESS_NOTES_WRITE, type TuRecordValues } from '../../../../../lib/flow/task-unit/model/record-extra';
 import { nextGoal, readExtra, readGoal } from '../../../../../lib/flow/task-unit/model/task-extra';
-import type { TuDayRecord, TuOccurrence, TuRepeat, TuTask } from '../../../../../lib/flow/task-unit/model/types';
+import type { NoteTarget, TuDayRecord, TuOccurrence, TuRepeat, TuTask } from '../../../../../lib/flow/task-unit/model/types';
 
 const ms = (iso: string | null | undefined) => iso ? Date.parse(iso) : null;
 /** 걸리는 시간 written as "30분", "1시간 30분", "45" → minutes; anything else gives no helper timer. */
@@ -68,7 +68,7 @@ export function occurrenceView(repeat: TuRepeat, occurrence: TuOccurrence | unde
  * device's +1 since the sheet opened is kept, and an end is applied only over what the sheet showed (Codex int-g P2).
  */
 export type RecordChange =
-  | { kind: 'set'; result: RecordResult; from?: number; base?: number; recValues?: TuRecordValues | null }
+  | { kind: 'set'; result: RecordResult; from?: number; base?: number }
   | { kind: 'add'; add: number }
   | { kind: 'timer-start'; at: string }
   | { kind: 'timer-stop'; from: string; at: string };
@@ -92,56 +92,21 @@ const diffOf = (to: number, from: number) => Math.round((to - from) * 100) / 100
  * record.put for a task with a goal (진행률 keeps its percent commands; this is the goal path). Null when a record sheet
  * changed nothing.
  */
-export function taskRecordOp(
-  task: TuTask,
-  base: number,
-  day: string,
-  view: RecordView,
-  change: RecordChange,
-  writeNotes = PROGRESS_NOTES_WRITE,
-): TuOp | null {
+export function taskRecordOp(task: TuTask, base: number, day: string, view: RecordView, change: RecordChange): TuOp | null {
   const goal = view.goal, result = projected(view, change);
-  if (change.kind === 'set') {
-    const end = endOf(view, result);
-    const hasNote = writeNotes && change.recValues !== undefined;
-    if (change.from !== undefined) {
-      const diff = diffOf(result.amount, change.from);
-      if (!diff && !end && !hasNote) return null;
-      if (!diff && !end && hasNote) {
-        return {
-          ...head(task.id),
-          kind: 'record.put',
-          base: change.base ?? base,
-          day,
-          rec_values: change.recValues,
-        };
-      }
-    } else if (!end && hasNote && diffOf(result.amount, view.amount) === 0) {
-      return {
-        ...head(task.id),
-        kind: 'record.put',
-        base: change.base ?? base,
-        day,
-        rec_values: change.recValues,
-      };
-    }
-  }
   // A timer start changes neither the ending nor the percent (Codex r5b): it sends the percent the task already has.
   const percent = change.kind === 'timer-start' ? task.percent : goalPercent(result.amount, goal) ?? task.percent;
   const op: TuOp = { ...head(task.id), kind: 'record.put', base, day, percent };
   if (change.kind === 'set') {
     const end = endOf(view, result);
-    const hasNote = writeNotes && change.recValues !== undefined;
     if (change.from === undefined) Object.assign(op, { amount: result.amount });
     else {
       const diff = diffOf(result.amount, change.from);
-      if (!diff && !end && !hasNote) return null;
+      if (!diff && !end) return null;
       // An end never rides on an add (Codex int-g r2 P1): the number itself, over the version the sheet saw.
-      if (diff || end) Object.assign(op, end ? (diff ? { amount: result.amount } : {}) : { add: diff });
-      if (change.base !== undefined) Object.assign(op, { base: change.base });
+      Object.assign(op, end ? (diff ? { amount: result.amount } : {}) : { add: diff }, change.base !== undefined ? { base: change.base } : {});
     }
     if (end) Object.assign(op, { end });
-    if (hasNote) Object.assign(op, { rec_values: change.recValues });
   }
   else if (change.kind === 'add') Object.assign(op, { add: change.add });
   else if (change.kind === 'timer-start') Object.assign(op, { started: { from: null, to: change.at } });
@@ -154,32 +119,13 @@ export function taskRecordOp(
  * int-g P1: the end made a second device's +1 lose). 진행률's 여기까지 keeps its percent as the amount. Null when a
  * record sheet changed nothing.
  */
-export function occurrenceRecordOp(
-  repeat: TuRepeat,
-  occurrence: TuOccurrence | undefined,
-  day: string,
-  view: RecordView,
-  change: RecordChange,
-  pressedOn = day,
-  writeNotes = PROGRESS_NOTES_WRITE,
-): TuOp | null {
+export function occurrenceRecordOp(repeat: TuRepeat, occurrence: TuOccurrence | undefined, day: string, view: RecordView, change: RecordChange,
+  pressedOn = day): TuOp | null {
   const result = projected(view, change), additive = change.kind === 'add' || change.kind === 'timer-stop';
   const end = additive ? undefined : endOf(view, result), pct = view.mode === 'pct';
-  const hasNote = writeNotes && change.kind === 'set' && change.recValues !== undefined;
   const sheet = change.kind === 'set' && change.from !== undefined && !pct;
   const diff = change.kind === 'set' && sheet ? diffOf(result.amount, change.from!) : 0;
-  const pctUnchanged = pct && change.kind === 'set' && change.from !== undefined && result.amount === view.amount && result.done === view.done;
-  if (sheet && !diff && !end && !hasNote) return null;
-  if (pctUnchanged && !end && !hasNote) return null;
-  const noteOnly = hasNote && !end && (
-    (sheet && !diff) ||
-    (!pct && change.kind === 'set' && change.from === undefined && diffOf(result.amount, view.amount) === 0) ||
-    (pct && result.amount === view.amount && result.done === view.done)
-  );
-  const base = change.kind === 'set' && change.base !== undefined ? change.base : occurrence?.seq ?? 0;
-  if (noteOnly) {
-    return { ...head(repeat.id), kind: 'occ.put', base, day, value: { rec_values: change.recValues } } as TuOp;
-  }
+  if (sheet && !diff && !end) return null;
   const value: Record<string, unknown> = {};
   // The sheet sends only its change as an add, unless it ends: an end never rides on an add (Codex int-g r2 P1), so an
   // ending sheet sends the number itself over the version it saw. The ring and 진행률's 여기까지 send the number.
@@ -191,8 +137,8 @@ export function occurrenceRecordOp(
     : { status: 'done', done_on: pressedOn, done_kind: end });
   // A timer start changes neither how it ended nor its percent (Codex r5b): it sends the timer alone.
   if (change.kind !== 'timer-start') value.percent = goalPercent(result.amount, repeat.goal ?? null) ?? occurrence?.percent ?? 0;
-  if (hasNote && change.kind === 'set') value.rec_values = change.recValues;
   const add = change.kind === 'add' ? change.add : change.kind === 'timer-stop' ? timerAdds(view, Date.parse(change.from), Date.parse(change.at)) : end ? 0 : diff;
+  const base = change.kind === 'set' && change.base !== undefined ? change.base : occurrence?.seq ?? 0;
   // A start always says which start it saw (none: null), so it never lands over a start another device saved meanwhile (Codex
   // r6d P1-5); a stop says which start it stops.
   const startedFrom = change.kind === 'timer-start' ? occurrence?.started_at ?? null : change.kind === 'timer-stop' ? change.from : undefined;
@@ -210,25 +156,11 @@ export function taskGoalOp(task: TuTask, goal: Goal | null): TuOp {
  * older task without a goal gets the 100 '%' goal with it, so it still reads as 진행률. 완료 풀기 keeps the number.
  * `base` is what the record sheet saw when it opened.
  */
-export function taskPercentOps(
-  task: TuTask,
-  view: RecordView,
-  result: RecordResult,
-  day: string,
-  base = task.seq,
-  recValues?: TuRecordValues | null,
-  writeNotes = PROGRESS_NOTES_WRITE,
-): TuOp[] {
-  const hasNote = writeNotes && recValues !== undefined;
-  const numChanged = result.amount !== view.amount || result.done !== view.done;
-  if (!numChanged && !hasNote) return [];
-  if (!numChanged && hasNote) {
-    return [{ ...head(task.id), kind: 'record.put', base, day, rec_values: recValues }];
-  }
+export function taskPercentOps(task: TuTask, view: RecordView, result: RecordResult, day: string, base = task.seq): TuOp[] {
+  if (result.amount === view.amount && result.done === view.done) return [];
   const op = { ...head(task.id), kind: 'record.put', base, day, percent: result.amount } as TuOp & Record<string, unknown>;
   if (result.done) Object.assign(op, result.amount < 100 ? { end: 'partial', amount: result.amount } : { end: 'full' });
   else if (view.done || result.amount === 100) op.end = 'open';
-  if (hasNote) op.rec_values = recValues;
   return op.end === 'partial' && !readGoal(task.own_values) ? [taskGoalOp(task, { target: 100, unit: '%' }), op] : [op];
 }
 export type RecordSheetSaveMeta = { noteOnly?: boolean };
@@ -269,27 +201,13 @@ export function decideRecordSheetSave(params: {
   return { action: 'save', result, noteText: writeNotes ? noteText : undefined, noteOnly: false };
 }
 
-/** Dedicated note-only record.put command (only rec_values, no percent/amount/add/started/end). */
-export function taskNoteOp(
-  task: Pick<TuTask, 'id'>,
-  base: number,
-  day: string,
-  recValues: TuRecordValues | null | undefined,
-  writeNotes = PROGRESS_NOTES_WRITE,
+export function recordNoteOp(
+  target: NoteTarget, id: string, day: string, expected: string | null,
+  values: TuRecordValues | null | undefined, writeNotes = PROGRESS_NOTES_WRITE,
 ): TuOp | null {
-  if (!writeNotes || recValues === undefined) return null;
-  return { ...head(task.id), kind: 'record.put', base, day, rec_values: recValues };
-}
-/** Dedicated note-only occ.put command (only value.rec_values, no status/percent/amount/add/done_kind). */
-export function occurrenceNoteOp(
-  repeat: Pick<TuRepeat, 'id'>,
-  base: number,
-  day: string,
-  recValues: TuRecordValues | null | undefined,
-  writeNotes = PROGRESS_NOTES_WRITE,
-): TuOp | null {
-  if (!writeNotes || recValues === undefined) return null;
-  return { ...head(repeat.id), kind: 'occ.put', base, day, value: { rec_values: recValues } } as TuOp;
+  if (!writeNotes || values === undefined) return null;
+  const header = { ...head(id), target, day, expected };
+  return values && Object.keys(values).length ? { ...header, kind: 'note.put', values } : { ...header, kind: 'note.delete' };
 }
 /**
  * Plans the command(s) for saving a normal task's record sheet:
@@ -301,18 +219,18 @@ export function planTaskRecordSheetCommands(params: {
   view: RecordView;
   day: string;
   recordBase: number;
-  opened: { amount: number; base: number };
+  opened: { amount: number; base: number; noteVersion: string | null };
   result: RecordResult;
   noteOnly?: boolean;
   recValues?: TuRecordValues | null;
   writeNotes?: boolean;
 }): TuOp[][] {
   const { task, view, day, recordBase, opened, result, noteOnly = false, recValues, writeNotes = PROGRESS_NOTES_WRITE } = params;
-  const noteOp = taskNoteOp(task, opened.base, day, recValues, writeNotes);
+  const noteOp = recordNoteOp('task', task.id, day, opened.noteVersion, recValues, writeNotes);
   if (noteOnly) return noteOp ? [[noteOp]] : [];
   const valueOps: TuOp[] = view.mode === 'pct'
-    ? taskPercentOps(task, view, result, day, opened.base, undefined, false)
-    : [taskRecordOp(task, recordBase, day, view, { kind: 'set', result, from: opened.amount, base: opened.base }, false)].filter((op): op is TuOp => !!op);
+    ? taskPercentOps(task, view, result, day, opened.base)
+    : [taskRecordOp(task, recordBase, day, view, { kind: 'set', result, from: opened.amount, base: opened.base })].filter((op): op is TuOp => !!op);
   const commands: TuOp[][] = [];
   if (valueOps.length) commands.push(valueOps);
   if (noteOp) commands.push([noteOp]);
@@ -329,14 +247,14 @@ export function planOccurrenceRecordSheetCommands(params: {
   day: string;
   pressedOn: string;
   view: RecordView;
-  opened: { amount: number; base: number };
+  opened: { amount: number; base: number; noteVersion: string | null };
   result: RecordResult;
   noteOnly?: boolean;
   recValues?: TuRecordValues | null;
   writeNotes?: boolean;
 }): TuOp[][] {
   const { repeat, occurrence, day, pressedOn, view, opened, result, noteOnly = false, recValues, writeNotes = PROGRESS_NOTES_WRITE } = params;
-  const noteOp = occurrenceNoteOp(repeat, opened.base, day, recValues, writeNotes);
+  const noteOp = recordNoteOp('repeat', repeat.id, day, opened.noteVersion, recValues, writeNotes);
   if (noteOnly) return noteOp ? [[noteOp]] : [];
   const valueOp = occurrenceRecordOp(
     repeat,
@@ -345,7 +263,6 @@ export function planOccurrenceRecordSheetCommands(params: {
     view,
     { kind: 'set', result, from: opened.amount, base: opened.base },
     pressedOn,
-    false,
   );
   const commands: TuOp[][] = [];
   if (valueOp) commands.push([valueOp]);

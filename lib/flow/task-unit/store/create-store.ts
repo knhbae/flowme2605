@@ -319,7 +319,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     get deviceId(){return snapshot.meta.deviceId;},get readOnly(){return !writable();},
     getTask:memory.getTask,getTasks:memory.getTasks,getFolders:memory.getFolders,getDayRecords:memory.getDayRecords,
     getConflicts:memory.getConflicts,subscribe:memory.subscribe,subscribeTask:memory.subscribeTask,
-    getHasUnsent:()=>unsent,getRepeats:memory.getRepeats,getOccurrences:memory.getOccurrences,getDayMemos:memory.getDayMemos,getSettings:memory.getSettings,
+    getHasUnsent:()=>unsent,getRepeats:memory.getRepeats,getOccurrences:memory.getOccurrences,getRecordNotes:memory.getRecordNotes,getDayMemos:memory.getDayMemos,getSettings:memory.getSettings,
     updateSettings:value=>commit([{...head('account'),kind:'settings.set',base:snapshot.meta.cursor,value}]),
     putDayMemo:(id,row)=>commit([{...head(id),kind:'memo.put',row}]),
     getDayMemoDrafts:dayDrafts.all,

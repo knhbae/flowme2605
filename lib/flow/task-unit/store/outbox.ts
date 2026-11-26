@@ -2,10 +2,9 @@ import { redirectedOps } from './folder-recovery';
 import { newBatchId, newCmdId, newOpId } from '../model/ids';
 import { TU_BATCH_TARGET_BYTES, TU_REQUEST_MAX_BYTES } from '../model/limits';
 import type { TuBatch, TuCommand, TuOp, TuOpResult } from '../model/ops';
-import { occurrenceKey, type TuOccurrence, type TuRepeat } from '../model/stage3';
+import { type TuRepeat } from '../model/stage3';
 import { activeHeldOps } from '../model/store-port';
-import type { TuDayRecord, TuTask } from '../model/types';
-import { gateRecordCommandOpsForSend, PROGRESS_NOTES_WRITE } from '../model/record-extra';
+import { gateRecordOpForSend, PROGRESS_NOTES_WRITE } from '../model/record-extra';
 import { gateCommandOpsForSend, REPEAT_EXTRAS_WRITE } from '../model/task-extra';
 import { isTuOp } from '../model/wire';
 import { rowKey, type Held, type Queued, type Snapshot } from './idb';
@@ -165,36 +164,9 @@ export function holdRejected(s:Snapshot, q:Queued, reason:string, now:number) {
   s.held.set(latest.cmdId,latest);
   s.outbox.delete(q.key);
 }
-function taskForGate(s: Snapshot, id: string): TuTask | undefined {
-  const stored = s.rows.get(rowKey('task', id));
-  if (!stored || stored.kind !== 'task') return undefined;
-  const row = (stored.local ? stored.local.server : stored.value) as TuTask | null;
-  return row ?? undefined;
-}
-function dayRecordsForGate(s: Snapshot, taskId: string): TuDayRecord[] {
-  const out: TuDayRecord[] = [];
-  for (const stored of s.rows.values()) {
-    if (stored.kind !== 'record') continue;
-    const row = (stored.local ? stored.local.server : stored.value) as TuDayRecord | null;
-    if (row && row.task_id === taskId) out.push(row);
-  }
-  return out;
-}
-function occurrenceForGate(s: Snapshot, repeatId: string, day: string): TuOccurrence | undefined {
-  const stored = s.rows.get(rowKey('occurrence', occurrenceKey(repeatId, day)));
-  if (!stored || stored.kind !== 'occurrence') return undefined;
-  const row = (stored.local ? stored.local.server : stored.value) as TuOccurrence | null;
-  return row ?? undefined;
-}
-function gateOpsForSend(s: Snapshot, ops: readonly TuOp[], writeExtras: boolean, writeNotes: boolean): TuOp[] {
-  const afterExtras = writeExtras ? [...ops] : gateCommandOpsForSend(ops, false);
-  return writeNotes
-    ? afterExtras
-    : gateRecordCommandOpsForSend(afterExtras, false, {
-        getTask: id => taskForGate(s, id),
-        getDayRecords: id => dayRecordsForGate(s, id),
-        getOccurrence: (id, day) => occurrenceForGate(s, id, day),
-      });
+function gateOpsForSend(ops: readonly TuOp[], writeExtras: boolean, writeNotes: boolean): TuOp[] {
+  const gated = writeExtras ? ops : gateCommandOpsForSend(ops, false);
+  return gated.filter(op => gateRecordOpForSend(op, writeNotes));
 }
 export function nextBatch(
   s: Snapshot,
@@ -203,33 +175,31 @@ export function nextBatch(
   writeNotes = PROGRESS_NOTES_WRITE,
 ): TuBatch | null {
   if (s.meta.batch) {
-    if (!writeExtras || !writeNotes) {
-      let changed = false;
-      let droppedAny = false;
-      const nextCommands: TuCommand[] = [];
-      for (const cmd of s.meta.batch.commands) {
-        const gated = gateOpsForSend(s, cmd.ops, writeExtras, writeNotes);
-        if (gated.length !== cmd.ops.length) { droppedAny = true; changed = true; }
-        else if (gated.some((op, i) => op !== cmd.ops[i])) changed = true;
-        if (gated.length) nextCommands.push({ cmdId: cmd.cmdId, ops: gated });
-      }
-      if (changed) {
-        if (droppedAny || !nextCommands.length) {
-          for (const [key, q] of s.outbox) {
-            if (q.batchId !== s.meta.batch.batchId) continue;
-            const gated = gateOpsForSend(s, q.ops, writeExtras, writeNotes);
-            if (!gated.length) s.outbox.delete(key);
-            else s.outbox.set(key, { ...q, ops: gated, batchId: undefined });
-          }
-          s.meta.batch = null;
-        } else {
-          const byCmd = new Map(nextCommands.map(c => [c.cmdId, c.ops]));
-          for (const [key, q] of s.outbox) {
-            const updated = byCmd.get(q.cmdId);
-            if (q.batchId === s.meta.batch.batchId && updated) s.outbox.set(key, { ...q, ops: updated });
-          }
-          s.meta.batch = { ...s.meta.batch, commands: nextCommands };
+    let changed = false;
+    let droppedAny = false;
+    const nextCommands: TuCommand[] = [];
+    for (const cmd of s.meta.batch.commands) {
+      const gated = gateOpsForSend(cmd.ops, writeExtras, writeNotes);
+      if (gated.length !== cmd.ops.length) { droppedAny = true; changed = true; }
+      else if (gated.some((op, i) => op !== cmd.ops[i])) changed = true;
+      if (gated.length) nextCommands.push({ cmdId: cmd.cmdId, ops: gated });
+    }
+    if (changed) {
+      if (droppedAny || !nextCommands.length) {
+        for (const [key, q] of s.outbox) {
+          if (q.batchId !== s.meta.batch.batchId) continue;
+          const gated = gateOpsForSend(q.ops, writeExtras, writeNotes);
+          if (!gated.length) s.outbox.delete(key);
+          else s.outbox.set(key, { ...q, ops: gated, batchId: undefined });
         }
+        s.meta.batch = null;
+      } else {
+        const byCmd = new Map(nextCommands.map(c => [c.cmdId, c.ops]));
+        for (const [key, q] of s.outbox) {
+          const updated = byCmd.get(q.cmdId);
+          if (q.batchId === s.meta.batch.batchId && updated) s.outbox.set(key, { ...q, ops: updated });
+        }
+        s.meta.batch = { ...s.meta.batch, commands: nextCommands };
       }
     }
     if (s.meta.batch) {
@@ -259,16 +229,14 @@ export function nextBatch(
       holdRejected(s, current, 'missing', now);
       continue;
     }
-    if (!writeExtras || !writeNotes) {
-      const gated = gateOpsForSend(s, current.ops, writeExtras, writeNotes);
-      if (!gated.length) {
-        s.outbox.delete(current.key);
-        continue;
-      }
-      if (gated.length !== current.ops.length || gated.some((op, i) => op !== current.ops[i])) {
-        current = { ...current, ops: gated };
-        s.outbox.set(current.key, current);
-      }
+    const gated = gateOpsForSend(current.ops, writeExtras, writeNotes);
+    if (!gated.length) {
+      s.outbox.delete(current.key);
+      continue;
+    }
+    if (gated.length !== current.ops.length || gated.some((op, i) => op !== current.ops[i])) {
+      current = { ...current, ops: gated };
+      s.outbox.set(current.key, current);
     }
     const command = {cmdId:current.cmdId,ops:current.ops};
     const commandSize = bytes(command);
@@ -292,7 +260,8 @@ export function nextBatch(
 
 function cell(op: TuOp): string {
   const field = op.kind==='occ.put' ? JSON.stringify(['occurrence',op.day,Object.keys(op.value).sort(),op.value.item?.id])
-    : op.kind==='record.put' ? (op.percent===undefined && Object.hasOwn(op,'rec_values') ? 'progress-note:'+op.day : 'progress:'+op.day)
+    : op.kind==='record.put' ? 'progress:'+op.day
+    : op.kind==='note.put' || op.kind==='note.delete' ? 'note:'+op.target+':'+op.day
     : op.kind === 'task.set' ? op.group :
     op.kind === 'task.delete' || op.kind === 'task.restore' ? 'lifecycle' : op.kind;
   return JSON.stringify([op.id,field]);
@@ -336,5 +305,6 @@ export function keepPending(s:Snapshot,reason:string,now:number,previousEpoch=fa
 export function freshOps(ops:readonly TuOp[], now:number): TuOp[] {
   const ids = new Map(ops.map(op=>[op.opId,newOpId()]));
   return ops.map(op=>({...op,opId:ids.get(op.opId)!,at:now,
-    ...((op.kind==='task.move'||op.kind==='record.put'||op.kind==='conflict.reopen'||op.kind==='stage3.undo') && op.undoOf && ids.has(op.undoOf) ? {undoOf:ids.get(op.undoOf)!} : {})}));
+    ...((op.kind==='task.move'||op.kind==='record.put'||op.kind==='conflict.reopen'||op.kind==='stage3.undo'||op.kind==='note.undo') && op.undoOf && ids.has(op.undoOf) ? {undoOf:ids.get(op.undoOf)!} : {}),
+    ...((op.kind==='note.put' || op.kind==='note.delete') && op.expected && ids.has(op.expected) ? {expected:ids.get(op.expected)!} : {})}));
 }

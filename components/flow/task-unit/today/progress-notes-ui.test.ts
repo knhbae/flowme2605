@@ -94,6 +94,7 @@ function makeMockStore(params: {
     getConflicts: () => [],
     getRepeats: () => repeats,
     getOccurrences: () => occurrences,
+    getRecordNotes: () => [],
     getDayMemos: () => [],
     getSettings: () => ({}),
     subscribe: () => () => {},
@@ -251,12 +252,12 @@ test('4. Staged note op durability & send-time gate on drainStagedDetailOps + IM
   const store = makeMockStore({ tasks: [task], onCommit: ops => committed.push(ops) });
 
   const stagedRec: TuOp = {
-    id: task.id, opId: newOpId(), at: CLOCK, kind: 'record.put',
-    base: task.seq, day: TODAY, rec_values: { note: 'pagehide 저장' },
+    id: task.id, opId: newOpId(), at: CLOCK, kind: 'note.put', target: 'task',
+    expected: null, day: TODAY, values: { note: 'pagehide 저장' },
   };
   const stagedOcc: TuOp = {
-    id: newRepeatId(), opId: newOpId(), at: CLOCK, kind: 'occ.put',
-    base: 0, day: TODAY, value: { rec_values: { note: '반복 pagehide 저장' } },
+    id: newRepeatId(), opId: newOpId(), at: CLOCK, kind: 'note.put', target: 'repeat',
+    expected: null, day: TODAY, values: { note: '반복 pagehide 저장' },
   };
 
   // Gate OFF (default): draining staged note-only ops on reload drops them safely and never commits rec_values
@@ -325,20 +326,20 @@ test('5. r2 P1: gate-off localStorage draft recovery drops memo-only record.put/
   });
 
   // Memo-only record.put carrying screen value percent=40 (task.percent=100, done_kind='partial')
-  const memoOnlyRec40: TuOp = {
+  const memoOnlyRec40 = {
     id: partialTask.id, opId: newOpId(), at: CLOCK, kind: 'record.put',
     base: partialTask.seq, day: TODAY, percent: 40, rec_values: { note: '게이트 오프 메모 수정' },
-  };
+  } as unknown as TuOp;
   // Memo-only record.put carrying unchanged amount=40 + percent=40
-  const memoOnlyRecAmount40: TuOp = {
+  const memoOnlyRecAmount40 = {
     id: partialTask.id, opId: newOpId(), at: CLOCK + 1, kind: 'record.put',
     base: partialTask.seq, day: TODAY, percent: 40, amount: 40, rec_values: { note: '게이트 오프 메모 수정 2' },
-  };
+  } as unknown as TuOp;
   // Memo-only occ.put carrying unchanged amount=40 + percent=40 on partial repeat
-  const memoOnlyOcc40: TuOp = {
+  const memoOnlyOcc40 = {
     id: partialRep.id, opId: newOpId(), at: CLOCK + 2, kind: 'occ.put',
     base: partialOcc.seq, day: TODAY, value: { amount: 40, percent: 40, rec_values: { note: '반복 메모 수정' } },
-  };
+  } as unknown as TuOp;
 
   stageDetailOp(store, memoOnlyRec40, undefined, storage);
   stageDetailOp(store, memoOnlyRecAmount40, undefined, storage);
@@ -357,10 +358,10 @@ test('5. r2 P1: gate-off localStorage draft recovery drops memo-only record.put/
   assert.equal(committed.length, 0, 'no value-only record.put or occ.put committed');
   assert.equal(readStagedDetailOps(reloaded.deviceId, storage).length, 0, 'dropped drafts cleared from localStorage');
 
-  // A genuine progress+note draft still strips rec_values and commits the real progress change
+  // A separate value command is still replayed when the note gate is off.
   const reopenWithNote: TuOp = {
     id: partialTask.id, opId: newOpId(), at: CLOCK + 3, kind: 'record.put',
-    base: partialTask.seq, day: TODAY, percent: 60, end: 'open', rec_values: { note: '다시 이어서 함' },
+    base: partialTask.seq, day: TODAY, percent: 60, end: 'open',
   };
   stageDetailOp(store, reopenWithNote, undefined, storage);
   const replayedReal = await drainStagedDetailOps(reloaded, storage, false, false);

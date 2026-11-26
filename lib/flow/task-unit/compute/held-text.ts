@@ -31,15 +31,15 @@ export function submittedDetail(op:TuOp):string|undefined {
         return lines.length ? lines.join('\n') : undefined;
       }
       return undefined;
-    case 'record.put': {
-      const lines = recordLines(op.rec_values);
+    case 'note.put': {
+      const lines = recordLines(op.values);
       return lines.length ? lines.join('\n') : undefined;
     }
     case 'repeat.put':
     case 'repeat.split':
       return [op.row.title,op.row.memo,...(op.row.checklist??[]).map(item=>item.title),...extraLines(op.row.own_values)].filter(Boolean).join('\n');
     case 'occ.put':
-      return [op.value.title_snapshot,op.value.memo,...extraLines(op.value.own_values),...recordLines(op.value.rec_values)].filter(Boolean).join('\n') || undefined;
+      return [op.value.title_snapshot,op.value.memo,...extraLines(op.value.own_values)].filter(Boolean).join('\n') || undefined;
     case 'settings.set': return op.value.displayName;
     default: return undefined;
   }

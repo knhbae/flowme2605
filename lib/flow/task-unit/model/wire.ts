@@ -89,6 +89,8 @@ function validGroup(group: unknown, value: unknown): boolean {
   return group !== 'done' || value.status !== 'done' || value.percent === 100;
 }
 const opHead = { opId: token, kind: str(24), id, at: millis };
+const noteHead={...opHead,target:oneOf('task','repeat'),day:isTuDate};
+const noteValues:Check=v=>object(v) && Object.keys(v).length>0 && isRecordValues(v);
 export const TU_FOLDER_COLORS = ['indigo','teal','green','amber','orange','pink','purple','slate'] as const;
 export const TU_FOLDER_ICONS = ['folder','work','home','box','cake','gift','heart','star','book','pencil','fit','plane','cart','wallet','leaf','car','health','music','flag','people'] as const;
 const folderProperties = {color:nullable(oneOf(...TU_FOLDER_COLORS)),icon:nullable(oneOf(...TU_FOLDER_ICONS)),
@@ -134,6 +136,9 @@ const settingsFields={displayName:title(100),notifications:nonempty({morning:boo
 export function isTuOp(x: unknown): x is TuOp {
   if (!object(x)) return false;
   switch (x.kind) {
+    case 'note.put': return fields(x,{...noteHead,expected:nullable(token),values:noteValues});
+    case 'note.delete': return fields(x,{...noteHead,expected:nullable(token)});
+    case 'note.undo': return fields(x,{...noteHead,undoOf:token});
     case 'repeat.put':return fields(x,{...opHead,row:repeatDraft});
     case 'repeat.split':return fields(x,{...opHead,base:nat,day:isTuDate,newId:id,row:repeatDraft});
     case 'repeat.stop':return fields(x,{...opHead,base:nat,day:isTuDate});
@@ -142,8 +147,7 @@ export function isTuOp(x: unknown): x is TuOp {
     case 'occ.put':{
       // 기록 종류 v3: add (+1, a stopped timer) may come with an empty value; amount (set) and add (+) never together.
       // Repeat extras (20261126): optional own_values override stored in occurrence.ext.own_values, same EXTRA_KEYS registry.
-      // Progress notes (20261127): optional rec_values stored in occurrence.ext.rec_values, shared RECORD_KEYS registry.
-      const valueShape={...occurrenceFields,...progressFields,item:(v:unknown)=>fields(v,{id,done:bool}),own_values:isOccurrenceOwnValues,rec_values:isRecordValues};
+      const valueShape={...occurrenceFields,...progressFields,item:(v:unknown)=>fields(v,{id,done:bool}),own_values:isOccurrenceOwnValues};
       return fields(x,{...opHead,base:nat,day:isTuDate,value:v=>fields(v,{},valueShape)},{add:isAmountDelta,startedFrom:nullable(stamp)}) &&
         (Object.keys(x.value as object).length>0||Object.hasOwn(x,'add')) && !(Object.hasOwn(x.value as object,'amount')&&Object.hasOwn(x,'add')) &&
         !(Object.hasOwn(x,'startedFrom')&&!Object.hasOwn(x.value as object,'started_at')) &&
@@ -170,20 +174,11 @@ export function isTuOp(x: unknown): x is TuOp {
       return fields(x,{...opHead,base:nat,value:v=>fields(v,{}, {...folderProperties,title:folderTitle,sort_key:order}) && Object.keys(v).length>0});
     case 'folder.delete': return fields(x,{...opHead,base:nat,withTasks:bool,deleteBatch:token});
     case 'folder.restore': return fields(x,opHead,{deleteBatch:token});
-    case 'record.put': {
-      // 기록 종류 v3 + progress notes: a note-only edit sends only {base, day, rec_values} with no percent/value/ending;
-      // value or undo edits carry percent (0..100); amount and add never together; an undo carries none of the v3/note keys.
-      const hasPercent = Object.hasOwn(x, 'percent');
-      const hasRv = Object.hasOwn(x, 'rec_values');
-      const hasValueOrUndo = ['amount', 'add', 'started', 'end', 'undoOf'].some(k => Object.hasOwn(x, k));
-      return fields(x, { ...opHead, base: nat, day: isTuDate }, {
-        percent, undoOf: token, amount: isAmount, add: isAmountDelta, started: timerMove,
-        end: oneOf('full', 'partial', 'open'), rec_values: isRecordValues,
-      }) &&
-        (hasPercent || (hasRv && !hasValueOrUndo)) &&
-        !(Object.hasOwn(x, 'amount') && Object.hasOwn(x, 'add')) &&
-        !(Object.hasOwn(x, 'undoOf') && ['amount', 'add', 'started', 'end', 'rec_values'].some(k => Object.hasOwn(x, k)));
-    }
+    case 'record.put':
+      // 기록 종류 v3 fields are optional (older devices send percent only); amount and add never together; an undo carries none.
+      return fields(x,{...opHead,base:nat,day:isTuDate,percent},{undoOf:token,amount:isAmount,add:isAmountDelta,started:timerMove,end:oneOf('full','partial','open')}) &&
+        !(Object.hasOwn(x,'amount')&&Object.hasOwn(x,'add')) &&
+        !(Object.hasOwn(x,'undoOf')&&['amount','add','started','end'].some(k=>Object.hasOwn(x,k)));
     case 'conflict.reopen':return fields(x,{...opHead,undoOf:token});
     case 'conflict.resolve':
       return fields(x, {...opHead, choose: oneOf('kept','other','both')}, {otherDevice: dev,copyId:id}) && (!('copyId' in x) || x.choose==='both');
@@ -247,12 +242,14 @@ export function isTuConflict(x: unknown): x is TuConflict {
 }
 const dynamicGroups:Check=x=>object(x)&&Object.values(x).every(m=>fields(m,{s:nat,t:millis,d:dev}));
 const entity={...deletable,id,groups:dynamicGroups,ext:jsonObject,origin:json,delete_batch:nullable(token)};
-const rowNames=['tasks','folders','dayRecords','repeats','occurrences','dayMemos','preferences'] as const;
+const rowNames=['tasks','folders','dayRecords','repeats','occurrences','dayMemos','preferences','recordNotes'] as const;
 function knownRows(x:Dict):Dict{return Object.fromEntries(rowNames.filter(k=>Object.hasOwn(x,k)).map(k=>[k,x[k]]));}
 const occExt:Check=x=>recExt(x) && (!Object.hasOwn(x as Dict,'own_values') || isOccurrenceOwnValues((x as Dict).own_values));
 const rows:Check=x=>object(x) && fields(knownRows(x),{tasks:array(isTuTask),folders:array(isTuFolder),dayRecords:array(isTuDayRecord)},{
   repeats:array(r=>fields(r,{...entity,...repeatRequired,...repeatOptional,prev_repeat_id:nullable(id),stopped_on:date},repeatGoal)),
   occurrences:array(r=>fields(r,{...deletable,...occurrenceFields,repeat_id:id,day:isTuDate,at_ms:millis,device_id:dev,ext:occExt},progressFields)),
+  recordNotes:array(r=>fields(r,{...deletable,target_type:noteHead.target,target_id:id,day:isTuDate,version:nullable(token),
+    fields:v=>object(v)&&isRecordValues(v),at_ms:millis,device_id:dev}) && (r.deleted_at!==null)===(Object.keys(r.fields as object).length===0)),
   dayMemos:array(r=>fields(r,{...entity,...memoFields})),preferences:array(r=>fields(r,{id:oneOf('account'),settings:jsonObject,seq:nat,updated_at:stamp}))});
 export function isTuRows(value:unknown):value is TuRows{return rows(value);}
 const conflicts = array(x => isTuConflict(x) && x.resolved_at === null);

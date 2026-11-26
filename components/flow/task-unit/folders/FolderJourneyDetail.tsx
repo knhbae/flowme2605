@@ -74,6 +74,7 @@ export function FolderJourneyDetail({
 }) {
   const taskActions = useOptionalTaskActions();
   const repeats = useSyncExternalStore(store.subscribe, store.getRepeats, store.getRepeats);
+  const recordNotes = useSyncExternalStore(store.subscribe, store.getRecordNotes, store.getRecordNotes);
   const occurrences = useSyncExternalStore(store.subscribe, store.getOccurrences, store.getOccurrences);
   const storeTick = useStoreTick(store);
 
@@ -112,8 +113,8 @@ export function FolderJourneyDetail({
   );
 
   const history = useMemo(
-    () => folderHistory({ folderId: folder.id, tasks, repeats, occurrences, dayRecords, today }),
-    [folder.id, tasks, repeats, occurrences, dayRecords, today],
+    () => folderHistory({ folderId: folder.id, tasks, repeats, occurrences, dayRecords, recordNotes, today }),
+    [folder.id, tasks, repeats, occurrences, dayRecords, recordNotes, today],
   );
 
   const flowInfo = useMemo(

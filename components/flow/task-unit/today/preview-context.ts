@@ -27,6 +27,7 @@ export type Snack = {
   duration?: number;
   /** What 되돌리기 undoes: one command, or the last change (store.undo() with no target). None: no 되돌리기. */
   undo?: { firstOpId: string } | 'last';
+  undoNext?: { firstOpId: string }[];
   /** After 되돌리기 of a done tick: "되돌렸어요 · 다시 끝내기" ticks this task again. */
   redoDone?: string;
 };

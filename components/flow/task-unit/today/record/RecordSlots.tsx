@@ -10,7 +10,7 @@ import { localToday } from '../../../../../lib/flow/task-unit/compute/dates';
 import { suggestGoal } from '../../../../../lib/flow/task-unit/authoring/goal-suggest';
 import type { TuOp } from '../../../../../lib/flow/task-unit/model/ops';
 import {
-  nextRecordValues, PROGRESS_NOTES_WRITE, readRecordNoteFromExt, readRecordValuesFromExt, sameRecordValues,
+  nextRecordValues, PROGRESS_NOTES_WRITE, noteAt, noteFields, sameRecordValues,
   type TuRecordValues,
 } from '../../../../../lib/flow/task-unit/model/record-extra';
 import type { TuOccurrence, TuRepeat } from '../../../../../lib/flow/task-unit/model/stage3';
@@ -21,8 +21,8 @@ import type { TuTask } from '../../../../../lib/flow/task-unit/model/types';
 import { snack } from '../preview-context';
 import { GoalEditor, RecordChip, RecordRing, RecordSheet, SuggestChip, type RecordSheetSaveMeta } from './RecordParts';
 import {
-  checkOps, occurrenceNoteOp, occurrenceRecordOp, occurrenceView, planOccurrenceRecordSheetCommands,
-  planTaskRecordSheetCommands, projected, recordHistory, runningTimer, taskGoalOp, taskNoteOp,
+  checkOps, recordNoteOp, occurrenceRecordOp, occurrenceView, planOccurrenceRecordSheetCommands,
+  planTaskRecordSheetCommands, projected, recordHistory, runningTimer, taskGoalOp,
   taskPercentOps, taskRecordOp, taskView, type RecordChange,
 } from './record-model';
 import s from './record.module.css';
@@ -41,11 +41,15 @@ function flushStoreNow(store: TuStore) {
   if (typeof active.flush === 'function') void active.flush().catch(() => {});
 }
 
-function recValuesChange(existingExt: unknown, noteText: string | undefined, writeNotes: boolean): TuRecordValues | null | undefined {
-  if (!writeNotes || noteText === undefined) return undefined;
-  const next = nextRecordValues(existingExt, 'note', noteText);
-  if (sameRecordValues(readRecordValuesFromExt(existingExt), next)) return undefined;
-  return next;
+function openedNote(store: TuStore, target: 'task' | 'repeat', id: string, day: string, legacyExt: unknown) {
+  const row = noteAt(store.getRecordNotes(), target, id, day);
+  return { noteVersion: row?.version ?? null, fields: noteFields(row, legacyExt) };
+}
+
+function recValuesChange(opened: TuRecordValues, text: string | undefined, writeNotes: boolean) {
+  if (!writeNotes || text === undefined) return undefined;
+  const next = nextRecordValues(opened, 'note', text);
+  return sameRecordValues(opened, next) ? undefined : next;
 }
 
 function commitHideOps(store: TuStore, ops: readonly TuOp[]) {
@@ -67,16 +71,19 @@ function commitHideOps(store: TuStore, ops: readonly TuOp[]) {
 function commitRecordCommands(store: TuStore, commands: readonly TuOp[][], notice?: string): Promise<void> {
   if (!commands.length || store.readOnly) return Promise.resolve();
   return (async () => {
-    let lastFirstOpId: string | undefined;
-    for (const ops of commands) {
-      if (!ops.length) continue;
-      await store.commitOps(ops);
-      lastFirstOpId = ops[0].opId;
+    const committed: { firstOpId: string }[] = [];
+    let text = notice;
+    try {
+      for (const ops of commands) {
+        if (!ops.length) continue;
+        await store.commitOps(ops);
+        committed.unshift({ firstOpId: ops[0].opId });
+      }
+    } catch {
+      text = committed.length ? '수치는 저장했어요. 한 줄을 다시 저장해 주세요.' : '저장하지 못했어요. 다시 해 주세요.';
     }
-    if (notice && lastFirstOpId) snack({ text: notice, undo: { firstOpId: lastFirstOpId } });
-  })().catch(() => {
-    snack({ text: '저장하지 못했어요. 다시 해 주세요.' });
-  });
+    if (text) snack({ text, undo: committed[0], undoNext: committed.slice(1) });
+  })();
 }
 
 /** Writes one change to a task, then the notice with 되돌리기. */
@@ -86,7 +93,6 @@ function writeTask(
   change: RecordChange,
   notice?: string,
   onDay?: string,
-  writeNotes = PROGRESS_NOTES_WRITE,
 ): Promise<void> {
   const task = store.getTask(id);
   if (!task || store.readOnly) return Promise.resolve();
@@ -100,10 +106,8 @@ function writeTask(
         projected(view, change),
         day,
         change.kind === 'set' && change.base !== undefined ? change.base : recordBase,
-        change.kind === 'set' ? change.recValues : undefined,
-        writeNotes,
       )
-    : [taskRecordOp(task, recordBase, day, view, change, writeNotes)].filter((op): op is TuOp => !!op);
+    : [taskRecordOp(task, recordBase, day, view, change)].filter((op): op is TuOp => !!op);
   if (!ops.length) return Promise.resolve();
   return store.commitOps(ops).then(() => { if (notice) snack({ text: notice, undo: { firstOpId: ops[0].opId } }); }, () => snack({ text: '저장하지 못했어요. 다시 해 주세요.' }));
 }
@@ -147,19 +151,19 @@ export function RecordSheetFor({ store, id, close, progressNotesWrite }: {
     const t = store.getTask(id);
     const today = localToday();
     const todayRec = store.getDayRecords(id).find(r => !r.deleted_at && r.day === today);
-    return { amount: t ? viewOf(store, t).amount : 0, base: Math.max(t?.seq ?? 0, todayRec?.seq ?? 0) };
+    return { ...openedNote(store, 'task', id, today, todayRec?.ext), day: today, amount: t ? viewOf(store, t).amount : 0, base: Math.max(t?.seq ?? 0, todayRec?.seq ?? 0) };
   });
   const task = store.getTask(id);
   if (!task) return null;
-  const today = localToday();
+  const today = opened.day;
   const dayRecords = store.getDayRecords(id);
   const todayRec = dayRecords.find(r => !r.deleted_at && r.day === today);
   const view = viewOf(store, task), unit = view.goal?.unit ?? '%';
   const writeNotes = progressNotesWrite ?? PROGRESS_NOTES_WRITE;
-  const initialNote = readRecordNoteFromExt(todayRec?.ext) ?? '';
+  const initialNote = opened.fields.note ?? '';
   const save = (result: RecordResult, noteText?: string, meta?: RecordSheetSaveMeta) => {
     close();
-    const recValues = recValuesChange(todayRec?.ext, noteText, writeNotes);
+    const recValues = recValuesChange(opened.fields, noteText, writeNotes);
     const noteOnly = Boolean(meta?.noteOnly);
     const numChanged = !noteOnly && (result.amount !== opened.amount || result.done !== view.done);
     const notice = numChanged
@@ -183,9 +187,9 @@ export function RecordSheetFor({ store, id, close, progressNotesWrite }: {
   };
   const flushHide = (noteText: string) => {
     if (!writeNotes || store.readOnly) return;
-    const recValues = recValuesChange(todayRec?.ext, noteText, writeNotes);
+    const recValues = recValuesChange(opened.fields, noteText, writeNotes);
     if (recValues === undefined) return;
-    const noteOp = taskNoteOp(task, opened.base, today, recValues, writeNotes);
+    const noteOp = recordNoteOp('task', task.id, today, opened.noteVersion, recValues, writeNotes);
     if (noteOp) commitHideOps(store, [noteOp]);
   };
   const timer = () => {
@@ -193,8 +197,8 @@ export function RecordSheetFor({ store, id, close, progressNotesWrite }: {
     const at = new Date().toISOString();
     // The stop carries the start exactly as saved, on the day it started (the store adds only when they match).
     const running = runningTimer(dayRecords, today);
-    if (running) writeTask(store, id, { kind: 'timer-stop', from: running.startedAt, at }, '타이머를 멈추고 기록했어요', running.day, writeNotes);
-    else writeTask(store, id, { kind: 'timer-start', at }, '타이머를 시작했어요 · 앱을 닫아도 세요', today, writeNotes);
+    if (running) writeTask(store, id, { kind: 'timer-stop', from: running.startedAt, at }, '타이머를 멈추고 기록했어요', running.day);
+    else writeTask(store, id, { kind: 'timer-start', at }, '타이머를 시작했어요 · 앱을 닫아도 세요', today);
   };
   // 진행률 changed on another device while the sheet was open: the sheet asks before writing over it (Codex int-g r2 P2).
   const stale = view.mode === 'pct' && view.amount !== opened.amount ? view.amount : null;
@@ -332,16 +336,16 @@ function useWaitedTap(key: string, run: () => void) {
 export function OccurrenceRecord({ part, store, repeat, day, occurrence, unit, disabled, onOpenRecord, progressNotesWrite }: { part: 'ring' | 'chip'; store: TuStore; repeat: TuRepeat; day: string;
   occurrence?: TuOccurrence; unit: 'day' | 'week' | 'month'; disabled?: boolean; onOpenRecord?: () => void; progressNotesWrite?: boolean }) {
   // The record sheet, with what it opened with (its save sends only the change over it).
-  const [opened, setOpened] = useState<{ amount: number; base: number } | null>(null);
+  const [opened, setOpened] = useState<({ amount: number; base: number } & ReturnType<typeof openedNote>) | null>(null);
   const view = occurrenceView(repeat, occurrence, unit);
   const writeNotes = progressNotesWrite ?? PROGRESS_NOTES_WRITE;
   const openEntry = () => {
     if (onOpenRecord) onOpenRecord();
-    else setOpened({ amount: view.amount, base: occurrence?.seq ?? 0 });
+    else setOpened({ ...openedNote(store, 'repeat', repeat.id, day, occurrence?.ext), amount: view.amount, base: occurrence?.seq ?? 0 });
   };
   const ringTap = useWaitedTap(part === 'ring' ? 'o' + repeat.id + '/' + day : '', openEntry);
   const write = (change: RecordChange, notice?: string) => {
-    const op = store.readOnly ? null : occurrenceRecordOp(repeat, occurrence, day, view, change, localToday(), writeNotes);
+    const op = store.readOnly ? null : occurrenceRecordOp(repeat, occurrence, day, view, change, localToday());
     if (op) void store.commitOps([op])
       .then(() => { if (notice) snack({ text: notice, undo: { firstOpId: op.opId } }); }, () => snack({ text: '저장하지 못했어요. 다시 해 주세요.' }));
   };
@@ -353,12 +357,12 @@ export function OccurrenceRecord({ part, store, repeat, day, occurrence, unit, d
     if (occurrence?.started_at) write({ kind: 'timer-stop', from: occurrence.started_at, at }, '타이머를 멈추고 기록했어요');
     else write({ kind: 'timer-start', at }, '타이머를 시작했어요 · 앱을 닫아도 세요');
   };
-  const initialNote = readRecordNoteFromExt(occurrence?.ext) ?? '';
+  const initialNote = opened?.fields.note ?? '';
   const flushHide = (noteText: string) => {
     if (!opened || !writeNotes || store.readOnly) return;
-    const recValues = recValuesChange(occurrence?.ext, noteText, writeNotes);
+    const recValues = recValuesChange(opened.fields, noteText, writeNotes);
     if (recValues === undefined) return;
-    const noteOp = occurrenceNoteOp(repeat, opened.base, day, recValues, writeNotes);
+    const noteOp = recordNoteOp('repeat', repeat.id, day, opened.noteVersion, recValues, writeNotes);
     if (noteOp) commitHideOps(store, [noteOp]);
   };
   const sheet = opened ? <Overlay close={close}><RecordSheet view={view} title={repeat.title} onClose={close} onTimer={timer}
@@ -366,7 +370,7 @@ export function OccurrenceRecord({ part, store, repeat, day, occurrence, unit, d
     initialNote={initialNote} writeNotes={writeNotes} onFlushHide={flushHide}
     onSave={(result, noteText, meta) => {
       close();
-      const recValues = recValuesChange(occurrence?.ext, noteText, writeNotes);
+      const recValues = recValuesChange(opened.fields, noteText, writeNotes);
       const noteOnly = Boolean(meta?.noteOnly);
       const numChanged = !noteOnly && (result.amount !== opened.amount || result.done !== view.done);
       const notice = numChanged
@@ -405,24 +409,24 @@ export function OccurrenceRecordSheet({ store, repeat, day, occurrence, unit, to
 }) {
   useStoreTick(store);
   const [opened] = useState(() => {
-    const view = occurrenceView(repeat, occurrence, unit);
-    return { amount: view.amount, base: occurrence?.seq ?? 0 };
+    const current = store.getOccurrences().find(o => o.repeat_id === repeat.id && o.day === day && !o.deleted_at) ?? occurrence;
+    return { ...openedNote(store, 'repeat', repeat.id, day, current?.ext), amount: occurrenceView(repeat,current,unit).amount, base: current?.seq ?? 0 };
   });
   const liveOcc = store.getOccurrences().find(o => o.repeat_id === repeat.id && o.day === day && !o.deleted_at) ?? occurrence;
   const view = occurrenceView(repeat, liveOcc, unit);
   if (view.mode === 'check') return null;
   const writeNotes = progressNotesWrite ?? PROGRESS_NOTES_WRITE;
-  const initialNote = readRecordNoteFromExt(liveOcc?.ext) ?? '';
+  const initialNote = opened.fields.note ?? '';
   const write = (change: RecordChange, notice?: string) => {
-    const op = store.readOnly ? null : occurrenceRecordOp(repeat, liveOcc, day, view, change, today ?? localToday(), writeNotes);
+    const op = store.readOnly ? null : occurrenceRecordOp(repeat, liveOcc, day, view, change, today ?? localToday());
     if (op) void store.commitOps([op])
       .then(() => { if (notice) snack({ text: notice, undo: { firstOpId: op.opId } }); }, () => snack({ text: '저장하지 못했어요. 다시 해 주세요.' }));
   };
   const flushHide = (noteText: string) => {
     if (!writeNotes || store.readOnly) return;
-    const recValues = recValuesChange(liveOcc?.ext, noteText, writeNotes);
+    const recValues = recValuesChange(opened.fields, noteText, writeNotes);
     if (recValues === undefined) return;
-    const noteOp = occurrenceNoteOp(repeat, opened.base, day, recValues, writeNotes);
+    const noteOp = recordNoteOp('repeat', repeat.id, day, opened.noteVersion, recValues, writeNotes);
     if (noteOp) commitHideOps(store, [noteOp]);
   };
   const timer = () => {
@@ -436,7 +440,7 @@ export function OccurrenceRecordSheet({ store, repeat, day, occurrence, unit, to
     initialNote={initialNote} writeNotes={writeNotes} onFlushHide={flushHide}
     onSave={(result, noteText, meta) => {
       close();
-      const recValues = recValuesChange(liveOcc?.ext, noteText, writeNotes);
+      const recValues = recValuesChange(opened.fields, noteText, writeNotes);
       const noteOnly = Boolean(meta?.noteOnly);
       const numChanged = !noteOnly && (result.amount !== opened.amount || result.done !== view.done);
       const notice = numChanged

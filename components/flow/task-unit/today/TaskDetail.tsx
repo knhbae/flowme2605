@@ -270,6 +270,7 @@ export function TaskDetail(props: TaskDetailProps) {
   const tasks = useSyncExternalStore(store.subscribe, store.getTasks, store.getTasks);
   const folders = useSyncExternalStore(store.subscribe, store.getFolders, store.getFolders);
   const repeats = useSyncExternalStore(store.subscribe, store.getRepeats, store.getRepeats);
+  const recordNotes = useSyncExternalStore(store.subscribe, store.getRecordNotes, store.getRecordNotes);
   const occurrences = useSyncExternalStore(store.subscribe, store.getOccurrences, store.getOccurrences);
 
   // Re-target open repeat detail to the new series and its first occurrence after a start-date shift.
@@ -970,8 +971,8 @@ export function TaskDetail(props: TaskDetailProps) {
   const repeatWhenSummary = `${dayLabel(start)}${repeatUnit(rule) === 'day' && time ? ' ' + time : ''}`;
   const scopeBadge = isRepeat ? <span className={v4.dscope} data-v4-occ-scope="">이번 회차</span> : null;
   const timeline = isRepeat
-    ? buildRepeatProgressTimeline(series!, repeats, occurrences, today)
-    : buildTaskProgressTimeline(taskRow!, dayRecords, today);
+    ? buildRepeatProgressTimeline(series!, repeats, occurrences, today, recordNotes)
+    : buildTaskProgressTimeline(taskRow!, dayRecords, today, recordNotes);
   const timelineKey = isRepeat ? `repeat:${series!.id}` : `task:${taskId}`;
   const timelineLimit = pane ? DETAIL_TIMELINE_PC_LIMIT : DETAIL_TIMELINE_PHONE_LIMIT;
   const timelineExpanded = expandedTimelineKey === timelineKey;

@@ -168,6 +168,7 @@ export function folderHistory(input: {
   folderId: string;
   tasks: readonly TuTask[];
   repeats?: readonly TuRepeat[];
+  recordNotes?: readonly import('../model/stage3').RecordNote[];
   occurrences?: readonly TuOccurrence[];
   dayRecords?: readonly TuDayRecord[];
   today?: string | Date | number;
@@ -222,15 +223,14 @@ export function folderHistory(input: {
       continue;
     }
     const tRecs = recordsByTask.get(t.id) ?? [];
-    const timeline = t.status !== 'skipped' ? buildTaskProgressTimeline(t, tRecs, today) : [];
+    const timeline = t.status !== 'skipped' ? buildTaskProgressTimeline(t, tRecs, today, input.recordNotes) : [];
     if (timeline.length > 0) {
       const latestDay = t.status === 'done' && isTuDate(t.done_on) && t.done_on > timeline[0].day
         ? t.done_on
         : timeline[0].day;
-      const isPart = t.status === 'done' && timeline[0].part;
-      const statusLabel = t.status === 'done'
-        ? (isPart ? `여기까지 · ${timeline[0].valueLabel}` : `끝냄 · ${timeline[0].valueLabel}`)
-        : `진행 중 · ${timeline[0].valueLabel}`;
+      const recentValue = timeline.find(entry => entry.valueLabel);
+      const phase = t.status === 'done' ? (recentValue?.part ? '여기까지' : '끝냄') : '진행 중';
+      const statusLabel = recentValue ? phase + ' · ' + recentValue.valueLabel : phase;
       pushProgress(latestDay, {
         kind: 'progress',
         id: `task:${t.id}`,
@@ -273,10 +273,11 @@ export function folderHistory(input: {
     if (seenRepeatIds.has(rep.id)) continue;
     const lineage = repeatLineageIds(rep, allRepeats);
     for (const lid of lineage) seenRepeatIds.add(lid);
-    const timeline = buildRepeatProgressTimeline(rep, allRepeats, input.occurrences ?? [], today);
+    const timeline = buildRepeatProgressTimeline(rep, allRepeats, input.occurrences ?? [], today, input.recordNotes);
     if (timeline.length > 0) {
       for (const lid of lineage) progressRepeatIds.add(lid);
       const latestDay = timeline[0].day;
+      const recentValue = timeline.find(entry => entry.valueLabel);
       pushProgress(latestDay, {
         kind: 'progress',
         id: `repeat:${rep.id}`,
@@ -284,7 +285,7 @@ export function folderHistory(input: {
         title: rep.title,
         date: latestDay,
         dateLabel: slashDay(latestDay),
-        statusLabel: `반복 · 최근 ${timeline[0].valueLabel}`,
+        statusLabel: recentValue ? '반복 · 최근 ' + recentValue.valueLabel : '반복',
         countLabel: `기록 ${timeline.length}건`,
         entries: timeline,
         target: { kind: 'repeat', repeatId: rep.id, day: latestDay },

@@ -1,7 +1,7 @@
 import {authoredImport,erasedSource} from './account-source';
 import {FlowError,blankRows,publicVersion,type FlowHead,type ImportRow,type Plan,type Snapshot,type Version} from './flow-state';
 import type {FlowOutcome} from '../flow/api';
-import { isStage3,type S3Effect,type S3Kind,type Stage3Tables,type S3Row,type TuPreferenceRow } from '../model/stage3';
+import { noteKey, isStage3,type S3Effect,type S3Kind,type Stage3Tables,type S3Row,type TuPreferenceRow } from '../model/stage3';
 import { canonicalJson } from '../../integrated-poc/alpha-persistence/json';
 import { decide, type TuMoveEffect } from '../model/conflict';
 import type { ProgressEffect } from '../model/progress';
@@ -53,7 +53,10 @@ function purgeExpired(a:Account,now:number){
   for(const id of tasks){a.tasks.delete(id);changed=true;}
   for(const [k,r] of a.records)if(tasks.has(r.task_id)||expired(r)){a.records.delete(k);changed=true;}
   for(const [k,f] of a.folders)if(expired(f)){a.folders.delete(k);changed=true;}
-  for(const [k,r] of a.s3)if('deleted_at' in r&&expired(r)){a.s3.delete(k);changed=true;}
+  for(const [k,r] of a.s3)if('deleted_at' in r && !('target_type' in r) && expired(r)){a.s3.delete(k);changed=true;}
+  for(const [k,r] of a.s3)if('target_type' in r && (r.target_type==='task'?tasks.has(r.target_id):!a.s3.has(s3Key('repeat',r.target_id)))){
+    a.s3.delete(k);changed=true;
+  }
   for(const [k,c] of a.conflicts)if(tasks.has(c.entity_id)){a.conflicts.delete(k);changed=true;}
   if(changed)a.floor=a.seq;
   return changed;
@@ -62,7 +65,7 @@ function changes(a: Account, cursor: number): TuRows {
   const included = (row: {seq: number}) => row.seq > cursor && row.seq <= a.seq;
   const ordered = (x: TuTask | TuFolder, y: TuTask | TuFolder) => x.seq - y.seq || textOrder(x.id,y.id);
   const extras:Partial<TuRows>={};
-  for(const [kind,name] of [['repeat','repeats'],['occurrence','occurrences'],['dayMemo','dayMemos'],['preferences','preferences']] as const){
+  for(const [kind,name] of [['repeat','repeats'],['occurrence','occurrences'],['dayMemo','dayMemos'],['recordNote','recordNotes'],['preferences','preferences']] as const){
     const list=[...a.s3].filter(([k,r])=>k.startsWith(kind+':')&&included(r)).sort((x,y)=>x[1].seq-y[1].seq||textOrder(x[0],y[0])).map(([,r])=>r);
     if(list.length)Object.assign(extras,{[name]:list});
   }
@@ -250,7 +253,8 @@ export class TuMemoryBackend {
       operations:[...(a?.ops.values()??[])].sort((x,y)=>x.seq-y.seq||textOrder(x.answer.opId,y.answer.opId)).map(r=>{
         const payload=JSON.parse(r.payload);
         const resolution=r.resolutionEffect;
-        const effect=r.s3Effect?{stage3:r.s3Effect.entries,v3:true}:resolution?{before:resolution.before,s:resolution.seq,copyId:resolution.copyId??null}
+        const noteBefore=r.s3Effect?.entries.find(e=>e.kind==='recordNote')?.before as import('../model/stage3').RecordNote|undefined;
+        const effect=noteBefore?{before:noteBefore.fields,priorVersion:noteBefore.version}:r.s3Effect?{stage3:r.s3Effect.entries,v3:true}:resolution?{before:resolution.before,s:resolution.seq,copyId:resolution.copyId??null}
           :r.progressEffect??r.effect??(r.answer.conflictId?{conflictId:r.answer.conflictId}:null);
         return {op_id:r.answer.opId,cmd_id:r.cmdId,batch_id:r.batchId,epoch:r.epoch,seq:r.seq,device_id:r.device,kind:payload.kind,entity_id:r.entity,payload,
           result:r.answer.result,effect:r.flowOutcome??(r.manualBefore!==undefined?{...effect,manualBefore:r.manualBefore}:r.answer.reason?{reason:r.answer.reason}:r.undoneBy?{...effect,undone_by:r.undoneBy}:effect??null),
@@ -261,6 +265,7 @@ export class TuMemoryBackend {
     const s3=new Map<string,S3Row>();
     for(const r of rows.repeats??[])s3.set(s3Key('repeat',r.id),r);
     for(const r of rows.occurrences??[])s3.set(s3Key('occurrence',r.repeat_id+'|'+r.day),r);
+    for(const r of rows.recordNotes??[])s3.set(s3Key('recordNote',noteKey(r.target_type,r.target_id,r.day)),r);
     for(const r of rows.dayMemos??[])s3.set(s3Key('dayMemo',r.id),r);
     for(const r of rows.preferences??[])s3.set(s3Key('preferences',r.id),r);
     const stamp=new Date(this.now()).toISOString();
@@ -318,7 +323,7 @@ export class TuMemoryBackend {
       const draft = copy(account);
       const answers: TuOpResult[] = [];
       let reason: TuRejectReason | undefined;
-      const compound=cmd.ops.length>1 && cmd.ops.some(isStage3);
+      const compound=cmd.ops.length>1 && cmd.ops.some(op=>isStage3(op) && !op.kind.startsWith('note.'));
       for (const op of cmd.ops) {
         const answer = operation(draft, op, batch, now,cmd.cmdId);
         if (answer.result === 'rejected') {

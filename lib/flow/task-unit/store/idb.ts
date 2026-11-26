@@ -43,7 +43,7 @@ function snapshot(data: Record<Table,unknown[]>): Snapshot {
   const s = emptySnapshot();
   for (const item of data.rows as (RowValue & Pick<StoredRow,'kind'|'id'|'local'>)[]) {
     const {kind,id,local,...columns}=item;
-    const value=((kind==='record'||kind==='occurrence')?columns:{...columns,id}) as RowValue;
+    const value=((kind==='record'||kind==='occurrence'||kind==='recordNote')?columns:{...columns,id}) as RowValue;
     s.rows.set(rowKey(kind,id),{kind,id,local,value});
   }
   for (const q of data.outbox as Queued[]) s.outbox.set(q.key,q);

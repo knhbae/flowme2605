@@ -59,4 +59,5 @@ export type TuOwned<Row> = Row & { owner_id: string };
 export type * from './stage3';
 export type TuRows = { tasks: TuTask[]; folders: TuFolder[]; dayRecords: TuDayRecord[];
   repeats?:import('./stage3').TuRepeat[];occurrences?:import('./stage3').TuOccurrence[];
+  recordNotes?:import('./stage3').RecordNote[];
   dayMemos?:import('./stage3').TuDayMemo[];preferences?:import('./stage3').TuPreferenceRow[] };

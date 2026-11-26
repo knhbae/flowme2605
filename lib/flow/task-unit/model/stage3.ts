@@ -40,7 +40,7 @@ export function preferences(view?:TuPreferenceRow):TuPreferences{
     notifications:notificationPreferences(data?.notifications)};
 }
 export type OccPatch=Partial<Pick<TuOccurrence,'status'|'percent'|'time'|'done_on'|'title_snapshot'|'done_item_ids'|'detached_task_id'|'memo'|'amount'|'started_at'|'done_kind'>> &
-  {item?:{id:string;done:boolean};own_values?:import('./task-extra').TuExtraTextValues|null;rec_values?:import('./record-extra').TuRecordValues|null};
+  {item?:{id:string;done:boolean};own_values?:import('./task-extra').TuExtraTextValues|null};
 /**
  * occ.put, 기록 종류 v3 (20261124140000). value.amount sets the number (kept against base like the other fields);
  * add (+1, +10분, a stopped timer) is added to whatever the occurrence holds when it lands, so two devices both count and a
@@ -52,16 +52,26 @@ export type OccPatch=Partial<Pick<TuOccurrence,'status'|'percent'|'time'|'done_o
  */
 export type OccProgress={add?:number;startedFrom?:string|null};
 type Command<K extends string,V=unknown>={kind:K;opId:string;id:string;at:number} & V;
-export type Stage3Op=Command<'repeat.put',{row:TuRepeatDraft}>|Command<'repeat.split',{base:number;day:string;newId:string;row:TuRepeatDraft}>|
+export type NoteTarget = 'task' | 'repeat';
+export type RecordNote = Version & {
+  target_type: NoteTarget; target_id: string; day: string; fields: import('./record-extra').TuRecordValues;
+  version: string | null; device_id: string; at_ms: number;
+};
+type NoteHead = { target: NoteTarget; day: string };
+export type NoteOp = Command<'note.put', NoteHead & { expected: string | null; values: RecordNote['fields'] }>
+  | Command<'note.delete', NoteHead & { expected: string | null }>
+  | Command<'note.undo', NoteHead & { undoOf: string }>;
+export const noteKey = (target: NoteTarget, id: string, day: string) => target + '|' + id + '|' + day;
+export type Stage3Op=NoteOp|Command<'repeat.put',{row:TuRepeatDraft}>|Command<'repeat.split',{base:number;day:string;newId:string;row:TuRepeatDraft}>|
   Command<'repeat.stop',{base:number;day:string}>|Command<'repeat.delete',{base:number;deleteBatch:string}>|Command<'repeat.restore'>|
   Command<'occ.put',{base:number;day:string;value:OccPatch}&OccProgress>|Command<'memo.put',{row:TuDayMemoDraft}>|
   Command<'memo.set',{base:number;value:Partial<TuDayMemoDraft>}>|Command<'memo.delete',{base:number;deleteBatch:string}>|Command<'memo.restore'>|
   Command<'settings.set',{base:number;value:TuSettingsPatch}>|Command<'stage3.undo',{undoOf:string}>|Command<'trash.purge'>;
-export type Stage3Tables={repeat:TuRepeat;occurrence:TuOccurrence;dayMemo:TuDayMemo;preferences:TuPreferenceRow};
+export type Stage3Tables={recordNote:RecordNote;repeat:TuRepeat;occurrence:TuOccurrence;dayMemo:TuDayMemo;preferences:TuPreferenceRow};
 export type S3Kind=keyof Stage3Tables;
 export type S3Row=Stage3Tables[S3Kind];
 export type S3Change={kind:S3Kind;key:string;row:S3Row};
 /** A round's entry (Neon review of 17819716) keeps before as the changed fields only, ver, and after as {seq}. */
 export type S3Effect={id:string;device:string;entries:{kind:S3Kind;key:string;before:S3Row|Partial<TuOccurrence>|null;after:S3Row|{seq:number};ver?:number}[]};
 export const occurrenceKey=(id:string,day:string)=>id+'|'+day;
-export const isStage3=(op:{kind:string}):op is Stage3Op=>/^(repeat\.|occ\.|memo\.|settings\.|stage3\.|trash\.)/.test(op.kind);
+export const isStage3=(op:{kind:string}):op is Stage3Op=>/^(note\.|repeat\.|occ\.|memo\.|settings\.|stage3\.|trash\.)/.test(op.kind);

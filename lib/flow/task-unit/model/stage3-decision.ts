@@ -2,7 +2,8 @@ import { addDays } from '../compute/dates';
 import { intervalSchedule,occurrencesBetween } from '../repeat/engine';
 import type { TuDecision,TuDecisionContext } from './conflict';
 import type { S3Change,S3Effect,S3Kind,S3Row,Stage3Op,Stage3Tables,TuDayMemo,TuOccurrence,TuPreferenceRow,TuRepeat,TuRepeatDraft } from './stage3';
-import { occurrenceKey } from './stage3';
+import { noteKey, occurrenceKey, type NoteOp, type RecordNote } from './stage3';
+import { noteFields, isValidRecordValues, sameRecordValues } from './record-extra';
 import { addAmount, goalPercent, meetsGoal, sameValue, timerCap } from './goal';
 import type { TuJsonObject,TuMark } from './types';
 import { recordVersion, rowVersion, withVersion, withoutVersion } from './version';
@@ -58,24 +59,48 @@ function occurrenceTextMarks(prev:TuOccurrence|undefined):TuJsonObject{
   if(saved && typeof saved==='object' && !Array.isArray(saved))return {...saved};
   // Older rows had one stamp for all fields. Preserve those texts on the first mixed-version edit.
   const prior=prev?{s:prev.seq,d:prev.device_id}:null;
-  return prior?{title_snapshot:prior,memo:prior,time:prior,
-    ...(prev?.ext.own_values?{own_values:prior}:{})}:{};
+  return prior?{title_snapshot:prior,memo:prior,time:prior,...(prev?.ext.own_values?{own_values:prior}:{})}:{};
 }
-function readOccNoteVer(prev:TuOccurrence|undefined):{s:number;d:string;t:number}|null{
-  if(!prev)return null;
-  const nv=prev.ext.noteVer;
-  if(nv && typeof nv==='object' && !Array.isArray(nv) && typeof nv.s==='number' && typeof nv.d==='string')
-    return {s:nv.s,d:nv.d,t:typeof nv.t==='number'?nv.t:prev.at_ms};
-  const tm=prev.ext.textMarks;
-  if(tm && typeof tm==='object' && !Array.isArray(tm)){
-    const rtm=(tm as Record<string,unknown>).rec_values;
-    if(rtm && typeof rtm==='object' && !Array.isArray(rtm) && typeof (rtm as Record<string,unknown>).s==='number' && typeof (rtm as Record<string,unknown>).d==='string')
-      return {s:(rtm as Record<string,unknown>).s as number,d:(rtm as Record<string,unknown>).d as string,t:prev.at_ms};
+function noteDecision(op: NoteOp, mark: TuMark, stamp: string, ctx: TuDecisionContext): TuDecision {
+  const key = noteKey(op.target, op.id, op.day);
+  const prior = ctx.getS3?.('recordNote', key);
+  const repeat = op.target === 'repeat' ? ctx.getS3?.('repeat', op.id) : undefined;
+  const parent = op.target === 'task' ? ctx.getTask?.(op.id) : repeat;
+  if (!parent || parent.deleted_at) return {result:'rejected',reason:'missing'};
+  const legacy = op.target === 'task' ? ctx.getRecord?.(op.id, op.day) : ctx.getS3?.('occurrence', occurrenceKey(op.id, op.day));
+  if (repeat && (!legacy || legacy.deleted_at)) {
+    const series = repeat.rule.interval ? intervalSchedule(repeat, ctx.getOccurrences?.(repeat.id) ?? []) : repeat;
+    if (!occurrencesBetween(series, op.day, op.day).length) return {result:'rejected',reason:'date'};
   }
-  const hasRv=prev.ext.rec_values && typeof prev.ext.rec_values==='object' && !Array.isArray(prev.ext.rec_values) && Object.keys(prev.ext.rec_values).length>0;
-  return hasRv ? {s:rowVersion(prev),d:prev.device_id,t:prev.at_ms} : null;
+  const fields = noteFields(prior, legacy?.deleted_at ? undefined : legacy?.ext);
+  const before: RecordNote = prior ?? {target_type:op.target,target_id:op.id,day:op.day,fields,version:null,
+    at_ms:mark.t,device_id:mark.d,seq:0,created_at:stamp,updated_at:stamp,deleted_at:Object.keys(fields).length ? null : stamp};
+  let values: RecordNote['fields'], version: string | null;
+  if (op.kind === 'note.undo') {
+    const receipt = ctx.getS3Effect?.(op.undoOf);
+    const entry = receipt?.effect.entries[0];
+    if (!entry || receipt?.undone || receipt?.effect.device !== mark.d || entry.kind !== 'recordNote' || entry.key !== key)
+      return {result:'rejected',reason:'undo-missing'};
+    if (prior?.version !== op.undoOf) return {result:'kept-other'};
+    const previous = entry.before as RecordNote;
+    values = previous.fields;
+    version = previous.version;
+  } else {
+    if (op.expected !== before.version) return {result:'kept-other'};
+    values = op.kind === 'note.put' ? op.values : {};
+    if (!isValidRecordValues(values,{allowNull:false}) || op.kind === 'note.put' && !Object.keys(values).length)
+      return {result:'rejected',reason:'shape'};
+    if (sameRecordValues(values,fields)) return {result:'noop'};
+    version = op.opId;
+  }
+  const row: RecordNote = {...before,fields:values,version,seq:mark.s,at_ms:mark.t,device_id:mark.d,
+    updated_at:stamp,deleted_at:Object.keys(values).length ? null : stamp};
+  const change = {kind:'recordNote' as const,key,row};
+  return {result:'applied',s3:[change],...(op.kind === 'note.undo' ? {undoneS3:op.undoOf} :
+    {s3Effect:{id:op.id,device:mark.d,entries:[{kind:change.kind,key,before,after:{seq:mark.s}}]}})};
 }
 export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisionContext):TuDecision{
+  if (op.kind==='note.put' || op.kind==='note.delete' || op.kind==='note.undo') return noteDecision(op,mark,stamp,ctx);
   const get=ctx.getS3,changes:S3Change[]=[];
   const write=<K extends S3Kind>(kind:K,key:string,row:Stage3Tables[K])=>changes.push({kind,key,row});
   const result=():TuDecision=>({result:'applied',s3:changes,s3Effect:{id:op.id,device:mark.d,entries:changes.map(c=>
@@ -92,6 +117,7 @@ export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisi
     const saved=ctx.getS3Effect?.(op.undoOf);
     if(!saved||saved.undone||saved.effect.device!==mark.d||saved.effect.id!==op.id)return reject('undo-missing');
     for(const e of saved.effect.entries){
+      if(e.kind==='recordNote')return reject('undo-missing');
       const current=get?.(e.kind,e.key);
       if(!current)return reject('undo-missing');
       if(e.kind==='preferences'){
@@ -162,9 +188,8 @@ export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisi
     const key=occurrenceKey(op.id,op.day),prev=get?.('occurrence',key);
     if(!old && !prev)return reject('missing');
     if((!prev || prev.deleted_at) && !scheduled(op.day))return reject('date');
-    const {item,own_values:occOwnValues,rec_values:occRecValues,...patch}=op.value;
+    const {item,own_values:occOwnValues,...patch}=op.value;
     const hasOwnValues=Object.hasOwn(op.value,'own_values');
-    const hasRecValues=Object.hasOwn(op.value,'rec_values');
     if(prev?.status==='detached' && !prev.deleted_at && patch.detached_task_id && prev.detached_task_id!==patch.detached_task_id)return reject('exists');
     if(old && (item && !old.checklist.some(i=>i.id===item.id) || patch.done_item_ids?.some(id=>!old.checklist.some(i=>i.id===id))))return reject('shape');
     const existing=prev?.deleted_at?undefined:prev;
@@ -189,63 +214,31 @@ export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisi
         textMarks.own_values={s:mark.s,d:mark.d};
       }
     }
-    const additive=op.add!==undefined;
-    let nextNoteVer=readOccNoteVer(existing);
-    let applyRecValues=false;
-    if(hasRecValues){
-      const priorRv=existing?.ext.rec_values && typeof existing.ext.rec_values==='object' && !Array.isArray(existing.ext.rec_values)?existing.ext.rec_values:{};
-      const nextRv=occRecValues && Object.keys(occRecValues).length>0?occRecValues:{};
-      if(!sameValue(priorRv,nextRv)){
-        const noteStale=!!(nextNoteVer && nextNoteVer.s>op.base && nextNoteVer.d!==mark.d);
-        if(noteStale){
-          // An additive op keeps the newer stored note (kept-other for the note field) and still applies the add.
-          if(!additive)return reject('exists');
-        }else{
-          nextNoteVer={s:mark.s,d:mark.d,t:mark.t};
-          applyRecValues=true;
-        }
-      }
-    }
     // 기록 종류 v3: an add lands on what the occurrence holds now (not kept against base); a timer moves only while the stored
     // start is still startedFrom. Every field of a command applies (Codex int-g r2: an add and 여기까지 both); with a newer
     // change elsewhere the add still lands and that change keeps its ending.
+    const additive=op.add!==undefined;
     if(Object.hasOwn(op,'startedFrom') && (existing?.started_at??null)!==op.startedFrom)return {result:'kept-other'};
     // A start sent without startedFrom (older screens) lands only while no timer runs (Codex r6d P1-5): never over another's.
     if(!Object.hasOwn(op,'startedFrom') && Object.hasOwn(patch,'started_at') && patch.started_at!=null && (existing?.started_at??null)!==null)return {result:'kept-other'};
     // The round's record version (r9, Neon r6e P2-2): a memo or another non-record write does not make a number stale.
-    const nonRecordCount=writingText.length+Number(hasOwnValues)+Number(hasRecValues);
+    const nonRecordCount=writingText.length+Number(hasOwnValues);
     if(existing && recordVersion(existing)>op.base && existing.device_id!==mark.d && !item && existing.at_ms>mark.t){
       if(additive){delete patch.status;delete patch.percent;delete patch.done_on;delete patch.done_kind;}
       else if(!nonRecordCount)return {result:'kept-other'};
       else if(Object.keys(patch).length>writingText.length)return reject('exists');
     }
-    const amountChanged=Object.hasOwn(patch,'amount') && !(hasRecValues && existing && (patch.amount??null)===(existing.amount??null)
-      && !Object.hasOwn(patch,'status') && !Object.hasOwn(patch,'done_kind'));
-    const writesRecord=op.add!==undefined||amountChanged||Object.hasOwn(patch,'status')||Object.hasOwn(patch,'percent')
-      ||Object.hasOwn(patch,'done_on')||Object.hasOwn(patch,'done_kind')||Object.hasOwn(patch,'started_at')
-      ||!!item||Object.hasOwn(patch,'done_item_ids')||Object.hasOwn(patch,'detached_task_id');
-    const occNoteOnly=hasRecValues && !writesRecord;
     const row:TuOccurrence={...created,repeat_id:op.id,day:op.day,status:'open',percent:0,time:old?.time??null,title_snapshot:old?.title??'',
       done_on:null,done_item_ids:[],detached_task_id:null,memo:old?.memo??null,ext:{},...(prev?.deleted_at?{}:prev),...patch,
-      at_ms:occNoteOnly && existing ? existing.at_ms : mark.t,
-      device_id:occNoteOnly && existing ? existing.device_id : mark.d,
-      ...update,deleted_at:null};
-    const {rec_values:_dropTmRv,...cleanTextMarks}=textMarks;
-    const {noteVer:_oldNv,...baseOccExt}=withoutVersion(row.ext);
-    const nextExt:TuJsonObject={...baseOccExt,textMarks:cleanTextMarks};
-    if(nextNoteVer)nextExt.noteVer=nextNoteVer;
+      at_ms:mark.t,device_id:mark.d,...update,deleted_at:null};
+    const nextExt:TuJsonObject={...withoutVersion(row.ext),textMarks};
     if(hasOwnValues){
       if(occOwnValues && Object.keys(occOwnValues).length>0)nextExt.own_values={...occOwnValues};
       else delete nextExt.own_values;
     }
-    if(applyRecValues){
-      if(occRecValues && Object.keys(occRecValues).length>0)nextExt.rec_values={...occRecValues};
-      else delete nextExt.rec_values;
-    }
     row.ext=nextExt;
-    // A timer or note alone never changes how a round ended or its percent (Codex r5b, 총괄 11/25); a number or an ending does.
-    const goal=old?.goal??null;
-    const progress=op.add!==undefined||amountChanged||Object.hasOwn(patch,'done_kind');
+    // A timer alone never changes how a round ended or its percent (Codex r5b, 총괄 11/25); a number or an ending does.
+    const goal=old?.goal??null,progress=op.add!==undefined||['amount','done_kind'].some(k=>Object.hasOwn(patch,k));
     const stops=!!op.startedFrom && patch.started_at===null;
     if(op.add!==undefined)row.amount=addAmount(existing?.amount??null,stops?timerCap(op.add,goal):op.add);
     if(progress && goal && goal.unit!=='%' && !Object.hasOwn(patch,'status') && row.amount!=null){
@@ -265,7 +258,7 @@ export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisi
       row.status=row.percent===100?'done':'open';
       row.done_on=row.status==='done'?(patch.done_on??prev?.done_on??new Date(mark.t+9*3600000).toISOString().slice(0,10)):null;
     }
-    if(progress||Object.hasOwn(patch,'status')||!!item||Object.hasOwn(patch,'done_item_ids')){
+    if(progress||row.done_kind!=null){
       if(row.status!=='done')row.done_kind=null;
       else if(meetsGoal(row.amount,goal)||!row.done_kind)row.done_kind='full';
     }

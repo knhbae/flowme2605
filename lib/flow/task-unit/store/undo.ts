@@ -28,6 +28,10 @@ function isFieldOnlyTaskOp(op: TuOp): boolean {
 }
 
 function opsConflict(s: Snapshot, targetOp: TuOp, laterOp: TuOp): boolean {
+  if (targetOp.kind === 'note.undo' || laterOp.kind === 'note.undo') {
+    return targetOp.kind === 'note.undo' && laterOp.kind === 'note.undo' && targetOp.id === laterOp.id &&
+      targetOp.target === laterOp.target && targetOp.day === laterOp.day;
+  }
   if (laterOp.id !== targetOp.id) {
     if ((laterOp.kind === 'task.restore' || laterOp.kind === 'task.delete') && hasAncestor(s, targetOp.id, laterOp.id)) return true;
     if (isFieldOnlyTaskOp(targetOp)) return false;
@@ -64,6 +68,8 @@ export function commandUndoIndex(s:Snapshot,target:TuCommandUndoTarget){
 
 function inverseFor(op:TuOp, row:TuTask | undefined, folder:TuFolder|undefined, now:number): TuOp | undefined {
   const h = {id:op.id,at:now,opId:newOpId()};
+  if(op.kind==='note.undo')return;
+  if(op.kind==='note.put'||op.kind==='note.delete')return {...h,kind:'note.undo',target:op.target,day:op.day,undoOf:op.opId};
   if(isStage3(op) && op.kind!=='trash.purge' && op.kind!=='stage3.undo')return {...h,kind:'stage3.undo',undoOf:op.opId};
   if (op.kind==='task.put') return {...h,kind:'task.delete',deleteBatch:newCmdId(),base:0};
   if(op.kind==='conflict.resolve')return {...h,kind:'conflict.reopen',undoOf:op.opId};

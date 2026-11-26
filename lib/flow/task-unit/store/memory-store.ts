@@ -1,6 +1,8 @@
 import { redirectedTaskFolder } from './folder-recovery';
-import { occurrenceKey,preferences, type Stage3Tables,type S3Kind,type TuRepeat,type TuOccurrence,type TuDayMemo,type TuPreferenceRow } from '../model/stage3';
+import { noteKey, type RecordNote, occurrenceKey,preferences, type Stage3Tables,type S3Kind,type TuRepeat,type TuOccurrence,type TuDayMemo,type TuPreferenceRow } from '../model/stage3';
 import { decide, type TuDecisionContext } from '../model/conflict';
+import { gateRecordOpForSend } from '../model/record-extra';
+import type { TuDecision } from '../model/conflict';
 import type { TuOp } from '../model/ops';
 import { activeHeldOps } from '../model/store-port';
 import type { TuConflict, TuDayRecord, TuFolder, TuRows, TuTask } from '../model/types';
@@ -19,7 +21,9 @@ export function putValue(s:Snapshot,kind:Kind,id:string,row:RowValue,local:boole
   const server = old?.local ? old.local.server : old?.value ?? null;
   s.rows.set(key,{kind,id,value:row,local:local ? {server} : null});
 }
-export function localOp(s:Snapshot,op:TuOp,now:number,undoContext?:Inverse) {
+export function localOp(s:Snapshot,op:TuOp,now:number,undoContext?:Inverse): TuDecision {
+  // Disk queues can predate note.put. A bundled snapshot must never enter the value overlay on reopen.
+  if (!gateRecordOpForSend(op,true)) return {result:'noop'};
   op=redirectedTaskFolder(op,s.meta.folderRedirects);
   const getTask = (id:string)=>value<TuTask>(s,'task',id);
   const conflict = op.kind==='conflict.resolve' ? value<TuConflict>(s,'conflict',op.id) : undefined;
@@ -75,6 +79,7 @@ export function rebuild(s:Snapshot, rows:TuRows, conflicts:readonly TuConflict[]
   }
   for(const r of rows.repeats??[])putValue(s,'repeat',r.id,r,false);
   for(const r of rows.occurrences??[])putValue(s,'occurrence',occurrenceKey(r.repeat_id,r.day),r,false);
+  for(const r of rows.recordNotes??[])putValue(s,'recordNote',noteKey(r.target_type,r.target_id,r.day),r,false);
   for(const r of rows.dayMemos??[])putValue(s,'dayMemo',r.id,r,false);
   for(const r of rows.preferences??[])putValue(s,'preferences',r.id,r,false);
   for (const task of rows.tasks) putValue(s,'task',task.id,task,false);
@@ -88,7 +93,7 @@ export function rebuild(s:Snapshot, rows:TuRows, conflicts:readonly TuConflict[]
   }
   const held = [...s.held.values()].filter(q=>!q.previousEpoch).map(q=>({...q,ops:activeHeldOps(q).filter(op=>
     !(q.reason==='exists' && (op.kind==='repeat.split' && previewRepeatSplits.has(op.opId) ||
-      op.kind==='occ.put' && ('title_snapshot' in op.value || 'memo' in op.value || 'time' in op.value || 'rec_values' in op.value))))}));
+      op.kind==='occ.put' && ('title_snapshot' in op.value || 'memo' in op.value || 'time' in op.value))))}));
   const pending = [...s.outbox.values(),...held].sort((a,b)=>a.key-b.key);
   for (const cmd of pending) for (const op of cmd.ops) localOp(s,op,now,'undoContext' in cmd ? cmd.undoContext : undefined);
 }
@@ -116,6 +121,8 @@ export class MemoryRows {
   private conflicts: readonly TuConflict[] = [];
   private repeats:readonly TuRepeat[]=[];
   private occurrences:readonly TuOccurrence[]=[];
+  private recordNotes:readonly RecordNote[]=[];
+  getRecordNotes=()=>this.recordNotes;
   private dayMemos:readonly TuDayMemo[]=[];
   private settings=preferences();
   getRepeats=()=>this.repeats;
@@ -233,6 +240,7 @@ export class MemoryRows {
     const entries=()=>[...this.rows.values()];
     if(extra.has('repeat'))this.repeats=entries().flatMap(r=>r.kind==='repeat'?[r.value as TuRepeat]:[]);
     if(extra.has('occurrence'))this.occurrences=entries().flatMap(r=>r.kind==='occurrence'?[r.value as TuOccurrence]:[]);
+    if(extra.has('recordNote'))this.recordNotes=entries().flatMap(r=>r.kind==='recordNote'?[r.value as RecordNote]:[]);
     if(extra.has('dayMemo'))this.dayMemos=entries().flatMap(r=>r.kind==='dayMemo'?[r.value as TuDayMemo]:[]);
     if(extra.has('preferences'))this.settings=preferences(this.rows.get(rowKey('preferences','account'))?.value as TuPreferenceRow|undefined);
     for(const [id,listed] of this.listedBeforeEdit) {

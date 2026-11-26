@@ -42,6 +42,7 @@ export interface TuStore {
   getDayRecords(taskId: string): readonly TuDayRecord[];
   getRepeats():readonly TuRepeat[];
   getOccurrences():readonly TuOccurrence[];
+  getRecordNotes():readonly import('./stage3').RecordNote[];
   getDayMemos():readonly TuDayMemo[];
   getSettings():TuPreferences;
   getHasUnsent():boolean;

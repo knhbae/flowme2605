@@ -4,9 +4,9 @@ import { isTuOp } from '../../../../../lib/flow/task-unit/model/wire';
 import type { TuDayRecord, TuOccurrence, TuRepeat, TuTask } from '../../../../../lib/flow/task-unit/model/types';
 import { chipText, hasTimer, setAmount, shapeOf } from '../../../../../lib/flow/task-unit/compute/record-kind';
 import {
-  checkOps, durationMinutes, legacyPercent, occurrenceNoteOp, occurrenceRecordOp, occurrenceView,
+  checkOps, durationMinutes, legacyPercent, occurrenceRecordOp, occurrenceView,
   planOccurrenceRecordSheetCommands, planTaskRecordSheetCommands, recordHistory, repeatDuration,
-  runningTimer, taskGoalOp, taskNoteOp, taskPercentOps, taskRecordOp, taskView,
+  runningTimer, taskGoalOp, recordNoteOp, taskPercentOps, taskRecordOp, taskView,
 } from './record-model';
 
 const task = (own: unknown, extra: Partial<TuTask> = {}) => ({ id: 'task-00000000-0000-4000-8000-000000000001', seq: 4, status: 'open', percent: 0,
@@ -161,106 +161,72 @@ test('Codex int-g r2: a weekly occurrence ended on Wednesday has Wednesday as it
   for (const op of [ring, part, end]) assert.ok(isTuOp(op as never), JSON.stringify(op));
 });
 
-test('r3: note-only edits emit ONLY rec_values with no percent/amount/add/end/status/done_kind', () => {
-  const pctTask = task({ goal: { target: 100, unit: '%' } }, { percent: 20, seq: 2 });
-  const pctView = taskView(pctTask, [], '2026-11-26');
-  const pctNoteOps = taskPercentOps(pctTask, pctView, { amount: 20, done: false }, '2026-11-26', 2, { note: '메모만' }, true) as Record<string, unknown>[];
-  assert.equal(pctNoteOps.length, 1);
-  assert.deepEqual(Object.keys(pctNoteOps[0]).sort(), ['at', 'base', 'day', 'id', 'kind', 'opId', 'rec_values']);
-  assert.equal(pctNoteOps[0].percent, undefined);
-  assert.equal(pctNoteOps[0].amount, undefined);
-  assert.equal(pctNoteOps[0].add, undefined);
-  assert.equal(pctNoteOps[0].end, undefined);
-  assert.deepEqual(pctNoteOps[0].rec_values, { note: '메모만' });
-  assert.ok(isTuOp(pctNoteOps[0]));
-
-  const water = task({ goal: { target: 8, unit: '잔' } }, { seq: 4 });
-  const goalView = taskView(water, [record('2026-11-26', 3)], '2026-11-26');
-  const goalNoteOp = taskRecordOp(water, 4, '2026-11-26', goalView, {
-    kind: 'set', result: { amount: 3, done: false }, from: 3, base: 4, recValues: { note: '물 메모' },
-  }, true) as Record<string, unknown>;
-  assert.deepEqual(Object.keys(goalNoteOp).sort(), ['at', 'base', 'day', 'id', 'kind', 'opId', 'rec_values']);
-  assert.equal(goalNoteOp.percent, undefined);
-  assert.equal(goalNoteOp.amount, undefined);
-  assert.equal(goalNoteOp.add, undefined);
-  assert.equal(goalNoteOp.end, undefined);
-  assert.ok(isTuOp(goalNoteOp));
-
-  const occ = { seq: 5, amount: 2, status: 'open', percent: 67 } as unknown as TuOccurrence;
-  const occNoteOp = occurrenceRecordOp(repeat, occ, '2026-11-26', occurrenceView(repeat, occ, 'day'), {
-    kind: 'set', result: { amount: 2, done: false }, from: 2, base: 5, recValues: { note: '회차 메모' },
-  }, '2026-11-26', true) as Record<string, unknown>;
-  assert.deepEqual(occNoteOp.value, { rec_values: { note: '회차 메모' } });
-  assert.equal(occNoteOp.add, undefined);
-  assert.ok(isTuOp(occNoteOp));
-});
-
 test('r4 P1-2: record sheet planner sends note-only alone when only note changed, and separate value + note commands when value changed too', () => {
   const partPctTask = task({ goal: { target: 100, unit: '%' } }, { status: 'done', percent: 100, seq: 6 });
   const partPctView = taskView(partPctTask, [partRecord('2026-11-26', 40)], '2026-11-26');
   const noteOnlyCmds = planTaskRecordSheetCommands({
     task: partPctTask, view: partPctView, day: '2026-11-26', recordBase: 6,
-    opened: { amount: 40, base: 6 }, result: { amount: 40, done: true }, noteOnly: true,
+    opened: { noteVersion: null, amount: 40, base: 6 }, result: { amount: 40, done: true }, noteOnly: true,
     recValues: { note: '부분 완료 메모' }, writeNotes: true,
   });
   assert.equal(noteOnlyCmds.length, 1);
   assert.equal(noteOnlyCmds[0].length, 1);
-  assert.deepEqual(Object.keys(noteOnlyCmds[0][0]).sort(), ['at', 'base', 'day', 'id', 'kind', 'opId', 'rec_values']);
+  assert.deepEqual(Object.keys(noteOnlyCmds[0][0]).sort(), ['at', 'day', 'expected', 'id', 'kind', 'opId', 'target', 'values']);
   assert.ok(isTuOp(noteOnlyCmds[0][0]));
 
   const pctTask = task({ goal: { target: 100, unit: '%' } }, { percent: 20, seq: 2 });
   const pctView = taskView(pctTask, [], '2026-11-26');
   const bothPctCmds = planTaskRecordSheetCommands({
     task: pctTask, view: pctView, day: '2026-11-26', recordBase: 2,
-    opened: { amount: 20, base: 2 }, result: { amount: 60, done: false }, noteOnly: false,
+    opened: { noteVersion: null, amount: 20, base: 2 }, result: { amount: 60, done: false }, noteOnly: false,
     recValues: { note: '60% 메모' }, writeNotes: true,
   });
   assert.equal(bothPctCmds.length, 2);
   assert.equal(Object.hasOwn(bothPctCmds[0][0], 'rec_values'), false);
   assert.equal((bothPctCmds[0][0] as { percent?: number }).percent, 60);
-  assert.deepEqual(Object.keys(bothPctCmds[1][0]).sort(), ['at', 'base', 'day', 'id', 'kind', 'opId', 'rec_values']);
+  assert.deepEqual(Object.keys(bothPctCmds[1][0]).sort(), ['at', 'day', 'expected', 'id', 'kind', 'opId', 'target', 'values']);
   for (const op of bothPctCmds.flat()) assert.ok(isTuOp(op));
 
   const bothGoalCmds = planTaskRecordSheetCommands({
     task: task({ goal: { target: 20, unit: '회' } }, { seq: 4 }),
     view: taskView(task({ goal: { target: 20, unit: '회' } }, { seq: 4 }), [record('2026-11-26', 3)], '2026-11-26'),
     day: '2026-11-26', recordBase: 4,
-    opened: { amount: 3, base: 4 }, result: { amount: 8, done: false }, noteOnly: false,
+    opened: { noteVersion: null, amount: 3, base: 4 }, result: { amount: 8, done: false }, noteOnly: false,
     recValues: { note: '5회 더함' }, writeNotes: true,
   });
   assert.equal(bothGoalCmds.length, 2);
   assert.equal(Object.hasOwn(bothGoalCmds[0][0], 'rec_values'), false);
   assert.equal((bothGoalCmds[0][0] as { add?: number }).add, 5);
-  assert.deepEqual(Object.keys(bothGoalCmds[1][0]).sort(), ['at', 'base', 'day', 'id', 'kind', 'opId', 'rec_values']);
+  assert.deepEqual(Object.keys(bothGoalCmds[1][0]).sort(), ['at', 'day', 'expected', 'id', 'kind', 'opId', 'target', 'values']);
 
   const occ = { seq: 5, amount: 40, status: 'done', percent: 100, done_kind: 'partial' } as unknown as TuOccurrence;
   const pctRep = { ...repeat, goal: { target: 100, unit: '%' } } as unknown as TuRepeat;
   const occNoteOnlyCmds = planOccurrenceRecordSheetCommands({
     repeat: pctRep, occurrence: occ, day: '2026-11-26', pressedOn: '2026-11-26',
-    view: occurrenceView(pctRep, occ, 'day'), opened: { amount: 40, base: 5 },
+    view: occurrenceView(pctRep, occ, 'day'), opened: { noteVersion: null, amount: 40, base: 5 },
     result: { amount: 40, done: true }, noteOnly: true, recValues: { note: '회차 메모' }, writeNotes: true,
   });
   assert.equal(occNoteOnlyCmds.length, 1);
-  assert.deepEqual((occNoteOnlyCmds[0][0] as { value: Record<string, unknown> }).value, { rec_values: { note: '회차 메모' } });
+  assert.deepEqual((occNoteOnlyCmds[0][0] as { values: Record<string, unknown> }).values, { note: '회차 메모' });
 
   const occBothCmds = planOccurrenceRecordSheetCommands({
     repeat, occurrence: { seq: 5, amount: 1, status: 'open', percent: 33 } as unknown as TuOccurrence,
     day: '2026-11-26', pressedOn: '2026-11-26',
     view: occurrenceView(repeat, { seq: 5, amount: 1, status: 'open', percent: 33 } as unknown as TuOccurrence, 'day'),
-    opened: { amount: 1, base: 5 }, result: { amount: 2, done: false }, noteOnly: false,
+    opened: { noteVersion: null, amount: 1, base: 5 }, result: { amount: 2, done: false }, noteOnly: false,
     recValues: { note: '1회 더함' }, writeNotes: true,
   });
   assert.equal(occBothCmds.length, 2);
   assert.equal(Object.hasOwn((occBothCmds[0][0] as { value: Record<string, unknown> }).value, 'rec_values'), false);
   assert.equal((occBothCmds[0][0] as { add?: number }).add, 1);
-  assert.deepEqual((occBothCmds[1][0] as { value: Record<string, unknown> }).value, { rec_values: { note: '1회 더함' } });
+  assert.deepEqual((occBothCmds[1][0] as { values: Record<string, unknown> }).values, { note: '1회 더함' });
 
   // Gate OFF omits note-only commands completely
-  assert.equal(taskNoteOp(pctTask, 2, '2026-11-26', { note: 'x' }, false), null);
-  assert.equal(occurrenceNoteOp(repeat, 5, '2026-11-26', { note: 'x' }, false), null);
+  assert.equal(recordNoteOp('task', pctTask.id, '2026-11-26', null, { note: 'x' }, false), null);
+  assert.equal(recordNoteOp('repeat', repeat.id, '2026-11-26', null, { note: 'x' }, false), null);
   assert.deepEqual(planTaskRecordSheetCommands({
     task: partPctTask, view: partPctView, day: '2026-11-26', recordBase: 6,
-    opened: { amount: 40, base: 6 }, result: { amount: 40, done: true }, noteOnly: true,
+    opened: { noteVersion: null, amount: 40, base: 6 }, result: { amount: 40, done: true }, noteOnly: true,
     recValues: { note: 'x' }, writeNotes: false,
   }), []);
 });

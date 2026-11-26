@@ -217,8 +217,8 @@ export function decide(row: TuTask | undefined | null, op: TuOp, deviceId: strin
   if(op.kind==='record.put'){
     // An undo is decided on the task as it is (Neon r6e P2-1): a deleted task is not revived first, as in SQL.
     const progress=decideProgress(op.undoOf?row:current,op,mark,stamp,ctx);
-    if(progress.result!=='applied' && progress.result!=='revived')return progress;
-    return {...revival,...progress,result:revived?'revived':'applied',ancestors};
+    if(!progress.row)return progress;
+    return {...progress,result:revived?'revived':'applied',ancestors};
   }
   if (op.kind === 'task.restore'){
     const members=descendants(row.id,ctx).filter(t=>t.deleted_at && row.delete_batch && t.delete_batch===row.delete_batch);
@@ -265,10 +265,9 @@ export function decide(row: TuTask | undefined | null, op: TuOp, deviceId: strin
       const record = ctx.getRecord?.(op.id, prev.do_date);
       const before=effect.record_prev;
       if(record){
-        // 기록 종류 v3 (Codex r5b) + progress notes: a number, timer, ending, or rec_values is the day's own record too; the row stays.
-        const hasRecValues=!!(record.ext.rec_values && typeof record.ext.rec_values==='object' && !Array.isArray(record.ext.rec_values) && Object.keys(record.ext.rec_values).length>0);
+        // 기록 종류 v3 (Codex r5b): a number, a timer or an ending is the day's own record too; the row stays.
         const independent=record.percent!==null||record.memo!==null||record.do_time!==null||record.done_subtask_ids!==null||
-          record.amount!=null||record.started_at!=null||record.done_kind!=null||hasRecValues;
+          record.amount!=null||record.started_at!=null||record.done_kind!=null;
         decision.record={...record,moved_to:before?.moved_to??null,moved_unit:before?.moved_unit??null,late_days:before?.late_days??null,
           // A row someone deleted since stays deleted (Neon audit P2-3): the move undo puts back only the placement.
           deleted_at:(!before||before.deleted_at)&&!independent?stamp:record.deleted_at,...update};
