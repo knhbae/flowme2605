@@ -390,6 +390,7 @@ test('6. SQL migration, rollback, and verification files: exact production rollb
   const migSql = fs.readFileSync(path.join(migDir, '20261126160000_flowme_tu_repeat_extras_v1.sql'), 'utf8');
   const rbSql = fs.readFileSync(path.join(root, 'supabase/rollback/20261126160000_flowme_tu_repeat_extras_v1.sql'), 'utf8');
   const verSql = fs.readFileSync(path.join(root, 'supabase/operator/20261126160000_flowme_tu_repeat_extras_v1_verify.sql'), 'utf8');
+  const restoreSql = fs.readFileSync(path.join(root, 'supabase/operator/tu-backup-restore.sql'), 'utf8');
 
   // Scan ALL pre-20261126160000 migrations in chronological order to find the exact production definition for each function
   const priorFiles = fs.readdirSync(migDir).filter(f => f.endsWith('.sql') && f < '20261126160000').sort();
@@ -441,13 +442,29 @@ test('6. SQL migration, rollback, and verification files: exact production rollb
     'SQL tu_own_values_valid_v1 registry matches TS EXTRA_KEYS exactly',
   );
 
-  // Verify revokes, idempotent alter, column drop on rollback, and tu_migration_fill_v1 coalesce
-  assert.match(migSql, /alter table flowme_private\.tu_repeats_v1\s+add column if not exists own_values jsonb not null default '\{\}'::jsonb/i);
+  // Verify revokes, idempotent alter with self-contained CHECK, BEFORE INSERT default trigger,
+  // rollback keeps column & data (no DROP COLUMN), and tu_migration_fill_v1 coalesce
+  assert.match(
+    migSql,
+    /alter table flowme_private\.tu_repeats_v1\s+add column if not exists own_values jsonb not null default '\{\}'::jsonb\s+check \(pg_catalog\.jsonb_typeof\(own_values\) = 'object'\);/i,
+  );
+  assert.match(migSql, /create or replace trigger tu_repeats_own_values_default_v1\s+before insert on flowme_private\.tu_repeats_v1/i);
+  assert.match(migSql, /revoke all on function flowme_private\.tu_repeats_own_values_default_v1\(\) from public, anon, authenticated, service_role;/i);
   assert.match(migSql, /revoke all on function flowme_private\.tu_own_values_valid_v1\(jsonb, boolean\) from public, anon, authenticated, service_role;/i);
   assert.match(migSql, /revoke all on function flowme_private\.tu_quiet_repeat_extras_v1\(jsonb\) from public, anon, authenticated, service_role;/i);
   assert.match(migSql, /revoke all on function flowme_private\.tu_migration_fill_v1\(jsonb,jsonb,bigint\) from public, anon, authenticated, service_role;/i);
   assert.match(migSql, /revoke all on function flowme_private\.tu_goal_valid_v1\(jsonb\) from public, anon, authenticated, service_role;/i);
-  assert.match(rbSql, /alter table flowme_private\.tu_repeats_v1\s+drop column if exists own_values;/i);
+  // r3 P1: rollback NEVER drops own_values column or deletes user data; drops only the two new helper functions
+  assert.doesNotMatch(rbSql, /\bdrop\s+column\b/i, 'r3: rollback must never drop own_values column');
+  assert.doesNotMatch(rbSql, /\bdrop\s+trigger\b/i, 'r3: rollback keeps tu_repeats_own_values_default_v1 trigger');
+  assert.doesNotMatch(rbSql, /drop\s+function[^;]*tu_repeats_own_values_default_v1/i, 'r3: rollback keeps default trigger function');
+  const rbDrops = [...rbSql.matchAll(/drop\s+function\s+if\s+exists\s+flowme_private\.([a-z0-9_]+)\s*\([^)]*\)\s*;/gi)].map(m => m[1]);
+  assert.deepEqual(rbDrops, ['tu_own_values_valid_v1', 'tu_quiet_repeat_extras_v1']);
+  assert.match(rbSql, /survive rollback and re-apply/i);
+  assert.match(rbSql, /backup\/restore is NOT needed/i);
+  assert.match(verSql, /tu_repeats_own_values_default_v1/);
+  assert.match(restoreSql, /"tu_repeats_v1":\["goal","own_values"\]/);
+  assert.match(restoreSql, /tu_quiet_repeat_extras_v1\(jsonb\)/);
   assert.match(migFns.get('tu_migration_fill_v1')!.body, /'own_values',coalesce\(nullif\(src\.item->'own_values','null'::jsonb\),'\ \{\}'::jsonb\)|'own_values',coalesce\(nullif\(src\.item->'own_values','null'::jsonb\),'\{\}'::jsonb\)/);
   assert.match(migFns.get('tu_goal_valid_v1')!.body, /\\u00A0/);
 

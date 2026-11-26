@@ -23,9 +23,12 @@
 -- New helpers (no grants):
 --   tu_own_values_valid_v1(jsonb, boolean)   single key registry validator shared by tasks, repeats, and occurrence overrides
 --   tu_quiet_repeat_extras_v1(jsonb)         omits own_values key on wire/backup when empty '{}'
--- Rollout note (same as 20261124140000): apps before 20261126160000 reject repeat rows with non-empty own_values on pull,
--- so deploy the app that reads own_values in wire.ts before enabling writes of non-empty repeat own_values.
--- Rollback: supabase/rollback/20261126160000_flowme_tu_repeat_extras_v1.sql — before any rollback of 20261124140000.
+--   tu_repeats_own_values_default_v1()       BEFORE INSERT trigger on tu_repeats_v1 coalescing SQL NULL from
+--                                            jsonb_populate_record to '{}'::jsonb; kept on rollback alongside the column
+-- Rollout note (same as 20261124140000): apps before 20261126160000 reject repeat rows with non-empty own_values on pull
+-- (and any repeat row while the kept own_values column is serialized by the rolled-back production pull functions),
+-- so deploy the app that reads own_values in wire.ts before applying/writing, and never roll the app back past it.
+-- Rollback: supabase/rollback/20261126160000_flowme_tu_repeat_extras_v1.sql (keeps own_values column & data; run before any rollback of 20261124140000).
 
 begin;
 set local lock_timeout='2s';
@@ -57,9 +60,26 @@ begin
 end;$base$;
 
 -- Repeat extra values column: single jsonb column, idempotent, fast metadata default in Postgres 11+.
+-- CHECK is self-contained (calls only pg_catalog.jsonb_typeof, never a dropped helper) so rollback keeps it safely.
 alter table flowme_private.tu_repeats_v1
   add column if not exists own_values jsonb not null default '{}'::jsonb
     check (pg_catalog.jsonb_typeof(own_values) = 'object');
+
+-- Coerce SQL NULL from jsonb_populate_record inserts (including production tu_write_stage3 and tu_migration_fill_v1
+-- after rollback) to '{}'::jsonb before NOT NULL/CHECK evaluation. Kept on rollback alongside the own_values column;
+-- JSON 'null'::jsonb is non-null SQL and is still rejected by the object CHECK and tu_repeat_valid_stage3.
+create or replace function flowme_private.tu_repeats_own_values_default_v1()
+returns trigger language plpgsql volatile security invoker set search_path = ''
+as $trg$
+begin
+  if new.own_values is null then new.own_values := '{}'::jsonb; end if;
+  return new;
+end;
+$trg$;
+revoke all on function flowme_private.tu_repeats_own_values_default_v1() from public, anon, authenticated, service_role;
+create or replace trigger tu_repeats_own_values_default_v1
+  before insert on flowme_private.tu_repeats_v1
+  for each row execute function flowme_private.tu_repeats_own_values_default_v1();
 
 -- Match JS isGoal (String.prototype.trim): reject leading/trailing Unicode whitespace such as NBSP (U+00A0).
 create or replace function flowme_private.tu_goal_valid_v1(g jsonb)

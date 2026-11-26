@@ -105,14 +105,18 @@ begin
     actual:=actual||jsonb_build_object('format',wire_format,'tables',(actual->'tables')-flow_tables,'counts',(actual->'counts')-flow_tables);
   end if;
   if (actual-'exportedAt') is distinct from (doc-'exportedAt') then
-    -- After the 기록 종류 v3 rollback the backup function no longer writes the added columns (they stay in the tables,
-    -- restored above but unread): then, and only then, the files are compared without them.
+    -- After a rollback (20261124140000 or 20261126160000) the backup function may stop writing that migration's added
+    -- columns while they stay in the tables (restored above, unread): strip only those rolled-back columns before
+    -- comparing. Columns whose migration is still active remain strictly compared.
     plain_doc:=doc-'exportedAt'; plain_actual:=actual-'exportedAt';
     for added_table in select jsonb_object_keys(added) loop
-      if exists(select 1 from jsonb_array_elements(coalesce(plain_actual->'tables'->added_table,'[]')) r(item),
-          jsonb_array_elements_text(added->added_table) x where item ? x) then raise exception 'restore-round-trip-mismatch';end if;
       if jsonb_typeof(plain_doc->'tables'->added_table)='array' then
-        plain_doc:=jsonb_set(plain_doc,array['tables',added_table],coalesce((select jsonb_agg(item-array(select jsonb_array_elements_text(added->added_table)) order by ord)
+        plain_doc:=jsonb_set(plain_doc,array['tables',added_table],coalesce((select jsonb_agg(
+          item-coalesce(array(select x from jsonb_array_elements_text(added->added_table) x
+            where (case when x='own_values' then to_regprocedure('flowme_private.tu_quiet_repeat_extras_v1(jsonb)') is null
+                        else to_regprocedure('flowme_private.tu_quiet_progress_v1(numeric,timestamptz,text)') is null end)
+              and not exists(select 1 from jsonb_array_elements(coalesce(plain_actual->'tables'->added_table,'[]')) a(row_item) where a.row_item ? x)),'{}'::text[])
+          order by ord)
           from jsonb_array_elements(plain_doc->'tables'->added_table) with ordinality r(item,ord)),'[]'));
       end if;
     end loop;

@@ -60,8 +60,16 @@ select
 from pg_catalog.pg_proc p
 join pg_catalog.pg_namespace n on n.oid = p.pronamespace
 where n.nspname = 'flowme_private'
-  and p.proname in ('tu_own_values_valid_v1', 'tu_quiet_repeat_extras_v1')
+  and p.proname in ('tu_own_values_valid_v1', 'tu_quiet_repeat_extras_v1', 'tu_repeats_own_values_default_v1')
 order by p.proname;
+
+select
+  g.tgname as trigger_name,
+  g.tgenabled as enabled
+from pg_catalog.pg_trigger g
+where g.tgrelid = 'flowme_private.tu_repeats_v1'::pg_catalog.regclass
+  and g.tgname = 'tu_repeats_own_values_default_v1'
+  and not g.tgisinternal;
 
 -- =============================================================================
 -- 3. TRANSACTIONAL DRY-RUN CHECK (run after applying in staging/clone; always rolls back)

@@ -1,16 +1,17 @@
 -- Undo 20261126160000_flowme_tu_repeat_extras_v1:
 -- Restores all 11 replaced functions verbatim to their exact production bodies (10 from 20261124140000_flowme_tu_progress_v1
--- and tu_migration_fill_v1 from 20261118144806_flowme_tu_migration_v1), drops the two helper functions
--- (tu_own_values_valid_v1, tu_quiet_repeat_extras_v1), and drops flowme_private.tu_repeats_v1.own_values.
+-- and tu_migration_fill_v1 from 20261118144806_flowme_tu_migration_v1) and drops only the two new helper functions
+-- (tu_own_values_valid_v1, tu_quiet_repeat_extras_v1).
 --
--- Column rollback decision: DROP flowme_private.tu_repeats_v1.own_values on rollback.
--- Reason: restoring tu_page_internal_v1, tu_migration_rows_v1, tu_flow_read_v1, tu_write_stage3, and tu_migration_fill_v1
--- verbatim to their exact production bodies requires the column not to exist:
---   1) production tu_page_internal_v1 / tu_migration_rows_v1 / tu_flow_read_v1 serialize repeats via to_jsonb(r), which
---      would emit own_values on every row and fail older app wire checks if the column stayed;
---   2) production tu_write_stage3 and tu_migration_fill_v1 insert via jsonb_populate_record, which supplies SQL NULL for
---      omitted keys and bypasses a column DEFAULT, violating NOT NULL if the column stayed.
--- Take a backup before rolling back if any non-empty repeat own_values have been written.
+-- Data-preservation rule: flowme_private.tu_repeats_v1.own_values (NOT NULL DEFAULT '{}'::jsonb with its self-contained
+-- object CHECK) and its BEFORE INSERT default trigger (tu_repeats_own_values_default_v1) are INTENTIONALLY KEPT.
+--   - Stored repeat extra values survive rollback and re-apply (add column if not exists keeps existing values);
+--     backup/restore is NOT needed for this rollback.
+--   - Restored production functions (including tu_write_stage3 and tu_migration_fill_v1 via jsonb_populate_record)
+--     continue working with the kept NOT NULL column because tu_repeats_own_values_default_v1 coerces SQL NULL to '{}'::jsonb
+--     on INSERT without modifying any production function body or existing stored values.
+--   - Note: because production tu_page_internal_v1 / tu_migration_rows_v1 / tu_flow_read_v1 serialize repeats via to_jsonb(r),
+--     keep the reading app (wire.ts accepting own_values) deployed; do not roll the app back to a pre-20261126 build.
 -- Run before any rollback of 20261124140000.
 
 begin;
@@ -820,7 +821,8 @@ revoke all on function flowme_private.tu_migration_fill_v1(jsonb,jsonb,bigint) f
 drop function if exists flowme_private.tu_own_values_valid_v1(jsonb, boolean);
 drop function if exists flowme_private.tu_quiet_repeat_extras_v1(jsonb);
 
-alter table flowme_private.tu_repeats_v1 drop column if exists own_values;
+-- Keep flowme_private.tu_repeats_v1.own_values (and its BEFORE INSERT trigger tu_repeats_own_values_default_v1)
+-- so stored extra values survive rollback and re-apply.
 
 commit;
 
