@@ -11,12 +11,16 @@ export type TuRepeatDraft={
   checklist?:{id:string;title:string}[];rule:TuRepeatRule;start_date:string;ends:TuRepeatEnd;notify_off?:boolean;
   /** 기록 종류 v3: the goal of each occurrence (하루 8잔, 이번 주 3회, 한 번 30분); null or absent is a check. tu_repeats_v1.goal. */
   goal?:import('./goal').TuGoal|null;
+  /** Repeat extras (장소 · 비용 · 준비물 · 걸리는 시간, EXTRA_KEYS in task-extra.ts). tu_repeats_v1.own_values. */
+  own_values?:import('./task-extra').TuExtraTextValues;
 };
 type Version={seq:number;created_at:string;updated_at:string;deleted_at:string|null};
 type Entity=Version & {id:string;ext:TuJsonObject;delete_batch:string|null;origin:TuJson;groups:Record<string,TuMark>};
-export type TuRepeat=Entity & Required<Omit<TuRepeatDraft,'goal'>> & {stopped_on:string|null;prev_repeat_id:string|null;
+export type TuRepeat=Entity & Required<Omit<TuRepeatDraft,'goal'|'own_values'>> & {stopped_on:string|null;prev_repeat_id:string|null;
   /** 기록 종류 v3: absent or null on rows written before (tu_repeats_v1.goal is nullable). */
-  goal?:import('./goal').TuGoal|null};
+  goal?:import('./goal').TuGoal|null;
+  /** Repeat extras (tu_repeats_v1.own_values, default {}); absent on rows written before or when empty (quieted). */
+  own_values?:import('./task-extra').TuExtraTextValues};
 export type TuOccurrence=Version & {repeat_id:string;day:string;status:'open'|'done'|'skipped'|'detached';percent:number;
   time:string|null;done_on:string|null;title_snapshot:string;done_item_ids:string[];detached_task_id:string|null;memo:string|null;
   ext:TuJsonObject;at_ms:number;device_id:string;
@@ -36,7 +40,7 @@ export function preferences(view?:TuPreferenceRow):TuPreferences{
     notifications:notificationPreferences(data?.notifications)};
 }
 export type OccPatch=Partial<Pick<TuOccurrence,'status'|'percent'|'time'|'done_on'|'title_snapshot'|'done_item_ids'|'detached_task_id'|'memo'|'amount'|'started_at'|'done_kind'>> &
-  {item?:{id:string;done:boolean}};
+  {item?:{id:string;done:boolean};own_values?:import('./task-extra').TuExtraTextValues|null};
 /**
  * occ.put, 기록 종류 v3 (20261124140000). value.amount sets the number (kept against base like the other fields);
  * add (+1, +10분, a stopped timer) is added to whatever the occurrence holds when it lands, so two devices both count and a

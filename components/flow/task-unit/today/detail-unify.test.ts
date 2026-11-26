@@ -303,9 +303,6 @@ test('1. 공통 칸 순서 스냅샷: 일반 자세히와 반복 자세히가 �
     '하위 할 일',
     '메모',
     '알림',
-    '비용',
-    '준비물',
-    '걸리는 시간',
     '지우기',
   ]);
 
@@ -492,14 +489,15 @@ test('2. 반복 회차 칸(체크·오늘 진행 기록·하위 체크)은 occ.p
   });
 });
 
-test('3. (b) 서버/DB 변경 필요한 칸(반복의 장소·비용·준비물·걸리는 시간): 모두 비활성 행과 단일 안내를 일반 순서대로 표시한다', () => {
+test('3. 반복 추가 값(장소·비용·준비물·걸리는 시간): 활성 편집 가능, 아직 지원하지 않아요 제거, 회차 덮어쓰기가 반복 틀로 번지지 않음', async () => {
   const folder = mkFolder('folder-00000000-0000-4000-8000-000000000001', '건강');
   const task = mkTask('task-00000000-0000-4000-8000-000000000001', '운동', {
     folder_id: folder.id,
     own_values: { place: '헬스장', cost: '1만원', supplies: '물통', duration: '30분' },
   });
-  const repeat = mkRepeat();
-  const store = makeMockStore({ tasks: [task], repeats: [repeat], folders: [folder] });
+  const repeat = mkRepeat({ own_values: { place: '헬스장', cost: '1만원', duration: '1시간' } });
+  const occWithOverride = mkOcc(repeat, { ext: { own_values: { place: '한강 공원', duration: '45분' } } });
+  const store = makeMockStore({ tasks: [task], repeats: [repeat], occurrences: [occWithOverride], folders: [folder] });
 
   const normalHtml = renderToStaticMarkup(
     React.createElement(PreviewContext.Provider, { value: true },
@@ -531,23 +529,91 @@ test('3. (b) 서버/DB 변경 필요한 칸(반복의 장소·비용·준비물�
   assert.ok(normalHtml.includes('data-v4-extra="준비물"') && normalHtml.includes('물통'));
   assert.ok(normalHtml.includes('data-v4-extra="걸리는 시간"') && normalHtml.includes('30분'));
 
-  // Repeat task shows all four (장소, 비용, 준비물, 걸리는 시간) as disabled rows with the single note in normal detail's row order
-  for (const key of ['place', 'cost', 'supplies', 'duration'] as const) {
-    assert.ok(repeatHtml.includes(`data-v4-detail-row="${key}"`), `repeat detail renders row ${key}`);
-    assert.ok(repeatHtml.includes(`data-v4-unsupported="${key}"`), `repeat detail marks ${key} unsupported`);
-  }
-  const disabledMatches = repeatHtml.match(/aria-disabled="true"/g) ?? [];
-  assert.equal(disabledMatches.length, 4, 'all four unsupported rows have aria-disabled="true"');
-  const noteMatches = repeatHtml.match(/반복 할 일은 아직 지원하지 않아요/g) ?? [];
-  assert.equal(noteMatches.length, 4, 'all four disabled rows show the single note');
-  assert.ok(!repeatHtml.includes('data-v4-extra='), 'disabled rows on repeat are not editable buttons');
-  assert.ok(!repeatHtml.includes('data-v4-addf='), 'normal-only extra add chips are absent on repeat');
+  // Repeat forward detail shows template own_values (never occurrence override) and removes the unsupported note
+  assert.ok(!repeatHtml.includes('data-v4-unsupported="place"'));
+  assert.ok(!repeatHtml.includes('아직 지원하지 않아요'));
+  assert.ok(repeatHtml.includes('data-v4-extra="장소"') && repeatHtml.includes('헬스장'), 'repeat detail edits template place, not occurrence override');
+  assert.ok(!repeatHtml.includes('한강 공원'), 'occurrence-only place override stays scoped to occurrence');
+  assert.ok(repeatHtml.includes('data-v4-extra="비용"') && repeatHtml.includes('1만원'));
+  assert.ok(repeatHtml.includes('data-v4-extra="걸리는 시간"') && repeatHtml.includes('1시간'));
+  assert.ok(repeatHtml.includes('data-v4-addf=""') && repeatHtml.includes('+ 준비물'));
 
-  // Row order of the 4 fields (plus surrounding anchors) matches normal detail identically
-  const anchorOrder = ['폴더', '장소', '하위 할 일', '메모', '알림', '비용', '준비물', '걸리는 시간', '지우기'];
-  const anchorSet = new Set(anchorOrder);
-  assert.deepEqual(extractLabels(normalHtml).filter(l => anchorSet.has(l)), anchorOrder);
-  assert.deepEqual(extractLabels(repeatHtml).filter(l => anchorSet.has(l)), anchorOrder);
+  // Row order of extra fields (plus surrounding anchors) matches normal detail
+  const normalAnchorOrder = ['폴더', '장소', '하위 할 일', '메모', '알림', '비용', '준비물', '걸리는 시간', '지우기'];
+  assert.deepEqual(extractLabels(normalHtml).filter(l => new Set(normalAnchorOrder).has(l)), normalAnchorOrder);
+  const repeatAnchorOrder = ['폴더', '장소', '하위 할 일', '메모', '알림', '비용', '걸리는 시간', '지우기'];
+  assert.deepEqual(extractLabels(repeatHtml).filter(l => new Set(repeatAnchorOrder).has(l)), repeatAnchorOrder);
+
+  // P1-5 repro: saving repeat detail on a day with occurrence overrides (place/duration) must NOT leak overrides into repeat.split or tomorrow
+  const prevWin = (globalThis as { window?: unknown }).window;
+  const prevCE = (globalThis as { CustomEvent?: unknown }).CustomEvent;
+  (globalThis as { CustomEvent?: unknown }).CustomEvent = class { constructor(public type: string, public init?: unknown) {} };
+  (globalThis as { window?: unknown }).window = { dispatchEvent: () => {}, addEventListener: () => {}, removeEventListener: () => {} };
+  try {
+    const tree = renderTree(TaskDetail, {
+      kind: 'repeat',
+      store,
+      repeatId: repeat.id,
+      day: TODAY,
+      today: TODAY,
+      backLabel: '오늘',
+      close: () => {},
+    });
+    const saveBtn = findElements(tree, el => el.type === 'button' && 'data-v4-repeat-save' in el.props)[0];
+    assert.ok(saveBtn);
+    await (saveBtn.props.onClick as () => Promise<void>)();
+    assert.equal(store.committed.length, 1);
+    const split = store.committed[0][0];
+    assert.equal(split.kind, 'repeat.split');
+    assert.equal(split.kind === 'repeat.split' ? split.base : -1, repeat.seq);
+    assert.deepEqual(
+      split.kind === 'repeat.split' ? split.row.own_values : null,
+      { place: '헬스장', cost: '1만원', duration: '1시간' },
+      'repeat.split keeps only template own_values and never leaks occurrence override',
+    );
+    assert.equal(isTuOp(split), true);
+
+    // End-to-end check against real memory backend: tomorrow projection keeps template values
+    await withFixture(async ({ store: liveStore }) => {
+      const tid = newTaskId();
+      const place = { do_unit: 'day' as const, do_date: TODAY, do_time: '19:00', sort_key: 'J', folder_id: null, parent_id: null };
+      await createFromLine(liveStore, tid, {
+        ...draftFromLine(liveStore, tid, '달리기', place, TODAY),
+        own_values: { place: '헬스장', cost: '1만원', duration: '1시간' },
+      });
+      await liveStore.flush();
+      const liveRep = liveStore.getRepeats()[0];
+      await liveStore.commitOps([{
+        kind: 'occ.put', id: liveRep.id, opId: newOpId(), at: CLOCK, base: 0, day: TODAY,
+        value: { own_values: { place: '한강 공원', duration: '45분' } },
+      }]);
+      await liveStore.flush();
+
+      const liveTree = renderTree(TaskDetail, {
+        kind: 'repeat',
+        store: liveStore,
+        repeatId: liveRep.id,
+        day: TODAY,
+        today: TODAY,
+        backLabel: '오늘',
+        close: () => {},
+      });
+      const liveSave = findElements(liveTree, el => el.type === 'button' && 'data-v4-repeat-save' in el.props)[0];
+      assert.ok(liveSave);
+      await (liveSave.props.onClick as () => Promise<void>)();
+      await liveStore.flush();
+
+      const splitRep = liveStore.getRepeats().find(r => r.prev_repeat_id === liveRep.id)!;
+      assert.deepEqual(splitRep.own_values, { place: '헬스장', cost: '1만원', duration: '1시간' });
+      const tomorrow = projectRepeats(liveStore.getRepeats(), liveStore.getOccurrences(), DAY2, DAY2, TODAY)[0];
+      assert.deepEqual(tomorrow.repeat.own_values, { place: '헬스장', cost: '1만원', duration: '1시간' });
+    });
+  } finally {
+    if (prevWin === undefined) delete (globalThis as { window?: unknown }).window;
+    else (globalThis as { window?: unknown }).window = prevWin;
+    if (prevCE === undefined) delete (globalThis as { CustomEvent?: unknown }).CustomEvent;
+    else (globalThis as { CustomEvent?: unknown }).CustomEvent = prevCE;
+  }
 });
 
 test('4. 비미리보기(non-preview) 계정은 기존 화면과 동작을 그대로 유지한다', () => {
@@ -1030,6 +1096,72 @@ test('6. 한글 IME 조합 종료·입력 디바운스(~600ms)·pagehide/visibil
       const projectedToday = projectRepeats(store.getRepeats(), store.getOccurrences(), TODAY, TODAY, TODAY)[0];
       assert.equal(projectedToday.title, '반복 원래 제목 한글');
       assert.equal(projectedToday.repeat.memo, '반복 한글 메모');
+
+      // Repeat extra (장소) uses the same debounce & pagehide flush (never splits mid-composition) and saves own_values via repeat.split
+      const repPlaceInitial = findElements(tree, el => typeof el.type === 'function' && el.props.detailRow === 'place')[0];
+      assert.ok(repPlaceInitial, 'repeat detail renders 장소 ExtraRow');
+      (repPlaceInitial.props.setEditing as (on: boolean) => void)(true);
+      const treeEditingRepPlace = renderStateful(TaskDetail, {
+        kind: 'repeat',
+        store,
+        repeatId: origRepeat.id,
+        day: TODAY,
+        today: TODAY,
+        backLabel: '오늘',
+        close: () => {},
+      }, false);
+      const repExtraEl = findElements(treeEditingRepPlace, el => typeof el.type === 'function' && el.props.detailRow === 'place')[0];
+      assert.ok(repExtraEl && repExtraEl.props.editing === true, 'repeat 장소 enters editing state');
+      const repExtraState: unknown[] = [];
+      const repExtraRefs: Array<{ current: unknown }> = [];
+      const repExtraEffects: Array<() => void | (() => void)> = [];
+      const prevRepDispatch = internals?.H;
+      if (internals) {
+        let es = 0;
+        let er = 0;
+        internals.H = {
+          useState: (init: unknown) => {
+            const i = es++;
+            if (!(i in repExtraState)) repExtraState[i] = typeof init === 'function' ? (init as () => unknown)() : init;
+            return [repExtraState[i], (v: unknown) => { repExtraState[i] = v; }];
+          },
+          useMemo: (fn: () => unknown) => fn(),
+          useCallback: (fn: unknown) => fn,
+          useRef: (init: unknown) => {
+            const i = er++;
+            if (!(i in repExtraRefs)) repExtraRefs[i] = { current: init };
+            return repExtraRefs[i];
+          },
+          useEffect: (fn: () => void | (() => void)) => { repExtraEffects.push(fn); },
+          useLayoutEffect: () => {},
+          useContext: (ctx: { _currentValue?: unknown }) => ctx._currentValue,
+          useSyncExternalStore: (_sub: unknown, getSnap: () => unknown) => getSnap(),
+        };
+      }
+      const repExtraTree = (repExtraEl.type as (p: Record<string, unknown>) => React.ReactNode)(repExtraEl.props);
+      for (const eff of repExtraEffects) {
+        const c = eff();
+        if (typeof c === 'function') cleanups.push(c);
+      }
+      if (internals) internals.H = prevRepDispatch;
+      const repPlaceInput = findElements(repExtraTree, el => el.type === 'input' && el.props['aria-label'] === '장소')[0];
+      assert.ok(repPlaceInput, 'repeat ExtraRow renders 장소 input');
+      const countBeforeExtra = store.getRepeats().length;
+      (repPlaceInput.props.onFocus as () => void)();
+      (repPlaceInput.props.onCompositionStart as () => void)();
+      (repPlaceInput.props.onChange as (e: unknown) => void)({ target: { value: '한강' }, nativeEvent: { isComposing: true } });
+      for (const fn of winEv.get('pagehide') ?? []) fn();
+      await store.flush();
+      assert.equal(store.getRepeats().length, countBeforeExtra, 'repeat extra never splits mid-composition');
+      (repPlaceInput.props.onCompositionEnd as (e: unknown) => void)({ currentTarget: { value: '한강 공원' } });
+      for (const fn of winEv.get('pagehide') ?? []) fn();
+      await new Promise(r => setTimeout(r, 20));
+      await store.flush();
+      const split3 = store.getRepeats().find(r => r.prev_repeat_id === split2.id);
+      assert.ok(split3, 'repeat extra pagehide flush splits cleanly with own_values');
+      assert.deepEqual(split3.own_values, { place: '한강 공원' });
+      assert.equal(split3.title, '반복 원래 제목 한글');
+      assert.equal(split3.memo, '반복 한글 메모');
     } finally {
       for (const c of cleanups) c();
       if (internals) internals.H = prevH;

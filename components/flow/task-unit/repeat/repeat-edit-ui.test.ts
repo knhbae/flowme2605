@@ -255,8 +255,8 @@ test('RepeatDetail(반복 자세히): 일반 자세히 통일 컴포넌트·칸 
     '없음',
     '>폴더<',
     '건강',
+    'data-v4-extra="장소"',
     '>장소<',
-    '반복 할 일은 아직 지원하지 않아요',
     '>하위 할 일<',
     '스트레칭 5분',
     '기록 남기기',
@@ -266,12 +266,13 @@ test('RepeatDetail(반복 자세히): 일반 자세히 통일 컴포넌트·칸 
     '비 오면 실내 자전거.',
     '>알림<',
     '켜짐',
-    '>비용<',
-    '>준비물<',
-    '>걸리는 시간<',
+    '+ 비용',
+    '+ 준비물',
+    '+ 걸리는 시간',
     '반복 그만두기',
     '반복 지우기',
   ].map(s => html.indexOf(s));
+  assert.ok(!html.includes('아직 지원하지 않아요'), 'unsupported note removed');
   assert.ok(fieldOrder.every(i => i >= 0), html);
   assert.deepEqual([...fieldOrder].sort((a, b) => a - b), fieldOrder, 'unified field order matches spec');
 });

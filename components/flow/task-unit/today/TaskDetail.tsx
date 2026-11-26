@@ -4,8 +4,8 @@
 //   1. Top: 체크 + 오늘 진행 기록 (on repeat: occurrence-scoped via occ.put, with "이번 회차" label)
 //   2. 제목 + 목표 / 기록 종류 (on repeat: forward-scoped via repeat.split)
 //   3. 언제: 날짜·시간 (+ on normal: 마감, 반복; on repeat: 반복 규칙, 끝)
-//   4. 어디: 폴더, 장소 (장소 is disabled on repeat — (b) needs server/DB change)
-//   5. 하위 할 일, 메모, 알림
+//   4. 어디: 폴더, 장소 (both normal and repeat via shared EXTRA_KEYS registry)
+//   5. 하위 할 일, 메모, 알림 (+ 비용 · 준비물 · 걸리는 시간 and any future EXTRA_KEYS)
 //   6. Bottom: 지우기 (on repeat: 반복 그만두기 · 반복 지우기)
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
 import { checkCommand } from '../../../../lib/flow/task-unit/actions/commands';
@@ -23,7 +23,8 @@ import type { TuRepeat, TuRepeatDraft, TuRepeatEnd, TuRepeatRule } from '../../.
 import type { TuJournalEntry, TuPlace, TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuTask } from '../../../../lib/flow/task-unit/model/types';
 import {
-  nextExtra, readExtra, TU_EXTRA_LABELS, TU_EXTRA_LIMIT, type TuExtraKey,
+  extraKeysBySection, extraLabel, extraLimit, nextExtra, nextExtraTexts, readExtra, readExtraTexts,
+  resolveRepeatExtras, TU_EXTRA_LIMIT, type TuExtraTextValues,
 } from '../../../../lib/flow/task-unit/model/task-extra';
 import { createFromLine, draftFromLine, getDraft, remainingEnd } from '../../../../lib/flow/task-unit/repeat/commands';
 import { intervalSchedule, nextOccurrence, occurrencesBetween, periodStartLabel, repeatUnit, ruleLabel } from '../../../../lib/flow/task-unit/repeat/engine';
@@ -68,7 +69,6 @@ type RepeatForwardSnapshot = {
   notifyOff: boolean;
 };
 
-const REPEAT_UNSUPPORTED_NOTE = '반복 할 일은 아직 지원하지 않아요';
 const weeks = ['첫째', '둘째', '셋째', '넷째', '다섯째', '마지막'];
 const frequencies = [['daily', '매일'], ['weekdays', '평일'], ['weekly', '매주'], ['monthly', '매달'], ['yearly', '매년']] as const;
 const EMPTY_RECORDS: ReturnType<TuStore['getDayRecords']> = [];
@@ -80,6 +80,7 @@ function flushStoreNow(store: TuStore) {
 }
 
 function normalizedRepeatDraftKey(draft: TuRepeatDraft): string {
+  const ownEntries = Object.entries(readExtraTexts(draft.own_values)).sort(([a], [b]) => a.localeCompare(b));
   return JSON.stringify({
     title: draft.title,
     rule: draft.rule,
@@ -91,6 +92,7 @@ function normalizedRepeatDraftKey(draft: TuRepeatDraft): string {
     notify_off: Boolean(draft.notify_off),
     checklist: draft.checklist ?? [],
     goal: draft.goal ?? null,
+    own_values: ownEntries,
   });
 }
 
@@ -123,11 +125,13 @@ function goalModeFromRepeat(goal: Goal | null | undefined): RecordMode {
 /** One extra value: shown as a row, edited in place; 0 ms on compositionend, debounced on plain typing, synchronously flushed on blur/Enter/pagehide/beforeunload (never mid-composition). */
 function ExtraRow({
   label, value, editing, setEditing, save, getBase, readOnly, detailRow, detailLabel, onFlushStore,
+  maxLength = TU_EXTRA_LIMIT, onComposingChange,
 }: {
   label: string; value: string | undefined; editing: boolean;
   setEditing: (on: boolean) => void; save: (text: string, base: number, flushStore?: boolean) => void;
   getBase: () => number; readOnly: boolean;
-  detailRow?: string; detailLabel?: string; onFlushStore?: () => void;
+  detailRow?: string; detailLabel?: string; onFlushStore?: () => void; maxLength?: number;
+  onComposingChange?: (composing: boolean) => void;
 }) {
   const baseRef = useRef(0);
   const cancelRef = useRef(false);
@@ -139,6 +143,8 @@ function ExtraRow({
   getBaseRef.current = getBase;
   const onFlushStoreRef = useRef(onFlushStore);
   onFlushStoreRef.current = onFlushStore;
+  const onComposingChangeRef = useRef(onComposingChange);
+  onComposingChangeRef.current = onComposingChange;
 
   const autosaveRef = useRef<DetailAutosave<string> | null>(null);
   if (!autosaveRef.current) {
@@ -162,6 +168,7 @@ function ExtraRow({
     });
     return () => {
       off();
+      onComposingChangeRef.current?.(false);
       if (cancelRef.current) autosave.cancel();
       else autosave.flush('hide');
     };
@@ -171,10 +178,10 @@ function ExtraRow({
     return (
       <label className={v4.drow + ' ' + v4.dedit} data-v4-detail-row={detailRow}>
         <span className={v4.dl} data-v4-detail-label={detailLabel}>{label}</span>
-        <input autoFocus defaultValue={value ?? ''} maxLength={TU_EXTRA_LIMIT} aria-label={label} enterKeyHint="done"
+        <input autoFocus defaultValue={value ?? ''} maxLength={maxLength} aria-label={label} enterKeyHint="done"
           onFocus={() => { if (!autosave.isDirty()) baseRef.current = getBaseRef.current(); }}
-          onCompositionStart={() => autosave.onCompositionStart()}
-          onCompositionEnd={e => autosave.onCompositionEnd(e.currentTarget.value)}
+          onCompositionStart={() => { onComposingChangeRef.current?.(true); autosave.onCompositionStart(); }}
+          onCompositionEnd={e => { onComposingChangeRef.current?.(false); autosave.onCompositionEnd(e.currentTarget.value); }}
           onChange={e => autosave.onInput(e.target.value, Boolean((e.nativeEvent as { isComposing?: boolean }).isComposing))}
           onKeyDown={e => {
             if (e.key === 'Enter' && !autosave.isComposing() && !e.nativeEvent.isComposing && e.keyCode !== 229) {
@@ -184,6 +191,7 @@ function ExtraRow({
             if (e.key === 'Escape') {
               e.preventDefault();
               cancelRef.current = true;
+              onComposingChangeRef.current?.(false);
               autosave.cancel();
               setEditing(false);
             }
@@ -285,7 +293,7 @@ export function TaskDetail(props: TaskDetailProps) {
   const [menu, setMenu] = useState(false);
   const [dueOpen, setDueOpen] = useState(false);
   const [repeatDraft, setRepeatDraft] = useState<TuRepeatDraft | null>(null);
-  const [editingExtra, setEditingExtra] = useState<TuExtraKey | null>(null);
+  const [editingExtra, setEditingExtra] = useState<string | null>(null);
   const [recordSheetOpen, setRecordSheetOpen] = useState(false);
   const [taskGoalDraftMode, setTaskGoalDraftMode] = useState<RecordMode | null>(null);
   const [error, setError] = useState('');
@@ -336,6 +344,12 @@ export function TaskDetail(props: TaskDetailProps) {
   const [items, setItems] = useState<{ id: string; title: string }[]>(initialDraft?.checklist ?? []);
   const [memo, setMemo] = useState(initialDraft?.memo ?? '');
   const [notifyOff, setNotifyOff] = useState(initialDraft?.notify_off ?? false);
+  const [repExtras, setRepExtras] = useState<TuExtraTextValues>(() =>
+    resolveRepeatExtras(initialDraft),
+  );
+  const repExtrasRef = useRef<TuExtraTextValues>(repExtras);
+  repExtrasRef.current = repExtras;
+  const extraComposingRef = useRef(false);
   const [openSec, setOpenSec] = useState<'when' | 'rule' | 'ends' | 'folder' | null>(null);
   const [confirmDanger, setConfirmDanger] = useState<'stop' | 'delete' | null>(null);
 
@@ -418,10 +432,11 @@ export function TaskDetail(props: TaskDetailProps) {
   const root = taskRow ? !taskRow.parent_id : true;
   const timed = taskRow ? !!taskRow.do_time && root : repeatUnit(rule) === 'day' && !!time;
   const taskFolder = taskRow ? folders.find(f => f.id === taskRow.folder_id && !f.deleted_at) : null;
-  const extra = taskRow ? readExtra(taskRow.own_values) : {};
-  const moreExtras: TuExtraKey[] = ['cost', 'supplies', 'duration'];
-  const shownExtra = taskRow ? moreExtras.filter(k => extra[k] || editingExtra === k) : [];
-  const chipExtra = taskRow ? moreExtras.filter(k => !shownExtra.includes(k)) : [];
+  const extra: TuExtraTextValues = isRepeat ? repExtras : (taskRow ? readExtraTexts(taskRow.own_values) : {});
+  const whereExtras = extraKeysBySection('where');
+  const moreExtras = extraKeysBySection('more');
+  const shownExtra = moreExtras.filter(k => extra[k] || editingExtra === k);
+  const chipExtra = moreExtras.filter(k => !shownExtra.includes(k));
   const normalRecordView: RecordView | null = taskRow ? taskView(taskRow, dayRecords, today) : null;
 
   // ---------- Repeat derived values ----------
@@ -497,7 +512,7 @@ export function TaskDetail(props: TaskDetailProps) {
     saveTaskOp({ kind: 'task.set', group: 'due', id: taskId, opId: newOpId(), at: Date.now(), base: now.seq, value: { due_date } });
   };
 
-  const setExtra = (key: TuExtraKey, text: string, base?: number, flushStore = false) => {
+  const setExtra = (key: string, text: string, base?: number, flushStore = false) => {
     const now = store.getTask(taskId);
     if (!now || store.readOnly) return;
     const next = nextExtra(now.own_values, key, text);
@@ -507,6 +522,18 @@ export function TaskDetail(props: TaskDetailProps) {
       flushStore,
       true,
     );
+  };
+
+  const setRepeatExtra = (key: string, text: string, flushStore = false) => {
+    if (repeatDisabled) return;
+    const next = nextExtraTexts(repExtrasRef.current, key, text);
+    if (JSON.stringify(next) === JSON.stringify(repExtrasRef.current)) {
+      if (flushStore) flushStoreNow(store);
+      return;
+    }
+    repExtrasRef.current = next;
+    setRepExtras(next);
+    void commitRepeatForward({ closeAfter: false, silentValidation: true, flushStore });
   };
 
   const setNotify = (notify_off: boolean) => {
@@ -744,6 +771,8 @@ export function TaskDetail(props: TaskDetailProps) {
 
     const resolvedGoal: Goal | null =
       snap.repGoalMode === 'pct' ? { target: 100, unit: '%' } : snap.repGoalMode === 'goal' ? snap.repGoal : null;
+    const cleanExtras = readExtraTexts(repExtrasRef.current);
+    const hadTemplateExtras = Object.keys(readExtraTexts(targetSeries.own_values)).length > 0;
 
     const nextDraft: TuRepeatDraft = {
       title: cleanTitle,
@@ -756,6 +785,7 @@ export function TaskDetail(props: TaskDetailProps) {
       notify_off: snap.notifyOff,
       checklist: snap.items.map(item => ({ ...item, title: item.title.replace(/[\r\n]+/g, ' ').trim() })).filter(item => item.title),
       ...(resolvedGoal ? { goal: resolvedGoal } : {}),
+      ...(Object.keys(cleanExtras).length || hadTemplateExtras ? { own_values: cleanExtras } : {}),
     };
 
     const sig = normalizedRepeatDraftKey(nextDraft);
@@ -810,7 +840,7 @@ export function TaskDetail(props: TaskDetailProps) {
         if (closeAfter) setBusy(false);
       } finally {
         savingRepeatPromiseRef.current = null;
-        if (repeatResaveRef.current && !closeAfter && !repeatAutosave.isComposing()) {
+        if (repeatResaveRef.current && !closeAfter && !repeatAutosave.isComposing() && !extraComposingRef.current) {
           const next = repeatResaveRef.current;
           repeatResaveRef.current = null;
           void commitRepeatForward({ closeAfter: false, silentValidation: true, flushStore: next.flushStore });
@@ -825,7 +855,7 @@ export function TaskDetail(props: TaskDetailProps) {
 
   async function saveRepeat(e?: FormEvent) {
     e?.preventDefault();
-    if (repeatAutosave.isComposing()) return;
+    if (repeatAutosave.isComposing() || extraComposingRef.current) return;
     repeatAutosave.cancel();
     await commitRepeatForward({ closeAfter: true, silentValidation: false, flushStore: false });
   }
@@ -1161,11 +1191,23 @@ export function TaskDetail(props: TaskDetailProps) {
                 </div>
               </div>
             )}
-            {/* (b) 장소 on repeat requires server/DB change (no place/own_values column on tu_repeats_v1). Disabled with note. */}
-            <div className={v4.drow + ' ' + v4.drowDisabled} data-v4-detail-row="place" data-v4-unsupported="place" aria-disabled="true">
-              <span className={v4.dl} data-v4-detail-label="장소">장소</span>
-              <span className={v4.dval + ' ' + v4.dmute}>{REPEAT_UNSUPPORTED_NOTE}</span>
-            </div>
+            {whereExtras.map(key => (
+              <ExtraRow
+                key={key}
+                label={extraLabel(key)}
+                value={extra[key]}
+                editing={editingExtra === key}
+                readOnly={repeatDisabled}
+                maxLength={extraLimit(key)}
+                setEditing={on => setEditingExtra(on ? key : null)}
+                save={(text, _base, flush) => setRepeatExtra(key, text, flush)}
+                getBase={() => openedRef.current?.baseSeq ?? series!.seq}
+                detailRow={key}
+                detailLabel={extraLabel(key)}
+                onFlushStore={() => flushStoreNow(store)}
+                onComposingChange={c => { extraComposingRef.current = c; }}
+              />
+            ))}
           </>
         ) : (
           <>
@@ -1174,10 +1216,22 @@ export function TaskDetail(props: TaskDetailProps) {
               <span className={v4.dval + (taskFolder ? '' : ' ' + v4.dmute)}>{taskFolder?.title ?? '폴더 없음'}</span>
               <span aria-hidden="true">›</span>
             </button>
-            <ExtraRow label={TU_EXTRA_LABELS.place} value={extra.place} editing={editingExtra === 'place'} readOnly={store.readOnly}
-              setEditing={on => setEditingExtra(on ? 'place' : null)} save={(text, base, flush) => setExtra('place', text, base, flush)}
-              getBase={() => store.getTask(taskId)?.seq ?? taskRow!.seq} detailRow="place" detailLabel="장소"
-              onFlushStore={() => flushStoreNow(store)} />
+            {whereExtras.map(key => (
+              <ExtraRow
+                key={key}
+                label={extraLabel(key)}
+                value={extra[key]}
+                editing={editingExtra === key}
+                readOnly={store.readOnly}
+                maxLength={extraLimit(key)}
+                setEditing={on => setEditingExtra(on ? key : null)}
+                save={(text, base, flush) => setExtra(key, text, base, flush)}
+                getBase={() => store.getTask(taskId)?.seq ?? taskRow!.seq}
+                detailRow={key}
+                detailLabel={extraLabel(key)}
+                onFlushStore={() => flushStoreNow(store)}
+              />
+            ))}
           </>
         )}
       </div>
@@ -1289,34 +1343,32 @@ export function TaskDetail(props: TaskDetailProps) {
         )}
       </div>
 
-      {/* Extra fields (비용 · 준비물 · 걸리는 시간): disabled with note on repeat until DB change enables them */}
-      {isRepeat ? (
+      {/* Shared extra fields (비용 · 준비물 · 걸리는 시간 + future EXTRA_KEYS) for both normal and repeat */}
+      {shownExtra.length > 0 && (
         <div className={v4.dsec} data-v4-dsec="extra">
-          {moreExtras.map(key => (
-            <div key={key} className={v4.drow + ' ' + v4.drowDisabled} data-v4-detail-row={key} data-v4-unsupported={key} aria-disabled="true">
-              <span className={v4.dl} data-v4-detail-label={TU_EXTRA_LABELS[key]}>{TU_EXTRA_LABELS[key]}</span>
-              <span className={v4.dval + ' ' + v4.dmute}>{REPEAT_UNSUPPORTED_NOTE}</span>
-            </div>
+          {shownExtra.map(key => (
+            <ExtraRow
+              key={key}
+              label={extraLabel(key)}
+              value={extra[key]}
+              editing={editingExtra === key}
+              readOnly={isRepeat ? repeatDisabled : store.readOnly}
+              maxLength={extraLimit(key)}
+              setEditing={on => setEditingExtra(on ? key : null)}
+              save={(text, base, flush) => (isRepeat ? setRepeatExtra(key, text, flush) : setExtra(key, text, base, flush))}
+              getBase={() => (isRepeat ? (openedRef.current?.baseSeq ?? series!.seq) : (store.getTask(taskId)?.seq ?? taskRow!.seq))}
+              detailRow={key}
+              detailLabel={extraLabel(key)}
+              onFlushStore={() => flushStoreNow(store)}
+              onComposingChange={isRepeat ? (c => { extraComposingRef.current = c; }) : undefined}
+            />
           ))}
         </div>
-      ) : (
-        <>
-          {shownExtra.length > 0 && (
-            <div className={v4.dsec} data-v4-dsec="extra">
-              {shownExtra.map(key => (
-                <ExtraRow key={key} label={TU_EXTRA_LABELS[key]} value={extra[key]} editing={editingExtra === key} readOnly={store.readOnly}
-                  setEditing={on => setEditingExtra(on ? key : null)} save={(text, base, flush) => setExtra(key, text, base, flush)}
-                  getBase={() => store.getTask(taskId)?.seq ?? taskRow!.seq} detailRow={key} detailLabel={TU_EXTRA_LABELS[key]}
-                  onFlushStore={() => flushStoreNow(store)} />
-              ))}
-            </div>
-          )}
-          {chipExtra.length > 0 && !store.readOnly && (
-            <div className={v4.addf} data-v4-addf="">
-              {chipExtra.map(key => <button type="button" key={key} onClick={() => setEditingExtra(key)}>+ {TU_EXTRA_LABELS[key]}</button>)}
-            </div>
-          )}
-        </>
+      )}
+      {chipExtra.length > 0 && !(isRepeat ? repeatDisabled : store.readOnly) && (
+        <div className={v4.addf} data-v4-addf="">
+          {chipExtra.map(key => <button type="button" key={key} onClick={() => setEditingExtra(key)}>+ {extraLabel(key)}</button>)}
+        </div>
       )}
 
       {error && <p role="alert" className={v4.derr}>{error}</p>}
