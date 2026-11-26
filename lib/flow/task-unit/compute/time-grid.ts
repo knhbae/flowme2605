@@ -12,11 +12,16 @@ export type PcPanelPref = { view: PcSideView; folded: boolean };
 export const GRID_START_HOUR = 0;
 export const GRID_END_HOUR = 24;
 export const STEP_MINUTES = 30;
+export const RESIZE_STEP_MINUTES = 15;
+export const MIN_DURATION_MINUTES = 15;
+export const RESIZE_HANDLE_HEIGHT_PX = 8;
 export const DEFAULT_BLOCK_MINUTES = 30;
 export const DEFAULT_HOUR_PX = 60;
 export const DEFAULT_SCROLL_HOUR = 8;
 export const DURATION_CHIPS = ['30분', '1시간', '2시간'] as const;
 export type DurationChip = (typeof DURATION_CHIPS)[number];
+export const RECENT_DURATIONS_STORAGE_KEY = 'flowme:v4:recent-durations:v1';
+export const RECENT_DURATIONS_LIMIT = 20;
 export const PC_PANEL_STORAGE_KEY = 'flowme:v4:pc-time-panel:v1';
 export const DEFAULT_PC_PANEL_PREF: PcPanelPref = { view: '3day', folded: false };
 export const REPEAT_DRAG_TIP = '↻ 반복은 날짜별 목록에서 옮겨요';
@@ -262,4 +267,162 @@ export function isEditableEventTarget(target: EventTarget | null): boolean {
   if (target.closest('input, textarea, select, [contenteditable="true"], [contenteditable=""]')) return true;
   if (target instanceof HTMLElement && target.isContentEditable) return true;
   return false;
+}
+
+/** Normalizes a duration text or positive minute count into canonical Korean label ("45분", "1시간 30분"). */
+export function normalizeDurationLabel(value: string | number | null | undefined): string | null {
+  if (typeof value === 'number') {
+    const mins = Math.round(value);
+    return Number.isFinite(mins) && mins > 0 ? formatDurationMinutes(mins) : null;
+  }
+  const mins = parseDurationMinutes(value);
+  return mins !== null ? formatDurationMinutes(mins) : null;
+}
+
+/** Reads this device's last 20 duration picks from localStorage safely. */
+export function readRecentDurationHistory(storage: Pick<Storage, 'getItem'> | undefined): string[] {
+  try {
+    const raw = storage?.getItem(RECENT_DURATIONS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    const out: string[] = [];
+    for (const item of parsed) {
+      if (typeof item !== 'string' && typeof item !== 'number') continue;
+      const label = normalizeDurationLabel(item);
+      if (label) out.push(label);
+    }
+    return out.slice(-RECENT_DURATIONS_LIMIT);
+  } catch {
+    return [];
+  }
+}
+
+/** Appends one duration pick (kept to last 20) and saves to localStorage inside try/catch. */
+export function recordRecentDuration(
+  storage: Pick<Storage, 'getItem' | 'setItem'> | undefined,
+  value: string | number,
+  currentHistory?: readonly string[],
+): string[] {
+  const base = currentHistory ? [...currentHistory].slice(-RECENT_DURATIONS_LIMIT) : readRecentDurationHistory(storage);
+  const label = normalizeDurationLabel(value);
+  if (!label) return base;
+  const next = [...base, label].slice(-RECENT_DURATIONS_LIMIT);
+  try {
+    storage?.setItem(RECENT_DURATIONS_STORAGE_KEY, JSON.stringify(next));
+  } catch {
+    /* Private mode or full storage keeps in-memory history only. */
+  }
+  return next;
+}
+
+/**
+ * Returns the 3 most-used durations from the last 20 picks (tie-breaking by recency, then shorter duration),
+ * filling remaining slots from the defaults (30분, 1시간, 2시간).
+ */
+export function recentDurationChips(history: readonly string[]): [string, string, string] {
+  const recent = history.slice(-RECENT_DURATIONS_LIMIT);
+  const stats = new Map<string, { count: number; lastIndex: number; minutes: number }>();
+  recent.forEach((raw, idx) => {
+    const mins = parseDurationMinutes(raw);
+    if (mins === null) return;
+    const label = formatDurationMinutes(mins);
+    const prev = stats.get(label);
+    if (prev) {
+      prev.count += 1;
+      prev.lastIndex = idx;
+    } else {
+      stats.set(label, { count: 1, lastIndex: idx, minutes: mins });
+    }
+  });
+  const ranked = [...stats.entries()]
+    .sort((a, b) => b[1].count - a[1].count || b[1].lastIndex - a[1].lastIndex || a[1].minutes - b[1].minutes)
+    .map(([label]) => label);
+  const out: string[] = ranked.slice(0, 3);
+  for (const fallback of DURATION_CHIPS) {
+    if (out.length >= 3) break;
+    if (!out.includes(fallback)) out.push(fallback);
+  }
+  return [out[0], out[1], out[2]];
+}
+
+/** Steps a duration in 15-minute increments, enforcing min 15 min and optional 24:00 limit from `startMin`. */
+export function stepDurationMinutes(
+  currentMinutes: number,
+  deltaSteps: number,
+  startMin?: number | null,
+  step = RESIZE_STEP_MINUTES,
+  min = MIN_DURATION_MINUTES,
+): number {
+  const maxAvailable = startMin != null && Number.isFinite(startMin)
+    ? Math.max(min, Math.floor((DAY_MINUTES - startMin) / step) * step)
+    : DAY_MINUTES;
+  let next = Number.isFinite(currentMinutes) ? currentMinutes : DEFAULT_BLOCK_MINUTES;
+  if (deltaSteps > 0) {
+    const rem = next % step;
+    next = rem === 0 ? next + deltaSteps * step : next + (step - rem) + (deltaSteps - 1) * step;
+  } else if (deltaSteps < 0) {
+    const rem = next % step;
+    next = rem === 0 ? next + deltaSteps * step : next - rem + (deltaSteps + 1) * step;
+  }
+  return Math.max(min, Math.min(maxAvailable, Math.round(next)));
+}
+
+export type CustomDurationParseResult =
+  | { ok: true; minutes: number; label: string }
+  | { ok: false; reason: 'invalid' | 'midnight' };
+
+/** Parses custom duration text ("45분", "1시간 30분", "90분") with the existing parser and optional 24:00 check. */
+export function parseCustomDurationInput(text: string, startMin?: number | null): CustomDurationParseResult {
+  const mins = parseDurationMinutes(text);
+  if (mins === null) return { ok: false, reason: 'invalid' };
+  if (startMin != null && Number.isFinite(startMin) && startMin + mins > DAY_MINUTES) {
+    return { ok: false, reason: 'midnight' };
+  }
+  return { ok: true, minutes: mins, label: formatDurationMinutes(mins) };
+}
+
+/** Snaps a dragged resize duration to 15-minute steps, minimum 15 min, never ending past 24:00. */
+export function snapResizeDurationMinutes(
+  startMin: number,
+  rawDurationMin: number,
+  step = RESIZE_STEP_MINUTES,
+  min = MIN_DURATION_MINUTES,
+): number | null {
+  if (!Number.isFinite(startMin) || !Number.isFinite(rawDurationMin)) return null;
+  const maxAvailable = DAY_MINUTES - startMin;
+  if (maxAvailable < min) return null;
+  const maxSnapped = Math.floor(maxAvailable / step) * step;
+  if (maxSnapped < min) return null;
+  const snapped = Math.round(rawDurationMin / step) * step;
+  return Math.max(min, Math.min(maxSnapped, snapped));
+}
+
+/** Converts a vertical drag delta (px) on the bottom resize handle into a snapped resize duration in minutes. */
+export function pxDeltaToResizeMinutes(
+  startMin: number,
+  initialDurationMin: number,
+  deltaY: number,
+  hourPx = DEFAULT_HOUR_PX,
+): number | null {
+  if (!Number.isFinite(deltaY) || !Number.isFinite(hourPx) || hourPx <= 0) return null;
+  const raw = initialDurationMin + (deltaY / hourPx) * 60;
+  return snapResizeDurationMinutes(startMin, raw);
+}
+
+/** Only regular (non-repeat, non-imported-Flow) tasks are draggable/resizable on the PC time grid. */
+export function isBlockResizable(
+  item: { kind: 'task' | 'repeat'; task?: Pick<TuTask, 'origin'> | null },
+  readOnly = false,
+): boolean {
+  return !readOnly && item.kind === 'task' && !isImportedFlowTask(item.task);
+}
+
+/** Classifies a pointerdown target inside a grid block: only the bottom handle starts a resize, never a move. */
+export function classifyBlockPointerTarget(
+  target: EventTarget | { closest?: (selector: string) => unknown } | null | undefined,
+): 'resize' | 'move' {
+  if (!target || typeof target !== 'object') return 'move';
+  const maybe = target as { closest?: (selector: string) => unknown };
+  return typeof maybe.closest === 'function' && maybe.closest('[data-v4-resize-handle]') ? 'resize' : 'move';
 }

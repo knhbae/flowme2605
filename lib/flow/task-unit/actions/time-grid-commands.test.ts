@@ -8,7 +8,7 @@ import { newBatchId, newCmdId, newFolderId, newOpId, newTaskId } from '../model/
 import type { TuPutRow } from '../model/ops';
 import { readExtra, nextExtra } from '../model/task-extra';
 import { transferTasks } from './commands';
-import { buildDurationChipOp, buildTimeGridDrop, patchDropBase } from './time-grid-commands';
+import { buildDurationChipOp, buildDurationResizeOp, buildTimeGridDrop, patchDropBase } from './time-grid-commands';
 import { FLOW_DRAG_TIP, isImportedFlowTask, REPEAT_DRAG_TIP } from '../compute/time-grid';
 
 const today = '2026-11-25';
@@ -820,4 +820,107 @@ test('P1-3 regression (Codex A/B duration chip vs place): unsynced chip keeps B 
     a.close();
     b.close();
   }
+});
+
+test('B4. drag resize & custom duration send base, protect concurrent changes (kept-other), undo cleanly, refuse Flow, and keep time goal intact', async () => {
+  await fixture(async (s, server) => {
+    // 1. Regular task resized to 75 min ("1시간 15분"): saves duration, keeps place, sends base, undoes cleanly.
+    const id = newTaskId();
+    await s.putTask(id, row('설계 회의', 'A', { do_time: '10:00' }));
+    await s.flush();
+    await s.commitOps([{
+      kind: 'task.set', group: 'extra', id, opId: newOpId(), at: clock, base: s.getTask(id)!.seq,
+      value: { own_values: { place: '회의실 A', duration: '30분' } },
+    }]);
+    await s.flush();
+    const seen = s.getTask(id)!;
+
+    const resized = buildDurationResizeOp(seen, 75, seen.seq, '30분');
+    assert.equal(resized.ok, true);
+    if (!resized.ok) return;
+    assert.equal(resized.label, '1시간 15분');
+    assert.equal(resized.ops[0].kind, 'task.set');
+    if (resized.ops[0].kind === 'task.set') {
+      assert.equal(resized.ops[0].base, seen.seq, 'sends observed base seq');
+    }
+    await s.commitOps(resized.ops);
+    await s.flush();
+    assert.deepEqual(readExtra(s.getTask(id)?.own_values), { place: '회의실 A', duration: '1시간 15분' });
+
+    // Undo restores "30분" while keeping place intact.
+    await s.undo({ firstOpId: resized.ops[0].opId });
+    await s.flush();
+    assert.deepEqual(readExtra(s.getTask(id)?.own_values), { place: '회의실 A', duration: '30분' });
+
+    // 2. Stale resize base never overwrites another device's newer extra edit (kept-other).
+    const staleBase = s.getTask(id)!.seq;
+    const remoteRes = server.handle(owner, {
+      kind: 'apply',
+      batch: {
+        schema: 'flowme-tu-batch/1',
+        epoch: 1,
+        cursor: staleBase,
+        deviceId: 'device-00000000-0000-4000-8000-0000000000cc',
+        batchId: newBatchId(),
+        commands: [{
+          cmdId: newCmdId(),
+          ops: [{
+            kind: 'task.set', group: 'extra', id, opId: newOpId(), at: clock + 5000, base: staleBase,
+            value: { own_values: { place: '회의실 A', duration: '2시간' } },
+          }],
+        }],
+      },
+    } as never);
+    assert.equal(remoteRes.ok, true);
+
+    const staleResize = buildDurationResizeOp(s.getTask(id), 45, staleBase);
+    assert.equal(staleResize.ok, true);
+    if (!staleResize.ok) return;
+    const staleApply = server.handle(owner, {
+      kind: 'apply',
+      batch: {
+        schema: 'flowme-tu-batch/1',
+        epoch: 1,
+        cursor: staleBase,
+        deviceId: s.deviceId,
+        batchId: newBatchId(),
+        commands: [{ cmdId: newCmdId(), ops: [{ ...staleResize.ops[0], at: clock - 1000 }] }],
+      },
+    } as never) as { ok: boolean; value?: { results: { result: string }[] } };
+    assert.equal(staleApply.ok, true);
+    assert.equal(staleApply.value?.results[0].result, 'kept-other');
+    assert.deepEqual(readExtra(server.inspectBackup(owner).rows.tasks.find(t => t.id === id)!.own_values), { place: '회의실 A', duration: '2시간' });
+
+    // 3. Task with a time goal: resize updates duration ONLY and does NOT touch goal; undo restores cleanly.
+    const goalId = newTaskId();
+    await s.putTask(goalId, row('독서', 'B', { do_time: '20:00' }));
+    await s.flush();
+    await s.commitOps([{
+      kind: 'task.set', group: 'extra', id: goalId, opId: newOpId(), at: clock, base: s.getTask(goalId)!.seq,
+      value: { own_values: { goal: { target: 40, unit: '분' } } },
+    }]);
+    await s.flush();
+    const goalTask = s.getTask(goalId)!;
+    const goalResize = buildDurationResizeOp(goalTask, 90, goalTask.seq, null);
+    assert.equal(goalResize.ok, true);
+    if (!goalResize.ok) return;
+    await s.commitOps(goalResize.ops);
+    await s.flush();
+    assert.deepEqual(readExtra(s.getTask(goalId)?.own_values), { goal: { target: 40, unit: '분' }, duration: '1시간 30분' });
+
+    await s.undo({ firstOpId: goalResize.ops[0].opId });
+    await s.flush();
+    assert.deepEqual(readExtra(s.getTask(goalId)?.own_values), { goal: { target: 40, unit: '분' } });
+
+    // 4. Bounds (< 15 min or past 24:00) and imported Flow tasks are refused.
+    assert.deepEqual(buildDurationResizeOp(s.getTask(id), 10), { ok: false, reason: 'bounds' });
+    const lateId = newTaskId();
+    await s.putTask(lateId, row('늦은 일', 'C', { do_time: '23:30' }));
+    await s.flush();
+    assert.deepEqual(buildDurationResizeOp(s.getTask(lateId), 45), { ok: false, reason: 'bounds' });
+    assert.equal(buildDurationResizeOp(s.getTask(lateId), 30).ok, true);
+
+    const flowTask = { ...s.getTask(id)!, origin: { import_id: 'imp-1', step_id: 's1', offset: 0 } };
+    assert.deepEqual(buildDurationResizeOp(flowTask, 60), { ok: false, reason: 'flow' });
+  });
 });

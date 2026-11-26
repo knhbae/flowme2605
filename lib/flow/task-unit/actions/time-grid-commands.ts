@@ -3,7 +3,8 @@
 import { localToday } from '../compute/dates';
 import { euroRo, monthDay } from '../compute/today-d4';
 import {
-  blockDurationMinutes, exceedsMidnight, FLOW_DRAG_TIP, isImportedFlowTask, parseTimeMinutes, readTaskDuration, REPEAT_DRAG_TIP,
+  blockDurationMinutes, DAY_MINUTES, exceedsMidnight, FLOW_DRAG_TIP, formatDurationMinutes, isImportedFlowTask,
+  MIN_DURATION_MINUTES, parseTimeMinutes, readTaskDuration, REPEAT_DRAG_TIP,
 } from '../compute/time-grid';
 import { newOpId } from '../model/ids';
 import type { TuOp } from '../model/ops';
@@ -29,6 +30,10 @@ export type TimeGridDropResult =
 export type DurationChipResult =
   | { ok: true; ops: TuOp[]; notice: string }
   | { ok: false; reason: 'missing' | 'goal' | 'noop' };
+
+export type DurationResizeResult =
+  | { ok: true; ops: TuOp[]; notice: string; label: string }
+  | { ok: false; reason: 'missing' | 'flow' | 'bounds' | 'noop' };
 
 function normalizeHM(time: string | null | undefined): string | null {
   if (!time) return null;
@@ -206,5 +211,50 @@ export function buildDurationChipOp(
     ok: true,
     ops,
     notice: `${title} 걸리는 시간을 ${clean}${euroRo(clean)} 정했어요`,
+  };
+}
+
+/**
+ * Builds the `task.set` (group: 'extra') op for resizing a grid block's bottom edge on PC.
+ * - Refuses imported Flow steps (non-resizable) and out-of-bounds durations (< 15 min or ending past 24:00).
+ * - Updates ONLY `own_values.duration`, keeping `own_values.goal` and all other extra keys untouched.
+ * - Sends `base` with the exact same stale-guard rule as duration chips.
+ */
+export function buildDurationResizeOp(
+  task: TuTask | undefined,
+  minutes: number,
+  baseSeq?: number,
+  baseDuration?: string | null,
+): DurationResizeResult {
+  if (!task || task.deleted_at) return { ok: false, reason: 'missing' };
+  if (isImportedFlowTask(task)) return { ok: false, reason: 'flow' };
+  const mins = Math.round(minutes);
+  if (!Number.isFinite(mins) || mins < MIN_DURATION_MINUTES) return { ok: false, reason: 'bounds' };
+  const startMin = parseTimeMinutes(task.do_time);
+  if (startMin !== null && startMin + mins > DAY_MINUTES) return { ok: false, reason: 'bounds' };
+
+  const label = formatDurationMinutes(mins);
+  const currentDuration = readExtra(task.own_values).duration ?? null;
+  if (currentDuration === label) return { ok: false, reason: 'noop' };
+
+  const next = nextExtra(task.own_values, 'duration', label);
+  const effectiveBase = baseSeq === undefined
+    ? task.seq
+    : (baseDuration !== undefined && currentDuration === baseDuration ? task.seq : baseSeq);
+  const ops = checkCommand([{
+    kind: 'task.set',
+    group: 'extra',
+    id: task.id,
+    opId: newOpId(),
+    at: Date.now(),
+    base: effectiveBase,
+    value: { own_values: next },
+  }]);
+  const title = task.title.trim() || '할 일';
+  return {
+    ok: true,
+    ops,
+    label,
+    notice: `${title} 걸리는 시간을 ${label}${euroRo(label)} 정했어요`,
   };
 }

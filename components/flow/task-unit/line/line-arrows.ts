@@ -35,7 +35,7 @@ const STYLE = ['font-family', 'font-size', 'font-weight', 'font-style', 'font-st
   'font-feature-settings', 'letter-spacing', 'word-spacing', 'line-height', 'text-indent', 'text-transform', 'tab-size',
   'overflow-wrap', 'word-break', 'padding-top', 'padding-right', 'padding-bottom', 'padding-left'];
 /** Each caret position 0..n of the field, measured on a hidden copy with the same text layout (one span per character). */
-function spotsOf(el: HTMLTextAreaElement): Spot[] {
+export function spotsOf(el: HTMLTextAreaElement): Spot[] {
   const css = getComputedStyle(el), copy = document.createElement('div'), s = copy.style;
   for (const p of STYLE) s.setProperty(p, css.getPropertyValue(p));
   Object.assign(s, { position: 'absolute', visibility: 'hidden', left: '-99999px', top: '0', margin: '0', border: '0',

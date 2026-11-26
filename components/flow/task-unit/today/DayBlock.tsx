@@ -29,7 +29,9 @@ export type BlockOptions = {
     /** D (11/23), the today list only: done lines leave after the settle wait unless 끝낸 일 보기 is on (no "끝낸 일 N개" row). */
     hideDone?:boolean;
     /** 원하는 줄에 쓰기: the folder whose write line is open (shown even with nothing in it yet, as it will show once saved). */
-    writeFolder?:string|null};
+    writeFolder?:string|null;
+    /** Optional keyboard-nav attributes applied to the block header button (period write rows). */
+    nav?:{stop:string;id:string;target?:string;collapsible?:string;section?:boolean}};
   /** calendar-v1 K2: a past day's write line makes its task done on that day (as the past view's list does). */
   createDone?:string;
 };
@@ -152,7 +154,7 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
   const headAttrs={'data-tu-place':'','data-tu-unit':unit,'data-tu-date':date??'','data-tu-folder-id':scope??undefined,
     'aria-current':unit==='day' && date === today ? 'date' as const : undefined};
   return <section className={styles.day+(v4?.sectionClass?' '+v4.sectionClass:'')} data-tu-day={unit==='day' ? date : unit==='none'?'none':undefined} data-tu-block={unit} data-v4-settling={settleOn&&settleNow.size?settleNow.size:undefined} aria-label={dayName}>
-    {!flat && (v4?(v4.hideHead?null:<h2 {...headAttrs} className={v4.headClass}><button type="button" aria-label={dayName+' 할 일 쓰기'} onClick={v4.onHead}>{v4.head}</button></h2>):
+    {!flat && (v4?(v4.hideHead?null:<h2 {...headAttrs} className={v4.headClass}><button type="button" aria-label={dayName+' 할 일 쓰기'} data-v4-nav-stop={v4.nav?.stop} data-v4-nav-id={v4.nav?.id} data-v4-nav-target={v4.nav?.target} data-v4-nav-collapsible={v4.nav?.collapsible} data-v4-nav-section={v4.nav?.section?'true':undefined} onClick={v4.onHead}>{v4.head}</button></h2>):
       <h2 {...headAttrs}>{unit==='day' && date===today && !heading?'오늘 · ':''}{dayName}</h2>)}
     {before}{group(folded?folded.unfiled.open:block.unfiled, scope, tail?<>{groups}{tail}</>:groups)}
     {children}

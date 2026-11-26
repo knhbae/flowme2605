@@ -375,6 +375,9 @@
   border-inline-start-color: var(--tg-repb);
   cursor: pointer;
 }
+.blockFlow {
+  cursor: pointer;
+}
 .blockDone {
   opacity: .55;
 }
@@ -384,10 +387,43 @@
 .blockDragging {
   opacity: .35;
 }
+.blockResizing {
+  outline: 2px solid var(--v4-acc, #0f766e);
+  outline-offset: -1px;
+  z-index: 4;
+}
 .blockSelected {
   outline: 2px solid var(--v4-acc, #0f766e);
   outline-offset: -1px;
   z-index: 3;
+}
+.resizeHandle {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 8px;
+  cursor: ns-resize;
+  touch-action: none;
+  opacity: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  transition: opacity .12s;
+  z-index: 2;
+}
+.resizeHandle::after {
+  content: "";
+  width: 24px;
+  height: 3px;
+  border-radius: 2px;
+  background: var(--tg-blkb);
+  opacity: .6;
+}
+.block:hover .resizeHandle,
+.block:focus-within .resizeHandle,
+.blockResizing .resizeHandle {
+  opacity: 1;
 }
 .blockGhost {
   position: absolute;
@@ -451,7 +487,7 @@
 .pop {
   position: absolute;
   z-index: 6;
-  width: 244px;
+  width: 276px;
   max-width: calc(100% - 16px);
   padding: 10px 12px;
   border-radius: 12px;
@@ -504,6 +540,89 @@
 .chips > button[aria-pressed="true"] {
   background: var(--v4-acc, #0f766e);
   color: var(--v4-onacc, #fff);
+}
+.chips > button.chipCustom {
+  flex: 0 0 auto;
+  padding: 0 8px;
+  border-color: var(--v4-line, #eceeed);
+  background: var(--v4-field, #f1f4f3);
+  color: var(--v4-ink, #131716);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+.chips > button.chipCustom[aria-expanded="true"] {
+  border-color: var(--v4-acc, #0f766e);
+  background: var(--v4-accbg, #e1f2ee);
+  color: var(--v4-accd, #0a5a53);
+}
+.customBox {
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--v4-line, #eceeed);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.stepper {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.stepper > button {
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 9px;
+  border: 1px solid var(--v4-line, #eceeed);
+  background: var(--v4-field, #f1f4f3);
+  color: var(--v4-ink, #131716);
+  font: inherit;
+  font-size: 17px;
+  font-weight: 700;
+}
+.stepper > button:disabled {
+  opacity: .4;
+}
+.stepperVal {
+  flex: 1;
+  text-align: center;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--v4-ink, #131716);
+  font-variant-numeric: tabular-nums;
+}
+.customForm {
+  display: flex;
+  gap: 6px;
+}
+.customInput {
+  flex: 1;
+  min-width: 0;
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--v4-line, #eceeed);
+  border-radius: 9px;
+  background: var(--v4-field, #f1f4f3);
+  color: var(--v4-ink, #131716);
+  font: inherit;
+  font-size: 13px;
+}
+.customSave {
+  flex: none;
+  min-width: 52px;
+  height: 36px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 9px;
+  background: var(--v4-acc, #0f766e);
+  color: var(--v4-onacc, #fff);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 700;
+}
+.customErr {
+  font-size: 11.5px;
+  color: var(--tg-now);
 }
 
 .tipb {

@@ -11,6 +11,11 @@ import {
   phoneDateHeadLabel, planV4Rows, readOpenBuckets, readRepeatHintState, recordRepeatHintSeen, shouldShowRepeatHint,
   writeOpenBuckets, type V4Bucket, type V4Row,
 } from '../../../../lib/flow/task-unit/compute/today-v4';
+import {
+  bucketEmptyNavHint, decideNavKey, emptyDayNavHint, FOLDED_ROW_HINT, isNavComposing, nextStopIndex, periodNavHint,
+  sectionJumpIndex, TODAY_SPACER_HINT, type NavStop, type NavStopKind,
+} from '../../../../lib/flow/task-unit/compute/keyboard-nav';
+import { landing, onEdge, spotsOf } from '../line/line-arrows';
 import { repeatOnDList, tomorrowBar } from '../../../../lib/flow/task-unit/compute/today-d4';
 import d4 from './TodayD4.module.css';
 import type { TuOccurrence, TuRepeat } from '../../../../lib/flow/task-unit/model/stage3';
@@ -84,6 +89,8 @@ type Props = {
   initialTempKey?: string | null;
   /** Initial expanded empty-day dates for tests (phone B folding; resets on tab leave). */
   initialExpandedEmpty?: readonly string[];
+  /** Initial expanded empty multi-month bucket groups for tests (resets on tab leave). */
+  initialExpandedBucketGroups?: readonly (readonly string[])[];
   /** Initial chosen date being written (sim finding 8) for tests. */
   initialChosenDay?: string | null;
   /** Optional storage override for repeat-notice dismissal tests. */
@@ -174,7 +181,7 @@ export function V4Days({
   today, start: requestedStart, end: requestedEnd, repeatEnd, blocks, render, repeats, occurrences, paused, memoDays,
   remainingToday, dayOptions, pinned, control, due, temp, dropTemp, openDay,
   phone = true, viewDay, topBucket, headHost, onJumpPast, onOpenPast, onJumpToday,
-  initialOpenBuckets, initialCalSheet = null, initialTempKey = null, initialExpandedEmpty, initialChosenDay = null,
+  initialOpenBuckets, initialCalSheet = null, initialTempKey = null, initialExpandedEmpty, initialExpandedBucketGroups, initialChosenDay = null,
   repeatHintStorage,
 }: Props) {
   // Today and tomorrow are always in the list, even after a jump to a far earlier day.
@@ -187,6 +194,8 @@ export function V4Days({
   const liveDay = live?.startsWith('day/') ? live.slice(4) : null;
   const start = liveDay && liveDay < requestedStart ? liveDay : requestedStart;
   const [writing, setWriting] = useState<string | null>(null);
+  // Keyboard nav: block key currently being written in place on an originally-empty row (replaces row at the same height).
+  const [inlineWriteKey, setInlineWriteKey] = useState<string | null>(null);
   // The picked empty day shown with a temporary header (V10-11), as its block key.
   const [tempKey, setTempKey] = useState<string | null>(initialTempKey);
   // Today Tidy v1.3 (sim finding 8): the date chosen from a sheet while actively writing on it.
@@ -207,6 +216,37 @@ export function V4Days({
         const k = blockKey('day', d);
         if (k === writing || k === live) continue;
         next.delete(d);
+      }
+      return next;
+    });
+  }, [writing, live]);
+  // Keyboard nav: expanded multi-month empty bucket groups (maps each expanded month to its group's months list).
+  const [expandedBucketGroupMap, setExpandedBucketGroupMap] = useState<ReadonlyMap<string, readonly string[]>>(() => {
+    const map = new Map<string, readonly string[]>();
+    for (const group of initialExpandedBucketGroups ?? []) {
+      const months = [...group];
+      for (const m of months) map.set(m, months);
+    }
+    return map;
+  });
+  const expandBucketGroup = useCallback((months: readonly string[]) => {
+    if (!months.length) return;
+    setExpandedBucketGroupMap(old => {
+      const next = new Map(old);
+      const copy = [...months];
+      for (const m of copy) next.set(m, copy);
+      return next;
+    });
+  }, []);
+  const collapseBucketGroup = useCallback((month: string) => {
+    setExpandedBucketGroupMap(old => {
+      const group = old.get(month);
+      if (!group) return old;
+      const next = new Map(old);
+      for (const m of group) {
+        const k = blockKey('month', m);
+        if (k === writing || k === live) continue;
+        next.delete(m);
       }
       return next;
     });
@@ -294,13 +334,14 @@ export function V4Days({
     const fold = periodFold(w.all + dueWeek.length, m.all + dueMonth.length)
       ? { week: w.open + dueWeek.length, month: m.open + dueMonth.length, done: w.done + m.done }
       : foldWriting ? { week: 0, month: 0, done: 0 } : null;
-    return { today, rows: rowsNow, foldKeys, fold, dueWeek, dueMonth, openBuckets, tempKey, expandedEmpty };
-  }, [today, rowsNow, weekKey, monthKey, blocks, repeatRows, due, openBuckets, tempKey, expandedEmpty, writing, live]);
+    return { today, rows: rowsNow, foldKeys, fold, dueWeek, dueMonth, openBuckets, tempKey, expandedEmpty, expandedBucketGroupMap };
+  }, [today, rowsNow, weekKey, monthKey, blocks, repeatRows, due, openBuckets, tempKey, expandedEmpty, expandedBucketGroupMap, writing, live]);
   const frozen = useRef<Layout | null>(null);
   // A tap that opens another block (an empty day, a bucket, a calendar day) while a line is written joins the layout
   // right away, so its write line gets the caret in the same tap; the line being left is blurred (and saved) by write().
   if (!liveMark || !frozen.current || (writing && !layoutHasBlock(frozen.current.rows, writing) && !frozen.current.foldKeys.includes(writing))
-    || frozen.current.openBuckets !== openBuckets || frozen.current.tempKey !== tempKey || frozen.current.expandedEmpty !== expandedEmpty) frozen.current = layoutNow;
+    || frozen.current.openBuckets !== openBuckets || frozen.current.tempKey !== tempKey || frozen.current.expandedEmpty !== expandedEmpty
+    || frozen.current.expandedBucketGroupMap !== expandedBucketGroupMap) frozen.current = layoutNow;
   const L = frozen.current;
   const rows = L.rows;
   const tomorrowOf = addDays(L.today, 1);
@@ -561,6 +602,7 @@ export function V4Days({
       if (el.contains(document.activeElement)) return;
       if ([...el.querySelectorAll<HTMLTextAreaElement>('textarea[data-tu-blank="true"]')].some(t => t.value)) return;
       setWriting(w => w === key ? null : w);
+      setInlineWriteKey(k => k === key ? null : k);
       setWriteFolder(f => f?.key === key ? null : f);
       if (key.startsWith('month/')) {
         const m = key.slice(6);
@@ -572,23 +614,273 @@ export function V4Days({
       }
     }, 0);
   }
-  function block(unit: TuUnit, date: string, head: ReactNode, extra: Pick<BlockOptions, 'history' | 'before'> = {}, headClass = v4.dh) {
+  function startInlineWrite(key: string, button: HTMLElement | null, initialChar?: string) {
+    const isEmptyDay = key.startsWith('day/') && !contentRef.current(key.slice(4));
+    const isTodaySpacer = key === blockKey('day', L.today);
+    const openBucketMonth = key.startsWith('month/') ? key.slice(6) : null;
+    write(key, button, () => {
+      if (isEmptyDay || isTodaySpacer) setInlineWriteKey(key);
+      if (openBucketMonth) setBucketOpen(openBucketMonth, true);
+    });
+    if (initialChar) {
+      const all = document.querySelector('[data-tu-v4-block="' + key + '"]')?.querySelectorAll<HTMLTextAreaElement>('[data-tu-place][data-tu-parent-id=""][data-tu-folder-id=""] textarea[data-tu-blank="true"]');
+      const field = all?.[all.length - 1];
+      if (field) {
+        field.value = initialChar;
+        field.setSelectionRange(initialChar.length, initialChar.length);
+        field.dispatchEvent(new Event('input', { bubbles: true }));
+      }
+    }
+  }
+  const navActionsRef = useRef({
+    startInlineWrite,
+    setFoldOpen,
+    expandEmptyRun,
+    collapseEmptyRun,
+    expandBucketGroup,
+    collapseBucketGroup,
+    setBucketOpen,
+    expandedBucketGroupMap,
+    readOnly: store.readOnly,
+  });
+  navActionsRef.current = {
+    startInlineWrite,
+    setFoldOpen,
+    expandEmptyRun,
+    collapseEmptyRun,
+    expandBucketGroup,
+    collapseBucketGroup,
+    setBucketOpen,
+    expandedBucketGroupMap,
+    readOnly: store.readOnly,
+  };
+  // Keyboard navigation across all visible writable stops in screen order (preview accounts only, PC & tablet with keyboard).
+  // Never inserts lines on arrival, never moves focus on scroll, and blocks ↑↓←→ during IME composition.
+  useEffect(() => {
+    const view = scroller();
+    if (!view) return;
+    const composing = new WeakSet<EventTarget>();
+    const onCompStart = (e: CompositionEvent) => { if (e.target) composing.add(e.target); };
+    const onCompEnd = (e: CompositionEvent) => { if (e.target) composing.delete(e.target); };
+
+    const STOP_SELECTOR = 'textarea[data-tu-title], textarea[aria-label="메모"], [data-v4-nav-stop]';
+    const isVisibleStop = (el: HTMLElement): boolean => {
+      if (el.getClientRects().length === 0) return false;
+      if (el.closest('[data-v4-detail-page], [aria-hidden="true"]')) return false;
+      if (el instanceof HTMLButtonElement && el.disabled) return false;
+      if (el instanceof HTMLTextAreaElement && el.readOnly) return false;
+      return true;
+    };
+    const buildStops = () => {
+      const els = [...view.querySelectorAll<HTMLElement>(STOP_SELECTOR)].filter(isVisibleStop);
+      const seenBlocks = new Set<string>();
+      const stops: NavStop[] = els.map((el, idx) => {
+        if (el instanceof HTMLTextAreaElement) {
+          const blockEl = el.closest<HTMLElement>('[data-tu-v4-block]');
+          const blockId = blockEl?.dataset.tuV4Block ?? ('ta-' + idx);
+          const firstInBlock = !seenBlocks.has(blockId);
+          seenBlocks.add(blockId);
+          return {
+            id: el.dataset.tuTitle ? 'task/' + el.dataset.tuTitle : 'memo/' + idx,
+            kind: 'task',
+            folded: false,
+            collapsible: false,
+            singleTarget: false,
+            sectionStart: firstInBlock,
+          };
+        }
+        const kind = (el.dataset.v4NavStop ?? 'empty-day') as NavStopKind;
+        const blockEl = el.closest<HTMLElement>('[data-tu-v4-block]');
+        if (blockEl?.dataset.tuV4Block && kind === 'period') seenBlocks.add(blockEl.dataset.tuV4Block);
+        return {
+          id: el.dataset.v4NavId ?? ('stop-' + idx),
+          kind,
+          folded: el.dataset.v4NavFolded === 'true',
+          collapsible: !!el.dataset.v4NavCollapsible,
+          singleTarget: !!el.dataset.v4NavTarget,
+          targetKey: el.dataset.v4NavTarget,
+          sectionStart: el.dataset.v4NavSection === 'true',
+          collapseId: el.dataset.v4NavCollapsible,
+        };
+      });
+      return { els, stops };
+    };
+    const focusStop = (target: HTMLElement, fromEl: HTMLElement, dir: -1 | 1, caretX?: number) => {
+      if (target instanceof HTMLTextAreaElement) {
+        const innerLeft = target.getBoundingClientRect().left + target.clientLeft;
+        const x = caretX ?? 0;
+        const caret = landing(spotsOf(target), Math.max(0, x - innerLeft), dir === -1);
+        target.focus({ preventScroll: true });
+        target.setSelectionRange(caret, caret);
+      } else {
+        if (fromEl instanceof HTMLTextAreaElement) fromEl.blur();
+        target.focus({ preventScroll: true });
+      }
+      revealLine(target);
+    };
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
+      if (document.querySelector('[role="dialog"], [data-wa-pop]')) return;
+      const rawTarget = e.target instanceof HTMLElement ? e.target : null;
+      if (!rawTarget || !view.contains(rawTarget)) return;
+      const currentEl = rawTarget.matches(STOP_SELECTOR) ? rawTarget : rawTarget.closest<HTMLElement>(STOP_SELECTOR);
+      if (!currentEl || !view.contains(currentEl)) return;
+
+      const { els, stops } = buildStops();
+      const currentIndex = els.indexOf(currentEl);
+      if (currentIndex < 0) return;
+      const stop = stops[currentIndex];
+      const inTextarea = currentEl instanceof HTMLTextAreaElement;
+
+      const ime = isNavComposing({ isComposing: e.isComposing, composing: composing.has(rawTarget) || composing.has(currentEl), keyCode: e.keyCode });
+      if (ime) return;
+
+      // On folded buttons, swallow Space so browser button activation does not bypass the folded-row typing rule.
+      if (!inTextarea && stop.folded && e.key === ' ' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        return;
+      }
+
+      let atTopEdge = true;
+      let atBottomEdge = true;
+      let caretX: number | undefined;
+      if (inTextarea && (e.key === 'ArrowUp' || e.key === 'ArrowDown') && !e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey) {
+        if (currentEl.selectionStart !== currentEl.selectionEnd) {
+          atTopEdge = false;
+          atBottomEdge = false;
+        } else {
+          const here = spotsOf(currentEl);
+          atTopEdge = onEdge(here, currentEl.selectionStart, true);
+          atBottomEdge = onEdge(here, currentEl.selectionStart, false);
+          const innerLeft = currentEl.getBoundingClientRect().left + currentEl.clientLeft;
+          caretX = innerLeft + here[Math.min(currentEl.selectionStart, here.length - 1)].left;
+        }
+      }
+
+      const actions = navActionsRef.current;
+      const action = decideNavKey(
+        {
+          key: e.key,
+          keyCode: e.keyCode,
+          isComposing: e.isComposing,
+          composing: composing.has(rawTarget) || composing.has(currentEl),
+          ctrlKey: e.ctrlKey,
+          metaKey: e.metaKey,
+          altKey: e.altKey,
+          shiftKey: e.shiftKey,
+          defaultPrevented: e.defaultPrevented,
+        },
+        stop,
+        { inTextarea, atTopEdge, atBottomEdge, readOnly: actions.readOnly },
+      );
+      if (action.kind === 'none') return;
+
+      if (action.kind === 'move' || action.kind === 'section-jump') {
+        const targetIdx = action.kind === 'move'
+          ? nextStopIndex(stops, currentIndex, action.dir)
+          : sectionJumpIndex(stops, currentIndex, action.dir);
+        if (targetIdx === null) return;
+        e.preventDefault();
+        focusStop(els[targetIdx], currentEl, action.dir, caretX);
+        return;
+      }
+
+      if (action.kind === 'expand') {
+        e.preventDefault();
+        if (stop.kind === 'folded-period') {
+          flushSync(() => actions.setFoldOpen(true));
+          const next = view.querySelector<HTMLElement>('[data-v4-row="periods"] [data-v4-nav-stop]');
+          if (next) { next.focus({ preventScroll: true }); revealLine(next); }
+        } else if (stop.kind === 'folded-empty-days') {
+          const dates = (currentEl.dataset.v4NavExpandDates ?? '').split(',').filter(Boolean);
+          if (!dates.length) return;
+          flushSync(() => actions.expandEmptyRun(dates));
+          const first = view.querySelector<HTMLElement>('[data-v4-empty="' + CSS.escape(dates[0]) + '"]');
+          if (first) { first.focus({ preventScroll: true }); revealLine(first); }
+        } else if (stop.kind === 'folded-months') {
+          const months = (currentEl.dataset.v4NavExpandMonths ?? '').split(',').filter(Boolean);
+          if (!months.length) return;
+          flushSync(() => actions.expandBucketGroup(months));
+          const first = view.querySelector<HTMLElement>('[data-v4-bucket-toggle="' + CSS.escape(months[0]) + '"]');
+          if (first) { first.focus({ preventScroll: true }); revealLine(first); }
+        } else if (stop.kind === 'bucket-folded') {
+          const month = currentEl.dataset.v4NavBucket;
+          if (!month) return;
+          flushSync(() => actions.setBucketOpen(month, true));
+          const head = view.querySelector<HTMLElement>('[data-v4-bucket-toggle="' + CSS.escape(month) + '"]');
+          if (head) { head.focus({ preventScroll: true }); revealLine(head); }
+        }
+        return;
+      }
+
+      if (action.kind === 'collapse') {
+        const cid = stop.collapseId;
+        if (!cid) return;
+        e.preventDefault();
+        if (cid === 'periods') {
+          flushSync(() => actions.setFoldOpen(false));
+          const foldBtn = view.querySelector<HTMLElement>('[data-v4-row="periods"]');
+          if (foldBtn) { foldBtn.focus({ preventScroll: true }); revealLine(foldBtn); }
+        } else if (cid.startsWith('bucket:')) {
+          const month = cid.slice(7);
+          flushSync(() => actions.setBucketOpen(month, false));
+          const head = view.querySelector<HTMLElement>('[data-v4-bucket-toggle="' + CSS.escape(month) + '"]');
+          if (head) { head.focus({ preventScroll: true }); revealLine(head); }
+        } else if (cid.startsWith('bucket-group:')) {
+          const month = cid.slice(13);
+          const group = actions.expandedBucketGroupMap.get(month);
+          const firstMonth = group?.[0] ?? month;
+          flushSync(() => actions.collapseBucketGroup(month));
+          const groupBtn = view.querySelector<HTMLElement>('[data-v4-bucket-empty-group][data-v4-bucket="' + CSS.escape(firstMonth) + '"] [data-v4-nav-stop]');
+          if (groupBtn) { groupBtn.focus({ preventScroll: true }); revealLine(groupBtn); }
+        } else if (cid.includes('..')) {
+          const wrap = currentEl.closest<HTMLElement>('[data-v4-empty-expanded]');
+          const dates = [...(wrap?.querySelectorAll<HTMLElement>('[data-v4-empty]') ?? [])].map(n => n.dataset.v4Empty!).filter(Boolean);
+          if (!dates.length) return;
+          flushSync(() => actions.collapseEmptyRun(dates));
+          const runBtn = view.querySelector<HTMLElement>('[data-v4-empty-run="' + CSS.escape(cid) + '"]');
+          if (runBtn) { runBtn.focus({ preventScroll: true }); revealLine(runBtn); }
+        }
+        return;
+      }
+
+      if (action.kind === 'start-write' && stop.targetKey) {
+        e.preventDefault();
+        actions.startInlineWrite(stop.targetKey, currentEl, action.initialChar);
+      }
+    };
+
+    view.addEventListener('compositionstart', onCompStart, true);
+    view.addEventListener('compositionend', onCompEnd, true);
+    view.addEventListener('keydown', onKeyDown);
+    return () => {
+      view.removeEventListener('compositionstart', onCompStart, true);
+      view.removeEventListener('compositionend', onCompEnd, true);
+      view.removeEventListener('keydown', onKeyDown);
+    };
+  }, [scroller]);
+  useEffect(() => {
+    if (inlineWriteKey && writing !== inlineWriteKey && live !== inlineWriteKey) setInlineWriteKey(null);
+  }, [inlineWriteKey, writing, live]);
+  function block(unit: TuUnit, date: string, head: ReactNode, extra: Pick<BlockOptions, 'history' | 'before'> = {}, headClass = v4.dh, navHead?: NonNullable<BlockOptions['v4']>['nav']) {
     const key = blockKey(unit, date);
     const isToday = unit === 'day' && date === L.today;
     const isFuture = date > L.today;
     const shown = writing === key || liveBlank === key && tailShown.current.has(key), empty = rootCount(getBlock(blocks, unit, date)) === 0 && !repeatRows.all.has(key);
     if (shown) tailShown.current.add(key); else tailShown.current.delete(key);
+    const isInlineEmptyDay = inlineWriteKey === key && unit === 'day' && !isToday && empty && key !== tempKey;
     // 원하는 줄에 쓰기 v3.3: a day with tasks has no bottom write line (taps between lines write); an empty today starts from
     // its start line; the first-time guide sits under today's head.
     const top = !isToday ? null : empty ? (shown ? null : <StartLine onOpen={button => openHead(key, button)} />)
       : <WriteGuide show writing={typing} gapWrites={gapWrites} />;
-    return <div key={key} className={v4.blockWrap + (isFuture ? ' ' + v4.futureRow : '')} data-tu-v4-block={key} data-v4-row={(unit === 'day' ? 'day/' : unit + '/') + date} data-v4-future={isFuture ? '' : undefined} onBlurCapture={e => { if (writing === key) closeIfIdle(key, e.currentTarget); }}>
+    return <div key={key} className={v4.blockWrap + (isFuture ? ' ' + v4.futureRow : '')} data-tu-v4-block={key} data-v4-row={(unit === 'day' ? 'day/' : unit + '/') + date} data-v4-future={isFuture ? '' : undefined} data-v4-inline-write={isInlineEmptyDay ? 'true' : undefined} onBlurCapture={e => { if (writing === key) closeIfIdle(key, e.currentTarget); }}>
       {render(getBlock(blocks, unit, date), {
         ...extra, before: top ? <>{extra.before}{top}</> : extra.before,
         heading: unit === 'day' ? undefined : todayPeriodLabel(unit as PeriodUnit, date, L.today), showGroupMove: unit === 'day',
         showBlank: shown && writeFolder?.key !== key,
-        v4: { head: phone && isToday ? null : head, headClass: headClass + (isToday ? ' ' + v4.today : ''), hideHead: phone && isToday, onHead: e => openHead(key, e.currentTarget), writeFolder: writeFolder?.key === key ? writeFolder.folder : null,
-          foldDone: unit === 'day', hideDone: unit === 'day', foldClass: v4.donef, sectionClass: v4.section + (isToday && !phone ? ' ' + d4.todayArea : '') + (isFuture ? ' ' + v4.futureSection : '') },
+        v4: { head: (phone && isToday) || isInlineEmptyDay ? null : head, headClass: headClass + (isToday ? ' ' + v4.today : ''), hideHead: (phone && isToday) || isInlineEmptyDay, onHead: e => openHead(key, e.currentTarget), nav: navHead, writeFolder: writeFolder?.key === key ? writeFolder.folder : null,
+          foldDone: unit === 'day', hideDone: unit === 'day', foldClass: v4.donef, sectionClass: v4.section + (isToday && !phone ? ' ' + d4.todayArea : '') + (isFuture ? ' ' + v4.futureSection : '') + (isInlineEmptyDay ? ' ' + v4.inlineWriteSection : '') },
       })}
     </div>;
   }
@@ -683,14 +975,25 @@ export function V4Days({
           : fold.week === 0 && fold.month > 0 && !fold.done
             ? fold.month + ' ▾'
             : '▾';
-        return <button type="button" key="periods" data-v4-row="periods" data-v4-periods-phone="" className={v4.wkFold} aria-expanded="false" onClick={() => setFoldOpen(true)}>
-          {label}<span className={v4.wkMeta} aria-hidden="true">{countBadge}</span></button>;
+        return <button type="button" key="periods" data-v4-row="periods" data-v4-periods-phone=""
+          data-v4-nav-stop="folded-period" data-v4-nav-id="periods" data-v4-nav-folded="true" data-v4-nav-section="true"
+          className={v4.wkFold + ' ' + v4.navRow} aria-expanded="false" onClick={() => setFoldOpen(true)}>
+          {label}<span className={v4.navHint} data-v4-nav-hint="">{FOLDED_ROW_HINT}</span><span className={v4.wkMeta} aria-hidden="true">{countBadge}</span></button>;
       }
-      return <button type="button" key="periods" data-v4-row="periods" className={v4.perq} aria-expanded="false" onClick={() => setFoldOpen(true)}>
-        {label}<span aria-hidden="true">▾</span></button>;
+      return <button type="button" key="periods" data-v4-row="periods"
+        data-v4-nav-stop="folded-period" data-v4-nav-id="periods" data-v4-nav-folded="true" data-v4-nav-section="true"
+        className={v4.perq + ' ' + v4.navRow} aria-expanded="false" onClick={() => setFoldOpen(true)}>
+        {label}<span className={v4.navHint} data-v4-nav-hint="">{FOLDED_ROW_HINT}</span><span aria-hidden="true">▾</span></button>;
     }
     const bucket = (key: string) => { const unit = key.slice(0, key.indexOf('/')) as PeriodUnit, date = key.slice(key.indexOf('/') + 1);
-      return block(unit, date, <><span className={v4.lb}>{todayPeriodLabel(unit, date, L.today)}</span><span className={v4.rg}>· {periodRangeLabel(unit, date)}</span></>, {}, v4.gl); };
+      const pLabel = todayPeriodLabel(unit, date, L.today);
+      return block(unit, date, <><span className={v4.lb}>{pLabel}</span><span className={v4.rg}>· {periodRangeLabel(unit, date)}</span><span className={v4.navHint} data-v4-nav-hint="">{periodNavHint(pLabel)}</span></>, {}, v4.gl, {
+        stop: 'period',
+        id: 'period/' + key,
+        target: key,
+        collapsible: 'periods',
+        section: true,
+      }); };
     // Due this week / later this month: the same rows production lists under 이번 주 마감. Each row keeps the place it
     // was shown in while it is being written, even if its date changes.
     const current = new Map([...(due?.week ?? []), ...(due?.month ?? [])].map(row => [row.id, row]));
@@ -740,7 +1043,7 @@ export function V4Days({
   const displayRows = phone
     ? groupEmptyBuckets(rows, b => {
         const mk = bucketMonthWriteKey(b);
-        return writing === mk || live === mk || (openBuckets.has(b.month) && (b.monthHasContent || b.days.length > 0 || b.weeks.length > 0));
+        return expandedBucketGroupMap.has(b.month) || writing === mk || live === mk || (openBuckets.has(b.month) && (b.monthHasContent || b.days.length > 0 || b.weeks.length > 0));
       })
     : rows;
   let sawPhoneBucket = false;
@@ -750,37 +1053,46 @@ export function V4Days({
       if (!phone) {
         const date = row.dates[0];
         const label = emptyDayLabel(date, L.today);
-        return <button type="button" key={row.key} data-v4-row={row.key} data-v4-empty={date} data-tu-day={date} className={v4.empRow} onMouseDown={e => e.preventDefault()}
+        return <button type="button" key={row.key} data-v4-row={row.key} data-v4-empty={date} data-tu-day={date}
+          data-v4-nav-stop="empty-day" data-v4-nav-id={'empty/' + date} data-v4-nav-target={blockKey('day', date)}
+          className={v4.empRow + ' ' + v4.navRow} onMouseDown={e => e.preventDefault()}
           aria-label={label + ' · 할 일 쓰기'}
-          onClick={e => write(blockKey('day', date), e.currentTarget)}>
-          <b>{label}</b><span className={v4.empWrite}>+ 쓰기</span></button>;
+          onClick={e => startInlineWrite(blockKey('day', date), e.currentTarget)}>
+          <b>{label}</b><span className={v4.empWrite}>+ 쓰기</span><span className={v4.navHint} data-v4-nav-hint="">{emptyDayNavHint(date)}</span></button>;
       }
       if (row.dates.length === 1) {
         const date = row.dates[0];
         const label = emptyDayLabel(date, L.today);
-        return <button type="button" key={row.key} data-v4-row={row.key} data-v4-empty={date} data-tu-day={date} className={v4.empRowPhone} onMouseDown={e => e.preventDefault()}
+        return <button type="button" key={row.key} data-v4-row={row.key} data-v4-empty={date} data-tu-day={date}
+          data-v4-nav-stop="empty-day" data-v4-nav-id={'empty/' + date} data-v4-nav-target={blockKey('day', date)}
+          className={v4.empRowPhone + ' ' + v4.navRow} onMouseDown={e => e.preventDefault()}
           aria-label={label + ' · 할 일 쓰기'}
-          onClick={e => write(blockKey('day', date), e.currentTarget)}>
-          <b>{label}</b></button>;
+          onClick={e => startInlineWrite(blockKey('day', date), e.currentTarget)}>
+          <b>{label}</b><span className={v4.navHint} data-v4-nav-hint="">{emptyDayNavHint(date)}</span></button>;
       }
       const isExpanded = row.dates.some(d => L.expandedEmpty.has(d));
       const rangeKey = row.dates[0] + '..' + row.dates[row.dates.length - 1];
       if (!isExpanded) {
         const runLabel = emptyRunLabel(row.dates, L.today);
         return <button type="button" key={row.key} data-v4-row={row.key} data-v4-empty-run={rangeKey} data-tu-day={row.dates[0]}
-          className={v4.empRowPhone} aria-expanded="false"
+          data-v4-nav-stop="folded-empty-days" data-v4-nav-id={'empty-run/' + rangeKey}
+          data-v4-nav-folded="true" data-v4-nav-expand-dates={row.dates.join(',')}
+          className={v4.empRowPhone + ' ' + v4.navRow} aria-expanded="false"
           onClick={() => expandEmptyRun(row.dates)}>
-          <b>{runLabel}</b><span className={v4.empCaret} aria-hidden="true">▾</span></button>;
+          <b>{runLabel}</b><span className={v4.navHint} data-v4-nav-hint="">{FOLDED_ROW_HINT}</span><span className={v4.empCaret} aria-hidden="true">▾</span></button>;
       }
       return <div key={row.key} data-v4-row={row.key} data-v4-empty-expanded={rangeKey} className={v4.empRunExpanded}>
         {row.dates.map((date, idx) => {
           const label = emptyDayLabel(date, L.today);
           const isLast = idx === row.dates.length - 1;
           return <div key={date} className={v4.empRunItem}>
-            <button type="button" data-v4-empty={date} data-tu-day={date} className={v4.empRowPhone} onMouseDown={e => e.preventDefault()}
+            <button type="button" data-v4-empty={date} data-tu-day={date}
+              data-v4-nav-stop="empty-day" data-v4-nav-id={'empty/' + date}
+              data-v4-nav-target={blockKey('day', date)} data-v4-nav-collapsible={rangeKey}
+              className={v4.empRowPhone + ' ' + v4.navRow} onMouseDown={e => e.preventDefault()}
               aria-label={label + ' · 할 일 쓰기'}
-              onClick={e => write(blockKey('day', date), e.currentTarget)}>
-              <b>{label}</b></button>
+              onClick={e => startInlineWrite(blockKey('day', date), e.currentTarget)}>
+              <b>{label}</b><span className={v4.navHint} data-v4-nav-hint="">{emptyDayNavHint(date)}</span></button>
             {isLast && <button type="button" className={v4.empCollapse} data-v4-empty-collapse={rangeKey}
               onClick={() => collapseEmptyRun(row.dates)}>▴ 접기</button>}
           </div>;
@@ -797,10 +1109,13 @@ export function V4Days({
         <div data-v4-row={row.key} data-v4-bucket={first.month} data-v4-bucket-from={first.from}
           data-v4-bucket-range={first.month + '..' + last.month} data-v4-bucket-empty-group=""
           className={v4.bucketWrap + ' ' + v4.bucketEmptyGroup}>
-          <button type="button" className={v4.bucketPhone} data-v4-bucket-toggle={first.month}
+          <button type="button" className={v4.bucketPhone + ' ' + v4.navRow} data-v4-bucket-toggle={first.month}
             data-v4-bucket-sheet={first.month}
+            data-v4-nav-stop="folded-months" data-v4-nav-id={'bucket-group/' + first.month + '..' + last.month}
+            data-v4-nav-folded="true" data-v4-nav-section="true"
+            data-v4-nav-expand-months={row.buckets.map(b => b.month).join(',')}
             onClick={() => setCalSheet({ mode: 'bucket', initial: first.from })}>
-            <b>{label}</b><span className={v4.bucketEmptyHint}> · 비어 있음</span><span className={v4.bucketChevron} aria-hidden="true">›</span>
+            <b>{label}</b><span className={v4.bucketEmptyHint}> · 비어 있음</span><span className={v4.navHint} data-v4-nav-hint="">{FOLDED_ROW_HINT}</span><span className={v4.bucketChevron} aria-hidden="true">›</span>
           </button>
         </div>
       </Fragment>;
@@ -819,6 +1134,7 @@ export function V4Days({
       const aboveAll = row.hasMonthBlock ? 0 : (rootCount(getBlock(blocks, 'month', row.month)) + (repeatRows.all.get(monthBlockKey) ?? 0));
       const aboveCount = aboveOpen || aboveAll;
       const hasAbove = !row.hasMonthBlock && (aboveCount > 0 || !!row.monthFoldHasContent);
+      const fromExpandedGroup = expandedBucketGroupMap.has(row.month);
       if (phone) {
         const needsDivider = !sawPhoneBucket;
         sawPhoneBucket = true;
@@ -827,26 +1143,38 @@ export function V4Days({
           <div data-v4-row={row.key} data-v4-bucket={row.month} data-v4-bucket-open={isOpen ? 'true' : 'false'} data-v4-bucket-from={row.from} className={v4.bucketWrap}>
             {!hasAny && !isOpen ? (
               hasAbove ? (
-                <button type="button" className={v4.bucketPhone + ' ' + v4.bucketPhoneHas} data-v4-bucket-toggle={row.month}
+                <button type="button" className={v4.bucketPhone + ' ' + v4.bucketPhoneHas + ' ' + v4.navRow} data-v4-bucket-toggle={row.month}
                   data-v4-bucket-above-btn={row.month}
+                  data-v4-nav-stop="bucket-empty" data-v4-nav-id={'bucket/' + row.month}
+                  data-v4-nav-target={monthBlockKey} data-v4-nav-section="true"
                   onClick={() => { setFoldOpen(true); scrollToPeriods(); }}>
                   <b>{label}</b>
                   <span className={v4.bucketAbove} data-v4-bucket-above="">위에 {aboveCount || 1}개 ↑</span>
                 </button>
               ) : (
-                <button type="button" className={v4.bucketPhone} data-v4-bucket-toggle={row.month}
+                <button type="button" className={v4.bucketPhone + ' ' + v4.navRow} data-v4-bucket-toggle={row.month}
                   data-v4-bucket-sheet={row.month}
+                  data-v4-nav-stop="bucket-empty" data-v4-nav-id={'bucket/' + row.month}
+                  data-v4-nav-target={monthBlockKey} data-v4-nav-section="true"
+                  data-v4-nav-collapsible={fromExpandedGroup ? 'bucket-group:' + row.month : undefined}
                   onClick={() => setCalSheet({ mode: 'bucket', initial: row.from })}>
-                  <b>{label}</b><span className={v4.bucketEmptyHint}> · 비어 있음</span><span className={v4.bucketChevron} aria-hidden="true">›</span>
+                  <b>{label}</b><span className={v4.bucketEmptyHint}> · 비어 있음</span><span className={v4.navHint} data-v4-nav-hint="">{bucketEmptyNavHint(row.month)}</span><span className={v4.bucketChevron} aria-hidden="true">›</span>
                 </button>
               )
             ) : (
-              <button type="button" className={v4.bucketPhone + ' ' + v4.bucketPhoneHas + (isOpen ? ' ' + v4.bucketPhoneOpen : '')}
+              <button type="button" className={v4.bucketPhone + ' ' + v4.bucketPhoneHas + (isOpen ? ' ' + v4.bucketPhoneOpen : '') + ' ' + v4.navRow}
                 data-v4-bucket-toggle={row.month} data-v4-bucket-target={monthBlockKey}
+                data-v4-nav-stop={isOpen ? 'bucket-open' : 'bucket-folded'}
+                data-v4-nav-id={'bucket/' + row.month}
+                data-v4-nav-folded={!isOpen ? 'true' : undefined}
+                data-v4-nav-collapsible={isOpen ? 'bucket:' + row.month : undefined}
+                data-v4-nav-bucket={row.month}
+                data-v4-nav-section="true"
                 aria-expanded={isOpen}
                 onClick={() => setBucketOpen(row.month, !isOpen)}>
                 <b>{label}</b>
                 {hasAbove && <span className={v4.bucketAbove} data-v4-bucket-above="">위에 {aboveCount || 1}개 ↑</span>}
+                {!isOpen && <span className={v4.navHint} data-v4-nav-hint="">{FOLDED_ROW_HINT}</span>}
                 <span className={v4.bucketPhoneCount}>{count > 0 ? count + ' ' : ''}{isOpen ? '▴' : '▾'}</span>
               </button>
             )}
@@ -854,15 +1182,24 @@ export function V4Days({
               {showMonthBlock && block('month', row.month, <span className={v4.bucketSub}>{monthNum}월 안에</span>, {}, v4.gl)}
               {row.weeks.map(ws => block('week', ws, <span className={v4.lb}>{todayPeriodLabel('week', ws, L.today)}</span>, {}, v4.gl))}
               {row.days.map(date => renderDay(date, true))}
-              <button type="button" className={v4.bucketAdd} data-v4-bucket-add={row.month} data-v4-bucket-sheet={row.month}
-                onClick={() => setCalSheet({ mode: 'bucket', initial: row.from })}>+ {monthNum}월 안에 쓰기</button>
+              <button type="button" className={v4.bucketAdd + ' ' + v4.navRow} data-v4-bucket-add={row.month} data-v4-bucket-sheet={row.month}
+                data-v4-nav-stop="bucket-write" data-v4-nav-id={'bucket-add/' + row.month}
+                data-v4-nav-target={monthBlockKey} data-v4-nav-collapsible={'bucket:' + row.month}
+                onClick={() => setCalSheet({ mode: 'bucket', initial: row.from })}>+ {monthNum}월 안에 쓰기<span className={v4.navHint} data-v4-nav-hint="">{bucketEmptyNavHint(row.month)}</span></button>
             </div>}
           </div>
         </Fragment>;
       }
       return <div key={row.key} data-v4-row={row.key} data-v4-bucket={row.month} data-v4-bucket-open={isOpen ? 'true' : 'false'} data-v4-bucket-from={row.from} className={v4.bucketWrap}>
         <div className={v4.bucket + (!hasAny && !isOpen ? ' ' + v4.bucketEmpty : '') + (isOpen ? ' ' + v4.bucketOpen : '')}>
-          <button type="button" className={v4.bucketToggle} data-v4-bucket-toggle={row.month} data-v4-bucket-target={monthBlockKey}
+          <button type="button" className={v4.bucketToggle + ' ' + v4.navRow} data-v4-bucket-toggle={row.month} data-v4-bucket-target={monthBlockKey}
+            data-v4-nav-stop={!hasAny && !isOpen ? 'bucket-empty' : (isOpen ? 'bucket-open' : 'bucket-folded')}
+            data-v4-nav-id={'bucket/' + row.month}
+            data-v4-nav-target={!hasAny && !isOpen ? monthBlockKey : undefined}
+            data-v4-nav-folded={hasAny && !isOpen ? 'true' : undefined}
+            data-v4-nav-collapsible={isOpen ? 'bucket:' + row.month : undefined}
+            data-v4-nav-bucket={row.month}
+            data-v4-nav-section="true"
             aria-expanded={hasAny ? isOpen : undefined}
             onMouseDown={e => { if (!hasAny) e.preventDefault(); }}
             onClick={e => {
@@ -874,8 +1211,8 @@ export function V4Days({
             }}>
             <b>{label}</b>
             {!hasAny && !isOpen
-              ? <span className={v4.bucketEmptyHint}> · 비어 있음</span>
-              : <span className={v4.bucketCount}>{count > 0 ? count + ' ' : ''}{isOpen ? '▴' : '▾'}</span>}
+              ? <><span className={v4.bucketEmptyHint}> · 비어 있음</span><span className={v4.navHint} data-v4-nav-hint="">{bucketEmptyNavHint(row.month)}</span></>
+              : <>{!isOpen && <span className={v4.navHint} data-v4-nav-hint="">{FOLDED_ROW_HINT}</span>}<span className={v4.bucketCount}>{count > 0 ? count + ' ' : ''}{isOpen ? '▴' : '▾'}</span></>}
           </button>
           <button type="button" className={v4.bucketPick} data-v4-bucket-pick={row.month}
             aria-label={label + ' 날짜 고르기'}
@@ -885,7 +1222,10 @@ export function V4Days({
           {showMonthBlock && block('month', row.month, <span className={v4.bucketSub}>{monthNum}월 안에</span>, {}, v4.gl)}
           {row.weeks.map(ws => block('week', ws, <span className={v4.lb}>{todayPeriodLabel('week', ws, L.today)}</span>, {}, v4.gl))}
           {row.days.map(date => renderDay(date, true))}
-          <button type="button" className={v4.bucketAdd} data-v4-bucket-add={row.month} onMouseDown={e => e.preventDefault()}
+          <button type="button" className={v4.bucketAdd + ' ' + v4.navRow} data-v4-bucket-add={row.month}
+            data-v4-nav-stop="bucket-write" data-v4-nav-id={'bucket-add/' + row.month}
+            data-v4-nav-target={monthBlockKey} data-v4-nav-collapsible={'bucket:' + row.month}
+            onMouseDown={e => e.preventDefault()}
             onClick={e => write(monthBlockKey, e.currentTarget)}>+ {monthNum}월 안에 쓰기</button>
         </div>}
       </div>;
@@ -895,9 +1235,11 @@ export function V4Days({
     if (row.kind === 'whead') {
       const ws = row.start, next = ws === addDays(periodStart('week', L.today), 7);
       const span = periodRangeLabel('week', ws), range = span.includes('월') ? span : Number(ws.slice(5, 7)) + '월 ' + span;
-      return <button type="button" key={row.key} data-v4-row={row.key} data-v4-whead={ws} className={v4.wkh} onMouseDown={e => e.preventDefault()}
+      return <button type="button" key={row.key} data-v4-row={row.key} data-v4-whead={ws}
+        data-v4-nav-stop="period" data-v4-nav-id={'whead/' + ws} data-v4-nav-target={blockKey('week', ws)} data-v4-nav-section="true"
+        className={v4.wkh + ' ' + v4.navRow} onMouseDown={e => e.preventDefault()}
         aria-label={(next ? '다음 주 · ' : '') + range + ' · 그 주 안에 할 일 쓰기'} onClick={e => write(blockKey('week', ws), e.currentTarget)}>
-        {next && <span className={v4.wkn}>다음 주</span>}<span className={v4.wkr}>{range}</span></button>;
+        {next && <span className={v4.wkn}>다음 주</span>}<span className={v4.wkr}>{range}</span><span className={v4.navHint} data-v4-nav-hint="">{periodNavHint(next ? '다음 주 안에' : '그 주 안에')}</span></button>;
     }
     if (row.kind === 'mhead') {
       const label = todayPeriodLabel('month', row.month, L.today, true);
@@ -906,27 +1248,45 @@ export function V4Days({
     }
     if (row.kind === 'period') {
       const count = periodOpen(row.unit, row.date);
-      return block(row.unit, row.date, <><span className={v4.lb}>{todayPeriodLabel(row.unit, row.date, L.today)}</span>
-        <span className={v4.rg}>· {periodRangeLabel(row.unit, row.date)}</span><span className={v4.meta}>{count ? String(count) : ''}</span></>);
+      const pLabel = todayPeriodLabel(row.unit, row.date, L.today);
+      return block(row.unit, row.date, <><span className={v4.lb}>{pLabel}</span>
+        <span className={v4.rg}>· {periodRangeLabel(row.unit, row.date)}</span><span className={v4.navHint} data-v4-nav-hint="">{periodNavHint(pLabel)}</span><span className={v4.meta}>{count ? String(count) : ''}</span></>, {}, v4.dh, {
+        stop: 'period',
+        id: 'period/' + row.key,
+        target: row.key,
+        section: true,
+      });
     }
     const { date } = row;
     const isToday = date === L.today;
+    const todayEmpty = isToday && rootCount(getBlock(blocks, 'day', date)) === 0 && !repeatRows.all.has(blockKey('day', date));
+    const writingTodayInline = isToday && inlineWriteKey === blockKey('day', L.today) && writing === blockKey('day', L.today);
     if (phone && isToday) {
       return <Fragment key={row.key}>
         {renderDay(date, false)}
         {foldRow()}
-        <button type="button" className={v4.todaySpacer} data-v4-row="today-spacer" data-v4-today-spacer=""
-          aria-label="오늘에 할 일 쓰기" onMouseDown={e => e.preventDefault()}
-          onClick={e => write(blockKey('day', L.today), e.currentTarget)} />
+        {!writingTodayInline && <button type="button" className={v4.todaySpacer + ' ' + v4.navRow} data-v4-row="today-spacer" data-v4-today-spacer=""
+          data-v4-nav-stop="today-spacer" data-v4-nav-id="today-spacer" data-v4-nav-target={blockKey('day', L.today)}
+          data-v4-nav-section={todayEmpty ? 'true' : undefined}
+          aria-label="오늘(폴더 없이) 할 일 쓰기" onMouseDown={e => e.preventDefault()}
+          onClick={e => startInlineWrite(blockKey('day', L.today), e.currentTarget)}>
+          <span className={v4.navHint} data-v4-nav-hint="">{TODAY_SPACER_HINT}</span>
+        </button>}
         <div className={v4.todayDivider} data-v4-today-divider="" aria-hidden="true" />
         {tomorrowRow()}
       </Fragment>;
     }
-    return <Fragment key={row.key}>{isToday && foldRow()}{renderDay(date, false)}{isToday && tomorrowRow()}</Fragment>;
+    return <Fragment key={row.key}>{isToday && foldRow()}{renderDay(date, false)}{isToday && !writingTodayInline && <button type="button" className={v4.todayWriteSpacer + ' ' + v4.navRow}
+      data-v4-row="today-write-spacer" data-v4-nav-stop="today-spacer" data-v4-nav-id="today-spacer"
+      data-v4-nav-target={blockKey('day', L.today)} data-v4-nav-section={todayEmpty ? 'true' : undefined}
+      aria-label="오늘(폴더 없이) 할 일 쓰기" onMouseDown={e => e.preventDefault()}
+      onClick={e => startInlineWrite(blockKey('day', L.today), e.currentTarget)}>
+      <span className={v4.navHint} data-v4-nav-hint="">{TODAY_SPACER_HINT}</span>
+    </button>}{isToday && tomorrowRow()}</Fragment>;
   })}{calSheet && <PhoneCalendarSheet today={L.today} initial={calSheet.initial} mode={calSheet.mode}
     hasDot={d => rootCount(getBlock(blocks, 'day', d)) > 0} onConfirm={handleCalendarConfirm} onWriteMonth={handleWriteMonth} onClose={() => setCalSheet(null)} />}
   <WriteAnywhere store={store} root={scroller} writeNoFolder={(key, anchor) => write(key, anchor)} writeInFolder={writeIn} onWrite={() => setGapWrites(n => n + 1)} /></>;
 }
 type DueEntry = { id: string; unit: TuUnit; date: string | null; folderId: string | null; task: TuTask };
 type Layout = { today: string; rows: V4Row[]; foldKeys: string[]; fold: { week: number; month: number; done: number } | null; dueWeek: DueEntry[]; dueMonth: DueEntry[];
-  openBuckets: ReadonlySet<string>; tempKey: string | null; expandedEmpty: ReadonlySet<string> };
+  openBuckets: ReadonlySet<string>; tempKey: string | null; expandedEmpty: ReadonlySet<string>; expandedBucketGroupMap: ReadonlyMap<string, readonly string[]> };

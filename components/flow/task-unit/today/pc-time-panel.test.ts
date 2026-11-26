@@ -315,3 +315,77 @@ test('P1 & P2 & P3: imported Flow block opens normal duration/goal popover (tap 
   assert.ok(html.includes('긴 회의 제목이 두 줄로 자연스럽게 내려갑니다'));
   assert.ok(html.includes('은행 들르기') && html.includes('· 길이 미정'));
 });
+
+test('B. [직접…] custom duration stepper + text input, recent-use chip order, 8px hover resize handle, Flow/repeat non-resizable, goal display unchanged', () => {
+  const normalTask = mkTask('t-norm', '설계 리뷰', { do_time: '09:00', own_values: { duration: '1시간 30분' } });
+  const goalTask = mkTask('t-goal', '독서', { do_time: '20:00', own_values: { goal: { target: 40, unit: '분' } } });
+  const flowTask = mkTask('f-step', 'Flow 단계', { do_time: '11:00', origin: { import_id: 'imp-1', step_id: 's1', offset: 0 } });
+  const repeats = [mkRepeat('r1', '운동', '19:00')];
+  const tasks = [normalTask, goalTask, flowTask];
+  const store = makeStore(tasks, repeats);
+
+  // 1. Popover with [직접…] open shows stepper ("1시간 30분"), text input, and recent-use ordered chips
+  const customHtml = renderToStaticMarkup(React.createElement(PcTimePanel, {
+    store,
+    tasks,
+    repeats,
+    occurrences: [],
+    paused: new Set<string>(),
+    today: TODAY,
+    monthCalendar: React.createElement('div', null, '월 달력'),
+    initialPopoverTaskId: 't-norm',
+    initialPopoverCustomOpen: true,
+    initialRecentDurations: ['45분', '45분', '45분', '1시간 30분', '1시간 30분', '15분'],
+    nowMinutes: 600,
+  }));
+
+  // Chips follow recent-use order: 45분, 1시간 30분, 15분, followed by [직접…]
+  const c1 = customHtml.indexOf('data-v4-duration-chip="45분"');
+  const c2 = customHtml.indexOf('data-v4-duration-chip="1시간 30분"');
+  const c3 = customHtml.indexOf('data-v4-duration-chip="15분"');
+  const customBtn = customHtml.indexOf('data-v4-duration-custom-toggle=""');
+  assert.ok(c1 >= 0 && c2 > c1 && c3 > c2 && customBtn > c3, 'recent-use chips ordered before [직접…]');
+  assert.ok(customHtml.includes('>직접…</button>'));
+  assert.ok(customHtml.includes('data-v4-duration-custom=""'));
+  assert.ok(customHtml.includes('data-v4-duration-step="-1"'));
+  assert.ok(customHtml.includes('data-v4-duration-step="1"'));
+  assert.ok(customHtml.includes('data-v4-duration-stepper-value="">1시간 30분</span>'));
+  assert.ok(customHtml.includes('data-v4-duration-input=""'));
+  assert.ok(customHtml.includes('data-v4-duration-apply=""'));
+
+  // 2. Resize handles appear on regular & goal tasks, NEVER on repeat occurrences or imported Flow steps
+  assert.ok(customHtml.includes('data-v4-resize-handle="t-norm"'));
+  assert.ok(customHtml.includes('data-v4-resize-handle="t-goal"'));
+  assert.ok(!customHtml.includes('data-v4-resize-handle="f-step"'), 'imported Flow step is non-resizable');
+  assert.ok(!customHtml.includes('data-v4-resize-handle="rep|r1|' + TODAY + '"'), 'repeat occurrence is non-resizable');
+
+  // 3. Time-goal task popover keeps goal display without chips or [직접…]
+  const goalPopHtml = renderToStaticMarkup(React.createElement(PcTimePanel, {
+    store,
+    tasks,
+    repeats,
+    occurrences: [],
+    paused: new Set<string>(),
+    today: TODAY,
+    monthCalendar: React.createElement('div', null, '월 달력'),
+    initialPopoverTaskId: 't-goal',
+    nowMinutes: 600,
+  }));
+  assert.ok(goalPopHtml.includes('data-v4-duration-goal=""'));
+  assert.ok(goalPopHtml.includes('목표 40분'));
+  assert.ok(!goalPopHtml.includes('data-v4-duration-chip='));
+  assert.ok(!goalPopHtml.includes('data-v4-duration-custom-toggle'));
+
+  // 4. CSS & source verify 8px hover-only resize handle and non-collision with move drag
+  const css = fs.readFileSync(path.join(__dirname, 'PcTimePanel.module.css'), 'utf8');
+  const handleIdx = css.indexOf('.resizeHandle {');
+  assert.ok(handleIdx >= 0, 'resizeHandle CSS rule exists');
+  const handleRule = css.slice(handleIdx, css.indexOf('}', handleIdx) + 1);
+  assert.match(handleRule, /height:\s*8px/);
+  assert.match(handleRule, /opacity:\s*0/);
+  assert.ok(css.includes('.block:hover .resizeHandle'), 'resize handle becomes visible on hover');
+
+  const src = fs.readFileSync(path.join(__dirname, 'PcTimePanel.tsx'), 'utf8');
+  assert.ok(src.includes("if (classifyBlockPointerTarget(e.target) === 'resize') return;"), 'block pointerdown skips move when starting on handle');
+  assert.ok(src.includes('if (store.readOnly || isFlow) { openOnTap(); return; }'), 'imported Flow block stays non-draggable');
+});

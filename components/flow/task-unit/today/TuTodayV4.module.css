@@ -680,8 +680,10 @@
 .wkMix { display: inline-flex; align-items: baseline; gap: 4px; flex-wrap: wrap; color: var(--v4-ink2); }
 .wkMeta { margin-inline-start: auto; font-size: 12.5px; font-weight: 600; color: var(--v4-ink-dim); white-space: nowrap; }
 .wkOpen { margin: 4px 12px 2px; }
-.root .todaySpacer { display: block; width: 100%; height: 32px; min-height: 32px; max-height: 32px; padding: 0; border: 0; background: none; cursor: text; }
+.root .todaySpacer { display: flex; align-items: center; justify-content: flex-end; width: 100%; height: 32px; min-height: 32px; max-height: 32px; padding: 0 16px; border: 0; background: none; cursor: text; box-sizing: border-box; }
 .root .todaySpacer:active { background: var(--v4-press); }
+.root .todayWriteSpacer { display: flex; align-items: center; justify-content: flex-end; width: 100%; height: 32px; min-height: 32px; max-height: 32px; padding: 0 16px; border: 0; border-radius: 10px; background: none; cursor: text; box-sizing: border-box; }
+.root .todayWriteSpacer:active { background: var(--v4-press); }
 .todayDivider { height: 1px; margin: 0 16px; background: var(--v4-line); }
 .futureRow { display: contents; }
 .root .futureSection :global([data-tu-line] textarea) { color: var(--v4-ink2); padding-block: 10px; min-height: 42px; }
@@ -765,3 +767,50 @@
 .root .calGo { display: block; width: 100%; min-height: 48px; margin-block-start: 10px; border-radius: 12px; background: var(--v4-acc); color: var(--v4-onacc);
   font-size: 16px; font-weight: 700; }
 .calHint { margin: 8px 0 0; font-size: 12px; color: var(--v4-ink2); text-align: center; }
+
+/* ---------- Keyboard nav (11/26, preview only): fixed heights, light background + faint right-side hint ---------- */
+.root .wkFold,
+.root .empRow,
+.root .empRowPhone,
+.root .bucketPhone { height: 44px; min-height: 44px; max-height: 44px; box-sizing: border-box; }
+.root .perq { height: 42px; min-height: 42px; max-height: 42px; box-sizing: border-box; }
+.root .bucketToggle { height: 48px; min-height: 48px; max-height: 48px; box-sizing: border-box; }
+.root .navHint { margin-inline-start: auto; font-size: 12px; font-weight: 400; color: var(--v4-ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0; pointer-events: none; transition: opacity .1s; }
+.root .navHint + .wkMeta,
+.root .navHint + .empCaret,
+.root .navHint + .bucketChevron,
+.root .navHint + .bucketCount,
+.root .navHint + .bucketPhoneCount,
+.root .navHint + .meta { margin-inline-start: 6px; }
+.root .empRow .navHint { display: none; }
+.root .navRow:focus,
+.root .navRow:focus-visible,
+.root .dh > button[data-v4-nav-stop]:focus,
+.root .dh > button[data-v4-nav-stop]:focus-visible,
+.root .gl > button[data-v4-nav-stop]:focus,
+.root .gl > button[data-v4-nav-stop]:focus-visible { background: var(--v4-tint); border-radius: 10px; outline: none; }
+.root .navRow:focus .navHint,
+.root .navRow:focus-visible .navHint,
+.root .dh > button[data-v4-nav-stop]:focus .navHint,
+.root .dh > button[data-v4-nav-stop]:focus-visible .navHint,
+.root .gl > button[data-v4-nav-stop]:focus .navHint,
+.root .gl > button[data-v4-nav-stop]:focus-visible .navHint { opacity: 1; }
+.root .empRow:focus .empWrite,
+.root .empRow:focus-visible .empWrite { display: none; }
+.root .empRow:focus .navHint,
+.root .empRow:focus-visible .navHint { display: inline; opacity: 1; }
+@media (hover: hover) and (pointer: fine) {
+  .root .navRow:hover,
+  .root .dh > button[data-v4-nav-stop]:hover,
+  .root .gl > button[data-v4-nav-stop]:hover { background: var(--v4-tint); border-radius: 10px; }
+  .root .navRow:hover .navHint,
+  .root .dh > button[data-v4-nav-stop]:hover .navHint,
+  .root .gl > button[data-v4-nav-stop]:hover .navHint { opacity: 1; }
+  .root .empRow:hover .empWrite { display: none; }
+  .root .empRow:hover .navHint { display: inline; opacity: 1; }
+}
+/* In-place empty-day write line replaces the 44px empty row at the same height. */
+.root .inlineWriteSection { padding: 0; min-height: 44px; }
+.root .inlineWriteSection :global([data-tu-line] textarea) { min-height: 44px; padding-block: 11px; }
+.root .inlineWriteSection :global([data-tu-line] button[aria-label="끝냄"]),
+.root .inlineWriteSection :global([data-tu-line] [data-tu-handle]) { min-height: 44px; }

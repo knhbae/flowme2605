@@ -1,11 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
-  blockedBandStartMinutes, blockDurationMinutes, blockHeightPx, DEFAULT_HOUR_PX,
+  blockedBandStartMinutes, blockDurationMinutes, blockHeightPx, classifyBlockPointerTarget, DEFAULT_HOUR_PX,
   DEFAULT_PC_PANEL_PREF, exceedsMidnight, FLOW_DRAG_TIP, formatDurationMinutes, formatLineTimeLabel,
-  formatTimeMinutes, gridDays, gridRangeLabel, isImportedFlowTask, layoutDayBlocks, parseDurationMinutes,
-  parseTimeMinutes, pxToSnappedMinutes, pxToTimeMinutes, readPcPanelPref, readTaskDuration,
-  shiftGridAnchor, shouldTogglePcPanelKey, snapMinutes, timeToPx, writePcPanelPref,
+  formatTimeMinutes, gridDays, gridRangeLabel, isBlockResizable, isImportedFlowTask, layoutDayBlocks,
+  MIN_DURATION_MINUTES, parseCustomDurationInput, parseDurationMinutes, parseTimeMinutes, pxDeltaToResizeMinutes,
+  pxToSnappedMinutes, pxToTimeMinutes, readPcPanelPref, readRecentDurationHistory, readTaskDuration,
+  recentDurationChips, recordRecentDuration, RESIZE_HANDLE_HEIGHT_PX, RESIZE_STEP_MINUTES, shiftGridAnchor,
+  shouldTogglePcPanelKey, snapMinutes, snapResizeDurationMinutes, stepDurationMinutes, timeToPx, writePcPanelPref,
 } from './time-grid';
 
 test('time <-> pixel conversion and 30-min snap', () => {
@@ -174,4 +176,90 @@ test('grid dates, range labels, overlapping lanes, localStorage prefs, and T sho
   assert.equal(isImportedFlowTask({ origin: {} }), false);
   assert.equal(isImportedFlowTask({ origin: { import_id: '' } }), false);
   assert.equal(isImportedFlowTask(undefined), false);
+});
+
+test('B1. custom duration stepper (15-min steps) and text parse ("45분", "1시간 30분", "90분")', () => {
+  assert.equal(RESIZE_STEP_MINUTES, 15);
+  assert.equal(MIN_DURATION_MINUTES, 15);
+
+  // Stepper in 15-min increments with 15-min minimum and 24:00 cap
+  assert.equal(stepDurationMinutes(30, 1, 9 * 60), 45);
+  assert.equal(stepDurationMinutes(75, 1, 9 * 60), 90);
+  assert.equal(formatDurationMinutes(stepDurationMinutes(75, 1, 9 * 60)), '1시간 30분');
+  assert.equal(stepDurationMinutes(30, -1, 9 * 60), 15);
+  assert.equal(stepDurationMinutes(15, -1, 9 * 60), 15, 'stepper never goes below 15 min');
+  assert.equal(stepDurationMinutes(40, 1, 9 * 60), 45, 'non-multiple snaps up to next 15-min step');
+  assert.equal(stepDurationMinutes(40, -1, 9 * 60), 30, 'non-multiple snaps down to previous 15-min step');
+  assert.equal(stepDurationMinutes(60, 1, 23 * 60), 60, 'stepper respects 24:00 boundary');
+
+  // Text input parsing via existing duration parser
+  assert.deepEqual(parseCustomDurationInput('45분', 9 * 60), { ok: true, minutes: 45, label: '45분' });
+  assert.deepEqual(parseCustomDurationInput('1시간 30분', 9 * 60), { ok: true, minutes: 90, label: '1시간 30분' });
+  assert.deepEqual(parseCustomDurationInput('90분', 9 * 60), { ok: true, minutes: 90, label: '1시간 30분' });
+  assert.deepEqual(parseCustomDurationInput('1.5시간', 9 * 60), { ok: true, minutes: 90, label: '1시간 30분' });
+  assert.deepEqual(parseCustomDurationInput('한참', 9 * 60), { ok: false, reason: 'invalid' });
+  assert.deepEqual(parseCustomDurationInput('2시간', 23 * 60), { ok: false, reason: 'midnight' });
+});
+
+test('B2. recent duration chips: top 3 most-used from last 20 picks, defaults 30분/1시간/2시간, throwing storage fallback', () => {
+  assert.deepEqual(recentDurationChips([]), ['30분', '1시간', '2시간']);
+  assert.deepEqual(recentDurationChips(['45분']), ['45분', '30분', '1시간']);
+
+  // Frequency ordering + recency tie-break across last 20 picks only
+  const mem = new Map<string, string>();
+  const storage = {
+    getItem: (k: string) => mem.get(k) ?? null,
+    setItem: (k: string, v: string) => { mem.set(k, v); },
+  };
+  let hist: string[] = [];
+  // 5 old picks of "3시간" will be evicted once 20 newer picks arrive
+  for (let i = 0; i < 5; i++) hist = recordRecentDuration(storage, '3시간', hist);
+  for (let i = 0; i < 8; i++) hist = recordRecentDuration(storage, '45분', hist);
+  for (let i = 0; i < 7; i++) hist = recordRecentDuration(storage, '90분', hist); // normalizes to "1시간 30분"
+  for (let i = 0; i < 5; i++) hist = recordRecentDuration(storage, '15분', hist);
+  assert.equal(hist.length, 20, 'capped to last 20 picks');
+  assert.deepEqual(readRecentDurationHistory(storage), hist);
+  assert.deepEqual(recentDurationChips(hist), ['45분', '1시간 30분', '15분']);
+
+  // Throwing localStorage falls back cleanly to defaults without throwing
+  const broken = {
+    getItem: () => { throw new Error('denied'); },
+    setItem: () => { throw new Error('quota'); },
+  };
+  assert.deepEqual(readRecentDurationHistory(broken), []);
+  assert.deepEqual(recentDurationChips(readRecentDurationHistory(broken)), ['30분', '1시간', '2시간']);
+  const inMem = recordRecentDuration(broken, '45분', []);
+  assert.deepEqual(inMem, ['45분']);
+});
+
+test('B3. resize 15-min snap, 15-min minimum, 24:00 limit, handle classification, and repeat/Flow non-resizable', () => {
+  assert.equal(RESIZE_HANDLE_HEIGHT_PX, 8);
+  // 15-min snap
+  assert.equal(snapResizeDurationMinutes(9 * 60, 50), 45);
+  assert.equal(snapResizeDurationMinutes(9 * 60, 53), 60);
+  // 15-min minimum
+  assert.equal(snapResizeDurationMinutes(9 * 60, 5), 15);
+  assert.equal(snapResizeDurationMinutes(9 * 60, -30), 15);
+  // 24:00 limit (23:00 -> max 60 min; 23:30 -> max 30 min; 23:45 -> max 15 min)
+  assert.equal(snapResizeDurationMinutes(23 * 60, 120), 60);
+  assert.equal(snapResizeDurationMinutes(23 * 60 + 30, 90), 30);
+  assert.equal(snapResizeDurationMinutes(23 * 60 + 45, 60), 15);
+  assert.equal(snapResizeDurationMinutes(23 * 60 + 50, 30), null, 'cannot fit minimum 15 min before 24:00');
+
+  // Pixel delta -> snapped duration (60px = 60 min -> +15px = +15 min)
+  assert.equal(pxDeltaToResizeMinutes(10 * 60, 60, 15, 60), 75);
+  assert.equal(pxDeltaToResizeMinutes(10 * 60, 30, -40, 60), 15);
+  assert.equal(pxDeltaToResizeMinutes(23 * 60, 30, 120, 60), 60);
+
+  // Handle vs block body classification: resize starts ONLY from handle, never from body
+  const handleTarget = { closest: (sel: string) => (sel === '[data-v4-resize-handle]' ? {} : null) };
+  const bodyTarget = { closest: () => null };
+  assert.equal(classifyBlockPointerTarget(handleTarget), 'resize');
+  assert.equal(classifyBlockPointerTarget(bodyTarget), 'move');
+
+  // Repeat occurrences and imported Flow steps are non-resizable
+  assert.equal(isBlockResizable({ kind: 'repeat' }), false);
+  assert.equal(isBlockResizable({ kind: 'task', task: { origin: { import_id: 'imp-1' } } }), false);
+  assert.equal(isBlockResizable({ kind: 'task', task: { origin: null } }, true), false, 'readOnly is non-resizable');
+  assert.equal(isBlockResizable({ kind: 'task', task: { origin: null } }, false), true);
 });
