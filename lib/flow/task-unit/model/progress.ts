@@ -67,7 +67,7 @@ export function decideProgress(task:TuTask, op:TuRecordOp, mark:TuMark, stamp:st
     && op.end===undefined && op.started===undefined;
   const noteOnly=!op.undoOf && hasRv && op.end===undefined && op.add===undefined && op.started===undefined
     && (op.amount===undefined || unchangedAmountWithNote)
-    && (goal!==null || op.percent===task.percent);
+    && (goal!==null || op.percent===task.percent || (!!live && (op.percent===live.percent || (live.amount!=null && op.percent===live.amount))));
   const stale=!!((current && current.s>op.base && current.d!==mark.d && current.t>mark.t) ||
      (old && !old.deleted_at && recordVersion(old)>op.base && old.device_id!==mark.d && (old.at_ms??0)>mark.t));
   // The note is its own field: a note-only write is judged against recValuesMark alone; a numeric add still lands over a

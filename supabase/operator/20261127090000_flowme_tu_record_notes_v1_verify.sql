@@ -18,9 +18,9 @@ select
   end as status
 from (values
   ('tu_operation_before_flow_v1', '103ccd4a213f69227998836e89c77642', '3a489cfa3f56b009b22b762b11b212ab'),
-  ('tu_progress_stage2',          '4e7eb906627344da5811bbdfcf607283', '2cd45f95e42e7de24da5f0f87d570b2d'),
+  ('tu_progress_stage2',          '4e7eb906627344da5811bbdfcf607283', 'f55787ae8705c465c7f84bbb553156e1'),
   ('tu_move_effect_internal_v1',  '285c46ba42cb0c994e3017beaa6d1311', 'de0260aa8c12cfe9394d8360d54d2b3a'),
-  ('tu_dispatch_stage3',          '25dd38209b311797ba0020bc5760665c', '7d3e39768f597618ebbe8841543f8d90')
+  ('tu_dispatch_stage3',          '25dd38209b311797ba0020bc5760665c', '662542f457a2b853484f60f9480726b3')
 ) as e(f, old_md5, new_md5)
 left join pg_catalog.pg_proc p on p.proname = e.f
 left join pg_catalog.pg_namespace n on n.oid = p.pronamespace and n.nspname = 'flowme_private'

@@ -193,7 +193,7 @@ export function taskPercentOps(
   const hasNote = writeNotes && recValues !== undefined;
   const numChanged = result.amount !== view.amount || result.done !== view.done;
   if (!numChanged && !hasNote) return [];
-  const op = { ...head(task.id), kind: 'record.put', base, day, percent: result.amount } as TuOp & Record<string, unknown>;
+  const op = { ...head(task.id), kind: 'record.put', base, day, percent: numChanged ? result.amount : task.percent } as TuOp & Record<string, unknown>;
   if (numChanged) {
     if (result.done) Object.assign(op, result.amount < 100 ? { end: 'partial', amount: result.amount } : { end: 'full' });
     else if (view.done || result.amount === 100 || hasNote) op.end = 'open';
