@@ -13,7 +13,15 @@ export type CatalogItem = {
   /** Non-empty when part of the content still waits for a fact check. */
   check: string;
   text: string;
+  /** Official FlowMe example (shown with "공식" badge and "공식 N" filter once verified and added). */
+  official?: boolean;
 };
+
+/** Total bundled catalog examples (kept in sync with catalog-v62.json so the folder list does not load the JSON). */
+export const CATALOG_COUNT = 99;
+
+/** Filter key for official examples in the Flow hub screen. */
+export const OFFICIAL_FILTER = '__official__';
 
 export const FEATURED_IDS = ['C-01', 'v6-walk3', 'C-21', 'v6-move'] as const;
 
@@ -53,9 +61,16 @@ export function indexCatalog(items: readonly CatalogItem[]): CatalogIndex {
   return { items, head, hay };
 }
 
-/** Examples matching every word of `query` (title and one-liner matches first), optionally within one field. */
+/** Official examples (items explicitly marked `official: true`). */
+export function officialItems(items: readonly CatalogItem[]): CatalogItem[] {
+  return items.filter((x) => x.official === true);
+}
+
+/** Examples matching every word of `query` (title and one-liner matches first), optionally within one field or official set. */
 export function searchCatalog(index: CatalogIndex, query: string, cat?: string | null): CatalogItem[] {
-  const pool = cat ? index.items.filter((x) => x.cat === cat) : index.items;
+  const pool = cat === OFFICIAL_FILTER
+    ? index.items.filter((x) => x.official === true)
+    : cat ? index.items.filter((x) => x.cat === cat) : index.items;
   const q = canonSearch(query);
   const terms = q.split(' ').filter(Boolean);
   if (!terms.length) return [...pool];

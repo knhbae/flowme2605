@@ -269,3 +269,105 @@
 }
 /* The line being written is marked by its tinted row; the field's own focus ring (the app's !important one too, as today's line does) would double it. */
 .writeRow .lineInput:focus-visible { outline: none !important; }
+
+/* Flow 한곳 정리 v1 (FLOW-HUB-v1.md & style-mockup/flow-hub-v1.html) */
+.flowSheetHost {
+  --v4-bg: var(--a-bg); --v4-sheet: var(--a-bg); --v4-scrim: var(--a-scrim);
+  --v4-ink: var(--a-ink); --v4-ink2: var(--a-ink2); --v4-ink3: var(--a-ink3);
+  --v4-acc: var(--a-acc); --v4-accd: var(--a-accd); --v4-accbg: var(--a-accbg);
+  --v4-tint: var(--a-tint); --v4-onacc: var(--a-onacc); --v4-line: var(--a-line);
+  --v4-field: var(--a-field); --v4-cbb: var(--a-line2); --v4-gauge: var(--a-line2);
+  --v4-late: var(--a-warn); --v4-latebg: var(--a-warnbg); --v4-red: var(--a-red);
+}
+.hubTop { gap: .5rem; padding-inline: .75rem 1rem; }
+.hubBack { padding: 0 .25rem; color: var(--a-ink2); font-size: .875rem; font-weight: 500; white-space: nowrap; }
+.hubTitle { flex: 1; font-size: 1.25rem !important; font-weight: 800 !important; }
+.hubAdd { padding: 0 .75rem; border-radius: 12px; background: var(--a-accbg); color: var(--a-accd); font-size: .875rem; font-weight: 700; white-space: nowrap; }
+.hubSeg {
+  flex: none; display: flex; gap: 4px; padding: 4px;
+  margin: .5rem auto 0; width: min(calc(100% - 2rem), 37.5rem);
+  border-radius: 14px; background: var(--a-field);
+}
+.hubSegBtn {
+  flex: 1; min-height: 44px; display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  border-radius: 10px; font-size: .875rem; font-weight: 600; color: var(--a-ink2); padding: 0 .5rem;
+}
+.hubSegBtn[aria-selected="true"] {
+  background: var(--a-bg); color: var(--a-ink); font-weight: 700;
+  box-shadow: 0 1px 3px rgb(0 0 0 / 10%);
+}
+.hubSegCount {
+  font-style: normal; font-size: .75rem; font-weight: 700;
+  color: var(--a-accd); background: var(--a-accbg); padding: 0 6px; border-radius: 999px;
+}
+.hubMain { padding-top: 1rem; }
+.hubWrap { gap: .75rem; }
+.hubSec {
+  margin: .5rem 0 0; font-size: .875rem; font-weight: 700; color: var(--a-ink2);
+  display: flex; justify-content: space-between; align-items: baseline; gap: .5rem;
+}
+.hubSec:first-child { margin-top: 0; }
+.hubSec small { font-weight: 500; font-size: .75rem; color: var(--a-ink3); }
+.chipOff { background: var(--a-accbg); color: var(--a-accd); border-color: var(--a-line2) !important; }
+.exList { display: flex; flex-direction: column; gap: .5625rem; }
+.excard {
+  display: flex; flex-direction: column; align-items: stretch; gap: 4px; width: 100%;
+  text-align: start; padding: 12px 14px; border-radius: 16px;
+  border: 1px solid var(--a-line); background: var(--a-bg);
+}
+.exTop { display: flex; align-items: center; gap: 6px; }
+.exTop b { flex: 1; min-width: 0; font-size: 1rem; font-weight: 700; color: var(--a-ink); }
+.offbadge {
+  flex: none; font-size: .75rem; font-weight: 700; color: var(--a-onacc);
+  background: var(--a-acc); border-radius: 8px; padding: 2px 8px; white-space: nowrap;
+}
+.catbadge {
+  flex: none; font-size: .75rem; font-weight: 600; color: var(--a-ink2);
+  background: var(--a-field); border-radius: 8px; padding: 2px 8px; white-space: nowrap;
+}
+.exDesc { margin: 0; font-size: .875rem; color: var(--a-ink2); line-height: 1.45; }
+.exSub {
+  margin-top: 2px; font-size: .75rem; color: var(--a-ink3);
+  display: flex; justify-content: space-between; align-items: center; gap: 8px;
+}
+.exGo { color: var(--a-accd); font-weight: 700; white-space: nowrap; }
+.make2 { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin: 2px 0 4px; }
+.makebtn {
+  display: flex; flex-direction: column; align-items: flex-start; gap: 2px;
+  padding: 12px; border-radius: 14px; border: 1.5px solid var(--a-line) !important;
+  background: var(--a-bg); text-align: start;
+}
+.makebtnPri { border-color: var(--a-acc) !important; background: var(--a-tint); }
+.makebtn b { font-size: .875rem; font-weight: 700; color: var(--a-ink); }
+.makebtnPri b { color: var(--a-accd); }
+.makebtn small { font-size: .75rem; color: var(--a-ink2); line-height: 1.35; }
+.myList { display: flex; flex-direction: column; gap: .5625rem; }
+.mycard {
+  padding: 12px 14px; border-radius: 16px;
+  border: 1px solid var(--a-line); background: var(--a-bg);
+}
+.myHead { width: 100%; padding: 0; text-align: start; display: flex; flex-direction: column; gap: 2px; }
+.myRow1 { display: flex; align-items: center; gap: 8px; width: 100%; }
+.myRow1 b { flex: 1; min-width: 0; font-size: 1rem; font-weight: 700; color: var(--a-ink); }
+.myMeta { font-size: .75rem; color: var(--a-ink2); }
+.myActs { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.myAct, .myActPri {
+  min-height: 44px; display: inline-flex; align-items: center; padding: 0 12px;
+  border-radius: 10px; font-size: .8125rem; font-weight: 700; background: var(--a-field); color: var(--a-ink);
+}
+.myActPri { background: var(--a-accbg); color: var(--a-accd); }
+.folderPickList { display: flex; flex-direction: column; gap: 6px; }
+.folderPickRow {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%;
+  padding: 10px 12px; border-radius: 12px; border: 1px solid var(--a-line) !important;
+  background: var(--a-bg); text-align: start;
+}
+.folderPickRow b { font-size: 1rem; font-weight: 700; color: var(--a-ink); min-width: 0; overflow-wrap: anywhere; }
+.folderPickTag {
+  flex: none; font-size: .75rem; font-weight: 700; color: var(--a-accd);
+  background: var(--a-accbg); border-radius: 8px; padding: 2px 8px; white-space: nowrap;
+}
+.undoneLink {
+  align-self: flex-start; color: var(--a-accd); font-size: .8125rem; font-weight: 700;
+  padding: 0 4px; text-decoration: underline; text-underline-offset: 3px;
+}

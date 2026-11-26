@@ -278,7 +278,50 @@ export function FolderJourneyDetail({
           </div>
         )}
 
-        {/* 3. (기한 지남) 정리 줄 */}
+        {/* 3. Flow 줄: 만들기 전에는 "이 폴더를 Flow로 만들기", 만든 뒤에는 "Flow · 저장 날짜" */}
+        {flows && owned?.draft && flowInfo ? (
+          <div className={s.flowrow} data-journey-flow-row="">
+            Flow · <b>{flowInfo.savedLabel}</b>
+            {flowInfo.sinceCount > 0 ? ` · 그 뒤 기록 ${flowInfo.sinceCount}개` : ''}
+            <div className={s.fbtns}>
+              <button
+                type="button"
+                className={s.fbtnPri}
+                disabled={store.readOnly}
+                data-journey-open-flow=""
+                onClick={() => setFlowSheetOpen(true)}
+              >
+                Flow 고치기
+              </button>
+              <button
+                type="button"
+                disabled={store.readOnly}
+                data-journey-open-reuse=""
+                onClick={() => setReuseOpen(true)}
+              >
+                이 Flow로 새 폴더 만들기
+              </button>
+            </div>
+          </div>
+        ) : flows ? (
+          <div className={s.flowmake} data-journey-flow-make="">
+            <div className={s.ftxt}>
+              <b>이 폴더를 Flow로 만들기</b>
+              <small>지금 할 일을 다시 쓸 수 있는 틀로 저장해요</small>
+            </div>
+            <button
+              type="button"
+              className={s.fbtn}
+              disabled={store.readOnly}
+              data-journey-make-flow=""
+              onClick={() => setFlowSheetOpen(true)}
+            >
+              Flow로 만들기
+            </button>
+          </div>
+        ) : null}
+
+        {/* 4. (기한 지남) 정리 줄 */}
         {card.overdue && card.endDate && (
           <div className={s.alert} data-journey-overdue-bar="">
             <p>기한이 {overdueDays}일 지났어요. 남은 일 {openRootTasks.length}개</p>
@@ -301,32 +344,6 @@ export function FolderJourneyDetail({
                 onClick={() => setFinishOpen(true)}
               >
                 여기서 끝내기
-              </button>
-            </div>
-          </div>
-        )}
-
-        {/* 4. (Flow를 만들었으면) Flow 줄 */}
-        {flows && owned?.draft && flowInfo && (
-          <div className={s.flowrow} data-journey-flow-row="">
-            Flow · <b>{flowInfo.savedLabel}</b>
-            {flowInfo.sinceCount > 0 ? ` · 그 뒤 기록 ${flowInfo.sinceCount}개` : ''}
-            <div className={s.fbtns}>
-              <button
-                type="button"
-                disabled={store.readOnly}
-                data-journey-open-flow=""
-                onClick={() => setFlowSheetOpen(true)}
-              >
-                Flow 고치기
-              </button>
-              <button
-                type="button"
-                disabled={store.readOnly}
-                data-journey-open-reuse=""
-                onClick={() => setReuseOpen(true)}
-              >
-                이 Flow로 새 폴더 만들기
               </button>
             </div>
           </div>
