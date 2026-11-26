@@ -26,6 +26,7 @@ req.extensions['.css'] = m => { m.exports = {}; };
 Object.assign(globalThis, { React });
 
 const { TaskDetail } = req('./TaskDetail') as typeof import('./TaskDetail');
+const { createDetailAutosave, DETAIL_AUTOSAVE_MS, subscribePageHideFlush } = req('./detail-autosave') as typeof import('./detail-autosave');
 const { RepeatDetail } = req('../repeat/RepeatDetail') as typeof import('../repeat/RepeatDetail');
 const { RepeatOccurrenceRow } = req('../repeat/RepeatList') as typeof import('../repeat/RepeatList');
 const { PreviewContext, SNACK_EVENT } = req('./preview-context') as typeof import('./preview-context');
@@ -300,6 +301,9 @@ test('1. 공통 칸 순서 스냅샷: 일반 자세히와 반복 자세히가 �
     '하위 할 일',
     '메모',
     '알림',
+    '비용',
+    '준비물',
+    '걸리는 시간',
     '지우기',
   ]);
 
@@ -486,11 +490,11 @@ test('2. 반복 회차 칸(체크·오늘 진행 기록·하위 체크)은 occ.p
   });
 });
 
-test('3. (b) 서버/DB 변경 필요한 칸(반복의 장소·비용·준비물·걸리는 시간): 비활성 안내 또는 미표시, wire 무결성 유지', () => {
+test('3. (b) 서버/DB 변경 필요한 칸(반복의 장소·비용·준비물·걸리는 시간): 모두 비활성 행과 단일 안내를 일반 순서대로 표시한다', () => {
   const folder = mkFolder('folder-00000000-0000-4000-8000-000000000001', '건강');
   const task = mkTask('task-00000000-0000-4000-8000-000000000001', '운동', {
     folder_id: folder.id,
-    own_values: { place: '헬스장', cost: '1만원' },
+    own_values: { place: '헬스장', cost: '1만원', supplies: '물통', duration: '30분' },
   });
   const repeat = mkRepeat();
   const store = makeMockStore({ tasks: [task], repeats: [repeat], folders: [folder] });
@@ -519,18 +523,29 @@ test('3. (b) 서버/DB 변경 필요한 칸(반복의 장소·비용·준비물�
       })),
   );
 
-  // Normal task keeps editable 장소 + extra fields (비용, + 준비물, + 걸리는 시간)
+  // Normal task keeps editable 장소 + 비용·준비물·걸리는 시간 in exact order
   assert.ok(normalHtml.includes('data-v4-extra="장소"') && normalHtml.includes('헬스장'));
   assert.ok(normalHtml.includes('data-v4-extra="비용"') && normalHtml.includes('1만원'));
-  assert.ok(normalHtml.includes('+ 준비물') && normalHtml.includes('+ 걸리는 시간'));
+  assert.ok(normalHtml.includes('data-v4-extra="준비물"') && normalHtml.includes('물통'));
+  assert.ok(normalHtml.includes('data-v4-extra="걸리는 시간"') && normalHtml.includes('30분'));
 
-  // Repeat task shows 장소 disabled with a short note (no clickable button / input) and omits 비용·준비물·걸리는 시간
-  assert.ok(repeatHtml.includes('data-v4-unsupported="place"'));
-  assert.ok(repeatHtml.includes('aria-disabled="true"'));
-  assert.ok(repeatHtml.includes('반복 할 일은 아직 지원하지 않아요'));
-  assert.ok(!repeatHtml.includes('data-v4-extra="장소"'), '장소 is not an editable button on repeat');
-  assert.ok(!repeatHtml.includes('data-v4-addf='), 'normal-only extra chips (비용/준비물/걸리는 시간) are absent on repeat');
-  assert.ok(!repeatHtml.includes('+ 비용') && !repeatHtml.includes('+ 준비물') && !repeatHtml.includes('+ 걸리는 시간'));
+  // Repeat task shows all four (장소, 비용, 준비물, 걸리는 시간) as disabled rows with the single note in normal detail's row order
+  for (const key of ['place', 'cost', 'supplies', 'duration'] as const) {
+    assert.ok(repeatHtml.includes(`data-v4-detail-row="${key}"`), `repeat detail renders row ${key}`);
+    assert.ok(repeatHtml.includes(`data-v4-unsupported="${key}"`), `repeat detail marks ${key} unsupported`);
+  }
+  const disabledMatches = repeatHtml.match(/aria-disabled="true"/g) ?? [];
+  assert.equal(disabledMatches.length, 4, 'all four unsupported rows have aria-disabled="true"');
+  const noteMatches = repeatHtml.match(/반복 할 일은 아직 지원하지 않아요/g) ?? [];
+  assert.equal(noteMatches.length, 4, 'all four disabled rows show the single note');
+  assert.ok(!repeatHtml.includes('data-v4-extra='), 'disabled rows on repeat are not editable buttons');
+  assert.ok(!repeatHtml.includes('data-v4-addf='), 'normal-only extra add chips are absent on repeat');
+
+  // Row order of the 4 fields (plus surrounding anchors) matches normal detail identically
+  const anchorOrder = ['폴더', '장소', '하위 할 일', '메모', '알림', '비용', '준비물', '걸리는 시간', '지우기'];
+  const anchorSet = new Set(anchorOrder);
+  assert.deepEqual(extractLabels(normalHtml).filter(l => anchorSet.has(l)), anchorOrder);
+  assert.deepEqual(extractLabels(repeatHtml).filter(l => anchorSet.has(l)), anchorOrder);
 });
 
 test('4. 비미리보기(non-preview) 계정은 기존 화면과 동작을 그대로 유지한다', () => {
@@ -613,5 +628,404 @@ test('5. base 버전·충돌(exists)·목표 해제(체크 복귀)·되돌리기
     assert.equal(store.getHeld().length, 1);
     assert.equal(store.getHeld()[0].reason, 'exists');
     assert.equal(store.getRepeats().find(r => r.id === live.id)?.stopped_on, DAY2);
+  });
+});
+
+test('6. 한글 IME 조합 종료·입력 디바운스(~600ms)·pagehide/visibilitychange 플러시 저장(조합 중 저장 금지), 일반·반복 모든 텍스트 칸', async () => {
+  // (A) Pure autosave state machine: never saves mid-composition; saves after ~600ms on compositionend/input and on pagehide/visibilitychange
+  assert.equal(DETAIL_AUTOSAVE_MS, 600);
+  const scheduled: Array<{ id: number; ms: number; fn: () => void; cleared: boolean }> = [];
+  const saved: Array<{ value: string; reason: string }> = [];
+  let nextTimerId = 1;
+  const ctrl = createDetailAutosave<string>({
+    delayMs: DETAIL_AUTOSAVE_MS,
+    save: (value, meta) => { saved.push({ value, reason: meta.reason }); },
+    setTimer: (fn, ms) => {
+      const entry = { id: nextTimerId++, ms, fn, cleared: false };
+      scheduled.push(entry);
+      return entry.id as unknown as ReturnType<typeof setTimeout>;
+    },
+    clearTimer: id => {
+      const found = scheduled.find(t => t.id === (id as unknown as number));
+      if (found) found.cleared = true;
+    },
+  });
+
+  // Mid-composition: input, flush, blur must NEVER save
+  ctrl.onCompositionStart();
+  ctrl.onInput('제목 ㅎ', true);
+  ctrl.onInput('제목 한', true);
+  assert.equal(scheduled.filter(t => !t.cleared).length, 0, 'no timer scheduled mid-composition');
+  assert.equal(ctrl.flush('hide'), false, 'pagehide/visibilitychange flush does not save mid-composition');
+  assert.equal(saved.length, 0);
+
+  // Composition ends while still focused -> schedules 600ms debounce, saves when timer fires
+  ctrl.onCompositionEnd('제목 한글');
+  const activeAfterEnd = scheduled.filter(t => !t.cleared);
+  assert.equal(activeAfterEnd.length, 1);
+  assert.equal(activeAfterEnd[0].ms, 600);
+  assert.equal(saved.length, 0);
+  activeAfterEnd[0].fn();
+  assert.deepEqual(saved, [{ value: '제목 한글', reason: 'debounce' }]);
+
+  // Further input + pagehide/visibilitychange before 600ms -> flushes immediately
+  ctrl.onInput('제목 한글!', false);
+  const prevWin = (globalThis as { window?: unknown }).window;
+  const prevDoc = (globalThis as { document?: unknown }).document;
+  const winListeners = new Map<string, Set<() => void>>();
+  const docListeners = new Map<string, Set<() => void>>();
+  let visState = 'visible';
+  (globalThis as { window?: unknown }).window = {
+    addEventListener: (ev: string, fn: () => void) => {
+      if (!winListeners.has(ev)) winListeners.set(ev, new Set());
+      winListeners.get(ev)!.add(fn);
+    },
+    removeEventListener: (ev: string, fn: () => void) => { winListeners.get(ev)?.delete(fn); },
+  };
+  (globalThis as { document?: unknown }).document = {
+    get visibilityState() { return visState; },
+    addEventListener: (ev: string, fn: () => void) => {
+      if (!docListeners.has(ev)) docListeners.set(ev, new Set());
+      docListeners.get(ev)!.add(fn);
+    },
+    removeEventListener: (ev: string, fn: () => void) => { docListeners.get(ev)?.delete(fn); },
+  };
+  const offHide = subscribePageHideFlush(() => { ctrl.flush('hide'); });
+  try {
+    // Visible visibilitychange does nothing
+    for (const fn of docListeners.get('visibilitychange') ?? []) fn();
+    assert.equal(saved.length, 1);
+    // Hidden visibilitychange flushes immediately
+    visState = 'hidden';
+    for (const fn of docListeners.get('visibilitychange') ?? []) fn();
+    assert.deepEqual(saved.at(-1), { value: '제목 한글!', reason: 'hide' });
+
+    // Another input flushed via pagehide
+    visState = 'visible';
+    ctrl.onInput('제목 한글!!', false);
+    for (const fn of winListeners.get('pagehide') ?? []) fn();
+    assert.deepEqual(saved.at(-1), { value: '제목 한글!!', reason: 'hide' });
+  } finally {
+    offHide();
+    if (prevWin === undefined) delete (globalThis as { window?: unknown }).window;
+    else (globalThis as { window?: unknown }).window = prevWin;
+    if (prevDoc === undefined) delete (globalThis as { document?: unknown }).document;
+    else (globalThis as { document?: unknown }).document = prevDoc;
+  }
+
+  // (B) Integrated TaskDetail: normal task title & extra (장소) IME compositionend -> debounced save & pagehide flush with edit-start base
+  await withFixture(async ({ store, requests }) => {
+    const tid = newTaskId();
+    await store.putTask(tid, { title: 'QA 일반 자세히 할 일', sort_key: 'J', do_unit: 'day', do_date: TODAY });
+    await store.flush();
+    const editStartSeq = store.getTask(tid)!.seq;
+    assert.ok(editStartSeq > 0);
+    requests.length = 0;
+
+    const winEv = new Map<string, Set<() => void>>();
+    const docEv = new Map<string, Set<() => void>>();
+    const savedWin = (globalThis as { window?: unknown }).window;
+    const savedDoc = (globalThis as { document?: unknown }).document;
+    const cleanups: Array<() => void> = [];
+    (globalThis as { window?: unknown }).window = {
+      addEventListener: (ev: string, fn: () => void) => {
+        if (!winEv.has(ev)) winEv.set(ev, new Set());
+        winEv.get(ev)!.add(fn);
+      },
+      removeEventListener: (ev: string, fn: () => void) => { winEv.get(ev)?.delete(fn); },
+      dispatchEvent: () => {},
+    };
+    (globalThis as { document?: unknown }).document = {
+      visibilityState: 'visible',
+      addEventListener: (ev: string, fn: () => void) => {
+        if (!docEv.has(ev)) docEv.set(ev, new Set());
+        docEv.get(ev)!.add(fn);
+      },
+      removeEventListener: (ev: string, fn: () => void) => { docEv.get(ev)?.delete(fn); },
+    };
+
+    const internals = (React as unknown as {
+      __CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE?: { H?: unknown };
+    }).__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
+    const prevH = internals?.H;
+    const stateSlots: unknown[] = [];
+    const refSlots: Array<{ current: unknown }> = [];
+    let stateIdx = 0;
+    let refIdx = 0;
+    const renderStateful = <P,>(Comp: (props: P) => React.ReactNode, props: P, runEffects = false): React.ReactNode => {
+      stateIdx = 0;
+      refIdx = 0;
+      const pendingEffects: Array<() => void | (() => void)> = [];
+      if (internals) {
+        internals.H = {
+          useState: (init: unknown) => {
+            const i = stateIdx++;
+            if (!(i in stateSlots)) stateSlots[i] = typeof init === 'function' ? (init as () => unknown)() : init;
+            return [stateSlots[i], (v: unknown) => {
+              stateSlots[i] = typeof v === 'function' ? (v as (prev: unknown) => unknown)(stateSlots[i]) : v;
+            }];
+          },
+          useMemo: (fn: () => unknown) => fn(),
+          useCallback: (fn: unknown) => fn,
+          useRef: (init: unknown) => {
+            const i = refIdx++;
+            if (!(i in refSlots)) refSlots[i] = { current: init };
+            return refSlots[i];
+          },
+          useEffect: (fn: () => void | (() => void)) => { if (runEffects) pendingEffects.push(fn); },
+          useLayoutEffect: () => {},
+          useContext: (ctx: { _currentValue?: unknown }) => ctx._currentValue,
+          useSyncExternalStore: (_sub: unknown, getSnap: () => unknown) => getSnap(),
+        };
+      }
+      const out = Comp(props);
+      for (const eff of pendingEffects) {
+        const c = eff();
+        if (typeof c === 'function') cleanups.push(c);
+      }
+      return out;
+    };
+
+    try {
+      const tree = renderStateful(TaskDetail, { store, id: tid, today: TODAY, backLabel: '오늘' }, true);
+      const titleInput = findElements(tree, el => el.type === 'input' && el.props['aria-label'] === '제목')[0];
+      assert.ok(titleInput, 'normal detail renders title input');
+
+      // Focus -> compositionStart -> mid-composition change -> pagehide must NOT save mid-composition
+      (titleInput.props.onFocus as () => void)();
+      (titleInput.props.onCompositionStart as () => void)();
+      (titleInput.props.onChange as (e: unknown) => void)({
+        target: { value: 'QA 일반 자세히 할 일 한' },
+        nativeEvent: { isComposing: true },
+      });
+      for (const fn of winEv.get('pagehide') ?? []) fn();
+      await store.flush();
+      assert.equal(store.getTask(tid)!.title, 'QA 일반 자세히 할 일', 'never saves mid-composition');
+
+      // Composition ends while still focused -> pagehide flushes immediately with edit-start base
+      (titleInput.props.onCompositionEnd as (e: unknown) => void)({
+        currentTarget: { value: 'QA 일반 자세히 할 일 한글' },
+      });
+      for (const fn of winEv.get('pagehide') ?? []) fn();
+      await new Promise(r => setTimeout(r, 20));
+      await store.flush();
+      assert.equal(store.getTask(tid)!.title, 'QA 일반 자세히 할 일 한글', 'finished Korean title survives pagehide while still focused');
+
+      // Debounce (~600ms) while still focused also saves without blur or Enter, carrying edit-start base
+      (titleInput.props.onChange as (e: unknown) => void)({
+        target: { value: 'QA 일반 자세히 할 일 한글2' },
+        nativeEvent: { isComposing: false },
+      });
+      assert.equal(store.getTask(tid)!.title, 'QA 일반 자세히 할 일 한글', 'debounced before 600ms');
+      await new Promise(r => setTimeout(r, DETAIL_AUTOSAVE_MS + 80));
+      await store.flush();
+      assert.equal(store.getTask(tid)!.title, 'QA 일반 자세히 할 일 한글2', 'debounced save commits while still focused');
+
+      // Verify edit-start base was sent on the committed task.set title ops
+      const titleOps = requests
+        .filter((r): r is Extract<TuRequest, { kind: 'apply' }> => r.kind === 'apply')
+        .flatMap(r => r.batch.commands.flatMap(c => c.ops))
+        .filter((op): op is Extract<TuOp, { kind: 'task.set'; group: 'title' }> => op.kind === 'task.set' && op.group === 'title');
+      assert.ok(titleOps.length >= 2);
+      assert.equal(titleOps[0].base, editStartSeq, 'pagehide title save carries edit-start base');
+      assert.equal(titleOps[1].base, editStartSeq, 'debounced title save carries edit-start base');
+
+      // Also verify ExtraRow (장소) in editing mode: never saves mid-composition, saves on compositionend + pagehide/debounce with edit-start base
+      const placeBase = store.getTask(tid)!.seq;
+      const placeRowInitial = findElements(tree, el => typeof el.type === 'function' && el.props.detailRow === 'place')[0];
+      assert.ok(placeRowInitial, 'normal detail renders 장소 ExtraRow');
+      (placeRowInitial.props.setEditing as (on: boolean) => void)(true);
+      const treeEditingPlace = renderStateful(TaskDetail, { store, id: tid, today: TODAY, backLabel: '오늘' }, false);
+      const extraRowEl = findElements(treeEditingPlace, el => typeof el.type === 'function' && el.props.detailRow === 'place')[0];
+      assert.ok(extraRowEl && extraRowEl.props.editing === true, '장소 enters editing state');
+      const extraState: unknown[] = [];
+      const extraRefs: Array<{ current: unknown }> = [];
+      const extraEffects: Array<() => void | (() => void)> = [];
+      const prevDispatch = internals?.H;
+      if (internals) {
+        let es = 0;
+        let er = 0;
+        internals.H = {
+          useState: (init: unknown) => {
+            const i = es++;
+            if (!(i in extraState)) extraState[i] = typeof init === 'function' ? (init as () => unknown)() : init;
+            return [extraState[i], (v: unknown) => { extraState[i] = v; }];
+          },
+          useMemo: (fn: () => unknown) => fn(),
+          useCallback: (fn: unknown) => fn,
+          useRef: (init: unknown) => {
+            const i = er++;
+            if (!(i in extraRefs)) extraRefs[i] = { current: init };
+            return extraRefs[i];
+          },
+          useEffect: (fn: () => void | (() => void)) => { extraEffects.push(fn); },
+          useLayoutEffect: () => {},
+          useContext: (ctx: { _currentValue?: unknown }) => ctx._currentValue,
+          useSyncExternalStore: (_sub: unknown, getSnap: () => unknown) => getSnap(),
+        };
+      }
+      const extraTree = (extraRowEl.type as (p: Record<string, unknown>) => React.ReactNode)(extraRowEl.props);
+      for (const eff of extraEffects) {
+        const c = eff();
+        if (typeof c === 'function') cleanups.push(c);
+      }
+      if (internals) internals.H = prevDispatch;
+      const placeInput = findElements(extraTree, el => el.type === 'input' && el.props['aria-label'] === '장소')[0];
+      assert.ok(placeInput, 'ExtraRow renders 장소 input');
+      (placeInput.props.onFocus as () => void)();
+      (placeInput.props.onCompositionStart as () => void)();
+      (placeInput.props.onChange as (e: unknown) => void)({ target: { value: '회의' }, nativeEvent: { isComposing: true } });
+      for (const fn of winEv.get('pagehide') ?? []) fn();
+      await store.flush();
+      assert.equal((store.getTask(tid)!.own_values as { place?: string } | null)?.place, undefined, 'extra never saves mid-composition');
+      (placeInput.props.onCompositionEnd as (e: unknown) => void)({ currentTarget: { value: '회의실' } });
+      await new Promise(r => setTimeout(r, DETAIL_AUTOSAVE_MS + 80));
+      await store.flush();
+      assert.equal((store.getTask(tid)!.own_values as { place?: string } | null)?.place, '회의실', 'extra saves after compositionend debounce while focused');
+      const extraOps = requests
+        .filter((r): r is Extract<TuRequest, { kind: 'apply' }> => r.kind === 'apply')
+        .flatMap(r => r.batch.commands.flatMap(c => c.ops))
+        .filter((op): op is Extract<TuOp, { kind: 'task.set'; group: 'extra' }> => op.kind === 'task.set' && op.group === 'extra');
+      assert.ok(extraOps.length >= 1);
+      assert.equal(extraOps[0].base, placeBase, 'extra debounced save carries edit-start base');
+    } finally {
+      for (const c of cleanups) c();
+      if (internals) internals.H = prevH;
+      if (savedWin === undefined) delete (globalThis as { window?: unknown }).window;
+      else (globalThis as { window?: unknown }).window = savedWin;
+      if (savedDoc === undefined) delete (globalThis as { document?: unknown }).document;
+      else (globalThis as { document?: unknown }).document = savedDoc;
+    }
+  });
+
+  // (C) Integrated TaskDetail(kind='repeat'): forward text fields (제목/메모) save via repeat.split debounced & on pagehide, never mid-composition
+  await withFixture(async ({ store }) => {
+    const tid = newTaskId();
+    const place = { do_unit: 'day' as const, do_date: TODAY, do_time: '09:00', sort_key: 'J', folder_id: null, parent_id: null };
+    await createFromLine(store, tid, draftFromLine(store, tid, '반복 원래 제목', place, TODAY));
+    await store.flush();
+    const origRepeat = store.getRepeats()[0];
+
+    const winEv = new Map<string, Set<() => void>>();
+    const docEv = new Map<string, Set<() => void>>();
+    const savedWin = (globalThis as { window?: unknown }).window;
+    const savedDoc = (globalThis as { document?: unknown }).document;
+    const cleanups: Array<() => void> = [];
+    (globalThis as { window?: unknown }).window = {
+      addEventListener: (ev: string, fn: () => void) => {
+        if (!winEv.has(ev)) winEv.set(ev, new Set());
+        winEv.get(ev)!.add(fn);
+      },
+      removeEventListener: (ev: string, fn: () => void) => { winEv.get(ev)?.delete(fn); },
+      dispatchEvent: () => {},
+    };
+    (globalThis as { document?: unknown }).document = {
+      visibilityState: 'visible',
+      addEventListener: (ev: string, fn: () => void) => {
+        if (!docEv.has(ev)) docEv.set(ev, new Set());
+        docEv.get(ev)!.add(fn);
+      },
+      removeEventListener: (ev: string, fn: () => void) => { docEv.get(ev)?.delete(fn); },
+    };
+
+    const internals = (React as unknown as {
+      __CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE?: { H?: unknown };
+    }).__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
+    const prevH = internals?.H;
+    const stateSlots: unknown[] = [];
+    const refSlots: Array<{ current: unknown }> = [];
+    let stateIdx = 0;
+    let refIdx = 0;
+    const renderStateful = <P,>(Comp: (props: P) => React.ReactNode, props: P, runEffects = false): React.ReactNode => {
+      stateIdx = 0;
+      refIdx = 0;
+      const pendingEffects: Array<() => void | (() => void)> = [];
+      if (internals) {
+        internals.H = {
+          useState: (init: unknown) => {
+            const i = stateIdx++;
+            if (!(i in stateSlots)) stateSlots[i] = typeof init === 'function' ? (init as () => unknown)() : init;
+            return [stateSlots[i], (v: unknown) => {
+              stateSlots[i] = typeof v === 'function' ? (v as (prev: unknown) => unknown)(stateSlots[i]) : v;
+            }];
+          },
+          useMemo: (fn: () => unknown) => fn(),
+          useCallback: (fn: unknown) => fn,
+          useRef: (init: unknown) => {
+            const i = refIdx++;
+            if (!(i in refSlots)) refSlots[i] = { current: init };
+            return refSlots[i];
+          },
+          useEffect: (fn: () => void | (() => void)) => { if (runEffects) pendingEffects.push(fn); },
+          useLayoutEffect: () => {},
+          useContext: (ctx: { _currentValue?: unknown }) => ctx._currentValue,
+          useSyncExternalStore: (_sub: unknown, getSnap: () => unknown) => getSnap(),
+        };
+      }
+      const out = Comp(props);
+      for (const eff of pendingEffects) {
+        const c = eff();
+        if (typeof c === 'function') cleanups.push(c);
+      }
+      return out;
+    };
+
+    try {
+      const tree = renderStateful(TaskDetail, {
+        kind: 'repeat',
+        store,
+        repeatId: origRepeat.id,
+        day: TODAY,
+        today: TODAY,
+        backLabel: '오늘',
+        close: () => {},
+      }, true);
+      const titleInput = findElements(tree, el => el.type === 'input' && el.props['aria-label'] === '제목')[0];
+      const memoInput = findElements(tree, el => el.type === 'textarea' && el.props['aria-label'] === '메모')[0];
+      assert.ok(titleInput && memoInput, 'repeat detail renders title and memo inputs');
+
+      // Mid-composition in repeat title: must not split
+      (titleInput.props.onCompositionStart as () => void)();
+      (titleInput.props.onChange as (e: unknown) => void)({
+        target: { value: '반복 원래 제목 한' },
+        nativeEvent: { isComposing: true },
+      });
+      for (const fn of winEv.get('pagehide') ?? []) fn();
+      await store.flush();
+      assert.equal(store.getRepeats().length, 1, 'repeat never splits mid-composition');
+
+      // Finish composition on repeat title -> 600ms debounce commits repeat.split while still focused
+      (titleInput.props.onCompositionEnd as (e: unknown) => void)({
+        currentTarget: { value: '반복 원래 제목 한글' },
+      });
+      await new Promise(r => setTimeout(r, DETAIL_AUTOSAVE_MS + 80));
+      await store.flush();
+      const split1 = store.getRepeats().find(r => r.prev_repeat_id === origRepeat.id);
+      assert.ok(split1, 'debounced repeat.split created successor series');
+      assert.equal(split1.title, '반복 원래 제목 한글');
+
+      // Follow-up repeat memo edit flushed via pagehide chains cleanly and projects the latest memo+title
+      (memoInput.props.onCompositionStart as () => void)();
+      (memoInput.props.onCompositionEnd as (e: unknown) => void)({
+        currentTarget: { value: '반복 한글 메모' },
+      });
+      for (const fn of winEv.get('pagehide') ?? []) fn();
+      await new Promise(r => setTimeout(r, 20));
+      await store.flush();
+      const split2 = store.getRepeats().find(r => r.prev_repeat_id === split1.id);
+      assert.ok(split2, 'pagehide flush splits cleanly after prior autosave');
+      assert.equal(split2.title, '반복 원래 제목 한글');
+      assert.equal(split2.memo, '반복 한글 메모');
+      const projectedToday = projectRepeats(store.getRepeats(), store.getOccurrences(), TODAY, TODAY, TODAY)[0];
+      assert.equal(projectedToday.title, '반복 원래 제목 한글');
+      assert.equal(projectedToday.repeat.memo, '반복 한글 메모');
+    } finally {
+      for (const c of cleanups) c();
+      if (internals) internals.H = prevH;
+      if (savedWin === undefined) delete (globalThis as { window?: unknown }).window;
+      else (globalThis as { window?: unknown }).window = savedWin;
+      if (savedDoc === undefined) delete (globalThis as { document?: unknown }).document;
+      else (globalThis as { document?: unknown }).document = savedDoc;
+    }
   });
 });

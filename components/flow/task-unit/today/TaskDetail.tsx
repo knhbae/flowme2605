@@ -19,13 +19,13 @@ import { newOpId, newTaskId } from '../../../../lib/flow/task-unit/model/ids';
 import { clipTuText, TU_MEMO_LIMIT, TU_TITLE_LIMIT } from '../../../../lib/flow/task-unit/model/limits';
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import { compareOrder } from '../../../../lib/flow/task-unit/model/sort-key';
-import type { TuRepeatDraft, TuRepeatEnd, TuRepeatRule } from '../../../../lib/flow/task-unit/model/stage3';
+import type { TuRepeat, TuRepeatDraft, TuRepeatEnd, TuRepeatRule } from '../../../../lib/flow/task-unit/model/stage3';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import {
   nextExtra, readExtra, TU_EXTRA_LABELS, TU_EXTRA_LIMIT, type TuExtraKey,
 } from '../../../../lib/flow/task-unit/model/task-extra';
 import { createFromLine, draftFromLine, getDraft, remainingEnd } from '../../../../lib/flow/task-unit/repeat/commands';
-import { periodStartLabel, repeatUnit, ruleLabel } from '../../../../lib/flow/task-unit/repeat/engine';
+import { intervalSchedule, nextOccurrence, occurrencesBetween, periodStartLabel, repeatUnit, ruleLabel } from '../../../../lib/flow/task-unit/repeat/engine';
 import {
   activeSeriesFor, buildDeleteRepeatOp, buildOccurrenceCheckOp, buildOccurrenceEditOp, buildRepeatSplitOp,
   buildStopSeriesOp, detailApplyNote, isPastRule, isStalePromoteRepeat, PROMOTE_APPLIED_NOTICE,
@@ -40,6 +40,7 @@ import { recordTask } from '../line/TuLine';
 import { TuLineList } from '../line/TuLineList';
 import { RuleEditor, weekdays } from '../repeat/RuleEditor';
 import s from '../repeat/RepeatEdit.module.css';
+import { createDetailAutosave, DETAIL_AUTOSAVE_MS, subscribePageHideFlush, type DetailAutosave, type DetailAutosaveFlushReason } from './detail-autosave';
 import { openOverdue, openRepeatDetail, snack } from './preview-context';
 import { RecordMeta } from './RecordMeta';
 import { checkOps, occurrenceRecordOp, occurrenceView, taskGoalOp, taskView } from './record/record-model';
@@ -47,10 +48,56 @@ import { GoalEditor } from './record/RecordParts';
 import { OccurrenceRecordSheet, RecordSheetFor, ringTask } from './record/RecordSlots';
 import v4 from './TuTodayV4.module.css';
 
+type OccUnit = 'day' | 'week' | 'month';
+
+type RepeatForwardSnapshot = {
+  repTitle: string;
+  repGoalMode: RecordMode;
+  repGoal: Goal | null;
+  rule: TuRepeatRule;
+  start: string;
+  time: string;
+  ends: TuRepeatEnd;
+  folderId: string | null;
+  items: { id: string; title: string }[];
+  memo: string;
+  notifyOff: boolean;
+};
+
+const REPEAT_UNSUPPORTED_NOTE = '반복 할 일은 아직 지원하지 않아요';
 const weeks = ['첫째', '둘째', '셋째', '넷째', '다섯째', '마지막'];
 const frequencies = [['daily', '매일'], ['weekdays', '평일'], ['weekly', '매주'], ['monthly', '매달'], ['yearly', '매년']] as const;
 const EMPTY_RECORDS: ReturnType<TuStore['getDayRecords']> = [];
 const noop = () => {};
+
+function flushStoreNow(store: TuStore) {
+  const active = store as TuStore & { flush?: () => Promise<void> };
+  if (typeof active.flush === 'function') void active.flush().catch(() => {});
+}
+
+function normalizedRepeatDraftKey(draft: TuRepeatDraft): string {
+  return JSON.stringify({
+    title: draft.title,
+    rule: draft.rule,
+    ends: draft.ends,
+    start_date: draft.start_date,
+    time: draft.time ? draft.time.slice(0, 5) : null,
+    folder_id: draft.folder_id ?? null,
+    memo: draft.memo || null,
+    notify_off: Boolean(draft.notify_off),
+    checklist: draft.checklist ?? [],
+    goal: draft.goal ?? null,
+  });
+}
+
+function repeatDraftMatchesSeries(series: TuRepeat, draft: TuRepeatDraft, cutDay: string): boolean {
+  const baseline: TuRepeatDraft = {
+    ...getDraft(series),
+    start_date: cutDay,
+    ends: remainingEnd(series, cutDay),
+  };
+  return normalizedRepeatDraftKey(baseline) === normalizedRepeatDraftKey(draft);
+}
 
 function endSummary(ends: TuRepeatEnd): string {
   if (ends.kind === 'none') return '없음';
@@ -69,26 +116,74 @@ function goalModeFromRepeat(goal: Goal | null | undefined): RecordMode {
   return goal.unit === '%' ? 'pct' : 'goal';
 }
 
-/** One extra value: shown as a row, edited in place; saved on blur or Enter (never in the middle of a composition). */
+/** One extra value: shown as a row, edited in place; debounced on input/compositionend, flushed on blur/Enter/pagehide (never mid-composition). */
 function ExtraRow({
-  label, value, editing, setEditing, save, readOnly, detailRow, detailLabel,
+  label, value, editing, setEditing, save, getBase, readOnly, detailRow, detailLabel,
 }: {
   label: string; value: string | undefined; editing: boolean;
-  setEditing: (on: boolean) => void; save: (text: string) => void; readOnly: boolean;
+  setEditing: (on: boolean) => void; save: (text: string, base: number, flushStore?: boolean) => void;
+  getBase: () => number; readOnly: boolean;
   detailRow?: string; detailLabel?: string;
 }) {
-  const [composing, setComposing] = useState(false);
+  const baseRef = useRef(0);
+  const cancelRef = useRef(false);
+  const saveRef = useRef(save);
+  saveRef.current = save;
+  const setEditingRef = useRef(setEditing);
+  setEditingRef.current = setEditing;
+  const getBaseRef = useRef(getBase);
+  getBaseRef.current = getBase;
+
+  const autosaveRef = useRef<DetailAutosave<string> | null>(null);
+  if (!autosaveRef.current) {
+    autosaveRef.current = createDetailAutosave<string>({
+      delayMs: DETAIL_AUTOSAVE_MS,
+      save(text, meta) {
+        saveRef.current(text, baseRef.current, meta.reason === 'hide');
+        if (meta.reason === 'blur') setEditingRef.current(false);
+      },
+    });
+  }
+  const autosave = autosaveRef.current;
+
+  useEffect(() => {
+    if (!editing) return;
+    cancelRef.current = false;
+    baseRef.current = getBaseRef.current();
+    const off = subscribePageHideFlush(() => { autosave.flush('hide'); });
+    return () => {
+      off();
+      if (cancelRef.current) autosave.cancel();
+      else autosave.flush('hide');
+    };
+  }, [editing, autosave]);
+
   if (editing) {
     return (
       <label className={v4.drow + ' ' + v4.dedit} data-v4-detail-row={detailRow}>
         <span className={v4.dl} data-v4-detail-label={detailLabel}>{label}</span>
         <input autoFocus defaultValue={value ?? ''} maxLength={TU_EXTRA_LIMIT} aria-label={label} enterKeyHint="done"
-          onCompositionStart={() => setComposing(true)} onCompositionEnd={() => setComposing(false)}
+          onFocus={() => { if (!autosave.isDirty()) baseRef.current = getBaseRef.current(); }}
+          onCompositionStart={() => autosave.onCompositionStart()}
+          onCompositionEnd={e => autosave.onCompositionEnd(e.currentTarget.value)}
+          onChange={e => autosave.onInput(e.target.value, Boolean((e.nativeEvent as { isComposing?: boolean }).isComposing))}
           onKeyDown={e => {
-            if (e.key === 'Enter' && !composing && !e.nativeEvent.isComposing) { e.preventDefault(); (e.target as HTMLInputElement).blur(); }
-            if (e.key === 'Escape') { e.preventDefault(); setEditing(false); }
+            if (e.key === 'Enter' && !autosave.isComposing() && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+              e.preventDefault();
+              e.currentTarget.blur();
+            }
+            if (e.key === 'Escape') {
+              e.preventDefault();
+              cancelRef.current = true;
+              autosave.cancel();
+              setEditing(false);
+            }
           }}
-          onBlur={e => { save(e.currentTarget.value); setEditing(false); }} />
+          onBlur={e => {
+            if (cancelRef.current) { cancelRef.current = false; return; }
+            autosave.onBlur(e.currentTarget.value);
+            if (!autosave.isComposing()) setEditing(false);
+          }} />
       </label>
     );
   }
@@ -162,7 +257,7 @@ export function TaskDetail(props: TaskDetailProps) {
     const occOwner = owned.repeat;
     const occurrence = owned.occurrence;
     const view = describeOccurrence(hist.schedule(occOwner), effectiveDay, occurrence, today);
-    const unit = view.unit === 'week' || view.unit === 'month' ? view.unit : 'day';
+    const unit: OccUnit = view.unit === 'week' || view.unit === 'month' ? view.unit : 'day';
     return { occOwner, occurrence, view, unit };
   }, [series, repeats, occurrences, effectiveDay, today]);
 
@@ -187,16 +282,36 @@ export function TaskDetail(props: TaskDetailProps) {
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
-  // Normal task title inline state (committed via task.set group 'title' with base on blur/Enter)
+  // Normal task title inline state (debounced on input/compositionend + flushed on blur/Enter/pagehide with edit-start base)
   const [taskTitleDraft, setTaskTitleDraft] = useState(row?.title ?? '');
   const taskTitleEditingRef = useRef(false);
-  const taskTitleComposingRef = useRef(false);
   const taskTitleBaseRef = useRef(row?.seq ?? 0);
+  const commitTaskTitleRef = useRef<(raw: string, reason: DetailAutosaveFlushReason) => Promise<void>>(async () => {});
+  const taskTitleAutosaveRef = useRef<DetailAutosave<string> | null>(null);
+  if (!taskTitleAutosaveRef.current) {
+    taskTitleAutosaveRef.current = createDetailAutosave<string>({
+      delayMs: DETAIL_AUTOSAVE_MS,
+      save(raw, meta) {
+        void commitTaskTitleRef.current(raw, meta.reason);
+      },
+    });
+  }
+  const taskTitleAutosave = taskTitleAutosaveRef.current;
+
   useEffect(() => {
     if (!isRepeat && !taskTitleEditingRef.current && row) setTaskTitleDraft(row.title);
   }, [isRepeat, row?.title, row]);
 
-  // Repeat forward draft states (committed together via single repeat.split with base)
+  useEffect(() => {
+    if (isRepeat) return;
+    const off = subscribePageHideFlush(() => { taskTitleAutosave.flush('hide'); });
+    return () => {
+      off();
+      taskTitleAutosave.flush('hide');
+    };
+  }, [isRepeat, taskId, taskTitleAutosave]);
+
+  // Repeat forward draft states (committed together via repeat.split with base; text fields debounced & flushed on pagehide)
   const [repTitle, setRepTitle] = useState(initialDraft?.title ?? '');
   const [repGoalMode, setRepGoalMode] = useState<RecordMode>(() => goalModeFromRepeat(initialDraft?.goal));
   const [repGoal, setRepGoal] = useState<Goal | null>(() => (initialDraft?.goal ? { ...initialDraft.goal } : null));
@@ -210,6 +325,36 @@ export function TaskDetail(props: TaskDetailProps) {
   const [notifyOff, setNotifyOff] = useState(initialDraft?.notify_off ?? false);
   const [openSec, setOpenSec] = useState<'when' | 'rule' | 'ends' | 'folder' | null>(null);
   const [confirmDanger, setConfirmDanger] = useState<'stop' | 'delete' | null>(null);
+
+  const repeatDraftRef = useRef<RepeatForwardSnapshot>({
+    repTitle, repGoalMode, repGoal, rule, start, time, ends, folderId, items, memo, notifyOff,
+  });
+  repeatDraftRef.current = {
+    repTitle, repGoalMode, repGoal, rule, start, time, ends, folderId, items, memo, notifyOff,
+  };
+  const savingRepeatPromiseRef = useRef<Promise<void> | null>(null);
+  const repeatResaveRef = useRef<{ flushStore: boolean } | null>(null);
+  const autoSavedSigRef = useRef<string | null>(null);
+  const commitRepeatAutoRef = useRef<(reason: DetailAutosaveFlushReason) => Promise<void>>(async () => {});
+  const repeatAutosaveRef = useRef<DetailAutosave<void> | null>(null);
+  if (!repeatAutosaveRef.current) {
+    repeatAutosaveRef.current = createDetailAutosave<void>({
+      delayMs: DETAIL_AUTOSAVE_MS,
+      save(_v, meta) {
+        void commitRepeatAutoRef.current(meta.reason);
+      },
+    });
+  }
+  const repeatAutosave = repeatAutosaveRef.current;
+
+  useEffect(() => {
+    if (!isRepeat) return;
+    const off = subscribePageHideFlush(() => { repeatAutosave.flush('hide'); });
+    return () => {
+      off();
+      repeatAutosave.flush('hide');
+    };
+  }, [isRepeat, repeatId, repeatDay, repeatAutosave]);
 
   useEffect(() => {
     if (!isRepeat) return;
@@ -267,7 +412,7 @@ export function TaskDetail(props: TaskDetailProps) {
   const occOwner = occResolution?.occOwner ?? null;
   const occurrence = occResolution?.occurrence;
   const occDesc = occResolution?.view ?? null;
-  const occUnit = occResolution?.unit ?? 'day';
+  const occUnit: OccUnit = occResolution?.unit ?? 'day';
   const occRecordView: RecordView | null = occOwner ? occurrenceView(occOwner, occurrence, occUnit) : null;
   const occDone = occDesc?.status === 'done';
   const occDisabled = store.readOnly || busy || Boolean(series?.deleted_at) || (!occurrence && pastRule);
@@ -287,7 +432,10 @@ export function TaskDetail(props: TaskDetailProps) {
     : normalRecordView!.goal;
 
   // ---------- Normal task save helpers ----------
-  const saveTaskOp = (op: TuOp) => void store.commitOps([op]).catch(() => setError('저장하지 못했습니다. 다시 시도해 주세요.'));
+  const saveTaskOp = (op: TuOp, flushStore = false) =>
+    void store.commitOps([op])
+      .then(() => { if (flushStore) flushStoreNow(store); })
+      .catch(() => setError('저장하지 못했습니다. 다시 시도해 주세요.'));
 
   const setDue = (due_date: string | null) => {
     const now = store.getTask(taskId);
@@ -295,12 +443,12 @@ export function TaskDetail(props: TaskDetailProps) {
     saveTaskOp({ kind: 'task.set', group: 'due', id: taskId, opId: newOpId(), at: Date.now(), base: now.seq, value: { due_date } });
   };
 
-  const setExtra = (key: TuExtraKey, text: string) => {
+  const setExtra = (key: TuExtraKey, text: string, base?: number, flushStore = false) => {
     const now = store.getTask(taskId);
     if (!now || store.readOnly) return;
     const next = nextExtra(now.own_values, key, text);
     if (JSON.stringify(next) === JSON.stringify(Object.keys(readExtra(now.own_values)).length ? readExtra(now.own_values) : null)) return;
-    saveTaskOp({ kind: 'task.set', group: 'extra', id: taskId, opId: newOpId(), at: Date.now(), base: now.seq, value: { own_values: next } });
+    saveTaskOp({ kind: 'task.set', group: 'extra', id: taskId, opId: newOpId(), at: Date.now(), base: base ?? now.seq, value: { own_values: next } }, flushStore);
   };
 
   const setNotify = (notify_off: boolean) => {
@@ -309,11 +457,18 @@ export function TaskDetail(props: TaskDetailProps) {
     saveTaskOp({ kind: 'task.set', group: 'notify', id: taskId, opId: newOpId(), at: Date.now(), base: now.seq, value: { notify_off } });
   };
 
-  const commitTaskTitle = async (raw: string) => {
+  const commitTaskTitle = async (raw: string, reason: DetailAutosaveFlushReason = 'blur') => {
     const now = store.getTask(taskId);
     if (!now || store.readOnly) return;
     const cleaned = clipTuText(raw.replace(/[\r\n]+/g, ' ').trim(), TU_TITLE_LIMIT);
-    if (!cleaned || cleaned === now.title) { setTaskTitleDraft(now.title); return; }
+    if (!cleaned) {
+      if (reason === 'blur') setTaskTitleDraft(now.title);
+      return;
+    }
+    if (cleaned === now.title) {
+      if (reason === 'blur') setTaskTitleDraft(now.title);
+      return;
+    }
     setError('');
     const op: TuOp = {
       kind: 'task.set', group: 'title', id: taskId, opId: newOpId(), at: Date.now(),
@@ -321,12 +476,17 @@ export function TaskDetail(props: TaskDetailProps) {
     };
     try {
       await store.commitOps([op]);
-      setTaskTitleDraft(cleaned);
-      snack({ text: '제목을 바꿨어요', undo: { firstOpId: op.opId } });
+      if (reason === 'hide') flushStoreNow(store);
+      if (reason === 'blur') {
+        taskTitleEditingRef.current = false;
+        setTaskTitleDraft(cleaned);
+        snack({ text: '제목을 바꿨어요', undo: { firstOpId: op.opId } });
+      }
     } catch {
       setError('저장하지 못했습니다. 다시 시도해 주세요.');
     }
   };
+  commitTaskTitleRef.current = commitTaskTitle;
 
   const toggleNormalDone = async () => {
     const now = store.getTask(taskId);
@@ -444,23 +604,52 @@ export function TaskDetail(props: TaskDetailProps) {
     else setRepGoal(goal);
   }
 
-  async function saveRepeat(e?: FormEvent) {
-    e?.preventDefault();
-    if (repeatDisabled || !series) return;
-    const cleanTitle = repTitle.replace(/[\r\n]+/g, ' ').trim();
-    if (!cleanTitle) { setError('제목을 적어 주세요.'); return; }
-    if (clipTuText(cleanTitle, TU_TITLE_LIMIT) !== cleanTitle) { setError('제목은 한 줄에 2,000자까지 적을 수 있습니다.'); return; }
-    if (repGoalMode === 'goal' && !repGoal) { setError('목표 숫자와 단위를 적어 주세요.'); return; }
-    if (!isTuDate(start) || start < effectiveDay) { setError('시작할 날짜를 확인해 주세요.'); return; }
-    if (ends.kind === 'until' && (!isTuDate(ends.date) || ends.date < start)) { setError('마지막 날은 시작하는 날부터 고를 수 있습니다.'); return; }
-    if (ends.kind === 'count' && (!Number.isSafeInteger(ends.count) || ends.count < 1)) { setError('반복 횟수를 확인해 주세요.'); return; }
-    const cleanMemo = memo.replace(/\u0000/g, '') || null;
-    if (cleanMemo && clipTuText(cleanMemo, TU_MEMO_LIMIT) !== cleanMemo) { setError('메모는 20,000자까지 적을 수 있습니다.'); return; }
+  async function commitRepeatForward(opts: { closeAfter: boolean; silentValidation: boolean; flushStore: boolean }) {
+    const { closeAfter, silentValidation, flushStore } = opts;
+    if (store.readOnly || pastRule || !series) return;
+    if (closeAfter && busy) return;
+
+    if (savingRepeatPromiseRef.current) {
+      if (!closeAfter) {
+        repeatResaveRef.current = { flushStore: Boolean(repeatResaveRef.current?.flushStore || flushStore) };
+        return;
+      }
+      await savingRepeatPromiseRef.current;
+    }
+
+    const snap = repeatDraftRef.current;
+    const cleanTitle = snap.repTitle.replace(/[\r\n]+/g, ' ').trim();
+    if (!cleanTitle) { if (!silentValidation) setError('제목을 적어 주세요.'); return; }
+    if (clipTuText(cleanTitle, TU_TITLE_LIMIT) !== cleanTitle) {
+      if (!silentValidation) setError('제목은 한 줄에 2,000자까지 적을 수 있습니다.');
+      return;
+    }
+    if (snap.repGoalMode === 'goal' && !snap.repGoal) {
+      if (!silentValidation) setError('목표 숫자와 단위를 적어 주세요.');
+      return;
+    }
+    if (!isTuDate(snap.start) || snap.start < effectiveDay) {
+      if (!silentValidation) setError('시작할 날짜를 확인해 주세요.');
+      return;
+    }
+    if (snap.ends.kind === 'until' && (!isTuDate(snap.ends.date) || snap.ends.date < snap.start)) {
+      if (!silentValidation) setError('마지막 날은 시작하는 날부터 고를 수 있습니다.');
+      return;
+    }
+    if (snap.ends.kind === 'count' && (!Number.isSafeInteger(snap.ends.count) || snap.ends.count < 1)) {
+      if (!silentValidation) setError('반복 횟수를 확인해 주세요.');
+      return;
+    }
+    const cleanMemo = snap.memo.replace(/\u0000/g, '') || null;
+    if (cleanMemo && clipTuText(cleanMemo, TU_MEMO_LIMIT) !== cleanMemo) {
+      if (!silentValidation) setError('메모는 20,000자까지 적을 수 있습니다.');
+      return;
+    }
 
     const opened = openedRef.current ?? { seriesId: series.id, baseSeq: series.seq };
     const latest = store.getRepeats().find(r => r.id === opened.seriesId);
     if (isStalePromoteRepeat(latest, opened.baseSeq, store.deviceId, effectiveDay)) {
-      repeatClose();
+      if (closeAfter) repeatClose();
       snack({
         text: PROMOTE_CONFLICT_NOTICE,
         duration: 7000,
@@ -468,39 +657,85 @@ export function TaskDetail(props: TaskDetailProps) {
       });
       return;
     }
+    const targetSeries = latest!;
 
     const resolvedGoal: Goal | null =
-      repGoalMode === 'pct' ? { target: 100, unit: '%' } : repGoalMode === 'goal' ? repGoal : null;
+      snap.repGoalMode === 'pct' ? { target: 100, unit: '%' } : snap.repGoalMode === 'goal' ? snap.repGoal : null;
 
     const nextDraft: TuRepeatDraft = {
       title: cleanTitle,
-      rule,
-      ends,
-      start_date: start,
-      time: repeatUnit(rule) === 'day' ? time || null : null,
-      folder_id: folderId,
+      rule: snap.rule,
+      ends: snap.ends,
+      start_date: snap.start,
+      time: repeatUnit(snap.rule) === 'day' ? snap.time || null : null,
+      folder_id: snap.folderId,
       memo: cleanMemo,
-      notify_off: notifyOff,
-      checklist: items.map(item => ({ ...item, title: item.title.replace(/[\r\n]+/g, ' ').trim() })).filter(item => item.title),
+      notify_off: snap.notifyOff,
+      checklist: snap.items.map(item => ({ ...item, title: item.title.replace(/[\r\n]+/g, ' ').trim() })).filter(item => item.title),
       ...(resolvedGoal ? { goal: resolvedGoal } : {}),
     };
 
-    setBusy(true);
-    setError('');
-    try {
-      const op = buildRepeatSplitOp(series, effectiveDay, nextDraft, opened.baseSeq);
-      watchPromoteSplit({ opId: op.opId, repeatId: series.id, day: effectiveDay });
-      await store.commitOps([op]);
-      repeatClose();
-      snack({ text: PROMOTE_APPLIED_NOTICE, undo: { firstOpId: op.opId } });
-    } catch (err) {
-      setError(err instanceof Error ? err.message : '반복을 저장하지 못했습니다.');
-      setBusy(false);
+    const sig = normalizedRepeatDraftKey(nextDraft);
+    const liveOccs = store.getOccurrences();
+    const targetSchedule = intervalSchedule(targetSeries, liveOccs);
+    const cutDay = effectiveDay >= targetSeries.start_date && occurrencesBetween(targetSchedule, effectiveDay, effectiveDay).length > 0
+      ? effectiveDay
+      : (nextOccurrence(targetSchedule, targetSeries.start_date) ?? targetSeries.start_date);
+    if (nextDraft.start_date < cutDay) {
+      if (!silentValidation) setError('시작할 날짜를 확인해 주세요.');
+      return;
     }
+
+    if (!closeAfter && repeatDraftMatchesSeries(targetSeries, nextDraft, cutDay)) return;
+    if (closeAfter && autoSavedSigRef.current !== null && autoSavedSigRef.current === sig) {
+      repeatClose();
+      return;
+    }
+
+    if (closeAfter) {
+      setBusy(true);
+      setError('');
+    }
+    const run = (async () => {
+      try {
+        const op = buildRepeatSplitOp(targetSeries, cutDay, nextDraft, opened.baseSeq);
+        watchPromoteSplit({ opId: op.opId, repeatId: targetSeries.id, day: cutDay });
+        await store.commitOps([op]);
+        if (flushStore) flushStoreNow(store);
+        const created = store.getRepeats().find(r => r.id === op.newId);
+        openedRef.current = { seriesId: op.newId, baseSeq: created?.seq ?? 0 };
+        autoSavedSigRef.current = sig;
+        if (closeAfter) {
+          repeatClose();
+          snack({ text: PROMOTE_APPLIED_NOTICE, undo: { firstOpId: op.opId } });
+        }
+      } catch (err) {
+        if (!silentValidation) setError(err instanceof Error ? err.message : '반복을 저장하지 못했습니다.');
+        if (closeAfter) setBusy(false);
+      } finally {
+        savingRepeatPromiseRef.current = null;
+        if (repeatResaveRef.current && !closeAfter) {
+          const next = repeatResaveRef.current;
+          repeatResaveRef.current = null;
+          void commitRepeatForward({ closeAfter: false, silentValidation: true, flushStore: next.flushStore });
+        }
+      }
+    })();
+    savingRepeatPromiseRef.current = run;
+    await run;
+  }
+  commitRepeatAutoRef.current = (reason: DetailAutosaveFlushReason) =>
+    commitRepeatForward({ closeAfter: false, silentValidation: true, flushStore: reason === 'hide' });
+
+  async function saveRepeat(e?: FormEvent) {
+    e?.preventDefault();
+    repeatAutosave.cancel();
+    await commitRepeatForward({ closeAfter: true, silentValidation: false, flushStore: false });
   }
 
   async function runRepeatDanger(kind: 'stop' | 'delete') {
     if (store.readOnly || busy || !series) return;
+    repeatAutosave.cancel();
     setBusy(true);
     setError('');
     try {
@@ -571,19 +806,57 @@ export function TaskDetail(props: TaskDetailProps) {
           <span className={v4.dl} data-v4-detail-label="제목">제목</span>
           {isRepeat ? (
             <input type="text" className={v4.dtitleInput} aria-label="제목" value={repTitle} disabled={repeatDisabled}
-              onChange={e => setRepTitle(e.target.value)}
-              onKeyDown={e => { if (e.key === 'Enter' && (e.nativeEvent.isComposing || e.keyCode === 229)) e.preventDefault(); }} />
+              onCompositionStart={() => repeatAutosave.onCompositionStart()}
+              onCompositionEnd={e => {
+                const val = e.currentTarget.value;
+                setRepTitle(val);
+                repeatDraftRef.current.repTitle = val;
+                repeatAutosave.onCompositionEnd(undefined);
+              }}
+              onChange={e => {
+                const val = e.target.value;
+                setRepTitle(val);
+                repeatDraftRef.current.repTitle = val;
+                repeatAutosave.onInput(undefined, Boolean((e.nativeEvent as { isComposing?: boolean }).isComposing));
+              }}
+              onKeyDown={e => {
+                if (e.key === 'Enter' && (repeatAutosave.isComposing() || e.nativeEvent.isComposing || e.keyCode === 229)) e.preventDefault();
+              }} />
           ) : (
             <input type="text" className={v4.dtitleInput} aria-label="제목" value={taskTitleDraft} disabled={store.readOnly}
-              onFocus={() => { taskTitleEditingRef.current = true; taskTitleBaseRef.current = store.getTask(taskId)?.seq ?? taskRow!.seq; }}
-              onCompositionStart={() => { taskTitleComposingRef.current = true; }}
-              onCompositionEnd={() => { taskTitleComposingRef.current = false; }}
-              onChange={e => setTaskTitleDraft(e.target.value)}
+              onFocus={() => {
+                if (!taskTitleEditingRef.current) {
+                  taskTitleEditingRef.current = true;
+                  taskTitleBaseRef.current = store.getTask(taskId)?.seq ?? taskRow!.seq;
+                }
+              }}
+              onCompositionStart={() => {
+                if (!taskTitleEditingRef.current) {
+                  taskTitleEditingRef.current = true;
+                  taskTitleBaseRef.current = store.getTask(taskId)?.seq ?? taskRow!.seq;
+                }
+                taskTitleAutosave.onCompositionStart();
+              }}
+              onCompositionEnd={e => {
+                const val = e.currentTarget.value;
+                setTaskTitleDraft(val);
+                taskTitleAutosave.onCompositionEnd(val);
+              }}
+              onChange={e => {
+                if (!taskTitleEditingRef.current) {
+                  taskTitleEditingRef.current = true;
+                  taskTitleBaseRef.current = store.getTask(taskId)?.seq ?? taskRow!.seq;
+                }
+                const val = e.target.value;
+                setTaskTitleDraft(val);
+                taskTitleAutosave.onInput(val, Boolean((e.nativeEvent as { isComposing?: boolean }).isComposing));
+              }}
               onKeyDown={e => {
-                if (taskTitleComposingRef.current || e.nativeEvent.isComposing || e.keyCode === 229) return;
+                if (taskTitleAutosave.isComposing() || e.nativeEvent.isComposing || e.keyCode === 229) return;
                 if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); }
                 else if (e.key === 'Escape') {
                   e.preventDefault();
+                  taskTitleAutosave.cancel();
                   taskTitleEditingRef.current = false;
                   setTaskTitleDraft(store.getTask(taskId)?.title ?? taskRow!.title);
                   e.currentTarget.blur();
@@ -591,8 +864,15 @@ export function TaskDetail(props: TaskDetailProps) {
               }}
               onBlur={e => {
                 if (!taskTitleEditingRef.current) return;
-                taskTitleEditingRef.current = false;
-                void commitTaskTitle(e.currentTarget.value);
+                const val = e.currentTarget.value;
+                const flushed = taskTitleAutosave.onBlur(val);
+                if (!taskTitleAutosave.isComposing()) {
+                  taskTitleEditingRef.current = false;
+                  if (!flushed) {
+                    const cleaned = clipTuText(val.replace(/[\r\n]+/g, ' ').trim(), TU_TITLE_LIMIT);
+                    if (!cleaned) setTaskTitleDraft(store.getTask(taskId)?.title ?? taskRow!.title);
+                  }
+                }
               }} />
           )}
         </div>
@@ -603,7 +883,7 @@ export function TaskDetail(props: TaskDetailProps) {
         </div>
         <div className={v4.dgoal}>
           <GoalEditor
-            key={isRepeat ? series!.id : `${normalRecordView!.mode}:${JSON.stringify(normalRecordView!.goal)}`}
+            key={isRepeat ? repeatId : `${normalRecordView!.mode}:${JSON.stringify(normalRecordView!.goal)}`}
             mode={activeGoalMode}
             goal={activeGoal}
             period={isRepeat ? repeatRecordPeriod : 'task'}
@@ -781,7 +1061,7 @@ export function TaskDetail(props: TaskDetailProps) {
             {/* (b) 장소 on repeat requires server/DB change (no place/own_values column on tu_repeats_v1). Disabled with note. */}
             <div className={v4.drow + ' ' + v4.drowDisabled} data-v4-detail-row="place" data-v4-unsupported="place" aria-disabled="true">
               <span className={v4.dl} data-v4-detail-label="장소">장소</span>
-              <span className={v4.dval + ' ' + v4.dmute}>반복 할 일은 아직 지원하지 않아요</span>
+              <span className={v4.dval + ' ' + v4.dmute}>{REPEAT_UNSUPPORTED_NOTE}</span>
             </div>
           </>
         ) : (
@@ -792,7 +1072,8 @@ export function TaskDetail(props: TaskDetailProps) {
               <span aria-hidden="true">›</span>
             </button>
             <ExtraRow label={TU_EXTRA_LABELS.place} value={extra.place} editing={editingExtra === 'place'} readOnly={store.readOnly}
-              setEditing={on => setEditingExtra(on ? 'place' : null)} save={text => setExtra('place', text)} detailRow="place" detailLabel="장소" />
+              setEditing={on => setEditingExtra(on ? 'place' : null)} save={(text, base, flush) => setExtra('place', text, base, flush)}
+              getBase={() => store.getTask(taskId)?.seq ?? taskRow!.seq} detailRow="place" detailLabel="장소" />
           </>
         )}
       </div>
@@ -812,7 +1093,21 @@ export function TaskDetail(props: TaskDetailProps) {
                     data-v4-occ-item={item.id} checked={occDoneIds.includes(item.id)} disabled={occDisabled || !ownerChecklistIds.has(item.id)}
                     onChange={e => void toggleRepeatChecklistItem(item.id, e.currentTarget.checked)} />
                   <input type="text" aria-label={'하위 할 일 ' + (i + 1)} value={item.title} disabled={repeatDisabled} placeholder="하위 할 일"
-                    onChange={e => setItems(items.map(v => (v.id === item.id ? { ...v, title: e.target.value } : v)))} />
+                    onCompositionStart={() => repeatAutosave.onCompositionStart()}
+                    onCompositionEnd={e => {
+                      const val = e.currentTarget.value;
+                      const nextItems = repeatDraftRef.current.items.map(v => (v.id === item.id ? { ...v, title: val } : v));
+                      setItems(nextItems);
+                      repeatDraftRef.current.items = nextItems;
+                      repeatAutosave.onCompositionEnd(undefined);
+                    }}
+                    onChange={e => {
+                      const val = e.target.value;
+                      const nextItems = repeatDraftRef.current.items.map(v => (v.id === item.id ? { ...v, title: val } : v));
+                      setItems(nextItems);
+                      repeatDraftRef.current.items = nextItems;
+                      repeatAutosave.onInput(undefined, Boolean((e.nativeEvent as { isComposing?: boolean }).isComposing));
+                    }} />
                   {!repeatDisabled && (
                     <button type="button" className={s.subDel} aria-label={'하위 할 일 ' + (i + 1) + ' 삭제'}
                       onClick={() => setItems(items.filter(v => v.id !== item.id))}>✕</button>
@@ -830,7 +1125,19 @@ export function TaskDetail(props: TaskDetailProps) {
             </div>
             <div className={v4.dmemo}>
               <textarea className={s.detailMemo} aria-label="메모" placeholder="회차마다 보여요" value={memo} disabled={repeatDisabled}
-                onChange={e => setMemo(e.target.value)} />
+                onCompositionStart={() => repeatAutosave.onCompositionStart()}
+                onCompositionEnd={e => {
+                  const val = e.currentTarget.value;
+                  setMemo(val);
+                  repeatDraftRef.current.memo = val;
+                  repeatAutosave.onCompositionEnd(undefined);
+                }}
+                onChange={e => {
+                  const val = e.target.value;
+                  setMemo(val);
+                  repeatDraftRef.current.memo = val;
+                  repeatAutosave.onInput(undefined, Boolean((e.nativeEvent as { isComposing?: boolean }).isComposing));
+                }} />
             </div>
 
             <div className={v4.drow} data-v4-detail-row="notify">
@@ -878,19 +1185,33 @@ export function TaskDetail(props: TaskDetailProps) {
         )}
       </div>
 
-      {/* Normal-only extra fields (비용 · 준비물 · 걸리는 시간) — absent on repeat (b) */}
-      {!isRepeat && shownExtra.length > 0 && (
+      {/* Extra fields (비용 · 준비물 · 걸리는 시간): disabled with note on repeat until DB change enables them */}
+      {isRepeat ? (
         <div className={v4.dsec} data-v4-dsec="extra">
-          {shownExtra.map(key => (
-            <ExtraRow key={key} label={TU_EXTRA_LABELS[key]} value={extra[key]} editing={editingExtra === key} readOnly={store.readOnly}
-              setEditing={on => setEditingExtra(on ? key : null)} save={text => setExtra(key, text)} />
+          {moreExtras.map(key => (
+            <div key={key} className={v4.drow + ' ' + v4.drowDisabled} data-v4-detail-row={key} data-v4-unsupported={key} aria-disabled="true">
+              <span className={v4.dl} data-v4-detail-label={TU_EXTRA_LABELS[key]}>{TU_EXTRA_LABELS[key]}</span>
+              <span className={v4.dval + ' ' + v4.dmute}>{REPEAT_UNSUPPORTED_NOTE}</span>
+            </div>
           ))}
         </div>
-      )}
-      {!isRepeat && chipExtra.length > 0 && !store.readOnly && (
-        <div className={v4.addf} data-v4-addf="">
-          {chipExtra.map(key => <button type="button" key={key} onClick={() => setEditingExtra(key)}>+ {TU_EXTRA_LABELS[key]}</button>)}
-        </div>
+      ) : (
+        <>
+          {shownExtra.length > 0 && (
+            <div className={v4.dsec} data-v4-dsec="extra">
+              {shownExtra.map(key => (
+                <ExtraRow key={key} label={TU_EXTRA_LABELS[key]} value={extra[key]} editing={editingExtra === key} readOnly={store.readOnly}
+                  setEditing={on => setEditingExtra(on ? key : null)} save={(text, base, flush) => setExtra(key, text, base, flush)}
+                  getBase={() => store.getTask(taskId)?.seq ?? taskRow!.seq} detailRow={key} detailLabel={TU_EXTRA_LABELS[key]} />
+              ))}
+            </div>
+          )}
+          {chipExtra.length > 0 && !store.readOnly && (
+            <div className={v4.addf} data-v4-addf="">
+              {chipExtra.map(key => <button type="button" key={key} onClick={() => setEditingExtra(key)}>+ {TU_EXTRA_LABELS[key]}</button>)}
+            </div>
+          )}
+        </>
       )}
 
       {error && <p role="alert" className={v4.derr}>{error}</p>}

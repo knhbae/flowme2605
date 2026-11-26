@@ -64,13 +64,16 @@ export function activeSeriesFor(
   day: string,
 ): TuRepeat {
   let current = repeat;
-  const visited = new Set([current.id]);
-  while (current.stopped_on && day >= current.stopped_on) {
-    const next = allRepeats.find(r => !r.deleted_at && r.prev_repeat_id === current.id && !visited.has(r.id));
+  let cursor = repeat;
+  const visited = new Set([cursor.id]);
+  while (cursor.stopped_on && day >= cursor.stopped_on) {
+    const next = allRepeats.find(r => !r.deleted_at && r.prev_repeat_id === cursor.id && !visited.has(r.id));
     if (!next) break;
+    visited.add(next.id);
+    cursor = next;
+    if (next.stopped_on && day >= next.stopped_on) continue;
     const schedule = intervalSchedule(next, occurrences);
     if (next.start_date > day || !occurrencesBetween(schedule, day, day).length) break;
-    visited.add(next.id);
     current = next;
   }
   return current;
