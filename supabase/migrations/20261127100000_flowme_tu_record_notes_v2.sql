@@ -6,9 +6,11 @@ begin
   for r in select * from (values
       ('tu_operation_internal_v1(jsonb,jsonb)','2d92c2ee07a9e77495376638de31ddcd','34e363bd59aeca3ec6ac810e0d458766'),
       ('tu_page_internal_v1(bigint,bigint,integer,boolean)','42e7458fdf09d849359da99357dea9e8','8ad8f4846a787c7a38661154cba44cad'),
-      ('tu_backup_document_v1()','f7ecd18cbae9292a8461f79c1494553d','5f5d24eb259c5ff1310a1af3ba8c3b32'),
+      ('tu_backup_document_v1()','f7ecd18cbae9292a8461f79c1494553d','56b20db4653e67ac99c58117453e9e55'),
       ('tu_migration_rows_v1(bigint)','189c5bcbbdf91d385f7cda74ac88edc6','5eb874007b60a929507dbb83c46325a2'),
       ('tu_migration_fill_v1(jsonb,jsonb,bigint)','f29bccb72289777dea11564717373c3c','7d54c21777e522d40a781831d9a49392'),
+      ('tu_keep_legacy_note_v2()',null::text,'89912407f14a883e61f389c8e1cd0a10'),
+      ('tu_backup_owner_fields_v2(jsonb,text,text)',null::text,'7718212341701a3f5b27f79d26b76a6c'),
       ('tu_record_values_valid_v2(jsonb)',null::text,'45e4d804a1ff9535372b3840bc93fb52'),
       ('tu_record_note_op_v2(jsonb,jsonb)',null::text,'4106e2ffbecec11dc614574ffe681890')
     ) v(signature,base_md5,applied_md5) loop
@@ -20,6 +22,17 @@ begin
   end loop;
 end;
 $guard$;
+
+-- A client can have passed every note cursor while the old pull function was active.
+do $resume$
+begin
+  if to_regclass('flowme_private.tu_record_notes_v1') is not null
+     and to_regprocedure('flowme_private.tu_record_note_op_v2(jsonb,jsonb)') is null then
+    update flowme_private.tu_accounts_v1 a set seq=a.seq+1,purge_floor=a.seq+1
+      where exists(select from flowme_private.tu_record_notes_v1 n where n.owner_id=a.owner_id);
+  end if;
+end;
+$resume$;
 
 create or replace function flowme_private.tu_record_values_valid_v2(val jsonb)
 returns boolean language plpgsql immutable security invoker set search_path = ''
@@ -71,6 +84,35 @@ create table if not exists flowme_private.tu_record_notes_v1 (
 create index if not exists tu_record_notes_owner_seq_v1 on flowme_private.tu_record_notes_v1(owner_id,seq);
 alter table flowme_private.tu_record_notes_v1 enable row level security;
 revoke all on flowme_private.tu_record_notes_v1 from public,anon,authenticated,service_role;
+
+-- A legacy note stays readable through move undo and trash collection, including while routing is rolled back.
+create or replace function flowme_private.tu_keep_legacy_note_v2()
+returns trigger language plpgsql security invoker set search_path=''
+as $keep$
+declare family text; target text; sync_seq bigint; fields jsonb:=old.ext->'rec_values';
+begin
+  if tg_op='DELETE' or (old.deleted_at is null and new.deleted_at is not null) then
+    family:=case tg_table_name when 'tu_day_records_v1' then 'task' else 'repeat' end;
+    target:=case family when 'task' then to_jsonb(old)->>'task_id' else to_jsonb(old)->>'repeat_id' end;
+    -- A cascade from an erased parent must not recreate a child. An existing note (even its tombstone) wins.
+    if fields<>'{}'::jsonb and flowme_private.tu_record_values_valid_v2(fields) and
+       ((family='task' and exists(select from flowme_private.tu_tasks_v1 where owner_id=old.owner_id and id=target))
+       or (family='repeat' and exists(select from flowme_private.tu_repeats_v1 where owner_id=old.owner_id and id=target))) then
+      sync_seq:=case when tg_op='DELETE' then old.seq else new.seq end;
+      insert into flowme_private.tu_record_notes_v1(owner_id,target_type,target_id,day,fields,version,seq,at_ms,device_id)
+        values(old.owner_id,family,target,old.day,fields,null,sync_seq,coalesce(old.at_ms,0),coalesce(old.device_id,'legacy'))
+        on conflict(owner_id,target_type,target_id,day) do nothing;
+    end if;
+  end if;
+  if tg_op='DELETE' then return old;end if;
+  return new;
+end;
+$keep$;
+revoke all on function flowme_private.tu_keep_legacy_note_v2() from public,anon,authenticated,service_role;
+create or replace trigger tu_keep_record_note before update of deleted_at or delete on flowme_private.tu_day_records_v1
+  for each row when (old.ext ? 'rec_values') execute function flowme_private.tu_keep_legacy_note_v2();
+create or replace trigger tu_keep_occurrence_note before update of deleted_at or delete on flowme_private.tu_occurrences_v1
+  for each row when (old.ext ? 'rec_values') execute function flowme_private.tu_keep_legacy_note_v2();
 
 create or replace function flowme_private.tu_record_note_op_v2(op jsonb, mark jsonb)
 returns jsonb language plpgsql volatile security invoker set search_path=''
@@ -209,6 +251,29 @@ begin
 end;
 $page$;
 
+create or replace function flowme_private.tu_backup_owner_fields_v2(doc jsonb, source_id text, dest_id text)
+returns jsonb language plpgsql immutable strict security invoker set search_path=''
+as $owner$
+declare result jsonb;
+begin
+  -- A UUID inside a title, note, map key or other user text is content. Only exact owner fields are portable.
+  if strpos(doc::text,source_id)=0 then return doc;end if;
+  case jsonb_typeof(doc)
+    when 'object' then
+      select coalesce(jsonb_object_agg(key,case
+        when key in ('owner_id','ownerId','actorId') and value=to_jsonb(source_id) then to_jsonb(dest_id)
+        when key in ('fields','rec_values','own_values') then value
+        else flowme_private.tu_backup_owner_fields_v2(value,source_id,dest_id) end),'{}') into result from jsonb_each(doc);
+    when 'array' then
+      select coalesce(jsonb_agg(flowme_private.tu_backup_owner_fields_v2(value,source_id,dest_id) order by ord),'[]')
+        into result from jsonb_array_elements(doc) with ordinality a(value,ord);
+    else return doc;
+  end case;
+  return result;
+end;
+$owner$;
+revoke all on function flowme_private.tu_backup_owner_fields_v2(jsonb,text,text) from public,anon,authenticated,service_role;
+
 create or replace function flowme_private.tu_backup_document_v1()
 returns jsonb language plpgsql stable security invoker set search_path='' set row_security=off
 as $backup$
@@ -290,7 +355,7 @@ begin
   return jsonb_build_object('format','flowme-tu-backup/2','schemaVersion',coalesce((head->>'schema_version')::int,1),
     'scope','server-snapshot','exportedAt',statement_timestamp(),'state',coalesce(head->>'state','legacy'),
     'epoch',coalesce((head->>'epoch')::int,0),'cursor',coalesce((head->>'seq')::bigint,0),
-    'ownerRef',owner_ref,'counts',totals,'tables',replace(wire,actor::text,owner_ref)::jsonb);
+    'ownerRef',owner_ref,'counts',totals,'tables',flowme_private.tu_backup_owner_fields_v2(table_rows,actor::text,owner_ref));
 end;
 $backup$;
 
@@ -360,4 +425,5 @@ begin
 end;
 $fn$;
 
+grant execute on function public.flowme_tu_backup_v1(), flowme_private.tu_backup_v1(), public.flowme_tu_migrate_commit_v1(text,text), flowme_private.tu_migrate_commit_v1(text,text) to authenticated;
 commit;

@@ -1,8 +1,6 @@
--- Restores the production routing, pull, backup and migration functions exactly.
--- The table, constraints, validator, notes (including tombstones) and receipts are retained.
--- While rolled back, note commands and note undo are unavailable; pull, backup and migration export omit notes.
--- Reapply before exporting an account or replacing/migrating it. Parent/account physical erasure still cascades.
--- After reapplying, clients that advanced a cursor during rollback must do a full pull to recover missed rows.
+-- Restore the production bodies. Keep note rows, receipts and the legacy preservation triggers.
+-- Disable backup and migration commit at both authenticated entry points until the migration is reapplied.
+-- The restore operator checks the same interval. Reapply advances the pull floor for owners with notes.
 begin;
 do $guard$
 declare r record; got text;
@@ -10,9 +8,11 @@ begin
   for r in select * from (values
       ('tu_operation_internal_v1(jsonb,jsonb)','2d92c2ee07a9e77495376638de31ddcd','34e363bd59aeca3ec6ac810e0d458766'),
       ('tu_page_internal_v1(bigint,bigint,integer,boolean)','42e7458fdf09d849359da99357dea9e8','8ad8f4846a787c7a38661154cba44cad'),
-      ('tu_backup_document_v1()','f7ecd18cbae9292a8461f79c1494553d','5f5d24eb259c5ff1310a1af3ba8c3b32'),
+      ('tu_backup_document_v1()','f7ecd18cbae9292a8461f79c1494553d','56b20db4653e67ac99c58117453e9e55'),
       ('tu_migration_rows_v1(bigint)','189c5bcbbdf91d385f7cda74ac88edc6','5eb874007b60a929507dbb83c46325a2'),
       ('tu_migration_fill_v1(jsonb,jsonb,bigint)','f29bccb72289777dea11564717373c3c','7d54c21777e522d40a781831d9a49392'),
+      ('tu_keep_legacy_note_v2()',null::text,'89912407f14a883e61f389c8e1cd0a10'),
+      ('tu_backup_owner_fields_v2(jsonb,text,text)',null::text,'7718212341701a3f5b27f79d26b76a6c'),
       ('tu_record_values_valid_v2(jsonb)',null::text,'45e4d804a1ff9535372b3840bc93fb52'),
       ('tu_record_note_op_v2(jsonb,jsonb)',null::text,'4106e2ffbecec11dc614574ffe681890')
     ) v(signature,base_md5,applied_md5) loop
@@ -238,4 +238,6 @@ end;
 $fn$;
 
 drop function if exists flowme_private.tu_record_note_op_v2(jsonb,jsonb);
+drop function if exists flowme_private.tu_backup_owner_fields_v2(jsonb,text,text);
+revoke execute on function public.flowme_tu_backup_v1(), flowme_private.tu_backup_v1(), public.flowme_tu_migrate_commit_v1(text,text), flowme_private.tu_migrate_commit_v1(text,text) from authenticated;
 commit;

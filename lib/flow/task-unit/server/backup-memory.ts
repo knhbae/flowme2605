@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto';
-import { type FlowBackupDocument,type BackupDocument,type BackupTables } from './backup-format';
+import { rebindBackupOwner, type FlowBackupDocument,type BackupDocument,type BackupTables } from './backup-format';
 import { localMigrationMemory,type MemoryMigration } from './migration-memory';
 
 // All reads below are synchronous. Another simulated operation cannot interleave a change between these tables.
@@ -21,11 +21,12 @@ function snapshot(owner:string,repository:MemoryMigration,now:number,extended:bo
   // Old account snapshots can contain the account ID in identifiers, map keys and receipt payloads.
   const flows=repository.backend.flowSnapshot(owner);
   const full={...tables,...(t.recordNotes?.length?{tu_record_notes_v1:t.recordNotes}:{}),tu_flow_imports_v1:[...tables.tu_flow_imports_v1,...flows.imports,...repository.backend.erasedImportRows(owner)],tu_flows_v1:flows.heads,tu_flow_versions_v1:flows.versions};
-  const raw=JSON.stringify(extended?full:tables);
+  const exported=extended?full:tables;
+  const raw=JSON.stringify(exported);
   let ownerRef='~flowme-tu-owner~';
   while(raw.includes(ownerRef))ownerRef='~flowme-tu-owner~'+createHash('sha256').update(ownerRef).digest('hex');
   return {format:extended?'flowme-tu-backup/2':'flowme-tu-backup/1',schemaVersion:1,scope:'server-snapshot',exportedAt:new Date(now).toISOString(),ownerRef,
     state:live.head.state,epoch:live.head.epoch,cursor:live.head.seq,
     counts:Object.fromEntries(Object.entries(extended?full:tables).map(([k,rows])=>[k,rows.length])) as BackupDocument['counts'],
-    tables:JSON.parse(raw.replaceAll(owner,ownerRef))};
+    tables:structuredClone(rebindBackupOwner(exported,owner,ownerRef)) as BackupTables};
 }

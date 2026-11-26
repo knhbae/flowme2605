@@ -89,13 +89,13 @@ test('native backup retains old sources, device review, operations, deleted note
   assert.ok(isBackupDocument(backup,owner));assert.deepEqual(Object.keys(backup.tables).sort(),[...backupTableNames].sort());assert.equal(backupTableNames.length,13);
   assert.deepEqual(db.inspectBackup(owner),before);assert.deepEqual(memoryBackup(owner,repo,stamp),backup);
   const text=JSON.stringify(backup);
-  assert.ok(!text.includes(owner));assert.ok(!text.includes('다른 계정만 보는 합성 메모'));assert.ok(!text.includes('FLOWME_ALPHA_'));
+  assert.ok(text.includes(raw));assert.ok(!text.includes('다른 계정만 보는 합성 메모'));assert.ok(!text.includes('FLOWME_ALPHA_'));
   assert.ok(backup.tables.tu_day_memos_v1.some(r=>r.id===mid&&r.deleted_at&&r.body==='지운 뒤에도 백업하는 합성 메모'));
   assert.equal(backup.tables.tu_ops_v1.length,2);assert.ok(backup.tables.tu_ops_v1.every(r=>r.op_id&&r.cmd_id&&r.device_id&&r.payload&&r.effect&&r.server_at));
   assert.ok(backup.tables.tu_review_items_v1.some(r=>r.raw===deviceLines[0].raw&&r.source==='device'));
-  assert.notEqual(backup.ownerRef,'~flowme-tu-owner~');assert.equal(String(backup.tables.tu_migration_ledger_v1[0].raw).replaceAll(backup.ownerRef,owner),raw);
-  const rebound=JSON.parse(JSON.stringify(backup.tables.tu_migrations_v1[0].snapshot).replaceAll(backup.ownerRef,owner));
-  assert.equal(rebound.account.space.text.documents[0].lines[0].text,raw);
+  assert.notEqual(backup.ownerRef,'~flowme-tu-owner~');assert.equal(backup.tables.tu_migration_ledger_v1[0].raw,raw);
+  const snapshot=backup.tables.tu_migrations_v1[0].snapshot as typeof expected;
+  assert.equal(snapshot.account.space.text.documents[0].lines[0].text,raw);
   const peer=memoryBackup(other,repo,stamp);
   assert.ok(isBackupDocument(peer,other));assert.ok(!JSON.stringify(peer).includes(deviceLines[0].raw));
   assert.ok(!isBackupDocument({...backup,tables:{...backup.tables,tu_ops_v1:[backup.tables.tu_ops_v1[0],backup.tables.tu_ops_v1[0]]}},owner));

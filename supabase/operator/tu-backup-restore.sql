@@ -1,3 +1,26 @@
+create or replace function pg_temp.tu_backup_owner_fields_v2(doc jsonb, source_id text, dest_id text)
+returns jsonb language plpgsql immutable strict security invoker set search_path=''
+as $owner$
+declare result jsonb;
+begin
+  -- A UUID inside a title, note, map key or other user text is content. Only exact owner fields are portable.
+  if strpos(doc::text,source_id)=0 then return doc;end if;
+  case jsonb_typeof(doc)
+    when 'object' then
+      select coalesce(jsonb_object_agg(key,case
+        when key in ('owner_id','ownerId','actorId') and value=to_jsonb(source_id) then to_jsonb(dest_id)
+        when key in ('fields','rec_values','own_values') then value
+        else pg_temp.tu_backup_owner_fields_v2(value,source_id,dest_id) end),'{}') into result from jsonb_each(doc);
+    when 'array' then
+      select coalesce(jsonb_agg(pg_temp.tu_backup_owner_fields_v2(value,source_id,dest_id) order by ord),'[]')
+        into result from jsonb_array_elements(doc) with ordinality a(value,ord);
+    else return doc;
+  end case;
+  return result;
+end;
+$owner$;
+revoke all on function pg_temp.tu_backup_owner_fields_v2(jsonb,text,text) from public,anon,authenticated,service_role;
+
 -- Load and call in one operator session. Supply the reviewed backup and its intended signed-in owner.
 -- The account's TU rows must be empty. This tool creates no permanent schema objects.
 create or replace function pg_temp.restore_tu_backup(actor uuid,doc jsonb) returns void
@@ -32,12 +55,15 @@ declare
   has_versions boolean:=to_regclass('flowme_private.tu_flow_versions_v1') is not null;
   notes_table constant text:='tu_record_notes_v1';
   has_notes boolean:=to_regclass('flowme_private.tu_record_notes_v1') is not null;
-  restored_notes jsonb;
+  bound_rows jsonb;
   table_names text[]; spec jsonb; target text; fields text[]; actual_fields text[]; key_fields text[]; columns_sql text; select_sql text;
   rows_in jsonb; actual jsonb; populated boolean; inserted bigint; optional_fields text[]; present_fields text[];
   added_table text; plain_doc jsonb; plain_actual jsonb;
 begin
   if actor is null or auth.uid() is distinct from actor then raise exception 'restore-owner-mismatch';end if;
+  if has_notes and to_regprocedure('flowme_private.tu_record_note_op_v2(jsonb,jsonb)') is null then
+    raise exception 'record-notes-rollback: reapply before restore';
+  end if;
   perform 1 from auth.users u where u.id=actor for key share;
   if not found then raise exception 'restore-owner-missing';end if;
   if flowme_private.tu_keys_internal_v1(doc,array['format','schemaVersion','exportedAt','state','epoch','cursor','ownerRef','scope','counts','tables']) is not true
@@ -96,8 +122,11 @@ begin
       string_agg(case when target='tu_repeats_v1' and name='own_values' then format('coalesce(%I,''{}''::jsonb)',name) else format('%I',name) end,',' order by ord)
       into columns_sql,select_sql from unnest(fields||present_fields) with ordinality c(name,ord);
     -- Only identifiers from the fixed manifest enter the statement. The backup supplies bound JSON values.
+    bound_rows:=pg_temp.tu_backup_owner_fields_v2(rows_in,owner_ref,actor::text);
+    -- Old global-token exports cannot distinguish an embedded source UUID from an ownership reference.
+    if strpos(bound_rows::text,owner_ref)>0 then raise exception 'restore-ambiguous-owner-token';end if;
     execute format('insert into flowme_private.%1$I(owner_id,%2$s) select $1,%3$s from jsonb_populate_recordset(null::flowme_private.%1$I,$2)',
-      target,columns_sql,select_sql) using actor,replace(rows_in::text,owner_ref,actor::text)::jsonb;
+      target,columns_sql,select_sql) using actor,bound_rows;
     get diagnostics inserted=row_count;
     if inserted<>jsonb_array_length(rows_in) then raise exception 'restore-count-mismatch';end if;
   end loop;
@@ -107,14 +136,6 @@ begin
       then raise exception 'restore-current-version-missing';end if;
   end if;
   actual:=flowme_private.tu_backup_document_v1();
-  -- The rollback keeps the note table, while the production backup function cannot see it.
-  -- Compare the rows actually restored, including their exact owner-token representation.
-  if notes_table=any(table_names) and not (actual->'tables' ? notes_table) then
-    execute 'select coalesce(jsonb_agg(to_jsonb(x)-array[''owner_id'',''task_fk'',''repeat_fk''] order by seq,target_type,target_id,day),''[]'') from flowme_private.tu_record_notes_v1 x where owner_id=$1'
-      into restored_notes using actor;
-    actual:=jsonb_set(actual,array['tables',notes_table],replace(restored_notes::text,actor::text,owner_ref)::jsonb);
-    actual:=jsonb_set(actual,array['counts',notes_table],to_jsonb(jsonb_array_length(restored_notes)));
-  end if;
   if wire_format='flowme-tu-backup/1' and has_heads then
     if actual->>'format' is distinct from 'flowme-tu-backup/2' or actual#>'{tables,tu_flows_v1}' is distinct from '[]'::jsonb
       or actual#>'{tables,tu_flow_versions_v1}' is distinct from '[]'::jsonb then raise exception 'restore-schema-mismatch';end if;

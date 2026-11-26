@@ -51,6 +51,20 @@ const rowColumns=(x:Record<string,unknown>,table:string,keys:readonly string[])=
 };
 const integer=(x:unknown):x is number=>typeof x==='number'&&Number.isSafeInteger(x)&&x>=0;
 
+// Physical owner_id columns are supplied on insert. Nested account references are exact scalar fields.
+export function rebindBackupOwner(value: unknown, source: string, destination: string): unknown {
+  if (!value || typeof value !== 'object') return value;
+  let changed = false;
+  const entries = Object.entries(value).map(([key, child]) => {
+    const bound = ['owner_id','ownerId','actorId'].includes(key) && child === source ? destination
+      : ['fields','rec_values','own_values'].includes(key) ? child : rebindBackupOwner(child, source, destination);
+    if (bound !== child) changed = true;
+    return [key, bound] as const;
+  });
+  if (!changed) return value;
+  return Array.isArray(value) ? entries.map(([, child]) => child) : Object.fromEntries(entries);
+}
+
 export function isBackupDocument(doc:unknown, owner?:string):doc is BackupDocument|FlowBackupDocument {
   const names=object(doc)&&doc.format==='flowme-tu-backup/2'
     ? allBackupNames.filter(k=>k!==noteTable || object(doc.tables) && Object.hasOwn(doc.tables,k)) : backupTableNames;
@@ -79,5 +93,5 @@ export function isBackupDocument(doc:unknown, owner?:string):doc is BackupDocume
     if(doc.state!=='legacy'||doc.epoch!==0||doc.cursor!==0||Object.values(doc.counts).some(n=>n!==0))return false;
   }else if(accounts.length!==1||accounts[0].epoch!==doc.epoch||accounts[0].seq!==doc.cursor||accounts[0].state!==doc.state
     ||accounts[0].schema_version!==doc.schemaVersion||doc.epoch<1)return false;
-  return owner===undefined||!JSON.stringify(doc).includes(owner);
+  return owner===undefined||rebindBackupOwner(doc.tables,owner,doc.ownerRef)===doc.tables;
 }
