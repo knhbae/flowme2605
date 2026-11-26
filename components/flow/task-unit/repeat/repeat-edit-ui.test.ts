@@ -95,6 +95,7 @@ function makeStore(repeats: TuRepeat[], occurrences: TuOccurrence[] = [], folder
     getFolders: () => folders,
     getTasks: () => [],
     getTask: () => undefined,
+    getRecordNotes: () => [],
     getDayRecords: () => [],
     getRepeats: () => repeats,
     getOccurrences: () => occurrences,

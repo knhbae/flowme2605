@@ -135,6 +135,7 @@ function makeMockStore(params: {
     getFolders: () => folders,
     getTasks: () => tasks,
     getTask: (id: string) => tasks.find(t => t.id === id),
+    getRecordNotes: () => [],
     getDayRecords: (id: string) => records.filter(r => r.task_id === id),
     getRepeats: () => repeats,
     getOccurrences: () => occurrences,

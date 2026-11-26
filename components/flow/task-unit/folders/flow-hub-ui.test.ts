@@ -132,6 +132,7 @@ function makeStore(folders: TuFolder[], tasks: TuTask[], readOnly = false): TuSt
     getFolders: () => folders,
     getTasks: () => tasks,
     getTask: (id: string) => tasks.find((t) => t.id === id),
+    getRecordNotes: () => [],
     getDayRecords: () => [],
     getRepeats: () => [],
     getOccurrences: () => [],

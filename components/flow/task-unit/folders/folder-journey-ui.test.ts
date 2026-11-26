@@ -45,6 +45,7 @@ function makeStore(folders: TuFolder[], tasks: TuTask[]): TuStore {
     getFolders: () => folders,
     getTasks: () => tasks,
     getTask: (id: string) => tasks.find(t => t.id === id),
+    getRecordNotes: () => [],
     getDayRecords: () => [],
     getRepeats: () => [],
     getOccurrences: () => [],
