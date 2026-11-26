@@ -582,3 +582,40 @@ test('U-39 (Codex int-g r4) the reading app\'s progress undo after another devic
     assert.deepEqual([s.getTask(id)?.percent,s.getDayRecords(id).find(r=>r.day===today)?.percent],[80,80]);
   });
 });
+test('U-40 (r5 P2) queued consecutive repeat.split ops resolve base sequentially from previous split result and never send base=0',async()=>{
+  const f=fixture();
+  let isOnline=true;
+  let confirmedR1Seq=0;
+  const r0='repeat-00000000-0000-4000-8000-0000000000a0',r1='repeat-00000000-0000-4000-8000-0000000000a1',r2='repeat-00000000-0000-4000-8000-0000000000a2';
+  const s=await f.start({online:()=>isOnline,transport:async req=>{
+    f.log.push(req);
+    const reply=f.server.handle(owner,req);
+    if(req.kind==='apply' && reply.ok && reply.value && 'changed' in reply.value && reply.value.changed?.repeats){
+      const created=reply.value.changed.repeats.find(r=>r.id===r1 && !r.stopped_on);
+      if(created)confirmedR1Seq=created.seq;
+    }
+    return reply;
+  }});
+  try{
+    await s.commitOps([{kind:'repeat.put',id:r0,opId:newOpId(),at:now,row:{title:'원본',rule:{freq:'daily'},start_date:today,ends:{kind:'none'}}}]);
+    await s.flush();
+    const origSeq=s.getRepeats().find(r=>r.id===r0)!.seq;
+    assert.ok(origSeq>0);
+    f.log.length=0;
+
+    isOnline=false;
+    await s.commitOps([{kind:'repeat.split',id:r0,opId:newOpId(),at:now+1,base:origSeq,day:today,newId:r1,
+      row:{title:'첫 분할',rule:{freq:'daily'},start_date:today,ends:{kind:'none'}}}]);
+    await s.commitOps([{kind:'repeat.split',id:r1,opId:newOpId(),at:now+2,base:0,day:today,newId:r2,
+      row:{title:'둘째 분할',rule:{freq:'daily'},start_date:today,ends:{kind:'none'}}}]);
+    isOnline=true;
+    await s.flush();
+
+    const sentSplits=f.log.filter(r=>r.kind==='apply').flatMap(r=>r.batch.commands.flatMap(c=>c.ops)).filter(o=>o.kind==='repeat.split');
+    assert.equal(sentSplits.length,2);
+    assert.ok(confirmedR1Seq>origSeq);
+    assert.deepEqual(sentSplits.map(o=>[o.id,o.row.title,o.base]),[[r0,'첫 분할',origSeq],[r1,'둘째 분할',confirmedR1Seq]]);
+    assert.equal(s.getHeld().length,0);
+    assert.equal(f.server.flowSnapshot(owner).repeats.find(r=>r.id===r2)?.title,'둘째 분할');
+  }finally{s.close();}
+});

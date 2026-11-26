@@ -3,6 +3,7 @@
 // Adding a future extra field is a one-line addition to EXTRA_KEYS (and the matching row in SQL tu_own_values_valid_v1).
 // 기록 종류 v3 (11/24): normal tasks also store `goal: {target, unit}` inside own_values (repeats use tu_repeats_v1.goal).
 import { isGoal, type TuGoal } from './goal';
+import type { TuOp } from './ops';
 
 export type ExtraFieldSpec = {
   /** Korean UI label shown in TaskDetail (normal & repeat). */
@@ -177,4 +178,52 @@ export function nextGoal(own: unknown, goal: TuGoal | null): TuExtraValues | nul
   const next: Record<string, string | TuGoal> = { ...readExtraTexts(own) };
   if (goal) next.goal = { target: goal.target, unit: goal.unit };
   return Object.keys(next).length ? (next as TuExtraValues) : null;
+}
+
+/**
+ * Strips repeat `own_values` from a single op at send/replay time when `writeExtras` is false (Step A gate).
+ * Returns `null` if stripping leaves an `occ.put` with no remaining fields or `add` delta.
+ */
+export function gateRepeatOpForSend(op: TuOp, writeExtras = REPEAT_EXTRAS_WRITE): TuOp | null {
+  if (writeExtras) return op;
+  if (op.kind === 'repeat.put' || op.kind === 'repeat.split') {
+    if (!Object.hasOwn(op.row, 'own_values')) return op;
+    const { own_values: _omit, ...row } = op.row;
+    return { ...op, row };
+  }
+  if (op.kind === 'occ.put') {
+    if (!Object.hasOwn(op.value, 'own_values')) return op;
+    const { own_values: _omit, ...value } = op.value;
+    if (Object.keys(value).length === 0 && !Object.hasOwn(op, 'add')) return null;
+    return { ...op, value };
+  }
+  return op;
+}
+
+/**
+ * Strips repeat `own_values` from a command's ops at send/replay time when `writeExtras` is false:
+ * - `repeat.put` / `repeat.split`: removes `row.own_values` (keeps all other fields).
+ * - `occ.put`: removes `value.own_values` (drops op only if no other fields or `add` remain).
+ * - Detach carry-over (`occ.put` with `status:'detached'` paired with `task.set(group:'extra')` on that detached task):
+ *   strips repeat extra keys from the detached task's `own_values`, keeping `goal` if present.
+ */
+export function gateCommandOpsForSend(ops: readonly TuOp[], writeExtras = REPEAT_EXTRAS_WRITE): TuOp[] {
+  if (writeExtras) return [...ops];
+  const detachedTaskIds = new Set<string>();
+  for (const op of ops) {
+    if (op.kind === 'occ.put' && op.value.status === 'detached' && op.value.detached_task_id) {
+      detachedTaskIds.add(op.value.detached_task_id);
+    }
+  }
+  const out: TuOp[] = [];
+  for (const op of ops) {
+    if (op.kind === 'task.set' && op.group === 'extra' && detachedTaskIds.has(op.id)) {
+      const goal = readGoal(op.value.own_values);
+      if (goal) out.push({ ...op, value: { own_values: { goal } } });
+      continue;
+    }
+    const gated = gateRepeatOpForSend(op, false);
+    if (gated) out.push(gated);
+  }
+  return out;
 }

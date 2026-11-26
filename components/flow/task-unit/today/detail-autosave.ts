@@ -7,6 +7,7 @@
 // - Supports cancel on Escape to drop pending unsaved debounce without committing.
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
+import { gateRepeatOpForSend, REPEAT_EXTRAS_WRITE } from '../../../../lib/flow/task-unit/model/task-extra';
 import { watchPromoteSplit, type WatchedPromote } from '../../../../lib/flow/task-unit/repeat/edit-model';
 import { markPreviewRepeatSplit } from '../../../../lib/flow/task-unit/store/memory-store';
 
@@ -315,7 +316,11 @@ function isStagedOpAlreadyApplied(store: TuStore, op: TuOp): boolean {
 }
 
 /** Replays any synchronously staged detail ops left in localStorage after an immediate reload. */
-export function drainStagedDetailOps(store: TuStore, storage?: DetailStorage): Promise<number> {
+export function drainStagedDetailOps(
+  store: TuStore,
+  storage?: DetailStorage,
+  writeExtras = REPEAT_EXTRAS_WRITE,
+): Promise<number> {
   if (store.readOnly || !store.deviceId) return Promise.resolve(0);
   const running = drainingByStore.get(store);
   if (running) return running;
@@ -328,16 +333,21 @@ export function drainStagedDetailOps(store: TuStore, storage?: DetailStorage): P
       if (store.readOnly) break;
       const { op, watch } = entry;
       if (inFlight?.has(op.opId)) continue;
-      if (isStagedOpAlreadyApplied(store, op)) {
+      const gatedOp = gateRepeatOpForSend(op, writeExtras);
+      if (!gatedOp) {
         clearStagedDetailOp(store, op.opId, storage);
         continue;
       }
-      if (op.kind === 'repeat.split') {
-        markPreviewRepeatSplit(op.opId);
+      if (isStagedOpAlreadyApplied(store, gatedOp)) {
+        clearStagedDetailOp(store, op.opId, storage);
+        continue;
+      }
+      if (gatedOp.kind === 'repeat.split') {
+        markPreviewRepeatSplit(gatedOp.opId);
         if (watch) watchPromoteSplit(watch);
       }
       try {
-        await store.commitOps([op]);
+        await store.commitOps([gatedOp]);
         clearStagedDetailOp(store, op.opId, storage);
         replayed++;
       } catch {

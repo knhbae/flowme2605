@@ -2,14 +2,30 @@ import { redirectedOps } from './folder-recovery';
 import { newBatchId, newCmdId, newOpId } from '../model/ids';
 import { TU_BATCH_TARGET_BYTES, TU_REQUEST_MAX_BYTES } from '../model/limits';
 import type { TuBatch, TuCommand, TuOp, TuOpResult } from '../model/ops';
+import type { TuRepeat } from '../model/stage3';
 import { activeHeldOps } from '../model/store-port';
+import { gateCommandOpsForSend, REPEAT_EXTRAS_WRITE } from '../model/task-extra';
 import { isTuOp } from '../model/wire';
-import type { Held, Queued, Snapshot } from './idb';
+import { rowKey, type Held, type Queued, type Snapshot } from './idb';
 
 const encoder = new TextEncoder();
 const bytes = (value: unknown) => encoder.encode(JSON.stringify(value)).length;
 // These reject a new task's fields or placement. An identity collision is a separate failure.
 const createDraftReasons = new Set(['shape','id','parent-missing','parent-cycle','folder-missing','date','limit']);
+
+function createdRepeatIds(ops: readonly TuOp[], into: Set<string>) {
+  for (const op of ops) {
+    if (op.kind === 'repeat.split') into.add(op.newId);
+    else if (op.kind === 'repeat.put') into.add(op.id);
+  }
+}
+
+function serverRepeat(s: Snapshot, id: string): TuRepeat | undefined {
+  const stored = s.rows.get(rowKey('repeat', id));
+  if (!stored || stored.kind !== 'repeat') return undefined;
+  const row = (stored.local ? stored.local.server : stored.value) as TuRepeat | null;
+  return row && row.seq > 0 ? row : undefined;
+}
 
 export function enqueue(s:Snapshot, ops:readonly TuOp[], now:number, merge = true): Queued {
   if (!ops.length || ops.length > 500) throw new RangeError('command size');
@@ -24,9 +40,99 @@ export function enqueue(s:Snapshot, ops:readonly TuOp[], now:number, merge = tru
       return combined;
     }
   }
-  const q = {key:++s.meta.serial,cmdId:newCmdId(),ops:placed,createdAt:now,...(unfiled?{unfiled}:{})};
+  // Link follow-up repeat.split ops whose target series is still unconfirmed to the earlier queued creator,
+  // or immediately bind the confirmed server seq if our device's split already landed.
+  let finalOps = placed;
+  const pendingBaseOps: string[] = [];
+  if (placed.some(o => o.kind === 'repeat.split' && o.base === 0)) {
+    const queuedCreates = new Set<string>();
+    for (const prev of s.outbox.values()) createdRepeatIds(prev.ops, queuedCreates);
+    finalOps = placed.map(item => {
+      if (item.kind !== 'repeat.split' || item.base !== 0) return item;
+      if (queuedCreates.has(item.id)) {
+        pendingBaseOps.push(item.opId);
+        return item;
+      }
+      const confirmed = serverRepeat(s, item.id);
+      if (confirmed && confirmed.groups.change?.d === s.meta.deviceId) {
+        return { ...item, base: confirmed.seq };
+      }
+      pendingBaseOps.push(item.opId);
+      return item;
+    });
+  }
+  const q: Queued = {
+    key: ++s.meta.serial, cmdId: newCmdId(), ops: finalOps, createdAt: now,
+    ...(unfiled ? { unfiled } : {}),
+    ...(pendingBaseOps.length ? { pendingBaseOps } : {}),
+  };
   s.outbox.set(q.key,q);
   return q;
+}
+
+/**
+ * Resolves queued repeat.split ops whose base depended on an earlier unconfirmed repeat creation.
+ * Once the creator is acknowledged and rebuilt, binds the confirmed server seq; if the creator failed
+ * or another device modified the series first, holds the dependent command instead of sending base=0.
+ */
+export function resolveQueuedRepeatBases(s: Snapshot, now = Date.now()) {
+  const pendingCreated = new Set<string>();
+  const ordered = [...s.outbox.values()].sort((a, b) => a.key - b.key);
+  for (const q of ordered) {
+    if (q.batchId) {
+      createdRepeatIds(q.ops, pendingCreated);
+      continue;
+    }
+    const linked = q.pendingBaseOps?.length ? new Set(q.pendingBaseOps) : null;
+    const needsCheck = q.ops.some(op => op.kind === 'repeat.split' && (op.base === 0 || linked?.has(op.opId)));
+    if (!needsCheck) {
+      createdRepeatIds(q.ops, pendingCreated);
+      continue;
+    }
+    let holdReason: 'exists' | 'missing' | null = null;
+    let changed = false;
+    const stillPending: string[] = [];
+    const nextOps: TuOp[] = [];
+    for (const op of q.ops) {
+      if (op.kind !== 'repeat.split' || (op.base !== 0 && !linked?.has(op.opId)) || op.base > 0) {
+        nextOps.push(op);
+        continue;
+      }
+      if (pendingCreated.has(op.id)) {
+        stillPending.push(op.opId);
+        nextOps.push(op);
+        continue;
+      }
+      const confirmed = serverRepeat(s, op.id);
+      if (confirmed) {
+        if (confirmed.groups.change?.d === s.meta.deviceId) {
+          changed = true;
+          nextOps.push({ ...op, base: confirmed.seq });
+        } else {
+          holdReason = holdReason ?? 'exists';
+          nextOps.push(op);
+        }
+      } else {
+        holdReason = holdReason ?? 'missing';
+        nextOps.push(op);
+      }
+    }
+    if (holdReason) {
+      holdRejected(s, q, holdReason, now);
+      continue;
+    }
+    const prevPending = q.pendingBaseOps ?? [];
+    const pendingChanged = prevPending.length !== stillPending.length || prevPending.some((id, i) => id !== stillPending[i]);
+    if (changed || pendingChanged) {
+      const updated: Queued = { ...q, ops: nextOps };
+      if (stillPending.length) updated.pendingBaseOps = stillPending;
+      else delete updated.pendingBaseOps;
+      s.outbox.set(q.key, updated);
+      createdRepeatIds(nextOps, pendingCreated);
+    } else {
+      createdRepeatIds(q.ops, pendingCreated);
+    }
+  }
 }
 export function holdRejected(s:Snapshot, q:Queued, reason:string, now:number) {
   let latest:Held = {cmdId:q.cmdId,key:q.key,ops:q.ops,reason,heldAt:now};
@@ -57,37 +163,89 @@ export function holdRejected(s:Snapshot, q:Queued, reason:string, now:number) {
   s.held.set(latest.cmdId,latest);
   s.outbox.delete(q.key);
 }
-export function nextBatch(s: Snapshot, now = Date.now()): TuBatch | null {
+export function nextBatch(s: Snapshot, now = Date.now(), writeExtras = REPEAT_EXTRAS_WRITE): TuBatch | null {
   if (s.meta.batch) {
-    if (bytes({kind:'apply',batch:s.meta.batch}) <= TU_REQUEST_MAX_BYTES) return s.meta.batch;
-    // A legacy batch above the HTTP ceiling could never have reached apply.
-    // Repack its commands with their original operation IDs.
-    for (const [key,q] of s.outbox) {
-      if (q.batchId === s.meta.batch.batchId) s.outbox.set(key,{...q,batchId:undefined});
+    if (!writeExtras) {
+      let changed = false;
+      let droppedAny = false;
+      const nextCommands: TuCommand[] = [];
+      for (const cmd of s.meta.batch.commands) {
+        const gated = gateCommandOpsForSend(cmd.ops, false);
+        if (gated.length !== cmd.ops.length) { droppedAny = true; changed = true; }
+        else if (gated.some((op, i) => op !== cmd.ops[i])) changed = true;
+        if (gated.length) nextCommands.push({ cmdId: cmd.cmdId, ops: gated });
+      }
+      if (changed) {
+        if (droppedAny || !nextCommands.length) {
+          for (const [key, q] of s.outbox) {
+            if (q.batchId !== s.meta.batch.batchId) continue;
+            const gated = gateCommandOpsForSend(q.ops, false);
+            if (!gated.length) s.outbox.delete(key);
+            else s.outbox.set(key, { ...q, ops: gated, batchId: undefined });
+          }
+          s.meta.batch = null;
+        } else {
+          const byCmd = new Map(nextCommands.map(c => [c.cmdId, c.ops]));
+          for (const [key, q] of s.outbox) {
+            const updated = byCmd.get(q.cmdId);
+            if (q.batchId === s.meta.batch.batchId && updated) s.outbox.set(key, { ...q, ops: updated });
+          }
+          s.meta.batch = { ...s.meta.batch, commands: nextCommands };
+        }
+      }
     }
-    s.meta.batch=null;
+    if (s.meta.batch) {
+      if (bytes({kind:'apply',batch:s.meta.batch}) <= TU_REQUEST_MAX_BYTES) return s.meta.batch;
+      // A legacy batch above the HTTP ceiling could never have reached apply.
+      // Repack its commands with their original operation IDs.
+      for (const [key,q] of s.outbox) {
+        if (q.batchId === s.meta.batch.batchId) s.outbox.set(key,{...q,batchId:undefined});
+      }
+      s.meta.batch=null;
+    }
   }
+  resolveQueuedRepeatBases(s, now);
   const commands: TuCommand[] = [];
   const batchId = newBatchId();
   const batch: TuBatch = {schema:'flowme-tu-batch/1',epoch:s.meta.epoch,deviceId:s.meta.deviceId,batchId,cursor:s.meta.cursor,commands};
   const overhead = bytes({kind:'apply',batch});
   let size = overhead;
   let count = 0;
+  const batchCreatedRepeats = new Set<string>();
   for (const q of [...s.outbox.values()].sort((a,b)=>a.key-b.key)) {
     if (commands.length >= 200) break;
-    const command = {cmdId:q.cmdId,ops:q.ops};
+    let current = q;
+    const unresolved = current.ops.filter(op => op.kind === 'repeat.split' && op.base === 0);
+    if (unresolved.length) {
+      if (unresolved.some(op => batchCreatedRepeats.has(op.id))) break;
+      holdRejected(s, current, 'missing', now);
+      continue;
+    }
+    if (!writeExtras) {
+      const gated = gateCommandOpsForSend(current.ops, false);
+      if (!gated.length) {
+        s.outbox.delete(current.key);
+        continue;
+      }
+      if (gated.length !== current.ops.length || gated.some((op, i) => op !== current.ops[i])) {
+        current = { ...current, ops: gated };
+        s.outbox.set(current.key, current);
+      }
+    }
+    const command = {cmdId:current.cmdId,ops:current.ops};
     const commandSize = bytes(command);
-    const invalid = !q.ops.length || q.ops.length > 500 || !q.ops.every(isTuOp);
+    const invalid = !current.ops.length || current.ops.length > 500 || !current.ops.every(isTuOp);
     const reason = invalid ? 'shape' : overhead + commandSize > TU_BATCH_TARGET_BYTES ? 'limit' : null;
     if (reason) {
-      holdRejected(s,q,reason,now);
+      holdRejected(s,current,reason,now);
       continue;
     }
     const nextSize = size + commandSize + (commands.length ? 1 : 0);
-    if (count + q.ops.length > 500 || nextSize > TU_BATCH_TARGET_BYTES) break;
+    if (count + current.ops.length > 500 || nextSize > TU_BATCH_TARGET_BYTES) break;
     size = nextSize;
-    count += q.ops.length;
-    s.outbox.set(q.key,{...q,batchId});
+    count += current.ops.length;
+    s.outbox.set(current.key,{...current,batchId});
+    createdRepeatIds(current.ops, batchCreatedRepeats);
     commands.push(command);
   }
   if (!commands.length) return null;

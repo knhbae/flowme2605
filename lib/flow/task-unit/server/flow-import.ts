@@ -7,6 +7,7 @@ import {addDays,daysBetween,isTuDate} from '../compute/dates';
 import {decide} from '../model/conflict';
 import {normalizedFolderTitle} from '../model/folders';
 import type {TuRepeatRule} from '../model/stage3';
+import {REPEAT_EXTRAS_WRITE} from '../model/task-extra';
 import type {TuFolder,TuRepeat,TuTask} from '../model/types';
 import {demand,importCopy,type ImportRow,type Snapshot,type Plan} from './flow-state';
 
@@ -31,7 +32,7 @@ function repeatRow(p:Plan,flow:FlowPublic,step:FlowStep,folderId:string,anchor:s
   const rule=step.repeat!,{start,ends}=series(flow,step,rule.rule,anchor,date,moved);
   const seq=++p.to;
   return {id:'repeat-'+randomUUID(),folder_id:folderId,title:step.title,memo:step.description||null,time:step.time,checklist:step.subchecks,rule:rule.rule,start_date:start,
-    ends,stopped_on:null,prev_repeat_id:null,notify_off:false,...(step.goal?{goal:{target:step.goal.target,unit:step.goal.unit}}:{}),own_values:{},
+    ends,stopped_on:null,prev_repeat_id:null,notify_off:false,...(step.goal?{goal:{target:step.goal.target,unit:step.goal.unit}}:{}),...(REPEAT_EXTRAS_WRITE?{own_values:{}}:{}),
     origin,ext:{},groups:{definition:mark(seq,stamp)},seq,created_at:stamp,updated_at:stamp,deleted_at:null,delete_batch:null};
 }
 export function createImport(s:Snapshot,p:Plan,flow:FlowPublic,r:Take,stamp:string){
@@ -89,7 +90,13 @@ export function editImport(s:Snapshot,p:Plan,old:ImportRow,r:Edit,stamp:string){
   };
   const writeRepeat=(t:TuRepeat,patch:Partial<TuRepeat>,auto=false)=>{
     const seq=++p.to,m=members.get(t.id);
-    p.rows.repeats.push({...t,...patch,seq,updated_at:stamp});
+    const merged:TuRepeat={...t,...patch,seq,updated_at:stamp};
+    if(!REPEAT_EXTRAS_WRITE&&Object.hasOwn(merged,'own_values')){
+      const {own_values:_omit,...clean}=merged;
+      p.rows.repeats.push(clean);
+    }else{
+      p.rows.repeats.push(merged);
+    }
     if(auto&&m?.createdSeq===t.seq)m.createdSeq=seq;
   };
   demand(i.flow_ref.undone===(r.kind==='import.restore'),'state');

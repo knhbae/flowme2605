@@ -41,19 +41,23 @@ async function withFixture(
     backend: TuMemoryBackend;
     requests: TuRequest[];
     peerSend: (ops: TuOp[]) => void;
+    database: ReturnType<typeof memoryDatabase>;
   }) => Promise<void>,
+  opts: { repeatExtrasWrite?: boolean } = {},
 ) {
   const backend = new TuMemoryBackend([OWNER], () => CLOCK);
   const requests: TuRequest[] = [];
   const storage = new Map<string, string>();
+  const database = memoryDatabase({ durable: true });
   const peer = newDeviceId();
   const store = await createTuStore({
     owner: OWNER,
-    database: memoryDatabase({ durable: true }),
+    database,
     autoSync: false,
     tabs: {},
     now: () => CLOCK,
     open: { exists: true, state: 'moved', epoch: 1, seq: 0, purgeFloor: 0, settings: {}, schemaVersion: 1 },
+    repeatExtrasWrite: opts.repeatExtrasWrite,
     storage: {
       getItem: k => storage.get(k) ?? null,
       setItem: (k, v) => { storage.set(k, v); },
@@ -81,7 +85,7 @@ async function withFixture(
     assert.equal(r.value.results[0].result, 'applied');
   };
   try {
-    await work({ store, backend, requests, peerSend });
+    await work({ store, backend, requests, peerSend, database });
   } finally {
     store.close();
   }
@@ -294,7 +298,7 @@ test('4. Repeat (writeExtras=true): put/split round-trip of own_values, clearing
     assert.deepEqual(store.getRepeats().find(r => r.id === live.id)?.own_values, {
       place: '강남 헬스장', cost: '월 8만원', supplies: '운동복', duration: '1시간',
     });
-  });
+  }, { repeatExtrasWrite: true });
 });
 
 test('5. Resolver & occurrence override (writeExtras=true): override wins over template in resolver, time grid duration, and detach', async () => {
@@ -370,7 +374,7 @@ test('5. Resolver & occurrence override (writeExtras=true): override wins over t
     await splitSeries(store, rep, DAY2, { ...getDraft(rep, true), start_date: DAY2, ends: remainingEnd(rep, DAY2) }, true);
     await store.flush();
     assert.deepEqual(store.getRepeats().find(r => r.prev_repeat_id === rep.id)?.own_values, rep.own_values);
-  });
+  }, { repeatExtrasWrite: true });
 });
 
 function extractFunctionsWithRanges(sql: string): Map<string, { body: string; startLine: number; endLine: number }> {
@@ -498,7 +502,7 @@ test('6. SQL migration, rollback, and verification files: exact production rollb
   assert.deepEqual(missing, [], 'MD5_SUMMARY=' + JSON.stringify(summary));
 });
 
-test('7. r2 P1-1: migrating a legacy account with repeats emits own_values:{} and passes pull + backup validation', async () => {
+test('7. r2 P1-1 + r5 P1: migrating a legacy account with repeats omits own_values when gate is false, emits {} when enabled, and passes pull + backup validation', async () => {
   const space = createProgramPrivateSpace();
   const doc = {
     id: 'mig-rep-doc',
@@ -519,21 +523,38 @@ test('7. r2 P1-1: migrating a legacy account with repeats emits own_values:{} an
   assert.equal(planned.status, 'preview');
   assert.equal(planned.plan.repeats.length, 1);
 
-  // materialize.ts emits own_values: {} on every migrated repeat row
+  // Step A (default REPEAT_EXTRAS_WRITE=false): materialize.ts omits own_values key entirely on migrated repeat rows
+  assert.equal(REPEAT_EXTRAS_WRITE, false);
   const materialized = migrationRows(planned.plan, 0, '2026-11-26T00:00:00.000Z');
   assert.equal(materialized.rows.repeats?.length, 1);
-  assert.deepEqual(materialized.rows.repeats?.[0].own_values, {});
+  assert.equal(Object.hasOwn(materialized.rows.repeats![0], 'own_values'), false, 'Step A migration omits own_values key');
   assert.equal(isTuPullResult({
     ok: true,
     value: { state: 'moved', epoch: 1, seq: materialized.seq, next: materialized.seq, done: true, purgeFloor: 0, rows: materialized.rows, conflicts: [] },
   }), true);
 
-  // End-to-end runMigration + memoryBackupV2 succeeds with repeats
+  // Step B (writeExtras=true): materialize.ts emits own_values: {} and still passes pull validation
+  const materializedStepB = migrationRows(planned.plan, 0, '2026-11-26T00:00:00.000Z', true);
+  assert.deepEqual(materializedStepB.rows.repeats?.[0].own_values, {});
+  assert.equal(isTuPullResult({
+    ok: true,
+    value: { state: 'moved', epoch: 1, seq: materializedStepB.seq, next: materializedStepB.seq, done: true, purgeFloor: 0, rows: materializedStepB.rows, conflicts: [] },
+  }), true);
+
+  // End-to-end runMigration + memoryBackupV2 succeeds with repeats and never attaches own_values in commit payload when gate is false
   const migOwner = '00000000-0000-4000-8000-000000000099';
   const db = new TuMemoryBackend([], () => CLOCK);
   const mem = new MemoryMigration(db, new Map([[migOwner, { revision: 2, account: { space } }]]), () => CLOCK);
-  const repo = mem.repo(migOwner);
-  const srcRes = await repo.read('source');
+  const baseRepo = mem.repo(migOwner);
+  let committedRepeatRow: Record<string, unknown> | undefined;
+  const spyingRepo = {
+    ...baseRepo,
+    commit: async (input: Parameters<typeof baseRepo.commit>[0]) => {
+      committedRepeatRow = (input.rows.repeats as Record<string, unknown>[])[0];
+      return baseRepo.commit(input);
+    },
+  };
+  const srcRes = await spyingRepo.read('source');
   assert.ok(srcRes.ok);
   const src = srcRes.value as MigrationSource;
   const prev = previewSource(src, {}, []);
@@ -546,9 +567,11 @@ test('7. r2 P1-1: migrating a legacy account with repeats emits own_values:{} an
     previewDigest: prev.previewDigest,
     answers: {},
     deviceLines: [],
-  }, repo);
+  }, spyingRepo);
   assert.equal(commit.ok, true);
-  assert.deepEqual(db.flowSnapshot(migOwner).repeats[0].own_values, {});
+  assert.ok(committedRepeatRow, 'migration commit included repeat row');
+  assert.equal(Object.hasOwn(committedRepeatRow!, 'own_values'), false, 'migration commit payload omits own_values when gate is false');
+  assert.equal(Object.hasOwn(db.flowSnapshot(migOwner).repeats[0], 'own_values'), false);
   assert.equal(isBackupDocument(memoryBackupV2(migOwner, mem, CLOCK), migOwner), true);
 });
 
@@ -749,5 +772,129 @@ test('10. r4 P1: TuExtraValues fits TuJson without undefined keys, and REPEAT_EX
     // 5. detachOps never emits task.set extra with repeat own_values when gate is false
     const dOps = detachOps(store, pulledRep, TODAY, { do_unit: 'day', do_date: DAY2, do_time: '09:00' }, pulledOcc);
     assert.equal(dOps.some(o => o.kind === 'task.set' && o.group === 'extra'), false, 'detachOps carries no repeat own_values when gate is false');
+  });
+});
+
+test('11. r5 P1 gate on replay: when REPEAT_EXTRAS_WRITE=false, pending queue (outbox + persisted batch), detach carry-over, and split carry-over strip own_values at send time while keeping other fields', async () => {
+  assert.equal(REPEAT_EXTRAS_WRITE, false);
+  await withFixture(async ({ store, requests, database }) => {
+    // Seed an existing repeat with goal so detach & split carry-over can be tested
+    const baseRepId = newRepeatId();
+    await store.commitOps([{
+      kind: 'repeat.put', id: baseRepId, opId: newOpId(), at: CLOCK,
+      row: { title: '원본 반복', rule: { freq: 'daily' }, start_date: TODAY, ends: { kind: 'none' }, goal: { target: 8, unit: '잔' } },
+    }]);
+    await store.flush();
+    const baseRep = store.getRepeats().find(r => r.id === baseRepId)!;
+    assert.ok(baseRep.seq > 0);
+    requests.length = 0;
+
+    // (A) Pre-existing Step B persisted batch in meta.batch with repeat.split.row.own_values
+    const splitOpId = newOpId();
+    const splitNewId = newRepeatId();
+    const stepBSplitOp: TuOp = {
+      kind: 'repeat.split', id: baseRep.id, opId: splitOpId, at: CLOCK + 10, base: baseRep.seq, day: DAY2, newId: splitNewId,
+      row: { title: 'Step B 분할 제목', memo: '분할 메모', rule: { freq: 'daily' }, start_date: DAY2, ends: { kind: 'none' }, goal: { target: 8, unit: '잔' }, own_values: { place: '공원', cost: '1만원' } },
+    };
+    const batchId = newBatchId();
+    const cmdId = newCmdId();
+
+    // (B) Queued Step B ops in outbox:
+    //  1. repeat.put with own_values
+    const stepBPutId = newRepeatId();
+    const stepBPutOp: TuOp = {
+      kind: 'repeat.put', id: stepBPutId, opId: newOpId(), at: CLOCK + 20,
+      row: { title: 'Step B 새 반복', memo: '새 반복 메모', rule: { freq: 'daily' }, start_date: TODAY, ends: { kind: 'none' }, own_values: { place: '헬스장', duration: '45분' } },
+    };
+    //  2. occ.put with memo + own_values -> keeps memo, strips own_values
+    const occMixedOp: TuOp = {
+      kind: 'occ.put', id: baseRep.id, opId: newOpId(), at: CLOCK + 30, base: 0, day: TODAY,
+      value: { memo: '이번 회차 메모', own_values: { place: '한강' } },
+    };
+    //  3. occ.put with ONLY own_values -> dropped cleanly (never sent as invalid empty occ.put)
+    const occOnlyExtrasOp: TuOp = {
+      kind: 'occ.put', id: baseRep.id, opId: newOpId(), at: CLOCK + 35, base: 0, day: TODAY,
+      value: { own_values: { supplies: '물통' } },
+    };
+    //  4. Step B detach carry-over WITH goal + repeat extras -> strips place, keeps goal
+    const detachedWithGoalId = newTaskId();
+    const detachWithGoalOps: TuOp[] = [
+      { kind: 'task.put', id: detachedWithGoalId, opId: newOpId(), at: CLOCK + 40, row: { title: '떼어낸 목표 할 일', do_unit: 'day', do_date: DAY2, sort_key: 'A' } },
+      { kind: 'task.set', id: detachedWithGoalId, opId: newOpId(), at: CLOCK + 41, base: 0, group: 'extra', value: { own_values: { place: '헬스장', goal: { target: 8, unit: '잔' } } } },
+      { kind: 'occ.put', id: baseRep.id, opId: newOpId(), at: CLOCK + 42, base: 0, day: TODAY, value: { status: 'detached', detached_task_id: detachedWithGoalId } },
+    ];
+    //  5. Step B detach carry-over with ONLY repeat extras (no goal) -> drops task.set extra, keeps task.put + occ.put
+    const detachedOnlyExtraId = newTaskId();
+    const detachOnlyExtraOps: TuOp[] = [
+      { kind: 'task.put', id: detachedOnlyExtraId, opId: newOpId(), at: CLOCK + 50, row: { title: '떼어낸 일반 할 일', do_unit: 'day', do_date: DAY2, sort_key: 'B' } },
+      { kind: 'task.set', id: detachedOnlyExtraId, opId: newOpId(), at: CLOCK + 51, base: 0, group: 'extra', value: { own_values: { place: '카페', cost: '5천원' } } },
+      { kind: 'occ.put', id: stepBPutId, opId: newOpId(), at: CLOCK + 52, base: 0, day: TODAY, value: { status: 'detached', detached_task_id: detachedOnlyExtraId } },
+    ];
+    //  6. Normal task extra (NOT a detach) -> MUST remain intact!
+    const normalTaskId = newTaskId();
+    const normalTaskOps: TuOp[] = [
+      { kind: 'task.put', id: normalTaskId, opId: newOpId(), at: CLOCK + 60, row: { title: '일반 할 일', do_unit: 'day', do_date: TODAY, sort_key: 'C' } },
+      { kind: 'task.set', id: normalTaskId, opId: newOpId(), at: CLOCK + 61, base: 0, group: 'extra', value: { own_values: { place: '사무실' } } },
+    ];
+
+    await database.change('meta', s => {
+      const k1 = ++s.meta.serial;
+      s.outbox.set(k1, { key: k1, cmdId, ops: [stepBSplitOp], createdAt: CLOCK + 10, batchId });
+      s.meta.batch = {
+        schema: 'flowme-tu-batch/1', epoch: s.meta.epoch, deviceId: s.meta.deviceId, batchId, cursor: s.meta.cursor,
+        commands: [{ cmdId, ops: [stepBSplitOp] }],
+      };
+      for (const ops of [[stepBPutOp], [occMixedOp], [occOnlyExtrasOp], detachWithGoalOps, detachOnlyExtraOps, normalTaskOps]) {
+        const key = ++s.meta.serial;
+        s.outbox.set(key, { key, cmdId: newCmdId(), ops, createdAt: CLOCK + 20 });
+      }
+    });
+
+    await store.flush();
+    assert.equal(store.getHeld().length, 0, 'all replayed commands succeed cleanly without shape rejection');
+
+    const sentOps = requests
+      .filter((r): r is Extract<TuRequest, { kind: 'apply' }> => r.kind === 'apply')
+      .flatMap(r => r.batch.commands.flatMap(c => c.ops));
+
+    // Persisted Step B batch split sent with original opId and other fields, WITHOUT own_values
+    const sentSplit = sentOps.find((o): o is Extract<TuOp, { kind: 'repeat.split' }> => o.opId === splitOpId)!;
+    assert.ok(sentSplit);
+    assert.equal(sentSplit.row.title, 'Step B 분할 제목');
+    assert.equal(sentSplit.row.memo, '분할 메모');
+    assert.deepEqual(sentSplit.row.goal, { target: 8, unit: '잔' });
+    assert.equal(Object.hasOwn(sentSplit.row, 'own_values'), false, 'persisted batch repeat.split stripped own_values at send time');
+
+    // Queued Step B repeat.put stripped own_values while keeping title & memo
+    const sentPut = sentOps.find((o): o is Extract<TuOp, { kind: 'repeat.put' }> => o.id === stepBPutId)!;
+    assert.ok(sentPut);
+    assert.equal(sentPut.row.title, 'Step B 새 반복');
+    assert.equal(sentPut.row.memo, '새 반복 메모');
+    assert.equal(Object.hasOwn(sentPut.row, 'own_values'), false, 'queued repeat.put stripped own_values at send time');
+
+    // Mixed occ.put kept memo and stripped own_values; extras-only occ.put was dropped
+    const sentMixedOcc = sentOps.find((o): o is Extract<TuOp, { kind: 'occ.put' }> => o.opId === occMixedOp.opId)!;
+    assert.ok(sentMixedOcc);
+    assert.equal(sentMixedOcc.value.memo, '이번 회차 메모');
+    assert.equal(Object.hasOwn(sentMixedOcc.value, 'own_values'), false, 'mixed occ.put stripped own_values');
+    assert.equal(sentOps.some(o => o.opId === occOnlyExtrasOp.opId), false, 'extras-only occ.put dropped cleanly');
+
+    // Detach carry-over with goal kept goal and stripped repeat place
+    const sentDetachGoalExtra = sentOps.find(
+      (o): o is Extract<TuOp, { kind: 'task.set'; group: 'extra' }> => o.kind === 'task.set' && o.group === 'extra' && o.id === detachedWithGoalId,
+    )!;
+    assert.ok(sentDetachGoalExtra);
+    assert.deepEqual(sentDetachGoalExtra.value.own_values, { goal: { target: 8, unit: '잔' } });
+
+    // Detach carry-over with ONLY repeat extras dropped task.set(extra), kept task.put and occ.put
+    assert.equal(sentOps.some(o => o.kind === 'task.set' && o.group === 'extra' && o.id === detachedOnlyExtraId), false);
+    assert.equal(sentOps.some(o => o.kind === 'task.put' && o.id === detachedOnlyExtraId), true);
+    assert.equal(sentOps.some(o => o.kind === 'occ.put' && o.value.detached_task_id === detachedOnlyExtraId), true);
+
+    // Normal task extra is untouched
+    const sentNormalExtra = sentOps.find(
+      (o): o is Extract<TuOp, { kind: 'task.set'; group: 'extra' }> => o.kind === 'task.set' && o.group === 'extra' && o.id === normalTaskId,
+    )!;
+    assert.deepEqual(sentNormalExtra.value.own_values, { place: '사무실' });
   });
 });

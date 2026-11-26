@@ -27,7 +27,8 @@ Object.assign(globalThis, { React });
 
 const { TaskDetail } = req('./TaskDetail') as typeof import('./TaskDetail');
 const {
-  createDetailAutosave, DETAIL_AUTOSAVE_MS, drainStagedDetailOps, readStagedDetailOps, subscribePageHideFlush,
+  createDetailAutosave, DETAIL_AUTOSAVE_MS, drainStagedDetailOps, flushRegisteredDetailFields,
+  pendingDetailOpsKey, readStagedDetailOps, subscribePageHideFlush,
 } = req('./detail-autosave') as typeof import('./detail-autosave');
 const { RepeatDetail } = req('../repeat/RepeatDetail') as typeof import('../repeat/RepeatDetail');
 const { RepeatOccurrenceRow } = req('../repeat/RepeatList') as typeof import('../repeat/RepeatList');
@@ -196,7 +197,9 @@ async function withFixture(
     backend: TuMemoryBackend;
     requests: TuRequest[];
     peerSend: (ops: TuOp[]) => void;
+    storage: Map<string, string>;
   }) => Promise<void>,
+  opts: { repeatExtrasWrite?: boolean } = {},
 ) {
   const backend = new TuMemoryBackend([OWNER], () => CLOCK);
   const requests: TuRequest[] = [];
@@ -209,6 +212,7 @@ async function withFixture(
     tabs: {},
     now: () => CLOCK,
     open: { exists: true, state: 'moved', epoch: 1, seq: 0, purgeFloor: 0, settings: {}, schemaVersion: 1 },
+    repeatExtrasWrite: opts.repeatExtrasWrite,
     storage: {
       getItem: k => storage.get(k) ?? null,
       setItem: (k, v) => { storage.set(k, v); },
@@ -236,7 +240,7 @@ async function withFixture(
     assert.equal(r.value.results[0].result, 'applied');
   };
   try {
-    await work({ store, backend, requests, peerSend });
+    await work({ store, backend, requests, peerSend, storage });
   } finally {
     store.close();
   }
@@ -682,7 +686,7 @@ test('3. 반복 추가 값(장소·비용·준비물·걸리는 시간): REPEAT_
       assert.deepEqual(splitRep.own_values, { place: '헬스장', cost: '1만원', duration: '1시간' });
       const tomorrow = projectRepeats(liveStore.getRepeats(), liveStore.getOccurrences(), DAY2, DAY2, TODAY)[0];
       assert.deepEqual(tomorrow.repeat.own_values, { place: '헬스장', cost: '1만원', duration: '1시간' });
-    });
+    }, { repeatExtrasWrite: true });
   } finally {
     if (prevWin === undefined) delete (globalThis as { window?: unknown }).window;
     else (globalThis as { window?: unknown }).window = prevWin;
@@ -1247,7 +1251,7 @@ test('6. 한글 IME 조합 종료·입력 디바운스(~600ms)·pagehide/visibil
       if (savedDoc === undefined) delete (globalThis as { document?: unknown }).document;
       else (globalThis as { document?: unknown }).document = savedDoc;
     }
-  });
+  }, { repeatExtrasWrite: true });
 });
 
 test('7. r3: compositionend 직후 즉시 pagehide/새로고침 시 일반 제목과 반복 앞으로 제목 모두 동기 내구 경로로 플러시되고 편집 시작 base를 유지한다', async () => {
@@ -1464,6 +1468,7 @@ test('8. r4 P2 base after split: 연속 앞으로 저장(제목·목표·언제�
       tabs: {},
       now: () => CLOCK,
       open: { exists: true, state: 'moved', epoch: 1, seq: 0, purgeFloor: 0, settings: {}, schemaVersion: 1 },
+      repeatExtrasWrite: true,
       storage: {
         getItem: k => storage.get(k) ?? null,
         setItem: (k, v) => { storage.set(k, v); },
@@ -1795,5 +1800,324 @@ test('9. r4 P2 detail lock after start-date shift: 시작일을 미룬 뒤 열�
       if (savedDoc === undefined) delete (globalThis as { document?: unknown }).document;
       else (globalThis as { document?: unknown }).document = savedDoc;
     }
+  });
+});
+
+test('10. r5 P2 no-op compositionend 뒤 실제 편집 + 즉시 pagehide 시 실제 편집이 유실되지 않고 전송된다', async () => {
+  await withFixture(async ({ store, backend, requests }) => {
+    const tid = newTaskId();
+    const place = { do_unit: 'day' as const, do_date: TODAY, do_time: '09:45', sort_key: 'J', folder_id: null, parent_id: null };
+    await createFromLine(store, tid, draftFromLine(store, tid, '유지할 한글 제목', place, TODAY));
+    await store.flush();
+    const orig = store.getRepeats()[0];
+    assert.ok(orig.seq > 0);
+    requests.length = 0;
+
+    const savedWin = (globalThis as { window?: unknown }).window;
+    const savedDoc = (globalThis as { document?: unknown }).document;
+    const internals = (React as unknown as {
+      __CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE?: { H?: unknown };
+    }).__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
+    const prevH = internals?.H;
+    const stateSlots: unknown[] = [];
+    const refSlots: Array<{ current: unknown }> = [];
+    const cleanups: Array<() => void> = [];
+    const render = <P,>(Comp: (props: P) => React.ReactNode, props: P, runEffects = false): React.ReactNode => {
+      let stateIdx = 0;
+      let refIdx = 0;
+      const pendingEffects: Array<() => void | (() => void)> = [];
+      if (internals) {
+        internals.H = {
+          useState: (init: unknown) => {
+            const i = stateIdx++;
+            if (!(i in stateSlots)) stateSlots[i] = typeof init === 'function' ? (init as () => unknown)() : init;
+            return [stateSlots[i], (v: unknown) => {
+              stateSlots[i] = typeof v === 'function' ? (v as (prev: unknown) => unknown)(stateSlots[i]) : v;
+            }];
+          },
+          useMemo: (fn: () => unknown) => fn(),
+          useCallback: (fn: unknown) => fn,
+          useRef: (init: unknown) => {
+            const i = refIdx++;
+            if (!(i in refSlots)) refSlots[i] = { current: init };
+            return refSlots[i];
+          },
+          useEffect: (fn: () => void | (() => void)) => { if (runEffects) pendingEffects.push(fn); },
+          useLayoutEffect: () => {},
+          useContext: (ctx: { _currentValue?: unknown }) => ctx._currentValue,
+          useSyncExternalStore: (_sub: unknown, getSnap: () => unknown) => getSnap(),
+        };
+      }
+      const out = Comp(props);
+      for (const eff of pendingEffects) {
+        const c = eff();
+        if (typeof c === 'function') cleanups.push(c);
+      }
+      return out;
+    };
+
+    const waitTurn = async () => {
+      await new Promise(resolve => setImmediate(resolve));
+      await new Promise(resolve => setImmediate(resolve));
+    };
+
+    try {
+      (globalThis as { window?: unknown }).window = { addEventListener: () => {}, removeEventListener: () => {}, dispatchEvent: () => {} };
+      (globalThis as { document?: unknown }).document = { visibilityState: 'visible', addEventListener: () => {}, removeEventListener: () => {} };
+      const props = {
+        kind: 'repeat' as const, store, repeatId: orig.id, day: TODAY, today: TODAY, backLabel: '오늘', close: () => {},
+      };
+      const tree = render(TaskDetail, props, true);
+      const titleInput = findElements(tree, el => el.type === 'input' && el.props['aria-label'] === '제목')[0];
+      assert.ok(titleInput);
+
+      // 1. No-op compositionend (same title)
+      (titleInput.props.onCompositionStart as () => void)();
+      (titleInput.props.onCompositionEnd as (e: unknown) => void)({ currentTarget: { value: orig.title } });
+      await waitTurn();
+      await store.flush();
+      assert.equal(requests.filter(r => r.kind === 'apply').length, 0, 'no-op compositionend sends no split');
+
+      // 2. Real edit + immediate pagehide (same tick, before microtask)
+      const tree2 = render(TaskDetail, props, false);
+      const titleInput2 = findElements(tree2, el => el.type === 'input' && el.props['aria-label'] === '제목')[0];
+      (titleInput2.props.onCompositionStart as () => void)();
+      (titleInput2.props.onCompositionEnd as (e: unknown) => void)({ currentTarget: { value: '다시 조합한 실제 변경' } });
+      flushRegisteredDetailFields();
+      await waitTurn();
+      await store.flush();
+
+      const sentSplits = requests
+        .filter((r): r is Extract<TuRequest, { kind: 'apply' }> => r.kind === 'apply')
+        .flatMap(r => r.batch.commands.flatMap(c => c.ops))
+        .filter((op): op is Extract<TuOp, { kind: 'repeat.split' }> => op.kind === 'repeat.split');
+      assert.equal(sentSplits.length, 1, 'real edit after no-op must be sent');
+      assert.equal(sentSplits[0].row.title, '다시 조합한 실제 변경');
+      assert.equal(sentSplits[0].base, orig.seq);
+      assert.equal(Object.hasOwn(sentSplits[0].row, 'own_values'), false);
+      assert.equal(store.getHeld().length, 0);
+      assert.ok(backend.flowSnapshot(OWNER).repeats.some(r => r.title === '다시 조합한 실제 변경'));
+    } finally {
+      for (const c of cleanups) c();
+      if (internals) internals.H = prevH;
+      if (savedWin === undefined) delete (globalThis as { window?: unknown }).window;
+      else (globalThis as { window?: unknown }).window = savedWin;
+      if (savedDoc === undefined) delete (globalThis as { document?: unknown }).document;
+      else (globalThis as { document?: unknown }).document = savedDoc;
+    }
+  });
+});
+
+test('11. r5 P2 delayed first split response + pagehide second edit: 절대 base=0을 보내지 않고 첫 분할 확정 seq를 받아 전송한다', async () => {
+  const backend = new TuMemoryBackend([OWNER], () => CLOCK);
+  const requests: TuRequest[] = [];
+  const storage = new Map<string, string>();
+  let delayFirstSplit = false;
+  let firstApplyStarted!: () => void;
+  const firstApplyStartedP = new Promise<void>(r => { firstApplyStarted = r; });
+  let releaseFirstApply!: () => void;
+  const firstApplyGate = new Promise<void>(r => { releaseFirstApply = r; });
+
+  let firstConfirmedSeq = 0;
+  const store = await createTuStore({
+    owner: OWNER,
+    database: memoryDatabase({ durable: true }),
+    autoSync: false,
+    tabs: {},
+    now: () => CLOCK,
+    open: { exists: true, state: 'moved', epoch: 1, seq: 0, purgeFloor: 0, settings: {}, schemaVersion: 1 },
+    storage: {
+      getItem: k => storage.get(k) ?? null,
+      setItem: (k, v) => { storage.set(k, v); },
+      removeItem: k => { storage.delete(k); },
+    },
+    transport: async req => {
+      requests.push(req);
+      let captureFirst = false;
+      if (delayFirstSplit && req.kind === 'apply') {
+        delayFirstSplit = false;
+        captureFirst = true;
+        firstApplyStarted();
+        await firstApplyGate;
+      }
+      const reply = backend.handle(OWNER, req);
+      if (captureFirst && isTuApplyResult(reply) && reply.ok && reply.value.changed?.repeats) {
+        const created = reply.value.changed.repeats.find(r => r.prev_repeat_id);
+        if (created) firstConfirmedSeq = created.seq;
+      }
+      return reply;
+    },
+    wait: async () => {},
+  });
+
+  const savedWin = (globalThis as { window?: unknown }).window;
+  const savedDoc = (globalThis as { document?: unknown }).document;
+  const internals = (React as unknown as {
+    __CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE?: { H?: unknown };
+  }).__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
+  const prevH = internals?.H;
+  const stateSlots: unknown[] = [];
+  const refSlots: Array<{ current: unknown }> = [];
+  const cleanups: Array<() => void> = [];
+  const render = <P,>(Comp: (props: P) => React.ReactNode, props: P, runEffects = false): React.ReactNode => {
+    let stateIdx = 0;
+    let refIdx = 0;
+    const pendingEffects: Array<() => void | (() => void)> = [];
+    if (internals) {
+      internals.H = {
+        useState: (init: unknown) => {
+          const i = stateIdx++;
+          if (!(i in stateSlots)) stateSlots[i] = typeof init === 'function' ? (init as () => unknown)() : init;
+          return [stateSlots[i], (v: unknown) => {
+            stateSlots[i] = typeof v === 'function' ? (v as (prev: unknown) => unknown)(stateSlots[i]) : v;
+          }];
+        },
+        useMemo: (fn: () => unknown) => fn(),
+        useCallback: (fn: unknown) => fn,
+        useRef: (init: unknown) => {
+          const i = refIdx++;
+          if (!(i in refSlots)) refSlots[i] = { current: init };
+          return refSlots[i];
+        },
+        useEffect: (fn: () => void | (() => void)) => { if (runEffects) pendingEffects.push(fn); },
+        useLayoutEffect: () => {},
+        useContext: (ctx: { _currentValue?: unknown }) => ctx._currentValue,
+        useSyncExternalStore: (_sub: unknown, getSnap: () => unknown) => getSnap(),
+      };
+    }
+    const out = Comp(props);
+    for (const eff of pendingEffects) {
+      const c = eff();
+      if (typeof c === 'function') cleanups.push(c);
+    }
+    return out;
+  };
+  const waitTurn = async () => {
+    await new Promise(resolve => setImmediate(resolve));
+    await new Promise(resolve => setImmediate(resolve));
+  };
+
+  try {
+    (globalThis as { window?: unknown }).window = { addEventListener: () => {}, removeEventListener: () => {}, dispatchEvent: () => {} };
+    (globalThis as { document?: unknown }).document = { visibilityState: 'visible', addEventListener: () => {}, removeEventListener: () => {} };
+
+    const tid = newTaskId();
+    const place = { do_unit: 'day' as const, do_date: TODAY, do_time: '09:45', sort_key: 'J', folder_id: null, parent_id: null };
+    await createFromLine(store, tid, { ...draftFromLine(store, tid, 'QA 연속 저장 pagehide', place, TODAY), memo: 'QA 보존 메모' });
+    await store.flush();
+    const orig = store.getRepeats()[0];
+    assert.ok(orig.seq > 0);
+    requests.length = 0;
+
+    const props = {
+      kind: 'repeat' as const, store, repeatId: orig.id, day: TODAY, today: TODAY, backLabel: '오늘', close: () => {},
+    };
+    const tree1 = render(TaskDetail, props, true);
+    const titleInput = findElements(tree1, el => el.type === 'input' && el.props['aria-label'] === '제목')[0];
+
+    // 1. Delay HTTP response of first split (title edit)
+    delayFirstSplit = true;
+    (titleInput.props.onCompositionStart as () => void)();
+    (titleInput.props.onCompositionEnd as (e: unknown) => void)({ currentTarget: { value: '확정 응답 전 첫 제목 pagehide' } });
+    await waitTurn();
+    const flush1 = store.flush();
+    await firstApplyStartedP;
+
+    const firstLocal = store.getRepeats().find(r => r.prev_repeat_id === orig.id);
+    assert.ok(firstLocal, 'first split created locally');
+    assert.equal(firstLocal.seq, 0, 'first split is still unconfirmed locally while HTTP response is delayed');
+
+    // 2. While first HTTP response is still delayed, edit memo and trigger pagehide
+    const tree2 = render(TaskDetail, props, false);
+    const memoArea = findElements(tree2, el => el.type === 'textarea' && el.props['aria-label'] === '메모')[0];
+    (memoArea.props.onChange as (e: unknown) => void)({
+      target: { value: '확정 응답 전 두 번째 메모 pagehide' },
+      nativeEvent: { isComposing: false },
+    });
+    flushRegisteredDetailFields();
+    await waitTurn();
+
+    // 3. Release delayed HTTP response and finish flushing
+    releaseFirstApply();
+    await flush1;
+    await store.flush();
+
+    const sentSplits = requests
+      .filter((r): r is Extract<TuRequest, { kind: 'apply' }> => r.kind === 'apply')
+      .flatMap(r => r.batch.commands.flatMap(c => c.ops))
+      .filter((op): op is Extract<TuOp, { kind: 'repeat.split' }> => op.kind === 'repeat.split');
+    assert.equal(sentSplits.length, 2, 'both splits sent sequentially');
+    const confirmedFirstAfter = backend.flowSnapshot(OWNER).repeats.find(r => r.id === firstLocal.id)!;
+    assert.ok(firstConfirmedSeq > orig.seq, 'first split confirmed with seq > orig.seq');
+    assert.ok(confirmedFirstAfter && confirmedFirstAfter.seq > firstConfirmedSeq, 'second split subsequently stopped first series');
+    assert.equal(sentSplits[0].id, orig.id);
+    assert.equal(sentSplits[0].base, orig.seq);
+    assert.equal(sentSplits[1].id, firstLocal.id);
+    assert.equal(sentSplits[1].base, firstConfirmedSeq, 'second split must use confirmed seq of first split, NEVER base=0');
+    assert.ok(sentSplits.every(op => op.base > 0), 'never sends base=0 for an existing series');
+    assert.ok(sentSplits.every(op => !Object.hasOwn(op.row, 'own_values')), 'Step A never sends own_values');
+    assert.equal(store.getHeld().length, 0);
+    const latestServer = backend.flowSnapshot(OWNER).repeats.find(r => r.prev_repeat_id === confirmedFirstAfter.id)!;
+    assert.equal(latestServer.title, '확정 응답 전 첫 제목 pagehide');
+    assert.equal(latestServer.memo, '확정 응답 전 두 번째 메모 pagehide');
+  } finally {
+    releaseFirstApply();
+    for (const c of cleanups) c();
+    store.close();
+    if (internals) internals.H = prevH;
+    if (savedWin === undefined) delete (globalThis as { window?: unknown }).window;
+    else (globalThis as { window?: unknown }).window = savedWin;
+    if (savedDoc === undefined) delete (globalThis as { document?: unknown }).document;
+    else (globalThis as { document?: unknown }).document = savedDoc;
+  }
+});
+
+test('12. r5 P1 localStorage 임시 저장 복구(drainStagedDetailOps)도 REPEAT_EXTRAS_WRITE=false에서 own_values를 제거하고 나머지 필드를 유지한다', async () => {
+  await withFixture(async ({ store, requests, storage }) => {
+    const tid = newTaskId();
+    const place = { do_unit: 'day' as const, do_date: TODAY, do_time: '09:45', sort_key: 'J', folder_id: null, parent_id: null };
+    await createFromLine(store, tid, draftFromLine(store, tid, '원래 반복', place, TODAY));
+    await store.flush();
+    const orig = store.getRepeats()[0];
+    requests.length = 0;
+
+    const storageAdapter = {
+      getItem: (k: string) => storage.get(k) ?? null,
+      setItem: (k: string, v: string) => { storage.set(k, v); },
+      removeItem: (k: string) => { storage.delete(k); },
+    };
+    const stagedOpId = newOpId();
+    const stagedSplit: TuOp = {
+      kind: 'repeat.split',
+      id: orig.id,
+      opId: stagedOpId,
+      at: CLOCK + 100,
+      base: orig.seq,
+      day: TODAY,
+      newId: 'repeat-00000000-0000-4000-8000-000000000999',
+      row: {
+        title: '복구된 반복 제목',
+        memo: '복구된 반복 메모',
+        rule: { freq: 'daily' },
+        start_date: TODAY,
+        ends: { kind: 'none' },
+        own_values: { place: '합성 장소', cost: '1만원' },
+      },
+    };
+    storageAdapter.setItem(pendingDetailOpsKey(store.deviceId), JSON.stringify([{ op: stagedSplit }]));
+
+    assert.equal(await drainStagedDetailOps(store, storageAdapter), 1);
+    await store.flush();
+
+    const sentSplits = requests
+      .filter((r): r is Extract<TuRequest, { kind: 'apply' }> => r.kind === 'apply')
+      .flatMap(r => r.batch.commands.flatMap(c => c.ops))
+      .filter((op): op is Extract<TuOp, { kind: 'repeat.split' }> => op.kind === 'repeat.split');
+    assert.equal(sentSplits.length, 1);
+    assert.equal(sentSplits[0].opId, stagedOpId);
+    assert.equal(sentSplits[0].row.title, '복구된 반복 제목');
+    assert.equal(sentSplits[0].row.memo, '복구된 반복 메모');
+    assert.equal(Object.hasOwn(sentSplits[0].row, 'own_values'), false, 'staged repeat.split strips own_values on Step A recovery');
+    assert.equal(store.getHeld().length, 0);
   });
 });

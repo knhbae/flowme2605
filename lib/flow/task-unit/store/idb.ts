@@ -10,7 +10,7 @@ import type { TuSyncNotice } from '../model/store-port';
 export type Kind = 'task' | 'folder' | 'record' | 'conflict' | S3Kind;
 export type RowValue = TuTask | TuFolder | TuDayRecord | TuConflict | S3Row;
 export type StoredRow = { kind: Kind; id: string; value: RowValue; local: {server: RowValue | null} | null };
-export type Queued = TuCommand & {key: number; createdAt: number; batchId?: string; unfiled?:string; undoContext?:Inverse};
+export type Queued = TuCommand & {key: number; createdAt: number; batchId?: string; unfiled?:string; undoContext?:Inverse; pendingBaseOps?:string[]};
 export type Held = TuHeldCommand & {key: number};
 type MoveEntry={id:string;effect:TuMoveEffect};
 export type Inverse = {ops: TuCommand['ops']; firstOpId?:string; edit?: string; move?: MoveEntry; moves?:MoveEntry[];

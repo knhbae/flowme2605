@@ -789,7 +789,9 @@ export function TaskDetail(props: TaskDetailProps) {
       setBusy(true);
       setError('');
     }
-    const run = (async () => {
+    const runState = { finished: false };
+    let run!: Promise<void>;
+    run = (async () => {
       let stagedOpId: string | null = null;
       try {
         syncConfirmedBase();
@@ -906,16 +908,17 @@ export function TaskDetail(props: TaskDetailProps) {
         }
         if (!silentValidation) setError(err instanceof Error ? err.message : '반복을 저장하지 못했습니다.');
       } finally {
+        runState.finished = true;
         if (closeAfter && !closed) setBusy(false);
-        savingRepeatPromiseRef.current = null;
-        if (repeatResaveRef.current && !closeAfter && !repeatAutosave.isComposing() && !extraComposingRef.current) {
+        if (savingRepeatPromiseRef.current === run) savingRepeatPromiseRef.current = null;
+        if (repeatResaveRef.current && !closed && !repeatAutosave.isComposing() && !extraComposingRef.current) {
           const next = repeatResaveRef.current;
           repeatResaveRef.current = null;
           void commitRepeatForward({ closeAfter: false, silentValidation: true, flushStore: next.flushStore });
         }
       }
     })();
-    savingRepeatPromiseRef.current = run;
+    if (!runState.finished) savingRepeatPromiseRef.current = run;
     await run;
   }
   commitRepeatAutoRef.current = (reason: DetailAutosaveFlushReason) =>

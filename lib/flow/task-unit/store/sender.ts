@@ -3,13 +3,14 @@ import { recoverFolderCommands } from './folder-recovery';
 import type { TuFolder,TuRows } from '../model/types';
 import { isTuApplyResult, isTuLookupResult, isTuOpenResult, isTuPullResult, type TuOpenValue, type TuRequest } from '../model/wire';
 import type { Held,Queued,Snapshot, WriteKind } from './idb';
-import { completeReceipt, holdRejected, keepPending, nextBatch, supersedeHeld } from './outbox';
+import { completeReceipt, holdRejected, keepPending, nextBatch, resolveQueuedRepeatBases, supersedeHeld } from './outbox';
 import { putValue,rebuild } from './memory-store';
 
 export type TuTransport = (request:TuRequest)=>Promise<unknown>;
 type Port = {read:()=>Promise<Snapshot>; write:(kind:WriteKind,edit:(s:Snapshot)=>void)=>Promise<Snapshot>;
   lead:(work:()=>Promise<void>)=>Promise<void>; online:()=>boolean; now:()=>number;
-  wait:(ms:number)=>Promise<void>; transport:TuTransport; network:(state:'ready'|'offline'|'auth')=>void};
+  wait:(ms:number)=>Promise<void>; transport:TuTransport; network:(state:'ready'|'offline'|'auth')=>void;
+  writeExtras?:boolean};
 const EMPTY:TuRows={tasks:[],folders:[],dayRecords:[]};
 class TerminalReply extends Error {}
 class AuthenticationRequired extends Error {}
@@ -191,6 +192,7 @@ export class Sender {
           else if(!s.meta.batch){const count=s.outbox.size;recoverFolderCommands(s,rows.folders,this.p.now());if(s.outbox.size>count)this.requested=true;}
         }
         rebuild(s,rows,v.conflicts,this.p.now());
+        if(v.done)resolveQueuedRepeatBases(s,this.p.now());
         s.meta.cursor=v.next;s.meta.purgeFloor=v.purgeFloor;s.meta.state=v.state;
       });
       if(retry){full=undefined;continue;}
@@ -218,7 +220,7 @@ export class Sender {
     // the line journal and does not block previously committed commands.
     while(!this.closed && this.p.online() && (state.outbox.size || state.meta.batch)) {
       const previous=state.meta.batch;
-      const assigned=await this.p.write('meta',s=>{if(s.meta.state==='moved'&&!s.meta.stop)nextBatch(s,this.p.now());});
+      const assigned=await this.p.write('meta',s=>{if(s.meta.state==='moved'&&!s.meta.stop)nextBatch(s,this.p.now(),this.p.writeExtras);});
       if(assigned.meta.state!=='moved' || assigned.meta.stop)return;
       const batch=assigned.meta.batch;
       if(!batch)break;
@@ -273,6 +275,7 @@ export class Sender {
             if(s.meta.state==='returned' || s.meta.batch?.batchId!==batch.batchId)return;
             acknowledge(s,batch,v.results,this.p.now(),v.changed?.folders);
             rebuild(s,v.changed ?? EMPTY,v.conflicts,this.p.now());
+            resolveQueuedRepeatBases(s,this.p.now());
             s.meta.cursor=Math.max(s.meta.cursor,v.seq);
           });
         }

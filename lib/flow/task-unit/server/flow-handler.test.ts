@@ -243,3 +243,43 @@ test('stage6 ordinary move preserves its manual flag across reanchor and undo, a
   assert.equal(changed.affected,1);assert.equal(db.flowSnapshot(b).dayRecords.find(r=>r.task_id===fresh.id)?.moved_to,target);
   assert.equal(db.flowSnapshot(b).tasks.find(t=>t.id===fresh.id)?.postpone_count,1);assert.ok(anchored.cursor>i.seq);
 });
+
+test('r5 P1: Flow import server path omits own_values on repeat rows when REPEAT_EXTRAS_WRITE is false',async()=>{
+  const {REPEAT_EXTRAS_WRITE}=await import('../model/task-extra');
+  assert.equal(REPEAT_EXTRAS_WRITE,false);
+  const project=ALPHA_ENVIRONMENT_POLICY.developmentProject,origin='http://localhost:3104',key=randomBytes(32);
+  const flowId='flow-00000000-0000-4000-8000-000000000051',versionId='fver-00000000-0000-4000-8000-000000000052';
+  const db=new TuMemoryBackend([b],()=>stamp);
+  const published={
+    flowId,versionId,number:1,publishedAt:'2026-11-19T10:00:00Z',title:'반복 계획',summary:'',authorLabel:'',anchor:'first' as const,
+    source:{kind:'mine' as const,label:'',url:''},
+    steps:[{id:'one',title:'반복',description:'설명',completion:'',sourceUrl:'',caution:'',when:{unit:'day' as const,offset:0},time:null,dueOffset:null,subchecks:[],
+      repeat:{rule:{freq:'daily' as const},untilOffset:null,count:3}}],
+  };
+  let rpcPlan:{rows:{repeats:Record<string,unknown>[]}}|undefined;
+  const env={FLOWME_ALPHA_TU:'enabled',FLOWME_ALPHA_TU_PUBLIC:'enabled',FLOWME_ALPHA_STAGE:'development',FLOWME_ALPHA_ENABLED:'development-only',
+    FLOWME_ALPHA_PROJECT_REF:project,FLOWME_ALPHA_SUPABASE_URL:'https://'+project+'.supabase.co',FLOWME_ALPHA_PUBLISHABLE_KEY:'sb_publishable_fixture',
+    FLOWME_ALPHA_REDIRECT_URL:origin+'/auth/callback',FLOWME_ALPHA_M3_SIGNING_KEY:key.toString('hex')};
+  const handler=createFlowHandler(env,async(input,init)=>{
+    const path=new URL(String(input)).pathname;
+    if(path==='/auth/v1/user')return Response.json({id:b,is_anonymous:false});
+    if(path.endsWith('flow_read_v1'))return Response.json({ok:true,subject:b,snapshot:db.flowSnapshot(b),published,receipt:null});
+    assert.ok(path.endsWith('flow_publish_v1'));
+    rpcPlan=JSON.parse(JSON.parse(String(init?.body)).command_text).plan;
+    return Response.json({ok:true,subject:b,replay:false});
+  });
+  const res=await handler(new Request(origin+'/api/alpha/flows',{
+    method:'POST',headers:{Origin:origin,Authorization:'Bearer '+randomUUID(),'Content-Type':'application/json'},
+    body:JSON.stringify({kind:'import.create',epoch:1,requestId:randomUUID(),flowId,versionId,folderName:'가져온 반복',today,choice:{anchor:today,selected:['one'],past:{}}}),
+  }));
+  assert.equal(res.status,200);
+  assert.equal(rpcPlan?.rows.repeats.length,1);
+  assert.equal(Object.hasOwn(rpcPlan!.rows.repeats[0],'own_values'),false,'Flow import RPC omits own_values key on repeat rows when gate is false');
+
+  // Also check memoryFlow import.create + import.anchor promotion omit own_values on repeats
+  const fx=fixture();fx.publish();
+  fx.run(b,fx.take('2026-12-15','메모리 반복'));
+  const memRepeats=fx.db.flowSnapshot(b).repeats;
+  assert.equal(memRepeats.length,1);
+  assert.equal(Object.hasOwn(memRepeats[0],'own_values'),false);
+});
