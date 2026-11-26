@@ -307,14 +307,11 @@ test('1. 공통 칸 순서 스냅샷: 일반 자세히와 반복 자세히가 �
     '하위 할 일',
     '메모',
     '알림',
-    '비용',
-    '준비물',
-    '걸리는 시간',
     '지우기',
   ]);
-  assert.ok(repeatHtml.includes('반복 할 일은 아직 지원하지 않아요'), 'default Step A shows unsupported note');
+  assert.ok(!repeatHtml.includes('아직 지원하지 않아요'), 'default Step B removes unsupported note');
 
-  const repeatEnabledHtml = renderToStaticMarkup(
+  const repeatDisabledHtml = renderToStaticMarkup(
     React.createElement(PreviewContext.Provider, { value: true },
       React.createElement(RepeatDetail, {
         store,
@@ -323,10 +320,10 @@ test('1. 공통 칸 순서 스냅샷: 일반 자세히와 반복 자세히가 �
         today: TODAY,
         backLabel: '오늘',
         close: () => {},
-        repeatExtrasWrite: true,
+        repeatExtrasWrite: false,
       })),
   );
-  assert.deepEqual(extractLabels(repeatEnabledHtml), [
+  assert.deepEqual(extractLabels(repeatDisabledHtml), [
     '체크',
     '오늘 진행 기록',
     '제목',
@@ -339,8 +336,12 @@ test('1. 공통 칸 순서 스냅샷: 일반 자세히와 반복 자세히가 �
     '하위 할 일',
     '메모',
     '알림',
+    '비용',
+    '준비물',
+    '걸리는 시간',
     '지우기',
   ]);
+  assert.ok(repeatDisabledHtml.includes('반복 할 일은 아직 지원하지 않아요'), 'Step A fallback still shows unsupported note');
 
   // Shared core labels appear in identical order in both kinds
   const sharedSnapshot = [
@@ -556,6 +557,7 @@ test('3. 반복 추가 값(장소·비용·준비물·걸리는 시간): REPEAT_
         today: TODAY,
         backLabel: '오늘',
         close: () => {},
+        repeatExtrasWrite: false,
       })),
   );
   const repeatHtml = renderToStaticMarkup(
@@ -567,7 +569,6 @@ test('3. 반복 추가 값(장소·비용·준비물·걸리는 시간): REPEAT_
         today: TODAY,
         backLabel: '오늘',
         close: () => {},
-        repeatExtrasWrite: true,
       })),
   );
 
@@ -577,7 +578,7 @@ test('3. 반복 추가 값(장소·비용·준비물·걸리는 시간): REPEAT_
   assert.ok(normalHtml.includes('data-v4-extra="준비물"') && normalHtml.includes('물통'));
   assert.ok(normalHtml.includes('data-v4-extra="걸리는 시간"') && normalHtml.includes('30분'));
 
-  // (A) Write gate = false (default Step A): 4 disabled rows + note "반복 할 일은 아직 지원하지 않아요", no chips
+  // (A) Write gate = false (Step A fallback): 4 disabled rows + note "반복 할 일은 아직 지원하지 않아요", no chips
   for (const key of ['place', 'cost', 'supplies', 'duration']) {
     assert.ok(repeatDisabledHtml.includes(`data-v4-unsupported="${key}"`), `Step A disables ${key}`);
   }
@@ -586,7 +587,7 @@ test('3. 반복 추가 값(장소·비용·준비물·걸리는 시간): REPEAT_
   assert.ok(!repeatDisabledHtml.includes('data-v4-addf='), 'Step A hides extra add chips on repeat');
   assert.ok(!repeatDisabledHtml.includes('한강 공원'), 'occurrence-only override stays out of repeat template');
 
-  // (B) Write gate = true (Step B): editable rows, removes unsupported note, no occurrence override leak
+  // (B) Write gate = true (default Step B): editable rows, removes unsupported note, no occurrence override leak
   assert.ok(!repeatHtml.includes('data-v4-unsupported="place"'));
   assert.ok(!repeatHtml.includes('아직 지원하지 않아요'));
   assert.ok(repeatHtml.includes('data-v4-extra="장소"') && repeatHtml.includes('헬스장'), 'repeat detail edits template place, not occurrence override');
@@ -602,13 +603,13 @@ test('3. 반복 추가 값(장소·비용·준비물·걸리는 시간): REPEAT_
   const repeatAnchorOrder = ['폴더', '장소', '하위 할 일', '메모', '알림', '비용', '걸리는 시간', '지우기'];
   assert.deepEqual(extractLabels(repeatHtml).filter(l => new Set(repeatAnchorOrder).has(l)), repeatAnchorOrder);
 
-  // Save behavior for BOTH gate=false (never emits own_values) and gate=true (keeps only template own_values, never leaks override)
+  // Save behavior for BOTH gate=false (never emits own_values) and default gate=true (keeps only template own_values, never leaks override)
   const prevWin = (globalThis as { window?: unknown }).window;
   const prevCE = (globalThis as { CustomEvent?: unknown }).CustomEvent;
   (globalThis as { CustomEvent?: unknown }).CustomEvent = class { constructor(public type: string, public init?: unknown) {} };
   (globalThis as { window?: unknown }).window = { dispatchEvent: () => {}, addEventListener: () => {}, removeEventListener: () => {} };
   try {
-    // Gate = false (default): saving repeat omits own_values completely (no carry-over)
+    // Gate = false (Step A fallback): saving repeat omits own_values completely (no carry-over)
     const disabledTree = renderTree(TaskDetail, {
       kind: 'repeat',
       store,
@@ -617,6 +618,7 @@ test('3. 반복 추가 값(장소·비용·준비물·걸리는 시간): REPEAT_
       today: TODAY,
       backLabel: '오늘',
       close: () => {},
+      repeatExtrasWrite: false,
     });
     const disabledSaveBtn = findElements(disabledTree, el => el.type === 'button' && 'data-v4-repeat-save' in el.props)[0];
     assert.ok(disabledSaveBtn);
@@ -626,7 +628,7 @@ test('3. 반복 추가 값(장소·비용·준비물·걸리는 시간): REPEAT_
     assert.equal(disabledSplit.kind, 'repeat.split');
     assert.equal(disabledSplit.kind === 'repeat.split' ? ('own_values' in disabledSplit.row) : true, false, 'Step A split never sends own_values');
 
-    // Gate = true: saving repeat keeps only template own_values and never leaks occurrence override
+    // Gate = true (default Step B): saving repeat keeps only template own_values and never leaks occurrence override
     const tree = renderTree(TaskDetail, {
       kind: 'repeat',
       store,
@@ -635,7 +637,6 @@ test('3. 반복 추가 값(장소·비용·준비물·걸리는 시간): REPEAT_
       today: TODAY,
       backLabel: '오늘',
       close: () => {},
-      repeatExtrasWrite: true,
     });
     const saveBtn = findElements(tree, el => el.type === 'button' && 'data-v4-repeat-save' in el.props)[0];
     assert.ok(saveBtn);
@@ -651,14 +652,14 @@ test('3. 반복 추가 값(장소·비용·준비물·걸리는 시간): REPEAT_
     );
     assert.equal(isTuOp(split), true);
 
-    // End-to-end check against real memory backend (write gate = true): tomorrow projection keeps template values
+    // End-to-end check against real memory backend (default Step B): tomorrow projection keeps template values
     await withFixture(async ({ store: liveStore }) => {
       const tid = newTaskId();
       const place = { do_unit: 'day' as const, do_date: TODAY, do_time: '19:00', sort_key: 'J', folder_id: null, parent_id: null };
       await createFromLine(liveStore, tid, {
-        ...draftFromLine(liveStore, tid, '달리기', place, TODAY, true),
+        ...draftFromLine(liveStore, tid, '달리기', place, TODAY),
         own_values: { place: '헬스장', cost: '1만원', duration: '1시간' },
-      }, undefined, true);
+      });
       await liveStore.flush();
       const liveRep = liveStore.getRepeats()[0];
       await liveStore.commitOps([{
@@ -675,7 +676,6 @@ test('3. 반복 추가 값(장소·비용·준비물·걸리는 시간): REPEAT_
         today: TODAY,
         backLabel: '오늘',
         close: () => {},
-        repeatExtrasWrite: true,
       });
       const liveSave = findElements(liveTree, el => el.type === 'button' && 'data-v4-repeat-save' in el.props)[0];
       assert.ok(liveSave);
@@ -686,7 +686,7 @@ test('3. 반복 추가 값(장소·비용·준비물·걸리는 시간): REPEAT_
       assert.deepEqual(splitRep.own_values, { place: '헬스장', cost: '1만원', duration: '1시간' });
       const tomorrow = projectRepeats(liveStore.getRepeats(), liveStore.getOccurrences(), DAY2, DAY2, TODAY)[0];
       assert.deepEqual(tomorrow.repeat.own_values, { place: '헬스장', cost: '1만원', duration: '1시간' });
-    }, { repeatExtrasWrite: true });
+    });
   } finally {
     if (prevWin === undefined) delete (globalThis as { window?: unknown }).window;
     else (globalThis as { window?: unknown }).window = prevWin;
@@ -1135,7 +1135,6 @@ test('6. 한글 IME 조합 종료·입력 디바운스(~600ms)·pagehide/visibil
         today: TODAY,
         backLabel: '오늘',
         close: () => {},
-        repeatExtrasWrite: true,
       }, true);
       const titleInput = findElements(tree, el => el.type === 'input' && el.props['aria-label'] === '제목')[0];
       const memoInput = findElements(tree, el => el.type === 'textarea' && el.props['aria-label'] === '메모')[0];
@@ -1189,7 +1188,6 @@ test('6. 한글 IME 조합 종료·입력 디바운스(~600ms)·pagehide/visibil
         today: TODAY,
         backLabel: '오늘',
         close: () => {},
-        repeatExtrasWrite: true,
       }, false);
       const repExtraEl = findElements(treeEditingRepPlace, el => typeof el.type === 'function' && el.props.detailRow === 'place')[0];
       assert.ok(repExtraEl && repExtraEl.props.editing === true, 'repeat 장소 enters editing state');
@@ -2055,7 +2053,7 @@ test('11. r5 P2 delayed first split response + pagehide second edit: 절대 base
     assert.equal(sentSplits[1].id, firstLocal.id);
     assert.equal(sentSplits[1].base, firstConfirmedSeq, 'second split must use confirmed seq of first split, NEVER base=0');
     assert.ok(sentSplits.every(op => op.base > 0), 'never sends base=0 for an existing series');
-    assert.ok(sentSplits.every(op => !Object.hasOwn(op.row, 'own_values')), 'Step A never sends own_values');
+    assert.ok(sentSplits.every(op => !Object.hasOwn(op.row, 'own_values')), 'empty extras omit own_values');
     assert.equal(store.getHeld().length, 0);
     const latestServer = backend.flowSnapshot(OWNER).repeats.find(r => r.prev_repeat_id === confirmedFirstAfter.id)!;
     assert.equal(latestServer.title, '확정 응답 전 첫 제목 pagehide');
@@ -2072,7 +2070,8 @@ test('11. r5 P2 delayed first split response + pagehide second edit: 절대 base
   }
 });
 
-test('12. r5 P1 localStorage 임시 저장 복구(drainStagedDetailOps)도 REPEAT_EXTRAS_WRITE=false에서 own_values를 제거하고 나머지 필드를 유지한다', async () => {
+test('12. Step B + r5 P1 localStorage 임시 저장 복구(drainStagedDetailOps): flag=true에서 own_values를 유지하고, flag=false에서만 제거한다', async () => {
+  // (A) Default Step B (REPEAT_EXTRAS_WRITE=true): preserves own_values on staged repeat.split recovery
   await withFixture(async ({ store, requests, storage }) => {
     const tid = newTaskId();
     const place = { do_unit: 'day' as const, do_date: TODAY, do_time: '09:45', sort_key: 'J', folder_id: null, parent_id: null };
@@ -2117,7 +2116,56 @@ test('12. r5 P1 localStorage 임시 저장 복구(drainStagedDetailOps)도 REPEA
     assert.equal(sentSplits[0].opId, stagedOpId);
     assert.equal(sentSplits[0].row.title, '복구된 반복 제목');
     assert.equal(sentSplits[0].row.memo, '복구된 반복 메모');
-    assert.equal(Object.hasOwn(sentSplits[0].row, 'own_values'), false, 'staged repeat.split strips own_values on Step A recovery');
+    assert.deepEqual(sentSplits[0].row.own_values, { place: '합성 장소', cost: '1만원' }, 'Step B recovery preserves own_values');
     assert.equal(store.getHeld().length, 0);
   });
+
+  // (B) Step A safety (writeExtras=false): strips own_values while keeping other fields
+  await withFixture(async ({ store, requests, storage }) => {
+    const tid = newTaskId();
+    const place = { do_unit: 'day' as const, do_date: TODAY, do_time: '09:45', sort_key: 'J', folder_id: null, parent_id: null };
+    await createFromLine(store, tid, draftFromLine(store, tid, '원래 반복', place, TODAY, false), undefined, false);
+    await store.flush();
+    const orig = store.getRepeats()[0];
+    requests.length = 0;
+
+    const storageAdapter = {
+      getItem: (k: string) => storage.get(k) ?? null,
+      setItem: (k: string, v: string) => { storage.set(k, v); },
+      removeItem: (k: string) => { storage.delete(k); },
+    };
+    const stagedOpId = newOpId();
+    const stagedSplit: TuOp = {
+      kind: 'repeat.split',
+      id: orig.id,
+      opId: stagedOpId,
+      at: CLOCK + 100,
+      base: orig.seq,
+      day: TODAY,
+      newId: 'repeat-00000000-0000-4000-8000-000000000998',
+      row: {
+        title: '복구된 반복 제목',
+        memo: '복구된 반복 메모',
+        rule: { freq: 'daily' },
+        start_date: TODAY,
+        ends: { kind: 'none' },
+        own_values: { place: '합성 장소', cost: '1만원' },
+      },
+    };
+    storageAdapter.setItem(pendingDetailOpsKey(store.deviceId), JSON.stringify([{ op: stagedSplit }]));
+
+    assert.equal(await drainStagedDetailOps(store, storageAdapter, false), 1);
+    await store.flush();
+
+    const sentSplits = requests
+      .filter((r): r is Extract<TuRequest, { kind: 'apply' }> => r.kind === 'apply')
+      .flatMap(r => r.batch.commands.flatMap(c => c.ops))
+      .filter((op): op is Extract<TuOp, { kind: 'repeat.split' }> => op.kind === 'repeat.split');
+    assert.equal(sentSplits.length, 1);
+    assert.equal(sentSplits[0].opId, stagedOpId);
+    assert.equal(sentSplits[0].row.title, '복구된 반복 제목');
+    assert.equal(sentSplits[0].row.memo, '복구된 반복 메모');
+    assert.equal(Object.hasOwn(sentSplits[0].row, 'own_values'), false, 'staged repeat.split strips own_values only when flag is false');
+    assert.equal(store.getHeld().length, 0);
+  }, { repeatExtrasWrite: false });
 });

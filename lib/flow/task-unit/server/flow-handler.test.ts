@@ -244,9 +244,11 @@ test('stage6 ordinary move preserves its manual flag across reanchor and undo, a
   assert.equal(db.flowSnapshot(b).tasks.find(t=>t.id===fresh.id)?.postpone_count,1);assert.ok(anchored.cursor>i.seq);
 });
 
-test('r5 P1: Flow import server path omits own_values on repeat rows when REPEAT_EXTRAS_WRITE is false',async()=>{
+test('Step B + r5 P1: Flow import emits own_values:{} on new repeat rows when REPEAT_EXTRAS_WRITE is true, and omits when writeExtras is false',async()=>{
   const {REPEAT_EXTRAS_WRITE}=await import('../model/task-extra');
-  assert.equal(REPEAT_EXTRAS_WRITE,false);
+  const {createImport}=await import('./flow-import');
+  const {blankRows}=await import('./flow-state');
+  assert.equal(REPEAT_EXTRAS_WRITE,true);
   const project=ALPHA_ENVIRONMENT_POLICY.developmentProject,origin='http://localhost:3104',key=randomBytes(32);
   const flowId='flow-00000000-0000-4000-8000-000000000051',versionId='fver-00000000-0000-4000-8000-000000000052';
   const db=new TuMemoryBackend([b],()=>stamp);
@@ -274,12 +276,93 @@ test('r5 P1: Flow import server path omits own_values on repeat rows when REPEAT
   }));
   assert.equal(res.status,200);
   assert.equal(rpcPlan?.rows.repeats.length,1);
-  assert.equal(Object.hasOwn(rpcPlan!.rows.repeats[0],'own_values'),false,'Flow import RPC omits own_values key on repeat rows when gate is false');
+  assert.deepEqual(rpcPlan!.rows.repeats[0].own_values,{},'Flow import RPC emits own_values:{} on new repeat rows when gate is true');
 
-  // Also check memoryFlow import.create + import.anchor promotion omit own_values on repeats
+  // memoryFlow import.create also emits own_values:{}
   const fx=fixture();fx.publish();
   fx.run(b,fx.take('2026-12-15','메모리 반복'));
   const memRepeats=fx.db.flowSnapshot(b).repeats;
   assert.equal(memRepeats.length,1);
-  assert.equal(Object.hasOwn(memRepeats[0],'own_values'),false);
+  assert.deepEqual(memRepeats[0].own_values,{});
+
+  // Step A safety: createImport with writeExtras=false still omits own_values on new repeat rows
+  const snap=db.flowSnapshot(b);
+  const stepAPlan={from:snap.cursor,to:snap.cursor,epoch:snap.epoch,rows:blankRows(),removedDrafts:[],outcome:{},publication:null};
+  createImport(snap,stepAPlan,published,{folderName:'StepA 반복',today,choice:{anchor:today,selected:['one'],past:{}}},new Date(stamp).toISOString(),false);
+  assert.equal(stepAPlan.rows.repeats.length,1);
+  assert.equal(Object.hasOwn(stepAPlan.rows.repeats[0],'own_values'),false,'Step A createImport omits own_values');
+});
+
+test('Codex r5 P1-1: public Flow import.pause then import.resume preserves all four repeat own_values',async()=>{
+  const {editImport}=await import('./flow-import');
+  const {blankRows}=await import('./flow-state');
+  const fourValues={place:'강남 헬스장',cost:'월 8만원',supplies:'운동복 · 물통',duration:'1시간'};
+  const fx=fixture();fx.publish();
+  const imported=fx.run(b,fx.take('2026-12-15','보존 폴더'));
+  const imp=imported.imports[0];
+
+  // Seed stored extras (4 values) onto the imported repeat row, matching migrated tu_repeats_v1
+  const beforeSnap=fx.db.flowSnapshot(b);
+  const origRep=beforeSnap.repeats[0];
+  assert.ok(origRep);
+  fx.db.commitFlow(b,{
+    from:beforeSnap.cursor,
+    to:beforeSnap.cursor+1,
+    epoch:beforeSnap.epoch,
+    rows:{...blankRows(),repeats:[{...origRep,own_values:fourValues,seq:beforeSnap.cursor+1}]},
+    removedDrafts:[],
+    outcome:{},
+    publication:null,
+  },randomUUID(),'0'.repeat(64),'import.anchor');
+  assert.deepEqual(fx.db.flowSnapshot(b).repeats[0].own_values,fourValues);
+
+  // 1. Pause then resume through memoryFlow keeps all four values
+  const paused=fx.run(b,{kind:'import.pause',importId:imp.id,base:imp.seq});
+  assert.deepEqual(fx.db.flowSnapshot(b).repeats[0].own_values,fourValues,'pause keeps all four repeat extras');
+
+  const resumed=fx.run(b,{kind:'import.resume',importId:imp.id,base:paused.imports[0].seq,anchor:'2026-12-25',today});
+  assert.equal(resumed.affected,4);
+  const afterResumeRep=fx.db.flowSnapshot(b).repeats.find(r=>r.id===origRep.id)!;
+  assert.deepEqual(afterResumeRep.own_values,fourValues,'resume preserves all four repeat extras');
+
+  // 2. Verify signed HTTP RPC payload (flowme_tu_flow_publish_v1) on pause -> resume explicitly carries all four values
+  const project=ALPHA_ENVIRONMENT_POLICY.developmentProject,origin='http://localhost:3104',key=randomBytes(32);
+  const env={FLOWME_ALPHA_TU:'enabled',FLOWME_ALPHA_TU_PUBLIC:'enabled',FLOWME_ALPHA_STAGE:'development',FLOWME_ALPHA_ENABLED:'development-only',
+    FLOWME_ALPHA_PROJECT_REF:project,FLOWME_ALPHA_SUPABASE_URL:'https://'+project+'.supabase.co',FLOWME_ALPHA_PUBLISHABLE_KEY:'sb_publishable_fixture',
+    FLOWME_ALPHA_REDIRECT_URL:origin+'/auth/callback',FLOWME_ALPHA_M3_SIGNING_KEY:key.toString('hex')};
+  let rpcPlan:{rows:{repeats:Record<string,unknown>[]}}|undefined;
+  const handler=createFlowHandler(env,async(input,init)=>{
+    const path=new URL(String(input)).pathname;
+    if(path==='/auth/v1/user')return Response.json({id:b,is_anonymous:false});
+    if(path.endsWith('flow_read_v1'))return Response.json({ok:true,subject:b,snapshot:fx.db.flowSnapshot(b),published:null,receipt:null});
+    assert.ok(path.endsWith('flow_publish_v1'));
+    const body=JSON.parse(JSON.parse(String(init?.body)).command_text);
+    rpcPlan=body.plan;
+    fx.db.commitFlow(b,body.plan,body.requestId,body.hash,body.kind);
+    return Response.json({ok:true,subject:b,replay:false});
+  });
+  const send=(body:Record<string,unknown>)=>handler(new Request(origin+'/api/alpha/flows',{
+    method:'POST',headers:{Origin:origin,Authorization:'Bearer '+randomUUID(),'Content-Type':'application/json'},
+    body:JSON.stringify({epoch:1,requestId:randomUUID(),...body}),
+  }));
+
+  const pauseRes=await send({kind:'import.pause',importId:imp.id,base:resumed.imports[0].seq});
+  assert.equal(pauseRes.status,200);
+  const pausedJson=await pauseRes.json();
+  assert.deepEqual(fx.db.flowSnapshot(b).repeats.find(r=>r.id===origRep.id)?.own_values,fourValues);
+
+  const resumeRes=await send({kind:'import.resume',importId:imp.id,base:pausedJson.value.imports[0].seq,anchor:'2026-12-28',today});
+  assert.equal(resumeRes.status,200);
+  assert.equal(rpcPlan?.rows.repeats.length,1);
+  assert.equal(Object.hasOwn(rpcPlan!.rows.repeats[0],'own_values'),true,'RPC payload must not omit own_values');
+  assert.deepEqual(rpcPlan!.rows.repeats[0].own_values,fourValues,'RPC payload carries all four extras so SQL never overwrites them with {}');
+  assert.deepEqual(fx.db.flowSnapshot(b).repeats.find(r=>r.id===origRep.id)?.own_values,fourValues);
+
+  // 3. Even if writeExtras=false, editImport(writeRepeat) must still carry existing stored own_values (never strip/empty them)
+  const pausedAgain=fx.run(b,{kind:'import.pause',importId:imp.id,base:fx.db.flowSnapshot(b).imports[0].seq});
+  const snapPaused=fx.db.flowSnapshot(b);
+  const stepAResumePlan={from:snapPaused.cursor,to:snapPaused.cursor,epoch:snapPaused.epoch,rows:blankRows(),removedDrafts:[],outcome:{},publication:null};
+  editImport(snapPaused,stepAResumePlan,snapPaused.imports[0],{kind:'import.resume',epoch:1,requestId:randomUUID(),importId:imp.id,base:pausedAgain.imports[0].seq,anchor:'2026-12-30',today},new Date(stamp).toISOString(),false);
+  assert.equal(stepAResumePlan.rows.repeats.length,1);
+  assert.deepEqual(stepAResumePlan.rows.repeats[0].own_values,fourValues,'writeRepeat preserves existing own_values even when writeExtras=false');
 });

@@ -28,14 +28,14 @@ function series(flow:FlowPublic,step:FlowStep,rule:TuRepeatRule,anchor:string,da
   else if(end!==null&&end<start)end=start;
   return {start,ends:end?{kind:'until',date:end} as const:r.count?{kind:'count',count:r.count} as const:{kind:'none'} as const};
 }
-function repeatRow(p:Plan,flow:FlowPublic,step:FlowStep,folderId:string,anchor:string,date:string,moved:boolean,origin:TuTask['origin'],stamp:string):TuRepeat{
+function repeatRow(p:Plan,flow:FlowPublic,step:FlowStep,folderId:string,anchor:string,date:string,moved:boolean,origin:TuTask['origin'],stamp:string,writeExtras=REPEAT_EXTRAS_WRITE):TuRepeat{
   const rule=step.repeat!,{start,ends}=series(flow,step,rule.rule,anchor,date,moved);
   const seq=++p.to;
   return {id:'repeat-'+randomUUID(),folder_id:folderId,title:step.title,memo:step.description||null,time:step.time,checklist:step.subchecks,rule:rule.rule,start_date:start,
-    ends,stopped_on:null,prev_repeat_id:null,notify_off:false,...(step.goal?{goal:{target:step.goal.target,unit:step.goal.unit}}:{}),...(REPEAT_EXTRAS_WRITE?{own_values:{}}:{}),
+    ends,stopped_on:null,prev_repeat_id:null,notify_off:false,...(step.goal?{goal:{target:step.goal.target,unit:step.goal.unit}}:{}),...(writeExtras?{own_values:{}}:{}),
     origin,ext:{},groups:{definition:mark(seq,stamp)},seq,created_at:stamp,updated_at:stamp,deleted_at:null,delete_batch:null};
 }
-export function createImport(s:Snapshot,p:Plan,flow:FlowPublic,r:Take,stamp:string){
+export function createImport(s:Snapshot,p:Plan,flow:FlowPublic,r:Take,stamp:string,writeExtras=REPEAT_EXTRAS_WRITE){
   const name=r.folderName.trim();
   demand(!s.folders.some(f=>!f.deleted_at&&!f.parent_id&&normalizedFolderTitle(f.title)===normalizedFolderTitle(name)),'folder-name');
   demand(s.folders.length<1000,'limit');
@@ -49,7 +49,7 @@ export function createImport(s:Snapshot,p:Plan,flow:FlowPublic,r:Take,stamp:stri
   for(const [index,res] of selected.steps.entries()){
     const {step,date,done,dueDate,wasPast}=res,origin={import_id:id,step_id:step.id,offset:step.when.offset};
     if(step.repeat&&date&&r.choice.anchor){
-      const row=repeatRow(p,flow,step,folderId,r.choice.anchor,date,wasPast&&!done,origin,stamp);p.rows.repeats.push(row);
+      const row=repeatRow(p,flow,step,folderId,r.choice.anchor,date,wasPast&&!done,origin,stamp,writeExtras);p.rows.repeats.push(row);
       if(done)p.rows.occurrences.push({repeat_id:row.id,day:date,status:'done',percent:100,time:step.time,title_snapshot:step.title,done_on:r.today,
         done_item_ids:[],detached_task_id:null,memo:null,ext:{},at_ms:Date.parse(stamp),device_id:'flow',seq:++p.to,created_at:stamp,updated_at:stamp,deleted_at:null});
       items.push({id:row.id,kind:'repeat',stepId:step.id,createdSeq:row.seq});continue;
@@ -74,7 +74,7 @@ export function createImport(s:Snapshot,p:Plan,flow:FlowPublic,r:Take,stamp:stri
 }
 
 type Edit=Extract<FlowWrite,{importId:string}> extends infer T?Exclude<T,{kind:'import.again'}>:never;
-export function editImport(s:Snapshot,p:Plan,old:ImportRow,r:Edit,stamp:string){
+export function editImport(s:Snapshot,p:Plan,old:ImportRow,r:Edit,stamp:string,writeExtras=REPEAT_EXTRAS_WRITE){
   const i:ImportRow={...old,items:old.items.map(m=>({...m})),flow_ref:{...old.flow_ref}};
   const f=s.folders.find(f=>f.id===i.folder_id);
   demand(f,'folder-missing');
@@ -88,15 +88,22 @@ export function editImport(s:Snapshot,p:Plan,old:ImportRow,r:Edit,stamp:string){
     p.rows.tasks.push({...t,...patch,seq,updated_at:stamp});
     if(auto&&m?.createdSeq===t.seq)m.createdSeq=seq;
   };
+  // Codex r5 P1-1: migrated SQL tu_flow_publish_v1 writes coalesce(r.own_values,'{}'::jsonb) on conflict do update,
+  // so omitting or emptying own_values overwrites stored extras. Always carry an existing repeat's own_values.
   const writeRepeat=(t:TuRepeat,patch:Partial<TuRepeat>,auto=false)=>{
     const seq=++p.to,m=members.get(t.id);
-    const merged:TuRepeat={...t,...patch,seq,updated_at:stamp};
-    if(!REPEAT_EXTRAS_WRITE&&Object.hasOwn(merged,'own_values')){
-      const {own_values:_omit,...clean}=merged;
-      p.rows.repeats.push(clean);
-    }else{
-      p.rows.repeats.push(merged);
+    const rawOwn=t.own_values&&typeof t.own_values==='object'&&!Array.isArray(t.own_values)?t.own_values:null;
+    const preservedOwn=rawOwn&&Object.keys(rawOwn).length>0?{...rawOwn}:null;
+    const {own_values:_patchOwn,...safePatch}=patch;
+    const merged:TuRepeat={...t,...safePatch,seq,updated_at:stamp};
+    if(preservedOwn){
+      merged.own_values=preservedOwn;
+    }else if(writeExtras){
+      merged.own_values={};
+    }else if(Object.hasOwn(merged,'own_values')){
+      delete merged.own_values;
     }
+    p.rows.repeats.push(merged);
     if(auto&&m?.createdSeq===t.seq)m.createdSeq=seq;
   };
   demand(i.flow_ref.undone===(r.kind==='import.restore'),'state');
@@ -207,7 +214,7 @@ export function editImport(s:Snapshot,p:Plan,old:ImportRow,r:Edit,stamp:string){
       }
       if(task&&task.folder_id===i.folder_id&&!task.deleted_at&&task.status==='open'&&(everything||!task.moved_by_hand)){
         if(step.repeat&&date&&task.seq===m.createdSeq&&!s.dayRecords.some(dr=>!dr.deleted_at&&(dr.task_id===task.id||tasks.get(dr.task_id)?.parent_id===task.id))&&!s.tasks.some(c=>c.parent_id===task.id&&!c.deleted_at&&!members.has(c.id))&&!i.items.some(c=>c.parentId===task.id&&tasks.get(c.id)?.seq!==c.createdSeq)){
-          const row=repeatRow(p,flow,step,i.folder_id,r.anchor,date,past,task.origin,stamp);
+          const row=repeatRow(p,flow,step,i.folder_id,r.anchor,date,past,task.origin,stamp,writeExtras);
           p.rows.repeats.push(row);writeTask(task,{deleted_at:stamp,delete_batch:'flow-promote-'+task.id});
           for(const c of i.items.filter(c=>c.parentId===task.id)){const child=tasks.get(c.id);if(child)writeTask(child,{deleted_at:stamp,delete_batch:'flow-promote-'+task.id});}
           i.items=i.items.filter(c=>c.parentId!==task.id);m.id=row.id;m.kind='repeat';m.createdSeq=row.seq;

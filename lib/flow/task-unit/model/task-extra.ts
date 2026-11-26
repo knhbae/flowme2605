@@ -37,7 +37,7 @@ export const EXTRA_KEYS: Record<'place' | 'cost' | 'supplies' | 'duration', Extr
  *   emits `own_values` for repeats (including convert, detach, and split carry-over).
  * - true (Step B, after DB migration 20261126160000): repeat extra rows are editable and commands carry `own_values`.
  */
-export const REPEAT_EXTRAS_WRITE: boolean = false;
+export const REPEAT_EXTRAS_WRITE: boolean = true;
 
 export const TU_EXTRA_KEYS = ['place', 'cost', 'supplies', 'duration'] as const;
 export type TuExtraKey = typeof TU_EXTRA_KEYS[number];
