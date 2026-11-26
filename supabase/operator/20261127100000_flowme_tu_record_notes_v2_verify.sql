@@ -6,8 +6,8 @@ begin
   for r in select * from (values
       ('tu_operation_internal_v1(jsonb,jsonb)','2d92c2ee07a9e77495376638de31ddcd','34e363bd59aeca3ec6ac810e0d458766'),
       ('tu_page_internal_v1(bigint,bigint,integer,boolean)','42e7458fdf09d849359da99357dea9e8','8ad8f4846a787c7a38661154cba44cad'),
-      ('tu_backup_document_v1()','f7ecd18cbae9292a8461f79c1494553d','c38678ba7d2df71c1762bb94b044fb6a'),
-      ('tu_migration_rows_v1(bigint)','189c5bcbbdf91d385f7cda74ac88edc6','fce8c4af66999da2a4d3190826a39b9e'),
+      ('tu_backup_document_v1()','f7ecd18cbae9292a8461f79c1494553d','5f5d24eb259c5ff1310a1af3ba8c3b32'),
+      ('tu_migration_rows_v1(bigint)','189c5bcbbdf91d385f7cda74ac88edc6','5eb874007b60a929507dbb83c46325a2'),
       ('tu_migration_fill_v1(jsonb,jsonb,bigint)','f29bccb72289777dea11564717373c3c','7d54c21777e522d40a781831d9a49392'),
       ('tu_record_values_valid_v2(jsonb)',null::text,'45e4d804a1ff9535372b3840bc93fb52'),
       ('tu_record_note_op_v2(jsonb,jsonb)',null::text,'4106e2ffbecec11dc614574ffe681890')

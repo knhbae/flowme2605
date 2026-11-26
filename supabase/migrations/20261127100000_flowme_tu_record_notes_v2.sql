@@ -6,8 +6,8 @@ begin
   for r in select * from (values
       ('tu_operation_internal_v1(jsonb,jsonb)','2d92c2ee07a9e77495376638de31ddcd','34e363bd59aeca3ec6ac810e0d458766'),
       ('tu_page_internal_v1(bigint,bigint,integer,boolean)','42e7458fdf09d849359da99357dea9e8','8ad8f4846a787c7a38661154cba44cad'),
-      ('tu_backup_document_v1()','f7ecd18cbae9292a8461f79c1494553d','c38678ba7d2df71c1762bb94b044fb6a'),
-      ('tu_migration_rows_v1(bigint)','189c5bcbbdf91d385f7cda74ac88edc6','fce8c4af66999da2a4d3190826a39b9e'),
+      ('tu_backup_document_v1()','f7ecd18cbae9292a8461f79c1494553d','5f5d24eb259c5ff1310a1af3ba8c3b32'),
+      ('tu_migration_rows_v1(bigint)','189c5bcbbdf91d385f7cda74ac88edc6','5eb874007b60a929507dbb83c46325a2'),
       ('tu_migration_fill_v1(jsonb,jsonb,bigint)','f29bccb72289777dea11564717373c3c','7d54c21777e522d40a781831d9a49392'),
       ('tu_record_values_valid_v2(jsonb)',null::text,'45e4d804a1ff9535372b3840bc93fb52'),
       ('tu_record_note_op_v2(jsonb,jsonb)',null::text,'4106e2ffbecec11dc614574ffe681890')
@@ -281,7 +281,7 @@ begin
     'tu_flow_versions_v1',coalesce((select jsonb_agg(to_jsonb(row_data) order by row_data.seq,row_data.id) from (select r.id,r.flow_id,r.number,r.status,r.title,r.summary,r.anchor,r.steps,r.source,r.author_label,r.ext,r.seq,r.created_at,r.published_at
       from flowme_private.tu_flow_versions_v1 r where r.owner_id=actor) row_data),'[]'::jsonb)
   ) into table_rows;
-  table_rows:=table_rows || jsonb_strip_nulls(jsonb_build_object('tu_record_notes_v1',(select jsonb_agg(to_jsonb(x)-array['owner_id','task_fk','repeat_fk'] order by x.seq,x.target_type,x.target_id,x.day) from flowme_private.tu_record_notes_v1 x where x.owner_id=actor)));
+  table_rows:=table_rows || coalesce((select jsonb_build_object('tu_record_notes_v1',jsonb_agg(to_jsonb(x)-array['owner_id','task_fk','repeat_fk'] order by x.seq,x.target_type,x.target_id,x.day)) from flowme_private.tu_record_notes_v1 x where x.owner_id=actor having count(*)>0),'{}'::jsonb);
   head:=table_rows#>'{tu_accounts_v1,0}';
   select jsonb_object_agg(t.name,jsonb_array_length(t.rows_value)) into totals from jsonb_each(table_rows) t(name,rows_value);
   wire:=table_rows::text;
@@ -311,7 +311,7 @@ begin
     'operations',coalesce((select jsonb_agg(to_jsonb(r)-'owner_id' order by r.seq,r.op_id) from flowme_private.tu_ops_v1 r where r.owner_id=actor and r.seq>after_seq),'[]'::jsonb),
     'reviews',coalesce((select jsonb_agg(to_jsonb(r)-'owner_id' order by r.seq,r.migration_id,r.id) from flowme_private.tu_review_items_v1 r where r.owner_id=actor and r.seq>after_seq
       and r.migration_id=(select a.migration_id from flowme_private.tu_accounts_v1 a where a.owner_id=actor)),'[]'::jsonb),
-    'preferences',coalesce((select jsonb_agg(jsonb_build_object('id','account','settings',a.settings,'seq',a.settings_seq,'updated_at',a.settings_at)) from flowme_private.tu_accounts_v1 a where a.owner_id=actor and a.settings_seq>after_seq),'[]'::jsonb)) || jsonb_strip_nulls(jsonb_build_object('recordNotes',(select jsonb_agg(to_jsonb(x)-array['owner_id','task_fk','repeat_fk'] order by x.seq,x.target_type,x.target_id,x.day) from flowme_private.tu_record_notes_v1 x where x.owner_id=actor and x.seq>after_seq)));
+    'preferences',coalesce((select jsonb_agg(jsonb_build_object('id','account','settings',a.settings,'seq',a.settings_seq,'updated_at',a.settings_at)) from flowme_private.tu_accounts_v1 a where a.owner_id=actor and a.settings_seq>after_seq),'[]'::jsonb)) || coalesce((select jsonb_build_object('recordNotes',jsonb_agg(to_jsonb(x)-array['owner_id','task_fk','repeat_fk'] order by x.seq,x.target_type,x.target_id,x.day)) from flowme_private.tu_record_notes_v1 x where x.owner_id=actor and x.seq>after_seq having count(*)>0),'{}'::jsonb);
 end;
 $fn$;
 
