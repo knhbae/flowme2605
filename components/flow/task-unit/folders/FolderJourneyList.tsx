@@ -3,12 +3,45 @@
 // 3-line journey cards with NO buttons on cards; 📌 pinned, recently ended 7d rows, collapsed ended toggle.
 // Loaded lazily inside the v4-parts chunk (preview accounts only).
 import { useMemo, useSyncExternalStore } from 'react';
+import { draftBox } from '../../../../lib/flow/task-unit/authoring/drafts';
+import { CATALOG_COUNT, countMyFlows, flowEntrySubtitle } from '../../../../lib/flow/task-unit/compute/flow-hub';
 import { folderJourneyList, type FolderJourneyCard } from '../../../../lib/flow/task-unit/compute/folder-journey';
-import type { FlowImport } from '../../../../lib/flow/task-unit/flow/api';
+import type { FlowImport, OwnedFlow } from '../../../../lib/flow/task-unit/flow/api';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuFolder, TuTask } from '../../../../lib/flow/task-unit/model/types';
 import { SecondLineView, StatusTagView, useStoreTick } from './FolderJourneyParts';
 import s from './FolderJourney.module.css';
+
+function safeStorage(): Storage | null {
+  try { return window.localStorage; } catch { return null; }
+}
+
+/** Single Flow entry card at the top of the preview folder list (FLOW-HUB-v1.md). */
+export function FlowEntryCard({
+  exampleCount = CATALOG_COUNT,
+  myFlowCount,
+  onOpen,
+}: {
+  exampleCount?: number;
+  myFlowCount: number;
+  onOpen: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      className={s.flowEntry}
+      data-flow-entry=""
+      onClick={onOpen}
+    >
+      <span className={s.flowEntryIco} aria-hidden="true">F</span>
+      <span className={s.flowEntryTxt}>
+        <b>Flow</b>
+        <small data-flow-entry-sub="">{flowEntrySubtitle(exampleCount, myFlowCount)}</small>
+      </span>
+      <span className={s.flowEntryChev} aria-hidden="true">›</span>
+    </button>
+  );
+}
 
 export function FolderJourneyList({
   store,
@@ -16,32 +49,44 @@ export function FolderJourneyList({
   tasks,
   today,
   imports,
+  ownedFlows,
   selected,
   sort,
   completed,
   setCompleted,
   open,
-  planEntry,
-  libraryLabel,
-  openLibrary,
+  exampleCount = CATALOG_COUNT,
+  myFlowCount,
+  draftTick = 0,
+  onOpenFlowHub,
 }: {
   store: TuStore;
   folders: readonly TuFolder[];
   tasks: readonly TuTask[];
   today: string;
   imports?: readonly FlowImport[];
+  ownedFlows?: readonly OwnedFlow[];
   selected: string | null;
   sort: string;
   completed: boolean;
   setCompleted: (next: boolean) => void;
   open: (id: string) => void;
-  planEntry?: React.ReactNode;
-  libraryLabel?: string | null;
-  openLibrary?: () => void;
+  exampleCount?: number;
+  myFlowCount?: number;
+  draftTick?: number;
+  onOpenFlowHub?: () => void;
 }) {
   const repeats = useSyncExternalStore(store.subscribe, store.getRepeats, store.getRepeats);
   const occurrences = useSyncExternalStore(store.subscribe, store.getOccurrences, store.getOccurrences);
   const storeTick = useStoreTick(store);
+
+  const computedMyFlowCount = useMemo(() => {
+    if (typeof myFlowCount === 'number') return myFlowCount;
+    const planDrafts = draftBox(safeStorage(), store.deviceId).list();
+    return countMyFlows(ownedFlows, planDrafts);
+    // Re-read localStorage plan drafts when draftTick increments after Flow Hub edits.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [myFlowCount, ownedFlows, store.deviceId, draftTick]);
 
   const dayRecords = useMemo(
     () => tasks.flatMap(t => (!t.parent_id && t.folder_id ? store.getDayRecords(t.id) : [])),
@@ -107,16 +152,11 @@ export function FolderJourneyList({
 
   return (
     <div className={s.listWrap} data-journey-list="">
-      {(planEntry || (libraryLabel && openLibrary)) && (
-        <div className={s.listTools} data-journey-list-tools="">
-          {planEntry}
-          {libraryLabel && openLibrary && (
-            <button type="button" className={s.toolBtn} data-journey-library="" onClick={openLibrary}>
-              {libraryLabel}
-            </button>
-          )}
-        </div>
-      )}
+      <FlowEntryCard
+        exampleCount={exampleCount}
+        myFlowCount={computedMyFlowCount}
+        onOpen={() => onOpenFlowHub?.()}
+      />
       <div className={s.sec}>진행 중 {active.length}</div>
       {active.length === 0 && journey.recentlyEnded.length === 0 && journey.collapsedEnded.length === 0 && (
         <p className={s.emptyList}>아직 폴더가 없어요. 위에서 새 폴더를 만들어 보세요.</p>

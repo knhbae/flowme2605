@@ -1,30 +1,49 @@
 'use client';
 /**
- * 계획 만들기 v6.2 (preview accounts only). A full screen over the app with three places: the start screen (직접 만들기,
- * 예시 찾기, 대표 예시, 분야별 예시, 쓰던 계획), an example, and the plan being written (finished view ↔ 글로 쓰기).
- * The plan text is the source of truth; drafts autosave on this device apart from the account's tasks and folders.
- * "내 달력에 넣기" puts the plan into the user's FlowMe as one ordinary folder through FlowAccess.putPlan (개발-A, ordinary
- * store edits, offline included); 되돌리기 undoes exactly that command (folder, tasks and repeats).
+ * Flow 한곳 정리 1단계 (FLOW-HUB-v1.md) & 계획 만들기 v6.2 (preview accounts only).
+ * Full screen over the app: Flow Hub ([예시 | 내 Flow N]), an example view, and the plan being written
+ * (finished view ↔ 글로 쓰기). Reuses the existing catalog (99), local plan drafts ("쓰던 계획"),
+ * server Flow drafts (FlowProvider list), FolderJourneyFlowSheet, and FolderJourneyReuseSheet.
  */
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
-import { CATEGORIES, featured, indexCatalog, loadCatalog, searchCatalog, type CatalogItem } from '../../../../lib/flow/task-unit/authoring/catalog';
+import {
+  CATEGORIES,
+  OFFICIAL_FILTER,
+  indexCatalog,
+  loadCatalog,
+  type CatalogItem,
+} from '../../../../lib/flow/task-unit/authoring/catalog';
 import { draftBox, isBlankPlanText, newDraftId, type PlanDraft } from '../../../../lib/flow/task-unit/authoring/drafts';
 import { leftNote, planSourceBox } from '../../../../lib/flow/task-unit/authoring/plan-source';
 import { anchorLineFor } from '../../../../lib/flow/task-unit/authoring/plan-doc';
 import { buildPlanView } from '../../../../lib/flow/task-unit/authoring/plan-view';
 import { buildPreviewModel, cardLine } from '../../../../lib/flow/task-unit/authoring/preview/model';
-import type { PlanImport } from '../../../../lib/flow/task-unit/authoring/to-flow-draft';
+import { planToFlowDraft, type PlanImport } from '../../../../lib/flow/task-unit/authoring/to-flow-draft';
+import { mergeMyFlows, selectCatalogView, type MyFlowItem } from '../../../../lib/flow/task-unit/compute/flow-hub';
+import type { OwnedFlow } from '../../../../lib/flow/task-unit/flow/api';
+import type { FlowDraft } from '../../../../lib/flow/task-unit/flow/types';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
+import type { TuFolder, TuTask } from '../../../../lib/flow/task-unit/model/types';
 import type { FlowAccess } from '../flows/FlowContext';
+import { FolderJourneyFlowSheet, FolderJourneyReuseSheet } from '../folders/FolderJourneyParts';
 import { useCompositionGuard } from './ime';
 import { PlanScreen, type SaveState, type WorkingPlan } from './PlanScreen';
+import { Sheet } from './Sheets';
 import { TextScreen } from './TextScreen';
-import { CategoryCover } from './preview/PlanPreview';
 import s from './authoring.module.css';
+
+export type FlowHubTab = 'examples' | 'mine';
 
 type Screen = { kind: 'start' } | { kind: 'example'; id: string } | { kind: 'edit' } | { kind: 'text'; paste: boolean };
 type Toast = { message: string; undo?: () => void; action?: { label: string; run: () => void } };
+
+const PLAN_KIND_LABEL: Record<string, string> = {
+  date: '기준 날',
+  repeat: '반복',
+  calendar: '매년',
+  none: '순서만',
+};
 
 function safeStorage(): Storage | null {
   try { return window.localStorage; } catch { return null; }
@@ -52,15 +71,6 @@ async function copyText(text: string): Promise<boolean> {
   }
 }
 
-function timeAgo(at: number, now: number): string {
-  const min = Math.round((now - at) / 60000);
-  if (min < 1) return '방금';
-  if (min < 60) return min + '분 전';
-  const hours = Math.round(min / 60);
-  if (hours < 24) return hours + '시간 전';
-  return Math.round(hours / 24) + '일 전';
-}
-
 const PUT_FAILED: Record<string, string> = {
   'folder-name': '같은 이름의 폴더가 이미 있어요. 계획 이름을 바꾼 뒤 다시 넣어 주세요.',
   empty: '넣을 할 일이 없어요.',
@@ -77,12 +87,35 @@ function putReason(e: unknown): string | null {
   return typeof reason === 'string' && reason in PUT_FAILED ? reason : null;
 }
 
-export default function PlanAuthoring({ store, today, flows, onClose }: { store: TuStore; today: string; flows: FlowAccess | null; onClose: () => void }) {
+export type PlanAuthoringProps = {
+  store: TuStore;
+  today: string;
+  flows: FlowAccess | null;
+  folders?: readonly TuFolder[];
+  tasks?: readonly TuTask[];
+  initialTab?: FlowHubTab;
+  onOpenFolder?: (id: string) => void;
+  onDraftsChange?: () => void;
+  onClose: () => void;
+};
+
+export default function PlanAuthoring({
+  store,
+  today,
+  flows,
+  folders,
+  tasks,
+  initialTab = 'examples',
+  onOpenFolder,
+  onDraftsChange,
+  onClose,
+}: PlanAuthoringProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   useCompositionGuard(rootRef);
   const deviceId = store.deviceId;
   const box = useMemo(() => draftBox(safeStorage(), deviceId), [deviceId]);
   const sources = useMemo(() => planSourceBox(safeStorage(), deviceId), [deviceId]);
+  const [hubTab, setHubTab] = useState<FlowHubTab>(initialTab);
   const [stack, setStack] = useState<Screen[]>([{ kind: 'start' }]);
   const [catalog, setCatalog] = useState<CatalogItem[] | null>(null);
   const [catalogFailed, setCatalogFailed] = useState(false);
@@ -97,7 +130,24 @@ export default function PlanAuthoring({ store, today, flows, onClose }: { store:
   /** A message to show once the browser's back step lands (one set before it would be cleared by the pop). */
   const afterPop = useRef<Toast | null>(null);
   const [drafts, setDrafts] = useState<PlanDraft[]>(() => box.list());
+  const [folderPickerOpen, setFolderPickerOpen] = useState(false);
+  const [editingServerFlow, setEditingServerFlow] = useState<{
+    folder: Pick<TuFolder, 'id' | 'title'>;
+    flowId?: string;
+    folderDeleted?: boolean;
+  } | null>(null);
+  const [reusingDraft, setReusingDraft] = useState<FlowDraft | null>(null);
   const screen = stack[stack.length - 1];
+
+  const storeFolders = useSyncExternalStore(store.subscribe, store.getFolders, store.getFolders);
+  const storeTasks = useSyncExternalStore(store.subscribe, store.getTasks, store.getTasks);
+  const repeats = useSyncExternalStore(store.subscribe, store.getRepeats, store.getRepeats);
+  const occurrences = useSyncExternalStore(store.subscribe, store.getOccurrences, store.getOccurrences);
+  const liveFolders = folders ?? storeFolders;
+  const liveTasks = tasks ?? storeTasks;
+
+  const notifyDraftsChange = useRef(onDraftsChange);
+  notifyDraftsChange.current = onDraftsChange;
 
   // Browser back walks the screens; the overlay owns one history entry per screen.
   const closeRef = useRef(onClose);
@@ -142,7 +192,10 @@ export default function PlanAuthoring({ store, today, flows, onClose }: { store:
     if (isBlankPlanText(d.text)) return;
     const ok = box.save(d);
     setSaveState(ok ? 'saved' : 'failed');
-    if (ok) setDrafts(box.list());
+    if (ok) {
+      setDrafts(box.list());
+      notifyDraftsChange.current?.();
+    }
   }, [box]);
   useEffect(() => {
     if (!draft) return;
@@ -171,7 +224,7 @@ export default function PlanAuthoring({ store, today, flows, onClose }: { store:
   const openDraft = (id: string) => {
     flush();
     const d = box.get(id);
-    if (!d) { setDrafts(box.list()); return; }
+    if (!d) { setDrafts(box.list()); notifyDraftsChange.current?.(); return; }
     setDraft(d);
     setSaveState('saved');
     push({ kind: 'edit' });
@@ -197,7 +250,16 @@ export default function PlanAuthoring({ store, today, flows, onClose }: { store:
     pending.current = null;
     box.remove(gone.id);
     setDrafts(box.list());
-    afterPop.current = { message: '쓰던 계획을 지웠어요.', undo: () => { box.save(gone); setDrafts(box.list()); setToast(null); } };
+    notifyDraftsChange.current?.();
+    afterPop.current = {
+      message: '쓰던 계획을 지웠어요.',
+      undo: () => {
+        box.save(gone);
+        setDrafts(box.list());
+        notifyDraftsChange.current?.();
+        setToast(null);
+      },
+    };
     back();
   };
   const copy = async (text: string) => {
@@ -263,10 +325,104 @@ export default function PlanAuthoring({ store, today, flows, onClose }: { store:
     return d ? { count: d.count, undo: () => { void undoPut(d); } } : null;
   };
 
+  const summarizePlan = useCallback((d: PlanDraft) => {
+    try {
+      const view = buildPlanView(d.text, { today, anchorDate: d.anchorDate, on: d.on, picks: d.picks });
+      return { kindLabel: PLAN_KIND_LABEL[view.kind] ?? '순서만', stepCount: view.includedCount };
+    } catch {
+      return { kindLabel: '순서만', stepCount: 0 };
+    }
+  }, [today]);
+
+  const myFlows = useMemo(
+    () => mergeMyFlows({
+      owned: flows?.state?.flows,
+      planDrafts: drafts,
+      folders: liveFolders,
+      today,
+      summarizePlan,
+    }),
+    [flows?.state?.flows, drafts, liveFolders, today, summarizePlan],
+  );
+
+  const openCreatedFolder = (id: string) => {
+    flush();
+    if (typeof window !== 'undefined' && (window.history.state as { flowmePlan?: number } | null)?.flowmePlan) {
+      window.history.replaceState({ ...window.history.state, flowmePlan: undefined }, '');
+    }
+    onOpenFolder?.(id);
+    closeRef.current();
+  };
+
+  const editMyFlow = (item: MyFlowItem) => {
+    if (item.kind === 'plan') {
+      openDraft(item.id);
+      return;
+    }
+    if (store.readOnly || !flows) return;
+    const found = liveFolders.find((f) => f.id === item.folderId && !f.deleted_at);
+    setEditingServerFlow({
+      folder: found ?? { id: item.folderId, title: item.title },
+      flowId: item.owned.id,
+      folderDeleted: !found,
+    });
+  };
+
+  const reuseMyFlow = (item: MyFlowItem) => {
+    if (store.readOnly || !flows) return;
+    if (item.kind === 'server') {
+      setReusingDraft(item.draftData);
+      return;
+    }
+    try {
+      const view = buildPlanView(item.draft.text, { today, anchorDate: item.draft.anchorDate, on: item.draft.on, picks: item.draft.picks });
+      const planImport = planToFlowDraft(view);
+      if (planImport.draft.steps.length === 0) {
+        setToast({ message: '넣을 할 일이 없어요.' });
+        return;
+      }
+      setReusingDraft(planImport.draft);
+    } catch {
+      setToast({ message: '계획을 열지 못했어요. 고치기에서 내용을 확인해 주세요.' });
+    }
+  };
+
+  const pickFolderForDraft = (folder: TuFolder) => {
+    setFolderPickerOpen(false);
+    if (store.readOnly || !flows) return;
+    const existing = flows.state?.flows.find((f) => f.folderId === folder.id && !f.archived && !!f.draft);
+    setEditingServerFlow({ folder, flowId: existing?.id });
+  };
+
+  const editingOwned: OwnedFlow | undefined = editingServerFlow
+    ? flows?.state?.flows.find((f) =>
+      editingServerFlow.flowId
+        ? f.id === editingServerFlow.flowId
+        : (f.folderId === editingServerFlow.folder.id && !f.archived && !!f.draft))
+    : undefined;
+
+  const undoneImportsCount = flows?.imports.filter((i) => i.undone).length ?? 0;
+
   let content: ReactNode;
   if (screen.kind === 'start') {
-    content = <StartScreen catalog={catalog} failed={catalogFailed} drafts={drafts} now={Date.now()} today={today} onClose={back}
-      onNew={startNew} onExample={openExample} onDraft={openDraft} />;
+    content = <FlowHubStart
+      tab={hubTab}
+      onTab={setHubTab}
+      catalog={catalog}
+      failed={catalogFailed}
+      myFlows={myFlows}
+      today={today}
+      readOnly={store.readOnly}
+      canUseFlows={!!flows}
+      undoneImportsCount={undoneImportsCount}
+      onOpenLibrary={flows ? () => { back(); flows.openLibrary(); } : undefined}
+      onClose={back}
+      onNewBlank={startNew}
+      onMakeFromFolder={() => setFolderPickerOpen(true)}
+      onExample={openExample}
+      onEditMyFlow={editMyFlow}
+      onReuseMyFlow={reuseMyFlow}
+    />;
   } else if (screen.kind === 'example') {
     const item = catalog?.find((x) => x.id === screen.id);
     const work = examples[screen.id];
@@ -289,8 +445,46 @@ export default function PlanAuthoring({ store, today, flows, onClose }: { store:
     content = null;
   }
 
-  return createPortal(<div ref={rootRef} className={s.root} role="dialog" aria-modal="true" aria-label="계획 만들기" data-plan-authoring="">
+  return createPortal(<div ref={rootRef} className={s.root} role="dialog" aria-modal="true" aria-label="Flow" data-plan-authoring="" data-flow-hub="">
     {content}
+    {folderPickerOpen && (
+      <FlowFolderPickerSheet
+        folders={liveFolders}
+        ownedFlows={flows?.state?.flows ?? []}
+        onSelect={pickFolderForDraft}
+        onClose={() => setFolderPickerOpen(false)}
+      />
+    )}
+    {flows && editingServerFlow && (
+      <div className={s.flowSheetHost}>
+        <FolderJourneyFlowSheet
+          folder={editingServerFlow.folder}
+          owned={editingOwned}
+          store={store}
+          flows={flows}
+          tasks={liveTasks}
+          repeats={repeats}
+          occurrences={occurrences}
+          today={today}
+          openFolder={openCreatedFolder}
+          backLabel="Flow"
+          folderDeleted={editingServerFlow.folderDeleted}
+          close={() => setEditingServerFlow(null)}
+        />
+      </div>
+    )}
+    {flows && reusingDraft && (
+      <div className={s.flowSheetHost}>
+        <FolderJourneyReuseSheet
+          draft={reusingDraft}
+          store={store}
+          flows={flows}
+          today={today}
+          openFolder={openCreatedFolder}
+          close={() => setReusingDraft(null)}
+        />
+      </div>
+    )}
     {toast && <div className={s.toast} role="status" aria-live="polite"><span>{toast.message}</span>
       {toast.undo && <button type="button" onClick={toast.undo}>되돌리기</button>}
       {toast.action && <button type="button" onClick={toast.action.run}>{toast.action.label}</button>}</div>}
@@ -314,65 +508,351 @@ function cardLineOf(x: CatalogItem, today: string): string {
   return line;
 }
 
-function StartScreen({ catalog, failed, drafts, now, today, onClose, onNew, onExample, onDraft }: {
-  catalog: CatalogItem[] | null; failed: boolean; drafts: PlanDraft[]; now: number; today: string;
-  onClose: () => void; onNew: () => void; onExample: (id: string) => void; onDraft: (id: string) => void;
-}) {
+function exampleMetaLine(x: CatalogItem, today: string): string {
+  const sub = cardLineOf(x, today);
+  return [x.kind, sub].filter(Boolean).join(' · ');
+}
+
+export type FlowHubStartProps = {
+  tab: FlowHubTab;
+  onTab: (next: FlowHubTab) => void;
+  catalog: CatalogItem[] | null;
+  failed: boolean;
+  myFlows: readonly MyFlowItem[];
+  today: string;
+  readOnly: boolean;
+  canUseFlows: boolean;
+  undoneImportsCount?: number;
+  onOpenLibrary?: () => void;
+  onClose: () => void;
+  onNewBlank: () => void;
+  onMakeFromFolder: () => void;
+  onExample: (id: string) => void;
+  onEditMyFlow: (item: MyFlowItem) => void;
+  onReuseMyFlow: (item: MyFlowItem) => void;
+  initialFilter?: string | null;
+};
+
+/**
+ * Top screen of the Flow Hub: segment [예시 | 내 Flow N].
+ * Exported as a pure presentational view so unit/UI tests can verify both tabs, official filter hiding at N = 0,
+ * official badge/filter display when official items exist, merged draft ordering, and action wiring.
+ */
+export function FlowHubStart({
+  tab,
+  onTab,
+  catalog,
+  failed,
+  myFlows,
+  today,
+  readOnly,
+  canUseFlows,
+  undoneImportsCount = 0,
+  onOpenLibrary,
+  onClose,
+  onNewBlank,
+  onMakeFromFolder,
+  onExample,
+  onEditMyFlow,
+  onReuseMyFlow,
+  initialFilter = null,
+}: FlowHubStartProps) {
   const [query, setQuery] = useState('');
-  const [cat, setCat] = useState<string | null>(null);
-  const [browsing, setBrowsing] = useState(false);
+  const [filter, setFilter] = useState<string | null>(initialFilter);
   const [limit, setLimit] = useState(24);
-  const [allDrafts, setAllDrafts] = useState(false);
   const index = useMemo(() => (catalog ? indexCatalog(catalog) : null), [catalog]);
   const q = query.trim();
-  const showAll = browsing || !!q || !!cat;
-  const items = useMemo(() => {
-    if (!index || !catalog) return [];
-    if (q) return searchCatalog(index, q, cat);
-    if (!showAll) return featured(catalog);
-    return cat ? catalog.filter((x) => x.cat === cat) : catalog;
-  }, [index, catalog, q, cat, showAll]);
-  const shown = showAll && !q ? items.slice(0, limit) : items;
-  const titleOf = (d: PlanDraft) => d.text.split('\n')[0].replace(/^#\s+/, '').trim() || '제목 없는 계획';
-  const draftRows = allDrafts ? drafts : drafts.slice(0, 3);
+
+  const view = useMemo(
+    () => (catalog && index ? selectCatalogView(catalog, index, q, filter) : null),
+    [catalog, index, q, filter],
+  );
+
+  const regularShown = view ? (q ? view.regularItems : view.regularItems.slice(0, limit)) : [];
+  const officialOnly = filter === OFFICIAL_FILTER && !!view?.showOfficialFilter;
+
+  function renderExampleCard(x: CatalogItem) {
+    return (
+      <button
+        type="button"
+        key={x.id}
+        className={s.excard}
+        onClick={() => onExample(x.id)}
+        data-plan-example={x.id}
+        data-flow-official={x.official ? 'true' : undefined}
+      >
+        <div className={s.exTop}>
+          <b>{x.title}</b>
+          {x.official
+            ? <span className={s.offbadge} data-flow-official-badge="">공식</span>
+            : <span className={s.catbadge}>{x.cat}</span>}
+        </div>
+        {x.desc && <p className={s.exDesc}>{x.desc}</p>}
+        <div className={s.exSub}>
+          <span>{exampleMetaLine(x, today)}</span>
+          <span className={s.exGo}>열어 보기 ›</span>
+        </div>
+      </button>
+    );
+  }
+
   return <>
-    <header className={s.top}>
-      <button type="button" className={s.back} aria-label="닫기" onClick={onClose}>✕</button>
-      <h1>계획 만들기</h1>
+    <header className={s.top + ' ' + s.hubTop}>
+      <button type="button" className={s.hubBack} onClick={onClose} data-flow-hub-close="">‹ 폴더</button>
+      <h1 className={s.hubTitle}>Flow</h1>
+      <button type="button" className={s.hubAdd} onClick={onNewBlank} data-flow-hub-add="">+ 만들기</button>
     </header>
-    <main className={s.main} data-plan-start="">
-      <div className={s.wrap + ' ' + s.startWrap}>
-        <button type="button" className={s.primary} onClick={onNew} data-plan-new="">＋ 직접 만들기</button>
-        <div className={s.search}>
-          <label className={s.sr} htmlFor="plan-search">예시 찾기</label>
-          <input id="plan-search" type="search" value={query} placeholder="예시 찾기" autoComplete="off" enterKeyHint="search"
-            onFocus={() => setBrowsing(true)} onChange={(e) => { setQuery(e.target.value); setLimit(24); }} />
-          {q && <button type="button" className={s.clear} aria-label="찾는 말 지우기" onClick={() => setQuery('')}>✕</button>}
+    <div className={s.hubSeg} role="tablist" aria-label="Flow 보기" data-flow-hub-tabs="">
+      <button
+        type="button"
+        role="tab"
+        className={s.hubSegBtn}
+        aria-selected={tab === 'examples'}
+        data-flow-tab="examples"
+        onClick={() => onTab('examples')}
+      >
+        예시
+      </button>
+      <button
+        type="button"
+        role="tab"
+        className={s.hubSegBtn}
+        aria-selected={tab === 'mine'}
+        data-flow-tab="mine"
+        onClick={() => onTab('mine')}
+      >
+        내 Flow <em className={s.hubSegCount} data-flow-my-count={myFlows.length}>{myFlows.length}</em>
+      </button>
+    </div>
+
+    {tab === 'examples' ? (
+      <main className={s.main + ' ' + s.hubMain} data-plan-start="" data-flow-panel="examples">
+        <div className={s.wrap + ' ' + s.hubWrap}>
+          <div className={s.search}>
+            <label className={s.sr} htmlFor="plan-search">예시 찾기</label>
+            <input
+              id="plan-search"
+              type="search"
+              value={query}
+              placeholder="예시 찾기 (예: 여권, 걷기, 이사)"
+              autoComplete="off"
+              enterKeyHint="search"
+              onChange={(e) => { setQuery(e.target.value); setLimit(24); }}
+            />
+            {q && <button type="button" className={s.clear} aria-label="찾는 말 지우기" onClick={() => setQuery('')}>✕</button>}
+          </div>
+
+          <div className={s.chips} role="group" aria-label="분야" data-flow-chips="">
+            <button
+              type="button"
+              className={s.chip}
+              aria-pressed={!filter || (filter === OFFICIAL_FILTER && !view?.showOfficialFilter)}
+              onClick={() => { setFilter(null); setLimit(24); }}
+            >
+              전체
+            </button>
+            {view?.showOfficialFilter && (
+              <button
+                type="button"
+                className={s.chip + ' ' + s.chipOff}
+                aria-pressed={filter === OFFICIAL_FILTER}
+                data-flow-official-filter=""
+                onClick={() => { setFilter(OFFICIAL_FILTER); setLimit(24); }}
+              >
+                공식 {view.officialCount}
+              </button>
+            )}
+            {CATEGORIES.map((c) => (
+              <button
+                type="button"
+                key={c}
+                className={s.chip}
+                aria-pressed={filter === c}
+                onClick={() => { setFilter(c); setLimit(24); }}
+              >
+                {c}
+              </button>
+            ))}
+          </div>
+
+          {!catalog && (
+            <p className={s.empty}>
+              {failed ? '예시를 불러오지 못했어요. 직접 만들기는 쓸 수 있어요.' : '예시를 불러오는 중이에요.'}
+            </p>
+          )}
+
+          {view && view.totalMatches === 0 && (
+            <p className={s.empty}>
+              {q ? `‘${q}’에 맞는 예시가 없어요.` : '맞는 예시가 없어요.'}
+              {filter && <button type="button" className={s.link} onClick={() => setFilter(null)}>전체 예시에서 찾기</button>}
+            </p>
+          )}
+
+          {view && view.showOfficialFilter && view.officialSection.length > 0 && (
+            <section aria-label="공식 예시" data-flow-official-section="">
+              <div className={s.hubSec}>
+                <span>공식 예시</span>
+                <small>{q ? `${view.officialSection.length}개` : '출처 재확인한 것부터 · 최대 10개'}</small>
+              </div>
+              <div className={s.exList}>
+                {view.officialSection.map(renderExampleCard)}
+              </div>
+            </section>
+          )}
+
+          {view && !officialOnly && view.regularItems.length > 0 && (
+            <section aria-label="추천 예시" data-flow-regular-section="">
+              <div className={s.hubSec}>
+                <span>{q ? `찾은 예시 ${view.regularItems.length}개` : filter ? `${filter} 예시 ${view.regularItems.length}개` : '추천 예시'}</span>
+                {!q && !filter && <small>{CATEGORIES.length}개 분야 · {view.regularItems.length}개</small>}
+              </div>
+              <div className={s.exList}>
+                {regularShown.map(renderExampleCard)}
+              </div>
+              {!q && view.regularItems.length > regularShown.length && (
+                <button type="button" className={s.more} onClick={() => setLimit((n) => n + 24)}>
+                  예시 더 보기 ({regularShown.length}/{view.regularItems.length})
+                </button>
+              )}
+            </section>
+          )}
         </div>
-        {drafts.length > 0 && !q && <section className={s.drafts} aria-label="쓰던 계획">
-          <h2 className={s.sectionTitle}>쓰던 계획</h2>
-          {draftRows.map((d) => <button type="button" key={d.id} className={s.draft} onClick={() => onDraft(d.id)} data-plan-draft={d.id}>
-            <span>{titleOf(d)}</span><small>{timeAgo(d.updatedAt, now)}</small><span className={s.chev} aria-hidden="true">›</span></button>)}
-          {drafts.length > 3 && !allDrafts && <button type="button" className={s.link} onClick={() => setAllDrafts(true)}>쓰던 계획 {drafts.length}개 모두 보기</button>}
-        </section>}
-        {showAll && <div className={s.chips} role="group" aria-label="분야">
-          <button type="button" className={s.chip} aria-pressed={!cat} onClick={() => { setCat(null); setLimit(24); }}>전체</button>
-          {CATEGORIES.map((c) => <button type="button" key={c} className={s.chip} aria-pressed={cat === c} onClick={() => { setCat(c); setLimit(24); }}>{c}</button>)}
-        </div>}
-        <h2 className={s.sectionTitle}>{q ? '찾은 예시 ' + items.length + '개' : showAll ? (cat ?? '전체') + ' 예시 ' + items.length + '개' : '이렇게 시작해 보세요'}</h2>
-        {!catalog && <p className={s.empty}>{failed ? '예시를 불러오지 못했어요. 직접 만들기는 쓸 수 있어요.' : '예시를 불러오는 중이에요.'}</p>}
-        {catalog && !items.length && <p className={s.empty}>‘{q}’에 맞는 예시가 없어요.
-          {cat && <button type="button" className={s.link} onClick={() => setCat(null)}>전체 예시에서 찾기</button>}</p>}
-        <div className={s.cards}>
-          {shown.map((x) => <button type="button" key={x.id} className={s.card} onClick={() => onExample(x.id)} data-plan-example={x.id}>
-            <CategoryCover cat={x.cat} compact />
-            {showAll && <span className={s.cardCat}>{x.cat}</span>}<span className={s.cardTitle}>{x.title}</span>
-            <span className={s.cardSub}>{cardLineOf(x, today)}</span></button>)}
+      </main>
+    ) : (
+      <main className={s.main + ' ' + s.hubMain} data-flow-panel="mine">
+        <div className={s.wrap + ' ' + s.hubWrap}>
+          <div className={s.hubSec}><span>새로 만들기</span></div>
+          <div className={s.make2}>
+            <button
+              type="button"
+              className={s.makebtn + ' ' + s.makebtnPri}
+              data-plan-new=""
+              data-flow-make-blank=""
+              onClick={onNewBlank}
+            >
+              <b>+ 빈 계획에서 만들기</b>
+              <small>처음부터 직접 쓰거나 글로 적기</small>
+            </button>
+            <button
+              type="button"
+              className={s.makebtn}
+              disabled={readOnly || !canUseFlows}
+              data-flow-make-folder=""
+              onClick={onMakeFromFolder}
+            >
+              <b>내 폴더에서 만들기</b>
+              <small>이미 쌓은 할 일을 Flow로 뽑기</small>
+            </button>
+          </div>
+
+          <div className={s.hubSec}>
+            <span>내가 만든 Flow</span>
+            <small>최근 고친 순</small>
+          </div>
+
+          {myFlows.length === 0 ? (
+            <p className={s.empty} data-flow-my-empty="">
+              아직 만든 Flow가 없어요. 위에서 새 Flow를 만들어 보세요.
+            </p>
+          ) : (
+            <div className={s.myList} data-flow-my-list="">
+              {myFlows.map((item) => {
+                const editDisabled = item.kind === 'server' && (readOnly || !canUseFlows);
+                const reuseDisabled = readOnly || !canUseFlows || item.stepCount === 0;
+                return (
+                  <article
+                    key={item.key}
+                    className={s.mycard}
+                    data-flow-my-item={item.key}
+                    data-flow-my-kind={item.kind}
+                    data-plan-draft={item.kind === 'plan' ? item.id : undefined}
+                  >
+                    <button
+                      type="button"
+                      className={s.myHead}
+                      disabled={editDisabled}
+                      onClick={() => onEditMyFlow(item)}
+                    >
+                      <div className={s.myRow1}>
+                        <b>{item.title}</b>
+                        <span className={s.chev} aria-hidden="true">›</span>
+                      </div>
+                      <div className={s.myMeta}>{item.metaLine}</div>
+                    </button>
+                    <div className={s.myActs}>
+                      <button
+                        type="button"
+                        className={s.myActPri}
+                        disabled={editDisabled}
+                        data-flow-my-edit={item.key}
+                        onClick={() => onEditMyFlow(item)}
+                      >
+                        고치기
+                      </button>
+                      <button
+                        type="button"
+                        className={s.myAct}
+                        disabled={reuseDisabled}
+                        data-flow-my-reuse={item.key}
+                        onClick={() => onReuseMyFlow(item)}
+                      >
+                        새 폴더로 쓰기
+                      </button>
+                    </div>
+                  </article>
+                );
+              })}
+            </div>
+          )}
+
+          {undoneImportsCount > 0 && !readOnly && onOpenLibrary && (
+            <button type="button" className={s.undoneLink} onClick={onOpenLibrary}>
+              가져오기 취소한 Flow {undoneImportsCount}개 보기 ›
+            </button>
+          )}
         </div>
-        {catalog && !showAll && <button type="button" className={s.more} onClick={() => setBrowsing(true)}>분야별로 예시 더 찾기</button>}
-        {showAll && !q && items.length > shown.length && <button type="button" className={s.more} onClick={() => setLimit((n) => n + 24)}>
-          예시 더 보기 ({shown.length}/{items.length})</button>}
-      </div>
-    </main>
+      </main>
+    )}
   </>;
+}
+
+/** Folder picker sheet for "내 폴더에서 만들기". */
+export function FlowFolderPickerSheet({
+  folders,
+  ownedFlows,
+  onSelect,
+  onClose,
+}: {
+  folders: readonly TuFolder[];
+  ownedFlows: readonly OwnedFlow[];
+  onSelect: (folder: TuFolder) => void;
+  onClose: () => void;
+}) {
+  const live = folders.filter((f) => !f.deleted_at);
+  const draftFolderIds = new Set(ownedFlows.filter((f) => !f.archived && !!f.draft).map((f) => f.folderId));
+  return (
+    <Sheet title="내 폴더에서 만들기" onClose={onClose}>
+      <div className={s.sheetBody} data-flow-folder-picker="">
+        <p className={s.sub}>어느 폴더의 할 일을 Flow로 뽑을까요?</p>
+        {live.length === 0 ? (
+          <p className={s.empty}>아직 폴더가 없어요. 폴더 탭에서 새 폴더를 먼저 만들어 주세요.</p>
+        ) : (
+          <div className={s.folderPickList}>
+            {live.map((folder) => (
+              <button
+                type="button"
+                key={folder.id}
+                className={s.folderPickRow}
+                data-flow-pick-folder={folder.id}
+                onClick={() => onSelect(folder)}
+              >
+                <b>{folder.title}</b>
+                {draftFolderIds.has(folder.id) && <span className={s.folderPickTag}>초안 있음</span>}
+              </button>
+            ))}
+          </div>
+        )}
+      </div>
+    </Sheet>
+  );
 }

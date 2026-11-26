@@ -292,8 +292,10 @@ export function FolderJourneyFlowSheet({
   today,
   openFolder,
   close,
+  backLabel,
+  folderDeleted = false,
 }: {
-  folder: TuFolder;
+  folder: Pick<TuFolder, 'id' | 'title'>;
   owned?: OwnedFlow;
   store: TuStore;
   flows: FlowAccess;
@@ -303,6 +305,8 @@ export function FolderJourneyFlowSheet({
   today: string;
   openFolder: (id: string) => void;
   close: () => void;
+  backLabel?: string;
+  folderDeleted?: boolean;
 }) {
   const buildFolderDraft = useCallback(
     () => folderDraft(
@@ -444,7 +448,7 @@ export function FolderJourneyFlowSheet({
           onKeyDown={e => { if (e.key === 'Escape' && !busy && !reusing) close(); }}
         >
           <div className={s.flowBar}>
-            <button type="button" disabled={busy} onClick={close}>‹ {folder.title}</button>
+            <button type="button" disabled={busy} onClick={close}>‹ {backLabel ?? folder.title}</button>
             <span className={s.spacer} />
             <button type="button" disabled={busy} onClick={close}>닫기</button>
           </div>
@@ -478,7 +482,7 @@ export function FolderJourneyFlowSheet({
               )}
             </div>
 
-            {owned?.draft && !confirmRefill && (
+            {!folderDeleted && owned?.draft && !confirmRefill && (
               <button
                 type="button"
                 className={s.refill}

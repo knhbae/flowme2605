@@ -20,9 +20,9 @@ import { periodRangeLabel } from '../../../../lib/flow/task-unit/compute/today-v
 import { todayPeriodLabel, type PeriodUnit } from '../../../../lib/flow/task-unit/compute/workspace';
 import { usePreview, v4Part } from '../today/preview-context';
 import v4 from '../today/TuTodayV4.module.css';
-// 계획 만들기 (preview accounts only): its code loads only when a preview account opens the folder list. It gets the
-// store and FlowAccess from here and imports nothing the first load already has, so other accounts load the same files.
-const PlanEntry = lazy(() => import('../authoring/PlanEntry').then((m) => ({ default: m.PlanEntry })));
+// Flow 한곳 정리 1단계 (preview accounts only): the Flow hub screen and its 99 examples load only when opened,
+// so non-preview accounts load the exact same files and preview folder list stays fast.
+const FlowHub = lazy(() => import('../authoring/PlanAuthoring'));
 // 정리 v1 & 여정판 1단계 (preview accounts only): loaded lazily inside the shared v4-parts chunk.
 const OrganizeMode = v4Part('OrganizeMode', <div aria-busy="true" />);
 const FolderViewSheet = v4Part('FolderViewSheet', <div className={styles.overlay} aria-busy="true" />);
@@ -318,6 +318,7 @@ export function FoldersView(props:Props) {
   const newAsked=useRef(newFolder);
   useEffect(()=>{if(newFolder!==newAsked.current){newAsked.current=newFolder;setForm('new');}},[newFolder]);
   const [viewSheet,setViewSheet]=useState(false),[organizing,setOrganizing]=useState(false);
+  const [flowHubOpen,setFlowHubOpen]=useState(false),[draftTick,setDraftTick]=useState(0);
   const viewAsked=useRef(folderView);
   useEffect(()=>{if(folderView!==viewAsked.current){viewAsked.current=folderView;setViewSheet(true);}},[folderView]);
   function card({item,endName,summary}:typeof list[number]) {
@@ -336,11 +337,9 @@ export function FoldersView(props:Props) {
   return <div className={styles.foldersLayout} data-detail={!!folder}>
     <section className={styles.folderList} aria-label="폴더 목록" data-tu-pane="">
       {preview && organizing?<OrganizeMode store={store} folders={folders} tasks={tasks} published={publishedFolders} close={()=>setOrganizing(false)}/>:
-      preview?<FolderJourneyList store={store} folders={folders} tasks={tasks} today={day} imports={imports} selected={selected} sort={sort}
-        completed={completed} setCompleted={setCompleted} open={open}
-        planEntry={<Suspense fallback={null}><PlanEntry store={store} today={day} flows={flows}/></Suspense>}
-        libraryLabel={flows&&!store.readOnly?libraryLabel:null}
-        openLibrary={flows?.openLibrary}/>:<>
+      preview?<FolderJourneyList store={store} folders={folders} tasks={tasks} today={day} imports={imports} ownedFlows={owned} selected={selected} sort={sort}
+        completed={completed} setCompleted={setCompleted} open={open} draftTick={draftTick}
+        onOpenFlowHub={()=>setFlowHubOpen(true)}/>:<>
       {!wide&&<button type="button" aria-label="찾기" onClick={props.search}><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg></button>}
       {flows&&!store.readOnly&&libraryLabel&&<button onClick={flows.openLibrary}>{libraryLabel}</button>}
       <div className={styles.tools}><h2>내 폴더</h2><button type="button" disabled={store.readOnly} onClick={()=>setForm('new')}>＋ 새 폴더</button>
@@ -361,5 +360,11 @@ export function FoldersView(props:Props) {
       if(await removeFolder(folder.id,withTasks) && currentFolder.current===folder.id)open(null);
     }}/>}
     {form && <FolderForm store={store} folder={form==='edit'?folder:undefined} open={open} close={()=>setForm(null)}/>}
+    {preview && flowHubOpen && <Suspense fallback={null}>
+      <FlowHub store={store} today={day} flows={flows} folders={folders} tasks={tasks}
+        onOpenFolder={id=>open(id)}
+        onDraftsChange={()=>setDraftTick(n=>n+1)}
+        onClose={()=>{setFlowHubOpen(false);setDraftTick(n=>n+1);}}/>
+    </Suspense>}
   </div>;
 }
