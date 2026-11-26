@@ -12,6 +12,7 @@
   --flowme-bg: var(--v4-bg); --flowme-surface: var(--v4-bg); --flowme-text: var(--v4-ink); --flowme-text-secondary: var(--v4-ink2);
   --flowme-text-tertiary: var(--v4-ink3); --flowme-border: var(--v4-line); --flowme-action: var(--v4-acc); --flowme-soft: var(--v4-accbg);
   --flowme-panel: var(--v4-bg); --flowme-subtle: var(--v4-field);
+  --flowme-focus: var(--v4-acc); --flowme-focus-outline: 1.5px solid var(--v4-acc);
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
@@ -25,8 +26,18 @@
   }
 }
 .root :global([data-tu-workspace]) { word-break: keep-all; }
-.root button:focus-visible { outline: 2px solid var(--v4-acc); outline-offset: -2px; }
-.root button { -webkit-tap-highlight-color: transparent; }
+.root button:focus-visible,
+.root a[href]:focus-visible,
+.root select:focus-visible,
+.root summary:focus-visible,
+.root :global([tabindex]:not([tabindex='-1'])):focus-visible { outline: 1.5px solid var(--v4-acc) !important; outline-offset: -1.5px !important; }
+.root button,
+.root input,
+.root textarea,
+.root :global([data-tu-line]),
+.root :global([data-v4-repeat-row]) { -webkit-tap-highlight-color: transparent; }
+.root textarea,
+.root input { caret-color: var(--v4-acc); }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
 /* ---------- top (V10-1 full, V10-2 compact while scrolled) ---------- */
@@ -121,10 +132,13 @@
 .section :global([data-tu-line]:has(textarea[data-tu-blank="true"]) button[aria-label="끝냄"] span::after) { content: "+"; }
 .section :global([data-tu-line]:has(textarea[data-tu-blank="true"]) [data-tu-handle]) { visibility: hidden; }
 .section :global(textarea[data-tu-blank="true"]) { color: var(--v4-ink); }
-/* The line being written gets a faint fill instead of a box or underline. */
-.section :global([data-tu-line] textarea:focus-visible) { outline: none !important; }
-.section :global([data-tu-line]:focus-within) > div:first-child { background: var(--v4-tint); border-radius: 10px; }
-.section :global([data-tu-line]:focus-within:has(textarea[data-tu-blank="true"]) button[aria-label="끝냄"] span) { color: var(--v4-acc); }
+/* The line being written gets the app-colour caret and a faint fill instead of the browser's blue outline (today, folders, detail). */
+.root :global([data-tu-line] textarea:focus),
+.root :global([data-tu-line] textarea:focus-visible) { outline: none !important; outline-offset: 0 !important; }
+.root :global([data-tu-line]:focus-within) > div:first-child { background: var(--v4-tint); border-radius: 10px; }
+.root[data-v4-kb-focus] :global([data-tu-line]:has(textarea[data-tu-title]:focus-visible)) > div:first-child { box-shadow: inset 0 0 0 1.5px var(--v4-acc); }
+.root[data-v4-kb-focus] :global([data-tu-line] textarea[aria-label="메모"]:focus-visible) { box-shadow: inset 0 0 0 1.5px var(--v4-acc); border-radius: 6px; }
+.root :global([data-tu-line]:focus-within:has(textarea[data-tu-blank="true"]) button[aria-label="끝냄"] span) { color: var(--v4-acc); }
 /* folder block: the shared container spec, folder icon in the circle column */
 .section :global(section[data-tu-folder]) { margin: 6px var(--v4-box-m) 8px; padding: 2px 6px 6px 0; border: 0; border-radius: var(--v4-box-r); background: var(--v4-tint); }
 .section :global(section[data-tu-folder] [data-tu-place]) > div { padding-inline: 0 2px; }
@@ -444,14 +458,19 @@
 .dtg[aria-checked="true"] > i { left: 21px; }
 .dmemo { padding: 0 10px 8px; }
 .dmemo :global(textarea) { width: 100%; margin: 0; padding: 10px 12px; border: 0; border-radius: 10px; background: var(--v4-bg); color: var(--v4-ink); font-size: 15px; line-height: 1.55; }
+.root .dmemo :global(textarea:focus),
+.root .dmemo :global(textarea:focus-visible) { outline: none !important; outline-offset: 0 !important; background: var(--v4-tint); }
+.root[data-v4-kb-focus] .dmemo :global(textarea:focus-visible) { box-shadow: inset 0 0 0 1.5px var(--v4-acc); }
 .dsub { padding: 0 0 4px; }
 .dnone, .derr { padding: 16px; font-size: 14px; color: var(--v4-ink2); }
 .duncheck { justify-content: space-between; }
 .duncheckBtn { flex: none; min-height: 36px; padding: 6px 12px; border-radius: 10px; background: var(--v4-bg); color: var(--v4-accd); font-size: 13.5px; font-weight: 700; white-space: nowrap; }
 .root .duncheck:disabled .duncheckBtn, .root .duncheckBtn:disabled { opacity: .45; cursor: default; }
 .dscope { flex: none; display: inline-flex; align-items: center; height: 22px; padding: 0 7px; border-radius: 7px; background: var(--v4-accbg); color: var(--v4-accd); font-size: 11.5px; font-weight: 700; white-space: nowrap; }
-.dtitleInput { flex: 1; min-width: 0; min-height: 44px; border: 0; background: transparent; color: var(--v4-ink); font: inherit; font-size: 17px; font-weight: 700; }
-.dtitleInput:focus { outline: none; }
+.dtitleInput { flex: 1; min-width: 0; min-height: 44px; border: 0; border-radius: 8px; background: transparent; color: var(--v4-ink); font: inherit; font-size: 17px; font-weight: 700; }
+.root .dtitleInput:focus,
+.root .dtitleInput:focus-visible { outline: none !important; outline-offset: 0 !important; background: var(--v4-tint); }
+.root[data-v4-kb-focus] .dtitleInput:focus-visible { box-shadow: inset 0 0 0 1.5px var(--v4-acc); }
 .dgoal { padding: 2px 10px 10px; }
 .drowDisabled { opacity: .65; cursor: default; }
 .dangerRow { display: flex; gap: 8px; margin: 12px 6px 0; }
@@ -476,6 +495,9 @@
 /* 장소 · 비용 · 준비물 · 걸리는 시간 (own_values) */
 .root .dedit { cursor: text; }
 .dedit input { flex: 1; min-width: 0; min-height: 36px; padding: 0 10px; border: 0; border-radius: 9px; background: var(--v4-bg); color: var(--v4-ink); font: inherit; font-size: 15px; }
+.root .dedit input:focus,
+.root .dedit input:focus-visible { outline: none !important; outline-offset: 0 !important; }
+.root[data-v4-kb-focus] .dedit input:focus-visible { box-shadow: inset 0 0 0 1.5px var(--v4-acc); }
 .addf { display: flex; flex-wrap: wrap; gap: 8px; padding: 12px 6px 0; }
 .root .addf > button { min-height: 36px; padding: 0 14px; border-radius: 18px; background: var(--v4-field); color: var(--v4-accd); font-size: 14px; font-weight: 600; }
 
@@ -796,11 +818,11 @@
 .root .navHint + .meta { margin-inline-start: 6px; }
 .root .empRow .navHint { display: none; }
 .root .navRow:focus,
-.root .navRow:focus-visible,
 .root .dh > button[data-v4-nav-stop]:focus,
+.root .gl > button[data-v4-nav-stop]:focus { background: var(--v4-tint); border-radius: 10px; outline: none !important; }
+.root .navRow:focus-visible,
 .root .dh > button[data-v4-nav-stop]:focus-visible,
-.root .gl > button[data-v4-nav-stop]:focus,
-.root .gl > button[data-v4-nav-stop]:focus-visible { background: var(--v4-tint); border-radius: 10px; outline: none; }
+.root .gl > button[data-v4-nav-stop]:focus-visible { background: var(--v4-tint); border-radius: 10px; outline: 1.5px solid var(--v4-acc) !important; outline-offset: -1.5px !important; }
 .root .navRow:focus .navHint,
 .root .navRow:focus-visible .navHint,
 .root .dh > button[data-v4-nav-stop]:focus .navHint,

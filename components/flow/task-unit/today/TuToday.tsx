@@ -476,6 +476,22 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     };
     window.addEventListener('keydown',key);return()=>window.removeEventListener('keydown',key);
   },[store,wide]);
+  // Preview focus modality: keyboard navigation (Tab / ↑↓) marks the preview root so task lines show a thin 1.5px
+  // app-colour inset only for keyboard focus, while pointer taps/clicks keep only the caret and faint --v4-tint fill.
+  useEffect(()=>{
+    if(!preview)return;
+    const host=app.current?.closest<HTMLElement>('[data-tu-preview="today-v4"]');
+    if(!host)return;
+    const onKey=(event:KeyboardEvent)=>{
+      if(event.isComposing || event.keyCode===229)return;
+      const inText=event.target instanceof HTMLTextAreaElement || event.target instanceof HTMLInputElement;
+      if(event.key==='Tab' || event.key==='ArrowUp' || event.key==='ArrowDown' || (!inText && (event.key==='ArrowLeft' || event.key==='ArrowRight')))
+        host.setAttribute('data-v4-kb-focus','');
+    };
+    const onPointer=()=>{host.removeAttribute('data-v4-kb-focus');};
+    window.addEventListener('keydown',onKey,true);window.addEventListener('pointerdown',onPointer,true);
+    return()=>{window.removeEventListener('keydown',onKey,true);window.removeEventListener('pointerdown',onPointer,true);host.removeAttribute('data-v4-kb-focus');};
+  },[preview]);
   useLayoutEffect(()=>{
     if(!settings && !saveOpen && !conflict)return;
     const sheet=app.current?.querySelector<HTMLElement>('[role="dialog"]');

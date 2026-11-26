@@ -150,7 +150,10 @@
 .quickAdd input {
   flex: 1; min-width: 0; min-height: 44px; padding: 0 12px; border-radius: 10px;
   border: 1.5px solid var(--v4-acc); background: var(--v4-bg); color: var(--v4-ink); font: inherit; font-size: 0.9375rem;
+  caret-color: var(--v4-acc); -webkit-tap-highlight-color: transparent;
 }
+.quickAdd input:focus,
+.quickAdd input:focus-visible { outline: none !important; outline-offset: 0 !important; }
 .quickAdd button {
   min-height: 44px; padding: 0 14px; border-radius: 10px; font-weight: 700; font-size: 0.875rem;
   background: var(--v4-acc); color: var(--v4-onacc); border: 0; cursor: pointer; flex: none;

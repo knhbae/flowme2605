@@ -505,3 +505,62 @@ test('3. r2 P2: 실행 중 타이머 메타가 오늘 목록(DayBlock)과 반복
   t.mock.timers.tick(5000);
   assert.equal(occLive.renderCount(), beforeUnmount, 'interval cleaned up on unmount');
 });
+
+test('4. 미리보기 포커스 강조: 클릭/탭 시 파란 테두리·탭 강조 제거 + 앱 색 커서·옅은 줄 배경, 키보드(:focus-visible) 1.5px 앱 색, 비미리보기 무변경', () => {
+  const v4Css = fs.readFileSync(path.join(__dirname, 'TuTodayV4.module.css'), 'utf8').replace(/\r\n/g, '\n');
+  const repCss = fs.readFileSync(path.join(__dirname, '../repeat/RepeatEdit.module.css'), 'utf8').replace(/\r\n/g, '\n');
+  const lineCss = fs.readFileSync(path.join(__dirname, '../line/TuLine.module.css'), 'utf8').replace(/\r\n/g, '\n');
+  const tuTodaySrc = fs.readFileSync(path.join(__dirname, 'TuToday.tsx'), 'utf8').replace(/\r\n/g, '\n');
+
+  const rule = (css: string, marker: string) => {
+    const idx = css.indexOf(marker);
+    assert.ok(idx >= 0, 'missing CSS marker: ' + marker);
+    return css.slice(idx, css.indexOf('}', idx) + 1);
+  };
+
+  // 1. Preview root overrides global blue focus tokens and disables Android tap highlight on task lines & inputs.
+  const rootRule = rule(v4Css, '.root {');
+  assert.match(rootRule, /--flowme-focus:\s*var\(--v4-acc\)/);
+  assert.match(rootRule, /--flowme-focus-outline:\s*1\.5px solid var\(--v4-acc\)/);
+  const tapRule = rule(v4Css, '.root button,\n.root input,');
+  assert.match(tapRule, /:global\(\[data-tu-line\]\)/);
+  assert.match(tapRule, /:global\(\[data-v4-repeat-row\]\)/);
+  assert.match(tapRule, /-webkit-tap-highlight-color:\s*transparent/);
+  const caretRule = rule(v4Css, '.root textarea,\n.root input {');
+  assert.match(caretRule, /caret-color:\s*var\(--v4-acc\)/);
+
+  // 2. Task lines across today, folder lists, and detail views (.root scope, not only .section):
+  //    no blue focus outline on click/tap, faint --v4-tint row fill while writing.
+  const lineFocusRule = rule(v4Css, '.root :global([data-tu-line] textarea:focus),');
+  assert.match(lineFocusRule, /:global\(\[data-tu-line\] textarea:focus-visible\)/);
+  assert.match(lineFocusRule, /outline:\s*none\s*!important/);
+  const lineFillRule = rule(v4Css, '.root :global([data-tu-line]:focus-within) > div:first-child {');
+  assert.match(lineFillRule, /background:\s*var\(--v4-tint\)/);
+
+  // Detail & repeat text fields also suppress global blue :focus-visible outline and keep app-colour caret.
+  assert.match(rule(v4Css, '.root .dmemo :global(textarea:focus),'), /outline:\s*none\s*!important/);
+  assert.match(rule(v4Css, '.root .dtitleInput:focus,'), /outline:\s*none\s*!important/);
+  assert.match(rule(v4Css, '.root .dedit input:focus,'), /outline:\s*none\s*!important/);
+  assert.match(rule(repCss, '.titleInput {'), /caret-color:\s*var\(--v4-acc\)/);
+  assert.match(rule(repCss, '.titleInput {'), /-webkit-tap-highlight-color:\s*transparent/);
+  assert.match(rule(repCss, '.titleInput:focus,'), /outline:\s*none\s*!important/);
+  assert.match(rule(repCss, '.memoInput:focus,'), /outline:\s*none\s*!important/);
+
+  // 3. Keyboard focus only (:focus-visible, including ↑↓ stops and keyboard-focused task lines):
+  //    thin 1.5px --v4-acc outline/inset without changing row height.
+  const btnKbRule = rule(v4Css, '.root button:focus-visible,');
+  assert.match(btnKbRule, /outline:\s*1\.5px solid var\(--v4-acc\)\s*!important/);
+  assert.match(btnKbRule, /outline-offset:\s*-1\.5px\s*!important/);
+  const navFocusRule = rule(v4Css, '.root .navRow:focus,');
+  assert.match(navFocusRule, /outline:\s*none\s*!important/);
+  const navKbRule = rule(v4Css, '.root .navRow:focus-visible,');
+  assert.match(navKbRule, /outline:\s*1\.5px solid var\(--v4-acc\)\s*!important/);
+  assert.match(navKbRule, /outline-offset:\s*-1\.5px\s*!important/);
+  const kbLineRule = rule(v4Css, '.root[data-v4-kb-focus] :global([data-tu-line]:has(textarea[data-tu-title]:focus-visible)) > div:first-child {');
+  assert.match(kbLineRule, /box-shadow:\s*inset 0 0 0 1\.5px var\(--v4-acc\)/);
+  assert.match(rule(repCss, ':global([data-tu-preview="today-v4"][data-v4-kb-focus]) .rowEditing {'), /box-shadow:\s*inset 0 0 0 1\.5px var\(--v4-acc\)/);
+
+  // 4. Non-preview path stays untouched (modality listener is preview-gated; TuLine.module.css unchanged).
+  assert.ok(tuTodaySrc.includes("if(!preview)return;\n    const host=app.current?.closest<HTMLElement>('[data-tu-preview=\"today-v4\"]');"), 'keyboard focus modality effect is preview-only');
+  assert.ok(!lineCss.includes('--v4-acc') && !lineCss.includes('--v4-tint'), 'non-preview TuLine.module.css stays unchanged');
+});
