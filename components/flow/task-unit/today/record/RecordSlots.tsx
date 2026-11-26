@@ -28,21 +28,21 @@ const viewOf = (store: TuStore, task: TuTask) => taskView(task, store.getDayReco
 
 
 /** Writes one change to a task, then the notice with 되돌리기. */
-function writeTask(store: TuStore, id: string, change: RecordChange, notice?: string, onDay?: string) {
+function writeTask(store: TuStore, id: string, change: RecordChange, notice?: string, onDay?: string): Promise<void> {
   const task = store.getTask(id);
-  if (!task || store.readOnly) return;
+  if (!task || store.readOnly) return Promise.resolve();
   const view = viewOf(store, task), day = onDay ?? localToday();
   const ops: TuOp[] = view.mode === 'pct' ? taskPercentOps(task, view, projected(view, change), day, change.kind === 'set' ? change.base : undefined)
     : [taskRecordOp(task, task.seq, day, view, change)].filter((op): op is TuOp => !!op);
-  if (!ops.length) return;
-  void store.commitOps(ops).then(() => { if (notice) snack({ text: notice, undo: 'last' }); }, () => snack({ text: '저장하지 못했어요. 다시 해 주세요.' }));
+  if (!ops.length) return Promise.resolve();
+  return store.commitOps(ops).then(() => { if (notice) snack({ text: notice, undo: { firstOpId: ops[0].opId } }); }, () => snack({ text: '저장하지 못했어요. 다시 해 주세요.' }));
 }
 /** The ring (and the ⋯ menu's 끝냄): a goal fills to the goal and ends, an ended one reopens with its number. */
-export function ringTask(store: TuStore, id: string) {
+export function ringTask(store: TuStore, id: string): Promise<void> {
   const task = store.getTask(id);
-  if (!task) return;
+  if (!task) return Promise.resolve();
   const result = ringResult(viewOf(store, task));
-  writeTask(store, id, { kind: 'set', result }, result.notice ?? (result.done ? '끝냈어요' : '완료를 풀었어요'));
+  return writeTask(store, id, { kind: 'set', result }, result.notice ?? (result.done ? '끝냈어요' : '완료를 풀었어요'));
 }
 /** What a tap on +1 says: "+1잔 · 4/8잔", or the goal met. */
 const plusNotice = (view: RecordView) => {
@@ -151,7 +151,8 @@ function LineSuggest({ store, task, onDone }: LineSlot & { task: TuTask }) {
     onDone?.();
     const now = store.getTask(task.id);
     if (!now) return;
-    void store.commitOps([taskGoalOp(now, goal!)]).then(() => snack({ text: goal!.target + goal!.unit + '을 목표로 했어요', undo: 'last' }), () => {});
+    const op = taskGoalOp(now, goal!);
+    void store.commitOps([op]).then(() => snack({ text: goal!.target + goal!.unit + '을 목표로 했어요', undo: { firstOpId: op.opId } }), () => {});
   }} /></span>;
 }
 
@@ -184,7 +185,8 @@ export function RecordDetail({ store, id, rowClass, labelClass }: { store: TuSto
     if (mode === 'goal' && !goal) { setDraft('goal'); return; } // wait for a number and a unit
     setDraft(null);
     if (mode === view.mode && JSON.stringify(goal) === JSON.stringify(mode === 'pct' ? { target: 100, unit: '%' } : view.goal)) return;
-    void store.commitOps([taskGoalOp(now, goal), ...checkOps(now, mode)]).then(() => snack({ text: mode === 'check' ? '체크로 바꿨어요' : mode === 'pct' ? '진행률로 바꿨어요' : '목표를 ' + goal!.target + goal!.unit + '로 했어요', undo: 'last' }), () => {});
+    const ops = [taskGoalOp(now, goal), ...checkOps(now, mode)];
+    void store.commitOps(ops).then(() => snack({ text: mode === 'check' ? '체크로 바꿨어요' : mode === 'pct' ? '진행률로 바꿨어요' : '목표를 ' + goal!.target + goal!.unit + '로 했어요', undo: { firstOpId: ops[0].opId } }), () => {});
   };
   return <>
     <div className={rowClass}><span className={labelClass}>기록</span></div>
@@ -223,7 +225,7 @@ export function OccurrenceRecord({ part, store, repeat, day, occurrence, unit, d
   const write = (change: RecordChange, notice?: string) => {
     const op = store.readOnly ? null : occurrenceRecordOp(repeat, occurrence, day, view, change, localToday());
     if (op) void store.commitOps([op])
-      .then(() => { if (notice) snack({ text: notice, undo: 'last' }); }, () => snack({ text: '저장하지 못했어요. 다시 해 주세요.' }));
+      .then(() => { if (notice) snack({ text: notice, undo: { firstOpId: op.opId } }); }, () => snack({ text: '저장하지 못했어요. 다시 해 주세요.' }));
   };
   if (view.mode === 'check') return null;
   const close = () => setOpened(null);

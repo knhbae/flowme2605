@@ -21,6 +21,7 @@ const { DayBlock } = req('./DayBlock') as typeof import('./DayBlock');
 const { PreviewContext } = req('./preview-context') as typeof import('./preview-context');
 const { RecordSlot, OccurrenceRecord } = req('./record/RecordSlots') as typeof import('./record/RecordSlots');
 const { RecordRing } = req('./record/RecordParts') as typeof import('./record/RecordParts');
+const { RecordMeta } = req('./RecordMeta') as typeof import('./RecordMeta');
 const { RepeatRowV4 } = req('../repeat/RepeatRowV4') as typeof import('../repeat/RepeatRowV4');
 
 const TODAY = '2026-11-26';
@@ -36,7 +37,9 @@ const mkTask = (id: string, title: string, over: Partial<TuTask> = {}): TuTask =
 
 const mkRec = (task_id: string, day: string, over: Partial<TuDayRecord> = {}): TuDayRecord => ({
   task_id, day, percent: null, amount: null, started_at: null, done_kind: null, moved_to: null,
-  deleted_at: null, seq: 1, created_at: day + 'T00:00:00Z', updated_at: day + 'T00:00:00Z',
+  moved_unit: null, late_days: null, memo: null, do_time: null, done_subtask_ids: null, source: 'user',
+  ext: {}, at_ms: null, device_id: null, deleted_at: null, seq: 1,
+  created_at: day + 'T00:00:00Z', updated_at: day + 'T00:00:00Z',
   ...over,
 });
 
@@ -89,6 +92,7 @@ function renderTree<P>(Comp: (props: P) => React.ReactNode, props: P): React.Rea
   }).__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
   const prev = internals?.H;
   const dispatcher = {
+    useId: () => 'test-id',
     useState: (init: unknown) => [typeof init === 'function' ? (init as () => unknown)() : init, () => {}],
     useReducer: (_r: unknown, init: unknown) => [init, () => {}],
     useMemo: (fn: () => unknown) => fn(),
@@ -310,4 +314,193 @@ test('2. 시간 위치(미리보기): 제목 위 작은 회색 라벨, 제목 �
   // PC time grid blocks stay untouched (never use data-v4-time-above)
   const pcSrc = fs.readFileSync(path.join(__dirname, 'PcTimePanel.tsx'), 'utf8');
   assert.ok(!pcSrc.includes('data-v4-time-above'));
+});
+
+/** Minimal stateful hook harness (useState + useEffect) to test live leaf-component ticking and cleanup. */
+function mountLeaf<P>(Comp: (props: P) => React.ReactNode, initialProps: P) {
+  const internals = (React as unknown as {
+    __CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE?: { H?: unknown };
+  }).__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
+  let props = initialProps;
+  let mounted = true;
+  let renders = 0;
+  let tree: React.ReactNode = null;
+  const states: unknown[] = [];
+  const effects: Array<{ deps?: readonly unknown[]; cleanup?: () => void }> = [];
+
+  const render = () => {
+    if (!mounted) return;
+    renders++;
+    let sIdx = 0;
+    let eIdx = 0;
+    const pending: Array<{ index: number; fn: () => void | (() => void); deps?: readonly unknown[] }> = [];
+    const prev = internals?.H;
+    const dispatcher = {
+      useState: (init: unknown) => {
+        const i = sIdx++;
+        if (i >= states.length) states.push(typeof init === 'function' ? (init as () => unknown)() : init);
+        const setState = (next: unknown) => {
+          if (!mounted) return;
+          const prevVal = states[i];
+          const val = typeof next === 'function' ? (next as (v: unknown) => unknown)(prevVal) : next;
+          if (!Object.is(prevVal, val)) {
+            states[i] = val;
+            render();
+          }
+        };
+        return [states[i], setState];
+      },
+      useEffect: (fn: () => void | (() => void), deps?: readonly unknown[]) => {
+        const i = eIdx++;
+        const prevEff = effects[i];
+        const changed = !prevEff || !deps || !prevEff.deps || deps.length !== prevEff.deps.length
+          || deps.some((d, k) => !Object.is(d, prevEff.deps![k]));
+        if (changed) pending.push({ index: i, fn, deps });
+      },
+    };
+    if (internals) internals.H = dispatcher;
+    try {
+      tree = Comp(props);
+    } finally {
+      if (internals) internals.H = prev;
+    }
+    for (const p of pending) {
+      effects[p.index]?.cleanup?.();
+      const cleanup = p.fn();
+      effects[p.index] = { deps: p.deps, cleanup: typeof cleanup === 'function' ? cleanup : undefined };
+    }
+  };
+
+  render();
+  return {
+    text: () => {
+      const el = tree as React.ReactElement<{ children?: React.ReactNode }> | null;
+      return String(el?.props.children ?? '');
+    },
+    renderCount: () => renders,
+    rerender: (nextProps: P) => { props = nextProps; render(); },
+    unmount: () => {
+      mounted = false;
+      for (const eff of effects) eff?.cleanup?.();
+    },
+  };
+}
+
+test('3. r2 P2: 실행 중 타이머 메타가 오늘 목록(DayBlock)과 반복 회차(RepeatRowV4)에서 매초 갱신되고, 멈춤·언마운트 시 정리되며 목록 전체를 재렌더하지 않는다', t => {
+  const T0 = Date.parse('2026-11-26T09:00:00.000Z');
+  t.mock.timers.enable({ apis: ['setInterval', 'Date'], now: T0 });
+
+  // 1. DayBlock and RepeatRowV4 both delegate timer meta to leaf RecordMeta (no setInterval in parents).
+  const runningTask = mkTask('t-timer', '30분 독서', { own_values: { goal: { target: 30, unit: '분' } } });
+  const runningRec = mkRec('t-timer', TODAY, { amount: 0, started_at: new Date(T0).toISOString() });
+  const taskStore = makeStore([runningTask], [runningRec]);
+  const block = getBlock(buildTaskBlocks([runningTask], [], TODAY), 'day', TODAY);
+
+  const dayTree = renderTree(DayBlock, {
+    block,
+    today: TODAY,
+    store: taskStore,
+    menu: () => {},
+    menuBlock: null,
+    childOf: null,
+    memoId: null,
+    onMemoClose: () => {},
+    editing: () => {},
+    heldIds: new Set<string>(),
+    conflicts: new Map(),
+    showHeld: () => {},
+    choose: () => {},
+    moveGroup: () => {},
+    showBlank: false,
+  });
+  const dayHtml = renderToStaticMarkup(
+    React.createElement(PreviewContext.Provider, { value: true },
+      React.createElement(DayBlock, {
+        block,
+        today: TODAY,
+        store: taskStore,
+        menu: () => {},
+        menuBlock: null,
+        childOf: null,
+        memoId: null,
+        onMemoClose: () => {},
+        editing: () => {},
+        heldIds: new Set<string>(),
+        conflicts: new Map(),
+        showHeld: () => {},
+        choose: () => {},
+        moveGroup: () => {},
+        showBlank: false,
+      })),
+  );
+  assert.ok(dayHtml.includes('data-v4-record-meta="">▶ 0:00</span>'), dayHtml);
+  assert.ok(dayTree, 'DayBlock tree rendered');
+
+  const rep: TuRepeat = {
+    id: 'repeat-00000000-0000-4000-8000-000000000077',
+    title: '달리기', memo: null, folder_id: null, time: null, checklist: [],
+    rule: { freq: 'daily' }, start_date: '2026-11-01', ends: { kind: 'none' }, notify_off: false,
+    stopped_on: null, prev_repeat_id: null, goal: { target: 30, unit: '분' },
+    seq: 1, created_at: '2026-11-01T00:00:00Z', updated_at: '2026-11-01T00:00:00Z',
+    deleted_at: null, delete_batch: null, origin: null, ext: {}, groups: {},
+  };
+  const runningOcc: TuOccurrence = {
+    repeat_id: rep.id, day: TODAY, status: 'open', percent: 33, amount: 10, time: null,
+    done_on: null, title_snapshot: rep.title, done_item_ids: [], detached_task_id: null, memo: null,
+    started_at: new Date(T0).toISOString(),
+    ext: {}, at_ms: T0, device_id: 'device-1', seq: 2,
+    created_at: new Date(T0).toISOString(), updated_at: new Date(T0).toISOString(), deleted_at: null,
+  };
+  const repStore = makeStore([], [], [rep], [runningOcc]);
+  const repTree = renderTree(RepeatRowV4, { store: repStore, repeat: rep, day: TODAY, occurrence: runningOcc, today: TODAY });
+  const repMetaEl = findElements(repTree, el => el.type === RecordMeta)[0];
+  assert.ok(repMetaEl, 'RepeatRowV4 delegates goal meta to leaf RecordMeta component');
+  const repHtml = renderToStaticMarkup(React.createElement(RepeatRowV4, { store: repStore, repeat: rep, day: TODAY, occurrence: runningOcc, today: TODAY }));
+  assert.ok(repHtml.includes('data-v4-record-meta="">10/30분 · ▶ 0:00</div>'), repHtml);
+
+  // Confirm neither DayBlock nor RepeatRowV4 runs its own setInterval (only RecordMeta ticks).
+  const dayBlockSrc = fs.readFileSync(path.join(__dirname, 'DayBlock.tsx'), 'utf8');
+  const repeatRowSrc = fs.readFileSync(path.join(__dirname, '../repeat/RepeatRowV4.tsx'), 'utf8');
+  assert.ok(dayBlockSrc.includes('<RecordMeta '), 'DayBlock uses leaf RecordMeta');
+  assert.ok(!dayBlockSrc.includes('setInterval'), 'DayBlock does not re-render whole day on a timer');
+  assert.ok(!repeatRowSrc.includes('setInterval'), 'RepeatRowV4 does not re-render whole row on a timer');
+
+  // 2. Idle meta (no running timer): does NOT start an interval or re-render over time.
+  const idleView = { mode: 'goal' as const, goal: { target: 30, unit: '분' }, amount: 10, period: 'task' as const, done: false, timerStartedAt: null };
+  const idle = mountLeaf(RecordMeta, { view: idleView });
+  assert.equal(idle.text(), '10/30분');
+  const idleRenders = idle.renderCount();
+  t.mock.timers.tick(5000);
+  assert.equal(idle.renderCount(), idleRenders, 'no interval ticks when timer is not running');
+  idle.unmount();
+
+  // 3. Running timer (0 amount -> "▶ 0:00"): ticks every second (3.2s -> "▶ 0:03"), cleans up when stopped.
+  const activeStart = Date.now();
+  const runningView = { mode: 'goal' as const, goal: { target: 30, unit: '분' }, amount: 0, period: 'task' as const, done: false, timerStartedAt: activeStart };
+  const live = mountLeaf(RecordMeta, { view: runningView });
+  assert.equal(live.text(), '▶ 0:00');
+  t.mock.timers.tick(1000);
+  assert.equal(live.text(), '▶ 0:01');
+  t.mock.timers.tick(2200);
+  assert.equal(live.text(), '▶ 0:03');
+
+  // Stopping timer clears interval; advancing clock produces no more renders.
+  live.rerender({ view: { ...runningView, amount: 3, timerStartedAt: null } });
+  assert.equal(live.text(), '3/30분');
+  const afterStopRenders = live.renderCount();
+  t.mock.timers.tick(5000);
+  assert.equal(live.renderCount(), afterStopRenders, 'interval stops when timer stops');
+  live.unmount();
+
+  // 4. Repeat occurrence timer ("10/30분 · ▶ 0:00") ticks and cleans up on unmount.
+  const occStart = Date.now();
+  const occView = { mode: 'goal' as const, goal: { target: 30, unit: '분' }, amount: 10, period: 'day' as const, done: false, timerStartedAt: occStart };
+  const occLive = mountLeaf(RecordMeta, { view: occView, as: 'div' });
+  assert.equal(occLive.text(), '10/30분 · ▶ 0:00');
+  t.mock.timers.tick(3000);
+  assert.equal(occLive.text(), '10/30분 · ▶ 0:03');
+  const beforeUnmount = occLive.renderCount();
+  occLive.unmount();
+  t.mock.timers.tick(5000);
+  assert.equal(occLive.renderCount(), beforeUnmount, 'interval cleaned up on unmount');
 });

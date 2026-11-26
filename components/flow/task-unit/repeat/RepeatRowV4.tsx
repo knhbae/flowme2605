@@ -7,7 +7,6 @@
 // - Detach ("이번만 옮기기") -> "반복에서 떼어 일반 할 일이 되었어요 · [되돌리기]" + "요일 · 날짜를 앞으로 바꾸려면 [반복 자세히 ›]"
 import { Fragment, lazy, Suspense, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { addDays, localToday } from '../../../../lib/flow/task-unit/compute/dates';
-import { formatRecordMeta } from '../../../../lib/flow/task-unit/compute/record-kind';
 import { slashDay } from '../../../../lib/flow/task-unit/compute/today-d4';
 import { clipTuText, TU_MEMO_LIMIT, TU_TITLE_LIMIT } from '../../../../lib/flow/task-unit/model/limits';
 import type { TuOccurrence, TuRepeat } from '../../../../lib/flow/task-unit/model/stage3';
@@ -29,6 +28,7 @@ import { cleanInput } from '../line/split-merge';
 import { TimePanel } from '../line/TimePanel';
 import { D4Sheet, QuickDayList } from '../today/D4Parts';
 import { openOverdue, openRepeatDetail, snack } from '../today/preview-context';
+import { RecordMeta } from '../today/RecordMeta';
 import { occurrenceView } from '../today/record/record-model';
 import s from './RepeatEdit.module.css';
 
@@ -454,7 +454,7 @@ export function RepeatRowV4({
       : null;
 
   const confirmInfo = modal === 'promote' && occurrence ? promoteConfirmInfo(series, day, occurrence) : null;
-  const goalRecordMeta = goalRow ? formatRecordMeta(occurrenceView(series, occurrence, recordUnit), null) : null;
+  const goalRecordView = goalRow ? occurrenceView(series, occurrence, recordUnit) : null;
 
   return (
     <div
@@ -605,7 +605,7 @@ export function RepeatRowV4({
           …
         </button>
       </div>
-      {goalRecordMeta && <div className={s.recordMeta} data-v4-record-meta="">{goalRecordMeta}</div>}
+      {goalRecordView && <RecordMeta view={goalRecordView} as="div" className={s.recordMeta} />}
 
       {Boolean(liveRepeat.checklist.length) && (
         <ul className={s.children}>

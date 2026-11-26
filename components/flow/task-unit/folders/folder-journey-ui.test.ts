@@ -7,8 +7,8 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { OwnedFlow } from '../../../../lib/flow/task-unit/flow/api';
 import { decide } from '../../../../lib/flow/task-unit/model/conflict';
-import { newTaskId } from '../../../../lib/flow/task-unit/model/ids';
-import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
+import { newOpId, newTaskId } from '../../../../lib/flow/task-unit/model/ids';
+import type { TuCommandUndoTarget, TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuFolder, TuOccurrence, TuRepeat, TuTask } from '../../../../lib/flow/task-unit/model/types';
 import { buildUncheckTaskOp, whenLockedInDetail } from '../../../../lib/flow/task-unit/compute/task-detail';
 import { createTuStore } from '../../../../lib/flow/task-unit/store/create-store';
@@ -32,6 +32,7 @@ const { FolderDateListShell, finishFolderLineEdit } = req('./FoldersView') as ty
 const { TaskDetail } = req('../today/TaskDetail') as typeof import('../today/TaskDetail');
 const { TaskActionsProvider } = req('../actions/TaskActions') as typeof import('../actions/TaskActions');
 const { PreviewContext, SNACK_EVENT } = req('../today/preview-context') as typeof import('../today/preview-context');
+const { ringTask } = req('../today/record/RecordSlots') as typeof import('../today/record/RecordSlots');
 
 const TODAY = '2026-11-25';
 
@@ -646,6 +647,101 @@ test('B. 끝냄 취소: 기존 task.set(done) + base 명령 생성, kept-other �
       else (globalThis as { CustomEvent?: unknown }).CustomEvent = prevCE;
     }
   } finally {
+    store.close();
+  }
+});
+
+test('r2 P2: 진행률 할 일의 끝냄 취소 후 메모 저장 -> 이전 알림의 되돌리기가 메모를 지우지 않고 해당 명령 ID만 대상으로 한다', async () => {
+  const now = Date.UTC(2026, 10, 26, 4, 13, 0);
+  const store = await createTuStore({
+    owner: 'synthetic-progress-uncheck-undo-memo',
+    database: memoryDatabase({ durable: true }),
+    autoSync: false,
+    now: () => now,
+    open: { exists: true, state: 'moved', epoch: 1, seq: 0, purgeFloor: 0, settings: {}, schemaVersion: 1 },
+    storage: { getItem: () => null, setItem() {}, removeItem() {} },
+    tabs: {},
+  });
+  const snacks: Array<{ text: string; undo?: TuCommandUndoTarget | 'last' }> = [];
+  const prevWin = (globalThis as { window?: unknown }).window;
+  const prevCE = (globalThis as { CustomEvent?: unknown }).CustomEvent;
+  class FakeCustomEvent<T = unknown> {
+    type: string;
+    detail: T;
+    constructor(type: string, init?: { detail?: T }) {
+      this.type = type;
+      this.detail = init?.detail as T;
+    }
+  }
+  (globalThis as { CustomEvent?: unknown }).CustomEvent = FakeCustomEvent;
+  (globalThis as { window?: unknown }).window = {
+    dispatchEvent: (ev: { type?: string; detail?: { text: string; undo?: TuCommandUndoTarget | 'last' } }) => {
+      if (ev.type === SNACK_EVENT && ev.detail) snacks.push(ev.detail);
+    },
+  };
+  try {
+    // 1. Done progress task (goal 100%) from folder history
+    const id = newTaskId();
+    await store.putTask(id, { title: '진행률 끝냄 취소 합성', sort_key: 'A', do_unit: 'day', do_date: '2026-11-20' });
+    await store.commitOps([{
+      kind: 'task.set', group: 'extra', id, opId: newOpId(), at: now, base: store.getTask(id)!.seq,
+      value: { own_values: { goal: { target: 100, unit: '%' } } },
+    }]);
+    await store.commitOps([{
+      kind: 'record.put', id, opId: newOpId(), at: now + 1, base: store.getTask(id)!.seq,
+      day: '2026-11-20', percent: 100, end: 'full',
+    }]);
+    assert.equal(store.getTask(id)?.status, 'done');
+    assert.equal(store.getTask(id)?.done_on, '2026-11-20');
+    assert.equal(store.getTask(id)?.memo, null);
+
+    // 2. Press "끝냄 취소" (progress branch: RecordSlots.ringTask)
+    await ringTask(store, id);
+    assert.equal(store.getTask(id)?.status, 'open');
+    assert.equal(store.getTask(id)?.done_on, null);
+    assert.equal(snacks.length, 1);
+    const cancelUndo = snacks[0].undo;
+    assert.ok(cancelUndo && cancelUndo !== 'last' && typeof cancelUndo.firstOpId === 'string',
+      'progress cancel notice must carry its exact firstOpId, never "last"');
+
+    // 3. Save a memo on the same task
+    const savedMemo = '끝냄 취소 후 별도로 저장한 합성 메모';
+    await store.setMemo(id, savedMemo);
+    assert.equal(store.getTask(id)?.memo, savedMemo);
+
+    // 4. Press the old notice's "되돌리기": must NEVER undo the later memo command or clear the memo
+    assert.equal(store.canUndoCommand(cancelUndo), false);
+    await assert.rejects(() => store.undo(cancelUndo), /되돌릴 수 없습니다/);
+    assert.equal(store.getTask(id)?.memo, savedMemo, 'memo saved after 끝냄 취소 must be preserved');
+    assert.equal(store.getTask(id)?.status, 'open', 'later memo command was not undone');
+
+    // 5. When a later write touched a different task, undoing by firstOpId undoes ONLY the cancel command and keeps the other task's memo
+    await ringTask(store, id); // re-complete (done)
+    assert.equal(store.getTask(id)?.status, 'done');
+    const doneOnBefore = store.getTask(id)?.done_on;
+    await ringTask(store, id); // cancel again
+    const secondCancelUndo = snacks.at(-1)?.undo;
+    assert.ok(secondCancelUndo && secondCancelUndo !== 'last');
+
+    const otherId = newTaskId();
+    await store.putTask(otherId, { title: '다른 할 일', sort_key: 'B', do_unit: 'day', do_date: '2026-11-20' });
+    await store.setMemo(otherId, '다른 할 일 메모');
+
+    assert.equal(store.canUndoCommand(secondCancelUndo), true);
+    await store.undo(secondCancelUndo);
+    assert.equal(store.getTask(id)?.status, 'done', 'progress task cancel command undone accurately');
+    assert.equal(store.getTask(id)?.done_on, doneOnBefore);
+    assert.equal(store.getTask(id)?.memo, savedMemo, 'existing memo on the task stays intact');
+    assert.equal(store.getTask(otherId)?.memo, '다른 할 일 메모', 'later memo on another task stays intact');
+
+    // 6. Verify RecordSlots has no remaining undo: 'last' notices
+    const slotsSrc = fs.readFileSync(path.join(__dirname, '../today/record/RecordSlots.tsx'), 'utf8');
+    assert.ok(!slotsSrc.includes("undo: 'last'"), 'RecordSlots never uses undo: last');
+  } finally {
+    if (prevWin === undefined) delete (globalThis as { window?: unknown }).window;
+    else (globalThis as { window?: unknown }).window = prevWin;
+    if (prevCE === undefined) delete (globalThis as { CustomEvent?: unknown }).CustomEvent;
+    else (globalThis as { CustomEvent?: unknown }).CustomEvent = prevCE;
     store.close();
   }
 });

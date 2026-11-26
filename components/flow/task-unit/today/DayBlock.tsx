@@ -9,9 +9,10 @@ import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuConflict, TuDayRecord } from '../../../../lib/flow/task-unit/model/types';
 import { groupTitle } from '../../../../lib/flow/task-unit/compute/workspace';
 import { DONE_SETTLE_MS, newlyDone, settlingLines, shouldFoldDone, splitDoneLines } from '../../../../lib/flow/task-unit/compute/today-v4';
-import { taskRecordMeta } from '../../../../lib/flow/task-unit/compute/record-kind';
+import { taskRecordMetaInput } from '../../../../lib/flow/task-unit/compute/record-kind';
 import { TuLineList, type LineGroup } from '../line/TuLineList';
 import { usePreview, useShowDone } from './preview-context';
+import { RecordMeta } from './RecordMeta';
 import { movedFrom } from '../../../../lib/flow/task-unit/compute/today-d4';
 import d4 from './TodayD4.module.css';
 import styles from './TuToday.module.css';
@@ -81,7 +82,7 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
     const records=dayRecords.filter(record=>!record.deleted_at && record.day<(task?.do_date ?? today) && record.percent!==null)
       .sort((a,b)=>a.day.localeCompare(b.day));
     const prior=!preview ? records.at(-1) : undefined;
-    const recordMeta=preview && task ? taskRecordMeta(task, dayRecords, today) : null;
+    const recordMeta=preview && task ? taskRecordMetaInput(task, dayRecords, today) : null;
     const source=run&&run.items.find(i=>i.id===id&&!i.parentId),step=source&&run&&run.flow.steps.find(s=>s.id===source.stepId);
     const label=task?.ext.flow_today===today?'기준일이 바뀌어 오늘로':task?.ext.flow_capped===true?'기준일에 맞춤':null;
     const due=!preview && task?.due_date;
@@ -89,7 +90,7 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
     const moved=preview && task?movedFrom(task,dayRecords):null;
     if (!heldIds.has(id) && !issues?.length && !due && !prior && !recordMeta && !step && !label && !moved) return null;
     return <div className={styles.issues} data-v4-meta-row={preview ? '' : undefined}>
-      {recordMeta && <span data-v4-record-meta="">{recordMeta}</span>}
+      {recordMeta && <RecordMeta view={recordMeta.view} prior={recordMeta.prior} />}
       {moved && <span className={d4.movedFrom} data-v4-moved-from="">{moved}</span>}
       {due && task?.due_date && <span>{'마감일 '+(task.due_date===today?'오늘':groupTitle('day',task.due_date))}</span>}
       {step&&<span>원래 {originalWhen(step.when)}</span>}{label&&<span>{label}</span>}

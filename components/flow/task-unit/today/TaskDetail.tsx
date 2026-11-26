@@ -83,7 +83,7 @@ export function TaskDetail({ store, id, today, backLabel, pane = false }: { stor
     if (recordTask(now)) {
       try {
         const mod = await import('./record/RecordSlots');
-        mod.ringTask(store, id);
+        await mod.ringTask(store, id);
       } catch {
         setError('저장하지 못했습니다. 다시 시도해 주세요.');
       }

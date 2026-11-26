@@ -114,7 +114,9 @@ test('11/26 polish-b: recordRingLabel & formatRecordMeta / taskRecordMeta for pr
   // taskRecordMeta reads task + day records end to end
   const mkRec = (day: string, over: Partial<TuDayRecord>): TuDayRecord => ({
     task_id: 't1', day, percent: null, amount: null, started_at: null, done_kind: null, moved_to: null,
-    deleted_at: null, seq: 1, created_at: day + 'T00:00:00Z', updated_at: day + 'T00:00:00Z', ...over,
+    moved_unit: null, late_days: null, memo: null, do_time: null, done_subtask_ids: null, source: 'user',
+    ext: {}, at_ms: null, device_id: null, deleted_at: null, seq: 1,
+    created_at: day + 'T00:00:00Z', updated_at: day + 'T00:00:00Z', ...over,
   });
   const unchangedRecords = [mkRec('2026-11-24', { percent: 15 }), mkRec('2026-11-25', { percent: 35 })];
   const changedRecords = [mkRec('2026-11-24', { percent: 10 }), mkRec('2026-11-25', { percent: 20 })];

@@ -22,8 +22,10 @@ test('기록 종류 parts: ring and chip show the five looks; +1 only while a co
     assert.match(html(RecordRing, { view, title: '물', onTap: noop }), new RegExp('data-record-ring="' + shape + '"'));
     assert.match(html(RecordChip, { view, title: '물', onPlus: noop, onSheet: noop }), new RegExp('data-record-chip="' + shape + '"'));
   }
-  assert.match(html(RecordRing, { view: water, title: '물', onTap: noop }), /aria-label="물 목표만큼 채워 끝내기"/);
-  assert.match(html(RecordRing, { view: { ...water, amount: 8, done: true }, title: '물', onTap: noop }), /aria-label="물 완료 풀기"/);
+  assert.match(html(RecordRing, { view: water, title: '물', onTap: noop }), /aria-label="오늘 3\/8잔 기록"/);
+  assert.match(html(RecordRing, { view: water, title: '물', onTap: noop }), /aria-haspopup="dialog"/);
+  assert.match(html(RecordRing, { view: { ...water, amount: 8, done: true }, title: '물', onTap: noop }), /aria-label="오늘 8\/8잔 기록"/);
+  assert.match(html(RecordRing, { view: { mode: 'pct', goal: null, amount: 35, period: 'task', done: false }, title: '보고서', onTap: noop }), /aria-label="진행률 35% 기록"/);
   const chip = html(RecordChip, { view: water, title: '물', onPlus: noop, onSheet: noop });
   assert.match(chip, /<span>3\/8잔<\/span><span[^>]*>\+1<\/span>/);
   assert.match(chip, /aria-label="물 오늘 3\/8잔, 1잔 더하기\(길게 누르면 기록 창\)"/);

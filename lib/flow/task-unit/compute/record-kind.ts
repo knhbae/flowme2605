@@ -225,13 +225,15 @@ export function formatRecordMeta(
   return parts.join(' · ');
 }
 
-/** Computes the compact preview meta line for a task and its day records, or null for plain check tasks. */
-export function taskRecordMeta(
+export type RecordPrior = { value: number; dayCount: number };
+export type TaskRecordMetaInput = { view: RecordView; prior: RecordPrior | null };
+
+/** Resolves the RecordView and prior-day summary used to format a task's preview meta line, or null for plain check tasks. */
+export function taskRecordMetaInput(
   task: Pick<TuTask, 'status' | 'percent' | 'do_date' | 'own_values'>,
   records: readonly TuDayRecord[],
   today: string,
-  now = Date.now(),
-): string | null {
+): TaskRecordMetaInput | null {
   if (task.status === 'skipped') return null;
   const goal = readGoal(task.own_values);
   const legacyPct = !goal && task.percent > 0 && !(task.status === 'done' && task.percent === 100);
@@ -270,5 +272,16 @@ export function taskRecordMeta(
   const prior = lastEarlier
     ? { value: view.mode === 'pct' ? lastEarlier.percent! : lastEarlier.amount!, dayCount: earlier.length + 1 }
     : null;
-  return formatRecordMeta(view, prior, now);
+  return { view, prior };
+}
+
+/** Computes the compact preview meta line for a task and its day records, or null for plain check tasks. */
+export function taskRecordMeta(
+  task: Pick<TuTask, 'status' | 'percent' | 'do_date' | 'own_values'>,
+  records: readonly TuDayRecord[],
+  today: string,
+  now = Date.now(),
+): string | null {
+  const input = taskRecordMetaInput(task, records, today);
+  return input ? formatRecordMeta(input.view, input.prior, now) : null;
 }
