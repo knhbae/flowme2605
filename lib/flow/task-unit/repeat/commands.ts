@@ -7,7 +7,7 @@ import type { TuOp } from '../model/ops';
 import type { TuConsumedInput, TuPlace, TuStore } from '../model/store-port';
 import type { TuOccurrence,TuRepeat,TuRepeatDraft,TuRepeatEnd,TuRepeatRule,TuWhen } from '../model/types';
 import { compareOrder,keyBetween,rekey } from '../model/sort-key';
-import { isRepeatOwnValues, readExtraTexts, readGoal, resolveRepeatExtras } from '../model/task-extra';
+import { isRepeatOwnValues, readExtraTexts, readGoal, REPEAT_EXTRAS_WRITE, resolveRepeatExtras, type TuExtraTextValues } from '../model/task-extra';
 import { PROGRESS_STAGE } from '../model/progress-stage';
 import { occurrenceCountThrough, periodOnlyStart, repeatUnit } from './engine';
 
@@ -25,9 +25,14 @@ export function validateRepeatDraft(draft:TuRepeatDraft){
 }
 const head=(id:string)=>({id,opId:newOpId(),at:Date.now()});
 export const occurrenceOf=(store:TuStore,id:string,day:string)=>store.getOccurrences().find(o=>o.repeat_id===id && o.day===day && !o.deleted_at);
-/** 기록 종류 v3 (Codex int-g P1) + repeat extras: an edit (이번부터 바꾸기) keeps the repeat's goal and own_values; empty sends none. */
-export function getDraft(repeat:TuRepeat):TuRepeatDraft{
-  const extras=readExtraTexts(repeat.own_values);
+const stripDraftOwnValues=(draft:TuRepeatDraft):TuRepeatDraft=>{
+  if(!Object.hasOwn(draft,'own_values'))return draft;
+  const {own_values:_omit,...rest}=draft;
+  return rest;
+};
+/** 기록 종류 v3 (Codex int-g P1) + repeat extras: an edit (이번부터 바꾸기) keeps the repeat's goal and (when enabled) own_values; empty sends none. */
+export function getDraft(repeat:TuRepeat,writeExtras=REPEAT_EXTRAS_WRITE):TuRepeatDraft{
+  const extras=writeExtras?readExtraTexts(repeat.own_values):{};
   return {title:repeat.title,folder_id:repeat.folder_id,memo:repeat.memo,time:repeat.time,checklist:repeat.checklist.map(c=>({...c})),
     rule:repeat.rule,start_date:repeat.start_date,ends:repeat.ends,notify_off:repeat.notify_off,...(repeat.goal?{goal:{...repeat.goal}}:{}),
     ...(Object.keys(extras).length?{own_values:extras}:{})};
@@ -37,7 +42,7 @@ export function remainingEnd(repeat:TuRepeat,day:string):TuRepeatEnd{
   const elapsed=day>repeat.start_date?occurrenceCountThrough(repeat,addDays(day,-1)):0;
   return {kind:'count',count:Math.max(1,repeat.ends.count-elapsed)};
 }
-export function draftFromLine(store:TuStore,id:string,title:string,place:TuPlace,today=localToday()):TuRepeatDraft{
+export function draftFromLine(store:TuStore,id:string,title:string,place:TuPlace,today=localToday(),writeExtras=REPEAT_EXTRAS_WRITE):TuRepeatDraft{
   if(!title.trim())throw new RangeError('먼저 할 일을 적어 주세요.');
   const row=store.getTask(id);if(row?.parent_id || place.parent_id)throw new RangeError('상위 할 일에서 반복을 정해 주세요.');
   const start=place.do_date && place.do_date>today?place.do_date:today;
@@ -45,39 +50,42 @@ export function draftFromLine(store:TuStore,id:string,title:string,place:TuPlace
   // 기록 종류 v3 (Codex int-g P1): a task that becomes a repeat keeps its goal (하루 8잔 → 날마다 8잔). Not in the reading
   // app (PROGRESS_STAGE 1): it puts no new value on a new row; the goal stays on the task it deletes (undo brings it back).
   const goal=PROGRESS_STAGE>=2?readGoal(row?.own_values):null;
-  const extras=readExtraTexts(row?.own_values);
+  const extras=writeExtras?readExtraTexts(row?.own_values):{};
   return {title,folder_id:place.folder_id,time:place.do_time??null,memo:row?.memo??null,
     checklist:children.map(t=>({id:t.id,title:t.title})),rule:{freq:'daily'},ends:{kind:'none'},
     start_date:start,notify_off:row?.notify_off??false,...(goal?{goal}:{}),
     ...(Object.keys(extras).length?{own_values:extras}:{})};
 }
-export function createFromLine(store:TuStore,id:string,draft:TuRepeatDraft,input?:TuConsumedInput){
-  validateRepeatDraft(draft);
+export function createFromLine(store:TuStore,id:string,draft:TuRepeatDraft,input?:TuConsumedInput,writeExtras=REPEAT_EXTRAS_WRITE){
+  const gated=writeExtras?draft:stripDraftOwnValues(draft);
+  validateRepeatDraft(gated);
   // A new 매주/매달 안에 series starts with the week or month holding the chosen day, so that week or month is its first
   // round (created on a Wednesday it is due this week; it used to start next Monday). Existing series are not touched.
-  const row={...draft,start_date:periodOnlyStart(draft.rule,draft.start_date)};
+  const row={...gated,start_date:periodOnlyStart(gated.rule,gated.start_date)};
   const task=store.getTask(id);
   const ops:TuOp[]=[{...head(newRepeatId()),kind:'repeat.put',row}];
   if(task && !task.deleted_at)ops.push({...head(id),kind:'task.delete',base:task.seq,deleteBatch:newBatchId()});
   return store.commitOps(checkCommand(ops),input);
 }
-export function splitSeries(store:TuStore,repeat:TuRepeat,cut:string,row:TuRepeatDraft){
-  validateRepeatDraft(row);
-  if(row.start_date<cut)throw new RangeError('이번부터 바꿀 때는 고른 회차 이후의 날짜를 골라 주세요.');
-  return store.commitOps(checkCommand([{...head(repeat.id),kind:'repeat.split',base:repeat.seq,day:cut,newId:newRepeatId(),row}]));
+export function splitSeries(store:TuStore,repeat:TuRepeat,cut:string,row:TuRepeatDraft,writeExtras=REPEAT_EXTRAS_WRITE){
+  const gated=writeExtras?row:stripDraftOwnValues(row);
+  validateRepeatDraft(gated);
+  if(gated.start_date<cut)throw new RangeError('이번부터 바꿀 때는 고른 회차 이후의 날짜를 골라 주세요.');
+  return store.commitOps(checkCommand([{...head(repeat.id),kind:'repeat.split',base:repeat.seq,day:cut,newId:newRepeatId(),row:gated}]));
 }
 export function stopSeries(store:TuStore,repeat:TuRepeat,day:string,today=localToday()){
   return store.commitOps([{...head(repeat.id),kind:'repeat.stop',base:repeat.seq,day:day>today?day:today}]);
 }
-export function setOccurrence(store:TuStore,repeat:TuRepeat,day:string,value:OccValue,expectedBase?:number){
-  if(value.title_snapshot!==undefined && (!value.title_snapshot.trim() || /[\r\n]/.test(value.title_snapshot) ||
-    clipTuText(value.title_snapshot,TU_TITLE_LIMIT)!==value.title_snapshot))throw new RangeError('제목은 한 줄에 2,000자까지 적을 수 있습니다.');
+export function setOccurrence(store:TuStore,repeat:TuRepeat,day:string,value:OccValue,expectedBase?:number,writeExtras=REPEAT_EXTRAS_WRITE){
+  const gatedValue=writeExtras||!Object.hasOwn(value,'own_values')?value:(({own_values:_omit,...rest})=>rest)(value);
+  if(gatedValue.title_snapshot!==undefined && (!gatedValue.title_snapshot.trim() || /[\r\n]/.test(gatedValue.title_snapshot) ||
+    clipTuText(gatedValue.title_snapshot,TU_TITLE_LIMIT)!==gatedValue.title_snapshot))throw new RangeError('제목은 한 줄에 2,000자까지 적을 수 있습니다.');
   const old=occurrenceOf(store,repeat.id,day);
-  const patch=value.status==='done'?{...value,done_on:value.done_on??old?.done_on??localToday()}:
-    value.status==='open'?{...value,done_on:null}:value.item?.done?{...value,done_on:localToday()}:value;
+  const patch=gatedValue.status==='done'?{...gatedValue,done_on:gatedValue.done_on??old?.done_on??localToday()}:
+    gatedValue.status==='open'?{...gatedValue,done_on:null}:gatedValue.item?.done?{...gatedValue,done_on:localToday()}:gatedValue;
   return store.commitOps([{...head(repeat.id),kind:'occ.put',day,base:expectedBase??old?.seq??0,value:patch}]);
 }
-export function detachOps(store:TuStore,repeat:TuRepeat,day:string,when:TuWhen,occurrence=occurrenceOf(store,repeat.id,day)):TuOp[]{
+export function detachOps(store:TuStore,repeat:TuRepeat,day:string,when:TuWhen,occurrence=occurrenceOf(store,repeat.id,day),writeExtras=REPEAT_EXTRAS_WRITE):TuOp[]{
   if(occurrence?.status==='detached')throw new RangeError('이미 따로 옮긴 회차입니다.');
   const id=newTaskId(),peers=store.getTasks().filter(t=>!t.deleted_at && !t.parent_id && t.folder_id===repeat.folder_id &&
     t.do_unit===when.do_unit && t.do_date===when.do_date).sort(compareOrder);
@@ -90,7 +98,7 @@ export function detachOps(store:TuStore,repeat:TuRepeat,day:string,when:TuWhen,o
   // ended, a running timer), as that task's record on the round's day (today at the latest: records are kept up to today).
   // Not in the reading app (PROGRESS_STAGE 1, Codex reader HOLD): only the percent as before; the numbers stay on the round.
   const goal=PROGRESS_STAGE>=2?repeat.goal??null:null;
-  const extras=resolveRepeatExtras(repeat,occurrence);
+  const extras:TuExtraTextValues=writeExtras?resolveRepeatExtras(repeat,occurrence):{};
   const ownValues={...extras,...(goal?{goal}:{})};
   if(Object.keys(ownValues).length)ops.push({...head(id),kind:'task.set',group:'extra',base:0,value:{own_values:ownValues}});
   if(goal && occurrence && (occurrence.amount!=null || occurrence.started_at || occurrence.done_kind)){
@@ -110,8 +118,8 @@ export function detachOps(store:TuStore,repeat:TuRepeat,day:string,when:TuWhen,o
   ops.push({...head(repeat.id),kind:'occ.put',base:occurrence?.seq??0,day,value:{status:'detached',detached_task_id:id}});
   return checkCommand(ops);
 }
-export function detachOccurrence(store:TuStore,repeat:TuRepeat,day:string,when:TuWhen,occurrence?:TuOccurrence){
-  return store.commitOps(detachOps(store,repeat,day,when,occurrence));
+export function detachOccurrence(store:TuStore,repeat:TuRepeat,day:string,when:TuWhen,occurrence?:TuOccurrence,writeExtras=REPEAT_EXTRAS_WRITE){
+  return store.commitOps(detachOps(store,repeat,day,when,occurrence,writeExtras));
 }
 export function shiftedRule(rule:TuRepeatRule,original:string,dest:string):TuRepeatRule{
   if(rule.interval && rule.freq==='weekly')return {...rule,weekdays:[weekday(dest)]};

@@ -303,6 +303,38 @@ test('1. 공통 칸 순서 스냅샷: 일반 자세히와 반복 자세히가 �
     '하위 할 일',
     '메모',
     '알림',
+    '비용',
+    '준비물',
+    '걸리는 시간',
+    '지우기',
+  ]);
+  assert.ok(repeatHtml.includes('반복 할 일은 아직 지원하지 않아요'), 'default Step A shows unsupported note');
+
+  const repeatEnabledHtml = renderToStaticMarkup(
+    React.createElement(PreviewContext.Provider, { value: true },
+      React.createElement(RepeatDetail, {
+        store,
+        repeatId: repeat.id,
+        day: TODAY,
+        today: TODAY,
+        backLabel: '오늘',
+        close: () => {},
+        repeatExtrasWrite: true,
+      })),
+  );
+  assert.deepEqual(extractLabels(repeatEnabledHtml), [
+    '체크',
+    '오늘 진행 기록',
+    '제목',
+    '목표 / 기록 종류',
+    '날짜·시간',
+    '반복 규칙',
+    '끝',
+    '폴더',
+    '장소',
+    '하위 할 일',
+    '메모',
+    '알림',
     '지우기',
   ]);
 
@@ -489,7 +521,7 @@ test('2. 반복 회차 칸(체크·오늘 진행 기록·하위 체크)은 occ.p
   });
 });
 
-test('3. 반복 추가 값(장소·비용·준비물·걸리는 시간): 활성 편집 가능, 아직 지원하지 않아요 제거, 회차 덮어쓰기가 반복 틀로 번지지 않음', async () => {
+test('3. 반복 추가 값(장소·비용·준비물·걸리는 시간): REPEAT_EXTRAS_WRITE=false 비활성/미전송 및 true 활성 편집/회차 덮어쓰기 미유출', async () => {
   const folder = mkFolder('folder-00000000-0000-4000-8000-000000000001', '건강');
   const task = mkTask('task-00000000-0000-4000-8000-000000000001', '운동', {
     folder_id: folder.id,
@@ -511,7 +543,7 @@ test('3. 반복 추가 값(장소·비용·준비물·걸리는 시간): 활성 
         }),
       })),
   );
-  const repeatHtml = renderToStaticMarkup(
+  const repeatDisabledHtml = renderToStaticMarkup(
     React.createElement(PreviewContext.Provider, { value: true },
       React.createElement(RepeatDetail, {
         store,
@@ -522,6 +554,18 @@ test('3. 반복 추가 값(장소·비용·준비물·걸리는 시간): 활성 
         close: () => {},
       })),
   );
+  const repeatHtml = renderToStaticMarkup(
+    React.createElement(PreviewContext.Provider, { value: true },
+      React.createElement(RepeatDetail, {
+        store,
+        repeatId: repeat.id,
+        day: TODAY,
+        today: TODAY,
+        backLabel: '오늘',
+        close: () => {},
+        repeatExtrasWrite: true,
+      })),
+  );
 
   // Normal task keeps editable 장소 + 비용·준비물·걸리는 시간 in exact order
   assert.ok(normalHtml.includes('data-v4-extra="장소"') && normalHtml.includes('헬스장'));
@@ -529,7 +573,16 @@ test('3. 반복 추가 값(장소·비용·준비물·걸리는 시간): 활성 
   assert.ok(normalHtml.includes('data-v4-extra="준비물"') && normalHtml.includes('물통'));
   assert.ok(normalHtml.includes('data-v4-extra="걸리는 시간"') && normalHtml.includes('30분'));
 
-  // Repeat forward detail shows template own_values (never occurrence override) and removes the unsupported note
+  // (A) Write gate = false (default Step A): 4 disabled rows + note "반복 할 일은 아직 지원하지 않아요", no chips
+  for (const key of ['place', 'cost', 'supplies', 'duration']) {
+    assert.ok(repeatDisabledHtml.includes(`data-v4-unsupported="${key}"`), `Step A disables ${key}`);
+  }
+  assert.ok(repeatDisabledHtml.includes('aria-disabled="true"'));
+  assert.ok(repeatDisabledHtml.includes('반복 할 일은 아직 지원하지 않아요'));
+  assert.ok(!repeatDisabledHtml.includes('data-v4-addf='), 'Step A hides extra add chips on repeat');
+  assert.ok(!repeatDisabledHtml.includes('한강 공원'), 'occurrence-only override stays out of repeat template');
+
+  // (B) Write gate = true (Step B): editable rows, removes unsupported note, no occurrence override leak
   assert.ok(!repeatHtml.includes('data-v4-unsupported="place"'));
   assert.ok(!repeatHtml.includes('아직 지원하지 않아요'));
   assert.ok(repeatHtml.includes('data-v4-extra="장소"') && repeatHtml.includes('헬스장'), 'repeat detail edits template place, not occurrence override');
@@ -541,16 +594,18 @@ test('3. 반복 추가 값(장소·비용·준비물·걸리는 시간): 활성 
   // Row order of extra fields (plus surrounding anchors) matches normal detail
   const normalAnchorOrder = ['폴더', '장소', '하위 할 일', '메모', '알림', '비용', '준비물', '걸리는 시간', '지우기'];
   assert.deepEqual(extractLabels(normalHtml).filter(l => new Set(normalAnchorOrder).has(l)), normalAnchorOrder);
+  assert.deepEqual(extractLabels(repeatDisabledHtml).filter(l => new Set(normalAnchorOrder).has(l)), normalAnchorOrder);
   const repeatAnchorOrder = ['폴더', '장소', '하위 할 일', '메모', '알림', '비용', '걸리는 시간', '지우기'];
   assert.deepEqual(extractLabels(repeatHtml).filter(l => new Set(repeatAnchorOrder).has(l)), repeatAnchorOrder);
 
-  // P1-5 repro: saving repeat detail on a day with occurrence overrides (place/duration) must NOT leak overrides into repeat.split or tomorrow
+  // Save behavior for BOTH gate=false (never emits own_values) and gate=true (keeps only template own_values, never leaks override)
   const prevWin = (globalThis as { window?: unknown }).window;
   const prevCE = (globalThis as { CustomEvent?: unknown }).CustomEvent;
   (globalThis as { CustomEvent?: unknown }).CustomEvent = class { constructor(public type: string, public init?: unknown) {} };
   (globalThis as { window?: unknown }).window = { dispatchEvent: () => {}, addEventListener: () => {}, removeEventListener: () => {} };
   try {
-    const tree = renderTree(TaskDetail, {
+    // Gate = false (default): saving repeat omits own_values completely (no carry-over)
+    const disabledTree = renderTree(TaskDetail, {
       kind: 'repeat',
       store,
       repeatId: repeat.id,
@@ -559,11 +614,30 @@ test('3. 반복 추가 값(장소·비용·준비물·걸리는 시간): 활성 
       backLabel: '오늘',
       close: () => {},
     });
+    const disabledSaveBtn = findElements(disabledTree, el => el.type === 'button' && 'data-v4-repeat-save' in el.props)[0];
+    assert.ok(disabledSaveBtn);
+    await (disabledSaveBtn.props.onClick as () => Promise<void>)();
+    assert.equal(store.committed.length, 1);
+    const disabledSplit = store.committed[0][0];
+    assert.equal(disabledSplit.kind, 'repeat.split');
+    assert.equal(disabledSplit.kind === 'repeat.split' ? ('own_values' in disabledSplit.row) : true, false, 'Step A split never sends own_values');
+
+    // Gate = true: saving repeat keeps only template own_values and never leaks occurrence override
+    const tree = renderTree(TaskDetail, {
+      kind: 'repeat',
+      store,
+      repeatId: repeat.id,
+      day: TODAY,
+      today: TODAY,
+      backLabel: '오늘',
+      close: () => {},
+      repeatExtrasWrite: true,
+    });
     const saveBtn = findElements(tree, el => el.type === 'button' && 'data-v4-repeat-save' in el.props)[0];
     assert.ok(saveBtn);
     await (saveBtn.props.onClick as () => Promise<void>)();
-    assert.equal(store.committed.length, 1);
-    const split = store.committed[0][0];
+    assert.equal(store.committed.length, 2);
+    const split = store.committed[1][0];
     assert.equal(split.kind, 'repeat.split');
     assert.equal(split.kind === 'repeat.split' ? split.base : -1, repeat.seq);
     assert.deepEqual(
@@ -573,14 +647,14 @@ test('3. 반복 추가 값(장소·비용·준비물·걸리는 시간): 활성 
     );
     assert.equal(isTuOp(split), true);
 
-    // End-to-end check against real memory backend: tomorrow projection keeps template values
+    // End-to-end check against real memory backend (write gate = true): tomorrow projection keeps template values
     await withFixture(async ({ store: liveStore }) => {
       const tid = newTaskId();
       const place = { do_unit: 'day' as const, do_date: TODAY, do_time: '19:00', sort_key: 'J', folder_id: null, parent_id: null };
       await createFromLine(liveStore, tid, {
-        ...draftFromLine(liveStore, tid, '달리기', place, TODAY),
+        ...draftFromLine(liveStore, tid, '달리기', place, TODAY, true),
         own_values: { place: '헬스장', cost: '1만원', duration: '1시간' },
-      });
+      }, undefined, true);
       await liveStore.flush();
       const liveRep = liveStore.getRepeats()[0];
       await liveStore.commitOps([{
@@ -597,6 +671,7 @@ test('3. 반복 추가 값(장소·비용·준비물·걸리는 시간): 활성 
         today: TODAY,
         backLabel: '오늘',
         close: () => {},
+        repeatExtrasWrite: true,
       });
       const liveSave = findElements(liveTree, el => el.type === 'button' && 'data-v4-repeat-save' in el.props)[0];
       assert.ok(liveSave);
@@ -1056,6 +1131,7 @@ test('6. 한글 IME 조합 종료·입력 디바운스(~600ms)·pagehide/visibil
         today: TODAY,
         backLabel: '오늘',
         close: () => {},
+        repeatExtrasWrite: true,
       }, true);
       const titleInput = findElements(tree, el => el.type === 'input' && el.props['aria-label'] === '제목')[0];
       const memoInput = findElements(tree, el => el.type === 'textarea' && el.props['aria-label'] === '메모')[0];
@@ -1109,6 +1185,7 @@ test('6. 한글 IME 조합 종료·입력 디바운스(~600ms)·pagehide/visibil
         today: TODAY,
         backLabel: '오늘',
         close: () => {},
+        repeatExtrasWrite: true,
       }, false);
       const repExtraEl = findElements(treeEditingRepPlace, el => typeof el.type === 'function' && el.props.detailRow === 'place')[0];
       assert.ok(repExtraEl && repExtraEl.props.editing === true, 'repeat 장소 enters editing state');
@@ -1373,4 +1450,350 @@ test('7. r3: compositionend 직후 즉시 pagehide/새로고침 시 일반 제�
     if (savedLS === undefined) delete (globalThis as { localStorage?: unknown }).localStorage;
     else (globalThis as { localStorage?: unknown }).localStorage = savedLS;
   }
+});
+
+test('8. r4 P2 base after split: 연속 앞으로 저장(제목·목표·언제·어디·메모·추가 값)은 항상 새 시리즈의 확정 seq를 base로 보내고 오래된 컨텍스트 B는 거절된다', async () => {
+  const backend = new TuMemoryBackend([OWNER], () => CLOCK);
+  const requestsA: TuRequest[] = [];
+  const openStore = async (log?: TuRequest[]) => {
+    const storage = new Map<string, string>();
+    return createTuStore({
+      owner: OWNER,
+      database: memoryDatabase({ durable: true }),
+      autoSync: false,
+      tabs: {},
+      now: () => CLOCK,
+      open: { exists: true, state: 'moved', epoch: 1, seq: 0, purgeFloor: 0, settings: {}, schemaVersion: 1 },
+      storage: {
+        getItem: k => storage.get(k) ?? null,
+        setItem: (k, v) => { storage.set(k, v); },
+        removeItem: k => { storage.delete(k); },
+      },
+      transport: async req => {
+        log?.push(req);
+        return backend.handle(OWNER, req);
+      },
+      wait: async () => {},
+    });
+  };
+
+  const storeA = await openStore(requestsA);
+  const storeB = await openStore();
+  const savedWin = (globalThis as { window?: unknown }).window;
+  const savedDoc = (globalThis as { document?: unknown }).document;
+  const savedCE = (globalThis as { CustomEvent?: unknown }).CustomEvent;
+  const internals = (React as unknown as {
+    __CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE?: { H?: unknown };
+  }).__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
+  const prevH = internals?.H;
+
+  const snacks: Array<{ text: string }> = [];
+  const makeHarness = () => {
+    const stateSlots: unknown[] = [];
+    const refSlots: Array<{ current: unknown }> = [];
+    const cleanups: Array<() => void> = [];
+    const render = <P,>(Comp: (props: P) => React.ReactNode, props: P, runEffects = false): React.ReactNode => {
+      let stateIdx = 0;
+      let refIdx = 0;
+      const pendingEffects: Array<() => void | (() => void)> = [];
+      if (internals) {
+        internals.H = {
+          useState: (init: unknown) => {
+            const i = stateIdx++;
+            if (!(i in stateSlots)) stateSlots[i] = typeof init === 'function' ? (init as () => unknown)() : init;
+            return [stateSlots[i], (v: unknown) => {
+              stateSlots[i] = typeof v === 'function' ? (v as (prev: unknown) => unknown)(stateSlots[i]) : v;
+            }];
+          },
+          useMemo: (fn: () => unknown) => fn(),
+          useCallback: (fn: unknown) => fn,
+          useRef: (init: unknown) => {
+            const i = refIdx++;
+            if (!(i in refSlots)) refSlots[i] = { current: init };
+            return refSlots[i];
+          },
+          useEffect: (fn: () => void | (() => void)) => { if (runEffects) pendingEffects.push(fn); },
+          useLayoutEffect: () => {},
+          useContext: (ctx: { _currentValue?: unknown }) => ctx._currentValue,
+          useSyncExternalStore: (_sub: unknown, getSnap: () => unknown) => getSnap(),
+        };
+      }
+      const out = Comp(props);
+      for (const eff of pendingEffects) {
+        const c = eff();
+        if (typeof c === 'function') cleanups.push(c);
+      }
+      return out;
+    };
+    return { render, cleanup: () => { for (const c of cleanups) c(); } };
+  };
+
+  try {
+    (globalThis as { CustomEvent?: unknown }).CustomEvent = class {
+      constructor(public type: string, public init?: { detail?: { text: string } }) {}
+      get detail() { return this.init?.detail; }
+    };
+    (globalThis as { window?: unknown }).window = {
+      addEventListener: () => {},
+      removeEventListener: () => {},
+      dispatchEvent: (ev: { type?: string; detail?: { text: string } }) => {
+        if (ev.type === SNACK_EVENT && ev.detail) snacks.push(ev.detail);
+      },
+    };
+    (globalThis as { document?: unknown }).document = {
+      visibilityState: 'visible',
+      addEventListener: () => {},
+      removeEventListener: () => {},
+    };
+
+    const folderId = newFolderId();
+    await storeA.putFolder(folderId, '건강', 'J');
+    const tid = newTaskId();
+    const place = { do_unit: 'day' as const, do_date: TODAY, do_time: '09:45', sort_key: 'J', folder_id: null, parent_id: null };
+    await createFromLine(storeA, tid, draftFromLine(storeA, tid, '연속 분할 기준', place, TODAY));
+    await storeA.flush();
+    await storeB.flush();
+
+    const orig = storeA.getRepeats()[0];
+    assert.ok(orig.seq > 0);
+    requestsA.length = 0;
+
+    // Open both Context A and Context B on the same original series
+    const harnessA = makeHarness();
+    const harnessB = makeHarness();
+    const propsA = {
+      kind: 'repeat' as const, store: storeA, repeatId: orig.id, day: TODAY, today: TODAY,
+      backLabel: '오늘', close: () => {}, repeatExtrasWrite: true,
+    };
+    const propsB = {
+      kind: 'repeat' as const, store: storeB, repeatId: orig.id, day: TODAY, today: TODAY,
+      backLabel: '오늘', close: () => {}, repeatExtrasWrite: true,
+    };
+    let treeA = harnessA.render(TaskDetail, propsA, true);
+    let treeB = harnessB.render(TaskDetail, propsB, true);
+
+    const sentSplits = () => requestsA
+      .filter((r): r is Extract<TuRequest, { kind: 'apply' }> => r.kind === 'apply')
+      .flatMap(r => r.batch.commands.flatMap(c => c.ops))
+      .filter((op): op is Extract<TuOp, { kind: 'repeat.split' }> => op.kind === 'repeat.split');
+
+    // 1. Title autosave (base = orig.seq)
+    const titleInput = findElements(treeA, el => el.type === 'input' && el.props['aria-label'] === '제목')[0];
+    (titleInput.props.onCompositionEnd as (e: unknown) => void)({ currentTarget: { value: '연속 분할 1-제목' } });
+    await new Promise(r => setTimeout(r, 20));
+    await storeA.flush();
+    const split1 = storeA.getRepeats().find(r => r.prev_repeat_id === orig.id)!;
+    assert.ok(split1 && split1.seq > orig.seq);
+    assert.equal(sentSplits().at(-1)?.base, orig.seq);
+
+    // 2. Extras (place) save — must send split1.seq (NEVER 0)
+    treeA = harnessA.render(TaskDetail, propsA, false);
+    const placeRow = findElements(treeA, el => typeof el.type === 'function' && el.props.detailRow === 'place')[0];
+    (placeRow.props.save as (text: string, base: number, flush?: boolean) => void)('서울 회의실', 0, false);
+    await new Promise(r => setTimeout(r, 20));
+    await storeA.flush();
+    const split2 = storeA.getRepeats().find(r => r.prev_repeat_id === split1.id)!;
+    assert.ok(split2 && split2.seq > split1.seq);
+    assert.equal(sentSplits().at(-1)?.base, split1.seq, '2nd save (extras: place) sends split1 confirmed seq');
+
+    // 3. Extras (cost) IMMEDIATELY after place BEFORE flushing — still flushes and sends split2.seq (NEVER 0)
+    treeA = harnessA.render(TaskDetail, propsA, false);
+    const addCostBtn = findElements(treeA, el => el.type === 'button' && Array.isArray(el.props.children) && el.props.children.join('') === '+ 비용')[0];
+    assert.ok(addCostBtn);
+    (addCostBtn.props.onClick as () => void)();
+    treeA = harnessA.render(TaskDetail, propsA, false);
+    const costRow = findElements(treeA, el => typeof el.type === 'function' && el.props.detailRow === 'cost')[0];
+    (costRow.props.save as (text: string, base: number, flush?: boolean) => void)('1만 5천원', 0, false);
+    await new Promise(r => setTimeout(r, 20));
+    await storeA.flush();
+    const split3 = storeA.getRepeats().find(r => r.prev_repeat_id === split2.id)!;
+    assert.ok(split3 && split3.seq > split2.seq);
+    assert.equal(sentSplits().at(-1)?.base, split2.seq, '3rd save (extras: cost) sends split2 confirmed seq');
+
+    // 4. Memo autosave — sends split3.seq (NEVER 0)
+    treeA = harnessA.render(TaskDetail, propsA, false);
+    const memoArea = findElements(treeA, el => el.type === 'textarea' && el.props['aria-label'] === '메모')[0];
+    (memoArea.props.onCompositionEnd as (e: unknown) => void)({ currentTarget: { value: '연속 메모' } });
+    await new Promise(r => setTimeout(r, 20));
+    await storeA.flush();
+    const split4 = storeA.getRepeats().find(r => r.prev_repeat_id === split3.id)!;
+    assert.ok(split4 && split4.seq > split3.seq);
+    assert.equal(sentSplits().at(-1)?.base, split3.seq, '4th save (memo) sends split3 confirmed seq');
+
+    // 5. Goal + When (time) + Where (folder) + manual Save — sends split4.seq (NEVER 0)
+    treeA = harnessA.render(TaskDetail, propsA, false);
+    const goalEditor = findElements(treeA, el => typeof el.type === 'function' && 'liveGoal' in el.props)[0];
+    (goalEditor.props.onChange as (m: string, g: { target: number; unit: string }) => void)('goal', { target: 8, unit: '잔' });
+    const whenBtn = findElements(treeA, el => el.type === 'button' && el.props['data-v4-detail-row'] === 'when')[0];
+    (whenBtn.props.onClick as () => void)();
+    treeA = harnessA.render(TaskDetail, propsA, false);
+    const timeInput = findElements(treeA, el => el.type === 'input' && el.props['aria-label'] === '시간')[0];
+    (timeInput.props.onChange as (e: unknown) => void)({ target: { value: '10:30' } });
+    const folderBtn = findElements(treeA, el => el.type === 'button' && 'data-v4-rsec-folder-btn' in el.props)[0];
+    (folderBtn.props.onClick as () => void)();
+    treeA = harnessA.render(TaskDetail, propsA, false);
+    const pickFolderBtn = findElements(treeA, el => el.type === 'button' && el.props['aria-pressed'] === false && JSON.stringify(el.props.children).includes('건강'))[0];
+    (pickFolderBtn.props.onClick as () => void)();
+    treeA = harnessA.render(TaskDetail, propsA, false);
+    const saveBtnA = findElements(treeA, el => el.type === 'button' && 'data-v4-repeat-save' in el.props)[0];
+    await (saveBtnA.props.onClick as () => Promise<void>)();
+    await storeA.flush();
+    const split5 = storeA.getRepeats().find(r => r.prev_repeat_id === split4.id)!;
+    assert.ok(split5 && split5.seq > split4.seq);
+    assert.equal(sentSplits().at(-1)?.base, split4.seq, '5th save (goal+when+where) sends split4 confirmed seq');
+    assert.deepEqual(split5.goal, { target: 8, unit: '잔' });
+    assert.equal(split5.time?.slice(0, 5), '10:30');
+    assert.equal(split5.folder_id, folderId);
+
+    // Every single split sent by Context A had confirmed base > 0 (never base=0)
+    const allBases = sentSplits().map(o => o.base);
+    assert.deepEqual(allBases, [orig.seq, split1.seq, split2.seq, split3.seq, split4.seq]);
+    assert.ok(allBases.every(b => b > 0), 'never sends base=0 for an existing series');
+
+    // 6. Stale Context B (still holding orig.seq, not yet pulled) tries to save -> server rejects with 'exists', A's series stays intact
+    const titleB = findElements(treeB, el => el.type === 'input' && el.props['aria-label'] === '제목')[0];
+    (titleB.props.onCompositionEnd as (e: unknown) => void)({ currentTarget: { value: '오래된 기기 B 제목' } });
+    await new Promise(r => setTimeout(r, 20));
+    await storeB.flush();
+    assert.equal(storeB.getHeld().length, 1, 'stale context B split is held');
+    assert.equal(storeB.getHeld()[0].reason, 'exists', 'stale context B rejected with exists');
+    const serverRepeats = backend.flowSnapshot(OWNER).repeats;
+    assert.equal(serverRepeats.some(r => r.title === '오래된 기기 B 제목'), false, 'stale context B created no server series');
+    assert.equal(serverRepeats.find(r => r.id === split5.id)?.title, '연속 분할 1-제목', 'context A latest series preserved');
+
+    harnessA.cleanup();
+    harnessB.cleanup();
+  } finally {
+    storeA.close();
+    storeB.close();
+    if (internals) internals.H = prevH;
+    if (savedWin === undefined) delete (globalThis as { window?: unknown }).window;
+    else (globalThis as { window?: unknown }).window = savedWin;
+    if (savedDoc === undefined) delete (globalThis as { document?: unknown }).document;
+    else (globalThis as { document?: unknown }).document = savedDoc;
+    if (savedCE === undefined) delete (globalThis as { CustomEvent?: unknown }).CustomEvent;
+    else (globalThis as { CustomEvent?: unknown }).CustomEvent = savedCE;
+  }
+});
+
+test('9. r4 P2 detail lock after start-date shift: 시작일을 미룬 뒤 열린 반복 상세가 새 시리즈와 첫 회차로 재대상화되어 편집 가능한 상태를 유지한다', async () => {
+  await withFixture(async ({ store, requests }) => {
+    const tid = newTaskId();
+    const startBefore = '2026-11-24';
+    const place = { do_unit: 'day' as const, do_date: startBefore, do_time: '09:45', sort_key: 'J', folder_id: null, parent_id: null };
+    await createFromLine(store, tid, { ...draftFromLine(store, tid, 'QA 시작 날짜 변경', place, startBefore), start_date: startBefore });
+    await store.flush();
+    const orig = store.getRepeats()[0];
+    requests.length = 0;
+
+    const savedWin = (globalThis as { window?: unknown }).window;
+    const savedDoc = (globalThis as { document?: unknown }).document;
+    const internals = (React as unknown as {
+      __CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE?: { H?: unknown };
+    }).__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
+    const prevH = internals?.H;
+
+    const stateSlots: unknown[] = [];
+    const refSlots: Array<{ current: unknown }> = [];
+    const cleanups: Array<() => void> = [];
+    const render = <P,>(Comp: (props: P) => React.ReactNode, props: P, runEffects = false): React.ReactNode => {
+      let stateIdx = 0;
+      let refIdx = 0;
+      const pendingEffects: Array<() => void | (() => void)> = [];
+      if (internals) {
+        internals.H = {
+          useState: (init: unknown) => {
+            const i = stateIdx++;
+            if (!(i in stateSlots)) stateSlots[i] = typeof init === 'function' ? (init as () => unknown)() : init;
+            return [stateSlots[i], (v: unknown) => {
+              stateSlots[i] = typeof v === 'function' ? (v as (prev: unknown) => unknown)(stateSlots[i]) : v;
+            }];
+          },
+          useMemo: (fn: () => unknown) => fn(),
+          useCallback: (fn: unknown) => fn,
+          useRef: (init: unknown) => {
+            const i = refIdx++;
+            if (!(i in refSlots)) refSlots[i] = { current: init };
+            return refSlots[i];
+          },
+          useEffect: (fn: () => void | (() => void)) => { if (runEffects) pendingEffects.push(fn); },
+          useLayoutEffect: () => {},
+          useContext: (ctx: { _currentValue?: unknown }) => ctx._currentValue,
+          useSyncExternalStore: (_sub: unknown, getSnap: () => unknown) => getSnap(),
+        };
+      }
+      const out = Comp(props);
+      for (const eff of pendingEffects) {
+        const c = eff();
+        if (typeof c === 'function') cleanups.push(c);
+      }
+      return out;
+    };
+
+    try {
+      (globalThis as { window?: unknown }).window = { addEventListener: () => {}, removeEventListener: () => {}, dispatchEvent: () => {} };
+      (globalThis as { document?: unknown }).document = { visibilityState: 'visible', addEventListener: () => {}, removeEventListener: () => {} };
+
+      const retargets: Array<{ repeatId: string; day: string }> = [];
+      const props = {
+        kind: 'repeat' as const,
+        store,
+        repeatId: orig.id,
+        day: TODAY,
+        today: TODAY,
+        backLabel: '오늘',
+        close: () => {},
+        onRetarget: (next: { repeatId: string; day: string }) => { retargets.push(next); },
+      };
+
+      // Open on 2026-11-26, expand 날짜·시간, move start date to 2026-11-27, edit title -> autosave splits
+      let tree = render(TaskDetail, props, true);
+      const whenBtn = findElements(tree, el => el.type === 'button' && el.props['data-v4-detail-row'] === 'when')[0];
+      (whenBtn.props.onClick as () => void)();
+      tree = render(TaskDetail, props, false);
+      const dateInput = findElements(tree, el => el.type === 'input' && el.props.type === 'date')[0];
+      assert.ok(dateInput);
+      (dateInput.props.onChange as (e: unknown) => void)({ target: { value: DAY2 } });
+      tree = render(TaskDetail, props, false);
+      const titleInput = findElements(tree, el => el.type === 'input' && el.props['aria-label'] === '제목')[0];
+      (titleInput.props.onCompositionEnd as (e: unknown) => void)({ currentTarget: { value: 'QA 시작 날짜 변경 및 제목 자동 저장' } });
+      await new Promise(r => setTimeout(r, 20));
+      await store.flush();
+
+      const split1 = store.getRepeats().find(r => r.prev_repeat_id === orig.id)!;
+      assert.ok(split1, 'split created new series starting on DAY2');
+      assert.equal(split1.start_date, DAY2);
+      assert.deepEqual(retargets, [{ repeatId: split1.id, day: DAY2 }], 'onRetarget notifies host of new series and first occurrence');
+
+      // Re-render the STILL-OPEN detail with the original props -> must NOT lock!
+      tree = render(TaskDetail, props, false);
+      const titleAfter = findElements(tree, el => el.type === 'input' && el.props['aria-label'] === '제목')[0];
+      const saveAfter = findElements(tree, el => el.type === 'button' && 'data-v4-repeat-save' in el.props)[0];
+      const noteAfter = findElements(tree, el => el.type === 'p' && 'data-v4-repeat-detail-note' in el.props)[0];
+      assert.ok(titleAfter && !titleAfter.props.disabled, 'title input stays enabled after start-date shift');
+      assert.ok(saveAfter && !saveAfter.props.disabled, 'save button stays visible and enabled after start-date shift');
+      assert.equal(noteAfter.props.children, detailApplyNote(DAY2), 'apply note updates to the new first occurrence (11월 27일 금)');
+
+      // Follow-up edit on the STILL-OPEN detail commits cleanly against split1 with confirmed seq (never base=0)
+      (titleAfter.props.onCompositionEnd as (e: unknown) => void)({ currentTarget: { value: 'QA 27일 후속 편집' } });
+      await new Promise(r => setTimeout(r, 20));
+      await store.flush();
+      const split2 = store.getRepeats().find(r => r.prev_repeat_id === split1.id)!;
+      assert.ok(split2, 'follow-up edit on re-targeted detail creates successor cleanly');
+      assert.equal(split2.title, 'QA 27일 후속 편집');
+      assert.equal(split2.start_date, DAY2);
+      const splits = requests
+        .filter((r): r is Extract<TuRequest, { kind: 'apply' }> => r.kind === 'apply')
+        .flatMap(r => r.batch.commands.flatMap(c => c.ops))
+        .filter((op): op is Extract<TuOp, { kind: 'repeat.split' }> => op.kind === 'repeat.split');
+      assert.deepEqual(splits.map(o => [o.day, o.base]), [[TODAY, orig.seq], [DAY2, split1.seq]]);
+    } finally {
+      for (const c of cleanups) c();
+      if (internals) internals.H = prevH;
+      if (savedWin === undefined) delete (globalThis as { window?: unknown }).window;
+      else (globalThis as { window?: unknown }).window = savedWin;
+      if (savedDoc === undefined) delete (globalThis as { document?: unknown }).document;
+      else (globalThis as { document?: unknown }).document = savedDoc;
+    }
+  });
 });

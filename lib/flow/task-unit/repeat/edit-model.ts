@@ -6,6 +6,7 @@ import { clipTuText, TU_MEMO_LIMIT, TU_TITLE_LIMIT } from '../model/limits';
 import type { TuOp } from '../model/ops';
 import type { OccPatch, TuOccurrence, TuRepeat, TuRepeatDraft } from '../model/stage3';
 import type { TuHeldCommand, TuStore } from '../model/store-port';
+import { REPEAT_EXTRAS_WRITE } from '../model/task-extra';
 import { markPreviewRepeatSplit, unmarkPreviewRepeatSplit } from '../store/memory-store';
 import { getDraft, remainingEnd, validateRepeatDraft } from './commands';
 import { intervalSchedule, occurrencesBetween, repeatUnit } from './engine';
@@ -178,17 +179,21 @@ export function buildOccurrenceEditOp(
   patch: OccPatch,
   occurrence?: TuOccurrence,
   expectedBase?: number,
+  writeExtras = REPEAT_EXTRAS_WRITE,
 ): Extract<TuOp, { kind: 'occ.put' }> {
+  const gatedPatch: OccPatch = writeExtras || !Object.hasOwn(patch, 'own_values')
+    ? patch
+    : (({ own_values: _omit, ...rest }) => rest)(patch);
   if (
-    patch.title_snapshot !== undefined &&
-    (!patch.title_snapshot.trim() || /[\r\n]/.test(patch.title_snapshot) || clipTuText(patch.title_snapshot, TU_TITLE_LIMIT) !== patch.title_snapshot)
+    gatedPatch.title_snapshot !== undefined &&
+    (!gatedPatch.title_snapshot.trim() || /[\r\n]/.test(gatedPatch.title_snapshot) || clipTuText(gatedPatch.title_snapshot, TU_TITLE_LIMIT) !== gatedPatch.title_snapshot)
   ) {
     throw new RangeError('제목은 한 줄에 2,000자까지 적을 수 있습니다.');
   }
-  if (patch.memo !== undefined && patch.memo !== null && clipTuText(patch.memo, TU_MEMO_LIMIT) !== patch.memo) {
+  if (gatedPatch.memo !== undefined && gatedPatch.memo !== null && clipTuText(gatedPatch.memo, TU_MEMO_LIMIT) !== gatedPatch.memo) {
     throw new RangeError('메모는 20,000자까지 적을 수 있습니다.');
   }
-  if (patch.time !== undefined && patch.time !== null && !/^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(patch.time)) {
+  if (gatedPatch.time !== undefined && gatedPatch.time !== null && !/^(?:[01]\d|2[0-3]):[0-5]\d(?::[0-5]\d)?$/.test(gatedPatch.time)) {
     throw new RangeError('시간을 확인해 주세요.');
   }
   const op: Extract<TuOp, { kind: 'occ.put' }> = {
@@ -198,7 +203,7 @@ export function buildOccurrenceEditOp(
     kind: 'occ.put',
     day,
     base: expectedBase ?? occurrence?.seq ?? 0,
-    value: patch,
+    value: gatedPatch,
   };
   checkCommand([op]);
   return op;
@@ -232,12 +237,13 @@ export function buildPromoteSplitOp(
   series: TuRepeat,
   day: string,
   occurrence: TuOccurrence,
-  options: { includeMemo?: boolean; fields?: readonly PromoteField[]; base?: number },
+  options: { includeMemo?: boolean; fields?: readonly PromoteField[]; base?: number; writeExtras?: boolean },
 ): Extract<TuOp, { kind: 'repeat.split' }> | null {
   const diff = occurrenceThisOnlyDiff(series, occurrence);
   const allow = options.fields ? new Set(options.fields) : null;
+  const writeExtras = options.writeExtras ?? REPEAT_EXTRAS_WRITE;
   const draft: TuRepeatDraft = {
-    ...getDraft(series),
+    ...getDraft(series, writeExtras),
     start_date: day,
     ends: remainingEnd(series, day),
   };
@@ -255,7 +261,7 @@ export function buildPromoteSplitOp(
     changed = true;
   }
   if (!changed) return null;
-  return buildRepeatSplitOp(series, day, draft, options.base);
+  return buildRepeatSplitOp(series, day, draft, options.base, writeExtras);
 }
 
 export function buildRepeatSplitOp(
@@ -263,12 +269,16 @@ export function buildRepeatSplitOp(
   cut: string,
   row: TuRepeatDraft,
   expectedBase?: number,
+  writeExtras = REPEAT_EXTRAS_WRITE,
 ): Extract<TuOp, { kind: 'repeat.split' }> {
-  validateRepeatDraft(row);
-  if (row.memo != null && clipTuText(row.memo, TU_MEMO_LIMIT) !== row.memo) {
+  const gatedRow: TuRepeatDraft = writeExtras || !Object.hasOwn(row, 'own_values')
+    ? row
+    : (({ own_values: _omit, ...rest }) => rest)(row);
+  validateRepeatDraft(gatedRow);
+  if (gatedRow.memo != null && clipTuText(gatedRow.memo, TU_MEMO_LIMIT) !== gatedRow.memo) {
     throw new RangeError('메모는 20,000자까지 적을 수 있습니다.');
   }
-  if (row.start_date < cut) {
+  if (gatedRow.start_date < cut) {
     throw new RangeError('이번부터 바꿀 때는 고른 회차 이후의 날짜를 골라 주세요.');
   }
   const op: Extract<TuOp, { kind: 'repeat.split' }> = {
@@ -279,7 +289,7 @@ export function buildRepeatSplitOp(
     base: expectedBase ?? series.seq,
     day: cut,
     newId: newRepeatId(),
-    row,
+    row: gatedRow,
   };
   checkCommand([op]);
   markPreviewRepeatSplit(op.opId);

@@ -1,14 +1,31 @@
 import type { TuOp } from '../model/ops';
+import { extraKeys, extraLabel, readExtraTexts } from '../model/task-extra';
+
+function extraLines(own: unknown): string[] {
+  const texts = readExtraTexts(own);
+  const lines: string[] = [];
+  for (const key of extraKeys()) {
+    if (texts[key]) lines.push(`${extraLabel(key)}: ${texts[key]}`);
+  }
+  return lines;
+}
 
 /** The user's submitted text can differ from the version held by the server. */
 export function submittedDetail(op:TuOp):string|undefined {
   switch(op.kind){
     case 'memo.put': return op.row.body;
     case 'memo.set': return op.value.body;
+    case 'task.set':
+      if (op.group === 'extra') {
+        const lines = extraLines(op.value.own_values);
+        return lines.length ? lines.join('\n') : undefined;
+      }
+      return undefined;
     case 'repeat.put':
     case 'repeat.split':
-      return [op.row.title,op.row.memo,...(op.row.checklist??[]).map(item=>item.title)].filter(Boolean).join('\n');
-    case 'occ.put': return [op.value.title_snapshot,op.value.memo].filter(Boolean).join('\n');
+      return [op.row.title,op.row.memo,...(op.row.checklist??[]).map(item=>item.title),...extraLines(op.row.own_values)].filter(Boolean).join('\n');
+    case 'occ.put':
+      return [op.value.title_snapshot,op.value.memo,...extraLines(op.value.own_values)].filter(Boolean).join('\n');
     case 'settings.set': return op.value.displayName;
     default: return undefined;
   }

@@ -10,11 +10,13 @@ import { newBatchId, newCmdId, newDeviceId, newOpId, newRepeatId, newTaskId } fr
 import type { TuOp } from './ops';
 import {
   EXTRA_KEYS, isExtraValues, isOccurrenceOwnValues, isRepeatOwnValues, nextExtra, nextExtraTexts,
-  readExtra, readExtraTexts, resolveRepeatExtras, TU_EXTRA_LIMIT, type ExtraFieldSpec,
+  readExtra, readExtraTexts, REPEAT_EXTRAS_WRITE, resolveRepeatExtras, TU_EXTRA_LIMIT, type ExtraFieldSpec,
+  type TuExtraValues,
 } from './task-extra';
+import type { TuJson } from './types';
 import { isTuApplyResult, isTuOp, isTuPullResult, type TuRequest } from './wire';
-import { createFromLine, detachOps, draftFromLine, getDraft, occurrenceOf, remainingEnd, splitSeries } from '../repeat/commands';
-import { buildRepeatSplitOp } from '../repeat/edit-model';
+import { createFromLine, detachOps, draftFromLine, getDraft, occurrenceOf, remainingEnd, setOccurrence, splitSeries } from '../repeat/commands';
+import { buildOccurrenceEditOp, buildPromoteSplitOp, buildRepeatSplitOp } from '../repeat/edit-model';
 import { readRepeatDuration } from '../compute/time-grid';
 import { migrationRows } from '../migration/materialize';
 import { planMigration } from '../migration';
@@ -233,14 +235,14 @@ test('3. Registry: invalid values are rejected the same way for tasks and repeat
   }
 });
 
-test('4. Repeat: put/split round-trip of own_values, clearing, undo, and stale split conflict', async () => {
+test('4. Repeat (writeExtras=true): put/split round-trip of own_values, clearing, undo, and stale split conflict', async () => {
   await withFixture(async ({ store, backend, peerSend }) => {
     const tid = newTaskId();
     // (A) repeat.put with own_values round-trips through store and server
     await createFromLine(store, tid, {
-      ...draftFromLine(store, tid, '헬스장 가기', PLACE, TODAY),
+      ...draftFromLine(store, tid, '헬스장 가기', PLACE, TODAY, true),
       own_values: { place: '강남 헬스장', cost: '월 8만원', supplies: '운동복', duration: '1시간' },
-    });
+    }, undefined, true);
     await store.flush();
     assert.equal(store.getHeld().length, 0);
 
@@ -252,11 +254,11 @@ test('4. Repeat: put/split round-trip of own_values, clearing, undo, and stale s
 
     // (B) repeat.split updates own_values forward and undo restores original series
     const splitOp = buildRepeatSplitOp(rep, DAY2, {
-      ...getDraft(rep),
+      ...getDraft(rep, true),
       start_date: DAY2,
       ends: remainingEnd(rep, DAY2),
       own_values: { place: '집 앞 공원', duration: '45분' },
-    }, rep.seq);
+    }, rep.seq, true);
     assert.equal(isTuOp(splitOp), true);
     await store.commitOps([splitOp]);
     await store.flush();
@@ -279,11 +281,11 @@ test('4. Repeat: put/split round-trip of own_values, clearing, undo, and stale s
     peerSend([{ id: live.id, opId: newOpId(), at: CLOCK + 1000, kind: 'repeat.stop', base: staleBase, day: DAY2 }]);
 
     const staleSplit = buildRepeatSplitOp(live, TODAY, {
-      ...getDraft(live),
+      ...getDraft(live, true),
       start_date: TODAY,
       ends: remainingEnd(live, TODAY),
       own_values: { place: '충돌 장소' },
-    }, staleBase);
+    }, staleBase, true);
     await store.commitOps([staleSplit]);
     await store.flush();
     assert.equal(store.getHeld().length, 1);
@@ -295,7 +297,7 @@ test('4. Repeat: put/split round-trip of own_values, clearing, undo, and stale s
   });
 });
 
-test('5. Resolver & occurrence override: override wins over template in resolver, time grid duration, and detach', async () => {
+test('5. Resolver & occurrence override (writeExtras=true): override wins over template in resolver, time grid duration, and detach', async () => {
   // Pure resolver tests
   const template = { own_values: { place: '헬스장', cost: '1만원', duration: '1시간' } };
   const overrideOcc = { ext: { own_values: { place: '한강 공원', duration: '45분' } } };
@@ -319,9 +321,9 @@ test('5. Resolver & occurrence override: override wins over template in resolver
   await withFixture(async ({ store }) => {
     const tid = newTaskId();
     await createFromLine(store, tid, {
-      ...draftFromLine(store, tid, '달리기', PLACE, TODAY),
+      ...draftFromLine(store, tid, '달리기', PLACE, TODAY, true),
       own_values: { place: '헬스장', cost: '1만원', duration: '1시간' },
-    });
+    }, undefined, true);
     await store.flush();
     const rep = store.getRepeats()[0];
 
@@ -344,7 +346,7 @@ test('5. Resolver & occurrence override: override wins over template in resolver
     assert.deepEqual(resolveRepeatExtras(rep, occ), { place: '한강 공원', cost: '1만원', duration: '45분' });
 
     // Detaching that occurrence copies resolved extras (override wins) to the detached normal task
-    const dOps = detachOps(store, rep, TODAY, { do_unit: 'day', do_date: DAY2, do_time: '19:00' }, occ);
+    const dOps = detachOps(store, rep, TODAY, { do_unit: 'day', do_date: DAY2, do_time: '19:00' }, occ, true);
     await store.commitOps(dOps);
     await store.flush();
     const detachedId = occurrenceOf(store, rep.id, TODAY)!.detached_task_id!;
@@ -361,11 +363,11 @@ test('5. Resolver & occurrence override: override wins over template in resolver
     }]);
     await store.flush();
     assert.deepEqual(readExtra(store.getTask(normalId)!.own_values), { place: '사무실', goal: { target: 5, unit: '회' } });
-    // Converting normal task to repeat keeps extras & goal
-    const convertedDraft = draftFromLine(store, normalId, '일반 할 일', PLACE, TODAY);
+    // Converting normal task to repeat keeps extras & goal when writeExtras=true
+    const convertedDraft = draftFromLine(store, normalId, '일반 할 일', PLACE, TODAY, true);
     assert.deepEqual(convertedDraft.own_values, { place: '사무실' });
     assert.deepEqual(convertedDraft.goal, { target: 5, unit: '회' });
-    await splitSeries(store, rep, DAY2, { ...getDraft(rep), start_date: DAY2, ends: remainingEnd(rep, DAY2) });
+    await splitSeries(store, rep, DAY2, { ...getDraft(rep, true), start_date: DAY2, ends: remainingEnd(rep, DAY2) }, true);
     await store.flush();
     assert.deepEqual(store.getRepeats().find(r => r.prev_repeat_id === rep.id)?.own_values, rep.own_values);
   });
@@ -659,4 +661,93 @@ test('9. r2 P1-4, P1-6, P2-2: backups accept repeat own_values, legacy repeat.sp
   assert.equal(isGoal({ target: 8, unit: '\u00A0잔' }), false);
   assert.equal(isGoal({ target: 8, unit: '잔\u00A0' }), false);
   assert.equal(isGoal({ target: 8, unit: '\u3000잔' }), false);
+});
+
+test('10. r4 P1: TuExtraValues fits TuJson without undefined keys, and REPEAT_EXTRAS_WRITE=false blocks all repeat own_values writes while keeping read-compat', async () => {
+  // Step A default constant is false
+  assert.equal(REPEAT_EXTRAS_WRITE, false);
+
+  // TuExtraValues fits TuJson directly (no undefined values in index signature or built objects)
+  const built: TuExtraValues | null = nextExtra({ place: undefined, cost: '1만원' }, 'duration', '30분');
+  const asJson: TuJson = built;
+  assert.deepEqual(asJson, { cost: '1만원', duration: '30분' });
+  assert.ok(built && Object.values(built).every(v => v !== undefined));
+  assert.equal(Object.hasOwn(built, 'place'), false);
+
+  await withFixture(async ({ store, requests, peerSend }) => {
+    // Normal task with place + goal: converting to repeat under default REPEAT_EXTRAS_WRITE=false omits own_values (keeps goal)
+    const normalId = newTaskId();
+    await store.putTask(normalId, { title: '일반 할 일', sort_key: 'A', do_unit: 'day', do_date: TODAY });
+    await store.commitOps([{
+      kind: 'task.set', group: 'extra', id: normalId, opId: newOpId(), at: CLOCK, base: store.getTask(normalId)!.seq,
+      value: { own_values: { place: '사무실', goal: { target: 5, unit: '회' } } },
+    }]);
+    await store.flush();
+    const convDraft = draftFromLine(store, normalId, '일반 할 일', PLACE, TODAY);
+    assert.equal('own_values' in convDraft, false, 'draftFromLine omits own_values when REPEAT_EXTRAS_WRITE=false');
+    assert.deepEqual(convDraft.goal, { target: 5, unit: '회' });
+
+    // Even if caller passes own_values into createFromLine, write gate strips it on repeat.put
+    requests.length = 0;
+    await createFromLine(store, normalId, { ...convDraft, own_values: { place: '사무실' } });
+    await store.flush();
+    const putOps = requests
+      .filter((r): r is Extract<TuRequest, { kind: 'apply' }> => r.kind === 'apply')
+      .flatMap(r => r.batch.commands.flatMap(c => c.ops))
+      .filter((op): op is Extract<TuOp, { kind: 'repeat.put' }> => op.kind === 'repeat.put');
+    assert.equal(putOps.length, 1);
+    assert.equal('own_values' in putOps[0].row, false, 'createFromLine never sends own_values when REPEAT_EXTRAS_WRITE=false');
+
+    // Read-compat: peer (Step B) writes a repeat with own_values + occurrence ext.own_values; Step A pulls and reads it cleanly
+    const peerRepId = newRepeatId();
+    peerSend([{
+      kind: 'repeat.put', id: peerRepId, opId: newOpId(), at: CLOCK + 100,
+      row: { title: '읽기 호환 반복', rule: { freq: 'daily' }, start_date: TODAY, ends: { kind: 'none' }, own_values: { place: '강남', duration: '45분' } },
+    }]);
+    peerSend([{
+      kind: 'occ.put', id: peerRepId, opId: newOpId(), at: CLOCK + 200, base: 0, day: TODAY,
+      value: { title_snapshot: '오늘만 수정', own_values: { place: '한강' } },
+    }]);
+    await store.flush();
+    const pulledRep = store.getRepeats().find(r => r.id === peerRepId)!;
+    const pulledOcc = occurrenceOf(store, peerRepId, TODAY)!;
+    assert.deepEqual(pulledRep.own_values, { place: '강남', duration: '45분' }, 'Step A pulls and reads repeat own_values');
+    assert.deepEqual(pulledOcc.ext.own_values, { place: '한강' }, 'Step A pulls and reads occurrence ext.own_values');
+    assert.deepEqual(resolveRepeatExtras(pulledRep, pulledOcc), { place: '한강', duration: '45분' });
+
+    // Under REPEAT_EXTRAS_WRITE=false, NO repeat command includes own_values:
+    // 1. getDraft omits own_values
+    assert.equal('own_values' in getDraft(pulledRep), false);
+    // 2. buildRepeatSplitOp & buildPromoteSplitOp omit own_values (no split carry-over)
+    const splitOp = buildRepeatSplitOp(pulledRep, DAY2, {
+      ...getDraft(pulledRep), start_date: DAY2, ends: remainingEnd(pulledRep, DAY2), own_values: { place: '금지' },
+    });
+    assert.equal('own_values' in splitOp.row, false, 'buildRepeatSplitOp omits own_values when gate is false');
+    const promoteOp = buildPromoteSplitOp(pulledRep, TODAY, pulledOcc, { includeMemo: false })!;
+    assert.equal('own_values' in promoteOp.row, false, 'buildPromoteSplitOp omits own_values when gate is false');
+    // 3. buildOccurrenceEditOp & setOccurrence omit own_values
+    const occEdit = buildOccurrenceEditOp(pulledRep, TODAY, { memo: '메모', own_values: { place: '금지' } }, pulledOcc);
+    assert.equal('own_values' in occEdit.value, false, 'buildOccurrenceEditOp omits own_values when gate is false');
+    requests.length = 0;
+    await setOccurrence(store, pulledRep, TODAY, { memo: '메모2', own_values: { place: '금지' } });
+    await store.flush();
+    const occSent = requests
+      .filter((r): r is Extract<TuRequest, { kind: 'apply' }> => r.kind === 'apply')
+      .flatMap(r => r.batch.commands.flatMap(c => c.ops))
+      .filter((op): op is Extract<TuOp, { kind: 'occ.put' }> => op.kind === 'occ.put');
+    assert.ok(occSent.every(o => !('own_values' in o.value)), 'setOccurrence never sends own_values when gate is false');
+    // 4. splitSeries omits own_values
+    requests.length = 0;
+    await splitSeries(store, pulledRep, DAY2, { ...getDraft(pulledRep), start_date: DAY2, own_values: { place: '금지' } });
+    await store.flush();
+    const splitSent = requests
+      .filter((r): r is Extract<TuRequest, { kind: 'apply' }> => r.kind === 'apply')
+      .flatMap(r => r.batch.commands.flatMap(c => c.ops))
+      .filter((op): op is Extract<TuOp, { kind: 'repeat.split' }> => op.kind === 'repeat.split');
+    assert.equal(splitSent.length, 1);
+    assert.equal('own_values' in splitSent[0].row, false, 'splitSeries never sends own_values when gate is false');
+    // 5. detachOps never emits task.set extra with repeat own_values when gate is false
+    const dOps = detachOps(store, pulledRep, TODAY, { do_unit: 'day', do_date: DAY2, do_time: '09:00' }, pulledOcc);
+    assert.equal(dOps.some(o => o.kind === 'task.set' && o.group === 'extra'), false, 'detachOps carries no repeat own_values when gate is false');
+  });
 });

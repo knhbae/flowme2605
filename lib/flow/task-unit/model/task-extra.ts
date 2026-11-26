@@ -29,10 +29,19 @@ export const EXTRA_KEYS: Record<'place' | 'cost' | 'supplies' | 'duration', Extr
   duration: { label: '걸리는 시간', type: 'text', min: 1, max: 500, section: 'more' },
 };
 
+/**
+ * Two-step deploy gate for repeat extra values (장소 · 비용 · 준비물 · 걸리는 시간):
+ * - false (Step A, read-compat): wire/store/resolver read existing repeat & occurrence `own_values`,
+ *   while repeat detail disables the 4 rows ("반복 할 일은 아직 지원하지 않아요") and no command ever
+ *   emits `own_values` for repeats (including convert, detach, and split carry-over).
+ * - true (Step B, after DB migration 20261126160000): repeat extra rows are editable and commands carry `own_values`.
+ */
+export const REPEAT_EXTRAS_WRITE: boolean = false;
+
 export const TU_EXTRA_KEYS = ['place', 'cost', 'supplies', 'duration'] as const;
 export type TuExtraKey = typeof TU_EXTRA_KEYS[number];
 export type TuExtraTextValues = Record<string, string>;
-export type TuExtraValues = Partial<Record<TuExtraKey, string>> & { goal?: TuGoal; [key: string]: string | TuGoal | undefined };
+export type TuExtraValues = Partial<Record<TuExtraKey, string>> & { goal?: TuGoal };
 export const TU_EXTRA_LIMIT = 500;
 export const TU_EXTRA_LABELS: Record<TuExtraKey, string> = {
   place: EXTRA_KEYS.place.label,
@@ -112,10 +121,10 @@ export function readExtraTexts(own: unknown): TuExtraTextValues {
 /** What a task row holds today (own_values extras + optional goal; anything unknown is ignored when reading). */
 export function readExtra(own: unknown): TuExtraValues {
   if (!own || typeof own !== 'object' || Array.isArray(own)) return {};
-  const out: TuExtraValues = readExtraTexts(own);
+  const out: Record<string, string | TuGoal> = { ...readExtraTexts(own) };
   const goal = (own as Record<string, unknown>).goal;
   if (isGoal(goal)) out.goal = goal;
-  return out;
+  return out as TuExtraValues;
 }
 
 /**
@@ -154,16 +163,18 @@ export function nextExtraTexts(own: unknown, key: string, text: string): TuExtra
 
 /** The whole new value for one task change: trimmed, an empty text removes the key, nothing left is null. */
 export function nextExtra(own: unknown, key: string, text: string): TuExtraValues | null {
-  const next = { ...readExtra(own) };
-  if (!Object.hasOwn(EXTRA_KEYS, key)) return Object.keys(next).length ? next : null;
+  const next: Record<string, string | TuGoal> = { ...readExtraTexts(own) };
+  const goal = readGoal(own);
+  if (goal) next.goal = goal;
+  if (!Object.hasOwn(EXTRA_KEYS, key)) return Object.keys(next).length ? (next as TuExtraValues) : null;
   const clean = cleanExtraText(key, text);
   if (clean) next[key] = clean; else delete next[key];
-  return Object.keys(next).length ? next : null;
+  return Object.keys(next).length ? (next as TuExtraValues) : null;
 }
 
 /** The whole new own_values with this goal (null removes it), the texts kept. Send as task.set group 'extra'. */
 export function nextGoal(own: unknown, goal: TuGoal | null): TuExtraValues | null {
-  const next = { ...readExtra(own) };
-  if (goal) next.goal = { target: goal.target, unit: goal.unit }; else delete next.goal;
-  return Object.keys(next).length ? next : null;
+  const next: Record<string, string | TuGoal> = { ...readExtraTexts(own) };
+  if (goal) next.goal = { target: goal.target, unit: goal.unit };
+  return Object.keys(next).length ? (next as TuExtraValues) : null;
 }

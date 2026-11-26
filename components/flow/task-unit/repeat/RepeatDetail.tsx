@@ -9,12 +9,12 @@ import {
   getWatchedPromoteSplits, handleHeldPromoteConflicts, subscribePromoteWatch,
 } from '../../../../lib/flow/task-unit/repeat/edit-model';
 import { drainStagedDetailOps } from '../today/detail-autosave';
-import { openRepeatDetail, snack } from '../today/preview-context';
+import { openRepeatDetail, snack, type RepeatDetailTarget } from '../today/preview-context';
 import { TaskDetail } from '../today/TaskDetail';
 
 /** pane: inside the wide screens' right column, using the exact same unified component as TaskDetail. */
 export function RepeatDetail({
-  store, repeatId, day, today, backLabel = '오늘', pane = false, close,
+  store, repeatId, day, today, backLabel = '오늘', pane = false, close, onRetarget, repeatExtrasWrite,
 }: {
   store: TuStore;
   repeatId: string;
@@ -23,6 +23,8 @@ export function RepeatDetail({
   backLabel?: string;
   pane?: boolean;
   close: () => void;
+  onRetarget?: (next: RepeatDetailTarget) => void;
+  repeatExtrasWrite?: boolean;
 }) {
   return (
     <TaskDetail
@@ -34,6 +36,8 @@ export function RepeatDetail({
       backLabel={backLabel}
       pane={pane}
       close={close}
+      onRetarget={onRetarget}
+      repeatExtrasWrite={repeatExtrasWrite}
     />
   );
 }

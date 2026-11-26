@@ -240,7 +240,57 @@ test('RepeatDetail(반복 자세히): 일반 자세히 통일 컴포넌트·칸 
   assert.ok(!paneHtml.includes('‹ 오늘'), 'PC/tablet right-pane omits back button just like TaskDetail');
   assert.ok(paneHtml.includes('제목·목표·언제·어디·메모는 이 회차(11월 26일 목)부터 앞으로 모두에 적용돼요'));
 
-  const fieldOrder = [
+  const fieldOrderDisabled = [
+    '>체크<',
+    '이번 회차',
+    '>오늘 진행 기록<',
+    '>제목<',
+    'value="운동 30분"',
+    '>목표 / 기록 종류<',
+    '>날짜·시간<',
+    '11월 26일 19:00',
+    '>반복 규칙<',
+    '매주 화·목',
+    '>끝<',
+    '없음',
+    '>폴더<',
+    '건강',
+    'data-v4-unsupported="place"',
+    '>장소<',
+    '>하위 할 일<',
+    '스트레칭 5분',
+    '기록 남기기',
+    '+ 하위 할 일',
+    '>메모<',
+    '회차마다 보여요',
+    '비 오면 실내 자전거.',
+    '>알림<',
+    '켜짐',
+    'data-v4-unsupported="cost"',
+    '>비용<',
+    'data-v4-unsupported="supplies"',
+    '>준비물<',
+    'data-v4-unsupported="duration"',
+    '>걸리는 시간<',
+    '반복 할 일은 아직 지원하지 않아요',
+    '반복 그만두기',
+    '반복 지우기',
+  ].map(s => html.indexOf(s));
+  assert.ok(!html.includes('+ 비용') && !html.includes('+ 준비물') && !html.includes('+ 걸리는 시간'), 'chips hidden when write gate is false');
+  assert.ok(fieldOrderDisabled.every(i => i >= 0), html);
+  assert.deepEqual([...fieldOrderDisabled].sort((a, b) => a - b), fieldOrderDisabled, 'disabled field order matches spec when REPEAT_EXTRAS_WRITE=false');
+
+  // With write gate enabled (Step B): editable extra rows & chips, no unsupported note
+  const enabledHtml = renderToStaticMarkup(React.createElement(RepeatDetail, {
+    store,
+    repeatId: repeat.id,
+    day: TODAY,
+    today: TODAY,
+    backLabel: '오늘',
+    close: () => {},
+    repeatExtrasWrite: true,
+  }));
+  const fieldOrderEnabled = [
     '>체크<',
     '이번 회차',
     '>오늘 진행 기록<',
@@ -271,10 +321,10 @@ test('RepeatDetail(반복 자세히): 일반 자세히 통일 컴포넌트·칸 
     '+ 걸리는 시간',
     '반복 그만두기',
     '반복 지우기',
-  ].map(s => html.indexOf(s));
-  assert.ok(!html.includes('아직 지원하지 않아요'), 'unsupported note removed');
-  assert.ok(fieldOrder.every(i => i >= 0), html);
-  assert.deepEqual([...fieldOrder].sort((a, b) => a - b), fieldOrder, 'unified field order matches spec');
+  ].map(s => enabledHtml.indexOf(s));
+  assert.ok(!enabledHtml.includes('아직 지원하지 않아요'), 'unsupported note removed when write gate is true');
+  assert.ok(fieldOrderEnabled.every(i => i >= 0), enabledHtml);
+  assert.deepEqual([...fieldOrderEnabled].sort((a, b) => a - b), fieldOrderEnabled, 'enabled field order matches spec when REPEAT_EXTRAS_WRITE=true');
 });
 
 test('비미리보기(non-preview) 계정: 기존 RepeatOccurrenceRow 유지, 기존 제목/시간/범위 다이얼로그 및 지연 로딩 게이트 검증', () => {

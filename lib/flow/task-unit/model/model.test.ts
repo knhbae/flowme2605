@@ -96,3 +96,32 @@ test('U-05 group map and overlap of parent/order',() => {
   assert.deepEqual(TU_ASK_GROUPS,['title','memo','when']);
   assert.deepEqual(TU_LATER_GROUPS,['done','due','folder','order','notify','parent','extra']);
 });
+test('U-06 wire read-compat accepts repeat own_values ({} and registry keys) and occurrence ext.own_values without rejecting pull',() => {
+  const stamp = '2026-11-26T00:00:00.000Z';
+  const baseRepeat = {
+    id:'repeat-00000000-0000-4000-8000-000000000001',seq:10,created_at:stamp,updated_at:stamp,deleted_at:null,
+    groups:{change:{s:10,t:1,d:'dev'}},ext:{},origin:null,delete_batch:null,
+    title:'운동',start_date:'2026-11-26',rule:{freq:'daily'},ends:{kind:'none'},
+    memo:null,folder_id:null,time:'09:00',checklist:[],notify_off:false,prev_repeat_id:null,stopped_on:null,
+  };
+  const baseOcc = {
+    repeat_id:baseRepeat.id,day:'2026-11-26',seq:11,created_at:stamp,updated_at:stamp,deleted_at:null,
+    status:'open',percent:0,time:'09:00',title_snapshot:'운동',done_on:null,done_item_ids:[],detached_task_id:null,
+    memo:null,at_ms:1,device_id:'dev',ext:{},
+  };
+  const makePull = (repeats: unknown[], occurrences: unknown[] = []) => ({
+    ok:true,
+    value:{state:'moved',epoch:1,seq:12,next:12,done:true,purgeFloor:0,rows:{tasks:[],folders:[],dayRecords:[],repeats,occurrences},conflicts:[]},
+  });
+  assert.equal(isTuPullResult(makePull([baseRepeat])),true,'omitted own_values accepted');
+  assert.equal(isTuPullResult(makePull([{...baseRepeat,own_values:{}}])),true,'empty own_values {} accepted');
+  assert.equal(isTuPullResult(makePull([{...baseRepeat,own_values:{place:'헬스장',cost:'8만원',supplies:'운동복',duration:'1시간'}}])),true,'registry keys accepted');
+  assert.equal(isTuPullResult(makePull([{...baseRepeat,own_values:{unknown_key:'x'}}])),false,'unregistered key rejected');
+  assert.equal(isTuPullResult(makePull([{...baseRepeat,own_values:{place:''}}])),false,'empty string value rejected');
+  assert.equal(isTuPullResult(makePull([baseRepeat],[baseOcc])),true,'occurrence without ext.own_values accepted');
+  assert.equal(isTuPullResult(makePull([baseRepeat],[{...baseOcc,ext:{own_values:{}}}])),true,'occurrence ext.own_values {} accepted');
+  assert.equal(isTuPullResult(makePull([baseRepeat],[{...baseOcc,ext:{own_values:null}}])),true,'occurrence ext.own_values null accepted');
+  assert.equal(isTuPullResult(makePull([baseRepeat],[{...baseOcc,ext:{own_values:{place:'한강',duration:'45분'}}}])),true,'occurrence ext.own_values registry keys accepted');
+  assert.equal(isTuPullResult(makePull([baseRepeat],[{...baseOcc,ext:{own_values:{unknown_key:'x'}}}])),false,'occurrence ext.own_values unknown key rejected');
+  assert.equal(isTuPullResult(makePull([baseRepeat],[{...baseOcc,ext:{own_values:{goal:{target:8,unit:'잔'}}}}])),false,'occurrence ext.own_values goal rejected');
+});

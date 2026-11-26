@@ -24,7 +24,7 @@ import type { TuJournalEntry, TuPlace, TuStore } from '../../../../lib/flow/task
 import type { TuTask } from '../../../../lib/flow/task-unit/model/types';
 import {
   extraKeysBySection, extraLabel, extraLimit, nextExtra, nextExtraTexts, readExtra, readExtraTexts,
-  resolveRepeatExtras, TU_EXTRA_LIMIT, type TuExtraTextValues,
+  REPEAT_EXTRAS_WRITE, resolveRepeatExtras, TU_EXTRA_LIMIT, type TuExtraTextValues,
 } from '../../../../lib/flow/task-unit/model/task-extra';
 import { createFromLine, draftFromLine, getDraft, remainingEnd } from '../../../../lib/flow/task-unit/repeat/commands';
 import { intervalSchedule, nextOccurrence, occurrencesBetween, periodStartLabel, repeatUnit, ruleLabel } from '../../../../lib/flow/task-unit/repeat/engine';
@@ -46,7 +46,7 @@ import {
   clearStagedDetailOp, createDetailAutosave, DETAIL_AUTOSAVE_MS, releaseInFlightDetailOp,
   stageDetailOp, subscribePageHideFlush, type DetailAutosave, type DetailAutosaveFlushReason,
 } from './detail-autosave';
-import { openOverdue, openRepeatDetail, snack } from './preview-context';
+import { openOverdue, openRepeatDetail, snack, type RepeatDetailTarget } from './preview-context';
 import { RecordMeta } from './RecordMeta';
 import { checkOps, occurrenceRecordOp, occurrenceView, taskGoalOp, taskView } from './record/record-model';
 import { GoalEditor } from './record/RecordParts';
@@ -96,9 +96,9 @@ function normalizedRepeatDraftKey(draft: TuRepeatDraft): string {
   });
 }
 
-function repeatDraftMatchesSeries(series: TuRepeat, draft: TuRepeatDraft, cutDay: string): boolean {
+function repeatDraftMatchesSeries(series: TuRepeat, draft: TuRepeatDraft, cutDay: string, writeExtras: boolean): boolean {
   const baseline: TuRepeatDraft = {
-    ...getDraft(series),
+    ...getDraft(series, writeExtras),
     start_date: cutDay,
     ends: remainingEnd(series, cutDay),
   };
@@ -221,6 +221,9 @@ export type NormalDetailProps = {
 export type RepeatDetailUnifiedProps = {
   kind: 'repeat'; store: TuStore; repeatId: string; day: string; today: string;
   backLabel?: string; pane?: boolean; close: () => void;
+  onRetarget?: (next: RepeatDetailTarget) => void;
+  /** Optional test override for REPEAT_EXTRAS_WRITE (defaults to REPEAT_EXTRAS_WRITE). */
+  repeatExtrasWrite?: boolean;
 };
 
 export type TaskDetailProps = NormalDetailProps | RepeatDetailUnifiedProps;
@@ -237,6 +240,9 @@ export function TaskDetail(props: TaskDetailProps) {
   const repeatId = isRepeat ? props.repeatId : '';
   const repeatDay = isRepeat ? props.day : today;
   const repeatClose = isRepeat ? props.close : noop;
+  const repeatExtrasWrite = isRepeat ? (props.repeatExtrasWrite ?? REPEAT_EXTRAS_WRITE) : true;
+  const repeatOnRetargetRef = useRef(isRepeat ? props.onRetarget : undefined);
+  repeatOnRetargetRef.current = isRepeat ? props.onRetarget : undefined;
 
   // 줄 쓰기 v2.1 더 보기 (11/24 19:5x): when 자세히 opened from a line closes, the caret goes back to that line.
   useEffect(() => {
@@ -259,13 +265,25 @@ export function TaskDetail(props: TaskDetailProps) {
   const repeats = useSyncExternalStore(store.subscribe, store.getRepeats, store.getRepeats);
   const occurrences = useSyncExternalStore(store.subscribe, store.getOccurrences, store.getOccurrences);
 
+  // Re-target open repeat detail to the new series and its first occurrence after a start-date shift.
+  const [activeTarget, setActiveTarget] = useState<(RepeatDetailTarget & { sourceKey: string }) | null>(null);
+  const sourceKey = `${repeatId}|${repeatDay}`;
+  const liveTarget = activeTarget && activeTarget.sourceKey === sourceKey ? activeTarget : null;
+  const targetRepeatId = isRepeat ? (liveTarget?.repeatId ?? repeatId) : '';
+  const targetRepeatDay = isRepeat ? (liveTarget?.day ?? repeatDay) : today;
+  const rawTargetRepeat = isRepeat ? repeats.find(r => r.id === targetRepeatId) : undefined;
+  const useRetarget = Boolean(isRepeat && liveTarget && rawTargetRepeat && !rawTargetRepeat.deleted_at);
+
   // Resolve repeat series & occurrence owner (when isRepeat).
-  const baseRepeat = isRepeat ? repeats.find(r => r.id === repeatId) : undefined;
+  const baseRepeat = isRepeat ? (useRetarget ? rawTargetRepeat : repeats.find(r => r.id === repeatId)) : undefined;
+  const resolvedRepeatDay = isRepeat ? (useRetarget ? targetRepeatDay : repeatDay) : today;
   const series = useMemo(
-    () => (baseRepeat ? activeSeriesFor(baseRepeat, repeats, occurrences, repeatDay) : undefined),
-    [baseRepeat, repeats, occurrences, repeatDay],
+    () => (baseRepeat ? activeSeriesFor(baseRepeat, repeats, occurrences, resolvedRepeatDay) : undefined),
+    [baseRepeat, repeats, occurrences, resolvedRepeatDay],
   );
-  const effectiveDay = series && repeatDay < series.start_date ? series.start_date : repeatDay;
+  const effectiveDay = series && resolvedRepeatDay < series.start_date ? series.start_date : resolvedRepeatDay;
+  const effectiveDayRef = useRef(effectiveDay);
+  effectiveDayRef.current = effectiveDay;
   const pastRule = series ? isPastRule(series, effectiveDay) : true;
   const occResolution = useMemo(() => {
     if (!series) return null;
@@ -278,13 +296,23 @@ export function TaskDetail(props: TaskDetailProps) {
     return { occOwner, occurrence, view, unit };
   }, [series, repeats, occurrences, effectiveDay, today]);
 
-  // Snapshot initial repeat series seq when opened so base seq stays stable while editing.
-  const openedRef = useRef<{ seriesId: string; baseSeq: number } | null>(null);
+  // Snapshot initial repeat series seq when opened; after our own split confirms on the server,
+  // advance baseSeq to the new series' confirmed seq so consecutive saves never send base=0.
+  const openedRef = useRef<{ seriesId: string; baseSeq: number; awaitingConfirm: boolean } | null>(null);
   if (isRepeat && !openedRef.current && series) {
-    openedRef.current = { seriesId: series.id, baseSeq: series.seq };
+    openedRef.current = { seriesId: series.id, baseSeq: series.seq, awaitingConfirm: series.seq === 0 };
   }
+  const syncConfirmedBase = () => {
+    const opened = openedRef.current;
+    if (!opened || !opened.awaitingConfirm) return;
+    const cur = store.getRepeats().find(r => r.id === opened.seriesId);
+    if (cur && cur.seq > 0 && cur.groups.change?.d === store.deviceId) {
+      openedRef.current = { seriesId: opened.seriesId, baseSeq: cur.seq, awaitingConfirm: false };
+    }
+  };
+  if (isRepeat) syncConfirmedBase();
   const initialDraft = useMemo(
-    () => (series ? { ...getDraft(series), start_date: effectiveDay, ends: remainingEnd(series, effectiveDay) } : null),
+    () => (series ? { ...getDraft(series, true), start_date: effectiveDay, ends: remainingEnd(series, effectiveDay) } : null),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [series?.id],
   );
@@ -525,7 +553,7 @@ export function TaskDetail(props: TaskDetailProps) {
   };
 
   const setRepeatExtra = (key: string, text: string, flushStore = false) => {
-    if (repeatDisabled) return;
+    if (repeatDisabled || !repeatExtrasWrite) return;
     const next = nextExtraTexts(repExtrasRef.current, key, text);
     if (JSON.stringify(next) === JSON.stringify(repExtrasRef.current)) {
       if (flushStore) flushStoreNow(store);
@@ -738,7 +766,7 @@ export function TaskDetail(props: TaskDetailProps) {
       if (!silentValidation) setError('목표 숫자와 단위를 적어 주세요.');
       return;
     }
-    if (!isTuDate(snap.start) || snap.start < effectiveDay) {
+    if (!isTuDate(snap.start) || snap.start < effectiveDayRef.current) {
       if (!silentValidation) setError('시작할 날짜를 확인해 주세요.');
       return;
     }
@@ -756,55 +784,7 @@ export function TaskDetail(props: TaskDetailProps) {
       return;
     }
 
-    const opened = openedRef.current ?? { seriesId: series.id, baseSeq: series.seq };
-    const latest = store.getRepeats().find(r => r.id === opened.seriesId);
-    if (isStalePromoteRepeat(latest, opened.baseSeq, store.deviceId, effectiveDay)) {
-      if (closeAfter) repeatClose();
-      snack({
-        text: PROMOTE_CONFLICT_NOTICE,
-        duration: 7000,
-        action: { label: PROMOTE_CONFLICT_ACTION, run: () => openRepeatDetail({ repeatId: series.id, day: effectiveDay }) },
-      });
-      return;
-    }
-    const targetSeries = latest!;
-
-    const resolvedGoal: Goal | null =
-      snap.repGoalMode === 'pct' ? { target: 100, unit: '%' } : snap.repGoalMode === 'goal' ? snap.repGoal : null;
-    const cleanExtras = readExtraTexts(repExtrasRef.current);
-    const hadTemplateExtras = Object.keys(readExtraTexts(targetSeries.own_values)).length > 0;
-
-    const nextDraft: TuRepeatDraft = {
-      title: cleanTitle,
-      rule: snap.rule,
-      ends: snap.ends,
-      start_date: snap.start,
-      time: repeatUnit(snap.rule) === 'day' ? snap.time || null : null,
-      folder_id: snap.folderId,
-      memo: cleanMemo,
-      notify_off: snap.notifyOff,
-      checklist: snap.items.map(item => ({ ...item, title: item.title.replace(/[\r\n]+/g, ' ').trim() })).filter(item => item.title),
-      ...(resolvedGoal ? { goal: resolvedGoal } : {}),
-      ...(Object.keys(cleanExtras).length || hadTemplateExtras ? { own_values: cleanExtras } : {}),
-    };
-
-    const sig = normalizedRepeatDraftKey(nextDraft);
-    const liveOccs = store.getOccurrences();
-    const targetSchedule = intervalSchedule(targetSeries, liveOccs);
-    const cutDay = effectiveDay >= targetSeries.start_date && occurrencesBetween(targetSchedule, effectiveDay, effectiveDay).length > 0
-      ? effectiveDay
-      : (nextOccurrence(targetSchedule, targetSeries.start_date) ?? targetSeries.start_date);
-    if (nextDraft.start_date < cutDay) {
-      if (!silentValidation) setError('시작할 날짜를 확인해 주세요.');
-      return;
-    }
-
-    if (!closeAfter && repeatDraftMatchesSeries(targetSeries, nextDraft, cutDay)) return;
-    if (closeAfter && autoSavedSigRef.current !== null && autoSavedSigRef.current === sig) {
-      repeatClose();
-      return;
-    }
-
+    let closed = false;
     if (closeAfter) {
       setBusy(true);
       setError('');
@@ -812,7 +792,77 @@ export function TaskDetail(props: TaskDetailProps) {
     const run = (async () => {
       let stagedOpId: string | null = null;
       try {
-        const op = buildRepeatSplitOp(targetSeries, cutDay, nextDraft, opened.baseSeq);
+        syncConfirmedBase();
+        let opened = openedRef.current ?? { seriesId: series.id, baseSeq: series.seq, awaitingConfirm: series.seq === 0 };
+        let latest = store.getRepeats().find(r => r.id === opened.seriesId);
+        if (opened.awaitingConfirm && latest && latest.seq === 0 && !flushStore) {
+          const active = store as TuStore & { flush?: () => Promise<void> };
+          if (typeof active.flush === 'function') {
+            try { await active.flush(); } catch { /* stay resilient while offline */ }
+          }
+          syncConfirmedBase();
+          opened = openedRef.current ?? opened;
+          latest = store.getRepeats().find(r => r.id === opened.seriesId);
+        }
+        const curEffectiveDay = effectiveDayRef.current;
+        if (isStalePromoteRepeat(latest, opened.baseSeq, store.deviceId, curEffectiveDay)) {
+          if (closeAfter) {
+            closed = true;
+            repeatClose();
+          }
+          snack({
+            text: PROMOTE_CONFLICT_NOTICE,
+            duration: 7000,
+            action: { label: PROMOTE_CONFLICT_ACTION, run: () => openRepeatDetail({ repeatId: series.id, day: curEffectiveDay }) },
+          });
+          return;
+        }
+        const targetSeries = latest!;
+        const effectiveBase = opened.baseSeq > 0
+          ? opened.baseSeq
+          : (targetSeries.seq > 0 && targetSeries.groups.change?.d === store.deviceId ? targetSeries.seq : opened.baseSeq);
+        if (effectiveBase > 0 && opened.awaitingConfirm) {
+          openedRef.current = { seriesId: targetSeries.id, baseSeq: effectiveBase, awaitingConfirm: false };
+        }
+
+        const resolvedGoal: Goal | null =
+          snap.repGoalMode === 'pct' ? { target: 100, unit: '%' } : snap.repGoalMode === 'goal' ? snap.repGoal : null;
+        const cleanExtras = repeatExtrasWrite ? readExtraTexts(repExtrasRef.current) : {};
+        const hadTemplateExtras = repeatExtrasWrite && Object.keys(readExtraTexts(targetSeries.own_values)).length > 0;
+
+        const nextDraft: TuRepeatDraft = {
+          title: cleanTitle,
+          rule: snap.rule,
+          ends: snap.ends,
+          start_date: snap.start,
+          time: repeatUnit(snap.rule) === 'day' ? snap.time || null : null,
+          folder_id: snap.folderId,
+          memo: cleanMemo,
+          notify_off: snap.notifyOff,
+          checklist: snap.items.map(item => ({ ...item, title: item.title.replace(/[\r\n]+/g, ' ').trim() })).filter(item => item.title),
+          ...(resolvedGoal ? { goal: resolvedGoal } : {}),
+          ...(repeatExtrasWrite && (Object.keys(cleanExtras).length || hadTemplateExtras) ? { own_values: cleanExtras } : {}),
+        };
+
+        const sig = normalizedRepeatDraftKey(nextDraft);
+        const liveOccs = store.getOccurrences();
+        const targetSchedule = intervalSchedule(targetSeries, liveOccs);
+        const cutDay = curEffectiveDay >= targetSeries.start_date && occurrencesBetween(targetSchedule, curEffectiveDay, curEffectiveDay).length > 0
+          ? curEffectiveDay
+          : (nextOccurrence(targetSchedule, targetSeries.start_date) ?? targetSeries.start_date);
+        if (nextDraft.start_date < cutDay) {
+          if (!silentValidation) setError('시작할 날짜를 확인해 주세요.');
+          return;
+        }
+
+        if (!closeAfter && repeatDraftMatchesSeries(targetSeries, nextDraft, cutDay, repeatExtrasWrite)) return;
+        if (closeAfter && autoSavedSigRef.current !== null && autoSavedSigRef.current === sig) {
+          closed = true;
+          repeatClose();
+          return;
+        }
+
+        const op = buildRepeatSplitOp(targetSeries, cutDay, nextDraft, effectiveBase, repeatExtrasWrite);
         const watch = { opId: op.opId, repeatId: targetSeries.id, day: cutDay };
         stageDetailOp(store, op, watch);
         stagedOpId = op.opId;
@@ -824,9 +874,27 @@ export function TaskDetail(props: TaskDetailProps) {
         stagedOpId = null;
         if (flushStore) flushStoreNow(store);
         const created = store.getRepeats().find(r => r.id === op.newId);
-        openedRef.current = { seriesId: op.newId, baseSeq: created?.seq ?? 0 };
+        const confirmedSeq = created && created.seq > 0 && created.groups.change?.d === store.deviceId ? created.seq : 0;
+        openedRef.current = { seriesId: op.newId, baseSeq: confirmedSeq, awaitingConfirm: confirmedSeq === 0 };
         autoSavedSigRef.current = sig;
-        if (closeAfter) {
+        if (!closeAfter) {
+          const nextSchedule = created
+            ? intervalSchedule(created, store.getOccurrences())
+            : { rule: nextDraft.rule, start_date: nextDraft.start_date, ends: nextDraft.ends, stopped_on: null, deleted_at: null };
+          const movedOffCurrentDay = nextDraft.start_date > curEffectiveDay
+            || occurrencesBetween(nextSchedule, curEffectiveDay, curEffectiveDay).length === 0;
+          if (movedOffCurrentDay) {
+            const firstOccDay = nextOccurrence(nextSchedule, nextDraft.start_date) ?? nextDraft.start_date;
+            effectiveDayRef.current = firstOccDay;
+            setActiveTarget({ sourceKey, repeatId: op.newId, day: firstOccDay });
+            if (firstOccDay !== snap.start) {
+              setStart(firstOccDay);
+              repeatDraftRef.current.start = firstOccDay;
+            }
+            repeatOnRetargetRef.current?.({ repeatId: op.newId, day: firstOccDay });
+          }
+        } else {
+          closed = true;
           repeatClose();
           snack({ text: PROMOTE_APPLIED_NOTICE, undo: { firstOpId: op.opId } });
         }
@@ -837,8 +905,8 @@ export function TaskDetail(props: TaskDetailProps) {
           else clearStagedDetailOp(store, stagedOpId);
         }
         if (!silentValidation) setError(err instanceof Error ? err.message : '반복을 저장하지 못했습니다.');
-        if (closeAfter) setBusy(false);
       } finally {
+        if (closeAfter && !closed) setBusy(false);
         savingRepeatPromiseRef.current = null;
         if (repeatResaveRef.current && !closeAfter && !repeatAutosave.isComposing() && !extraComposingRef.current) {
           const next = repeatResaveRef.current;
@@ -1040,7 +1108,7 @@ export function TaskDetail(props: TaskDetailProps) {
             </button>
             {openSec === 'when' && (
               <div className={s.detailExpand} data-v4-rsec-when="">
-                <label className={s.fieldRow}>시작하는 날<input type="date" required value={start} min={effectiveDay} onChange={e => setStart(e.target.value)} /></label>
+                <label className={s.fieldRow}>시작하는 날<input type="date" required value={start} min={effectiveDay} onChange={e => { const val = e.target.value; setStart(val); repeatDraftRef.current.start = val; }} /></label>
                 {periodStartLabel(rule, start, effectiveDay) && <small className={s.memoHint} data-tu-period-start="">{periodStartLabel(rule, start, effectiveDay)}</small>}
                 {repeatUnit(rule) === 'day' && (
                   <div className={s.fieldRow}>
@@ -1192,21 +1260,34 @@ export function TaskDetail(props: TaskDetailProps) {
               </div>
             )}
             {whereExtras.map(key => (
-              <ExtraRow
-                key={key}
-                label={extraLabel(key)}
-                value={extra[key]}
-                editing={editingExtra === key}
-                readOnly={repeatDisabled}
-                maxLength={extraLimit(key)}
-                setEditing={on => setEditingExtra(on ? key : null)}
-                save={(text, _base, flush) => setRepeatExtra(key, text, flush)}
-                getBase={() => openedRef.current?.baseSeq ?? series!.seq}
-                detailRow={key}
-                detailLabel={extraLabel(key)}
-                onFlushStore={() => flushStoreNow(store)}
-                onComposingChange={c => { extraComposingRef.current = c; }}
-              />
+              repeatExtrasWrite ? (
+                <ExtraRow
+                  key={key}
+                  label={extraLabel(key)}
+                  value={extra[key]}
+                  editing={editingExtra === key}
+                  readOnly={repeatDisabled}
+                  maxLength={extraLimit(key)}
+                  setEditing={on => setEditingExtra(on ? key : null)}
+                  save={(text, _base, flush) => setRepeatExtra(key, text, flush)}
+                  getBase={() => openedRef.current?.baseSeq ?? series!.seq}
+                  detailRow={key}
+                  detailLabel={extraLabel(key)}
+                  onFlushStore={() => flushStoreNow(store)}
+                  onComposingChange={c => { extraComposingRef.current = c; }}
+                />
+              ) : (
+                <div
+                  key={key}
+                  className={v4.drow + ' ' + v4.drowDisabled}
+                  aria-disabled="true"
+                  data-v4-detail-row={key}
+                  data-v4-unsupported={key}
+                >
+                  <span className={v4.dl} data-v4-detail-label={extraLabel(key)}>{extraLabel(key)}</span>
+                  <span className={v4.dval + ' ' + v4.dmute}>{extra[key] ?? '없음'}</span>
+                </div>
+              )
             ))}
           </>
         ) : (
@@ -1344,31 +1425,51 @@ export function TaskDetail(props: TaskDetailProps) {
       </div>
 
       {/* Shared extra fields (비용 · 준비물 · 걸리는 시간 + future EXTRA_KEYS) for both normal and repeat */}
-      {shownExtra.length > 0 && (
+      {isRepeat && !repeatExtrasWrite ? (
         <div className={v4.dsec} data-v4-dsec="extra">
-          {shownExtra.map(key => (
-            <ExtraRow
+          {moreExtras.map(key => (
+            <div
               key={key}
-              label={extraLabel(key)}
-              value={extra[key]}
-              editing={editingExtra === key}
-              readOnly={isRepeat ? repeatDisabled : store.readOnly}
-              maxLength={extraLimit(key)}
-              setEditing={on => setEditingExtra(on ? key : null)}
-              save={(text, base, flush) => (isRepeat ? setRepeatExtra(key, text, flush) : setExtra(key, text, base, flush))}
-              getBase={() => (isRepeat ? (openedRef.current?.baseSeq ?? series!.seq) : (store.getTask(taskId)?.seq ?? taskRow!.seq))}
-              detailRow={key}
-              detailLabel={extraLabel(key)}
-              onFlushStore={() => flushStoreNow(store)}
-              onComposingChange={isRepeat ? (c => { extraComposingRef.current = c; }) : undefined}
-            />
+              className={v4.drow + ' ' + v4.drowDisabled}
+              aria-disabled="true"
+              data-v4-detail-row={key}
+              data-v4-unsupported={key}
+            >
+              <span className={v4.dl} data-v4-detail-label={extraLabel(key)}>{extraLabel(key)}</span>
+              <span className={v4.dval + ' ' + v4.dmute}>{extra[key] ?? '없음'}</span>
+            </div>
           ))}
+          <p className={v4.pastNote} data-v4-unsupported-note="">반복 할 일은 아직 지원하지 않아요</p>
         </div>
-      )}
-      {chipExtra.length > 0 && !(isRepeat ? repeatDisabled : store.readOnly) && (
-        <div className={v4.addf} data-v4-addf="">
-          {chipExtra.map(key => <button type="button" key={key} onClick={() => setEditingExtra(key)}>+ {extraLabel(key)}</button>)}
-        </div>
+      ) : (
+        <>
+          {shownExtra.length > 0 && (
+            <div className={v4.dsec} data-v4-dsec="extra">
+              {shownExtra.map(key => (
+                <ExtraRow
+                  key={key}
+                  label={extraLabel(key)}
+                  value={extra[key]}
+                  editing={editingExtra === key}
+                  readOnly={isRepeat ? repeatDisabled : store.readOnly}
+                  maxLength={extraLimit(key)}
+                  setEditing={on => setEditingExtra(on ? key : null)}
+                  save={(text, base, flush) => (isRepeat ? setRepeatExtra(key, text, flush) : setExtra(key, text, base, flush))}
+                  getBase={() => (isRepeat ? (openedRef.current?.baseSeq ?? series!.seq) : (store.getTask(taskId)?.seq ?? taskRow!.seq))}
+                  detailRow={key}
+                  detailLabel={extraLabel(key)}
+                  onFlushStore={() => flushStoreNow(store)}
+                  onComposingChange={isRepeat ? (c => { extraComposingRef.current = c; }) : undefined}
+                />
+              ))}
+            </div>
+          )}
+          {chipExtra.length > 0 && !(isRepeat ? repeatDisabled : store.readOnly) && (
+            <div className={v4.addf} data-v4-addf="">
+              {chipExtra.map(key => <button type="button" key={key} onClick={() => setEditingExtra(key)}>+ {extraLabel(key)}</button>)}
+            </div>
+          )}
+        </>
       )}
 
       {error && <p role="alert" className={v4.derr}>{error}</p>}

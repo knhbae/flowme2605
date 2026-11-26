@@ -159,6 +159,8 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
   // (an empty one gets a temporary write line; once it goes away the day is no longer kept in the list).
   const [sideAsk,setSideAsk]=useState<SideView>('calendar'),[calDay,setCalDay]=useState<string|null>(null);
   const [repeatDetail,setRepeatDetail]=useState<RepeatDetailTarget|null>(null);
+  const repeatDetailLatestRef=useRef<RepeatDetailTarget|null>(null);
+  const openSideDetail=()=>{if(repeatDetailLatestRef.current){setRepeatDetail(repeatDetailLatestRef.current);repeatDetailLatestRef.current=null;}setSideAsk('detail');};
   const [temp,setTemp]=useState<{date:string;n:number}|null>(null),[unpin,setUnpin]=useState<string|null>(null);
   // V12-D2: a past day picked on a wide calendar opens 지난 날 보기 there.
   const [pastFocus,setPastFocus]=useState<{date:string;n:number}|null>(null);
@@ -206,7 +208,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     catch{snack({text:'옮기지 못했어요'});}
   }
   // 자세히 chosen: on a wide screen the right column turns to it, and its row is marked in the list.
-  useEffect(()=>{if(actions.detail){setRepeatDetail(null);setSideAsk('detail');}},[actions.detail]);
+  useEffect(()=>{if(actions.detail){repeatDetailLatestRef.current=null;setRepeatDetail(null);setSideAsk('detail');}},[actions.detail]);
   const closeTaskDetailRef=useRef(actions.closeDetail);
   closeTaskDetailRef.current=actions.closeDetail;
   useEffect(()=>{
@@ -215,6 +217,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
       const detail=(e as CustomEvent<RepeatDetailTarget>).detail;
       if(detail?.repeatId && detail?.day){
         closeTaskDetailRef.current();
+        repeatDetailLatestRef.current=null;
         setRepeatDetail(detail);
         setSideAsk('detail');
       }
@@ -570,7 +573,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
       </header>}
       {migrationEntry?.(settings,preview?setMigLink:undefined)}
       {preview && !wide && actions.detail && <TaskDetail key={actions.detail} store={store} id={actions.detail} today={today} backLabel={tabs[tab]}/>}
-      {preview && !wide && !actions.detail && repeatDetail && <RepeatDetail key={repeatDetail.repeatId+'|'+repeatDetail.day} store={store} repeatId={repeatDetail.repeatId} day={repeatDetail.day} today={today} backLabel={tabs[tab]} close={()=>setRepeatDetail(null)}/>}
+      {preview && !wide && !actions.detail && repeatDetail && <RepeatDetail key={repeatDetail.repeatId+'|'+repeatDetail.day} store={store} repeatId={repeatDetail.repeatId} day={repeatDetail.day} today={today} backLabel={tabs[tab]} onRetarget={next=>{repeatDetailLatestRef.current=next;}} close={()=>{repeatDetailLatestRef.current=null;setRepeatDetail(null);}}/>}
       {store.readOnly && <p>이 탭에서는 읽을 수만 있습니다.</p>}
       {syncVisible && <p role="status" className={styles.syncNotice}>{syncNotice.kind==='folder-removed'?'폴더가 삭제되어 할 일을 폴더 없이 저장했습니다.':syncNotice.kind==='revived'?'다른 기기에서 지웠던 할 일입니다.':'다른 기기에서 나중에 고친 값을 남겼습니다.'}
         <button type="button" onClick={()=>setNoticeSeen(syncNotice.id)}>닫기</button></p>}
@@ -610,7 +613,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
         <button type="button" className={v4.sideOdClose} onClick={()=>setPanel(null)}>닫기 ✕</button>
         <OverduePanel store={store} today={today} model={overdue}/></div>:sideNow==='calendar' && tab==='today'?
         <PcTimePanel store={store} tasks={tasks} repeats={repeats} occurrences={occurrences} paused={paused} today={today}
-          hasDetail={!!activeDetail} onOpenDetail={()=>setSideAsk('detail')}
+          hasDetail={!!activeDetail} onOpenDetail={openSideDetail}
           modalOpen={actions.modal || settings || !!sheet || topMenu || !!folderMove}
           monthCalendar={<div className={v4.sidecal}><MonthCalendar day={calDay??viewDay} {...{today,occurrences}} repeats={allRepeats} hiddenFolders={paused}
             tasks={tasks} select={setCalDay} pick={pickDay} write={pickDay} small={!desktop} v4Dots/>
@@ -622,9 +625,9 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
                 openMenu={id=>actions.openMenu(id)} openDetail={id=>actions.openDetail(id)}/>;})()}</div>}/>:<>
       <div className={v4.seg} role="group" aria-label="오른쪽 칸">
         <button type="button" aria-pressed={sideNow==='calendar'} onClick={()=>setSideAsk('calendar')}>{tab==='today'?'시간 칸':'달력'}</button>
-        <button type="button" aria-pressed={sideNow==='detail'} disabled={!activeDetail} onClick={()=>setSideAsk('detail')}>자세히</button></div>
+        <button type="button" aria-pressed={sideNow==='detail'} disabled={!activeDetail} onClick={openSideDetail}>자세히</button></div>
       {sideNow==='detail' && actions.detail?<TaskDetail key={actions.detail} store={store} id={actions.detail} today={today} backLabel={tabs[tab]} pane/>:
-        sideNow==='detail' && repeatDetail?<RepeatDetail key={repeatDetail.repeatId+'|'+repeatDetail.day} store={store} repeatId={repeatDetail.repeatId} day={repeatDetail.day} today={today} backLabel={tabs[tab]} pane close={()=>{setRepeatDetail(null);setSideAsk('calendar');}}/>:
+        sideNow==='detail' && repeatDetail?<RepeatDetail key={repeatDetail.repeatId+'|'+repeatDetail.day} store={store} repeatId={repeatDetail.repeatId} day={repeatDetail.day} today={today} backLabel={tabs[tab]} pane onRetarget={next=>{repeatDetailLatestRef.current=next;}} close={()=>{repeatDetailLatestRef.current=null;setRepeatDetail(null);setSideAsk('calendar');}}/>:
         <div className={v4.sidecal}><MonthCalendar day={calDay??viewDay} {...{today,occurrences}} repeats={allRepeats} hiddenFolders={paused}
           tasks={sideFolder?allTasks:tasks} folder={sideFolder} folderHome={sideFolder?folderHomeDay(allTasks.filter(row=>row.folder_id===sideFolder.id && !row.deleted_at && !row.parent_id),today):undefined}
           select={setCalDay} pick={sideFolder?setCalDay:pickDay} write={sideFolder?undefined:pickDay} small={!desktop} v4Dots/></div>}</>}
