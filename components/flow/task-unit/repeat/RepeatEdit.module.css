@@ -105,6 +105,9 @@
   color: var(--v4-donetx, var(--v4-ink3));
   text-decoration: line-through;
 }
+.occ[data-tu-occ-status="done"][data-tu-occ-part="true"] .titleInput {
+  text-decoration: none;
+}
 
 /* Inline badges: single-line, fixed height inside the 46px row so toggling 이번만 never causes vertical scroll jumps. */
 .badges {
@@ -145,6 +148,18 @@
   background: #e8eefb;
   color: #3d5fb3;
   font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  white-space: nowrap;
+}
+.repMark {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: 22px;
+  padding: 0 4px;
+  color: var(--v4-acc);
+  font-size: 14px;
   font-weight: 700;
   line-height: 1;
   white-space: nowrap;

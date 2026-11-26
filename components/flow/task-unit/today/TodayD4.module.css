@@ -86,6 +86,9 @@
 .add.add { min-height: 44px; border-radius: 12px; white-space: nowrap; }
 .aimX { flex: none; width: 36px; min-height: 44px; padding: 0; background: none; color: var(--v4-ink3); font-size: 14px; }
 .menuBtn.menuBtn { min-height: 44px; padding: 0 4px 0 8px; font-size: 14px; color: var(--v4-ink2); white-space: nowrap; }
+.pastHistoryBtn.pastHistoryBtn { display: inline-flex; align-items: center; gap: 4px; min-height: 44px; padding: 0 8px; border-radius: 10px; background: none; font-size: 13px; font-weight: 600; color: var(--v4-ink2); white-space: nowrap; }
+.pastHistoryBtn > span:first-child { color: var(--v4-acc); font-weight: 800; }
+.pastHistoryBtn:active { background: var(--v4-press); }
 
 /* ---------- bottom nav (phone): 오늘 · 캘린더 · 폴더 · 찾기 · 설정 ---------- */
 .nav > button { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; min-height: 54px; padding: 4px 0;
@@ -136,3 +139,28 @@
 .sideRow[data-done] .sideTitle { color: var(--v4-ink3); text-decoration: line-through; }
 .sideMore { flex: none; width: 44px; min-height: 44px; background: none; color: var(--v4-more); font-size: 18px; }
 .sideEmpty { margin: 6px 8px; font-size: 14px; color: var(--v4-ink3); }
+
+/* ---------- today inline repeats, 폴더 없음 & done fold (11/26) ---------- */
+.pastHistoryBtn { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-width: 44px; min-height: 44px; padding: 0 10px;
+  border: 1px solid var(--v4-line); border-radius: 10px; background: var(--v4-bg); color: var(--v4-ink2); font-size: 13.5px; font-weight: 600; white-space: nowrap; }
+.pastHistoryBtn > span:first-child { color: var(--v4-acc); font-weight: 800; }
+:global([data-v4-layout="phone"]) .pastHistoryBtn { padding: 0; border-color: transparent; background: none; }
+:global([data-v4-layout="phone"]) .pastHistoryBtn > span:last-child { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+.unfiledGroup { margin: 12px 4px 2px 0; padding: 0; border: 0; background: none; }
+.unfiledHead { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 13px; font-weight: 600; color: var(--v4-ink3); }
+.doneFold { margin: 6px 0 0; }
+.doneFoldBtn { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 0 16px; background: none; font-size: 14px; font-weight: 600; color: var(--v4-ink2); text-align: start; }
+.doneFoldCheck { color: var(--v4-acc); font-weight: 800; }
+.doneFoldCaret { margin-inline-start: auto; font-size: 12.5px; color: var(--v4-ink3); }
+.doneFoldBody { padding: 0 2px 4px 5px; }
+.doneRow { display: flex; align-items: center; gap: 0; min-height: 44px; color: var(--v4-ink3); }
+.doneCheck { flex: none; display: grid; place-items: center; width: 44px; min-width: 44px; min-height: 44px; padding: 0; border: 0; background: none; cursor: pointer; }
+.doneCheck > span { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--v4-acc); border: 2px solid var(--v4-acc); color: var(--v4-onacc); font-size: 12px; font-weight: 800; }
+.doneCheck:disabled { opacity: .45; cursor: default; }
+.doneMain { flex: 1; min-width: 0; display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 6px; min-height: 44px; padding: 10px 12px 10px 0; border: 0; background: none; text-align: start; font: inherit; font-size: 15px; color: var(--v4-donetx, var(--v4-ink3)); cursor: pointer; }
+.doneRepeatMark { flex: none; color: var(--v4-acc); opacity: .75; font-size: 13px; font-weight: 700; }
+.doneTime { flex: none; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--v4-ink3); white-space: nowrap; }
+.doneTitle { overflow-wrap: anywhere; text-decoration: line-through; }
+.doneTitlePart { text-decoration: none; }
+.doneMeta { flex: none; font-size: 12px; color: var(--v4-ink3); white-space: nowrap; }
+.doneFolder { margin-inline-start: auto; font-size: 12px; color: var(--v4-ink3); white-space: nowrap; }

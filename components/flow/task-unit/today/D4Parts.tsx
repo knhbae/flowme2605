@@ -98,18 +98,16 @@ export function D4Sheet({ title, close, children, label }: { title: string; clos
     </section></div>;
 }
 
-/** 보기·되돌리기: the last change can be undone by name; 끝낸 일 보기 shows done lines in the list. */
-export function TopMenu({ store, close, showDone, setShowDone, doneCount, pc, titleOf }: {
-  store: TuStore; close: () => void; showDone: boolean; setShowDone: (on: boolean) => void; doneCount: number; pc: boolean;
+/** 보기·되돌리기: the last change can be undone by name (끝낸 일 보기 toggle removed in preview; today's done fold handles today and header ✓ handles past history). */
+export function TopMenu({ store, close, pc, titleOf }: {
+  store: TuStore; close: () => void; pc: boolean;
   titleOf: () => string | null;
 }) {
   const last = titleOf(), can = !store.readOnly && last !== null;
   // Review 11/23: the menu is 보기; 되돌리기 is its first row (still findable after the 5 s notice is gone).
   const undoRow = <button type="button" className={d4.item} disabled={!can} data-v4-undo-last="" onClick={() => { close(); void store.undo(); }}>
     <span>최근 변경 되돌리기{last ? ' · ' + last : ''}</span>{can ? pc && <span className={d4.meta}>Ctrl+Z</span> : <span className={d4.meta}>변경 없음</span>}</button>;
-  const doneRow = <button type="button" className={d4.item} aria-pressed={showDone} data-v4-show-done="" onClick={() => { setShowDone(!showDone); close(); }}>
-    <span>끝낸 일 보기 · {doneCount}개</span>{showDone && <span className={d4.meta}>✓ 켜짐</span>}</button>;
-  return <D4Sheet title="보기" close={close}>{undoRow}<div className={d4.divider} />{doneRow}</D4Sheet>;
+  return <D4Sheet title="보기" close={close}>{undoRow}</D4Sheet>;
 }
 
 /**

@@ -99,11 +99,9 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     if(!settings&&window.location.pathname==='/alpha/settings')window.history.replaceState(window.history.state,'','/alpha');
   },[settings]);
   const [sheet,setSheet]=useState<Sheet|null>(null);
-  // today-v4 D (11/23): 끝낸 일 보기, the 보기·되돌리기 menu, a folder's N건 옮기기, the old screen's link, the day + 할 일 aims at.
-  const [showDone,setShowDone]=useState(false),[topMenu,setTopMenu]=useState(false);
+  // today-v4 D (11/23): the 보기·되돌리기 menu, a folder's N건 옮기기, the old screen's link, the day + 할 일 aims at.
+  const [topMenu,setTopMenu]=useState(false);
   const [folderMove,setFolderMove]=useState<{folder:{id:string;title:string};ids:readonly string[];day:string|null;step:'menu'|'move'}|null>(null);
-  // Review 11/23: today's repeats are one folded "반복 N" row at the bottom of today (not a folder-like subtitle).
-  const [repeatOpen,setRepeatOpen]=useState(false);
   const [migLink,setMigLink]=useState<MigrationLink|null>(null),[aimDay,setAimDay]=useState<string|null>(null);
   const [askTomorrow,setAskTomorrow]=useState<string|null>(null);
   const [exportScope,setExportScope]=useState<TuExportScope>({kind:'all'});
@@ -337,29 +335,30 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     const base=row && row.do_unit==='none' && row.due_date===today && group.do_date===today?{...group,do_date:null,do_unit:'none' as const}:group;
     setPin({id,group:base,sort_key:row?.sort_key});
   }
-  const render:RenderBlock=(block,options={})=><DayBlock key={(block.unit??'day')+'/'+block.date+'/'+(options.folderId??'')}
-    {...options} flowFolders={folders} flowRepeats={!options.flat&&options.folderId===undefined&&!(preview&&tab==='today'&&!past&&block.date&&!repeatOnDList(block.date,today,block.unit??'day'))?flowRepeatBlocks.get((block.unit??'day')+block.date):undefined} flowHead={tab==='today'&&block.date===today} {...{block,store,today,editing,heldIds}} conflicts={issueMap}
-    folderMove={preview?(folder,ids,day)=>setFolderMove({folder,ids,day,step:'menu'}):undefined}
-    childOf={actions.childOf} memoId={actions.memoId} menuBlock={menuBlock} menu={(id,instance)=>{setMenuBlock(instance);actions.openMenu(id);}} moveGroup={actions.moveGroup}
-    onMemoClose={actions.closeMemo} showHeld={()=>setSaveOpen(true)} choose={setConflictId}
-    tail={dRepeats(block,options) && <div className={d4.repeatFold} data-v4-repeats="">
-        <button type="button" className={d4.repeatFoldRow} aria-expanded={repeatOpen} data-v4-repeat-fold="" onClick={()=>setRepeatOpen(o=>!o)}>
-          <span aria-hidden="true">↻</span><span>반복 {todayRepeatCount}</span><span className={d4.meta}>{repeatOpen?'접기 ▴':'▾'}</span></button>
-        {repeatOpen && dRepeats(block,options)}</div>}>
-      {!options.flat && tab!=='folders' && block.date && block.unit!=='none' && block.unit!=='year' && !dRepeats(block,options)
-        && !(preview&&tab==='today'&&!past&&!repeatOnDList(block.date,today,block.unit??'day')) && <RepeatList store={store} omitFolders={tab==='today'&&options.folderId===undefined&&flowRepeatBlocks.has((block.unit??'day')+block.date)?flowRuns:undefined} hiddenFolders={paused} from={block.date} to={block.date} unit={block.unit??'day'} folderId={options.folderId}/>}
-      {!options.flat && (block.unit==='day'||block.unit==='none') && (memosByDay.get(block.date)??[])
-        .filter(memo=>options.folderId===undefined || memo.folder_id===options.folderId)
-        .map(memo=><DayMemo key={memo.id} store={store} owner={owner} row={memo}/>)}
-      {options.history && block.date && <DayHistory entries={options.history} today={today} day={block.date}/>}
-    </DayBlock>;
-  // D: today's repeats on the today list (when there are any) fold into one "반복 N" row at the bottom of today.
-  const todayRepeatCount=useMemo(()=>preview?projectRepeats(repeats,occurrences,today,today,today).filter(r=>r.unit==='day' && !(r.status==='open'&&r.repeat.folder_id&&paused.has(r.repeat.folder_id))).length:0,
-    [preview,repeats,occurrences,today,paused]);
-  function dRepeats(block:Parameters<RenderBlock>[0],options:Parameters<RenderBlock>[1]={}){
-    if(!preview || tab!=='today' || past || options.flat || options.folderId!==undefined || (block.unit??'day')!=='day' || block.date!==today || !todayRepeatCount)return undefined;
-    return <RepeatList store={store} omitFolders={flowRepeatBlocks.has('day'+today)?flowRuns:undefined} hiddenFolders={paused} from={today} to={today} unit="day"/>;
-  }
+  // Preview today (11/26): all due day repeat occurrences for today appear inline in their folders (and in today's done fold).
+  const todayRepeats=useMemo(()=>{
+    if(!preview || tab!=='today' || past)return undefined;
+    return projectRepeats(allRepeats,occurrences,today,today,today)
+      .filter(r=>r.unit==='day' && !(r.status==='open' && r.repeat.folder_id && paused.has(r.repeat.folder_id)));
+  },[preview,tab,past,allRepeats,occurrences,today,paused]);
+  const render:RenderBlock=(block,options={})=>{
+    const isPreviewToday=preview && tab==='today' && !past && !options.flat && options.folderId===undefined && (block.unit??'day')==='day' && block.date===today;
+    return <DayBlock key={(block.unit??'day')+'/'+block.date+'/'+(options.folderId??'')}
+      {...options} flowFolders={folders} flowRepeats={!isPreviewToday && !options.flat && options.folderId===undefined && !(preview&&tab==='today'&&!past&&block.date&&!repeatOnDList(block.date,today,block.unit??'day'))?flowRepeatBlocks.get((block.unit??'day')+block.date):undefined}
+      todayRepeats={isPreviewToday?todayRepeats:undefined}
+      openDetail={preview?actions.openDetail:undefined}
+      flowHead={tab==='today'&&block.date===today} {...{block,store,today,editing,heldIds}} conflicts={issueMap}
+      folderMove={preview?(folder,ids,day)=>setFolderMove({folder,ids,day,step:'menu'}):undefined}
+      childOf={actions.childOf} memoId={actions.memoId} menuBlock={menuBlock} menu={(id,instance)=>{setMenuBlock(instance);actions.openMenu(id);}} moveGroup={actions.moveGroup}
+      onMemoClose={actions.closeMemo} showHeld={()=>setSaveOpen(true)} choose={setConflictId}>
+        {!isPreviewToday && !options.flat && tab!=='folders' && block.date && block.unit!=='none' && block.unit!=='year'
+          && !(preview&&tab==='today'&&!past&&!repeatOnDList(block.date,today,block.unit??'day')) && <RepeatList store={store} omitFolders={tab==='today'&&options.folderId===undefined&&flowRepeatBlocks.has((block.unit??'day')+block.date)?flowRuns:undefined} hiddenFolders={paused} from={block.date} to={block.date} unit={block.unit??'day'} folderId={options.folderId}/>}
+        {!options.flat && (block.unit==='day'||block.unit==='none') && (memosByDay.get(block.date)??[])
+          .filter(memo=>options.folderId===undefined || memo.folder_id===options.folderId)
+          .map(memo=><DayMemo key={memo.id} store={store} owner={owner} row={memo}/>)}
+        {options.history && block.date && <DayHistory entries={options.history} today={today} day={block.date}/>}
+      </DayBlock>;
+  };
   const weekDue=useMemo(()=>{
     const start=startOfWeek(viewDay),end=addDays(start,6);
     return tasks.filter(row=>!row.parent_id && !row.deleted_at && row.status==='open' && row.due_date && row.due_date>=start && row.due_date<=end &&
@@ -516,9 +515,6 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
       onClick={()=>{setPanel(panel==='overdue'?null:'overdue');if(wide)setSideAsk('calendar');}}><i className={d4.dotLate} aria-hidden="true"/>밀린 일 {overdue.total}<span aria-hidden="true"> ›</span></button>}
       {migLink && <a className={d4.link} href={migLink.href} data-v4-migration-link=""><i className={d4.dotOld} aria-hidden="true"/>예전 화면의 글 {migLink.count}개<span aria-hidden="true"> ›</span></a>}</>;
   }
-  // 끝낸 일 보기 · N개: today's done tasks and repeat occurrences.
-  const doneToday=useMemo(()=>(calendar.days.get(today)?.filter(r=>r.status==='done').length??0)+
-    (preview?projectRepeats(repeats,occurrences,today,today,today).filter(r=>r.status==='done').length:0),[calendar,today,preview,repeats,occurrences]);
   const undoTitle=()=>{const p=store.peekUndo?.();if(!p)return null;
     return undoTarget(p.ids,id=>store.getTask(id)?.title??store.getRepeats().find(r=>r.id===id)?.title??store.getFolders().find(f=>f.id===id)?.title)??'';};
   function overdueBadge(){
@@ -531,7 +527,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
   const sideFolder=preview && desktop && tab==='folders' && folderId?folders.find(row=>row.id===folderId):undefined;
   // On phone preview, the fixed top area never compacts or hides rows on scroll so the scroll container's top and height stay constant.
   const compactTop=preview && wide && compact && tab==='today';
-  return <ShowDoneContext.Provider value={preview && showDone}><main ref={app} className={styles.workspace} data-tu-workspace="" data-v4-layout={preview?(desktop?'pc':wide?'tablet':'phone'):undefined}>
+  return <ShowDoneContext.Provider value={false}><main ref={app} className={styles.workspace} data-tu-workspace="" data-v4-layout={preview?(desktop?'pc':wide?'tablet':'phone'):undefined}>
     <nav className={styles.rail} aria-label="화면 이동">{nav()}
       {wide && <button type="button" onClick={()=>setSheet('search')}>찾기</button>}
       <div className={styles.railFolders}>{folders.filter(row=>!row.deleted_at).map(row=><button type="button" key={row.id} data-tu-folder-target={row.id} onClick={()=>openFolder(row.id)}>
@@ -552,6 +548,8 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
           {tab==='calendar' && calendarLabel && <span className={v4.mon}>· {calendarLabel}</span>}
           {tab==='today' && (compactTop || wide) && links()}
           <div className={v4.rt}><div className={v4.save}><SaveBadge store={store} open={saveOpen} setOpen={setSaveOpen}/></div>
+            {tab==='today' && <button type="button" className={d4.pastHistoryBtn} data-v4-past-history="" title="지난 기록 보기" aria-label="지난 기록 보기" onClick={()=>setSheet('completed')}>
+              <span aria-hidden="true">✓</span><span>지난 기록 보기</span></button>}
             {tab==='folders' && <button type="button" disabled={store.readOnly} onClick={()=>void store.undo()}>되돌리기</button>}
             {tab==='folders' && folderId && <button type="button" className={v4.fmenu} aria-haspopup="dialog" data-v4-folder-menu-open="" onClick={()=>setFolderMenu(n=>n+1)}>⋯ 폴더 메뉴</button>}
             {tab==='folders' && !folderId && <button type="button" className={v4.addbtn2} data-v4-new-folder="" disabled={store.readOnly} onClick={()=>setNewFolder(n=>n+1)}>+ 새 폴더</button>}
@@ -613,7 +611,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
         <button type="button" className={v4.sideOdClose} onClick={()=>setPanel(null)}>닫기 ✕</button>
         <OverduePanel store={store} today={today} model={overdue}/></div>:sideNow==='calendar' && tab==='today'?
         <PcTimePanel store={store} tasks={tasks} repeats={repeats} occurrences={occurrences} paused={paused} today={today}
-          hasDetail={!!activeDetail} onOpenDetail={openSideDetail}
+          hasDetail={!!activeDetail} onOpenDetail={openSideDetail} onOpenTaskDetail={actions.openDetail}
           modalOpen={actions.modal || settings || !!sheet || topMenu || !!folderMove}
           monthCalendar={<div className={v4.sidecal}><MonthCalendar day={calDay??viewDay} {...{today,occurrences}} repeats={allRepeats} hiddenFolders={paused}
             tasks={tasks} select={setCalDay} pick={pickDay} write={pickDay} small={!desktop} v4Dots/>
@@ -646,7 +644,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     :<nav className={styles.bottomNav} aria-label="탭">{nav()}</nav>}
     {preview && <D4Snackbar store={store} view={date=>{if(date<today)pickDay(date);else jump(date);}}/>}
     {preview && <RepeatDetailHost store={store} today={today}/>}
-    {preview && topMenu && <TopMenu store={store} close={()=>setTopMenu(false)} showDone={showDone} setShowDone={setShowDone} doneCount={doneToday} pc={desktop} titleOf={undoTitle}/>}
+    {preview && topMenu && <TopMenu store={store} close={()=>setTopMenu(false)} pc={desktop} titleOf={undoTitle}/>}
     {preview && folderMove?.step==='menu' && <FolderHeadMenu folderTitle={folderMove.folder.title} day={folderMove.day} count={folderMove.ids.length} close={()=>setFolderMove(null)}
       move={()=>setFolderMove(m=>m && {...m,step:'move'})} open={()=>{const id=folderMove.folder.id;setFolderMove(null);openFolder(id);}}/>}
     {preview && folderMove?.step==='move' && <FolderMoveSheet store={store} folderTitle={folderMove.folder.title} day={folderMove.day} ids={folderMove.ids} close={()=>setFolderMove(null)}/>}

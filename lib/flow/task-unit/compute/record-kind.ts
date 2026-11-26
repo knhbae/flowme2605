@@ -285,3 +285,50 @@ export function taskRecordMeta(
   const input = taskRecordMetaInput(task, records, today);
   return input ? formatRecordMeta(input.view, input.prior, now) : null;
 }
+
+export type DoneSummary = { partial: boolean; label: string | null };
+
+/** Summarizes a done task's completion kind (full vs 여기까지 partial) and optional compact meta label. */
+export function taskDoneSummary(
+  task: Pick<TuTask, 'status' | 'percent' | 'do_date' | 'own_values'>,
+  records: readonly TuDayRecord[],
+  today: string,
+): DoneSummary {
+  if (task.status !== 'done') return { partial: false, label: null };
+  const input = taskRecordMetaInput(task, records, today);
+  if (input) {
+    const partial = endedPart(input.view);
+    const label = formatRecordMeta(input.view, null);
+    return { partial, label };
+  }
+  const live = records.filter(r => !r.deleted_at && r.day <= today).sort((a, b) => a.day.localeCompare(b.day));
+  const last = live.at(-1);
+  if (last?.done_kind === 'partial') {
+    return { partial: true, label: task.percent > 0 && task.percent < 100 ? `${task.percent}% · 여기까지` : '여기까지' };
+  }
+  return { partial: false, label: null };
+}
+
+/** Summarizes a done repeat occurrence's completion kind (full vs 여기까지 partial) and optional compact meta label. */
+export function occurrenceDoneSummary(
+  repeat: { goal?: Goal | null },
+  occurrence: { status?: string; percent?: number; amount?: number | null; done_kind?: string | null } | undefined,
+): DoneSummary {
+  if (occurrence?.status !== 'done') return { partial: false, label: null };
+  const goal = repeat.goal ?? null;
+  const part = occurrence.done_kind === 'partial';
+  if (goal) {
+    const pct = goal.unit === '%';
+    const amount = pct
+      ? (part && occurrence.amount != null ? Math.min(100, occurrence.amount) : (occurrence.percent ?? 0))
+      : (occurrence.amount ?? 0);
+    const view: RecordView = { mode: pct ? 'pct' : 'goal', goal: pct ? null : goal, amount, period: 'day', done: true, part };
+    const partial = endedPart(view);
+    return { partial, label: formatRecordMeta(view, null) };
+  }
+  if (part) {
+    const p = occurrence.percent ?? 0;
+    return { partial: true, label: p > 0 && p < 100 ? `${p}% · 여기까지` : '여기까지' };
+  }
+  return { partial: false, label: null };
+}

@@ -28,6 +28,7 @@ import { cleanInput } from '../line/split-merge';
 import { TimePanel } from '../line/TimePanel';
 import { D4Sheet, QuickDayList } from '../today/D4Parts';
 import { openOverdue, openRepeatDetail, snack } from '../today/preview-context';
+import { endedPart } from '../../../../lib/flow/task-unit/compute/record-kind';
 import { RecordMeta } from '../today/RecordMeta';
 import { occurrenceView } from '../today/record/record-model';
 import s from './RepeatEdit.module.css';
@@ -46,6 +47,8 @@ export type RepeatRowV4Props = {
   projected?: ReturnType<typeof describeOccurrence>;
   past?: boolean;
   late?: boolean;
+  /** Today inline mode (11/26): show a small ↻ mark instead of the full "반복" badge. */
+  compactMark?: boolean;
   /** Optional test hooks for static rendering verification. */
   initialModal?: ModalKind | null;
   initialEditing?: boolean;
@@ -58,7 +61,7 @@ function boardDateValue(day: string, today: string): string {
 }
 
 export function RepeatRowV4({
-  store, repeat, day, occurrence: occProp, today = localToday(), projected, past = false, late = false,
+  store, repeat, day, occurrence: occProp, today = localToday(), projected, past = false, late = false, compactMark = false,
   initialModal = null, initialEditing = false,
 }: RepeatRowV4Props) {
   const repeats = useSyncExternalStore(store.subscribe, store.getRepeats, store.getRepeats);
@@ -455,6 +458,7 @@ export function RepeatRowV4({
 
   const confirmInfo = modal === 'promote' && occurrence ? promoteConfirmInfo(series, day, occurrence) : null;
   const goalRecordView = goalRow ? occurrenceView(series, occurrence, recordUnit) : null;
+  const isPartDone = view.status === 'done' && (occurrence?.done_kind === 'partial' || (!!goalRecordView && endedPart(goalRecordView)));
 
   return (
     <div
@@ -463,6 +467,7 @@ export function RepeatRowV4({
       data-tu-repeat={repeat.id}
       data-tu-occ-day={day}
       data-tu-occ-status={view.status}
+      data-tu-occ-part={isPartDone ? 'true' : undefined}
       data-v4-repeat-row=""
       onBlur={e => {
         if (editingLine && !(e.relatedTarget instanceof Node && shellRef.current?.contains(e.relatedTarget))) {
@@ -587,7 +592,9 @@ export function RepeatRowV4({
           />
         </div>
         <span className={s.badges}>
-          <span className={s.repBadge} data-v4-repeat-badge="">반복</span>
+          {compactMark
+            ? <span className={s.repMark} data-v4-repeat-mark="" title="반복" aria-label="반복">↻</span>
+            : <span className={s.repBadge} data-v4-repeat-badge="">반복</span>}
           {diff.hasAny && <span className={s.onceBadge} data-v4-once-tag="">{ONCE_TAG}</span>}
           {Boolean(status) && <span className={s.statusBadge}>{status}</span>}
           {late && <span className={s.lateBadge} data-v4-late="">밀림</span>}
