@@ -891,7 +891,7 @@ test('B4. drag resize & custom duration send base, protect concurrent changes (k
     assert.equal(staleApply.value?.results[0].result, 'kept-other');
     assert.deepEqual(readExtra(server.inspectBackup(owner).rows.tasks.find(t => t.id === id)!.own_values), { place: '회의실 A', duration: '2시간' });
 
-    // 3. Task with a time goal: resize updates duration ONLY and does NOT touch goal; undo restores cleanly.
+    // 3. Task with a time goal: resize is refused (goal defines block length) and own_values stay untouched.
     const goalId = newTaskId();
     await s.putTask(goalId, row('독서', 'B', { do_time: '20:00' }));
     await s.flush();
@@ -901,24 +901,27 @@ test('B4. drag resize & custom duration send base, protect concurrent changes (k
     }]);
     await s.flush();
     const goalTask = s.getTask(goalId)!;
-    const goalResize = buildDurationResizeOp(goalTask, 90, goalTask.seq, null);
-    assert.equal(goalResize.ok, true);
-    if (!goalResize.ok) return;
-    await s.commitOps(goalResize.ops);
-    await s.flush();
-    assert.deepEqual(readExtra(s.getTask(goalId)?.own_values), { goal: { target: 40, unit: '분' }, duration: '1시간 30분' });
-
-    await s.undo({ firstOpId: goalResize.ops[0].opId });
-    await s.flush();
+    assert.deepEqual(buildDurationResizeOp(goalTask, 90, goalTask.seq, null), { ok: false, reason: 'goal' });
     assert.deepEqual(readExtra(s.getTask(goalId)?.own_values), { goal: { target: 40, unit: '분' } });
 
-    // 4. Bounds (< 15 min or past 24:00) and imported Flow tasks are refused.
+    // 4. Bounds (< 15 min or past 24:00), midnight chip picks (recent & default), and imported Flow tasks are refused.
     assert.deepEqual(buildDurationResizeOp(s.getTask(id), 10), { ok: false, reason: 'bounds' });
     const lateId = newTaskId();
-    await s.putTask(lateId, row('늦은 일', 'C', { do_time: '23:30' }));
+    await s.putTask(lateId, row('늦은 일', 'C', { do_time: '23:00' }));
     await s.flush();
-    assert.deepEqual(buildDurationResizeOp(s.getTask(lateId), 45), { ok: false, reason: 'bounds' });
-    assert.equal(buildDurationResizeOp(s.getTask(lateId), 30).ok, true);
+    assert.deepEqual(buildDurationChipOp(s.getTask(lateId), '1시간 30분'), { ok: false, reason: 'midnight' }, 'recent 1시간 30분 chip refused at 23:00');
+    assert.deepEqual(buildDurationChipOp(s.getTask(lateId), '2시간'), { ok: false, reason: 'midnight' }, 'default 2시간 chip refused at 23:00');
+    assert.equal(buildDurationChipOp(s.getTask(lateId), '1시간').ok, true, '1시간 chip allowed at 23:00');
+    assert.equal(buildDurationChipOp(s.getTask(lateId), '30분').ok, true, '30분 chip allowed at 23:00');
+
+    const lateHalfId = newTaskId();
+    await s.putTask(lateHalfId, row('아주 늦은 일', 'D', { do_time: '23:30' }));
+    await s.flush();
+    assert.deepEqual(buildDurationChipOp(s.getTask(lateHalfId), '45분'), { ok: false, reason: 'midnight' }, 'recent 45분 chip refused at 23:30');
+    assert.deepEqual(buildDurationChipOp(s.getTask(lateHalfId), '1시간'), { ok: false, reason: 'midnight' }, 'default 1시간 chip refused at 23:30');
+    assert.equal(buildDurationChipOp(s.getTask(lateHalfId), '30분').ok, true, '30분 chip allowed at 23:30');
+    assert.deepEqual(buildDurationResizeOp(s.getTask(lateHalfId), 45), { ok: false, reason: 'bounds' });
+    assert.equal(buildDurationResizeOp(s.getTask(lateHalfId), 30).ok, true);
 
     const flowTask = { ...s.getTask(id)!, origin: { import_id: 'imp-1', step_id: 's1', offset: 0 } };
     assert.deepEqual(buildDurationResizeOp(flowTask, 60), { ok: false, reason: 'flow' });

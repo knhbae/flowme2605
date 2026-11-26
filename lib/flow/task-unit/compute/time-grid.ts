@@ -2,7 +2,7 @@
 import { addDays, startOfWeek, weekday } from './dates';
 import { goalKind } from '../model/goal';
 import type { TuTask } from '../model/types';
-import { DAY_MINUTES, formatTimeMinutes, parseDurationMinutes, parseTimeMinutes, type DurationInfo } from './line-time';
+import { DAY_MINUTES, formatTimeMinutes, parseDurationMinutes, parseTimeMinutes, readTaskDuration, type DurationInfo } from './line-time';
 // The line label part lives in line-time.ts so TuLine (first load) does not pull these grid rules in.
 export { DAY_MINUTES, formatLineTimeLabel, formatTimeMinutes, parseDurationMinutes, parseTimeMinutes, readTaskDuration, type DurationInfo } from './line-time';
 
@@ -410,12 +410,23 @@ export function pxDeltaToResizeMinutes(
   return snapResizeDurationMinutes(startMin, raw);
 }
 
-/** Only regular (non-repeat, non-imported-Flow) tasks are draggable/resizable on the PC time grid. */
+/** True when picking `chip` duration for a task starting at `startMin` would end past 24:00. */
+export function isDurationChipExceedingMidnight(startMin: number | null | undefined, chip: string): boolean {
+  if (startMin == null || !Number.isFinite(startMin)) return false;
+  const mins = parseDurationMinutes(chip);
+  if (mins === null) return false;
+  return exceedsMidnight(startMin, mins);
+}
+
+/** Only regular (non-repeat, non-imported-Flow, non-time-goal) tasks are resizable on the PC time grid. */
 export function isBlockResizable(
-  item: { kind: 'task' | 'repeat'; task?: Pick<TuTask, 'origin'> | null },
+  item: { kind: 'task' | 'repeat'; durationInfo?: DurationInfo; task?: Partial<Pick<TuTask, 'origin' | 'own_values'>> | null },
   readOnly = false,
 ): boolean {
-  return !readOnly && item.kind === 'task' && !isImportedFlowTask(item.task);
+  if (readOnly || item.kind !== 'task' || isImportedFlowTask(item.task ? { origin: item.task.origin ?? null } : null)) return false;
+  const info = item.durationInfo ?? (item.task?.own_values !== undefined ? readTaskDuration(item.task.own_values) : null);
+  if (info?.kind === 'goal') return false;
+  return true;
 }
 
 /** Classifies a pointerdown target inside a grid block: only the bottom handle starts a resize, never a move. */

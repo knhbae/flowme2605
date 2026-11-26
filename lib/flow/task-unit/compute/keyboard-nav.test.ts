@@ -7,7 +7,7 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import {
   bucketEmptyNavHint, collectLayoutStops, decideNavKey, emptyDayNavHint, FOLDED_ROW_HINT, isNavComposing,
-  nextStopIndex, periodNavHint, sectionJumpIndex, TODAY_SPACER_HINT, type NavStop,
+  isNavHeadFocus, nextStopIndex, periodNavHint, sectionJumpIndex, TODAY_SPACER_HINT, type NavStop,
 } from './keyboard-nav';
 import { groupEmptyBuckets, planV4Rows } from './today-v4';
 import { buildTaskBlocks } from './today-window';
@@ -172,7 +172,7 @@ test('A2. fixed heights checked through CSS classes & rendered V4Days markup (no
 
   const phoneHtml = renderToStaticMarkup(React.createElement(V4Days, {
     today: TODAY, start: TODAY, end: '2027-02-28', repeatEnd: '2026-12-23',
-    blocks, render: renderBlock, repeats: [], occurrences: [], paused: new Set(), memoDays: new Set(),
+    blocks, render: renderBlock, repeats: [], occurrences: [], paused: new Set<string>(), memoDays: new Set<string>(),
     remainingToday: 1, dayOptions: () => ({}), phone: true,
   }));
 
@@ -188,7 +188,7 @@ test('A2. fixed heights checked through CSS classes & rendered V4Days markup (no
   // PC/wide mode also marks today-spacer, empty days, folded periods, and month buckets
   const wideHtml = renderToStaticMarkup(React.createElement(V4Days, {
     today: TODAY, start: TODAY, end: '2027-02-28', repeatEnd: '2026-12-23',
-    blocks, render: renderBlock, repeats: [], occurrences: [], paused: new Set(), memoDays: new Set(),
+    blocks, render: renderBlock, repeats: [], occurrences: [], paused: new Set<string>(), memoDays: new Set<string>(),
     remainingToday: 1, dayOptions: () => ({}), phone: false,
   }));
   assert.ok(wideHtml.includes('data-v4-nav-stop="today-spacer"') && wideHtml.includes('오늘(폴더 없이)'));
@@ -376,4 +376,185 @@ test('A7. non-preview path is completely unchanged (no nav stops, no hints, no p
   assert.ok(!html.includes('data-v4-nav-hint'));
   assert.ok(!html.includes('오늘(폴더 없이)'));
   assert.ok(!html.includes('Enter로 펼치기'));
+});
+
+test('r2-2. 이번 주 안에 and 다음 주 안에 are keyboard write stops even with zero tasks (wide & phone)', () => {
+  const emptyTasks: TuTask[] = [];
+  const store = makeStore(emptyTasks);
+  const blocks = buildTaskBlocks(emptyTasks, [], TODAY);
+  const renderBlock = (block: Parameters<React.ComponentProps<typeof V4Days>['render']>[0], options: Parameters<React.ComponentProps<typeof V4Days>['render']>[1] = {}) =>
+    React.createElement('section', { 'data-test-block': (block.unit ?? 'day') + '/' + (block.date ?? ''), className: options.v4?.sectionClass, store } as Record<string, unknown>);
+
+  // Pure layout stop model includes both empty week stops on wide & phone
+  for (const phone of [false, true]) {
+    const rows = planV4Rows({
+      start: TODAY, end: '2027-02-28', today: TODAY,
+      dayHasContent: () => false, periodHasContent: () => false,
+      buckets: true, foldEmpty: phone,
+    });
+    const displayRows = phone ? groupEmptyBuckets(rows) : rows;
+    const stops = collectLayoutStops({
+      today: TODAY, phone, displayRows, hasFold: false, foldOpen: false,
+      dayTasks: () => [], periodTasks: () => [],
+    });
+    const thisWeekStop = stops.find(s => s.targetKey === 'week/2026-11-23');
+    const nextWeekStop = stops.find(s => s.targetKey === 'week/2026-11-30');
+    assert.ok(thisWeekStop && thisWeekStop.kind === 'period' && thisWeekStop.singleTarget, `this-week stop present (phone=${phone})`);
+    assert.ok(nextWeekStop && nextWeekStop.kind === 'period' && nextWeekStop.singleTarget, `next-week stop present (phone=${phone})`);
+
+    // Rendered V4Days markup exposes both week stops with week-scoped targets
+    const html = renderToStaticMarkup(React.createElement(V4Days, {
+      today: TODAY, start: TODAY, end: '2027-02-28', repeatEnd: '2026-12-23',
+      blocks, render: renderBlock, repeats: [], occurrences: [],
+      paused: new Set<string>(), memoDays: new Set<string>(),
+      remainingToday: 0, dayOptions: () => ({}), phone,
+    }));
+    assert.ok(html.includes('data-v4-nav-stop="period" data-v4-nav-id="period/week/2026-11-23" data-v4-nav-target="week/2026-11-23"'), `rendered 이번 주 안에 stop (phone=${phone})`);
+    assert.ok(html.includes('입력해 이번 주 안에 쓰기'), `이번 주 안에 hint (phone=${phone})`);
+    assert.ok(html.includes('data-v4-nav-stop="period" data-v4-nav-id="period/week/2026-11-30" data-v4-nav-target="week/2026-11-30"'), `rendered 다음 주 안에 stop (phone=${phone})`);
+    assert.ok(html.includes('입력해 다음 주 안에 쓰기'), `다음 주 안에 hint (phone=${phone})`);
+  }
+});
+
+test('r2-3. ← collapses an expanded week group from its head; focused head is not treated as being written', () => {
+  const expandedWeekHead: NavStop = {
+    id: 'period/week/2026-11-23',
+    kind: 'period',
+    folded: false,
+    collapsible: true,
+    singleTarget: true,
+    targetKey: 'week/2026-11-23',
+    sectionStart: true,
+    collapseId: 'periods',
+  };
+  assert.deepEqual(decideNavKey({ key: 'ArrowLeft' }, expandedWeekHead), { kind: 'collapse' });
+
+  // Head button matches isNavHeadFocus; textareas/inputs inside blocks do not.
+  const headButton = { closest: (sel: string) => (sel.includes('[data-v4-nav-stop]') ? {} : null) };
+  const textarea = { closest: () => null };
+  assert.equal(isNavHeadFocus(headButton), true, 'focused period head is recognized as nav head');
+  assert.equal(isNavHeadFocus(textarea), false, 'textarea is not a nav head');
+
+  // V4Days excludes focused nav heads from useLiveBlock and foldRow busy guard.
+  const v4Src = fs.readFileSync(path.join(__dirname, '../../../../components/flow/task-unit/today/V4Days.tsx'), 'utf8');
+  assert.ok(v4Src.includes('!(el instanceof Element) || isNavHeadFocus(el) ? null'), 'useLiveBlock ignores focused nav head buttons');
+  assert.ok(v4Src.includes('const onHead = typeof document !== \'undefined\' && isNavHeadFocus(document.activeElement);'), 'foldRow checks onHead');
+  assert.ok(v4Src.includes('const busy = !onHead && !!liveMark'), 'focused head does not block collapsing expanded week group');
+});
+
+test('r2-4. inline write keeps list scrollHeight and row heights unchanged before, during, and after (today spacer 32px & empty day 44px)', () => {
+  const tasks = [
+    mkTask('t1', '주간 회의', { do_date: TODAY }),
+    mkTask('t2', '보고서 초안', { do_date: TODAY }),
+    mkTask('t3', '가족 점심', { do_date: '2026-11-28' }),
+  ];
+  const makeRender = (targetStore: TuStore) => (block: Parameters<React.ComponentProps<typeof V4Days>['render']>[0], options: Parameters<React.ComponentProps<typeof V4Days>['render']>[1] = {}) => {
+    const roots = block.unfiled.filter(l => !l.depth).map(l => l.task.title);
+    return React.createElement('section', {
+      'data-test-block': (block.unit ?? 'day') + '/' + (block.date ?? ''),
+      className: options.v4?.sectionClass,
+      store: targetStore,
+    } as Record<string, unknown>,
+      options.v4?.head && !options.v4.hideHead ? React.createElement('h2', null, options.v4.head) : null,
+      roots.map(t => React.createElement('div', { key: t, 'data-tu-line': t }, React.createElement('textarea', { 'data-tu-title': t, defaultValue: t }))),
+      options.showBlank ? React.createElement('div', { 'data-tu-line': 'blank' }, React.createElement('textarea', { 'data-tu-blank': 'true' })) : null,
+    );
+  };
+
+  const cssPath = path.join(__dirname, '../../../../components/flow/task-unit/today/TuTodayV4.module.css');
+  const css = fs.readFileSync(cssPath, 'utf8');
+
+  // Verify CSS enforces exact 32px today-spacer inline write, todayArea fill + 32px on wide,
+  // 44px single-line ellipsis on empty day inline write, and floating inline LineBoard overlay.
+  assert.match(css, /\.root \.todayInlineWriteSection\.todayInlineWide\s*\{\s*min-height:\s*calc\(var\(--v4-today-fill,\s*0px\)\s*\+\s*32px\)/);
+  assert.match(css, /\.root \.todayInlineWriteSection[\s\S]*?height:\s*32px\s*!important/);
+  assert.match(css, /\.root \.inlineWriteWrap\s*\{[\s\S]*?height:\s*44px;[\s\S]*?min-height:\s*44px;[\s\S]*?max-height:\s*44px/);
+  const inlineTextAreaIdx = css.indexOf('.root .inlineWriteSection :global([data-tu-line] textarea)');
+  assert.ok(inlineTextAreaIdx >= 0);
+  const inlineTextAreaRule = css.slice(inlineTextAreaIdx, css.indexOf('}', inlineTextAreaIdx) + 1);
+  assert.match(inlineTextAreaRule, /field-sizing:\s*fixed/);
+  assert.match(inlineTextAreaRule, /height:\s*44px\s*!important/);
+  assert.match(inlineTextAreaRule, /white-space:\s*nowrap/);
+  assert.match(inlineTextAreaRule, /text-overflow:\s*ellipsis/);
+  assert.match(css, /\[data-tu-line-board\]\[data-board-inline\][\s\S]*?position:\s*absolute/);
+
+  // 1. Today spacer inline write (wide & phone): compare layout scrollHeight before vs during vs after
+  const renderList = (phone: boolean, inlineKey: string | null, listTasks = tasks) => {
+    const s = makeStore(listTasks);
+    const b = buildTaskBlocks(listTasks, [], TODAY);
+    return renderToStaticMarkup(React.createElement(V4Days, {
+      today: TODAY, start: TODAY, end: '2027-02-28', repeatEnd: '2026-12-23',
+      blocks: b, render: makeRender(s), repeats: [], occurrences: [],
+      paused: new Set<string>(), memoDays: new Set<string>(),
+      remainingToday: listTasks.filter(t => t.do_date === TODAY).length,
+      dayOptions: () => ({}), phone, initialInlineWriteKey: inlineKey,
+    }));
+  };
+
+  // Layout height model matching CSS rules (wide todayFill=600, phone todayFill=0; 11px .blockWrap+.blockWrap divider).
+  const measureTodaySpacerHeight = (html: string, phone: boolean, todayFill: number, contentH: number) => {
+    const hasSpacer = phone ? html.includes('data-v4-today-spacer=""') : html.includes('data-v4-row="today-write-spacer"');
+    const isTodayInline = html.includes('data-v4-today-inline-write="true"');
+    const hasBlank = html.includes('data-tu-blank="true"');
+    const blankH = hasBlank ? (isTodayInline ? 32 : 46) : 0;
+    const minToday = phone ? 0 : (isTodayInline ? todayFill + 32 : todayFill);
+    const todaySectionH = Math.max(minToday, contentH + blankH);
+    const spacerH = hasSpacer ? 32 : 0;
+    return todaySectionH + spacerH;
+  };
+
+  for (const [label, phone, todayFill, contentH] of [
+    ['wide short today', false, 600, 144],
+    ['wide tall today', false, 600, 920],
+    ['phone today', true, 0, 144],
+  ] as const) {
+    const beforeHtml = renderList(phone, null);
+    const duringHtml = renderList(phone, 'day/' + TODAY);
+    const afterHtml = renderList(phone, null);
+    assert.ok(duringHtml.includes('data-v4-today-inline-write="true"'), `${label}: inline write active`);
+    assert.ok(duringHtml.includes('data-tu-blank="true"'), `${label}: blank write line mounted`);
+    const beforeH = measureTodaySpacerHeight(beforeHtml, phone, todayFill, contentH);
+    const duringH = measureTodaySpacerHeight(duringHtml, phone, todayFill, contentH);
+    const afterH = measureTodaySpacerHeight(afterHtml, phone, todayFill, contentH);
+    assert.equal(duringH, beforeH, `${label}: scrollHeight during today-spacer inline write matches before`);
+    assert.equal(afterH, beforeH, `${label}: scrollHeight after closing matches before`);
+  }
+
+  // 2. Empty day (11/27) inline write: stays 44px with no .blockWrap+.blockWrap +11px shift while typing; wraps after save.
+  const emptyBefore = renderList(false, null);
+  const emptyDuring = renderList(false, 'day/2026-11-27');
+  const savedTasks = [...tasks, mkTask('t-long', '매우 긴 할 일 제목이라서 저장한 뒤에는 여러 줄로 자연스럽게 줄바꿈되어야 합니다', { do_date: '2026-11-27' })];
+  const emptyDuringAutosave = renderList(false, 'day/2026-11-27', savedTasks);
+  const emptyAfterSave = renderList(false, null, savedTasks);
+
+  // Measure the 11/27 + 11/28 slice: 11/27 idle is <button data-v4-empty="2026-11-27"> (44px, no .blockWrap);
+  // during inline write it uses .inlineWriteWrap (44px, NOT .blockWrap) so 11/28 does NOT gain +11px divider.
+  const sliceHeight = (html: string, typedTextLines: number) => {
+    const hasEmptyBtn = html.includes('data-v4-empty="2026-11-27"');
+    const isInline = html.includes('data-tu-v4-block="day/2026-11-27"') && html.includes('data-v4-inline-write="true"');
+    const isSavedBlock = html.includes('data-tu-v4-block="day/2026-11-27"') && !isInline;
+    // Only non-inline blockWraps trigger `.blockWrap + .blockWrap` (+11px border on following 11/28 head).
+    const nextDayDividerBonus = isSavedBlock ? 11 : 0;
+    const row27H = hasEmptyBtn ? 44 : isInline ? 44 : 52 + (typedTextLines > 1 ? 68 : 46);
+    const row28H = 52 + 42 + nextDayDividerBonus;
+    return { row27H, totalH: row27H + row28H };
+  };
+
+  assert.ok(emptyBefore.includes('data-v4-empty="2026-11-27"'));
+  assert.ok(emptyDuring.includes('data-v4-inline-write="true"'));
+  const sec27Start = emptyDuring.indexOf('data-test-block="day/2026-11-27"');
+  const sec27End = emptyDuring.indexOf('</section>', sec27Start);
+  assert.ok(sec27Start >= 0 && sec27End > sec27Start, 'inline 11/27 section rendered');
+  assert.ok(!emptyDuring.slice(sec27Start, sec27End).includes('<h2>'), 'no heading inserted on inline empty day');
+  assert.ok(emptyDuringAutosave.includes('data-v4-inline-write="true"'), 'stays inline single-line 44px even if autosave lands while still typing');
+  assert.ok(!emptyAfterSave.includes('data-v4-inline-write="true"'), 'exits inline single-line mode after save so text wraps');
+
+  const hBefore = sliceHeight(emptyBefore, 1);
+  const hDuringLong = sliceHeight(emptyDuring, 3);
+  const hDuringAutosaveLong = sliceHeight(emptyDuringAutosave, 3);
+  const hAfterSaveLong = sliceHeight(emptyAfterSave, 3);
+  assert.equal(hDuringLong.row27H, 44, 'empty day stays 44px while typing long text');
+  assert.equal(hDuringLong.totalH, hBefore.totalH, 'list height unchanged while typing on empty day');
+  assert.equal(hDuringAutosaveLong.totalH, hBefore.totalH, 'list height unchanged while still typing after autosave');
+  assert.ok(hAfterSaveLong.row27H > 44, 'wrapping and full day block happen only after save');
 });

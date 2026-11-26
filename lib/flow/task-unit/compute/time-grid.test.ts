@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {
   blockedBandStartMinutes, blockDurationMinutes, blockHeightPx, classifyBlockPointerTarget, DEFAULT_HOUR_PX,
   DEFAULT_PC_PANEL_PREF, exceedsMidnight, FLOW_DRAG_TIP, formatDurationMinutes, formatLineTimeLabel,
-  formatTimeMinutes, gridDays, gridRangeLabel, isBlockResizable, isImportedFlowTask, layoutDayBlocks,
+  formatTimeMinutes, gridDays, gridRangeLabel, isBlockResizable, isDurationChipExceedingMidnight, isImportedFlowTask, layoutDayBlocks,
   MIN_DURATION_MINUTES, parseCustomDurationInput, parseDurationMinutes, parseTimeMinutes, pxDeltaToResizeMinutes,
   pxToSnappedMinutes, pxToTimeMinutes, readPcPanelPref, readRecentDurationHistory, readTaskDuration,
   recentDurationChips, recordRecentDuration, RESIZE_HANDLE_HEIGHT_PX, RESIZE_STEP_MINUTES, shiftGridAnchor,
@@ -257,9 +257,36 @@ test('B3. resize 15-min snap, 15-min minimum, 24:00 limit, handle classification
   assert.equal(classifyBlockPointerTarget(handleTarget), 'resize');
   assert.equal(classifyBlockPointerTarget(bodyTarget), 'move');
 
-  // Repeat occurrences and imported Flow steps are non-resizable
+  // Repeat occurrences, imported Flow steps, and time-goal tasks are non-resizable (count goals remain resizable)
   assert.equal(isBlockResizable({ kind: 'repeat' }), false);
   assert.equal(isBlockResizable({ kind: 'task', task: { origin: { import_id: 'imp-1' } } }), false);
   assert.equal(isBlockResizable({ kind: 'task', task: { origin: null } }, true), false, 'readOnly is non-resizable');
   assert.equal(isBlockResizable({ kind: 'task', task: { origin: null } }, false), true);
+  assert.equal(
+    isBlockResizable({ kind: 'task', durationInfo: { kind: 'goal', minutes: 60, label: '목표 1시간' }, task: { origin: null, own_values: { goal: { target: 1, unit: '시간' } } } }),
+    false,
+    'time-goal task has no resize handle',
+  );
+  assert.equal(
+    isBlockResizable({ kind: 'task', task: { origin: null, own_values: { goal: { target: 40, unit: '분' } } } }),
+    false,
+    'time-goal task detected even without precomputed durationInfo',
+  );
+  assert.equal(
+    isBlockResizable({ kind: 'task', task: { origin: null, own_values: { goal: { target: 8, unit: '잔' } } } }),
+    true,
+    'non-time count goal remains resizable',
+  );
+
+  // Recent & default duration chips respect 24:00 midnight boundary
+  assert.equal(isDurationChipExceedingMidnight(23 * 60, '30분'), false);
+  assert.equal(isDurationChipExceedingMidnight(23 * 60, '1시간'), false);
+  assert.equal(isDurationChipExceedingMidnight(23 * 60, '1시간 30분'), true, '23:00 + 1시간 30분 > 24:00');
+  assert.equal(isDurationChipExceedingMidnight(23 * 60, '2시간'), true, '23:00 + 2시간 > 24:00');
+  assert.equal(isDurationChipExceedingMidnight(23 * 60 + 30, '30분'), false);
+  assert.equal(isDurationChipExceedingMidnight(23 * 60 + 30, '45분'), true, '23:30 + 45분 > 24:00');
+  assert.equal(isDurationChipExceedingMidnight(23 * 60 + 30, '1시간'), true, '23:30 + 1시간 > 24:00');
+  assert.equal(isDurationChipExceedingMidnight(23 * 60 + 45, '15분'), false);
+  assert.equal(isDurationChipExceedingMidnight(23 * 60 + 45, '30분'), true, '23:45 + 30분 > 24:00');
+  assert.equal(isDurationChipExceedingMidnight(9 * 60, '2시간'), false);
 });

@@ -772,7 +772,11 @@
 .root .wkFold,
 .root .empRow,
 .root .empRowPhone,
+.root .empWeek,
 .root .bucketPhone { height: 44px; min-height: 44px; max-height: 44px; box-sizing: border-box; }
+.root .empWeek { display: flex; align-items: center; gap: 6px; width: 100%; padding: 0 16px; border: 0; border-radius: 10px; background: none; font-size: 14px; color: var(--v4-ink2); text-align: start; }
+.root .empWeek:active { background: var(--v4-press); }
+.weekWriteLabel { display: inline-flex; align-items: baseline; gap: 6px; min-width: 0; }
 .root .perq { height: 42px; min-height: 42px; max-height: 42px; box-sizing: border-box; }
 .root .bucketToggle { height: 48px; min-height: 48px; max-height: 48px; box-sizing: border-box; }
 .root .navHint { margin-inline-start: auto; font-size: 12px; font-weight: 400; color: var(--v4-ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: 0; pointer-events: none; transition: opacity .1s; }
@@ -809,8 +813,33 @@
   .root .empRow:hover .empWrite { display: none; }
   .root .empRow:hover .navHint { display: inline; opacity: 1; }
 }
-/* In-place empty-day write line replaces the 44px empty row at the same height. */
-.root .inlineWriteSection { padding: 0; min-height: 44px; }
-.root .inlineWriteSection :global([data-tu-line] textarea) { min-height: 44px; padding-block: 11px; }
+/* In-place empty-day write line keeps the 44px row height and single-line ellipsis while typing (no .blockWrap +11px divider). */
+.root .inlineWriteWrap { position: relative; display: block; height: 44px; min-height: 44px; max-height: 44px; box-sizing: border-box; }
+.root .inlineWriteSection { padding: 0; height: 44px; min-height: 44px; max-height: 44px; box-sizing: border-box; }
+.root .inlineWriteSection :global([data-tu-line]) > div:first-child { height: 44px; min-height: 44px; max-height: 44px; align-items: center; box-sizing: border-box; }
+.root .inlineWriteSection :global([data-tu-line] textarea) {
+  field-sizing: fixed; height: 44px !important; min-height: 44px; max-height: 44px; padding-block: 11px; line-height: 22px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; word-break: normal; box-sizing: border-box;
+}
 .root .inlineWriteSection :global([data-tu-line] button[aria-label="끝냄"]),
-.root .inlineWriteSection :global([data-tu-line] [data-tu-handle]) { min-height: 44px; }
+.root .inlineWriteSection :global([data-tu-line] [data-tu-handle]) { height: 44px; min-height: 44px; max-height: 44px; }
+/* In-place today-spacer write line keeps exact 32px height (and todayArea fill + 32px on wide so scrollHeight never changes). */
+.root .todayInlineWriteSection.todayInlineWide { min-height: calc(var(--v4-today-fill, 0px) + 32px); }
+.root .todayInlineWriteSection :global([data-tu-line]:has(textarea[data-tu-blank="true"])) > div:first-child,
+.root .todayInlineWriteSection :global([data-tu-line]:focus-within) > div:first-child { height: 32px; min-height: 32px; max-height: 32px; align-items: center; box-sizing: border-box; }
+.root .todayInlineWriteSection :global([data-tu-line]:has(textarea[data-tu-blank="true"]) textarea),
+.root .todayInlineWriteSection :global([data-tu-line]:focus-within textarea) {
+  field-sizing: fixed; height: 32px !important; min-height: 32px; max-height: 32px; padding-block: 5px; line-height: 22px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; overflow-wrap: normal; word-break: normal; box-sizing: border-box;
+}
+.root .todayInlineWriteSection :global([data-tu-line]:has(textarea[data-tu-blank="true"]) button[aria-label="끝냄"]),
+.root .todayInlineWriteSection :global([data-tu-line]:has(textarea[data-tu-blank="true"]) [data-tu-handle]),
+.root .todayInlineWriteSection :global([data-tu-line]:focus-within button[aria-label="끝냄"]),
+.root .todayInlineWriteSection :global([data-tu-line]:focus-within [data-tu-handle]) { height: 32px; min-height: 32px; max-height: 32px; }
+/* Floating inline LineBoard overlay during inline write so opening/typing never grows list scrollHeight. */
+.root .inlineWriteSection :global([data-tu-line] [data-tu-line-board][data-board-inline]),
+.root .todayInlineWriteSection :global([data-tu-line]:has(textarea[data-tu-blank="true"]) [data-tu-line-board][data-board-inline]),
+.root .todayInlineWriteSection :global([data-tu-line]:focus-within [data-tu-line-board][data-board-inline]) {
+  position: absolute; left: 6px; right: 6px; top: 100%; z-index: 8; margin: 2px 0 0; padding: 6px 8px;
+  border-radius: 10px; background: var(--v4-bg); border: 1px solid var(--v4-line); box-shadow: 0 4px 16px rgb(0 0 0 / 12%);
+}

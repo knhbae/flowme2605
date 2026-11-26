@@ -353,9 +353,9 @@ test('B. [직접…] custom duration stepper + text input, recent-use chip order
   assert.ok(customHtml.includes('data-v4-duration-input=""'));
   assert.ok(customHtml.includes('data-v4-duration-apply=""'));
 
-  // 2. Resize handles appear on regular & goal tasks, NEVER on repeat occurrences or imported Flow steps
+  // 2. Resize handles appear on regular tasks ONLY; NEVER on time-goal tasks, repeat occurrences, or imported Flow steps
   assert.ok(customHtml.includes('data-v4-resize-handle="t-norm"'));
-  assert.ok(customHtml.includes('data-v4-resize-handle="t-goal"'));
+  assert.ok(!customHtml.includes('data-v4-resize-handle="t-goal"'), 'time-goal task has no resize handle');
   assert.ok(!customHtml.includes('data-v4-resize-handle="f-step"'), 'imported Flow step is non-resizable');
   assert.ok(!customHtml.includes('data-v4-resize-handle="rep|r1|' + TODAY + '"'), 'repeat occurrence is non-resizable');
 
@@ -388,4 +388,56 @@ test('B. [직접…] custom duration stepper + text input, recent-use chip order
   const src = fs.readFileSync(path.join(__dirname, 'PcTimePanel.tsx'), 'utf8');
   assert.ok(src.includes("if (classifyBlockPointerTarget(e.target) === 'resize') return;"), 'block pointerdown skips move when starting on handle');
   assert.ok(src.includes('if (store.readOnly || isFlow) { openOnTap(); return; }'), 'imported Flow block stays non-draggable');
+});
+
+test('r2-6. recent chips and default three chips ending past 24:00 are disabled at late start times', () => {
+  const late23 = mkTask('t-23', '밤 회의', { do_time: '23:00', own_values: { duration: '1시간' } });
+  const late2330 = mkTask('t-2330', '마감 점검', { do_time: '23:30' });
+  const tasks = [late23, late2330];
+  const store = makeStore(tasks);
+
+  const chipTag = (html: string, chip: string) => {
+    const marker = 'data-v4-duration-chip="' + chip + '"';
+    const idx = html.indexOf(marker);
+    assert.ok(idx >= 0, 'missing chip ' + chip);
+    const start = html.lastIndexOf('<button', idx);
+    const end = html.indexOf('>', idx);
+    return html.slice(start, end + 1);
+  };
+
+  // 23:00 with recent chips [1시간 30분, 45분, 30분]: 1시간 30분 disabled (> 24:00), 45분 & 30분 enabled
+  const recent23Html = renderToStaticMarkup(React.createElement(PcTimePanel, {
+    store, tasks, repeats: [], occurrences: [], paused: new Set<string>(), today: TODAY,
+    monthCalendar: React.createElement('div', null, '월 달력'),
+    initialPopoverTaskId: 't-23',
+    initialRecentDurations: ['1시간 30분', '1시간 30분', '45분', '45분', '30분'],
+    nowMinutes: 600,
+  }));
+  assert.ok(chipTag(recent23Html, '1시간 30분').includes('disabled=""'), 'recent 1시간 30분 disabled at 23:00');
+  assert.ok(!chipTag(recent23Html, '45분').includes('disabled='), 'recent 45분 enabled at 23:00');
+  assert.ok(!chipTag(recent23Html, '30분').includes('disabled='), 'recent 30분 enabled at 23:00');
+
+  // 23:00 with default three chips [30분, 1시간, 2시간]: 2시간 disabled, 30분 & 1시간 enabled
+  const default23Html = renderToStaticMarkup(React.createElement(PcTimePanel, {
+    store, tasks, repeats: [], occurrences: [], paused: new Set<string>(), today: TODAY,
+    monthCalendar: React.createElement('div', null, '월 달력'),
+    initialPopoverTaskId: 't-23',
+    initialRecentDurations: [],
+    nowMinutes: 600,
+  }));
+  assert.ok(!chipTag(default23Html, '30분').includes('disabled='), 'default 30분 enabled at 23:00');
+  assert.ok(!chipTag(default23Html, '1시간').includes('disabled='), 'default 1시간 enabled at 23:00');
+  assert.ok(chipTag(default23Html, '2시간').includes('disabled=""'), 'default 2시간 disabled at 23:00');
+
+  // 23:30 with default three chips [30분, 1시간, 2시간]: 1시간 & 2시간 disabled, 30분 enabled
+  const default2330Html = renderToStaticMarkup(React.createElement(PcTimePanel, {
+    store, tasks, repeats: [], occurrences: [], paused: new Set<string>(), today: TODAY,
+    monthCalendar: React.createElement('div', null, '월 달력'),
+    initialPopoverTaskId: 't-2330',
+    initialRecentDurations: [],
+    nowMinutes: 600,
+  }));
+  assert.ok(!chipTag(default2330Html, '30분').includes('disabled='), 'default 30분 enabled at 23:30');
+  assert.ok(chipTag(default2330Html, '1시간').includes('disabled=""'), 'default 1시간 disabled at 23:30');
+  assert.ok(chipTag(default2330Html, '2시간').includes('disabled=""'), 'default 2시간 disabled at 23:30');
 });

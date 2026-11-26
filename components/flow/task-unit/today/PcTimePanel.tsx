@@ -6,7 +6,7 @@ import { weekday } from '../../../../lib/flow/task-unit/compute/dates';
 import {
   blockedBandStartMinutes, blockDurationMinutes, blockHeightPx, classifyBlockPointerTarget, DAY_MINUTES, DEFAULT_BLOCK_MINUTES,
   DEFAULT_HOUR_PX, DEFAULT_SCROLL_HOUR, exceedsMidnight, FLOW_DRAG_TIP, formatDurationMinutes, formatTimeMinutes, GRID_END_HOUR,
-  GRID_START_HOUR, gridDays, gridRangeLabel, isBlockResizable, isEditableEventTarget, isImportedFlowTask, layoutDayBlocks,
+  GRID_START_HOUR, gridDays, gridRangeLabel, isBlockResizable, isDurationChipExceedingMidnight, isEditableEventTarget, isImportedFlowTask, layoutDayBlocks,
   MIN_DURATION_MINUTES, parseCustomDurationInput, parseDurationMinutes, parseTimeMinutes, PC_PANEL_STORAGE_KEY, pxDeltaToResizeMinutes,
   pxToSnappedMinutes, readPcPanelPref, readRecentDurationHistory, readRepeatDuration, readTaskDuration, recentDurationChips,
   recordRecentDuration, REPEAT_DRAG_TIP, RESIZE_STEP_MINUTES, shiftGridAnchor, shouldTogglePcPanelKey, STEP_MINUTES,
@@ -414,7 +414,7 @@ export function PcTimePanel({
     startMin: number;
     startY: number;
   }) => {
-    if (store.readOnly || isImportedFlowTask(opts.task)) return;
+    if (store.readOnly || isImportedFlowTask(opts.task) || readTaskDuration(opts.task.own_values).kind === 'goal') return;
     const { task, day, startMin, startY } = opts;
     const baseSeq = task.seq;
     const baseDuration = readExtra(task.own_values).duration ?? null;
@@ -984,15 +984,19 @@ export function PcTimePanel({
                       <b>{popTask.title.trim() || '제목 없음'}</b> · 걸리는 시간 · 지금: {popInfo.kind === 'duration' ? popInfo.raw : (popInfo.raw ?? '없음')}
                     </p>
                     <div className={s.chips} role="group" aria-label="걸리는 시간 고르기">
-                      {durationChips.map(chip => (
-                        <button key={chip} type="button"
-                          data-v4-duration-chip={chip}
-                          aria-pressed={popInfo.kind === 'duration' && popInfo.raw === chip}
-                          disabled={store.readOnly}
-                          onClick={() => void pickDurationChip(popTask.id, popover.baseSeq, chip, popover.baseDuration)}>
-                          {chip}
-                        </button>
-                      ))}
+                      {durationChips.map(chip => {
+                        const pastMidnight = isDurationChipExceedingMidnight(popover.startMin, chip);
+                        return (
+                          <button key={chip} type="button"
+                            data-v4-duration-chip={chip}
+                            aria-pressed={popInfo.kind === 'duration' && popInfo.raw === chip}
+                            disabled={store.readOnly || pastMidnight}
+                            title={pastMidnight ? '24:00을 넘을 수 없어요' : undefined}
+                            onClick={() => void pickDurationChip(popTask.id, popover.baseSeq, chip, popover.baseDuration)}>
+                            {chip}
+                          </button>
+                        );
+                      })}
                       <button type="button"
                         className={s.chipCustom}
                         data-v4-duration-custom-toggle=""

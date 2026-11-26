@@ -3,8 +3,9 @@
 import { localToday } from '../compute/dates';
 import { euroRo, monthDay } from '../compute/today-d4';
 import {
-  blockDurationMinutes, DAY_MINUTES, exceedsMidnight, FLOW_DRAG_TIP, formatDurationMinutes, isImportedFlowTask,
-  MIN_DURATION_MINUTES, parseTimeMinutes, readTaskDuration, REPEAT_DRAG_TIP,
+  blockDurationMinutes, DAY_MINUTES, exceedsMidnight, FLOW_DRAG_TIP, formatDurationMinutes,
+  isDurationChipExceedingMidnight, isImportedFlowTask, MIN_DURATION_MINUTES, parseTimeMinutes,
+  readTaskDuration, REPEAT_DRAG_TIP,
 } from '../compute/time-grid';
 import { newOpId } from '../model/ids';
 import type { TuOp } from '../model/ops';
@@ -29,11 +30,11 @@ export type TimeGridDropResult =
 
 export type DurationChipResult =
   | { ok: true; ops: TuOp[]; notice: string }
-  | { ok: false; reason: 'missing' | 'goal' | 'noop' };
+  | { ok: false; reason: 'missing' | 'goal' | 'midnight' | 'noop' };
 
 export type DurationResizeResult =
   | { ok: true; ops: TuOp[]; notice: string; label: string }
-  | { ok: false; reason: 'missing' | 'flow' | 'bounds' | 'noop' };
+  | { ok: false; reason: 'missing' | 'flow' | 'goal' | 'bounds' | 'noop' };
 
 function normalizeHM(time: string | null | undefined): string | null {
   if (!time) return null;
@@ -190,6 +191,10 @@ export function buildDurationChipOp(
   if (readTaskDuration(task.own_values).kind === 'goal') return { ok: false, reason: 'goal' };
   const clean = chip.trim();
   if (!clean) return { ok: false, reason: 'noop' };
+  const startMin = parseTimeMinutes(task.do_time);
+  if (startMin !== null && isDurationChipExceedingMidnight(startMin, clean)) {
+    return { ok: false, reason: 'midnight' };
+  }
   const currentDuration = readExtra(task.own_values).duration ?? null;
   if (currentDuration === clean) return { ok: false, reason: 'noop' };
 
@@ -216,8 +221,8 @@ export function buildDurationChipOp(
 
 /**
  * Builds the `task.set` (group: 'extra') op for resizing a grid block's bottom edge on PC.
- * - Refuses imported Flow steps (non-resizable) and out-of-bounds durations (< 15 min or ending past 24:00).
- * - Updates ONLY `own_values.duration`, keeping `own_values.goal` and all other extra keys untouched.
+ * - Refuses imported Flow steps, tasks with a time goal (goal defines block length), and out-of-bounds durations (< 15 min or ending past 24:00).
+ * - Updates ONLY `own_values.duration`, keeping all other extra keys untouched.
  * - Sends `base` with the exact same stale-guard rule as duration chips.
  */
 export function buildDurationResizeOp(
@@ -228,6 +233,7 @@ export function buildDurationResizeOp(
 ): DurationResizeResult {
   if (!task || task.deleted_at) return { ok: false, reason: 'missing' };
   if (isImportedFlowTask(task)) return { ok: false, reason: 'flow' };
+  if (readTaskDuration(task.own_values).kind === 'goal') return { ok: false, reason: 'goal' };
   const mins = Math.round(minutes);
   if (!Number.isFinite(mins) || mins < MIN_DURATION_MINUTES) return { ok: false, reason: 'bounds' };
   const startMin = parseTimeMinutes(task.do_time);

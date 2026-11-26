@@ -541,6 +541,10 @@
   background: var(--v4-acc, #0f766e);
   color: var(--v4-onacc, #fff);
 }
+.chips > button:disabled {
+  opacity: .4;
+  cursor: not-allowed;
+}
 .chips > button.chipCustom {
   flex: 0 0 auto;
   padding: 0 8px;

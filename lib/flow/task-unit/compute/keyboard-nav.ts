@@ -1,6 +1,8 @@
 // Pure keyboard navigation rules for today-v4 (preview accounts only, PC and tablet with a keyboard).
 // Spec: GEMINI-REVIEW-KEYBOARD-NAV-20261126.md ("추천 규칙" & "총괄 판단").
+import { addDays } from './dates';
 import { bucketLabel, isBucketEmpty, type V4BucketGroup, type V4Row } from './today-v4';
+import { periodStart } from './workspace';
 
 export type NavStopKind =
   | 'task'
@@ -89,6 +91,13 @@ export type NavAction =
 /** True when an IME composition is active (isComposing, tracked composition state, or keyCode 229). */
 export function isNavComposing(e: Pick<NavKeyEvent, 'isComposing' | 'composing' | 'keyCode'>): boolean {
   return !!e.isComposing || !!e.composing || e.keyCode === 229;
+}
+
+/** True when a focused element is a non-editable nav stop or block header button (never counts as "being written"). */
+export function isNavHeadFocus(el: EventTarget | { closest?: (selector: string) => unknown } | null | undefined): boolean {
+  if (!el || typeof el !== 'object') return false;
+  const maybe = el as { closest?: (selector: string) => unknown };
+  return typeof maybe.closest === 'function' && !!maybe.closest('h2[data-tu-date] > button, [data-v4-nav-stop]');
 }
 
 /**
@@ -198,9 +207,39 @@ export function collectLayoutStops(input: SampleLayoutInput): NavStop[] {
     expandedBucketMonths = new Set<string>(),
   } = input;
   const stops: NavStop[] = [];
+  const thisWeek = periodStart('week', today);
+  const nextWeek = addDays(thisWeek, 7);
+  const thisWeekKey = 'week/' + thisWeek;
+  const nextWeekKey = 'week/' + nextWeek;
+  const hasNextWeekRow = displayRows.some(r => r.kind === 'period' && r.key === nextWeekKey);
+
+  const pushEmptyNextWeek = () => {
+    stops.push({
+      id: 'period/' + nextWeekKey,
+      kind: 'period',
+      folded: false,
+      collapsible: false,
+      singleTarget: true,
+      targetKey: nextWeekKey,
+      sectionStart: true,
+      hint: periodNavHint('다음 주 안에'),
+    });
+  };
 
   const pushPeriodFold = () => {
-    if (!hasFold) return;
+    if (!hasFold) {
+      stops.push({
+        id: 'period/' + thisWeekKey,
+        kind: 'period',
+        folded: false,
+        collapsible: false,
+        singleTarget: true,
+        targetKey: thisWeekKey,
+        sectionStart: true,
+        hint: periodNavHint('이번 주 안에'),
+      });
+      return;
+    }
     if (!foldOpen) {
       stops.push({
         id: 'periods',
@@ -215,12 +254,12 @@ export function collectLayoutStops(input: SampleLayoutInput): NavStop[] {
       return;
     }
     stops.push({
-      id: 'period/week-this',
+      id: 'period/' + thisWeekKey,
       kind: 'period',
       folded: false,
       collapsible: true,
       singleTarget: true,
-      targetKey: 'week/this',
+      targetKey: thisWeekKey,
       sectionStart: true,
       collapseId: 'periods',
       hint: periodNavHint('이번 주 안에'),
@@ -277,6 +316,7 @@ export function collectLayoutStops(input: SampleLayoutInput): NavStop[] {
     if (row.kind === 'day') {
       const isToday = row.date === today;
       if (isToday && !phone) pushPeriodFold();
+      if (!hasNextWeekRow && row.date === nextWeek) pushEmptyNextWeek();
       pushDayTasks(row.date);
       if (isToday) {
         if (phone) pushPeriodFold();
@@ -300,6 +340,7 @@ export function collectLayoutStops(input: SampleLayoutInput): NavStop[] {
     } else if (row.kind === 'empty') {
       if (!phone || row.dates.length === 1) {
         const d = row.dates[0];
+        if (!hasNextWeekRow && d === nextWeek) pushEmptyNextWeek();
         stops.push({
           id: 'empty/' + d,
           kind: 'empty-day',
@@ -314,6 +355,7 @@ export function collectLayoutStops(input: SampleLayoutInput): NavStop[] {
         const rangeKey = row.dates[0] + '..' + row.dates[row.dates.length - 1];
         const isExp = row.dates.some(d => expandedEmpty.has(d));
         if (!isExp) {
+          if (!hasNextWeekRow && row.dates.includes(nextWeek)) pushEmptyNextWeek();
           stops.push({
             id: 'empty-run/' + rangeKey,
             kind: 'folded-empty-days',
@@ -326,6 +368,7 @@ export function collectLayoutStops(input: SampleLayoutInput): NavStop[] {
           });
         } else {
           for (const d of row.dates) {
+            if (!hasNextWeekRow && d === nextWeek) pushEmptyNextWeek();
             stops.push({
               id: 'empty/' + d,
               kind: 'empty-day',

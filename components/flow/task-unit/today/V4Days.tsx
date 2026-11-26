@@ -12,7 +12,7 @@ import {
   writeOpenBuckets, type V4Bucket, type V4Row,
 } from '../../../../lib/flow/task-unit/compute/today-v4';
 import {
-  bucketEmptyNavHint, decideNavKey, emptyDayNavHint, FOLDED_ROW_HINT, isNavComposing, nextStopIndex, periodNavHint,
+  bucketEmptyNavHint, decideNavKey, emptyDayNavHint, FOLDED_ROW_HINT, isNavComposing, isNavHeadFocus, nextStopIndex, periodNavHint,
   sectionJumpIndex, TODAY_SPACER_HINT, type NavStop, type NavStopKind,
 } from '../../../../lib/flow/task-unit/compute/keyboard-nav';
 import { landing, onEdge, spotsOf } from '../line/line-arrows';
@@ -93,6 +93,8 @@ type Props = {
   initialExpandedBucketGroups?: readonly (readonly string[])[];
   /** Initial chosen date being written (sim finding 8) for tests. */
   initialChosenDay?: string | null;
+  /** Initial inline-write block key (e.g. "day/2026-11-26" or "day/2026-11-27") for tests. */
+  initialInlineWriteKey?: string | null;
   /** Optional storage override for repeat-notice dismissal tests. */
   repeatHintStorage?: Pick<Storage, 'getItem' | 'setItem'>;
 };
@@ -129,14 +131,20 @@ function useLiveBlock() {
   useEffect(() => {
     let composing: string | null = null, timer: ReturnType<typeof setTimeout> | undefined;
     // A line inside the list but outside any block (none today) still locks the list, as "list".
-    const keyOf = (el: EventTarget | Element | null) => !(el instanceof Element) ? null
+    // A focused block/period head button or nav stop is never "being written" and must not block collapsing.
+    const keyOf = (el: EventTarget | Element | null) => !(el instanceof Element) || isNavHeadFocus(el) ? null
       : el.closest<HTMLElement>('[data-tu-v4-block]')?.dataset.tuV4Block ?? (el.closest(SCROLLER) && el.matches('textarea, input') ? 'list' : null);
     const isBlank = (el: EventTarget | Element | null) => el instanceof HTMLTextAreaElement && el.dataset.tuBlank === 'true';
     // Staying in the same block keeps the write-line mark it started with.
     const mark = (k: string, blank: boolean) => setLive(old => old && old.split('#')[0] === k ? (blank && !old.endsWith('#blank') ? k + '#blank' : old) : blank ? k + '#blank' : k);
     const settle = () => { clearTimeout(timer); timer = setTimeout(() => { if (composing) return; const k = keyOf(document.activeElement);
       setLive(old => !k ? null : old && old.split('#')[0] === k ? old : k); }, 300); };
-    const focus = (e: FocusEvent) => { const k = keyOf(e.target); if (k) { clearTimeout(timer); mark(k, isBlank(e.target)); } else settle(); };
+    const focus = (e: FocusEvent) => {
+      const k = keyOf(e.target);
+      if (k) { clearTimeout(timer); mark(k, isBlank(e.target)); }
+      else if (!composing && isNavHeadFocus(e.target)) { clearTimeout(timer); setLive(null); }
+      else settle();
+    };
     const begin = (e: CompositionEvent) => { composing = keyOf(e.target); if (composing) { clearTimeout(timer); mark(composing, isBlank(e.target)); } };
     const end = () => { composing = null; settle(); };
     document.addEventListener('focusin', focus, true); document.addEventListener('focusout', settle, true);
@@ -181,7 +189,7 @@ export function V4Days({
   today, start: requestedStart, end: requestedEnd, repeatEnd, blocks, render, repeats, occurrences, paused, memoDays,
   remainingToday, dayOptions, pinned, control, due, temp, dropTemp, openDay,
   phone = true, viewDay, topBucket, headHost, onJumpPast, onOpenPast, onJumpToday,
-  initialOpenBuckets, initialCalSheet = null, initialTempKey = null, initialExpandedEmpty, initialExpandedBucketGroups, initialChosenDay = null,
+  initialOpenBuckets, initialCalSheet = null, initialTempKey = null, initialExpandedEmpty, initialExpandedBucketGroups, initialChosenDay = null, initialInlineWriteKey = null,
   repeatHintStorage,
 }: Props) {
   // Today and tomorrow are always in the list, even after a jump to a far earlier day.
@@ -193,9 +201,10 @@ export function V4Days({
   useUndoWatch(render(getBlock(blocks, 'day', today), {}));
   const liveDay = live?.startsWith('day/') ? live.slice(4) : null;
   const start = liveDay && liveDay < requestedStart ? liveDay : requestedStart;
-  const [writing, setWriting] = useState<string | null>(null);
-  // Keyboard nav: block key currently being written in place on an originally-empty row (replaces row at the same height).
-  const [inlineWriteKey, setInlineWriteKey] = useState<string | null>(null);
+  const [writing, setWriting] = useState<string | null>(initialInlineWriteKey);
+  // Keyboard nav: block key currently being written in place on an originally-empty row or today spacer (keeps list height).
+  const [inlineWriteKey, setInlineWriteKey] = useState<string | null>(initialInlineWriteKey);
+  const inlineWriteLineIdRef = useRef<string | null>(null);
   // The picked empty day shown with a temporary header (V10-11), as its block key.
   const [tempKey, setTempKey] = useState<string | null>(initialTempKey);
   // Today Tidy v1.3 (sim finding 8): the date chosen from a sheet while actively writing on it.
@@ -340,6 +349,7 @@ export function V4Days({
   // A tap that opens another block (an empty day, a bucket, a calendar day) while a line is written joins the layout
   // right away, so its write line gets the caret in the same tap; the line being left is blurred (and saved) by write().
   if (!liveMark || !frozen.current || (writing && !layoutHasBlock(frozen.current.rows, writing) && !frozen.current.foldKeys.includes(writing))
+    || (writing && frozen.current.foldKeys.includes(writing) && !frozen.current.fold)
     || frozen.current.openBuckets !== openBuckets || frozen.current.tempKey !== tempKey || frozen.current.expandedEmpty !== expandedEmpty
     || frozen.current.expandedBucketGroupMap !== expandedBucketGroupMap) frozen.current = layoutNow;
   const L = frozen.current;
@@ -600,10 +610,16 @@ export function V4Days({
   function closeIfIdle(key: string, el: HTMLElement) {
     setTimeout(() => {
       if (el.contains(document.activeElement)) return;
+      setInlineWriteKey(k => {
+        if (k === key) { inlineWriteLineIdRef.current = null; return null; }
+        return k;
+      });
       if ([...el.querySelectorAll<HTMLTextAreaElement>('textarea[data-tu-blank="true"]')].some(t => t.value)) return;
       setWriting(w => w === key ? null : w);
-      setInlineWriteKey(k => k === key ? null : k);
       setWriteFolder(f => f?.key === key ? null : f);
+      if (key === blockKey('week', periodStart('week', L.today)) && rootCount(getBlock(blocksRef.current, 'week', key.slice(5))) === 0 && !repeatAllRef.current.has(key)) {
+        setFoldOpen(false);
+      }
       if (key.startsWith('month/')) {
         const m = key.slice(6);
         const b = rowsRef.current.find((r): r is V4Bucket => r.kind === 'bucket' && r.month === m);
@@ -618,18 +634,20 @@ export function V4Days({
     const isEmptyDay = key.startsWith('day/') && !contentRef.current(key.slice(4));
     const isTodaySpacer = key === blockKey('day', L.today);
     const openBucketMonth = key.startsWith('month/') ? key.slice(6) : null;
+    const openFoldWeek = key === blockKey('week', periodStart('week', L.today)) && !L.fold;
     write(key, button, () => {
       if (isEmptyDay || isTodaySpacer) setInlineWriteKey(key);
+      else { setInlineWriteKey(null); inlineWriteLineIdRef.current = null; }
       if (openBucketMonth) setBucketOpen(openBucketMonth, true);
+      if (openFoldWeek) setFoldOpen(true);
     });
-    if (initialChar) {
-      const all = document.querySelector('[data-tu-v4-block="' + key + '"]')?.querySelectorAll<HTMLTextAreaElement>('[data-tu-place][data-tu-parent-id=""][data-tu-folder-id=""] textarea[data-tu-blank="true"]');
-      const field = all?.[all.length - 1];
-      if (field) {
-        field.value = initialChar;
-        field.setSelectionRange(initialChar.length, initialChar.length);
-        field.dispatchEvent(new Event('input', { bubbles: true }));
-      }
+    const all = document.querySelector('[data-tu-v4-block="' + key + '"]')?.querySelectorAll<HTMLTextAreaElement>('[data-tu-place][data-tu-parent-id=""][data-tu-folder-id=""] textarea[data-tu-blank="true"]');
+    const field = all?.[all.length - 1];
+    inlineWriteLineIdRef.current = (isEmptyDay || isTodaySpacer) ? (field?.dataset.tuTitle ?? null) : null;
+    if (initialChar && field) {
+      field.value = initialChar;
+      field.setSelectionRange(initialChar.length, initialChar.length);
+      field.dispatchEvent(new Event('input', { bubbles: true }));
     }
   }
   const navActionsRef = useRef({
@@ -861,26 +879,52 @@ export function V4Days({
     };
   }, [scroller]);
   useEffect(() => {
-    if (inlineWriteKey && writing !== inlineWriteKey && live !== inlineWriteKey) setInlineWriteKey(null);
+    if (inlineWriteKey && writing !== inlineWriteKey && live !== inlineWriteKey) {
+      setInlineWriteKey(null);
+      inlineWriteLineIdRef.current = null;
+    }
   }, [inlineWriteKey, writing, live]);
   function block(unit: TuUnit, date: string, head: ReactNode, extra: Pick<BlockOptions, 'history' | 'before'> = {}, headClass = v4.dh, navHead?: NonNullable<BlockOptions['v4']>['nav']) {
     const key = blockKey(unit, date);
     const isToday = unit === 'day' && date === L.today;
     const isFuture = date > L.today;
-    const shown = writing === key || liveBlank === key && tailShown.current.has(key), empty = rootCount(getBlock(blocks, unit, date)) === 0 && !repeatRows.all.has(key);
+    const count = rootCount(getBlock(blocks, unit, date));
+    const shown = writing === key || liveBlank === key && tailShown.current.has(key), empty = count === 0 && !repeatRows.all.has(key);
     if (shown) tailShown.current.add(key); else tailShown.current.delete(key);
-    const isInlineEmptyDay = inlineWriteKey === key && unit === 'day' && !isToday && empty && key !== tempKey;
+    const isInlineEmptyDay = inlineWriteKey === key && unit === 'day' && !isToday && key !== tempKey && count <= 1;
+    const isTodayInline = isToday && inlineWriteKey === key && shown;
     // 원하는 줄에 쓰기 v3.3: a day with tasks has no bottom write line (taps between lines write); an empty today starts from
     // its start line; the first-time guide sits under today's head.
-    const top = !isToday ? null : empty ? (shown ? null : <StartLine onOpen={button => openHead(key, button)} />)
+    const top = !isToday ? null : empty ? (shown && !isTodayInline ? null : <StartLine onOpen={button => openHead(key, button)} />)
       : <WriteGuide show writing={typing} gapWrites={gapWrites} />;
-    return <div key={key} className={v4.blockWrap + (isFuture ? ' ' + v4.futureRow : '')} data-tu-v4-block={key} data-v4-row={(unit === 'day' ? 'day/' : unit + '/') + date} data-v4-future={isFuture ? '' : undefined} data-v4-inline-write={isInlineEmptyDay ? 'true' : undefined} onBlurCapture={e => { if (writing === key) closeIfIdle(key, e.currentTarget); }}>
+    return <div key={key}
+      className={isInlineEmptyDay ? v4.inlineWriteWrap : v4.blockWrap + (isFuture ? ' ' + v4.futureRow : '')}
+      data-tu-v4-block={key}
+      data-v4-row={(unit === 'day' ? 'day/' : unit + '/') + date}
+      data-v4-future={isFuture ? '' : undefined}
+      data-v4-inline-write={isInlineEmptyDay ? 'true' : undefined}
+      data-v4-today-inline-write={isTodayInline ? 'true' : undefined}
+      onFocusCapture={e => {
+        if (isTodayInline && e.target instanceof HTMLTextAreaElement && e.target.dataset.tuBlank !== 'true' && e.target.dataset.tuTitle !== inlineWriteLineIdRef.current) {
+          setInlineWriteKey(null);
+          inlineWriteLineIdRef.current = null;
+          setWriting(w => w === key ? null : w);
+        }
+      }}
+      onKeyDownCapture={e => {
+        if ((isInlineEmptyDay || isTodayInline) && e.key === 'Enter' && !e.nativeEvent.isComposing && e.keyCode !== 229
+          && e.target instanceof HTMLTextAreaElement && e.target.value.trim().length > 0) {
+          setInlineWriteKey(null);
+          inlineWriteLineIdRef.current = null;
+        }
+      }}
+      onBlurCapture={e => { if (writing === key || inlineWriteKey === key) closeIfIdle(key, e.currentTarget); }}>
       {render(getBlock(blocks, unit, date), {
         ...extra, before: top ? <>{extra.before}{top}</> : extra.before,
         heading: unit === 'day' ? undefined : todayPeriodLabel(unit as PeriodUnit, date, L.today), showGroupMove: unit === 'day',
         showBlank: shown && writeFolder?.key !== key,
         v4: { head: (phone && isToday) || isInlineEmptyDay ? null : head, headClass: headClass + (isToday ? ' ' + v4.today : ''), hideHead: (phone && isToday) || isInlineEmptyDay, onHead: e => openHead(key, e.currentTarget), nav: navHead, writeFolder: writeFolder?.key === key ? writeFolder.folder : null,
-          foldDone: unit === 'day', hideDone: unit === 'day', foldClass: v4.donef, sectionClass: v4.section + (isToday && !phone ? ' ' + d4.todayArea : '') + (isFuture ? ' ' + v4.futureSection : '') + (isInlineEmptyDay ? ' ' + v4.inlineWriteSection : '') },
+          foldDone: unit === 'day', hideDone: unit === 'day', foldClass: v4.donef, sectionClass: v4.section + (isToday && !phone ? ' ' + d4.todayArea : '') + (isTodayInline ? ' ' + v4.todayInlineWriteSection + (!phone ? ' ' + v4.todayInlineWide : '') : '') + (isFuture ? ' ' + v4.futureSection : '') + (isInlineEmptyDay ? ' ' + v4.inlineWriteSection : '') },
       })}
     </div>;
   }
@@ -957,9 +1001,28 @@ export function V4Days({
   }
   function foldRow() {
     const fold = L.fold;
-    if (!fold) return null;
-    // Writing or composing inside the folded row keeps it open.
-    const busy = !!liveMark && (L.foldKeys.includes(live ?? '') || !!live?.startsWith('due/'));
+    const lThisWeek = periodStart('week', L.today);
+    const lWeekKey = blockKey('week', lThisWeek);
+    if (!fold) {
+      if (!L.foldKeys.includes(lWeekKey)) return null;
+      const range = periodRangeLabel('week', lThisWeek);
+      return <button type="button" key="periods" data-v4-row="periods" data-v4-periods-phone={phone ? '' : undefined}
+        data-v4-week-write={lThisWeek}
+        data-v4-nav-stop="period" data-v4-nav-id={'period/' + lWeekKey}
+        data-v4-nav-target={lWeekKey} data-v4-nav-section="true"
+        className={(phone ? v4.wkFold : v4.perq) + ' ' + v4.navRow}
+        onMouseDown={e => e.preventDefault()}
+        aria-label={'이번 주 안에 · ' + range + ' · 할 일 쓰기'}
+        onClick={e => startInlineWrite(lWeekKey, e.currentTarget)}>
+        {phone
+          ? <><b className={v4.wkTitle}>이번 주 안에</b><small className={v4.wkRange}>{range}</small></>
+          : <span className={v4.weekWriteLabel}><span className={v4.wkTitle}>이번 주 안에</span><span className={v4.rg}>· {range}</span></span>}
+        <span className={v4.navHint} data-v4-nav-hint="">{periodNavHint('이번 주 안에')}</span>
+      </button>;
+    }
+    // Writing or composing inside the folded row keeps it open; a focused period head button does not.
+    const onHead = typeof document !== 'undefined' && isNavHeadFocus(document.activeElement);
+    const busy = !onHead && !!liveMark && (L.foldKeys.includes(live ?? '') || !!live?.startsWith('due/'));
     const writingFold = L.foldKeys.includes(writing ?? '');
     const label = phone
       ? (fold.week > 0 && fold.month === 0 && !fold.done
@@ -1046,6 +1109,26 @@ export function V4Days({
         return expandedBucketGroupMap.has(b.month) || writing === mk || live === mk || (openBuckets.has(b.month) && (b.monthHasContent || b.days.length > 0 || b.weeks.length > 0));
       })
     : rows;
+  const lNextWeek = addDays(periodStart('week', L.today), 7);
+  const lNextWeekKey = blockKey('week', lNextWeek);
+  const hasNextWeekRow = displayRows.some(r => r.kind === 'period' && r.key === lNextWeekKey);
+  const renderEmptyNextWeek = () => {
+    const range = periodRangeLabel('week', lNextWeek);
+    return <button type="button" key={'week-write/' + lNextWeek}
+      data-v4-row={'week-write/' + lNextWeek}
+      data-v4-week-write={lNextWeek}
+      data-v4-nav-stop="period" data-v4-nav-id={'period/' + lNextWeekKey}
+      data-v4-nav-target={lNextWeekKey} data-v4-nav-section="true"
+      className={(phone ? v4.wkFold : v4.empWeek) + ' ' + v4.navRow}
+      onMouseDown={e => e.preventDefault()}
+      aria-label={'다음 주 안에 · ' + range + ' · 할 일 쓰기'}
+      onClick={e => startInlineWrite(lNextWeekKey, e.currentTarget)}>
+      {phone
+        ? <><b className={v4.wkTitle}>다음 주 안에</b><small className={v4.wkRange}>{range}</small></>
+        : <span className={v4.weekWriteLabel}><span className={v4.wkTitle}>다음 주 안에</span><span className={v4.rg}>· {range}</span></span>}
+      <span className={v4.navHint} data-v4-nav-hint="">{periodNavHint('다음 주 안에')}</span>
+    </button>;
+  };
   let sawPhoneBucket = false;
 
   return <>{phoneTop && (headHost && typeof document !== 'undefined' ? createPortal(phoneTop, headHost) : phoneTop)}{displayRows.map(row => {
@@ -1053,39 +1136,42 @@ export function V4Days({
       if (!phone) {
         const date = row.dates[0];
         const label = emptyDayLabel(date, L.today);
-        return <button type="button" key={row.key} data-v4-row={row.key} data-v4-empty={date} data-tu-day={date}
+        const btn = <button type="button" key={row.key} data-v4-row={row.key} data-v4-empty={date} data-tu-day={date}
           data-v4-nav-stop="empty-day" data-v4-nav-id={'empty/' + date} data-v4-nav-target={blockKey('day', date)}
           className={v4.empRow + ' ' + v4.navRow} onMouseDown={e => e.preventDefault()}
           aria-label={label + ' · 할 일 쓰기'}
           onClick={e => startInlineWrite(blockKey('day', date), e.currentTarget)}>
           <b>{label}</b><span className={v4.empWrite}>+ 쓰기</span><span className={v4.navHint} data-v4-nav-hint="">{emptyDayNavHint(date)}</span></button>;
+        return !hasNextWeekRow && date === lNextWeek ? <Fragment key={row.key}>{renderEmptyNextWeek()}{btn}</Fragment> : btn;
       }
       if (row.dates.length === 1) {
         const date = row.dates[0];
         const label = emptyDayLabel(date, L.today);
-        return <button type="button" key={row.key} data-v4-row={row.key} data-v4-empty={date} data-tu-day={date}
+        const btn = <button type="button" key={row.key} data-v4-row={row.key} data-v4-empty={date} data-tu-day={date}
           data-v4-nav-stop="empty-day" data-v4-nav-id={'empty/' + date} data-v4-nav-target={blockKey('day', date)}
           className={v4.empRowPhone + ' ' + v4.navRow} onMouseDown={e => e.preventDefault()}
           aria-label={label + ' · 할 일 쓰기'}
           onClick={e => startInlineWrite(blockKey('day', date), e.currentTarget)}>
           <b>{label}</b><span className={v4.navHint} data-v4-nav-hint="">{emptyDayNavHint(date)}</span></button>;
+        return !hasNextWeekRow && date === lNextWeek ? <Fragment key={row.key}>{renderEmptyNextWeek()}{btn}</Fragment> : btn;
       }
       const isExpanded = row.dates.some(d => L.expandedEmpty.has(d));
       const rangeKey = row.dates[0] + '..' + row.dates[row.dates.length - 1];
       if (!isExpanded) {
         const runLabel = emptyRunLabel(row.dates, L.today);
-        return <button type="button" key={row.key} data-v4-row={row.key} data-v4-empty-run={rangeKey} data-tu-day={row.dates[0]}
+        const btn = <button type="button" key={row.key} data-v4-row={row.key} data-v4-empty-run={rangeKey} data-tu-day={row.dates[0]}
           data-v4-nav-stop="folded-empty-days" data-v4-nav-id={'empty-run/' + rangeKey}
           data-v4-nav-folded="true" data-v4-nav-expand-dates={row.dates.join(',')}
           className={v4.empRowPhone + ' ' + v4.navRow} aria-expanded="false"
           onClick={() => expandEmptyRun(row.dates)}>
           <b>{runLabel}</b><span className={v4.navHint} data-v4-nav-hint="">{FOLDED_ROW_HINT}</span><span className={v4.empCaret} aria-hidden="true">▾</span></button>;
+        return !hasNextWeekRow && row.dates.includes(lNextWeek) ? <Fragment key={row.key}>{renderEmptyNextWeek()}{btn}</Fragment> : btn;
       }
       return <div key={row.key} data-v4-row={row.key} data-v4-empty-expanded={rangeKey} className={v4.empRunExpanded}>
         {row.dates.map((date, idx) => {
           const label = emptyDayLabel(date, L.today);
           const isLast = idx === row.dates.length - 1;
-          return <div key={date} className={v4.empRunItem}>
+          const item = <div key={date} className={v4.empRunItem}>
             <button type="button" data-v4-empty={date} data-tu-day={date}
               data-v4-nav-stop="empty-day" data-v4-nav-id={'empty/' + date}
               data-v4-nav-target={blockKey('day', date)} data-v4-nav-collapsible={rangeKey}
@@ -1096,6 +1182,7 @@ export function V4Days({
             {isLast && <button type="button" className={v4.empCollapse} data-v4-empty-collapse={rangeKey}
               onClick={() => collapseEmptyRun(row.dates)}>▴ 접기</button>}
           </div>;
+          return !hasNextWeekRow && date === lNextWeek ? <Fragment key={date}>{renderEmptyNextWeek()}{item}</Fragment> : item;
         })}
       </div>;
     }
@@ -1259,28 +1346,30 @@ export function V4Days({
     }
     const { date } = row;
     const isToday = date === L.today;
-    const todayEmpty = isToday && rootCount(getBlock(blocks, 'day', date)) === 0 && !repeatRows.all.has(blockKey('day', date));
-    const writingTodayInline = isToday && inlineWriteKey === blockKey('day', L.today) && writing === blockKey('day', L.today);
+    const todayKey = blockKey('day', L.today);
+    const todayEmpty = isToday && rootCount(getBlock(blocks, 'day', date)) === 0 && !repeatRows.all.has(todayKey);
+    const writingTodayInline = isToday && inlineWriteKey === todayKey && (writing === todayKey || (liveBlank === todayKey && tailShown.current.has(todayKey)));
+    const nextWeekPrefix = !hasNextWeekRow && date === lNextWeek ? renderEmptyNextWeek() : null;
     if (phone && isToday) {
       return <Fragment key={row.key}>
         {renderDay(date, false)}
         {foldRow()}
         {!writingTodayInline && <button type="button" className={v4.todaySpacer + ' ' + v4.navRow} data-v4-row="today-spacer" data-v4-today-spacer=""
-          data-v4-nav-stop="today-spacer" data-v4-nav-id="today-spacer" data-v4-nav-target={blockKey('day', L.today)}
+          data-v4-nav-stop="today-spacer" data-v4-nav-id="today-spacer" data-v4-nav-target={todayKey}
           data-v4-nav-section={todayEmpty ? 'true' : undefined}
           aria-label="오늘(폴더 없이) 할 일 쓰기" onMouseDown={e => e.preventDefault()}
-          onClick={e => startInlineWrite(blockKey('day', L.today), e.currentTarget)}>
+          onClick={e => startInlineWrite(todayKey, e.currentTarget)}>
           <span className={v4.navHint} data-v4-nav-hint="">{TODAY_SPACER_HINT}</span>
         </button>}
         <div className={v4.todayDivider} data-v4-today-divider="" aria-hidden="true" />
         {tomorrowRow()}
       </Fragment>;
     }
-    return <Fragment key={row.key}>{isToday && foldRow()}{renderDay(date, false)}{isToday && !writingTodayInline && <button type="button" className={v4.todayWriteSpacer + ' ' + v4.navRow}
+    return <Fragment key={row.key}>{isToday && foldRow()}{nextWeekPrefix}{renderDay(date, false)}{isToday && !writingTodayInline && <button type="button" className={v4.todayWriteSpacer + ' ' + v4.navRow}
       data-v4-row="today-write-spacer" data-v4-nav-stop="today-spacer" data-v4-nav-id="today-spacer"
-      data-v4-nav-target={blockKey('day', L.today)} data-v4-nav-section={todayEmpty ? 'true' : undefined}
+      data-v4-nav-target={todayKey} data-v4-nav-section={todayEmpty ? 'true' : undefined}
       aria-label="오늘(폴더 없이) 할 일 쓰기" onMouseDown={e => e.preventDefault()}
-      onClick={e => startInlineWrite(blockKey('day', L.today), e.currentTarget)}>
+      onClick={e => startInlineWrite(todayKey, e.currentTarget)}>
       <span className={v4.navHint} data-v4-nav-hint="">{TODAY_SPACER_HINT}</span>
     </button>}{isToday && tomorrowRow()}</Fragment>;
   })}{calSheet && <PhoneCalendarSheet today={L.today} initial={calSheet.initial} mode={calSheet.mode}
