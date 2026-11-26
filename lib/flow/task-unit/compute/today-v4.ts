@@ -795,7 +795,7 @@ export type TodayRepeatLike = {
   day: string;
   title: string;
   time: string | null;
-  status: 'open' | 'done' | 'skipped' | 'missed';
+  status: 'open' | 'done' | 'skipped' | 'detached' | 'missed';
 };
 
 export type TodayTaskBundle = {

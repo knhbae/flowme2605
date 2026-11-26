@@ -3,8 +3,9 @@
 // Mirrors EXTRA_KEYS in task-extra.ts and SQL flowme_private.tu_record_values_valid_v1(jsonb).
 // Adding a future record field is a one-line addition to RECORD_KEYS (and the matching row in tu_record_values_valid_v1).
 import type { TuOp } from './ops';
+import type { TuOccurrence } from './stage3';
 import { readGoal } from './task-extra';
-import type { TuTask } from './types';
+import type { TuDayRecord, TuTask } from './types';
 
 export type RecordFieldSpec = {
   /** Korean UI label shown in RecordSheet and held-text copy. */
@@ -149,35 +150,89 @@ export function nextRecordValues(existingExt: unknown, key: string, text: string
   return Object.keys(next).length ? next : null;
 }
 
+export type GateRecordTask = Pick<TuTask, 'percent' | 'own_values'> & Partial<Pick<TuTask, 'status'>>;
+export type GateRecordExtra = {
+  dayRecords?: readonly TuDayRecord[];
+  occurrence?: TuOccurrence | null;
+};
+export type GateRecordLookup = {
+  getTask?: (id: string) => GateRecordTask | null | undefined;
+  getDayRecords?: (id: string) => readonly TuDayRecord[];
+  getOccurrence?: (repeatId: string, day: string) => TuOccurrence | null | undefined;
+};
+
+function sameOccField(a: unknown, b: unknown): boolean {
+  if (a === b) return true;
+  if ((a === undefined || a === null) && (b === undefined || b === null)) return true;
+  if (Array.isArray(a) && Array.isArray(b)) {
+    return a.length === b.length && a.every((v, i) => v === b[i]);
+  }
+  return false;
+}
+
 /**
  * Strips `rec_values` from a single `record.put` or `occ.put` at send/replay time when `writeNotes` is false (Step 1 gate).
- * - For `occ.put`: removes `value.rec_values`; returns `null` if no other value fields and no `add` remain.
- * - For `record.put`: removes `rec_values`; when `task` is provided and the op was a pure note-only write
- *   (no amount/add/started/end/undoOf and either a non-% goal task or unchanged percent), returns `null` so it does not
- *   inadvertently alter task status/done_on on a pre-migration server.
+ * - For `occ.put`: removes `value.rec_values`; returns `null` if no other value fields and no `add` remain, or if every
+ *   remaining field in `value` matches the stored occurrence (so a memo-only command never becomes a spurious write).
+ * - For `record.put`: removes `rec_values`; returns `null` whenever the remaining op changes nothing else (no add/started/
+ *   end/undoOf and either a non-% goal task, an already-done/partial task, or unchanged percent/amount on task or day record)
+ *   so it never inadvertently undoes a partial completion or alters status/done_on on a pre-migration server.
  */
 export function gateRecordOpForSend(
   op: TuOp,
   writeNotes = PROGRESS_NOTES_WRITE,
-  task?: Pick<TuTask, 'percent' | 'own_values'> | null,
+  task?: GateRecordTask | null,
+  extra?: GateRecordExtra,
 ): TuOp | null {
   if (writeNotes) return op;
   if (op.kind === 'record.put') {
     if (!Object.hasOwn(op, 'rec_values')) return op;
     const { rec_values: _omit, ...rest } = op;
-    const hasOtherProgress =
-      rest.amount !== undefined || rest.add !== undefined || rest.started !== undefined ||
-      rest.end !== undefined || rest.undoOf !== undefined;
-    if (!hasOtherProgress && task) {
-      const goal = readGoal(task.own_values);
-      if ((goal && goal.unit !== '%') || task.percent === rest.percent) return null;
+    if (rest.add !== undefined || rest.started !== undefined || rest.end !== undefined || rest.undoOf !== undefined) {
+      return rest;
+    }
+    const goal = task ? readGoal(task.own_values) : null;
+    const isNonPctGoal = Boolean(goal && goal.unit !== '%');
+    const liveRecords = (extra?.dayRecords ?? []).filter(r => !r.deleted_at);
+    const onDay = liveRecords.find(r => r.day === rest.day);
+    const latest = liveRecords
+      .filter(r => r.day <= rest.day)
+      .sort((a, b) => a.day.localeCompare(b.day))
+      .at(-1);
+    const matchesStoredPct = (p: number) =>
+      Boolean(task && task.percent === p) ||
+      Boolean(onDay && (onDay.percent === p || (onDay.amount != null && Math.min(100, onDay.amount) === p))) ||
+      Boolean(latest?.done_kind === 'partial' && latest.amount != null && Math.min(100, latest.amount) === p);
+
+    if (rest.amount === undefined) {
+      if (isNonPctGoal || task?.status === 'done' || matchesStoredPct(rest.percent)) return null;
+      return rest;
+    }
+    if (onDay && onDay.amount != null && rest.amount === onDay.amount) {
+      if (isNonPctGoal || task?.status === 'done' || matchesStoredPct(rest.percent)) return null;
     }
     return rest;
   }
   if (op.kind === 'occ.put') {
     if (!Object.hasOwn(op.value, 'rec_values')) return op;
     const { rec_values: _omit, ...value } = op.value;
-    if (Object.keys(value).length === 0 && !Object.hasOwn(op, 'add')) return null;
+    const keys = Object.keys(value);
+    if (keys.length === 0 && !Object.hasOwn(op, 'add')) return null;
+    const occ = extra?.occurrence && !extra.occurrence.deleted_at ? extra.occurrence : null;
+    if (occ && !Object.hasOwn(op, 'add') && op.startedFrom === undefined && keys.length > 0) {
+      const occRecord = occ as unknown as Record<string, unknown>;
+      const valRecord = value as Record<string, unknown>;
+      const allUnchanged = keys.every(k => {
+        if (k === 'item' || k === 'own_values') return false;
+        const incoming = valRecord[k];
+        if (k === 'percent') {
+          if (occ.percent === incoming) return true;
+          return occ.status === 'done' && occ.done_kind === 'partial' && occ.amount != null && Math.min(100, occ.amount) === incoming;
+        }
+        return sameOccField(occRecord[k], incoming);
+      });
+      if (allUnchanged) return null;
+    }
     return { ...op, value };
   }
   return op;
@@ -187,12 +242,24 @@ export function gateRecordOpForSend(
 export function gateRecordCommandOpsForSend(
   ops: readonly TuOp[],
   writeNotes = PROGRESS_NOTES_WRITE,
-  getTask?: (id: string) => Pick<TuTask, 'percent' | 'own_values'> | null | undefined,
+  lookup?: ((id: string) => GateRecordTask | null | undefined) | GateRecordLookup,
 ): TuOp[] {
   if (writeNotes) return [...ops];
+  const getTask = typeof lookup === 'function' ? lookup : lookup?.getTask;
+  const getDayRecords = typeof lookup === 'function' ? undefined : lookup?.getDayRecords;
+  const getOccurrence = typeof lookup === 'function' ? undefined : lookup?.getOccurrence;
   const out: TuOp[] = [];
   for (const op of ops) {
-    const gated = gateRecordOpForSend(op, false, op.kind === 'record.put' ? getTask?.(op.id) : undefined);
+    const gated = gateRecordOpForSend(
+      op,
+      false,
+      op.kind === 'record.put' ? getTask?.(op.id) : undefined,
+      op.kind === 'record.put'
+        ? (getDayRecords ? { dayRecords: getDayRecords(op.id) } : undefined)
+        : op.kind === 'occ.put'
+          ? (getOccurrence ? { occurrence: getOccurrence(op.id, op.day) } : undefined)
+          : undefined,
+    );
     if (gated) out.push(gated);
   }
   return out;

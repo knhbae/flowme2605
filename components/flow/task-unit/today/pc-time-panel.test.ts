@@ -7,7 +7,11 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { TuRepeat } from '../../../../lib/flow/task-unit/model/stage3';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
-import type { TuTask } from '../../../../lib/flow/task-unit/model/types';
+import type { TuDayRecord, TuTask } from '../../../../lib/flow/task-unit/model/types';
+import { newOpId, newTaskId } from '../../../../lib/flow/task-unit/model/ids';
+import { TuMemoryBackend } from '../../../../lib/flow/task-unit/server/memory-backend';
+import { createTuStore } from '../../../../lib/flow/task-unit/store/create-store';
+import { memoryDatabase } from '../../../../lib/flow/task-unit/store/idb';
 import { shouldTogglePcPanelKey } from '../../../../lib/flow/task-unit/compute/time-grid';
 
 const req = createRequire(__filename);
@@ -440,4 +444,131 @@ test('r2-6. recent chips and default three chips ending past 24:00 are disabled 
   assert.ok(!chipTag(default2330Html, '30분').includes('disabled='), 'default 30분 enabled at 23:30');
   assert.ok(chipTag(default2330Html, '1시간').includes('disabled=""'), 'default 1시간 disabled at 23:30');
   assert.ok(chipTag(default2330Html, '2시간').includes('disabled=""'), 'default 2시간 disabled at 23:30');
+});
+
+test('r2 P2: grid 끝냄 취소 on a prior-day normal goal block writes to the block date, not today', async () => {
+  const PRIOR_DAY = '2026-11-24';
+  const APP_TODAY = '2026-11-25';
+  const owner = 'pc-grid-prior-day-uncheck';
+  const clock = Date.parse(APP_TODAY + 'T12:00:00Z');
+  const server = new TuMemoryBackend([owner], () => clock);
+  const mem = new Map<string, string>();
+  const store = await createTuStore({
+    owner,
+    database: memoryDatabase({ durable: true }),
+    autoSync: false,
+    tabs: {},
+    now: () => clock,
+    open: { exists: true, state: 'moved', epoch: 1, seq: 0, purgeFloor: 0, settings: {}, schemaVersion: 1 },
+    storage: {
+      getItem: (k: string) => mem.get(k) ?? null,
+      setItem: (k: string, v: string) => { mem.set(k, v); },
+      removeItem: (k: string) => { mem.delete(k); },
+    },
+    transport: async reqArg => server.handle(owner, reqArg),
+    wait: async () => {},
+  });
+
+  try {
+    const taskId = newTaskId();
+    await store.commitOps([
+      {
+        kind: 'task.put',
+        id: taskId,
+        opId: newOpId(),
+        at: clock - 86_400_000,
+        row: { title: '이전 날 목표 할 일', do_unit: 'day', do_date: PRIOR_DAY, do_time: '10:00', folder_id: null, parent_id: null, sort_key: 'A' },
+      },
+      {
+        kind: 'task.set',
+        group: 'extra',
+        id: taskId,
+        opId: newOpId(),
+        at: clock - 86_400_000 + 1,
+        base: 0,
+        value: { own_values: { goal: { target: 100, unit: '%' } } },
+      },
+    ]);
+    await store.flush();
+    const created = store.getTask(taskId)!;
+    await store.commitOps([{
+      kind: 'record.put',
+      id: taskId,
+      opId: newOpId(),
+      at: clock - 86_400_000 + 2,
+      base: created.seq,
+      day: PRIOR_DAY,
+      percent: 40,
+      amount: 40,
+      end: 'partial',
+    }]);
+    await store.flush();
+
+    const priorDoneTask = store.getTask(taskId)!;
+    assert.equal(priorDoneTask.status, 'done');
+    assert.equal(priorDoneTask.do_date, PRIOR_DAY);
+
+    // Invoke PcTimePanel once with hook stubs to capture the exact 끝냄 취소 button handler for the prior-day block
+    const internals = (React as unknown as {
+      __CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE?: { H?: unknown };
+    }).__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
+    const prevH = internals?.H;
+    const dispatcher = {
+      useId: () => 'test-id',
+      useState: (init: unknown) => [typeof init === 'function' ? (init as () => unknown)() : init, () => {}],
+      useReducer: (_r: unknown, init: unknown) => [init, () => {}],
+      useMemo: (fn: () => unknown) => fn(),
+      useCallback: (fn: unknown) => fn,
+      useRef: (init: unknown) => ({ current: init }),
+      useEffect: () => {},
+      useLayoutEffect: () => {},
+      useContext: (ctx: { _currentValue?: unknown }) => ctx._currentValue,
+      useSyncExternalStore: (_sub: unknown, getSnap: () => unknown) => getSnap(),
+    };
+    let tree: React.ReactNode;
+    if (internals) internals.H = dispatcher;
+    try {
+      tree = PcTimePanel({
+        store,
+        tasks: store.getTasks(),
+        repeats: [],
+        occurrences: [],
+        paused: new Set<string>(),
+        today: APP_TODAY,
+        monthCalendar: React.createElement('div', null, '월 달력'),
+        initialPref: { view: '3day', folded: false },
+        initialDonePopoverKey: taskId,
+        nowMinutes: 600,
+      });
+    } finally {
+      if (internals) internals.H = prevH;
+    }
+
+    const findButtons = (node: React.ReactNode, out: React.ReactElement<Record<string, unknown>>[] = []): React.ReactElement<Record<string, unknown>>[] => {
+      if (!node || typeof node !== 'object') return out;
+      if (Array.isArray(node)) {
+        for (const c of node) findButtons(c, out);
+        return out;
+      }
+      const el = node as React.ReactElement<Record<string, unknown>>;
+      if (el.type === 'button' && el.props['data-v4-done-uncheck'] === '') out.push(el);
+      if (el.props && 'children' in el.props) findButtons(el.props.children as React.ReactNode, out);
+      return out;
+    };
+    const uncheckBtn = findButtons(tree)[0];
+    assert.ok(uncheckBtn, 'prior-day done popover exposes 끝냄 취소 button');
+
+    await (uncheckBtn.props.onClick as () => Promise<void>)();
+    await store.flush();
+
+    const backup = server.inspectBackup(owner);
+    const afterTask = backup.rows.tasks.find(t => t.id === taskId)!;
+    const afterRecs: TuDayRecord[] = backup.rows.dayRecords.filter(r => r.task_id === taskId && !r.deleted_at);
+    assert.equal(afterTask.status, 'open', 'prior-day task reopened');
+    assert.deepEqual(afterRecs.map(r => r.day), [PRIOR_DAY], 'uncheck writes ONLY to the prior block date, never creating a record on app today');
+    assert.equal(afterRecs[0].percent, 40);
+    assert.equal(afterRecs[0].done_kind, null);
+  } finally {
+    store.close();
+  }
 });

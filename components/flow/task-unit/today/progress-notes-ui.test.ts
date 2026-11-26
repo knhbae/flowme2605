@@ -87,10 +87,10 @@ function makeMockStore(params: {
   return {
     deviceId: 'dev-ui-1',
     readOnly: false,
-    getTask: id => tasks.find(t => t.id === id),
+    getTask: (id: string) => tasks.find(t => t.id === id),
     getTasks: () => tasks,
     getFolders: () => folders,
-    getDayRecords: id => records.filter(r => r.task_id === id),
+    getDayRecords: (id: string) => records.filter(r => r.task_id === id),
     getConflicts: () => [],
     getRepeats: () => repeats,
     getOccurrences: () => occurrences,
@@ -98,7 +98,7 @@ function makeMockStore(params: {
     getSettings: () => ({}),
     subscribe: () => () => {},
     subscribeTask: () => () => {},
-    commitOps: async ops => { params.onCommit?.(ops); },
+    commitOps: async (ops: readonly TuOp[]) => { params.onCommit?.([...ops]); },
   } as unknown as TuStore;
 }
 
@@ -291,4 +291,82 @@ test('4. Staged note op durability & send-time gate on drainStagedDetailOps + IM
   assert.match(slotsSrc, /stageDetailOp/);
   assert.match(slotsSrc, /clearStagedDetailOp/);
   assert.equal(typeof subscribePageHideFlush, 'function');
+});
+
+test('5. r2 P1: gate-off localStorage draft recovery drops memo-only record.put/occ.put on 40% 여기까지 partial without undoing partial', async () => {
+  const map = new Map<string, string>();
+  const storage = {
+    getItem: (k: string) => map.get(k) ?? null,
+    setItem: (k: string, v: string) => { map.set(k, v); },
+    removeItem: (k: string) => { map.delete(k); },
+  };
+  const committed: TuOp[][] = [];
+  const partialTask = mkTask(newTaskId(), '부분 완료 보고서', {
+    status: 'done',
+    percent: 100,
+    done_on: TODAY,
+    own_values: { goal: { target: 100, unit: '%' } },
+  });
+  const partialRec = mkRec(partialTask.id, TODAY, 100, '기존 메모', { amount: 40, done_kind: 'partial' });
+  const partialRep = mkRepeat({ title: '부분 완료 반복', goal: { target: 100, unit: '%' } });
+  const partialOcc = mkOcc(partialRep, TODAY, 40, '기존 반복 메모', {
+    status: 'done',
+    percent: 100,
+    done_on: TODAY,
+    done_kind: 'partial',
+  });
+
+  const store = makeMockStore({
+    tasks: [partialTask],
+    records: [partialRec],
+    repeats: [partialRep],
+    occurrences: [partialOcc],
+    onCommit: ops => committed.push(ops),
+  });
+
+  // Memo-only record.put carrying screen value percent=40 (task.percent=100, done_kind='partial')
+  const memoOnlyRec40: TuOp = {
+    id: partialTask.id, opId: newOpId(), at: CLOCK, kind: 'record.put',
+    base: partialTask.seq, day: TODAY, percent: 40, rec_values: { note: '게이트 오프 메모 수정' },
+  };
+  // Memo-only record.put carrying unchanged amount=40 + percent=40
+  const memoOnlyRecAmount40: TuOp = {
+    id: partialTask.id, opId: newOpId(), at: CLOCK + 1, kind: 'record.put',
+    base: partialTask.seq, day: TODAY, percent: 40, amount: 40, rec_values: { note: '게이트 오프 메모 수정 2' },
+  };
+  // Memo-only occ.put carrying unchanged amount=40 + percent=40 on partial repeat
+  const memoOnlyOcc40: TuOp = {
+    id: partialRep.id, opId: newOpId(), at: CLOCK + 2, kind: 'occ.put',
+    base: partialOcc.seq, day: TODAY, value: { amount: 40, percent: 40, rec_values: { note: '반복 메모 수정' } },
+  };
+
+  stageDetailOp(store, memoOnlyRec40, undefined, storage);
+  stageDetailOp(store, memoOnlyRecAmount40, undefined, storage);
+  stageDetailOp(store, memoOnlyOcc40, undefined, storage);
+  assert.equal(readStagedDetailOps(store.deviceId, storage).length, 3);
+
+  const reloaded = makeMockStore({
+    tasks: [partialTask],
+    records: [partialRec],
+    repeats: [partialRep],
+    occurrences: [partialOcc],
+    onCommit: ops => committed.push(ops),
+  });
+  const replayed = await drainStagedDetailOps(reloaded, storage, false, false);
+  assert.equal(replayed, 0, 'all memo-only drafts on partial items dropped without replay');
+  assert.equal(committed.length, 0, 'no value-only record.put or occ.put committed');
+  assert.equal(readStagedDetailOps(reloaded.deviceId, storage).length, 0, 'dropped drafts cleared from localStorage');
+
+  // A genuine progress+note draft still strips rec_values and commits the real progress change
+  const reopenWithNote: TuOp = {
+    id: partialTask.id, opId: newOpId(), at: CLOCK + 3, kind: 'record.put',
+    base: partialTask.seq, day: TODAY, percent: 60, end: 'open', rec_values: { note: '다시 이어서 함' },
+  };
+  stageDetailOp(store, reopenWithNote, undefined, storage);
+  const replayedReal = await drainStagedDetailOps(reloaded, storage, false, false);
+  assert.equal(replayedReal, 1);
+  assert.equal(committed.length, 1);
+  assert.equal(JSON.stringify(committed[0][0]).includes('rec_values'), false);
+  assert.equal((committed[0][0] as { end?: string }).end, 'open');
+  assert.equal((committed[0][0] as { percent?: number }).percent, 60);
 });

@@ -351,7 +351,16 @@ export function drainStagedDetailOps(
       if (inFlight?.has(op.opId)) continue;
       const afterExtras = gateRepeatOpForSend(op, writeExtras);
       const gatedOp = afterExtras
-        ? gateRecordOpForSend(afterExtras, writeNotes, afterExtras.kind === 'record.put' ? store.getTask(afterExtras.id) : undefined)
+        ? gateRecordOpForSend(
+            afterExtras,
+            writeNotes,
+            afterExtras.kind === 'record.put' ? store.getTask(afterExtras.id) : undefined,
+            afterExtras.kind === 'record.put'
+              ? { dayRecords: store.getDayRecords(afterExtras.id) }
+              : afterExtras.kind === 'occ.put'
+                ? { occurrence: store.getOccurrences().find(o => !o.deleted_at && o.repeat_id === afterExtras.id && o.day === afterExtras.day) }
+                : undefined,
+          )
         : null;
       if (!gatedOp) {
         clearStagedDetailOp(store, op.opId, storage);

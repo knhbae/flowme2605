@@ -41,9 +41,11 @@ export type DurationResizeResult =
   | { ok: true; ops: TuOp[]; notice: string; label: string }
   | { ok: false; reason: 'missing' | 'done' | 'flow' | 'goal' | 'bounds' | 'noop' };
 
+export const DELETED_REPEAT_UNCHECK_TIP = '반복이 지워져서 되돌릴 수 없어요';
+
 export type UncheckCommandResult =
   | { ok: true; ops: TuOp[]; notice: string }
-  | { ok: false; reason: 'missing' | 'not-done' };
+  | { ok: false; reason: 'missing' | 'not-done'; message?: string };
 
 function normalizeHM(time: string | null | undefined): string | null {
   if (!time) return null;
@@ -340,7 +342,7 @@ export function buildUncheckRepeatCommand(
   today = localToday(),
   expectedBase?: number,
 ): UncheckCommandResult {
-  if (!repeat || repeat.deleted_at) return { ok: false, reason: 'missing' };
+  if (!repeat || repeat.deleted_at) return { ok: false, reason: 'missing', message: DELETED_REPEAT_UNCHECK_TIP };
   if (occurrence?.status !== 'done') return { ok: false, reason: 'not-done' };
   const base = expectedBase ?? occurrence.seq;
   const title = (occurrence.title_snapshot || repeat.title).trim() || '할 일';

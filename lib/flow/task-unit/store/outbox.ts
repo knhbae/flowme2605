@@ -2,8 +2,9 @@ import { redirectedOps } from './folder-recovery';
 import { newBatchId, newCmdId, newOpId } from '../model/ids';
 import { TU_BATCH_TARGET_BYTES, TU_REQUEST_MAX_BYTES } from '../model/limits';
 import type { TuBatch, TuCommand, TuOp, TuOpResult } from '../model/ops';
-import type { TuRepeat } from '../model/stage3';
+import { occurrenceKey, type TuOccurrence, type TuRepeat } from '../model/stage3';
 import { activeHeldOps } from '../model/store-port';
+import type { TuDayRecord, TuTask } from '../model/types';
 import { gateRecordCommandOpsForSend, PROGRESS_NOTES_WRITE } from '../model/record-extra';
 import { gateCommandOpsForSend, REPEAT_EXTRAS_WRITE } from '../model/task-extra';
 import { isTuOp } from '../model/wire';
@@ -164,15 +165,36 @@ export function holdRejected(s:Snapshot, q:Queued, reason:string, now:number) {
   s.held.set(latest.cmdId,latest);
   s.outbox.delete(q.key);
 }
-function taskForGate(s: Snapshot, id: string) {
+function taskForGate(s: Snapshot, id: string): TuTask | undefined {
   const stored = s.rows.get(rowKey('task', id));
   if (!stored || stored.kind !== 'task') return undefined;
-  const row = (stored.local ? stored.local.server ?? stored.value : stored.value) as { percent: number; own_values: unknown } | null;
+  const row = (stored.local ? stored.local.server : stored.value) as TuTask | null;
+  return row ?? undefined;
+}
+function dayRecordsForGate(s: Snapshot, taskId: string): TuDayRecord[] {
+  const out: TuDayRecord[] = [];
+  for (const stored of s.rows.values()) {
+    if (stored.kind !== 'record') continue;
+    const row = (stored.local ? stored.local.server : stored.value) as TuDayRecord | null;
+    if (row && row.task_id === taskId) out.push(row);
+  }
+  return out;
+}
+function occurrenceForGate(s: Snapshot, repeatId: string, day: string): TuOccurrence | undefined {
+  const stored = s.rows.get(rowKey('occurrence', occurrenceKey(repeatId, day)));
+  if (!stored || stored.kind !== 'occurrence') return undefined;
+  const row = (stored.local ? stored.local.server : stored.value) as TuOccurrence | null;
   return row ?? undefined;
 }
 function gateOpsForSend(s: Snapshot, ops: readonly TuOp[], writeExtras: boolean, writeNotes: boolean): TuOp[] {
   const afterExtras = writeExtras ? [...ops] : gateCommandOpsForSend(ops, false);
-  return writeNotes ? afterExtras : gateRecordCommandOpsForSend(afterExtras, false, id => taskForGate(s, id));
+  return writeNotes
+    ? afterExtras
+    : gateRecordCommandOpsForSend(afterExtras, false, {
+        getTask: id => taskForGate(s, id),
+        getDayRecords: id => dayRecordsForGate(s, id),
+        getOccurrence: (id, day) => occurrenceForGate(s, id, day),
+      });
 }
 export function nextBatch(
   s: Snapshot,

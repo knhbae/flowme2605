@@ -14,7 +14,7 @@ import {
 } from '../../../../lib/flow/task-unit/compute/today-v4';
 import { taskRecordMetaInput } from '../../../../lib/flow/task-unit/compute/record-kind';
 import { useOptionalTaskActions } from '../actions/TaskActions';
-import { TuLineList, type LineGroup } from '../line/TuLineList';
+import { TuLineList, type LineGroup, type MixedListItem } from '../line/TuLineList';
 import { usePreview, useShowDone, type RepeatDetailTarget } from './preview-context';
 import { RecordMeta } from './RecordMeta';
 import { TodayDoneFold } from './TodayDoneFold';
@@ -91,9 +91,82 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
     });
   };
   // today-v4: a line just marked done stays in place for a moment, then the day folds ("자리 정리").
+  // While any line is composing (IME), defer moving the finished row into the done fold until compositionend + 1 frame.
   const settleOn=!!v4?.foldDone && !flat;
+  const sectionRef=useRef<HTMLElement>(null);
   const seen=useRef(new Map<string,string>()),settleTimer=useRef<ReturnType<typeof setTimeout>|undefined>(undefined);
+  const settleFrame=useRef<{ kind: 'raf'; id: number } | { kind: 'timeout'; id: ReturnType<typeof setTimeout> } | null>(null);
+  const composingTargets=useRef(new Set<EventTarget>()),deferredSettleRef=useRef(false);
   const [settling,setSettling]=useState<ReadonlySet<string>>(()=>new Set());
+  const clearSettleFrame=()=>{
+    const pending=settleFrame.current;
+    if(!pending)return;
+    settleFrame.current=null;
+    if(pending.kind==='raf' && typeof cancelAnimationFrame==='function')cancelAnimationFrame(pending.id);
+    else if(pending.kind==='timeout')clearTimeout(pending.id);
+  };
+  const isAnyComposing=()=>{
+    for(const target of [...composingTargets.current]){
+      if(typeof Node!=='undefined' && target instanceof Node && !target.isConnected){
+        composingTargets.current.delete(target);
+      }
+    }
+    return composingTargets.current.size>0;
+  };
+  const flushSettle=()=>{
+    if(isAnyComposing()){
+      deferredSettleRef.current=true;
+      return;
+    }
+    deferredSettleRef.current=false;
+    clearSettleFrame();
+    setSettling(new Set());
+  };
+  const markComposeStart=(target:EventTarget|null)=>{
+    if(target)composingTargets.current.add(target);
+    clearSettleFrame();
+  };
+  const markComposeEnd=(target:EventTarget|null)=>{
+    if(target)composingTargets.current.delete(target);
+    else composingTargets.current.clear();
+    if(!deferredSettleRef.current || isAnyComposing())return;
+    clearSettleFrame();
+    const finish=()=>{
+      settleFrame.current=null;
+      if(isAnyComposing() || !deferredSettleRef.current)return;
+      deferredSettleRef.current=false;
+      setSettling(new Set());
+    };
+    settleFrame.current=typeof requestAnimationFrame==='function'
+      ? {kind:'raf',id:requestAnimationFrame(finish)}
+      : {kind:'timeout',id:setTimeout(finish,16)};
+  };
+  const composeHandlers=useRef({markComposeStart,markComposeEnd});
+  composeHandlers.current={markComposeStart,markComposeEnd};
+  useEffect(()=>{
+    if(!settleOn || typeof document==='undefined')return;
+    const isLineTarget=(target:EventTarget|null)=>{
+      if(!(target instanceof Element))return false;
+      return Boolean(sectionRef.current?.contains(target) || target.closest('[data-tu-line], [data-tu-scroll="days"]'));
+    };
+    const onCompStart=(e:CompositionEvent)=>{
+      if(!isLineTarget(e.target))return;
+      composeHandlers.current.markComposeStart(e.target);
+    };
+    const onCompEnd=(e:CompositionEvent)=>{
+      if(!isLineTarget(e.target))return;
+      composeHandlers.current.markComposeEnd(e.target);
+    };
+    document.addEventListener('compositionstart',onCompStart,true);
+    document.addEventListener('compositionend',onCompEnd,true);
+    return ()=>{
+      document.removeEventListener('compositionstart',onCompStart,true);
+      document.removeEventListener('compositionend',onCompEnd,true);
+      composingTargets.current.clear();
+      deferredSettleRef.current=false;
+      clearSettleFrame();
+    };
+  },[settleOn]);
   const allLines=settleOn?[...block.unfiled,...block.folders.flatMap(g=>g.lines)]:[];
   const repeatKey=(r:NonNullable<typeof todayRepeats>[number])=>'rep|'+r.repeat.id+'|'+r.day;
   const justDoneTasks=settleOn?newlyDone(seen.current,allLines):[];
@@ -112,14 +185,23 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
     // A line undone leaves the wait at once, so marking it done again (however soon) starts a fresh one.
     // A brief status flicker from a save confirmation can only delay the fold, never bring it forward.
     const reopened=[...settling].filter(id=>seen.current.get(id)!=='done');
-    if(reopened.length)setSettling(old=>{const next=new Set(old);for(const id of reopened)next.delete(id);return next;});
+    if(reopened.length){
+      setSettling(old=>{
+        const next=new Set(old);
+        for(const id of reopened)next.delete(id);
+        if(!next.size){deferredSettleRef.current=false;clearSettleFrame();}
+        return next;
+      });
+    }
     // A save confirmation can re-emit a line that is already settling; only a newly done line restarts the wait.
     if(!justDone.some(id=>!settling.has(id)))return;
     setSettling(old=>new Set([...old,...justDone]));
+    deferredSettleRef.current=false;
+    clearSettleFrame();
     clearTimeout(settleTimer.current);
-    settleTimer.current=setTimeout(()=>setSettling(new Set()),DONE_SETTLE_MS);
+    settleTimer.current=setTimeout(flushSettle,DONE_SETTLE_MS);
   });
-  useEffect(()=>()=>clearTimeout(settleTimer.current),[]);
+  useEffect(()=>()=>{clearTimeout(settleTimer.current);clearSettleFrame();},[]);
   const common = {store, onMenu:(id:string)=>menu(id,instance), memoTaskId:menuBlock===instance?memoId:null, onMemoClose};
   function notice(id: string) {
     const issues = conflicts.get(id);
@@ -145,7 +227,7 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
       {issues?.map(c => <button type="button" key={c.id} onClick={() => choose(c.id)}>두 기기에서 고침</button>)}
     </div>;
   }
-  function renderLineList(lines: TuTaskLine[], base: LineGroup, place: LineGroup, beforeBlank?: React.ReactNode, blank=showBlank, key?: string) {
+  function renderLineList(lines: TuTaskLine[], base: LineGroup, place: LineGroup, beforeBlank?: React.ReactNode, blank=showBlank, key?: string, mixedItems?: readonly MixedListItem[]) {
     const roots: string[] = [];
     const childrenMap = new Map<string,string[]>();
     for (const {task,depth} of lines) {
@@ -156,7 +238,7 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
       }
     }
     return <TuLineList key={key} {...common} ids={roots} place={place} showBlank={blank} createDone={createDone} blankFirst={!!v4&&base.folder_id===scope}
-      beforeBlank={beforeBlank} onEditing={id => editing(id, base)} renderAfter={id => {
+      beforeBlank={beforeBlank} mixedItems={mixedItems} onEditing={id => editing(id, base)} renderAfter={id => {
         const childIds = childrenMap.get(id) ?? [];
         const adding = menuBlock===instance && childOf===id;
         const childPlace = {...base, parent_id:id};
@@ -209,26 +291,35 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
     const renderMixedGroup = (items: readonly TodayGroupItem<InlineRep>[], folderId: string | null, blank: boolean) => {
       const base = { do_unit: unit, do_date: date, folder_id: folderId, parent_id: null };
       const place = unit === 'day' && doTime ? { ...base, do_time: doTime } : base;
-      const chunks: Array<{ kind: 'tasks'; lines: TuTaskLine[] } | { kind: 'repeat'; entry: InlineRep; key: string }> = [];
+      const taskLines: TuTaskLine[] = [];
+      const mixedItems: MixedListItem[] = [];
       for (const item of items) {
         if (item.kind === 'task') {
-          const last = chunks.at(-1);
-          if (last && last.kind === 'tasks') last.lines.push(...item.lines);
-          else chunks.push({ kind: 'tasks', lines: [...item.lines] });
+          taskLines.push(...item.lines);
+          mixedItems.push({ kind: 'task', id: item.key });
         } else {
-          chunks.push({ kind: 'repeat', entry: item.entry, key: item.key });
+          mixedItems.push({
+            kind: 'repeat',
+            key: item.key,
+            node: <RepeatOccurrenceRow store={store} today={today} repeat={item.entry.repeat} day={item.entry.day} occurrence={item.entry.occurrence} projected={item.entry} compactMark />,
+          });
         }
       }
-      const lastTaskIdx = chunks.reduce((acc, c, idx) => (c.kind === 'tasks' ? idx : acc), -1);
       return <div data-tu-place="" data-tu-unit={unit} data-tu-date={date ?? ''} data-tu-folder-id={folderId ?? ''} data-tu-parent-id="">
-        {chunks.map((chunk, idx) => chunk.kind === 'repeat'
-          ? <RepeatOccurrenceRow key={chunk.key} store={store} today={today} repeat={chunk.entry.repeat} day={chunk.entry.day} occurrence={chunk.entry.occurrence} projected={chunk.entry} compactMark />
-          : renderLineList(chunk.lines, base, place, undefined, blank && idx === lastTaskIdx, 't-' + idx))}
-        {blank && lastTaskIdx < 0 && renderLineList([], base, place, undefined, true, 't-blank')}
+        {renderLineList(taskLines, base, place, undefined, blank, folderId ? 'f-' + folderId : 'f-unfiled', mixedItems)}
       </div>;
     };
 
-    return <section className={styles.day+(v4?.sectionClass?' '+v4.sectionClass:'')} data-tu-day={unit==='day' ? date : unit==='none'?'none':undefined} data-tu-block={unit} data-v4-settling={settleOn&&settleNow.size?settleNow.size:undefined} aria-label={dayName}>
+    return <section
+      ref={sectionRef}
+      className={styles.day+(v4?.sectionClass?' '+v4.sectionClass:'')}
+      data-tu-day={unit==='day' ? date : unit==='none'?'none':undefined}
+      data-tu-block={unit}
+      data-v4-settling={settleOn&&settleNow.size?settleNow.size:undefined}
+      aria-label={dayName}
+      onCompositionStart={settleOn ? e => markComposeStart(e.target) : undefined}
+      onCompositionEnd={settleOn ? e => markComposeEnd(e.target) : undefined}
+    >
       {v4?(v4.hideHead?null:<h2 {...headAttrs} className={v4.headClass}><button type="button" aria-label={dayName+' 할 일 쓰기'} data-v4-nav-stop={v4.nav?.stop} data-v4-nav-id={v4.nav?.id} data-v4-nav-target={v4.nav?.target} data-v4-nav-collapsible={v4.nav?.collapsible} data-v4-nav-section={v4.nav?.section?'true':undefined} onClick={v4.onHead}>{v4.head}</button></h2>):
         <h2 {...headAttrs}>{unit==='day' && date===today && !heading?'오늘 · ':''}{dayName}</h2>}
       {before}
@@ -241,12 +332,18 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
         </div>
         {renderMixedGroup(items, folder.id, v4 ? v4.writeFolder === folder.id : showBlank)}
       </section>)}
-      {planned.showUnfiledHead
-        ? <section className={styles.folder + ' ' + d4.unfiledGroup} data-v4-unfiled-group="">
+      {(planned.unfiled.items.length > 0 || showBlank) && (
+        <section
+          key="unfiled-group"
+          className={planned.showUnfiledHead ? styles.folder + ' ' + d4.unfiledGroup : undefined}
+          data-v4-unfiled-group={planned.showUnfiledHead ? '' : undefined}
+        >
+          {planned.showUnfiledHead && (
             <div className={styles.groupHead}><h3 className={d4.unfiledHead} data-v4-unfiled-head="">폴더 없음</h3></div>
-            {renderMixedGroup(planned.unfiled.items, scope, showBlank)}
-          </section>
-        : (planned.unfiled.items.length > 0 || showBlank) && renderMixedGroup(planned.unfiled.items, scope, showBlank)}
+          )}
+          {renderMixedGroup(planned.unfiled.items, scope, showBlank)}
+        </section>
+      )}
       {tail}
       {children}
       <TodayDoneFold
@@ -286,7 +383,7 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
       {showGroupMove && lines.length>0 && !store.readOnly && !(preview && folderMove) &&
         <button type="button" aria-label={folder.title+' 묶음 옮기기'} onClick={()=>moveGroup(lines.filter(line=>!line.depth).map(line=>line.task.id))}>묶음 옮기기</button>}</div>{group(lines, folder.id,(repeatsByFolder.get(folder.id)??[]).map(r=><RepeatOccurrenceRow key={r.repeat.id+r.day} {...{store,today}} repeat={r.repeat} day={r.day} occurrence={r.occurrence} projected={r}/>),v4?v4.writeFolder===folder.id:showBlank)}
   </section>);
-  return <section className={styles.day+(v4?.sectionClass?' '+v4.sectionClass:'')} data-tu-day={unit==='day' ? date : unit==='none'?'none':undefined} data-tu-block={unit} data-v4-settling={settleOn&&settleNow.size?settleNow.size:undefined} aria-label={dayName}>
+  return <section ref={sectionRef} className={styles.day+(v4?.sectionClass?' '+v4.sectionClass:'')} data-tu-day={unit==='day' ? date : unit==='none'?'none':undefined} data-tu-block={unit} data-v4-settling={settleOn&&settleNow.size?settleNow.size:undefined} aria-label={dayName} onCompositionStart={settleOn ? e => markComposeStart(e.target) : undefined} onCompositionEnd={settleOn ? e => markComposeEnd(e.target) : undefined}>
     {!flat && (v4?(v4.hideHead?null:<h2 {...headAttrs} className={v4.headClass}><button type="button" aria-label={dayName+' 할 일 쓰기'} data-v4-nav-stop={v4.nav?.stop} data-v4-nav-id={v4.nav?.id} data-v4-nav-target={v4.nav?.target} data-v4-nav-collapsible={v4.nav?.collapsible} data-v4-nav-section={v4.nav?.section?'true':undefined} onClick={v4.onHead}>{v4.head}</button></h2>):
       <h2 {...headAttrs}>{unit==='day' && date===today && !heading?'오늘 · ':''}{dayName}</h2>)}
     {before}{group(folded?folded.unfiled.open:block.unfiled, scope, tail?<>{groups}{tail}</>:groups)}

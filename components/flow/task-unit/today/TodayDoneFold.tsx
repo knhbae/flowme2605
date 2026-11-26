@@ -57,9 +57,16 @@ export function TodayDoneFold({
   const uncheckRepeatInPlace = async (entry: ProjectedRepeat) => {
     if (store.readOnly) return;
     const liveRepeat = store.getRepeats().find(r => r.id === entry.repeat.id) ?? entry.repeat;
+    if (!liveRepeat || liveRepeat.deleted_at) {
+      snack({ text: '반복이 지워져서 되돌릴 수 없어요' });
+      return;
+    }
     const liveOcc = store.getOccurrences().find(o => o.repeat_id === entry.repeat.id && o.day === entry.day && !o.deleted_at) ?? entry.occurrence;
     const res = buildUncheckRepeatCommand(liveRepeat, entry.day, liveOcc, today, entry.occurrence?.seq ?? liveOcc?.seq);
-    if (!res.ok) return;
+    if (!res.ok) {
+      if (res.reason === 'missing') snack({ text: '반복이 지워져서 되돌릴 수 없어요' });
+      return;
+    }
     try {
       await store.commitOps(res.ops);
       snack({ text: res.notice, undo: { firstOpId: res.ops[0].opId } });
@@ -119,6 +126,8 @@ export function TodayDoneFold({
               );
             }
             const r = item.entry;
+            const liveRep = store.getRepeats().find(rep => rep.id === r.repeat.id) ?? r.repeat;
+            const deletedRepeat = Boolean(liveRep.deleted_at);
             const summary = occurrenceDoneSummary(r.repeat, r.occurrence);
             const timeLabel = r.time ? r.time.slice(0, 5) : null;
             return (
@@ -133,9 +142,11 @@ export function TodayDoneFold({
                   type="button"
                   className={d4.doneCheck}
                   data-v4-done-uncheck={item.key}
-                  aria-label="끝냄 취소"
+                  data-v4-repeat-deleted={deletedRepeat ? 'true' : undefined}
+                  aria-label={deletedRepeat ? '반복이 지워져서 되돌릴 수 없어요' : '끝냄 취소'}
                   aria-pressed="true"
-                  disabled={store.readOnly}
+                  title={deletedRepeat ? '반복이 지워져서 되돌릴 수 없어요' : undefined}
+                  disabled={store.readOnly || deletedRepeat}
                   onClick={() => void uncheckRepeatInPlace(r)}
                 >
                   <span aria-hidden="true">✓</span>

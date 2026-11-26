@@ -7,15 +7,15 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import {
   buildDurationChipOp, buildDurationResizeOp, buildTimeGridDrop,
-  buildUncheckRepeatCommand, buildUncheckTaskCommand,
+  buildUncheckRepeatCommand, buildUncheckTaskCommand, DELETED_REPEAT_UNCHECK_TIP,
 } from '../../../../lib/flow/task-unit/actions/time-grid-commands';
 import { isBlockDraggable, isBlockResizable } from '../../../../lib/flow/task-unit/compute/time-grid';
 import {
-  planTodayDoneItems, planTodayGroups, readTodayDoneOpen, TODAY_DONE_OPEN_KEY, writeTodayDoneOpen,
+  DONE_SETTLE_MS, planTodayDoneItems, planTodayGroups, readTodayDoneOpen, TODAY_DONE_OPEN_KEY, writeTodayDoneOpen,
 } from '../../../../lib/flow/task-unit/compute/today-v4';
 import { buildTaskBlocks } from '../../../../lib/flow/task-unit/compute/today-window';
 import { getBlock } from '../../../../lib/flow/task-unit/compute/workspace';
-import { newOpId, newRepeatId, newTaskId } from '../../../../lib/flow/task-unit/model/ids';
+import { newFolderId, newOpId, newRepeatId, newTaskId } from '../../../../lib/flow/task-unit/model/ids';
 import { setOccurrence } from '../../../../lib/flow/task-unit/repeat/commands';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuOccurrence, TuRepeat } from '../../../../lib/flow/task-unit/model/stage3';
@@ -33,10 +33,13 @@ Object.assign(globalThis, { React });
 const { DayBlock } = req('./DayBlock') as typeof import('./DayBlock');
 const { TopMenu } = req('./D4Parts') as typeof import('./D4Parts');
 const { PcTimePanel } = req('./PcTimePanel') as typeof import('./PcTimePanel');
-const { PreviewContext } = req('./preview-context') as typeof import('./preview-context');
+const { PreviewContext, SNACK_EVENT } = req('./preview-context') as typeof import('./preview-context');
+const { TodayDoneFold } = req('./TodayDoneFold') as typeof import('./TodayDoneFold');
 const { V4Days } = req('./V4Days') as typeof import('./V4Days');
 const { RepeatRowV4 } = req('../repeat/RepeatRowV4') as typeof import('../repeat/RepeatRowV4');
 const { RepeatOccurrenceRow } = req('../repeat/RepeatList') as typeof import('../repeat/RepeatList');
+const { TuLineList } = req('../line/TuLineList') as typeof import('../line/TuLineList');
+const { createLineInput } = req('../line/use-line-keys') as typeof import('../line/use-line-keys');
 
 const TODAY = '2026-11-26';
 const TOMORROW = '2026-11-27';
@@ -45,13 +48,13 @@ function mkFolder(id: string, title: string, sortKey = 'm0'): TuFolder {
   return {
     id,
     title,
-    memo: null,
     icon: null,
     color: null,
-    start_date: null,
     end_date: null,
     parent_id: null,
-    status: 'active',
+    pinned: false,
+    closed_on: null,
+    source: null,
     sort_key: sortKey,
     seq: 1,
     created_at: '2026-11-01T00:00:00Z',
@@ -130,11 +133,16 @@ function mkOcc(repeatId: string, day: string, over: Partial<TuOccurrence> = {}):
     status: 'done',
     percent: 100,
     done_on: TODAY,
-    title_snapshot: null,
+    title_snapshot: '',
     memo: null,
     time: null,
-    checklist_done: [],
+    done_item_ids: [],
+    detached_task_id: null,
+    ext: {},
+    at_ms: Date.parse('2026-11-26T09:00:00Z'),
+    device_id: 'dev-test',
     seq: 2,
+    created_at: '2026-11-26T09:00:00Z',
     updated_at: '2026-11-26T09:00:00Z',
     deleted_at: null,
     ...over,
@@ -149,9 +157,18 @@ function mkRecord(taskId: string, day: string, over: Partial<TuDayRecord> = {}):
     amount: null,
     done_kind: null,
     started_at: null,
+    moved_to: null,
+    moved_unit: null,
+    late_days: null,
     memo: null,
-    from_date: null,
+    do_time: null,
+    done_subtask_ids: null,
+    source: 'user',
+    ext: {},
+    at_ms: Date.parse('2026-11-26T09:00:00Z'),
+    device_id: 'dev-test',
     seq: 1,
+    created_at: '2026-11-26T09:00:00Z',
     updated_at: '2026-11-26T09:00:00Z',
     deleted_at: null,
     ...over,
@@ -176,13 +193,13 @@ function makeMockStore(opts: {
     subscribe: () => () => {},
     subscribeStatus: () => () => {},
     getTasks: () => tasks,
-    getTask: id => tasks.find(t => t.id === id),
+    getTask: (id: string) => tasks.find(t => t.id === id),
     getFolders: () => folders,
-    getFolder: id => folders.find(f => f.id === id),
+    getFolder: (id: string) => folders.find(f => f.id === id),
     getRepeats: () => repeats,
     getOccurrences: () => occurrences,
     getDayMemos: () => [],
-    getDayRecords: id => records[id] ?? [],
+    getDayRecords: (id: string) => records[id] ?? [],
     getConflicts: () => [],
     getHeld: () => [],
     getSyncNotice: () => null,
@@ -399,9 +416,9 @@ test('3. 끝낸 일 N ▾ 줄: 개수·정렬·내일 미리 체크 제외·여�
     mkRepeat('r-tomorrow', '내일 미리 체크한 반복', { folder_id: 'f-life', time: '08:00', start_date: TOMORROW }),
   ];
   const occurrences = [
-    mkOcc('r-done-11', TODAY, { status: 'done', done_on: TODAY, time: '11:00' }),
+    mkOcc('r-done-11', TODAY, { status: 'done', done_on: TODAY, time: '11:00', title_snapshot: '오전 스트레칭' }),
     // Tomorrow's occurrence pre-checked today: must NOT be counted in today's done fold
-    mkOcc('r-tomorrow', TOMORROW, { status: 'done', done_on: TODAY, time: '08:00' }),
+    mkOcc('r-tomorrow', TOMORROW, { status: 'done', done_on: TODAY, time: '08:00', title_snapshot: '내일 미리 체크한 반복' }),
   ];
   const records: Record<string, TuDayRecord[]> = {
     't-part': [mkRecord('t-part', TODAY, { amount: 20, percent: 67, done_kind: 'partial' })],
@@ -670,7 +687,7 @@ test('7. PC 시간표 끝낸 블록: 자리에 흐리게(✓) 유지, 종일 띠
   const doneAllDay = mkTask('t-allday-done', '끝낸 종일 할 일', { do_time: null, status: 'done', percent: 100, done_on: TODAY });
   const openAllDay = mkTask('t-allday-open', '남은 종일 할 일', { do_time: null, status: 'open' });
   const doneRep = mkRepeat('r-done', '매일 운동', { time: '16:00' });
-  const doneOcc = mkOcc('r-done', TODAY, { status: 'done', done_on: TODAY, time: '16:00', seq: 3 });
+  const doneOcc = mkOcc('r-done', TODAY, { status: 'done', done_on: TODAY, time: '16:00', title_snapshot: '매일 운동', seq: 3 });
 
   const tasks = [openTask, doneTask, partTask, doneAllDay, openAllDay];
   const records: Record<string, TuDayRecord[]> = {
@@ -766,4 +783,516 @@ test('7. PC 시간표 끝낸 블록: 자리에 흐리게(✓) 유지, 종일 띠
   const css = fs.readFileSync(path.join(__dirname, 'PcTimePanel.module.css'), 'utf8');
   assert.ok(css.includes('.blockDone {') && css.includes('opacity: .5;'));
   assert.ok(css.includes('.blockDone.blockPart .blockTitleText') && css.includes('text-decoration: none;'));
+});
+
+function findElements(
+  node: React.ReactNode,
+  pred: (el: React.ReactElement<Record<string, unknown>>) => boolean,
+  out: React.ReactElement<Record<string, unknown>>[] = [],
+): React.ReactElement<Record<string, unknown>>[] {
+  if (!node || typeof node !== 'object') return out;
+  if (Array.isArray(node)) {
+    for (const child of node) findElements(child, pred, out);
+    return out;
+  }
+  const el = node as React.ReactElement<Record<string, unknown>>;
+  if (pred(el)) out.push(el);
+  if (el.props && 'children' in el.props) findElements(el.props.children as React.ReactNode, pred, out);
+  return out;
+}
+
+/** Stateful hook harness to drive a single React function component across multiple renders and layout effects. */
+function createComponentHarness<P>(Comp: (props: P) => React.ReactNode, preview = true, runEffects = true) {
+  const slots: unknown[] = [];
+  let hookIdx = 0;
+  let pendingLayout: Array<() => void> = [];
+  let pendingPassive: Array<{ idx: number; fn: () => void | (() => void); deps: unknown[] | undefined }> = [];
+  const cleanups = new Map<number, (() => void) | void>();
+  const lastDeps = new Map<number, unknown[] | undefined>();
+  const internals = (React as unknown as {
+    __CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE?: { H?: unknown };
+  }).__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
+
+  const depsChanged = (prev: unknown[] | undefined, next: unknown[] | undefined) => {
+    if (!prev || !next || prev.length !== next.length) return true;
+    return prev.some((v, i) => !Object.is(v, next[i]));
+  };
+
+  const render = (props: P): React.ReactNode => {
+    hookIdx = 0;
+    pendingLayout = [];
+    pendingPassive = [];
+    const prev = internals?.H;
+    const dispatcher = {
+      useId: () => {
+        const i = hookIdx++;
+        if (!(i in slots)) slots[i] = 'h-' + i;
+        return slots[i] as string;
+      },
+      useState: (init: unknown) => {
+        const i = hookIdx++;
+        if (!(i in slots)) slots[i] = typeof init === 'function' ? (init as () => unknown)() : init;
+        const set = (next: unknown) => {
+          slots[i] = typeof next === 'function' ? (next as (old: unknown) => unknown)(slots[i]) : next;
+        };
+        return [slots[i], set];
+      },
+      useReducer: (_r: unknown, init: unknown) => [init, () => {}],
+      useMemo: (fn: () => unknown) => fn(),
+      useCallback: (fn: unknown) => fn,
+      useRef: (init: unknown) => {
+        const i = hookIdx++;
+        if (!(i in slots)) slots[i] = { current: init };
+        return slots[i];
+      },
+      useEffect: (fn: () => void | (() => void), deps?: unknown[]) => {
+        const i = hookIdx++;
+        if (!lastDeps.has(i) || depsChanged(lastDeps.get(i), deps)) {
+          lastDeps.set(i, deps);
+          pendingPassive.push({ idx: i, fn, deps });
+        }
+      },
+      useLayoutEffect: (fn: () => void) => {
+        hookIdx++;
+        pendingLayout.push(fn);
+      },
+      useContext: (ctx: { _currentValue?: unknown }) => (ctx === PreviewContext ? preview : ctx._currentValue),
+      useSyncExternalStore: (_sub: unknown, getSnap: () => unknown) => getSnap(),
+    };
+    if (internals) internals.H = dispatcher;
+    let tree: React.ReactNode;
+    try {
+      tree = Comp(props);
+    } finally {
+      if (internals) internals.H = prev;
+    }
+    for (const fn of pendingLayout) fn();
+    if (runEffects) {
+      for (const eff of pendingPassive) {
+        cleanups.get(eff.idx)?.();
+        cleanups.set(eff.idx, eff.fn());
+      }
+    }
+    return tree;
+  };
+
+  const unmount = () => {
+    for (const c of cleanups.values()) c?.();
+    cleanups.clear();
+  };
+
+  return { render, unmount };
+}
+
+test('8. r2 P1 IME: compose in C while repeat B completes and settles; B defers until compositionend + 1 frame, C keeps its node/key, full composed text saves', async () => {
+  await warmV4Parts();
+  const owner = 'ime-repeat-settle-test';
+  const clock = Date.parse(TODAY + 'T10:00:00Z');
+  const server = new TuMemoryBackend([owner], () => clock);
+  const mem = new Map<string, string>();
+  const store = await createTuStore({
+    owner,
+    database: memoryDatabase({ durable: true }),
+    autoSync: false,
+    tabs: {},
+    now: () => clock,
+    open: { exists: true, state: 'moved', epoch: 1, seq: 0, purgeFloor: 0, settings: {}, schemaVersion: 1 },
+    storage: {
+      getItem: (k: string) => mem.get(k) ?? null,
+      setItem: (k: string, v: string) => { mem.set(k, v); },
+      removeItem: (k: string) => { mem.delete(k); },
+    },
+    transport: async reqArg => server.handle(owner, reqArg),
+    wait: async () => {},
+  });
+
+  // Intercept setTimeout(DONE_SETTLE_MS) and requestAnimationFrame deterministically
+  const origSetTimeout = globalThis.setTimeout;
+  const origClearTimeout = globalThis.clearTimeout;
+  const origRaf = (globalThis as { requestAnimationFrame?: typeof requestAnimationFrame }).requestAnimationFrame;
+  const origCancelRaf = (globalThis as { cancelAnimationFrame?: typeof cancelAnimationFrame }).cancelAnimationFrame;
+  const settleTimers = new Map<number, () => void>();
+  const rafQueue = new Map<number, FrameRequestCallback>();
+  let nextTimerId = 1000;
+  let nextRafId = 1;
+
+  (globalThis as unknown as { setTimeout: typeof setTimeout }).setTimeout = ((fn: () => void, ms?: number) => {
+    if (ms === DONE_SETTLE_MS) {
+      const id = ++nextTimerId;
+      settleTimers.set(id, fn);
+      return id as unknown as ReturnType<typeof setTimeout>;
+    }
+    return origSetTimeout(fn, ms);
+  }) as typeof setTimeout;
+  (globalThis as unknown as { clearTimeout: typeof clearTimeout }).clearTimeout = ((id: ReturnType<typeof setTimeout>) => {
+    const num = Number(id);
+    if (settleTimers.has(num)) {
+      settleTimers.delete(num);
+      return;
+    }
+    origClearTimeout(id);
+  }) as typeof clearTimeout;
+  (globalThis as { requestAnimationFrame?: typeof requestAnimationFrame }).requestAnimationFrame = (cb: FrameRequestCallback) => {
+    const id = ++nextRafId;
+    rafQueue.set(id, cb);
+    return id;
+  };
+  (globalThis as { cancelAnimationFrame?: typeof cancelAnimationFrame }).cancelAnimationFrame = (id: number) => {
+    rafQueue.delete(id);
+  };
+
+  const dayHarness = createComponentHarness(DayBlock, true);
+  const listHarness = createComponentHarness(TuLineList, true);
+
+  try {
+    const folderId = newFolderId();
+    const taskAId = newTaskId();
+    const repeatBId = newRepeatId();
+    const taskCId = newTaskId();
+    await store.commitOps([
+      { kind: 'folder.put', id: folderId, opId: newOpId(), at: clock, row: { title: '업무', sort_key: 'a' } },
+      { kind: 'task.put', id: taskAId, opId: newOpId(), at: clock + 1, row: { title: '09시 일반 A', do_unit: 'day', do_date: TODAY, do_time: '09:00', folder_id: folderId, parent_id: null, sort_key: 'a' } },
+      { kind: 'repeat.put', id: repeatBId, opId: newOpId(), at: clock + 2, row: { title: '10시 반복 B', memo: null, folder_id: folderId, time: '10:00', checklist: [], rule: { freq: 'daily' }, start_date: TODAY, ends: { kind: 'none' }, notify_off: false } },
+      { kind: 'task.put', id: taskCId, opId: newOpId(), at: clock + 3, row: { title: '11시 일반 C', do_unit: 'day', do_date: TODAY, do_time: '11:00', folder_id: folderId, parent_id: null, sort_key: 'c' } },
+    ]);
+    await store.flush();
+
+    const makeProps = (): React.ComponentProps<typeof DayBlock> => {
+      const folders = store.getFolders();
+      const blocks = buildTaskBlocks(store.getTasks(), folders, TODAY);
+      const todayBlock = getBlock(blocks, 'day', TODAY);
+      const todayRepeats = projectRepeats(store.getRepeats(), store.getOccurrences(), TODAY, TODAY, TODAY).filter(r => r.unit === 'day');
+      const noop = () => {};
+      return {
+        block: todayBlock,
+        today: TODAY,
+        store,
+        flowFolders: folders,
+        todayRepeats,
+        menu: noop,
+        menuBlock: null,
+        childOf: null,
+        memoId: null,
+        onMemoClose: noop,
+        editing: noop,
+        heldIds: new Set<string>(),
+        conflicts: new Map(),
+        showHeld: noop,
+        choose: noop,
+        moveGroup: noop,
+        showBlank: false,
+        v4: {
+          head: '오늘',
+          headClass: '',
+          onHead: noop,
+          foldDone: true,
+          hideDone: false,
+          todayFoldDone: true,
+          foldClass: '',
+        },
+      };
+    };
+
+    const inspectMixed = (tree: React.ReactNode) => {
+      const lists = findElements(tree, el => el.type === TuLineList);
+      assert.equal(lists.length, 1, 'all tasks and repeats in the folder share ONE TuLineList');
+      const listEl = lists[0];
+      const renderedList = listHarness.render(listEl.props as React.ComponentProps<typeof TuLineList>) as React.ReactElement<{ children: React.ReactElement[] }>;
+      const childKeys = React.Children.toArray(renderedList.props.children).map(c => (c as React.ReactElement).key);
+      const doneFold = findElements(tree, el => el.type === TodayDoneFold)[0];
+      const doneEntries = (doneFold?.props.entries ?? []) as Array<{ key: string }>;
+      const section = tree as React.ReactElement<{
+        onCompositionStart?: (e: { target: EventTarget }) => void;
+        onCompositionEnd?: (e: { target: EventTarget }) => void;
+      }>;
+      return { listKey: listEl.key, childKeys, doneKeys: doneEntries.map(e => e.key), section };
+    };
+
+    // 1. Initial render: A, B, C inside ONE TuLineList keyed by folder id; child keys are stable ids (never indices).
+    const before = inspectMixed(dayHarness.render(makeProps()));
+    assert.equal(before.listKey, 'f-' + folderId);
+    assert.deepEqual(before.childKeys, ['.$' + taskAId, '.$rep|' + repeatBId + '|' + TODAY, '.$' + taskCId]);
+    assert.deepEqual(before.doneKeys, []);
+
+    // 2. B completes -> starts 3s settle wait; meanwhile user focuses C and begins Korean IME composition.
+    const liveRep = store.getRepeats().find(r => r.id === repeatBId)!;
+    await setOccurrence(store, liveRep, TODAY, { status: 'done', percent: 100 });
+    const afterComplete = inspectMixed(dayHarness.render(makeProps()));
+    assert.equal(afterComplete.listKey, 'f-' + folderId);
+    assert.deepEqual(afterComplete.childKeys, ['.$' + taskAId, '.$rep|' + repeatBId + '|' + TODAY, '.$' + taskCId], 'B stays in place during settle');
+    assert.equal(settleTimers.size, 1, 'DONE_SETTLE_MS timer armed');
+
+    // Simulate composing in C's textarea node (keeping the exact node object reference)
+    const fakeTextarea = {
+      value: '11시 일반 C',
+      selectionStart: 8,
+      selectionEnd: 8,
+      scrollHeight: 24,
+      style: { height: '' },
+      setSelectionRange(s: number, e: number) { this.selectionStart = s; this.selectionEnd = e; },
+      blur() {},
+    } as unknown as HTMLTextAreaElement;
+    const nodeRefBefore = fakeTextarea;
+    const fieldRef = { current: fakeTextarea };
+    const lineInput = createLineInput(() => ({
+      id: taskCId,
+      store,
+      field: fieldRef,
+      place: () => ({ do_unit: 'day', do_date: TODAY, do_time: '11:00', folder_id: folderId, parent_id: null, due_date: null, sort_key: 'c' }),
+      split: () => {},
+      back: () => {},
+      finish: () => {},
+      limit: () => {},
+    }));
+    lineInput.begin();
+    afterComplete.section.props.onCompositionStart?.({ target: fakeTextarea });
+    lineInput.compositionStart();
+    fakeTextarea.value = '한글';
+    fakeTextarea.selectionStart = fakeTextarea.selectionEnd = 2;
+    lineInput.input(fakeTextarea, true);
+
+    // 3. The 3s settle timer fires WHILE C is composing -> move into done fold MUST be deferred!
+    for (const [id, fn] of [...settleTimers]) {
+      settleTimers.delete(id);
+      fn();
+    }
+    const duringCompose = inspectMixed(dayHarness.render(makeProps()));
+    assert.deepEqual(
+      duringCompose.childKeys,
+      ['.$' + taskAId, '.$rep|' + repeatBId + '|' + TODAY, '.$' + taskCId],
+      'B stays deferred while C is composing',
+    );
+    assert.deepEqual(duringCompose.doneKeys, [], 'B has not moved to done fold during IME composition');
+
+    // 4. User finishes composing ("한글 조합 완료") -> compositionend fires; B STILL waits one animation frame!
+    fakeTextarea.value = '한글 조합 완료';
+    fakeTextarea.selectionStart = fakeTextarea.selectionEnd = fakeTextarea.value.length;
+    lineInput.compositionEnd(fakeTextarea);
+    const rafBeforeCompEnd = rafQueue.size;
+    duringCompose.section.props.onCompositionEnd?.({ target: fakeTextarea });
+    assert.equal(rafQueue.size - rafBeforeCompEnd, 1, 'deferred settle waits one animation frame after compositionend');
+
+    const rightAfterCompEnd = inspectMixed(dayHarness.render(makeProps()));
+    assert.deepEqual(rightAfterCompEnd.doneKeys, [], 'still deferred until the animation frame runs');
+
+    // 5. One animation frame runs -> B moves into done fold; TuLineList & C keep exact same key/node; full composed text saves!
+    for (const [id, cb] of [...rafQueue]) {
+      rafQueue.delete(id);
+      cb(16);
+    }
+    const afterSettle = inspectMixed(dayHarness.render(makeProps()));
+    assert.equal(afterSettle.listKey, before.listKey, 'TuLineList keeps the exact same stable key (no remount)');
+    assert.deepEqual(afterSettle.childKeys, ['.$' + taskAId, '.$' + taskCId], 'only B removed; A and C keep their stable id keys');
+    assert.deepEqual(afterSettle.doneKeys, ['rep|' + repeatBId + '|' + TODAY], 'B moved cleanly into TodayDoneFold');
+    assert.equal(fieldRef.current, nodeRefBefore, 'C keeps its exact textarea node instance');
+
+    // End edit and flush to backend -> full composed text "한글 조합 완료" is persisted!
+    lineInput.end();
+    await store.flush();
+    assert.equal(store.getTask(taskCId)?.title, '한글 조합 완료');
+    const persistedC = server.inspectBackup(owner).rows.tasks.find(t => t.id === taskCId);
+    assert.equal(persistedC?.title, '한글 조합 완료', 'full composed text saved to backend');
+
+    // 6. Verify DayBlock never uses list index keys ("t-") in renderMixedGroup and keeps unfiled wrapped in a stable section key
+    const dayBlockSrc = fs.readFileSync(path.join(__dirname, 'DayBlock.tsx'), 'utf8');
+    assert.ok(!dayBlockSrc.includes("'t-' + idx"), 'no index-based chunk keys in DayBlock');
+    assert.ok(dayBlockSrc.includes('key="unfiled-group"'), 'unfiled group keeps stable wrapper key when showUnfiledHead flips');
+  } finally {
+    dayHarness.unmount();
+    listHarness.unmount();
+    (globalThis as unknown as { setTimeout: typeof setTimeout }).setTimeout = origSetTimeout;
+    (globalThis as unknown as { clearTimeout: typeof clearTimeout }).clearTimeout = origClearTimeout;
+    (globalThis as { requestAnimationFrame?: typeof requestAnimationFrame }).requestAnimationFrame = origRaf;
+    (globalThis as { cancelAnimationFrame?: typeof cancelAnimationFrame }).cancelAnimationFrame = origCancelRaf;
+    store.close();
+  }
+});
+
+test('9. r2 P2: grid 끝냄 취소 on a prior-day block targets the block date (not today) for goal and partial tasks', async () => {
+  const owner = 'prior-day-grid-uncheck-test';
+  const priorDay = '2026-11-24';
+  const clock = Date.parse(TODAY + 'T12:00:00Z');
+  const server = new TuMemoryBackend([owner], () => clock);
+  const mem = new Map<string, string>();
+  const store = await createTuStore({
+    owner,
+    database: memoryDatabase({ durable: true }),
+    autoSync: false,
+    tabs: {},
+    now: () => clock,
+    open: { exists: true, state: 'moved', epoch: 1, seq: 0, purgeFloor: 0, settings: {}, schemaVersion: 1 },
+    storage: {
+      getItem: (k: string) => mem.get(k) ?? null,
+      setItem: (k: string, v: string) => { mem.set(k, v); },
+      removeItem: (k: string) => { mem.delete(k); },
+    },
+    transport: async reqArg => server.handle(owner, reqArg),
+    wait: async () => {},
+  });
+
+  const panelHarness = createComponentHarness(PcTimePanel, true, false);
+  try {
+    const taskId = newTaskId();
+    await store.commitOps([
+      {
+        kind: 'task.put', id: taskId, opId: newOpId(), at: clock,
+        row: { title: '어제 진행 목표', do_unit: 'day', do_date: priorDay, do_time: '13:00', folder_id: null, parent_id: null, sort_key: 'a' },
+      },
+      {
+        kind: 'task.set', group: 'extra', id: taskId, opId: newOpId(), at: clock + 1, base: 0,
+        value: { own_values: { goal: { target: 100, unit: '%' } } },
+      },
+      {
+        kind: 'record.put', id: taskId, opId: newOpId(), at: clock + 2, base: 0,
+        day: priorDay, percent: 40, amount: 40, end: 'partial',
+      },
+    ]);
+    await store.flush();
+
+    const beforeTask = store.getTask(taskId)!;
+    assert.equal(beforeTask.status, 'done');
+    assert.equal(store.getDayRecords(taskId).find(r => r.day === priorDay)?.done_kind, 'partial');
+
+    const tree = panelHarness.render({
+      store,
+      tasks: store.getTasks(),
+      repeats: [],
+      occurrences: [],
+      paused: new Set<string>(),
+      today: TODAY,
+      monthCalendar: React.createElement('div', null, '월 달력'),
+      initialPref: { view: '3day', folded: false },
+      initialDonePopoverKey: taskId,
+      nowMinutes: 600,
+    });
+
+    const uncheckBtn = findElements(tree, el => el.type === 'button' && el.props['data-v4-done-uncheck'] === '')[0];
+    assert.ok(uncheckBtn, 'prior-day done popover renders 끝냄 취소 button');
+    await (uncheckBtn.props.onClick as () => Promise<void> | void)();
+    await store.flush();
+
+    const backup = server.inspectBackup(owner);
+    const afterTask = backup.rows.tasks.find(t => t.id === taskId)!;
+    const priorRec = backup.rows.dayRecords.find(r => r.task_id === taskId && r.day === priorDay);
+    const todayRec = backup.rows.dayRecords.find(r => r.task_id === taskId && r.day === TODAY);
+
+    assert.equal(afterTask.status, 'open', 'prior-day task reopened');
+    assert.ok(priorRec, 'prior-day record updated in place');
+    assert.equal(priorRec?.done_kind, null, 'prior-day partial done_kind cleared');
+    assert.equal(priorRec?.percent, 40, 'prior-day progress preserved at 40%');
+    assert.equal(todayRec, undefined, 'MUST NOT write a spurious record on today');
+  } finally {
+    panelHarness.unmount();
+    store.close();
+  }
+});
+
+test('10. r2 P2: deleted repeat done occurrence disables cancel button and shows "반복이 지워져서 되돌릴 수 없어요" if tapped anyway', async () => {
+  const deletedRep = mkRepeat('rep-deleted-1', '지워진 매일 운동', {
+    time: '09:00',
+    deleted_at: '2026-11-26T10:30:00Z',
+  });
+  const doneOcc = mkOcc(deletedRep.id, TODAY, {
+    status: 'done',
+    percent: 100,
+    done_on: TODAY,
+    time: '09:00',
+    title_snapshot: deletedRep.title,
+    seq: 4,
+  });
+
+  // 1. Command builder refuses deleted repeat with exact guidance message
+  assert.deepEqual(
+    buildUncheckRepeatCommand(deletedRep, TODAY, doneOcc, TODAY, doneOcc.seq),
+    { ok: false, reason: 'missing', message: DELETED_REPEAT_UNCHECK_TIP },
+  );
+
+  // 2. TodayDoneFold renders disabled cancel button for deleted repeat's done occurrence
+  const committed: unknown[][] = [];
+  const store = {
+    ...makeMockStore({ repeats: [deletedRep], occurrences: [doneOcc] }),
+    commitOps: async (ops: readonly unknown[]) => { committed.push([...ops]); },
+  } as unknown as TuStore;
+  const projected = projectRepeats([deletedRep], [doneOcc], TODAY, TODAY, TODAY).filter(r => r.status === 'done');
+  assert.equal(projected.length, 1, 'deleted repeat done occurrence still projects on today');
+
+  const foldHtml = renderTodayBlock({
+    tasks: [],
+    repeats: [deletedRep],
+    occurrences: [doneOcc],
+    initialDoneOpen: true,
+  });
+  const uncheckAttr = `data-v4-done-uncheck="rep|${deletedRep.id}|${TODAY}"`;
+  const btnIdx = foldHtml.indexOf(uncheckAttr);
+  assert.ok(btnIdx >= 0, 'done fold renders cancel button element');
+  const btnTag = foldHtml.slice(foldHtml.lastIndexOf('<button', btnIdx), foldHtml.indexOf('>', btnIdx) + 1);
+  assert.ok(btnTag.includes('disabled=""'), 'TodayDoneFold disables cancel button when repeat rule is deleted');
+  assert.ok(btnTag.includes('data-v4-repeat-deleted="true"'));
+
+  // 3. PcTimePanel done popover also disables cancel button and explains why
+  const popHtml = renderToStaticMarkup(React.createElement(PcTimePanel, {
+    store,
+    tasks: [],
+    repeats: [deletedRep],
+    occurrences: [doneOcc],
+    paused: new Set<string>(),
+    today: TODAY,
+    monthCalendar: React.createElement('div', null, '월 달력'),
+    initialPref: { view: 'day', folded: false },
+    initialDonePopoverKey: `rep|${deletedRep.id}|${TODAY}`,
+    nowMinutes: 600,
+  }));
+  const popBtnIdx = popHtml.indexOf('data-v4-done-uncheck=""');
+  assert.ok(popBtnIdx >= 0);
+  const popBtnTag = popHtml.slice(popHtml.lastIndexOf('<button', popBtnIdx), popHtml.indexOf('>', popBtnIdx) + 1);
+  assert.ok(popBtnTag.includes('disabled=""'), 'PcTimePanel disables 끝냄 취소 when repeat rule is deleted');
+  assert.ok(popHtml.includes(DELETED_REPEAT_UNCHECK_TIP));
+
+  // 4. If tapped anyway (e.g. race before UI updates), BOTH TodayDoneFold and PcTimePanel show exact Korean snackbar
+  const snacks: string[] = [];
+  const origWindow = (globalThis as { window?: unknown }).window;
+  (globalThis as { window?: unknown }).window = {
+    dispatchEvent: (ev: { type?: string; detail?: { text?: string } }) => {
+      if (ev.type === SNACK_EVENT && ev.detail?.text) snacks.push(ev.detail.text);
+      return true;
+    },
+  };
+  const foldHarness = createComponentHarness(TodayDoneFold, true);
+  const panelHarness = createComponentHarness(PcTimePanel, true, false);
+  try {
+    const foldTree = foldHarness.render({
+      store,
+      today: TODAY,
+      entries: [{ kind: 'repeat', key: `rep|${deletedRep.id}|${TODAY}`, entry: projected[0], folderTitle: null, time: '09:00' }],
+      hasAnyFolder: false,
+      open: true,
+      onToggle: () => {},
+    });
+    const foldBtn = findElements(foldTree, el => el.type === 'button' && el.props['data-v4-done-uncheck'] === `rep|${deletedRep.id}|${TODAY}`)[0];
+    assert.ok(foldBtn);
+    await (foldBtn.props.onClick as () => Promise<void> | void)();
+
+    const panelTree = panelHarness.render({
+      store,
+      tasks: [],
+      repeats: [deletedRep],
+      occurrences: [doneOcc],
+      paused: new Set<string>(),
+      today: TODAY,
+      monthCalendar: React.createElement('div', null, '월 달력'),
+      initialPref: { view: 'day', folded: false },
+      initialDonePopoverKey: `rep|${deletedRep.id}|${TODAY}`,
+      nowMinutes: 600,
+    });
+    const panelBtn = findElements(panelTree, el => el.type === 'button' && el.props['data-v4-done-uncheck'] === '')[0];
+    assert.ok(panelBtn);
+    await (panelBtn.props.onClick as () => Promise<void> | void)();
+
+    assert.deepEqual(snacks, [DELETED_REPEAT_UNCHECK_TIP, DELETED_REPEAT_UNCHECK_TIP]);
+    assert.equal(committed.length, 0, 'no ops committed for deleted repeat');
+  } finally {
+    foldHarness.unmount();
+    panelHarness.unmount();
+    (globalThis as { window?: unknown }).window = origWindow;
+  }
 });

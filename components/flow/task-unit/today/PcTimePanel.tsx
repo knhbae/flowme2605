@@ -244,7 +244,7 @@ export function PcTimePanel({
     if (!initialDonePopoverKey) return null;
     if (initialDonePopoverKey.startsWith('rep|')) {
       const [, repId, repDay] = initialDonePopoverKey.split('|');
-      const rep = repeats.find(r => r.id === repId && !r.deleted_at);
+      const rep = repeats.find(r => r.id === repId);
       const occ = occurrences.find(o => o.repeat_id === repId && o.day === repDay && !o.deleted_at);
       if (!rep || !occ || occ.status !== 'done') return null;
       const startMin = parseTimeMinutes(occ.time ?? rep.time) ?? 9 * 60;
@@ -512,7 +512,7 @@ export function PcTimePanel({
     if (store.readOnly) return;
     if (pop.kind === 'task') {
       const task = store.getTask(pop.taskId);
-      const res = buildUncheckTaskCommand(task, store.getDayRecords(pop.taskId), today, pop.baseSeq);
+      const res = buildUncheckTaskCommand(task, store.getDayRecords(pop.taskId), pop.day, pop.baseSeq);
       if (!res.ok) return;
       try {
         await store.commitOps(res.ops);
@@ -523,9 +523,16 @@ export function PcTimePanel({
       return;
     }
     const repeat = store.getRepeats().find(r => r.id === pop.repeatId);
+    if (!repeat || repeat.deleted_at) {
+      snack({ text: '반복이 지워져서 되돌릴 수 없어요' });
+      return;
+    }
     const occ = store.getOccurrences().find(o => o.repeat_id === pop.repeatId && o.day === pop.day && !o.deleted_at);
     const res = buildUncheckRepeatCommand(repeat, pop.day, occ, today, pop.baseSeq);
-    if (!res.ok) return;
+    if (!res.ok) {
+      if (res.reason === 'missing') snack({ text: '반복이 지워져서 되돌릴 수 없어요' });
+      return;
+    }
     try {
       await store.commitOps(res.ops);
       snack({ text: res.notice, undo: { firstOpId: res.ops[0].opId } });
@@ -1257,7 +1264,11 @@ export function PcTimePanel({
               </div>
             )}
 
-            {donePopover && (
+            {donePopover && (() => {
+              const donePopDeletedRepeat = donePopover.kind === 'repeat' && Boolean(
+                (repeats.find(r => r.id === donePopover.repeatId) ?? store.getRepeats().find(r => r.id === donePopover.repeatId))?.deleted_at,
+              );
+              return (
               <div className={s.pop} role="dialog" aria-label="끝낸 블록 메뉴" data-v4-done-pop={donePopover.key}
                 style={{
                   top: Math.max(8, Math.min(totalHeight - 150, donePopover.top + 28)),
@@ -1272,7 +1283,9 @@ export function PcTimePanel({
                 <p>{formatTimeMinutes(donePopover.startMin)}{'\u2013'}{formatTimeMinutes(donePopover.endMin)} · {donePopover.partial ? '여기까지 끝낸 일' : '끝낸 일'}</p>
                 <div className={s.donePopActs}>
                   <button type="button" className={s.donePopPrimary} data-v4-done-uncheck=""
-                    disabled={store.readOnly}
+                    data-v4-repeat-deleted={donePopDeletedRepeat ? 'true' : undefined}
+                    title={donePopDeletedRepeat ? '반복이 지워져서 되돌릴 수 없어요' : undefined}
+                    disabled={store.readOnly || donePopDeletedRepeat}
                     onClick={() => void uncheckDoneBlock(donePopover)}>
                     끝냄 취소
                   </button>
@@ -1293,9 +1306,12 @@ export function PcTimePanel({
                     </button>
                   )}
                 </div>
-                <p className={s.popNote} data-v4-done-note="">끝낸 블록은 끌거나 길이를 바꿀 수 없어요</p>
+                <p className={s.popNote} data-v4-done-note="">
+                  {donePopDeletedRepeat ? '반복이 지워져서 되돌릴 수 없어요' : '끝낸 블록은 끌거나 길이를 바꿀 수 없어요'}
+                </p>
               </div>
-            )}
+              );
+            })()}
 
             {repeatTip && (
               <div className={s.tipb} role="status"

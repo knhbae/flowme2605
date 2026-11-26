@@ -14,6 +14,9 @@ import { blankNeedsNewId } from './blank-line';
 export type LineGroup = Pick<TuPlace, 'do_date' | 'do_time' | 'folder_id' | 'parent_id'> & {do_unit?:TuUnit};
 /** 줄 쓰기 v2.1: `kind` — the line after a memo line starts as a memo line too. */
 type Draft = {id: string; after: string; place: TuPlace; kind?: StartKind};
+export type MixedListItem =
+  | { kind: 'task'; id: string }
+  | { kind: 'repeat'; key: string; node: ReactNode };
 export type TuLineListProps = {
   store: TuStore; ids: readonly string[]; place: LineGroup; showBlank?: boolean; focusBlank?: boolean;
   onMenu?: (id: string) => void; onEditing?: (id: string | null) => void; renderAfter?: (id: string) => ReactNode;
@@ -22,6 +25,8 @@ export type TuLineListProps = {
   blankFirst?: boolean;
   /** V12-7: a past day's list: a task written here is created as done on this day (unticking sends it to 밀린 일). */
   createDone?: string;
+  /** today-v4 inline mode: tasks and repeats interleaved inside one stable list so moving a row never remounts siblings. */
+  mixedItems?: readonly MixedListItem[];
 };
 function rowPlace(row: TuTask): TuPlace {
   return {parent_id:row.parent_id,folder_id:row.folder_id,do_date:row.do_date,do_unit:row.do_unit,
@@ -207,11 +212,34 @@ export function TuLineList(props: TuLineListProps) {
 
   // 줄 쓰기 v2.1: the task right above each line in this list (→ 하위로 and 메모 attach to it).
   const above = (index: number) => { for (let i = index - 1; i >= 0; i--) { const row = store.getTask(visible[i]); if (row && !row.deleted_at) return row.id; } return null; };
-  const lines = visible.map((id, index) => <Fragment key={id}>
+  const renderTaskRow = (id: string, index: number) => <Fragment key={id}>
       <TuLine id={id} store={store} actions={actions} openMemo={props.memoTaskId === id} above={above(index)}
         startKind={draft?.id === id ? draft.kind : undefined} nested={!!props.place.parent_id} />
       {props.renderAfter?.(id)}
-    </Fragment>);
+    </Fragment>;
+  if (props.mixedItems) {
+    const indexOf = new Map<string, number>(visible.map((id, i) => [id, i]));
+    const emitted = new Set<string>();
+    const mixedLines: ReactNode[] = [];
+    const pushTask = (id: string) => {
+      const idx = indexOf.get(id);
+      if (idx === undefined || emitted.has(id)) return;
+      emitted.add(id);
+      mixedLines.push(renderTaskRow(id, idx));
+    };
+    for (const item of props.mixedItems) {
+      if (item.kind === 'repeat') {
+        mixedLines.push(<Fragment key={item.key}>{item.node}</Fragment>);
+      } else {
+        pushTask(item.id);
+        const idx = indexOf.get(item.id);
+        if (idx !== undefined && draft && visible[idx + 1] === draft.id) pushTask(draft.id);
+      }
+    }
+    for (const id of visible) pushTask(id);
+    return <div ref={container}>{mixedLines}</div>;
+  }
+  const lines = visible.map((id, index) => renderTaskRow(id, index));
   if (props.beforeBlank) {
     const blankIndex = showBlank ? visible.indexOf(tail) : -1;
     lines.splice(blankIndex < 0 ? lines.length : blankIndex + (props.blankFirst ? 1 : 0), 0, <Fragment key="folder-groups">{props.beforeBlank}</Fragment>);

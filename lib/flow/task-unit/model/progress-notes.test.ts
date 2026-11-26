@@ -16,14 +16,17 @@ import {
   isRecordValues, isValidRecordValues, nextRecordValues, PROGRESS_NOTES_WRITE,
   RECORD_KEYS, readRecordNote, readRecordNoteFromExt, readRecordValuesFromExt, sameRecordValues,
 } from './record-extra';
-import type { TuOccurrence, TuRepeat } from './stage3';
-import type { TuDayRecord, TuTask } from './types';
-import { isTuDayRecord, isTuOp, isTuRows, type TuRequest } from './wire';
+import { occurrenceKey, type TuOccurrence, type TuRepeat } from './stage3';
+import type { TuDayRecord, TuRows, TuTask } from './types';
+import {
+  isTuDayRecord, isTuOp, isTuRows,
+  type TuApplyResult, type TuOpenResult, type TuPullResult, type TuRequest,
+} from './wire';
 import { detachOps, setOccurrence } from '../repeat/commands';
 import { buildOccurrenceEditOp } from '../repeat/edit-model';
 import { TuMemoryBackend } from '../server/memory-backend';
 import { createTuStore } from '../store/create-store';
-import { memoryDatabase, rowKey, type Snapshot } from '../store/idb';
+import { emptySnapshot, memoryDatabase, rowKey, type Snapshot } from '../store/idb';
 import { enqueue, nextBatch } from '../store/outbox';
 import { occurrenceRecordOp, occurrenceView, taskPercentOps, taskRecordOp, taskView } from '../../../../components/flow/task-unit/today/record/record-model';
 
@@ -37,8 +40,8 @@ function setupBackend() {
   return new TuMemoryBackend([OWNER], () => BASE_MS);
 }
 
-function applyOps(backend: TuMemoryBackend, ops: TuOp[], deviceId = DEV1) {
-  const open = backend.handle(OWNER, { kind: 'open' });
+function applyOps(backend: TuMemoryBackend, ops: TuOp[], deviceId = DEV1): TuApplyResult {
+  const open = backend.handle(OWNER, { kind: 'open' }) as TuOpenResult;
   assert.equal(open.ok, true);
   if (!open.ok) throw new Error('open failed');
   const res = backend.handle(OWNER, {
@@ -51,12 +54,12 @@ function applyOps(backend: TuMemoryBackend, ops: TuOp[], deviceId = DEV1) {
       cursor: open.value.seq,
       commands: [{ cmdId: newCmdId(), ops }],
     },
-  });
+  }) as TuApplyResult;
   return res;
 }
 
-function pullAll(backend: TuMemoryBackend) {
-  const res = backend.handle(OWNER, { kind: 'pull', cursor: 0, max: 2000 });
+function pullAll(backend: TuMemoryBackend): TuRows {
+  const res = backend.handle(OWNER, { kind: 'pull', cursor: 0, max: 2000 }) as TuPullResult;
   assert.equal(res.ok, true);
   if (!res.ok) throw new Error('pull failed');
   assert.equal(isTuRows(res.value.rows), true, 'pulled rows pass wire validation');
@@ -373,18 +376,19 @@ test('5. Gate PROGRESS_NOTES_WRITE=false vs true: creators, send-time stripping 
 
   // 5d. outbox.nextBatch strips rec_values from BOTH queued outbox AND persisted meta.batch when writeNotes=false
   const snap: Snapshot = {
+    ...emptySnapshot(),
     meta: {
+      ...emptySnapshot().meta,
       epoch: 1, cursor: 5, purgeFloor: 0, state: 'moved', deviceId: newDeviceId(),
-      serial: 0, generation: 1, schemaVersion: 1, settings: {}, folderRedirects: {},
+      serial: 0, generation: 1, folderRedirects: {},
       batch: {
         schema: 'flowme-tu-batch/1', epoch: 1, deviceId: DEV1, batchId: newBatchId(), cursor: 5,
         commands: [{ cmdId: 'cmd-persisted', ops: [combinedRecOp, combinedOccOp] }],
       },
     },
-    rows: new Map([[rowKey('task', task.id), { kind: 'task', id: task.id, value: task }]]),
+    rows: new Map([[rowKey('task', task.id), { kind: 'task', id: task.id, value: task, local: null }]]),
     outbox: new Map([[1, { key: 1, cmdId: 'cmd-persisted', ops: [combinedRecOp, combinedOccOp], createdAt: BASE_MS, batchId: 'b' }]]),
     held: new Map(),
-    conflicts: new Map(),
   };
   snap.outbox.get(1)!.batchId = snap.meta.batch!.batchId;
   const gatedBatch = nextBatch(snap, BASE_MS, false, false);
@@ -400,7 +404,7 @@ test('5. Gate PROGRESS_NOTES_WRITE=false vs true: creators, send-time stripping 
 
   // 5e. End-to-end store with transport: gate off (default) strips rec_values; gate on sends rec_values
   const sentOff: TuRequest[] = [];
-  const openInfo = backend.handle(OWNER, { kind: 'open' });
+  const openInfo = backend.handle(OWNER, { kind: 'open' }) as TuOpenResult;
   assert.equal(openInfo.ok, true);
   if (!openInfo.ok) throw new Error('open failed');
   const mkMemStorage = () => {
@@ -418,15 +422,18 @@ test('5. Gate PROGRESS_NOTES_WRITE=false vs true: creators, send-time stripping 
     wait: async () => {},
     transport: async req => { sentOff.push(req); return backend.handle(OWNER, req); },
   });
-  await storeOff.flush();
-  await storeOff.commitOps([combinedRecOp, combinedOccOp]);
-  await storeOff.flush();
-  const applyReqsOff = sentOff.filter((r): r is Extract<TuRequest, { kind: 'apply' }> => r.kind === 'apply');
-  assert.ok(applyReqsOff.length > 0);
-  for (const r of applyReqsOff) {
-    assert.equal(JSON.stringify(r.batch).includes('rec_values'), false, 'default store never sends rec_values');
+  try {
+    await storeOff.flush();
+    await storeOff.commitOps([combinedRecOp, combinedOccOp]);
+    await storeOff.flush();
+    const applyReqsOff = sentOff.filter((r): r is Extract<TuRequest, { kind: 'apply' }> => r.kind === 'apply');
+    assert.ok(applyReqsOff.length > 0);
+    for (const r of applyReqsOff) {
+      assert.equal(JSON.stringify(r.batch).includes('rec_values'), false, 'default store never sends rec_values');
+    }
+  } finally {
+    storeOff.close();
   }
-  storeOff.close();
 
   // detachOps obeys gate
   const occWithNote: TuOccurrence = {
@@ -435,7 +442,7 @@ test('5. Gate PROGRESS_NOTES_WRITE=false vs true: creators, send-time stripping 
     ext: { rec_values: { note: '오늘 15분 읽음' } }, at_ms: BASE_MS, device_id: DEV1, seq: 3,
     created_at: '2026-11-26T00:00:00Z', updated_at: '2026-11-26T00:00:00Z', deleted_at: null,
   };
-  const openInfo2 = backend.handle(OWNER, { kind: 'open' });
+  const openInfo2 = backend.handle(OWNER, { kind: 'open' }) as TuOpenResult;
   assert.equal(openInfo2.ok, true);
   if (!openInfo2.ok) throw new Error('open failed');
   const sentOn: TuRequest[] = [];
@@ -451,22 +458,25 @@ test('5. Gate PROGRESS_NOTES_WRITE=false vs true: creators, send-time stripping 
     progressNotesWrite: true,
     transport: async req => { sentOn.push(req); return backend.handle(OWNER, req); },
   });
-  await storeOn.flush();
-  const dOff = detachOps(storeOn, rep, TODAY, { do_unit: 'day', do_date: TODAY, do_time: null }, occWithNote, false, false);
-  assert.equal(JSON.stringify(dOff).includes('rec_values'), false, 'detachOps omits rec_values when gate off');
-  const dOn = detachOps(storeOn, rep, TODAY, { do_unit: 'day', do_date: TODAY, do_time: null }, occWithNote, false, true);
-  assert.equal(JSON.stringify(dOn).includes('오늘 15분 읽음'), true, 'detachOps carries rec_values when gate on');
-  // Gate ON store sends rec_values through transport cleanly
-  const onNoteOp: TuOp = { id: task.id, opId: newOpId(), at: BASE_MS + 120, kind: 'record.put', base: storeOn.getTask(task.id)!.seq, day: TODAY, percent: storeOn.getTask(task.id)!.percent, rec_values: { note: '게이트 ON 전송' } };
-  await storeOn.commitOps([onNoteOp]);
-  await storeOn.flush();
-  const applyReqsOn = sentOn.filter((r): r is Extract<TuRequest, { kind: 'apply' }> => r.kind === 'apply');
-  assert.ok(applyReqsOn.some(r => JSON.stringify(r.batch).includes('게이트 ON 전송')), 'gate ON store sends rec_values');
-  // setOccurrence strips rec_values when gate off
-  await setOccurrence(storeOn, rep, TODAY, { amount: 25, rec_values: { note: '차단됨' } }, 0, false, false);
-  const occAfterSetOff = storeOn.getOccurrences().find(o => o.repeat_id === rep.id && o.day === TODAY);
-  assert.equal(readRecordNote(occAfterSetOff), null, 'setOccurrence drops rec_values when gate off');
-  storeOn.close();
+  try {
+    await storeOn.flush();
+    const dOff = detachOps(storeOn, rep, TODAY, { do_unit: 'day', do_date: TODAY, do_time: null }, occWithNote, false, false);
+    assert.equal(JSON.stringify(dOff).includes('rec_values'), false, 'detachOps omits rec_values when gate off');
+    const dOn = detachOps(storeOn, rep, TODAY, { do_unit: 'day', do_date: TODAY, do_time: null }, occWithNote, false, true);
+    assert.equal(JSON.stringify(dOn).includes('오늘 15분 읽음'), true, 'detachOps carries rec_values when gate on');
+    // Gate ON store sends rec_values through transport cleanly
+    const onNoteOp: TuOp = { id: task.id, opId: newOpId(), at: BASE_MS + 120, kind: 'record.put', base: storeOn.getTask(task.id)!.seq, day: TODAY, percent: storeOn.getTask(task.id)!.percent, rec_values: { note: '게이트 ON 전송' } };
+    await storeOn.commitOps([onNoteOp]);
+    await storeOn.flush();
+    const applyReqsOn = sentOn.filter((r): r is Extract<TuRequest, { kind: 'apply' }> => r.kind === 'apply');
+    assert.ok(applyReqsOn.some(r => JSON.stringify(r.batch).includes('게이트 ON 전송')), 'gate ON store sends rec_values');
+    // setOccurrence strips rec_values when gate off
+    await setOccurrence(storeOn, rep, TODAY, { amount: 25, rec_values: { note: '차단됨' } }, 0, false, false);
+    const occAfterSetOff = storeOn.getOccurrences().find(o => o.repeat_id === rep.id && o.day === TODAY);
+    assert.equal(readRecordNote(occAfterSetOff), null, 'setOccurrence drops rec_values when gate off');
+  } finally {
+    storeOn.close();
+  }
 });
 
 test('6. Progress timeline & folder history pure calculations (read-only even with gate off)', () => {
@@ -998,4 +1008,130 @@ test('9. r2 P1-2: note-only edit (or note + unchanged value) on a past record pr
   assert.equal(occ.done_kind, 'partial');
   assert.equal(occ.amount, 10);
   assert.equal(readRecordNote(occ), '회차 과거 메모 2');
+});
+
+test('10. r2 P1: gate-off memo-only record.put/occ.put on 40% 여기까지 partial is dropped in outbox, persisted meta.batch, and end-to-end store flush', async () => {
+  const backend = setupBackend();
+  const pctTask = createGoalTask(backend, '부분 완료 할 일', { target: 100, unit: '%' });
+  const rep = createGoalRepeat(backend, '부분 완료 반복', { target: 100, unit: '%' });
+
+  // End both task and repeat occurrence as 40% 여기까지 (partial)
+  const resTaskPart = applyOps(backend, [{
+    id: pctTask.id, opId: newOpId(), at: BASE_MS + 10, kind: 'record.put',
+    base: pctTask.seq, day: TODAY, percent: 40, amount: 40, end: 'partial',
+  }]);
+  assert.equal(resTaskPart.ok, true);
+  const resRepPart = applyOps(backend, [{
+    id: rep.id, opId: newOpId(), at: BASE_MS + 15, kind: 'occ.put',
+    base: 0, day: TODAY, value: { status: 'done', done_kind: 'partial', done_on: TODAY, amount: 40, percent: 100 },
+  }]);
+  assert.equal(resRepPart.ok, true);
+
+  const rows = pullAll(backend);
+  const doneTask = rows.tasks.find(t => t.id === pctTask.id)!;
+  const doneRec = rows.dayRecords.find(r => r.task_id === pctTask.id && r.day === TODAY)!;
+  const doneOcc = rows.occurrences!.find(o => o.repeat_id === rep.id && o.day === TODAY)!;
+  assert.equal(doneTask.status, 'done');
+  assert.equal(doneTask.percent, 100);
+  assert.equal(doneRec.done_kind, 'partial');
+  assert.equal(doneRec.amount, 40);
+  assert.equal(doneOcc.status, 'done');
+  assert.equal(doneOcc.done_kind, 'partial');
+
+  // Queued memo-only ops carrying screen value 40% (no end/add/started)
+  const memoOnlyRec40: TuOp = {
+    id: doneTask.id, opId: newOpId(), at: BASE_MS + 20, kind: 'record.put',
+    base: doneTask.seq, day: TODAY, percent: 40, rec_values: { note: '부분 완료 메모' },
+  };
+  const memoOnlyRecAmt40: TuOp = {
+    id: doneTask.id, opId: newOpId(), at: BASE_MS + 21, kind: 'record.put',
+    base: doneTask.seq, day: TODAY, percent: 40, amount: 40, rec_values: { note: '부분 완료 메모 2' },
+  };
+  const memoOnlyOcc40: TuOp = {
+    id: rep.id, opId: newOpId(), at: BASE_MS + 22, kind: 'occ.put',
+    base: doneOcc.seq, day: TODAY, value: { amount: 40, percent: 40, rec_values: { note: '반복 부분 완료 메모' } },
+  };
+
+  // 10a. Direct gateRecordOpForSend drops all three
+  assert.equal(gateRecordOpForSend(memoOnlyRec40, false, doneTask, { dayRecords: [doneRec] }), null);
+  assert.equal(gateRecordOpForSend(memoOnlyRecAmt40, false, doneTask, { dayRecords: [doneRec] }), null);
+  assert.equal(gateRecordOpForSend(memoOnlyOcc40, false, undefined, { occurrence: doneOcc }), null);
+
+  // 10b. Fresh outbox drops memo-only commands completely
+  const snap: Snapshot = {
+    ...emptySnapshot(),
+    meta: {
+      ...emptySnapshot().meta,
+      epoch: 1, cursor: doneTask.seq, purgeFloor: 0, state: 'moved', deviceId: newDeviceId(),
+      serial: 0, generation: 1, folderRedirects: {},
+    },
+    rows: new Map([
+      [rowKey('task', doneTask.id), { kind: 'task', id: doneTask.id, value: doneTask, local: null }],
+      [rowKey('record', doneTask.id + '|' + TODAY), { kind: 'record', id: doneTask.id + '|' + TODAY, value: doneRec, local: null }],
+      [rowKey('occurrence', occurrenceKey(rep.id, TODAY)), { kind: 'occurrence', id: occurrenceKey(rep.id, TODAY), value: doneOcc, local: null }],
+    ]),
+  };
+  enqueue(snap, [memoOnlyRec40], BASE_MS + 20);
+  enqueue(snap, [memoOnlyRecAmt40], BASE_MS + 21);
+  enqueue(snap, [memoOnlyOcc40], BASE_MS + 22);
+  assert.equal(nextBatch(snap, BASE_MS + 30, false, false), null, 'fresh outbox drops memo-only commands on partial task/occ');
+  assert.equal(snap.outbox.size, 0);
+
+  // 10c. Persisted meta.batch drops memo-only commands completely and clears meta.batch
+  const persistedBatchId = newBatchId();
+  snap.meta.batch = {
+    schema: 'flowme-tu-batch/1',
+    epoch: 1,
+    deviceId: DEV1,
+    batchId: persistedBatchId,
+    cursor: doneTask.seq,
+    commands: [
+      { cmdId: 'cmd-p1', ops: [memoOnlyRec40] },
+      { cmdId: 'cmd-p2', ops: [memoOnlyOcc40] },
+    ],
+  };
+  snap.outbox.set(1, { key: 1, cmdId: 'cmd-p1', ops: [memoOnlyRec40], createdAt: BASE_MS + 20, batchId: persistedBatchId });
+  snap.outbox.set(2, { key: 2, cmdId: 'cmd-p2', ops: [memoOnlyOcc40], createdAt: BASE_MS + 22, batchId: persistedBatchId });
+  assert.equal(nextBatch(snap, BASE_MS + 40, false, false), null, 'persisted meta.batch drops memo-only commands on partial task/occ');
+  assert.equal(snap.meta.batch, null);
+  assert.equal(snap.outbox.size, 0);
+
+  // 10d. End-to-end store flush with gate OFF sends ZERO apply requests and preserves done + partial on server
+  const openInfo = backend.handle(OWNER, { kind: 'open' }) as TuOpenResult;
+  assert.equal(openInfo.ok, true);
+  if (!openInfo.ok) throw new Error('open failed');
+  const sent: TuRequest[] = [];
+  const mem = new Map<string, string>();
+  const store = await createTuStore({
+    owner: OWNER,
+    database: memoryDatabase({ durable: true }),
+    now: () => BASE_MS + 50,
+    autoSync: false,
+    tabs: {},
+    open: openInfo.value,
+    storage: {
+      getItem: (k: string) => mem.get(k) ?? null,
+      setItem: (k: string, v: string) => { mem.set(k, v); },
+      removeItem: (k: string) => { mem.delete(k); },
+    },
+    wait: async () => {},
+    transport: async req => { sent.push(req); return backend.handle(OWNER, req); },
+  });
+  try {
+    await store.flush();
+    sent.length = 0;
+    await store.commitOps([memoOnlyRec40]);
+    await store.flush();
+    const applyReqs = sent.filter(r => r.kind === 'apply');
+    assert.equal(applyReqs.length, 0, 'gate-off memo-only queued command never sends apply');
+    const afterRows = pullAll(backend);
+    const afterTask = afterRows.tasks.find(t => t.id === pctTask.id)!;
+    const afterRec = afterRows.dayRecords.find(r => r.task_id === pctTask.id && r.day === TODAY)!;
+    assert.equal(afterTask.status, 'done', 'partial task remains done');
+    assert.equal(afterTask.percent, 100);
+    assert.equal(afterRec.done_kind, 'partial', 'partial done_kind preserved');
+    assert.equal(afterRec.amount, 40);
+  } finally {
+    store.close();
+  }
 });
