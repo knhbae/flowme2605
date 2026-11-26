@@ -156,3 +156,37 @@ test('Codex int-g r2: a weekly occurrence ended on Wednesday has Wednesday as it
   assert.deepEqual([end.add, end.amount, end.end, end.base], [undefined, 5, 'partial', 4]);
   for (const op of [ring, part, end]) assert.ok(isTuOp(op as never), JSON.stringify(op));
 });
+
+test('r3: note-only edits emit ONLY rec_values with no percent/amount/add/end/status/done_kind', () => {
+  const pctTask = task({ goal: { target: 100, unit: '%' } }, { percent: 20, seq: 2 });
+  const pctView = taskView(pctTask, [], '2026-11-26');
+  const pctNoteOps = taskPercentOps(pctTask, pctView, { amount: 20, done: false }, '2026-11-26', 2, { note: '메모만' }, true) as Record<string, unknown>[];
+  assert.equal(pctNoteOps.length, 1);
+  assert.deepEqual(Object.keys(pctNoteOps[0]).sort(), ['at', 'base', 'day', 'id', 'kind', 'opId', 'rec_values']);
+  assert.equal(pctNoteOps[0].percent, undefined);
+  assert.equal(pctNoteOps[0].amount, undefined);
+  assert.equal(pctNoteOps[0].add, undefined);
+  assert.equal(pctNoteOps[0].end, undefined);
+  assert.deepEqual(pctNoteOps[0].rec_values, { note: '메모만' });
+  assert.ok(isTuOp(pctNoteOps[0]));
+
+  const water = task({ goal: { target: 8, unit: '잔' } }, { seq: 4 });
+  const goalView = taskView(water, [record('2026-11-26', 3)], '2026-11-26');
+  const goalNoteOp = taskRecordOp(water, 4, '2026-11-26', goalView, {
+    kind: 'set', result: { amount: 3, done: false }, from: 3, base: 4, recValues: { note: '물 메모' },
+  }, true) as Record<string, unknown>;
+  assert.deepEqual(Object.keys(goalNoteOp).sort(), ['at', 'base', 'day', 'id', 'kind', 'opId', 'rec_values']);
+  assert.equal(goalNoteOp.percent, undefined);
+  assert.equal(goalNoteOp.amount, undefined);
+  assert.equal(goalNoteOp.add, undefined);
+  assert.equal(goalNoteOp.end, undefined);
+  assert.ok(isTuOp(goalNoteOp));
+
+  const occ = { seq: 5, amount: 2, status: 'open', percent: 67 } as unknown as TuOccurrence;
+  const occNoteOp = occurrenceRecordOp(repeat, occ, '2026-11-26', occurrenceView(repeat, occ, 'day'), {
+    kind: 'set', result: { amount: 2, done: false }, from: 2, base: 5, recValues: { note: '회차 메모' },
+  }, '2026-11-26', true) as Record<string, unknown>;
+  assert.deepEqual(occNoteOp.value, { rec_values: { note: '회차 메모' } });
+  assert.equal(occNoteOp.add, undefined);
+  assert.ok(isTuOp(occNoteOp));
+});

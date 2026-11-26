@@ -252,7 +252,7 @@ test('4. Staged note op durability & send-time gate on drainStagedDetailOps + IM
 
   const stagedRec: TuOp = {
     id: task.id, opId: newOpId(), at: CLOCK, kind: 'record.put',
-    base: task.seq, day: TODAY, percent: 50, rec_values: { note: 'pagehide 저장' },
+    base: task.seq, day: TODAY, rec_values: { note: 'pagehide 저장' },
   };
   const stagedOcc: TuOp = {
     id: newRepeatId(), opId: newOpId(), at: CLOCK, kind: 'occ.put',

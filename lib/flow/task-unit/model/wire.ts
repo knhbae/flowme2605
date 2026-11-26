@@ -170,11 +170,20 @@ export function isTuOp(x: unknown): x is TuOp {
       return fields(x,{...opHead,base:nat,value:v=>fields(v,{}, {...folderProperties,title:folderTitle,sort_key:order}) && Object.keys(v).length>0});
     case 'folder.delete': return fields(x,{...opHead,base:nat,withTasks:bool,deleteBatch:token});
     case 'folder.restore': return fields(x,opHead,{deleteBatch:token});
-    case 'record.put':
-      // 기록 종류 v3 + progress notes fields are optional (older devices send percent only); amount and add never together; an undo carries none.
-      return fields(x,{...opHead,base:nat,day:isTuDate,percent},{undoOf:token,amount:isAmount,add:isAmountDelta,started:timerMove,end:oneOf('full','partial','open'),rec_values:isRecordValues}) &&
-        !(Object.hasOwn(x,'amount')&&Object.hasOwn(x,'add')) &&
-        !(Object.hasOwn(x,'undoOf')&&['amount','add','started','end','rec_values'].some(k=>Object.hasOwn(x,k)));
+    case 'record.put': {
+      // 기록 종류 v3 + progress notes: a note-only edit sends only {base, day, rec_values} with no percent/value/ending;
+      // value or undo edits carry percent (0..100); amount and add never together; an undo carries none of the v3/note keys.
+      const hasPercent = Object.hasOwn(x, 'percent');
+      const hasRv = Object.hasOwn(x, 'rec_values');
+      const hasValueOrUndo = ['amount', 'add', 'started', 'end', 'undoOf'].some(k => Object.hasOwn(x, k));
+      return fields(x, { ...opHead, base: nat, day: isTuDate }, {
+        percent, undoOf: token, amount: isAmount, add: isAmountDelta, started: timerMove,
+        end: oneOf('full', 'partial', 'open'), rec_values: isRecordValues,
+      }) &&
+        (hasPercent || (hasRv && !hasValueOrUndo)) &&
+        !(Object.hasOwn(x, 'amount') && Object.hasOwn(x, 'add')) &&
+        !(Object.hasOwn(x, 'undoOf') && ['amount', 'add', 'started', 'end', 'rec_values'].some(k => Object.hasOwn(x, k)));
+    }
     case 'conflict.reopen':return fields(x,{...opHead,undoOf:token});
     case 'conflict.resolve':
       return fields(x, {...opHead, choose: oneOf('kept','other','both')}, {otherDevice: dev,copyId:id}) && (!('copyId' in x) || x.choose==='both');

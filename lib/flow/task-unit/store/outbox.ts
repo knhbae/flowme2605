@@ -291,7 +291,9 @@ export function nextBatch(
 }
 
 function cell(op: TuOp): string {
-  const field = op.kind==='occ.put' ? JSON.stringify(['occurrence',op.day,Object.keys(op.value).sort(),op.value.item?.id]) : op.kind==='record.put' ? 'progress:'+op.day : op.kind === 'task.set' ? op.group :
+  const field = op.kind==='occ.put' ? JSON.stringify(['occurrence',op.day,Object.keys(op.value).sort(),op.value.item?.id])
+    : op.kind==='record.put' ? (op.percent===undefined && Object.hasOwn(op,'rec_values') ? 'progress-note:'+op.day : 'progress:'+op.day)
+    : op.kind === 'task.set' ? op.group :
     op.kind === 'task.delete' || op.kind === 'task.restore' ? 'lifecycle' : op.kind;
   return JSON.stringify([op.id,field]);
 }

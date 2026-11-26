@@ -6,7 +6,7 @@
 import { buildUncheckRepeatCommand, buildUncheckTaskCommand } from '../../../../lib/flow/task-unit/actions/time-grid-commands';
 import { formatLineTimeLabel } from '../../../../lib/flow/task-unit/compute/line-time';
 import { occurrenceDoneSummary, taskDoneSummary } from '../../../../lib/flow/task-unit/compute/record-kind';
-import type { TodayDoneEntry } from '../../../../lib/flow/task-unit/compute/today-v4';
+import type { TodayDoneEntry } from '../../../../lib/flow/task-unit/compute/today-repeat-done';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import { activeSeriesFor } from '../../../../lib/flow/task-unit/repeat/edit-model';
 import type { projectRepeats } from '../../../../lib/flow/task-unit/repeat/projection';

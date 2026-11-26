@@ -32,11 +32,8 @@ Object.assign(globalThis, { React });
 
 const { DayBlock } = req('./DayBlock') as typeof import('./DayBlock');
 const { TopMenu } = req('./D4Parts') as typeof import('./D4Parts');
-const { PcTimePanel } = req('./PcTimePanel') as typeof import('./PcTimePanel');
+const { PcTimePanel, TodayDoneFold, TodayInlineBlock, V4Days, RepeatRowV4 } = req('./v4-parts') as typeof import('./v4-parts');
 const { PreviewContext, SNACK_EVENT } = req('./preview-context') as typeof import('./preview-context');
-const { TodayDoneFold } = req('./TodayDoneFold') as typeof import('./TodayDoneFold');
-const { V4Days } = req('./V4Days') as typeof import('./V4Days');
-const { RepeatRowV4 } = req('../repeat/RepeatRowV4') as typeof import('../repeat/RepeatRowV4');
 const { RepeatOccurrenceRow } = req('../repeat/RepeatList') as typeof import('../repeat/RepeatList');
 const { TuLineList } = req('../line/TuLineList') as typeof import('../line/TuLineList');
 const { createLineInput } = req('../line/use-line-keys') as typeof import('../line/use-line-keys');
@@ -942,6 +939,7 @@ test('8. r2 P1 IME: compose in C while repeat B completes and settles; B defers 
   };
 
   const dayHarness = createComponentHarness(DayBlock, true);
+  const inlineHarness = createComponentHarness(TodayInlineBlock, true);
   const listHarness = createComponentHarness(TuLineList, true);
 
   try {
@@ -993,7 +991,9 @@ test('8. r2 P1 IME: compose in C while repeat B completes and settles; B defers 
       };
     };
 
-    const inspectMixed = (tree: React.ReactNode) => {
+    const inspectMixed = (dayTree: React.ReactNode) => {
+      const inlineEl = dayTree as React.ReactElement<React.ComponentProps<typeof TodayInlineBlock>>;
+      const tree = inlineHarness.render(inlineEl.props);
       const lists = findElements(tree, el => el.type === TuLineList);
       assert.equal(lists.length, 1, 'all tasks and repeats in the folder share ONE TuLineList');
       const listEl = lists[0];
@@ -1023,7 +1023,16 @@ test('8. r2 P1 IME: compose in C while repeat B completes and settles; B defers 
     assert.equal(settleTimers.size, 1, 'DONE_SETTLE_MS timer armed');
 
     // Simulate composing in C's textarea node (keeping the exact node object reference)
-    const fakeTextarea = {
+    type SyntheticTextarea = {
+      value: string;
+      selectionStart: number;
+      selectionEnd: number;
+      scrollHeight: number;
+      style: { height: string };
+      setSelectionRange(this: SyntheticTextarea, s: number, e: number): void;
+      blur(): void;
+    };
+    const fakeTextareaObj: SyntheticTextarea = {
       value: '11시 일반 C',
       selectionStart: 8,
       selectionEnd: 8,
@@ -1031,7 +1040,8 @@ test('8. r2 P1 IME: compose in C while repeat B completes and settles; B defers 
       style: { height: '' },
       setSelectionRange(s: number, e: number) { this.selectionStart = s; this.selectionEnd = e; },
       blur() {},
-    } as unknown as HTMLTextAreaElement;
+    };
+    const fakeTextarea = fakeTextareaObj as unknown as HTMLTextAreaElement;
     const nodeRefBefore = fakeTextarea;
     const fieldRef = { current: fakeTextarea };
     const lineInput = createLineInput(() => ({
@@ -1093,12 +1103,13 @@ test('8. r2 P1 IME: compose in C while repeat B completes and settles; B defers 
     const persistedC = server.inspectBackup(owner).rows.tasks.find(t => t.id === taskCId);
     assert.equal(persistedC?.title, '한글 조합 완료', 'full composed text saved to backend');
 
-    // 6. Verify DayBlock never uses list index keys ("t-") in renderMixedGroup and keeps unfiled wrapped in a stable section key
-    const dayBlockSrc = fs.readFileSync(path.join(__dirname, 'DayBlock.tsx'), 'utf8');
-    assert.ok(!dayBlockSrc.includes("'t-' + idx"), 'no index-based chunk keys in DayBlock');
-    assert.ok(dayBlockSrc.includes('key="unfiled-group"'), 'unfiled group keeps stable wrapper key when showUnfiledHead flips');
+    // 6. Verify TodayInlineBlock never uses list index keys ("t-") in renderMixedGroup and keeps unfiled wrapped in a stable section key
+    const inlineBlockSrc = fs.readFileSync(path.join(__dirname, 'TodayInlineBlock.tsx'), 'utf8');
+    assert.ok(!inlineBlockSrc.includes("'t-' + idx"), 'no index-based chunk keys in TodayInlineBlock');
+    assert.ok(inlineBlockSrc.includes('key="unfiled-group"'), 'unfiled group keeps stable wrapper key when showUnfiledHead flips');
   } finally {
     dayHarness.unmount();
+    inlineHarness.unmount();
     listHarness.unmount();
     (globalThis as unknown as { setTimeout: typeof setTimeout }).setTimeout = origSetTimeout;
     (globalThis as unknown as { clearTimeout: typeof clearTimeout }).clearTimeout = origClearTimeout;
@@ -1188,6 +1199,7 @@ test('9. r2 P2: grid 끝냄 취소 on a prior-day block targets the block date (
 });
 
 test('10. r2 P2: deleted repeat done occurrence disables cancel button and shows "반복이 지워져서 되돌릴 수 없어요" if tapped anyway', async () => {
+  await warmV4Parts();
   const deletedRep = mkRepeat('rep-deleted-1', '지워진 매일 운동', {
     time: '09:00',
     deleted_at: '2026-11-26T10:30:00Z',
@@ -1295,4 +1307,62 @@ test('10. r2 P2: deleted repeat done occurrence disables cancel button and shows
     panelHarness.unmount();
     (globalThis as { window?: unknown }).window = origWindow;
   }
+});
+
+test('11. r3 lazy chunk boundary: preview-only UI lives in v4-parts and first-load modules pull nothing new for non-preview', async () => {
+  const lazyParts = await import('./v4-parts');
+  assert.equal(typeof lazyParts.TodayInlineBlock, 'function', 'TodayInlineBlock exported from lazy v4-parts');
+  assert.equal(typeof lazyParts.TodayDoneFold, 'function', 'TodayDoneFold exported from lazy v4-parts');
+  assert.equal(typeof lazyParts.TaskDetail, 'function', 'TaskDetail (with progress timeline) exported from lazy v4-parts');
+  assert.equal(typeof lazyParts.FolderJourneyDetail, 'function', 'FolderJourneyDetail (with progress history) exported from lazy v4-parts');
+  assert.equal(typeof lazyParts.RepeatRowV4, 'function', 'RepeatRowV4 exported from lazy v4-parts');
+  assert.equal(typeof lazyParts.PcTimePanel, 'function', 'PcTimePanel exported from lazy v4-parts');
+
+  const dayBlockSrc = fs.readFileSync(path.join(__dirname, 'DayBlock.tsx'), 'utf8');
+  assert.match(dayBlockSrc, /v4Part\(['"]TodayInlineBlock['"]\)/, 'DayBlock loads TodayInlineBlock via v4Part');
+  for (const forbidden of [
+    './TodayDoneFold',
+    './TodayInlineBlock',
+    'time-grid-commands',
+    'compute/time-grid',
+    'repeat/edit-model',
+    'today-repeat-done',
+    'planTodayGroups',
+    'planTodayDoneItems',
+    'readTodayDoneOpen',
+    'writeTodayDoneOpen',
+    'progress-notes',
+    'folder-journey-open',
+    'detail-autosave',
+  ]) {
+    assert.equal(dayBlockSrc.includes(forbidden), false, `DayBlock must not statically import ${forbidden}`);
+  }
+
+  for (const rel of ['TuToday.tsx', '../folders/FoldersView.tsx', '../line/TuLine.tsx', '../repeat/RepeatList.tsx']) {
+    const src = fs.readFileSync(path.join(__dirname, rel), 'utf8');
+    for (const forbidden of [
+      'TodayDoneFold',
+      'TodayInlineBlock',
+      'time-grid-commands',
+      'compute/time-grid',
+      'repeat/edit-model',
+      'compute/progress-notes',
+      'folder-journey-open',
+      'detail-autosave',
+      'RecordParts',
+      'record-model',
+    ]) {
+      assert.equal(src.includes(forbidden), false, `${rel} must not statically import ${forbidden}`);
+    }
+  }
+
+  // Non-preview DayBlock renders plain tasks and never mounts TodayInlineBlock or TodayDoneFold
+  const nonPreviewHtml = renderTodayBlock({
+    preview: false,
+    tasks: [mkTask('t-np-1', '비미리보기 할 일'), mkTask('t-np-2', '비미리보기 완료', { status: 'done', percent: 100 })],
+    repeats: [mkRepeat('r-np-1', '비미리보기 반복')],
+  });
+  assert.ok(nonPreviewHtml.includes('비미리보기 할 일'));
+  assert.ok(!nonPreviewHtml.includes('data-v4-today-done'));
+  assert.ok(!nonPreviewHtml.includes('data-v4-unfiled-head'));
 });

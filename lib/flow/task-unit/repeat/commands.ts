@@ -79,7 +79,10 @@ export function stopSeries(store:TuStore,repeat:TuRepeat,day:string,today=localT
 }
 export function setOccurrence(store:TuStore,repeat:TuRepeat,day:string,value:OccValue,expectedBase?:number,writeExtras=REPEAT_EXTRAS_WRITE,writeNotes=PROGRESS_NOTES_WRITE){
   let gatedValue=writeExtras||!Object.hasOwn(value,'own_values')?value:(({own_values:_omit,...rest})=>rest)(value);
-  if(!writeNotes && Object.hasOwn(gatedValue,'rec_values'))gatedValue=(({rec_values:_omit,...rest})=>rest)(gatedValue);
+  if(!writeNotes && Object.hasOwn(gatedValue,'rec_values')){
+    gatedValue=(({rec_values:_omit,...rest})=>rest)(gatedValue);
+    if(!Object.keys(gatedValue).length)return Promise.resolve();
+  }
   if(gatedValue.title_snapshot!==undefined && (!gatedValue.title_snapshot.trim() || /[\r\n]/.test(gatedValue.title_snapshot) ||
     clipTuText(gatedValue.title_snapshot,TU_TITLE_LIMIT)!==gatedValue.title_snapshot))throw new RangeError('제목은 한 줄에 2,000자까지 적을 수 있습니다.');
   const old=occurrenceOf(store,repeat.id,day);
@@ -105,12 +108,16 @@ export function detachOps(store:TuStore,repeat:TuRepeat,day:string,when:TuWhen,o
   if(Object.keys(ownValues).length)ops.push({...head(id),kind:'task.set',group:'extra',base:0,value:{own_values:ownValues}});
   const occRecValues=writeNotes?readRecordValuesFromExt(occurrence?.ext):{};
   const hasRecNotes=Object.keys(occRecValues).length>0;
-  if((goal && occurrence && (occurrence.amount!=null || occurrence.started_at || occurrence.done_kind)) || (occurrence && hasRecNotes)){
-    const today=localToday(),end=occurrence.status==='done'?(occurrence.done_kind==='partial'?'partial' as const:'full' as const):undefined;
-    ops.push({...head(id),kind:'record.put',base:0,day:day<=today?day:today,percent:occurrence.percent,
-      ...(occurrence.amount!=null?{amount:occurrence.amount}:{}),...(end?{end}:{}),
-      ...(occurrence.started_at?{started:{from:null,to:occurrence.started_at}}:{}),
+  const hasOccProgress=Boolean(goal && occurrence && (occurrence.amount!=null || occurrence.started_at || occurrence.done_kind));
+  if(hasOccProgress){
+    const today=localToday(),end=occurrence!.status==='done'?(occurrence!.done_kind==='partial'?'partial' as const:'full' as const):undefined;
+    ops.push({...head(id),kind:'record.put',base:0,day:day<=today?day:today,percent:occurrence!.percent,
+      ...(occurrence!.amount!=null?{amount:occurrence!.amount}:{}),...(end?{end}:{}),
+      ...(occurrence!.started_at?{started:{from:null,to:occurrence!.started_at}}:{}),
       ...(hasRecNotes?{rec_values:occRecValues}:{})});
+  }else if(occurrence && hasRecNotes){
+    const today=localToday();
+    ops.push({...head(id),kind:'record.put',base:0,day:day<=today?day:today,rec_values:occRecValues});
   }
   const keys=rekey(repeat.checklist.length);
   for(const [index,item] of repeat.checklist.entries()){

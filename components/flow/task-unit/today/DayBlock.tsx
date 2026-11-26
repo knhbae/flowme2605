@@ -9,18 +9,19 @@ import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuConflict, TuDayRecord } from '../../../../lib/flow/task-unit/model/types';
 import { groupTitle } from '../../../../lib/flow/task-unit/compute/workspace';
 import {
-  DONE_SETTLE_MS, newlyDone, planTodayDoneItems, planTodayGroups, readTodayDoneOpen,
-  settlingLines, shouldFoldDone, splitDoneLines, writeTodayDoneOpen, type TodayGroupItem,
+  DONE_SETTLE_MS, newlyDone, settlingLines, shouldFoldDone, splitDoneLines,
 } from '../../../../lib/flow/task-unit/compute/today-v4';
 import { taskRecordMetaInput } from '../../../../lib/flow/task-unit/compute/record-kind';
 import { useOptionalTaskActions } from '../actions/TaskActions';
 import { TuLineList, type LineGroup, type MixedListItem } from '../line/TuLineList';
-import { usePreview, useShowDone, type RepeatDetailTarget } from './preview-context';
+import { usePreview, useShowDone, v4Part, type RepeatDetailTarget } from './preview-context';
 import { RecordMeta } from './RecordMeta';
-import { TodayDoneFold } from './TodayDoneFold';
 import { movedFrom } from '../../../../lib/flow/task-unit/compute/today-d4';
 import d4 from './TodayD4.module.css';
 import styles from './TuToday.module.css';
+
+// Preview-only today inline repeats & done fold live inside the shared lazy v4-parts chunk.
+const TodayInlineBlock = v4Part('TodayInlineBlock');
 
 export type BlockOptions = {
   heading?: string; folderId?:string|null; doTime?:string|null; showBlank?:boolean; flat?:boolean; showGroupMove?:boolean;
@@ -73,23 +74,7 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
   const unit=block.unit ?? (date?'day':'none');
   const instance=useId();
   const isTodayInline=Boolean(preview && !flat && (v4?.todayFoldDone || todayRepeats!==undefined));
-  const doneStorage=v4?.doneOpenStorage ?? (typeof localStorage!=='undefined'?localStorage:undefined);
   const [doneOpen,setDoneOpen]=useState(false);
-  const [todayDoneOpen,setTodayDoneOpen]=useState<boolean>(() =>
-    v4?.initialDoneOpen!==undefined ? v4.initialDoneOpen : (isTodayInline ? readTodayDoneOpen(doneStorage, today) : false));
-  const lastDoneDay=useRef(today);
-  useEffect(()=>{
-    if(!isTodayInline || lastDoneDay.current===today)return;
-    lastDoneDay.current=today;
-    setTodayDoneOpen(readTodayDoneOpen(doneStorage, today));
-  },[isTodayInline, today, doneStorage]);
-  const toggleTodayDone=()=>{
-    setTodayDoneOpen(old=>{
-      const next=!old;
-      writeTodayDoneOpen(doneStorage, today, next);
-      return next;
-    });
-  };
   // today-v4: a line just marked done stays in place for a moment, then the day folds ("자리 정리").
   // While any line is composing (IME), defer moving the finished row into the done fold until compositionend + 1 frame.
   const settleOn=!!v4?.foldDone && !flat;
@@ -262,102 +247,38 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
     'aria-current':unit==='day' && date === today ? 'date' as const : undefined};
 
   if (isTodayInline) {
-    const [unfiledSettled, ...folderSettled] = settleOn
-      ? settlingLines([block.unfiled, ...block.folders.map(g => g.lines)], settleNow)
-      : [block.unfiled, ...block.folders.map(g => g.lines)];
-    const splitUnfiled = splitDoneLines(unfiledSettled);
-    const splitFolders = block.folders.map((g, i) => ({ folder: g.folder, ...splitDoneLines(folderSettled[i]) }));
-    const rawRepeats = todayRepeats ?? [];
-    const openRepeats = rawRepeats.filter(r => r.status !== 'done' || settleNow.has(repeatKey(r)));
-    const doneRepeats = rawRepeats.filter(r => r.day === date && r.status === 'done' && !settleNow.has(repeatKey(r)));
-    const allFolders = flowFolders ?? store.getFolders();
-    const planned = planTodayGroups({
-      unfiledLines: splitUnfiled.open,
-      folderGroups: splitFolders.map(g => ({ folder: g.folder, lines: g.open })),
-      openRepeats,
-      folders: allFolders,
-      writeFolder: v4?.writeFolder,
-    });
-    const assignedToday = (line: TuTaskLine) => !line.depth && line.task.do_unit === 'day' && line.task.do_date === date;
-    const doneItems = planTodayDoneItems({
-      doneUnfiled: splitUnfiled.done.filter(assignedToday),
-      doneFolders: splitFolders.map(g => ({ folder: g.folder, lines: g.done.filter(assignedToday) })),
-      doneRepeats,
-      folders: allFolders,
-    });
-    const hasAnyFolder = planned.namedFolders.length > 0 || doneItems.some(d => d.folderTitle !== null);
-
-    type InlineRep = NonNullable<typeof todayRepeats>[number];
-    const renderMixedGroup = (items: readonly TodayGroupItem<InlineRep>[], folderId: string | null, blank: boolean) => {
-      const base = { do_unit: unit, do_date: date, folder_id: folderId, parent_id: null };
-      const place = unit === 'day' && doTime ? { ...base, do_time: doTime } : base;
-      const taskLines: TuTaskLine[] = [];
-      const mixedItems: MixedListItem[] = [];
-      for (const item of items) {
-        if (item.kind === 'task') {
-          taskLines.push(...item.lines);
-          mixedItems.push({ kind: 'task', id: item.key });
-        } else {
-          mixedItems.push({
-            kind: 'repeat',
-            key: item.key,
-            node: <RepeatOccurrenceRow store={store} today={today} repeat={item.entry.repeat} day={item.entry.day} occurrence={item.entry.occurrence} projected={item.entry} compactMark />,
-          });
-        }
-      }
-      return <div data-tu-place="" data-tu-unit={unit} data-tu-date={date ?? ''} data-tu-folder-id={folderId ?? ''} data-tu-parent-id="">
-        {renderLineList(taskLines, base, place, undefined, blank, folderId ? 'f-' + folderId : 'f-unfiled', mixedItems)}
-      </div>;
-    };
-
-    return <section
-      ref={sectionRef}
-      className={styles.day+(v4?.sectionClass?' '+v4.sectionClass:'')}
-      data-tu-day={unit==='day' ? date : unit==='none'?'none':undefined}
-      data-tu-block={unit}
-      data-v4-settling={settleOn&&settleNow.size?settleNow.size:undefined}
-      aria-label={dayName}
-      onCompositionStart={settleOn ? e => markComposeStart(e.target) : undefined}
-      onCompositionEnd={settleOn ? e => markComposeEnd(e.target) : undefined}
-    >
-      {v4?(v4.hideHead?null:<h2 {...headAttrs} className={v4.headClass}><button type="button" aria-label={dayName+' 할 일 쓰기'} data-v4-nav-stop={v4.nav?.stop} data-v4-nav-id={v4.nav?.id} data-v4-nav-target={v4.nav?.target} data-v4-nav-collapsible={v4.nav?.collapsible} data-v4-nav-section={v4.nav?.section?'true':undefined} onClick={v4.onHead}>{v4.head}</button></h2>):
-        <h2 {...headAttrs}>{unit==='day' && date===today && !heading?'오늘 · ':''}{dayName}</h2>}
-      {before}
-      {planned.namedFolders.map(({folder,lines,repeats:folderReps,items})=><section key={folder.id} className={styles.folder} data-tu-folder={folder.id}>
-        <div className={styles.groupHead} data-tu-folder-target={folder.id}>{preview && folderMove && showGroupMove && !store.readOnly
-          ?<h3><button type="button" className={d4.folderHead} aria-haspopup="dialog" data-v4-folder-head="" aria-label={folder.title+' 폴더 메뉴'}
-            onClick={()=>folderMove({id:folder.id,title:folder.title},lines.filter(line=>!line.depth && line.task.status==='open').map(line=>line.task.id),date)}>
-            {folder.title}</button></h3>:<h3>{folder.title}</h3>}
-          {flowHead&&flows?.imports.filter(i=>i.folderId===folder.id&&!i.undone).map(i=>{const ids=new Set(lines.filter(l=>!l.depth).map(l=>l.task.id));for(const r of folderReps)ids.add(r.repeat.id);const item=i.items.find(row=>ids.has(row.id));const index=i.flow.steps.findIndex(s=>s.id===item?.stepId);return index<0?null:<small key={i.id}> · {i.flow.steps.length}개 중 {index+1}번째</small>;})}
-        </div>
-        {renderMixedGroup(items, folder.id, v4 ? v4.writeFolder === folder.id : showBlank)}
-      </section>)}
-      {(planned.unfiled.items.length > 0 || showBlank) && (
-        <section
-          key="unfiled-group"
-          className={planned.showUnfiledHead ? styles.folder + ' ' + d4.unfiledGroup : undefined}
-          data-v4-unfiled-group={planned.showUnfiledHead ? '' : undefined}
-        >
-          {planned.showUnfiledHead && (
-            <div className={styles.groupHead}><h3 className={d4.unfiledHead} data-v4-unfiled-head="">폴더 없음</h3></div>
-          )}
-          {renderMixedGroup(planned.unfiled.items, scope, showBlank)}
-        </section>
-      )}
-      {tail}
-      {children}
-      <TodayDoneFold
-        store={store}
+    return (
+      <TodayInlineBlock
+        block={block}
         today={today}
-        entries={doneItems}
-        hasAnyFolder={hasAnyFolder}
-        open={todayDoneOpen}
-        onToggle={toggleTodayDone}
-        foldClass={v4?.foldClass}
-        openDetail={openTaskDetail}
+        store={store}
+        unit={unit}
+        date={date}
+        scope={scope}
+        doTime={doTime}
+        showBlank={showBlank}
+        showGroupMove={showGroupMove}
+        flowHead={flowHead}
+        flowFolders={flowFolders}
+        todayRepeats={todayRepeats}
+        openTaskDetail={openTaskDetail}
         onOpenRepeatDetail={onOpenRepeatDetail}
-      />
-    </section>;
+        before={before}
+        tail={tail}
+        v4={v4}
+        folderMove={folderMove}
+        dayName={dayName}
+        headAttrs={headAttrs}
+        sectionRef={sectionRef}
+        settleOn={settleOn}
+        settleNow={settleNow}
+        onCompositionStart={settleOn ? e => markComposeStart(e.target) : undefined}
+        onCompositionEnd={settleOn ? e => markComposeEnd(e.target) : undefined}
+        renderLineList={renderLineList}
+      >
+        {children}
+      </TodayInlineBlock>
+    );
   }
 
   const [unfiledLines,...folderLines]=settleOn?settlingLines([block.unfiled,...block.folders.map(g=>g.lines)],settleNow):[];

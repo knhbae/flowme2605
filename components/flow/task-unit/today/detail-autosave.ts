@@ -317,7 +317,7 @@ function isStagedOpAlreadyApplied(store: TuStore, op: TuOp): boolean {
     const rec = store.getDayRecords(op.id).find(r => !r.deleted_at && r.day === op.day);
     if (!rec) return false;
     const sameNote = sameRecordValues(rec.ext?.rec_values, op.rec_values);
-    if (op.amount === undefined && op.add === undefined && op.started === undefined && op.end === undefined) {
+    if (op.percent === undefined && op.amount === undefined && op.add === undefined && op.started === undefined && op.end === undefined) {
       return sameNote;
     }
     return false;

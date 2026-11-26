@@ -6,7 +6,7 @@ import { clipTuText, TU_MEMO_LIMIT, TU_TITLE_LIMIT } from '../model/limits';
 import { keyBetween } from '../model/sort-key';
 import type { TuOp, TuPutOp, TuPutRow } from '../model/ops';
 import { activeHeldOps, type TuConsumedInput, type TuDayMemoEdit, type TuHeldCommand, type TuJournalEntry, type TuSaveStatus, type TuStore } from '../model/store-port';
-import type { TuFolder, TuTask, TuWhen } from '../model/types';
+import type { TuDayRecord, TuFolder, TuTask, TuWhen } from '../model/types';
 import type { TuOpenValue } from '../model/wire';
 import { memoryDatabase, openTuDb, rowKey, type Snapshot, type TuDatabase, type WriteKind } from './idb';
 import { journalKey, LineJournal, type TuStorage } from './line-journal';
@@ -356,6 +356,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
           if(op.kind==='task.delete'||op.kind==='folder.set'||op.kind==='folder.delete'||isStage3(op) && 'base' in op)return {...op,base:s.meta.cursor};
           const row=value<TuTask>(s,'task',op.id);
           if(op.kind==='task.set' && row)return {...op,base:row.seq,value:groupValue(row,op.group)} as TuOp;
+          if(op.kind==='record.put'){const rec=value<TuDayRecord>(s,'record',op.id+'|'+op.day);return {...op,base:Math.max(row?.seq??0,rec?.seq??0)};}
           return 'base' in op && row?{...op,base:row.seq}:op;
         });
         s.held.delete(cmdId);applyLocal(s,ops,now(),false);enqueue(s,ops,now(),false);
