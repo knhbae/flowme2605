@@ -7,6 +7,7 @@
 // - Supports cancel on Escape to drop pending unsaved debounce without committing.
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
+import { gateRecordOpForSend, PROGRESS_NOTES_WRITE, sameRecordValues } from '../../../../lib/flow/task-unit/model/record-extra';
 import { gateRepeatOpForSend, REPEAT_EXTRAS_WRITE } from '../../../../lib/flow/task-unit/model/task-extra';
 import { watchPromoteSplit, type WatchedPromote } from '../../../../lib/flow/task-unit/repeat/edit-model';
 import { markPreviewRepeatSplit } from '../../../../lib/flow/task-unit/store/memory-store';
@@ -312,6 +313,20 @@ function isStagedOpAlreadyApplied(store: TuStore, op: TuOp): boolean {
       return JSON.stringify(row.own_values ?? null) === JSON.stringify(op.value.own_values ?? null);
     }
   }
+  if (op.kind === 'record.put' && Object.hasOwn(op, 'rec_values')) {
+    const rec = store.getDayRecords(op.id).find(r => !r.deleted_at && r.day === op.day);
+    if (!rec) return false;
+    const sameNote = sameRecordValues(rec.ext?.rec_values, op.rec_values);
+    if (op.amount === undefined && op.add === undefined && op.started === undefined && op.end === undefined) {
+      return sameNote;
+    }
+    return false;
+  }
+  if (op.kind === 'occ.put' && Object.hasOwn(op.value, 'rec_values') && Object.keys(op.value).length === 1 && !Object.hasOwn(op, 'add')) {
+    const occ = store.getOccurrences().find(o => !o.deleted_at && o.repeat_id === op.id && o.day === op.day);
+    if (!occ) return false;
+    return sameRecordValues(occ.ext?.rec_values, op.value.rec_values);
+  }
   return false;
 }
 
@@ -320,6 +335,7 @@ export function drainStagedDetailOps(
   store: TuStore,
   storage?: DetailStorage,
   writeExtras = REPEAT_EXTRAS_WRITE,
+  writeNotes = PROGRESS_NOTES_WRITE,
 ): Promise<number> {
   if (store.readOnly || !store.deviceId) return Promise.resolve(0);
   const running = drainingByStore.get(store);
@@ -333,7 +349,10 @@ export function drainStagedDetailOps(
       if (store.readOnly) break;
       const { op, watch } = entry;
       if (inFlight?.has(op.opId)) continue;
-      const gatedOp = gateRepeatOpForSend(op, writeExtras);
+      const afterExtras = gateRepeatOpForSend(op, writeExtras);
+      const gatedOp = afterExtras
+        ? gateRecordOpForSend(afterExtras, writeNotes, afterExtras.kind === 'record.put' ? store.getTask(afterExtras.id) : undefined)
+        : null;
       if (!gatedOp) {
         clearStagedDetailOp(store, op.opId, storage);
         continue;

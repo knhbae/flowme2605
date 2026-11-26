@@ -873,3 +873,18 @@
   position: absolute; left: 6px; right: 6px; top: 100%; z-index: 8; margin: 2px 0 0; padding: 6px 8px;
   border-radius: 10px; background: var(--v4-bg); border: 1px solid var(--v4-line); box-shadow: 0 4px 16px rgb(0 0 0 / 12%);
 }
+
+/* ---------- Progress timeline inside 자세히 (normal & repeat, preview only) ---------- */
+.ptlWrap { margin: 2px 6px 6px; padding: 10px 10px 6px; border-radius: 10px; background: var(--v4-bg); border: 1px solid var(--v4-line); }
+.ptlHead { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 6px; font-size: 13px; font-weight: 700; color: var(--v4-ink2); }
+.ptlHead small { font-size: 12px; font-weight: 500; color: var(--v4-ink3); }
+.ptl { position: relative; padding-left: 16px; display: grid; gap: 6px; }
+.ptl::before { content: ""; position: absolute; left: 4px; top: 6px; bottom: 6px; width: 2px; background: var(--v4-line); }
+.prow { position: relative; display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; padding: 2px 0; font-size: 13.5px; line-height: 1.45; }
+.prow::before { content: ""; position: absolute; left: -16px; top: 7px; width: 9px; height: 9px; border-radius: 50%; background: var(--v4-acc); border: 2px solid var(--v4-bg); box-sizing: border-box; }
+.pday { font-size: 12.5px; color: var(--v4-ink3); font-variant-numeric: tabular-nums; flex: none; min-width: 34px; }
+.pval { font-size: 13px; font-weight: 700; color: var(--v4-accd); font-variant-numeric: tabular-nums; flex: none; }
+.pvalPart { color: var(--v4-late); }
+.pnote { flex: 1 1 160px; min-width: 0; color: var(--v4-ink); overflow-wrap: anywhere; }
+.root .pmore { display: flex; align-items: center; justify-content: center; width: 100%; min-height: 40px; margin-top: 4px; border: 0; border-radius: 8px;
+  background: var(--v4-field); color: var(--v4-accd); font-size: 13px; font-weight: 700; cursor: pointer; }

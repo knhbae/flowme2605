@@ -1,0 +1,638 @@
+import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import test from 'node:test';
+import { submittedDetail } from '../compute/held-text';
+import {
+  buildRepeatProgressTimeline, buildTaskProgressTimeline,
+  DETAIL_TIMELINE_PC_LIMIT, DETAIL_TIMELINE_PHONE_LIMIT, FOLDER_HISTORY_ENTRY_LIMIT,
+} from '../compute/progress-notes';
+import { folderHistory } from '../compute/folder-journey-open';
+import { newBatchId, newCmdId, newDeviceId, newOpId, newRepeatId, newTaskId } from './ids';
+import type { TuOp } from './ops';
+import {
+  cleanRecordText, gateRecordCommandOpsForSend, gateRecordOpForSend, hasRecordValues,
+  isRecordValues, isValidRecordValues, nextRecordValues, PROGRESS_NOTES_WRITE,
+  RECORD_KEYS, readRecordNote, readRecordNoteFromExt, readRecordValuesFromExt, sameRecordValues,
+} from './record-extra';
+import type { TuOccurrence, TuRepeat } from './stage3';
+import type { TuDayRecord, TuTask } from './types';
+import { isTuDayRecord, isTuOp, isTuRows, type TuRequest } from './wire';
+import { detachOps, setOccurrence } from '../repeat/commands';
+import { buildOccurrenceEditOp } from '../repeat/edit-model';
+import { TuMemoryBackend } from '../server/memory-backend';
+import { createTuStore } from '../store/create-store';
+import { memoryDatabase, rowKey, type Snapshot } from '../store/idb';
+import { enqueue, nextBatch } from '../store/outbox';
+import { occurrenceRecordOp, occurrenceView, taskPercentOps, taskRecordOp, taskView } from '../../../../components/flow/task-unit/today/record/record-model';
+
+const OWNER = 'progress-notes-test-owner';
+const DEV1 = 'device-pn-1';
+const DEV2 = 'device-pn-2';
+const TODAY = '2026-11-26';
+const BASE_MS = Date.parse('2026-11-26T09:00:00Z');
+
+function setupBackend() {
+  return new TuMemoryBackend([OWNER], () => BASE_MS);
+}
+
+function applyOps(backend: TuMemoryBackend, ops: TuOp[], deviceId = DEV1) {
+  const open = backend.handle(OWNER, { kind: 'open' });
+  assert.equal(open.ok, true);
+  if (!open.ok) throw new Error('open failed');
+  const res = backend.handle(OWNER, {
+    kind: 'apply',
+    batch: {
+      schema: 'flowme-tu-batch/1',
+      epoch: open.value.epoch,
+      deviceId,
+      batchId: newBatchId(),
+      cursor: open.value.seq,
+      commands: [{ cmdId: newCmdId(), ops }],
+    },
+  });
+  return res;
+}
+
+function pullAll(backend: TuMemoryBackend) {
+  const res = backend.handle(OWNER, { kind: 'pull', cursor: 0, max: 2000 });
+  assert.equal(res.ok, true);
+  if (!res.ok) throw new Error('pull failed');
+  assert.equal(isTuRows(res.value.rows), true, 'pulled rows pass wire validation');
+  return res.value.rows;
+}
+
+function createGoalTask(backend: TuMemoryBackend, title: string, goal: { target: number; unit: string } | null) {
+  const id = newTaskId();
+  const ops: TuOp[] = [{
+    id, opId: newOpId(), at: BASE_MS, kind: 'task.put',
+    row: { title, do_unit: 'day', do_date: TODAY, sort_key: 'J' },
+  }];
+  if (goal) {
+    ops.push({ id, opId: newOpId(), at: BASE_MS + 1, kind: 'task.set', base: 0, group: 'extra', value: { own_values: { goal } } });
+  }
+  const res = applyOps(backend, ops);
+  assert.equal(res.ok, true);
+  if (res.ok) assert.ok(res.value.results.every(r => r.result === 'applied'));
+  return pullAll(backend).tasks.find(t => t.id === id)!;
+}
+
+function createGoalRepeat(backend: TuMemoryBackend, title: string, goal: { target: number; unit: string } | null, memo: string | null = '반복 안내 메모') {
+  const id = newRepeatId();
+  const res = applyOps(backend, [{
+    id, opId: newOpId(), at: BASE_MS, kind: 'repeat.put',
+    row: {
+      title, memo, start_date: '2026-11-20', rule: { freq: 'daily' }, ends: { kind: 'none' },
+      ...(goal ? { goal } : {}),
+    },
+  }]);
+  assert.equal(res.ok, true);
+  if (res.ok) assert.equal(res.value.results[0].result, 'applied');
+  return pullAll(backend).repeats!.find(r => r.id === id)!;
+}
+
+test('1. Shared RECORD_KEYS registry: default gate is false and adding a key dynamically enables both record.put and occ.put + pull + held-text', () => {
+  assert.equal(PROGRESS_NOTES_WRITE, false, 'Step 1 default gate MUST be false');
+  assert.deepEqual(Object.keys(RECORD_KEYS), ['note']);
+  assert.deepEqual(RECORD_KEYS.note, { label: '오늘 한 것', type: 'text', min: 1, max: 300, singleLine: true });
+
+  const tid = newTaskId();
+  const rid = newRepeatId();
+  const recOpWithMood = { id: tid, opId: newOpId(), at: BASE_MS, kind: 'record.put', base: 0, day: TODAY, percent: 50, rec_values: { mood: '좋음' } };
+  const occOpWithMood = { id: rid, opId: newOpId(), at: BASE_MS, kind: 'occ.put', base: 0, day: TODAY, value: { rec_values: { mood: '좋음' } } };
+  assert.equal(isTuOp(recOpWithMood), false, 'unregistered key rejected before registration');
+  assert.equal(isTuOp(occOpWithMood), false, 'unregistered key rejected on occ.put before registration');
+
+  RECORD_KEYS.mood = { label: '기분', type: 'text', min: 1, max: 50, singleLine: true };
+  try {
+    assert.equal(isTuOp(recOpWithMood), true, 'new key immediately accepted on record.put');
+    assert.equal(isTuOp(occOpWithMood), true, 'new key immediately accepted on occ.put');
+    assert.deepEqual(readRecordValuesFromExt({ rec_values: { note: '초안', mood: '좋음' } }), { note: '초안', mood: '좋음' });
+    assert.deepEqual(nextRecordValues({ rec_values: { note: '초안' } }, 'mood', '  좋음\n '), { note: '초안', mood: '좋음' });
+    assert.match(submittedDetail(recOpWithMood as TuOp) ?? '', /기분: 좋음/);
+    assert.match(submittedDetail(occOpWithMood as TuOp) ?? '', /기분: 좋음/);
+  } finally {
+    delete RECORD_KEYS.mood;
+  }
+  assert.equal(isTuOp(recOpWithMood), false, 'restored after cleanup');
+});
+
+test('2. Validation parity: invalid rec_values rejected identically in wire and memory backend for record.put & occ.put', () => {
+  assert.equal(isValidRecordValues({ note: '가'.repeat(300) }), true);
+  assert.equal(isValidRecordValues({ note: '🚀'.repeat(300) }), true, 'counts Unicode code points (300 emoji ok)');
+  assert.equal(isValidRecordValues({}), true);
+  assert.equal(isValidRecordValues(null), true);
+
+  const badValues: unknown[] = [
+    { note: '' },
+    { note: '가'.repeat(301) },
+    { note: '🚀'.repeat(301) },
+    { note: '줄1\n줄2' },
+    { note: '줄1\r줄2' },
+    { note: '탭\t포함' },
+    { note: '널\0포함' },
+    { note: '제어\u001F문자' },
+    { note: 'DEL\u007F문자' },
+    { unknown: 'x' },
+    { note: 123 },
+    ['note'],
+    'plain string',
+  ];
+
+  const tid = newTaskId();
+  const rid = newRepeatId();
+  const backend = setupBackend();
+  const task = createGoalTask(backend, '보고서', { target: 100, unit: '%' });
+  const rep = createGoalRepeat(backend, '운동', { target: 30, unit: '분' });
+
+  for (const bad of badValues) {
+    assert.equal(isRecordValues(bad), false, 'isRecordValues rejects: ' + JSON.stringify(bad));
+    const recOp = { id: task.id, opId: newOpId(), at: BASE_MS + 10, kind: 'record.put', base: task.seq, day: TODAY, percent: 20, rec_values: bad };
+    const occOp = { id: rep.id, opId: newOpId(), at: BASE_MS + 10, kind: 'occ.put', base: 0, day: TODAY, value: { rec_values: bad } };
+    assert.equal(isTuOp(recOp), false, 'wire rejects bad record.put');
+    assert.equal(isTuOp(occOp), false, 'wire rejects bad occ.put');
+    const r1 = applyOps(backend, [recOp as TuOp]);
+    assert.equal(r1.ok ? (r1.value.results[0].result === 'rejected' && r1.value.results[0].reason === 'shape') : r1.reason === 'invalid', true, 'backend rejects bad record.put');
+    const r2 = applyOps(backend, [occOp as TuOp]);
+    assert.equal(r2.ok ? (r2.value.results[0].result === 'rejected' && r2.value.results[0].reason === 'shape') : r2.reason === 'invalid', true, 'backend rejects bad occ.put');
+  }
+
+  // undoOf + rec_values forbidden
+  const undoWithNote = {
+    id: tid, opId: newOpId(), at: BASE_MS, kind: 'record.put', base: 0, day: TODAY, percent: 0,
+    undoOf: newOpId(), rec_values: { note: '안됨' },
+  };
+  assert.equal(isTuOp(undoWithNote), false, 'record.put forbids rec_values alongside undoOf');
+
+  // cleanRecordText collapses line breaks/tabs/control chars and clips at 300 code points
+  assert.equal(cleanRecordText('note', '  첫줄\n둘째\t셋째  '), '첫줄 둘째 셋째');
+  assert.equal([...cleanRecordText('note', '가'.repeat(350))].length, 300);
+  assert.equal(sameRecordValues(null, {}), true);
+  assert.equal(sameRecordValues({ note: 'a' }, { note: 'a' }), true);
+  assert.equal(sameRecordValues({ note: 'a' }, { note: 'b' }), false);
+});
+
+test('3. Pull read-compat: old rows without rec_values, empty/null, and valid rec_values accepted; invalid rejected', () => {
+  const baseRec: TuDayRecord = {
+    task_id: newTaskId(), day: TODAY, percent: 40, amount: 40, started_at: null, done_kind: null,
+    moved_to: null, moved_unit: null, late_days: null, memo: null, do_time: null, done_subtask_ids: null,
+    source: 'user', ext: {}, at_ms: BASE_MS, device_id: DEV1, deleted_at: null, seq: 1,
+    created_at: '2026-11-26T00:00:00Z', updated_at: '2026-11-26T00:00:00Z',
+  };
+  const baseOcc: TuOccurrence = {
+    repeat_id: newRepeatId(), day: TODAY, status: 'open', percent: 50, amount: 15, time: null,
+    done_on: null, title_snapshot: '운동', done_item_ids: [], detached_task_id: null, memo: '기본 메모',
+    ext: {}, at_ms: BASE_MS, device_id: DEV1, seq: 1,
+    created_at: '2026-11-26T00:00:00Z', updated_at: '2026-11-26T00:00:00Z', deleted_at: null,
+  };
+
+  for (const ext of [{}, { rec_values: {} }, { rec_values: null }, { rec_values: { note: '1장 초안' } }]) {
+    assert.equal(isTuDayRecord({ ...baseRec, ext }), true);
+    assert.equal(isTuRows({ tasks: [], folders: [], dayRecords: [{ ...baseRec, ext }], occurrences: [{ ...baseOcc, ext }] }), true);
+  }
+  assert.equal(readRecordNoteFromExt({}), null);
+  assert.equal(readRecordNote({ ...baseRec, ext: { rec_values: { note: '초안 완료' } } }), '초안 완료');
+  assert.equal(hasRecordValues({ rec_values: { note: '초안 완료' } }), true);
+  assert.equal(hasRecordValues({}), false);
+
+  for (const badExt of [{ rec_values: { note: '' } }, { rec_values: { note: '줄\n바꿈' } }, { rec_values: { extra: 'x' } }]) {
+    assert.equal(isTuDayRecord({ ...baseRec, ext: badExt }), false);
+    assert.equal(isTuRows({ tasks: [], folders: [], dayRecords: [], occurrences: [{ ...baseOcc, ext: badExt }] }), false);
+  }
+});
+
+test('4. Backend round-trip: record.put & occ.put note-only, combined single-op, undo, move-undo tombstone, and concurrent textMarks conflict', () => {
+  const backend = setupBackend();
+  // 4a. Normal % task: percent change + note in ONE op, then note-only edit, then undo
+  const pctTask = createGoalTask(backend, '보고서 작성', { target: 100, unit: '%' });
+  const op1Id = newOpId();
+  let res = applyOps(backend, [{
+    id: pctTask.id, opId: op1Id, at: BASE_MS + 10, kind: 'record.put',
+    base: pctTask.seq, day: TODAY, percent: 60, rec_values: { note: '1장 초안 완성' },
+  }]);
+  assert.equal(res.ok, true);
+  let rows = pullAll(backend);
+  let t = rows.tasks.find(x => x.id === pctTask.id)!;
+  let rec = rows.dayRecords.find(r => r.task_id === pctTask.id && r.day === TODAY)!;
+  assert.equal(t.percent, 60, '% task changing percent + note updates task.percent');
+  assert.equal(t.status, 'open');
+  assert.equal(rec.percent, 60);
+  assert.equal(readRecordNote(rec), '1장 초안 완성');
+
+  // Undo op1 reverts BOTH percent and note, and tombstones day row
+  res = applyOps(backend, [{
+    id: pctTask.id, opId: newOpId(), at: BASE_MS + 20, kind: 'record.put',
+    base: t.seq, day: TODAY, percent: 0, undoOf: op1Id,
+  }]);
+  assert.equal(res.ok, true);
+  rows = pullAll(backend);
+  t = rows.tasks.find(x => x.id === pctTask.id)!;
+  rec = rows.dayRecords.find(r => r.task_id === pctTask.id && r.day === TODAY)!;
+  assert.equal(t.percent, 0);
+  assert.ok(rec.deleted_at, 'undo tombstones row created by op1 when rec_values cleared');
+  assert.equal(readRecordNote(rec), null);
+
+  // 4b. Normal goal task ended with 여기까지 (partial): note-only edit preserves status/done_on/done_kind
+  const goalTask = createGoalTask(backend, '책 읽기', { target: 100, unit: '쪽' });
+  res = applyOps(backend, [{
+    id: goalTask.id, opId: newOpId(), at: BASE_MS + 30, kind: 'record.put',
+    base: goalTask.seq, day: TODAY, percent: 40, amount: 40, end: 'partial',
+  }]);
+  assert.equal(res.ok, true);
+  rows = pullAll(backend);
+  let gt = rows.tasks.find(x => x.id === goalTask.id)!;
+  assert.equal(gt.status, 'done');
+  assert.equal(gt.done_on, TODAY);
+
+  const noteOnlyId = newOpId();
+  res = applyOps(backend, [{
+    id: goalTask.id, opId: noteOnlyId, at: BASE_MS + 40, kind: 'record.put',
+    base: gt.seq, day: TODAY, percent: gt.percent, rec_values: { note: '2장까지 요약' },
+  }]);
+  assert.equal(res.ok, true);
+  rows = pullAll(backend);
+  gt = rows.tasks.find(x => x.id === goalTask.id)!;
+  const gRec = rows.dayRecords.find(r => r.task_id === goalTask.id && r.day === TODAY)!;
+  assert.equal(gt.status, 'done', 'note-only preserves done status');
+  assert.equal(gt.done_on, TODAY, 'note-only preserves done_on');
+  assert.equal(gRec.done_kind, 'partial', 'note-only preserves done_kind partial');
+  assert.equal(gRec.amount, 40, 'note-only preserves amount');
+  assert.equal(readRecordNote(gRec), '2장까지 요약');
+
+  // 4c. Move-undo must NOT tombstone a day row that holds ext.rec_values
+  const moveTask = createGoalTask(backend, '운동하기', { target: 30, unit: '분' });
+  const moveOpId = newOpId();
+  res = applyOps(backend, [{
+    id: moveTask.id, opId: moveOpId, at: BASE_MS + 50, kind: 'task.move',
+    base: moveTask.seq, today: TODAY, to: { do_unit: 'day', do_date: '2026-11-27', do_time: null }, sort_key: 'J',
+  }]);
+  assert.equal(res.ok, true);
+  rows = pullAll(backend);
+  let mt = rows.tasks.find(x => x.id === moveTask.id)!;
+  // Record note on TODAY after move
+  res = applyOps(backend, [{
+    id: moveTask.id, opId: newOpId(), at: BASE_MS + 60, kind: 'record.put',
+    base: mt.seq, day: TODAY, percent: 0, rec_values: { note: '스트레칭만 함' },
+  }]);
+  assert.equal(res.ok, true);
+  rows = pullAll(backend);
+  mt = rows.tasks.find(x => x.id === moveTask.id)!;
+  // Undo move -> row MUST stay alive because it holds rec_values
+  res = applyOps(backend, [{
+    id: moveTask.id, opId: newOpId(), at: BASE_MS + 70, kind: 'task.move',
+    base: mt.seq, today: TODAY, to: { do_unit: 'day', do_date: TODAY, do_time: null }, sort_key: 'J', undoOf: moveOpId,
+  }]);
+  assert.equal(res.ok, true);
+  rows = pullAll(backend);
+  const movedRec = rows.dayRecords.find(r => r.task_id === moveTask.id && r.day === TODAY)!;
+  assert.equal(movedRec.deleted_at, null, 'move-undo keeps day row holding rec_values');
+  assert.equal(readRecordNote(movedRec), '스트레칭만 함');
+
+  // 4d. Repeat occurrence: occ.put rec_values separate from memo + undo + concurrent textMarks conflict
+  const rep = createGoalRepeat(backend, '영어 공부', { target: 30, unit: '분' }, '단어장 10개씩');
+  const occOp1 = newOpId();
+  res = applyOps(backend, [{
+    id: rep.id, opId: occOp1, at: BASE_MS + 80, kind: 'occ.put',
+    base: 0, day: TODAY, value: { amount: 20, percent: 66, rec_values: { note: '리스닝 파트2' } },
+  }], DEV1);
+  assert.equal(res.ok, true);
+  rows = pullAll(backend);
+  let occ = rows.occurrences!.find(o => o.repeat_id === rep.id && o.day === TODAY)!;
+  assert.equal(occ.memo, '단어장 10개씩', 'repeat guidance memo stays untouched');
+  assert.equal(readRecordNote(occ), '리스닝 파트2');
+  assert.equal(occ.amount, 20);
+
+  // Concurrent stale rec_values edit from DEV2 with base=0 must be rejected ('exists')
+  const staleRes = applyOps(backend, [{
+    id: rep.id, opId: newOpId(), at: BASE_MS + 90, kind: 'occ.put',
+    base: 0, day: TODAY, value: { rec_values: { note: '다른 기기 덮어쓰기' } },
+  }], DEV2);
+  assert.equal(staleRes.ok, true);
+  if (staleRes.ok) assert.deepEqual(staleRes.value.results[0], { opId: staleRes.value.results[0].opId, result: 'rejected', reason: 'exists' });
+
+  // Clearing rec_values with null removes ext.rec_values while keeping memo & amount
+  res = applyOps(backend, [{
+    id: rep.id, opId: newOpId(), at: BASE_MS + 100, kind: 'occ.put',
+    base: occ.seq, day: TODAY, value: { rec_values: null },
+  }], DEV1);
+  assert.equal(res.ok, true);
+  rows = pullAll(backend);
+  occ = rows.occurrences!.find(o => o.repeat_id === rep.id && o.day === TODAY)!;
+  assert.equal(readRecordNote(occ), null);
+  assert.equal(occ.memo, '단어장 10개씩');
+  assert.equal(occ.amount, 20);
+});
+
+test('5. Gate PROGRESS_NOTES_WRITE=false vs true: creators, send-time stripping (outbox + meta.batch + store), and detach', async () => {
+  const backend = setupBackend();
+  const task = createGoalTask(backend, '물 마시기', { target: 8, unit: '잔' });
+  const pctTask = createGoalTask(backend, '발표 준비', { target: 100, unit: '%' });
+  const rep = createGoalRepeat(backend, '독서', { target: 30, unit: '분' });
+
+  // 5a. record-model creators obey gate
+  const gv = taskView(task, [], TODAY);
+  assert.equal(taskRecordOp(task, task.seq, TODAY, gv, { kind: 'set', result: { amount: 0, done: false }, from: 0, base: task.seq, recValues: { note: '메모' } }, false), null);
+  const gCombinedOff = taskRecordOp(task, task.seq, TODAY, gv, { kind: 'set', result: { amount: 2, done: false }, from: 0, base: task.seq, recValues: { note: '메모' } }, false)!;
+  assert.equal(Object.hasOwn(gCombinedOff, 'rec_values'), false);
+  const gCombinedOn = taskRecordOp(task, task.seq, TODAY, gv, { kind: 'set', result: { amount: 2, done: false }, from: 0, base: task.seq, recValues: { note: '메모' } }, true)!;
+  assert.deepEqual((gCombinedOn as { rec_values?: unknown }).rec_values, { note: '메모' });
+
+  const pv = taskView(pctTask, [], TODAY);
+  assert.deepEqual(taskPercentOps(pctTask, pv, { amount: 0, done: false }, TODAY, pctTask.seq, { note: '초안' }, false), []);
+  const pOn = taskPercentOps(pctTask, pv, { amount: 0, done: false }, TODAY, pctTask.seq, { note: '초안' }, true);
+  assert.equal(pOn.length, 1);
+  assert.deepEqual((pOn[0] as { rec_values?: unknown }).rec_values, { note: '초안' });
+
+  const ov = occurrenceView(rep, undefined, 'day');
+  assert.equal(occurrenceRecordOp(rep, undefined, TODAY, ov, { kind: 'set', result: { amount: 0, done: false }, from: 0, base: 0, recValues: { note: '메모' } }, TODAY, false), null);
+  const oOn = occurrenceRecordOp(rep, undefined, TODAY, ov, { kind: 'set', result: { amount: 0, done: false }, from: 0, base: 0, recValues: { note: '메모' } }, TODAY, true)!;
+  assert.deepEqual((oOn as { value: Record<string, unknown> }).value, { rec_values: { note: '메모' } });
+
+  // 5b. buildOccurrenceEditOp strips rec_values when gate off
+  const occEditOff = buildOccurrenceEditOp(rep, TODAY, { amount: 10, rec_values: { note: '숨김' } }, undefined, 0, false, false);
+  assert.equal(Object.hasOwn(occEditOff.value, 'rec_values'), false);
+  const occEditOn = buildOccurrenceEditOp(rep, TODAY, { amount: 10, rec_values: { note: '저장' } }, undefined, 0, false, true);
+  assert.deepEqual(occEditOn.value.rec_values, { note: '저장' });
+
+  // 5c. gateRecordOpForSend & gateRecordCommandOpsForSend
+  const noteOnlyRecOp: TuOp = { id: task.id, opId: newOpId(), at: BASE_MS, kind: 'record.put', base: task.seq, day: TODAY, percent: 0, rec_values: { note: 'x' } };
+  const combinedRecOp: TuOp = { id: task.id, opId: newOpId(), at: BASE_MS, kind: 'record.put', base: task.seq, day: TODAY, percent: 25, amount: 2, rec_values: { note: 'x' } };
+  const noteOnlyOccOp: TuOp = { id: rep.id, opId: newOpId(), at: BASE_MS, kind: 'occ.put', base: 0, day: TODAY, value: { rec_values: { note: 'x' } } };
+  const combinedOccOp: TuOp = { id: rep.id, opId: newOpId(), at: BASE_MS, kind: 'occ.put', base: 0, day: TODAY, value: { amount: 10, rec_values: { note: 'x' } } };
+
+  assert.equal(gateRecordOpForSend(noteOnlyRecOp, false, task), null, 'note-only record.put on goal task dropped when gate off');
+  assert.equal(gateRecordOpForSend(noteOnlyOccOp, false), null, 'note-only occ.put dropped when gate off');
+  const strippedRec = gateRecordOpForSend(combinedRecOp, false, task)!;
+  assert.equal(Object.hasOwn(strippedRec, 'rec_values'), false);
+  assert.equal((strippedRec as { amount?: number }).amount, 2);
+  const strippedOcc = gateRecordOpForSend(combinedOccOp, false)!;
+  assert.equal(Object.hasOwn((strippedOcc as { value: Record<string, unknown> }).value, 'rec_values'), false);
+  assert.equal((strippedOcc as { value: { amount?: number } }).value.amount, 10);
+  assert.equal(gateRecordCommandOpsForSend([noteOnlyRecOp, noteOnlyOccOp], false, () => task).length, 0);
+
+  // 5d. outbox.nextBatch strips rec_values from BOTH queued outbox AND persisted meta.batch when writeNotes=false
+  const snap: Snapshot = {
+    meta: {
+      epoch: 1, cursor: 5, purgeFloor: 0, state: 'moved', deviceId: newDeviceId(),
+      serial: 0, generation: 1, schemaVersion: 1, settings: {}, folderRedirects: {},
+      batch: {
+        schema: 'flowme-tu-batch/1', epoch: 1, deviceId: DEV1, batchId: newBatchId(), cursor: 5,
+        commands: [{ cmdId: 'cmd-persisted', ops: [combinedRecOp, combinedOccOp] }],
+      },
+    },
+    rows: new Map([[rowKey('task', task.id), { kind: 'task', id: task.id, value: task }]]),
+    outbox: new Map([[1, { key: 1, cmdId: 'cmd-persisted', ops: [combinedRecOp, combinedOccOp], createdAt: BASE_MS, batchId: 'b' }]]),
+    held: new Map(),
+    conflicts: new Map(),
+  };
+  snap.outbox.get(1)!.batchId = snap.meta.batch!.batchId;
+  const gatedBatch = nextBatch(snap, BASE_MS, false, false);
+  assert.ok(gatedBatch);
+  for (const op of gatedBatch.commands[0].ops) {
+    assert.equal(JSON.stringify(op).includes('rec_values'), false, 'persisted meta.batch stripped at send time');
+  }
+  snap.meta.batch = null;
+  snap.outbox.clear();
+  enqueue(snap, [noteOnlyRecOp, noteOnlyOccOp], BASE_MS);
+  assert.equal(nextBatch(snap, BASE_MS, false, false), null, 'note-only queued commands dropped when gate off');
+  assert.equal(snap.outbox.size, 0);
+
+  // 5e. End-to-end store with transport: gate off (default) strips rec_values; gate on sends rec_values
+  const sentOff: TuRequest[] = [];
+  const openInfo = backend.handle(OWNER, { kind: 'open' });
+  assert.equal(openInfo.ok, true);
+  if (!openInfo.ok) throw new Error('open failed');
+  const mkMemStorage = () => {
+    const m = new Map<string, string>();
+    return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => { m.set(k, v); }, removeItem: (k: string) => { m.delete(k); } };
+  };
+  const storeOff = await createTuStore({
+    owner: OWNER,
+    database: memoryDatabase({ durable: true }),
+    now: () => BASE_MS,
+    autoSync: false,
+    tabs: {},
+    open: openInfo.value,
+    storage: mkMemStorage(),
+    wait: async () => {},
+    transport: async req => { sentOff.push(req); return backend.handle(OWNER, req); },
+  });
+  await storeOff.flush();
+  await storeOff.commitOps([combinedRecOp, combinedOccOp]);
+  await storeOff.flush();
+  const applyReqsOff = sentOff.filter((r): r is Extract<TuRequest, { kind: 'apply' }> => r.kind === 'apply');
+  assert.ok(applyReqsOff.length > 0);
+  for (const r of applyReqsOff) {
+    assert.equal(JSON.stringify(r.batch).includes('rec_values'), false, 'default store never sends rec_values');
+  }
+  storeOff.close();
+
+  // detachOps obeys gate
+  const occWithNote: TuOccurrence = {
+    repeat_id: rep.id, day: TODAY, status: 'open', percent: 50, amount: 15, time: null, done_on: null,
+    title_snapshot: rep.title, done_item_ids: [], detached_task_id: null, memo: rep.memo,
+    ext: { rec_values: { note: '오늘 15분 읽음' } }, at_ms: BASE_MS, device_id: DEV1, seq: 3,
+    created_at: '2026-11-26T00:00:00Z', updated_at: '2026-11-26T00:00:00Z', deleted_at: null,
+  };
+  const openInfo2 = backend.handle(OWNER, { kind: 'open' });
+  assert.equal(openInfo2.ok, true);
+  if (!openInfo2.ok) throw new Error('open failed');
+  const sentOn: TuRequest[] = [];
+  const storeOn = await createTuStore({
+    owner: OWNER,
+    database: memoryDatabase({ durable: true }),
+    now: () => BASE_MS,
+    autoSync: false,
+    tabs: {},
+    open: openInfo2.value,
+    storage: mkMemStorage(),
+    wait: async () => {},
+    progressNotesWrite: true,
+    transport: async req => { sentOn.push(req); return backend.handle(OWNER, req); },
+  });
+  await storeOn.flush();
+  const dOff = detachOps(storeOn, rep, TODAY, { do_unit: 'day', do_date: TODAY, do_time: null }, occWithNote, false, false);
+  assert.equal(JSON.stringify(dOff).includes('rec_values'), false, 'detachOps omits rec_values when gate off');
+  const dOn = detachOps(storeOn, rep, TODAY, { do_unit: 'day', do_date: TODAY, do_time: null }, occWithNote, false, true);
+  assert.equal(JSON.stringify(dOn).includes('오늘 15분 읽음'), true, 'detachOps carries rec_values when gate on');
+  // Gate ON store sends rec_values through transport cleanly
+  const onNoteOp: TuOp = { id: task.id, opId: newOpId(), at: BASE_MS + 120, kind: 'record.put', base: storeOn.getTask(task.id)!.seq, day: TODAY, percent: storeOn.getTask(task.id)!.percent, rec_values: { note: '게이트 ON 전송' } };
+  await storeOn.commitOps([onNoteOp]);
+  await storeOn.flush();
+  const applyReqsOn = sentOn.filter((r): r is Extract<TuRequest, { kind: 'apply' }> => r.kind === 'apply');
+  assert.ok(applyReqsOn.some(r => JSON.stringify(r.batch).includes('게이트 ON 전송')), 'gate ON store sends rec_values');
+  // setOccurrence strips rec_values when gate off
+  await setOccurrence(storeOn, rep, TODAY, { amount: 25, rec_values: { note: '차단됨' } }, 0, false, false);
+  const occAfterSetOff = storeOn.getOccurrences().find(o => o.repeat_id === rep.id && o.day === TODAY);
+  assert.equal(readRecordNote(occAfterSetOff), null, 'setOccurrence drops rec_values when gate off');
+  storeOn.close();
+});
+
+test('6. Progress timeline & folder history pure calculations (read-only even with gate off)', () => {
+  assert.equal(DETAIL_TIMELINE_PHONE_LIMIT, 3);
+  assert.equal(DETAIL_TIMELINE_PC_LIMIT, 5);
+  assert.equal(FOLDER_HISTORY_ENTRY_LIMIT, 2);
+
+  const folderId = 'folder-00000000-0000-4000-8000-000000000099';
+  const progTask: TuTask = {
+    id: newTaskId(), parent_id: null, folder_id: folderId, title: '보고서 쓰기', sort_key: 'J',
+    groups: {}, ext: {}, delete_batch: null, do_unit: 'day', do_date: TODAY, do_time: null,
+    memo: null, status: 'open', percent: 60, done_on: null, due_date: null, wait_since: null,
+    first_date: null, postpone_count: 0, moved_by_hand: false, notify_off: false, repeat_from: null,
+    origin: null, own_values: { goal: { target: 100, unit: '%' } }, seq: 5,
+    created_at: '2026-11-20T00:00:00Z', updated_at: '2026-11-26T00:00:00Z', deleted_at: null,
+  };
+  const checkTask: TuTask = {
+    ...progTask, id: newTaskId(), title: '우유 사기', status: 'done', percent: 100, done_on: TODAY, own_values: null,
+  };
+  const mkDayRec = (day: string, percent: number, note?: string): TuDayRecord => ({
+    task_id: progTask.id, day, percent, amount: null, started_at: null, done_kind: null,
+    moved_to: null, moved_unit: null, late_days: null, memo: null, do_time: null, done_subtask_ids: null,
+    source: 'user', ext: note ? { rec_values: { note } } : {}, at_ms: BASE_MS, device_id: DEV1,
+    deleted_at: null, seq: 2, created_at: day + 'T00:00:00Z', updated_at: day + 'T00:00:00Z',
+  });
+  const moveOnlyRec: TuDayRecord = {
+    task_id: progTask.id, day: '2026-11-21', percent: null, amount: null, started_at: null, done_kind: null,
+    moved_to: '2026-11-22', moved_unit: 'day', late_days: 1, memo: null, do_time: null, done_subtask_ids: null,
+    source: 'user', ext: {}, at_ms: BASE_MS, device_id: DEV1, deleted_at: null, seq: 1,
+    created_at: '2026-11-21T00:00:00Z', updated_at: '2026-11-21T00:00:00Z',
+  };
+  const recs = [
+    moveOnlyRec,
+    mkDayRec('2026-11-22', 20, '개요 작성'),
+    mkDayRec('2026-11-24', 40),
+    mkDayRec('2026-11-26', 60, '1장 초안 다 씀'),
+  ];
+
+  const tl = buildTaskProgressTimeline(progTask, recs, TODAY);
+  assert.deepEqual(tl.map(e => [e.day, e.valueLabel, e.note]), [
+    ['2026-11-26', '60%', '1장 초안 다 씀'],
+    ['2026-11-24', '40%', null],
+    ['2026-11-22', '20%', '개요 작성'],
+  ]);
+  assert.deepEqual(buildTaskProgressTimeline(checkTask, [], TODAY), [], 'plain check has empty timeline');
+
+  // Repeat timeline keeps occurrence.memo separate from ext.rec_values.note
+  const rep: TuRepeat = {
+    id: newRepeatId(), title: '러닝', memo: '스트레칭 먼저', folder_id: folderId, time: null,
+    checklist: [], rule: { freq: 'daily' }, start_date: '2026-11-20', ends: { kind: 'none' },
+    notify_off: false, stopped_on: null, prev_repeat_id: null, goal: { target: 30, unit: '분' },
+    seq: 2, created_at: '2026-11-20T00:00:00Z', updated_at: '2026-11-20T00:00:00Z',
+    deleted_at: null, delete_batch: null, origin: null, ext: {}, groups: {},
+  };
+  const occs: TuOccurrence[] = [
+    {
+      repeat_id: rep.id, day: '2026-11-25', status: 'open', percent: 66, amount: 20, time: null, done_on: null,
+      title_snapshot: rep.title, done_item_ids: [], detached_task_id: null, memo: '스트레칭 먼저',
+      ext: {}, at_ms: BASE_MS, device_id: DEV1, seq: 3, created_at: '2026-11-25T00:00:00Z', updated_at: '2026-11-25T00:00:00Z', deleted_at: null,
+    },
+    {
+      repeat_id: rep.id, day: '2026-11-26', status: 'done', percent: 100, amount: 30, done_kind: 'full', time: null, done_on: '2026-11-26',
+      title_snapshot: rep.title, done_item_ids: [], detached_task_id: null, memo: '스트레칭 먼저',
+      ext: { rec_values: { note: '한강 5km 완주' } }, at_ms: BASE_MS, device_id: DEV1, seq: 4,
+      created_at: '2026-11-26T00:00:00Z', updated_at: '2026-11-26T00:00:00Z', deleted_at: null,
+    },
+  ];
+  const repTl = buildRepeatProgressTimeline(rep, [rep], occs, TODAY);
+  assert.deepEqual(repTl.map(e => [e.day, e.valueLabel, e.note]), [
+    ['2026-11-26', '30/30분', '한강 5km 완주'],
+    ['2026-11-25', '20/30분', null],
+  ]);
+
+  // Folder history groups progress/goal tasks & repeats, leaves plain check as 1-line done row
+  const hist = folderHistory({ folderId, tasks: [progTask, checkTask], repeats: [rep], occurrences: occs, dayRecords: recs, today: TODAY });
+  const progCards = hist.filter(e => e.kind === 'progress');
+  const doneRows = hist.filter(e => e.kind === 'done');
+  assert.equal(progCards.length, 2);
+  assert.equal(doneRows.length, 1);
+  assert.equal(doneRows[0].kind === 'done' && doneRows[0].leadTitle, '우유 사기');
+});
+
+function extractFunctionsWithRanges(sql: string): Map<string, { body: string; startLine: number; endLine: number }> {
+  const out = new Map<string, { body: string; startLine: number; endLine: number }>();
+  const re = /create\s+(?:or\s+replace\s+)?function\s+flowme_private\.([a-z0-9_]+)\s*\([^)]*\)\s*returns[\s\S]*?\bas\s+(\$[a-z_]*\$)([\s\S]*?)\2\s*;/gi;
+  for (const m of sql.matchAll(re)) {
+    const startLine = sql.slice(0, m.index!).split('\n').length;
+    const endLine = sql.slice(0, m.index! + m[0].length).split('\n').length;
+    out.set(m[1], { body: m[3], startLine, endLine });
+  }
+  return out;
+}
+
+const md5 = (src: string) => createHash('md5').update(src.replace(/\r/g, ''), 'utf8').digest('hex');
+
+test('7. SQL migration, rollback, and verify files: exact production rollback bodies, BASE_CHANGED md5s, registry parity, no ALTER TABLE / DROP COLUMN / data deletion', () => {
+  const root = path.resolve(__dirname, '../../../..');
+  const migDir = path.join(root, 'supabase/migrations');
+  const migSql = fs.readFileSync(path.join(migDir, '20261127090000_flowme_tu_record_notes_v1.sql'), 'utf8');
+  const rbSql = fs.readFileSync(path.join(root, 'supabase/rollback/20261127090000_flowme_tu_record_notes_v1.sql'), 'utf8');
+  const verSql = fs.readFileSync(path.join(root, 'supabase/operator/20261127090000_flowme_tu_record_notes_v1_verify.sql'), 'utf8');
+
+  // Scan ALL pre-20261127090000 migrations in chronological order (including 20261126160000)
+  const priorFiles = fs.readdirSync(migDir).filter(f => f.endsWith('.sql') && f < '20261127090000').sort();
+  const prodLatest = new Map<string, { file: string; startLine: number; endLine: number; body: string; hash: string }>();
+  for (const file of priorFiles) {
+    const content = fs.readFileSync(path.join(migDir, file), 'utf8');
+    for (const [name, info] of extractFunctionsWithRanges(content)) {
+      prodLatest.set(name, { file, ...info, hash: md5(info.body) });
+    }
+  }
+
+  const migFns = extractFunctionsWithRanges(migSql);
+  const rbFns = extractFunctionsWithRanges(rbSql);
+
+  const replaced = [
+    'tu_operation_before_flow_v1',
+    'tu_progress_stage2',
+    'tu_move_effect_internal_v1',
+    'tu_dispatch_stage3',
+  ];
+
+  // Verify SQL registry keys & limits match RECORD_KEYS
+  const recValFn = migFns.get('tu_record_values_valid_v1')?.body;
+  assert.ok(recValFn, 'tu_record_values_valid_v1 defined');
+  const sqlKeys = [...recValFn.matchAll(/\('([a-z_]+)',\s*'text',\s*(\d+),\s*(\d+),\s*(true|false)\)/g)]
+    .map(m => [m[1], Number(m[2]), Number(m[3]), m[4] === 'true']);
+  assert.deepEqual(
+    sqlKeys,
+    Object.entries(RECORD_KEYS).map(([k, s]) => [k, s.min, s.max, s.singleLine !== false]),
+    'SQL tu_record_values_valid_v1 registry matches TS RECORD_KEYS exactly',
+  );
+
+  // Security & safety assertions: NO ALTER TABLE, NO DROP COLUMN, NO data DELETE/UPDATE on rollback, revoke all on helper
+  const stripSqlComments = (sql: string) => sql.replace(/--[^\n]*/g, '');
+  assert.doesNotMatch(stripSqlComments(migSql), /\balter\s+table\b/i, 'migration adds NO new columns (uses ext.rec_values)');
+  assert.match(migSql, /revoke all on function flowme_private\.tu_record_values_valid_v1\(jsonb\) from public, anon, authenticated, service_role;/i);
+  assert.doesNotMatch(stripSqlComments(rbSql), /\bdrop\s+column\b/i, 'rollback must NEVER drop any column');
+  assert.doesNotMatch(stripSqlComments(rbSql), /\bdelete\s+from\b/i, 'rollback must NEVER delete user data');
+  assert.doesNotMatch(stripSqlComments(rbSql), /\btruncate\b/i, 'rollback must NEVER truncate user data');
+  const rbDrops = [...rbSql.matchAll(/drop\s+function\s+if\s+exists\s+flowme_private\.([a-z0-9_]+)\s*\([^)]*\)\s*;/gi)].map(m => m[1]);
+  assert.deepEqual(rbDrops, ['tu_record_values_valid_v1'], 'rollback drops ONLY tu_record_values_valid_v1');
+
+  // Verify EVERY replaced function's rollback body matches the exact production body byte-for-byte (CR-stripped)
+  const summary: Record<string, { file: string; lines: string; prod: string; next: string; rb: string }> = {};
+  for (const name of replaced) {
+    const prod = prodLatest.get(name);
+    assert.ok(prod, 'missing production definition before 20261127090000: ' + name);
+    assert.ok(migFns.has(name), 'missing in 20261127090000: ' + name);
+    assert.ok(rbFns.has(name), 'missing in rollback: ' + name);
+    const oldHash = prod.hash;
+    const newHash = md5(migFns.get(name)!.body);
+    const rbHash = md5(rbFns.get(name)!.body);
+    summary[name] = { file: prod.file, lines: `L${prod.startLine}-L${prod.endLine}`, prod: oldHash, next: newHash, rb: rbHash };
+    assert.equal(rbHash, oldHash, `rollback body must match exact production body for ${name}`);
+    assert.notEqual(oldHash, newHash, `migration actually changes ${name}`);
+  }
+
+  const missing: string[] = [];
+  for (const name of replaced) {
+    const { prod: oldHash, next: newHash } = summary[name];
+    for (const h of [oldHash, newHash]) {
+      if (!migSql.includes(h)) missing.push(`mig:${name}:${h}`);
+      if (!rbSql.includes(h)) missing.push(`rb:${name}:${h}`);
+    }
+    if (!verSql.includes(oldHash) || !verSql.includes(newHash)) missing.push(`ver:${name}`);
+  }
+  assert.deepEqual(missing, [], 'MD5_SUMMARY=' + JSON.stringify(summary));
+});

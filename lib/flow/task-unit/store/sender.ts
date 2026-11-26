@@ -10,7 +10,7 @@ export type TuTransport = (request:TuRequest)=>Promise<unknown>;
 type Port = {read:()=>Promise<Snapshot>; write:(kind:WriteKind,edit:(s:Snapshot)=>void)=>Promise<Snapshot>;
   lead:(work:()=>Promise<void>)=>Promise<void>; online:()=>boolean; now:()=>number;
   wait:(ms:number)=>Promise<void>; transport:TuTransport; network:(state:'ready'|'offline'|'auth')=>void;
-  writeExtras?:boolean};
+  writeExtras?:boolean; writeNotes?:boolean};
 const EMPTY:TuRows={tasks:[],folders:[],dayRecords:[]};
 class TerminalReply extends Error {}
 class AuthenticationRequired extends Error {}
@@ -220,7 +220,7 @@ export class Sender {
     // the line journal and does not block previously committed commands.
     while(!this.closed && this.p.online() && (state.outbox.size || state.meta.batch)) {
       const previous=state.meta.batch;
-      const assigned=await this.p.write('meta',s=>{if(s.meta.state==='moved'&&!s.meta.stop)nextBatch(s,this.p.now(),this.p.writeExtras);});
+      const assigned=await this.p.write('meta',s=>{if(s.meta.state==='moved'&&!s.meta.stop)nextBatch(s,this.p.now(),this.p.writeExtras,this.p.writeNotes);});
       if(assigned.meta.state!=='moved' || assigned.meta.stop)return;
       const batch=assigned.meta.batch;
       if(!batch)break;

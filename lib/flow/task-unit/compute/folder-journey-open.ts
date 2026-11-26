@@ -6,6 +6,12 @@ import {
   seoulDate,
   seoulToday,
 } from './folder-journey';
+import {
+  buildRepeatProgressTimeline,
+  buildTaskProgressTimeline,
+  repeatLineageIds,
+  type ProgressTimelineEntry,
+} from './progress-notes';
 import { slashDay } from './today-d4';
 import { isLate, todayPeriodLabel, type PeriodUnit } from './workspace';
 import { normalizedFolderTitle } from '../model/folders';
@@ -118,7 +124,21 @@ export type HistoryChangeItem = {
   movedTo?: string | null;
 };
 
+export type HistoryProgressEntry = {
+  kind: 'progress';
+  id: string;
+  itemKind: 'task' | 'repeat';
+  title: string;
+  date: string;
+  dateLabel: string;
+  statusLabel: string;
+  countLabel: string;
+  entries: ProgressTimelineEntry[];
+  target: HistoryDoneTarget;
+};
+
 export type HistoryEntry =
+  | HistoryProgressEntry
   | {
       kind: 'done';
       date: string;
@@ -140,8 +160,9 @@ export type HistoryEntry =
     };
 
 /**
- * 지금까지 한 것: done-focused timeline with per-day collapsed change bundles (더함 · 미룸 · 뺌).
- * Ordered newest date first; on the same date, the done row comes before the changes bundle.
+ * 지금까지 한 것: per-task/repeat grouped progress cards (for tasks/repeats with progress values or notes),
+ * plain check done rows, and per-day collapsed change bundles (더함 · 미룸 · 뺌).
+ * Ordered newest date first; on the same date, progress cards -> done row -> changes bundle.
  */
 export function folderHistory(input: {
   folderId: string;
@@ -152,11 +173,20 @@ export function folderHistory(input: {
   today?: string | Date | number;
 }): HistoryEntry[] {
   const { folderId, tasks } = input;
-  const repeats = (input.repeats ?? []).filter(r => r.folder_id === folderId);
+  const today = input.today !== undefined ? seoulToday(input.today) : undefined;
+  const allRepeats = input.repeats ?? [];
+  const repeats = allRepeats.filter(r => r.folder_id === folderId);
   const repeatById = new Map(repeats.map(r => [r.id, r]));
   const folderTaskList = tasks.filter(t => !t.parent_id && t.folder_id === folderId);
   const taskById = new Map(folderTaskList.map(t => [t.id, t]));
+  const recordsByTask = new Map<string, TuDayRecord[]>();
+  for (const rec of input.dayRecords ?? []) {
+    if (!taskById.has(rec.task_id)) continue;
+    const list = recordsByTask.get(rec.task_id);
+    if (list) list.push(rec); else recordsByTask.set(rec.task_id, [rec]);
+  }
 
+  const progressByDay = new Map<string, HistoryProgressEntry[]>();
   const doneByDay = new Map<string, HistoryDoneItem[]>();
   const changesByDay = new Map<string, { added: number; moved: number; removed: number; items: HistoryChangeItem[] }>();
   const ensureChange = (day: string) => {
@@ -166,6 +196,10 @@ export function folderHistory(input: {
       changesByDay.set(day, bucket);
     }
     return bucket;
+  };
+  const pushProgress = (day: string, entry: HistoryProgressEntry) => {
+    const list = progressByDay.get(day);
+    if (list) list.push(entry); else progressByDay.set(day, [entry]);
   };
   const pushDone = (day: string, item: HistoryDoneItem) => {
     const list = doneByDay.get(day);
@@ -187,7 +221,29 @@ export function folderHistory(input: {
       }
       continue;
     }
-    if (t.status === 'done' && isTuDate(t.done_on)) {
+    const tRecs = recordsByTask.get(t.id) ?? [];
+    const timeline = t.status !== 'skipped' ? buildTaskProgressTimeline(t, tRecs, today) : [];
+    if (timeline.length > 0) {
+      const latestDay = t.status === 'done' && isTuDate(t.done_on) && t.done_on > timeline[0].day
+        ? t.done_on
+        : timeline[0].day;
+      const isPart = t.status === 'done' && timeline[0].part;
+      const statusLabel = t.status === 'done'
+        ? (isPart ? `여기까지 · ${timeline[0].valueLabel}` : `끝냄 · ${timeline[0].valueLabel}`)
+        : `진행 중 · ${timeline[0].valueLabel}`;
+      pushProgress(latestDay, {
+        kind: 'progress',
+        id: `task:${t.id}`,
+        itemKind: 'task',
+        title: t.title,
+        date: latestDay,
+        dateLabel: slashDay(latestDay),
+        statusLabel,
+        countLabel: `기록 ${timeline.length}건`,
+        entries: timeline,
+        target: { kind: 'task', id: t.id },
+      });
+    } else if (t.status === 'done' && isTuDate(t.done_on)) {
       pushDone(t.done_on, { id: t.id, title: t.title, kind: 'task' });
     } else if (t.status === 'skipped') {
       const skipDay = isTuDate(t.done_on) ? t.done_on : seoulDate(t.updated_at);
@@ -205,13 +261,46 @@ export function folderHistory(input: {
     }
   }
 
+  // Group folder repeats by split lineage so split series appear as one progress card
+  const seenRepeatIds = new Set<string>();
+  const progressRepeatIds = new Set<string>();
+  const orderedRepeats = [...repeats].sort((a, b) =>
+    Number(Boolean(a.deleted_at)) - Number(Boolean(b.deleted_at)) ||
+    b.start_date.localeCompare(a.start_date) ||
+    b.id.localeCompare(a.id),
+  );
+  for (const rep of orderedRepeats) {
+    if (seenRepeatIds.has(rep.id)) continue;
+    const lineage = repeatLineageIds(rep, allRepeats);
+    for (const lid of lineage) seenRepeatIds.add(lid);
+    const timeline = buildRepeatProgressTimeline(rep, allRepeats, input.occurrences ?? [], today);
+    if (timeline.length > 0) {
+      for (const lid of lineage) progressRepeatIds.add(lid);
+      const latestDay = timeline[0].day;
+      pushProgress(latestDay, {
+        kind: 'progress',
+        id: `repeat:${rep.id}`,
+        itemKind: 'repeat',
+        title: rep.title,
+        date: latestDay,
+        dateLabel: slashDay(latestDay),
+        statusLabel: `반복 · 최근 ${timeline[0].valueLabel}`,
+        countLabel: `기록 ${timeline.length}건`,
+        entries: timeline,
+        target: { kind: 'repeat', repeatId: rep.id, day: latestDay },
+      });
+    }
+  }
+
   for (const o of input.occurrences ?? []) {
     if (o.deleted_at || !isTuDate(o.day)) continue;
     const rep = repeatById.get(o.repeat_id);
     if (!rep) continue;
     const title = o.title_snapshot || rep.title;
     if (o.status === 'done') {
-      pushDone(o.day, { id: `${o.repeat_id}|${o.day}`, title, kind: 'repeat', repeatId: o.repeat_id, day: o.day });
+      if (!progressRepeatIds.has(o.repeat_id)) {
+        pushDone(o.day, { id: `${o.repeat_id}|${o.day}`, title, kind: 'repeat', repeatId: o.repeat_id, day: o.day });
+      }
     } else if (o.status === 'skipped') {
       const b = ensureChange(o.day);
       b.removed++;
@@ -228,10 +317,14 @@ export function folderHistory(input: {
     b.items.push({ id: `${rec.task_id}|${rec.day}`, kind: 'moved', title: t.title, movedTo: rec.moved_to });
   }
 
-  const allDays = [...new Set([...doneByDay.keys(), ...changesByDay.keys()])].sort((a, b) => b.localeCompare(a));
+  const allDays = [...new Set([...progressByDay.keys(), ...doneByDay.keys(), ...changesByDay.keys()])].sort((a, b) => b.localeCompare(a));
   const out: HistoryEntry[] = [];
   for (const date of allDays) {
     const dateLabel = slashDay(date);
+    const progressItems = progressByDay.get(date);
+    if (progressItems && progressItems.length > 0) {
+      out.push(...progressItems);
+    }
     const doneItems = doneByDay.get(date);
     if (doneItems && doneItems.length > 0) {
       out.push({

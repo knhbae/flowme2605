@@ -11,6 +11,9 @@ import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore
 import { checkCommand } from '../../../../lib/flow/task-unit/actions/commands';
 import { isTuDate, weekday } from '../../../../lib/flow/task-unit/compute/dates';
 import {
+  buildRepeatProgressTimeline, buildTaskProgressTimeline, DETAIL_TIMELINE_PC_LIMIT, DETAIL_TIMELINE_PHONE_LIMIT,
+} from '../../../../lib/flow/task-unit/compute/progress-notes';
+import {
   amountText, endedPart, ringResult, type Goal, type RecordMode, type RecordPeriod, type RecordView,
 } from '../../../../lib/flow/task-unit/compute/record-kind';
 import { buildUncheckTaskOp, whenLockedInDetail } from '../../../../lib/flow/task-unit/compute/task-detail';
@@ -216,6 +219,8 @@ function ExtraRow({
 
 export type NormalDetailProps = {
   kind?: 'task'; store: TuStore; id: string; today: string; backLabel: string; pane?: boolean;
+  /** Optional test override for PROGRESS_NOTES_WRITE (defaults to PROGRESS_NOTES_WRITE). */
+  progressNotesWrite?: boolean;
 };
 
 export type RepeatDetailUnifiedProps = {
@@ -224,6 +229,8 @@ export type RepeatDetailUnifiedProps = {
   onRetarget?: (next: RepeatDetailTarget) => void;
   /** Optional test override for REPEAT_EXTRAS_WRITE (defaults to REPEAT_EXTRAS_WRITE). */
   repeatExtrasWrite?: boolean;
+  /** Optional test override for PROGRESS_NOTES_WRITE (defaults to PROGRESS_NOTES_WRITE). */
+  progressNotesWrite?: boolean;
 };
 
 export type TaskDetailProps = NormalDetailProps | RepeatDetailUnifiedProps;
@@ -323,6 +330,7 @@ export function TaskDetail(props: TaskDetailProps) {
   const [repeatDraft, setRepeatDraft] = useState<TuRepeatDraft | null>(null);
   const [editingExtra, setEditingExtra] = useState<string | null>(null);
   const [recordSheetOpen, setRecordSheetOpen] = useState(false);
+  const [expandedTimelineKey, setExpandedTimelineKey] = useState<string | null>(null);
   const [taskGoalDraftMode, setTaskGoalDraftMode] = useState<RecordMode | null>(null);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
@@ -961,6 +969,14 @@ export function TaskDetail(props: TaskDetailProps) {
   const todayRecordMuted = activeRecordView.mode === 'check' && !(isRepeat && occurrence && occurrence.percent > 0 && occurrence.percent < 100);
   const repeatWhenSummary = `${dayLabel(start)}${repeatUnit(rule) === 'day' && time ? ' ' + time : ''}`;
   const scopeBadge = isRepeat ? <span className={v4.dscope} data-v4-occ-scope="">이번 회차</span> : null;
+  const timeline = isRepeat
+    ? buildRepeatProgressTimeline(series!, repeats, occurrences, today)
+    : buildTaskProgressTimeline(taskRow!, dayRecords, today);
+  const timelineKey = isRepeat ? `repeat:${series!.id}` : `task:${taskId}`;
+  const timelineLimit = pane ? DETAIL_TIMELINE_PC_LIMIT : DETAIL_TIMELINE_PHONE_LIMIT;
+  const timelineExpanded = expandedTimelineKey === timelineKey;
+  const shownTimeline = timelineExpanded ? timeline : timeline.slice(0, timelineLimit);
+  const hiddenTimelineCount = Math.max(0, timeline.length - timelineLimit);
 
   // ---------- Unified Body (exact same 6-group order for both normal and repeat) ----------
   const body = (
@@ -996,6 +1012,35 @@ export function TaskDetail(props: TaskDetailProps) {
               disabled={isRepeat ? occDisabled : store.readOnly} onClick={() => setRecordSheetOpen(true)}>기록 바꾸기</button>
           )}
         </div>
+
+        {timeline.length > 0 && (
+          <div className={v4.ptlWrap} data-v4-progress-timeline="">
+            <div className={v4.ptlHead}>
+              <span>진행 기록</span>
+              <small>최근 {timeline.length}건</small>
+            </div>
+            <div className={v4.ptl}>
+              {shownTimeline.map(entry => (
+                <div key={entry.day} className={v4.prow} data-v4-timeline-day={entry.day}>
+                  <span className={v4.pday}>{entry.dayLabel}</span>
+                  <span className={v4.pval + (entry.part ? ' ' + v4.pvalPart : '')}>{entry.valueLabel}</span>
+                  {entry.note && <span className={v4.pnote}>{entry.note}</span>}
+                </div>
+              ))}
+            </div>
+            {hiddenTimelineCount > 0 && (
+              <button
+                type="button"
+                className={v4.pmore}
+                data-v4-timeline-more=""
+                aria-expanded={timelineExpanded}
+                onClick={() => setExpandedTimelineKey(timelineExpanded ? null : timelineKey)}
+              >
+                {timelineExpanded ? '접기 ▴' : `이전 기록 ${hiddenTimelineCount}건 더 보기 ▾`}
+              </button>
+            )}
+          </div>
+        )}
       </div>
 
       {/* 2. 제목, 목표 / 기록 종류 (on repeat: forward-scoped) */}
@@ -1540,9 +1585,10 @@ export function TaskDetail(props: TaskDetailProps) {
       {recordSheetOpen && (
         isRepeat ? (
           <OccurrenceRecordSheet store={store} repeat={occOwner!} day={effectiveDay} occurrence={occurrence} unit={occUnit} today={today}
+            progressNotesWrite={props.progressNotesWrite}
             close={() => setRecordSheetOpen(false)} />
         ) : (
-          <RecordSheetFor store={store} id={taskId} close={() => setRecordSheetOpen(false)} />
+          <RecordSheetFor store={store} id={taskId} progressNotesWrite={props.progressNotesWrite} close={() => setRecordSheetOpen(false)} />
         )
       )}
     </section>

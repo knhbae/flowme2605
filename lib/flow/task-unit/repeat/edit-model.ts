@@ -6,6 +6,7 @@ import { clipTuText, TU_MEMO_LIMIT, TU_TITLE_LIMIT } from '../model/limits';
 import type { TuOp } from '../model/ops';
 import type { OccPatch, TuOccurrence, TuRepeat, TuRepeatDraft } from '../model/stage3';
 import type { TuHeldCommand, TuStore } from '../model/store-port';
+import { PROGRESS_NOTES_WRITE } from '../model/record-extra';
 import { REPEAT_EXTRAS_WRITE } from '../model/task-extra';
 import { markPreviewRepeatSplit, unmarkPreviewRepeatSplit } from '../store/memory-store';
 import { getDraft, remainingEnd, validateRepeatDraft } from './commands';
@@ -180,10 +181,14 @@ export function buildOccurrenceEditOp(
   occurrence?: TuOccurrence,
   expectedBase?: number,
   writeExtras = REPEAT_EXTRAS_WRITE,
+  writeNotes = PROGRESS_NOTES_WRITE,
 ): Extract<TuOp, { kind: 'occ.put' }> {
-  const gatedPatch: OccPatch = writeExtras || !Object.hasOwn(patch, 'own_values')
+  let gatedPatch: OccPatch = writeExtras || !Object.hasOwn(patch, 'own_values')
     ? patch
     : (({ own_values: _omit, ...rest }) => rest)(patch);
+  if (!writeNotes && Object.hasOwn(gatedPatch, 'rec_values')) {
+    gatedPatch = (({ rec_values: _omit, ...rest }) => rest)(gatedPatch);
+  }
   if (
     gatedPatch.title_snapshot !== undefined &&
     (!gatedPatch.title_snapshot.trim() || /[\r\n]/.test(gatedPatch.title_snapshot) || clipTuText(gatedPatch.title_snapshot, TU_TITLE_LIMIT) !== gatedPatch.title_snapshot)

@@ -13,8 +13,10 @@ import {
   folderNextItems,
   historyDoneTarget,
   type HistoryDoneItem,
+  type HistoryDoneTarget,
   type OpenNextItem,
 } from '../../../../lib/flow/task-unit/compute/folder-journey-open';
+import { FOLDER_HISTORY_ENTRY_LIMIT } from '../../../../lib/flow/task-unit/compute/progress-notes';
 import { doneText, slashDay } from '../../../../lib/flow/task-unit/compute/today-d4';
 import type { FlowImport, OwnedFlow } from '../../../../lib/flow/task-unit/flow/api';
 import { newOpId, newTaskId } from '../../../../lib/flow/task-unit/model/ids';
@@ -128,6 +130,7 @@ export function FolderJourneyDetail({
   const [finishOpen, setFinishOpen] = useState(false);
   const [reuseOpen, setReuseOpen] = useState(false);
   const [openDoneDays, setOpenDoneDays] = useState<ReadonlySet<string>>(() => new Set(initialOpenDoneDays ?? []));
+  const [openProgressCards, setOpenProgressCards] = useState<ReadonlySet<string>>(() => new Set());
   const [openChangeDays, setOpenChangeDays] = useState<ReadonlySet<string>>(() => new Set());
   const [busy, setBusy] = useState(false);
 
@@ -261,14 +264,18 @@ export function FolderJourneyDetail({
     });
   };
 
-  function openHistoryItem(item: HistoryDoneItem) {
-    const target = historyDoneTarget(item);
-    if (!target) return;
+  function openHistoryTarget(target: HistoryDoneTarget) {
     if (target.kind === 'repeat') {
       (onOpenRepeat ?? openRepeatDetail)({ repeatId: target.repeatId, day: target.day });
       return;
     }
     (onOpenTask ?? taskActions?.openDetail)?.(target.id);
+  }
+
+  function openHistoryItem(item: HistoryDoneItem) {
+    const target = historyDoneTarget(item);
+    if (!target) return;
+    openHistoryTarget(target);
   }
 
   const memo = typeof folder.ext.memo === 'string' ? folder.ext.memo : '';
@@ -438,6 +445,54 @@ export function FolderJourneyDetail({
       ) : (
         <div className={s.tl} data-journey-history="">
           {history.map(entry => {
+            if (entry.kind === 'progress') {
+              const expanded = openProgressCards.has(entry.id);
+              const shown = expanded ? entry.entries : entry.entries.slice(0, FOLDER_HISTORY_ENTRY_LIMIT);
+              const hiddenCount = Math.max(0, entry.entries.length - FOLDER_HISTORY_ENTRY_LIMIT);
+              return (
+                <div
+                  key={'prog:' + entry.id}
+                  className={s.pcard}
+                  data-journey-progress={entry.id}
+                  data-journey-progress-kind={entry.itemKind}
+                >
+                  <button
+                    type="button"
+                    className={s.pcardHead}
+                    data-journey-progress-open={entry.id}
+                    onClick={() => openHistoryTarget(entry.target)}
+                  >
+                    <b>{entry.title}</b>
+                    <em>{entry.dateLabel}</em>
+                    <span className={s.evItemChev} aria-hidden="true">›</span>
+                  </button>
+                  <div className={s.pcardMeta}>
+                    <span>{entry.statusLabel}</span>
+                    <small>{entry.countLabel}</small>
+                  </div>
+                  <div className={s.pcardList}>
+                    {shown.map(row => (
+                      <div key={row.day} className={s.pcardRow} data-journey-progress-day={row.day}>
+                        <span className={s.pcardDay}>{row.dayLabel}</span>
+                        <span className={s.pcardVal + (row.part ? ' ' + s.pcardValPart : '')}>{row.valueLabel}</span>
+                        {row.note && <span className={s.pcardNote}>{row.note}</span>}
+                      </div>
+                    ))}
+                  </div>
+                  {hiddenCount > 0 && (
+                    <button
+                      type="button"
+                      className={s.pcardMore}
+                      data-journey-progress-more={entry.id}
+                      aria-expanded={expanded}
+                      onClick={() => toggleSet(setOpenProgressCards, entry.id)}
+                    >
+                      {expanded ? '접기 ▴' : `이전 ${hiddenCount}건 더 보기 ▾`}
+                    </button>
+                  )}
+                </div>
+              );
+            }
             if (entry.kind === 'done') {
               const expanded = openDoneDays.has(entry.date);
               if (entry.items.length === 1) {

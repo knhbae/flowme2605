@@ -1,0 +1,294 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import test from 'node:test';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import type { RecordView } from '../../../../lib/flow/task-unit/compute/record-kind';
+import { newOpId, newRepeatId, newTaskId } from '../../../../lib/flow/task-unit/model/ids';
+import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
+import { PROGRESS_NOTES_WRITE } from '../../../../lib/flow/task-unit/model/record-extra';
+import type { TuOccurrence, TuRepeat } from '../../../../lib/flow/task-unit/model/stage3';
+import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
+import type { TuDayRecord, TuFolder, TuTask } from '../../../../lib/flow/task-unit/model/types';
+
+// Node's static React renderer has no browser stylesheet loader.
+const req = createRequire(__filename);
+req.extensions['.css'] = m => { m.exports = {}; };
+Object.assign(globalThis, { React });
+
+const { RecordSheet } = req('./record/RecordParts') as typeof import('./record/RecordParts');
+const { TaskDetail } = req('./TaskDetail') as typeof import('./TaskDetail');
+const { FolderJourneyDetail } = req('../folders/FolderJourneyDetail') as typeof import('../folders/FolderJourneyDetail');
+const { drainStagedDetailOps, readStagedDetailOps, stageDetailOp, subscribePageHideFlush } = req('./detail-autosave') as typeof import('./detail-autosave');
+
+const TODAY = '2026-11-26';
+const CLOCK = Date.parse('2026-11-26T10:00:00Z');
+const FOLDER_ID = 'folder-00000000-0000-4000-8000-000000000077';
+
+const mkFolder = (): TuFolder => ({
+  id: FOLDER_ID, parent_id: null, title: '프로젝트 A', sort_key: 'J', color: null, icon: null,
+  end_date: null, pinned: false, closed_on: null, source: null, seq: 1,
+  created_at: '2026-11-01T00:00:00Z', updated_at: '2026-11-01T00:00:00Z',
+  deleted_at: null, delete_batch: null, ext: {}, groups: {},
+});
+
+const mkTask = (id: string, title: string, over: Partial<TuTask> = {}): TuTask => ({
+  id, parent_id: null, folder_id: FOLDER_ID, title, sort_key: id, groups: {}, ext: {}, delete_batch: null,
+  do_unit: 'day', do_date: TODAY, do_time: null, memo: null, status: 'open', percent: 60,
+  done_on: null, due_date: null, wait_since: null, first_date: null, postpone_count: 0,
+  moved_by_hand: false, notify_off: false, repeat_from: null, origin: null,
+  own_values: { goal: { target: 100, unit: '%' } }, seq: 3,
+  created_at: '2026-11-01T00:00:00Z', updated_at: '2026-11-26T00:00:00Z', deleted_at: null,
+  ...over,
+});
+
+const mkRec = (task_id: string, day: string, percent: number, note?: string, over: Partial<TuDayRecord> = {}): TuDayRecord => ({
+  task_id, day, percent, amount: null, started_at: null, done_kind: null, moved_to: null,
+  moved_unit: null, late_days: null, memo: null, do_time: null, done_subtask_ids: null, source: 'user',
+  ext: note ? { rec_values: { note } } : {}, at_ms: CLOCK, device_id: 'dev-ui-1', deleted_at: null, seq: 2,
+  created_at: day + 'T00:00:00Z', updated_at: day + 'T00:00:00Z',
+  ...over,
+});
+
+const mkRepeat = (over: Partial<TuRepeat> = {}): TuRepeat => ({
+  id: newRepeatId(), title: '영어 회화', memo: '반복 템플릿 안내 메모', folder_id: FOLDER_ID,
+  time: null, checklist: [], rule: { freq: 'daily' }, start_date: '2026-11-01', ends: { kind: 'none' },
+  notify_off: false, stopped_on: null, prev_repeat_id: null, goal: { target: 30, unit: '분' },
+  seq: 5, created_at: '2026-11-01T00:00:00Z', updated_at: '2026-11-26T00:00:00Z',
+  deleted_at: null, delete_batch: null, origin: null, ext: {}, groups: {},
+  ...over,
+});
+
+const mkOcc = (repeat: TuRepeat, day: string, amount: number, note?: string, over: Partial<TuOccurrence> = {}): TuOccurrence => ({
+  repeat_id: repeat.id, day, status: amount >= 30 ? 'done' : 'open',
+  percent: Math.min(100, Math.floor((amount * 100) / 30)), amount, time: null,
+  done_on: amount >= 30 ? day : null, title_snapshot: repeat.title, done_item_ids: [],
+  detached_task_id: null, memo: repeat.memo, ext: note ? { rec_values: { note } } : {},
+  at_ms: CLOCK, device_id: 'dev-ui-1', seq: 6,
+  created_at: day + 'T09:00:00Z', updated_at: day + 'T09:00:00Z', deleted_at: null,
+  ...over,
+});
+
+function makeMockStore(params: {
+  tasks?: TuTask[];
+  records?: TuDayRecord[];
+  folders?: TuFolder[];
+  repeats?: TuRepeat[];
+  occurrences?: TuOccurrence[];
+  onCommit?: (ops: TuOp[]) => void;
+}): TuStore {
+  const tasks = params.tasks ?? [];
+  const records = params.records ?? [];
+  const folders = params.folders ?? [mkFolder()];
+  const repeats = params.repeats ?? [];
+  const occurrences = params.occurrences ?? [];
+  return {
+    deviceId: 'dev-ui-1',
+    readOnly: false,
+    getTask: id => tasks.find(t => t.id === id),
+    getTasks: () => tasks,
+    getFolders: () => folders,
+    getDayRecords: id => records.filter(r => r.task_id === id),
+    getConflicts: () => [],
+    getRepeats: () => repeats,
+    getOccurrences: () => occurrences,
+    getDayMemos: () => [],
+    getSettings: () => ({}),
+    subscribe: () => () => {},
+    subscribeTask: () => () => {},
+    commitOps: async ops => { params.onCommit?.(ops); },
+  } as unknown as TuStore;
+}
+
+test('1. RecordSheet: one-line note input hidden when PROGRESS_NOTES_WRITE is false, shown for ALL record kinds when true', () => {
+  assert.equal(PROGRESS_NOTES_WRITE, false);
+  const views: [string, RecordView][] = [
+    ['progress %', { mode: 'pct', goal: null, amount: 40, period: 'task', done: false }],
+    ['time goal', { mode: 'goal', goal: { target: 60, unit: '분' }, amount: 20, period: 'task', done: false }],
+    ['count goal', { mode: 'goal', goal: { target: 8, unit: '잔' }, amount: 3, period: 'day', done: false }],
+    ['amount goal', { mode: 'goal', goal: { target: 100, unit: '쪽' }, amount: 35, period: 'task', done: false }],
+  ];
+
+  for (const [label, view] of views) {
+    const htmlOff = renderToStaticMarkup(React.createElement(RecordSheet, {
+      view, title: label, onSave: () => {}, onClose: () => {},
+    }));
+    assert.doesNotMatch(htmlOff, /data-record-note-field/, `${label}: gate OFF hides note field`);
+    assert.doesNotMatch(htmlOff, /오늘 한 것/, `${label}: gate OFF hides label`);
+
+    const htmlOn = renderToStaticMarkup(React.createElement(RecordSheet, {
+      view, title: label, onSave: () => {}, onClose: () => {}, writeNotes: true, initialNote: '초안 완료',
+    }));
+    assert.match(htmlOn, /data-record-note-field/, `${label}: gate ON shows note field`);
+    assert.match(htmlOn, /data-record-note-input/, `${label}: gate ON shows one-line input`);
+    assert.match(htmlOn, /오늘 한 것/, `${label}: gate ON shows Korean label`);
+    assert.match(htmlOn, /\(선택\)/, `${label}: gate ON shows optional tag`);
+    assert.match(htmlOn, /5\/300자/, `${label}: gate ON shows code-point counter`);
+    assert.match(htmlOn, /value="초안 완료"/, `${label}: gate ON hydrates initialNote`);
+  }
+});
+
+test('2. TaskDetail (normal & repeat): timeline directly under 오늘 진행 기록, 3 on phone / 5 on PC, works read-only even with gate off', () => {
+  const tid = newTaskId();
+  const task = mkTask(tid, '논문 쓰기');
+  const recs = [
+    mkRec(tid, '2026-11-26', 80, '결론 초안 작성'),
+    mkRec(tid, '2026-11-25', 65, '실험 표 정리'),
+    mkRec(tid, '2026-11-24', 50, '본론 2절 완료'),
+    mkRec(tid, '2026-11-23', 35, '본론 1절 완료'),
+    mkRec(tid, '2026-11-22', 20, '서론 작성'),
+    mkRec(tid, '2026-11-21', 10, '개요 잡기'),
+  ];
+  const store = makeMockStore({ tasks: [task], records: recs });
+
+  // Phone (!pane): shows 3 entries + "이전 기록 3건 더 보기 ▾"
+  const phoneHtml = renderToStaticMarkup(React.createElement(TaskDetail, {
+    store, id: tid, today: TODAY, backLabel: '오늘', pane: false,
+  }));
+  assert.match(phoneHtml, /data-v4-progress-timeline/);
+  assert.equal((phoneHtml.match(/data-v4-timeline-day=/g) ?? []).length, 3, 'phone shows last 3 entries');
+  assert.match(phoneHtml, /결론 초안 작성/);
+  assert.match(phoneHtml, /본론 2절 완료/);
+  assert.doesNotMatch(phoneHtml, /본론 1절 완료/);
+  assert.match(phoneHtml, /이전 기록 3건 더 보기 ▾/);
+  // Timeline comes directly after 오늘 진행 기록 and before 제목
+  assert.ok(phoneHtml.indexOf('data-v4-detail-row="record"') < phoneHtml.indexOf('data-v4-progress-timeline'));
+  assert.ok(phoneHtml.indexOf('data-v4-progress-timeline') < phoneHtml.indexOf('data-v4-detail-row="title"'));
+
+  // PC (pane=true): shows 5 entries + "이전 기록 1건 더 보기 ▾"
+  const pcHtml = renderToStaticMarkup(React.createElement(TaskDetail, {
+    store, id: tid, today: TODAY, backLabel: '오늘', pane: true,
+  }));
+  assert.equal((pcHtml.match(/data-v4-timeline-day=/g) ?? []).length, 5, 'PC shows last 5 entries');
+  assert.match(pcHtml, /서론 작성/);
+  assert.doesNotMatch(pcHtml, /개요 잡기/);
+  assert.match(pcHtml, /이전 기록 1건 더 보기 ▾/);
+
+  // Plain check task with 0 progress records: NO timeline rendered
+  const checkId = newTaskId();
+  const checkTask = mkTask(checkId, '장보기', { own_values: null, percent: 0, status: 'open' });
+  const checkStore = makeMockStore({ tasks: [checkTask] });
+  const checkHtml = renderToStaticMarkup(React.createElement(TaskDetail, {
+    store: checkStore, id: checkId, today: TODAY, backLabel: '오늘',
+  }));
+  assert.doesNotMatch(checkHtml, /data-v4-progress-timeline/, 'plain check hides timeline');
+
+  // Repeat detail: shows timeline, 3 phone / 5 PC, and NEVER uses repeat.memo as progress note
+  const rep = mkRepeat();
+  const occs = [
+    mkOcc(rep, '2026-11-26', 30, '쉐도잉 30분'),
+    mkOcc(rep, '2026-11-25', 20), // has repeat.memo but NO ext.rec_values.note
+    mkOcc(rep, '2026-11-24', 15, '단어 복습'),
+    mkOcc(rep, '2026-11-23', 10, '듣기 연습'),
+  ];
+  const repStore = makeMockStore({ repeats: [rep], occurrences: occs });
+  const repPhoneHtml = renderToStaticMarkup(React.createElement(TaskDetail, {
+    kind: 'repeat', store: repStore, repeatId: rep.id, day: TODAY, today: TODAY, close: () => {}, pane: false,
+  }));
+  assert.match(repPhoneHtml, /data-v4-progress-timeline/);
+  assert.equal((repPhoneHtml.match(/data-v4-timeline-day=/g) ?? []).length, 3, 'repeat phone shows 3 entries');
+  assert.match(repPhoneHtml, /쉐도잉 30분/);
+  assert.match(repPhoneHtml, /이전 기록 1건 더 보기 ▾/);
+  // Timeline section itself must NOT contain the repeat template memo
+  const tlSlice = repPhoneHtml.slice(repPhoneHtml.indexOf('data-v4-progress-timeline'), repPhoneHtml.indexOf('data-v4-dsec="main"'));
+  assert.doesNotMatch(tlSlice, /반복 템플릿 안내 메모/, 'repeat guidance memo never leaks into progress timeline');
+});
+
+test('3. FolderJourneyDetail: per-task/repeat grouped progress cards (last 2 + 이전 N건 더 보기), plain check 1-line, NO sparkline bar', () => {
+  const folder = mkFolder();
+  const progId = newTaskId();
+  const checkId = newTaskId();
+  const progTask = mkTask(progId, '책 집필', { status: 'open', percent: 60 });
+  const checkTask = mkTask(checkId, '인쇄소 전화', { status: 'done', percent: 100, done_on: TODAY, own_values: null });
+  const recs = [
+    mkRec(progId, '2026-11-26', 60, '3장 초안 완성'),
+    mkRec(progId, '2026-11-24', 40, '2장 탈고'),
+    mkRec(progId, '2026-11-22', 20, '1장 정리'),
+  ];
+  const rep = mkRepeat({ title: '매일 운동' });
+  const occs = [
+    mkOcc(rep, '2026-11-26', 30, '하체 루틴'),
+    mkOcc(rep, '2026-11-25', 25, '유산소'),
+    mkOcc(rep, '2026-11-24', 20, '상체 루틴'),
+  ];
+  const store = makeMockStore({ folders: [folder], tasks: [progTask, checkTask], records: recs, repeats: [rep], occurrences: occs });
+
+  const html = renderToStaticMarkup(React.createElement(FolderJourneyDetail, {
+    folder, store, tasks: [progTask, checkTask], today: TODAY, flows: null,
+    sourceLink: null, authorDeleted: false, openFolder: () => {}, openFullList: () => {},
+    flowSheetOpen: false, setFlowSheetOpen: () => {},
+  }));
+
+  // Grouped cards for both progTask and rep, each showing 2 entries + "이전 1건 더 보기 ▾"
+  assert.match(html, new RegExp(`data-journey-progress="task:${progId}"`));
+  assert.match(html, new RegExp(`data-journey-progress="repeat:${rep.id}"`));
+  assert.equal((html.match(/data-journey-progress-day=/g) ?? []).length, 4, '2 entries per grouped card (2 cards x 2)');
+  assert.equal((html.match(/이전 1건 더 보기 ▾/g) ?? []).length, 2, 'both cards collapse 3rd entry behind 더 보기');
+  assert.match(html, /3장 초안 완성/);
+  assert.match(html, /2장 탈고/);
+  assert.doesNotMatch(html, /1장 정리/);
+  assert.match(html, /하체 루틴/);
+
+  // Plain check task remains a 1-line done entry
+  assert.match(html, /data-journey-history-done="2026-11-26"/);
+  assert.match(html, /인쇄소 전화/);
+
+  // NO sparkline bar per DECISIONS-NOW.md L291 ("추이 막대는 나중에 한다")
+  assert.doesNotMatch(html, /sparkline|data-journey-spark/i, 'sparkline bar is intentionally omitted');
+});
+
+test('4. Staged note op durability & send-time gate on drainStagedDetailOps + IME/pagehide static source guard + non-preview untouched', async () => {
+  const map = new Map<string, string>();
+  const storage = {
+    getItem: (k: string) => map.get(k) ?? null,
+    setItem: (k: string, v: string) => { map.set(k, v); },
+    removeItem: (k: string) => { map.delete(k); },
+  };
+  const committed: TuOp[][] = [];
+  const task = mkTask(newTaskId(), '보고서', { own_values: { goal: { target: 100, unit: '%' } }, percent: 50 });
+  const store = makeMockStore({ tasks: [task], onCommit: ops => committed.push(ops) });
+
+  const stagedRec: TuOp = {
+    id: task.id, opId: newOpId(), at: CLOCK, kind: 'record.put',
+    base: task.seq, day: TODAY, percent: 50, rec_values: { note: 'pagehide 저장' },
+  };
+  const stagedOcc: TuOp = {
+    id: newRepeatId(), opId: newOpId(), at: CLOCK, kind: 'occ.put',
+    base: 0, day: TODAY, value: { rec_values: { note: '반복 pagehide 저장' } },
+  };
+
+  // Gate OFF (default): draining staged note-only ops on reload drops them safely and never commits rec_values
+  stageDetailOp(store, stagedRec, undefined, storage);
+  stageDetailOp(store, stagedOcc, undefined, storage);
+  assert.equal(readStagedDetailOps(store.deviceId, storage).length, 2);
+  const reloadedOff = makeMockStore({ tasks: [task], onCommit: ops => committed.push(ops) });
+  const replayedOff = await drainStagedDetailOps(reloadedOff, storage, false, false);
+  assert.equal(replayedOff, 0);
+  assert.equal(committed.length, 0);
+  assert.equal(readStagedDetailOps(reloadedOff.deviceId, storage).length, 0);
+
+  // Gate ON: draining on reload replays both staged ops cleanly
+  stageDetailOp(store, stagedRec, undefined, storage);
+  stageDetailOp(store, stagedOcc, undefined, storage);
+  const reloadedOn = makeMockStore({ tasks: [task], onCommit: ops => committed.push(ops) });
+  const replayedOn = await drainStagedDetailOps(reloadedOn, storage, false, true);
+  assert.equal(replayedOn, 2);
+  assert.equal(committed.length, 2);
+  assert.equal(JSON.stringify(committed[0][0]).includes('pagehide 저장'), true);
+  assert.equal(JSON.stringify(committed[1][0]).includes('반복 pagehide 저장'), true);
+
+  // Verify IME composition guards & pagehide subscription exist in RecordParts.tsx & RecordSlots.tsx
+  const partsSrc = fs.readFileSync(path.resolve(__dirname, './record/RecordParts.tsx'), 'utf8');
+  assert.match(partsSrc, /onCompositionStart/);
+  assert.match(partsSrc, /onCompositionEnd/);
+  assert.match(partsSrc, /isComposing/);
+  assert.match(partsSrc, /keyCode === 229/);
+  assert.match(partsSrc, /subscribePageHideFlush/);
+
+  const slotsSrc = fs.readFileSync(path.resolve(__dirname, './record/RecordSlots.tsx'), 'utf8');
+  assert.match(slotsSrc, /stageDetailOp/);
+  assert.match(slotsSrc, /clearStagedDetailOp/);
+  assert.equal(typeof subscribePageHideFlush, 'function');
+});

@@ -4,6 +4,7 @@ import { TU_BATCH_TARGET_BYTES, TU_REQUEST_MAX_BYTES } from '../model/limits';
 import type { TuBatch, TuCommand, TuOp, TuOpResult } from '../model/ops';
 import type { TuRepeat } from '../model/stage3';
 import { activeHeldOps } from '../model/store-port';
+import { gateRecordCommandOpsForSend, PROGRESS_NOTES_WRITE } from '../model/record-extra';
 import { gateCommandOpsForSend, REPEAT_EXTRAS_WRITE } from '../model/task-extra';
 import { isTuOp } from '../model/wire';
 import { rowKey, type Held, type Queued, type Snapshot } from './idb';
@@ -163,14 +164,29 @@ export function holdRejected(s:Snapshot, q:Queued, reason:string, now:number) {
   s.held.set(latest.cmdId,latest);
   s.outbox.delete(q.key);
 }
-export function nextBatch(s: Snapshot, now = Date.now(), writeExtras = REPEAT_EXTRAS_WRITE): TuBatch | null {
+function taskForGate(s: Snapshot, id: string) {
+  const stored = s.rows.get(rowKey('task', id));
+  if (!stored || stored.kind !== 'task') return undefined;
+  const row = (stored.local ? stored.local.server ?? stored.value : stored.value) as { percent: number; own_values: unknown } | null;
+  return row ?? undefined;
+}
+function gateOpsForSend(s: Snapshot, ops: readonly TuOp[], writeExtras: boolean, writeNotes: boolean): TuOp[] {
+  const afterExtras = writeExtras ? [...ops] : gateCommandOpsForSend(ops, false);
+  return writeNotes ? afterExtras : gateRecordCommandOpsForSend(afterExtras, false, id => taskForGate(s, id));
+}
+export function nextBatch(
+  s: Snapshot,
+  now = Date.now(),
+  writeExtras = REPEAT_EXTRAS_WRITE,
+  writeNotes = PROGRESS_NOTES_WRITE,
+): TuBatch | null {
   if (s.meta.batch) {
-    if (!writeExtras) {
+    if (!writeExtras || !writeNotes) {
       let changed = false;
       let droppedAny = false;
       const nextCommands: TuCommand[] = [];
       for (const cmd of s.meta.batch.commands) {
-        const gated = gateCommandOpsForSend(cmd.ops, false);
+        const gated = gateOpsForSend(s, cmd.ops, writeExtras, writeNotes);
         if (gated.length !== cmd.ops.length) { droppedAny = true; changed = true; }
         else if (gated.some((op, i) => op !== cmd.ops[i])) changed = true;
         if (gated.length) nextCommands.push({ cmdId: cmd.cmdId, ops: gated });
@@ -179,7 +195,7 @@ export function nextBatch(s: Snapshot, now = Date.now(), writeExtras = REPEAT_EX
         if (droppedAny || !nextCommands.length) {
           for (const [key, q] of s.outbox) {
             if (q.batchId !== s.meta.batch.batchId) continue;
-            const gated = gateCommandOpsForSend(q.ops, false);
+            const gated = gateOpsForSend(s, q.ops, writeExtras, writeNotes);
             if (!gated.length) s.outbox.delete(key);
             else s.outbox.set(key, { ...q, ops: gated, batchId: undefined });
           }
@@ -221,8 +237,8 @@ export function nextBatch(s: Snapshot, now = Date.now(), writeExtras = REPEAT_EX
       holdRejected(s, current, 'missing', now);
       continue;
     }
-    if (!writeExtras) {
-      const gated = gateCommandOpsForSend(current.ops, false);
+    if (!writeExtras || !writeNotes) {
+      const gated = gateOpsForSend(s, current.ops, writeExtras, writeNotes);
       if (!gated.length) {
         s.outbox.delete(current.key);
         continue;
