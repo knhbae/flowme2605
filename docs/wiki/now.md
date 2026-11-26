@@ -1,8 +1,15 @@
 ﻿# 지금 FlowMe
 
-## 지금 운영 (맨 위 한 단락만 최신, 11/26 01:5x 갱신)
+## 지금 운영 (맨 위 한 단락만 최신, 11/26 11:1x 갱신)
 
-- 운영: **`9d0c88eb` / `zT0zSAEs1ivqiyccHpT50`** (`gemini/future-view-20261125`)다. int-i r3 위에 미래 보기 폰 1단계(v1.2, 사용자 "추천대로ㄱ")를 더했고, 미리보기 계정만 대상이다.
+- 운영: **`b8311961` / `-KIl4VGGMShHaLQsYMQha`** (`claude/int-20261126a`). 미리보기 계정에만 보이고 DB 변경은 없다.
+  - 들어간 것: PC 시간 칸(일·3일·주·달, 끌어서 시간 정하기, 걸리는 시간 칩), 오늘 탭 정리 B안, 반복 할 일 고치기 1단계, Flow 한곳 정리 1단계.
+  - 만든 과정: Neon이 개발했고, Codex가 검토·QA·패키징을 맡았다. QA는 세 번 돌았다. Claude는 한도 89% 때문에 총괄만 했다.
+  - 배포: 영수증 `D:\flowme-work\codex\codex-qa-int-20261126a\run-package-20261126-1053\release\TU-DEPLOY-RESULT.json`(277초, DEPLOYED). 배포 뒤 /alpha 200(새 빌드), /alpha/old 307, /f 404.
+  - 받아들인 위험: 두 기기가 동시에 고치면 서버가 시간·장소·순서를 나중 조작 우선으로 저장한다. 막으려면 DB 변경이 필요해서 백로그에 두었다.
+  - pins는 4.43MB이고, 16MB 상한 템플릿으로 만들었다.
+  - 복귀 순서: future-phone 9d0c88eb → int-i r3 → r6g.
+- 이전 운영(11/26 01:5x): **`9d0c88eb` / `zT0zSAEs1ivqiyccHpT50`** (`gemini/future-view-20261125`)다. int-i r3 위에 미래 보기 폰 1단계(v1.2, 사용자 "추천대로ㄱ")를 더했고, 미리보기 계정만 대상이다.
   - 들어간 것: 내일부터 7일 빈 날 + 쓰기, 8일 뒤 달 묶음과 [날짜 고르기], 빈 달은 석 달까지, 날짜 머리 달력 시트, '다음 달까지 n개 ›'.
   - Gemini Neon이 쓰고 개발-C가 검토했다. Codex QA는 3회차에 통과했다(r1 날짜 머리 안 바뀜, r2 위쪽 줄 44px 높이 변화로 머리가 오감 → 위쪽 영역 높이 고정). 폰 미리보기 헤더는 이제 줄어들지 않는다.
   - DB 변경은 없다. 영수증 `D:\flowme-work\codex\codex-qa-future-phone-20261126\run-r3-20261126-0113\release\TU-DEPLOY-RESULT.json`(270초, DEPLOYED). 배포 뒤 /alpha 200(새 빌드), /alpha/old 307, /f 404.
