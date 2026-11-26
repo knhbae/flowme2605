@@ -59,8 +59,21 @@ function occurrenceTextMarks(prev:TuOccurrence|undefined):TuJsonObject{
   // Older rows had one stamp for all fields. Preserve those texts on the first mixed-version edit.
   const prior=prev?{s:prev.seq,d:prev.device_id}:null;
   return prior?{title_snapshot:prior,memo:prior,time:prior,
-    ...(prev?.ext.own_values?{own_values:prior}:{}),
-    ...(prev?.ext.rec_values?{rec_values:prior}:{})}:{};
+    ...(prev?.ext.own_values?{own_values:prior}:{})}:{};
+}
+function readOccNoteVer(prev:TuOccurrence|undefined):{s:number;d:string;t:number}|null{
+  if(!prev)return null;
+  const nv=prev.ext.noteVer;
+  if(nv && typeof nv==='object' && !Array.isArray(nv) && typeof nv.s==='number' && typeof nv.d==='string')
+    return {s:nv.s,d:nv.d,t:typeof nv.t==='number'?nv.t:prev.at_ms};
+  const tm=prev.ext.textMarks;
+  if(tm && typeof tm==='object' && !Array.isArray(tm)){
+    const rtm=(tm as Record<string,unknown>).rec_values;
+    if(rtm && typeof rtm==='object' && !Array.isArray(rtm) && typeof (rtm as Record<string,unknown>).s==='number' && typeof (rtm as Record<string,unknown>).d==='string')
+      return {s:(rtm as Record<string,unknown>).s as number,d:(rtm as Record<string,unknown>).d as string,t:prev.at_ms};
+  }
+  const hasRv=prev.ext.rec_values && typeof prev.ext.rec_values==='object' && !Array.isArray(prev.ext.rec_values) && Object.keys(prev.ext.rec_values).length>0;
+  return hasRv ? {s:rowVersion(prev),d:prev.device_id,t:prev.at_ms} : null;
 }
 export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisionContext):TuDecision{
   const get=ctx.getS3,changes:S3Change[]=[];
@@ -177,19 +190,18 @@ export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisi
       }
     }
     const additive=op.add!==undefined;
+    let nextNoteVer=readOccNoteVer(existing);
     let applyRecValues=false;
     if(hasRecValues){
       const priorRv=existing?.ext.rec_values && typeof existing.ext.rec_values==='object' && !Array.isArray(existing.ext.rec_values)?existing.ext.rec_values:{};
       const nextRv=occRecValues && Object.keys(occRecValues).length>0?occRecValues:{};
       if(!sameValue(priorRv,nextRv)){
-        const saved=textMarks.rec_values;
-        const noteStale=!!(saved && typeof saved==='object' && !Array.isArray(saved) && typeof saved.s==='number' &&
-          saved.s>op.base && saved.d!==mark.d);
+        const noteStale=!!(nextNoteVer && nextNoteVer.s>op.base && nextNoteVer.d!==mark.d);
         if(noteStale){
           // An additive op keeps the newer stored note (kept-other for the note field) and still applies the add.
           if(!additive)return reject('exists');
         }else{
-          textMarks.rec_values={s:mark.s,d:mark.d};
+          nextNoteVer={s:mark.s,d:mark.d,t:mark.t};
           applyRecValues=true;
         }
       }
@@ -207,10 +219,21 @@ export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisi
       else if(!nonRecordCount)return {result:'kept-other'};
       else if(Object.keys(patch).length>writingText.length)return reject('exists');
     }
+    const amountChanged=Object.hasOwn(patch,'amount') && !(hasRecValues && existing && (patch.amount??null)===(existing.amount??null)
+      && !Object.hasOwn(patch,'status') && !Object.hasOwn(patch,'done_kind'));
+    const writesRecord=op.add!==undefined||amountChanged||Object.hasOwn(patch,'status')||Object.hasOwn(patch,'percent')
+      ||Object.hasOwn(patch,'done_on')||Object.hasOwn(patch,'done_kind')||Object.hasOwn(patch,'started_at')
+      ||!!item||Object.hasOwn(patch,'done_item_ids')||Object.hasOwn(patch,'detached_task_id');
+    const occNoteOnly=hasRecValues && !writesRecord;
     const row:TuOccurrence={...created,repeat_id:op.id,day:op.day,status:'open',percent:0,time:old?.time??null,title_snapshot:old?.title??'',
       done_on:null,done_item_ids:[],detached_task_id:null,memo:old?.memo??null,ext:{},...(prev?.deleted_at?{}:prev),...patch,
-      at_ms:mark.t,device_id:mark.d,...update,deleted_at:null};
-    const nextExt:TuJsonObject={...withoutVersion(row.ext),textMarks};
+      at_ms:occNoteOnly && existing ? existing.at_ms : mark.t,
+      device_id:occNoteOnly && existing ? existing.device_id : mark.d,
+      ...update,deleted_at:null};
+    const {rec_values:_dropTmRv,...cleanTextMarks}=textMarks;
+    const {noteVer:_oldNv,...baseOccExt}=withoutVersion(row.ext);
+    const nextExt:TuJsonObject={...baseOccExt,textMarks:cleanTextMarks};
+    if(nextNoteVer)nextExt.noteVer=nextNoteVer;
     if(hasOwnValues){
       if(occOwnValues && Object.keys(occOwnValues).length>0)nextExt.own_values={...occOwnValues};
       else delete nextExt.own_values;
@@ -222,8 +245,6 @@ export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisi
     row.ext=nextExt;
     // A timer or note alone never changes how a round ended or its percent (Codex r5b, 총괄 11/25); a number or an ending does.
     const goal=old?.goal??null;
-    const amountChanged=Object.hasOwn(patch,'amount') && !(hasRecValues && existing && (patch.amount??null)===(existing.amount??null)
-      && !Object.hasOwn(patch,'status') && !Object.hasOwn(patch,'done_kind'));
     const progress=op.add!==undefined||amountChanged||Object.hasOwn(patch,'done_kind');
     const stops=!!op.startedFrom && patch.started_at===null;
     if(op.add!==undefined)row.amount=addAmount(existing?.amount??null,stops?timerCap(op.add,goal):op.add);

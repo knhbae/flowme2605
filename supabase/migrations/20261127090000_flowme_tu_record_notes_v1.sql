@@ -8,13 +8,15 @@
 -- No RLS policy or grant changes (every replaced function keeps its privileges and the new helper is revoked from public,
 -- anon, authenticated, service_role). Existing record.put / occ.put behaviour without rec_values is byte-identical.
 -- Functions replaced (4):
---   tu_operation_before_flow_v1   record.put optional keys accept 'rec_values'
---   tu_progress_stage2            validates rec_values via tu_record_values_valid_v1; preserves/updates/deletes ext.rec_values;
---                                 note-only edits leave status/done_on/done_kind untouched; undo restores prior rec_values
---                                 and tombstone checks ext.rec_values empty; forbids rec_values with undoOf
+--   tu_operation_before_flow_v1   record.put makes percent optional (dedicated note-only {base, day, rec_values}) and accepts 'rec_values'
+--   tu_progress_stage2            validates rec_values via tu_record_values_valid_v1; accepts note-only shape without percent;
+--                                 tracks separate ext.noteVer {s,d,t} for note conflict judgement; note-only edits leave task
+--                                 and day value/version/device/time untouched; undo restores prior rec_values/noteVer and
+--                                 tombstone checks ext.rec_values empty; forbids rec_values with undoOf
 --   tu_move_effect_internal_v1    move-undo tombstone keeps day rows holding non-empty ext.rec_values
 --   tu_dispatch_stage3            occ.put accepts optional rec_values validated by tu_record_values_valid_v1, writes/removes
---                                 ext.rec_values, guards concurrent edits via ext.textMarks.rec_values
+--                                 ext.rec_values, guards concurrent note edits via separate ext.noteVer {s,d,t}, and leaves
+--                                 at_ms/device_id/recVer untouched on note-only writes
 -- New helper (no grants):
 --   tu_record_values_valid_v1(jsonb)   single key registry validator shared by day records and repeat occurrences
 -- Rollout note: deploy Step 1 (read-compat app with PROGRESS_NOTES_WRITE = false) before applying this migration and enabling writes.
@@ -29,10 +31,10 @@ do $base$
 declare bad text;
 begin
  select string_agg(e.f,', ' order by e.f) into bad from (values
-  ('tu_operation_before_flow_v1',array['103ccd4a213f69227998836e89c77642','3a489cfa3f56b009b22b762b11b212ab']),
-  ('tu_progress_stage2',array['4e7eb906627344da5811bbdfcf607283','f55787ae8705c465c7f84bbb553156e1']),
+  ('tu_operation_before_flow_v1',array['103ccd4a213f69227998836e89c77642','19c58fde96502e03da3d32a34b981a49']),
+  ('tu_progress_stage2',array['4e7eb906627344da5811bbdfcf607283','043ab736339c60cfc8477cd1f6344370']),
   ('tu_move_effect_internal_v1',array['285c46ba42cb0c994e3017beaa6d1311','de0260aa8c12cfe9394d8360d54d2b3a']),
-  ('tu_dispatch_stage3',array['25dd38209b311797ba0020bc5760665c','662542f457a2b853484f60f9480726b3'])
+  ('tu_dispatch_stage3',array['25dd38209b311797ba0020bc5760665c','a104f3752aa3e04443418a2bb7aae2a2'])
  ) e(f,ok) where not exists(select 1 from pg_catalog.pg_proc p join pg_catalog.pg_namespace n on n.oid=p.pronamespace
    where n.nspname='flowme_private' and p.proname=e.f and pg_catalog.md5(pg_catalog.replace(p.prosrc,E'\r',''))=any(e.ok));
  if bad is not null then raise exception 'BASE_CHANGED: %',bad; end if;
@@ -67,7 +69,7 @@ begin
     if not found then return false; end if;
     if ktype = 'text' then
       if not flowme_private.tu_text_internal_v1(v, min_len, max_len) then return false; end if;
-      if single_line and (v #>> '{}') ~ '[[:cntrl:]]' then return false; end if;
+      if single_line and (v #>> '{}') ~ U&'[\0001-\001F\007F-\009F]' then return false; end if;
     else
       return false;
     end if;
@@ -105,7 +107,7 @@ begin
     when 'folder.set' then required:=required||array['base','value'];
     when 'folder.delete' then required:=required||array['base','withTasks','deleteBatch'];
     when 'folder.restore' then optional:=array['deleteBatch'];
-    when 'record.put' then required:=required||array['base','day','percent']; optional:=array['undoOf','amount','add','started','end','rec_values'];
+    when 'record.put' then required:=required||array['base','day']; optional:=array['percent','undoOf','amount','add','started','end','rec_values'];
     when 'conflict.reopen' then required:=required||array['undoOf'];
     when 'task.set' then required := required || array['base','group','value'];
     when 'task.move' then required := required || array['base','today','to','sort_key']; optional := array['undoOf'];
@@ -190,11 +192,14 @@ declare
   w_rver jsonb:=pg_catalog.to_jsonb((mark->>'s')::bigint); r_rver bigint;
   has_rv boolean:=op ? 'rec_values';
   prev_rv jsonb; next_rv jsonb; undo_rv jsonb; incoming_rv jsonb;
-  prev_rv_mark jsonb; next_rv_mark jsonb; undo_rv_mark jsonb;
-  note_stale boolean:=false; unchanged_amount_with_note boolean:=false; note_only boolean:=false;
+  prev_note_ver jsonb; next_note_ver jsonb; undo_note_ver jsonb;
+  note_stale boolean:=false; pure_note_shape boolean:=false; unchanged_amount_with_note boolean:=false; note_only boolean:=false; undo_note_only boolean:=false;
 begin
-  if not flowme_private.tu_uint_internal_v1(op->'percent') or (op->>'percent')::numeric>100
-     or op->>'day' is null or not flowme_private.tu_date_internal_v1(op->'day') then raise exception using errcode='TU001',message='shape'; end if;
+  if op->>'day' is null or not flowme_private.tu_date_internal_v1(op->'day')
+     or (op ? 'percent' and (not flowme_private.tu_uint_internal_v1(op->'percent') or (op->>'percent')::numeric>100))
+     or (not op ? 'percent' and (not op ? 'rec_values' or op ?| array['amount','add','started','end','undoOf'])) then
+    raise exception using errcode='TU001',message='shape';
+  end if;
   if (op ? 'amount' and flowme_private.tu_amount_valid_v1(op->'amount') is not true)
      or (op ? 'add' and flowme_private.tu_amount_delta_valid_v1(op->'add') is not true)
      or (op ? 'amount' and op ? 'add')
@@ -205,7 +210,7 @@ begin
           and (op#>'{started,to}'='null'::jsonb or flowme_private.tu_stamp_valid_v1(op#>'{started,to}'))))
      or (op ? 'rec_values' and op->'rec_values'<>'null'::jsonb and flowme_private.tu_record_values_valid_v1(op->'rec_values') is not true)
      or (op ? 'undoOf' and v3) then raise exception using errcode='TU001',message='shape'; end if;
-  day_key:=(op->>'day')::date; pct:=(op->>'percent')::integer;
+  day_key:=(op->>'day')::date; pct:=case when op ? 'percent' then (op->>'percent')::integer end;
   if day_key>(pg_catalog.now() at time zone 'UTC')::date+1 then raise exception using errcode='TU001',message='today'; end if;
   select t.* into task from flowme_private.tu_tasks_v1 t where t.owner_id=actor and t.id=tid;
   if not found then raise exception using errcode='TU001',message='missing'; end if;
@@ -217,18 +222,26 @@ begin
   goal:=case when pg_catalog.jsonb_typeof(task.own_values->'goal')='object' and task.own_values#>>'{goal,unit}'<>'%' then task.own_values->'goal' end;
   prev_rv:=case when live and pg_catalog.jsonb_typeof(rec.ext->'rec_values')='object' and rec.ext->'rec_values'<>'{}'::jsonb
     then rec.ext->'rec_values' else null end;
-  prev_rv_mark:=case when live and pg_catalog.jsonb_typeof(rec.ext->'recValuesMark')='object' then rec.ext->'recValuesMark'
-    when prev_rv is not null then pg_catalog.jsonb_build_object('s',rec_ver,'d',rec.device_id) else null end;
+  prev_note_ver:=case
+    when live and pg_catalog.jsonb_typeof(rec.ext->'noteVer')='object' then rec.ext->'noteVer'
+    when live and pg_catalog.jsonb_typeof(rec.ext->'recValuesMark')='object' then
+      pg_catalog.jsonb_build_object('s',rec.ext#>'{recValuesMark,s}','d',rec.ext#>'{recValuesMark,d}','t',rec.at_ms)
+    when prev_rv is not null and rec.device_id is not null then
+      pg_catalog.jsonb_build_object('s',rec_ver,'d',rec.device_id,'t',rec.at_ms)
+    else null end;
   incoming_rv:=case when has_rv and pg_catalog.jsonb_typeof(op->'rec_values')='object' and op->'rec_values'<>'{}'::jsonb
     then op->'rec_values' else null end;
-  note_stale:=coalesce((prev_rv_mark->>'s')::bigint>(op->>'base')::bigint and prev_rv_mark->>'d'<>mark->>'d',false);
+  note_stale:=coalesce((prev_note_ver->>'s')::bigint>(op->>'base')::bigint and prev_note_ver->>'d'<>mark->>'d',false);
+  pure_note_shape:=not op ? 'undoOf' and has_rv and not op ? 'percent' and not op ?| array['amount','add','started','end'];
   unchanged_amount_with_note:=has_rv and op ? 'amount' and live and rec.amount is not null and (op->>'amount')::numeric=rec.amount
     and not op ? 'end' and not op ? 'started';
-  note_only:=not op ? 'undoOf' and has_rv and not op ? 'end' and not op ? 'add' and not op ? 'started'
+  note_only:=pure_note_shape or (
+    not op ? 'undoOf' and has_rv and not op ? 'end' and not op ? 'add' and not op ? 'started'
     and (not op ? 'amount' or unchanged_amount_with_note)
     and (goal is not null or (op->>'percent')::integer is not distinct from task.percent
       or (live and ((op->>'percent')::integer is not distinct from rec.percent
-        or (rec.amount is not null and (op->>'percent')::numeric=rec.amount))));
+        or (rec.amount is not null and (op->>'percent')::numeric=rec.amount))))
+  );
   stale:=coalesce(((task.groups->'done'->>'s')::bigint>(op->>'base')::bigint and task.groups->'done'->>'d'<>mark->>'d'
       and (task.groups->'done'->>'t')::bigint>now_ms),false)
     or coalesce((rec.deleted_at is null and rec_rver>(op->>'base')::bigint and rec.device_id<>mark->>'d' and rec.at_ms>now_ms),false);
@@ -242,12 +255,12 @@ begin
   end if;
   amt:=case when live then rec.amount end; started:=case when live then rec.started_at end; kind:=case when live then rec.done_kind end;
   next_rv:=prev_rv;
-  next_rv_mark:=prev_rv_mark;
+  next_note_ver:=prev_note_ver;
   cur_done:=pg_catalog.jsonb_build_object('status',task.status,'percent',task.percent,'done_on',task.done_on);
   done_values:=cur_done; pct:=case when live then rec.percent end;
   prev:=pg_catalog.jsonb_build_object('day',day_key,'hadRecord',live,
     'percent',case when rec.deleted_at is null then rec.percent end,'done',cur_done,
-    'amount',amt,'started_at',started,'done_kind',kind,'rec_values',prev_rv,'rec_values_mark',prev_rv_mark);
+    'amount',amt,'started_at',started,'done_kind',kind,'rec_values',prev_rv,'note_ver',prev_note_ver);
   if op ? 'undoOf' then
     select o.* into original from flowme_private.tu_ops_v1 o join flowme_private.tu_accounts_v1 ac on ac.owner_id=o.owner_id and ac.epoch=o.epoch
       where o.owner_id=actor and o.op_id=op->>'undoOf' and o.kind='record.put' and o.entity_id=tid and o.device_id=mark->>'d';
@@ -256,59 +269,97 @@ begin
     e:=original.effect;
     -- A record that revived a deleted task is not undone (r10): nothing is deleted again.
     if original.result='revived' then return '{"result":"kept-other"}'; end if;
-    -- Only while nobody has changed the task's record state since the command: the task row's version is still the command's
-    -- and no day row of the task has a newer one.
-    -- A deleted task was changed since (the command left it live), whatever the versions say (a delete made while this
-    -- migration was rolled back moves none).
-    if task.deleted_at is not null or t_ver is distinct from coalesce((e->>'s')::bigint,original.seq)
-       or exists(select 1 from flowme_private.tu_day_records_v1 r where r.owner_id=actor and r.task_id=tid
-         and (case when (r.ext#>>'{version,row}')::bigint=r.seq then (r.ext#>>'{version,s}')::bigint else r.seq end)>coalesce((e->>'s')::bigint,original.seq)) then
-      return '{"result":"kept-other"}'; end if;
-    update flowme_private.tu_ops_v1 o set effect=o.effect||pg_catalog.jsonb_build_object('undone_by',op->>'opId')
-      where o.owner_id=actor and o.op_id=original.op_id;
-    -- Exactly as the command found it: the ending, the day record, every later day it moved, and the done mark.
-    done_values:=e->'done'; pct:=(e->>'percent')::integer;
-    if e ?| array['amount','started_at','done_kind'] then
-      amt:=(e->>'amount')::numeric; started:=(e->>'started_at')::timestamptz; kind:=e->>'done_kind';
-    end if;
-    if e ? 'rec_values' then
-      undo_rv:=case when pg_catalog.jsonb_typeof(e->'rec_values')='object' and e->'rec_values'<>'{}'::jsonb then e->'rec_values' else null end;
+    undo_note_only:=e->'noteOnly'='true'::jsonb;
+    if undo_note_only then
+      if task.deleted_at is not null
+         or (prev_note_ver->>'s')::bigint is distinct from (case when e ? 'noteS' then (e->>'noteS')::bigint else coalesce((e->>'s')::bigint,original.seq) end) then
+        return '{"result":"kept-other"}';
+      end if;
+      update flowme_private.tu_ops_v1 o set effect=o.effect||pg_catalog.jsonb_build_object('undone_by',op->>'opId')
+        where o.owner_id=actor and o.op_id=original.op_id;
+      if e ? 'rec_values' then
+        undo_rv:=case when pg_catalog.jsonb_typeof(e->'rec_values')='object' and e->'rec_values'<>'{}'::jsonb then e->'rec_values' else null end;
+      else
+        undo_rv:=prev_rv;
+      end if;
+      if e ? 'note_ver' then
+        undo_note_ver:=case when pg_catalog.jsonb_typeof(e->'note_ver')='object' then e->'note_ver' else null end;
+      elsif e ? 'rec_values_mark' then
+        undo_note_ver:=case when pg_catalog.jsonb_typeof(e->'rec_values_mark')='object'
+          then pg_catalog.jsonb_build_object('s',e#>'{rec_values_mark,s}','d',e#>'{rec_values_mark,d}','t',null) else null end;
+      else
+        undo_note_ver:=prev_note_ver;
+      end if;
+      next_rv:=undo_rv;
+      w_at:=case when live then rec.at_ms end;
+      w_dev:=case when live then rec.device_id end;
+      w_rver:=pg_catalog.to_jsonb(case when live then rec_rver else 0 end);
+      tombstone:=not (e->>'hadRecord')::boolean and rec.moved_unit is null and rec.memo is null and rec.do_time is null and rec.done_subtask_ids is null
+        and pct is null and amt is null and started is null and kind is null and next_rv is null;
+      next_note_ver:=case when tombstone then null else undo_note_ver end;
+      if tombstone and e ? 's' and not e ? 'ver' then
+        w_ver:=pg_catalog.jsonb_build_object('s',0,'row',n);
+      elsif not tombstone and rec_ver is not distinct from coalesce((e->>'s')::bigint,original.seq) and e ? 'ver' then
+        w_ver:=pg_catalog.jsonb_build_object('s',(e->>'ver')::bigint,'row',n);
+      end if;
     else
-      undo_rv:=prev_rv;
+      -- Only while nobody has changed the task's record state since the command: the task row's version is still the command's
+      -- and no day row of the task has a newer one.
+      -- A deleted task was changed since (the command left it live), whatever the versions say (a delete made while this
+      -- migration was rolled back moves none).
+      if task.deleted_at is not null or t_ver is distinct from coalesce((e->>'s')::bigint,original.seq)
+         or exists(select 1 from flowme_private.tu_day_records_v1 r where r.owner_id=actor and r.task_id=tid
+           and (case when (r.ext#>>'{version,row}')::bigint=r.seq then (r.ext#>>'{version,s}')::bigint else r.seq end)>coalesce((e->>'s')::bigint,original.seq)) then
+        return '{"result":"kept-other"}'; end if;
+      update flowme_private.tu_ops_v1 o set effect=o.effect||pg_catalog.jsonb_build_object('undone_by',op->>'opId')
+        where o.owner_id=actor and o.op_id=original.op_id;
+      -- Exactly as the command found it: the ending, the day record, every later day it moved, and the done mark.
+      done_values:=e->'done'; pct:=(e->>'percent')::integer;
+      if e ?| array['amount','started_at','done_kind'] then
+        amt:=(e->>'amount')::numeric; started:=(e->>'started_at')::timestamptz; kind:=e->>'done_kind';
+      end if;
+      if e ? 'rec_values' then
+        undo_rv:=case when pg_catalog.jsonb_typeof(e->'rec_values')='object' and e->'rec_values'<>'{}'::jsonb then e->'rec_values' else null end;
+      else
+        undo_rv:=prev_rv;
+      end if;
+      if e ? 'note_ver' then
+        undo_note_ver:=case when pg_catalog.jsonb_typeof(e->'note_ver')='object' then e->'note_ver' else null end;
+      elsif e ? 'rec_values_mark' then
+        undo_note_ver:=case when pg_catalog.jsonb_typeof(e->'rec_values_mark')='object'
+          then pg_catalog.jsonb_build_object('s',e#>'{rec_values_mark,s}','d',e#>'{rec_values_mark,d}','t',null) else null end;
+      else
+        undo_note_ver:=prev_note_ver;
+      end if;
+      next_rv:=undo_rv;
+      tombstone:=not (e->>'hadRecord')::boolean and rec.moved_unit is null and rec.memo is null and rec.do_time is null and rec.done_subtask_ids is null
+        and amt is null and started is null and kind is null and next_rv is null;
+      next_note_ver:=case when tombstone then null else undo_note_ver end;
+      -- The record version too: back to the command's before, or this undo's own for an effect that has none.
+      w_rver:=coalesce(e->'rver',w_rver);
+      for b in select x from pg_catalog.jsonb_array_elements(coalesce(e->'later','[]'::jsonb)) x loop
+        update flowme_private.tu_day_records_v1 r set amount=(b->>1)::numeric,percent=(b->>2)::integer,seq=n,updated_at=pg_catalog.now(),
+          ext=(r.ext-'version')||pg_catalog.jsonb_build_object('version',pg_catalog.jsonb_build_object('s',(b->>3)::bigint,'row',n))
+            ||case when pg_catalog.jsonb_array_length(b)>4 then pg_catalog.jsonb_build_object('recVer',b->4) else '{}'::jsonb end
+          where r.owner_id=actor and r.task_id=tid and r.day=(b->>0)::date;
+      end loop;
+      -- The record's writer and version as the command found them (effects from before Neon's review have none).
+      if e ? 'ver' then
+        w_at:=(e->>'at')::bigint; w_dev:=e->>'dev'; w_ver:=pg_catalog.jsonb_build_object('s',(e->>'ver')::bigint,'row',n);
+      -- A day row the command made goes with version 0 ("none"), so the command before it can still be undone.
+      elsif tombstone and e ? 's' then w_ver:=pg_catalog.jsonb_build_object('s',0,'row',n);
+      end if;
+      -- The done mark goes back; a task that had none has none again. An effect from before this migration names no mark: the
+      -- undo writes its own.
+      if pg_catalog.jsonb_typeof(e->'mark')='object' then done_mark:=e->'mark'; elsif e ? 'mark' then unmark:=true; end if;
     end if;
-    if e ? 'rec_values_mark' then
-      undo_rv_mark:=case when pg_catalog.jsonb_typeof(e->'rec_values_mark')='object' then e->'rec_values_mark' else null end;
-    else
-      undo_rv_mark:=prev_rv_mark;
-    end if;
-    next_rv:=undo_rv;
-    tombstone:=not (e->>'hadRecord')::boolean and rec.moved_unit is null and rec.memo is null and rec.do_time is null and rec.done_subtask_ids is null
-      and amt is null and started is null and kind is null and next_rv is null;
-    next_rv_mark:=case when tombstone then null else undo_rv_mark end;
-    -- The record version too: back to the command's before, or this undo's own for an effect that has none.
-    w_rver:=coalesce(e->'rver',w_rver);
-    for b in select x from pg_catalog.jsonb_array_elements(coalesce(e->'later','[]'::jsonb)) x loop
-      update flowme_private.tu_day_records_v1 r set amount=(b->>1)::numeric,percent=(b->>2)::integer,seq=n,updated_at=pg_catalog.now(),
-        ext=(r.ext-'version')||pg_catalog.jsonb_build_object('version',pg_catalog.jsonb_build_object('s',(b->>3)::bigint,'row',n))
-          ||case when pg_catalog.jsonb_array_length(b)>4 then pg_catalog.jsonb_build_object('recVer',b->4) else '{}'::jsonb end
-        where r.owner_id=actor and r.task_id=tid and r.day=(b->>0)::date;
-    end loop;
-    -- The record's writer and version as the command found them (effects from before Neon's review have none).
-    if e ? 'ver' then
-      w_at:=(e->>'at')::bigint; w_dev:=e->>'dev'; w_ver:=pg_catalog.jsonb_build_object('s',(e->>'ver')::bigint,'row',n);
-    -- A day row the command made goes with version 0 ("none"), so the command before it can still be undone.
-    elsif tombstone and e ? 's' then w_ver:=pg_catalog.jsonb_build_object('s',0,'row',n);
-    end if;
-    -- The done mark goes back; a task that had none has none again. An effect from before this migration names no mark: the
-    -- undo writes its own.
-    if pg_catalog.jsonb_typeof(e->'mark')='object' then done_mark:=e->'mark'; elsif e ? 'mark' then unmark:=true; end if;
   else
     -- A timer starts or stops only while the stored start is still what this device saw (two devices stopping it count once).
     if op ? 'started' and started is distinct from (op#>>'{started,from}')::timestamptz then return '{"result":"kept-other"}'; end if;
     if note_only then
       writes_ending:=false;
       w_rver:=pg_catalog.to_jsonb(case when live then rec_rver else 0 end);
-      if live then w_at:=rec.at_ms; w_dev:=rec.device_id; end if;
+      if live then w_at:=rec.at_ms; w_dev:=rec.device_id; else w_at:=null; w_dev:=null; end if;
     else
       prev_amount:=(select r.amount from flowme_private.tu_day_records_v1 r where r.owner_id=actor and r.task_id=tid
         and r.day<day_key and r.deleted_at is null and r.amount is not null order by r.day desc limit 1);
@@ -382,21 +433,20 @@ begin
     end if;
     if has_rv and not note_stale and incoming_rv is distinct from prev_rv then
       next_rv:=incoming_rv;
-      next_rv_mark:=pg_catalog.jsonb_build_object('s',n,'d',mark->>'d');
+      next_note_ver:=pg_catalog.jsonb_build_object('s',n,'d',mark->>'d','t',now_ms);
     end if;
     prev:=prev||pg_catalog.jsonb_build_object('s',n,'mark',task.groups->'done','tver',t_ver)
+      ||case when note_only then pg_catalog.jsonb_build_object('noteOnly',true,'noteS',next_note_ver->'s') else '{}'::jsonb end
       ||case when rec.task_id is not null then pg_catalog.jsonb_build_object('at',rec.at_ms,'dev',rec.device_id,'ver',rec_ver,'rver',rec_rver) else '{}'::jsonb end
       ||case when pg_catalog.jsonb_array_length(later_before)>0 then pg_catalog.jsonb_build_object('later',later_before) else '{}'::jsonb end;
   end if;
   revived:=flowme_private.tu_revive_internal_v1(tid,n);
-  perform flowme_private.tu_write_internal_v1(tid,done_values,case when unmark or note_only then '{}'::jsonb else pg_catalog.jsonb_build_object('done',done_mark) end,n);
-  if note_only then
-    update flowme_private.tu_tasks_v1 t set ext=t.ext||pg_catalog.jsonb_build_object('recVer',n)
-      where t.owner_id=actor and t.id=tid;
+  if not note_only and not undo_note_only then
+    perform flowme_private.tu_write_internal_v1(tid,done_values,case when unmark then '{}'::jsonb else pg_catalog.jsonb_build_object('done',done_mark) end,n);
   end if;
   -- An undo puts back the task's record version before its command (tu_record_version_v1 keeps a recVer set this way), and a
   -- task that had no done mark has none again.
-  if op ? 'undoOf' and (unmark or e ? 'tver') then
+  if op ? 'undoOf' and not undo_note_only and (unmark or e ? 'tver') then
     update flowme_private.tu_tasks_v1 t set groups=case when unmark then t.groups-'done' else t.groups end,
       ext=case when e ? 'tver' then t.ext||pg_catalog.jsonb_build_object('recVer',(e->>'tver')::bigint) else t.ext end
       where t.owner_id=actor and t.id=tid;
@@ -406,14 +456,14 @@ begin
       case when w_ver is null then '{}'::jsonb else pg_catalog.jsonb_build_object('version',w_ver) end
         ||pg_catalog.jsonb_build_object('recVer',w_rver)
         ||case when next_rv is not null then pg_catalog.jsonb_build_object('rec_values',next_rv) else '{}'::jsonb end
-        ||case when next_rv_mark is not null then pg_catalog.jsonb_build_object('recValuesMark',next_rv_mark) else '{}'::jsonb end)
+        ||case when next_note_ver is not null then pg_catalog.jsonb_build_object('noteVer',next_note_ver) else '{}'::jsonb end)
     on conflict (owner_id,task_id,day) do update set percent=excluded.percent,seq=n,at_ms=w_at,device_id=w_dev,
       deleted_at=excluded.deleted_at,updated_at=pg_catalog.now(),amount=excluded.amount,started_at=excluded.started_at,done_kind=excluded.done_kind,
-      ext=(r.ext-'version'-'rec_values'-'recValuesMark')
+      ext=(r.ext-'version'-'rec_values'-'recValuesMark'-'noteVer')
         ||case when w_ver is null then '{}'::jsonb else pg_catalog.jsonb_build_object('version',w_ver) end
         ||pg_catalog.jsonb_build_object('recVer',w_rver)
         ||case when next_rv is not null then pg_catalog.jsonb_build_object('rec_values',next_rv) else '{}'::jsonb end
-        ||case when next_rv_mark is not null then pg_catalog.jsonb_build_object('recValuesMark',next_rv_mark) else '{}'::jsonb end;
+        ||case when next_note_ver is not null then pg_catalog.jsonb_build_object('noteVer',next_note_ver) else '{}'::jsonb end;
   return pg_catalog.jsonb_build_object('result',case when revived then 'revived' else 'applied' end,'effect',prev);
 end;
 $progress$;
@@ -494,7 +544,7 @@ declare
   stamp jsonb:=jsonb_build_object('seq',n,'updated_at',now()); entity jsonb; repeat_defaults jsonb; progress_goal jsonb; row_data jsonb; fresh_row jsonb; add_value numeric;
   entries jsonb:='[]'; entry jsonb; effect jsonb:='[]'; rec flowme_private.tu_ops_v1%rowtype; curr jsonb; back jsonb;
   checklist jsonb; saved jsonb; previous jsonb; path_key text[]; ids jsonb; folder text; linked jsonb; touched_task boolean:=false; text_marks jsonb; text_field text; prior_mark jsonb; incoming_fields integer;
-  apply_rec_values boolean:=false; amount_changed boolean:=false;
+  apply_rec_values boolean:=false; amount_changed boolean:=false; writes_record boolean:=false; occ_note_only boolean:=false; note_ver jsonb;
 begin
   case cmd
     when 'repeat.put','memo.put' then required:=required||array['row'];
@@ -673,10 +723,16 @@ begin
           else
             prior_mark:=jsonb_build_object('s',old->'seq','d',old->'device_id');
             text_marks:=jsonb_build_object('title_snapshot',prior_mark,'memo',prior_mark)
-              ||case when old->'ext' ? 'own_values' then jsonb_build_object('own_values',prior_mark) else '{}'::jsonb end
-              ||case when old->'ext' ? 'rec_values' then jsonb_build_object('rec_values',prior_mark) else '{}'::jsonb end;
+              ||case when old->'ext' ? 'own_values' then jsonb_build_object('own_values',prior_mark) else '{}'::jsonb end;
           end if;
-        else text_marks:='{}'::jsonb;end if;
+          if jsonb_typeof(old#>'{ext,noteVer}')='object' then note_ver:=old#>'{ext,noteVer}';
+          elsif jsonb_typeof(old#>'{ext,textMarks,rec_values}')='object' then
+            note_ver:=jsonb_build_object('s',old#>'{ext,textMarks,rec_values,s}','d',old#>'{ext,textMarks,rec_values,d}','t',(old->>'at_ms')::bigint);
+          elsif jsonb_typeof(old#>'{ext,rec_values}')='object' and old#>'{ext,rec_values}'<>'{}'::jsonb then
+            note_ver:=jsonb_build_object('s',case when (old#>>'{ext,version,row}')::bigint=(old->>'seq')::bigint then (old#>>'{ext,version,s}')::bigint else (old->>'seq')::bigint end,'d',old->>'device_id','t',(old->>'at_ms')::bigint);
+          else note_ver:=null;
+          end if;
+        else text_marks:='{}'::jsonb; note_ver:=null; end if;
         incoming_fields:=0;
         foreach text_field in array array['title_snapshot','memo'] loop
           if patch ? text_field then
@@ -702,11 +758,10 @@ begin
         if patch ? 'rec_values' then
           incoming_fields:=incoming_fields+1;
           if coalesce(fresh#>'{ext,rec_values}','{}'::jsonb) is distinct from coalesce(nullif(patch->'rec_values','null'::jsonb),'{}'::jsonb) then
-            prior_mark:=text_marks->'rec_values';
-            if coalesce((prior_mark->>'s')::bigint>(op->>'base')::bigint and prior_mark->>'d'<>device,false) then
+            if coalesce((note_ver->>'s')::bigint>(op->>'base')::bigint and note_ver->>'d'<>device,false) then
               if not (op ? 'add') then raise exception using errcode='TU001',message='exists'; end if;
             else
-              text_marks:=jsonb_set(text_marks,array['rec_values'],jsonb_build_object('s',mark->'s','d',device),true);
+              note_ver:=jsonb_build_object('s',mark->'s','d',device,'t',(mark->>'t')::bigint);
               apply_rec_values:=true;
             end if;
           end if;
@@ -722,7 +777,15 @@ begin
           elsif exists(select 1 from jsonb_object_keys(patch) as property_name(name)
             where property_name.name not in ('memo','title_snapshot','own_values','rec_values')) then raise exception using errcode='TU001',message='exists'; end if;
         end if;
-        fresh:=fresh||jsonb_build_object('ext',coalesce(fresh->'ext','{}'::jsonb)||jsonb_build_object('textMarks',text_marks));
+        amount_changed:=patch ? 'amount' and not (patch ? 'rec_values' and old is not null and old->>'deleted_at' is null
+          and (patch->>'amount')::numeric is not distinct from (old->>'amount')::numeric
+          and not patch ? 'status' and not patch ? 'done_kind');
+        writes_record:=(op ? 'add') or amount_changed
+          or (patch ?| array['status','percent','done_on','done_kind','started_at','item','done_item_ids','detached_task_id']);
+        occ_note_only:=(patch ? 'rec_values') and not writes_record;
+        fresh:=fresh||jsonb_build_object('ext',(coalesce(fresh->'ext','{}'::jsonb)-'noteVer')
+          ||jsonb_build_object('textMarks',text_marks-'rec_values')
+          ||case when note_ver is not null then jsonb_build_object('noteVer',note_ver) else '{}'::jsonb end);
         if patch ? 'own_values' then
           if patch->'own_values'='null'::jsonb or patch->'own_values'='{}'::jsonb then
             fresh:=jsonb_set(fresh,'{ext}',coalesce(fresh->'ext','{}'::jsonb)-'own_values');
@@ -737,7 +800,12 @@ begin
             fresh:=jsonb_set(fresh,'{ext}',coalesce(fresh->'ext','{}'::jsonb)||jsonb_build_object('rec_values',patch->'rec_values'));
           end if;
         end if;
-        fresh:=fresh||(patch-array['item','own_values','rec_values'])||jsonb_build_object('at_ms',(mark->>'t')::bigint,'device_id',device,'deleted_at',null);
+        fresh:=fresh||(patch-array['item','own_values','rec_values'])
+          ||jsonb_build_object(
+            'at_ms',case when occ_note_only and old is not null and old->>'deleted_at' is null then (old->>'at_ms')::bigint else (mark->>'t')::bigint end,
+            'device_id',case when occ_note_only and old is not null and old->>'deleted_at' is null then old->>'device_id' else device end,
+            'deleted_at',null
+          );
         -- 20261124140000: an add lands on what the occurrence holds now; with a goal (not %) it ends at the goal and opens below
         -- it; 여기까지 (partial) stays (lib/flow/task-unit/model/stage3-decision.ts).
         -- A stopped timer adds at most 12 hours (720분, 12시간).
@@ -748,9 +816,6 @@ begin
           fresh:=fresh||jsonb_build_object('amount',greatest(0,least(1000000,round(coalesce((fresh->>'amount')::numeric,0)+add_value,2))));
         end if;
         progress_goal:=case when jsonb_typeof(template->'goal')='object' and template#>>'{goal,unit}'<>'%' then template->'goal' end;
-        amount_changed:=patch ? 'amount' and not (patch ? 'rec_values' and old is not null and old->>'deleted_at' is null
-          and (patch->>'amount')::numeric is not distinct from (old->>'amount')::numeric
-          and not patch ? 'status' and not patch ? 'done_kind');
         -- Codex r5b (r6) + 20261127090000: a timer or note alone never changes how a round ended; a number or an ending does.
         if (op ? 'add' or amount_changed or patch ? 'done_kind') and progress_goal is not null and not patch ? 'status' and fresh->>'amount' is not null then
           if (fresh->>'amount')::numeric>=(progress_goal->>'target')::numeric then fresh:=fresh||'{"status":"done","done_kind":"full"}'::jsonb;
@@ -814,7 +879,7 @@ begin
         ||case when entry ? 'ver' then jsonb_build_object('version',jsonb_build_object('s',entry->'ver','row',n)) else '{}'::jsonb end);
       -- r10 (Neon r6f P2-1): a round this write makes starts at record version 0 unless it holds a record, then its seq (an
       -- insert trigger would change the rows the operator restore puts back).
-      if old is null and not coalesce((row_data->'ext') ? 'recVer',false) then
+      if (old is null or old->>'deleted_at' is not null) and not coalesce((row_data->'ext') ? 'recVer',false) then
         row_data:=jsonb_set(row_data,'{ext,recVer}',to_jsonb(case when coalesce(row_data->>'status','open')<>'open'
           or coalesce((row_data->>'percent')::numeric,0)<>0 or row_data->>'amount' is not null or row_data->>'started_at' is not null
           or row_data->>'done_kind' is not null or row_data->>'done_on' is not null

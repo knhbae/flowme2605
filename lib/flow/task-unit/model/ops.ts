@@ -29,9 +29,10 @@ export type TuFolderOp = TuFolderPutOp | (OpHead<'folder.set'> & {base:number;va
  *   still from. A stopped timer's minutes come as add on the day it started (at most TIMER_MAX_MINUTES);
  * - end: 'full' (goal met, or the circle filling it), 'partial' (여기까지), 'open' (완료 풀기). Without it a goal task
  *   ends when the number meets the goal and opens again below it; 진행률 (unit %) follows percent 100 as before.
+ * - rec_values: optional progress note values. A note-only edit sends ONLY {base, day, rec_values} with no percent/amount/add/started/end.
  * With a goal the server writes percent from the number (at most 100) for the older screens and the folder ring.
  */
-export type TuRecordOp = OpHead<'record.put'> & {base:number;day:string;percent:number;undoOf?:string;
+export type TuRecordOp = OpHead<'record.put'> & {base:number;day:string;percent?:number;undoOf?:string;
   amount?:number;add?:number;started?:{from:string|null;to:string|null};end?:'full'|'partial'|'open';
   rec_values?:import('./record-extra').TuRecordValues|null};
 export type TuResolveOp = OpHead<'conflict.resolve'> & { choose: 'kept' | 'other' | 'both'; otherDevice?: string; copyId?:string };

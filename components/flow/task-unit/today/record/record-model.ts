@@ -101,6 +101,23 @@ export function taskRecordOp(
   writeNotes = PROGRESS_NOTES_WRITE,
 ): TuOp | null {
   const goal = view.goal, result = projected(view, change);
+  if (change.kind === 'set') {
+    const end = endOf(view, result);
+    const hasNote = writeNotes && change.recValues !== undefined;
+    if (change.from !== undefined) {
+      const diff = diffOf(result.amount, change.from);
+      if (!diff && !end && !hasNote) return null;
+      if (!diff && !end && hasNote) {
+        return {
+          ...head(task.id),
+          kind: 'record.put',
+          base: change.base ?? base,
+          day,
+          rec_values: change.recValues,
+        };
+      }
+    }
+  }
   // A timer start changes neither the ending nor the percent (Codex r5b): it sends the percent the task already has.
   const percent = change.kind === 'timer-start' ? task.percent : goalPercent(result.amount, goal) ?? task.percent;
   const op: TuOp = { ...head(task.id), kind: 'record.put', base, day, percent };
@@ -146,7 +163,7 @@ export function occurrenceRecordOp(
   const pctUnchanged = pct && change.kind === 'set' && change.from !== undefined && result.amount === view.amount && result.done === view.done;
   if (sheet && !diff && !end && !hasNote) return null;
   if (pctUnchanged && !end && !hasNote) return null;
-  const noteOnly = hasNote && ((sheet && !diff && !end) || (pctUnchanged && !end));
+  const noteOnly = hasNote && !end && ((sheet && !diff) || (pct && result.amount === view.amount && result.done === view.done));
   const base = change.kind === 'set' && change.base !== undefined ? change.base : occurrence?.seq ?? 0;
   if (noteOnly) {
     return { ...head(repeat.id), kind: 'occ.put', base, day, value: { rec_values: change.recValues } } as TuOp;
@@ -193,11 +210,12 @@ export function taskPercentOps(
   const hasNote = writeNotes && recValues !== undefined;
   const numChanged = result.amount !== view.amount || result.done !== view.done;
   if (!numChanged && !hasNote) return [];
-  const op = { ...head(task.id), kind: 'record.put', base, day, percent: numChanged ? result.amount : task.percent } as TuOp & Record<string, unknown>;
-  if (numChanged) {
-    if (result.done) Object.assign(op, result.amount < 100 ? { end: 'partial', amount: result.amount } : { end: 'full' });
-    else if (view.done || result.amount === 100 || hasNote) op.end = 'open';
+  if (!numChanged && hasNote) {
+    return [{ ...head(task.id), kind: 'record.put', base, day, rec_values: recValues }];
   }
+  const op = { ...head(task.id), kind: 'record.put', base, day, percent: result.amount } as TuOp & Record<string, unknown>;
+  if (result.done) Object.assign(op, result.amount < 100 ? { end: 'partial', amount: result.amount } : { end: 'full' });
+  else if (view.done || result.amount === 100) op.end = 'open';
   if (hasNote) op.rec_values = recValues;
   return op.end === 'partial' && !readGoal(task.own_values) ? [taskGoalOp(task, { target: 100, unit: '%' }), op] : [op];
 }

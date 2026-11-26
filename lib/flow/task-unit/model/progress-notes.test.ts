@@ -9,6 +9,7 @@ import {
   DETAIL_TIMELINE_PC_LIMIT, DETAIL_TIMELINE_PHONE_LIMIT, FOLDER_HISTORY_ENTRY_LIMIT,
 } from '../compute/progress-notes';
 import { folderHistory } from '../compute/folder-journey-open';
+import { decide } from './conflict';
 import { newBatchId, newCmdId, newDeviceId, newOpId, newRepeatId, newTaskId } from './ids';
 import type { TuOp } from './ops';
 import {
@@ -33,8 +34,8 @@ const DEV2 = 'device-pn-2';
 const TODAY = '2026-11-26';
 const BASE_MS = Date.parse('2026-11-26T09:00:00Z');
 
-function setupBackend() {
-  return new TuMemoryBackend([OWNER], () => BASE_MS);
+function setupBackend(serverNowMs = BASE_MS) {
+  return new TuMemoryBackend([OWNER], () => serverNowMs);
 }
 
 function applyOps(backend: TuMemoryBackend, ops: TuOp[], deviceId = DEV1) {
@@ -134,6 +135,9 @@ test('2. Validation parity: invalid rec_values rejected identically in wire and 
     { note: '널\0포함' },
     { note: '제어\u001F문자' },
     { note: 'DEL\u007F문자' },
+    { note: 'C1\u0080문자' },
+    { note: 'C1\u0085문자' },
+    { note: 'C1\u009F문자' },
     { unknown: 'x' },
     { note: 123 },
     ['note'],
@@ -611,12 +615,19 @@ test('7. SQL migration, rollback, and verify files: exact production rollback bo
   const rbDrops = [...rbSql.matchAll(/drop\s+function\s+if\s+exists\s+flowme_private\.([a-z0-9_]+)\s*\([^)]*\)\s*;/gi)].map(m => m[1]);
   assert.deepEqual(rbDrops, ['tu_record_values_valid_v1'], 'rollback drops ONLY tu_record_values_valid_v1');
 
-  // Verify r2 SQL invariants (P1-1 separate rec_values judgment & P1-2 done_kind guarded by writes_ending)
+  // Verify r2 & r3 SQL invariants (dedicated note-only shape without percent, separate ext.noteVer {s,d,t}, untouched value metadata, C1 control char parity)
+  const opBeforeSql = migFns.get('tu_operation_before_flow_v1')!.body;
   const progSql = migFns.get('tu_progress_stage2')!.body;
   const dispSql = migFns.get('tu_dispatch_stage3')!.body;
-  assert.match(progSql, /recValuesMark/, 'tu_progress_stage2 tracks recValuesMark separately');
+  assert.match(opBeforeSql, /when 'record\.put' then required:=required\|\|array\['base','day'\]; optional:=array\['percent','undoOf','amount','add','started','end','rec_values'\];/, 'tu_operation_before_flow_v1 accepts note-only record.put without percent');
+  assert.match(recValFn, /U&'\[\\0001-\\001F\\007F-\\009F\]'/, 'tu_record_values_valid_v1 rejects C0/DEL/C1 locale-independently');
+  assert.match(progSql, /pure_note_shape/, 'tu_progress_stage2 recognizes dedicated note-only shape without percent');
+  assert.match(progSql, /noteVer/, 'tu_progress_stage2 tracks ext.noteVer separately');
   assert.match(progSql, /note_stale/, 'tu_progress_stage2 judges note staleness separately');
+  assert.match(progSql, /if not note_only and not undo_note_only then/, 'tu_progress_stage2 never updates task on note-only write/undo');
   assert.match(progSql, /if writes_ending and done_values->>'status'<>'done' then kind:=null; end if;/, 'tu_progress_stage2 clears done_kind only when writes_ending');
+  assert.match(dispSql, /noteVer/, 'tu_dispatch_stage3 tracks ext.noteVer separately');
+  assert.match(dispSql, /occ_note_only/, 'tu_dispatch_stage3 preserves at_ms/device_id/recVer on note-only occ.put');
   assert.match(dispSql, /apply_rec_values/, 'tu_dispatch_stage3 judges rec_values separately on additive occ.put');
   assert.match(dispSql, /amount_changed/, 'tu_dispatch_stage3 avoids recomputing done_kind on note-only/unchanged-amount occ.put');
 
@@ -998,4 +1009,365 @@ test('9. r2 P1-2: note-only edit (or note + unchanged value) on a past record pr
   assert.equal(occ.done_kind, 'partial');
   assert.equal(occ.amount, 10);
   assert.equal(readRecordNote(occ), '회차 과거 메모 2');
+});
+
+test('10. r3 P1-1 (SQL-mirror decide + memory backend + two-store sync): note-only edit sends only rec_values and never overwrites newer B 40%, 100% done, or end:full', async () => {
+  // 10a. Dedicated note-only shape validation in wire
+  const dummyTid = newTaskId();
+  const pureNoteOp: TuOp = { id: dummyTid, opId: newOpId(), at: BASE_MS, kind: 'record.put', base: 2, day: TODAY, rec_values: { note: '메모만' } };
+  assert.equal(isTuOp(pureNoteOp), true, 'wire accepts dedicated note-only record.put without percent');
+  assert.equal(isTuOp({ id: dummyTid, opId: newOpId(), at: BASE_MS, kind: 'record.put', base: 2, day: TODAY, rec_values: null }), true);
+  assert.equal(isTuOp({ id: dummyTid, opId: newOpId(), at: BASE_MS, kind: 'record.put', base: 2, day: TODAY }), false, 'record.put without percent or rec_values rejected');
+  assert.equal(isTuOp({ id: dummyTid, opId: newOpId(), at: BASE_MS, kind: 'record.put', base: 2, day: TODAY, amount: 10, rec_values: { note: 'x' } }), false, 'value record.put without percent rejected');
+  assert.equal(isValidRecordValues({ note: 'line\u2028and\u2029ok' }), true, 'U+2028/U+2029 allowed');
+
+  // 10b. Direct SQL-mirror decide(): note-only vs newer B 40% (later & earlier clocks) and vs B 100% done end:full
+  for (const scenario of [
+    { label: 'B 40% (A later clock)', bPct: 40, bEnd: undefined as 'full' | undefined, aAt: BASE_MS + 3000, expectStatus: 'open', expectPct: 40, expectDoneOn: null, expectKind: null },
+    { label: 'B 40% (A earlier clock)', bPct: 40, bEnd: undefined as 'full' | undefined, aAt: BASE_MS + 1500, expectStatus: 'open', expectPct: 40, expectDoneOn: null, expectKind: null },
+    { label: 'B 100% done end:full', bPct: 100, bEnd: 'full' as const, aAt: BASE_MS + 3000, expectStatus: 'done', expectPct: 100, expectDoneOn: TODAY, expectKind: 'full' },
+  ]) {
+    const taskB: TuTask = {
+      id: newTaskId(), parent_id: null, folder_id: null, title: '보고서', sort_key: 'J',
+      groups: { done: { s: 5, t: BASE_MS + 2000, d: DEV2 } }, ext: { recVer: 5 }, delete_batch: null,
+      do_unit: 'day', do_date: TODAY, do_time: null, memo: null,
+      status: scenario.expectStatus as TuTask['status'], percent: scenario.expectPct, done_on: scenario.expectDoneOn,
+      due_date: null, wait_since: null, first_date: TODAY, postpone_count: 0, moved_by_hand: false,
+      notify_off: false, repeat_from: null, origin: null, own_values: { goal: { target: 100, unit: '%' } }, seq: 5,
+      created_at: '2026-11-26T00:00:00Z', updated_at: '2026-11-26T00:00:00Z', deleted_at: null,
+    };
+    const recB: TuDayRecord = {
+      task_id: taskB.id, day: TODAY, percent: scenario.expectPct, amount: null, started_at: null,
+      done_kind: scenario.expectKind as TuDayRecord['done_kind'], moved_to: null, moved_unit: null, late_days: null,
+      memo: null, do_time: null, done_subtask_ids: null, source: 'user', ext: { recVer: 5 },
+      at_ms: BASE_MS + 2000, device_id: DEV2, deleted_at: null, seq: 5,
+      created_at: '2026-11-26T00:00:00Z', updated_at: '2026-11-26T00:00:00Z',
+    };
+    const noteOp: TuOp = {
+      id: taskB.id, opId: newOpId(), at: scenario.aAt, kind: 'record.put',
+      base: 2, day: TODAY, rec_values: { note: 'annotation only' },
+    };
+    const d = decide(taskB, noteOp, DEV1, scenario.aAt + 100, null, {
+      seq: 6, getRecord: () => recB, getRecords: () => [recB],
+    });
+    assert.equal(d.result, 'applied', `${scenario.label}: SQL-mirror decide applies note-only`);
+    assert.equal(d.row, undefined, `${scenario.label}: note-only never mutates task row`);
+    assert.ok(d.record);
+    assert.equal(d.record.percent, scenario.expectPct);
+    assert.equal(d.record.done_kind, scenario.expectKind);
+    assert.equal(d.record.at_ms, BASE_MS + 2000, `${scenario.label}: value at_ms stays B's`);
+    assert.equal(d.record.device_id, DEV2, `${scenario.label}: value device_id stays B's`);
+    assert.equal(d.record.ext.recVer, 5, `${scenario.label}: value recVer stays B's`);
+    assert.deepEqual(d.record.ext.rec_values, { note: 'annotation only' });
+    assert.deepEqual(d.record.ext.noteVer, { s: 6, d: DEV1, t: scenario.aAt });
+  }
+
+  // 10c. Memory backend exact Codex sequences (note-percent-901, 902, 903) via taskPercentOps
+  const backend = setupBackend(BASE_MS + 60_000);
+  for (const tc of [
+    { name: 'note-percent-901 (B 40%, A later)', bOp: { percent: 40 }, aAt: BASE_MS + 3000, expStatus: 'open', expPct: 40, expDoneOn: null, expKind: null },
+    { name: 'note-percent-902 (B 100% end:full, A later)', bOp: { percent: 100, end: 'full' as const }, aAt: BASE_MS + 3000, expStatus: 'done', expPct: 100, expDoneOn: TODAY, expKind: 'full' },
+    { name: 'note-percent-903 (B 40%, A earlier)', bOp: { percent: 40 }, aAt: BASE_MS + 1500, expStatus: 'open', expPct: 40, expDoneOn: null, expKind: null },
+  ]) {
+    const task = createGoalTask(backend, tc.name, { target: 100, unit: '%' });
+    let res = applyOps(backend, [{
+      id: task.id, opId: newOpId(), at: BASE_MS + 1000, kind: 'record.put',
+      base: task.seq, day: TODAY, percent: 20,
+    }], DEV1);
+    assert.equal(res.ok, true);
+    const snapRows = pullAll(backend);
+    const taskA = snapRows.tasks.find(t => t.id === task.id)!;
+    const recsA = snapRows.dayRecords.filter(r => r.task_id === task.id);
+    const viewA = taskView(taskA, recsA, TODAY);
+
+    // Device B saves newer value (40% or 100% done end:full)
+    res = applyOps(backend, [{
+      id: task.id, opId: newOpId(), at: BASE_MS + 2000, kind: 'record.put',
+      base: taskA.seq, day: TODAY, ...tc.bOp,
+    }], DEV2);
+    assert.equal(res.ok, true);
+    const afterB = pullAll(backend);
+    const taskAfterB = afterB.tasks.find(t => t.id === task.id)!;
+    const recAfterB = afterB.dayRecords.find(r => r.task_id === task.id && r.day === TODAY)!;
+
+    // Device A edits ONLY the note via taskPercentOps (with stale viewA & base taskA.seq)
+    const built = taskPercentOps(taskA, viewA, { amount: 20, done: false }, TODAY, taskA.seq, { note: 'annotation only' }, true);
+    assert.equal(built.length, 1);
+    const noteOp = { ...built[0], at: tc.aAt };
+    assert.equal(Object.hasOwn(noteOp, 'percent'), false, `${tc.name}: builder omits percent`);
+    res = applyOps(backend, [noteOp], DEV1);
+    assert.equal(res.ok, true);
+    if (res.ok) assert.equal(res.value.results[0].result, 'applied', `${tc.name}: note-only applied`);
+
+    const finalRows = pullAll(backend);
+    const finalTask = finalRows.tasks.find(t => t.id === task.id)!;
+    const finalRec = finalRows.dayRecords.find(r => r.task_id === task.id && r.day === TODAY)!;
+    assert.deepEqual([finalTask.status, finalTask.percent, finalTask.done_on], [tc.expStatus, tc.expPct, tc.expDoneOn], `${tc.name}: task value/ending preserved`);
+    assert.equal(finalTask.seq, taskAfterB.seq, `${tc.name}: task.seq untouched`);
+    assert.equal(finalRec.done_kind ?? null, tc.expKind, `${tc.name}: done_kind preserved`);
+    assert.equal(finalRec.percent, tc.expPct, `${tc.name}: dayRecord.percent preserved`);
+    assert.equal(finalRec.at_ms, recAfterB.at_ms, `${tc.name}: value at_ms preserved`);
+    assert.equal(finalRec.device_id, recAfterB.device_id, `${tc.name}: value device_id preserved`);
+    assert.equal(finalRec.ext.recVer, recAfterB.ext.recVer, `${tc.name}: value recVer preserved`);
+    assert.deepEqual(finalRec.ext.rec_values, { note: 'annotation only' }, `${tc.name}: note saved`);
+    assert.deepEqual(finalRec.ext.noteVer, { s: finalRec.seq, d: DEV1, t: tc.aAt }, `${tc.name}: separate ext.noteVer recorded`);
+
+    // Note-only undo reverts ONLY A's note without touching B's value or ending
+    const undoRes = applyOps(backend, [{
+      id: task.id, opId: newOpId(), at: tc.aAt + 50, kind: 'record.put',
+      base: finalRec.seq, day: TODAY, percent: 0, undoOf: noteOp.opId,
+    }], DEV1);
+    assert.equal(undoRes.ok, true);
+    if (undoRes.ok) assert.equal(undoRes.value.results[0].result, 'applied');
+    const afterUndo = pullAll(backend);
+    const taskUndone = afterUndo.tasks.find(t => t.id === task.id)!;
+    const recUndone = afterUndo.dayRecords.find(r => r.task_id === task.id && r.day === TODAY)!;
+    assert.deepEqual([taskUndone.status, taskUndone.percent, taskUndone.done_on], [tc.expStatus, tc.expPct, tc.expDoneOn]);
+    assert.equal(recUndone.done_kind ?? null, tc.expKind);
+    assert.equal(readRecordNote(recUndone), null);
+  }
+
+  // 10d. End-to-end two independent client stores (Device A offline note vs Device B 100% done end:full)
+  const syncBackend = setupBackend(BASE_MS + 60_000);
+  const sharedTask = createGoalTask(syncBackend, '두 기기 동기화', { target: 100, unit: '%' });
+  applyOps(syncBackend, [{
+    id: sharedTask.id, opId: newOpId(), at: BASE_MS + 100, kind: 'record.put',
+    base: sharedTask.seq, day: TODAY, percent: 20,
+  }], DEV1);
+  const mkStorage = () => {
+    const m = new Map<string, string>();
+    return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => { m.set(k, v); }, removeItem: (k: string) => { m.delete(k); } };
+  };
+  let clockMs = BASE_MS + 1000;
+  const openSync = syncBackend.handle(OWNER, { kind: 'open' });
+  assert.equal(openSync.ok, true);
+  if (!openSync.ok) throw new Error('open failed');
+  const storeA = await createTuStore({
+    owner: OWNER, database: memoryDatabase({ durable: true }), now: () => clockMs, autoSync: false, tabs: {},
+    open: openSync.value, storage: mkStorage(), wait: async () => {}, progressNotesWrite: true,
+    transport: async req => syncBackend.handle(OWNER, req),
+  });
+  const storeB = await createTuStore({
+    owner: OWNER, database: memoryDatabase({ durable: true }), now: () => clockMs, autoSync: false, tabs: {},
+    open: openSync.value, storage: mkStorage(), wait: async () => {}, progressNotesWrite: true,
+    transport: async req => syncBackend.handle(OWNER, req),
+  });
+  await storeA.flush();
+  await storeB.flush();
+
+  // Device B completes to 100% done with end:full and syncs to server
+  clockMs = BASE_MS + 2000;
+  const tB = storeB.getTask(sharedTask.id)!;
+  const opsB = taskPercentOps(tB, taskView(tB, storeB.getDayRecords(sharedTask.id), TODAY), { amount: 100, done: true }, TODAY, tB.seq, undefined, true);
+  await storeB.commitOps(opsB);
+  await storeB.flush();
+
+  // Device A (still seeing 20% offline) edits ONLY the note at a LATER clock and flushes
+  clockMs = BASE_MS + 3000;
+  const tA = storeA.getTask(sharedTask.id)!;
+  const opsA = taskPercentOps(tA, taskView(tA, storeA.getDayRecords(sharedTask.id), TODAY), { amount: 20, done: false }, TODAY, tA.seq, { note: 'unsynced client note' }, true);
+  assert.equal(Object.hasOwn(opsA[0], 'percent'), false);
+  await storeA.commitOps(opsA);
+  await storeA.flush();
+  await storeB.flush();
+
+  for (const [label, st] of [['storeA', storeA], ['storeB', storeB]] as const) {
+    const t = st.getTask(sharedTask.id)!;
+    const r = st.getDayRecords(sharedTask.id).find(x => x.day === TODAY)!;
+    assert.deepEqual([t.status, t.percent, t.done_on, r.done_kind, readRecordNote(r)], ['done', 100, TODAY, 'full', 'unsynced client note'], `${label} converges to B completion + A note`);
+    assert.equal(st.getHeld().length, 0);
+  }
+  storeA.close();
+  storeB.close();
+});
+
+test('11. r3 offline queue variant: gate-off drops queued note-only command after peer updates 30% -> 50% (outbox, meta.batch, and end-to-end store)', async () => {
+  const backend = setupBackend(BASE_MS + 60_000);
+  const task = createGoalTask(backend, '진행률 대기열', { target: 100, unit: '%' });
+  applyOps(backend, [{
+    id: task.id, opId: newOpId(), at: BASE_MS + 100, kind: 'record.put',
+    base: task.seq, day: TODAY, percent: 30,
+  }], DEV1);
+  const at30 = pullAll(backend);
+  const task30 = at30.tasks.find(t => t.id === task.id)!;
+  const view30 = taskView(task30, at30.dayRecords.filter(r => r.task_id === task.id), TODAY);
+
+  // Device A builds note-only op at 30%
+  const noteOps = taskPercentOps(task30, view30, { amount: 30, done: false }, TODAY, task30.seq, { note: '메모만 바꿈' }, true);
+  assert.equal(noteOps.length, 1);
+  assert.equal(Object.hasOwn(noteOps[0], 'percent'), false, 'queued note-only op has no percent');
+
+  // Device B updates to 50% on server
+  applyOps(backend, [{
+    id: task.id, opId: newOpId(), at: BASE_MS + 200, kind: 'record.put',
+    base: task30.seq, day: TODAY, percent: 50,
+  }], DEV2);
+  const task50 = pullAll(backend).tasks.find(t => t.id === task.id)!;
+  assert.equal(task50.percent, 50);
+
+  // 11a. Outbox nextBatch with gate OFF drops the whole command even though task is now 50%
+  const snap: Snapshot = {
+    meta: {
+      epoch: 1, cursor: task50.seq, purgeFloor: 0, state: 'moved', deviceId: DEV1,
+      serial: 0, generation: 1, schemaVersion: 1, settings: {}, folderRedirects: {}, batch: null,
+    },
+    rows: new Map([[rowKey('task', task50.id), { kind: 'task', id: task50.id, value: task50 }]]),
+    outbox: new Map(),
+    held: new Map(),
+    conflicts: new Map(),
+  };
+  enqueue(snap, noteOps, BASE_MS + 300);
+  assert.equal(nextBatch(snap, BASE_MS + 300, false, false), null, 'gate-off drops queued note-only command completely');
+  assert.equal(snap.outbox.size, 0);
+
+  // 11b. Persisted meta.batch with gate OFF also drops the whole command
+  const batchId = newBatchId();
+  snap.outbox.set(1, { key: 1, cmdId: 'cmd-q', ops: noteOps, createdAt: BASE_MS + 300, batchId });
+  snap.meta.batch = {
+    schema: 'flowme-tu-batch/1', epoch: 1, deviceId: DEV1, batchId, cursor: task50.seq,
+    commands: [{ cmdId: 'cmd-q', ops: noteOps }],
+  };
+  assert.equal(nextBatch(snap, BASE_MS + 300, false, false), null, 'gate-off drops persisted meta.batch note-only command');
+  assert.equal(snap.outbox.size, 0);
+  assert.equal(snap.meta.batch, null);
+
+  // 11c. End-to-end store: offline note committed while at 30%, peer saves 50%, gate turns OFF before replay -> 0 apply sent, server stays 50%
+  const sent: TuRequest[] = [];
+  const openInfo = backend.handle(OWNER, { kind: 'open' });
+  assert.equal(openInfo.ok, true);
+  if (!openInfo.ok) throw new Error('open failed');
+  const db = memoryDatabase({ durable: true });
+  const m = new Map<string, string>();
+  const storage = { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => { m.set(k, v); }, removeItem: (k: string) => { m.delete(k); } };
+
+  const storeOffline = await createTuStore({
+    owner: OWNER, database: db, now: () => BASE_MS + 300, autoSync: false, tabs: {},
+    open: openInfo.value, storage, wait: async () => {}, progressNotesWrite: false,
+    transport: async req => { sent.push(req); return backend.handle(OWNER, req); },
+  });
+  await storeOffline.commitOps(noteOps);
+  await storeOffline.flush();
+  assert.equal(sent.filter(r => r.kind === 'apply').length, 0, 'gate-off replay sends zero apply requests for note-only op');
+  const finalTask = pullAll(backend).tasks.find(t => t.id === task.id)!;
+  assert.equal(finalTask.percent, 50, 'server stays at 50% (never rewound to 30%)');
+  assert.equal(storeOffline.getTask(task.id)?.percent, 50, 'client store shows 50%');
+  storeOffline.close();
+});
+
+test('12. r3 P1-2 (SQL-mirror decide + memory backend): repeat occurrence note never overwrites value ownership/time; subsequent stale absolute value returns kept-other and newer value applies', () => {
+  // 12a. Direct SQL-mirror decide() on occ.put
+  const rep: TuRepeat = {
+    id: newRepeatId(), title: '매일 독서', memo: null, folder_id: null, time: null,
+    checklist: [], rule: { freq: 'daily' }, start_date: '2026-11-20', ends: { kind: 'none' },
+    notify_off: false, stopped_on: null, prev_repeat_id: null, goal: { target: 20, unit: '쪽' },
+    seq: 1, created_at: '2026-11-20T00:00:00Z', updated_at: '2026-11-20T00:00:00Z',
+    deleted_at: null, delete_batch: null, origin: null, ext: {}, groups: {},
+  };
+  const occAfterB: TuOccurrence = {
+    repeat_id: rep.id, day: TODAY, status: 'open', percent: 50, amount: 10, time: null, done_on: null,
+    title_snapshot: rep.title, done_item_ids: [], detached_task_id: null, memo: null,
+    ext: { recVer: 28, textMarks: {} }, at_ms: BASE_MS + 2000, device_id: DEV2, seq: 28,
+    created_at: '2026-11-26T00:00:00Z', updated_at: '2026-11-26T00:00:00Z', deleted_at: null,
+  };
+  const noteDecision = decide(null, {
+    id: rep.id, opId: newOpId(), at: BASE_MS + 3000, kind: 'occ.put',
+    base: 27, day: TODAY, value: { rec_values: { note: 'independent' } },
+  }, DEV1, BASE_MS + 3000, null, {
+    seq: 29,
+    getS3: ((k: string) => (k === 'repeat' ? rep : occAfterB)) as never,
+  });
+  assert.equal(noteDecision.result, 'applied');
+  const occAfterNote = noteDecision.s3![0].row as TuOccurrence;
+  assert.equal(occAfterNote.at_ms, BASE_MS + 2000, 'SQL-mirror occ.put note-only preserves B at_ms');
+  assert.equal(occAfterNote.device_id, DEV2, 'SQL-mirror occ.put note-only preserves B device_id');
+  assert.equal(occAfterNote.ext.recVer, 28, 'SQL-mirror occ.put note-only preserves B recVer');
+  assert.deepEqual(occAfterNote.ext.noteVer, { s: 29, d: DEV1, t: BASE_MS + 3000 });
+  assert.deepEqual(occAfterNote.ext.rec_values, { note: 'independent' });
+
+  const staleDecision = decide(null, {
+    id: rep.id, opId: newOpId(), at: BASE_MS + 1000, kind: 'occ.put',
+    base: 27, day: TODAY, value: { amount: 2 },
+  }, DEV1, BASE_MS + 3100, null, {
+    seq: 30,
+    getS3: ((k: string) => (k === 'repeat' ? rep : occAfterNote)) as never,
+  });
+  assert.equal(staleDecision.result, 'kept-other', 'SQL-mirror stale absolute value after note returns kept-other');
+
+  // 12b. Memory backend: exact Codex sequences (occ-peer-same-author, occ-peer-changed-time, independence-occurrence-inverse)
+  const backend = setupBackend(BASE_MS + 60_000);
+
+  // Case 1: occ-peer-same-author (seed 3 -> B saves 10 -> A saves note -> A sends stale absolute 2 -> kept-other)
+  const rep1 = createGoalRepeat(backend, '반복 A 동일 기기', { target: 20, unit: '쪽' });
+  applyOps(backend, [{ id: rep1.id, opId: newOpId(), at: BASE_MS + 500, kind: 'occ.put', base: 0, day: TODAY, value: { amount: 3 } }], DEV2);
+  const seed1 = pullAll(backend).occurrences!.find(o => o.repeat_id === rep1.id && o.day === TODAY)!;
+  applyOps(backend, [{ id: rep1.id, opId: newOpId(), at: BASE_MS + 2000, kind: 'occ.put', base: seed1.seq, day: TODAY, value: { amount: 10 } }], DEV2);
+  const afterB1 = pullAll(backend).occurrences!.find(o => o.repeat_id === rep1.id && o.day === TODAY)!;
+
+  let res = applyOps(backend, [{
+    id: rep1.id, opId: newOpId(), at: BASE_MS + 3000, kind: 'occ.put',
+    base: seed1.seq, day: TODAY, value: { rec_values: { note: 'independent note' } },
+  }], DEV1);
+  assert.equal(res.ok, true);
+  if (res.ok) assert.equal(res.value.results[0].result, 'applied');
+  let occ1 = pullAll(backend).occurrences!.find(o => o.repeat_id === rep1.id && o.day === TODAY)!;
+  assert.equal(occ1.at_ms, afterB1.at_ms);
+  assert.equal(occ1.device_id, DEV2);
+  assert.equal(occ1.ext.recVer, afterB1.ext.recVer);
+  assert.deepEqual(occ1.ext.noteVer, { s: occ1.seq, d: DEV1, t: BASE_MS + 3000 });
+
+  res = applyOps(backend, [{
+    id: rep1.id, opId: newOpId(), at: BASE_MS + 1000, kind: 'occ.put',
+    base: seed1.seq, day: TODAY, value: { amount: 2 },
+  }], DEV1);
+  assert.equal(res.ok, true);
+  if (res.ok) assert.equal(res.value.results[0].result, 'kept-other', 'stale absolute value after own note MUST return kept-other');
+  occ1 = pullAll(backend).occurrences!.find(o => o.repeat_id === rep1.id && o.day === TODAY)!;
+  assert.equal(occ1.amount, 10);
+  assert.equal(readRecordNote(occ1), 'independent note');
+
+  // Case 2: occ-peer-changed-time (seed 3 -> B saves 10 at T+2000 -> Device C saves note at T+600 -> A sends stale absolute 2 at T+1000 -> kept-other)
+  const DEV3 = 'device-pn-3';
+  const rep2 = createGoalRepeat(backend, '반복 C 이른 시각', { target: 20, unit: '쪽' });
+  applyOps(backend, [{ id: rep2.id, opId: newOpId(), at: BASE_MS + 500, kind: 'occ.put', base: 0, day: TODAY, value: { amount: 3 } }], DEV2);
+  const seed2 = pullAll(backend).occurrences!.find(o => o.repeat_id === rep2.id && o.day === TODAY)!;
+  applyOps(backend, [{ id: rep2.id, opId: newOpId(), at: BASE_MS + 2000, kind: 'occ.put', base: seed2.seq, day: TODAY, value: { amount: 10 } }], DEV2);
+  res = applyOps(backend, [{
+    id: rep2.id, opId: newOpId(), at: BASE_MS + 600, kind: 'occ.put',
+    base: seed2.seq, day: TODAY, value: { rec_values: { note: 'C early note' } },
+  }], DEV3);
+  assert.equal(res.ok, true);
+  if (res.ok) assert.equal(res.value.results[0].result, 'applied');
+  res = applyOps(backend, [{
+    id: rep2.id, opId: newOpId(), at: BASE_MS + 1000, kind: 'occ.put',
+    base: seed2.seq, day: TODAY, value: { amount: 2 },
+  }], DEV1);
+  assert.equal(res.ok, true);
+  if (res.ok) assert.equal(res.value.results[0].result, 'kept-other', 'stale absolute value after earlier-clock peer note MUST return kept-other');
+  const occ2 = pullAll(backend).occurrences!.find(o => o.repeat_id === rep2.id && o.day === TODAY)!;
+  assert.equal(occ2.amount, 10);
+  assert.equal(readRecordNote(occ2), 'C early note');
+
+  // Case 3: independence-occurrence-inverse (seed 3 -> B saves 10 at T+2000 -> A saves note at T+4000 -> B saves 12 at T+3000 -> applied!)
+  const rep3 = createGoalRepeat(backend, '반복 역전 시각', { target: 20, unit: '쪽' });
+  applyOps(backend, [{ id: rep3.id, opId: newOpId(), at: BASE_MS + 500, kind: 'occ.put', base: 0, day: TODAY, value: { amount: 3 } }], DEV2);
+  const seed3 = pullAll(backend).occurrences!.find(o => o.repeat_id === rep3.id && o.day === TODAY)!;
+  applyOps(backend, [{ id: rep3.id, opId: newOpId(), at: BASE_MS + 2000, kind: 'occ.put', base: seed3.seq, day: TODAY, value: { amount: 10 } }], DEV2);
+  res = applyOps(backend, [{
+    id: rep3.id, opId: newOpId(), at: BASE_MS + 4000, kind: 'occ.put',
+    base: seed3.seq, day: TODAY, value: { rec_values: { note: 'A late note' } },
+  }], DEV1);
+  assert.equal(res.ok, true);
+  const noteOcc3 = pullAll(backend).occurrences!.find(o => o.repeat_id === rep3.id && o.day === TODAY)!;
+  const savedNoteVer = noteOcc3.ext.noteVer;
+
+  res = applyOps(backend, [{
+    id: rep3.id, opId: newOpId(), at: BASE_MS + 3000, kind: 'occ.put',
+    base: seed3.seq, day: TODAY, value: { amount: 12 },
+  }], DEV2);
+  assert.equal(res.ok, true);
+  if (res.ok) assert.equal(res.value.results[0].result, 'applied', 'newer value 12 applies even when intervening note had later clock');
+  const occ3 = pullAll(backend).occurrences!.find(o => o.repeat_id === rep3.id && o.day === TODAY)!;
+  assert.equal(occ3.amount, 12);
+  assert.equal(readRecordNote(occ3), 'A late note');
+  assert.deepEqual(occ3.ext.noteVer, savedNoteVer, 'value write never updates ext.noteVer');
 });

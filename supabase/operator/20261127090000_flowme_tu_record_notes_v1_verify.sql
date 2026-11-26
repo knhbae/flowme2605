@@ -17,10 +17,10 @@ select
     else 'MISMATCH'
   end as status
 from (values
-  ('tu_operation_before_flow_v1', '103ccd4a213f69227998836e89c77642', '3a489cfa3f56b009b22b762b11b212ab'),
-  ('tu_progress_stage2',          '4e7eb906627344da5811bbdfcf607283', 'f55787ae8705c465c7f84bbb553156e1'),
+  ('tu_operation_before_flow_v1', '103ccd4a213f69227998836e89c77642', '19c58fde96502e03da3d32a34b981a49'),
+  ('tu_progress_stage2',          '4e7eb906627344da5811bbdfcf607283', '043ab736339c60cfc8477cd1f6344370'),
   ('tu_move_effect_internal_v1',  '285c46ba42cb0c994e3017beaa6d1311', 'de0260aa8c12cfe9394d8360d54d2b3a'),
-  ('tu_dispatch_stage3',          '25dd38209b311797ba0020bc5760665c', '662542f457a2b853484f60f9480726b3')
+  ('tu_dispatch_stage3',          '25dd38209b311797ba0020bc5760665c', 'a104f3752aa3e04443418a2bb7aae2a2')
 ) as e(f, old_md5, new_md5)
 left join pg_catalog.pg_proc p on p.proname = e.f
 left join pg_catalog.pg_namespace n on n.oid = p.pronamespace and n.nspname = 'flowme_private'
@@ -62,12 +62,18 @@ begin
   if flowme_private.tu_record_values_valid_v1(pg_catalog.jsonb_build_object('note', pg_catalog.repeat('가', 300))) is not true then
     raise exception 'FAIL: 300-char note rejected';
   end if;
-  -- Invalid: empty string, >300 chars, line breaks/tabs/control chars, unknown key, non-string, non-object
+  if flowme_private.tu_record_values_valid_v1(pg_catalog.jsonb_build_object('note', U&'a\2028b\2029c')) is not true then
+    raise exception 'FAIL: U+2028/U+2029 rejected';
+  end if;
+  -- Invalid: empty string, >300 chars, line breaks/tabs/C0/DEL/C1 control chars, unknown key, non-string, non-object
   if flowme_private.tu_record_values_valid_v1('{"note":""}'::jsonb)
      or flowme_private.tu_record_values_valid_v1(pg_catalog.jsonb_build_object('note', pg_catalog.repeat('가', 301)))
      or flowme_private.tu_record_values_valid_v1(pg_catalog.jsonb_build_object('note', E'줄1\n줄2'))
      or flowme_private.tu_record_values_valid_v1(pg_catalog.jsonb_build_object('note', E'줄1\r줄2'))
      or flowme_private.tu_record_values_valid_v1(pg_catalog.jsonb_build_object('note', E'탭\t포함'))
+     or flowme_private.tu_record_values_valid_v1(pg_catalog.jsonb_build_object('note', U&'c1\0080x'))
+     or flowme_private.tu_record_values_valid_v1(pg_catalog.jsonb_build_object('note', U&'c1\0085x'))
+     or flowme_private.tu_record_values_valid_v1(pg_catalog.jsonb_build_object('note', U&'c1\009Fx'))
      or flowme_private.tu_record_values_valid_v1('{"unknown":"x"}'::jsonb)
      or flowme_private.tu_record_values_valid_v1('{"note":123}'::jsonb)
      or flowme_private.tu_record_values_valid_v1('[]'::jsonb)

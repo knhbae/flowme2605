@@ -51,7 +51,7 @@ export function recordLimit(key: string): number {
   return RECORD_KEYS[key]?.max ?? TU_RECORD_NOTE_LIMIT;
 }
 
-const badSingleLine = /[\u0000-\u001F\u007F\uD800-\uDFFF]/u;
+const badSingleLine = /[\u0000-\u001F\u007F-\u009F\uD800-\uDFFF]/u;
 const badMultiLine = /[\0\uD800-\uDFFF]/u;
 
 function validRecordFieldValue(v: unknown, spec: RecordFieldSpec): boolean {
@@ -135,7 +135,7 @@ export function cleanRecordText(key: string, text: string): string {
   const spec = RECORD_KEYS[key];
   const collapsed = spec?.singleLine === false
     ? text.replace(/\0/g, '').trim()
-    : text.replace(/[\r\n\t]+/g, ' ').replace(/[\u0000-\u001F\u007F]/g, '').trim();
+    : text.replace(/[\r\n\t]+/g, ' ').replace(/[\u0000-\u001F\u007F-\u009F]/g, '').trim();
   const chars = [...collapsed];
   return chars.length > max ? chars.slice(0, max).join('') : collapsed;
 }
@@ -149,12 +149,24 @@ export function nextRecordValues(existingExt: unknown, key: string, text: string
   return Object.keys(next).length ? next : null;
 }
 
+/** True when an op is a dedicated note-only edit carrying only `rec_values` and no value/ending fields. */
+export function isNoteOnlyRecordOp(op: TuOp): boolean {
+  if (op.kind === 'record.put') {
+    return Object.hasOwn(op, 'rec_values') &&
+      op.percent === undefined && op.amount === undefined && op.add === undefined &&
+      op.started === undefined && op.end === undefined && op.undoOf === undefined;
+  }
+  if (op.kind === 'occ.put') {
+    return Object.hasOwn(op.value, 'rec_values') && Object.keys(op.value).length === 1 && !Object.hasOwn(op, 'add');
+  }
+  return false;
+}
+
 /**
  * Strips `rec_values` from a single `record.put` or `occ.put` at send/replay time when `writeNotes` is false (Step 1 gate).
  * - For `occ.put`: removes `value.rec_values`; returns `null` if no other value fields and no `add` remain.
- * - For `record.put`: removes `rec_values`; when `task` is provided and the op was a pure note-only write
- *   (no amount/add/started/end/undoOf and either a non-% goal task or unchanged percent), returns `null` so it does not
- *   inadvertently alter task status/done_on on a pre-migration server.
+ * - For `record.put`: removes `rec_values`; drops the op completely when it was a dedicated note-only edit (no `percent`),
+ *   or (for any legacy bundled op) when `task` is provided and no value/ending changed.
  */
 export function gateRecordOpForSend(
   op: TuOp,
@@ -165,6 +177,7 @@ export function gateRecordOpForSend(
   if (op.kind === 'record.put') {
     if (!Object.hasOwn(op, 'rec_values')) return op;
     const { rec_values: _omit, ...rest } = op;
+    if (rest.percent === undefined) return null;
     const hasOtherProgress =
       rest.amount !== undefined || rest.add !== undefined || rest.started !== undefined ||
       rest.end !== undefined || rest.undoOf !== undefined;

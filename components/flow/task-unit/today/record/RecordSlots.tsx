@@ -72,17 +72,19 @@ function writeTask(
   const task = store.getTask(id);
   if (!task || store.readOnly) return Promise.resolve();
   const view = viewOf(store, task), day = onDay ?? localToday();
+  const dayRec = store.getDayRecords(id).find(r => !r.deleted_at && r.day === day);
+  const recordBase = Math.max(task.seq, dayRec?.seq ?? 0);
   const ops: TuOp[] = view.mode === 'pct'
     ? taskPercentOps(
         task,
         view,
         projected(view, change),
         day,
-        change.kind === 'set' ? change.base : undefined,
+        change.kind === 'set' && change.base !== undefined ? change.base : recordBase,
         change.kind === 'set' ? change.recValues : undefined,
         writeNotes,
       )
-    : [taskRecordOp(task, task.seq, day, view, change, writeNotes)].filter((op): op is TuOp => !!op);
+    : [taskRecordOp(task, recordBase, day, view, change, writeNotes)].filter((op): op is TuOp => !!op);
   if (!ops.length) return Promise.resolve();
   return store.commitOps(ops).then(() => { if (notice) snack({ text: notice, undo: { firstOpId: ops[0].opId } }); }, () => snack({ text: '저장하지 못했어요. 다시 해 주세요.' }));
 }
@@ -122,7 +124,12 @@ export function RecordSheetFor({ store, id, close, progressNotesWrite }: {
 }) {
   useStoreTick(store);
   // What the sheet opened with: its save sends only the change over it (another device's +1 meanwhile is kept).
-  const [opened] = useState(() => { const t = store.getTask(id); return { amount: t ? viewOf(store, t).amount : 0, base: t?.seq ?? 0 }; });
+  const [opened] = useState(() => {
+    const t = store.getTask(id);
+    const today = localToday();
+    const todayRec = store.getDayRecords(id).find(r => !r.deleted_at && r.day === today);
+    return { amount: t ? viewOf(store, t).amount : 0, base: Math.max(t?.seq ?? 0, todayRec?.seq ?? 0) };
+  });
   const task = store.getTask(id);
   if (!task) return null;
   const today = localToday();
@@ -252,7 +259,9 @@ export function RecordMenuRow({ store, id, close, className, subClass }: { store
     close();
     const result = setAmount(view, view.amount, { part: true });
     // Only the end goes (the number shown stays as stored, so a +1 not yet seen here is not overwritten).
-    writeTask(store, id, { kind: 'set', result, from: view.amount, base: task.seq }, result.notice);
+    const today = localToday();
+    const todayRec = store.getDayRecords(id).find(r => !r.deleted_at && r.day === today);
+    writeTask(store, id, { kind: 'set', result, from: view.amount, base: Math.max(task.seq, todayRec?.seq ?? 0) }, result.notice);
   }}><span>여기까지 하고 끝내기</span><span className={subClass}>{amountText(view)}</span></button>;
 }
 

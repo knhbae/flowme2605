@@ -105,12 +105,16 @@ export function detachOps(store:TuStore,repeat:TuRepeat,day:string,when:TuWhen,o
   if(Object.keys(ownValues).length)ops.push({...head(id),kind:'task.set',group:'extra',base:0,value:{own_values:ownValues}});
   const occRecValues=writeNotes?readRecordValuesFromExt(occurrence?.ext):{};
   const hasRecNotes=Object.keys(occRecValues).length>0;
-  if((goal && occurrence && (occurrence.amount!=null || occurrence.started_at || occurrence.done_kind)) || (occurrence && hasRecNotes)){
-    const today=localToday(),end=occurrence.status==='done'?(occurrence.done_kind==='partial'?'partial' as const:'full' as const):undefined;
-    ops.push({...head(id),kind:'record.put',base:0,day:day<=today?day:today,percent:occurrence.percent,
-      ...(occurrence.amount!=null?{amount:occurrence.amount}:{}),...(end?{end}:{}),
-      ...(occurrence.started_at?{started:{from:null,to:occurrence.started_at}}:{}),
+  const hasOccProgress=Boolean(goal && occurrence && (occurrence.amount!=null || occurrence.started_at || occurrence.done_kind));
+  if(hasOccProgress){
+    const today=localToday(),end=occurrence!.status==='done'?(occurrence!.done_kind==='partial'?'partial' as const:'full' as const):undefined;
+    ops.push({...head(id),kind:'record.put',base:0,day:day<=today?day:today,percent:occurrence!.percent,
+      ...(occurrence!.amount!=null?{amount:occurrence!.amount}:{}),...(end?{end}:{}),
+      ...(occurrence!.started_at?{started:{from:null,to:occurrence!.started_at}}:{}),
       ...(hasRecNotes?{rec_values:occRecValues}:{})});
+  }else if(occurrence && hasRecNotes){
+    const today=localToday();
+    ops.push({...head(id),kind:'record.put',base:0,day:day<=today?day:today,rec_values:occRecValues});
   }
   const keys=rekey(repeat.checklist.length);
   for(const [index,item] of repeat.checklist.entries()){

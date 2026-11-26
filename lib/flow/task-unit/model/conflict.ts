@@ -217,8 +217,8 @@ export function decide(row: TuTask | undefined | null, op: TuOp, deviceId: strin
   if(op.kind==='record.put'){
     // An undo is decided on the task as it is (Neon r6e P2-1): a deleted task is not revived first, as in SQL.
     const progress=decideProgress(op.undoOf?row:current,op,mark,stamp,ctx);
-    if(!progress.row)return progress;
-    return {...progress,result:revived?'revived':'applied',ancestors};
+    if(progress.result!=='applied' && progress.result!=='revived')return progress;
+    return {...revival,...progress,result:revived?'revived':'applied',ancestors};
   }
   if (op.kind === 'task.restore'){
     const members=descendants(row.id,ctx).filter(t=>t.deleted_at && row.delete_batch && t.delete_batch===row.delete_batch);
