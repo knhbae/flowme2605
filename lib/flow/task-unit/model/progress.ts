@@ -3,7 +3,7 @@ import type { TuDecision, TuDecisionContext } from './conflict';
 import { addAmount, goalPercent, meetsGoal, sameValue, timerCap, type TuDoneKind } from './goal';
 import type { TuRecordOp } from './ops';
 import { readGoal } from './task-extra';
-import type { TuDayRecord, TuGroupValues, TuMark, TuTask } from './types';
+import type { TuDayRecord, TuGroupValues, TuJsonObject, TuMark, TuTask } from './types';
 import { recordVersion, rowVersion, taskVersion, withVersion, withoutVersion } from './version';
 
 /**
@@ -115,7 +115,7 @@ export function decideProgress(task:TuTask, op:TuRecordOp, mark:TuMark, stamp:st
         : ('recValuesMark' in e ? (e.recValuesMark ? {s:e.recValuesMark.s,d:e.recValuesMark.d,t:null} : null) : prevNoteVer);
       const tombstone=!e.hadRecord && !record.moved_unit && record.memo===null && record.do_time===null && record.done_subtask_ids===null &&
         record.percent==null && record.amount==null && record.started_at==null && record.done_kind==null && !undoRv;
-      let ext={...baseUndoExt,recVer:live?recordVersion(live):0,...(undoRv?{rec_values:undoRv}:{}),...(!tombstone && undoNoteVer?{noteVer:undoNoteVer}:{})};
+      let ext:TuJsonObject={...baseUndoExt,recVer:live?recordVersion(live):0,...(undoRv?{rec_values:undoRv}:{}),...(!tombstone && undoNoteVer?{noteVer:undoNoteVer}:{})};
       if(tombstone){
         record.deleted_at=stamp;
         if(e.s!==undefined && e.ver===undefined)ext=withVersion(ext,0,mark.s);
