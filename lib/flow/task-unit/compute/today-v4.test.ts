@@ -2,8 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { addDays } from './dates';
 import {
-  activePhoneBucketMonth, aheadThroughNextMonth, archiveLineContext, bucketLabel, bucketOpenCount, dateFromHeader, emptyDayLabel, isTaskLine,
-  existingTask, inBatches, recommendedSaves, reviewBundles, pastDayMeta, periodFold, pastDoneCount, pastPage,
+  activePhoneBucketMonth, aheadThroughNextMonth, archiveLineContext, BUCKET_SCROLL_MARGIN_TOP, bucketLabel, bucketMonthFoldCount,
+  bucketOpenCount, dateFromHeader, emptyBucketGroupLabel, emptyDayLabel, emptyRunLabel, groupEmptyBuckets, isBucketEmpty, isTaskLine,
+  existingTask, inBatches, recommendedSaves, reviewBundles, pastDayMeta, periodFold, pastDoneCount, pastPage, PHONE_TOP_ROW_HEIGHT,
   phoneDateHeadLabel, isSimilarTitle, lineTitle, periodRangeLabel, planV4Rows, readOpenBuckets, repeatOnTodayList,
   newlyDone, previewFromAnswer, previewFromSettings, recommendReview, settlingLines, rememberedPreview, rememberPreview,
   shouldFoldDone, similarOpenTask, splitDoneLines, titleKey, writeOpenBuckets,
@@ -398,13 +399,16 @@ test('Future View v1.2: aheadThroughNextMonth, phoneDateHeadLabel, and localStor
   );
   // 12월 남은 날 has 1 ("12월 안에") + 1 (12/04) + 2 (12/18) = 4; 12/01 is in the 7-day window and 2/10 is after next month.
   assert.equal(aheadThroughNextMonth(rows, today, countOf), 4);
-  assert.equal(phoneDateHeadLabel(today), '오늘 · 11월 25일 수');
-  assert.equal(phoneDateHeadLabel(today, '2026-11-28'), '오늘 · 11월 25일 수');
-  assert.equal(phoneDateHeadLabel(today, '2026-12-01', null), '오늘 · 11월 25일 수', 'Dec 1 in 7-day window stays on today head');
+  assert.equal(phoneDateHeadLabel(today), '11월 25일 수');
+  assert.equal(phoneDateHeadLabel(today, '2026-11-28'), '11월 25일 수');
+  assert.equal(phoneDateHeadLabel(today, '2026-12-01', null), '11월 25일 수', 'Dec 1 in 7-day window stays on today head');
   assert.equal(phoneDateHeadLabel(today, '2026-12-01', '2026-12-01'), '12월', '12월 bucket at top switches head to 12월');
   assert.equal(phoneDateHeadLabel(today, '2026-12-03'), '12월');
   assert.equal(phoneDateHeadLabel(today, '2027-01-01'), '1월');
+  assert.equal(phoneDateHeadLabel(today, '2026-12-01', '2026-12-01', '2026-12-18'), '12월 18일 금', 'chosen write day overrides top date label');
   assert.equal(phoneDateHeadLabel('2026-11-10', '2026-11-18', '2026-11-01'), '11월', 'mid-month 11월 남은 날 bucket at top shows 11월');
+  assert.equal(PHONE_TOP_ROW_HEIGHT, 44);
+  assert.equal(BUCKET_SCROLL_MARGIN_TOP, 52);
   assert.equal(activePhoneBucketMonth(today, '2026-12-01', '2026-12-01'), '2026-12-01');
   assert.equal(activePhoneBucketMonth(today, '2026-12-01', null), null);
   assert.equal(emptyDayLabel('2026-12-01', '2026-11-30'), '내일 · 12월 1일 화');
@@ -438,4 +442,73 @@ test('Future View v1.2: aheadThroughNextMonth, phoneDateHeadLabel, and localStor
     d => (d === '2026-11-20' || d === '2026-12-05' ? 1 : 0),
     (u, d) => (u === 'month' && (d === '2026-11-01' || d === '2026-12-01') ? 1 : 0),
   )), 3, '11/20 (1) + 12월 안에 (1) + 12/05 (1) = 3; 이번 달 안에 stays in fold row');
+});
+
+test('Today Tidy v1.3 (B): empty-day folding, today/tomorrow never folding, month label on 1st, empty-month grouping, sim fix 3', () => {
+  // 1. Mockup B scenario (today = 2026-11-26): tasks on 11/26, 11/27, 11/30; empty 28-29 and Dec 1-3; all months empty.
+  const today = '2026-11-26';
+  const rows = planV4Rows({
+    start: today, end: '2027-02-28', today,
+    dayHasContent: d => d === '2026-11-26' || d === '2026-11-27' || d === '2026-11-30',
+    periodHasContent: () => false,
+    buckets: true,
+    foldEmpty: true,
+  });
+  assert.ok(!rows.some(r => r.kind === 'month'), 'no separate month divider row');
+  const empties = rows.filter(r => r.kind === 'empty') as Extract<V4Row, { kind: 'empty' }>[];
+  assert.deepEqual(empties.map(e => e.dates), [
+    ['2026-11-28', '2026-11-29'],
+    ['2026-12-01', '2026-12-02', '2026-12-03'],
+  ]);
+  assert.equal(emptyRunLabel(empties[0].dates, today), '28~29일 · 비어 있음');
+  assert.equal(emptyRunLabel(empties[1].dates, today), '12월 1~3일 · 비어 있음');
+
+  // Consecutive empty months fold into "12월 남은 날~2월"
+  const grouped = groupEmptyBuckets(rows);
+  const bg = grouped.find(r => r.kind === 'bucket-group');
+  assert.ok(bg && bg.kind === 'bucket-group');
+  assert.equal(bg.buckets.length, 3);
+  assert.equal(emptyBucketGroupLabel(bg.buckets, today), '12월 남은 날~2월');
+
+  // 2. Today and tomorrow are NEVER folded even when all 7 days are empty; runs split at month boundary.
+  const allEmpty = planV4Rows({
+    start: today, end: '2027-02-28', today,
+    dayHasContent: () => false,
+    periodHasContent: () => false,
+    buckets: true,
+    foldEmpty: true,
+  });
+  assert.equal(allEmpty[0].kind, 'day');
+  assert.equal((allEmpty[0] as { date: string }).date, today);
+  const allEmptyRuns = allEmpty.filter(r => r.kind === 'empty') as Extract<V4Row, { kind: 'empty' }>[];
+  assert.deepEqual(allEmptyRuns.map(e => e.dates), [
+    ['2026-11-27'], // tomorrow: never folded
+    ['2026-11-28', '2026-11-29', '2026-11-30'], // Nov run
+    ['2026-12-01', '2026-12-02', '2026-12-03'], // Dec run starting with 12월 1일
+  ]);
+  assert.equal(emptyRunLabel(allEmptyRuns[0].dates, today), '내일 · 27일 금');
+  assert.equal(emptyRunLabel(allEmptyRuns[1].dates, today), '28~30일 · 비어 있음');
+  assert.equal(emptyRunLabel(allEmptyRuns[2].dates, today), '12월 1~3일 · 비어 있음');
+
+  // 3. Sim fix (3): on 12/01 with "12월 안에" tasks in the fold row, 12월 남은 날 is NOT empty and is NOT absorbed into 1월~2월.
+  const dec1 = '2026-12-01';
+  const dec1Rows = planV4Rows({
+    start: dec1, end: '2027-03-31', today: dec1,
+    dayHasContent: () => false,
+    periodHasContent: (u, d) => u === 'month' && d === '2026-12-01',
+    buckets: true,
+    foldEmpty: true,
+  });
+  const dec1Buckets = bucketsOf(dec1Rows);
+  assert.equal(dec1Buckets[0].month, '2026-12-01');
+  assert.equal(dec1Buckets[0].hasMonthBlock, false);
+  assert.equal(dec1Buckets[0].monthFoldHasContent, true);
+  assert.equal(isBucketEmpty(dec1Buckets[0]), false, '12월 남은 날 must not be treated as empty when 12월 안에 tasks exist');
+  assert.equal(bucketMonthFoldCount(dec1Buckets[0], (u, d) => (u === 'month' && d === '2026-12-01' ? 2 : 0)), 2);
+
+  const dec1Grouped = groupEmptyBuckets(dec1Rows);
+  assert.ok(dec1Grouped.some(r => r.kind === 'bucket' && r.month === '2026-12-01'), '12월 남은 날 stays standalone');
+  const tailGroup = dec1Grouped.find(r => r.kind === 'bucket-group');
+  assert.ok(tailGroup && tailGroup.kind === 'bucket-group');
+  assert.equal(emptyBucketGroupLabel(tailGroup.buckets, dec1), '1월~3월');
 });

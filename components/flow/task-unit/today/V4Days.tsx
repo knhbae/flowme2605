@@ -6,8 +6,9 @@ import { addDays, weekday } from '../../../../lib/flow/task-unit/compute/dates';
 import { blockKey, type TuDayBlock } from '../../../../lib/flow/task-unit/compute/today-window';
 import { getBlock, monthOf, periodStart, rootCount, todayPeriodLabel, type PeriodUnit, type TaskBlocks } from '../../../../lib/flow/task-unit/compute/workspace';
 import {
-  activePhoneBucketMonth, aheadThroughNextMonth, bucketLabel, bucketOpenCount, emptyDayLabel, periodFold, periodRangeLabel, phoneDateHeadLabel,
-  planV4Rows, readOpenBuckets, writeOpenBuckets, type V4Bucket, type V4Row,
+  activePhoneBucketMonth, aheadThroughNextMonth, bucketLabel, bucketMonthFoldCount, bucketOpenCount,
+  emptyBucketGroupLabel, emptyDayLabel, emptyRunLabel, groupEmptyBuckets, periodFold, periodRangeLabel,
+  phoneDateHeadLabel, planV4Rows, readOpenBuckets, writeOpenBuckets, type V4Bucket, type V4Row,
 } from '../../../../lib/flow/task-unit/compute/today-v4';
 import { repeatOnDList, tomorrowBar } from '../../../../lib/flow/task-unit/compute/today-d4';
 import d4 from './TodayD4.module.css';
@@ -70,12 +71,20 @@ type Props = {
   headHost?: HTMLElement | null;
   /** Called when a past date (< today) is chosen in the phone calendar sheet. */
   onJumpPast?: (date: string) => void;
+  /** Today Tidy v1.3 (phone): opens 지난 날 보기 from the top row. */
+  onOpenPast?: () => void;
+  /** Today Tidy v1.3 (phone): scrolls back to today when "오늘로" is tapped in the top row. */
+  onJumpToday?: () => void;
   /** Initial expanded bucket months (YYYY-MM-01) for tests; defaults to localStorage. */
   initialOpenBuckets?: readonly string[];
   /** Initial calendar sheet state for tests. */
   initialCalSheet?: { mode: PhoneCalendarMode; initial: string } | null;
   /** Initial temporary day block key (e.g. "day/2026-12-20") for tests. */
   initialTempKey?: string | null;
+  /** Initial expanded empty-day dates for tests (phone B folding; resets on tab leave). */
+  initialExpandedEmpty?: readonly string[];
+  /** Initial chosen date being written (sim finding 8) for tests. */
+  initialChosenDay?: string | null;
 };
 const openRoots = (block: TuDayBlock) => block.unfiled.filter(l => !l.depth && l.task.status === 'open').length +
   block.folders.reduce((n, g) => n + g.lines.filter(l => !l.depth && l.task.status === 'open').length, 0);
@@ -161,7 +170,8 @@ function useSettledHeader() {
 export function V4Days({
   today, start: requestedStart, end: requestedEnd, repeatEnd, blocks, render, repeats, occurrences, paused, memoDays,
   remainingToday, dayOptions, pinned, control, due, temp, dropTemp, openDay,
-  phone = true, viewDay, topBucket, headHost, onJumpPast, initialOpenBuckets, initialCalSheet = null, initialTempKey = null,
+  phone = true, viewDay, topBucket, headHost, onJumpPast, onOpenPast, onJumpToday,
+  initialOpenBuckets, initialCalSheet = null, initialTempKey = null, initialExpandedEmpty, initialChosenDay = null,
 }: Props) {
   // Today and tomorrow are always in the list, even after a jump to a far earlier day.
   const end = requestedEnd < addDays(today, 1) ? addDays(today, 1) : requestedEnd;
@@ -175,6 +185,28 @@ export function V4Days({
   const [writing, setWriting] = useState<string | null>(null);
   // The picked empty day shown with a temporary header (V10-11), as its block key.
   const [tempKey, setTempKey] = useState<string | null>(initialTempKey);
+  // Today Tidy v1.3 (sim finding 8): the date chosen from a sheet while actively writing on it.
+  const [chosenDay, setChosenDay] = useState<string | null>(initialChosenDay);
+  // Today Tidy v1.3 (B): expanded empty-day runs; lives in component state only so leaving the tab re-folds them.
+  const [expandedEmpty, setExpandedEmpty] = useState<ReadonlySet<string>>(() => new Set(initialExpandedEmpty ?? []));
+  const expandEmptyRun = useCallback((dates: readonly string[]) => {
+    setExpandedEmpty(old => {
+      const next = new Set(old);
+      for (const d of dates) next.add(d);
+      return next;
+    });
+  }, []);
+  const collapseEmptyRun = useCallback((dates: readonly string[]) => {
+    setExpandedEmpty(old => {
+      const next = new Set(old);
+      for (const d of dates) {
+        const k = blockKey('day', d);
+        if (k === writing || k === live) continue;
+        next.delete(d);
+      }
+      return next;
+    });
+  }, [writing, live]);
   // Future View v1.2: expanded month buckets (YYYY-MM-01), kept on this device only via localStorage.
   const [openBuckets, setOpenBuckets] = useState<ReadonlySet<string>>(() =>
     initialOpenBuckets ? new Set(initialOpenBuckets) : readOpenBuckets(typeof localStorage !== 'undefined' ? localStorage : undefined));
@@ -231,8 +263,8 @@ export function V4Days({
     for (const candidate of [writing?.slice(writing.indexOf('/') + 1), live?.slice(live.indexOf('/') + 1), tempKey?.slice(tempKey.indexOf('/') + 1), pinned]) {
       if (candidate && /^\d{4}-\d{2}-\d{2}$/.test(candidate) && candidate > scanEnd) scanEnd = candidate;
     }
-    return planV4Rows({ start, end: scanEnd, today, dayHasContent: date => has('day', date), periodHasContent: (unit, date) => has(unit, date), buckets: true });
-  }, [blocks, repeatRows, writing, live, tempKey, pinned, memoDays, start, end, today]);
+    return planV4Rows({ start, end: scanEnd, today, dayHasContent: date => has('day', date), periodHasContent: (unit, date) => has(unit, date), buckets: true, foldEmpty: phone });
+  }, [blocks, repeatRows, writing, live, tempKey, pinned, memoDays, start, end, today, phone]);
   const layoutNow = useMemo<Layout>(() => {
     const foldKeys = [weekKey, monthKey].filter(k => !rowsNow.some(r => r.key === k));
     const roots = (key: string) => { const unit = key.slice(0, key.indexOf('/')) as PeriodUnit, block = getBlock(blocks, unit, key.slice(key.indexOf('/') + 1));
@@ -242,16 +274,19 @@ export function V4Days({
     const w = foldKeys.includes(weekKey) ? roots(weekKey) : { open: 0, all: 0, done: 0 }, m = foldKeys.includes(monthKey) ? roots(monthKey) : { open: 0, all: 0, done: 0 };
     const entry = (row: TuTask): DueEntry => ({ id: row.id, unit: row.do_unit, date: row.do_date, folderId: row.folder_id, task: row });
     const dueWeek = (due?.week ?? []).map(entry), dueMonth = (due?.month ?? []).map(entry);
-    // Shown when the periods hold anything, done tasks included (nothing production lists may become unreachable).
+    // Shown when the periods hold anything, done tasks included (nothing production lists may become unreachable),
+    // or while actively writing into this week / this month from the bucket sheet.
+    const foldWriting = writing === weekKey || live === weekKey || writing === monthKey || live === monthKey;
     const fold = periodFold(w.all + dueWeek.length, m.all + dueMonth.length)
-      ? { week: w.open + dueWeek.length, month: m.open + dueMonth.length, done: w.done + m.done } : null;
-    return { today, rows: rowsNow, foldKeys, fold, dueWeek, dueMonth, openBuckets, tempKey };
-  }, [today, rowsNow, weekKey, monthKey, blocks, repeatRows, due, openBuckets, tempKey]);
+      ? { week: w.open + dueWeek.length, month: m.open + dueMonth.length, done: w.done + m.done }
+      : foldWriting ? { week: 0, month: 0, done: 0 } : null;
+    return { today, rows: rowsNow, foldKeys, fold, dueWeek, dueMonth, openBuckets, tempKey, expandedEmpty };
+  }, [today, rowsNow, weekKey, monthKey, blocks, repeatRows, due, openBuckets, tempKey, expandedEmpty, writing, live]);
   const frozen = useRef<Layout | null>(null);
   // A tap that opens another block (an empty day, a bucket, a calendar day) while a line is written joins the layout
   // right away, so its write line gets the caret in the same tap; the line being left is blurred (and saved) by write().
-  if (!liveMark || !frozen.current || (writing && !layoutHasBlock(frozen.current.rows, writing))
-    || frozen.current.openBuckets !== openBuckets || frozen.current.tempKey !== tempKey) frozen.current = layoutNow;
+  if (!liveMark || !frozen.current || (writing && !layoutHasBlock(frozen.current.rows, writing) && !frozen.current.foldKeys.includes(writing))
+    || frozen.current.openBuckets !== openBuckets || frozen.current.tempKey !== tempKey || frozen.current.expandedEmpty !== expandedEmpty) frozen.current = layoutNow;
   const L = frozen.current;
   const rows = L.rows;
   const tomorrowOf = addDays(L.today, 1);
@@ -466,6 +501,11 @@ export function V4Days({
     }
   }, [tempKey, writing, live, dropTemp, setBucketOpen]);
   useEffect(() => {
+    if (!chosenDay) return;
+    const key = blockKey('day', chosenDay);
+    if (writing !== key && live !== key && tempKey !== key) setChosenDay(null);
+  }, [chosenDay, writing, live, tempKey]);
+  useEffect(() => {
     let intent: { key: string; button: HTMLElement; at: number } | null = null;
     const down = (e: PointerEvent) => {
       const button = e.target instanceof Element ? e.target.closest<HTMLElement>(SCROLLER + ' h2[data-tu-date] > button') : null;
@@ -521,7 +561,7 @@ export function V4Days({
         ...extra, before: top ? <>{extra.before}{top}</> : extra.before,
         heading: unit === 'day' ? undefined : todayPeriodLabel(unit as PeriodUnit, date, L.today), showGroupMove: unit === 'day',
         showBlank: shown && writeFolder?.key !== key,
-        v4: { head, headClass: headClass + (isToday ? ' ' + v4.today : ''), onHead: e => openHead(key, e.currentTarget), writeFolder: writeFolder?.key === key ? writeFolder.folder : null,
+        v4: { head: phone && isToday ? null : head, headClass: headClass + (isToday ? ' ' + v4.today : ''), hideHead: phone && isToday, onHead: e => openHead(key, e.currentTarget), writeFolder: writeFolder?.key === key ? writeFolder.folder : null,
           foldDone: unit === 'day', hideDone: unit === 'day', foldClass: v4.donef, sectionClass: v4.section + (isToday && !phone ? ' ' + d4.todayArea : '') },
       })}
     </div>;
@@ -534,7 +574,31 @@ export function V4Days({
     const first = view?.querySelector<HTMLElement>('[data-v4-bucket]');
     if (!view || !first) return;
     markJump(view);
-    view.scrollTo({ top: view.scrollTop + first.getBoundingClientRect().top - view.getBoundingClientRect().top, behavior: 'smooth' });
+    // Sim fix (2): leave 8px clearance under the fixed top row so the bucket header is fully visible.
+    view.scrollTo({ top: Math.max(0, view.scrollTop + first.getBoundingClientRect().top - view.getBoundingClientRect().top - 8), behavior: 'smooth' });
+  }
+  function scrollToPeriods() {
+    const view = scroller();
+    const target = view?.querySelector<HTMLElement>('[data-v4-row="periods"]');
+    if (!view || !target) return;
+    markJump(view);
+    view.scrollTo({ top: Math.max(0, view.scrollTop + target.getBoundingClientRect().top - view.getBoundingClientRect().top - 8), behavior: 'smooth' });
+  }
+  function handleWriteMonth(month: string) {
+    setCalSheet(null);
+    const key = blockKey('month', month);
+    if (month === monthOf(L.today)) {
+      write(key, null, () => setFoldOpen(true));
+      scrollToPeriods();
+      return;
+    }
+    write(key, null, () => setBucketOpen(month, true));
+    const view = scroller();
+    const bucketEl = view?.querySelector<HTMLElement>('[data-v4-bucket="' + month + '"]');
+    if (view && bucketEl) {
+      markJump(view);
+      view.scrollTo({ top: Math.max(0, view.scrollTop + bucketEl.getBoundingClientRect().top - view.getBoundingClientRect().top - 8), behavior: 'smooth' });
+    }
   }
   function handleCalendarConfirm(date: string) {
     const mode = calSheet?.mode ?? 'jump';
@@ -550,6 +614,7 @@ export function V4Days({
       return;
     }
     write(key, null, () => {
+      setChosenDay(date);
       if (inBucket) setBucketOpen(monthOf(date), true);
       if (!filled) setTempKey(key);
     });
@@ -577,9 +642,27 @@ export function V4Days({
     if (!fold) return null;
     // Writing or composing inside the folded row keeps it open.
     const busy = !!liveMark && (L.foldKeys.includes(live ?? '') || !!live?.startsWith('due/'));
-    const label = <span>이번 주 안에 <b>{fold.week}</b> · 이번 달 안에 <b>{fold.month}</b>{fold.done ? <> · 끝냄 {fold.done}</> : null}</span>;
-    if (!foldOpen && !busy) return <button type="button" key="periods" data-v4-row="periods" className={v4.perq} aria-expanded="false" onClick={() => setFoldOpen(true)}>
-      {label}<span aria-hidden="true">›</span></button>;
+    const writingFold = L.foldKeys.includes(writing ?? '');
+    const label = phone
+      ? (fold.week > 0 && fold.month === 0 && !fold.done
+        ? <><b className={v4.wkTitle}>이번 주 안에</b><small className={v4.wkRange}>{periodRangeLabel('week', periodStart('week', L.today))}</small></>
+        : fold.week === 0 && fold.month > 0 && !fold.done
+          ? <><b className={v4.wkTitle}>이번 달 안에</b><small className={v4.wkRange}>{periodRangeLabel('month', periodStart('month', L.today))}</small></>
+          : <span className={v4.wkMix}><b className={v4.wkTitle}>이번 주 안에</b> {fold.week} · <b className={v4.wkTitle}>이번 달 안에</b> {fold.month}{fold.done ? <> · 끝냄 {fold.done}</> : null}</span>)
+      : <span>이번 주 안에 <b>{fold.week}</b> · 이번 달 안에 <b>{fold.month}</b>{fold.done ? <> · 끝냄 {fold.done}</> : null}</span>;
+    if (!foldOpen && !busy && !writingFold) {
+      if (phone) {
+        const countBadge = fold.week > 0 && fold.month === 0 && !fold.done
+          ? fold.week + ' ›'
+          : fold.week === 0 && fold.month > 0 && !fold.done
+            ? fold.month + ' ›'
+            : '›';
+        return <button type="button" key="periods" data-v4-row="periods" data-v4-periods-phone="" className={v4.wkFold} aria-expanded="false" onClick={() => setFoldOpen(true)}>
+          {label}<span className={v4.wkMeta} aria-hidden="true">{countBadge}</span></button>;
+      }
+      return <button type="button" key="periods" data-v4-row="periods" className={v4.perq} aria-expanded="false" onClick={() => setFoldOpen(true)}>
+        {label}<span aria-hidden="true">›</span></button>;
+    }
     const bucket = (key: string) => { const unit = key.slice(0, key.indexOf('/')) as PeriodUnit, date = key.slice(key.indexOf('/') + 1);
       return block(unit, date, <><span className={v4.lb}>{todayPeriodLabel(unit, date, L.today)}</span><span className={v4.rg}>· {periodRangeLabel(unit, date)}</span></>, {}, v4.gl); };
     // Due this week / later this month: the same rows production lists under 이번 주 마감. Each row keeps the place it
@@ -589,37 +672,106 @@ export function V4Days({
       <div className={v4.dueh}>{title}</div>
       {entries.map(e => <div key={e.id} data-tu-v4-block={'due/' + e.id}>{render({ unit: e.unit, date: e.date, unfiled: [{ task: current.get(e.id) ?? e.task, depth: 0 }], folders: [] },
         { folderId: e.folderId, flat: true, showBlank: false })}</div>)}</div> : null;
-    return <div key="periods" data-v4-row="periods" className={v4.perx}>
+    return <div key="periods" data-v4-row="periods" data-v4-periods-phone={phone ? '' : undefined} className={phone ? v4.perx + ' ' + v4.wkOpen : v4.perx}>
       <div className={v4.ph2}>{label}<button type="button" aria-expanded="true" onClick={() => setFoldOpen(false)}>접기 ▴</button></div>
       {L.foldKeys.filter(k => k.startsWith('week/')).map(bucket)}{dueList(L.dueWeek, '이번 주 마감')}
       {L.foldKeys.filter(k => k.startsWith('month/')).map(bucket)}{dueList(L.dueMonth, '이번 달 마감')}
     </div>;
   }
+  const activeChosenDay = (chosenDay && (
+    writing === blockKey('day', chosenDay)
+    || live === blockKey('day', chosenDay)
+    || tempKey === blockKey('day', chosenDay)
+    || (chosenDay === initialChosenDay && !writing && !live && !tempKey)
+  )) ? chosenDay : (tempKey?.startsWith('day/') ? tempKey.slice(4) : null);
   const inBucketView = activePhoneBucketMonth(L.today, viewDay, topBucket) !== null;
   const showAhead = aheadCount > 0 && !inBucketView;
   const phoneTop = phone ? <div className={v4.phoneTop} data-v4-phone-top="">
     <button type="button" className={v4.phoneDateHead} data-v4-date-head=""
-      onClick={() => setCalSheet({ mode: 'jump', initial: viewDay ?? L.today })}>
-      <b>{phoneDateHeadLabel(L.today, viewDay, topBucket)}</b><span aria-hidden="true">📅</span></button>
-    <div className={v4.aheadRow} data-v4-ahead-row={showAhead ? 'visible' : 'hidden'}>
+      onClick={() => setCalSheet({ mode: 'jump', initial: activeChosenDay ?? viewDay ?? L.today })}>
+      <span aria-hidden="true">📅</span><b>{phoneDateHeadLabel(L.today, viewDay, topBucket, activeChosenDay)}</b></button>
+    <button type="button" className={v4.phoneTopLink + ' ' + v4.phoneTopPast}
+      data-v4-past-btn={inBucketView ? undefined : ''}
+      data-v4-today-btn={inBucketView ? '' : undefined}
+      onClick={inBucketView ? onJumpToday : onOpenPast}>{inBucketView ? '오늘로' : '‹ 지난 날'}</button>
+    <span className={v4.aheadSlot} data-v4-ahead-row={showAhead ? 'visible' : 'hidden'}>
       <button type="button"
-        className={[v4.aheadBtn, !showAhead && v4.aheadBtnHidden].filter(Boolean).join(' ') || undefined}
+        className={[v4.phoneTopLink, v4.aheadBtn, !showAhead && v4.aheadBtnHidden].filter(Boolean).join(' ')}
         data-v4-ahead={showAhead ? '' : undefined}
         data-v4-ahead-hidden={showAhead ? undefined : 'true'}
         aria-hidden={showAhead ? undefined : 'true'}
         tabIndex={showAhead ? undefined : -1}
         disabled={!showAhead}
-        onClick={showAhead ? scrollToBuckets : undefined}>{showAhead ? `다음 달까지 ${aheadCount}개 ›` : '\u00a0'}</button></div>
+        onClick={showAhead ? scrollToBuckets : undefined}>{showAhead ? `다음 달까지 ${aheadCount} ›` : '\u00a0'}</button></span>
   </div> : null;
 
-  return <>{phoneTop && (headHost && typeof document !== 'undefined' ? createPortal(phoneTop, headHost) : phoneTop)}{rows.map(row => {
+  const displayRows = phone
+    ? groupEmptyBuckets(rows, b => {
+        const mk = bucketMonthWriteKey(b);
+        return writing === mk || live === mk || (openBuckets.has(b.month) && (b.monthHasContent || b.days.length > 0 || b.weeks.length > 0));
+      })
+    : rows;
+  let sawPhoneBucket = false;
+
+  return <>{phoneTop && (headHost && typeof document !== 'undefined' ? createPortal(phoneTop, headHost) : phoneTop)}{displayRows.map(row => {
     if (row.kind === 'empty') {
-      const date = row.dates[0];
-      const label = emptyDayLabel(date, L.today);
-      return <button type="button" key={row.key} data-v4-row={row.key} data-v4-empty={date} data-tu-day={date} className={v4.empRow} onMouseDown={e => e.preventDefault()}
-        aria-label={label + ' · 할 일 쓰기'}
-        onClick={e => write(blockKey('day', date), e.currentTarget)}>
-        <b>{label}</b><span className={v4.empWrite}>+ 쓰기</span></button>;
+      if (!phone) {
+        const date = row.dates[0];
+        const label = emptyDayLabel(date, L.today);
+        return <button type="button" key={row.key} data-v4-row={row.key} data-v4-empty={date} data-tu-day={date} className={v4.empRow} onMouseDown={e => e.preventDefault()}
+          aria-label={label + ' · 할 일 쓰기'}
+          onClick={e => write(blockKey('day', date), e.currentTarget)}>
+          <b>{label}</b><span className={v4.empWrite}>+ 쓰기</span></button>;
+      }
+      if (row.dates.length === 1) {
+        const date = row.dates[0];
+        const label = emptyDayLabel(date, L.today);
+        return <button type="button" key={row.key} data-v4-row={row.key} data-v4-empty={date} data-tu-day={date} className={v4.empRowPhone} onMouseDown={e => e.preventDefault()}
+          aria-label={label + ' · 할 일 쓰기'}
+          onClick={e => write(blockKey('day', date), e.currentTarget)}>
+          <b>{label}</b></button>;
+      }
+      const isExpanded = row.dates.some(d => L.expandedEmpty.has(d));
+      const rangeKey = row.dates[0] + '..' + row.dates[row.dates.length - 1];
+      if (!isExpanded) {
+        const runLabel = emptyRunLabel(row.dates, L.today);
+        return <button type="button" key={row.key} data-v4-row={row.key} data-v4-empty-run={rangeKey} data-tu-day={row.dates[0]}
+          className={v4.empRowPhone} aria-expanded="false"
+          onClick={() => expandEmptyRun(row.dates)}>
+          <b>{runLabel}</b><span className={v4.empCaret} aria-hidden="true">▾</span></button>;
+      }
+      return <div key={row.key} data-v4-row={row.key} data-v4-empty-expanded={rangeKey} className={v4.empRunExpanded}>
+        {row.dates.map((date, idx) => {
+          const label = emptyDayLabel(date, L.today);
+          const isLast = idx === row.dates.length - 1;
+          return <div key={date} className={v4.empRunItem}>
+            <button type="button" data-v4-empty={date} data-tu-day={date} className={v4.empRowPhone} onMouseDown={e => e.preventDefault()}
+              aria-label={label + ' · 할 일 쓰기'}
+              onClick={e => write(blockKey('day', date), e.currentTarget)}>
+              <b>{label}</b></button>
+            {isLast && <button type="button" className={v4.empCollapse} data-v4-empty-collapse={rangeKey}
+              onClick={() => collapseEmptyRun(row.dates)}>▴ 접기</button>}
+          </div>;
+        })}
+      </div>;
+    }
+    if (row.kind === 'bucket-group') {
+      const first = row.buckets[0], last = row.buckets[row.buckets.length - 1];
+      const label = emptyBucketGroupLabel(row.buckets, L.today);
+      const needsDivider = !sawPhoneBucket;
+      sawPhoneBucket = true;
+      return <Fragment key={row.key}>
+        {needsDivider && <div className={v4.bucketDivider} aria-hidden="true" />}
+        <div data-v4-row={row.key} data-v4-bucket={first.month} data-v4-bucket-from={first.from}
+          data-v4-bucket-range={first.month + '..' + last.month} data-v4-bucket-empty-group=""
+          className={v4.bucketWrap + ' ' + v4.bucketEmptyGroup}>
+          <button type="button" className={v4.bucketPhone} data-v4-bucket-toggle={first.month}
+            data-v4-bucket-sheet={first.month}
+            onClick={() => setCalSheet({ mode: 'bucket', initial: first.from })}>
+            <b>{label}</b><span className={v4.bucketEmptyHint}> · 비어 있음</span><span className={v4.bucketChevron} aria-hidden="true">›</span>
+          </button>
+        </div>
+      </Fragment>;
     }
     if (row.kind === 'bucket') {
       const monthNum = Number(row.month.slice(5, 7));
@@ -631,6 +783,51 @@ export function V4Days({
       const writingHere = writing === monthBlockKey || live === monthBlockKey;
       const isOpen = (openBuckets.has(row.month) && (hasAny || writingHere)) || bucketBusy;
       const showMonthBlock = (row.hasMonthBlock && (row.monthHasContent || writingHere)) || (!row.hasMonthBlock && !foldOpen && writingHere);
+      const aboveOpen = bucketMonthFoldCount(row, periodOpen);
+      const aboveAll = row.hasMonthBlock ? 0 : (rootCount(getBlock(blocks, 'month', row.month)) + (repeatRows.all.get(monthBlockKey) ?? 0));
+      const aboveCount = aboveOpen || aboveAll;
+      const hasAbove = !row.hasMonthBlock && (aboveCount > 0 || !!row.monthFoldHasContent);
+      if (phone) {
+        const needsDivider = !sawPhoneBucket;
+        sawPhoneBucket = true;
+        return <Fragment key={row.key}>
+          {needsDivider && <div className={v4.bucketDivider} aria-hidden="true" />}
+          <div data-v4-row={row.key} data-v4-bucket={row.month} data-v4-bucket-open={isOpen ? 'true' : 'false'} data-v4-bucket-from={row.from} className={v4.bucketWrap}>
+            {!hasAny && !isOpen ? (
+              hasAbove ? (
+                <button type="button" className={v4.bucketPhone + ' ' + v4.bucketPhoneHas} data-v4-bucket-toggle={row.month}
+                  data-v4-bucket-above-btn={row.month}
+                  onClick={() => { setFoldOpen(true); scrollToPeriods(); }}>
+                  <b>{label}</b>
+                  <span className={v4.bucketAbove} data-v4-bucket-above="">위에 {aboveCount || 1}개 ↑</span>
+                </button>
+              ) : (
+                <button type="button" className={v4.bucketPhone} data-v4-bucket-toggle={row.month}
+                  data-v4-bucket-sheet={row.month}
+                  onClick={() => setCalSheet({ mode: 'bucket', initial: row.from })}>
+                  <b>{label}</b><span className={v4.bucketEmptyHint}> · 비어 있음</span><span className={v4.bucketChevron} aria-hidden="true">›</span>
+                </button>
+              )
+            ) : (
+              <button type="button" className={v4.bucketPhone + ' ' + v4.bucketPhoneHas + (isOpen ? ' ' + v4.bucketPhoneOpen : '')}
+                data-v4-bucket-toggle={row.month} data-v4-bucket-target={monthBlockKey}
+                aria-expanded={isOpen}
+                onClick={() => setBucketOpen(row.month, !isOpen)}>
+                <b>{label}</b>
+                {hasAbove && <span className={v4.bucketAbove} data-v4-bucket-above="">위에 {aboveCount || 1}개 ↑</span>}
+                <span className={v4.bucketPhoneCount}>{count > 0 ? count + '개 ' : ''}{isOpen ? '▴' : '›'}</span>
+              </button>
+            )}
+            {isOpen && <div className={v4.bucketBody} data-v4-bucket-body={row.month}>
+              {showMonthBlock && block('month', row.month, <span className={v4.bucketSub}>{monthNum}월 안에</span>, {}, v4.gl)}
+              {row.weeks.map(ws => block('week', ws, <span className={v4.lb}>{todayPeriodLabel('week', ws, L.today)}</span>, {}, v4.gl))}
+              {row.days.map(date => renderDay(date, true))}
+              <button type="button" className={v4.bucketAdd} data-v4-bucket-add={row.month} data-v4-bucket-sheet={row.month}
+                onClick={() => setCalSheet({ mode: 'bucket', initial: row.from })}>+ {monthNum}월 안에 쓰기</button>
+            </div>}
+          </div>
+        </Fragment>;
+      }
       return <div key={row.key} data-v4-row={row.key} data-v4-bucket={row.month} data-v4-bucket-open={isOpen ? 'true' : 'false'} data-v4-bucket-from={row.from} className={v4.bucketWrap}>
         <div className={v4.bucket + (!hasAny && !isOpen ? ' ' + v4.bucketEmpty : '') + (isOpen ? ' ' + v4.bucketOpen : '')}>
           <button type="button" className={v4.bucketToggle} data-v4-bucket-toggle={row.month} data-v4-bucket-target={monthBlockKey}
@@ -682,11 +879,22 @@ export function V4Days({
     }
     const { date } = row;
     const isToday = date === L.today;
+    if (phone && isToday) {
+      return <Fragment key={row.key}>
+        {renderDay(date, false)}
+        {foldRow()}
+        <button type="button" className={v4.todaySpacer} data-v4-row="today-spacer" data-v4-today-spacer=""
+          aria-label="오늘에 할 일 쓰기" onMouseDown={e => e.preventDefault()}
+          onClick={e => write(blockKey('day', L.today), e.currentTarget)} />
+        <div className={v4.todayDivider} data-v4-today-divider="" aria-hidden="true" />
+        {tomorrowRow()}
+      </Fragment>;
+    }
     return <Fragment key={row.key}>{isToday && foldRow()}{renderDay(date, false)}{isToday && tomorrowRow()}</Fragment>;
   })}{calSheet && <PhoneCalendarSheet today={L.today} initial={calSheet.initial} mode={calSheet.mode}
-    hasDot={d => rootCount(getBlock(blocks, 'day', d)) > 0} onConfirm={handleCalendarConfirm} onClose={() => setCalSheet(null)} />}
+    hasDot={d => rootCount(getBlock(blocks, 'day', d)) > 0} onConfirm={handleCalendarConfirm} onWriteMonth={handleWriteMonth} onClose={() => setCalSheet(null)} />}
   <WriteAnywhere store={store} root={scroller} writeNoFolder={(key, anchor) => write(key, anchor)} writeInFolder={writeIn} onWrite={() => setGapWrites(n => n + 1)} /></>;
 }
 type DueEntry = { id: string; unit: TuUnit; date: string | null; folderId: string | null; task: TuTask };
 type Layout = { today: string; rows: V4Row[]; foldKeys: string[]; fold: { week: number; month: number; done: number } | null; dueWeek: DueEntry[]; dueMonth: DueEntry[];
-  openBuckets: ReadonlySet<string>; tempKey: string | null };
+  openBuckets: ReadonlySet<string>; tempKey: string | null; expandedEmpty: ReadonlySet<string> };

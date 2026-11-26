@@ -7,7 +7,7 @@ import { euroRo } from '../../../../lib/flow/task-unit/compute/today-d4';
 import { monthGrid, monthOf, shiftMonth, shortDayWithWeekday } from '../../../../lib/flow/task-unit/compute/workspace';
 import v4 from './TuTodayV4.module.css';
 
-export type PhoneCalendarMode = 'jump' | 'pick';
+export type PhoneCalendarMode = 'jump' | 'pick' | 'bucket';
 export type PhoneQuickChip = { key: 'today' | 'next-week' | 'next-month' | 'three-months'; label: string; date: string };
 
 /** Quick chips for the phone calendar sheet: 오늘 / 다음 주 / 다음 달 / 석 달 뒤. */
@@ -26,10 +26,12 @@ export type PhoneCalendarSheetProps = {
   mode: PhoneCalendarMode;
   hasDot: (date: string) => boolean;
   onConfirm: (date: string) => void;
+  /** Today Tidy v1.3 (bucket mode): writes to the viewed month's "N월 안에" block ("month/YYYY-MM-01"). */
+  onWriteMonth?: (month: string) => void;
   onClose: () => void;
 };
 
-export function PhoneCalendarSheet({ today, initial, mode, hasDot, onConfirm, onClose }: PhoneCalendarSheetProps) {
+export function PhoneCalendarSheet({ today, initial, mode, hasDot, onConfirm, onWriteMonth, onClose }: PhoneCalendarSheetProps) {
   const [selected, setSelected] = useState(initial);
   const [viewMonth, setViewMonth] = useState(() => monthOf(initial));
   const sheetRef = useRef<HTMLElement>(null);
@@ -45,6 +47,12 @@ export function PhoneCalendarSheet({ today, initial, mode, hasDot, onConfirm, on
 
   const grid = useMemo(() => monthGrid(viewMonth), [viewMonth]);
   const chips = useMemo(() => phoneCalendarQuickChips(today), [today]);
+  const isBucket = mode === 'bucket';
+  const viewMonthNum = Number(viewMonth.slice(5, 7));
+  const sameYear = viewMonth.slice(0, 4) === today.slice(0, 4);
+  const monthTitle = isBucket
+    ? (sameYear ? viewMonthNum + '월' : viewMonth.slice(0, 4) + '년 ' + viewMonthNum + '월')
+    : viewMonth.slice(0, 4) + '년 ' + viewMonthNum + '월';
   const selectedLabel = shortDayWithWeekday(selected);
   const confirmText = mode === 'pick'
     ? selectedLabel + '에 쓰기'
@@ -56,39 +64,55 @@ export function PhoneCalendarSheet({ today, initial, mode, hasDot, onConfirm, on
   }
 
   function pickDay(date: string) {
+    if (isBucket) {
+      onConfirm(date);
+      return;
+    }
     setSelected(date);
     if (date.slice(0, 7) !== viewMonth.slice(0, 7)) setViewMonth(monthOf(date));
   }
 
-  return <div className={v4.calScrim} data-v4-cal-sheet="" onClick={onClose}>
+  return <div className={v4.calScrim} data-v4-cal-sheet={mode} onClick={onClose}>
     <section
       ref={sheetRef}
       className={v4.calSheet}
       role="dialog"
       aria-modal="true"
-      aria-label={mode === 'pick' ? '날짜 고르기' : '날짜로 가기'}
+      aria-label={isBucket ? monthTitle + '에 쓰기' : mode === 'pick' ? '날짜 고르기' : '날짜로 가기'}
       onClick={e => e.stopPropagation()}
     >
       <div className={v4.calGrab} aria-hidden="true" />
       <div className={v4.calHead}>
-        <button type="button" aria-label="이전 달" onClick={() => setViewMonth(m => shiftMonth(m, -1))}>‹</button>
-        <span>{viewMonth.slice(0, 4)}년 {Number(viewMonth.slice(5, 7))}월</span>
+        <button type="button" aria-label={isBucket ? '앞 달' : '이전 달'} onClick={() => setViewMonth(m => shiftMonth(m, -1))}>‹</button>
+        <span>{monthTitle}</span>
         <button type="button" aria-label="다음 달" onClick={() => setViewMonth(m => shiftMonth(m, 1))}>›</button>
       </div>
-      <div className={v4.calQuick} role="group" aria-label="빠른 이동">
-        {chips.map(chip => (
-          <button
-            type="button"
-            key={chip.key}
-            data-v4-cal-chip={chip.key}
-            aria-pressed={selected === chip.date}
-            onClick={() => pickChip(chip.date)}
-          >
-            {chip.label}
-          </button>
-        ))}
-      </div>
-      <div className={v4.calGrid} role="grid" aria-label={viewMonth.slice(0, 4) + '년 ' + Number(viewMonth.slice(5, 7)) + '월'}>
+      {isBucket ? (
+        <button
+          type="button"
+          className={v4.calInMonth}
+          data-v4-cal-inmonth={viewMonth}
+          data-v4-cal-target={'month/' + viewMonth}
+          onClick={() => onWriteMonth?.(viewMonth)}
+        >
+          + {viewMonthNum}월 안에 쓰기
+        </button>
+      ) : (
+        <div className={v4.calQuick} role="group" aria-label="빠른 이동">
+          {chips.map(chip => (
+            <button
+              type="button"
+              key={chip.key}
+              data-v4-cal-chip={chip.key}
+              aria-pressed={selected === chip.date}
+              onClick={() => pickChip(chip.date)}
+            >
+              {chip.label}
+            </button>
+          ))}
+        </div>
+      )}
+      <div className={v4.calGrid} role="grid" aria-label={viewMonth.slice(0, 4) + '년 ' + viewMonthNum + '월 달력'}>
         {'월화수목금토일'.split('').map(w => <span key={w} className={v4.calWd} aria-hidden="true">{w}</span>)}
         {grid.map(date => {
           const other = date.slice(0, 7) !== viewMonth.slice(0, 7);
@@ -99,6 +123,7 @@ export function PhoneCalendarSheet({ today, initial, mode, hasDot, onConfirm, on
               key={date}
               className={v4.calDay}
               data-v4-cal-day={date}
+              data-v4-cal-target={isBucket ? 'day/' + date : undefined}
               data-other={other ? 'true' : undefined}
               data-dot={dot ? 'true' : undefined}
               aria-current={date === today ? 'date' : undefined}
@@ -111,10 +136,14 @@ export function PhoneCalendarSheet({ today, initial, mode, hasDot, onConfirm, on
           );
         })}
       </div>
-      <button type="button" className={v4.calGo} data-v4-cal-go="" onClick={() => onConfirm(selected)}>
-        {confirmText}
-      </button>
-      <p className={v4.calHint}>점은 할 일이 있는 날입니다</p>
+      {!isBucket && (
+        <button type="button" className={v4.calGo} data-v4-cal-go="" onClick={() => onConfirm(selected)}>
+          {confirmText}
+        </button>
+      )}
+      <p className={v4.calHint}>
+        {isBucket ? '날을 누르면 그날 줄과 쓰는 줄이 열립니다' : '점은 할 일이 있는 날입니다'}
+      </p>
     </section>
   </div>;
 }

@@ -2,7 +2,7 @@
    teal #0f766e, type scale 24 / 16 / 13. Follows the phone's dark mode. */
 .root {
   display: contents;
-  --v4-bg: #fff; --v4-ink: #131716; --v4-ink2: #58625f; --v4-ink3: #97a19e;
+  --v4-bg: #fff; --v4-ink: #131716; --v4-ink2: #58625f; --v4-ink3: #97a19e; --v4-ink-dim: #6b7671;
   --v4-acc: #0f766e; --v4-accd: #0a5a53; --v4-accbg: #e1f2ee; --v4-tint: #f0f7f5; --v4-onacc: #fff;
   --v4-line: #eceeed; --v4-field: #f1f4f3; --v4-cbb: #c2c9c6; --v4-more: #b4bcb9; --v4-press: #f3f6f5;
   --v4-late: #7a5413; --v4-latebg: #f6eedf; --v4-red: #b42318; --v4-redbg: #fdecea; --v4-sat: #245e9a; --v4-sun: #a2383d;
@@ -16,7 +16,7 @@
 }
 @media (prefers-color-scheme: dark) {
   .root {
-    --v4-bg: #111413; --v4-ink: #e7ecea; --v4-ink2: #a2adaa; --v4-ink3: #8f9a97; /* review 11/23: at least #8B949E */
+    --v4-bg: #111413; --v4-ink: #e7ecea; --v4-ink2: #a2adaa; --v4-ink3: #8f9a97; --v4-ink-dim: #8f9a97; /* review 11/23: at least #8B949E */
     --v4-acc: #3fb6a8; --v4-accd: #8fdcd1; --v4-accbg: #173733; --v4-tint: #15201e; --v4-onacc: #06201d;
     --v4-line: #232a28; --v4-field: #1b2220; --v4-cbb: #4f5956; --v4-more: #7d8885; --v4-press: #1a211f;
     --v4-late: #e7b866; --v4-latebg: #33291a; --v4-red: #ff8a7a; --v4-redbg: #3a1d1a; --v4-sat: #7fb0e6; --v4-sun: #ef8a8f;
@@ -640,23 +640,61 @@
   }
 }
 
-/* ---------- Future View v1.2 (phone stage 1: 7-day empty rows, month buckets, date head & calendar sheet) ---------- */
+/* ---------- Future View v1.2 + Today Tidy v1.3 B (phone) ---------- */
 .phoneHeadHost { flex: none; background: var(--v4-bg); }
-.phoneTop { padding: 2px 16px 2px; background: var(--v4-bg); }
-.root .phoneDateHead { display: flex; align-items: center; flex-wrap: nowrap; gap: 6px; width: 100%; min-height: 44px; padding: 0 12px; border-radius: 12px;
-  background: var(--v4-field); font-size: 14px; color: var(--v4-ink2); text-align: start; }
-.phoneDateHead b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--v4-ink); font-size: 16px; font-weight: 700; }
-.phoneDateHead span { flex: none; margin-inline-start: auto; }
-.aheadRow { display: flex; justify-content: flex-end; min-height: 44px; }
-.root .aheadBtn { display: inline-flex; align-items: center; min-height: 44px; padding: 0 4px; background: none; font-size: 14px; font-weight: 700; color: var(--v4-accd); white-space: nowrap; }
+/* Fixed 44px single top row: [📅 11월 26일 목] · [‹ 지난 날 / 오늘로] · [다음 달까지 n ›]. Never changes height or scroll position. */
+.phoneTop { display: flex; align-items: center; flex-wrap: nowrap; gap: 2px; height: 44px; min-height: 44px; max-height: 44px; padding: 0 12px; background: var(--v4-bg); }
+.root .phoneDateHead { display: inline-flex; align-items: center; flex-wrap: nowrap; gap: 6px; flex: 0 1 auto; min-width: 0; min-height: 44px; height: 44px; padding: 0 10px; border-radius: 12px;
+  background: var(--v4-field); font-size: 14px; color: var(--v4-ink); text-align: start; white-space: nowrap; }
+.phoneDateHead b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--v4-ink); font-size: 14px; font-weight: 700; }
+.phoneDateHead span { flex: none; font-weight: 500; color: var(--v4-ink2); }
+.root .phoneTopLink { display: inline-flex; align-items: center; flex: none; min-height: 44px; height: 44px; padding: 0 6px; background: none; font-size: 14px; font-weight: 600; color: var(--v4-accd); white-space: nowrap; }
+.root .phoneTopPast { margin-inline-start: auto; color: var(--v4-ink2); }
+.aheadSlot { flex: none; min-width: 7.6em; min-height: 44px; height: 44px; display: flex; align-items: center; justify-content: flex-end; font-size: 14px; }
+.root .aheadBtn { display: inline-flex; align-items: center; min-height: 44px; height: 44px; padding: 0 4px; background: none; font-size: 14px; font-weight: 600; color: var(--v4-accd); white-space: nowrap; }
 .root .aheadBtnHidden, .root .aheadBtn[data-v4-ahead-hidden="true"] { visibility: hidden; pointer-events: none; }
+/* Today Tidy v1.3: small "이번 주 안에" header below today's tasks, plus fixed 64px breathing spacer + thin divider. */
+.root .wkFold { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 44px; padding: 0 16px; background: none; font-size: 12.5px; color: var(--v4-ink-dim); text-align: start; }
+.root .wkFold:active { background: var(--v4-press); }
+.wkTitle { font-size: 12.5px; font-weight: 700; color: var(--v4-accd); }
+.wkRange { font-size: 12px; font-weight: 500; color: var(--v4-ink-dim); }
+.wkMix { display: inline-flex; align-items: baseline; gap: 4px; flex-wrap: wrap; color: var(--v4-ink2); }
+.wkMeta { margin-inline-start: auto; font-size: 12.5px; font-weight: 600; color: var(--v4-ink-dim); white-space: nowrap; }
+.wkOpen { margin: 4px 12px 2px; }
+.root .todaySpacer { display: block; width: 100%; height: 64px; min-height: 64px; max-height: 64px; padding: 0; border: 0; background: none; cursor: text; }
+.root .todaySpacer:active { background: var(--v4-press); }
+.todayDivider { height: 1px; margin: 0 16px; background: var(--v4-line); }
 .dm { font-size: 15px; font-weight: 700; color: var(--v4-ink2); }
+/* Tablet/PC empty day row (unchanged). */
 .root .empRow { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 0 16px; border-block-end: 1px dashed var(--v4-line);
   font-size: 14px; color: var(--v4-ink3); text-align: start; background: none; }
 .root .empRow:active { background: var(--v4-press); }
 .empRow b { font-weight: 600; color: var(--v4-ink2); min-width: 4.6em; }
 .empWrite { margin-inline-start: auto; color: var(--v4-accd); font-weight: 600; }
-.bucketWrap { margin: 8px 16px 0; }
+/* Phone v1.3 B empty day / folded empty run: faint >= 4.5:1 text, no "+ 쓰기", 44px target. */
+.root .empRowPhone { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 0 16px; border: 0; border-radius: 10px;
+  font-size: 12.5px; color: var(--v4-ink-dim); text-align: start; background: none; }
+.root .empRowPhone:active { background: var(--v4-field); color: var(--v4-ink2); }
+.empRowPhone b { font-weight: 500; color: var(--v4-ink-dim); }
+.empCaret { margin-inline-start: auto; font-size: 12px; color: var(--v4-ink-dim); }
+.empRunExpanded { display: flex; flex-direction: column; }
+.empRunItem { display: flex; align-items: center; }
+.empRunItem > .empRowPhone { flex: 1; min-width: 0; }
+.root .empCollapse { flex: none; min-height: 44px; padding: 0 16px 0 8px; background: none; font-size: 12px; color: var(--v4-ink-dim); white-space: nowrap; }
+.bucketDivider { height: 1px; margin: 8px 16px 2px; background: var(--v4-line); }
+/* Sim fix (2): scroll-margin-top = top row (44) + 8 = 52px so bucket headers stop fully visible. */
+.bucketWrap { margin: 6px 16px 0; scroll-margin-top: 52px; }
+.bucketEmptyGroup { scroll-margin-top: 52px; }
+.root .bucketPhone { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 44px; padding: 0 4px; background: none;
+  font-size: 14px; color: var(--v4-ink-dim); text-align: start; }
+.root .bucketPhone:active { background: var(--v4-press); border-radius: 10px; }
+.bucketPhone b { font-weight: 600; color: var(--v4-ink2); }
+.bucketPhoneHas b { color: var(--v4-ink); }
+.bucketPhoneOpen { padding-inline: 8px; border-radius: 12px 12px 0 0; background: var(--v4-tint); }
+.bucketPhoneCount { margin-inline-start: auto; color: var(--v4-accd); font-weight: 600; white-space: nowrap; }
+.bucketChevron { margin-inline-start: auto; color: var(--v4-ink-dim); }
+.bucketAbove { margin-inline-start: auto; font-size: 12.5px; font-weight: 600; color: var(--v4-accd); white-space: nowrap; }
+.bucketPhoneHas .bucketAbove + .bucketPhoneCount { margin-inline-start: 6px; }
 .bucket { display: flex; align-items: center; gap: 6px; min-height: 48px; padding: 2px 6px 2px 0; border-radius: 12px; background: var(--v4-tint); font-size: 14px; }
 .bucketEmpty { background: none; border: 1px dashed var(--v4-line); color: var(--v4-ink3); }
 .bucketOpen { border-radius: 12px 12px 0 0; }
@@ -664,7 +702,7 @@
   background: none; text-align: start; color: var(--v4-ink); }
 .bucketToggle b { font-size: 16px; font-weight: 700; }
 .bucketEmpty .bucketToggle b { color: var(--v4-ink2); font-weight: 600; }
-.bucketEmptyHint { color: var(--v4-ink3); font-weight: 400; }
+.bucketEmptyHint { color: var(--v4-ink-dim); font-weight: 400; }
 .bucketCount { margin-inline-start: auto; color: var(--v4-ink2); white-space: nowrap; }
 .root .bucketPick { flex: none; min-height: 44px; padding: 0 10px; border-radius: 10px; border: 1.5px solid var(--v4-acc);
   background: var(--v4-bg); color: var(--v4-accd); font-size: 12.5px; font-weight: 700; white-space: nowrap; }
@@ -681,6 +719,8 @@
 .calHead { display: flex; align-items: center; gap: 8px; margin: 0 0 8px; }
 .calHead span { flex: 1; text-align: center; font-size: 17px; font-weight: 700; }
 .root .calHead button { min-width: 44px; min-height: 44px; border-radius: 10px; background: var(--v4-sheetfield); color: var(--v4-ink); font-size: 18px; }
+.root .calInMonth { display: flex; align-items: center; justify-content: center; width: 100%; min-height: 48px; margin: 0 0 10px; border-radius: 12px;
+  background: var(--v4-accbg); color: var(--v4-accd); font-size: 16px; font-weight: 700; }
 .calQuick { display: flex; gap: 6px; margin: 0 0 8px; flex-wrap: wrap; }
 .root .calQuick button { min-height: 44px; padding: 0 12px; border-radius: 10px; background: var(--v4-sheetfield); color: var(--v4-ink); font-size: 14px; font-weight: 600; }
 .root .calQuick button[aria-pressed="true"] { background: var(--v4-accbg); color: var(--v4-accd); }

@@ -550,11 +550,13 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
         {panel==='overdue'?<OverduePanel store={store} today={today} model={overdue}/>:panel==='week'?weekDetails():panel==='month'?periodPanel('month'):<>{periodPanel('year')}{render(none)}</>}</section>}
         {preview && !wide && <div ref={setPhoneHeadHost} className={v4.phoneHeadHost} data-v4-phone-head-host=""/>}
         <div ref={view} className={styles.viewport} data-tu-scroll="days" onScroll={extend}>
-          {preview && <button type="button" className={v4.pastRow0} data-v4-row="past" onClick={()=>{setCompact(false);setPast(true);}}>
+          {preview && wide && <button type="button" className={v4.pastRow0} data-v4-row="past" onClick={()=>{setCompact(false);setPast(true);}}>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.3-5.6"/><path d="M4 4v4h4"/><path d="M12 8v4l3 2"/></svg>
             <span>지난 날 보기 ›</span></button>}
           {preview?<V4Days today={today} start={v4Past && v4Past<today?v4Past:today} end={v4End} repeatEnd={range.to} control={v4Write} blocks={projected} render={render} due={foldDue}
             phone={!wide} viewDay={viewDay} topBucket={topBucket} headHost={phoneHeadHost} onJumpPast={jump}
+            onOpenPast={()=>{setCompact(false);setPast(true);}}
+            onJumpToday={()=>{jump(today);if(view.current){markJump(view.current);view.current.scrollTop=0;}}}
             repeats={repeats} occurrences={occurrences} paused={paused} memoDays={memosByDay} remainingToday={remainingToday} pinned={anchor===unpin?undefined:anchor} temp={temp} dropTemp={setUnpin}
             openDay={date=>{navigate('calendar');setDay(date);}}
             dayOptions={date=>({history:history.get(date),before:date===today?<>{nextFlows.length>0&&<FlowHints rows={nextFlows} go={go}/>}<ContinuedTrace store={store} entries={history.get(date)} go={jump} today={today}/></>:null})}/>:
