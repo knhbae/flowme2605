@@ -96,10 +96,8 @@ type PopoverState = {
   colIndex: number;
 };
 
-type BlockTipState = {
+type RepeatTipState = {
   key: string;
-  kind: 'repeat' | 'flow';
-  text: string;
   top: number;
   colIndex: number;
 };
@@ -119,7 +117,6 @@ export type PcTimePanelProps = {
   initialPref?: PcPanelPref;
   initialPopoverTaskId?: string | null;
   initialRepeatTipKey?: string | null;
-  initialFlowTipKey?: string | null;
   nowMinutes?: number;
 };
 
@@ -131,7 +128,7 @@ function currentLocalMinutes(): number {
 export function PcTimePanel({
   store, tasks, repeats, occurrences, paused, today, monthCalendar,
   hasDetail = false, onOpenDetail, modalOpen = false,
-  initialPref, initialPopoverTaskId = null, initialRepeatTipKey = null, initialFlowTipKey = null, nowMinutes: fixedNow,
+  initialPref, initialPopoverTaskId = null, initialRepeatTipKey = null, nowMinutes: fixedNow,
 }: PcTimePanelProps) {
   const showDone = useShowDone();
   const [pref, setPref] = useState<PcPanelPref>(() => initialPref ?? loadPref());
@@ -145,15 +142,9 @@ export function PcTimePanel({
     const startMin = parseTimeMinutes(t.do_time) ?? 9 * 60;
     return { taskId: t.id, day: t.do_date, baseSeq: t.seq, top: Math.round(timeToPx(startMin)), colIndex: 0 };
   });
-  const [blockTip, setBlockTip] = useState<BlockTipState | null>(() => {
-    if (initialRepeatTipKey) {
-      return { key: initialRepeatTipKey, kind: 'repeat', text: REPEAT_DRAG_TIP, top: Math.round(timeToPx(19 * 60)), colIndex: 0 };
-    }
-    if (initialFlowTipKey) {
-      return { key: initialFlowTipKey, kind: 'flow', text: FLOW_DRAG_TIP, top: Math.round(timeToPx(9 * 60)), colIndex: 0 };
-    }
-    return null;
-  });
+  const [repeatTip, setRepeatTip] = useState<RepeatTipState | null>(() => (
+    initialRepeatTipKey ? { key: initialRepeatTipKey, top: Math.round(timeToPx(19 * 60)), colIndex: 0 } : null
+  ));
 
   const panelRef = useRef<HTMLDivElement>(null);
   const scrollerRef = useRef<HTMLDivElement>(null);
@@ -197,7 +188,7 @@ export function PcTimePanel({
 
   const toggleFold = useCallback(() => {
     setPopover(null);
-    setBlockTip(null);
+    setRepeatTip(null);
     updatePref(old => ({ ...old, folded: !old.folded }));
   }, [updatePref]);
 
@@ -207,7 +198,7 @@ export function PcTimePanel({
       const dialogOpen = modalOpen || !!document.querySelector('[role="dialog"]:not([data-v4-duration-pop])');
       if (e.key === 'Escape' && !e.isComposing) {
         setPopover(null);
-        setBlockTip(null);
+        setRepeatTip(null);
         return;
       }
       if (!shouldTogglePcPanelKey({
@@ -229,24 +220,24 @@ export function PcTimePanel({
     return () => window.removeEventListener('keydown', onKey);
   }, [modalOpen, toggleFold]);
 
-  // Auto-dismiss repeat/flow tip after 3 seconds or click outside.
+  // Auto-dismiss repeat tip after 3 seconds or click outside.
   useEffect(() => {
-    if (!blockTip) return;
-    const t = setTimeout(() => setBlockTip(null), 3000);
+    if (!repeatTip) return;
+    const t = setTimeout(() => setRepeatTip(null), 3000);
     return () => clearTimeout(t);
-  }, [blockTip]);
+  }, [repeatTip]);
 
-  // Dismiss duration popover / repeat or flow tip on pointerdown outside.
+  // Dismiss duration popover / repeat tip on pointerdown outside.
   useEffect(() => {
-    if (!popover && !blockTip) return;
+    if (!popover && !repeatTip) return;
     const down = (e: PointerEvent) => {
       if (e.target instanceof Element && e.target.closest('[data-v4-duration-pop], [data-v4-time-block], [data-v4-repeat-block]')) return;
       setPopover(null);
-      setBlockTip(null);
+      setRepeatTip(null);
     };
     document.addEventListener('pointerdown', down, true);
     return () => document.removeEventListener('pointerdown', down, true);
-  }, [popover, blockTip]);
+  }, [popover, repeatTip]);
 
   const gridView = pref.view === 'month' ? null : pref.view;
   const days = useMemo(() => (gridView ? gridDays(gridView, anchor) : []), [gridView, anchor]);
@@ -449,7 +440,7 @@ export function PcTimePanel({
         }
         active = true;
         setPopover(null);
-        setBlockTip(null);
+        setRepeatTip(null);
         if (sourceEl) sourceEl.dataset.v4Dragging = 'true';
       }
 
@@ -551,7 +542,7 @@ export function PcTimePanel({
         {VIEW_TABS.map(t => (
           <button key={t.key} type="button" data-v4-time-view={t.key}
             aria-pressed={pref.view === t.key}
-            onClick={() => { setPopover(null); setBlockTip(null); updatePref(old => ({ ...old, view: t.key })); }}>
+            onClick={() => { setPopover(null); setRepeatTip(null); updatePref(old => ({ ...old, view: t.key })); }}>
             {t.label}
           </button>
         ))}
@@ -601,7 +592,6 @@ export function PcTimePanel({
                         startX: e.clientX,
                         startY: e.clientY,
                         grabOffsetY: 14,
-                        onTap: isImportedFlowTask(task) ? () => snack({ text: FLOW_DRAG_TIP }) : undefined,
                       });
                     }}>
                     {task.title.trim() || '제목 없음'}
@@ -656,7 +646,7 @@ export function PcTimePanel({
                             aria-label={`${item.title} 반복 할 일`}
                             onClick={() => {
                               setPopover(null);
-                              setBlockTip({ key: item.id, kind: 'repeat', text: REPEAT_DRAG_TIP, top: Math.max(4, item.top), colIndex });
+                              setRepeatTip({ key: item.id, top: Math.max(4, item.top), colIndex });
                             }}>
                             <span className={s.blockTitle + (tall ? ' ' + s.blockTitleTall : '')}>{item.title} ↻</span>
                             {item.durationInfo.kind === 'goal' && item.height >= 36 && (
@@ -683,12 +673,7 @@ export function PcTimePanel({
                       ].filter(Boolean).join(' ');
 
                       const openOnTap = () => {
-                        if (isFlow) {
-                          setPopover(null);
-                          setBlockTip({ key: item.id, kind: 'flow', text: FLOW_DRAG_TIP, top: Math.max(4, item.top), colIndex });
-                          return;
-                        }
-                        setBlockTip(null);
+                        setRepeatTip(null);
                         setPopover(old => (old?.taskId === item.id ? null : {
                           taskId: item.id,
                           day: d,
@@ -706,7 +691,7 @@ export function PcTimePanel({
                           data-v4-block-kind={item.durationInfo.kind}
                           data-v4-flow-block={isFlow ? 'true' : undefined}
                           onKeyDown={e => {
-                            if (e.key === 'Enter' || e.key === ' ') {
+                            if (!e.isComposing && (e.key === 'Enter' || e.key === ' ')) {
                               e.preventDefault();
                               openOnTap();
                             }
@@ -780,7 +765,7 @@ export function PcTimePanel({
             {popover && popTask && popInfo && (
               <div className={s.pop} role="dialog" aria-label="걸리는 시간" data-v4-duration-pop={popTask.id}
                 style={{
-                  top: Math.max(8, Math.min(totalHeight - 110, popover.top + 28)),
+                  top: Math.max(8, Math.min(totalHeight - 140, popover.top + 28)),
                   left: popover.colIndex >= colsCount - 1 ? undefined : 48,
                   right: popover.colIndex >= colsCount - 1 ? 8 : undefined,
                 }}>
@@ -807,19 +792,21 @@ export function PcTimePanel({
                     </div>
                   </>
                 )}
+                {isImportedFlowTask(popTask) && (
+                  <p className={s.popNote} data-v4-flow-note="">{FLOW_DRAG_TIP}</p>
+                )}
               </div>
             )}
 
-            {blockTip && (
+            {repeatTip && (
               <div className={s.tipb} role="status"
-                data-v4-repeat-tip={blockTip.kind === 'repeat' ? '' : undefined}
-                data-v4-flow-tip={blockTip.kind === 'flow' ? '' : undefined}
+                data-v4-repeat-tip=""
                 style={{
-                  top: Math.max(4, blockTip.top - 28),
-                  left: blockTip.colIndex >= colsCount - 1 ? undefined : 48,
-                  right: blockTip.colIndex >= colsCount - 1 ? 8 : undefined,
+                  top: Math.max(4, repeatTip.top - 28),
+                  left: repeatTip.colIndex >= colsCount - 1 ? undefined : 48,
+                  right: repeatTip.colIndex >= colsCount - 1 ? 8 : undefined,
                 }}>
-                {blockTip.text}
+                {REPEAT_DRAG_TIP}
               </div>
             )}
           </div>

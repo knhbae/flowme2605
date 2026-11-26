@@ -237,19 +237,25 @@ test('gate & non-preview render unchanged: PcTimePanel is behind v4Part lazy hel
   assert.ok(!nonPreviewHtml.includes('09:00\u201310:00'));
 });
 
-test('P1 & P3: imported Flow block refuses import.move and shows tap tip; narrow blocks hide 길이 미정 and tall blocks wrap 2 lines', () => {
+test('P1 & P2 & P3: imported Flow block opens normal duration/goal popover (tap & Enter/Space) with quiet note; narrow blocks hide 길이 미정 and tall blocks wrap 2 lines', () => {
   const flowTask = mkTask('f1', '앞 단계', {
     do_time: '09:00',
     origin: { import_id: 'import-1', step_id: 's1', offset: 0 },
+  });
+  const flowGoalTask = mkTask('f2', '집중 단계', {
+    do_time: '11:00',
+    own_values: { goal: { target: 40, unit: '분' } },
+    origin: { import_id: 'import-1', step_id: 's2', offset: 0 },
   });
   const tallTask = mkTask('t-tall', '긴 회의 제목이 두 줄로 자연스럽게 내려갑니다', {
     do_time: '10:00',
     own_values: { duration: '1시간' },
   });
   const shortUnknown = mkTask('t-unk', '은행 들르기', { do_time: '12:30' });
-  const tasks = [flowTask, tallTask, shortUnknown];
+  const tasks = [flowTask, flowGoalTask, tallTask, shortUnknown];
   const store = makeStore(tasks);
 
+  // P2: tapping an imported Flow block without a time goal opens the normal duration popover with 30분/1시간/2시간 chips + quiet note inside popover.
   const html = renderToStaticMarkup(React.createElement(PcTimePanel, {
     store,
     tasks,
@@ -258,19 +264,46 @@ test('P1 & P3: imported Flow block refuses import.move and shows tap tip; narrow
     paused: new Set<string>(),
     today: TODAY,
     monthCalendar: React.createElement('div', null, '월 달력'),
-    initialFlowTipKey: 'f1',
+    initialPopoverTaskId: 'f1',
     nowMinutes: 600,
   }));
 
-  // Imported Flow step marker & tap tip matching repeat tip style
   assert.ok(html.includes('data-v4-time-block="f1" data-v4-block-kind="unknown" data-v4-flow-block="true"'));
-  assert.ok(html.includes('data-v4-flow-tip=""'));
+  assert.ok(html.includes('data-v4-duration-pop="f1"'));
+  assert.ok(html.includes('data-v4-duration-chip="30분"'));
+  assert.ok(html.includes('data-v4-duration-chip="1시간"'));
+  assert.ok(html.includes('data-v4-duration-chip="2시간"'));
+  assert.ok(html.includes('data-v4-flow-note=""'));
   assert.ok(html.includes('Flow 단계는 날짜별 목록에서 옮겨요'));
+  assert.ok(!html.includes('data-v4-flow-tip='), 'Flow tap must open the duration popover instead of a standalone tip');
 
-  // PcTimePanel never invokes flows.move / import.move
+  // P2: tapping an imported Flow block WITH a time goal opens the normal goal popover with goal value + quiet note, and no duration chips.
+  const goalHtml = renderToStaticMarkup(React.createElement(PcTimePanel, {
+    store,
+    tasks,
+    repeats: [],
+    occurrences: [],
+    paused: new Set<string>(),
+    today: TODAY,
+    monthCalendar: React.createElement('div', null, '월 달력'),
+    initialPopoverTaskId: 'f2',
+    nowMinutes: 600,
+  }));
+  assert.ok(goalHtml.includes('data-v4-duration-pop="f2"'));
+  assert.ok(goalHtml.includes('data-v4-duration-goal=""'));
+  assert.ok(goalHtml.includes('목표 40분'));
+  assert.ok(!goalHtml.includes('data-v4-duration-chip='));
+  assert.ok(goalHtml.includes('data-v4-flow-note=""'));
+  assert.ok(goalHtml.includes('Flow 단계는 날짜별 목록에서 옮겨요'));
+
+  // P1 & P2 source invariants: PcTimePanel never invokes flows.move, both allday and list-head share clear-time with baseSeq,
+  // and both tap and keyboard Enter/Space open the same popover handler without blocking imported Flow tasks.
   const panelSrc = fs.readFileSync(path.join(__dirname, 'PcTimePanel.tsx'), 'utf8');
   assert.ok(!panelSrc.includes('flows.move'), 'PcTimePanel must not route cross-day drops through import.move');
   assert.ok(!panelSrc.includes('useFlows'), 'PcTimePanel does not depend on FlowContext');
+  assert.ok(panelSrc.includes("if (finalHover.kind === 'allday' || finalHover.kind === 'list-head')"), 'both allday and list-head drops commit clear-time');
+  assert.ok(panelSrc.includes("if (!e.isComposing && (e.key === 'Enter' || e.key === ' '))"), 'Enter and Space invoke the same openOnTap handler');
+  assert.ok(!panelSrc.includes('if (isFlow) {\r\n                          setPopover(null)') && !panelSrc.includes('if (isFlow) {\n                          setPopover(null)'), 'openOnTap does not skip popover for imported Flow blocks');
 
   // P3: CSS hides "길이 미정" before title truncates on narrow blocks and clamps tall block titles to 2 lines
   const css = fs.readFileSync(path.join(__dirname, 'PcTimePanel.module.css'), 'utf8');
@@ -278,6 +311,7 @@ test('P1 & P3: imported Flow block refuses import.move and shows tap tip; narrow
   assert.ok(css.includes('@container (max-width: 148px)'));
   assert.ok(css.includes('.blockUnknown .blockMeta'));
   assert.ok(css.includes('-webkit-line-clamp: 2;'));
+  assert.ok(css.includes('.pop .popNote'));
   assert.ok(html.includes('긴 회의 제목이 두 줄로 자연스럽게 내려갑니다'));
   assert.ok(html.includes('은행 들르기') && html.includes('· 길이 미정'));
 });

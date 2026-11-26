@@ -479,6 +479,13 @@
   font-size: 13.5px;
   font-weight: 700;
 }
+.pop .popNote {
+  margin: 8px 0 0;
+  padding-top: 6px;
+  border-top: 1px solid var(--v4-line, #eceeed);
+  font-size: 11.5px;
+  color: var(--v4-ink3, #6b7671);
+}
 .chips {
   display: flex;
   gap: 6px;

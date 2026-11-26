@@ -37,9 +37,20 @@ function normalizeHM(time: string | null | undefined): string | null {
   return String(Math.floor(mins / 60)).padStart(2, '0') + ':' + String(mins % 60).padStart(2, '0');
 }
 
-function patchMoveBase(ops: TuOp[], taskId: string, baseSeq: number | undefined): TuOp[] {
-  if (baseSeq === undefined) return ops;
-  return ops.map(op => (op.kind === 'task.move' && op.id === taskId ? { ...op, base: baseSeq } : op));
+export function patchDropBase(ops: TuOp[], taskId: string, baseSeq: number | undefined): TuOp[] {
+  const out: TuOp[] = [];
+  for (const op of ops) {
+    if (op.kind === 'task.move' && op.id === taskId) {
+      out.push(baseSeq !== undefined ? { ...op, base: baseSeq } : op);
+    } else if (op.kind === 'task.set' && op.group === 'order') {
+      if (op.id === taskId && baseSeq !== undefined) {
+        out.push({ ...op, base: baseSeq });
+      }
+    } else {
+      out.push(op);
+    }
+  }
+  return out;
 }
 
 /**
@@ -66,11 +77,12 @@ export function buildTimeGridDrop(
   const curDay = row.do_unit === 'day' ? row.do_date : null;
   const curTime = normalizeHM(row.do_time);
   const base = source.baseSeq ?? row.seq;
-  const sameDay = curDay === drop.day && (source.originDay === undefined || source.originDay === drop.day);
+  const sameDay = curDay === drop.day;
+  const flowCrossDay = !sameDay || (source.originDay !== undefined && source.originDay !== drop.day);
 
   // Imported Flow steps cannot move across days from the time grid because import.move does not carry the task's base seq.
   // Same-day time edits remain allowed since they use task.move with base.
-  if (isImportedFlowTask(row) && !sameDay) {
+  if (isImportedFlowTask(row) && flowCrossDay) {
     return { ok: false, reason: 'flow', message: FLOW_DRAG_TIP };
   }
 
@@ -100,7 +112,7 @@ export function buildTimeGridDrop(
         sort_key: row.sort_key,
       }]);
     } else {
-      ops = checkCommand(patchMoveBase(
+      ops = checkCommand(patchDropBase(
         transferTasks(data, [row.id], { when: { do_unit: 'day', do_date: drop.day, do_time: targetTime } }, 'move', today),
         row.id,
         source.baseSeq,
@@ -136,7 +148,7 @@ export function buildTimeGridDrop(
       sort_key: row.sort_key,
     }]);
   } else {
-    ops = checkCommand(patchMoveBase(
+    ops = checkCommand(patchDropBase(
       transferTasks(data, [row.id], { when: { do_unit: 'day', do_date: drop.day, do_time: null } }, 'move', today),
       row.id,
       source.baseSeq,

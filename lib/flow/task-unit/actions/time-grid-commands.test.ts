@@ -7,7 +7,7 @@ import { planFlow } from '../server/flow-plan';
 import { newBatchId, newCmdId, newFolderId, newOpId, newTaskId } from '../model/ids';
 import type { TuPutRow } from '../model/ops';
 import { readExtra } from '../model/task-extra';
-import { buildDurationChipOp, buildTimeGridDrop } from './time-grid-commands';
+import { buildDurationChipOp, buildTimeGridDrop, patchDropBase } from './time-grid-commands';
 import { FLOW_DRAG_TIP, isImportedFlowTask, REPEAT_DRAG_TIP } from '../compute/time-grid';
 
 const today = '2026-11-25';
@@ -429,6 +429,216 @@ test('P1 regression (Codex A/B imported Flow sequence): cross-day drop is refuse
     const finalTask = server.inspectBackup(owner).rows.tasks.find(t => t.id === step1.id)!;
     assert.equal(finalTask.do_date, today);
     assert.equal(finalTask.do_time, '11:30:00');
+
+    // P2: duration chips still work on imported Flow tasks without a time goal, carrying baseSeq.
+    const flowChip = buildDurationChipOp(storeB.getTask(step1.id), '1시간', finalTask.seq);
+    assert.equal(flowChip.ok, true);
+    if (flowChip.ok) {
+      assert.equal(flowChip.ops[0].kind, 'task.set');
+      if (flowChip.ops[0].kind === 'task.set') {
+        assert.equal(flowChip.ops[0].group, 'extra');
+        assert.equal(flowChip.ops[0].base, finalTask.seq);
+      }
+      await storeB.commitOps(flowChip.ops);
+      await storeB.flush();
+      assert.deepEqual(readExtra(storeB.getTask(step1.id)?.own_values), { duration: '1시간' });
+    }
+  } finally {
+    storeA.close();
+    storeB.close();
+  }
+});
+
+test('P1 regression (Codex A/B stale order on all-day row & list date head): never overwrites B order and guards task.set(order)', async () => {
+  const server = new TuMemoryBackend([owner], () => clock);
+
+  const openStore = async () => {
+    const storage = new Map<string, string>();
+    return createTuStore({
+      owner,
+      database: memoryDatabase({ durable: true }),
+      autoSync: false,
+      tabs: {},
+      now: () => clock,
+      open: { exists: true, state: 'moved', epoch: 1, seq: 0, purgeFloor: 0, settings: {}, schemaVersion: 1 },
+      storage: {
+        getItem: k => storage.get(k) ?? null,
+        setItem: (k, v) => { storage.set(k, v); },
+        removeItem: k => { storage.delete(k); },
+      },
+      transport: async req => server.handle(owner, req),
+      wait: async () => {},
+    });
+  };
+
+  const storeA = await openStore();
+  const storeB = await openStore();
+  try {
+    // Seed normal task on 11/25 09:00 and a peer on 11/26 all-day.
+    const id = newTaskId();
+    const peerId = newTaskId();
+    await storeA.putTask(id, row('일반 할 일', 'M', { do_date: today, do_time: '09:00' }));
+    await storeA.putTask(peerId, row('다음 날 다른 일', 'T', { do_date: tomorrow, do_time: null }));
+    await storeA.flush();
+    await storeB.flush();
+
+    // Step 1: A starts dragging the 11/25 timed block, capturing drag-start baseSeq and originDay='2026-11-25'.
+    const dragStart = storeA.getTask(id)!;
+    const dragBaseSeq = dragStart.seq;
+    const dragOriginDay = dragStart.do_date;
+    assert.equal(dragOriginDay, today);
+
+    // Step 2: B moves the same task to 11/26 all-day with sort_key='F', and A syncs B's update before releasing.
+    const bRow = storeB.getTask(id)!;
+    const bMove = server.handle(owner, {
+      kind: 'apply',
+      batch: {
+        schema: 'flowme-tu-batch/1',
+        epoch: 1,
+        cursor: bRow.seq,
+        deviceId: storeB.deviceId,
+        batchId: newBatchId(),
+        commands: [{
+          cmdId: newCmdId(),
+          ops: [{
+            kind: 'task.move',
+            id,
+            opId: newOpId(),
+            at: clock,
+            base: bRow.seq,
+            today,
+            to: { do_unit: 'day', do_date: tomorrow, do_time: null },
+            sort_key: 'F',
+          }],
+        }],
+      },
+    } as never);
+    assert.equal(bMove.ok, true);
+    await storeA.flush();
+
+    const syncedAtDrop = storeA.getTask(id)!;
+    assert.equal(syncedAtDrop.do_date, tomorrow);
+    assert.equal(syncedAtDrop.do_time, null);
+    assert.equal(syncedAtDrop.sort_key, 'F');
+    assert.ok(syncedAtDrop.seq > dragBaseSeq);
+
+    // Step 3a: A drops on the 11/26 all-day row (clear-time) -> noop, zero ops, B's sort_key 'F' untouched.
+    const allDayDrop = buildTimeGridDrop(
+      storeA,
+      { kind: 'task', id, baseSeq: dragBaseSeq, originDay: dragOriginDay },
+      { kind: 'clear-time', day: tomorrow },
+      today,
+    );
+    assert.deepEqual(allDayDrop, { ok: false, reason: 'noop' });
+
+    // Step 3b: A drops on the 11/26 list date head (also clear-time) -> noop, zero ops, B's sort_key 'F' untouched.
+    const listHeadDrop = buildTimeGridDrop(
+      storeA,
+      { kind: 'task', id, baseSeq: dragBaseSeq, originDay: dragOriginDay },
+      { kind: 'clear-time', day: tomorrow },
+      today,
+    );
+    assert.deepEqual(listHeadDrop, { ok: false, reason: 'noop' });
+
+    const serverAfterNoop = server.inspectBackup(owner).rows.tasks.find(t => t.id === id)!;
+    assert.equal(serverAfterNoop.do_date, tomorrow);
+    assert.equal(serverAfterNoop.do_time, null);
+    assert.equal(serverAfterNoop.sort_key, 'F');
+    assert.equal(serverAfterNoop.seq, syncedAtDrop.seq);
+
+    // Step 4: If B moved the task to 11/26 10:00 (timed) instead, A's clear-time drop carries dragBaseSeq and conflicts instead of overwriting B.
+    const bTimed = server.handle(owner, {
+      kind: 'apply',
+      batch: {
+        schema: 'flowme-tu-batch/1',
+        epoch: 1,
+        cursor: serverAfterNoop.seq,
+        deviceId: storeB.deviceId,
+        batchId: newBatchId(),
+        commands: [{
+          cmdId: newCmdId(),
+          ops: [{
+            kind: 'task.move',
+            id,
+            opId: newOpId(),
+            at: clock + 1000,
+            base: serverAfterNoop.seq,
+            today,
+            to: { do_unit: 'day', do_date: tomorrow, do_time: '10:00' },
+            sort_key: 'F',
+          }],
+        }],
+      },
+    } as never);
+    assert.equal(bTimed.ok, true);
+    await storeA.flush();
+
+    const staleClearTimed = buildTimeGridDrop(
+      storeA,
+      { kind: 'task', id, baseSeq: dragBaseSeq, originDay: dragOriginDay },
+      { kind: 'clear-time', day: tomorrow },
+      today,
+    );
+    assert.equal(staleClearTimed.ok, true);
+    if (!staleClearTimed.ok) return;
+    assert.equal(staleClearTimed.ops.length, 1);
+    assert.equal(staleClearTimed.ops[0].kind, 'task.move');
+    if (staleClearTimed.ops[0].kind === 'task.move') {
+      assert.equal(staleClearTimed.ops[0].base, dragBaseSeq);
+      assert.equal(staleClearTimed.ops[0].sort_key, 'F');
+    }
+    const conflictRes = server.handle(owner, {
+      kind: 'apply',
+      batch: {
+        schema: 'flowme-tu-batch/1',
+        epoch: 1,
+        cursor: dragBaseSeq,
+        deviceId: storeA.deviceId,
+        batchId: newBatchId(),
+        commands: [{ cmdId: newCmdId(), ops: staleClearTimed.ops }],
+      },
+    } as never) as { ok: boolean; value?: { results: { result: string }[] } };
+    assert.equal(conflictRes.ok, true);
+    assert.equal(conflictRes.value?.results[0].result, 'conflict');
+
+    const serverAfterConflict = server.inspectBackup(owner).rows.tasks.find(t => t.id === id)!;
+    assert.equal(serverAfterConflict.do_date, tomorrow);
+    assert.equal(serverAfterConflict.do_time, '10:00:00');
+    assert.equal(serverAfterConflict.sort_key, 'F');
+
+    // Step 5: Peer reorder ops (task.set(order) for another row without a drag-start baseSeq) are skipped by patchDropBase.
+    const minPeerId = newTaskId();
+    const moveTaskId = newTaskId();
+    await storeA.putTask(minPeerId, row('최소 정렬 키', ' ', { do_date: '2026-11-27', do_time: null }));
+    await storeA.putTask(moveTaskId, row('옮길 일', 'M', { do_date: today, do_time: '09:00' }));
+    await storeA.flush();
+    const moveStartSeq = storeA.getTask(moveTaskId)!.seq;
+    const crossDrop = buildTimeGridDrop(
+      storeA,
+      { kind: 'task', id: moveTaskId, baseSeq: moveStartSeq, originDay: today },
+      { kind: 'clear-time', day: '2026-11-27' },
+      today,
+    );
+    assert.equal(crossDrop.ok, true);
+    if (!crossDrop.ok) return;
+    assert.equal(crossDrop.ops.some(op => op.kind === 'task.set' && op.group === 'order'), false, 'peer reorder task.set(order) is skipped');
+    assert.equal(crossDrop.ops.length, 1);
+    assert.equal(crossDrop.ops[0].kind, 'task.move');
+    if (crossDrop.ops[0].kind === 'task.move') {
+      assert.equal(crossDrop.ops[0].base, moveStartSeq);
+    }
+
+    // Step 6: patchDropBase directly patches task.set(order) for the dragged task to baseSeq, and skips it when baseSeq is missing or for another task.
+    const syntheticOrderSelf = { kind: 'task.set' as const, group: 'order' as const, id, opId: newOpId(), at: clock, base: 99, value: { sort_key: 'G' } };
+    const syntheticOrderPeer = { kind: 'task.set' as const, group: 'order' as const, id: peerId, opId: newOpId(), at: clock, base: 99, value: { sort_key: 'H' } };
+    const patchedWithBase = patchDropBase([syntheticOrderSelf, syntheticOrderPeer], id, 25);
+    assert.equal(patchedWithBase.length, 1);
+    assert.equal(patchedWithBase[0].id, id);
+    if (patchedWithBase[0].kind === 'task.set') {
+      assert.equal(patchedWithBase[0].base, 25);
+    }
+    const patchedWithoutBase = patchDropBase([syntheticOrderSelf, syntheticOrderPeer], id, undefined);
+    assert.equal(patchedWithoutBase.length, 0);
   } finally {
     storeA.close();
     storeB.close();
