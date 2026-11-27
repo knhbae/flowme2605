@@ -1,13 +1,25 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import type { KeyboardEvent } from 'react';
+import type { ClipboardEvent, KeyboardEvent } from 'react';
 import type { TuJournalEntry, TuPlace, TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import { createLineInput } from './use-line-keys';
 
 function fixture() {
-  const area = {value: '', selectionStart: 0, selectionEnd: 0, setSelectionRange(start:number,end:number) {
-    this.selectionStart = start; this.selectionEnd = end;
-  }} as HTMLTextAreaElement;
+  const area = {
+    value: '',
+    selectionStart: 0,
+    selectionEnd: 0,
+    setSelectionRange(start: number, end: number) {
+      this.selectionStart = start; this.selectionEnd = end;
+    },
+    setRangeText(replacement: string, start = this.selectionStart, end = this.selectionEnd, mode?: SelectionMode) {
+      this.value = this.value.slice(0, start) + replacement + this.value.slice(end);
+      if (mode === 'end') {
+        const caret = start + replacement.length;
+        this.selectionStart = caret; this.selectionEnd = caret;
+      }
+    },
+  } as HTMLTextAreaElement;
   const seen: {entry: TuJournalEntry; composing?: boolean}[] = [];
   const splits: {parts: string[]; caret: number; entry?: TuJournalEntry}[] = [];
   let backCount = 0, finished = 0, limited = 0;
@@ -58,7 +70,7 @@ test('조합 중 229·엔터·지우기를 가로채지 않고 입력 이벤트�
     assert.equal(splits[0].entry?.base, 9);
   }
 });
-test('조합 중 beforeinput 줄바꿈은 막고 예약하지 않으며, 취소 불가 개행은 나누기 전에 제거한다', t => {
+test('조합 중 beforeinput 줄바꿈은 막고, 취소 불가 개행이 여러 번 들어와도 조합 종료 시 모든 개행을 지우며 분할하지 않는다', t => {
   const old = Object.getOwnPropertyDescriptor(globalThis, 'CSS');
   Object.defineProperty(globalThis, 'CSS', {configurable:true, value:{supports: () => true}});
   t.after(() => { if (old) Object.defineProperty(globalThis, 'CSS', old); else Reflect.deleteProperty(globalThis, 'CSS'); });
@@ -89,28 +101,47 @@ test('조합 중 beforeinput 줄바꿈은 막고 예약하지 않으며, 취소 
     assert.equal(area.value, '개발김 질문 대답하기');
   }
 
-  // 2. Non-cancelable insertLineBreak during composition: records selectionStart, never writes newline to journal, strips only recorded newline on compositionEnd.
+  // 2. Non-cancelable insertLineBreak fired TWICE during composition: journal never receives newline,
+  //    compositionEnd strips all newlines and never splits; non-composing Enter afterwards still splits.
   {
     const {area, control, seen, splits, key} = fixture();
     control.compositionStart();
-    area.value = '개발기 질문 대답하기'; area.selectionStart = area.selectionEnd = 3;
+    area.value = '개발기질문'; area.selectionStart = area.selectionEnd = 3;
     control.beforeInput({inputType:'insertLineBreak', isComposing:true, cancelable:false} as InputEvent);
-    area.value = '개발기\n 질문 대답하기'; area.selectionStart = area.selectionEnd = 4;
+    area.value = '개발기\n질문'; area.selectionStart = area.selectionEnd = 4;
     control.input(area, true);
-    assert.equal(seen.at(-1)?.entry.text, '개발기 질문 대답하기', 'journal never receives composing newline');
+    assert.equal(seen.at(-1)?.entry.text, '개발기질문', 'journal never receives first composing newline');
+    control.beforeInput({inputType:'insertLineBreak', isComposing:true, cancelable:false} as InputEvent);
+    area.value = '개발기\n\n질문'; area.selectionStart = area.selectionEnd = 5;
+    control.input(area, true);
+    assert.equal(seen.at(-1)?.entry.text, '개발기질문', 'journal never receives second composing newline');
     assert.equal(splits.length, 0);
-    area.value = '개발김\n 질문 대답하기'; area.selectionStart = area.selectionEnd = 4;
+    area.value = '개발김\n\n질문'; area.selectionStart = area.selectionEnd = 5;
+    control.compositionEnd(area);
+    assert.equal(splits.length, 0, 'compositionEnd never splits');
+    assert.equal(area.value, '개발김질문');
+    assert.equal(area.selectionStart, 3);
+    assert.equal(seen.at(-1)?.entry.text, '개발김질문');
+    // Non-composing Enter after composition ends still splits normally.
+    assert.equal(key('Enter', 13), true);
+    assert.deepEqual(splits.map(x => x.parts), [['개발김', '질문']]);
+  }
+
+  // 3. Composition commit shifts index (앞가나기끝 -> 앞김\n끝): still strips all newlines and never splits.
+  {
+    const {area, control, splits} = fixture();
+    control.compositionStart();
+    area.value = '앞가나기끝'; area.selectionStart = area.selectionEnd = 4;
+    control.beforeInput({inputType:'insertLineBreak', isComposing:true, cancelable:false} as InputEvent);
+    area.value = '앞김\n끝'; area.selectionStart = area.selectionEnd = 3;
     control.compositionEnd(area);
     assert.equal(splits.length, 0);
-    assert.equal(area.value, '개발김 질문 대답하기');
-    assert.equal(area.selectionStart, 3);
-    // Enter after composition ends still splits normally.
-    assert.equal(key('Enter', 13), true);
-    assert.deepEqual(splits.map(x => x.parts), [['개발김', ' 질문 대답하기']]);
+    assert.equal(area.value, '앞김끝');
+    assert.equal(area.selectionStart, 2);
   }
 });
 
-test('조합 중 개행 뒤 compositionend 없이 blur(편집 종료)되면 한 줄로 저장되고 새 할 일이 생기지 않는다', t => {
+test('조합 중 개행(1회·2회) 뒤 compositionend 없이 blur(편집 종료)되면 한 줄로 저장되고 새 할 일이 생기지 않는다', t => {
   const old = Object.getOwnPropertyDescriptor(globalThis, 'CSS');
   Object.defineProperty(globalThis, 'CSS', {configurable:true, value:{supports: () => true}});
   t.after(() => { if (old) Object.defineProperty(globalThis, 'CSS', old); else Reflect.deleteProperty(globalThis, 'CSS'); });
@@ -118,7 +149,7 @@ test('조합 중 개행 뒤 compositionend 없이 blur(편집 종료)되면 한 
   const runBlurCase = (opts: {
     beforeBreakText: string;
     beforeBreakCaret: number;
-    fireBeforeInput: boolean;
+    beforeInputCount: number;
     duringInputText: string;
     atBlurText: string;
     expectedSaved: string;
@@ -156,7 +187,7 @@ test('조합 중 개행 뒤 compositionend 없이 blur(편집 종료)되면 한 
     }));
     control.begin();
     control.compositionStart();
-    if (opts.fireBeforeInput) {
+    for (let i = 0; i < opts.beforeInputCount; i++) {
       control.beforeInput({inputType:'insertLineBreak', isComposing:true, cancelable:false} as InputEvent);
     }
     area.value = opts.duringInputText;
@@ -174,25 +205,74 @@ test('조합 중 개행 뒤 compositionend 없이 blur(편집 종료)되면 한 
     assert.deepEqual(savedTasks, [opts.expectedSaved], 'persists exactly one task with single-line title');
   };
 
-  // Case A: non-cancelable beforeinput recorded index 3, blurred without compositionEnd
+  // Case A: single non-cancelable break, blurred without compositionEnd
   runBlurCase({
     beforeBreakText: '개발기 질문 대답하기',
     beforeBreakCaret: 3,
-    fireBeforeInput: true,
+    beforeInputCount: 1,
     duringInputText: '개발기\n 질문 대답하기',
     atBlurText: '개발김\n 질문 대답하기',
     expectedSaved: '개발김 질문 대답하기',
   });
 
-  // Case B: remaining newline without recorded beforeinput index is removed directly, NOT replaced with a space
+  // Case B: two non-cancelable breaks during composition, blurred without compositionEnd
   runBlurCase({
     beforeBreakText: '개발기질문',
     beforeBreakCaret: 3,
-    fireBeforeInput: false,
-    duringInputText: '개발기\n질문',
-    atBlurText: '개발김\n질문',
+    beforeInputCount: 2,
+    duringInputText: '개발기\n\n질문',
+    atBlurText: '개발김\n\n질문',
     expectedSaved: '개발김질문',
   });
+});
+
+test('여러 줄 붙여넣기(paste 및 insertFromPaste)는 기준과 같이 나누고, 비붙여넣기 input 개행은 분할하지 않는다', t => {
+  const old = Object.getOwnPropertyDescriptor(globalThis, 'CSS');
+  Object.defineProperty(globalThis, 'CSS', {configurable:true, value:{supports: () => true}});
+  t.after(() => { if (old) Object.defineProperty(globalThis, 'CSS', old); else Reflect.deleteProperty(globalThis, 'CSS'); });
+
+  // 1. ClipboardEvent paste with multiline CRLF in the middle of a title
+  {
+    const {area, control, splits} = fixture();
+    area.value = '머리 꼬리';
+    area.selectionStart = area.selectionEnd = 2;
+    let prevented = false;
+    control.paste({
+      currentTarget: area,
+      clipboardData: {
+        types: ['text/plain'],
+        getData: (type: string) => type === 'text/plain' ? '첫째\r\n둘째\r\n셋째' : '',
+      },
+      preventDefault() { prevented = true; },
+    } as unknown as ClipboardEvent<HTMLTextAreaElement>);
+    assert.equal(prevented, true);
+    assert.equal(splits.length, 1);
+    assert.deepEqual(splits[0].parts, ['머리첫째', '둘째', '셋째 꼬리']);
+    assert.equal(splits[0].caret, 2);
+  }
+
+  // 2. Native insertFromPaste path splits multiline paste
+  {
+    const {area, control, splits} = fixture();
+    control.beforeInput({inputType:'insertFromPaste', isComposing:false, cancelable:true} as InputEvent);
+    area.value = '하나\n둘\n셋';
+    area.selectionStart = area.selectionEnd = area.value.length;
+    control.input(area, false, 'insertFromPaste');
+    assert.equal(splits.length, 1);
+    assert.deepEqual(splits[0].parts, ['하나', '둘', '셋']);
+    assert.equal(splits[0].caret, 1);
+  }
+
+  // 3. Non-paste input carrying a newline does NOT split and strips newlines
+  {
+    const {area, control, splits} = fixture();
+    area.value = '개발김\n질문';
+    area.selectionStart = area.selectionEnd = 4;
+    control.input(area, false, 'insertText');
+    assert.equal(splits.length, 0);
+    assert.equal(area.value, '개발김질문');
+    assert.equal(area.selectionStart, 3);
+  }
 });
 test('키 신호 없는 줄바꿈과 빈 줄 엔터를 처리한다', () => {
   const {area, control, key, splits, counts} = fixture();

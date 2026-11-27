@@ -299,7 +299,8 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
             el.value = store.getTask(id)?.title ?? ''; fitText(el); return;
           }
           if (el.value) ensureFolder();
-          keys.input(el, (event.nativeEvent as InputEvent).isComposing);
+          const native = event.nativeEvent as InputEvent;
+          keys.input(el, native.isComposing, native.inputType);
         }}
         onKeyDown={keys.key} onPaste={event => { if (event.clipboardData.getData('text/plain')) ensureFolder(); keys.paste(event); }}
         onCompositionStart={keys.compositionStart} onCompositionEnd={event => keys.compositionEnd(event.currentTarget)} />;

@@ -41,7 +41,11 @@ function findElements(
 }
 
 /** Stateful hook harness supporting nested React elements, effects, refs, and callbacks. */
-function createComponentHarness<P>(Comp: (props: P) => React.ReactNode, runEffects = true) {
+function createComponentHarness<P>(
+  Comp: (props: P) => React.ReactNode,
+  runEffects = true,
+  attachRefs?: (tree: React.ReactNode) => void,
+) {
   const slots: unknown[] = [];
   let hookIdx = 0;
   let pendingLayout: Array<() => void> = [];
@@ -110,6 +114,7 @@ function createComponentHarness<P>(Comp: (props: P) => React.ReactNode, runEffec
     } finally {
       if (internals) internals.H = prev;
     }
+    attachRefs?.(tree);
     for (const fn of pendingLayout) fn();
     if (runEffects) {
       for (const eff of pendingPassive) {
@@ -790,41 +795,46 @@ test('6. MemoBox: 조합 중 Enter/beforeinput 줄바꿈을 막고, 조합 종�
       } as unknown as InputEvent);
       assert.equal(preventedBi, true, 'cancelable insertLineBreak prevented during composition');
 
-      // Non-cancelable beforeinput(insertLineBreak) while composing: records selectionStart (index 7),
-      // removes ONLY index 7 on compositionEnd even if caret moved to start of line 2 (index 4).
+      // Non-cancelable beforeinput(insertLineBreak) while composing:
+      // even when composition commit shifts the index (앞가나기끝\n둘째 -> 앞김\n끝\n둘째 where index 4 is the original '\n'),
+      // MemoBox MUST NOT delete anything on compositionEnd or blur; existing newline stays intact.
+      fakeArea.value = '앞가나기끝\n둘째';
+      fakeArea.selectionStart = fakeArea.selectionEnd = 4;
+      beforeInputListeners[0]({
+        inputType: 'insertLineBreak',
+        isComposing: true,
+        cancelable: false,
+        preventDefault() {},
+      } as unknown as InputEvent);
+      fakeArea.value = '앞김\n끝\n둘째';
+      fakeArea.selectionStart = fakeArea.selectionEnd = 3;
+      (ta.props.onCompositionEnd as (e: { currentTarget: HTMLTextAreaElement }) => void)({ currentTarget: fakeArea });
+      assert.equal(fakeArea.value, '앞김\n끝\n둘째', 'preserves existing newline when composition commit shifts position and deletes nothing');
+      assert.equal(fakeArea.selectionStart, 3);
+      assert.equal(noted.at(-1)?.text, '앞김\n끝\n둘째');
+
+      // Non-cancelable insertParagraph while composing followed by blur without compositionEnd: deletes nothing.
+      (ta.props.onCompositionStart as (e: { currentTarget: HTMLTextAreaElement }) => void)({ currentTarget: fakeArea });
       fakeArea.value = '첫 줄\n둘째기';
       fakeArea.selectionStart = fakeArea.selectionEnd = 7;
       beforeInputListeners[0]({
-        inputType: 'insertLineBreak',
+        inputType: 'insertParagraph',
         isComposing: true,
         cancelable: false,
         preventDefault() {},
       } as unknown as InputEvent);
       fakeArea.value = '첫 줄\n둘째김\n';
-      fakeArea.selectionStart = fakeArea.selectionEnd = 4; // caret right after original '\n' at index 3
-      (ta.props.onCompositionEnd as (e: { currentTarget: HTMLTextAreaElement }) => void)({ currentTarget: fakeArea });
-      assert.equal(fakeArea.value, '첫 줄\n둘째김', 'removes only recorded trailing newline and keeps original newline at index 3');
-      assert.equal(fakeArea.selectionStart, 4, 'caret at index 4 is untouched');
-      assert.equal(noted.at(-1)?.text, '첫 줄\n둘째김');
-
-      // Uncertain case: if recorded selectionStart does NOT hold '\n' at compositionEnd (e.g. shifted),
-      // NEVER delete an existing newline next to the caret.
-      (ta.props.onCompositionStart as (e: { currentTarget: HTMLTextAreaElement }) => void)({ currentTarget: fakeArea });
-      fakeArea.value = '첫 줄\n둘째기';
-      fakeArea.selectionStart = fakeArea.selectionEnd = 6; // points to '김' after composition, not '\n'
-      beforeInputListeners[0]({
-        inputType: 'insertLineBreak',
-        isComposing: true,
-        cancelable: false,
-        preventDefault() {},
-      } as unknown as InputEvent);
-      fakeArea.value = '첫 줄\n둘째김\n';
-      fakeArea.selectionStart = fakeArea.selectionEnd = 4; // caret right after original '\n' at index 3
-      (ta.props.onCompositionEnd as (e: { currentTarget: HTMLTextAreaElement }) => void)({ currentTarget: fakeArea });
-      assert.equal(fakeArea.value, '첫 줄\n둘째김\n', 'keeps original newline intact when recorded position is uncertain');
+      fakeArea.selectionStart = fakeArea.selectionEnd = 8;
+      (ta.props.onInput as (e: { currentTarget: HTMLTextAreaElement; nativeEvent: { isComposing: boolean } }) => void)({
+        currentTarget: fakeArea,
+        nativeEvent: { isComposing: true },
+      });
+      (ta.props.onBlur as () => void)();
+      assert.equal(fakeArea.value, '첫 줄\n둘째김\n', 'non-cancelable break followed by blur leaves memo untouched');
       assert.equal(noted.at(-1)?.text, '첫 줄\n둘째김\n');
 
-      // Non-composing Enter & beforeinput(insertLineBreak) are NOT prevented (normal multiline memo preserved)
+      // Re-focus and check non-composing Enter & beforeinput(insertLineBreak) are NOT prevented
+      (ta.props.onFocus as () => void)();
       const normalEnter = mkKeyEvent({ key: 'Enter', keyCode: 13, isComposing: false });
       (ta.props.onKeyDown as (e: unknown) => void)(normalEnter.event);
       assert.equal(normalEnter.state().prevented, false);
@@ -943,8 +953,8 @@ test('8. PcTimePanel 전역 Esc & 소요 시간 직접 입력: 229·조합 중 �
   });
 });
 
-test('9. TuLine 제목 편집 종료(blur): 조합 중 개행 후 compositionend 없이 blur돼도 한 줄로 저장되고 새 할 일이 생기지 않는다', () => {
-  const task = mkTask(newTaskId(), '개발기 질문 대답하기');
+test('9. TuLine 제목: 조합 중 막을 수 없는 개행이 두 번 들어와도 조합 종료·blur 모두 한 줄로 저장되고, 비조합 Enter·여러 줄 붙여넣기는 분할한다', () => {
+  const task = mkTask(newTaskId(), '개발기질문');
   const journal = new Map<string, { text: string }>();
   const journalWrites: string[] = [];
   const savedLines: string[] = [];
@@ -965,13 +975,20 @@ test('9. TuLine 제목 편집 종료(blur): 조합 중 개행 후 compositionend
 
   const beforeInputListeners: Array<(e: InputEvent) => void> = [];
   const fakeArea = {
-    value: '개발기 질문 대답하기',
+    value: '개발기질문',
     selectionStart: 3,
     selectionEnd: 3,
     scrollHeight: 24,
     style: { height: '' },
     focus() {},
     setSelectionRange(s: number, e: number) { this.selectionStart = s; this.selectionEnd = e; },
+    setRangeText(replacement: string, start = this.selectionStart, end = this.selectionEnd, mode?: SelectionMode) {
+      this.value = this.value.slice(0, start) + replacement + this.value.slice(end);
+      if (mode === 'end') {
+        const caret = start + replacement.length;
+        this.selectionStart = caret; this.selectionEnd = caret;
+      }
+    },
     addEventListener(type: string, cb: (e: InputEvent) => void) {
       if (type === 'beforeinput') beforeInputListeners.push(cb);
     },
@@ -999,46 +1016,87 @@ test('9. TuLine 제목 편집 종료(blur): 조합 중 개행 후 compositionend
   };
 
   withMockBrowserEnv({}, () => {
-    const harness = createComponentHarness(TuLineFn);
+    const harness = createComponentHarness(TuLineFn, true, t => {
+      const taEl = findElements(t, el => el.type === 'textarea' && el.props['data-tu-title'] === task.id)[0];
+      if (taEl?.props.ref) (taEl.props.ref as { current: HTMLTextAreaElement | null }).current = fakeArea;
+    });
     try {
-      const tree1 = harness.render({ id: task.id, store, actions });
-      const ta1 = findElements(tree1, el => el.type === 'textarea' && el.props['data-tu-title'] === task.id)[0];
-      assert.ok(ta1, 'TuLine renders title textarea');
-      (ta1.props.ref as { current: HTMLTextAreaElement | null }).current = fakeArea;
-
-      // Re-render to attach native beforeinput listener on fakeArea via useEffect
       const tree = harness.render({ id: task.id, store, actions });
       const shell = tree as React.ReactElement<Record<string, unknown>>;
       const ta = findElements(tree, el => el.type === 'textarea' && el.props['data-tu-title'] === task.id)[0];
+      assert.ok(ta, 'TuLine renders title textarea');
+      assert.equal(beforeInputListeners.length, 1, 'TuLine attaches native beforeinput listener');
 
-      // Focus, start composing, non-cancelable newline at index 3, composing input, then blur WITHOUT compositionEnd
+      // 1. Two non-cancelable newlines during composition -> compositionEnd keeps single line, no split
       (ta.props.onFocus as () => void)();
       (ta.props.onCompositionStart as () => void)();
-      fakeArea.selectionStart = fakeArea.selectionEnd = 3;
-      if (beforeInputListeners[0]) {
+      for (const value of ['개발기\n질문', '개발기\n\n질문']) {
         beforeInputListeners[0]({
           inputType: 'insertLineBreak',
           isComposing: true,
           cancelable: false,
           preventDefault() {},
         } as unknown as InputEvent);
+        fakeArea.value = value;
+        fakeArea.selectionStart = fakeArea.selectionEnd = value.indexOf('질문');
+        (ta.props.onInput as (e: { currentTarget: HTMLTextAreaElement; nativeEvent: { isComposing: boolean } }) => void)({
+          currentTarget: fakeArea,
+          nativeEvent: { isComposing: true },
+        });
       }
-      fakeArea.value = '개발기\n 질문 대답하기';
-      fakeArea.selectionStart = fakeArea.selectionEnd = 4;
-      (ta.props.onInput as (e: { currentTarget: HTMLTextAreaElement; nativeEvent: { isComposing: boolean } }) => void)({
-        currentTarget: fakeArea,
-        nativeEvent: { isComposing: true },
-      });
-
-      // Blur fires directly without compositionEnd (DOM holds committed syllable + spurious newline)
-      fakeArea.value = '개발김\n 질문 대답하기';
-      fakeArea.selectionStart = fakeArea.selectionEnd = 4;
-      (shell.props.onBlur as (e: { relatedTarget: null }) => void)({ relatedTarget: null });
-
-      assert.equal(splitCalls.length, 0, 'TuLine blur never splits');
+      fakeArea.value = '개발김\n\n질문';
+      fakeArea.selectionStart = fakeArea.selectionEnd = 5;
+      (ta.props.onCompositionEnd as (e: { currentTarget: HTMLTextAreaElement }) => void)({ currentTarget: fakeArea });
+      assert.equal(splitCalls.length, 0, 'compositionEnd with two newlines never splits');
+      assert.equal(fakeArea.value, '개발김질문', 'all newlines stripped on compositionEnd');
+      assert.equal(fakeArea.selectionStart, 3);
       assert.ok(journalWrites.every(text => !/[\r\n]/.test(text)), 'journal never contains a newline');
-      assert.equal(fakeArea.value, '개발김 질문 대답하기', 'textarea cleaned to single line on blur');
-      assert.deepEqual(savedLines, ['개발김 질문 대답하기'], 'endEdit persists one single-line title and creates no extra task');
+
+      // 2. Two non-cancelable newlines during composition -> blur WITHOUT compositionEnd keeps single line, no split
+      (ta.props.onCompositionStart as () => void)();
+      for (const value of ['개발김\n질문', '개발김\n\n질문']) {
+        beforeInputListeners[0]({
+          inputType: 'insertLineBreak',
+          isComposing: true,
+          cancelable: false,
+          preventDefault() {},
+        } as unknown as InputEvent);
+        fakeArea.value = value;
+        fakeArea.selectionStart = fakeArea.selectionEnd = value.indexOf('질문');
+        (ta.props.onInput as (e: { currentTarget: HTMLTextAreaElement; nativeEvent: { isComposing: boolean } }) => void)({
+          currentTarget: fakeArea,
+          nativeEvent: { isComposing: true },
+        });
+      }
+      (shell.props.onBlur as (e: { relatedTarget: null }) => void)({ relatedTarget: null });
+      assert.equal(splitCalls.length, 0, 'TuLine blur never splits');
+      assert.ok(journalWrites.every(text => !/[\r\n]/.test(text)), 'journal never contains a newline after blur');
+      assert.equal(fakeArea.value, '개발김질문', 'textarea cleaned to single line on blur');
+      assert.deepEqual(savedLines, ['개발김질문'], 'endEdit persists one single-line title and creates no extra task');
+
+      // 3. Re-focus: non-composing Enter splits normally
+      (ta.props.onFocus as () => void)();
+      fakeArea.value = '개발김질문';
+      fakeArea.selectionStart = fakeArea.selectionEnd = 3;
+      const normalEnter = mkKeyEvent({ key: 'Enter', keyCode: 13, isComposing: false });
+      (ta.props.onKeyDown as (e: unknown) => void)(normalEnter.event);
+      assert.equal(normalEnter.state().prevented, true);
+      assert.deepEqual(splitCalls, [['개발김', '질문']]);
+
+      // 4. Multi-line paste via onPaste splits as before
+      fakeArea.value = '';
+      fakeArea.selectionStart = fakeArea.selectionEnd = 0;
+      let pastePrevented = false;
+      (ta.props.onPaste as (e: unknown) => void)({
+        currentTarget: fakeArea,
+        clipboardData: {
+          types: ['text/plain'],
+          getData: (type: string) => type === 'text/plain' ? '첫째\n둘째\n셋째' : '',
+        },
+        preventDefault() { pastePrevented = true; },
+      });
+      assert.equal(pastePrevented, true);
+      assert.deepEqual(splitCalls.at(-1), ['첫째', '둘째', '셋째']);
     } finally {
       harness.unmount();
       if (oldCSS) Object.defineProperty(globalThis, 'CSS', oldCSS);

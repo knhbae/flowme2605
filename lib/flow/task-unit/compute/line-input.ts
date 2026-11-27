@@ -84,26 +84,6 @@ export function isImeComposing(event?: ImeEventLike | null, composing = false): 
   );
 }
 
-/**
- * Removes a single '\n' only when the character at the recorded `index` is literally '\n',
- * adjusting selection bounds. Returns null when uncertain so user text or earlier newlines are never touched.
- */
-export function removeNewlineAt(
-  text: string,
-  index: number | null,
-  selectionStart: number,
-  selectionEnd: number,
-): { text: string; selectionStart: number; selectionEnd: number } | null {
-  if (index === null || index < 0 || index >= text.length || text[index] !== '\n') return null;
-  const nextStart = selectionStart > index ? selectionStart - 1 : selectionStart;
-  const nextEnd = selectionEnd > index ? selectionEnd - 1 : selectionEnd;
-  return {
-    text: text.slice(0, index) + text.slice(index + 1),
-    selectionStart: nextStart,
-    selectionEnd: Math.max(nextStart, nextEnd),
-  };
-}
-
 export type ShortcutKey = { key: string; code?: string; shiftKey?: boolean; ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean };
 export type LineShortcut = 'sub' | 'up' | 'memo' | 'board' | 'close-panel' | 'done' | 'stay';
 /**
