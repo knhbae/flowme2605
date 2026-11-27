@@ -143,5 +143,13 @@ export function primaryChoiceHint(label: string): string {
   return label + ' · Enter';
 }
 
+/**
+ * The y a click on a repeat write band stands for: the press itself when it fell on the band, otherwise (a keyboard or
+ * screen-reader activation, which brings no press) the band's middle, so the band always opens its own write line.
+ */
+export function bandTapY(band: { top: number; bottom: number }, pressY: number | null): number {
+  return pressY !== null && pressY >= band.top && pressY <= band.bottom ? pressY : (band.top + band.bottom) / 2;
+}
+
 /** The first-time guide, one line (Gemini web review of the built screens 11/25, chosen by the orchestrator). */
 export const WA_GUIDE = '할 일 사이를 누르면 그 자리에 바로 써요';

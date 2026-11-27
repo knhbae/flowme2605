@@ -3,7 +3,7 @@ import { recoverFolderCommands } from './folder-recovery';
 import type { TuFolder,TuRows } from '../model/types';
 import { isTuApplyResult, isTuLookupResult, isTuOpenResult, isTuPullResult, type TuRequest } from '../model/wire';
 import type { Held,Queued,Snapshot, WriteKind } from './idb';
-import { canReplayBatch, canSplitUnreachedNoteBatch, completeReceipt, heldDraft, holdRejected, isMixedNoteCommand, keepPending, nextBatch, resumeUnconfirmedBatch, resolveQueuedRepeatBases, supersedeHeld } from './outbox';
+import { canReplayBatch, canSplitUnreachedNoteBatch, completeReceipt, heldDraft, holdRejected, keepPending, nextBatch, resumeUnconfirmedBatch, resolveQueuedRepeatBases, supersedeHeld } from './outbox';
 import {noteDraft,organizeHeldNotes} from './held-notes';
 import { rebuild } from './memory-store';
 import {acceptOpen,isSendStop,resetGeneration} from './sync-state';
@@ -17,6 +17,9 @@ type SenderPort = {read:()=>Promise<Snapshot>; write:(kind:WriteKind,edit:(s:Sna
 const EMPTY:TuRows={tasks:[],folders:[],dayRecords:[]};
 class TerminalReply extends Error {}
 class AuthenticationRequired extends Error {}
+/** The server answers, but an assigned batch must wait for its original receipt: retried later, server changes still pulled. */
+class WaitingReceipt extends Error {}
+type Found={kind:'complete';results:TuOpResult[]}|{kind:'absent'}|{kind:'replay'};
 function acknowledge(s:Snapshot,batch:TuBatch,results:TuOpResult[],now:number,folders?:readonly TuFolder[]) {
   let index=0;
   const commandResults=new Map(batch.commands.map(cmd=>{
@@ -103,7 +106,8 @@ export class Sender {
       } while(this.requested && !this.closed && this.p.online());
     } catch(err) {
       if(!this.closed && !(err instanceof TerminalReply)) {
-        this.p.network(err instanceof AuthenticationRequired ? 'auth' : 'offline');
+        // A batch waiting for its receipt is not a lost connection: pull already ran, the lookup is retried later.
+        if(!(err instanceof WaitingReceipt))this.p.network(err instanceof AuthenticationRequired ? 'auth' : 'offline');
         this.requested=true;retry=this.backoff;this.backoff=Math.min(60_000,this.backoff*2);
       }
     } finally {
@@ -210,8 +214,15 @@ export class Sender {
       if (state.meta.unconfirmedBatches?.length)
         state=await this.p.write('meta',resumeUnconfirmedBatch);
       const previous=state.meta.batch;
+      let unreached:string|undefined;
       if(previous){
-        const found=await this.lookup(previous);
+        let found:Found;
+        try{found=await this.lookup(previous);}
+        catch(e){
+          // Receiving server changes never waits on sending (Codex r2 P1).
+          if(e instanceof WaitingReceipt && needPull && !this.closed){await this.pull();this.p.network('ready');}
+          throw e;
+        }
         if(this.closed)return;
         if(found.kind==='complete'){
           await this.pull({batch:previous,results:found.results});
@@ -219,15 +230,18 @@ export class Sender {
           if(state.meta.stop)return;
           continue;
         }
+        if(found.kind==='absent')unreached=previous.batchId;
         if (!canReplayBatch(previous,this.p.writeExtras,this.p.writeNotes) &&
-            !(found.kind==='absent' && canSplitUnreachedNoteBatch(previous,this.p.writeExtras,this.p.writeNotes)) &&
-            (state.meta.unconfirmedBatches?.length || previous.commands.some(c => isMixedNoteCommand(c.ops))))
-          throw new Error('waiting for original batch receipt');
+            !(unreached && canSplitUnreachedNoteBatch(previous,this.p.writeExtras,this.p.writeNotes)) &&
+            state.meta.unconfirmedBatches?.length) {
+          if(needPull && !this.closed){await this.pull();this.p.network('ready');}
+          throw new WaitingReceipt('waiting for original batch receipt');
+        }
       }
       let changed=false;
       const assigned=await this.p.write('meta',s=>{
         changed=s.meta.batch?.batchId!==previous?.batchId;
-        if(!changed && s.meta.state==='moved' && !s.meta.stop)nextBatch(s,this.p.now(),this.p.writeExtras,this.p.writeNotes);
+        if(!changed && s.meta.state==='moved' && !s.meta.stop)nextBatch(s,this.p.now(),this.p.writeExtras,this.p.writeNotes,unreached);
       });
       if(changed){state=assigned;continue;}
       if(assigned.meta.state!=='moved' || assigned.meta.stop)return;
@@ -300,7 +314,7 @@ export class Sender {
     if(needPull && !this.closed)await this.pull();
     this.backoff=1500;this.p.network('ready');
   }
-  private async lookup(batch:TuBatch):Promise<{kind:'complete';results:TuOpResult[]}|{kind:'absent'}|{kind:'replay'}> {
+  private async lookup(batch:TuBatch):Promise<Found> {
     const r=await this.request({kind:'lookup',batchId:batch.batchId});
     if(!isTuLookupResult(r))throw new Error('lookup response');
     if(!r.ok) {await this.fail(r.reason);throw new TerminalReply('lookup failed');}
@@ -308,7 +322,7 @@ export class Sender {
     if(!r.value)return {kind:'absent'};
     if(!results || !completeReceipt(batch,results)) {
       if(canReplayBatch(batch,this.p.writeExtras,this.p.writeNotes))return {kind:'replay'};
-      throw new Error('incomplete receipt');
+      throw new WaitingReceipt('incomplete receipt');
     }
     const byId=new Map(results.map(r=>[r.opId,r]));
     return {kind:'complete',results:batch.commands.flatMap(cmd=>cmd.ops.map(op=>byId.get(op.opId)!))};

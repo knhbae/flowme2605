@@ -365,7 +365,13 @@ test('비미리보기(non-preview) 계정: 기존 RepeatOccurrenceRow 유지, �
   assert.ok(tuTodaySrc.includes('<RepeatDetail key={repeatDetail.repeatId+\'|\'+repeatDetail.day}'), 'RepeatDetail mounts in same phone/PC detail slots as TaskDetail');
   const v4PartsSrc = fs.readFileSync(path.join(__dirname, '../today/v4-parts.ts'), 'utf8');
   assert.ok(v4PartsSrc.includes("export { RepeatRowV4 } from '../repeat/RepeatRowV4'"));
-  assert.ok(v4PartsSrc.includes("export { RepeatDetail, RepeatDetailHost } from '../repeat/RepeatDetail'"));
+  // RepeatDetailHost lives in its own file since the 11/28 batch; both stay in the one lazy v4-parts chunk.
+  assert.ok(v4PartsSrc.includes("export { RepeatDetail } from '../repeat/RepeatDetail'"), 'RepeatDetail lazy via v4-parts');
+  assert.ok(v4PartsSrc.includes("export { RepeatDetailHost } from '../repeat/RepeatDetailHost'"), 'RepeatDetailHost lazy via v4-parts');
+  const hostSrc = fs.readFileSync(path.join(__dirname, 'RepeatDetailHost.tsx'), 'utf8');
+  assert.match(hostSrc, /export function RepeatDetailHost\b|export const RepeatDetailHost\b/, 'RepeatDetailHost is exported from its new file');
+  assert.ok(!tuTodaySrc.includes("from '../repeat/RepeatDetailHost'") && !tuTodaySrc.includes("from '../repeat/RepeatDetail'"),
+    'TuToday never imports the repeat detail statically');
 
   // Verify scroll-height stability: fixed snackbar and fixed-height nowrap inline badges
   const repeatCss = fs.readFileSync(path.join(__dirname, 'RepeatEdit.module.css'), 'utf8');

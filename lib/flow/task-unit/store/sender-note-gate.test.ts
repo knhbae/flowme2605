@@ -357,7 +357,10 @@ test('gate OFF: unreached batch with mixed [task.put, note.put] stays intact so 
     const snapOff = await db.read();
     assert.equal(snapOff.held.size, 0, 'task.delete must not be rejected as missing');
     assert.equal(snapOff.outbox.size, 2);
-    assert.equal(snapOff.meta.batch?.batchId, mixedBatch.batchId);
+    // r3: a confirmed-unreached mixed batch goes back to the queue whole (same opIds); it and its delete wait on this device.
+    assert.equal(snapOff.meta.batch, null);
+    assert.equal(snapOff.meta.unconfirmedBatches?.length ?? 0, 0);
+    assert.ok([...snapOff.outbox.values()].every(q => q.batchId === undefined));
   } finally {
     storeOff.close();
   }
@@ -381,7 +384,7 @@ test('gate OFF: unreached batch with mixed [task.put, note.put] stays intact so 
   });
   try {
     await storeOn.flush();
-    assert.deepEqual(appliedOrder, [['task.put', 'note.put'], ['task.delete']]);
+    assert.deepEqual(appliedOrder.flat(), ['task.put', 'note.put', 'task.delete']);
     const snapOn = await db.read();
     assert.equal(snapOn.outbox.size, 0);
     assert.equal(snapOn.held.size, 0);

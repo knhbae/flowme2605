@@ -187,12 +187,83 @@ export function canReplayBatch(batch:TuBatch, writeExtras=REPEAT_EXTRAS_WRITE, w
 export function isMixedNoteCommand(ops: readonly TuOp[]): boolean {
   return ops.some(op => op.kind.startsWith('note.')) && ops.some(op => !op.kind.startsWith('note.'));
 }
-/** A confirmed-unreached batch whose only blocked ops are standalone gated notes may be split so non-note ops continue syncing. */
+const hasNoteOp = (ops: readonly TuOp[]) => ops.some(op => op.kind.startsWith('note.'));
+/**
+ * A confirmed-unreached batch whose only blocked ops are gated notes may be released and repacked so that changes of other
+ * tasks continue syncing (r3). A mixed command stays whole on this device; only the commands that depend on it wait (heldEntities).
+ */
 export function canSplitUnreachedNoteBatch(batch:TuBatch, writeExtras=REPEAT_EXTRAS_WRITE, writeNotes=PROGRESS_NOTES_WRITE) {
   return !writeNotes &&
-    batch.commands.some(c => c.ops.some(op => op.kind.startsWith('note.'))) &&
-    batch.commands.every(c => !isMixedNoteCommand(c.ops)) &&
+    batch.commands.some(c => hasNoteOp(c.ops)) &&
     canReplayBatch(batch, writeExtras, true);
+}
+/**
+ * Per-task order while notes cannot be sent (memo gate OFF, Codex r2 P1): a mixed note command that waits on this device holds
+ * back only the later commands on the same entities — the ids it writes, the ops it may be undone by, and removals of the
+ * folder or parent it places into. Changes of other tasks go on. A purge, which is not tied to the entities it names, never
+ * passes a held command (a delay rather than a reordering).
+ */
+export type HeldEntities = { ids: Set<string>; refs: Set<string> };
+const OP_REF_KEYS = ['newId', 'undoOf', 'expected', 'deleteBatch', 'copyId'] as const;
+const ROW_REF_KEYS = ['parent_id', 'folder_id', 'detached_task_id'] as const;
+const REMOVING_KINDS = new Set(['task.delete', 'folder.delete', 'repeat.delete', 'repeat.stop', 'memo.delete']);
+const GLOBAL_KINDS = new Set(['trash.purge']);
+function opRefs(op: TuOp): string[] {
+  const o = op as unknown as Record<string, unknown>;
+  const out: string[] = [];
+  for (const k of OP_REF_KEYS) if (typeof o[k] === 'string' && o[k]) out.push(o[k] as string);
+  for (const holder of [o.row, o.value, o.to]) {
+    if (!holder || typeof holder !== 'object') continue;
+    for (const k of ROW_REF_KEYS) {
+      const v = (holder as Record<string, unknown>)[k];
+      if (typeof v === 'string' && v) out.push(v);
+    }
+  }
+  return out;
+}
+export function heldEntities(): HeldEntities { return { ids: new Set(), refs: new Set() }; }
+export function holdEntities(held: HeldEntities, ops: readonly TuOp[]) {
+  for (const op of ops) {
+    held.ids.add(op.id); held.ids.add(op.opId);
+    const o = op as unknown as Record<string, unknown>;
+    if (typeof o.newId === 'string' && o.newId) held.ids.add(o.newId);
+    if (typeof o.deleteBatch === 'string' && o.deleteBatch) held.ids.add(o.deleteBatch);
+    for (const ref of opRefs(op)) held.refs.add(ref);
+  }
+}
+/** 'stop': nothing after this command may go; true: this command waits with the held ones; false: it is independent. */
+export function waitsOnHeld(held: HeldEntities, ops: readonly TuOp[]): boolean | 'stop' {
+  if (!held.ids.size) return false;
+  for (const op of ops) {
+    if (GLOBAL_KINDS.has(op.kind)) return 'stop';
+    if (held.ids.has(op.id)) return true;
+    if (opRefs(op).some(ref => held.ids.has(ref))) return true;
+    if (REMOVING_KINDS.has(op.kind) && held.refs.has(op.id)) return true;
+  }
+  return false;
+}
+/** True when a command of `batchId` depends on a mixed note command that waits ahead of it on this device. */
+function waitsBehindHeldNote(s: Snapshot, batchId: string, writeNotes: boolean): boolean {
+  if (writeNotes) return false;
+  const held = heldEntities();
+  for (const q of [...s.outbox.values()].sort((a,b) => a.key - b.key)) {
+    if (q.batchId === batchId) {
+      if (waitsOnHeld(held, q.ops)) return true;
+      continue;
+    }
+    if (q.batchId) continue;
+    if (hasNoteOp(q.ops)) {
+      if (isMixedNoteCommand(q.ops)) holdEntities(held, q.ops);
+      continue;
+    }
+    if (waitsOnHeld(held, q.ops)) holdEntities(held, q.ops);
+  }
+  return false;
+}
+/** Returns a confirmed-unreached batch's commands to the queue unchanged (same cmdId and opIds), to be packed again. */
+function releaseBatch(s: Snapshot, batchId: string) {
+  for (const [key, q] of s.outbox) if (q.batchId === batchId) s.outbox.set(key, { ...q, batchId: undefined });
+  clearAssignedBatch(s, batchId);
 }
 function clearAssignedBatch(s: Snapshot, batchId: string) {
   if (s.meta.batch?.batchId === batchId) s.meta.batch = null;
@@ -222,6 +293,8 @@ export function nextBatch(
   now = Date.now(),
   writeExtras = REPEAT_EXTRAS_WRITE,
   writeNotes = PROGRESS_NOTES_WRITE,
+  /** The assigned batch the server confirmed it never received (lookup found nothing). */
+  unreachedBatchId?: string,
 ): TuBatch | null {
   if (s.meta.batch?.commands.some(c => c.ops.some(op => legacyRecordNote(op) !== undefined))) {
     const droppedId = s.meta.batch.batchId;
@@ -229,8 +302,14 @@ export function nextBatch(
       s.outbox.set(key, { ...q, batchId: undefined });
     clearAssignedBatch(s, droppedId);
   }
+  // Memo gate OFF (Codex r2 P1): an unreached batch with a note, or one that depends on a mixed note command waiting
+  // ahead of it, goes back to the queue whole; the packing below keeps per-task order and lets other tasks go.
+  if (s.meta.batch && !writeNotes && s.meta.batch.batchId === unreachedBatchId &&
+      (s.meta.batch.commands.some(c => hasNoteOp(c.ops)) || waitsBehindHeldNote(s, s.meta.batch.batchId, writeNotes))) {
+    releaseBatch(s, s.meta.batch.batchId);
+  }
   if (s.meta.batch) {
-    // Keep a batch containing a mixed note+non-note command intact until notes can be sent again,
+    // A batch whose receipt is unknown keeps a mixed note+non-note command intact until notes can be sent again,
     // so later dependent ops (e.g. task.delete) cannot overtake the command's creation/state.
     if (!writeNotes && s.meta.batch.commands.some(c => isMixedNoteCommand(c.ops))) return null;
     let changed = false;
@@ -285,6 +364,7 @@ export function nextBatch(
   let count = 0;
   const batchCreatedRepeats = new Set<string>();
   const parkedBatches = new Set((s.meta.unconfirmedBatches ?? []).map(b => b.batchId));
+  const held = heldEntities();
   for (const q of [...s.outbox.values()].sort((a,b)=>a.key-b.key)) {
     if (commands.length >= 200) break;
     // Never steal or jump past commands belonging to a later unconfirmed batch awaiting lookup.
@@ -293,10 +373,16 @@ export function nextBatch(
       holdRejected(s, q, 'legacy-note', now);
       continue;
     }
-    // Leave the whole wire command intact until notes can be sent again.
-    // A mixed command (note + non-note ops) cannot be overtaken by later commands that may depend on its state.
-    if (!writeNotes && q.ops.some(op => op.kind.startsWith('note.'))) {
-      if (isMixedNoteCommand(q.ops)) break;
+    // Leave the whole wire command intact until notes can be sent again. A mixed command (note + non-note ops) holds
+    // back only the later commands on its own entities; changes of other tasks are not blocked behind it.
+    if (!writeNotes && hasNoteOp(q.ops)) {
+      if (isMixedNoteCommand(q.ops)) holdEntities(held, q.ops);
+      continue;
+    }
+    const wait = waitsOnHeld(held, q.ops);
+    if (wait === 'stop') break;
+    if (wait) {
+      holdEntities(held, q.ops);
       continue;
     }
     let current = q;
