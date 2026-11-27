@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { waHit, type WaLayout } from './write-anywhere';
+import { placeWritePop, primaryChoiceHint, waHit, type WaLayout } from './write-anywhere';
 
 // 원하는 줄에 쓰기 v3.3: a day laid out top to bottom (y in px). Titles' glyph boxes are already ±4px.
 //   a (unfiled) 100–124, its memo to 150
@@ -69,4 +69,94 @@ test('a sub-task\'s memo belongs to it: no band inside it, the band starts below
   ], folders: [] };
   assert.equal(waHit(memo, 180), null, 'inside c1\'s memo');
   assert.equal(waHit(memo, 210)?.kind, 'sub');
+});
+
+test('날짜 머리와 첫 폴더 머리 사이 빈 곳(오늘 인라인: 폴더가 위, 폴더 없음이 아래): top 선택 창이 열린다', () => {
+  const todayInline: WaLayout = {
+    headBottom: 70,
+    folders: [{ id: 'hub', headTop: 96, headBottom: 132 }],
+    lines: [
+      { id: 't1', parent: null, folder: 'hub', glyphTop: 144, glyphBottom: 168 },
+      { id: 'u1', parent: null, folder: null, glyphTop: 220, glyphBottom: 244 },
+    ],
+  };
+  assert.equal(waHit(todayInline, 82)?.kind, 'top', 'between date head and first folder head');
+  assert.equal(waHit(todayInline, 102)?.kind, 'top', 'upper half of first folder head when unfiled is below folders');
+  // Phone today hides h2 (headBottom undefined): gap above first folder still opens top choices.
+  const phoneToday: WaLayout = {
+    folders: [{ id: 'hub', headTop: 108, headBottom: 144 }],
+    lines: [
+      { id: 't1', parent: null, folder: 'hub', glyphTop: 156, glyphBottom: 180 },
+      { id: 'u1', parent: null, folder: null, glyphTop: 240, glyphBottom: 264 },
+    ],
+  };
+  assert.equal(waHit(phoneToday, 100)?.kind, 'top');
+  assert.equal(waHit(phoneToday, 112)?.kind, 'top');
+});
+
+test('반복 줄 사이와 반복 줄 아래 빈 곳: 같은 폴더에 일반 할 일 쓰기 판정', () => {
+  const withRepeats: WaLayout = {
+    folders: [
+      { id: 'hub', headTop: 100, headBottom: 136 },
+      { id: 'life', headTop: 340, headBottom: 376 },
+    ],
+    lines: [
+      { id: 'repeat:r1|2026-11-27', parent: null, folder: 'hub', glyphTop: 148, glyphBottom: 172, repeat: true },
+      { id: 'repeat:r2|2026-11-27', parent: null, folder: 'hub', glyphTop: 194, glyphBottom: 218, contentBottom: 236, repeat: true },
+      { id: 't1', parent: null, folder: 'hub', glyphTop: 254, glyphBottom: 278 },
+      { id: 'repeat:r3|2026-11-27', parent: null, folder: 'hub', glyphTop: 296, glyphBottom: 320, repeat: true },
+      { id: 'repeat:r4|2026-11-27', parent: null, folder: 'life', glyphTop: 388, glyphBottom: 412, repeat: true },
+      { id: 'repeat:r5|2026-11-27', parent: null, folder: null, glyphTop: 480, glyphBottom: 504, repeat: true },
+    ],
+  };
+  assert.equal(waHit(withRepeats, 160)?.kind, 'title', 'on repeat title edits the repeat');
+  assert.equal(waHit(withRepeats, 226), null, 'inside repeat meta/memo is not a gap');
+  assert.deepEqual(waHit(withRepeats, 183), { kind: 'folder-task', folder: 'hub', y: 172 }, 'between two repeat rows in folder');
+  assert.deepEqual(waHit(withRepeats, 245), { kind: 'folder-task', folder: 'hub', y: 236 }, 'between repeat row and normal task in folder');
+  assert.deepEqual(waHit(withRepeats, 287), { kind: 'task', after: 't1', y: 278 }, 'between normal task and repeat row in folder');
+  assert.deepEqual(waHit(withRepeats, 330), { kind: 'folder-end', folder: 'hub', after: null, y: 320 }, 'below last repeat row in folder');
+  assert.deepEqual(waHit(withRepeats, 430), { kind: 'folder-end', folder: 'life', after: null, y: 412 }, 'below repeat-only folder');
+  assert.deepEqual(waHit(withRepeats, 520), { kind: 'folder-task', folder: null, y: 504 }, 'below unfiled repeat row');
+});
+
+test('선택 창 위치 계산(placeWritePop)과 첫 칸 한 줄 안내(primaryChoiceHint)', () => {
+  const phoneViewport = { top: 0, bottom: 844, left: 0, right: 390 };
+  const phoneList = { left: 0, right: 390 };
+
+  // Enough space below: attaches directly below the write line (lineY + 6), aligned with write line left (+44).
+  const below = placeWritePop({
+    lineY: 160,
+    popWidth: 240,
+    popHeight: 112,
+    viewport: phoneViewport,
+    list: phoneList,
+  });
+  assert.equal(below.side, 'below');
+  assert.equal(below.top, 166);
+  assert.equal(below.left, 44);
+
+  // Not enough space below (near bottom or keyboard up): flips directly above (lineY - 6 - popHeight).
+  const above = placeWritePop({
+    lineY: 430,
+    popWidth: 240,
+    popHeight: 112,
+    viewport: { top: 0, bottom: 480, left: 0, right: 390 },
+    list: phoneList,
+  });
+  assert.equal(above.side, 'above');
+  assert.equal(above.top, 312);
+  assert.equal(above.top + 112, 424, 'bottom of popup sits 6px above write line');
+
+  // Wide popup on 390px phone clamps left so it stays inside the viewport with margin.
+  const wide = placeWritePop({
+    lineY: 160,
+    popWidth: 360,
+    popHeight: 100,
+    viewport: phoneViewport,
+    list: phoneList,
+  });
+  assert.ok(wide.left >= 8 && wide.left + Math.min(360, wide.maxWidth) <= 382);
+
+  assert.equal(primaryChoiceHint('지식 허브에 할 일'), '지식 허브에 할 일 · Enter');
+  assert.equal(primaryChoiceHint('폴더 없이 할 일'), '폴더 없이 할 일 · Enter');
 });

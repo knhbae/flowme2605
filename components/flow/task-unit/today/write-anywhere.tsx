@@ -11,7 +11,7 @@ import { keyBetween } from '../../../../lib/flow/task-unit/model/sort-key';
 import { newFolderId, newOpId } from '../../../../lib/flow/task-unit/model/ids';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import { isImeComposing } from '../../../../lib/flow/task-unit/compute/line-input';
-import { WA_GUIDE, waHit, type WaHit, type WaLayout, type WaLine } from '../../../../lib/flow/task-unit/compute/write-anywhere';
+import { placeWritePop, primaryChoiceHint, WA_GUIDE, waHit, type WaHit, type WaLayout, type WaLine } from '../../../../lib/flow/task-unit/compute/write-anywhere';
 import { insertLineBelow } from '../line/TuLineList';
 import { normalizedFolder } from '../line/FolderSheet';
 import { pendingFolder } from '../line/line-return';
@@ -26,24 +26,45 @@ export function glyphBox(field: HTMLTextAreaElement): { top: number; bottom: num
   const rows = Math.max(1, Math.round((field.clientHeight - pt - pb) / lh)), first = r.top + field.clientTop + pt;
   return { top: first + (lh - fs) / 2 - 4, bottom: first + rows * lh - (lh - fs) / 2 + 4 };
 }
-/** The day's lines and folder heads as the hit test wants them. */
+/** The day's lines (tasks and repeat rows) and folder heads as the hit test wants them. */
 function measure(day: Element): WaLayout {
   const lines: WaLine[] = [];
-  for (const el of day.querySelectorAll<HTMLElement>('[data-tu-line]')) {
+  for (const el of day.querySelectorAll<HTMLElement>('[data-tu-line], [data-v4-repeat-row]')) {
+    if (!el.getClientRects().length || el.closest('[data-v4-today-done]')) continue;
+    if (el.hasAttribute('data-v4-repeat-row')) {
+      const field = el.querySelector<HTMLTextAreaElement>('textarea[data-v4-repeat-title]');
+      if (!field) continue;
+      const place = el.closest<HTMLElement>('[data-tu-place]'), g = glyphBox(field);
+      let contentBottom = g.bottom;
+      for (const part of el.querySelectorAll('[data-v4-record-meta], ul, textarea[data-v4-repeat-memo]')) {
+        const pr = part.getBoundingClientRect();
+        if (pr.height) contentBottom = Math.max(contentBottom, pr.bottom);
+      }
+      lines.push({
+        id: 'repeat:' + (el.dataset.tuRepeat ?? '') + '|' + (el.dataset.tuOccDay ?? ''),
+        parent: null,
+        folder: place?.dataset.tuFolderId || null,
+        glyphTop: g.top,
+        glyphBottom: g.bottom,
+        contentBottom,
+        repeat: true,
+      });
+      continue;
+    }
     const field = el.querySelector<HTMLTextAreaElement>('textarea[data-tu-title]');
-    if (!field || field.dataset.tuBlank === 'true' || !el.getClientRects().length) continue;
+    if (!field || field.dataset.tuBlank === 'true') continue;
     const place = el.closest<HTMLElement>('[data-tu-place]'), g = glyphBox(field);
     let contentBottom = g.bottom;
     const memo = el.querySelector('textarea[aria-label="메모"]');
     if (memo) contentBottom = Math.max(contentBottom, memo.getBoundingClientRect().bottom);
-    // The notes after a task's line (moved from, 저장 못 함 …) belong to its bundle; its sub-tasks come in as lines.
-    for (let n = el.nextElementSibling; n && !n.matches('[data-tu-line], section'); n = n.nextElementSibling)
+    // The notes after a task's line (moved from, 저장 못 함, 55% · 4일째 …) belong to its bundle; repeat rows and sub-tasks do not.
+    for (let n = el.nextElementSibling; n && !n.matches('[data-tu-line], [data-v4-repeat-row], [data-tu-repeat], section'); n = n.nextElementSibling)
       if (!n.hasAttribute('data-tu-place')) contentBottom = Math.max(contentBottom, n.getBoundingClientRect().bottom);
     lines.push({ id: field.dataset.tuTitle!, parent: place?.dataset.tuParentId || null, folder: place?.dataset.tuFolderId || null,
       glyphTop: g.top, glyphBottom: g.bottom, contentBottom });
   }
   // A bundle ends below its last sub-task's memo too (Gemini review P2-10).
-  for (const root of lines) if (!root.parent) for (const sub of lines) if (sub.parent === root.id)
+  for (const root of lines) if (!root.parent && !root.repeat) for (const sub of lines) if (sub.parent === root.id)
     root.contentBottom = Math.max(root.contentBottom ?? 0, sub.contentBottom ?? sub.glyphBottom);
   const folders = [...day.querySelectorAll<HTMLElement>('section[data-tu-folder]')].map(section => {
     const r = (section.querySelector('[data-tu-folder-target]') ?? section).getBoundingClientRect();
@@ -54,43 +75,70 @@ function measure(day: Element): WaLayout {
 }
 
 /**
- * Gemini web review of the built screens (11/25, 총괄): the line goes halfway between the ink of the rows around the gap
- * (title glyphs, the 50% chip, a memo — never across them), and the buttons sit under the row below or, with no room,
- * over the row above: neither row's title is covered. Rows: the date head, the guide, task lines, folder heads.
+ * The write line goes halfway between the ink of the rows around the gap (title glyphs, repeat rows,
+ * progress/record meta, memos — never across them), and the popup attaches directly below the write line
+ * (or directly above when there is no room below).
  */
 type Row = { inkTop: number; inkBottom: number; boxTop: number; boxBottom: number };
 function rowsOf(day: Element): Row[] {
   const rows: Row[] = [];
   const box = (el: Element) => { const r = el.getBoundingClientRect(); return { inkTop: r.top, inkBottom: r.bottom, boxTop: r.top, boxBottom: r.bottom }; };
-  for (const el of day.querySelectorAll(':scope > h2, [data-wa-guide], section[data-tu-folder] [data-tu-folder-target]')) if (el.getClientRects().length) rows.push(box(el));
-  for (const el of day.querySelectorAll<HTMLElement>('[data-tu-line]')) {
+  for (const el of day.querySelectorAll(':scope > h2, [data-wa-guide], section[data-tu-folder] [data-tu-folder-target], [data-v4-unfiled-head]')) {
+    if (el.getClientRects().length) rows.push(box(el));
+  }
+  for (const el of day.querySelectorAll<HTMLElement>('[data-tu-line], [data-v4-repeat-row]')) {
+    if (!el.getClientRects().length || el.closest('[data-v4-today-done]')) continue;
+    if (el.hasAttribute('data-v4-repeat-row')) {
+      const field = el.querySelector<HTMLTextAreaElement>('textarea[data-v4-repeat-title]');
+      if (!field) continue;
+      const g = glyphBox(field), r = el.getBoundingClientRect();
+      let inkTop = g.top + 4, inkBottom = g.bottom - 4;
+      for (const part of el.querySelectorAll('[data-v4-time-above], [data-v4-record-meta], ul, textarea[data-v4-repeat-memo]')) {
+        const p = part.getBoundingClientRect();
+        if (p.height) { inkTop = Math.min(inkTop, p.top); inkBottom = Math.max(inkBottom, p.bottom); }
+      }
+      rows.push({ inkTop, inkBottom, boxTop: r.top, boxBottom: r.bottom });
+      continue;
+    }
     const field = el.querySelector<HTMLTextAreaElement>('textarea[data-tu-title]');
-    if (!field || field.dataset.tuBlank === 'true' || !el.getClientRects().length) continue;
+    if (!field || field.dataset.tuBlank === 'true') continue;
     const g = glyphBox(field), r = el.getBoundingClientRect();
     let inkTop = g.top + 4, inkBottom = g.bottom - 4;
     for (const part of el.querySelectorAll('[data-record-chip], [data-v4-time-above], textarea[aria-label="메모"]')) {
       const p = part.getBoundingClientRect();
       if (p.height) { inkTop = Math.min(inkTop, p.top); inkBottom = Math.max(inkBottom, p.bottom); }
     }
+    for (let n = el.nextElementSibling; n && !n.matches('[data-tu-line], [data-v4-repeat-row], [data-tu-repeat], section'); n = n.nextElementSibling) {
+      if (n.hasAttribute('data-tu-place')) continue;
+      const p = n.getBoundingClientRect();
+      if (p.height) inkBottom = Math.max(inkBottom, p.bottom);
+    }
     rows.push({ inkTop, inkBottom, boxTop: r.top, boxBottom: r.bottom });
   }
   return rows.sort((a, b) => a.inkTop - b.inkTop);
 }
-/** Where the line, the buttons below (`top`) and the buttons flipped above (their bottom, `above`) go for a gap at `y`. */
+/** Where the write line goes for a gap at `y`, with the popup attached directly below or above it. */
 function gapAt(day: Element, y: number): { line: number; top: number; above: number } {
   const rows = rowsOf(day), prev = [...rows].reverse().find(r => r.inkBottom <= y), next = rows.find(r => r.inkTop >= y);
-  const line = prev && next ? (prev.inkBottom + next.inkTop) / 2 : prev ? prev.inkBottom + 8 : next ? next.inkTop - 8 : y;
-  return { line, top: (next ? next.boxBottom : line) + 4, above: (prev ? prev.boxTop : line) - 4 };
+  const dayTop = day.getBoundingClientRect().top;
+  const rawLine = prev && next
+    ? (prev.inkBottom + next.inkTop) / 2
+    : prev
+      ? prev.inkBottom + 8
+      : next
+        ? Math.max(dayTop + 4, (dayTop + next.inkTop) / 2)
+        : y;
+  const line = Math.round(rawLine);
+  return { line, top: line + 6, above: line - 6 };
 }
 
 type Choice = { label: string; run: () => void };
 /**
- * `line`: the line's y; `top`: the buttons' top below the next row; `above`: their bottom edge over the row before, when
- * there is no room below. `anchor`: the date head it belongs to; it follows that head when the list moves (a composition
- * ending elsewhere can shift the list right after), from `anchorAt`. `hold`: the new folder name is being written — no
- * timer, no closing on a scroll. `pin`: its top, clamped on screen.
+ * `line`: the write line's y; `top`/`left`/`maxWidth`: computed attachment right below (or above) `line`.
+ * `anchor`: the date head it belongs to; it follows that head when the list moves. `hold`: the new folder name
+ * is being written — no timer, no closing on a scroll.
  */
-type Pop = { line: number; top: number; above: number; anchor?: HTMLElement; anchorAt?: number; grab?: boolean; hold?: boolean; pin?: number;
+type Pop = { line: number; top: number; above: number; left?: number; maxWidth?: number; anchor?: HTMLElement; anchorAt?: number; grab?: boolean; hold?: boolean;
   side: 'above' | 'below'; plus?: { label: string; run: () => void }; choices?: Choice[]; newFolder?: { day: string } };
 /** The top choices for a day (date head, start line, above everything), opened by V4Days. */
 export const waTop: { open?: (day: string, anchor: HTMLElement) => void } = {};
@@ -173,6 +221,7 @@ export function WriteAnywhere({ store, root, writeNoFolder, writeInFolder, onWri
   function popFor(hit: WaHit, day: string, dayEl: Element, y: number): Pop | null {
     const at = { ...gapAt(dayEl, y), side: 'below' as const };
     if (hit.kind === 'task') return { ...at, plus: { label: '새 할 일', run: () => go(() => { insertLineBelow(hit.after); }) } };
+    if (hit.kind === 'folder-task') return { ...at, plus: { label: '새 할 일', run: () => go(() => { if (hit.folder) folderLine(hit.folder, day); else noFolder(day); }) } };
     if (hit.kind === 'sub') return { ...at, plus: { label: '하위 할 일', run: () => go(() => { insertLineBelow(hit.after); }) } };
     if (hit.kind === 'folder-end') return { ...at, choices: folderChoices(hit.folder, hit.after, day) };
     if (hit.kind === 'top') return { ...at, choices: topChoices(day) };
@@ -190,7 +239,9 @@ export function WriteAnywhere({ store, root, writeNoFolder, writeInFolder, onWri
       const top = view?.getBoundingClientRect().top ?? 0;
       if (view && (r.bottom < top + 4 || r.top > window.innerHeight - 4)) { view.scrollTop += r.top - top - 8; r = anchor.getBoundingClientRect(); }
       const headBottom = (anchor.closest('h2') ?? anchor).getBoundingClientRect().bottom;
-      const at = dayEl && !anchor.hasAttribute('data-wa-start') ? gapAt(dayEl, headBottom + 1) : { line: r.bottom + 2, top: r.bottom + 4, above: r.top - 4 };
+      const at = dayEl && !anchor.hasAttribute('data-wa-start')
+        ? gapAt(dayEl, headBottom + 1)
+        : { line: Math.round(r.bottom + 2), top: Math.round(r.bottom + 8), above: Math.round(r.top - 6) };
       show({ ...at, anchor, anchorAt: r.bottom, grab: true, side: 'below', choices: topChoices(day, anchor.hasAttribute('data-wa-start')) }, 6000);
     };
     return () => { waTop.open = undefined; };
@@ -209,7 +260,7 @@ export function WriteAnywhere({ store, root, writeNoFolder, writeInFolder, onWri
       closing = false; blocked = null; downY = e.clientY; downAt = e.timeStamp;
       const t = e.target instanceof Element ? e.target : null;
       if (popRef.current && !t?.closest('[data-wa-pop]')) { closing = true; e.preventDefault(); e.stopPropagation(); hide(); return; }
-      const field = t?.closest<HTMLTextAreaElement>('textarea[data-tu-title]');
+      const field = t?.closest<HTMLTextAreaElement>('textarea[data-tu-title], textarea[data-v4-repeat-title]');
       if (field && el.contains(field) && field !== document.activeElement && field.dataset.tuBlank !== 'true' && !field.readOnly) {
         const g = glyphBox(field);
         if (e.clientY < g.top || e.clientY > g.bottom) { e.preventDefault(); blocked = field; }
@@ -217,12 +268,25 @@ export function WriteAnywhere({ store, root, writeNoFolder, writeInFolder, onWri
     };
     const touch = (e: TouchEvent) => { if (closing) e.stopPropagation(); };
     // Esc closes it (keyboards; the line being written keeps its own Esc for the next press).
+    // Enter runs the primary choice when a choice/plus popup is open (never during IME or inside NewFolder).
     const key = (e: KeyboardEvent) => {
-      if (e.key !== 'Escape' || !popRef.current) return;
-      if (isImeComposing(e, newFolderComposing.current)) return;
-      e.preventDefault();
-      e.stopPropagation();
-      hide();
+      const p = popRef.current;
+      if (!p) return;
+      if (e.key === 'Escape') {
+        if (isImeComposing(e, newFolderComposing.current)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        hide();
+        return;
+      }
+      if (e.key === 'Enter' && !p.newFolder && !isImeComposing(e, false)) {
+        if (e.target instanceof HTMLButtonElement) return;
+        const primary = p.choices?.[0] ?? p.plus;
+        if (!primary) return;
+        e.preventDefault();
+        e.stopPropagation();
+        primary.run();
+      }
     };
     const swallow = (e: MouseEvent) => { if (!closing) return; closing = false; e.preventDefault(); e.stopImmediatePropagation(); };
     const click = (e: MouseEvent) => {
@@ -233,12 +297,25 @@ export function WriteAnywhere({ store, root, writeNoFolder, writeInFolder, onWri
       if (e.defaultPrevented || store.readOnly) return;
       if (!t || t.closest('button, a, input, select, label, [role="switch"], [data-tu-line-board], [data-wa-pop], [data-wa-guide], [data-v4-detail-page]')) return;
       // A memo (or any other field) is edited as usual; a title being written stays as it is.
-      if (t instanceof HTMLTextAreaElement && (t === document.activeElement || !t.hasAttribute('data-tu-title'))) return;
-      const dayEl = t.closest('section[data-tu-day]'), day = dayOf(t);
-      if (!dayEl || !day) return;
+      if (t instanceof HTMLTextAreaElement && (t === document.activeElement || (!t.hasAttribute('data-tu-title') && !t.hasAttribute('data-v4-repeat-title')))) return;
       // The finger's own point: a touch click can be moved onto the nearby title (the browser's touch adjustment), which
       // would read a gap tap as a title tap after pointerdown already kept the title from focusing.
-      const y = e.timeStamp - downAt < 1000 ? downY : e.clientY, hit = waHit(measure(dayEl), y);
+      const y = e.timeStamp - downAt < 1000 ? downY : e.clientY;
+      let dayEl = t.closest('section[data-tu-day]');
+      let day = dayOf(t);
+      // A tap in the gap between the top date head and the first folder head can hit the scroller itself.
+      if ((!dayEl || !day) && t === el) {
+        const firstDay = el.querySelector<HTMLElement>('section[data-tu-day]');
+        if (firstDay?.dataset.tuDay && firstDay.dataset.tuDay !== 'none') {
+          const r = firstDay.getBoundingClientRect();
+          if (y >= el.getBoundingClientRect().top && y <= r.bottom) {
+            dayEl = firstDay;
+            day = firstDay.dataset.tuDay;
+          }
+        }
+      }
+      if (!dayEl || !day) return;
+      const hit = waHit(measure(dayEl), y);
       if (!hit || hit.kind === 'title') return;
       const next = popFor(hit, day, dayEl, y);
       if (next) show(next, next.plus ? 4000 : 6000);
@@ -250,7 +327,7 @@ export function WriteAnywhere({ store, root, writeNoFolder, writeInFolder, onWri
         const r = p.anchor.getBoundingClientRect();
         if (r.bottom < 0 || r.top > window.innerHeight) { hide(); return; }
         const d = r.bottom - (p.anchorAt ?? r.bottom);
-        if (Math.abs(d) >= 1) setPop(q => q && { ...q, line: q.line + d, top: q.top + d, above: q.above + d, pin: q.pin === undefined ? undefined : q.pin + d, anchorAt: r.bottom });
+        if (Math.abs(d) >= 1) setPop(q => q && { ...q, line: q.line + d, top: q.top + d, above: q.above + d, anchorAt: r.bottom });
         return;
       }
       if (Math.abs(el.scrollTop - openTop.current) > 24) hide();
@@ -264,26 +341,42 @@ export function WriteAnywhere({ store, root, writeNoFolder, writeInFolder, onWri
     return () => { el.classList.remove(s.on); window.removeEventListener('pointerdown', down, true); window.removeEventListener('touchstart', touch, true);
       window.removeEventListener('click', swallow, true); window.removeEventListener('keydown', key, true); el.removeEventListener('click', click); el.removeEventListener('scroll', scrolled); };
   }, [root, store]);
-  // On screen: no room below (a head at the bottom of the screen, the keyboard up) opens it above instead, before it is
-  // painted; above, it never goes past the top. Again when the keyboard comes or goes (Gemini review P2-9).
+  // Attach directly below the write line (or directly above when there is no room below), clamped on screen.
+  // Re-runs when the keyboard or visualViewport moves (Gemini review P2-9).
   const box = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const el = box.current;
     if (!el || !pop) return;
     const vv = window.visualViewport;
     const fit = () => {
-      const r = el.getBoundingClientRect(), top = (vv?.offsetTop ?? 0) + 8, limit = (vv ? vv.offsetTop + vv.height : window.innerHeight) - 8;
+      const r = el.getBoundingClientRect();
+      if (!r.width || !r.height) return;
+      const listRect = root()?.getBoundingClientRect();
+      const placed = placeWritePop({
+        lineY: pop.line,
+        popWidth: r.width,
+        popHeight: r.height,
+        viewport: {
+          top: vv?.offsetTop ?? 0,
+          bottom: vv ? vv.offsetTop + vv.height : window.innerHeight,
+          left: vv?.offsetLeft ?? 0,
+          right: vv ? vv.offsetLeft + vv.width : window.innerWidth,
+        },
+        list: {
+          left: listRect?.left ?? 0,
+          right: listRect?.right ?? window.innerWidth,
+        },
+      });
       setPop(p => {
         if (!p) return p;
-        if (p.side === 'below' && r.bottom > limit) return { ...p, side: 'above' };
-        if (p.side === 'above' && r.top < top && p.pin === undefined) return { ...p, pin: top };
-        return p;
+        if (p.side === placed.side && Math.abs(p.top - placed.top) < 1 && p.left === placed.left && p.maxWidth === placed.maxWidth) return p;
+        return { ...p, side: placed.side, top: placed.top, left: placed.left, maxWidth: placed.maxWidth };
       });
     };
     fit();
     vv?.addEventListener('resize', fit); vv?.addEventListener('scroll', fit);
     return () => { vv?.removeEventListener('resize', fit); vv?.removeEventListener('scroll', fit); };
-  }, [pop]);
+  }, [pop, root]);
   // Choices from a date head hold the focus (not a button: a line that just ended takes focus back from body or a button).
   useLayoutEffect(() => {
     const el = box.current;
@@ -291,13 +384,22 @@ export function WriteAnywhere({ store, root, writeNoFolder, writeInFolder, onWri
   }, [pop]);
   if (!pop || typeof document === 'undefined') return null;
   const list = root()?.getBoundingClientRect();
-  const place = pop.pin !== undefined ? { top: pop.pin } : pop.side === 'below' ? { top: pop.top } : { bottom: window.innerHeight - pop.above };
+  const listLeft = list?.left ?? 0;
+  const listRight = list?.right ?? window.innerWidth;
+  const popLeft = pop.left ?? Math.max(8, listLeft + 44);
+  const popMaxWidth = pop.maxWidth ?? Math.max(160, Math.min(312, Math.floor(listRight - listLeft - 16)));
   return createPortal(<div className={s.layer} data-wa-pop="">
-    <div className={s.line} data-wa-line="" style={{ top: pop.line - 1, left: (list?.left ?? 0) + 44, right: Math.max(0, window.innerWidth - (list?.right ?? window.innerWidth)) + 44 }} />
-    <div ref={box} tabIndex={-1} className={s.pop} style={{ ...place, right: Math.max(0, window.innerWidth - (list?.right ?? window.innerWidth)) + 8 }}>
+    <div className={s.line} data-wa-line="" style={{ top: pop.line - 1, left: listLeft + 44, right: Math.max(0, window.innerWidth - listRight) + 16 }} />
+    <div ref={box} tabIndex={-1} className={s.pop} data-wa-side={pop.side}
+      style={{ top: pop.top, left: popLeft, maxWidth: popMaxWidth }}>
       {pop.plus && <button type="button" className={s.plus} data-wa-plus="" onClick={pop.plus.run}><span aria-hidden="true">+</span>{pop.plus.label}</button>}
-      {pop.choices && <div className={s.menu} role="group" aria-label="어디에 쓸까요">{pop.choices.map((c, i) =>
-        <button type="button" key={c.label} className={i === 0 ? s.pri : undefined} data-wa-choice={i} onClick={c.run}>{c.label}</button>)}</div>}
+      {pop.choices && <div className={s.menu} role="group" aria-label="어디에 쓸까요">
+        {pop.choices[0] && <div className={s.hint} data-wa-hint="">{primaryChoiceHint(pop.choices[0].label)}</div>}
+        <div className={s.choiceGrid} data-wa-choices={pop.choices.length}>
+          {pop.choices.map((c, i) =>
+            <button type="button" key={c.label} className={i === 0 ? s.pri : s.sec} data-wa-choice={i} onClick={c.run}>{c.label}</button>)}
+        </div>
+      </div>}
       {pop.newFolder && <NewFolder store={store} day={pop.newFolder.day} onComposingChange={setNewFolderComposing} done={(folder, created, opId) => {
         hide(); onWrite?.();
         // The new folder's own line, in its box (where its first task shows); left empty, the folder goes again (LineV21).

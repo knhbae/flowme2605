@@ -10,6 +10,7 @@ import { newTaskPlace } from '../../../../lib/flow/task-unit/actions/placement';
 import { belowPlan, createdTaskIds, deleteOp, markCreatedDone, insertionKeys, backPlan, plainForMerge, protectedBelow, splitPlan, splitSiblingPlace } from './split-merge';
 import { TuLine, type LineActions, type StartKind } from './TuLine';
 import { blankNeedsNewId } from './blank-line';
+import { revealLine } from '../today/reveal';
 
 export type LineGroup = Pick<TuPlace, 'do_date' | 'do_time' | 'folder_id' | 'parent_id'> & {do_unit?:TuUnit};
 /** 줄 쓰기 v2.1: `kind` — the line after a memo line starts as a memo line too. */
@@ -77,7 +78,7 @@ export function TuLineList(props: TuLineListProps) {
     function focus(id: string, caret: number) {
       const query = selector(id);
       const el = container.current?.querySelector<HTMLTextAreaElement>(query) ?? document.querySelector<HTMLTextAreaElement>(query);
-      if (el) { el.focus(); el.setSelectionRange(caret, caret); }
+      if (el) { el.focus({ preventScroll: true }); el.setSelectionRange(caret, caret); revealLine(el); }
     }
     function place(id: string): TuPlace {
       const row = store.getTask(id);
@@ -199,14 +200,16 @@ export function TuLineList(props: TuLineListProps) {
       flushSync(() => { if (plan.ops.length) void store.commitOps(plan.ops); setDraft(plan.draft); });
       const field = container.current?.querySelector<HTMLTextAreaElement>('textarea[data-tu-title="' + CSS.escape(plan.draft.id) + '"]');
       if (!field) return false;
-      field.focus(); field.setSelectionRange(0, 0);
+      field.focus({ preventScroll: true }); field.setSelectionRange(0, 0); revealLine(field);
       return true;
     } };
     belowTargets.add(target); belowTarget.current = target;
     return () => { belowTargets.delete(target); if (menuSource === target) menuSource = null; };
   }, [store]);
   useLayoutEffect(() => {
-    if (focusBlank) container.current?.querySelector<HTMLTextAreaElement>('textarea[data-tu-blank="true"]')?.focus();
+    if (!focusBlank) return;
+    const blank = container.current?.querySelector<HTMLTextAreaElement>('textarea[data-tu-blank="true"]');
+    if (blank) { blank.focus({ preventScroll: true }); revealLine(blank); }
   }, [focusBlank]);
   useLayoutEffect(() => () => { if (active.current) store.endEdit(active.current); }, [store]);
 

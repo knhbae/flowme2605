@@ -486,7 +486,7 @@ export function V4Days({
     // First end the line being written elsewhere (this commits an IME composition and saves it), then switch.
     const prior = document.activeElement;
     if (prior instanceof HTMLTextAreaElement && !prior.closest('[data-tu-v4-block="' + key + '"]')) prior.blur();
-    flushSync(() => { also?.(); setWriting(key); });
+    flushSync(() => { setWriteFolder(null); also?.(); setWriting(key); });
     // The block's own top-level write line (never a subtask's or a folder group's blank line).
     const target = () => { const all = document.querySelector('[data-tu-v4-block="' + key + '"]')?.querySelectorAll<HTMLTextAreaElement>('[data-tu-place][data-tu-parent-id=""][data-tu-folder-id=""] textarea[data-tu-blank="true"]'); return all?.[all.length - 1]; };
     const put = () => { const t = target(); if (!t) return; t.focus({ preventScroll: true }); revealLine(t); };

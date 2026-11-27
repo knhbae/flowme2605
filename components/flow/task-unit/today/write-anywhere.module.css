@@ -1,16 +1,22 @@
 /* 원하는 줄에 쓰기 v3.3: the line and the buttons a tap between lines brings; the first-time guide. Today-v4 tokens. */
 .layer { position: fixed; inset: 0; z-index: 40; pointer-events: none; }
 .line { position: fixed; height: 0; border-top: 2px solid var(--v4-acc, #0f766e); }
-.pop { position: fixed; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; pointer-events: auto;
-  filter: drop-shadow(0 4px 10px rgb(0 0 0 / 20%)); max-width: calc(100vw - 16px); outline: none; }
-.plus { display: inline-flex; align-items: center; gap: 6px; min-height: 48px; padding: 0 18px 0 12px; border: 0; border-radius: 999px;
-  background: var(--v4-acc, #0f766e); color: var(--v4-onacc, #fff); font: inherit; font-size: 1rem; font-weight: 700; cursor: pointer; }
-.plus span { font-size: 1.25rem; line-height: 1; }
-.menu { display: flex; flex-direction: column; gap: 6px; min-width: 12.5rem; padding: 6px; border: 1px solid var(--v4-line, #eceeed);
-  border-radius: 16px; background: var(--v4-bg, #fff); }
-.menu button { min-height: 48px; padding: 0 14px; border: 0; border-radius: 12px; background: var(--v4-field, #f1f4f3);
-  color: var(--v4-ink, #131716); font: inherit; font-size: 1rem; font-weight: 600; text-align: start; cursor: pointer; word-break: keep-all; }
+.pop { position: fixed; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; pointer-events: auto;
+  filter: drop-shadow(0 4px 10px rgb(0 0 0 / 18%)); max-width: calc(100vw - 16px); outline: none; }
+.plus { display: inline-flex; align-items: center; gap: 5px; min-height: 40px; padding: 0 14px 0 10px; border: 0; border-radius: 999px;
+  background: var(--v4-acc, #0f766e); color: var(--v4-onacc, #fff); font: inherit; font-size: .9375rem; font-weight: 700; cursor: pointer; }
+.plus span { font-size: 1.15rem; line-height: 1; }
+.menu { display: flex; flex-direction: column; gap: 4px; width: max-content; max-width: 100%; padding: 6px; border: 1px solid var(--v4-line, #eceeed);
+  border-radius: 14px; background: var(--v4-bg, #fff); box-sizing: border-box; }
+.hint { padding: 1px 4px 2px; font-size: .75rem; line-height: 1.3; color: var(--v4-ink2, #58625f); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.choiceGrid { display: grid; gap: 5px; }
+.choiceGrid[data-wa-choices="2"] { grid-template-columns: repeat(2, auto); }
+.choiceGrid[data-wa-choices="3"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.menu button { min-height: 40px; padding: 0 12px; border: 0; border-radius: 10px; background: var(--v4-field, #f1f4f3);
+  color: var(--v4-ink, #131716); font: inherit; font-size: .9rem; font-weight: 600; text-align: center; cursor: pointer; word-break: keep-all; white-space: nowrap; }
 .menu .pri { background: var(--v4-acc, #0f766e); color: var(--v4-onacc, #fff); }
+.choiceGrid[data-wa-choices="3"] .pri { grid-column: 1 / -1; text-align: start; }
+.menu .sec { font-weight: 500; }
 .newFolder { display: flex; gap: 6px; padding: 6px; border: 1px solid var(--v4-line, #eceeed); border-radius: 16px; background: var(--v4-bg, #fff); }
 .newFolder input { min-width: 0; min-height: 44px; padding: 0 10px; border: 1px solid var(--v4-line, #eceeed); border-radius: 10px; font: inherit;
   background: var(--v4-bg, #fff); color: var(--v4-ink, #131716); }
@@ -27,4 +33,5 @@
   font-weight: 700; color: var(--v4-acc, #0f766e); }
 /* Gemini 21:2x: wider bands at folder boundaries (inside the bottom of a folder box) and under a bundle that ends with a memo. */
 .on :global(section[data-tu-folder]) { padding-bottom: 10px; }
-.on :global([data-tu-line]:has(textarea[aria-label="메모"])) { padding-bottom: 8px; }
+.on :global([data-tu-line]:has(textarea[aria-label="메모"])),
+.on :global([data-v4-repeat-row]:has(textarea[data-v4-repeat-memo])) { padding-bottom: 8px; }
