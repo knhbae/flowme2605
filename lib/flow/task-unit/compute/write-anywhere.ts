@@ -14,8 +14,10 @@ export type WaLine = { id: string; parent: string | null; folder: string | null;
   repeat?: boolean };
 /** A folder's head on screen (its title row), in order. */
 export type WaFolder = { id: string; headTop: number; headBottom: number };
+/** A dedicated write band below a repeat bundle (inside a folder or unfiled group). */
+export type WaRepeatBand = { folder: string | null; top: number; bottom: number };
 /** `headBottom`: the bottom of the day's own date head; a tap above it (rows over the list) is not the top. */
-export type WaLayout = { lines: readonly WaLine[]; folders: readonly WaFolder[]; headBottom?: number };
+export type WaLayout = { lines: readonly WaLine[]; folders: readonly WaFolder[]; headBottom?: number; repeatBands?: readonly WaRepeatBand[] };
 export type WaHit =
   | { kind: 'title'; id: string }
   | { kind: 'task'; after: string; y: number }
@@ -30,6 +32,13 @@ export function waHit(layout: WaLayout, y: number): WaHit | null {
   const on = lines.find(l => y >= l.glyphTop && y <= l.glyphBottom);
   if (on) return { kind: 'title', id: on.id };
   const roots = lines.filter(l => !l.parent);
+  const repeatBand = layout.repeatBands?.find(b => y >= b.top && y <= b.bottom);
+  if (repeatBand) {
+    if (!repeatBand.folder) return { kind: 'folder-task', folder: null, y: repeatBand.top };
+    const hasMoreInFolder = roots.some(r => r.folder === repeatBand.folder && r.glyphTop >= repeatBand.bottom);
+    if (hasMoreInFolder) return { kind: 'folder-task', folder: repeatBand.folder, y: repeatBand.top };
+    return { kind: 'folder-end', folder: repeatBand.folder, after: null, y: repeatBand.top };
+  }
   const lastOf = (folder: string) => {
     const last = [...roots].reverse().find(r => r.folder === folder);
     return last && !last.repeat ? last.id : null;

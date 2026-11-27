@@ -1,15 +1,13 @@
 import { useWorkspaceTasks } from '../use-workspace-tasks';
 import { useCallback,useMemo, useRef,useState, useSyncExternalStore } from 'react';
 import { checkCommand } from '../../../../lib/flow/task-unit/actions/commands';
-import { nextOverdueWhen, overdueItem, overdueList, overdueMoveOps, type OverdueItem } from '../../../../lib/flow/task-unit/compute/overdue';
-import { groupTitle, shortDay } from '../../../../lib/flow/task-unit/compute/workspace';
+import { nextOverdueWhen, overdueMoveOps, type OverdueItem } from '../../../../lib/flow/task-unit/compute/overdue';
+import { groupTitle } from '../../../../lib/flow/task-unit/compute/workspace';
 import { newOpId } from '../../../../lib/flow/task-unit/model/ids';
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import type { TuCommandUndoTarget,TuStore } from '../../../../lib/flow/task-unit/model/store-port';
-import type { TuDayRecord, TuWhen } from '../../../../lib/flow/task-unit/model/types';
+import type { TuWhen } from '../../../../lib/flow/task-unit/model/types';
 import { detachOps } from '../../../../lib/flow/task-unit/repeat/commands';
-import { repeatUnit } from '../../../../lib/flow/task-unit/repeat/engine';
-import { missedRepeats } from '../../../../lib/flow/task-unit/repeat/projection';
 import { DateSheet } from '../line/DateSheet';
 import {useFlows} from '../flows/FlowContext';
 import { similarOpenTask } from '../../../../lib/flow/task-unit/compute/today-v4';
@@ -18,25 +16,12 @@ import { snack, usePreview } from '../today/preview-context';
 import { QuickDayList } from '../today/D4Parts';
 import { doneText, monthDay, movedText } from '../../../../lib/flow/task-unit/compute/today-d4';
 import { setOccurrence } from '../../../../lib/flow/task-unit/repeat/commands';
+import { DayHistory, useOverdue } from './overdue-core';
 import d4 from '../today/TodayD4.module.css';
 import v4 from '../today/TuTodayV4.module.css';
 import styles from './Daily.module.css';
 
-export function useOverdue(store:TuStore,today:string,paused?:ReadonlySet<string>) {
-  const tasks=useWorkspaceTasks(store);
-  const repeats=useSyncExternalStore(store.subscribe,store.getRepeats,store.getRepeats);
-  const occurrences=useSyncExternalStore(store.subscribe,store.getOccurrences,store.getOccurrences);
-  return useMemo(()=>{
-    const missed:OverdueItem[]=[];
-    for(const {repeat,day,occurrence} of missedRepeats(repeats,occurrences,today)){
-        if(repeat.folder_id&&paused?.has(repeat.folder_id))continue;
-        const item=overdueItem({id:repeat.id,title:occurrence?.title_snapshot??repeat.title,
-          do_date:day,do_unit:repeatUnit(repeat.rule),due_date:null,postpone_count:0},today,'repeat');
-        if(item)missed.push(item);
-    }
-    return overdueList(paused?.size?tasks.filter(t=>!t.folder_id||!paused.has(t.folder_id)):tasks,today,missed);
-  },[tasks,repeats,occurrences,today,paused]);
-}
+export { DayHistory, useOverdue };
 export function OverduePanel({store,today,model}:{store:TuStore;today:string;model:ReturnType<typeof useOverdue>}) {
   const [older,setOlder]=useState(false),[menu,setMenu]=useState<string|null>(null),[picker,setPicker]=useState<string|null>(null);
   const [busy,setBusy]=useState(false),[notice,setNotice]=useState(''),[undo,setUndo]=useState<TuCommandUndoTarget|null>(null);
@@ -139,17 +124,6 @@ export function OverduePanel({store,today,model}:{store:TuStore;today:string;mod
       setUndo(null);void store.undo(undo).then(()=>setNotice('되돌리기를 요청했습니다.'),()=>setNotice('되돌리지 못했습니다.'));
     }}>되돌리기</button>}</p>}
   </section>;
-}
-export function DayHistory({entries,today,day}:{entries:readonly {title:string;record:TuDayRecord}[];today:string;day:string}) {
-  if(day>=today)return null;
-  const delayed=entries.filter(({record})=>!record.deleted_at && record.moved_unit!==null && !(record.percent && record.percent>0) && !record.late_days);
-  const other=entries.filter(entry=>!entry.record.deleted_at && !delayed.includes(entry));
-  const destination=(r:TuDayRecord)=>r.moved_to? r.moved_unit==='day'?shortDay(r.moved_to):groupTitle(r.moved_unit??'day',r.moved_to):'날짜 없음';
-  return <div className={styles.history}>{other.map(({title,record})=><p key={record.task_id}>→ {title}
-    {record.percent!==null && (record.percent>0 || !record.moved_unit)?' · '+record.percent+'%까지 함':record.moved_unit?' → '+destination(record):''}
-    {record.late_days?' ('+record.late_days+'일 밀린 뒤)':''}{record.memo?' · '+record.memo:''}</p>)}
-    {!!delayed.length && <details><summary>이날 미룬 일 {delayed.length}</summary>{delayed.map(({title,record})=><p key={record.task_id}>{title} → {destination(record)}</p>)}</details>}
-  </div>;
 }
 
 /**

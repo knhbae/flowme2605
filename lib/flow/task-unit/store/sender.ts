@@ -3,7 +3,7 @@ import { recoverFolderCommands } from './folder-recovery';
 import type { TuFolder,TuRows } from '../model/types';
 import { isTuApplyResult, isTuLookupResult, isTuOpenResult, isTuPullResult, type TuRequest } from '../model/wire';
 import type { Held,Queued,Snapshot, WriteKind } from './idb';
-import { canReplayBatch, completeReceipt, heldDraft, holdRejected, keepPending, nextBatch, resumeUnconfirmedBatch, resolveQueuedRepeatBases, supersedeHeld } from './outbox';
+import { canReplayBatch, canSplitUnreachedNoteBatch, completeReceipt, heldDraft, holdRejected, keepPending, nextBatch, resumeUnconfirmedBatch, resolveQueuedRepeatBases, supersedeHeld } from './outbox';
 import {noteDraft,organizeHeldNotes} from './held-notes';
 import { rebuild } from './memory-store';
 import {acceptOpen,isSendStop,resetGeneration} from './sync-state';
@@ -211,15 +211,16 @@ export class Sender {
         state=await this.p.write('meta',resumeUnconfirmedBatch);
       const previous=state.meta.batch;
       if(previous){
-        const receipt=await this.lookup(previous);
+        const found=await this.lookup(previous);
         if(this.closed)return;
-        if(receipt){
-          await this.pull({batch:previous,results:receipt});
+        if(found.kind==='complete'){
+          await this.pull({batch:previous,results:found.results});
           needPull=false;state=await this.p.read();
           if(state.meta.stop)return;
           continue;
         }
-        if (state.meta.unconfirmedBatches?.length && !canReplayBatch(previous,this.p.writeExtras,this.p.writeNotes))
+        if (state.meta.unconfirmedBatches?.length && !canReplayBatch(previous,this.p.writeExtras,this.p.writeNotes) &&
+            !(found.kind==='absent' && canSplitUnreachedNoteBatch(previous,this.p.writeExtras,this.p.writeNotes)))
           throw new Error('waiting for original batch receipt');
       }
       let changed=false;
@@ -230,7 +231,10 @@ export class Sender {
       if(changed){state=assigned;continue;}
       if(assigned.meta.state!=='moved' || assigned.meta.stop)return;
       const batch=assigned.meta.batch;
-      if(!batch)break;
+      if(!batch){
+        if(assigned.meta.unconfirmedBatches?.length){state=assigned;continue;}
+        break;
+      }
       let receipt:TuOpResult[] | undefined;
       let raw:unknown;
       try {raw=await this.request({kind:'apply',batch});}
@@ -240,7 +244,10 @@ export class Sender {
         for(const delay of [1500,3000]){
           await this.p.wait(delay);
           if(this.closed)return;
-          try{receipt=await this.lookup(batch);}catch(e){
+          try{
+            const found=await this.lookup(batch);
+            if(found.kind==='complete')receipt=found.results;
+          }catch(e){
             if(e instanceof TerminalReply || e instanceof AuthenticationRequired)throw e;
           }
           if(receipt)break;
@@ -292,17 +299,17 @@ export class Sender {
     if(needPull && !this.closed)await this.pull();
     this.backoff=1500;this.p.network('ready');
   }
-  private async lookup(batch:TuBatch):Promise<TuOpResult[] | undefined> {
+  private async lookup(batch:TuBatch):Promise<{kind:'complete';results:TuOpResult[]}|{kind:'absent'}|{kind:'replay'}> {
     const r=await this.request({kind:'lookup',batchId:batch.batchId});
     if(!isTuLookupResult(r))throw new Error('lookup response');
     if(!r.ok) {await this.fail(r.reason);throw new TerminalReply('lookup failed');}
     const results=r.value?.results;
-    if(!r.value)return;
+    if(!r.value)return {kind:'absent'};
     if(!results || !completeReceipt(batch,results)) {
-      if(canReplayBatch(batch,this.p.writeExtras,this.p.writeNotes))return;
+      if(canReplayBatch(batch,this.p.writeExtras,this.p.writeNotes))return {kind:'replay'};
       throw new Error('incomplete receipt');
     }
     const byId=new Map(results.map(r=>[r.opId,r]));
-    return batch.commands.flatMap(cmd=>cmd.ops.map(op=>byId.get(op.opId)!));
+    return {kind:'complete',results:batch.commands.flatMap(cmd=>cmd.ops.map(op=>byId.get(op.opId)!))};
   }
 }

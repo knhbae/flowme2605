@@ -56,7 +56,16 @@ export function erasureText(main:string,local:LocalText[],backup:BackupDocument|
   }
   const open=reviews.filter(row=>row.state==='open');
   if(open.length)textParts.push('## 확인할 것',...open.map(row=>restoreText(row.raw)));
-  if(local.length)textParts.push('## 이 기기에 남은 원문',...local.map(r=>r.text));
+  const seenNotes=new Set<string>();
+  const extraLocal=local.filter(r=>{
+    if(!r.note)return true;
+    if(written.get(r.note.key)===r.note.text)return false;
+    const sig=JSON.stringify([r.note.key,r.note.text]);
+    if(seenNotes.has(sig))return false;
+    seenNotes.add(sig);
+    return true;
+  });
+  if(extraLocal.length)textParts.push('## 이 기기에 남은 원문',...extraLocal.map(r=>r.text));
   return textParts.join('\n\n')+'\n';
 }
 type TextFile={document:BackupDocument|FlowBackupDocument;rows:TuRows;local:LocalText[];today:string;owner:string;call:ErasureCall;proof?:string};

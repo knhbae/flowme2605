@@ -183,6 +183,17 @@ export function canReplayBatch(batch:TuBatch, writeExtras=REPEAT_EXTRAS_WRITE, w
     return gated.length === ops.length && gated.every((op,i) => op === ops[i]);
   });
 }
+/** A confirmed-unreached batch whose only blocked ops are gated notes may be split so non-note ops continue syncing. */
+export function canSplitUnreachedNoteBatch(batch:TuBatch, writeExtras=REPEAT_EXTRAS_WRITE, writeNotes=PROGRESS_NOTES_WRITE) {
+  return !writeNotes && batch.commands.some(c => c.ops.some(op => op.kind.startsWith('note.'))) &&
+    canReplayBatch(batch, writeExtras, true);
+}
+function clearAssignedBatch(s: Snapshot, batchId: string) {
+  if (s.meta.batch?.batchId === batchId) s.meta.batch = null;
+  if (s.meta.unconfirmedBatches?.length) {
+    s.meta.unconfirmedBatches = s.meta.unconfirmedBatches.filter(b => b.batchId !== batchId);
+  }
+}
 // Earlier clients parked an unanswered batch and could rotate that list on retry.
 // Resume assigned batches by their durable outbox keys before assigning any new work.
 export function resumeUnconfirmedBatch(s: Snapshot) {
@@ -207,9 +218,10 @@ export function nextBatch(
   writeNotes = PROGRESS_NOTES_WRITE,
 ): TuBatch | null {
   if (s.meta.batch?.commands.some(c => c.ops.some(op => legacyRecordNote(op) !== undefined))) {
-    for (const [key, q] of s.outbox) if (q.batchId === s.meta.batch.batchId)
+    const droppedId = s.meta.batch.batchId;
+    for (const [key, q] of s.outbox) if (q.batchId === droppedId)
       s.outbox.set(key, { ...q, batchId: undefined });
-    s.meta.batch = null;
+    clearAssignedBatch(s, droppedId);
   }
   if (s.meta.batch) {
     let changed = false;
@@ -223,8 +235,9 @@ export function nextBatch(
     }
     if (changed) {
       if (droppedAny || !nextCommands.length) {
+        const droppedId = s.meta.batch.batchId;
         for (const [key, q] of s.outbox) {
-          if (q.batchId !== s.meta.batch.batchId) continue;
+          if (q.batchId !== droppedId) continue;
           if (!writeNotes && q.ops.some(op => op.kind.startsWith('note.'))) {
             s.outbox.set(key, { ...q, batchId: undefined });
             continue;
@@ -233,7 +246,7 @@ export function nextBatch(
           if (!gated.length) s.outbox.delete(key);
           else s.outbox.set(key, { ...q, ops: gated, batchId: undefined });
         }
-        s.meta.batch = null;
+        clearAssignedBatch(s, droppedId);
       } else {
         const byCmd = new Map(nextCommands.map(c => [c.cmdId, c.ops]));
         for (const [key, q] of s.outbox) {
@@ -247,10 +260,11 @@ export function nextBatch(
       if (bytes({kind:'apply',batch:s.meta.batch}) <= TU_REQUEST_MAX_BYTES) return s.meta.batch;
       // A legacy batch above the HTTP ceiling could never have reached apply.
       // Repack its commands with their original operation IDs.
+      const droppedId = s.meta.batch.batchId;
       for (const [key,q] of s.outbox) {
-        if (q.batchId === s.meta.batch.batchId) s.outbox.set(key,{...q,batchId:undefined});
+        if (q.batchId === droppedId) s.outbox.set(key,{...q,batchId:undefined});
       }
-      s.meta.batch=null;
+      clearAssignedBatch(s, droppedId);
     }
   }
   resolveQueuedRepeatBases(s, now);
@@ -261,8 +275,11 @@ export function nextBatch(
   let size = overhead;
   let count = 0;
   const batchCreatedRepeats = new Set<string>();
+  const parkedBatches = new Set((s.meta.unconfirmedBatches ?? []).map(b => b.batchId));
   for (const q of [...s.outbox.values()].sort((a,b)=>a.key-b.key)) {
     if (commands.length >= 200) break;
+    // Never steal or jump past commands belonging to a later unconfirmed batch awaiting lookup.
+    if (q.batchId && parkedBatches.has(q.batchId)) break;
     if (q.ops.some(op => legacyRecordNote(op) !== undefined)) {
       holdRejected(s, q, 'legacy-note', now);
       continue;

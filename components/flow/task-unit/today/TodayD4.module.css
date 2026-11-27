@@ -148,6 +148,7 @@
 :global([data-v4-layout="phone"]) .pastHistoryBtn > span:last-child { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .unfiledGroup { margin: 12px 4px 2px 0; padding: 0; border: 0; background: none; }
 .unfiledHead { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 13px; font-weight: 600; color: var(--v4-ink3); }
+.repeatBand { height: 12px; min-height: 12px; }
 .doneFold { margin: 6px 0 0; }
 .doneFoldBtn { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 0 16px; background: none; font-size: 14px; font-weight: 600; color: var(--v4-ink2); text-align: start; }
 .doneFoldCheck { color: var(--v4-acc); font-weight: 800; }

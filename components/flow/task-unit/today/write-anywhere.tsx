@@ -18,13 +18,13 @@ import { pendingFolder } from '../line/line-return';
 import { snack } from './preview-context';
 import s from './write-anywhere.module.css';
 
-/** A title field's full box on screen (including its padding / timed header wrapper): never treated as a gap. */
+/** A title field's full box on screen (including its top timed-header wrapper, capped at the textarea bottom). */
 export function glyphBox(field: HTMLTextAreaElement): { top: number; bottom: number } {
   const r = field.getBoundingClientRect();
   const col = typeof field.closest === 'function' ? field.closest<HTMLElement>('[data-v4-title-col]') : null;
   if (col && typeof col.getBoundingClientRect === 'function') {
     const cr = col.getBoundingClientRect();
-    if (cr.height) return { top: Math.min(r.top, cr.top), bottom: Math.max(r.bottom, cr.bottom) };
+    if (cr.height) return { top: Math.min(r.top, cr.top), bottom: r.bottom };
   }
   return { top: r.top, bottom: r.bottom };
 }
@@ -101,8 +101,14 @@ function measure(day: Element): WaLayout {
     const r = (section.querySelector('[data-tu-folder-target]') ?? section).getBoundingClientRect();
     return { id: section.dataset.tuFolder!, headTop: r.top, headBottom: r.bottom };
   });
+  const repeatBands = [...day.querySelectorAll<HTMLElement>('[data-v4-repeat-band]')].flatMap(el => {
+    if (!el.getClientRects().length || el.closest('[data-v4-today-done]')) return [];
+    const r = el.getBoundingClientRect();
+    if (!r.height) return [];
+    return [{ folder: el.dataset.v4RepeatBandFolder || null, top: r.top, bottom: r.bottom }];
+  });
   const head = day.querySelector(':scope > h2');
-  return { lines, folders, headBottom: head?.getBoundingClientRect().bottom };
+  return { lines, folders, headBottom: head?.getBoundingClientRect().bottom, repeatBands };
 }
 
 /**
@@ -344,14 +350,17 @@ export function WriteAnywhere({ store, root, writeNoFolder, writeInFolder, onWri
       if (e.defaultPrevented || store.readOnly) return;
       if (!t || t.closest('button, a, input, select, textarea, label, [role="switch"], [data-tu-line-board], [data-wa-pop], [data-wa-guide], [data-v4-detail-page]')) return;
       if (t instanceof HTMLTextAreaElement) return;
-      // Clicking the title column wrapper (e.g. timed row top padding) edits that line instead of opening a gap popup.
+      const y = e.timeStamp - downAt < 1000 ? downY : e.clientY;
+      // Clicking the title column wrapper (e.g. timed row top padding or left/right margin of title) edits that line,
+      // while space below the title textarea's bottom falls through as a write-anywhere gap.
       const titleCol = t.closest<HTMLElement>('[data-v4-title-col]');
       if (titleCol) {
         const field = titleCol.querySelector<HTMLTextAreaElement>('textarea');
-        if (field && !field.readOnly) field.focus({ preventScroll: true });
-        return;
+        if (field && y <= field.getBoundingClientRect().bottom) {
+          if (!field.readOnly) field.focus({ preventScroll: true });
+          return;
+        }
       }
-      const y = e.timeStamp - downAt < 1000 ? downY : e.clientY;
       let dayEl = t.closest('section[data-tu-day]');
       let day = dayOf(t);
       // A tap in the gap between the top date head and the first folder head can hit the scroller itself.

@@ -1,4 +1,5 @@
-import { createContext, createElement, lazy, Suspense, useContext, useState, type ComponentProps, type ComponentType, type ReactNode } from 'react';
+import { createContext, useContext, type ComponentProps, type ReactNode } from 'react';
+import { lazyBarrel } from './lazy-part';
 /** True only inside the test-account "today-v4" preview. */
 export const PreviewContext = createContext(false);
 export const usePreview = () => useContext(PreviewContext);
@@ -37,16 +38,18 @@ export function snack(s: Snack) { if (typeof window !== 'undefined') window.disp
 export const ShowDoneContext = createContext(false);
 export const useShowDone = () => useContext(ShowDoneContext);
 
-// Shared lazy wrapper for preview-only parts (all bundled into one v4-parts chunk so non-preview first load stays clean).
-// Once loaded, cached parts render synchronously; before load, a non-interactive fallback prevents double-taps.
+// Split lazy wrappers for preview-only parts so initial preview load only downloads v4-today-parts,
+// while heavy detail, PC time panel, and secondary screens load only when opened.
 type V4Parts = typeof import('./v4-parts');
-let partsCache: V4Parts | null = null;
-let partsLoad: Promise<V4Parts> | null = null;
-const loadParts = () => partsLoad ?? (partsLoad = import('./v4-parts').then(m => (partsCache = m), e => { partsLoad = null; throw e; }));
-export function v4Part<K extends keyof V4Parts>(key: K, fallback: ReactNode = null) {
-  const Part = lazy(() => loadParts().then(m => ({ default: m[key] as ComponentType<object> })));
-  return function V4Part(p: ComponentProps<V4Parts[K]>) {
-    const [Comp] = useState(() => (partsCache ? (partsCache[key] as ComponentType<object>) : null));
-    return Comp ? createElement(Comp, p as object) : createElement(Suspense, { fallback }, createElement(Part, p as object));
-  };
+const todayPart = lazyBarrel(() => import('./v4-today-parts'));
+const detailPart = lazyBarrel(() => import('./v4-detail-parts'));
+const pcPart = lazyBarrel(() => import('./v4-pc-panel'));
+const extraPart = lazyBarrel(() => import('./v4-extra-parts'));
+const DETAIL_KEYS = new Set<string>(['TaskDetail', 'RepeatDetail']);
+const EXTRA_KEYS = new Set<string>(['PastDays', 'PhoneCalendarSheet', 'ContinueSheet', 'FolderViewSheet', 'OrganizeMode', 'FolderJourneyList', 'FolderJourneyDetail']);
+export function v4Part<K extends keyof V4Parts>(key: K, fallback: ReactNode = null): (p: ComponentProps<V4Parts[K]>) => ReactNode {
+  if (key === 'PcTimePanel') return pcPart('PcTimePanel', fallback) as (p: ComponentProps<V4Parts[K]>) => ReactNode;
+  if (DETAIL_KEYS.has(key)) return detailPart(key as 'TaskDetail' | 'RepeatDetail', fallback) as (p: ComponentProps<V4Parts[K]>) => ReactNode;
+  if (EXTRA_KEYS.has(key)) return extraPart(key as 'PastDays' | 'PhoneCalendarSheet' | 'ContinueSheet' | 'FolderViewSheet' | 'OrganizeMode' | 'FolderJourneyList' | 'FolderJourneyDetail', fallback) as (p: ComponentProps<V4Parts[K]>) => ReactNode;
+  return todayPart(key as 'D4Snackbar' | 'V4Days' | 'ContinuedTrace' | 'RepeatRowV4' | 'RepeatDetailHost' | 'TodayInlineBlock' | 'TodayDoneFold', fallback) as (p: ComponentProps<V4Parts[K]>) => ReactNode;
 }

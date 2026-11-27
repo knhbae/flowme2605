@@ -182,3 +182,33 @@ test('제목·메모 입력칸 전체 영역(상하 여백·경계 포함)은 �
   // Real gap between A's memo (170) and B's title box (180) -> task gap
   assert.deepEqual(waHit(fullBoxLayout, 175), { kind: 'task', after: 'a', y: 170 });
 });
+
+test('반복 줄 묶음 아래 전용 밴드(repeatBands): 폴더 안/폴더 없음 마지막 반복 줄 아래에서 쓰기 판정', () => {
+  const withBands: WaLayout = {
+    folders: [
+      { id: 'hub', headTop: 100, headBottom: 136 },
+      { id: 'life', headTop: 300, headBottom: 336 },
+    ],
+    lines: [
+      { id: 'repeat:r1|2026-11-28', parent: null, folder: 'hub', glyphTop: 148, glyphBottom: 194, repeat: true },
+      { id: 'repeat:r2|2026-11-28', parent: null, folder: 'hub', glyphTop: 204, glyphBottom: 250, repeat: true },
+      { id: 'repeat:r3|2026-11-28', parent: null, folder: 'life', glyphTop: 348, glyphBottom: 394, repeat: true },
+      { id: 'repeat:r4|2026-11-28', parent: null, folder: null, glyphTop: 440, glyphBottom: 486, repeat: true },
+    ],
+    repeatBands: [
+      { folder: 'hub', top: 250, bottom: 262 },
+      { folder: 'life', top: 394, bottom: 406 },
+      { folder: null, top: 486, bottom: 498 },
+    ],
+  };
+  // Gap between two memo-less repeat rows (194..204) -> folder-task in hub
+  assert.deepEqual(waHit(withBands, 199), { kind: 'folder-task', folder: 'hub', y: 194 });
+  // Dedicated repeat band below last repeat row in hub -> folder-end for hub
+  assert.deepEqual(waHit(withBands, 256), { kind: 'folder-end', folder: 'hub', after: null, y: 250 });
+  // Dedicated repeat band below repeat-only folder life -> folder-end for life
+  assert.deepEqual(waHit(withBands, 400), { kind: 'folder-end', folder: 'life', after: null, y: 394 });
+  // Dedicated repeat band below last unfiled repeat row -> folder-task (null)
+  assert.deepEqual(waHit(withBands, 492), { kind: 'folder-task', folder: null, y: 486 });
+  // Title box itself still edits the repeat
+  assert.deepEqual(waHit(withBands, 220), { kind: 'title', id: 'repeat:r2|2026-11-28' });
+});

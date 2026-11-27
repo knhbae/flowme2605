@@ -160,9 +160,13 @@ export function TodayInlineBlock({
         });
       }
     }
+    const showRepeatBand = !blank && !store.readOnly && items.at(-1)?.kind === 'repeat';
     return (
       <div data-tu-place="" data-tu-unit={unit} data-tu-date={date ?? ''} data-tu-folder-id={folderId ?? ''} data-tu-parent-id="">
         {renderLineList(taskLines, base, place, undefined, blank, folderId ? 'f-' + folderId : 'f-unfiled', mixedItems)}
+        {showRepeatBand && (
+          <div className={d4.repeatBand} data-v4-repeat-band="" data-v4-repeat-band-folder={folderId ?? ''} aria-hidden="true" />
+        )}
       </div>
     );
   };

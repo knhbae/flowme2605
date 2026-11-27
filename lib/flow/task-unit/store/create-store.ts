@@ -20,7 +20,7 @@ import { Sender, type TuTransport } from './sender';
 import { saveStatus } from './status';
 import { coordinate, type TabOptions } from './tabs';
 import { applyLocal,commandUndoIndex } from './undo';
-import { opText,type LocalText } from './returned-recovery';
+import { localOpText,readOwnerStagedDetailOps,type LocalText } from './returned-recovery';
 
 export interface TuStoreOptions {
   owner:string; transport?:TuTransport; open?:TuOpenValue; database?:TuDatabase;
@@ -146,7 +146,8 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     const nextNotice=snapshot.meta.syncNotice?.id===initialNotice?null:snapshot.meta.syncNotice??null;
     const noticeChanged=notice?.id!==nextNotice?.id;
     if(noticeChanged)notice=nextNotice;
-    const nextUnsent=!!(snapshot.outbox.size||journal.entries().size||dayDrafts.all().length||pending.size||nextHeld.some(h=>h.source||activeHeldOps(h).length||noteDraft(h))||writeFailed||journal.failed||dayDrafts.failed);
+    const stagedDetailCount=readOwnerStagedDetailOps(options.owner,snapshot.meta.deviceId,storage).length;
+    const nextUnsent=!!(snapshot.outbox.size||journal.entries().size||dayDrafts.all().length||pending.size||stagedDetailCount||nextHeld.some(h=>h.source||activeHeldOps(h).length||noteDraft(h))||writeFailed||journal.failed||dayDrafts.failed);
     const changedUnsent=nextUnsent!==unsent;unsent=nextUnsent;
     const stateChanged=!equal(status,next);
     if(stateChanged)status=next;
@@ -329,11 +330,19 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     localUnsentText(){
       const lines:LocalText[]=[...journal.entries()].map(([id,e])=>({id:'journal:'+id,text:e.text}));
       for(const d of dayDrafts.all())lines.push({id:'memo:'+d.id,text:d.body});
+      const seenOps=new Set<string>();
+      const addOp=(op:TuOp)=>{
+        if(seenOps.has(op.opId))return;
+        seenOps.add(op.opId);
+        const entry=localOpText(op);
+        if(entry)lines.push(entry);
+      };
       for(const q of [...snapshot.outbox.values(),...snapshot.held.values(),...pending.values()]){
         if('recoveryNote' in q && q.recoveryNote!==undefined)lines.push({id:'undo:'+q.cmdId,text:q.recoveryNote});
         if('source' in q && q.source)lines.push({id:'journal:'+q.source.journalId,text:q.source.text});
-        for(const op of q.ops){const text=opText(op);if(text!==undefined)lines.push({id:'op:'+op.opId,text});}
+        for(const op of q.ops)addOp(op);
       }
+      for(const op of readOwnerStagedDetailOps(options.owner,snapshot.meta.deviceId,storage))addOp(op);
       return lines;
     },
     get deviceId(){return snapshot.meta.deviceId;},get durable(){return database.durable;},get readOnly(){return !writable();},

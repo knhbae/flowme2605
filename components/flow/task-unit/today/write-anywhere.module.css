@@ -31,7 +31,12 @@
   background: none; color: var(--v4-ink3, #97a19e); font: inherit; font-size: 1rem; text-align: start; cursor: pointer; }
 .start span { width: 22px; height: 22px; display: grid; place-items: center; border: 2px dashed var(--v4-cbb, #c2c9c6); border-radius: 50%;
   font-weight: 700; color: var(--v4-acc, #0f766e); }
-/* Gemini 21:2x: wider bands at folder boundaries (inside the bottom of a folder box) and under a bundle that ends with a memo. */
-.on :global(section[data-tu-folder]) { padding-bottom: 10px; }
+/* Gemini 21:2x + Phone QA repeat-row gaps: write-anywhere bands between/below repeat rows and at folder ends. */
+.on :global(section[data-tu-day] section[data-tu-folder]:not(:has([data-v4-repeat-band]))) { padding-bottom: 10px; }
+.on :global([data-v4-repeat-row]) { padding-bottom: 10px; }
+.on :global([data-v4-repeat-row]:last-child),
+.on :global([data-v4-repeat-row]:has(+ [data-v4-repeat-band])) { padding-bottom: 0; }
 .on :global([data-tu-line]:has(textarea[aria-label="메모"])),
 .on :global([data-v4-repeat-row]:has(textarea[data-v4-repeat-memo])) { padding-bottom: 8px; }
+.on :global([data-tu-line] + [data-v4-repeat-row]) { margin-top: 10px; }
+.on :global([data-v4-meta-row] + [data-v4-repeat-row]) { margin-top: 4px; }

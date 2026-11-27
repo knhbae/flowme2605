@@ -1,11 +1,15 @@
 import type { TuOp } from '../model/ops';
+import { readRecordValues } from '../model/record-extra';
+import { noteKey, type NoteTarget } from '../model/stage3';
 import { submittedDetail } from '../compute/held-text';
+import { detailDraftPrefix, pendingDetailOpsKey } from './detail-draft-key';
 import type { Snapshot, TuDatabase } from './idb';
 import { journalKey } from './line-journal';
 
-export type LocalText = {id:string;text:string};
+export type LocalText = {id:string;text:string;note?:{key:string;text:string}};
 export type ReturnedRecovery = {entries:LocalText[]; incomplete:boolean; otherChanges:number};
 type Reader=Pick<Storage,'length'|'key'|'getItem'>;
+type StagedReader=Pick<Storage,'getItem'> & Partial<Pick<Storage,'length'|'key'>>;
 
 export function opText(op:TuOp):string|undefined{
   if(op.kind==='task.put' || op.kind==='folder.put')return [op.row.title,op.row.memo].filter(v=>v!=null).join('\n');
@@ -15,33 +19,90 @@ export function opText(op:TuOp):string|undefined{
   return submittedDetail(op);
 }
 
+export function localOpText(op:TuOp):LocalText|undefined{
+  const text=opText(op);
+  if(text===undefined)return undefined;
+  if(op.kind==='note.put' && (op.target==='task' || op.target==='repeat') && typeof op.id==='string' && typeof op.day==='string'){
+    const values=readRecordValues(op.values);
+    const keys=Object.keys(values);
+    if(keys.length===1 && keys[0]==='note'){
+      return {id:'op:'+op.opId,text,note:{key:noteKey(op.target as NoteTarget,op.id,op.day),text:values.note}};
+    }
+  }
+  return {id:'op:'+op.opId,text};
+}
+
+/** Reads staged detail ops from localStorage scoped strictly to this owner (plus this owner's deviceId legacy slot). */
+export function readOwnerStagedDetailOps(owner:string,deviceId:string|undefined,storage:StagedReader|null|undefined,onError?:()=>void):TuOp[]{
+  if(!storage)return [];
+  const prefix=detailDraftPrefix(owner);
+  const keys=new Set<string>();
+  if(deviceId){
+    keys.add(pendingDetailOpsKey(deviceId,owner));
+    keys.add(pendingDetailOpsKey(deviceId));
+  }
+  if(typeof storage.length==='number' && typeof storage.key==='function'){
+    try{
+      for(let i=0;i<storage.length;i++){
+        const slot=storage.key(i);
+        if(slot?.startsWith(prefix))keys.add(slot);
+      }
+    }catch{onError?.();}
+  }
+  const ops:TuOp[]=[],seen=new Set<string>();
+  for(const key of keys){
+    let raw:string|null=null;
+    try{raw=storage.getItem(key);}catch{onError?.();continue;}
+    if(raw===null)continue;
+    try{
+      const parsed:unknown=JSON.parse(raw);
+      if(!Array.isArray(parsed)){onError?.();continue;}
+      for(const item of parsed){
+        const op=item && typeof item==='object' ? (item as {op?:unknown}).op : undefined;
+        if(!op || typeof op!=='object' || typeof (op as {opId?:unknown}).opId!=='string' || typeof (op as {kind?:unknown}).kind!=='string'){
+          onError?.();continue;
+        }
+        const typed=op as TuOp;
+        if(seen.has(typed.opId))continue;
+        seen.add(typed.opId);
+        ops.push(typed);
+      }
+    }catch{onError?.();}
+  }
+  return ops;
+}
+
 /** Only owner-scoped journals and unsent operations are included. The saved row cache is never exported. */
 export async function readReturnedRecovery(owner:string,open:(owner:string)=>Promise<TuDatabase>,local:Reader|null,
   live:readonly LocalText[]=[]):Promise<ReturnedRecovery>{
   const entries=new Map<string,LocalText>(),operations=new Set<string>();
-  let incomplete=false,otherChanges=0;
-  function add(id:string,text:unknown){
+  let incomplete=false,otherChanges=0,deviceId:string|undefined;
+  function add(id:string,text:unknown,note?:LocalText['note']){
     if(typeof text!=='string'){incomplete=true;return;}
-    entries.set(JSON.stringify([id,text]),{id,text});
+    const key=JSON.stringify([id,text]);
+    const prev=entries.get(key);
+    entries.set(key,note?{id,text,note}:prev??{id,text});
   }
   function command(ops:readonly TuOp[]){
     for(const op of ops){
       if(operations.has(op.opId))continue;
       operations.add(op.opId);
-      const text=opText(op);
-      if(text===undefined)otherChanges++;else add('op:'+op.opId,text);
+      const entry=localOpText(op);
+      if(!entry)otherChanges++;else add(entry.id,entry.text,entry.note);
     }
   }
   function snapshot(s:Snapshot){
+    if(s.meta.deviceId)deviceId=s.meta.deviceId;
     for(const queued of s.outbox.values())command(queued.ops);
     for(const item of s.meta.batch?.commands??[])command(item.ops);
+    for(const batch of s.meta.unconfirmedBatches??[])for(const item of batch.commands)command(item.ops);
     for(const held of s.held.values()){
       if(held.recoveryNote!==undefined)add('undo:'+held.cmdId,held.recoveryNote);
       if(held.source)add('journal:'+held.source.journalId,held.source.text);
       command(held.ops);
     }
   }
-  for(const entry of live)add(entry.id,entry.text);
+  for(const entry of live)add(entry.id,entry.text,entry.note);
   try{const db=await open(owner);try{snapshot(await db.read());}finally{db.close();}}
   catch{incomplete=true;}
   if(!local)incomplete=true;
@@ -69,6 +130,7 @@ export async function readReturnedRecovery(owner:string,open:(owner:string)=>Pro
         add('memo:'+suffix.slice(separator+1),(value as {body:unknown}).body);
       });
     }
+    command(readOwnerStagedDetailOps(owner,deviceId,local,()=>{incomplete=true;}));
   }catch{incomplete=true;}
   return {entries:[...entries.values()],incomplete,otherChanges};
 }

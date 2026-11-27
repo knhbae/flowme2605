@@ -17,22 +17,16 @@ import { RepeatList } from '../repeat/RepeatList';
 import { missedRepeats, projectRepeats } from '../../../../lib/flow/task-unit/repeat/projection';
 import { pastRepeatDays, pastRepeatDone, pastRepeatFrom } from '../../../../lib/flow/task-unit/compute/repeat-v12';
 import type { NoticeRow } from '../../../../lib/flow/task-unit/compute/notification-plan';
-import { SearchSheet,CompletedSheet,TrashSheet,AccountSheet,highlightDailyTarget,type DailyTarget } from '../daily/DailyScreens';
-import { OverduePanel,useOverdue,DayHistory } from '../daily/OverduePanel';
-import type {ErasureAccess} from '../account/AccountDeletion';
-import {AccountDeletionEntry} from '../account/AccountRemovalResult';
+import { highlightDailyTarget, type DailyTarget } from '../daily/daily-target';
+import { DayHistory, useOverdue } from '../daily/overdue-core';
+import type { ErasureAccess } from '../account/AccountDeletion';
 import { DayMemo } from '../calendar/DayMemo';
-import { NotificationSettings } from '../settings/NotificationSettings';
 import { MonthCalendar } from '../calendar/MonthCalendar';
-import { CalendarView } from '../calendar/CalendarView';
-import { FoldersView } from '../folders/FoldersView';
 
 import type { RequestBackup } from '../export/backup';
-import { ExportSheet } from '../export/ExportSheet';
 import type { TuExportScope } from '../../../../lib/flow/task-unit/export/types';
 import { FolderIcon } from '../folders/FolderIcon';
 import type { LineGroup } from '../line/TuLineList';
-import { ConflictPick } from './ConflictPick';
 import { DayBlock, type RenderBlock } from './DayBlock';
 import { SaveBadge } from './SaveBadge';
 import { useFlows } from '../flows/FlowContext';
@@ -41,10 +35,19 @@ import { markJump, preserveAnchor, readTopVisible, scrollToDay } from './scroll-
 import { folderHomeDay, opensPastView, sideShown, sideView, type SideView } from '../../../../lib/flow/task-unit/compute/wide-layout';
 import { revealLine } from './reveal';
 import { OPEN_OVERDUE_EVENT, OPEN_REPEAT_DETAIL_EVENT, PreviewContext, ShowDoneContext, snack, v4Part, type RepeatDetailTarget } from './preview-context';
-import { FolderHeadMenu, FolderMoveSheet, SideDayList, TopMenu } from './D4Parts';
+import { lazyBarrel } from './lazy-part';
 import d4 from './TodayD4.module.css';
 import styles from './TuToday.module.css';
 import v4 from './TuTodayV4.module.css';
+
+// Non-initial workspace tabs & sheets load lazily on demand to keep initial JS lean.
+const tuTab = lazyBarrel(() => import('./tu-tabs'));
+const CalendarView = tuTab('CalendarView'), FoldersView = tuTab('FoldersView');
+const tuSheet = lazyBarrel(() => import('./tu-sheets'));
+const SearchSheet = tuSheet('SearchSheet'), CompletedSheet = tuSheet('CompletedSheet'), TrashSheet = tuSheet('TrashSheet'), AccountSheet = tuSheet('AccountSheet');
+const OverduePanel = tuSheet('OverduePanel'), ExportSheet = tuSheet('ExportSheet'), NotificationSettings = tuSheet('NotificationSettings');
+const AccountDeletionEntry = tuSheet('AccountDeletionEntry'), ConflictPick = tuSheet('ConflictPick');
+const FolderHeadMenu = tuSheet('FolderHeadMenu'), FolderMoveSheet = tuSheet('FolderMoveSheet'), SideDayList = tuSheet('SideDayList'), TopMenu = tuSheet('TopMenu');
 
 // today-v4 (preview accounts only): the day list, 지난 날 보기, 자세히 and ContinuedTrace live in the shared v4-parts chunk.
 const D4Snackbar = v4Part('D4Snackbar');
