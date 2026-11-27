@@ -15,7 +15,8 @@ import { journalKey, LineJournal, type TuStorage } from './line-journal';
 import { DayMemoDrafts } from './day-memo-drafts';
 import { MemoryRows, reapplyPending, value } from './memory-store';
 import { enqueue, freshOps, holdRejected } from './outbox';
-import { acceptOpen, isSendStop, Sender, type TuTransport } from './sender';
+import { acceptOpen, isSendStop } from './sync-state';
+import type { Sender, SenderPort, TuTransport } from './sender';
 import { saveStatus } from './status';
 import { coordinate, type TabOptions } from './tabs';
 import { applyLocal,commandUndoIndex } from './undo';
@@ -65,6 +66,24 @@ function holdTitleSource(s:Snapshot,journalId:string,entry:TuJournalEntry){
 }
 /** Pull cadence for a visible page: every 8 s while used, about once a minute after 10 minutes without an edit. */
 export const TU_ACTIVE_POLL_MS=8_000,TU_IDLE_POLL_MS=60_000,TU_IDLE_AFTER_MS=600_000;
+// Opening local storage and editing offline need no network sender.
+function connectSender(port:SenderPort):Pick<Sender,'schedule'|'flush'|'retry'|'close'> {
+  let live:Sender|undefined, loading:Promise<Sender|undefined>|undefined, closed=false;
+  function load(){
+    if(closed || !port.online())return Promise.resolve(undefined);
+    loading ??= import('./sender').then(({Sender})=>{
+      if(!closed)live=new Sender(port);
+      return live;
+    }).catch(error=>{loading=undefined;port.network('offline');throw error;});
+    return loading;
+  }
+  return {
+    schedule(delay){if(live)live.schedule(delay);else void load().then(sender=>sender?.schedule(delay)).catch(()=>{});},
+    async flush(){await (await load())?.flush();},
+    async retry(){await (await load())?.retry();},
+    close(){closed=true;live?.close();},
+  };
+}
 export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStore>{
   if(!options.owner.trim())throw new TypeError('owner');
   const now=options.now ?? Date.now;
@@ -108,7 +127,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
   let closed=false,writeFailed=false,lastActivity=now(),activeEdit='',editSession='';
   let network:'ready'|'offline'|'auth'='ready';
   let flushing:Promise<void>|undefined;
-  let sender:Sender | undefined;
+  let sender:ReturnType<typeof connectSender>|undefined;
   const timers=new Map<string,ReturnType<typeof setTimeout>>();
   const composing=new Set<string>(), consumed=new Map<string,TuJournalEntry>();
   const inputWrites=new Map<string,{entry:TuJournalEntry;promise:Promise<void>}>();
@@ -298,7 +317,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
   }
   const background=(p:Promise<unknown>)=>void p.catch(()=>{writeFailed=true;refreshStatus();});
   if(options.transport && database.durable){
-    sender=new Sender({read:()=>database.read(),write,lead:work=>tabs.lead(work),online,
+    sender=connectSender({read:()=>database.read(),write,lead:work=>tabs.lead(work),online,
       now,wait:options.wait ?? (ms=>new Promise(resolve=>setTimeout(resolve,ms))),transport:options.transport,requestTimeoutMs:options.requestTimeoutMs,
       network:state=>{network=state;refreshStatus();},writeExtras:options.repeatExtrasWrite,writeNotes:options.progressNotesWrite});
   }
@@ -457,7 +476,8 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
       syncAfterInput();
       return ids;
     },
-    getCommandReceipt:id=>snapshot.meta.recordReceipts?.[id] ?? (snapshot.held.has(id)?'rejected':undefined),
+    getCommandReceipt:id=>snapshot.meta.recordReceipts?.[id] ?? (snapshot.held.has(id)?'rejected':
+      snapshot.meta.unconfirmedBatches?.some(b=>b.commands.some(c=>c.cmdId===id))?'unknown':undefined),
     commitOps:commit, canUndoCommand:target=>writable() && commandUndoIndex(snapshot,target)>=0,
     peekUndo:()=>{const last=writable()?snapshot.meta.undo.at(-1):undefined;return last?{ids:[...new Set(last.ops.map(op=>op.id))]}:null;},
     async undo(target,onQueued){

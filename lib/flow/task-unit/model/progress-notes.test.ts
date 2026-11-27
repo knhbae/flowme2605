@@ -753,3 +753,20 @@ for(const remove of [false,true])test('explicit resolution pins the reviewed ver
     assert.equal(store.getSavedNote('task',task.id,TODAY).text,edit.text);
   }finally{store.close();}
 });
+
+test('an offline reopen accepts a note without a transport call and sends its original command on reconnect',async()=>{
+  const {store,options,note}=await noteFixture();store.close();
+  let online=false;
+  const requests:TuRequest[]=[];
+  const offline=await createTuStore({...options,open:undefined,online:()=>online,transport:async req=>{
+    requests.push(req);return options.transport(req);
+  }});
+  try{
+    const [id]=await offline.commitRecordCommands([[note]]);
+    await offline.flush();assert.deepEqual(requests,[]);
+    online=true;await offline.flush();
+    assert.equal(offline.getCommandReceipt(id),'applied');
+    const applied=requests.find(req=>req.kind==='apply');
+    assert.deepEqual(applied?.batch.commands,[{cmdId:id,ops:[note]}]);
+  }finally{offline.close();}
+});

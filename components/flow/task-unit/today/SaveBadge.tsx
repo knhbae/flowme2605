@@ -1,11 +1,11 @@
-import { lazy, Suspense, useState, useSyncExternalStore } from 'react';
+import { useEffect, useState, useSyncExternalStore } from 'react';
 import { submittedDetail } from '../../../../lib/flow/task-unit/compute/held-text';
 import { activeHeldOps, type TuSaveState, type TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import styles from './TuToday.module.css';
 import v4 from './TuTodayV4.module.css';
 import { usePreview } from './preview-context';
 import {noteDraft} from '../../../../lib/flow/task-unit/store/held-notes';
-const HeldNoteRecovery=lazy(()=>import('./HeldNoteRecovery'));
+type RecoveryView=typeof import('./HeldNoteRecovery')['default'];
 const labels: Record<TuSaveState, string> = {saved:'저장됨',saving:'저장 중',offline:'연결 끊김',failed:'저장 못 함',conflict:'다른 기기에서 고침','memo-draft':'저장 안 한 메모'};
 const icons: Record<TuSaveState, string> = {saved:'✓',saving:'◷',offline:'↯',failed:'!',conflict:'⇄','memo-draft':'◷'};
 const descriptions: Record<TuSaveState,string> = {
@@ -18,6 +18,15 @@ export function SaveBadge({store, open, setOpen}: {store: TuStore; open: boolean
   const status = useSyncExternalStore(store.subscribeStatus, store.getStatus, store.getStatus);
   const preview = usePreview();
   const held = useSyncExternalStore(store.subscribeStatus, store.getHeld, store.getHeld);
+  const [Recovery,setRecovery]=useState<RecoveryView|null>(null);
+  const needsRecovery=open && held.some(h=>noteDraft(h)!==undefined);
+  useEffect(()=>{
+    if(!needsRecovery || Recovery)return;
+    let active=true;
+    const load=()=>void import('./HeldNoteRecovery').then(m=>{if(active)setRecovery(()=>m.default);}).catch(()=>{});
+    load();window.addEventListener('online',load);
+    return ()=>{active=false;window.removeEventListener('online',load);};
+  },[needsRecovery,Recovery]);
   const occurrences=useSyncExternalStore(store.subscribe,store.getOccurrences,store.getOccurrences);
   const [manual, setManual] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -81,7 +90,12 @@ export function SaveBadge({store, open, setOpen}: {store: TuStore; open: boolean
           const draft=noteDraft(command);
           if(draft){
             const oldest=held.find(h=>h.copyBeforeDiscard && noteDraft(h)?.key===draft.key)?.cmdId===command.cmdId;
-            return <Suspense key={command.cmdId} fallback={null}><HeldNoteRecovery store={store} command={command} text={draft.text} copy={copy} oldest={oldest}/></Suspense>;
+            if(Recovery)return <Recovery key={command.cmdId} store={store} command={command} text={draft.text} copy={copy} oldest={oldest}/>;
+            const op=command.ops[0];
+            return <div key={command.cmdId} className={styles.held}><strong>저장 못 한 메모</strong>
+              {(op.kind==='note.put'||op.kind==='note.delete') && <p>먼저 저장된 메모 · {store.getSavedNote(op.target,op.id,op.day).text||'비어 있음'}</p>}
+              <p>내가 보낸 내용 · {draft.text||'메모 지우기'}</p>
+              <button type="button" onClick={()=>void copy(draft.text)}>글로 복사</button></div>;
           }
           const text = contents(command);
           const savedVersions=command.reason==='exists' && !command.previousEpoch?activeHeldOps(command).flatMap(op=>{

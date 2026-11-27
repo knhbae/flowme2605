@@ -1,56 +1,23 @@
 import type { TuBatch, TuOpResult } from '../model/ops';
 import { recoverFolderCommands } from './folder-recovery';
 import type { TuFolder,TuRows } from '../model/types';
-import { isTuApplyResult, isTuLookupResult, isTuOpenResult, isTuPullResult, type TuOpenValue, type TuRequest } from '../model/wire';
+import { isTuApplyResult, isTuLookupResult, isTuOpenResult, isTuPullResult, type TuRequest } from '../model/wire';
 import type { Held,Queued,Snapshot, WriteKind } from './idb';
 import { canReplayBatch, completeReceipt, heldDraft, holdRejected, keepPending, nextBatch, resolveQueuedRepeatBases, supersedeHeld } from './outbox';
 import {noteDraft,organizeHeldNotes} from './held-notes';
-import { putValue,rebuild } from './memory-store';
+import { rebuild } from './memory-store';
+import {acceptOpen,isSendStop,resetGeneration} from './sync-state';
+export {acceptOpen,isSendStop,resetGeneration} from './sync-state';
 import {withDeadline,CannotReachServer} from './deadline';
 
 export type TuTransport = (request:TuRequest,signal?:AbortSignal)=>Promise<unknown>;
-type Port = {read:()=>Promise<Snapshot>; write:(kind:WriteKind,edit:(s:Snapshot)=>void)=>Promise<Snapshot>;
+export type SenderPort = {read:()=>Promise<Snapshot>; write:(kind:WriteKind,edit:(s:Snapshot)=>void)=>Promise<Snapshot>;
   lead:(work:()=>Promise<void>)=>Promise<void>; online:()=>boolean; now:()=>number;
   wait:(ms:number)=>Promise<void>; transport:TuTransport; network:(state:'ready'|'offline'|'auth')=>void;
   writeExtras?:boolean; writeNotes?:boolean; requestTimeoutMs?:number};
 const EMPTY:TuRows={tasks:[],folders:[],dayRecords:[]};
 class TerminalReply extends Error {}
 class AuthenticationRequired extends Error {}
-export function resetGeneration(s:Snapshot,epoch:number,reason:string,now:number) {
-  keepPending(s,reason,now,true);
-  for(const [id,h] of s.held) if(!h.previousEpoch)s.held.set(id,{...h,previousEpoch:true});
-  s.rows.clear();s.meta.cursor=0;s.meta.epoch=epoch;s.meta.generation++;s.meta.purgeFloor=0;s.meta.folderRedirects={};s.meta.undo=[];s.meta.stop=null;
-}
-export function isSendStop(reason:string|null):reason is 'invalid'|'origin-denied'|'signing-config' {
-  return reason==='invalid' || reason==='origin-denied' || reason==='signing-config';
-}
-export function acceptOpen(s:Snapshot,opened:TuOpenValue,now:number,resume=false) {
-  if(opened.exists && opened.state==='returned'){
-    // Another device returned this account. Its old batch and journal still belong to this device.
-    s.meta.state='returned';s.meta.stop='not-enabled';return;
-  }
-  if ((s.meta.state==='returned' && opened.state==='moved') || (s.meta.epoch && s.meta.epoch !== opened.epoch)) {
-    resetGeneration(s,opened.epoch,'epoch-mismatch',now);
-  }
-  s.meta.purgeFloor=opened.purgeFloor;
-  if (opened.exists && opened.state === 'moved') {
-    if((Object.hasOwn(opened.settings,'displayName') || Object.hasOwn(opened.settings,'notifications')) && !s.rows.has('preferences:account'))
-      putValue(s,'preferences','account',{id:'account',settings:opened.settings,seq:0,updated_at:new Date(now).toISOString()},false);
-    // Older candidates put authentication failures in held. Reuse the
-    // original operation IDs even if the previous response was lost.
-    for (const [id,h] of s.held) {
-      if (h.reason !== 'unauthenticated' || h.previousEpoch) continue;
-      s.outbox.set(h.key,{key:h.key,cmdId:h.cmdId,ops:h.ops,createdAt:h.heldAt,trackReceipt:h.trackReceipt,undoContext:h.undoContext});
-      s.held.delete(id);
-    }
-    if(!isSendStop(s.meta.stop)||resume)s.meta.stop=null;
-  } else if (s.outbox.size) {
-    keepPending(s,'not-enabled',now,true);
-    s.meta.stop='not-enabled';
-  }
-  s.meta.epoch=opened.epoch;
-  s.meta.state=opened.exists ? opened.state : 'legacy';
-}
 function acknowledge(s:Snapshot,batch:TuBatch,results:TuOpResult[],now:number,folders?:readonly TuFolder[]) {
   let index=0;
   const commandResults=new Map(batch.commands.map(cmd=>{
@@ -105,7 +72,7 @@ export class Sender {
   private recheck=false;
   private backoff=1500;
   private scope=new AbortController();
-  constructor(private p:Port) {}
+  constructor(private p:SenderPort) {}
   private request(request:TuRequest){
     return withDeadline(signal=>this.p.transport(request,signal),this.scope.signal,this.p.requestTimeoutMs??15000);
   }
@@ -319,7 +286,11 @@ export class Sender {
         else {
           if(this.closed || (await this.p.read()).meta.state==='returned')return;
           try{raw=await this.request({kind:'apply',batch});}
-          catch{if(this.closed)return;state=await this.park(batch);continue;}
+          catch(error){
+            if(this.closed)return;
+            if(!(error instanceof CannotReachServer && error.message==='deadline'))throw error;
+            state=await this.park(batch);continue;
+          }
         }
       }
       if(!receipt){

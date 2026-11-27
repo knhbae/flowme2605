@@ -12,7 +12,7 @@ import {legacyBookmarkTarget} from '../../../lib/flow/task-unit/entry-location';
 import { isTuOpenResult, type TuOpenResult } from '../../../lib/flow/task-unit/model/wire';
 import { createTuStore, type TuActiveStore } from '../../../lib/flow/task-unit/store/create-store';
 import { openTuDb } from '../../../lib/flow/task-unit/store/idb';
-import { acceptOpen } from '../../../lib/flow/task-unit/store/sender';
+import { acceptOpen } from '../../../lib/flow/task-unit/store/sync-state';
 import { ReturnedRecovery } from './migration/ReturnedRecovery';
 import type { MigrationRequest } from '../../../lib/flow/task-unit/migration/session';
 import { CannotReachServer, createTuEndpointTransport,createTuTransport,tuOpenTimeoutMs,withDeadline } from './tu-transport';
