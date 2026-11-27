@@ -21,7 +21,8 @@ begin
     values(actor,'task-1','내 할 일','A',1),(peer,'task-1','다른 계정','A',1);
   insert into flowme_private.tu_record_notes_v1(owner_id,target_type,target_id,day,fields,seq,at_ms,device_id)
     select id,'task','task-1',current_date,'{"note":"진행 메모"}',2,1,'device-test'
-    from (values(actor),(peer)) owners(id) where id=peer or n=1;
+    from (values(actor),(peer)) owners(id) where n=1;
+  if (select count(*) from flowme_private.tu_record_notes_v1) <> 2*n then raise exception 'unexpected fixture notes'; end if;
 
   create table flowme_private.qa_unreviewed_owner(owner_id uuid);
   set local role authenticated;
@@ -50,9 +51,10 @@ begin
      or exists(select from auth.users where id=actor) or exists(select from auth.sessions where user_id=actor)
      or exists(select from flowme_private.tu_accounts_v1 where owner_id=actor)
      or exists(select from flowme_private.tu_record_notes_v1 where owner_id=actor)
-     or not exists(select from flowme_private.tu_record_notes_v1 where owner_id=peer and fields->>'note'='진행 메모')
+     or not exists(select from auth.users where id=peer)
+     or (select count(*) from flowme_private.tu_record_notes_v1 where owner_id=peer and fields->>'note'='진행 메모')<>n
      then raise exception 'notes=% delete=% or incorrect remaining rows',n,reply; end if;
-  raise notice 'notes=% prepare succeeded, confirmed deleted, peer note intact',n;
+  raise notice 'owner notes=% before prepare, confirmed deleted, peer retained % notes',n,n;
 end;
 $fixture$;
 rollback;
