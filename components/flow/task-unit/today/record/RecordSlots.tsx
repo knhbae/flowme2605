@@ -16,6 +16,7 @@ import {
 } from '../../../../../lib/flow/task-unit/model/record-extra';
 import type { TuOccurrence, TuRepeat } from '../../../../../lib/flow/task-unit/model/stage3';
 import type { TuStore } from '../../../../../lib/flow/task-unit/model/store-port';
+import { resolveRepeatOccurrence } from '../../../../../lib/flow/task-unit/repeat/projection';
 import { clearStagedDetailOp, releaseInFlightDetailOp, stageDetailOp } from '../detail-autosave';
 import { takePress } from './press-wait';
 import type { TuTask } from '../../../../../lib/flow/task-unit/model/types';
@@ -371,69 +372,159 @@ function useWaitedTap(key: string, run: () => void) {
   useEffect(() => { if (key && takePress(key)) { ranAt.current = Date.now(); runRef.current(); } }, [key]);
   return () => { if (Date.now() - ranAt.current < 600) return; runRef.current(); };
 }
-export function OccurrenceRecord({ part, store, repeat, day, occurrence, unit, disabled, onOpenRecord, progressNotesWrite }: { part: 'ring' | 'chip'; store: TuStore; repeat: TuRepeat; day: string;
-  occurrence?: TuOccurrence; unit: 'day' | 'week' | 'month'; disabled?: boolean; onOpenRecord?: () => void; progressNotesWrite?: boolean }) {
-  // Always read and write the repeat that owns `occurrence` so display and occ.put never diverge across a split.
-  const targetRepeat = occurrence && occurrence.repeat_id !== repeat.id
-    ? (store.getRepeats().find(r => r.id === occurrence.repeat_id) ?? repeat)
+function resolveLiveOccurrence(
+  store: TuStore,
+  repeat: TuRepeat,
+  day: string,
+  occurrence: TuOccurrence | undefined,
+  today: string,
+) {
+  const repeats = store.getRepeats();
+  const storeOccs = store.getOccurrences();
+  const occurrences = occurrence && !storeOccs.some(o => o.repeat_id === occurrence.repeat_id && o.day === occurrence.day)
+    ? [...storeOccs, occurrence]
+    : storeOccs;
+  const anchor = occurrence && occurrence.repeat_id !== repeat.id
+    ? (repeats.find(r => r.id === occurrence.repeat_id) ?? repeat)
     : repeat;
-  // The record sheet, with what it opened with (its save sends only the change over it).
-  const [opened, setOpened] = useState<({ amount: number; base: number } & ReturnType<typeof openedNote>) | null>(null);
-  const journal = useSheetJournal(store, !!opened);
-  const view = occurrenceView(targetRepeat, occurrence, unit);
-  const writeNotes = progressNotesWrite ?? PROGRESS_NOTES_WRITE;
-  const openEntry = () => {
-    if (onOpenRecord) onOpenRecord();
-    else setOpened({ ...openedNote(store, 'repeat', targetRepeat.id, day, occurrence?.ext), amount: view.amount, base: occurrence?.seq ?? 0 });
+  return resolveRepeatOccurrence(repeats, occurrences, anchor, day, today);
+}
+
+type PinnedOccurrenceSheet = ReturnType<typeof openedNote> & {
+  repeatId: string;
+  repeat: TuRepeat;
+  day: string;
+  unit: 'day' | 'week' | 'month';
+  amount: number;
+  base: number;
+  fallbackOcc?: TuOccurrence;
+};
+
+function pinOccurrenceSheet(
+  store: TuStore,
+  repeat: TuRepeat,
+  day: string,
+  occurrence: TuOccurrence | undefined,
+  unit: 'day' | 'week' | 'month',
+  today: string,
+  lockTarget = false,
+): PinnedOccurrenceSheet {
+  const { repeat: targetRepeat, occurrence: liveOcc } = lockTarget
+    ? { repeat, occurrence }
+    : resolveLiveOccurrence(store, repeat, day, occurrence, today);
+  const view = occurrenceView(targetRepeat, liveOcc, unit);
+  const inStore = liveOcc
+    ? store.getOccurrences().some(o => o.repeat_id === liveOcc.repeat_id && o.day === liveOcc.day)
+    : false;
+  return {
+    ...openedNote(store, 'repeat', targetRepeat.id, day, liveOcc?.ext),
+    repeatId: targetRepeat.id,
+    repeat: targetRepeat,
+    day,
+    unit,
+    amount: view.amount,
+    base: liveOcc?.seq ?? 0,
+    fallbackOcc: liveOcc && !inStore ? liveOcc : undefined,
   };
-  const ringTap = useWaitedTap(part === 'ring' ? 'o' + targetRepeat.id + '/' + day : '', openEntry);
-  const write = (change: RecordChange, notice?: string) => {
-    const op = store.readOnly ? null : occurrenceRecordOp(targetRepeat, occurrence, day, view, change, localToday());
+}
+
+function readPinnedOccurrence(store: TuStore, pinned: PinnedOccurrenceSheet): {
+  repeat: TuRepeat;
+  occurrence: TuOccurrence | undefined;
+} {
+  const repeat = store.getRepeats().find(r => r.id === pinned.repeatId) ?? pinned.repeat;
+  const storeOcc = store.getOccurrences().find(o => o.repeat_id === pinned.repeatId && o.day === pinned.day);
+  const occurrence = storeOcc
+    ? (storeOcc.deleted_at ? undefined : storeOcc)
+    : pinned.fallbackOcc;
+  return { repeat, occurrence };
+}
+
+function renderPinnedOccurrenceSheet(params: {
+  store: TuStore;
+  pinned: PinnedOccurrenceSheet;
+  currentToday: string;
+  writeNotes: boolean;
+  journal: Set<string>;
+  close: () => void;
+}) {
+  const { store, pinned, currentToday, writeNotes, journal, close } = params;
+  const { repeat: pinnedRepeat, occurrence: pinnedOcc } = readPinnedOccurrence(store, pinned);
+  const view = occurrenceView(pinnedRepeat, pinnedOcc, pinned.unit);
+  if (view.mode === 'check') return null;
+  const initialNote = pinned.fields.note ?? '';
+  const writePinned = (change: RecordChange, notice?: string) => {
+    const op = store.readOnly ? null : occurrenceRecordOp(pinnedRepeat, pinnedOcc, pinned.day, view, change, currentToday);
     if (op) void store.commitOps([op])
       .then(() => { if (notice) snack({ text: notice, undo: { firstOpId: op.opId } }); }, () => snack({ text: '저장하지 못했어요. 다시 해 주세요.' }));
   };
-  if (view.mode === 'check') return null;
-  const close = () => setOpened(null);
+  const flushHide = (noteText: string) => {
+    if (!writeNotes || store.readOnly) return;
+    const recValues = recValuesChange(pinned.fields, noteText, writeNotes);
+    if (recValues === undefined) return;
+    const noteOp = recordNoteOp('repeat', pinned.repeatId, pinned.day, pinned.noteVersion, recValues, writeNotes);
+    if (noteOp) commitHiddenNote(store, noteOp, journal);
+  };
   const timer = () => {
     close();
     const at = new Date().toISOString();
-    if (occurrence?.started_at) write({ kind: 'timer-stop', from: occurrence.started_at, at }, '타이머를 멈추고 기록했어요');
-    else write({ kind: 'timer-start', at }, '타이머를 시작했어요 · 앱을 닫아도 세요');
+    if (pinnedOcc?.started_at) writePinned({ kind: 'timer-stop', from: pinnedOcc.started_at, at }, '타이머를 멈추고 기록했어요');
+    else writePinned({ kind: 'timer-start', at }, '타이머를 시작했어요 · 앱을 닫아도 세요');
   };
-  const initialNote = opened?.fields.note ?? '';
-  const flushHide = (noteText: string) => {
-    if (!opened || !writeNotes || store.readOnly) return;
-    const recValues = recValuesChange(opened.fields, noteText, writeNotes);
-    if (recValues === undefined) return;
-    const noteOp = recordNoteOp('repeat', targetRepeat.id, day, opened.noteVersion, recValues, writeNotes);
-    if (noteOp) commitHiddenNote(store, noteOp, journal);
-  };
-  const sheet = opened ? <Overlay close={close}><RecordSheet view={view} title={targetRepeat.title} onClose={close} onTimer={timer}
-    stale={view.mode === 'pct' && view.amount !== opened.amount ? view.amount : null}
+  return <Overlay close={close}><RecordSheet view={view} title={pinnedOcc?.title_snapshot ?? pinnedRepeat.title} onClose={close} onTimer={timer}
+    stale={view.mode === 'pct' && view.amount !== pinned.amount ? view.amount : null}
     initialNote={initialNote} writeNotes={writeNotes} onFlushHide={flushHide}
     onSave={(result, noteText, meta) => {
-      const recValues = recValuesChange(opened.fields, noteText, writeNotes);
+      const recValues = recValuesChange(pinned.fields, noteText, writeNotes);
       const noteOnly = Boolean(meta?.noteOnly);
-      const numChanged = !noteOnly && (result.amount !== opened.amount || result.done !== view.done);
+      const numChanged = !noteOnly && (result.amount !== pinned.amount || result.done !== view.done);
       const notice = numChanged
         ? (result.notice ?? '기록했어요 · ' + amountText({ ...view, amount: result.amount }))
         : recValues !== undefined
           ? (recValues === null ? '한 줄을 지웠어요' : '한 줄을 기록했어요')
           : undefined;
       const commands = planOccurrenceRecordSheetCommands({
-        repeat: targetRepeat,
-        occurrence,
-        day,
-        pressedOn: localToday(),
+        repeat: pinnedRepeat,
+        occurrence: pinnedOcc,
+        day: pinned.day,
+        pressedOn: currentToday,
         view,
-        opened,
+        opened: pinned,
         result,
         noteOnly,
         recValues,
         writeNotes,
       });
       return commitRecordCommands(store, commands, journal, close, notice);
-    }} /></Overlay> : null;
+    }} /></Overlay>;
+}
+
+export function OccurrenceRecord({ part, store, repeat, day, occurrence, unit, today, disabled, onOpenRecord, progressNotesWrite }: { part: 'ring' | 'chip'; store: TuStore; repeat: TuRepeat; day: string;
+  occurrence?: TuOccurrence; unit: 'day' | 'week' | 'month'; today?: string; disabled?: boolean; onOpenRecord?: () => void; progressNotesWrite?: boolean }) {
+  useStoreTick(store);
+  const currentToday = today ?? localToday();
+  // Always read and write through the single shared repeat-occurrence selector so today row, detail, and record sheet never diverge.
+  const { repeat: targetRepeat, occurrence: liveOcc } = resolveLiveOccurrence(store, repeat, day, occurrence, currentToday);
+  // Pin the (repeatId, day, seq) chosen at open time so sync switching selection while open never redirects saves.
+  const [opened, setOpened] = useState<PinnedOccurrenceSheet | null>(null);
+  const journal = useSheetJournal(store, !!opened);
+  const view = occurrenceView(targetRepeat, liveOcc, unit);
+  const writeNotes = progressNotesWrite ?? PROGRESS_NOTES_WRITE;
+  const openEntry = () => {
+    if (onOpenRecord) onOpenRecord();
+    else setOpened(pinOccurrenceSheet(store, targetRepeat, day, liveOcc, unit, currentToday, true));
+  };
+  const ringTap = useWaitedTap(part === 'ring' ? 'o' + targetRepeat.id + '/' + day : '', openEntry);
+  const write = (change: RecordChange, notice?: string) => {
+    const op = store.readOnly ? null : occurrenceRecordOp(targetRepeat, liveOcc, day, view, change, currentToday);
+    if (op) void store.commitOps([op])
+      .then(() => { if (notice) snack({ text: notice, undo: { firstOpId: op.opId } }); }, () => snack({ text: '저장하지 못했어요. 다시 해 주세요.' }));
+  };
+  const close = () => setOpened(null);
+  const sheet = opened
+    ? renderPinnedOccurrenceSheet({ store, pinned: opened, currentToday, writeNotes, journal, close })
+    : null;
+  if (view.mode === 'check') return sheet;
   if (part === 'ring') return <><RecordRing view={view} title={targetRepeat.title} disabled={disabled || store.readOnly} onTap={ringTap} />{sheet}</>;
   return <>
     <RecordChip view={view} title={targetRepeat.title} disabled={disabled} onSheet={openEntry}
@@ -443,69 +534,21 @@ export function OccurrenceRecord({ part, store, repeat, day, occurrence, unit, d
 }
 
 /** 기록 창 for a repeat occurrence (used by unified detail's 오늘 진행 기록 row). Writes through occ.put with base. */
-export function OccurrenceRecordSheet({ store, repeat, day, occurrence, unit, today, close, progressNotesWrite }: {
+export function OccurrenceRecordSheet({ store, repeat, day, occurrence, unit, today, close, progressNotesWrite, lockTarget = false }: {
   store: TuStore; repeat: TuRepeat; day: string; occurrence?: TuOccurrence;
   unit: 'day' | 'week' | 'month'; today?: string; close: () => void;
   /** Optional test override for PROGRESS_NOTES_WRITE (defaults to PROGRESS_NOTES_WRITE). */
   progressNotesWrite?: boolean;
+  /** When true, pin the caller's already-resolved (repeat, day, occurrence) directly on open. */
+  lockTarget?: boolean;
 }) {
   useStoreTick(store);
   const journal = useSheetJournal(store);
-  const targetRepeat = occurrence && occurrence.repeat_id !== repeat.id
-    ? (store.getRepeats().find(r => r.id === occurrence.repeat_id) ?? repeat)
-    : repeat;
-  const matchingOcc = occurrence && occurrence.repeat_id === targetRepeat.id ? occurrence : undefined;
-  const [opened] = useState(() => {
-    const current = store.getOccurrences().find(o => o.repeat_id === targetRepeat.id && o.day === day && !o.deleted_at) ?? matchingOcc;
-    return { ...openedNote(store, 'repeat', targetRepeat.id, day, current?.ext), amount: occurrenceView(targetRepeat,current,unit).amount, base: current?.seq ?? 0 };
-  });
-  const liveOcc = store.getOccurrences().find(o => o.repeat_id === targetRepeat.id && o.day === day && !o.deleted_at) ?? matchingOcc;
-  const view = occurrenceView(targetRepeat, liveOcc, unit);
-  if (view.mode === 'check') return null;
+  const currentToday = today ?? localToday();
+  // Pin the (repeatId, day, seq) chosen when opened; re-opening after close resolves fresh.
+  const [opened] = useState<PinnedOccurrenceSheet>(() =>
+    pinOccurrenceSheet(store, repeat, day, occurrence, unit, currentToday, lockTarget),
+  );
   const writeNotes = progressNotesWrite ?? PROGRESS_NOTES_WRITE;
-  const initialNote = opened.fields.note ?? '';
-  const write = (change: RecordChange, notice?: string) => {
-    const op = store.readOnly ? null : occurrenceRecordOp(targetRepeat, liveOcc, day, view, change, today ?? localToday());
-    if (op) void store.commitOps([op])
-      .then(() => { if (notice) snack({ text: notice, undo: { firstOpId: op.opId } }); }, () => snack({ text: '저장하지 못했어요. 다시 해 주세요.' }));
-  };
-  const flushHide = (noteText: string) => {
-    if (!writeNotes || store.readOnly) return;
-    const recValues = recValuesChange(opened.fields, noteText, writeNotes);
-    if (recValues === undefined) return;
-    const noteOp = recordNoteOp('repeat', targetRepeat.id, day, opened.noteVersion, recValues, writeNotes);
-    if (noteOp) commitHiddenNote(store, noteOp, journal);
-  };
-  const timer = () => {
-    close();
-    const at = new Date().toISOString();
-    if (liveOcc?.started_at) write({ kind: 'timer-stop', from: liveOcc.started_at, at }, '타이머를 멈추고 기록했어요');
-    else write({ kind: 'timer-start', at }, '타이머를 시작했어요 · 앱을 닫아도 세요');
-  };
-  return <Overlay close={close}><RecordSheet view={view} title={liveOcc?.title_snapshot ?? targetRepeat.title} onClose={close} onTimer={timer}
-    stale={view.mode === 'pct' && view.amount !== opened.amount ? view.amount : null}
-    initialNote={initialNote} writeNotes={writeNotes} onFlushHide={flushHide}
-    onSave={(result, noteText, meta) => {
-      const recValues = recValuesChange(opened.fields, noteText, writeNotes);
-      const noteOnly = Boolean(meta?.noteOnly);
-      const numChanged = !noteOnly && (result.amount !== opened.amount || result.done !== view.done);
-      const notice = numChanged
-        ? (result.notice ?? '기록했어요 · ' + amountText({ ...view, amount: result.amount }))
-        : recValues !== undefined
-          ? (recValues === null ? '한 줄을 지웠어요' : '한 줄을 기록했어요')
-          : undefined;
-      const commands = planOccurrenceRecordSheetCommands({
-        repeat: targetRepeat,
-        occurrence: liveOcc,
-        day,
-        pressedOn: today ?? localToday(),
-        view,
-        opened,
-        result,
-        noteOnly,
-        recValues,
-        writeNotes,
-      });
-      return commitRecordCommands(store, commands, journal, close, notice);
-    }} /></Overlay>;
+  return renderPinnedOccurrenceSheet({ store, pinned: opened, currentToday, writeNotes, journal, close });
 }

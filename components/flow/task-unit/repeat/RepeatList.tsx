@@ -96,11 +96,11 @@ function LegacyRepeatOccurrenceRow({store,repeat,day,occurrence,today=localToday
     onClick={()=>void run(()=>setOccurrence(store,repeat,day,{status:view.status==='done'?'open':'done',percent:view.status==='done'?0:100}))}>{view.status==='done'?'✓':''}</button>;
   return <div className={styles.occ} data-tu-repeat={repeat.id} data-tu-occ-day={day} data-tu-occ-status={view.status}>
     <div className={styles.line}>
-      {goalRow?<Suspense fallback={mark}><OccurrenceRecord part="ring" store={store} repeat={repeat} day={day} occurrence={occurrence} unit={recordUnit} disabled={disabled}/></Suspense>:mark}
+      {goalRow?<Suspense fallback={mark}><OccurrenceRecord part="ring" store={store} repeat={repeat} day={day} occurrence={occurrence} unit={recordUnit} today={today} disabled={disabled}/></Suspense>:mark}
       <button type="button" className={styles.title} disabled={disabled} onClick={()=>open('title')}>{view.title}</button>
       {view.time && <button className={styles.tag} type="button" disabled={disabled} onClick={()=>open('time')}>{view.time.slice(0,5)}</button>}
       <span className={styles.tag}>반복</span>{Boolean(status) && <span className={styles.tag}>{status}</span>}
-      {goalRow && <Suspense fallback={null}><OccurrenceRecord part="chip" store={store} repeat={repeat} day={day} occurrence={occurrence} unit={recordUnit} disabled={disabled}/></Suspense>}
+      {goalRow && <Suspense fallback={null}><OccurrenceRecord part="chip" store={store} repeat={repeat} day={day} occurrence={occurrence} unit={recordUnit} today={today} disabled={disabled}/></Suspense>}
       {preview && late && <span className={styles.tag} data-v4-late="">밀림</span>}
       <button className={styles.more} type="button" aria-label="반복 할 일 메뉴" disabled={disabled} onClick={()=>open('menu')}>…</button>
     </div>

@@ -1,9 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { addDays, weekday } from '../compute/dates';
+import { buildRepeatProgressTimeline } from '../compute/progress-notes';
 import type { TuRepeat,TuOccurrence,TuRepeatRule } from '../model/stage3';
 import { latestMissed, lastOccurrence, occurrenceCountThrough, occurrencesBetween, repeatUnit, ruleLabel } from './engine';
-import { describeOccurrence, missedRepeats, projectRepeats } from './projection';
+import { describeOccurrence, missedRepeats, projectRepeats, resolveRepeatOccurrence } from './projection';
 
 function series(rule:TuRepeatRule,start_date='2026-11-18',extra:Partial<TuRepeat>={}):TuRepeat{
   return {id:'r',title:'반복',seq:1,stopped_on:null,deleted_at:null,delete_batch:null,prev_repeat_id:null,origin:null,ext:{},groups:{},
@@ -134,4 +135,110 @@ test('when both old and split repeats already have records on the same day, proj
   assert.equal(multi.length,1);
   assert.equal(multi[0].repeat.id,bStopped.id);
   assert.equal(multi[0].occurrence?.amount,5);
+});
+test('same-day split selection ranks unsent local first, then server seq, updated_at, and split depth (ignoring at_ms)',()=>{
+  const day='2026-11-27';
+  const old=series({freq:'weekdays'},'2026-11-01',{id:'r-old',title:'물 마시기',stopped_on:day,ends:{kind:'until',date:'2026-11-26'},goal:{target:3,unit:'회'}});
+  const next=series({freq:'weekdays'},day,{id:'r-new',prev_repeat_id:old.id,title:'물 마시기',stopped_on:null,goal:{target:3,unit:'회'}});
+
+  // 1. Slow device clock: B has earlier at_ms (10:56) than A (10:57), but higher server seq (861 > 852) -> B wins.
+  const occA=touched(old,day,{status:'open',amount:2,percent:66,seq:852,at_ms:Date.parse('2026-11-27T01:57:00Z'),updated_at:'2026-11-27T01:57:00Z'});
+  const occB=touched(next,day,{status:'done',amount:3,percent:100,seq:861,at_ms:Date.parse('2026-11-27T01:56:00Z'),updated_at:'2026-11-27T02:06:00Z'});
+  for(const order of [[old,next],[next,old]]){
+    const rows=projectRepeats(order,[occA,occB],day,day,day);
+    assert.equal(rows.length,1);
+    assert.equal(rows[0].repeat.id,next.id);
+    assert.equal(rows[0].occurrence?.seq,861);
+    assert.equal(rows[0].status,'done');
+    assert.equal(resolveRepeatOccurrence(order,[occA,occB],old,day,day).repeat.id,next.id);
+    assert.equal(resolveRepeatOccurrence(order,[occA,occB],next,day,day).repeat.id,next.id);
+  }
+
+  // 2. Equal seq -> updated_at wins (still ignoring at_ms); equal seq + updated_at -> deeper split wins.
+  const sameSeqA={...occA,seq:900,at_ms:Date.parse('2026-11-27T09:00:00Z'),updated_at:'2026-11-27T02:00:00Z'};
+  const sameSeqB={...occB,seq:900,at_ms:Date.parse('2026-11-27T01:00:00Z'),updated_at:'2026-11-27T02:05:00Z'};
+  assert.equal(resolveRepeatOccurrence([old,next],[sameSeqA,sameSeqB],old,day,day).repeat.id,next.id);
+  const sameTimeA={...sameSeqA,updated_at:'2026-11-27T02:05:00Z'};
+  assert.equal(resolveRepeatOccurrence([old,next],[sameTimeA,sameSeqB],old,day,day).repeat.id,next.id);
+
+  // 3. Local unsent occurrence (seq: 0) beats any server-confirmed occurrence even with earlier updated_at and at_ms.
+  const unsentA=touched(old,day,{status:'done',amount:3,percent:100,seq:0,at_ms:Date.parse('2026-11-27T01:40:00Z'),updated_at:'2026-11-27T01:40:00Z'});
+  const syncedB=touched(next,day,{status:'open',amount:2,percent:66,seq:861,at_ms:Date.parse('2026-11-27T02:10:00Z'),updated_at:'2026-11-27T02:10:00Z'});
+  for(const order of [[old,next],[next,old]]){
+    const rows=projectRepeats(order,[unsentA,syncedB],day,day,day);
+    assert.equal(rows.length,1);
+    assert.equal(rows[0].repeat.id,old.id);
+    assert.equal(rows[0].occurrence?.seq,0);
+    assert.equal(rows[0].status,'done');
+    assert.equal(resolveRepeatOccurrence(order,[unsentA,syncedB],next,day,day).repeat.id,old.id);
+  }
+  const unsentB=touched(next,day,{status:'done',amount:3,percent:100,seq:0,at_ms:Date.parse('2026-11-27T01:30:00Z'),updated_at:'2026-11-27T01:30:00Z'});
+  assert.equal(resolveRepeatOccurrence([old,next],[occA,unsentB],old,day,day).repeat.id,next.id);
+});
+test('purged predecessor repeat keeps its occurrence in lineage history and progress timeline',()=>{
+  const today='2026-11-27';
+  const repA=series({freq:'weekdays'},'2026-09-01',{
+    id:'repeat-00000000-0000-4000-9000-000000000001',
+    title:'물 마시기',
+    stopped_on:'2026-09-30',
+    deleted_at:'2026-10-01T00:00:00Z',
+    goal:{target:3,unit:'회'},
+  });
+  const repB=series({freq:'weekdays'},'2026-09-30',{
+    id:'repeat-00000000-0000-4000-9000-000000000002',
+    prev_repeat_id:repA.id,
+    title:'물 마시기',
+    goal:{target:3,unit:'회'},
+  });
+  const occA=touched(repA,'2026-09-29',{
+    status:'done',
+    percent:100,
+    amount:3,
+    seq:852,
+    done_kind:'full',
+    updated_at:'2026-09-29T01:57:00Z',
+    deleted_at:null,
+    ext:{},
+  });
+  const expected=[{
+    day:'2026-09-29',
+    dayLabel:'9/29',
+    valueLabel:'3/3회',
+    note:null,
+    part:false,
+  }];
+
+  // Matches preserved-history.json baseline both before (A body present) and after (A body purged).
+  assert.deepEqual(buildRepeatProgressTimeline(repB,[repA,repB],[occA],today),expected);
+  assert.deepEqual(buildRepeatProgressTimeline(repB,[repB],[occA],today),expected);
+  assert.equal(resolveRepeatOccurrence([repA,repB],[occA],repB,'2026-09-29',today).occurrence,occA);
+  assert.equal(resolveRepeatOccurrence([repB],[occA],repB,'2026-09-29',today).occurrence,occA);
+
+  // Multi-hop lineage A(purged) -> B -> C still finds A's occurrence.
+  const repC=series({freq:'weekdays'},'2026-10-15',{
+    id:'repeat-00000000-0000-4000-9000-000000000003',
+    prev_repeat_id:repB.id,
+    title:'물 마시기',
+    goal:{target:3,unit:'회'},
+  });
+  assert.deepEqual(buildRepeatProgressTimeline(repC,[repB,repC],[occA],today),expected);
+  assert.equal(resolveRepeatOccurrence([repB,repC],[occA],repC,'2026-09-29',today).occurrence,occA);
+
+  // When both purged A and live B have records on the same day, ranking rule applies:
+  // unsent local (seq: 0) -> server seq -> updated_at -> split depth (B > purged A).
+  const occBHigherSeq=touched(repB,'2026-09-29',{status:'open',percent:67,amount:2,seq:860,done_kind:null,updated_at:'2026-09-29T01:58:00Z'});
+  assert.equal(resolveRepeatOccurrence([repB],[occA,occBHigherSeq],repB,'2026-09-29',today).occurrence,occBHigherSeq);
+  assert.equal(buildRepeatProgressTimeline(repB,[repB],[occA,occBHigherSeq],today)[0].valueLabel,'2/3회');
+
+  const occAUnsent={...occA,seq:0,amount:1,percent:33,status:'open' as const,done_kind:null,updated_at:'2026-09-29T01:00:00Z'};
+  assert.equal(resolveRepeatOccurrence([repB],[occAUnsent,occBHigherSeq],repB,'2026-09-29',today).occurrence,occAUnsent);
+  assert.equal(buildRepeatProgressTimeline(repB,[repB],[occAUnsent,occBHigherSeq],today)[0].valueLabel,'1/3회');
+
+  const occBSameSeqLater={...occBHigherSeq,seq:852,amount:2,percent:67,updated_at:'2026-09-29T02:00:00Z'};
+  assert.equal(resolveRepeatOccurrence([repB],[occA,occBSameSeqLater],repB,'2026-09-29',today).occurrence,occBSameSeqLater);
+  assert.equal(buildRepeatProgressTimeline(repB,[repB],[occA,occBSameSeqLater],today)[0].valueLabel,'2/3회');
+
+  const occBSameSeqSameTime={...occBHigherSeq,seq:852,amount:2,percent:67,updated_at:'2026-09-29T01:57:00Z'};
+  assert.equal(resolveRepeatOccurrence([repB],[occA,occBSameSeqSameTime],repB,'2026-09-29',today).occurrence,occBSameSeqSameTime);
+  assert.equal(buildRepeatProgressTimeline(repB,[repB],[occA,occBSameSeqSameTime],today)[0].valueLabel,'2/3회');
 });

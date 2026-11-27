@@ -14,14 +14,16 @@ export function describeOccurrence(repeat:TuRepeat,day:string,occurrence?:TuOccu
     percent:occurrence?.percent??0,doneIds:occurrence?.done_item_ids??[]};
 }
 
+const occOrderSeq=(occ:TuOccurrence)=>Number.isFinite(occ.seq) && occ.seq>0?occ.seq:Infinity;
+
 function isLaterOccurrence(candidate:TuOccurrence,current:TuOccurrence,candidateDepth:number,currentDepth:number){
-  if(candidate.at_ms!==current.at_ms)return candidate.at_ms>current.at_ms;
+  const aSeq=occOrderSeq(candidate),bSeq=occOrderSeq(current);
+  if(aSeq!==bSeq)return aSeq>bSeq;
   if(candidate.updated_at!==current.updated_at){
     const a=Date.parse(candidate.updated_at),b=Date.parse(current.updated_at);
     if(Number.isFinite(a) && Number.isFinite(b) && a!==b)return a>b;
     return candidate.updated_at>current.updated_at;
   }
-  if(candidate.seq!==current.seq)return candidate.seq>current.seq;
   if(candidateDepth!==currentDepth)return candidateDepth>currentDepth;
   return candidate.repeat_id>current.repeat_id;
 }
@@ -41,62 +43,69 @@ export function repeatHistory(repeats:readonly TuRepeat[],occurrences:readonly T
   }
   const nextByPrev=new Map<string,TuRepeat[]>();
   for(const r of repeats){
-    if(r.prev_repeat_id && byId.has(r.prev_repeat_id)){
+    if(r.prev_repeat_id){
       const list=nextByPrev.get(r.prev_repeat_id)??[];list.push(r);nextByPrev.set(r.prev_repeat_id,list);
     }
   }
-  const lineageById=new Map<string,{members:TuRepeat[];depth:Map<string,number>}>();
+  const lineageById=new Map<string,{memberIds:string[];depth:Map<string,number>}>();
   function lineageOf(start:TuRepeat){
     const existing=lineageById.get(start.id);
     if(existing)return existing;
-    if(!(start.prev_repeat_id && byId.has(start.prev_repeat_id)) && !nextByPrev.has(start.id))return null;
+    if(!start.prev_repeat_id && !nextByPrev.has(start.id))return null;
     const seen=new Set<string>([start.id]);
-    const queue:TuRepeat[]=[start];
-    for(let i=0;i<queue.length;i++){
-      const cur=queue[i];
-      if(cur.prev_repeat_id){
-        const prev=byId.get(cur.prev_repeat_id);
-        if(prev && !seen.has(prev.id)){seen.add(prev.id);queue.push(prev);}
+    const memberIds:string[]=[start.id];
+    for(let i=0;i<memberIds.length;i++){
+      const curId=memberIds[i];
+      const cur=byId.get(curId)??(curId===start.id?start:undefined);
+      if(cur?.prev_repeat_id && !seen.has(cur.prev_repeat_id)){
+        seen.add(cur.prev_repeat_id);memberIds.push(cur.prev_repeat_id);
       }
-      for(const nxt of nextByPrev.get(cur.id)??[]){
-        if(!seen.has(nxt.id)){seen.add(nxt.id);queue.push(nxt);}
+      for(const nxt of nextByPrev.get(curId)??[]){
+        if(!seen.has(nxt.id)){seen.add(nxt.id);memberIds.push(nxt.id);}
       }
     }
     const depth=new Map<string,number>();
-    for(const m of queue){
-      let d=0,cur:TuRepeat|undefined=m;
-      const trail=new Set<string>([m.id]);
-      while(cur?.prev_repeat_id){
-        const prev=byId.get(cur.prev_repeat_id);
-        if(!prev || trail.has(prev.id))break;
-        trail.add(prev.id);d++;cur=prev;
+    for(const id of memberIds){
+      let d=0,curId:string|null|undefined=id;
+      const trail=new Set<string>([id]);
+      while(curId){
+        const cur:TuRepeat|undefined=byId.get(curId)??(curId===start.id?start:undefined);
+        const prevId:string|null|undefined=cur?.prev_repeat_id;
+        if(!prevId || trail.has(prevId))break;
+        trail.add(prevId);d++;curId=prevId;
       }
-      depth.set(m.id,d);
+      depth.set(id,d);
     }
-    const group={members:queue,depth};
-    for(const m of queue)lineageById.set(m.id,group);
+    const group={memberIds,depth};
+    if(byId.has(start.id))for(const id of memberIds)lineageById.set(id,group);
     return group;
   }
   function owner(repeat:TuRepeat,day:string){
     if(day<=today){
       const group=lineageOf(repeat);
       if(group){
-        let bestRepeat:TuRepeat|null=null,bestOcc:TuOccurrence|undefined,bestDepth=-1;
-        for(const member of group.members){
-          const occ=byRule.get(member.id)?.get(day);
+        let bestId:string|null=null,bestOcc:TuOccurrence|undefined,bestDepth=-1;
+        for(const id of group.memberIds){
+          const occ=byRule.get(id)?.get(day);
           if(!occ)continue;
-          const d=group.depth.get(member.id)??0;
+          const d=group.depth.get(id)??0;
           if(!bestOcc || isLaterOccurrence(occ,bestOcc,d,bestDepth)){
-            bestRepeat=member;bestOcc=occ;bestDepth=d;
+            bestId=id;bestOcc=occ;bestDepth=d;
           }
         }
-        if(bestRepeat)return {repeat:bestRepeat,day,occurrence:bestOcc};
+        if(bestId && bestOcc)return {repeat:byId.get(bestId)??repeat,day,occurrence:bestOcc};
       }
     }
     return {repeat,day,occurrence:byRule.get(repeat.id)?.get(day)};
   }
   const schedule=(repeat:TuRepeat)=>intervalSchedule(repeat,completed.get(repeat.id)??[]);
   return {byRule,owner,schedule};
+}
+
+/** Single shared selector for today's row, repeat detail, and the record sheet. */
+export function resolveRepeatOccurrence(repeats:readonly TuRepeat[],occurrences:readonly TuOccurrence[],repeat:TuRepeat,day:string,today=localToday()){
+  const live=repeats.find(r=>r.id===repeat.id);
+  return repeatHistory(live?repeats:[...repeats,repeat],occurrences,today,day,day).owner(live??repeat,day);
 }
 
 export function projectRepeats(repeats:readonly TuRepeat[],occurrences:readonly TuOccurrence[],from:string,to:string,today=localToday()){
