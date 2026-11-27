@@ -1,5 +1,6 @@
 -- Independent progress notes. Requires the production baseline through 20261126160000.
 begin;
+set local search_path=pg_catalog;
 do $guard$
 declare r record; got text;
 begin
@@ -9,6 +10,8 @@ begin
       ('tu_backup_document_v1()','f7ecd18cbae9292a8461f79c1494553d','56b20db4653e67ac99c58117453e9e55'),
       ('tu_migration_rows_v1(bigint)','189c5bcbbdf91d385f7cda74ac88edc6','5eb874007b60a929507dbb83c46325a2'),
       ('tu_migration_fill_v1(jsonb,jsonb,bigint)','f29bccb72289777dea11564717373c3c','7d54c21777e522d40a781831d9a49392'),
+      ('tu_check_repeat_note_v2()',null::text,'a02f7ffa7acac09b2a4c647b1aed5407'),
+      ('tu_prune_repeat_notes_v2()',null::text,'fe6557f7d5bdae240e9a56892aa16cf7'),
       ('tu_keep_legacy_note_v2()',null::text,'89912407f14a883e61f389c8e1cd0a10'),
       ('tu_backup_owner_fields_v2(jsonb,text,text)',null::text,'7718212341701a3f5b27f79d26b76a6c'),
       ('tu_record_values_valid_v2(jsonb)',null::text,'45e4d804a1ff9535372b3840bc93fb52'),
@@ -19,6 +22,23 @@ begin
     if got is distinct from r.base_md5 and got is distinct from r.applied_md5 then
       raise exception 'BASE_CHANGED % expected % or % got %',r.signature,r.base_md5,r.applied_md5,got;
     end if;
+  end loop;
+  -- Pin the full PostgreSQL definition (table, timing, events/columns, WHEN, function) and firing mode.
+  for r in select * from (values
+    ('tu_keep_record_note','tu_day_records_v1','BEFORE DELETE OR UPDATE OF deleted_at','FOR EACH ROW WHEN ((old.ext ? ''rec_values''::text))','tu_keep_legacy_note_v2',false),
+    ('tu_keep_occurrence_note','tu_occurrences_v1','BEFORE DELETE OR UPDATE OF deleted_at','FOR EACH ROW WHEN ((old.ext ? ''rec_values''::text))','tu_keep_legacy_note_v2',false),
+    ('tu_check_repeat_note','tu_record_notes_v1','BEFORE INSERT OR UPDATE OF owner_id, target_type, target_id, day','FOR EACH ROW WHEN ((new.target_type = ''repeat''::text))','tu_check_repeat_note_v2',true),
+    ('tu_prune_series_notes','tu_repeats_v1','AFTER DELETE','REFERENCING OLD TABLE AS removed FOR EACH STATEMENT','tu_prune_repeat_notes_v2',true),
+    ('tu_prune_occurrence_notes','tu_occurrences_v1','AFTER DELETE','REFERENCING OLD TABLE AS removed FOR EACH STATEMENT','tu_prune_repeat_notes_v2',true)
+  ) v(label,relation,events,conditions,fn,added) loop
+    select pg_get_triggerdef(t.oid) into got from pg_trigger t
+      where t.tgrelid=to_regclass('flowme_private.'||r.relation) and t.tgname=r.label and t.tgenabled='O';
+    if to_regclass('flowme_private.tu_record_notes_v1') is null or (r.added and to_regprocedure('flowme_private.tu_prune_repeat_notes_v2()') is null) then
+      if not exists(select from pg_trigger t join pg_class c on c.oid=t.tgrelid
+        where c.relnamespace='flowme_private'::regnamespace and t.tgname=r.label) then continue; end if;
+    end if;
+    if got is distinct from format('CREATE TRIGGER %s %s ON flowme_private.%s %s EXECUTE FUNCTION flowme_private.%s()',
+        r.label,r.events,r.relation,r.conditions,r.fn) then raise exception 'BASE_CHANGED trigger %',r.label; end if;
   end loop;
 end;
 $guard$;
@@ -78,10 +98,13 @@ create table if not exists flowme_private.tu_record_notes_v1 (
   repeat_fk text generated always as (case when target_type='repeat' then target_id end) stored,
   primary key(owner_id,target_type,target_id,day),
   foreign key(owner_id,task_fk) references flowme_private.tu_tasks_v1(owner_id,id) on delete cascade,
-  foreign key(owner_id,repeat_fk) references flowme_private.tu_repeats_v1(owner_id,id) on delete cascade,
   check ((deleted_at is not null) = (fields='{}'::jsonb))
 );
 create index if not exists tu_record_notes_owner_seq_v1 on flowme_private.tu_record_notes_v1(owner_id,seq);
+-- Earlier development installs cascaded past history when its template was collected.
+alter table flowme_private.tu_record_notes_v1 drop constraint if exists tu_record_notes_v1_owner_id_repeat_fk_fkey;
+create index if not exists tu_record_notes_task_v1 on flowme_private.tu_record_notes_v1(owner_id,task_fk);
+create index if not exists tu_record_notes_repeat_v1 on flowme_private.tu_record_notes_v1(owner_id,repeat_fk);
 alter table flowme_private.tu_record_notes_v1 enable row level security;
 revoke all on flowme_private.tu_record_notes_v1 from public,anon,authenticated,service_role;
 
@@ -113,6 +136,63 @@ create or replace trigger tu_keep_record_note before update of deleted_at or del
   for each row when (old.ext ? 'rec_values') execute function flowme_private.tu_keep_legacy_note_v2();
 create or replace trigger tu_keep_occurrence_note before update of deleted_at or delete on flowme_private.tu_occurrences_v1
   for each row when (old.ext ? 'rec_values') execute function flowme_private.tu_keep_legacy_note_v2();
+
+-- A repeat note belongs to the series while it exists, then to its surviving occurrence.
+-- Bulk restore may legitimately contain an occurrence whose template has already been collected.
+create or replace function flowme_private.tu_check_repeat_note_v2()
+returns trigger language plpgsql security invoker set search_path=''
+as $parent$
+begin
+  perform from flowme_private.tu_repeats_v1 where owner_id=new.owner_id and id=new.target_id for key share;
+  if not found then
+    perform from flowme_private.tu_occurrences_v1 where owner_id=new.owner_id and repeat_id=new.target_id and day=new.day for key share;
+    if not found then raise foreign_key_violation using message='repeat note has no series or occurrence'; end if;
+  end if;
+  return new;
+end;
+$parent$;
+revoke all on function flowme_private.tu_check_repeat_note_v2() from public,anon,authenticated,service_role;
+create or replace trigger tu_check_repeat_note before insert or update of owner_id,target_type,target_id,day on flowme_private.tu_record_notes_v1
+  for each row when (new.target_type='repeat') execute function flowme_private.tu_check_repeat_note_v2();
+
+create or replace function flowme_private.tu_prune_repeat_notes_v2()
+returns trigger language plpgsql security invoker set search_path=''
+as $prune$
+begin
+  if tg_table_name='tu_repeats_v1' then
+    delete from flowme_private.tu_record_notes_v1 n using removed r
+      where n.owner_id=r.owner_id and n.repeat_fk=r.id and not exists
+        (select from flowme_private.tu_occurrences_v1 o where o.owner_id=n.owner_id and o.repeat_id=n.repeat_fk and o.day=n.day);
+  else
+    delete from flowme_private.tu_record_notes_v1 n using removed o
+      where n.owner_id=o.owner_id and n.repeat_fk=o.repeat_id and n.day=o.day and not exists
+        (select from flowme_private.tu_repeats_v1 r where r.owner_id=n.owner_id and r.id=n.repeat_fk);
+  end if;
+  return null;
+end;
+$prune$;
+revoke all on function flowme_private.tu_prune_repeat_notes_v2() from public,anon,authenticated,service_role;
+create or replace trigger tu_prune_series_notes after delete on flowme_private.tu_repeats_v1
+  referencing old table as removed for each statement execute function flowme_private.tu_prune_repeat_notes_v2();
+create or replace trigger tu_prune_occurrence_notes after delete on flowme_private.tu_occurrences_v1
+  referencing old table as removed for each statement execute function flowme_private.tu_prune_repeat_notes_v2();
+
+-- Re-recording a tombstone replaces ext. Copy its old text before accepting any new writes.
+-- Existing independent notes, including explicit deletions, always take precedence.
+with legacy as (
+  select owner_id,'task' as family,task_id as target,day,ext,seq,at_ms,device_id
+    from flowme_private.tu_day_records_v1 where deleted_at is not null and ext ? 'rec_values'
+  union all
+  select owner_id,'repeat',repeat_id,day,ext,seq,at_ms,device_id
+    from flowme_private.tu_occurrences_v1 where deleted_at is not null and ext ? 'rec_values'
+), copied as (
+  insert into flowme_private.tu_record_notes_v1(owner_id,target_type,target_id,day,fields,seq,at_ms,device_id)
+    select owner_id,family,target,day,ext->'rec_values',seq,coalesce(at_ms,0),coalesce(device_id,'legacy') from legacy
+      where ext->'rec_values'<>'{}'::jsonb and flowme_private.tu_record_values_valid_v2(ext->'rec_values')
+    on conflict(owner_id,target_type,target_id,day) do nothing returning owner_id
+)
+update flowme_private.tu_accounts_v1 a set seq=a.seq+1,purge_floor=a.seq+1
+  where a.owner_id in (select owner_id from copied);
 
 create or replace function flowme_private.tu_record_note_op_v2(op jsonb, mark jsonb)
 returns jsonb language plpgsql volatile security invoker set search_path=''

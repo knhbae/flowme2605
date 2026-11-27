@@ -1,7 +1,7 @@
 import {authoredImport,erasedSource} from './account-source';
 import {FlowError,blankRows,publicVersion,type FlowHead,type ImportRow,type Plan,type Snapshot,type Version} from './flow-state';
 import type {FlowOutcome} from '../flow/api';
-import { noteKey, isStage3,type S3Effect,type S3Kind,type Stage3Tables,type S3Row,type TuPreferenceRow } from '../model/stage3';
+import { noteKey, occurrenceKey, isStage3,type S3Effect,type S3Kind,type Stage3Tables,type S3Row,type TuPreferenceRow } from '../model/stage3';
 import { canonicalJson } from '../../integrated-poc/alpha-persistence/json';
 import { decide, type TuMoveEffect } from '../model/conflict';
 import type { ProgressEffect } from '../model/progress';
@@ -54,7 +54,8 @@ function purgeExpired(a:Account,now:number){
   for(const [k,r] of a.records)if(tasks.has(r.task_id)||expired(r)){a.records.delete(k);changed=true;}
   for(const [k,f] of a.folders)if(expired(f)){a.folders.delete(k);changed=true;}
   for(const [k,r] of a.s3)if('deleted_at' in r && !('target_type' in r) && expired(r)){a.s3.delete(k);changed=true;}
-  for(const [k,r] of a.s3)if('target_type' in r && (r.target_type==='task'?tasks.has(r.target_id):!a.s3.has(s3Key('repeat',r.target_id)))){
+  for(const [k,r] of a.s3)if('target_type' in r && (r.target_type==='task'?tasks.has(r.target_id):
+    !a.s3.has(s3Key('repeat',r.target_id)) && !a.s3.has(s3Key('occurrence',occurrenceKey(r.target_id,r.day))))){
     a.s3.delete(k);changed=true;
   }
   for(const [k,c] of a.conflicts)if(tasks.has(c.entity_id)){a.conflicts.delete(k);changed=true;}
