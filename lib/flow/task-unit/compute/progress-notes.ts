@@ -6,6 +6,7 @@ import { slashDay } from './today-d4';
 import { noteFields } from '../model/record-extra';
 import { readGoal } from '../model/task-extra';
 import type { RecordNote, TuDayRecord, TuOccurrence, TuRepeat, TuTask } from '../model/types';
+import { repeatHistory } from '../repeat/projection';
 
 export const DETAIL_TIMELINE_PHONE_LIMIT = 3;
 export const DETAIL_TIMELINE_PC_LIMIT = 5;
@@ -118,12 +119,14 @@ export function buildRepeatProgressTimeline(
   const hasProgressKind = Boolean(series.goal) || matched.some(o => Boolean(byId.get(o.repeat_id)?.goal)
     || o.amount != null || o.done_kind != null || (o.percent > 0 && o.percent < 100) || noteFor(o));
 
-  // Deduplicate by day (prefer newer seq / latest repeat if a day somehow appears across splits)
+  // Deduplicate by day using the single shared repeat-occurrence selector.
+  const reps = allRepeats.some(r => r.id === series.id) ? allRepeats : [...allRepeats, series];
+  const history = repeatHistory(reps, matched, today ?? '9999-12-31');
   const byDay = new Map<string, TuOccurrence>();
   for (const o of matched) {
-    if (!hasProgressKind) continue;
-    const prev = byDay.get(o.day);
-    if (!prev || o.seq >= prev.seq) byDay.set(o.day, o);
+    if (!hasProgressKind || byDay.has(o.day)) continue;
+    const chosen = history.owner(series, o.day).occurrence;
+    if (chosen) byDay.set(o.day, chosen);
   }
   const sorted = [...byDay.values()].sort((a, b) => b.day.localeCompare(a.day));
   const result: ProgressTimelineEntry[] = sorted.map(o => {

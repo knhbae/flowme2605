@@ -14,14 +14,16 @@ export function describeOccurrence(repeat:TuRepeat,day:string,occurrence?:TuOccu
     percent:occurrence?.percent??0,doneIds:occurrence?.done_item_ids??[]};
 }
 
+const occOrderSeq=(occ:TuOccurrence)=>Number.isFinite(occ.seq) && occ.seq>0?occ.seq:Infinity;
+
 function isLaterOccurrence(candidate:TuOccurrence,current:TuOccurrence,candidateDepth:number,currentDepth:number){
-  if(candidate.at_ms!==current.at_ms)return candidate.at_ms>current.at_ms;
+  const aSeq=occOrderSeq(candidate),bSeq=occOrderSeq(current);
+  if(aSeq!==bSeq)return aSeq>bSeq;
   if(candidate.updated_at!==current.updated_at){
     const a=Date.parse(candidate.updated_at),b=Date.parse(current.updated_at);
     if(Number.isFinite(a) && Number.isFinite(b) && a!==b)return a>b;
     return candidate.updated_at>current.updated_at;
   }
-  if(candidate.seq!==current.seq)return candidate.seq>current.seq;
   if(candidateDepth!==currentDepth)return candidateDepth>currentDepth;
   return candidate.repeat_id>current.repeat_id;
 }
@@ -97,6 +99,12 @@ export function repeatHistory(repeats:readonly TuRepeat[],occurrences:readonly T
   }
   const schedule=(repeat:TuRepeat)=>intervalSchedule(repeat,completed.get(repeat.id)??[]);
   return {byRule,owner,schedule};
+}
+
+/** Single shared selector for today's row, repeat detail, and the record sheet. */
+export function resolveRepeatOccurrence(repeats:readonly TuRepeat[],occurrences:readonly TuOccurrence[],repeat:TuRepeat,day:string,today=localToday()){
+  const live=repeats.find(r=>r.id===repeat.id);
+  return repeatHistory(live?repeats:[...repeats,repeat],occurrences,today,day,day).owner(live??repeat,day);
 }
 
 export function projectRepeats(repeats:readonly TuRepeat[],occurrences:readonly TuOccurrence[],from:string,to:string,today=localToday()){

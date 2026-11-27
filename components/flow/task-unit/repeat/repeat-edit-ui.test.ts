@@ -656,3 +656,227 @@ test('오늘 기록(1/3)이 있는 반복을 이번 회차부터 고친 뒤 +1�
     store.close();
   }
 });
+
+test('r2: 기기 시계가 느릴 때(at_ms는 이르지만 seq가 더 큼)와 로컬 미전송 회차(seq=0) 모두 오늘 줄·자세히·기록 창이 같은 회차를 보이고 쓴다', async () => {
+  const { newOpId, newRepeatId } = req('../../../../lib/flow/task-unit/model/ids') as typeof import('../../../../lib/flow/task-unit/model/ids');
+  const { isTuOp } = req('../../../../lib/flow/task-unit/model/wire') as typeof import('../../../../lib/flow/task-unit/model/wire');
+  const { getDraft, remainingEnd } = req('../../../../lib/flow/task-unit/repeat/commands') as typeof import('../../../../lib/flow/task-unit/repeat/commands');
+  const { buildRepeatSplitOp } = req('../../../../lib/flow/task-unit/repeat/edit-model') as typeof import('../../../../lib/flow/task-unit/repeat/edit-model');
+  const { projectRepeats, resolveRepeatOccurrence } = req('../../../../lib/flow/task-unit/repeat/projection') as typeof import('../../../../lib/flow/task-unit/repeat/projection');
+  const { TuMemoryBackend } = req('../../../../lib/flow/task-unit/server/memory-backend') as typeof import('../../../../lib/flow/task-unit/server/memory-backend');
+  const { createTuStore } = req('../../../../lib/flow/task-unit/store/create-store') as typeof import('../../../../lib/flow/task-unit/store/create-store');
+  const { memoryDatabase } = req('../../../../lib/flow/task-unit/store/idb') as typeof import('../../../../lib/flow/task-unit/store/idb');
+  const { TaskDetail } = req('../today/TaskDetail') as typeof import('../today/TaskDetail');
+  const { OccurrenceRecord, OccurrenceRecordSheet } = req('../today/record/RecordSlots') as typeof import('../today/record/RecordSlots');
+
+  const hookInternals = (React as unknown as {
+    __CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE?: { H: unknown };
+  }).__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE!;
+  function renderTree<P extends object>(Comp: (props: P) => React.ReactNode, props: P): React.ReactNode {
+    const prev = hookInternals.H;
+    hookInternals.H = {
+      useState: (init: unknown) => [typeof init === 'function' ? (init as () => unknown)() : init, () => {}],
+      useReducer: (_r: unknown, init: unknown) => [init, () => {}],
+      useRef: (init: unknown) => ({ current: init }),
+      useEffect: () => {},
+      useLayoutEffect: () => {},
+      useMemo: (fn: () => unknown) => fn(),
+      useCallback: (fn: unknown) => fn,
+      useContext: (ctx: { _currentValue?: unknown }) => ctx._currentValue,
+      useSyncExternalStore: (_sub: unknown, getSnap: () => unknown) => getSnap(),
+    };
+    try {
+      return Comp(props);
+    } finally {
+      hookInternals.H = prev;
+    }
+  }
+  function findAll(
+    node: React.ReactNode,
+    pred: (el: React.ReactElement<Record<string, unknown>>) => boolean,
+    out: React.ReactElement<Record<string, unknown>>[] = [],
+  ): React.ReactElement<Record<string, unknown>>[] {
+    if (!node || typeof node !== 'object') return out;
+    if (Array.isArray(node)) {
+      for (const child of node) findAll(child, pred, out);
+      return out;
+    }
+    const el = node as React.ReactElement<Record<string, unknown>>;
+    if (pred(el)) out.push(el);
+    if (el.props && 'children' in el.props) findAll(el.props.children as React.ReactNode, pred, out);
+    return out;
+  }
+
+  const FRI = '2026-11-27';
+  const repA = mkRepeat({
+    id: 'repeat-00000000-0000-4000-8000-000000000201',
+    title: '물 마시기',
+    rule: { freq: 'weekdays' },
+    stopped_on: FRI,
+    ends: { kind: 'until', date: '2026-11-26' },
+    goal: { target: 3, unit: '회' },
+  });
+  const repB = mkRepeat({
+    id: 'repeat-00000000-0000-4000-8000-000000000202',
+    prev_repeat_id: repA.id,
+    title: '물 마시기',
+    rule: { freq: 'weekdays' },
+    start_date: FRI,
+    stopped_on: null,
+    goal: { target: 3, unit: '회' },
+  });
+
+  // 1. Slow device clock: B was saved later on the server (seq 861 > 852, 3/3 done),
+  //    even though its client at_ms (10:56) is earlier than A's (10:57).
+  const occA = mkOcc(repA, {
+    day: FRI, amount: 2, percent: 66, status: 'open', seq: 852,
+    at_ms: Date.parse(FRI + 'T01:57:00Z'), updated_at: FRI + 'T01:57:00Z',
+  });
+  const occB = mkOcc(repB, {
+    day: FRI, amount: 3, percent: 100, status: 'done', done_on: FRI, seq: 861,
+    at_ms: Date.parse(FRI + 'T01:56:00Z'), updated_at: FRI + 'T02:06:00Z',
+  });
+  const committed: unknown[][] = [];
+  const slowStore = {
+    ...makeStore([repA, repB], [occA, occB]),
+    commitOps: async (ops: readonly unknown[]) => { committed.push([...ops]); },
+  } as unknown as TuStore;
+
+  // (a) 오늘 줄: projection & RepeatRowV4 pick B (3/3 done), even if RepeatRowV4 receives A!
+  const todayRows = projectRepeats([repA, repB], [occA, occB], FRI, FRI, FRI);
+  assert.equal(todayRows.length, 1);
+  assert.equal(todayRows[0].repeat.id, repB.id);
+  assert.equal(todayRows[0].occurrence?.seq, 861);
+  assert.equal(todayRows[0].status, 'done');
+
+  const rowHtml = renderToStaticMarkup(React.createElement(RepeatRowV4, {
+    store: slowStore, repeat: repA, day: FRI, occurrence: occA, today: FRI,
+  }));
+  assert.ok(rowHtml.includes('3/3회'), 'RepeatRowV4 uses shared selector and shows B (3/3회)');
+  assert.ok(rowHtml.includes(`data-tu-repeat="${repB.id}"`));
+
+  // (b) 자세히(TaskDetail): shows B (3/3회 · 끝냄) and writes to B (seq 861).
+  const detailHtml = renderToStaticMarkup(React.createElement(TaskDetail, {
+    kind: 'repeat', store: slowStore, repeatId: repA.id, day: FRI, today: FRI, close: () => {},
+  }));
+  assert.ok(detailHtml.includes('3/3회'), 'TaskDetail shows B (3/3회)');
+  assert.ok(detailHtml.includes('끝냄 취소'), 'TaskDetail reflects B done status');
+
+  // (c) 기록 창(OccurrenceRecordSheet & OccurrenceRecord): resolves to B (3/3회) even if passed A,
+  //     and saving +1 writes occ.put to B with B's observed seq (861).
+  const sheetTree = renderTree(OccurrenceRecordSheet, {
+    store: slowStore, repeat: repA, day: FRI, occurrence: occA, unit: 'day', today: FRI, close: () => {},
+    progressNotesWrite: false,
+  });
+  const recordSheetEl = findAll(sheetTree, el => typeof el.type === 'function' && 'onSave' in el.props && 'view' in el.props)[0];
+  assert.ok(recordSheetEl, 'OccurrenceRecordSheet renders RecordSheet');
+  assert.equal((recordSheetEl.props.view as { amount: number; done: boolean }).amount, 3, 'record sheet opens at B amount 3');
+  assert.equal((recordSheetEl.props.view as { amount: number; done: boolean }).done, true);
+  await (recordSheetEl.props.onSave as (res: { amount: number; done: boolean }) => Promise<void>)({ amount: 4, done: true });
+  assert.equal(committed.length, 1);
+  const sentOp = committed[0][0] as { kind: string; id: string; base: number; add?: number };
+  assert.equal(sentOp.kind, 'occ.put');
+  assert.equal(sentOp.id, repB.id, 'record sheet writes to B (higher seq), never A');
+  assert.equal(sentOp.base, 861);
+  assert.equal(sentOp.add, 1);
+  assert.equal(isTuOp(sentOp as never), true);
+
+  // OccurrenceRecord chip +1 also targets B (even when passed repA/occA).
+  const chipTree = renderTree(OccurrenceRecord, {
+    part: 'chip', store: slowStore, repeat: repA, day: FRI, occurrence: occA, unit: 'day', today: FRI,
+  });
+  const chipEl = findAll(chipTree, el => typeof el.type === 'function' && 'onPlus' in el.props)[0];
+  assert.ok(chipEl);
+  assert.equal((chipEl.props.view as { amount: number }).amount, 3, 'OccurrenceRecord chip reads B');
+  (chipEl.props.onPlus as () => void)();
+  assert.equal(committed.length, 2);
+  const chipOp = committed[1][0] as { kind: string; id: string; base: number; add?: number };
+  assert.equal(chipOp.id, repB.id, 'OccurrenceRecord +1 writes to B');
+  assert.equal(chipOp.base, 861);
+
+  // 2. Local unsent occurrence (seq: 0) takes priority over any server-confirmed occurrence
+  //    across today row, detail, and record sheet — verified on a real store BEFORE flush().
+  let serverNow = Date.parse(FRI + 'T02:06:00Z');
+  const owner = 'repeat-split-r2-local-unsent';
+  const backend = new TuMemoryBackend([owner], () => serverNow);
+  const storage = new Map<string, string>();
+  const store = await createTuStore({
+    owner,
+    database: memoryDatabase({ durable: true }),
+    autoSync: false,
+    tabs: {},
+    now: () => serverNow - 10 * 60_000, // local device clock is 10 minutes slow!
+    open: { exists: true, state: 'moved', epoch: 1, seq: 0, purgeFloor: 0, settings: {}, schemaVersion: 1 },
+    storage: {
+      getItem: k => storage.get(k) ?? null,
+      setItem: (k, v) => { storage.set(k, v); },
+      removeItem: k => { storage.delete(k); },
+    },
+    transport: async r => backend.handle(owner, r),
+    wait: async () => {},
+  });
+  try {
+    const idA = newRepeatId();
+    await store.commitOps([{
+      kind: 'repeat.put', id: idA, opId: newOpId(), at: serverNow - 10 * 60_000,
+      row: { title: '물 마시기', rule: { freq: 'weekdays' }, start_date: '2026-11-23', ends: { kind: 'none' }, goal: { target: 3, unit: '회' } },
+    }]);
+    await store.flush();
+    const liveA = store.getRepeats().find(r => r.id === idA)!;
+    // Record 2/3 on A, split A -> B, and record 2/3 on B (higher server seq) to set up diverged server state.
+    await store.commitOps([{ kind: 'occ.put', id: idA, opId: newOpId(), at: Date.parse(FRI + 'T01:57:00Z'), base: 0, day: FRI, value: {}, add: 2 }]);
+    await store.flush();
+    const splitOp = buildRepeatSplitOp(liveA, FRI, { ...getDraft(liveA), start_date: FRI, ends: remainingEnd(liveA, FRI) }, liveA.seq);
+    await store.commitOps([splitOp]);
+    await store.flush();
+    const idB = splitOp.newId;
+    await store.commitOps([{ kind: 'occ.put', id: idB, opId: newOpId(), at: Date.parse(FRI + 'T02:05:00Z'), base: 0, day: FRI, value: {}, add: 2 }]);
+    await store.flush();
+
+    const syncedB = store.getOccurrences().find(o => o.repeat_id === idB && o.day === FRI)!;
+    assert.ok(syncedB.seq > 0);
+
+    // Now write +1 locally to A WITHOUT flushing (local unsent -> seq === 0, slower local clock!).
+    const syncedA = store.getOccurrences().find(o => o.repeat_id === idA && o.day === FRI)!;
+    await store.commitOps([{
+      kind: 'occ.put', id: idA, opId: newOpId(), at: Date.parse(FRI + 'T01:50:00Z'), base: syncedA.seq, day: FRI, value: {}, add: 1,
+    }]);
+    const localUnsentA = store.getOccurrences().find(o => o.repeat_id === idA && o.day === FRI)!;
+    assert.equal(localUnsentA.seq, 0, 'unsent local occurrence has no server seq yet (seq === 0)');
+    assert.equal(localUnsentA.amount, 3);
+
+    // Before flush: today row, shared selector, detail, and record sheet ALL pick the local unsent occurrence A (3/3회)!
+    const unsentProjected = projectRepeats(store.getRepeats(), store.getOccurrences(), FRI, FRI, FRI);
+    assert.equal(unsentProjected.length, 1);
+    assert.equal(unsentProjected[0].repeat.id, idA, 'today projection prioritizes unsent local occurrence');
+    assert.equal(unsentProjected[0].occurrence?.amount, 3);
+
+    const liveB = store.getRepeats().find(r => r.id === idB)!;
+    assert.equal(resolveRepeatOccurrence(store.getRepeats(), store.getOccurrences(), liveB, FRI, FRI).repeat.id, idA);
+
+    const unsentDetailHtml = renderToStaticMarkup(React.createElement(TaskDetail, {
+      kind: 'repeat', store, repeatId: idB, day: FRI, today: FRI, close: () => {},
+    }));
+    assert.ok(unsentDetailHtml.includes('3/3회'), 'TaskDetail shows unsent local occurrence (3/3회)');
+
+    const unsentSheetTree = renderTree(OccurrenceRecordSheet, {
+      store, repeat: liveB, day: FRI, unit: 'day', today: FRI, close: () => {}, progressNotesWrite: false,
+    });
+    const unsentSheet = findAll(unsentSheetTree, el => typeof el.type === 'function' && 'onSave' in el.props && 'view' in el.props)[0];
+    assert.equal((unsentSheet.props.view as { amount: number }).amount, 3, 'record sheet shows unsent local occurrence (3/3회)');
+
+    // After flush: server assigns seq > syncedB.seq even though client at_ms was 10 min slow -> A STILL wins!
+    serverNow += 60_000;
+    await store.flush();
+    const confirmedA = store.getOccurrences().find(o => o.repeat_id === idA && o.day === FRI)!;
+    assert.ok(confirmedA.seq > syncedB.seq, 'server assigned higher seq to the newly flushed write');
+    assert.ok(confirmedA.at_ms < syncedB.at_ms, 'client at_ms remained earlier due to slow device clock');
+    const afterFlush = projectRepeats(store.getRepeats(), store.getOccurrences(), FRI, FRI, FRI);
+    assert.equal(afterFlush.length, 1);
+    assert.equal(afterFlush[0].repeat.id, idA, 'higher server seq keeps winning after flush despite slower at_ms');
+    assert.equal(afterFlush[0].occurrence?.amount, 3);
+    assert.equal(afterFlush[0].status, 'done');
+  } finally {
+    store.close();
+  }
+});

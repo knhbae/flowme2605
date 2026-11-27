@@ -11,9 +11,9 @@ import { slashDay } from '../../../../lib/flow/task-unit/compute/today-d4';
 import { clipTuText, TU_MEMO_LIMIT, TU_TITLE_LIMIT } from '../../../../lib/flow/task-unit/model/limits';
 import type { TuOccurrence, TuRepeat } from '../../../../lib/flow/task-unit/model/stage3';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
-import { detachOps, occurrenceOf } from '../../../../lib/flow/task-unit/repeat/commands';
+import { detachOps } from '../../../../lib/flow/task-unit/repeat/commands';
 import { intervalSchedule, ruleLabel } from '../../../../lib/flow/task-unit/repeat/engine';
-import { describeOccurrence } from '../../../../lib/flow/task-unit/repeat/projection';
+import { describeOccurrence, resolveRepeatOccurrence } from '../../../../lib/flow/task-unit/repeat/projection';
 import {
   activeSeriesFor, buildDeleteRepeatOp, buildOccurrenceEditOp, buildOccurrenceMenuItems,
   buildPromoteSplitOp, buildStopSeriesOp, DETACH_NOTICE, DETACH_SUB_LINK, DETACH_SUB_PREFIX,
@@ -67,12 +67,18 @@ export function RepeatRowV4({
   const repeats = useSyncExternalStore(store.subscribe, store.getRepeats, store.getRepeats);
   const occurrences = useSyncExternalStore(store.subscribe, store.getOccurrences, store.getOccurrences);
 
-  const liveRepeat = repeats.find(r => r.id === repeat.id) ?? repeat;
-  const occurrence = occProp ?? occurrences.find(o => o.repeat_id === liveRepeat.id && o.day === day && !o.deleted_at);
-  const series = activeSeriesFor(liveRepeat, repeats, occurrences, day);
+  const allOccurrences = occProp && !occurrences.some(o => o.repeat_id === occProp.repeat_id && o.day === occProp.day)
+    ? [...occurrences, occProp]
+    : occurrences;
+  const owned = resolveRepeatOccurrence(repeats, allOccurrences, repeat, day, today);
+  const liveRepeat = owned.repeat;
+  const occurrence = owned.occurrence;
+  const series = activeSeriesFor(liveRepeat, repeats, allOccurrences, day);
   const pastRule = isPastRule(series, day);
   const diff = occurrenceThisOnlyDiff(series, occurrence);
-  const view = projected ?? describeOccurrence(intervalSchedule(liveRepeat, occurrences), day, occurrence, today);
+  const view = projected && projected.repeat.id === liveRepeat.id && projected.occurrence === occurrence
+    ? projected
+    : describeOccurrence(intervalSchedule(liveRepeat, allOccurrences), day, occurrence, today);
   const effectiveMemo = occurrence ? occurrence.memo : liveRepeat.memo;
   const recordUnit = view.unit === 'week' || view.unit === 'month' ? view.unit : 'day';
   // Occurrence display and record writes always target the occurrence's owning repeat (`liveRepeat`),
@@ -173,7 +179,7 @@ export function RepeatRowV4({
       });
       return;
     }
-    const latestOcc = occurrenceOf(store, repeat.id, day);
+    const latestOcc = resolveRepeatOccurrence(store.getRepeats(), store.getOccurrences(), liveRepeat, day, today).occurrence;
     if (!latestSeries || !latestOcc) return;
     const op = buildPromoteSplitOp(latestSeries, day, latestOcc, {
       includeMemo: opts.includeMemo,
@@ -191,7 +197,7 @@ export function RepeatRowV4({
 
   function showOnceNotice(editedField: PromoteField, firstOpId: string, baseSeq: number, targetSeriesId: string) {
     const latestSeries = store.getRepeats().find(r => r.id === targetSeriesId) ?? series;
-    const latestOcc = occurrenceOf(store, repeat.id, day);
+    const latestOcc = resolveRepeatOccurrence(store.getRepeats(), store.getOccurrences(), liveRepeat, day, today).occurrence;
     const nextDiff = occurrenceThisOnlyDiff(latestSeries, latestOcc);
     const canPromote = !isPastRule(latestSeries, day) && nextDiff[editedField];
     snack({
@@ -223,7 +229,7 @@ export function RepeatRowV4({
     }
     if (cleaned === view.title) return;
     if (el && el.value !== cleaned) { el.value = cleaned; fitText(el); }
-    const op = buildOccurrenceEditOp(repeat, day, { title_snapshot: cleaned }, occurrence, occBase);
+    const op = buildOccurrenceEditOp(liveRepeat, day, { title_snapshot: cleaned }, occurrence, occBase);
     await store.commitOps([op]);
     showOnceNotice('title', op.opId, repBase, series.id);
   }
@@ -235,7 +241,7 @@ export function RepeatRowV4({
       if (!cleaned) setMemoOpen(false);
       return;
     }
-    const op = buildOccurrenceEditOp(repeat, day, { memo: cleaned }, occurrence, occBase);
+    const op = buildOccurrenceEditOp(liveRepeat, day, { memo: cleaned }, occurrence, occBase);
     await store.commitOps([op]);
     if (!cleaned) setMemoOpen(false);
     showOnceNotice('memo', op.opId, repBase, series.id);
@@ -255,7 +261,7 @@ export function RepeatRowV4({
     const occBase = titleChanged && titleEditingRef.current
       ? Math.min(titleBaseRef.current, timeBaseRef.current)
       : timeBaseRef.current;
-    const op = buildOccurrenceEditOp(repeat, day, patch, occurrence, occBase);
+    const op = buildOccurrenceEditOp(liveRepeat, day, patch, occurrence, occBase);
     const repBase = timeRepeatBaseRef.current;
     await store.commitOps([op]);
     setBoardPanel(null);
@@ -300,7 +306,7 @@ export function RepeatRowV4({
     if (key === 'skip') {
       const nextSkipped = view.status !== 'skipped';
       void runExclusive(async () => {
-        const op = buildOccurrenceEditOp(repeat, day, { status: nextSkipped ? 'skipped' : 'open', percent: 0 }, occurrence);
+        const op = buildOccurrenceEditOp(liveRepeat, day, { status: nextSkipped ? 'skipped' : 'open', percent: 0 }, occurrence);
         await store.commitOps([op]);
         setModal(null);
         snack({
@@ -355,7 +361,7 @@ export function RepeatRowV4({
     <button
       type="button"
       className={s.mark}
-      data-record-wait={goalRow ? 'o' + repeat.id + '/' + day : undefined}
+      data-record-wait={goalRow ? 'o' + liveRepeat.id + '/' + day : undefined}
       aria-label={view.status === 'done' ? '끝냄 취소' : '끝냄'}
       aria-pressed={view.status === 'done'}
       disabled={disabled}
@@ -363,7 +369,7 @@ export function RepeatRowV4({
         const nextDone = view.status !== 'done';
         void runExclusive(async () => {
           const op = buildOccurrenceEditOp(
-            repeat,
+            liveRepeat,
             day,
             {
               status: nextDone ? 'done' : 'open',
@@ -479,7 +485,7 @@ export function RepeatRowV4({
     >
       <div className={s.row + (editingLine ? ' ' + s.rowEditing : '') + (view.time ? ' ' + s.rowTimed : '')}>
         {goalRow
-          ? <Suspense fallback={mark}><OccurrenceRecord part="ring" store={store} repeat={liveRepeat} day={day} occurrence={occurrence} unit={recordUnit} disabled={disabled} /></Suspense>
+          ? <Suspense fallback={mark}><OccurrenceRecord part="ring" store={store} repeat={liveRepeat} day={day} occurrence={occurrence} unit={recordUnit} today={today} disabled={disabled} /></Suspense>
           : mark}
         <div className={s.titleCol + (view.time ? ' ' + s.titleColTimed : '')} data-v4-title-col="">
           {view.time && (
@@ -629,7 +635,7 @@ export function RepeatRowV4({
                     const done = e.currentTarget.checked;
                     void runExclusive(async () => {
                       const op = buildOccurrenceEditOp(
-                        repeat,
+                        liveRepeat,
                         day,
                         { item: { id: item.id, done }, ...(done ? { done_on: localToday() } : {}) },
                         occurrence,
@@ -850,7 +856,7 @@ export function RepeatRowV4({
                 const percent = Number(progressValue);
                 void runExclusive(async () => {
                   const op = buildOccurrenceEditOp(
-                    repeat,
+                    liveRepeat,
                     day,
                     { percent, status: percent === 100 ? 'done' : 'open', done_on: percent === 100 ? localToday() : null },
                     occurrence,

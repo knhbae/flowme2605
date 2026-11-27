@@ -37,7 +37,7 @@ import {
   buildStopSeriesOp, detailApplyNote, isPastRule, isStalePromoteRepeat, PROMOTE_APPLIED_NOTICE,
   PROMOTE_CONFLICT_ACTION, PROMOTE_CONFLICT_NOTICE, watchPromoteSplit,
 } from '../../../../lib/flow/task-unit/repeat/edit-model';
-import { describeOccurrence, repeatHistory } from '../../../../lib/flow/task-unit/repeat/projection';
+import { describeOccurrence, resolveRepeatOccurrence } from '../../../../lib/flow/task-unit/repeat/projection';
 import { useOptionalTaskActions } from '../actions/TaskActions';
 import { DateSheet, dayLabel, whenLabel } from '../line/DateSheet';
 import { MemoBox } from '../line/MemoBox';
@@ -299,11 +299,10 @@ export function TaskDetail(props: TaskDetailProps) {
   const pastRule = series ? isPastRule(series, effectiveDay) : true;
   const occResolution = useMemo(() => {
     if (!series) return null;
-    const hist = repeatHistory(repeats, occurrences, today);
-    const owned = hist.owner(series, effectiveDay);
+    const owned = resolveRepeatOccurrence(repeats, occurrences, series, effectiveDay, today);
     const occOwner = owned.repeat;
     const occurrence = owned.occurrence;
-    const view = describeOccurrence(hist.schedule(occOwner), effectiveDay, occurrence, today);
+    const view = describeOccurrence(intervalSchedule(occOwner, occurrences), effectiveDay, occurrence, today);
     const unit: OccUnit = view.unit === 'week' || view.unit === 'month' ? view.unit : 'day';
     return { occOwner, occurrence, view, unit };
   }, [series, repeats, occurrences, effectiveDay, today]);
