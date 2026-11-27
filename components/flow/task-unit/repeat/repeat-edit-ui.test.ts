@@ -880,3 +880,400 @@ test('r2: 기기 시계가 느릴 때(at_ms는 이르지만 seq가 더 큼)와 �
     store.close();
   }
 });
+
+test('r3: 열린 기록 창은 열 때 고른 (repeat id, day, seq)에 고정되고, 선택이 바뀌어도 고정 회차에 저장하며, 고정 회차 seq 변경 시 기존 충돌 처리를 탄다', async () => {
+  const { newBatchId, newCmdId, newDeviceId, newOpId, newRepeatId } = req('../../../../lib/flow/task-unit/model/ids') as typeof import('../../../../lib/flow/task-unit/model/ids');
+  const { isTuApplyResult, isTuOp } = req('../../../../lib/flow/task-unit/model/wire') as typeof import('../../../../lib/flow/task-unit/model/wire');
+  const { getDraft, remainingEnd } = req('../../../../lib/flow/task-unit/repeat/commands') as typeof import('../../../../lib/flow/task-unit/repeat/commands');
+  const { buildRepeatSplitOp } = req('../../../../lib/flow/task-unit/repeat/edit-model') as typeof import('../../../../lib/flow/task-unit/repeat/edit-model');
+  const { resolveRepeatOccurrence } = req('../../../../lib/flow/task-unit/repeat/projection') as typeof import('../../../../lib/flow/task-unit/repeat/projection');
+  const { TuMemoryBackend } = req('../../../../lib/flow/task-unit/server/memory-backend') as typeof import('../../../../lib/flow/task-unit/server/memory-backend');
+  const { createTuStore } = req('../../../../lib/flow/task-unit/store/create-store') as typeof import('../../../../lib/flow/task-unit/store/create-store');
+  const { memoryDatabase } = req('../../../../lib/flow/task-unit/store/idb') as typeof import('../../../../lib/flow/task-unit/store/idb');
+  const { TaskDetail } = req('../today/TaskDetail') as typeof import('../today/TaskDetail');
+  const { decideRecordSheetSave } = req('../today/record/record-model') as typeof import('../today/record/record-model');
+  const { OccurrenceRecord, OccurrenceRecordSheet } = req('../today/record/RecordSlots') as typeof import('../today/record/RecordSlots');
+
+  const hookInternals = (React as unknown as {
+    __CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE?: { H: unknown };
+  }).__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE!;
+
+  // Stateful hook harness so useState / useRef persist across re-renders (simulating a mounted component).
+  function createHarness<P extends object>(Comp: (props: P) => React.ReactNode) {
+    const states: unknown[] = [];
+    const refs: { current: unknown }[] = [];
+    const memos: { deps: unknown[] | undefined; value: unknown }[] = [];
+    const sameDeps = (a?: unknown[], b?: unknown[]) =>
+      Boolean(a && b && a.length === b.length && a.every((v, i) => Object.is(v, b[i])));
+    return {
+      render(props: P): React.ReactNode {
+        let sIdx = 0, rIdx = 0, mIdx = 0;
+        const prev = hookInternals.H;
+        hookInternals.H = {
+          useState: (init: unknown) => {
+            const i = sIdx++;
+            if (!(i in states)) states[i] = typeof init === 'function' ? (init as () => unknown)() : init;
+            const set = (next: unknown) => {
+              states[i] = typeof next === 'function' ? (next as (cur: unknown) => unknown)(states[i]) : next;
+            };
+            return [states[i], set];
+          },
+          useReducer: (reducer: (s: unknown, a: unknown) => unknown, init: unknown) => {
+            const i = sIdx++;
+            if (!(i in states)) states[i] = init;
+            const dispatch = (action: unknown) => { states[i] = reducer(states[i], action); };
+            return [states[i], dispatch];
+          },
+          useRef: (init: unknown) => {
+            const i = rIdx++;
+            if (!(i in refs)) refs[i] = { current: init };
+            return refs[i];
+          },
+          useEffect: () => {},
+          useLayoutEffect: () => {},
+          useMemo: (fn: () => unknown, deps?: unknown[]) => {
+            const i = mIdx++;
+            if (i in memos && sameDeps(memos[i].deps, deps)) return memos[i].value;
+            const value = fn();
+            memos[i] = { deps, value };
+            return value;
+          },
+          useCallback: (fn: unknown) => fn,
+          useContext: (ctx: { _currentValue?: unknown }) => ctx._currentValue,
+          useSyncExternalStore: (_sub: unknown, getSnap: () => unknown) => getSnap(),
+        };
+        try {
+          return Comp(props);
+        } finally {
+          hookInternals.H = prev;
+        }
+      },
+    };
+  }
+  function findAll(
+    node: React.ReactNode,
+    pred: (el: React.ReactElement<Record<string, unknown>>) => boolean,
+    out: React.ReactElement<Record<string, unknown>>[] = [],
+  ): React.ReactElement<Record<string, unknown>>[] {
+    if (!node || typeof node !== 'object') return out;
+    if (Array.isArray(node)) {
+      for (const child of node) findAll(child, pred, out);
+      return out;
+    }
+    const el = node as React.ReactElement<Record<string, unknown>>;
+    if (pred(el)) out.push(el);
+    if (el.props && 'children' in el.props) findAll(el.props.children as React.ReactNode, pred, out);
+    return out;
+  }
+
+  const FRI = '2026-11-27';
+  const repA = mkRepeat({
+    id: 'repeat-00000000-0000-4000-8000-000000000301',
+    title: '물 마시기',
+    rule: { freq: 'weekdays' },
+    stopped_on: FRI,
+    ends: { kind: 'until', date: '2026-11-26' },
+    goal: { target: 3, unit: '회' },
+  });
+  const repB = mkRepeat({
+    id: 'repeat-00000000-0000-4000-8000-000000000302',
+    prev_repeat_id: repA.id,
+    title: '물 마시기',
+    rule: { freq: 'weekdays' },
+    start_date: FRI,
+    stopped_on: null,
+    goal: { target: 3, unit: '회' },
+  });
+
+  // 1. OccurrenceRecordSheet: open on B (seq 860 > A seq 852), then delayed A timer sync flips selector B -> A.
+  //    Saving +1 still sends occ.put targeting B with pinned base 860 (never A).
+  let currentOccs: TuOccurrence[] = [
+    mkOcc(repA, { day: FRI, amount: 2, percent: 66, status: 'open', seq: 852, updated_at: FRI + 'T01:57:00Z' }),
+    mkOcc(repB, { day: FRI, amount: 2, percent: 66, status: 'open', seq: 860, updated_at: FRI + 'T02:06:00Z' }),
+  ];
+  const committed: unknown[][] = [];
+  const liveStore = {
+    ...makeStore([repA, repB], currentOccs),
+    getOccurrences: () => currentOccs,
+    commitOps: async (ops: readonly unknown[]) => { committed.push([...ops]); },
+  } as unknown as TuStore;
+
+  const sheetAtoB = createHarness(OccurrenceRecordSheet);
+  const openTree1 = sheetAtoB.render({
+    store: liveStore, repeat: repB, day: FRI, occurrence: currentOccs[1], unit: 'day', today: FRI, close: () => {},
+    progressNotesWrite: false,
+  });
+  const openSheet1 = findAll(openTree1, el => typeof el.type === 'function' && 'onSave' in el.props && 'view' in el.props)[0];
+  assert.ok(openSheet1);
+  assert.equal((openSheet1.props.view as { amount: number }).amount, 2);
+
+  // Sync arrives: another device's delayed timer start on A raises A.seq to 870 -> selector flips B -> A!
+  currentOccs = [
+    mkOcc(repA, {
+      day: FRI, amount: 2, percent: 66, status: 'open', seq: 870,
+      started_at: FRI + 'T02:10:00Z', updated_at: FRI + 'T02:10:00Z',
+    }),
+    currentOccs[1],
+  ];
+  assert.equal(resolveRepeatOccurrence([repA, repB], currentOccs, repB, FRI, FRI).repeat.id, repA.id);
+
+  // Even if caller passes the newly selected A/occA while sheet stays open, it remains pinned to B (seq 860).
+  const rerendered1 = sheetAtoB.render({
+    store: liveStore, repeat: repA, day: FRI, occurrence: currentOccs[0], unit: 'day', today: FRI, close: () => {},
+    progressNotesWrite: false,
+  });
+  const sheetAfterFlip = findAll(rerendered1, el => typeof el.type === 'function' && 'onSave' in el.props && 'view' in el.props)[0];
+  assert.equal((sheetAfterFlip.props.view as { timerStartedAt?: number | null }).timerStartedAt, null, 'sheet stays on B (no timer from A)');
+  await (sheetAfterFlip.props.onSave as (res: { amount: number; done: boolean }) => Promise<void>)({ amount: 3, done: true });
+  assert.equal(committed.length, 1);
+  const opB = committed[0][0] as { kind: string; id: string; day: string; base: number; value: { amount?: number; status?: string } };
+  assert.equal(opB.kind, 'occ.put');
+  assert.equal(opB.id, repB.id, 'save op targets pinned repeat B despite selector flipping to A');
+  assert.equal(opB.day, FRI);
+  assert.equal(opB.base, 860, 'save op keeps pinned base seq 860 (not A seq 870)');
+  assert.equal(opB.value.amount, 3);
+  assert.equal(opB.value.status, 'done');
+  assert.equal(isTuOp(opB as never), true);
+
+  // Reverse direction (A -> B): closing and reopening now pins A (seq 870); then B syncs (seq 880) -> save still targets A!
+  const reopened = createHarness(OccurrenceRecordSheet);
+  reopened.render({
+    store: liveStore, repeat: repB, day: FRI, occurrence: currentOccs[1], unit: 'day', today: FRI, close: () => {},
+    progressNotesWrite: false,
+  });
+  currentOccs = [
+    currentOccs[0],
+    mkOcc(repB, { day: FRI, amount: 2, percent: 66, status: 'open', seq: 880, updated_at: FRI + 'T02:15:00Z' }),
+  ];
+  assert.equal(resolveRepeatOccurrence([repA, repB], currentOccs, repA, FRI, FRI).repeat.id, repB.id);
+  const rerendered2 = reopened.render({
+    store: liveStore, repeat: repB, day: FRI, occurrence: currentOccs[1], unit: 'day', today: FRI, close: () => {},
+    progressNotesWrite: false,
+  });
+  const sheetPinnedA = findAll(rerendered2, el => typeof el.type === 'function' && 'onSave' in el.props && 'view' in el.props)[0];
+  await (sheetPinnedA.props.onSave as (res: { amount: number; done: boolean }) => Promise<void>)({ amount: 3, done: true });
+  assert.equal(committed.length, 2);
+  const opA = committed[1][0] as { kind: string; id: string; day: string; base: number };
+  assert.equal(opA.id, repA.id, 'reopened sheet pinned A and still writes to A after selector flips A -> B');
+  assert.equal(opA.day, FRI);
+  assert.equal(opA.base, 870);
+
+  // 2. OccurrenceRecord (today row ring): open pins A -> sync flips A -> B -> save still targets A;
+  //    closing and reopening pins B -> save targets B.
+  currentOccs = [
+    mkOcc(repA, { day: FRI, amount: 2, percent: 66, status: 'open', seq: 890, updated_at: FRI + 'T02:20:00Z' }),
+    mkOcc(repB, { day: FRI, amount: 2, percent: 66, status: 'open', seq: 880, updated_at: FRI + 'T02:15:00Z' }),
+  ];
+  const occRecordH = createHarness(OccurrenceRecord);
+  const ringClosed = occRecordH.render({
+    part: 'ring', store: liveStore, repeat: repA, day: FRI, occurrence: currentOccs[0], unit: 'day', today: FRI, progressNotesWrite: false,
+  });
+  const ringBtn = findAll(ringClosed, el => typeof el.type === 'function' && 'onTap' in el.props)[0];
+  (ringBtn.props.onTap as () => void)(); // opens sheet -> pins A (seq 890)
+  // Sync flips selector A -> B (seq 900)
+  currentOccs = [
+    currentOccs[0],
+    mkOcc(repB, { day: FRI, amount: 2, percent: 66, status: 'open', seq: 900, updated_at: FRI + 'T02:25:00Z' }),
+  ];
+  const ringOpen = occRecordH.render({
+    part: 'ring', store: liveStore, repeat: repB, day: FRI, occurrence: currentOccs[1], unit: 'day', today: FRI, progressNotesWrite: false,
+  });
+  const rowSheet = findAll(ringOpen, el => typeof el.type === 'function' && 'onSave' in el.props && 'view' in el.props)[0];
+  assert.ok(rowSheet, 'OccurrenceRecord keeps open sheet rendered');
+  await (rowSheet.props.onSave as (res: { amount: number; done: boolean }) => Promise<void>)({ amount: 3, done: true });
+  assert.equal(committed.length, 3);
+  const rowOpA = committed[2][0] as { id: string; day: string; base: number };
+  assert.equal(rowOpA.id, repA.id, 'OccurrenceRecord open sheet saves to pinned A despite flip to B');
+  assert.equal(rowOpA.base, 890);
+
+  // Sheet closed after save; reopening now pins B (seq 900).
+  const ringReclosed = occRecordH.render({
+    part: 'ring', store: liveStore, repeat: repB, day: FRI, occurrence: currentOccs[1], unit: 'day', today: FRI, progressNotesWrite: false,
+  });
+  assert.equal(findAll(ringReclosed, el => typeof el.type === 'function' && 'onSave' in el.props).length, 0);
+  const ringBtn2 = findAll(ringReclosed, el => typeof el.type === 'function' && 'onTap' in el.props)[0];
+  (ringBtn2.props.onTap as () => void)();
+  const ringReopened = occRecordH.render({
+    part: 'ring', store: liveStore, repeat: repB, day: FRI, occurrence: currentOccs[1], unit: 'day', today: FRI, progressNotesWrite: false,
+  });
+  const rowSheet2 = findAll(ringReopened, el => typeof el.type === 'function' && 'onSave' in el.props && 'view' in el.props)[0];
+  await (rowSheet2.props.onSave as (res: { amount: number; done: boolean }) => Promise<void>)({ amount: 3, done: true });
+  assert.equal(committed.length, 4);
+  const rowOpB = committed[3][0] as { id: string; day: string; base: number };
+  assert.equal(rowOpB.id, repB.id, 'reopened sheet pins newly selected B');
+  assert.equal(rowOpB.base, 900);
+
+  // 3. TaskDetail (자세히): clicking 기록 바꾸기 pins B -> sync flips selector B -> A -> TaskDetail still passes B to
+  //    OccurrenceRecordSheet; closing and reopening passes newly selected A.
+  currentOccs = [
+    mkOcc(repA, { day: FRI, amount: 2, percent: 66, status: 'open', seq: 852, updated_at: FRI + 'T01:57:00Z' }),
+    mkOcc(repB, { day: FRI, amount: 2, percent: 66, status: 'open', seq: 860, updated_at: FRI + 'T02:06:00Z' }),
+  ];
+  const detailH = createHarness(TaskDetail);
+  const detailInitial = detailH.render({
+    kind: 'repeat', store: liveStore, repeatId: repB.id, day: FRI, today: FRI, close: () => {}, progressNotesWrite: false,
+  });
+  const openDetailRecordBtn = findAll(detailInitial, el => el.type === 'button' && 'data-record-open' in el.props)[0];
+  assert.ok(openDetailRecordBtn);
+  (openDetailRecordBtn.props.onClick as () => void)();
+
+  // Sync flips selector B -> A (delayed A timer start, seq 870) while detail's record sheet is open.
+  currentOccs = [
+    mkOcc(repA, { day: FRI, amount: 2, percent: 66, status: 'open', seq: 870, started_at: FRI + 'T02:10:00Z', updated_at: FRI + 'T02:10:00Z' }),
+    currentOccs[1],
+  ];
+  const detailAfterFlip = detailH.render({
+    kind: 'repeat', store: liveStore, repeatId: repB.id, day: FRI, today: FRI, close: () => {}, progressNotesWrite: false,
+  });
+  const detailSheetEl = findAll(detailAfterFlip, el => el.type === OccurrenceRecordSheet)[0];
+  assert.ok(detailSheetEl, 'TaskDetail keeps OccurrenceRecordSheet mounted');
+  assert.equal((detailSheetEl.props.repeat as TuRepeat).id, repB.id, 'TaskDetail keeps pinned repeat B on open sheet');
+  assert.equal((detailSheetEl.props.occurrence as TuOccurrence | undefined)?.seq, 860);
+  assert.equal(detailSheetEl.props.lockTarget, true);
+
+  // Closing and reopening in TaskDetail now pins A (seq 870).
+  (detailSheetEl.props.close as () => void)();
+  const detailClosed = detailH.render({
+    kind: 'repeat', store: liveStore, repeatId: repB.id, day: FRI, today: FRI, close: () => {}, progressNotesWrite: false,
+  });
+  const openDetailRecordBtn2 = findAll(detailClosed, el => el.type === 'button' && 'data-record-open' in el.props)[0];
+  (openDetailRecordBtn2.props.onClick as () => void)();
+  const detailReopened = detailH.render({
+    kind: 'repeat', store: liveStore, repeatId: repB.id, day: FRI, today: FRI, close: () => {}, progressNotesWrite: false,
+  });
+  const detailSheetEl2 = findAll(detailReopened, el => el.type === OccurrenceRecordSheet)[0];
+  assert.equal((detailSheetEl2.props.repeat as TuRepeat).id, repA.id, 'after close & reopen, TaskDetail pins newly selected A');
+  assert.equal((detailSheetEl2.props.occurrence as TuOccurrence | undefined)?.seq, 870);
+
+  // 4a. Pinned occurrence itself changes on another device (pct mode): triggers existing stale/ask-overwrite notice without overwriting.
+  const pctA = mkRepeat({ ...repA, id: 'repeat-00000000-0000-4000-8000-000000000311', goal: { target: 100, unit: '%' } });
+  const pctB = mkRepeat({ ...repB, id: 'repeat-00000000-0000-4000-8000-000000000312', prev_repeat_id: pctA.id, goal: { target: 100, unit: '%' } });
+  let pctOccs: TuOccurrence[] = [
+    mkOcc(pctA, { day: FRI, percent: 40, amount: null, status: 'open', seq: 910, updated_at: FRI + 'T02:00:00Z' }),
+    mkOcc(pctB, { day: FRI, percent: 30, amount: null, status: 'open', seq: 905, updated_at: FRI + 'T01:55:00Z' }),
+  ];
+  const pctStore = {
+    ...makeStore([pctA, pctB], pctOccs),
+    getOccurrences: () => pctOccs,
+    commitOps: async () => {},
+  } as unknown as TuStore;
+  const pctH = createHarness(OccurrenceRecordSheet);
+  const pctOpen = pctH.render({
+    store: pctStore, repeat: pctA, day: FRI, occurrence: pctOccs[0], unit: 'day', today: FRI, close: () => {}, progressNotesWrite: false,
+  });
+  const pctSheet0 = findAll(pctOpen, el => typeof el.type === 'function' && 'stale' in el.props)[0];
+  assert.equal(pctSheet0.props.stale, null);
+  // Another device updates pinned pctA itself (seq 910 -> 920, percent 40 -> 70).
+  pctOccs = [
+    mkOcc(pctA, { day: FRI, percent: 70, amount: null, status: 'open', seq: 920, updated_at: FRI + 'T02:05:00Z' }),
+    pctOccs[1],
+  ];
+  const pctAfterSync = pctH.render({
+    store: pctStore, repeat: pctA, day: FRI, occurrence: pctOccs[0], unit: 'day', today: FRI, close: () => {}, progressNotesWrite: false,
+  });
+  const pctSheet1 = findAll(pctAfterSync, el => typeof el.type === 'function' && 'stale' in el.props)[0];
+  assert.equal(pctSheet1.props.stale, 70, 'pinned occurrence change surfaces existing stale value (70%)');
+  const decision = decideRecordSheetSave({
+    view: pctSheet1.props.view as Parameters<typeof decideRecordSheetSave>[0]['view'],
+    openedAmount: 40,
+    draft: 50,
+    part: false,
+    sure: false,
+    newer: true,
+    stale: 70,
+    writeNotes: false,
+    noteText: '',
+  });
+  assert.deepEqual(decision, { action: 'ask-overwrite', part: false }, 'existing ask-overwrite conflict flow prevents blind overwrite');
+
+  // 4b. Pinned occurrence seq changes on server (goal mode, real TuMemoryBackend + createTuStore):
+  //     pinned base triggers existing server conflict handling (kept-other + syncNotice, no overwrite).
+  let now = Date.now();
+  const owner = 'repeat-split-r3-conflict';
+  const backend = new TuMemoryBackend([owner], () => now);
+  const peer = newDeviceId();
+  const storage = new Map<string, string>();
+  const store = await createTuStore({
+    owner,
+    database: memoryDatabase({ durable: true }),
+    autoSync: false,
+    tabs: {},
+    now: () => now,
+    open: { exists: true, state: 'moved', epoch: 1, seq: 0, purgeFloor: 0, settings: {}, schemaVersion: 1 },
+    storage: {
+      getItem: k => storage.get(k) ?? null,
+      setItem: (k, v) => { storage.set(k, v); },
+      removeItem: k => { storage.delete(k); },
+    },
+    transport: async r => backend.handle(owner, r),
+    wait: async () => {},
+  });
+  try {
+    const idA = newRepeatId();
+    await store.commitOps([{
+      kind: 'repeat.put', id: idA, opId: newOpId(), at: now,
+      row: { title: '스트레칭', rule: { freq: 'weekdays' }, start_date: '2026-11-23', ends: { kind: 'none' }, goal: { target: 3, unit: '회' } },
+    }]);
+    await store.flush();
+    const liveA = store.getRepeats().find(r => r.id === idA)!;
+    await store.commitOps([{ kind: 'occ.put', id: idA, opId: newOpId(), at: now, base: 0, day: FRI, value: {}, add: 2 }]);
+    await store.flush();
+    const splitOp = buildRepeatSplitOp(liveA, FRI, { ...getDraft(liveA), start_date: FRI, ends: remainingEnd(liveA, FRI) }, liveA.seq);
+    await store.commitOps([splitOp]);
+    await store.flush();
+    const idB = splitOp.newId;
+    await store.commitOps([{ kind: 'occ.put', id: idB, opId: newOpId(), at: now, base: 0, day: FRI, value: {}, add: 2 }]);
+    await store.flush();
+
+    const liveB = store.getRepeats().find(r => r.id === idB)!;
+    const occB1 = store.getOccurrences().find(o => o.repeat_id === idB && o.day === FRI)!;
+    assert.ok(occB1.seq > 0);
+
+    // Open record sheet -> pins B with base = occB1.seq.
+    const conflictH = createHarness(OccurrenceRecordSheet);
+    const conflictTree = conflictH.render({
+      store, repeat: liveB, day: FRI, occurrence: occB1, unit: 'day', today: FRI, close: () => {}, progressNotesWrite: false,
+    });
+    const conflictSheet = findAll(conflictTree, el => typeof el.type === 'function' && 'onSave' in el.props && 'view' in el.props)[0];
+
+    // User saves 3/3 (ending save) from the open sheet pinned to old base occB1.seq (queued locally before sync).
+    await (conflictSheet.props.onSave as (res: { amount: number; done: boolean }) => Promise<void>)({ amount: 3, done: true });
+
+    // Before sync, another device updates B itself on the server (higher seq & later timestamp: 1/3 여기까지).
+    now = Date.now() + 60_000;
+    const peerRes = backend.handle(owner, {
+      kind: 'apply',
+      batch: {
+        schema: 'flowme-tu-batch/1',
+        epoch: 1,
+        cursor: 0,
+        batchId: newBatchId(),
+        deviceId: peer,
+        commands: [{
+          cmdId: newCmdId(),
+          ops: [{
+            kind: 'occ.put',
+            id: idB,
+            opId: newOpId(),
+            at: now,
+            base: occB1.seq,
+            day: FRI,
+            value: { amount: 1, status: 'done', done_on: FRI, done_kind: 'partial', percent: 33 },
+          }],
+        }],
+      },
+    });
+    assert.ok(isTuApplyResult(peerRes) && peerRes.ok && peerRes.value.results[0].result === 'applied');
+
+    await store.flush();
+
+    // Server kept peer's newer change (not overwritten) and surfaced existing kept-other sync notice!
+    const finalB = store.getOccurrences().find(o => o.repeat_id === idB && o.day === FRI)!;
+    assert.equal(finalB.amount, 1, 'server kept peer value (1/3) instead of overwriting with stale save');
+    assert.equal(finalB.done_kind, 'partial');
+    assert.equal(store.getSyncNotice()?.kind, 'kept-other', 'existing other-device conflict notice is raised');
+    assert.equal(store.getSyncNotice()?.taskId, idB);
+  } finally {
+    store.close();
+  }
+});

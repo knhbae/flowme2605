@@ -23,7 +23,7 @@ import { newOpId, newTaskId } from '../../../../lib/flow/task-unit/model/ids';
 import { clipTuText, TU_MEMO_LIMIT, TU_TITLE_LIMIT } from '../../../../lib/flow/task-unit/model/limits';
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import { compareOrder } from '../../../../lib/flow/task-unit/model/sort-key';
-import type { TuRepeat, TuRepeatDraft, TuRepeatEnd, TuRepeatRule } from '../../../../lib/flow/task-unit/model/stage3';
+import type { TuOccurrence, TuRepeat, TuRepeatDraft, TuRepeatEnd, TuRepeatRule } from '../../../../lib/flow/task-unit/model/stage3';
 import type { TuJournalEntry, TuPlace, TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuTask } from '../../../../lib/flow/task-unit/model/types';
 import {
@@ -334,6 +334,16 @@ export function TaskDetail(props: TaskDetailProps) {
   const [repeatDraft, setRepeatDraft] = useState<TuRepeatDraft | null>(null);
   const [editingExtra, setEditingExtra] = useState<string | null>(null);
   const [recordSheetOpen, setRecordSheetOpen] = useState(false);
+  const [pinnedRepeatRecord, setPinnedRepeatRecord] = useState<{
+    repeat: TuRepeat;
+    day: string;
+    occurrence: TuOccurrence | undefined;
+    unit: OccUnit;
+  } | null>(null);
+  const closeRecordSheet = () => {
+    setRecordSheetOpen(false);
+    setPinnedRepeatRecord(null);
+  };
   const [expandedTimelineKey, setExpandedTimelineKey] = useState<string | null>(null);
   const [taskGoalDraftMode, setTaskGoalDraftMode] = useState<RecordMode | null>(null);
   const [error, setError] = useState('');
@@ -1015,7 +1025,12 @@ export function TaskDetail(props: TaskDetailProps) {
           </span>
           {activeRecordView.mode !== 'check' && (
             <button type="button" className={v4.duncheckBtn} data-record-open=""
-              disabled={isRepeat ? occDisabled : store.readOnly} onClick={() => setRecordSheetOpen(true)}>기록 바꾸기</button>
+              disabled={isRepeat ? occDisabled : store.readOnly} onClick={() => {
+                if (isRepeat && occOwner) {
+                  setPinnedRepeatRecord({ repeat: occOwner, day: effectiveDay, occurrence, unit: occUnit });
+                }
+                setRecordSheetOpen(true);
+              }}>기록 바꾸기</button>
           )}
         </div>
 
@@ -1595,11 +1610,19 @@ export function TaskDetail(props: TaskDetailProps) {
 
       {recordSheetOpen && (
         isRepeat ? (
-          <OccurrenceRecordSheet store={store} repeat={occOwner!} day={effectiveDay} occurrence={occurrence} unit={occUnit} today={today}
+          <OccurrenceRecordSheet
+            store={store}
+            repeat={pinnedRepeatRecord?.repeat ?? occOwner!}
+            day={pinnedRepeatRecord?.day ?? effectiveDay}
+            occurrence={pinnedRepeatRecord ? pinnedRepeatRecord.occurrence : occurrence}
+            unit={pinnedRepeatRecord?.unit ?? occUnit}
+            today={today}
+            lockTarget={Boolean(pinnedRepeatRecord)}
             progressNotesWrite={props.progressNotesWrite}
-            close={() => setRecordSheetOpen(false)} />
+            close={closeRecordSheet}
+          />
         ) : (
-          <RecordSheetFor store={store} id={taskId} progressNotesWrite={props.progressNotesWrite} close={() => setRecordSheetOpen(false)} />
+          <RecordSheetFor store={store} id={taskId} progressNotesWrite={props.progressNotesWrite} close={closeRecordSheet} />
         )
       )}
     </section>
