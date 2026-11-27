@@ -53,6 +53,37 @@ export function keyHints(mac: boolean): Partial<Record<BoardKey | 'done', string
   const mod = mac ? '⌘' : 'Ctrl+';
   return { sub: 'Tab', up: '⇧Tab', memo: mod + 'M', task: mod + 'M', done: 'Esc' };
 }
+export type ImeEventLike = {
+  isComposing?: boolean;
+  keyCode?: number;
+  which?: number;
+  key?: string;
+  nativeEvent?: {
+    isComposing?: boolean;
+    keyCode?: number;
+    which?: number;
+  };
+};
+
+/**
+ * True while an IME composition is active on the event or tracked field state:
+ * checks tracked `composing`, `isComposing` (DOM or React `nativeEvent`), `keyCode === 229`, or `key === 'Process'`.
+ */
+export function isImeComposing(event?: ImeEventLike | null, composing = false): boolean {
+  if (composing) return true;
+  if (!event) return false;
+  const native = event.nativeEvent;
+  return Boolean(
+    event.isComposing
+    || native?.isComposing
+    || event.keyCode === 229
+    || native?.keyCode === 229
+    || event.which === 229
+    || native?.which === 229
+    || event.key === 'Process',
+  );
+}
+
 export type ShortcutKey = { key: string; code?: string; shiftKey?: boolean; ctrlKey?: boolean; metaKey?: boolean; altKey?: boolean };
 export type LineShortcut = 'sub' | 'up' | 'memo' | 'board' | 'close-panel' | 'done' | 'stay';
 /**

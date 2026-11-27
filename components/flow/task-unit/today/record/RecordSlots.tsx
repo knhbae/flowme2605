@@ -7,6 +7,7 @@ import { useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNod
 import { createPortal } from 'react-dom';
 import { amountText, canEndHere, endedPart, ringResult, setAmount, type Goal, type RecordMode, type RecordResult, type RecordView } from '../../../../../lib/flow/task-unit/compute/record-kind';
 import { localToday } from '../../../../../lib/flow/task-unit/compute/dates';
+import { isImeComposing } from '../../../../../lib/flow/task-unit/compute/line-input';
 import { suggestGoal } from '../../../../../lib/flow/task-unit/authoring/goal-suggest';
 import type { TuOp } from '../../../../../lib/flow/task-unit/model/ops';
 import {
@@ -157,14 +158,23 @@ const plusNotice = (view: RecordView) => {
  * today-v4 root class, so it takes the screen's colours and dark mode (Codex int-g P2: it was white in dark mode).
  */
 function Overlay({ close, children }: { close: () => void; children: ReactNode }) {
+  const composingRef = useRef(false);
   useEffect(() => {
-    const key = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.isComposing) close(); };
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.defaultPrevented) return;
+      if (isImeComposing(e, composingRef.current)) return;
+      e.preventDefault();
+      close();
+    };
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
   }, [close]);
   if (typeof document === 'undefined') return null;
   return createPortal(<div className={v4.root}><div className={s.scrim} data-record-scrim="" onClick={close}>
-    <div className={s.panel} onClick={e => e.stopPropagation()}>{children}</div></div></div>, document.body);
+    <div className={s.panel}
+      onCompositionStart={() => { composingRef.current = true; }}
+      onCompositionEnd={() => { composingRef.current = false; }}
+      onClick={e => e.stopPropagation()}>{children}</div></div></div>, document.body);
 }
 
 /** 기록 창 for a task: number, − +, quick values, timer, one-line note, earlier days, 여기까지 / 저장. */

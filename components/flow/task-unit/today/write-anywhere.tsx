@@ -5,11 +5,12 @@
 // the tap (flushSync); while a popup is open the first tap elsewhere only closes it; the new folder name keeps a Korean
 // composition's Enter and a second Enter out. Preview accounts only (loaded with the today-v4 parts), one click listener on
 // the day list. Gemini Neon's review of 4085914e (agy-research/review-4085914e, 11/24 23:xx) is answered in the int-h report.
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { keyBetween } from '../../../../lib/flow/task-unit/model/sort-key';
 import { newFolderId, newOpId } from '../../../../lib/flow/task-unit/model/ids';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
+import { isImeComposing } from '../../../../lib/flow/task-unit/compute/line-input';
 import { WA_GUIDE, waHit, type WaHit, type WaLayout, type WaLine } from '../../../../lib/flow/task-unit/compute/write-anywhere';
 import { insertLineBelow } from '../line/TuLineList';
 import { normalizedFolder } from '../line/FolderSheet';
@@ -110,8 +111,10 @@ export function WriteAnywhere({ store, root, writeNoFolder, writeInFolder, onWri
   const [pop, setPop] = useState<Pop | null>(null);
   const popRef = useRef<Pop | null>(null);
   popRef.current = pop;
+  const newFolderComposing = useRef(false);
+  const setNewFolderComposing = useCallback((composing: boolean) => { newFolderComposing.current = composing; }, []);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const hide = () => { clearTimeout(timer.current); setPop(null); };
+  const hide = () => { clearTimeout(timer.current); newFolderComposing.current = false; setPop(null); };
   // Where the list stood when the popup opened: only a real move closes it (a scroll event can land just after the tap).
   const openTop = useRef(0);
   const show = (next: Pop, ms: number) => {
@@ -214,7 +217,13 @@ export function WriteAnywhere({ store, root, writeNoFolder, writeInFolder, onWri
     };
     const touch = (e: TouchEvent) => { if (closing) e.stopPropagation(); };
     // Esc closes it (keyboards; the line being written keeps its own Esc for the next press).
-    const key = (e: KeyboardEvent) => { if (e.key === 'Escape' && popRef.current) { e.preventDefault(); e.stopPropagation(); hide(); } };
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || !popRef.current) return;
+      if (isImeComposing(e, newFolderComposing.current)) return;
+      e.preventDefault();
+      e.stopPropagation();
+      hide();
+    };
     const swallow = (e: MouseEvent) => { if (!closing) return; closing = false; e.preventDefault(); e.stopImmediatePropagation(); };
     const click = (e: MouseEvent) => {
       const t = e.target instanceof Element ? e.target : null;
@@ -289,7 +298,7 @@ export function WriteAnywhere({ store, root, writeNoFolder, writeInFolder, onWri
       {pop.plus && <button type="button" className={s.plus} data-wa-plus="" onClick={pop.plus.run}><span aria-hidden="true">+</span>{pop.plus.label}</button>}
       {pop.choices && <div className={s.menu} role="group" aria-label="어디에 쓸까요">{pop.choices.map((c, i) =>
         <button type="button" key={c.label} className={i === 0 ? s.pri : undefined} data-wa-choice={i} onClick={c.run}>{c.label}</button>)}</div>}
-      {pop.newFolder && <NewFolder store={store} day={pop.newFolder.day} done={(folder, created, opId) => {
+      {pop.newFolder && <NewFolder store={store} day={pop.newFolder.day} onComposingChange={setNewFolderComposing} done={(folder, created, opId) => {
         hide(); onWrite?.();
         // The new folder's own line, in its box (where its first task shows); left empty, the folder goes again (LineV21).
         if (created) { pendingFolder.id = folder; pendingFolder.created = true; pendingFolder.opId = opId; pendingFolder.at = Date.now(); }
@@ -304,9 +313,10 @@ export function WriteAnywhere({ store, root, writeNoFolder, writeInFolder, onWri
  * a Korean composition's Enter, and only once; the name is read from the field itself (a composition's last syllable can
  * reach the field just before). Gemini review P1-4.
  */
-function NewFolder({ store, done }: { store: TuStore; day: string; done: (folder: string, created: boolean, opId: string) => void }) {
+function NewFolder({ store, onComposingChange, done }: { store: TuStore; day: string; onComposingChange?: (composing: boolean) => void; done: (folder: string, created: boolean, opId: string) => void }) {
   const [name, setName] = useState('');
   const field = useRef<HTMLInputElement>(null), composing = useRef(false), sent = useRef(false);
+  useEffect(() => () => { onComposingChange?.(false); }, [onComposingChange]);
   const submit = () => {
     const title = (field.current?.value ?? name).normalize('NFC').trim().replace(/\s+/g, ' ');
     if (sent.current || !title || store.readOnly) return;
@@ -321,8 +331,14 @@ function NewFolder({ store, done }: { store: TuStore; day: string; done: (folder
   return <form className={s.newFolder} data-wa-new-folder="" onSubmit={e => { e.preventDefault(); if (!composing.current) submit(); }}>
     <input ref={field} autoFocus aria-label="새 폴더 이름" placeholder="새 폴더 이름" maxLength={100} value={name} enterKeyHint="done"
       onChange={e => { sent.current = false; setName(e.target.value); }}
-      onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }}
-      onKeyDown={e => { if (e.key === 'Enter' && (composing.current || e.nativeEvent.isComposing || e.keyCode === 229)) e.stopPropagation(); }} />
+      onCompositionStart={() => { composing.current = true; onComposingChange?.(true); }}
+      onCompositionEnd={e => { composing.current = false; onComposingChange?.(false); setName(e.currentTarget.value); }}
+      onKeyDown={e => {
+        if (isImeComposing(e, composing.current)) {
+          if (e.key === 'Enter' || e.code === 'Enter') { e.preventDefault(); e.stopPropagation(); }
+          return;
+        }
+      }} />
     <button type="button" onClick={submit} disabled={!name.trim()}>만들기</button>
   </form>;
 }

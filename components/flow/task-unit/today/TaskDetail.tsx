@@ -10,6 +10,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
 import { checkCommand } from '../../../../lib/flow/task-unit/actions/commands';
 import { isTuDate, weekday } from '../../../../lib/flow/task-unit/compute/dates';
+import { isImeComposing } from '../../../../lib/flow/task-unit/compute/line-input';
 import {
   buildRepeatProgressTimeline, buildTaskProgressTimeline, DETAIL_TIMELINE_PC_LIMIT, DETAIL_TIMELINE_PHONE_LIMIT,
 } from '../../../../lib/flow/task-unit/compute/progress-notes';
@@ -187,11 +188,14 @@ function ExtraRow({
           onCompositionEnd={e => { onComposingChangeRef.current?.(false); autosave.onCompositionEnd(e.currentTarget.value); }}
           onChange={e => autosave.onInput(e.target.value, Boolean((e.nativeEvent as { isComposing?: boolean }).isComposing))}
           onKeyDown={e => {
-            if (e.key === 'Enter' && !autosave.isComposing() && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+            if (isImeComposing(e, autosave.isComposing())) {
+              if (e.key === 'Enter' || e.code === 'Enter') e.preventDefault();
+              return;
+            }
+            if (e.key === 'Enter') {
               e.preventDefault();
               e.currentTarget.blur();
-            }
-            if (e.key === 'Escape') {
+            } else if (e.key === 'Escape') {
               e.preventDefault();
               cancelRef.current = true;
               onComposingChangeRef.current?.(false);
@@ -387,6 +391,7 @@ export function TaskDetail(props: TaskDetailProps) {
   const repExtrasRef = useRef<TuExtraTextValues>(repExtras);
   repExtrasRef.current = repExtras;
   const extraComposingRef = useRef(false);
+  const detailComposingRef = useRef(false);
   const [openSec, setOpenSec] = useState<'when' | 'rule' | 'ends' | 'folder' | null>(null);
   const [confirmDanger, setConfirmDanger] = useState<'stop' | 'delete' | null>(null);
 
@@ -426,14 +431,15 @@ export function TaskDetail(props: TaskDetailProps) {
   useEffect(() => {
     if (!isRepeat) return;
     const key = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.isComposing && !busy) {
-        if (confirmDanger) setConfirmDanger(null);
-        else if (!pane) repeatClose();
-      }
+      if (e.key !== 'Escape' || e.defaultPrevented || busy) return;
+      if (isImeComposing(e, repeatAutosave.isComposing() || extraComposingRef.current || detailComposingRef.current)) return;
+      if (recordSheetOpen || (typeof document !== 'undefined' && document.querySelector('[data-record-sheet]'))) return;
+      if (confirmDanger) setConfirmDanger(null);
+      else if (!pane) repeatClose();
     };
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
-  }, [isRepeat, busy, confirmDanger, pane, repeatClose]);
+  }, [isRepeat, busy, confirmDanger, pane, repeatClose, repeatAutosave, recordSheetOpen]);
 
   const liveFolders = useMemo(() => folders.filter(f => !f.deleted_at).sort(compareOrder), [folders]);
 
@@ -935,7 +941,7 @@ export function TaskDetail(props: TaskDetailProps) {
 
   async function saveRepeat(e?: FormEvent) {
     e?.preventDefault();
-    if (repeatAutosave.isComposing() || extraComposingRef.current) return;
+    if (repeatAutosave.isComposing() || extraComposingRef.current || detailComposingRef.current) return;
     repeatAutosave.cancel();
     await commitRepeatForward({ closeAfter: true, silentValidation: false, flushStore: false });
   }
@@ -1064,7 +1070,7 @@ export function TaskDetail(props: TaskDetailProps) {
                 repeatAutosave.onInput('title:' + val, Boolean((e.nativeEvent as { isComposing?: boolean }).isComposing));
               }}
               onKeyDown={e => {
-                if (e.key === 'Enter' && (repeatAutosave.isComposing() || e.nativeEvent.isComposing || e.keyCode === 229)) e.preventDefault();
+                if ((e.key === 'Enter' || e.code === 'Enter') && isImeComposing(e, repeatAutosave.isComposing())) e.preventDefault();
               }} />
           ) : (
             <input type="text" className={v4.dtitleInput} aria-label="제목" value={taskTitleDraft} disabled={store.readOnly}
@@ -1101,7 +1107,7 @@ export function TaskDetail(props: TaskDetailProps) {
                 taskTitleAutosave.onInput(val, Boolean((e.nativeEvent as { isComposing?: boolean }).isComposing));
               }}
               onKeyDown={e => {
-                if (taskTitleAutosave.isComposing() || e.nativeEvent.isComposing || e.keyCode === 229) return;
+                if (isImeComposing(e, taskTitleAutosave.isComposing())) return;
                 if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); }
                 else if (e.key === 'Escape') {
                   e.preventDefault();
@@ -1576,7 +1582,12 @@ export function TaskDetail(props: TaskDetailProps) {
         )}
       </header>
 
-      {isRepeat ? <form className={v4.dbody} onSubmit={e => void saveRepeat(e)}>{body}</form> : <div className={v4.dbody}>{body}</div>}
+      {isRepeat
+        ? <form className={v4.dbody}
+            onCompositionStart={() => { detailComposingRef.current = true; }}
+            onCompositionEnd={() => { detailComposingRef.current = false; }}
+            onSubmit={e => void saveRepeat(e)}>{body}</form>
+        : <div className={v4.dbody}>{body}</div>}
 
       {!isRepeat && repeatDraft && (
         <RuleEditor draft={repeatDraft} minDay={today} close={() => setRepeatDraft(null)}

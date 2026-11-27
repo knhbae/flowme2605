@@ -3,6 +3,7 @@
 // Mockup: style-mockup/future-view-v1.2.html §2 & §3.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { weekday } from '../../../../lib/flow/task-unit/compute/dates';
+import { isImeComposing } from '../../../../lib/flow/task-unit/compute/line-input';
 import {
   blockedBandStartMinutes, blockDurationMinutes, blockHeightPx, classifyBlockPointerTarget, DAY_MINUTES, DEFAULT_BLOCK_MINUTES,
   DEFAULT_HOUR_PX, DEFAULT_SCROLL_HOUR, exceedsMidnight, FLOW_DRAG_TIP, formatDurationMinutes, formatTimeMinutes, GRID_END_HOUR,
@@ -334,11 +335,17 @@ export function PcTimePanel({
     updatePref(old => ({ ...old, folded: !old.folded }));
   }, [updatePref]);
 
+  // Reset custom duration IME state whenever the custom input closes.
+  useEffect(() => {
+    if (!popover?.customOpen) customComposingRef.current = false;
+  }, [popover?.customOpen]);
+
   // T key toggles the panel (refused while typing, during IME composition, with modifiers, or with a modal open).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const dialogOpen = modalOpen || !!document.querySelector('[role="dialog"]:not([data-v4-duration-pop]):not([data-v4-done-pop])');
-      if (e.key === 'Escape' && !e.isComposing) {
+      if (e.key === 'Escape') {
+        if (e.defaultPrevented || isImeComposing(e, customComposingRef.current)) return;
         setPopover(null);
         setDonePopover(null);
         setRepeatTip(null);
@@ -819,7 +826,7 @@ export function PcTimePanel({
   };
 
   const submitCustomDuration = () => {
-    if (!popover || !popTask || store.readOnly) return;
+    if (customComposingRef.current || !popover || !popTask || store.readOnly) return;
     const parsed = parseCustomDurationInput(popover.inputText, popover.startMin);
     if (!parsed.ok) {
       setPopover(old => old ? {
@@ -1065,7 +1072,7 @@ export function PcTimePanel({
                           data-v4-done-block={item.done ? 'true' : undefined}
                           data-v4-done-part={item.done && item.partial ? 'true' : undefined}
                           onKeyDown={e => {
-                            if (!e.nativeEvent.isComposing && e.keyCode !== 229 && (e.key === 'Enter' || e.key === ' ')) {
+                            if (!isImeComposing(e) && (e.key === 'Enter' || e.key === ' ')) {
                               e.preventDefault();
                               if (item.done) openDonePopover(); else openOnTap();
                             }
@@ -1233,7 +1240,17 @@ export function PcTimePanel({
                             value={popover.inputText}
                             disabled={store.readOnly}
                             onCompositionStart={() => { customComposingRef.current = true; }}
-                            onCompositionEnd={() => { customComposingRef.current = false; }}
+                            onCompositionEnd={e => {
+                              customComposingRef.current = false;
+                              const v = e.currentTarget.value;
+                              const parsed = parseDurationMinutes(v);
+                              setPopover(old => old ? {
+                                ...old,
+                                inputText: v,
+                                stepperMin: parsed !== null && parsed >= MIN_DURATION_MINUTES ? parsed : old.stepperMin,
+                                error: null,
+                              } : null);
+                            }}
                             onChange={e => {
                               const v = e.target.value;
                               const parsed = parseDurationMinutes(v);
@@ -1245,11 +1262,11 @@ export function PcTimePanel({
                               } : null);
                             }}
                             onKeyDown={e => {
-                              if (customComposingRef.current || e.nativeEvent.isComposing || e.keyCode === 229) {
-                                if (e.key === 'Enter') e.stopPropagation();
+                              if (isImeComposing(e, customComposingRef.current)) {
+                                if (e.key === 'Enter' || e.code === 'Enter') { e.preventDefault(); e.stopPropagation(); }
                                 return;
                               }
-                              if (e.key === 'Escape') { e.stopPropagation(); setPopover(null); }
+                              if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); setPopover(null); }
                             }} />
                           <button type="submit" className={s.customSave} data-v4-duration-apply="" disabled={store.readOnly}>적용</button>
                         </form>

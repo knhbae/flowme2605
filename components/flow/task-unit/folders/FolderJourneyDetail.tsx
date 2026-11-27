@@ -6,6 +6,7 @@
 import { useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { checkCommand } from '../../../../lib/flow/task-unit/actions/commands';
 import { addDays, daysBetween, isTuDate } from '../../../../lib/flow/task-unit/compute/dates';
+import { isImeComposing } from '../../../../lib/flow/task-unit/compute/line-input';
 import { buildFolderCard } from '../../../../lib/flow/task-unit/compute/folder-journey';
 import {
   flowSinceSaved,
@@ -126,6 +127,7 @@ export function FolderJourneyDetail({
   const [adding, setAdding] = useState(false);
   const [newTitle, setNewTitle] = useState('');
   const addInput = useRef<HTMLInputElement>(null);
+  const addComposing = useRef(false);
   const [postponeOpen, setPostponeOpen] = useState(false);
   const [nextEndDate, setNextEndDate] = useState(() => addDays(today, 7));
   const [finishOpen, setFinishOpen] = useState(false);
@@ -165,7 +167,8 @@ export function FolderJourneyDetail({
 
   async function submitQuickAdd(e: React.FormEvent) {
     e.preventDefault();
-    const title = newTitle.trim();
+    if (addComposing.current) return;
+    const title = (addInput.current?.value ?? newTitle).trim();
     if (!title || store.readOnly || busy) return;
     setBusy(true);
     try {
@@ -411,12 +414,24 @@ export function FolderJourneyDetail({
             type="text"
             placeholder="오늘 할 일 쓰기"
             value={newTitle}
+            onCompositionStart={() => { addComposing.current = true; }}
+            onCompositionEnd={e => { addComposing.current = false; setNewTitle(e.currentTarget.value); }}
             onChange={e => setNewTitle(e.target.value)}
             autoFocus
-            onKeyDown={e => { if (e.key === 'Escape') setAdding(false); }}
+            onKeyDown={e => {
+              if (isImeComposing(e, addComposing.current)) {
+                if (e.key === 'Enter' || e.code === 'Enter') e.preventDefault();
+                return;
+              }
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                addComposing.current = false;
+                setAdding(false);
+              }
+            }}
           />
           <button type="submit" disabled={!newTitle.trim() || busy}>추가</button>
-          <button type="button" className={s.cancel} onClick={() => setAdding(false)}>취소</button>
+          <button type="button" className={s.cancel} onClick={() => { addComposing.current = false; setAdding(false); }}>취소</button>
         </form>
       )}
 

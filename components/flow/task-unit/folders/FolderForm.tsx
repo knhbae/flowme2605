@@ -1,4 +1,5 @@
-import { useState, type FormEvent } from 'react';
+import { useRef, useState, type FormEvent } from 'react';
+import { isImeComposing } from '../../../../lib/flow/task-unit/compute/line-input';
 import { newFolderId } from '../../../../lib/flow/task-unit/model/ids';
 import { keyBetween } from '../../../../lib/flow/task-unit/model/sort-key';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
@@ -11,11 +12,12 @@ export function FolderForm({store,folder,open,close}:{store:TuStore;folder?:TuFo
   const [name,setName]=useState(folder?.title??''), [color,setColor]=useState(folder?.color??'indigo'), [icon,setIcon]=useState(folder?.icon??'folder');
   const [end,setEnd]=useState(folder?.end_date??''), [pinned,setPinned]=useState(folder?.pinned??false);
   const [failed,setFailed]=useState(false), [saving,setSaving]=useState(false);
+  const composing=useRef(false);
   const title=name.normalize('NFC').trim().replace(/\s+/g,' ');
   const duplicate=store.getFolders().find(item=>!item.deleted_at && item.id!==folder?.id && normalizedFolder(item.title)===normalizedFolder(title));
   async function save(event:FormEvent) {
     event.preventDefault();
-    if (!title || saving || duplicate || store.readOnly) return;
+    if (composing.current || !title || saving || duplicate || store.readOnly) return;
     setSaving(true); setFailed(false);
     try {
       const properties={color,icon,end_date:end||null,pinned};
@@ -31,9 +33,18 @@ export function FolderForm({store,folder,open,close}:{store:TuStore;folder?:TuFo
     } catch { setFailed(true); setSaving(false); }
   }
   return <div className={styles.overlay} onClick={close}><form className={styles.sheet} role="dialog" aria-label={folder?'폴더 고치기':'새 폴더'} onClick={e=>e.stopPropagation()} onSubmit={save}
-    onKeyDown={e=>{if(e.key==='Escape')close();}}>
+    onKeyDown={e=>{
+      if (isImeComposing(e, composing.current)) {
+        if (e.key === 'Enter' || e.code === 'Enter') e.preventDefault();
+        return;
+      }
+      if (e.key === 'Escape') { e.preventDefault(); close(); }
+    }}>
     <h2>{folder?'폴더 고치기':'새 폴더'}</h2>
-    <label className={styles.field}>폴더 이름<input autoFocus maxLength={100} value={name} onChange={e=>setName(e.target.value)} /></label>
+    <label className={styles.field}>폴더 이름<input autoFocus maxLength={100} value={name}
+      onCompositionStart={()=>{ composing.current = true; }}
+      onCompositionEnd={e=>{ composing.current = false; setName(e.currentTarget.value); }}
+      onChange={e=>setName(e.target.value)} /></label>
     {duplicate && <p role="status">같은 이름의 폴더가 있습니다. <button type="button" onClick={()=>{close();open(duplicate.id);}}>기존 폴더 열기</button></p>}
     <fieldset className={styles.swatches}><legend>색</legend>{Object.entries(folderColors).map(([key,[label,tint]])=>
       <button key={key} type="button" aria-label={label} aria-pressed={color===key} onClick={()=>setColor(key)}><i style={{backgroundColor:tint}}/></button>)}</fieldset>

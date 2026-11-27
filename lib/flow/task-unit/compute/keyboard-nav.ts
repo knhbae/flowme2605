@@ -1,8 +1,11 @@
 // Pure keyboard navigation rules for today-v4 (preview accounts only, PC and tablet with a keyboard).
 // Spec: GEMINI-REVIEW-KEYBOARD-NAV-20261126.md ("추천 규칙" & "총괄 판단").
 import { addDays } from './dates';
+import { isImeComposing, type ImeEventLike } from './line-input';
 import { bucketLabel, isBucketEmpty, type V4BucketGroup, type V4Row } from './today-v4';
 import { periodStart } from './workspace';
+
+export { isImeComposing, type ImeEventLike };
 
 export type NavStopKind =
   | 'task'
@@ -90,7 +93,7 @@ export type NavAction =
 
 /** True when an IME composition is active (isComposing, tracked composition state, or keyCode 229). */
 export function isNavComposing(e: Pick<NavKeyEvent, 'isComposing' | 'composing' | 'keyCode'>): boolean {
-  return !!e.isComposing || !!e.composing || e.keyCode === 229;
+  return isImeComposing(e, !!e.composing);
 }
 
 /** True when a focused element is a non-editable nav stop or block header button (never counts as "being written"). */

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { boardColumns, boardKeys, boardRows, dateChoiceOn, dateChoices, dateValue, emptyEnter, folderChoices, keyHints, linePlaceholder, quickTimes, type LineSlot } from './line-input';
+import { boardColumns, boardKeys, boardRows, dateChoiceOn, dateChoices, dateValue, emptyEnter, folderChoices, isImeComposing, keyHints, linePlaceholder, quickTimes, type LineSlot } from './line-input';
 
 const slot = (s: Partial<LineSlot>): LineSlot => ({ kind: 'task', above: false, folder: null, ...s });
 
@@ -78,4 +78,19 @@ test('시간 (11/24 19:5x): quick times 30 minutes apart, from the next half hou
 test('physical keyboard (11/24 19:3x): the keys shown on the board under the line', () => {
   assert.deepEqual(keyHints(false), { sub: 'Tab', up: '⇧Tab', memo: 'Ctrl+M', task: 'Ctrl+M', done: 'Esc' });
   assert.equal(keyHints(true).memo, '⌘M');
+});
+
+test('isImeComposing detects isComposing, keyCode 229, Process key, nativeEvent, and tracked composing state', () => {
+  assert.equal(isImeComposing({ key: 'Escape', isComposing: true }), true);
+  assert.equal(isImeComposing({ key: 'Escape', isComposing: false, keyCode: 229 }), true);
+  assert.equal(isImeComposing({ key: 'Enter', nativeEvent: { isComposing: true } }), true);
+  assert.equal(isImeComposing({ key: 'Enter', nativeEvent: { isComposing: false, keyCode: 229 } }), true);
+  assert.equal(isImeComposing({ key: 'Escape', which: 229 }), true);
+  assert.equal(isImeComposing({ key: 'Process', isComposing: false }), true);
+  assert.equal(isImeComposing({ key: 'Escape', isComposing: false, keyCode: 27 }, true), true);
+  assert.equal(isImeComposing({ key: 'Enter', isComposing: false, keyCode: 13 }, false), false);
+  assert.equal(isImeComposing({ key: 'Escape', isComposing: false, keyCode: 27 }, false), false);
+  assert.equal(isImeComposing({ key: 'Tab', isComposing: false, keyCode: 9 }, false), false);
+  assert.equal(isImeComposing(null, false), false);
+  assert.equal(isImeComposing(null, true), true);
 });

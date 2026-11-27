@@ -1,4 +1,5 @@
 import { useEffect, useRef, type RefObject, type ClipboardEvent, type KeyboardEvent } from 'react';
+import { isImeComposing } from '../../../../lib/flow/task-unit/compute/line-input';
 import type { TuJournalEntry, TuPlace, TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import { clipTuText, TU_TITLE_LIMIT } from '../../../../lib/flow/task-unit/model/limits';
 import { fitText } from './auto-height';
@@ -24,10 +25,18 @@ function limitTitles(text: string): string {
   return text.split('\n').map(line => clipTuText(line, TU_TITLE_LIMIT)).join('\n');
 }
 
+function stripBreaks(el: HTMLTextAreaElement) {
+  if (!/[\r\n]/.test(el.value)) return;
+  const start = el.value.slice(0, el.selectionStart).replace(/[\r\n]+/g, '').length;
+  const end = el.value.slice(0, el.selectionEnd).replace(/[\r\n]+/g, '').length;
+  el.value = el.value.replace(/[\r\n]+/g, '');
+  el.setSelectionRange(start, end);
+}
+
 export function createLineInput(options: () => Options) {
   let composing = false;
   let afterComposition: (()=>void)|undefined;
-  let pendingBreak = false;
+  let stripComposingBreak = false;
   let entry: TuJournalEntry | undefined;
   let base = 0;
   let settled = '';
@@ -58,7 +67,11 @@ export function createLineInput(options: () => Options) {
 
   function beforeInput(event: InputEvent) {
     if (store.readOnly || (event.inputType !== 'insertLineBreak' && event.inputType !== 'insertParagraph')) return;
-    if (event.isComposing || composing) { pendingBreak = true; return; }
+    if (isImeComposing(event, composing)) {
+      if (event.cancelable) event.preventDefault();
+      stripComposingBreak = true;
+      return;
+    }
     if (!event.cancelable) return; // The following input event contains the actual newline.
     event.preventDefault();
     enter();
@@ -68,6 +81,10 @@ export function createLineInput(options: () => Options) {
     if (store.readOnly) return;
     const inComposition = composing || eventComposing;
     if (!inComposition) {
+      if (stripComposingBreak) {
+        stripComposingBreak = false;
+        stripBreaks(el);
+      }
       options().check?.(el.value);
       const cleaned = cleanInput(el.value);
       let limited = cleaned.length > TU_TITLE_LIMIT ? limitTitles(cleaned) : cleaned;
@@ -83,6 +100,8 @@ export function createLineInput(options: () => Options) {
         el.setSelectionRange(caret, caret);
       }
       settled = el.value;
+    } else if (/[\r\n]/.test(el.value)) {
+      stripComposingBreak = true;
     }
     note(el, inComposition || el.value.includes('\n'));
     if (!el.value.includes('\n') || inComposition) return;
@@ -99,12 +118,12 @@ export function createLineInput(options: () => Options) {
       afterComposition=action;
       finish();
     },
-    begin() { base = store.getTask(id)?.seq ?? 0; settled = field.current?.value ?? ''; store.beginEdit(id); },
-    end() { composing = false; pendingBreak = false; afterComposition=undefined; store.endEdit(id); entry = undefined; },
+    begin() { base = store.getTask(id)?.seq ?? 0; settled = field.current?.value ?? ''; stripComposingBreak = false; store.beginEdit(id); },
+    end() { composing = false; stripComposingBreak = false; afterComposition=undefined; store.endEdit(id); entry = undefined; },
     /** Ends an IME composition in the app's eyes and records the field's current text (today-v4 commit before a move). */
     commitComposition(el: HTMLTextAreaElement) {
       if (!composing) return;
-      composing = false; pendingBreak = false;
+      composing = false;
       input(el, false);
     },
     refreshPlace() {
@@ -113,22 +132,19 @@ export function createLineInput(options: () => Options) {
     input,
     compositionStart() {
       composing = true;
+      stripComposingBreak = false;
       if (entry && field.current) note(field.current, true);
     },
     compositionEnd(el: HTMLTextAreaElement) {
       composing = false;
-      const requested = pendingBreak;
-      pendingBreak = false;
-      const hadBreak = el.value.includes('\n');
       input(el, false);
-      if (requested && !hadBreak) enter();
       const action=afterComposition;
       afterComposition=undefined;
       action?.();
     },
     key(event: KeyboardEvent<HTMLTextAreaElement>) {
-      if (store.readOnly || event.nativeEvent.isComposing || composing || event.keyCode === 229) return;
-      if (event.key === 'Enter') { event.preventDefault(); enter(); return; }
+      if (store.readOnly || isImeComposing(event, composing)) return;
+      if (event.key === 'Enter') { stripComposingBreak = false; event.preventDefault(); enter(); return; }
       const el = event.currentTarget;
       if (event.key === 'Backspace' && el.selectionStart === 0 && el.selectionEnd === 0) {
         event.preventDefault();
@@ -143,6 +159,7 @@ export function createLineInput(options: () => Options) {
       if (!clean.includes('\n') && raw === clean && el.value.length - (el.selectionEnd - el.selectionStart) + raw.length <= TU_TITLE_LIMIT)
         return;
       event.preventDefault();
+      stripComposingBreak = false;
       el.setRangeText(clean, el.selectionStart, el.selectionEnd, 'end');
       input(el, false);
     },

@@ -58,18 +58,55 @@ test('조합 중 229·엔터·지우기를 가로채지 않고 입력 이벤트�
     assert.equal(splits[0].entry?.base, 9);
   }
 });
-test('조합 중 줄바꿈을 그대로 기록하고 조합 종료 뒤 한 번만 나눈다', t => {
+test('조합 중 beforeinput 줄바꿈은 막고 예약하지 않으며, 취소 불가 개행은 나누기 전에 제거한다', t => {
   const old = Object.getOwnPropertyDescriptor(globalThis, 'CSS');
   Object.defineProperty(globalThis, 'CSS', {configurable:true, value:{supports: () => true}});
   t.after(() => { if (old) Object.defineProperty(globalThis, 'CSS', old); else Reflect.deleteProperty(globalThis, 'CSS'); });
-  const {area, control, seen, splits} = fixture();
-  control.compositionStart();
-  control.beforeInput({inputType:'insertParagraph', isComposing:true} as InputEvent);
-  area.value = '한\n글'; area.selectionStart = area.selectionEnd = 2;
-  control.input(area, true);
-  assert.equal(seen[0].entry.text, '한\n글'); assert.equal(area.value, '한\n글'); assert.equal(splits.length, 0);
-  control.compositionEnd(area);
-  assert.deepEqual(splits.map(x => x.parts), [['한','글']]); assert.equal(splits[0].caret, 0);
+
+  // 1. Cancelable insertLineBreak / insertParagraph during composition: prevented, never splits on compositionEnd.
+  {
+    const {area, control, splits} = fixture();
+    control.compositionStart();
+    area.value = '개발기 질문 대답하기';
+    area.selectionStart = area.selectionEnd = 3;
+    control.input(area, true);
+    let preventedBreak = false;
+    control.beforeInput({
+      inputType: 'insertLineBreak', isComposing: true, cancelable: true,
+      preventDefault() { preventedBreak = true; },
+    } as InputEvent);
+    assert.equal(preventedBreak, true);
+    let preventedPara = false;
+    control.beforeInput({
+      inputType: 'insertParagraph', isComposing: false, cancelable: true,
+      preventDefault() { preventedPara = true; },
+    } as InputEvent);
+    assert.equal(preventedPara, true);
+    area.value = '개발김 질문 대답하기';
+    area.selectionStart = area.selectionEnd = 3;
+    control.compositionEnd(area);
+    assert.equal(splits.length, 0);
+    assert.equal(area.value, '개발김 질문 대답하기');
+  }
+
+  // 2. Non-cancelable insertLineBreak during composition: newline stripped before divide, caret restored, no split.
+  {
+    const {area, control, seen, splits, key} = fixture();
+    control.compositionStart();
+    control.beforeInput({inputType:'insertLineBreak', isComposing:true, cancelable:false} as InputEvent);
+    area.value = '개발기\n 질문 대답하기'; area.selectionStart = area.selectionEnd = 4;
+    control.input(area, true);
+    assert.equal(seen.at(-1)?.entry.text, '개발기\n 질문 대답하기');
+    assert.equal(splits.length, 0);
+    area.value = '개발김\n 질문 대답하기'; area.selectionStart = area.selectionEnd = 4;
+    control.compositionEnd(area);
+    assert.equal(splits.length, 0);
+    assert.equal(area.value, '개발김 질문 대답하기');
+    assert.equal(area.selectionStart, 3);
+    // Enter after composition ends still splits normally.
+    assert.equal(key('Enter', 13), true);
+    assert.deepEqual(splits.map(x => x.parts), [['개발김', ' 질문 대답하기']]);
+  }
 });
 test('키 신호 없는 줄바꿈과 빈 줄 엔터를 처리한다', () => {
   const {area, control, key, splits, counts} = fixture();
