@@ -64,7 +64,7 @@ test('calendar preview shows rendered event names, omitted undated count, a work
 });
 test('folder entry starts at that folder, warns about pending local writes, and makes no backup request on open',()=>{
   const store={getTasks:()=>rows.tasks,getTask:(id:string)=>rows.tasks.find(t=>t.id===id),getFolders:()=>rows.folders,getDayRecords:()=>[],
-    getRepeats:()=>[],getOccurrences:()=>[],getDayMemos:()=>[],getHasUnsent:()=>true,getSettings:()=>({notifications:{}}),subscribe:()=>()=>{},subscribeStatus:()=>()=>{}} as unknown as TuStore;
+    getRepeats:()=>[],getOccurrences:()=>[],getRecordNotes:()=>[],getDayMemos:()=>[],getHasUnsent:()=>true,getSettings:()=>({notifications:{}}),subscribe:()=>()=>{},subscribeStatus:()=>()=>{}} as unknown as TuStore;
   const html=view(ExportSheet,{store,today,owner:'fixture',initial:{kind:'folder',folderId:folder.id},backup:()=>assert.fail(),
     openSave:()=>{},close:()=>{}});
   assert.ok(html.includes('value="folder:'+folder.id+'" selected'));assert.match(html,/미리 보기를 만들고 있습니다/);

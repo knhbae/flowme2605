@@ -36,7 +36,8 @@ export function AccountDeletion({access,backup,today,close}:{access:ErasureAcces
         const {info}=authorizePrepared(owner,reply,document,access.isCurrent);
         exported=store.account;authorizePrepared(owner,reply,exported,access.isCurrent);
         const tasks=store.getTasks().map(t=>store.getTask(t.id)??t);
-        const rows={folders:[...store.getFolders()],tasks,repeats:[...store.getRepeats()],occurrences:[...store.getOccurrences()],dayMemos:[...store.getDayMemos()],dayRecords:tasks.flatMap(t=>[...store.getDayRecords(t.id)])};
+        const rows={folders:[...store.getFolders()],tasks,repeats:[...store.getRepeats()],occurrences:[...store.getOccurrences()],dayMemos:[...store.getDayMemos()],
+          dayRecords:tasks.flatMap(t=>store.getDayRecords(t.id)),recordNotes:[...store.getRecordNotes()]};
         const {downloadAccountText}=await import('./account-text-export');
         await downloadAccountText({document,rows,local:store.localUnsentText(),today,owner,call,proof:info.proof},control.signal,check);
       }else if(kind==='backup'){

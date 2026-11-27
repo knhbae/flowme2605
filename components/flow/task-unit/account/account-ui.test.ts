@@ -4,7 +4,7 @@ import {createRequire} from 'node:module';
 import React from 'react';
 import {renderToStaticMarkup} from 'react-dom/server';
 import type {TuActiveStore} from '../../../../lib/flow/task-unit/store/create-store';
-import type {BackupDocument} from '../../../../lib/flow/task-unit/server/backup-format';
+import type {BackupDocument,FlowBackupDocument} from '../../../../lib/flow/task-unit/server/backup-format';
 const req=createRequire(__filename);req.extensions['.css']=m=>{m.exports={};};
 Object.assign(globalThis,{React});
 const {AccountDeletion,AccountRemovalResult,ConfirmationWord,canErase,authorizePrepared,erasureText}=req('./AccountDeletion') as typeof import('./AccountDeletion');
@@ -24,7 +24,8 @@ test('only a live owner and the exact revision just exported can use a prepared 
 });
 test('erasure text includes every frozen document, flow and open device or migration line before local drafts',()=>{
   const frame=(id:string)=>({id,committed_at:'2026-11-19T00:00:00Z',snapshot:{account:{space:{text:{documents:[{title:id,lines:[{text:'  원문  '},{text:''},{text:'~flowme-tu-owner~'}]}],flows:[{title:'옛 Flow',lines:[{text:'플로 줄'}]}]}}}}});
-  const backup={ownerRef:'~flowme-tu-owner~',tables:{tu_accounts_v1:[{migration_id:'두 번째'}],tu_migrations_v1:[frame('첫 번째'),frame('두 번째')],
+  const backup={ownerRef:'~flowme-tu-owner~',tables:{tu_tasks_v1:[],tu_folders_v1:[],tu_day_records_v1:[],tu_day_memos_v1:[],tu_repeats_v1:[],tu_occurrences_v1:[],
+    tu_accounts_v1:[{migration_id:'두 번째'}],tu_migrations_v1:[frame('첫 번째'),frame('두 번째')],
     tu_review_items_v1:[{state:'open',raw:'기기에 남은 줄'},{state:'open',raw:'  아직 정하지 않은 줄  '},{state:'resolved',raw:'이미 정한 줄'}]}} as unknown as BackupDocument;
   const current=[{title:'복귀 뒤 추가',text:'  지금 글  \n\n'},{title:'새 옛 Flow',text:'owner-A ~flowme-tu-owner~'}];
   const text=erasureText('오늘 글',[{id:'journal',text:'보내지 않은 글'}],backup,'owner-A',current);
@@ -38,6 +39,26 @@ test('erasure text includes every frozen document, flow and open device or migra
   const unmoved=erasureText('오늘 글',[],backup,'owner-A',current);
   assert.ok(unmoved.includes(current[0].text));assert.ok(!unmoved.includes('옮기기 전 원문'));
 });
+test('erasure TXT recovers dated backup notes and discarded notes even when the frame has no documents',()=>{
+  const day='2026-11-20', stamp=day+'T09:00:00Z', ref='~flowme-tu-owner~';
+  const note={target_type:'task' as const,target_id:'task-1',day,fields:{note:' 백업 '+ref+' '},version:null,
+    seq:1,at_ms:1,device_id:'device-1',created_at:stamp,updated_at:stamp,deleted_at:null};
+  const archived={...note,target_type:'repeat',fields:{note:'다시 옮기기 전 '+ref},day:'2026-11-19'};
+  const frame={id:'frame',committed_at:stamp,snapshot:{account:{space:{text:{documents:[],flows:[]}}}},
+    discarded:{rows:{tasks:[],folders:[],dayRecords:[],recordNotes:[archived]}}};
+  const backup={format:'flowme-tu-backup/2',ownerRef:ref,tables:{tu_accounts_v1:[],tu_tasks_v1:[],tu_folders_v1:[],
+    tu_day_records_v1:[],tu_day_memos_v1:[],tu_occurrences_v1:[],tu_repeats_v1:[],tu_record_notes_v1:[note],
+    tu_migrations_v1:[frame],tu_review_items_v1:[]}} as unknown as FlowBackupDocument;
+  const text=erasureText('본문',[],backup,'owner-A',[]);
+  for(const row of [note,archived])assert.ok(text.split('\n').some(line=>line.includes(row.day)&&line.includes(row.fields.note)),row.fields.note);
+  const currentRows={tasks:[],folders:[],dayRecords:[],recordNotes:[note]};
+  const main=day+' '+note.fields.note;
+  assert.equal(erasureText(main,[],backup,'owner-A',[],currentRows).split(note.fields.note).length-1,1);
+  const edited={...currentRows,recordNotes:[{...note,fields:{note:'기기에서 고친 글'}}]};
+  const both=erasureText(day+' 기기에서 고친 글',[],backup,'owner-A',[],edited);
+  for(const value of ['기기에서 고친 글',note.fields.note])assert.ok(both.includes(value));
+});
+
 test('approval-gated account entry, export before deletion, and exact direct Korean confirmation',()=>{
   const account=(enabled:boolean)=>renderToStaticMarkup(React.createElement(AccountSheet,{store,signOut:async()=>{},close:noop,erase:enabled?noop:undefined}));
   assert(!account(false).includes('계정 지우기'));assert(account(true).includes('계정 지우기'));

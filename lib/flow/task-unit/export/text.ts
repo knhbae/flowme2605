@@ -7,6 +7,7 @@ import { nextOccurrence, ruleLabel } from '../repeat/engine';
 import { repeatHistory } from '../repeat/projection';
 import { isMigratedRepeatSource } from '../repeat/source';
 import type { TuExportSource } from './types';
+import { progressNoteLine, progressNotesForText } from './progress-notes';
 
 function writeMemo(lines:string[], prefix:string, value:string|null) {
   if (value !== null && value !== '') for (const part of value.split(/\r\n|\r|\n/)) lines.push(prefix+'- 메모: '+part);
@@ -90,5 +91,10 @@ export function buildTaskText({rows,today,scope}:TuExportSource):{text:string;ta
   }).sort((a,b)=>a.start_date.localeCompare(b.start_date)||a.id.localeCompare(b.id));
   if (rules.length) out.push('','[반복]');
   for (const repeat of rules) { out.push(...writeRepeat(repeat,folders)); taskCount++; }
+  const notes=progressNotesForText(rows,scope);
+  if (notes.length) {
+    out.push('','[진행 메모]');
+    for (const note of notes) out.push(progressNoteLine(note));
+  }
   return {text:out.join('\n')+'\n',taskCount};
 }

@@ -91,11 +91,12 @@ export function ExportSheet({store,owner,today,initial,backup,openSave,close}:Pr
   const folders=useSyncExternalStore(store.subscribe,store.getFolders,store.getFolders);
   const repeats=useSyncExternalStore(store.subscribe,store.getRepeats,store.getRepeats);
   const occurrences=useSyncExternalStore(store.subscribe,store.getOccurrences,store.getOccurrences);
+  const recordNotes=useSyncExternalStore(store.subscribe,store.getRecordNotes,store.getRecordNotes);
   const memos=useSyncExternalStore(store.subscribe,store.getDayMemos,store.getDayMemos);
   const settings=useSyncExternalStore(store.subscribe,store.getSettings,store.getSettings);
   const unsent=useSyncExternalStore(store.subscribeStatus,store.getHasUnsent,store.getHasUnsent);
   const rows=useMemo<TuRows>(()=>({tasks:tasks.map(t=>store.getTask(t.id)??t),folders:[...folders],repeats:[...repeats],occurrences:[...occurrences],
-    dayMemos:[...memos],dayRecords:[]}),[store,tasks,folders,repeats,occurrences,memos]);
+    dayMemos:[...memos],dayRecords:tasks.flatMap(t=>store.getDayRecords(t.id)),recordNotes:[...recordNotes]}),[store,tasks,folders,repeats,occurrences,memos,recordNotes]);
   const scope=useMemo(()=>exportSelection(scopeKind,choice,from,to,rows.folders),[scopeKind,choice,from,to,rows.folders]);
   const [retry,setRetry]=useState(0);
   const job=useMemo<ExportJob|null>(()=>scope?{kind:'export',owner,format,omit,source:{rows,scope,today,notifications:settings.notifications}}:null,

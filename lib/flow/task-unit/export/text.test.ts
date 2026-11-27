@@ -13,6 +13,26 @@ const base=decide(null,{kind:'task.put',opId:'new',id:newTaskId(),at:1,row:{titl
 const folder=decide(null,{kind:'folder.put',opId:'newF',id:newFolderId(),at:1,row:{title:'합성 폴더',sort_key:'A'}},'fixture',0,null).folder!;
 function row(id:string,patch:Partial<TuTask>):TuTask{return {...base,id,...patch};}
 
+test('TXT includes dated independent and legacy notes with the same folder and date scope',()=>{
+  const day='2099-05-10', stamp=day+'T00:00:00Z';
+  const task=row('task-one',{folder_id:folder.id});
+  const legacy={task_id:task.id,day,ext:{rec_values:{note:'예전 원문'}}} as TuRows['dayRecords'][number];
+  const note={target_type:'task' as const,target_id:task.id,day,fields:{note:'  독립 원문  '},version:null,
+    seq:1,at_ms:1,device_id:'device-1',created_at:stamp,updated_at:stamp,deleted_at:null};
+  const occurrence={repeat_id:'repeat-gone',day,title_snapshot:'지난 반복',ext:{rec_values:{note:'반복 옛 메모'}}} as NonNullable<TuRows['occurrences']>[number];
+  const rows:TuRows={tasks:[task],folders:[folder],dayRecords:[legacy,{...legacy,day:'2099-05-11'},{...legacy,day:today}],
+    occurrences:[occurrence],recordNotes:[note,{...note,day:today,fields:{},deleted_at:stamp},
+      {...note,target_type:'repeat',target_id:'repeat-gone',day:'2099-05-12',fields:{note:'반복 독립 메모'}}]};
+  const all=buildTaskText({rows,today,scope:full}).text;
+  for(const [date,text] of [[day,note.fields.note],['2099-05-11','예전 원문'],[day,'반복 옛 메모'],['2099-05-12','반복 독립 메모']])
+    assert.ok(all.split('\n').some(line=>line.includes(date)&&line.includes(text)),text);
+  assert.equal(all.split('예전 원문').length-1,1,'independent rows and tombstones override legacy text');
+  const scoped=(scope:Parameters<typeof buildTaskText>[0]['scope'])=>buildTaskText({rows,today,scope}).text;
+  assert.doesNotMatch(scoped({kind:'range',from:'2099-05-11',to:'2099-05-11'}),/독립 원문|반복/);
+  assert.match(scoped({kind:'folder',folderId:folder.id}),/독립 원문/);
+  assert.doesNotMatch(scoped({kind:'folder',folderId:folder.id}),/반복 옛 메모|반복 독립 메모/);
+});
+
 test('M-09 migrated tasks exported as E-02 reparse with the original v11 model',()=>{
   const space=createProgramPrivateSpace(), doc=(raw:string):TextDocument=>({id:'export-test',title:'합성',folder:'미분류',folderId:'folder-unfiled',
     lines:raw.split('\n').map((text,i)=>({id:'test-line-'+i,text}))});
