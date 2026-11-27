@@ -183,6 +183,22 @@ export function canReplayBatch(batch:TuBatch, writeExtras=REPEAT_EXTRAS_WRITE, w
     return gated.length === ops.length && gated.every((op,i) => op === ops[i]);
   });
 }
+// Earlier clients parked an unanswered batch and could rotate that list on retry.
+// Resume assigned batches by their durable outbox keys before assigning any new work.
+export function resumeUnconfirmedBatch(s: Snapshot) {
+  const saved = new Map(s.meta.unconfirmedBatches?.map(batch => [batch.batchId, batch]));
+  if (s.meta.batch) saved.set(s.meta.batch.batchId, s.meta.batch);
+  const ordered: TuBatch[] = [];
+  for (const q of [...s.outbox.values()].sort((a,b) => a.key - b.key)) {
+    const batch = q.batchId && saved.get(q.batchId);
+    if (batch) {
+      ordered.push(batch);
+      saved.delete(batch.batchId);
+    }
+  }
+  s.meta.unconfirmedBatches = ordered;
+  s.meta.batch = ordered[0] ?? null;
+}
 export function nextBatch(
   s: Snapshot,
   now = Date.now(),
@@ -244,9 +260,7 @@ export function nextBatch(
   let size = overhead;
   let count = 0;
   const batchCreatedRepeats = new Set<string>();
-  const parked=new Set(s.meta.unconfirmedBatches?.map(batch=>batch.batchId));
   for (const q of [...s.outbox.values()].sort((a,b)=>a.key-b.key)) {
-    if(q.batchId && parked.has(q.batchId))continue;
     if (commands.length >= 200) break;
     if (q.ops.some(op => legacyRecordNote(op) !== undefined)) {
       holdRejected(s, q, 'legacy-note', now);

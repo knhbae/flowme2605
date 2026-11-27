@@ -557,7 +557,8 @@ for (const reached of [true, false]) test('assigned note batch looks up its orig
   } finally { off.close(); }
 });
 
-test('an incomplete disabled batch keeps its IDs while a later value syncs and the original receipt can settle', async () => {
+test('an incomplete disabled batch keeps its IDs and holds later edits until its receipt settles', async t => {
+  t.mock.timers.enable({apis:['setTimeout']});
   const { store, options, backend, note, value } = await noteFixture();
   const ids = await store.commitRecordCommands([[value],[note]]);
   const snap = await options.database.change('meta', s => { nextBatch(s, BASE_MS, true, true); });
@@ -571,14 +572,17 @@ test('an incomplete disabled batch keeps its IDs while a later value syncs and t
   } });
   try {
     await off.flush();
+    t.mock.timers.tick(15001);
     assert.equal(off.getCommandReceipt(ids[1]), 'unknown');
     const again = {...value,opId:newOpId(),percent:55} as TuOp;
     await off.commitOps([again]); await off.flush();
-    assert.ok(requests.some(r=>r.kind==='apply' && r.batch.commands.some(c=>c.ops[0].opId===again.opId)));
+    assert.ok(!requests.some(r=>r.kind==='apply'));
     const queued = [...(await options.database.read()).outbox.values()];
-    assert.deepEqual(queued.map(q=>[q.batchId,q.cmdId,q.ops]),batch.commands.map(c=>[batch.batchId,c.cmdId,c.ops]));
+    assert.deepEqual(queued.slice(0,2).map(q=>[q.batchId,q.cmdId,q.ops]),batch.commands.map(c=>[batch.batchId,c.cmdId,c.ops]));
+    assert.deepEqual(queued[2].ops,[again]);
     backend.handle(OWNER,{kind:'apply',batch}); partial=false; await off.flush();
     assert.equal(off.getCommandReceipt(ids[1]), 'applied');
+    assert.ok(requests.some(r=>r.kind==='apply' && r.batch.commands.some(c=>c.ops[0].opId===again.opId)));
     assert.equal((await options.database.read()).outbox.size,0);
   } finally { off.close(); }
 });
@@ -711,27 +715,91 @@ test('distinct rejected notes have ten recovery slots per day; oldest overflow m
   } finally {store.close();}
 });
 
-test('an unanswered undo times out, keeps its inverse and original IDs, and settles after a later ordinary edit',async()=>{
-  const {options,backend,note,value,store:initial}=await noteFixture();
-  await initial.commitRecordCommands([[note]]);await initial.flush();initial.close();
-  let receiptsAvailable=false;
-  let uncertain:Extract<TuRequest,{kind:'apply'}>|undefined;
-  const store=await createTuStore({...options,requestTimeoutMs:30,transport:async(req,signal)=>{
-    if(req.kind==='apply' && req.batch.commands[0].ops[0].kind==='note.undo' && !uncertain){
-      uncertain=req;backend.handle(OWNER,req);return new Promise(()=>{});
+test('gate OFF: restoring after 15 seconds waits for the original delete and its exact retry', async t => {
+  const {options, backend, task, store: initial} = await noteFixture();
+  initial.close();
+  t.mock.timers.enable({apis:['setTimeout']});
+  const sends: Extract<TuRequest,{kind:'apply'}>[] = [];
+  let disconnect!: (reason: Error) => void;
+  const store = await createTuStore({...options, progressNotesWrite:false, wait:async()=>{}, transport:async req=>{
+    if (req.kind === 'apply') {
+      sends.push(req);
+      if (sends.length === 1) return new Promise((_,reject)=>{disconnect=reject;});
     }
-    if(req.kind==='lookup' && !receiptsAvailable)return new Promise(()=>{});
     return backend.handle(OWNER,req);
   }});
   try {
-    let id='';await store.undo({firstOpId:note.opId},cmd=>{id=cmd;});await store.flush();
+    await store.deleteTasks([task.id]);
+    const sending = store.flush();
+    await new Promise<void>(resolve=>setImmediate(resolve));
+    assert.equal(sends[0].batch.commands[0].ops[0].kind,'task.delete');
+    t.mock.timers.tick(15001);
+    await new Promise<void>(resolve=>setImmediate(resolve));
+    await store.restoreTasks([task.id]);
+    const restoring = store.flush();
+    await new Promise<void>(resolve=>setImmediate(resolve));
+    disconnect(new Error('lost before the server received the delete'));
+    await Promise.all([sending,restoring]);
+    assert.deepEqual(sends.map(r=>r.batch.commands[0].ops[0].kind),['task.delete','task.delete','task.restore']);
+    assert.deepEqual(sends[1].batch,sends[0].batch);
+    assert.equal(pullAll(backend).tasks.find(row=>row.id===task.id)?.deleted_at,null);
+    assert.equal((await options.database.read()).outbox.size,0);
+  } finally { store.close(); }
+});
+
+test('a reopened outbox drains previously parked batches in original queue order',async()=>{
+  const {options,backend,task,store:initial}=await noteFixture();
+  await initial.deleteTasks([task.id]);
+  const first=(await options.database.change('meta',s=>{nextBatch(s);})).meta.batch!;
+  await initial.restoreTasks([task.id]);
+  // Reproduce the prior client's on-disk state after both requests missed their receipts.
+  const second=(await options.database.change('meta',s=>{
+    const firstEntry=[...s.outbox.values()].find(q=>q.batchId===first.batchId)!;
+    s.outbox.delete(firstEntry.key);
+    s.meta.batch=null;
+    const later=nextBatch(s)!;
+    s.outbox.set(firstEntry.key,firstEntry);
+    s.meta.unconfirmedBatches=[later,first];
+  })).meta.batch!;
+  initial.close();
+  const sent:string[]=[];
+  const store=await createTuStore({...options,progressNotesWrite:false,transport:async req=>{
+    if(req.kind==='apply')sent.push(req.batch.batchId);
+    return backend.handle(OWNER,req);
+  }});
+  try {
+    await store.flush();
+    assert.deepEqual(sent,[first.batchId,second.batchId]);
+    assert.equal(pullAll(backend).tasks.find(r=>r.id===task.id)?.deleted_at,null);
+    assert.equal((await options.database.read()).outbox.size,0);
+  } finally {store.close();}
+});
+
+test('a late undo notice keeps its inverse and the next edit waits for its receipt',async t=>{
+  t.mock.timers.enable({apis:['setTimeout']});
+  const {options,backend,note,value,store:initial}=await noteFixture();
+  await initial.commitRecordCommands([[note]]);await initial.flush();initial.close();
+  let disconnect!: (reason:Error)=>void;
+  let uncertain:Extract<TuRequest,{kind:'apply'}>|undefined;
+  const store=await createTuStore({...options,wait:async()=>{},transport:async req=>{
+    if(req.kind==='apply' && req.batch.commands[0].ops[0].kind==='note.undo' && !uncertain){
+      uncertain=req;backend.handle(OWNER,req);return new Promise((_,reject)=>{disconnect=reject;});
+    }
+    return backend.handle(OWNER,req);
+  }});
+  try {
+    let id='';await store.undo({firstOpId:note.opId},cmd=>{id=cmd;});
+    const sending=store.flush();
+    await new Promise<void>(resolve=>setImmediate(resolve));
+    t.mock.timers.tick(15001);
     assert.equal(store.getCommandReceipt(id),'unknown');
     assert.ok((await options.database.read()).meta.undo.some(u=>u.firstOpId===note.opId));
-    const [ordinary]=await store.commitRecordCommands([[value]]);await store.flush();
-    assert.equal(store.getCommandReceipt(ordinary),'applied');
+    const [ordinary]=await store.commitRecordCommands([[value]]);
+    assert.equal(store.getCommandReceipt(ordinary),undefined);
     const unresolved=[...(await options.database.read()).outbox.values()][0];
     assert.deepEqual([unresolved.batchId,unresolved.cmdId,unresolved.ops],[uncertain!.batch.batchId,id,uncertain!.batch.commands[0].ops]);
-    receiptsAvailable=true;await store.flush();
+    disconnect(new Error('reply lost after apply'));await sending;
+    assert.equal(store.getCommandReceipt(ordinary),'applied');
     assert.equal(store.getCommandReceipt(id),'applied');
     assert.ok(!(await options.database.read()).meta.undo.some(u=>u.firstOpId===note.opId));
   } finally {store.close();}

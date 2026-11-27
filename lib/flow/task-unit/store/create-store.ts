@@ -25,7 +25,7 @@ import { opText,type LocalText } from './returned-recovery';
 export interface TuStoreOptions {
   owner:string; transport?:TuTransport; open?:TuOpenValue; database?:TuDatabase;
   indexedDB?:IDBFactory; storage?:TuStorage; tabs?:TabOptions;
-  now?:()=>number; online?:()=>boolean; wait?:(ms:number)=>Promise<void>; requestTimeoutMs?:number;
+  now?:()=>number; online?:()=>boolean; wait?:(ms:number)=>Promise<void>;
   autoSync?:boolean; persist?:()=>Promise<boolean>;
   /** Optional test override for REPEAT_EXTRAS_WRITE at send time (defaults to REPEAT_EXTRAS_WRITE). */
   repeatExtrasWrite?:boolean;
@@ -122,6 +122,16 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
   let notice=snapshot.meta.syncNotice?.id===initialNotice?null:snapshot.meta.syncNotice??null;
   const auto=options.autoSync!==false;
   let unsent=false;
+  let receiptNotice:ReturnType<typeof setTimeout>|undefined;
+  let lateBatchId:string|undefined;
+  function watchReceipt(batch:Snapshot['meta']['batch']) {
+    clearTimeout(receiptNotice);
+    lateBatchId=undefined;
+    if(batch)receiptNotice=setTimeout(()=>{
+      lateBatchId=batch.batchId;
+      refreshStatus(true);
+    },15000);
+  }
   const refreshStatus=(draftChanged=false)=>{
     const nextHeld=[...snapshot.held.values()].sort((a,b)=>a.key-b.key);
     const changedHeld=!equal(held,nextHeld);
@@ -131,6 +141,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
       [...snapshot.outbox.values()],journal.entries().size + pending.size,network==='offline');
     if(isSendStop(snapshot.meta.stop))next.stopped=snapshot.meta.stop;
     if(snapshot.meta.unconfirmedBatches?.length)next.unconfirmed=snapshot.meta.unconfirmedBatches.reduce((n,b)=>n+b.commands.length,0);
+    else if(snapshot.meta.batch && snapshot.meta.batch.batchId===lateBatchId)next.unconfirmed=snapshot.meta.batch.commands.length;
     if(next.state==='saved' && dayDrafts.all().length)next={state:'memo-draft',count:dayDrafts.all().length};
     const nextNotice=snapshot.meta.syncNotice?.id===initialNotice?null:snapshot.meta.syncNotice??null;
     const noticeChanged=notice?.id!==nextNotice?.id;
@@ -144,6 +155,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
   const show=(s:Snapshot,remote:boolean,owned?:ReadonlySet<string>)=>{
     if(closed)return;
     const stateChanged=snapshot.meta.state!==s.meta.state || !equal(snapshot.meta.recordReceipts,s.meta.recordReceipts);
+    if(snapshot.meta.batch?.batchId!==s.meta.batch?.batchId)watchReceipt(s.meta.batch);
     snapshot=s;
     if(pending.size){
       const projection={...s,rows:new Map(s.rows),meta:{...s.meta}};
@@ -300,7 +312,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
   const background=(p:Promise<unknown>)=>void p.catch(()=>{writeFailed=true;refreshStatus();});
   if(options.transport && database.durable){
     sender=new Sender({read:()=>database.read(),write,lead:work=>tabs.lead(work),online,
-      now,wait:options.wait ?? (ms=>new Promise(resolve=>setTimeout(resolve,ms))),transport:options.transport,requestTimeoutMs:options.requestTimeoutMs,
+      now,wait:options.wait ?? (ms=>new Promise(resolve=>setTimeout(resolve,ms))),transport:options.transport,
       network:state=>{network=state;refreshStatus();},writeExtras:options.repeatExtrasWrite,writeNotes:options.progressNotesWrite});
   }
   function endEdit(id:string) {
@@ -459,7 +471,8 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
       return ids;
     },
     getCommandReceipt:id=>snapshot.meta.recordReceipts?.[id] ?? (snapshot.held.has(id)?'rejected':
-      snapshot.meta.unconfirmedBatches?.some(b=>b.commands.some(c=>c.cmdId===id))?'unknown':undefined),
+      (snapshot.meta.batch?.batchId===lateBatchId && snapshot.meta.batch?.commands.some(c=>c.cmdId===id)) ||
+        snapshot.meta.unconfirmedBatches?.some(b=>b.commands.some(c=>c.cmdId===id))?'unknown':undefined),
     commitOps:commit, canUndoCommand:target=>writable() && commandUndoIndex(snapshot,target)>=0,
     peekUndo:()=>{const last=writable()?snapshot.meta.undo.at(-1):undefined;return last?{ids:[...new Set(last.ops.map(op=>op.id))]}:null;},
     async undo(target,onQueued){
@@ -521,7 +534,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
       flushing=drain().finally(()=>{flushing=undefined;});
       return flushing;
     },close(){
-      if(closed)return;closed=true;sender?.close();for(const timer of timers.values())clearTimeout(timer);
+      if(closed)return;closed=true;clearTimeout(receiptNotice);sender?.close();for(const timer of timers.values())clearTimeout(timer);
       clearInterval(poll);tabs.close();listeners.clear();globalThis.removeEventListener?.('online',wake);
       globalThis.removeEventListener?.('offline',offline);globalThis.removeEventListener?.('pagehide',suspend);
       globalThis.removeEventListener?.('focus',wake);globalThis.removeEventListener?.('pageshow',wake);
@@ -553,6 +566,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
   if(persist && snapshot.meta.persisted===null && !tabs.readOnly) {
     try{const r=await persist();snapshot=await database.change('meta',s=>{s.meta.persisted=r;});}catch{/* storage outcome is informational */}
   }
+  watchReceipt(snapshot.meta.batch);
   refreshStatus();
   if(auto)sender?.schedule(0);
   return api;
