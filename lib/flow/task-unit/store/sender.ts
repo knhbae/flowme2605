@@ -219,8 +219,13 @@ export class Sender {
         let found:Found;
         try{found=await this.lookup(previous);}
         catch(e){
-          // Receiving server changes never waits on sending (Codex r2 P1).
-          if(e instanceof WaitingReceipt && needPull && !this.closed){await this.pull();this.p.network('ready');}
+          // A gated batch with uncertain reachability keeps its original assignment while pull still runs.
+          if(!this.closed && !(e instanceof TerminalReply || e instanceof AuthenticationRequired) &&
+              (e instanceof WaitingReceipt || canSplitUnreachedNoteBatch(previous,this.p.writeNotes))) {
+            await this.pull();
+            if(!this.closed)this.p.network('ready');
+            throw new WaitingReceipt('waiting for original batch receipt',{cause:e});
+          }
           throw e;
         }
         if(this.closed)return;
@@ -232,7 +237,7 @@ export class Sender {
         }
         if(found.kind==='absent')unreached=previous.batchId;
         if (!canReplayBatch(previous,this.p.writeExtras,this.p.writeNotes) &&
-            !(unreached && canSplitUnreachedNoteBatch(previous,this.p.writeExtras,this.p.writeNotes)) &&
+            !(unreached && canSplitUnreachedNoteBatch(previous,this.p.writeNotes)) &&
             state.meta.unconfirmedBatches?.length) {
           if(needPull && !this.closed){await this.pull();this.p.network('ready');}
           throw new WaitingReceipt('waiting for original batch receipt');

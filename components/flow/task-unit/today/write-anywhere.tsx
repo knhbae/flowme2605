@@ -11,7 +11,7 @@ import { keyBetween } from '../../../../lib/flow/task-unit/model/sort-key';
 import { newFolderId, newOpId } from '../../../../lib/flow/task-unit/model/ids';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import { isImeComposing } from '../../../../lib/flow/task-unit/compute/line-input';
-import { bandTapY, placeWritePop, primaryChoiceHint, WA_GUIDE, waHit, type WaHit, type WaLayout, type WaLine } from '../../../../lib/flow/task-unit/compute/write-anywhere';
+import { placeWritePop, primaryChoiceHint, WA_GUIDE, waHit, type WaHit, type WaLayout, type WaLine } from '../../../../lib/flow/task-unit/compute/write-anywhere';
 import { insertLineBelow } from '../line/TuLineList';
 import { normalizedFolder } from '../line/FolderSheet';
 import { pendingFolder } from '../line/line-return';
@@ -323,15 +323,7 @@ export function WriteAnywhere({ store, root, writeNoFolder, writeInFolder, onWri
     };
     const cancel = () => { fuzzed = null; };
     const mouseDown = (e: MouseEvent) => {
-      if (fuzzed && e.target === fuzzed.field && e.timeStamp - fuzzed.at < 1000) { e.preventDefault(); return; }
-      // A repeat write band never takes the focus itself (Codex r2 P2): its press ends the line being written, as a press
-      // on an empty spot does, and the focus goes to the choices it opens.
-      const band = e.target instanceof Element ? e.target.closest('[data-v4-repeat-band]') : null;
-      if (band && el.contains(band)) {
-        e.preventDefault();
-        const prior = document.activeElement;
-        if (prior instanceof HTMLElement && prior !== band && el.contains(prior)) prior.blur();
-      }
+      if (fuzzed && e.target === fuzzed.field && e.timeStamp - fuzzed.at < 1000) e.preventDefault();
     };
     const touch = (e: TouchEvent) => { if (closing) e.stopPropagation(); };
     // Esc closes the popup (never during IME composition).
@@ -394,10 +386,18 @@ export function WriteAnywhere({ store, root, writeNoFolder, writeInFolder, onWri
       if (e.defaultPrevented || store.readOnly) return;
       if (!t || t.closest(WA_SKIP_SELECTOR)) return;
       if (t instanceof HTMLTextAreaElement) return;
-      const recentY = activeFuzzed ? activeFuzzed.y : (e.timeStamp - downAt < 1000 ? downY : null);
-      // A band activated without a press on it (keyboard, screen reader) stands for its middle.
       const band = t.closest<HTMLElement>('[data-v4-repeat-band]');
-      const y = band ? bandTapY(band.getBoundingClientRect(), e.detail === 0 ? null : recentY) : recentY ?? e.clientY;
+      const bandDay = band && dayOf(band);
+      if (band && bandDay) {
+        // The band names its destination, including for a click without pointer coordinates.
+        const folder = band.dataset.v4RepeatBandFolder;
+        go(() => {
+          if (folder) folderLine(folder, bandDay);
+          else writeNoFolder('day/' + bandDay, null);
+        });
+        return;
+      }
+      const y = activeFuzzed ? activeFuzzed.y : (e.timeStamp - downAt < 1000 ? downY : e.clientY);
       // Clicking the title column wrapper (e.g. timed row top padding or left/right margin of title) edits that line,
       // while space below the title textarea's bottom falls through as a write-anywhere gap.
       const titleCol = t.closest<HTMLElement>('[data-v4-title-col]');

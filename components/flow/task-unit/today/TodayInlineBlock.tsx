@@ -165,7 +165,6 @@ export function TodayInlineBlock({
       <div data-tu-place="" data-tu-unit={unit} data-tu-date={date ?? ''} data-tu-folder-id={folderId ?? ''} data-tu-parent-id="">
         {renderLineList(taskLines, base, place, undefined, blank, folderId ? 'f-' + folderId : 'f-unfiled', mixedItems)}
         {showRepeatBand && (
-          // A pointer band: out of the Tab order and never focused by a press (the focus goes to what it opens), named for screen readers.
           <button type="button" tabIndex={-1} className={d4.repeatBand} data-v4-repeat-band="" data-v4-repeat-band-folder={folderId ?? ''} aria-label="반복 아래에 할 일 쓰기" onMouseDown={e => e.preventDefault()} />
         )}
       </div>

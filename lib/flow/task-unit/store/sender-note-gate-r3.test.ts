@@ -3,11 +3,12 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { newBatchId, newCmdId, newDeviceId, newFolderId, newOpId, newTaskId } from '../model/ids';
-import type { TuOp } from '../model/ops';
+import type { TuOp, TuPutRow } from '../model/ops';
 import { isTuPullResult, type TuOpenValue, type TuRequest } from '../model/wire';
 import { TuMemoryBackend } from '../server/memory-backend';
 import { createTuStore } from './create-store';
 import { memoryDatabase, type Snapshot } from './idb';
+import { localOp } from './memory-store';
 import { enqueue, nextBatch } from './outbox';
 import { acceptOpen } from './sender';
 
@@ -27,7 +28,7 @@ function makeStorage() {
     removeItem: (k: string) => { map.delete(k); },
   };
 }
-const put = (id: string, title: string, at = now, row: Partial<typeof place> = {}): TuOp =>
+const put = (id: string, title: string, at = now, row: Partial<TuPutRow> = {}): TuOp =>
   ({ kind: 'task.put', id, opId: newOpId(), at, row: { ...place, ...row, title } });
 const note = (id: string, text: string, at = now): TuOp =>
   ({ kind: 'note.put', target: 'task', id, day: today, opId: newOpId(), at, expected: null, values: { note: text } });
@@ -110,9 +111,9 @@ test('gate OFF (unassigned, assigned, earlier-version parked): another task is s
   }
 });
 
-test('gate OFF: packing holds back only the same task — its edits, sub-tasks, undo and the removal of its folder — while other tasks go', () => {
+test('gate OFF: packing holds back the same task, its sub-tasks and the removal of its folder while other tasks go', async () => {
   const s = memoryDatabase({ durable: true });
-  return s.change('meta', snap => {
+  await s.change('meta', snap => {
     snap.meta.deviceId = newDeviceId();
     acceptOpen(snap, open, now);
     const folder = newFolderId(), t1 = newTaskId(), sub = newTaskId(), t2 = newTaskId(), t3 = newTaskId();
@@ -123,36 +124,46 @@ test('gate OFF: packing holds back only the same task — its edits, sub-tasks, 
     const removeFolder = enqueue(snap, [{ kind: 'folder.delete', id: folder, opId: newOpId(), at: now + 4, base: 0, withTasks: false, deleteBatch: newCmdId() }], now + 4, false);
     const noteOnly = enqueue(snap, [note(t3, '단독 메모', now + 5)], now + 5, false);
     const later = enqueue(snap, [put(t3, '나중 할 일', now + 6, { sort_key: 'K4' })], now + 6, false);
+    const parent = newTaskId(), existingChild = newTaskId();
+    assert.equal(localOp(snap, put(parent, '기존 상위 할 일'), now).result, 'applied');
+    assert.equal(localOp(snap, put(existingChild, '기존 하위 할 일', now, { parent_id: parent }), now).result, 'applied');
+    const childEdit = enqueue(snap, [
+      { kind: 'task.set', id: existingChild, opId: newOpId(), at: now + 7, base: 0, group: 'title', value: { title: '하위 제목 수정' } },
+      note(existingChild, '하위 메모', now + 7),
+    ], now + 7, false);
+    const parentDelete = enqueue(snap, [del(parent, now + 8)], now + 8, false);
     const batch = nextBatch(snap, now + 10, true, false);
     assert.ok(batch);
     assert.deepEqual(batch.commands.map(c => c.cmdId), [other.cmdId, later.cmdId], 'only independent commands are packed, in order');
-    for (const q of [mixed, title, child, removeFolder, noteOnly]) assert.equal(snap.outbox.get(q.key)?.batchId, undefined);
+    for (const q of [mixed, title, child, removeFolder, noteOnly, childEdit, parentDelete]) {
+      assert.equal(snap.outbox.get(q.key)?.batchId, undefined);
+    }
     assert.equal(snap.held.size, 0);
 
     // Gate ON: everything goes in the original order.
     snap.meta.batch = null;
     for (const [key, q] of snap.outbox) snap.outbox.set(key, { ...q, batchId: undefined });
     const all = nextBatch(snap, now + 20, true, true);
-    assert.deepEqual(all?.commands.map(c => c.cmdId), [mixed, title, child, other, removeFolder, noteOnly, later].map(q => q.cmdId));
+    assert.deepEqual(all?.commands.map(c => c.cmdId), [mixed, title, child, other, removeFolder, noteOnly, later, childEdit, parentDelete].map(q => q.cmdId));
   });
 });
 
-test('gate OFF: a purge never passes a held mixed note command (a delay, not a reordering)', () => {
+test('gate OFF: a purge never passes a held mixed note command', async () => {
   const s = memoryDatabase({ durable: true });
-  return s.change('meta', snap => {
+  await s.change('meta', snap => {
     snap.meta.deviceId = newDeviceId();
     acceptOpen(snap, open, now);
     const t1 = newTaskId(), t2 = newTaskId(), t3 = newTaskId();
     enqueue(snap, [put(t1, '메모 할 일'), note(t1, '메모')], now, false);
     const before = enqueue(snap, [put(t2, '앞 할 일', now + 1, { sort_key: 'K2' })], now + 1, false);
-    enqueue(snap, [{ kind: 'trash.purge', id: 'all', opId: newOpId(), at: now + 2 } as TuOp], now + 2, false);
+    enqueue(snap, [{ kind: 'trash.purge', id: 'all', opId: newOpId(), at: now + 2 }], now + 2, false);
     enqueue(snap, [put(t3, '뒤 할 일', now + 3, { sort_key: 'K3' })], now + 3, false);
     const batch = nextBatch(snap, now + 10, true, false);
     assert.deepEqual(batch?.commands.map(c => c.cmdId), [before.cmdId]);
   });
 });
 
-test('gate OFF: an incomplete receipt for a mixed batch keeps the batch and still pulls server changes (not shown as offline)', async () => {
+async function assertUnknownMixedBatchKeepsPulling(mode: 'partial' | 'network-error') {
   const server = new TuMemoryBackend([owner], () => now);
   const db = memoryDatabase({ durable: true });
   const ls = makeStorage();
@@ -169,7 +180,10 @@ test('gate OFF: an incomplete receipt for a mixed batch keeps the batch and stil
   const requests: TuRequest[] = [];
   const store = await createTuStore(storeOptions(db, ls, false, async req => {
     requests.push(req);
-    if (req.kind === 'lookup') return { ok: true, value: { batchId: req.batchId, results: [{ opId: putOp.opId, result: 'applied', seq: 1 }] } };
+    if (req.kind === 'lookup') {
+      if (mode === 'network-error') throw new Error('lookup unavailable');
+      return { ok: true, value: { batchId: req.batchId, results: [{ opId: putOp.opId, result: 'applied', seq: 1 }] } };
+    }
     return server.handle(owner, req);
   }));
   try {
@@ -180,10 +194,19 @@ test('gate OFF: an incomplete receipt for a mixed batch keeps the batch and stil
     const snap = await db.read();
     assert.equal(snap.meta.batch?.batchId, batchId);
     assert.equal(snap.outbox.size, 1);
+    assert.deepEqual(snap.meta.batch?.commands[0].ops, [putOp, noteOp]);
     assert.notEqual(store.getStatus().state, 'offline');
   } finally {
     store.close();
   }
+}
+
+test('gate OFF: a partial receipt for a mixed batch preserves the batch and still pulls', async () => {
+  await assertUnknownMixedBatchKeepsPulling('partial');
+});
+
+test('gate OFF: a failed lookup for a mixed batch preserves the batch and still pulls', async () => {
+  await assertUnknownMixedBatchKeepsPulling('network-error');
 });
 
 test('gate OFF: with only held commands left, the cycle still pulls', async () => {
