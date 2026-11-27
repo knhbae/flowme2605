@@ -160,3 +160,25 @@ test('선택 창 위치 계산(placeWritePop)과 첫 칸 한 줄 안내(primaryC
   assert.equal(primaryChoiceHint('지식 허브에 할 일'), '지식 허브에 할 일 · Enter');
   assert.equal(primaryChoiceHint('폴더 없이 할 일'), '폴더 없이 할 일 · Enter');
 });
+
+test('제목·메모 입력칸 전체 영역(상하 여백·경계 포함)은 빈 곳으로 판정되지 않는다', () => {
+  // Full 46px title textarea boxes (padding included: 100..146 and 180..226) and memo box (146..170)
+  const fullBoxLayout: WaLayout = {
+    headBottom: 60,
+    folders: [],
+    lines: [
+      { id: 'a', parent: null, folder: null, glyphTop: 100, glyphBottom: 146, contentBottom: 170 },
+      { id: 'b', parent: null, folder: null, glyphTop: 180, glyphBottom: 226 },
+    ],
+  };
+  // Top and bottom padding inside title B (180..191 and 215..226) -> title, NOT a gap!
+  assert.deepEqual(waHit(fullBoxLayout, 180), { kind: 'title', id: 'b' });
+  assert.deepEqual(waHit(fullBoxLayout, 184), { kind: 'title', id: 'b' });
+  assert.deepEqual(waHit(fullBoxLayout, 222), { kind: 'title', id: 'b' });
+  assert.deepEqual(waHit(fullBoxLayout, 226), { kind: 'title', id: 'b' });
+  // Inside and at exact bottom edge of A's memo (147..170) -> null, NOT a gap!
+  assert.equal(waHit(fullBoxLayout, 150), null);
+  assert.equal(waHit(fullBoxLayout, 170), null);
+  // Real gap between A's memo (170) and B's title box (180) -> task gap
+  assert.deepEqual(waHit(fullBoxLayout, 175), { kind: 'task', after: 'a', y: 170 });
+});

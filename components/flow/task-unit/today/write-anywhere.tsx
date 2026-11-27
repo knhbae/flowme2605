@@ -18,13 +18,44 @@ import { pendingFolder } from '../line/line-return';
 import { snack } from './preview-context';
 import s from './write-anywhere.module.css';
 
-/** A title's lines on screen (±4px): a tap there edits it; elsewhere on the field is a gap. */
+/** A title field's full box on screen (including its padding / timed header wrapper): never treated as a gap. */
 export function glyphBox(field: HTMLTextAreaElement): { top: number; bottom: number } {
-  const r = field.getBoundingClientRect(), cs = getComputedStyle(field);
-  const fs = parseFloat(cs.fontSize) || 16, lh = parseFloat(cs.lineHeight) || fs * 1.4;
-  const pt = parseFloat(cs.paddingTop) || 0, pb = parseFloat(cs.paddingBottom) || 0;
-  const rows = Math.max(1, Math.round((field.clientHeight - pt - pb) / lh)), first = r.top + field.clientTop + pt;
-  return { top: first + (lh - fs) / 2 - 4, bottom: first + rows * lh - (lh - fs) / 2 + 4 };
+  const r = field.getBoundingClientRect();
+  const col = typeof field.closest === 'function' ? field.closest<HTMLElement>('[data-v4-title-col]') : null;
+  if (col && typeof col.getBoundingClientRect === 'function') {
+    const cr = col.getBoundingClientRect();
+    if (cr.height) return { top: Math.min(r.top, cr.top), bottom: Math.max(r.bottom, cr.bottom) };
+  }
+  return { top: r.top, bottom: r.bottom };
+}
+
+function isEditableNode(node: unknown): boolean {
+  if (!node || typeof node !== 'object') return false;
+  if (typeof HTMLTextAreaElement !== 'undefined' && node instanceof HTMLTextAreaElement) return true;
+  if (typeof HTMLInputElement !== 'undefined' && node instanceof HTMLInputElement) return true;
+  if (typeof HTMLSelectElement !== 'undefined' && node instanceof HTMLSelectElement) return true;
+  const el = node as { tagName?: string; isContentEditable?: boolean; getAttribute?: (name: string) => string | null };
+  const tag = el.tagName?.toUpperCase();
+  if (tag === 'TEXTAREA' || tag === 'INPUT' || tag === 'SELECT') return true;
+  if (el.isContentEditable) return true;
+  if (typeof el.getAttribute === 'function') {
+    const ce = el.getAttribute('contenteditable');
+    if (ce === '' || ce === 'true') return true;
+  }
+  return false;
+}
+
+function isButtonNode(node: unknown): boolean {
+  if (!node || typeof node !== 'object') return false;
+  if (typeof HTMLButtonElement !== 'undefined' && node instanceof HTMLButtonElement) return true;
+  return (node as { tagName?: string }).tagName?.toUpperCase() === 'BUTTON';
+}
+
+function isNodeInsidePop(node: unknown, popBox: HTMLElement | null): boolean {
+  if (!node || typeof node !== 'object') return false;
+  if (popBox && (node === popBox || (typeof popBox.contains === 'function' && popBox.contains(node as Node)))) return true;
+  if (typeof (node as Element).closest === 'function' && (node as Element).closest('[data-wa-pop]')) return true;
+  return false;
 }
 /** The day's lines (tasks and repeat rows) and folder heads as the hit test wants them. */
 function measure(day: Element): WaLayout {
@@ -92,7 +123,7 @@ function rowsOf(day: Element): Row[] {
       const field = el.querySelector<HTMLTextAreaElement>('textarea[data-v4-repeat-title]');
       if (!field) continue;
       const g = glyphBox(field), r = el.getBoundingClientRect();
-      let inkTop = g.top + 4, inkBottom = g.bottom - 4;
+      let inkTop = g.top, inkBottom = g.bottom;
       for (const part of el.querySelectorAll('[data-v4-time-above], [data-v4-record-meta], ul, textarea[data-v4-repeat-memo]')) {
         const p = part.getBoundingClientRect();
         if (p.height) { inkTop = Math.min(inkTop, p.top); inkBottom = Math.max(inkBottom, p.bottom); }
@@ -103,7 +134,7 @@ function rowsOf(day: Element): Row[] {
     const field = el.querySelector<HTMLTextAreaElement>('textarea[data-tu-title]');
     if (!field || field.dataset.tuBlank === 'true') continue;
     const g = glyphBox(field), r = el.getBoundingClientRect();
-    let inkTop = g.top + 4, inkBottom = g.bottom - 4;
+    let inkTop = g.top, inkBottom = g.bottom;
     for (const part of el.querySelectorAll('[data-record-chip], [data-v4-time-above], textarea[aria-label="메모"]')) {
       const p = part.getBoundingClientRect();
       if (p.height) { inkTop = Math.min(inkTop, p.top); inkBottom = Math.max(inkBottom, p.bottom); }
@@ -219,7 +250,7 @@ export function WriteAnywhere({ store, root, writeNoFolder, writeInFolder, onWri
     return out;
   }
   function popFor(hit: WaHit, day: string, dayEl: Element, y: number): Pop | null {
-    const at = { ...gapAt(dayEl, y), side: 'below' as const };
+    const at = { ...gapAt(dayEl, y), side: 'below' as const, grab: true };
     if (hit.kind === 'task') return { ...at, plus: { label: '새 할 일', run: () => go(() => { insertLineBelow(hit.after); }) } };
     if (hit.kind === 'folder-task') return { ...at, plus: { label: '새 할 일', run: () => go(() => { if (hit.folder) folderLine(hit.folder, day); else noFolder(day); }) } };
     if (hit.kind === 'sub') return { ...at, plus: { label: '하위 할 일', run: () => go(() => { insertLineBelow(hit.after); }) } };
@@ -251,24 +282,19 @@ export function WriteAnywhere({ store, root, writeNoFolder, writeInFolder, onWri
     if (!el) return;
     // Gemini 21:2x: wider folder bands (the bottom inside a folder box, under a bundle's memo) while this is on.
     el.classList.add(s.on);
-    let closing = false, downY = 0, downAt = -1e9, blocked: HTMLTextAreaElement | null = null;
+    let closing = false, downY = 0, downAt = -1e9;
     // Gemini 21:2x: a tap outside an open popup only closes it — its pointerdown, touchstart and click go no further (no
-    // focus, long press, swipe or drag under it; Gemini review P1-5). A tap on a title outside its lines does not focus it
-    // and does not start its edit (P1-1); other pointerdowns go on (long press, ⋯ drag, swipe).
+    // focus, long press, swipe or drag under it; Gemini review P1-5). Title and memo fields (including their padding) are
+    // never blocked: tapping anywhere inside them focuses and edits that line.
     const down = (e: PointerEvent) => {
       // A closing press that brought no click (a drag, a press the browser kept) must not eat the next tap's click.
-      closing = false; blocked = null; downY = e.clientY; downAt = e.timeStamp;
+      closing = false; downY = e.clientY; downAt = e.timeStamp;
       const t = e.target instanceof Element ? e.target : null;
       if (popRef.current && !t?.closest('[data-wa-pop]')) { closing = true; e.preventDefault(); e.stopPropagation(); hide(); return; }
-      const field = t?.closest<HTMLTextAreaElement>('textarea[data-tu-title], textarea[data-v4-repeat-title]');
-      if (field && el.contains(field) && field !== document.activeElement && field.dataset.tuBlank !== 'true' && !field.readOnly) {
-        const g = glyphBox(field);
-        if (e.clientY < g.top || e.clientY > g.bottom) { e.preventDefault(); blocked = field; }
-      }
     };
     const touch = (e: TouchEvent) => { if (closing) e.stopPropagation(); };
-    // Esc closes it (keyboards; the line being written keeps its own Esc for the next press).
-    // Enter runs the primary choice when a choice/plus popup is open (never during IME or inside NewFolder).
+    // Esc closes the popup (never during IME composition).
+    // Enter and Arrow keys are handled ONLY when focus is inside the popup; keys on another input/line pass through untouched.
     const key = (e: KeyboardEvent) => {
       const p = popRef.current;
       if (!p) return;
@@ -279,27 +305,52 @@ export function WriteAnywhere({ store, root, writeNoFolder, writeInFolder, onWri
         hide();
         return;
       }
-      if (e.key === 'Enter' && !p.newFolder && !isImeComposing(e, false)) {
-        if (e.target instanceof HTMLButtonElement) return;
+      if (p.newFolder || isImeComposing(e, false)) return;
+      const active = document.activeElement;
+      if (!isNodeInsidePop(active, box.current)) return;
+      if (e.target && !isNodeInsidePop(e.target, box.current)) return;
+      if (e.key === 'Enter') {
+        if (isButtonNode(e.target) || isButtonNode(active)) return;
         const primary = p.choices?.[0] ?? p.plus;
         if (!primary) return;
         e.preventDefault();
         e.stopPropagation();
         primary.run();
+        return;
       }
+      if (e.key === 'ArrowDown' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowLeft') {
+        const buttons = box.current && typeof box.current.querySelectorAll === 'function'
+          ? [...box.current.querySelectorAll<HTMLButtonElement>('button:not(:disabled)')]
+          : [];
+        if (!buttons.length) return;
+        const idx = buttons.indexOf(active as HTMLButtonElement);
+        const dir = e.key === 'ArrowUp' || e.key === 'ArrowLeft' ? -1 : 1;
+        const nextIdx = idx < 0 ? (dir > 0 ? 0 : buttons.length - 1) : (idx + dir + buttons.length) % buttons.length;
+        e.preventDefault();
+        e.stopPropagation();
+        buttons[nextIdx]?.focus({ preventScroll: true });
+      }
+    };
+    // Close the choice popup whenever focus moves to another editable field outside the popup.
+    const onFocusIn = (e: FocusEvent) => {
+      if (!popRef.current) return;
+      const target = e.target ?? document.activeElement;
+      if (!target || isNodeInsidePop(target, box.current)) return;
+      if (isEditableNode(target)) hide();
     };
     const swallow = (e: MouseEvent) => { if (!closing) return; closing = false; e.preventDefault(); e.stopImmediatePropagation(); };
     const click = (e: MouseEvent) => {
       const t = e.target instanceof Element ? e.target : null;
-      // The title kept from focusing is not edited by this click either (its own click handler would start the edit).
-      if (blocked && t && blocked.contains(t)) e.stopPropagation();
-      blocked = null;
       if (e.defaultPrevented || store.readOnly) return;
-      if (!t || t.closest('button, a, input, select, label, [role="switch"], [data-tu-line-board], [data-wa-pop], [data-wa-guide], [data-v4-detail-page]')) return;
-      // A memo (or any other field) is edited as usual; a title being written stays as it is.
-      if (t instanceof HTMLTextAreaElement && (t === document.activeElement || (!t.hasAttribute('data-tu-title') && !t.hasAttribute('data-v4-repeat-title')))) return;
-      // The finger's own point: a touch click can be moved onto the nearby title (the browser's touch adjustment), which
-      // would read a gap tap as a title tap after pointerdown already kept the title from focusing.
+      if (!t || t.closest('button, a, input, select, textarea, label, [role="switch"], [data-tu-line-board], [data-wa-pop], [data-wa-guide], [data-v4-detail-page]')) return;
+      if (t instanceof HTMLTextAreaElement) return;
+      // Clicking the title column wrapper (e.g. timed row top padding) edits that line instead of opening a gap popup.
+      const titleCol = t.closest<HTMLElement>('[data-v4-title-col]');
+      if (titleCol) {
+        const field = titleCol.querySelector<HTMLTextAreaElement>('textarea');
+        if (field && !field.readOnly) field.focus({ preventScroll: true });
+        return;
+      }
       const y = e.timeStamp - downAt < 1000 ? downY : e.clientY;
       let dayEl = t.closest('section[data-tu-day]');
       let day = dayOf(t);
@@ -336,10 +387,11 @@ export function WriteAnywhere({ store, root, writeNoFolder, writeInFolder, onWri
     window.addEventListener('touchstart', touch, { capture: true, passive: true });
     window.addEventListener('click', swallow, true);
     window.addEventListener('keydown', key, true);
+    window.addEventListener('focusin', onFocusIn, true);
     el.addEventListener('click', click);
     el.addEventListener('scroll', scrolled, { passive: true });
     return () => { el.classList.remove(s.on); window.removeEventListener('pointerdown', down, true); window.removeEventListener('touchstart', touch, true);
-      window.removeEventListener('click', swallow, true); window.removeEventListener('keydown', key, true); el.removeEventListener('click', click); el.removeEventListener('scroll', scrolled); };
+      window.removeEventListener('click', swallow, true); window.removeEventListener('keydown', key, true); window.removeEventListener('focusin', onFocusIn, true); el.removeEventListener('click', click); el.removeEventListener('scroll', scrolled); };
   }, [root, store]);
   // Attach directly below the write line (or directly above when there is no room below), clamped on screen.
   // Re-runs when the keyboard or visualViewport moves (Gemini review P2-9).
@@ -377,10 +429,13 @@ export function WriteAnywhere({ store, root, writeNoFolder, writeInFolder, onWri
     vv?.addEventListener('resize', fit); vv?.addEventListener('scroll', fit);
     return () => { vv?.removeEventListener('resize', fit); vv?.removeEventListener('scroll', fit); };
   }, [pop, root]);
-  // Choices from a date head hold the focus (not a button: a line that just ended takes focus back from body or a button).
+  // Hold focus inside the popup when opened, unless another editable field currently holds focus.
   useLayoutEffect(() => {
     const el = box.current;
-    if (pop?.grab && el && !el.contains(document.activeElement)) el.focus({ preventScroll: true });
+    if (!pop?.grab || pop.newFolder || !el) return;
+    const active = document.activeElement;
+    if (isNodeInsidePop(active, el) || isEditableNode(active)) return;
+    el.focus({ preventScroll: true });
   }, [pop]);
   if (!pop || typeof document === 'undefined') return null;
   const list = root()?.getBoundingClientRect();

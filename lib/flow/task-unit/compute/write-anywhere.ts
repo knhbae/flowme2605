@@ -6,7 +6,7 @@
 //   - Below a folder's last bundle, the upper half of the next folder's head, and below the day's last folder: the folder
 //     boundary — [{폴더}에 할 일] [새 폴더] [폴더 없이 할 일]. Above everything (the date head, above the first line): the top.
 
-/** A line on screen, in order: a task (root), a sub-task, or a repeat row, its title's glyph box (already widened by ±4px). */
+/** A line on screen, in order: a task (root), a sub-task, or a repeat row, its title field's full box (padding included). */
 export type WaLine = { id: string; parent: string | null; folder: string | null; glyphTop: number; glyphBottom: number;
   /** A task's bundle end: the bottom of its title, memo, notes and sub-tasks (whichever is lowest). */
   contentBottom?: number;
@@ -66,7 +66,7 @@ export function waHit(layout: WaLayout, y: number): WaHit | null {
     const r = roots[i], end = Math.max(r.glyphBottom, r.contentBottom ?? r.glyphBottom), next = roots[i + 1];
     const nextHead = layout.folders.find(f => f.headTop >= end);
     const limit = Math.min(next?.glyphTop ?? Infinity, nextHead?.headTop ?? Infinity);
-    if (y < end || y >= limit) continue;
+    if (y <= end || y >= limit) continue;
     const lastInFolder = !next || next.folder !== r.folder || (nextHead !== undefined && nextHead.headTop < (next?.glyphTop ?? Infinity));
     if (r.folder && lastInFolder) return { kind: 'folder-end', folder: r.folder, after: r.repeat ? null : r.id, y: end };
     if (r.repeat) return { kind: 'folder-task', folder: r.folder, y: end };
