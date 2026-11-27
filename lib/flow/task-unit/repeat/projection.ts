@@ -69,8 +69,8 @@ export function repeatHistory(repeats:readonly TuRepeat[],occurrences:readonly T
       let d=0,curId:string|null|undefined=id;
       const trail=new Set<string>([id]);
       while(curId){
-        const cur=byId.get(curId)??(curId===start.id?start:undefined);
-        const prevId=cur?.prev_repeat_id;
+        const cur:TuRepeat|undefined=byId.get(curId)??(curId===start.id?start:undefined);
+        const prevId:string|null|undefined=cur?.prev_repeat_id;
         if(!prevId || trail.has(prevId))break;
         trail.add(prevId);d++;curId=prevId;
       }
