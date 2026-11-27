@@ -7,6 +7,7 @@ do $guard$
 declare r record; got text;
 begin
   for r in select * from (values
+      ('tu_account_clear_v1()','f8eb3fda8df73f079826f4fed5ec1c8b','16ab22700b43120524a1592f561fef1a'),
       ('tu_operation_internal_v1(jsonb,jsonb)','2d92c2ee07a9e77495376638de31ddcd','34e363bd59aeca3ec6ac810e0d458766'),
       ('tu_page_internal_v1(bigint,bigint,integer,boolean)','42e7458fdf09d849359da99357dea9e8','8ad8f4846a787c7a38661154cba44cad'),
       ('tu_backup_document_v1()','f7ecd18cbae9292a8461f79c1494553d','56b20db4653e67ac99c58117453e9e55'),
@@ -40,6 +41,42 @@ begin
   end loop;
 end;
 $guard$;
+
+-- Restore the morning-push account-erasure guard; the retained note table blocks deletion until reapply.
+create or replace function flowme_private.tu_account_clear_v1() returns boolean language plpgsql stable security invoker set search_path='' set row_security=off
+as $clear$
+declare actor uuid:=auth.uid();
+begin
+ if actor is null then return false;end if;
+ if to_regclass('auth.refresh_tokens') is null or to_regclass('auth.identities') is null then return false;end if;
+ if exists(select 1 from auth.refresh_tokens r where r.user_id::text=actor::text and not exists(
+   select 1 from auth.sessions sess where sess.id=r.session_id and sess.user_id=actor)) then return false;end if;
+ if exists(select 1 from pg_catalog.pg_namespace n where left(n.nspname,16)='flowme_snapshot_') then return false;end if;
+ if exists(select 1 from pg_catalog.pg_constraint k join pg_catalog.pg_class t on t.oid=k.conrelid join pg_catalog.pg_namespace n on n.oid=t.relnamespace
+   where k.contype='f' and k.confrelid='auth.users'::regclass and not (
+      n.nspname='auth' and t.relname in ('identities','sessions','mfa_factors','one_time_tokens','webauthn_credentials','oauth_authorizations','oauth_consents') and k.confdeltype='c'
+     or n.nspname='storage' and t.relname='objects' or n.nspname='public' and t.relname='flowme_alpha_accounts'
+     or n.nspname='flowme_private' and t.relname in ('alpha_social_identities_v1','alpha_social_rate_v1','alpha_preservation_archives_v1','alpha_social_media_v1') or n.nspname='flowme_private' and t.relname='tu_accounts_v1' and k.conname='tu_accounts_auth_owner_stage7' and k.confdeltype='a'))
+ then return false;end if;
+ if exists(select 1 from pg_catalog.pg_class t join pg_catalog.pg_namespace n on n.oid=t.relnamespace
+  where t.relkind in ('r','p','m') and n.nspname in ('public','flowme_private')
+   and exists(select 1 from pg_catalog.pg_attribute a where a.attrelid=t.oid and not a.attisdropped and a.attnum>0 and a.attname in ('owner_id','user_id','actor_id'))
+   and not ((n.nspname='public' and t.relname='flowme_alpha_accounts') or (n.nspname='flowme_private' and t.relname in
+    ('alpha_operations_v1','alpha_social_identities_v1','alpha_social_media_v1','alpha_preservation_archives_v1','alpha_social_rate_v1','alpha_official_identities_v1',
+     'tu_accounts_v1','tu_folders_v1','tu_tasks_v1','tu_day_records_v1','tu_ops_v1','tu_conflicts_v1','tu_repeats_v1','tu_occurrences_v1','tu_day_memos_v1',
+     'tu_migrations_v1','tu_migration_ledger_v1','tu_review_items_v1','tu_flow_imports_v1','tu_flows_v1','tu_flow_versions_v1','tu_push_v1')))) then return false;end if;
+ -- Unknown children without owner_id can also cascade across the application boundary.
+ if exists(select 1 from pg_catalog.pg_constraint k join pg_catalog.pg_class target on target.oid=k.confrelid join pg_catalog.pg_namespace tn on tn.oid=target.relnamespace
+   join pg_catalog.pg_class child on child.oid=k.conrelid join pg_catalog.pg_namespace cn on cn.oid=child.relnamespace
+   where k.contype='f' and ((tn.nspname='public' and target.relname='flowme_alpha_accounts')
+     or (tn.nspname='flowme_private' and (target.relname like 'tu\_%' escape '\' or target.relname in ('alpha_social_identities_v1','alpha_operations_v1','alpha_social_rate_v1','alpha_preservation_archives_v1'))))
+     and not (cn.nspname='flowme_private' and child.relname in ('alpha_operations_v1','alpha_official_identities_v1','tu_folders_v1','tu_tasks_v1','tu_day_records_v1','tu_ops_v1',
+      'tu_conflicts_v1','tu_repeats_v1','tu_occurrences_v1','tu_day_memos_v1','tu_migrations_v1','tu_migration_ledger_v1','tu_review_items_v1','tu_flow_imports_v1','tu_flows_v1','tu_flow_versions_v1','tu_push_v1'))) then return false;end if;
+ if exists(select 1 from storage.objects o where o.owner_id=actor::text or to_jsonb(o)->>'owner'=actor::text or split_part(o.name,'/',1)=actor::text)
+   or exists(select 1 from flowme_private.alpha_social_media_v1 m where m.owner_id=actor) then return false;end if;
+ return true;
+exception when undefined_table or undefined_column or insufficient_privilege then return false;
+end;$clear$;
 
 create or replace function flowme_private.tu_operation_internal_v1(op jsonb,mark jsonb) returns jsonb language plpgsql volatile security invoker set search_path=''
 as $guard$
