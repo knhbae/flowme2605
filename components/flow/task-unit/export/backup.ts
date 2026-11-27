@@ -1,5 +1,3 @@
-import { isBackupDocument } from '../../../../lib/flow/task-unit/server/backup-format';
-
 export type RequestBackup=(signal:AbortSignal)=>Promise<unknown>;
 const object=(value:unknown):value is Record<string,unknown>=>!!value&&typeof value==='object'&&!Array.isArray(value);
 
@@ -8,6 +6,8 @@ export async function receiveBackupDocument(request:RequestBackup,signal:AbortSi
   const reply=await request(signal);
   if(signal.aborted)throw Error('session-changed');
   if(!object(reply)||reply.ok!==true)throw Error(object(reply)&&typeof reply.reason==='string'?reply.reason:'invalid-response');
+  const {isBackupDocument}=await import('../../../../lib/flow/task-unit/server/backup-format');
+  if(signal.aborted)throw Error('session-changed');
   if(!isBackupDocument(reply.value,owner))throw Error('invalid-response');
   return reply.value;
 }

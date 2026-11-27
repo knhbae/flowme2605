@@ -763,7 +763,7 @@ test('an offline reopen accepts a note without a transport call and sends its or
   }});
   try{
     const [id]=await offline.commitRecordCommands([[note]]);
-    await offline.flush();assert.deepEqual(requests,[]);
+    await offline.flush();assert.equal(requests.length,0);
     online=true;await offline.flush();
     assert.equal(offline.getCommandReceipt(id),'applied');
     const applied=requests.find(req=>req.kind==='apply');

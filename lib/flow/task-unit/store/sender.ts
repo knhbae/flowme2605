@@ -11,7 +11,7 @@ export {acceptOpen,isSendStop,resetGeneration} from './sync-state';
 import {withDeadline,CannotReachServer} from './deadline';
 
 export type TuTransport = (request:TuRequest,signal?:AbortSignal)=>Promise<unknown>;
-export type SenderPort = {read:()=>Promise<Snapshot>; write:(kind:WriteKind,edit:(s:Snapshot)=>void)=>Promise<Snapshot>;
+type SenderPort = {read:()=>Promise<Snapshot>; write:(kind:WriteKind,edit:(s:Snapshot)=>void)=>Promise<Snapshot>;
   lead:(work:()=>Promise<void>)=>Promise<void>; online:()=>boolean; now:()=>number;
   wait:(ms:number)=>Promise<void>; transport:TuTransport; network:(state:'ready'|'offline'|'auth')=>void;
   writeExtras?:boolean; writeNotes?:boolean; requestTimeoutMs?:number};
