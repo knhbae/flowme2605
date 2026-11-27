@@ -119,14 +119,26 @@ export function buildRepeatProgressTimeline(
   const hasProgressKind = Boolean(series.goal) || matched.some(o => Boolean(byId.get(o.repeat_id)?.goal)
     || o.amount != null || o.done_kind != null || (o.percent > 0 && o.percent < 100) || noteFor(o));
 
-  // Deduplicate by day using the single shared repeat-occurrence selector.
+  // Group matched occurrences by day. A single candidate is always kept (even when its repeat body was purged);
+  // when multiple candidates share a day, deduplicate via the single shared repeat-occurrence selector.
+  const candidatesByDay = new Map<string, TuOccurrence[]>();
+  if (hasProgressKind) {
+    for (const o of matched) {
+      const list = candidatesByDay.get(o.day);
+      if (list) list.push(o);
+      else candidatesByDay.set(o.day, [o]);
+    }
+  }
   const reps = allRepeats.some(r => r.id === series.id) ? allRepeats : [...allRepeats, series];
-  const history = repeatHistory(reps, matched, today ?? '9999-12-31');
+  let history: ReturnType<typeof repeatHistory> | null = null;
   const byDay = new Map<string, TuOccurrence>();
-  for (const o of matched) {
-    if (!hasProgressKind || byDay.has(o.day)) continue;
-    const chosen = history.owner(series, o.day).occurrence;
-    if (chosen) byDay.set(o.day, chosen);
+  for (const [day, list] of candidatesByDay) {
+    if (list.length === 1) {
+      byDay.set(day, list[0]);
+      continue;
+    }
+    history ??= repeatHistory(reps, matched, today ?? '9999-12-31');
+    byDay.set(day, history.owner(series, day).occurrence ?? list[0]);
   }
   const sorted = [...byDay.values()].sort((a, b) => b.day.localeCompare(a.day));
   const result: ProgressTimelineEntry[] = sorted.map(o => {

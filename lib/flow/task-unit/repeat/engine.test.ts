@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { addDays, weekday } from '../compute/dates';
+import { buildRepeatProgressTimeline } from '../compute/progress-notes';
 import type { TuRepeat,TuOccurrence,TuRepeatRule } from '../model/stage3';
 import { latestMissed, lastOccurrence, occurrenceCountThrough, occurrencesBetween, repeatUnit, ruleLabel } from './engine';
 import { describeOccurrence, missedRepeats, projectRepeats, resolveRepeatOccurrence } from './projection';
@@ -173,4 +174,71 @@ test('same-day split selection ranks unsent local first, then server seq, update
   }
   const unsentB=touched(next,day,{status:'done',amount:3,percent:100,seq:0,at_ms:Date.parse('2026-11-27T01:30:00Z'),updated_at:'2026-11-27T01:30:00Z'});
   assert.equal(resolveRepeatOccurrence([old,next],[occA,unsentB],old,day,day).repeat.id,next.id);
+});
+test('purged predecessor repeat keeps its occurrence in lineage history and progress timeline',()=>{
+  const today='2026-11-27';
+  const repA=series({freq:'weekdays'},'2026-09-01',{
+    id:'repeat-00000000-0000-4000-9000-000000000001',
+    title:'물 마시기',
+    stopped_on:'2026-09-30',
+    deleted_at:'2026-10-01T00:00:00Z',
+    goal:{target:3,unit:'회'},
+  });
+  const repB=series({freq:'weekdays'},'2026-09-30',{
+    id:'repeat-00000000-0000-4000-9000-000000000002',
+    prev_repeat_id:repA.id,
+    title:'물 마시기',
+    goal:{target:3,unit:'회'},
+  });
+  const occA=touched(repA,'2026-09-29',{
+    status:'done',
+    percent:100,
+    amount:3,
+    seq:852,
+    done_kind:'full',
+    updated_at:'2026-09-29T01:57:00Z',
+    deleted_at:null,
+    ext:{},
+  });
+  const expected=[{
+    day:'2026-09-29',
+    dayLabel:'9/29',
+    valueLabel:'3/3회',
+    note:null,
+    part:false,
+  }];
+
+  // Matches preserved-history.json baseline both before (A body present) and after (A body purged).
+  assert.deepEqual(buildRepeatProgressTimeline(repB,[repA,repB],[occA],today),expected);
+  assert.deepEqual(buildRepeatProgressTimeline(repB,[repB],[occA],today),expected);
+  assert.equal(resolveRepeatOccurrence([repA,repB],[occA],repB,'2026-09-29',today).occurrence,occA);
+  assert.equal(resolveRepeatOccurrence([repB],[occA],repB,'2026-09-29',today).occurrence,occA);
+
+  // Multi-hop lineage A(purged) -> B -> C still finds A's occurrence.
+  const repC=series({freq:'weekdays'},'2026-10-15',{
+    id:'repeat-00000000-0000-4000-9000-000000000003',
+    prev_repeat_id:repB.id,
+    title:'물 마시기',
+    goal:{target:3,unit:'회'},
+  });
+  assert.deepEqual(buildRepeatProgressTimeline(repC,[repB,repC],[occA],today),expected);
+  assert.equal(resolveRepeatOccurrence([repB,repC],[occA],repC,'2026-09-29',today).occurrence,occA);
+
+  // When both purged A and live B have records on the same day, ranking rule applies:
+  // unsent local (seq: 0) -> server seq -> updated_at -> split depth (B > purged A).
+  const occBHigherSeq=touched(repB,'2026-09-29',{status:'open',percent:67,amount:2,seq:860,done_kind:null,updated_at:'2026-09-29T01:58:00Z'});
+  assert.equal(resolveRepeatOccurrence([repB],[occA,occBHigherSeq],repB,'2026-09-29',today).occurrence,occBHigherSeq);
+  assert.equal(buildRepeatProgressTimeline(repB,[repB],[occA,occBHigherSeq],today)[0].valueLabel,'2/3회');
+
+  const occAUnsent={...occA,seq:0,amount:1,percent:33,status:'open' as const,done_kind:null,updated_at:'2026-09-29T01:00:00Z'};
+  assert.equal(resolveRepeatOccurrence([repB],[occAUnsent,occBHigherSeq],repB,'2026-09-29',today).occurrence,occAUnsent);
+  assert.equal(buildRepeatProgressTimeline(repB,[repB],[occAUnsent,occBHigherSeq],today)[0].valueLabel,'1/3회');
+
+  const occBSameSeqLater={...occBHigherSeq,seq:852,amount:2,percent:67,updated_at:'2026-09-29T02:00:00Z'};
+  assert.equal(resolveRepeatOccurrence([repB],[occA,occBSameSeqLater],repB,'2026-09-29',today).occurrence,occBSameSeqLater);
+  assert.equal(buildRepeatProgressTimeline(repB,[repB],[occA,occBSameSeqLater],today)[0].valueLabel,'2/3회');
+
+  const occBSameSeqSameTime={...occBHigherSeq,seq:852,amount:2,percent:67,updated_at:'2026-09-29T01:57:00Z'};
+  assert.equal(resolveRepeatOccurrence([repB],[occA,occBSameSeqSameTime],repB,'2026-09-29',today).occurrence,occBSameSeqSameTime);
+  assert.equal(buildRepeatProgressTimeline(repB,[repB],[occA,occBSameSeqSameTime],today)[0].valueLabel,'2/3회');
 });
