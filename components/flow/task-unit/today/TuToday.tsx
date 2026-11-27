@@ -19,7 +19,8 @@ import { pastRepeatDays, pastRepeatDone, pastRepeatFrom } from '../../../../lib/
 import type { NoticeRow } from '../../../../lib/flow/task-unit/compute/notification-plan';
 import { SearchSheet,CompletedSheet,TrashSheet,AccountSheet,highlightDailyTarget,type DailyTarget } from '../daily/DailyScreens';
 import { OverduePanel,useOverdue,DayHistory } from '../daily/OverduePanel';
-import {AccountDeletion,type ErasureAccess} from '../account/AccountDeletion';
+import type {ErasureAccess} from '../account/AccountDeletion';
+import {AccountDeletionEntry} from '../account/AccountRemovalResult';
 import { DayMemo } from '../calendar/DayMemo';
 import { NotificationSettings } from '../settings/NotificationSettings';
 import { MonthCalendar } from '../calendar/MonthCalendar';
@@ -660,7 +661,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     {sheet==='trash' && <TrashSheet store={store} today={today} close={()=>setSheet(null)}/>}
     {sheet==='export' && <ExportSheet {...{store,owner,today,backup}} initial={exportScope} openSave={()=>{setSheet(null);setSaveOpen(true);}} close={()=>setSheet(null)}/>}
     {sheet==='account' && <AccountSheet store={store} signOut={signOut} erase={erasure?()=>setSheet('erase'):undefined} close={()=>setSheet(null)}/>}
-    {sheet==='erase'&&erasure&&<AccountDeletion access={erasure} backup={backup} today={today} close={()=>setSheet('account')}/>}
+    {sheet==='erase'&&erasure&&<AccountDeletionEntry access={erasure} backup={backup} today={today} close={()=>setSheet('account')}/>}
     {sheet==='notifications' && <NotificationSettings store={store} owner={owner} push={push} day={today} rows={notificationRows} overdue={overdue.total} close={()=>setSheet(null)}
       open={item=>{setSheet(null);jump(item.targetDay);if(item.kind==='morning' && (preview || !desktop) && overdue.total)setPanel('overdue');
         if(item.taskId)highlightDailyTarget({kind:repeats.some(row=>row.id===item.taskId)?'repeat':'task',id:item.taskId,day:item.targetDay,unit:'day',folderId:null});

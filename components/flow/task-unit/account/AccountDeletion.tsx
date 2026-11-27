@@ -1,16 +1,13 @@
 import {useEffect,useRef,useState,useSyncExternalStore} from 'react';
-import styles from './AccountDeletion.module.css';
 import {DailyDialog} from '../daily/DailyDialog';
 import {downloadText} from '../migration/client';
 import {receiveBackupDocument,type RequestBackup} from '../export/backup';
 import type {TuActiveStore} from '../../../../lib/flow/task-unit/store/create-store';
 import {prepared,type PreparedErasure,type ErasureCall,type ErasureTicket,type ExportChoice} from '../../../../lib/flow/task-unit/store/account-erasure';
-import type {ErasurePhase} from './use-account-erasure';
-import {isTuRows} from '../../../../lib/flow/task-unit/model/wire';
-import {openTuDb} from '../../../../lib/flow/task-unit/store/idb';
-import {readReturnedRecovery,type LocalText} from '../../../../lib/flow/task-unit/store/returned-recovery';
-import {localToday} from '../../../../lib/flow/task-unit/compute/dates';
+import {ConfirmationWord,erasureError} from './AccountRemovalResult';
 
+export {AccountRemovalResult,canErase,ConfirmationWord,erasureError,LegacyAccountTextExport} from './AccountRemovalResult';
+export {erasureText} from './account-text-export';
 export type ErasureAccess={owner:string;store:TuActiveStore;call:ErasureCall;commit:(ticket:ErasureTicket,text:string)=>void;isCurrent:()=>boolean};
 type Version=Pick<PreparedErasure,'epoch'|'cursor'>;
 export function authorizePrepared(owner:string,reply:unknown,exported:Version|null,current:()=>boolean){
@@ -18,46 +15,6 @@ export function authorizePrepared(owner:string,reply:unknown,exported:Version|nu
   const info=prepared(reply);
   if(exported&&(info.cursor!==exported.cursor||info.epoch!==exported.epoch))throw Error('changed');
   return {owner,info};
-}
-export {erasureText} from './account-text-export';
-export function LegacyAccountTextExport({owner,state,backup,call,isCurrent,liveText}:{owner:string;state:'legacy'|'returned';backup:RequestBackup;call:ErasureCall;isCurrent:()=>boolean;liveText?:()=>LocalText[]}){
-  const [busy,setBusy]=useState(false),[error,setError]=useState('');
-  const active=useRef<AbortController|null>(null);
-  useEffect(()=>()=>active.current?.abort(),[]);
-  async function save(){
-    if(active.current||!isCurrent())return;
-    const control=new AbortController();active.current=control;setBusy(true);setError('');
-    function check(){if(control.signal.aborted||!isCurrent())throw Error('session-changed');}
-    try{
-      const document=await receiveBackupDocument(backup,control.signal,owner);check();
-      if(document.state!==state)throw Error('changed');
-      const t=document.tables;
-      const rows:unknown=JSON.parse(JSON.stringify({tasks:t.tu_tasks_v1,folders:t.tu_folders_v1,dayRecords:t.tu_day_records_v1,
-        dayMemos:t.tu_day_memos_v1,repeats:t.tu_repeats_v1,occurrences:t.tu_occurrences_v1}).replaceAll(document.ownerRef,owner));
-      if(!isTuRows(rows))throw Error('invalid-response');
-      const local=await readReturnedRecovery(owner,id=>openTuDb(id,window.indexedDB),window.localStorage,liveText?.());check();
-      if(local.incomplete)throw Error('device-incomplete');
-      const {downloadAccountText}=await import('./account-text-export');
-      await downloadAccountText({document,rows,local:local.entries,today:localToday(),owner,call},control.signal,check);
-    }catch(e){if(!control.signal.aborted)setError(erasureError(e instanceof Error?e.message:''));}
-    finally{active.current=null;if(!control.signal.aborted)setBusy(false);}
-  }
-  return <><button type="button" disabled={busy} onClick={()=>void save()}>글로 내보내기</button>{error&&<p role="alert">{error}</p>}</>;
-}
-export function erasureError(reason:string){
-  if(reason==='changed')return '그사이 계정 내용이 바뀌었습니다. 최신 글을 다시 확인하고 내보내 주세요.';
-  if(reason==='reauth-required'||reason==='unauthenticated')return '본인 확인을 위해 다시 로그인한 뒤 진행해 주세요.';
-  if(reason==='expired')return '확인 시간이 지났습니다. 다시 준비해 주세요.';
-  if(reason==='data-hold')return '확인이 필요한 자료가 있어 지금은 계정을 지울 수 없습니다.';
-  if(reason==='approval-required')return '아직 이 계정에서 삭제할 수 없습니다.';
-  return '연결과 기기 저장 공간을 확인하고 다시 시도해 주세요.';
-}
-export function canErase(word:string,composing=false){return !composing&&word==='지우기';}
-export function ConfirmationWord({value,set,busy=false,submit,label}:{value:string;set:(s:string)=>void;busy?:boolean;submit:()=>void;label:string}){
-  const [composing,setComposing]=useState(false);
-  return <><label>계속하려면 ‘지우기’를 직접 입력하세요.<input autoComplete="off" value={value} disabled={busy}
-    onPaste={e=>e.preventDefault()} onDrop={e=>e.preventDefault()} onCompositionStart={()=>setComposing(true)} onCompositionEnd={()=>setComposing(false)} onChange={e=>set(e.target.value)}/></label>
-    <button type="button" disabled={busy||!canErase(value,composing)} onClick={()=>{if(canErase(value,composing))submit();}}>{label}</button></>;
 }
 export function AccountDeletion({access,backup,today,close}:{access:ErasureAccess;backup?:RequestBackup;today:string;close:()=>void}){
   const {owner,store,call}=access;
@@ -112,18 +69,3 @@ export function AccountDeletion({access,backup,today,close}:{access:ErasureAcces
         <button type="button" onClick={()=>{setReady(null);setConfirm('');}}>다시 내보내기</button></>}
     {error&&<p role="alert">{error}</p>}</DailyDialog>;
 }
-export function AccountRemovalResult({phase,reason,retry,back,repeat}:{phase:ErasurePhase;reason?:string;retry:()=>void;back?:()=>void;repeat?:(word:string)=>void}){
-  const [word,setWord]=useState(''),[error,setError]=useState('');
-  return <main className={styles.result} aria-label="계정 삭제 결과"><h1>{phase==='done'?'계정을 지웠습니다.':phase==='sending'?'계정 삭제를 요청했습니다.':phase==='cleaning'||phase==='cleanup-error'?'서버에서 계정을 지웠습니다.':'계정 삭제 결과 확인'}</h1>
-    {phase==='done'?<><p>이 기기의 계정 사본과 로그인 정보도 정리했습니다.</p><a href="/alpha">FlowMe로 돌아가기</a></>:
-    phase==='cleaning'?<p role="status">이 기기의 사본을 정리하고 있습니다.</p>:
-    phase==='cleanup-error'?<><p>이 기기의 정리를 마치지 못했습니다. 같은 계정의 다른 탭을 닫고 다시 시도해 주세요.</p><button onClick={retry}>기기 사본 정리 다시 시도</button></>:
-    phase==='sending'||phase==='checking'?<p role="status">삭제 결과를 확인하고 있습니다.</p>:<>
-      <p>{phase==='expired'?'결과를 확인할 수 있는 시간이 지났습니다. 기기의 글은 보관했습니다.':phase==='unconfirmed'?'서버에서 삭제 완료가 확인되지 않았습니다. 이 기기의 글은 그대로 있습니다.':'응답을 받지 못했습니다. 연결된 뒤 결과를 다시 확인해 주세요. 이 기기의 글은 그대로 있습니다.'}</p>
-      {reason&&['reauth-required','changed','data-hold','approval-required'].includes(reason)&&<p>{erasureError(reason)}</p>}
-      <button onClick={retry}>삭제 결과 다시 확인</button>
-      {repeat&&phase==='unconfirmed'&&!reason&&<ConfirmationWord value={word} set={setWord} label="삭제 요청 다시 하기" submit={()=>{try{repeat(word);}catch{setError('계정과 이 기기의 확인 정보를 다시 확인해 주세요.');}}}/>}{error&&<p role="alert">{error}</p>}
-      {back&&<button onClick={back}>돌아가기</button>}</>}
-  </main>;
-}
-

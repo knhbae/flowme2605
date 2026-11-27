@@ -3,7 +3,7 @@ import {forgetDevice,reconcileDevice,type PushCall} from './settings/push-client
 import type {PushReply,PushRequest} from '../../../lib/flow/task-unit/server/push-handler';
 import { useCallback,useEffect, useRef, useState } from 'react';
 import {useAccountErasure} from './account/use-account-erasure';
-import {AccountRemovalResult,LegacyAccountTextExport} from './account/AccountDeletion';
+import {AccountRemovalResult,LegacyAccountTextExport} from './account/AccountRemovalResult';
 import {removeOwnerSession,type ErasureCall,type ErasureRequest} from '../../../lib/flow/task-unit/store/account-erasure';
 import { MigrationGate,MigrationEntry } from './migration/MigrationApp';
 import { getAlphaBrowserClient } from '../../../lib/flow/integrated-poc/alpha-auth/browser-client';

@@ -1,9 +1,13 @@
+import {receiveBackupDocument,type RequestBackup} from '../export/backup';
+import {isTuRows} from '../../../../lib/flow/task-unit/model/wire';
+import {openTuDb} from '../../../../lib/flow/task-unit/store/idb';
+import {localToday} from '../../../../lib/flow/task-unit/compute/dates';
 import {downloadText} from '../migration/client';
 import {runMigrationWork} from '../migration/work';
 import type {BackupDocument,FlowBackupDocument} from '../../../../lib/flow/task-unit/server/backup-format';
 import type {TuRows} from '../../../../lib/flow/task-unit/model/types';
 import {currentLegacyText,type ErasureCall,type LegacyTextDocument} from '../../../../lib/flow/task-unit/store/account-erasure';
-import type {LocalText} from '../../../../lib/flow/task-unit/store/returned-recovery';
+import {readReturnedRecovery,type LocalText} from '../../../../lib/flow/task-unit/store/returned-recovery';
 
 const record=(value:unknown):value is Record<string,unknown>=>!!value&&typeof value==='object'&&!Array.isArray(value);
 export function erasureText(main:string,local:LocalText[],backup:BackupDocument|FlowBackupDocument,owner:string,current:LegacyTextDocument[]){
@@ -46,4 +50,17 @@ export async function downloadAccountText({document,rows,local,today,owner,call,
   const reply=await call(proof?{kind:'text',proof}:{kind:'text'},signal);check();
   const current=currentLegacyText(reply,owner,document);
   downloadText('FlowMe-'+today+'.txt',erasureText(result.text,local,document,owner,current));
+}
+
+type LegacyExport={owner:string;state:'legacy'|'returned';backup:RequestBackup;call:ErasureCall;liveText?:()=>LocalText[]};
+export async function downloadLegacyAccountText({owner,state,backup,call,liveText}:LegacyExport,signal:AbortSignal,check:()=>void){
+  const document=await receiveBackupDocument(backup,signal,owner);check();
+  if(document.state!==state)throw Error('changed');
+  const t=document.tables;
+  const rows:unknown=JSON.parse(JSON.stringify({tasks:t.tu_tasks_v1,folders:t.tu_folders_v1,dayRecords:t.tu_day_records_v1,
+    dayMemos:t.tu_day_memos_v1,repeats:t.tu_repeats_v1,occurrences:t.tu_occurrences_v1}).replaceAll(document.ownerRef,owner));
+  if(!isTuRows(rows))throw Error('invalid-response');
+  const local=await readReturnedRecovery(owner,id=>openTuDb(id,window.indexedDB),window.localStorage,liveText?.());check();
+  if(local.incomplete)throw Error('device-incomplete');
+  await downloadAccountText({document,rows,local:local.entries,today:localToday(),owner,call},signal,check);
 }
