@@ -70,4 +70,3 @@ export function AccountRemovalResult({phase,reason,retry,back,repeat}:{phase:Era
       {back&&<button onClick={back}>돌아가기</button>}</>}
   </main>;
 }
-
