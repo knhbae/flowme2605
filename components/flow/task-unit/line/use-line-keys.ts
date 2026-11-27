@@ -1,5 +1,5 @@
 import { useEffect, useRef, type RefObject, type ClipboardEvent, type KeyboardEvent } from 'react';
-import { isImeComposing } from '../../../../lib/flow/task-unit/compute/line-input';
+import { isImeComposing, removeNewlineAt } from '../../../../lib/flow/task-unit/compute/line-input';
 import type { TuJournalEntry, TuPlace, TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import { clipTuText, TU_TITLE_LIMIT } from '../../../../lib/flow/task-unit/model/limits';
 import { fitText } from './auto-height';
@@ -25,29 +25,110 @@ function limitTitles(text: string): string {
   return text.split('\n').map(line => clipTuText(line, TU_TITLE_LIMIT)).join('\n');
 }
 
-function stripBreaks(el: HTMLTextAreaElement) {
-  if (!/[\r\n]/.test(el.value)) return;
-  const start = el.value.slice(0, el.selectionStart).replace(/[\r\n]+/g, '').length;
-  const end = el.value.slice(0, el.selectionEnd).replace(/[\r\n]+/g, '').length;
-  el.value = el.value.replace(/[\r\n]+/g, '');
+function removeRecordedBreak(el: HTMLTextAreaElement, at: number | null): boolean {
+  const next = removeNewlineAt(el.value, at, el.selectionStart, el.selectionEnd);
+  if (!next) return false;
+  el.value = next.text;
+  el.setSelectionRange(next.selectionStart, next.selectionEnd);
+  return true;
+}
+
+function stripRemainingBreaks(el: HTMLTextAreaElement): boolean {
+  if (!/[\r\n]/.test(el.value)) return false;
+  const start = el.value.slice(0, el.selectionStart).replace(/[\r\n]/g, '').length;
+  const end = el.value.slice(0, el.selectionEnd).replace(/[\r\n]/g, '').length;
+  el.value = el.value.replace(/[\r\n]/g, '');
   el.setSelectionRange(start, end);
+  return true;
+}
+
+function sanitizeJournalText(text: string, caret: number, breakAt: number | null): { text: string; caret: number } {
+  let nextText = text;
+  let nextCaret = caret;
+  const removed = removeNewlineAt(nextText, breakAt, nextCaret, nextCaret);
+  if (removed) {
+    nextText = removed.text;
+    nextCaret = removed.selectionStart;
+  }
+  if (/[\r\n]/.test(nextText)) {
+    nextCaret = nextText.slice(0, nextCaret).replace(/[\r\n]/g, '').length;
+    nextText = nextText.replace(/[\r\n]/g, '');
+  }
+  return { text: nextText, caret: nextCaret };
 }
 
 export function createLineInput(options: () => Options) {
   let composing = false;
   let afterComposition: (()=>void)|undefined;
-  let stripComposingBreak = false;
+  let composingBreakAt: number | null = null;
   let entry: TuJournalEntry | undefined;
   let base = 0;
   let settled = '';
   const {id, store, field} = options();
 
   function note(element: HTMLTextAreaElement, inComposition: boolean) {
-    const value = {text: element.value, caret: element.selectionStart, base,
+    let text = element.value;
+    let caret = element.selectionStart;
+    if (inComposition && /[\r\n]/.test(text)) {
+      const cleaned = sanitizeJournalText(text, caret, composingBreakAt);
+      text = cleaned.text;
+      caret = cleaned.caret;
+    }
+    const value = {text, caret, base,
       at: Date.now(), place: options().place()};
     entry = value;
     store.noteInput(id, value, inComposition);
     fitText(element);
+  }
+
+  function applyCleanAndLimit(el: HTMLTextAreaElement) {
+    options().check?.(el.value);
+    const cleaned = cleanInput(el.value);
+    let limited = cleaned.length > TU_TITLE_LIMIT ? limitTitles(cleaned) : cleaned;
+    if (limited !== cleaned) {
+      options().limit();
+      // Reject an overflowing edit within a line so existing suffix text
+      // cannot be displaced by an insertion at the limit.
+      if (!cleaned.startsWith(settled) && limitTitles(settled) === settled) limited = settled;
+    }
+    if (limited !== el.value) {
+      const caret = Math.min(limitTitles(cleanInput(el.value.slice(0, el.selectionStart))).length, limited.length);
+      el.value = limited;
+      el.setSelectionRange(caret, caret);
+    }
+    settled = el.value;
+  }
+
+  function finalizeSingleLine(el: HTMLTextAreaElement, forceNote: boolean) {
+    if (store.readOnly) return;
+    const prevSettled = settled;
+    const at = composingBreakAt;
+    composingBreakAt = null;
+    removeRecordedBreak(el, at);
+    stripRemainingBreaks(el);
+    applyCleanAndLimit(el);
+    if (forceNote || entry !== undefined || el.value !== prevSettled) note(el, false);
+  }
+
+  function prepareEnd(target?: HTMLTextAreaElement | null) {
+    const el = target ?? field.current;
+    const wasComposing = composing;
+    const hadBreak = composingBreakAt !== null;
+    composing = false;
+    afterComposition = undefined;
+    if (el && (wasComposing || hadBreak || /[\r\n]/.test(el.value) || (entry !== undefined && /[\r\n]/.test(entry.text)))) {
+      finalizeSingleLine(el, false);
+      return;
+    }
+    if (!el && !store.readOnly && entry && /[\r\n]/.test(entry.text)) {
+      const cleaned = sanitizeJournalText(entry.text, entry.caret, composingBreakAt);
+      composingBreakAt = null;
+      const value = { ...entry, text: cleaned.text, caret: cleaned.caret, at: Date.now(), place: options().place() };
+      entry = value;
+      store.noteInput(id, value, false);
+      return;
+    }
+    composingBreakAt = null;
   }
 
   function divide(parts: string[], caret: number) {
@@ -69,7 +150,10 @@ export function createLineInput(options: () => Options) {
     if (store.readOnly || (event.inputType !== 'insertLineBreak' && event.inputType !== 'insertParagraph')) return;
     if (isImeComposing(event, composing)) {
       if (event.cancelable) event.preventDefault();
-      stripComposingBreak = true;
+      else {
+        const el = field.current;
+        composingBreakAt = el && typeof el.selectionStart === 'number' ? el.selectionStart : null;
+      }
       return;
     }
     if (!event.cancelable) return; // The following input event contains the actual newline.
@@ -81,27 +165,12 @@ export function createLineInput(options: () => Options) {
     if (store.readOnly) return;
     const inComposition = composing || eventComposing;
     if (!inComposition) {
-      if (stripComposingBreak) {
-        stripComposingBreak = false;
-        stripBreaks(el);
+      if (composingBreakAt !== null) {
+        const at = composingBreakAt;
+        composingBreakAt = null;
+        removeRecordedBreak(el, at);
       }
-      options().check?.(el.value);
-      const cleaned = cleanInput(el.value);
-      let limited = cleaned.length > TU_TITLE_LIMIT ? limitTitles(cleaned) : cleaned;
-      if (limited !== cleaned) {
-        options().limit();
-        // Reject an overflowing edit within a line so existing suffix text
-        // cannot be displaced by an insertion at the limit.
-        if (!cleaned.startsWith(settled) && limitTitles(settled) === settled) limited = settled;
-      }
-      if (limited !== el.value) {
-        const caret = Math.min(limitTitles(cleanInput(el.value.slice(0, el.selectionStart))).length,limited.length);
-        el.value = limited;
-        el.setSelectionRange(caret, caret);
-      }
-      settled = el.value;
-    } else if (/[\r\n]/.test(el.value)) {
-      stripComposingBreak = true;
+      applyCleanAndLimit(el);
     }
     note(el, inComposition || el.value.includes('\n'));
     if (!el.value.includes('\n') || inComposition) return;
@@ -118,13 +187,14 @@ export function createLineInput(options: () => Options) {
       afterComposition=action;
       finish();
     },
-    begin() { base = store.getTask(id)?.seq ?? 0; settled = field.current?.value ?? ''; stripComposingBreak = false; store.beginEdit(id); },
-    end() { composing = false; stripComposingBreak = false; afterComposition=undefined; store.endEdit(id); entry = undefined; },
+    begin() { base = store.getTask(id)?.seq ?? 0; settled = field.current?.value ?? ''; composingBreakAt = null; store.beginEdit(id); },
+    prepareEnd,
+    end() { prepareEnd(field.current); store.endEdit(id); entry = undefined; },
     /** Ends an IME composition in the app's eyes and records the field's current text (today-v4 commit before a move). */
     commitComposition(el: HTMLTextAreaElement) {
-      if (!composing) return;
+      if (!composing && composingBreakAt === null) return;
       composing = false;
-      input(el, false);
+      finalizeSingleLine(el, true);
     },
     refreshPlace() {
       if (entry && field.current) note(field.current, composing);
@@ -132,7 +202,7 @@ export function createLineInput(options: () => Options) {
     input,
     compositionStart() {
       composing = true;
-      stripComposingBreak = false;
+      composingBreakAt = null;
       if (entry && field.current) note(field.current, true);
     },
     compositionEnd(el: HTMLTextAreaElement) {
@@ -144,7 +214,7 @@ export function createLineInput(options: () => Options) {
     },
     key(event: KeyboardEvent<HTMLTextAreaElement>) {
       if (store.readOnly || isImeComposing(event, composing)) return;
-      if (event.key === 'Enter') { stripComposingBreak = false; event.preventDefault(); enter(); return; }
+      if (event.key === 'Enter') { composingBreakAt = null; event.preventDefault(); enter(); return; }
       const el = event.currentTarget;
       if (event.key === 'Backspace' && el.selectionStart === 0 && el.selectionEnd === 0) {
         event.preventDefault();
@@ -159,7 +229,7 @@ export function createLineInput(options: () => Options) {
       if (!clean.includes('\n') && raw === clean && el.value.length - (el.selectionEnd - el.selectionStart) + raw.length <= TU_TITLE_LIMIT)
         return;
       event.preventDefault();
-      stripComposingBreak = false;
+      composingBreakAt = null;
       el.setRangeText(clean, el.selectionStart, el.selectionEnd, 'end');
       input(el, false);
     },

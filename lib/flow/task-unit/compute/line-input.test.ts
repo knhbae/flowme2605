@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { boardColumns, boardKeys, boardRows, dateChoiceOn, dateChoices, dateValue, emptyEnter, folderChoices, isImeComposing, keyHints, linePlaceholder, quickTimes, type LineSlot } from './line-input';
+import { boardColumns, boardKeys, boardRows, dateChoiceOn, dateChoices, dateValue, emptyEnter, folderChoices, isImeComposing, keyHints, linePlaceholder, quickTimes, removeNewlineAt, type LineSlot } from './line-input';
 
 const slot = (s: Partial<LineSlot>): LineSlot => ({ kind: 'task', above: false, folder: null, ...s });
 
@@ -93,4 +93,24 @@ test('isImeComposing detects isComposing, keyCode 229, Process key, nativeEvent,
   assert.equal(isImeComposing({ key: 'Tab', isComposing: false, keyCode: 9 }, false), false);
   assert.equal(isImeComposing(null, false), false);
   assert.equal(isImeComposing(null, true), true);
+});
+
+test('removeNewlineAt removes only a literal newline at the recorded index and preserves other newlines when uncertain', () => {
+  // Trailing newline at recorded index 7 removed even when caret moved to start of line 2 (index 4).
+  assert.deepEqual(removeNewlineAt('첫 줄\n둘째김\n', 7, 4, 4), {
+    text: '첫 줄\n둘째김',
+    selectionStart: 4,
+    selectionEnd: 4,
+  });
+  // Caret after removed index shifts left by 1.
+  assert.deepEqual(removeNewlineAt('첫 줄\n둘째김\n', 7, 8, 8), {
+    text: '첫 줄\n둘째김',
+    selectionStart: 7,
+    selectionEnd: 7,
+  });
+  // Non-newline at recorded index -> uncertain, returns null (does not touch earlier newline).
+  assert.equal(removeNewlineAt('첫 줄\n둘째김\n', 6, 4, 4), null);
+  assert.equal(removeNewlineAt('첫 줄\n둘째김\n', 8, 4, 4), null);
+  assert.equal(removeNewlineAt('첫 줄\n둘째김\n', -1, 4, 4), null);
+  assert.equal(removeNewlineAt('첫 줄\n둘째김\n', null, 4, 4), null);
 });

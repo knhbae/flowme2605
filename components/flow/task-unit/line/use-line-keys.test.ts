@@ -89,14 +89,15 @@ test('조합 중 beforeinput 줄바꿈은 막고 예약하지 않으며, 취소 
     assert.equal(area.value, '개발김 질문 대답하기');
   }
 
-  // 2. Non-cancelable insertLineBreak during composition: newline stripped before divide, caret restored, no split.
+  // 2. Non-cancelable insertLineBreak during composition: records selectionStart, never writes newline to journal, strips only recorded newline on compositionEnd.
   {
     const {area, control, seen, splits, key} = fixture();
     control.compositionStart();
+    area.value = '개발기 질문 대답하기'; area.selectionStart = area.selectionEnd = 3;
     control.beforeInput({inputType:'insertLineBreak', isComposing:true, cancelable:false} as InputEvent);
     area.value = '개발기\n 질문 대답하기'; area.selectionStart = area.selectionEnd = 4;
     control.input(area, true);
-    assert.equal(seen.at(-1)?.entry.text, '개발기\n 질문 대답하기');
+    assert.equal(seen.at(-1)?.entry.text, '개발기 질문 대답하기', 'journal never receives composing newline');
     assert.equal(splits.length, 0);
     area.value = '개발김\n 질문 대답하기'; area.selectionStart = area.selectionEnd = 4;
     control.compositionEnd(area);
@@ -107,6 +108,91 @@ test('조합 중 beforeinput 줄바꿈은 막고 예약하지 않으며, 취소 
     assert.equal(key('Enter', 13), true);
     assert.deepEqual(splits.map(x => x.parts), [['개발김', ' 질문 대답하기']]);
   }
+});
+
+test('조합 중 개행 뒤 compositionend 없이 blur(편집 종료)되면 한 줄로 저장되고 새 할 일이 생기지 않는다', t => {
+  const old = Object.getOwnPropertyDescriptor(globalThis, 'CSS');
+  Object.defineProperty(globalThis, 'CSS', {configurable:true, value:{supports: () => true}});
+  t.after(() => { if (old) Object.defineProperty(globalThis, 'CSS', old); else Reflect.deleteProperty(globalThis, 'CSS'); });
+
+  const runBlurCase = (opts: {
+    beforeBreakText: string;
+    beforeBreakCaret: number;
+    fireBeforeInput: boolean;
+    duringInputText: string;
+    atBlurText: string;
+    expectedSaved: string;
+  }) => {
+    const area = {
+      value: opts.beforeBreakText,
+      selectionStart: opts.beforeBreakCaret,
+      selectionEnd: opts.beforeBreakCaret,
+      setSelectionRange(start: number, end: number) { this.selectionStart = start; this.selectionEnd = end; },
+    } as HTMLTextAreaElement;
+    const journal = new Map<string, TuJournalEntry>();
+    const journalHistory: string[] = [];
+    const savedTasks: string[] = [];
+    const splits: string[][] = [];
+    const place: TuPlace = {do_unit:'day', do_date:'2099-05-01', folder_id:null, parent_id:null, sort_key:'X'};
+    const store = {
+      getTask: () => ({seq: 9}),
+      beginEdit() {},
+      noteInput(id: string, entry: TuJournalEntry) {
+        journal.set(id, entry);
+        journalHistory.push(entry.text);
+      },
+      endEdit(id: string) {
+        const entry = journal.get(id);
+        if (!entry) return;
+        // Mirrors create-store.ts persistInput: splitting on '\n' would create extra tasks.
+        const lines = entry.text.replace(/\r\n?/g, '\n').split('\n');
+        savedTasks.push(...lines);
+      },
+    } as unknown as TuStore;
+
+    const control = createLineInput(() => ({
+      id: 'draft', store, field: {current: area}, place: () => place,
+      split: parts => splits.push(parts), back: () => {}, finish: () => {}, limit: () => {},
+    }));
+    control.begin();
+    control.compositionStart();
+    if (opts.fireBeforeInput) {
+      control.beforeInput({inputType:'insertLineBreak', isComposing:true, cancelable:false} as InputEvent);
+    }
+    area.value = opts.duringInputText;
+    area.selectionStart = area.selectionEnd = opts.duringInputText.length;
+    control.input(area, true);
+    // Simulate blur firing without compositionEnd (with final composed glyph in field).
+    area.value = opts.atBlurText;
+    area.selectionStart = area.selectionEnd = opts.atBlurText.length;
+    control.prepareEnd(area);
+    control.end();
+
+    assert.equal(splits.length, 0, 'blur never splits');
+    assert.ok(journalHistory.every(text => !/[\r\n]/.test(text)), 'journal never held a newline');
+    assert.equal(area.value, opts.expectedSaved);
+    assert.deepEqual(savedTasks, [opts.expectedSaved], 'persists exactly one task with single-line title');
+  };
+
+  // Case A: non-cancelable beforeinput recorded index 3, blurred without compositionEnd
+  runBlurCase({
+    beforeBreakText: '개발기 질문 대답하기',
+    beforeBreakCaret: 3,
+    fireBeforeInput: true,
+    duringInputText: '개발기\n 질문 대답하기',
+    atBlurText: '개발김\n 질문 대답하기',
+    expectedSaved: '개발김 질문 대답하기',
+  });
+
+  // Case B: remaining newline without recorded beforeinput index is removed directly, NOT replaced with a space
+  runBlurCase({
+    beforeBreakText: '개발기질문',
+    beforeBreakCaret: 3,
+    fireBeforeInput: false,
+    duringInputText: '개발기\n질문',
+    atBlurText: '개발김\n질문',
+    expectedSaved: '개발김질문',
+  });
 });
 test('키 신호 없는 줄바꿈과 빈 줄 엔터를 처리한다', () => {
   const {area, control, key, splits, counts} = fixture();

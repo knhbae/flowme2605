@@ -316,11 +316,14 @@ export function WriteAnywhere({ store, root, writeNoFolder, writeInFolder, onWri
 function NewFolder({ store, onComposingChange, done }: { store: TuStore; day: string; onComposingChange?: (composing: boolean) => void; done: (folder: string, created: boolean, opId: string) => void }) {
   const [name, setName] = useState('');
   const field = useRef<HTMLInputElement>(null), composing = useRef(false), sent = useRef(false);
-  useEffect(() => () => { onComposingChange?.(false); }, [onComposingChange]);
-  const submit = () => {
-    const title = (field.current?.value ?? name).normalize('NFC').trim().replace(/\s+/g, ' ');
+  const pendingSubmit = useRef(false), latestValue = useRef('');
+  useEffect(() => () => { pendingSubmit.current = false; composing.current = false; onComposingChange?.(false); }, [onComposingChange]);
+  const submit = (rawValue?: string) => {
+    if (composing.current) return;
+    const title = (rawValue ?? field.current?.value ?? latestValue.current).normalize('NFC').trim().replace(/\s+/g, ' ');
     if (sent.current || !title || store.readOnly) return;
     sent.current = true;
+    pendingSubmit.current = false;
     const folders = store.getFolders().filter(f => !f.deleted_at);
     const same = folders.find(f => normalizedFolder(f.title) === normalizedFolder(title));
     if (same) { done(same.id, false, ''); return; }
@@ -328,18 +331,37 @@ function NewFolder({ store, onComposingChange, done }: { store: TuStore; day: st
     void store.commitOps([{ kind: 'folder.put', id, opId, at: Date.now(), row: { title, sort_key: keyBetween(last, null, store.deviceId.slice(-2)) ?? (last || 'U') } }]).catch(() => {});
     done(id, true, opId);
   };
+  const onCreateClick = () => {
+    if (composing.current) {
+      pendingSubmit.current = true;
+      if (field.current && typeof document !== 'undefined' && document.activeElement === field.current) field.current.blur();
+      return;
+    }
+    submit();
+  };
   return <form className={s.newFolder} data-wa-new-folder="" onSubmit={e => { e.preventDefault(); if (!composing.current) submit(); }}>
     <input ref={field} autoFocus aria-label="새 폴더 이름" placeholder="새 폴더 이름" maxLength={100} value={name} enterKeyHint="done"
-      onChange={e => { sent.current = false; setName(e.target.value); }}
-      onCompositionStart={() => { composing.current = true; onComposingChange?.(true); }}
-      onCompositionEnd={e => { composing.current = false; onComposingChange?.(false); setName(e.currentTarget.value); }}
+      onChange={e => { latestValue.current = e.target.value; sent.current = false; setName(e.target.value); }}
+      onCompositionStart={() => { composing.current = true; pendingSubmit.current = false; onComposingChange?.(true); }}
+      onCompositionEnd={e => {
+        composing.current = false;
+        onComposingChange?.(false);
+        const committed = e.currentTarget.value;
+        latestValue.current = committed;
+        setName(committed);
+        if (pendingSubmit.current) {
+          pendingSubmit.current = false;
+          submit(committed);
+        }
+      }}
       onKeyDown={e => {
         if (isImeComposing(e, composing.current)) {
+          if (e.key === 'Escape') pendingSubmit.current = false;
           if (e.key === 'Enter' || e.code === 'Enter') { e.preventDefault(); e.stopPropagation(); }
           return;
         }
       }} />
-    <button type="button" onClick={submit} disabled={!name.trim()}>만들기</button>
+    <button type="button" onClick={onCreateClick} disabled={!name.trim()}>만들기</button>
   </form>;
 }
 

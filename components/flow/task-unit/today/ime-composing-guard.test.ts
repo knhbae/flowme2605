@@ -17,6 +17,7 @@ const { FolderJourneyDetail } = req('../folders/FolderJourneyDetail') as typeof 
 const { FolderForm } = req('../folders/FolderForm') as typeof import('../folders/FolderForm');
 const { WriteAnywhere, waTop } = req('./write-anywhere') as typeof import('./write-anywhere');
 const { MemoBox } = req('../line/MemoBox') as typeof import('../line/MemoBox');
+const { TuLine } = req('../line/TuLine') as typeof import('../line/TuLine');
 const { RecordSheetFor } = req('./record/RecordSlots') as typeof import('./record/RecordSlots');
 const { PcTimePanel } = req('./PcTimePanel') as typeof import('./PcTimePanel');
 
@@ -628,6 +629,104 @@ test('4. WriteAnywhere 새 폴더: 캡처 단계 Esc가 대상 필드 조합 상
   });
 });
 
+test('4b. WriteAnywhere 새 폴더 만들기 버튼: 조합 중 클릭은 즉시 저장하지 않고 compositionend 확정값으로 한 번 저장한다', () => {
+  const committedOps: TuOp[][] = [];
+  const writtenFolders: string[] = [];
+  const store = makeMockStore({ onCommit: ops => committedOps.push(ops) });
+  const rootEl = {
+    scrollTop: 0,
+    classList: { add() {}, remove() {} },
+    addEventListener() {},
+    removeEventListener() {},
+    getBoundingClientRect: () => ({ top: 0, bottom: 800, left: 0, right: 390 }),
+  } as unknown as HTMLElement;
+
+  withMockBrowserEnv({}, () => {
+    const harness = createComponentHarness(WriteAnywhere);
+    const props = {
+      store,
+      root: () => rootEl,
+      writeNoFolder: () => {},
+      writeInFolder: (_day: string, folder: string) => { writtenFolders.push(folder); },
+    };
+    try {
+      harness.render(props);
+      const fakeAnchor = {
+        closest: () => null,
+        hasAttribute: () => true,
+        getBoundingClientRect: () => ({ top: 40, bottom: 72, left: 0, right: 200 }),
+      } as unknown as HTMLElement;
+      waTop.open!(TODAY, fakeAnchor);
+
+      let tree = harness.render(props);
+      const newFolderBtn = findElements(tree, el => el.type === 'button' && el.props.children === '새 폴더')[0];
+      (newFolderBtn.props.onClick as () => void)();
+
+      tree = harness.render(props);
+      const newFolderEl = findElements(tree, el => typeof el.type === 'function' && el.props.day === TODAY)[0];
+      const nfHarness = createComponentHarness(newFolderEl.type as (p: Record<string, unknown>) => React.ReactNode);
+      try {
+        let nfTree = nfHarness.render(newFolderEl.props);
+        let input = findElements(nfTree, el => el.type === 'input' && el.props['aria-label'] === '새 폴더 이름')[0];
+        let createBtn = findElements(nfTree, el => el.type === 'button' && el.props.children === '만들기')[0];
+        assert.ok(input && createBtn);
+
+        // Start Korean composition ("새폴더기")
+        (input.props.onCompositionStart as () => void)();
+        (input.props.onChange as (e: { target: { value: string } }) => void)({ target: { value: '새폴더기' } });
+        nfTree = nfHarness.render(newFolderEl.props);
+        input = findElements(nfTree, el => el.type === 'input' && el.props['aria-label'] === '새 폴더 이름')[0];
+        createBtn = findElements(nfTree, el => el.type === 'button' && el.props.children === '만들기')[0];
+        assert.equal(createBtn.props.disabled, false);
+
+        // Clicking 만들기 while composing MUST NOT submit immediately (even if clicked twice)
+        (createBtn.props.onClick as () => void)();
+        (createBtn.props.onClick as () => void)();
+        assert.equal(committedOps.length, 0, 'does not commit folder before compositionend');
+        assert.equal(writtenFolders.length, 0, 'does not close popup before compositionend');
+        tree = harness.render(props);
+        assert.ok(tree !== null, 'popup remains open while waiting for compositionend');
+
+        // Composition ends with finalized value -> submits ONCE with finalized title
+        (input.props.onCompositionEnd as (e: { currentTarget: { value: string } }) => void)({
+          currentTarget: { value: '새폴더김' },
+        });
+        assert.equal(committedOps.length, 1, 'commits folder exactly once after compositionend');
+        const putOp = committedOps[0][0] as Extract<TuOp, { kind: 'folder.put' }>;
+        assert.equal(putOp.kind, 'folder.put');
+        assert.equal(putOp.row.title, '새폴더김');
+        assert.equal(writtenFolders.length, 1);
+
+        // Non-composing click still submits immediately
+        waTop.open!(TODAY, fakeAnchor);
+        tree = harness.render(props);
+        const newFolderBtn2 = findElements(tree, el => el.type === 'button' && el.props.children === '새 폴더')[0];
+        (newFolderBtn2.props.onClick as () => void)();
+        tree = harness.render(props);
+        const newFolderEl2 = findElements(tree, el => typeof el.type === 'function' && el.props.day === TODAY)[0];
+        const nfHarness2 = createComponentHarness(newFolderEl2.type as (p: Record<string, unknown>) => React.ReactNode);
+        try {
+          let nfTree2 = nfHarness2.render(newFolderEl2.props);
+          const input2 = findElements(nfTree2, el => el.type === 'input' && el.props['aria-label'] === '새 폴더 이름')[0];
+          (input2.props.onChange as (e: { target: { value: string } }) => void)({ target: { value: '일반폴더' } });
+          nfTree2 = nfHarness2.render(newFolderEl2.props);
+          const createBtn2 = findElements(nfTree2, el => el.type === 'button' && el.props.children === '만들기')[0];
+          (createBtn2.props.onClick as () => void)();
+          assert.equal(committedOps.length, 2);
+          const putOp2 = committedOps[1][0] as Extract<TuOp, { kind: 'folder.put' }>;
+          assert.equal(putOp2.row.title, '일반폴더');
+        } finally {
+          nfHarness2.unmount();
+        }
+      } finally {
+        nfHarness.unmount();
+      }
+    } finally {
+      harness.unmount();
+    }
+  });
+});
+
 test('6. MemoBox: 조합 중 Enter/beforeinput 줄바꿈을 막고, 조합 종료 후 일반 Enter 줄바꿈은 유지한다', () => {
   const noted: { text: string; composing?: boolean }[] = [];
   const store = makeMockStore({
@@ -691,18 +790,39 @@ test('6. MemoBox: 조합 중 Enter/beforeinput 줄바꿈을 막고, 조합 종�
       } as unknown as InputEvent);
       assert.equal(preventedBi, true, 'cancelable insertLineBreak prevented during composition');
 
-      // Non-cancelable beforeinput(insertLineBreak) while composing: spurious newline at caret stripped on compositionEnd, earlier newline kept
+      // Non-cancelable beforeinput(insertLineBreak) while composing: records selectionStart (index 7),
+      // removes ONLY index 7 on compositionEnd even if caret moved to start of line 2 (index 4).
+      fakeArea.value = '첫 줄\n둘째기';
+      fakeArea.selectionStart = fakeArea.selectionEnd = 7;
       beforeInputListeners[0]({
         inputType: 'insertLineBreak',
         isComposing: true,
         cancelable: false,
         preventDefault() {},
       } as unknown as InputEvent);
-      fakeArea.value = '첫 줄\n메모검증김\n';
-      fakeArea.selectionStart = fakeArea.selectionEnd = fakeArea.value.length;
+      fakeArea.value = '첫 줄\n둘째김\n';
+      fakeArea.selectionStart = fakeArea.selectionEnd = 4; // caret right after original '\n' at index 3
       (ta.props.onCompositionEnd as (e: { currentTarget: HTMLTextAreaElement }) => void)({ currentTarget: fakeArea });
-      assert.equal(fakeArea.value, '첫 줄\n메모검증김', 'strips only spurious composing newline, keeps earlier memo lines');
-      assert.equal(noted.at(-1)?.text, '첫 줄\n메모검증김');
+      assert.equal(fakeArea.value, '첫 줄\n둘째김', 'removes only recorded trailing newline and keeps original newline at index 3');
+      assert.equal(fakeArea.selectionStart, 4, 'caret at index 4 is untouched');
+      assert.equal(noted.at(-1)?.text, '첫 줄\n둘째김');
+
+      // Uncertain case: if recorded selectionStart does NOT hold '\n' at compositionEnd (e.g. shifted),
+      // NEVER delete an existing newline next to the caret.
+      (ta.props.onCompositionStart as (e: { currentTarget: HTMLTextAreaElement }) => void)({ currentTarget: fakeArea });
+      fakeArea.value = '첫 줄\n둘째기';
+      fakeArea.selectionStart = fakeArea.selectionEnd = 6; // points to '김' after composition, not '\n'
+      beforeInputListeners[0]({
+        inputType: 'insertLineBreak',
+        isComposing: true,
+        cancelable: false,
+        preventDefault() {},
+      } as unknown as InputEvent);
+      fakeArea.value = '첫 줄\n둘째김\n';
+      fakeArea.selectionStart = fakeArea.selectionEnd = 4; // caret right after original '\n' at index 3
+      (ta.props.onCompositionEnd as (e: { currentTarget: HTMLTextAreaElement }) => void)({ currentTarget: fakeArea });
+      assert.equal(fakeArea.value, '첫 줄\n둘째김\n', 'keeps original newline intact when recorded position is uncertain');
+      assert.equal(noted.at(-1)?.text, '첫 줄\n둘째김\n');
 
       // Non-composing Enter & beforeinput(insertLineBreak) are NOT prevented (normal multiline memo preserved)
       const normalEnter = mkKeyEvent({ key: 'Enter', keyCode: 13, isComposing: false });
@@ -819,6 +939,111 @@ test('8. PcTimePanel 전역 Esc & 소요 시간 직접 입력: 229·조합 중 �
       assert.equal(findElements(tree, el => el.props['data-v4-duration-pop'] === task.id).length, 0, 'normal global Esc closes duration popover');
     } finally {
       harness.unmount();
+    }
+  });
+});
+
+test('9. TuLine 제목 편집 종료(blur): 조합 중 개행 후 compositionend 없이 blur돼도 한 줄로 저장되고 새 할 일이 생기지 않는다', () => {
+  const task = mkTask(newTaskId(), '개발기 질문 대답하기');
+  const journal = new Map<string, { text: string }>();
+  const journalWrites: string[] = [];
+  const savedLines: string[] = [];
+  const splitCalls: string[][] = [];
+  const baseStore = makeMockStore({ tasks: [task] });
+  const store = {
+    ...baseStore,
+    noteInput(id: string, entry: { text: string }) {
+      journal.set(id, entry);
+      journalWrites.push(entry.text);
+    },
+    endEdit(id: string) {
+      const entry = journal.get(id);
+      if (!entry) return;
+      savedLines.push(...entry.text.replace(/\r\n?/g, '\n').split('\n'));
+    },
+  } as unknown as TuStore;
+
+  const beforeInputListeners: Array<(e: InputEvent) => void> = [];
+  const fakeArea = {
+    value: '개발기 질문 대답하기',
+    selectionStart: 3,
+    selectionEnd: 3,
+    scrollHeight: 24,
+    style: { height: '' },
+    focus() {},
+    setSelectionRange(s: number, e: number) { this.selectionStart = s; this.selectionEnd = e; },
+    addEventListener(type: string, cb: (e: InputEvent) => void) {
+      if (type === 'beforeinput') beforeInputListeners.push(cb);
+    },
+    removeEventListener(type: string, cb: (e: InputEvent) => void) {
+      if (type !== 'beforeinput') return;
+      const idx = beforeInputListeners.indexOf(cb);
+      if (idx >= 0) beforeInputListeners.splice(idx, 1);
+    },
+  } as unknown as HTMLTextAreaElement;
+
+  const oldCSS = Object.getOwnPropertyDescriptor(globalThis, 'CSS');
+  Object.defineProperty(globalThis, 'CSS', { configurable: true, value: { supports: () => true } });
+  const oldNode = (globalThis as { Node?: unknown }).Node;
+  if (!oldNode) (globalThis as { Node?: unknown }).Node = class FakeNode {};
+
+  const TuLineFn = (TuLine as unknown as { type: (p: Record<string, unknown>) => React.ReactNode }).type;
+  const actions = {
+    place: () => ({ do_unit: 'day' as const, do_date: TODAY, folder_id: null, parent_id: null, sort_key: 'm' }),
+    editing: () => {},
+    split: (_id: string, _field: HTMLTextAreaElement, parts: string[]) => { splitCalls.push(parts); },
+    back: () => {},
+    finish: () => {},
+    menu: () => {},
+    closeMemo: () => {},
+  };
+
+  withMockBrowserEnv({}, () => {
+    const harness = createComponentHarness(TuLineFn);
+    try {
+      const tree1 = harness.render({ id: task.id, store, actions });
+      const ta1 = findElements(tree1, el => el.type === 'textarea' && el.props['data-tu-title'] === task.id)[0];
+      assert.ok(ta1, 'TuLine renders title textarea');
+      (ta1.props.ref as { current: HTMLTextAreaElement | null }).current = fakeArea;
+
+      // Re-render to attach native beforeinput listener on fakeArea via useEffect
+      const tree = harness.render({ id: task.id, store, actions });
+      const shell = tree as React.ReactElement<Record<string, unknown>>;
+      const ta = findElements(tree, el => el.type === 'textarea' && el.props['data-tu-title'] === task.id)[0];
+
+      // Focus, start composing, non-cancelable newline at index 3, composing input, then blur WITHOUT compositionEnd
+      (ta.props.onFocus as () => void)();
+      (ta.props.onCompositionStart as () => void)();
+      fakeArea.selectionStart = fakeArea.selectionEnd = 3;
+      if (beforeInputListeners[0]) {
+        beforeInputListeners[0]({
+          inputType: 'insertLineBreak',
+          isComposing: true,
+          cancelable: false,
+          preventDefault() {},
+        } as unknown as InputEvent);
+      }
+      fakeArea.value = '개발기\n 질문 대답하기';
+      fakeArea.selectionStart = fakeArea.selectionEnd = 4;
+      (ta.props.onInput as (e: { currentTarget: HTMLTextAreaElement; nativeEvent: { isComposing: boolean } }) => void)({
+        currentTarget: fakeArea,
+        nativeEvent: { isComposing: true },
+      });
+
+      // Blur fires directly without compositionEnd (DOM holds committed syllable + spurious newline)
+      fakeArea.value = '개발김\n 질문 대답하기';
+      fakeArea.selectionStart = fakeArea.selectionEnd = 4;
+      (shell.props.onBlur as (e: { relatedTarget: null }) => void)({ relatedTarget: null });
+
+      assert.equal(splitCalls.length, 0, 'TuLine blur never splits');
+      assert.ok(journalWrites.every(text => !/[\r\n]/.test(text)), 'journal never contains a newline');
+      assert.equal(fakeArea.value, '개발김 질문 대답하기', 'textarea cleaned to single line on blur');
+      assert.deepEqual(savedLines, ['개발김 질문 대답하기'], 'endEdit persists one single-line title and creates no extra task');
+    } finally {
+      harness.unmount();
+      if (oldCSS) Object.defineProperty(globalThis, 'CSS', oldCSS);
+      else Reflect.deleteProperty(globalThis, 'CSS');
+      if (!oldNode) Reflect.deleteProperty(globalThis, 'Node');
     }
   });
 });

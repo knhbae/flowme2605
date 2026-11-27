@@ -162,6 +162,7 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
     if (!editing.current) return;
     lastEditEnd.id = id; lastEditEnd.at = Date.now();
     const el = field.current;
+    if (el) keys.prepareEnd(el);
     // 줄 쓰기 v2.1: a memo line's text goes into the memo of the task above with the typed input (no task is made for it).
     const memoDone = preview && !!v21.current?.beforeEnd();
     const before = store.getTask(id)?.title ?? '';
