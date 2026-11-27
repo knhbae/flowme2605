@@ -186,7 +186,8 @@ export function canReplayBatch(batch:TuBatch, writeExtras=REPEAT_EXTRAS_WRITE, w
 // Earlier clients parked an unanswered batch and could rotate that list on retry.
 // Resume assigned batches by their durable outbox keys before assigning any new work.
 export function resumeUnconfirmedBatch(s: Snapshot) {
-  const saved = new Map(s.meta.unconfirmedBatches?.map(batch => [batch.batchId, batch]));
+  if (!s.meta.unconfirmedBatches?.length) return;
+  const saved = new Map(s.meta.unconfirmedBatches.map(batch => [batch.batchId, batch]));
   if (s.meta.batch) saved.set(s.meta.batch.batchId, s.meta.batch);
   const ordered: TuBatch[] = [];
   for (const q of [...s.outbox.values()].sort((a,b) => a.key - b.key)) {

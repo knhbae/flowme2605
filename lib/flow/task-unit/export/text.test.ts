@@ -16,10 +16,13 @@ function row(id:string,patch:Partial<TuTask>):TuTask{return {...base,id,...patch
 test('TXT includes dated independent and legacy notes with the same folder and date scope',()=>{
   const day='2099-05-10', stamp=day+'T00:00:00Z';
   const task=row('task-one',{folder_id:folder.id});
-  const legacy={task_id:task.id,day,ext:{rec_values:{note:'예전 원문'}}} as TuRows['dayRecords'][number];
+  const version={seq:1,created_at:stamp,updated_at:stamp,deleted_at:null,at_ms:1,device_id:'device-1'};
+  const legacy:TuRows['dayRecords'][number]={...version,task_id:task.id,day,percent:40,moved_to:null,moved_unit:null,
+    late_days:null,memo:null,do_time:null,done_subtask_ids:[],source:'user',ext:{rec_values:{note:'예전 원문'}}};
   const note={target_type:'task' as const,target_id:task.id,day,fields:{note:'  독립 원문  '},version:null,
-    seq:1,at_ms:1,device_id:'device-1',created_at:stamp,updated_at:stamp,deleted_at:null};
-  const occurrence={repeat_id:'repeat-gone',day,title_snapshot:'지난 반복',ext:{rec_values:{note:'반복 옛 메모'}}} as NonNullable<TuRows['occurrences']>[number];
+    ...version};
+  const occurrence:NonNullable<TuRows['occurrences']>[number]={...version,repeat_id:'repeat-gone',day,title_snapshot:'지난 반복',
+    status:'done',percent:100,time:null,done_on:day,done_item_ids:[],detached_task_id:null,memo:null,ext:{rec_values:{note:'반복 옛 메모'}}};
   const rows:TuRows={tasks:[task],folders:[folder],dayRecords:[legacy,{...legacy,day:'2099-05-11'},{...legacy,day:today}],
     occurrences:[occurrence],recordNotes:[note,{...note,day:today,fields:{},deleted_at:stamp},
       {...note,target_type:'repeat',target_id:'repeat-gone',day:'2099-05-12',fields:{note:'반복 독립 메모'}}]};
