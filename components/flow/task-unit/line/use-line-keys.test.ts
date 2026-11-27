@@ -70,16 +70,16 @@ test('조합 중 229·엔터·지우기를 가로채지 않고 입력 이벤트�
     assert.equal(splits[0].entry?.base, 9);
   }
 });
-test('조합 중 beforeinput 줄바꿈은 막고, 취소 불가 개행이 여러 번 들어와도 조합 종료 시 모든 개행을 지우며 분할하지 않는다', t => {
+test('조합 중 Enter(막을 수 있음·없음·2회)는 compositionEnd에서 개행을 모두 지우고 커서 위치에서 한 번만 나눈다', t => {
   const old = Object.getOwnPropertyDescriptor(globalThis, 'CSS');
   Object.defineProperty(globalThis, 'CSS', {configurable:true, value:{supports: () => true}});
   t.after(() => { if (old) Object.defineProperty(globalThis, 'CSS', old); else Reflect.deleteProperty(globalThis, 'CSS'); });
 
-  // 1. Cancelable insertLineBreak / insertParagraph during composition: prevented, never splits on compositionEnd.
+  // 1. Cancelable insertLineBreak during composition: prevented while composing, splits ONCE on compositionEnd.
   {
     const {area, control, splits} = fixture();
     control.compositionStart();
-    area.value = '개발기 질문 대답하기';
+    area.value = '개발기질문';
     area.selectionStart = area.selectionEnd = 3;
     control.input(area, true);
     let preventedBreak = false;
@@ -88,23 +88,62 @@ test('조합 중 beforeinput 줄바꿈은 막고, 취소 불가 개행이 여러
       preventDefault() { preventedBreak = true; },
     } as InputEvent);
     assert.equal(preventedBreak, true);
+    assert.equal(splits.length, 0, 'does not split before compositionEnd');
+    area.value = '개발김질문';
+    area.selectionStart = area.selectionEnd = 3;
+    control.compositionEnd(area);
+    assert.equal(splits.length, 1);
+    assert.deepEqual(splits[0].parts, ['개발김', '질문']);
+    assert.equal(splits[0].caret, 0);
+  }
+
+  // 2. Cancelable insertParagraph during composition: prevented while composing, splits ONCE on compositionEnd.
+  {
+    const {area, control, splits} = fixture();
+    control.compositionStart();
+    area.value = '개발기 질문';
+    area.selectionStart = area.selectionEnd = 3;
+    control.input(area, true);
     let preventedPara = false;
     control.beforeInput({
       inputType: 'insertParagraph', isComposing: false, cancelable: true,
       preventDefault() { preventedPara = true; },
     } as InputEvent);
     assert.equal(preventedPara, true);
-    area.value = '개발김 질문 대답하기';
+    assert.equal(splits.length, 0);
+    area.value = '개발김 질문';
     area.selectionStart = area.selectionEnd = 3;
     control.compositionEnd(area);
-    assert.equal(splits.length, 0);
-    assert.equal(area.value, '개발김 질문 대답하기');
+    assert.equal(splits.length, 1);
+    assert.deepEqual(splits[0].parts, ['개발김', ' 질문']);
+    assert.equal(splits[0].caret, 0);
   }
 
-  // 2. Non-cancelable insertLineBreak fired TWICE during composition: journal never receives newline,
-  //    compositionEnd strips all newlines and never splits; non-composing Enter afterwards still splits.
+  // 3. Non-cancelable insertLineBreak fired ONCE during composition: journal never receives newline,
+  //    compositionEnd strips newline, pulls caret back, and splits ONCE into ['개발김', '질문'].
   {
-    const {area, control, seen, splits, key} = fixture();
+    const {area, control, seen, splits} = fixture();
+    control.compositionStart();
+    area.value = '개발기질문'; area.selectionStart = area.selectionEnd = 3;
+    control.beforeInput({inputType:'insertLineBreak', isComposing:true, cancelable:false} as InputEvent);
+    area.value = '개발기\n질문'; area.selectionStart = area.selectionEnd = 4;
+    control.input(area, true);
+    assert.equal(seen.at(-1)?.entry.text, '개발기질문', 'journal never receives composing newline');
+    assert.equal(splits.length, 0);
+    area.value = '개발김\n질문'; area.selectionStart = area.selectionEnd = 4;
+    control.compositionEnd(area);
+    assert.equal(splits.length, 1);
+    assert.deepEqual(splits[0].parts, ['개발김', '질문']);
+    assert.equal(splits[0].caret, 0);
+    assert.equal(area.value, '개발김질문');
+    assert.equal(area.selectionStart, 3);
+    assert.ok(seen.every(item => !/[\r\n]/.test(item.entry.text)));
+  }
+
+  // 4. Non-cancelable insertLineBreak fired TWICE during composition: journal never receives newline,
+  //    compositionEnd strips all newlines, pulls caret back by 2, and splits ONCE into ['개발김', '질문'].
+  {
+    const {area, control, seen, splits} = fixture();
     control.compositionStart();
     area.value = '개발기질문'; area.selectionStart = area.selectionEnd = 3;
     control.beforeInput({inputType:'insertLineBreak', isComposing:true, cancelable:false} as InputEvent);
@@ -118,16 +157,18 @@ test('조합 중 beforeinput 줄바꿈은 막고, 취소 불가 개행이 여러
     assert.equal(splits.length, 0);
     area.value = '개발김\n\n질문'; area.selectionStart = area.selectionEnd = 5;
     control.compositionEnd(area);
-    assert.equal(splits.length, 0, 'compositionEnd never splits');
+    assert.equal(splits.length, 1, 'compositionEnd splits exactly once regardless of newline count');
+    assert.deepEqual(splits[0].parts, ['개발김', '질문']);
+    assert.equal(splits[0].caret, 0);
     assert.equal(area.value, '개발김질문');
     assert.equal(area.selectionStart, 3);
     assert.equal(seen.at(-1)?.entry.text, '개발김질문');
-    // Non-composing Enter after composition ends still splits normally.
-    assert.equal(key('Enter', 13), true);
-    assert.deepEqual(splits.map(x => x.parts), [['개발김', '질문']]);
+    // A duplicate compositionEnd must not split again.
+    control.compositionEnd(area);
+    assert.equal(splits.length, 1);
   }
 
-  // 3. Composition commit shifts index (앞가나기끝 -> 앞김\n끝): still strips all newlines and never splits.
+  // 5. Composition commit shifts index (앞가나기끝 -> 앞김\n끝): strips newline and splits once at adjusted caret.
   {
     const {area, control, splits} = fixture();
     control.compositionStart();
@@ -135,9 +176,27 @@ test('조합 중 beforeinput 줄바꿈은 막고, 취소 불가 개행이 여러
     control.beforeInput({inputType:'insertLineBreak', isComposing:true, cancelable:false} as InputEvent);
     area.value = '앞김\n끝'; area.selectionStart = area.selectionEnd = 3;
     control.compositionEnd(area);
-    assert.equal(splits.length, 0);
+    assert.equal(splits.length, 1);
+    assert.deepEqual(splits[0].parts, ['앞김', '끝']);
     assert.equal(area.value, '앞김끝');
     assert.equal(area.selectionStart, 2);
+  }
+
+  // 6. commitComposition strips newlines, discards pendingBreak, and NEVER splits.
+  {
+    const {area, control, seen, splits} = fixture();
+    control.compositionStart();
+    area.value = '개발기질문'; area.selectionStart = area.selectionEnd = 3;
+    control.beforeInput({inputType:'insertLineBreak', isComposing:true, cancelable:false} as InputEvent);
+    area.value = '개발김\n질문'; area.selectionStart = area.selectionEnd = 4;
+    control.commitComposition(area);
+    assert.equal(splits.length, 0, 'commitComposition never splits');
+    assert.equal(area.value, '개발김질문');
+    assert.equal(area.selectionStart, 3);
+    assert.equal(seen.at(-1)?.entry.text, '개발김질문');
+    // Late compositionEnd after commitComposition must not split either.
+    control.compositionEnd(area);
+    assert.equal(splits.length, 0);
   }
 });
 
@@ -150,6 +209,7 @@ test('조합 중 개행(1회·2회) 뒤 compositionend 없이 blur(편집 종료
     beforeBreakText: string;
     beforeBreakCaret: number;
     beforeInputCount: number;
+    cancelable?: boolean;
     duringInputText: string;
     atBlurText: string;
     expectedSaved: string;
@@ -188,7 +248,10 @@ test('조합 중 개행(1회·2회) 뒤 compositionend 없이 blur(편집 종료
     control.begin();
     control.compositionStart();
     for (let i = 0; i < opts.beforeInputCount; i++) {
-      control.beforeInput({inputType:'insertLineBreak', isComposing:true, cancelable:false} as InputEvent);
+      control.beforeInput({
+        inputType: 'insertLineBreak', isComposing: true, cancelable: Boolean(opts.cancelable),
+        preventDefault() {},
+      } as InputEvent);
     }
     area.value = opts.duringInputText;
     area.selectionStart = area.selectionEnd = opts.duringInputText.length;
@@ -203,6 +266,9 @@ test('조합 중 개행(1회·2회) 뒤 compositionend 없이 blur(편집 종료
     assert.ok(journalHistory.every(text => !/[\r\n]/.test(text)), 'journal never held a newline');
     assert.equal(area.value, opts.expectedSaved);
     assert.deepEqual(savedTasks, [opts.expectedSaved], 'persists exactly one task with single-line title');
+    // Late compositionEnd after blur must not split either (pendingBreak was discarded).
+    control.compositionEnd(area);
+    assert.equal(splits.length, 0, 'late compositionEnd after blur never splits');
   };
 
   // Case A: single non-cancelable break, blurred without compositionEnd
@@ -224,9 +290,20 @@ test('조합 중 개행(1회·2회) 뒤 compositionend 없이 blur(편집 종료
     atBlurText: '개발김\n\n질문',
     expectedSaved: '개발김질문',
   });
+
+  // Case C: cancelable composing Enter (pendingBreak=true), blurred without compositionEnd
+  runBlurCase({
+    beforeBreakText: '개발기질문',
+    beforeBreakCaret: 3,
+    beforeInputCount: 1,
+    cancelable: true,
+    duringInputText: '개발기질문',
+    atBlurText: '개발김질문',
+    expectedSaved: '개발김질문',
+  });
 });
 
-test('여러 줄 붙여넣기(paste 및 insertFromPaste)는 기준과 같이 나누고, 비붙여넣기 input 개행은 분할하지 않는다', t => {
+test('여러 줄 붙여넣기(paste 및 insertFromPaste)와 비조합 막을 수 없는 insertLineBreak 개행은 개행 위치에서 나눈다', t => {
   const old = Object.getOwnPropertyDescriptor(globalThis, 'CSS');
   Object.defineProperty(globalThis, 'CSS', {configurable:true, value:{supports: () => true}});
   t.after(() => { if (old) Object.defineProperty(globalThis, 'CSS', old); else Reflect.deleteProperty(globalThis, 'CSS'); });
@@ -263,15 +340,19 @@ test('여러 줄 붙여넣기(paste 및 insertFromPaste)는 기준과 같이 나
     assert.equal(splits[0].caret, 1);
   }
 
-  // 3. Non-paste input carrying a newline does NOT split and strips newlines
+  // 3. Non-composing non-cancelable insertLineBreak + input carrying a newline splits at the newline position
   {
     const {area, control, splits} = fixture();
+    area.value = '개발김질문';
+    area.selectionStart = area.selectionEnd = 3;
+    control.beforeInput({inputType:'insertLineBreak', isComposing:false, cancelable:false} as InputEvent);
+    assert.equal(splits.length, 0);
     area.value = '개발김\n질문';
     area.selectionStart = area.selectionEnd = 4;
-    control.input(area, false, 'insertText');
-    assert.equal(splits.length, 0);
-    assert.equal(area.value, '개발김질문');
-    assert.equal(area.selectionStart, 3);
+    control.input(area, false, 'insertLineBreak');
+    assert.equal(splits.length, 1);
+    assert.deepEqual(splits[0].parts, ['개발김', '질문']);
+    assert.equal(splits[0].caret, 0);
   }
 });
 test('키 신호 없는 줄바꿈과 빈 줄 엔터를 처리한다', () => {
