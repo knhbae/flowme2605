@@ -23,7 +23,7 @@ import {
 import { TuMemoryBackend } from '../server/memory-backend';
 import { createTuStore } from '../store/create-store';
 import { emptySnapshot, memoryDatabase } from '../store/idb';
-import { enqueue, nextBatch } from '../store/outbox';
+import { enqueue, holdRejected, nextBatch } from '../store/outbox';
 import {
   recordNoteOp, taskPercentOps, taskView, occurrenceView, planOccurrenceRecordSheetCommands,
 } from '../../../../components/flow/task-unit/today/record/record-model';
@@ -557,26 +557,33 @@ for (const reached of [true, false]) test('assigned note batch looks up its orig
   } finally { off.close(); }
 });
 
-test('a partial receipt for a disabled note keeps the identical assigned batch until a complete lookup', async () => {
+test('an incomplete disabled batch keeps its IDs while a later value syncs and the original receipt can settle', async () => {
   const { store, options, backend, note, value } = await noteFixture();
-  await store.commitOps([value]); await store.commitOps([note]);
+  const ids = await store.commitRecordCommands([[value],[note]]);
   const snap = await options.database.change('meta', s => { nextBatch(s, BASE_MS, true, true); });
   const batch = snap.meta.batch!;
   store.close();
   const requests: TuRequest[] = [];
+  let partial = true;
   const off = await createTuStore({ ...options, progressNotesWrite: false, transport: async req => {
     requests.push(req);
-    return req.kind === 'lookup' ? { ok: true, value: { results: [{ opId: value.opId, result: 'applied' }] } } : backend.handle(OWNER, req);
+    return partial && req.kind === 'lookup' ? { ok: true, value: { results: [{ opId: value.opId, result: 'applied' }] } } : backend.handle(OWNER, req);
   } });
   try {
     await off.flush();
-    assert.deepEqual(requests.map(r => r.kind), ['lookup']);
-    assert.deepEqual((await options.database.read()).meta.batch, batch);
-    assert.deepEqual([...(await options.database.read()).outbox.values()].map(c => c.ops), [[value], [note]]);
+    assert.equal(off.getCommandReceipt(ids[1]), 'unknown');
+    const again = {...value,opId:newOpId(),percent:55} as TuOp;
+    await off.commitOps([again]); await off.flush();
+    assert.ok(requests.some(r=>r.kind==='apply' && r.batch.commands.some(c=>c.ops[0].opId===again.opId)));
+    const queued = [...(await options.database.read()).outbox.values()];
+    assert.deepEqual(queued.map(q=>[q.batchId,q.cmdId,q.ops]),batch.commands.map(c=>[batch.batchId,c.cmdId,c.ops]));
+    backend.handle(OWNER,{kind:'apply',batch}); partial=false; await off.flush();
+    assert.equal(off.getCommandReceipt(ids[1]), 'applied');
+    assert.equal((await options.database.read()).outbox.size,0);
   } finally { off.close(); }
 });
 
-test('a stale note remains copyable and retryable when the value in the same sheet was accepted', async () => {
+test('a stale note requires the displayed version and an edit or explicit overwrite', async () => {
   const { store, backend, note, value, task } = await noteFixture();
   try {
     const peer = recordNoteOp('task', task.id, TODAY, null, { note: 'B의 내용' }, true)!;
@@ -586,9 +593,16 @@ test('a stale note remains copyable and retryable when the value in the same she
     const held = store.getHeld().find(h => h.ops[0]?.opId === note.opId);
     assert.deepEqual(held?.ops, [note]);
     assert.equal(store.getRecordNotes()[0].fields.note, 'B의 내용');
-    await store.retryHeld(held!.cmdId); await store.flush();
+    await assert.rejects(store.retryHeld(held!.cmdId));
+    assert.equal(store.getSavedNote('task',task.id,TODAY).text,'B의 내용');
+    await assert.rejects(store.resolveHeldNote(held!.cmdId,{expected:peer.opId,text:'A가 쓴 원문'}));
+    await assert.rejects(store.resolveHeldNote(held!.cmdId,{expected:peer.opId,text:''}));
+    const third=recordNoteOp('task',task.id,TODAY,peer.opId,{note:'B의 두 번째 글'},true)!;
+    resultOf(backend,third,DEV2); await store.flush();
+    await assert.rejects(store.resolveHeldNote(held!.cmdId,{expected:peer.opId,text:'사용자가 합친 글'}));
+    await store.resolveHeldNote(held!.cmdId,{expected:third.opId,text:'사용자가 합친 글'}); await store.flush();
     assert.equal(store.getHeld().length, 0);
-    assert.equal(store.getRecordNotes()[0].fields.note, 'A가 쓴 원문');
+    assert.equal(store.getRecordNotes()[0].fields.note, '사용자가 합친 글');
   } finally { store.close(); }
 });
 
@@ -659,4 +673,83 @@ test('the note undo can succeed when a more recent value blocks the other undo',
     assert.deepEqual(store.getRecordNotes()[0].fields, {});
     assert.ok(store.getHeld().some(h => h.ops.some(op => op.kind==='record.put' && op.undoOf===value.opId)));
   } finally { store.close(); }
+});
+
+test('purging an expired repeat keeps notes on surviving occurrences only', () => {
+  let now=BASE_MS;
+  const backend=new TuMemoryBackend([OWNER],()=>now);
+  const repeat=createGoalRepeat(backend,'지난 회차',null);
+  const op={id:repeat.id,at:now};
+  assert.equal(resultOf(backend,{...op,opId:newOpId(),kind:'occ.put',base:0,day:TODAY,value:{status:'done',percent:100,done_on:TODAY}}),'applied');
+  for(const day of [TODAY,'2026-11-27']) assert.equal(resultOf(backend,recordNoteOp('repeat',repeat.id,day,null,{note:day},true)!),'applied');
+  assert.equal(resultOf(backend,{...op,opId:newOpId(),kind:'repeat.delete',base:999,deleteBatch:newCmdId()}),'applied');
+  now+=31*86400000;
+  assert.equal(resultOf(backend,{id:'account',at:now,opId:newOpId(),kind:'trash.purge'}),'applied');
+  assert.deepEqual(pullAll(backend).recordNotes?.map(row=>row.fields.note),[TODAY]);
+});
+
+test('distinct rejected notes have ten recovery slots per day; oldest overflow must be copied first', async () => {
+  const {store,options,task}=await noteFixture();
+  try {
+    await options.database.change('local',s=>{
+      for(const text of ['원문0','원문0',...Array.from({length:10},(_,i)=>'원문'+(i+1))]){
+        const op=recordNoteOp('task',task.id,TODAY,null,{note:text},true)!;
+        const q=enqueue(s,[op],BASE_MS,false);
+        holdRejected(s,q,'kept-other',BASE_MS);
+      }
+    });
+    await store.flush();
+    const held=store.getHeld();
+    assert.equal(held.length,11);
+    const oldest=held.find(h=>h.ops[0].kind==='note.put' && h.ops[0].values.note==='원문0')!;
+    assert.ok(oldest.copyBeforeDiscard);
+    assert.equal(held.filter(h=>!h.copyBeforeDiscard).length,10);
+    await assert.rejects(store.discardHeld(oldest.cmdId));
+    await assert.rejects(store.discardHeld(oldest.cmdId,'다른 글'));
+    await store.discardHeld(oldest.cmdId,'원문0');
+    assert.equal(store.getHeld().length,10);
+  } finally {store.close();}
+});
+
+test('an unanswered undo times out, keeps its inverse and original IDs, and settles after a later ordinary edit',async()=>{
+  const {options,backend,note,value,store:initial}=await noteFixture();
+  await initial.commitRecordCommands([[note]]);await initial.flush();initial.close();
+  let receiptsAvailable=false;
+  let uncertain:Extract<TuRequest,{kind:'apply'}>|undefined;
+  const store=await createTuStore({...options,requestTimeoutMs:30,transport:async(req,signal)=>{
+    if(req.kind==='apply' && req.batch.commands[0].ops[0].kind==='note.undo' && !uncertain){
+      uncertain=req;backend.handle(OWNER,req);return new Promise(()=>{});
+    }
+    if(req.kind==='lookup' && !receiptsAvailable)return new Promise(()=>{});
+    return backend.handle(OWNER,req);
+  }});
+  try {
+    let id='';await store.undo({firstOpId:note.opId},cmd=>{id=cmd;});await store.flush();
+    assert.equal(store.getCommandReceipt(id),'unknown');
+    assert.ok((await options.database.read()).meta.undo.some(u=>u.firstOpId===note.opId));
+    const [ordinary]=await store.commitRecordCommands([[value]]);await store.flush();
+    assert.equal(store.getCommandReceipt(ordinary),'applied');
+    const unresolved=[...(await options.database.read()).outbox.values()][0];
+    assert.deepEqual([unresolved.batchId,unresolved.cmdId,unresolved.ops],[uncertain!.batch.batchId,id,uncertain!.batch.commands[0].ops]);
+    receiptsAvailable=true;await store.flush();
+    assert.equal(store.getCommandReceipt(id),'applied');
+    assert.ok(!(await options.database.read()).meta.undo.some(u=>u.firstOpId===note.opId));
+  } finally {store.close();}
+});
+
+for(const remove of [false,true])test('explicit resolution pins the reviewed version for '+(remove?'deletion':'overwrite'),async()=>{
+  const {store,backend,task}=await noteFixture();
+  try{
+    const first=recordNoteOp('task',task.id,TODAY,null,{note:'처음'},true)!;
+    resultOf(backend,first,DEV2);await store.flush();
+    const mine=recordNoteOp('task',task.id,TODAY,first.opId,remove?null:{note:'내 글'},true)!;
+    const peer=recordNoteOp('task',task.id,TODAY,first.opId,{note:'다른 기기의 글'},true)!;
+    resultOf(backend,peer,DEV2);const [id]=await store.commitRecordCommands([[mine]]);await store.flush();
+    await assert.rejects(store.retryHeld(id));
+    const edit={expected:peer.opId,text:remove?'':'내 글'};
+    await assert.rejects(store.resolveHeldNote(id,edit));
+    assert.equal(store.getSavedNote('task',task.id,TODAY).text,'다른 기기의 글');
+    await store.resolveHeldNote(id,{...edit,confirmed:true});await store.flush();
+    assert.equal(store.getSavedNote('task',task.id,TODAY).text,edit.text);
+  }finally{store.close();}
 });

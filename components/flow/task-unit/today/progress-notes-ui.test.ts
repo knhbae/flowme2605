@@ -87,6 +87,7 @@ function makeMockStore(params: {
   const occurrences = params.occurrences ?? [];
   return {
     async keepLegacyNote(op: TuOp) { params.onLegacy?.(op); },
+    owner:'owner-ui',
     deviceId: 'dev-ui-1',
     readOnly: false,
     getTask: (id: string) => tasks.find(t => t.id === id),
@@ -242,6 +243,20 @@ test('3. FolderJourneyDetail: per-task/repeat grouped progress cards (last 2 + �
   assert.doesNotMatch(html, /sparkline|data-journey-spark/i, 'sparkline bar is intentionally omitted');
 });
 
+test('staging adopts the account device’s old key without exposing another account’s text',()=>{
+  const map=new Map<string,string>();
+  const storage={getItem:(k:string)=>map.get(k)??null,setItem:(k:string,v:string)=>{map.set(k,v);},removeItem:(k:string)=>{map.delete(k);}};
+  const store=makeMockStore({}),prefix='flowme:v4:detail-pending:';
+  const op:TuOp={kind:'note.put',opId:newOpId(),id:newTaskId(),target:'task',day:TODAY,at:CLOCK,expected:null,values:{note:'예전 원문'}};
+  const edit:TuOp={...op,opId:newOpId(),values:{note:'새 원문'}};
+  storage.setItem(prefix+store.deviceId,JSON.stringify([{op}]));
+  storage.setItem(prefix+'another:device-B','다른 계정');
+  stageDetailOp(store,edit,undefined,storage);
+  assert.equal(storage.getItem(prefix+store.deviceId),null);
+  assert.deepEqual(JSON.parse(storage.getItem(prefix+store.owner+':'+store.deviceId)!),[{op},{op:edit}]);
+  assert.equal(storage.getItem(prefix+'another:device-B'),'다른 계정');
+});
+
 test('4. Staged note op durability & send-time gate on drainStagedDetailOps + IME/pagehide static source guard + non-preview untouched', async () => {
   const map = new Map<string, string>();
   const storage = {
@@ -265,12 +280,12 @@ test('4. Staged note op durability & send-time gate on drainStagedDetailOps + IM
   // A reload while writes are disabled must leave the original for the next enabled session.
   stageDetailOp(store, stagedRec, undefined, storage);
   stageDetailOp(store, stagedOcc, undefined, storage);
-  assert.equal(readStagedDetailOps(store.deviceId, storage).length, 2);
+  assert.equal(readStagedDetailOps(store.deviceId, storage, store.owner).length, 2);
   const reloadedOff = makeMockStore({ tasks: [task], onCommit: ops => committed.push(ops) });
   const replayedOff = await drainStagedDetailOps(reloadedOff, storage, false, false);
   assert.equal(replayedOff, 0);
   assert.equal(committed.length, 0);
-  assert.deepEqual(readStagedDetailOps(reloadedOff.deviceId, storage).map(entry => entry.op), [stagedRec, stagedOcc]);
+  assert.deepEqual(readStagedDetailOps(reloadedOff.deviceId, storage, reloadedOff.owner).map(entry => entry.op), [stagedRec, stagedOcc]);
 
   // Gate ON: draining on reload replays both staged ops cleanly
   const reloadedOn = makeMockStore({ tasks: [task], onCommit: ops => committed.push(ops) });
@@ -345,7 +360,7 @@ test('5. r2 P1: gate-off localStorage draft recovery drops memo-only record.put/
   stageDetailOp(store, memoOnlyRec40, undefined, storage);
   stageDetailOp(store, memoOnlyRecAmount40, undefined, storage);
   stageDetailOp(store, memoOnlyOcc40, undefined, storage);
-  assert.equal(readStagedDetailOps(store.deviceId, storage).length, 3);
+  assert.equal(readStagedDetailOps(store.deviceId, storage, store.owner).length, 3);
 
   const reloaded = makeMockStore({
     onLegacy: op => held.push(op),
@@ -358,7 +373,7 @@ test('5. r2 P1: gate-off localStorage draft recovery drops memo-only record.put/
   const replayed = await drainStagedDetailOps(reloaded, storage, false, false);
   assert.equal(replayed, 0, 'all memo-only drafts on partial items dropped without replay');
   assert.equal(committed.length, 0, 'no value-only record.put or occ.put committed');
-  assert.equal(readStagedDetailOps(reloaded.deviceId, storage).length, 0, 'dropped drafts cleared from localStorage');
+  assert.equal(readStagedDetailOps(reloaded.deviceId, storage, reloaded.owner).length, 0, 'dropped drafts cleared from localStorage');
 
   assert.deepEqual(held, [memoOnlyRec40, memoOnlyRecAmount40, memoOnlyOcc40]);
 

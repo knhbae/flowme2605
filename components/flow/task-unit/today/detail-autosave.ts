@@ -5,6 +5,8 @@
 // - Stages pending detail ops (extras, repeat.split) synchronously in localStorage so an immediate reload
 //   recovers and flushes them on next mount even if the async IDB transaction is aborted by page unload.
 // - Supports cancel on Escape to drop pending unsaved debounce without committing.
+import { pendingDetailOpsKey } from '../../../../lib/flow/task-unit/store/detail-draft-key';
+export { pendingDetailOpsKey };
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import { gateRecordOpForSend, legacyRecordNote, PROGRESS_NOTES_WRITE } from '../../../../lib/flow/task-unit/model/record-extra';
@@ -217,7 +219,6 @@ export type StagedDetailOp = {
   watch?: WatchedPromote;
 };
 
-const PENDING_OPS_PREFIX = 'flowme:v4:detail-pending:';
 const inFlightByStore = new WeakMap<TuStore, Set<string>>();
 const drainingByStore = new WeakMap<TuStore, Promise<number>>();
 
@@ -230,34 +231,32 @@ function resolveStorage(storage?: DetailStorage): DetailStorage | undefined {
   }
 }
 
-export function pendingDetailOpsKey(deviceId: string): string {
-  return PENDING_OPS_PREFIX + deviceId;
-}
-
-export function readStagedDetailOps(deviceId: string, storage?: DetailStorage): StagedDetailOp[] {
+export function readStagedDetailOps(deviceId: string, storage?: DetailStorage, owner?: string): StagedDetailOp[] {
   const s = resolveStorage(storage);
   if (!s || !deviceId) return [];
   try {
-    const raw = s.getItem(pendingDetailOpsKey(deviceId));
-    if (!raw) return [];
-    const parsed: unknown = JSON.parse(raw);
-    if (!Array.isArray(parsed)) return [];
-    return parsed.filter(
-      (item): item is StagedDetailOp =>
-        Boolean(item && typeof item === 'object' && 'op' in item && item.op && typeof (item as StagedDetailOp).op.opId === 'string'),
-    );
+    const entries = new Map<string,StagedDetailOp>();
+    for (const key of new Set([pendingDetailOpsKey(deviceId),pendingDetailOpsKey(deviceId,owner)])) {
+      const raw=s.getItem(key);
+      if (!raw) continue;
+      const parsed:unknown=JSON.parse(raw);
+      if (Array.isArray(parsed)) for (const item of parsed)
+        if (typeof item?.op?.opId === 'string') entries.set(item.op.opId,item);
+    }
+    return [...entries.values()];
   } catch {
     return [];
   }
 }
 
-function writeStagedDetailOps(deviceId: string, list: StagedDetailOp[], storage?: DetailStorage): void {
+function writeStagedDetailOps(deviceId: string, list: StagedDetailOp[], storage?: DetailStorage, owner?: string): void {
   const s = resolveStorage(storage);
   if (!s || !deviceId) return;
   try {
-    const key = pendingDetailOpsKey(deviceId);
+    const key = pendingDetailOpsKey(deviceId,owner);
     if (!list.length) s.removeItem(key);
     else s.setItem(key, JSON.stringify(list));
+    if (owner) s.removeItem(pendingDetailOpsKey(deviceId));
   } catch {
     // Best-effort durable staging when localStorage is unavailable or full.
   }
@@ -277,19 +276,19 @@ export function stageDetailOp(
     inFlightByStore.set(store, inFlight);
   }
   inFlight.add(op.opId);
-  const list = readStagedDetailOps(store.deviceId, storage).filter(item => item.op.opId !== op.opId);
+  const list = readStagedDetailOps(store.deviceId, storage, store.owner).filter(item => item.op.opId !== op.opId);
   list.push(watch ? { op, watch } : { op });
-  writeStagedDetailOps(store.deviceId, list, storage);
+  writeStagedDetailOps(store.deviceId, list, storage, store.owner);
 }
 
 /** Clears a staged detail op once its IDB commitOps transaction has durably completed. */
 export function clearStagedDetailOp(store: TuStore, opId: string, storage?: DetailStorage): void {
   inFlightByStore.get(store)?.delete(opId);
   if (!store.deviceId) return;
-  const prev = readStagedDetailOps(store.deviceId, storage);
+  const prev = readStagedDetailOps(store.deviceId, storage, store.owner);
   if (!prev.length) return;
   const next = prev.filter(item => item.op.opId !== opId);
-  if (next.length !== prev.length) writeStagedDetailOps(store.deviceId, next, storage);
+  if (next.length !== prev.length) writeStagedDetailOps(store.deviceId, next, storage, store.owner);
 }
 
 export function releaseInFlightDetailOp(store: TuStore, opId: string): void {
@@ -330,7 +329,7 @@ export function drainStagedDetailOps(
   const running = drainingByStore.get(store);
   if (running) return running;
   const run = (async () => {
-    const staged = readStagedDetailOps(store.deviceId, storage);
+    const staged = readStagedDetailOps(store.deviceId, storage, store.owner);
     if (!staged.length) return 0;
     const inFlight = inFlightByStore.get(store);
     let replayed = 0;

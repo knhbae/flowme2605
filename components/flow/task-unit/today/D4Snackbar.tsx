@@ -9,6 +9,7 @@ import d4 from './TodayD4.module.css';
 type Shown = Snack & { n: number };
 export function D4Snackbar({ store, view }: { store: TuStore; view: (day: string) => void }) {
   const [shown, setShown] = useState<Shown | null>(null);
+  const [expired,setExpired]=useState(0);
   const n = useRef(0);
   useEffect(() => {
     const on = (e: Event) => { const s = (e as CustomEvent<Snack>).detail; if (s) setShown({ ...s, n: ++n.current }); };
@@ -18,7 +19,13 @@ export function D4Snackbar({ store, view }: { store: TuStore; view: (day: string
   const records = shown?.record?.parts;
   const readReceipts = () => records?.map(p => p.cmdId ? store.getCommandReceipt(p.cmdId) ?? 'pending' : 'rejected').join(',') ?? '';
   const receipts = useSyncExternalStore(store.subscribeStatus, readReceipts, readReceipts);
-  const results = receipts ? receipts.split(',') : [];
+  const waiting=receipts.split(',').includes('pending');
+  useEffect(()=>{
+    if(!shown || !waiting)return;
+    const timer=setTimeout(()=>setExpired(shown.n),15000);
+    return ()=>clearTimeout(timer);
+  },[shown,waiting]);
+  const results = receipts ? receipts.split(',').map(r=>r==='pending' && expired===shown?.n?'unknown':r) : [];
   const pending = results.includes('pending');
   useEffect(() => {
     if (!shown || pending) return;
@@ -72,6 +79,7 @@ export function recordReceiptText(parts: readonly RecordSubmission[], results: r
   if (undo && parts.length > 1 && results.every(r => r === 'applied')) return '되돌렸어요';
   return parts.map((part, i) => {
     const field = part.note ? '메모' : '수치';
+    if (results[i] === 'unknown') return field + (undo ? ' 되돌리기 결과 확인 못 함' : ' 저장 결과 확인 못 함');
     if (results[i] === 'applied') return field + (undo ? '를 되돌렸어요' : '를 저장했어요');
     if (!undo && results[i] === 'noop') return field + '는 이미 같은 내용이에요';
     return field + (undo ? '를 되돌리지 못했어요' : '를 저장하지 못했어요');

@@ -107,8 +107,10 @@ async function commitRecordCommands(store: TuStore, commands: readonly TuOp[][],
     close();
     const parts = commands.map(([op], i) => ({ firstOpId: op.opId, cmdId: ids[i], note: op.opId === note.opId }));
     snack({ text: '', record: { undo: false, parts } });
-  } catch {
-    snack({ text: '기기에 저장하지 못했어요. 입력한 내용을 확인하고 다시 저장해 주세요.' });
+  } catch (error) {
+    snack({ text: error instanceof Error && error.message==='note-draft-limit'
+      ? '저장 상태에서 가장 오래된 메모를 복사하고 정리해 주세요. 입력한 글은 여기에 있어요.'
+      : '기기에 저장하지 못했어요. 입력한 내용을 확인하고 다시 저장해 주세요.' });
   }
 }
 

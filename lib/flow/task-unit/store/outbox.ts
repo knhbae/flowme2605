@@ -1,4 +1,5 @@
 import { redirectedOps } from './folder-recovery';
+import { organizeHeldNotes } from './held-notes';
 import { newBatchId, newCmdId, newOpId } from '../model/ids';
 import { TU_BATCH_TARGET_BYTES, TU_REQUEST_MAX_BYTES } from '../model/limits';
 import type { TuBatch, TuCommand, TuOp, TuOpResult } from '../model/ops';
@@ -135,13 +136,13 @@ export function resolveQueuedRepeatBases(s: Snapshot, now = Date.now()) {
     }
   }
 }
-function heldDraft(q:Queued,reason:string,now:number):Held {
+export function heldDraft(q:Queued,reason:string,now:number):Held {
   const previousNote = q.undoContext?.s3?.flatMap(effect => effect.effect.entries).find(entry => entry.kind === 'recordNote')?.before;
   return {cmdId:q.cmdId,key:q.key,ops:q.ops,reason,heldAt:now,
     ...(q.trackReceipt ? {trackReceipt:true,undoContext:q.undoContext} : {}),
     ...(previousNote && 'fields' in previousNote ? {recoveryNote:previousNote.fields.note ?? ''} : {})};
 }
-export function holdRejected(s:Snapshot, q:Queued, reason:string, now:number) {
+export function holdRejected(s:Snapshot, q:Queued, reason:string, now:number, organize=true) {
   let latest = heldDraft(q,reason,now);
   const edit = q.ops[0];
   if (q.ops.length === 1 && reason === 'missing' && edit?.kind === 'task.set' && edit.group === 'title') {
@@ -168,6 +169,7 @@ export function holdRejected(s:Snapshot, q:Queued, reason:string, now:number) {
     }
   }
   s.held.set(latest.cmdId,latest);
+  if(organize && q.ops.some(op=>op.kind.startsWith('note.') || legacyRecordNote(op)!==undefined))organizeHeldNotes(s);
   s.outbox.delete(q.key);
 }
 function gateOpsForSend(ops: readonly TuOp[], writeExtras: boolean, writeNotes: boolean): TuOp[] {
@@ -242,7 +244,9 @@ export function nextBatch(
   let size = overhead;
   let count = 0;
   const batchCreatedRepeats = new Set<string>();
+  const parked=new Set(s.meta.unconfirmedBatches?.map(batch=>batch.batchId));
   for (const q of [...s.outbox.values()].sort((a,b)=>a.key-b.key)) {
+    if(q.batchId && parked.has(q.batchId))continue;
     if (commands.length >= 200) break;
     if (q.ops.some(op => legacyRecordNote(op) !== undefined)) {
       holdRejected(s, q, 'legacy-note', now);
@@ -328,6 +332,8 @@ export function completeReceipt(batch:TuBatch, results:readonly TuOpResult[],ord
 export function keepPending(s:Snapshot,reason:string,now:number,previousEpoch=false) {
   for (const q of s.outbox.values()) s.held.set(q.cmdId,{...heldDraft(q,reason,now),previousEpoch});
   s.outbox.clear();
+  s.meta.unconfirmedBatches=[];
+  organizeHeldNotes(s);
   s.meta.batch=null;
 }
 export function freshOps(ops:readonly TuOp[], now:number): TuOp[] {

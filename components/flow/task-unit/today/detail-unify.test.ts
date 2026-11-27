@@ -1399,11 +1399,11 @@ test('7. r3: compositionend 직후 즉시 pagehide/새로고침 시 일반 제�
 
     (repeatInput.props.onCompositionStart as () => void)();
     (repeatInput.props.onChange as (e: unknown) => void)({ target: { value: '한글 조' }, nativeEvent: { isComposing: true } });
-    assert.equal(readStagedDetailOps(store1.deviceId, storageObj).length, 0, 'mid-composition repeat title never stages repeat.split');
+    assert.equal(readStagedDetailOps(store1.deviceId, storageObj, store1.owner).length, 0, 'mid-composition repeat title never stages repeat.split');
 
     (repeatInput.props.onCompositionEnd as (e: unknown) => void)({ currentTarget: { value: '반복 한글 조합 즉시' } });
     for (const fn of winEv.get('pagehide') ?? []) fn();
-    const stagedBeforeReload = readStagedDetailOps(store1.deviceId, storageObj);
+    const stagedBeforeReload = readStagedDetailOps(store1.deviceId, storageObj, store1.owner);
     assert.equal(stagedBeforeReload.length, 1, 'repeat.split is durably staged synchronously on immediate pagehide');
     assert.equal(stagedBeforeReload[0].op.kind, 'repeat.split');
     assert.equal(stagedBeforeReload[0].op.kind === 'repeat.split' ? stagedBeforeReload[0].op.base : -1, repeatStartSeq);
@@ -1418,7 +1418,7 @@ test('7. r3: compositionend 직후 즉시 pagehide/새로고침 시 일반 제�
     store2 = await openStore();
     const replayed = await drainStagedDetailOps(store2, storageObj);
     assert.equal(replayed, 1, 'reloaded workspace replays staged repeat.split');
-    assert.equal(readStagedDetailOps(store2.deviceId, storageObj).length, 0, 'staged entry cleared once committed');
+    assert.equal(readStagedDetailOps(store2.deviceId, storageObj, store2.owner).length, 0, 'staged entry cleared once committed');
     await store2.flush();
 
     // Verify normal title survived immediate reload with edit-start base

@@ -1,4 +1,6 @@
-import { isStage3, noteKey, type RecordNote } from '../model/stage3';
+import { isStage3 } from '../model/stage3';
+import {isValidRecordValues} from '../model/record-extra';
+import {checkNoteCapacity,noteDraft,organizeHeldNotes,savedNote} from './held-notes';
 import type { TuDayMemo } from '../model/stage3';
 import { groupValue } from '../model/groups';
 import { newCmdId, newDeviceId, newOpId, newTaskId } from '../model/ids';
@@ -22,7 +24,7 @@ import { opText,type LocalText } from './returned-recovery';
 export interface TuStoreOptions {
   owner:string; transport?:TuTransport; open?:TuOpenValue; database?:TuDatabase;
   indexedDB?:IDBFactory; storage?:TuStorage; tabs?:TabOptions;
-  now?:()=>number; online?:()=>boolean; wait?:(ms:number)=>Promise<void>;
+  now?:()=>number; online?:()=>boolean; wait?:(ms:number)=>Promise<void>; requestTimeoutMs?:number;
   autoSync?:boolean; persist?:()=>Promise<boolean>;
   /** Optional test override for REPEAT_EXTRAS_WRITE at send time (defaults to REPEAT_EXTRAS_WRITE). */
   repeatExtrasWrite?:boolean;
@@ -85,6 +87,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
   };
   let savedOld:Map<string,TuJournalEntry>|undefined,oldDayDrafts:readonly TuDayMemoEdit[]=[];
   let snapshot=await database.change('meta',s=>{
+    organizeHeldNotes(s);
     if(!s.meta.deviceId)s.meta.deviceId=newDeviceId();
     dayDrafts=new DayMemoDrafts(options.owner,s.meta.deviceId,storage,
       Array.from(s.rows.values()).flatMap(r=>r.kind==='dayMemo'?[r.id]:[]));
@@ -119,18 +122,19 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
   const auto=options.autoSync!==false;
   let unsent=false;
   const refreshStatus=(draftChanged=false)=>{
-    const nextHeld=[...snapshot.held.values()];
+    const nextHeld=[...snapshot.held.values()].sort((a,b)=>a.key-b.key);
     const changedHeld=!equal(held,nextHeld);
     if(changedHeld)held=nextHeld;
     let next=saveStatus(writeFailed || network==='auth' || !database.durable || !storage || journal.failed || dayDrafts.failed || !!snapshot.meta.stop,
-      held.filter(h=>h.source || activeHeldOps(h).length).length,memory.getConflicts().length,online(),
+      held.filter(h=>h.source || activeHeldOps(h).length || noteDraft(h)).length,memory.getConflicts().length,online(),
       [...snapshot.outbox.values()],journal.entries().size + pending.size,network==='offline');
     if(isSendStop(snapshot.meta.stop))next.stopped=snapshot.meta.stop;
+    if(snapshot.meta.unconfirmedBatches?.length)next.unconfirmed=snapshot.meta.unconfirmedBatches.reduce((n,b)=>n+b.commands.length,0);
     if(next.state==='saved' && dayDrafts.all().length)next={state:'memo-draft',count:dayDrafts.all().length};
     const nextNotice=snapshot.meta.syncNotice?.id===initialNotice?null:snapshot.meta.syncNotice??null;
     const noticeChanged=notice?.id!==nextNotice?.id;
     if(noticeChanged)notice=nextNotice;
-    const nextUnsent=!!(snapshot.outbox.size||journal.entries().size||dayDrafts.all().length||pending.size||nextHeld.some(h=>h.source||activeHeldOps(h).length)||writeFailed||journal.failed||dayDrafts.failed);
+    const nextUnsent=!!(snapshot.outbox.size||journal.entries().size||dayDrafts.all().length||pending.size||nextHeld.some(h=>h.source||activeHeldOps(h).length||noteDraft(h))||writeFailed||journal.failed||dayDrafts.failed);
     const changedUnsent=nextUnsent!==unsent;unsent=nextUnsent;
     const stateChanged=!equal(status,next);
     if(stateChanged)status=next;
@@ -208,6 +212,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
         const changes=needsCreate?[journalCreate,...ops]:ops;
         for(let i=0;i<changes.length;i+=500){
           const chunk=changes.slice(i,i+500);
+          checkNoteCapacity(s,chunk);
           applyLocal(s,chunk,now(),logUndo,edit);
           enqueue(s,chunk,now(),changes.length<=500);
         }
@@ -294,7 +299,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
   const background=(p:Promise<unknown>)=>void p.catch(()=>{writeFailed=true;refreshStatus();});
   if(options.transport && database.durable){
     sender=new Sender({read:()=>database.read(),write,lead:work=>tabs.lead(work),online,
-      now,wait:options.wait ?? (ms=>new Promise(resolve=>setTimeout(resolve,ms))),transport:options.transport,
+      now,wait:options.wait ?? (ms=>new Promise(resolve=>setTimeout(resolve,ms))),transport:options.transport,requestTimeoutMs:options.requestTimeoutMs,
       network:state=>{network=state;refreshStatus();},writeExtras:options.repeatExtrasWrite,writeNotes:options.progressNotesWrite});
   }
   function endEdit(id:string) {
@@ -306,6 +311,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     if(auto)sender?.schedule();
   }
   const api:TuActiveStore={
+    owner:options.owner,
     get account(){return {epoch:snapshot.meta.epoch,cursor:snapshot.meta.cursor,state:snapshot.meta.state};},
     localUnsentText(){
       const lines:LocalText[]=[...journal.entries()].map(([id,e])=>({id:'journal:'+id,text:e.text}));
@@ -353,12 +359,8 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
         const old=s.held.get(cmdId);if(!old || old.source)return;
         // Previous-generation data remains copyable. Reusing an ID in a different generation may alter a different task.
         if(old.previousEpoch || old.superseded?.length || old.reason==='legacy-note')throw new Error('superseded');
+        if(old.copyBeforeDiscard || old.ops.some(op=>op.kind==='note.put'||op.kind==='note.delete'))throw Error('review-note');
         const ops=freshOps(activeHeldOps(old),now()).map(op=>{
-          if(op.kind==='note.put'||op.kind==='note.delete'){
-            const row=s.rows.get(rowKey('recordNote',noteKey(op.target,op.id,op.day)));
-            const confirmed=(row?.local ? row.local.server : row?.value) as RecordNote|null|undefined;
-            return {...op,expected:confirmed?.version??null};
-          }
           if(op.kind==='task.delete'||op.kind==='folder.set'||op.kind==='folder.delete'||isStage3(op) && 'base' in op)return {...op,base:s.meta.cursor};
           const row=value<TuTask>(s,'task',op.id);
           if(op.kind==='task.set' && row)return {...op,base:row.seq,value:groupValue(row,op.group)} as TuOp;
@@ -373,12 +375,39 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
       if(isSendStop(snapshot.meta.stop))await sender?.retry();
       else if(auto)sender?.schedule();
     },
-    async discardHeld(cmdId){
+    getSavedNote:(target,id,day)=>savedNote(snapshot,target,id,day),
+    async resolveHeldNote(cmdId,edit){
+      if(!writable() || !database.durable)throw Error('read-only');
+      await write('local',s=>{
+        const h=s.held.get(cmdId),op=h?.ops[0];
+        if(!h || h.previousEpoch || h.copyBeforeDiscard || h.ops.length!==1 ||
+          (op?.kind!=='note.put' && op?.kind!=='note.delete'))throw Error('review-note');
+        if([...s.outbox.values()].some(q=>q.resolvesHeld===cmdId))throw Error('pending-note');
+        const saved=savedNote(s,op.target,op.id,op.day),text=edit.text;
+        if(saved.expected!==edit.expected)throw Error('note-changed');
+        if(text && !isValidRecordValues({note:text}))throw Error('note-text');
+        if((!text || text===noteDraft(h)?.text) && !edit.confirmed)throw Error('confirm-note');
+        const head={id:op.id,day:op.day,target:op.target,at:now(),opId:newOpId(),expected:edit.expected};
+        const next:TuOp=text?{...head,kind:'note.put',values:{note:text}}:{...head,kind:'note.delete'};
+        checkNoteCapacity(s,[next]);
+        applyLocal(s,[next],now(),true);
+        const q=enqueue(s,[next],now(),false);
+        s.outbox.set(q.key,{...q,trackReceipt:true,resolvesHeld:cmdId});
+      });
+      syncAfterInput();
+    },
+    async discardHeld(cmdId,copiedText){
       if(!writable())throw new Error('read-only');
       await write('local',s=>{
         const item=s.held.get(cmdId);
         if(!item)return;
+        if(item.copyBeforeDiscard){
+          const draft=noteDraft(item);
+          if(!draft || copiedText!==draft.text || [...s.held.values()].some(h=>h.copyBeforeDiscard && h.key<item.key && noteDraft(h)?.key===draft.key))
+            throw Error('copy-oldest-note');
+        }
         s.held.delete(cmdId);
+        organizeHeldNotes(s);
         if(!item.source)reapplyPending(s,now());
       });
     },
@@ -418,6 +447,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
       await write('local',s=>{
         if(s.meta.generation!==generation || s.meta.state!=='moved')throw new Error('epoch-mismatch');
         for(const ops of commands){
+          checkNoteCapacity(s,ops);
           applyLocal(s,ops,now(),true);
           const q=enqueue(s,ops,now(),false);
           s.outbox.set(q.key,{...q,trackReceipt:true});

@@ -10,7 +10,7 @@ import type { CommandReceipt, TuSyncNotice } from '../model/store-port';
 export type Kind = 'task' | 'folder' | 'record' | 'conflict' | S3Kind;
 export type RowValue = TuTask | TuFolder | TuDayRecord | TuConflict | S3Row;
 export type StoredRow = { kind: Kind; id: string; value: RowValue; local: {server: RowValue | null} | null };
-export type Queued = TuCommand & {key: number; createdAt: number; batchId?: string; unfiled?:string; undoContext?:Inverse; trackReceipt?:boolean; pendingBaseOps?:string[]};
+export type Queued = TuCommand & {key: number; createdAt: number; batchId?: string; unfiled?:string; undoContext?:Inverse; trackReceipt?:boolean; resolvesHeld?:string; pendingBaseOps?:string[]};
 export type Held = TuHeldCommand & {key: number; undoContext?:Inverse; trackReceipt?:boolean};
 type MoveEntry={id:string;effect:TuMoveEffect};
 export type Inverse = {ops: TuCommand['ops']; firstOpId?:string; edit?: string; move?: MoveEntry; moves?:MoveEntry[];
@@ -20,6 +20,7 @@ export type Inverse = {ops: TuCommand['ops']; firstOpId?:string; edit?: string; 
 export type Meta = {
   deviceId: string; cursor: number; purgeFloor?:number; epoch: number; state: TuAccountMode; undo: Inverse[];
   batch: TuBatch | null; serial: number; generation:number; stop: string | null; persisted: boolean | null;
+  unconfirmedBatches?: TuBatch[];
   lease: {tab: string; until: number} | null;
   syncNotice?:TuSyncNotice;
   recordReceipts?:Record<string,CommandReceipt>;

@@ -1,5 +1,5 @@
 import {useCallback,useEffect,useRef,useState} from 'react';
-import {confirmedOwner,currentTicket,finishLocalErasure,readTicket,rememberTicket,removeOwnerDb,tabTicketKey,ticketKey,
+import {confirmedOwner,currentTicket,finishLocalErasure,readOwnerDeviceId,readTicket,rememberTicket,removeOwnerDb,tabTicketKey,ticketKey,
   type ErasureCall,type ErasureTicket} from '../../../../lib/flow/task-unit/store/account-erasure';
 
 export type ErasurePhase='sending'|'checking'|'unknown'|'unconfirmed'|'expired'|'cleaning'|'cleanup-error'|'done';
@@ -26,7 +26,8 @@ export function useAccountErasure(enabled:boolean,owner:string|null|undefined,ca
       // A second event wakes tabs whose first status check preceded the server commit.
       const marker=JSON.stringify({...ticket,confirmed:true});
       if(local.getItem(ticketKey(ticket.owner))!==marker)local.setItem(ticketKey(ticket.owner),marker);
-      await finishLocalErasure(ticket,reply,{close:live.current.freeze,removeDb:id=>removeOwnerDb(window.indexedDB,id),local,tab});
+      await finishLocalErasure(ticket,reply,{close:live.current.freeze,readDeviceId:id=>readOwnerDeviceId(window.indexedDB,id),
+        removeDb:id=>removeOwnerDb(window.indexedDB,id),local,tab});
       if(control.signal.aborted)return;
       // Keep only the lookup receipt for suspended tabs on this browser. It contains no account writing.
       if(readTicket(tab.getItem(tabTicketKey))?.proof===ticket.proof)tab.removeItem(tabTicketKey);

@@ -1,9 +1,11 @@
 import { isAuthError, isAuthRetryableFetchError, type SupabaseClient } from '@supabase/supabase-js';
 import { isTuOpenResult, type TuRequest } from '../../../lib/flow/task-unit/model/wire';
 
+import {CannotReachServer} from '../../../lib/flow/task-unit/store/deadline';
+export {CannotReachServer,withDeadline} from '../../../lib/flow/task-unit/store/deadline';
+
 type Auth = Pick<SupabaseClient['auth'], 'getSession' | 'refreshSession'>;
 const unauthenticated = {ok:false,reason:'unauthenticated'} as const;
-export class CannotReachServer extends Error {}
 
 export function createTuEndpointTransport<T>(path:'/api/alpha/tasks'|'/api/alpha/tasks/migration'|'/api/alpha/tasks/backup'|'/api/alpha/flows'|'/api/alpha/tasks/account'|'/api/alpha/tasks/legacy'|'/api/alpha/tasks/push',auth:Auth,owner:string,signal:AbortSignal,
   isCurrentOwner:()=>boolean,fetcher:typeof fetch=fetch) {
@@ -63,24 +65,8 @@ export function createTuEndpointTransport<T>(path:'/api/alpha/tasks'|'/api/alpha
 }
 
 export function createTuTransport(auth:Auth,owner:string,signal:AbortSignal,isCurrentOwner:()=>boolean,fetcher:typeof fetch=fetch){
-  return createTuEndpointTransport<TuRequest>('/api/alpha/tasks',auth,owner,signal,isCurrentOwner,fetcher);
+  return (request:TuRequest,requestSignal?:AbortSignal)=>createTuEndpointTransport<TuRequest>('/api/alpha/tasks',auth,owner,
+    requestSignal ? AbortSignal.any([signal,requestSignal]) : signal,isCurrentOwner,fetcher)(request);
 }
 
 export const tuOpenTimeoutMs = 15000;
-/** Bounds one request on the client. The server allows 30 s per upstream call, so an open could otherwise keep
- * the loading screen for a minute. A late reply counts as an unreachable server; the caller's own cancel does not. */
-export async function withDeadline<T>(start:(signal:AbortSignal)=>Promise<T>,scope:AbortSignal,timeoutMs:number):Promise<T> {
-  const controller = new AbortController(), stop = () => controller.abort();
-  scope.addEventListener('abort', stop, {once:true});
-  let timer: ReturnType<typeof setTimeout> | undefined;
-  const late = new Promise<never>((_, reject) => {
-    timer = setTimeout(() => { controller.abort(); reject(new CannotReachServer('deadline')); }, timeoutMs);
-  });
-  const work = start(controller.signal);
-  work.catch(() => { /* The deadline already answered. */ });
-  try { return await Promise.race([work, late]); }
-  catch (error) {
-    if (controller.signal.aborted && !scope.aborted && !(error instanceof CannotReachServer)) throw new CannotReachServer('deadline', {cause:error});
-    throw error;
-  } finally { clearTimeout(timer); scope.removeEventListener('abort', stop); }
-}

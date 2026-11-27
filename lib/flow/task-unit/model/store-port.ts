@@ -7,11 +7,12 @@ export type TuSyncNotice = {id:string;kind:'kept-other'|'revived'|'folder-remove
 export type TuJournalEntry = { text: string; caret: number; base: number; at: number; place: TuPlace };
 export type TuSaveState = 'saved' | 'saving' | 'offline' | 'failed' | 'conflict' | 'memo-draft';
 export type TuDayMemoEdit = {id:string;body:string;base:number};
-export type CommandReceipt = 'applied' | 'noop' | 'kept-other' | 'rejected';
-export type TuSaveStatus = { state: TuSaveState; count: number; stopped?:'invalid'|'origin-denied'|'signing-config' };
+export type CommandReceipt = 'applied' | 'noop' | 'kept-other' | 'rejected' | 'unknown';
+export type TuSaveStatus = { state: TuSaveState; count: number; unconfirmed?:number; stopped?:'invalid'|'origin-denied'|'signing-config' };
 export type TuHeldCommand = {
   cmdId: string; ops: TuOp[]; reason: string; heldAt: number; previousEpoch?: boolean; superseded?: string[];
   recoveryNote?: string;
+  copyBeforeDiscard?: boolean;
   supersededFields?:Record<string,string[]>;
   /** Original input that exceeded the title limit. Kept locally for copying, with no operation to replay. */
   source?: {journalId:string; text:string};
@@ -35,6 +36,7 @@ export type TuUnsubscribe = () => void;
  * Reads return stable snapshots between changes (useSyncExternalStore).
  */
 export interface TuStore {
+  readonly owner: string;
   readonly deviceId: string;
   readonly readOnly: boolean;
   readonly durable?: boolean;
@@ -63,7 +65,9 @@ export interface TuStore {
   /** Commands and original values for the save-status sheet. subscribeStatus covers these changes. */
   getHeld(): readonly TuHeldCommand[];
   retryHeld(cmdId: string): Promise<void>;
-  discardHeld(cmdId: string): Promise<void>;
+  getSavedNote(target:'task'|'repeat',id:string,day:string):{expected:string|null;text:string};
+  resolveHeldNote(cmdId:string,edit:{expected:string|null;text:string;confirmed?:boolean}):Promise<void>;
+  discardHeld(cmdId: string, copiedText?:string): Promise<void>;
   retrySync(): Promise<void>;
   subscribeTask(id: string, notify: () => void): TuUnsubscribe;
   subscribe(notify: () => void): TuUnsubscribe;

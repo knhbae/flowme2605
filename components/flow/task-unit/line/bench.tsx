@@ -55,7 +55,7 @@ function benchStore(count: number): TuStore {
   }
   const set = (id: string) => ({id, opId: newOpId(), at: Date.now(), base: rows.get(id)?.seq ?? 0});
   const store: TuStore = {
-    deviceId, readOnly: false, getTask: id => rows.get(id), getTasks: () => snapshot,
+    owner:'benchmark', deviceId, readOnly: false, getTask: id => rows.get(id), getTasks: () => snapshot,
     getDayRecords: () => empty, getFolders: () => folderSnapshot, getConflicts: () => empty,
     getRepeats:()=>empty,getOccurrences:()=>empty,getRecordNotes:()=>empty, getDayMemos:()=>empty,getSettings:()=>defaultPreferences,getHasUnsent:()=>journal.size>0,
     getDayMemoDrafts:()=>empty,editDayMemoDraft(){},async saveDayMemoDraft(){},
@@ -76,6 +76,8 @@ function benchStore(count: number): TuStore {
     async keepLegacyNote(){throw new Error('No draft storage in benchmark');},
     async commitRecordCommands(){throw new Error('Record sheets are unavailable in the line benchmark.');},
     getCommandReceipt:()=>undefined,
+    getSavedNote:()=>({expected:null,text:''}),
+    async resolveHeldNote(){throw new Error('Record sheets are unavailable in the line benchmark.');},
     async commitOps(ops, consumed) {
       if (consumed && journal.get(consumed.id) === consumed.entry) { clearTimer(consumed.id); journal.delete(consumed.id); }
       apply(ops);

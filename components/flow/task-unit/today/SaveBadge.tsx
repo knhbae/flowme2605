@@ -1,9 +1,11 @@
-import { useState, useSyncExternalStore } from 'react';
+import { lazy, Suspense, useState, useSyncExternalStore } from 'react';
 import { submittedDetail } from '../../../../lib/flow/task-unit/compute/held-text';
 import { activeHeldOps, type TuSaveState, type TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import styles from './TuToday.module.css';
 import v4 from './TuTodayV4.module.css';
 import { usePreview } from './preview-context';
+import {noteDraft} from '../../../../lib/flow/task-unit/store/held-notes';
+const HeldNoteRecovery=lazy(()=>import('./HeldNoteRecovery'));
 const labels: Record<TuSaveState, string> = {saved:'저장됨',saving:'저장 중',offline:'연결 끊김',failed:'저장 못 함',conflict:'다른 기기에서 고침','memo-draft':'저장 안 한 메모'};
 const icons: Record<TuSaveState, string> = {saved:'✓',saving:'◷',offline:'↯',failed:'!',conflict:'⇄','memo-draft':'◷'};
 const descriptions: Record<TuSaveState,string> = {
@@ -21,13 +23,13 @@ export function SaveBadge({store, open, setOpen}: {store: TuStore; open: boolean
   const [copied, setCopied] = useState(false);
   const [retryFailed, setRetryFailed] = useState(false);
   const [discardFailed, setDiscardFailed] = useState(false);
-  const label = labels[status.state];
+  const label = status.unconfirmed && status.state==='saving' ? '저장 확인 못 함' : labels[status.state];
   const count = status.count > 0 && status.state !== 'saved' ? ' ' + status.count : '';
   function close() { setOpen(false); setCopied(false); setRetryFailed(false); setDiscardFailed(false); setManual(null); }
   async function copy(text: string) {
     setCopied(false); setManual(null);
-    try { await navigator.clipboard.writeText(text); setCopied(true); }
-    catch { setManual(text); }
+    try { await navigator.clipboard.writeText(text); setCopied(true); return true; }
+    catch { setManual(text);return false; }
   }
   function contents(command: (typeof held)[number]) {
     if (command.source) return command.source.text;
@@ -67,6 +69,7 @@ export function SaveBadge({store, open, setOpen}: {store: TuStore; open: boolean
         <h2>{label}{count}</h2><p>{status.stopped === 'invalid' ? '서버가 한 묶음을 받지 못해 전송을 멈췄습니다. 그 묶음은 아래에 보관했고, 나머지 변경은 이 기기에서 기다립니다.'
           : status.stopped ? '서버 연결 설정을 확인해야 합니다. 바꾼 내용은 이 기기에 있습니다. 설정을 고친 뒤 다시 보내세요.'
           : descriptions[status.state]}</p>
+        {!!status.unconfirmed && <p role="status">{status.unconfirmed}건의 저장 결과를 확인하지 못했어요. 연결되면 다시 확인합니다.</p>}
         {store.getDayMemoDrafts().map(draft=><div key={draft.id} className={styles.held}>
           <p>{draft.body || '빈 메모'}</p>
           <button type="button" onClick={()=>void copy(draft.body)}>글로 복사</button>
@@ -75,6 +78,11 @@ export function SaveBadge({store, open, setOpen}: {store: TuStore; open: boolean
           }}>메모 저장</button>
         </div>)}
         {held.map(command => {
+          const draft=noteDraft(command);
+          if(draft){
+            const oldest=held.find(h=>h.copyBeforeDiscard && noteDraft(h)?.key===draft.key)?.cmdId===command.cmdId;
+            return <Suspense key={command.cmdId} fallback={null}><HeldNoteRecovery store={store} command={command} text={draft.text} copy={copy} oldest={oldest}/></Suspense>;
+          }
           const text = contents(command);
           const savedVersions=command.reason==='exists' && !command.previousEpoch?activeHeldOps(command).flatMap(op=>{
             if(op.kind!=='occ.put' || !('title_snapshot' in op.value || 'memo' in op.value))return [];

@@ -1,0 +1,66 @@
+import {useState,useSyncExternalStore} from 'react';
+import {isValidRecordValues} from '../../../../lib/flow/task-unit/model/record-extra';
+import type {TuHeldCommand,TuStore} from '../../../../lib/flow/task-unit/model/store-port';
+import type {NoteOp} from '../../../../lib/flow/task-unit/model/stage3';
+import styles from './TuToday.module.css';
+
+type Props={store:TuStore;command:TuHeldCommand;text:string;copy:(text:string)=>Promise<boolean>;oldest:boolean};
+
+function NoteConflict({store,command,op,text}:{store:TuStore;command:TuHeldCommand;op:Extract<NoteOp,{kind:'note.put'|'note.delete'}>;text:string}){
+  const read=()=>JSON.stringify(store.getSavedNote(op.target,op.id,op.day));
+  const saved=JSON.parse(useSyncExternalStore(store.subscribe,read,read)) as ReturnType<TuStore['getSavedNote']>;
+  const [edit,setEdit]=useState<{expected:string|null;text:string}|null>(null);
+  const [message,setMessage]=useState('');
+  const changed=edit!==null && edit.expected!==saved.expected;
+  const next=edit?.text??text;
+  const valid=!next || isValidRecordValues({note:next});
+  async function save(){
+    if(!edit || changed || !valid)return;
+    const confirm=!next || next===text;
+    if(confirm && !window.confirm(next?'먼저 저장된 메모를 이 글로 덮어쓸까요?':'먼저 저장된 메모를 지울까요?'))return;
+    try {
+      await store.resolveHeldNote(command.cmdId,{expected:edit.expected,text:next,confirmed:confirm});
+      setEdit(null);setMessage('저장 요청을 보관했어요.');
+    } catch (error) {setMessage(error instanceof Error && error.message==='note-draft-limit'
+      ? '가장 오래된 메모를 먼저 복사하고 정리해 주세요.'
+      : '저장된 메모를 다시 확인해 주세요. 입력한 글은 여기에 남아 있어요.');}
+  }
+  return <>
+    <strong>먼저 저장된 메모</strong><p className={styles.heldSource}>{saved.text||'비어 있음'}</p>
+    <strong>내가 보낸 내용</strong><p className={styles.heldSource}>{text||'메모 지우기'}</p>
+    {!command.previousEpoch && !store.readOnly && (edit ? <>
+      <label>저장할 메모 <textarea value={edit.text} onChange={e=>setEdit({...edit,text:e.target.value})}/></label>
+      {!valid && <p role="status">한 줄에 300자까지 저장할 수 있어요.</p>}
+      {changed && <button type="button" onClick={()=>setEdit({...edit,expected:saved.expected})}>새로 저장된 메모 확인</button>}
+      <button type="button" disabled={changed || !valid} onClick={()=>void save()}>{!next?'메모 지우기':next===text?'이 글로 덮어쓰기':'저장'}</button>
+    </>:<button type="button" onClick={()=>{setMessage('');setEdit({expected:saved.expected,text});}}>비교하고 수정</button>)}
+    {message && <p role="status">{message}</p>}
+  </>;
+}
+
+export default function HeldNoteRecovery({store,command,text,copy,oldest}:Props){
+  const op=command.ops[0];
+  const [copied,setCopied]=useState(false),[manual,setManual]=useState(false),[error,setError]=useState('');
+  async function release(){
+    if(!window.confirm('이 기기에 보관한 변경을 정리할까요?'))return;
+    try {await store.discardHeld(command.cmdId,copied?text:undefined);} catch {setError('정리하지 못했어요. 가장 오래된 글부터 복사해 주세요.');}
+  }
+  return <div className={styles.held}>
+    <strong>{op.kind==='note.undo'?'되돌리지 못한 메모':'저장 못 한 메모'}</strong> {'day' in op && op.day}
+    {command.copyBeforeDiscard?<><p>최근 10개보다 오래된 글이에요. 가장 오래된 글부터 복사한 뒤 정리할 수 있어요.</p>
+      <p className={styles.heldSource}>{text||'메모 지우기'}</p></>
+      :op.kind==='note.put'||op.kind==='note.delete'?<NoteConflict {...{store,command,op,text}}/>:
+      <><p className={styles.heldSource}>{text||'빈 메모'}</p>
+        {op.kind==='note.undo' && !command.previousEpoch && !command.superseded?.length && <button type="button" disabled={store.readOnly}
+          onClick={()=>void store.retryHeld(command.cmdId).catch(()=>setError('되돌리기를 다시 보내지 못했어요.'))}>다시 시도</button>}</>}
+    <button type="button" onClick={async()=>{
+      if(!command.copyBeforeDiscard){await copy(text);return;}
+      try{await navigator.clipboard.writeText(text);setCopied(true);}catch{setManual(true);}
+    }}>글로 복사</button>
+    {manual && <textarea aria-label="복사할 원문" value={text} readOnly autoFocus onFocus={e=>e.target.select()}
+      onCopy={e=>{e.clipboardData.setData('text/plain',text);e.preventDefault();setCopied(true);}}/>}
+    <button type="button" disabled={store.readOnly || !!command.copyBeforeDiscard && (!oldest || !copied)}
+      onClick={()=>void release()}>{command.copyBeforeDiscard?'복사한 원문 정리':'이 변경 버리기'}</button>
+    {error && <p role="status">{error}</p>}
+  </div>;
+}

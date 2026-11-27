@@ -1,3 +1,4 @@
+import {detailDraftPrefix,pendingDetailOpsKey} from './detail-draft-key';
 import {ALPHA_AUTH_STORAGE_KEY} from '../../integrated-poc/alpha-auth/config';
 
 export type ExportChoice='downloaded'|'skip';
@@ -87,9 +88,32 @@ export function removeOwnerDb(factory:IDBFactory,owner:string){
     request.onblocked=()=>reject(Error('device-blocked'));
   });
 }
-export async function finishLocalErasure(ticket:ErasureTicket,reply:unknown,ports:{close:(owner:string)=>void;removeDb:(owner:string)=>Promise<void>;local:StoragePort;tab:StoragePort}){
+export function readOwnerDeviceId(factory:IDBFactory,owner:string):Promise<string|undefined>{
+  return new Promise((resolve,reject)=>{
+    const request=factory.open('flowme-tu-'+owner);
+    let missing=false;
+    request.onupgradeneeded=event=>{missing=event.oldVersion===0;request.transaction?.abort();};
+    request.onerror=()=>missing?resolve(undefined):reject(request.error);
+    request.onsuccess=()=>{
+      const db=request.result;
+      try {
+        const tx=db.transaction('meta'), device=tx.objectStore('meta').get('deviceId');
+        tx.oncomplete=()=>{db.close();resolve(device.result?.value);};
+        tx.onabort=()=>{db.close();reject(tx.error);};
+      } catch (error) {db.close();reject(error);}
+    };
+  });
+}
+export async function finishLocalErasure(ticket:ErasureTicket,reply:unknown,ports:{close:(owner:string)=>void;readDeviceId?:(owner:string)=>Promise<string|undefined>;removeDb:(owner:string)=>Promise<void>;local:StoragePort;tab:StoragePort}){
   if(!await confirmedOwner(ticket,reply))return false;
   ports.close(ticket.owner);
+  const device=await ports.readDeviceId?.(ticket.owner);
+  if(device)ports.local.removeItem(pendingDetailOpsKey(device));
+  const prefix=detailDraftPrefix(ticket.owner);
+  for(let i=ports.local.length-1;i>=0;i--){
+    const key=ports.local.key(i);
+    if(key?.startsWith(prefix))ports.local.removeItem(key);
+  }
   await ports.removeDb(ticket.owner);
   clearOwned(ports.local,ticket.owner,'local');clearOwned(ports.tab,ticket.owner,'tab');
   removeOwnerSession(ports.local,ticket.owner);

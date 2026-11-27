@@ -61,4 +61,13 @@ test('blocked local cleanup is not reported as success. A later retry clears onl
   removeOwnerSession(local,ticket.owner);assert.equal(local.getItem(ALPHA_AUTH_STORAGE_KEY),null);assert.equal(local.getItem(ALPHA_AUTH_STORAGE_KEY+'-user'),null);
   assert.equal(await confirmedOwner(ticket,deleted),true);
 });
+test('account erasure removes owned detail drafts and its old device-only key before dropping its device mapping',async()=>{
+  const local=storage(),tab=storage(),prefix='flowme:v4:detail-pending:';
+  for(const key of ['owner-A:device-A','device-A','owner-A:device-extra','owner-B:device-B','device-B'])local.setItem(prefix+key,'미전송');
+  const order:string[]=[];
+  await finishLocalErasure(ticket,deleted,{local,tab,close:()=>{},readDeviceId:async()=>{order.push('read');return 'device-A';},
+    removeDb:async()=>{order.push('delete');assert.equal(local.getItem(prefix+'device-A'),null);}});
+  assert.deepEqual(order,['read','delete']);
+  assert.deepEqual([...local.values.keys()],[prefix+'owner-B:device-B',prefix+'device-B']);
+});
 
