@@ -9,7 +9,7 @@ const req = createRequire(__filename);
 req.extensions['.css'] = m => { m.exports = {}; };
 Object.assign(globalThis, { React });
 
-const { glyphBox } = req('./write-anywhere') as typeof import('./write-anywhere');
+const { glyphBox, isFuzzedTextareaHit } = req('./write-anywhere') as typeof import('./write-anywhere');
 
 test('glyphBox keeps timed header top wrapper while capping bottom at the textarea bottom', () => {
   const col = {
@@ -25,10 +25,40 @@ test('glyphBox keeps timed header top wrapper while capping bottom at the textar
   assert.equal(box.bottom, 150, 'space below the textarea bottom is never swallowed as title');
 });
 
-test('non-initial workspace tabs, sheets, and heavy preview views are split out of initial chunks', async () => {
+test('isFuzzedTextareaHit catches Chromium touch adjustment from repeat gap & band while keeping title/memo taps editable', () => {
+  const makeField = (rect: { top: number; bottom: number }, attrs: string[], colRect?: { top: number; bottom: number }) => ({
+    getBoundingClientRect: () => ({ ...rect, height: rect.bottom - rect.top, left: 49, right: 318.765625, width: 269.765625 }),
+    hasAttribute: (name: string) => attrs.includes(name),
+    closest: (selector: string) => (selector === '[data-v4-title-col]' && colRect
+      ? { getBoundingClientRect: () => ({ ...colRect, height: colRect.bottom - colRect.top, left: 49, right: 318.765625, width: 269.765625 }) }
+      : null),
+  }) as unknown as HTMLTextAreaElement;
+
+  // Exact 390px repeat-gap-trace coordinates: repeat 2 title is [316.875..362.875]
+  const repeat2 = makeField({ top: 316.875, bottom: 362.875 }, ['data-v4-repeat-title'], { top: 316.875, bottom: 362.875 });
+  assert.equal(isFuzzedTextareaHit(repeat2, 311.875), true, 'between-repeats 10px gap tap fuzzed onto repeat 2');
+  assert.equal(isFuzzedTextareaHit(repeat2, 368.875), true, 'below-repeats 12px band tap fuzzed onto repeat 2');
+  assert.equal(isFuzzedTextareaHit(repeat2, 340), false, 'direct tap on repeat title edits normally');
+  assert.equal(isFuzzedTextareaHit(repeat2, 316.875), false, 'top edge of title box stays editable');
+  assert.equal(isFuzzedTextareaHit(repeat2, 362.875), false, 'bottom edge of title box stays editable');
+
+  // Timed row top wrapper stays editable as title
+  const timed = makeField({ top: 104, bottom: 150 }, ['data-tu-title'], { top: 90, bottom: 150 });
+  assert.equal(isFuzzedTextareaHit(timed, 95), false, 'timed row top header stays editable');
+  assert.equal(isFuzzedTextareaHit(timed, 155), true, 'below timed row textarea is a gap');
+
+  // Repeat band is rendered as an interactive button so Chromium touch adjustment does not snap it to the textarea above
+  const inlineSrc = fs.readFileSync(path.join(__dirname, 'TodayInlineBlock.tsx'), 'utf8');
+  const dayBlockSrc = fs.readFileSync(path.join(__dirname, 'DayBlock.tsx'), 'utf8');
+  assert.ok(inlineSrc.includes('<button type="button" tabIndex={-1} className={d4.repeatBand} data-v4-repeat-band=""'));
+  assert.ok(dayBlockSrc.includes('<button type="button" tabIndex={-1} className={d4.repeatBand} data-v4-repeat-band=""'));
+});
+
+test('CalendarView stays static (zero blank transition) while non-initial tab & sheets share one v4-parts lazy chunk', async () => {
   const tuTodaySrc = fs.readFileSync(path.join(__dirname, 'TuToday.tsx'), 'utf8');
+  assert.equal(tuTodaySrc.includes("from '../calendar/CalendarView'"), true, 'CalendarView stays static so first switch never blanks');
+  assert.equal(tuTodaySrc.includes("from './lazy-part'"), false, 'TuToday does not add extra lazy-part runtime entry points');
   for (const staticForbidden of [
-    "from '../calendar/CalendarView'",
     "from '../folders/FoldersView'",
     "from '../daily/DailyScreens'",
     "from '../daily/OverduePanel'",
@@ -41,40 +71,21 @@ test('non-initial workspace tabs, sheets, and heavy preview views are split out 
     assert.equal(tuTodaySrc.includes(staticForbidden), false, `TuToday.tsx must lazy-load ${staticForbidden}`);
   }
 
-  const v4TodaySrc = fs.readFileSync(path.join(__dirname, 'v4-today-parts.ts'), 'utf8');
-  for (const staticForbidden of [
-    "from './TaskDetail'",
-    "from './PcTimePanel'",
-    "from './PastDays'",
-    "from '../folders/OrganizeMode'",
-    "from '../folders/FolderJourneyDetail'",
-    "from './ContinueParts'",
-    "import('./record/RecordSlots')",
-  ]) {
-    assert.equal(v4TodaySrc.includes(staticForbidden), false, `v4-today-parts.ts must not eagerly bundle ${staticForbidden}`);
-  }
-
   const previewCtxSrc = fs.readFileSync(path.join(__dirname, 'preview-context.ts'), 'utf8');
-  assert.ok(previewCtxSrc.includes("import('./v4-today-parts')"));
-  assert.ok(previewCtxSrc.includes("import('./v4-detail-parts')"));
-  assert.ok(previewCtxSrc.includes("import('./v4-pc-panel')"));
-  assert.ok(previewCtxSrc.includes("import('./v4-extra-parts')"));
+  const runtimeDynamicImports = previewCtxSrc.replace(/typeof\s+import\(/g, '').match(/\bimport\(/g) ?? [];
+  assert.equal(runtimeDynamicImports.length, 1, 'preview-context.ts keeps exactly one runtime dynamic import entry point (G-02 runtime)');
+  assert.ok(previewCtxSrc.includes("import('./v4-parts')"));
 
-  const [v4Today, tuTabs, tuSheets, v4Detail, v4Pc, v4Extra] = await Promise.all([
-    import('./v4-today-parts'),
-    import('./tu-tabs'),
-    import('./tu-sheets'),
-    import('./v4-detail-parts'),
-    import('./v4-pc-panel'),
-    import('./v4-extra-parts'),
-  ]);
+  const v4PartsSrc = fs.readFileSync(path.join(__dirname, 'v4-parts.ts'), 'utf8');
+  assert.equal(v4PartsSrc.includes("import('./record/RecordSlots')"), false, 'v4-parts.ts does not eagerly preload RecordSlots');
+
+  const v4Parts = await import('./v4-parts');
   for (const fn of [
-    v4Today.V4Days, v4Today.TodayInlineBlock, v4Today.TodayDoneFold, v4Today.RepeatRowV4, v4Today.RepeatDetailHost,
-    tuTabs.CalendarView, tuTabs.FoldersView,
-    tuSheets.SearchSheet, tuSheets.ExportSheet, tuSheets.NotificationSettings, tuSheets.OverduePanel,
-    v4Detail.TaskDetail, v4Detail.RepeatDetail,
-    v4Pc.PcTimePanel,
-    v4Extra.PastDays, v4Extra.OrganizeMode, v4Extra.FolderJourneyDetail,
+    v4Parts.V4Days, v4Parts.TodayInlineBlock, v4Parts.TodayDoneFold, v4Parts.RepeatRowV4, v4Parts.RepeatDetailHost,
+    v4Parts.TaskDetail, v4Parts.RepeatDetail, v4Parts.PcTimePanel, v4Parts.PastDays,
+    v4Parts.OrganizeMode, v4Parts.FolderJourneyDetail,
+    v4Parts.FoldersView, v4Parts.SearchSheet, v4Parts.CompletedSheet, v4Parts.ExportSheet,
+    v4Parts.NotificationSettings, v4Parts.OverduePanel,
   ]) {
     assert.equal(typeof fn, 'function');
   }

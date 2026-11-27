@@ -3,7 +3,7 @@ import { recoverFolderCommands } from './folder-recovery';
 import type { TuFolder,TuRows } from '../model/types';
 import { isTuApplyResult, isTuLookupResult, isTuOpenResult, isTuPullResult, type TuRequest } from '../model/wire';
 import type { Held,Queued,Snapshot, WriteKind } from './idb';
-import { canReplayBatch, canSplitUnreachedNoteBatch, completeReceipt, heldDraft, holdRejected, keepPending, nextBatch, resumeUnconfirmedBatch, resolveQueuedRepeatBases, supersedeHeld } from './outbox';
+import { canReplayBatch, canSplitUnreachedNoteBatch, completeReceipt, heldDraft, holdRejected, isMixedNoteCommand, keepPending, nextBatch, resumeUnconfirmedBatch, resolveQueuedRepeatBases, supersedeHeld } from './outbox';
 import {noteDraft,organizeHeldNotes} from './held-notes';
 import { rebuild } from './memory-store';
 import {acceptOpen,isSendStop,resetGeneration} from './sync-state';
@@ -219,8 +219,9 @@ export class Sender {
           if(state.meta.stop)return;
           continue;
         }
-        if (state.meta.unconfirmedBatches?.length && !canReplayBatch(previous,this.p.writeExtras,this.p.writeNotes) &&
-            !(found.kind==='absent' && canSplitUnreachedNoteBatch(previous,this.p.writeExtras,this.p.writeNotes)))
+        if (!canReplayBatch(previous,this.p.writeExtras,this.p.writeNotes) &&
+            !(found.kind==='absent' && canSplitUnreachedNoteBatch(previous,this.p.writeExtras,this.p.writeNotes)) &&
+            (state.meta.unconfirmedBatches?.length || previous.commands.some(c => isMixedNoteCommand(c.ops))))
           throw new Error('waiting for original batch receipt');
       }
       let changed=false;

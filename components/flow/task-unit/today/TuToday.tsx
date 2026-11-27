@@ -20,6 +20,7 @@ import type { NoticeRow } from '../../../../lib/flow/task-unit/compute/notificat
 import { highlightDailyTarget, type DailyTarget } from '../daily/daily-target';
 import { DayHistory, useOverdue } from '../daily/overdue-core';
 import type { ErasureAccess } from '../account/AccountDeletion';
+import { CalendarView } from '../calendar/CalendarView';
 import { DayMemo } from '../calendar/DayMemo';
 import { MonthCalendar } from '../calendar/MonthCalendar';
 
@@ -35,19 +36,16 @@ import { markJump, preserveAnchor, readTopVisible, scrollToDay } from './scroll-
 import { folderHomeDay, opensPastView, sideShown, sideView, type SideView } from '../../../../lib/flow/task-unit/compute/wide-layout';
 import { revealLine } from './reveal';
 import { OPEN_OVERDUE_EVENT, OPEN_REPEAT_DETAIL_EVENT, PreviewContext, ShowDoneContext, snack, v4Part, type RepeatDetailTarget } from './preview-context';
-import { lazyBarrel } from './lazy-part';
 import d4 from './TodayD4.module.css';
 import styles from './TuToday.module.css';
 import v4 from './TuTodayV4.module.css';
 
-// Non-initial workspace tabs & sheets load lazily on demand to keep initial JS lean.
-const tuTab = lazyBarrel(() => import('./tu-tabs'));
-const CalendarView = tuTab('CalendarView'), FoldersView = tuTab('FoldersView');
-const tuSheet = lazyBarrel(() => import('./tu-sheets'));
-const SearchSheet = tuSheet('SearchSheet'), CompletedSheet = tuSheet('CompletedSheet'), TrashSheet = tuSheet('TrashSheet'), AccountSheet = tuSheet('AccountSheet');
-const OverduePanel = tuSheet('OverduePanel'), ExportSheet = tuSheet('ExportSheet'), NotificationSettings = tuSheet('NotificationSettings');
-const AccountDeletionEntry = tuSheet('AccountDeletionEntry'), ConflictPick = tuSheet('ConflictPick');
-const FolderHeadMenu = tuSheet('FolderHeadMenu'), FolderMoveSheet = tuSheet('FolderMoveSheet'), SideDayList = tuSheet('SideDayList'), TopMenu = tuSheet('TopMenu');
+// Non-initial workspace tab & sheets share the existing v4-parts lazy chunk (no extra webpack runtime entries).
+const FoldersView = v4Part('FoldersView', <div className={styles.panel} aria-busy="true" />);
+const SearchSheet = v4Part('SearchSheet'), CompletedSheet = v4Part('CompletedSheet'), TrashSheet = v4Part('TrashSheet'), AccountSheet = v4Part('AccountSheet');
+const OverduePanel = v4Part('OverduePanel'), ExportSheet = v4Part('ExportSheet'), NotificationSettings = v4Part('NotificationSettings');
+const AccountDeletionEntry = v4Part('AccountDeletionEntry'), ConflictPick = v4Part('ConflictPick');
+const FolderHeadMenu = v4Part('FolderHeadMenu'), FolderMoveSheet = v4Part('FolderMoveSheet'), SideDayList = v4Part('SideDayList'), TopMenu = v4Part('TopMenu');
 
 // today-v4 (preview accounts only): the day list, 지난 날 보기, 자세히 and ContinuedTrace live in the shared v4-parts chunk.
 const D4Snackbar = v4Part('D4Snackbar');

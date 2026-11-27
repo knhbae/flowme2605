@@ -2,7 +2,7 @@ import { useWorkspaceTasks } from '../use-workspace-tasks';
 import { useMemo, useState, useSyncExternalStore } from 'react';
 import { localToday } from '../../../../lib/flow/task-unit/compute/dates';
 import { completedGroups, finishedTasks, type FinishedItem } from '../../../../lib/flow/task-unit/compute/completed';
-import { searchRows, searchMatcher, type DailyTarget } from '../../../../lib/flow/task-unit/compute/search';
+import { searchRows, searchMatcher } from '../../../../lib/flow/task-unit/compute/search';
 import { TRASH_DAYS, retentionDays, showDeletedRepeat, trashRows, type TrashItem } from '../../../../lib/flow/task-unit/compute/trash';
 import { groupTitle } from '../../../../lib/flow/task-unit/compute/workspace';
 import { newOpId } from '../../../../lib/flow/task-unit/model/ids';

@@ -183,9 +183,15 @@ export function canReplayBatch(batch:TuBatch, writeExtras=REPEAT_EXTRAS_WRITE, w
     return gated.length === ops.length && gated.every((op,i) => op === ops[i]);
   });
 }
-/** A confirmed-unreached batch whose only blocked ops are gated notes may be split so non-note ops continue syncing. */
+/** True when one wire command mixes note.* ops with non-note ops (e.g. task.put + note.put in detachOps). */
+export function isMixedNoteCommand(ops: readonly TuOp[]): boolean {
+  return ops.some(op => op.kind.startsWith('note.')) && ops.some(op => !op.kind.startsWith('note.'));
+}
+/** A confirmed-unreached batch whose only blocked ops are standalone gated notes may be split so non-note ops continue syncing. */
 export function canSplitUnreachedNoteBatch(batch:TuBatch, writeExtras=REPEAT_EXTRAS_WRITE, writeNotes=PROGRESS_NOTES_WRITE) {
-  return !writeNotes && batch.commands.some(c => c.ops.some(op => op.kind.startsWith('note.'))) &&
+  return !writeNotes &&
+    batch.commands.some(c => c.ops.some(op => op.kind.startsWith('note.'))) &&
+    batch.commands.every(c => !isMixedNoteCommand(c.ops)) &&
     canReplayBatch(batch, writeExtras, true);
 }
 function clearAssignedBatch(s: Snapshot, batchId: string) {
@@ -224,6 +230,9 @@ export function nextBatch(
     clearAssignedBatch(s, droppedId);
   }
   if (s.meta.batch) {
+    // Keep a batch containing a mixed note+non-note command intact until notes can be sent again,
+    // so later dependent ops (e.g. task.delete) cannot overtake the command's creation/state.
+    if (!writeNotes && s.meta.batch.commands.some(c => isMixedNoteCommand(c.ops))) return null;
     let changed = false;
     let droppedAny = false;
     const nextCommands: TuCommand[] = [];
@@ -285,7 +294,11 @@ export function nextBatch(
       continue;
     }
     // Leave the whole wire command intact until notes can be sent again.
-    if (!writeNotes && q.ops.some(op => op.kind.startsWith('note.'))) continue;
+    // A mixed command (note + non-note ops) cannot be overtaken by later commands that may depend on its state.
+    if (!writeNotes && q.ops.some(op => op.kind.startsWith('note.'))) {
+      if (isMixedNoteCommand(q.ops)) break;
+      continue;
+    }
     let current = q;
     const unresolved = current.ops.filter(op => op.kind === 'repeat.split' && op.base === 0);
     if (unresolved.length) {

@@ -1,6 +1,28 @@
-// today-v4 (preview accounts only): barrel re-exporting all split preview chunks for type definitions and tests.
-// Runtime loading in preview-context.ts dynamically imports each split chunk on demand (v4-today-parts, v4-detail-parts, v4-pc-panel, v4-extra-parts).
-export * from './v4-today-parts';
-export * from './v4-detail-parts';
-export * from './v4-pc-panel';
-export * from './v4-extra-parts';
+// today-v4 preview parts + non-initial workspace tab & sheets in one shared lazy chunk
+// (keeps initial /alpha/tu JS lean without adding extra webpack runtime chunk entries).
+export { D4Snackbar } from './D4Snackbar';
+export { V4Days } from './V4Days';
+export { PastDays } from './PastDays';
+export { TaskDetail } from './TaskDetail';
+export { RepeatDetail } from '../repeat/RepeatDetail';
+export { RepeatDetailHost } from '../repeat/RepeatDetailHost';
+export { RepeatRowV4 } from '../repeat/RepeatRowV4';
+export { ContinuedTrace } from './ContinuedTrace';
+export { PcTimePanel } from './PcTimePanel';
+export { TodayInlineBlock } from './TodayInlineBlock';
+export { TodayDoneFold } from './TodayDoneFold';
+export { PhoneCalendarSheet } from './PhoneCalendarSheet';
+export { ContinueSheet, FolderViewSheet } from './ContinueParts';
+export { OrganizeMode } from '../folders/OrganizeMode';
+export { FolderJourneyList } from '../folders/FolderJourneyList';
+export { FolderJourneyDetail } from '../folders/FolderJourneyDetail';
+export { FoldersView } from '../folders/FoldersView';
+export { SearchSheet, CompletedSheet, TrashSheet, AccountSheet } from '../daily/DailyScreens';
+export { OverduePanel } from '../daily/OverduePanel';
+export { ExportSheet } from '../export/ExportSheet';
+export { NotificationSettings } from '../settings/NotificationSettings';
+export { AccountDeletionEntry } from '../account/AccountRemovalResult';
+export { ConflictPick } from './ConflictPick';
+export { FolderHeadMenu, FolderMoveSheet, SideDayList, TopMenu } from './D4Parts';
+// A press on a goal row's stand-in before RecordSlots finishes loading is buffered and replayed on mount.
+import './record/press-wait';

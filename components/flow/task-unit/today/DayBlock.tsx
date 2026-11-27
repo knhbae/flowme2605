@@ -307,7 +307,7 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
       const blank=v4?v4.writeFolder===folder.id:showBlank;
       const repNodes=folderReps.map(r=><RepeatOccurrenceRow key={r.repeat.id+r.day} {...{store,today}} repeat={r.repeat} day={r.day} occurrence={r.occurrence} projected={r}/>);
       const beforeBlank=preview && folderReps.length>0 && !blank && !store.readOnly
-        ? <>{repNodes}<div className={d4.repeatBand} data-v4-repeat-band="" data-v4-repeat-band-folder={folder.id} aria-hidden="true"/></>
+        ? <>{repNodes}<button type="button" tabIndex={-1} className={d4.repeatBand} data-v4-repeat-band="" data-v4-repeat-band-folder={folder.id} aria-hidden="true"/></>
         : repNodes;
       return group(lines, folder.id, beforeBlank, blank);
     })()}

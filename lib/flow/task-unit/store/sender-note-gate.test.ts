@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { newBatchId, newCmdId, newDeviceId, newOpId, newTaskId } from '../model/ids';
 import type { TuBatch, TuOp } from '../model/ops';
-import type { TuOpenValue, TuRequest } from '../model/wire';
+import { isTuPullResult, type TuOpenValue, type TuRequest } from '../model/wire';
 import { TuMemoryBackend } from '../server/memory-backend';
 import { createTuStore } from './create-store';
 import { memoryDatabase } from './idb';
@@ -90,8 +90,8 @@ test('gate OFF: confirmed-unreached batch containing note.put splits so normal o
 
     // Non-note ops reached the server in order and status is not stuck offline.
     const pulled = server.handle(owner, { kind: 'pull', cursor: 0, max: 100 });
-    assert.equal(pulled.ok, true);
-    if (pulled.ok) {
+    assert.equal(isTuPullResult(pulled) && pulled.ok, true);
+    if (isTuPullResult(pulled) && pulled.ok) {
       const titles = new Map(pulled.value.rows.tasks.map(t => [t.id, t.title]));
       assert.equal(titles.get(t1), '첫 할 일 수정');
       assert.equal(titles.get(t2), '나중 할 일');
@@ -137,8 +137,8 @@ test('gate OFF: confirmed-unreached batch containing note.put splits so normal o
     const snapOn = await db.read();
     assert.equal(snapOn.outbox.size, 0);
     const pulled = server.handle(owner, { kind: 'pull', cursor: 0, max: 100 });
-    assert.equal(pulled.ok, true);
-    if (pulled.ok) {
+    assert.equal(isTuPullResult(pulled) && pulled.ok, true);
+    if (isTuPullResult(pulled) && pulled.ok) {
       assert.equal(pulled.value.rows.recordNotes?.length, 1);
       assert.equal(pulled.value.rows.recordNotes?.[0]?.fields.note, '게이트 오프 메모');
     }
@@ -294,13 +294,183 @@ test('gate OFF: splitting an unreached note batch never steals or reorders a lat
     assert.deepEqual(order, ['lookup:B1', 'lookup:B2', 'apply:task.restore']);
 
     const pulled = server.handle(owner, { kind: 'pull', cursor: 0, max: 100 });
-    assert.equal(pulled.ok, true);
-    if (pulled.ok) {
+    assert.equal(isTuPullResult(pulled) && pulled.ok, true);
+    if (isTuPullResult(pulled) && pulled.ok) {
       const task = pulled.value.rows.tasks.find(t => t.id === t1);
       assert.ok(task);
       assert.equal(task.deleted_at, null, 'restore ran strictly after delete was confirmed');
     }
   } finally {
     store.close();
+  }
+});
+
+test('gate OFF: unreached batch with mixed [task.put, note.put] stays intact so later task.delete never overtakes it', async () => {
+  const server = new TuMemoryBackend([owner], () => now);
+  const db = memoryDatabase({ durable: true });
+  const ls = makeStorage();
+  const deviceId = newDeviceId();
+  const t1 = newTaskId();
+  const putOp: TuOp = { kind: 'task.put', id: t1, opId: newOpId(), at: now, row: { ...place, title: '혼합 명령 할 일' } };
+  const noteOp: TuOp = {
+    kind: 'note.put',
+    target: 'task',
+    id: t1,
+    day: today,
+    opId: newOpId(),
+    at: now,
+    expected: null,
+    values: { note: '같은 명령 메모' },
+  };
+  const delOp: TuOp = { kind: 'task.delete', id: t1, opId: newOpId(), at: now + 5, base: 0, deleteBatch: newCmdId() };
+
+  let mixedBatch!: TuBatch;
+  await db.change('meta', s => {
+    s.meta.deviceId = deviceId;
+    acceptOpen(s, open, now);
+    enqueue(s, [putOp, noteOp], now, false);
+    mixedBatch = nextBatch(s, now, true, true)!;
+    s.meta.unconfirmedBatches = [mixedBatch];
+    enqueue(s, [delOp], now + 5, false);
+  });
+
+  const appliedWhileOff: TuBatch[] = [];
+  const storeOff = await createTuStore({
+    owner,
+    open,
+    database: db,
+    storage: ls,
+    autoSync: false,
+    progressNotesWrite: false,
+    now: () => now + 10,
+    wait: async () => {},
+    online: () => true,
+    tabs: {},
+    transport: async req => {
+      if (req.kind === 'apply') appliedWhileOff.push(req.batch);
+      return server.handle(owner, req);
+    },
+  });
+  try {
+    await storeOff.flush();
+    assert.equal(appliedWhileOff.length, 0, 'must not split or send task.delete ahead of mixed [task.put, note.put]');
+    const snapOff = await db.read();
+    assert.equal(snapOff.held.size, 0, 'task.delete must not be rejected as missing');
+    assert.equal(snapOff.outbox.size, 2);
+    assert.equal(snapOff.meta.batch?.batchId, mixedBatch.batchId);
+  } finally {
+    storeOff.close();
+  }
+
+  const appliedOrder: string[][] = [];
+  const storeOn = await createTuStore({
+    owner,
+    open,
+    database: db,
+    storage: ls,
+    autoSync: false,
+    progressNotesWrite: true,
+    now: () => now + 20,
+    wait: async () => {},
+    online: () => true,
+    tabs: {},
+    transport: async req => {
+      if (req.kind === 'apply') appliedOrder.push(req.batch.commands.flatMap(c => c.ops.map(o => o.kind)));
+      return server.handle(owner, req);
+    },
+  });
+  try {
+    await storeOn.flush();
+    assert.deepEqual(appliedOrder, [['task.put', 'note.put'], ['task.delete']]);
+    const snapOn = await db.read();
+    assert.equal(snapOn.outbox.size, 0);
+    assert.equal(snapOn.held.size, 0);
+    const pulled = server.handle(owner, { kind: 'pull', cursor: 0, max: 100 });
+    assert.equal(isTuPullResult(pulled) && pulled.ok, true);
+    if (isTuPullResult(pulled) && pulled.ok) {
+      const task = pulled.value.rows.tasks.find(t => t.id === t1);
+      assert.ok(task, 'task was created before delete');
+      assert.notEqual(task.deleted_at, null, 'task ended deleted after ON resume');
+    }
+  } finally {
+    storeOn.close();
+  }
+});
+
+test('gate OFF: unbatched mixed [task.put, note.put] in outbox holds later task.delete behind it until gate turns ON', async () => {
+  const server = new TuMemoryBackend([owner], () => now);
+  const db = memoryDatabase({ durable: true });
+  const ls = makeStorage();
+  const deviceId = newDeviceId();
+  const t1 = newTaskId();
+  const putOp: TuOp = { kind: 'task.put', id: t1, opId: newOpId(), at: now, row: { ...place, title: '미배정 혼합' } };
+  const noteOp: TuOp = {
+    kind: 'note.put',
+    target: 'task',
+    id: t1,
+    day: today,
+    opId: newOpId(),
+    at: now,
+    expected: null,
+    values: { note: '미배정 메모' },
+  };
+  const delOp: TuOp = { kind: 'task.delete', id: t1, opId: newOpId(), at: now + 5, base: 0, deleteBatch: newCmdId() };
+
+  await db.change('meta', s => {
+    s.meta.deviceId = deviceId;
+    acceptOpen(s, open, now);
+    enqueue(s, [putOp, noteOp], now, false);
+    enqueue(s, [delOp], now + 5, false);
+  });
+
+  const storeOff = await createTuStore({
+    owner,
+    open,
+    database: db,
+    storage: ls,
+    autoSync: false,
+    progressNotesWrite: false,
+    now: () => now + 10,
+    wait: async () => {},
+    online: () => true,
+    tabs: {},
+    transport: async req => server.handle(owner, req),
+  });
+  try {
+    await storeOff.flush();
+    const snapOff = await db.read();
+    assert.equal(snapOff.outbox.size, 2, 'both mixed command and dependent delete remain queued');
+    assert.equal(snapOff.held.size, 0);
+  } finally {
+    storeOff.close();
+  }
+
+  const storeOn = await createTuStore({
+    owner,
+    open,
+    database: db,
+    storage: ls,
+    autoSync: false,
+    progressNotesWrite: true,
+    now: () => now + 20,
+    wait: async () => {},
+    online: () => true,
+    tabs: {},
+    transport: async req => server.handle(owner, req),
+  });
+  try {
+    await storeOn.flush();
+    const snapOn = await db.read();
+    assert.equal(snapOn.outbox.size, 0);
+    assert.equal(snapOn.held.size, 0);
+    const pulled = server.handle(owner, { kind: 'pull', cursor: 0, max: 100 });
+    assert.equal(isTuPullResult(pulled) && pulled.ok, true);
+    if (isTuPullResult(pulled) && pulled.ok) {
+      const task = pulled.value.rows.tasks.find(t => t.id === t1);
+      assert.ok(task);
+      assert.notEqual(task.deleted_at, null);
+    }
+  } finally {
+    storeOn.close();
   }
 });

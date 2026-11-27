@@ -1,5 +1,4 @@
-import { createContext, useContext, type ComponentProps, type ReactNode } from 'react';
-import { lazyBarrel } from './lazy-part';
+import { createContext, createElement, lazy, Suspense, useContext, useState, type ComponentProps, type ComponentType, type ReactNode } from 'react';
 /** True only inside the test-account "today-v4" preview. */
 export const PreviewContext = createContext(false);
 export const usePreview = () => useContext(PreviewContext);
@@ -38,18 +37,15 @@ export function snack(s: Snack) { if (typeof window !== 'undefined') window.disp
 export const ShowDoneContext = createContext(false);
 export const useShowDone = () => useContext(ShowDoneContext);
 
-// Split lazy wrappers for preview-only parts so initial preview load only downloads v4-today-parts,
-// while heavy detail, PC time panel, and secondary screens load only when opened.
+// Single shared lazy chunk for preview parts and non-initial workspace sheets/tabs so the webpack runtime stays unchanged.
 type V4Parts = typeof import('./v4-parts');
-const todayPart = lazyBarrel(() => import('./v4-today-parts'));
-const detailPart = lazyBarrel(() => import('./v4-detail-parts'));
-const pcPart = lazyBarrel(() => import('./v4-pc-panel'));
-const extraPart = lazyBarrel(() => import('./v4-extra-parts'));
-const DETAIL_KEYS = new Set<string>(['TaskDetail', 'RepeatDetail']);
-const EXTRA_KEYS = new Set<string>(['PastDays', 'PhoneCalendarSheet', 'ContinueSheet', 'FolderViewSheet', 'OrganizeMode', 'FolderJourneyList', 'FolderJourneyDetail']);
+let v4Cache: V4Parts | null = null;
+let v4Pending: Promise<V4Parts> | null = null;
+const loadV4 = () => v4Pending ?? (v4Pending = import('./v4-parts').then(m => (v4Cache = m), e => { v4Pending = null; throw e; }));
 export function v4Part<K extends keyof V4Parts>(key: K, fallback: ReactNode = null): (p: ComponentProps<V4Parts[K]>) => ReactNode {
-  if (key === 'PcTimePanel') return pcPart('PcTimePanel', fallback) as (p: ComponentProps<V4Parts[K]>) => ReactNode;
-  if (DETAIL_KEYS.has(key)) return detailPart(key as 'TaskDetail' | 'RepeatDetail', fallback) as (p: ComponentProps<V4Parts[K]>) => ReactNode;
-  if (EXTRA_KEYS.has(key)) return extraPart(key as 'PastDays' | 'PhoneCalendarSheet' | 'ContinueSheet' | 'FolderViewSheet' | 'OrganizeMode' | 'FolderJourneyList' | 'FolderJourneyDetail', fallback) as (p: ComponentProps<V4Parts[K]>) => ReactNode;
-  return todayPart(key as 'D4Snackbar' | 'V4Days' | 'ContinuedTrace' | 'RepeatRowV4' | 'RepeatDetailHost' | 'TodayInlineBlock' | 'TodayDoneFold', fallback) as (p: ComponentProps<V4Parts[K]>) => ReactNode;
+  const Part = lazy(() => loadV4().then(m => ({ default: m[key] as ComponentType<object> })));
+  return function LazyV4Part(p: ComponentProps<V4Parts[K]>) {
+    const [Comp] = useState(() => (v4Cache ? (v4Cache[key] as ComponentType<object>) : null));
+    return Comp ? createElement(Comp, p as object) : createElement(Suspense, { fallback }, createElement(Part, p as object));
+  };
 }

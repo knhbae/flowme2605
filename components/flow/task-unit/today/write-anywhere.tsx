@@ -29,6 +29,15 @@ export function glyphBox(field: HTMLTextAreaElement): { top: number; bottom: num
   return { top: r.top, bottom: r.bottom };
 }
 
+/** True when a touch tap outside a textarea's vertical box was snapped onto the textarea by browser touch adjustment. */
+export function isFuzzedTextareaHit(field: HTMLTextAreaElement, clientY: number): boolean {
+  const isTitle = field.hasAttribute('data-tu-title') || field.hasAttribute('data-v4-repeat-title');
+  const box = isTitle ? glyphBox(field) : field.getBoundingClientRect();
+  return clientY < box.top || clientY > box.bottom;
+}
+
+const WA_SKIP_SELECTOR = 'button:not([data-v4-repeat-band]), a, input, select, textarea, label, [role="switch"], [data-tu-line-board], [data-wa-pop], [data-wa-guide], [data-v4-detail-page]';
+
 function isEditableNode(node: unknown): boolean {
   if (!node || typeof node !== 'object') return false;
   if (typeof HTMLTextAreaElement !== 'undefined' && node instanceof HTMLTextAreaElement) return true;
@@ -289,14 +298,32 @@ export function WriteAnywhere({ store, root, writeNoFolder, writeInFolder, onWri
     // Gemini 21:2x: wider folder bands (the bottom inside a folder box, under a bundle's memo) while this is on.
     el.classList.add(s.on);
     let closing = false, downY = 0, downAt = -1e9;
+    let fuzzed: { field: HTMLTextAreaElement; x: number; y: number; hit: Element | null; at: number } | null = null;
     // Gemini 21:2x: a tap outside an open popup only closes it — its pointerdown, touchstart and click go no further (no
     // focus, long press, swipe or drag under it; Gemini review P1-5). Title and memo fields (including their padding) are
     // never blocked: tapping anywhere inside them focuses and edits that line.
+    // On mobile touch, Chromium's touch adjustment can snap a tap in a gap/band onto an adjacent textarea; detect when the
+    // original pointerdown coordinate falls outside the textarea's vertical box so focus is suppressed and the gap opens.
     const down = (e: PointerEvent) => {
       // A closing press that brought no click (a drag, a press the browser kept) must not eat the next tap's click.
-      closing = false; downY = e.clientY; downAt = e.timeStamp;
+      closing = false; downY = e.clientY; downAt = e.timeStamp; fuzzed = null;
       const t = e.target instanceof Element ? e.target : null;
       if (popRef.current && !t?.closest('[data-wa-pop]')) { closing = true; e.preventDefault(); e.stopPropagation(); hide(); return; }
+      if (!store.readOnly && t instanceof HTMLTextAreaElement && el.contains(t) && isFuzzedTextareaHit(t, e.clientY)) {
+        const hit = typeof document !== 'undefined' && typeof document.elementFromPoint === 'function'
+          ? document.elementFromPoint(e.clientX, e.clientY)
+          : null;
+        if (!hit || (el.contains(hit) && !hit.closest(WA_SKIP_SELECTOR))) {
+          fuzzed = { field: t, x: e.clientX, y: e.clientY, hit, at: e.timeStamp };
+        }
+      }
+    };
+    const move = (e: PointerEvent) => {
+      if (fuzzed && Math.hypot(e.clientX - fuzzed.x, e.clientY - fuzzed.y) > 10) fuzzed = null;
+    };
+    const cancel = () => { fuzzed = null; };
+    const mouseDown = (e: MouseEvent) => {
+      if (fuzzed && e.target === fuzzed.field && e.timeStamp - fuzzed.at < 1000) e.preventDefault();
     };
     const touch = (e: TouchEvent) => { if (closing) e.stopPropagation(); };
     // Esc closes the popup (never during IME composition).
@@ -339,6 +366,10 @@ export function WriteAnywhere({ store, root, writeNoFolder, writeInFolder, onWri
     };
     // Close the choice popup whenever focus moves to another editable field outside the popup.
     const onFocusIn = (e: FocusEvent) => {
+      if (fuzzed && e.target === fuzzed.field && e.timeStamp - fuzzed.at < 1000) {
+        fuzzed.field.blur();
+        return;
+      }
       if (!popRef.current) return;
       const target = e.target ?? document.activeElement;
       if (!target || isNodeInsidePop(target, box.current)) return;
@@ -346,11 +377,16 @@ export function WriteAnywhere({ store, root, writeNoFolder, writeInFolder, onWri
     };
     const swallow = (e: MouseEvent) => { if (!closing) return; closing = false; e.preventDefault(); e.stopImmediatePropagation(); };
     const click = (e: MouseEvent) => {
-      const t = e.target instanceof Element ? e.target : null;
+      const activeFuzzed = fuzzed && e.target === fuzzed.field && e.timeStamp - fuzzed.at < 1000 ? fuzzed : null;
+      fuzzed = null;
+      if (activeFuzzed && document.activeElement === activeFuzzed.field) activeFuzzed.field.blur();
+      const t = activeFuzzed
+        ? (activeFuzzed.hit ?? activeFuzzed.field.closest('section[data-tu-day]'))
+        : (e.target instanceof Element ? e.target : null);
       if (e.defaultPrevented || store.readOnly) return;
-      if (!t || t.closest('button, a, input, select, textarea, label, [role="switch"], [data-tu-line-board], [data-wa-pop], [data-wa-guide], [data-v4-detail-page]')) return;
+      if (!t || t.closest(WA_SKIP_SELECTOR)) return;
       if (t instanceof HTMLTextAreaElement) return;
-      const y = e.timeStamp - downAt < 1000 ? downY : e.clientY;
+      const y = activeFuzzed ? activeFuzzed.y : (e.timeStamp - downAt < 1000 ? downY : e.clientY);
       // Clicking the title column wrapper (e.g. timed row top padding or left/right margin of title) edits that line,
       // while space below the title textarea's bottom falls through as a write-anywhere gap.
       const titleCol = t.closest<HTMLElement>('[data-v4-title-col]');
@@ -393,13 +429,16 @@ export function WriteAnywhere({ store, root, writeNoFolder, writeInFolder, onWri
       if (Math.abs(el.scrollTop - openTop.current) > 24) hide();
     };
     window.addEventListener('pointerdown', down, true);
+    window.addEventListener('pointermove', move, { capture: true, passive: true });
+    window.addEventListener('pointercancel', cancel, true);
+    window.addEventListener('mousedown', mouseDown, true);
     window.addEventListener('touchstart', touch, { capture: true, passive: true });
     window.addEventListener('click', swallow, true);
     window.addEventListener('keydown', key, true);
     window.addEventListener('focusin', onFocusIn, true);
     el.addEventListener('click', click);
     el.addEventListener('scroll', scrolled, { passive: true });
-    return () => { el.classList.remove(s.on); window.removeEventListener('pointerdown', down, true); window.removeEventListener('touchstart', touch, true);
+    return () => { el.classList.remove(s.on); window.removeEventListener('pointerdown', down, true); window.removeEventListener('pointermove', move, true); window.removeEventListener('pointercancel', cancel, true); window.removeEventListener('mousedown', mouseDown, true); window.removeEventListener('touchstart', touch, true);
       window.removeEventListener('click', swallow, true); window.removeEventListener('keydown', key, true); window.removeEventListener('focusin', onFocusIn, true); el.removeEventListener('click', click); el.removeEventListener('scroll', scrolled); };
   }, [root, store]);
   // Attach directly below the write line (or directly above when there is no room below), clamped on screen.
