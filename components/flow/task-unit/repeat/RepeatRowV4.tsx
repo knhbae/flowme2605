@@ -68,14 +68,16 @@ export function RepeatRowV4({
   const occurrences = useSyncExternalStore(store.subscribe, store.getOccurrences, store.getOccurrences);
 
   const liveRepeat = repeats.find(r => r.id === repeat.id) ?? repeat;
-  const occurrence = occProp ?? occurrences.find(o => o.repeat_id === repeat.id && o.day === day && !o.deleted_at);
+  const occurrence = occProp ?? occurrences.find(o => o.repeat_id === liveRepeat.id && o.day === day && !o.deleted_at);
   const series = activeSeriesFor(liveRepeat, repeats, occurrences, day);
   const pastRule = isPastRule(series, day);
   const diff = occurrenceThisOnlyDiff(series, occurrence);
   const view = projected ?? describeOccurrence(intervalSchedule(liveRepeat, occurrences), day, occurrence, today);
   const effectiveMemo = occurrence ? occurrence.memo : liveRepeat.memo;
   const recordUnit = view.unit === 'week' || view.unit === 'month' ? view.unit : 'day';
-  const goalRow = !!series.goal && (view.status === 'open' || view.status === 'done');
+  // Occurrence display and record writes always target the occurrence's owning repeat (`liveRepeat`),
+  // never a split successor (`series`), so screen state and occ.put stay aligned on the same row.
+  const goalRow = !!liveRepeat.goal && (view.status === 'open' || view.status === 'done');
 
   const [modal, setModal] = useState<ModalKind | null>(initialModal);
   const [editingLine, setEditingLine] = useState(initialEditing);
@@ -337,7 +339,7 @@ export function RepeatRowV4({
     past,
     pastRule,
     isSkipped: view.status === 'skipped',
-    hasGoal: !!series.goal,
+    hasGoal: !!liveRepeat.goal,
     diff,
   });
 
@@ -457,14 +459,14 @@ export function RepeatRowV4({
       : null;
 
   const confirmInfo = modal === 'promote' && occurrence ? promoteConfirmInfo(series, day, occurrence) : null;
-  const goalRecordView = goalRow ? occurrenceView(series, occurrence, recordUnit) : null;
+  const goalRecordView = goalRow ? occurrenceView(liveRepeat, occurrence, recordUnit) : null;
   const isPartDone = view.status === 'done' && (occurrence?.done_kind === 'partial' || (!!goalRecordView && endedPart(goalRecordView)));
 
   return (
     <div
       ref={shellRef}
       className={s.occ}
-      data-tu-repeat={repeat.id}
+      data-tu-repeat={liveRepeat.id}
       data-tu-occ-day={day}
       data-tu-occ-status={view.status}
       data-tu-occ-part={isPartDone ? 'true' : undefined}
@@ -477,7 +479,7 @@ export function RepeatRowV4({
     >
       <div className={s.row + (editingLine ? ' ' + s.rowEditing : '') + (view.time ? ' ' + s.rowTimed : '')}>
         {goalRow
-          ? <Suspense fallback={mark}><OccurrenceRecord part="ring" store={store} repeat={series} day={day} occurrence={occurrence} unit={recordUnit} disabled={disabled} /></Suspense>
+          ? <Suspense fallback={mark}><OccurrenceRecord part="ring" store={store} repeat={liveRepeat} day={day} occurrence={occurrence} unit={recordUnit} disabled={disabled} /></Suspense>
           : mark}
         <div className={s.titleCol + (view.time ? ' ' + s.titleColTimed : '')} data-v4-title-col="">
           {view.time && (

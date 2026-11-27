@@ -14,7 +14,19 @@ export function describeOccurrence(repeat:TuRepeat,day:string,occurrence?:TuOccu
     percent:occurrence?.percent??0,doneIds:occurrence?.done_item_ids??[]};
 }
 
-/** The first version of a series with a saved record for a past/current day owns that day's actions. */
+function isLaterOccurrence(candidate:TuOccurrence,current:TuOccurrence,candidateDepth:number,currentDepth:number){
+  if(candidate.at_ms!==current.at_ms)return candidate.at_ms>current.at_ms;
+  if(candidate.updated_at!==current.updated_at){
+    const a=Date.parse(candidate.updated_at),b=Date.parse(current.updated_at);
+    if(Number.isFinite(a) && Number.isFinite(b) && a!==b)return a>b;
+    return candidate.updated_at>current.updated_at;
+  }
+  if(candidate.seq!==current.seq)return candidate.seq>current.seq;
+  if(candidateDepth!==currentDepth)return candidateDepth>currentDepth;
+  return candidate.repeat_id>current.repeat_id;
+}
+
+/** The saved record for a past/current day owns that day's actions across splits; if multiple exist, the latest wins. */
 export function repeatHistory(repeats:readonly TuRepeat[],occurrences:readonly TuOccurrence[],today:string,from?:string,to?:string){
   const byId=new Map(repeats.map(r=>[r.id,r]));
   const byRule=new Map<string,Map<string,TuOccurrence>>();
@@ -27,18 +39,61 @@ export function repeatHistory(repeats:readonly TuRepeat[],occurrences:readonly T
     if(from && row.day<from || to && row.day>to)continue;
     let days=byRule.get(row.repeat_id);if(!days){days=new Map();byRule.set(row.repeat_id,days);}days.set(row.day,row);
   }
-  function owner(repeat:TuRepeat,day:string){
-    let result=repeat,current=repeat;
-    if(day<=today && repeat.prev_repeat_id){
-      const visited=new Set([repeat.id]);
-      while(current.prev_repeat_id){
-        const previous=byId.get(current.prev_repeat_id);
-        if(!previous || visited.has(previous.id))break;
-        if(byRule.get(previous.id)?.has(day))result=previous;
-        visited.add(previous.id);current=previous;
+  const nextByPrev=new Map<string,TuRepeat[]>();
+  for(const r of repeats){
+    if(r.prev_repeat_id && byId.has(r.prev_repeat_id)){
+      const list=nextByPrev.get(r.prev_repeat_id)??[];list.push(r);nextByPrev.set(r.prev_repeat_id,list);
+    }
+  }
+  const lineageById=new Map<string,{members:TuRepeat[];depth:Map<string,number>}>();
+  function lineageOf(start:TuRepeat){
+    const existing=lineageById.get(start.id);
+    if(existing)return existing;
+    if(!(start.prev_repeat_id && byId.has(start.prev_repeat_id)) && !nextByPrev.has(start.id))return null;
+    const seen=new Set<string>([start.id]);
+    const queue:TuRepeat[]=[start];
+    for(let i=0;i<queue.length;i++){
+      const cur=queue[i];
+      if(cur.prev_repeat_id){
+        const prev=byId.get(cur.prev_repeat_id);
+        if(prev && !seen.has(prev.id)){seen.add(prev.id);queue.push(prev);}
+      }
+      for(const nxt of nextByPrev.get(cur.id)??[]){
+        if(!seen.has(nxt.id)){seen.add(nxt.id);queue.push(nxt);}
       }
     }
-    return {repeat:result,day,occurrence:byRule.get(result.id)?.get(day)};
+    const depth=new Map<string,number>();
+    for(const m of queue){
+      let d=0,cur:TuRepeat|undefined=m;
+      const trail=new Set<string>([m.id]);
+      while(cur?.prev_repeat_id){
+        const prev=byId.get(cur.prev_repeat_id);
+        if(!prev || trail.has(prev.id))break;
+        trail.add(prev.id);d++;cur=prev;
+      }
+      depth.set(m.id,d);
+    }
+    const group={members:queue,depth};
+    for(const m of queue)lineageById.set(m.id,group);
+    return group;
+  }
+  function owner(repeat:TuRepeat,day:string){
+    if(day<=today){
+      const group=lineageOf(repeat);
+      if(group){
+        let bestRepeat:TuRepeat|null=null,bestOcc:TuOccurrence|undefined,bestDepth=-1;
+        for(const member of group.members){
+          const occ=byRule.get(member.id)?.get(day);
+          if(!occ)continue;
+          const d=group.depth.get(member.id)??0;
+          if(!bestOcc || isLaterOccurrence(occ,bestOcc,d,bestDepth)){
+            bestRepeat=member;bestOcc=occ;bestDepth=d;
+          }
+        }
+        if(bestRepeat)return {repeat:bestRepeat,day,occurrence:bestOcc};
+      }
+    }
+    return {repeat,day,occurrence:byRule.get(repeat.id)?.get(day)};
   }
   const schedule=(repeat:TuRepeat)=>intervalSchedule(repeat,completed.get(repeat.id)??[]);
   return {byRule,owner,schedule};

@@ -373,18 +373,22 @@ function useWaitedTap(key: string, run: () => void) {
 }
 export function OccurrenceRecord({ part, store, repeat, day, occurrence, unit, disabled, onOpenRecord, progressNotesWrite }: { part: 'ring' | 'chip'; store: TuStore; repeat: TuRepeat; day: string;
   occurrence?: TuOccurrence; unit: 'day' | 'week' | 'month'; disabled?: boolean; onOpenRecord?: () => void; progressNotesWrite?: boolean }) {
+  // Always read and write the repeat that owns `occurrence` so display and occ.put never diverge across a split.
+  const targetRepeat = occurrence && occurrence.repeat_id !== repeat.id
+    ? (store.getRepeats().find(r => r.id === occurrence.repeat_id) ?? repeat)
+    : repeat;
   // The record sheet, with what it opened with (its save sends only the change over it).
   const [opened, setOpened] = useState<({ amount: number; base: number } & ReturnType<typeof openedNote>) | null>(null);
   const journal = useSheetJournal(store, !!opened);
-  const view = occurrenceView(repeat, occurrence, unit);
+  const view = occurrenceView(targetRepeat, occurrence, unit);
   const writeNotes = progressNotesWrite ?? PROGRESS_NOTES_WRITE;
   const openEntry = () => {
     if (onOpenRecord) onOpenRecord();
-    else setOpened({ ...openedNote(store, 'repeat', repeat.id, day, occurrence?.ext), amount: view.amount, base: occurrence?.seq ?? 0 });
+    else setOpened({ ...openedNote(store, 'repeat', targetRepeat.id, day, occurrence?.ext), amount: view.amount, base: occurrence?.seq ?? 0 });
   };
-  const ringTap = useWaitedTap(part === 'ring' ? 'o' + repeat.id + '/' + day : '', openEntry);
+  const ringTap = useWaitedTap(part === 'ring' ? 'o' + targetRepeat.id + '/' + day : '', openEntry);
   const write = (change: RecordChange, notice?: string) => {
-    const op = store.readOnly ? null : occurrenceRecordOp(repeat, occurrence, day, view, change, localToday());
+    const op = store.readOnly ? null : occurrenceRecordOp(targetRepeat, occurrence, day, view, change, localToday());
     if (op) void store.commitOps([op])
       .then(() => { if (notice) snack({ text: notice, undo: { firstOpId: op.opId } }); }, () => snack({ text: '저장하지 못했어요. 다시 해 주세요.' }));
   };
@@ -401,10 +405,10 @@ export function OccurrenceRecord({ part, store, repeat, day, occurrence, unit, d
     if (!opened || !writeNotes || store.readOnly) return;
     const recValues = recValuesChange(opened.fields, noteText, writeNotes);
     if (recValues === undefined) return;
-    const noteOp = recordNoteOp('repeat', repeat.id, day, opened.noteVersion, recValues, writeNotes);
+    const noteOp = recordNoteOp('repeat', targetRepeat.id, day, opened.noteVersion, recValues, writeNotes);
     if (noteOp) commitHiddenNote(store, noteOp, journal);
   };
-  const sheet = opened ? <Overlay close={close}><RecordSheet view={view} title={repeat.title} onClose={close} onTimer={timer}
+  const sheet = opened ? <Overlay close={close}><RecordSheet view={view} title={targetRepeat.title} onClose={close} onTimer={timer}
     stale={view.mode === 'pct' && view.amount !== opened.amount ? view.amount : null}
     initialNote={initialNote} writeNotes={writeNotes} onFlushHide={flushHide}
     onSave={(result, noteText, meta) => {
@@ -417,7 +421,7 @@ export function OccurrenceRecord({ part, store, repeat, day, occurrence, unit, d
           ? (recValues === null ? '한 줄을 지웠어요' : '한 줄을 기록했어요')
           : undefined;
       const commands = planOccurrenceRecordSheetCommands({
-        repeat,
+        repeat: targetRepeat,
         occurrence,
         day,
         pressedOn: localToday(),
@@ -430,9 +434,9 @@ export function OccurrenceRecord({ part, store, repeat, day, occurrence, unit, d
       });
       return commitRecordCommands(store, commands, journal, close, notice);
     }} /></Overlay> : null;
-  if (part === 'ring') return <><RecordRing view={view} title={repeat.title} disabled={disabled || store.readOnly} onTap={ringTap} />{sheet}</>;
+  if (part === 'ring') return <><RecordRing view={view} title={targetRepeat.title} disabled={disabled || store.readOnly} onTap={ringTap} />{sheet}</>;
   return <>
-    <RecordChip view={view} title={repeat.title} disabled={disabled} onSheet={openEntry}
+    <RecordChip view={view} title={targetRepeat.title} disabled={disabled} onSheet={openEntry}
       onPlus={() => write({ kind: 'add', add: 1 }, plusNotice(view))} />
     {sheet}
   </>;
@@ -447,17 +451,21 @@ export function OccurrenceRecordSheet({ store, repeat, day, occurrence, unit, to
 }) {
   useStoreTick(store);
   const journal = useSheetJournal(store);
+  const targetRepeat = occurrence && occurrence.repeat_id !== repeat.id
+    ? (store.getRepeats().find(r => r.id === occurrence.repeat_id) ?? repeat)
+    : repeat;
+  const matchingOcc = occurrence && occurrence.repeat_id === targetRepeat.id ? occurrence : undefined;
   const [opened] = useState(() => {
-    const current = store.getOccurrences().find(o => o.repeat_id === repeat.id && o.day === day && !o.deleted_at) ?? occurrence;
-    return { ...openedNote(store, 'repeat', repeat.id, day, current?.ext), amount: occurrenceView(repeat,current,unit).amount, base: current?.seq ?? 0 };
+    const current = store.getOccurrences().find(o => o.repeat_id === targetRepeat.id && o.day === day && !o.deleted_at) ?? matchingOcc;
+    return { ...openedNote(store, 'repeat', targetRepeat.id, day, current?.ext), amount: occurrenceView(targetRepeat,current,unit).amount, base: current?.seq ?? 0 };
   });
-  const liveOcc = store.getOccurrences().find(o => o.repeat_id === repeat.id && o.day === day && !o.deleted_at) ?? occurrence;
-  const view = occurrenceView(repeat, liveOcc, unit);
+  const liveOcc = store.getOccurrences().find(o => o.repeat_id === targetRepeat.id && o.day === day && !o.deleted_at) ?? matchingOcc;
+  const view = occurrenceView(targetRepeat, liveOcc, unit);
   if (view.mode === 'check') return null;
   const writeNotes = progressNotesWrite ?? PROGRESS_NOTES_WRITE;
   const initialNote = opened.fields.note ?? '';
   const write = (change: RecordChange, notice?: string) => {
-    const op = store.readOnly ? null : occurrenceRecordOp(repeat, liveOcc, day, view, change, today ?? localToday());
+    const op = store.readOnly ? null : occurrenceRecordOp(targetRepeat, liveOcc, day, view, change, today ?? localToday());
     if (op) void store.commitOps([op])
       .then(() => { if (notice) snack({ text: notice, undo: { firstOpId: op.opId } }); }, () => snack({ text: '저장하지 못했어요. 다시 해 주세요.' }));
   };
@@ -465,7 +473,7 @@ export function OccurrenceRecordSheet({ store, repeat, day, occurrence, unit, to
     if (!writeNotes || store.readOnly) return;
     const recValues = recValuesChange(opened.fields, noteText, writeNotes);
     if (recValues === undefined) return;
-    const noteOp = recordNoteOp('repeat', repeat.id, day, opened.noteVersion, recValues, writeNotes);
+    const noteOp = recordNoteOp('repeat', targetRepeat.id, day, opened.noteVersion, recValues, writeNotes);
     if (noteOp) commitHiddenNote(store, noteOp, journal);
   };
   const timer = () => {
@@ -474,7 +482,7 @@ export function OccurrenceRecordSheet({ store, repeat, day, occurrence, unit, to
     if (liveOcc?.started_at) write({ kind: 'timer-stop', from: liveOcc.started_at, at }, '타이머를 멈추고 기록했어요');
     else write({ kind: 'timer-start', at }, '타이머를 시작했어요 · 앱을 닫아도 세요');
   };
-  return <Overlay close={close}><RecordSheet view={view} title={liveOcc?.title_snapshot ?? repeat.title} onClose={close} onTimer={timer}
+  return <Overlay close={close}><RecordSheet view={view} title={liveOcc?.title_snapshot ?? targetRepeat.title} onClose={close} onTimer={timer}
     stale={view.mode === 'pct' && view.amount !== opened.amount ? view.amount : null}
     initialNote={initialNote} writeNotes={writeNotes} onFlushHide={flushHide}
     onSave={(result, noteText, meta) => {
@@ -487,7 +495,7 @@ export function OccurrenceRecordSheet({ store, repeat, day, occurrence, unit, to
           ? (recValues === null ? '한 줄을 지웠어요' : '한 줄을 기록했어요')
           : undefined;
       const commands = planOccurrenceRecordSheetCommands({
-        repeat,
+        repeat: targetRepeat,
         occurrence: liveOcc,
         day,
         pressedOn: today ?? localToday(),

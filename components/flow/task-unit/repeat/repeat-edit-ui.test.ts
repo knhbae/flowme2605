@@ -377,3 +377,282 @@ test('비미리보기(non-preview) 계정: 기존 RepeatOccurrenceRow 유지, �
   const snackRule = d4Css.slice(d4Css.indexOf('.snack {'), d4Css.indexOf('}', d4Css.indexOf('.snack {')) + 1);
   assert.match(snackRule, /position:\s*fixed/);
 });
+
+test('오늘 기록(1/3)이 있는 반복을 이번 회차부터 고친 뒤 +1하면 화면과 occ.put 대상이 같고 1/3 → 2/3으로 보인다', async () => {
+  const { newOpId, newRepeatId } = req('../../../../lib/flow/task-unit/model/ids') as typeof import('../../../../lib/flow/task-unit/model/ids');
+  const { isTuOp } = req('../../../../lib/flow/task-unit/model/wire') as typeof import('../../../../lib/flow/task-unit/model/wire');
+  const { getDraft, occurrenceOf, remainingEnd } = req('../../../../lib/flow/task-unit/repeat/commands') as typeof import('../../../../lib/flow/task-unit/repeat/commands');
+  const { buildRepeatSplitOp } = req('../../../../lib/flow/task-unit/repeat/edit-model') as typeof import('../../../../lib/flow/task-unit/repeat/edit-model');
+  const { projectRepeats } = req('../../../../lib/flow/task-unit/repeat/projection') as typeof import('../../../../lib/flow/task-unit/repeat/projection');
+  const { TuMemoryBackend } = req('../../../../lib/flow/task-unit/server/memory-backend') as typeof import('../../../../lib/flow/task-unit/server/memory-backend');
+  const { createTuStore } = req('../../../../lib/flow/task-unit/store/create-store') as typeof import('../../../../lib/flow/task-unit/store/create-store');
+  const { memoryDatabase } = req('../../../../lib/flow/task-unit/store/idb') as typeof import('../../../../lib/flow/task-unit/store/idb');
+  const { occurrenceRecordOp, occurrenceView } = req('../today/record/record-model') as typeof import('../today/record/record-model');
+
+  // Inspect the exact props RepeatRowV4 passes to OccurrenceRecord without triggering lazy suspension.
+  const hookInternals = (React as unknown as {
+    __CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE?: { H: unknown };
+  }).__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE!;
+  function renderElementTree<P extends object>(Comp: (props: P) => React.ReactNode, props: P): React.ReactNode {
+    const prev = hookInternals.H;
+    hookInternals.H = {
+      useState: (init: unknown) => [typeof init === 'function' ? (init as () => unknown)() : init, () => {}],
+      useReducer: (_r: unknown, init: unknown) => [init, () => {}],
+      useRef: (init: unknown) => ({ current: init }),
+      useEffect: () => {},
+      useLayoutEffect: () => {},
+      useMemo: (fn: () => unknown) => fn(),
+      useCallback: (fn: unknown) => fn,
+      useContext: (ctx: { _currentValue?: unknown }) => ctx._currentValue,
+      useSyncExternalStore: (_sub: unknown, getSnap: () => unknown) => getSnap(),
+    };
+    try {
+      return Comp(props);
+    } finally {
+      hookInternals.H = prev;
+    }
+  }
+  function findOccRecordProps(node: React.ReactNode): { repeat: TuRepeat; day: string; occurrence?: TuOccurrence; unit: 'day' | 'week' | 'month' } | null {
+    if (!node || typeof node !== 'object') return null;
+    if (Array.isArray(node)) {
+      for (const child of node) {
+        const hit = findOccRecordProps(child);
+        if (hit) return hit;
+      }
+      return null;
+    }
+    const el = node as React.ReactElement<Record<string, unknown>>;
+    if (el.props && el.props.part === 'ring' && 'repeat' in el.props && 'day' in el.props) {
+      return el.props as unknown as { repeat: TuRepeat; day: string; occurrence?: TuOccurrence; unit: 'day' | 'week' | 'month' };
+    }
+    if (el.props && 'children' in el.props) return findOccRecordProps(el.props.children as React.ReactNode);
+    return null;
+  }
+
+  const FRI = '2026-11-27';
+  const MON = '2026-11-30';
+  let now = Date.parse(FRI + 'T01:57:00Z');
+  const owner = 'repeat-split-sameday-test';
+  const backend = new TuMemoryBackend([owner], () => now);
+  const storage = new Map<string, string>();
+  const store = await createTuStore({
+    owner,
+    database: memoryDatabase({ durable: true }),
+    autoSync: false,
+    tabs: {},
+    now: () => now,
+    open: { exists: true, state: 'moved', epoch: 1, seq: 0, purgeFloor: 0, settings: {}, schemaVersion: 1 },
+    storage: {
+      getItem: k => storage.get(k) ?? null,
+      setItem: (k, v) => { storage.set(k, v); },
+      removeItem: k => { storage.delete(k); },
+    },
+    transport: async r => backend.handle(owner, r),
+    wait: async () => {},
+  });
+
+  try {
+    // 1. Repeat A (평일, 목표 3회) created, +1 recorded on FRI -> amount 1, open.
+    const idA = newRepeatId();
+    await store.commitOps([{
+      kind: 'repeat.put',
+      id: idA,
+      opId: newOpId(),
+      at: now,
+      row: {
+        title: '스트레칭',
+        rule: { freq: 'weekdays' },
+        start_date: '2026-11-23',
+        ends: { kind: 'none' },
+        goal: { target: 3, unit: '회' },
+      },
+    }]);
+    await store.flush();
+    const repA = store.getRepeats().find(r => r.id === idA)!;
+
+    const firstPlus = occurrenceRecordOp(repA, undefined, FRI, occurrenceView(repA, undefined, 'day'), { kind: 'add', add: 1 }, FRI)!;
+    await store.commitOps([firstPlus]);
+    await store.flush();
+    const occA1 = occurrenceOf(store, idA, FRI)!;
+    assert.equal(occA1.amount, 1);
+    assert.equal(occA1.status, 'open');
+
+    // 2. User edits A '이번 회차부터 앞으로' (repeat.split -> B).
+    now += 8 * 60_000;
+    const liveA = store.getRepeats().find(r => r.id === idA)!;
+    const splitOp = buildRepeatSplitOp(liveA, FRI, {
+      ...getDraft(liveA),
+      title: '스트레칭 수정',
+      goal: { target: 5, unit: '회' },
+      start_date: FRI,
+      ends: remainingEnd(liveA, FRI),
+    }, liveA.seq);
+    await store.commitOps([splitOp]);
+    await store.flush();
+    const repB = store.getRepeats().find(r => r.id === splitOp.newId)!;
+    assert.equal(repB.prev_repeat_id, idA);
+
+    // 3. Today's projected row owns A (1/3), and RepeatRowV4 displays 1/3 AND binds OccurrenceRecord to A (NOT B).
+    const todayRows1 = projectRepeats(store.getRepeats(), store.getOccurrences(), FRI, FRI, FRI);
+    assert.equal(todayRows1.length, 1);
+    assert.equal(todayRows1[0].repeat.id, idA);
+    assert.equal(todayRows1[0].occurrence?.amount, 1);
+
+    const htmlBefore = renderToStaticMarkup(React.createElement(RepeatRowV4, {
+      store,
+      repeat: todayRows1[0].repeat,
+      day: FRI,
+      occurrence: todayRows1[0].occurrence,
+      today: FRI,
+      projected: todayRows1[0],
+    }));
+    assert.ok(htmlBefore.includes('1/3회'), 'screen shows 1/3회 from owning repeat A');
+    assert.ok(!htmlBefore.includes('1/5회'), 'screen does not mix B goal with A occurrence');
+
+    const tree1 = renderElementTree(RepeatRowV4, {
+      store,
+      repeat: todayRows1[0].repeat,
+      day: FRI,
+      occurrence: todayRows1[0].occurrence,
+      today: FRI,
+      projected: todayRows1[0],
+    });
+    const occRec1 = findOccRecordProps(tree1)!;
+    assert.ok(occRec1, 'goal row passes props to OccurrenceRecord');
+    assert.equal(occRec1.repeat.id, idA, 'OccurrenceRecord targets the exact same repeat (A) as the displayed row');
+    assert.equal(occRec1.occurrence?.repeat_id, idA);
+    assert.equal(occRec1.occurrence?.seq, occA1.seq);
+
+    // 4. Pressing +1 sends occ.put to A with A's observed base seq, updates A to 2/3, and creates NO occurrence on B.
+    now += 60_000;
+    const secondPlus = occurrenceRecordOp(
+      occRec1.repeat,
+      occRec1.occurrence,
+      FRI,
+      occurrenceView(occRec1.repeat, occRec1.occurrence, occRec1.unit),
+      { kind: 'add', add: 1 },
+      FRI,
+    )!;
+    assert.equal(secondPlus.kind, 'occ.put');
+    assert.equal(secondPlus.id, idA, 'sent occ.put targets displayed repeat A');
+    assert.equal(secondPlus.base, occA1.seq);
+    assert.equal(isTuOp(secondPlus), true);
+    await store.commitOps([secondPlus]);
+    await store.flush();
+
+    assert.equal(occurrenceOf(store, idA, FRI)?.amount, 2);
+    assert.equal(occurrenceOf(store, repB.id, FRI), undefined, 'no duplicate occurrence created on B');
+
+    const todayRows2 = projectRepeats(store.getRepeats(), store.getOccurrences(), FRI, FRI, FRI);
+    assert.equal(todayRows2.length, 1);
+    assert.equal(todayRows2[0].repeat.id, idA);
+    assert.equal(todayRows2[0].occurrence?.amount, 2);
+    const htmlAfter = renderToStaticMarkup(React.createElement(RepeatRowV4, {
+      store,
+      repeat: todayRows2[0].repeat,
+      day: FRI,
+      occurrence: todayRows2[0].occurrence,
+      today: FRI,
+      projected: todayRows2[0],
+    }));
+    assert.ok(htmlAfter.includes('2/3회'), 'screen updates from 1/3회 to 2/3회');
+
+    // Next scheduled weekday uses the new split repeat B with its updated title and goal.
+    const nextRows = projectRepeats(store.getRepeats(), store.getOccurrences(), MON, MON, FRI);
+    assert.equal(nextRows.length, 1);
+    assert.equal(nextRows[0].repeat.id, repB.id);
+    assert.equal(nextRows[0].title, '스트레칭 수정');
+    assert.deepEqual(nextRows[0].repeat.goal, { target: 5, unit: '회' });
+
+    // 5. Split on a day WITHOUT any record keeps existing behavior: today switches to the new repeat directly.
+    const idC = newRepeatId();
+    await store.commitOps([{
+      kind: 'repeat.put',
+      id: idC,
+      opId: newOpId(),
+      at: now,
+      row: {
+        title: '독서',
+        rule: { freq: 'daily' },
+        start_date: '2026-11-23',
+        ends: { kind: 'none' },
+        goal: { target: 3, unit: '회' },
+      },
+    }]);
+    await store.flush();
+    const repC = store.getRepeats().find(r => r.id === idC)!;
+    const splitUnrecorded = buildRepeatSplitOp(repC, FRI, {
+      ...getDraft(repC),
+      title: '독서 5회',
+      goal: { target: 5, unit: '회' },
+      start_date: FRI,
+      ends: remainingEnd(repC, FRI),
+    }, repC.seq);
+    await store.commitOps([splitUnrecorded]);
+    await store.flush();
+
+    const unrecordedToday = projectRepeats(store.getRepeats(), store.getOccurrences(), FRI, FRI, FRI)
+      .find(r => r.repeat.id === splitUnrecorded.newId);
+    assert.ok(unrecordedToday, 'unrecorded day split immediately projects new repeat');
+    assert.equal(unrecordedToday.title, '독서 5회');
+    const unrecTree = renderElementTree(RepeatRowV4, {
+      store,
+      repeat: unrecordedToday.repeat,
+      day: FRI,
+      occurrence: unrecordedToday.occurrence,
+      today: FRI,
+      projected: unrecordedToday,
+    });
+    assert.equal(findOccRecordProps(unrecTree)?.repeat.id, splitUnrecorded.newId);
+
+    // 6. Safeguard for already-diverged data (both old A and new B have occurrences on today):
+    //    today's row reads AND writes the later-recorded repeat (B).
+    const divA = mkRepeat({
+      id: 'repeat-00000000-0000-4000-8000-000000000101',
+      title: '물 마시기',
+      rule: { freq: 'weekdays' },
+      stopped_on: FRI,
+      ends: { kind: 'until', date: '2026-11-26' },
+      goal: { target: 3, unit: '회' },
+    });
+    const divB = mkRepeat({
+      id: 'repeat-00000000-0000-4000-8000-000000000102',
+      prev_repeat_id: divA.id,
+      title: '물 마시기',
+      rule: { freq: 'weekdays' },
+      start_date: FRI,
+      stopped_on: null,
+      goal: { target: 3, unit: '회' },
+    });
+    const divOccA = mkOcc(divA, { day: FRI, amount: 1, percent: 33, status: 'open', seq: 852, at_ms: Date.parse(FRI + 'T01:57:00Z'), updated_at: FRI + 'T01:57:00Z' });
+    const divOccB = mkOcc(divB, { day: FRI, amount: 2, percent: 66, status: 'open', seq: 860, at_ms: Date.parse(FRI + 'T02:08:00Z'), updated_at: FRI + 'T02:08:00Z' });
+    const divStore = makeStore([divA, divB], [divOccA, divOccB]);
+    const divRows = projectRepeats([divA, divB], [divOccA, divOccB], FRI, FRI, FRI);
+    assert.equal(divRows.length, 1);
+    assert.equal(divRows[0].repeat.id, divB.id);
+    assert.equal(divRows[0].occurrence?.amount, 2);
+
+    const divHtml = renderToStaticMarkup(React.createElement(RepeatRowV4, {
+      store: divStore,
+      repeat: divRows[0].repeat,
+      day: FRI,
+      occurrence: divRows[0].occurrence,
+      today: FRI,
+      projected: divRows[0],
+    }));
+    assert.ok(divHtml.includes('2/3회'), 'already-diverged data shows the later record (2/3회)');
+    const divTree = renderElementTree(RepeatRowV4, {
+      store: divStore,
+      repeat: divRows[0].repeat,
+      day: FRI,
+      occurrence: divRows[0].occurrence,
+      today: FRI,
+      projected: divRows[0],
+    });
+    const divRec = findOccRecordProps(divTree)!;
+    assert.equal(divRec.repeat.id, divB.id, 'write target matches the displayed later record');
+    assert.equal(divRec.occurrence?.seq, 860);
+  } finally {
+    store.close();
+  }
+});

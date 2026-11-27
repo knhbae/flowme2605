@@ -103,3 +103,35 @@ test('a saved occurrence owns its past or current day across multiple splits, in
     assert.deepEqual(projectRepeats([old],[record],day,day,'2026-11-19').map(r=>r.repeat.id),status==='detached'?[]:['r']);
   }
 });
+test('when both old and split repeats already have records on the same day, projection picks the later record consistently',()=>{
+  const day='2026-11-27';
+  const old=series({freq:'weekdays'},'2026-11-01',{id:'r-old',title:'물 마시기',stopped_on:day,ends:{kind:'until',date:'2026-11-26'},goal:{target:3,unit:'회'}});
+  const next=series({freq:'weekdays'},day,{id:'r-new',prev_repeat_id:old.id,title:'물 마시기',stopped_on:null,goal:{target:3,unit:'회'}});
+  const oldOcc=touched(old,day,{status:'open',amount:1,percent:33,seq:852,at_ms:Date.parse('2026-11-27T01:57:00Z'),updated_at:'2026-11-27T01:57:00Z',title_snapshot:'물 마시기'});
+  const newOcc=touched(next,day,{status:'done',amount:5,percent:100,seq:860,at_ms:Date.parse('2026-11-27T02:08:00Z'),updated_at:'2026-11-27T02:08:00Z',title_snapshot:'물 마시기'});
+
+  // Regardless of input order, only the later record (r-new, amount 5, done) is projected.
+  for(const order of [[old,next],[next,old]]){
+    const rows=projectRepeats(order,[oldOcc,newOcc],day,day,day);
+    assert.equal(rows.length,1);
+    assert.equal(rows[0].repeat.id,next.id);
+    assert.equal(rows[0].occurrence?.amount,5);
+    assert.equal(rows[0].status,'done');
+    assert.deepEqual(missedRepeats(order,[oldOcc,newOcc],'2026-11-28'),[]);
+  }
+
+  // If old repeat's record is actually later, old wins instead.
+  const laterOldOcc={...oldOcc,amount:2,percent:66,seq:865,at_ms:Date.parse('2026-11-27T02:15:00Z'),updated_at:'2026-11-27T02:15:00Z'};
+  const oldWins=projectRepeats([old,next],[laterOldOcc,newOcc],day,day,day);
+  assert.equal(oldWins.length,1);
+  assert.equal(oldWins[0].repeat.id,old.id);
+  assert.equal(oldWins[0].occurrence?.amount,2);
+
+  // Multi-hop split A -> B -> C with records on A (earlier) and B (later) and none on C: B wins.
+  const third={...next,id:'r-third',prev_repeat_id:next.id};
+  const bStopped={...next,stopped_on:day,ends:{kind:'until' as const,date:'2026-11-26'}};
+  const multi=projectRepeats([third,old,bStopped],[oldOcc,newOcc],day,day,day);
+  assert.equal(multi.length,1);
+  assert.equal(multi[0].repeat.id,bStopped.id);
+  assert.equal(multi[0].occurrence?.amount,5);
+});
