@@ -22,7 +22,7 @@ function setup(state: () => 'queued' | 'pending' | null) {
     commitOps: async (ops: readonly TuOp[]) => { committed.push([...ops]); },
   } as unknown as TuStore;
   stageDetailOp(store, noteA, undefined, storage);
-  releaseInFlightDetailOp(store, 'op-a', storage);
+  releaseInFlightDetailOp(store, 'op-a');
   return { store, storage, committed };
 }
 
@@ -71,7 +71,28 @@ test('a note still on screen after a failed commit is replayed, not treated as s
     getRecordNotes: () => [{ target: 'task', id: 'task-a', day: '2026-11-29', version: 'op-a', note: '첫 메모' }], localOpState: () => null,
     commitOps: async (ops: readonly TuOp[]) => { committed.push([...ops]); } } as unknown as TuStore;
   stageDetailOp(store, noteA, undefined, storage);
-  releaseInFlightDetailOp(store, 'op-a', storage);
+  releaseInFlightDetailOp(store, 'op-a');
   assert.equal(await drainStagedDetailOps(store, storage, true, true), 1);
   assert.equal(committed.length, 1);
+});
+
+test('closing the sheet while its commit is pending does not let another open tab replay the note', async () => {
+  const storage = memoryStorage();
+  const committed: TuOp[][] = [];
+  const noteA = { kind: 'note.put', target: 'task', id: 'task-a', day: '2026-11-29', at: 1, opId: 'op-a', expected: null, values: { note: '첫 메모' } } as unknown as TuOp;
+  const tabA = { deviceId: 'device-1', owner: 'owner-1', readOnly: false, durable: true, getHeld: () => [], getRepeats: () => [], getTask: () => undefined,
+    getRecordNotes: () => [], localOpState: () => 'pending', commitOps: async () => {} } as unknown as TuStore;
+  stageDetailOp(tabA, noteA, undefined, storage);
+  releaseInFlightDetailOp(tabA, 'op-a'); // the sheet closes while the commit is still running
+  const marked = readStagedDetailOps('device-1', storage, 'owner-1')[0];
+  assert.ok(marked.inflightBy, 'the page mark stays after the sheet closes');
+  // another tab sees this page still open
+  const tabB = { deviceId: 'device-1', owner: 'owner-1', readOnly: false, durable: true, getHeld: () => [], getRepeats: () => [], getTask: () => undefined,
+    getRecordNotes: () => [], localOpState: () => null, commitOps: async (ops: readonly TuOp[]) => { committed.push([...ops]); } } as unknown as TuStore;
+  storage.setItem('flowme:v4:detail-pending:owner-1:device-1', JSON.stringify([{ ...marked, inflightBy: 'page-A' }]));
+  setStagedPageAliveCheck(async id => id === 'page-A');
+  try {
+    assert.equal(await drainStagedDetailOps(tabB, storage, true, true), 0);
+    assert.equal(committed.length, 0);
+  } finally { setStagedPageAliveCheck(); }
 });

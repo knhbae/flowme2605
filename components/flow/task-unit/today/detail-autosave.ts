@@ -326,18 +326,13 @@ export function clearStagedDetailOp(store: TuStore, opId: string, storage?: Deta
   if (next.length !== prev.length) writeStagedDetailOps(store.deviceId, next, storage, store.owner);
 }
 
-/** This tab stops owning the staged op (its commit failed or the page is leaving); any tab may now recover it. */
-export function releaseInFlightDetailOp(store: TuStore, opId: string, storage?: DetailStorage): void {
+/**
+ * This view stops watching the staged op (its sheet closed, its save failed or the page is leaving).
+ * The page mark stays: while this page is open it recovers the op itself (waiting while the commit is still
+ * pending), and other tabs take over only once this page's lock is gone.
+ */
+export function releaseInFlightDetailOp(store: TuStore, opId: string): void {
   inFlightByStore.get(store)?.delete(opId);
-  if (!store.deviceId) return;
-  const prev = readStagedDetailOps(store.deviceId, storage, store.owner);
-  if (!prev.some(item => item.op.opId === opId && item.inflightBy !== undefined)) return;
-  const next = prev.map(item => {
-    if (item.op.opId !== opId) return item;
-    const { inflightBy: _released, ...rest } = item;
-    return rest;
-  });
-  writeStagedDetailOps(store.deviceId, next, storage, store.owner);
 }
 
 function isStagedOpAlreadyApplied(store: TuStore, op: TuOp): boolean {
