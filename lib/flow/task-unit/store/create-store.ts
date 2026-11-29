@@ -376,10 +376,11 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     purgeExpired:()=>commit([{...head('account'),kind:'trash.purge'}]),
     getStatus:()=>status,getSyncNotice:()=>notice,subscribeStatus(fn){listeners.add(fn);return ()=>{listeners.delete(fn);};},
     getHeld:()=>held,
-    hasLocalOp(opId){
-      for(const q of [...snapshot.outbox.values(),...snapshot.held.values(),...pending.values()])
-        if(q.ops.some(op=>op.opId===opId))return true;
-      return false;
+    localOpState(opId){
+      for(const q of [...snapshot.outbox.values(),...snapshot.held.values()])
+        if(q.ops.some(op=>op.opId===opId))return 'queued';
+      for(const p of pending.values())if(p.ops.some(op=>op.opId===opId))return 'pending';
+      return null;
     },
     async retryHeld(cmdId){
       if(!writable())throw new Error('read-only');
@@ -472,6 +473,9 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
       if(!writable())throw new Error('read-only');
       const generation=snapshot.meta.generation;
       const ids:string[]=[];
+      // Mark these ops as in flight so staged-draft recovery waits instead of writing them a second time.
+      const token=Symbol();
+      pending.set(token,{ops:commands.flat()});
       await write('local',s=>{
         if(s.meta.generation!==generation || s.meta.state!=='moved')throw new Error('epoch-mismatch');
         for(const ops of commands){
@@ -481,7 +485,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
           s.outbox.set(q.key,{...q,trackReceipt:true});
           ids.push(q.cmdId);
         }
-      });
+      },token);
       syncAfterInput();
       return ids;
     },
