@@ -375,7 +375,13 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     restoreDayMemo:id=>commit([{...head(id),kind:'memo.restore'}]),
     purgeExpired:()=>commit([{...head('account'),kind:'trash.purge'}]),
     getStatus:()=>status,getSyncNotice:()=>notice,subscribeStatus(fn){listeners.add(fn);return ()=>{listeners.delete(fn);};},
-    getHeld:()=>held,async retryHeld(cmdId){
+    getHeld:()=>held,
+    hasLocalOp(opId){
+      for(const q of [...snapshot.outbox.values(),...snapshot.held.values(),...pending.values()])
+        if(q.ops.some(op=>op.opId===opId))return true;
+      return false;
+    },
+    async retryHeld(cmdId){
       if(!writable())throw new Error('read-only');
       await write('local',s=>{
         const old=s.held.get(cmdId);if(!old || old.source)return;

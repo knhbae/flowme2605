@@ -64,6 +64,8 @@ export interface TuStore {
   getSyncNotice(): TuSyncNotice|null;
   /** Commands and original values for the save-status sheet. subscribeStatus covers these changes. */
   getHeld(): readonly TuHeldCommand[];
+  /** True when this op id is already in the local queue, held list or an in-progress commit. */
+  hasLocalOp?(opId: string): boolean;
   retryHeld(cmdId: string): Promise<void>;
   getSavedNote(target:'task'|'repeat',id:string,day:string):{expected:string|null;text:string};
   resolveHeldNote(cmdId:string,edit:{expected:string|null;text:string;confirmed?:boolean}):Promise<void>;

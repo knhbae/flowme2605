@@ -396,7 +396,7 @@ test('14. r4 P1-1 (SQL-mirror decide + memory backend): plain completion undo re
 
 
 test('the registry validates independent note writes and Unicode length in both target families', () => {
-  assert.equal(PROGRESS_NOTES_WRITE,false);
+  assert.equal(PROGRESS_NOTES_WRITE,true);
   const backend=setupBackend();
   for(const target of ['task','repeat'] as const) {
     const parent=target==='task'?createGoalTask(backend,'일',null):createGoalRepeat(backend,'회차',null);

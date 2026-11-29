@@ -296,6 +296,8 @@ export function releaseInFlightDetailOp(store: TuStore, opId: string): void {
 }
 
 function isStagedOpAlreadyApplied(store: TuStore, op: TuOp): boolean {
+  // A staged op whose id is already queued must not be committed again: a batch with the same opId twice is rejected as invalid.
+  if (store.hasLocalOp?.(op.opId)) return true;
   if (typeof store.getHeld === 'function') {
     for (const h of store.getHeld()) {
       if (!h.previousEpoch && h.ops.some(o => o.opId === op.opId)) return true;

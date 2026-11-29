@@ -107,7 +107,7 @@ function makeMockStore(params: {
 }
 
 test('1. RecordSheet: one-line note input hidden when PROGRESS_NOTES_WRITE is false, shown for ALL record kinds when true', () => {
-  assert.equal(PROGRESS_NOTES_WRITE, false);
+  assert.equal(PROGRESS_NOTES_WRITE, true);
   const views: [string, RecordView][] = [
     ['progress %', { mode: 'pct', goal: null, amount: 40, period: 'task', done: false }],
     ['time goal', { mode: 'goal', goal: { target: 60, unit: '분' }, amount: 20, period: 'task', done: false }],
@@ -117,7 +117,7 @@ test('1. RecordSheet: one-line note input hidden when PROGRESS_NOTES_WRITE is fa
 
   for (const [label, view] of views) {
     const htmlOff = renderToStaticMarkup(React.createElement(RecordSheet, {
-      view, title: label, onSave: () => {}, onClose: () => {},
+      view, title: label, onSave: () => {}, onClose: () => {}, writeNotes: false,
     }));
     assert.doesNotMatch(htmlOff, /data-record-note-field/, `${label}: gate OFF hides note field`);
     assert.doesNotMatch(htmlOff, /오늘 한 것/, `${label}: gate OFF hides label`);
