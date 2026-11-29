@@ -217,7 +217,41 @@ export type DetailStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 export type StagedDetailOp = {
   op: TuOp;
   watch?: WatchedPromote;
+  /** Page that is still committing it; other open pages leave it alone until that page releases it or goes away. */
+  inflightBy?: string;
 };
+
+// Each page holds a Web Lock named after itself for its whole life, so another tab can tell
+// "that page is still open and committing" from "that page was reloaded or killed".
+const PAGE_ID = Math.random().toString(36).slice(2) + Date.now().toString(36);
+const PAGE_LOCK_PREFIX = 'flowme-detail-page:';
+let pageLockHeld = false;
+function holdPageLock(): void {
+  if (pageLockHeld) return;
+  pageLockHeld = true;
+  try {
+    const locks = (globalThis.navigator as Navigator | undefined)?.locks;
+    void locks?.request(PAGE_LOCK_PREFIX + PAGE_ID, () => new Promise<void>(() => {})).catch(() => {});
+  } catch {
+    // No Web Locks: other tabs will treat this page as gone and may recover its drafts.
+  }
+}
+async function defaultPageAlive(pageId: string): Promise<boolean> {
+  try {
+    const locks = (globalThis.navigator as Navigator | undefined)?.locks;
+    if (!locks?.query) return false;
+    const state = await locks.query();
+    return (state.held ?? []).some(lock => lock.name === PAGE_LOCK_PREFIX + pageId);
+  } catch {
+    return false;
+  }
+}
+let pageAlive: (pageId: string) => Promise<boolean> = defaultPageAlive;
+/** Test hook: decide whether another page is still open. */
+export function setStagedPageAliveCheck(check?: (pageId: string) => Promise<boolean>): void {
+  pageAlive = check ?? defaultPageAlive;
+}
+export const STAGED_PAGE_ID = PAGE_ID;
 
 const inFlightByStore = new WeakMap<TuStore, Set<string>>();
 const drainingByStore = new WeakMap<TuStore, Promise<number>>();
@@ -277,7 +311,8 @@ export function stageDetailOp(
   }
   inFlight.add(op.opId);
   const list = readStagedDetailOps(store.deviceId, storage, store.owner).filter(item => item.op.opId !== op.opId);
-  list.push(watch ? { op, watch } : { op });
+  holdPageLock();
+  list.push(watch ? { op, watch, inflightBy: PAGE_ID } : { op, inflightBy: PAGE_ID });
   writeStagedDetailOps(store.deviceId, list, storage, store.owner);
 }
 
@@ -291,8 +326,18 @@ export function clearStagedDetailOp(store: TuStore, opId: string, storage?: Deta
   if (next.length !== prev.length) writeStagedDetailOps(store.deviceId, next, storage, store.owner);
 }
 
-export function releaseInFlightDetailOp(store: TuStore, opId: string): void {
+/** This tab stops owning the staged op (its commit failed or the page is leaving); any tab may now recover it. */
+export function releaseInFlightDetailOp(store: TuStore, opId: string, storage?: DetailStorage): void {
   inFlightByStore.get(store)?.delete(opId);
+  if (!store.deviceId) return;
+  const prev = readStagedDetailOps(store.deviceId, storage, store.owner);
+  if (!prev.some(item => item.op.opId === opId && item.inflightBy !== undefined)) return;
+  const next = prev.map(item => {
+    if (item.op.opId !== opId) return item;
+    const { inflightBy: _released, ...rest } = item;
+    return rest;
+  });
+  writeStagedDetailOps(store.deviceId, next, storage, store.owner);
 }
 
 function isStagedOpAlreadyApplied(store: TuStore, op: TuOp): boolean {
@@ -314,9 +359,8 @@ function isStagedOpAlreadyApplied(store: TuStore, op: TuOp): boolean {
       return JSON.stringify(row.own_values ?? null) === JSON.stringify(op.value.own_values ?? null);
     }
   }
-  if (op.kind === 'note.put' || op.kind === 'note.delete') {
-    return store.getRecordNotes().some(row => row.version === op.opId);
-  }
+  // Notes are not judged by the screen version: after a failed local commit the screen can still show the unsaved note.
+  // Replaying a note whose op id the server already applied is safe (the server dedupes by op id).
   return false;
 }
 
@@ -341,6 +385,9 @@ export function drainStagedDetailOps(
       if (inFlight?.has(op.opId)) continue;
       // Its local commit is still running: keep the staged copy (that commit may fail) and do not write it twice.
       if (store.localOpState?.(op.opId) === 'pending') continue;
+      // Another open tab is still committing it (localStorage is shared, pending state is not).
+      if (entry.inflightBy && entry.inflightBy !== PAGE_ID && store.localOpState?.(op.opId) !== 'queued' &&
+          await pageAlive(entry.inflightBy)) continue;
       if ((!writeNotes || store.durable === false) && op.kind.startsWith('note.')) continue;
       const afterExtras = gateRepeatOpForSend(op, writeExtras);
       const gatedOp = afterExtras

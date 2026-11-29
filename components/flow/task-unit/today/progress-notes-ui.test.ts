@@ -253,7 +253,7 @@ test('staging adopts the account device’s old key without exposing another acc
   storage.setItem(prefix+'another:device-B','다른 계정');
   stageDetailOp(store,edit,undefined,storage);
   assert.equal(storage.getItem(prefix+store.deviceId),null);
-  assert.deepEqual(JSON.parse(storage.getItem(prefix+store.owner+':'+store.deviceId)!),[{op},{op:edit}]);
+  assert.deepEqual(JSON.parse(storage.getItem(prefix+store.owner+':'+store.deviceId)!).map((e:{op:TuOp})=>({op:e.op})),[{op},{op:edit}]);
   assert.equal(storage.getItem(prefix+'another:device-B'),'다른 계정');
 });
 
