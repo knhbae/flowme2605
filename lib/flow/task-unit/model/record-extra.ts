@@ -19,7 +19,7 @@ export const RECORD_KEYS: Record<'note', RecordFieldSpec> & Record<string, Recor
 };
 
 // Enable after the independent note migration is installed.
-export const PROGRESS_NOTES_WRITE: boolean = false;
+export const PROGRESS_NOTES_WRITE: boolean = true;
 
 export type TuRecordValues = Record<string, string>;
 
