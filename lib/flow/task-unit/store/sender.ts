@@ -4,7 +4,8 @@ import type { TuFolder,TuRows } from '../model/types';
 import { isTuApplyResult, isTuLookupResult, isTuOpenResult, isTuPullResult, type TuRequest } from '../model/wire';
 import type { Held,Queued,Snapshot, WriteKind } from './idb';
 import { freshRetryOps } from './held-retry';
-import { canReplayBatch, completeReceipt, enqueue, heldDraft, holdRejected, keepPending, nextBatch, resumeUnconfirmedBatch, resolveQueuedRepeatBases, supersedeHeld } from './outbox';
+import { newCmdId } from '../model/ids';
+import { canReplayBatch, completeReceipt, heldDraft, holdRejected, keepPending, nextBatch, resumeUnconfirmedBatch, resolveQueuedRepeatBases, supersedeHeld } from './outbox';
 import {noteDraft,organizeHeldNotes} from './held-notes';
 import { rebuild } from './memory-store';
 import {acceptOpen,isSendStop,resetGeneration} from './sync-state';
@@ -29,10 +30,10 @@ function acknowledge(s:Snapshot,batch:TuBatch,results:TuOpResult[],now:number,fo
     const preserve=q.trackReceipt || q.ops.some(op=>op.kind.startsWith('note.'));
     const failed=answers.find(r=>r.result==='rejected' || preserve && (r.result==='kept-other'||r.result==='conflict'));
     // 다시 시도's originals were rejected, so they were never applied: now the fresh retry goes (held-retry.ts).
+    // It keeps its place in the queue (same key): what was queued after it still goes after it (Codex 11/30 r2).
     if(q.originalRetry && failed?.result==='rejected'){
-      s.outbox.delete(q.key);
-      const next=enqueue(s,freshRetryOps(s,q.ops,now),now,false);
-      if(q.trackReceipt)s.outbox.set(next.key,{...next,trackReceipt:true,undoContext:q.undoContext});
+      const {originalRetry:_retry,batchId:_batch,...rest}=q;
+      s.outbox.set(q.key,{...rest,cmdId:newCmdId(),ops:freshRetryOps(s,q.ops,now)});
       continue;
     }
     if(q.trackReceipt){

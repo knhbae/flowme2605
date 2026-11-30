@@ -105,3 +105,48 @@ test('control: never applied (the older tab\'s rewrite was refused as shape): �
   assert.equal(store.getHeld().length, 0);
   store.close();
 });
+
+test('a fresh retry keeps its queue place: a date change queued while the originals were in flight still lands last (12/2)', async () => {
+  const backend = new TuMemoryBackend([OWNER], () => CLOCK);
+  const storage = new Map<string, string>();
+  const invalid = (b: TuBatch): TuBatch => ({ ...b, commands: b.commands.map(c => ({ ...c, ops: c.ops.map(op => op.kind === 'task.ongoing'
+    ? { opId: op.opId, kind: 'invalid', id: 'invalid', digest: 'x' } as never : op) })) });
+  let phase: 'old-build' | 'in-flight' | 'plain' = 'old-build', originalId = '';
+  let onFlight: (() => Promise<void>) | null = null;
+  const store = await createTuStore({ owner: OWNER, database: memoryDatabase({ durable: true }), autoSync: false, tabs: {}, now: () => CLOCK,
+    open: { exists: true, state: 'moved', epoch: 1, seq: 0, purgeFloor: 0, settings: {}, schemaVersion: 1 }, ongoingWrite: true,
+    storage: { getItem: k => storage.get(k) ?? null, setItem: (k, v) => { storage.set(k, v); }, removeItem: k => { storage.delete(k); } },
+    transport: async req => {
+      if (req.kind === 'apply' && req.batch.commands.some(c => isOngoing(c.ops))) {
+        // An older tab sent it first, rewritten: the server keeps a shape rejection under the original opId.
+        if (phase === 'old-build') { phase = 'plain'; return backend.handle(OWNER, { kind: 'apply', batch: invalid(req.batch) }); }
+        if (phase === 'in-flight' && req.batch.commands.some(c => c.ops.some(op => op.opId === originalId))) {
+          phase = 'plain';
+          const answer = backend.handle(OWNER, req);
+          await onFlight?.();
+          return answer;
+        }
+      }
+      return backend.handle(OWNER, req);
+    }, wait: async () => {} });
+  const row = (id: string) => backend.inspectBackup(OWNER).rows.tasks.find(t => t.id === id)!;
+  const id = newTaskId();
+  await store.putTask(id, { title: '긴 보고서', do_unit: 'day', do_date: TODAY, sort_key: 'M' });
+  await store.flush();
+  await store.commitOps([start(id, row(id).seq)]);
+  await store.flush();
+  const held = store.getHeld();
+  assert.equal(held[0].reason, 'shape');
+  originalId = held[0].ops[0].opId;
+  // While the originals are in flight, the user puts the task on 12/2.
+  onFlight = () => store.commitOps([{ kind: 'task.move', id, base: row(id).seq, today: TODAY, to: { do_unit: 'day', do_date: '2026-12-02', do_time: null },
+    sort_key: 'M', opId: newOpId(), at: CLOCK }]);
+  phase = 'in-flight';
+  await store.retryHeld(held[0].cmdId);
+  await store.flush();
+  await store.flush();
+  const final = row(id);
+  assert.deepEqual([final.do_unit, final.do_date, readOngoing(final.ext)], ['day', '2026-12-02', null]);
+  assert.equal(store.getHeld().length, 0);
+  store.close();
+});
