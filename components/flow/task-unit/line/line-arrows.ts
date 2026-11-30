@@ -95,7 +95,27 @@ export function arrowKey(e: Key, move: (el: HTMLTextAreaElement, up: boolean) =>
   if (e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || (e.target && composing.has(e.target))) return false;
   const el = e.target as HTMLTextAreaElement | null;
   if (!el || el.tagName !== 'TEXTAREA' || el.readOnly || !el.matches(FIELDS) || !el.closest('[data-tu-preview]')) return false;
+  if (behindOverlay(el)) return false;
   return move(el, up);
+}
+
+/** What covers the screen and holds the keys: dialogs, the write popup, the record sheet, the phone's 자세히 page. */
+const OVERLAYS = '[role="dialog"], [data-wa-pop], [data-record-scrim], [data-v4-detail-page]';
+/**
+ * Keyboard audit P2 (11/27): ↑↓ never move a line that sits behind an open window. True when `el` is hidden
+ * (aria-hidden / inert) or another layer is open and `el` is not inside it. The 자세히 in the wide screens' right
+ * column ([data-v4-side]) leaves the list live.
+ */
+export function behindOverlay(el: Element, doc: Pick<Document, 'querySelectorAll'> | null = typeof document === 'undefined' ? null : document): boolean {
+  if (typeof el.closest !== 'function') return false;
+  if (el.closest('[aria-hidden="true"], [inert]')) return true;
+  if (!doc) return false;
+  for (const layer of doc.querySelectorAll(OVERLAYS)) {
+    if (layer === el || layer.contains(el)) continue;
+    if (layer.matches('[data-v4-detail-page]') && layer.closest('[data-v4-side]')) continue;
+    return true;
+  }
+  return false;
 }
 export const compositionStart = (e: Pick<Event, 'target'>) => { if (e.target) composing.add(e.target); };
 export const compositionEnd = (e: Pick<Event, 'target'>) => { if (e.target) composing.delete(e.target); };

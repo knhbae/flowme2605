@@ -776,3 +776,35 @@ test('반복 시간 목표 블록: 길이 손잡이가 없으니 안내에서 "�
   assert.ok(plainHtml.includes('data-v4-resize-handle="rep|rp|2026-11-25"'));
   assert.ok(plainHtml.includes('data-v4-repeat-tip="">' + REPEAT_DRAG_TIP + '<'));
 });
+
+test('keyboard audit P2: time grid — Enter on an all-day chip goes to its line, ↑↓ walk the blocks, a keyboard-opened menu takes focus and Esc returns it; the record sheet keeps Tab inside', () => {
+  const tasks = [mkTask('a1', '장보기', { do_time: null })];
+  const shown: string[] = [];
+  const store = makeStore(tasks);
+  const render = statefulPanel({
+    store, tasks, repeats: [], occurrences: [], paused: new Set<string>(), today: TODAY,
+    monthCalendar: React.createElement('div', null), nowMinutes: 600, initialPref: { view: 'day', folded: false },
+    onShowDay: (d: string) => { shown.push(d); },
+  });
+  const tree = render();
+  const chip = findEls(tree, el => el.type === 'button' && el.props['data-v4-allday-chip'] === 'a1')[0];
+  let prevented = false;
+  (chip.props.onKeyDown as (e: unknown) => void)({ key: 'Enter', keyCode: 13, isComposing: false, nativeEvent: { isComposing: false }, preventDefault: () => { prevented = true; } });
+  assert.ok(prevented);
+  assert.deepEqual(shown, [TODAY], 'Enter on an all-day chip shows its day in the list (원래 줄로 가기)');
+
+  const src = fs.readFileSync(path.join(__dirname, 'PcTimePanel.tsx'), 'utf8');
+  assert.ok(src.includes('keyOpenRef.current = true;') && src.includes("[data-v4-duration-pop] button:not(:disabled), [data-v4-repeat-pop] button:not(:disabled)"),
+    'a menu opened from the keyboard focuses its first action');
+  assert.ok(src.includes("document.activeElement.closest<HTMLElement>('[data-v4-duration-pop], [data-v4-repeat-pop], [data-v4-done-pop]')"), 'Esc gives focus back to the block');
+  assert.ok((src.match(/else blockArrow\(e\);/g) ?? []).length === 2, '↑↓ move between task and repeat blocks');
+
+  const recSrc = fs.readFileSync(path.join(__dirname, 'record', 'RecordSlots.tsx'), 'utf8');
+  assert.ok(recSrc.includes("if (e.key !== 'Tab' || e.altKey || e.ctrlKey || e.metaKey) return;"), 'the record sheet wraps Tab');
+  assert.ok(recSrc.includes('back.focus({ preventScroll: true });'), 'closing the record sheet gives focus back to its opener');
+  const { focusablesIn } = req('./record/RecordSlots') as typeof import('./record/RecordSlots');
+  const mk = (disabled: boolean, tabIndex = 0) => ({ disabled, tabIndex, getClientRects: () => [1] });
+  const items = [mk(false), mk(true), mk(false, -1), mk(false)];
+  const root = { querySelectorAll: () => items } as unknown as Element;
+  assert.equal(focusablesIn(root).length, 2, 'disabled and tabIndex -1 controls are skipped');
+});

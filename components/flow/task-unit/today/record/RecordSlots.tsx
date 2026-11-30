@@ -155,12 +155,35 @@ const plusNotice = (view: RecordView) => {
   return after.notice ?? '+1' + (view.goal?.unit ?? '') + ' · ' + amountText({ ...view, amount: after.amount });
 };
 
+/** The controls Tab can land on inside `root`, in order. */
+export function focusablesIn(root: Element): HTMLElement[] {
+  return [...root.querySelectorAll<HTMLElement>('button, input, textarea, select, a[href], [tabindex]:not([tabindex="-1"])')]
+    .filter(el => !(el as HTMLButtonElement).disabled && el.tabIndex >= 0 && el.getClientRects().length > 0);
+}
+
 /**
  * The sheet over the screen (bottom sheet on a phone, centered on wide screens). It is placed in <body> inside the
  * today-v4 root class, so it takes the screen's colours and dark mode (Codex int-g P2: it was white in dark mode).
  */
 function Overlay({ close, children }: { close: () => void; children: ReactNode }) {
   const composingRef = useRef(false);
+  const panelRef = useRef<HTMLDivElement>(null);
+  // Keyboard audit P2 (11/27): the sheet takes focus when it opens, Tab stays inside it, and closing gives focus back to
+  // what opened it (the 기록 바꾸기 button, the ring, the line).
+  const [opener] = useState<Element | null>(() => (typeof document === 'undefined' ? null : document.activeElement));
+  useEffect(() => {
+    const panel = panelRef.current;
+    if (panel && typeof panel.querySelector === 'function' && !panel.contains(document.activeElement)) {
+      const first = panel.querySelector<HTMLElement>('input:not(:disabled), textarea:not(:disabled)') ?? focusablesIn(panel)[0];
+      first?.focus({ preventScroll: true });
+    }
+    return () => {
+      const back = opener as HTMLElement | null;
+      if (back && typeof back.focus === 'function' && back.isConnected && (!document.activeElement || document.activeElement === document.body)) {
+        back.focus({ preventScroll: true });
+      }
+    };
+  }, [opener]);
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.defaultPrevented) return;
@@ -173,7 +196,15 @@ function Overlay({ close, children }: { close: () => void; children: ReactNode }
   }, [close]);
   if (typeof document === 'undefined') return null;
   return createPortal(<div className={v4.root}><div className={s.scrim} data-record-scrim="" onClick={close}>
-    <div className={s.panel}
+    <div className={s.panel} ref={panelRef}
+      onKeyDown={e => {
+        if (e.key !== 'Tab' || e.altKey || e.ctrlKey || e.metaKey) return;
+        const list = focusablesIn(e.currentTarget);
+        if (!list.length) return;
+        const i = list.indexOf(document.activeElement as HTMLElement);
+        if (e.shiftKey && i <= 0) { e.preventDefault(); list[list.length - 1].focus(); }
+        else if (!e.shiftKey && i === list.length - 1) { e.preventDefault(); list[0].focus(); }
+      }}
       onCompositionStart={() => { composingRef.current = true; }}
       onCompositionEnd={() => { composingRef.current = false; }}
       onClick={e => e.stopPropagation()}>{children}</div></div></div>, document.body);

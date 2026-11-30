@@ -65,3 +65,44 @@ test('landing: the nearest spot across on the row next to where the caret came f
   assert.equal(landing(two, -30, false), 0);
   assert.equal(landing(toSpots([box(0, 0)]), 80, true), 0, 'an empty line (the write line) takes the caret at its start');
 });
+
+test('keyboard audit P2: ↑↓ never move a line behind an open window (dialog, write popup, record sheet, phone 자세히)', async () => {
+  const { behindOverlay } = await import('./line-arrows');
+  type Fake = { name: string; parent: Fake | null; attrs: Record<string, string> };
+  const node = (name: string, parent: Fake | null, attrs: Record<string, string> = {}): Fake => ({ name, parent, attrs });
+  const matches = (el: Fake, sel: string) => sel.split(',').some(part => {
+    const m = /\[([\w-]+)(?:="([^"]*)")?\]/.exec(part.trim());
+    return !!m && m[1] in el.attrs && (m[2] === undefined || el.attrs[m[1]] === m[2]);
+  });
+  const wrap = (el: Fake): Element => ({
+    closest: (sel: string) => { for (let n: Fake | null = el; n; n = n.parent) if (matches(n, sel)) return wrap(n); return null; },
+    matches: (sel: string) => matches(el, sel),
+    contains: (other: Element) => { for (let n: Fake | null = (other as unknown as { _f: Fake })._f; n; n = n.parent) if (n === el) return true; return false; },
+    _f: el,
+  }) as unknown as Element;
+  const app = node('app', null);
+  const list = node('list', app, { 'data-tu-scroll': 'days' });
+  const line = node('line', list);
+  const side = node('side', app, { 'data-v4-side': 'detail' });
+  const pcDetail = node('pc-detail', side, { 'data-v4-detail-page': '' });
+  const phoneDetail = node('phone-detail', app, { 'data-v4-detail-page': '' });
+  const detailMemo = node('memo', phoneDetail);
+  const sheet = node('sheet', null, { 'data-record-scrim': '' });
+  const hidden = node('hidden', app, { 'aria-hidden': 'true' });
+  const hiddenLine = node('hidden-line', hidden);
+  const docOf = (...layers: Fake[]) => ({ querySelectorAll: () => layers.map(wrap) }) as unknown as Pick<Document, 'querySelectorAll'>;
+
+  assert.equal(behindOverlay(wrap(line), docOf()), false, 'nothing open: the list moves');
+  assert.equal(behindOverlay(wrap(line), docOf(pcDetail)), false, 'the PC right-column 자세히 leaves the list live');
+  assert.equal(behindOverlay(wrap(line), docOf(phoneDetail)), true, "the phone's 자세히 covers the list");
+  assert.equal(behindOverlay(wrap(detailMemo), docOf(phoneDetail)), false, 'lines inside 자세히 still move');
+  assert.equal(behindOverlay(wrap(line), docOf(sheet)), true, 'a record sheet holds the keys');
+  assert.equal(behindOverlay(wrap(hiddenLine), docOf()), true, 'aria-hidden lines never move');
+
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const arrowsSrc = fs.readFileSync(path.join(__dirname, 'line-arrows.ts'), 'utf8');
+  assert.ok(arrowsSrc.includes('if (behindOverlay(el)) return false;'), 'the document ↑↓ handler checks it');
+  const daysSrc = fs.readFileSync(path.join(__dirname, '../today/V4Days.tsx'), 'utf8');
+  assert.ok(daysSrc.includes('if (behindOverlay(rawTarget)) return;'), "the today list's own stops check it too");
+});

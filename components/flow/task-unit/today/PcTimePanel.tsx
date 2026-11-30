@@ -305,6 +305,8 @@ export function PcTimePanel({
   });
 
   const panelRef = useRef<HTMLDivElement>(null);
+  // Keyboard audit P2 (11/27): a menu opened from the keyboard takes focus; Esc gives it back to the block.
+  const keyOpenRef = useRef(false);
   const scrollerRef = useRef<HTMLDivElement>(null);
   const canvasRef = useRef<HTMLDivElement>(null);
   const customComposingRef = useRef(false);
@@ -363,6 +365,13 @@ export function PcTimePanel({
       const dialogOpen = modalOpen || !!document.querySelector('[role="dialog"]:not([data-v4-duration-pop]):not([data-v4-done-pop]):not([data-v4-repeat-pop])');
       if (e.key === 'Escape') {
         if (e.defaultPrevented || isImeComposing(e, customComposingRef.current)) return;
+        const menu = document.activeElement instanceof Element
+          ? document.activeElement.closest<HTMLElement>('[data-v4-duration-pop], [data-v4-repeat-pop], [data-v4-done-pop]') : null;
+        const menuKey = menu ? menu.dataset.v4DurationPop ?? menu.dataset.v4RepeatPop ?? menu.dataset.v4DonePop : undefined;
+        if (menuKey) {
+          panelRef.current?.querySelector<HTMLElement>('[data-v4-time-block="' + CSS.escape(menuKey) + '"], [data-v4-repeat-block="' + CSS.escape(menuKey) + '"]')
+            ?.focus({ preventScroll: true });
+        }
         setPopover(null);
         setDonePopover(null);
         setRepeatTip(null);
@@ -400,6 +409,27 @@ export function PcTimePanel({
     document.addEventListener('pointerdown', down, true);
     return () => document.removeEventListener('pointerdown', down, true);
   }, [popover, donePopover, repeatTip]);
+
+  useEffect(() => {
+    if (!keyOpenRef.current) return;
+    if (!popover && !donePopover && !repeatTip) return;
+    keyOpenRef.current = false;
+    panelRef.current?.querySelector<HTMLElement>('[data-v4-duration-pop] button:not(:disabled), [data-v4-repeat-pop] button:not(:disabled), [data-v4-done-pop] button:not(:disabled)')
+      ?.focus({ preventScroll: true });
+  }, [popover?.taskId, repeatTip?.key, donePopover?.key]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  /** ↑↓ on a block: the block above or below in the same day column (keyboard audit P2: the grid had no arrow moves). */
+  const blockArrow = (e: { key: string; altKey: boolean; ctrlKey: boolean; metaKey: boolean; shiftKey: boolean; currentTarget: HTMLElement; preventDefault: () => void }) => {
+    if ((e.key !== 'ArrowUp' && e.key !== 'ArrowDown') || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return false;
+    const col = e.currentTarget.closest('[data-v4-grid-day]');
+    if (!col) return false;
+    const blocks = [...col.querySelectorAll<HTMLElement>('[data-v4-time-block], [data-v4-repeat-block]')]
+      .sort((a, b) => a.offsetTop - b.offsetTop || a.offsetLeft - b.offsetLeft);
+    const next = blocks[blocks.indexOf(e.currentTarget) + (e.key === 'ArrowUp' ? -1 : 1)];
+    e.preventDefault();
+    next?.focus();
+    return true;
+  };
 
   const gridView = pref.view === 'month' ? null : pref.view;
   const days = useMemo(() => (gridView ? gridDays(gridView, anchor) : []), [gridView, anchor]);
@@ -1056,6 +1086,11 @@ export function PcTimePanel({
                     data-v4-allday-chip={entry.id}
                     data-v4-allday-repeat=""
                     aria-label={`${entry.title} 반복 할 일 · 끌어서 이번 회차 시간 정하기`}
+                    onKeyDown={e => {
+                      if (e.key !== 'Enter' || isImeComposing(e)) return;
+                      e.preventDefault();
+                      goToLine({ kind: 'repeat', repeatId: entry.repeat.id, day: entry.day });
+                    }}
                     onPointerDown={e => {
                       if (e.button !== 0 || store.readOnly) return;
                       startPointerDrag({
@@ -1072,6 +1107,11 @@ export function PcTimePanel({
                   <button key={entry.id} type="button"
                     className={s.adChip + (entry.task.status === 'done' ? ' ' + s.adChipDone : '')}
                     data-v4-allday-chip={entry.id}
+                    onKeyDown={e => {
+                      if (e.key !== 'Enter' || isImeComposing(e) || !entry.task.do_date) return;
+                      e.preventDefault();
+                      goToLine({ kind: 'task', id: entry.task.id, day: entry.task.do_date });
+                    }}
                     onPointerDown={e => {
                       if (e.button !== 0 || store.readOnly || isImportedFlowTask(entry.task)) return;
                       startPointerDrag({
@@ -1205,6 +1245,11 @@ export function PcTimePanel({
                             data-v4-done-block={item.done ? 'true' : undefined}
                             data-v4-done-part={item.done && item.partial ? 'true' : undefined}
                             aria-label={`${item.title} 반복 할 일${item.done ? ' (끝냄)' : ''}`}
+                            onKeyDown={e => {
+                              if (isImeComposing(e)) return;
+                              if (e.key === 'Enter' || e.key === ' ') keyOpenRef.current = true;
+                              else blockArrow(e);
+                            }}
                             onPointerDown={e => {
                               if (e.button !== 0 || item.done || store.readOnly) return;
                               const rect = e.currentTarget.getBoundingClientRect();
@@ -1341,10 +1386,12 @@ export function PcTimePanel({
                           data-v4-done-block={item.done ? 'true' : undefined}
                           data-v4-done-part={item.done && item.partial ? 'true' : undefined}
                           onKeyDown={e => {
-                            if (!isImeComposing(e) && (e.key === 'Enter' || e.key === ' ')) {
+                            if (isImeComposing(e)) return;
+                            if (e.key === 'Enter' || e.key === ' ') {
                               e.preventDefault();
+                              keyOpenRef.current = true;
                               if (item.done) openDonePopover(); else openOnTap();
-                            }
+                            } else blockArrow(e);
                           }}
                           onPointerDown={e => {
                             if (e.button !== 0) return;

@@ -15,7 +15,7 @@ import {
   bucketEmptyNavHint, decideNavKey, emptyDayNavHint, FOLDED_ROW_HINT, isNavComposing, isNavHeadFocus, nextStopIndex, periodNavHint,
   sectionJumpIndex, TODAY_SPACER_HINT, type NavStop, type NavStopKind,
 } from '../../../../lib/flow/task-unit/compute/keyboard-nav';
-import { landing, onEdge, spotsOf } from '../line/line-arrows';
+import { behindOverlay, landing, onEdge, spotsOf } from '../line/line-arrows';
 import { repeatOnDList, tomorrowBar } from '../../../../lib/flow/task-unit/compute/today-d4';
 import d4 from './TodayD4.module.css';
 import type { TuOccurrence, TuRepeat } from '../../../../lib/flow/task-unit/model/stage3';
@@ -756,6 +756,8 @@ export function V4Days({
       if (document.querySelector('[role="dialog"], [data-wa-pop]')) return;
       const rawTarget = e.target instanceof HTMLElement ? e.target : null;
       if (!rawTarget || !view.contains(rawTarget)) return;
+      // Keyboard audit P2: a list left behind the phone's 자세히 page or a record sheet does not move.
+      if (behindOverlay(rawTarget)) return;
       const currentEl = rawTarget.matches(STOP_SELECTOR) ? rawTarget : rawTarget.closest<HTMLElement>(STOP_SELECTOR);
       if (!currentEl || !view.contains(currentEl)) return;
 
