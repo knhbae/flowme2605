@@ -9,12 +9,12 @@ import { isImeComposing, type ImeEventLike } from './line-input';
 
 /**
  * Write switch for the feel chips (like PROGRESS_NOTES_WRITE / ONGOING_WRITE):
- * - false (this build): the bar shows after a check and saves the one-line note on the existing notes v2 row; the chips
+ * - false: the bar shows after a check and saves the one-line note on the existing notes v2 row; the chips
  *   수월 · 적당 · 힘듦 are not shown, and nothing writes fields.feel (the server would refuse the key).
- * - true: after 20261201090000_flowme_tu_finish_feel_v1 is applied (DB change, needs approval), a chip writes fields.feel on
+ * - true (this build; the user approved 안 1 on 11/30): with 20261201090000_flowme_tu_finish_feel_v1 applied, a chip writes fields.feel on
  *   that same tu_record_notes_v1 row with the same note command.
  */
-export const FINISH_FEEL_WRITE: boolean = false;
+export const FINISH_FEEL_WRITE: boolean = true;
 
 export type FinishFeel = 'easy' | 'ok' | 'hard';
 export const FINISH_FEELS: readonly FinishFeel[] = ['easy', 'ok', 'hard'];

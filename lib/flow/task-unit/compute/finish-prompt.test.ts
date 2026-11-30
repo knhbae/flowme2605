@@ -40,8 +40,8 @@ function run(times: readonly (number | [number, Partial<FinishCheck>])[], memory
   });
 }
 
-test('switch: the feel is off in this build; the note write stays on', () => {
-  assert.equal(FINISH_FEEL_WRITE, false);
+test('switch: the feel is on in this build (안 1 approved); the note write stays on', () => {
+  assert.equal(FINISH_FEEL_WRITE, true);
 });
 
 test('show / no show: one check of a task shows; a repeat or 하위 할 일 (quiet), the setting off, or nothing to save with does not', () => {
@@ -111,7 +111,7 @@ test('IME guard: Enter saves only after composing ends; ←/→ wrap between the
 
 test('note command: the existing note.put on that day, carrying the other field; switch off ignores the feel', () => {
   const id = newTaskId();
-  assert.equal(finishNoteOp([], id, DAY, { feel: 'hard' }), null, 'switch off: a feel writes nothing');
+  assert.equal(finishNoteOp([], id, DAY, { feel: 'hard' }, { feelWrite: false }), null, 'switch off: a feel writes nothing');
   const first = finishNoteOp([], id, DAY, { note: '  영수증\n정리  ' }) as Extract<TuOp, { kind: 'note.put' }>;
   assert.equal(first.kind, 'note.put');
   assert.deepEqual([first.target, first.day, first.expected, first.values], ['task', DAY, null, { note: '영수증 정리' }]);

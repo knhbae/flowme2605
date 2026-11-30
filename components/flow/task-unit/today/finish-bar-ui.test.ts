@@ -74,8 +74,8 @@ const bar = (store: TuStore, feelWrite?: boolean) => renderToStaticMarkup(React.
   store, target: { taskId: 't1', day: DAY, title: '장보기', undo: { firstOpId: 'op-check' } }, end: () => {}, engaged: () => {}, notice: () => {},
   ...(feelWrite === undefined ? {} : { feelWrite }) }));
 
-test('switch off (this build): no feel chips, only "✎ 한 줄"; 되돌리기 and ✕ are there', () => {
-  const html = bar(makeStore([task('t1')]));
+test('switch off: no feel chips, only "✎ 한 줄"; 되돌리기 and ✕ are there', () => {
+  const html = bar(makeStore([task('t1')]), false);
   assert.ok(html.includes('data-v4-finish-bar=""'));
   assert.ok(html.includes('<b class="title">장보기</b> 끝냈어요 · 한 줄 남길까요?'));
   assert.equal(html.includes('data-v4-finish-feel'), false);
@@ -91,7 +91,7 @@ test('switch on: 수월 · 적당 · 힘듦 then ✎; a line already written tha
   const noted = makeStore([task('t1')], {}, [{ target_type: 'task', target_id: 't1', day: DAY, fields: { note: '영수증 정리' }, version: 'v', device_id: 'd',
     at_ms: 1, seq: 1, created_at: '', updated_at: '', deleted_at: null }]);
   assert.ok(bar(noted, true).includes('✎ 한 줄 있음'));
-  assert.ok(bar(makeStore([task('t1')], { readOnly: true })).includes('data-v4-finish-undo') === false, 'read-only: no 되돌리기');
+  assert.ok(bar(makeStore([task('t1')], { readOnly: true }), false).includes('data-v4-finish-undo') === false, 'read-only: no 되돌리기');
 });
 
 test('first load: TuApp\'s static path never reaches the bar or its rules (lazy v4 chunk only)', () => {
