@@ -26,6 +26,8 @@ export const RECENT_DURATIONS_LIMIT = 20;
 export const PC_PANEL_STORAGE_KEY = 'flowme:v4:pc-time-panel:v1';
 export const DEFAULT_PC_PANEL_PREF: PcPanelPref = { view: '3day', folded: false };
 export const REPEAT_DRAG_TIP = '↻ 끌면 이번 회차 시간만 바뀌어요 · 아래 끝을 끌면 길이';
+/** A repeat block without a length handle (a time goal such as 목표 40분): the tip leaves out the length part. */
+export const REPEAT_DRAG_TIP_NO_RESIZE = '↻ 끌면 이번 회차 시간만 바뀌어요';
 export const REPEAT_CROSS_DAY_TIP = '↻ 반복은 다른 날로 끌 수 없어요 · 날짜별 목록에서 옮겨요';
 export const REPEAT_CHANGED_TIP = '다른 곳에서 이 회차가 바뀌었어요. 다시 끌어 주세요.';
 export const FLOW_DRAG_TIP = 'Flow 단계는 날짜별 목록에서 옮겨요';

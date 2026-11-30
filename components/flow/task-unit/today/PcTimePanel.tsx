@@ -10,7 +10,7 @@ import {
   GRID_START_HOUR, gridDays, gridRangeLabel, isBlockResizable, isDurationChipExceedingMidnight, isEditableEventTarget, isImportedFlowTask, layoutDayBlocks,
   MIN_DURATION_MINUTES, parseCustomDurationInput, parseDurationMinutes, parseTimeMinutes, PC_PANEL_STORAGE_KEY, pxDeltaToResizeMinutes,
   pxToSnappedMinutes, readPcPanelPref, readRecentDurationHistory, readRepeatDuration, readTaskDuration, recentDurationChips,
-  recordRecentDuration, REPEAT_DRAG_TIP, RESIZE_STEP_MINUTES, shiftGridAnchor, shouldTogglePcPanelKey, STEP_MINUTES,
+  recordRecentDuration, REPEAT_DRAG_TIP, REPEAT_DRAG_TIP_NO_RESIZE, RESIZE_STEP_MINUTES, shiftGridAnchor, shouldTogglePcPanelKey, STEP_MINUTES,
   stepDurationMinutes, timeToPx, writePcPanelPref,
   type DurationInfo, type PcPanelPref, type PcSideView,
 } from '../../../../lib/flow/task-unit/compute/time-grid';
@@ -1629,7 +1629,8 @@ export function PcTimePanel({
               // with the drag tip under them (it no longer fades on its own).
               const repItem = [...placedByDay.values()].flat().find(p => p.id === repeatTip.key);
               const rep = repItem?.kind === 'repeat' && !repItem.done ? repItem : null;
-              const tip = REPEAT_DRAG_TIP;
+              // A block without a length handle (time goal) leaves out '아래 끝을 끌면 길이'.
+              const tip = rep && !isBlockResizable(rep, store.readOnly) ? REPEAT_DRAG_TIP_NO_RESIZE : REPEAT_DRAG_TIP;
               if (!rep) {
                 return (
                   <div className={s.tipb} role="status" data-v4-repeat-tip=""

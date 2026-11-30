@@ -758,3 +758,21 @@ test('시간표 블록 정리: 끝냄 from a block sends what the list sends (ch
   assert.equal(occ.ops[0].kind, 'occ.put');
   assert.ok(JSON.stringify(occ.ops[0]).includes('"done"'));
 });
+
+test('반복 시간 목표 블록: 길이 손잡이가 없으니 안내에서 "아래 끝을 끌면 길이"를 뺀다', () => {
+  const { REPEAT_DRAG_TIP, REPEAT_DRAG_TIP_NO_RESIZE } = req('../../../../lib/flow/task-unit/compute/time-grid') as typeof import('../../../../lib/flow/task-unit/compute/time-grid');
+  assert.ok(REPEAT_DRAG_TIP.startsWith(REPEAT_DRAG_TIP_NO_RESIZE) && !REPEAT_DRAG_TIP_NO_RESIZE.includes('길이'));
+  const goalRep = { ...mkRepeat('rg', '독서', '20:00'), goal: { target: 40, unit: '분' } };
+  const plainRep = mkRepeat('rp', '운동', '19:00');
+  const store = makeStore([], [goalRep, plainRep]);
+  const props = {
+    store, tasks: [], repeats: [goalRep, plainRep], occurrences: [], paused: new Set<string>(), today: TODAY,
+    monthCalendar: React.createElement('div', null), nowMinutes: 600, initialPref: { view: 'day' as const, folded: false },
+  };
+  const goalHtml = renderToStaticMarkup(React.createElement(PcTimePanel, { ...props, initialRepeatTipKey: 'rep|rg|2026-11-25' }));
+  assert.ok(!goalHtml.includes('data-v4-resize-handle="rep|rg|2026-11-25"'), 'a time-goal repeat has no length handle');
+  assert.ok(goalHtml.includes('data-v4-repeat-tip="">' + REPEAT_DRAG_TIP_NO_RESIZE + '<'));
+  const plainHtml = renderToStaticMarkup(React.createElement(PcTimePanel, { ...props, initialRepeatTipKey: 'rep|rp|2026-11-25' }));
+  assert.ok(plainHtml.includes('data-v4-resize-handle="rep|rp|2026-11-25"'));
+  assert.ok(plainHtml.includes('data-v4-repeat-tip="">' + REPEAT_DRAG_TIP + '<'));
+});
