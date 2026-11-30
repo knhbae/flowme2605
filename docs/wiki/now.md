@@ -1,6 +1,15 @@
 ﻿# 지금 FlowMe
 
-## 지금 운영 (맨 위 한 단락만 최신, 11/30 밤 '하는 중' 켬)
+## 지금 운영 (맨 위 한 단락만 최신, 11/30 밤 시작일 고정)
+
+- 운영: **`f85494e8` / `HHifQeRajFGNq3n8SrQAF`** (`claude/ongoing-step1-20261130`). 984e5e73 + 하는 중 시작일 고정(미래 날짜 할 일을 하는 중으로 바꾸면 시작일 = 오늘). 빈 기간 소제목 숨김은 Codex FIX(쓰기 입구 사라짐)로 되돌림.
+  - 운영 DB `20261130180000_flowme_tu_ongoing_start_clamp_v1` 적용(tu_task_ongoing_op_v1 한 개, md5 7c01e461…). 백업 flowme_backup_20261130c. 기록 `D:/flowme-claude-scratch/db-backups/20261130-ongoing-start-clamp/APPLIED.md`. 기존 미래 시작일 1행은 화면에서 오늘로 보임(데이터 그대로).
+  - Inspect 709초, 배포 852초, DEPLOYED. 3105 /alpha 200(새 빌드), /alpha/old 307, /f 404, 공개 200(새 빌드).
+  - release `D:/flowme-work/codex/ongoing-clamp-20261130-1808/release`. 복귀: 984e5e73(`D:/flowme-work/codex/ongoing-on-r3-20261130-164215/release`) → d1f4e1a9 → 38875eb2.
+  - 다음: 화면 묶음(`claude/ui-batch-20261130` 092b919d: 자세히 정리, PC 시간표 블록, 자잘한 불편, 빈 기간 '+ … 쓰기' 줄) Codex 검토 중.
+
+## 11/30 밤 '하는 중' 켬 기록
+
 
 - 운영: **`984e5e73` / `ttSiodndTPW3-hrk3-fvd`** (`claude/ongoing-step1-20261130`). '하는 중' 1단계 켬(`ONGOING_WRITE=true`). 미리보기 계정 전용.
   - 운영 DB `20261130120000_flowme_tu_ongoing_v1` 11/30 적용(사용자 승인 "승인.."). 백업 스키마 flowme_backup_20261130b, precheck PASS, verify md5 14/14·권한 OK·할 일 변경 0. 기록 `D:/flowme-claude-scratch/db-backups/20261130-ongoing-v1/APPLIED.md`.
