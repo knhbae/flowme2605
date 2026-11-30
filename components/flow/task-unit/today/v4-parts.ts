@@ -25,6 +25,7 @@ export { NotificationSettings } from '../settings/NotificationSettings';
 export { AccountDeletionEntry } from '../account/AccountRemovalResult';
 export { ConflictPick } from './ConflictPick';
 export { SelectBarV2 } from '../actions/SelectBarV2';
+export { moveV2Kit } from '../actions/move-v2-drag';
 export { FolderHeadMenu, FolderMoveSheet, SideDayList, TopMenu } from './D4Parts';
 // A press on a goal row's stand-in before RecordSlots finishes loading is buffered and replayed on mount.
 import './record/press-wait';

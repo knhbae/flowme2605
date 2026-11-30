@@ -2,14 +2,36 @@
 // command built from existing ones, so the 5-second 되돌리기 (store.undo({firstOpId})) takes back exactly that command:
 // - 날짜: transferTasks (the move sheet, as before); 폴더: organize v1 moveToFolderOps; 하위로: organize v1 nestUnderOps;
 // - 지우기: batchTasks 'delete' — no question; the tasks go to 복구함 (11/27: 묻지 않고 5초 되돌리기);
-// - a folder on a folder: '합치기' is organize v1 mergeFoldersOps. '안으로 넣기' needs a folder.parent operation and a
-//   server change (no op moves a folder under another), so it is shown but not offered yet.
+// - a folder on a folder: a plain merge confirmation (organize v1 mergeFoldersOps).
+//   Step 2 (not built): '안으로 넣기' (11/27 decision) needs a folder.parent operation and a server change — no op moves
+//   a folder under another — so until then the drop only offers 합치기.
 // Loaded with the preview parts only.
-import { localToday } from '../compute/dates';
-import { eulReul, euroRo } from '../compute/today-d4';
+import { addDays, localToday } from '../compute/dates';
+import { eulReul, euroRo, monthDay } from '../compute/today-d4';
 import type { TuOp } from '../model/ops';
-import { batchTasks, checkCommand } from './commands';
+import type { TuStore } from '../model/store-port';
+import { batchTasks, checkCommand, type Destination } from './commands';
 import { MERGE_BLOCK_TEXT, liveFolder, mergeBlock, mergeFoldersOps, moveToFolderOps, nestUnderOps, canNestUnder, type OrganizeData } from './organize';
+
+export const REPEAT_DRAG_NOTE = '↻ 반복은 날짜별 목록에서 옮겨요';
+export const REPEAT_DRAG_TAG = '끌기 잠금';
+/** "내일", "오늘", else "11월 28일". */
+function dayName(date: string, today: string): string {
+  return date === today ? '오늘' : date === addDays(today, 1) ? '내일' : monthDay(date);
+}
+/** What the place under the finger says while a line is dragged over it (mockup ①: 여기에 놓기 · 업무로 옮기기 · 내일로 옮기기). */
+export function dropLabel(target: Destination, data: Pick<TuStore, 'getFolders'>, today: string): string {
+  if (target.rowId) return '여기에 놓기';
+  if (target.when?.do_unit === 'day' && target.when.do_date) {
+    const name = dayName(target.when.do_date, today);
+    return name + euroRo(name) + ' 옮기기';
+  }
+  if (!target.when && target.folderId !== undefined) {
+    const title = target.folderId ? data.getFolders().find(f => f.id === target.folderId && !f.deleted_at)?.title ?? '' : '폴더 없음';
+    return title ? title + euroRo(title) + ' 옮기기' : '여기로 옮기기';
+  }
+  return '여기로 옮기기';
+}
 
 const live = (data: OrganizeData, id: string) => { const row = data.getTask(id); return row && !row.deleted_at ? row : undefined; };
 
@@ -57,15 +79,14 @@ export function subChosenOps(data: OrganizeData, ids: readonly string[], targetI
   return canNestUnder(data, rows, targetId) ? nestUnderOps(data, rows, targetId, today) : null;
 }
 
-// --- a folder dropped on a folder (mockup ③, 11/27: '안으로 넣기'와 '합치기') -------------------------------------------
-export const FOLDER_NEST_LATER = '폴더 안에 폴더 넣기는 아직 준비 중이에요';
-export type FolderDrop = { nest: { ok: false; why: string }; merge: { ok: boolean; why: string | null }; names: [string, string] };
+// --- a folder dropped on a folder (mockup ③; step 1 = 합치기 only, step 2 adds '안으로 넣기' with a folder.parent op) ---
+export type FolderDrop = { merge: { ok: boolean; why: string | null }; names: [string, string] };
 /** What the sheet offers when `source` is dropped on `target`. */
 export function folderDropChoice(data: OrganizeData, source: string, target: string, published: ReadonlySet<string>): FolderDrop | null {
   const from = liveFolder(data, source), to = liveFolder(data, target);
   if (!from || !to || source === target) return null;
   const block = mergeBlock(data, source, published, 'source') ?? mergeBlock(data, target, published, 'target');
-  return { nest: { ok: false, why: FOLDER_NEST_LATER }, merge: { ok: !block, why: block ? MERGE_BLOCK_TEXT[block] : null }, names: [to.title, from.title] };
+  return { merge: { ok: !block, why: block ? MERGE_BLOCK_TEXT[block] : null }, names: [to.title, from.title] };
 }
 /** 합치기: the dropped folder's tasks go into the folder it was dropped on; the dropped folder goes to 복구함. */
 export function folderDropMergeOps(data: OrganizeData, source: string, target: string, keepName: string, published: ReadonlySet<string>): TuOp[] {

@@ -9,7 +9,7 @@ import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import { whenLabel } from '../line/DateSheet';
 import { continueNote, shouldAskDone } from '../../../../lib/flow/task-unit/compute/task-detail';
 import { LineMenu, LineMenuV4, type MenuAction, type QuickWhen } from '../today/LineMenu';
-import { openOverdue, snack, usePreview, v4Part, type Snack } from '../today/preview-context';
+import { loadV4Parts, openOverdue, snack, usePreview, v4Part, type Snack } from '../today/preview-context';
 import { doneText, movedText } from '../../../../lib/flow/task-unit/compute/today-d4';
 import { addDays, startOfWeek } from '../../../../lib/flow/task-unit/compute/dates';
 import { groupTitle } from '../../../../lib/flow/task-unit/compute/workspace';
@@ -25,7 +25,8 @@ import v4 from '../today/TuTodayV4.module.css';
 import {useFlows} from '../flows/FlowContext';
 import { Toast } from '../today/Toast';
 import { dropTarget, listenGestures } from './gestures';
-import { REPEAT_DRAG_NOTE, REPEAT_DRAG_TAG, dragIds, dropLabel, pickWithModifiers } from '../../../../lib/flow/task-unit/actions/move-v2';
+import { dragIds, pickWithModifiers } from '../../../../lib/flow/task-unit/actions/move-v2';
+import type { MoveV2Kit } from './move-v2-drag';
 import { deleteFolderForUndo,isFolderDeletionCurrent } from './folder-delete';
 import sheet from '../today/TuToday.module.css';
 import styles from './TaskActions.module.css';
@@ -241,6 +242,9 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
   const live=useRef({selecting,transfer,menu,progress});
   live.current={selecting,transfer,menu,progress};
   const chosen=useRef(selected);chosen.current=selected;
+  // 옮기기 v2: the drag's look loads with the preview parts (not on the first load); until then gestures work as before.
+  const [kit,setKit]=useState<MoveV2Kit|null>(null);
+  useEffect(()=>{if(preview)void loadV4Parts().then(m=>setKit(()=>m.moveV2Kit),()=>{});},[preview]);
   const act=useRef({deliver,start,run,lineOrder});act.current={deliver,start,run,lineOrder};
   useEffect(()=>{
     const el=scope.current;if(!el)return;
@@ -249,10 +253,9 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
       active:()=>{const {selecting:on,...open}=live.current;return !store.readOnly && !Object.values(open).some(Boolean) && (preview || !on);},
       drop:(id,d)=>act.current.deliver({ids:dragIds(id,chosen.current,act.current.lineOrder()),mode:'move',direct:true},d),move:id=>act.current.start([id],'move'),
       done:id=>void act.current.run(()=>batchTasks(store,[id],'done'),'끝냈습니다.'),
-      ...(preview?{v2:true,hold:(id:string)=>{if(store.getTask(id)){setMenu(null);setDetail(id);}},selecting:()=>live.current.selecting,
-        count:(id:string)=>dragIds(id,chosen.current).length,label:(target:Destination)=>dropLabel(target,store,localToday()),
-        locked:(row:HTMLElement)=>{row.dataset.tuDragLocked=REPEAT_DRAG_TAG;setTimeout(()=>delete row.dataset.tuDragLocked,2400);snack({text:REPEAT_DRAG_NOTE});}}:{})});
-  },[store,preview]);
+      ...(preview && kit?{view:kit.dragView(el,store,id=>dragIds(id,chosen.current).length),hold:(id:string)=>{if(store.getTask(id)){setMenu(null);setDetail(id);}},
+        selecting:()=>live.current.selecting,label:(target:Destination)=>kit.label(target,store),locked:kit.locked}:{})});
+  },[store,preview,kit]);
   // today-v4 (V11-2): a long press on a line that is not being written opens 자세히. A single tap still edits it;
   // the ··· handle keeps its own long press (drag to move).
   useEffect(()=>{

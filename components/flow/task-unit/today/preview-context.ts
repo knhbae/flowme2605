@@ -42,7 +42,11 @@ type V4Parts = typeof import('./v4-parts');
 let v4Cache: V4Parts | null = null;
 let v4Pending: Promise<V4Parts> | null = null;
 const loadV4 = () => v4Pending ?? (v4Pending = import('./v4-parts').then(m => (v4Cache = m), e => { v4Pending = null; throw e; }));
-export function v4Part<K extends keyof V4Parts>(key: K, fallback: ReactNode = null): (p: ComponentProps<V4Parts[K]>) => ReactNode {
+/** The same shared chunk, for non-component parts (옮기기 v2's drag look). */
+export const loadV4Parts = loadV4;
+/** The parts that are components (v4-parts also carries 옮기기 v2's drag kit, which is not). */
+type V4Component = { [P in keyof V4Parts]: V4Parts[P] extends (props: never) => unknown ? P : never }[keyof V4Parts];
+export function v4Part<K extends V4Component>(key: K, fallback: ReactNode = null): (p: ComponentProps<V4Parts[K]>) => ReactNode {
   const Part = lazy(() => loadV4().then(m => ({ default: m[key] as ComponentType<object> })));
   return function LazyV4Part(p: ComponentProps<V4Parts[K]>) {
     const [Comp] = useState(() => (v4Cache ? (v4Cache[key] as ComponentType<object>) : null));

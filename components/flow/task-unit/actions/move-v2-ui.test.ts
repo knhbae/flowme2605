@@ -53,14 +53,43 @@ test('고르기 bar: "N개 고름 · 모두 고르기 · 취소" and 날짜 · �
   assert.ok(all.includes('모두 해제'));
 });
 
-test('folder on folder sheet: 안으로 넣기 shown but off (needs the server), 합치기 with the name to keep', () => {
+test('folder on folder sheet: a plain merge confirmation ("업무에 합칠까요?") with the name to keep; no 안으로 넣기 yet', () => {
   const s = store([mkTask('t', '영어 단어', { folder_id: 'f2' })], [mkFolder('f1', '업무'), mkFolder('f2', '공부')]);
   const html = renderToStaticMarkup(React.createElement(FolderDropSheet, { store: s, drop: { source: 'f2', target: 'f1' }, published: new Set<string>(), close: noop }));
-  assert.ok(tag(html, 'data-v2-nest').includes('disabled') && html.includes('>안으로 넣기</button>'));
-  assert.ok(html.includes('폴더 안에 폴더 넣기는 아직 준비 중이에요'));
+  assert.ok(html.includes('<h2>업무에 합칠까요?</h2>'));
+  assert.ok(!html.includes('안으로 넣기'), 'step 2 (a folder.parent op) is not shown');
   assert.ok(html.includes('aria-pressed="true">업무</button>'), 'the folder dropped on keeps its name by default');
   assert.ok(html.includes('할 일 <b>1개</b>') && html.includes('폴더는 복구함으로 가요'));
   assert.ok(!tag(html, 'data-v2-merge').includes('disabled'), '합치기 is on');
+});
+
+test('first load: the TU path from TuApp carries only the tiny move-v2 helpers; the drag look, bars and folder drop are lazy', () => {
+  const root = path.resolve(__dirname, '../../../..');
+  const seen = new Set<string>();
+  const resolve = (from: string, spec: string) => {
+    const base = path.resolve(path.dirname(from), spec);
+    for (const c of [base, base + '.ts', base + '.tsx', path.join(base, 'index.ts'), path.join(base, 'index.tsx')])
+      if (fs.existsSync(c) && fs.statSync(c).isFile()) return c;
+    return null;
+  };
+  // Static value imports and re-exports only (as the ongoing G-02 test); import()/lazy()/v4Part and type imports are not initial.
+  const walk = (file: string) => {
+    if (seen.has(file)) return;
+    seen.add(file);
+    for (const m of fs.readFileSync(file, 'utf8').matchAll(/^(?:import|export)\s+(?!type\b)(?:[^'";]*?\sfrom\s+)?['"](\.[^'"]+)['"]/gm)) {
+      if (/.css$/.test(m[1])) continue;
+      const next = resolve(file, m[1]);
+      if (next) walk(next);
+    }
+  };
+  walk(path.join(root, 'components/flow/task-unit/TuApp.tsx'));
+  const files = [...seen].map(f => path.relative(root, f).split(path.sep).join('/'));
+  assert.ok(files.includes('components/flow/task-unit/actions/gestures.ts') && files.includes('lib/flow/task-unit/actions/move-v2.ts'), 'walk reached the gestures');
+  for (const lazy of ['components/flow/task-unit/actions/move-v2-drag.ts', 'components/flow/task-unit/actions/SelectBarV2.tsx',
+    'components/flow/task-unit/folders/FolderDrag.tsx', 'lib/flow/task-unit/actions/move-v2-select.ts', 'lib/flow/task-unit/actions/organize.ts'])
+    assert.equal(files.includes(lazy), false, lazy);
+  const helpers = fs.readFileSync(path.join(root, 'lib/flow/task-unit/actions/move-v2.ts'), 'utf8');
+  assert.equal(/^import\s/m.test(helpers), false, 'move-v2.ts imports nothing');
 });
 
 test('wiring: preview-only, 0.45 s lift guarded against writing and composing, touch long press no longer double-fires 자세히', () => {
@@ -68,8 +97,8 @@ test('wiring: preview-only, 0.45 s lift guarded against writing and composing, t
   const gestures = read('gestures.ts'), actions = read('TaskActions.tsx'), today = read('../today/TuToday.tsx'), line = read('../line/TuLine.tsx');
   assert.ok(gestures.includes('hold=setTimeout(()=>lift(true),LONG_PRESS_MS)') && gestures.includes('canLiftLine({editing,composing,'));
   assert.ok(gestures.includes("document.addEventListener('compositionstart',compose,true)"), 'composition anywhere blocks the lift');
-  assert.ok(gestures.includes('navigator.vibrate?.(LIFT_VIBRATE_MS)'));
-  assert.ok(actions.includes("...(preview?{v2:true,hold:"), 'the long-press drag, ghost and labels are preview-only');
+  assert.ok(read('move-v2-drag.ts').includes('navigator.vibrate?.(LIFT_VIBRATE_MS)'));
+  assert.ok(actions.includes('...(preview && kit?{view:kit.dragView('), 'the long-press drag, ghost and labels are preview-only and lazy');
   assert.ok(actions.includes("if(e.pointerType==='touch'){stop();return;}"), 'the old 0.5 s 자세히 timer leaves fingers to the drag');
   assert.ok(actions.includes('{preview && selecting && !transfer && <SelectBarV2'));
   assert.ok(today.includes("{tab==='today' && !desktop && !store.readOnly && <button type=\"button\" className={d4.menuBtn} data-v4-select-start=\"\" onClick={actions.beginSelect}>고르기</button>}"));

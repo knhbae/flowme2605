@@ -9,9 +9,9 @@ import { TuMemoryBackend } from '../server/memory-backend';
 import { createTuStore } from '../store/create-store';
 import { memoryDatabase } from '../store/idb';
 import { transferTasks } from './commands';
-import { LONG_PRESS_MS, REPEAT_DRAG_NOTE, canLiftLine, dragIds, dropLabel, pickWithModifiers, pressOutcome } from './move-v2';
+import { LONG_PRESS_MS, canLiftLine, dragIds, pickWithModifiers, pressOutcome } from './move-v2';
 import {
-  DELETE_SUB, FOLDER_NEST_LATER, deleteChosenOps, folderChosenOps, folderDropChoice, folderDropMergeOps, folderMergeText, selectBar,
+  DELETE_SUB, REPEAT_DRAG_NOTE, deleteChosenOps, dropLabel, folderChosenOps, folderDropChoice, folderDropMergeOps, folderMergeText, selectBar,
   selectSnackText, subChosenOps,
 } from './move-v2-select';
 
@@ -161,14 +161,13 @@ test('a drag to another day keeps the base version: an earlier move from another
   } finally { s.close(); }
 });
 
-test('folder on folder: 안으로 넣기 waits for the server; 합치기 moves the tasks, sends the folder to 복구함, 되돌리기 restores', async () => {
+test('folder on folder (step 1, 합치기 only): 합치기 moves the tasks, sends the folder to 복구함, 되돌리기 restores', async () => {
   const f = fixture(), s = await f.start();
   try {
     const work = await folder(s, '업무', 'K'), study = await folder(s, '공부', 'L'), health = await folder(s, '건강', 'M');
     const a = await task(s, '영어 단어', 'K', { folder_id: study }), b = await task(s, '보고서', 'L', { folder_id: work });
     assert.equal(folderDropChoice(s, work, work, none), null, 'not on itself');
     const choice = folderDropChoice(s, study, work, none)!;
-    assert.deepEqual(choice.nest, { ok: false, why: FOLDER_NEST_LATER });
     assert.deepEqual(choice.merge, { ok: true, why: null });
     assert.deepEqual(choice.names, ['업무', '공부'], 'the folder dropped on comes first (its name stays by default)');
     // A folder with a repeat cannot be the one that goes; a published folder takes no part.

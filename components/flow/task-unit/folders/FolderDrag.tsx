@@ -1,14 +1,14 @@
 'use client';
 // 옮기기 v2 ③ (11/27 결정: 폴더를 다른 폴더에 놓으면 '안으로 넣기'와 '합치기'): a folder card on the folder tab is lifted by
-// a still 0.45 s press (phone, short buzz) or a mouse drag, and dropped on another card. The sheet offers '합치기' (organize
-// v1's merge, one command, 5-second 되돌리기) and shows '안으로 넣기', which waits for a folder.parent operation and a
-// server change. The cards' order comes from the journey list (pinned · deadline · activity), so no order line here.
+// a still 0.45 s press (phone, short buzz) or a mouse drag, and dropped on another card. Step 1: a plain merge confirmation
+// ("업무에 합칠까요?", the name to keep, organize v1's merge as one command, 5-second 되돌리기).
+// Step 2 (not built): '안으로 넣기' beside 합치기, once a folder.parent operation and its server change exist.
+// The cards' order comes from the journey list (pinned · deadline · activity), so no order line here.
 // Preview accounts only (inside the folder list, loaded with the preview parts).
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { mergeCounts } from '../../../../lib/flow/task-unit/actions/organize';
 import { LIFT_VIBRATE_MS, LONG_PRESS_MS, PRESS_SLOP_PX } from '../../../../lib/flow/task-unit/actions/move-v2';
 import { folderDropChoice, folderDropMergeOps, folderMergeText } from '../../../../lib/flow/task-unit/actions/move-v2-select';
-import { eulReul } from '../../../../lib/flow/task-unit/compute/today-d4';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import { snack } from '../today/preview-context';
 import sheetStyles from '../today/TuToday.module.css';
@@ -105,7 +105,7 @@ export function useFolderDrag(list: RefObject<HTMLElement | null>, store: TuStor
   return [drop, () => setDrop(null)];
 }
 
-/** The sheet after a drop: '안으로 넣기' (not yet) and '합치기' with the name to keep. */
+/** The merge confirmation after a drop, with the name to keep. */
 export function FolderDropSheet({ store, drop, published, close }: { store: TuStore; drop: Drop; published: ReadonlySet<string>; close: () => void }) {
   const choice = folderDropChoice(store, drop.source, drop.target, published);
   const [keep, setKeep] = useState(choice?.names[0] ?? '');
@@ -123,11 +123,9 @@ export function FolderDropSheet({ store, drop, published, close }: { store: TuSt
     } catch (e) { setError(e instanceof RangeError ? e.message : '합치지 못했어요.'); } finally { busy.current = false; }
   }
   return <div className={sheetStyles.overlay} onClick={close}>
-    <section className={sheetStyles.sheet + ' ' + s.sheet} role="dialog" aria-modal="true" aria-label="폴더 놓기" data-v2-folder-drop="" onClick={e => e.stopPropagation()}>
-      <h2>‘{sourceName}’{eulReul(sourceName)} ‘{targetName}’에</h2>
-      <button type="button" disabled data-v2-nest="">안으로 넣기</button>
-      <p className={s.why}>{choice.nest.why}</p>
-      <p className={s.lbl}>합치기 · 남길 이름</p>
+    <section className={sheetStyles.sheet + ' ' + s.sheet} role="dialog" aria-modal="true" aria-label="폴더 합치기" data-v2-folder-drop="" onClick={e => e.stopPropagation()}>
+      <h2>{targetName}에 합칠까요?</h2>
+      <p className={s.lbl}>남길 이름</p>
       <div className={s.seg} role="group" aria-label="남길 이름">{[targetName, sourceName].map(n => <button type="button" key={n} aria-pressed={keep === n}
         onClick={() => setKeep(n)}>{n}</button>)}</div>
       <p>‘{sourceName}’의 할 일 <b>{c.tasks}개</b>{c.done ? '(끝낸 일 ' + c.done + '개 포함)' : ''}가 <b>{keep}</b> 폴더로 옮겨 가요. ‘{sourceName}’ 폴더는 복구함으로 가요.</p>
