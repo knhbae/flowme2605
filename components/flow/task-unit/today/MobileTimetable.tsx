@@ -27,7 +27,7 @@ import { chipsFor, FolderChipRow, FolderFind } from '../line/FolderPicker';
 import { withPicked } from '../../../../lib/flow/task-unit/compute/folder-picker';
 import { openRepeatDetail, snack } from './preview-context';
 import { keyboardInset } from './reveal';
-import { ttClearTime, ttFinish, ttLength, ttSetTime, ttUncheck, ttWrite, type TtResult, type TtSubject } from './timetable-actions';
+import { TT_FOLDER_GONE, ttClearTime, ttFinish, ttLength, ttSetTime, ttUncheck, ttWrite, type TtResult, type TtSubject } from './timetable-actions';
 import daily from '../daily/Daily.module.css';
 import s from './MobileTimetable.module.css';
 
@@ -271,7 +271,11 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
     if (!el || sheet?.kind !== 'write' || store.readOnly) return;
     const text = el.value;
     const res = ttWrite(store, { text, folderId: wFold, folderName: folderName(wFold), day, minute: sheet.at });
-    if (!res.ok) { if (res.message) snack({ text: res.message }); else el.focus(); return; }
+    if (!res.ok) {
+      if (res.message === TT_FOLDER_GONE) { setWFold(null); el.focus({ preventScroll: true }); }
+      if (res.message) snack({ text: res.message }); else el.focus();
+      return;
+    }
     wm.last = { folderId: wFold, at: Date.now() };
     wm.draft = '';
     wm.written = res.id ? { id: res.id, text: text.trim(), at: Date.now() } : null;
@@ -387,6 +391,8 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
       choose={id => { setWFold(id); inputRef.current?.focus({ preventScroll: true }); }} find={seed => setWFind(seed)} />
     {wFind !== null && <FolderFind folders={folders} tasks={store.getTasks()} value={wFold} title="폴더 고르기" store={store} seed={wFind}
       back={() => setWFind(null)} close={() => { setWFind(null); inputRef.current?.focus({ preventScroll: true }); }}
+      // 되돌리기 of a folder made here: the sheet goes back to 폴더 없음, the text stays (Codex 12/1 FIX 2).
+      undoMade={made => { setWFold(f => (f === made ? null : f)); setWOrder(o => o.filter(id => id !== made)); }}
       pick={id => { setWFind(null); setWFold(id); setWOrder(o => withPicked(o, id)); inputRef.current?.focus({ preventScroll: true }); }} />}
   </>;
 

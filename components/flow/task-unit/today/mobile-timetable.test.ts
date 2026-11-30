@@ -141,6 +141,22 @@ test('Korean typing: Enter saves only when no syllable is being composed; the gu
   assert.equal(writeTitle('  장보기\n우유  '), '장보기 우유');
 });
 
+test('write builder: a folder gone meanwhile (a new folder’s 되돌리기) is never written; the sheet goes to 폴더 없음 with the text (Codex 12/1 FIX 2)', () => {
+  const gone = { ...work, deleted_at: '2026-11-30T12:00:00Z' } as unknown as TuFolder;
+  const s1 = fakeStore([], [], [gone, fit]);
+  assert.deepEqual(buildTimetableWrite(s1, { text: '미팅 준비', folderId: 'f-work', day: DAY, time: '16:00' }), { ok: false, reason: 'folder' });
+  assert.deepEqual(buildTimetableWrite(fakeStore([], [], [fit]), { text: '미팅 준비', folderId: 'f-x', day: DAY, time: '16:00' }), { ok: false, reason: 'folder' });
+  assert.equal(buildTimetableWrite(s1, { text: '미팅 준비', folderId: 'f-fit', day: DAY, time: '16:00' }).ok, true);
+  const r = actions.ttWrite(s1, { text: '미팅 준비', folderId: 'f-work', folderName: null, day: DAY, minute: 16 * 60 });
+  assert.equal(r.ok, false);
+  assert.equal(!r.ok && r.message, actions.TT_FOLDER_GONE);
+  const src = fs.readFileSync(path.join(__dirname, 'MobileTimetable.tsx'), 'utf8');
+  assert.ok(src.includes('if (res.message === TT_FOLDER_GONE) { setWFold(null);'), 'the sheet stays, on 폴더 없음');
+  assert.ok(src.includes('undoMade={made => { setWFold(f => (f === made ? null : f));'), '되돌리기 of a folder made here resets the choice');
+  const css = fs.readFileSync(path.join(__dirname, 'MobileTimetable.module.css'), 'utf8');
+  assert.ok(css.includes(':global(body:has([data-v4-tt-wrow])) :global([data-v4-snack]) { z-index: 32; top:'), 'the notice sits above the sheet');
+});
+
 test('write builder: one task.put line of the folder at the slot time, last among that folder’s lines of the day', () => {
   const tasks = [mkTask('a', '앞 줄', { folder_id: 'f-work', sort_key: 'K5' }), mkTask('b', '다른 폴더', { folder_id: null, sort_key: 'Z' })];
   const res = buildTimetableWrite(fakeStore(tasks), { text: ' 미팅 준비 ', folderId: 'f-work', day: DAY, time: '16:00' });

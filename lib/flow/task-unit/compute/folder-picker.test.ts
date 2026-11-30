@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   chipOrder, createdText, defaultFolder, findRows, firstRow, folderLastUsed, folderPathName, imeHoldsKey, moveRow, newFolderPut,
-  pickerOrder, recentFolders, TIMETABLE_KEEP_MS, withPicked, type FindRow, type PickerFolder,
+  newFolderTarget, pickerOrder, recentFolders, TIMETABLE_KEEP_MS, withPicked, type FindRow, type PickerFolder,
 } from './folder-picker';
 
 const F = (id: string, title: string, sort_key: string, more: Partial<PickerFolder> = {}): PickerFolder =>
@@ -59,7 +59,7 @@ test('기본값 규칙 (plan §3)', () => {
   assert.equal(defaultFolder({ kind: 'current', folder: 'side-dev' }, folders), 'side-dev');
 });
 
-const ids = (rows: FindRow[]) => rows.map(r => (r.kind === 'folder' ? r.id : r.kind === 'new' ? '+' + r.name : r.kind === 'none' ? '-' : 'closed:' + r.count));
+const ids = (rows: FindRow[]) => rows.map(r => (r.kind === 'folder' ? r.id : r.kind === 'new' ? '+' + r.name : r.kind === 'taken' ? 'taken:' + r.name : r.kind === 'none' ? '-' : 'closed:' + r.count));
 test('찾기 창, nothing typed: 폴더 없음, 폴더 탭 order, 끝낸 폴더 N folded (opens on demand)', () => {
   const used = folderLastUsed(tasks);
   assert.deepEqual(ids(findRows(folders, used, '')), ['-', 'fit', 'work', 'home', 'money', 'side', 'side-plan', 'side-dev', 'trip', 'jeju', 'flow', 'closed:2']);
@@ -113,4 +113,15 @@ test('새 폴더 줄: the existing folder.put after the last folder; the notice�
   assert.equal(createdText('독서 모임'), '새 폴더 ‘독서 모임’을 만들었어요');
   assert.equal(createdText('운동하기'), '새 폴더 ‘운동하기’를 만들었어요');
   assert.equal(createdText('Gym'), '새 폴더 ‘Gym’을(를) 만들었어요');
+});
+
+test('새 폴더 이름과 옮길 대상은 따로 본다 (Codex 12/1 FIX 1): a name a hidden folder holds is neither made nor picked', () => {
+  const used = folderLastUsed(tasks);
+  assert.deepEqual(newFolderTarget(folders, ' 가져온  Flow ', { noSource: true }), { kind: 'taken' });
+  assert.deepEqual(newFolderTarget(folders, '가져온 Flow'), { kind: 'existing', id: 'flow' });
+  assert.deepEqual(newFolderTarget(folders, '운동', { noSource: true }), { kind: 'existing', id: 'fit' });
+  assert.deepEqual(newFolderTarget(folders, '지운 폴더', { noSource: true }), { kind: 'new' }, 'a deleted folder’s name is free');
+  assert.deepEqual(newFolderTarget(folders, '  '), { kind: 'empty' });
+  assert.deepEqual(ids(findRows(folders, used, '가져온 Flow', { noSource: true })), ['taken:가져온 Flow'], 'no row to pick, no + 새 폴더');
+  assert.deepEqual(ids(findRows(folders, used, '가져온 Flow')), ['flow']);
 });

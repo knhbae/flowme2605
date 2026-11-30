@@ -43,6 +43,7 @@
 .find .sub1 { padding-left: 30px; font-size: 14px; }
 .find .newRow { color: var(--v4-accd, #0a5a53); font-weight: 700; }
 .find .tog { color: var(--v4-ink3, #6b7671); font-size: 14px; }
+.fail { margin: 0 16px 6px; font-size: 13px; font-weight: 600; color: var(--v4-red, #c2410c); }
 .empty { color: var(--v4-ink3, #6b7671); font-size: 14px; padding: 10px; margin: 0; }
 .keys { font-size: 11px; color: var(--v4-ink3, #6b7671); padding: 6px 16px 10px; border-top: 1px solid var(--v4-line, #eceeed); }
 .keys kbd { font-family: inherit; font-size: 11px; border: 1px solid var(--v4-line, #eceeed); border-bottom-width: 2px; border-radius: 5px;

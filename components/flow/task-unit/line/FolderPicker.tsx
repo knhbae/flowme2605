@@ -9,7 +9,7 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type SyntheticEvent } from 'react';
 import {
   chipOrder, cleanFolderName, createdText, FIND_RECENT, findRows, firstRow, FOLDER_FIND, FOLDER_FIND_PLACEHOLDER, FOLDER_NONE,
-  folderLastUsed, folderNameKey, imeHoldsKey, moveRow, newFolderPut, recentFolders, type FindRow, type PickerTask,
+  folderLastUsed, imeHoldsKey, moveRow, newFolderPut, newFolderTarget, recentFolders, type FindRow, type PickerTask,
 } from '../../../../lib/flow/task-unit/compute/folder-picker';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuFolder } from '../../../../lib/flow/task-unit/model/types';
@@ -95,6 +95,8 @@ export function FolderFind(props: FolderFindProps) {
   const { folders, tasks, value, title, sub, allowNone = true, noSource, mode = 'overlay', anchor, store, pick, close, back } = props;
   const [query, setQuery] = useState(props.seed ?? '');
   const [showClosed, setShowClosed] = useState(false);
+  /** A new folder that could not be saved: the window stays with what was typed (Codex 12/1 FIX 3). */
+  const [failed, setFailed] = useState('');
   const [wide] = useState(isWide);
   const field = useRef<HTMLInputElement>(null), list = useRef<HTMLDivElement>(null), box = useRef<HTMLElement>(null);
   const composing = useRef(false), endedAt = useRef(-1e9), sent = useRef(false);
@@ -127,14 +129,26 @@ export function FolderFind(props: FolderFindProps) {
     if (el && typeof el.scrollIntoView === 'function') el.scrollIntoView({ block: 'nearest' });
   }, [at, rows]);
 
-  function make(rawName: string) {
+  /**
+   * 새 폴더: the same name picks that folder only when this place may take it (an imported Flow folder on the 고르기 막대 is
+   * neither picked nor made again, Codex 12/1 FIX 1). The folder.put is saved first; only then the notice shows and the new
+   * folder is passed on — a failed save keeps the window and the typed name for another try (FIX 3).
+   */
+  async function make(rawName: string) {
     const name = cleanFolderName(rawName);
     if (!name || !store || store.readOnly || sent.current) return;
-    const same = folders.find(f => !f.deleted_at && folderNameKey(f.title) === folderNameKey(name));
-    if (same) { pick(same.id); return; }
+    const live = store.getFolders();
+    const target = newFolderTarget(live, name, { noSource });
+    if (target.kind === 'existing') { pick(target.id); return; }
+    if (target.kind !== 'new') return;
     sent.current = true;
-    const op = newFolderPut(store.getFolders().filter(f => !f.deleted_at), name, store.deviceId);
-    void store.commitOps([op]).catch(() => {});
+    setFailed('');
+    const op = newFolderPut(live.filter(f => !f.deleted_at), name, store.deviceId);
+    try { await store.commitOps([op]); } catch {
+      sent.current = false;
+      setFailed('저장하지 못했어요. 다시 해 주세요.');
+      return;
+    }
     const undoMade = props.undoMade;
     const text = createdText(op.row.title);
     snack(undoMade === false ? { text, duration: 4000 }
@@ -149,7 +163,7 @@ export function FolderFind(props: FolderFindProps) {
     else if (row.kind === 'folder') pick(row.id);
     else if (row.kind === 'closed-toggle') setShowClosed(!showClosed);
     // The name is read from the field itself: a composition's last syllable reaches it just before.
-    else make(field.current?.value ?? row.name);
+    else if (row.kind === 'new') void make(field.current?.value ?? row.name);
   }
   const keyDown = (event: KeyboardEvent<HTMLInputElement>) => {
     if (imeHoldsKey(event, composing.current, endedAt.current, Date.now())) {
@@ -175,6 +189,7 @@ export function FolderFind(props: FolderFindProps) {
       끝낸 폴더 {row.count} {row.open ? '▴' : '▾'}</button>;
     if (row.kind === 'new') return <button key={k} {...base} role="option" aria-selected={on} className={s.row + ' ' + s.newRow} data-folder-new="">
       + ‘{row.name}’ 새 폴더</button>;
+    if (row.kind === 'taken') return <p key={k} className={s.empty} data-folder-taken="">‘{row.name}’ 폴더는 여기서 고를 수 없어요</p>;
     const id = row.kind === 'folder' ? row.id : null, cur = id === value;
     const parent = row.kind === 'folder' && row.path ? row.path.slice(0, row.path.length - nameOf(row.id).length) : '';
     return <button key={k} {...base} role="option" aria-selected={on} className={s.row + (cur ? ' ' + s.cur : '') + (row.kind === 'folder' && row.depth ? ' ' + s.sub1 : '')}
@@ -192,12 +207,13 @@ export function FolderFind(props: FolderFindProps) {
       <button type="button" className={s.icon} aria-label="닫기" onClick={close}>✕</button>
     </div>
     {sub && <p className={s.note}>{sub}</p>}
+    {failed && <p className={s.fail} role="alert" data-folder-failed="">{failed}</p>}
     <label className={s.q}>
       <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6" /><path d="m20 20-4.5-4.5" /></svg>
       <input ref={field} value={query} placeholder={FOLDER_FIND_PLACEHOLDER} aria-label="폴더 찾기 또는 새 폴더 이름" maxLength={100}
         autoComplete="off" enterKeyHint="done" role="combobox" aria-expanded="true" aria-controls={listId} aria-activedescendant={rows.length ? listId + '-' + at : undefined}
         // 거르기는 조합 중에도 보이는 글자로 합니다; a choice waits for the composition to end.
-        onChange={event => { sent.current = false; setQuery(event.target.value); setHi(0); }}
+        onChange={event => { sent.current = false; setFailed(''); setQuery(event.target.value); setHi(0); }}
         onCompositionStart={() => composingTo(true)}
         onCompositionEnd={event => { composingTo(false); endedAt.current = Date.now(); setQuery(event.currentTarget.value); }}
         onBlur={() => { if (composing.current) composingTo(false); }}

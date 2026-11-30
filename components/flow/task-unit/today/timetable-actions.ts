@@ -98,9 +98,11 @@ export function ttUncheck(store: TuStore, s: TtSubject, day: string, today: stri
 }
 
 /** '+ 새 할 일 쓰기': a line of the chosen folder on that day at the slot's time ('16:00 · 폴더 없음에 넣었어요'). */
+/** The write sheet's folder went away (its 되돌리기): the sheet stays with the text, on 폴더 없음. */
+export const TT_FOLDER_GONE = '그 폴더가 없어져 폴더 없음으로 바꿨어요. 다시 넣어 주세요.';
 export function ttWrite(store: TuStore, input: { text: string; folderId: string | null; folderName: string | null; day: string; minute: number }):
   TtResult & { id?: string } {
   const res = buildTimetableWrite(store, { text: input.text, folderId: input.folderId, day: input.day, time: hm(input.minute) });
-  if (!res.ok) return { ok: false, message: res.reason === 'full' ? '그 자리에 줄을 더 넣을 수 없습니다.' : undefined };
+  if (!res.ok) return { ok: false, message: res.reason === 'full' ? '그 자리에 줄을 더 넣을 수 없습니다.' : res.reason === 'folder' ? TT_FOLDER_GONE : undefined };
   return { ok: true, id: res.id, ops: res.ops, text: `${hm(input.minute)} · ${input.folderName ?? TT_NO_FOLDER}에 넣었어요`, undo: true };
 }

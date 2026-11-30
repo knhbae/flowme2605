@@ -216,15 +216,21 @@ function withMockBrowserEnv<T>(
     return { prevented, stopped };
   };
 
-  try {
-    return fn({ dispatchWindowKey });
-  } finally {
+  const restore = () => {
     (globalThis as { window?: unknown }).window = origWindow;
     (globalThis as { document?: unknown }).document = origDocument;
     (globalThis as { requestAnimationFrame?: unknown }).requestAnimationFrame = origRaf;
     if (!origElement) Reflect.deleteProperty(globalThis, 'Element');
     if (!origTextArea) Reflect.deleteProperty(globalThis, 'HTMLTextAreaElement');
-  }
+  };
+  // An async body (a folder.put awaited before the pick) keeps the mock until it settles.
+  let out: T;
+  try {
+    out = fn({ dispatchWindowKey });
+  } catch (e) { restore(); throw e; }
+  if (out instanceof Promise) return out.finally(restore) as T;
+  restore();
+  return out;
 }
 
 function mkKeyEvent(over: {
@@ -634,7 +640,7 @@ test('4. WriteAnywhere 찾기 창: 캡처 단계 Esc가 조합 상태·229·조�
   });
 });
 
-test('4b. WriteAnywhere 찾기 창 새 폴더: 조합 중 Enter는 만들지 않고, 조합이 끝난 이름으로 한 번만 만들어 그 폴더 줄을 연다', () => {
+test('4b. WriteAnywhere 찾기 창 새 폴더: 조합 중 Enter는 만들지 않고, 조합이 끝난 이름으로 한 번만 만들어(저장 뒤) 그 폴더 줄을 연다', async () => {
   const committedOps: TuOp[][] = [];
   const writtenFolders: string[] = [];
   const store = makeMockStore({ onCommit: ops => committedOps.push(ops), folders: [mkFolder('f-work', '회사')] });
@@ -645,7 +651,7 @@ test('4b. WriteAnywhere 찾기 창 새 폴더: 조합 중 Enter는 만들지 않
     removeEventListener() {},
     getBoundingClientRect: () => ({ top: 0, bottom: 800, left: 0, right: 390 }),
   } as unknown as HTMLElement;
-  withMockBrowserEnv({}, () => {
+  await withMockBrowserEnv({}, async () => {
     const harness = createComponentHarness(WriteAnywhere);
     const props = {
       store,
@@ -675,6 +681,8 @@ test('4b. WriteAnywhere 찾기 창 새 폴더: 조합 중 Enter는 만들지 않
         const enter2 = mkKeyEvent({ key: 'Enter', keyCode: 13 });
         (inputOf(fTree).props.onKeyDown as (e: unknown) => void)(enter2.event);
         (inputOf(fTree).props.onKeyDown as (e: unknown) => void)(mkKeyEvent({ key: 'Enter', keyCode: 13 }).event);
+        assert.deepEqual(writtenFolders, [], 'the line waits for the folder to be saved');
+        await new Promise(r => setTimeout(r, 0));
         assert.equal(committedOps.length, 1, 'made exactly once');
         const putOp = committedOps[0][0] as Extract<TuOp, { kind: 'folder.put' }>;
         assert.equal(putOp.kind, 'folder.put');
@@ -703,6 +711,62 @@ test('4b. WriteAnywhere 찾기 창 새 폴더: 조합 중 Enter는 만들지 않
       harness.unmount();
     }
   });
+});
+
+test('4c. 찾기 창 새 폴더: 저장이 실패하면 안내도 새 폴더도 넘기지 않고, 쓴 이름과 창을 둔 채 다시 하게 한다 (Codex 12/1 FIX 3)', async () => {
+  const { FolderFind } = req('../line/FolderPicker') as typeof import('../line/FolderPicker');
+  let fail = true, commits = 0;
+  const store = { ...makeMockStore(), commitOps: async () => { commits++; if (fail) throw new DOMException('quota', 'QuotaExceededError'); } } as unknown as TuStore;
+  const picks: (string | null)[] = [];
+  const props = { folders: [], tasks: [], title: '어디에 쓸까요', mode: 'inline' as const, store, pick: (id: string | null) => { picks.push(id); }, close: () => {} };
+  const h = createComponentHarness(FolderFind as (p: typeof props) => React.ReactNode);
+  try {
+    const inputOf = (tree: React.ReactNode) => findElements(tree, el => el.type === 'input')[0];
+    let tree = h.render(props);
+    (inputOf(tree).props.onChange as (e: unknown) => void)({ target: { value: '독서 모임' } });
+    tree = h.render(props);
+    (inputOf(tree).props.onKeyDown as (e: unknown) => void)(mkKeyEvent({ key: 'Enter', keyCode: 13 }).event);
+    await new Promise(r => setTimeout(r, 0));
+    tree = h.render(props);
+    assert.equal(commits, 1);
+    assert.deepEqual(picks, [], 'no new folder is passed on');
+    const alert = findElements(tree, el => el.props['data-folder-failed'] === '')[0];
+    assert.equal(alert?.props.children, '저장하지 못했어요. 다시 해 주세요.');
+    assert.equal(inputOf(tree).props.value, '독서 모임', 'the typed name stays');
+    fail = false;
+    (inputOf(tree).props.onKeyDown as (e: unknown) => void)(mkKeyEvent({ key: 'Enter', keyCode: 13 }).event);
+    await new Promise(r => setTimeout(r, 0));
+    assert.equal(commits, 2, 'a second try saves');
+    assert.equal(picks.length, 1);
+  } finally {
+    h.unmount();
+  }
+});
+
+test('4d. 찾기 창: 고를 수 없는 폴더(가져온 Flow, 고르기 막대)와 같은 이름은 새 폴더로도, 그 폴더로도 고르지 않는다 (Codex 12/1 FIX 1)', async () => {
+  const { FolderFind } = req('../line/FolderPicker') as typeof import('../line/FolderPicker');
+  const flow = { ...mkFolder('f-flow', '정리'), source: { flow: 'x' } } as unknown as TuFolder;
+  let commits = 0;
+  const store = makeMockStore({ folders: [flow, mkFolder('f-work', '회사')], onCommit: () => { commits++; } });
+  const picks: (string | null)[] = [];
+  const props = { folders: store.getFolders(), tasks: [], title: '2개를 폴더로 옮기기', mode: 'inline' as const, noSource: true, allowNone: false, store,
+    pick: (id: string | null) => { picks.push(id); }, close: () => {} };
+  const h = createComponentHarness(FolderFind as (p: typeof props) => React.ReactNode);
+  try {
+    const inputOf = (tree: React.ReactNode) => findElements(tree, el => el.type === 'input')[0];
+    let tree = h.render(props);
+    (inputOf(tree).props.onChange as (e: unknown) => void)({ target: { value: '정리' } });
+    tree = h.render(props);
+    assert.equal(findElements(tree, el => el.props['data-folder-new'] === '').length, 0, 'no + 정리 새 폴더');
+    assert.equal(findElements(tree, el => el.props['data-folder-row'] === 'f-flow').length, 0, 'the Flow folder is not offered');
+    assert.ok(findElements(tree, el => el.props['data-folder-taken'] === '')[0], 'a short note says it cannot be chosen here');
+    (inputOf(tree).props.onKeyDown as (e: unknown) => void)(mkKeyEvent({ key: 'Enter', keyCode: 13 }).event);
+    await new Promise(r => setTimeout(r, 0));
+    assert.equal(commits, 0);
+    assert.deepEqual(picks, [], 'Enter neither makes a folder nor moves into the Flow folder');
+  } finally {
+    h.unmount();
+  }
 });
 
 test('6. MemoBox: 조합 중 Enter/beforeinput 줄바꿈을 막고, 조합 종료 후 일반 Enter 줄바꿈은 유지한다', () => {

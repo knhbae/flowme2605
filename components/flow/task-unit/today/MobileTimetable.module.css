@@ -62,6 +62,9 @@
 .one .chip { flex: none; }
 /* 폴더 고르기 v1: the shared 칩 줄 in the write sheet (one row that scrolls sideways). */
 .ttChips { margin: 6px -16px 12px 0; padding-right: 16px; }
+/* While the write sheet is open the 5-second notice (a new folder's 되돌리기) sits at the top, above the sheet, so it can be
+   pressed and covers nothing in the sheet (Codex 12/1 FIX 2). */
+:global(body:has([data-v4-tt-wrow])) :global([data-v4-snack]) { z-index: 32; top: max(12px, env(safe-area-inset-top)); bottom: auto; }
 .acts { display: grid; }
 .act { min-height: 48px; padding: 12px 2px; border: 0; border-top: 1px solid var(--v4-line); background: none; font: inherit; color: var(--v4-ink); text-align: left; }
 .act:disabled { opacity: .45; }

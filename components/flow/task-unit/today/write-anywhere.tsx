@@ -19,6 +19,8 @@ import { defaultFolder, imeHoldsKey } from '../../../../lib/flow/task-unit/compu
 import { pendingFolder } from '../line/line-return';
 import { snack } from './preview-context';
 import s from './write-anywhere.module.css';
+// The popup is in a portal on <body>: it takes today-v4's colour tokens (dark mode too) from their own class (Codex 12/1).
+import v4 from './TuTodayV4.module.css';
 
 /** A title field's full box on screen (including its top timed-header wrapper, capped at the textarea bottom). */
 export function glyphBox(field: HTMLTextAreaElement): { top: number; bottom: number } {
@@ -521,7 +523,7 @@ export function WriteAnywhere({ store, root, writeNoFolder, writeInFolder, onWri
   const listRight = list?.right ?? window.innerWidth;
   const popLeft = pop.left ?? Math.max(8, listLeft + 44);
   const popMaxWidth = pop.maxWidth ?? Math.max(160, Math.min(312, Math.floor(listRight - listLeft - 16)));
-  return createPortal(<div className={s.layer} data-wa-pop="">
+  return createPortal(<div className={v4.root}><div className={s.layer} data-wa-pop="">
     <div className={s.line} data-wa-line="" style={{ top: pop.line - 1, left: listLeft + 44, right: Math.max(0, window.innerWidth - listRight) + 16 }} />
     <div ref={box} tabIndex={-1} className={s.pop} data-wa-side={pop.side}
       style={{ top: pop.top, left: popLeft, maxWidth: popMaxWidth }}>
@@ -538,7 +540,7 @@ export function WriteAnywhere({ store, root, writeNoFolder, writeInFolder, onWri
           undoMade={false} />
       </div>}
     </div>
-  </div>, document.body);
+  </div></div>, document.body);
 }
 
 /**

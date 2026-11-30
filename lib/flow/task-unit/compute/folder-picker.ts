@@ -116,7 +116,10 @@ export type FindRow =
   | { kind: 'none' }
   | { kind: 'folder'; id: string; depth: number; path: string | null; pinned: boolean; closed: boolean }
   | { kind: 'closed-toggle'; count: number; open: boolean }
-  | { kind: 'new'; name: string };
+  | { kind: 'new'; name: string }
+  /** The typed name belongs to a folder this place cannot take (an imported Flow folder on the 고르기 막대): no new folder of
+   * that name, and that folder is not offered either (Codex 12/1 FIX 1). */
+  | { kind: 'taken'; name: string };
 const JAMO_ONLY = /^[ㄱ-ㅎㅏ-ㅣ\s]+$/;
 const MAX_FOUND = 12;
 /**
@@ -151,12 +154,27 @@ export function findRows<F extends PickerFolder>(folders: readonly F[], lastUsed
     if (parent && folderNameKey(parent.title).includes(key)) found.push(f.id);
   }
   const rows: FindRow[] = found.map(id => row(live.find(f => f.id === id)!, 0, true));
-  const exact = live.some(f => folderNameKey(f.title) === key);
-  if (allowCreate && !exact && !JAMO_ONLY.test(typed)) {
+  const target = newFolderTarget(folders, typed, opts);
+  if (target.kind === 'taken') rows.push({ kind: 'taken', name: typed });
+  else if (allowCreate && target.kind === 'new' && !JAMO_ONLY.test(typed)) {
     const add: FindRow = { kind: 'new', name: typed };
     if (rows.length) rows.push(add); else rows.unshift(add);
   }
   return rows;
+}
+/**
+ * What a typed name means for 새 폴더 here: an existing folder this place may take (pick it), one it may not (`taken`:
+ * nothing is made or moved — a same name would be refused anyway), or a free name (`new`). Every live folder counts for
+ * the name; only the pickable ones are targets.
+ */
+export function newFolderTarget<F extends PickerFolder>(folders: readonly F[], name: string, opts: { noSource?: boolean } = {}):
+  { kind: 'existing'; id: string } | { kind: 'taken' } | { kind: 'new' } | { kind: 'empty' } {
+  const key = folderNameKey(name);
+  if (!key) return { kind: 'empty' };
+  const same = folders.filter(f => !f.deleted_at && folderNameKey(f.title) === key);
+  if (!same.length) return { kind: 'new' };
+  const ok = pickableFolders(same, opts)[0];
+  return ok ? { kind: 'existing', id: ok.id } : { kind: 'taken' };
 }
 /** The row picked first: the current folder's row when nothing is typed, the top row otherwise. */
 export function firstRow(rows: readonly FindRow[], current: string | null | undefined, typed: boolean): number {
