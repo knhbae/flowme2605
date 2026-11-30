@@ -1,6 +1,17 @@
 ﻿# 지금 FlowMe
 
-## 지금 운영 (맨 위 한 단락만 최신, 11/30 늦은 밤 갱신)
+## 지금 운영 (맨 위 한 단락만 최신, 11/30 밤 '하는 중' 켬)
+
+- 운영: **`984e5e73` / `ttSiodndTPW3-hrk3-fvd`** (`claude/ongoing-step1-20261130`). '하는 중' 1단계 켬(`ONGOING_WRITE=true`). 미리보기 계정 전용.
+  - 운영 DB `20261130120000_flowme_tu_ongoing_v1` 11/30 적용(사용자 승인 "승인.."). 백업 스키마 flowme_backup_20261130b, precheck PASS, verify md5 14/14·권한 OK·할 일 변경 0. 기록 `D:/flowme-claude-scratch/db-backups/20261130-ongoing-v1/APPLIED.md`.
+  - 켜기 전 추가: 대기 중인 하는 중 변경을 저장 상태에 '하는 중 변경 N건 대기'로 표시, 같은 ID 후속 명령은 대기 중인 생성 뒤에서 대기. 보류함 '다시 시도'는 원래 opId·payload를 먼저 보내 이미 반영된 op를 두 번 반영하지 않고, 새 재시도도 큐의 원래 자리를 지킨다.
+  - Codex ON 검토 3회차 PASS(r1 구판 공유 큐 재시도 중복 7→14쪽 / r2 재시도 큐 순서로 12/2 사라짐 FIX). 실제 Chrome 공유 IndexedDB 재현 통과. 첫 로드 gzip 운영 OFF와 같음.
+  - Inspect 685초, 배포 786초, DEPLOYED. 배포 뒤 3105 /alpha 200(새 빌드), /alpha/old 307, /f 404, 공개 주소 200(새 빌드).
+  - release `D:/flowme-work/codex/ongoing-on-r3-20261130-164215/release`. 복귀: d1f4e1a9(OFF, `D:/flowme-work/codex/ongoing-step1-r4-20261130-143438/release`) → 38875eb2 → e7d16bbd. DB 롤백은 같은 폴더 rollback.sql(함수만, ext.ongoing 보존).
+  - 2단계로 미룬 것: 권유 3종, 시간 조각.
+
+## 11/30 늦은 밤 기록
+
 
 - 운영: **`d1f4e1a9` / `TIGLUnw5bcJc_2bmE2sre`** (`claude/ongoing-step1-20261130`, 38875eb2 위). '하는 중' 1단계, 쓰기 스위치 `ONGOING_WRITE=false`. DB 변경 없음(마이그레이션 `20261130120000`은 파일만, 미적용).
   - 꺼진 상태에서 보이는 변화: 오늘 탭의 '이번 주·이번 달 안에' 줄이 기간 접힘 한 줄로 합쳐짐(하는 중 0개). `task.ongoing`은 보내지 않는다.
