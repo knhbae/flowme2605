@@ -10,7 +10,8 @@ import { localToday } from '../../../../lib/flow/task-unit/compute/dates';
 import { isImeComposing } from '../../../../lib/flow/task-unit/compute/line-input';
 import {
   decideFinishPrompt, FINISH_BAR_MS, FINISH_CHOSEN_MS, FINISH_FEEL_WRITE, FINISH_FEELS, FINISH_NOTE_PLACEHOLDER, finishArrowIndex,
-  finishCurrentFields, finishDock, finishEnterSaves, finishFeelLabel, finishNoteOp, finishStorage, finishTypedNoteOp, finishUndoNoteOp,
+  FINISH_SAVE_FAILED, finishCurrentFields, finishEnterSaves, finishFeelLabel, finishNoteOp, finishPlacement, finishStorage, finishTypedNoteOp,
+  finishUndoNoteOp, runFinishUndo,
   readFinishAsk, readFinishMemory, writeFinishAsk, type FinishClock, type FinishFeel, type FinishMemory, type FinishStorage,
 } from '../../../../lib/flow/task-unit/compute/finish-prompt';
 import { PROGRESS_NOTES_WRITE, recordLimit } from '../../../../lib/flow/task-unit/model/record-extra';
@@ -79,11 +80,15 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, end, e
   const legacyExt = () => store.getDayRecords(taskId).find(r => !r.deleted_at && r.day === day)?.ext;
   const fields = () => finishCurrentFields(store.getRecordNotes(), taskId, day, legacyExt());
   const [hasNote, setHasNote] = useState(() => !!fields().note);
+  // A save that failed keeps the bar and the typed text, with the reason in the bar itself (not a notice that can be replaced).
+  const [error, setError] = useState('');
+  const busy = useRef(false), failed = useRef(false);
 
-  function commit(op: TuOp | null): Promise<boolean> {
+  function commit(op: TuOp | null, report = true): Promise<boolean> {
     if (!op) return Promise.resolve(true);
-    return store.commitOps([op]).then(() => true, () => { notice({ text: '저장하지 못했어요. 다시 해 주세요.' }); return false; });
+    return store.commitOps([op]).then(() => true, () => { if (report) notice({ text: FINISH_SAVE_FAILED }); return false; });
   }
+  function saveFailed() { failed.current = true; setError(FINISH_SAVE_FAILED); }
   function stopTimer() { const t = timer.current; if (t?.handle) clearTimeout(t.handle); timer.current = null; }
   function runTimer() {
     const t = timer.current;
@@ -115,7 +120,8 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, end, e
   function touch() { if (!touched.current) { touched.current = true; engaged(); setPaused(held()); } }
   /** × · Esc · a swipe: nothing chosen is one ignore; after a chip or a line it just closes. */
   function dismiss() {
-    if (live.current.mode === 'write') { saveLine(); return; }
+    // ✕ after a failed save closes without another try (the user saw the failure and chose to close).
+    if (live.current.mode === 'write' && !failed.current) { void saveLine(); return; }
     finish(touched.current ? 'closed' : 'ignored');
   }
   function pickFeel(feel: FinishFeel) {
@@ -132,28 +138,39 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, end, e
     flushSync(() => setMode('write'));
     input.current?.focus({ preventScroll: true });
   }
-  /** 남기기 · Enter · a tap outside · ✕ while writing: the line is saved (emptied: the earlier line goes), then the bar closes. */
-  function saveLine() {
-    if (ended.current) return;
+  /** 남기기 · Enter · a tap outside · ✕ while writing: the line is saved (emptied: the earlier line goes), then the bar closes.
+   * A failed save keeps the bar open with the text (Codex r2). */
+  async function saveLine() {
+    if (ended.current || busy.current) return;
     const text = input.current?.value ?? draft.current ?? '';
     const had = fields().note ?? '';
     const op = finishNoteOp(store.getRecordNotes(), taskId, day, { note: text }, { feelWrite, legacyExt: legacyExt() });
     const written = op?.kind === 'note.put' ? op.values.note ?? '' : '';
+    busy.current = true; setError('');
+    const ok = await commit(op, false);
+    busy.current = false;
+    if (!ok) { saveFailed(); return; }
     finish('closed');
-    void commit(op).then(ok => { if (ok && written && written !== had) notice({ text: '한 줄 남겼어요' }); });
+    if (written && written !== had) notice({ text: '한 줄 남겼어요' });
   }
   function removeChosenFeel() {
     void commit(finishUndoNoteOp(store.getRecordNotes(), taskId, day, live.current.chosen, { legacyExt: legacyExt() }));
   }
   async function undoCheck() {
-    if (ended.current) return;
+    if (ended.current || busy.current) return;
     // A line being written stays (the note is kept on an uncheck): saved first, then the check and this bar's feel go.
+    // If it cannot be saved, nothing is undone and the bar keeps the text (Codex r2).
     const typed = live.current.mode === 'write' ? input.current?.value ?? draft.current : null;
+    busy.current = true; stopTimer(); setError('');
+    const result = await runFinishUndo({
+      saveTyped: () => commit(finishTypedNoteOp(store.getRecordNotes(), taskId, day, typed ?? null, { feelWrite, legacyExt: legacyExt() }), false),
+      undoCheck: () => store.undo(target.undo),
+      removeFeel: removeChosenFeel,
+    });
+    busy.current = false;
+    if (result === 'save-failed') { saveFailed(); return; }
     ended.current = true; stopTimer();
-    await commit(finishTypedNoteOp(store.getRecordNotes(), taskId, day, typed ?? null, { feelWrite, legacyExt: legacyExt() }));
-    try { await store.undo(target.undo); }
-    catch { end('closed'); notice({ text: '되돌리지 못했어요' }); return; }
-    removeChosenFeel();
+    if (result === 'undo-failed') { end('closed'); notice({ text: '되돌리지 못했어요' }); return; }
     end('undone');
     const redo = target.redoDone;
     notice({ text: '되돌렸어요', ...(redo ? { action: { label: '다시 끝내기', run: () => { void store.setDone(redo, true, localToday()); } } } : {}) });
@@ -175,7 +192,7 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, end, e
   }, []);
   // The check undone elsewhere (the line's circle, 자세히, another device) while the bar is open: the chosen feel goes, the note stays.
   useEffect(() => store.subscribe(() => {
-    if (ended.current) return;
+    if (ended.current || busy.current) return;
     const task = store.getTask(taskId);
     setHasNote(!!fields().note);
     if (!task || task.deleted_at || task.status !== 'done') { ended.current = true; stopTimer(); queueMicrotask(removeChosenFeel); end('undone'); }
@@ -206,29 +223,33 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, end, e
     if (mode !== 'write') return;
     const el = input.current;
     if (el) { el.focus({ preventScroll: true }); el.setSelectionRange(el.value.length, el.value.length); }
-    const onDown = (e: PointerEvent) => { if (root.current && !root.current.contains(e.target as Node)) saveLine(); };
+    const onDown = (e: PointerEvent) => { if (!failed.current && root.current && !root.current.contains(e.target as Node)) void saveLine(); };
     document.addEventListener('pointerdown', onDown, true);
     return () => document.removeEventListener('pointerdown', onDown, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode]);
   // Where it sits: PC docks to the list column's bottom-right; on a phone it rides above the keyboard while writing.
   useLayoutEffect(() => {
-    const place = () => {
-      const ws = root.current?.closest('[data-tu-workspace]') ?? document.querySelector('[data-tu-workspace]');
-      if (ws?.getAttribute('data-v4-layout') === 'pc') {
-        // The list column (the workspace's main pane), not the side panes.
-        const column = (ws.querySelector(':scope > [data-tu-pane]') ?? ws.querySelector('[data-tu-pane]'))?.getBoundingClientRect();
-        const at = finishDock(column, document.documentElement.clientWidth || window.innerWidth);
-        if (at) { setDock({ left: 'auto', right: at.right, width: at.width, maxWidth: 'none', bottom: 20, margin: 0 }); return; }
-      }
-      const kb = mode === 'write' ? keyboardInset(window.visualViewport, window.innerHeight) : 0;
-      setDock(kb > 0 ? { bottom: kb + 8 } : undefined);
-    };
+    const ws = root.current?.closest('[data-tu-workspace]') ?? document.querySelector('[data-tu-workspace]');
+    // The list column (the workspace's main pane), not the side panes.
+    const column = ws ? ws.querySelector(':scope > [data-tu-pane]') ?? ws.querySelector('[data-tu-pane]') : null;
+    // Layout mode and column are read fresh every time: the workspace switches phone/tablet/pc after the resize event.
+    const place = () => setDock(finishPlacement(ws?.getAttribute('data-v4-layout'), column?.getBoundingClientRect(),
+      document.documentElement.clientWidth || window.innerWidth, mode === 'write' ? keyboardInset(window.visualViewport, window.innerHeight) : 0));
+    let frame = 0;
+    const onResize = () => { place(); cancelAnimationFrame(frame); frame = requestAnimationFrame(place); };
     place();
     const vv = window.visualViewport;
-    window.addEventListener('resize', place);
+    window.addEventListener('resize', onResize);
     vv?.addEventListener('resize', place); vv?.addEventListener('scroll', place);
-    return () => { window.removeEventListener('resize', place); vv?.removeEventListener('resize', place); vv?.removeEventListener('scroll', place); };
+    const layout = ws && typeof MutationObserver !== 'undefined' ? new MutationObserver(place) : null;
+    if (ws) layout?.observe(ws, { attributes: true, attributeFilter: ['data-v4-layout'] });
+    const sized = column && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(place) : null;
+    if (column) sized?.observe(column);
+    return () => {
+      cancelAnimationFrame(frame); layout?.disconnect(); sized?.disconnect();
+      window.removeEventListener('resize', onResize); vv?.removeEventListener('resize', place); vv?.removeEventListener('scroll', place);
+    };
   }, [mode]);
 
   const onKeyDown = (e: ReactKeyboardEvent<HTMLElement>) => {
@@ -255,16 +276,17 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, end, e
             onChange={e => { draft.current = e.currentTarget.value; }}
             onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }}
             onKeyDown={e => {
-              if (e.key === 'Enter') { if (finishEnterSaves(e, composing.current)) { e.preventDefault(); saveLine(); } return; }
-              if (e.key === 'Escape' && !isImeComposing(e, composing.current)) { e.preventDefault(); saveLine(); }
+              if (e.key === 'Enter') { if (finishEnterSaves(e, composing.current)) { e.preventDefault(); void saveLine(); } return; }
+              if (e.key === 'Escape' && !isImeComposing(e, composing.current)) { e.preventDefault(); void saveLine(); }
             }} />
-          <button type="button" className={s.go} data-v4-finish-save="" onClick={saveLine}>남기기</button>
+          <button type="button" className={s.go} data-v4-finish-save="" onClick={() => void saveLine()}>남기기</button>
         </div>
       : <div className={s.row} role="group" aria-label="어땠어요" data-finish-row="">
           {feelWrite && FINISH_FEELS.map(feel => <button key={feel} type="button" className={s.feel + ' ' + s[feel]} data-v4-finish-feel={feel}
             aria-pressed={chosen === feel} onClick={() => pickFeel(feel)}>{finishFeelLabel(feel)}{chosen === feel ? ' ✓' : ''}</button>)}
           <button type="button" className={s.pen + (hasNote ? ' ' + s.has : '')} data-v4-finish-pen="" onClick={openLine}>{hasNote ? '✎ 한 줄 있음' : '✎ 한 줄'}</button>
         </div>}
+    {error && <p className={s.error} role="alert" data-v4-finish-error="">{error}</p>}
     {mode === 'chips' && <span key={timerKey} className={s.tm} data-paused={paused ? '' : undefined} style={{ animationDuration: timerMs + 'ms' }} aria-hidden="true" />}
   </section>;
 }

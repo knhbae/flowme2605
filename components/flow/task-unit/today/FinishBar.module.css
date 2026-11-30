@@ -25,6 +25,7 @@
   font-size: 16px; padding: 5px 0; outline: none; }
 .go { min-height: 32px; padding: 0 12px; border: 0; border-radius: 9px; background: var(--v4-acc); color: var(--v4-onacc); font: inherit;
   font-size: 0.875rem; font-weight: 700; }
+.error { margin: 4px 0 0; font-size: 0.75rem; color: var(--v4-red); }
 .tm { position: absolute; left: 0; bottom: 0; height: 2px; width: 100%; background: var(--v4-acc); opacity: .55; transform-origin: left;
   animation: finishShrink 4s linear forwards; }
 .tm[data-paused] { animation-play-state: paused; }

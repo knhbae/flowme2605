@@ -158,6 +158,32 @@ export function finishDock(column: { left: number; right: number } | null | unde
   const width = Math.min(440, column.right - column.left - 48, barRight - left);
   return width >= 200 ? { right: Math.round(viewportWidth - barRight), width: Math.round(width) } : null;
 }
+export type FinishPlacement = { left?: 'auto'; right?: number; width?: number; maxWidth?: 'none'; bottom?: number; margin?: number };
+/**
+ * Where the bar sits for the workspace layout right now (Codex r2: recomputed whenever the layout or the column changes, so
+ * 1280 → 1024 → 1280 lands back in the list column): PC docks in the list column, a tablet or phone keeps the CSS spot,
+ * lifted above the keyboard while writing. undefined = the CSS spot.
+ */
+export function finishPlacement(layout: string | null | undefined, column: { left: number; right: number } | null | undefined,
+    viewportWidth: number, keyboard: number): FinishPlacement | undefined {
+  if (layout === 'pc') {
+    const at = finishDock(column, viewportWidth);
+    if (at) return { left: 'auto', right: at.right, width: at.width, maxWidth: 'none', bottom: 20, margin: 0 };
+  }
+  return keyboard > 0 ? { bottom: keyboard + 8 } : undefined;
+}
+export const FINISH_SAVE_FAILED = '저장하지 못했어요. 다시 해 주세요.';
+/**
+ * 되돌리기 (Codex r2): the typed line is saved first; when that save fails nothing is undone, the bar stays with the text and says
+ * so. Only after it is saved (or there is nothing to save) the check goes, then this bar's feel.
+ */
+export async function runFinishUndo(steps: { saveTyped: () => Promise<boolean>; undoCheck: () => Promise<void>; removeFeel: () => void }):
+    Promise<'save-failed' | 'undo-failed' | 'undone'> {
+  if (!(await steps.saveTyped())) return 'save-failed';
+  try { await steps.undoCheck(); } catch { return 'undo-failed'; }
+  steps.removeFeel();
+  return 'undone';
+}
 /** Enter saves the line, except while a Korean syllable is still composing (the Enter that ends composing is not a save). */
 export function finishEnterSaves(event: ImeEventLike & { key?: string }, composing = false): boolean {
   return event.key === 'Enter' && !isImeComposing(event, composing);

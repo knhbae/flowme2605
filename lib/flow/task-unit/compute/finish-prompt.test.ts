@@ -6,7 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import {
   decideFinishPrompt, FINISH_BURST_MS, FINISH_DAY_OFF_TEXT, FINISH_FEEL_WRITE, finishArrowIndex, finishEngaged, finishEnterSaves,
-  finishDock, finishIgnored, finishMemoryFor, finishNoteOp, finishTypedNoteOp, finishUndoNoteOp, freshFinishClock, readFinishAsk, readFinishMemory, writeFinishAsk,
+  FINISH_SAVE_FAILED, finishDock, finishIgnored, finishMemoryFor, finishNoteOp, finishPlacement, finishTypedNoteOp, finishUndoNoteOp, runFinishUndo, freshFinishClock, readFinishAsk, readFinishMemory, writeFinishAsk,
   writeFinishMemory, type FinishCheck, type FinishClock, type FinishMemory, type FinishStorage,
 } from './finish-prompt';
 import { submittedDetail } from './held-text';
@@ -194,6 +194,8 @@ test('in-memory server with the switch on: feel lands on the same tu_record_note
   assert.deepEqual(rows()[0].fields, { note: '영수증 정리' }, 'unchecking took the feel away, the note stays');
 });
 
+const finishCurrentNote = (rows: readonly RecordNote[], id: string) => rows.find(n => n.target_id === id && n.day === DAY && !n.deleted_at)?.fields.note;
+
 async function withStore(work: (store: TuActiveStore, backend: TuMemoryBackend) => Promise<void>) {
   const backend = new TuMemoryBackend([OWNER], () => CLOCK);
   const storage = new Map<string, string>();
@@ -265,7 +267,64 @@ test('되돌리기 while writing (Codex 12/01): the typed line is saved first, t
   const src = fs.readFileSync(path.resolve(__dirname, '../../../../components/flow/task-unit/today/FinishBar.tsx'), 'utf8');
   const undo = src.slice(src.indexOf('async function undoCheck'));
   assert.ok(undo.indexOf('finishTypedNoteOp(') > 0 && undo.indexOf('finishTypedNoteOp(') < undo.indexOf('store.undo(target.undo)'), 'the bar saves the typed line before the undo');
-  assert.ok(src.includes('finishDock(column, '), 'docks to the list column');
+  assert.ok(src.includes("finishPlacement(ws?.getAttribute('data-v4-layout'), column?.getBoundingClientRect()"), 'docks to the list column');
+});
+
+test('되돌리기 when the typed line cannot be saved (Codex r2): nothing is undone; the bar keeps the text and says so', async () => {
+  const steps: string[] = [];
+  const run = (saved: boolean, undoThrows = false) => runFinishUndo({
+    saveTyped: async () => { steps.push('save'); return saved; },
+    undoCheck: async () => { steps.push('undo'); if (undoThrows) throw new Error('kept-other'); },
+    removeFeel: () => { steps.push('feel'); },
+  });
+  assert.equal(await run(false), 'save-failed');
+  assert.deepEqual(steps.splice(0), ['save'], 'a failed save: no undo, the feel stays');
+  assert.equal(await run(true), 'undone');
+  assert.deepEqual(steps.splice(0), ['save', 'undo', 'feel']);
+  assert.equal(await run(true, true), 'undo-failed');
+  assert.deepEqual(steps.splice(0), ['save', 'undo'], 'the check could not be undone: the feel stays too');
+  assert.equal(FINISH_SAVE_FAILED, '저장하지 못했어요. 다시 해 주세요.');
+  // A store whose local write fails (IndexedDB quota): the check stays done, and the typed text is still the bar's to retry.
+  await withStore(async store => {
+    const id = newTaskId();
+    await store.putTask(id, { title: '장보기', do_unit: 'day', do_date: DAY, sort_key: 'M', folder_id: null, parent_id: null });
+    await store.setDone(id, true, DAY);
+    const target = { firstOpId: store.peekUndo!()!.firstOpId! };
+    const op = finishTypedNoteOp(store.getRecordNotes(), id, DAY, '영수증 정리하다 30분 더')!;
+    const result = await runFinishUndo({
+      saveTyped: () => Promise.reject(new DOMException('quota', 'QuotaExceededError')).then(() => true, () => false),
+      undoCheck: () => store.undo(target), removeFeel: () => {},
+    });
+    assert.equal(result, 'save-failed');
+    assert.equal(store.getTask(id)?.status, 'done', 'still done: nothing was undone');
+    assert.equal(store.canUndoCommand(target), true, 'the retry can still undo it');
+    assert.deepEqual(await runFinishUndo({ saveTyped: () => store.commitOps([op]).then(() => true, () => false),
+      undoCheck: () => store.undo(target), removeFeel: () => {} }), 'undone');
+    assert.equal(store.getTask(id)?.status, 'open');
+    assert.equal(finishCurrentNote(store.getRecordNotes(), id), '영수증 정리하다 30분 더');
+  });
+  const src = fs.readFileSync(path.resolve(__dirname, '../../../../components/flow/task-unit/today/FinishBar.tsx'), 'utf8').replace(/\r/g, '');
+  const undo = src.slice(src.indexOf('async function undoCheck'), src.indexOf('// 4 s, then down'));
+  assert.ok(undo.includes("if (result === 'save-failed') { saveFailed(); return; }"), 'failed save: the bar stays');
+  assert.ok(undo.indexOf("saveFailed(); return;") < undo.indexOf('ended.current = true'), 'it returns before the bar is ended');
+  assert.ok(undo.includes(', false),'), 'the failure is shown in the bar, not as a notice that the next one replaces');
+  assert.ok(src.includes('role="alert" data-v4-finish-error=""'));
+  const save = src.slice(src.indexOf('async function saveLine'), src.indexOf('function removeChosenFeel'));
+  assert.ok(save.indexOf('if (!ok) { saveFailed(); return; }') < save.indexOf("finish('closed')"), '남기기 keeps the text on a failed save too');
+});
+
+test('placement follows the layout on every change (Codex r2 P3): 1280 → 1024 → 1280 goes dock → CSS spot → dock', () => {
+  const column = { left: 200, right: 680 };
+  const steps = [finishPlacement('pc', column, 1280, 0), finishPlacement('tablet', { left: 200, right: 1024 }, 1024, 0), finishPlacement('pc', column, 1280, 0)];
+  assert.deepEqual(steps, [
+    { left: 'auto', right: 624, width: 432, maxWidth: 'none', bottom: 20, margin: 0 }, undefined,
+    { left: 'auto', right: 624, width: 432, maxWidth: 'none', bottom: 20, margin: 0 }]);
+  assert.equal(finishPlacement('phone', column, 390, 0), undefined);
+  assert.deepEqual(finishPlacement('phone', column, 390, 254), { bottom: 262 }, 'writing on a phone: above the keyboard');
+  assert.equal(finishPlacement('pc', { left: 200, right: 420 }, 1280, 0), undefined, 'a narrow column falls back to the CSS spot');
+  const src = fs.readFileSync(path.resolve(__dirname, '../../../../components/flow/task-unit/today/FinishBar.tsx'), 'utf8');
+  assert.ok(src.includes("attributeFilter: ['data-v4-layout']") && src.includes('new ResizeObserver(place)') && src.includes('requestAnimationFrame(place)'),
+    'recomputed when the workspace switches layout, the column resizes, and a frame after the resize event');
 });
 
 test('SQL 20261201090000: replaces only tu_record_values_valid_v2, pinned to its applied body; feel is easy | ok | hard; rollback guards rows; verify is read-only', () => {
