@@ -703,6 +703,12 @@
 
 /* ---------- Future View v1.2 + Today Tidy v1.3 B (phone) ---------- */
 .phoneHeadHost { flex: none; background: var(--v4-bg); }
+/* 모바일 시간표: [목록 | 시간표] at the right of the phone 오늘 tab; in 시간표 the day nav (‹ 11.30 (월) ›) sits at its left. */
+.ttRow { flex: none; display: flex; align-items: center; justify-content: space-between; gap: 6px; min-height: 44px; padding: 0 12px 0 6px; background: var(--v4-bg); }
+.ttHead { flex: 1; min-width: 0; display: flex; align-items: center; }
+.ttSeg { flex: none; display: flex; padding: 2px; border: 1px solid var(--v4-line); border-radius: 999px; background: var(--v4-field); }
+.root .ttSeg > button { min-height: 32px; padding: 0 12px; border: 0; border-radius: 999px; background: none; font-size: 13px; color: var(--v4-ink2); }
+.root .ttSeg > button[aria-pressed="true"] { background: var(--v4-bg); color: var(--v4-ink); font-weight: 700; box-shadow: 0 1px 2px rgb(0 0 0 / 12%); }
 /* Fixed 44px single top row: [icon 11월 26일 목] ... [다음 달까지 n ›] [‹ 지난 날 / 오늘로]. Never changes height or scroll position. */
 .phoneTop { display: flex; align-items: center; justify-content: space-between; flex-wrap: nowrap; gap: 4px; height: 44px; min-height: 44px; max-height: 44px; padding: 0 12px; background: var(--v4-bg); }
 .phoneTopRight { display: flex; align-items: center; flex: none; gap: 4px; }

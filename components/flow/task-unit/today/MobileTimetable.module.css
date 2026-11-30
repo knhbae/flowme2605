@@ -1,0 +1,71 @@
+/* 모바일 시간표 (mockup style-mockup/mobile-timetable-v1.html v8), on the today-v4 tokens. 30 minutes = 40px. */
+.root { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--v4-bg); color: var(--v4-ink); }
+.nav { display: flex; align-items: center; gap: 2px; min-width: 0; }
+.nav > button { flex: none; width: 36px; min-height: 44px; padding: 0; border: 0; background: none; font-size: 20px; color: var(--v4-ink2); }
+.nav > b { font-size: 15px; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.strip { flex: none; width: 100%; height: 44px; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 14px;
+  border: 0; border-block: 1px solid var(--v4-line); background: var(--v4-pill); font: inherit; font-size: 13px; color: var(--v4-ink2); text-align: left; }
+.strip b { color: var(--v4-ink); }
+.body { flex: 1; min-height: 0; overflow-y: auto; position: relative; overscroll-behavior: contain; padding: 10px 0 80px; }
+.grid { position: relative; margin: 0 4px 0 44px; }
+.hour { position: absolute; left: -44px; width: 38px; text-align: right; font-size: 11px; color: var(--v4-ink3); transform: translateY(-7px);
+  font-variant-numeric: tabular-nums; pointer-events: none; }
+.slot { position: absolute; left: 0; right: 0; height: 40px; width: 100%; padding: 0; border: 0; border-top: 1px solid var(--v4-line); background: none; display: block; }
+.half { border-top-style: dashed; }
+.slot:active { background: var(--v4-tint); }
+.target { background: var(--v4-accbg); outline: 2px dashed var(--v4-acc); outline-offset: -2px; z-index: 1; }
+.now { position: absolute; left: -6px; right: 0; height: 0; border-top: 2px solid var(--v4-red); z-index: 3; pointer-events: none; }
+.now::before { content: ""; position: absolute; left: 0; top: -5px; width: 8px; height: 8px; border-radius: 50%; background: var(--v4-red); }
+
+.block { position: absolute; z-index: 2; display: flex; align-items: flex-start; gap: 4px; padding: 0 0 0 8px; overflow: hidden; cursor: pointer;
+  border-radius: 8px; background: var(--v4-pill); border: 1px solid var(--v4-line); border-left: 3px solid var(--fc);
+  user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
+.tx { flex: 1; min-width: 0; }
+.t { padding-top: 8px; font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fn { font-weight: 500; color: var(--v4-ink3); }
+.fn::after { content: ' · '; }
+.t2 { margin-top: 1px; font-size: 11px; color: var(--v4-ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* The check: a small faint circle at the right end; the hit area stays 40×34 (one tap = 완료). */
+.ck { flex: none; width: 40px; height: 34px; display: grid; place-items: center; padding: 0; border: 0; background: none; }
+.ck i { width: 14px; height: 14px; display: grid; place-items: center; border: 1.5px solid var(--v4-cbb); border-radius: 50%; opacity: .8; }
+.done .ck i { background: var(--fc); border-color: var(--fc); opacity: 1; }
+.done .ck i::after { content: ""; width: 6px; height: 3px; border-left: 1.5px solid #fff; border-bottom: 1.5px solid #fff; transform: translateY(-1px) rotate(-45deg); }
+.done .t { text-decoration: line-through; color: var(--v4-ink3); }
+.pressing { transform: scale(.98); transition: transform .4s ease; }
+.lifted { z-index: 6; background: var(--v4-bg); box-shadow: 0 10px 24px rgb(0 0 0 / 28%); transform: scale(1.03); transition: transform .12s ease, box-shadow .12s ease; }
+.lifted::after { content: attr(data-time); position: absolute; right: 42px; top: 7px; padding: 1px 6px; border-radius: 6px; background: var(--v4-acc);
+  color: var(--v4-onacc); font-size: 11px; font-weight: 700; font-variant-numeric: tabular-nums; }
+
+.scrim { position: fixed; inset: 0; z-index: 30; background: var(--v4-scrim); }
+.sheet { position: fixed; left: 0; right: 0; bottom: 0; z-index: 31; max-width: 560px; max-height: 70dvh; margin: 0 auto; overflow-y: auto;
+  padding: 8px 16px calc(20px + env(safe-area-inset-bottom)); border-radius: 18px 18px 0 0; background: var(--v4-sheet); color: var(--v4-ink);
+  box-shadow: 0 -8px 24px var(--v4-shadow); overscroll-behavior: contain; }
+.grab { width: 36px; height: 4px; margin: 0 auto 10px; border-radius: 2px; background: var(--v4-cbb); }
+.sheet h3 { margin: 0 0 2px; font-size: 15px; font-weight: 700; overflow-wrap: anywhere; }
+.sub { margin: 0 0 10px; font-size: 12px; color: var(--v4-ink3); font-variant-numeric: tabular-nums; }
+.back { width: 32px; height: 32px; margin: -6px 2px -6px -8px; padding: 0; border: 0; background: none; font-size: 20px; color: var(--v4-ink2); vertical-align: middle; }
+.pick { width: 100%; min-height: 48px; display: flex; align-items: center; gap: 10px; padding: 12px 2px; border: 0; border-top: 1px solid var(--v4-line);
+  background: none; font: inherit; color: var(--v4-ink); text-align: left; }
+.pickWrite { --fc: var(--v4-acc); color: var(--v4-acc); font-weight: 700; }
+.pickTitle { min-width: 0; overflow-wrap: anywhere; }
+.dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--fc); }
+.f { margin-left: auto; flex: none; font-size: 12px; color: var(--v4-ink3); }
+.empty { padding: 12px 2px; font-size: 13px; color: var(--v4-ink3); }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin: 6px 0 12px; }
+.chip { min-height: 40px; padding: 8px 12px; display: inline-flex; align-items: center; border: 1px solid var(--v4-cbb); border-radius: 999px;
+  background: var(--v4-sheetfield); font: inherit; font-size: 13px; color: var(--v4-ink); }
+.chip:disabled { opacity: .45; }
+.chip[aria-pressed="true"] { border-color: var(--fc, var(--v4-acc)); background: var(--v4-accbg); font-weight: 700; }
+.chip .dot { margin-right: 6px; }
+.one { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin-right: -16px; padding-right: 16px; }
+.one::-webkit-scrollbar { display: none; }
+.one .chip { flex: none; }
+.acts { display: grid; }
+.act { min-height: 48px; padding: 12px 2px; border: 0; border-top: 1px solid var(--v4-line); background: none; font: inherit; color: var(--v4-ink); text-align: left; }
+.act:disabled { opacity: .45; }
+.act small { margin-left: 6px; color: var(--v4-ink3); }
+.wrow { display: flex; align-items: center; gap: 8px; margin: 4px 0 10px; padding-left: 10px; border-left: 3px solid var(--fc); }
+/* 16px keeps iOS from zooming in on focus. */
+.win { flex: 1; min-width: 0; padding: 8px 0; border: 0; border-bottom: 2px solid var(--v4-acc); border-radius: 0; background: none; outline: none;
+  font: inherit; font-size: 16px; color: var(--v4-ink); }
+.wgo { flex: none; min-height: 40px; padding: 0 14px; border: 0; border-radius: 10px; background: var(--v4-acc); color: var(--v4-onacc); font: inherit; font-weight: 700; }
