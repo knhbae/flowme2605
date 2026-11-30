@@ -5,6 +5,7 @@
 // occ.put, task.set extra); 진행률 keeps its percent and done commands (V11-1).
 import { useEffect, useLayoutEffect, useReducer, useRef, useState, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { isOpenOngoing } from '../../../../../lib/flow/task-unit/model/ongoing-read';
 import { amountText, canEndHere, endedPart, ringResult, setAmount, type Goal, type RecordMode, type RecordResult, type RecordView } from '../../../../../lib/flow/task-unit/compute/record-kind';
 import { localToday } from '../../../../../lib/flow/task-unit/compute/dates';
 import { isImeComposing } from '../../../../../lib/flow/task-unit/compute/line-input';
@@ -25,7 +26,7 @@ import { GoalEditor, RecordChip, RecordRing, RecordSheet, SuggestChip, type Reco
 import {
   checkOps, recordNoteOp, occurrenceRecordOp, occurrenceView, planOccurrenceRecordSheetCommands,
   planTaskRecordSheetCommands, projected, recordHistory, runningTimer, taskGoalOp,
-  taskPercentOps, taskRecordOp, taskView, type RecordChange,
+  taskPercentOps, taskRecordOp, taskView, sheetTaskView, type RecordChange,
 } from './record-model';
 import s from './record.module.css';
 import v4 from '../TuTodayV4.module.css';
@@ -35,7 +36,7 @@ function useStoreTick(store: TuStore) {
   const [, tick] = useReducer((n: number) => n + 1, 0);
   useEffect(() => store.subscribe(tick), [store]);
 }
-const viewOf = (store: TuStore, task: TuTask) => taskView(task, store.getDayRecords(task.id), localToday());
+const viewOf = (store: TuStore, task: TuTask) => sheetTaskView(task, store.getDayRecords(task.id), localToday());
 
 
 function flushStoreNow(store: TuStore) {
@@ -241,7 +242,9 @@ export function RecordSheetFor({ store, id, close, progressNotesWrite }: {
   };
   // 진행률 changed on another device while the sheet was open: the sheet asks before writing over it (Codex int-g r2 P2).
   const stale = view.mode === 'pct' && view.amount !== opened.amount ? view.amount : null;
+  // 하는 중: 여기까지 closes the day only; 끝내기 (the 하는 중 sheet) finishes it.
   return <Overlay close={close}><RecordSheet view={view} title={task.title} onSave={save} onTimer={timer} onClose={close} stale={stale}
+    partLabel={isOpenOngoing(task) ? '오늘은 여기까지' : undefined}
     initialNote={initialNote} writeNotes={writeNotes} onFlushHide={flushHide}
     history={recordHistory(dayRecords, today, unit)} /></Overlay>;
 }

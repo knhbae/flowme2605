@@ -62,7 +62,7 @@ const round = (v: number) => Math.round(v * 10) / 10;
  * The record sheet: the number, − +, quick values, the timer, this period's record, and [여기까지 끝내기 | 저장].
  * 진행률 reaching 100 asks "끝냄으로 할까요?" before ending; lowering a reached goal reopens it.
  */
-export function RecordSheet({ view, title, onSave, onTimer, onClose, history, stale = null, initialNote = '', writeNotes = PROGRESS_NOTES_WRITE, onFlushHide }: {
+export function RecordSheet({ view, title, onSave, onTimer, onClose, history, stale = null, initialNote = '', writeNotes = PROGRESS_NOTES_WRITE, onFlushHide, partLabel = '여기까지 끝내기' }: {
   view: RecordView; title: string; onSave: (result: RecordResult, noteText?: string, meta?: RecordSheetSaveMeta) => void | Promise<void>; onTimer?: () => void; onClose: () => void;
   /** One line under the numbers, e.g. "어제 30%". */
   history?: string | null;
@@ -74,6 +74,8 @@ export function RecordSheet({ view, title, onSave, onTimer, onClose, history, st
   writeNotes?: boolean;
   /** Flush a settled dirty note synchronously on pagehide / visibilitychange / beforeunload (never mid-composition). */
   onFlushHide?: (noteText: string) => void;
+  /** The 여기까지 button's words: a 하는 중 closes only the day ('오늘은 여기까지'). */
+  partLabel?: string;
 }) {
   const [draft, setDraft] = useState(view.amount), [asking, setAsking] = useState(false);
   const [overwrite, setOverwrite] = useState<{ part: boolean } | null>(null);
@@ -180,7 +182,7 @@ export function RecordSheet({ view, title, onSave, onTimer, onClose, history, st
       <button type="button" onClick={() => confirm(false)}>아니요</button>
       <button type="button" className={s.pri} onClick={() => confirm(true)}>끝냄</button></div>
       : <footer>
-        {!ended && canEndHere(view, draft) ? <button type="button" data-record-part="" onClick={() => save(true)}>여기까지 끝내기</button>
+        {!ended && canEndHere(view, draft) ? <button type="button" data-record-part="" onClick={() => save(true)}>{partLabel}</button>
           : <button type="button" onClick={onClose}>취소</button>}
         <button type="button" className={s.pri} data-record-save="" onClick={() => save()}>저장</button></footer>}
   </section>;

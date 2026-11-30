@@ -13,7 +13,7 @@ import { openOverdue, snack, usePreview, v4Part, type Snack } from '../today/pre
 import { doneText, movedText } from '../../../../lib/flow/task-unit/compute/today-d4';
 import { addDays, startOfWeek } from '../../../../lib/flow/task-unit/compute/dates';
 import { groupTitle } from '../../../../lib/flow/task-unit/compute/workspace';
-import { ONGOING_WRITE, ongoingMenuNote, startOngoingOp } from '../../../../lib/flow/task-unit/model/ongoing';
+import { ONGOING_WRITE, ongoingMenuNote } from '../../../../lib/flow/task-unit/model/ongoing-read';
 import { slashDay } from '../../../../lib/flow/task-unit/compute/today-d4';
 import { MoveSheet } from '../today/MoveSheet';
 import { insertLineBelow } from '../line/TuLineList';
@@ -175,8 +175,9 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     if(action==='ongoing'){
       if(!task || store.readOnly)return;
       const t=task,day=localToday(),start=slashDay(t.first_date??t.do_date??day);
-      void run(()=>[startOngoingOp(t,{opId:newOpId(),at:Date.now(),today:day})],'하는 중으로 옮겼어요.',
-        target=>({text:'하는 중으로 옮겼어요',sub:'“'+t.title+'” · 시작 '+start,undo:target}));
+      // The command module loads here, off the initial path (G-02).
+      void import('../../../../lib/flow/task-unit/model/ongoing').then(m=>run(()=>[m.startOngoingOp(t,{opId:newOpId(),at:Date.now(),today:day})],'하는 중으로 옮겼어요.',
+        target=>({text:'하는 중으로 옮겼어요',sub:'“'+t.title+'” · 시작 '+start,undo:target})),()=>setError('저장하지 못했습니다. 다시 시도해 주세요.'));
       return;
     }
     if(action==='detail'){if(task){setMenu(null);setDetail(task.id);}return;}

@@ -1,4 +1,5 @@
 import { isStage3 } from '../model/stage3';
+import { ONGOING_WRITE } from '../model/ongoing-read';
 import {isValidRecordValues} from '../model/record-extra';
 import {checkNoteCapacity,noteDraft,organizeHeldNotes,savedNote} from './held-notes';
 import type { TuDayMemo } from '../model/stage3';
@@ -317,6 +318,9 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     sender=new Sender({read:()=>database.read(),write,lead:work=>tabs.lead(work),online,
       now,wait:options.wait ?? (ms=>new Promise(resolve=>setTimeout(resolve,ms))),transport:options.transport,
       network:state=>{network=state;refreshStatus();},writeExtras:options.repeatExtrasWrite,writeNotes:options.progressNotesWrite,writeOngoing:options.ongoingWrite});
+  // '하는 중' 1단계: with the switch on, its command module loads (and registers) off the initial path; until then a queued
+  // one waits in the outbox.
+  if(options.ongoingWrite??ONGOING_WRITE)void import('../model/ongoing').catch(()=>{});
   }
   function endEdit(id:string) {
     stopTimer(id);composing.delete(id);

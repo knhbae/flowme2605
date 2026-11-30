@@ -12,7 +12,9 @@ import type { TuApplyResult, TuLookupResult, TuOpenResult, TuOpenValue, TuPullRe
 import type { TuServerOp } from './validate-batch';
 import { newOccurrenceRecordVersion, withDayRecordVersion, withOccurrenceRecordVersion, withRecordVersion } from '../model/version';
 import { sameValue } from '../model/goal';
-import type { TuOngoingEffect } from '../model/ongoing';
+import type { TuOngoingEffect } from '../model/ongoing-read';
+// Registers task.ongoing (the server always knows it; SQL: tu_task_ongoing_op_v1).
+import '../model/ongoing';
 
 type Receipt = {
   flowOutcome?:FlowOutcome; manualBefore?:boolean;

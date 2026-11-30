@@ -7,7 +7,9 @@ import { type TuRepeat } from '../model/stage3';
 import { activeHeldOps } from '../model/store-port';
 import { gateRecordOpForSend, legacyRecordNote, PROGRESS_NOTES_WRITE } from '../model/record-extra';
 import { gateCommandOpsForSend, REPEAT_EXTRAS_WRITE } from '../model/task-extra';
-import { gateOngoingOpForSend, ONGOING_WRITE } from '../model/ongoing';
+import { ONGOING_WRITE } from '../model/ongoing-read';
+import { isBuiltinOpKind } from '../model/wire';
+import { laterKind } from '../model/op-registry';
 import { isTuOp } from '../model/wire';
 import { rowKey, type Held, type Queued, type Snapshot } from './idb';
 
@@ -175,10 +177,12 @@ export function holdRejected(s:Snapshot, q:Queued, reason:string, now:number, or
 }
 function gateOpsForSend(ops: readonly TuOp[], writeExtras: boolean, writeNotes: boolean, writeOngoing = ONGOING_WRITE): TuOp[] {
   const gated = writeExtras ? ops : gateCommandOpsForSend(ops, false);
-  return gated.filter(op => gateRecordOpForSend(op, writeNotes) && gateOngoingOpForSend(op, writeOngoing));
+  return gated.filter(op => gateRecordOpForSend(op, writeNotes) && (writeOngoing || isBuiltinOpKind(op.kind)));
 }
-/** '하는 중' 1단계: with the switch off a command holding task.ongoing waits in the outbox, whole (never dropped). */
-const waitsForOngoing = (ops: readonly TuOp[], writeOngoing: boolean) => !writeOngoing && ops.some(op => op.kind === 'task.ongoing');
+/** A later command ('하는 중' 1단계, op-registry) waits in the outbox, whole (never dropped), while its switch is off or its
+ *  module is not loaded yet; so does any kind this build does not know (a newer build's command). */
+const waitsForOngoing = (ops: readonly TuOp[], writeOngoing: boolean) =>
+  ops.some(op => !isBuiltinOpKind(op.kind) && (!writeOngoing || !laterKind(op.kind)));
 /** An incomplete server receipt may only be retried with its identical batch. */
 export function canReplayBatch(batch:TuBatch, writeExtras=REPEAT_EXTRAS_WRITE, writeNotes=PROGRESS_NOTES_WRITE, writeOngoing=ONGOING_WRITE) {
   return batch.commands.every(({ops}) => {
@@ -360,6 +364,6 @@ export function freshOps(ops:readonly TuOp[], now:number): TuOp[] {
   const ids = new Map(ops.map(op=>[op.opId,newOpId()]));
   return ops.map(op=>({...op,opId:ids.get(op.opId)!,at:now,
     ...((op.kind==='task.move'||op.kind==='record.put'||op.kind==='conflict.reopen'||op.kind==='stage3.undo'||op.kind==='note.undo') && op.undoOf && ids.has(op.undoOf) ? {undoOf:ids.get(op.undoOf)!} : {}),
-    ...(op.kind==='task.ongoing' && op.action==='undo' && ids.has(op.undoOf) ? {undoOf:ids.get(op.undoOf)!} : {}),
+    ...(!isBuiltinOpKind(op.kind) && 'undoOf' in op && typeof op.undoOf === 'string' && ids.has(op.undoOf) ? {undoOf:ids.get(op.undoOf)!} : {}),
     ...((op.kind==='note.put' || op.kind==='note.delete') && op.expected && ids.has(op.expected) ? {expected:ids.get(op.expected)!} : {})}));
 }

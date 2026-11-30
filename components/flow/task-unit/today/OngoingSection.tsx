@@ -52,7 +52,7 @@ function rowsOf(store: TuStore, tasks: readonly TuTask[], folders: readonly TuFo
   return out;
 }
 function metaText(r: Row, today: string): string {
-  return ['시작 ' + slashDay(r.state.started_on), '마지막 기록 ' + lastRecordText(r.last, today), r.progress,
+  return ['시작 ' + slashDay(r.state.started_on), r.last ? '마지막 기록 ' + lastRecordText(r.last, today) : '기록 없음', r.progress,
     r.task.due_date ? '마감 ' + slashDay(r.task.due_date) : ''].filter(Boolean).join(' · ');
 }
 function Portal({ children }: { children: ReactNode }) {
@@ -160,4 +160,3 @@ export function OngoingTrace({ store, tasks, folders, today }: { store: TuStore;
       <span className={og.traceP}>{['오늘 기록', r.progress, r.note].filter(Boolean).join(' · ')}</span></button>)}
     {record && <RecordSheetFor store={store} id={record} close={() => setRecord(null)} />}</div>;
 }
-

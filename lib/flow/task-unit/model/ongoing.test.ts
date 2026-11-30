@@ -3,13 +3,14 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { newBatchId, newCmdId, newDeviceId, newOpId, newTaskId } from './ids';
-import { isOpenOngoing, ONGOING_WRITE, pauseOngoingOp, readOngoing, recordDays, returnOngoingOp, startOngoingOp, gateOngoingOpForSend } from './ongoing';
+import { isOpenOngoing, todayListTasks, ONGOING_WRITE, pauseOngoingOp, readOngoing, recordDays, returnOngoingOp, startOngoingOp, gateOngoingOpForSend } from './ongoing';
 import type { TuOngoingOp, TuOp } from './ops';
 import type { RecordNote } from './stage3';
 import type { TuDayRecord, TuTask } from './types';
 import { isTuApplyResult, isTuOp, isTuTask, type TuRequest } from './wire';
 import { overdueList } from '../compute/overdue';
 import { calendarIndex, isLate, openTodayCount } from '../compute/workspace';
+import { blockKey, buildTaskBlocks } from '../compute/today-window';
 import { buildFolderCard } from '../compute/folder-journey';
 import { TuMemoryBackend } from '../server/memory-backend';
 import { createTuStore, type TuActiveStore } from '../store/create-store';
@@ -151,6 +152,34 @@ test('pause / resume / return; return makes an ordinary task on the picked day',
     assert.deepEqual([row.do_unit, row.do_date, row.sort_key, row.first_date], ['day', '2026-12-01', 'Q', '2026-11-26']);
     assert.equal(readOngoing(row.ext), null);
     assert.throws(() => returnOngoingOp(row, { do_unit: 'none', do_date: null, do_time: null }, 'Q', h()), RangeError);
+  });
+});
+
+test('undo of pause/resume/return puts back only what it changed: another device\'s later order stays (M → Z stays Z)', async () => {
+  await withFixture(async ({ store, server, peer }) => {
+    const id = await putDated(store, '컴활 강의');
+    await store.commitOps([startOngoingOp(store.getTask(id)!, h())]);
+    await store.flush();
+    const pause = pauseOngoingOp(store.getTask(id)!, h());
+    await store.commitOps([pause]);
+    await store.flush();
+    assert.equal(server(id)!.sort_key, 'M');
+    assert.deepEqual(peer([{ kind: 'task.set', id, base: server(id)!.seq, group: 'order', value: { sort_key: 'Z' }, opId: newOpId(), at: CLOCK }]), ['applied']);
+    await store.flush();
+    await store.undo({ firstOpId: pause.opId });
+    await store.flush();
+    assert.equal(readOngoing(server(id)!.ext)?.mode, 'active');
+    assert.equal(server(id)!.sort_key, 'Z');
+    // return: the undo puts the task back in 하는 중 but keeps an order set since by another device.
+    const back = returnOngoingOp(store.getTask(id)!, { do_unit: 'day', do_date: '2026-12-01', do_time: null }, 'Q', h());
+    await store.commitOps([back]);
+    await store.flush();
+    assert.deepEqual(peer([{ kind: 'task.set', id, base: server(id)!.seq, group: 'order', value: { sort_key: 'R' }, opId: newOpId(), at: CLOCK }]), ['applied']);
+    await store.flush();
+    await store.undo({ firstOpId: back.opId });
+    await store.flush();
+    const row = server(id)!;
+    assert.deepEqual([row.do_unit, row.sort_key, readOngoing(row.ext)?.mode], ['none', 'R', 'active']);
   });
 });
 
@@ -302,6 +331,49 @@ test('today\'s remaining count leaves out an open 하는 중 even when it is due
   assert.equal(openTodayCount({ days: new Map([[TODAY, [ongoingDue, dated]]]) }, TODAY), 1);
 });
 
+test('today list: an open 하는 중 leaves, one finished today shows on today (끝낸 일), older finished ones stay out', () => {
+  const open = task({ title: '읽기', ext: ONGOING });
+  const doneToday = task({ title: '보고서', status: 'done', percent: 100, done_on: TODAY, ext: ONGOING });
+  const doneBefore = task({ title: '강의', status: 'done', percent: 100, done_on: '2026-11-20', ext: ONGOING });
+  const plain = task({ title: '장보기', do_unit: 'day', do_date: TODAY });
+  const list = todayListTasks([open, doneToday, doneBefore, plain], TODAY);
+  assert.deepEqual(list.map(t => t.title), ['보고서', '장보기']);
+  assert.deepEqual([list[0].do_unit, list[0].do_date, list[0].status], ['day', TODAY, 'done']);
+  const blocks = buildTaskBlocks(list, [], TODAY);
+  assert.ok(blocks.get(blockKey('day', TODAY))?.unfiled.some(l => l.task.id === doneToday.id && l.task.status === 'done'));
+  assert.equal(todayListTasks([plain], TODAY)[0], plain);
+});
+
+test('G-02: the initial TU path (static imports from TuApp) holds no task.ongoing and never the command module', () => {
+  const root = path.resolve(__dirname, '../../../..');
+  const seen = new Set<string>();
+  const resolve = (from: string, spec: string) => {
+    const base = path.resolve(path.dirname(from), spec);
+    for (const c of [base, base + '.ts', base + '.tsx', path.join(base, 'index.ts'), path.join(base, 'index.tsx')])
+      if (fs.existsSync(c) && fs.statSync(c).isFile()) return c;
+    return null;
+  };
+  const walk = (file: string) => {
+    if (seen.has(file)) return;
+    seen.add(file);
+    const src = fs.readFileSync(file, 'utf8');
+    // Static value imports and re-exports only; import()/lazy()/v4Part chunks and type-only imports are not initial.
+    for (const m of src.matchAll(/^(?:import|export)\s+(?!type\b)(?:[^'";]*?\sfrom\s+)?['"](\.[^'"]+)['"]/gm)) {
+      if (/.css$/.test(m[1])) continue;
+      const next = resolve(file, m[1]);
+      if (next) walk(next);
+    }
+  };
+  walk(path.join(root, 'components/flow/task-unit/TuApp.tsx'));
+  const files = [...seen].map(f => path.relative(root, f).replace(/\\/g, '/'));
+  assert.ok(files.includes('lib/flow/task-unit/compute/workspace.ts') && files.includes('lib/flow/task-unit/store/create-store.ts'), 'walk reached the store');
+  assert.ok(files.includes('lib/flow/task-unit/model/ongoing-read.ts'));
+  assert.equal(files.includes('lib/flow/task-unit/model/ongoing.ts'), false);
+  // A runtime string, not a comment or a type argument (ops.ts names the op type; types are erased).
+  const literal = (f: string) => /(?<!<)['"]task\.ongoing['"]/.test(fs.readFileSync(f, 'utf8').replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, ''));
+  assert.deepEqual([...seen].filter(literal).map(f => path.relative(root, f)), []);
+});
+
 test('overdue and late exclude an open 하는 중 even past its deadline; the deadline itself stays', () => {
   const ongoing = task({ due_date: '2026-11-20', ext: ONGOING });
   const plain = task({ due_date: '2026-11-20' });
@@ -347,6 +419,10 @@ test('SQL files: guard pins the replaced function, rollback restores it, verify 
   assert.match(up, /BASE_CHANGED/);
   assert.match(up, /34e363bd59aeca3ec6ac810e0d458766/);
   assert.match(up, /op->>'end'='partial'/);
+  assert.match(up, /'sort_key',t\.sort_key,'first_date',t\.first_date/);
+  assert.match(up, /task\.sort_key is not distinct from e#>>'\{after,sort_key\}'/);
+  assert.match(verify, /actor\(role_name\)/);
+  assert.match(verify, /coalesce\(o\.effect \? 'before'/);
   assert.match(up, /create or replace function flowme_private\.tu_task_ongoing_op_v1\(op jsonb, mark jsonb\)/);
   assert.match(up, /'task\.ongoing'/);
   assert.match(down, /create or replace function flowme_private\.tu_operation_internal_v1/);

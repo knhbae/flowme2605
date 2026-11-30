@@ -19,7 +19,7 @@ begin
   for r in select * from (values
       ('tu_operation_internal_v1(jsonb,jsonb)','34e363bd59aeca3ec6ac810e0d458766','6c0f17dbccd1f58c918b6716a966fe5f'),
       ('tu_ongoing_valid_v1(jsonb)',null::text,'2cf4d650909edfb88a22c0d538662363'),
-      ('tu_task_ongoing_op_v1(jsonb,jsonb)',null::text,'42c363a4fac929eef1e20bd5dd46ffb1'),
+      ('tu_task_ongoing_op_v1(jsonb,jsonb)',null::text,'9ee301842565175d564015aa9f96dc99'),
       -- Read, not replaced: the helpers the new command calls must be the production ones.
       ('tu_record_note_op_v2(jsonb,jsonb)','4106e2ffbecec11dc614574ffe681890','4106e2ffbecec11dc614574ffe681890')
     ) v(signature,base_md5,applied_md5) loop
@@ -133,10 +133,17 @@ begin
     if prior_when is distinct from e#>'{after,when}' or coalesce(cur,'null'::jsonb) is distinct from coalesce(e#>'{after,ongoing}','null'::jsonb) then
       return '{"result":"kept-other"}'::jsonb;
     end if;
-    when_changed:=prior_when is distinct from e#>'{before,when}';
-    order_changed:=task.sort_key is distinct from e#>>'{before,sort_key}';
-    update flowme_private.tu_tasks_v1 t set do_unit=e#>>'{before,when,do_unit}',do_date=(e#>>'{before,when,do_date}')::date,
-      do_time=(e#>>'{before,when,do_time}')::time,sort_key=e#>>'{before,sort_key}',first_date=(e#>>'{before,first_date}')::date,
+    -- Only the fields the command changed go back, each only while it still holds what the command wrote: an order (or a
+    -- first date) another device set since stays (Codex 11/30: pause, reorder elsewhere, undo must keep that order).
+    when_changed:=e#>'{before,when}' is distinct from e#>'{after,when}';
+    order_changed:=e#>>'{before,sort_key}' is distinct from e#>>'{after,sort_key}' and task.sort_key is not distinct from e#>>'{after,sort_key}';
+    update flowme_private.tu_tasks_v1 t set
+      do_unit=case when when_changed then e#>>'{before,when,do_unit}' else t.do_unit end,
+      do_date=case when when_changed then (e#>>'{before,when,do_date}')::date else t.do_date end,
+      do_time=case when when_changed then (e#>>'{before,when,do_time}')::time else t.do_time end,
+      sort_key=case when order_changed then e#>>'{before,sort_key}' else t.sort_key end,
+      first_date=case when e#>>'{before,first_date}' is distinct from e#>>'{after,first_date}'
+        and t.first_date::text is not distinct from e#>>'{after,first_date}' then (e#>>'{before,first_date}')::date else t.first_date end,
       ext=case when coalesce(e#>'{before,ongoing}','null'::jsonb)='null'::jsonb then t.ext-'ongoing'
         else t.ext||pg_catalog.jsonb_build_object('ongoing',e#>'{before,ongoing}') end,
       groups=t.groups||case when when_changed then pg_catalog.jsonb_build_object('when',mark) else '{}'::jsonb end
@@ -148,6 +155,7 @@ begin
     return '{"result":"applied"}'::jsonb;
   end if;
   select pg_catalog.jsonb_build_object('when',pg_catalog.jsonb_build_object('do_unit',t.do_unit,'do_date',t.do_date,'do_time',t.do_time),
+      'sort_key',t.sort_key,'first_date',t.first_date,
       'ongoing',coalesce(case when flowme_private.tu_ongoing_valid_v1(t.ext->'ongoing') then t.ext->'ongoing' end,'null'::jsonb))
     into after_state from flowme_private.tu_tasks_v1 t where t.owner_id=actor and t.id=tid;
   return pg_catalog.jsonb_build_object('result','applied','effect',

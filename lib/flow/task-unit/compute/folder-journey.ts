@@ -6,7 +6,7 @@ import { isLate, todayPeriodLabel, type PeriodUnit } from './workspace';
 import { compareOrder } from '../model/sort-key';
 import type { TuDayRecord, TuFolder, TuJson, TuOccurrence, TuRepeat, TuTask, TuUnit } from '../model/types';
 import { intervalSchedule, nextOccurrence, repeatUnit } from '../repeat/engine';
-import { readOngoing, recordDays } from '../model/ongoing';
+import { readOngoing, recordDays } from '../model/ongoing-read';
 import type { RecordNote } from '../model/stage3';
 
 const SEOUL_OFFSET_MS = 9 * 3_600_000;

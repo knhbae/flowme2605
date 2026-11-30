@@ -1,0 +1,105 @@
+// '하는 중' 1단계: the read side of tu_tasks_v1.ext.ongoing, small enough for the initial TU path (G-02). It holds no
+// command code; the command (decide, builders, send gate) is model/ongoing.ts, loaded only from the preview UI's lazy
+// chunk, the store's dynamic import (switch on) and the server.
+import { isTuDate } from '../compute/dates';
+import { goalPercent } from './goal';
+import { readRecordValuesFromExt } from './record-extra';
+import { readGoal } from './task-extra';
+import type { TuDecision } from './conflict';
+import type { TuOngoingOp, TuRecordOp } from './ops';
+import type { RecordNote } from './stage3';
+import type { TuDayRecord, TuJsonObject, TuTask, TuWhen } from './types';
+
+/**
+ * Two-step deploy gate (like PROGRESS_NOTES_WRITE / REPEAT_EXTRAS_WRITE):
+ * - false (step A, this build): rows that already carry ext.ongoing are read and shown as 하는 중, but no new entry is
+ *   offered and the command is never sent (a queued one waits in the outbox).
+ * - true (step B, after DB migration 20261130120000 and the orchestrator's go-ahead): 하는 중으로 · 잠시 멈춤 · 다시 시작 ·
+ *   일반 할 일로 are offered and sent.
+ */
+export const ONGOING_WRITE: boolean = false;
+
+export type TuOngoingMode = 'active' | 'paused';
+/** ext.ongoing. started_on: first_date → do_date → the day it became 하는 중; active_since: the last start or resume. */
+export type TuOngoing = { mode: TuOngoingMode; started_on: string; active_since: string; paused_on?: string };
+export type TuOngoingAction = TuOngoingOp['action'];
+/** What a command changed: enough for its undo to put back only what it changed. */
+export type TuOngoingState = { when: TuWhen; sort_key: string; first_date: string | null; ongoing: TuOngoing | null };
+export type TuOngoingEffect = { action: Exclude<TuOngoingAction, 'undo'>; before: TuOngoingState; after: TuOngoingState };
+
+const isObject = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x);
+/** Reads ext.ongoing; anything malformed reads as an ordinary task. (SQL: tu_ongoing_valid_v1.) */
+export function readOngoing(ext: TuJsonObject | null | undefined): TuOngoing | null {
+  const v = ext?.ongoing;
+  if (!isObject(v) || (v.mode !== 'active' && v.mode !== 'paused') || !isTuDate(v.started_on) || !isTuDate(v.active_since)) return null;
+  if (v.paused_on !== undefined && !isTuDate(v.paused_on)) return null;
+  return { mode: v.mode, started_on: v.started_on, active_since: v.active_since, ...(v.paused_on !== undefined ? { paused_on: v.paused_on as string } : {}) };
+}
+/** A live top-level task in 하는 중 (active or paused), done ones included (끝낸 일 keeps the state for 끝냄 취소). */
+export function ongoingOf(task: Pick<TuTask, 'ext' | 'parent_id' | 'deleted_at'>): TuOngoing | null {
+  return task.deleted_at === null && task.parent_id === null ? readOngoing(task.ext) : null;
+}
+/** An open 하는 중 task: no 밀린 일, no 마감 fold row, no day line; it lives in the 하는 중 group. */
+export function isOpenOngoing(task: Pick<TuTask, 'ext' | 'parent_id' | 'deleted_at' | 'status'>): boolean {
+  return task.status === 'open' && ongoingOf(task) !== null;
+}
+export function withoutOngoing(ext: TuJsonObject): TuJsonObject {
+  if (!Object.hasOwn(ext, 'ongoing')) return ext;
+  const { ongoing: _drop, ...rest } = ext;
+  return rest;
+}
+/**
+ * The today list's tasks (preview): an open 하는 중 lives in the folded row, not on a day; one finished today shows in
+ * today's 끝낸 일 (on today, display only) so 끝냄 취소 stays reachable after the notice is gone. Others stay as they are.
+ */
+export function todayListTasks(tasks: readonly TuTask[], today: string): readonly TuTask[] {
+  if (!tasks.some(row => ongoingOf(row))) return tasks;
+  const out: TuTask[] = [];
+  for (const row of tasks) {
+    if (!ongoingOf(row)) out.push(row);
+    else if (row.status === 'done' && row.done_on === today) out.push({ ...row, do_unit: 'day', do_date: today, do_time: null });
+  }
+  return out;
+}
+/**
+ * 여기까지 on a 하는 중 task (총괄 11/30): the day is closed as a partial end (the day record keeps done_kind 'partial'), but the
+ * task stays 하는 중 and open; only 끝내기 finishes it. Its percent follows that day's number over the goal (the task's own percent
+ * when there is no goal). An ordinary task is unchanged. (SQL: the same rule in tu_operation_internal_v1, 20261130120000.)
+ */
+export function keepOngoingOpen(task: TuTask, op: TuRecordOp, d: TuDecision): TuDecision {
+  if (op.end !== 'partial' || op.undoOf || !readOngoing(task.ext) || !d.row || d.row.status !== 'done' || d.record?.done_kind !== 'partial') return d;
+  const goal = readGoal(d.row.own_values);
+  const pct = goal && d.record.amount != null ? goalPercent(d.record.amount, goal) : null;
+  return { ...d, row: { ...d.row, status: 'open', done_on: null, percent: pct ?? task.percent }, record: { ...d.record, percent: pct ?? d.record.percent } };
+}
+/** The … menu's 하는 중으로 note (mockup ①), or null when the row does not apply (a subtask, not open, already 하는 중). */
+export function ongoingMenuNote(task: Pick<TuTask, 'parent_id' | 'status' | 'do_date' | 'do_time' | 'ext' | 'deleted_at'>, today: string): string | null {
+  if (task.deleted_at !== null || task.parent_id !== null || task.status !== 'open' || readOngoing(task.ext)) return null;
+  const slash = (d: string) => Number(d.slice(5, 7)) + '/' + Number(d.slice(8));
+  const when = task.do_date ? (task.do_date === today ? '오늘(' + slash(today) + ')' : slash(task.do_date)) + '은 시작일로만 남고 밀리지 않아요'
+    : '날짜 없이 이어 가고, 밀리지 않아요';
+  return task.do_time ? when + ' · 시각 알림은 빠져요' : when;
+}
+/**
+ * The days this task holds a record: a number, an ending or a percent saved on the day, or a one-line note (progress notes
+ * v2, or an earlier rec_values). A day only moved, a timer only started, an empty or deleted note do not count. One task,
+ * one day: one entry, however many saves.
+ */
+export function recordDays(taskId: string, records: readonly TuDayRecord[], notes: readonly RecordNote[] = []): string[] {
+  const days = new Set<string>();
+  const noted = new Set<string>();
+  for (const n of notes) if (n.target_type === 'task' && n.target_id === taskId) {
+    noted.add(n.day);
+    if (!n.deleted_at && Object.keys(n.fields).length) days.add(n.day);
+  }
+  for (const r of records) if (r.task_id === taskId && !r.deleted_at) {
+    const value = r.amount != null || r.done_kind != null || (r.percent != null && r.percent > 0 && !r.moved_to);
+    // A newer note row (even a deletion) wins over the older rec_values on the same day.
+    const legacyNote = !noted.has(r.day) && Object.keys(readRecordValuesFromExt(r.ext)).length > 0;
+    if (value || legacyNote) days.add(r.day);
+  }
+  return [...days].sort();
+}
+export function lastRecordDay(taskId: string, records: readonly TuDayRecord[], notes: readonly RecordNote[] = []): string | null {
+  return recordDays(taskId, records, notes).at(-1) ?? null;
+}

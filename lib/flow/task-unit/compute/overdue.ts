@@ -3,7 +3,7 @@ import { periodStart } from './workspace';
 import type { TuTask, TuUnit, TuWhen } from '../model/types';
 import type { TuOp } from '../model/ops';
 import { newOpId } from '../model/ids';
-import { isOpenOngoing } from '../model/ongoing';
+import { isOpenOngoing } from '../model/ongoing-read';
 
 export const OVERDUE_LIMITS={suggestUndatedAfterDays:7,suggestUndatedAfterMoves:3,foldAfterDays:14} as const;
 export type OverdueItem={id:string;title:string;kind:'task'|'repeat';date:string|null;unit:TuUnit;deadlineLate:boolean;

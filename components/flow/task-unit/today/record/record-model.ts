@@ -1,6 +1,7 @@
 // 기록 종류 v3, preview accounts (lazy): reads a task or a repeat occurrence as a RecordView and turns what the person
 // did into the commands of 개발-A's interface (model/goal.ts; record.put / occ.put amount · add · started · end, the
 // goal in own_values / the repeat). The store and server apply them (migration 20261124140000).
+import { isOpenOngoing } from '../../../../../lib/flow/task-unit/model/ongoing-read';
 import { setAmount, timerAdds, type Goal, type RecordPeriod, type RecordResult, type RecordView } from '../../../../../lib/flow/task-unit/compute/record-kind';
 import { goalPercent } from '../../../../../lib/flow/task-unit/model/goal';
 import { newOpId } from '../../../../../lib/flow/task-unit/model/ids';
@@ -35,6 +36,14 @@ export function taskView(task: TuTask, records: readonly TuDayRecord[], today: s
   const pct = goal.unit === '%';
   return { mode: pct ? 'pct' : 'goal', goal: pct ? null : goal, amount: pct ? partPct ?? task.percent : withAmount?.amount ?? 0, period: 'task', done, part,
     durationMin: durationMinutes(readExtra(task.own_values).duration), timerStartedAt: ms(timer?.startedAt) };
+}
+/**
+ * The record sheet's view of a task. A 하는 중 still on 체크 (no goal, no percent yet) records as 진행률, so a number typed in
+ * saves (Codex 11/30: it used to send nothing and only close); its first save makes it 진행률 like the old progress sheet.
+ */
+export function sheetTaskView(task: TuTask, records: readonly TuDayRecord[], today: string): RecordView {
+  const view = taskView(task, records, today);
+  return view.mode === 'check' && isOpenOngoing(task) ? { mode: 'pct', goal: null, amount: task.percent, period: 'task', done: false } : view;
 }
 /**
  * A task's running timer: the day record holding it and the start exactly as saved. The stop goes to that day (a timer

@@ -16,6 +16,8 @@ Object.assign(globalThis, { React });
 const { V4Days } = req('./V4Days') as typeof import('./V4Days');
 const { OngoingSection, OngoingTrace, lastRecordText } = req('./OngoingSection') as typeof import('./OngoingSection');
 const { LineMenuV4 } = req('./LineMenu') as typeof import('./LineMenu');
+const { RecordSheet } = req('./record/RecordParts') as typeof import('./record/RecordParts');
+const { planTaskRecordSheetCommands, sheetTaskView, taskView } = req('./record/record-model') as typeof import('./record/record-model');
 
 const TODAY = '2026-12-02';
 const task = (id: string, title: string, over: Partial<TuTask> = {}): TuTask => ({
@@ -94,6 +96,32 @@ test('today trace: one line for a 하는 중 recorded today, none for the others
   assert.equal((html.match(/data-v4-ongoing-trace-row=/g) ?? []).length, 1);
   assert.match(html, /오늘 기록 · 45% · 1장 도입부 읽기/);
   assert.equal(renderToStaticMarkup(React.createElement(OngoingTrace, { store: makeStore([b], [record('b', '2026-11-30')]), tasks: [b], folders: [], today: TODAY })), '');
+});
+
+test('record sheet: a 하는 중 still on 체크 saves a typed number (진행률); 여기까지 reads 오늘은 여기까지', () => {
+  const t = task('t', '독서', { do_unit: 'none', do_date: null, ext: ongoing('active') });
+  const plain = task('p', '장보기');
+  assert.equal(taskView(t, [], TODAY).mode, 'check');
+  const view = sheetTaskView(t, [], TODAY);
+  assert.equal(view.mode, 'pct');
+  assert.equal(sheetTaskView(plain, [], TODAY).mode, 'check');
+  const opened = { amount: view.amount, base: t.seq, noteVersion: null };
+  const save = planTaskRecordSheetCommands({ task: t, view, day: TODAY, recordBase: t.seq, opened, result: { amount: 45, done: false } });
+  assert.equal(save.length, 1);
+  assert.deepEqual(save[0].map(op => [op.kind, (op as { percent?: number }).percent, (op as { end?: string }).end]), [['record.put', 45, undefined]]);
+  const part = planTaskRecordSheetCommands({ task: t, view, day: TODAY, recordBase: t.seq, opened, result: { amount: 45, done: true } });
+  assert.deepEqual(part[0].map(op => op.kind), ['task.set', 'record.put']);
+  assert.equal((part[0][1] as { end?: string }).end, 'partial');
+  const props = { view, title: '독서', onSave: () => {}, onClose: () => {} };
+  assert.match(renderToStaticMarkup(React.createElement(RecordSheet, { ...props, partLabel: '오늘은 여기까지' })), /data-record-part="">오늘은 여기까지</);
+  assert.match(renderToStaticMarkup(React.createElement(RecordSheet, props)), /data-record-part="">여기까지 끝내기</);
+});
+
+test('하는 중 list: no record yet reads 기록 없음 once', () => {
+  const a = task('a', '새 책', { do_unit: 'none', do_date: null, ext: ongoing('active') });
+  const html = renderToStaticMarkup(React.createElement(OngoingSection, { store: makeStore([a]), tasks: [a], folders: [], today: TODAY }));
+  assert.match(html, /시작 11\/2 · 기록 없음</);
+  assert.doesNotMatch(html, /마지막 기록 기록 없음/);
 });
 
 test('… menu: 하는 중으로 only for an open top-level task not yet 하는 중; its note names the start and the time', () => {

@@ -1,4 +1,4 @@
-import { isOpenOngoing } from '../model/ongoing';
+import { isOpenOngoing } from '../model/ongoing-read';
 import { addDays, daysBetween, endOfMonth, periodEnd, startOfWeek, weekday } from './dates';
 import { blockKey, emptyBlock, type TuDayBlock } from './today-window';
 import { compareOrder } from '../model/sort-key';

@@ -5,6 +5,7 @@ import { isTuDate, weekday } from '../compute/dates';
 import { TU_GROUP_FIELDS } from './groups';
 import { TU_MEMO_LIMIT, TU_TITLE_LIMIT } from './limits';
 import { TU_REASONS, type TuBatch, type TuOp, type TuOpResult } from './ops';
+import { laterKind } from './op-registry';
 import type { TuAccountMode, TuConflict, TuDayRecord, TuFolder, TuGroup, TuJsonObject, TuRows, TuTask } from './types';
 
 export type { TuBatch, TuCommand, TuOp, TuOpResult } from './ops';
@@ -133,8 +134,16 @@ const memoFields={day:date,body:str(TU_MEMO_LIMIT),folder_id:nullable(id),sort_k
 const clock:Check=x=>typeof x==='string'&&/^(?:[01][0-9]|2[0-3]):[0-5][0-9]$/.test(x);
 const settingsFields={displayName:title(100),notifications:nonempty({morning:bool,morningTime:clock,timed:bool,leadMinutes:int(0,1440),
   evening:bool,eveningTime:clock,quiet:bool,quietFrom:clock,quietTo:clock})};
+/** The kinds this file checks itself; any other kind is a later command checked by its registered module (op-registry). */
+const BUILTIN_KINDS = new Set(['note.put','note.delete','note.undo','repeat.put','repeat.split','repeat.stop','repeat.delete','memo.delete',
+  'repeat.restore','memo.restore','trash.purge','occ.put','memo.put','memo.set','settings.set','stage3.undo','task.put','task.set','task.move',
+  'task.delete','task.restore','folder.put','folder.set','folder.delete','folder.restore','record.put','conflict.reopen','conflict.resolve']);
+export const isBuiltinOpKind = (kind: unknown) => typeof kind === 'string' && BUILTIN_KINDS.has(kind);
+/** The checks a later command's module reuses for its own shape. */
+export const wireChecks = { object, token, id, millis, nat, order, when };
 export function isTuOp(x: unknown): x is TuOp {
   if (!object(x)) return false;
+  if (!isBuiltinOpKind(x.kind)) return !!laterKind(x.kind)?.isOp(x);
   switch (x.kind) {
     case 'note.put': return fields(x,{...noteHead,expected:nullable(token),values:noteValues});
     case 'note.delete': return fields(x,{...noteHead,expected:nullable(token)});
@@ -164,13 +173,6 @@ export function isTuOp(x: unknown): x is TuOp {
       return fields(x, {...opHead, base: nat, group: g => g !== 'when', value: v => validGroup(x.group, v)});
     case 'task.move':
       return fields(x, {...opHead, base: nat, today: isTuDate, to: when, sort_key: order}, {undoOf: token});
-    case 'task.ongoing': {
-      // '하는 중' 1단계 (model/ongoing.ts): return carries a dated place and its order; undo carries undoOf only.
-      const head = {...opHead, base: nat, today: isTuDate, action: oneOf('start','pause','resume','return','undo')};
-      if (x.action === 'return') return fields(x, {...head, to: v => when(v) && (v as Dict).do_unit !== 'none', sort_key: order});
-      if (x.action === 'undo') return fields(x, {...head, undoOf: token});
-      return fields(x, head);
-    }
     case 'task.delete':
       return fields(x, {...opHead, base: nat, deleteBatch: token});
     case 'task.restore':

@@ -11,7 +11,7 @@ import { monthDay, repeatOnDList, startsWithTomorrow, undoTarget, writePrefix } 
 import { checkCommand, transferTasks } from '../../../../lib/flow/task-unit/actions/commands';
 import { calendarIndex, openTodayCount, getBlock, monthOf, periodStart, rootCount, shortDayWithWeekday, todayPeriodLabel, type PeriodUnit } from '../../../../lib/flow/task-unit/compute/workspace';
 import { activeHeldOps, type TuStore } from '../../../../lib/flow/task-unit/model/store-port';
-import { isOpenOngoing, ongoingOf } from '../../../../lib/flow/task-unit/model/ongoing';
+import { isOpenOngoing, todayListTasks } from '../../../../lib/flow/task-unit/model/ongoing-read';
 import type { TuConflict, TuDayRecord } from '../../../../lib/flow/task-unit/model/types';
 import { TaskActionsProvider, useTaskActions } from '../actions/TaskActions';
 import { RepeatList } from '../repeat/RepeatList';
@@ -281,7 +281,8 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
   },[today,preview]);
   // '하는 중' 1단계 (preview): a 하는 중 task lives in the folded row's 하는 중 list, not on a day, the 날짜 없음 list or 마감.
   const openOngoing=useMemo(()=>preview?tasks.filter(isOpenOngoing):[],[preview,tasks]);
-  const listed=useMemo(()=>preview && tasks.some(row=>ongoingOf(row))?tasks.filter(row=>!ongoingOf(row)):tasks,[preview,tasks]);
+  // One finished today stays in today's 끝낸 일 (shown on today) so 끝냄 취소 is reachable after the notice.
+  const listed=useMemo(()=>preview?todayListTasks(tasks,today):tasks,[preview,tasks,today]);
   const display=useMemo(()=>pin?listed.map(row=>row.id===pin.id?{...row,...pin.group,sort_key:pin.sort_key??row.sort_key}:row):listed,[listed,pin]);
   // The folder tab keeps 하는 중 tasks in their folder (only the today list moves them to the folded row).
   const native=useMemo(()=>{const base=paused.size?allTasks:listed===tasks?null:tasks;
