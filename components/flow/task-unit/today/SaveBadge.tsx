@@ -32,8 +32,10 @@ export function SaveBadge({store, open, setOpen}: {store: TuStore; open: boolean
   const [copied, setCopied] = useState(false);
   const [retryFailed, setRetryFailed] = useState(false);
   const [discardFailed, setDiscardFailed] = useState(false);
-  const label = status.unconfirmed && status.state==='saving' ? '저장 확인 못 함' : labels[status.state];
-  const count = status.count > 0 && status.state !== 'saved' ? ' ' + status.count : '';
+  // '하는 중' 1단계: when only 하는 중 changes wait, say so (they go once 하는 중 can be sent).
+  const ongoingOnly = !!status.ongoingWaiting && !status.unconfirmed && status.state === 'saving' && status.count <= status.ongoingWaiting;
+  const label = status.unconfirmed && status.state==='saving' ? '저장 확인 못 함' : ongoingOnly ? '하는 중 변경 ' + status.ongoingWaiting + '건 대기' : labels[status.state];
+  const count = status.count > 0 && status.state !== 'saved' && !ongoingOnly ? ' ' + status.count : '';
   function close() { setOpen(false); setCopied(false); setRetryFailed(false); setDiscardFailed(false); setManual(null); }
   async function copy(text: string) {
     setCopied(false); setManual(null);
@@ -78,6 +80,7 @@ export function SaveBadge({store, open, setOpen}: {store: TuStore; open: boolean
         <h2>{label}{count}</h2><p>{status.stopped === 'invalid' ? '서버가 한 묶음을 받지 못해 전송을 멈췄습니다. 그 묶음은 아래에 보관했고, 나머지 변경은 이 기기에서 기다립니다.'
           : status.stopped ? '서버 연결 설정을 확인해야 합니다. 바꾼 내용은 이 기기에 있습니다. 설정을 고친 뒤 다시 보내세요.'
           : descriptions[status.state]}</p>
+        {!!status.ongoingWaiting && <p data-tu-ongoing-waiting="">하는 중 변경 {status.ongoingWaiting}건은 이 기기에서 기다립니다. 보낼 수 있게 되면 순서대로 보냅니다.</p>}
         {!!status.unconfirmed && <p role="status">{status.unconfirmed}건의 저장 결과를 확인하지 못했어요. 연결되면 다시 확인합니다.</p>}
         {store.getDayMemoDrafts().map(draft=><div key={draft.id} className={styles.held}>
           <p>{draft.body || '빈 메모'}</p>

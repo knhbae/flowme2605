@@ -180,6 +180,10 @@ function gateOpsForSend(ops: readonly TuOp[], writeExtras: boolean, writeNotes: 
 }
 /** '하는 중' 1단계: with the switch off a command holding task.ongoing waits in the outbox, whole (never dropped). */
 const waitsForOngoing = (ops: readonly TuOp[], writeOngoing: boolean) => !writeOngoing && ops.some(op => op.kind === 'task.ongoing');
+/** Tasks a waiting command creates: a later command on one of them (or a child of one) waits behind it, so the order holds. */
+const createdIn = (ops: readonly TuOp[]) => ops.flatMap(op => op.kind === 'task.put' ? [op.id] : []);
+const needsCreated = (ops: readonly TuOp[], created: ReadonlySet<string>) =>
+  created.size > 0 && ops.some(op => created.has(op.id) || (op.kind === 'task.put' && !!op.row.parent_id && created.has(op.row.parent_id)));
 /** An incomplete server receipt may only be retried with its identical batch. */
 export function canReplayBatch(batch:TuBatch, writeExtras=REPEAT_EXTRAS_WRITE, writeNotes=PROGRESS_NOTES_WRITE) {
   return batch.commands.every(({ops}) => {
@@ -270,6 +274,7 @@ export function nextBatch(
   let size = overhead;
   let count = 0;
   const batchCreatedRepeats = new Set<string>();
+  const waitingCreates = new Set<string>();
   for (const q of [...s.outbox.values()].sort((a,b)=>a.key-b.key)) {
     if (commands.length >= 200) break;
     if (q.ops.some(op => legacyRecordNote(op) !== undefined)) {
@@ -278,7 +283,10 @@ export function nextBatch(
     }
     // Leave the whole wire command intact until notes can be sent again.
     if (!writeNotes && q.ops.some(op => op.kind.startsWith('note.'))) continue;
-    if (waitsForOngoing(q.ops, writeOngoing)) continue;
+    if (waitsForOngoing(q.ops, writeOngoing) || needsCreated(q.ops, waitingCreates)) {
+      for (const id of createdIn(q.ops)) waitingCreates.add(id);
+      continue;
+    }
     let current = q;
     const unresolved = current.ops.filter(op => op.kind === 'repeat.split' && op.base === 0);
     if (unresolved.length) {

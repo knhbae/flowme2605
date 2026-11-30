@@ -124,6 +124,16 @@ test('하는 중 list: no record yet reads 기록 없음 once', () => {
   assert.doesNotMatch(html, /마지막 기록 기록 없음/);
 });
 
+test('save status: only 하는 중 changes waiting reads 하는 중 변경 N건 대기', () => {
+  const { SaveBadge } = req('./SaveBadge') as typeof import('./SaveBadge');
+  const statusStore = (status: object) => ({ subscribeStatus: () => () => {}, subscribe: () => () => {}, getStatus: () => status, getHeld: () => [],
+    getOccurrences: () => [], getFolders: () => [], getTask: () => undefined }) as unknown as TuStore;
+  const badge = (status: object) => renderToStaticMarkup(React.createElement(SaveBadge, { store: statusStore(status), open: false, setOpen: () => {} }));
+  assert.match(badge({ state: 'saving', count: 1, ongoingWaiting: 1 }), /하는 중 변경 1건 대기/);
+  assert.match(badge({ state: 'saving', count: 2, ongoingWaiting: 1 }), /저장 중<\/span> 2/);
+  assert.doesNotMatch(badge({ state: 'saving', count: 2 }), /하는 중/);
+});
+
 test('… menu: 하는 중으로 only for an open top-level task not yet 하는 중; its note names the start and the time', () => {
   const t = task('t', '분기 실적 보고서 초안', { do_time: '10:00:00' });
   assert.equal(ongoingMenuNote(t, TODAY), '오늘(12/2)은 시작일로만 남고 밀리지 않아요 · 시각 알림은 빠져요');

@@ -145,6 +145,8 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     if(isSendStop(snapshot.meta.stop))next.stopped=snapshot.meta.stop;
     if(snapshot.meta.unconfirmedBatches?.length)next.unconfirmed=snapshot.meta.unconfirmedBatches.reduce((n,b)=>n+b.commands.length,0);
     else if(snapshot.meta.batch && snapshot.meta.batch.batchId===lateBatchId)next.unconfirmed=snapshot.meta.batch.commands.length;
+    const ongoingWaiting=[...snapshot.outbox.values()].filter(q=>!q.batchId && q.ops.some(op=>op.kind==='task.ongoing')).length;
+    if(ongoingWaiting && next.state==='saving')next.ongoingWaiting=ongoingWaiting;
     if(next.state==='saved' && dayDrafts.all().length)next={state:'memo-draft',count:dayDrafts.all().length};
     const nextNotice=snapshot.meta.syncNotice?.id===initialNotice?null:snapshot.meta.syncNotice??null;
     const noticeChanged=notice?.id!==nextNotice?.id;

@@ -8,7 +8,9 @@ export type TuJournalEntry = { text: string; caret: number; base: number; at: nu
 export type TuSaveState = 'saved' | 'saving' | 'offline' | 'failed' | 'conflict' | 'memo-draft';
 export type TuDayMemoEdit = {id:string;body:string;base:number};
 export type CommandReceipt = 'applied' | 'noop' | 'kept-other' | 'rejected' | 'unknown';
-export type TuSaveStatus = { state: TuSaveState; count: number; unconfirmed?:number; stopped?:'invalid'|'origin-denied'|'signing-config' };
+export type TuSaveStatus = { state: TuSaveState; count: number; unconfirmed?:number; stopped?:'invalid'|'origin-denied'|'signing-config';
+  /** '하는 중' 1단계: commands holding a 하는 중 change that wait on this device (switch off, or not sent yet). */
+  ongoingWaiting?:number };
 export type TuHeldCommand = {
   cmdId: string; ops: TuOp[]; reason: string; heldAt: number; previousEpoch?: boolean; superseded?: string[];
   recoveryNote?: string;

@@ -322,6 +322,41 @@ test('OFF: a queued task.ongoing never blocks later writes (same id, other id), 
   assert.equal(canReplayBatch(assigned as never), true);
 });
 
+test('OFF: a create and 하는 중으로 in one command wait together; a later same-id edit waits behind them; status says 하는 중 변경 대기; ON replays in order', async () => {
+  const database = memoryDatabase({ durable: true });
+  const backend = new TuMemoryBackend([OWNER], () => CLOCK);
+  const storage = new Map<string, string>();
+  const open = (ongoingWrite: boolean) => createTuStore({ owner: OWNER, database, autoSync: false, tabs: {}, now: () => CLOCK,
+    open: { exists: true, state: 'moved', epoch: 1, seq: 0, purgeFloor: 0, settings: {}, schemaVersion: 1 }, ongoingWrite,
+    storage: { getItem: k => storage.get(k) ?? null, setItem: (k, v) => { storage.set(k, v); }, removeItem: k => { storage.delete(k); } },
+    transport: async req => backend.handle(OWNER, req), wait: async () => {} });
+  const row = (id: string) => backend.inspectBackup(OWNER).rows.tasks.find(t => t.id === id);
+  let store = await open(false);
+  const x = newTaskId(), child = newTaskId(), other = await putDated(store, '장보기');
+  await store.commitOps([{ kind: 'task.put', id: x, opId: newOpId(), at: CLOCK, row: { title: '긴 보고서', do_unit: 'day', do_date: TODAY, sort_key: 'M' } },
+    { kind: 'task.ongoing', id: x, base: 0, action: 'start', ...h() }]);
+  await store.flush();
+  assert.deepEqual(store.getStatus(), { state: 'saving', count: 1, ongoingWaiting: 1 });
+  await store.setTitle(x, '분기 보고서');
+  await store.putTask(child, { title: '표 정리', parent_id: x, do_unit: 'none', sort_key: 'M' });
+  await store.setTitle(other, '장보기 저녁');
+  await store.flush();
+  assert.equal(row(x), undefined);
+  assert.equal(row(child), undefined);
+  assert.equal(row(other)?.title, '장보기 저녁');
+  assert.equal(store.getHeld().length, 0);
+  assert.equal(store.getStatus().ongoingWaiting, 1);
+  store.close();
+  store = await open(true);
+  await store.flush();
+  assert.equal(row(x)?.title, '분기 보고서');
+  assert.equal(readOngoing(row(x)!.ext)?.mode, 'active');
+  assert.equal(row(child)?.parent_id, x);
+  assert.equal(store.getHeld().length, 0);
+  assert.deepEqual(store.getStatus(), { state: 'saved', count: 0 });
+  store.close();
+});
+
 test('a refused task.ongoing is held and visible; an unknown kind still goes to shape as on the live build', async () => {
   await withFixture(async ({ store, backend }) => {
     const id = await putDated(store, '읽기');
@@ -442,7 +477,7 @@ test('G-02: the initial TU path (static imports from TuApp) names task.ongoing o
   assert.equal(files.includes('lib/flow/task-unit/model/ongoing.ts'), false);
   // The kind string is allowed where the queue must know it (Codex r2); the decision module never is.
   const literal = (f: string) => /(?<!<)['"]task\.ongoing['"]/.test(fs.readFileSync(f, 'utf8').replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, ''));
-  const allowed = ['model/wire.ts', 'model/conflict.ts', 'model/ongoing-wire.ts', 'store/outbox.ts', 'store/undo.ts'].map(f => 'lib/flow/task-unit/' + f);
+  const allowed = ['model/wire.ts', 'model/conflict.ts', 'model/ongoing-wire.ts', 'store/outbox.ts', 'store/undo.ts', 'store/create-store.ts'].map(f => 'lib/flow/task-unit/' + f);
   assert.deepEqual([...seen].filter(literal).map(f => path.relative(root, f).split(path.sep).join('/')).filter(f => !allowed.includes(f)), []);
 });
 
