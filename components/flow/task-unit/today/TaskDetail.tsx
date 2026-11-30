@@ -1095,7 +1095,7 @@ export function TaskDetail(props: TaskDetailProps) {
     <>
       {isRepeat && <p className={s.detailNote} data-v4-repeat-detail-note="">{detailApplyNote(effectiveDay)}</p>}
 
-      {/* 1. 체크 + 제목 한 줄, 오늘 진행 기록(종류 ▾), 진행 기록 */}
+      {/* 1. 체크 + 제목 한 줄, 오늘 기록(종류 ▾; label shortened so it fits one line at 390px), 진행 기록 */}
       <div className={v4.dsec} data-v4-dsec="today">
         <div className={v4.drow + ' ' + v4.dtitleRow} data-v4-detail-row="title">
           {isRepeat ? (
@@ -1115,7 +1115,7 @@ export function TaskDetail(props: TaskDetailProps) {
 
         {showRecordRow && (
           <div className={v4.drow + ' ' + v4.duncheck} data-v4-detail-row="record">
-            <span className={v4.dl} data-v4-detail-label="오늘 진행 기록">오늘 진행 기록</span>
+            <span className={v4.dl} data-v4-detail-label="오늘 기록">오늘 기록</span>
             <span className={v4.dval} data-record-today="">
               {activeRecordView.timerStartedAt != null ? <RecordMeta view={activeRecordView} /> : todayRecordText}
             </span>

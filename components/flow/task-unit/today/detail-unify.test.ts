@@ -282,7 +282,7 @@ test('1. 공통 칸 순서 스냅샷: 일반 자세히와 반복 자세히가 �
   // Exact full snapshots for both kinds after 자세히 정리 (11/27): 체크 + 제목 share one unlabeled line,
   // 마감 · 반복 · 장소 show only with a value, 끝 sits inside 반복 규칙, a normal task deletes only from the top ⋯.
   assert.deepEqual(extractLabels(normalHtml), [
-    '오늘 진행 기록',
+    '오늘 기록',
     '날짜·시간',
     '폴더',
     '하위 할 일',
@@ -291,7 +291,7 @@ test('1. 공통 칸 순서 스냅샷: 일반 자세히와 반복 자세히가 �
     '장소',
   ]);
   assert.deepEqual(extractLabels(repeatHtml), [
-    '오늘 진행 기록',
+    '오늘 기록',
     '날짜·시간',
     '반복 규칙',
     '폴더',
@@ -315,7 +315,7 @@ test('1. 공통 칸 순서 스냅샷: 일반 자세히와 반복 자세히가 �
       })),
   );
   assert.deepEqual(extractLabels(repeatDisabledHtml), [
-    '오늘 진행 기록',
+    '오늘 기록',
     '날짜·시간',
     '반복 규칙',
     '폴더',
@@ -332,7 +332,7 @@ test('1. 공통 칸 순서 스냅샷: 일반 자세히와 반복 자세히가 �
 
   // Shared core labels appear in identical order in both kinds
   const sharedSnapshot = [
-    '오늘 진행 기록', '날짜·시간', '폴더', '하위 할 일', '메모', '알림',
+    '오늘 기록', '날짜·시간', '폴더', '하위 할 일', '메모', '알림',
   ];
   const sharedSet = new Set(sharedSnapshot);
   assert.deepEqual(extractLabels(normalHtml).filter(l => sharedSet.has(l)), sharedSnapshot);
@@ -2280,7 +2280,8 @@ test('14. 자세히 정리: 진행률·목표형은 오늘 진행 기록 줄의 
   assert.equal(findElements(tree, el => el.props?.['data-v4-kind-box'] === '').length, 1);
 
   const html = renderToStaticMarkup(React.createElement(TaskDetail, { store, id: task.id, today: TODAY, backLabel: '오늘' }));
-  assert.deepEqual(extractLabels(html), ['오늘 진행 기록', '날짜·시간', '마감', '폴더', '하위 할 일', '메모', '알림', '장소']);
+  assert.deepEqual(extractLabels(html), ['오늘 기록', '날짜·시간', '마감', '폴더', '하위 할 일', '메모', '알림', '장소']);
+  assert.ok(html.includes('>오늘 기록<') && !html.includes('오늘 진행 기록'), 'the label is short enough for one line at 390px (Codex 11/30)');
   assert.match(html, /3\/8잔/);
   const chips = [...html.matchAll(/data-v4-add="([^"]+)"/g)].map(m => m[1]);
   assert.deepEqual(chips, ['repeat', 'cost', 'supplies', 'duration']);
