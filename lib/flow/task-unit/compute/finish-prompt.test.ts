@@ -6,7 +6,7 @@ import path from 'node:path';
 import test from 'node:test';
 import {
   decideFinishPrompt, FINISH_BURST_MS, FINISH_DAY_OFF_TEXT, FINISH_FEEL_WRITE, finishArrowIndex, finishEngaged, finishEnterSaves,
-  finishIgnored, finishMemoryFor, finishNoteOp, finishUndoNoteOp, freshFinishClock, readFinishAsk, readFinishMemory, writeFinishAsk,
+  finishDock, finishIgnored, finishMemoryFor, finishNoteOp, finishTypedNoteOp, finishUndoNoteOp, freshFinishClock, readFinishAsk, readFinishMemory, writeFinishAsk,
   writeFinishMemory, type FinishCheck, type FinishClock, type FinishMemory, type FinishStorage,
 } from './finish-prompt';
 import { submittedDetail } from './held-text';
@@ -226,6 +226,46 @@ test('bar 되돌리기 on a store: the check undoes by its own target after the 
     assert.equal(server.tasks.find(t => t.id === id)?.status, 'open');
     assert.deepEqual(server.recordNotes?.find(n => n.target_id === id)?.fields, { note: '영수증 정리' });
   });
+});
+
+test('PC dock (Codex 12/01): inside the list column, 24px from its right edge, min(440, column − 48) wide, never off the viewport', () => {
+  const box = (vw: number, d: { right: number; width: number }) => [vw - d.right - d.width, vw - d.right];
+  const at1280 = finishDock({ left: 200, right: 680 }, 1280)!;
+  assert.deepEqual(at1280, { right: 624, width: 432 });
+  assert.deepEqual(box(1280, at1280), [224, 656], 'the 1280px case that sat at x=−264..176 now sits in the column 200..680');
+  assert.deepEqual(finishDock({ left: 200, right: 1000 }, 1440), { right: 464, width: 440 });
+  const wide = finishDock({ left: 200, right: 1400 }, 1280)!;
+  assert.deepEqual(box(1280, wide), [832, 1272], 'a column past the viewport: the bar stays 8px inside');
+  assert.equal(finishDock({ left: 200, right: 420 }, 1280), null, 'too narrow: the phone placement');
+  assert.equal(finishDock(null, 1280), null);
+  for (const [l, r, vw] of [[0, 600, 600], [-300, 500, 1024], [100, 2000, 1920]]) {
+    const d = finishDock({ left: l, right: r }, vw);
+    if (d) { const [x0, x1] = box(vw, d); assert.ok(x0 >= 8 && x1 <= vw - 8 && x0 >= l && x1 <= r, [l, r, vw].join()); }
+  }
+});
+
+test('되돌리기 while writing (Codex 12/01): the typed line is saved first, then the check and the feel go; the line stays', async () => {
+  await withStore(async (store, backend) => {
+    const id = newTaskId();
+    await store.putTask(id, { title: '장보기', do_unit: 'day', do_date: DAY, sort_key: 'M', folder_id: null, parent_id: null });
+    await store.setDone(id, true, DAY);
+    const target = { firstOpId: store.peekUndo!()!.firstOpId! };
+    await store.commitOps([finishNoteOp(store.getRecordNotes(), id, DAY, { feel: 'hard' })!]);
+    assert.equal(finishTypedNoteOp(store.getRecordNotes(), id, DAY, '   '), null, 'empty field: nothing');
+    assert.equal(finishTypedNoteOp(store.getRecordNotes(), id, DAY, null), null, 'not writing: nothing');
+    // FinishBar.undoCheck: typed line → undo the check → this bar's feel.
+    await store.commitOps([finishTypedNoteOp(store.getRecordNotes(), id, DAY, '영수증 정리하다 30분 더')!]);
+    await store.undo(target);
+    await store.commitOps([finishUndoNoteOp(store.getRecordNotes(), id, DAY, 'hard')!]);
+    await store.flush();
+    const rows = backend.inspectBackup(OWNER).rows;
+    assert.equal(rows.tasks.find(t => t.id === id)?.status, 'open');
+    assert.deepEqual(rows.recordNotes?.find(n => n.target_id === id)?.fields, { note: '영수증 정리하다 30분 더' });
+  });
+  const src = fs.readFileSync(path.resolve(__dirname, '../../../../components/flow/task-unit/today/FinishBar.tsx'), 'utf8');
+  const undo = src.slice(src.indexOf('async function undoCheck'));
+  assert.ok(undo.indexOf('finishTypedNoteOp(') > 0 && undo.indexOf('finishTypedNoteOp(') < undo.indexOf('store.undo(target.undo)'), 'the bar saves the typed line before the undo');
+  assert.ok(src.includes('finishDock(column, '), 'docks to the list column');
 });
 
 test('SQL 20261201090000: replaces only tu_record_values_valid_v2, pinned to its applied body; feel is easy | ok | hard; rollback guards rows; verify is read-only', () => {

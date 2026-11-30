@@ -138,6 +138,26 @@ export function finishUndoNoteOp(rows: readonly RecordNote[], taskId: string, da
   if (!chosen || finishCurrentFields(rows, taskId, day, options.legacyExt).feel !== chosen) return null;
   return finishNoteOp(rows, taskId, day, { feel: null }, { ...options, feelWrite: true });
 }
+/**
+ * 되돌리기 while writing (Codex 12/01): the typed line is kept like any note on an uncheck, so it is saved first with the same
+ * note command; an empty or unchanged field sends nothing.
+ */
+export function finishTypedNoteOp(rows: readonly RecordNote[], taskId: string, day: string, typed: string | null, options: FinishNoteOptions = {}): TuOp | null {
+  if (typed === null || !cleanRecordText('note', typed)) return null;
+  return finishNoteOp(rows, taskId, day, { note: typed }, options);
+}
+/**
+ * PC: the bar sits at the list column's bottom-right, 24px in from its right edge, min(440px, column − 48px) wide, and never
+ * past the viewport (8px margin). Null when the column is too narrow; the phone placement (CSS) applies then.
+ */
+export function finishDock(column: { left: number; right: number } | null | undefined, viewportWidth: number):
+    { right: number; width: number } | null {
+  if (!column) return null;
+  const barRight = Math.min(column.right - 24, viewportWidth - 8);
+  const left = Math.max(column.left + 24, 8);
+  const width = Math.min(440, column.right - column.left - 48, barRight - left);
+  return width >= 200 ? { right: Math.round(viewportWidth - barRight), width: Math.round(width) } : null;
+}
 /** Enter saves the line, except while a Korean syllable is still composing (the Enter that ends composing is not a save). */
 export function finishEnterSaves(event: ImeEventLike & { key?: string }, composing = false): boolean {
   return event.key === 'Enter' && !isImeComposing(event, composing);

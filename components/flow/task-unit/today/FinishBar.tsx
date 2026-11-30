@@ -10,7 +10,7 @@ import { localToday } from '../../../../lib/flow/task-unit/compute/dates';
 import { isImeComposing } from '../../../../lib/flow/task-unit/compute/line-input';
 import {
   decideFinishPrompt, FINISH_BAR_MS, FINISH_CHOSEN_MS, FINISH_FEEL_WRITE, FINISH_FEELS, FINISH_NOTE_PLACEHOLDER, finishArrowIndex,
-  finishCurrentFields, finishEnterSaves, finishFeelLabel, finishNoteOp, finishStorage, finishUndoNoteOp,
+  finishCurrentFields, finishDock, finishEnterSaves, finishFeelLabel, finishNoteOp, finishStorage, finishTypedNoteOp, finishUndoNoteOp,
   readFinishAsk, readFinishMemory, writeFinishAsk, type FinishClock, type FinishFeel, type FinishMemory, type FinishStorage,
 } from '../../../../lib/flow/task-unit/compute/finish-prompt';
 import { PROGRESS_NOTES_WRITE, recordLimit } from '../../../../lib/flow/task-unit/model/record-extra';
@@ -147,7 +147,10 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, end, e
   }
   async function undoCheck() {
     if (ended.current) return;
+    // A line being written stays (the note is kept on an uncheck): saved first, then the check and this bar's feel go.
+    const typed = live.current.mode === 'write' ? input.current?.value ?? draft.current : null;
     ended.current = true; stopTimer();
+    await commit(finishTypedNoteOp(store.getRecordNotes(), taskId, day, typed ?? null, { feelWrite, legacyExt: legacyExt() }));
     try { await store.undo(target.undo); }
     catch { end('closed'); notice({ text: '되돌리지 못했어요' }); return; }
     removeChosenFeel();
@@ -213,9 +216,10 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, end, e
     const place = () => {
       const ws = root.current?.closest('[data-tu-workspace]') ?? document.querySelector('[data-tu-workspace]');
       if (ws?.getAttribute('data-v4-layout') === 'pc') {
-        const pane = ws.querySelector('[data-tu-pane]')?.getBoundingClientRect();
-        setDock({ left: 'auto', right: Math.max(16, (pane ? window.innerWidth - pane.left : 0) + 24), width: 440, bottom: 20, margin: 0 });
-        return;
+        // The list column (the workspace's main pane), not the side panes.
+        const column = (ws.querySelector(':scope > [data-tu-pane]') ?? ws.querySelector('[data-tu-pane]'))?.getBoundingClientRect();
+        const at = finishDock(column, document.documentElement.clientWidth || window.innerWidth);
+        if (at) { setDock({ left: 'auto', right: at.right, width: at.width, maxWidth: 'none', bottom: 20, margin: 0 }); return; }
       }
       const kb = mode === 'write' ? keyboardInset(window.visualViewport, window.innerHeight) : 0;
       setDock(kb > 0 ? { bottom: kb + 8 } : undefined);
