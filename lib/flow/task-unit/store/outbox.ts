@@ -218,11 +218,14 @@ export function nextBatch(
     s.meta.batch = null;
   }
   if (s.meta.batch) {
+    // An already assigned batch may have reached the server: it is resent with its original task.ongoing ops whatever
+    // this build's switch says, so the same batchId and op list replay (Codex 11/30 r3: ON queue opened by an OFF build).
+    const assignedOngoing = true;
     let changed = false;
     let droppedAny = false;
     const nextCommands: TuCommand[] = [];
     for (const cmd of s.meta.batch.commands) {
-      const gated = gateOpsForSend(cmd.ops, writeExtras, writeNotes, writeOngoing);
+      const gated = gateOpsForSend(cmd.ops, writeExtras, writeNotes, assignedOngoing);
       if (gated.length !== cmd.ops.length) { droppedAny = true; changed = true; }
       else if (gated.some((op, i) => op !== cmd.ops[i])) changed = true;
       if (gated.length) nextCommands.push({ cmdId: cmd.cmdId, ops: gated });
@@ -231,11 +234,11 @@ export function nextBatch(
       if (droppedAny || !nextCommands.length) {
         for (const [key, q] of s.outbox) {
           if (q.batchId !== s.meta.batch.batchId) continue;
-          if ((!writeNotes && q.ops.some(op => op.kind.startsWith('note.'))) || waitsForOngoing(q.ops, writeOngoing)) {
+          if ((!writeNotes && q.ops.some(op => op.kind.startsWith('note.'))) || waitsForOngoing(q.ops, assignedOngoing)) {
             s.outbox.set(key, { ...q, batchId: undefined });
             continue;
           }
-          const gated = gateOpsForSend(q.ops, writeExtras, writeNotes, writeOngoing);
+          const gated = gateOpsForSend(q.ops, writeExtras, writeNotes, assignedOngoing);
           if (!gated.length) s.outbox.delete(key);
           else s.outbox.set(key, { ...q, ops: gated, batchId: undefined });
         }

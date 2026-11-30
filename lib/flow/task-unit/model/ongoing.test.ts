@@ -304,7 +304,8 @@ test('OFF: a queued task.ongoing never blocks later writes (same id, other id), 
   assert.equal(row(a).title, '읽기 300쪽');
   assert.equal(store.getHasUnsent(), false);
   store.close();
-  // An assigned (not yet answered) batch holding it: OFF sends the rest and keeps it waiting, whole and unchanged.
+  // An assigned (not yet answered) batch holding it may already have reached the server: an OFF build resends it
+  // whole, same batchId and op list (Codex 11/30 r3); later writes follow in the next batch.
   const ongoing: TuOngoingOp = { kind: 'task.ongoing', id: a, base: 0, action: 'resume', ...h() };
   const other = titleOp(b, '다른 일'), same = titleOp(a, '같은 일');
   const assigned = { schema: 'flowme-tu-batch/1', epoch: 1, deviceId: 'd', batchId: 'batch-1', cursor: 0,
@@ -313,9 +314,10 @@ test('OFF: a queued task.ongoing never blocks later writes (same id, other id), 
     outbox: new Map([[1, { key: 1, cmdId: 'c1', ops: [ongoing], createdAt: CLOCK, batchId: 'batch-1' }], [2, { key: 2, cmdId: 'c2', ops: [other], createdAt: CLOCK, batchId: 'batch-1' }],
       queued(3, [same])]) } as never as Parameters<typeof nextBatch>[0];
   const sent = nextBatch(s, CLOCK, true, true, false)!;
-  assert.deepEqual(sent.commands.flatMap(c => c.ops), [other, same]);
-  assert.equal(s.outbox.get(1)!.batchId, undefined);
-  assert.deepEqual(s.outbox.get(1)!.ops, [ongoing]);
+  assert.equal(sent.batchId, 'batch-1');
+  assert.deepEqual(sent.commands.flatMap(c => c.ops), [ongoing, other]);
+  assert.equal(s.outbox.get(1)!.batchId, 'batch-1');
+  assert.equal(s.outbox.get(3)!.batchId, undefined, 'the later write waits for the next batch, not blocked');
   // An unanswered batch already sent goes again as it was, task.ongoing included: the switch never stalls the queue.
   assert.equal(canReplayBatch(assigned as never), true);
 });
