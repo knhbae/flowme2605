@@ -153,8 +153,8 @@ test('write builder: a folder gone meanwhile (a new folder’s 되돌리기) is 
   const src = fs.readFileSync(path.join(__dirname, 'MobileTimetable.tsx'), 'utf8');
   assert.ok(src.includes('if (res.message === TT_FOLDER_GONE) { setWFold(null);'), 'the sheet stays, on 폴더 없음');
   assert.ok(src.includes('undoMade={made => { setWFold(f => (f === made ? null : f));'), '되돌리기 of a folder made here resets the choice');
-  const css = fs.readFileSync(path.join(__dirname, 'MobileTimetable.module.css'), 'utf8');
-  assert.ok(css.includes(':global(body:has([data-v4-tt-wrow])) :global([data-v4-snack]) { z-index: 32; top:'), 'the notice sits above the sheet');
+  const css = fs.readFileSync(path.join(__dirname, 'TodayD4.module.css'), 'utf8');
+  assert.ok(css.includes(':global(body:has([data-v4-tt-wrow])) .snack { z-index: 32; top:'), 'the notice sits above the sheet (a local class, so CSS Modules builds)');
 });
 
 test('write builder: one task.put line of the folder at the slot time, last among that folder’s lines of the day', () => {
