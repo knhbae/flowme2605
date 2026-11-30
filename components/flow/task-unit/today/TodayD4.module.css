@@ -13,6 +13,9 @@
 .snackSubLink { min-height: 28px; padding: 0 2px; background: none; font: inherit; font-weight: 700; color: var(--v4-accbg); text-decoration: underline; text-underline-offset: 3px; }
 .snackUndo { flex: none; padding: 0 10px; }
 .snackBar { position: absolute; left: 0; bottom: 0; height: 3px; width: 100%; background: var(--v4-acc); transform-origin: left; animation: d4bar 5s linear forwards; }
+/* While the write sheet is open the 5-second notice (a new folder's 되돌리기) sits at the top, above the sheet, so it can be
+   pressed and covers nothing in the sheet (Codex 12/1 FIX 2). */
+:global(body:has([data-v4-tt-wrow])) .snack { z-index: 32; top: max(12px, env(safe-area-inset-top)); bottom: auto; }
 @keyframes d4bar { from { transform: scaleX(1); } to { transform: scaleX(0); } }
 @media (prefers-reduced-motion: reduce) { .snackBar { animation: none; opacity: .5; } }
 
