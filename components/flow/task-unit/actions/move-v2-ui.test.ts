@@ -102,7 +102,7 @@ test('wiring: preview-only, 0.45 s lift guarded against writing and composing, t
   assert.ok(actions.includes("if(e.pointerType==='touch'){stop();return;}"), 'the old 0.5 s 자세히 timer leaves fingers to the drag');
   assert.ok(actions.includes('{preview && selecting && !transfer && <SelectBarV2'));
   assert.ok(today.includes("{tab==='today' && !desktop && !store.readOnly && <button type=\"button\" className={d4.menuBtn} data-v4-select-start=\"\" onClick={actions.beginSelect}>고르기</button>}"));
-  assert.ok(line.includes('{preview && row && !store.readOnly && <span data-tu-grip="" aria-hidden="true">⋮⋮</span>}'));
+  assert.ok(line.includes('{preview && !store.readOnly && <span data-tu-grip="" aria-hidden="true">⋮⋮</span>}'));
 });
 
 test('Codex r1: chosen titles stay readable, the grip never covers the 끝냄 circle, 하는 중 rows drag, the merge sheet takes taps', () => {
@@ -111,14 +111,23 @@ test('Codex r1: chosen titles stay readable, the grip never covers the 끝냄 ci
   // #1: the button over a chosen line stays clear; the tint is on the line, behind its text.
   assert.ok(css.includes(':global([data-tu-line] button[data-tu-select-line][aria-pressed="true"]){background:transparent}'));
   assert.ok(css.includes(':global([data-tu-line]:has(> button[data-tu-select-line][aria-pressed="true"])){background:var(--v4-tint'));
-  // #2 hit order: the grip is not a [data-tu-handle] (whose ⋯ rule is 44px wide); its 14px strip ends where the line starts,
-  // and the 끝냄 circle is the first 38px column of the line, so the two never overlap.
+  // #2 hit order (r2: inside the line's own box): the grip is not a [data-tu-handle] (whose ⋯ rule is 44px wide). It takes
+  // [start, start+width) from the line's left edge, never negative (so the list column never clips it); the line's first
+  // row (.main, whose first 38px column is the 끝냄 circle) moves right by at least that much, so the two never overlap.
   assert.ok(line.includes('<span data-tu-grip="" aria-hidden="true">⋮⋮</span>') && !line.includes('data-tu-handle="" data-tu-grip'));
-  const grip = css.match(/:global\(\[data-tu-grip\]\)\{display:flex[^}]*inset-inline-start:(-?\d+)px[^}]*\}\s*[^{}]*?width:(\d+)px/) ?? css.match(/inset-inline-start:(-\d+)px;top:0;\s*width:(\d+)px/);
+  const grip = css.match(/:global\(\[data-tu-grip\]\)\{display:flex[^}]*?inset-inline-start:(-?\d+)(?:px)?;top:0;\s*width:(\d+)px[^}]*user-select:none\}/);
   assert.ok(grip, 'grip box in CSS');
   const [start, width] = [Number(grip![1]), Number(grip![2])];
-  assert.ok(start + width <= 0, 'the grip ends at or before the line start (' + (start + width) + 'px)');
+  assert.ok(start >= 0, 'inside the line box (' + start + 'px)');
+  const shift = css.match(/:global\(\[data-tu-line\]:has\(> \[data-tu-grip\]\) > div:first-child\)\{margin-inline-start:(\d+)px\}/);
+  assert.ok(shift && Number(shift[1]) >= start + width, 'the 끝냄 circle starts after the grip ends');
   assert.match(read('../line/TuLine.module.css'), /\.main \{ display: grid;[^}]*grid-template-columns: 38px/);
+  assert.ok(gestures.includes("const grab=(e:Event)=>{if(e.target instanceof Element && e.target.closest('[data-tu-grip]') && e.cancelable)e.preventDefault();};")
+    && gestures.includes("scope.addEventListener('mousedown',grab)"), 'a grip press never starts a text selection');
+  // r2 #2: the dragged folder rides below the finger, narrow, on the card's left; the place's words sit at its top right.
+  const drag = read('../folders/FolderDrag.tsx');
+  assert.ok(drag.includes('top: press.y + GHOST_BELOW') && drag.includes('ghost.style.top = y + GHOST_BELOW') && drag.includes('Math.min(180, Math.round(box.width * 0.45))'));
+  assert.ok(css.includes(':global([data-tu-drop-label])::after{content:attr(data-tu-drop-label);position:absolute;z-index:3;inset-inline-end:8px;top:6px;'));
   assert.ok(gestures.includes("target.closest('[data-tu-handle],[data-tu-grip]')"));
   assert.ok(read('../today/PcTimePanel.tsx').includes("e.target.closest('[data-tu-handle], [data-tu-grip]')"));
   // #4: 하는 중 rows are drag sources (no swipes) with a grip.

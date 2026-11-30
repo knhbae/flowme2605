@@ -43,13 +43,18 @@
 .scope[data-tu-move-v2][data-tu-selecting] :global([data-tu-line] [aria-label="끝냄 취소"]),
 .scope[data-tu-move-v2][data-tu-selecting] :global([data-tu-line] [data-record-wait]){visibility:hidden}
 .scope[data-tu-move-v2][data-tu-selecting] :global([data-tu-line] [data-tu-grip]){z-index:2}
-/* PC: the ⋮⋮ grip left of the line drags it (text clicks keep writing); only with a mouse. Its own 14px strip sits outside
-   the 끝냄 circle's column, so the circle keeps its whole target (not a [data-tu-handle], whose ⋯ rule is 44px wide). */
+/* PC: the ⋮⋮ grip drags the line (text clicks keep writing); only with a mouse. It sits inside the line's own box, in a
+   14px strip at its left edge, and the line's content moves 14px right, so the grip is never clipped by the list column
+   and never covers the 끝냄 circle's 38px column (not a [data-tu-handle], whose ⋯ rule is 44px wide). Codex r1 #2, r2 #1. */
 .scope :global([data-tu-grip]){display:none}
 .scope :global([data-tu-drag]){position:relative}
 @media (hover:hover) and (pointer:fine){
-  .scope[data-tu-move-v2] :global([data-tu-grip]){display:flex;align-items:center;justify-content:center;position:absolute;z-index:1;inset-inline-start:-14px;top:0;
-    width:14px;height:42px;color:var(--v4-more,#b4bcb9);font-size:12px;letter-spacing:-2px;cursor:grab;opacity:0;user-select:none}
+  .scope[data-tu-move-v2] :global([data-tu-grip]){display:flex;align-items:center;justify-content:center;position:absolute;z-index:1;inset-inline-start:0;top:0;
+    width:14px;height:42px;color:var(--v4-more,#b4bcb9);font-size:12px;letter-spacing:-2px;cursor:grab;opacity:0;-webkit-user-select:none;user-select:none}
+  .scope[data-tu-move-v2] :global([data-tu-line]:has(> [data-tu-grip]) > div:first-child){margin-inline-start:14px}
+  .scope[data-tu-move-v2] :global([data-tu-drag]:has(> [data-tu-grip])){padding-inline-start:14px}
+  .scope[data-tu-move-v2][data-tu-selecting] :global([data-tu-line]:has(> [data-tu-grip]) button[data-tu-select-line])::before,
+  .scope[data-tu-move-v2][data-tu-selecting] :global([data-tu-line]:has(> [data-tu-grip]) button[data-tu-select-line][aria-pressed="true"])::after{inset-inline-start:26px}
   .scope[data-tu-move-v2] :global([data-tu-line]:hover [data-tu-grip]),.scope[data-tu-move-v2] :global([data-tu-drag]:hover [data-tu-grip]),.scope[data-tu-move-v2][data-tu-selecting] :global([data-tu-grip]){opacity:1}
   .scope[data-tu-move-v2] :global([data-tu-line]:has(textarea[data-tu-blank="true"]) [data-tu-grip]){visibility:hidden}
 }

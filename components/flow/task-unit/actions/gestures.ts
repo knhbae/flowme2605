@@ -125,6 +125,8 @@ export function listenGestures(scope:HTMLElement,actions:Events){
   const touchMove=(e:TouchEvent)=>{if(e.touches.length!==1){stop();return;}track(e.touches[0].clientX,e.touches[0].clientY,e);};
   const touchEnd=(e:TouchEvent)=>{if(e.changedTouches[0])finish(e.changedTouches[0].clientX,e.changedTouches[0].clientY,e);};
   const down=(e:PointerEvent)=>{if(e.pointerType==='mouse' && e.button===0)begin(e.target,e.clientX,e.clientY,true);};
+  // A press on the grip never starts a text selection (Codex r2 #1).
+  const grab=(e:Event)=>{if(e.target instanceof Element && e.target.closest('[data-tu-grip]') && e.cancelable)e.preventDefault();};
   const move=(e:PointerEvent)=>{if(press?.mouse)track(e.clientX,e.clientY,e);};
   const up=(e:PointerEvent)=>{if(press?.mouse)finish(e.clientX,e.clientY);};
   const click=(e:MouseEvent)=>{if(!swallowed || e.detail===0 || Date.now()>swallowed.until)return;
@@ -138,6 +140,7 @@ export function listenGestures(scope:HTMLElement,actions:Events){
   scope.addEventListener('touchstart',touchStart,{passive:true});scope.addEventListener('touchmove',touchMove,{passive:false});
   scope.addEventListener('touchend',touchEnd);scope.addEventListener('touchcancel',stop);
   scope.addEventListener('pointerdown',down);scope.addEventListener('contextmenu',context);
+  scope.addEventListener('pointerdown',grab);scope.addEventListener('mousedown',grab);scope.addEventListener('selectstart',grab);
   document.addEventListener('compositionstart',compose,true);document.addEventListener('compositionend',compose,true);
   window.addEventListener('pointermove',move);window.addEventListener('pointerup',up);window.addEventListener('blur',stop);
   window.addEventListener('click',click,true);
@@ -145,5 +148,6 @@ export function listenGestures(scope:HTMLElement,actions:Events){
     scope.removeEventListener('touchend',touchEnd);scope.removeEventListener('touchcancel',stop);scope.removeEventListener('pointerdown',down);
     document.removeEventListener('compositionstart',compose,true);document.removeEventListener('compositionend',compose,true);
     window.removeEventListener('pointermove',move);window.removeEventListener('pointerup',up);window.removeEventListener('blur',stop);
-    window.removeEventListener('click',click,true);scope.removeEventListener('contextmenu',context);};
+    window.removeEventListener('click',click,true);scope.removeEventListener('contextmenu',context);
+    scope.removeEventListener('pointerdown',grab);scope.removeEventListener('mousedown',grab);scope.removeEventListener('selectstart',grab);};
 }

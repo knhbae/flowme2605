@@ -19,6 +19,8 @@ import sheetStyles from '../today/TuToday.module.css';
 import s from './organize.module.css';
 
 const CARD = '[data-v4-folder-card]';
+/** How far below the finger the dragged folder's ghost rides. */
+export const GHOST_BELOW = 18;
 type Drop = { source: string; target: string };
 
 /**
@@ -62,7 +64,9 @@ export function useFolderDrag(list: RefObject<HTMLElement | null>, store: TuStor
       const name = document.createElement('span'); name.textContent = '⋮⋮ ' + (store.getFolders().find(f => f.id === press!.id)?.title ?? '');
       const tag = document.createElement('small'); tag.textContent = '끄는 중';
       ghost.append(name, tag);
-      Object.assign(ghost.style, { left: box.left + 12 + 'px', width: Math.max(160, box.width - 24) + 'px', top: press.y - 22 + 'px' });
+      // The ghost rides below the finger on the card's left, narrow, so the place's words (top right of the card:
+      // '여기로 순서 바꾸기', '합치기') stay readable (Codex r2 #2).
+      Object.assign(ghost.style, { left: box.left + 12 + 'px', width: Math.min(180, Math.round(box.width * 0.45)) + 'px', top: press.y + GHOST_BELOW + 'px' });
       root.append(ghost);
     };
     const cardAt = (x: number, y: number) => {
@@ -85,7 +89,7 @@ export function useFolderDrag(list: RefObject<HTMLElement | null>, store: TuStor
         else return;
       }
       if (e.cancelable) e.preventDefault();
-      if (ghost) ghost.style.top = y - 22 + 'px';
+      if (ghost) ghost.style.top = y + GHOST_BELOW + 'px';
       const next = cardAt(x, y), z = next ? zoneAt(next, y) : 'inside';
       if (next !== mark || z !== zone) {
         unmark(); zone = z;
