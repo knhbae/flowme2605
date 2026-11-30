@@ -539,3 +539,29 @@ test('SQL files: guard pins the replaced function, rollback restores it, verify 
   assert.match(verify, /begin read only/i);
   assert.doesNotMatch(verify.replace(/--.*$/gm, ''), /\b(insert|update|delete|create|drop|alter)\b/i);
 });
+
+test('a task for tomorrow becomes 하는 중 starting today, never in the future (server and device agree)', async () => {
+  await withFixture(async ({ store, server }) => {
+    const id = newTaskId();
+    await store.putTask(id, { title: '자동차 보험 등록', do_unit: 'day', do_date: '2026-12-01', sort_key: 'M', folder_id: null, parent_id: null });
+    await store.flush();
+    await store.commitOps([startOngoingOp(store.getTask(id)!, h())]);
+    assert.equal(readOngoing(store.getTask(id)!.ext)?.started_on, TODAY);
+    await store.flush();
+    assert.deepEqual(readOngoing(server(id)!.ext), { mode: 'active', started_on: TODAY, active_since: TODAY });
+  });
+});
+
+test('SQL 20261130180000: replaces only tu_task_ongoing_op_v1, pinned to the applied body; least(…, today)', () => {
+  const root = path.resolve(__dirname, '../../../../supabase');
+  const name = '20261130180000_flowme_tu_ongoing_start_clamp_v1';
+  const up = fs.readFileSync(path.join(root, 'migrations', name + '.sql'), 'utf8');
+  const down = fs.readFileSync(path.join(root, 'rollback', name + '.sql'), 'utf8');
+  const verify = fs.readFileSync(path.join(root, 'operator', name + '_verify.sql'), 'utf8');
+  assert.match(up, /9ee301842565175d564015aa9f96dc99/);
+  assert.equal((up.match(/create or replace function/g) ?? []).length, 1);
+  assert.match(up, /'started_on',least\(coalesce\(task\.first_date,task\.do_date,\(op->>'today'\)::date\),\(op->>'today'\)::date\)/);
+  assert.match(down, /'started_on',coalesce\(task\.first_date,task\.do_date,\(op->>'today'\)::date\)/);
+  assert.match(verify, /begin read only/i);
+  assert.doesNotMatch(verify.replace(/--.*$/gm, ''), /\b(insert|update|delete|create|drop|alter)\b/i);
+});

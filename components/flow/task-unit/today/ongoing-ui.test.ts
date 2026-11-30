@@ -145,3 +145,29 @@ test('… menu: 하는 중으로 only for an open top-level task not yet 하는 
   assert.match(renderToStaticMarkup(React.createElement(LineMenuV4, { ...props, ongoing: ongoingMenuNote(t, TODAY) })), /data-v4-to-ongoing=""[^]*하는 중으로/);
   assert.doesNotMatch(renderToStaticMarkup(React.createElement(LineMenuV4, { ...props, ongoing: null })), /하는 중으로/);
 });
+
+test('opened row: an empty month shows no sub-head (11/30, no month task); a month task shows 11월 안에', () => {
+  const day = '2026-11-30';
+  const open = (tasks: TuTask[]) => renderToStaticMarkup(React.createElement(V4Days, { today: day, start: day, end: '2027-01-31', repeatEnd: '2026-12-28',
+    blocks: buildTaskBlocks(tasks, [], day), render: makeRender(makeStore(tasks)), repeats: [], occurrences: [], paused: new Set<string>(),
+    memoDays: new Set<string>(), remainingToday: 0, dayOptions: () => ({}), phone: true, initialFoldOpen: true,
+    ongoing: { count: 1, body: React.createElement('div', null, '자동차 보험 등록') } }));
+  const week = task('w', '자동차 보험료 알아보기', { do_unit: 'week', do_date: '2026-11-30' });
+  const empty = open([week]);
+  assert.match(empty, /이번 주 안에/);
+  assert.doesNotMatch(empty, /11월 안에/);
+  assert.match(empty, /data-v4-subhead="ongoing"/);
+  const withMonth = open([week, task('m', '11월 정산', { do_unit: 'month', do_date: '2026-11-01' })]);
+  assert.match(withMonth, /11월 안에/);
+  assert.match(withMonth, /이번 달 안에<\/b> 1/);
+  // Only 하는 중: neither period shows a sub-head.
+  const only = open([]);
+  assert.doesNotMatch(only, /이번 주 안에 ·|11월 안에/);
+});
+
+test('하는 중 row: a start in the future (an older row) reads today', () => {
+  const a = task('a', '자동차 보험 등록', { do_unit: 'none', do_date: null, ext: { ongoing: { mode: 'active', started_on: '2026-12-03', active_since: TODAY } } });
+  const html = renderToStaticMarkup(React.createElement(OngoingSection, { store: makeStore([a]), tasks: [a], folders: [], today: TODAY }));
+  assert.match(html, /시작 12\/2 ·/);
+  assert.doesNotMatch(html, /시작 12\/3/);
+});

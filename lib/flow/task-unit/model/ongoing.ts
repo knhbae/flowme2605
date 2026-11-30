@@ -56,7 +56,9 @@ export function decideOngoing(row: TuTask | null | undefined, op: TuOngoingOp, m
       if (row.parent_id !== null || row.status !== 'open') return rejected('shape');
       if (current) return { result: 'noop' };
       if (movedByOther || ctx.getOpenConflict?.(row.id, 'when')) return { result: 'kept-other' };
-      const ongoing: TuOngoing = { mode: 'active', started_on: row.first_date ?? row.do_date ?? op.today, active_since: op.today };
+      // Never a future start (user 11/30: a task for tomorrow read '시작 12/1'). SQL: least(…, today).
+      const from = row.first_date ?? row.do_date ?? op.today;
+      const ongoing: TuOngoing = { mode: 'active', started_on: from > op.today ? op.today : from, active_since: op.today };
       return put({ do_unit: 'none', do_date: null, do_time: null }, ongoing, 'start');
     }
     case 'pause': {
