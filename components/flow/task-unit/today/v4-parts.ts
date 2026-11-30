@@ -1,6 +1,7 @@
 // today-v4 preview parts + non-initial workspace tab & sheets in one shared lazy chunk
 // (keeps initial /alpha/tu JS lean without adding extra webpack runtime chunk entries).
 export { D4Snackbar } from './D4Snackbar';
+export { FinishAskSetting } from './FinishBar';
 export { V4Days } from './V4Days';
 export { PastDays } from './PastDays';
 export { TaskDetail } from './TaskDetail';

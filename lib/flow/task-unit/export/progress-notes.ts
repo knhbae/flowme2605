@@ -1,4 +1,4 @@
-import { readRecordNoteFromExt } from '../model/record-extra';
+import { readRecordNoteFromExt, recordNoteLine } from '../model/record-extra';
 import { noteKey, occurrenceKey, type NoteTarget } from '../model/stage3';
 import type { TuRows } from '../model/types';
 import type { TuExportScope } from './types';
@@ -22,7 +22,7 @@ export function progressNotesForText(rows:TuRows, scope:TuExportScope = {kind:'a
   for (const row of rows.dayRecords) add('task',row.task_id,row.day,readRecordNoteFromExt(row.ext));
   for (const row of occurrences.values()) add('repeat',row.repeat_id,row.day,readRecordNoteFromExt(row.ext));
   // An independent row supersedes the old value, including an explicit deletion.
-  for (const row of rows.recordNotes ?? []) add(row.target_type,row.target_id,row.day,row.deleted_at ? null : row.fields.note);
+  for (const row of rows.recordNotes ?? []) add(row.target_type,row.target_id,row.day,row.deleted_at ? null : recordNoteLine(row.fields));
   return [...notes.values()].sort((a,b) => a.day.localeCompare(b.day) || a.key.localeCompare(b.key));
 }
 

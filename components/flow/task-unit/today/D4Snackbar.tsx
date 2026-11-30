@@ -3,19 +3,47 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { localToday } from '../../../../lib/flow/task-unit/compute/dates';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import { SNACK_EVENT, type RecordSubmission, type Snack } from './preview-context';
+import { FinishBar, planFinishBar, type FinishBarEnd, type FinishBarTarget } from './FinishBar';
+import { FINISH_DAY_OFF_TEXT, finishEngaged, finishIgnored, finishStorage, freshFinishClock, readFinishMemory, writeFinishMemory,
+  type FinishMemory } from '../../../../lib/flow/task-unit/compute/finish-prompt';
 import d4 from './TodayD4.module.css';
 
-/** "되돌리기" for 5 s after a change; 보기 goes to the day it touched. Undoing a done tick offers 다시 끝내기. */
+/** "되돌리기" for 5 s after a change; 보기 goes to the day it touched. Undoing a done tick offers 다시 끝내기.
+ * 끝낼 때 한 줄 v2: after one check the 미니바 (FinishBar) takes this notice's place when its rules let it show. */
 type Shown = Snack & { n: number };
 export function D4Snackbar({ store, view }: { store: TuStore; view: (day: string) => void }) {
   const [shown, setShown] = useState<Shown | null>(null);
   const [expired,setExpired]=useState(0);
   const n = useRef(0);
+  const [bar, setBar] = useState<(FinishBarTarget & { n: number }) | null>(null);
+  const clock = useRef(freshFinishClock());
+  // The day's ignore count lives in localStorage; this copy keeps it for the session where storage cannot be reached.
+  const memory = useRef<FinishMemory | null>(null);
   useEffect(() => {
-    const on = (e: Event) => { const s = (e as CustomEvent<Snack>).detail; if (s) setShown({ ...s, n: ++n.current }); };
+    const on = (e: Event) => {
+      const s = (e as CustomEvent<Snack>).detail;
+      if (!s) return;
+      if (s.finish) {
+        const plan = planFinishBar(store, s, clock.current, { fallback: memory.current });
+        clock.current = plan.clock;
+        if (plan.target) { setShown(null); setBar({ ...plan.target, n: ++n.current }); return; }
+      }
+      // Another check within 3 s (a burst) or any other change: the bar steps aside without counting an ignore.
+      setBar(null);
+      setShown({ ...s, n: ++n.current });
+    };
     window.addEventListener(SNACK_EVENT, on);
     return () => window.removeEventListener(SNACK_EVENT, on);
-  }, []);
+  }, [store]);
+  const remember = (next: FinishMemory) => { memory.current = next; writeFinishMemory(finishStorage(), store.owner, next); };
+  const stored = () => readFinishMemory(finishStorage(), store.owner) ?? memory.current;
+  const endBar = (b: FinishBarTarget & { n: number }, how: FinishBarEnd) => {
+    setBar(old => old?.n === b.n ? null : old);
+    if (how !== 'ignored') return;
+    const r = finishIgnored(stored(), b.day);
+    remember(r.memory);
+    if (r.announce) setShown({ text: FINISH_DAY_OFF_TEXT, n: ++n.current });
+  };
   const records = shown?.record?.parts;
   const readReceipts = () => records?.map(p => p.cmdId ? store.getCommandReceipt(p.cmdId) ?? 'pending' : 'rejected').join(',') ?? '';
   const receipts = useSyncExternalStore(store.subscribeStatus, readReceipts, readReceipts);
@@ -33,7 +61,9 @@ export function D4Snackbar({ store, view }: { store: TuStore; view: (day: string
     const t = setTimeout(() => setShown(old => old?.n === shown.n ? null : old), ms);
     return () => clearTimeout(t);
   }, [shown, pending, receipts]);
-  if (!shown) return null;
+  const finishBar = bar && <FinishBar key={bar.n} store={store} target={bar} end={how => endBar(bar, how)}
+    engaged={() => remember(finishEngaged(stored(), bar.day))} notice={s => setShown({ ...s, n: ++n.current })} />;
+  if (!shown) return finishBar || null;
   const s = shown;
   const undo = () => {
     setShown(null);
@@ -61,7 +91,7 @@ export function D4Snackbar({ store, view }: { store: TuStore; view: (day: string
   const action = s.action;
   const canUndo = s.record ? !s.record.undo && !pending && results.includes('applied') : !!s.undo;
   const text = s.record ? recordReceiptText(s.record.parts, results, s.record.undo) : s.text;
-  return <div className={d4.snack} role="status" aria-live="polite" data-v4-snack="" data-record-receipts={s.record ? '' : undefined} key={s.n}>
+  return <>{finishBar}<div className={d4.snack} role="status" aria-live="polite" data-v4-snack="" data-record-receipts={s.record ? '' : undefined} key={s.n}>
     <div className={d4.snackBody}>
       <div className={d4.snackMain}><span>{text}</span>
         {s.view && <><span aria-hidden="true"> · </span><button type="button" onClick={() => { setShown(null); view(s.view!); }}>보기</button></>}
@@ -71,7 +101,7 @@ export function D4Snackbar({ store, view }: { store: TuStore; view: (day: string
     </div>
     {canUndo && !store.readOnly && <button type="button" className={d4.snackUndo} onClick={undo}>되돌리기</button>}
     {canUndo && <span className={d4.snackBar} aria-hidden="true" />}
-  </div>;
+  </div></>;
 }
 
 export function recordReceiptText(parts: readonly RecordSubmission[], results: readonly string[], undo: boolean) {

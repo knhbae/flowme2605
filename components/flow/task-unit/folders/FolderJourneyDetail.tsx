@@ -147,7 +147,7 @@ export function FolderJourneyDetail({
     if (store.readOnly) return;
     if (item.kind === 'task') {
       await store.setDone(item.id, true, today);
-      snack({ text: doneText(item.title, true), undo: 'last', redoDone: item.id });
+      snack({ text: doneText(item.title, true), undo: 'last', redoDone: item.id, finish: { taskId: item.id, day: today } });
     } else if (item.date) {
       const rep = folderRepeats.find(r => r.id === item.id);
       if (!rep) return;
@@ -162,7 +162,7 @@ export function FolderJourneyDetail({
         value: { status: 'done', percent: 100, done_on: today, title_snapshot: rep.title },
       };
       await store.commitOps([op]);
-      snack({ text: doneText(item.title, true), undo: { firstOpId: op.opId } });
+      snack({ text: doneText(item.title, true), undo: { firstOpId: op.opId }, finish: { quiet: true } });
     }
   }
 

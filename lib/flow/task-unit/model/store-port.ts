@@ -97,8 +97,9 @@ export interface TuStore {
   commitRecordCommands(commands: readonly TuOp[][]): Promise<string[]>;
   getCommandReceipt(cmdId: string): CommandReceipt | undefined;
   canUndoCommand(target:TuCommandUndoTarget):boolean;
-  /** today-v4 D (11/23): the rows the next plain undo() would touch, for "최근 변경 되돌리기 · 제목". Read only. */
-  peekUndo?():{ids:string[]}|null;
+  /** today-v4 D (11/23): the rows the next plain undo() would touch, for "최근 변경 되돌리기 · 제목". Read only.
+   * firstOpId (끝낼 때 한 줄 v2): that command as an undo target, so a later note does not take its place. */
+  peekUndo?():{ids:string[];firstOpId?:string}|null;
   undo(target?:TuFolderUndoTarget|TuCommandUndoTarget, onQueued?:(cmdId:string)=>void): Promise<void>;
   beginEdit(id: string): void;
   /** The journal key for a memo input is 'memo:' + its task id. */

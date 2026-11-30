@@ -1,10 +1,10 @@
 import type { TuOp } from './ops';
 import type { RecordNote, NoteTarget } from './stage3';
 
-export type RecordFieldSpec = {
+export type RecordTextSpec = {
   /** Korean UI label shown in RecordSheet and held-text copy. */
   label: string;
-  /** Value kind; currently 'text' (Unicode code point length between min and max). */
+  /** 'text': Unicode code point length between min and max. */
   type: 'text';
   /** Minimum Unicode code points (matches SQL char_length). */
   min: number;
@@ -13,9 +13,15 @@ export type RecordFieldSpec = {
   /** When true, rejects control characters and line breaks (CR/LF/TAB/etc.). */
   singleLine?: boolean;
 };
+/** 'choice': one of the listed values (stored as the key, shown as its Korean label). */
+export type RecordChoiceSpec = { label: string; type: 'choice'; options: Record<string, string> };
+export type RecordFieldSpec = RecordTextSpec | RecordChoiceSpec;
 
-export const RECORD_KEYS: Record<'note', RecordFieldSpec> & Record<string, RecordFieldSpec> = {
+export const RECORD_KEYS: Record<'note', RecordTextSpec> & Record<string, RecordFieldSpec> = {
   note: { label: '오늘 한 것', type: 'text', min: 1, max: 300, singleLine: true },
+  // 끝낼 때 한 줄 v2 (안 1): how finishing felt, on the same notes v2 row. The server accepts it once
+  // 20261201090000_flowme_tu_finish_feel_v1 is applied; the app writes it only with FINISH_FEEL_WRITE (compute/finish-prompt.ts).
+  feel: { label: '어땠는지', type: 'choice', options: { easy: '수월', ok: '적당', hard: '힘듦' } },
 };
 
 // Enable after the independent note migration is installed.
@@ -30,7 +36,18 @@ export function recordLabel(key: string): string {
   return RECORD_KEYS[key]?.label ?? key;
 }
 export function recordLimit(key: string): number {
-  return RECORD_KEYS[key]?.max ?? RECORD_KEYS.note.max;
+  const spec = RECORD_KEYS[key];
+  return spec?.type === 'text' ? spec.max : RECORD_KEYS.note.max;
+}
+/** The text a stored value reads as: a choice shows its label (힘듦), text shows itself. */
+export function recordValueText(key: string, value: string): string {
+  const spec = RECORD_KEYS[key];
+  return spec?.type === 'choice' ? spec.options[value] ?? value : value;
+}
+/** One day's record line after the date: "힘듦 · 영수증 정리하다 30분 더 걸림", or null when nothing is left. */
+export function recordNoteLine(fields: TuRecordValues): string | null {
+  const parts = [fields.feel ? recordValueText('feel', fields.feel) : '', fields.note ?? ''].filter(Boolean);
+  return parts.length ? parts.join(' · ') : null;
 }
 
 const badSingleLine = /[\u0000-\u001F\u007F-\u009F\uD800-\uDFFF]/u;
@@ -43,6 +60,7 @@ function validRecordFieldValue(v: unknown, spec: RecordFieldSpec): boolean {
     const len = [...v].length;
     return len >= spec.min && len <= spec.max;
   }
+  if (spec.type === 'choice') return typeof v === 'string' && Object.hasOwn(spec.options, v);
   return false;
 }
 
@@ -115,7 +133,7 @@ export function sameRecordValues(a: unknown, b: unknown): boolean {
 export function cleanRecordText(key: string, text: string): string {
   const max = recordLimit(key);
   const spec = RECORD_KEYS[key];
-  const collapsed = spec?.singleLine === false
+  const collapsed = spec?.type === 'text' && spec.singleLine === false
     ? text.replace(/\0/g, '').trim()
     : text.replace(/[\r\n\t]+/g, ' ').replace(/[\u0000-\u001F\u007F-\u009F]/g, '').trim();
   const chars = [...collapsed];
@@ -126,7 +144,9 @@ export function cleanRecordText(key: string, text: string): string {
 export function nextRecordValues(existingValues: unknown, key: string, text: string): TuRecordValues | null {
   const next = { ...readRecordValues(existingValues) };
   if (!Object.hasOwn(RECORD_KEYS, key)) return Object.keys(next).length ? next : null;
-  const clean = cleanRecordText(key, text);
+  const spec = RECORD_KEYS[key];
+  // A choice keeps only one of its values; anything else (an empty text included) removes the key.
+  const clean = spec.type === 'choice' ? (validRecordFieldValue(text, spec) ? text : '') : cleanRecordText(key, text);
   if (clean) next[key] = clean; else delete next[key];
   return Object.keys(next).length ? next : null;
 }

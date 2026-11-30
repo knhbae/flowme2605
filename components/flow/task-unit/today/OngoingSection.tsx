@@ -114,7 +114,7 @@ function OngoingSheet({ store, row, today, writable, close, record }: {
   const run = (work: () => Promise<void>) => { setError(''); work().then(close, e => setError(e instanceof RangeError ? e.message : '저장하지 못했어요. 다시 시도해 주세요.')); };
   const finish = () => run(async () => {
     if (recordTask(t)) await ringTask(store, t.id); else await store.setDone(t.id, true, today);
-    snack({ text: '끝냈어요', sub: '“' + t.title + '”', undo: 'last' });
+    snack({ text: '끝냈어요', sub: '“' + t.title + '”', undo: 'last', finish: { taskId: t.id, day: today } });
   });
   const back = () => run(async () => {
     const move = transferTasks(store, [t.id], { when: { do_unit: 'day', do_date: day } }, 'move', today).find(op => op.kind === 'task.move' && op.id === t.id);

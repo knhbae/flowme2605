@@ -1,5 +1,5 @@
 import type { TuOp } from '../model/ops';
-import { legacyRecordNote, readRecordValues, recordKeys, recordLabel } from '../model/record-extra';
+import { legacyRecordNote, readRecordValues, recordKeys, recordLabel, recordValueText } from '../model/record-extra';
 import { extraKeys, extraLabel, readExtraTexts } from '../model/task-extra';
 
 function extraLines(own: unknown): string[] {
@@ -15,7 +15,7 @@ function recordLines(rec: unknown): string[] {
   const texts = readRecordValues(rec);
   const lines: string[] = [];
   for (const key of recordKeys()) {
-    if (texts[key]) lines.push(`${recordLabel(key)}: ${texts[key]}`);
+    if (texts[key]) lines.push(`${recordLabel(key)}: ${recordValueText(key, texts[key])}`);
   }
   return lines;
 }

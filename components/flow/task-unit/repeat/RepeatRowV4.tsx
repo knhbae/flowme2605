@@ -382,6 +382,8 @@ export function RepeatRowV4({
           snack({
             text: nextDone ? `“${view.title}” 끝냈어요` : `“${view.title}” 다시 남은 일로 돌렸어요`,
             undo: { firstOpId: op.opId },
+            // 끝낼 때 한 줄 v2: a repeat round never asks; it only counts toward a burst of checks.
+            ...(nextDone ? { finish: { quiet: true } as const } : {}),
           });
         });
       }}

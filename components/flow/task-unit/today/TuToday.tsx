@@ -49,7 +49,7 @@ const AccountDeletionEntry = v4Part('AccountDeletionEntry'), ConflictPick = v4Pa
 const FolderHeadMenu = v4Part('FolderHeadMenu'), FolderMoveSheet = v4Part('FolderMoveSheet'), SideDayList = v4Part('SideDayList'), TopMenu = v4Part('TopMenu');
 
 // today-v4 (preview accounts only): the day list, 지난 날 보기, 자세히 and ContinuedTrace live in the shared v4-parts chunk.
-const D4Snackbar = v4Part('D4Snackbar');
+const D4Snackbar = v4Part('D4Snackbar'), FinishAskSetting = v4Part('FinishAskSetting');
 const OngoingSection = v4Part('OngoingSection'), OngoingTrace = v4Part('OngoingTrace');
 const V4Days = v4Part('V4Days'), PastDays = v4Part('PastDays'), TaskDetail = v4Part('TaskDetail'), RepeatDetail = v4Part('RepeatDetail'), ContinuedTrace = v4Part('ContinuedTrace'), PcTimePanel = v4Part('PcTimePanel'), RepeatDetailHost = v4Part('RepeatDetailHost');
 function FlowHints({rows,go}:{rows:ReturnType<typeof upcomingFlows>;go:(target:DailyTarget)=>void}){
@@ -691,6 +691,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
         <button type="button" onClick={()=>{setSettings(false);setPast(false);setTab('today');setPanel('other');}}>그 밖 {otherRows}개</button></>}
       <div id="tu-migration-settings"/>
       <button type="button" onClick={()=>{setSettings(false);setSheet('notifications');}}>알림</button>
+      {preview && !store.readOnly && <FinishAskSetting owner={store.owner}/>}
       <button type="button" disabled>캘린더 연결 · 준비 중</button>
       <button type="button" onClick={()=>{setSettings(false);setSheet('completed');}}>끝낸 기록</button>
       <button type="button" onClick={()=>{setSettings(false);setSheet('trash');}}>복구함</button>

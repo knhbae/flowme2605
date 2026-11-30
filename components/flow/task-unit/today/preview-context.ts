@@ -31,6 +31,9 @@ export type Snack = {
   record?: { undo: boolean; parts: RecordSubmission[] };
   /** After 되돌리기 of a done tick: "되돌렸어요 · 다시 끝내기" ticks this task again. */
   redoDone?: string;
+  /** 끝낼 때 한 줄 v2: this notice follows one check made on this device. A top-level task may get the 미니바 in its place
+   * (the lazy FinishBar decides); a repeat round or a 하위 할 일 is `quiet`: it only counts toward a burst of checks. */
+  finish?: { taskId: string; day: string } | { quiet: true };
 };
 export function snack(s: Snack) { if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent<Snack>(SNACK_EVENT, { detail: s })); }
 /** D: 끝낸 일 보기 (보기·되돌리기 menu). Off: done lines leave the list after a moment; on: they stay in place. */

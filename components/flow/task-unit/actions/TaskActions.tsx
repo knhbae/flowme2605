@@ -203,7 +203,9 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     const title=task.title,id=task.id;
     // 기록 종류 v3: 끝냄 on a goal or 진행률 task is the ring (fills to the goal and ends; an ended one reopens with its number).
     if(preview && recordTask(task)){void import('../today/record/RecordSlots').then(m=>m.ringTask(store,id),()=>setError('저장하지 못했습니다. 다시 시도해 주세요.'));return;}
-    void store.setDone(task.id,done,localToday()).then(()=>preview?snack({text:doneText(title,done),undo:'last',redoDone:done?id:undefined}):setMessage({text:done?'끝냈습니다.':'끝냄을 취소했습니다.'}),
+    const day=localToday(),sub=!!task.parent_id;
+    void store.setDone(task.id,done,day).then(()=>preview?snack({text:doneText(title,done),undo:'last',redoDone:done?id:undefined,
+      ...(done?{finish:sub?{quiet:true} as const:{taskId:id,day}}:{})}):setMessage({text:done?'끝냈습니다.':'끝냄을 취소했습니다.'}),
       ()=>setError('저장하지 못했습니다. 다시 시도해 주세요.'));
   }
   // 아래에 할 일 추가: a new unsaved line right under the task (same day, folder and parent), focused inside the tap so

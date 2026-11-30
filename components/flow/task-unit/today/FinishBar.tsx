@@ -1,0 +1,273 @@
+'use client';
+// 끝낼 때 한 줄 v2 · 내 할 일 미니바 (preview accounts, lazy chunk with D4Snackbar). After one check on this device a 56px bar
+// rises above the tab bar (PC: the list column's bottom-right, 440px) in place of the "끝냈어요 · 되돌리기" notice:
+//   장보기 끝냈어요 · 어땠어요?                 되돌리기 ✕
+//   [수월] [적당] [힘듦]   [✎ 한 줄]
+// The check is already done when it shows; nothing here blocks it. Rules: lib/flow/task-unit/compute/finish-prompt.ts.
+import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { flushSync } from 'react-dom';
+import { localToday } from '../../../../lib/flow/task-unit/compute/dates';
+import { isImeComposing } from '../../../../lib/flow/task-unit/compute/line-input';
+import {
+  decideFinishPrompt, FINISH_BAR_MS, FINISH_CHOSEN_MS, FINISH_FEEL_WRITE, FINISH_FEELS, FINISH_NOTE_PLACEHOLDER, finishArrowIndex,
+  finishCurrentFields, finishEnterSaves, finishFeelLabel, finishNoteOp, finishStorage, finishUndoNoteOp,
+  readFinishAsk, readFinishMemory, writeFinishAsk, type FinishClock, type FinishFeel, type FinishMemory, type FinishStorage,
+} from '../../../../lib/flow/task-unit/compute/finish-prompt';
+import { PROGRESS_NOTES_WRITE, recordLimit } from '../../../../lib/flow/task-unit/model/record-extra';
+import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
+import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
+import type { Snack } from './preview-context';
+import { keyboardInset } from './reveal';
+import s from './FinishBar.module.css';
+
+export type FinishBarTarget = { taskId: string; day: string; title: string; undo: { firstOpId: string }; redoDone?: string };
+/** How the bar went: 'ignored' counts toward the day's 3 (4 s, × or Esc with nothing chosen); the others do not. */
+export type FinishBarEnd = 'ignored' | 'closed' | 'undone';
+
+/** The check's own undo target: given, or the command just made (store.peekUndo) when it is this task's alone. */
+export function finishUndoTarget(store: Pick<TuStore, 'peekUndo'>, taskId: string, undo: Snack['undo']): { firstOpId: string } | null {
+  if (undo && undo !== 'last') return undo;
+  if (undo !== 'last') return null;
+  const last = store.peekUndo?.();
+  return last?.firstOpId && last.ids.length === 1 && last.ids[0] === taskId ? { firstOpId: last.firstOpId } : null;
+}
+
+/**
+ * What one notice with `finish` does (D4Snackbar): the bar's target when it shows, and the next burst clock. It shows only
+ * for a live, done, top-level task on a writable store that keeps notes on this device, with the check's own undo target.
+ */
+export function planFinishBar(store: TuStore, snack: Snack, clock: FinishClock, options: {
+  now?: number; storage?: FinishStorage | null; fallback?: FinishMemory | null; writeNotes?: boolean;
+} = {}): { clock: FinishClock; burst: boolean; target: FinishBarTarget | null; memory: FinishMemory } {
+  const f = snack.finish, now = options.now ?? Date.now(), storage = options.storage === undefined ? finishStorage() : options.storage;
+  const quiet = !f || 'quiet' in f;
+  const task = !f || 'quiet' in f ? undefined : store.getTask(f.taskId);
+  const day = f && !('quiet' in f) ? f.day : localToday(new Date(now));
+  const undo = task ? finishUndoTarget(store, task.id, snack.undo) : null;
+  const canSave = !!task && !task.deleted_at && task.parent_id === null && task.status === 'done' && !store.readOnly &&
+    store.durable !== false && (options.writeNotes ?? PROGRESS_NOTES_WRITE) && !!undo;
+  const d = decideFinishPrompt(readFinishMemory(storage, store.owner) ?? options.fallback ?? null, clock,
+    { now, day, quiet, ask: readFinishAsk(storage, store.owner), canSave });
+  return { clock: d.clock, burst: d.burst, memory: d.memory,
+    target: d.show && task && undo ? { taskId: task.id, day, title: task.title.trim() || '할 일', undo, ...(snack.redoDone ? { redoDone: snack.redoDone } : {}) } : null };
+}
+
+type Mode = 'chips' | 'write';
+const focusVisible = (el: EventTarget) => { try { return el instanceof Element && el.matches(':focus-visible'); } catch { return false; } };
+type Timer = { left: number; since: number; handle: ReturnType<typeof setTimeout> | null; done: () => void };
+
+export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, end, engaged, notice }: {
+  store: TuStore; target: FinishBarTarget; feelWrite?: boolean;
+  /** The bar is gone; D4Snackbar unmounts it and keeps the day's count. */
+  end: (how: FinishBarEnd) => void;
+  /** A chip or the line was used: the ignore streak starts over. */
+  engaged: () => void;
+  /** A short notice in the usual snackbar spot (한 줄 남겼어요, 되돌렸어요 · 다시 끝내기, 저장하지 못했어요). */
+  notice: (s: Snack) => void;
+}) {
+  const { taskId, day } = target;
+  const [mode, setMode] = useState<Mode>('chips');
+  const [chosen, setChosen] = useState<FinishFeel | null>(null);
+  const [paused, setPaused] = useState(false);
+  const [timerKey, setTimerKey] = useState(0);
+  const [timerMs, setTimerMs] = useState(FINISH_BAR_MS);
+  const [dock, setDock] = useState<CSSProperties | undefined>(undefined);
+  const root = useRef<HTMLElement>(null), input = useRef<HTMLInputElement>(null);
+  const over = useRef({ hover: false, focus: false }), composing = useRef(false), draft = useRef<string | null>(null);
+  const timer = useRef<Timer | null>(null), ended = useRef(false), touched = useRef(false);
+  const live = useRef({ mode, chosen }); live.current = { mode, chosen };
+  const legacyExt = () => store.getDayRecords(taskId).find(r => !r.deleted_at && r.day === day)?.ext;
+  const fields = () => finishCurrentFields(store.getRecordNotes(), taskId, day, legacyExt());
+  const [hasNote, setHasNote] = useState(() => !!fields().note);
+
+  function commit(op: TuOp | null): Promise<boolean> {
+    if (!op) return Promise.resolve(true);
+    return store.commitOps([op]).then(() => true, () => { notice({ text: '저장하지 못했어요. 다시 해 주세요.' }); return false; });
+  }
+  function stopTimer() { const t = timer.current; if (t?.handle) clearTimeout(t.handle); timer.current = null; }
+  function runTimer() {
+    const t = timer.current;
+    if (!t || t.handle || held()) return;
+    t.since = Date.now();
+    t.handle = setTimeout(() => { if (timer.current === t) { timer.current = null; t.done(); } }, t.left);
+  }
+  function startTimer(ms: number, done: () => void) {
+    stopTimer();
+    timer.current = { left: ms, since: Date.now(), handle: null, done };
+    setTimerMs(ms); setTimerKey(k => k + 1);
+    runTimer();
+  }
+  /** A mouse over the bar holds the timer (PC); so does keyboard focus inside it until a chip or the line is used. A tap does not. */
+  function held() { return over.current.hover || (over.current.focus && !touched.current); }
+  function hold(kind: 'hover' | 'focus', on: boolean) {
+    over.current[kind] = on;
+    const t = timer.current, stop = held();
+    setPaused(stop);
+    if (!t) return;
+    if (stop && t.handle) { clearTimeout(t.handle); t.handle = null; t.left = Math.max(0, t.left - (Date.now() - t.since)); }
+    else if (!stop) runTimer();
+  }
+  function finish(how: FinishBarEnd) {
+    if (ended.current) return;
+    ended.current = true; stopTimer();
+    end(how);
+  }
+  function touch() { if (!touched.current) { touched.current = true; engaged(); setPaused(held()); } }
+  /** × · Esc · a swipe: nothing chosen is one ignore; after a chip or a line it just closes. */
+  function dismiss() {
+    if (live.current.mode === 'write') { saveLine(); return; }
+    finish(touched.current ? 'closed' : 'ignored');
+  }
+  function pickFeel(feel: FinishFeel) {
+    if (!feelWrite || ended.current) return;
+    touch();
+    setChosen(feel);
+    void commit(finishNoteOp(store.getRecordNotes(), taskId, day, { feel }, { feelWrite, legacyExt: legacyExt() }));
+    startTimer(FINISH_CHOSEN_MS, () => finish('closed'));
+  }
+  function openLine() {
+    if (ended.current) return;
+    touch(); stopTimer();
+    // Rendered and focused inside the tap, so a phone opens its keyboard.
+    flushSync(() => setMode('write'));
+    input.current?.focus({ preventScroll: true });
+  }
+  /** 남기기 · Enter · a tap outside · ✕ while writing: the line is saved (emptied: the earlier line goes), then the bar closes. */
+  function saveLine() {
+    if (ended.current) return;
+    const text = input.current?.value ?? draft.current ?? '';
+    const had = fields().note ?? '';
+    const op = finishNoteOp(store.getRecordNotes(), taskId, day, { note: text }, { feelWrite, legacyExt: legacyExt() });
+    const written = op?.kind === 'note.put' ? op.values.note ?? '' : '';
+    finish('closed');
+    void commit(op).then(ok => { if (ok && written && written !== had) notice({ text: '한 줄 남겼어요' }); });
+  }
+  function removeChosenFeel() {
+    void commit(finishUndoNoteOp(store.getRecordNotes(), taskId, day, live.current.chosen, { legacyExt: legacyExt() }));
+  }
+  async function undoCheck() {
+    if (ended.current) return;
+    ended.current = true; stopTimer();
+    try { await store.undo(target.undo); }
+    catch { end('closed'); notice({ text: '되돌리지 못했어요' }); return; }
+    removeChosenFeel();
+    end('undone');
+    const redo = target.redoDone;
+    notice({ text: '되돌렸어요', ...(redo ? { action: { label: '다시 끝내기', run: () => { void store.setDone(redo, true, localToday()); } } } : {}) });
+  }
+
+  // 4 s, then down (one ignore). Esc anywhere but a field or an open dialog closes it the same way.
+  useEffect(() => {
+    ended.current = false;
+    startTimer(FINISH_BAR_MS, () => finish(touched.current ? 'closed' : 'ignored'));
+    return () => {
+      // Replaced by a newer notice or another check while writing: what was typed is kept.
+      if (!ended.current && live.current.mode === 'write' && draft.current !== null) {
+        const op = finishNoteOp(store.getRecordNotes(), taskId, day, { note: draft.current }, { feelWrite, legacyExt: legacyExt() });
+        if (op?.kind === 'note.put') void commit(op);
+      }
+      ended.current = true; stopTimer();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  // The check undone elsewhere (the line's circle, 자세히, another device) while the bar is open: the chosen feel goes, the note stays.
+  useEffect(() => store.subscribe(() => {
+    if (ended.current) return;
+    const task = store.getTask(taskId);
+    setHasNote(!!fields().note);
+    if (!task || task.deleted_at || task.status !== 'done') { ended.current = true; stopTimer(); queueMicrotask(removeChosenFeel); end('undone'); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }), [store, taskId]);
+  // PC: Tab from the checked line goes to the first chip; Esc closes (not while composing or inside a field or a dialog).
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (ended.current || !root.current) return;
+      const active = document.activeElement as HTMLElement | null;
+      const inBar = !!active && root.current.contains(active);
+      const onLine = !!active?.closest(`[data-tu-line="${CSS.escape(taskId)}"]`);
+      if (e.key === 'Tab' && !e.shiftKey && onLine && live.current.mode === 'chips') {
+        const first = root.current.querySelector<HTMLElement>('[data-finish-row] button');
+        if (first) { e.preventDefault(); first.focus(); }
+      } else if (e.key === 'Escape' && !inBar && !e.isComposing && live.current.mode === 'chips'
+          && !document.querySelector('[role="dialog"][aria-modal="true"]')
+          && (!active || active === document.body || (onLine && !(active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement)))) {
+        e.preventDefault(); dismiss();
+      }
+    };
+    document.addEventListener('keydown', onKey, true);
+    return () => document.removeEventListener('keydown', onKey, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [taskId]);
+  // Writing: a tap outside saves and closes; the field takes the focus and the keyboard.
+  useEffect(() => {
+    if (mode !== 'write') return;
+    const el = input.current;
+    if (el) { el.focus({ preventScroll: true }); el.setSelectionRange(el.value.length, el.value.length); }
+    const onDown = (e: PointerEvent) => { if (root.current && !root.current.contains(e.target as Node)) saveLine(); };
+    document.addEventListener('pointerdown', onDown, true);
+    return () => document.removeEventListener('pointerdown', onDown, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode]);
+  // Where it sits: PC docks to the list column's bottom-right; on a phone it rides above the keyboard while writing.
+  useLayoutEffect(() => {
+    const place = () => {
+      const ws = root.current?.closest('[data-tu-workspace]') ?? document.querySelector('[data-tu-workspace]');
+      if (ws?.getAttribute('data-v4-layout') === 'pc') {
+        const pane = ws.querySelector('[data-tu-pane]')?.getBoundingClientRect();
+        setDock({ left: 'auto', right: Math.max(16, (pane ? window.innerWidth - pane.left : 0) + 24), width: 440, bottom: 20, margin: 0 });
+        return;
+      }
+      const kb = mode === 'write' ? keyboardInset(window.visualViewport, window.innerHeight) : 0;
+      setDock(kb > 0 ? { bottom: kb + 8 } : undefined);
+    };
+    place();
+    const vv = window.visualViewport;
+    window.addEventListener('resize', place);
+    vv?.addEventListener('resize', place); vv?.addEventListener('scroll', place);
+    return () => { window.removeEventListener('resize', place); vv?.removeEventListener('resize', place); vv?.removeEventListener('scroll', place); };
+  }, [mode]);
+
+  const onKeyDown = (e: ReactKeyboardEvent<HTMLElement>) => {
+    if (e.key === 'Escape' && live.current.mode === 'chips' && !e.nativeEvent.isComposing) { e.preventDefault(); dismiss(); return; }
+    const row = root.current?.querySelector('[data-finish-row]');
+    const buttons = row ? [...row.querySelectorAll<HTMLButtonElement>('button')] : [];
+    const at = buttons.indexOf(e.target as HTMLButtonElement);
+    const next = at < 0 ? null : finishArrowIndex(at, buttons.length, e.key);
+    if (next !== null) { e.preventDefault(); buttons[next].focus(); }
+  };
+  return <section ref={root} className={s.bar + (mode === 'write' ? ' ' + s.write : '')} style={dock} aria-label="끝낸 일 기록"
+    data-v4-finish-bar="" data-finish-mode={mode} onKeyDown={onKeyDown}
+    onPointerEnter={e => { if (e.pointerType === 'mouse') hold('hover', true); }} onPointerLeave={e => { if (e.pointerType === 'mouse') hold('hover', false); }}
+    onFocus={e => hold('focus', focusVisible(e.target))} onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) hold('focus', false); }}>
+    <div className={s.head}>
+      <span className={s.say} role="status" aria-live="polite"><b className={s.title}>{target.title}</b> 끝냈어요 · {feelWrite ? '어땠어요?' : '한 줄 남길까요?'}</span>
+      {!store.readOnly && <button type="button" className={s.undo} data-v4-finish-undo="" onClick={() => void undoCheck()}>되돌리기</button>}
+      <button type="button" className={s.x} aria-label="닫기" data-v4-finish-close="" onClick={dismiss}>✕</button>
+    </div>
+    {mode === 'write'
+      ? <div className={s.row}>
+          <input ref={input} className={s.line} defaultValue={fields().note ?? ''} placeholder={FINISH_NOTE_PLACEHOLDER} aria-label="한 줄"
+            maxLength={recordLimit('note') * 2} enterKeyHint="done" autoComplete="off" data-v4-finish-input=""
+            onChange={e => { draft.current = e.currentTarget.value; }}
+            onCompositionStart={() => { composing.current = true; }} onCompositionEnd={() => { composing.current = false; }}
+            onKeyDown={e => {
+              if (e.key === 'Enter') { if (finishEnterSaves(e, composing.current)) { e.preventDefault(); saveLine(); } return; }
+              if (e.key === 'Escape' && !isImeComposing(e, composing.current)) { e.preventDefault(); saveLine(); }
+            }} />
+          <button type="button" className={s.go} data-v4-finish-save="" onClick={saveLine}>남기기</button>
+        </div>
+      : <div className={s.row} role="group" aria-label="어땠어요" data-finish-row="">
+          {feelWrite && FINISH_FEELS.map(feel => <button key={feel} type="button" className={s.feel + ' ' + s[feel]} data-v4-finish-feel={feel}
+            aria-pressed={chosen === feel} onClick={() => pickFeel(feel)}>{finishFeelLabel(feel)}{chosen === feel ? ' ✓' : ''}</button>)}
+          <button type="button" className={s.pen + (hasNote ? ' ' + s.has : '')} data-v4-finish-pen="" onClick={openLine}>{hasNote ? '✎ 한 줄 있음' : '✎ 한 줄'}</button>
+        </div>}
+    {mode === 'chips' && <span key={timerKey} className={s.tm} data-paused={paused ? '' : undefined} style={{ animationDuration: timerMs + 'ms' }} aria-hidden="true" />}
+  </section>;
+}
+
+/** 설정: '끝낼 때 어땠는지 묻기' (default on), this device only. */
+export function FinishAskSetting({ owner }: { owner: string }) {
+  const [on, setOn] = useState(() => readFinishAsk(finishStorage(), owner));
+  return <button type="button" aria-pressed={on} data-v4-finish-ask="" onClick={() => { writeFinishAsk(finishStorage(), owner, !on); setOn(!on); }}>
+    끝낼 때 어땠는지 묻기 · {on ? '켬' : '끔'}</button>;
+}

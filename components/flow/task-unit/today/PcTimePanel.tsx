@@ -535,6 +535,8 @@ export function PcTimePanel({
         text: res.notice ?? doneText(task.title.trim() || '할 일', true),
         undo: { firstOpId: res.ops[0].opId },
         redoDone: res.check ? taskId : undefined,
+        // 끝낼 때 한 줄 v2: one block's circle is one check (FINISH-NOTE-v2 §3), so it may get the 미니바.
+        ...(store.getTask(taskId)?.status === 'done' ? { finish: task.parent_id ? { quiet: true } as const : { taskId, day: today } } : {}),
       });
     } catch {
       snack({ text: '저장하지 못했어요. 다시 시도해 주세요.' });
@@ -552,7 +554,7 @@ export function PcTimePanel({
     if (!res.ops.length) return;
     try {
       await store.commitOps(res.ops);
-      snack({ text: res.notice ?? doneText((occ?.title_snapshot || repeat.title).trim() || '할 일', true), undo: { firstOpId: res.ops[0].opId } });
+      snack({ text: res.notice ?? doneText((occ?.title_snapshot || repeat.title).trim() || '할 일', true), undo: { firstOpId: res.ops[0].opId }, finish: { quiet: true } });
     } catch {
       snack({ text: '저장하지 못했어요. 다시 시도해 주세요.' });
     }

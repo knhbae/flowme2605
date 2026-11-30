@@ -3,7 +3,7 @@
 import { isTuDate } from './dates';
 import { amountText, type Goal } from './record-kind';
 import { slashDay } from './today-d4';
-import { noteFields } from '../model/record-extra';
+import { noteFields, recordNoteLine } from '../model/record-extra';
 import { readGoal } from '../model/task-extra';
 import type { RecordNote, TuDayRecord, TuOccurrence, TuRepeat, TuTask } from '../model/types';
 import { repeatHistory } from '../repeat/projection';
@@ -50,7 +50,8 @@ export function buildTaskProgressTimeline(
   for (const r of records) {
     if (r.task_id !== task.id || r.deleted_at || !isTuDate(r.day)) continue;
     const part = r.done_kind === 'partial';
-    const note = noteFields(byDay.get(r.day), r.ext).note ?? null;
+    // 끝낼 때 한 줄 v2: the day's feel reads before its note ("힘듦 · 영수증 정리하다 30분 더 걸림").
+    const note = recordNoteLine(noteFields(byDay.get(r.day), r.ext));
     if (r.percent === null && r.amount == null && !r.done_kind) {
       if (note) result.set(r.day, noteOnlyEntry(r.day, note));
       continue;
@@ -61,7 +62,8 @@ export function buildTaskProgressTimeline(
     result.set(r.day, {day:r.day,dayLabel:slashDay(r.day),valueLabel,note,part});
   }
   for (const n of byDay.values()) {
-    if (n.fields.note && !result.has(n.day)) result.set(n.day,noteOnlyEntry(n.day,n.fields.note));
+    const line = recordNoteLine(n.fields);
+    if (line && !result.has(n.day)) result.set(n.day,noteOnlyEntry(n.day,line));
   }
   return [...result.values()].filter(r => !today || r.day <= today).sort((a,b) => b.day.localeCompare(a.day));
 }
