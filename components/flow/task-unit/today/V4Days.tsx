@@ -349,9 +349,14 @@ export function V4Days({
     return { today, rows: rowsNow, foldKeys, fold, dueWeek, dueMonth, openBuckets, tempKey, expandedEmpty, expandedBucketGroupMap };
   }, [today, rowsNow, weekKey, monthKey, blocks, repeatRows, due, openBuckets, tempKey, expandedEmpty, expandedBucketGroupMap, writing, live]);
   const frozen = useRef<Layout | null>(null);
+  // At midnight the layout follows the new day unless a text field is being written (a focused button, such as the
+  // '끝낸 일' toggle, used to hold the old day until focus left; Codex 11/30 month-boundary check).
+  const typingNow = typeof document !== 'undefined' && (document.activeElement instanceof HTMLTextAreaElement
+    || document.activeElement instanceof HTMLInputElement || !!(document.activeElement as HTMLElement | null)?.isContentEditable);
   // A tap that opens another block (an empty day, a bucket, a calendar day) while a line is written joins the layout
   // right away, so its write line gets the caret in the same tap; the line being left is blurred (and saved) by write().
-  if (!liveMark || !frozen.current || (writing && !layoutHasBlock(frozen.current.rows, writing) && !frozen.current.foldKeys.includes(writing))
+  if (!liveMark || !frozen.current || (frozen.current.today !== layoutNow.today && !typingNow)
+    || (writing && !layoutHasBlock(frozen.current.rows, writing) && !frozen.current.foldKeys.includes(writing))
     || (writing && frozen.current.foldKeys.includes(writing) && !frozen.current.fold)
     || frozen.current.openBuckets !== openBuckets || frozen.current.tempKey !== tempKey || frozen.current.expandedEmpty !== expandedEmpty
     || frozen.current.expandedBucketGroupMap !== expandedBucketGroupMap) frozen.current = layoutNow;
@@ -1294,6 +1299,7 @@ export function V4Days({
             aria-expanded={hasAny ? isOpen : undefined}
             onMouseDown={e => { if (!hasAny) e.preventDefault(); }}
             onClick={e => {
+              if (!hasAny && hasAbove) { setFoldOpen(true); scrollToPeriods(); return; }
               if (!hasAny) {
                 write(monthBlockKey, e.currentTarget, () => setBucketOpen(row.month, true));
               } else {
@@ -1301,7 +1307,9 @@ export function V4Days({
               }
             }}>
             <b>{label}</b>
-            {!hasAny && !isOpen
+            {!hasAny && !isOpen && hasAbove
+              ? <span className={v4.bucketAbove} data-v4-bucket-above=""> · 위에 {aboveCount || 1}개 ↑</span>
+              : !hasAny && !isOpen
               ? <><span className={v4.bucketEmptyHint}> · 비어 있음</span><span className={v4.navHint} data-v4-nav-hint="">{bucketEmptyNavHint(row.month)}</span></>
               : <>{!isOpen && <span className={v4.navHint} data-v4-nav-hint="">{FOLDED_ROW_HINT}</span>}<span className={v4.bucketCount}>{count > 0 ? count + ' ' : ''}{isOpen ? '▴' : '▾'}</span></>}
           </button>

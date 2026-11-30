@@ -1,0 +1,81 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import test from 'node:test';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { buildTaskBlocks } from '../../../../lib/flow/task-unit/compute/today-window';
+import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
+import type { TuTask } from '../../../../lib/flow/task-unit/model/types';
+import type { RenderBlock } from './DayBlock';
+
+// Codex 11/30 month-boundary check: on 12/1 the '12월 안에' tasks move up to '이번 달 안에';
+// the 12월 bucket below must point up ("위에 N개 ↑") on PC too, not say "비어 있음".
+const req = createRequire(__filename);
+req.extensions['.css'] = m => { m.exports = {}; };
+Object.assign(globalThis, { React });
+const { V4Days } = req('./V4Days') as typeof import('./V4Days');
+
+const DEC1 = '2026-12-01';
+
+const mkTask = (id: string, title: string, over: Partial<TuTask> = {}): TuTask => ({
+  id, parent_id: null, folder_id: null, title, sort_key: id, groups: {}, ext: {}, delete_batch: null,
+  do_unit: 'day', do_date: DEC1, do_time: null, memo: null, status: 'open', percent: 0,
+  done_on: null, due_date: null, wait_since: null, first_date: null, postpone_count: 0,
+  moved_by_hand: false, notify_off: false, repeat_from: null, origin: null, own_values: null,
+  seq: 1, created_at: '2026-11-01T00:00:00Z', updated_at: '2026-11-01T00:00:00Z', deleted_at: null,
+  ...over,
+});
+
+const makeStore = (tasks: TuTask[]): TuStore => ({
+  deviceId: 'device-1', readOnly: false, getFolders: () => [], getTasks: () => tasks,
+  getTask: (id: string) => tasks.find(t => t.id === id), getDayRecords: () => [], getRepeats: () => [],
+  getOccurrences: () => [], getDayMemos: () => [], getConflicts: () => [], subscribe: () => () => {},
+}) as unknown as TuStore;
+
+const makeRender = (store: TuStore): RenderBlock => (block, options = {}) => React.createElement('section', {
+  'data-test-block': (block.unit ?? 'day') + '/' + (block.date ?? ''), store,
+} as Record<string, unknown>,
+options.v4?.head && !options.v4.hideHead ? React.createElement('h2', null, options.v4.head) : null,
+block.unfiled.filter(l => !l.depth).map(l => React.createElement('div', { key: l.task.id }, l.task.title)));
+
+function renderOn(today: string, tasks: TuTask[], phone: boolean) {
+  const store = makeStore(tasks);
+  return renderToStaticMarkup(React.createElement(V4Days, {
+    today, start: today, end: '2027-02-28', repeatEnd: '2026-12-31',
+    blocks: buildTaskBlocks(tasks, [], today), render: makeRender(store),
+    repeats: [], occurrences: [], paused: new Set<string>(), memoDays: new Set<string>(),
+    remainingToday: 0, dayOptions: () => ({}), phone,
+  }));
+}
+
+const decTasks = [
+  mkTask('m1', '연말 자료 정리', { do_unit: 'month', do_date: '2026-12-01' }),
+  mkTask('m2', '다음 분기 준비', { do_unit: 'month', do_date: '2026-12-01', folder_id: 'folder-work' }),
+];
+
+test('12/1 PC: the 12월 bucket below points up to the month tasks instead of saying 비어 있음', () => {
+  const pc = renderOn(DEC1, decTasks, false);
+  const bucket = pc.split('data-v4-bucket="').find(x => x.startsWith('2026-12-01')) ?? '';
+  assert.ok(bucket.includes('data-v4-bucket-above=""'), 'PC bucket shows the above marker');
+  assert.match(bucket, /위에 <!-- -->2<!-- -->개 ↑|위에 2개 ↑/);
+  assert.ok(!bucket.includes('비어 있음'), 'PC 12월 bucket no longer says 비어 있음');
+});
+
+test('12/1 phone keeps its existing "위에 N개 ↑" row', () => {
+  const phone = renderOn(DEC1, decTasks, true);
+  assert.ok(phone.includes('data-v4-bucket-above-btn="2026-12-01"'));
+});
+
+test('11/30 PC: before the month starts, the 12월 bucket still holds the two tasks (no above marker)', () => {
+  const pc = renderOn('2026-11-30', decTasks, false);
+  const bucket = pc.split('data-v4-bucket="').find(x => x.startsWith('2026-12-01')) ?? '';
+  assert.ok(!bucket.includes('data-v4-bucket-above'));
+});
+
+test('midnight: the frozen layout follows a new day unless a text field is focused (a focused button no longer holds the old day)', () => {
+  const src = fs.readFileSync(path.join(__dirname, 'V4Days.tsx'), 'utf8');
+  assert.ok(src.includes('(frozen.current.today !== layoutNow.today && !typingNow)'));
+  assert.ok(src.includes('document.activeElement instanceof HTMLTextAreaElement'));
+});
