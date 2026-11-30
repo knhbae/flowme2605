@@ -473,6 +473,17 @@
 .root .dtitleInput:focus-visible { outline: none !important; outline-offset: 0 !important; background: var(--v4-tint); }
 .root[data-v4-kb-focus] .dtitleInput:focus-visible { box-shadow: inset 0 0 0 1.5px var(--v4-acc); }
 .dgoal { padding: 2px 10px 10px; }
+/* 자세히 정리 (11/27): 체크 + 제목 한 줄; 44px tap target, 22px circle. */
+.root .dtitleRow { gap: 4px; padding-inline-start: 0; }
+.root .dcheck { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 44px; min-height: 44px; padding: 0; background: none; }
+.dcheck > span { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 50%;
+  border: 2px solid var(--v4-cbb); color: transparent; font-size: 13px; font-weight: 800; line-height: 1; }
+.dcheck[aria-pressed="true"] > span { border-color: var(--v4-acc); background: var(--v4-acc); color: var(--v4-onacc); }
+.root .dcheck:disabled { opacity: .45; cursor: default; }
+.root .dtitleDone { text-decoration: line-through; color: var(--v4-ink3); }
+.dstatus { flex: none; font-size: 12.5px; color: var(--v4-ink3); white-space: nowrap; }
+.root .dkind { flex: none; min-height: 36px; padding: 0 4px; font-size: 13px; color: var(--v4-ink2); white-space: nowrap; }
+.root .dkind:disabled { opacity: .45; cursor: default; }
 .drowDisabled { opacity: .65; cursor: default; }
 .dangerRow { display: flex; gap: 8px; margin: 12px 6px 0; }
 .root .btnDanger { flex: 1; min-height: 44px; padding: 0 16px; border: 1px solid var(--v4-line); border-radius: 10px; background: var(--v4-bg); color: var(--v4-red); font: inherit; font-size: 14.5px; font-weight: 600; cursor: pointer; }

@@ -157,9 +157,10 @@ test('2. TaskDetail (normal & repeat): timeline directly under 오늘 진행 기
   assert.match(phoneHtml, /본론 2절 완료/);
   assert.doesNotMatch(phoneHtml, /본론 1절 완료/);
   assert.match(phoneHtml, /이전 기록 3건 더 보기 ▾/);
-  // Timeline comes directly after 오늘 진행 기록 and before 제목
+  // 자세히 정리 (11/27): 체크 + 제목 first, then 오늘 진행 기록, then the timeline, then 날짜·시간
+  assert.ok(phoneHtml.indexOf('data-v4-detail-row="title"') < phoneHtml.indexOf('data-v4-detail-row="record"'));
   assert.ok(phoneHtml.indexOf('data-v4-detail-row="record"') < phoneHtml.indexOf('data-v4-progress-timeline'));
-  assert.ok(phoneHtml.indexOf('data-v4-progress-timeline') < phoneHtml.indexOf('data-v4-detail-row="title"'));
+  assert.ok(phoneHtml.indexOf('data-v4-progress-timeline') < phoneHtml.indexOf('data-v4-detail-row="when"'));
 
   // PC (pane=true): shows 5 entries + "이전 기록 1건 더 보기 ▾"
   const pcHtml = renderToStaticMarkup(React.createElement(TaskDetail, {
@@ -196,7 +197,7 @@ test('2. TaskDetail (normal & repeat): timeline directly under 오늘 진행 기
   assert.match(repPhoneHtml, /쉐도잉 30분/);
   assert.match(repPhoneHtml, /이전 기록 1건 더 보기 ▾/);
   // Timeline section itself must NOT contain the repeat template memo
-  const tlSlice = repPhoneHtml.slice(repPhoneHtml.indexOf('data-v4-progress-timeline'), repPhoneHtml.indexOf('data-v4-dsec="main"'));
+  const tlSlice = repPhoneHtml.slice(repPhoneHtml.indexOf('data-v4-progress-timeline'), repPhoneHtml.indexOf('data-v4-dsec="when"'));
   assert.doesNotMatch(tlSlice, /반복 템플릿 안내 메모/, 'repeat guidance memo never leaks into progress timeline');
 });
 

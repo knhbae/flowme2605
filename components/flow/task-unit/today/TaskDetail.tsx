@@ -1,12 +1,13 @@
 'use client';
 // today-v4 preview (detail-unify 11/26): ONE unified detail component for both normal tasks and repeat tasks.
-// Shared order:
-//   1. Top: 체크 + 오늘 진행 기록 (on repeat: occurrence-scoped via occ.put, with "이번 회차" label)
-//   2. 제목 + 목표 / 기록 종류 (on repeat: forward-scoped via repeat.split)
-//   3. 언제: 날짜·시간 (+ on normal: 마감, 반복; on repeat: 반복 규칙, 끝)
-//   4. 어디: 폴더, 장소 (both normal and repeat via shared EXTRA_KEYS registry)
-//   5. 하위 할 일, 메모, 알림 (+ 비용 · 준비물 · 걸리는 시간 and any future EXTRA_KEYS)
-//   6. Bottom: 지우기 (on repeat: 반복 그만두기 · 반복 지우기)
+// 자세히 정리 (11/27 approved, style-mockup/detail-tidy-v1.html). Shared order:
+//   1. 체크 + 제목 on one line (on repeat: the check is this occurrence via occ.put, the title is forward via repeat.split),
+//      then 오늘 진행 기록 with its 종류 ▾ (only for 진행률·목표; a check task gets '+ 목표 / 기록 종류' below), then 진행 기록
+//   2. 언제: 날짜·시간 (+ on normal: 마감 and 반복 only with a value; on repeat: 반복 규칙 with 끝 inside)
+//   3. 폴더
+//   4. 하위 할 일, 메모, 알림 (only for timed work)
+//   5. Fields with a value (장소 · 비용 · 준비물 · 걸리는 시간), then one '+' line for the empty ones
+//   6. Repeat only: 반복 그만두기 · 반복 지우기. A normal task deletes from the top ⋯ (복사 · 지우기).
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
 import { checkCommand } from '../../../../lib/flow/task-unit/actions/commands';
 import { isTuDate, weekday } from '../../../../lib/flow/task-unit/compute/dates';
@@ -111,8 +112,8 @@ function repeatDraftMatchesSeries(series: TuRepeat, draft: TuRepeatDraft, cutDay
 
 function endSummary(ends: TuRepeatEnd): string {
   if (ends.kind === 'none') return '없음';
-  if (ends.kind === 'until') return `${ends.date}까지`;
-  return `${ends.count}번`;
+  if (ends.kind === 'until') return `${isTuDate(ends.date) ? dayLabel(ends.date) : ends.date}까지`;
+  return `${ends.count}번까지`;
 }
 
 function goalSummaryText(mode: RecordMode, goal: Goal | null): string {
@@ -346,6 +347,8 @@ export function TaskDetail(props: TaskDetailProps) {
   };
   const [expandedTimelineKey, setExpandedTimelineKey] = useState<string | null>(null);
   const [taskGoalDraftMode, setTaskGoalDraftMode] = useState<RecordMode | null>(null);
+  // 자세히 정리: 체크/진행률/목표 choices open under 오늘 진행 기록 (종류 ▾) or from '+ 목표 / 기록 종류'.
+  const [kindOpen, setKindOpen] = useState(false);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -401,7 +404,7 @@ export function TaskDetail(props: TaskDetailProps) {
   repExtrasRef.current = repExtras;
   const extraComposingRef = useRef(false);
   const detailComposingRef = useRef(false);
-  const [openSec, setOpenSec] = useState<'when' | 'rule' | 'ends' | 'folder' | null>(null);
+  const [openSec, setOpenSec] = useState<'when' | 'rule' | 'folder' | null>(null);
   const [confirmDanger, setConfirmDanger] = useState<'stop' | 'delete' | null>(null);
 
   const repeatDraftRef = useRef<RepeatForwardSnapshot>({
@@ -485,10 +488,10 @@ export function TaskDetail(props: TaskDetailProps) {
   const timed = taskRow ? !!taskRow.do_time && root : repeatUnit(rule) === 'day' && !!time;
   const taskFolder = taskRow ? folders.find(f => f.id === taskRow.folder_id && !f.deleted_at) : null;
   const extra: TuExtraTextValues = isRepeat ? repExtras : (taskRow ? readExtraTexts(taskRow.own_values) : {});
-  const whereExtras = extraKeysBySection('where');
-  const moreExtras = extraKeysBySection('more');
-  const shownExtra = moreExtras.filter(k => extra[k] || editingExtra === k);
-  const chipExtra = moreExtras.filter(k => !shownExtra.includes(k));
+  // 자세히 정리: 장소 joins the other extras — a row only with a value (or while typing), else a '+' chip.
+  const allExtras = [...extraKeysBySection('where'), ...extraKeysBySection('more')];
+  const shownExtra = allExtras.filter(k => extra[k] || editingExtra === k);
+  const chipExtra = allExtras.filter(k => !shownExtra.includes(k));
   const normalRecordView: RecordView | null = taskRow ? taskView(taskRow, dayRecords, today) : null;
 
   // ---------- Repeat derived values ----------
@@ -977,13 +980,19 @@ export function TaskDetail(props: TaskDetailProps) {
       : occDesc!.status === 'skipped' ? '이번은 안 함' : occDesc!.status === 'missed' ? '하지 않음' : '남음'
     : taskRow!.status === 'done' ? `끝냄${taskRow!.done_on ? ' · ' + dayLabel(taskRow!.done_on) : ''}`
       : taskRow!.status === 'skipped' ? '안 함' : '남음';
-  const checkStatusMuted = isRepeat ? occDesc!.status !== 'done' : taskRow!.status !== 'done';
+  // 체크 + 제목 한 줄: the circle carries done/open; the status word shows only when it says more than 남음.
+  const checkDone = isRepeat ? occDone : taskRow!.status === 'done';
+  const checkStatusShown = checkStatusText !== '남음';
 
+  const repeatPartial = Boolean(isRepeat && occurrence && occurrence.percent > 0 && occurrence.percent < 100);
+  const showRecordRow = activeRecordView.mode !== 'check' || repeatPartial;
   const todayRecordText = activeRecordView.mode !== 'check'
     ? amountText(activeRecordView) + (activeRecordView.done ? (endedPart(activeRecordView) ? ' · 여기까지' : ' · 끝냄') : '')
-    : isRepeat && occurrence && occurrence.percent > 0 && occurrence.percent < 100 ? `${occurrence.percent}%` : '체크로 기록 중';
-  const todayRecordMuted = activeRecordView.mode === 'check' && !(isRepeat && occurrence && occurrence.percent > 0 && occurrence.percent < 100);
+    : `${occurrence?.percent ?? 0}%`;
+  const kindDisabled = isRepeat ? repeatDisabled : store.readOnly;
+  const kindBoxOpen = kindOpen || taskGoalDraftMode !== null;
   const repeatWhenSummary = `${dayLabel(start)}${repeatUnit(rule) === 'day' && time ? ' ' + time : ''}`;
+  const repeatRuleSummary = `${ruleLabel(rule)} · ${ends.kind === 'none' ? '끝 없음' : endSummary(ends)}`;
   const scopeBadge = isRepeat ? <span className={v4.dscope} data-v4-occ-scope="">이번 회차</span> : null;
   const timeline = isRepeat
     ? buildRepeatProgressTimeline(series!, repeats, occurrences, today, recordNotes)
@@ -994,45 +1003,159 @@ export function TaskDetail(props: TaskDetailProps) {
   const shownTimeline = timelineExpanded ? timeline : timeline.slice(0, timelineLimit);
   const hiddenTimelineCount = Math.max(0, timeline.length - timelineLimit);
 
-  // ---------- Unified Body (exact same 6-group order for both normal and repeat) ----------
+  const titleInput = isRepeat ? (
+    <input type="text" className={v4.dtitleInput + (checkDone ? ' ' + v4.dtitleDone : '')} aria-label="제목" value={repTitle} disabled={repeatDisabled}
+      onCompositionStart={() => repeatAutosave.onCompositionStart()}
+      onCompositionEnd={e => {
+        const val = e.currentTarget.value;
+        setRepTitle(val);
+        repeatDraftRef.current.repTitle = val;
+        repeatAutosave.onCompositionEnd('title:' + val);
+      }}
+      onChange={e => {
+        const val = e.target.value;
+        setRepTitle(val);
+        repeatDraftRef.current.repTitle = val;
+        repeatAutosave.onInput('title:' + val, Boolean((e.nativeEvent as { isComposing?: boolean }).isComposing));
+      }}
+      onKeyDown={e => {
+        if ((e.key === 'Enter' || e.code === 'Enter') && isImeComposing(e, repeatAutosave.isComposing())) e.preventDefault();
+      }} />
+  ) : (
+    <input type="text" className={v4.dtitleInput + (checkDone ? ' ' + v4.dtitleDone : '')} aria-label="제목" value={taskTitleDraft} disabled={store.readOnly}
+      onFocus={() => {
+        if (!taskTitleEditingRef.current) {
+          taskTitleEditingRef.current = true;
+          taskTitleBaseRef.current = store.getTask(taskId)?.seq ?? taskRow!.seq;
+        }
+      }}
+      onCompositionStart={() => {
+        if (!taskTitleEditingRef.current) {
+          taskTitleEditingRef.current = true;
+          taskTitleBaseRef.current = store.getTask(taskId)?.seq ?? taskRow!.seq;
+        }
+        taskTitleAutosave.onCompositionStart();
+      }}
+      onCompositionEnd={e => {
+        if (!taskTitleEditingRef.current) {
+          taskTitleEditingRef.current = true;
+          taskTitleBaseRef.current = store.getTask(taskId)?.seq ?? taskRow!.seq;
+        }
+        const val = e.currentTarget.value;
+        setTaskTitleDraft(val);
+        stageTaskTitleJournal(val);
+        taskTitleAutosave.onCompositionEnd(val);
+      }}
+      onChange={e => {
+        if (!taskTitleEditingRef.current) {
+          taskTitleEditingRef.current = true;
+          taskTitleBaseRef.current = store.getTask(taskId)?.seq ?? taskRow!.seq;
+        }
+        const val = e.target.value;
+        setTaskTitleDraft(val);
+        taskTitleAutosave.onInput(val, Boolean((e.nativeEvent as { isComposing?: boolean }).isComposing));
+      }}
+      onKeyDown={e => {
+        if (isImeComposing(e, taskTitleAutosave.isComposing())) return;
+        if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); }
+        else if (e.key === 'Escape') {
+          e.preventDefault();
+          taskTitleAutosave.cancel();
+          pendingTitleJournalRef.current = null;
+          taskTitleEditingRef.current = false;
+          setTaskTitleDraft(store.getTask(taskId)?.title ?? taskRow!.title);
+          e.currentTarget.blur();
+        }
+      }}
+      onBlur={e => {
+        if (!taskTitleEditingRef.current) return;
+        const val = e.currentTarget.value;
+        const flushed = taskTitleAutosave.onBlur(val);
+        if (!taskTitleAutosave.isComposing()) {
+          taskTitleEditingRef.current = false;
+          if (!flushed) {
+            const cleaned = clipTuText(val.replace(/[\r\n]+/g, ' ').trim(), TU_TITLE_LIMIT);
+            if (!cleaned) setTaskTitleDraft(store.getTask(taskId)?.title ?? taskRow!.title);
+          }
+        }
+      }} />
+  );
+
+  // 자세히 정리: every empty field is one '+' chip on a single line (Gemini order: 마감 · 반복 · 기록 종류 · extras).
+  const addChips: { key: string; label: string; run: () => void }[] = [];
+  if (taskRow && !store.readOnly && !taskRow.due_date && !dueOpen) addChips.push({ key: 'due', label: '마감', run: () => setDueOpen(true) });
+  if (taskRow && !store.readOnly && root && !taskRow.repeat_from) addChips.push({ key: 'repeat', label: '반복', run: openConvertToRepeat });
+  if (!showRecordRow && !kindBoxOpen && !kindDisabled) addChips.push({ key: 'kind', label: '목표 / 기록 종류', run: () => setKindOpen(true) });
+  if (!(isRepeat && !repeatExtrasWrite) && !(isRepeat ? repeatDisabled : store.readOnly)) {
+    for (const key of chipExtra) addChips.push({ key, label: extraLabel(key), run: () => setEditingExtra(key) });
+  }
+
+  // ---------- Unified Body (same group order for both normal and repeat) ----------
   const body = (
     <>
       {isRepeat && <p className={s.detailNote} data-v4-repeat-detail-note="">{detailApplyNote(effectiveDay)}</p>}
 
-      {/* 1. Top: 체크 + 오늘 진행 기록 (on repeat: 이번 회차) */}
+      {/* 1. 체크 + 제목 한 줄, 오늘 진행 기록(종류 ▾), 진행 기록 */}
       <div className={v4.dsec} data-v4-dsec="today">
-        <div className={v4.drow + ' ' + v4.duncheck} data-v4-detail-row="check">
-          <span className={v4.dl} data-v4-detail-label="체크">체크</span>
-          {scopeBadge}
-          <span className={v4.dval + (checkStatusMuted ? ' ' + v4.dmute : '')}>{checkStatusText}</span>
+        <div className={v4.drow + ' ' + v4.dtitleRow} data-v4-detail-row="title">
           {isRepeat ? (
-            <button type="button" className={v4.duncheckBtn} data-v4-occ-check="" disabled={occDisabled}
-              onClick={() => void toggleRepeatDone()}>{occDone ? '끝냄 취소' : '끝냄'}</button>
+            <button type="button" className={v4.dcheck} data-v4-occ-check="" aria-pressed={checkDone}
+              aria-label={occDone ? '이번 회차 끝냄 취소' : '이번 회차 끝냄'} disabled={occDisabled}
+              onClick={() => void toggleRepeatDone()}><span aria-hidden="true">✓</span></button>
           ) : (
-            <button type="button" className={v4.duncheckBtn}
-              {...(taskRow!.status === 'done' ? { 'data-v4-uncheck': '' } : { 'data-v4-check': '' })}
-              disabled={store.readOnly} onClick={() => void toggleNormalDone()}>
-              {taskRow!.status === 'done' ? '끝냄 취소' : '끝냄'}
-            </button>
+            <button type="button" className={v4.dcheck} aria-pressed={checkDone}
+              {...(checkDone ? { 'data-v4-uncheck': '' } : { 'data-v4-check': '' })}
+              aria-label={checkDone ? '끝냄 취소' : '끝냄'}
+              disabled={store.readOnly} onClick={() => void toggleNormalDone()}><span aria-hidden="true">✓</span></button>
           )}
+          {titleInput}
+          {scopeBadge}
+          {checkStatusShown && <span className={v4.dstatus} data-v4-check-status="">{checkStatusText}</span>}
         </div>
 
-        <div className={v4.drow + ' ' + v4.duncheck} data-v4-detail-row="record">
-          <span className={v4.dl} data-v4-detail-label="오늘 진행 기록">오늘 진행 기록</span>
-          {scopeBadge}
-          <span className={v4.dval + (todayRecordMuted ? ' ' + v4.dmute : '')} data-record-today="">
-            {activeRecordView.timerStartedAt != null ? <RecordMeta view={activeRecordView} /> : todayRecordText}
-          </span>
-          {activeRecordView.mode !== 'check' && (
-            <button type="button" className={v4.duncheckBtn} data-record-open=""
-              disabled={isRepeat ? occDisabled : store.readOnly} onClick={() => {
-                if (isRepeat && occOwner) {
-                  setPinnedRepeatRecord({ repeat: occOwner, day: effectiveDay, occurrence, unit: occUnit });
-                }
-                setRecordSheetOpen(true);
-              }}>기록 바꾸기</button>
-          )}
-        </div>
+        {showRecordRow && (
+          <div className={v4.drow + ' ' + v4.duncheck} data-v4-detail-row="record">
+            <span className={v4.dl} data-v4-detail-label="오늘 진행 기록">오늘 진행 기록</span>
+            <span className={v4.dval} data-record-today="">
+              {activeRecordView.timerStartedAt != null ? <RecordMeta view={activeRecordView} /> : todayRecordText}
+            </span>
+            {activeRecordView.mode !== 'check' && (
+              <button type="button" className={v4.duncheckBtn} data-record-open=""
+                disabled={isRepeat ? occDisabled : store.readOnly} onClick={() => {
+                  if (isRepeat && occOwner) {
+                    setPinnedRepeatRecord({ repeat: occOwner, day: effectiveDay, occurrence, unit: occUnit });
+                  }
+                  setRecordSheetOpen(true);
+                }}>기록 바꾸기</button>
+            )}
+            <button type="button" className={v4.dkind} data-v4-kind-toggle="" aria-expanded={kindBoxOpen}
+              disabled={kindDisabled} onClick={() => {
+                if (kindBoxOpen) { setKindOpen(false); setTaskGoalDraftMode(null); } else setKindOpen(true);
+              }}>종류 {kindBoxOpen ? '▴' : '▾'}</button>
+          </div>
+        )}
+        {!showRecordRow && kindBoxOpen && (
+          <button type="button" className={v4.drow} data-v4-detail-row="goal" aria-expanded="true"
+            onClick={() => { setKindOpen(false); setTaskGoalDraftMode(null); }}>
+            <span className={v4.dl} data-v4-detail-label="기록 종류">기록 종류</span>
+            <span className={v4.dval + (activeGoalMode === 'check' ? ' ' + v4.dmute : '')}>{goalSummaryText(activeGoalMode, activeGoal)}</span>
+            <span aria-hidden="true">▴</span>
+          </button>
+        )}
+        {kindBoxOpen && (
+          <div className={v4.dgoal} data-v4-kind-box="">
+            <GoalEditor
+              key={isRepeat ? repeatId : `${normalRecordView!.mode}:${JSON.stringify(normalRecordView!.goal)}`}
+              mode={activeGoalMode}
+              goal={activeGoal}
+              period={isRepeat ? repeatRecordPeriod : 'task'}
+              repeatLabel={isRepeat ? ruleLabel(rule) : null}
+              liveGoal={isRepeat}
+              onChange={isRepeat ? changeRepeatGoal : changeTaskGoal}
+              disabled={kindDisabled}
+            />
+          </div>
+        )}
 
         {timeline.length > 0 && (
           <div className={v4.ptlWrap} data-v4-progress-timeline="">
@@ -1064,108 +1187,7 @@ export function TaskDetail(props: TaskDetailProps) {
         )}
       </div>
 
-      {/* 2. 제목, 목표 / 기록 종류 (on repeat: forward-scoped) */}
-      <div className={v4.dsec} data-v4-dsec="main">
-        <div className={v4.drow} data-v4-detail-row="title">
-          <span className={v4.dl} data-v4-detail-label="제목">제목</span>
-          {isRepeat ? (
-            <input type="text" className={v4.dtitleInput} aria-label="제목" value={repTitle} disabled={repeatDisabled}
-              onCompositionStart={() => repeatAutosave.onCompositionStart()}
-              onCompositionEnd={e => {
-                const val = e.currentTarget.value;
-                setRepTitle(val);
-                repeatDraftRef.current.repTitle = val;
-                repeatAutosave.onCompositionEnd('title:' + val);
-              }}
-              onChange={e => {
-                const val = e.target.value;
-                setRepTitle(val);
-                repeatDraftRef.current.repTitle = val;
-                repeatAutosave.onInput('title:' + val, Boolean((e.nativeEvent as { isComposing?: boolean }).isComposing));
-              }}
-              onKeyDown={e => {
-                if ((e.key === 'Enter' || e.code === 'Enter') && isImeComposing(e, repeatAutosave.isComposing())) e.preventDefault();
-              }} />
-          ) : (
-            <input type="text" className={v4.dtitleInput} aria-label="제목" value={taskTitleDraft} disabled={store.readOnly}
-              onFocus={() => {
-                if (!taskTitleEditingRef.current) {
-                  taskTitleEditingRef.current = true;
-                  taskTitleBaseRef.current = store.getTask(taskId)?.seq ?? taskRow!.seq;
-                }
-              }}
-              onCompositionStart={() => {
-                if (!taskTitleEditingRef.current) {
-                  taskTitleEditingRef.current = true;
-                  taskTitleBaseRef.current = store.getTask(taskId)?.seq ?? taskRow!.seq;
-                }
-                taskTitleAutosave.onCompositionStart();
-              }}
-              onCompositionEnd={e => {
-                if (!taskTitleEditingRef.current) {
-                  taskTitleEditingRef.current = true;
-                  taskTitleBaseRef.current = store.getTask(taskId)?.seq ?? taskRow!.seq;
-                }
-                const val = e.currentTarget.value;
-                setTaskTitleDraft(val);
-                stageTaskTitleJournal(val);
-                taskTitleAutosave.onCompositionEnd(val);
-              }}
-              onChange={e => {
-                if (!taskTitleEditingRef.current) {
-                  taskTitleEditingRef.current = true;
-                  taskTitleBaseRef.current = store.getTask(taskId)?.seq ?? taskRow!.seq;
-                }
-                const val = e.target.value;
-                setTaskTitleDraft(val);
-                taskTitleAutosave.onInput(val, Boolean((e.nativeEvent as { isComposing?: boolean }).isComposing));
-              }}
-              onKeyDown={e => {
-                if (isImeComposing(e, taskTitleAutosave.isComposing())) return;
-                if (e.key === 'Enter') { e.preventDefault(); e.currentTarget.blur(); }
-                else if (e.key === 'Escape') {
-                  e.preventDefault();
-                  taskTitleAutosave.cancel();
-                  pendingTitleJournalRef.current = null;
-                  taskTitleEditingRef.current = false;
-                  setTaskTitleDraft(store.getTask(taskId)?.title ?? taskRow!.title);
-                  e.currentTarget.blur();
-                }
-              }}
-              onBlur={e => {
-                if (!taskTitleEditingRef.current) return;
-                const val = e.currentTarget.value;
-                const flushed = taskTitleAutosave.onBlur(val);
-                if (!taskTitleAutosave.isComposing()) {
-                  taskTitleEditingRef.current = false;
-                  if (!flushed) {
-                    const cleaned = clipTuText(val.replace(/[\r\n]+/g, ' ').trim(), TU_TITLE_LIMIT);
-                    if (!cleaned) setTaskTitleDraft(store.getTask(taskId)?.title ?? taskRow!.title);
-                  }
-                }
-              }} />
-          )}
-        </div>
-
-        <div className={v4.drow} data-v4-detail-row="goal">
-          <span className={v4.dl} data-v4-detail-label="목표 / 기록 종류">목표 / 기록 종류</span>
-          <span className={v4.dval + (activeGoalMode === 'check' ? ' ' + v4.dmute : '')}>{goalSummaryText(activeGoalMode, activeGoal)}</span>
-        </div>
-        <div className={v4.dgoal}>
-          <GoalEditor
-            key={isRepeat ? repeatId : `${normalRecordView!.mode}:${JSON.stringify(normalRecordView!.goal)}`}
-            mode={activeGoalMode}
-            goal={activeGoal}
-            period={isRepeat ? repeatRecordPeriod : 'task'}
-            repeatLabel={isRepeat ? ruleLabel(rule) : null}
-            liveGoal={isRepeat}
-            onChange={isRepeat ? changeRepeatGoal : changeTaskGoal}
-            disabled={isRepeat ? repeatDisabled : store.readOnly}
-          />
-        </div>
-      </div>
-
-      {/* 3. 언제: 날짜·시간 (+ repeat: 반복 규칙, 끝; normal: 마감, 반복) */}
+      {/* 2. 언제: 날짜·시간 (+ repeat: 반복 규칙 with 끝; normal: 마감 · 반복 with a value) */}
       <div className={v4.dsec} data-v4-dsec="when">
         {isRepeat ? (
           <>
@@ -1192,7 +1214,7 @@ export function TaskDetail(props: TaskDetailProps) {
             <button type="button" className={v4.drow} data-v4-detail-row="repeat-rule" aria-expanded={openSec === 'rule'}
               disabled={repeatDisabled} onClick={() => setOpenSec(openSec === 'rule' ? null : 'rule')}>
               <span className={v4.dl} data-v4-detail-label="반복 규칙">반복 규칙</span>
-              <span className={v4.dval}>{ruleLabel(rule)}</span>
+              <span className={v4.dval} data-v4-rule-summary="">{repeatRuleSummary}</span>
               <span aria-hidden="true">›</span>
             </button>
             {openSec === 'rule' && (
@@ -1249,18 +1271,8 @@ export function TaskDetail(props: TaskDetailProps) {
                     </label>
                   </div>
                 )}
-              </div>
-            )}
-
-            <button type="button" className={v4.drow} data-v4-detail-row="repeat-ends" aria-expanded={openSec === 'ends'}
-              disabled={repeatDisabled} onClick={() => setOpenSec(openSec === 'ends' ? null : 'ends')}>
-              <span className={v4.dl} data-v4-detail-label="끝">끝</span>
-              <span className={v4.dval + (ends.kind === 'none' ? ' ' + v4.dmute : '')}>{endSummary(ends)}</span>
-              <span aria-hidden="true">›</span>
-            </button>
-            {openSec === 'ends' && (
-              <div className={s.detailExpand} data-v4-rsec-ends="">
-                <label className={s.fieldRow}>끝
+                {/* 자세히 정리: 끝 lives inside 반복 규칙 (summary '매일 · 끝 없음'). */}
+                <label className={s.fieldRow} data-v4-rsec-ends="">끝
                   <select value={ends.kind} onChange={e => setEnds(e.target.value === 'until' ? { kind: 'until', date: currentDay }
                     : e.target.value === 'count' ? { kind: 'count', count: 1 } : { kind: 'none' })}>
                     <option value="none">없음</option><option value="until">날짜까지</option><option value="count">횟수</option>
@@ -1289,22 +1301,27 @@ export function TaskDetail(props: TaskDetailProps) {
                 <span aria-hidden="true">›</span>
               </button>
             )}
-            <button type="button" className={v4.drow} data-v4-detail-row="due" aria-expanded={dueOpen} onClick={() => setDueOpen(!dueOpen)}>
-              <span className={v4.dl} data-v4-detail-label="마감">마감</span>
-              <span className={v4.dval + (taskRow!.due_date ? '' : ' ' + v4.dmute)}>{taskRow!.due_date ? dayLabel(taskRow!.due_date) : '없음'}</span>
-              <span aria-hidden="true">›</span>
-            </button>
+            {/* 자세히 정리: 마감 · 반복 rows only with a value (or while picking); empty ones are '+' chips below. */}
+            {(taskRow!.due_date || dueOpen) && (
+              <button type="button" className={v4.drow} data-v4-detail-row="due" aria-expanded={dueOpen} onClick={() => setDueOpen(!dueOpen)}>
+                <span className={v4.dl} data-v4-detail-label="마감">마감</span>
+                <span className={v4.dval + (taskRow!.due_date ? '' : ' ' + v4.dmute)}>{taskRow!.due_date ? dayLabel(taskRow!.due_date) : '없음'}</span>
+                <span aria-hidden="true">›</span>
+              </button>
+            )}
             {dueOpen && <DateSheet due value={taskRow!.due_date} choose={value => { setDueOpen(false); setDue(value); }} />}
-            <button type="button" className={v4.drow} data-v4-detail-row="repeat" disabled={!root || store.readOnly} onClick={openConvertToRepeat}>
-              <span className={v4.dl} data-v4-detail-label="반복">반복</span>
-              <span className={v4.dval + ' ' + v4.dmute}>{taskRow!.repeat_from ? '반복에서 만든 일' : '없음'}</span>
-              <span aria-hidden="true">›</span>
-            </button>
+            {taskRow!.repeat_from && (
+              <button type="button" className={v4.drow} data-v4-detail-row="repeat" disabled={!root || store.readOnly} onClick={openConvertToRepeat}>
+                <span className={v4.dl} data-v4-detail-label="반복">반복</span>
+                <span className={v4.dval + ' ' + v4.dmute}>반복에서 만든 일</span>
+                <span aria-hidden="true">›</span>
+              </button>
+            )}
           </>
         )}
       </div>
 
-      {/* 4. 어디: 폴더, 장소 */}
+      {/* 3. 폴더 */}
       <div className={v4.dsec} data-v4-dsec="where">
         {isRepeat ? (
           <>
@@ -1328,65 +1345,17 @@ export function TaskDetail(props: TaskDetailProps) {
                 </div>
               </div>
             )}
-            {whereExtras.map(key => (
-              repeatExtrasWrite ? (
-                <ExtraRow
-                  key={key}
-                  label={extraLabel(key)}
-                  value={extra[key]}
-                  editing={editingExtra === key}
-                  readOnly={repeatDisabled}
-                  maxLength={extraLimit(key)}
-                  setEditing={on => setEditingExtra(on ? key : null)}
-                  save={(text, _base, flush) => setRepeatExtra(key, text, flush)}
-                  getBase={() => openedRef.current?.baseSeq ?? series!.seq}
-                  detailRow={key}
-                  detailLabel={extraLabel(key)}
-                  onFlushStore={() => flushStoreNow(store)}
-                  onComposingChange={c => { extraComposingRef.current = c; }}
-                />
-              ) : (
-                <div
-                  key={key}
-                  className={v4.drow + ' ' + v4.drowDisabled}
-                  aria-disabled="true"
-                  data-v4-detail-row={key}
-                  data-v4-unsupported={key}
-                >
-                  <span className={v4.dl} data-v4-detail-label={extraLabel(key)}>{extraLabel(key)}</span>
-                  <span className={v4.dval + ' ' + v4.dmute}>{extra[key] ?? '없음'}</span>
-                </div>
-              )
-            ))}
           </>
         ) : (
-          <>
-            <button type="button" className={v4.drow} data-v4-detail-row="folder" onClick={() => actions?.transfer(taskId, 'move')}>
-              <span className={v4.dl} data-v4-detail-label="폴더">폴더</span>
-              <span className={v4.dval + (taskFolder ? '' : ' ' + v4.dmute)}>{taskFolder?.title ?? '폴더 없음'}</span>
-              <span aria-hidden="true">›</span>
-            </button>
-            {whereExtras.map(key => (
-              <ExtraRow
-                key={key}
-                label={extraLabel(key)}
-                value={extra[key]}
-                editing={editingExtra === key}
-                readOnly={store.readOnly}
-                maxLength={extraLimit(key)}
-                setEditing={on => setEditingExtra(on ? key : null)}
-                save={(text, base, flush) => setExtra(key, text, base, flush)}
-                getBase={() => store.getTask(taskId)?.seq ?? taskRow!.seq}
-                detailRow={key}
-                detailLabel={extraLabel(key)}
-                onFlushStore={() => flushStoreNow(store)}
-              />
-            ))}
-          </>
+          <button type="button" className={v4.drow} data-v4-detail-row="folder" onClick={() => actions?.transfer(taskId, 'move')}>
+            <span className={v4.dl} data-v4-detail-label="폴더">폴더</span>
+            <span className={v4.dval + (taskFolder ? '' : ' ' + v4.dmute)}>{taskFolder?.title ?? '폴더 없음'}</span>
+            <span aria-hidden="true">›</span>
+          </button>
         )}
       </div>
 
-      {/* 5. 하위 할 일, 메모, 알림 */}
+      {/* 4. 하위 할 일, 메모, 알림 */}
       <div className={v4.dsec} data-v4-dsec="notes">
         {isRepeat ? (
           <>
@@ -1448,12 +1417,14 @@ export function TaskDetail(props: TaskDetailProps) {
                 }} />
             </div>
 
-            <div className={v4.drow} data-v4-detail-row="notify">
-              <span className={v4.dl} data-v4-detail-label="알림">알림</span>
-              <span className={v4.dval + (notifyOff ? ' ' + v4.dmute : '')}>{notifyOff ? '꺼짐' : '켜짐'}</span>
-              <button type="button" role="switch" className={v4.dtg} aria-label="알림" aria-checked={!notifyOff}
-                disabled={repeatDisabled} onClick={() => setNotifyOff(!notifyOff)}><i /></button>
-            </div>
+            {timed && (
+              <div className={v4.drow} data-v4-detail-row="notify">
+                <span className={v4.dl} data-v4-detail-label="알림">알림</span>
+                <span className={v4.dval + (notifyOff ? ' ' + v4.dmute : '')}>{notifyOff ? '꺼짐' : '켜짐'}</span>
+                <button type="button" role="switch" className={v4.dtg} aria-label="알림" aria-checked={!notifyOff}
+                  disabled={repeatDisabled} onClick={() => setNotifyOff(!notifyOff)}><i /></button>
+              </div>
+            )}
           </>
         ) : (
           <>
@@ -1477,26 +1448,23 @@ export function TaskDetail(props: TaskDetailProps) {
                 place={() => ({ ...place!, do_time: taskRow!.do_time, due_date: taskRow!.due_date, sort_key: taskRow!.sort_key })} onEditing={noop} />
             </div>
 
-            <div className={v4.drow} data-v4-detail-row="notify">
-              <span className={v4.dl} data-v4-detail-label="알림">알림</span>
-              {timed ? (
-                <>
-                  <span className={v4.dval + (taskRow!.notify_off ? ' ' + v4.dmute : '')}>{taskRow!.notify_off ? '꺼짐' : '켜짐'}</span>
-                  <button type="button" role="switch" className={v4.dtg} aria-checked={!taskRow!.notify_off} aria-label="알림"
-                    disabled={store.readOnly} onClick={() => setNotify(!taskRow!.notify_off)}><i /></button>
-                </>
-              ) : (
-                <span className={v4.dval + ' ' + v4.dmute}>시간을 정한 일만</span>
-              )}
-            </div>
+            {/* 자세히 정리: 알림 shows only for timed work (no '시간을 정한 일만' line). */}
+            {timed && (
+              <div className={v4.drow} data-v4-detail-row="notify">
+                <span className={v4.dl} data-v4-detail-label="알림">알림</span>
+                <span className={v4.dval + (taskRow!.notify_off ? ' ' + v4.dmute : '')}>{taskRow!.notify_off ? '꺼짐' : '켜짐'}</span>
+                <button type="button" role="switch" className={v4.dtg} aria-checked={!taskRow!.notify_off} aria-label="알림"
+                  disabled={store.readOnly} onClick={() => setNotify(!taskRow!.notify_off)}><i /></button>
+              </div>
+            )}
           </>
         )}
       </div>
 
-      {/* Shared extra fields (비용 · 준비물 · 걸리는 시간 + future EXTRA_KEYS) for both normal and repeat */}
+      {/* 5. 값 있는 칸(장소 · 비용 · 준비물 · 걸리는 시간 + future EXTRA_KEYS), then one '+' line for the empty ones */}
       {isRepeat && !repeatExtrasWrite ? (
         <div className={v4.dsec} data-v4-dsec="extra">
-          {moreExtras.map(key => (
+          {allExtras.map(key => (
             <div
               key={key}
               className={v4.drow + ' ' + v4.drowDisabled}
@@ -1510,41 +1478,37 @@ export function TaskDetail(props: TaskDetailProps) {
           ))}
           <p className={v4.pastNote} data-v4-unsupported-note="">반복 할 일은 아직 지원하지 않아요</p>
         </div>
-      ) : (
-        <>
-          {shownExtra.length > 0 && (
-            <div className={v4.dsec} data-v4-dsec="extra">
-              {shownExtra.map(key => (
-                <ExtraRow
-                  key={key}
-                  label={extraLabel(key)}
-                  value={extra[key]}
-                  editing={editingExtra === key}
-                  readOnly={isRepeat ? repeatDisabled : store.readOnly}
-                  maxLength={extraLimit(key)}
-                  setEditing={on => setEditingExtra(on ? key : null)}
-                  save={(text, base, flush) => (isRepeat ? setRepeatExtra(key, text, flush) : setExtra(key, text, base, flush))}
-                  getBase={() => (isRepeat ? (openedRef.current?.baseSeq ?? series!.seq) : (store.getTask(taskId)?.seq ?? taskRow!.seq))}
-                  detailRow={key}
-                  detailLabel={extraLabel(key)}
-                  onFlushStore={() => flushStoreNow(store)}
-                  onComposingChange={isRepeat ? (c => { extraComposingRef.current = c; }) : undefined}
-                />
-              ))}
-            </div>
-          )}
-          {chipExtra.length > 0 && !(isRepeat ? repeatDisabled : store.readOnly) && (
-            <div className={v4.addf} data-v4-addf="">
-              {chipExtra.map(key => <button type="button" key={key} onClick={() => setEditingExtra(key)}>+ {extraLabel(key)}</button>)}
-            </div>
-          )}
-        </>
+      ) : shownExtra.length > 0 && (
+        <div className={v4.dsec} data-v4-dsec="extra">
+          {shownExtra.map(key => (
+            <ExtraRow
+              key={key}
+              label={extraLabel(key)}
+              value={extra[key]}
+              editing={editingExtra === key}
+              readOnly={isRepeat ? repeatDisabled : store.readOnly}
+              maxLength={extraLimit(key)}
+              setEditing={on => setEditingExtra(on ? key : null)}
+              save={(text, base, flush) => (isRepeat ? setRepeatExtra(key, text, flush) : setExtra(key, text, base, flush))}
+              getBase={() => (isRepeat ? (openedRef.current?.baseSeq ?? series!.seq) : (store.getTask(taskId)?.seq ?? taskRow!.seq))}
+              detailRow={key}
+              detailLabel={extraLabel(key)}
+              onFlushStore={() => flushStoreNow(store)}
+              onComposingChange={isRepeat ? (c => { extraComposingRef.current = c; }) : undefined}
+            />
+          ))}
+        </div>
+      )}
+      {addChips.length > 0 && (
+        <div className={v4.addf} data-v4-addf="">
+          {addChips.map(chip => <button type="button" key={chip.key} data-v4-add={chip.key} onClick={chip.run}>+ {chip.label}</button>)}
+        </div>
       )}
 
       {error && <p role="alert" className={v4.derr}>{error}</p>}
 
-      {/* 6. Bottom: 지우기 (on repeat: 반복 그만두기 · 반복 지우기) */}
-      {isRepeat ? (
+      {/* 6. Repeat only: 반복 그만두기 · 반복 지우기 (a normal task deletes from the top ⋯) */}
+      {isRepeat && (
         <>
           {!pastRule && !confirmDanger && (
             <div className={v4.dangerRow} data-v4-detail-row="delete" data-v4-detail-label="지우기">
@@ -1564,11 +1528,6 @@ export function TaskDetail(props: TaskDetailProps) {
             </div>
           )}
         </>
-      ) : (
-        <div className={v4.dangerRow} data-v4-detail-row="delete" data-v4-detail-label="지우기">
-          <button type="button" className={v4.btnDanger} disabled={store.readOnly}
-            onClick={() => { if (window.confirm('이 할 일을 지울까요?')) actions?.remove(taskId); }}>지우기</button>
-        </div>
       )}
     </>
   );
@@ -1583,11 +1542,11 @@ export function TaskDetail(props: TaskDetailProps) {
           )
         ) : (
           <>
-            <button type="button" className={v4.dmenu} aria-label="복사·옮기기·지우기" aria-expanded={menu} onClick={() => setMenu(!menu)}>⋯</button>
+            {/* 자세히 정리: 옮기기 is the 날짜·시간 / 폴더 rows; 지우기 lives only here. */}
+            <button type="button" className={v4.dmenu} aria-label="복사·지우기" aria-expanded={menu} onClick={() => setMenu(!menu)}>⋯</button>
             {menu && (
               <div className={v4.dpop} role="menu">
                 <button type="button" role="menuitem" onClick={() => { setMenu(false); actions?.transfer(taskId, 'copy'); }}>복사</button>
-                <button type="button" role="menuitem" onClick={() => { setMenu(false); actions?.transfer(taskId, 'move'); }}>옮기기</button>
                 <button type="button" role="menuitem" className={v4.dred}
                   onClick={() => { setMenu(false); if (window.confirm('이 할 일을 지울까요?')) actions?.remove(taskId); }}>지우기</button>
               </div>

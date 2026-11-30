@@ -14,7 +14,7 @@ export type ExtraFieldSpec = {
   min: number;
   /** Maximum Unicode code points (matches SQL char_length). */
   max: number;
-  /** Detail placement: 'where' (always shown under 어디) or 'more' (shown when set, else "+ label" chip). */
+  /** Detail order: 'where' first, then 'more'. Since 자세히 정리 (11/27) both show a row only when set, else a "+ label" chip. */
   section?: 'where' | 'more';
 };
 
