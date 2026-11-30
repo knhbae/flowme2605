@@ -7,7 +7,7 @@ import { doneText, euroRo, monthDay } from '../compute/today-d4';
 import {
   blockDurationMinutes, DAY_MINUTES, exceedsMidnight, FLOW_DRAG_TIP, formatDurationMinutes,
   isDurationChipExceedingMidnight, isImportedFlowTask, MIN_DURATION_MINUTES, parseTimeMinutes,
-  readTaskDuration, REPEAT_DRAG_TIP,
+  readRepeatDuration, readTaskDuration, REPEAT_CROSS_DAY_TIP, REPEAT_DRAG_TIP,
 } from '../compute/time-grid';
 import { goalPercent } from '../model/goal';
 import { newOpId } from '../model/ids';
@@ -16,7 +16,7 @@ import type { TuOccurrence, TuRepeat } from '../model/stage3';
 import type { TuStore } from '../model/store-port';
 import { nextExtra, readExtra } from '../model/task-extra';
 import type { TuDayRecord, TuTask } from '../model/types';
-import { buildOccurrenceCheckOp } from '../repeat/edit-model';
+import { buildOccurrenceCheckOp, buildOccurrenceEditOp } from '../repeat/edit-model';
 import { checkCommand, transferTasks } from './commands';
 
 type StoreData = Pick<TuStore, 'getTask' | 'getTasks' | 'getFolders' | 'deviceId'>;
@@ -184,6 +184,44 @@ export function buildTimeGridDrop(
     notice,
     ...(sameDay ? {} : { sub: `“${title}”`, view: drop.day }),
   };
+}
+
+/**
+ * Builds the op for dropping a repeat occurrence (list row, all-day chip or grid block) on the PC time grid.
+ * Only this occurrence's time changes (`occ.put` { time } with base), the same this-only edit the date list's 시간 picker
+ * makes; the series and other days keep their time. Moving to another day is refused (a day change detaches the occurrence
+ * and stays in the date list). A done, skipped or detached occurrence and a stopped or deleted series are refused.
+ */
+export function buildRepeatTimeGridDrop(
+  repeat: TuRepeat | undefined,
+  day: string,
+  occurrence: TuOccurrence | undefined,
+  drop: TimeGridDropTarget,
+  baseSeq?: number,
+): TimeGridDropResult {
+  if (!repeat || repeat.deleted_at || (repeat.stopped_on && day >= repeat.stopped_on)) return { ok: false, reason: 'missing' };
+  if (drop.day !== day) return { ok: false, reason: 'repeat', message: REPEAT_CROSS_DAY_TIP };
+  if (occurrence && occurrence.status !== 'open') return { ok: false, reason: 'done' };
+  const title = (occurrence?.title_snapshot || repeat.title).trim() || '반복';
+  const curTime = normalizeHM(occurrence ? occurrence.time : repeat.time);
+  const base = baseSeq ?? occurrence?.seq ?? 0;
+  if (drop.kind === 'set-time') {
+    const startMin = parseTimeMinutes(drop.time);
+    if (startMin === null) return { ok: false, reason: 'midnight' };
+    const info = readRepeatDuration(repeat.goal, repeat.memo, repeat, occurrence);
+    if (exceedsMidnight(startMin, info.kind === 'unknown' ? null : blockDurationMinutes(info))) return { ok: false, reason: 'midnight' };
+    const targetTime = normalizeHM(drop.time)!;
+    if (curTime === targetTime) return { ok: false, reason: 'noop' };
+    const op = buildOccurrenceEditOp(repeat, day, { time: targetTime }, occurrence, base);
+    return {
+      ok: true,
+      ops: [op],
+      notice: `${title} 이번 회차만 ${targetTime}${euroRo(targetTime)} ${curTime ? '옮겼어요' : '정했어요'}`,
+    };
+  }
+  if (curTime === null) return { ok: false, reason: 'noop' };
+  const op = buildOccurrenceEditOp(repeat, day, { time: null }, occurrence, base);
+  return { ok: true, ops: [op], notice: `${title} 이번 회차 시간을 뺐어요` };
 }
 
 /**

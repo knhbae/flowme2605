@@ -1,0 +1,92 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import type { TuOccurrence, TuRepeat } from '../model/stage3';
+import { REPEAT_CROSS_DAY_TIP } from '../compute/time-grid';
+import { buildRepeatTimeGridDrop } from './time-grid-commands';
+
+const DAY = '2026-11-30';
+const NEXT = '2026-12-01';
+
+const mkRepeat = (time: string | null, over: Partial<TuRepeat> = {}): TuRepeat => ({
+  id: 'repeat-00000000-0000-4000-8000-0000000000aa', title: '스트레칭', memo: null, folder_id: null, time, checklist: [],
+  rule: { freq: 'daily' }, start_date: '2026-11-01', ends: { kind: 'none' }, notify_off: false,
+  stopped_on: null, prev_repeat_id: null, goal: null,
+  seq: 3, created_at: '2026-11-01T00:00:00Z', updated_at: '2026-11-01T00:00:00Z', deleted_at: null,
+  ext: {}, delete_batch: null, origin: null, groups: {},
+  ...over,
+} as TuRepeat);
+
+const mkOcc = (over: Partial<TuOccurrence> = {}): TuOccurrence => ({
+  repeat_id: 'repeat-00000000-0000-4000-8000-0000000000aa', day: DAY, status: 'open', percent: 0, time: '07:00',
+  done_on: null, title_snapshot: '스트레칭', done_item_ids: [], detached_task_id: null, memo: null,
+  ext: {}, at_ms: 0, device_id: 'd', seq: 5, created_at: '2026-11-30T00:00:00Z', updated_at: '2026-11-30T00:00:00Z', deleted_at: null,
+  ...over,
+} as TuOccurrence);
+
+test('dropping an untimed repeat on the grid sets this occurrence time only (occ.put, base 0)', () => {
+  const res = buildRepeatTimeGridDrop(mkRepeat(null), DAY, undefined, { kind: 'set-time', day: DAY, time: '18:00' });
+  assert.equal(res.ok, true);
+  if (!res.ok) return;
+  assert.equal(res.ops.length, 1);
+  const op = res.ops[0];
+  assert.equal(op.kind, 'occ.put');
+  if (op.kind !== 'occ.put') return;
+  assert.equal(op.day, DAY);
+  assert.equal(op.base, 0);
+  assert.deepEqual(op.value, { time: '18:00' });
+  assert.equal(res.notice, '스트레칭 이번 회차만 18:00으로 정했어요');
+});
+
+test('moving a timed repeat block keeps the observed occurrence base and says 옮겼어요', () => {
+  const res = buildRepeatTimeGridDrop(mkRepeat('07:00'), DAY, mkOcc(), { kind: 'set-time', day: DAY, time: '06:30' }, 5);
+  assert.equal(res.ok, true);
+  if (!res.ok || res.ops[0].kind !== 'occ.put') return;
+  assert.equal(res.ops[0].base, 5);
+  assert.deepEqual(res.ops[0].value, { time: '06:30' });
+  assert.match(res.notice, /이번 회차만 06:30으로 옮겼어요$/);
+});
+
+test('repeat time drop refusals: other day, done/skipped, stopped or deleted series, same time, past midnight', () => {
+  assert.deepEqual(
+    buildRepeatTimeGridDrop(mkRepeat('07:00'), DAY, undefined, { kind: 'set-time', day: NEXT, time: '09:00' }),
+    { ok: false, reason: 'repeat', message: REPEAT_CROSS_DAY_TIP },
+  );
+  assert.deepEqual(
+    buildRepeatTimeGridDrop(mkRepeat('07:00'), DAY, undefined, { kind: 'clear-time', day: NEXT }),
+    { ok: false, reason: 'repeat', message: REPEAT_CROSS_DAY_TIP },
+  );
+  assert.equal(buildRepeatTimeGridDrop(mkRepeat('07:00'), DAY, mkOcc({ status: 'done' }), { kind: 'set-time', day: DAY, time: '09:00' }).ok, false);
+  assert.equal(buildRepeatTimeGridDrop(mkRepeat('07:00'), DAY, mkOcc({ status: 'skipped' }), { kind: 'set-time', day: DAY, time: '09:00' }).ok, false);
+  assert.deepEqual(
+    buildRepeatTimeGridDrop(mkRepeat('07:00', { stopped_on: DAY }), DAY, undefined, { kind: 'set-time', day: DAY, time: '09:00' }),
+    { ok: false, reason: 'missing' },
+  );
+  assert.deepEqual(
+    buildRepeatTimeGridDrop(mkRepeat('07:00', { deleted_at: '2026-11-29T00:00:00Z' }), DAY, undefined, { kind: 'set-time', day: DAY, time: '09:00' }),
+    { ok: false, reason: 'missing' },
+  );
+  assert.deepEqual(buildRepeatTimeGridDrop(undefined, DAY, undefined, { kind: 'set-time', day: DAY, time: '09:00' }), { ok: false, reason: 'missing' });
+  assert.deepEqual(
+    buildRepeatTimeGridDrop(mkRepeat('07:00'), DAY, mkOcc({ time: '09:00' }), { kind: 'set-time', day: DAY, time: '09:00' }),
+    { ok: false, reason: 'noop' },
+  );
+  // No length known: 23:30 or later would pass midnight and snaps back.
+  assert.deepEqual(
+    buildRepeatTimeGridDrop(mkRepeat(null), DAY, undefined, { kind: 'set-time', day: DAY, time: '23:30' }),
+    { ok: false, reason: 'midnight' },
+  );
+});
+
+test('an occurrence time overrides the series time: dropping at the series time still changes a moved occurrence', () => {
+  const res = buildRepeatTimeGridDrop(mkRepeat('07:00'), DAY, mkOcc({ time: '09:00' }), { kind: 'set-time', day: DAY, time: '07:00' });
+  assert.equal(res.ok, true);
+});
+
+test('dropping a timed repeat on the all-day strip clears this occurrence time; an untimed one is a no-op', () => {
+  const res = buildRepeatTimeGridDrop(mkRepeat('07:00'), DAY, undefined, { kind: 'clear-time', day: DAY });
+  assert.equal(res.ok, true);
+  if (!res.ok || res.ops[0].kind !== 'occ.put') return;
+  assert.deepEqual(res.ops[0].value, { time: null });
+  assert.equal(res.notice, '스트레칭 이번 회차 시간을 뺐어요');
+  assert.deepEqual(buildRepeatTimeGridDrop(mkRepeat(null), DAY, undefined, { kind: 'clear-time', day: DAY }), { ok: false, reason: 'noop' });
+});

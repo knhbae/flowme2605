@@ -15,7 +15,7 @@ import {
   type DurationInfo, type PcPanelPref, type PcSideView,
 } from '../../../../lib/flow/task-unit/compute/time-grid';
 import {
-  buildDurationChipOp, buildDurationResizeOp, buildTimeGridDrop,
+  buildDurationChipOp, buildDurationResizeOp, buildRepeatTimeGridDrop, buildTimeGridDrop,
   buildUncheckRepeatCommand, buildUncheckTaskCommand,
 } from '../../../../lib/flow/task-unit/actions/time-grid-commands';
 import { occurrenceDoneSummary, taskDoneSummary } from '../../../../lib/flow/task-unit/compute/record-kind';
@@ -95,6 +95,16 @@ type GridEntry =
       occurrence?: TuOccurrence;
     };
 
+/** All-day strip entry: an untimed task, or an open repeat occurrence without a time on that day. */
+type AllDayEntry =
+  | { kind: 'task'; id: string; task: TuTask }
+  | { kind: 'repeat'; id: string; day: string; title: string; repeat: TuRepeat; occurrence?: TuOccurrence };
+
+/** What a pointer drag carries: a task row, or one repeat occurrence (only its time on that day can change). */
+type DragSubject =
+  | { kind: 'task'; task: TuTask }
+  | { kind: 'repeat'; repeat: TuRepeat; day: string; occurrence?: TuOccurrence; title: string };
+
 type DragHover =
   | { kind: 'grid'; day: string; startMin: number; blocked: boolean }
   | { kind: 'allday'; day: string }
@@ -102,10 +112,12 @@ type DragHover =
   | null;
 
 type DragState = {
+  /** Task id, or 'rep|<repeatId>|<day>' for a repeat occurrence (matches the grid entry id). */
   taskId: string;
   title: string;
   baseSeq: number;
-  isFlow: boolean;
+  /** Imported Flow steps and repeat occurrences stay on their day: other days show no drop preview. */
+  dayLocked: boolean;
   originDay: string | null;
   durationInfo: DurationInfo;
   origin: 'block' | 'allday' | 'list';
@@ -396,7 +408,7 @@ export function PcTimePanel({
 
   // Partition tasks and repeat occurrences into all-day chips (open only) and timed blocks (open + done) per visible day.
   const { allDayByDay, timedByDay } = useMemo(() => {
-    const ad = new Map<string, TuTask[]>();
+    const ad = new Map<string, AllDayEntry[]>();
     const timed = new Map<string, GridEntry[]>();
     for (const d of days) { ad.set(d, []); timed.set(d, []); }
     if (!days.length) return { allDayByDay: ad, timedByDay: timed };
@@ -408,7 +420,7 @@ export function PcTimePanel({
       if (startMin === null) {
         // Hide done chips in the all-day strip (11/26: left list's "끝낸 일 N ▾" covers them).
         if (task.status === 'done') continue;
-        ad.get(task.do_date)!.push(task);
+        ad.get(task.do_date)!.push({ kind: 'task', id: task.id, task });
       } else {
         const done = task.status === 'done';
         const summary = done ? taskDoneSummary(task, store.getDayRecords(task.id), today) : { partial: false, label: null };
@@ -433,7 +445,16 @@ export function PcTimePanel({
       if (occ.status === 'skipped') continue;
       if (occ.status === 'open' && occ.repeat.folder_id && paused.has(occ.repeat.folder_id)) continue;
       const startMin = parseTimeMinutes(occ.time);
-      if (startMin === null) continue;
+      if (startMin === null) {
+        // An open repeat without a time shows in the all-day strip so it can be dragged onto a time (this occurrence only).
+        if (occ.status === 'open') {
+          ad.get(occ.day)!.push({
+            kind: 'repeat', id: 'rep|' + occ.repeat.id + '|' + occ.day, day: occ.day,
+            title: occ.title.trim() || '제목 없음', repeat: occ.repeat, occurrence: occ.occurrence,
+          });
+        }
+        continue;
+      }
       const done = occ.status === 'done';
       const summary = done ? occurrenceDoneSummary(occ.repeat, occ.occurrence) : { partial: false, label: null };
       timed.get(occ.day)!.push({
@@ -481,6 +502,28 @@ export function PcTimePanel({
       snack({ text: '옮기지 못했어요. 다시 시도해 주세요.' });
     }
   }, [store, today]);
+
+  const commitRepeatDrop = useCallback(async (
+    repeatId: string,
+    day: string,
+    baseSeq: number,
+    drop: { kind: 'set-time'; day: string; time: string } | { kind: 'clear-time'; day: string },
+  ) => {
+    if (store.readOnly) return;
+    const repeat = store.getRepeats().find(r => r.id === repeatId);
+    const occ = store.getOccurrences().find(o => o.repeat_id === repeatId && o.day === day && !o.deleted_at);
+    const res = buildRepeatTimeGridDrop(repeat, day, occ, drop, baseSeq);
+    if (!res.ok) {
+      if (res.message) snack({ text: res.message });
+      return;
+    }
+    try {
+      await store.commitOps(res.ops);
+      snack({ text: res.notice, undo: { firstOpId: res.ops[0].opId } });
+    } catch {
+      snack({ text: '옮기지 못했어요. 다시 시도해 주세요.' });
+    }
+  }, [store]);
 
   const pickDurationChip = useCallback(async (taskId: string, baseSeq: number, chip: string, baseDuration?: string | null) => {
     setPopover(null);
@@ -656,7 +699,7 @@ export function PcTimePanel({
   // Pointer drag lifecycle shared by grid blocks, all-day chips, and list lines.
   const startPointerDrag = useCallback((
     opts: {
-      task: TuTask;
+      subject: DragSubject;
       origin: 'block' | 'allday' | 'list';
       startX: number;
       startY: number;
@@ -666,13 +709,23 @@ export function PcTimePanel({
       onTap?: () => void;
     },
   ) => {
-    if (store.readOnly || opts.task.status === 'done') return;
-    const { task, origin, startX, startY, grabOffsetY, fromHandle = false, sourceEl = null, onTap } = opts;
-    const baseSeq = task.seq;
-    const isFlow = isImportedFlowTask(task);
-    const originDay = task.do_unit === 'day' ? task.do_date : null;
-    const durationInfo = readTaskDuration(task.own_values);
-    const title = task.title.trim() || '제목 없음';
+    const { subject, origin, startX, startY, grabOffsetY, fromHandle = false, sourceEl = null, onTap } = opts;
+    if (store.readOnly || (subject.kind === 'task' && subject.task.status === 'done')) return;
+    const task = subject.kind === 'task' ? subject.task : null;
+    const rep = subject.kind === 'repeat' ? subject : null;
+    const dragKey = task ? task.id : 'rep|' + rep!.repeat.id + '|' + rep!.day;
+    const baseSeq = task ? task.seq : rep!.occurrence?.seq ?? 0;
+    const dayLocked = task ? isImportedFlowTask(task) : true;
+    const originDay = task ? (task.do_unit === 'day' ? task.do_date : null) : rep!.day;
+    const durationInfo = task
+      ? readTaskDuration(task.own_values)
+      : readRepeatDuration(rep!.repeat.goal, rep!.repeat.memo, rep!.repeat, rep!.occurrence);
+    const title = (task ? task.title : rep!.title).trim() || '제목 없음';
+    const commit = (drop: { kind: 'set-time'; day: string; time: string } | { kind: 'clear-time'; day: string }) => (
+      subject.kind === 'task'
+        ? commitDrop(subject.task.id, baseSeq, originDay, drop)
+        : commitRepeatDrop(subject.repeat.id, subject.day, baseSeq, drop)
+    );
     let active = false;
     let lastHover: DragHover = null;
     let highlightedHead: HTMLElement | null = null;
@@ -727,7 +780,7 @@ export function PcTimePanel({
       if (e.cancelable) e.preventDefault();
       const { hover, headEl } = hitTest(e.clientX, e.clientY, grabOffsetY, durationInfo, origin !== 'list');
       lastHover = hover;
-      const nextHead = isFlow && hover?.kind === 'list-head' && hover.day !== originDay ? null : headEl;
+      const nextHead = dayLocked && hover?.kind === 'list-head' && hover.day !== originDay ? null : headEl;
       if (nextHead !== highlightedHead) {
         clearHeadHighlight();
         if (nextHead) {
@@ -735,7 +788,7 @@ export function PcTimePanel({
           highlightedHead = nextHead;
         }
       }
-      setDrag({ taskId: task.id, title, baseSeq, isFlow, originDay, durationInfo, origin, x: e.clientX, y: e.clientY, hover });
+      setDrag({ taskId: dragKey, title, baseSeq, dayLocked, originDay, durationInfo, origin, x: e.clientX, y: e.clientY, hover });
     };
 
     const onUp = () => {
@@ -752,15 +805,15 @@ export function PcTimePanel({
 
       if (!finalHover) return;
       if (finalHover.kind === 'grid') {
-        const crossDayFlow = isFlow && finalHover.day !== originDay;
-        if (finalHover.blocked && !crossDayFlow) return; // snap back
-        void commitDrop(task.id, baseSeq, originDay, {
+        const crossDayLocked = dayLocked && finalHover.day !== originDay;
+        if (finalHover.blocked && !crossDayLocked) return; // snap back
+        void commit({
           kind: 'set-time',
           day: finalHover.day,
           time: formatTimeMinutes(finalHover.startMin),
         });
       } else if (finalHover.kind === 'allday' || finalHover.kind === 'list-head') {
-        void commitDrop(task.id, baseSeq, originDay, { kind: 'clear-time', day: finalHover.day });
+        void commit({ kind: 'clear-time', day: finalHover.day });
       }
     };
 
@@ -770,7 +823,7 @@ export function PcTimePanel({
     window.addEventListener('pointerup', onUp, true);
     window.addEventListener('pointercancel', onCancel, true);
     window.addEventListener('blur', onCancel);
-  }, [store.readOnly, hitTest, commitDrop]);
+  }, [store.readOnly, hitTest, commitDrop, commitRepeatDrop]);
 
   // Listen for dragging a list line in [data-tu-scroll="days"] onto the time grid.
   useEffect(() => {
@@ -780,7 +833,27 @@ export function PcTimePanel({
       const scroller = e.target.closest('[data-tu-scroll="days"]');
       if (!scroller) return;
       const line = e.target.closest<HTMLElement>('[data-tu-line]');
-      if (!line || !line.dataset.tuLine) return;
+      if (!line || !line.dataset.tuLine) {
+        // A repeat row (data-tu-repeat + data-tu-occ-day): dragging it onto the grid sets this occurrence's time only.
+        const repRow = e.target.closest<HTMLElement>('[data-tu-repeat][data-tu-occ-day]');
+        if (!repRow || repRow.dataset.tuOccStatus !== 'open') return;
+        if (e.target.closest('button, input, a')) return;
+        if (e.target instanceof HTMLTextAreaElement && e.target === document.activeElement) return;
+        const repeatId = repRow.dataset.tuRepeat!, day = repRow.dataset.tuOccDay!;
+        const entry = projectRepeats(store.getRepeats(), store.getOccurrences(), day, day, today)
+          .find(o => o.unit === 'day' && o.day === day && o.status === 'open' && (o.repeat.id === repeatId || o.occurrence?.repeat_id === repeatId));
+        if (!entry) return;
+        startPointerDrag({
+          subject: { kind: 'repeat', repeat: entry.repeat, day, occurrence: entry.occurrence, title: entry.title },
+          origin: 'list',
+          startX: e.clientX,
+          startY: e.clientY,
+          grabOffsetY: 14,
+          fromHandle: false,
+          sourceEl: repRow,
+        });
+        return;
+      }
       if (line.querySelector('textarea[data-tu-blank="true"]')) return;
       const fromHandle = !!e.target.closest('[data-tu-handle]');
       if (!fromHandle && e.target.closest('button, input, a')) return;
@@ -788,7 +861,7 @@ export function PcTimePanel({
       const task = store.getTask(line.dataset.tuLine);
       if (!task || task.deleted_at || task.parent_id || task.status === 'done' || isImportedFlowTask(task)) return;
       startPointerDrag({
-        task,
+        subject: { kind: 'task', task },
         origin: 'list',
         startX: e.clientX,
         startY: e.clientY,
@@ -799,7 +872,7 @@ export function PcTimePanel({
     };
     document.addEventListener('pointerdown', onDown, true);
     return () => document.removeEventListener('pointerdown', onDown, true);
-  }, [pref.folded, pref.view, store, startPointerDrag]);
+  }, [pref.folded, pref.view, store, startPointerDrag, today]);
 
   // Folded state: narrow vertical handle on the right edge (mockup §3).
   if (pref.folded) {
@@ -879,24 +952,42 @@ export function PcTimePanel({
           ))}
           <span className={s.adLabel}>종일</span>
           {days.map(d => {
-            const over = drag?.hover?.kind === 'allday' && drag.hover.day === d && !(drag.isFlow && drag.originDay !== d);
+            const over = drag?.hover?.kind === 'allday' && drag.hover.day === d && !(drag.dayLocked && drag.originDay !== d);
             return (
               <div key={'ad-' + d} data-v4-allday={d} className={s.adCell + (over ? ' ' + s.adCellOver : '')}>
-                {(allDayByDay.get(d) ?? []).map(task => (
-                  <button key={task.id} type="button"
-                    className={s.adChip + (task.status === 'done' ? ' ' + s.adChipDone : '')}
-                    data-v4-allday-chip={task.id}
+                {(allDayByDay.get(d) ?? []).map(entry => entry.kind === 'repeat' ? (
+                  <button key={entry.id} type="button"
+                    className={s.adChip + (drag?.taskId === entry.id ? ' ' + s.adChipDragging : '')}
+                    data-v4-allday-chip={entry.id}
+                    data-v4-allday-repeat=""
+                    aria-label={`${entry.title} 반복 할 일 · 끌어서 이번 회차 시간 정하기`}
                     onPointerDown={e => {
-                      if (e.button !== 0 || store.readOnly || isImportedFlowTask(task)) return;
+                      if (e.button !== 0 || store.readOnly) return;
                       startPointerDrag({
-                        task,
+                        subject: { kind: 'repeat', repeat: entry.repeat, day: entry.day, occurrence: entry.occurrence, title: entry.title },
                         origin: 'allday',
                         startX: e.clientX,
                         startY: e.clientY,
                         grabOffsetY: 14,
                       });
                     }}>
-                    {task.title.trim() || '제목 없음'}
+                    {entry.title} ↻
+                  </button>
+                ) : (
+                  <button key={entry.id} type="button"
+                    className={s.adChip + (entry.task.status === 'done' ? ' ' + s.adChipDone : '')}
+                    data-v4-allday-chip={entry.id}
+                    onPointerDown={e => {
+                      if (e.button !== 0 || store.readOnly || isImportedFlowTask(entry.task)) return;
+                      startPointerDrag({
+                        subject: { kind: 'task', task: entry.task },
+                        origin: 'allday',
+                        startX: e.clientX,
+                        startY: e.clientY,
+                        grabOffsetY: 14,
+                      });
+                    }}>
+                    {entry.task.title.trim() || '제목 없음'}
                   </button>
                 ))}
               </div>
@@ -924,7 +1015,7 @@ export function PcTimePanel({
               {days.map((d, colIndex) => {
                 const items = placedByDay.get(d) ?? [];
                 const ghost = drag?.hover?.kind === 'grid' && drag.hover.day === d && !drag.hover.blocked
-                  && !(drag.isFlow && drag.originDay !== d)
+                  && !(drag.dayLocked && drag.originDay !== d)
                   ? drag.hover : null;
                 return (
                   <div key={d} className={s.dayCol} data-v4-grid-day={d}>
@@ -967,12 +1058,24 @@ export function PcTimePanel({
                               item.done ? s.blockDone : '',
                               item.done && item.partial ? s.blockPart : '',
                               repSelected ? s.blockSelected : '',
+                              drag?.taskId === item.id ? s.blockDragging : '',
                             ].filter(Boolean).join(' ')}
                             style={style}
                             data-v4-repeat-block={item.id}
                             data-v4-done-block={item.done ? 'true' : undefined}
                             data-v4-done-part={item.done && item.partial ? 'true' : undefined}
                             aria-label={`${item.title} 반복 할 일${item.done ? ' (끝냄)' : ''}`}
+                            onPointerDown={e => {
+                              if (e.button !== 0 || item.done || store.readOnly) return;
+                              const rect = e.currentTarget.getBoundingClientRect();
+                              startPointerDrag({
+                                subject: { kind: 'repeat', repeat: item.repeat, day: item.day, occurrence: item.occurrence, title: item.title },
+                                origin: 'block',
+                                startX: e.clientX,
+                                startY: e.clientY,
+                                grabOffsetY: e.clientY - rect.top,
+                              });
+                            }}
                             onClick={() => {
                               if (item.done) {
                                 openRepDone();
@@ -1084,7 +1187,7 @@ export function PcTimePanel({
                             if (store.readOnly || isFlow) { openOnTap(); return; }
                             const rect = e.currentTarget.getBoundingClientRect();
                             startPointerDrag({
-                              task: item.task,
+                              subject: { kind: 'task', task: item.task },
                               origin: 'block',
                               startX: e.clientX,
                               startY: e.clientY,
@@ -1349,7 +1452,7 @@ export function PcTimePanel({
     {drag && (
       <div className={s.dragPill} style={{ left: drag.x, top: drag.y }} aria-hidden="true">
         {drag.title}
-        {drag.hover?.kind === 'grid' && !drag.hover.blocked && !(drag.isFlow && drag.originDay !== drag.hover.day)
+        {drag.hover?.kind === 'grid' && !drag.hover.blocked && !(drag.dayLocked && drag.originDay !== drag.hover.day)
           ? ` · ${formatTimeMinutes(drag.hover.startMin)}` : ''}
       </div>
     )}

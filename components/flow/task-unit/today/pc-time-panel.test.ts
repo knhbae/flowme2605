@@ -174,7 +174,30 @@ test('PcTimePanel folded handle, month view, duration chips popover ("지금: �
     ...baseProps,
     initialRepeatTipKey: 'rep|r1|2026-11-25',
   }));
-  assert.ok(repTip.includes('↻ 반복은 날짜별 목록에서 옮겨요'));
+  assert.ok(repTip.includes('↻ 끌면 이번 회차 시간만 바뀌어요'));
+});
+
+test('an open repeat without a time shows in the all-day strip as a draggable ↻ chip; a timed one stays a block', () => {
+  const repeats = [mkRepeat('r1', '운동', '19:00'), { ...mkRepeat('r2', '물 마시기', '07:00'), time: null }];
+  const store = makeStore([], repeats);
+  const html = renderToStaticMarkup(React.createElement(PcTimePanel, {
+    store, tasks: [], repeats, occurrences: [], paused: new Set<string>(), today: TODAY,
+    monthCalendar: React.createElement('div', null), nowMinutes: 10 * 60,
+  }));
+  const allDay = html.slice(html.indexOf('data-v4-allday="2026-11-25"'), html.indexOf('data-v4-time-grid'));
+  assert.ok(allDay.includes('data-v4-allday-chip="rep|r2|2026-11-25"'));
+  assert.ok(allDay.includes('data-v4-allday-repeat=""'));
+  assert.ok(allDay.includes('물 마시기 ↻'));
+  assert.ok(!allDay.includes('운동'), 'timed repeat is not an all-day chip');
+  assert.ok(html.includes('data-v4-repeat-block="rep|r1|2026-11-25"'));
+});
+
+test('repeat drags commit through buildRepeatTimeGridDrop (this occurrence only), never through the task drop path', () => {
+  const src = fs.readFileSync(path.join(__dirname, 'PcTimePanel.tsx'), 'utf8');
+  assert.ok(src.includes('buildRepeatTimeGridDrop(repeat, day, occ, drop, baseSeq)'));
+  assert.ok(src.includes('commitRepeatDrop(subject.repeat.id, subject.day, baseSeq, drop)'));
+  assert.ok(src.includes("[data-tu-repeat][data-tu-occ-day]"), 'list repeat rows are drag sources');
+  assert.ok(src.includes("repRow.dataset.tuOccStatus !== 'open'"), 'done/skipped repeat rows do not drag');
 });
 
 test('T toggles panel when idle, but never while composing (IME) or typing in a line', () => {

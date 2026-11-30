@@ -236,6 +236,10 @@
   touch-action: none;
   user-select: none;
 }
+.adChipDragging {
+  opacity: 0.4;
+}
+
 .adChipDone {
   opacity: .55;
   text-decoration: line-through;

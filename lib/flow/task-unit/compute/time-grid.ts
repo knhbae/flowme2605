@@ -25,7 +25,8 @@ export const RECENT_DURATIONS_STORAGE_KEY = 'flowme:v4:recent-durations:v1';
 export const RECENT_DURATIONS_LIMIT = 20;
 export const PC_PANEL_STORAGE_KEY = 'flowme:v4:pc-time-panel:v1';
 export const DEFAULT_PC_PANEL_PREF: PcPanelPref = { view: '3day', folded: false };
-export const REPEAT_DRAG_TIP = '↻ 반복은 날짜별 목록에서 옮겨요';
+export const REPEAT_DRAG_TIP = '↻ 끌면 이번 회차 시간만 바뀌어요';
+export const REPEAT_CROSS_DAY_TIP = '↻ 반복은 다른 날로 끌 수 없어요 · 날짜별 목록에서 옮겨요';
 export const FLOW_DRAG_TIP = 'Flow 단계는 날짜별 목록에서 옮겨요';
 
 /** True when a task originated from an imported Flow step (carries origin.import_id). */
