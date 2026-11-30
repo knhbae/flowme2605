@@ -2,7 +2,7 @@
 // 폴더 탭 여정판 1단계 (FOLDER-DIRECTION-v2.3.md Task 2): preview folder list screen.
 // 3-line journey cards with NO buttons on cards; 📌 pinned, recently ended 7d rows, collapsed ended toggle.
 // Loaded lazily inside the v4-parts chunk (preview accounts only).
-import { useMemo, useSyncExternalStore } from 'react';
+import { useMemo, useRef, useSyncExternalStore } from 'react';
 import { draftBox } from '../../../../lib/flow/task-unit/authoring/drafts';
 import { CATALOG_COUNT, countMyFlows, flowEntrySubtitle } from '../../../../lib/flow/task-unit/compute/flow-hub';
 import { folderJourneyList, type FolderJourneyCard } from '../../../../lib/flow/task-unit/compute/folder-journey';
@@ -10,6 +10,7 @@ import type { FlowImport, OwnedFlow } from '../../../../lib/flow/task-unit/flow/
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuFolder, TuTask } from '../../../../lib/flow/task-unit/model/types';
 import { SecondLineView, StatusTagView, useStoreTick } from './FolderJourneyParts';
+import { FolderDropSheet, useFolderDrag } from './FolderDrag';
 import s from './FolderJourney.module.css';
 
 function safeStorage(): Storage | null {
@@ -79,6 +80,10 @@ export function FolderJourneyList({
   const repeats = useSyncExternalStore(store.subscribe, store.getRepeats, store.getRepeats);
   const occurrences = useSyncExternalStore(store.subscribe, store.getOccurrences, store.getOccurrences);
   const storeTick = useStoreTick(store);
+  // 옮기기 v2 ③: a card dragged onto another card offers '안으로 넣기' (not yet) and '합치기'.
+  const listRef = useRef<HTMLDivElement>(null);
+  const [folderDrop, closeDrop] = useFolderDrag(listRef, store);
+  const published = useMemo(() => new Set((ownedFlows ?? []).filter(f => f.published && !f.archived).map(f => f.folderId)), [ownedFlows]);
 
   const computedMyFlowCount = useMemo(() => {
     if (typeof myFlowCount === 'number') return myFlowCount;
@@ -152,7 +157,7 @@ export function FolderJourneyList({
   }
 
   return (
-    <div className={s.listWrap} data-journey-list="">
+    <div ref={listRef} className={s.listWrap} data-journey-list="">
       <FlowEntryCard
         exampleCount={exampleCount}
         myFlowCount={computedMyFlowCount}
@@ -203,6 +208,7 @@ export function FolderJourneyList({
           ))}
         </>
       )}
+      {folderDrop && <FolderDropSheet store={store} drop={folderDrop} published={published} close={closeDrop} />}
     </div>
   );
 }
