@@ -1,4 +1,4 @@
-import { endOfMonth, periodEnd } from './dates';
+import { addDays, endOfMonth, periodEnd } from './dates';
 import type { TuUnit } from '../model/types';
 // today-v4 preview on wide screens (V10-8 ~ V10-11, Gemini 2차): tablet and PC behave the same. A left rail (PC: a side
 // bar with folders), the list, and a right column that is the calendar until a task's 자세히 is chosen; [달력 | 자세히]
@@ -41,6 +41,14 @@ export function folderHomeDay(tasks: readonly { do_date: string | null; status: 
  */
 export function opensTempDay(date: string, today: string, hasContent: boolean): boolean {
   return date >= today && !hasContent;
+}
+/**
+ * Showing a day in the today list (calendar pick, PC time grid '원래 줄로 가기'): an empty day from today on gets a
+ * temporary write line; a day 8+ days ahead sits in a folded month bucket, which opens so its lines render
+ * (Codex 11/30 FIX: a 12/14 block from 11/30 left the December bucket folded and the line was never found).
+ */
+export function showDayPlan(date: string, today: string, hasContent: boolean): { write: boolean; openBucket: string | null } {
+  return { write: opensTempDay(date, today, hasContent), openBucket: date >= addDays(today, 8) ? date.slice(0, 7) + '-01' : null };
 }
 
 export type Box = { top: number; bottom: number; left: number; right: number };

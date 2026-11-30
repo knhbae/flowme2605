@@ -27,7 +27,7 @@ import ogcss from './Ongoing.module.css';
 import { revealLine } from './reveal';
 import { useUndoWatch } from './undo-watch';
 import { anchorScroll, heldRoom, markJump, scrollToDay, takeJump } from './scroll-anchor';
-import { opensTempDay } from '../../../../lib/flow/task-unit/compute/wide-layout';
+import { showDayPlan } from '../../../../lib/flow/task-unit/compute/wide-layout';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import { StartLine, WriteAnywhere, WriteGuide, waTop } from './write-anywhere';
 import { PhoneCalendarSheet, type PhoneCalendarMode } from './PhoneCalendarSheet';
@@ -567,14 +567,14 @@ export function V4Days({
     const key = blockKey('day', temp.date);
     const frame = requestAnimationFrame(() => {
       tempSeen.current = temp.n;
-      const inBucket = temp.date >= addDays(today, 8);
-      if (opensTempDay(temp.date, today, contentRef.current(temp.date))) {
+      const plan = showDayPlan(temp.date, today, contentRef.current(temp.date));
+      if (plan.write) {
         writeRef.current(key, null, () => {
-          if (inBucket) setBucketOpen(monthOf(temp.date), true);
+          if (plan.openBucket) setBucketOpen(plan.openBucket, true);
           setTempKey(key);
         });
-      } else if (inBucket) {
-        setBucketOpen(monthOf(temp.date), true);
+      } else if (plan.openBucket) {
+        setBucketOpen(plan.openBucket, true);
       }
     });
     return () => cancelAnimationFrame(frame);

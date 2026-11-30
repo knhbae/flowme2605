@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { folderHomeDay, folderPeriodInMonth, opensPastView, opensTempDay, placePopover, previewLayout, sideShown, sideView } from './wide-layout';
+import { folderHomeDay, folderPeriodInMonth, opensPastView, opensTempDay, placePopover, previewLayout, showDayPlan, sideShown, sideView } from './wide-layout';
 
 test('layouts: phone below 700, tablet up to 1279 (a sideways tablet stays at two columns), PC from 1280', () => {
   assert.equal(previewLayout(390), 'phone');
@@ -97,4 +97,18 @@ test('V12-D5: a folder month with only a week (or month, year) task is not "할 
   assert.equal(folderPeriodInMonth([t('year', '2026-01-01')], 'f', '2026-07-01'), true);
   assert.equal(folderPeriodInMonth([t('day', '2026-11-16'), t('none', null)], 'f', '2026-11-01'), false, 'day tasks are the dots');
   assert.equal(folderPeriodInMonth([t('week', '2026-11-16', { folder_id: 'g' }), t('week', '2026-11-16', { deleted_at: 'x' }), t('week', '2026-11-16', { parent_id: 'p' })], 'f', '2026-11-01'), false);
+});
+
+test('showing a day: a future-month day opens its folded bucket (PC time grid 원래 줄로 가기, Codex 11/30 FIX)', async () => {
+  // 12/14 seen from 11/30: in the December bucket, with a task there → open the bucket, no temporary write line.
+  assert.deepEqual(showDayPlan('2026-12-14', '2026-11-30', true), { write: false, openBucket: '2026-12-01' });
+  // An empty future-month day also opens its bucket and gets the temporary write line.
+  assert.deepEqual(showDayPlan('2026-12-14', '2026-11-30', false), { write: true, openBucket: '2026-12-01' });
+  // Within the next 7 days the day row is already in the list.
+  assert.deepEqual(showDayPlan('2026-12-03', '2026-11-30', true), { write: false, openBucket: null });
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const root = path.join(__dirname, '../../../../components/flow/task-unit/today');
+  assert.ok(fs.readFileSync(path.join(root, 'TuToday.tsx'), 'utf8').includes('onShowDay={date=>{if(date<today)pickDay(date);else showDay(date);}}'), '원래 줄로 가기 goes through showDay (temp → V4Days)');
+  assert.ok(fs.readFileSync(path.join(root, 'V4Days.tsx'), 'utf8').includes('const plan = showDayPlan(temp.date, today, contentRef.current(temp.date));'), 'V4Days opens the bucket from the same plan');
 });

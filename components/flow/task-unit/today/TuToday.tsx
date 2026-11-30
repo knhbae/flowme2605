@@ -623,7 +623,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
         <button type="button" className={v4.sideOdClose} onClick={()=>setPanel(null)}>닫기 ✕</button>
         <OverduePanel store={store} today={today} model={overdue}/></div>:sideNow==='calendar' && tab==='today'?
         <PcTimePanel store={store} tasks={tasks} repeats={repeats} occurrences={occurrences} paused={paused} today={today}
-          hasDetail={!!activeDetail} onOpenDetail={openSideDetail} onOpenTaskDetail={actions.openDetail} onShowDay={date=>{if(date<today)pickDay(date);else jump(date);}}
+          hasDetail={!!activeDetail} onOpenDetail={openSideDetail} onOpenTaskDetail={actions.openDetail} onShowDay={date=>{if(date<today)pickDay(date);else showDay(date);}}
           modalOpen={actions.modal || settings || !!sheet || topMenu || !!folderMove}
           monthCalendar={<div className={v4.sidecal}><MonthCalendar day={calDay??viewDay} {...{today,occurrences}} repeats={allRepeats} hiddenFolders={paused}
             tasks={tasks} select={setCalDay} pick={pickDay} write={pickDay} small={!desktop} v4Dots/>

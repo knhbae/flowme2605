@@ -576,7 +576,8 @@ export function PcTimePanel({
         revealLine(field);
         return;
       }
-      if (++tries < 20) requestAnimationFrame(find);
+      // A folded month bucket opens a frame later (V4Days' temp effect) and renders its lines after that.
+      if (++tries < 60) requestAnimationFrame(find);
       else snack({ text: '목록에서 이 줄을 찾지 못했어요' });
     };
     requestAnimationFrame(find);
