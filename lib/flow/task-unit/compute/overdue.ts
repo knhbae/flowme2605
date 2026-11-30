@@ -3,6 +3,7 @@ import { periodStart } from './workspace';
 import type { TuTask, TuUnit, TuWhen } from '../model/types';
 import type { TuOp } from '../model/ops';
 import { newOpId } from '../model/ids';
+import { isOpenOngoing } from '../model/ongoing';
 
 export const OVERDUE_LIMITS={suggestUndatedAfterDays:7,suggestUndatedAfterMoves:3,foldAfterDays:14} as const;
 export type OverdueItem={id:string;title:string;kind:'task'|'repeat';date:string|null;unit:TuUnit;deadlineLate:boolean;
@@ -19,7 +20,8 @@ export function overdueItem(row:Pick<TuTask,'id'|'title'|'do_date'|'do_unit'|'du
 }
 export function overdueList(rows:readonly TuTask[],today:string,missed:readonly OverdueItem[]=[]) {
   const all:OverdueItem[]=[...missed];
-  for(const row of rows)if(!row.parent_id && !row.deleted_at && row.status==='open'){
+  // '하는 중' 1단계: an open 하는 중 has no date to be late on and its deadline is shown on its own row, not here.
+  for(const row of rows)if(!row.parent_id && !row.deleted_at && row.status==='open' && !isOpenOngoing(row)){
     const item=overdueItem(row,today);if(item)all.push(item);
   }
   all.sort((a,b)=>Number(b.deadlineLate)-Number(a.deadlineLate)||a.age-b.age||a.id.localeCompare(b.id));

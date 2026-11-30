@@ -7,6 +7,7 @@ import { type TuRepeat } from '../model/stage3';
 import { activeHeldOps } from '../model/store-port';
 import { gateRecordOpForSend, legacyRecordNote, PROGRESS_NOTES_WRITE } from '../model/record-extra';
 import { gateCommandOpsForSend, REPEAT_EXTRAS_WRITE } from '../model/task-extra';
+import { gateOngoingOpForSend, ONGOING_WRITE } from '../model/ongoing';
 import { isTuOp } from '../model/wire';
 import { rowKey, type Held, type Queued, type Snapshot } from './idb';
 
@@ -172,14 +173,16 @@ export function holdRejected(s:Snapshot, q:Queued, reason:string, now:number, or
   if(organize && q.ops.some(op=>op.kind.startsWith('note.') || legacyRecordNote(op)!==undefined))organizeHeldNotes(s);
   s.outbox.delete(q.key);
 }
-function gateOpsForSend(ops: readonly TuOp[], writeExtras: boolean, writeNotes: boolean): TuOp[] {
+function gateOpsForSend(ops: readonly TuOp[], writeExtras: boolean, writeNotes: boolean, writeOngoing = ONGOING_WRITE): TuOp[] {
   const gated = writeExtras ? ops : gateCommandOpsForSend(ops, false);
-  return gated.filter(op => gateRecordOpForSend(op, writeNotes));
+  return gated.filter(op => gateRecordOpForSend(op, writeNotes) && gateOngoingOpForSend(op, writeOngoing));
 }
+/** '하는 중' 1단계: with the switch off a command holding task.ongoing waits in the outbox, whole (never dropped). */
+const waitsForOngoing = (ops: readonly TuOp[], writeOngoing: boolean) => !writeOngoing && ops.some(op => op.kind === 'task.ongoing');
 /** An incomplete server receipt may only be retried with its identical batch. */
-export function canReplayBatch(batch:TuBatch, writeExtras=REPEAT_EXTRAS_WRITE, writeNotes=PROGRESS_NOTES_WRITE) {
+export function canReplayBatch(batch:TuBatch, writeExtras=REPEAT_EXTRAS_WRITE, writeNotes=PROGRESS_NOTES_WRITE, writeOngoing=ONGOING_WRITE) {
   return batch.commands.every(({ops}) => {
-    const gated = gateOpsForSend(ops, writeExtras, writeNotes);
+    const gated = gateOpsForSend(ops, writeExtras, writeNotes, writeOngoing);
     return gated.length === ops.length && gated.every((op,i) => op === ops[i]);
   });
 }
@@ -205,6 +208,7 @@ export function nextBatch(
   now = Date.now(),
   writeExtras = REPEAT_EXTRAS_WRITE,
   writeNotes = PROGRESS_NOTES_WRITE,
+  writeOngoing = ONGOING_WRITE,
 ): TuBatch | null {
   if (s.meta.batch?.commands.some(c => c.ops.some(op => legacyRecordNote(op) !== undefined))) {
     for (const [key, q] of s.outbox) if (q.batchId === s.meta.batch.batchId)
@@ -216,7 +220,7 @@ export function nextBatch(
     let droppedAny = false;
     const nextCommands: TuCommand[] = [];
     for (const cmd of s.meta.batch.commands) {
-      const gated = gateOpsForSend(cmd.ops, writeExtras, writeNotes);
+      const gated = gateOpsForSend(cmd.ops, writeExtras, writeNotes, writeOngoing);
       if (gated.length !== cmd.ops.length) { droppedAny = true; changed = true; }
       else if (gated.some((op, i) => op !== cmd.ops[i])) changed = true;
       if (gated.length) nextCommands.push({ cmdId: cmd.cmdId, ops: gated });
@@ -225,11 +229,11 @@ export function nextBatch(
       if (droppedAny || !nextCommands.length) {
         for (const [key, q] of s.outbox) {
           if (q.batchId !== s.meta.batch.batchId) continue;
-          if (!writeNotes && q.ops.some(op => op.kind.startsWith('note.'))) {
+          if ((!writeNotes && q.ops.some(op => op.kind.startsWith('note.'))) || waitsForOngoing(q.ops, writeOngoing)) {
             s.outbox.set(key, { ...q, batchId: undefined });
             continue;
           }
-          const gated = gateOpsForSend(q.ops, writeExtras, writeNotes);
+          const gated = gateOpsForSend(q.ops, writeExtras, writeNotes, writeOngoing);
           if (!gated.length) s.outbox.delete(key);
           else s.outbox.set(key, { ...q, ops: gated, batchId: undefined });
         }
@@ -269,6 +273,7 @@ export function nextBatch(
     }
     // Leave the whole wire command intact until notes can be sent again.
     if (!writeNotes && q.ops.some(op => op.kind.startsWith('note.'))) continue;
+    if (waitsForOngoing(q.ops, writeOngoing)) continue;
     let current = q;
     const unresolved = current.ops.filter(op => op.kind === 'repeat.split' && op.base === 0);
     if (unresolved.length) {
@@ -276,7 +281,7 @@ export function nextBatch(
       holdRejected(s, current, 'missing', now);
       continue;
     }
-    const gated = gateOpsForSend(current.ops, writeExtras, writeNotes);
+    const gated = gateOpsForSend(current.ops, writeExtras, writeNotes, writeOngoing);
     if (!gated.length) {
       s.outbox.delete(current.key);
       continue;
@@ -355,5 +360,6 @@ export function freshOps(ops:readonly TuOp[], now:number): TuOp[] {
   const ids = new Map(ops.map(op=>[op.opId,newOpId()]));
   return ops.map(op=>({...op,opId:ids.get(op.opId)!,at:now,
     ...((op.kind==='task.move'||op.kind==='record.put'||op.kind==='conflict.reopen'||op.kind==='stage3.undo'||op.kind==='note.undo') && op.undoOf && ids.has(op.undoOf) ? {undoOf:ids.get(op.undoOf)!} : {}),
+    ...(op.kind==='task.ongoing' && op.action==='undo' && ids.has(op.undoOf) ? {undoOf:ids.get(op.undoOf)!} : {}),
     ...((op.kind==='note.put' || op.kind==='note.delete') && op.expected && ids.has(op.expected) ? {expected:ids.get(op.expected)!} : {})}));
 }

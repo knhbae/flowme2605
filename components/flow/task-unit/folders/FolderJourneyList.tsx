@@ -107,8 +107,9 @@ export function FolderJourneyList({
   }, [imports]);
 
   const journey = useMemo(
-    () => folderJourneyList({ folders, tasks, repeats, occurrences, dayRecords, importAnchors, importedFolderIds, today }),
-    [folders, tasks, repeats, occurrences, dayRecords, importAnchors, importedFolderIds, today],
+    () => folderJourneyList({ folders, tasks, repeats, occurrences, dayRecords, notes: store.getRecordNotes(), importAnchors, importedFolderIds, today }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [folders, tasks, repeats, occurrences, dayRecords, importAnchors, importedFolderIds, today, storeTick],
   );
 
   const active = useMemo(() => {

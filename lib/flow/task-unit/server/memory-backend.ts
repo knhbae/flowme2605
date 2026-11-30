@@ -12,6 +12,7 @@ import type { TuApplyResult, TuLookupResult, TuOpenResult, TuOpenValue, TuPullRe
 import type { TuServerOp } from './validate-batch';
 import { newOccurrenceRecordVersion, withDayRecordVersion, withOccurrenceRecordVersion, withRecordVersion } from '../model/version';
 import { sameValue } from '../model/goal';
+import type { TuOngoingEffect } from '../model/ongoing';
 
 type Receipt = {
   flowOutcome?:FlowOutcome; manualBefore?:boolean;
@@ -20,6 +21,7 @@ type Receipt = {
   effect?: TuMoveEffect;
   progressEffect?:ProgressEffect;device?:string;undone?:boolean;
   resolutionEffect?:ResolutionEffect;s3Effect?:S3Effect;
+  ongoingEffect?:TuOngoingEffect;
 };
 type Account = {
   erasedImportRows?:Record<string,unknown>[];flowHeads?:FlowHead[];flowVersions?:Version[];flowImports?:ImportRow[];flowReceipts?:Map<string,{hash:string;outcome:FlowOutcome}>;
@@ -27,6 +29,8 @@ type Account = {
   floor:number;s3:Map<string,S3Row>;
   seq: number; tasks: Map<string, TuTask>; folders: Map<string, TuFolder>;
   records: Map<string, TuDayRecord>; conflicts: Map<string, TuConflict>; ops: Map<string, Receipt>;
+  /** '하는 중' 1단계: false when the account may not write task.ongoing (SQL: settings.ui_preview is not today-v4). */
+  ongoingAllowed?: boolean;
 };
 type MemoryMode={state:'moved'|'returned';epoch:number};
 const recordKey = (id: string, day: string) => JSON.stringify([id, day]);
@@ -98,6 +102,8 @@ function operation(a: Account, op: TuServerOp, batch: TuBatch<TuServerOp>, now: 
         const r=a.ops.get(id);
         return r?.progressEffect && r.device ? {id:r.entity,device:r.device,effect:r.progressEffect,undone:r.undone,seq:r.seq,result:r.answer.result}:undefined;
       },
+      getOngoing:id=>{const r=a.ops.get(id);return r?.ongoingEffect?{id:r.entity,device:r.device,result:r.answer.result,effect:r.ongoingEffect,undone:r.undone}:undefined;},
+      ongoingAllowed:a.ongoingAllowed!==false,
       getMove: id => {
         const r = a.ops.get(id);
         return r?.effect ? { id: r.entity, result: r.answer.result, effect: r.effect,device:r.device } : undefined;
@@ -147,14 +153,14 @@ function operation(a: Account, op: TuServerOp, batch: TuBatch<TuServerOp>, now: 
     const original = a.ops.get(decision.undoneOpId)!;
     a.ops.set(decision.undoneOpId, { ...original, effect: {...original.effect!, undone_by: op.opId} });
   }
-  const undone=decision.undoneProgress??decision.undoneResolution??decision.undoneS3;
+  const undone=decision.undoneProgress??decision.undoneResolution??decision.undoneS3??decision.undoneOngoing;
   if(undone){
     const prior=a.ops.get(undone)!;
     a.ops.set(undone,{...prior,undone:true,undoneBy:op.opId});
   }
   a.updatedAt=new Date(now).toISOString();
   a.ops.set(op.opId, {payload,batchId:batch.batchId,cmdId,epoch:batch.epoch,serverAt:a.updatedAt,seq:a.seq,answer,entity:op.id,effect:decision.effect,manualBefore,
-    s3Effect:decision.s3Effect,progressEffect:decision.progressEffect,resolutionEffect:decision.resolutionEffect,device:batch.deviceId});
+    s3Effect:decision.s3Effect,progressEffect:decision.progressEffect,resolutionEffect:decision.resolutionEffect,ongoingEffect:decision.ongoingEffect,device:batch.deviceId});
   return answer;
 }
 
@@ -164,6 +170,8 @@ export class TuMemoryBackend {
 
   private readonly erasedFixtureAccounts=new Set<string>();
   accountErased(owner:string){return this.erasedFixtureAccounts.has(owner);}
+  /** '하는 중' 1단계: synthetic accounts may write task.ongoing unless a test turns it off (SQL reads settings.ui_preview). */
+  setOngoingAllowed(owner:string,allowed:boolean){const a=this.accounts.get(owner);if(a)a.ongoingAllowed=allowed;}
   erasedImportRows(owner:string){return this.accounts.get(owner)?.erasedImportRows??[];}
   eraseFixtureAccount(owner:string,stamp:string){
     const ids=new Set(this.accounts.get(owner)?.flowHeads?.map(h=>h.id));
@@ -255,7 +263,7 @@ export class TuMemoryBackend {
         const payload=JSON.parse(r.payload);
         const resolution=r.resolutionEffect;
         const noteBefore=r.s3Effect?.entries.find(e=>e.kind==='recordNote')?.before as import('../model/stage3').RecordNote|undefined;
-        const effect=noteBefore?{before:noteBefore.fields,priorVersion:noteBefore.version}:r.s3Effect?{stage3:r.s3Effect.entries,v3:true}:resolution?{before:resolution.before,s:resolution.seq,copyId:resolution.copyId??null}
+        const effect=r.ongoingEffect?{...r.ongoingEffect}:noteBefore?{before:noteBefore.fields,priorVersion:noteBefore.version}:r.s3Effect?{stage3:r.s3Effect.entries,v3:true}:resolution?{before:resolution.before,s:resolution.seq,copyId:resolution.copyId??null}
           :r.progressEffect??r.effect??(r.answer.conflictId?{conflictId:r.answer.conflictId}:null);
         return {op_id:r.answer.opId,cmd_id:r.cmdId,batch_id:r.batchId,epoch:r.epoch,seq:r.seq,device_id:r.device,kind:payload.kind,entity_id:r.entity,payload,
           result:r.answer.result,effect:r.flowOutcome??(r.manualBefore!==undefined?{...effect,manualBefore:r.manualBefore}:r.answer.reason?{reason:r.answer.reason}:r.undoneBy?{...effect,undone_by:r.undoneBy}:effect??null),

@@ -105,8 +105,9 @@ export function FolderJourneyDetail({
     return buildFolderCard(folder, folderTasks, folderRepeats, folderOccs, dayRecords, today, {
       importAnchors,
       importedFolderIds,
+      notes: store.getRecordNotes(),
     });
-  }, [folder, folderTasks, folderRepeats, folderOccs, dayRecords, today, run]);
+  }, [folder, folderTasks, folderRepeats, folderOccs, dayRecords, today, run, store]);
 
   const { items: nextItems, remainingCount } = useMemo(
     () => folderNextItems(folder.id, tasks, repeats, occurrences, today, 3),

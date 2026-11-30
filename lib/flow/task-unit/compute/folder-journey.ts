@@ -6,6 +6,8 @@ import { isLate, todayPeriodLabel, type PeriodUnit } from './workspace';
 import { compareOrder } from '../model/sort-key';
 import type { TuDayRecord, TuFolder, TuJson, TuOccurrence, TuRepeat, TuTask, TuUnit } from '../model/types';
 import { intervalSchedule, nextOccurrence, repeatUnit } from '../repeat/engine';
+import { readOngoing, recordDays } from '../model/ongoing';
+import type { RecordNote } from '../model/stage3';
 
 const SEOUL_OFFSET_MS = 9 * 3_600_000;
 const WEEKDAYS_KO = '월화수목금토일';
@@ -90,6 +92,8 @@ export type FolderJourneyInput = {
   repeats?: readonly TuRepeat[];
   occurrences?: readonly TuOccurrence[];
   dayRecords?: readonly TuDayRecord[];
+  /** '하는 중' 1단계: progress notes (a note-only day of a 하는 중 task is a rhythm dot). */
+  notes?: readonly RecordNote[];
   importAnchors?: ReadonlyMap<string, string | null>;
   importedFolderIds?: ReadonlySet<string>;
   today?: string | Date | number;
@@ -205,7 +209,9 @@ export function buildFolderCard(
   folderOccurrences: readonly TuOccurrence[],
   folderDayRecords: readonly TuDayRecord[],
   today: string,
-  options: { importAnchors?: ReadonlyMap<string, string | null>; importedFolderIds?: ReadonlySet<string> } = {},
+  options: { importAnchors?: ReadonlyMap<string, string | null>; importedFolderIds?: ReadonlySet<string>;
+    /** '하는 중' 1단계: progress notes, so a day with only a note counts as a record day. */
+    notes?: readonly RecordNote[] } = {},
 ): FolderJourneyCard {
   const liveTasks = folderTasks.filter(t => !t.deleted_at && !t.parent_id);
   const openTasks = liveTasks.filter(t => t.status === 'open');
@@ -259,6 +265,12 @@ export function buildFolderCard(
   const windowDays = recent7Window(today);
   const windowStart = windowDays[0];
 
+  // '하는 중' 1단계 (총괄 11/27): a day a 하는 중 task got a record is a dot in the 7-day rhythm too.
+  const ongoingDays = new Set<string>();
+  for (const t of liveTasks) if (readOngoing(t.ext))
+    for (const day of recordDays(t.id, folderDayRecords, options.notes)) if (day >= windowStart && day <= today) ongoingDays.add(day);
+  const ongoingText = ongoingDays.size ? `기록 ${ongoingDays.size}일` : '';
+
   // Done occurrences (only status === 'done'; skipped / open / detached do NOT count)
   const doneOccs = folderOccurrences.filter(o => !o.deleted_at && o.status === 'done' && isTuDate(o.day) && o.day <= today);
   const validDoneTasks = doneTasks.filter(t => isTuDate(t.done_on) && t.done_on <= today);
@@ -280,7 +292,7 @@ export function buildFolderCard(
     // Repeat folder: count done occurrences by day (skipping skipped occurrences)
     const recentOccs = doneOccs.filter(o => o.day >= windowStart && o.day <= today);
     if (recentOccs.length > 0) {
-      const doneDays = new Set(recentOccs.map(o => o.day));
+      const doneDays = new Set([...recentOccs.map(o => o.day), ...ongoingDays]);
       const dots: RhythmDot[] = windowDays.map(date => ({ date, done: doneDays.has(date), isToday: date === today }));
       const repeatIds = new Set(recentOccs.map(o => o.repeat_id));
       let repeatTitle: string | null = null;
@@ -288,8 +300,11 @@ export function buildFolderCard(
         const onlyId = [...repeatIds][0];
         repeatTitle = repeatById.get(onlyId)?.title ?? recentOccs[0].title_snapshot ?? null;
       }
-      const text = repeatTitle ? `최근 7일 ${repeatTitle} ${recentOccs.length}회` : `최근 7일 ${recentOccs.length}회`;
+      const text = (repeatTitle ? `최근 7일 ${repeatTitle} ${recentOccs.length}회` : `최근 7일 ${recentOccs.length}회`) + (ongoingText ? ' · ' + ongoingText : '');
       secondLine = { kind: 'rhythm', dots, count: recentOccs.length, text };
+    } else if (ongoingDays.size) {
+      const dots: RhythmDot[] = windowDays.map(date => ({ date, done: ongoingDays.has(date), isToday: date === today }));
+      secondLine = { kind: 'rhythm', dots, count: 0, text: '최근 7일 ' + ongoingText };
     } else {
       let lastDay: string | null = null;
       for (const o of doneOccs) if (!lastDay || o.day > lastDay) lastDay = o.day;
@@ -299,10 +314,11 @@ export function buildFolderCard(
   } else {
     // Regular folder (no end date, no active repeat)
     const recentDone = validDoneTasks.filter(t => t.done_on! >= windowStart && t.done_on! <= today);
-    if (recentDone.length > 0) {
-      const doneDays = new Set(recentDone.map(t => t.done_on!));
+    if (recentDone.length > 0 || ongoingDays.size > 0) {
+      const doneDays = new Set([...recentDone.map(t => t.done_on!), ...ongoingDays]);
       const dots: RhythmDot[] = windowDays.map(date => ({ date, done: doneDays.has(date), isToday: date === today }));
-      secondLine = { kind: 'rhythm', dots, count: recentDone.length, text: `최근 7일 ${recentDone.length}개` };
+      const text = [recentDone.length ? `${recentDone.length}개` : '', ongoingText].filter(Boolean).join(' · ');
+      secondLine = { kind: 'rhythm', dots, count: recentDone.length, text: '최근 7일 ' + text };
     } else {
       let lastDay: string | null = null;
       for (const t of validDoneTasks) if (!lastDay || t.done_on! > lastDay) lastDay = t.done_on!;
@@ -472,7 +488,7 @@ export function folderJourneyList(input: FolderJourneyInput): FolderJourneyList 
     occsByFolder.get(folder.id) ?? [],
     recordsByFolder.get(folder.id) ?? [],
     today,
-    { importAnchors: input.importAnchors, importedFolderIds: input.importedFolderIds },
+    { importAnchors: input.importAnchors, importedFolderIds: input.importedFolderIds, notes: input.notes },
   )).sort(compareCards);
 
   return {

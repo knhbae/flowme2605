@@ -45,6 +45,8 @@ export function localOp(s:Snapshot,op:TuOp,now:number,undoContext?:Inverse): TuD
     getOpenConflict:(id,grp)=>Array.from(s.rows.values()).flatMap(r=>r.kind==='conflict'?[r.value as TuConflict]:[]).find(c=>c.entity_id===id && c.grp===grp && !c.resolved_at),
     getResolution:id=>(undoContext?[...s.meta.undo,undoContext]:s.meta.undo).flatMap(e=>e.resolutions??[]).findLast(r=>r.opId===id),
     getProgress:opId=>(undoContext?[...s.meta.undo,undoContext]:s.meta.undo).flatMap(e=>e.progress??[]).findLast(p=>p.opId===opId),
+    getOngoing:opId=>{const e=(undoContext?[...s.meta.undo,undoContext]:s.meta.undo).flatMap(u=>u.ongoing??[]).findLast(r=>r.opId===opId);
+      return e?{id:e.id,device:s.meta.deviceId,result:'applied',effect:e.effect}:undefined;},
     getMove:id=>{
       const move = (undoContext?[...s.meta.undo,undoContext]:s.meta.undo).flatMap(e=>e.moves??(e.move?[e.move]:[])).findLast(m=>m.id===id);
       return move ? {id:op.id,result:'applied',effect:move.effect} : undefined;

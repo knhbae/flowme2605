@@ -108,7 +108,8 @@ export function recoverFolderCommands(s:Snapshot,incoming:readonly TuFolder[],no
     ...(entry.moves?{moves:entry.moves.map(m=>({...m,id:ids.get(m.id)??m.id}))}:{}),
     ...(entry.progress?{progress:entry.progress.map(m=>({...m,opId:ids.get(m.opId)??m.opId}))}:{}),
     ...(entry.resolutions?{resolutions:entry.resolutions.map(m=>({...m,opId:ids.get(m.opId)??m.opId}))}:{}),
-    ...(entry.s3?{s3:entry.s3.map(m=>({...m,opId:ids.get(m.opId)??m.opId}))}:{})});
+    ...(entry.s3?{s3:entry.s3.map(m=>({...m,opId:ids.get(m.opId)??m.opId}))}:{}),
+    ...(entry.ongoing?{ongoing:entry.ongoing.map(m=>({...m,opId:ids.get(m.opId)??m.opId}))}:{})});
   if(removedFolders.size || ids.size){
     s.meta.undo=s.meta.undo.map(correctInverse).filter(e=>e.ops.length);
     for(const [k,q] of s.outbox)if(!q.batchId){

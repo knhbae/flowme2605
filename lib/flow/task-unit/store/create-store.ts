@@ -31,6 +31,8 @@ export interface TuStoreOptions {
   repeatExtrasWrite?:boolean;
   /** Optional test override for PROGRESS_NOTES_WRITE at send time (defaults to PROGRESS_NOTES_WRITE). */
   progressNotesWrite?:boolean;
+  /** Optional test override for ONGOING_WRITE at send time (defaults to ONGOING_WRITE). */
+  ongoingWrite?:boolean;
 }
 export interface TuActiveStore extends TuStore {
   readonly account: {epoch:number;cursor:number;state:Snapshot['meta']['state']};
@@ -314,7 +316,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
   if(options.transport && database.durable){
     sender=new Sender({read:()=>database.read(),write,lead:work=>tabs.lead(work),online,
       now,wait:options.wait ?? (ms=>new Promise(resolve=>setTimeout(resolve,ms))),transport:options.transport,
-      network:state=>{network=state;refreshStatus();},writeExtras:options.repeatExtrasWrite,writeNotes:options.progressNotesWrite});
+      network:state=>{network=state;refreshStatus();},writeExtras:options.repeatExtrasWrite,writeNotes:options.progressNotesWrite,writeOngoing:options.ongoingWrite});
   }
   function endEdit(id:string) {
     stopTimer(id);composing.delete(id);
@@ -515,7 +517,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
         const ops=freshOps(back.ops,now());
         applyLocal(s,ops,now(),false);
         const q=enqueue(s,ops,now(),false);
-        if(onQueued || back.moves||back.move||back.progress||back.resolutions||back.s3)
+        if(onQueued || back.moves||back.move||back.progress||back.resolutions||back.s3||back.ongoing)
           s.outbox.set(q.key,{...q,undoContext:{...back,ops:[]},...(onQueued?{trackReceipt:true}:{})});
         if(!onQueued)s.meta.undo=s.meta.undo.filter((_,i)=>i!==index);
         queuedId=q.cmdId;

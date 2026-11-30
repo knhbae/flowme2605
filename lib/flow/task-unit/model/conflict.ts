@@ -8,15 +8,18 @@ import { decideProgress, type ProgressEffect } from './progress';
 import { TU_MEMO_LIMIT } from './limits';
 import { reopenConflict, type ResolutionEffect } from './resolution';
 import type { TuMoveOp, TuOp, TuOutcome, TuPutOp, TuRejectReason } from './ops';
-import type { TuAskGroup, TuConflict, TuConflictValue, TuDayRecord, TuFolder, TuGroup, TuGroups, TuMark, TuTask, TuWhen } from './types';
+import type { TuAskGroup, TuConflict, TuConflictValue, TuDayRecord, TuFolder, TuGroup, TuGroups, TuJson, TuMark, TuTask, TuWhen } from './types';
 import { dayHasRecord, recordVersion } from './version';
 import { isTuOp } from './wire';
+import { decideOngoing, readOngoing, withoutOngoing, type TuOngoing, type TuOngoingEffect } from './ongoing';
 
 export type TuMoveEffect = {
   prev: TuWhen & Pick<TuTask, 'sort_key' | 'first_date'>;
   postponed: boolean;
   record_prev: TuDayRecord | null;
   undone_by?: string;
+  /** '하는 중' 1단계: a move to a date ends 하는 중; its undo puts this state back (SQL: effect.ongoingBefore). */
+  ongoing?: TuOngoing;
 };
 export type TuPriorMove = { id: string; result: TuOutcome; effect: TuMoveEffect; device?:string };
 export type TuDecisionContext = Stage3Context & {
@@ -39,6 +42,10 @@ export type TuDecisionContext = Stage3Context & {
   /** Every day row of a task, deleted ones included (기록 종류 v3, r6: an undo reads their versions). */
   getRecords?: (id: string) => TuDayRecord[];
   getMove?: (opId: string) => TuPriorMove | undefined;
+  /** '하는 중' 1단계: a task.ongoing receipt (its undo reads it). */
+  getOngoing?: (opId: string) => {id:string;device?:string;result:TuOutcome;effect:TuOngoingEffect;undone?:boolean}|undefined;
+  /** Server only: false when the account may not write 하는 중 (not a today-v4 preview account). */
+  ongoingAllowed?: boolean;
   taskCount?: number;
   folderCount?: number;
   conflictId?: () => string;
@@ -53,6 +60,7 @@ export type TuDecision = {
   effect?: TuMoveEffect; undoneOpId?: string;
   progressEffect?:ProgressEffect; undoneProgress?:string;
   resolutionEffect?:ResolutionEffect; undoneResolution?:string;
+  ongoingEffect?:TuOngoingEffect; undoneOngoing?:string;
 };
 const uuid = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const taskId = new RegExp('^task-' + uuid + '$');
@@ -133,12 +141,14 @@ export function decide(row: TuTask | undefined | null, op: TuOp, deviceId: strin
   if (!isTuOp(op)) return rejected('shape');
   if(op.kind==='task.put')op={...op,row:{...op.row,do_time:normalizeTuTime(op.row.do_time ?? null)}};
   else if(op.kind==='task.move')op={...op,to:{...op.to,do_time:normalizeTuTime(op.to.do_time)}};
+  else if(op.kind==='task.ongoing' && op.action==='return')op={...op,to:{...op.to,do_time:normalizeTuTime(op.to.do_time)}};
   const seq = ctx.seq ?? (row?.seq ?? 0) + 1;
   const mark = { s: seq, t: Math.min(op.at, nowMs), d: deviceId };
   const stamp = new Date(nowMs).toISOString();
   const update = {seq, updated_at: stamp};
   if(isStage3(op))return stage3Decision(op,mark,stamp,ctx);
   if(op.kind==='conflict.reopen')return reopenConflict(op,mark,stamp,ctx);
+  if(op.kind==='task.ongoing')return decideOngoing(row,op,mark,stamp,ctx);
   if (op.kind === 'task.put') {
     if (!taskId.test(op.id)) return rejected('id');
     if (row || ctx.getTask?.(op.id)) return rejected('exists');
@@ -178,6 +188,8 @@ export function decide(row: TuTask | undefined | null, op: TuOp, deviceId: strin
         copy=copied.row;
       }
     }
+    // '하는 중' 1단계: a date chosen here ends 하는 중, as a move does.
+    if(openConflict.grp==='when' && resolved.do_unit!=='none' && readOngoing(resolved.ext))resolved={...resolved,ext:withoutOngoing(resolved.ext)};
     const remaining=op.choose==='both' && op.otherDevice ? openConflict.other.filter(o=>o.d!==op.otherDevice) : [];
     const conflict=remaining.length?{...openConflict,other:remaining,kept:groupValue(resolved,openConflict.grp),...update}:
       {...openConflict,...update,resolved_at:stamp,resolution:op.choose,resolved_by:deviceId};
@@ -261,6 +273,12 @@ export function decide(row: TuTask | undefined | null, op: TuOp, deviceId: strin
     const writeOrder = !sameBucket || (!keepOrder && nextPrev.sort_key !== current.sort_key);
     const decision = write('when', {...nextPrev, postpone_count: Math.max(0,current.postpone_count - Number(effect.postponed))}, writeOrder);
     decision.undoneOpId = op.undoOf;
+    // '하는 중' 1단계: the move had ended 하는 중; back on no date, it is 하는 중 again (unless it already is).
+    if (effect.ongoing && decision.row && decision.row.do_unit === 'none' && !readOngoing(decision.row.ext))
+      decision.row = {...decision.row, ext: {...decision.row.ext, ongoing: effect.ongoing as unknown as TuJson}};
+    // An undo that puts it back on a date ends 하는 중 too (SQL: the same rule in tu_operation_internal_v1).
+    else if (decision.row && decision.row.do_unit !== 'none' && readOngoing(decision.row.ext))
+      decision.row = {...decision.row, ext: withoutOngoing(decision.row.ext)};
     if (effect.postponed && prev.do_date !== null) {
       const record = ctx.getRecord?.(op.id, prev.do_date);
       const before=effect.record_prev;
@@ -294,6 +312,10 @@ export function decide(row: TuTask | undefined | null, op: TuOp, deviceId: strin
   const effect = previousPlacement(current);
   const record = moveRecord(current, op, mark, stamp, ctx, effect);
   const writeOrder = !sameMoveBucket || (!keepMoveOrder && moveSortKey !== current.sort_key);
-  return {...write('when', {...op.to, sort_key: moveSortKey!, first_date: current.first_date ?? op.to.do_date,
-    postpone_count: current.postpone_count + Number(effect.postponed)}, writeOrder), effect, ...(record ? {record} : {})};
+  const moved = write('when', {...op.to, sort_key: moveSortKey!, first_date: current.first_date ?? op.to.do_date,
+    postpone_count: current.postpone_count + Number(effect.postponed)}, writeOrder);
+  // '하는 중' 1단계: a move to a date (an older build's 날짜 바꾸기 included) makes it an ordinary task again; the records stay.
+  const ongoing = op.to.do_unit !== 'none' ? readOngoing(current.ext) : null;
+  if (ongoing && moved.row) { moved.row = {...moved.row, ext: withoutOngoing(moved.row.ext)}; effect.ongoing = ongoing; }
+  return {...moved, effect, ...(record ? {record} : {})};
 }

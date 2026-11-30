@@ -1,3 +1,4 @@
+import { isOpenOngoing } from '../model/ongoing';
 import { addDays, daysBetween, endOfMonth, periodEnd, startOfWeek, weekday } from './dates';
 import { blockKey, emptyBlock, type TuDayBlock } from './today-window';
 import { compareOrder } from '../model/sort-key';
@@ -62,7 +63,8 @@ export function groupTitle(unit:TuUnit, day:string|null) {
   return shortDayWithWeekday(day)+'요일';
 }
 export function isLate(task:TuTask, today:string) {
-  if (task.status!=='open') return false;
+  // '하는 중' 1단계: an open 하는 중 is never 밀림, not even past its deadline (the deadline stays on the row).
+  if (task.status!=='open' || isOpenOngoing(task)) return false;
   const end=periodEnd(task.do_unit,task.do_date);
   return !!((task.due_date && task.due_date<today) || (end && end<today));
 }
