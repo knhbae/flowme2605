@@ -33,7 +33,7 @@ type Events={store:TuStore;active:()=>boolean;lift:(id:string|null)=>void;drop:(
 /** What a lifted line looks like while it moves (actions/move-v2-drag.ts); again calls the drop check after a scroll. */
 export type DragView={lift:(source:HTMLElement,id:string,y:number,body:boolean,again:()=>void)=>void;move:(x:number,y:number)=>void;stop:()=>void};
 export function listenGestures(scope:HTMLElement,actions:Events){
-  let press:{id:string;x:number;y:number;handle:boolean;mouse:boolean;drag:boolean;blocked:boolean;body:boolean;
+  let press:{id:string;x:number;y:number;handle:boolean;mouse:boolean;drag:boolean;blocked:boolean;body:boolean;only:boolean;
     lastX:number;lastY:number;liftX:number;liftY:number}|null=null;
   let hold:ReturnType<typeof setTimeout>|undefined,mark:HTMLElement|null=null,source:HTMLElement|null=null;
   let swallowed:{until:number;id:string;x:number;y:number}|null=null;
@@ -63,7 +63,8 @@ export function listenGestures(scope:HTMLElement,actions:Events){
   function begin(target:EventTarget|null,x:number,y:number,mouse:boolean){
     stop();
     if(!actions.active() || !(target instanceof Element))return;
-    const line=target.closest<HTMLElement>('[data-tu-line]'),id=line?.dataset.tuLine;
+    // [data-tu-drag]: a row that is not a written line (a 하는 중 row) but moves like one; drag only, no swipes.
+    const line=target.closest<HTMLElement>('[data-tu-line],[data-tu-drag]'),id=line?.dataset.tuLine??line?.dataset.tuDrag,only=!!line?.dataset.tuDrag;
     if(!line || !id || !actions.store.getTask(id)){
       // 옮기기 v2 ④: a repeat line says it moves elsewhere ("끌기 잠금"), after the same long press.
       const row=!mouse && actions.view && actions.locked?target.closest<HTMLElement>('[data-tu-repeat]'):null;
@@ -73,9 +74,10 @@ export function listenGestures(scope:HTMLElement,actions:Events){
       }
       return;
     }
-    const handle=!!target.closest('[data-tu-handle]'),chooser=!!target.closest('[data-tu-select-line]');
-    if(mouse && !handle || !handle && (target.closest('button,input,[data-tu-no-gesture]') && !chooser || target===document.activeElement))return;
-    press={id,x,y,handle,mouse,drag:false,blocked:false,body:false,lastX:x,lastY:y,liftX:x,liftY:y};
+    const handle=!!target.closest('[data-tu-handle],[data-tu-grip]'),chooser=!!target.closest('[data-tu-select-line]');
+    if(only && !actions.view)return;
+    if(mouse && !handle || !handle && (target.closest('button,input,[data-tu-no-gesture]') && !chooser && !only || target===document.activeElement))return;
+    press={id,x,y,handle,mouse,drag:false,blocked:false,body:false,only,lastX:x,lastY:y,liftX:x,liftY:y};
     source=line;
     if(handle && !mouse)hold=setTimeout(()=>lift(false),400);
     else if(!handle && !mouse && actions.view){
@@ -99,14 +101,14 @@ export function listenGestures(scope:HTMLElement,actions:Events){
       if(e.cancelable)e.preventDefault();
       actions.view?.move(x,y);
       over(x,y);
-    }else if(!press.handle && !press.blocked && !actions.selecting?.() && Math.abs(dx)>16 && Math.abs(dx)>2*Math.abs(dy) && e.cancelable)e.preventDefault();
+    }else if(!press.handle && !press.only && !press.blocked && !actions.selecting?.() && Math.abs(dx)>16 && Math.abs(dx)>2*Math.abs(dy) && e.cancelable)e.preventDefault();
   }
   function finish(x:number,y:number,e?:Event){
     if(repeat){const fired=repeat.fired;
       if(fired){swallowed={until:Date.now()+400,id:'',x,y};if(e?.cancelable)e.preventDefault();}
       stop();return;}
     if(!press)return;
-    const p=press,action=actions.selecting?.()?null:swipeAction(x-p.x,y-p.y,p.blocked);
+    const p=press,action=actions.selecting?.() || p.only?null:swipeAction(x-p.x,y-p.y,p.blocked);
     if(p.drag){
       // A long press released where it lifted is the old long press (자세히); moved, it is a drop.
       if(p.body && Math.hypot(x-p.liftX,y-p.liftY)<PRESS_SLOP_PX)actions.hold?.(p.id);
@@ -131,7 +133,7 @@ export function listenGestures(scope:HTMLElement,actions:Events){
       e.preventDefault();e.stopImmediatePropagation();swallowed=null;
     }};
   // The phone's own long-press menu (text selection, callout) does not open over a line that is being pressed.
-  const context=(e:MouseEvent)=>{if(e.target instanceof Element && e.target.closest('[data-tu-handle]') || actions.view && (press && !press.mouse || repeat))e.preventDefault();};
+  const context=(e:MouseEvent)=>{if(e.target instanceof Element && e.target.closest('[data-tu-handle],[data-tu-grip]') || actions.view && (press && !press.mouse || repeat))e.preventDefault();};
   const compose=(e:CompositionEvent)=>{composing=e.type!=='compositionend';if(composing){clearTimeout(hold);if(press && !press.drag)press.blocked=true;}};
   scope.addEventListener('touchstart',touchStart,{passive:true});scope.addEventListener('touchmove',touchMove,{passive:false});
   scope.addEventListener('touchend',touchEnd);scope.addEventListener('touchcancel',stop);

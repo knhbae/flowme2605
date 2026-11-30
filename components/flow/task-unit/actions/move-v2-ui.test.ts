@@ -102,5 +102,29 @@ test('wiring: preview-only, 0.45 s lift guarded against writing and composing, t
   assert.ok(actions.includes("if(e.pointerType==='touch'){stop();return;}"), 'the old 0.5 s 자세히 timer leaves fingers to the drag');
   assert.ok(actions.includes('{preview && selecting && !transfer && <SelectBarV2'));
   assert.ok(today.includes("{tab==='today' && !desktop && !store.readOnly && <button type=\"button\" className={d4.menuBtn} data-v4-select-start=\"\" onClick={actions.beginSelect}>고르기</button>}"));
-  assert.ok(line.includes('{preview && row && !store.readOnly && <span data-tu-handle="" data-tu-grip="" aria-hidden="true">⋮⋮</span>}'));
+  assert.ok(line.includes('{preview && row && !store.readOnly && <span data-tu-grip="" aria-hidden="true">⋮⋮</span>}'));
+});
+
+test('Codex r1: chosen titles stay readable, the grip never covers the 끝냄 circle, 하는 중 rows drag, the merge sheet takes taps', () => {
+  const read = (p: string) => fs.readFileSync(path.join(__dirname, p), 'utf8');
+  const css = read('TaskActions.module.css'), line = read('../line/TuLine.tsx'), gestures = read('gestures.ts');
+  // #1: the button over a chosen line stays clear; the tint is on the line, behind its text.
+  assert.ok(css.includes(':global([data-tu-line] button[data-tu-select-line][aria-pressed="true"]){background:transparent}'));
+  assert.ok(css.includes(':global([data-tu-line]:has(> button[data-tu-select-line][aria-pressed="true"])){background:var(--v4-tint'));
+  // #2 hit order: the grip is not a [data-tu-handle] (whose ⋯ rule is 44px wide); its 14px strip ends where the line starts,
+  // and the 끝냄 circle is the first 38px column of the line, so the two never overlap.
+  assert.ok(line.includes('<span data-tu-grip="" aria-hidden="true">⋮⋮</span>') && !line.includes('data-tu-handle="" data-tu-grip'));
+  const grip = css.match(/:global\(\[data-tu-grip\]\)\{display:flex[^}]*inset-inline-start:(-?\d+)px[^}]*\}\s*[^{}]*?width:(\d+)px/) ?? css.match(/inset-inline-start:(-\d+)px;top:0;\s*width:(\d+)px/);
+  assert.ok(grip, 'grip box in CSS');
+  const [start, width] = [Number(grip![1]), Number(grip![2])];
+  assert.ok(start + width <= 0, 'the grip ends at or before the line start (' + (start + width) + 'px)');
+  assert.match(read('../line/TuLine.module.css'), /\.main \{ display: grid;[^}]*grid-template-columns: 38px/);
+  assert.ok(gestures.includes("target.closest('[data-tu-handle],[data-tu-grip]')"));
+  assert.ok(read('../today/PcTimePanel.tsx').includes("e.target.closest('[data-tu-handle], [data-tu-grip]')"));
+  // #4: 하는 중 rows are drag sources (no swipes) with a grip.
+  const ongoing = read('../today/OngoingSection.tsx');
+  assert.ok(ongoing.includes('data-tu-drag={store.readOnly ? undefined : r.task.id}') && ongoing.includes('<span data-tu-grip="" aria-hidden="true">⋮⋮</span>'));
+  assert.ok(gestures.includes("closest<HTMLElement>('[data-tu-line],[data-tu-drag]')") && gestures.includes('actions.selecting?.() || p.only?null:swipeAction('));
+  // #3: after a drop only a card's click is swallowed, never one inside the merge sheet.
+  assert.ok(read('../folders/FolderDrag.tsx').includes('!e.target.closest(CARD)) return;'));
 });

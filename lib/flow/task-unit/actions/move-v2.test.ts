@@ -12,7 +12,7 @@ import { transferTasks } from './commands';
 import { LONG_PRESS_MS, canLiftLine, dragIds, pickWithModifiers, pressOutcome } from './move-v2';
 import {
   DELETE_SUB, REPEAT_DRAG_NOTE, deleteChosenOps, dropLabel, folderChosenOps, folderDropChoice, folderDropMergeOps, folderMergeText, selectBar,
-  selectSnackText, subChosenOps,
+  selectSnackText, subChosenOps, FOLDER_ORDER_TEXT, folderReorderOps, folderZone, manualFolderOrder,
 } from './move-v2-select';
 
 const owner = 'move-v2-synthetic', day = '2026-11-27', now = Date.parse(day + 'T03:00:00Z');
@@ -190,5 +190,40 @@ test('folder on folder (step 1, 합치기 only): 합치기 moves the tasks, send
     assert.equal(s.getFolders().find(x => x.id === work)!.title, '공부');
     await undo(s, second);
     assert.equal(s.getFolders().find(x => x.id === work)!.title, '업무');
+  } finally { s.close(); }
+});
+
+test('folder order is the user\'s (11/30): 📌 on top as they come, the rest by sort_key; card edges are order lines', () => {
+  const card = (id: string, sort_key: string, pinned = false) => ({ pinned, folder: { id, sort_key } });
+  const order = manualFolderOrder([card('p2', 'Z', true), card('c', 'C'), card('p1', 'A', true), card('a', 'A'), card('b', 'B')]);
+  assert.deepEqual(order.map(c => c.folder.id), ['p2', 'p1', 'a', 'b', 'c'], 'pinned keep the automatic order they came in');
+  assert.equal(folderZone(5, 60), 'before');
+  assert.equal(folderZone(14.9, 60), 'before');
+  assert.equal(folderZone(30, 60), 'inside');
+  assert.equal(folderZone(46, 60), 'after');
+  assert.equal(folderZone(10, 0), 'inside');
+});
+
+test('순서 바꾸기: one existing folder.set of sort_key with its base; the list order follows; 되돌리기 puts it back', async () => {
+  const f = fixture(), s = await f.start();
+  try {
+    const a = await folder(s, '업무', 'K'), b = await folder(s, '생활', 'L'), c = await folder(s, '건강', 'M');
+    const names = () => s.getFolders().filter(x => !x.deleted_at).sort((x, y) => (x.sort_key < y.sort_key ? -1 : x.sort_key > y.sort_key ? 1 : 0)).map(x => x.title);
+    const ops = folderReorderOps(s, c, a, 'before');
+    assert.equal(ops.length, 1);
+    assert.equal(ops[0].kind, 'folder.set');
+    assert.equal((ops[0] as { base: number }).base, s.getFolders().find(x => x.id === c)!.seq);
+    assert.deepEqual(Object.keys((ops[0] as { value: object }).value), ['sort_key'], 'only the order changes');
+    const first = await commit(s, ops);
+    assert.deepEqual(names(), ['건강', '업무', '생활']);
+    assert.equal(f.rows().folders.find(x => x.id === c)!.sort_key, s.getFolders().find(x => x.id === c)!.sort_key, 'the server has it');
+    assert.equal(FOLDER_ORDER_TEXT, '폴더 순서를 바꿨어요');
+    await undo(s, first);
+    assert.deepEqual(names(), ['업무', '생활', '건강']);
+    const second = await commit(s, folderReorderOps(s, a, b, 'after'));
+    assert.deepEqual(names(), ['생활', '업무', '건강']);
+    await undo(s, second);
+    assert.deepEqual(folderReorderOps(s, a, b, 'before'), [], 'already there: nothing sent');
+    assert.throws(() => folderReorderOps(s, a, 'missing', 'after'), RangeError);
   } finally { s.close(); }
 });

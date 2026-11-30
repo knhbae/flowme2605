@@ -8,7 +8,9 @@
 // Loaded with the preview parts only.
 import { addDays, localToday } from '../compute/dates';
 import { eulReul, euroRo, monthDay } from '../compute/today-d4';
+import { newOpId } from '../model/ids';
 import type { TuOp } from '../model/ops';
+import { compareOrder, keyBetween } from '../model/sort-key';
 import type { TuStore } from '../model/store-port';
 import { batchTasks, checkCommand, type Destination } from './commands';
 import { MERGE_BLOCK_TEXT, liveFolder, mergeBlock, mergeFoldersOps, moveToFolderOps, nestUnderOps, canNestUnder, type OrganizeData } from './organize';
@@ -91,6 +93,33 @@ export function folderDropChoice(data: OrganizeData, source: string, target: str
 /** 합치기: the dropped folder's tasks go into the folder it was dropped on; the dropped folder goes to 복구함. */
 export function folderDropMergeOps(data: OrganizeData, source: string, target: string, keepName: string, published: ReadonlySet<string>): TuOp[] {
   return checkCommand(mergeFoldersOps(data, [source], target, keepName, published));
+}
+// --- the folder list's own order (11/30 사용자 "추천안으로": 폴더 순서는 손으로) -----------------------------------------
+/** 📌 folders stay on top in the order they come (automatic); every other folder follows the user's order (sort_key). */
+export function manualFolderOrder<T extends { pinned: boolean; folder: { sort_key: string; id: string } }>(cards: readonly T[]): T[] {
+  return [...cards.filter(c => c.pinned), ...cards.filter(c => !c.pinned).sort((a, b) => compareOrder(a.folder, b.folder))];
+}
+export type FolderZone = 'before' | 'inside' | 'after';
+/** Top and bottom 25% of a card are the order line; the middle 50% is the folder itself (mockup ③). */
+export function folderZone(offsetY: number, height: number): FolderZone {
+  if (height <= 0) return 'inside';
+  const at = offsetY / height;
+  return at < 0.25 ? 'before' : at > 0.75 ? 'after' : 'inside';
+}
+export const FOLDER_ORDER_TEXT = '폴더 순서를 바꿨어요';
+/** 순서 바꾸기: one existing folder.set of sort_key (its base kept), right before or after the target in the folders' order. */
+export function folderReorderOps(data: OrganizeData, source: string, target: string, where: 'before' | 'after'): TuOp[] {
+  const row = liveFolder(data, source);
+  const rest = data.getFolders().filter(f => !f.deleted_at && f.id !== source).sort(compareOrder);
+  const at = rest.findIndex(f => f.id === target);
+  if (!row || at < 0) throw new RangeError('옮길 폴더를 찾을 수 없어요.');
+  const before = where === 'before' ? rest[at - 1] ?? null : rest[at], after = where === 'before' ? rest[at] : rest[at + 1] ?? null;
+  // Already there: nothing to send.
+  const all = data.getFolders().filter(f => !f.deleted_at).sort(compareOrder), i = all.findIndex(f => f.id === source);
+  if ((all[i - 1] ?? null)?.id === before?.id && (all[i + 1] ?? null)?.id === after?.id) return [];
+  const sort_key = keyBetween(before?.sort_key ?? null, after?.sort_key ?? null, data.deviceId.slice(-2));
+  if (!sort_key) throw new RangeError('폴더를 놓을 자리가 없어요. 다른 자리에 놓아 주세요.');
+  return checkCommand([{ id: source, opId: newOpId(), at: Date.now(), kind: 'folder.set', base: row.seq, value: { sort_key } }]);
 }
 export function folderMergeText(source: string, keep: string): string {
   return quoted(source) + eulReul(source) + ' ' + keep + euroRo(keep) + ' 합쳤어요';

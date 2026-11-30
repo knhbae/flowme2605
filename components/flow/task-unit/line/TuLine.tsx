@@ -334,7 +334,7 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
         onClick={() => { end(); actions.menu(id); }}>…</button>
     </div>
     {/* 옮기기 v2 (preview, PC with a mouse): the ⋮⋮ grip at the line's left edge drags it; hidden on touch screens. */}
-    {preview && row && !store.readOnly && <span data-tu-handle="" data-tu-grip="" aria-hidden="true">⋮⋮</span>}
+    {preview && row && !store.readOnly && <span data-tu-grip="" aria-hidden="true">⋮⋮</span>}
     {row && <button type="button" className={styles.selectLine} data-tu-select-line="" aria-label={row.title+' 선택'} aria-pressed="false">✓</button>}
     {titleLimited && <p className={styles.limit} role="status">할 일 제목은 2,000자까지 씁니다.</p>}
     {repeatError && <p role="status">{repeatError}</p>}

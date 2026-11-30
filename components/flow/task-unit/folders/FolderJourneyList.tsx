@@ -11,6 +11,7 @@ import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuFolder, TuTask } from '../../../../lib/flow/task-unit/model/types';
 import { SecondLineView, StatusTagView, useStoreTick } from './FolderJourneyParts';
 import { FolderDropSheet, useFolderDrag } from './FolderDrag';
+import { manualFolderOrder } from '../../../../lib/flow/task-unit/actions/move-v2-select';
 import s from './FolderJourney.module.css';
 
 function safeStorage(): Storage | null {
@@ -82,7 +83,7 @@ export function FolderJourneyList({
   const storeTick = useStoreTick(store);
   // 옮기기 v2 ③: a card dragged onto another card offers '안으로 넣기' (not yet) and '합치기'.
   const listRef = useRef<HTMLDivElement>(null);
-  const [folderDrop, closeDrop] = useFolderDrag(listRef, store);
+  const [folderDrop, closeDrop] = useFolderDrag(listRef, store, sort === '순서');
   const published = useMemo(() => new Set((ownedFlows ?? []).filter(f => f.published && !f.archived).map(f => f.folderId)), [ownedFlows]);
 
   const computedMyFlowCount = useMemo(() => {
@@ -124,7 +125,8 @@ export function FolderJourneyList({
     if (sort === '최근 고침') {
       return [...journey.active].sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.folder.updated_at.localeCompare(a.folder.updated_at));
     }
-    return journey.active;
+    // 11/30 사용자 "추천안으로": 📌 on top (automatic), the rest in the user's order (folder drag moves it).
+    return manualFolderOrder(journey.active);
   }, [journey.active, sort]);
 
   function renderCard(card: FolderJourneyCard) {

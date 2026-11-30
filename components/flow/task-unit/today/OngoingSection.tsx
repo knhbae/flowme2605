@@ -78,7 +78,9 @@ export function OngoingSection({ store, tasks, folders, today, writable = ONGOIN
   const [showPaused, setShowPaused] = useState(false);
   const rows = rowsOf(store, tasks, folders, today);
   const active = rows.filter(r => r.state.mode === 'active'), paused = rows.filter(r => r.state.mode === 'paused');
-  const item = (r: Row) => <div key={r.task.id} className={og.row} data-v4-ongoing={r.task.id} data-v4-ongoing-mode={r.state.mode}>
+  // 옮기기 v2: a 하는 중 row drags like a line (phone long press, PC ⋮⋮ grip); on a day it becomes a normal task (task.move).
+  const item = (r: Row) => <div key={r.task.id} className={og.row} data-v4-ongoing={r.task.id} data-v4-ongoing-mode={r.state.mode} data-tu-drag={store.readOnly ? undefined : r.task.id}>
+    {!store.readOnly && <span data-tu-grip="" aria-hidden="true">⋮⋮</span>}
     <button type="button" className={og.ring} aria-label={'기록 남기기 · ' + r.task.title} disabled={store.readOnly}
       onClick={() => setRecord(r.task.id)}>{ring}</button>
     <button type="button" className={og.main} onClick={() => setSheet(r.task.id)}>

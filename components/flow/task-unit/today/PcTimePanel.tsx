@@ -994,7 +994,7 @@ export function PcTimePanel({
         return;
       }
       if (line.querySelector('textarea[data-tu-blank="true"]')) return;
-      const fromHandle = !!e.target.closest('[data-tu-handle]');
+      const fromHandle = !!e.target.closest('[data-tu-handle], [data-tu-grip]');
       if (!fromHandle && e.target.closest('button, input, a')) return;
       if (e.target instanceof HTMLTextAreaElement && e.target === document.activeElement) return;
       const task = store.getTask(line.dataset.tuLine);
