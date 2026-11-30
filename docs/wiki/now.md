@@ -1,6 +1,17 @@
 ﻿# 지금 FlowMe
 
-## 지금 운영 (맨 위 한 단락만 최신, 12/1 새벽 모바일 시간표)
+## 지금 운영 (맨 위 한 단락만 최신, 12/1 새벽 끝낼 때 한 줄 + 폴더 고르기)
+
+- 운영: **`5f3289dd` / `UxCFUaG1PBz6lAP9bmH9s`** (`claude/folder-picker-20261201`, 32bf631f 위, 끝낼 때 한 줄 `claude/finish-note-20261130` ccbd43c4 포함). 새 op 없음. DB 20261201090000(체감)은 먼저 적용됨.
+  - 끝낼 때 한 줄 v2: 체크 뒤 4초 미니바 수월/적당/힘듦 + ✎ 한 줄(FINISH_FEEL_WRITE on). PC는 목록 칸 오른쪽 아래. 저장 실패 시 아무것도 되돌리지 않고 글을 둠.
+  - 폴더 고르기 v1(안 A): 칩 줄(기본값 → 최근 3 → 폴더 없음 → 찾기) + 찾기 창(초성, 새 폴더 겸함). 쓰기 줄·날짜 빈 곳·자세히·고르기 막대·옮기기 시트·시간표 쓰기 시트. 숨긴 동명 폴더는 고를 수 없다는 안내만. FolderPick.tsx 삭제.
+  - 스토어 공통: 로컬 쓰기 실패 시 메모리를 마지막 저장 상태로 되돌림(같은 변경 재시도가 실제로 씀).
+  - Codex: 끝낼 때 한 줄 4회차, 폴더 고르기 2회차, 합친 후보 2회차 PASS(CSS Modules 전역 선택자 빌드 오류 수정). P3: 체크 첫 실패 미처리 Promise, 날짜/자세히 찾기 다크 배경 차이, 미니바가 폰 시간표 16시 블록을 가림, 쓰기 줄 최근 폴더 2탭, 새 폴더 뒤 포커스가 저장을 기다림(iOS 키보드 실기기 확인 필요).
+  - Inspect 996초, 배포 937초, DEPLOYED. 3105 /alpha 200(새 빌드), /alpha/old 307, /f 404, 공개 200(새 빌드).
+  - release `D:/flowme-work/codex/combo-r2-5f3289dd/release`. 복귀: 32bf631f(`D:/flowme-work/codex/mobile-tt-r2-32bf631f/release`) → 39fb41a2 → 23c58008.
+
+## 12/1 새벽 모바일 시간표 기록
+
 
 - 운영: **`32bf631f` / `Pd5TaTmaEfx78ymgPL1A_`** (`claude/mobile-tt-20261130`, 39fb41a2 위). 새 op 없음(task.move, occ.put 이번 회차만, 길이·끝냄 op, task.put).
   - 폰 오늘 [목록|시간표] 전환, 빈칸 시트(미배치·반복 회차 고르기, 새 할 일 쓰기 — 폴더 칩, 10분 안 직전 폴더, 넣기), 블록 시트(±30, 완료, 시간 해제, 목록에서 보기), 0.45초 꾹 눌러 끌기(30분 맞춤, 반복은 이번 회차만), 블록에 폴더 이름, 옅은 완료 동그라미.
@@ -8,7 +19,6 @@
   - Inspect 966초, 배포 980초, DEPLOYED. 3105 /alpha 200(새 빌드), /alpha/old 307, /f 404, 공개 200(새 빌드).
   - release `D:/flowme-work/codex/mobile-tt-r2-32bf631f/release`. 복귀: 39fb41a2(`D:/flowme-work/codex/move-v2-r3-39fb41a2/release`) → 23c58008 → f85494e8.
   - 운영 DB `20261201090000_flowme_tu_finish_feel_v1` 적용(사용자 승인, tu_record_values_valid_v2 한 개, md5 8f4cfb0a…, 백업 flowme_backup_20261201). 앱은 아직 체감을 쓰지 않음.
-  - 진행 중: 사용자 "시안 좋네"(12/1) — 끝낼 때 한 줄 v2(`f669fe6d` = 8cd51f93 + 모바일 시간표) Codex 재확인·패키징 중. 폴더 고르기 v1(`claude/folder-picker-20261201` 5d0142ac, 안 A) 개발 끝, Codex 검토 대기.
 
 ## 12/1 새벽 옮기기 v2 기록
 
