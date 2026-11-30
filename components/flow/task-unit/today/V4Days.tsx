@@ -1,5 +1,6 @@
 'use client';
-// today-v4 preview: today + 7 days (empty days as "+ 쓰기" rows), then collapsible month buckets (Future View v1.2).
+// today-v4 preview: today + 7 days (empty days as rows tapped to write), then collapsible month buckets (Future View v1.2).
+// PC 오늘 맞춤 (11/27): PC matches the phone — no "+ 쓰기" text on empty days, no [날짜 고르기] on months (the row opens the calendar).
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject, type ReactElement, type ReactNode } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { addDays, weekday } from '../../../../lib/flow/task-unit/compute/dates';
@@ -1172,7 +1173,7 @@ export function V4Days({
           className={v4.empRow + ' ' + v4.navRow} onMouseDown={e => e.preventDefault()}
           aria-label={label + ' · 할 일 쓰기'}
           onClick={e => startInlineWrite(blockKey('day', date), e.currentTarget)}>
-          <b>{label}</b><span className={v4.empWrite}>+ 쓰기</span><span className={v4.navHint} data-v4-nav-hint="">{emptyDayNavHint(date)}</span></button>;
+          <b>{label}</b><span className={v4.navHint} data-v4-nav-hint="">{emptyDayNavHint(date)}</span></button>;
         return !hasNextWeekRow && date === lNextWeek ? <Fragment key={row.key}>{renderEmptyNextWeek()}{btn}</Fragment> : btn;
       }
       if (row.dates.length === 1) {
@@ -1319,14 +1320,13 @@ export function V4Days({
             data-v4-nav-bucket={row.month}
             data-v4-nav-section="true"
             aria-expanded={hasAny ? isOpen : undefined}
+            data-v4-bucket-sheet={!hasAny && !hasAbove ? row.month : undefined}
             onMouseDown={e => { if (!hasAny) e.preventDefault(); }}
-            onClick={e => {
+            onClick={() => {
               if (!hasAny && hasAbove) { setFoldOpen(true); scrollToPeriods(); return; }
-              if (!hasAny) {
-                write(monthBlockKey, e.currentTarget, () => setBucketOpen(row.month, true));
-              } else {
-                setBucketOpen(row.month, !isOpen);
-              }
+              // PC 오늘 맞춤 (11/27): as on the phone, an empty month opens the calendar with '그달 안에 쓰기'.
+              if (!hasAny) setCalSheet({ mode: 'bucket', initial: row.from });
+              else setBucketOpen(row.month, !isOpen);
             }}>
             <b>{label}</b>
             {!hasAny && !isOpen && hasAbove
@@ -1335,19 +1335,16 @@ export function V4Days({
               ? <><span className={v4.bucketEmptyHint}> · 비어 있음</span><span className={v4.navHint} data-v4-nav-hint="">{bucketEmptyNavHint(row.month)}</span></>
               : <>{!isOpen && <span className={v4.navHint} data-v4-nav-hint="">{FOLDED_ROW_HINT}</span>}<span className={v4.bucketCount}>{count > 0 ? count + ' ' : ''}{isOpen ? '▴' : '▾'}</span></>}
           </button>
-          <button type="button" className={v4.bucketPick} data-v4-bucket-pick={row.month}
-            aria-label={label + ' 날짜 고르기'}
-            onClick={() => setCalSheet({ mode: 'pick', initial: row.from })}>날짜 고르기</button>
         </div>
         {isOpen && <div className={v4.bucketBody} data-v4-bucket-body={row.month}>
           {showMonthBlock && block('month', row.month, <span className={v4.bucketSub}>{monthNum}월 안에</span>, {}, v4.gl)}
           {row.weeks.map(ws => block('week', ws, <span className={v4.lb}>{todayPeriodLabel('week', ws, L.today)}</span>, {}, v4.gl))}
           {row.days.map(date => renderDay(date, true))}
-          <button type="button" className={v4.bucketAdd + ' ' + v4.navRow} data-v4-bucket-add={row.month}
+          <button type="button" className={v4.bucketAdd + ' ' + v4.navRow} data-v4-bucket-add={row.month} data-v4-bucket-sheet={row.month}
             data-v4-nav-stop="bucket-write" data-v4-nav-id={'bucket-add/' + row.month}
             data-v4-nav-target={monthBlockKey} data-v4-nav-collapsible={'bucket:' + row.month}
             onMouseDown={e => e.preventDefault()}
-            onClick={e => write(monthBlockKey, e.currentTarget)}>+ {monthNum}월 안에 쓰기</button>
+            onClick={() => setCalSheet({ mode: 'bucket', initial: row.from })}>+ {monthNum}월 안에 쓰기</button>
         </div>}
       </div>;
     }

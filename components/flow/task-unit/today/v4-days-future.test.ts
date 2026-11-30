@@ -650,10 +650,14 @@ test('태블릿/PC(phone: false) 및 비미리보기 렌더링 유지: v1.3 폰 
   assert.ok(wideHtml.includes('data-v4-row="tomorrow-bar"'));
   // Period fold stays ABOVE today on wide
   assert.ok(wideHtml.indexOf('data-v4-row="periods"') < wideHtml.indexOf('data-test-block="day/2026-11-26"'));
-  // Empty days keep "+ 쓰기" and are not B-folded; buckets keep [날짜 고르기]
-  assert.ok(wideHtml.includes('+ 쓰기'));
+  // Empty days are not B-folded on wide. PC 오늘 맞춤 (11/27): like the phone, no "+ 쓰기" text (the whole row writes)
+  // and no [날짜 고르기] on month buckets (an empty month's row opens the calendar with '그달 안에 쓰기').
+  assert.ok(!wideHtml.includes('+ 쓰기'));
+  assert.ok(wideHtml.includes('data-v4-empty="2026-11-28"') && wideHtml.includes('data-v4-empty="2026-11-29"'), 'each empty day is its own row');
   assert.ok(!wideHtml.includes('28~29일 · 비어 있음'));
-  assert.ok(wideHtml.includes('날짜 고르기'));
+  assert.ok(!wideHtml.includes('날짜 고르기') && !wideHtml.includes('data-v4-bucket-pick'));
+  assert.ok(/data-v4-bucket-toggle="2027-01-01"[^>]*data-v4-bucket-sheet="2027-01-01"|data-v4-bucket-sheet="2027-01-01"[^>]*data-v4-bucket-toggle="2027-01-01"/.test(wideHtml),
+    'an empty month row opens the calendar sheet');
   assert.ok(!wideHtml.includes('12월 남은 날~2월'));
 
   // Non-preview gate & expanded empty runs re-folding on tab leave (component state only, unmounted when tab !== 'today')
