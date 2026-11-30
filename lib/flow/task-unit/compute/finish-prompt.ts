@@ -115,7 +115,10 @@ export function finishNoteFields(current: TuRecordValues, patch: FinishNotePatch
   }
   return next;
 }
-export type FinishNoteOptions = { feelWrite?: boolean; writeNotes?: boolean; legacyExt?: unknown; at?: number };
+export type FinishNoteOptions = { feelWrite?: boolean; writeNotes?: boolean; legacyExt?: unknown; at?: number;
+  /** After a failed save in this bar the shown value is not trusted to be stored: write the fields even when they look the same
+   * (the server answers 'noop' if they really are). */
+  force?: boolean };
 /** The day's fields as the bar sees them (the notes v2 row, or an earlier rec_values on the day record). */
 export function finishCurrentFields(rows: readonly RecordNote[], taskId: string, day: string, legacyExt?: unknown): TuRecordValues {
   return noteFields(noteAt(rows, 'task', taskId, day), legacyExt);
@@ -129,7 +132,7 @@ export function finishNoteOp(rows: readonly RecordNote[], taskId: string, day: s
   const row = noteAt(rows, 'task', taskId, day);
   const current = noteFields(row, options.legacyExt);
   const next = finishNoteFields(current, patch, options.feelWrite ?? FINISH_FEEL_WRITE);
-  if (sameRecordValues(current, next)) return null;
+  if (sameRecordValues(current, next) && !(options.force && Object.keys(next).length)) return null;
   const head = { id: taskId, opId: newOpId(), at: options.at ?? Date.now(), target: 'task' as const, day, expected: row?.version ?? null };
   return Object.keys(next).length ? { ...head, kind: 'note.put', values: next } : { ...head, kind: 'note.delete' };
 }
