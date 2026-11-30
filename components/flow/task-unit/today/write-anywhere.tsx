@@ -29,10 +29,26 @@ export function glyphBox(field: HTMLTextAreaElement): { top: number; bottom: num
   return { top: r.top, bottom: r.bottom };
 }
 
+/**
+ * 반복 줄 사이 빈틈 (11/27 feedback, Phone QA trace: only a 10px band between repeat rows vs 24px between task rows): a repeat
+ * title edits only on its text lines ±4px (brief §11.2). Its own top/bottom padding (12px each on an untimed row, 10px under
+ * a timed one) is part of the gap, so the band between two repeat rows is about as wide as between task rows. A timed row
+ * keeps its header (time button) above the title as title.
+ */
+export function repeatTitleBox(field: HTMLTextAreaElement): { top: number; bottom: number } {
+  const box = glyphBox(field);
+  const style = typeof getComputedStyle === 'function' ? getComputedStyle(field as Element) : null;
+  const padTop = parseFloat(style?.paddingTop ?? '') || 0, padBottom = parseFloat(style?.paddingBottom ?? '') || 0;
+  const r = field.getBoundingClientRect();
+  const top = box.top < r.top ? box.top : Math.min(r.top + padTop - 4, r.bottom);
+  const bottom = Math.max(r.bottom - padBottom + 4, top);
+  return { top, bottom };
+}
+
 /** True when a touch tap outside a textarea's vertical box was snapped onto the textarea by browser touch adjustment. */
 export function isFuzzedTextareaHit(field: HTMLTextAreaElement, clientY: number): boolean {
   const isTitle = field.hasAttribute('data-tu-title') || field.hasAttribute('data-v4-repeat-title');
-  const box = isTitle ? glyphBox(field) : field.getBoundingClientRect();
+  const box = field.hasAttribute('data-v4-repeat-title') ? repeatTitleBox(field) : isTitle ? glyphBox(field) : field.getBoundingClientRect();
   return clientY < box.top || clientY > box.bottom;
 }
 
@@ -74,7 +90,7 @@ function measure(day: Element): WaLayout {
     if (el.hasAttribute('data-v4-repeat-row')) {
       const field = el.querySelector<HTMLTextAreaElement>('textarea[data-v4-repeat-title]');
       if (!field) continue;
-      const place = el.closest<HTMLElement>('[data-tu-place]'), g = glyphBox(field);
+      const place = el.closest<HTMLElement>('[data-tu-place]'), g = repeatTitleBox(field);
       let contentBottom = g.bottom;
       for (const part of el.querySelectorAll('[data-v4-record-meta], ul, textarea[data-v4-repeat-memo]')) {
         const pr = part.getBoundingClientRect();
@@ -313,8 +329,10 @@ export function WriteAnywhere({ store, root, writeNoFolder, writeInFolder, onWri
         const hit = typeof document !== 'undefined' && typeof document.elementFromPoint === 'function'
           ? document.elementFromPoint(e.clientX, e.clientY)
           : null;
-        if (!hit || (el.contains(hit) && !hit.closest(WA_SKIP_SELECTOR))) {
-          fuzzed = { field: t, x: e.clientX, y: e.clientY, hit, at: e.timeStamp };
+        // A repeat title's own padding is gap too (repeatTitleBox): the point is on the field itself, so the row stands in.
+        const gapHit = hit === t ? t.closest('[data-v4-repeat-row]') : hit;
+        if (!gapHit || (el.contains(gapHit) && !gapHit.closest(WA_SKIP_SELECTOR))) {
+          fuzzed = { field: t, x: e.clientX, y: e.clientY, hit: gapHit, at: e.timeStamp };
         }
       }
     };

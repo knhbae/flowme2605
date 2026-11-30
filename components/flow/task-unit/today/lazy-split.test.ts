@@ -90,3 +90,45 @@ test('CalendarView stays static (zero blank transition) while non-initial tab & 
     assert.equal(typeof fn, 'function');
   }
 });
+
+test('반복 줄 사이 빈틈: a repeat title edits only on its text lines ±4px, so its own padding is part of the write gap like between task rows', () => {
+  const { repeatTitleBox } = req('./write-anywhere') as typeof import('./write-anywhere');
+  const pads = new Map<object, { paddingTop: string; paddingBottom: string }>();
+  const prev = (globalThis as { getComputedStyle?: unknown }).getComputedStyle;
+  (globalThis as { getComputedStyle?: unknown }).getComputedStyle = (el: object) => pads.get(el) ?? { paddingTop: '0px', paddingBottom: '0px' };
+  try {
+    const makeField = (rect: { top: number; bottom: number }, attrs: string[], pad: [number, number], colRect?: { top: number; bottom: number }) => {
+      const field = {
+        getBoundingClientRect: () => ({ ...rect, height: rect.bottom - rect.top, left: 49, right: 318, width: 269 }),
+        hasAttribute: (name: string) => attrs.includes(name),
+        closest: (selector: string) => (selector === '[data-v4-title-col]' && colRect
+          ? { getBoundingClientRect: () => ({ ...colRect, height: colRect.bottom - colRect.top, left: 49, right: 318, width: 269 }) }
+          : null),
+      };
+      pads.set(field, { paddingTop: pad[0] + 'px', paddingBottom: pad[1] + 'px' });
+      return field as unknown as HTMLTextAreaElement;
+    };
+    // Untimed repeat title [316.875..362.875] with 12px padding: the text line is 328.875..350.875, ±4px protected.
+    const rep = makeField({ top: 316.875, bottom: 362.875 }, ['data-v4-repeat-title'], [12, 12], { top: 316.875, bottom: 362.875 });
+    assert.deepEqual(repeatTitleBox(rep), { top: 324.875, bottom: 354.875 });
+    assert.equal(isFuzzedTextareaHit(rep, 320), true, 'top padding of a repeat title opens the gap');
+    assert.equal(isFuzzedTextareaHit(rep, 358), true, 'bottom padding of a repeat title opens the gap');
+    assert.equal(isFuzzedTextareaHit(rep, 340), false, 'the text line itself still edits the title');
+    // With the 10px row padding the band between two repeat rows is 8 + 10 + 8 = 26px (task rows: 24px).
+    const band = (362.875 - 354.875) + 10 + (324.875 - 316.875);
+    assert.equal(band, 26);
+    // A timed repeat keeps its header (time) as title; only the padding under the title is gap.
+    const timed = makeField({ top: 104, bottom: 150 }, ['data-v4-repeat-title'], [0, 10], { top: 90, bottom: 150 });
+    assert.deepEqual(repeatTitleBox(timed), { top: 90, bottom: 144 });
+    assert.equal(isFuzzedTextareaHit(timed, 95), false);
+    assert.equal(isFuzzedTextareaHit(timed, 147), true);
+    // Task titles keep their whole box (unchanged).
+    const task = makeField({ top: 316.875, bottom: 362.875 }, ['data-tu-title'], [12, 12]);
+    assert.equal(isFuzzedTextareaHit(task, 320), false);
+  } finally {
+    (globalThis as { getComputedStyle?: unknown }).getComputedStyle = prev;
+  }
+  const src = fs.readFileSync(path.join(__dirname, 'write-anywhere.tsx'), 'utf8');
+  assert.ok(src.includes("g = repeatTitleBox(field);"), 'the hit test measures repeat rows by the same box');
+  assert.ok(src.includes("const gapHit = hit === t ? t.closest('[data-v4-repeat-row]') : hit;"), 'a tap on the padding stands in for its row');
+});
