@@ -1068,10 +1068,6 @@ export function V4Days({
         className={v4.perq + ' ' + v4.navRow} aria-expanded="false" onClick={() => setFoldOpen(true)}>
         {label}<span className={v4.navHint} data-v4-nav-hint="">{FOLDED_ROW_HINT}</span><span aria-hidden="true">▾</span></button>;
     }
-    // A period with nothing in it (open or done, repeats included) shows no sub-head, unless it is being written into
-    // (user 11/30: an empty '11월 안에' under the row). The folded summary counts the same tasks.
-    const shownPeriod = (key: string) => { const unit = key.slice(0, key.indexOf('/')) as PeriodUnit;
-      return rootCount(getBlock(blocks, unit, key.slice(key.indexOf('/') + 1))) > 0 || repeatRows.all.has(key) || writing === key || live === key || tempKey === key; };
     const bucket = (key: string) => { const unit = key.slice(0, key.indexOf('/')) as PeriodUnit, date = key.slice(key.indexOf('/') + 1);
       // With 하는 중 in the row the sub-heads read 이번 주 안에 / 12월 안에 / 하는 중 (DECISIONS-NOW 11/27).
       const pLabel = og && unit === 'month' ? Number(date.slice(5, 7)) + '월 안에' : todayPeriodLabel(unit, date, L.today);
@@ -1091,8 +1087,8 @@ export function V4Days({
         { folderId: e.folderId, flat: true, showBlank: false })}</div>)}</div> : null;
     return <div key="periods" data-v4-row="periods" data-v4-periods-phone={phone ? '' : undefined} className={phone ? v4.perx + ' ' + v4.wkOpen : v4.perx}>
       <div className={v4.ph2}>{label}<button type="button" aria-expanded="true" onClick={() => setFoldOpen(false)}>접기 ▴</button></div>
-      {L.foldKeys.filter(k => k.startsWith('week/') && shownPeriod(k)).map(bucket)}{dueList(L.dueWeek, '이번 주 마감')}
-      {L.foldKeys.filter(k => k.startsWith('month/') && shownPeriod(k)).map(bucket)}{dueList(L.dueMonth, '이번 달 마감')}
+      {L.foldKeys.filter(k => k.startsWith('week/')).map(bucket)}{dueList(L.dueWeek, '이번 주 마감')}
+      {L.foldKeys.filter(k => k.startsWith('month/')).map(bucket)}{dueList(L.dueMonth, '이번 달 마감')}
       {og && <div data-v4-ongoing-group=""><div className={ogcss.head} data-v4-subhead="ongoing">하는 중</div>{og.body}</div>}
     </div>;
   }
