@@ -90,3 +90,15 @@ test('dropping a timed repeat on the all-day strip clears this occurrence time; 
   assert.equal(res.notice, '스트레칭 이번 회차 시간을 뺐어요');
   assert.deepEqual(buildRepeatTimeGridDrop(mkRepeat(null), DAY, undefined, { kind: 'clear-time', day: DAY }), { ok: false, reason: 'noop' });
 });
+
+test('a drop is refused when the occurrence changed during the drag (another device saved first)', () => {
+  // Drag started before any occurrence row existed (base 0); another device then saved 10:00 (row seq 7).
+  const changed = buildRepeatTimeGridDrop(mkRepeat(null), DAY, mkOcc({ time: '10:00', seq: 7 }), { kind: 'set-time', day: DAY, time: '11:00' }, 0);
+  assert.equal(changed.ok, false);
+  if (!changed.ok) assert.equal(changed.reason, 'changed');
+  // Same for clearing the time.
+  const cleared = buildRepeatTimeGridDrop(mkRepeat('07:00'), DAY, mkOcc({ seq: 9 }), { kind: 'clear-time', day: DAY }, 5);
+  assert.equal(cleared.ok, false);
+  // Unchanged base still goes through.
+  assert.equal(buildRepeatTimeGridDrop(mkRepeat('07:00'), DAY, mkOcc({ seq: 5 }), { kind: 'set-time', day: DAY, time: '08:00' }, 5).ok, true);
+});

@@ -7,7 +7,7 @@ import { doneText, euroRo, monthDay } from '../compute/today-d4';
 import {
   blockDurationMinutes, DAY_MINUTES, exceedsMidnight, FLOW_DRAG_TIP, formatDurationMinutes,
   isDurationChipExceedingMidnight, isImportedFlowTask, MIN_DURATION_MINUTES, parseTimeMinutes,
-  readRepeatDuration, readTaskDuration, REPEAT_CROSS_DAY_TIP, REPEAT_DRAG_TIP,
+  readRepeatDuration, readTaskDuration, REPEAT_CHANGED_TIP, REPEAT_CROSS_DAY_TIP, REPEAT_DRAG_TIP,
 } from '../compute/time-grid';
 import { goalPercent } from '../model/goal';
 import { newOpId } from '../model/ids';
@@ -31,7 +31,7 @@ export type TimeGridDropTarget =
 
 export type TimeGridDropResult =
   | { ok: true; ops: TuOp[]; notice: string; sub?: string; view?: string }
-  | { ok: false; reason: 'repeat' | 'flow' | 'done' | 'missing' | 'subtask' | 'midnight' | 'noop'; message?: string };
+  | { ok: false; reason: 'repeat' | 'flow' | 'done' | 'missing' | 'subtask' | 'midnight' | 'noop' | 'changed'; message?: string };
 
 export type DurationChipResult =
   | { ok: true; ops: TuOp[]; notice: string }
@@ -191,6 +191,8 @@ export function buildTimeGridDrop(
  * Only this occurrence's time changes (`occ.put` { time } with base), the same this-only edit the date list's 시간 picker
  * makes; the series and other days keep their time. Moving to another day is refused (a day change detaches the occurrence
  * and stays in the date list). A done, skipped or detached occurrence and a stopped or deleted series are refused.
+ * When `baseSeq` (the occurrence seq seen at drag start) no longer matches the occurrence now in the store, another device
+ * or tab changed it during the drag: the drop is refused instead of overwriting (the server does not compare time per field).
  */
 export function buildRepeatTimeGridDrop(
   repeat: TuRepeat | undefined,
@@ -202,6 +204,7 @@ export function buildRepeatTimeGridDrop(
   if (!repeat || repeat.deleted_at || (repeat.stopped_on && day >= repeat.stopped_on)) return { ok: false, reason: 'missing' };
   if (drop.day !== day) return { ok: false, reason: 'repeat', message: REPEAT_CROSS_DAY_TIP };
   if (occurrence && occurrence.status !== 'open') return { ok: false, reason: 'done' };
+  if (baseSeq !== undefined && baseSeq !== (occurrence?.seq ?? 0)) return { ok: false, reason: 'changed', message: REPEAT_CHANGED_TIP };
   const title = (occurrence?.title_snapshot || repeat.title).trim() || '반복';
   const curTime = normalizeHM(occurrence ? occurrence.time : repeat.time);
   const base = baseSeq ?? occurrence?.seq ?? 0;
