@@ -9,8 +9,8 @@ declare got text;
 begin
   select md5(replace(p.prosrc,E'\r','')) into got from pg_proc p
     where p.oid=to_regprocedure('flowme_private.tu_operation_internal_v1(jsonb,jsonb)');
-  if got is distinct from 'fdc3e71bd6f3741e67367bbc4d22ff92' and got is distinct from '34e363bd59aeca3ec6ac810e0d458766' then
-    raise exception 'BASE_CHANGED tu_operation_internal_v1(jsonb,jsonb) expected fdc3e71bd6f3741e67367bbc4d22ff92 or 34e363bd59aeca3ec6ac810e0d458766 got %',got;
+  if got is distinct from '6c0f17dbccd1f58c918b6716a966fe5f' and got is distinct from '34e363bd59aeca3ec6ac810e0d458766' then
+    raise exception 'BASE_CHANGED tu_operation_internal_v1(jsonb,jsonb) expected 6c0f17dbccd1f58c918b6716a966fe5f or 34e363bd59aeca3ec6ac810e0d458766 got %',got;
   end if;
 end;
 $guard$;

@@ -9,7 +9,7 @@ import { blockKey, buildTaskBlocks, extendWindow, todayWindow } from '../../../.
 import { pastDoneCount } from '../../../../lib/flow/task-unit/compute/today-v4';
 import { monthDay, repeatOnDList, startsWithTomorrow, undoTarget, writePrefix } from '../../../../lib/flow/task-unit/compute/today-d4';
 import { checkCommand, transferTasks } from '../../../../lib/flow/task-unit/actions/commands';
-import { calendarIndex, getBlock, monthOf, periodStart, rootCount, shortDayWithWeekday, todayPeriodLabel, type PeriodUnit } from '../../../../lib/flow/task-unit/compute/workspace';
+import { calendarIndex, openTodayCount, getBlock, monthOf, periodStart, rootCount, shortDayWithWeekday, todayPeriodLabel, type PeriodUnit } from '../../../../lib/flow/task-unit/compute/workspace';
 import { activeHeldOps, type TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import { isOpenOngoing, ongoingOf } from '../../../../lib/flow/task-unit/model/ongoing';
 import type { TuConflict, TuDayRecord } from '../../../../lib/flow/task-unit/model/types';
@@ -377,7 +377,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
   const calendar=useMemo(()=>calendarIndex(tasks,today,null),[tasks,today]);
   const repeatsOpenToday=useMemo(()=>tab==='today'?projectRepeats(repeats,occurrences,today,today,today)
     .filter(row=>row.unit==='day' && row.status==='open' && row.title.trim()).length:0,[tab,today,repeats,occurrences]);
-  const remainingToday=repeatsOpenToday+(calendar.days.get(today)?.filter(row=>row.status==='open' && row.title.trim()).length??0);
+  const remainingToday=repeatsOpenToday+openTodayCount(calendar,today);
   function jump(date:string) {
     setTab('today');setPanel(null);setPast(false);setAnchor(date);setViewDay(date);setV4Past(date<today?date:null);
     if(preview){setTopBucket(date>=addDays(today,8)?monthOf(date):null);setCalDay(null);setUnpin(null);}

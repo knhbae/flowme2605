@@ -68,13 +68,18 @@ export function isLate(task:TuTask, today:string) {
   const end=periodEnd(task.do_unit,task.do_date);
   return !!((task.due_date && task.due_date<today) || (end && end<today));
 }
+/** Today's remaining count from the calendar index (repeats are added by the caller); an open 하는 중 never counts. */
+export function openTodayCount(calendar:{days:ReadonlyMap<string,readonly TuTask[]>},today:string) {
+  return calendar.days.get(today)?.filter(row=>row.status==='open' && !!row.title.trim() && !isOpenOngoing(row)).length??0;
+}
 export function calendarIndex(tasks:readonly TuTask[],today:string,folderId:string|null) {
   const days=new Map<string,TuTask[]>(), due=new Set<string>();
   for (const task of tasks) {
     if (task.deleted_at || task.parent_id || (folderId && task.folder_id!==folderId)) continue;
     if (task.due_date && task.status==='open') due.add(task.due_date);
+    // '하는 중' 1단계: an open 하는 중 keeps its deadline mark (due) but is not projected onto today's list or count.
     const date=task.do_unit==='day' ? task.do_date :
-      task.do_unit==='none' && task.status==='open' && task.due_date===today ? today : null;
+      task.do_unit==='none' && task.status==='open' && task.due_date===today && !isOpenOngoing(task) ? today : null;
     if (date) {
       const list=days.get(date);
       if (list) list.push(task); else days.set(date,[task]);

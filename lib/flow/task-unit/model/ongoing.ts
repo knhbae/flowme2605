@@ -9,6 +9,9 @@ import type { TuOngoingOp, TuOp, TuRejectReason } from './ops';
 import type { RecordNote } from './stage3';
 import type { TuDayRecord, TuJson, TuJsonObject, TuMark, TuTask, TuWhen } from './types';
 import { readRecordValuesFromExt } from './record-extra';
+import { goalPercent } from './goal';
+import { readGoal } from './task-extra';
+import type { TuRecordOp } from './ops';
 
 /**
  * Two-step deploy gate (like PROGRESS_NOTES_WRITE / REPEAT_EXTRAS_WRITE):
@@ -120,6 +123,18 @@ export function decideOngoing(row: TuTask | null | undefined, op: TuOngoingOp, m
       return put({ ...b.when, sort_key: b.sort_key, first_date: b.first_date }, b.ongoing, e.action, op.undoOf);
     }
   }
+}
+
+/**
+ * 여기까지 on a 하는 중 task (총괄 11/30): the day is closed as a partial end (the day record keeps done_kind 'partial'), but the
+ * task stays 하는 중 and open; only 끝내기 finishes it. Its percent follows that day's number over the goal (the task's own percent
+ * when there is no goal). An ordinary task is unchanged. (SQL: the same rule in tu_operation_internal_v1, 20261130120000.)
+ */
+export function keepOngoingOpen(task: TuTask, op: TuRecordOp, d: TuDecision): TuDecision {
+  if (op.end !== 'partial' || op.undoOf || !readOngoing(task.ext) || !d.row || d.row.status !== 'done' || d.record?.done_kind !== 'partial') return d;
+  const goal = readGoal(d.row.own_values);
+  const pct = goal && d.record.amount != null ? goalPercent(d.record.amount, goal) : null;
+  return { ...d, row: { ...d.row, status: 'open', done_on: null, percent: pct ?? task.percent }, record: { ...d.record, percent: pct ?? d.record.percent } };
 }
 
 /** The inverse a device queues for its own task.ongoing (store/undo.ts). */

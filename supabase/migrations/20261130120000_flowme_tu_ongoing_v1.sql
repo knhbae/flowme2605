@@ -5,7 +5,9 @@
 --   tu_task_ongoing_op_v1(jsonb,jsonb)      new  : start / pause / resume / return / undo
 --   tu_operation_internal_v1(jsonb,jsonb)   replaced (body of 20261127100000): dispatches task.ongoing; a move or a 'when'
 --                                            conflict resolution that puts a 하는 중 task on a date ends 하는 중 (the move
---                                            keeps effect.ongoingBefore and its undo puts the state back).
+--                                            keeps effect.ongoingBefore and its undo puts the state back). 여기까지
+--                                            (record.put end partial) on a 하는 중 task closes the day as partial but
+--                                            keeps the task open (총괄 11/30); only 끝내기 finishes it.
 -- No new column, table, trigger or row conversion. The state is tu_tasks_v1.ext.ongoing; every existing task write keeps ext
 -- (tu_write_internal_v1 never writes ext; the other writers merge with ||), so an older build cannot wipe it.
 -- The nudges (3-day, 14-day, 6th item) and any offer_seen storage are step 2 and absent.
@@ -15,7 +17,7 @@ do $guard$
 declare r record; got text;
 begin
   for r in select * from (values
-      ('tu_operation_internal_v1(jsonb,jsonb)','34e363bd59aeca3ec6ac810e0d458766','fdc3e71bd6f3741e67367bbc4d22ff92'),
+      ('tu_operation_internal_v1(jsonb,jsonb)','34e363bd59aeca3ec6ac810e0d458766','6c0f17dbccd1f58c918b6716a966fe5f'),
       ('tu_ongoing_valid_v1(jsonb)',null::text,'2cf4d650909edfb88a22c0d538662363'),
       ('tu_task_ongoing_op_v1(jsonb,jsonb)',null::text,'42c363a4fac929eef1e20bd5dd46ffb1'),
       -- Read, not replaced: the helpers the new command calls must be the production ones.
@@ -157,7 +159,7 @@ revoke all on function flowme_private.tu_task_ongoing_op_v1(jsonb,jsonb) from pu
 create or replace function flowme_private.tu_operation_internal_v1(op jsonb,mark jsonb) returns jsonb language plpgsql volatile security invoker set search_path=''
 as $guard$
 declare actor uuid:=auth.uid(); target_id text:=op->>'id'; prior_when jsonb;old_manual boolean; undo_manual boolean;answer jsonb;
- prior_ongoing jsonb; undo_ongoing jsonb;
+ prior_ongoing jsonb; undo_ongoing jsonb; prior_percent int; part_amount numeric; goal_v jsonb; pct int;
 begin
  if op->>'kind' in ('note.put','note.delete','note.undo') then
    return flowme_private.tu_record_note_op_v2(op,mark);
@@ -173,7 +175,29 @@ begin
     case when flowme_private.tu_ongoing_valid_v1(t.ext->'ongoing') then t.ext->'ongoing' end
     into prior_when,old_manual,prior_ongoing from flowme_private.tu_tasks_v1 t where t.owner_id=actor and t.id=target_id;
  end if;
+ -- 하는 중 1단계 (총괄 11/30): 여기까지 on a 하는 중 task closes the day (done_kind partial) but keeps the task open.
+ if op->>'kind'='record.put' and op->>'end'='partial' and not (op ? 'undoOf') then
+  select case when flowme_private.tu_ongoing_valid_v1(t.ext->'ongoing') then t.ext->'ongoing' end,t.percent
+    into prior_ongoing,prior_percent from flowme_private.tu_tasks_v1 t where t.owner_id=actor and t.id=target_id;
+ end if;
  answer:=flowme_private.tu_operation_before_flow_v1(op,mark);
+ if op->>'kind'='record.put' and prior_ongoing is not null and answer->>'result' in ('applied','revived') then
+  select r.amount into part_amount from flowme_private.tu_day_records_v1 r where r.owner_id=actor and r.task_id=target_id
+    and r.day=(op->>'day')::date and r.deleted_at is null and r.done_kind='partial';
+  if found then
+   select t.own_values->'goal' into goal_v from flowme_private.tu_tasks_v1 t where t.owner_id=actor and t.id=target_id and t.status='done';
+   if found then
+    -- model/goal.ts goalPercent: floor(amount*100/target), 0..100; none without a goal or a number.
+    pct:=case when jsonb_typeof(goal_v->'target')='number' and (goal_v->>'target')::numeric>0 and part_amount is not null
+      then greatest(0,least(100,floor(part_amount*100/(goal_v->>'target')::numeric)))::int end;
+    update flowme_private.tu_tasks_v1 t set status='open',done_on=null,percent=coalesce(pct,prior_percent)
+      where t.owner_id=actor and t.id=target_id;
+    update flowme_private.tu_day_records_v1 r set percent=coalesce(pct,r.percent)
+      where r.owner_id=actor and r.task_id=target_id and r.day=(op->>'day')::date;
+   end if;
+  end if;
+  return answer;
+ end if;
  -- 11/23 (owner approval): a task imported from a Flow may now be moved past the Flow's anchor date.
  if op->>'kind' in ('task.move','conflict.resolve') and old_manual is not null then
   if op ? 'undoOf' then select (o.effect->>'manualBefore')::boolean into undo_manual from flowme_private.tu_ops_v1 o where o.owner_id=actor and o.op_id=op->>'undoOf';end if;

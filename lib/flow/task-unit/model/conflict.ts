@@ -11,7 +11,7 @@ import type { TuMoveOp, TuOp, TuOutcome, TuPutOp, TuRejectReason } from './ops';
 import type { TuAskGroup, TuConflict, TuConflictValue, TuDayRecord, TuFolder, TuGroup, TuGroups, TuJson, TuMark, TuTask, TuWhen } from './types';
 import { dayHasRecord, recordVersion } from './version';
 import { isTuOp } from './wire';
-import { decideOngoing, readOngoing, withoutOngoing, type TuOngoing, type TuOngoingEffect } from './ongoing';
+import { decideOngoing, keepOngoingOpen, readOngoing, withoutOngoing, type TuOngoing, type TuOngoingEffect } from './ongoing';
 
 export type TuMoveEffect = {
   prev: TuWhen & Pick<TuTask, 'sort_key' | 'first_date'>;
@@ -228,7 +228,7 @@ export function decide(row: TuTask | undefined | null, op: TuOp, deviceId: strin
   const revival: Partial<TuDecision> = { ...(current !== row ? {row: current} : {}), ...(ancestors.length ? {ancestors} : {}) };
   if(op.kind==='record.put'){
     // An undo is decided on the task as it is (Neon r6e P2-1): a deleted task is not revived first, as in SQL.
-    const progress=decideProgress(op.undoOf?row:current,op,mark,stamp,ctx);
+    const progress=keepOngoingOpen(current,op,decideProgress(op.undoOf?row:current,op,mark,stamp,ctx));
     if(progress.result!=='applied' && progress.result!=='revived')return progress;
     return {...revival,...progress,result:revived?'revived':'applied',ancestors};
   }

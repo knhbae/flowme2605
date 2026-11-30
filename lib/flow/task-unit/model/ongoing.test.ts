@@ -9,7 +9,7 @@ import type { RecordNote } from './stage3';
 import type { TuDayRecord, TuTask } from './types';
 import { isTuApplyResult, isTuOp, isTuTask, type TuRequest } from './wire';
 import { overdueList } from '../compute/overdue';
-import { isLate } from '../compute/workspace';
+import { calendarIndex, isLate, openTodayCount } from '../compute/workspace';
 import { buildFolderCard } from '../compute/folder-journey';
 import { TuMemoryBackend } from '../server/memory-backend';
 import { createTuStore, type TuActiveStore } from '../store/create-store';
@@ -260,6 +260,48 @@ const task = (over: Partial<TuTask>): TuTask => ({
 });
 const ONGOING = { ongoing: { mode: 'active', started_on: '2026-11-02', active_since: '2026-11-02' } };
 
+test('여기까지 on a 하는 중 closes the day as partial but keeps it open; an ordinary task still ends; only 끝내기 finishes', async () => {
+  await withFixture(async ({ store, backend, server, peer }) => {
+    const goal = { own_values: { goal: { target: 300, unit: '쪽' } } };
+    const id = await putDated(store, '도시 산책 에세이 읽기');
+    const plain = await putDated(store, '보통 할 일');
+    for (const t of [id, plain]) assert.deepEqual(peer([{ kind: 'task.set', id: t, base: server(t)!.seq, group: 'extra', value: goal, opId: newOpId(), at: CLOCK }]), ['applied']);
+    await store.flush();
+    await store.commitOps([startOngoingOp(store.getTask(id)!, h())]);
+    await store.flush();
+    const partial = (t: string): TuOp => ({ kind: 'record.put', id: t, base: server(t)!.seq, day: TODAY, percent: 15, amount: 45, end: 'partial', opId: newOpId(), at: CLOCK });
+    await store.commitOps([partial(id)]);
+    await store.commitOps([partial(plain)]);
+    await store.flush();
+    const day = (t: string) => backend.inspectBackup(OWNER).rows.dayRecords.find(r => r.task_id === t && r.day === TODAY)!;
+    const row = server(id)!;
+    assert.deepEqual([row.status, row.done_on, row.percent], ['open', null, 15]);
+    assert.equal(isOpenOngoing(row), true);
+    assert.equal(readOngoing(row.ext)?.mode, 'active');
+    assert.deepEqual([day(id).done_kind, day(id).amount, day(id).percent], ['partial', 45, 15]);
+    // The device shows the same (its optimistic copy agrees with the server).
+    assert.equal(store.getTask(id)!.status, 'open');
+    // An ordinary task: 여기까지 ends it exactly as before.
+    assert.deepEqual([server(plain)!.status, server(plain)!.percent, day(plain).done_kind], ['done', 100, 'partial']);
+    // 끝내기 finishes the 하는 중 task.
+    await store.setDone(id, true, TODAY);
+    await store.flush();
+    assert.equal(server(id)!.status, 'done');
+    assert.equal(isOpenOngoing(server(id)!), false);
+  });
+});
+
+test('today\'s remaining count leaves out an open 하는 중 even when it is due today; the deadline mark stays', () => {
+  const ongoingDue = task({ title: '보고서', due_date: TODAY, ext: ONGOING });
+  const plainDue = task({ title: '서류', due_date: TODAY });
+  const dated = task({ title: '장보기', do_unit: 'day', do_date: TODAY });
+  const cal = calendarIndex([ongoingDue, plainDue, dated], TODAY, null);
+  assert.equal(openTodayCount(cal, TODAY), 2);
+  assert.equal(cal.days.get(TODAY)?.some(t => t.id === ongoingDue.id), false);
+  assert.equal(cal.due.has(TODAY), true);
+  assert.equal(openTodayCount({ days: new Map([[TODAY, [ongoingDue, dated]]]) }, TODAY), 1);
+});
+
 test('overdue and late exclude an open 하는 중 even past its deadline; the deadline itself stays', () => {
   const ongoing = task({ due_date: '2026-11-20', ext: ONGOING });
   const plain = task({ due_date: '2026-11-20' });
@@ -304,6 +346,7 @@ test('SQL files: guard pins the replaced function, rollback restores it, verify 
   const verify = fs.readFileSync(path.join(root, 'operator', name + '_verify.sql'), 'utf8');
   assert.match(up, /BASE_CHANGED/);
   assert.match(up, /34e363bd59aeca3ec6ac810e0d458766/);
+  assert.match(up, /op->>'end'='partial'/);
   assert.match(up, /create or replace function flowme_private\.tu_task_ongoing_op_v1\(op jsonb, mark jsonb\)/);
   assert.match(up, /'task\.ongoing'/);
   assert.match(down, /create or replace function flowme_private\.tu_operation_internal_v1/);
