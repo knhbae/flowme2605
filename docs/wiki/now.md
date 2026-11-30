@@ -1,6 +1,15 @@
 ﻿# 지금 FlowMe
 
-## 지금 운영 (맨 위 한 단락만 최신, 11/30 저녁 갱신)
+## 지금 운영 (맨 위 한 단락만 최신, 11/30 밤 갱신)
+
+- 운영: **`38875eb2` / `BhEgsWjbqNh2cIzFvzyzr`** (`claude/repeat-time-drag-20261130`, e7d16bbd 위). DB 변경 없음.
+  - PC 시간 칸의 반복 블록 아래 끝을 끌면 그날 회차 길이만 바뀐다(`occ.put { own_values }`, 회차 값 + duration, 반복 전체 값은 그대로). 끝낸 회차·목표 시간형·24시 넘김·끄는 도중 바뀐 회차는 거절.
+  - Codex PASS(1차). Inspect 629초, 배포 744초, DEPLOYED. 배포 뒤 3105 /alpha 200(새 빌드), /alpha/old 307, /f 404, 공개 주소 200(새 빌드).
+  - release `D:/flowme-work/codex/repeat-resize-20261130-114454/release`. 복귀: e7d16bbd(`D:/flowme-work/codex/month-boundary-fix-20261130-1055/release`) → bd71946a → c43fa850 → …
+  - P3: 목표 시간형 반복을 탭해도 공통 안내에 '아래 끝을 끌면 길이'가 나온다(손잡이는 없음).
+
+## 11/30 저녁 기록
+
 
 - 운영: **`e7d16bbd` / `fv6oHgmg49HSEe35kYvUU`** (`claude/repeat-time-drag-20261130`, bd71946a 위). DB 변경 없음.
   - 12/1 달 경계 수정 두 건(Codex 11/30 확인 P2). PC '12월 남은 날'이 '비어 있음' 대신 '위에 N개 ↑'를 보이고 누르면 위쪽 기간 묶음을 연다. 자정에 버튼 포커스가 있어도 새 날로 바뀐다(글 쓰는 중이면 입력이 끝날 때까지 기다림).
