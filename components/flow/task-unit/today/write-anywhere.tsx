@@ -5,15 +5,17 @@
 // the tap (flushSync); while a popup is open the first tap elsewhere only closes it; the new folder name keeps a Korean
 // composition's Enter and a second Enter out. Preview accounts only (loaded with the today-v4 parts), one click listener on
 // the day list. Gemini Neon's review of 4085914e (agy-research/review-4085914e, 11/24 23:xx) is answered in the int-h report.
+// 폴더 고르기 v1 (12/1): the choices are the shared 칩 줄 — [기본값 ✓] [최근 3] [폴더 없음] [찾기…]; a folder's own box ends
+// with that folder as the default, a date head (and the empty day's start line) with 폴더 없음 (plan §3). '새 폴더' moved into
+// the 찾기 창 (결정 3), which opens in this popup; its composing Esc and Enter are held (the 11/27 P1 of the old name field).
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { createPortal, flushSync } from 'react-dom';
-import { keyBetween } from '../../../../lib/flow/task-unit/model/sort-key';
-import { newFolderId, newOpId } from '../../../../lib/flow/task-unit/model/ids';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import { isImeComposing } from '../../../../lib/flow/task-unit/compute/line-input';
 import { placeWritePop, primaryChoiceHint, WA_GUIDE, waHit, type WaHit, type WaLayout, type WaLine } from '../../../../lib/flow/task-unit/compute/write-anywhere';
 import { insertLineBelow } from '../line/TuLineList';
-import { normalizedFolder } from '../line/FolderSheet';
+import { chipsFor, FolderChipRow, FolderFind } from '../line/FolderPicker';
+import { defaultFolder, imeHoldsKey } from '../../../../lib/flow/task-unit/compute/folder-picker';
 import { pendingFolder } from '../line/line-return';
 import { snack } from './preview-context';
 import s from './write-anywhere.module.css';
@@ -194,14 +196,16 @@ function gapAt(day: Element, y: number): { line: number; top: number; above: num
   return { line, top: line + 6, above: line - 6 };
 }
 
-type Choice = { label: string; run: () => void };
+/** The 칩 줄 of a gap: its order is made once (the chips do not move while they are pressed); `pick` writes in that folder. */
+type Chips = { order: (string | null)[]; def: string | null; pick: (folder: string | null) => void; find: (seed: string) => void };
 /**
  * `line`: the write line's y; `top`/`left`/`maxWidth`: computed attachment right below (or above) `line`.
  * `anchor`: the date head it belongs to; it follows that head when the list moves. `hold`: the new folder name
  * is being written — no timer, no closing on a scroll.
  */
 type Pop = { line: number; top: number; above: number; left?: number; maxWidth?: number; anchor?: HTMLElement; anchorAt?: number; grab?: boolean; hold?: boolean;
-  side: 'above' | 'below'; plus?: { label: string; run: () => void }; choices?: Choice[]; newFolder?: { day: string } };
+  side: 'above' | 'below'; plus?: { label: string; run: () => void }; chips?: Chips;
+  find?: { def: string | null; seed: string; pick: (folder: string | null, made?: { opId: string }) => void } };
 /** The top choices for a day (date head, start line, above everything), opened by V4Days. */
 export const waTop: { open?: (day: string, anchor: HTMLElement) => void } = {};
 export const GUIDE_KEY = 'flowme-write-anywhere-guide/1';
@@ -222,7 +226,12 @@ export function WriteAnywhere({ store, root, writeNoFolder, writeInFolder, onWri
   const popRef = useRef<Pop | null>(null);
   popRef.current = pop;
   const newFolderComposing = useRef(false);
-  const setNewFolderComposing = useCallback((composing: boolean) => { newFolderComposing.current = composing; }, []);
+  // When the 찾기 field's composition ended last (an Esc right after it is still the composition's, Safari).
+  const findEndedAt = useRef(-1e9);
+  const setNewFolderComposing = useCallback((composing: boolean) => {
+    if (newFolderComposing.current && !composing) findEndedAt.current = Date.now();
+    newFolderComposing.current = composing;
+  }, []);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const hide = () => { clearTimeout(timer.current); newFolderComposing.current = false; setPop(null); };
   // Where the list stood when the popup opened: only a real move closes it (a scroll event can land just after the tap).
@@ -246,47 +255,38 @@ export function WriteAnywhere({ store, root, writeNoFolder, writeInFolder, onWri
   function folderLine(folder: string, day: string) {
     writeInFolder('day/' + day, folder);
   }
-  /** [새 폴더]: the name field, mounted and focused inside this tap (the phone keyboard); no timer while it is written. */
-  function toNewFolder(day: string) {
-    clearTimeout(timer.current);
-    flushSync(() => setPop(p => p && { ...p, choices: undefined, plus: undefined, newFolder: { day }, hold: true }));
-    document.querySelector<HTMLInputElement>('[data-wa-new-folder] input')?.focus();
-  }
-  /** The folder of the task written last, for an empty day's start line (the mockup's "최근 폴더"). */
-  function recentFolder(): string | null {
-    const live = new Set(folders().map(f => f.id));
-    let best: { id: string; at: string } | null = null;
-    for (const t of store.getTasks()) {
-      if (t.deleted_at || !t.folder_id || !live.has(t.folder_id)) continue;
-      const at = String((t as { updated_at?: string }).updated_at ?? (t as { created_at?: string }).created_at ?? '');
-      if (!best || at > best.at) best = { id: t.folder_id, at };
-    }
-    return best?.id ?? null;
-  }
-  function folderChoices(folder: string, after: string | null, day: string): Choice[] {
-    return [
-      { label: title(folder) + '에 할 일', run: () => go(() => { if (!after || !insertLineBelow(after)) folderLine(folder, day); }) },
-      { label: '새 폴더', run: () => toNewFolder(day) },
-      { label: '폴더 없이 할 일', run: () => go(() => noFolder(day)) },
-    ];
+  /**
+   * 칩 줄 for a gap: `folder` is the box it ends (its default), null for a date head or the empty day's start line (폴더 없음;
+   * the start line's old "최근 폴더" is now the first 최근 chip). A chip writes there: the box's own folder under its last
+   * bundle (`after`), another folder on its own line, 폴더 없음 on the day's no-folder line.
+   */
+  function chipsAt(folder: string | null, after: string | null, day: string): Chips {
+    const def = defaultFolder(folder ? { kind: 'folder-end', folder } : { kind: 'date-head' }, store.getFolders());
+    const pick = (id: string | null) => go(() => {
+      if (id === null) noFolder(day);
+      else if (id !== def || !after || !insertLineBelow(after)) folderLine(id, day);
+    });
+    return { order: chipsFor(store.getFolders(), store.getTasks(), def), def, pick, find: seed => toFind(def, pick, seed) };
   }
   /**
-   * The top choices (a date head, above the first line): [폴더 없이 할 일] [새 폴더] only (Gemini 11/25 review, 총괄: the
-   * line there is at the top, so "첫 폴더에 할 일" did not match it). An empty day's start line adds the recent folder (mockup).
+   * [찾기…]: the 찾기 창 in this popup (no timer, no closing on a scroll while it is open). A new folder made there opens its
+   * own line; left empty, the folder goes again (LineV21, as with the old [새 폴더]).
    */
-  function topChoices(day: string, startLine = false): Choice[] {
-    const out: Choice[] = [{ label: '폴더 없이 할 일', run: () => go(() => noFolder(day)) }, { label: '새 폴더', run: () => toNewFolder(day) }];
-    const recent = startLine ? recentFolder() : null;
-    if (recent) out.push({ label: title(recent) + '에 할 일', run: () => go(() => folderLine(recent, day)) });
-    return out;
+  function toFind(def: string | null, pick: (id: string | null) => void, seed: string) {
+    clearTimeout(timer.current);
+    const findPick = (id: string | null, made?: { opId: string }) => {
+      if (made && id) { pendingFolder.id = id; pendingFolder.created = true; pendingFolder.opId = made.opId; pendingFolder.at = Date.now(); }
+      pick(id);
+    };
+    flushSync(() => setPop(p => p && { ...p, chips: undefined, plus: undefined, find: { def, seed, pick: findPick }, hold: true }));
   }
   function popFor(hit: WaHit, day: string, dayEl: Element, y: number): Pop | null {
     const at = { ...gapAt(dayEl, y), side: 'below' as const, grab: true };
     if (hit.kind === 'task') return { ...at, plus: { label: '새 할 일', run: () => go(() => { insertLineBelow(hit.after); }) } };
     if (hit.kind === 'folder-task') return { ...at, plus: { label: '새 할 일', run: () => go(() => { if (hit.folder) folderLine(hit.folder, day); else noFolder(day); }) } };
     if (hit.kind === 'sub') return { ...at, plus: { label: '하위 할 일', run: () => go(() => { insertLineBelow(hit.after); }) } };
-    if (hit.kind === 'folder-end') return { ...at, choices: folderChoices(hit.folder, hit.after, day) };
-    if (hit.kind === 'top') return { ...at, choices: topChoices(day) };
+    if (hit.kind === 'folder-end') return { ...at, chips: chipsAt(hit.folder, hit.after, day) };
+    if (hit.kind === 'top') return { ...at, chips: chipsAt(null, null, day) };
     return null;
   }
   useEffect(() => {
@@ -304,7 +304,7 @@ export function WriteAnywhere({ store, root, writeNoFolder, writeInFolder, onWri
       const at = dayEl && !anchor.hasAttribute('data-wa-start')
         ? gapAt(dayEl, headBottom + 1)
         : { line: Math.round(r.bottom + 2), top: Math.round(r.bottom + 8), above: Math.round(r.top - 6) };
-      show({ ...at, anchor, anchorAt: r.bottom, grab: true, side: 'below', choices: topChoices(day, anchor.hasAttribute('data-wa-start')) }, 6000);
+      show({ ...at, anchor, anchorAt: r.bottom, grab: true, side: 'below', chips: chipsAt(null, null, day) }, 6000);
     };
     return () => { waTop.open = undefined; };
   });
@@ -350,23 +350,24 @@ export function WriteAnywhere({ store, root, writeNoFolder, writeInFolder, onWri
       const p = popRef.current;
       if (!p) return;
       if (e.key === 'Escape') {
-        if (isImeComposing(e, newFolderComposing.current)) return;
+        // The 찾기 field's composition (and an Esc right after it ended) keeps the popup (11/27 P1).
+        if (imeHoldsKey(e, newFolderComposing.current, findEndedAt.current, Date.now())) return;
         e.preventDefault();
         e.stopPropagation();
         hide();
         return;
       }
-      if (p.newFolder || isImeComposing(e, false)) return;
+      if (p.find || isImeComposing(e, false)) return;
       const active = document.activeElement;
       if (!isNodeInsidePop(active, box.current)) return;
       if (e.target && !isNodeInsidePop(e.target, box.current)) return;
       if (e.key === 'Enter') {
         if (isButtonNode(e.target) || isButtonNode(active)) return;
-        const primary = p.choices?.[0] ?? p.plus;
+        const chips = p.chips, primary = chips ? () => chips.pick(chips.def) : p.plus?.run;
         if (!primary) return;
         e.preventDefault();
         e.stopPropagation();
-        primary.run();
+        primary();
         return;
       }
       if (e.key === 'ArrowDown' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowLeft') {
@@ -509,7 +510,7 @@ export function WriteAnywhere({ store, root, writeNoFolder, writeInFolder, onWri
   // Hold focus inside the popup when opened, unless another editable field currently holds focus.
   useLayoutEffect(() => {
     const el = box.current;
-    if (!pop?.grab || pop.newFolder || !el) return;
+    if (!pop?.grab || pop.find || !el) return;
     const active = document.activeElement;
     if (isNodeInsidePop(active, el) || isEditableNode(active)) return;
     el.focus({ preventScroll: true });
@@ -525,78 +526,19 @@ export function WriteAnywhere({ store, root, writeNoFolder, writeInFolder, onWri
     <div ref={box} tabIndex={-1} className={s.pop} data-wa-side={pop.side}
       style={{ top: pop.top, left: popLeft, maxWidth: popMaxWidth }}>
       {pop.plus && <button type="button" className={s.plus} data-wa-plus="" onClick={pop.plus.run}><span aria-hidden="true">+</span>{pop.plus.label}</button>}
-      {pop.choices && <div className={s.menu} role="group" aria-label="어디에 쓸까요">
-        {pop.choices[0] && <div className={s.hint} data-wa-hint="">{primaryChoiceHint(pop.choices[0].label)}</div>}
-        <div className={s.choiceGrid} data-wa-choices={pop.choices.length}>
-          {pop.choices.map((c, i) =>
-            <button type="button" key={c.label} className={i === 0 ? s.pri : s.sec} data-wa-choice={i} onClick={c.run}>{c.label}</button>)}
-        </div>
+      {pop.chips && <div className={s.chipMenu} role="group" aria-label="어디에 쓸까요">
+        <div className={s.hint} data-wa-hint="">{primaryChoiceHint(pop.chips.def ? title(pop.chips.def) + '에 할 일' : '폴더 없이 할 일')}</div>
+        <FolderChipRow folders={store.getFolders()} order={pop.chips.order} value={pop.chips.def} label="쓸 폴더" className={s.waChips}
+          choose={pop.chips.pick} find={pop.chips.find} />
       </div>}
-      {pop.newFolder && <NewFolder store={store} day={pop.newFolder.day} onComposingChange={setNewFolderComposing} done={(folder, created, opId) => {
-        hide(); onWrite?.();
-        // The new folder's own line, in its box (where its first task shows); left empty, the folder goes again (LineV21).
-        if (created) { pendingFolder.id = folder; pendingFolder.created = true; pendingFolder.opId = opId; pendingFolder.at = Date.now(); }
-        writeInFolder('day/' + pop.newFolder!.day, folder);
-      }} />}
+      {pop.find && <div className={s.waFind} data-wa-find="">
+        <FolderFind mode="inline" folders={store.getFolders()} tasks={store.getTasks()} value={pop.find.def} title="어디에 쓸까요" store={store}
+          seed={pop.find.seed} onComposingChange={setNewFolderComposing} close={hide} pick={pop.find.pick}
+          // Left empty, a folder made here goes again with its line (LineV21), so the notice carries no 되돌리기 of its own.
+          undoMade={false} />
+      </div>}
     </div>
   </div>, document.body);
-}
-
-/**
- * [새 폴더]: its name, then the first task's line in it. The form's own submit (Enter, the keyboard's 완료) makes it, never
- * a Korean composition's Enter, and only once; the name is read from the field itself (a composition's last syllable can
- * reach the field just before). Gemini review P1-4.
- */
-function NewFolder({ store, onComposingChange, done }: { store: TuStore; day: string; onComposingChange?: (composing: boolean) => void; done: (folder: string, created: boolean, opId: string) => void }) {
-  const [name, setName] = useState('');
-  const field = useRef<HTMLInputElement>(null), composing = useRef(false), sent = useRef(false);
-  const pendingSubmit = useRef(false), latestValue = useRef('');
-  useEffect(() => () => { pendingSubmit.current = false; composing.current = false; onComposingChange?.(false); }, [onComposingChange]);
-  const submit = (rawValue?: string) => {
-    if (composing.current) return;
-    const title = (rawValue ?? field.current?.value ?? latestValue.current).normalize('NFC').trim().replace(/\s+/g, ' ');
-    if (sent.current || !title || store.readOnly) return;
-    sent.current = true;
-    pendingSubmit.current = false;
-    const folders = store.getFolders().filter(f => !f.deleted_at);
-    const same = folders.find(f => normalizedFolder(f.title) === normalizedFolder(title));
-    if (same) { done(same.id, false, ''); return; }
-    const id = newFolderId(), opId = newOpId(), last = folders.reduce<string | null>((k, f) => k === null || k < f.sort_key ? f.sort_key : k, null);
-    void store.commitOps([{ kind: 'folder.put', id, opId, at: Date.now(), row: { title, sort_key: keyBetween(last, null, store.deviceId.slice(-2)) ?? (last || 'U') } }]).catch(() => {});
-    done(id, true, opId);
-  };
-  const onCreateClick = () => {
-    if (composing.current) {
-      pendingSubmit.current = true;
-      if (field.current && typeof document !== 'undefined' && document.activeElement === field.current) field.current.blur();
-      return;
-    }
-    submit();
-  };
-  return <form className={s.newFolder} data-wa-new-folder="" onSubmit={e => { e.preventDefault(); if (!composing.current) submit(); }}>
-    <input ref={field} autoFocus aria-label="새 폴더 이름" placeholder="새 폴더 이름" maxLength={100} value={name} enterKeyHint="done"
-      onChange={e => { latestValue.current = e.target.value; sent.current = false; setName(e.target.value); }}
-      onCompositionStart={() => { composing.current = true; pendingSubmit.current = false; onComposingChange?.(true); }}
-      onCompositionEnd={e => {
-        composing.current = false;
-        onComposingChange?.(false);
-        const committed = e.currentTarget.value;
-        latestValue.current = committed;
-        setName(committed);
-        if (pendingSubmit.current) {
-          pendingSubmit.current = false;
-          submit(committed);
-        }
-      }}
-      onKeyDown={e => {
-        if (isImeComposing(e, composing.current)) {
-          if (e.key === 'Escape') pendingSubmit.current = false;
-          if (e.key === 'Enter' || e.code === 'Enter') { e.preventDefault(); e.stopPropagation(); }
-          return;
-        }
-      }} />
-    <button type="button" onClick={onCreateClick} disabled={!name.trim()}>만들기</button>
-  </form>;
 }
 
 /**

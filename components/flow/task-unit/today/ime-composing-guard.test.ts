@@ -552,7 +552,27 @@ test('3. FolderJourneyDetail 빠른 추가 & FolderForm: 조합 중 Esc 닫기·
   }
 });
 
-test('4. WriteAnywhere 새 폴더: 캡처 단계 Esc가 대상 필드 조합 상태와 229를 검사하고 조합 종료 후에는 닫는다', () => {
+/** 폴더 고르기 v1: the date head's popup → [찾기…] → the 찾기 창 inside it (결정 3: '새 폴더' lives there now). */
+function openDateHeadFind(harness: { render: (p: never) => React.ReactNode }, props: unknown) {
+  const { FolderChipRow, FolderFind } = req('../line/FolderPicker') as typeof import('../line/FolderPicker');
+  const fakeAnchor = {
+    closest: () => null,
+    hasAttribute: () => true,
+    getBoundingClientRect: () => ({ top: 40, bottom: 72, left: 0, right: 200 }),
+  } as unknown as HTMLElement;
+  waTop.open!(TODAY, fakeAnchor);
+  let tree = harness.render(props as never);
+  const chips = findElements(tree, el => el.type === FolderChipRow)[0];
+  assert.ok(chips, 'the date head opens the 칩 줄');
+  assert.equal(chips.props.value, null, 'a date head writes without a folder by default');
+  (chips.props.find as (seed: string) => void)('');
+  tree = harness.render(props as never);
+  const find = findElements(tree, el => el.type === FolderFind)[0];
+  assert.ok(find, '찾기… opens the 찾기 창 in the popup');
+  return { tree, find, fakeAnchor };
+}
+
+test('4. WriteAnywhere 찾기 창: 캡처 단계 Esc가 조합 상태·229·조합 직후(Safari)를 검사하고, 조합이 끝난 뒤에는 닫는다', () => {
   const store = makeMockStore();
   const rootEl = {
     scrollTop: 0,
@@ -561,46 +581,21 @@ test('4. WriteAnywhere 새 폴더: 캡처 단계 Esc가 대상 필드 조합 상
     removeEventListener() {},
     getBoundingClientRect: () => ({ top: 0, bottom: 800, left: 0, right: 390 }),
   } as unknown as HTMLElement;
-
+  const realNow = Date.now;
   withMockBrowserEnv({}, ({ dispatchWindowKey }) => {
     const harness = createComponentHarness(WriteAnywhere);
-    const props = {
-      store,
-      root: () => rootEl,
-      writeNoFolder: () => {},
-      writeInFolder: () => {},
-    };
+    const props = { store, root: () => rootEl, writeNoFolder: () => {}, writeInFolder: () => {} };
     try {
       harness.render(props);
       assert.equal(typeof waTop.open, 'function');
-
-      // Open date-head popup -> switch to [새 폴더]
-      const fakeAnchor = {
-        closest: () => null,
-        hasAttribute: () => true,
-        getBoundingClientRect: () => ({ top: 40, bottom: 72, left: 0, right: 200 }),
-      } as unknown as HTMLElement;
-      waTop.open!(TODAY, fakeAnchor);
-
-      let tree = harness.render(props);
-      const newFolderBtn = findElements(tree, el => el.type === 'button' && el.props.children === '새 폴더')[0];
-      assert.ok(newFolderBtn, '새 폴더 button rendered');
-      (newFolderBtn.props.onClick as () => void)();
-
-      tree = harness.render(props);
-      const newFolderEl = findElements(tree, el => typeof el.type === 'function' && el.props.day === TODAY)[0];
-      assert.ok(newFolderEl, 'NewFolder component mounted');
-
-      const nfHarness = createComponentHarness(newFolderEl.type as (p: Record<string, unknown>) => React.ReactNode);
+      const { find } = openDateHeadFind(harness, props);
+      const fHarness = createComponentHarness(find.type as (p: Record<string, unknown>) => React.ReactNode);
       try {
-        const nfTree = nfHarness.render(newFolderEl.props);
-        const input = findElements(nfTree, el => el.type === 'input' && el.props['aria-label'] === '새 폴더 이름')[0];
+        const fTree = fHarness.render(find.props);
+        const input = findElements(fTree, el => el.type === 'input' && el.props['aria-label'] === '폴더 찾기 또는 새 폴더 이름')[0];
         assert.ok(input);
-
-        // Start composing in NewFolder input
+        assert.equal(input.props.placeholder, '폴더 찾기 · 새 폴더 이름');
         (input.props.onCompositionStart as () => void)();
-
-        // Capture Esc with 229/true, 229/false, and 27/false while composing -> MUST NOT close popup
         for (const ev of [
           { key: 'Escape', keyCode: 229, isComposing: true },
           { key: 'Escape', keyCode: 229, isComposing: false },
@@ -608,25 +603,30 @@ test('4. WriteAnywhere 새 폴더: 캡처 단계 Esc가 대상 필드 조합 상
         ]) {
           const res = dispatchWindowKey(ev, true);
           assert.equal(res.prevented, false, 'capture Esc ignored during composition');
-          tree = harness.render(props);
-          assert.ok(tree !== null, 'popup stays open during composition');
+          assert.ok(harness.render(props) !== null, 'popup stays open during composition');
         }
-
-        // Composing Enter on NewFolder prevents default submit & stops propagation
         const compEnter = mkKeyEvent({ key: 'Enter', keyCode: 229, isComposing: true });
         (input.props.onKeyDown as (e: unknown) => void)(compEnter.event);
         assert.equal(compEnter.state().prevented, true);
         assert.equal(compEnter.state().stopped, true);
+        const compEsc = mkKeyEvent({ key: 'Escape', keyCode: 229, isComposing: true });
+        (input.props.onKeyDown as (e: unknown) => void)(compEsc.event);
+        assert.equal(compEsc.state().stopped, true, 'the field keeps a composing Esc from the page');
 
-        // End composition -> normal capture Esc closes popup
+        // Safari ends the composition before the Esc keydown (11/27 P1): that Esc still belongs to the composition.
         (input.props.onCompositionEnd as (e: { currentTarget: { value: string } }) => void)({ currentTarget: { value: '날짜폴더다김' } });
+        const early = dispatchWindowKey({ key: 'Escape', keyCode: 27, isComposing: false }, true);
+        assert.equal(early.prevented, false, 'an Esc right after compositionend does not close');
+        assert.ok(harness.render(props) !== null);
+
+        Date.now = () => realNow() + 5000;
         const closedRes = dispatchWindowKey({ key: 'Escape', keyCode: 27, isComposing: false }, true);
         assert.equal(closedRes.prevented, true);
         assert.equal(closedRes.stopped, true);
-        tree = harness.render(props);
-        assert.equal(tree, null, 'normal Esc closes WriteAnywhere popup');
+        assert.equal(harness.render(props), null, 'a later Esc closes the popup');
       } finally {
-        nfHarness.unmount();
+        Date.now = realNow;
+        fHarness.unmount();
       }
     } finally {
       harness.unmount();
@@ -634,10 +634,10 @@ test('4. WriteAnywhere 새 폴더: 캡처 단계 Esc가 대상 필드 조합 상
   });
 });
 
-test('4b. WriteAnywhere 새 폴더 만들기 버튼: 조합 중 클릭은 즉시 저장하지 않고 compositionend 확정값으로 한 번 저장한다', () => {
+test('4b. WriteAnywhere 찾기 창 새 폴더: 조합 중 Enter는 만들지 않고, 조합이 끝난 이름으로 한 번만 만들어 그 폴더 줄을 연다', () => {
   const committedOps: TuOp[][] = [];
   const writtenFolders: string[] = [];
-  const store = makeMockStore({ onCommit: ops => committedOps.push(ops) });
+  const store = makeMockStore({ onCommit: ops => committedOps.push(ops), folders: [mkFolder('f-work', '회사')] });
   const rootEl = {
     scrollTop: 0,
     classList: { add() {}, remove() {} },
@@ -645,7 +645,6 @@ test('4b. WriteAnywhere 새 폴더 만들기 버튼: 조합 중 클릭은 즉시
     removeEventListener() {},
     getBoundingClientRect: () => ({ top: 0, bottom: 800, left: 0, right: 390 }),
   } as unknown as HTMLElement;
-
   withMockBrowserEnv({}, () => {
     const harness = createComponentHarness(WriteAnywhere);
     const props = {
@@ -656,75 +655,49 @@ test('4b. WriteAnywhere 새 폴더 만들기 버튼: 조합 중 클릭은 즉시
     };
     try {
       harness.render(props);
-      const fakeAnchor = {
-        closest: () => null,
-        hasAttribute: () => true,
-        getBoundingClientRect: () => ({ top: 40, bottom: 72, left: 0, right: 200 }),
-      } as unknown as HTMLElement;
-      waTop.open!(TODAY, fakeAnchor);
-
-      let tree = harness.render(props);
-      const newFolderBtn = findElements(tree, el => el.type === 'button' && el.props.children === '새 폴더')[0];
-      (newFolderBtn.props.onClick as () => void)();
-
-      tree = harness.render(props);
-      const newFolderEl = findElements(tree, el => typeof el.type === 'function' && el.props.day === TODAY)[0];
-      const nfHarness = createComponentHarness(newFolderEl.type as (p: Record<string, unknown>) => React.ReactNode);
+      const { find } = openDateHeadFind(harness, props);
+      const fHarness = createComponentHarness(find.type as (p: Record<string, unknown>) => React.ReactNode);
       try {
-        let nfTree = nfHarness.render(newFolderEl.props);
-        let input = findElements(nfTree, el => el.type === 'input' && el.props['aria-label'] === '새 폴더 이름')[0];
-        let createBtn = findElements(nfTree, el => el.type === 'button' && el.props.children === '만들기')[0];
-        assert.ok(input && createBtn);
+        const inputOf = (tree: React.ReactNode) => findElements(tree, el => el.type === 'input' && el.props['aria-label'] === '폴더 찾기 또는 새 폴더 이름')[0];
+        let fTree = fHarness.render(find.props);
+        (inputOf(fTree).props.onCompositionStart as () => void)();
+        (inputOf(fTree).props.onChange as (e: { target: { value: string } }) => void)({ target: { value: '새폴더기' } });
+        fTree = fHarness.render(find.props);
+        const newRow = findElements(fTree, el => el.type === 'button' && el.props['data-folder-new'] === '')[0];
+        assert.ok(newRow, 'a name no folder has: the new-folder row');
+        const enter1 = mkKeyEvent({ key: 'Enter', keyCode: 229, isComposing: true });
+        (inputOf(fTree).props.onKeyDown as (e: unknown) => void)(enter1.event);
+        assert.equal(committedOps.length, 0, 'a composing Enter makes nothing');
+        assert.ok(harness.render(props) !== null, 'the popup stays');
 
-        // Start Korean composition ("새폴더기")
-        (input.props.onCompositionStart as () => void)();
-        (input.props.onChange as (e: { target: { value: string } }) => void)({ target: { value: '새폴더기' } });
-        nfTree = nfHarness.render(newFolderEl.props);
-        input = findElements(nfTree, el => el.type === 'input' && el.props['aria-label'] === '새 폴더 이름')[0];
-        createBtn = findElements(nfTree, el => el.type === 'button' && el.props.children === '만들기')[0];
-        assert.equal(createBtn.props.disabled, false);
-
-        // Clicking 만들기 while composing MUST NOT submit immediately (even if clicked twice)
-        (createBtn.props.onClick as () => void)();
-        (createBtn.props.onClick as () => void)();
-        assert.equal(committedOps.length, 0, 'does not commit folder before compositionend');
-        assert.equal(writtenFolders.length, 0, 'does not close popup before compositionend');
-        tree = harness.render(props);
-        assert.ok(tree !== null, 'popup remains open while waiting for compositionend');
-
-        // Composition ends with finalized value -> submits ONCE with finalized title
-        (input.props.onCompositionEnd as (e: { currentTarget: { value: string } }) => void)({
-          currentTarget: { value: '새폴더김' },
-        });
-        assert.equal(committedOps.length, 1, 'commits folder exactly once after compositionend');
+        (inputOf(fTree).props.onCompositionEnd as (e: { currentTarget: { value: string } }) => void)({ currentTarget: { value: '새폴더김' } });
+        fTree = fHarness.render(find.props);
+        const enter2 = mkKeyEvent({ key: 'Enter', keyCode: 13 });
+        (inputOf(fTree).props.onKeyDown as (e: unknown) => void)(enter2.event);
+        (inputOf(fTree).props.onKeyDown as (e: unknown) => void)(mkKeyEvent({ key: 'Enter', keyCode: 13 }).event);
+        assert.equal(committedOps.length, 1, 'made exactly once');
         const putOp = committedOps[0][0] as Extract<TuOp, { kind: 'folder.put' }>;
         assert.equal(putOp.kind, 'folder.put');
-        assert.equal(putOp.row.title, '새폴더김');
-        assert.equal(writtenFolders.length, 1);
+        assert.equal(putOp.row.title, '새폴더김', 'the composed name, last syllable included');
+        assert.deepEqual(writtenFolders, [putOp.id], 'the new folder’s own line opens');
+        assert.equal(harness.render(props), null, 'the popup closes');
 
-        // Non-composing click still submits immediately
-        waTop.open!(TODAY, fakeAnchor);
-        tree = harness.render(props);
-        const newFolderBtn2 = findElements(tree, el => el.type === 'button' && el.props.children === '새 폴더')[0];
-        (newFolderBtn2.props.onClick as () => void)();
-        tree = harness.render(props);
-        const newFolderEl2 = findElements(tree, el => typeof el.type === 'function' && el.props.day === TODAY)[0];
-        const nfHarness2 = createComponentHarness(newFolderEl2.type as (p: Record<string, unknown>) => React.ReactNode);
+        // An existing name picks that folder; nothing is made.
+        const again = openDateHeadFind(harness, props).find;
+        const h2 = createComponentHarness(again.type as (p: Record<string, unknown>) => React.ReactNode);
         try {
-          let nfTree2 = nfHarness2.render(newFolderEl2.props);
-          const input2 = findElements(nfTree2, el => el.type === 'input' && el.props['aria-label'] === '새 폴더 이름')[0];
-          (input2.props.onChange as (e: { target: { value: string } }) => void)({ target: { value: '일반폴더' } });
-          nfTree2 = nfHarness2.render(newFolderEl2.props);
-          const createBtn2 = findElements(nfTree2, el => el.type === 'button' && el.props.children === '만들기')[0];
-          (createBtn2.props.onClick as () => void)();
-          assert.equal(committedOps.length, 2);
-          const putOp2 = committedOps[1][0] as Extract<TuOp, { kind: 'folder.put' }>;
-          assert.equal(putOp2.row.title, '일반폴더');
+          let t2 = h2.render(again.props);
+          (inputOf(t2).props.onChange as (e: { target: { value: string } }) => void)({ target: { value: '회사' } });
+          t2 = h2.render(again.props);
+          assert.equal(findElements(t2, el => el.type === 'button' && el.props['data-folder-new'] === '').length, 0, 'no new row for an existing name');
+          (inputOf(t2).props.onKeyDown as (e: unknown) => void)(mkKeyEvent({ key: 'Enter', keyCode: 13 }).event);
+          assert.equal(committedOps.length, 1);
+          assert.deepEqual(writtenFolders.slice(-1), ['f-work']);
         } finally {
-          nfHarness2.unmount();
+          h2.unmount();
         }
       } finally {
-        nfHarness.unmount();
+        fHarness.unmount();
       }
     } finally {
       harness.unmount();

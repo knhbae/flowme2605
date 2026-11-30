@@ -85,9 +85,9 @@ export type FolderFindProps = {
   pick: (id: string | null, made?: FolderMade) => void;
   close: () => void;
   back?: () => void;
-  /** A new folder's 4-second notice: by default 되돌리기 undoes the folder.put; `undoMade` runs first (the write line moves
-   * its line out of the folder before it goes). */
-  undoMade?: (id: string) => void;
+  /** A new folder's 4-second notice: by default 되돌리기 undoes the folder.put; a function runs first (the write line moves
+   * its line out of the folder before it goes); false: the notice only (the host takes the folder back itself). */
+  undoMade?: ((id: string) => void) | false;
   onComposingChange?: (composing: boolean) => void;
 };
 /** 찾기 창 (2단계). */
@@ -136,9 +136,10 @@ export function FolderFind(props: FolderFindProps) {
     const op = newFolderPut(store.getFolders().filter(f => !f.deleted_at), name, store.deviceId);
     void store.commitOps([op]).catch(() => {});
     const undoMade = props.undoMade;
-    snack(undoMade
-      ? { text: createdText(op.row.title), duration: 4000, action: { label: '되돌리기', run: () => { undoMade(op.id); void store.undo({ firstOpId: op.opId }).catch(() => {}); } } }
-      : { text: createdText(op.row.title), duration: 4000, undo: { firstOpId: op.opId } });
+    const text = createdText(op.row.title);
+    snack(undoMade === false ? { text, duration: 4000 }
+      : undoMade ? { text, duration: 4000, action: { label: '되돌리기', run: () => { undoMade(op.id); void store.undo({ firstOpId: op.opId }).catch(() => {}); } } }
+      : { text, duration: 4000, undo: { firstOpId: op.opId } });
     pick(op.id, { opId: op.opId, title: op.row.title });
   }
   function run(i: number) {

@@ -17,12 +17,12 @@
 .menu .pri { background: var(--v4-acc, #0f766e); color: var(--v4-onacc, #fff); }
 .choiceGrid[data-wa-choices="3"] .pri { grid-column: 1 / -1; text-align: start; }
 .menu .sec { font-weight: 500; }
-.newFolder { display: flex; gap: 6px; padding: 6px; border: 1px solid var(--v4-line, #eceeed); border-radius: 16px; background: var(--v4-bg, #fff); }
-.newFolder input { min-width: 0; min-height: 44px; padding: 0 10px; border: 1px solid var(--v4-line, #eceeed); border-radius: 10px; font: inherit;
-  background: var(--v4-bg, #fff); color: var(--v4-ink, #131716); }
-.newFolder button { min-height: 44px; padding: 0 14px; border: 0; border-radius: 10px; background: var(--v4-acc, #0f766e);
-  color: var(--v4-onacc, #fff); font: inherit; font-weight: 700; }
-.newFolder button:disabled { opacity: .45; }
+/* 폴더 고르기 v1: the 칩 줄 (wrapping, mockup ②) and the 찾기 창 inside the popup. */
+.chipMenu { display: flex; flex-direction: column; gap: 4px; max-width: 100%; padding: 6px 8px 8px; border: 1px solid var(--v4-line, #eceeed);
+  border-radius: 14px; background: var(--v4-bg, #fff); box-sizing: border-box; }
+.waChips { flex-wrap: wrap; overflow: visible; }
+.waFind { width: 312px; max-width: 100%; max-height: min(420px, 60dvh); display: flex; flex-direction: column; padding-top: 6px;
+  border: 1px solid var(--v4-line, #eceeed); border-radius: 14px; background: var(--v4-bg, #fff); box-sizing: border-box; }
 .guide { display: flex; align-items: center; gap: 6px; margin: 4px 0 6px; padding: 4px 4px 4px 12px; border-radius: 12px;
   background: var(--v4-accbg, #e1f2ee); color: var(--v4-accd, #0a5a53); font-size: .875rem; word-break: keep-all; }
 .guide span { flex: 1; }

@@ -54,10 +54,40 @@ test('자동 완성 (11/24): up to three earlier titles sit in their own row abo
   assert.doesNotMatch(board(['date']), /data-board-chips/, 'no row without suggestions');
 });
 
-test('폴더 판 다른 폴더 (11/24): one field finds folders by the engine (초성 too) or names a new one', () => {
-  const { FolderPick } = req('./FolderPick') as typeof import('./FolderPick');
-  const folders = [{ id: 'a', title: '회사', deleted_at: null }, { id: 'b', title: '장보기', deleted_at: null }, { id: 'c', title: '운동', deleted_at: null }] as never[];
-  const html = renderToStaticMarkup(React.createElement(FolderPick, { folders, lastUsed: new Map(), value: null, choose: noop, create: noop }));
-  assert.match(html, /폴더 찾기 · 새 폴더 이름/); assert.match(html, /폴더 없음/);
-  assert.deepEqual([...html.matchAll(/<button[^>]*>([^<]+)<\/button>/g)].map(m => m[1]), ['폴더 없음', '회사', '장보기', '운동']);
+// 폴더 고르기 v1 (12/1): the shared 칩 줄 and 찾기 창 (FolderPicker) replace the 11/24 FolderPick.
+const pf = (id: string, title: string, sort_key: string, more: Record<string, unknown> = {}) =>
+  ({ id, title, sort_key, parent_id: null, pinned: false, closed_on: null, deleted_at: null, color: null, ...more });
+const pickerFolders = [pf('a', '회사', 'B'), pf('b', '장보기', 'C'), pf('c', '운동', 'A', { pinned: true }), pf('d', '개발', 'A', { parent_id: 'a' }),
+  pf('e', '자격증', 'D', { closed_on: '2026-11-01' })] as never[];
+const pickerTasks = [{ folder_id: 'b', updated_at: '2026-11-30T09:00:00Z', deleted_at: null }, { folder_id: 'a', updated_at: '2026-11-30T08:00:00Z', deleted_at: null }];
+const texts = (html: string, attr: string) => [...html.matchAll(new RegExp('<button[^>]*' + attr + '[^>]*>(.*?)</button>', 'g'))].map(m => m[1].replace(/<[^>]+>/g, ''));
+
+test('폴더 고르기 칩 줄: [기본값 ✓] [최근] [폴더 없음] [찾기…]; ✓ only on the line’s folder', () => {
+  const { FolderChipRow, chipsFor } = req('./FolderPicker') as typeof import('./FolderPicker');
+  const order = chipsFor(pickerFolders, pickerTasks, 'c');
+  assert.deepEqual(order, ['c', 'b', 'a', null]);
+  const html = renderToStaticMarkup(React.createElement(FolderChipRow, { folders: pickerFolders, order, value: 'c', choose: noop, find: noop }));
+  assert.deepEqual(texts(html, 'data-folder-chip='), ['운동', '장보기', '회사', '폴더 없음']);
+  assert.deepEqual(texts(html, 'data-folder-find'), ['찾기…']);
+  assert.equal([...html.matchAll(/aria-pressed="true"/g)].length, 1);
+  assert.match(html, /data-folder-chip="c"[^>]*aria-pressed="true"|aria-pressed="true"[^>]*data-folder-chip="c"/);
+  const none = renderToStaticMarkup(React.createElement(FolderChipRow, { folders: pickerFolders, order: chipsFor(pickerFolders, pickerTasks, null), value: null, choose: noop, find: noop }));
+  assert.deepEqual(texts(none, 'data-folder-chip='), ['폴더 없음', '장보기', '회사'], 'a date head: 폴더 없음 first, then 최근');
+});
+
+test('폴더 고르기 찾기 창: one field (찾기 · 새 폴더 이름), 최근 then 전체 in 폴더 탭 order, sub-folders indented, 끝낸 폴더 folded', () => {
+  const { FolderFind } = req('./FolderPicker') as typeof import('./FolderPicker');
+  const html = renderToStaticMarkup(React.createElement(FolderFind, { folders: pickerFolders, tasks: pickerTasks, value: 'a', title: '어느 폴더에 쓸까요',
+    mode: 'inline', pick: noop, close: noop }));
+  assert.match(html, /placeholder="폴더 찾기 · 새 폴더 이름"/);
+  assert.match(html, /최근.*전체/s);
+  assert.deepEqual(texts(html, 'data-folder-recent='), ['폴더 없음', '장보기', '회사']);
+  assert.deepEqual(texts(html, 'data-folder-row='), ['폴더 없음', '운동📌', '회사✓', '개발', '장보기'], '📌 first, then sort_key; 개발 under 회사');
+  assert.deepEqual(texts(html, 'data-folder-closed-toggle'), ['끝낸 폴더 1 ▾']);
+  assert.doesNotMatch(html, /autofocus/i, 'no focus on render (the phone keeps its keyboard down)');
+  const sheet = renderToStaticMarkup(React.createElement(FolderFind, { folders: pickerFolders, tasks: pickerTasks, title: '2개를 폴더로 옮기기', sub: '날짜는 그대로예요.',
+    allowNone: false, pick: noop, close: noop }));
+  assert.match(sheet, /role="dialog" aria-modal="true" aria-label="2개를 폴더로 옮기기"/);
+  assert.match(sheet, /날짜는 그대로예요\./);
+  assert.ok(!texts(sheet, 'data-folder-row=').includes('폴더 없음'), '폴더 없음 left out when it is not allowed');
 });

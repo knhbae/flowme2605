@@ -5,13 +5,12 @@
 // line's kind and look change. Mockup planning/20261117-talk/style-mockup/line-input-v2.html; brief LINE-INPUT-v2-NOTES §8.
 import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type MutableRefObject, type RefObject } from 'react';
 import { localToday, weekday } from '../../../../lib/flow/task-unit/compute/dates';
-import { BOARD_LABEL, boardKeys, dateChoiceOn, dateChoices, dateValue, emptyEnter, folderChoices, keyHints, lineShortcut, linePlaceholder, OUT_NOTICE,
+import { BOARD_LABEL, boardKeys, dateChoiceOn, dateChoices, dateValue, emptyEnter, keyHints, lineShortcut, linePlaceholder, OUT_NOTICE,
   REPEAT_CHOICES, type DateChoice, type LineSlot, type ShortcutKey } from '../../../../lib/flow/task-unit/compute/line-input';
 import { detachTask } from '../../../../lib/flow/task-unit/actions/commands';
 import { detachTo, memoAppend, memoFits, nestTask, nestedPlace, promotedPlace, strayMemoTask, taskToMemo } from '../../../../lib/flow/task-unit/actions/line-kind';
 import { newOpId } from '../../../../lib/flow/task-unit/model/ids';
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
-import { compareOrder } from '../../../../lib/flow/task-unit/model/sort-key';
 import type { TuRepeatDraft } from '../../../../lib/flow/task-unit/model/stage3';
 import type { TuPlace, TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuTask, TuWhen } from '../../../../lib/flow/task-unit/model/types';
@@ -24,7 +23,9 @@ import { LineBoard, type BoardItem } from './LineBoard';
 import { isMac, usePhysicalKeyboard } from './keyboard-kind';
 import { lineReturn, pendingFolder } from './line-return';
 import { TimePanel } from './TimePanel';
-import { FolderPick } from './FolderPick';
+// 폴더 고르기 v1 (12/1): the 폴더 panel is the shared 칩 줄, [찾기…] the 찾기 창 (FolderPicker; this part is lazy already).
+import { chipsFor, FolderFind } from './FolderPicker';
+import { withPicked } from '../../../../lib/flow/task-unit/compute/folder-picker';
 import { suggestTasks, type TaskSuggestion } from '../../../../lib/flow/task-unit/compute/suggest';
 // 줄 쓰기 v2.1 (11/24 feedback): ↑·↓ across lines load with this part (preview accounts only).
 import './line-arrows';
@@ -111,6 +112,9 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
   const [, setKindShown] = useState<Kind | null>(null);
   const [left, setLeft] = useState(false);
   const [panel, setPanel] = useState<Panel>(null);
+  /** The 폴더 panel's chips, made when it opens: [이 줄의 폴더 ✓] [최근 3] [폴더 없음] (they do not move while pressed). */
+  const folderRow = useRef<(string | null)[] | null>(null);
+  if (panel !== 'folder' && panel !== 'folder-sheet') folderRow.current = null;
   // Preview lines are always inside TuToday's TaskActionsProvider (더 보기 opens 자세히 through it).
   const taskActions = useTaskActions();
   // A physical keyboard: the board is one row under the line with its keys shown (not pinned over the list).
@@ -487,19 +491,21 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
         maxDay={ctx.maxDay} onAnchor={ctx.onAnchor} chooseWhen={w => moveTo(w, sub)} />
       {!sub && <DateSheet due value={p.due_date ?? null} choose={due => { setPanel(null); ctx.changePlace({ ...ctx.place(), due_date: due }); }} />}</>;
   } else if (panel === 'folder' || panel === 'folder-sheet') {
-    const folders = store.getFolders().filter(f => !f.deleted_at).sort(compareOrder);
-    const { shown, more } = folderChoices(folders, p.folder_id);
-    items = [{ key: 'folder-none', label: '폴더 없음', pressed: !p.folder_id, onClick: () => pickFolder(null) },
-      ...shown.map((f): BoardItem => ({ key: 'folder-' + f.id, label: f.title, pressed: p.folder_id === f.id, onClick: () => pickFolder(f.id) })),
-      { key: 'folder-more', label: more ? '다른 폴더' : '+ 새 폴더', expanded: panel === 'folder-sheet', onClick: () => setPanel(panel === 'folder-sheet' ? 'folder' : 'folder-sheet') },
+    const folders = store.getFolders(), current = p.folder_id ?? null;
+    const order = folderRow.current ??= chipsFor(folders, store.getTasks(), current);
+    const live = order.filter(fid => fid === null || folders.some(f => f.id === fid && !f.deleted_at));
+    items = [...live.map((fid): BoardItem => ({ key: 'folder-' + (fid ?? 'none'), label: fid ? folders.find(f => f.id === fid)?.title ?? '' : '폴더 없음',
+        pressed: current === fid, onClick: () => pickFolder(fid) })),
+      { key: 'folder-find', label: '찾기…', expanded: panel === 'folder-sheet', onClick: () => setPanel(panel === 'folder-sheet' ? 'folder' : 'folder-sheet') },
       back('폴더')];
     label = '폴더 고르기';
     if (panel === 'folder-sheet') {
-      // 자동 완성: one field finds a folder (ranked by the engine, recent first) or names a new one.
-      const lastUsed = new Map<string, string>();
-      for (const task of store.getTasks()) if (task.folder_id && !task.deleted_at && (lastUsed.get(task.folder_id) ?? '') < task.updated_at) lastUsed.set(task.folder_id, task.updated_at);
-      sheet = <FolderPick value={p.folder_id} folders={store.getFolders()} lastUsed={lastUsed} choose={pickFolder}
-        create={title => { setPanel(null); ctx.createFolder(title); }} />;
+      // 찾기 창: one field finds a folder (초성 too, 최근 first) or names a new one; Esc goes back to the line, text kept.
+      sheet = <FolderFind mode="inline" folders={folders} tasks={store.getTasks()} value={current} title="어느 폴더에 쓸까요" store={store}
+        autoFocus={physical || undefined} close={() => { setPanel(null); ctx.restoreFocus(); }}
+        // 되돌리기 of a folder made here: a line still written in it goes back to where it was first.
+        undoMade={made => { if (ctx.isEditing() && ctx.place().folder_id === made) ctx.changePlace({ ...ctx.place(), folder_id: current }); }}
+        pick={fid => { folderRow.current = withPicked(order, fid); pickFolder(fid); }} />;
     }
   } else if (panel === 'repeat') {
     items = [...REPEAT_CHOICES.map((c): BoardItem => ({ key: 'repeat-' + c.key, label: c.label, pressed: c.key === 'none' ? true : undefined,
@@ -516,7 +522,7 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
         return { key, label: name, disabled: full, value: full ? '가득 찼어요' : undefined,
           onClick: () => { if (t && !full) setKind({ k: 'memo', parent: t }); } };
       }
-      case 'folder': return { key, label: name, value: slot.folder ?? '없음', onClick: () => setPanel('folder') };
+      case 'folder': return { key, label: name, value: slot.folder ?? '없음', onClick: () => setPanel(physical ? 'folder-sheet' : 'folder') };
       case 'date': return { key, label: name, value: k.k === 'sub' ? '위 할 일과 같이' : dateValue(p, today), onClick: () => setPanel('date') };
       case 'more': return { key, label: name, onClick: more };
       default: return { key, label: name, value: '안 함', onClick: () => setPanel('repeat') };
