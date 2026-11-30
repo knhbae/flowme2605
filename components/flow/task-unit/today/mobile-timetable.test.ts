@@ -8,7 +8,7 @@ import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { buildTimetableWrite, writeTitle } from '../../../../lib/flow/task-unit/actions/mobile-timetable-commands';
-import { timetableDay } from '../../../../lib/flow/task-unit/compute/mobile-timetable';
+import { blockKeyOpens, timetableDay, undoneWriteText, writeMemoFor } from '../../../../lib/flow/task-unit/compute/mobile-timetable';
 import { parseTimeMinutes } from '../../../../lib/flow/task-unit/compute/time-grid';
 import { isImeComposing } from '../../../../lib/flow/task-unit/compute/line-input';
 import { newFolderId, newOpId, newRepeatId, newTaskId } from '../../../../lib/flow/task-unit/model/ids';
@@ -24,7 +24,7 @@ import { memoryDatabase } from '../../../../lib/flow/task-unit/store/idb';
 const req = createRequire(__filename);
 req.extensions['.css'] = m => { m.exports = new Proxy({}, { get: (_t, k) => (k === '__esModule' ? undefined : String(k)) }); };
 Object.assign(globalThis, { React });
-const { MobileTimetable } = req('./MobileTimetable') as typeof import('./MobileTimetable');
+const { MobileTimetable, revealDoneRow } = req('./MobileTimetable') as typeof import('./MobileTimetable');
 const actions = req('./timetable-actions') as typeof import('./timetable-actions');
 
 const DAY = '2026-11-30', NEXT = '2026-12-01';
@@ -42,13 +42,13 @@ const mkRepeat = (id: string, title: string, time: string | null, over: Partial<
 } as TuRepeat);
 const work = { id: 'f-work', title: '벤처 투자', sort_key: 'B', color: 'indigo', deleted_at: null } as unknown as TuFolder;
 const fit = { id: 'f-fit', title: '운동', sort_key: 'A', color: 'green', deleted_at: null } as unknown as TuFolder;
-function fakeStore(tasks: TuTask[], repeats: TuRepeat[] = [], folders: TuFolder[] = [work, fit], readOnly = false): TuStore {
-  return { deviceId: 'device-1', readOnly, getTasks: () => tasks, getTask: (id: string) => tasks.find(t => t.id === id),
+function fakeStore(tasks: TuTask[], repeats: TuRepeat[] = [], folders: TuFolder[] = [work, fit], readOnly = false, owner = 'owner-a'): TuStore {
+  return { owner, deviceId: 'device-1', readOnly, getTasks: () => tasks, getTask: (id: string) => tasks.find(t => t.id === id),
     getFolders: () => folders, getRepeats: () => repeats, getOccurrences: () => [], getDayRecords: () => [],
     subscribe: () => () => {}, subscribeStatus: () => () => {} } as unknown as TuStore;
 }
-function render(tasks: TuTask[], repeats: TuRepeat[] = [], over: Partial<import('./MobileTimetable').MobileTimetableProps> = {}) {
-  const store = fakeStore(tasks, repeats);
+function render(tasks: TuTask[], repeats: TuRepeat[] = [], over: Partial<import('./MobileTimetable').MobileTimetableProps> = {}, owner = 'owner-a') {
+  const store = fakeStore(tasks, repeats, [work, fit], false, owner);
   return renderToStaticMarkup(React.createElement(MobileTimetable, {
     store, tasks, repeats, occurrences: [], paused: new Set<string>(), today: DAY, day: DAY, setDay: () => {}, showLine: () => {},
     nowMinutes: 13 * 60 + 20, ...over,
@@ -280,4 +280,78 @@ test('first load: TuApp reaches only the tiny [목록 | 시간표] choice; the t
   assert.ok(fs.readFileSync(path.join(__dirname, 'v4-parts.ts'), 'utf8').includes("export { MobileTimetable } from './MobileTimetable';"));
   // Phone preview only: the PC/tablet side panel is untouched.
   assert.ok(today.includes("const ttOn=preview && !wide && tab==='today' && !past && phoneView==='grid';"));
+});
+
+test('Codex fix 1: the kept draft and last folder belong to one owner; another account on the same page starts empty', () => {
+  const a = writeMemoFor('owner-a');
+  a.draft = 'A의 비공개 메모'; a.last = { folderId: 'f-work', at: Date.now() };
+  const mine = render([], [], { initialSheet: { kind: 'write', at: 10 * 60 + 30, back: false } }, 'owner-a');
+  assert.ok(tag(mine, 'data-v4-tt-input').includes('value="A의 비공개 메모"'), 'the same owner gets the text back');
+  assert.ok(tag(mine, 'data-v4-tt-folder="f-work"').includes('aria-pressed="true"'));
+  const other = render([], [], { initialSheet: { kind: 'write', at: 10 * 60 + 30, back: false } }, 'owner-b');
+  assert.ok(!other.includes('A의 비공개 메모'), 'no draft from the other account');
+  assert.ok(tag(other, 'data-v4-tt-folder=""').includes('aria-pressed="true"'), 'no previous folder: 폴더 없음');
+  assert.deepEqual(writeMemoFor('owner-a'), { draft: '', last: null, written: null }, 'switching back does not bring A’s text either');
+  const today = fs.readFileSync(path.join(__dirname, 'TuToday.tsx'), 'utf8');
+  assert.ok(today.includes('<MobileTimetable key={store.owner}'), 'a new owner mounts a fresh timetable');
+});
+
+test('Codex fix 2: 목록에서 보기 on a done block opens today’s 끝낸 일 fold with its own toggle, then shows that row', () => {
+  const frames: (() => void)[] = [];
+  const visible = { getClientRects: () => [1] };
+  let open = false; const added: string[] = []; let scrolled = false;
+  const row = { ...visible, scrollIntoView: () => { scrolled = true; }, classList: { add: (c: string) => added.push(c), remove: () => {} } };
+  const toggle = { ...visible, click: () => { open = true; } };
+  const root = { querySelector: (sel: string) => {
+    if (sel.startsWith('[data-tu-line=')) return null;
+    if (sel === '[data-v4-done-item="task-1"]') return open ? row : null;
+    if (sel.startsWith('[data-v4-today-done-toggle]')) return open ? null : toggle;
+    return null;
+  } };
+  const doc = { querySelector: (sel: string) => (sel === '[data-tu-workspace]' ? root : null) } as unknown as Document;
+  revealDoneRow('task-1', true, doc, cb => frames.push(cb), 'hl');
+  for (let i = 0; i < 5 && frames.length; i++) frames.shift()!();
+  assert.equal(open, true, 'the fold was opened by its toggle');
+  assert.equal(scrolled, true);
+  assert.deepEqual(added, ['hl']);
+  // Another day has no fold to open: nothing is clicked.
+  open = false;
+  revealDoneRow('task-1', false, doc, cb => frames.push(cb), 'hl');
+  for (let i = 0; i < 70 && frames.length; i++) frames.shift()!();
+  assert.equal(open, false);
+  const src = fs.readFileSync(path.join(__dirname, 'MobileTimetable.tsx'), 'utf8');
+  assert.ok(src.includes('if (item.done) revealDoneRow(item.key, day === today);'));
+});
+
+test('Codex fix 3: Enter / Space on the check circle is the circle’s (완료), not the block sheet’s', () => {
+  const block = {}, circle = {};
+  assert.equal(blockKeyOpens({ key: 'Enter', target: block, currentTarget: block }), true);
+  assert.equal(blockKeyOpens({ key: ' ', target: block, currentTarget: block }), true);
+  assert.equal(blockKeyOpens({ key: 'Enter', target: circle, currentTarget: block }), false, 'a key from the circle inside');
+  assert.equal(blockKeyOpens({ key: 'Enter', target: block, currentTarget: block, isComposing: true }), false);
+  assert.equal(blockKeyOpens({ key: 'a', target: block, currentTarget: block }), false);
+  const src = fs.readFileSync(path.join(__dirname, 'MobileTimetable.tsx'), 'utf8');
+  assert.ok(src.includes("onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') e.stopPropagation(); }}"), 'the circle keeps its keys');
+  assert.ok(src.includes('if (!blockKeyOpens({ key: e.key, target: e.target, currentTarget: e.currentTarget'));
+});
+
+test('Codex fix 4: a written line undone within a minute gives its text back to the write sheet (v8)', async () => {
+  const at = 1_000_000;
+  const written = { id: 'task-x', text: '미팅 준비', at };
+  assert.equal(undoneWriteText(written, undefined, at + 5000), '미팅 준비');
+  assert.equal(undoneWriteText(written, { deleted_at: 'x' }, at + 5000), '미팅 준비');
+  assert.equal(undoneWriteText(written, { deleted_at: null }, at + 5000), null, 'still there: nothing comes back');
+  assert.equal(undoneWriteText(written, undefined, at + 61_000), null, 'long after: not refilled');
+  assert.equal(undoneWriteText(null, undefined, at), null);
+  const s = await realStore();
+  try {
+    const w = actions.ttWrite(s, { text: '미팅 준비', folderId: null, folderName: null, day: DAY, minute: 16 * 60 });
+    await apply(s, w);
+    const id = (w as { id?: string }).id!;
+    assert.equal(undoneWriteText({ id, text: '미팅 준비', at: Date.now() }, s.getTask(id), Date.now()), null);
+    await undo(s, (w as { ops: TuOp[] }).ops);
+    assert.equal(undoneWriteText({ id, text: '미팅 준비', at: Date.now() }, s.getTask(id), Date.now()), '미팅 준비');
+  } finally { s.close(); }
+  const src = fs.readFileSync(path.join(__dirname, 'MobileTimetable.tsx'), 'utf8');
+  assert.ok(src.includes('wm.written = res.id ? { id: res.id, text: text.trim(), at: Date.now() } : null;'));
 });

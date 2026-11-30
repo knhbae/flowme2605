@@ -608,7 +608,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
           <div className={v4.ttSeg} role="group" aria-label="보기">{(['list','grid'] as const).map(key=><button type="button" key={key} data-v4-phone-view={key} aria-pressed={phoneView===key}
             onClick={()=>{setPhoneView(key);writePhoneView(typeof localStorage!=='undefined'?localStorage:undefined,key);}}>{key==='list'?'목록':'시간표'}</button>)}</div></div>}
         {preview && !wide && <div ref={setPhoneHeadHost} className={v4.phoneHeadHost} data-v4-phone-head-host="" hidden={ttOn}/>}
-        {ttOn && <MobileTimetable store={store} tasks={tasks} repeats={repeats} occurrences={occurrences} paused={paused} today={today} day={ttDay??today}
+        {ttOn && <MobileTimetable key={store.owner} store={store} tasks={tasks} repeats={repeats} occurrences={occurrences} paused={paused} today={today} day={ttDay??today}
           setDay={date=>setTtDay(date===today?null:date)} head={ttHead} showLine={target=>{setPhoneView('list');go(target);}}/>}
         <div ref={view} className={styles.viewport} data-tu-scroll="days" onScroll={extend} hidden={ttOn}>
           {preview && wide && <button type="button" className={v4.pastRow0} data-v4-row="past" onClick={()=>{setCompact(false);setPast(true);}}>

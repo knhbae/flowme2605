@@ -176,6 +176,30 @@ export function writeFolders<F extends Pick<TuFolder, 'id' | 'deleted_at' | 'sor
   return folders.filter(f => !f.deleted_at).sort((a, b) => (a.sort_key < b.sort_key ? -1 : a.sort_key > b.sort_key ? 1 : a.title.localeCompare(b.title)));
 }
 
+/**
+ * What the write sheet keeps between openings (v4): the text left when it was closed, the folder written last (10-minute
+ * rule) and the line just written (its text comes back if that line is undone). One slot for the signed-in owner only:
+ * another owner on the same page (account switch) starts empty, and the earlier owner's text is dropped (Codex 11/30).
+ */
+export type WriteMemo = { draft: string; last: { folderId: string | null; at: number } | null; written: { id: string; text: string; at: number } | null };
+let memo: { owner: string; value: WriteMemo } | null = null;
+export function writeMemoFor(owner: string): WriteMemo {
+  if (!memo || memo.owner !== owner) memo = { owner, value: { draft: '', last: null, written: null } };
+  return memo.value;
+}
+/** A written line that is gone again within a minute (its notice's 되돌리기, Ctrl+Z) gives its text back to the sheet (v8). */
+export const WRITE_UNDO_REFILL_MS = 60_000;
+export function undoneWriteText(written: WriteMemo['written'], task: { deleted_at: string | null } | undefined, now: number): string | null {
+  if (!written || now - written.at > WRITE_UNDO_REFILL_MS || now < written.at) return null;
+  return !task || task.deleted_at ? written.text : null;
+}
+
+/** Enter / Space on a block itself opens its sheet; keys from the check circle inside it (and IME keys) are not the block's. */
+export function blockKeyOpens(e: { key: string; target: unknown; currentTarget: unknown; isComposing?: boolean; keyCode?: number }): boolean {
+  if (e.target !== e.currentTarget || e.isComposing || e.keyCode === 229) return false;
+  return e.key === 'Enter' || e.key === ' ';
+}
+
 export const hm = formatTimeMinutes;
 const WEEKDAY_KO = '월화수목금토일';
 /** "11.30 (월)" (mockup). */

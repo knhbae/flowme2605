@@ -9,9 +9,9 @@ import { LIFT_VIBRATE_MS, LONG_PRESS_MS } from '../../../../lib/flow/task-unit/a
 import { addDays } from '../../../../lib/flow/task-unit/compute/dates';
 import { isImeComposing } from '../../../../lib/flow/task-unit/compute/line-input';
 import {
-  blockFolderPlace, canLiftBlock, defaultWriteFolder, dragStartMinutes, edgeScrollStep, gridHeight, gridStartHour, hm,
+  blockFolderPlace, blockKeyOpens, canLiftBlock, defaultWriteFolder, dragStartMinutes, edgeScrollStep, gridHeight, gridStartHour, hm,
   layoutTimetable, minuteY, nextFreeSlot, nextLength, pressMove, shiftedStart, stripSummary, timetableDay, ttDayLabel,
-  TT_ADJUST_MIN, TT_NO_FOLDER, TT_SLOT_PX, TT_SUPPRESS_CLICK_MS, writeFolders, type TtTimed, type TtUnplaced,
+  TT_ADJUST_MIN, TT_NO_FOLDER, TT_SLOT_PX, TT_SUPPRESS_CLICK_MS, undoneWriteText, writeFolders, writeMemoFor, type TtTimed, type TtUnplaced,
 } from '../../../../lib/flow/task-unit/compute/mobile-timetable';
 import type { DailyTarget } from '../../../../lib/flow/task-unit/compute/search';
 import { blockDurationMinutes, DAY_MINUTES, type DurationInfo } from '../../../../lib/flow/task-unit/compute/time-grid';
@@ -24,6 +24,7 @@ import { folderColors } from '../folders/FolderIcon';
 import { openRepeatDetail, snack } from './preview-context';
 import { keyboardInset } from './reveal';
 import { ttClearTime, ttFinish, ttLength, ttSetTime, ttUncheck, ttWrite, type TtResult, type TtSubject } from './timetable-actions';
+import daily from '../daily/Daily.module.css';
 import s from './MobileTimetable.module.css';
 
 export type TtSheet = { kind: 'pick'; at: number | null } | { kind: 'write'; at: number; back: boolean } | { kind: 'block'; key: string };
@@ -45,9 +46,32 @@ export type MobileTimetableProps = {
   initialSheet?: TtSheet | null;
 };
 
-// Kept while the view is switched away (v4): the text being written when the sheet was closed, and the folder written last.
-let draft = '';
-let lastWrite: { folderId: string | null; at: number } | null = null;
+/**
+ * 목록에서 보기 for a done block: today's done lines sit in the folded '끝낸 일 N ▾' (TodayDoneFold), so the fold is opened
+ * with its own toggle and the done row is shown; a done line still in the list (settling, another day) is left to the
+ * line jump. Gives up after about a second.
+ */
+export function revealDoneRow(key: string, onToday: boolean, doc: Pick<Document, 'querySelector'> = document,
+  frame: (cb: () => void) => unknown = requestAnimationFrame, flash = daily.highlight): void {
+  const q = key.replace(/["\\]/g, m => '\\' + m);
+  const shown = (el: Element | null) => !!el && el.getClientRects().length > 0;
+  let tries = 0, opened = false;
+  const step = () => {
+    const root = doc.querySelector('[data-tu-workspace]') ?? doc;
+    if (shown(root.querySelector('[data-tu-line="' + q + '"]'))) return;
+    const row = root.querySelector<HTMLElement>('[data-v4-done-item="' + q + '"]');
+    if (row && shown(row)) {
+      row.scrollIntoView({ block: 'nearest' });
+      row.classList.add(flash);
+      setTimeout(() => row.classList.remove(flash), 1500);
+      return;
+    }
+    const toggle = onToday && !opened ? root.querySelector<HTMLButtonElement>('[data-v4-today-done-toggle][aria-expanded="false"]') : null;
+    if (toggle && shown(toggle)) { opened = true; toggle.click(); }
+    if (++tries < 60) frame(step);
+  };
+  frame(step);
+}
 
 const NO_FOLDER_COLOR = 'var(--v4-more)';
 const nowMinutesOf = () => { const d = new Date(); return d.getHours() * 60 + d.getMinutes(); };
@@ -61,7 +85,9 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
   const folders = useSyncExternalStore(store.subscribe, store.getFolders, store.getFolders);
   const [nowMin, setNowMin] = useState(() => fixedNow ?? nowMinutesOf());
   const [sheet, setSheet] = useState<TtSheet | null>(initialSheet);
-  const [wFold, setWFold] = useState<string | null>(() => defaultWriteFolder(lastWrite, Date.now(), folders));
+  // The write sheet's kept text and last folder belong to this owner only (an account switch starts empty).
+  const wm = writeMemoFor(store.owner);
+  const [wFold, setWFold] = useState<string | null>(() => defaultWriteFolder(wm.last, Date.now(), folders));
   const [pressKey, setPressKey] = useState<string | null>(null);
   const [lift, setLift] = useState<{ key: string; at: number } | null>(null);
   const [inset, setInset] = useState(0);
@@ -215,16 +241,19 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
   }
   function openWrite(at: number, back: boolean) {
     if (store.readOnly) return;
-    flushSync(() => { setWFold(defaultWriteFolder(lastWrite, Date.now(), folders)); setSheet({ kind: 'write', at, back }); });
+    // A line written here and undone gives its text back (v8).
+    const back2 = wm.draft ? null : undoneWriteText(wm.written, wm.written ? store.getTask(wm.written.id) : undefined, Date.now());
+    if (back2 !== null) { wm.draft = back2; wm.written = null; }
+    flushSync(() => { setWFold(defaultWriteFolder(wm.last, Date.now(), folders)); setSheet({ kind: 'write', at, back }); });
     // Focus inside the tap: a phone opens its keyboard only then.
     inputRef.current?.focus({ preventScroll: true });
   }
-  function keepDraft() { if (inputRef.current) draft = inputRef.current.value; }
+  function keepDraft() { if (inputRef.current) wm.draft = inputRef.current.value; }
   function dismiss() {
     if (sheet?.kind === 'write') {
       keepDraft();
       close();
-      if (draft.trim()) snack({ text: '쓰던 글은 남겨 뒀어요' });
+      if (wm.draft.trim()) snack({ text: '쓰던 글은 남겨 뒀어요' });
       return;
     }
     close();
@@ -235,10 +264,11 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
     const text = el.value;
     const res = ttWrite(store, { text, folderId: wFold, folderName: folderName(wFold), day, minute: sheet.at });
     if (!res.ok) { if (res.message) snack({ text: res.message }); else el.focus(); return; }
-    lastWrite = { folderId: wFold, at: Date.now() };
-    draft = '';
+    wm.last = { folderId: wFold, at: Date.now() };
+    wm.draft = '';
+    wm.written = res.id ? { id: res.id, text: text.trim(), at: Date.now() } : null;
     close();
-    if (!await commit(res)) draft = text;
+    if (!await commit(res)) { wm.draft = text; wm.written = null; }
   }
   function place(entry: TtUnplaced, at: number) {
     close();
@@ -302,6 +332,7 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
           showLine(item.kind === 'task'
             ? { kind: 'task', id: item.task.id, day, unit: 'day', folderId: item.folderId }
             : { kind: 'repeat', id: item.repeat.id, day, unit: 'day', folderId: item.folderId });
+          if (item.done) revealDoneRow(item.key, day === today);
         }}>목록에서 보기<small>기록·진행률·폴더는 여기서</small></button>
           : item.kind === 'repeat' && <button type="button" className={s.act} data-v4-tt-act="detail" onClick={() => {
             close();
@@ -330,7 +361,7 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
     <p className={s.sub}>{hm(at)}–{hm(Math.min(DAY_MINUTES, at + 30))} · 30분</p>
     <div className={s.wrow} style={{ '--fc': folderColor(wFold) } as CSSProperties} data-v4-tt-wrow={wFold ?? ''}>
       <input ref={inputRef} className={s.win} data-v4-tt-input="" placeholder="할 일 쓰기" autoComplete="off" enterKeyHint="done"
-        aria-label="새 할 일" defaultValue={draft}
+        aria-label="새 할 일" defaultValue={wm.draft}
         onCompositionStart={() => { composing.current = true; }}
         onCompositionEnd={() => { composing.current = false; }}
         onBlur={() => { composing.current = false; }}
@@ -383,7 +414,8 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
             onContextMenu={e => e.preventDefault()}
             onClick={() => { if (Date.now() >= suppressUntil.current) setSheet({ kind: 'block', key: item.key }); }}
             onKeyDown={e => {
-              if ((e.key !== 'Enter' && e.key !== ' ') || isImeComposing(e)) return;
+              // The check circle's own Enter / Space finishes the block; only keys on the block itself open its sheet.
+              if (!blockKeyOpens({ key: e.key, target: e.target, currentTarget: e.currentTarget, isComposing: e.nativeEvent.isComposing, keyCode: e.keyCode })) return;
               e.preventDefault();
               setSheet({ kind: 'block', key: item.key });
             }}>
@@ -394,6 +426,7 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
             <button type="button" className={s.ck} data-v4-tt-check={item.key} disabled={store.readOnly}
               aria-label={`${item.title} ${hm(item.startMin)}–${hm(end)} ${item.done ? '완료 취소' : '완료'}`}
               onPointerDown={e => e.stopPropagation()}
+              onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') e.stopPropagation(); }}
               onClick={e => { e.stopPropagation(); toggleDone(item); }}><i aria-hidden="true" /></button>
           </div>;
         })}
