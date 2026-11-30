@@ -11,7 +11,7 @@ import { isImeComposing } from '../../../../lib/flow/task-unit/compute/line-inpu
 import {
   blockFolderPlace, blockKeyOpens, canLiftBlock, defaultWriteFolder, dragStartMinutes, edgeScrollStep, gridHeight, gridStartHour, hm,
   layoutTimetable, minuteY, nextFreeSlot, nextLength, pressMove, shiftedStart, stripSummary, timetableDay, ttDayLabel,
-  TT_ADJUST_MIN, TT_NO_FOLDER, TT_SLOT_PX, TT_SUPPRESS_CLICK_MS, undoneWriteText, writeFolders, writeMemoFor, type TtTimed, type TtUnplaced,
+  TT_ADJUST_MIN, TT_NO_FOLDER, TT_SLOT_PX, TT_SUPPRESS_CLICK_MS, undoneWriteText, writeMemoFor, type TtTimed, type TtUnplaced,
 } from '../../../../lib/flow/task-unit/compute/mobile-timetable';
 import type { DailyTarget } from '../../../../lib/flow/task-unit/compute/search';
 import { blockDurationMinutes, DAY_MINUTES, type DurationInfo } from '../../../../lib/flow/task-unit/compute/time-grid';
@@ -21,6 +21,10 @@ import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuTask } from '../../../../lib/flow/task-unit/model/types';
 import { activeSeriesFor } from '../../../../lib/flow/task-unit/repeat/edit-model';
 import { folderColors } from '../folders/FolderIcon';
+// 폴더 고르기 v1 (12/1): the write sheet's chips are the shared 칩 줄 (기본값 → 최근 3 → 폴더 없음 → 찾기…), the default as
+// confirmed 11/30 (폴더 없음; the folder written within 10 minutes).
+import { chipsFor, FolderChipRow, FolderFind } from '../line/FolderPicker';
+import { withPicked } from '../../../../lib/flow/task-unit/compute/folder-picker';
 import { openRepeatDetail, snack } from './preview-context';
 import { keyboardInset } from './reveal';
 import { ttClearTime, ttFinish, ttLength, ttSetTime, ttUncheck, ttWrite, type TtResult, type TtSubject } from './timetable-actions';
@@ -88,6 +92,9 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
   // The write sheet's kept text and last folder belong to this owner only (an account switch starts empty).
   const wm = writeMemoFor(store.owner);
   const [wFold, setWFold] = useState<string | null>(() => defaultWriteFolder(wm.last, Date.now(), folders));
+  /** The chips' order, made when the write sheet opens (they do not move while pressed); the 찾기 창's typed text while open. */
+  const [wOrder, setWOrder] = useState<(string | null)[]>(() => chipsFor(folders, store.getTasks(), wFold));
+  const [wFind, setWFind] = useState<string | null>(null);
   const [pressKey, setPressKey] = useState<string | null>(null);
   const [lift, setLift] = useState<{ key: string; at: number } | null>(null);
   const [inset, setInset] = useState(0);
@@ -244,7 +251,8 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
     // A line written here and undone gives its text back (v8).
     const back2 = wm.draft ? null : undoneWriteText(wm.written, wm.written ? store.getTask(wm.written.id) : undefined, Date.now());
     if (back2 !== null) { wm.draft = back2; wm.written = null; }
-    flushSync(() => { setWFold(defaultWriteFolder(wm.last, Date.now(), folders)); setSheet({ kind: 'write', at, back }); });
+    const def = defaultWriteFolder(wm.last, Date.now(), folders);
+    flushSync(() => { setWFold(def); setWOrder(chipsFor(folders, store.getTasks(), def)); setWFind(null); setSheet({ kind: 'write', at, back }); });
     // Focus inside the tap: a phone opens its keyboard only then.
     inputRef.current?.focus({ preventScroll: true });
   }
@@ -374,14 +382,12 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
         }} />
       <button type="button" className={s.wgo} data-v4-tt-save="" onClick={() => void saveWrite()}>넣기</button>
     </div>
-    <div className={s.chips + ' ' + s.one} role="group" aria-label="폴더">
-      {[null, ...writeFolders(folders).map(f => f.id)].map(id => <button key={id ?? ''} type="button" className={s.chip} data-v4-tt-folder={id ?? ''}
-        aria-pressed={id === wFold} style={{ '--fc': folderColor(id) } as CSSProperties}
-        // The chip keeps the keyboard up and what is written.
-        onPointerDown={e => e.preventDefault()} onMouseDown={e => e.preventDefault()}
-        onClick={() => { setWFold(id); inputRef.current?.focus({ preventScroll: true }); }}>
-        <span className={s.dot} aria-hidden="true" />{folderName(id) ?? TT_NO_FOLDER}</button>)}
-    </div>
+    {/* A chip keeps the keyboard up and what is written; 찾기… lets the keyboard go (the 찾기 창 opens without it). */}
+    <FolderChipRow folders={folders} order={wOrder} value={wFold} keepFocus className={s.ttChips}
+      choose={id => { setWFold(id); inputRef.current?.focus({ preventScroll: true }); }} find={seed => setWFind(seed)} />
+    {wFind !== null && <FolderFind folders={folders} tasks={store.getTasks()} value={wFold} title="폴더 고르기" store={store} seed={wFind}
+      back={() => setWFind(null)} close={() => { setWFind(null); inputRef.current?.focus({ preventScroll: true }); }}
+      pick={id => { setWFind(null); setWFold(id); setWOrder(o => withPicked(o, id)); inputRef.current?.focus({ preventScroll: true }); }} />}
   </>;
 
   return <div className={s.root} data-v4-timetable={day}>

@@ -95,15 +95,20 @@ test('empty-slot sheet: + 새 할 일 쓰기 · time first, then waiting tasks a
   assert.ok(strip.includes('>+ 새 할 일 쓰기</button>') && strip.includes('오늘 할 일이 모두 시간표에 있습니다.'));
 });
 
-test('write sheet: ‹ back, time range, input + [넣기], one row of folder chips with 폴더 없음 first and pressed by default', () => {
-  const html = render(sampleTasks(), [], { initialSheet: { kind: 'write', at: 16 * 60, back: true } });
+test('write sheet: ‹ back, time range, input + [넣기], the shared 칩 줄 — 폴더 없음 (default, pressed) · 최근 · 찾기…', () => {
+  // 폴더 고르기 v1: 기본값 → 최근 3 → 폴더 없음 → 찾기… (the default here is 폴더 없음, so it comes first).
+  const used = sampleTasks().map(t => ({ ...t, updated_at: t.id === 't4' ? '2026-11-30T10:00:00Z' : t.folder_id ? '2026-11-30T09:00:00Z' : '' }));
+  const html = render(used, [], { initialSheet: { kind: 'write', at: 16 * 60, back: true } });
   assert.ok(html.includes('aria-label="할 일 고르기로 돌아가기"') && html.includes('16:00에 새 할 일') && html.includes('16:00–16:30 · 30분'));
   assert.ok(tag(html, 'data-v4-tt-input').includes('placeholder="할 일 쓰기"') && tag(html, 'data-v4-tt-input').includes('enterKeyHint="done"'));
   assert.ok(html.includes('>넣기</button>'));
-  assert.ok(html.includes('class="chips one" role="group" aria-label="폴더"'));
-  const chips = [...html.matchAll(/data-v4-tt-folder="([^"]*)"/g)].map(m => m[1]);
-  assert.deepEqual(chips, ['', 'f-fit', 'f-work'], '폴더 없음, then folders in order');
-  assert.ok(tag(html, 'data-v4-tt-folder=""').includes('aria-pressed="true"'));
+  assert.ok(tag(html, 'class="chips ttChips"').includes('role="group" aria-label="폴더"'));
+  const chips = [...html.matchAll(/data-folder-chip="([^"]*)"/g)].map(m => m[1]);
+  assert.deepEqual(chips, ['', 'f-fit', 'f-work'], '폴더 없음 (the default), then the folders written last');
+  assert.ok(tag(html, 'data-folder-chip=""').includes('aria-pressed="true"'));
+  assert.ok(/data-folder-find=""[^>]*>찾기…<\/button>/.test(html), '찾기… ends the row');
+  const fresh = render(sampleTasks(), [], { initialSheet: { kind: 'write', at: 16 * 60, back: true } }, 'owner-fresh');
+  assert.deepEqual([...fresh.matchAll(/data-folder-chip="([^"]*)"/g)].map(m => m[1]), [''], 'nothing written yet: 폴더 없음 and 찾기… only');
   assert.ok(tag(html, 'data-v4-tt-wrow').includes('--fc:var(--v4-more)'), 'the input bar shows the chosen folder’s colour');
 });
 
@@ -131,7 +136,7 @@ test('Korean typing: Enter saves only when no syllable is being composed; the gu
     || src.includes("if (isImeComposing(e, composing.current)) return;\r\n          e.preventDefault();\r\n          void saveWrite();"));
   assert.ok(src.includes('onCompositionStart={() => { composing.current = true; }}') && src.includes('onCompositionEnd={() => { composing.current = false; }}'));
   // The chips keep the keyboard (and the syllable) where it is; focus goes in inside the tap so a phone opens its keyboard.
-  assert.ok(src.includes('onPointerDown={e => e.preventDefault()} onMouseDown={e => e.preventDefault()}'));
+  assert.ok(src.includes('<FolderChipRow folders={folders} order={wOrder} value={wFold} keepFocus'), 'the shared 칩 줄 with keepFocus');
   assert.ok(src.includes("inputRef.current?.focus({ preventScroll: true });"));
   assert.equal(writeTitle('  장보기\n우유  '), '장보기 우유');
 });
@@ -287,10 +292,10 @@ test('Codex fix 1: the kept draft and last folder belong to one owner; another a
   a.draft = 'A의 비공개 메모'; a.last = { folderId: 'f-work', at: Date.now() };
   const mine = render([], [], { initialSheet: { kind: 'write', at: 10 * 60 + 30, back: false } }, 'owner-a');
   assert.ok(tag(mine, 'data-v4-tt-input').includes('value="A의 비공개 메모"'), 'the same owner gets the text back');
-  assert.ok(tag(mine, 'data-v4-tt-folder="f-work"').includes('aria-pressed="true"'));
+  assert.ok(tag(mine, 'data-folder-chip="f-work"').includes('aria-pressed="true"'));
   const other = render([], [], { initialSheet: { kind: 'write', at: 10 * 60 + 30, back: false } }, 'owner-b');
   assert.ok(!other.includes('A의 비공개 메모'), 'no draft from the other account');
-  assert.ok(tag(other, 'data-v4-tt-folder=""').includes('aria-pressed="true"'), 'no previous folder: 폴더 없음');
+  assert.ok(tag(other, 'data-folder-chip=""').includes('aria-pressed="true"'), 'no previous folder: 폴더 없음');
   assert.deepEqual(writeMemoFor('owner-a'), { draft: '', last: null, written: null }, 'switching back does not bring A’s text either');
   const today = fs.readFileSync(path.join(__dirname, 'TuToday.tsx'), 'utf8');
   assert.ok(today.includes('<MobileTimetable key={store.owner}'), 'a new owner mounts a fresh timetable');

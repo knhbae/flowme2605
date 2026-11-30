@@ -28,6 +28,8 @@ export { NotificationSettings } from '../settings/NotificationSettings';
 export { AccountDeletionEntry } from '../account/AccountRemovalResult';
 export { ConflictPick } from './ConflictPick';
 export { SelectBarV2 } from '../actions/SelectBarV2';
+// 폴더 고르기 v1: the 칩 줄 + 찾기 창 of 옮기기 시트 '다른 폴더로' (MoveSheet is on the first load).
+export { FolderChooser } from '../line/FolderPicker';
 export { moveV2Kit } from '../actions/move-v2-drag';
 export { FolderHeadMenu, FolderMoveSheet, SideDayList, TopMenu } from './D4Parts';
 // A press on a goal row's stand-in before RecordSlots finishes loading is buffered and replayed on mount.

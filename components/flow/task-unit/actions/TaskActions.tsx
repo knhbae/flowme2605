@@ -46,7 +46,9 @@ type Controls={openMenu:(id:string)=>void;childOf:string|null;memoId:string|null
   modal:boolean;
   /** today-v4 (V11-2): the task shown in 자세히, and what that page does through the same paths as the menu. */
   detail:string|null;openDetail:(id:string)=>void;closeDetail:()=>void;
-  setPercentFor:(id:string,percent:number)=>void;transfer:(id:string,mode:TransferMode)=>void;remove:(id:string)=>void};
+  setPercentFor:(id:string,percent:number)=>void;transfer:(id:string,mode:TransferMode)=>void;remove:(id:string)=>void;
+  /** 폴더 고르기 v1: 자세히 '폴더' moves the task straight to the folder picked (the same path as 옮기기 '다른 폴더로'). */
+  toFolder:(id:string,folderId:string|null)=>void};
 const Context=createContext<Controls|null>(null);
 export function useOptionalTaskActions(){return useContext(Context);}
 export function useTaskActions(){const context=useContext(Context);if(!context)throw new Error('TaskActionsProvider');return context;}
@@ -325,6 +327,7 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     modal:!!(menu||progress||record||transfer&&!transfer.direct||continuing),
     detail,openDetail:id=>{if(store.getTask(id)){setMenu(null);setDetail(id);}},closeDetail:()=>setDetail(null),
     setPercentFor:savePercent,transfer:(id,mode)=>start([id],mode),
+    toFolder:(id,folderId)=>{if(!store.readOnly)deliver({ids:[id],mode:'move',direct:false},{folderId});},
     remove:id=>{void run(()=>batchTasks(store,[id],'delete'),'지웠습니다.').then(()=>{if(!store.getTask(id)||store.getTask(id)?.deleted_at)setDetail(old=>old===id?null:old);});},
     beginSelect:()=>{if(!store.readOnly){cancel();setSelecting(true);}},moveGroup:ids=>start(ids)}}>
     <div ref={scope} className={styles.scope} onClickCapture={capture} data-tu-selecting={selecting || undefined}
@@ -350,7 +353,7 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
           recordRow={recordTask(task)?<Suspense fallback={null}><RecordMenuRow store={store} id={task.id} close={cancel} className={v4.detailRow} subClass={v4.sub}/></Suspense>:undefined}/>:
           <LineMenu task={task} imported={!!folders.find(f=>f.id===task.folder_id)?.source} choose={choose} close={cancel}/>)}
         {current && transfer && !transfer.direct && <MoveSheet calendar={transfer.calendar} title={transfer.ids.length===1?current.title:'고른 할 일 '+transfer.ids.length+'개'}
-          maxDay={transfer.mode==='move'&&flows?flows.limit(current):null} onAnchor={current.folder_id&&flows?()=>{cancel();flows.openRun(current.folder_id!,'anchor');}:undefined} mode={transfer.mode} when={current} folders={folders} close={cancel}
+          maxDay={transfer.mode==='move'&&flows?flows.limit(current):null} onAnchor={current.folder_id&&flows?()=>{cancel();flows.openRun(current.folder_id!,'anchor');}:undefined} mode={transfer.mode} when={current} folders={folders} close={cancel} store={store} current={current.folder_id} preview={preview}
           direct={()=>setTransfer({...transfer,direct:true})} choose={when=>deliver(transfer,{when})} chooseFolder={folderId=>deliver(transfer,{folderId})}/>}
         {preview && continuing && <ContinueSheet store={store} id={continuing} note={noteOf(continuing)} close={()=>setContinuing(null)} run={(make,text)=>void run(make,text)}/>}
         {record && <Suspense fallback={null}><RecordSheetFor store={store} id={record} close={()=>setRecord(null)}/></Suspense>}

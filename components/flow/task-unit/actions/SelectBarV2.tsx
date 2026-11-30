@@ -3,7 +3,9 @@
 // preview parts. Phone: "N개 고름 · 모두 고르기 · 취소" on top and 날짜 · 폴더 · 하위로 · 지우기 over the tab bar; wide screens:
 // one bar with the hint "Shift 범위 · Ctrl(Cmd) 추가". Each action is one existing command; the shared 5-second notice
 // carries 되돌리기 (store.undo of that command). 지우기 asks nothing: the tasks go to 복구함.
-import { useEffect, useRef, useState } from 'react';
+// 폴더 고르기 v1 (12/1): '폴더' opens the shared 찾기 창 ("N개를 폴더로 옮기기 · 날짜는 그대로예요"), imported Flow folders left
+// out as before; a folder made there takes the chosen lines at once.
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { transferTasks } from '../../../../lib/flow/task-unit/actions/commands';
 import {
   DELETE_SUB, deleteChosenOps, folderChosenOps, selectBar, selectSnackText, subChosenOps,
@@ -11,9 +13,8 @@ import {
 import { localToday } from '../../../../lib/flow/task-unit/compute/dates';
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
-import { compareOrder } from '../../../../lib/flow/task-unit/model/sort-key';
+import { FolderFind } from '../line/FolderPicker';
 import { snack } from '../today/preview-context';
-import sheet from '../today/TuToday.module.css';
 import s from './move-v2.module.css';
 
 export function SelectBarV2({ store, selected, setSelected, order, cancel, moveDate }: {
@@ -22,6 +23,8 @@ export function SelectBarV2({ store, selected, setSelected, order, cancel, moveD
 }) {
   const [step, setStep] = useState<'bar' | 'folder' | 'sub'>('bar');
   const [error, setError] = useState('');
+  const allFolders = useSyncExternalStore(store.subscribe, store.getFolders, store.getFolders);
+  const tasks = useSyncExternalStore(store.subscribe, store.getTasks, store.getTasks);
   const busy = useRef(false);
   const ids = order().filter(id => selected.has(id));
   for (const id of selected) if (!ids.includes(id)) ids.push(id);
@@ -61,7 +64,6 @@ export function SelectBarV2({ store, selected, setSelected, order, cancel, moveD
     return () => window.removeEventListener('click', pick, true);
   }, [step, store]);
 
-  const folders = store.getFolders().filter(f => !f.deleted_at && !f.source).sort(compareOrder);
   const allTop = ids.every(id => !store.getTask(id)?.parent_id);
   const n = bar.count;
 
@@ -84,15 +86,13 @@ export function SelectBarV2({ store, selected, setSelected, order, cancel, moveD
       <span className={s.hint}>Shift 범위 · Ctrl(Cmd) 추가</span>
     </div>
     {error && <p role="alert" className={s.error}>{error}</p>}
-    {step === 'folder' && <div className={sheet.overlay + ' ' + s.over} onClick={() => setStep('bar')}>
-      <section className={sheet.sheet} role="dialog" aria-modal="true" aria-label="폴더로 옮기기" onClick={e => e.stopPropagation()}>
-        <h2>폴더로 옮기기</h2>
-        <p className={s.note}>날짜는 그대로예요.</p>
-        {folders.map(f => <button type="button" key={f.id} data-v2-folder={f.id}
-          onClick={() => void commit(() => folderChosenOps(store, ids, f.id, localToday()), selectSnackText('folder', titles(ids), f.title))}>{f.title}</button>)}
-        {allTop && <button type="button" data-v2-folder=""
-          onClick={() => void commit(() => transferTasks(store, ids, { folderId: null }, 'move'), selectSnackText('folder', titles(ids), '폴더 없음'))}>폴더 없음</button>}
-        <button type="button" onClick={() => setStep('bar')}>닫기</button>
-      </section></div>}
+    {step === 'folder' && <FolderFind folders={allFolders} tasks={tasks} title={n + '개를 폴더로 옮기기'} sub="날짜는 그대로예요." noSource allowNone={allTop}
+      store={store} anchor={typeof document === 'undefined' ? null : document.querySelector<HTMLElement>('[data-v2-act="folder"]')}
+      close={() => setStep('bar')}
+      pick={(folderId, made) => {
+        if (folderId === null) void commit(() => transferTasks(store, ids, { folderId: null }, 'move'), selectSnackText('folder', titles(ids), '폴더 없음'));
+        else void commit(() => folderChosenOps(store, ids, folderId, localToday()),
+          selectSnackText('folder', titles(ids), made?.title ?? store.getFolders().find(f => f.id === folderId)?.title ?? ''));
+      }} />}
   </div>;
 }

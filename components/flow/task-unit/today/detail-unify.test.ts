@@ -1632,10 +1632,13 @@ test('8. r4 P2 base after split: 연속 앞으로 저장(제목·목표·언제�
     const timeInput = findElements(treeA, el => el.type === 'input' && el.props['aria-label'] === '시간')[0];
     (timeInput.props.onChange as (e: unknown) => void)({ target: { value: '10:30' } });
     const folderBtn = findElements(treeA, el => el.type === 'button' && 'data-v4-rsec-folder-btn' in el.props)[0];
-    (folderBtn.props.onClick as () => void)();
+    (folderBtn.props.onClick as (e: unknown) => void)({ currentTarget: {} });
     treeA = harnessA.render(TaskDetail, propsA, false);
-    const pickFolderBtn = findElements(treeA, el => el.type === 'button' && el.props['aria-pressed'] === false && JSON.stringify(el.props.children).includes('건강'))[0];
-    (pickFolderBtn.props.onClick as () => void)();
+    // 폴더 고르기 v1: '폴더' opens the 찾기 창; picking there sets the series' folder (saved with the rest).
+    const { FolderFind } = req('../line/FolderPicker') as typeof import('../line/FolderPicker');
+    const finder = findElements(treeA, el => el.type === FolderFind)[0];
+    assert.ok(finder, '폴더 opens the 찾기 창');
+    (finder.props.pick as (id: string | null) => void)(folderId);
     treeA = harnessA.render(TaskDetail, propsA, false);
     const saveBtnA = findElements(treeA, el => el.type === 'button' && 'data-v4-repeat-save' in el.props)[0];
     await (saveBtnA.props.onClick as () => Promise<void>)();

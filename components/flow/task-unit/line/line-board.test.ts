@@ -91,3 +91,19 @@ test('폴더 고르기 찾기 창: one field (찾기 · 새 폴더 이름), 최�
   assert.match(sheet, /날짜는 그대로예요\./);
   assert.ok(!texts(sheet, 'data-folder-row=').includes('폴더 없음'), '폴더 없음 left out when it is not allowed');
 });
+
+test('옮기기 시트 다른 폴더로 (폴더 고르기 v1): preview accounts get the 칩 줄 with the task’s folder ✓; others keep the folded list', () => {
+  const { FolderChooser } = req('./FolderPicker') as typeof import('./FolderPicker');
+  const store = { readOnly: false, deviceId: 'device-1', getFolders: () => pickerFolders, getTasks: () => pickerTasks } as never;
+  const html = renderToStaticMarkup(React.createElement(FolderChooser, { store, folders: pickerFolders, tasks: pickerTasks, value: 'a', def: 'a',
+    choose: noop, title: '어느 폴더로 옮길까요' }));
+  assert.deepEqual(texts(html, 'data-folder-chip='), ['회사', '장보기', '폴더 없음'], 'the current folder first (✓), then 최근 without it');
+  assert.match(html, /data-folder-chip="a"[^>]*aria-pressed="true"/);
+  const { MoveSheet } = req('../today/MoveSheet') as typeof import('../today/MoveSheet');
+  const when = { do_unit: 'day', do_date: '2026-12-01', do_time: null } as never;
+  const base = { title: '보고서', when, mode: 'move' as const, folders: pickerFolders, direct: noop, choose: noop, chooseFolder: noop, close: noop };
+  assert.match(renderToStaticMarkup(React.createElement(MoveSheet, base)), /<details><summary>다른 폴더로 옮기기<\/summary>/);
+  const lazy = renderToStaticMarkup(React.createElement(MoveSheet, { ...base, preview: true, store, current: 'a' }));
+  assert.match(lazy, /data-move-folder=""><h3>다른 폴더로 옮기기<\/h3>/);
+  assert.doesNotMatch(lazy, /<details>/);
+});

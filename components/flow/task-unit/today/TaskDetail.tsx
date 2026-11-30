@@ -41,6 +41,8 @@ import {
 import { describeOccurrence, resolveRepeatOccurrence } from '../../../../lib/flow/task-unit/repeat/projection';
 import { useOptionalTaskActions } from '../actions/TaskActions';
 import { DateSheet, dayLabel, whenLabel } from '../line/DateSheet';
+// 폴더 고르기 v1 (12/1): '폴더' opens the shared 찾기 창 straight away (the current folder ✓).
+import { FolderFind } from '../line/FolderPicker';
 import { MemoBox } from '../line/MemoBox';
 import { returnToLine } from '../line/line-return';
 import { recordTask } from '../line/TuLine';
@@ -405,6 +407,8 @@ export function TaskDetail(props: TaskDetailProps) {
   const extraComposingRef = useRef(false);
   const detailComposingRef = useRef(false);
   const [openSec, setOpenSec] = useState<'when' | 'rule' | 'folder' | null>(null);
+  /** The 찾기 창 of '폴더' (a task's: it moves the task; a repeat's: it sets the series' folder like the other fields). */
+  const [folderFind, setFolderFind] = useState<HTMLElement | null>(null);
   const [confirmDanger, setConfirmDanger] = useState<'stop' | 'delete' | null>(null);
 
   const repeatDraftRef = useRef<RepeatForwardSnapshot>({
@@ -1325,33 +1329,27 @@ export function TaskDetail(props: TaskDetailProps) {
       <div className={v4.dsec} data-v4-dsec="where">
         {isRepeat ? (
           <>
-            <button type="button" className={v4.drow} data-v4-detail-row="folder" aria-expanded={openSec === 'folder'}
-              disabled={repeatDisabled} data-v4-rsec-folder-btn="" onClick={() => setOpenSec(openSec === 'folder' ? null : 'folder')}>
+            <button type="button" className={v4.drow} data-v4-detail-row="folder" aria-expanded={!!folderFind}
+              disabled={repeatDisabled} data-v4-rsec-folder-btn="" onClick={e => setFolderFind(e.currentTarget)}>
               <span className={v4.dl} data-v4-detail-label="폴더">폴더</span>
               <span className={v4.dval + (selectedFolder ? '' : ' ' + v4.dmute)}>{selectedFolder?.title ?? '폴더 없음'}</span>
               <span aria-hidden="true">›</span>
             </button>
-            {openSec === 'folder' && (
-              <div className={s.detailExpand} data-v4-rsec-folder="">
-                <div className={s.folderList} role="group" aria-label="폴더 고르기">
-                  <button type="button" aria-pressed={folderId === null} onClick={() => { setFolderId(null); setOpenSec(null); }}>
-                    <span>폴더 없음</span>{folderId === null && <span aria-hidden="true">✓</span>}
-                  </button>
-                  {liveFolders.map(f => (
-                    <button key={f.id} type="button" aria-pressed={folderId === f.id} onClick={() => { setFolderId(f.id); setOpenSec(null); }}>
-                      <span>{f.title}</span>{folderId === f.id && <span aria-hidden="true">✓</span>}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            )}
+            {folderFind && <FolderFind folders={folders} tasks={tasks} value={folderId} title="폴더 바꾸기" store={store} anchor={folderFind}
+              close={() => setFolderFind(null)} pick={id => { setFolderFind(null); setFolderId(id); }} />}
           </>
         ) : (
-          <button type="button" className={v4.drow} data-v4-detail-row="folder" onClick={() => actions?.transfer(taskId, 'move')}>
-            <span className={v4.dl} data-v4-detail-label="폴더">폴더</span>
-            <span className={v4.dval + (taskFolder ? '' : ' ' + v4.dmute)}>{taskFolder?.title ?? '폴더 없음'}</span>
-            <span aria-hidden="true">›</span>
-          </button>
+          <>
+            <button type="button" className={v4.drow} data-v4-detail-row="folder" aria-expanded={!!folderFind}
+              disabled={store.readOnly || !actions} onClick={e => setFolderFind(e.currentTarget)}>
+              <span className={v4.dl} data-v4-detail-label="폴더">폴더</span>
+              <span className={v4.dval + (taskFolder ? '' : ' ' + v4.dmute)}>{taskFolder?.title ?? '폴더 없음'}</span>
+              <span aria-hidden="true">›</span>
+            </button>
+            {folderFind && taskRow && <FolderFind folders={folders} tasks={tasks} value={taskRow.folder_id} title="폴더 바꾸기" store={store}
+              anchor={folderFind} close={() => setFolderFind(null)}
+              pick={id => { setFolderFind(null); if (id !== taskRow.folder_id) actions?.toFolder(taskId, id); }} />}
+          </>
         )}
       </div>
 

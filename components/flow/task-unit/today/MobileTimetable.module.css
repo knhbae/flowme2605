@@ -60,6 +60,8 @@
 .one { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; margin-right: -16px; padding-right: 16px; }
 .one::-webkit-scrollbar { display: none; }
 .one .chip { flex: none; }
+/* 폴더 고르기 v1: the shared 칩 줄 in the write sheet (one row that scrolls sideways). */
+.ttChips { margin: 6px -16px 12px 0; padding-right: 16px; }
 .acts { display: grid; }
 .act { min-height: 48px; padding: 12px 2px; border: 0; border-top: 1px solid var(--v4-line); background: none; font: inherit; color: var(--v4-ink); text-align: left; }
 .act:disabled { opacity: .45; }

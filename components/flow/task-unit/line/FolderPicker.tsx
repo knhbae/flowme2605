@@ -33,8 +33,8 @@ export function chipsFor(folders: readonly TuFolder[], tasks: readonly PickerTas
 
 /**
  * 칩 줄 (1단계): [기본값 ✓] [최근 1–3] [폴더 없음] [찾기…] in one row that scrolls sideways. ←→ move between chips; a letter
- * typed on a chip opens the 찾기 창 with it. `keepFocus`: a press does not take the focus (the line, its keyboard and the
- * Korean composition stay).
+ * typed on a chip opens the 찾기 창 with it. `keepFocus`: a press on a folder chip does not take the focus (the line, its
+ * keyboard and the Korean composition stay); 찾기… always does (on a phone the keyboard goes down for the 최근 chips).
  */
 export function FolderChipRow({ folders, order, value, choose, find, keepFocus = false, label = '폴더', className }: {
   folders: readonly TuFolder[]; order: readonly (string | null)[]; value: string | null | undefined;
@@ -58,7 +58,7 @@ export function FolderChipRow({ folders, order, value, choose, find, keepFocus =
     {live.map(id => <button key={id ?? ''} type="button" className={s.chip} data-folder-chip={id ?? ''} aria-pressed={id === value}
       style={fc(folderColorOf(folders, id))} {...press} onClick={() => choose(id)}>
       <span className={s.dot} aria-hidden="true" />{id ? folders.find(f => f.id === id)?.title ?? '' : FOLDER_NONE}</button>)}
-    <button type="button" className={s.chip + ' ' + s.findChip} data-folder-find="" {...press} onClick={() => find('')}>{FOLDER_FIND}</button>
+    <button type="button" className={s.chip + ' ' + s.findChip} data-folder-find="" onClick={() => find('')}>{FOLDER_FIND}</button>
   </div>;
 }
 

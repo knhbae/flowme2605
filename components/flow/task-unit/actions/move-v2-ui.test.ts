@@ -86,7 +86,9 @@ test('first load: the TU path from TuApp carries only the tiny move-v2 helpers; 
   const files = [...seen].map(f => path.relative(root, f).split(path.sep).join('/'));
   assert.ok(files.includes('components/flow/task-unit/actions/gestures.ts') && files.includes('lib/flow/task-unit/actions/move-v2.ts'), 'walk reached the gestures');
   for (const lazy of ['components/flow/task-unit/actions/move-v2-drag.ts', 'components/flow/task-unit/actions/SelectBarV2.tsx',
-    'components/flow/task-unit/folders/FolderDrag.tsx', 'lib/flow/task-unit/actions/move-v2-select.ts', 'lib/flow/task-unit/actions/organize.ts'])
+    'components/flow/task-unit/folders/FolderDrag.tsx', 'lib/flow/task-unit/actions/move-v2-select.ts', 'lib/flow/task-unit/actions/organize.ts',
+    // 폴더 고르기 v1 (G-02): the 칩 줄 + 찾기 창 and its rules load with the preview parts only (MoveSheet goes through v4Part).
+    'components/flow/task-unit/line/FolderPicker.tsx', 'lib/flow/task-unit/compute/folder-picker.ts'])
     assert.equal(files.includes(lazy), false, lazy);
   const helpers = fs.readFileSync(path.join(root, 'lib/flow/task-unit/actions/move-v2.ts'), 'utf8');
   assert.equal(/^import\s/m.test(helpers), false, 'move-v2.ts imports nothing');
