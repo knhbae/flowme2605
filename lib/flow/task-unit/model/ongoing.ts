@@ -142,6 +142,15 @@ export function returnOngoingOp(task: Pick<TuTask, 'id' | 'seq'>, to: TuWhen, so
   return { kind: 'task.ongoing', id: task.id, base: task.seq, action: 'return', to, sort_key: sortKey, ...h };
 }
 
+/** The … menu's 하는 중으로 note (mockup ①), or null when the row does not apply (a subtask, not open, already 하는 중). */
+export function ongoingMenuNote(task: Pick<TuTask, 'parent_id' | 'status' | 'do_date' | 'do_time' | 'ext' | 'deleted_at'>, today: string): string | null {
+  if (task.deleted_at !== null || task.parent_id !== null || task.status !== 'open' || readOngoing(task.ext)) return null;
+  const slash = (d: string) => Number(d.slice(5, 7)) + '/' + Number(d.slice(8));
+  const when = task.do_date ? (task.do_date === today ? '오늘(' + slash(today) + ')' : slash(task.do_date)) + '은 시작일로만 남고 밀리지 않아요'
+    : '날짜 없이 이어 가고, 밀리지 않아요';
+  return task.do_time ? when + ' · 시각 알림은 빠져요' : when;
+}
+
 /** Send gate: with the switch off a task.ongoing stays in the outbox (it is never dropped). */
 export function gateOngoingOpForSend(op: TuOp, writeOngoing = ONGOING_WRITE): TuOp | null {
   return !writeOngoing && op.kind === 'task.ongoing' ? null : op;

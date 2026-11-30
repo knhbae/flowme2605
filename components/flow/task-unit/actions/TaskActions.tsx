@@ -13,6 +13,8 @@ import { openOverdue, snack, usePreview, v4Part, type Snack } from '../today/pre
 import { doneText, movedText } from '../../../../lib/flow/task-unit/compute/today-d4';
 import { addDays, startOfWeek } from '../../../../lib/flow/task-unit/compute/dates';
 import { groupTitle } from '../../../../lib/flow/task-unit/compute/workspace';
+import { ONGOING_WRITE, ongoingMenuNote, startOngoingOp } from '../../../../lib/flow/task-unit/model/ongoing';
+import { slashDay } from '../../../../lib/flow/task-unit/compute/today-d4';
 import { MoveSheet } from '../today/MoveSheet';
 import { insertLineBelow } from '../line/TuLineList';
 import { followLine, lastEditEnd, recordTask } from '../line/TuLine';
@@ -167,8 +169,16 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     setMenu(null);deliver({ids:[task.id],mode:'move',direct:false},{when});
     if(preview && fromEditing.current)followLine(task.id,when.do_unit,when.do_date);
   }
-  function chooseV4(action:MenuAction|'done'|'below'|'detail'|'continue'){
+  function chooseV4(action:MenuAction|'done'|'below'|'detail'|'continue'|'ongoing'){
     if(action==='below'){addBelow();return;}
+    // '하는 중' 1단계: the date stays only as the start; the task leaves the day and 밀린 일. 되돌리기 puts it back.
+    if(action==='ongoing'){
+      if(!task || store.readOnly)return;
+      const t=task,day=localToday(),start=slashDay(t.first_date??t.do_date??day);
+      void run(()=>[startOngoingOp(t,{opId:newOpId(),at:Date.now(),today:day})],'하는 중으로 옮겼어요.',
+        target=>({text:'하는 중으로 옮겼어요',sub:'“'+t.title+'” · 시작 '+start,undo:target}));
+      return;
+    }
     if(action==='detail'){if(task){setMenu(null);setDetail(task.id);}return;}
     if(action==='continue'){if(task){setMenu(null);setContinuing(task.id);}return;}
     // 기록 바꾸기: the record sheet for a goal or 진행률 task; a check task opens 자세히, where its record kind is chosen.
@@ -299,6 +309,7 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
         {task && (preview?<LineMenuV4 anchor={wide?menuAnchor:null} pastNote={menuInPast?()=>{cancel();openOverdue();}:undefined} task={task} imported={!!folders.find(f=>f.id===task.folder_id)?.source} choose={chooseV4} when={quickWhen} close={cancel}
           today={localToday()} nextWeek={addDays(startOfWeek(localToday()),7)} dayLabel={groupTitle(task.do_unit,task.do_date)}
           continueNote={noteOf(task.id)}
+          ongoing={ONGOING_WRITE?ongoingMenuNote(task,localToday()):null}
           recordRow={recordTask(task)?<Suspense fallback={null}><RecordMenuRow store={store} id={task.id} close={cancel} className={v4.detailRow} subClass={v4.sub}/></Suspense>:undefined}/>:
           <LineMenu task={task} imported={!!folders.find(f=>f.id===task.folder_id)?.source} choose={choose} close={cancel}/>)}
         {current && transfer && !transfer.direct && <MoveSheet calendar={transfer.calendar} title={transfer.ids.length===1?current.title:'고른 할 일 '+transfer.ids.length+'개'}

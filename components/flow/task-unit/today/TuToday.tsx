@@ -11,6 +11,7 @@ import { monthDay, repeatOnDList, startsWithTomorrow, undoTarget, writePrefix } 
 import { checkCommand, transferTasks } from '../../../../lib/flow/task-unit/actions/commands';
 import { calendarIndex, getBlock, monthOf, periodStart, rootCount, shortDayWithWeekday, todayPeriodLabel, type PeriodUnit } from '../../../../lib/flow/task-unit/compute/workspace';
 import { activeHeldOps, type TuStore } from '../../../../lib/flow/task-unit/model/store-port';
+import { isOpenOngoing, ongoingOf } from '../../../../lib/flow/task-unit/model/ongoing';
 import type { TuConflict, TuDayRecord } from '../../../../lib/flow/task-unit/model/types';
 import { TaskActionsProvider, useTaskActions } from '../actions/TaskActions';
 import { RepeatList } from '../repeat/RepeatList';
@@ -49,6 +50,7 @@ const FolderHeadMenu = v4Part('FolderHeadMenu'), FolderMoveSheet = v4Part('Folde
 
 // today-v4 (preview accounts only): the day list, 지난 날 보기, 자세히 and ContinuedTrace live in the shared v4-parts chunk.
 const D4Snackbar = v4Part('D4Snackbar');
+const OngoingSection = v4Part('OngoingSection'), OngoingTrace = v4Part('OngoingTrace');
 const V4Days = v4Part('V4Days'), PastDays = v4Part('PastDays'), TaskDetail = v4Part('TaskDetail'), RepeatDetail = v4Part('RepeatDetail'), ContinuedTrace = v4Part('ContinuedTrace'), PcTimePanel = v4Part('PcTimePanel'), RepeatDetailHost = v4Part('RepeatDetailHost');
 function FlowHints({rows,go}:{rows:ReturnType<typeof upcomingFlows>;go:(target:DailyTarget)=>void}){
   const links=rows.map(row=><button type="button" key={row.folderId} onClick={()=>go(row)}>{row.folderTitle} · 다음: {shortDayWithWeekday(row.day)} {row.title}</button>);
@@ -277,8 +279,13 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     if(!preview || before===today)return;
     setViewDay(v=>v===before?today:v);
   },[today,preview]);
-  const display=useMemo(()=>pin?tasks.map(row=>row.id===pin.id?{...row,...pin.group,sort_key:pin.sort_key??row.sort_key}:row):tasks,[tasks,pin]);
-  const native=useMemo(()=>buildTaskBlocks(paused.size?(pin?allTasks.map(row=>row.id===pin.id?{...row,...pin.group,sort_key:pin.sort_key??row.sort_key}:row):allTasks):display,folders),[allTasks,display,folders,paused,pin]);
+  // '하는 중' 1단계 (preview): a 하는 중 task lives in the folded row's 하는 중 list, not on a day, the 날짜 없음 list or 마감.
+  const openOngoing=useMemo(()=>preview?tasks.filter(isOpenOngoing):[],[preview,tasks]);
+  const listed=useMemo(()=>preview && tasks.some(row=>ongoingOf(row))?tasks.filter(row=>!ongoingOf(row)):tasks,[preview,tasks]);
+  const display=useMemo(()=>pin?listed.map(row=>row.id===pin.id?{...row,...pin.group,sort_key:pin.sort_key??row.sort_key}:row):listed,[listed,pin]);
+  // The folder tab keeps 하는 중 tasks in their folder (only the today list moves them to the folded row).
+  const native=useMemo(()=>{const base=paused.size?allTasks:listed===tasks?null:tasks;
+    return buildTaskBlocks(base?(pin?base.map(row=>row.id===pin.id?{...row,...pin.group,sort_key:pin.sort_key??row.sort_key}:row):base):display,folders);},[allTasks,tasks,listed,display,folders,paused,pin]);
   const projected=useMemo(()=>buildTaskBlocks(display,folders,today),[display,folders,today]);
   // today-v4 hides empty days, so a later task must not wait for scrolling: the list reaches the last dated task (up to two years).
   const v4End=useMemo(()=>{
@@ -308,11 +315,11 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     // shows there; the due lists hold the rest (no do-date, an earlier day, a year bucket), marked 마감.
     const ownPlaceShown=(row:typeof tasks[number])=>!!row.do_date && (row.do_unit==='day' ? row.do_date>=today
       : (row.do_unit==='week'||row.do_unit==='month') && row.do_date>=periodStart(row.do_unit,today));
-    const open=tasks.filter(row=>!row.parent_id && !row.deleted_at && row.status==='open' && row.due_date && !(row.do_unit==='none' && row.due_date===today)
+    const open=listed.filter(row=>!row.parent_id && !row.deleted_at && row.status==='open' && row.due_date && !(row.do_unit==='none' && row.due_date===today)
       && !ownPlaceShown(row));
     return {week:open.filter(row=>row.due_date!>=ws && row.due_date!<=we && !(row.do_unit==='week' && row.do_date===ws)),
       month:open.filter(row=>row.due_date!>we && row.due_date!>=ms && row.due_date!<=me && !(row.do_unit==='month' && row.do_date===ms))};
-  },[preview,tasks,today]);
+  },[preview,listed,today]);
   const history=useMemo(()=>{
     const map=new Map<string,{title:string;record:TuDayRecord}[]>();
     for(const row of tasks)if(!row.deleted_at)for(const record of store.getDayRecords(row.id)){
@@ -596,8 +603,9 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
             onOpenPast={()=>{setCompact(false);setPast(true);}}
             onJumpToday={()=>{jump(today);if(view.current){markJump(view.current);view.current.scrollTop=0;}}}
             repeats={repeats} occurrences={occurrences} paused={paused} memoDays={memosByDay} remainingToday={remainingToday} pinned={anchor===unpin?undefined:anchor} temp={temp} dropTemp={setUnpin}
+            ongoing={openOngoing.length?{count:openOngoing.length,body:<OngoingSection store={store} tasks={openOngoing} folders={folders} today={today}/>}:null}
             openDay={date=>{navigate('calendar');setDay(date);}}
-            dayOptions={date=>({history:history.get(date),before:date===today?<>{nextFlows.length>0&&<FlowHints rows={nextFlows} go={go}/>}<ContinuedTrace store={store} entries={history.get(date)} go={jump} today={today}/></>:null})}/>:
+            dayOptions={date=>({history:history.get(date),before:date===today?<>{nextFlows.length>0&&<FlowHints rows={nextFlows} go={go}/>}<ContinuedTrace store={store} entries={history.get(date)} go={jump} today={today}/>{openOngoing.length>0&&<OngoingTrace store={store} tasks={openOngoing} folders={folders} today={today}/>}</>:null})}/>:
           fixedDays.map(date=><Fragment key={date}>{(['year','month','week'] as const).filter(unit=>periodStart(unit,date)===date).map(unit=>
             <div key={unit}>{render(getBlock(projected,unit,date),{heading:todayPeriodLabel(unit,date,today)})}</div>)}
             {render(getBlock(projected,'day',date),{heading:date===today?shortDayWithWeekday(date)+' · 오늘 · 남은 일 '+remainingToday+'개':shortDayWithWeekday(date),

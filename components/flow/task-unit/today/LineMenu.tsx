@@ -43,8 +43,8 @@ const icons={
   cont:svg(<><path d="M5 6v6a4 4 0 0 0 4 4h9"/><path d="M15 12.5l3.5 3.5-3.5 3.5"/></>),
   trash:svg(<><path className={v4.f} d="M6.5 7l1 13h9l1-13z"/><path d="M4.5 7h15M9.5 7V4.5h5V7M6.5 7l1 13h9l1-13"/></>),
 };
-export function LineMenuV4({task,choose,when,close,imported=false,today,nextWeek,dayLabel,continueNote=null,anchor=null,pastNote,recordRow}:{
-  task:TuTask;choose:(action:MenuAction|'done'|'below'|'detail'|'continue')=>void;when:(quick:QuickWhen)=>void;close:()=>void;imported?:boolean;
+export function LineMenuV4({task,choose,when,close,imported=false,today,nextWeek,dayLabel,continueNote=null,anchor=null,pastNote,recordRow,ongoing=null}:{
+  task:TuTask;choose:(action:MenuAction|'done'|'below'|'detail'|'continue'|'ongoing')=>void;when:(quick:QuickWhen)=>void;close:()=>void;imported?:boolean;
   today:string;nextWeek:string;dayLabel:string;
   /** 다른 날 이어 하기 (정리 v1): "40%까지" · "120/300쪽까지" for a task with a record; null hides it (compute/task-detail continueNote). */
   continueNote?:string|null;
@@ -54,6 +54,8 @@ export function LineMenuV4({task,choose,when,close,imported=false,today,nextWeek
   anchor?:Element|null;
   /** 기록 종류 v3: "여기까지 하고 끝내기 (3/8잔)" for a goal or 진행률 task not ended (loaded with the record parts). */
   recordRow?:React.ReactNode;
+  /** '하는 중' 1단계 (mockup ①): the 하는 중으로 row and its note; null hides it (switch off, a subtask, not open, already 하는 중). */
+  ongoing?:string|null;
 }){
   // Two levels: the first holds the date row and the four frequent actions, 더 보기 holds the rest with 지우기 last.
   const [more,setMore]=useState(false);
@@ -104,6 +106,8 @@ export function LineMenuV4({task,choose,when,close,imported=false,today,nextWeek
       {continueNote&&<button type="button" className={v4.detailRow} data-v4-continue="" onClick={()=>choose('continue')}><span className={v4.ti}>{icons.cont}</span>
         <span>다른 날 이어 하기</span><span className={v4.sub}>{continueNote}</span></button>}
       {recordRow}
+      {ongoing&&<button type="button" className={v4.detailRow} data-v4-to-ongoing="" onClick={()=>choose('ongoing')}><span className={v4.ti}>{icons.progress}</span>
+        <span>하는 중으로</span><span className={v4.sub}>{ongoing}</span></button>}
       <button type="button" className={v4.moreRow} onClick={()=>setMore(true)}><span>더 보기 ›</span><span className={v4.sub}>하위 할 일, 알림, 복사, 지우기 …</span></button>
     </>:<>
       <div className={v4.menuBack}><button type="button" onClick={()=>setMore(false)}>‹ 뒤로</button><b>더 보기</b><span>{task.title}</span></div>

@@ -1,0 +1,109 @@
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import test from 'node:test';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { buildTaskBlocks } from '../../../../lib/flow/task-unit/compute/today-window';
+import { ongoingMenuNote } from '../../../../lib/flow/task-unit/model/ongoing';
+import type { RecordNote } from '../../../../lib/flow/task-unit/model/stage3';
+import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
+import type { TuDayRecord, TuFolder, TuTask } from '../../../../lib/flow/task-unit/model/types';
+import type { RenderBlock } from './DayBlock';
+
+const req = createRequire(__filename);
+req.extensions['.css'] = m => { m.exports = {}; };
+Object.assign(globalThis, { React });
+const { V4Days } = req('./V4Days') as typeof import('./V4Days');
+const { OngoingSection, OngoingTrace, lastRecordText } = req('./OngoingSection') as typeof import('./OngoingSection');
+const { LineMenuV4 } = req('./LineMenu') as typeof import('./LineMenu');
+
+const TODAY = '2026-12-02';
+const task = (id: string, title: string, over: Partial<TuTask> = {}): TuTask => ({
+  id, parent_id: null, folder_id: null, title, sort_key: id, groups: {}, ext: {}, delete_batch: null,
+  do_unit: 'day', do_date: TODAY, do_time: null, memo: null, status: 'open', percent: 0, done_on: null, due_date: null,
+  wait_since: null, first_date: null, postpone_count: 0, moved_by_hand: false, notify_off: false, repeat_from: null, origin: null,
+  own_values: null, seq: 1, created_at: '2026-11-01T00:00:00Z', updated_at: '2026-11-01T00:00:00Z', deleted_at: null, ...over,
+});
+const ongoing = (mode: 'active' | 'paused', started = '2026-11-02') => ({ ongoing: { mode, started_on: started, active_since: started } });
+const record = (taskId: string, day: string, over: Partial<TuDayRecord> = {}): TuDayRecord => ({ task_id: taskId, day, percent: 45, moved_to: null,
+  moved_unit: null, late_days: null, memo: null, do_time: null, done_subtask_ids: null, source: 'user', ext: {}, at_ms: 1, device_id: 'd',
+  seq: 2, created_at: '', updated_at: '', deleted_at: null, ...over });
+
+function makeStore(tasks: TuTask[], records: TuDayRecord[] = [], notes: RecordNote[] = []): TuStore {
+  return { deviceId: 'device-1', readOnly: false, getFolders: () => [], getTasks: () => tasks, getTask: (id: string) => tasks.find(t => t.id === id),
+    getDayRecords: (id: string) => records.filter(r => r.task_id === id), getRecordNotes: () => notes, getRepeats: () => [], getOccurrences: () => [],
+    getDayMemos: () => [], getConflicts: () => [], subscribe: () => () => {} } as unknown as TuStore;
+}
+// V4Days reads the store from the rendered block's props, as TuToday's render passes it.
+const makeRender = (store: TuStore): RenderBlock => (block, options = {}) => React.createElement('section', { 'data-test-block': (block.unit ?? 'day') + '/' + (block.date ?? ''), store } as Record<string, unknown>,
+  options.v4?.head && !options.v4.hideHead ? React.createElement('h2', null, options.v4.head) : null,
+  block.unfiled.filter(l => !l.depth).map(l => React.createElement('div', { key: l.task.id }, l.task.title)));
+function days(tasks: TuTask[], extra: Partial<React.ComponentProps<typeof V4Days>> = {}) {
+  return renderToStaticMarkup(React.createElement(V4Days, { today: TODAY, start: TODAY, end: '2027-01-31', repeatEnd: '2026-12-30',
+    blocks: buildTaskBlocks(tasks, [], TODAY), render: makeRender(makeStore(tasks)), repeats: [], occurrences: [], paused: new Set<string>(), memoDays: new Set<string>(),
+    remainingToday: 0, dayOptions: () => ({}), phone: true, ...extra }));
+}
+const periodTasks = [task('w1', '주간 정리', { do_unit: 'week', do_date: '2026-11-30' }), task('m1', '연말 정산 서류', { do_unit: 'month', do_date: '2026-12-01' })];
+
+test('the folded row merges 이번 주·이번 달 안에 with 하는 중; opened it shows 이번 주 안에 / 12월 안에 / 하는 중', () => {
+  const body = React.createElement('div', { 'data-test-ongoing-body': '' }, '도시 산책 에세이 읽기');
+  const folded = days(periodTasks, { ongoing: { count: 3, body } });
+  assert.match(folded, /data-v4-fold-ongoing=""/);
+  assert.match(folded, /이번 주 안에<\/b> 1 · <b[^>]*>이번 달 안에<\/b> 1 · <b[^>]*>하는 중<\/b> 3/);
+  assert.doesNotMatch(folded, /data-test-ongoing-body/);
+  const open = days(periodTasks, { ongoing: { count: 3, body }, initialFoldOpen: true });
+  const at = (s: string) => open.indexOf(s);
+  assert.ok(at('이번 주 안에') >= 0 && at('12월 안에') > at('이번 주 안에'), '이번 주 안에, then 12월 안에');
+  assert.ok(at('data-v4-subhead="ongoing"') > at('12월 안에'), '하는 중 sub-head last');
+  assert.match(open, /data-test-ongoing-body=""/);
+});
+
+test('하는 중 alone makes the folded row; without it the row is as before', () => {
+  const only = days([], { ongoing: { count: 2, body: null } });
+  assert.match(only, /<b[^>]*>하는 중<\/b> 2/);
+  const before = days(periodTasks);
+  assert.equal(days(periodTasks, { ongoing: { count: 0, body: null } }), before);
+  assert.doesNotMatch(before, /하는 중/);
+});
+
+test('하는 중 list: half circle, start · last record · progress · deadline, 오늘 기록함; paused ones fold under 잠시 멈춘 일', () => {
+  const a = task('a', '도시 산책 에세이 읽기', { do_unit: 'none', do_date: null, folder_id: 'f-read', due_date: '2026-12-05', percent: 45, ext: ongoing('active') });
+  const b = task('b', '컴퓨터활용능력 1급 강의', { do_unit: 'none', do_date: null, ext: ongoing('active', '2026-11-01') });
+  const c = task('c', '내년 인력 계획안', { do_unit: 'none', do_date: null, ext: ongoing('paused', '2026-11-10') });
+  const store = makeStore([a, b, c], [record('a', TODAY), record('b', '2026-11-29')]);
+  const folders = [{ id: 'f-read', title: '독서', deleted_at: null } as TuFolder];
+  const html = renderToStaticMarkup(React.createElement(OngoingSection, { store, tasks: [a, b, c], folders, today: TODAY, writable: true }));
+  assert.match(html, /aria-label="기록 남기기 · 도시 산책 에세이 읽기"/);
+  assert.match(html, /시작 11\/2 · 마지막 기록 오늘 · 45% · 마감 12\/5/);
+  assert.match(html, /시작 11\/1 · 마지막 기록 3일 전/);
+  assert.match(html, /독서/);
+  assert.equal((html.match(/data-v4-ongoing-logged=""/g) ?? []).length, 1);
+  assert.match(html, /잠시 멈춘 일 1 ▾/);
+  assert.doesNotMatch(html, /내년 인력 계획안/);
+  assert.equal(lastRecordText(null, TODAY), '기록 없음');
+  assert.equal(lastRecordText('2026-12-01', TODAY), '어제');
+});
+
+test('today trace: one line for a 하는 중 recorded today, none for the others', () => {
+  const a = task('a', '도시 산책 에세이 읽기', { do_unit: 'none', do_date: null, percent: 45, ext: ongoing('active') });
+  const b = task('b', '긴 보고서', { do_unit: 'none', do_date: null, ext: ongoing('active') });
+  const note: RecordNote = { target_type: 'task', target_id: 'a', day: TODAY, fields: { note: '1장 도입부 읽기' }, version: 'v', device_id: 'd', at_ms: 1,
+    seq: 3, created_at: '', updated_at: '', deleted_at: null };
+  const store = makeStore([a, b], [record('a', TODAY), record('a', TODAY, { day: '2026-11-30' }), record('b', '2026-11-30')], [note]);
+  const html = renderToStaticMarkup(React.createElement(OngoingTrace, { store, tasks: [a, b], folders: [], today: TODAY }));
+  assert.equal((html.match(/data-v4-ongoing-trace-row=/g) ?? []).length, 1);
+  assert.match(html, /오늘 기록 · 45% · 1장 도입부 읽기/);
+  assert.equal(renderToStaticMarkup(React.createElement(OngoingTrace, { store: makeStore([b], [record('b', '2026-11-30')]), tasks: [b], folders: [], today: TODAY })), '');
+});
+
+test('… menu: 하는 중으로 only for an open top-level task not yet 하는 중; its note names the start and the time', () => {
+  const t = task('t', '분기 실적 보고서 초안', { do_time: '10:00:00' });
+  assert.equal(ongoingMenuNote(t, TODAY), '오늘(12/2)은 시작일로만 남고 밀리지 않아요 · 시각 알림은 빠져요');
+  assert.equal(ongoingMenuNote({ ...t, do_date: '2026-11-26', do_time: null }, TODAY), '11/26은 시작일로만 남고 밀리지 않아요');
+  assert.equal(ongoingMenuNote({ ...t, parent_id: 'p' }, TODAY), null);
+  assert.equal(ongoingMenuNote({ ...t, status: 'done' }, TODAY), null);
+  assert.equal(ongoingMenuNote({ ...t, ext: ongoing('active') }, TODAY), null);
+  const props = { task: t, choose: () => {}, when: () => {}, close: () => {}, today: TODAY, nextWeek: '2026-12-07', dayLabel: '12월 2일' };
+  assert.match(renderToStaticMarkup(React.createElement(LineMenuV4, { ...props, ongoing: ongoingMenuNote(t, TODAY) })), /data-v4-to-ongoing=""[^]*하는 중으로/);
+  assert.doesNotMatch(renderToStaticMarkup(React.createElement(LineMenuV4, { ...props, ongoing: null })), /하는 중으로/);
+});
