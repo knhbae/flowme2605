@@ -35,6 +35,7 @@ import { useFlows } from '../flows/FlowContext';
 import { upcomingFlows,pausedFolders,visibleTasks } from '../flows/run-model';
 import { markJump, preserveAnchor, readTopVisible, scrollToDay } from './scroll-anchor';
 import { folderHomeDay, opensPastView, sideShown, sideView, type SideView } from '../../../../lib/flow/task-unit/compute/wide-layout';
+import { readPhoneView, writePhoneView, type PhoneTodayView } from '../../../../lib/flow/task-unit/compute/phone-today-view';
 import { revealLine } from './reveal';
 import { OPEN_OVERDUE_EVENT, OPEN_REPEAT_DETAIL_EVENT, PreviewContext, ShowDoneContext, snack, v4Part, type RepeatDetailTarget } from './preview-context';
 import d4 from './TodayD4.module.css';
@@ -52,6 +53,8 @@ const FolderHeadMenu = v4Part('FolderHeadMenu'), FolderMoveSheet = v4Part('Folde
 const D4Snackbar = v4Part('D4Snackbar'), FinishAskSetting = v4Part('FinishAskSetting');
 const OngoingSection = v4Part('OngoingSection'), OngoingTrace = v4Part('OngoingTrace');
 const V4Days = v4Part('V4Days'), PastDays = v4Part('PastDays'), TaskDetail = v4Part('TaskDetail'), RepeatDetail = v4Part('RepeatDetail'), ContinuedTrace = v4Part('ContinuedTrace'), PcTimePanel = v4Part('PcTimePanel'), RepeatDetailHost = v4Part('RepeatDetailHost');
+// 모바일 시간표 (11/30, mockup v8): the phone 오늘 tab's [시간표], in the same lazy chunk.
+const MobileTimetable = v4Part('MobileTimetable');
 function FlowHints({rows,go}:{rows:ReturnType<typeof upcomingFlows>;go:(target:DailyTarget)=>void}){
   const links=rows.map(row=><button type="button" key={row.folderId} onClick={()=>go(row)}>{row.folderTitle} · 다음: {shortDayWithWeekday(row.day)} {row.title}</button>);
   return rows.length>3?<details><summary>진행 중 {rows.length}개</summary>{links}</details>:<div aria-label="다음 Flow 할 일">{links}</div>;
@@ -149,6 +152,10 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
   const [past,setPast]=useState(false),[compact,setCompact]=useState(false);
   // Future View v1.2 (phone): host right under <header> where V4Days portals the phone date head and "다음 달까지 n개 ›".
   const [phoneHeadHost,setPhoneHeadHost]=useState<HTMLDivElement|null>(null);
+  // 모바일 시간표: [목록 | 시간표] on the phone 오늘 tab (kept on this device; a tap on 목록에서 보기 or + 할 일 shows the list
+  // without changing it), the day the timetable shows (null: today, so midnight moves it on) and the row its day nav goes in.
+  const [phoneView,setPhoneView]=useState<PhoneTodayView>(()=>preview?readPhoneView(typeof localStorage!=='undefined'?localStorage:undefined):'list');
+  const [ttDay,setTtDay]=useState<string|null>(null),[ttHead,setTtHead]=useState<HTMLDivElement|null>(null);
   // Lines added under yesterday's date while writing carried on across midnight: offer to move them to today.
   const [lateLines,setLateLines]=useState<{day:string;ids:string[]}|null>(null);
   useEffect(()=>{if(!lateLines)return;const t=setTimeout(()=>setLateLines(null),10000);return ()=>clearTimeout(t);},[lateLines]);
@@ -380,7 +387,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     .filter(row=>row.unit==='day' && row.status==='open' && row.title.trim()).length:0,[tab,today,repeats,occurrences]);
   const remainingToday=repeatsOpenToday+openTodayCount(calendar,today);
   function jump(date:string) {
-    setTab('today');setPanel(null);setPast(false);setAnchor(date);setViewDay(date);setV4Past(date<today?date:null);
+    setTab('today');setPanel(null);setPast(false);setAnchor(date);setViewDay(date);setV4Past(date<today?date:null);setTtDay(date===today?null:date);
     if(preview){setTopBucket(date>=addDays(today,8)?monthOf(date):null);setCalDay(null);setUnpin(null);}
     const outside=date<range.from || date>range.to;
     if(outside)setRange(todayWindow(date));
@@ -428,7 +435,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
       const field=all?.[all.length-1];
       if(field){field.focus({preventScroll:true});revealLine(field);return;}
     }
-    flushSync(()=>{setSheet(null);setSettings(false);setPanel(null);setPast(false);setCompact(false);setTab('today');setV4Past(null);setAnchor(today);setViewDay(today);setTopBucket(null);
+    flushSync(()=>{setSheet(null);setSettings(false);setPanel(null);setPast(false);setCompact(false);setTab('today');setV4Past(null);setAnchor(today);setViewDay(today);setTopBucket(null);setPhoneView('list');
       setRange(old=>today<old.from || today>old.to?todayWindow(today):old);});
     v4Write.current?.(blockKey('day',today));
   }
@@ -538,6 +545,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
   const sideFolder=preview && desktop && tab==='folders' && folderId?folders.find(row=>row.id===folderId):undefined;
   // On phone preview, the fixed top area never compacts or hides rows on scroll so the scroll container's top and height stay constant.
   const compactTop=preview && wide && compact && tab==='today';
+  const ttOn=preview && !wide && tab==='today' && !past && phoneView==='grid';
   return <ShowDoneContext.Provider value={false}><main ref={app} className={styles.workspace} data-tu-workspace="" data-v4-layout={preview?(desktop?'pc':wide?'tablet':'phone'):undefined}>
     <nav className={styles.rail} aria-label="화면 이동">{nav()}
       {wide && <button type="button" onClick={()=>setSheet('search')}>찾기</button>}
@@ -596,8 +604,13 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
         onFocusCapture={e=>setEditingDrawer(e.target instanceof HTMLTextAreaElement)}
         onBlurCapture={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node|null))setEditingDrawer(false);}}>
         {panel==='overdue'?<OverduePanel store={store} today={today} model={overdue}/>:panel==='week'?weekDetails():panel==='month'?periodPanel('month'):<>{periodPanel('year')}{render(none)}</>}</section>}
-        {preview && !wide && <div ref={setPhoneHeadHost} className={v4.phoneHeadHost} data-v4-phone-head-host=""/>}
-        <div ref={view} className={styles.viewport} data-tu-scroll="days" onScroll={extend}>
+        {preview && !wide && <div className={v4.ttRow} data-v4-tt-row=""><div ref={setTtHead} className={v4.ttHead}/>
+          <div className={v4.ttSeg} role="group" aria-label="보기">{(['list','grid'] as const).map(key=><button type="button" key={key} data-v4-phone-view={key} aria-pressed={phoneView===key}
+            onClick={()=>{setPhoneView(key);writePhoneView(typeof localStorage!=='undefined'?localStorage:undefined,key);}}>{key==='list'?'목록':'시간표'}</button>)}</div></div>}
+        {preview && !wide && <div ref={setPhoneHeadHost} className={v4.phoneHeadHost} data-v4-phone-head-host="" hidden={ttOn}/>}
+        {ttOn && <MobileTimetable key={store.owner} store={store} tasks={tasks} repeats={repeats} occurrences={occurrences} paused={paused} today={today} day={ttDay??today}
+          setDay={date=>setTtDay(date===today?null:date)} head={ttHead} showLine={target=>{setPhoneView('list');go(target);}}/>}
+        <div ref={view} className={styles.viewport} data-tu-scroll="days" onScroll={extend} hidden={ttOn}>
           {preview && wide && <button type="button" className={v4.pastRow0} data-v4-row="past" onClick={()=>{setCompact(false);setPast(true);}}>
             <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.3-5.6"/><path d="M4 4v4h4"/><path d="M12 8v4l3 2"/></svg>
             <span>지난 날 보기 ›</span></button>}
