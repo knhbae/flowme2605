@@ -25,11 +25,14 @@ import v4 from '../today/TuTodayV4.module.css';
 import {useFlows} from '../flows/FlowContext';
 import { Toast } from '../today/Toast';
 import { dropTarget, listenGestures } from './gestures';
+import { REPEAT_DRAG_NOTE, REPEAT_DRAG_TAG, dragIds, dropLabel, pickWithModifiers } from '../../../../lib/flow/task-unit/actions/move-v2';
 import { deleteFolderForUndo,isFolderDeletionCurrent } from './folder-delete';
 import sheet from '../today/TuToday.module.css';
 import styles from './TaskActions.module.css';
 // 다른 날 이어 하기 (preview accounts only): loaded from the shared v4-parts chunk; non-interactive overlay while loading.
 const ContinueSheet = v4Part('ContinueSheet', <div className={sheet.overlay} aria-busy="true" />);
+// 옮기기 v2 (preview accounts): the [고르기] bars load with the preview parts.
+const SelectBarV2 = v4Part('SelectBarV2');
 
 type Transfer={ids:readonly string[];mode:TransferMode;direct:boolean;
   /** today-v4 D: opened from the menu's 날짜 고르기, so the month is shown at once. */
@@ -80,7 +83,12 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
   useEffect(()=>{if(!hint || hint.dismiss)return;const t=setTimeout(()=>setHint(null),6000);return ()=>clearTimeout(t);},[hint]);
   // The … menu was opened from a line being written (its edit ended a moment ago): a date change brings focus back to it.
   const fromEditing=useRef(false);
-  const scope=useRef<HTMLDivElement>(null),busy=useRef(false);
+  const scope=useRef<HTMLDivElement>(null),busy=useRef(false),anchor=useRef<string|null>(null);
+  // 옮기기 v2: the lines on screen, top to bottom (Shift ranges, a drag of chosen lines, 모두 고르기).
+  const lineOrder=()=>{const seen=new Set<string>();
+    for(const el of scope.current?.querySelectorAll<HTMLElement>('[data-tu-line]')??[]){const id=el.dataset.tuLine,row=id?store.getTask(id):undefined;
+      if(id && row && !row.deleted_at && el.getClientRects().length)seen.add(id);}
+    return [...seen];};
   const dismiss=useCallback(()=>setMessage(null),[]);
   const task=tasks.find(r=>r.id===menu && !r.deleted_at);
   const current=transfer && tasks.find(r=>r.id===transfer.ids[0] && !r.deleted_at);
@@ -92,7 +100,7 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     update();const el=scope.current;if(!el)return;
     const observer=new MutationObserver(update);observer.observe(el,{childList:true,subtree:true});return ()=>observer.disconnect();
   },[selecting,selected]);
-  function cancel(){setMenu(null);setTransfer(null);setProgress(null);setRecord(null);setSelecting(false);setSelected(new Set());setLifted(null);setError('');}
+  function cancel(){setMenu(null);setTransfer(null);setProgress(null);setRecord(null);setSelecting(false);setSelected(new Set());setLifted(null);setError('');anchor.current=null;}
   async function run(make:()=>TuOp[],success:string,d4?:(target:{firstOpId:string})=>Snack){
     if(busy.current || store.readOnly)return;
     setError('');busy.current=true;
@@ -206,8 +214,21 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     if(!insertLineBelow(id))setError('이 줄 아래에 새 줄을 열지 못했습니다.');
   }
   function toggle(id:string){setSelected(before=>{const next=new Set(before);if(!next.delete(id))next.add(id);return next;});}
+  // 옮기기 v2 (PC): Ctrl (Cmd) click adds or drops a line, Shift click adds the range; never on a line being written.
+  const modifierPick=(e:{target:EventTarget|null;shiftKey:boolean;ctrlKey:boolean;metaKey:boolean})=>{
+    if(!preview || store.readOnly || !(e.shiftKey || e.ctrlKey || e.metaKey) || !(e.target instanceof Element) || transfer || menu)return null;
+    const line=e.target.closest<HTMLElement>('[data-tu-line]'),id=line?.dataset.tuLine,active=document.activeElement;
+    if(!line || !id || !store.getTask(id) || active && active!==document.body && line.contains(active))return null;
+    return id;
+  };
   function capture(e:MouseEvent){
     if(!(e.target instanceof Element) || e.target.closest('[data-tu-action-bar],[role="dialog"]'))return;
+    const picked=modifierPick(e);
+    if(picked){
+      e.preventDefault();e.stopPropagation();
+      const next=pickWithModifiers(selecting?selected:new Set(),selecting?anchor.current:null,lineOrder(),picked,{shift:e.shiftKey,toggle:e.ctrlKey || e.metaKey});
+      anchor.current=next.anchor;setSelecting(true);setSelected(next.selected);return;
+    }
     if(transfer?.direct){
       const hit=dropTarget(e.target,store);if(!hit)return;
       e.preventDefault();e.stopPropagation();deliver(transfer,hit.target);return;
@@ -219,13 +240,19 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
   }
   const live=useRef({selecting,transfer,menu,progress});
   live.current={selecting,transfer,menu,progress};
-  const act=useRef({deliver,start,run});act.current={deliver,start,run};
+  const chosen=useRef(selected);chosen.current=selected;
+  const act=useRef({deliver,start,run,lineOrder});act.current={deliver,start,run,lineOrder};
   useEffect(()=>{
     const el=scope.current;if(!el)return;
-    return listenGestures(el,{store,lift:setLifted,active:()=>!store.readOnly && !Object.values(live.current).some(Boolean),
-      drop:(id,d)=>act.current.deliver({ids:[id],mode:'move',direct:true},d),move:id=>act.current.start([id],'move'),
-      done:id=>void act.current.run(()=>batchTasks(store,[id],'done'),'끝냈습니다.')});
-  },[store]);
+    return listenGestures(el,{store,lift:setLifted,
+      // 옮기기 v2 (preview): chosen lines can still be dragged, all of them together; otherwise choosing stops gestures.
+      active:()=>{const {selecting:on,...open}=live.current;return !store.readOnly && !Object.values(open).some(Boolean) && (preview || !on);},
+      drop:(id,d)=>act.current.deliver({ids:dragIds(id,chosen.current,act.current.lineOrder()),mode:'move',direct:true},d),move:id=>act.current.start([id],'move'),
+      done:id=>void act.current.run(()=>batchTasks(store,[id],'done'),'끝냈습니다.'),
+      ...(preview?{v2:true,hold:(id:string)=>{if(store.getTask(id)){setMenu(null);setDetail(id);}},selecting:()=>live.current.selecting,
+        count:(id:string)=>dragIds(id,chosen.current).length,label:(target:Destination)=>dropLabel(target,store,localToday()),
+        locked:(row:HTMLElement)=>{row.dataset.tuDragLocked=REPEAT_DRAG_TAG;setTimeout(()=>delete row.dataset.tuDragLocked,2400);snack({text:REPEAT_DRAG_NOTE});}}:{})});
+  },[store,preview]);
   // today-v4 (V11-2): a long press on a line that is not being written opens 자세히. A single tap still edits it;
   // the ··· handle keeps its own long press (drag to move).
   useEffect(()=>{
@@ -233,6 +260,8 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     let hold:{id:string;x:number;y:number;timer:ReturnType<typeof setTimeout>}|null=null,fired=0,released=0;
     const stop=()=>{if(hold)clearTimeout(hold.timer);hold=null;};
     const down=(e:PointerEvent)=>{
+      // 옮기기 v2: a finger's long press lifts the line (gestures.ts); let go where it lifted, it opens 자세히 there.
+      if(e.pointerType==='touch'){stop();return;}
       const field=e.target instanceof Element?e.target.closest<HTMLTextAreaElement>('[data-tu-line] textarea[data-tu-title]'):null;
       stop();if(!field || field===document.activeElement || field.dataset.tuBlank==='true' || live.current.selecting || live.current.transfer)return;
       const id=field.dataset.tuTitle!;
@@ -294,10 +323,12 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     remove:id=>{void run(()=>batchTasks(store,[id],'delete'),'지웠습니다.').then(()=>{if(!store.getTask(id)||store.getTask(id)?.deleted_at)setDetail(old=>old===id?null:old);});},
     beginSelect:()=>{if(!store.readOnly){cancel();setSelecting(true);}},moveGroup:ids=>start(ids)}}>
     <div ref={scope} className={styles.scope} onClickCapture={capture} data-tu-selecting={selecting || undefined}
-      data-tu-picking={transfer?.direct || undefined}
-      onPointerDownCapture={e=>{if((selecting || transfer?.direct) && e.target instanceof Element && e.target.closest('[data-tu-line]'))e.preventDefault();}}>
+      data-tu-picking={transfer?.direct || undefined} data-tu-move-v2={preview || undefined}
+      onPointerDownCapture={e=>{if((selecting || transfer?.direct || e.pointerType==='mouse' && modifierPick(e)) && e.target instanceof Element && e.target.closest('[data-tu-line]'))e.preventDefault();}}>
       {children}
-      {(transfer?.direct || selecting || lifted) && <div className={styles.tools} data-tu-action-bar="" role="region" aria-label="줄 조작">
+      {preview && selecting && !transfer && <SelectBarV2 store={store} selected={selected} setSelected={setSelected} order={lineOrder}
+        cancel={cancel} moveDate={ids=>start(ids,'move')}/>}
+      {(transfer?.direct || !preview && (selecting || lifted)) && <div className={styles.tools} data-tu-action-bar="" role="region" aria-label="줄 조작">
         {transfer?.direct?<span>놓을 자리를 눌러 주세요.</span>:lifted?<span>놓을 자리에서 손을 떼세요.</span>:<>
           <span aria-live="polite">{selected.size}개 선택</span>
           <button type="button" disabled={!selected.size} onClick={()=>start([...selected])}>옮기기</button>

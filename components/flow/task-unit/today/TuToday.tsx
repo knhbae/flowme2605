@@ -559,6 +559,8 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
           {tab==='calendar' && calendarLabel && <span className={v4.mon}>· {calendarLabel}</span>}
           {tab==='today' && (compactTop || wide) && links()}
           <div className={v4.rt}><div className={v4.save}><SaveBadge store={store} open={saveOpen} setOpen={setSaveOpen}/></div>
+            {/* 옮기기 v2 ②: [고르기] (phone, tablet); a PC picks lines with Ctrl/Shift clicks. */}
+            {tab==='today' && !desktop && !store.readOnly && <button type="button" className={d4.menuBtn} data-v4-select-start="" onClick={actions.beginSelect}>고르기</button>}
             {tab==='today' && <button type="button" className={d4.pastHistoryBtn} data-v4-past-history="" title="지난 기록 보기" aria-label="지난 기록 보기" onClick={()=>setSheet('completed')}>
               <span aria-hidden="true">✓</span><span>지난 기록 보기</span></button>}
             {tab==='folders' && <button type="button" disabled={store.readOnly} onClick={()=>void store.undo()}>되돌리기</button>}

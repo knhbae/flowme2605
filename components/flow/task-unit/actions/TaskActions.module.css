@@ -8,3 +8,39 @@
 .scope :global([data-tu-lifted="true"]){background:var(--flowme-surface,#fff);box-shadow:0 3px 12px #263b3029;z-index:2;transform:translateY(-2px);}
 .scope[data-tu-picking] :global([data-tu-place]),.scope[data-tu-picking] :global([data-tu-line]){cursor:crosshair}
 @media(min-width:700px){.scope :global([data-tu-actions-modal]) [role=dialog]{margin:auto;border-radius:14px;width:min(440px,90vw)}}
+/* 옮기기 v2 (preview, mockup move-v2-v1.html ①②④): the lifted line keeps its height as a faint gap, a ghost follows the
+   finger, a line target shows a 2px line under it ("여기에 놓기"), a folder or day head lights up with its words. */
+.scope[data-tu-move-v2] :global([data-tu-lifted="true"]){background:none;box-shadow:none;transform:none;opacity:.35}
+.scope[data-tu-move-v2][data-tu-dragging] :global(*){-webkit-user-select:none;user-select:none}
+.scope[data-tu-move-v2] :global([data-tu-drop="true"]){outline:none;position:relative;background:var(--v4-accbg,#e1f2ee);border-radius:8px}
+.scope[data-tu-move-v2] :global([data-tu-line][data-tu-drop="true"]){background:none;border-radius:0;box-shadow:inset 0 -2px 0 var(--v4-acc,#0f766e)}
+.scope[data-tu-move-v2] :global([data-tu-drop-label])::after{content:attr(data-tu-drop-label);position:absolute;z-index:3;inset-inline-end:8px;top:6px;
+  padding:2px 8px;border-radius:999px;background:var(--v4-acc,#0f766e);color:var(--v4-onacc,#fff);font-size:12px;font-weight:700;pointer-events:none}
+.scope[data-tu-move-v2] :global([data-tu-line][data-tu-drop-label])::after{top:auto;bottom:-10px}
+.scope :global([data-tu-ghost]){position:fixed;z-index:30;display:flex;align-items:center;gap:8px;min-height:44px;padding:0 12px;border-radius:10px;
+  background:var(--v4-bg,#fff);color:var(--v4-ink,#131716);box-shadow:0 8px 24px #0003;pointer-events:none;font-size:15px}
+.scope :global([data-tu-ghost]) span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.scope :global([data-tu-ghost]) small{flex:none;color:var(--v4-accd,#0a5a53);font-weight:700;font-size:12px}
+.scope :global([data-tu-drag-locked]){position:relative;background:var(--v4-latebg2,#fef3c7)}
+.scope :global([data-tu-drag-locked])::after{content:attr(data-tu-drag-locked);position:absolute;inset-inline-end:8px;top:50%;transform:translateY(-50%);
+  font-size:11px;font-weight:700;color:var(--v4-latetx,#b45309);pointer-events:none}
+/* 고르기 (②): a round check on the left instead of the 끝냄 box, so choosing never looks like finishing. */
+.scope[data-tu-move-v2][data-tu-selecting] :global([data-tu-line] button[data-tu-select-line]){font-size:0;color:transparent;background:transparent}
+.scope[data-tu-move-v2][data-tu-selecting] :global([data-tu-line] button[data-tu-select-line])::before{content:'';position:absolute;inset-inline-start:12px;top:50%;
+  width:22px;height:22px;margin-top:-11px;box-sizing:border-box;border-radius:50%;border:2px solid var(--v4-cbb,#c2c9c6);background:var(--v4-bg,#fff)}
+.scope[data-tu-move-v2][data-tu-selecting] :global([data-tu-line] button[data-tu-select-line][aria-pressed="true"]){background:var(--v4-tint,#f0f7f5)}
+.scope[data-tu-move-v2][data-tu-selecting] :global([data-tu-line] button[data-tu-select-line][aria-pressed="true"])::before{border-color:var(--v4-acc,#0f766e);background:var(--v4-acc,#0f766e)}
+.scope[data-tu-move-v2][data-tu-selecting] :global([data-tu-line] button[data-tu-select-line][aria-pressed="true"])::after{content:'✓';position:absolute;inset-inline-start:12px;top:50%;
+  width:22px;margin-top:-10px;text-align:center;color:var(--v4-onacc,#fff);font-size:13px;line-height:20px;font-weight:700}
+.scope[data-tu-move-v2][data-tu-selecting] :global([data-tu-line] [aria-label="끝냄"]),
+.scope[data-tu-move-v2][data-tu-selecting] :global([data-tu-line] [aria-label="끝냄 취소"]),
+.scope[data-tu-move-v2][data-tu-selecting] :global([data-tu-line] [data-record-wait]){visibility:hidden}
+.scope[data-tu-move-v2][data-tu-selecting] :global([data-tu-line] [data-tu-grip]){z-index:2}
+/* PC: the ⋮⋮ grip on the left of a line drags it (text clicks keep writing); only with a mouse. */
+.scope :global([data-tu-grip]){display:none}
+@media (hover:hover) and (pointer:fine){
+  .scope[data-tu-move-v2] :global([data-tu-grip]){display:flex;align-items:center;justify-content:center;position:absolute;z-index:1;inset-inline-start:-12px;top:0;
+    width:14px;height:42px;color:var(--v4-more,#b4bcb9);font-size:12px;letter-spacing:-2px;cursor:grab;opacity:0;user-select:none}
+  .scope[data-tu-move-v2] :global([data-tu-line]:hover [data-tu-grip]),.scope[data-tu-move-v2][data-tu-selecting] :global([data-tu-grip]){opacity:1}
+  .scope[data-tu-move-v2] :global([data-tu-line]:has(textarea[data-tu-blank="true"]) [data-tu-grip]){visibility:hidden}
+}
