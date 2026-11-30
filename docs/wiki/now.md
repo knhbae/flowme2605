@@ -1,6 +1,16 @@
 ﻿# 지금 FlowMe
 
-## 지금 운영 (맨 위 한 단락만 최신, 11/30 밤 시작일 고정)
+## 지금 운영 (맨 위 한 단락만 최신, 11/30 밤 화면 묶음)
+
+- 운영: **`23c58008` / `TcrEdVWhEeCSLfcPRtSEl`** (`claude/ui-batch-20261130`, f85494e8 위). DB·동기화 변경 없음.
+  - 자세히 정리(체크+제목 한 줄, 값 있는 칸만 줄, 빈 칸은 '+' 칩, ⋯에는 복사·지우기, '오늘 기록'), PC 시간표 블록(폴더 이름, 체크 동그라미, 메뉴 끝냄·시간 해제·원래 줄로 가기 — 미래 반복은 '반복 자세히', 접힌 달 묶음 열고 이동), 목표 시간형 반복 안내 문구, 반복 줄 사이 쓰기 틈 26px, 키보드 P2(창 뒤 ↑↓ 막기, 기록 창 포커스 가둠, 시간표 블록 ↑↓), 펼친 기간 줄의 빈 기간은 '+ N월 안에 쓰기' 줄.
+  - Codex 3회차 PASS(r1 원래 줄로 가기가 접힌 미래 달 못 엶 / r2 미래 반복 회차 줄 없음 FIX). 첫 로드 TU +105B. 남은 디자인 확인: 30분 블록 체크·길이 손잡이 근접, 폰 자세히 '+' 칩 두 줄.
+  - Inspect 747초, 배포 835초, DEPLOYED. 3105 /alpha 200(새 빌드), /alpha/old 307, /f 404, 공개 200(새 빌드).
+  - release `D:/flowme-work/codex/ui-batch-r3-23c58008/release`. 복귀: f85494e8(`D:/flowme-work/codex/ongoing-clamp-20261130-1808/release`) → 984e5e73 → d1f4e1a9.
+  - 키보드 P2 중 남김: 날짜·폴더 머리 화살표 정차점, 쓰기 제목 Tab 탈출(제품 결정 필요), Esc 뒤 포커스 복귀, 폰 날짜 창·폴더 필터 Tab 경계.
+
+## 11/30 밤 시작일 고정 기록
+
 
 - 운영: **`f85494e8` / `HHifQeRajFGNq3n8SrQAF`** (`claude/ongoing-step1-20261130`). 984e5e73 + 하는 중 시작일 고정(미래 날짜 할 일을 하는 중으로 바꾸면 시작일 = 오늘). 빈 기간 소제목 숨김은 Codex FIX(쓰기 입구 사라짐)로 되돌림.
   - 운영 DB `20261130180000_flowme_tu_ongoing_start_clamp_v1` 적용(tu_task_ongoing_op_v1 한 개, md5 7c01e461…). 백업 flowme_backup_20261130c. 기록 `D:/flowme-claude-scratch/db-backups/20261130-ongoing-start-clamp/APPLIED.md`. 기존 미래 시작일 1행은 화면에서 오늘로 보임(데이터 그대로).
