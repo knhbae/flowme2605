@@ -1,6 +1,16 @@
 ﻿# 지금 FlowMe
 
-## 지금 운영 (맨 위 한 단락만 최신, 11/30 밤 갱신)
+## 지금 운영 (맨 위 한 단락만 최신, 11/30 늦은 밤 갱신)
+
+- 운영: **`d1f4e1a9` / `TIGLUnw5bcJc_2bmE2sre`** (`claude/ongoing-step1-20261130`, 38875eb2 위). '하는 중' 1단계, 쓰기 스위치 `ONGOING_WRITE=false`. DB 변경 없음(마이그레이션 `20261130120000`은 파일만, 미적용).
+  - 꺼진 상태에서 보이는 변화: 오늘 탭의 '이번 주·이번 달 안에' 줄이 기간 접힘 한 줄로 합쳐짐(하는 중 0개). `task.ongoing`은 보내지 않는다.
+  - Codex 4회차 PASS(r1 G-02 번들 / r2 큐 무소식 대기 / r3 미확인 배치 재전송 FIX). 첫 로드 gzip +1,917B(운영 대비), Step B 대비 −8,316B. 격리 PostgreSQL 적용·재적용·롤백 확인.
+  - Inspect 722초, 배포 768초, DEPLOYED. 배포 뒤 3105 /alpha 200(새 빌드), /alpha/old 307, /f 404, 공개 주소 200(새 빌드).
+  - release `D:/flowme-work/codex/ongoing-step1-r4-20261130-143438/release`. 복귀: 38875eb2(`D:/flowme-work/codex/repeat-resize-20261130-114454/release`) → e7d16bbd → bd71946a → c43fa850.
+  - ON 전 필수: 대기 중인 상태 변경을 저장 상태에서 구분, 구판·ON판 공유 큐 실제 브라우저 검증, 운영 SQL precheck·백업·적용·md5 verify(사용자 승인 필요). 인계 SQL `D:/flowme-claude-scratch/db-backups/20261130-ongoing-v1/`.
+
+## 11/30 밤 기록
+
 
 - 운영: **`38875eb2` / `BhEgsWjbqNh2cIzFvzyzr`** (`claude/repeat-time-drag-20261130`, e7d16bbd 위). DB 변경 없음.
   - PC 시간 칸의 반복 블록 아래 끝을 끌면 그날 회차 길이만 바뀐다(`occ.put { own_values }`, 회차 값 + duration, 반복 전체 값은 그대로). 끝낸 회차·목표 시간형·24시 넘김·끄는 도중 바뀐 회차는 거절.
