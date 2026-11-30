@@ -595,3 +595,166 @@ test('r2 P2: grid 끝냄 취소 on a prior-day normal goal block writes to the b
     store.close();
   }
 });
+
+// 시간표 블록 정리 (11/30): blocks name their folder, carry a check circle, and open 끝냄 · 시간 해제 · 원래 줄로 가기.
+function statefulPanel(props: Parameters<typeof PcTimePanel>[0]) {
+  const internals = (React as unknown as {
+    __CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE?: { H?: unknown };
+  }).__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
+  const states: unknown[] = [];
+  const refs: Array<{ current: unknown }> = [];
+  return () => {
+    let si = 0;
+    let ri = 0;
+    const prev = internals?.H;
+    if (internals) {
+      internals.H = {
+        useState: (init: unknown) => {
+          const i = si++;
+          if (!(i in states)) states[i] = typeof init === 'function' ? (init as () => unknown)() : init;
+          return [states[i], (v: unknown) => { states[i] = typeof v === 'function' ? (v as (p: unknown) => unknown)(states[i]) : v; }];
+        },
+        useMemo: (fn: () => unknown) => fn(),
+        useCallback: (fn: unknown) => fn,
+        useRef: (init: unknown) => {
+          const i = ri++;
+          if (!(i in refs)) refs[i] = { current: init };
+          return refs[i];
+        },
+        useEffect: () => {},
+        useLayoutEffect: () => {},
+        useContext: (ctx: { _currentValue?: unknown }) => ctx._currentValue,
+        useSyncExternalStore: (_sub: unknown, getSnap: () => unknown) => getSnap(),
+      };
+    }
+    try {
+      return PcTimePanel(props);
+    } finally {
+      if (internals) internals.H = prev;
+    }
+  };
+}
+
+function findEls(
+  node: React.ReactNode,
+  pred: (el: React.ReactElement<Record<string, unknown>>) => boolean,
+  out: React.ReactElement<Record<string, unknown>>[] = [],
+): React.ReactElement<Record<string, unknown>>[] {
+  if (!node || typeof node !== 'object') return out;
+  if (Array.isArray(node)) {
+    for (const child of node) findEls(child, pred, out);
+    return out;
+  }
+  const el = node as React.ReactElement<Record<string, unknown>>;
+  if (pred(el)) out.push(el);
+  if (el.props && 'children' in el.props) findEls(el.props.children as React.ReactNode, pred, out);
+  return out;
+}
+
+const FOLDERS = [
+  { id: 'f-work', title: '벤처 투자', deleted_at: null },
+  { id: 'f-gone', title: '지운 폴더', deleted_at: '2026-11-20T00:00:00Z' },
+];
+
+test('시간표 블록 정리: folder name — 일 view one line "폴더 · 제목" on a short block, a second line on a tall one; 3일 view only the second line; no 폴더 없음', () => {
+  const tasks = [
+    mkTask('t-short', '추가 작업 확인하기', { do_time: '09:00', folder_id: 'f-work', own_values: { duration: '30분' } }),
+    mkTask('t-tall', '투자 메모 정리', { do_time: '13:00', folder_id: 'f-work', own_values: { duration: '1시간' } }),
+    mkTask('t-none', '점심 약속', { do_time: '12:00', own_values: { duration: '30분' } }),
+    mkTask('t-gone', '옛 폴더 일', { do_time: '15:00', folder_id: 'f-gone', own_values: { duration: '30분' } }),
+  ];
+  const store = { ...makeStore(tasks), getFolders: () => FOLDERS } as unknown as TuStore;
+  const props = {
+    store, tasks, repeats: [], occurrences: [], paused: new Set<string>(), today: TODAY,
+    monthCalendar: React.createElement('div', null), nowMinutes: 600,
+  };
+  const day = renderToStaticMarkup(React.createElement(PcTimePanel, { ...props, initialPref: { view: 'day', folded: false } }));
+  const blockOf = (html: string, id: string) => {
+    const at = html.indexOf('data-v4-time-block="' + id + '"');
+    return html.slice(at, html.indexOf('</button>', at));
+  };
+  assert.match(blockOf(day, 't-short'), /data-v4-block-folder="inline">벤처 투자 · <\/span><span[^>]*>추가 작업 확인하기/);
+  assert.match(blockOf(day, 't-tall'), /투자 메모 정리<\/span><\/span><span[^>]*data-v4-block-folder="line">벤처 투자</);
+  assert.ok(!blockOf(day, 't-none').includes('data-v4-block-folder'), 'no folder, no name');
+  assert.ok(!blockOf(day, 't-gone').includes('data-v4-block-folder'), 'a deleted folder is not named');
+  assert.ok(!day.includes('폴더 없음'));
+
+  const three = renderToStaticMarkup(React.createElement(PcTimePanel, { ...props, initialPref: { view: '3day', folded: false } }));
+  assert.ok(!blockOf(three, 't-short').includes('data-v4-block-folder'), 'narrow 3일 view leaves the folder out of a one-line block');
+  assert.match(blockOf(three, 't-tall'), /data-v4-block-folder="line">벤처 투자</);
+});
+
+test('시간표 블록 정리: check circle on the block (일 · 3일), none in 주; block menu has 끝냄 · 시간 해제 · 원래 줄로 가기 and no 지우기', async () => {
+  const tasks = [mkTask('t1', '주간 회의', { do_time: '09:00', own_values: { duration: '1시간' } })];
+  const repeats = [{ ...mkRepeat('r1', '운동', '19:00'), folder_id: 'f-work' }];
+  const committed: unknown[] = [];
+  const shown: string[] = [];
+  const store = {
+    ...makeStore(tasks, repeats),
+    getFolders: () => FOLDERS,
+    commitOps: async (ops: unknown[]) => { committed.push(...ops); },
+  } as unknown as TuStore;
+  const props = {
+    store, tasks, repeats, occurrences: [], paused: new Set<string>(), today: TODAY,
+    monthCalendar: React.createElement('div', null), nowMinutes: 600, onShowDay: (d: string) => { shown.push(d); },
+  };
+  const day = renderToStaticMarkup(React.createElement(PcTimePanel, { ...props, initialPref: { view: 'day', folded: false } }));
+  assert.match(day, /data-v4-block-check="t1" aria-pressed="false" aria-label="주간 회의 끝냄"/);
+  assert.match(day, /data-v4-block-check="rep\|r1\|2026-11-25" aria-pressed="false"/);
+  const week = renderToStaticMarkup(React.createElement(PcTimePanel, { ...props, initialPref: { view: 'week', folded: false } }));
+  assert.ok(!week.includes('data-v4-block-check='), 'the narrow 주 view keeps 끝냄 in the menu only');
+
+  // Task block menu
+  const pop = renderToStaticMarkup(React.createElement(PcTimePanel, { ...props, initialPref: { view: 'day', folded: false }, initialPopoverTaskId: 't1' }));
+  const acts = [...pop.matchAll(/data-v4-block-act="([^"]+)"[^>]*>([^<]+)</g)].map(m => [m[1], m[2]]);
+  assert.deepEqual(acts, [['done', '끝냄'], ['unplace', '시간 해제'], ['line', '원래 줄로 가기']]);
+  assert.ok(!pop.includes('지우기'), 'no delete on the time grid');
+  assert.ok(pop.includes('data-v4-duration-chip='), '걸리는 시간 chips stay under the actions');
+
+  // Repeat block menu (this occurrence): same three actions with the drag tip under them
+  const repPop = renderToStaticMarkup(React.createElement(PcTimePanel, { ...props, initialPref: { view: 'day', folded: false }, initialRepeatTipKey: 'rep|r1|2026-11-25' }));
+  assert.ok(repPop.includes('data-v4-repeat-pop="rep|r1|2026-11-25"'));
+  assert.ok(repPop.includes('운동</b> ↻ · 19:00'));
+  assert.ok(repPop.includes('벤처 투자'));
+  assert.deepEqual([...repPop.matchAll(/data-v4-block-act="([^"]+)"/g)].map(m => m[1]), ['done', 'unplace', 'line']);
+  assert.match(repPop, /data-v4-repeat-tip="">↻ 끌면 이번 회차 시간만 바뀌어요/);
+
+  // Taps: 시간 해제 clears only the time (task.move, base kept); 끝냄 marks done; 원래 줄로 가기 shows the day in the list.
+  const render = statefulPanel({ ...props, initialPref: { view: 'day', folded: false }, initialPopoverTaskId: 't1' });
+  let tree = render();
+  const act = (name: string) => findEls(tree, el => el.type === 'button' && el.props['data-v4-block-act'] === name)[0];
+  (act('unplace').props.onClick as () => void)();
+  await new Promise(r => setTimeout(r, 0));
+  const cleared = committed.at(-1) as { kind: string; value?: { do_time?: unknown } } | undefined;
+  assert.ok(cleared && JSON.stringify(cleared).includes('"do_time":null'), '시간 해제 sends the line without a time');
+  tree = render();
+  assert.equal(findEls(tree, el => el.props?.['data-v4-duration-pop'] !== undefined && el.props?.['data-v4-duration-pop'] !== null).length, 0, 'menu closes');
+
+  const render2 = statefulPanel({ ...props, initialPref: { view: 'day', folded: false }, initialPopoverTaskId: 't1' });
+  tree = render2();
+  (act('done').props.onClick as () => Promise<void>)();
+  await new Promise(r => setTimeout(r, 0));
+  const done = committed.at(-1) as { kind: string; group?: string; value?: { status?: string } };
+  assert.equal(done.kind, 'task.set');
+  assert.equal(done.value?.status, 'done');
+
+  const render3 = statefulPanel({ ...props, initialPref: { view: 'day', folded: false }, initialPopoverTaskId: 't1' });
+  tree = render3();
+  (act('line').props.onClick as () => void)();
+  assert.deepEqual(shown, ['2026-11-25']);
+});
+
+test('시간표 블록 정리: 끝냄 from a block sends what the list sends (check → task.set done, 진행률 → record.put full, repeat → occ.put)', () => {
+  const { taskFinishOps, occurrenceFinishOps } = req('./record/record-model') as typeof import('./record/record-model');
+  const check = taskFinishOps(mkTask('c1', '장보기', { do_time: '09:00', seq: 3 }), [], TODAY);
+  assert.equal(check.check, true);
+  assert.equal(check.ops[0].kind, 'task.set');
+  assert.equal((check.ops[0] as { base?: number }).base, 3);
+  const pct = taskFinishOps(mkTask('p1', '보고서', { do_time: '09:00', own_values: { goal: { target: 100, unit: '%' } }, percent: 40, seq: 2 }), [], TODAY);
+  assert.equal(pct.check, false);
+  assert.equal(pct.ops.at(-1)!.kind, 'record.put');
+  assert.equal((pct.ops.at(-1) as { end?: string }).end, 'full');
+  const occ = occurrenceFinishOps(mkRepeat('r9', '물 마시기', '08:00'), undefined, TODAY, TODAY);
+  assert.equal(occ.ops[0].kind, 'occ.put');
+  assert.ok(JSON.stringify(occ.ops[0]).includes('"done"'));
+});

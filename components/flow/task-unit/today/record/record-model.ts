@@ -1,14 +1,16 @@
 // 기록 종류 v3, preview accounts (lazy): reads a task or a repeat occurrence as a RecordView and turns what the person
 // did into the commands of 개발-A's interface (model/goal.ts; record.put / occ.put amount · add · started · end, the
 // goal in own_values / the repeat). The store and server apply them (migration 20261124140000).
+import { checkCommand } from '../../../../../lib/flow/task-unit/actions/commands';
 import { isOpenOngoing } from '../../../../../lib/flow/task-unit/model/ongoing-read';
-import { setAmount, timerAdds, type Goal, type RecordPeriod, type RecordResult, type RecordView } from '../../../../../lib/flow/task-unit/compute/record-kind';
+import { ringResult, setAmount, timerAdds, type Goal, type RecordPeriod, type RecordResult, type RecordView } from '../../../../../lib/flow/task-unit/compute/record-kind';
 import { goalPercent } from '../../../../../lib/flow/task-unit/model/goal';
 import { newOpId } from '../../../../../lib/flow/task-unit/model/ids';
 import type { TuOp } from '../../../../../lib/flow/task-unit/model/ops';
 import { PROGRESS_NOTES_WRITE, type TuRecordValues } from '../../../../../lib/flow/task-unit/model/record-extra';
 import { nextGoal, readExtra, readGoal } from '../../../../../lib/flow/task-unit/model/task-extra';
 import type { NoteTarget, TuDayRecord, TuOccurrence, TuRepeat, TuTask } from '../../../../../lib/flow/task-unit/model/types';
+import { buildOccurrenceCheckOp } from '../../../../../lib/flow/task-unit/repeat/edit-model';
 
 const ms = (iso: string | null | undefined) => iso ? Date.parse(iso) : null;
 /** 걸리는 시간 written as "30분", "1시간 30분", "45" → minutes; anything else gives no helper timer. */
@@ -291,4 +293,31 @@ export function checkOps(task: TuTask, mode: 'check' | 'pct' | 'goal'): TuOp[] {
   const percent = task.status === 'done' ? 100 : 0;
   return task.percent === percent ? [] : [{ ...head(task.id), kind: 'task.set', group: 'done', base: task.seq,
     value: { status: task.status, percent, done_on: task.status === 'done' ? task.done_on ?? null : null } } as TuOp];
+}
+/**
+ * 시간표 블록의 끝냄 (PC time grid block actions, decided 11/30): the same commands the list sends for one tap.
+ * A task with 진행률·목표 (or an open 하는 중) rings like the record ring (ringTask: fills to the goal and ends); a check task
+ * is marked done like 자세히's check. `check` tells the caller to show the plain "끝냈어요" notice with 다시 끝내기.
+ */
+export function taskFinishOps(task: TuTask, records: readonly TuDayRecord[], today: string): { ops: TuOp[]; notice: string | null; check: boolean } {
+  const view = sheetTaskView(task, records, today);
+  if (view.mode === 'check') {
+    const op = { ...head(task.id), kind: 'task.set', group: 'done', base: task.seq, value: { status: 'done', percent: 100, done_on: today } } as TuOp;
+    return { ops: checkCommand([op]), notice: null, check: true };
+  }
+  const result = ringResult(view);
+  const dayRec = records.find(r => !r.deleted_at && r.day === today);
+  const base = Math.max(task.seq, dayRec?.seq ?? 0);
+  const ops = view.mode === 'pct'
+    ? taskPercentOps(task, view, result, today, base)
+    : [taskRecordOp(task, base, today, view, { kind: 'set', result })].filter((op): op is TuOp => !!op);
+  return { ops, notice: result.notice ?? null, check: false };
+}
+/** 시간표 블록의 끝냄 for a repeat occurrence: what 자세히's 이번 회차 끝냄 sends (occ.put; a goal fills and ends). */
+export function occurrenceFinishOps(repeat: TuRepeat, occurrence: TuOccurrence | undefined, day: string, today: string): { ops: TuOp[]; notice: string | null } {
+  const view = occurrenceView(repeat, occurrence, 'day');
+  if (view.mode === 'check') return { ops: [buildOccurrenceCheckOp(repeat, day, true, today, occurrence)], notice: null };
+  const result = ringResult(view);
+  const op = occurrenceRecordOp(repeat, occurrence, day, view, { kind: 'set', result }, today);
+  return { ops: op ? [op] : [], notice: result.notice ?? null };
 }

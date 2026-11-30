@@ -457,6 +457,87 @@
   outline-offset: -1px;
   z-index: 3;
 }
+/* 시간표 블록 정리 (11/30): folder name (muted) and the check circle at the block's right end (mobile v5/v8 look). */
+.blockFolder {
+  font-weight: 500;
+  color: var(--v4-ink3, #6b7671);
+}
+.blockFolderLine {
+  color: var(--v4-ink3, #6b7671);
+}
+.blockWithCheck {
+  padding-inline-end: 30px;
+}
+.blockCheck {
+  position: absolute;
+  z-index: 5;
+  width: 30px;
+  min-height: 20px;
+  padding: 0;
+  border: 0;
+  background: none;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+}
+.blockCheck > i {
+  width: 14px;
+  height: 14px;
+  border: 1.5px solid var(--v4-cbb, #c2c9c6);
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  opacity: .85;
+}
+.blockCheckDone > i {
+  border-color: var(--v4-acc, #0f766e);
+  background: var(--v4-acc, #0f766e);
+  opacity: 1;
+}
+.blockCheckDone > i::after {
+  content: "";
+  width: 6px;
+  height: 3px;
+  border-left: 1.5px solid var(--v4-onacc, #fff);
+  border-bottom: 1.5px solid var(--v4-onacc, #fff);
+  transform: translateY(-1px) rotate(-45deg);
+}
+.blockCheck:hover > i {
+  border-color: var(--v4-acc, #0f766e);
+  opacity: 1;
+}
+.blockCheck:disabled {
+  cursor: default;
+  opacity: .5;
+}
+.blockActs {
+  display: flex;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.blockActs > button {
+  flex: 1 1 auto;
+  min-height: 36px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--v4-field, #f1f4f3);
+  color: var(--v4-ink, #131716);
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.blockActs > button[data-v4-block-act="done"] {
+  background: var(--v4-accbg, #e1f2ee);
+  color: var(--v4-accd, #0a5a53);
+  font-weight: 700;
+}
+.blockActs > button:disabled {
+  opacity: .45;
+  cursor: default;
+}
 .resizeHandle {
   position: absolute;
   left: 0;

@@ -1,7 +1,7 @@
 'use client';
 // Future View v1.2 — PC right-panel time grid (preview accounts only, loaded lazily via v4Part).
 // Mockup: style-mockup/future-view-v1.2.html §2 & §3.
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import { weekday } from '../../../../lib/flow/task-unit/compute/dates';
 import { isImeComposing } from '../../../../lib/flow/task-unit/compute/line-input';
 import {
@@ -19,6 +19,7 @@ import {
   buildUncheckRepeatCommand, buildUncheckTaskCommand,
 } from '../../../../lib/flow/task-unit/actions/time-grid-commands';
 import { occurrenceDoneSummary, taskDoneSummary } from '../../../../lib/flow/task-unit/compute/record-kind';
+import { doneText } from '../../../../lib/flow/task-unit/compute/today-d4';
 import { readExtra } from '../../../../lib/flow/task-unit/model/task-extra';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuOccurrence, TuRepeat } from '../../../../lib/flow/task-unit/model/stage3';
@@ -26,6 +27,8 @@ import type { TuTask } from '../../../../lib/flow/task-unit/model/types';
 import { activeSeriesFor } from '../../../../lib/flow/task-unit/repeat/edit-model';
 import { projectRepeats } from '../../../../lib/flow/task-unit/repeat/projection';
 import { openRepeatDetail, snack } from './preview-context';
+import { occurrenceFinishOps, taskFinishOps } from './record/record-model';
+import { revealLine } from './reveal';
 import s from './PcTimePanel.module.css';
 
 const WEEKDAY_KO = '월화수목금토일';
@@ -195,6 +198,8 @@ export type PcTimePanelProps = {
   hasDetail?: boolean;
   onOpenDetail?: () => void;
   onOpenTaskDetail?: (taskId: string) => void;
+  /** 원래 줄로 가기: shows that day in the list (TuToday's jump), then the block's line gets the caret. */
+  onShowDay?: (day: string) => void;
   modalOpen?: boolean;
   /** Test hooks (optional). */
   initialPref?: PcPanelPref;
@@ -218,7 +223,7 @@ function initialCustomMinutes(info: DurationInfo, startMin: number): number {
 
 export function PcTimePanel({
   store, tasks, repeats, occurrences, paused, today, monthCalendar,
-  hasDetail = false, onOpenDetail, onOpenTaskDetail, modalOpen = false,
+  hasDetail = false, onOpenDetail, onOpenTaskDetail, onShowDay, modalOpen = false,
   initialPref, initialPopoverTaskId = null, initialPopoverCustomOpen = false, initialRecentDurations, initialRepeatTipKey = null, initialDonePopoverKey = null, nowMinutes: fixedNow,
 }: PcTimePanelProps) {
   const [pref, setPref] = useState<PcPanelPref>(() => initialPref ?? loadPref());
@@ -355,7 +360,7 @@ export function PcTimePanel({
   // T key toggles the panel (refused while typing, during IME composition, with modifiers, or with a modal open).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      const dialogOpen = modalOpen || !!document.querySelector('[role="dialog"]:not([data-v4-duration-pop]):not([data-v4-done-pop])');
+      const dialogOpen = modalOpen || !!document.querySelector('[role="dialog"]:not([data-v4-duration-pop]):not([data-v4-done-pop]):not([data-v4-repeat-pop])');
       if (e.key === 'Escape') {
         if (e.defaultPrevented || isImeComposing(e, customComposingRef.current)) return;
         setPopover(null);
@@ -382,18 +387,12 @@ export function PcTimePanel({
     return () => window.removeEventListener('keydown', onKey);
   }, [modalOpen, toggleFold]);
 
-  // Auto-dismiss repeat tip after 3 seconds or click outside.
-  useEffect(() => {
-    if (!repeatTip) return;
-    const t = setTimeout(() => setRepeatTip(null), 3000);
-    return () => clearTimeout(t);
-  }, [repeatTip]);
-
-  // Dismiss duration popover / done popover / repeat tip on pointerdown outside.
+  // Dismiss the block menus (duration popover, done popover, repeat block menu) on pointerdown outside.
+  // 시간표 블록 정리 (11/30): the repeat tip became a menu with actions, so it no longer fades after 3 seconds.
   useEffect(() => {
     if (!popover && !donePopover && !repeatTip) return;
     const down = (e: PointerEvent) => {
-      if (e.target instanceof Element && e.target.closest('[data-v4-duration-pop], [data-v4-done-pop], [data-v4-time-block], [data-v4-repeat-block]')) return;
+      if (e.target instanceof Element && e.target.closest('[data-v4-duration-pop], [data-v4-done-pop], [data-v4-repeat-pop], [data-v4-time-block], [data-v4-repeat-block]')) return;
       setPopover(null);
       setDonePopover(null);
       setRepeatTip(null);
@@ -480,6 +479,78 @@ export function PcTimePanel({
     for (const d of days) map.set(d, layoutDayBlocks(timedByDay.get(d) ?? [], DEFAULT_HOUR_PX));
     return map;
   }, [days, timedByDay]);
+
+  // 시간표 블록 정리 (11/30): blocks name their folder ('폴더 없음' is never written).
+  const folders = useSyncExternalStore(store.subscribe, store.getFolders, store.getFolders);
+  const folderTitles = useMemo(() => new Map(folders.filter(f => !f.deleted_at).map(f => [f.id, f.title.trim()])), [folders]);
+  const folderNameOf = (folderId: string | null | undefined) => (folderId ? folderTitles.get(folderId) || null : null);
+
+  const closeMenus = useCallback(() => {
+    setPopover(null);
+    setDonePopover(null);
+    setRepeatTip(null);
+  }, []);
+
+  // 블록 동작 1/3 — 끝냄: the same commands as one tap on the list line (task ring / check, or this occurrence).
+  const finishTaskBlock = useCallback(async (taskId: string) => {
+    closeMenus();
+    if (store.readOnly) return;
+    const task = store.getTask(taskId);
+    if (!task || task.deleted_at || task.status === 'done') return;
+    const res = taskFinishOps(task, store.getDayRecords(taskId), today);
+    if (!res.ops.length) return;
+    try {
+      await store.commitOps(res.ops);
+      snack({
+        text: res.notice ?? doneText(task.title.trim() || '할 일', true),
+        undo: { firstOpId: res.ops[0].opId },
+        redoDone: res.check ? taskId : undefined,
+      });
+    } catch {
+      snack({ text: '저장하지 못했어요. 다시 시도해 주세요.' });
+    }
+  }, [store, today, closeMenus]);
+
+  const finishRepeatBlock = useCallback(async (repeatId: string, day: string) => {
+    closeMenus();
+    if (store.readOnly) return;
+    const repeat = store.getRepeats().find(r => r.id === repeatId);
+    if (!repeat || repeat.deleted_at) return;
+    const occ = store.getOccurrences().find(o => o.repeat_id === repeatId && o.day === day && !o.deleted_at);
+    if (occ?.status === 'done') return;
+    const res = occurrenceFinishOps(repeat, occ, day, today);
+    if (!res.ops.length) return;
+    try {
+      await store.commitOps(res.ops);
+      snack({ text: res.notice ?? doneText((occ?.title_snapshot || repeat.title).trim() || '할 일', true), undo: { firstOpId: res.ops[0].opId } });
+    } catch {
+      snack({ text: '저장하지 못했어요. 다시 시도해 주세요.' });
+    }
+  }, [store, today, closeMenus]);
+
+  // 블록 동작 3/3 — 원래 줄로 가기: the list shows that day, then the caret goes to the end of the block's own line.
+  const goToLine = useCallback((target: { kind: 'task'; id: string; day: string } | { kind: 'repeat'; repeatId: string; day: string }) => {
+    closeMenus();
+    onShowDay?.(target.day);
+    if (typeof document === 'undefined') return;
+    const selector = target.kind === 'task'
+      ? 'textarea[data-tu-title="' + CSS.escape(target.id) + '"]'
+      : '[data-tu-repeat="' + CSS.escape(target.repeatId) + '"][data-tu-occ-day="' + target.day + '"] textarea';
+    let tries = 0;
+    const find = () => {
+      const field = [...document.querySelectorAll<HTMLTextAreaElement>(selector)]
+        .find(el => !el.closest('[data-v4-detail-page], [data-v4-time-panel]') && el.getClientRects().length > 0);
+      if (field) {
+        field.focus({ preventScroll: true });
+        field.setSelectionRange(field.value.length, field.value.length);
+        revealLine(field);
+        return;
+      }
+      if (++tries < 20) requestAnimationFrame(find);
+      else snack({ text: '목록에서 이 줄을 찾지 못했어요' });
+    };
+    requestAnimationFrame(find);
+  }, [onShowDay, closeMenus]);
 
   const commitDrop = useCallback(async (
     taskId: string,
@@ -1052,7 +1123,44 @@ export function PcTimePanel({
                         left: `calc(${leftPct}% + 2px)`,
                         width: `calc(${widthPct}% - 4px)`,
                       };
-                      const tall = item.height >= 54;
+                      // 시간표 블록 정리 (11/30): the folder name. Wide 일 view: a short block reads 'folder · title' on one
+                      // line (folder muted); a block with room for two lines puts the folder on a small second line. In the
+                      // narrow 3일 · 주 views the folder shows only as that second line, else it is left out.
+                      const blockHeight = resize?.taskId === item.id
+                        ? Math.max(14, Math.round((resize.durationMin / 60) * DEFAULT_HOUR_PX) - 2)
+                        : item.height;
+                      const folderName = folderNameOf(item.kind === 'task' ? item.task.folder_id : item.repeat.folder_id);
+                      const folderLine = !!folderName && blockHeight >= 38;
+                      const folderInline = !!folderName && !folderLine && gridView === 'day';
+                      const folderPrefix = folderInline
+                        ? <span className={s.blockFolder} data-v4-block-folder="inline">{folderName} · </span> : null;
+                      const folderRow = folderLine
+                        ? <span className={s.blockSub + ' ' + s.blockFolderLine} data-v4-block-folder="line">{folderName}</span> : null;
+                      // With a folder line, the time / goal line needs a third line of room and the title wraps later.
+                      const tall = folderLine ? item.height >= 86 : item.height >= 54;
+                      const subRoom = (min: number) => (folderLine ? blockHeight >= 70 : blockHeight >= min);
+                      // 블록 동작 (11/30): a check circle at the block's right end (one tap = 끝냄 / 끝냄 취소) where the block
+                      // is wide enough; otherwise 끝냄 is in the block's menu.
+                      const showCheck = gridView === 'day' ? item.lanes <= 2 : gridView === '3day' && item.lanes === 1;
+                      const checkButton = showCheck ? (
+                        <button type="button"
+                          className={s.blockCheck + (item.done ? ' ' + s.blockCheckDone : '')}
+                          data-v4-block-check={item.id}
+                          aria-pressed={item.done}
+                          aria-label={`${item.title} ${item.done ? '끝냄 취소' : '끝냄'}`}
+                          disabled={store.readOnly}
+                          style={{ top: item.top, left: `calc(${leftPct + widthPct}% - 32px)`, height: Math.min(30, Math.max(20, blockHeight)) }}
+                          onClick={() => {
+                            if (item.done) {
+                              void uncheckDoneBlock(item.kind === 'task'
+                                ? { kind: 'task', key: item.id, taskId: item.id, day: d, startMin: item.startMin, endMin: item.startMin, title: item.title, baseSeq: item.task.seq, partial: item.partial, top: item.top, colIndex }
+                                : { kind: 'repeat', key: item.id, repeatId: item.repeat.id, day: item.day, startMin: item.startMin, endMin: item.startMin, title: item.title, baseSeq: item.occurrence?.seq ?? 0, partial: item.partial, top: item.top, colIndex });
+                            } else if (item.kind === 'task') void finishTaskBlock(item.task.id);
+                            else void finishRepeatBlock(item.repeat.id, item.day);
+                          }}>
+                          <i aria-hidden="true" />
+                        </button>
+                      ) : null;
 
                       if (item.kind === 'repeat') {
                         const repEndMin = Math.min(DAY_MINUTES, item.startMin + blockDurationMinutes(item.durationInfo));
@@ -1080,10 +1188,12 @@ export function PcTimePanel({
                           ? { ...style, height: Math.max(14, Math.round((resize.durationMin / 60) * DEFAULT_HOUR_PX) - 2) }
                           : style;
                         return (
-                          <button key={item.id} type="button"
+                          <Fragment key={item.id}>
+                          <button type="button"
                             className={[
                               s.block,
                               s.blockRepeat,
+                              checkButton ? s.blockWithCheck : '',
                               repResizing ? s.blockResizing : '',
                               item.done ? s.blockDone : '',
                               item.done && item.partial ? s.blockPart : '',
@@ -1113,16 +1223,19 @@ export function PcTimePanel({
                               }
                               setPopover(null);
                               setDonePopover(null);
-                              setRepeatTip({ key: item.id, top: Math.max(4, item.top), colIndex });
+                              setRepeatTip(old => (old?.key === item.id ? null : { key: item.id, top: Math.max(4, item.top), colIndex }));
                             }}>
                             <span className={s.blockTitle + (tall ? ' ' + s.blockTitleTall : '')}>
+                              {item.done && !checkButton && <span className={s.doneCheck} aria-hidden="true">✓</span>}
+                              {folderPrefix}
                               {item.done
-                                ? <><span className={s.doneCheck} aria-hidden="true">✓</span><span className={s.blockTitleText}>{item.title}</span> ↻</>
+                                ? <><span className={s.blockTitleText}>{item.title}</span> ↻</>
                                 : <>{item.title} ↻</>}
                             </span>
-                            {item.done && item.partial && item.height >= 36 ? (
+                            {folderRow}
+                            {item.done && item.partial && subRoom(36) ? (
                               <span className={s.blockSub}>{item.doneLabel ?? '여기까지'}</span>
-                            ) : item.durationInfo.kind === 'goal' && item.height >= 36 && (
+                            ) : item.durationInfo.kind === 'goal' && subRoom(36) && (
                               <span className={s.blockSub}>{item.durationInfo.label}</span>
                             )}
                             {repCanResize && (
@@ -1145,6 +1258,8 @@ export function PcTimePanel({
                               />
                             )}
                           </button>
+                          {checkButton}
+                          </Fragment>
                         );
                       }
 
@@ -1214,9 +1329,11 @@ export function PcTimePanel({
                         });
                       };
 
+                      const doneMark = item.done && !checkButton ? <span className={s.doneCheck} aria-hidden="true">✓</span> : null;
                       return (
-                        <button key={item.id} type="button"
-                          className={cls}
+                        <Fragment key={item.id}>
+                        <button type="button"
+                          className={cls + (checkButton ? ' ' + s.blockWithCheck : '')}
                           style={blockStyle}
                           data-v4-time-block={item.id}
                           data-v4-block-kind={item.durationInfo.kind}
@@ -1245,26 +1362,34 @@ export function PcTimePanel({
                             });
                           }}>
                           {item.durationInfo.kind === 'unknown' && !isResizing ? (
-                            <span className={s.blockRow}>
-                              <span className={s.blockTitle}>
-                                {item.done && <span className={s.doneCheck} aria-hidden="true">✓</span>}
-                                <span className={s.blockTitleText}>{item.title}</span>
-                              </span>
-                              <span className={s.blockMeta}>· {item.done && item.partial ? (item.doneLabel ?? '여기까지') : '길이 미정'}</span>
-                            </span>
-                          ) : item.durationInfo.kind === 'goal' && !isResizing ? (
-                            tall ? (
-                              <>
-                                <span className={s.blockTitle + ' ' + s.blockTitleTall}>
-                                  {item.done && <span className={s.doneCheck} aria-hidden="true">✓</span>}
+                            <>
+                              <span className={s.blockRow}>
+                                <span className={s.blockTitle}>
+                                  {doneMark}
+                                  {folderPrefix}
                                   <span className={s.blockTitleText}>{item.title}</span>
                                 </span>
-                                <span className={s.blockSub}>{item.done && item.partial ? (item.doneLabel ?? '여기까지') : item.durationInfo.label}</span>
+                                <span className={s.blockMeta}>· {item.done && item.partial ? (item.doneLabel ?? '여기까지') : '길이 미정'}</span>
+                              </span>
+                              {folderRow}
+                            </>
+                          ) : item.durationInfo.kind === 'goal' && !isResizing ? (
+                            tall || folderLine ? (
+                              <>
+                                <span className={s.blockTitle + (tall ? ' ' + s.blockTitleTall : '')}>
+                                  {doneMark}
+                                  <span className={s.blockTitleText}>{item.title}</span>
+                                </span>
+                                {folderRow}
+                                {subRoom(0) && (
+                                  <span className={s.blockSub}>{item.done && item.partial ? (item.doneLabel ?? '여기까지') : item.durationInfo.label}</span>
+                                )}
                               </>
                             ) : (
                               <span className={s.blockRow}>
                                 <span className={s.blockTitle}>
-                                  {item.done && <span className={s.doneCheck} aria-hidden="true">✓</span>}
+                                  {doneMark}
+                                  {folderPrefix}
                                   <span className={s.blockTitleText}>{item.title}</span>
                                 </span>
                                 <span className={s.blockMeta}>· {item.done && item.partial ? (item.doneLabel ?? '여기까지') : item.durationInfo.label}</span>
@@ -1272,13 +1397,15 @@ export function PcTimePanel({
                             )
                           ) : (
                             <>
-                              <span className={s.blockTitle + (activeHeight >= 54 ? ' ' + s.blockTitleTall : '')}>
-                                {item.done && <span className={s.doneCheck} aria-hidden="true">✓</span>}
+                              <span className={s.blockTitle + ((folderLine ? activeHeight >= 86 : activeHeight >= 54) ? ' ' + s.blockTitleTall : '')}>
+                                {doneMark}
+                                {folderPrefix}
                                 <span className={s.blockTitleText}>{item.title}</span>
                               </span>
-                              {item.done && item.partial && activeHeight >= 38 ? (
+                              {folderRow}
+                              {item.done && item.partial && subRoom(38) ? (
                                 <span className={s.blockSub}>{item.doneLabel ?? '여기까지'}</span>
-                              ) : rangeText && (isResizing || activeHeight >= 38) && (
+                              ) : rangeText && (isResizing || subRoom(38)) && (
                                 <span className={s.blockSub}>
                                   {rangeText}{isResizing ? ` · ${formatDurationMinutes(resize.durationMin)}` : ''}
                                 </span>
@@ -1305,6 +1432,8 @@ export function PcTimePanel({
                             />
                           )}
                         </button>
+                        {checkButton}
+                        </Fragment>
                       );
                     })}
 
@@ -1335,12 +1464,25 @@ export function PcTimePanel({
             </div>
 
             {popover && popTask && popInfo && (
-              <div className={s.pop} role="dialog" aria-label="걸리는 시간" data-v4-duration-pop={popTask.id}
+              <div className={s.pop} role="dialog" aria-label="블록 메뉴" data-v4-duration-pop={popTask.id}
                 style={{
-                  top: Math.max(8, Math.min(totalHeight - (popover.customOpen ? 230 : 140), popover.top + 28)),
+                  top: Math.max(8, Math.min(totalHeight - (popover.customOpen ? 280 : 190), popover.top + 28)),
                   left: popover.colIndex >= colsCount - 1 ? undefined : 48,
                   right: popover.colIndex >= colsCount - 1 ? 8 : undefined,
                 }}>
+                {/* 블록 동작 (11/30): 끝냄 · 시간 해제 · 원래 줄로 가기. No delete here (시간 해제 keeps the line in the list). */}
+                <div className={s.blockActs} role="group" aria-label="블록 동작" data-v4-block-acts="">
+                  <button type="button" data-v4-block-act="done" disabled={store.readOnly}
+                    onClick={() => void finishTaskBlock(popTask.id)}>끝냄</button>
+                  <button type="button" data-v4-block-act="unplace" disabled={store.readOnly} title="오늘 목록에는 남아요"
+                    onClick={() => {
+                      const target = popover;
+                      closeMenus();
+                      void commitDrop(popTask.id, target.baseSeq, target.day, { kind: 'clear-time', day: target.day });
+                    }}>시간 해제</button>
+                  <button type="button" data-v4-block-act="line"
+                    onClick={() => goToLine({ kind: 'task', id: popTask.id, day: popover.day })}>원래 줄로 가기</button>
+                </div>
                 {popInfo.kind === 'goal' ? (
                   <>
                     <p><b>{popTask.title.trim() || '제목 없음'}</b> · 시간 목표</p>
@@ -1482,17 +1624,49 @@ export function PcTimePanel({
               );
             })()}
 
-            {repeatTip && (
-              <div className={s.tipb} role="status"
-                data-v4-repeat-tip=""
-                style={{
-                  top: Math.max(4, repeatTip.top - 28),
-                  left: repeatTip.colIndex >= colsCount - 1 ? undefined : 48,
-                  right: repeatTip.colIndex >= colsCount - 1 ? 8 : undefined,
-                }}>
-                {REPEAT_DRAG_TIP}
-              </div>
-            )}
+            {repeatTip && (() => {
+              // 블록 동작 (11/30): an open repeat block's menu — 끝냄 · 시간 해제 · 원래 줄로 가기 for this occurrence only,
+              // with the drag tip under them (it no longer fades on its own).
+              const repItem = [...placedByDay.values()].flat().find(p => p.id === repeatTip.key);
+              const rep = repItem?.kind === 'repeat' && !repItem.done ? repItem : null;
+              const tip = REPEAT_DRAG_TIP;
+              if (!rep) {
+                return (
+                  <div className={s.tipb} role="status" data-v4-repeat-tip=""
+                    style={{
+                      top: Math.max(4, repeatTip.top - 28),
+                      left: repeatTip.colIndex >= colsCount - 1 ? undefined : 48,
+                      right: repeatTip.colIndex >= colsCount - 1 ? 8 : undefined,
+                    }}>
+                    {tip}
+                  </div>
+                );
+              }
+              const repEnd = Math.min(DAY_MINUTES, rep.startMin + blockDurationMinutes(rep.durationInfo));
+              const repFolder = folderNameOf(rep.repeat.folder_id);
+              return (
+                <div className={s.pop} role="dialog" aria-label="반복 블록 메뉴" data-v4-repeat-pop={rep.id}
+                  style={{
+                    top: Math.max(8, Math.min(totalHeight - 170, repeatTip.top + 28)),
+                    left: repeatTip.colIndex >= colsCount - 1 ? undefined : 48,
+                    right: repeatTip.colIndex >= colsCount - 1 ? 8 : undefined,
+                  }}>
+                  <p><b>{rep.title}</b> ↻ · {formatTimeMinutes(rep.startMin)}{'–'}{formatTimeMinutes(repEnd)}{repFolder ? ' · ' + repFolder : ''}</p>
+                  <div className={s.blockActs} role="group" aria-label="이번 회차 동작" data-v4-block-acts="">
+                    <button type="button" data-v4-block-act="done" disabled={store.readOnly}
+                      onClick={() => void finishRepeatBlock(rep.repeat.id, rep.day)}>끝냄</button>
+                    <button type="button" data-v4-block-act="unplace" disabled={store.readOnly} title="오늘 목록에는 남아요"
+                      onClick={() => {
+                        closeMenus();
+                        void commitRepeatDrop(rep.repeat.id, rep.day, rep.occurrence?.seq ?? 0, { kind: 'clear-time', day: rep.day });
+                      }}>시간 해제</button>
+                    <button type="button" data-v4-block-act="line"
+                      onClick={() => goToLine({ kind: 'repeat', repeatId: rep.repeat.id, day: rep.day })}>원래 줄로 가기</button>
+                  </div>
+                  <p className={s.popNote} data-v4-repeat-tip="">{tip}</p>
+                </div>
+              );
+            })()}
           </div>
         </div>
       </>
