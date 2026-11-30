@@ -12,12 +12,12 @@ import type { TuDayRecord, TuJsonObject, TuTask, TuWhen } from './types';
 
 /**
  * Two-step deploy gate (like PROGRESS_NOTES_WRITE / REPEAT_EXTRAS_WRITE):
- * - false (step A, this build): rows that already carry ext.ongoing are read and shown as 하는 중, but no new entry is
+ * - false (step A): rows that already carry ext.ongoing are read and shown as 하는 중, but no new entry is
  *   offered and the command is never sent (a queued one waits in the outbox).
- * - true (step B, after DB migration 20261130120000 and the orchestrator's go-ahead): 하는 중으로 · 잠시 멈춤 · 다시 시작 ·
+ * - true (step B, this build; DB migration 20261130120000 applied 11/30): 하는 중으로 · 잠시 멈춤 · 다시 시작 ·
  *   일반 할 일로 are offered and sent.
  */
-export const ONGOING_WRITE: boolean = false;
+export const ONGOING_WRITE: boolean = true;
 
 export type TuOngoingMode = 'active' | 'paused';
 /** ext.ongoing. started_on: first_date → do_date → the day it became 하는 중; active_since: the last start or resume. */

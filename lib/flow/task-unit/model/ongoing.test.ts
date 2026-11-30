@@ -254,9 +254,11 @@ test('switch off: no task.ongoing leaves the device (it waits in the outbox), ro
     assert.equal(server(id)!.title, '읽기 2');
     assert.equal(readOngoing(server(id)!.ext)?.mode, 'active');
   }, false);
-  assert.equal(ONGOING_WRITE, false);
+  // Step B: the switch is on; the off behaviour above is kept by passing false.
+  assert.equal(ONGOING_WRITE, true);
   const op: TuOngoingOp = { kind: 'task.ongoing', id: newTaskId(), base: 0, action: 'start', ...h() };
-  assert.equal(gateOngoingOpForSend(op), null);
+  assert.equal(gateOngoingOpForSend(op), op);
+  assert.equal(gateOngoingOpForSend(op, false), null);
   assert.equal(gateOngoingOpForSend(op, true), op);
 });
 
