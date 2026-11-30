@@ -144,12 +144,14 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, end, e
     if (ended.current || busy.current) return;
     const text = input.current?.value ?? draft.current ?? '';
     const had = fields().note ?? '';
-    const op = finishNoteOp(store.getRecordNotes(), taskId, day, { note: text }, { feelWrite, legacyExt: legacyExt() });
+    // After a failed save, a value that only looks stored is written again (Codex r3).
+    const op = finishNoteOp(store.getRecordNotes(), taskId, day, { note: text }, { feelWrite, legacyExt: legacyExt(), force: failed.current });
     const written = op?.kind === 'note.put' ? op.values.note ?? '' : '';
     busy.current = true; setError('');
     const ok = await commit(op, false);
     busy.current = false;
     if (!ok) { saveFailed(); return; }
+    failed.current = false;
     finish('closed');
     if (written && written !== had) notice({ text: '한 줄 남겼어요' });
   }
@@ -163,7 +165,8 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, end, e
     const typed = live.current.mode === 'write' ? input.current?.value ?? draft.current : null;
     busy.current = true; stopTimer(); setError('');
     const result = await runFinishUndo({
-      saveTyped: () => commit(finishTypedNoteOp(store.getRecordNotes(), taskId, day, typed ?? null, { feelWrite, legacyExt: legacyExt() }), false),
+      saveTyped: () => commit(finishTypedNoteOp(store.getRecordNotes(), taskId, day, typed ?? null,
+        { feelWrite, legacyExt: legacyExt(), force: failed.current }), false),
       undoCheck: () => store.undo(target.undo),
       removeFeel: removeChosenFeel,
     });

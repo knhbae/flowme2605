@@ -313,6 +313,54 @@ test('되돌리기 when the typed line cannot be saved (Codex r2): nothing is un
   assert.ok(save.indexOf('if (!ok) { saveFailed(); return; }') < save.indexOf("finish('closed')"), '남기기 keeps the text on a failed save too');
 });
 
+test('store (Codex r3): a failed local write leaves no optimistic note; the same line retried is written', async () => {
+  const backend = new TuMemoryBackend([OWNER], () => CLOCK);
+  let failNext = false;
+  const database = memoryDatabase({ durable: true, beforeComplete: () => {
+    if (failNext) { failNext = false; throw new DOMException('quota', 'QuotaExceededError'); }
+  } });
+  const map = new Map<string, string>();
+  const store = await createTuStore({
+    owner: OWNER, database, autoSync: false, tabs: {}, now: () => CLOCK,
+    open: { exists: true, state: 'moved', epoch: 1, seq: 0, purgeFloor: 0, settings: {}, schemaVersion: 1 },
+    storage: { getItem: k => map.get(k) ?? null, setItem: (k, v) => { map.set(k, v); }, removeItem: k => { map.delete(k); } },
+    transport: async req => backend.handle(OWNER, req), wait: async () => {},
+  });
+  try {
+    const id = newTaskId();
+    await store.putTask(id, { title: '장보기', do_unit: 'day', do_date: DAY, sort_key: 'M', folder_id: null, parent_id: null });
+    await store.setDone(id, true, DAY);
+    const line = '영수증 정리하다 30분 더';
+    failNext = true;
+    await assert.rejects(store.commitOps([finishNoteOp(store.getRecordNotes(), id, DAY, { note: line })!]));
+    assert.equal(finishCurrentNote(store.getRecordNotes(), id), undefined, 'memory went back: the failed line is not shown as stored');
+    assert.equal(store.getTask(id)?.status, 'done', 'earlier stored changes stay');
+    const retry = finishNoteOp(store.getRecordNotes(), id, DAY, { note: line });
+    assert.ok(retry, 'the same line makes a command again');
+    await store.commitOps([retry!]);
+    assert.equal(finishCurrentNote(store.getRecordNotes(), id), line);
+    await store.flush();
+    assert.equal(backend.inspectBackup(OWNER).rows.recordNotes?.find(n => n.target_id === id)?.fields.note, line);
+  } finally { store.close(); }
+});
+
+test('FinishBar retry (Codex r3): after a failed save the same line is written again, never counted as saved because it only looks stored', () => {
+  const id = newTaskId();
+  const looksStored = [note(id, { note: '영수증 정리' }, 'v3')];
+  assert.equal(finishNoteOp(looksStored, id, DAY, { note: '영수증 정리' }), null, 'no failure before: an unchanged line sends nothing');
+  const again = finishNoteOp(looksStored, id, DAY, { note: '영수증 정리' }, { force: true }) as Extract<TuOp, { kind: 'note.put' }>;
+  assert.deepEqual([again.kind, again.expected, again.values], ['note.put', 'v3', { note: '영수증 정리' }]);
+  assert.equal(finishTypedNoteOp(looksStored, id, DAY, '영수증 정리', { force: true })?.kind, 'note.put', '되돌리기 retry writes it too');
+  assert.equal(finishNoteOp([], id, DAY, { note: '  ' }, { force: true }), null, 'nothing to write is still nothing');
+  const src = fs.readFileSync(path.resolve(__dirname, '../../../../components/flow/task-unit/today/FinishBar.tsx'), 'utf8').replace(/\r/g, '');
+  const save = src.slice(src.indexOf('async function saveLine'), src.indexOf('function removeChosenFeel'));
+  assert.ok(save.includes('force: failed.current }'), '남기기 retry is forced');
+  const undo = src.slice(src.indexOf('async function undoCheck'), src.indexOf('// 4 s, then down'));
+  assert.ok(undo.includes('force: failed.current }'), '되돌리기 retry is forced');
+  const storeSrc = fs.readFileSync(path.resolve(__dirname, '../store/create-store.ts'), 'utf8');
+  assert.ok(storeSrc.includes('if(failed)show(snapshot,false,new Set(failed.ops.map(op=>op.id)));'));
+});
+
 test('placement follows the layout on every change (Codex r2 P3): 1280 → 1024 → 1280 goes dock → CSS spot → dock', () => {
   const column = { left: 200, right: 680 };
   const steps = [finishPlacement('pc', column, 1280, 0), finishPlacement('tablet', { left: 200, right: 1024 }, 1024, 0), finishPlacement('pc', column, 1280, 0)];

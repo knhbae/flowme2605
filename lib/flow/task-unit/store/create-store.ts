@@ -201,7 +201,11 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
       if(!closed && (kind!=='meta'||ids.length||holdsChanged))tabs.changed(ids);
       return s;
     }catch(e){
+      // A failed local transaction (IndexedDB quota…) leaves no optimistic value behind: memory goes back to the last stored
+      // snapshot plus the commits still in flight, so the same change can be made again (Codex r3, 끝낼 때 한 줄 v2).
+      const failed=localToken?pending.get(localToken):undefined;
       if(localToken)pending.delete(localToken);
+      if(failed)show(snapshot,false,new Set(failed.ops.map(op=>op.id)));
       writeFailed=true;refreshStatus();throw e;
     }
   }
