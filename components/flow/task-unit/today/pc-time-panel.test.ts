@@ -808,3 +808,38 @@ test('keyboard audit P2: time grid — Enter on an all-day chip goes to its line
   const root = { querySelectorAll: () => items } as unknown as Element;
   assert.equal(focusablesIn(root).length, 2, 'disabled and tabIndex -1 controls are skipped');
 });
+
+test('future repeat block: the menu offers 반복 자세히 (no line in the today list to go to); today keeps 원래 줄로 가기 (Codex r2 11/30)', () => {
+  const repeats = [mkRepeat('r1', '운동', '14:00')];
+  const store = makeStore([], repeats);
+  const shown: string[] = [];
+  const props = {
+    store, tasks: [], repeats, occurrences: [], paused: new Set<string>(), today: TODAY,
+    monthCalendar: React.createElement('div', null), nowMinutes: 600, initialPref: { view: '3day' as const, folded: false },
+    onShowDay: (d: string) => { shown.push(d); },
+  };
+  const acts = (key: string) => {
+    const html = renderToStaticMarkup(React.createElement(PcTimePanel, { ...props, initialRepeatTipKey: key }));
+    return [...html.matchAll(/data-v4-block-act="([^"]+)"[^>]*>([^<]+)</g)].map(m => [m[1], m[2]]);
+  };
+  assert.deepEqual(acts('rep|r1|2026-11-25'), [['done', '끝냄'], ['unplace', '시간 해제'], ['line', '원래 줄로 가기']]);
+  assert.deepEqual(acts('rep|r1|2026-11-26'), [['done', '끝냄'], ['unplace', '시간 해제'], ['detail', '반복 자세히']]);
+
+  // Tapping it opens this occurrence's 반복 자세히 (the done menu's path), not the list.
+  const opened: unknown[] = [];
+  const prevWin = (globalThis as { window?: unknown }).window;
+  const prevCE = (globalThis as { CustomEvent?: unknown }).CustomEvent;
+  (globalThis as { CustomEvent?: unknown }).CustomEvent = class { constructor(public type: string, public init?: { detail?: unknown }) {} };
+  (globalThis as { window?: unknown }).window = { dispatchEvent: (e: { type: string; init?: { detail?: unknown } }) => { opened.push([e.type, e.init?.detail]); } };
+  try {
+    const render = statefulPanel({ ...props, initialRepeatTipKey: 'rep|r1|2026-11-26' });
+    const tree = render();
+    const btn = findEls(tree, el => el.type === 'button' && el.props['data-v4-block-act'] === 'detail')[0];
+    (btn.props.onClick as () => void)();
+  } finally {
+    (globalThis as { window?: unknown }).window = prevWin;
+    (globalThis as { CustomEvent?: unknown }).CustomEvent = prevCE;
+  }
+  assert.deepEqual(opened, [['flowme:v4-open-repeat-detail', { repeatId: 'r1', day: '2026-11-26' }]]);
+  assert.deepEqual(shown, [], 'the list is not moved');
+});

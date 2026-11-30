@@ -19,7 +19,7 @@ import {
   buildUncheckRepeatCommand, buildUncheckTaskCommand,
 } from '../../../../lib/flow/task-unit/actions/time-grid-commands';
 import { occurrenceDoneSummary, taskDoneSummary } from '../../../../lib/flow/task-unit/compute/record-kind';
-import { doneText } from '../../../../lib/flow/task-unit/compute/today-d4';
+import { doneText, repeatOnDList } from '../../../../lib/flow/task-unit/compute/today-d4';
 import { readExtra } from '../../../../lib/flow/task-unit/model/task-extra';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuOccurrence, TuRepeat } from '../../../../lib/flow/task-unit/model/stage3';
@@ -558,6 +558,19 @@ export function PcTimePanel({
     }
   }, [store, today, closeMenus]);
 
+  /**
+   * Whether a repeat occurrence has a line in the list to go to: past days (밀린 일 / past view) and today do; the today
+   * tab hides later days' repeat rows (TuToday's repeatOnDList rule). Codex r2 11/30: a 12/14 repeat block found no line.
+   */
+  const repeatLineShown = (day: string) => day < today || repeatOnDList(day, today, 'day');
+  /** A repeat occurrence without a line opens its 반복 자세히 instead (the done menu's 자세히 path). */
+  const openRepeatOccurrence = useCallback((repeatId: string, day: string) => {
+    closeMenus();
+    const rep = store.getRepeats().find(r => r.id === repeatId);
+    const series = rep ? activeSeriesFor(rep, store.getRepeats(), store.getOccurrences(), day) : null;
+    openRepeatDetail({ repeatId: series?.id ?? repeatId, day });
+  }, [store, closeMenus]);
+
   // 블록 동작 3/3 — 원래 줄로 가기: the list shows that day, then the caret goes to the end of the block's own line.
   const goToLine = useCallback((target: { kind: 'task'; id: string; day: string } | { kind: 'repeat'; repeatId: string; day: string }) => {
     closeMenus();
@@ -1090,7 +1103,8 @@ export function PcTimePanel({
                     onKeyDown={e => {
                       if (e.key !== 'Enter' || isImeComposing(e)) return;
                       e.preventDefault();
-                      goToLine({ kind: 'repeat', repeatId: entry.repeat.id, day: entry.day });
+                      if (repeatLineShown(entry.day)) goToLine({ kind: 'repeat', repeatId: entry.repeat.id, day: entry.day });
+                      else openRepeatOccurrence(entry.repeat.id, entry.day);
                     }}
                     onPointerDown={e => {
                       if (e.button !== 0 || store.readOnly) return;
@@ -1709,8 +1723,13 @@ export function PcTimePanel({
                         closeMenus();
                         void commitRepeatDrop(rep.repeat.id, rep.day, rep.occurrence?.seq ?? 0, { kind: 'clear-time', day: rep.day });
                       }}>시간 해제</button>
-                    <button type="button" data-v4-block-act="line"
-                      onClick={() => goToLine({ kind: 'repeat', repeatId: rep.repeat.id, day: rep.day })}>원래 줄로 가기</button>
+                    {repeatLineShown(rep.day) ? (
+                      <button type="button" data-v4-block-act="line"
+                        onClick={() => goToLine({ kind: 'repeat', repeatId: rep.repeat.id, day: rep.day })}>원래 줄로 가기</button>
+                    ) : (
+                      <button type="button" data-v4-block-act="detail"
+                        onClick={() => openRepeatOccurrence(rep.repeat.id, rep.day)}>반복 자세히</button>
+                    )}
                   </div>
                   <p className={s.popNote} data-v4-repeat-tip="">{tip}</p>
                 </div>
