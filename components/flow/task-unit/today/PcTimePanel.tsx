@@ -15,7 +15,7 @@ import {
   type DurationInfo, type PcPanelPref, type PcSideView,
 } from '../../../../lib/flow/task-unit/compute/time-grid';
 import {
-  buildDurationChipOp, buildDurationResizeOp, buildRepeatTimeGridDrop, buildTimeGridDrop,
+  buildDurationChipOp, buildDurationResizeOp, buildRepeatDurationResizeOp, buildRepeatTimeGridDrop, buildTimeGridDrop,
   buildUncheckRepeatCommand, buildUncheckTaskCommand,
 } from '../../../../lib/flow/task-unit/actions/time-grid-commands';
 import { occurrenceDoneSummary, taskDoneSummary } from '../../../../lib/flow/task-unit/compute/record-kind';
@@ -591,18 +591,41 @@ export function PcTimePanel({
     }
   }, [store, today]);
 
+  const commitRepeatResize = useCallback(async (repeatId: string, day: string, baseSeq: number, minutes: number) => {
+    if (store.readOnly) return;
+    const repeat = store.getRepeats().find(r => r.id === repeatId);
+    const occ = store.getOccurrences().find(o => o.repeat_id === repeatId && o.day === day && !o.deleted_at);
+    const res = buildRepeatDurationResizeOp(repeat, day, occ, minutes, baseSeq);
+    if (!res.ok) {
+      if (res.message) snack({ text: res.message });
+      return;
+    }
+    try {
+      await store.commitOps(res.ops);
+      snack({ text: res.notice, undo: { firstOpId: res.ops[0].opId } });
+    } catch {
+      snack({ text: '저장하지 못했어요. 다시 시도해 주세요.' });
+    }
+  }, [store]);
+
   const startPointerResize = useCallback((opts: {
-    task: TuTask;
+    task?: TuTask;
+    /** A repeat occurrence: only this occurrence's length changes. */
+    rep?: { repeat: TuRepeat; day: string; occurrence?: TuOccurrence; title: string };
     day: string;
     startMin: number;
     startY: number;
   }) => {
-    if (store.readOnly || opts.task.status === 'done' || isImportedFlowTask(opts.task) || readTaskDuration(opts.task.own_values).kind === 'goal') return;
-    const { task, day, startMin, startY } = opts;
-    const baseSeq = task.seq;
-    const baseDuration = readExtra(task.own_values).duration ?? null;
-    const initialDurationMin = blockDurationMinutes(readTaskDuration(task.own_values));
-    const title = task.title.trim() || '제목 없음';
+    const { task, rep, day, startMin, startY } = opts;
+    if (store.readOnly || (!task && !rep)) return;
+    if (task && (task.status === 'done' || isImportedFlowTask(task) || readTaskDuration(task.own_values).kind === 'goal')) return;
+    const info = task ? readTaskDuration(task.own_values) : readRepeatDuration(rep!.repeat.goal, rep!.repeat.memo, rep!.repeat, rep!.occurrence);
+    if (info.kind === 'goal') return;
+    const resizeKey = task ? task.id : 'rep|' + rep!.repeat.id + '|' + rep!.day;
+    const baseSeq = task ? task.seq : rep!.occurrence?.seq ?? 0;
+    const baseDuration = task ? readExtra(task.own_values).duration ?? null : null;
+    const initialDurationMin = blockDurationMinutes(info);
+    const title = (task ? task.title : rep!.title).trim() || '제목 없음';
     let lastMin = pxDeltaToResizeMinutes(startMin, initialDurationMin, 0, DEFAULT_HOUR_PX) ?? initialDurationMin;
     let moved = false;
     let swallowClickUntil = 0;
@@ -610,7 +633,7 @@ export function PcTimePanel({
     setPopover(null);
     setDonePopover(null);
     setRepeatTip(null);
-    setResize({ taskId: task.id, title, day, startMin, durationMin: lastMin, baseSeq, baseDuration });
+    setResize({ taskId: resizeKey, title, day, startMin, durationMin: lastMin, baseSeq, baseDuration });
 
     const onSwallowClick = (ev: MouseEvent) => {
       if (Date.now() <= swallowClickUntil) {
@@ -635,7 +658,7 @@ export function PcTimePanel({
       const nextMin = pxDeltaToResizeMinutes(startMin, initialDurationMin, dy, DEFAULT_HOUR_PX);
       if (nextMin === null) return;
       lastMin = nextMin;
-      setResize({ taskId: task.id, title, day, startMin, durationMin: nextMin, baseSeq, baseDuration });
+      setResize({ taskId: resizeKey, title, day, startMin, durationMin: nextMin, baseSeq, baseDuration });
     };
 
     const onUp = () => {
@@ -646,7 +669,8 @@ export function PcTimePanel({
       window.addEventListener('click', onSwallowClick, true);
       setTimeout(() => window.removeEventListener('click', onSwallowClick, true), 350);
       if (!didMove) return;
-      void commitResize(task.id, baseSeq, finalMin, baseDuration);
+      if (task) void commitResize(task.id, baseSeq, finalMin, baseDuration);
+      else void commitRepeatResize(rep!.repeat.id, rep!.day, baseSeq, finalMin);
     };
 
     const onCancel = () => { cleanup(); };
@@ -655,7 +679,7 @@ export function PcTimePanel({
     window.addEventListener('pointerup', onUp, true);
     window.addEventListener('pointercancel', onCancel, true);
     window.addEventListener('blur', onCancel);
-  }, [store.readOnly, commitResize]);
+  }, [store.readOnly, commitResize, commitRepeatResize]);
 
   // Hit-testing helper during drag (handles grid columns, all-day cells, and list date heads).
   const hitTest = useCallback((
@@ -1050,17 +1074,23 @@ export function PcTimePanel({
                           }));
                         };
                         const repSelected = donePopover?.key === item.id;
+                        const repCanResize = isBlockResizable(item, store.readOnly);
+                        const repResizing = resize?.taskId === item.id;
+                        const repStyle: CSSProperties = repResizing
+                          ? { ...style, height: Math.max(14, Math.round((resize.durationMin / 60) * DEFAULT_HOUR_PX) - 2) }
+                          : style;
                         return (
                           <button key={item.id} type="button"
                             className={[
                               s.block,
                               s.blockRepeat,
+                              repResizing ? s.blockResizing : '',
                               item.done ? s.blockDone : '',
                               item.done && item.partial ? s.blockPart : '',
                               repSelected ? s.blockSelected : '',
                               drag?.taskId === item.id ? s.blockDragging : '',
                             ].filter(Boolean).join(' ')}
-                            style={style}
+                            style={repStyle}
                             data-v4-repeat-block={item.id}
                             data-v4-done-block={item.done ? 'true' : undefined}
                             data-v4-done-part={item.done && item.partial ? 'true' : undefined}
@@ -1094,6 +1124,25 @@ export function PcTimePanel({
                               <span className={s.blockSub}>{item.doneLabel ?? '여기까지'}</span>
                             ) : item.durationInfo.kind === 'goal' && item.height >= 36 && (
                               <span className={s.blockSub}>{item.durationInfo.label}</span>
+                            )}
+                            {repCanResize && (
+                              <span
+                                className={s.resizeHandle}
+                                data-v4-resize-handle={item.id}
+                                aria-hidden="true"
+                                onClick={e => e.stopPropagation()}
+                                onPointerDown={e => {
+                                  if (e.button !== 0) return;
+                                  e.stopPropagation();
+                                  e.preventDefault();
+                                  startPointerResize({
+                                    rep: { repeat: item.repeat, day: item.day, occurrence: item.occurrence, title: item.title },
+                                    day: item.day,
+                                    startMin: item.startMin,
+                                    startY: e.clientY,
+                                  });
+                                }}
+                              />
                             )}
                           </button>
                         );

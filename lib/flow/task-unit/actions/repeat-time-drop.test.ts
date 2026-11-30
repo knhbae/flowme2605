@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import type { TuOccurrence, TuRepeat } from '../model/stage3';
 import { REPEAT_CROSS_DAY_TIP } from '../compute/time-grid';
-import { buildRepeatTimeGridDrop } from './time-grid-commands';
+import { buildRepeatDurationResizeOp, buildRepeatTimeGridDrop } from './time-grid-commands';
 
 const DAY = '2026-11-30';
 const NEXT = '2026-12-01';
@@ -101,4 +101,26 @@ test('a drop is refused when the occurrence changed during the drag (another dev
   assert.equal(cleared.ok, false);
   // Unchanged base still goes through.
   assert.equal(buildRepeatTimeGridDrop(mkRepeat('07:00'), DAY, mkOcc({ seq: 5 }), { kind: 'set-time', day: DAY, time: '08:00' }, 5).ok, true);
+});
+
+test('resizing a repeat block writes this occurrence length only, keeping the occurrence own values (occ.put own_values)', () => {
+  const rep = mkRepeat('07:00', { own_values: { place: '공원', duration: '30분' } } as Partial<TuRepeat>);
+  const res = buildRepeatDurationResizeOp(rep, DAY, mkOcc({ ext: { own_values: { cost: '0원' } } } as Partial<TuOccurrence>), 60, 5);
+  assert.equal(res.ok, true);
+  if (!res.ok || res.ops[0].kind !== 'occ.put') return;
+  assert.equal(res.ops[0].base, 5);
+  assert.deepEqual(res.ops[0].value, { own_values: { cost: '0원', duration: '1시간' } });
+  assert.match(res.notice, /이번 회차만 1시간으로 정했어요$/);
+});
+
+test('repeat resize refusals: changed during drag, done, time goal, same length, past midnight', () => {
+  assert.equal(buildRepeatDurationResizeOp(mkRepeat('07:00'), DAY, mkOcc({ seq: 9 }), 60, 5).ok, false);
+  assert.equal(buildRepeatDurationResizeOp(mkRepeat('07:00'), DAY, mkOcc({ status: 'done' }), 60).ok, false);
+  const goal = mkRepeat('07:00', { goal: { target: 40, unit: '분' } } as Partial<TuRepeat>);
+  const g = buildRepeatDurationResizeOp(goal, DAY, undefined, 60);
+  assert.equal(g.ok, false); if (!g.ok) assert.equal(g.reason, 'goal');
+  const same = buildRepeatDurationResizeOp(mkRepeat('07:00', { own_values: { duration: '1시간' } } as Partial<TuRepeat>), DAY, undefined, 60);
+  assert.equal(same.ok, false); if (!same.ok) assert.equal(same.reason, 'noop');
+  const late = buildRepeatDurationResizeOp(mkRepeat('23:30'), DAY, undefined, 60);
+  assert.equal(late.ok, false); if (!late.ok) assert.equal(late.reason, 'bounds');
 });

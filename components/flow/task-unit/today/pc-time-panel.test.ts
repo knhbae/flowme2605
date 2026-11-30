@@ -380,11 +380,11 @@ test('B. [직접…] custom duration stepper + text input, recent-use chip order
   assert.ok(customHtml.includes('data-v4-duration-input=""'));
   assert.ok(customHtml.includes('data-v4-duration-apply=""'));
 
-  // 2. Resize handles appear on regular tasks ONLY; NEVER on time-goal tasks, repeat occurrences, or imported Flow steps
+  // 2. Resize handles appear on regular tasks and open repeat occurrences (11/30); NEVER on time-goal tasks or imported Flow steps
   assert.ok(customHtml.includes('data-v4-resize-handle="t-norm"'));
   assert.ok(!customHtml.includes('data-v4-resize-handle="t-goal"'), 'time-goal task has no resize handle');
   assert.ok(!customHtml.includes('data-v4-resize-handle="f-step"'), 'imported Flow step is non-resizable');
-  assert.ok(!customHtml.includes('data-v4-resize-handle="rep|r1|' + TODAY + '"'), 'repeat occurrence is non-resizable');
+  assert.ok(customHtml.includes('data-v4-resize-handle="rep|r1|' + TODAY + '"'), 'repeat occurrence resizes (this occurrence only, 11/30)');
 
   // 3. Time-goal task popover keeps goal display without chips or [직접…]
   const goalPopHtml = renderToStaticMarkup(React.createElement(PcTimePanel, {

@@ -14,7 +14,7 @@ import { newOpId } from '../model/ids';
 import type { TuOp } from '../model/ops';
 import type { TuOccurrence, TuRepeat } from '../model/stage3';
 import type { TuStore } from '../model/store-port';
-import { nextExtra, readExtra } from '../model/task-extra';
+import { nextExtra, readExtra, readExtraTexts, resolveRepeatExtras } from '../model/task-extra';
 import type { TuDayRecord, TuTask } from '../model/types';
 import { buildOccurrenceCheckOp, buildOccurrenceEditOp } from '../repeat/edit-model';
 import { checkCommand, transferTasks } from './commands';
@@ -39,7 +39,7 @@ export type DurationChipResult =
 
 export type DurationResizeResult =
   | { ok: true; ops: TuOp[]; notice: string; label: string }
-  | { ok: false; reason: 'missing' | 'done' | 'flow' | 'goal' | 'bounds' | 'noop' };
+  | { ok: false; reason: 'missing' | 'done' | 'flow' | 'goal' | 'bounds' | 'noop' | 'changed'; message?: string };
 
 export const DELETED_REPEAT_UNCHECK_TIP = '반복이 지워져서 되돌릴 수 없어요';
 
@@ -225,6 +225,34 @@ export function buildRepeatTimeGridDrop(
   if (curTime === null) return { ok: false, reason: 'noop' };
   const op = buildOccurrenceEditOp(repeat, day, { time: null }, occurrence, base);
   return { ok: true, ops: [op], notice: `${title} 이번 회차 시간을 뺐어요` };
+}
+
+/**
+ * Builds the op for resizing a repeat occurrence's block on the PC time grid: only this occurrence's length changes
+ * (`occ.put` { own_values } = the occurrence's own override values + duration; the series' place, cost and other values
+ * stay underneath, since occurrence values are merged over the series). Same refusals as the time drop, plus time goals.
+ */
+export function buildRepeatDurationResizeOp(
+  repeat: TuRepeat | undefined,
+  day: string,
+  occurrence: TuOccurrence | undefined,
+  minutes: number,
+  baseSeq?: number,
+): DurationResizeResult {
+  if (!repeat || repeat.deleted_at || (repeat.stopped_on && day >= repeat.stopped_on)) return { ok: false, reason: 'missing' };
+  if (occurrence && occurrence.status !== 'open') return { ok: false, reason: 'done' };
+  if (baseSeq !== undefined && baseSeq !== (occurrence?.seq ?? 0)) return { ok: false, reason: 'changed', message: REPEAT_CHANGED_TIP };
+  if (readRepeatDuration(repeat.goal, repeat.memo, repeat, occurrence).kind === 'goal') return { ok: false, reason: 'goal' };
+  const mins = Math.round(minutes);
+  if (!Number.isFinite(mins) || mins < MIN_DURATION_MINUTES) return { ok: false, reason: 'bounds' };
+  const startMin = parseTimeMinutes(occurrence ? occurrence.time : repeat.time);
+  if (startMin !== null && startMin + mins > DAY_MINUTES) return { ok: false, reason: 'bounds' };
+  const label = formatDurationMinutes(mins);
+  if ((resolveRepeatExtras(repeat, occurrence).duration ?? null) === label) return { ok: false, reason: 'noop' };
+  const own = { ...readExtraTexts(occurrence?.ext?.own_values), duration: label };
+  const op = buildOccurrenceEditOp(repeat, day, { own_values: own }, occurrence, baseSeq ?? occurrence?.seq ?? 0);
+  const title = (occurrence?.title_snapshot || repeat.title).trim() || '반복';
+  return { ok: true, ops: [op], label, notice: `${title} 이번 회차만 ${label}${euroRo(label)} 정했어요` };
 }
 
 /**

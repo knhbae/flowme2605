@@ -25,7 +25,7 @@ export const RECENT_DURATIONS_STORAGE_KEY = 'flowme:v4:recent-durations:v1';
 export const RECENT_DURATIONS_LIMIT = 20;
 export const PC_PANEL_STORAGE_KEY = 'flowme:v4:pc-time-panel:v1';
 export const DEFAULT_PC_PANEL_PREF: PcPanelPref = { view: '3day', folded: false };
-export const REPEAT_DRAG_TIP = '↻ 끌면 이번 회차 시간만 바뀌어요';
+export const REPEAT_DRAG_TIP = '↻ 끌면 이번 회차 시간만 바뀌어요 · 아래 끝을 끌면 길이';
 export const REPEAT_CROSS_DAY_TIP = '↻ 반복은 다른 날로 끌 수 없어요 · 날짜별 목록에서 옮겨요';
 export const REPEAT_CHANGED_TIP = '다른 곳에서 이 회차가 바뀌었어요. 다시 끌어 주세요.';
 export const FLOW_DRAG_TIP = 'Flow 단계는 날짜별 목록에서 옮겨요';
@@ -441,9 +441,10 @@ export function isBlockResizable(
   item: { kind: 'task' | 'repeat'; done?: boolean; durationInfo?: DurationInfo; task?: Partial<Pick<TuTask, 'origin' | 'own_values' | 'status'>> | null },
   readOnly = false,
 ): boolean {
-  if (readOnly || item.kind !== 'task' || item.done || item.task?.status === 'done') return false;
-  if (isImportedFlowTask(item.task ? { origin: item.task.origin ?? null } : null)) return false;
-  const info = item.durationInfo ?? (item.task?.own_values !== undefined ? readTaskDuration(item.task.own_values) : null);
+  // Repeat occurrences resize too (this occurrence only, 11/30); imported Flow steps and time goals do not.
+  if (readOnly || item.done || item.task?.status === 'done') return false;
+  if (item.kind === 'task' && isImportedFlowTask(item.task ? { origin: item.task.origin ?? null } : null)) return false;
+  const info = item.durationInfo ?? (item.kind === 'task' && item.task?.own_values !== undefined ? readTaskDuration(item.task.own_values) : null);
   if (info?.kind === 'goal') return false;
   return true;
 }

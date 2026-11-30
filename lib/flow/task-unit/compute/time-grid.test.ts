@@ -258,7 +258,10 @@ test('B3. resize 15-min snap, 15-min minimum, 24:00 limit, handle classification
   assert.equal(classifyBlockPointerTarget(bodyTarget), 'move');
 
   // Repeat occurrences, imported Flow steps, and time-goal tasks are non-resizable (count goals remain resizable)
-  assert.equal(isBlockResizable({ kind: 'repeat' }), false);
+  // 11/30: an open repeat occurrence resizes (this occurrence only); done or time-goal repeats do not.
+  assert.equal(isBlockResizable({ kind: 'repeat' }), true);
+  assert.equal(isBlockResizable({ kind: 'repeat', done: true }), false);
+  assert.equal(isBlockResizable({ kind: 'repeat', durationInfo: { kind: 'goal', minutes: 40, label: '목표 40분' } }), false);
   assert.equal(isBlockResizable({ kind: 'task', task: { origin: { import_id: 'imp-1' } } }), false);
   assert.equal(isBlockResizable({ kind: 'task', task: { origin: null } }, true), false, 'readOnly is non-resizable');
   assert.equal(isBlockResizable({ kind: 'task', task: { origin: null } }, false), true);
