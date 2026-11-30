@@ -15,7 +15,7 @@ import { buildFolderCard } from '../compute/folder-journey';
 import { TuMemoryBackend } from '../server/memory-backend';
 import { createTuStore, type TuActiveStore } from '../store/create-store';
 import { memoryDatabase } from '../store/idb';
-import { nextBatch } from '../store/outbox';
+import { canReplayBatch, nextBatch } from '../store/outbox';
 
 const TODAY = '2026-11-30';
 const CLOCK = Date.parse(TODAY + 'T03:00:00Z');
@@ -270,6 +270,75 @@ test('nextBatch keeps a waiting task.ongoing command in the outbox while the swi
   assert.equal(batch?.commands[0].ops[0], op);
 });
 
+const meta = { deviceId: 'd', cursor: 0, epoch: 1, state: 'moved', undo: [], batch: null, serial: 9, generation: 0, stop: null, persisted: true, lease: null };
+const queued = (key: number, ops: TuOp[], batchId?: string) => [key, { key, cmdId: newCmdId(), ops, createdAt: CLOCK, ...(batchId ? { batchId } : {}) }] as const;
+const titleOp = (id: string, title: string): TuOp => ({ kind: 'task.set', id, base: 1, group: 'title', value: { title }, opId: newOpId(), at: CLOCK });
+
+test('OFF: a queued task.ongoing never blocks later writes (same id, other id), across an assigned batch, and replays on ON', async () => {
+  const database = memoryDatabase({ durable: true });
+  const backend = new TuMemoryBackend([OWNER], () => CLOCK);
+  const storage = new Map<string, string>();
+  const requests: TuRequest[] = [];
+  const open = (ongoingWrite: boolean) => createTuStore({ owner: OWNER, database, autoSync: false, tabs: {}, now: () => CLOCK,
+    open: { exists: true, state: 'moved', epoch: 1, seq: 0, purgeFloor: 0, settings: {}, schemaVersion: 1 }, ongoingWrite,
+    storage: { getItem: k => storage.get(k) ?? null, setItem: (k, v) => { storage.set(k, v); }, removeItem: k => { storage.delete(k); } },
+    transport: async req => { requests.push(req); return backend.handle(OWNER, req); }, wait: async () => {} });
+  const row = (id: string) => backend.inspectBackup(OWNER).rows.tasks.find(t => t.id === id)!;
+  let store = await open(true);
+  const a = await putDated(store, '읽기'), b = await putDated(store, '장보기');
+  await store.commitOps([startOngoingOp(store.getTask(a)!, h())]);
+  await store.flush();
+  store.close();
+  store = await open(false);
+  await store.commitOps([pauseOngoingOp(store.getTask(a)!, h())]);
+  await store.setTitle(a, '읽기 300쪽');
+  await store.setTitle(b, '장보기 저녁');
+  await store.flush();
+  assert.deepEqual([row(a).title, row(b).title, readOngoing(row(a).ext)?.mode], ['읽기 300쪽', '장보기 저녁', 'active']);
+  assert.equal(store.getHasUnsent(), true);
+  assert.equal(store.getHeld().length, 0);
+  store.close();
+  store = await open(true);
+  await store.flush();
+  assert.equal(readOngoing(row(a).ext)?.mode, 'paused');
+  assert.equal(row(a).title, '읽기 300쪽');
+  assert.equal(store.getHasUnsent(), false);
+  store.close();
+  // An assigned (not yet answered) batch holding it: OFF sends the rest and keeps it waiting, whole and unchanged.
+  const ongoing: TuOngoingOp = { kind: 'task.ongoing', id: a, base: 0, action: 'resume', ...h() };
+  const other = titleOp(b, '다른 일'), same = titleOp(a, '같은 일');
+  const assigned = { schema: 'flowme-tu-batch/1', epoch: 1, deviceId: 'd', batchId: 'batch-1', cursor: 0,
+    commands: [{ cmdId: 'c1', ops: [ongoing] }, { cmdId: 'c2', ops: [other] }] };
+  const s = { rows: new Map(), held: new Map(), meta: { ...meta, batch: assigned },
+    outbox: new Map([[1, { key: 1, cmdId: 'c1', ops: [ongoing], createdAt: CLOCK, batchId: 'batch-1' }], [2, { key: 2, cmdId: 'c2', ops: [other], createdAt: CLOCK, batchId: 'batch-1' }],
+      queued(3, [same])]) } as never as Parameters<typeof nextBatch>[0];
+  const sent = nextBatch(s, CLOCK, true, true, false)!;
+  assert.deepEqual(sent.commands.flatMap(c => c.ops), [other, same]);
+  assert.equal(s.outbox.get(1)!.batchId, undefined);
+  assert.deepEqual(s.outbox.get(1)!.ops, [ongoing]);
+  // An unanswered batch already sent goes again as it was, task.ongoing included: the switch never stalls the queue.
+  assert.equal(canReplayBatch(assigned as never), true);
+});
+
+test('a refused task.ongoing is held and visible; an unknown kind still goes to shape as on the live build', async () => {
+  await withFixture(async ({ store, backend }) => {
+    const id = await putDated(store, '읽기');
+    backend.setOngoingAllowed(OWNER, false);
+    await store.commitOps([startOngoingOp(store.getTask(id)!, h())]);
+    await store.flush();
+    const held = store.getHeld();
+    assert.equal(held.length, 1);
+    assert.equal(held[0].ops[0].kind, 'task.ongoing');
+  });
+  const unknown = { kind: 'task.someday', id: newTaskId(), opId: newOpId(), at: CLOCK } as never as TuOp;
+  const s = { rows: new Map(), held: new Map(), meta: { ...meta }, outbox: new Map([queued(1, [unknown]), queued(2, [titleOp(newTaskId(), 'x')])]) } as never as Parameters<typeof nextBatch>[0];
+  const batch = nextBatch(s, CLOCK, true, true, false)!;
+  assert.equal(batch.commands.length, 1);
+  assert.equal(s.outbox.has(1), false);
+  assert.equal([...s.held.values()][0].reason, 'shape');
+  assert.equal(isTuOp(unknown), false);
+});
+
 test('server refuses task.ongoing for an account outside the preview', () => {
   const backend = new TuMemoryBackend([OWNER], () => CLOCK);
   const id = newTaskId();
@@ -344,7 +413,7 @@ test('today list: an open 하는 중 leaves, one finished today shows on today (
   assert.equal(todayListTasks([plain], TODAY)[0], plain);
 });
 
-test('G-02: the initial TU path (static imports from TuApp) holds no task.ongoing and never the command module', () => {
+test('G-02: the initial TU path (static imports from TuApp) names task.ongoing only in the queue files and never loads the command module', () => {
   const root = path.resolve(__dirname, '../../../..');
   const seen = new Set<string>();
   const resolve = (from: string, spec: string) => {
@@ -369,9 +438,10 @@ test('G-02: the initial TU path (static imports from TuApp) holds no task.ongoin
   assert.ok(files.includes('lib/flow/task-unit/compute/workspace.ts') && files.includes('lib/flow/task-unit/store/create-store.ts'), 'walk reached the store');
   assert.ok(files.includes('lib/flow/task-unit/model/ongoing-read.ts'));
   assert.equal(files.includes('lib/flow/task-unit/model/ongoing.ts'), false);
-  // A runtime string, not a comment or a type argument (ops.ts names the op type; types are erased).
+  // The kind string is allowed where the queue must know it (Codex r2); the decision module never is.
   const literal = (f: string) => /(?<!<)['"]task\.ongoing['"]/.test(fs.readFileSync(f, 'utf8').replace(/\/\*[\s\S]*?\*\/|\/\/.*$/gm, ''));
-  assert.deepEqual([...seen].filter(literal).map(f => path.relative(root, f)), []);
+  const allowed = ['model/wire.ts', 'model/conflict.ts', 'model/ongoing-wire.ts', 'store/outbox.ts', 'store/undo.ts'].map(f => 'lib/flow/task-unit/' + f);
+  assert.deepEqual([...seen].filter(literal).map(f => path.relative(root, f).split(path.sep).join('/')).filter(f => !allowed.includes(f)), []);
 });
 
 test('overdue and late exclude an open 하는 중 even past its deadline; the deadline itself stays', () => {

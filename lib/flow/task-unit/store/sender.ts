@@ -219,7 +219,7 @@ export class Sender {
           if(state.meta.stop)return;
           continue;
         }
-        if (state.meta.unconfirmedBatches?.length && !canReplayBatch(previous,this.p.writeExtras,this.p.writeNotes,this.p.writeOngoing))
+        if (state.meta.unconfirmedBatches?.length && !canReplayBatch(previous,this.p.writeExtras,this.p.writeNotes))
           throw new Error('waiting for original batch receipt');
       }
       let changed=false;
@@ -299,7 +299,7 @@ export class Sender {
     const results=r.value?.results;
     if(!r.value)return;
     if(!results || !completeReceipt(batch,results)) {
-      if(canReplayBatch(batch,this.p.writeExtras,this.p.writeNotes,this.p.writeOngoing))return;
+      if(canReplayBatch(batch,this.p.writeExtras,this.p.writeNotes))return;
       throw new Error('incomplete receipt');
     }
     const byId=new Map(results.map(r=>[r.opId,r]));

@@ -12,7 +12,7 @@ import type { TuAskGroup, TuConflict, TuConflictValue, TuDayRecord, TuFolder, Tu
 import { dayHasRecord, recordVersion } from './version';
 import { isTuOp } from './wire';
 import { keepOngoingOpen, readOngoing, withoutOngoing, type TuOngoing, type TuOngoingEffect } from './ongoing-read';
-import { isLaterOp, laterKind } from './op-registry';
+import { laterDecide } from './op-registry';
 
 export type TuMoveEffect = {
   prev: TuWhen & Pick<TuTask, 'sort_key' | 'first_date'>;
@@ -142,17 +142,15 @@ export function decide(row: TuTask | undefined | null, op: TuOp, deviceId: strin
   if (!isTuOp(op)) return rejected('shape');
   if(op.kind==='task.put')op={...op,row:{...op.row,do_time:normalizeTuTime(op.row.do_time ?? null)}};
   else if(op.kind==='task.move')op={...op,to:{...op.to,do_time:normalizeTuTime(op.to.do_time)}};
+  else if(op.kind==='task.ongoing' && op.action==='return')op={...op,to:{...op.to,do_time:normalizeTuTime(op.to.do_time)}};
   const seq = ctx.seq ?? (row?.seq ?? 0) + 1;
   const mark = { s: seq, t: Math.min(op.at, nowMs), d: deviceId };
   const stamp = new Date(nowMs).toISOString();
   const update = {seq, updated_at: stamp};
   if(isStage3(op))return stage3Decision(op,mark,stamp,ctx);
   if(op.kind==='conflict.reopen')return reopenConflict(op,mark,stamp,ctx);
-  // A later command ('하는 중', op-registry): decided by its own module; a return's time is normalized like a move's.
-  if(isLaterOp(op)){
-    const later='to' in op?{...op,to:{...op.to,do_time:normalizeTuTime(op.to.do_time)}}:op;
-    return laterKind(op.kind)!.decide(row,later,mark,stamp,ctx);
-  }
+  // Decided by model/ongoing.ts once loaded (G-02); before that the device's copy waits for the server's answer.
+  if(op.kind==='task.ongoing'){const ongoing=laterDecide(op.kind);return ongoing?ongoing(row,op,mark,stamp,ctx):{result:'noop'};}
   if (op.kind === 'task.put') {
     if (!taskId.test(op.id)) return rejected('id');
     if (row || ctx.getTask?.(op.id)) return rejected('exists');

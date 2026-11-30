@@ -1,19 +1,19 @@
 // '하는 중' 1단계 (ONGOING-STEP1-DESIGN.md, reduced scope of 11/27): the command, task.ongoing. A task that runs over many
 // days with no do-date; the state lives in tu_tasks_v1.ext.ongoing (no new columns or tables). Loaded only from the preview
 // UI's lazy chunk, the store's dynamic import (switch on) and the server, never on the initial TU path (G-02); importing it
-// registers the command (model/op-registry.ts). The read side is model/ongoing-read.ts.
+// registers its decision (model/op-registry.ts). The read side is model/ongoing-read.ts.
 // The 3-day / 14-day nudges, the 6th-item notice and their offer_seen storage are step 2 and absent here.
-import { addDays, isTuDate, localToday } from '../compute/dates';
+import { addDays } from '../compute/dates';
 import { sameValue } from './goal';
 import { groupValue } from './groups';
 import { registerLaterKind } from './op-registry';
-import { readOngoing, withoutOngoing, ONGOING_WRITE, type TuOngoing, type TuOngoingEffect, type TuOngoingState } from './ongoing-read';
-import { wireChecks } from './wire';
+import { readOngoing, withoutOngoing, type TuOngoing, type TuOngoingEffect, type TuOngoingState } from './ongoing-read';
 import type { TuDecision, TuDecisionContext } from './conflict';
-import type { TuOngoingOp, TuOp, TuRejectReason } from './ops';
+import type { TuOngoingOp, TuRejectReason } from './ops';
 import type { TuJson, TuJsonObject, TuMark, TuTask, TuWhen } from './types';
 
 export * from './ongoing-read';
+export * from './ongoing-wire';
 export const ONGOING_KIND = 'task.ongoing' as const;
 
 function withOngoing(ext: TuJsonObject, ongoing: TuOngoing | null): TuJsonObject {
@@ -23,20 +23,6 @@ const sameWhen = (a: TuWhen, b: TuWhen) => a.do_unit === b.do_unit && a.do_date 
   (a.do_time ?? null)?.slice(0, 5) === (b.do_time ?? null)?.slice(0, 5);
 const stateOf = (row: TuTask): TuOngoingState =>
   ({ when: groupValue(row, 'when'), sort_key: row.sort_key, first_date: row.first_date, ongoing: readOngoing(row.ext) });
-
-/** The wire shape (model/wire.ts asks the registry): return carries a dated place and its order; undo carries undoOf. */
-export function isOngoingOp(x: unknown): x is TuOngoingOp {
-  const c = wireChecks;
-  if (!c.object(x) || x.kind !== ONGOING_KIND) return false;
-  const action = x.action;
-  const extra = action === 'return' ? ['to', 'sort_key'] : action === 'undo' ? ['undoOf'] : [];
-  if (!['start', 'pause', 'resume', 'return', 'undo'].includes(String(action))) return false;
-  const keys = ['opId', 'kind', 'id', 'at', 'base', 'today', 'action', ...extra];
-  if (Object.keys(x).length !== keys.length || !keys.every(k => Object.hasOwn(x, k))) return false;
-  if (!c.token(x.opId) || !c.id(x.id) || !c.millis(x.at) || !c.nat(x.base) || !isTuDate(x.today)) return false;
-  if (action === 'return') return c.when(x.to) && (x.to as { do_unit: string }).do_unit !== 'none' && c.order(x.sort_key);
-  return action !== 'undo' || c.token(x.undoOf);
-}
 
 /**
  * task.ongoing, decided the same way on the device (optimistic), in the memory backend and in SQL
@@ -105,12 +91,6 @@ export function decideOngoing(row: TuTask | null | undefined, op: TuOngoingOp, m
   }
 }
 
-/** The inverse a device queues for its own task.ongoing (store/undo.ts, through the registry). */
-export function ongoingUndoOp(op: TuOngoingOp, row: TuTask | undefined, now: number, opId: string, today: string): TuOngoingOp | undefined {
-  if (op.action === 'undo') return undefined;
-  return { kind: ONGOING_KIND, id: op.id, at: now, opId, base: row?.seq ?? op.base, today, action: 'undo', undoOf: op.opId };
-}
-
 type Head = { opId: string; at: number; today: string };
 /** 하는 중으로 (the … menu). */
 export function startOngoingOp(task: Pick<TuTask, 'id' | 'seq'>, h: Head): TuOngoingOp {
@@ -124,13 +104,4 @@ export function returnOngoingOp(task: Pick<TuTask, 'id' | 'seq'>, to: TuWhen, so
   if (to.do_unit === 'none') throw new RangeError('날짜를 골라 주세요.');
   return { kind: ONGOING_KIND, id: task.id, base: task.seq, action: 'return', to, sort_key: sortKey, ...h };
 }
-/** Send gate: with the switch off the command stays in the outbox (it is never dropped). */
-export function gateOngoingOpForSend(op: TuOp, writeOngoing = ONGOING_WRITE): TuOp | null {
-  return !writeOngoing && op.kind === ONGOING_KIND ? null : op;
-}
-
-registerLaterKind(ONGOING_KIND, {
-  isOp: isOngoingOp,
-  decide: decideOngoing,
-  inverse: (op, row, now, opId) => ongoingUndoOp(op, row, now, opId, localToday()),
-});
+registerLaterKind(ONGOING_KIND, decideOngoing);

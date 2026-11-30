@@ -8,7 +8,8 @@ import type { TuFolder, TuTask } from '../model/types';
 import type { Inverse, Snapshot } from './idb';
 import { localOp, value } from './memory-store';
 import { activeHeldOps,type TuCommandUndoTarget } from '../model/store-port';
-import { isLaterOp, laterKind } from '../model/op-registry';
+import { localToday } from '../compute/dates';
+import { ongoingUndoOp } from '../model/ongoing-wire';
 
 /** Task set groups that do not touch record state (ext.recVer) or day records. */
 const RECORD_SAFE_SET_GROUPS = new Set<TuSetGroup>(['title', 'memo', 'due', 'order', 'notify']);
@@ -81,7 +82,7 @@ function inverseFor(op:TuOp, row:TuTask | undefined, folder:TuFolder|undefined, 
     return {...h,kind:'folder.set',base:folder.seq,value:prior};
   }
   if (!row) return;
-  if(isLaterOp(op))return laterKind(op.kind)!.inverse?.(op,row,now,h.opId);
+  if(op.kind==='task.ongoing')return ongoingUndoOp(op,row,now,h.opId,localToday());
   switch(op.kind) {
     case 'record.put':return {...h,kind:'record.put',base:op.base,day:op.day,percent:row.percent,undoOf:op.opId};
     case 'task.set': return {...h,kind:'task.set',group:op.group,value:groupValue(row,op.group),base:row.seq} as TuOp;
@@ -113,7 +114,7 @@ export function applyLocal(s:Snapshot,ops:readonly TuOp[],now:number,logUndo:boo
     if(op.kind==='task.move' && result.effect)(inverse.moves??=[]).push({id:op.opId,effect:result.effect});
     if(op.kind==='record.put' && result.progressEffect)(inverse.progress??=[]).push({opId:op.opId,id:op.id,device:s.meta.deviceId,effect:result.progressEffect});
     if(op.kind==='conflict.resolve' && result.resolutionEffect)(inverse.resolutions??=[]).push({opId:op.opId,effect:result.resolutionEffect});
-    if(isLaterOp(op) && result.ongoingEffect)(inverse.ongoing??=[]).push({opId:op.opId,id:op.id,effect:result.ongoingEffect});
+    if(op.kind==='task.ongoing' && result.ongoingEffect)(inverse.ongoing??=[]).push({opId:op.opId,id:op.id,effect:result.ongoingEffect});
   }
   if (logUndo && inverse.ops.length && (!edit || s.meta.undo.at(-1)?.edit!==edit)) s.meta.undo=[...s.meta.undo,inverse].slice(-100);
 }
