@@ -151,3 +151,42 @@ test('하는 중 row: a start in the future (an older row) reads today', () => {
   assert.match(html, /시작 12\/2 ·/);
   assert.doesNotMatch(html, /시작 12\/3/);
 });
+
+// Like DayBlock's v4 head: one button carrying the keyboard stop, its write target and the head click.
+const navRender = (store: TuStore): RenderBlock => (block, options = {}) => React.createElement('section', { 'data-test-block': (block.unit ?? 'day') + '/' + (block.date ?? ''), store } as Record<string, unknown>,
+  options.v4?.head && !options.v4.hideHead ? React.createElement('h2', null, React.createElement('button', { type: 'button', 'data-v4-nav-stop': options.v4.nav?.stop,
+    'data-v4-nav-id': options.v4.nav?.id, 'data-v4-nav-target': options.v4.nav?.target, onClick: options.v4.onHead }, options.v4.head)) : null,
+  block.unfiled.filter(l => !l.depth).map(l => React.createElement('div', { key: l.task.id }, l.task.title)));
+test('opened row: an empty month reads as a write slot "+ 11월 안에 쓰기" on the same head button (11/30, no month task); a month task shows the sub-head', () => {
+  const day = '2026-11-30';
+  const open = (tasks: TuTask[]) => renderToStaticMarkup(React.createElement(V4Days, { today: day, start: day, end: '2027-01-31', repeatEnd: '2026-12-28',
+    blocks: buildTaskBlocks(tasks, [], day), render: navRender(makeStore(tasks)), repeats: [], occurrences: [], paused: new Set<string>(),
+    memoDays: new Set<string>(), remainingToday: 0, dayOptions: () => ({}), phone: true, initialFoldOpen: true,
+    ongoing: { count: 1, body: React.createElement('div', null, '자동차 보험 등록') } }));
+  const headOf = (html: string, target: string) => {
+    const at = html.indexOf('data-v4-nav-target="' + target + '"');
+    assert.ok(at >= 0, 'a head button writes into ' + target);
+    return html.slice(html.lastIndexOf('<button', at), html.indexOf('</button>', at));
+  };
+  const week = task('w', '자동차 보험료 알아보기', { do_unit: 'week', do_date: '2026-11-30' });
+  const empty = open([week]);
+  const monthHead = headOf(empty, 'month/2026-11-01');
+  assert.match(monthHead, /data-v4-nav-stop="period"/, 'the same keyboard stop as any period head (Enter writes into it)');
+  assert.match(monthHead, /data-v4-nav-id="period\/month\/2026-11-01"/);
+  assert.match(monthHead, /data-v4-period-write="">\+ 11월 안에 쓰기</);
+  assert.doesNotMatch(monthHead, /· 11월/, 'no range line on the slot');
+  assert.match(headOf(empty, 'week/2026-11-30'), /이번 주 안에<\/span><span[^>]*>· /, 'a week with a task keeps its sub-head');
+  assert.match(empty, /data-v4-subhead="ongoing"/);
+  // The folded summary counts the same tasks: 이번 달 0 is left out of it.
+  const folded = renderToStaticMarkup(React.createElement(V4Days, { today: day, start: day, end: '2027-01-31', repeatEnd: '2026-12-28',
+    blocks: buildTaskBlocks([week], [], day), render: navRender(makeStore([week])), repeats: [], occurrences: [], paused: new Set<string>(),
+    memoDays: new Set<string>(), remainingToday: 0, dayOptions: () => ({}), phone: true,
+    ongoing: { count: 1, body: React.createElement('div', null, '자동차 보험 등록') } }));
+  assert.match(folded, /이번 주 안에<\/b> 1/);
+  assert.doesNotMatch(folded, /이번 달 안에<\/b>/);
+
+  const withMonth = open([week, task('m', '11월 정산', { do_unit: 'month', do_date: '2026-11-01' })]);
+  const fullHead = headOf(withMonth, 'month/2026-11-01');
+  assert.doesNotMatch(fullHead, /data-v4-period-write/);
+  assert.match(fullHead, />11월 안에<\/span><span[^>]*>· 11월/);
+});

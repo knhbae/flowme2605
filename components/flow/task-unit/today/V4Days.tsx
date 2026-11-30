@@ -1073,7 +1073,14 @@ export function V4Days({
     const bucket = (key: string) => { const unit = key.slice(0, key.indexOf('/')) as PeriodUnit, date = key.slice(key.indexOf('/') + 1);
       // With 하는 중 in the row the sub-heads read 이번 주 안에 / 12월 안에 / 하는 중 (DECISIONS-NOW 11/27).
       const pLabel = og && unit === 'month' ? Number(date.slice(5, 7)) + '월 안에' : todayPeriodLabel(unit, date, L.today);
-      return block(unit, date, <><span className={v4.lb}>{pLabel}</span><span className={v4.rg}>· {periodRangeLabel(unit, date)}</span><span className={v4.navHint} data-v4-nav-hint="">{periodNavHint(pLabel)}</span></>, {}, v4.gl, {
+      // An empty period (no task or repeat, not being written into) reads as a write slot, not an empty section
+      // (user 11/30 phone: '11월 안에 · 11월' with nothing under it). Same button, same write target and keyboard stop.
+      const slot = rootCount(getBlock(blocks, unit, date)) === 0 && !repeatRows.all.has(key)
+        && writing !== key && live !== key && liveBlank !== key && tempKey !== key;
+      const head = slot
+        ? <><span className={v4.perWrite} data-v4-period-write="">+ {pLabel} 쓰기</span><span className={v4.navHint} data-v4-nav-hint="">{periodNavHint(pLabel)}</span></>
+        : <><span className={v4.lb}>{pLabel}</span><span className={v4.rg}>· {periodRangeLabel(unit, date)}</span><span className={v4.navHint} data-v4-nav-hint="">{periodNavHint(pLabel)}</span></>;
+      return block(unit, date, head, {}, v4.gl, {
         stop: 'period',
         id: 'period/' + key,
         target: key,

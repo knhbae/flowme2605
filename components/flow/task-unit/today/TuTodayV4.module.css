@@ -163,6 +163,8 @@
 .gl > button { display: flex; align-items: center; gap: 6px; width: 100%; min-height: 30px; padding: 6px 14px 0; text-align: start; }
 .gl .lb { font-size: 14px; font-weight: 600; color: var(--v4-ink2); }
 .gl .rg { font-size: 12px; font-weight: 500; color: var(--v4-ink-dim); margin: 0; }
+/* An empty period in the opened row: a muted '+ 11월 안에 쓰기' write slot (11/30). */
+.gl .perWrite { font-size: 14px; font-weight: 600; color: var(--v4-ink3); }
 .perx .section :global([data-tu-place]) > div { padding-inline: 0 2px; }
 
 /* done fold */
