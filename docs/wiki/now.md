@@ -8,6 +8,7 @@
   - Codex 검토는 r2에서 PASS(r1 FIX). Inspect 744초, 배포 658초, DEPLOYED. 배포 뒤 3105 /alpha 200(새 빌드), /alpha/old 307, /f 404, 공개 주소 200(새 빌드).
   - release `D:/flowme-work/codex/repeat-time-drag-r2-20261130-095045/release`. 복귀: c43fa850(`D:/flowme-work/codex/notes-v2-step2-r5-20261130-002315/release`) → 6a2f1bee → …
   - 남은 확인: 바뀐 회차 시각으로 반복 알림이 실제로 가는지(미리보기 계산만 확인).
+  - 사용자 확인(11/30): 폰 메모 v2, PC 반복 회차 끌기 모두 정상. 12/1 달 경계 표시 두 건(P2)은 수정해 Codex 검토 중이다(e7d16bbd).
 
 ## 11/30 10:xx 기록
 
