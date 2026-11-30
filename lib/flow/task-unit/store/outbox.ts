@@ -142,6 +142,7 @@ export function heldDraft(q:Queued,reason:string,now:number):Held {
   const previousNote = q.undoContext?.s3?.flatMap(effect => effect.effect.entries).find(entry => entry.kind === 'recordNote')?.before;
   return {cmdId:q.cmdId,key:q.key,ops:q.ops,reason,heldAt:now,
     ...(q.trackReceipt ? {trackReceipt:true,undoContext:q.undoContext} : {}),
+    ...(q.originalRetry ? {originalTried:true} : {}),
     ...(previousNote && 'fields' in previousNote ? {recoveryNote:previousNote.fields.note ?? ''} : {})};
 }
 export function holdRejected(s:Snapshot, q:Queued, reason:string, now:number, organize=true) {

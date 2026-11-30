@@ -16,6 +16,7 @@ import { journalKey, LineJournal, type TuStorage } from './line-journal';
 import { DayMemoDrafts } from './day-memo-drafts';
 import { MemoryRows, reapplyPending, value } from './memory-store';
 import { enqueue, freshOps, holdRejected } from './outbox';
+import { freshRetryOps } from './held-retry';
 import { acceptOpen, isSendStop } from './sync-state';
 import { Sender, type TuTransport } from './sender';
 import { saveStatus } from './status';
@@ -397,14 +398,15 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
         // Previous-generation data remains copyable. Reusing an ID in a different generation may alter a different task.
         if(old.previousEpoch || old.superseded?.length || old.reason==='legacy-note')throw new Error('superseded');
         if(old.copyBeforeDiscard || old.ops.some(op=>op.kind==='note.put'||op.kind==='note.delete'))throw Error('review-note');
-        const ops=freshOps(activeHeldOps(old),now()).map(op=>{
-          if(op.kind==='task.delete'||op.kind==='folder.set'||op.kind==='folder.delete'||isStage3(op) && 'base' in op)return {...op,base:s.meta.cursor};
-          const row=value<TuTask>(s,'task',op.id);
-          if(op.kind==='task.set' && row)return {...op,base:row.seq,value:groupValue(row,op.group)} as TuOp;
-          if(op.kind==='record.put'){const rec=value<TuDayRecord>(s,'record',op.id+'|'+op.day);return {...op,base:Math.max(row?.seq??0,rec?.seq??0)};}
-          return 'base' in op && row?{...op,base:row.seq}:op;
-        });
         s.held.delete(cmdId);
+        // The originals go first, unchanged (held-retry.ts): an applied one answers from its receipt and is never applied twice.
+        const original=activeHeldOps(old);
+        if(!old.originalTried && original.length===old.ops.length){
+          const q=enqueue(s,original,now(),false);
+          s.outbox.set(q.key,{...q,originalRetry:true,...(old.trackReceipt?{trackReceipt:true,undoContext:old.undoContext}:{})});
+          return;
+        }
+        const ops=freshRetryOps(s,activeHeldOps(old),now());
         applyLocal(s,ops,now(),!old.undoContext && ops.some(op=>op.kind==='note.put'||op.kind==='note.delete'));
         const q=enqueue(s,ops,now(),false);
         if(old.trackReceipt)s.outbox.set(q.key,{...q,trackReceipt:true,undoContext:old.undoContext});

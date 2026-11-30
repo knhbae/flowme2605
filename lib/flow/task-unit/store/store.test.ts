@@ -424,7 +424,11 @@ test('U-31 reject one command, retain typed content, sync later commands and ret
     assert.equal(s.getHeld().length,1);assert.equal(s.getStatus().state,'failed');assert.equal(s.getTask(a)?.title,'보관할 글');
     assert.ok(f.log.some(x=>x.kind==='apply' && x.batch.commands.length===2));
     const held=s.getHeld()[0];await s.retryHeld(held.cmdId);
-    const queued=[...(await f.database.read()).outbox.values()][0];assert.notEqual(queued.ops[0].opId,held.ops[0].opId);
+    // Codex 11/30: the originals go first (an applied one answers from its receipt); their rejection sends new IDs.
+    const queued=[...(await f.database.read()).outbox.values()][0];assert.equal(queued.ops[0].opId,held.ops[0].opId);assert.equal(queued.originalRetry,true);
+    await s.flush();
+    const again=s.getHeld();assert.equal(again.length,1);assert.notEqual(again[0].ops[0].opId,held.ops[0].opId);
+    assert.ok(f.log.filter(x=>x.kind==='apply').some(x=>x.batch.commands.some(c=>c.ops.some(o=>o.opId===again[0].ops[0].opId))));
     assert.equal(s.getTask(b)?.title,'다음 명령');
   });
 });

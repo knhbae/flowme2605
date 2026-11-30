@@ -10,8 +10,12 @@ import type { CommandReceipt, TuSyncNotice } from '../model/store-port';
 export type Kind = 'task' | 'folder' | 'record' | 'conflict' | S3Kind;
 export type RowValue = TuTask | TuFolder | TuDayRecord | TuConflict | S3Row;
 export type StoredRow = { kind: Kind; id: string; value: RowValue; local: {server: RowValue | null} | null };
-export type Queued = TuCommand & {key: number; createdAt: number; batchId?: string; unfiled?:string; undoContext?:Inverse; trackReceipt?:boolean; resolvesHeld?:string; pendingBaseOps?:string[]};
-export type Held = TuHeldCommand & {key: number; undoContext?:Inverse; trackReceipt?:boolean};
+export type Queued = TuCommand & {key: number; createdAt: number; batchId?: string; unfiled?:string; undoContext?:Inverse; trackReceipt?:boolean; resolvesHeld?:string; pendingBaseOps?:string[];
+  /** 다시 시도 sent the held originals (same opIds): a rejection of them becomes the fresh retry, not a hold (held-retry.ts). */
+  originalRetry?:boolean};
+export type Held = TuHeldCommand & {key: number; undoContext?:Inverse; trackReceipt?:boolean;
+  /** Held again after 다시 시도 sent its originals: the next 다시 시도 goes fresh (held-retry.ts). */
+  originalTried?:boolean};
 type MoveEntry={id:string;effect:TuMoveEffect};
 export type Inverse = {ops: TuCommand['ops']; firstOpId?:string; edit?: string; move?: MoveEntry; moves?:MoveEntry[];
   s3?:{opId:string;effect:S3Effect}[];
