@@ -14,6 +14,9 @@ export type OverdueFlowInfo = {
   anchor: string | null;
   /** The anchor's own name (아기 생일, 이사 날). */
   anchorName: string;
+  /** Codex 합친 후보 r2 FIX 1: set when the caller knows better than the shown name — true when no real name could be read
+   *  (only the suggested one), since 답 1 never moves a Flow by itself and an unknown anchor may be a birthday. */
+  fixed?: boolean;
 };
 export type OverdueFlowGroup<T> = OverdueFlowInfo & {
   folderId: string;
@@ -48,7 +51,7 @@ export function groupOverdueByFlow<T extends Pick<OverdueItem, 'date'>>(
     if (!folderId || !info) { rest.push(item); continue; }
     let group = groups.get(folderId);
     if (!group) {
-      const fixed = anchorIsFixed(info.anchorName);
+      const fixed = info.fixed ?? anchorIsFixed(info.anchorName);
       group = { ...info, folderId, items: [], firstLate: null, fixed, canDelay: !fixed && !!info.anchor };
       groups.set(folderId, group);
     }

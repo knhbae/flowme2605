@@ -68,7 +68,8 @@ test('the import keeps the steps it runs, not the plan text or page words; impor
     choice:{anchor:'2027-03-02',selected:flow.steps.map(s=>s.id),past:{}}});
   assert.ok(res.importId);
   const copy=db.flowSnapshot(taker).imports[0].flow_ref.flow;
-  assert.ok(!('planText' in copy)&&!('page' in copy));
+  // r2 FIX 1 (12/2): only the plan's 기준 날 line may stay, never the plan text itself.
+  assert.ok((copy.planText===undefined||/^기준 날: .+$/.test(copy.planText))&&!('page' in copy));
   assert.deepEqual(copy.steps,flow.steps);
   assert.equal(db.flowSnapshot(taker).tasks.filter(t=>!t.parent_id&&!t.deleted_at).length+db.flowSnapshot(taker).repeats.length,9);
 });
@@ -214,4 +215,15 @@ test('SQL: the dry run runs the migration body; the rollback restores the deploy
   const deployed=read('supabase/migrations/20261119160300_flowme_tu_flows_v1.sql').split('\n').slice(39,59).join('\n').replace(/^create function/,'create or replace function');
   assert.ok(rollback.includes(deployed),'deployed body and its revoke, verbatim');
   assert.doesNotMatch(code(rollback),/planText|\bgrant\b|\bdrop\b/);
+});
+
+test('Codex 합친 후보 r2 FIX 1: the import keeps only the plan\'s 기준 날 line, so 밀린 일 still knows a birthday anchor',()=>{
+  const {db,run,publish}=fixture();
+  const a=publish({...base,planText:'영유아 예방접종\n기준 날: 아기 생일\n\n'+'긴 설명 '.repeat(500)});
+  const flow=db.publishedFlow(a.flowId)!;
+  run(taker,{kind:'import.create',flowId:a.flowId,versionId:a.versionId,folderName:'아기 접종',today,choice:{anchor:'2026-12-07',selected:flow.steps.map(s=>s.id),past:{}}});
+  const copy=db.flowSnapshot(taker).imports[0].flow_ref.flow;
+  assert.equal(copy.planText,'기준 날: 아기 생일');
+  assert.ok(!('page' in copy));
+  assert.ok(validPublic(copy),'the copy is still a valid public Flow');
 });

@@ -580,6 +580,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
   }
   const activeDetail=actions.detail??(repeatDetail?'repeat:'+repeatDetail.repeatId+'|'+repeatDetail.day:null);
   const sideNow=sideView(sideAsk,activeDetail,preview && wide && tab==='today' && panel==='overdue');
+  const sideOn=preview && wide && sideShown(desktop?'pc':'tablet',tab,activeDetail,!!folderId);
   // V12-D5: on PC the folder page's calendar shows only that folder's tasks.
   const sideFolder=preview && desktop && tab==='folders' && folderId?folders.find(row=>row.id===folderId):undefined;
   // On phone preview, the fixed top area never compacts or hides rows on scroll so the scroll container's top and height stay constant.
@@ -691,9 +692,9 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
               showGroupMove:true,history:history.get(date),before:date===today&&nextFlows.length>0?<FlowHints rows={nextFlows} go={go}/>:null})}</Fragment>)}
         </div></>}
       {tab==='calendar' && <CalendarView {...{day,today,tasks,occurrences,store}} onLabel={setCalendarLabel} folders={calendarFolders} repeats={allRepeats} hiddenFolders={paused} select={setDay} blocks={projected} render={render}/>}
-      {tab==='folders' && <FoldersView newFolder={preview?newFolder:undefined} folderMenu={preview?folderMenu:undefined} folderView={preview?folderView:undefined} exportFolder={id=>openExport({kind:'folder',folderId:id})} search={()=>setSheet('search')} {...{store,folders,wide}} tasks={allTasks} day={today} blocks={native} selected={folderId} open={openFolder} render={render}/>}
+      {tab==='folders' && <FoldersView newFolder={preview?newFolder:undefined} folderMenu={preview?folderMenu:undefined} folderView={preview?folderView:undefined} exportFolder={id=>openExport({kind:'folder',folderId:id})} search={()=>setSheet('search')} {...{store,folders,wide}} sideOpen={sideOn} tasks={allTasks} day={today} blocks={native} selected={folderId} open={openFolder} render={render}/>}
     </div>
-    {preview && wide?sideShown(desktop?'pc':'tablet',tab,activeDetail) && <aside className={styles.rightPane+' '+v4.side} data-tu-pane="" data-v4-side={sideNow} aria-label="달력과 자세히">
+    {preview && wide?sideOn && <aside className={styles.rightPane+' '+v4.side} data-tu-pane="" data-v4-side={sideNow} aria-label="달력과 자세히">
       {/* [달력 | 자세히] (V10-8/V10-10): the same on tablet and PC; 자세히 swaps in here, with no close button. */}
       {sideNow==='overdue'?<div className={v4.sideOd} data-v4-side-overdue="">
         {/* V12-D6: 밀린 일 in the right column; the list stays in view. 닫기 goes back to the calendar. */}

@@ -9,6 +9,7 @@ import { nextFolderName,visibleDate } from './choices';
 import { PastSteps } from './PastSteps';
 import { rememberedPreview } from '../../../../lib/flow/task-unit/compute/today-v4';
 import { readAnchorName, saveAnchorName, suggestedAnchorName } from './anchor-name';
+import { planAnchorName } from '../../../../lib/flow/task-unit/flow/anchor-fixed';
 import { ImportV12 } from './ImportV12';
 
 function stateOf(reply:unknown):FlowState {
@@ -69,7 +70,7 @@ export function ImportFolder({owner,flow,choice,today,call,onChange,carried,onDo
   const started=useRef(choice);
   // flow-import-v1: preview accounts (the device copy of the account's preview flag) get the new form.
   const [preview]=useState(()=>typeof window!=='undefined'&&rememberedPreview(window.localStorage,owner));
-  const [anchorName,setAnchorNameState]=useState(()=>(typeof window!=='undefined'&&readAnchorName(window.localStorage,flow.flowId))||suggestedAnchorName(flow));
+  const [anchorName,setAnchorNameState]=useState(()=>(typeof window!=='undefined'&&readAnchorName(window.localStorage,flow.flowId))||planAnchorName(flow.planText)||suggestedAnchorName(flow));
   const setAnchorName=(n:string)=>{setAnchorNameState(n);if(typeof window!=='undefined')saveAnchorName(window.localStorage,flow.flowId,n);};
   const key='flowme:take:write:'+owner+':'+flow.flowId+':'+flow.versionId+':'+(previous?.id??'public');
   useEffect(()=>{

@@ -75,6 +75,7 @@ export function FolderJourneyDetail({
   onOpenTask,
   onOpenRepeat,
   wide = false,
+  calendar = true,
   reuseSheetOpen,
   setReuseSheetOpen,
 }: {
@@ -96,6 +97,8 @@ export function FolderJourneyDetail({
   onOpenRepeat?: (target: RepeatDetailTarget) => void;
   /** PC: the folder's own month calendar sits on the right. */
   wide?: boolean;
+  /** Codex 합친 후보 r2 FIX 3: false while the outer right column (자세히) is open, so one calendar or column shows, never two. */
+  calendar?: boolean;
   /** '이 Flow로 새 폴더 만들기' opens from the ⋯ folder menu (FoldersView); without these the screen keeps its own state. */
   reuseSheetOpen?: boolean;
   setReuseSheetOpen?: (open: boolean) => void;
@@ -803,7 +806,7 @@ export function FolderJourneyDetail({
 
   return (
     <div className={s.openWrap + (wide ? ' ' + s.openWide : '')} data-journey-open={folder.id} data-journey-selecting={selecting || undefined}>
-      {wide ? (
+      {wide && calendar ? (
         <div className={s.openGrid}>
           <div className={s.openMain}>{main}</div>
           <aside className={s.openCal} aria-label={folder.title + ' 달력'}>

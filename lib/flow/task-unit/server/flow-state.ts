@@ -2,6 +2,7 @@ import type {FlowDraft,FlowPage,FlowPublic} from '../flow/types';
 import type {FlowImport,FlowItem,FlowOutcome,FlowState} from '../flow/api';
 import type {TuDayMemo,TuDayRecord,TuFolder,TuOccurrence,TuRepeat,TuTask} from '../model/types';
 import {lenientPublic,validPublic} from './flow-wire';
+import {planAnchorName} from '../flow/anchor-fixed';
 
 export type FlowHead={id:string;source_folder_id:string;current_version_id:string|null;archived:boolean;derived_from:null;seq:number;created_at:string;updated_at:string};
 export type Version={id:string;flow_id:string;number:number;status:'draft'|'published';title:string;summary:string;
@@ -21,10 +22,13 @@ export function nextExt(prev:VersionExt|undefined,d:Pick<FlowDraft,'planText'|'p
   return out;
 }
 /** What an import keeps of the Flow it came from (flow_ref.flow): the steps it runs again, not the plan text or page words
- *  (up to 20,000 characters the import never reads; old readers see the shape they know). */
+ *  (up to 20,000 characters the import never reads; old readers see the shape they know).
+ *  Codex 합친 후보 r2 FIX 1 (12/2): the plan's one 기준 날 line stays ("기준 날: 아기 생일"), so 밀린 일 still knows a
+ *  birthday anchor cannot move after the import (without it the name fell back to '마지막 날' and 전체 미루기 opened). */
 export function importCopy(flow:FlowPublic):FlowPublic{
-  const {planText:_t,page:_p,...rest}=flow;
-  return rest;
+  const {planText:t,page:_p,...rest}=flow;
+  const name=planAnchorName(t);
+  return name?{...rest,planText:'기준 날: '+name}:rest;
 }
 export type ImportRow={id:string;folder_id:string;flow_ref:{flow:FlowPublic;undone:boolean;folderSeq:number};anchor_date:string|null;items:FlowItem[];
   paused_at:string|null;push_choice:'one'|'all'|null;seq:number;created_at:string;updated_at:string};

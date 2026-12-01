@@ -115,3 +115,28 @@ test('Codex r1 FIX 1: 손으로 옮긴 밀린 일은 오늘부터 계산에서 �
   assert.ok(html.includes('12/6 → <b>12/8(화) 오늘</b>'), 'the first moving step lands today, not 12/13');
   assert.ok(!html.includes('직접 옮긴 일</span>'), 'the hand-moved step is not in the preview');
 });
+
+test('Codex 합친 후보 r2 FIX 1: 가져온 사본에서 기준일 이름을 못 읽으면 못 움직임; 사본의 기준 날 줄과 내 Flow 원본은 읽는다', () => {
+  const strip = (i: FlowImport): FlowImport => { const { planText: _t, ...rest } = i.flow; return { ...i, flow: rest as FlowPublic }; };
+  // The import form saves its suggested name by itself (the step on the day, else '마지막 날'); not a name the person gave.
+  const saved: Record<string, string> = { 'flowme:tu:flow-anchor-name:imp-baby': '1차 접종 2가지', 'flowme:tu:flow-anchor-name:imp-move': '마지막 날' };
+  const was = (globalThis as { localStorage?: unknown }).localStorage;
+  (globalThis as { localStorage?: unknown }).localStorage = { getItem: (k: string) => saved[k] ?? null, setItem: () => {} };
+  const render = (list: FlowImport[], state: unknown = null) => renderToStaticMarkup(React.createElement(PreviewContext.Provider, { value: true },
+    React.createElement(FlowContext.Provider, { value: { ...flows, imports: list, state } as unknown as FlowAccess },
+      React.createElement(OverduePanel, { store, today: TODAY, model }))));
+  try {
+    // Before the fix: the copy had no plan text, so both read '마지막 날' and both offered 전체 미루기.
+    const unknown = render(imports.map(strip));
+    assert.ok(!unknown.includes('data-overdue-delay="imp-baby"'), 'birthday Flow without its name: no 전체 미루기');
+    assert.ok(!unknown.includes('data-overdue-delay="imp-move"'), 'any Flow without a readable name: no 전체 미루기 (답 1, safe side)');
+    // The copy keeps only its 기준 날 line now (importCopy): the birthday stays fixed, the move day can move.
+    const kept = render(imports.map(i => ({ ...i, flow: { ...strip(i).flow, planText: i.id === 'imp-baby' ? '기준 날: 아기 생일' : '기준 날: 이사 날' } })));
+    assert.ok(!kept.includes('data-overdue-delay="imp-baby"') && kept.includes('아기 생일 11/27 기준'));
+    assert.match(kept, /data-overdue-delay="imp-move"/);
+    // An old copy of the person's own Flow reads the published original.
+    const own = render(imports.map(strip), { flows: [{ id: 'flow-move', published: imports[0].flow }] });
+    assert.match(own, /data-overdue-delay="imp-move"/);
+    assert.ok(!own.includes('data-overdue-delay="imp-baby"'));
+  } finally { (globalThis as { localStorage?: unknown }).localStorage = was; }
+});

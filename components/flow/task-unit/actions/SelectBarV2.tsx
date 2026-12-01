@@ -61,18 +61,20 @@ export function SelectBarV2({ store, selected, setSelected, order, cancel, moveD
       {step === 'bar' && <button type="button" data-v2-all="" onClick={() => setSelected(allOn ? new Set() : new Set(order()))}>{allOn ? '모두 해제' : '모두 고르기'}</button>}
       <button type="button" data-v2-cancel="" onClick={cancel}>취소</button>
     </div>
-    <div className={s.bar} role="toolbar" aria-label="고른 할 일">
+    {/* Codex 합친 후보 r2 FIX 2: while 하위로 or the 폴더 preview is open the bar steps aside, so it never covers the
+        preview's one button (phone 390: the bar from y 791 sat over the button at 780~828). */}
+    {step !== 'sub' && !confirm && <div className={s.bar} role="toolbar" aria-label="고른 할 일">
       <b className={s.count}>{n}개 고름</b>
       <button type="button" data-v2-act="date" disabled={!bar.enabled.date || store.readOnly} title={bar.why ?? undefined}
         onClick={() => moveDate(ids)}><span aria-hidden="true">📅</span>날짜</button>
       <button type="button" data-v2-act="folder" disabled={!bar.enabled.folder || store.readOnly} onClick={() => { setError(''); setStep('folder'); }}><span aria-hidden="true">📁</span>폴더</button>
-      <button type="button" data-v2-act="sub" disabled={!bar.enabled.sub || store.readOnly} aria-pressed={step === 'sub'}
+      <button type="button" data-v2-act="sub" disabled={!bar.enabled.sub || store.readOnly}
         onClick={() => { setError(''); setStep('sub'); }}><span aria-hidden="true">↳</span>하위로</button>
       <button type="button" className={s.del} data-v2-act="delete" disabled={!bar.enabled.delete || store.readOnly}
         onClick={() => void commit(() => deleteChosenOps(store, ids), selectSnackText('delete', titles(ids)), DELETE_SUB)}><span aria-hidden="true">✕</span>지우기</button>
       <button type="button" className={s.clear} onClick={cancel}>해제</button>
       <span className={s.hint}>Shift 범위 · Ctrl(Cmd) 추가</span>
-    </div>
+    </div>}
     {error && <p role="alert" className={s.error}>{error}</p>}
     {step === 'sub' && <UnderSheet store={store} ids={ids} close={() => setStep('bar')} done={cancel} />}
     {confirm && <MoveConfirmSheet title={n + '개를 폴더로 옮기기'} preview={confirm.preview} go={confirm.go} close={() => setConfirm(null)} />}

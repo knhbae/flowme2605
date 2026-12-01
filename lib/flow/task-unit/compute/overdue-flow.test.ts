@@ -70,3 +70,10 @@ test('the new anchor: pushed by whole days, or a picked later day', () => {
   assert.equal(daysToPicked('2026-12-24', ''), null);
   assert.equal(slashDayWeek('2026-12-30'), '12/30(수)');
 });
+
+test('Codex 합친 후보 r2 FIX 1: fixed from the caller wins over the shown name (unknown anchor → no 전체 미루기)', () => {
+  const { flows: groups } = groupOverdueByFlow(items, (i) => i.folder, (id) => (id === 'move' ? { ...flows.move, anchorName: '마지막 날', fixed: true } : flows[id] ?? null));
+  const move = groups.find((g) => g.importId === 'i-move')!;
+  assert.equal(move.fixed, true);
+  assert.equal(move.canDelay, false);
+});

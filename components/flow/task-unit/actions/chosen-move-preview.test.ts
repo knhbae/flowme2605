@@ -74,3 +74,8 @@ test('확인 시트: 바뀌는 것 세 줄과 버튼 하나, 버튼 전에는 �
   assert.match(actions, /transfer\.confirm && kit\?setConfirmMove\(\{t:transfer,d:\{when\}\}\)/);
   assert.match(actions, /transfer\.confirm && kit\?setConfirmMove\(\{t:transfer,d:\{folderId\}\}\)/);
 });
+
+test('Codex 합친 후보 r2 FIX 2: 하위로 · 폴더 미리 보기가 열린 동안 고르기 막대는 비켜 있다 (확인 버튼을 가리지 않음)', () => {
+  const bar = fs.readFileSync(path.join(__dirname, 'SelectBarV2.tsx'), 'utf8');
+  assert.match(bar, /\{step !== 'sub' && !confirm && <div className=\{s\.bar\} role="toolbar"/);
+});

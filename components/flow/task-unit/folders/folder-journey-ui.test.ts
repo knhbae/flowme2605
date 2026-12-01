@@ -908,3 +908,16 @@ test('r3 P2: 끝냄 취소 후 같은 할 일에 메모를 저장해도 이전 �
     store.close();
   }
 });
+
+test('Codex 합친 후보 r2 FIX 3: PC 폴더 안 달력은 바깥 자세히 칸이 열리면 빠진다 (달력·칸은 하나만)', () => {
+  const folder = mkFolder('f1', '회사 일');
+  const tasks = [mkTask('t1', 'f1', '합성 할 일 01', { do_date: TODAY })];
+  const props = { folder, store: makeStore([folder], tasks), tasks, today: TODAY, flows: null, sourceLink: null, authorDeleted: false,
+    openFolder: () => {}, openFullList: () => {}, flowSheetOpen: false, setFlowSheetOpen: () => {}, wide: true };
+  const both = renderToStaticMarkup(React.createElement(FolderJourneyDetail, props));
+  assert.ok(both.includes('회사 일 달력'), 'alone on PC: the folder\'s own calendar');
+  const side = renderToStaticMarkup(React.createElement(FolderJourneyDetail, { ...props, calendar: false }));
+  assert.ok(!side.includes('회사 일 달력') && side.includes('합성 할 일 01'), 'with 자세히 beside it: the list only');
+  const css = fs.readFileSync(path.join(__dirname, 'FolderJourney.module.css'), 'utf8');
+  assert.match(css, /\.stepTitle \{ flex: 1; min-width: 6em;/, 'a title never shrinks to nothing');
+});

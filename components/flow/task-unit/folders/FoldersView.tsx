@@ -34,6 +34,8 @@ const OverdueSide = v4Part('OverdueSide', <div aria-busy="true" />);
 
 type Props={store:TuStore; folders:readonly TuFolder[];tasks:readonly TuTask[];day:string;blocks:TaskBlocks;
   selected:string|null;open:(id:string|null)=>void;render:RenderBlock;wide:boolean;search:()=>void;exportFolder?:(id:string)=>void;
+  /** Codex 합친 후보 r2 FIX 3: the workspace's right column is showing (자세히 on PC), so an opened folder drops its own calendar. */
+  sideOpen?:boolean;
   /** today-v4: count up when the top bar's "+ 새 폴더" / "⋯ 폴더 메뉴" is pressed (only a change after mount acts). */
   newFolder?:number;folderMenu?:number;
   /** 정리 v1: count up when the folder list's [보기] is pressed (정리하기 · 정렬 · 끝난 폴더 보기). */
@@ -152,7 +154,7 @@ export function FolderDateListShell({ title, onBack, children }: {
     <div className={v4.fpageScroll} data-tu-pane="" data-tu-scroll="folder">{children}</div>
   </>;
 }
-function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,remove,exportFolder,folderMenu,wide,organize,openExamples}:Props & {folder:TuFolder;edit:()=>void;remove:(withTasks:boolean)=>void;
+function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,remove,exportFolder,folderMenu,wide,sideOpen,organize,openExamples}:Props & {folder:TuFolder;edit:()=>void;remove:(withTasks:boolean)=>void;
   organize?:()=>void;openExamples?:()=>void}) {
   const [extras,setExtras]=useState<TuWhen[]>([]), [past,setPast]=useState(false), [datePicker,setDatePicker]=useState(false);
   const [deleting,setDeleting]=useState(false);
@@ -253,6 +255,7 @@ function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,re
           reuseSheetOpen={reuseSheet}
           setReuseSheetOpen={setReuseSheet}
           wide={wide}
+          calendar={!sideOpen}
         />
       ) : (
         <FolderDateListShell title={folder.title} onBack={backToSummary}>

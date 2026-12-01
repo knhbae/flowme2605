@@ -20,7 +20,7 @@ import { doneText, monthDay, movedText, movingText } from '../../../../lib/flow/
 import { setOccurrence } from '../../../../lib/flow/task-unit/repeat/commands';
 import { DayHistory, useOverdue } from './overdue-core';
 import { groupOverdueByFlow, type OverdueFlowGroup, type OverdueFlowInfo } from '../../../../lib/flow/task-unit/compute/overdue-flow';
-import { planAnchorName } from '../../../../lib/flow/task-unit/flow/anchor-fixed';
+import { anchorIsFixed, planAnchorName } from '../../../../lib/flow/task-unit/flow/anchor-fixed';
 import { readAnchorName, suggestedAnchorName } from '../flow-public/anchor-name';
 import { FlowDelaySheet, josa } from '../flows/FlowDelaySheet';
 import d4 from '../today/TodayD4.module.css';
@@ -126,8 +126,17 @@ export function OverduePanel({store,today,model,screen}:{store:TuStore;today:str
     const sourceImport=source && typeof source==='object' && !Array.isArray(source) && typeof source.import_id==='string'?source.import_id:null;
     const item=flows?.imports.find(i=>i.folderId===folderId && !i.undone)??null;
     if(!folder || !(item || sourceImport))return null;
-    const anchorName=item?readAnchorName(globalThis.localStorage,item.id)??planAnchorName(item.flow.planText)??suggestedAnchorName(item.flow):'';
-    return {importId:item?.id??sourceImport!,title:folder.title,anchor:item?.anchor??null,anchorName};
+    if(!item)return {importId:sourceImport!,title:folder.title,anchor:null,anchorName:'',fixed:true};
+    // Codex 합친 후보 r2 FIX 1: a name the person typed (not the suggested one the import form saves by itself), or the
+    // plan's 기준 날 (the import's copy, else the person's own published Flow). With neither, the anchor counts as fixed.
+    const suggested=suggestedAnchorName(item.flow);
+    const stored=readAnchorName(globalThis.localStorage,item.id);
+    const typed=stored && stored!==suggested?stored:null;
+    const own=flows?.state?.flows.find(f=>f.id===item.flowId)?.published?.planText;
+    const planned=planAnchorName(item.flow.planText)??planAnchorName(own);
+    const known=[typed,planned].filter((n):n is string=>!!n);
+    return {importId:item.id,title:folder.title,anchor:item.anchor??null,anchorName:typed??planned??suggested,
+      fixed:!known.length || known.some(anchorIsFixed)};
   };
   if(preview)return <><OverdueD4 items={[...model.items,...model.older]} total={model.total} busy={busy} readOnly={store.readOnly}
     folderIdOf={folderIdOf} flowOf={flowOf} delay={setDelayFor} screen={screen}

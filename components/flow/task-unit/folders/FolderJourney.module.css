@@ -140,7 +140,7 @@
 }
 .stepCheck i { width: 20px; height: 20px; border-radius: 50%; border: 2px solid var(--v4-cbb); display: block; }
 .stepCheck:active i { background: var(--v4-accbg); border-color: var(--v4-acc); }
-.stepTitle { flex: 1; min-width: 0; overflow-wrap: anywhere; padding: 8px 0; text-align: left; background: none; border: 0; color: inherit; font: inherit; cursor: pointer; }
+.stepTitle { flex: 1; min-width: 6em; overflow-wrap: anywhere; padding: 8px 0; text-align: left; background: none; border: 0; color: inherit; font: inherit; cursor: pointer; }
 .step small { color: var(--v4-ink2); font-size: 0.75rem; flex: none; white-space: nowrap; }
 .stepLate { color: var(--v4-late); font-weight: 700; }
 .stepEmpty { padding: 12px 0; font-size: 0.875rem; color: var(--v4-ink3); }

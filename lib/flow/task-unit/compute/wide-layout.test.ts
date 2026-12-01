@@ -21,6 +21,10 @@ test('right column: 오늘 (and 폴더 on PC), any tab while 자세히 is open, 
   assert.equal(sideShown('tablet', 'calendar', 't1'), true);
   assert.equal(sideShown('pc', 'folders', null), true);
   assert.equal(sideShown('pc', 'calendar', null), false);
+  // Codex 합친 후보 r2 FIX 3: an opened folder shows its own calendar, so the outer one stays away (자세히 still comes).
+  assert.equal(sideShown('pc', 'folders', null, true), false);
+  assert.equal(sideShown('pc', 'folders', 't1', true), true);
+  assert.equal(sideShown('pc', 'folders', null, false), true);
 });
 
 test('[달력 | 자세히]: 자세히 needs a chosen task; tablet and PC swap the same way (no drawer, no close)', () => {
