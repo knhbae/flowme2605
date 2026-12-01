@@ -22,6 +22,8 @@ import styles from './TuToday.module.css';
 
 // Preview-only today inline repeats & done fold live inside the shared lazy v4-parts chunk.
 const TodayInlineBlock = v4Part('TodayInlineBlock');
+// 자세히·옮기기 v1 5절 (preview): subtasks with their own date on this day, '위 제목 › 하위 제목', at the top of the day.
+const SubDayRows = v4Part('SubDayRows');
 
 export type BlockOptions = {
   heading?: string; folderId?:string|null; doTime?:string|null; showBlank?:boolean; flat?:boolean; showGroupMove?:boolean;
@@ -243,6 +245,8 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
   }
 
   const dayName=heading ?? groupTitle(unit,date);
+  const subRows=preview && !flat && unit!=='none' && date ? <SubDayRows store={store} unit={unit} date={date} today={today} openDetail={openTaskDetail}/> : null;
+  const beforeRows=subRows?<>{before}{subRows}</>:before;
   const headAttrs={'data-tu-place':'','data-tu-unit':unit,'data-tu-date':date??'','data-tu-folder-id':scope??undefined,
     'aria-current':unit==='day' && date === today ? 'date' as const : undefined};
 
@@ -263,7 +267,7 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
         todayRepeats={todayRepeats}
         openTaskDetail={openTaskDetail}
         onOpenRepeatDetail={onOpenRepeatDetail}
-        before={before}
+        before={beforeRows}
         tail={tail}
         v4={v4}
         folderMove={folderMove}
@@ -315,7 +319,7 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
   return <section ref={sectionRef} className={styles.day+(v4?.sectionClass?' '+v4.sectionClass:'')} data-tu-day={unit==='day' ? date : unit==='none'?'none':undefined} data-tu-block={unit} data-v4-settling={settleOn&&settleNow.size?settleNow.size:undefined} aria-label={dayName} onCompositionStart={settleOn ? e => markComposeStart(e.target) : undefined} onCompositionEnd={settleOn ? e => markComposeEnd(e.target) : undefined}>
     {!flat && (v4?(v4.hideHead?null:<h2 {...headAttrs} className={v4.headClass}><button type="button" aria-label={dayName+' 할 일 쓰기'} data-v4-nav-stop={v4.nav?.stop} data-v4-nav-id={v4.nav?.id} data-v4-nav-target={v4.nav?.target} data-v4-nav-collapsible={v4.nav?.collapsible} data-v4-nav-section={v4.nav?.section?'true':undefined} onClick={v4.onHead}>{v4.head}</button></h2>):
       <h2 {...headAttrs}>{unit==='day' && date===today && !heading?'오늘 · ':''}{dayName}</h2>)}
-    {before}{group(folded?folded.unfiled.open:block.unfiled, scope, tail?<>{groups}{tail}</>:groups)}
+    {beforeRows}{group(folded?folded.unfiled.open:block.unfiled, scope, tail?<>{groups}{tail}</>:groups)}
     {children}
     {folded && doneCount>0 && !hideDone && <div className={v4!.foldClass} data-open={doneOpen||undefined}>
       <button type="button" aria-expanded={doneOpen} onClick={()=>setDoneOpen(!doneOpen)}>

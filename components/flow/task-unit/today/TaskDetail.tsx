@@ -1,16 +1,21 @@
 'use client';
 // today-v4 preview (detail-unify 11/26): ONE unified detail component for both normal tasks and repeat tasks.
-// 자세히 정리 (11/27 approved, style-mockup/detail-tidy-v1.html). Shared order:
-//   1. 체크 + 제목 on one line (on repeat: the check is this occurrence via occ.put, the title is forward via repeat.split),
-//      then 오늘 진행 기록 with its 종류 ▾ (only for 진행률·목표; a check task gets '+ 목표 / 기록 종류' below), then 진행 기록
-//   2. 언제: 날짜·시간 (+ on normal: 마감 and 반복 only with a value; on repeat: 반복 규칙 with 끝 inside)
-//   3. 폴더
-//   4. 하위 할 일, 메모, 알림 (only for timed work)
-//   5. Fields with a value (장소 · 비용 · 준비물 · 걸리는 시간), then one '+' line for the empty ones
-//   6. Repeat only: 반복 그만두기 · 반복 지우기. A normal task deletes from the top ⋯ (복사 · 지우기).
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent } from 'react';
-import { checkCommand } from '../../../../lib/flow/task-unit/actions/commands';
-import { isTuDate, weekday } from '../../../../lib/flow/task-unit/compute/dates';
+// 자세히 한 뼈대 (묶음 5, 12/1 밤, style-mockup/detail-move-v1.html 2·3·5·8절; replaces 자세히 정리 11/27). Ordinary, repeat,
+// 하는 중 and 하위 share one order (phone full screen, PC side pane), group heads as text and grey icons at the rows' left:
+//   1. 체크 + 제목 (하위: '위 제목 ›' above it), then badges: 하는 중 · '시작 11/28 · 4일째' / 반복 규칙 · 이번 회차 / 하위
+//   2. 기록: 오늘 기록 (종류 ▾), 목표 choices, 진행 기록 (하는 중: always, with 기록하기)
+//   3. 언제: 날짜·시간 (반복: 반복 규칙 with 끝; 하위: '위를 따라요' / '따로 정하기', compute/subtask-date.ts), 마감, 걸리는 시간
+//   4. 하위 할 일 (only with subtasks; else the '+ 하위 할 일' chip)
+//   5. 폴더 (not on a subtask: it follows the task above it)
+//   6. 메모·알림 (반복: '모든 회차' = the series memo, '이번만 · 12/5' = this occurrence's note; 알림 only for timed work)
+//   7. 장소 · 비용 · 준비물 with a value, then '+' chips (하위 · 마감 · 반복 · 장소 · 비용 · 준비물 · 링크 · 사진·파일)
+//   8. a line, then 복사 · 지우기 (반복: 반복 그만두기 · 반복 지우기). No ⋯ at the top right.
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react';
+import { checkCommand, detachTask } from '../../../../lib/flow/task-unit/actions/commands';
+import { daysBetween, isTuDate, weekday } from '../../../../lib/flow/task-unit/compute/dates';
+import { extractLinks } from '../../../../lib/flow/task-unit/compute/memo-links';
+import { followParentOp, followsParent, ownDated, ownDateOp } from '../../../../lib/flow/task-unit/compute/subtask-date';
+import { ongoingOf, ongoingWhenLabel } from '../../../../lib/flow/task-unit/model/ongoing-read';
 import { isImeComposing } from '../../../../lib/flow/task-unit/compute/line-input';
 import {
   buildRepeatProgressTimeline, buildTaskProgressTimeline, DETAIL_TIMELINE_PC_LIMIT, DETAIL_TIMELINE_PHONE_LIMIT,
@@ -26,7 +31,7 @@ import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import { compareOrder } from '../../../../lib/flow/task-unit/model/sort-key';
 import type { TuOccurrence, TuRepeat, TuRepeatDraft, TuRepeatEnd, TuRepeatRule } from '../../../../lib/flow/task-unit/model/stage3';
 import type { TuJournalEntry, TuPlace, TuStore } from '../../../../lib/flow/task-unit/model/store-port';
-import type { TuTask } from '../../../../lib/flow/task-unit/model/types';
+import type { TuTask, TuWhen } from '../../../../lib/flow/task-unit/model/types';
 import {
   extraKeysBySection, extraLabel, extraLimit, nextExtra, nextExtraTexts, readExtra, readExtraTexts,
   REPEAT_EXTRAS_WRITE, resolveRepeatExtras, TU_EXTRA_LIMIT, type TuExtraTextValues,
@@ -42,7 +47,7 @@ import { describeOccurrence, resolveRepeatOccurrence } from '../../../../lib/flo
 import { useOptionalTaskActions } from '../actions/TaskActions';
 import { DateSheet, dayLabel, whenLabel } from '../line/DateSheet';
 // 폴더 고르기 v1 (12/1): '폴더' opens the shared 찾기 창 straight away (the current folder ✓).
-import { FolderFind } from '../line/FolderPicker';
+import { FolderChooser } from '../line/FolderPicker';
 import { MemoBox } from '../line/MemoBox';
 import { returnToLine } from '../line/line-return';
 import { recordTask } from '../line/TuLine';
@@ -59,6 +64,9 @@ import { checkOps, occurrenceRecordOp, occurrenceView, taskGoalOp, taskView } fr
 import { GoalEditor } from './record/RecordParts';
 import { OccurrenceRecordSheet, RecordSheetFor, ringTask } from './record/RecordSlots';
 import v4 from './TuTodayV4.module.css';
+import dd from './TaskDetail.module.css';
+import { DIcon, EXTRA_ICON, type DetailIconName } from './detail-icons';
+import { detailChips, LINK_IN_MEMO_NOTICE, ongoingSinceText, PHOTO_FILE_NOTICE, type DetailKind } from './detail-layout';
 
 type OccUnit = 'day' | 'week' | 'month';
 
@@ -82,6 +90,11 @@ const EMPTY_RECORDS: ReturnType<TuStore['getDayRecords']> = [];
 const noop = () => {};
 /** 12/1 감사 6절 2: a task's 알림 is kept, but timed notices are not sent yet (only the morning summary is). */
 const NOTIFY_LATER = ' · 준비 중';
+
+/** 자세히 한 뼈대: a row label with its grey icon at the left. */
+function Lab({ icon, text }: { icon?: DetailIconName; text: string }) {
+  return <>{icon && <DIcon name={icon} className={dd.ic} />}{text}</>;
+}
 
 function flushStoreNow(store: TuStore) {
   const active = store as TuStore & { flush?: () => Promise<void> };
@@ -134,14 +147,17 @@ function goalModeFromRepeat(goal: Goal | null | undefined): RecordMode {
 /** One extra value: shown as a row, edited in place; 0 ms on compositionend, debounced on plain typing, synchronously flushed on blur/Enter/pagehide/beforeunload (never mid-composition). */
 function ExtraRow({
   label, value, editing, setEditing, save, getBase, readOnly, detailRow, detailLabel, onFlushStore,
-  maxLength = TU_EXTRA_LIMIT, onComposingChange,
+  maxLength = TU_EXTRA_LIMIT, onComposingChange, icon,
 }: {
   label: string; value: string | undefined; editing: boolean;
   setEditing: (on: boolean) => void; save: (text: string, base: number, flushStore?: boolean) => void;
   getBase: () => number; readOnly: boolean;
   detailRow?: string; detailLabel?: string; onFlushStore?: () => void; maxLength?: number;
   onComposingChange?: (composing: boolean) => void;
+  /** 자세히 한 뼈대: the grey icon at the row's left. */
+  icon?: DetailIconName;
 }) {
+  const labelNode = <Lab icon={icon} text={label} />;
   const baseRef = useRef(0);
   const cancelRef = useRef(false);
   const saveRef = useRef(save);
@@ -186,7 +202,7 @@ function ExtraRow({
   if (editing) {
     return (
       <label className={v4.drow + ' ' + v4.dedit} data-v4-detail-row={detailRow}>
-        <span className={v4.dl} data-v4-detail-label={detailLabel}>{label}</span>
+        <span className={v4.dl + ' ' + dd.lab} data-v4-detail-label={detailLabel}>{labelNode}</span>
         <input autoFocus defaultValue={value ?? ''} maxLength={maxLength} aria-label={label} enterKeyHint="done"
           onFocus={() => { if (!autosave.isDirty()) baseRef.current = getBaseRef.current(); }}
           onCompositionStart={() => { onComposingChangeRef.current?.(true); autosave.onCompositionStart(); }}
@@ -219,7 +235,7 @@ function ExtraRow({
   return (
     <button type="button" className={v4.drow} disabled={readOnly} onClick={() => setEditing(true)}
       data-v4-extra={label} data-v4-detail-row={detailRow}>
-      <span className={v4.dl} data-v4-detail-label={detailLabel}>{label}</span>
+      <span className={v4.dl + ' ' + dd.lab} data-v4-detail-label={detailLabel}>{labelNode}</span>
       <span className={v4.dval + (value ? '' : ' ' + v4.dmute)}>{value ?? '없음'}</span>
       <span aria-hidden="true">›</span>
     </button>
@@ -334,7 +350,6 @@ export function TaskDetail(props: TaskDetailProps) {
   );
 
   // Shared UI states
-  const [menu, setMenu] = useState(false);
   const [dueOpen, setDueOpen] = useState(false);
   const [repeatDraft, setRepeatDraft] = useState<TuRepeatDraft | null>(null);
   const [editingExtra, setEditingExtra] = useState<string | null>(null);
@@ -410,8 +425,55 @@ export function TaskDetail(props: TaskDetailProps) {
   const detailComposingRef = useRef(false);
   const [openSec, setOpenSec] = useState<'when' | 'rule' | 'folder' | null>(null);
   /** The 찾기 창 of '폴더' (a task's: it moves the task; a repeat's: it sets the series' folder like the other fields). */
-  const [folderFind, setFolderFind] = useState<HTMLElement | null>(null);
+  const [folderFind, setFolderFind] = useState(false);
   const [confirmDanger, setConfirmDanger] = useState<'stop' | 'delete' | null>(null);
+  // 자세히 한 뼈대 (묶음 5): '+ 하위 할 일' opens the section; a subtask's own date picker ('따로 정하기').
+  const [subOpen, setSubOpen] = useState(false);
+  const [subDateOpen, setSubDateOpen] = useState(false);
+  const memoBoxRef = useRef<HTMLDivElement>(null);
+  // Repeat memos (결정 #8): '모든 회차' = the series memo, '이번만' = this occurrence's added note. With neither, one '+ 메모'
+  // box asks once where its first save goes. occMemoDraft holds the 이번만 text while it is being written.
+  const [memoShown, setMemoShown] = useState<{ all: boolean; once: boolean }>({ all: false, once: false });
+  const [firstMemo, setFirstMemo] = useState('');
+  const firstMemoRef = useRef('');
+  const [firstAsk, setFirstAsk] = useState(false);
+  const [occMemoDraft, setOccMemoDraft] = useState<string | null>(null);
+  const saveOccMemoRef = useRef<(text: string, flushStore: boolean) => void>(() => {});
+  const chooseFirstMemoRef = useRef<(to: 'all' | 'once', flushStore: boolean) => void>(() => {});
+  const occMemoAutosaveRef = useRef<DetailAutosave<string> | null>(null);
+  if (!occMemoAutosaveRef.current) {
+    occMemoAutosaveRef.current = createDetailAutosave<string>({
+      delayMs: DETAIL_AUTOSAVE_MS,
+      save(text, meta) { saveOccMemoRef.current(text, meta.reason === 'hide'); },
+    });
+  }
+  const occMemoAutosave = occMemoAutosaveRef.current;
+  const firstMemoAutosaveRef = useRef<DetailAutosave<string> | null>(null);
+  if (!firstMemoAutosaveRef.current) {
+    firstMemoAutosaveRef.current = createDetailAutosave<string>({
+      delayMs: DETAIL_AUTOSAVE_MS,
+      save(text, meta) {
+        if (!text.trim()) return;
+        // Leaving before answering keeps the text where a repeat memo always went (모든 회차); otherwise ask once.
+        if (meta.reason === 'hide') chooseFirstMemoRef.current('all', true);
+        else setFirstAsk(true);
+      },
+    });
+  }
+  const firstMemoAutosave = firstMemoAutosaveRef.current;
+  useEffect(() => {
+    if (!isRepeat) return;
+    const off = subscribePageHideFlush(() => {
+      const a = occMemoAutosave.flush('hide');
+      const b = firstMemoAutosave.flush('hide');
+      if (!a && !b) flushStoreNow(store);
+    });
+    return () => {
+      off();
+      occMemoAutosave.flush('hide');
+      firstMemoAutosave.flush('hide');
+    };
+  }, [isRepeat, repeatId, repeatDay, store, occMemoAutosave, firstMemoAutosave]);
 
   const repeatDraftRef = useRef<RepeatForwardSnapshot>({
     repTitle, repGoalMode, repGoal, rule, start, time, ends, folderId, items, memo, notifyOff,
@@ -491,13 +553,22 @@ export function TaskDetail(props: TaskDetailProps) {
     ? tasks.filter(t => t.parent_id === taskId && !t.deleted_at).sort((a, b) => (a.sort_key < b.sort_key ? -1 : a.sort_key > b.sort_key ? 1 : 0))
     : [];
   const root = taskRow ? !taskRow.parent_id : true;
-  const timed = taskRow ? !!taskRow.do_time && root : repeatUnit(rule) === 'day' && !!time;
+  // 자세히 한 뼈대 (묶음 5): 하는 중 · 하위 (위를 따름 / 따로 정한 날짜).
+  const ongoing = taskRow ? ongoingOf(taskRow) : null;
+  const isSub = !!taskRow?.parent_id;
+  const parentRow = isSub ? tasks.find(t => t.id === taskRow!.parent_id && !t.deleted_at) : undefined;
+  let rootRow = parentRow;
+  for (let guard = 0; rootRow?.parent_id && guard < 64; guard++) rootRow = tasks.find(t => t.id === rootRow!.parent_id && !t.deleted_at);
+  const subOwn = taskRow ? ownDated(taskRow) : false;
+  const detailKind: DetailKind = isRepeat ? 'repeat' : isSub ? 'sub' : ongoing ? 'ongoing' : 'task';
+  const timed = taskRow ? !!taskRow.do_time && (root || subOwn) : repeatUnit(rule) === 'day' && !!time;
   const taskFolder = taskRow ? folders.find(f => f.id === taskRow.folder_id && !f.deleted_at) : null;
   const extra: TuExtraTextValues = isRepeat ? repExtras : (taskRow ? readExtraTexts(taskRow.own_values) : {});
   // 자세히 정리: 장소 joins the other extras — a row only with a value (or while typing), else a '+' chip.
   const allExtras = [...extraKeysBySection('where'), ...extraKeysBySection('more')];
-  const shownExtra = allExtras.filter(k => extra[k] || editingExtra === k);
-  const chipExtra = allExtras.filter(k => !shownExtra.includes(k));
+  // 걸리는 시간 always has its row under 언제; the others are a row only with a value (or while typing), else a '+' chip.
+  const shownExtra = allExtras.filter(k => k !== 'duration' && (extra[k] || editingExtra === k));
+  const chipExtra = allExtras.filter(k => k !== 'duration' && !shownExtra.includes(k));
   const normalRecordView: RecordView | null = taskRow ? taskView(taskRow, dayRecords, today) : null;
 
   // ---------- Repeat derived values ----------
@@ -961,6 +1032,13 @@ export function TaskDetail(props: TaskDetailProps) {
     e?.preventDefault();
     if (repeatAutosave.isComposing() || extraComposingRef.current || detailComposingRef.current) return;
     repeatAutosave.cancel();
+    // 결정 #8: an unanswered first memo goes where a repeat memo always went (모든 회차); a pending 이번만 note is saved now.
+    if (firstMemoRef.current.trim()) {
+      repeatDraftRef.current.memo = firstMemoRef.current;
+      firstMemoRef.current = '';
+    }
+    firstMemoAutosave.cancel();
+    occMemoAutosave.flush('blur');
     await commitRepeatForward({ closeAfter: true, silentValidation: false, flushStore: false });
   }
 
@@ -991,7 +1069,7 @@ export function TaskDetail(props: TaskDetailProps) {
   const checkStatusShown = checkStatusText !== '남음';
 
   const repeatPartial = Boolean(isRepeat && occurrence && occurrence.percent > 0 && occurrence.percent < 100);
-  const showRecordRow = activeRecordView.mode !== 'check' || repeatPartial;
+  const showRecordRow = activeRecordView.mode !== 'check' || repeatPartial || !!ongoing;
   const todayRecordText = activeRecordView.mode !== 'check'
     ? amountText(activeRecordView) + (activeRecordView.done ? (endedPart(activeRecordView) ? ' · 여기까지' : ' · 끝냄') : '')
     : `${occurrence?.percent ?? 0}%`;
@@ -1087,52 +1165,156 @@ export function TaskDetail(props: TaskDetailProps) {
       }} />
   );
 
-  // 자세히 정리: every empty field is one '+' chip on a single line (Gemini order: 마감 · 반복 · 기록 종류 · extras).
-  const addChips: { key: string; label: string; run: () => void }[] = [];
-  if (taskRow && !store.readOnly && !taskRow.due_date && !dueOpen) addChips.push({ key: 'due', label: '마감', run: () => setDueOpen(true) });
-  if (taskRow && !store.readOnly && root && !taskRow.repeat_from) addChips.push({ key: 'repeat', label: '반복', run: openConvertToRepeat });
-  if (!showRecordRow && !kindBoxOpen && !kindDisabled) addChips.push({ key: 'kind', label: '목표 / 기록 종류', run: () => setKindOpen(true) });
-  if (!(isRepeat && !repeatExtrasWrite) && !(isRepeat ? repeatDisabled : store.readOnly)) {
-    for (const key of chipExtra) addChips.push({ key, label: extraLabel(key), run: () => setEditingExtra(key) });
-  }
+  // ---------- 자세히 한 뼈대 (묶음 5, detail-move-v1.html 2·3·5·8절) ----------
+  // 체크·제목 → 기록 → 언제 (날짜·시간, 걸리는 시간) → 하위 할 일 → 폴더 → 메모·알림 → 값 있는 추가 항목 → '+' 칩 → 선 아래 복사·지우기.
+  const readOnlyAll = isRepeat ? repeatDisabled : store.readOnly;
+  const subtasksShown = isRepeat ? items.length > 0 || subOpen : root && (children.length > 0 || subOpen);
+  const memoText = isRepeat ? memo : (taskRow!.memo ?? '');
+  const chips = detailChips({
+    kind: detailKind, readOnly: readOnlyAll, subtasksShown,
+    dueShown: !!taskRow?.due_date || dueOpen, repeatFrom: !!taskRow?.repeat_from,
+    kindChip: !showRecordRow && !kindBoxOpen && !kindDisabled,
+    emptyExtras: chipExtra, extrasLocked: isRepeat && !repeatExtrasWrite,
+    hasLink: extractLinks(memoText).length > 0 || (isRepeat && extractLinks(occurrence?.memo).length > 0),
+  });
+  const runChip = (key: string) => {
+    if (key === 'sub') {
+      setSubOpen(true);
+      if (isRepeat) setItems([...items, { id: newTaskId(), title: '' }]);
+    } else if (key === 'due') setDueOpen(true);
+    else if (key === 'repeat') openConvertToRepeat();
+    else if (key === 'kind') setKindOpen(true);
+    else if (key === 'link') {
+      snack({ text: LINK_IN_MEMO_NOTICE });
+      memoBoxRef.current?.querySelector('textarea')?.focus();
+    } else if (key === 'photo') snack({ text: PHOTO_FILE_NOTICE });
+    else setEditingExtra(key);
+  };
+  const head = (text: ReactNode, group: string, note?: ReactNode) => (
+    <div className={dd.ghead} data-v4-detail-group={group}>{text}{note}</div>
+  );
+  const label = (text: string, icon: DetailIconName, key = text) => (
+    <span className={v4.dl + ' ' + dd.lab} data-v4-detail-label={key}><Lab icon={icon} text={text} /></span>
+  );
+  const extraRow = (key: string) => (
+    <ExtraRow
+      key={key}
+      label={extraLabel(key)}
+      icon={EXTRA_ICON[key]}
+      value={extra[key]}
+      editing={editingExtra === key}
+      readOnly={isRepeat ? repeatDisabled : store.readOnly}
+      maxLength={extraLimit(key)}
+      setEditing={on => setEditingExtra(on ? key : null)}
+      save={(text, base, flush) => (isRepeat ? setRepeatExtra(key, text, flush) : setExtra(key, text, base, flush))}
+      getBase={() => (isRepeat ? (openedRef.current?.baseSeq ?? series!.seq) : (store.getTask(taskId)?.seq ?? taskRow!.seq))}
+      detailRow={key}
+      detailLabel={extraLabel(key)}
+      onFlushStore={() => flushStoreNow(store)}
+      onComposingChange={isRepeat ? (c => { extraComposingRef.current = c; }) : undefined}
+    />
+  );
 
-  // ---------- Unified Body (same group order for both normal and repeat) ----------
-  const body = (
+  // 하위 할 일 날짜 (5절): '따로 정하기' gives the subtask its own day; '위를 따르기' (or '날짜 없음' in the picker) puts it back.
+  const setSubDate = (when: TuWhen) => {
+    const now = store.getTask(taskId);
+    if (!now || store.readOnly || !now.parent_id) return;
+    setError('');
+    if (when.do_unit === 'none' || !when.do_date) {
+      if (followsParent(now)) return;
+      const op = followParentOp(now, today);
+      saveTaskOp(op);
+      snack({ text: '위 할 일의 날짜를 따라요', undo: { firstOpId: op.opId } });
+      return;
+    }
+    let op: TuOp;
+    try { op = ownDateOp(now, when, today); } catch (e) { setError(e instanceof Error ? e.message : '날짜를 골라 주세요.'); return; }
+    saveTaskOp(op);
+    snack({ text: '날짜를 따로 정했어요', sub: whenLabel(when), undo: { firstOpId: op.opId } });
+  };
+
+  const detachSub = async () => {
+    const now = store.getTask(taskId);
+    if (!now || store.readOnly || !now.parent_id) return;
+    setError('');
+    try {
+      const ops = detachTask(store, now, today);
+      if (!ops.length) return;
+      await store.commitOps(ops);
+      snack({ text: '하위 할 일을 따로 떼어 냈어요', undo: { firstOpId: ops[0].opId } });
+    } catch (e) {
+      setError(e instanceof Error ? e.message : '저장하지 못했습니다. 다시 시도해 주세요.');
+    }
+  };
+
+  // 반복 메모 (결정 #8): '이번만' is this occurrence's own note, saved with occ.put; '+ 메모' asks once where its first save goes.
+  const saveOccMemo = (text: string, flushStore: boolean) => {
+    if (!occOwner || occDisabled) return;
+    const day = effectiveDayRef.current;
+    const cur = store.getOccurrences().find(o => o.repeat_id === occOwner.id && o.day === day);
+    const clean = text.replace(/\u0000/g, '');
+    const next = clean.trim() ? clean : null;
+    if ((cur?.memo ?? null) === next) {
+      if (flushStore) flushStoreNow(store);
+      return;
+    }
+    let op: TuOp;
+    try { op = buildOccurrenceEditOp(occOwner, day, { memo: next }, cur); }
+    catch (err) { setError(err instanceof Error ? err.message : '저장하지 못했습니다. 다시 시도해 주세요.'); return; }
+    saveTaskOp(op, flushStore, true);
+  };
+  saveOccMemoRef.current = saveOccMemo;
+  const chooseFirstMemo = (to: 'all' | 'once', flushStore: boolean) => {
+    const text = firstMemoRef.current;
+    firstMemoAutosave.cancel();
+    setFirstAsk(false);
+    if (!text.trim()) return;
+    firstMemoRef.current = '';
+    setFirstMemo('');
+    if (to === 'all') {
+      setMemo(text);
+      repeatDraftRef.current.memo = text;
+      setMemoShown(m => ({ ...m, all: true }));
+      void commitRepeatForward({ closeAfter: false, silentValidation: true, flushStore });
+    } else {
+      setOccMemoDraft(text);
+      setMemoShown(m => ({ ...m, once: true }));
+      saveOccMemo(text, flushStore);
+    }
+  };
+  chooseFirstMemoRef.current = chooseFirstMemo;
+  const occDay = Number(effectiveDay.slice(5, 7)) + '/' + Number(effectiveDay.slice(8));
+  const allMemoShown = memoShown.all || !!initialDraft?.memo || !!memo;
+  const onceMemoShown = memoShown.once || !!occurrence?.memo || occMemoDraft !== null;
+  const composingOf = (e: { nativeEvent: unknown }) => Boolean((e.nativeEvent as { isComposing?: boolean }).isComposing);
+
+  const ogWhen = ongoing && taskRow ? ongoingWhenLabel(taskRow, today) : null;
+  const ongoingRecordedToday = dayRecords.some(r => r.day === today && !r.deleted_at);
+  const badges = isRepeat ? <><span className={dd.badge} data-v4-rule-badge="">{ruleLabel(rule)}</span>{scopeBadge}</>
+    : ongoing ? <>
+      <span className={dd.badge + ' ' + dd.badgeFlow} data-v4-ongoing-badge="">{ongoing.mode === 'paused' ? '잠시 멈춤' : '하는 중'}</span>
+      <span className={dd.badge} data-v4-ongoing-since="">{ongoingSinceText(ongoing.started_on, today, daysBetween)}</span></>
+      : isSub ? <span className={dd.badge} data-v4-sub-badge="">하위</span> : null;
+
+  const recordSection = (showRecordRow || kindBoxOpen || timeline.length > 0) && (
     <>
-      {isRepeat && <p className={s.detailNote} data-v4-repeat-detail-note="">{detailApplyNote(effectiveDay)}</p>}
-
-      {/* 1. 체크 + 제목 한 줄, 오늘 기록(종류 ▾; label shortened so it fits one line at 390px), 진행 기록 */}
-      <div className={v4.dsec} data-v4-dsec="today">
-        <div className={v4.drow + ' ' + v4.dtitleRow} data-v4-detail-row="title">
-          {isRepeat ? (
-            <button type="button" className={v4.dcheck} data-v4-occ-check="" aria-pressed={checkDone}
-              aria-label={occDone ? '이번 회차 끝냄 취소' : '이번 회차 끝냄'} disabled={occDisabled}
-              onClick={() => void toggleRepeatDone()}><span aria-hidden="true">✓</span></button>
-          ) : (
-            <button type="button" className={v4.dcheck} aria-pressed={checkDone}
-              {...(checkDone ? { 'data-v4-uncheck': '' } : { 'data-v4-check': '' })}
-              aria-label={checkDone ? '끝냄 취소' : '끝냄'}
-              disabled={store.readOnly} onClick={() => void toggleNormalDone()}><span aria-hidden="true">✓</span></button>
-          )}
-          {titleInput}
-          {scopeBadge}
-          {checkStatusShown && <span className={v4.dstatus} data-v4-check-status="">{checkStatusText}</span>}
-        </div>
-
+      {head('기록', 'record')}
+      <div className={v4.dsec} data-v4-dsec="record">
         {showRecordRow && (
           <div className={v4.drow + ' ' + v4.duncheck} data-v4-detail-row="record">
-            <span className={v4.dl} data-v4-detail-label="오늘 기록">오늘 기록</span>
+            {label('오늘 기록', 'rec')}
             <span className={v4.dval} data-record-today="">
-              {activeRecordView.timerStartedAt != null ? <RecordMeta view={activeRecordView} /> : todayRecordText}
+              {activeRecordView.timerStartedAt != null ? <RecordMeta view={activeRecordView} />
+                : ongoing && activeRecordView.mode === 'check' ? (ongoingRecordedToday ? '오늘 기록함' : '아직 없음') : todayRecordText}
             </span>
-            {activeRecordView.mode !== 'check' && (
+            {(activeRecordView.mode !== 'check' || ongoing) && (
               <button type="button" className={v4.duncheckBtn} data-record-open=""
                 disabled={isRepeat ? occDisabled : store.readOnly} onClick={() => {
                   if (isRepeat && occOwner) {
                     setPinnedRepeatRecord({ repeat: occOwner, day: effectiveDay, occurrence, unit: occUnit });
                   }
                   setRecordSheetOpen(true);
-                }}>기록 바꾸기</button>
+                }}>{ongoing ? '기록하기' : '기록 바꾸기'}</button>
             )}
             <button type="button" className={v4.dkind} data-v4-kind-toggle="" aria-expanded={kindBoxOpen}
               disabled={kindDisabled} onClick={() => {
@@ -1143,7 +1325,7 @@ export function TaskDetail(props: TaskDetailProps) {
         {!showRecordRow && kindBoxOpen && (
           <button type="button" className={v4.drow} data-v4-detail-row="goal" aria-expanded="true"
             onClick={() => { setKindOpen(false); setTaskGoalDraftMode(null); }}>
-            <span className={v4.dl} data-v4-detail-label="기록 종류">기록 종류</span>
+            {label('기록 종류', 'rec')}
             <span className={v4.dval + (activeGoalMode === 'check' ? ' ' + v4.dmute : '')}>{goalSummaryText(activeGoalMode, activeGoal)}</span>
             <span aria-hidden="true">▴</span>
           </button>
@@ -1192,14 +1374,128 @@ export function TaskDetail(props: TaskDetailProps) {
           </div>
         )}
       </div>
+    </>
+  );
 
-      {/* 2. 언제: 날짜·시간 (+ repeat: 반복 규칙 with 끝; normal: 마감 · 반복 with a value) */}
+  const subWhen = taskRow && isSub && (subOwn ? (
+    <div className={v4.drow} data-v4-detail-row="when" data-v4-sub-date="own">
+      {label('날짜·시간', 'cal')}
+      <button type="button" className={dd.valBtn} aria-expanded={subDateOpen} disabled={store.readOnly}
+        onClick={() => setSubDateOpen(!subDateOpen)}>{whenLabel(taskRow)}<small className={dd.cap}>따로 정한 날짜</small></button>
+      <button type="button" className={dd.act} data-v4-sub-follow="" disabled={store.readOnly}
+        onClick={() => setSubDate({ do_unit: 'none', do_date: null, do_time: null })}>위를 따르기</button>
+    </div>
+  ) : (
+    <div className={v4.drow} data-v4-detail-row="when" data-v4-sub-date="follow">
+      {label('날짜', 'cal')}
+      <span className={v4.dval}>위를 따라요<small className={dd.cap}>{(rootRow ? whenLabel(rootRow) + ' · ' : '') + '위 할 일과 같이 움직여요'}</small></span>
+      <button type="button" className={dd.act} data-v4-sub-own="" aria-expanded={subDateOpen} disabled={store.readOnly}
+        onClick={() => setSubDateOpen(!subDateOpen)}>따로 정하기</button>
+    </div>
+  ));
+
+  const repeatMemos = (
+    <>
+      {allMemoShown && (
+        <>
+          <div className={v4.drow} data-v4-detail-row="memo">{label('모든 회차', 'memo')}</div>
+          <div className={v4.dmemo}>
+            <textarea className={s.detailMemo} aria-label="메모" placeholder="회차마다 보여요" value={memo} disabled={repeatDisabled}
+              onCompositionStart={() => repeatAutosave.onCompositionStart()}
+              onCompositionEnd={e => {
+                const val = e.currentTarget.value;
+                setMemo(val);
+                repeatDraftRef.current.memo = val;
+                repeatAutosave.onCompositionEnd('memo:' + val);
+              }}
+              onChange={e => {
+                const val = e.target.value;
+                setMemo(val);
+                repeatDraftRef.current.memo = val;
+                repeatAutosave.onInput('memo:' + val, composingOf(e));
+              }} />
+          </div>
+        </>
+      )}
+      {onceMemoShown && (
+        <>
+          <div className={v4.drow} data-v4-detail-row="memo-once">{label('이번만 · ' + occDay, 'memo', '이번만')}</div>
+          <div className={v4.dmemo}>
+            <textarea className={s.detailMemo} aria-label="이번만 메모" placeholder={occDay + '에만 보여요'} data-v4-occ-memo=""
+              value={occMemoDraft ?? occurrence?.memo ?? ''} disabled={occDisabled}
+              onCompositionStart={() => occMemoAutosave.onCompositionStart()}
+              onCompositionEnd={e => { const val = e.currentTarget.value; setOccMemoDraft(val); occMemoAutosave.onCompositionEnd(val); }}
+              onChange={e => { const val = e.target.value; setOccMemoDraft(val); occMemoAutosave.onInput(val, composingOf(e)); }}
+              onBlur={e => { occMemoAutosave.onBlur(e.currentTarget.value); }} />
+          </div>
+        </>
+      )}
+      {!allMemoShown && !onceMemoShown && (
+        <>
+          <div className={v4.drow} data-v4-detail-row="memo">{label('메모', 'memo')}</div>
+          <div className={v4.dmemo}>
+            <textarea className={s.detailMemo} aria-label="메모" placeholder="+ 메모" data-v4-memo-first="" value={firstMemo}
+              disabled={repeatDisabled && occDisabled}
+              onCompositionStart={() => firstMemoAutosave.onCompositionStart()}
+              onCompositionEnd={e => { const val = e.currentTarget.value; firstMemoRef.current = val; setFirstMemo(val); firstMemoAutosave.onCompositionEnd(val); }}
+              onChange={e => { const val = e.target.value; firstMemoRef.current = val; setFirstMemo(val); firstMemoAutosave.onInput(val, composingOf(e)); }}
+              onBlur={e => { firstMemoAutosave.onBlur(e.currentTarget.value); }} />
+          </div>
+          {firstAsk && firstMemo.trim() && (
+            <div className={dd.memoAsk} role="group" aria-label="메모를 어디에 둘까요" data-v4-memo-ask="">
+              <span>어디에 둘까요?</span>
+              <button type="button" data-v4-memo-to="all" disabled={repeatDisabled} onMouseDown={e => e.preventDefault()}
+                onClick={() => chooseFirstMemo('all', false)}>모든 회차에</button>
+              <button type="button" data-v4-memo-to="once" disabled={occDisabled} onMouseDown={e => e.preventDefault()}
+                onClick={() => chooseFirstMemo('once', false)}>이번만({occDay})</button>
+            </div>
+          )}
+        </>
+      )}
+      {allMemoShown !== onceMemoShown && (
+        <button type="button" className={dd.addMemo} data-v4-memo-add={allMemoShown ? 'once' : 'all'}
+          disabled={allMemoShown ? occDisabled : repeatDisabled}
+          onClick={() => setMemoShown(m => (allMemoShown ? { ...m, once: true } : { ...m, all: true }))}>
+          {allMemoShown ? '+ 이번만 메모' : '+ 모든 회차 메모'}</button>
+      )}
+    </>
+  );
+
+  const body = (
+    <>
+      {isRepeat && <p className={s.detailNote} data-v4-repeat-detail-note="">{detailApplyNote(effectiveDay)}</p>}
+
+      {/* 1. 체크 + 제목 (하위: 위 제목 ›), 뱃지 (하는 중 · 시작 11/28 · 4일째 / 반복 규칙 · 이번 회차 / 하위) */}
+      <div className={dd.top} data-v4-dsec="title">
+        {isSub && <div className={dd.crumb} data-v4-detail-crumb="">{(parentRow?.title.trim() || '제목 없음') + ' ›'}</div>}
+        <div className={v4.drow + ' ' + v4.dtitleRow} data-v4-detail-row="title">
+          {isRepeat ? (
+            <button type="button" className={v4.dcheck} data-v4-occ-check="" aria-pressed={checkDone}
+              aria-label={occDone ? '이번 회차 끝냄 취소' : '이번 회차 끝냄'} disabled={occDisabled}
+              onClick={() => void toggleRepeatDone()}><span aria-hidden="true">✓</span></button>
+          ) : (
+            <button type="button" className={v4.dcheck} aria-pressed={checkDone}
+              {...(checkDone ? { 'data-v4-uncheck': '' } : { 'data-v4-check': '' })}
+              aria-label={checkDone ? '끝냄 취소' : '끝냄'}
+              disabled={store.readOnly} onClick={() => void toggleNormalDone()}><span aria-hidden="true">✓</span></button>
+          )}
+          {titleInput}
+          {checkStatusShown && <span className={v4.dstatus} data-v4-check-status="">{checkStatusText}</span>}
+        </div>
+        {badges && <div className={dd.badges} data-v4-detail-badges="">{badges}</div>}
+      </div>
+
+      {/* 2. 기록 (하는 중: 기록 카드가 맨 위) */}
+      {recordSection}
+
+      {/* 3. 언제: 날짜·시간 (반복: 반복 규칙과 끝), 마감, 걸리는 시간 */}
+      {head('언제', 'when')}
       <div className={v4.dsec} data-v4-dsec="when">
         {isRepeat ? (
           <>
             <button type="button" className={v4.drow} data-v4-detail-row="when" aria-expanded={openSec === 'when'}
               disabled={repeatDisabled} onClick={() => setOpenSec(openSec === 'when' ? null : 'when')}>
-              <span className={v4.dl} data-v4-detail-label="날짜·시간">날짜·시간</span>
+              {label('날짜·시간', 'cal')}
               <span className={v4.dval}>{repeatWhenSummary}</span>
               <span aria-hidden="true">›</span>
             </button>
@@ -1219,7 +1515,7 @@ export function TaskDetail(props: TaskDetailProps) {
 
             <button type="button" className={v4.drow} data-v4-detail-row="repeat-rule" aria-expanded={openSec === 'rule'}
               disabled={repeatDisabled} onClick={() => setOpenSec(openSec === 'rule' ? null : 'rule')}>
-              <span className={v4.dl} data-v4-detail-label="반복 규칙">반복 규칙</span>
+              {label('반복 규칙', 'rule')}
               <span className={v4.dval} data-v4-rule-summary="">{repeatRuleSummary}</span>
               <span aria-hidden="true">›</span>
             </button>
@@ -1291,10 +1587,10 @@ export function TaskDetail(props: TaskDetailProps) {
           </>
         ) : (
           <>
-            {whenLockedInDetail(taskRow!, today) ? (
+            {isSub ? subWhen : whenLockedInDetail(taskRow!, today) ? (
               <>
                 <div className={v4.drow} data-v4-detail-row="when" data-v4-when-locked="">
-                  <span className={v4.dl} data-v4-detail-label="날짜·시간">날짜·시간</span>
+                  {label('날짜·시간', 'cal')}
                   <span className={v4.dval + ' ' + v4.dmute}>{whenLabel(taskRow!)} · 지난 날</span>
                   <span aria-hidden="true">🔒</span>
                 </div>
@@ -1302,15 +1598,19 @@ export function TaskDetail(props: TaskDetailProps) {
               </>
             ) : (
               <button type="button" className={v4.drow} data-v4-detail-row="when" onClick={() => actions?.transfer(taskId, 'move')}>
-                <span className={v4.dl} data-v4-detail-label="날짜·시간">날짜·시간</span>
-                <span className={v4.dval}>{whenLabel(taskRow!)}</span>
+                {label('날짜·시간', 'cal')}
+                <span className={v4.dval}>{ogWhen?.past ? <span className={dd.past} data-v4-ongoing-when="past">{ogWhen.text}</span> : whenLabel(taskRow!)}</span>
                 <span aria-hidden="true">›</span>
               </button>
             )}
-            {/* 자세히 정리: 마감 · 반복 rows only with a value (or while picking); empty ones are '+' chips below. */}
+            {isSub && subDateOpen && (
+              <DateSheet value={subOwn ? taskRow!.do_date : null} commitTimeOnly={subOwn}
+                when={subOwn ? { do_unit: taskRow!.do_unit, do_date: taskRow!.do_date, do_time: taskRow!.do_time } : undefined}
+                chooseWhen={when => { setSubDateOpen(false); setSubDate(when); }} />
+            )}
             {(taskRow!.due_date || dueOpen) && (
               <button type="button" className={v4.drow} data-v4-detail-row="due" aria-expanded={dueOpen} onClick={() => setDueOpen(!dueOpen)}>
-                <span className={v4.dl} data-v4-detail-label="마감">마감</span>
+                {label('마감', 'due')}
                 <span className={v4.dval + (taskRow!.due_date ? '' : ' ' + v4.dmute)}>{taskRow!.due_date ? dayLabel(taskRow!.due_date) : '없음'}</span>
                 <span aria-hidden="true">›</span>
               </button>
@@ -1318,51 +1618,23 @@ export function TaskDetail(props: TaskDetailProps) {
             {dueOpen && <DateSheet due value={taskRow!.due_date} choose={value => { setDueOpen(false); setDue(value); }} />}
             {taskRow!.repeat_from && (
               <button type="button" className={v4.drow} data-v4-detail-row="repeat" disabled={!root || store.readOnly} onClick={openConvertToRepeat}>
-                <span className={v4.dl} data-v4-detail-label="반복">반복</span>
+                {label('반복', 'rule')}
                 <span className={v4.dval + ' ' + v4.dmute}>반복에서 만든 일</span>
                 <span aria-hidden="true">›</span>
               </button>
             )}
           </>
         )}
+        {!(isRepeat && !repeatExtrasWrite) && extraRow('duration')}
       </div>
 
-      {/* 3. 폴더 */}
-      <div className={v4.dsec} data-v4-dsec="where">
-        {isRepeat ? (
-          <>
-            <button type="button" className={v4.drow} data-v4-detail-row="folder" aria-expanded={!!folderFind}
-              disabled={repeatDisabled} data-v4-rsec-folder-btn="" onClick={e => setFolderFind(e.currentTarget)}>
-              <span className={v4.dl} data-v4-detail-label="폴더">폴더</span>
-              <span className={v4.dval + (selectedFolder ? '' : ' ' + v4.dmute)}>{selectedFolder?.title ?? '폴더 없음'}</span>
-              <span aria-hidden="true">›</span>
-            </button>
-            {folderFind && <FolderFind folders={folders} tasks={tasks} value={folderId} title="폴더 바꾸기" store={store} anchor={folderFind}
-              close={() => setFolderFind(null)} pick={id => { setFolderFind(null); setFolderId(id); }} />}
-          </>
-        ) : (
-          <>
-            <button type="button" className={v4.drow} data-v4-detail-row="folder" aria-expanded={!!folderFind}
-              disabled={store.readOnly || !actions} onClick={e => setFolderFind(e.currentTarget)}>
-              <span className={v4.dl} data-v4-detail-label="폴더">폴더</span>
-              <span className={v4.dval + (taskFolder ? '' : ' ' + v4.dmute)}>{taskFolder?.title ?? '폴더 없음'}</span>
-              <span aria-hidden="true">›</span>
-            </button>
-            {folderFind && taskRow && <FolderFind folders={folders} tasks={tasks} value={taskRow.folder_id} title="폴더 바꾸기" store={store}
-              anchor={folderFind} close={() => setFolderFind(null)}
-              pick={id => { setFolderFind(null); if (id !== taskRow.folder_id) actions?.toFolder(taskId, id); }} />}
-          </>
-        )}
-      </div>
-
-      {/* 4. 하위 할 일, 메모, 알림 */}
-      <div className={v4.dsec} data-v4-dsec="notes">
-        {isRepeat ? (
-          <>
-            <div className={v4.drow} data-v4-detail-row="subtasks">
-              <span className={v4.dl} data-v4-detail-label="하위 할 일">하위 할 일</span>
-              <span className={v4.dval + ' ' + v4.dmute}>{doneChecklistCount}/{items.length}</span>
-            </div>
+      {/* 4. 하위 할 일 (있을 때; 없으면 '+ 하위 할 일' 칩) */}
+      {subtasksShown && (
+        <>
+          {head(<>하위 할 일 <small>{isRepeat ? `${doneChecklistCount}/${items.length}` : `${children.filter(c => c.status === 'done').length}/${children.length}`}</small></>,
+            'subtasks', isRepeat ? <span className={dd.gnote}>회차마다 새로 체크</span> : undefined)}
+          <div className={v4.dsec} data-v4-dsec="subtasks">
+            {isRepeat ? (
             <div className={s.subList}>
               {items.map((item, i) => (
                 <div key={item.id} className={s.subItem}>
@@ -1395,73 +1667,73 @@ export function TaskDetail(props: TaskDetailProps) {
                 <button type="button" className={s.subAdd} onClick={() => setItems([...items, { id: newTaskId(), title: '' }])}>+ 하위 할 일</button>
               )}
             </div>
-
-            <div className={v4.drow} data-v4-detail-row="memo">
-              <span className={v4.dl} data-v4-detail-label="메모">메모</span>
-              <span className={s.memoHint}>회차마다 보여요</span>
-            </div>
-            <div className={v4.dmemo}>
-              <textarea className={s.detailMemo} aria-label="메모" placeholder="회차마다 보여요" value={memo} disabled={repeatDisabled}
-                onCompositionStart={() => repeatAutosave.onCompositionStart()}
-                onCompositionEnd={e => {
-                  const val = e.currentTarget.value;
-                  setMemo(val);
-                  repeatDraftRef.current.memo = val;
-                  repeatAutosave.onCompositionEnd('memo:' + val);
-                }}
-                onChange={e => {
-                  const val = e.target.value;
-                  setMemo(val);
-                  repeatDraftRef.current.memo = val;
-                  repeatAutosave.onInput('memo:' + val, Boolean((e.nativeEvent as { isComposing?: boolean }).isComposing));
-                }} />
-            </div>
-
-            {timed && (
-              <div className={v4.drow} data-v4-detail-row="notify">
-                <span className={v4.dl} data-v4-detail-label="알림">알림</span>
-                <span className={v4.dval + (notifyOff ? ' ' + v4.dmute : '')}>{(notifyOff ? '꺼짐' : '켜짐') + NOTIFY_LATER}</span>
-                <button type="button" role="switch" className={v4.dtg} aria-label="알림" aria-checked={!notifyOff}
-                  disabled={repeatDisabled} onClick={() => setNotifyOff(!notifyOff)}><i /></button>
+            ) : (
+              <div className={v4.dsub}>
+                <TuLineList store={store} ids={children.map(c => c.id)} place={{ ...place!, parent_id: taskId }} showBlank
+                  focusBlank={subOpen && children.length === 0} onMenu={actions?.openMenu ?? noop} />
               </div>
             )}
-          </>
-        ) : (
-          <>
-            {root && (
-              <>
-                <div className={v4.drow} data-v4-detail-row="subtasks">
-                  <span className={v4.dl} data-v4-detail-label="하위 할 일">하위 할 일</span>
-                  <span className={v4.dval + ' ' + v4.dmute}>{children.filter(c => c.status === 'done').length}/{children.length}</span>
-                </div>
-                <div className={v4.dsub}>
-                  <TuLineList store={store} ids={children.map(c => c.id)} place={{ ...place!, parent_id: taskId }} showBlank onMenu={actions?.openMenu ?? noop} />
-                </div>
-              </>
-            )}
+          </div>
+        </>
+      )}
 
-            <div className={v4.drow} data-v4-detail-row="memo">
-              <span className={v4.dl} data-v4-detail-label="메모">메모</span>
-            </div>
+      {/* 5. 폴더: the same chip step as the write line (폴더 고르기 v1); a subtask follows the folder of the task above it. */}
+      {!isSub && (
+        <>
+          {head('폴더', 'where')}
+          <div className={v4.dsec} data-v4-dsec="where">
+            <button type="button" className={v4.drow} data-v4-detail-row="folder" aria-expanded={folderFind}
+              disabled={isRepeat ? repeatDisabled : store.readOnly || !actions} data-v4-rsec-folder-btn={isRepeat ? '' : undefined}
+              onClick={() => setFolderFind(!folderFind)}>
+              {label('폴더', 'folder')}
+              <span className={v4.dval + ((isRepeat ? selectedFolder : taskFolder) ? '' : ' ' + v4.dmute)}>{(isRepeat ? selectedFolder : taskFolder)?.title ?? '폴더 없음'}</span>
+              <span aria-hidden="true">›</span>
+            </button>
+            {folderFind && (isRepeat ? (
+              <FolderChooser store={store} folders={folders} tasks={tasks} value={folderId} def={folderId} title="폴더 바꾸기" label="폴더"
+                choose={id => { setFolderFind(false); setFolderId(id); }} />
+            ) : taskRow && (
+              <FolderChooser store={store} folders={folders} tasks={tasks} value={taskRow.folder_id} def={taskRow.folder_id} title="폴더 바꾸기" label="폴더"
+                choose={id => { setFolderFind(false); if (id !== taskRow.folder_id) actions?.toFolder(taskId, id); }} />
+            ))}
+          </div>
+        </>
+      )}
+
+      {/* 6. 메모·알림 (반복: '모든 회차' · '이번만' 두 메모) */}
+      {head(timed ? '메모·알림' : '메모', 'notes')}
+      <div className={v4.dsec} data-v4-dsec="notes" ref={memoBoxRef}>
+        {isRepeat ? repeatMemos : (
+          <>
+            <div className={v4.drow} data-v4-detail-row="memo">{label('메모', 'memo')}</div>
             <div className={v4.dmemo}>
               <MemoBox id={taskId} store={store} memo={taskRow!.memo} open={false} close={noop}
                 place={() => ({ ...place!, do_time: taskRow!.do_time, due_date: taskRow!.due_date, sort_key: taskRow!.sort_key })} onEditing={noop} />
             </div>
-
-            {/* 자세히 정리: 알림 shows only for timed work (no '시간을 정한 일만' line). */}
-            {timed && (
-              <div className={v4.drow} data-v4-detail-row="notify">
-                <span className={v4.dl} data-v4-detail-label="알림">알림</span>
+          </>
+        )}
+        {/* 알림 shows only for timed work (12/1 감사: kept, sent later). */}
+        {timed && (
+          <div className={v4.drow} data-v4-detail-row="notify">
+            {label('알림', 'bell')}
+            {isRepeat ? (
+              <>
+                <span className={v4.dval + (notifyOff ? ' ' + v4.dmute : '')}>{(notifyOff ? '꺼짐' : '켜짐') + NOTIFY_LATER}</span>
+                <button type="button" role="switch" className={v4.dtg} aria-label="알림" aria-checked={!notifyOff}
+                  disabled={repeatDisabled} onClick={() => setNotifyOff(!notifyOff)}><i /></button>
+              </>
+            ) : (
+              <>
                 <span className={v4.dval + (taskRow!.notify_off ? ' ' + v4.dmute : '')}>{(taskRow!.notify_off ? '꺼짐' : '켜짐') + NOTIFY_LATER}</span>
                 <button type="button" role="switch" className={v4.dtg} aria-checked={!taskRow!.notify_off} aria-label="알림"
                   disabled={store.readOnly} onClick={() => setNotify(!taskRow!.notify_off)}><i /></button>
-              </div>
+              </>
             )}
-          </>
+          </div>
         )}
       </div>
 
-      {/* 5. 값 있는 칸(장소 · 비용 · 준비물 · 걸리는 시간 + future EXTRA_KEYS), then one '+' line for the empty ones */}
+      {/* 7. 값 있는 추가 항목 (장소 · 비용 · 준비물), then the '+' chips (하위 · 마감 · 반복 · 장소 · 비용 · 준비물 · 링크 · 사진·파일) */}
       {isRepeat && !repeatExtrasWrite ? (
         <div className={v4.dsec} data-v4-dsec="extra">
           {allExtras.map(key => (
@@ -1472,44 +1744,30 @@ export function TaskDetail(props: TaskDetailProps) {
               data-v4-detail-row={key}
               data-v4-unsupported={key}
             >
-              <span className={v4.dl} data-v4-detail-label={extraLabel(key)}>{extraLabel(key)}</span>
+              {label(extraLabel(key), EXTRA_ICON[key] ?? 'memo')}
               <span className={v4.dval + ' ' + v4.dmute}>{extra[key] ?? '없음'}</span>
             </div>
           ))}
           <p className={v4.pastNote} data-v4-unsupported-note="">반복 할 일은 아직 지원하지 않아요</p>
         </div>
       ) : shownExtra.length > 0 && (
-        <div className={v4.dsec} data-v4-dsec="extra">
-          {shownExtra.map(key => (
-            <ExtraRow
-              key={key}
-              label={extraLabel(key)}
-              value={extra[key]}
-              editing={editingExtra === key}
-              readOnly={isRepeat ? repeatDisabled : store.readOnly}
-              maxLength={extraLimit(key)}
-              setEditing={on => setEditingExtra(on ? key : null)}
-              save={(text, base, flush) => (isRepeat ? setRepeatExtra(key, text, flush) : setExtra(key, text, base, flush))}
-              getBase={() => (isRepeat ? (openedRef.current?.baseSeq ?? series!.seq) : (store.getTask(taskId)?.seq ?? taskRow!.seq))}
-              detailRow={key}
-              detailLabel={extraLabel(key)}
-              onFlushStore={() => flushStoreNow(store)}
-              onComposingChange={isRepeat ? (c => { extraComposingRef.current = c; }) : undefined}
-            />
-          ))}
-        </div>
+        <div className={v4.dsec} data-v4-dsec="extra">{shownExtra.map(extraRow)}</div>
       )}
-      {addChips.length > 0 && (
+      {chips.length > 0 && (
         <div className={v4.addf} data-v4-addf="">
-          {addChips.map(chip => <button type="button" key={chip.key} data-v4-add={chip.key} onClick={chip.run}>+ {chip.label}</button>)}
+          {chips.map(chip => (chip.key === 'photo' ? (
+            <button type="button" key={chip.key} data-v4-add={chip.key} onClick={() => runChip(chip.key)}>
+              <span className={dd.photo}><DIcon name="photo" className={dd.ic} />{chip.label}</span>
+            </button>
+          ) : <button type="button" key={chip.key} data-v4-add={chip.key} onClick={() => runChip(chip.key)}>+ {chip.label}</button>))}
         </div>
       )}
 
       {error && <p role="alert" className={v4.derr}>{error}</p>}
 
-      {/* 6. Repeat only: 반복 그만두기 · 반복 지우기 (a normal task deletes from the top ⋯) */}
-      {isRepeat && (
-        <>
+      {/* 8. 선 아래: 복사 · 지우기 (반복: 반복 그만두기 · 반복 지우기). No ⋯ at the top right. */}
+      {isRepeat ? (
+        <div className={dd.end} data-v4-detail-end="">
           {!pastRule && !confirmDanger && (
             <div className={v4.dangerRow} data-v4-detail-row="delete" data-v4-detail-label="지우기">
               <button type="button" className={v4.btnDanger} disabled={store.readOnly || busy} onClick={() => setConfirmDanger('stop')}>반복 그만두기</button>
@@ -1527,33 +1785,40 @@ export function TaskDetail(props: TaskDetailProps) {
               </div>
             </div>
           )}
-        </>
+        </div>
+      ) : (
+        <div className={dd.end} data-v4-detail-end="">
+          {root && (
+            <button type="button" className={dd.endBtn} data-v4-detail-copy="" disabled={store.readOnly}
+              onClick={() => actions?.transfer(taskId, 'copy')}>복사</button>
+          )}
+          {/* 하위 (mockup 5절): 다른 할 일 아래로 (the menu's pick sheet, over a closed 자세히) · 따로 떼어 내기 · 지우기. */}
+          {isSub && (
+            <>
+              <button type="button" className={dd.endBtn} data-v4-detail-under="" disabled={store.readOnly || !actions?.moveUnder}
+                onClick={() => { actions?.closeDetail(); actions?.moveUnder(taskId); }}>다른 할 일 아래로</button>
+              <button type="button" className={dd.endBtn} data-v4-detail-detach="" disabled={store.readOnly} onClick={() => void detachSub()}>따로 떼어 내기</button>
+            </>
+          )}
+          <button type="button" className={dd.endBtn + ' ' + dd.endRed} data-v4-detail-delete="" disabled={store.readOnly}
+            onClick={() => { if (window.confirm('이 할 일을 지울까요?')) actions?.remove(taskId); }}>지우기</button>
+        </div>
       )}
     </>
   );
 
+  const repeatSave = isRepeat && !pastRule;
   return (
-    <section className={cls} aria-label={isRepeat ? '반복 자세히' : '자세히'} data-v4-detail-page="" data-v4-repeat-detail={isRepeat ? '' : undefined}>
-      <header className={v4.dhead}>
-        {back}
-        {isRepeat ? (
-          !pastRule && (
+    <section className={cls} aria-label={isRepeat ? '반복 자세히' : '자세히'} data-v4-detail-page="" data-v4-repeat-detail={isRepeat ? '' : undefined}
+      data-v4-detail-kind={detailKind}>
+      {(back || repeatSave) && (
+        <header className={v4.dhead}>
+          {back}
+          {repeatSave && (
             <button type="button" className={s.detailSaveBtn} data-v4-repeat-save="" disabled={repeatDisabled} onClick={() => void saveRepeat()}>저장</button>
-          )
-        ) : (
-          <>
-            {/* 자세히 정리: 옮기기 is the 날짜·시간 / 폴더 rows; 지우기 lives only here. */}
-            <button type="button" className={v4.dmenu} aria-label="복사·지우기" aria-expanded={menu} onClick={() => setMenu(!menu)}>⋯</button>
-            {menu && (
-              <div className={v4.dpop} role="menu">
-                <button type="button" role="menuitem" onClick={() => { setMenu(false); actions?.transfer(taskId, 'copy'); }}>복사</button>
-                <button type="button" role="menuitem" className={v4.dred}
-                  onClick={() => { setMenu(false); if (window.confirm('이 할 일을 지울까요?')) actions?.remove(taskId); }}>지우기</button>
-              </div>
-            )}
-          </>
-        )}
-      </header>
+          )}
+        </header>
+      )}
 
       {isRepeat
         ? <form className={v4.dbody}

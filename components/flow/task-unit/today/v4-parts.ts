@@ -35,5 +35,7 @@ export { FolderHeadMenu, FolderMoveSheet, SideDayList, TopMenu } from './D4Parts
 // today v5 (묶음 4): far-date picking (해·달 바로 고르기, 빠른 칩) and memo links open in a new tab.
 export { DateQuickChips, YearMonthGrid } from './DatePick';
 export { MemoLinks } from '../line/MemoLinks';
+// 자세히·옮기기 v1 5절: a subtask with its own date on that day's list ('위 제목 › 하위 제목').
+export { SubDayRows } from './SubDayRows';
 // A press on a goal row's stand-in before RecordSlots finishes loading is buffered and replayed on mount.
 import './record/press-wait';

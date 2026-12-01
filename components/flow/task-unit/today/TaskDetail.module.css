@@ -1,0 +1,37 @@
+/* 자세히 한 뼈대 (묶음 5, 12/1 밤, style-mockup/detail-move-v1.html): group heads, grey row icons, badges, the '+' chips'
+   photo icon, the memo place choice and the end group. Tokens come from TuTodayV4.module.css .root (parts rules v1.3). */
+.top { padding: 4px 6px 0; }
+.crumb { padding: 4px 12px 0 52px; font-size: 13px; line-height: 20px; color: var(--v4-ink2); overflow-wrap: anywhere; }
+.badges { display: flex; flex-wrap: wrap; gap: 6px; padding: 2px 12px 4px 52px; }
+.badge { display: inline-flex; align-items: center; height: 24px; padding: 0 8px; border-radius: 8px; background: var(--v4-field);
+  color: var(--v4-ink2); font-size: 12px; font-weight: 600; white-space: nowrap; }
+.badgeFlow { background: var(--v4-flow-bg); color: var(--v4-flow-ink); }
+.ghead { display: flex; align-items: baseline; gap: 8px; margin: 16px 14px -4px; font-size: 12px; line-height: 18px; font-weight: 600; color: var(--v4-ink2); }
+.ghead small { font-size: 12px; font-weight: 400; color: var(--v4-ink3); }
+.gnote { margin-inline-start: auto; font-weight: 400; color: var(--v4-ink3); }
+.lab.lab { display: inline-flex; align-items: center; gap: 6px; width: 104px; }
+.ic { flex: none; width: 16px; height: 16px; color: var(--v4-ink3); }
+.cap { display: block; font-size: 13px; line-height: 18px; color: var(--v4-ink2); }
+.past { color: var(--v4-ink3); }
+.act.act { flex: none; min-height: 36px; padding: 0 8px; border-radius: 8px; background: none; color: var(--v4-accd); font-size: 13px; font-weight: 600; white-space: nowrap; }
+.act.act:disabled { opacity: .45; cursor: default; }
+.valBtn.valBtn { flex: 1; min-width: 0; min-height: 44px; padding: 0; background: none; color: var(--v4-ink); font: inherit; font-size: 16px; text-align: start; }
+.photo { display: inline-flex; align-items: center; gap: 4px; }
+.photo .ic { color: var(--v4-accd); }
+.memoAsk { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 0 8px 8px; padding: 8px 10px; border-radius: 8px; background: var(--v4-bg); font-size: 13px; color: var(--v4-ink2); }
+.memoAsk.memoAsk > button { min-height: 36px; padding: 0 12px; border-radius: 999px; background: var(--v4-field); color: var(--v4-ink); font-size: 13px; font-weight: 600; }
+.addMemo.addMemo { min-height: 36px; margin: 0 8px 8px; padding: 0 8px; background: none; color: var(--v4-accd); font-size: 13px; font-weight: 600; }
+.end { margin: 16px 6px 0; padding-top: 4px; border-top: 1px solid var(--v4-line); display: flex; flex-direction: column; }
+.endBtn.endBtn { display: flex; align-items: center; min-height: 48px; padding: 0 12px; background: none; color: var(--v4-ink); font-size: 16px; text-align: start; }
+.endRed.endRed { color: var(--v4-red); }
+/* Own-dated subtasks on a day list: '위 제목 › 하위 제목' (subtask-date.ts). */
+.subDay { display: flex; flex-direction: column; }
+.subRow { display: flex; align-items: center; gap: 4px; min-height: 44px; padding: 0 8px 0 4px; }
+.subCheck.subCheck { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 40px; min-height: 40px; padding: 0; background: none; }
+.subCheck > span { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 50%;
+  border: 2px solid var(--v4-cbb); color: transparent; font-size: 12px; font-weight: 700; line-height: 1; }
+.subCheck[aria-pressed="true"] > span { border-color: var(--v4-flow); background: var(--v4-flow); color: var(--v4-onacc); }
+.subMain.subMain { flex: 1; min-width: 0; min-height: 40px; padding: 0; background: none; color: var(--v4-ink); font-size: 16px; text-align: start; }
+.subParent { color: var(--v4-ink2); }
+.subMeta { display: block; font-size: 12px; line-height: 16px; color: var(--v4-ink3); }
+.subDone { text-decoration: line-through; color: var(--v4-ink3); }
