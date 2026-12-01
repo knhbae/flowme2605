@@ -20,9 +20,9 @@
 }
 .chip[data-record-chip="prog"] { background: var(--v4-flow-bg, #e8edfd); color: var(--v4-flow-ink, #2146c2); }
 .chip[data-record-chip="partdone"] { background: color-mix(in srgb, #8a5a2b 14%, transparent); color: #7a4e24; }
-.chip[data-record-chip="reach"], .chip[data-record-chip="over"] { background: var(--v4-accbg, #e1f2ee); color: var(--v4-ink2, #58625f); }
-.plus { padding: 2px 8px; border-radius: 999px; background: var(--v4-acc, #0f766e); color: var(--v4-onacc, #fff); font-size: 12px; }
-.suggest { background: none; border: 1.5px dashed var(--v4-acc, #0f766e); color: var(--v4-accd, #0a5a53); font-weight: 600; }
+.chip[data-record-chip="reach"], .chip[data-record-chip="over"] { background: var(--v4-accbg, #efeff2); color: var(--v4-ink2, #58625f); }
+.plus { padding: 2px 8px; border-radius: 999px; background: var(--v4-acc, #17171c); color: var(--v4-onacc, #fff); font-size: 12px; }
+.suggest { background: none; border: 1.5px dashed var(--v4-acc, #17171c); color: var(--v4-accd, #24242c); font-weight: 600; }
 /* The sheet follows the browser font size (rem; Codex int-g P3: it stayed 17·22px at 150%). */
 .sheet { display: grid; gap: 12px; padding: 0 16px 16px; font-size: 1rem; background: var(--v4-sheet, #fff); color: var(--v4-ink, #141417); }
 .sheet header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
@@ -34,8 +34,8 @@
 .stepper input { min-width: 0; min-height: 48px; border: 1px solid var(--v4-line, #eceeed); border-radius: 8px; font: inherit; font-size: 1.375rem;
   font-weight: 700; text-align: center; background: var(--v4-bg, #fff); color: inherit; }
 .quick { display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); gap: 8px; }
-.acc { background: var(--v4-accbg, #e1f2ee) !important; color: var(--v4-accd, #0a5a53) !important; }
-.pri { background: var(--v4-acc, #0f766e) !important; color: var(--v4-onacc, #fff) !important; }
+.acc { background: var(--v4-accbg, #efeff2) !important; color: var(--v4-accd, #24242c) !important; }
+.pri { background: var(--v4-acc, #17171c) !important; color: var(--v4-onacc, #fff) !important; }
 .hist p { margin: 2px 0; font-size: .8125rem; color: var(--v4-ink2, #58625f); }
 .sheet footer, .ask { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 /* At large text a label wraps between its words ("여기까지 / 끝내기"), never inside one (Codex int-g r2 P3). */
@@ -80,5 +80,5 @@
 .notefield input { min-width: 0; min-height: 44px; padding: 0 12px; border: 1.5px solid var(--v4-line, #eceeed); border-radius: 8px;
   background: var(--v4-field, #f1f4f3); color: var(--v4-ink, #131716); font: inherit; font-size: .9375rem; }
 .notefield input::placeholder { color: var(--v4-ink3, #97a19e); }
-.notefield input:focus { outline: none; border-color: var(--v4-acc, #0f766e); background: var(--v4-bg, #fff); }
+.notefield input:focus { outline: none; border-color: var(--v4-acc, #17171c); background: var(--v4-bg, #fff); }
 .noteHint { justify-self: end; font-size: .75rem; color: var(--v4-ink3, #97a19e); font-variant-numeric: tabular-nums; }

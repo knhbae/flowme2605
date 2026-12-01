@@ -18,9 +18,9 @@
 .value { font-size: 12px; font-weight: 600; color: var(--v4-ink2, #58625f); }
 .cell[aria-pressed="true"] { background: var(--v4-accbg, #efeff2); color: var(--v4-ink, #141417); box-shadow: inset 0 0 0 1.5px var(--v4-sel-line, #17171c); font-weight: 600; }
 .cell[aria-pressed="true"] .value { color: inherit; }
-.cell[aria-expanded="true"] { background: var(--v4-accbg, #e1f2ee); color: var(--v4-accd, #0a5a53); }
+.cell[aria-expanded="true"] { background: var(--v4-accbg, #efeff2); color: var(--v4-accd, #24242c); }
 .back { background: none; color: var(--v4-ink2, #58625f); font-weight: 600; }
-.done { background: none; color: var(--v4-accd, #0a5a53); font-size: 16px; font-weight: 700; }
+.done { background: none; color: var(--v4-accd, #24242c); font-size: 16px; font-weight: 700; }
 .sheet { max-height: min(40dvh, 320px); overflow: auto; margin-block-end: 6px; padding-block-end: 4px; border-block-end: 1px solid var(--v4-line, #eceeed); }
 /* Large text (the board is narrower than 19em): the small values hide; a chosen value shows at the line's end. */
 @container (max-width: 19em) { .value { display: none; } .cell { min-height: 44px; } }
@@ -38,7 +38,7 @@
 .inline .value { font-size: 12px; }
 .inline .value::before { content: '· '; }
 .inline .done { font-size: 13px; }
-.inline .cell:focus-visible { outline: 2px solid var(--v4-acc, #0f766e); outline-offset: 1px; }
+.inline .cell:focus-visible { outline: 2px solid var(--v4-acc, #17171c); outline-offset: 1px; }
 .inline .sheet { max-height: none; }
 .key { font: inherit; font-size: 12px; font-weight: 600; line-height: 1.4; padding: 0 4px; border-radius: 8px;
   border: 1px solid var(--v4-line, #e5e7eb); color: var(--v4-ink2, #58625f); background: var(--v4-bg, #fff); white-space: nowrap; }

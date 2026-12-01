@@ -1,10 +1,10 @@
 /* 원하는 줄에 쓰기 v3.3: the line and the buttons a tap between lines brings; the first-time guide. Today-v4 tokens. */
 .layer { position: fixed; inset: 0; z-index: 40; pointer-events: none; }
-.line { position: fixed; height: 0; border-top: 2px solid var(--v4-acc, #0f766e); }
+.line { position: fixed; height: 0; border-top: 2px solid var(--v4-acc, #17171c); }
 .pop { position: fixed; display: flex; flex-direction: column; align-items: flex-start; gap: 4px; pointer-events: auto;
   filter: drop-shadow(0 4px 10px rgb(0 0 0 / 18%)); max-width: calc(100vw - 16px); outline: none; }
 .plus { display: inline-flex; align-items: center; gap: 4px; min-height: 40px; padding: 0 16px 0 8px; border: 0; border-radius: 999px;
-  background: var(--v4-acc, #0f766e); color: var(--v4-onacc, #fff); font: inherit; font-size: .9375rem; font-weight: 700; cursor: pointer; }
+  background: var(--v4-acc, #17171c); color: var(--v4-onacc, #fff); font: inherit; font-size: .9375rem; font-weight: 700; cursor: pointer; }
 .plus span { font-size: 1.15rem; line-height: 1; }
 .menu { display: flex; flex-direction: column; gap: 4px; width: max-content; max-width: 100%; padding: 8px; border: 1px solid var(--v4-line, #eceeed);
   border-radius: 12px; background: var(--v4-bg, #fff); box-sizing: border-box; }
@@ -14,7 +14,7 @@
 .choiceGrid[data-wa-choices="3"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .menu button { min-height: 40px; padding: 0 12px; border: 0; border-radius: 8px; background: var(--v4-field, #f1f4f3);
   color: var(--v4-ink, #131716); font: inherit; font-size: .9rem; font-weight: 600; text-align: center; cursor: pointer; word-break: keep-all; white-space: nowrap; }
-.menu .pri { background: var(--v4-acc, #0f766e); color: var(--v4-onacc, #fff); }
+.menu .pri { background: var(--v4-acc, #17171c); color: var(--v4-onacc, #fff); }
 .choiceGrid[data-wa-choices="3"] .pri { grid-column: 1 / -1; text-align: start; }
 .menu .sec { font-weight: 600; }
 /* 폴더 고르기 v1: the 칩 줄 (wrapping, mockup ②) and the 찾기 창 inside the popup. */
@@ -24,13 +24,13 @@
 .waFind { width: 312px; max-width: 100%; max-height: min(420px, 60dvh); display: flex; flex-direction: column; padding-top: 8px;
   border: 1px solid var(--v4-line, #eceeed); border-radius: 12px; background: var(--v4-bg, #fff); box-sizing: border-box; }
 .guide { display: flex; align-items: center; gap: 8px; margin: 4px 0 6px; padding: 4px 4px 4px 12px; border-radius: 12px;
-  background: var(--v4-accbg, #e1f2ee); color: var(--v4-accd, #0a5a53); font-size: .875rem; word-break: keep-all; }
+  background: var(--v4-accbg, #efeff2); color: var(--v4-accd, #24242c); font-size: .875rem; word-break: keep-all; }
 .guide span { flex: 1; }
 .guide button { flex: none; min-height: 44px; padding: 0 12px; border: 0; border-radius: 8px; background: none; color: inherit; font: inherit; font-weight: 700; }
 .start { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 48px; padding: 0 12px; border: 0; border-radius: 8px;
   background: none; color: var(--v4-ink3, #97a19e); font: inherit; font-size: 1rem; text-align: start; cursor: pointer; }
 .start span { width: 22px; height: 22px; display: grid; place-items: center; border: 2px dashed var(--v4-cbb, #c2c9c6); border-radius: 50%;
-  font-weight: 700; color: var(--v4-acc, #0f766e); }
+  font-weight: 700; color: var(--v4-acc, #17171c); }
 /* Gemini 21:2x + Phone QA repeat-row gaps: write-anywhere bands between/below repeat rows and at folder ends. */
 .on :global(section[data-tu-day] section[data-tu-folder]:not(:has([data-v4-repeat-band]))) { padding-bottom: 8px; }
 .on :global([data-v4-repeat-row]) { padding-bottom: 8px; }

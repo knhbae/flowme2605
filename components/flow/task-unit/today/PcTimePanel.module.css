@@ -91,8 +91,8 @@
   padding: 0 10px;
   border: 0;
   border-radius: 8px;
-  background: var(--v4-accbg, #e1f2ee);
-  color: var(--v4-accd, #0a5a53);
+  background: var(--v4-accbg, #efeff2);
+  color: var(--v4-accd, #24242c);
   font: inherit;
   font-size: 13px;
   font-weight: 700;
@@ -120,7 +120,7 @@
   background: var(--v4-press, #f3f6f5);
 }
 .handle b {
-  color: var(--v4-accd, #0a5a53);
+  color: var(--v4-accd, #24242c);
   font-weight: 700;
 }
 
@@ -164,7 +164,7 @@
 .nav .todayBtn {
   font-size: 13px;
   font-weight: 600;
-  color: var(--v4-accd, #0a5a53);
+  color: var(--v4-accd, #24242c);
 }
 
 .headGrid {
@@ -189,7 +189,7 @@
 }
 .whToday b {
   color: var(--v4-onacc, #fff);
-  background: var(--v4-acc, #0f766e);
+  background: var(--v4-acc, #17171c);
   border-radius: 50%;
   width: 26px;
   height: 26px;
@@ -216,8 +216,8 @@
   transition: background .1s;
 }
 .adCellOver {
-  background: var(--v4-accbg, #e1f2ee);
-  outline: 2px dashed var(--v4-acc, #0f766e);
+  background: var(--v4-accbg, #efeff2);
+  outline: 2px dashed var(--v4-acc, #17171c);
   outline-offset: -2px;
 }
 .adChip {
@@ -373,7 +373,7 @@
 }
 .blockGoal .blockMeta {
   font-weight: 600;
-  color: var(--v4-accd, #0a5a53);
+  color: var(--v4-accd, #24242c);
 }
 .blockRepeat {
   background: var(--tg-rep);
@@ -421,8 +421,8 @@
   padding: 0 10px;
   border: 0;
   border-radius: 8px;
-  background: var(--v4-accbg, #e1f2ee);
-  color: var(--v4-accd, #0a5a53);
+  background: var(--v4-accbg, #efeff2);
+  color: var(--v4-accd, #24242c);
   font: inherit;
   font-size: 13px;
   font-weight: 700;
@@ -449,12 +449,12 @@
   opacity: .35;
 }
 .blockResizing {
-  outline: 2px solid var(--v4-acc, #0f766e);
+  outline: 2px solid var(--v4-acc, #17171c);
   outline-offset: -1px;
   z-index: 4;
 }
 .blockSelected {
-  outline: 2px solid var(--v4-acc, #0f766e);
+  outline: 2px solid var(--v4-acc, #17171c);
   outline-offset: -1px;
   z-index: 3;
 }
@@ -504,7 +504,7 @@
   transform: translateY(-1px) rotate(-45deg);
 }
 .blockCheck:hover > i {
-  border-color: var(--v4-acc, #0f766e);
+  border-color: var(--v4-acc, #17171c);
   opacity: 1;
 }
 .blockCheck:disabled {
@@ -531,8 +531,8 @@
   cursor: pointer;
 }
 .blockActs > button[data-v4-block-act="done"] {
-  background: var(--v4-accbg, #e1f2ee);
-  color: var(--v4-accd, #0a5a53);
+  background: var(--v4-accbg, #efeff2);
+  color: var(--v4-accd, #24242c);
   font-weight: 700;
 }
 .blockActs > button:disabled {
@@ -573,8 +573,8 @@
   right: 2px;
   border-radius: 8px;
   background: var(--v4-bg, #fff);
-  border: 2px dashed var(--v4-acc, #0f766e);
-  color: var(--v4-accd, #0a5a53);
+  border: 2px dashed var(--v4-acc, #17171c);
+  color: var(--v4-accd, #24242c);
   padding: 2px 6px;
   font-size: 13px;
   font-weight: 700;
@@ -653,7 +653,7 @@
   padding: 6px 10px;
   border-radius: 8px;
   background: var(--v4-field, #f1f4f3);
-  color: var(--v4-accd, #0a5a53);
+  color: var(--v4-accd, #24242c);
   font-size: 13px;
   font-weight: 700;
 }
@@ -672,9 +672,9 @@
   flex: 1;
   min-height: 40px;
   border-radius: 8px;
-  border: 1.5px solid var(--v4-acc, #0f766e);
+  border: 1.5px solid var(--v4-acc, #17171c);
   background: var(--v4-bg, #fff);
-  color: var(--v4-accd, #0a5a53);
+  color: var(--v4-accd, #24242c);
   font: inherit;
   font-size: 13px;
   font-weight: 700;
@@ -702,9 +702,9 @@
   font-weight: 600;
 }
 .chips > button.chipCustom[aria-expanded="true"] {
-  border-color: var(--v4-acc, #0f766e);
-  background: var(--v4-accbg, #e1f2ee);
-  color: var(--v4-accd, #0a5a53);
+  border-color: var(--v4-acc, #17171c);
+  background: var(--v4-accbg, #efeff2);
+  color: var(--v4-accd, #24242c);
 }
 .customBox {
   margin-top: 8px;
@@ -765,7 +765,7 @@
   padding: 0 10px;
   border: 0;
   border-radius: 8px;
-  background: var(--v4-acc, #0f766e);
+  background: var(--v4-acc, #17171c);
   color: var(--v4-onacc, #fff);
   font: inherit;
   font-size: 13px;
@@ -795,7 +795,7 @@
   pointer-events: none;
   padding: 6px 10px;
   border-radius: 8px;
-  background: var(--v4-acc, #0f766e);
+  background: var(--v4-acc, #17171c);
   color: var(--v4-onacc, #fff);
   font-size: 13px;
   font-weight: 700;
