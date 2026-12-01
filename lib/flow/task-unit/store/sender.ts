@@ -176,7 +176,7 @@ export class Sender {
       const rows:TuRows=pages?{
         tasks:pages.flatMap(p=>p.tasks),folders:pages.flatMap(p=>p.folders),dayRecords:pages.flatMap(p=>p.dayRecords),
         repeats:pages.flatMap(p=>p.repeats??[]),occurrences:pages.flatMap(p=>p.occurrences??[]),
-        recordNotes:pages.flatMap(p=>p.recordNotes??[]),dayMemos:pages.flatMap(p=>p.dayMemos??[]),preferences:pages.flatMap(p=>p.preferences??[]),
+        recordNotes:pages.flatMap(p=>p.recordNotes??[]),timeBlocks:pages.flatMap(p=>p.timeBlocks??[]),dayMemos:pages.flatMap(p=>p.dayMemos??[]),preferences:pages.flatMap(p=>p.preferences??[]),
       }:v.rows;
       let retry=false;
       await this.p.write(ack?'ack':'pull',s=>{

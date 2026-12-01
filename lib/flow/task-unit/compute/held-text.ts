@@ -1,6 +1,7 @@
 import type { TuOp } from '../model/ops';
 import { legacyRecordNote, readRecordValues, recordKeys, recordLabel, recordValueText } from '../model/record-extra';
 import { extraKeys, extraLabel, readExtraTexts } from '../model/task-extra';
+import { linkExportLine, readLinks } from '../model/task-links';
 
 function extraLines(own: unknown): string[] {
   const texts = readExtraTexts(own);
@@ -8,6 +9,7 @@ function extraLines(own: unknown): string[] {
   for (const key of extraKeys()) {
     if (texts[key]) lines.push(`${extraLabel(key)}: ${texts[key]}`);
   }
+  for (const link of readLinks(own)) lines.push(linkExportLine(link));
   return lines;
 }
 

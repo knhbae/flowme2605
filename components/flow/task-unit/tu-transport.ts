@@ -1,5 +1,5 @@
 import { isAuthError, isAuthRetryableFetchError, type SupabaseClient } from '@supabase/supabase-js';
-import { isTuOpenResult, type TuRequest } from '../../../lib/flow/task-unit/model/wire';
+import { isTuOpenResult, TU_READ_HEADER, TU_READ_LEVEL, type TuRequest } from '../../../lib/flow/task-unit/model/wire';
 
 import {CannotReachServer} from '../../../lib/flow/task-unit/store/deadline';
 export {CannotReachServer,withDeadline} from '../../../lib/flow/task-unit/store/deadline';
@@ -32,7 +32,7 @@ export function createTuEndpointTransport<T>(path:'/api/alpha/tasks'|'/api/alpha
     try {
       response = await fetcher(path, {
         method:'POST', cache:'no-store', credentials:'same-origin', redirect:'manual', signal,
-        headers:{'Content-Type':'application/json',Authorization:'Bearer ' + token}, body,
+        headers:{'Content-Type':'application/json',Authorization:'Bearer ' + token,[TU_READ_HEADER]:String(TU_READ_LEVEL)}, body,
       });
     } catch (error) {
       checkOwner();

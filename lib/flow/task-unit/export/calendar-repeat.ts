@@ -53,7 +53,8 @@ function stableIntervalStart(r:Schedule,first:string,limit:string) {
 function gcd(a:number,b:number):number{return b?gcd(b,a%b):a;}
 
 export function calendarSeries(base:CalendarEvent,schedule:Schedule,range:Range|null,records:readonly TuOccurrence[],
-  suppressed:ReadonlySet<string>=new Set(),alarmAt?:(time:string|null)=>string|undefined):CalendarEvent[] {
+  suppressed:ReadonlySet<string>=new Set(),alarmAt?:(time:string|null)=>string|undefined,
+  describe:(row:TuOccurrence)=>string|undefined=row=>row.memo??undefined):CalendarEvent[] {
   if(schedule.deleted_at)return [];
   let to=range?.to??maxDate;
   if(schedule.ends.kind==='until' && schedule.ends.date<to)to=schedule.ends.date;
@@ -94,8 +95,9 @@ export function calendarSeries(base:CalendarEvent,schedule:Schedule,range:Range|
     }
     if(!generated && row.day!==anchor)extras.add(row.day);
     const title=(row.status==='done'?'[x] ':'')+row.title_snapshot;
-    if(row.time===base.time && title===base.title && (row.memo??'')===(base.description??''))continue;
-    const exception:CalendarEvent={...base,seq:Math.max(row.seq,base.seq),updated:row.updated_at,title,description:row.memo??undefined,
+    const description=describe(row);
+    if(row.time===base.time && title===base.title && (description??'')===(base.description??''))continue;
+    const exception:CalendarEvent={...base,seq:Math.max(row.seq,base.seq),updated:row.updated_at,title,description,
       day:row.day,time:row.time,localSeries:true,original:{day:row.day,time:base.time},alarm:alarmAt?alarmAt(row.time):row.time?base.alarm:undefined};
     if(unit==='week')exception.lastDay=row.day>'9999-12-25'?maxDate:addDays(row.day,6);
     if(unit==='month')exception.lastDay=endOfMonth(row.day);
