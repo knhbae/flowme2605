@@ -2,18 +2,21 @@ import { periodEnd } from '../compute/dates';
 import { buildTaskBlocks, type TuTaskLine } from '../compute/today-window';
 import { groupTitle } from '../compute/workspace';
 import { compareOrder } from '../model/sort-key';
-import type { TuRepeat, TuTask, TuUnit } from '../model/types';
+import type { TuOccurrence, TuRepeat, TuTask, TuUnit } from '../model/types';
 import { nextOccurrence, ruleLabel } from '../repeat/engine';
 import { repeatHistory } from '../repeat/projection';
 import { isMigratedRepeatSource } from '../repeat/source';
 import type { TuExportSource } from './types';
 import { progressNoteLine, progressNotesForText } from './progress-notes';
+import { hasLinksKey, linkExportLine, readLinks } from '../model/task-links';
+import { isItemMemo, readItemMemos } from '../model/item-memo';
+import { blockExportLine, type TuTimeBlock } from '../model/time-blocks';
 
 function writeMemo(lines:string[], prefix:string, value:string|null) {
   if (value !== null && value !== '') for (const part of value.split(/\r\n|\r|\n/)) lines.push(prefix+'- 메모: '+part);
 }
 
-function taskLines(task:TuTask, depth:number) {
+function taskLines(task:TuTask, depth:number, blocks:readonly TuTimeBlock[] = []) {
   const pad = '  '.repeat(depth), attr = pad+'  ';
   const mark = task.status==='done' ? 'x' : task.status==='skipped' ? '안 함' : task.percent ? task.percent+'%' : ' ';
   const lines = [pad+'- ['+mark+'] '+task.title];
@@ -21,9 +24,12 @@ function taskLines(task:TuTask, depth:number) {
     lines.push(attr+'- 날짜: '+(task.do_unit==='day'?task.do_date:groupTitle(task.do_unit,task.do_date)));
   }
   if (task.do_time) lines.push(attr+'- 시간: '+task.do_time.slice(0,5));
+  const split = blockExportLine(blocks);
+  if (split) lines.push(attr+'- '+split);
   if (task.due_date) lines.push(attr+'- 마감: '+task.due_date);
   if (task.wait_since) lines.push(attr+'- 기다림: '+task.wait_since);
   writeMemo(lines,attr,task.memo);
+  for (const link of readLinks(task.own_values)) lines.push(attr+'- '+linkExportLine(link));
   return lines;
 }
 
@@ -33,7 +39,7 @@ function heading(unit:TuUnit,date:string|null) {
   return '['+(unit==='day'?date:groupTitle(unit,date))+']';
 }
 
-function writeRepeat(repeat:TuRepeat, folderNames:Map<string,string>) {
+function writeRepeat(repeat:TuRepeat, folderNames:Map<string,string>, occurrences:readonly TuOccurrence[]=[]) {
   const lines=['- [ ] '+repeat.title+' @'+ruleLabel(repeat.rule)];
   if (repeat.folder_id && folderNames.has(repeat.folder_id)) lines.push('  - 폴더: /'+folderNames.get(repeat.folder_id));
   if (repeat.time) lines.push('  - 시간: '+repeat.time.slice(0,5));
@@ -42,7 +48,24 @@ function writeRepeat(repeat:TuRepeat, folderNames:Map<string,string>) {
   if (repeat.ends.kind==='count') lines.push('  - 종료: '+repeat.ends.count+'회');
   if (repeat.stopped_on) lines.push('  - 멈춘 날: '+repeat.stopped_on);
   writeMemo(lines,'  ',repeat.memo);
-  for (const check of repeat.checklist) lines.push('  - [ ] '+check.title);
+  for (const link of readLinks(repeat.own_values)) lines.push('  - '+linkExportLine(link));
+  // A day with links of its own (이번만): "- 2026-12-05 링크: …", or "- 2026-12-05 링크: 없음" for an empty override.
+  for (const occ of occurrences) {
+    if (occ.deleted_at || occ.repeat_id!==repeat.id || !hasLinksKey(occ.ext?.own_values)) continue;
+    const own=readLinks(occ.ext.own_values);
+    if (!own.length) lines.push('  - '+occ.day+' 링크: 없음');
+    for (const link of own) lines.push('  - '+occ.day+' '+linkExportLine(link));
+  }
+  for (const check of repeat.checklist) {
+    lines.push('  - [ ] '+check.title);
+    // 하위 항목 메모: "메모: …" for every round, "- 2026-12-05 메모: …" for a day's own (one line each, breaks as " / ").
+    if (isItemMemo(check.memo)) lines.push('    - 메모: '+check.memo.replace(/\r?\n/g,' / '));
+    for (const occ of occurrences) {
+      if (occ.deleted_at || occ.repeat_id!==repeat.id) continue;
+      const once=readItemMemos(occ.ext?.own_values)[check.id];
+      if (once) lines.push('    - '+occ.day+' 메모: '+once.replace(/\r?\n/g,' / '));
+    }
+  }
   return lines;
 }
 
@@ -52,6 +75,8 @@ export function buildTaskText({rows,today,scope}:TuExportSource):{text:string;ta
   const folderMatches=(id:string|null)=>scope.kind!=='folder'||scope.folderId===id;
   const dateMatches=(start:string|null,end=start)=>scope.kind!=='range'||!!start&&!!end&&start<=scope.to&&end>=scope.from;
   const folders=new Map(rows.folders.filter(f=>!f.deleted_at).map(f=>[f.id,f.title]));
+  const blocksOf=new Map<string,TuTimeBlock[]>();
+  for (const b of rows.timeBlocks??[]) if (!b.deleted_at && b.target_type==='task') blocksOf.set(b.target_id,[...(blocksOf.get(b.target_id)??[]),b]);
   const blocks=buildTaskBlocks(rows.tasks.filter(t=>!isMigratedRepeatSource(t)),rows.folders);
   const ordered=Array.from(blocks.values()).sort((a,b)=>(a.date??'9999-99-99').localeCompare(b.date??'9999-99-99','en')||
     String(a.unit).localeCompare(String(b.unit),'en'));
@@ -65,7 +90,7 @@ export function buildTaskText({rows,today,scope}:TuExportSource):{text:string;ta
         if (depth===0) include=dateMatches(block.date,periodEnd(unit,block.date)) || (!block.date && dateMatches(task.due_date));
         if (!include) continue;
         if (folderId && !wroteFolder) { lines.push('- /'+folders.get(folderId)); wroteFolder=true; }
-        lines.push(...taskLines(task,depth+(folderId?1:0))); taskCount++;
+        lines.push(...taskLines(task,depth+(folderId?1:0),blocksOf.get(task.id))); taskCount++;
       }
     }
     group(block.unfiled,null);
@@ -90,7 +115,8 @@ export function buildTaskText({rows,today,scope}:TuExportSource):{text:string;ta
     return !!day && day<=scope.to;
   }).sort((a,b)=>a.start_date.localeCompare(b.start_date)||a.id.localeCompare(b.id));
   if (rules.length) out.push('','[반복]');
-  for (const repeat of rules) { out.push(...writeRepeat(repeat,folders)); taskCount++; }
+  const occurrences=[...(rows.occurrences??[])].sort((a,b)=>a.day.localeCompare(b.day));
+  for (const repeat of rules) { out.push(...writeRepeat(repeat,folders,occurrences)); taskCount++; }
   const notes=progressNotesForText(rows,scope);
   if (notes.length) {
     out.push('','[진행 메모]');

@@ -60,4 +60,6 @@ export type * from './stage3';
 export type TuRows = { tasks: TuTask[]; folders: TuFolder[]; dayRecords: TuDayRecord[];
   repeats?:import('./stage3').TuRepeat[];occurrences?:import('./stage3').TuOccurrence[];
   recordNotes?:import('./stage3').RecordNote[];
+  /** 시간 조각 (tu_time_blocks_v1, 20261202110000): sent only once an account has one. */
+  timeBlocks?:import('./time-blocks').TuTimeBlock[];
   dayMemos?:import('./stage3').TuDayMemo[];preferences?:import('./stage3').TuPreferenceRow[] };

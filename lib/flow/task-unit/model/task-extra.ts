@@ -4,6 +4,9 @@
 // 기록 종류 v3 (11/24): normal tasks also store `goal: {target, unit}` inside own_values (repeats use tu_repeats_v1.goal).
 import { isGoal, type TuGoal } from './goal';
 import type { TuOp } from './ops';
+import { isLinkList, type TuLink } from './task-links';
+import { isAfterId } from './task-after';
+import { isItemMemoMap, type TuItemMemos } from './item-memo';
 
 export type ExtraFieldSpec = {
   /** Korean UI label shown in TaskDetail (normal & repeat). */
@@ -42,7 +45,13 @@ export const REPEAT_EXTRAS_WRITE: boolean = true;
 export const TU_EXTRA_KEYS = ['place', 'cost', 'supplies', 'duration'] as const;
 export type TuExtraKey = typeof TU_EXTRA_KEYS[number];
 export type TuExtraTextValues = Record<string, string>;
-export type TuExtraValues = Partial<Record<TuExtraKey, string>> & { goal?: TuGoal };
+/** A task's own_values: texts, 링크, goal, and 이어진 일 (`after`, model/task-after.ts). */
+export type TuExtraValues = Partial<Record<TuExtraKey, string>> & { goal?: TuGoal; links?: TuLink[]; after?: string };
+/**
+ * own_values as rebuilt by a write: registered texts plus 링크 (model/task-links.ts), and the scope's own key when the row
+ * has one: a task's `after` (model/task-after.ts), an occurrence override's `item_memos` (model/item-memo.ts). Never a goal.
+ */
+export type TuOwnValues = { [key: string]: string | TuLink[] | TuItemMemos };
 export const TU_EXTRA_LIMIT = 500;
 export const TU_EXTRA_LABELS: Record<TuExtraKey, string> = {
   place: EXTRA_KEYS.place.label,
@@ -81,31 +90,56 @@ function validExtraFieldValue(v: unknown, spec: ExtraFieldSpec): boolean {
  * - Tasks: `allowGoal: true`, `allowNull: true` (`isExtraValues`).
  * - Repeats & occurrence overrides: `allowGoal: false` (`isRepeatOwnValues` / `isOccurrenceOwnValues`).
  */
-export function isValidOwnValues(x: unknown, options: { allowGoal: boolean; allowNull?: boolean }): boolean {
+export function isValidOwnValues(x: unknown, options: { allowGoal: boolean; allowNull?: boolean; allowAfter?: boolean; allowItemMemos?: boolean }): boolean {
   if (x === null) return Boolean(options.allowNull);
   if (typeof x !== 'object' || Array.isArray(x)) return false;
   const proto = Object.getPrototypeOf(x);
   if (proto !== Object.prototype && proto !== null) return false;
   return Object.entries(x as Record<string, unknown>).every(([k, v]) => {
     if (k === 'goal') return options.allowGoal && isGoal(v);
+    // 링크 (20261202100000): 0..5 {url, label?}, tasks, repeats and occurrence overrides alike.
+    if (k === 'links') return isLinkList(v);
+    // 이어진 일 (20261202100000): tasks only (SQL: with allow_goal).
+    if (k === 'after') return Boolean(options.allowAfter) && isAfterId(v);
+    // 하위 항목 메모 '이번만' (20261202100000): occurrence overrides only (SQL: without allow_goal, refused on repeats).
+    if (k === 'item_memos') return Boolean(options.allowItemMemos) && isItemMemoMap(v);
     if (!Object.hasOwn(EXTRA_KEYS, k)) return false;
     return validExtraFieldValue(v, EXTRA_KEYS[k]);
   });
 }
 
-/** The shape accepted for task own_values (task.set group 'extra'): null or object of EXTRA_KEYS (+ goal). */
+/** The shape accepted for task own_values (task.set group 'extra'): null or object of EXTRA_KEYS + links + after (+ goal). */
 export function isExtraValues(x: unknown): x is TuExtraValues | null {
-  return isValidOwnValues(x, { allowGoal: true, allowNull: true });
+  return isValidOwnValues(x, { allowGoal: true, allowNull: true, allowAfter: true });
 }
 
-/** The shape accepted for repeat own_values (repeat.put / repeat.split): non-null object of EXTRA_KEYS (no goal). */
-export function isRepeatOwnValues(x: unknown): x is TuExtraTextValues {
+/** The shape accepted for repeat own_values (repeat.put / repeat.split): non-null object of EXTRA_KEYS + links (no goal). */
+export function isRepeatOwnValues(x: unknown): x is TuOwnValues {
   return isValidOwnValues(x, { allowGoal: false, allowNull: false });
 }
 
-/** The shape accepted for occurrence own_values override (occ.put value.own_values): null or object of EXTRA_KEYS (no goal). */
-export function isOccurrenceOwnValues(x: unknown): x is TuExtraTextValues | null {
-  return isValidOwnValues(x, { allowGoal: false, allowNull: true });
+/** The shape accepted for occurrence own_values override (occ.put value.own_values): null or object of EXTRA_KEYS + links + item_memos (no goal). */
+export function isOccurrenceOwnValues(x: unknown): x is TuOwnValues | null {
+  return isValidOwnValues(x, { allowGoal: false, allowNull: true, allowItemMemos: true });
+}
+
+/**
+ * own_values keys this build can neither read nor write: not goal, links or a registered text. Both validators (here and
+ * SQL tu_own_values_valid_v1) accept only known keys, so such a key comes from a newer build; the read-level gate keeps
+ * this build off the server before a newer build may write one (wire TU_READ_LEVEL).
+ */
+const KNOWN_OWN_KEYS = new Set(['goal', 'links', 'after', 'item_memos']);
+export function unknownOwnKeys(own: unknown): string[] {
+  if (!own || typeof own !== 'object' || Array.isArray(own)) return [];
+  return Object.keys(own).filter(k => !KNOWN_OWN_KEYS.has(k) && !Object.hasOwn(EXTRA_KEYS, k));
+}
+/**
+ * The unknown keys a rebuilt own_values would lose. The store refuses such a write ('unknown-fields') instead of dropping
+ * what it cannot read; it cannot keep them either, since its own write check would refuse them (Codex r2 FIX 2).
+ */
+export function droppedOwnKeys(before: unknown, after: unknown): string[] {
+  const kept = after && typeof after === 'object' && !Array.isArray(after) ? after : {};
+  return unknownOwnKeys(before).filter(k => !Object.hasOwn(kept, k));
 }
 
 /** Reads only registered text extra fields (ignoring unknown/empty values and goal). */
@@ -119,13 +153,33 @@ export function readExtraTexts(own: unknown): TuExtraTextValues {
   return out;
 }
 
-/** What a task row holds today (own_values extras + optional goal; anything unknown is ignored when reading). */
+/**
+ * Everything a write must carry over besides the key it changes: registered texts, a valid `links` list (kept as is, an
+ * empty override list included), and a valid `after` / `item_memos`. Goal is not here (tasks add it back). Before 링크 every rebuilt own_values dropped keys it did
+ * not know, so a place edit on one device would have erased links written on another.
+ */
+export function readOwnValues(own: unknown): TuOwnValues {
+  const out: TuOwnValues = { ...readExtraTexts(own) };
+  if (own && typeof own === 'object' && !Array.isArray(own)) {
+    const links = (own as Record<string, unknown>).links;
+    if (isLinkList(links)) out.links = links.map(l => ({ ...l }));
+    // The scope's own key travels with the row (r4): a task's `after`, an occurrence override's `item_memos`. A row of the
+    // other scope never holds it (both validators refuse it), and a write that changes scope (task → repeat) leaves it out.
+    const after = (own as Record<string, unknown>).after;
+    if (isAfterId(after)) out.after = after;
+    const memos = (own as Record<string, unknown>).item_memos;
+    if (isItemMemoMap(memos)) out.item_memos = { ...memos };
+  }
+  return out;
+}
+
+/** What a task row holds today (own_values extras + links + optional goal; anything unknown is ignored when reading). */
 export function readExtra(own: unknown): TuExtraValues {
   if (!own || typeof own !== 'object' || Array.isArray(own)) return {};
-  const out: Record<string, string | TuGoal> = { ...readExtraTexts(own) };
+  const out = { ...readOwnValues(own) } as TuExtraValues;
   const goal = (own as Record<string, unknown>).goal;
   if (isGoal(goal)) out.goal = goal;
-  return out as TuExtraValues;
+  return out;
 }
 
 /**
@@ -162,9 +216,9 @@ export function nextExtraTexts(own: unknown, key: string, text: string): TuExtra
   return next;
 }
 
-/** The whole new value for one task change: trimmed, an empty text removes the key, nothing left is null. */
+/** The whole new value for one task change: trimmed, an empty text removes the key, nothing left is null. Links are kept. */
 export function nextExtra(own: unknown, key: string, text: string): TuExtraValues | null {
-  const next: Record<string, string | TuGoal> = { ...readExtraTexts(own) };
+  const next: Record<string, string | TuGoal | TuLink[] | TuItemMemos | undefined> = { ...readOwnValues(own) };
   const goal = readGoal(own);
   if (goal) next.goal = goal;
   if (!Object.hasOwn(EXTRA_KEYS, key)) return Object.keys(next).length ? (next as TuExtraValues) : null;
@@ -173,9 +227,9 @@ export function nextExtra(own: unknown, key: string, text: string): TuExtraValue
   return Object.keys(next).length ? (next as TuExtraValues) : null;
 }
 
-/** The whole new own_values with this goal (null removes it), the texts kept. Send as task.set group 'extra'. */
+/** The whole new own_values with this goal (null removes it), the texts and links kept. Send as task.set group 'extra'. */
 export function nextGoal(own: unknown, goal: TuGoal | null): TuExtraValues | null {
-  const next: Record<string, string | TuGoal> = { ...readExtraTexts(own) };
+  const next: Record<string, string | TuGoal | TuLink[] | TuItemMemos | undefined> = { ...readOwnValues(own) };
   if (goal) next.goal = { target: goal.target, unit: goal.unit };
   return Object.keys(next).length ? (next as TuExtraValues) : null;
 }

@@ -7,6 +7,7 @@ import { noteFields, isValidRecordValues, sameRecordValues } from './record-extr
 import { addAmount, goalPercent, meetsGoal, sameValue, timerCap } from './goal';
 import type { TuJsonObject,TuMark } from './types';
 import { recordVersion, rowVersion, withVersion, withoutVersion } from './version';
+import { isTimeBlockOp, timeBlockDecision, type TuTimeBlock } from './time-blocks';
 
 /**
  * A receipt entry (기록 종류 v3, Neon review of 17819716 P2-2): a round keeps only the before values of the fields its command
@@ -25,6 +26,8 @@ export type Stage3Context={
   getS3?:<K extends S3Kind>(kind:K,key:string)=>Stage3Tables[K]|undefined;
   getOccurrences?:(repeatId:string)=>Iterable<TuOccurrence>;
   getS3Effect?:(op:string)=>{effect:S3Effect;undone?:boolean}|undefined;
+  /** 시간 조각: every block (live or deleted) of one task, for the 4-a-day limit. */
+  getTimeBlocks?:(targetId:string)=>Iterable<TuTimeBlock>;
 };
 const uuid='[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const validId=(prefix:string,id:string)=>new RegExp('^'+prefix+'-'+uuid+'$').test(id);
@@ -101,6 +104,7 @@ function noteDecision(op: NoteOp, mark: TuMark, stamp: string, ctx: TuDecisionCo
 }
 export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisionContext):TuDecision{
   if (op.kind==='note.put' || op.kind==='note.delete' || op.kind==='note.undo') return noteDecision(op,mark,stamp,ctx);
+  if (isTimeBlockOp(op)) return timeBlockDecision(op,mark,stamp,ctx);
   const get=ctx.getS3,changes:S3Change[]=[];
   const write=<K extends S3Kind>(kind:K,key:string,row:Stage3Tables[K])=>changes.push({kind,key,row});
   const result=():TuDecision=>({result:'applied',s3:changes,s3Effect:{id:op.id,device:mark.d,entries:changes.map(c=>
@@ -233,7 +237,7 @@ export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisi
       at_ms:mark.t,device_id:mark.d,...update,deleted_at:null};
     const nextExt:TuJsonObject={...withoutVersion(row.ext),textMarks};
     if(hasOwnValues){
-      if(occOwnValues && Object.keys(occOwnValues).length>0)nextExt.own_values={...occOwnValues};
+      if(occOwnValues && Object.keys(occOwnValues).length>0)nextExt.own_values={...occOwnValues} as TuJsonObject;
       else delete nextExt.own_values;
     }
     row.ext=nextExt;

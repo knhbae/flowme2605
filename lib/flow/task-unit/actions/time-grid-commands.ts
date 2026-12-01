@@ -14,7 +14,7 @@ import { newOpId } from '../model/ids';
 import type { TuOp } from '../model/ops';
 import type { TuOccurrence, TuRepeat } from '../model/stage3';
 import type { TuStore } from '../model/store-port';
-import { nextExtra, readExtra, readExtraTexts, resolveRepeatExtras } from '../model/task-extra';
+import { nextExtra, readExtra, readOwnValues, resolveRepeatExtras } from '../model/task-extra';
 import type { TuDayRecord, TuTask } from '../model/types';
 import { buildOccurrenceCheckOp, buildOccurrenceEditOp } from '../repeat/edit-model';
 import { checkCommand, transferTasks } from './commands';
@@ -249,7 +249,8 @@ export function buildRepeatDurationResizeOp(
   if (startMin !== null && startMin + mins > DAY_MINUTES) return { ok: false, reason: 'bounds' };
   const label = formatDurationMinutes(mins);
   if ((resolveRepeatExtras(repeat, occurrence).duration ?? null) === label) return { ok: false, reason: 'noop' };
-  const own = { ...readExtraTexts(occurrence?.ext?.own_values), duration: label };
+  // The occurrence's own override keeps its other keys, 링크 included (readOwnValues).
+  const own = { ...readOwnValues(occurrence?.ext?.own_values), duration: label };
   const op = buildOccurrenceEditOp(repeat, day, { own_values: own }, occurrence, baseSeq ?? occurrence?.seq ?? 0);
   const title = (occurrence?.title_snapshot || repeat.title).trim() || '반복';
   return { ok: true, ops: [op], label, notice: `${title} 이번 회차만 ${label}${euroRo(label)} 정했어요` };

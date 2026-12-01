@@ -15,4 +15,6 @@ export const newBatchId = () => 'batch-' + uuid();
 export const newDeviceId = () => 'device-' + uuid();
 export const newConflictId = () => 'conflict-' + uuid();
 export const newRepeatId = () => 'repeat-' + uuid();
+/** 시간 조각 (model/time-blocks.ts): the id names the block, so a move or resize keeps it. */
+export const newTimeBlockId = () => 'block-' + uuid();
 export const newMemoId = () => 'memo-' + uuid();

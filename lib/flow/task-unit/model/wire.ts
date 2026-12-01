@@ -1,4 +1,6 @@
 import { isExtraValues, isOccurrenceOwnValues, isRepeatOwnValues } from './task-extra';
+import { isItemMemo } from './item-memo';
+import { BLOCK_ID, validBlockSpan } from './time-blocks';
 import { isRecordValues } from './record-extra';
 import { isAmount, isAmountDelta, isGoal } from './goal';
 import { isTuDate, weekday } from '../compute/dates';
@@ -8,6 +10,14 @@ import { TU_REASONS, type TuBatch, type TuOp, type TuOpResult } from './ops';
 import type { TuAccountMode, TuConflict, TuDayRecord, TuFolder, TuGroup, TuJsonObject, TuRows, TuTask } from './types';
 
 export type { TuBatch, TuCommand, TuOp, TuOpResult } from './ops';
+/**
+ * The read level of this build, sent as X-FlowMe-TU-Read on every TU request (Codex r2 FIX 1). 2 (12/1): reads
+ * own_values.links on tasks, repeats and occurrence overrides, and timeBlocks rows. Builds before it send nothing (0).
+ * Raise it with every new row family or own_values key; the server's FLOWME_TU_MIN_READ is raised to it (old apps then
+ * wait) before that data may be written (server/read-gate.ts).
+ */
+export const TU_READ_LEVEL = 2;
+export const TU_READ_HEADER = 'X-FlowMe-TU-Read';
 export type TuFailureReason = 'invalid' | 'origin-denied' | 'signing-config' | 'unauthenticated' | 'not-enabled' | 'epoch-mismatch' | 'unavailable';
 export type TuResult<T> = { ok: true; value: T } | { ok: false; reason: TuFailureReason };
 export type TuOpenValue = {
@@ -99,7 +109,8 @@ const folderTitle:Check=v=>title(100,1)(v) && typeof v==='string' && !!v.trim();
 const when: Check = x => validGroup('when', x);
 const nonempty=(shape:Shape):Check=>v=>fields(v,{},shape) && Object.keys(v).length>0;
 const unique=(a:unknown[])=>new Set(a).size===a.length;
-const checklist:Check=v=>Array.isArray(v) && v.length<=500 && v.every(i=>fields(i,{id,title:title(TU_TITLE_LIMIT,1)})) && unique(v.map(i=>i.id));
+// 하위 항목 메모 '모든 회차' (20261202100000): an item may carry memo (1..2000, several lines). Apps before read level 2 refuse it.
+const checklist:Check=v=>Array.isArray(v) && v.length<=500 && v.every(i=>fields(i,{id,title:title(TU_TITLE_LIMIT,1)},{memo:isItemMemo})) && unique(v.map(i=>i.id));
 const freqDay=int(1,7);
 const rule:Check=v=>{
   if(!object(v))return false;
@@ -187,6 +198,10 @@ export function isTuOp(x: unknown): x is TuOp {
         !(Object.hasOwn(x,'amount')&&Object.hasOwn(x,'add')) &&
         !(Object.hasOwn(x,'undoOf')&&['amount','add','started','end'].some(k=>Object.hasOwn(x,k)));
     case 'conflict.reopen':return fields(x,{...opHead,undoOf:token});
+    // 시간 조각 (20261202110000): start is minutes after midnight, the span fits the day; the id is checked by the decision.
+    case 'block.put':return fields(x,{...opHead,target:oneOf('task'),targetId:id,day:isTuDate,start:int(0,1439),minutes:int(5,1440)}) &&
+      validBlockSpan(x.start,x.minutes);
+    case 'block.delete':return fields(x,opHead);
     case 'conflict.resolve':
       return fields(x, {...opHead, choose: oneOf('kept','other','both')}, {otherDevice: dev,copyId:id}) && (!('copyId' in x) || x.choose==='both');
     default: return false;
@@ -249,7 +264,7 @@ export function isTuConflict(x: unknown): x is TuConflict {
 }
 const dynamicGroups:Check=x=>object(x)&&Object.values(x).every(m=>fields(m,{s:nat,t:millis,d:dev}));
 const entity={...deletable,id,groups:dynamicGroups,ext:jsonObject,origin:json,delete_batch:nullable(token)};
-const rowNames=['tasks','folders','dayRecords','repeats','occurrences','dayMemos','preferences','recordNotes'] as const;
+const rowNames=['tasks','folders','dayRecords','repeats','occurrences','dayMemos','preferences','recordNotes','timeBlocks'] as const;
 function knownRows(x:Dict):Dict{return Object.fromEntries(rowNames.filter(k=>Object.hasOwn(x,k)).map(k=>[k,x[k]]));}
 const occExt:Check=x=>recExt(x) && (!Object.hasOwn(x as Dict,'own_values') || isOccurrenceOwnValues((x as Dict).own_values));
 const rows:Check=x=>object(x) && fields(knownRows(x),{tasks:array(isTuTask),folders:array(isTuFolder),dayRecords:array(isTuDayRecord)},{
@@ -257,6 +272,8 @@ const rows:Check=x=>object(x) && fields(knownRows(x),{tasks:array(isTuTask),fold
   occurrences:array(r=>fields(r,{...deletable,...occurrenceFields,repeat_id:id,day:isTuDate,at_ms:millis,device_id:dev,ext:occExt},progressFields)),
   recordNotes:array(r=>fields(r,{...deletable,target_type:noteHead.target,target_id:id,day:isTuDate,version:nullable(token),
     fields:v=>object(v)&&isRecordValues(v),at_ms:millis,device_id:dev}) && (r.deleted_at!==null)===(Object.keys(r.fields as object).length===0)),
+  timeBlocks:array(r=>fields(r,{...deletable,id,target_type:oneOf('task','repeat'),target_id:id,day:isTuDate,start_min:int(0,1439),
+    minutes:int(5,1440),at_ms:millis,device_id:dev}) && validBlockSpan(r.start_min,r.minutes) && BLOCK_ID.test(String(r.id))),
   dayMemos:array(r=>fields(r,{...entity,...memoFields})),preferences:array(r=>fields(r,{id:oneOf('account'),settings:jsonObject,seq:nat,updated_at:stamp}))});
 export function isTuRows(value:unknown):value is TuRows{return rows(value);}
 const conflicts = array(x => isTuConflict(x) && x.resolved_at === null);

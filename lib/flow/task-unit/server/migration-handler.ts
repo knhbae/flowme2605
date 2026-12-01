@@ -8,6 +8,7 @@ import { readTuJson } from './validate-batch';
 import { runMigration, type MigrationRepository } from './migration-service';
 import { legacyCloseActive } from '../legacy-close/gate';
 import { oldScreenClosed } from '../alpha-routes';
+import { timeBlocksGateOn } from './read-gate';
 
 type Env=Record<string,string|undefined>;
 const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'};
@@ -30,6 +31,9 @@ export function createMigrationHandler(env:Env,fetcher:typeof fetch=fetch,fixtur
     if(!validMigrationRequest(body))return bad('invalid',400);
     // 11/23: with the old screen closed no account goes back to it, whatever its return window says. Moving forward stays.
     if(body.kind==='return'&&oldScreenClosed(env))return bad('return-closed',409);
+    // 시간 조각 (Codex r2 FIX 3): a return and the re-move after it hard-delete the tasks, and the FK takes their blocks.
+    // While block writes may be on, no account goes back, even if the old screen were opened again.
+    if(body.kind==='return'&&timeBlocksGateOn(env))return bad('return-closed',409);
     try {
       let repo:MigrationRepository,owner:string;
       if(memory){
