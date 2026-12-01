@@ -407,7 +407,8 @@ test('r2-2. 이번 주 안에 and 다음 주 안에 are keyboard write stops eve
       today: TODAY, start: TODAY, end: '2027-02-28', repeatEnd: '2026-12-23',
       blocks, render: renderBlock, repeats: [], occurrences: [],
       paused: new Set<string>(), memoDays: new Set<string>(),
-      remainingToday: 0, dayOptions: () => ({}), phone,
+      // today v5: on the phone an empty account's period rows open from one quiet line (Enter on it opens them).
+      remainingToday: 0, dayOptions: () => ({}), phone, initialFoldOpen: phone,
     }));
     assert.ok(html.includes('data-v4-nav-stop="period" data-v4-nav-id="period/week/2026-11-23" data-v4-nav-target="week/2026-11-23"'), `rendered 이번 주 안에 stop (phone=${phone})`);
     assert.ok(html.includes('입력해 이번 주 안에 쓰기'), `이번 주 안에 hint (phone=${phone})`);

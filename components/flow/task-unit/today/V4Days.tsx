@@ -290,8 +290,6 @@ export function V4Days({
   const [calSheet, setCalSheet] = useState<{ mode: PhoneCalendarMode; initial: string } | null>(initialCalSheet);
   // This week / this month: one folded row above today (V10-1), opened in place (V10-4).
   const [foldOpen, setFoldOpen] = useState(initialFoldOpen);
-  // today v5: the empty account's folded '이번 주 안에 · 다음 주 안에' line, opened in place.
-  const [emptyFoldOpen, setEmptyFoldOpen] = useState(false);
   const weekKey = blockKey('week', periodStart('week', today)), monthKey = blockKey('month', periodStart('month', today));
   const projFrom = [start, periodStart('week', today), periodStart('month', today)].sort()[0];
   // Repeat rows decide whether a day or period has anything to show; counts use open rows only.
@@ -1028,10 +1026,10 @@ export function V4Days({
       if (!L.foldKeys.includes(lWeekKey)) return null;
       const range = periodRangeLabel('week', lThisWeek);
       // today v5 (빈 계정, 평가 L3): the period write rows wait behind one quiet line, so the first task goes on today.
-      if (phone && !emptyFoldOpen && writing !== lWeekKey && live !== lWeekKey) return <button type="button" key="periods" data-v4-row="periods" data-v4-periods-phone=""
+      if (phone && !foldOpen && writing !== lWeekKey && live !== lWeekKey) return <button type="button" key="periods" data-v4-row="periods" data-v4-periods-phone=""
         data-v4-empty-periods="" className={v4.wkFold + ' ' + v4.navRow + ' ' + v4.wkQuiet} aria-expanded="false"
         data-v4-nav-stop="folded-period" data-v4-nav-id="periods" data-v4-nav-folded="true" data-v4-nav-section="true"
-        onClick={() => setEmptyFoldOpen(true)}><span className={v4.wkMix}>이번 주 안에 · 다음 주 안에</span><span className={v4.wkMeta} aria-hidden="true">›</span></button>;
+        onClick={() => setFoldOpen(true)}><span className={v4.wkMix}>이번 주 안에 · 다음 주 안에</span><span className={v4.wkMeta} aria-hidden="true">›</span></button>;
       if (phone) return <Fragment key="periods"><button type="button" data-v4-row="periods" data-v4-periods-phone=""
         data-v4-week-write={lThisWeek}
         data-v4-nav-stop="period" data-v4-nav-id={'period/' + lWeekKey}

@@ -41,7 +41,8 @@ test('L1 P1: 저장 상태 lists each open conflict by task and field with 남�
   // TuToday closes the sheet and opens that conflict's window.
   const today = src('TuToday.tsx');
   assert.ok(today.includes('const chooseConflict=(id:string)=>{setSaveOpen(false);setConflictId(id);};'));
-  assert.equal(today.split('choose={chooseConflict}/>').length - 1, 3);
+  // today v5: the phone 오늘 top has its own SaveBadge too.
+  assert.equal(today.split('choose={chooseConflict}/>').length - 1, 4);
 });
 
 test('1회차 2절 1: after a 503 the note written on this device shows in 저장 상태 and can be copied', () => {
