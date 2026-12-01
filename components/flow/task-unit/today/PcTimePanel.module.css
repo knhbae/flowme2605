@@ -415,8 +415,10 @@
 .blockFlow {
   cursor: pointer;
 }
+/* Codex today-v5 P2: quieted by colour, not opacity (title and time 4.5:1, ✓ 3:1). */
 .blockDone {
-  opacity: .6;
+  border-inline-start-color: color-mix(in srgb, var(--fc, var(--tg-blkb)) 45%, transparent);
+  color: var(--v4-ink2, #5b5c66);
   cursor: pointer;
   padding-inline-end: 20px;
 }
@@ -432,6 +434,8 @@
 }
 .blockDone .blockTitleText {
   text-decoration: line-through;
+  color: var(--v4-ink2, #5b5c66);
+  font-weight: 400;
 }
 .blockDone.blockPart .blockTitleText {
   text-decoration: none;

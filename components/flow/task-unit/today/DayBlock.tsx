@@ -29,7 +29,7 @@ export type BlockOptions = {
   /** Optional trailing slot after the folder groups. */
   tail?:React.ReactNode; history?:readonly {title:string;record:TuDayRecord}[];
   /** today-v4 preview only: a header row that opens this block's write line, and done tasks folded. */
-  v4?:{head:React.ReactNode;headClass:string;onHead:(e:React.MouseEvent<HTMLButtonElement>)=>void;foldDone:boolean;foldClass:string;sectionClass?:string;
+  v4?:{head:React.ReactNode;headClass:string;/** What the head button does, for its accessible name (default 할 일 쓰기). */headVerb?:string;onHead:(e:React.MouseEvent<HTMLButtonElement>)=>void;foldDone:boolean;foldClass:string;sectionClass?:string;
     /** Today Tidy v1.3 (phone only): drop the separate "오늘" day head so today starts directly with its tasks. */
     hideHead?:boolean;
     /** Legacy flag: hides done lines after settle wait unless showDone is on. */
@@ -313,7 +313,7 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
     })()}
   </section>);
   return <section ref={sectionRef} className={styles.day+(v4?.sectionClass?' '+v4.sectionClass:'')} data-tu-day={unit==='day' ? date : unit==='none'?'none':undefined} data-tu-block={unit} data-v4-settling={settleOn&&settleNow.size?settleNow.size:undefined} aria-label={dayName} onCompositionStart={settleOn ? e => markComposeStart(e.target) : undefined} onCompositionEnd={settleOn ? e => markComposeEnd(e.target) : undefined}>
-    {!flat && (v4?(v4.hideHead?null:<h2 {...headAttrs} className={v4.headClass}><button type="button" aria-label={dayName+' 할 일 쓰기'} data-v4-nav-stop={v4.nav?.stop} data-v4-nav-id={v4.nav?.id} data-v4-nav-target={v4.nav?.target} data-v4-nav-collapsible={v4.nav?.collapsible} data-v4-nav-section={v4.nav?.section?'true':undefined} onClick={v4.onHead}>{v4.head}</button></h2>):
+    {!flat && (v4?(v4.hideHead?null:<h2 {...headAttrs} className={v4.headClass}><button type="button" aria-label={dayName+' '+(v4.headVerb??'할 일 쓰기')} data-v4-nav-stop={v4.nav?.stop} data-v4-nav-id={v4.nav?.id} data-v4-nav-target={v4.nav?.target} data-v4-nav-collapsible={v4.nav?.collapsible} data-v4-nav-section={v4.nav?.section?'true':undefined} onClick={v4.onHead}>{v4.head}</button></h2>):
       <h2 {...headAttrs}>{unit==='day' && date===today && !heading?'오늘 · ':''}{dayName}</h2>)}
     {before}{group(folded?folded.unfiled.open:block.unfiled, scope, tail?<>{groups}{tail}</>:groups)}
     {children}

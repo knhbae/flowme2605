@@ -948,7 +948,7 @@ export function V4Days({
         ...extra, before: top ? <>{extra.before}{top}</> : extra.before,
         heading: unit === 'day' ? undefined : todayPeriodLabel(unit as PeriodUnit, date, L.today), showGroupMove: unit === 'day',
         showBlank: shown && writeFolder?.key !== key,
-        v4: { head: (phone && isToday) || isInlineEmptyDay ? null : toScreen ? <>{head}<span className={v4.dayGo} aria-hidden="true">›</span></> : head, headClass: headClass + (isToday ? ' ' + v4.today : '') + (toScreen ? ' ' + v4.dhGo : ''), hideHead: (phone && isToday) || isInlineEmptyDay, onHead: e => toScreen ? onDayScreen!(date) : openHead(key, e.currentTarget), nav: navHead, writeFolder: writeFolder?.key === key ? writeFolder.folder : null,
+        v4: { head: (phone && isToday) || isInlineEmptyDay ? null : toScreen ? <>{head}<span className={v4.dayGo} aria-hidden="true">›</span></> : head, headClass: headClass + (isToday ? ' ' + v4.today : '') + (toScreen ? ' ' + v4.dhGo : ''), hideHead: (phone && isToday) || isInlineEmptyDay, headVerb: toScreen ? '그날 보기' : undefined, onHead: e => toScreen ? onDayScreen!(date) : openHead(key, e.currentTarget), nav: navHead, writeFolder: writeFolder?.key === key ? writeFolder.folder : null,
           foldDone: unit === 'day', hideDone: false, todayFoldDone: isToday, initialDoneOpen: isToday ? initialDoneOpen : undefined, doneOpenStorage: isToday ? doneOpenStorage : undefined, foldClass: v4.donef, sectionClass: v4.section + (isToday && !phone ? ' ' + d4.todayArea : '') + (isTodayInline ? ' ' + v4.todayInlineWriteSection + (!phone ? ' ' + v4.todayInlineWide : '') : '') + (isFuture ? ' ' + v4.futureSection : '') + (isInlineEmptyDay ? ' ' + v4.inlineWriteSection : '') },
       })}
     </div>;
