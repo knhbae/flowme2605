@@ -9,12 +9,13 @@ import { isMigratedRepeatSource } from '../repeat/source';
 import type { TuExportSource } from './types';
 import { progressNoteLine, progressNotesForText } from './progress-notes';
 import { linkExportLine, readLinks } from '../model/task-links';
+import { blockExportLine, type TuTimeBlock } from '../model/time-blocks';
 
 function writeMemo(lines:string[], prefix:string, value:string|null) {
   if (value !== null && value !== '') for (const part of value.split(/\r\n|\r|\n/)) lines.push(prefix+'- 메모: '+part);
 }
 
-function taskLines(task:TuTask, depth:number) {
+function taskLines(task:TuTask, depth:number, blocks:readonly TuTimeBlock[] = []) {
   const pad = '  '.repeat(depth), attr = pad+'  ';
   const mark = task.status==='done' ? 'x' : task.status==='skipped' ? '안 함' : task.percent ? task.percent+'%' : ' ';
   const lines = [pad+'- ['+mark+'] '+task.title];
@@ -22,6 +23,8 @@ function taskLines(task:TuTask, depth:number) {
     lines.push(attr+'- 날짜: '+(task.do_unit==='day'?task.do_date:groupTitle(task.do_unit,task.do_date)));
   }
   if (task.do_time) lines.push(attr+'- 시간: '+task.do_time.slice(0,5));
+  const split = blockExportLine(blocks);
+  if (split) lines.push(attr+'- '+split);
   if (task.due_date) lines.push(attr+'- 마감: '+task.due_date);
   if (task.wait_since) lines.push(attr+'- 기다림: '+task.wait_since);
   writeMemo(lines,attr,task.memo);
@@ -55,6 +58,8 @@ export function buildTaskText({rows,today,scope}:TuExportSource):{text:string;ta
   const folderMatches=(id:string|null)=>scope.kind!=='folder'||scope.folderId===id;
   const dateMatches=(start:string|null,end=start)=>scope.kind!=='range'||!!start&&!!end&&start<=scope.to&&end>=scope.from;
   const folders=new Map(rows.folders.filter(f=>!f.deleted_at).map(f=>[f.id,f.title]));
+  const blocksOf=new Map<string,TuTimeBlock[]>();
+  for (const b of rows.timeBlocks??[]) if (!b.deleted_at && b.target_type==='task') blocksOf.set(b.target_id,[...(blocksOf.get(b.target_id)??[]),b]);
   const blocks=buildTaskBlocks(rows.tasks.filter(t=>!isMigratedRepeatSource(t)),rows.folders);
   const ordered=Array.from(blocks.values()).sort((a,b)=>(a.date??'9999-99-99').localeCompare(b.date??'9999-99-99','en')||
     String(a.unit).localeCompare(String(b.unit),'en'));
@@ -68,7 +73,7 @@ export function buildTaskText({rows,today,scope}:TuExportSource):{text:string;ta
         if (depth===0) include=dateMatches(block.date,periodEnd(unit,block.date)) || (!block.date && dateMatches(task.due_date));
         if (!include) continue;
         if (folderId && !wroteFolder) { lines.push('- /'+folders.get(folderId)); wroteFolder=true; }
-        lines.push(...taskLines(task,depth+(folderId?1:0))); taskCount++;
+        lines.push(...taskLines(task,depth+(folderId?1:0),blocksOf.get(task.id))); taskCount++;
       }
     }
     group(block.unfiled,null);

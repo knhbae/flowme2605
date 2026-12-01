@@ -52,6 +52,8 @@ export interface TuStore {
   getRepeats():readonly TuRepeat[];
   getOccurrences():readonly TuOccurrence[];
   getRecordNotes():readonly import('./stage3').RecordNote[];
+  /** 시간 조각 rows (deleted ones included). Optional: test doubles and older ports may lack it. */
+  getTimeBlocks?():readonly import('./time-blocks').TuTimeBlock[];
   getDayMemos():readonly TuDayMemo[];
   getSettings():TuPreferences;
   getHasUnsent():boolean;

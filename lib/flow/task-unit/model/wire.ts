@@ -1,4 +1,5 @@
 import { isExtraValues, isOccurrenceOwnValues, isRepeatOwnValues } from './task-extra';
+import { BLOCK_ID, validBlockSpan } from './time-blocks';
 import { isRecordValues } from './record-extra';
 import { isAmount, isAmountDelta, isGoal } from './goal';
 import { isTuDate, weekday } from '../compute/dates';
@@ -187,6 +188,10 @@ export function isTuOp(x: unknown): x is TuOp {
         !(Object.hasOwn(x,'amount')&&Object.hasOwn(x,'add')) &&
         !(Object.hasOwn(x,'undoOf')&&['amount','add','started','end'].some(k=>Object.hasOwn(x,k)));
     case 'conflict.reopen':return fields(x,{...opHead,undoOf:token});
+    // 시간 조각 (20261202110000): start is minutes after midnight, the span fits the day; the id is checked by the decision.
+    case 'block.put':return fields(x,{...opHead,target:oneOf('task'),targetId:id,day:isTuDate,start:int(0,1439),minutes:int(5,1440)}) &&
+      validBlockSpan(x.start,x.minutes);
+    case 'block.delete':return fields(x,opHead);
     case 'conflict.resolve':
       return fields(x, {...opHead, choose: oneOf('kept','other','both')}, {otherDevice: dev,copyId:id}) && (!('copyId' in x) || x.choose==='both');
     default: return false;
@@ -249,7 +254,7 @@ export function isTuConflict(x: unknown): x is TuConflict {
 }
 const dynamicGroups:Check=x=>object(x)&&Object.values(x).every(m=>fields(m,{s:nat,t:millis,d:dev}));
 const entity={...deletable,id,groups:dynamicGroups,ext:jsonObject,origin:json,delete_batch:nullable(token)};
-const rowNames=['tasks','folders','dayRecords','repeats','occurrences','dayMemos','preferences','recordNotes'] as const;
+const rowNames=['tasks','folders','dayRecords','repeats','occurrences','dayMemos','preferences','recordNotes','timeBlocks'] as const;
 function knownRows(x:Dict):Dict{return Object.fromEntries(rowNames.filter(k=>Object.hasOwn(x,k)).map(k=>[k,x[k]]));}
 const occExt:Check=x=>recExt(x) && (!Object.hasOwn(x as Dict,'own_values') || isOccurrenceOwnValues((x as Dict).own_values));
 const rows:Check=x=>object(x) && fields(knownRows(x),{tasks:array(isTuTask),folders:array(isTuFolder),dayRecords:array(isTuDayRecord)},{
@@ -257,6 +262,8 @@ const rows:Check=x=>object(x) && fields(knownRows(x),{tasks:array(isTuTask),fold
   occurrences:array(r=>fields(r,{...deletable,...occurrenceFields,repeat_id:id,day:isTuDate,at_ms:millis,device_id:dev,ext:occExt},progressFields)),
   recordNotes:array(r=>fields(r,{...deletable,target_type:noteHead.target,target_id:id,day:isTuDate,version:nullable(token),
     fields:v=>object(v)&&isRecordValues(v),at_ms:millis,device_id:dev}) && (r.deleted_at!==null)===(Object.keys(r.fields as object).length===0)),
+  timeBlocks:array(r=>fields(r,{...deletable,id,target_type:oneOf('task','repeat'),target_id:id,day:isTuDate,start_min:int(0,1439),
+    minutes:int(5,1440),at_ms:millis,device_id:dev}) && validBlockSpan(r.start_min,r.minutes) && BLOCK_ID.test(String(r.id))),
   dayMemos:array(r=>fields(r,{...entity,...memoFields})),preferences:array(r=>fields(r,{id:oneOf('account'),settings:jsonObject,seq:nat,updated_at:stamp}))});
 export function isTuRows(value:unknown):value is TuRows{return rows(value);}
 const conflicts = array(x => isTuConflict(x) && x.resolved_at === null);

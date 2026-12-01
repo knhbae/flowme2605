@@ -15,7 +15,8 @@ function backupTextRows(doc:BackupDocument|FlowBackupDocument,owner:string):TuRo
   const t=doc.tables;
   const rows=rebindBackupOwner({tasks:t.tu_tasks_v1,folders:t.tu_folders_v1,dayRecords:t.tu_day_records_v1,
     dayMemos:t.tu_day_memos_v1,repeats:t.tu_repeats_v1,occurrences:t.tu_occurrences_v1,
-    recordNotes:doc.format==='flowme-tu-backup/2' ? doc.tables.tu_record_notes_v1 ?? [] : []},doc.ownerRef,owner);
+    recordNotes:doc.format==='flowme-tu-backup/2' ? doc.tables.tu_record_notes_v1 ?? [] : [],
+    timeBlocks:doc.format==='flowme-tu-backup/2' ? doc.tables.tu_time_blocks_v1 ?? [] : []},doc.ownerRef,owner);
   if(!isTuRows(rows))throw Error('invalid-response');
   return rows;
 }

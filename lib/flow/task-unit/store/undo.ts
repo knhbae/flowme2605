@@ -10,6 +10,7 @@ import { localOp, value } from './memory-store';
 import { activeHeldOps,type TuCommandUndoTarget } from '../model/store-port';
 import { localToday } from '../compute/dates';
 import { ongoingUndoOp } from '../model/ongoing-wire';
+import { isTimeBlockOp, timeBlockInverse, type TuTimeBlock } from '../model/time-blocks';
 
 /** Task set groups that do not touch record state (ext.recVer) or day records. */
 const RECORD_SAFE_SET_GROUPS = new Set<TuSetGroup>(['title', 'memo', 'due', 'order', 'notify']);
@@ -120,7 +121,9 @@ export function applyLocal(s:Snapshot,ops:readonly TuOp[],now:number,logUndo:boo
     const row = value<TuTask>(s,'task',op.id);
     const madeHere=op.kind!=='task.put' && created.has(op.id);
     if(op.kind==='task.put' && !row)created.add(op.id);
-    const back = madeHere ? undefined : inverseFor(op,row,value<TuFolder>(s,'folder',op.id),now);
+    // 시간 조각: undone by the opposite put/delete (the server keeps no block undo).
+    const back = madeHere ? undefined : isTimeBlockOp(op) ? timeBlockInverse(op,value<TuTimeBlock>(s,'timeBlock',op.id),now)
+      : inverseFor(op,row,value<TuFolder>(s,'folder',op.id),now);
     if(op.kind==='task.put'&&back?.kind==='task.delete'){
       const batch=detached.get(op.id)??(op.row.parent_id?detached.get(op.row.parent_id):undefined);
       if(batch)back.deleteBatch=batch;

@@ -27,15 +27,20 @@ export const flowBackupColumns={
   tu_flow_versions_v1:'id flow_id number status title summary anchor steps source author_label ext seq created_at published_at',
 } as const;
 const noteTable='tu_record_notes_v1';
+/** 시간 조각 (20261202110000): like the notes, present only when the account has a row. */
+const blockTable='tu_time_blocks_v1';
+type OptionalTable=typeof noteTable|typeof blockTable;
+const optionalTables:readonly string[]=[noteTable,blockTable];
 export const allBackupColumns={...backupColumns,...flowBackupColumns,
-  [noteTable]:'target_type target_id day fields version seq at_ms device_id created_at updated_at deleted_at'};
+  [noteTable]:'target_type target_id day fields version seq at_ms device_id created_at updated_at deleted_at',
+  [blockTable]:'id target_type target_id day start_min minutes seq at_ms device_id created_at updated_at deleted_at'};
 type AllTable=keyof typeof allBackupColumns;
 export const allBackupNames=Object.keys(allBackupColumns) as AllTable[];
 export type FlowBackupDocument=Omit<BackupDocument,'format'|'tables'|'counts'> & {format:'flowme-tu-backup/2';
-  tables:Record<Exclude<AllTable,typeof noteTable>,Record<string,unknown>[]> & Partial<Record<typeof noteTable,Record<string,unknown>[]>>;counts:Record<Exclude<AllTable,typeof noteTable>,number> & Partial<Record<typeof noteTable,number>>};
+  tables:Record<Exclude<AllTable,OptionalTable>,Record<string,unknown>[]> & Partial<Record<OptionalTable,Record<string,unknown>[]>>;counts:Record<Exclude<AllTable,OptionalTable>,number> & Partial<Record<OptionalTable,number>>};
 const columns=Object.fromEntries(allBackupNames.map(k=>[k,allBackupColumns[k].split(' ')])) as Record<AllTable,string[]>;
 const primaryKeys:Record<AllTable,string[]>={
-  tu_record_notes_v1:['target_type','target_id','day'],tu_flows_v1:['id'],tu_flow_versions_v1:['id'],
+  tu_record_notes_v1:['target_type','target_id','day'],tu_time_blocks_v1:['id'],tu_flows_v1:['id'],tu_flow_versions_v1:['id'],
   tu_accounts_v1:[],tu_folders_v1:['id'],tu_tasks_v1:['id'],tu_day_records_v1:['task_id','day'],tu_ops_v1:['op_id'],
   tu_conflicts_v1:['id'],tu_repeats_v1:['id'],tu_occurrences_v1:['repeat_id','day'],tu_day_memos_v1:['id'],
   tu_migrations_v1:['id'],tu_migration_ledger_v1:['migration_id','doc_id','line_index'],tu_review_items_v1:['migration_id','id'],tu_flow_imports_v1:['id'],
@@ -67,7 +72,7 @@ export function rebindBackupOwner(value: unknown, source: string, destination: s
 
 export function isBackupDocument(doc:unknown, owner?:string):doc is BackupDocument|FlowBackupDocument {
   const names=object(doc)&&doc.format==='flowme-tu-backup/2'
-    ? allBackupNames.filter(k=>k!==noteTable || object(doc.tables) && Object.hasOwn(doc.tables,k)) : backupTableNames;
+    ? allBackupNames.filter(k=>!optionalTables.includes(k) || object(doc.tables) && Object.hasOwn(doc.tables,k)) : backupTableNames;
   if(!object(doc)||!exact(doc,['format','schemaVersion','exportedAt','state','epoch','cursor','ownerRef','scope','counts','tables'])
     || (doc.format!=='flowme-tu-backup/1'&&doc.format!=='flowme-tu-backup/2')||doc.schemaVersion!==1||doc.scope!=='server-snapshot'
     || typeof doc.exportedAt!=='string'||!Number.isFinite(Date.parse(doc.exportedAt))

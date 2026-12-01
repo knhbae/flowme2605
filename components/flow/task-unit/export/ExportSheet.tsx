@@ -20,6 +20,8 @@ export function exportSelection(kind:TuExportScope['kind'],choice:string,from:st
   return folder?{kind,folderId:folder.id}:null;
 }
 
+const noTimeBlocks=():readonly import('../../../../lib/flow/task-unit/model/time-blocks').TuTimeBlock[]=>EMPTY_BLOCKS;
+const EMPTY_BLOCKS:readonly import('../../../../lib/flow/task-unit/model/time-blocks').TuTimeBlock[]=[];
 function Backup({request,owner,today,unsent,openSave}:{request?:RequestBackup;owner:string;today:string;unsent:boolean;openSave:()=>void}){
   const [busy,setBusy]=useState(false),[message,setMessage]=useState('');
   const pending=useRef<AbortController|null>(null);
@@ -92,11 +94,14 @@ export function ExportSheet({store,owner,today,initial,backup,openSave,close}:Pr
   const repeats=useSyncExternalStore(store.subscribe,store.getRepeats,store.getRepeats);
   const occurrences=useSyncExternalStore(store.subscribe,store.getOccurrences,store.getOccurrences);
   const recordNotes=useSyncExternalStore(store.subscribe,store.getRecordNotes,store.getRecordNotes);
+  const readBlocks=store.getTimeBlocks??noTimeBlocks;
+  const timeBlocks=useSyncExternalStore(store.subscribe,readBlocks,readBlocks);
   const memos=useSyncExternalStore(store.subscribe,store.getDayMemos,store.getDayMemos);
   const settings=useSyncExternalStore(store.subscribe,store.getSettings,store.getSettings);
   const unsent=useSyncExternalStore(store.subscribeStatus,store.getHasUnsent,store.getHasUnsent);
   const rows=useMemo<TuRows>(()=>({tasks:tasks.map(t=>store.getTask(t.id)??t),folders:[...folders],repeats:[...repeats],occurrences:[...occurrences],
-    dayMemos:[...memos],dayRecords:tasks.flatMap(t=>store.getDayRecords(t.id)),recordNotes:[...recordNotes]}),[store,tasks,folders,repeats,occurrences,memos,recordNotes]);
+    dayMemos:[...memos],dayRecords:tasks.flatMap(t=>store.getDayRecords(t.id)),recordNotes:[...recordNotes],timeBlocks:[...timeBlocks]}),
+    [store,tasks,folders,repeats,occurrences,memos,recordNotes,timeBlocks]);
   const scope=useMemo(()=>exportSelection(scopeKind,choice,from,to,rows.folders),[scopeKind,choice,from,to,rows.folders]);
   const [retry,setRetry]=useState(0);
   const job=useMemo<ExportJob|null>(()=>scope?{kind:'export',owner,format,omit,source:{rows,scope,today,notifications:settings.notifications}}:null,

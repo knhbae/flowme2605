@@ -1,4 +1,5 @@
 import { isStage3 } from '../model/stage3';
+import { isTimeBlockOp, TIME_BLOCKS_WRITE } from '../model/time-blocks';
 import { ONGOING_WRITE } from '../model/ongoing-read';
 import {isValidRecordValues} from '../model/record-extra';
 import {checkNoteCapacity,noteDraft,organizeHeldNotes,savedNote} from './held-notes';
@@ -35,6 +36,8 @@ export interface TuStoreOptions {
   progressNotesWrite?:boolean;
   /** Optional test override for ONGOING_WRITE at send time (defaults to ONGOING_WRITE). */
   ongoingWrite?:boolean;
+  /** Optional test override for TIME_BLOCKS_WRITE (defaults to TIME_BLOCKS_WRITE): off, a block command is refused at commit. */
+  timeBlocksWrite?:boolean;
 }
 export interface TuActiveStore extends TuStore {
   readonly account: {epoch:number;cursor:number;state:Snapshot['meta']['state']};
@@ -221,6 +224,8 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
   async function commit(planned:readonly TuOp[],input?:TuConsumedInput,logUndo=true,edit?:string){
     if(!writable())throw new Error('read-only');
     if(!planned.length)throw new RangeError('command size');
+    // 시간 조각 T1 (read step): no block command enters the outbox while the switch is off.
+    if(!(options.timeBlocksWrite??TIME_BLOCKS_WRITE) && planned.some(isTimeBlockOp))throw new RangeError('time-blocks-off');
     // A family delete covers children as well as its parent. Capture the observed account cursor at the gesture.
     const ops=planned.map(op=>op.kind==='task.delete'?{...op,base:snapshot.meta.cursor}:op);
     const token=Symbol();
@@ -364,7 +369,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     get deviceId(){return snapshot.meta.deviceId;},get durable(){return database.durable;},get readOnly(){return !writable();},
     getTask:memory.getTask,getTasks:memory.getTasks,getFolders:memory.getFolders,getDayRecords:memory.getDayRecords,
     getConflicts:memory.getConflicts,subscribe:memory.subscribe,subscribeTask:memory.subscribeTask,
-    getHasUnsent:()=>unsent,getRepeats:memory.getRepeats,getOccurrences:memory.getOccurrences,getRecordNotes:memory.getRecordNotes,getDayMemos:memory.getDayMemos,getSettings:memory.getSettings,
+    getHasUnsent:()=>unsent,getRepeats:memory.getRepeats,getOccurrences:memory.getOccurrences,getRecordNotes:memory.getRecordNotes,getTimeBlocks:memory.getTimeBlocks,getDayMemos:memory.getDayMemos,getSettings:memory.getSettings,
     updateSettings:value=>commit([{...head('account'),kind:'settings.set',base:snapshot.meta.cursor,value}]),
     putDayMemo:(id,row)=>commit([{...head(id),kind:'memo.put',row}]),
     getDayMemoDrafts:dayDrafts.all,
