@@ -1,5 +1,6 @@
 // 폴더 탭 여정판 1단계 (FOLDER-DIRECTION-v2.3.md): pure calculations for the opened folder screen & Flow reuse.
-import { addDays, isTuDate, weekday } from './dates';
+import { addDays, isTuDate, periodEnd, weekday } from './dates';
+import { addMonthsClamped, flowTaskUnit, stepDate } from '../flow/projection';
 import {
   nextOpenRepeatDay,
   rankNextCandidates,
@@ -454,19 +455,26 @@ export function uniqueFolderName(baseName: string, folders: readonly Pick<TuFold
  * Compute the anchor date for `planPutOps` when the user picks a starting day ("시작하는 날").
  * If the draft has dated steps and its anchor is 'last' (negative offsets), shifts the anchor forward so the
  * earliest day-offset step lands on `startDay`. If all steps are undated, returns null.
+ * 12/1 flow-dates (Codex r3): counted the way placement counts (flow/projection stepDate) — months as months, not 30 days —
+ * the earliest anchor at which no step's day, week or month is already over on `startDay`.
  */
 export function anchorForStartDay(draft: FlowDraft, startDay: string): string | null {
   const hasDated = draft.steps.some(s => s.when.unit !== 'none');
   if (!hasDated) return null;
   if (!isTuDate(startDay)) throw new RangeError('date');
   if (draft.anchor === 'first') return startDay;
-  let minOffset = 0;
-  for (const s of draft.steps) {
-    if (s.when.unit === 'day' && s.when.offset < minOffset) minOffset = s.when.offset;
-    else if (s.when.unit === 'week' && s.when.offset * 7 < minOffset) minOffset = s.when.offset * 7;
-    else if (s.when.unit === 'month' && s.when.offset * 30 < minOffset) minOffset = s.when.offset * 30;
-  }
-  return minOffset < 0 ? addDays(startDay, -minOffset) : startDay;
+  const dated = draft.steps.filter(s => s.when.unit !== 'none');
+  const fits = (anchor: string) => dated.every(s => (periodEnd(flowTaskUnit(s.when.unit), stepDate(s, anchor)) ?? startDay) >= startDay);
+  const candidates = [...new Set([startDay, ...dated.map(s => {
+    const { unit, offset } = s.when;
+    return unit === 'day' ? addDays(startDay, -offset) : unit === 'week' ? addDays(startDay, -offset * 7) : addMonthsClamped(startDay, -offset);
+  })])].filter(a => a >= startDay).sort();
+  const found = candidates.find(fits);
+  if (found) return found;
+  // A month's last day clamped (11/30 + 3개월 = 2/28) can miss by a few days: the next day that fits.
+  let a = candidates[candidates.length - 1];
+  for (let i = 0; i < 62 && !fits(a); i++) a = addDays(a, 1);
+  return a;
 }
 
 /** Build a ready-to-submit TakeChoice for reusing a draft from `startDay`. */

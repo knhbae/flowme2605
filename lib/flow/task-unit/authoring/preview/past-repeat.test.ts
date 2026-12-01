@@ -10,6 +10,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { planPutOps } from '../../flow/plan-ops';
+import { weekSpan } from '../../flow/projection';
 import type { FlowDraft, FlowStep, PastChoice } from '../../flow/types';
 import { newBatchId, newCmdId, newDeviceId } from '../../model/ids';
 import type { TuOp } from '../../model/ops';
@@ -17,7 +18,7 @@ import type { TuRepeatDraft } from '../../model/stage3';
 import { occurrencesBetween } from '../../repeat/engine';
 import { TuMemoryBackend } from '../../server/memory-backend';
 import catalog from '../catalog-v62.json';
-import { addDays, daysBetween, isoWeekday } from '../plan-dates';
+import { addDays, daysBetween, isoWeekday, offsetDate } from '../plan-dates';
 import { buildPlanView } from '../plan-view';
 import { movedRepeat, pastStepLimit, pastSteps, planToFlowDraft, type PlanImport } from '../to-flow-draft';
 
@@ -122,11 +123,18 @@ test('every repeat kind × every sheet choice, on each day of the week: what is 
           assert.ok(days.some((d) => reach(d) >= day), where + ': ' + step.title + ' has a day on or after ' + day);
           assert.ok(reach(days[0]) >= day && days[0] <= addDays(day, 6), where + ': ' + step.title + ' starts at ' + day + ' not ' + days[0]);
           assert.deepEqual(stored.row.rule, rule);
-          const origin = p.date, until = addDays(request.choice.anchor!, step.repeat.untilOffset!);
+          // 12/1 flow-dates: a 매주 안에 series is N weeks (its span's weeks, r5), and stays N weeks wherever it moves.
+          const weeks = step.repeat.count ?? weekSpan(step, request.choice.anchor)?.length ?? null;
+          if (weeks !== null) {
+            assert.deepEqual(stored.row.ends, { kind: 'count', count: weeks }, where + ': ' + step.title + ' keeps its weeks');
+            assert.equal(days.length, weeks, where + ': ' + step.title + ' keeps its weeks');
+          } else {
+          const origin = p.date, until = offsetDate(request.choice.anchor!, step.repeat.untilOffset!);
           const end = (stored.row.ends as { date: string }).date;
           const keep = addDays(stored.row.start_date, daysBetween(origin, until));
           if (request.draft.anchor === 'first') assert.ok(end === keep || (end > keep && end === days[0]), where + ': ' + step.title + ' keeps its length');
           else assert.ok(end <= keep || end === days[0], where + ': ' + step.title + ' no longer than before');
+          }
           // The sheet's line is the stored series.
           assert.deepEqual(movedRepeat(put, step.id, day), { first: days[0], last: days.at(-1), count: days.length, period: !!rule.period_only }, where + ': sheet line for ' + step.title);
           assert.equal(marks.length, 0);

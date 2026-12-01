@@ -307,9 +307,13 @@ export default function PlanAuthoring({
       setDoneList([...doneRef.current.filter((d) => d.key !== key), { key, count: result.placed, firstOpId: result.firstOpId, folderId: result.folderId }]);
       // The text that went in, under the new folder: a later 공개 of that folder can send it as planText (plan-source.ts).
       const omitted = new Set(Object.entries(request.choice.past).filter(([, c]) => c.action === 'omit').map(([id]) => id));
+      const went = request.draft.steps.filter((st) => request.choice.selected.includes(st.id) && !omitted.has(st.id));
+      // 12/1 flow-dates: how the plan counts its dates and each step's timing and words, for a later 'Flow로 만들기'.
       sources.keep({ v: 1, folderId: result.folderId, text: source.text, anchorDate: request.choice.anchor, on: [...source.on], picks: { ...source.picks },
         from: example?.id ?? null, cat: example?.cat ?? null, left: example ? leftNote(example.check) : '',
-        titles: request.draft.steps.filter((st) => request.choice.selected.includes(st.id) && !omitted.has(st.id)).map((st) => st.title), at: Date.now() });
+        titles: went.map((st) => st.title), at: Date.now(), anchor: request.draft.anchor,
+        steps: went.map((st) => ({ when: { ...st.when }, description: st.description, completion: st.completion, sourceUrl: st.sourceUrl, caution: st.caution,
+          dueOffset: st.dueOffset, repeat: st.repeat ? { untilOffset: st.repeat.untilOffset } : null })) });
       setToast(null);
     } catch (e) {
       const reason = putReason(e);

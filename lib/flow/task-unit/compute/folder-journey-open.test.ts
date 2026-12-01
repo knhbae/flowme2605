@@ -286,4 +286,10 @@ test('다음 할 일 3개 및 새 폴더 이름 겹침 방지와 시작하는 �
   };
   assert.equal(anchorForStartDay(lastDraft, '2026-12-01'), '2026-12-11');
   assert.equal(anchorForStartDay({ ...lastDraft, anchor: 'first' }, '2026-12-01'), '2026-12-01');
+  // 12/1 flow-dates (Codex r3): months count as months, not 30 days — 6개월 전 from 12/15 is 6/15, not 6/13.
+  const monthDraft: FlowDraft = { ...lastDraft, steps: [{ ...lastDraft.steps[0], when: { unit: 'monthday', offset: -6 } }, lastDraft.steps[1]] };
+  assert.equal(anchorForStartDay(monthDraft, '2026-12-15'), '2027-06-15');
+  // No date puts 6개월 전 on 8/31 in 2027 (2/28 → 8/28): the first one with nothing over yet.
+  assert.equal(anchorForStartDay(monthDraft, '2026-08-31'), '2027-03-01');
+  assert.equal(anchorForStartDay({ ...lastDraft, steps: [{ ...lastDraft.steps[0], when: { unit: 'month', offset: -3 } }, lastDraft.steps[1]] }, '2026-12-15'), '2027-03-15');
 });

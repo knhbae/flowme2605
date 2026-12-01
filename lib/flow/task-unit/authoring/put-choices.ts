@@ -81,7 +81,7 @@ function addMonths(date: string, n: number): string {
   return String(y).padStart(4, '0') + '-' + String(m).padStart(2, '0') + '-' + String(Math.min(Number(date.slice(8, 10)), last)).padStart(2, '0');
 }
 
-/** The "N개월 전/뒤" phases of a 정해진 날 plan that go in: the day "그날부터" starts on and the whole month. */
+/** The "N개월 전/뒤" phases of a 정해진 날 plan that go in: the day "그날부터" starts on and the month it runs (그 달 안에). */
 export function monthPicks(view: PlanView, all = false): MonthPick[] {
   if (view.kind !== 'date' || !view.anchorDate) return [];
   const anchor = view.anchorDate;
@@ -90,8 +90,11 @@ export function monthPicks(view: PlanView, all = false): MonthPick[] {
     if ((!all && !phase.included) || phase.ownDate || !t || t.kind !== 'relative-offset' || t.unit !== 'month' || t.direction === 'within' || t.from !== t.to) return [];
     const before = t.direction === 'before';
     const day = addMonths(anchor, (before ? -1 : 1) * t.from);
-    const start = day.slice(0, 8) + '01';
-    return [{ phase, months: t.from, before, weeks: t.spanWeeks ?? 0, day, month: { start, end: addDays(addMonths(start, 1), -1) } }];
+    // A "N개월 뒤" phase runs from that day for a month (12/1 flow-dates: 생후 2개월 = 11/27 → 1/27 ~ 2/26), a "N개월 전" one
+    // the whole calendar month.
+    const start = before ? day.slice(0, 8) + '01' : day;
+    const end = before ? addDays(addMonths(start, 1), -1) : addDays(addMonths(anchor, t.from + 1), -1);
+    return [{ phase, months: t.from, before, weeks: t.spanWeeks ?? 0, day, month: { start, end } }];
   });
 }
 
