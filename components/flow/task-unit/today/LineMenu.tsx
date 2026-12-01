@@ -189,7 +189,7 @@ export function LineMenuV4({task,choose,when,close,imported=false,today,nextWeek
   const under:MenuRowSpec={key:'under',label:UNDER_LABEL,sub:UNDER_SUB,glyph:menuIcons.under,onClick:go('under')};
   const shared=menuList<MenuRowItem>([
     continueNote&&{key:'continue',label:'다른 날 이어 하기',sub:continueNote,glyph:menuIcons.cont,attrs:{'data-v4-continue':''},onClick:go('continue')},
-    recordRow&&{key:'record',node:recordRow},
+    recordRow?{key:'record',node:recordRow}:null,
     // calendar-v1 K2: a past day's write line already adds below, so its … menu leaves this out.
     !pastNote&&{key:'below',label:'아래에 할 일 추가',glyph:menuIcons.below,onClick:go('below')},
   ]);
