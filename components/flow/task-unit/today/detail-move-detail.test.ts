@@ -362,3 +362,19 @@ test('결정 #8 repeat memos: 모든 회차 + 이번만 · 12/1 rows; with neith
     });
   }
 });
+
+test('timetable: a subtask with its own date and time is a block on that day, titled 위 › 하위', async () => {
+  const { timetableDay } = await import('../../../../lib/flow/task-unit/compute/mobile-timetable');
+  const base = { groups: {}, ext: {}, delete_batch: null, memo: null, status: 'open', percent: 0, done_on: null, due_date: null, wait_since: null,
+    first_date: null, postpone_count: 0, moved_by_hand: false, notify_off: false, repeat_from: null, origin: null, own_values: null, seq: 1,
+    created_at: '', updated_at: '', deleted_at: null, sort_key: 'a', do_time: null } as const;
+  const parent = { ...base, id: 'p', parent_id: null, folder_id: 'f', title: '보고서 초안', do_unit: 'day', do_date: '2026-12-02' } as unknown as TuTask;
+  const own = { ...base, id: 's', parent_id: 'p', folder_id: null, title: '1단계 범위 적기', do_unit: 'day', do_date: '2026-12-03', do_time: '14:00' } as unknown as TuTask;
+  const follows = { ...base, id: 's2', parent_id: 'p', folder_id: null, title: '자료 모으기', do_unit: 'none', do_date: null } as unknown as TuTask;
+  const day = timetableDay({ tasks: [parent, own, follows], repeats: [], occurrences: [], paused: new Set<string>(), day: '2026-12-03', today: '2026-12-02' });
+  const block = day.timed.find(t => t.key === 's');
+  assert.ok(block, 'the own-dated subtask is a block');
+  assert.equal(block!.title, '보고서 초안 › 1단계 범위 적기');
+  assert.equal(block!.folderId, 'f', "in its root's folder");
+  assert.ok(!day.timed.some(t => t.key === 's2'), 'a following subtask is not a block');
+});
