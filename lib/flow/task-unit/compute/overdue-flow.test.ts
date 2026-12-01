@@ -1,6 +1,21 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { daysBehind, daysToPicked, delayChoices, delayedAnchor, groupOverdueByFlow, slashDayWeek, type OverdueFlowInfo } from './overdue-flow';
+import { daysBehind, daysToPicked, delayChoices, delayedAnchor, firstMovableLate, groupOverdueByFlow, slashDayWeek, type OverdueFlowInfo } from './overdue-flow';
+
+test('firstMovableLate: 손으로 옮긴 일·끝낸 일·오늘 이후는 빼고 가장 이른 밀린 날 (Codex r1 FIX 1)', () => {
+  const today = '2026-12-08';
+  const lines = [
+    { open: true, manual: true, day: '2026-12-01' },
+    { open: false, manual: false, day: '2026-11-30' },
+    { open: true, manual: false, day: '2026-12-06' },
+    { open: true, manual: false, day: '2026-12-09' },
+    { open: true, manual: false, day: null },
+  ];
+  assert.equal(firstMovableLate(lines, today), '2026-12-06');
+  assert.equal(delayChoices(firstMovableLate(lines, today), today)[0].label, '2일 · 오늘부터');
+  assert.equal(firstMovableLate(lines.slice(0, 2), today), null);
+  assert.equal(delayChoices(null, today)[0].days, 1);
+});
 
 type Item = { id: string; date: string | null; folder: string | null };
 const items: Item[] = [

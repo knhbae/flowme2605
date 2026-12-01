@@ -7,7 +7,7 @@
  */
 import { useEffect, useRef, useState } from 'react';
 import { addDays } from '../../../../lib/flow/task-unit/compute/dates';
-import { daysToPicked, delayChoices, delayedAnchor, slashDayWeek, type DelayChoice } from '../../../../lib/flow/task-unit/compute/overdue-flow';
+import { daysToPicked, delayChoices, delayedAnchor, firstMovableLate, slashDayWeek, type DelayChoice } from '../../../../lib/flow/task-unit/compute/overdue-flow';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import { useFlows } from './FlowContext';
 import { anchorPreview, importLines } from './run-model';
@@ -37,7 +37,10 @@ export type FlowDelaySheetProps = {
 
 export function FlowDelaySheet({ store, today, folderId, title, anchorName, anchor, firstLate, onClose, onDone }: FlowDelaySheetProps) {
   const flows = useFlows();
-  const choices = delayChoices(firstLate, today);
+  const item = flows?.imports.find((i) => i.folderId === folderId && !i.undone) ?? null;
+  const lines = item ? importLines(item, store.getTasks(), store.getRepeats()) : [];
+  // 'N일 · 오늘부터' counts only the steps that move (not the ones moved by hand or finished).
+  const choices = delayChoices(item ? firstMovableLate(lines, today) : firstLate, today);
   const [pick, setPick] = useState<DelayChoice['key']>('late');
   const [picked, setPicked] = useState('');
   const [busy, setBusy] = useState(false);
@@ -45,10 +48,8 @@ export function FlowDelaySheet({ store, today, folderId, title, anchorName, anch
   const head = useRef<HTMLHeadingElement>(null);
   useEffect(() => { head.current?.focus({ preventScroll: true }); }, []);
 
-  const item = flows?.imports.find((i) => i.folderId === folderId && !i.undone) ?? null;
   const days = pick === 'pick' ? daysToPicked(anchor, picked) : choices.find((c) => c.key === pick)?.days ?? null;
   const next = delayedAnchor(anchor, days);
-  const lines = item ? importLines(item, store.getTasks(), store.getRepeats()) : [];
   let preview: ReturnType<typeof anchorPreview> | null = null;
   try { preview = next ? anchorPreview(lines, next, today, false) : null; } catch { preview = null; }
   const changed = preview?.filter((l) => l.next !== l.day) ?? [];

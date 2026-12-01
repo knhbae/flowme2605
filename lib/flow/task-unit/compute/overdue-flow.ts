@@ -59,6 +59,20 @@ export function groupOverdueByFlow<T extends Pick<OverdueItem, 'date'>>(
   return { flows, rest };
 }
 
+/**
+ * Codex r1 FIX 1 (12/2): the earliest late day among the steps '전체 미루기' really moves — open and not moved by hand.
+ * A step the person moved by hand (or finished) stays where it is, so counting it would push the moving steps past today
+ * (12/8: a hand-moved 12/1 step made '7일 · 오늘부터' land the first moving 12/6 step on 12/13). Null when none is late.
+ */
+export function firstMovableLate(lines: readonly { open: boolean; manual: boolean; day: string | null }[], today: string): string | null {
+  let first: string | null = null;
+  for (const l of lines) {
+    if (!l.open || l.manual || !l.day || l.day >= today) continue;
+    if (!first || l.day < first) first = l.day;
+  }
+  return first;
+}
+
 /** How many days the first late step is behind: pushing by this brings it to today (at least 1). */
 export function daysBehind(firstLate: string | null, today: string): number {
   if (!firstLate || firstLate >= today) return 1;

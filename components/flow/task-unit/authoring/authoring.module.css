@@ -415,7 +415,7 @@
 .rdate > span { font-size: .75rem; color: var(--a-ink2); }
 .rdate > div { display: flex; align-items: center; justify-content: space-between; gap: .5rem; }
 .rdate b { font-size: .875rem; font-weight: 700; color: var(--a-ink); }
-.rdateIn { font-size: .8125rem; color: var(--a-ink3); border: 1px dashed var(--a-line2); border-radius: 10px; padding: .25rem .625rem; }
+.rdateIn { font-size: .8125rem; color: var(--a-ink2); border: 1px dashed var(--a-line2); border-radius: 10px; padding: .25rem .625rem; }
 .rtl { list-style: none; margin: 0; padding: .25rem .875rem .5rem; display: flex; flex-direction: column; }
 .rtl > li { display: flex; gap: .625rem; padding: .5rem 0; border-top: 1px solid var(--a-line); }
 .rtl > li:first-child { border-top: 0; }

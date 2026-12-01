@@ -94,3 +94,24 @@ test('전체 미루기 시트: 6일 · 오늘부터 / 2주 / 날짜 고르기, �
   assert.ok(html.includes('업체 견적 받기') && html.includes('12/2 → <b>12/8(화) 오늘</b>'), html);
   assert.equal(shifted.length, 0, 'nothing is sent before the button');
 });
+
+test('Codex r1 FIX 1: 손으로 옮긴 밀린 일은 오늘부터 계산에서 빠진다 (12/8, 직접 옮긴 12/1 · 옮길 첫 단계 12/6 → 2일)', () => {
+  const moved = [
+    task('h1', 'f-move', '직접 옮긴 일', '2026-12-01', { moved_by_hand: true }),
+    task('h2', 'f-move', '첫 이동 단계', '2026-12-06'),
+    task('h3', 'f-move', '끝낸 단계', '2026-11-30', { status: 'done', done_on: '2026-11-30' }),
+  ];
+  const run: FlowImport = { ...imports[0], id: 'imp-h', items: [
+    { id: 'h1', kind: 'task', stepId: 's1', createdSeq: 1 }, { id: 'h2', kind: 'task', stepId: 's2', createdSeq: 1 },
+    { id: 'h3', kind: 'task', stepId: 's3', createdSeq: 1 }],
+    flow: flow('flow-move', '이사 준비', '이사 준비\n기준 날: 이사 날', [['s1', '직접 옮긴 일', -23], ['s2', '첫 이동 단계', -18], ['s3', '끝낸 단계', -24]]) };
+  const hStore = { ...store, getTasks: () => moved, getTask: (id: string) => moved.find((t) => t.id === id) } as unknown as TuStore;
+  const hFlows = { ...flows, imports: [run] } as unknown as FlowAccess;
+  const html = renderToStaticMarkup(React.createElement(PreviewContext.Provider, { value: true },
+    React.createElement(FlowContext.Provider, { value: hFlows }, React.createElement(FlowDelaySheet, { store: hStore, today: TODAY, folderId: 'f-move',
+      title: '이사 준비', anchorName: '이사 날', anchor: '2026-12-24', firstLate: '2026-12-01', onClose: () => {}, onDone: () => {} }))));
+  assert.ok(html.includes('2일 · 오늘부터'), html);
+  assert.ok(!html.includes('7일 · 오늘부터'));
+  assert.ok(html.includes('12/6 → <b>12/8(화) 오늘</b>'), 'the first moving step lands today, not 12/13');
+  assert.ok(!html.includes('직접 옮긴 일</span>'), 'the hand-moved step is not in the preview');
+});

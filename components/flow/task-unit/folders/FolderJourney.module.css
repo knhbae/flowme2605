@@ -404,7 +404,8 @@ button.bl:active, a.bl:active { background: var(--v4-press); }
   background: var(--v4-field); color: var(--v4-ink); font: inherit; font-size: 0.75rem; line-height: 18px;
   box-shadow: inset 2px 0 0 var(--fc); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer;
 }
-.mcalDone { color: var(--v4-ink3); text-decoration: line-through; }
+/* ink3 on the field is 4.43:1 in light (Codex r1 FIX 2): done items use ink2 and the line-through alone. */
+.mcalDone { color: var(--v4-ink2); text-decoration: line-through; }
 
 /* 폴더 탭 첫 화면 v1 (FLOW-FLOW-v1 5, FOLDER-SCREEN-v1): 내 폴더 먼저, 아래 따라 하는 Flow 구역. */
 .secLink { border: 0; background: none; color: var(--v4-accd); font-size: 0.8125rem; font-weight: 700; min-height: 32px; padding: 0 4px; cursor: pointer; }
