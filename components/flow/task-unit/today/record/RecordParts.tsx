@@ -9,6 +9,7 @@ import { amountText, canEndHere, chipTap, chipText, cleanGoal, hasTimer, isEnded
 import { cleanRecordText, PROGRESS_NOTES_WRITE, recordLabel, recordLimit } from '../../../../../lib/flow/task-unit/model/record-extra';
 import { subscribePageHideFlush } from '../detail-autosave';
 import { decideRecordSheetSave, type RecordSheetSaveMeta, type RecordSheetSaveOutcome } from './record-model';
+import { SheetHead } from '../SheetShell';
 import s from './record.module.css';
 
 export { decideRecordSheetSave, type RecordSheetSaveMeta, type RecordSheetSaveOutcome };
@@ -144,7 +145,7 @@ export function RecordSheet({ view, title, onSave, onTimer, onClose, history, st
   const timerLabel = view.timerStartedAt != null ? (count && view.durationMin ? '■ 멈추고 1' + unit + ' 더하기' : '■ 멈추고 기록')
     : count && view.durationMin ? '▶ ' + view.durationMin + '분 타이머 (걸리는 시간)' : '▶ 시작 (앱을 닫아도 셈)';
   return <section className={s.sheet} role="dialog" aria-modal="true" aria-label={title + ' 기록'} data-record-sheet="">
-    <header><h2>{title} 기록</h2><button type="button" onClick={onClose}>닫기</button></header>
+    <SheetHead title={title + ' 기록'} close={onClose} />
     <p className={s.sub}>{view.mode === 'pct' ? '진행률' : periodWord(view.period) + '목표 ' + round(view.goal?.target ?? 0) + unit}</p>
     <div className={s.stepper}>
       <button type="button" aria-label={step + unit + ' 빼기'} onClick={() => setDraft(v => Math.max(0, round(v - step)))}>−</button>

@@ -4,6 +4,7 @@ import type { TuTask } from '../../../../lib/flow/task-unit/model/types';
 import styles from './TuToday.module.css';
 import v4 from './TuTodayV4.module.css';
 import { originalLink } from '../migration/client';
+import { SheetHead, useSheetClose } from './SheetShell';
 export type MenuAction='move'|'copy'|'child'|'memo'|'progress'|'skip'|'folder'|'delete'|'detach'|'notify';
 export function LineMenu({task,choose,close,imported=false}:{
   task:TuTask;choose:(action:MenuAction)=>void;close:()=>void;imported?:boolean;
@@ -74,6 +75,8 @@ export function LineMenuV4({task,choose,when,close,imported=false,today,nextWeek
   const notify=!!task.do_time && root;
   const box=useRef<HTMLElement>(null),[place,setPlace]=useState<PopoverPlace|null>(null);
   const pop=!!anchor;
+  // Parts rules v1.3 (2-1): the shared shell; TaskActions already closes this menu on Esc.
+  useSheetClose(close,box,{escape:false});
   useLayoutEffect(()=>{
     const row=anchor instanceof HTMLElement && anchor.isConnected?anchor:null,el=box.current;
     if(!row || !el){setPlace(null);return;}
@@ -83,11 +86,11 @@ export function LineMenuV4({task,choose,when,close,imported=false,today,nextWeek
     window.addEventListener('resize',fit);document.addEventListener('scroll',fit,true);
     return ()=>{window.removeEventListener('resize',fit);document.removeEventListener('scroll',fit,true);};
   },[anchor,more]);
-  return <div className={styles.overlay+(pop?' '+v4.popScrim:'')} onClick={close}><section ref={box} className={styles.sheet+' '+v4.menu+(pop?' '+v4.pop:'')} role="dialog" aria-modal="true"
+  return <div className={styles.overlay+(pop?' '+v4.popScrim:'')} onClick={close}><section ref={box} className={styles.sheet+' '+v4.menu+(pop?' '+v4.pop:'')} role="dialog" aria-modal="true" data-v4-sheet="menu"
     style={pop?place?{top:place.top,left:place.left,width:place.width,maxHeight:place.maxHeight}:{opacity:0}:undefined} data-v4-pop={pop?place?.side??'below':undefined}
     aria-label={more?'할 일 메뉴 더 보기':'할 일 메뉴'} data-tu-menu-level={more?'2':'1'} onClick={e=>e.stopPropagation()}>
     {!more?<>
-      <div className={v4.menuTop}><h2>{task.title}</h2><button type="button" onClick={close}>닫기</button></div>
+      <div className={v4.menuTop}><SheetHead title={task.title} close={close}/></div>
       <div className={v4.menuMeta}>{dayLabel}</div>
       {/* V12-6: 자세히 is the first item (the row's status text opens nothing; a long press on the line opens it too). */}
       <button type="button" className={v4.detailRow+' '+v4.detailFirst} data-v4-detail="" onClick={()=>choose('detail')}><span className={v4.ti}>{icons.memo}</span><span>자세히</span><span className={v4.sub} aria-hidden="true">›</span></button>
@@ -110,7 +113,9 @@ export function LineMenuV4({task,choose,when,close,imported=false,today,nextWeek
         <span>하는 중으로</span><span className={v4.sub}>{ongoing}</span></button>}
       <button type="button" className={v4.moreRow} onClick={()=>setMore(true)}><span>더 보기 ›</span><span className={v4.sub}>하위 할 일, 알림, 복사, 지우기 …</span></button>
     </>:<>
-      <div className={v4.menuBack}><button type="button" onClick={()=>setMore(false)}>‹ 뒤로</button><b>더 보기</b><span>{task.title}</span></div>
+      <div className={v4.menuTop}><div className={v4.shGrab} aria-hidden="true"/></div>
+      <div className={v4.menuBack}><button type="button" onClick={()=>setMore(false)}>‹ 뒤로</button><b>더 보기</b><span>{task.title}</span>
+        <button type="button" className={v4.shX} aria-label="닫기" data-v4-sheet-x="" onClick={close}>✕</button></div>
       <div className={v4.ls}>
         {root && item('child','하위 할 일 추가',icons.child)}
         {/* Without a time it looks off but still answers: a short notice offers to set a time. */}

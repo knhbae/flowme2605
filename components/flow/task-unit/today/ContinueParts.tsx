@@ -10,6 +10,7 @@ import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuWhen } from '../../../../lib/flow/task-unit/model/types';
 import { DateSheet, whenLabel } from '../line/DateSheet';
+import { SheetHead, useSheetClose } from './SheetShell';
 import sheet from './TuToday.module.css';
 import v4 from './TuTodayV4.module.css';
 export { ContinuedTrace } from './ContinuedTrace';
@@ -20,6 +21,8 @@ export function ContinueSheet({ store, id, note, close, run }: {
 }) {
   const [pick, setPick] = useState(false);
   const chosen = useRef(false);
+  const box = useRef<HTMLElement>(null);
+  useSheetClose(close, box);
   const row = store.getTask(id);
   if (!row) return null;
   const today = localToday();
@@ -34,8 +37,8 @@ export function ContinueSheet({ store, id, note, close, run }: {
     continuedCommand.set(current.id, ops[0].opId);
     run(() => ops, note + ' 했어요. ' + (when.do_unit === 'day' && when.do_date ? continueDay(when.do_date) : whenLabel(when)) + '에 이어 해요.');
   }
-  return <div className={sheet.overlay} onClick={close}><section className={sheet.sheet + ' ' + v4.contSheet} role="dialog" aria-modal="true"
-    aria-label="다른 날 이어 하기" data-v4-continue-sheet="" onClick={e => e.stopPropagation()}><h2>다른 날 이어 하기</h2>
+  return <div className={sheet.overlay} data-v4-scrim="" onClick={close}><section ref={box} className={sheet.sheet + ' ' + v4.contSheet} role="dialog" aria-modal="true"
+    aria-label="다른 날 이어 하기" data-v4-continue-sheet="" data-v4-sheet="box" onClick={e => e.stopPropagation()}><SheetHead title="다른 날 이어 하기" close={close} />
     <p>{row.title} · {note} 했어요. 이어 할 날을 고르세요.</p>
     {/* 정리 v1: 내일 · 모레 · 다음 주 월 · 날짜 고르기 (the date sheet). */}
     {!pick ? <div className={v4.contDays} role="group" aria-label="이어 할 날">{continueDays(today).map(d =>
@@ -43,7 +46,7 @@ export function ContinueSheet({ store, id, note, close, run }: {
       <button type="button" data-v4-continue-day="pick" onClick={() => setPick(true)}>날짜 고르기</button></div> :
     <DateSheet startTomorrow value={addDays(today, 1)} when={{ do_unit: 'day', do_date: addDays(today, 1), do_time: null }}
       chooseWhen={choose} />}
-    <button type="button" onClick={close}>닫기</button></section></div>;
+    </section></div>;
 }
 
 /** 정리 v1: the folder tab's [보기] sheet (정리하기 · 정렬 · 끝난 폴더 보기). */
@@ -51,9 +54,11 @@ export function FolderViewSheet({ readOnly, sort, completed, hasCompleted, onOrg
   readOnly: boolean; sort: string; completed: boolean; hasCompleted: boolean;
   onOrganize: () => void; onSort: (label: string) => void; onToggleCompleted: () => void; close: () => void;
 }) {
-  return <div className={sheet.overlay} onClick={close}><section className={sheet.sheet + ' ' + v4.menu} role="dialog" aria-modal="true"
-    aria-label="폴더 보기" data-v4-folder-view="" onClick={e => e.stopPropagation()}>
-    <div className={v4.menuTop}><h2>폴더 보기</h2><button type="button" onClick={close}>닫기</button></div>
+  const box = useRef<HTMLElement>(null);
+  useSheetClose(close, box);
+  return <div className={sheet.overlay} data-v4-scrim="" onClick={close}><section ref={box} className={sheet.sheet + ' ' + v4.menu} role="dialog" aria-modal="true"
+    aria-label="폴더 보기" data-v4-folder-view="" data-v4-sheet="menu" onClick={e => e.stopPropagation()}>
+    <div className={v4.menuTop}><SheetHead title="폴더 보기" close={close} /></div>
     <div className={v4.ls}>
       <button type="button" disabled={readOnly} data-v4-organize="" onClick={onOrganize}>정리하기<span className={v4.sub}> 합치기 · 다른 폴더로 · 하위로</span></button>
       {['순서', '이름', '최근 고침'].map(label => <button type="button" key={label} aria-pressed={sort === label} onClick={() => onSort(label)}>정렬: {label}</button>)}

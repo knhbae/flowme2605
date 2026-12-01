@@ -24,7 +24,7 @@
 .plus { padding: 2px 8px; border-radius: 999px; background: var(--v4-acc, #0f766e); color: var(--v4-onacc, #fff); font-size: 12px; }
 .suggest { background: none; border: 1.5px dashed var(--v4-acc, #0f766e); color: var(--v4-accd, #0a5a53); font-weight: 600; }
 /* The sheet follows the browser font size (rem; Codex int-g P3: it stayed 17·22px at 150%). */
-.sheet { display: grid; gap: 12px; padding: 16px; font-size: 1rem; background: var(--v4-sheet, #fff); color: var(--v4-ink, #141417); }
+.sheet { display: grid; gap: 12px; padding: 0 16px 16px; font-size: 1rem; background: var(--v4-sheet, #fff); color: var(--v4-ink, #141417); }
 .sheet header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .sheet h2 { margin: 0; font-size: 1.0625rem; }
 .sheet button { min-height: 44px; min-width: 44px; padding: 0 12px; border: 0; border-radius: 8px; background: var(--v4-field, #f1f4f3);
@@ -53,9 +53,12 @@
 .unitChips button { min-width: 44px; padding: 0 8px; }
 .recordRow { display: grid; gap: 8px; }
 .recordRow button { min-height: 44px; border: 0; border-radius: 8px; font: inherit; font-weight: 700; }
-.scrim { position: fixed; inset: 0; z-index: 30; display: grid; align-items: end; background: rgb(0 0 0 / .35); }
-.panel { max-height: 85dvh; overflow: auto; border-radius: 12px 12px 0 0; background: var(--v4-bg, #fff); padding-bottom: env(safe-area-inset-bottom); }
-@media (min-width: 700px) { .scrim { align-items: center; justify-items: center; } .panel { width: min(440px, 92vw); border-radius: 12px; } }
+.scrim { position: fixed; inset: 0; z-index: 30; display: grid; align-items: end; background: var(--v4-scrim, rgb(20 20 23 / 32%)); }
+/* Parts rules v1.3 (2-1): the shell. A sheet with a field may grow past 60% (85% here). */
+.panel { max-height: 85dvh; overflow: auto; border-radius: 20px 20px 0 0; background: var(--v4-sheet, #fff); box-shadow: 0 8px 24px var(--v4-shadow, rgb(20 20 23 / 12%));
+  padding-bottom: env(safe-area-inset-bottom); overscroll-behavior: contain; }
+@media (min-width: 700px) { .scrim { align-items: center; justify-items: center; } .panel { width: min(440px, 92vw); border-radius: 20px; } }
+.sheet [data-v4-sheet-head] h2 { font-size: 1.125rem; line-height: 1.625rem; }
 /* On a today line the ring keeps at least a 44px hit target in the 44px first column. */
 .ringHost { display: contents; }
 .ringHost > .ring { min-width: 44px; width: 44px; min-height: 44px; }

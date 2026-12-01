@@ -193,47 +193,45 @@
 @media (min-width: 700px) { .fab { bottom: 24px; right: 24px; } }
 
 /* ---------- … line menu (V10-6 / V10-7) ---------- */
-.root .menu { padding: 8px 0 max(16px, env(safe-area-inset-bottom)); border-radius: 20px 20px 0 0; box-shadow: 0 -2px 16px rgb(0 0 0 / 5%);
+.root .menu { padding: 0 0 max(16px, env(safe-area-inset-bottom)); border-radius: 20px 20px 0 0; box-shadow: 0 8px 24px var(--v4-shadow); max-height: 70dvh;
   background: var(--v4-sheet); color: var(--v4-ink); }
 .root div:has(> .menu) { background: var(--v4-scrim); }
 .root .menu .qd > button:not([aria-pressed="true"]), .root .menu .tiles > button:not([aria-pressed="true"]), .root .menu .ti { background: var(--v4-sheetfield); }
-.menuTop { display: flex; align-items: flex-start; gap: 12px; padding: 8px 20px 2px; }
-.menuTop h2 { flex: 1; margin: 0; font-size: 18px; font-weight: 700; overflow-wrap: anywhere; }
-.root .menuTop > button { font-size: 13px; color: var(--v4-ink2); min-height: 36px; padding: 0 2px; }
-.menuMeta { padding: 0 20px 16px; font-size: 13px; color: var(--v4-ink2); }
-.qlabel { padding: 0 20px 8px; font-size: 13px; color: var(--v4-ink3); }
-.qd { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; padding: 0 20px 16px; }
-.root .qd > button { min-height: 44px; border-radius: 12px; background: var(--v4-field); font-size: 13px; font-weight: 600; color: var(--v4-ink); padding: 4px 2px; }
+.menuTop { padding: 0 16px; background: inherit; border-radius: inherit; position: sticky; top: 0; z-index: 2; }
+.menuMeta { padding: 0 16px 12px; font-size: 13px; line-height: 20px; color: var(--v4-ink2); }
+.qlabel { padding: 0 16px 8px; font-size: 13px; font-weight: 600; color: var(--v4-ink2); }
+.qd { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; padding: 0 16px 12px; }
+.root .qd > button { min-height: 36px; border-radius: 999px; background: var(--v4-field); font-size: 13px; font-weight: 600; color: var(--v4-ink); padding: 4px 2px; }
 /* Parts rules v1.3 (4-2): a chosen chip is a light fill + 1.5px outline + ✓, never a filled button. */
 .root .qd > button[aria-pressed="true"], .root .dbar > button[aria-pressed="true"], .root .dscroll > button[aria-pressed="true"], .root .qp > button[aria-pressed="true"] {
   background: var(--v4-accbg); color: var(--v4-ink); box-shadow: inset 0 0 0 1.5px var(--v4-sel-line); font-weight: 600; }
 .root .qd > button[aria-pressed="true"]::before, .root .dbar > button[aria-pressed="true"]::before, .root .dscroll > button[aria-pressed="true"]::before, .root .qp > button[aria-pressed="true"]::before { content: "✓ "; }
 /* icon and label inside one tile */
-.tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; padding: 4px 20px 16px; }
-.root .tiles > button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px; min-height: 80px; padding: 8px 4px;
-  border-radius: var(--v4-box-r); background: var(--v4-field); color: var(--v4-ink); text-align: center; }
+.tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; padding: 4px 16px 12px; }
+.root .tiles > button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-height: 64px; padding: 8px 4px;
+  border-radius: 8px; background: var(--v4-field); color: var(--v4-ink); text-align: center; }
 .root .tiles > button[aria-pressed="true"] { background: var(--v4-accbg); box-shadow: inset 0 0 0 1.5px var(--v4-sel-line); }
 .tiles > button:disabled { opacity: .4; }
 .ico { display: grid; place-items: center; color: var(--v4-accd); }
 .ico svg, .ti svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .f { fill: currentColor; opacity: .2; stroke: none; }
 .half { fill: currentColor; opacity: .45; stroke: none; }
-.tlb { font-size: 13px; line-height: 1.3; word-break: keep-all; }
-.root .moreRow { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 54px; padding: 0 20px;
-  color: var(--v4-accd); font-size: 16px; font-weight: 700; text-align: start; }
+.tlb { font-size: 12px; line-height: 16px; font-weight: 600; word-break: keep-all; }
+.root .moreRow { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 48px; padding: 0 16px;
+  color: var(--v4-accd); font-size: 16px; font-weight: 600; text-align: start; }
 .moreRow .sub { font-weight: 400; }
 .sub { margin-inline-start: auto; font-size: 13px; color: var(--v4-ink3); }
-.menuBack { display: flex; align-items: center; gap: 8px; padding: 8px 20px 8px; }
+.menuBack { display: flex; align-items: center; gap: 8px; padding: 0 4px 8px 16px; }
 .root .menuBack > button { min-height: 40px; padding: 0 2px; font-size: 16px; color: var(--v4-ink2); }
 .menuBack b { font-size: 18px; margin-inline-start: 6px; color: var(--v4-ink); }
-.menuBack span { margin-inline-start: auto; max-width: 45%; font-size: 13px; color: var(--v4-ink3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.menuBack span { margin-inline-start: auto; min-width: 0; max-width: 45%; font-size: 13px; color: var(--v4-ink3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ls { padding: 2px 0; }
-.root .ls > button, .root .ls > a { display: flex; align-items: center; gap: 16px; width: 100%; min-height: 54px; padding: 0 20px; font-size: 16px;
+.root .ls > button, .root .ls > a { display: flex; align-items: center; gap: 16px; width: 100%; min-height: 48px; padding: 0 16px; font-size: 16px;
   color: var(--v4-ink); text-align: start; text-decoration: none; border-radius: 0; }
 .ls > button:disabled { opacity: .45; }
 .ti { width: 40px; height: 40px; flex: none; border-radius: 12px; background: var(--v4-field); display: grid; place-items: center; color: var(--v4-ink2); }
 .ti svg { width: 22px; height: 22px; }
-.del { margin: 6px 20px 0; padding: 8px 0 0; border-block-start: 1px solid var(--v4-line); }
+.del { margin: 8px 16px 0; padding: 8px 0 0; border-block-start: 1px solid var(--v4-line); }
 .root .del > button { padding: 0; color: var(--v4-red); }
 .root .menu .del .ti { background: var(--v4-redbg); color: var(--v4-red); }
 
@@ -437,7 +435,7 @@
 /* Long-press opens 자세히: a line that is not being written does not select its text on a long press. */
 .root :global([data-tu-line] textarea:not(:focus)) { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 /* ⋯ level 1: 자세히 and 오늘은 여기까지, 이어 하기 rows */
-.root .detailRow { display: flex; align-items: center; gap: 16px; width: 100%; min-height: 50px; padding: 0 20px; font-size: 16px; font-weight: 700; color: var(--v4-ink); text-align: start; }
+.root .detailRow { display: flex; align-items: center; gap: 16px; width: 100%; min-height: 48px; padding: 0 16px; font-size: 16px; font-weight: 400; color: var(--v4-ink); text-align: start; }
 .root .detailRow .sub { font-weight: 400; }
 /* 오늘의 "↪ … 40%까지 · 이어서 →" trace */
 .cont { margin: 0 6px 4px; }
@@ -663,7 +661,7 @@
 .phint { margin: 8px 12px 4px; padding: 8px 12px; border-radius: 12px; background: var(--v4-field); font-size: 13px; line-height: 1.55; color: var(--v4-ink2); }
 .root .phint > button, .root .pastNote > button { display: inline; min-height: 0; margin-inline-start: 4px; padding: 0; font-size: 13px; font-weight: 700; color: var(--v4-accd); }
 .pastLines { padding: 0 8px 8px; }
-.pastNote { margin: 4px 20px 10px; font-size: 13px; color: var(--v4-ink2); }
+.pastNote { margin: 4px 16px 12px; font-size: 13px; color: var(--v4-ink2); }
 /* QA P3 (16f367ec): the temporary end hold that keeps the view still when a line leaves a day near the list end. */
 .root :global([data-tu-scroll="days"]) { padding-block-end: calc(24px + var(--v4-kb-space, 0px) + var(--v4-end-hold, 0px)); }
 /* Repeats on v12 screens (QA repeat gap, 11/22): ⋯ 44x44, the folder page's rule header lined up, past-view rows. */
@@ -923,3 +921,23 @@
 .pnote { flex: 1 1 160px; min-width: 0; color: var(--v4-ink); overflow-wrap: anywhere; }
 .root .pmore { display: flex; align-items: center; justify-content: center; width: 100%; min-height: 40px; margin-top: 4px; border: 0; border-radius: 8px;
   background: var(--v4-field); color: var(--v4-accd); font-size: 13px; font-weight: 700; cursor: pointer; }
+/* ---------- parts rules v1.3 (2-1): one sheet shell (SheetShell.tsx) ---------- */
+/* Raised background, 20px top corners, 16px sides, the handle, a 2-line title and ✕ (44×44) at the top right. The head is
+   the swipe-down area, so it takes no touch scrolling. Fallbacks are the light values for a host outside the today root. */
+.shHead { position: sticky; top: 0; z-index: 2; padding: 0 0 4px; background: inherit; touch-action: none; }
+.shGrab { width: 36px; height: 4px; margin: 8px auto 4px; border-radius: 999px; background: var(--v4-cbb, #8a8a95); }
+.shRow { display: flex; align-items: flex-start; gap: 8px; margin-inline-end: -12px; }
+.shRow > :not(.shTitle):not(.shX) { flex: none; align-self: center; }
+.shRow > .shTitle { flex: 1; min-width: 0; margin: 0; padding-block-start: 8px; font-size: 18px; line-height: 26px; font-weight: 700; color: var(--v4-ink, #141417);
+  overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
+.shRow > .shX, .root .menuBack > .shX { flex: none; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; border-radius: 8px; background: none;
+  font: inherit; font-size: 18px; line-height: 1; color: var(--v4-ink2, #5b5c66); cursor: pointer; }
+.shRow > .shX:hover { background: var(--v4-press, #f0f0f2); }
+:global([data-v4-layout="tablet"]) .shGrab, :global([data-v4-layout="pc"]) .shGrab, .pop .shGrab { display: none; }
+:global([data-v4-layout="tablet"]) .shHead, :global([data-v4-layout="pc"]) .shHead { padding-block-start: 8px; }
+.root :global(section[data-v4-sheet]) { background: var(--v4-sheet); color: var(--v4-ink); box-shadow: 0 8px 24px var(--v4-shadow); overscroll-behavior: contain; }
+.root :global([data-v4-scrim]) { background: var(--v4-scrim); }
+/* Sheets drawn with the shared TuToday .sheet: 16px sides, 60% high, the head stays while the body scrolls. */
+.root :global(section[data-v4-sheet="box"]) { max-height: 60dvh; padding: 0 16px max(16px, env(safe-area-inset-bottom)); border-radius: 20px 20px 0 0; }
+.root :global(section[data-v4-sheet="box"]) > .shHead { margin-inline: -16px; padding-inline: 16px; }
+@media (min-width: 700px) { .root :global(section[data-v4-sheet="box"]) { max-height: 86dvh; border-radius: 20px; } }

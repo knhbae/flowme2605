@@ -23,14 +23,12 @@
 /* 저장 믿음 (12/1): the save-status sheet's buttons sit where the notice is; it steps out while the sheet is open. */
 :global(body:has([data-tu-save-sheet])) .snack { visibility: hidden; }
 .scrim { position: fixed; inset: 0; z-index: 30; display: flex; align-items: flex-end; justify-content: center; background: var(--v4-scrim); }
-.sheet { width: 100%; max-width: 560px; max-height: min(86dvh, 720px); display: flex; flex-direction: column; border-radius: 12px 12px 0 0;
-  background: var(--v4-sheet); color: var(--v4-ink); padding-bottom: env(safe-area-inset-bottom); }
+.sheet { width: 100%; max-width: 560px; max-height: min(60dvh, 720px); display: flex; flex-direction: column; border-radius: 20px 20px 0 0;
+  background: var(--v4-sheet); color: var(--v4-ink); box-shadow: 0 8px 24px var(--v4-shadow); padding-bottom: env(safe-area-inset-bottom); }
 :global([data-v4-layout="tablet"]) .scrim, :global([data-v4-layout="pc"]) .scrim { align-items: center; }
-:global([data-v4-layout="tablet"]) .sheet, :global([data-v4-layout="pc"]) .sheet { border-radius: 12px; max-width: 480px; }
-.sheetHead { display: flex; align-items: center; gap: 8px; padding: 12px 8px 4px 20px; }
-.sheetHead h2 { flex: 1; min-width: 0; margin: 0; font-size: 18px; font-weight: 700; overflow-wrap: anywhere; }
-.sheetHead button { flex: none; width: 44px; height: 44px; background: none; font-size: 18px; color: var(--v4-ink2); }
-.sheetBody { overflow: auto; padding: 4px 12px 16px; }
+:global([data-v4-layout="tablet"]) .sheet, :global([data-v4-layout="pc"]) .sheet { border-radius: 20px; max-width: 480px; max-height: min(86dvh, 720px); }
+.sheetHead { flex: none; padding: 0 16px; background: inherit; border-radius: inherit; }
+.sheetBody { overflow: auto; padding: 4px 8px 16px; }
 .item, .dayList > button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 48px; padding: 8px 8px; border-radius: 8px;
   background: none; text-align: start; font-size: 16px; color: var(--v4-ink); }
 .item > span:first-child, .dayList > button > span:first-child { flex: 1; min-width: 0; overflow-wrap: anywhere; }

@@ -22,6 +22,7 @@ import { clearStagedDetailOp, releaseInFlightDetailOp, stageDetailOp } from '../
 import { takePress } from './press-wait';
 import type { TuTask } from '../../../../../lib/flow/task-unit/model/types';
 import { snack } from '../preview-context';
+import { useSheetClose } from '../SheetShell';
 import { GoalEditor, RecordChip, RecordRing, RecordSheet, SuggestChip, type RecordSheetSaveMeta } from './RecordParts';
 import {
   checkOps, recordNoteOp, occurrenceRecordOp, occurrenceView, planOccurrenceRecordSheetCommands,
@@ -194,9 +195,11 @@ function Overlay({ close, children }: { close: () => void; children: ReactNode }
     window.addEventListener('keydown', key);
     return () => window.removeEventListener('keydown', key);
   }, [close]);
+  // Parts rules v1.3 (2-1): swipe down on the head closes it too (Esc is handled above, with the IME guard).
+  useSheetClose(close, panelRef, { escape: false });
   if (typeof document === 'undefined') return null;
   return createPortal(<div className={v4.root}><div className={s.scrim} data-record-scrim="" onClick={close}>
-    <div className={s.panel} ref={panelRef}
+    <div className={s.panel} ref={panelRef} data-v4-sheet-panel=""
       onKeyDown={e => {
         if (e.key !== 'Tab' || e.altKey || e.ctrlKey || e.metaKey) return;
         const list = focusablesIn(e.currentTarget);

@@ -1,6 +1,8 @@
 import type { TuConflict, TuConflictValue } from '../../../../lib/flow/task-unit/model/types';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
-import { useState } from 'react';
+import { useContext, useRef, useState } from 'react';
+import { PreviewContext } from './preview-context';
+import { SheetHead, useSheetClose } from './SheetShell';
 import { whenLabel } from '../line/DateSheet';
 import styles from './TuToday.module.css';
 import { conflictHeading, openConflictItems } from '../../../../lib/flow/task-unit/compute/conflict-list';
@@ -22,9 +24,12 @@ export function ConflictPick({conflict, store, close}: {conflict: TuConflict; st
   const choices = [{kind:'kept' as const, device:undefined, value:conflict.kept, local:!local},
     ...conflict.other.map(other => ({kind:'other' as const, device:other.d, value:other.v, local:other === local}))];
   choices.sort((a,b) => Number(b.local) - Number(a.local));
-  return <div className={styles.overlay} onClick={close}><section className={styles.sheet} role="dialog"
-    aria-label="두 기기에서 고침" onClick={event => event.stopPropagation()}>
-    <h2>두 기기에서 고침</h2>
+  // Parts rules v1.3 (2-1): the shared shell for preview accounts (TuToday already closes this on Esc).
+  const preview = useContext(PreviewContext), box = useRef<HTMLElement>(null);
+  useSheetClose(close, box, { escape: false });
+  return <div className={styles.overlay} data-v4-scrim={preview ? '' : undefined} onClick={close}><section ref={box} className={styles.sheet} role="dialog"
+    aria-label="두 기기에서 고침" data-v4-sheet={preview ? 'box' : undefined} onClick={event => event.stopPropagation()}>
+    {preview ? <SheetHead title="두 기기에서 고침" close={close} /> : <h2>두 기기에서 고침</h2>}
     {openConflictItems([conflict],store.getTask,store.getFolders()).map(item=><p key={item.id} data-tu-conflict-what="">{conflictHeading(item)}</p>)}
     <div className={styles.choices}>{choices.map(choice => <div key={choice.device ?? 'kept'}>
       <p>{label(choice.value)}</p>
@@ -34,6 +39,6 @@ export function ConflictPick({conflict, store, close}: {conflict: TuConflict; st
         onClick={()=>void resolve('both',choice.device)}>둘 다 남기기</button>}
     </div>)}</div>
     {error && <p role="alert">고른 내용을 저장하지 못했습니다. 다시 시도해 주세요.</p>}
-    <button type="button" onClick={close}>닫기</button>
+    {!preview && <button type="button" onClick={close}>닫기</button>}
   </section></div>;
 }

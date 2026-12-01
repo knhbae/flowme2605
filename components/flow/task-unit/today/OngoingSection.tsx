@@ -3,7 +3,7 @@
 // one-line trace on today for a day with a record, and the sheet with 잠시 멈춤 · 다시 시작 · 끝내기 · 일반 할 일로.
 // The half-filled circle opens the record sheet; it never ends the task. No nudges in step 1.
 // 모델 v2 (12/1): a 하는 중 may carry a date and time; its row says when (오늘 20:00), a past one in grey (지난 계획 12/1).
-import { useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { addDays, daysBetween, weekday } from '../../../../lib/flow/task-unit/compute/dates';
 import { amountText } from '../../../../lib/flow/task-unit/compute/record-kind';
@@ -21,6 +21,7 @@ import { recordTask } from '../line/TuLine';
 import { snack } from './preview-context';
 import { RecordSheetFor, ringTask } from './record/RecordSlots';
 import { taskView } from './record/record-model';
+import { SheetHead, useSheetClose } from './SheetShell';
 import styles from './TuToday.module.css';
 import v4 from './TuTodayV4.module.css';
 import og from './Ongoing.module.css';
@@ -118,6 +119,8 @@ function OngoingSheet({ store, row, today, writable, close, record }: {
   store: TuStore; row: Row; today: string; writable: boolean; close: () => void; record: () => void;
 }) {
   const [pick, setPick] = useState(false), [day, setDay] = useState(addDays(today, 1)), [error, setError] = useState('');
+  const box = useRef<HTMLElement>(null);
+  useSheetClose(close, box);
   const t = row.task, h = () => ({ opId: newOpId(), at: Date.now(), today });
   const run = (work: () => Promise<void>) => { setError(''); work().then(close, e => setError(e instanceof RangeError ? e.message : '저장하지 못했어요. 다시 시도해 주세요.')); };
   const finish = () => run(async () => {
@@ -134,9 +137,9 @@ function OngoingSheet({ store, row, today, writable, close, record }: {
   const keep = () => run(() => send(store, returnOngoingOp(t, { do_unit: t.do_unit, do_date: t.do_date, do_time: t.do_time }, t.sort_key, h()),
     '일반 할 일로 바꿨어요', '“' + t.title + '” · 날짜는 그대로예요'));
   const choices = [today, addDays(today, 1), addDays(today, 7)];
-  return <Portal><div className={styles.overlay} onClick={close}><section className={styles.sheet + ' ' + og.sheet} role="dialog" aria-modal="true"
-    aria-label={'하는 중 · ' + t.title} onClick={e => e.stopPropagation()}>
-    <div className={og.sheetHead}><h2>{t.title}</h2><span className={og.badge}>{row.state.mode === 'paused' ? '잠시 멈춤' : '하는 중'}</span></div>
+  return <Portal><div className={styles.overlay} data-v4-scrim="" onClick={close}><section ref={box} className={styles.sheet + ' ' + og.sheet} role="dialog" aria-modal="true"
+    aria-label={'하는 중 · ' + t.title} data-v4-sheet="box" onClick={e => e.stopPropagation()}>
+    <SheetHead title={t.title} close={close}><span className={og.badge}>{row.state.mode === 'paused' ? '잠시 멈춤' : '하는 중'}</span></SheetHead>
     <p className={og.meta}><WhenPart task={t} today={today} />{(row.folder ? '폴더: ' + row.folder + ' · ' : '') + metaText(row, today)}</p>
     <button type="button" className={og.opt} disabled={store.readOnly} onClick={record}><b>기록하기</b><span>오늘 한 만큼과 한 줄을 남겨요</span></button>
     {writable && (row.state.mode === 'paused'
@@ -160,7 +163,6 @@ function OngoingSheet({ store, row, today, writable, close, record }: {
       <button type="button" className={og.confirm} disabled={store.readOnly || day < today} onClick={back}>{slashDay(day)} 일반 할 일로 되돌리기</button>
     </div>}
     {error && <p role="alert" className={og.error}>{error}</p>}
-    <button type="button" onClick={close}>닫기</button>
   </section></div></Portal>;
 }
 

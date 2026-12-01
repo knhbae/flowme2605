@@ -1,0 +1,89 @@
+'use client';
+// Parts rules v1.3 (PARTS-RULES-v1.md 2-1): one sheet shell. Every sheet has the handle, a title and ✕ at the top right, and
+// closes the same ways: ✕, a press on the scrim (each sheet's own overlay), a swipe down on the handle or head, and Esc.
+// Only the top sheet answers Esc, so a picker opened over a sheet closes alone.
+import { useEffect, useRef, type HTMLAttributes, type ReactNode, type RefObject } from 'react';
+import v4 from './TuTodayV4.module.css';
+
+/** How far down the head has to travel before the sheet closes, and how tall the head (the swipe area) is. */
+export const SWIPE_CLOSE_PX = 72;
+export const SWIPE_HEAD_PX = 64;
+
+/** Esc closes this sheet when it is the top one and no composition or inner control has taken the key. */
+export function escapeCloses(stack: readonly symbol[], id: symbol, e: { key: string; isComposing?: boolean; keyCode?: number; defaultPrevented?: boolean }) {
+  return e.key === 'Escape' && !e.isComposing && e.keyCode !== 229 && !e.defaultPrevented && stack[stack.length - 1] === id;
+}
+/** A mostly vertical pull down past the threshold closes the sheet. */
+export function swipeCloses(dy: number, dx: number) {
+  return dy > SWIPE_CLOSE_PX && Math.abs(dx) < dy;
+}
+
+const stack: symbol[] = [];
+
+/** `escape: false` where a parent already closes the sheet on Esc (TaskActions for the task menu and the move sheet); such a
+ *  sheet stays out of the Esc stack. */
+export function useSheetClose(close: () => void, box: RefObject<HTMLElement | null>, { escape = true }: { escape?: boolean } = {}) {
+  const latest = useRef(close);
+  latest.current = close;
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const id = Symbol('sheet');
+    if (escape) stack.push(id);
+    const key = (e: KeyboardEvent) => {
+      if (!escapeCloses(stack, id, e)) return;
+      e.preventDefault();
+      latest.current();
+    };
+    const el = box.current;
+    let start: { x: number; y: number; pointer: number } | null = null;
+    const down = (e: PointerEvent) => {
+      if (!el || (e.pointerType === 'mouse' && e.button !== 0)) return;
+      const target = e.target instanceof Element ? e.target : null;
+      if (target?.closest('input, textarea, select, [contenteditable="true"]')) return;
+      if (e.clientY - el.getBoundingClientRect().top > SWIPE_HEAD_PX && !target?.closest('[data-v4-sheet-head]')) return;
+      start = { x: e.clientX, y: e.clientY, pointer: e.pointerId };
+    };
+    const move = (e: PointerEvent) => {
+      if (!el || !start || e.pointerId !== start.pointer) return;
+      const dy = e.clientY - start.y;
+      el.style.transform = dy > 0 && Math.abs(e.clientX - start.x) < dy ? 'translateY(' + dy + 'px)' : '';
+    };
+    const up = (e: PointerEvent) => {
+      if (!el || !start || e.pointerId !== start.pointer) return;
+      const shut = swipeCloses(e.clientY - start.y, e.clientX - start.x);
+      start = null;
+      el.style.transform = '';
+      if (shut) latest.current();
+    };
+    if (escape) window.addEventListener('keydown', key);
+    el?.addEventListener('pointerdown', down);
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+    return () => {
+      window.removeEventListener('keydown', key);
+      el?.removeEventListener('pointerdown', down);
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      window.removeEventListener('pointercancel', up);
+      const at = stack.indexOf(id);
+      if (at >= 0) stack.splice(at, 1);
+    };
+  }, [box, escape]);
+}
+
+/** The head: handle, title (2 lines at most) with anything that belongs beside it (a badge), and ✕ named 닫기. */
+export function SheetHead({ title, close, children, as: Tag = 'h2' }: { title: ReactNode; close: () => void; children?: ReactNode; as?: 'h2' | 'h3' }) {
+  return <div className={v4.shHead} data-v4-sheet-head="">
+    <div className={v4.shGrab} aria-hidden="true" />
+    <div className={v4.shRow}><Tag className={v4.shTitle}>{title}</Tag>{children}
+      <button type="button" className={v4.shX} aria-label="닫기" data-v4-sheet-x="" onClick={close}>✕</button></div>
+  </div>;
+}
+
+/** The sheet itself, for a sheet component that has no hooks of its own (MoveSheet is also called as a plain function). */
+export function SheetSection({ close, escape = true, children, ...rest }: HTMLAttributes<HTMLElement> & { close: () => void; escape?: boolean; children: ReactNode }) {
+  const box = useRef<HTMLElement>(null);
+  useSheetClose(close, box, { escape });
+  return <section ref={box} {...rest}>{children}</section>;
+}

@@ -14,16 +14,18 @@
 .scrim { position: fixed; inset: 0; z-index: 40; background: var(--v4-scrim, rgb(16 20 19 / 32%)); display: flex; align-items: flex-end; justify-content: center; }
 .clear { background: transparent; align-items: center; }
 .sheet { width: min(100%, 560px); max-height: 82dvh; display: flex; flex-direction: column; background: var(--v4-sheet, #fff);
-  color: var(--v4-ink, #131716); border-radius: 20px 20px 0 0; box-shadow: 0 -8px 24px rgb(0 0 0 / 16%);
+  color: var(--v4-ink, #141417); border-radius: 20px 20px 0 0; box-shadow: 0 8px 24px var(--v4-shadow, rgb(20 20 23 / 12%));
   padding-bottom: env(safe-area-inset-bottom); overscroll-behavior: contain; }
 .pop { position: fixed; width: 360px; max-height: 420px; border: 1px solid var(--v4-line, #eceeed); border-radius: 12px;
   box-shadow: 0 16px 36px rgb(0 0 0 / 18%); padding: 8px 0 0; }
-.grab { flex: none; width: 36px; height: 4px; border-radius: 2px; background: var(--v4-cbb, #c2c9c6); margin: 8px auto 4px; }
+.grab { flex: none; width: 36px; height: 4px; border-radius: 999px; background: var(--v4-cbb, #8a8a95); margin: 8px auto 4px; }
+/* The handle and head are the swipe-down area (SheetShell). */
+.sheet > .grab, .sheet .head { touch-action: none; }
 
 .find { display: flex; flex-direction: column; min-height: 0; flex: 1; color: var(--v4-ink, #131716); }
 .head { display: flex; align-items: center; gap: 4px; padding: 2px 12px 2px 16px; }
 .find .head h3 { margin: 0; flex: 1; font-size: 16px; font-weight: 700; overflow-wrap: anywhere; }
-.find .icon { min-width: 36px; min-height: 36px; border: 0; border-radius: 8px; background: none; color: var(--v4-ink2, #58625f); font: inherit; font-size: 18px; cursor: pointer; }
+.find .icon { min-width: 44px; min-height: 44px; border: 0; border-radius: 8px; background: none; color: var(--v4-ink2, #58625f); font: inherit; font-size: 18px; cursor: pointer; }
 .note { margin: 0 16px 6px; font-size: 12px; color: var(--v4-ink3, #6b7671); }
 .q { margin: 4px 16px 6px; display: flex; align-items: center; gap: 8px; background: var(--v4-field, #f1f4f3); border-radius: 8px; padding: 0 12px; min-height: 42px; }
 .find .q input { flex: 1; min-width: 0; border: 0; background: none; color: inherit; font: inherit; font-size: 16px; outline: none; padding: 8px 0; }

@@ -10,11 +10,13 @@
 .sheet { order: -1; width: 100%; max-height: min(37dvh, 300px); overflow: auto; border-block-end: 1px solid var(--flowme-border); padding: 8px 3px; }
 .sheet > div, .sheet form { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; }
 .sheet form { margin-block-start: 6px; }
-.sheet input { min-width: 0; border: 1px solid var(--flowme-border-strong); border-radius: 8px; padding: 4px; font: inherit; }
+.sheet input { min-width: 0; border: 1px solid var(--v4-line, var(--flowme-border-strong)); border-radius: 8px; padding: 4px; font: inherit;
+  background: var(--v4-field, var(--flowme-surface, #fff)); color: inherit; }
+.sheet button[aria-pressed="true"] { background: var(--v4-accbg, var(--flowme-surface-selected, #e0efea)); box-shadow: inset 0 0 0 1.5px var(--v4-sel-line, transparent); font-weight: 600; }
 .calendar { display: grid !important; grid-template-columns: repeat(7, minmax(0, 1fr)); }
 .calendar button { min-height: 32px; padding: 2px; }
 .week {display:grid !important;grid-template-columns:repeat(7,minmax(0,1fr));}
-.week button {padding-inline:2px;}
+.week > button {padding-inline:0 !important;white-space:nowrap;word-break:keep-all;}
 .week small {display:block;}
 .month { justify-content: space-between; }
 @media (min-width: 700px) {

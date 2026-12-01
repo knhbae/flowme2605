@@ -3,6 +3,7 @@ import type { TuFolder, TuWhen } from '../../../../lib/flow/task-unit/model/type
 import type { Destination } from '../../../../lib/flow/task-unit/actions/commands';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import { v4Part } from './preview-context';
+import { SheetHead, SheetSection } from './SheetShell';
 import styles from './TuToday.module.css';
 // 폴더 고르기 v1 (12/1): preview accounts get the shared 칩 줄 + 찾기 창 in place of the folded list; it loads with the today-v4
 // parts (this sheet is on the first load), other accounts keep the list.
@@ -14,8 +15,9 @@ export function MoveSheet({title,when,mode,direct,choose,folders,chooseFolder,cl
   maxDay?:string|null;onAnchor?:()=>void;when:TuWhen;mode:'move'|'copy';direct:()=>void;choose:(when:NonNullable<Destination['when']>)=>void;folders:readonly TuFolder[];
   chooseFolder:(id:string|null)=>void;close:()=>void;
 }){
-  return <div className={styles.overlay} onClick={close}><section className={styles.sheet} role="dialog" aria-modal="true"
-    aria-label={title} onClick={e=>e.stopPropagation()}><h2>{title}</h2>
+  // Parts rules v1.3 (2-1): the shared shell (swipe down; Esc is TaskActions'). Preview only: other accounts keep the old sheet.
+  return <div className={styles.overlay} data-v4-scrim={preview?'':undefined} onClick={close}><SheetSection close={close} escape={false} className={styles.sheet} role="dialog" aria-modal="true"
+    aria-label={title} data-v4-sheet={preview?'box':undefined} onClick={e=>e.stopPropagation()}>{preview?<SheetHead title={title} close={close}/>:<h2>{title}</h2>}
     <button type="button" onClick={direct}>놓을 자리 직접 고르기</button>
     <DateSheet commitTimeOnly startTomorrow calendarOpen={calendar} {...{maxDay,onAnchor}} value={when.do_date} when={when} chooseWhen={(date,timeChanged)=>choose(timeChanged?date:{do_unit:date.do_unit,do_date:date.do_date})}/>
     {preview&&store?<div data-move-folder=""><h3>{mode==='copy'?'다른 폴더에 복사하기':'다른 폴더로 옮기기'}</h3>
@@ -25,6 +27,6 @@ export function MoveSheet({title,when,mode,direct,choose,folders,chooseFolder,cl
       <button type="button" onClick={()=>chooseFolder(null)}>폴더 없음</button>
       {folders.filter(f=>!f.deleted_at).map(f=><button type="button" key={f.id} onClick={()=>chooseFolder(f.id)}>{f.title}</button>)}
     </details>}
-    <button type="button" onClick={close}>닫기</button>
-  </section></div>;
+    {!preview&&<button type="button" onClick={close}>닫기</button>}
+  </SheetSection></div>;
 }

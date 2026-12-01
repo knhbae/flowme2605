@@ -15,6 +15,7 @@ import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuFolder } from '../../../../lib/flow/task-unit/model/types';
 import { folderColors } from '../folders/FolderIcon';
 import { snack } from '../today/preview-context';
+import { useSheetClose } from '../today/SheetShell';
 import s from './FolderPicker.module.css';
 
 const NONE_COLOR = 'var(--fc-slate, #5f6470)';
@@ -99,6 +100,8 @@ export function FolderFind(props: FolderFindProps) {
   const [failed, setFailed] = useState('');
   const [wide] = useState(isWide);
   const field = useRef<HTMLInputElement>(null), list = useRef<HTMLDivElement>(null), box = useRef<HTMLElement>(null);
+  // Parts rules v1.3 (2-1): Esc from anywhere in the sheet (the field already answers it), the scrim, ✕, a swipe down on the head.
+  useSheetClose(close, box, { escape: mode !== 'inline' });
   const composing = useRef(false), endedAt = useRef(-1e9), sent = useRef(false);
   const listId = useId();
   const lastUsed = useMemo(() => folderLastUsed(tasks), [tasks]);
@@ -237,7 +240,7 @@ export function FolderFind(props: FolderFindProps) {
   </div>;
   if (mode === 'inline') return body;
   return <div className={s.scrim + (wide ? ' ' + s.clear : '')} data-folder-find-layer="" onClick={close}>
-    <section ref={box} role="dialog" aria-modal="true" aria-label={title} className={s.sheet + (wide ? ' ' + s.pop : '')}
+    <section ref={box} role="dialog" aria-modal="true" aria-label={title} className={s.sheet + (wide ? ' ' + s.pop : '')} data-v4-sheet="find"
       style={place} onClick={event => event.stopPropagation()}>
       {!wide && <div className={s.grab} aria-hidden="true" />}
       {body}

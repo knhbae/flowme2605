@@ -7,6 +7,7 @@ import { addDays, endOfMonth, localToday, weekday } from '../../../../lib/flow/t
 import { monthDay, movedText, movingText, quickDays } from '../../../../lib/flow/task-unit/compute/today-d4';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import { snack } from './preview-context';
+import { SheetHead, useSheetClose } from './SheetShell';
 import d4 from './TodayD4.module.css';
 
 /** A month to pick a day from (날짜 고르기). Monday first, like the rest of the app. */
@@ -42,19 +43,17 @@ export function QuickDayList({ today, pick, skip, count, verb = '' }: { today: s
   </div>;
 }
 
-/** A sheet on a phone, a centred box on wider screens; closes on the scrim and Escape. */
+/** A sheet on a phone, a centred box on wider screens; the shared shell (handle, title, ✕; scrim, swipe down, Escape). */
 export function D4Sheet({ title, close, children, label }: { title: string; close: () => void; children: React.ReactNode; label?: string }) {
   const box = useRef<HTMLElement>(null);
+  useSheetClose(close, box);
   useEffect(() => {
-    const key = (e: KeyboardEvent) => { if (e.key === 'Escape' && !e.isComposing) close(); };
-    window.addEventListener('keydown', key);
     box.current?.querySelector<HTMLElement>('button')?.focus({ preventScroll: true });
-    return () => window.removeEventListener('keydown', key);
-  }, [close]);
-  return <div className={d4.scrim} onClick={close}>
-    <section ref={box} className={d4.sheet} role="dialog" aria-modal="true" aria-label={label ?? title} onClick={e => e.stopPropagation()}>
-      <div className={d4.sheetHead}><h2>{title}</h2><button type="button" aria-label="닫기" onClick={close}>✕</button></div>
-      <div className={d4.sheetBody}>{children}</div>
+  }, []);
+  return <div className={d4.scrim} data-v4-scrim="" onClick={close}>
+    <section ref={box} className={d4.sheet} role="dialog" aria-modal="true" aria-label={label ?? title} data-v4-sheet="" onClick={e => e.stopPropagation()}>
+      <div className={d4.sheetHead}><SheetHead title={title} close={close} /></div>
+      <div className={d4.sheetBody} data-v4-sheet-body="">{children}</div>
     </section></div>;
 }
 
