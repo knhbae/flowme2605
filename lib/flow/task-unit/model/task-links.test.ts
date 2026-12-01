@@ -262,6 +262,11 @@ test('SQL 20261202100000: replaces only tu_own_values_valid_v1 and tu_repeat_val
     assert.match(precheck, new RegExp(`when '${first}' then 'PASS_BASE\\|'\\s+when '${second}' then 'PASS_APPLIED\\|'`));
   }
   assert.match(down, /NEW_FIELD_ROWS_EXIST/);
+  // Codex r4 FIX 2: the locks come before the row check, in the same transaction as the swap.
+  assert.ok(down.includes(["begin;", "set local search_path=pg_catalog;", "set local lock_timeout='15s';",
+    'lock table flowme_private.tu_accounts_v1 in exclusive mode;',
+    'lock table flowme_private.tu_tasks_v1, flowme_private.tu_repeats_v1, flowme_private.tu_occurrences_v1 in share row exclusive mode;',
+    'do $guard$'].join('\n')), 'locks first');
   for (const key of ["array['links','after']", "c.value ? 'memo'", "array['links','item_memos']"]) assert.ok(down.includes(key), key);
   for (const check of [verify, precheck]) {
     assert.match(check, /begin read only/i);

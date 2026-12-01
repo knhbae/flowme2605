@@ -25,7 +25,7 @@
 | 장치 | 위치 | 하는 일 |
 |---|---|---|
 | 읽기 수준 헤더 | `model/wire.ts` `TU_READ_LEVEL = 2`, `tu-transport.ts` | 이 빌드부터 모든 TU 요청에 `X-FlowMe-TU-Read: 2`를 붙인다. 12/1 이전 앱은 헤더가 없어 0으로 본다. 수준 2는 위 네 칸과 시간 조각을 모두 읽는다는 뜻이다. |
-| 서버 최저 수준 | env `FLOWME_TU_MIN_READ` | 요청 수준이 이 값보다 낮으면 open·pull·apply 모두 503으로 답하고, 응답 머리에 `X-FlowMe-TU-Gate: read-level`을 붙인다. 비어 있으면 0이라 모든 앱을 받는다. |
+| 서버 최저 수준 | env `FLOWME_TU_MIN_READ` | 요청 수준이 이 값보다 낮으면 open·pull·apply와 백업 내려받기(`/api/alpha/tasks/backup`)를 모두 503으로 답하고, 응답 머리에 `X-FlowMe-TU-Gate: read-level`을 붙인다. 비어 있으면 0이라 모든 앱을 받는다. |
 | 새 칸 쓰기 | env `FLOWME_TU_FIELDS_WRITE=on` | 위 네 칸을 쓰는 명령을 받는다. `own_values`에 `links`·`after`·`item_memos` 키가 있거나(빈 링크 목록 포함) `checklist` 항목에 `memo`가 있는 명령이 대상이다. `FLOWME_TU_MIN_READ`가 2 이상이고 요청 수준도 2 이상일 때만 받는다. 그 밖에는 `fields-off`로 거절한다. r3까지의 이름 `FLOWME_TU_LINKS_WRITE`는 쓰지 않는다. |
 | 시간 조각 쓰기 | env `FLOWME_TU_TIME_BLOCKS_WRITE=on` | `block.put`·`block.delete`를 받는다. 위와 같은 수준 조건에 더해 `FLOWME_ALPHA_OLD_SCREEN=closed`여야 한다. 그 밖에는 `time-blocks-off`로 거절한다. |
 | 옛 화면 복귀 | `migration-handler.ts` | 시간 조각 쓰기가 켜질 수 있는 동안에는 옛 화면 복귀를 409 `return-closed`로 막는다. `FLOWME_TU_TIME_BLOCKS_WRITE=on`이고 최저 수준이 2 이상인 때다. 옛 화면을 다시 열어도 막힌다. 복귀한 뒤 재이전하면 할 일이 하드 삭제되고, FK가 조각까지 지우기 때문이다. |
@@ -47,6 +47,8 @@
 **끄기.** 새 칸 행이 하나라도 있으면 `FLOWME_TU_FIELDS_WRITE`를 끄지 않는다. 끄면 그 행을 실어 보내는 편집까지 기다리게 된다. 새로 쓰는 것만 멈추려면 해당 앱 스위치를 false로 바꾼 앱을 낸다.
 
 **DB 롤백.** 네 칸의 행이 모두 0개일 때만 된다(`NEW_FIELD_ROWS_EXIST`). 반복의 항목 메모는 '이번부터 바꾸기'(split)를 해도 옛 반복 행에 남는다. 그래서 한 번 쓰이면 롤백하기 어렵다고 보고 F2를 정한다.
+
+롤백 파일은 행을 세기 전에 같은 트랜잭션에서 `tu_accounts_v1`을 EXCLUSIVE로, 할 일·반복·회차 표를 SHARE ROW EXCLUSIVE로 잠근다. 쓰기는 모두 계정 행을 먼저 잠그므로(`tu_apply_v1`, `tu_migration_review_v1`), 진행 중인 쓰기는 끝날 때까지 기다렸다가 센다. 새 쓰기는 검사 전에 기다렸다가 좁아진 검사를 만난다. 그동안 저장은 몇 초 멈출 수 있다. 15초 안에 잠그지 못하면 `lock_timeout`으로 아무것도 바꾸지 않고 멈추니 다시 돌린다.
 
 ## 시간 조각
 
@@ -75,7 +77,7 @@ curl.exe -s -D - -o NUL -X POST "https://<사이트>/api/alpha/tasks" -H "Origin
 
 ## 남는 점
 
-- 백업 내려받기 경로(`/api/alpha/tasks/backup`)는 읽기 수준을 보지 않는다. 조각이나 새 칸이 생긴 뒤 옛 화면(12/1 이전 앱)에서 백업을 받으면 '응답이 올바르지 않음'으로 실패한다. 데이터는 그대로다. T0·F1에서 옛 앱이 없음을 확인하므로 이런 경우는 남지 않아야 한다.
+- 백업 내려받기도 같은 최저 수준을 본다(Codex r4 FIX 1). 옛 앱은 백업 대신 503을 받고, 새로 고친 뒤 전체 백업을 받는다. 옛 앱용으로 새 표를 뺀 백업은 만들지 않았다. 그런 백업은 완전해 보이면서 행이 빠져 있어서, 나중에 그것으로 되살리면 그 행을 잃기 때문이다.
 - 옛 앱이 F1 전에 새 행 묶음을 건너뛰고 커서를 넘기는 일은 생기지 않는다. 새 값은 F3·T2 뒤에만 생기고, 그때는 옛 앱이 서버에 닿지 못한다.
 - DB는 `item_memos`의 항목 id가 그 반복의 체크 목록에 있는지 보지 않는다. 앱 빌더는 없는 항목을 거절하고, 읽을 때는 있는 항목만 보여 준다.
 - 할 일을 반복으로 바꾸면 `after`는 할 일 쪽에만 남는다. 바꾸기를 되돌리면 할 일이 연결째 돌아온다.

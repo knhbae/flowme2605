@@ -12,6 +12,7 @@ import { isTuPullResult, TU_READ_LEVEL, type TuBatch } from '../model/wire';
 import { createTuStore } from '../store/create-store';
 import { memoryDatabase } from '../store/idb';
 import { TuMemoryBackend } from './memory-backend';
+import { createBackupHandler } from './backup-handler';
 import { createMigrationHandler } from './migration-handler';
 import { carriesNewFields, readTuReadGate, timeBlocksGateOn, tuGateRefusal, tuReadLevel } from './read-gate';
 import { createTuTasksHandler } from './tasks-handler';
@@ -100,6 +101,17 @@ test('시간 조각: no return to the old screen while block writes may be on', 
   };
   assert.deepEqual(await call({ FLOWME_TU_MIN_READ: '2', FLOWME_TU_TIME_BLOCKS_WRITE: 'on', FLOWME_ALPHA_OLD_SCREEN: 'open' }), { status: 409, reason: 'return-closed' });
   assert.notEqual((await call({})).reason, 'return-closed', 'without blocks the return path is as before');
+});
+
+test('백업 (Codex r4 FIX 1): the backup route keeps the same floor; an old app waits instead of a file it cannot read', async () => {
+  const value = { synthetic: true };
+  const call = async (env: Record<string, string>, level?: string) => {
+    const r = await createBackupHandler({ ...localEnv, ...env }, noNetwork, () => value)(req({ kind: 'backup' }, level, '/api/alpha/tasks/backup'));
+    return { status: r.status, gate: r.headers.get('x-flowme-tu-gate'), reason: (await r.json() as { reason?: string }).reason };
+  };
+  for (const level of [undefined, '1']) assert.deepEqual(await call({ FLOWME_TU_MIN_READ: '2' }, level), { status: 503, gate: 'read-level', reason: 'unavailable' }, String(level));
+  // Level 2, or no floor: past the gate (this synthetic value then fails the document check, as any bad reply would).
+  for (const [env, level] of [[{ FLOWME_TU_MIN_READ: '2' }, '2'], [{}, undefined]] as const) assert.equal((await call(env, level)).gate, null);
 });
 
 test('the app names its read level on every TU request', async () => {

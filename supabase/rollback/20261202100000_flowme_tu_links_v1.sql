@@ -2,8 +2,16 @@
 -- (no links, after, item_memos or checklist memo). Stops if any row still holds one of them: the narrower check would refuse
 -- the next write that carries that row. Clear those first through the app or decide on the rows with the user; this file
 -- changes no rows.
+-- Concurrency (Codex r4 FIX 2): the row check and the function swap must not let a write slip between them. Every write
+-- that runs the validators (tu_apply_v1, tu_migration_review_v1) first locks its account row FOR UPDATE, so an EXCLUSIVE
+-- lock on tu_accounts_v1 waits for writes in flight (their rows are then counted) and holds new ones before they validate
+-- (they then meet the narrower body). The three tables are locked too, against any other writer. Waits at most 15 s, then
+-- stops with lock_timeout and changes nothing; run it again.
 begin;
 set local search_path=pg_catalog;
+set local lock_timeout='15s';
+lock table flowme_private.tu_accounts_v1 in exclusive mode;
+lock table flowme_private.tu_tasks_v1, flowme_private.tu_repeats_v1, flowme_private.tu_occurrences_v1 in share row exclusive mode;
 do $guard$
 declare got text;
 begin
