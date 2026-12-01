@@ -14,7 +14,7 @@ const req = createRequire(__filename);
 req.extensions['.css'] = m => { m.exports = {}; };
 Object.assign(globalThis, { React });
 const { V4Days } = req('./V4Days') as typeof import('./V4Days');
-const { OngoingSection, OngoingTrace, lastRecordText } = req('./OngoingSection') as typeof import('./OngoingSection');
+const { OngoingSection, OngoingSheet, OngoingTrace, lastRecordText, rowsOf, subtaskText } = req('./OngoingSection') as typeof import('./OngoingSection');
 const { LineMenuV4 } = req('./LineMenu') as typeof import('./LineMenu');
 const { RecordSheet } = req('./record/RecordParts') as typeof import('./record/RecordParts');
 const { planTaskRecordSheetCommands, sheetTaskView, taskView } = req('./record/record-model') as typeof import('./record/record-model');
@@ -200,4 +200,34 @@ test('opened row: an empty month reads as a write slot "+ 11월 안에 쓰기" o
   const fullHead = headOf(withMonth, 'month/2026-11-01');
   assert.doesNotMatch(fullHead, /data-v4-period-write/);
   assert.match(fullHead, />11월 안에<\/span><span[^>]*>· 11월/);
+});
+
+// ── 12/1 밤: 하는 중 시트에서 자세히로, 하위 할 일 표시 ──
+
+test('하는 중 sheet: 자세히 sits at the top (option) and beside the title (자세히 ›); without TaskActions it is not offered', () => {
+  const a = task('a', '블로그 연재', { do_unit: 'none', do_date: null, ext: ongoing('active') });
+  const store = makeStore([a]);
+  const row = rowsOf(store, [a], [], TODAY)[0];
+  const noop = () => {};
+  const html = renderToStaticMarkup(React.createElement(OngoingSheet, { store, row, today: TODAY, writable: true, close: noop, record: noop, detail: noop }));
+  assert.ok(html.includes('data-v4-ongoing-detail="head"') && html.includes('자세히 ›'));
+  const top = html.indexOf('data-v4-ongoing-detail=""');
+  assert.ok(top > 0 && top < html.indexOf('기록하기'), '자세히 is the first option');
+  assert.ok(html.includes('제목·날짜·메모·하위 할 일을 고치거나 지워요'));
+  const none = renderToStaticMarkup(React.createElement(OngoingSheet, { store, row, today: TODAY, writable: true, close: noop, record: noop }));
+  assert.ok(!none.includes('data-v4-ongoing-detail'));
+  // The section wires it to the shared TaskDetail (closes the sheet, then openDetail).
+  const src = require('node:fs').readFileSync(require('node:path').resolve(__dirname, 'OngoingSection.tsx'), 'utf8') as string;
+  assert.ok(src.includes('actions.openDetail(open.task.id)'));
+});
+
+test('하는 중 row: subtasks (not on today\'s list) show as 하위 done/all; none without subtasks', () => {
+  const a = task('a', '블로그 연재', { do_unit: 'none', do_date: null, ext: ongoing('active') });
+  const kids = [task('k1', '자료 찾기', { parent_id: 'a', do_unit: 'none', do_date: null, status: 'done' }),
+    task('k2', '초안', { parent_id: 'a', do_unit: 'none', do_date: null }), task('k3', '지운 것', { parent_id: 'a', deleted_at: '2026-11-30T00:00:00Z' })];
+  assert.equal(subtaskText([a, ...kids], 'a'), '하위 1/2');
+  assert.equal(subtaskText([a], 'a'), '');
+  const html = renderToStaticMarkup(React.createElement(OngoingSection, { store: makeStore([a, ...kids]), tasks: [a], folders: [], today: TODAY }));
+  assert.ok(html.includes('하위 1/2'));
+  assert.ok(!renderToStaticMarkup(React.createElement(OngoingSection, { store: makeStore([a]), tasks: [a], folders: [], today: TODAY })).includes('하위'));
 });

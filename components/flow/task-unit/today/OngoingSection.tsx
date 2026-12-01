@@ -3,6 +3,8 @@
 // one-line trace on today for a day with a record, and the sheet with 잠시 멈춤 · 다시 시작 · 끝내기 · 일반 할 일로.
 // The half-filled circle opens the record sheet; it never ends the task. No nudges in step 1.
 // 모델 v2 (12/1): a 하는 중 may carry a date and time; its row says when (오늘 20:00), a past one in grey (지난 계획 12/1).
+// 12/1 밤: the sheet opens 자세히 (title · date · memo · 하위 할 일 · extras · 지우기), and a row with subtasks says 하위 2/3
+// (its subtasks are not on today's list: the parent lives here, not on a day).
 import { useState, useSyncExternalStore, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { addDays, daysBetween, weekday } from '../../../../lib/flow/task-unit/compute/dates';
@@ -18,6 +20,7 @@ import { compareOrder } from '../../../../lib/flow/task-unit/model/sort-key';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuFolder, TuTask } from '../../../../lib/flow/task-unit/model/types';
 import { recordTask } from '../line/TuLine';
+import { useOptionalTaskActions } from '../actions/TaskActions';
 import { snack } from './preview-context';
 import { RecordSheetFor, ringTask } from './record/RecordSlots';
 import { taskView } from './record/record-model';
@@ -35,9 +38,14 @@ export function lastRecordText(day: string | null, today: string): string {
 }
 const dayChip = (day: string) => Number(day.slice(5, 7)) + '/' + Number(day.slice(8)) + ' ' + WEEKDAY[weekday(day) - 1];
 
-type Row = { task: TuTask; state: TuOngoing; folder: string | null; last: string | null; today: boolean; progress: string; note: string | null };
-function rowsOf(store: TuStore, tasks: readonly TuTask[], folders: readonly TuFolder[], today: string): Row[] {
-  const notes = store.getRecordNotes();
+type Row = { task: TuTask; state: TuOngoing; folder: string | null; last: string | null; today: boolean; progress: string; note: string | null; sub: string };
+/** '하위 2/3' (done/all, live subtasks); '' without any. */
+export function subtaskText(all: readonly TuTask[], parentId: string): string {
+  const kids = all.filter(t => t.parent_id === parentId && !t.deleted_at);
+  return kids.length ? '하위 ' + kids.filter(t => t.status === 'done').length + '/' + kids.length : '';
+}
+export function rowsOf(store: TuStore, tasks: readonly TuTask[], folders: readonly TuFolder[], today: string): Row[] {
+  const notes = store.getRecordNotes(), all = store.getTasks();
   const out: Row[] = [];
   for (const task of tasks.slice().sort(compareOrder)) {
     const state = ongoingOf(task);
@@ -48,13 +56,14 @@ function rowsOf(store: TuStore, tasks: readonly TuTask[], folders: readonly TuFo
     const n = noteAt(notes, 'task', task.id, today);
     const note = n ? (n.fields.note ?? null) : readRecordNoteFromExt(records.find(r => r.day === today && !r.deleted_at)?.ext);
     out.push({ task, state, folder: folders.find(f => f.id === task.folder_id && !f.deleted_at)?.title ?? null,
-      last: lastRecordDay(task.id, records, notes), today: days.includes(today), progress: view.mode === 'check' ? '' : amountText(view), note });
+      last: lastRecordDay(task.id, records, notes), today: days.includes(today), progress: view.mode === 'check' ? '' : amountText(view), note,
+      sub: subtaskText(all, task.id) });
   }
   return out;
 }
 function metaText(r: Row, today: string): string {
   // A row written before the start was clamped (11/30) reads today, never a future start.
-  return ['시작 ' + slashDay(r.state.started_on > today ? today : r.state.started_on), r.last ? '마지막 기록 ' + lastRecordText(r.last, today) : '기록 없음', r.progress,
+  return ['시작 ' + slashDay(r.state.started_on > today ? today : r.state.started_on), r.last ? '마지막 기록 ' + lastRecordText(r.last, today) : '기록 없음', r.progress, r.sub,
     r.task.due_date ? '마감 ' + slashDay(r.task.due_date) : ''].filter(Boolean).join(' · ');
 }
 /** 모델 v2: the row's date first (오늘 20:00 · 이번 주 안에), a past one grey (지난 계획 12/1); nothing without a date. */
@@ -83,6 +92,7 @@ export function OngoingSection({ store, tasks, folders, today, writable = ONGOIN
   useSyncExternalStore(store.subscribe, store.getRecordNotes, store.getRecordNotes);
   const [record, setRecord] = useState<string | null>(null), [sheet, setSheet] = useState<string | null>(null);
   const [showPaused, setShowPaused] = useState(false);
+  const actions = useOptionalTaskActions();
   const rows = rowsOf(store, tasks, folders, today);
   const active = rows.filter(r => r.state.mode === 'active'), paused = rows.filter(r => r.state.mode === 'paused');
   // 옮기기 v2: a 하는 중 row drags like a line (phone long press, PC ⋮⋮ grip); on a day it gets that date and stays 하는 중
@@ -109,13 +119,17 @@ export function OngoingSection({ store, tasks, folders, today, writable = ONGOIN
         onClick={() => setShowPaused(v => !v)}>잠시 멈춘 일 {paused.length} {showPaused ? '▴' : '▾'}</button>
       {showPaused && paused.map(item)}</>}
     {record && <RecordSheetFor store={store} id={record} close={() => setRecord(null)} />}
-    {open && <OngoingSheet store={store} row={open} today={today} writable={writable} close={() => setSheet(null)} record={() => { setSheet(null); setRecord(open.task.id); }} />}
+    {open && <Portal><OngoingSheet store={store} row={open} today={today} writable={writable} close={() => setSheet(null)} record={() => { setSheet(null); setRecord(open.task.id); }}
+      detail={actions ? () => { setSheet(null); actions.openDetail(open.task.id); } : undefined} /></Portal>}
   </div>;
 }
 
-/** ⑤ 잠시 멈춤 · 다시 시작 · 끝내기 · 일반 할 일로 (v2: with a date, only the marker goes; without one, a date is picked). */
-function OngoingSheet({ store, row, today, writable, close, record }: {
-  store: TuStore; row: Row; today: string; writable: boolean; close: () => void; record: () => void;
+/**
+ * ⑤ 자세히 · 기록하기 · 잠시 멈춤 · 다시 시작 · 끝내기 · 일반 할 일로 (v2: with a date, only the marker goes; without one, a date
+ * is picked). detail opens the same 자세히 as an ordinary task (absent outside TaskActionsProvider). The caller wraps it in Portal.
+ */
+export function OngoingSheet({ store, row, today, writable, close, record, detail }: {
+  store: TuStore; row: Row; today: string; writable: boolean; close: () => void; record: () => void; detail?: () => void;
 }) {
   const [pick, setPick] = useState(false), [day, setDay] = useState(addDays(today, 1)), [error, setError] = useState('');
   const t = row.task, h = () => ({ opId: newOpId(), at: Date.now(), today });
@@ -134,10 +148,13 @@ function OngoingSheet({ store, row, today, writable, close, record }: {
   const keep = () => run(() => send(store, returnOngoingOp(t, { do_unit: t.do_unit, do_date: t.do_date, do_time: t.do_time }, t.sort_key, h()),
     '일반 할 일로 바꿨어요', '“' + t.title + '” · 날짜는 그대로예요'));
   const choices = [today, addDays(today, 1), addDays(today, 7)];
-  return <Portal><div className={styles.overlay} onClick={close}><section className={styles.sheet + ' ' + og.sheet} role="dialog" aria-modal="true"
+  return <div className={styles.overlay} onClick={close}><section className={styles.sheet + ' ' + og.sheet} role="dialog" aria-modal="true"
     aria-label={'하는 중 · ' + t.title} onClick={e => e.stopPropagation()}>
-    <div className={og.sheetHead}><h2>{t.title}</h2><span className={og.badge}>{row.state.mode === 'paused' ? '잠시 멈춤' : '하는 중'}</span></div>
+    <div className={og.sheetHead}><h2>{t.title}</h2><span className={og.badge}>{row.state.mode === 'paused' ? '잠시 멈춤' : '하는 중'}</span>
+      {detail && <button type="button" className={og.detailLink} data-v4-ongoing-detail="head" onClick={detail}>자세히 ›</button>}</div>
     <p className={og.meta}><WhenPart task={t} today={today} />{(row.folder ? '폴더: ' + row.folder + ' · ' : '') + metaText(row, today)}</p>
+    {detail && <button type="button" className={og.opt} data-v4-ongoing-detail="" onClick={detail}>
+      <b>자세히</b><span>제목·날짜·메모·하위 할 일을 고치거나 지워요</span></button>}
     <button type="button" className={og.opt} disabled={store.readOnly} onClick={record}><b>기록하기</b><span>오늘 한 만큼과 한 줄을 남겨요</span></button>
     {writable && (row.state.mode === 'paused'
       ? <button type="button" className={og.opt} disabled={store.readOnly} data-v4-ongoing-resume=""
@@ -161,7 +178,7 @@ function OngoingSheet({ store, row, today, writable, close, record }: {
     </div>}
     {error && <p role="alert" className={og.error}>{error}</p>}
     <button type="button" onClick={close}>닫기</button>
-  </section></div></Portal>;
+  </section></div>;
 }
 
 /** ③ One line per 하는 중 task recorded today, on today's list (the trace). Tapping opens the same record sheet. */

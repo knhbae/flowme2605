@@ -19,6 +19,7 @@
 .sheet { display: grid; gap: 4px; }
 .sheetHead { display: flex; align-items: baseline; gap: 8px; }
 .sheetHead h2 { margin: 0; overflow-wrap: anywhere; }
+.detailLink { flex: none; margin-inline-start: auto; padding: 4px 0; border: 0; background: none; font-size: 13px; color: var(--v4-accd); }
 .badge { flex: none; padding: 1px 8px; border-radius: 999px; background: var(--v4-accbg); font-size: 12px; color: var(--v4-accd); }
 .opt { display: grid !important; gap: 2px; width: 100%; text-align: start; border-top: 1px solid var(--v4-line) !important; border-radius: 0 !important; }
 .opt b { font-size: 15px; color: var(--v4-ink); }

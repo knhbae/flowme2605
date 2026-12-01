@@ -13,6 +13,7 @@ import type { TuDayRecord, TuTask, TuWhen } from './types';
 import { whenLockedInDetail } from '../compute/task-detail';
 import { folderPagePlan } from '../compute/tabs-v4';
 import { buildTimeGridDrop } from '../actions/time-grid-commands';
+import { transferTasks } from '../actions/commands';
 import { isTuApplyResult, isTuOp, isTuTask, type TuRequest } from './wire';
 import { overdueList } from '../compute/overdue';
 import { calendarIndex, isLate, openTodayCount } from '../compute/workspace';
@@ -744,5 +745,41 @@ test('FIX 3: a 하는 중 row drags onto the PC time grid: the grid listens to [
     assert.deepEqual([after.do_unit, after.do_date, after.do_time?.slice(0, 5), readOngoing(after.ext)?.mode], ['day', TODAY, '14:00', 'active']);
     const tt = timetableDay({ tasks: [after], repeats: [], occurrences: [], paused: new Set(), day: TODAY, today: TODAY });
     assert.deepEqual(tt.timed.map(b => b.startMin), [14 * 60]);
+  });
+});
+
+// ── 12/1 밤: 하는 중 할 일의 자세히 (사용자: "하는 중인 할일은 뭐 수정이 불가능한거야? 하위 할일도 못만들고?") ──
+
+test('자세히 on a 하는 중 task: title, a subtask, the memo and a new date all save to the server, and it stays 하는 중', async () => {
+  await withFixture(async ({ store, server }) => {
+    const id = newTaskId();
+    await store.putTask(id, { title: '블로그 연재', do_unit: 'none', sort_key: 'M', folder_id: null, parent_id: null });
+    await store.flush();
+    await store.commitOps([startOngoingOp(store.getTask(id)!, h())]);
+    await store.flush();
+    // The date row is open in 자세히 (not locked to 밀린 일).
+    assert.equal(whenLockedInDetail(store.getTask(id)!, TODAY), false);
+    // 제목: the same op as TaskDetail's blur save.
+    await store.commitOps([{ kind: 'task.set', group: 'title', id, opId: newOpId(), at: CLOCK, base: store.getTask(id)!.seq, value: { title: '블로그 연재 3화' } }]);
+    // 하위 할 일: a line under it (TuLineList place with parent_id).
+    const child = newTaskId();
+    await store.putTask(child, { title: '자료 찾기', do_unit: 'none', sort_key: 'M', folder_id: null, parent_id: id });
+    // 메모: MemoBox's journal path.
+    const now = store.getTask(id)!;
+    store.noteInput('memo:' + id, { text: '목요일까지 초안', caret: 8, at: CLOCK, base: now.seq,
+      place: { do_unit: now.do_unit, do_date: now.do_date, do_time: now.do_time, due_date: now.due_date, folder_id: now.folder_id, parent_id: now.parent_id, sort_key: now.sort_key } });
+    store.endEdit('memo:' + id);
+    await store.flush();
+    // 날짜·시간 → 옮기기 picker (task.move).
+    await store.commitOps(transferTasks(store, [id], { when: { do_unit: 'day', do_date: '2026-12-02', do_time: '20:00' } }, 'move', TODAY));
+    await store.flush();
+    const row = server(id)!;
+    assert.deepEqual([row.title, row.memo, row.do_unit, row.do_date, row.do_time?.slice(0, 5), readOngoing(row.ext)?.mode],
+      ['블로그 연재 3화', '목요일까지 초안', 'day', '2026-12-02', '20:00', 'active']);
+    const kid = server(child)!;
+    assert.deepEqual([kid.parent_id, kid.title, kid.status, kid.deleted_at], [id, '자료 찾기', 'open', null]);
+    // The device agrees, and the subtask never makes its parent a 하위 (it stays a 하는 중 root).
+    assert.equal(isOpenOngoing(store.getTask(id)!), true);
+    assert.equal(store.getTask(id)!.memo, '목요일까지 초안');
   });
 });
