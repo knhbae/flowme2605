@@ -51,7 +51,9 @@ export function savedDraft(opened:FlowDraft,draft:FlowDraft):FlowDraft{
   return typeof draft.planText==='string'&&!sameSteps(opened.steps,draft.steps)?{...draft,planText:null,page:null}:draft;
 }
 export function chooseStepUnit(step:FlowStep,unit:FlowStep['when']['unit']):Partial<FlowStep>{
-  return {when:{unit,offset:unit==='none'?0:step.when.offset},time:unit==='day'||unit==='monthday'?step.time:null,...(unit==='none'?{repeat:null}:{})};
+  // A 'monthday' step's due counts months, another unit's days: changing between them clears the due (12/1 flow-dates).
+  return {when:{unit,offset:unit==='none'?0:step.when.offset},time:unit==='day'||unit==='monthday'?step.time:null,
+    ...((unit==='monthday')!==(step.when.unit==='monthday')?{dueOffset:null}:{}),...(unit==='none'?{repeat:null}:{})};
 }
 export function chooseStepRepeat(step:FlowStep,freq:NonNullable<FlowStep['repeat']>['rule']['freq']|''):Partial<FlowStep>{
   if(!freq)return {repeat:null};
@@ -93,7 +95,7 @@ export function DraftEditor({initial,owned,folderId,send,after,busy}:{initial:Fl
       <label>끝내는 기준<textarea value={s.completion} onChange={e=>editStep(s.id,{completion:e.target.value})}/></label>
       <label>단계 출처 주소<input type="url" value={s.sourceUrl} onChange={e=>editStep(s.id,{sourceUrl:e.target.value})}/></label>
       <label>주의할 점<textarea value={s.caution} onChange={e=>editStep(s.id,{caution:e.target.value})}/></label>
-      <label>마감일 (기준일에서 며칠 뒤)<input type="number" step="1" min="-36500" max="36500" value={s.dueOffset??''} onChange={e=>editStep(s.id,{dueOffset:e.target.value===''?null:Number(e.target.value)})}/></label>
+      <label>{s.when.unit==='monthday'?'마감 (기준일에서 몇 개월 뒤의 전날)':'마감일 (기준일에서 며칠 뒤)'}<input type="number" step="1" min="-36500" max="36500" value={s.dueOffset??''} onChange={e=>editStep(s.id,{dueOffset:e.target.value===''?null:Number(e.target.value)})}/></label>
       <label>시점<select value={s.when.unit} onChange={e=>editStep(s.id,chooseStepUnit(s,e.target.value as FlowStep['when']['unit']))}>
         <option value="none">{s.repeat?'날짜 없음 (반복 해제)':'날짜 없음'}</option><option value="day">일</option><option value="week">주</option><option value="month">달</option>{s.when.unit==='monthday'&&<option value="monthday">개월 (같은 날)</option>}</select></label>
       {s.when.unit!=='none'&&<label>기준일에서 얼마나 떨어져 있나요? (이전은 음수)<input type="number" step="1" value={s.when.offset} onChange={e=>editStep(s.id,{when:{...s.when,offset:Number(e.target.value)}})}/><small>{originalWhen(s.when)}</small></label>}

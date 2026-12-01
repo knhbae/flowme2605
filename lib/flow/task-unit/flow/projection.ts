@@ -29,8 +29,21 @@ export function stepDate(step:Pick<FlowStep,'when'>,anchor:string|null):string|n
   return month.toISOString().slice(0,10);
 }
 
-/** A step's due date: the anchor moved by dueOffset days (a step's due always counts days, whatever its own unit). */
-export function stepDue(step:FlowStep,anchor:string):string|null{return step.dueOffset===null?null:addDays(anchor,step.dueOffset);}
+/**
+ * A step's due date: the anchor moved by dueOffset days; for a 'monthday' step dueOffset counts months and the due is the
+ * day before that many months on (12/1 Codex review P1: 생후 2개월 접종 from 1/31 → 3/31 ~ 4/29, not 5/2).
+ */
+export function stepDue(step:Pick<FlowStep,'when'|'dueOffset'>,anchor:string):string|null{
+  if(step.dueOffset===null)return null;
+  return step.when.unit==='monthday'?addDays(addMonthsClamped(anchor,step.dueOffset),-1):addDays(anchor,step.dueOffset);
+}
+/** The months k for which `due` is the day before `anchor` + k months, or null (authoring/plan-dates monthsToDue). */
+export function monthsToDue(anchor:string,due:string):number|null{
+  const next=addDays(due,1);
+  const guess=(Number(next.slice(0,4))-Number(anchor.slice(0,4)))*12+Number(next.slice(5,7))-Number(anchor.slice(5,7));
+  for(const k of [guess,guess-1,guess+1])if(addDays(addMonthsClamped(anchor,k),-1)===due)return k;
+  return null;
+}
 
 export function stepPlacement(step:FlowStep,anchor:string|null,today:string){
   const date=stepDate(step,anchor),end=periodEnd(flowTaskUnit(step.when.unit),date);

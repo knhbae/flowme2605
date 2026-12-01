@@ -277,3 +277,50 @@ test('4: the record 계획 만들기 keeps for a folder says how it counts; one 
   assert.deepEqual([origin.anchor,origin.date],['first','2026-11-27']);
   assert.deepEqual(origin.byTitle!.get('정해진 접종 2~3가지')!.map(s=>s.when),[{unit:'monthday',offset:2},{unit:'monthday',offset:4},{unit:'monthday',offset:6}]);
 });
+
+test('Codex review P1: F4 taken with another birthday keeps each month step\'s due on that birthday\'s day', ()=>{
+  const r=plan(F4,'2026-11-27');
+  const months=r.draft.steps.filter(s=>s.when.unit==='monthday');
+  assert.deepEqual(months.map(s=>[s.when.offset,s.dueOffset]),[[2,3],[4,5],[6,7],[4,7],[12,16],[12,16]]);
+  const spans=(birthday:string)=>placed(r.draft,taken(r,birthday),birthday).filter(x=>x.step.when.unit==='monthday').map(x=>x.date+'~'+x.dueDate);
+  assert.deepEqual(spans('2027-01-31'),['2027-03-31~2027-04-29','2027-05-31~2027-06-29','2027-07-31~2027-08-30','2027-05-31~2027-08-30',
+    '2028-01-31~2028-05-30','2028-01-31~2028-05-30']);
+  assert.deepEqual(spans('2026-11-27').slice(0,4),['2027-01-27~2027-02-26','2027-03-27~2027-04-26','2027-05-27~2027-06-26','2027-03-27~2027-06-26']);
+  // Stored by the server's createImport and made into a Flow again from that folder: still months, still the same days.
+  const flow:FlowPublic={...r.draft,flowId:'flow-f4',versionId:'fver-f4',number:1,publishedAt:'2026-11-30T00:00:00Z'};
+  const {db,apply}=backend();
+  const s=db.flowSnapshot(owner),p:Plan={rows:blankRows(),removedDrafts:[],from:s.cursor,to:s.cursor,epoch:s.epoch,outcome:{},publication:null};
+  createImport(s,p,flow,{choice:taken(r,'2027-01-31'),folderName:'영유아',today:TODAY},new Date(stamp).toISOString());
+  const tops=p.rows.tasks.filter(t=>!t.parent_id);
+  assert.deepEqual(tops.filter(t=>t.title==='정해진 접종 2~3가지').map(t=>[t.do_date,t.due_date]),[['2027-03-31','2027-04-29'],['2027-05-31','2027-06-29'],['2027-07-31','2027-08-30']]);
+  const folderId=tops[0].folder_id!;
+  apply([{kind:'folder.put',id:folderId,opId:'op-f',at:stamp,row:{title:'영유아',sort_key:'a'}},...tops.map(t=>({kind:'task.put' as const,id:t.id,opId:'op-'+t.id,at:stamp,
+    row:{title:t.title,memo:t.memo,folder_id:folderId,parent_id:null,do_unit:t.do_unit,do_date:t.do_date,do_time:t.do_time,due_date:t.due_date,sort_key:t.sort_key}}))]);
+  const imp=p.rows.imports[0];
+  const item:FlowImport={id:imp.id,folderId,flowId:flow.flowId,versionId:flow.versionId,anchor:imp.anchor_date,pausedAt:null,pushChoice:null,seq:1,undone:false,canRepeat:false,flow,
+    items:imp.items.map(i=>({id:i.id,kind:i.kind,stepId:i.stepId,createdSeq:1}))};
+  const {importOrigin}=require('./tasks') as typeof import('./tasks');
+  const made=folderDraft(db.flowSnapshot(owner),folderId,'first',importOrigin([item],folderId));
+  assert.ok(validDraft(made));
+  assert.deepEqual(made.steps.filter(x=>x.when.unit==='monthday').map(x=>[x.when.offset,x.dueOffset]),[[2,3],[4,5],[6,7],[4,7],[12,16],[12,16]]);
+});
+
+test('Codex review P2: F2 put in and made into a Flow again keeps its weekly phases weekly, taken from any day', ()=>{
+  const r=plan(F2,'2026-12-01');
+  const {db,apply}=backend();
+  const put=planPutOps({folders:[],tasks:[],repeats:[]},{...r,today:TODAY},stamp);apply(put.ops);
+  const rows=db.flowSnapshot(owner);
+  for(const made of [folderDraft(rows,put.folderId,'first'),
+    (folderDraft as (...a:unknown[])=>FlowDraft)(rows,put.folderId,'first',{anchor:'first',date:'2026-12-01',byTitle:new Map(r.draft.steps.map(st=>[st.title,[{when:st.when,description:'',completion:'',sourceUrl:'',caution:''}]]))})]){
+    assert.ok(validDraft(made));
+    assert.deepEqual(made.steps.map(x=>[x.when.unit,x.repeat?.count]),[['week',2],['week',2],['week',1],['week',1]]);
+    const choice=(anchor:string):TakeChoice=>({anchor,selected:made.steps.map(x=>x.id),past:{}});
+    assert.deepEqual(resolveFlowSelection(made,choice('2026-12-01'),TODAY).pastIds,[]);
+    for(const anchor of ['2026-12-01','2026-12-07','2026-12-08']){
+      const {ops}=planPutOps({folders:[],tasks:[],repeats:[]},{draft:made,choice:choice(anchor),folderName:'다시',today:TODAY},stamp);
+      const all=ops.filter(o=>o.kind==='repeat.put').flatMap(o=>expand((o as Extract<TuOp,{kind:'repeat.put'}>).row)).sort();
+      assert.equal(new Set(all).size,6,anchor+': '+all.join(','));
+      assert.equal(all.length,6,anchor+': '+all.join(','));
+    }
+  }
+});

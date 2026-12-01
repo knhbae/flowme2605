@@ -27,7 +27,7 @@ function step(x:unknown):x is FlowStep{
     ||x.goal!==undefined&&x.goal!==null&&!isGoal(x.goal)
     ||!text(x.description,20000)||!text(x.completion,2000)||!url(x.sourceUrl)||!text(x.caution,2000)||!fields(x.when,'unit offset')
     ||!['none','day','week','month','monthday'].includes(String(x.when.unit))||!offset(x.when.offset)
-    ||x.when.unit==='monthday'&&!integer(x.when.offset,-1200,1200)||x.time!==null&&(!clock(x.time)||x.when.unit!=='day'&&x.when.unit!=='monthday')
+    ||x.when.unit==='monthday'&&(!integer(x.when.offset,-1200,1200)||x.dueOffset!==null&&!integer(x.dueOffset,-1200,1200))||x.time!==null&&(!clock(x.time)||x.when.unit!=='day'&&x.when.unit!=='monthday')
     ||x.dueOffset!==null&&!offset(x.dueOffset)||!Array.isArray(x.subchecks)||x.subchecks.length>500
     ||!x.subchecks.every(s=>fields(s,'id title')&&id(s.id)&&line(s.title,2000)&&String(s.title).trim())||!unique(x.subchecks.map(s=>s.id)))return false;
   const r=x.repeat;

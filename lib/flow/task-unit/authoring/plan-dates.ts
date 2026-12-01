@@ -85,3 +85,14 @@ export function periodWeekStarts(start: string, end: string): string[] {
   }
   return out;
 }
+
+/**
+ * 12/1 flow-dates (Codex review P1): the months k for which `due` is the day before `base` + k months (the last day of a
+ * month-long span: 11/27 → 2/26 is 3), or null. A 'monthday' step stores its due this way (flow/projection stepDue).
+ */
+export function monthsToDue(base: string, due: string): number | null {
+  const next = addDays(due, 1);
+  const guess = (Number(next.slice(0, 4)) - Number(base.slice(0, 4))) * 12 + Number(next.slice(5, 7)) - Number(base.slice(5, 7));
+  for (const k of [guess, guess - 1, guess + 1]) if (addDays(addMonthsClamped(base, k), -1) === due) return k;
+  return null;
+}

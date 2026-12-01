@@ -4,7 +4,7 @@ import type {TuRepeat,TuRows,TuTask} from '../model/types';
 import {isMigratedRepeatSource} from '../repeat/source';
 import type {FlowDraft,FlowStep} from './types';
 import type {FlowImport} from './api';
-import {flowTaskUnit,stepDate} from './projection';
+import {flowTaskUnit,monthsToDue,stepDate} from './projection';
 import {readGoal} from '../model/task-extra';
 import type {TuGoal} from '../model/goal';
 
@@ -73,7 +73,10 @@ export function folderDraft(rows:TuRows,folderId:string,anchor:'first'|'last',or
       due:t.due_date,checks,repeat:null,goal:readGoal(t.own_values)});
   }
   for(const r of (rows.repeats??[]).filter(r=>r.folder_id===folderId&&!r.deleted_at&&!r.stopped_on).sort((a,b)=>a.start_date.localeCompare(b.start_date)||a.id.localeCompare(b.id))){
-    items.push({id:r.id,title:r.title,unit:'day',day:r.start_date,time:r.time?.slice(0,5)??null,due:null,checks:r.checklist.map(c=>c.title),repeat:r,goal:r.goal??null});
+    // 12/1 flow-dates (Codex review P2): a "매주 안에" / "매달 안에" series stays a week or month step (6주 달리기's 1~2주차
+    // is the week of 11/30, not the day 11/30, which is over by 12/1 and lands on the next phase's week when moved).
+    const unit=r.rule.period_only?(r.rule.freq==='monthly'?'month':'week'):'day';
+    items.push({id:r.id,title:r.title,unit,day:r.start_date,time:r.time?.slice(0,5)??null,due:null,checks:r.checklist.map(c=>c.title),repeat:r,goal:r.goal??null});
   }
   let days=items.map(i=>i.day).filter(isTuDate).sort();
   if(!days.length)days=items.map(i=>i.due).filter(isTuDate).sort();
@@ -88,8 +91,11 @@ export function folderDraft(rows:TuRows,folderId:string,anchor:'first'|'last',or
     let when=relative(item.unit,base,item.day);
     // A task still where its step put it keeps the step's own timing (a 'monthday' step, a week or a month).
     if(from&&base&&from.when.unit!=='none'&&flowTaskUnit(from.when.unit)===item.unit&&stepDate({when:from.when},base)===item.day)when={...from.when};
+    let dueOffset=item.due&&base?daysBetween(base,item.due):null;
+    // A 'monthday' step's due counts months (flow/projection stepDue); a due no month count gives keeps the step in days.
+    if(when.unit==='monthday'&&item.due&&base){const k=monthsToDue(base,item.due);if(k===null)when=relative(item.unit,base,item.day);else dueOffset=k;}
     return {id:'step-'+(index+1),title:item.title,description:words.description,completion:words.completion,sourceUrl:words.sourceUrl,caution:words.caution,
-      when,time:item.time,dueOffset:item.due&&base?daysBetween(base,item.due):null,
+      when,time:item.unit==='day'?item.time:null,dueOffset,
       subchecks:item.checks.map((title,i)=>({id:'check-'+(index+1)+'-'+(i+1),title})),
       repeat:r?{rule:structuredClone(r.rule),untilOffset:r.ends.kind==='until'&&base?daysBetween(base,r.ends.date):null,
         count:r.ends.kind==='count'?r.ends.count:null}:null,...(item.goal?{goal:item.goal}:{})};

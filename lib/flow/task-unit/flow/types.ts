@@ -5,6 +5,7 @@ import type { TuRepeatRule } from '../model/stage3';
  * A step's day counted from the Flow's anchor: a day, a Monday–Sunday week or a calendar month (offset in those units), or
  * 'monthday' (12/1 flow-dates): the same day of the month `offset` months from the anchor, or that month's last day when it
  * has none (생일 11/27 + 2 → 1/27; 1/31 + 1 → 2/28). A task made from a 'monthday' step is a one-day task (flowTaskUnit).
+ * Its dueOffset counts months too: the due is the day before that many months on (2개월 접종 due 3: 11/27 → 2/26).
  */
 export type FlowUnit=Exclude<TuUnit,'year'>|'monthday';
 export type FlowStep = {

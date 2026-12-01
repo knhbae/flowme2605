@@ -23,7 +23,7 @@ import type { FlowDraft, FlowStep, TakeChoice } from '../flow/types';
 import type { TuRepeatRule } from '../model/stage3';
 import type { FlowTask } from './flow-text';
 import { chipDate } from './plan-chips';
-import { addDays, addMonthsClamped, daysBetween, isoWeekday, isWholeMonth, periodWeekStarts } from './plan-dates';
+import { addDays, addMonthsClamped, daysBetween, isoWeekday, isWholeMonth, monthsToDue, periodWeekStarts } from './plan-dates';
 import type { PlanView, ViewPhase, ViewTask } from './plan-view';
 
 export type PlanImport = {
@@ -166,6 +166,13 @@ function stepFor(t: ViewTask, phase: ViewPhase | null, source: FlowTask | undefi
         lossy.push(`"${title}": 요일 없는 주 ${w.count}회 → 매주 안에 한 건 (한 주에 ${t.goal ? t.goal.target + t.goal.unit : w.count + '회'})`);
       }
     }
+  }
+  // 12/1 flow-dates (Codex review P1): a 'monthday' step's due counts months too (the day before that many months on), so
+  // another date's due lands on that date's own day; a due no month count gives keeps the step in days.
+  if (base && when.unit === 'monthday' && dueOffset !== null) {
+    const k = monthsToDue(base, addDays(base, dueOffset));
+    if (k === null) when = { unit: 'day', offset: daysBetween(base, addMonthsClamped(base, when.offset)) };
+    else dueOffset = k;
   }
   if (weekAny) {
     if (time) lossy.push(`"${title}": 주 안에 아무 때나라 시각 ${time}과 알림은 넣지 않아요`);
