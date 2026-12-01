@@ -15,6 +15,7 @@ import {
   nestSummary, nestUnderOps, organizeBar, organizeStep, organizeUndoPlan, type OrganizePick, type OrganizeStep,
 } from '../../../../lib/flow/task-unit/actions/organize';
 import { children } from '../../../../lib/flow/task-unit/actions/commands';
+import { UNDER_BLOCK, underBlocked } from '../actions/under-words';
 import { localToday } from '../../../../lib/flow/task-unit/compute/dates';
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import { compareOrder } from '../../../../lib/flow/task-unit/model/sort-key';
@@ -176,7 +177,7 @@ export function OrganizeMode({ store, folders, tasks, published, close }: {
     if (!target) return false;
     if (target.action === 'merge') return kind === 'folder' && !target.ids.includes(id) && !mergeBlock(store, id, published, 'target');
     if (target.action === 'folder') return kind === 'folder' && !target.ids.every(t => store.getTask(t)?.folder_id === id && !store.getTask(t)?.parent_id);
-    return kind === 'task' && canNestUnder(store, target.ids, id);
+    return kind === 'task' && !underBlocked(store.getTasks(), target.ids) && canNestUnder(store, target.ids, id);
   };
   const choosePlace = (kind: 'folder' | 'task', id: string) => {
     if (!target || !eligible(kind, id)) return;
@@ -252,7 +253,10 @@ export function OrganizeMode({ store, folders, tasks, published, close }: {
     actions = <>
       {bar.sub ? <button type="button" className={s.pri} disabled={readOnly} data-org-act="lift"
         onClick={() => run(() => liftOps(store, bar.ids[0]), title(bar.ids[0]) + eulReul(title(bar.ids[0])) + ' 위로 뺐어요')}>위로 빼기</button>
-        : <button type="button" className={s.pri} disabled={readOnly} data-org-act="under" onClick={() => setTarget({ action: 'under', ids: bar.ids })}>다른 할 일 아래로 ›</button>}
+        : <button type="button" className={s.pri} disabled={readOnly} data-org-act="under" onClick={() => {
+          // 결정 #7 here too (Codex detail-move P1 3): a task with 하위 할 일 does not go under another task.
+          if (underBlocked(store.getTasks(), bar.ids)) say(UNDER_BLOCK, false); else setTarget({ action: 'under', ids: bar.ids });
+        }}>다른 할 일 아래로 ›</button>}
       <button type="button" disabled={readOnly} data-org-act="folder" onClick={() => setTarget({ action: 'folder', ids: bar.ids })}>다른 폴더로 ›</button>{clear}</>;
   }
 
@@ -282,6 +286,12 @@ export function OrganizeMode({ store, folders, tasks, published, close }: {
         <button type="button" className={s.pri} disabled={busy} data-org-do="folder"
           onClick={() => run(() => moveToFolderOps(store, sheet.ids, sheet.folderId), f + '에 옮겼어요', sheet.folderId)}>옮기기</button></div>
     </>;
+  } else if (sheet?.type === 'under' && underBlocked(store.getTasks(), sheet.ids)) {
+    confirm = <>
+      <h2>다른 할 일 아래로</h2>
+      <p role="alert" data-org-confirm="under-block">{UNDER_BLOCK}</p>
+      <div className={s.acts}><button type="button" onClick={() => setSheet(null)}>닫기</button></div>
+    </>;
   } else if (sheet?.type === 'under') {
     const sum = nestSummary(store, sheet.ids, sheet.targetId), names = sheet.ids.map(title);
     confirm = <>
@@ -289,7 +299,7 @@ export function OrganizeMode({ store, folders, tasks, published, close }: {
       <p data-org-confirm="under"><b>{names.join(', ')}</b>{eulReul(names.at(-1) ?? '')} <b>{sum.target}</b> 아래 하위 할 일로 넣어요.</p>
       <p>하위 할 일은 한 단계이고 위 할 일을 따라요. {sum.dated.some(d => d !== sum.when) ? '날짜(' + [...new Set(sum.dated.filter(d => d !== sum.when))].map(d => dayText(d)).join(', ') + ')는 없어지고 ' : '날짜는 '}
         {sum.target}{gwaWa(sum.target)} 같은 날({dayText(sum.when)})이 돼요. 폴더도 {sum.folder ?? '폴더 없음'}{euroRo(sum.folder ?? '폴더 없음')} 따라가요.
-        {sum.kids ? ' 하위 할 일 ' + sum.kids + '개도 같이 한 단계로 펼쳐 넣어요.' : ''}</p>
+        {sum.kids ? ' 하위 할 일 ' + sum.kids + '개도 같이 한 단계로 펼쳐 넣어요.' : ''}{sum.ownKept ? ' 날짜를 따로 정한 하위 할 일 ' + sum.ownKept + '개는 그 날짜 그대로예요.' : ''}</p>
       <div className={s.acts}><button type="button" onClick={() => setSheet(null)}>취소</button>
         <button type="button" className={s.pri} disabled={busy} data-org-do="under"
           onClick={() => run(() => nestUnderOps(store, sheet.ids, sheet.targetId), sum.target + ' 아래에 넣었어요', store.getTask(sheet.targetId)?.folder_id ?? undefined)}>넣기</button></div>

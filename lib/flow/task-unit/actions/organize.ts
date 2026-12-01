@@ -14,6 +14,7 @@ import { compareOrder } from '../model/sort-key';
 import type { TuStore } from '../model/store-port';
 import type { TuFolder, TuGroup, TuMark, TuTask } from '../model/types';
 import { between, checkCommand, children, detachTask, effective, transferTasks } from './commands';
+import { ownDated } from '../compute/subtask-date';
 
 export const ORGANIZE_UNDO_KEPT_OTHER = '다른 기기에서 바뀌어서 되돌리지 않았어요';
 
@@ -111,7 +112,7 @@ export function mergeFoldersOps(data: OrganizeData, sources: readonly string[], 
   return checkCommand(ops);
 }
 
-/** 다른 폴더로: tasks keep their dates; a chosen 하위 할 일 comes out of its task into the folder, on that task's date. */
+/** 다른 폴더로: tasks keep their dates; a chosen 하위 할 일 comes out of its task into the folder, on that task's date (one with its own date keeps it). */
 export function moveToFolderOps(data: OrganizeData, ids: readonly string[], folderId: string, today = localToday()): TuOp[] {
   if (!liveFolder(data, folderId)) throw new RangeError('옮길 폴더를 찾을 수 없어요.');
   const chosen = new Set(ids);
@@ -154,7 +155,8 @@ export function nestUnderOps(data: OrganizeData, ids: readonly string[], targetI
     const sort_key = keys[i];
     ops.push({ ...head(row.id), kind: 'task.set', base: row.seq, group: 'parent', value: { parent_id: targetId, sort_key } });
     if (row.folder_id !== null) ops.push({ ...head(row.id), kind: 'task.set', base: row.seq, group: 'folder', value: { folder_id: null } });
-    if (row.do_unit !== 'none' || row.do_date !== null || row.do_time !== null)
+    // A 하위 할 일 with its own date keeps it (Codex detail-move P1 1): only a task that becomes a 하위 할 일 follows its new task.
+    if (!ownDated(row) && (row.do_unit !== 'none' || row.do_date !== null || row.do_time !== null))
       ops.push({ ...head(row.id), kind: 'task.move', base: row.seq, today, to: { do_unit: 'none', do_date: null, do_time: null }, sort_key });
   }
   return checkCommand(ops);
@@ -164,7 +166,9 @@ export function nestSummary(data: OrganizeData, ids: readonly string[], targetId
   const target = data.getTask(targetId)!, root = effective(data, target);
   const rows = ids.map(id => data.getTask(id)).filter((r): r is TuTask => !!r && live(r));
   return {
-    target: target.title, dated: rows.filter(r => r.do_date).map(r => r.do_date!), when: root.do_date,
+    target: target.title, dated: rows.filter(r => r.do_date && !ownDated(r)).map(r => r.do_date!), when: root.do_date,
+    /** 하위 할 일 with their own date: they keep it. */
+    ownKept: rows.filter(r => ownDated(r)).length,
     folder: root.folder_id ? liveFolder(data, root.folder_id)?.title ?? null : null,
     kids: rows.filter(r => !r.parent_id).reduce((n, r) => n + children(data.getTasks(), r.id).filter(c => !ids.includes(c.id)).length, 0),
   };

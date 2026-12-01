@@ -8,6 +8,7 @@ import { compareOrder, keyBetween } from '../model/sort-key';
 import type { TuTask, TuWhen } from '../model/types';
 import { insertionKeys } from './insertion';
 import { newTaskPlace } from './placement';
+import { ownDated } from '../compute/subtask-date';
 
 export type Destination = {rowId?:string; folderId?:string|null; parentId?:string|null;
   when?:Omit<TuWhen,'do_time'> & {do_time?:string|null}};
@@ -95,15 +96,21 @@ export function transferTasks(data:Data,ids:readonly string[],destination:Destin
   }
   return checkCommand(ops);
 }
+/**
+ * 따로 떼어 내기 / 위로 빼기: a 하위 할 일 becomes a task of its own in its task's folder. One that follows its task lands right
+ * after it on that task's date; one with its own date (compute/subtask-date ownDated) keeps that date and time and lands last
+ * on its own day (Codex detail-move P1 2: it never takes the task's date over its own).
+ */
 export function detachTask(data:Data,row:TuTask,today=localToday()):TuOp[]{
   if(!row.parent_id)return [];
   const root=effective(data,row);
+  const own=ownDated(row),at=own?row:root;
   const peers=data.getTasks().filter(item=>visible(item) && !item.parent_id && item.folder_id===root.folder_id &&
-    item.do_unit===root.do_unit && item.do_date===root.do_date);
-  const {keys:[sort_key],reorder}=between(data,peers,root);
+    item.do_unit===at.do_unit && item.do_date===at.do_date).sort(compareOrder);
+  const {keys:[sort_key],reorder}=between(data,peers,own?peers.at(-1):root);
   const ops:TuOp[]=[...reorder,{...head(row.id),kind:'task.set',base:row.seq,group:'parent',value:{parent_id:null,sort_key}}];
   if(row.folder_id!==root.folder_id)ops.push({...head(row.id),kind:'task.set',base:row.seq,group:'folder',value:{folder_id:root.folder_id}});
-  if(!sameWhen(row,root))ops.push({...head(row.id),kind:'task.move',base:row.seq,today,to:whenOf(root),sort_key});
+  if(!own && !sameWhen(row,root))ops.push({...head(row.id),kind:'task.move',base:row.seq,today,to:whenOf(root),sort_key});
   return checkCommand(ops);
 }
 export function convertToFolder(data:Data,row:TuTask,today=localToday()):TuOp[]{

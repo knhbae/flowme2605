@@ -19,7 +19,7 @@
 .foot { position: sticky; bottom: 0; display: grid; gap: 8px; padding: 8px 16px 0; background: var(--v4-sheet); border-block-start: 1px solid var(--v4-line); }
 .impact { display: grid; gap: 4px; margin: 0; padding: 8px 12px; border-radius: 8px; background: var(--v4-field); }
 .impact > div { display: grid; grid-template-columns: 72px minmax(0, 1fr); gap: 8px; font-size: 13px; line-height: 20px; }
-.impact dt { color: var(--v4-ink3); }
+.impact dt { color: var(--v4-ink2); }
 .impact dd { margin: 0; color: var(--v4-ink); font-weight: 600; overflow-wrap: anywhere; }
 .foot .primary { min-height: 48px; border: 0; border-radius: 12px; background: var(--v4-acc); color: var(--v4-onacc); font-size: 16px; font-weight: 700; text-align: center; }
 .foot .primary:hover, .foot .primary:focus-visible { background: var(--v4-acc); }
