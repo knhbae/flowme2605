@@ -1,6 +1,15 @@
 ﻿# 지금 FlowMe
 
-## 지금 운영 (맨 위 한 단락만 최신, 12/1 밤 Flow 날짜)
+## 지금 운영 (맨 위 한 단락만 최신, 12/1 밤 하는 중 자세히 열기)
+
+- 운영: **`32a25091` / `GorpOIfUBA3Jt7ckojNIe`** (8349dc74 위에 `claude/ongoing-edit-20261201` e2dc90cb merge). DB 변경 없음.
+  - 사용자 막힘("하는 중인 할일은 뭐 수정이 불가능한거야? 하위 할일도 못만들고?") 급한 수정: 오늘 하는 중 시트 머리 링크와 첫 동작에서 자세히로 들어가 제목·메모·하위 할 일·날짜·지우기/되돌리기.
+  - Codex r2 PASS(r1은 메모리 하한으로 빌드 보류): 폰 390·PC 1440 합성 저장 12개씩, tsc, 관련 테스트 96, G-02 TU −3B, 3104 실제 launcher.
+  - Inspect 631초, 배포 678초, DEPLOYED. 3105 /alpha 200(새 빌드), /alpha/old 307, /f 404, 공개 200(새 빌드).
+  - release `D:/flowme-work/codex/ongoing-edit-on-8349dc74/release`. 복귀: 8349dc74(`D:/flowme-work/codex/flow-dates-on-7f77f970/release`) → 7f77f970.
+  - 다음: 부품 규칙 1단계 Codex 확인·패키징(32a25091 위), 링크·시간 조각 r3(43de20a4) Codex 재확인. 시안 열린 질문 12개 + 개발 진행 답 받음(저장소 밖 MOCKUP-ANSWERS-20261201) → 묶음 4 → 5 → 3·폴더 화면 개발.
+
+## 12/1 밤 Flow 날짜 기록
 
 - 운영: **`8349dc74` / `EiiJwE50Wl42kmFC0cxhM`** (7f77f970 위에 `claude/flow-dates-20261201` 71cf7c80 merge). DB 변경 없음.
   - 평가 고칠 묶음 2. 원칙으로 마감(6회차): 글에 '개월'이 있을 때만 달 단위, 주·일은 날 수, 반복은 단계 기간 밖으로 나가지 않음. 가져오기·모두 다시 계산·계획에서 넣기가 같은 계산을 씀.
