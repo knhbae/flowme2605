@@ -10,6 +10,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { planPutOps } from '../../flow/plan-ops';
+import { weekSpan } from '../../flow/projection';
 import type { FlowDraft, FlowStep, PastChoice } from '../../flow/types';
 import { newBatchId, newCmdId, newDeviceId } from '../../model/ids';
 import type { TuOp } from '../../model/ops';
@@ -122,10 +123,11 @@ test('every repeat kind × every sheet choice, on each day of the week: what is 
           assert.ok(days.some((d) => reach(d) >= day), where + ': ' + step.title + ' has a day on or after ' + day);
           assert.ok(reach(days[0]) >= day && days[0] <= addDays(day, 6), where + ': ' + step.title + ' starts at ' + day + ' not ' + days[0]);
           assert.deepEqual(stored.row.rule, rule);
-          if (step.repeat.count !== null) {
-            // 12/1 flow-dates: a 매주 안에 series is N weeks (a count), and stays N weeks wherever it moves.
-            assert.deepEqual(stored.row.ends, { kind: 'count', count: step.repeat.count }, where + ': ' + step.title + ' keeps its weeks');
-            assert.equal(days.length, step.repeat.count, where + ': ' + step.title + ' keeps its weeks');
+          // 12/1 flow-dates: a 매주 안에 series is N weeks (its span's weeks, r5), and stays N weeks wherever it moves.
+          const weeks = step.repeat.count ?? weekSpan(step, request.choice.anchor)?.length ?? null;
+          if (weeks !== null) {
+            assert.deepEqual(stored.row.ends, { kind: 'count', count: weeks }, where + ': ' + step.title + ' keeps its weeks');
+            assert.equal(days.length, weeks, where + ': ' + step.title + ' keeps its weeks');
           } else {
           const origin = p.date, until = offsetDate(request.choice.anchor!, step.repeat.untilOffset!);
           const end = (stored.row.ends as { date: string }).date;

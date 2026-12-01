@@ -1,9 +1,9 @@
 import {randomUUID} from 'node:crypto';
 import type {FlowItem,FlowWrite} from '../flow/api';
 import type {FlowPublic,FlowStep,TakeChoice} from '../flow/types';
-import {flowTaskUnit,offsetDate,resolveFlowSelection,shiftedPlacement,stepDate,stepPlacement,stepDue} from '../flow/projection';
+import {flowTaskUnit,offsetDate,resolveFlowSelection,shiftedPlacement,stepDate,stepPlacement,stepDue,stepStart,weekSpan} from '../flow/projection';
 import {movedSeries} from '../flow/moved-series';
-import {addDays,daysBetween,isTuDate} from '../compute/dates';
+import {addDays,daysBetween,isTuDate,startOfWeek} from '../compute/dates';
 import {decide} from '../model/conflict';
 import {normalizedFolderTitle} from '../model/folders';
 import type {TuRepeatRule} from '../model/stage3';
@@ -22,9 +22,11 @@ const capOf=(flow:FlowPublic,anchor:string|null,end:string|null)=>flow.anchor===
  * does, 11/24). Before, its end was cut to that day: one day, and none when the rule skipped it.
  */
 function series(flow:FlowPublic,step:FlowStep,rule:TuRepeatRule,anchor:string,date:string,moved:boolean){
-  const r=step.repeat!;
+  const r=step.repeat!,weeks=weekSpan(step,anchor);
+  // 12/1 flow-dates r5: a "매주 안에" span runs in as many weeks as it holds from this anchor, moved or not.
+  if(weeks)return {start:moved?startOfWeek(date):date,ends:{kind:'count',count:Math.max(1,weeks.length)} as const};
   let start=date,end=r.untilOffset===null?null:offsetDate(anchor,r.untilOffset);
-  if(moved)({start,end}=movedSeries(rule,stepDate(step,anchor)??date,end,date,capOf(flow,anchor,end)));
+  if(moved)({start,end}=movedSeries(rule,stepStart(step,anchor)??date,end,date,capOf(flow,anchor,end)));
   else if(end!==null&&end<start)end=start;
   return {start,ends:end?{kind:'until',date:end} as const:r.count?{kind:'count',count:r.count} as const:{kind:'none'} as const};
 }
@@ -225,7 +227,8 @@ export function editImport(s:Snapshot,p:Plan,old:ImportRow,r:Edit,stamp:string,w
         }
       }else if(rep&&step.repeat&&rep.folder_id===i.folder_id&&!rep.stopped_on&&!rep.deleted_at&&date&&(everything||!rep.ext.moved_by_hand)){
         const {start,ends}=series(flow,step,rep.rule,r.anchor,date,past);
-        writeRepeat(rep,{start_date:start,...(ends.kind==='until'?{ends}:{}),ext:{...rep.ext,moved_by_hand:false,flow_today:past?r.today:null}},true);
+        // 12/1 r5: a count is written too (a "매주 안에" span holds another number of weeks from another date).
+        writeRepeat(rep,{start_date:start,...(ends.kind!=='none'?{ends}:{}),ext:{...rep.ext,moved_by_hand:false,flow_today:past?r.today:null}},true);
       }else continue;
       affected++;if(past&&date===r.today)clamped++;
     }

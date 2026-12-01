@@ -14,7 +14,12 @@ export type FlowUnit=Exclude<TuUnit,'year'>|'monthday';
  * 1/31 → 2/28; 생후 2개월 접종's end is {3,-1} → 2/26, from 1/31 → 4/29; the end of "3달 전" is {-2,-1,first}.
  */
 export type FlowMonthOffset={months:number;days:number;first?:true};
-/** Days from the anchor, or a FlowMonthOffset. */
+/**
+ * Days from the anchor, or a FlowMonthOffset. 12/1 r5: a repeat whose last day is a FlowMonthOffset (even {0, n}) is a span
+ * from the plan text: its when is the span's first day, it is placed on its first day on the rule from there, and a
+ * "매주 안에" one runs in the weeks the span holds where it is taken (flow/projection stepStart, weekSpan). One with a plain
+ * number of days (made by hand in 'Flow 만들기', or before r5) keeps the old rule: from its own day to that day.
+ */
 export type FlowOffset=number|FlowMonthOffset;
 export type FlowStep = {
   id:string; title:string; description:string; completion:string; sourceUrl:string; caution:string;

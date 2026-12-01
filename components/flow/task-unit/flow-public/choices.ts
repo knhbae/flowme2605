@@ -1,5 +1,5 @@
 import { addDays, isTuDate, periodEnd } from '../../../../lib/flow/task-unit/compute/dates';
-import { addMonthsClamped,flowTaskUnit,stepDate } from '../../../../lib/flow/task-unit/flow/projection';
+import { addMonthsClamped,flowTaskUnit,stepDate,stepStart } from '../../../../lib/flow/task-unit/flow/projection';
 import type { FlowPublic, FlowStep, PastChoice, TakeChoice } from '../../../../lib/flow/task-unit/flow/types';
 
 type DeviceStorage = Pick<Storage,'getItem'|'setItem'|'removeItem'>;
@@ -80,7 +80,7 @@ export function nextFolderName(title:string,names:readonly string[]):string {
   }
 }
 export function datedStep(step:FlowStep,anchor:string|null):string|null {
-  try{return stepDate(step,anchor);}catch{return null;}
+  try{return stepStart(step,anchor);}catch{return null;}
 }
 export function safeSource(href:string):string|null {
   try{

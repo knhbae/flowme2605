@@ -4,7 +4,7 @@ import type {TuRepeat,TuRows,TuTask} from '../model/types';
 import {isMigratedRepeatSource} from '../repeat/source';
 import type {FlowDraft,FlowStep} from './types';
 import type {FlowImport} from './api';
-import {flowTaskUnit,offsetDate,stepDate} from './projection';
+import {flowTaskUnit,offsetDate,stepDate,weekSpan} from './projection';
 import {readGoal} from '../model/task-extra';
 import type {TuGoal} from '../model/goal';
 
@@ -91,16 +91,21 @@ export function folderDraft(rows:TuRows,folderId:string,anchor:'first'|'last',or
     let when=relative(item.unit,base,item.day);
     // A task still where its step put it keeps the step's own timing (a 'monthday' step, a week or a month).
     if(from&&base&&from.when.unit!=='none'&&(r||flowTaskUnit(from.when.unit)===item.unit)&&stepDate({when:from.when},base)===item.day)when={...from.when};
+    // 12/1 r5: a "매주 안에" series still in the weeks its step's span gives from here keeps that span (not a count).
+    const fromSpan=r&&base&&r.ends.kind==='count'&&from&&from.repeat?.untilOffset!=null?{when:from.when,repeat:{rule:r.rule,untilOffset:from.repeat.untilOffset,count:null}}:null;
+    const weeks=fromSpan?weekSpan(fromSpan,base):null;
+    const keepSpan=!!fromSpan&&!!weeks?.length&&weeks[0]===item.day&&r?.ends.kind==='count'&&weeks.length===r.ends.count;
+    if(keepSpan)when={...fromSpan.when};
     // A due or last repeat day still where the step put it keeps the step's own count (months, 12/1 Codex r3).
     let dueOffset:FlowStep['dueOffset']=item.due&&base?daysBetween(base,item.due):null;
     if(from?.dueOffset!=null&&base&&offsetDate(base,from.dueOffset)===item.due)dueOffset=from.dueOffset;
     const fromUntil=from?.repeat?.untilOffset;
-    const until=r&&r.ends.kind==='until'&&base?(fromUntil!=null&&offsetDate(base,fromUntil)===r.ends.date?fromUntil:daysBetween(base,r.ends.date)):null;
+    const until=keepSpan?fromSpan.repeat.untilOffset:r&&r.ends.kind==='until'&&base?(fromUntil!=null&&offsetDate(base,fromUntil)===r.ends.date?fromUntil:daysBetween(base,r.ends.date)):null;
     return {id:'step-'+(index+1),title:item.title,description:words.description,completion:words.completion,sourceUrl:words.sourceUrl,caution:words.caution,
       when,time:item.unit==='day'?item.time:null,dueOffset,
       subchecks:item.checks.map((title,i)=>({id:'check-'+(index+1)+'-'+(i+1),title})),
       repeat:r?{rule:structuredClone(r.rule),untilOffset:until,
-        count:r.ends.kind==='count'?r.ends.count:null}:null,...(item.goal?{goal:item.goal}:{})};
+        count:r.ends.kind==='count'&&!keepSpan?r.ends.count:null}:null,...(item.goal?{goal:item.goal}:{})};
   });
   // A Flow published before 12/1 with every step on or after its date (생일) was saved as counted back; its folder's draft
   // counts forward (authoring/to-flow-draft countsForward).

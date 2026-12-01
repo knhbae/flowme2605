@@ -7,8 +7,8 @@ import type {FlowDraft,TakeChoice} from './types';
 import type {TuOp} from '../model/ops';
 import type {TuFolder,TuTask} from '../model/types';
 import type {TuRepeat,TuRepeatDraft} from '../model/stage3';
-import {flowTaskUnit,offsetDate,resolveFlowSelection,stepDate} from './projection';
-import {addDays,isTuDate} from '../compute/dates';
+import {flowTaskUnit,offsetDate,resolveFlowSelection,stepStart,weekSpan} from './projection';
+import {addDays,isTuDate,startOfWeek} from '../compute/dates';
 import {normalizedFolderTitle} from '../model/folders';
 import {newFolderId,newOpId,newRepeatId,newTaskId} from '../model/ids';
 import {nextOccurrence,occurrencesBetween} from '../repeat/engine';
@@ -64,19 +64,21 @@ export function planPutOps(current:Current,r:PlanPut,at=Date.now(),ids:Ids=defau
   for(const [index,picked] of selected.steps.entries()){
     const {step,done:isDone}=picked;
     let {date,dueDate,wasPast}=picked;
-    if(wasPast&&!isDone&&keep.has(step.id)&&r.choice.anchor){date=stepDate(step,r.choice.anchor)??date;wasPast=false;}
+    if(wasPast&&!isDone&&keep.has(step.id)&&r.choice.anchor){date=stepStart(step,r.choice.anchor)??date;wasPast=false;}
     // A step moved to a later day keeps no due date before that day (Codex 24e P1: do 12/16, due 12/15).
     if(wasPast&&date&&dueDate&&dueDate<date)dueDate=date;
     if(step.repeat&&date&&r.choice.anchor){
-      const rule=step.repeat,anchor=r.choice.anchor;
-      let start=date,end=rule.untilOffset===null?null:offsetDate(anchor,rule.untilOffset);
-      if(wasPast&&!isDone){
+      const rule=step.repeat,anchor=r.choice.anchor,weeks=weekSpan(step,anchor);
+      let start=date,end=rule.untilOffset===null||weeks?null:offsetDate(anchor,rule.untilOffset);
+      // 12/1 flow-dates r5: a "매주 안에" span runs in as many weeks as it holds from this anchor (flow-import series).
+      if(weeks){if(wasPast&&!isDone)start=startOfWeek(date);}
+      else if(wasPast&&!isDone){
         const cap=r.draft.anchor==='last'?(end!==null&&end>anchor?end:anchor):null;
-        ({start,end}=movedSeries(rule.rule,stepDate(step,anchor)??date,end,date,cap));
+        ({start,end}=movedSeries(rule.rule,stepStart(step,anchor)??date,end,date,cap));
       }else if(end!==null&&end<start)end=start;
       const row:TuRepeatDraft={title:step.title,memo:step.description||null,folder_id:folderId,time:step.time,
         checklist:step.subchecks.map(c=>({id:c.id,title:c.title})),rule:rule.rule,start_date:start,
-        ends:end?{kind:'until',date:end}:rule.count?{kind:'count',count:rule.count}:{kind:'none'},
+        ends:weeks?{kind:'count',count:Math.max(1,weeks.length)}:end?{kind:'until',date:end}:rule.count?{kind:'count',count:rule.count}:{kind:'none'},
         ...(step.goal&&isGoal(step.goal)?{goal:{target:step.goal.target,unit:step.goal.unit}}:{})};
       const id=ids.repeat();ops.push({...head(id),kind:'repeat.put',row});repeats++;
       const schedule={rule:row.rule,start_date:start,ends:row.ends,stopped_on:null,deleted_at:null};

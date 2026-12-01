@@ -67,9 +67,9 @@ test('walk: a 반복 plan from its start day; 주 3회 without days becomes 매�
   assert.equal(out.choice.anchor, '2026-11-30');
   assert.equal(out.draft.steps.length, 3);
   const first = out.draft.steps[0];
-  assert.deepEqual(first.when, { unit: 'week', offset: 0 });
-  // 12/1 flow-dates: two weeks as a count, so the series stays two weeks from whatever weekday it is taken from.
-  assert.deepEqual(first.repeat, { rule: { freq: 'weekly', period_only: true }, untilOffset: null, count: 2 });
+  // 12/1 flow-dates r5: its span, 11/30 ~ 12/13 (days, as said); from wherever it is taken it runs in the weeks that span holds.
+  assert.deepEqual(first.when, { unit: 'day', offset: 0 });
+  assert.deepEqual(first.repeat, { rule: { freq: 'weekly', period_only: true }, untilOffset: { months: 0, days: 13 }, count: null });
   assert.match(first.description, /^주 3회\n단계 · 가볍게 걷기 습관 들이기/);
   assert.match(first.description, /준비물: 편한 운동화, 가벼운 겉옷/);
   // v7.8: 주 안에 아무 때나 has no day, so no time of day (and no alarm) goes in, not even in the note.
@@ -106,9 +106,9 @@ test('a written plan: phase date, repeat with days, details, due and time', () =
   assert.equal(drill.dueOffset, -8);
   assert.match(drill.description, /시각: 19:00~21:00/);
   assert.match(drill.description, /마감 시각: 23:00/);
-  assert.deepEqual(summary.repeat, { rule: { freq: 'weekly', weekdays: [3, 5, 6] }, untilOffset: -8, count: null });
-  // The first 수·금·토 on or after 11/30 (a Monday) is Wednesday 12/2.
-  assert.deepEqual(summary.when, { unit: 'day', offset: -19 });
+  // 12/1 r5: the span's first day, 11/30 (a Monday); the rule finds its first 수·금·토, Wednesday 12/2, where it is put.
+  assert.deepEqual(summary.repeat, { rule: { freq: 'weekly', weekdays: [3, 5, 6] }, untilOffset: { months: 0, days: -8 }, count: null });
+  assert.deepEqual(summary.when, { unit: 'day', offset: -21 });
   assert.match(summary.description, /장소: 도서관/);
   assert.deepEqual(summary.subchecks.map((c) => c.title), ['요약 한 장 쓰기']);
   assert.equal(rows.repeats[0].start_date, '2026-12-02');

@@ -2,7 +2,7 @@ import { addDays,daysBetween,isTuDate,periodEnd,startOfWeek } from '../compute/d
 import { periodStart } from '../compute/workspace';
 import type {TuUnit} from '../model/types';
 import type { PublicCalendarSource,PublicCalendarStep } from '../export/calendar';
-import { ruleLabel } from '../repeat/engine';
+import { nextOccurrence,ruleLabel } from '../repeat/engine';
 import type { FlowDraft,FlowMonthOffset,FlowOffset,FlowPublic,FlowSelection,FlowStep,FlowUnit,ResolvedFlowStep,TakeChoice } from './types';
 
 /** The task unit a step's day makes: a 'monthday' step is a one-day task (flow/types FlowUnit). */
@@ -45,13 +45,50 @@ export function monthOffsetOf(base:string,date:string,first=false):FlowMonthOffs
   for(const m of [guess-1,guess+1]){const days=daysBetween(addMonthsClamped(origin,m),date);if(Math.abs(days)<Math.abs(best.days))best={months:m,days};}
   return first?{...best,first:true}:best;
 }
+/**
+ * 12/1 flow-dates r5: the Mondays of the weeks a "주 N회" without days runs in over `start` ~ `end`. Each 7-day stretch,
+ * counted from the first day, is the Monday–Sunday week holding most of it (authoring/plan-dates periodWeekStarts, the
+ * same rule; that twin keeps the authoring chunk apart).
+ */
+export function periodWeekStarts(start:string,end:string):string[]{
+  const out:string[]=[];
+  for(let s=start;s<=end;s=addDays(s,7)){
+    const e=addDays(s,6)<end?addDays(s,6):end,monday=startOfWeek(addDays(s,Math.floor(daysBetween(s,e)/2)));
+    if(out[out.length-1]!==monday)out.push(monday);
+  }
+  return out;
+}
+/**
+ * 12/1 flow-dates r5: a "매주 안에" series stored as its span — its first day (days or months from the anchor) and its last
+ * (untilOffset) — runs in the weeks that span holds where the Flow is taken (6주 달리기 1~2주차: 2 weeks; 생후 2개월에 주 2회:
+ * 4 or 5, by the month). Their Mondays; null for any other step (a {week} step with a count, as a folder makes, is not one).
+ */
+export function weekSpan(step:Pick<FlowStep,'when'|'repeat'>,anchor:string|null):string[]|null{
+  const r=step.repeat;
+  if(anchor===null||!r||!r.rule.period_only||r.rule.freq!=='weekly'||typeof r.untilOffset!=='object'||r.untilOffset===null||step.when.unit==='week'||step.when.unit==='none')return null;
+  const first=stepDate(step,anchor);
+  return first===null?null:periodWeekStarts(first,offsetDate(anchor,r.untilOffset));
+}
+/**
+ * The day a step is placed on: stepDate; for a span from the plan text (flow/types FlowOffset), its first day on the rule
+ * from there (12/1 r5: a "매주 월·목" series is stored from its span's first day, so from another anchor the rule still finds
+ * the first Monday or Thursday in it), or for a "매주 안에" span the Monday of its first week.
+ */
+export function stepStart(step:Pick<FlowStep,'when'|'repeat'>,anchor:string|null):string|null{
+  const weeks=weekSpan(step,anchor);
+  if(weeks?.length)return weeks[0];
+  const day=stepDate(step,anchor),r=step.repeat;
+  if(day===null||!r||r.rule.period_only||typeof r.untilOffset!=='object'||r.untilOffset===null)return day;
+  return nextOccurrence({rule:r.rule,start_date:day,ends:{kind:'none'},stopped_on:null,deleted_at:null},day)??day;
+}
+
 /** A step's due date: dueOffset from the anchor (days, or months by the same-day rule). */
 export function stepDue(step:Pick<FlowStep,'dueOffset'>,anchor:string):string|null{
   return step.dueOffset===null?null:offsetDate(anchor,step.dueOffset);
 }
 
 export function stepPlacement(step:FlowStep,anchor:string|null,today:string){
-  const date=stepDate(step,anchor),end=periodEnd(flowTaskUnit(step.when.unit),date);
+  const span=weekSpan(step,anchor)?.length,date=stepStart(step,anchor),end=periodEnd(span?'week':flowTaskUnit(step.when.unit),date);
   return {date,past:end!==null&&end<today};
 }
 
@@ -136,13 +173,14 @@ export function publicCalendarSource(flow:FlowPublic,choice:TakeChoice,today:str
   const steps:PublicCalendarStep[]=[];
   for(const {step,date,dueDate,done,wasPast} of resolveFlowSelection(flow,choice,today).steps){
     if(done)continue;
-    const until=step.repeat?.untilOffset;
-    const untilDate=until==null?null:offsetDate(anchor,until);
+    const until=step.repeat?.untilOffset,weeks=weekSpan(step,anchor);
+    const untilDate=until==null||weeks?null:offsetDate(anchor,until);
     const sourceUrl=step.sourceUrl||flow.source.url;
     const note=[step.description,step.completion,...step.subchecks.map(s=>'□ '+s.title),flow.source.label,flow.authorLabel].filter(Boolean).join('\n');
     const item:PublicCalendarStep={id:step.id,title:step.title,description:note,caution:step.caution,sourceUrl,time:step.time,
-      unit:wasPast?'day':flowTaskUnit(step.when.unit),date,dueDate};
-    if(step.repeat&&date){
+      unit:wasPast?'day':weeks?'week':flowTaskUnit(step.when.unit),date,dueDate};
+    if(step.repeat&&date&&weeks)item.repeat={rule:step.repeat.rule,start_date:date,ends:{kind:'count',count:Math.max(1,weeks.length)}};
+    else if(step.repeat&&date){
       // A finite series whose last day has already passed does not become an endless recurrence.
       if(untilDate===null||untilDate>=date)item.repeat={rule:step.repeat.rule,start_date:date,
         ends:untilDate?{kind:'until',date:untilDate}:step.repeat.count?{kind:'count',count:step.repeat.count}:{kind:'none'}};
@@ -154,6 +192,7 @@ export function publicCalendarSource(flow:FlowPublic,choice:TakeChoice,today:str
 /** "30일", "3개월 -1일": an offset in words, for a memo with no anchor yet. */
 export function offsetWords(off:FlowOffset):string{
   if(typeof off==='number')return off+'일';
+  if(!off.months&&!off.first)return off.days+'일';
   return (off.first?'달 첫날부터 ':'')+off.months+'개월'+(off.days?' '+(off.days>0?'+':'')+off.days+'일':'');
 }
 function describeWhen({step,date,wasPast}:ResolvedFlowStep){

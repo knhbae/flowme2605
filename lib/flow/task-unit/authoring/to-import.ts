@@ -6,7 +6,7 @@
  * screen sends `planToFlowDraft(view)` — {draft, choice, folderName} plus today — instead of opening the preview
  * (PlanScreen `insert` → PlanAuthoring `onInsert`). See to-flow-draft.ts for the mapping.
  */
-import { flowTaskUnit,resolveFlowSelection } from '../flow/projection';
+import { flowTaskUnit,resolveFlowSelection,weekSpan } from '../flow/projection';
 import { ruleLabel } from '../repeat/engine';
 import type { PlanView } from './plan-view';
 import { planToFlowDraft, type PlanImport } from './to-flow-draft';
@@ -37,7 +37,7 @@ export function previewImport(view: PlanView, today: string): ImportPlan {
   const entries = placed.map(({ step, date, wasPast }): ImportEntry => {
     const phase = /^단계 · (.+)$/m.exec(step.description)?.[1] ?? null;
     return {
-      title: step.title, phase, unit: date ? (wasPast ? 'day' : flowTaskUnit(step.when.unit)) : 'none', date, past: wasPast,
+      title: step.title, phase, unit: date ? (wasPast ? 'day' : weekSpan(step, request.choice.anchor) ? 'week' : flowTaskUnit(step.when.unit)) : 'none', date, past: wasPast,
       repeat: step.repeat ? ruleLabel(step.repeat.rule) : null, checks: step.subchecks.length,
     };
   });
