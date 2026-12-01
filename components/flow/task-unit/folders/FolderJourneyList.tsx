@@ -1,11 +1,17 @@
 'use client';
 // 폴더 탭 여정판 1단계 (FOLDER-DIRECTION-v2.3.md Task 2): preview folder list screen.
 // 3-line journey cards with NO buttons on cards; 📌 pinned, recently ended 7d rows, collapsed ended toggle.
+// 폴더 탭 첫 화면 v1 (묶음 3, FLOW-FLOW-v1 5 · FOLDER-SCREEN-v1, 12/2): '내 폴더' rows first (7 at first), then the
+// '따라 하는 Flow' section (imported Flows: one-line summary, 기준일 and the next task) whose head 'Flow ›' opens the Flow
+// screen, and under it '내가 만든 Flow N · 만들기 ›' (always shown, even at 0). The big Flow banner is gone. A PC may put a
+// side column (밀린 일 by Flow) to the right.
 // Loaded lazily inside the v4-parts chunk (preview accounts only).
-import { useMemo, useRef, useSyncExternalStore } from 'react';
+import { useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { draftBox } from '../../../../lib/flow/task-unit/authoring/drafts';
 import { CATALOG_COUNT, countMyFlows, flowEntrySubtitle } from '../../../../lib/flow/task-unit/compute/flow-hub';
 import { folderJourneyList, type FolderJourneyCard } from '../../../../lib/flow/task-unit/compute/folder-journey';
+import { folderAnchor } from '../../../../lib/flow/task-unit/compute/folder-screen';
+import { slashDay } from '../../../../lib/flow/task-unit/compute/today-d4';
 import type { FlowImport, OwnedFlow } from '../../../../lib/flow/task-unit/flow/api';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuFolder, TuTask } from '../../../../lib/flow/task-unit/model/types';
@@ -13,6 +19,9 @@ import { SecondLineView, StatusTagView, useStoreTick } from './FolderJourneyPart
 import { FolderDropSheet, useFolderDrag } from './FolderDrag';
 import { manualFolderOrder } from '../../../../lib/flow/task-unit/actions/move-v2-select';
 import s from './FolderJourney.module.css';
+
+/** '내 폴더' shows this many rows before 'N개 더 보기'. */
+export const FOLDER_FIRST_ROWS = 7;
 
 function safeStorage(): Storage | null {
   try { return window.localStorage; } catch { return null; }
@@ -61,6 +70,7 @@ export function FolderJourneyList({
   myFlowCount,
   draftTick = 0,
   onOpenFlowHub,
+  side,
 }: {
   store: TuStore;
   folders: readonly TuFolder[];
@@ -77,7 +87,10 @@ export function FolderJourneyList({
   myFlowCount?: number;
   draftTick?: number;
   onOpenFlowHub?: () => void;
+  /** PC (1200px+): a right column, e.g. 밀린 일 by Flow. */
+  side?: ReactNode;
 }) {
+  const [allFolders, setAllFolders] = useState(false);
   const repeats = useSyncExternalStore(store.subscribe, store.getRepeats, store.getRepeats);
   const occurrences = useSyncExternalStore(store.subscribe, store.getOccurrences, store.getOccurrences);
   const storeTick = useStoreTick(store);
@@ -129,6 +142,41 @@ export function FolderJourneyList({
     return manualFolderOrder(journey.active);
   }, [journey.active, sort]);
 
+  const runs = useMemo(() => new Map((imports ?? []).filter(r => !r.undone).map(r => [r.folderId, r])), [imports]);
+  const mine = active.filter(card => !card.imported);
+  const following = active.filter(card => card.imported);
+  const shownMine = allFolders ? mine : mine.slice(0, FOLDER_FIRST_ROWS);
+
+  function renderFlowCard(card: FolderJourneyCard) {
+    const run = runs.get(card.folder.id);
+    const anchor = folderAnchor(card.folder, run);
+    const summary = run?.flow.summary?.trim() ?? '';
+    return (
+      <button
+        type="button"
+        key={card.folder.id}
+        className={s.card + (card.overdue ? ' ' + s.overdue : '')}
+        aria-current={selected === card.folder.id ? 'true' : undefined}
+        data-tu-folder-target={card.folder.id}
+        data-v4-folder-card={card.folder.id}
+        data-journey-following={card.folder.id}
+        onClick={() => open(card.folder.id)}
+      >
+        <div className={s.cardTop}>
+          <b>{card.pinned ? '📌 ' : ''}{card.folder.title}</b>
+          {card.warnTag && <span className={s.tags}><span className={s.warnt}>{card.warnTag}</span></span>}
+        </div>
+        {summary && <div className={s.tr}>{summary}</div>}
+        <div className={s.tr}>
+          {anchor.date ? (anchor.name ?? '기준일') + ' ' + slashDay(anchor.date) + ' 기준' : '기준일 없음'}
+        </div>
+        <div className={s.nx + (card.nextLine ? '' : ' ' + s.nxDim)}>
+          {card.nextLine ? card.nextLine.text : card.nextEmptyText}
+        </div>
+      </button>
+    );
+  }
+
   function renderCard(card: FolderJourneyCard) {
     const isSelected = selected === card.folder.id;
     return (
@@ -158,18 +206,30 @@ export function FolderJourneyList({
     );
   }
 
-  return (
-    <div ref={listRef} className={s.listWrap} data-journey-list="">
-      <FlowEntryCard
-        exampleCount={exampleCount}
-        myFlowCount={computedMyFlowCount}
-        onOpen={() => onOpenFlowHub?.()}
-      />
-      <div className={s.sec}>진행 중 {active.length}</div>
-      {active.length === 0 && journey.recentlyEnded.length === 0 && journey.collapsedEnded.length === 0 && (
+  void exampleCount;
+  const list = (
+    <div>
+      <div className={s.sec}>내 폴더 {mine.length}</div>
+      {mine.length === 0 && journey.recentlyEnded.length === 0 && journey.collapsedEnded.length === 0 && (
         <p className={s.emptyList}>아직 폴더가 없어요. 위에서 새 폴더를 만들어 보세요.</p>
       )}
-      {active.map(renderCard)}
+      {shownMine.map(renderCard)}
+      {!allFolders && mine.length > FOLDER_FIRST_ROWS && (
+        <button type="button" className={s.moreFolders} data-journey-more-folders="" onClick={() => setAllFolders(true)}>
+          폴더 {mine.length - FOLDER_FIRST_ROWS}개 더 보기 ›
+        </button>
+      )}
+
+      <div className={s.sec} data-journey-flow-section="">
+        <span>따라 하는 Flow {following.length}</span>
+        <button type="button" className={s.secLink} data-flow-entry="" onClick={() => onOpenFlowHub?.()}>Flow ›</button>
+      </div>
+      {following.length === 0 && <p className={s.flowSecNote}>예시에서 가져온 Flow가 여기 모여요.</p>}
+      {following.map(renderFlowCard)}
+      <button type="button" className={s.myFlows} data-journey-my-flows={computedMyFlowCount} onClick={() => onOpenFlowHub?.()}>
+        <span>내가 만든 Flow {computedMyFlowCount}</span>
+        <b>만들기 ›</b>
+      </button>
 
       {journey.recentlyEnded.map(card => (
         <button
@@ -210,6 +270,13 @@ export function FolderJourneyList({
           ))}
         </>
       )}
+    </div>
+  );
+
+  return (
+    <div ref={listRef} className={s.listWrap + (side ? ' ' + s.listWide : '')} data-journey-list="">
+      {list}
+      {side && <aside className={s.pcSide} data-journey-side="">{side}</aside>}
       {folderDrop && <FolderDropSheet store={store} drop={folderDrop} published={published} close={closeDrop} />}
     </div>
   );

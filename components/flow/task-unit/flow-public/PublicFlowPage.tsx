@@ -14,6 +14,7 @@ import { PastSteps } from './PastSteps';
 import { ImportFolder } from './ImportFolder';
 import { rememberedPreview } from '../../../../lib/flow/task-unit/compute/today-v4';
 import {FlowReading} from './FlowReading';
+import {anchorQuestion,suggestedAnchorName} from './anchor-name';
 export {FlowReading} from './FlowReading';
 import './public.css';
 import './import-v12.css';
@@ -132,6 +133,10 @@ function ClassicFlowPage({flow,config,take=false,again=false}:Props){
       {storageError&&<p role="status">{storageError}</p>}
       {/* flow-import-v1: a signed-in preview account goes straight to 내 계획으로 가져오기; the date is asked there by its name. */}
       {view==='read'&&owner&&rememberedPreview(globalThis.localStorage,owner)&&<section data-v12-take="">
+        {/* Flow 흐름 v1 (12/1, 4번): the date tried here fills the import's date (사용자 답 2); it can still be changed there. */}
+        {flow.steps.some(s=>s.when.unit!=='none')&&<div className="tuTakeTry" data-public-try=""><p>내 날짜 넣어 보기</p>
+          <label>{anchorQuestion(suggestedAnchorName(flow))}<input type="date" value={choice.anchor??''} onChange={e=>change({...choice,anchor:e.target.value||null})}/></label>
+          {past.length>0&&<p>이미 지난 할 일 {past.length}개는 가져오면 오늘로 와요.</p>}</div>}
         <button type="button" className="tuTakePrimary" disabled={!today} onClick={openImport}>내 폴더로 가져오기</button>
         <p><button type="button" className="tuTakeLink" onClick={()=>setView('scope')}>캘린더나 메모로만 받기</button></p></section>}
       {(view==='read'&&!(owner&&rememberedPreview(globalThis.localStorage,owner))||view==='anchor')&&<section><h2>{view==='anchor'?'기준일':'가져가기'}</h2>

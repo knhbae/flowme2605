@@ -215,3 +215,23 @@ test('내 Flow: 서버 Flow 초안과 기기 쓰던 계획을 최근 고친 순�
   assert.equal(backing.has('flowme-plan-drafts/1:dev-1'), true);
   assert.equal(box.list().length, 2);
 });
+
+test('Flow 흐름 v1: 공개 중인 Flow는 published, 초안이 있으면 hasDraft, 공개만 있는 판은 "M/D 공개"', () => {
+  const folders = [makeFolder('f-home', '집 관리')];
+  const base = makeOwned('flow-pub', 'f-home', '계절별 집 관리', '2026-11-28T01:00:00Z', 6);
+  const publishedOnly: OwnedFlow = { ...base, draft: null,
+    published: { ...base.draft!, flowId: 'flow-pub', versionId: 'v-1', number: 1, publishedAt: '2026-11-28T01:00:00Z' } };
+  const publishedWithDraft: OwnedFlow = { ...publishedOnly, id: 'flow-both', draft: { ...base.draft!, savedAt: '2026-11-29T01:00:00Z' } };
+  const withdrawn: OwnedFlow = { ...publishedWithDraft, id: 'flow-down', archived: true };
+  const merged = mergeMyFlows({ owned: [publishedOnly, publishedWithDraft, withdrawn, { ...base, id: 'flow-new' }], folders, today: TODAY, nowMs: NOW });
+  const byId = new Map(merged.map((m) => [m.id, m]));
+  assert.equal(byId.has('flow-down'), false, 'a withdrawn Flow is not listed');
+  const pub = byId.get('flow-pub')!, both = byId.get('flow-both')!, fresh = byId.get('flow-new')!;
+  assert.equal(fresh.published, false); assert.equal(fresh.hasDraft, true);
+  assert.equal(pub.published, true); assert.equal(pub.hasDraft, false);
+  assert.equal(pub.metaLine, '11/28 공개 · 6단계 · 폴더 ‘집 관리’에서 만듦');
+  assert.equal(both.published, true); assert.equal(both.hasDraft, true);
+  assert.equal(both.metaLine, '11/29 저장 · 6단계 · 폴더 ‘집 관리’에서 만듦');
+  const plan = mergeMyFlows({ planDrafts: [makePlanDraft('p', '계획\n기준 날\n\n  할 일', NOW - 1000)], today: TODAY, nowMs: NOW })[0];
+  assert.equal(plan.published, false); assert.equal(plan.hasDraft, false);
+});

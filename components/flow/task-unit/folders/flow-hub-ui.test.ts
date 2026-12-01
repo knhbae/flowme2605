@@ -209,11 +209,12 @@ function renderTree<P>(Comp: (props: P) => React.ReactNode, props: P): React.Rea
   }
 }
 
-test('폴더 탭 Flow 입구 카드: 빈 상태에서도 늘 보이고, 예시/내 Flow 개수를 정확히 표시하며 기존 계획 만들기·내가 낸 Flow 버튼을 대체한다', () => {
+test('폴더 탭 첫 화면 v1: 큰 Flow 배너 대신 내 폴더 → 따라 하는 Flow(머리 Flow ›) → 내가 만든 Flow N · 만들기 ›(0개여도 보임)', () => {
   const emptyStore = makeStore([], []);
 
-  // 1. Empty state: 0 folders, 0 server drafts, 0 plan drafts -> card still shows with 99 / 0.
-  const emptyHtml = renderToStaticMarkup(React.createElement(FolderJourneyList, {
+  // 1. Empty state: 0 folders, 0 server drafts, 0 plan drafts -> the sections still show, 내가 만든 Flow 0.
+  let opened = 0;
+  const emptyProps = {
     store: emptyStore,
     folders: [],
     tasks: [],
@@ -225,16 +226,17 @@ test('폴더 탭 Flow 입구 카드: 빈 상태에서도 늘 보이고, 예시/�
     setCompleted: () => {},
     open: () => {},
     myFlowCount: 0,
-    onOpenFlowHub: () => {},
-  }));
-  assert.ok(emptyHtml.includes('data-flow-entry=""'), 'Flow entry card always renders');
-  assert.ok(emptyHtml.includes('<b>Flow</b>'));
-  assert.ok(emptyHtml.includes(`예시 ${CATALOG_COUNT} · 내 Flow 0 · 만들기`));
-  assert.ok(emptyHtml.indexOf('data-flow-entry=""') < emptyHtml.indexOf('진행 중 0'), 'Flow card sits above 진행 중');
+    onOpenFlowHub: () => { opened += 1; },
+  };
+  const emptyHtml = renderToStaticMarkup(React.createElement(FolderJourneyList, emptyProps));
+  assert.ok(!emptyHtml.includes('flowEntryIco') && !emptyHtml.includes('<b>Flow</b>'), 'no big Flow banner');
+  const order = ['내 폴더 0', '따라 하는 Flow 0', 'Flow ›', '내가 만든 Flow 0', '만들기 ›'].map(t => emptyHtml.indexOf(t));
+  assert.ok(order.every(i => i >= 0), emptyHtml);
+  assert.deepEqual([...order].sort((a, b) => a - b), order);
   assert.ok(!emptyHtml.includes('계획 만들기'), 'replaces 계획 만들기');
   assert.ok(!emptyHtml.includes('내가 낸 Flow'), 'replaces 내가 낸 Flow');
 
-  // 2. Populated state: 2 server drafts + 2 localStorage plan drafts -> 내 Flow 4.
+  // 2. Populated state: 2 server drafts + 2 localStorage plan drafts -> 내가 만든 Flow 4.
   const storageMap = new Map<string, string>();
   const fakeWindow = {
     localStorage: {
@@ -267,17 +269,19 @@ test('폴더 탭 Flow 입구 카드: 빈 상태에서도 늘 보이고, 예시/�
       open: () => {},
       onOpenFlowHub: () => {},
     }));
-    assert.ok(htmlWith4.includes('예시 99 · 내 Flow 4 · 만들기'));
+    assert.ok(htmlWith4.includes('내가 만든 Flow 4'));
+    assert.ok(htmlWith4.includes('data-journey-my-flows="4"'));
   } finally {
     if (prevWindow === undefined) delete (globalThis as { window?: unknown }).window;
     else (globalThis as { window?: unknown }).window = prevWindow;
   }
 
-  // 3. Clicking FlowEntryCard calls onOpen.
-  let opened = 0;
-  const cardEl = FlowEntryCard({ exampleCount: 99, myFlowCount: 4, onOpen: () => { opened += 1; } });
-  (cardEl.props as { onClick: () => void }).onClick();
-  assert.equal(opened, 1);
+  // 3. 'Flow ›' and '내가 만든 Flow … 만들기 ›' both open the Flow screen.
+  const tree = renderTree(FolderJourneyList, emptyProps);
+  for (const btn of findAll(tree, el => el.type === 'button' && ('data-flow-entry' in el.props || 'data-journey-my-flows' in el.props))) {
+    (btn.props.onClick as () => void)();
+  }
+  assert.equal(opened, 2);
 });
 
 test('Flow 화면 예시 탭: N=0이면 공식 필터·섹션 숨김, official:true 항목이 있으면 공식 N 필터와 공식 배지·섹션 표시', () => {
@@ -364,7 +368,7 @@ test('Flow 화면 예시 탭: N=0이면 공식 필터·섹션 숨김, official:t
   assert.ok(!htmlOfficialOnly.includes('data-flow-regular-section=""'));
 });
 
-test('Flow 화면 내 Flow 탭: 서버 초안·쓰던 계획 합쳐서 최신순 정렬, 각 항목 [고치기]/[새 폴더로 쓰기]와 위쪽 두 버튼이 기존 동작 호출', () => {
+test('Flow 화면 내 Flow 탭: 서버 초안·쓰던 계획 합쳐서 최신순 정렬, 각 항목 [고치기]·⋯ 새 폴더로 쓰기와 + 만들기 시트 두 줄이 기존 동작 호출', () => {
   const folders = [makeFolder('f-work', '회사 일'), makeFolder('f-home', '집안일')];
   const owned = [makeOwned('flow-1', 'f-work', '회사 주간 업무', '2026-11-26T00:00:00Z')];
   const planDrafts: PlanDraft[] = [
@@ -396,11 +400,12 @@ test('Flow 화면 내 Flow 탭: 서버 초안·쓰던 계획 합쳐서 최신순
     onExample: () => {},
     onEditMyFlow: () => {},
     onReuseMyFlow: () => {},
+    initialMakeOpen: true,
   }));
 
   assert.ok(html.includes('내 Flow <em'));
   assert.ok(html.includes('data-flow-my-count="2"'));
-  assert.ok(html.includes('+ 빈 계획에서 만들기'));
+  assert.ok(html.includes('빈 계획에서 만들기'));
   assert.ok(html.includes('내 폴더에서 만들기'));
   assert.ok(html.includes('내가 만든 Flow'));
   assert.ok(html.includes('최근 고친 순'));
@@ -423,7 +428,18 @@ test('Flow 화면 내 Flow 탭: 서버 초안·쓰던 계획 합쳐서 최신순
     onExample: (id) => calls.push('example:' + id),
     onEditMyFlow: (item: MyFlowItem) => calls.push('edit:' + item.key),
     onReuseMyFlow: (item: MyFlowItem) => calls.push('reuse:' + item.key),
+    initialMakeOpen: true,
   });
+  const menuProps = (key: string) => ({
+    tab: 'mine' as const, onTab: () => {}, catalog: [], failed: false, myFlows, today: TODAY, readOnly: false, canUseFlows: true,
+    onClose: () => {}, onNewBlank: () => {}, onMakeFromFolder: () => {}, onExample: () => {}, onEditMyFlow: () => {},
+    onReuseMyFlow: (item: MyFlowItem) => calls.push('reuse:' + item.key), initialMenuFor: key,
+  });
+  // 새 폴더로 쓰기 is in the card's ⋯ menu (Flow 흐름 v1 1번).
+  const reuseIn = (tree: React.ReactNode) => {
+    const menu = findAll(tree, (el) => Array.isArray((el.props as { items?: unknown }).items))[0];
+    return (menu?.props as { items?: { label: string; run: () => void }[] } | undefined)?.items?.find(i => i.label === '새 폴더로 쓰기');
+  };
 
   const byAttr = (attr: string, val?: string) =>
     findAll(tree, (el) => el.type === 'button' && (val === undefined ? attr in el.props : el.props[attr] === val))[0];
@@ -431,9 +447,9 @@ test('Flow 화면 내 Flow 탭: 서버 초안·쓰던 계획 합쳐서 최신순
   (byAttr('data-flow-make-blank').props.onClick as () => void)();
   (byAttr('data-flow-make-folder').props.onClick as () => void)();
   (byAttr('data-flow-my-edit', 'server:flow-1').props.onClick as () => void)();
-  (byAttr('data-flow-my-reuse', 'server:flow-1').props.onClick as () => void)();
+  reuseIn(renderTree(FlowHubStart, menuProps('server:flow-1')))!.run();
   (byAttr('data-flow-my-edit', 'plan:plan-1').props.onClick as () => void)();
-  (byAttr('data-flow-my-reuse', 'plan:plan-1').props.onClick as () => void)();
+  reuseIn(renderTree(FlowHubStart, menuProps('plan:plan-1')))!.run();
 
   assert.deepEqual(calls, [
     'new-blank',
@@ -481,16 +497,17 @@ test('Flow 화면 내 Flow 탭: 서버 초안·쓰던 계획 합쳐서 최신순
     onExample: () => {},
     onEditMyFlow: () => {},
     onReuseMyFlow: () => {},
+    initialMakeOpen: true,
   });
   const roByAttr = (attr: string, val?: string) =>
     findAll(roTree, (el) => el.type === 'button' && (val === undefined ? attr in el.props : el.props[attr] === val))[0];
   assert.equal(roByAttr('data-flow-make-folder').props.disabled, true);
   assert.equal(roByAttr('data-flow-my-edit', 'server:flow-1').props.disabled, true);
-  assert.equal(roByAttr('data-flow-my-reuse', 'server:flow-1').props.disabled, true);
-  assert.equal(roByAttr('data-flow-my-reuse', 'plan:plan-1').props.disabled, true);
+  assert.equal(roByAttr('data-flow-my-more', 'server:flow-1').props.disabled, true, 'read-only: ⋯ has nothing to offer');
+  assert.equal(roByAttr('data-flow-my-more', 'plan:plan-1').props.disabled, true);
 });
 
-test('열린 폴더(여정판) Flow 줄: 초안 없으면 "이 폴더를 Flow로 만들기 · [Flow로 만들기]", 초안 있으면 "Flow · 저장 날짜 · 그 뒤 기록 N개"와 [Flow 고치기]/[이 Flow로 새 폴더 만들기]', () => {
+test('열린 폴더: Flow로 만들기·Flow 고치기 줄은 화면에 없고 ⋯ 폴더 메뉴에만 (답 10), 시트는 그대로 열린다', () => {
   const folder = makeFolder('f-home', '집안일');
   const tasks = [
     makeTask('t1', 'f-home', '화장실 청소', { status: 'done', done_on: '2026-11-25' }),
@@ -498,109 +515,27 @@ test('열린 폴더(여정판) Flow 줄: 초안 없으면 "이 폴더를 Flow로
     makeTask('t3', 'f-home', '분리수거', { status: 'open', do_date: TODAY }),
   ];
   const store = makeStore([folder], tasks, false);
-  const flows = makeFlows();
-
-  // 1. Before creating a draft -> shows "이 폴더를 Flow로 만들기" box directly under title & rhythm.
-  const beforeHtml = renderToStaticMarkup(React.createElement(FolderJourneyDetail, {
-    folder,
-    store,
-    tasks,
-    today: TODAY,
-    flows,
-    owned: undefined,
-    sourceLink: null,
-    authorDeleted: false,
-    openFolder: () => {},
-    openFullList: () => {},
-    flowSheetOpen: false,
-    setFlowSheetOpen: () => {},
-  }));
-  assert.ok(beforeHtml.includes('data-journey-flow-make=""'));
-  assert.ok(beforeHtml.includes('이 폴더를 Flow로 만들기'));
-  assert.ok(beforeHtml.includes('지금 할 일을 다시 쓸 수 있는 틀로 저장해요'));
-  assert.ok(beforeHtml.includes('Flow로 만들기'));
-  assert.ok(!beforeHtml.includes('data-journey-flow-row=""'));
-  assert.ok(beforeHtml.indexOf('data-journey-rhythm=""') < beforeHtml.indexOf('data-journey-flow-make=""'), 'directly under rhythm row');
-  assert.ok(beforeHtml.indexOf('data-journey-flow-make=""') < beforeHtml.indexOf('다음 할 일'), 'above 다음 할 일');
-
-  // Clicking [Flow로 만들기] opens the existing Flow sheet.
-  let sheetOpened = false;
-  const beforeTree = renderTree(FolderJourneyDetail, {
-    folder,
-    store,
-    tasks,
-    today: TODAY,
-    flows,
-    owned: undefined,
-    sourceLink: null,
-    authorDeleted: false,
-    openFolder: () => {},
-    openFullList: () => {},
-    flowSheetOpen: false,
-    setFlowSheetOpen: (open: boolean) => { sheetOpened = open; },
-  });
-  const makeBtn = findAll(beforeTree, (el) => el.type === 'button' && 'data-journey-make-flow' in el.props)[0];
-  assert.ok(makeBtn);
-  (makeBtn.props.onClick as () => void)();
-  assert.equal(sheetOpened, true);
-
-  // 2. After creating a draft -> switches to "Flow · 11/20 저장 · 그 뒤 기록 2개" + [Flow 고치기] + [이 Flow로 새 폴더 만들기].
   const owned = makeOwned('flow-home', 'f-home', '집안일', '2026-11-20T01:00:00Z');
-  const afterHtml = renderToStaticMarkup(React.createElement(FolderJourneyDetail, {
+  const base = {
     folder,
     store,
     tasks,
     today: TODAY,
-    flows: makeFlows([owned]),
-    owned,
     sourceLink: null,
     authorDeleted: false,
     openFolder: () => {},
     openFullList: () => {},
-    flowSheetOpen: false,
     setFlowSheetOpen: () => {},
-  }));
-  assert.ok(!afterHtml.includes('data-journey-flow-make=""'));
-  assert.ok(afterHtml.includes('data-journey-flow-row=""'));
-  assert.ok(afterHtml.includes('11/20 저장'));
-  assert.ok(afterHtml.includes('그 뒤 기록 2개'));
-  assert.ok(afterHtml.includes('Flow 고치기'));
-  assert.ok(afterHtml.includes('이 Flow로 새 폴더 만들기'));
-
-  // 3. Read-only folder disables both Flow로 만들기 and Flow 고치기 / 새 폴더 만들기.
-  const roStore = makeStore([folder], tasks, true);
-  const roBeforeHtml = renderToStaticMarkup(React.createElement(FolderJourneyDetail, {
-    folder,
-    store: roStore,
-    tasks,
-    today: TODAY,
-    flows,
-    owned: undefined,
-    sourceLink: null,
-    authorDeleted: false,
-    openFolder: () => {},
-    openFullList: () => {},
-    flowSheetOpen: false,
-    setFlowSheetOpen: () => {},
-  }));
-  assert.match(roBeforeHtml, /disabled=""[^>]*data-journey-make-flow=""/);
-
-  const roAfterHtml = renderToStaticMarkup(React.createElement(FolderJourneyDetail, {
-    folder,
-    store: roStore,
-    tasks,
-    today: TODAY,
-    flows: makeFlows([owned]),
-    owned,
-    sourceLink: null,
-    authorDeleted: false,
-    openFolder: () => {},
-    openFullList: () => {},
-    flowSheetOpen: false,
-    setFlowSheetOpen: () => {},
-  }));
-  assert.match(roAfterHtml, /disabled=""[^>]*data-journey-open-flow=""/);
-  assert.match(roAfterHtml, /disabled=""[^>]*data-journey-open-reuse=""/);
+  };
+  for (const [flows, own] of [[makeFlows(), undefined], [makeFlows([owned]), owned]] as const) {
+    const html = renderToStaticMarkup(React.createElement(FolderJourneyDetail, { ...base, flows, owned: own, flowSheetOpen: false }));
+    assert.ok(!html.includes('data-journey-flow-make=""') && !html.includes('data-journey-flow-row=""'));
+    assert.ok(!html.includes('이 폴더를 Flow로 만들기') && !html.includes('Flow 고치기'));
+    assert.ok(html.includes('다음 할 일') && html.includes('분리수거'));
+  }
+  // The menu's Flow로 만들기 / Flow 고치기 still opens the Flow sheet (FoldersView sets flowSheetOpen).
+  const sheetHtml = renderToStaticMarkup(React.createElement(FolderJourneyDetail, { ...base, flows: makeFlows([owned]), owned, flowSheetOpen: true }));
+  assert.ok(sheetHtml.includes('11/20 저장'));
 });
 
 test('비미리보기 계정 폴더 탭은 변경 없음 (기존 내 폴더 · 내가 낸 Flow · Flow로 내기 유지, Flow 입구 카드 및 여정판 미노출)', () => {

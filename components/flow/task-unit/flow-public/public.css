@@ -47,3 +47,7 @@
   .tuFlowHero { padding: 42px 0 30px; }
   .tuFlowSteps { margin-top: 0; }
 }
+.tuTakeTry{display:grid;gap:.35rem;margin:0 0 .75rem;padding:.6rem .8rem;border-radius:.6rem;background:var(--tu-tint,#f0f7f5)}
+.tuTakeTry p{margin:0}
+.tuTakeTry label{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:.5rem;font-weight:700}
+.tuTakeTry input{min-height:44px}

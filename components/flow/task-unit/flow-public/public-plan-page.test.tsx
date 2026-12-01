@@ -20,8 +20,23 @@ function page(id: string, anchor: string | null = null) {
 }
 const taps = (html: string) => (html.match(/<(button|a) /g) ?? []).length;
 
-test('first screen: 7 · 5 · 7 · 5 things to press (v4.2 table: 입학 · 걷기 · 차 정비 · 이사)', () => {
-  assert.deepEqual(['C-01', 'v6-walk3', 'C-21', 'v6-move'].map((id) => taps(page(id))), [7, 5, 7, 5]);
+test('first screen: 8 · 6 · 8 · 6 things to press (v4.2 table: 입학 · 걷기 · 차 정비 · 이사, + 내 폴더로 가져오기 of Flow 흐름 v1)', () => {
+  assert.deepEqual(['C-01', 'v6-walk3', 'C-21', 'v6-move'].map((id) => taps(page(id))), [8, 6, 8, 6]);
+});
+
+test('Flow 흐름 v1 4번: 내 날짜 넣어 보기 under the title, asked by the anchor name; past steps come to today; 가져오기 at the bottom', () => {
+  const html = page('C-01');
+  assert.ok(html.includes('내 날짜 넣어 보기') && html.includes('입학식 날이 언제인가요?'), 'asked by the anchor, not a step');
+  assert.match(html, /id="public-try-date" type="date" value=""/);
+  assert.ok(html.indexOf('data-public-try=""') < html.indexOf('aria-label="단계 순서"'), 'above the steps');
+  assert.match(html, /data-public-take="">내 폴더로 가져오기</);
+  assert.ok(html.indexOf('data-public-take') < html.indexOf('data-public-next'), '가져오기 first, 자세히 보기 under it');
+  assert.ok(!html.includes('가져오면 오늘로 와요'), 'nothing is past before a date is put in');
+  const dated = page('C-01', '2026-12-20');
+  assert.match(dated, /id="public-try-date" type="date" value="2026-12-20"/);
+  assert.ok(dated.includes('이미 지난 날이라 가져오면 오늘로 와요'), 'the 3개월 전 step is over');
+  assert.ok(page('v6-walk3').includes('시작하는 날이 언제인가요?'));
+  assert.ok(!page('v6-move').includes('data-public-try'), 'a plan without dates asks for none');
 });
 
 test('first screen: relative timeline, 선택 단계 apart, 확인 필요 opens 출처와 주의, 72×45 picture drawn whole', () => {

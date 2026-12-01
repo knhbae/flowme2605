@@ -1,0 +1,96 @@
+/**
+ * Flow 흐름 v1 (12/1, FLOW-FLOW-v1.md 6번, 사용자 답 1): 밀린 일 grouped by Flow. A birthday Flow keeps its steps on their
+ * own days with '밀림' and has no 전체 미루기; a move Flow offers it; 일반 · 반복 below under '골라 옮기기'. Rendered with
+ * react-dom/server and a store stand-in, like today/save-trust-ui.test.ts.
+ */
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createRequire } from 'node:module';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { overdueList } from '../../../../lib/flow/task-unit/compute/overdue';
+import type { FlowImport } from '../../../../lib/flow/task-unit/flow/api';
+import type { FlowPublic } from '../../../../lib/flow/task-unit/flow/types';
+import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
+import type { TuFolder, TuTask } from '../../../../lib/flow/task-unit/model/types';
+import type { FlowAccess } from '../flows/FlowContext';
+
+const req = createRequire(__filename); req.extensions['.css'] = (m) => { m.exports = {}; };
+(globalThis as { React?: typeof React }).React = React;
+const { OverduePanel } = req('./OverduePanel') as typeof import('./OverduePanel');
+const { FlowDelaySheet } = req('../flows/FlowDelaySheet') as typeof import('../flows/FlowDelaySheet');
+const { FlowContext } = req('../flows/FlowContext') as typeof import('../flows/FlowContext');
+const { PreviewContext } = req('../today/preview-context') as typeof import('../today/preview-context');
+const TODAY = '2026-12-08';
+
+function folder(id: string, title: string, importId: string | null): TuFolder {
+  return { id, parent_id: null, title, sort_key: id, groups: {}, ext: {}, delete_batch: null, color: null, icon: null, end_date: null, pinned: false,
+    closed_on: null, source: importId ? { import_id: importId } : null, seq: 1, created_at: '2026-11-01T00:00:00Z', updated_at: '2026-11-01T00:00:00Z', deleted_at: null };
+}
+function task(id: string, folder_id: string | null, title: string, do_date: string, over: Partial<TuTask> = {}): TuTask {
+  return { id, parent_id: null, folder_id, title, sort_key: id, groups: {}, ext: {}, delete_batch: null, do_unit: 'day', do_date, do_time: null, memo: null,
+    status: 'open', percent: 0, done_on: null, due_date: null, wait_since: null, first_date: null, postpone_count: 0, moved_by_hand: false, notify_off: false,
+    repeat_from: null, origin: null, own_values: null, seq: 1, created_at: '2026-11-01T00:00:00Z', updated_at: '2026-11-01T00:00:00Z', deleted_at: null,
+    ...over } as TuTask;
+}
+function flow(id: string, title: string, planText: string, steps: [string, string, number][]): FlowPublic {
+  return { flowId: id, versionId: 'v-' + id, number: 1, publishedAt: '2026-11-01T00:00:00Z', title, summary: '', authorLabel: '',
+    source: { kind: 'mine', label: '', url: '' }, anchor: 'last', planText,
+    steps: steps.map(([sid, t, offset]) => ({ id: sid, title: t, description: '', completion: '', sourceUrl: '', caution: '', when: { unit: 'day' as const, offset },
+      time: null, dueOffset: null, subchecks: [], repeat: null })) };
+}
+const folders = [folder('f-move', '이사 준비', 'imp-move'), folder('f-baby', '영유아 예방접종', 'imp-baby'), folder('f-life', '생활', null)];
+const tasks = [
+  task('m1', 'f-move', '업체 견적 받기', '2026-12-02', { origin: { import_id: 'imp-move' } }),
+  task('m2', 'f-move', '계약하고 날짜 잡기', '2026-12-03', { origin: { import_id: 'imp-move' } }),
+  task('m3', 'f-move', '짐 싸기', '2026-12-21', { origin: { import_id: 'imp-move' } }),
+  task('b1', 'f-baby', '1차 접종 2가지', '2026-11-27', { origin: { import_id: 'imp-baby' } }),
+  task('l1', 'f-life', '파일 정리', '2026-12-07'),
+];
+const imports: FlowImport[] = [
+  { id: 'imp-move', folderId: 'f-move', flowId: 'flow-move', versionId: 'v-flow-move', anchor: '2026-12-24', pausedAt: null, pushChoice: null, seq: 4, undone: false, canRepeat: true,
+    flow: flow('flow-move', '이사 준비', '이사 준비\n기준 날: 이사 날\n\n  업체 견적 받기', [['s1', '업체 견적 받기', -22], ['s2', '계약하고 날짜 잡기', -21], ['s3', '짐 싸기', -3]]),
+    items: [{ id: 'm1', kind: 'task', stepId: 's1', createdSeq: 1 }, { id: 'm2', kind: 'task', stepId: 's2', createdSeq: 1 }, { id: 'm3', kind: 'task', stepId: 's3', createdSeq: 1 }] },
+  { id: 'imp-baby', folderId: 'f-baby', flowId: 'flow-baby', versionId: 'v-flow-baby', anchor: '2026-11-27', pausedAt: null, pushChoice: null, seq: 2, undone: false, canRepeat: true,
+    flow: flow('flow-baby', '영유아 예방접종', '영유아 예방접종\n기준 날: 아기 생일\n\n  1차 접종', [['b', '1차 접종 2가지', 0]]),
+    items: [{ id: 'b1', kind: 'task', stepId: 'b', createdSeq: 1 }] },
+];
+const noop = () => () => {};
+const store = { readOnly: false, deviceId: 'd', subscribe: noop, subscribeStatus: noop, canUndoCommand: () => false, getTasks: () => tasks,
+  getTask: (id: string) => tasks.find((t) => t.id === id), getFolders: () => folders, getRepeats: () => [], getOccurrences: () => [] } as unknown as TuStore;
+let shifted: unknown[] = [];
+const flows = { base: '/alpha/f', state: null, imports, publishing: true, shiftAnchor: async (...args: unknown[]) => { shifted = args; return { ok: true, clamped: 0 }; } } as unknown as FlowAccess;
+const wrap = (node: React.ReactElement) => React.createElement(PreviewContext.Provider, { value: true },
+  React.createElement(FlowContext.Provider, { value: flows }, node));
+const model = overdueList(tasks, TODAY);
+
+test('Flow 단계는 Flow별 카드, 일반·반복은 아래 골라 옮기기; 아무것도 저절로 옮기지 않는다', () => {
+  const html = renderToStaticMarkup(wrap(React.createElement(OverduePanel, { store, today: TODAY, model })));
+  assert.ok(html.includes('Flow 단계 3'), html);
+  assert.ok(html.indexOf('data-overdue-flow="imp-baby"') < html.indexOf('data-overdue-flow="imp-move"'), 'earliest late Flow first');
+  assert.ok(html.includes('아기 생일 11/27 기준 · 밀린 1') && html.includes('이사 날 12/24 기준 · 밀린 2'));
+  assert.equal((html.match(/data-overdue-late=""/g) ?? []).length, 3, 'every Flow step keeps its day with 밀림');
+  assert.ok(html.includes('계획 12월 2일'), 'the original day stays');
+  assert.match(html, /data-overdue-delay="imp-move"/);
+  assert.ok(!html.includes('data-overdue-delay="imp-baby"'), 'answer 1: no 전체 미루기 on a birthday Flow');
+  assert.ok(html.includes('아기 생일은 그대로예요'));
+  assert.ok(html.includes('일반·반복 1') && html.includes('골라 옮기기'));
+  assert.ok(!html.includes('role="checkbox"'), 'checks only after 골라 옮기기');
+  assert.ok(html.indexOf('파일 정리') > html.indexOf('data-overdue-flow="imp-move"'), '일반 below the Flow cards');
+});
+
+test('screen: its own screen with ‹ 오늘 and 밀린 일 N', () => {
+  const html = renderToStaticMarkup(wrap(React.createElement(OverduePanel, { store, today: TODAY, model, screen: { onClose: () => {} } })));
+  assert.match(html, /data-overdue-back="">‹ 오늘</);
+  assert.ok(html.includes('밀린 일 4</h2>'));
+  assert.match(html, /role="dialog" aria-modal="true" aria-label="밀린 일"/);
+});
+
+test('전체 미루기 시트: 6일 · 오늘부터 / 2주 / 날짜 고르기, 바뀌는 날짜 미리보기, [6일 미루기]', () => {
+  const html = renderToStaticMarkup(wrap(React.createElement(FlowDelaySheet, { store, today: TODAY, folderId: 'f-move', title: '이사 준비',
+    anchorName: '이사 날', anchor: '2026-12-24', firstLate: '2026-12-02', onClose: () => {}, onDone: () => {} })));
+  for (const words of ['이사 준비 미루기', '6일 · 오늘부터', '2주', '날짜 고르기', '이사 날도 함께 바뀌어요', '12/24(목) → <b>12/30(수)</b>', '6일 미루기'])
+    assert.ok(html.includes(words), words);
+  assert.ok(html.includes('업체 견적 받기') && html.includes('12/2 → <b>12/8(화) 오늘</b>'), html);
+  assert.equal(shifted.length, 0, 'nothing is sent before the button');
+});

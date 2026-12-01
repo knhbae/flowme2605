@@ -487,10 +487,10 @@ test('3. FolderJourneyDetail 빠른 추가 & FolderForm: 조합 중 Esc 닫기·
       (form.props.onSubmit as (e: { preventDefault: () => void }) => void)({ preventDefault() {} });
       assert.deepEqual(addedTasks, ['빠른추가가김']);
 
-      // Re-open -> non-composing Esc closes quick-add
+      // Re-open (폴더를 연 화면 v1: the write line shows again once the save closes the form) -> non-composing Esc closes quick-add
       tree = journeyHarness.render(journeyProps);
       const addBtn2 = findElements(tree, el => el.type === 'button' && el.props['data-journey-quick-add'] === '')[0];
-      (addBtn2.props.onClick as () => void)();
+      if (addBtn2) (addBtn2.props.onClick as () => void)();
       tree = journeyHarness.render(journeyProps);
       const input2 = findElements(tree, el => el.type === 'input' && el.props.placeholder === '오늘 할 일 쓰기')[0];
       const normalEsc = mkKeyEvent({ key: 'Escape', keyCode: 27, isComposing: false });

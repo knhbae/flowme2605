@@ -35,6 +35,10 @@ export type MyFlowServerItem = {
   folderTitle: string | null;
   owned: OwnedFlow;
   draftData: FlowDraft;
+  /** Flow 흐름 v1: 공개 중 (a published version that is not withdrawn); the card's button is then [링크 복사]. */
+  published: boolean;
+  /** An unpublished draft is waiting (a new Flow, or edits after publishing): [공개하기] has something to send. */
+  hasDraft: boolean;
 };
 
 export type MyFlowPlanItem = {
@@ -46,6 +50,9 @@ export type MyFlowPlanItem = {
   stepCount: number;
   metaLine: string;
   draft: PlanDraft;
+  /** Plans on this device are never public. */
+  published: false;
+  hasDraft: false;
 };
 
 export type MyFlowItem = MyFlowServerItem | MyFlowPlanItem;
@@ -108,6 +115,12 @@ export function formatServerDraftTime(savedAt: string | null | undefined): strin
   return day ? `${slashDay(day)} 저장` : '저장됨';
 }
 
+/** "11/28 공개" for a Flow whose newest version is the published one. */
+export function formatPublishedTime(publishedAt: string | null | undefined): string {
+  const day = seoulDate(publishedAt);
+  return day ? `${slashDay(day)} 공개` : '공개됨';
+}
+
 export function formatPlanDraftTime(updatedAt: number, today: string, nowMs: number): string {
   const day = seoulDate(updatedAt);
   if (!day) return '최근 고침';
@@ -150,8 +163,9 @@ export function mergeMyFlows(input: {
     const folderTitle = folderTitles.get(flow.folderId) ?? null;
     const stepCount = active.data.steps.length;
     const title = active.data.title.trim() || folderTitle || '제목 없는 Flow';
+    const published = !!flow.published && !flow.archived;
     const metaParts = [
-      formatServerDraftTime(active.savedAt),
+      flow.draft ? formatServerDraftTime(active.savedAt) : formatPublishedTime(active.savedAt),
       `${stepCount}단계`,
       folderTitle ? `폴더 ‘${folderTitle}’에서 만듦` : null,
     ].filter((part): part is string => !!part);
@@ -167,6 +181,8 @@ export function mergeMyFlows(input: {
       folderTitle,
       owned: flow,
       draftData: active.data,
+      published,
+      hasDraft: !!flow.draft,
     });
   }
 
@@ -187,6 +203,8 @@ export function mergeMyFlows(input: {
       stepCount,
       metaLine: metaParts.join(' · '),
       draft,
+      published: false,
+      hasDraft: false,
     });
   }
 

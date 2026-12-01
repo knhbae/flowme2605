@@ -1,5 +1,5 @@
 import {useCallback,useEffect,useMemo,useRef,useState,useSyncExternalStore,type ReactNode} from 'react';
-import {FlowContext,type FlowCommand,type FlowTransport,type ShareBase} from './FlowContext';
+import {FlowContext,type FlowCommand,type FlowResult,type FlowTransport,type ShareBase} from './FlowContext';
 import {FlowManager,type FlowScreen} from './FlowManager';
 import {authorCommand} from './Author';
 import {importLines,pushPreview} from './run-model';
@@ -18,6 +18,7 @@ import {PreviewContext} from '../today/preview-context';
 import {keepFieldInSheet,keyboardInset} from '../today/reveal';
 
 const noImports:readonly FlowImport[]=[];
+const PUBLISH_CLOSED_TEXT='공개는 아직 열려 있지 않아요. 초안만 만들고 고칠 수 있어요.';
 function sourceImport(value:TuJson){return value&&typeof value==='object'&&!Array.isArray(value)&&typeof value.import_id==='string'?value.import_id:null;}
 function reason(code:string){return /stale|conflict|base|epoch/.test(code)?'다른 기기에서 고쳤습니다. 창을 다시 열어 최신 상태를 확인해 주세요.':
   /author|source|invalid|validation/.test(code)?'제목, 작성자 이름, 출처와 단계의 시점을 확인해 주세요.':
@@ -160,9 +161,33 @@ export function FlowProvider({store,owner,base,transport,refresh,children,publis
       }
       return reply.value;
     }
+    // Flow 흐름 v1 (12/1): the hub's 공개 전 확인 and 밀린 일's 전체 미루기 send the same commands as the Flow sheet, and say
+    // how it went themselves (nothing shows in the sheet's error line).
+    async function result(body:FlowCommand):Promise<FlowResult>{
+      const reply=await sendReply(body,true);
+      if(!reply)return {ok:false,message:'연결을 확인한 뒤 다시 해 주세요.'};
+      if(!reply.ok){
+        if(/stale|conflict|base|epoch/.test(reply.reason))void load();
+        return {ok:false,message:reply.reason==='unsent'?'이 기기의 글을 먼저 저장해야 해요. 저장 상태를 확인해 주세요.':reason(reply.reason)};
+      }
+      return {ok:true,clamped:reply.value.clamped??0};
+    }
+    async function publish(flowId:string):Promise<FlowResult>{
+      if(!publishing)return {ok:false,message:PUBLISH_CLOSED_TEXT};
+      if(!snapshot.current)await load();
+      const flow=snapshot.current?.flows.find(f=>f.id===flowId);
+      if(!flow?.draft)return {ok:false,message:'공개할 초안을 찾지 못했어요. 목록을 다시 열어 주세요.'};
+      return result({kind:'flow.publish',flowId,base:flow.seq,confirmed:true});
+    }
+    async function shiftAnchor(folderId:string,anchor:string,today:string):Promise<FlowResult>{
+      if(!snapshot.current)await load();
+      const item=snapshot.current?.imports.find(i=>i.folderId===folderId&&!i.undone);
+      if(!item)return {ok:false,message:'가져온 Flow를 찾지 못했어요. 잠시 뒤 다시 해 주세요.'};
+      return result({kind:'import.anchor',importId:item.id,base:item.seq,anchor,today});
+    }
     return {base,state,imports,limit,move,setFoldersVisible,openLibrary:()=>open({kind:'library'}),startDraft:(folderId:string)=>open({kind:'author-start',folderId}),
-      openRun:(folderId:string,action?:'anchor'|'copy')=>open({kind:action??'run',folderId}),putPlan,saveDraft};
-  },[state,imports,store,transport,refresh,load,base]);
+      openRun:(folderId:string,action?:'anchor'|'copy')=>open({kind:action??'run',folderId}),putPlan,saveDraft,publishing,publish,shiftAnchor};
+  },[state,imports,store,transport,refresh,load,base,publishing]);
   // 공개 Flow → 내 FlowMe (총괄 11/24): a put the public page kept goes in here once (public-put-receive.ts). The first
   // load holds only this key check (the string is PUBLIC_PUT_KEY of flow/public-put.ts; public-put.test.ts checks); the
   // receiver, its checks and the plan engine load only when one is kept.

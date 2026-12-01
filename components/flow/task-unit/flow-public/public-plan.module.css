@@ -183,3 +183,10 @@
 .doneP { text-align: center; color: var(--a-ink2); margin-top: .5rem !important; }
 .toast { position: fixed; left: 50%; bottom: 7.5rem; transform: translateX(-50%); z-index: 50; max-width: calc(100vw - 32px); padding: .625rem 1rem; border-radius: 12px;
   background: var(--a-toast); color: var(--a-ontoast); font-size: .8125rem; }
+/* Flow 흐름 v1 (12/1, FLOW-FLOW-v1.md 4번): 내 날짜 넣어 보기 under the title; a step already over says it comes to today. */
+.tryBox { margin: .875rem 0 .25rem; padding: .625rem .875rem; border-radius: 14px; background: var(--a-tint); display: flex; flex-direction: column; gap: .375rem; }
+.tryLab { margin: 0; font-size: .8125rem; font-weight: 700; color: var(--a-ink2); }
+.tryRow { display: flex; align-items: center; justify-content: space-between; gap: .5rem .75rem; flex-wrap: wrap; }
+.tryRow label { font-weight: 700; }
+.tryHint { margin: 0; font-size: .8125rem; color: var(--a-ink2); }
+.pastNote { display: block; font-size: .8125rem; color: var(--a-ink3); }

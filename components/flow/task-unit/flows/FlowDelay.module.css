@@ -1,0 +1,40 @@
+/* Flow 흐름 v1 (12/1): 밀린 일 '전체 미루기' sheet. Drawn inside the today-v4 root, so it takes the --v4-* tokens (with
+   plain fallbacks for a host without them). 44px targets, four type sizes as the rest of v4. */
+.layer { position: fixed; inset: 0; z-index: 90; display: flex; align-items: flex-end; justify-content: center; }
+.scrim { position: absolute; inset: 0; background: var(--v4-scrim, rgb(20 20 23 / 32%)); }
+.sheet {
+  position: relative; width: min(100%, 32rem); max-height: 88dvh; overflow: auto; display: flex; flex-direction: column; gap: 12px;
+  padding: 12px 20px max(20px, env(safe-area-inset-bottom)); border-radius: 18px 18px 0 0;
+  background: var(--v4-sheet, #fff); color: var(--v4-ink, #141417); box-shadow: 0 -6px 24px var(--v4-shadow, rgb(20 20 23 / 12%));
+}
+@media (min-width: 900px) {
+  .layer { align-items: center; }
+  .sheet { border-radius: 18px; }
+}
+.head { display: flex; align-items: center; gap: 8px; }
+.head h2 { flex: 1; margin: 0; font-size: 18px; font-weight: 700; outline: none; }
+.x { min-width: 44px; min-height: 44px; border: 0; background: none; color: var(--v4-ink2, #5b5c66); font-size: 18px; cursor: pointer; }
+.lead { margin: 0; font-size: 15px; line-height: 1.5; color: var(--v4-ink2, #5b5c66); }
+.label { margin: 4px 0 0; font-size: 13px; font-weight: 700; color: var(--v4-ink2, #5b5c66); }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip {
+  min-height: 44px; padding: 0 16px; border-radius: 999px; border: 1px solid var(--v4-line, #dfdfe3); cursor: pointer;
+  background: var(--v4-field, #f3f3f5); color: var(--v4-ink, #141417); font: inherit; font-size: 15px; font-weight: 700;
+}
+.chip[aria-pressed="true"] { background: var(--v4-acc, #17171c); border-color: var(--v4-acc, #17171c); color: var(--v4-onacc, #fff); }
+.pickRow { display: flex; align-items: center; justify-content: space-between; gap: 12px; font-size: 15px; }
+.pickRow input { min-height: 44px; min-width: 9.5rem; padding: 0 10px; border-radius: 10px; border: 1px solid var(--v4-line, #dfdfe3); background: var(--v4-bg, #fff); color: inherit; font: inherit; }
+.preview { list-style: none; margin: 0; padding: 8px 12px; border-radius: 12px; background: var(--v4-field, #f3f3f5); display: flex; flex-direction: column; }
+.preview li { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; font-size: 14px; color: var(--v4-ink2, #5b5c66); }
+.preview li + li { border-top: 1px solid var(--v4-line, #dfdfe3); }
+.preview li > span:first-child { min-width: 0; overflow-wrap: anywhere; color: var(--v4-ink, #141417); }
+.preview li > span:last-child { flex: none; white-space: nowrap; }
+.preview b { color: var(--v4-ink, #141417); }
+.moreLine { justify-content: flex-start !important; }
+.hint { margin: 0; font-size: 14px; color: var(--v4-ink2, #5b5c66); }
+.error { margin: 0; font-size: 14px; color: var(--v4-red, #c0261a); }
+.primary {
+  min-height: 52px; border: 0; border-radius: 12px; cursor: pointer;
+  background: var(--v4-acc, #17171c); color: var(--v4-onacc, #fff); font: inherit; font-size: 16px; font-weight: 700;
+}
+.primary:disabled { opacity: .45; cursor: default; }

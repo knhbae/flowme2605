@@ -19,12 +19,23 @@ import { QuickDayList } from '../today/D4Parts';
 import { doneText, monthDay, movedText, movingText } from '../../../../lib/flow/task-unit/compute/today-d4';
 import { setOccurrence } from '../../../../lib/flow/task-unit/repeat/commands';
 import { DayHistory, useOverdue } from './overdue-core';
+import { groupOverdueByFlow, type OverdueFlowGroup, type OverdueFlowInfo } from '../../../../lib/flow/task-unit/compute/overdue-flow';
+import { planAnchorName } from '../../../../lib/flow/task-unit/flow/anchor-fixed';
+import { readAnchorName, suggestedAnchorName } from '../flow-public/anchor-name';
+import { FlowDelaySheet, josa } from '../flows/FlowDelaySheet';
 import d4 from '../today/TodayD4.module.css';
 import v4 from '../today/TuTodayV4.module.css';
 import styles from './Daily.module.css';
+import o from './Overdue.module.css';
 
 export { DayHistory, useOverdue };
-export function OverduePanel({store,today,model}:{store:TuStore;today:string;model:ReturnType<typeof useOverdue>}) {
+/**
+ * Flow 흐름 v1 (12/1): opened as its own screen, pass `screen` ({ onClose, backLabel }): the panel then covers the app with
+ * a ‹ 오늘 head (today-v4 only). Without it the panel draws where it is put (the drawer, the right column), as before.
+ */
+export type OverdueScreen={onClose:()=>void;backLabel?:string};
+export function OverduePanel({store,today,model,screen}:{store:TuStore;today:string;model:ReturnType<typeof useOverdue>;screen?:OverdueScreen}) {
+  const [delayFor,setDelayFor]=useState<OverdueFlowGroup<OverdueItem>|null>(null);
   const [older,setOlder]=useState(false),[menu,setMenu]=useState<string|null>(null),[picker,setPicker]=useState<string|null>(null);
   const [busy,setBusy]=useState(false),[notice,setNotice]=useState(''),[undo,setUndo]=useState<TuCommandUndoTarget|null>(null);
   // 저장 믿음 (12/1, Codex FIX): the legacy notice ("밀린 일을 오늘로 옮겼습니다.") waits for the server like the shared one.
@@ -107,7 +118,19 @@ export function OverduePanel({store,today,model}:{store:TuStore;today:string;mod
         chooseWhen={move}/>}
     </div>;
   }
-  if(preview)return <OverdueD4 items={[...model.items,...model.older]} total={model.total} busy={busy} readOnly={store.readOnly}
+  // Flow 흐름 v1: which folder a late item is in, and the Flow that folder came from (its anchor and the anchor's name).
+  const folderIdOf=(item:OverdueItem)=>item.kind==='task'?store.getTask(item.id)?.folder_id??null:store.getRepeats().find(r=>r.id===item.id)?.folder_id??null;
+  const flowOf=(folderId:string):OverdueFlowInfo|null=>{
+    const folder=store.getFolders().find(f=>f.id===folderId && !f.deleted_at);
+    const source=folder?.source;
+    const sourceImport=source && typeof source==='object' && !Array.isArray(source) && typeof source.import_id==='string'?source.import_id:null;
+    const item=flows?.imports.find(i=>i.folderId===folderId && !i.undone)??null;
+    if(!folder || !(item || sourceImport))return null;
+    const anchorName=item?readAnchorName(globalThis.localStorage,item.id)??planAnchorName(item.flow.planText)??suggestedAnchorName(item.flow):'';
+    return {importId:item?.id??sourceImport!,title:folder.title,anchor:item?.anchor??null,anchorName};
+  };
+  if(preview)return <><OverdueD4 items={[...model.items,...model.older]} total={model.total} busy={busy} readOnly={store.readOnly}
+    folderIdOf={folderIdOf} flowOf={flowOf} delay={setDelayFor} screen={screen}
     folderOf={item=>{const row=item.kind==='task'?store.getTask(item.id):null;const f=row?.folder_id?store.getFolders().find(x=>x.id===row.folder_id && !x.deleted_at):null;return f?.title??null;}}
     similarOf={item=>{const row=item.kind==='task'?store.getTask(item.id):null;return row && !row.deleted_at?similarOpenTask(row,store.getTasks()):null;}}
     notice={notice}
@@ -122,7 +145,10 @@ export function OverduePanel({store,today,model}:{store:TuStore;today:string;mod
         void setOccurrence(store,repeat,item.date,{status:'done',percent:100}).then(()=>snack({text:'밀린 일 '+doneText(item.title,true),undo:'last'}),()=>setNotice('저장하지 못했습니다.'));return;}
       void store.setDone(item.id,true,today).then(()=>snack({text:'밀린 일 '+doneText(item.title,true),undo:'last',redoDone:undefined}),()=>setNotice('저장하지 못했습니다.'));
     }}
-    today={today}/>;
+    today={today}/>
+    {delayFor && delayFor.anchor && <FlowDelaySheet key={delayFor.folderId} store={store} today={today} folderId={delayFor.folderId} title={delayFor.title}
+      anchorName={delayFor.anchorName} anchor={delayFor.anchor} firstLate={delayFor.firstLate} onClose={()=>setDelayFor(null)}
+      onDone={message=>{setDelayFor(null);snack({text:message});}}/>}</>;
   return <section className={styles.overdue} aria-label="밀린 일"><h2>밀린 일 {model.total}개</h2>
     {model.items.length>1 && <button type="button" disabled={busy||store.readOnly} onClick={moveAll}>밀린 일을 모두 오늘로</button>}
     {model.items.map(entry)}
@@ -133,44 +159,82 @@ export function OverduePanel({store,today,model}:{store:TuStore;today:string;mod
   </section>;
 }
 
+/** The 밀린 일 screen with its own state for the PC folder tab's right column (Flow 흐름 v1 7번): give it the store. */
+export function OverdueSide({store,today,paused,screen}:{store:TuStore;today:string;paused?:ReadonlySet<string>;screen?:OverdueScreen}){
+  const model=useOverdue(store,today,paused);
+  return <OverduePanel store={store} today={today} model={model} screen={screen}/>;
+}
+
 /**
- * today-v4 D (4th round, 11/23): every late item with a check; 고른 것 옮기기 ▾ sends the checked ones to one day, 날짜 ▾
- * one item; 오늘 · 내일 · 이번 주말 · 다음 주 월요일, then 날짜 고르기 (a month). One command per move (one 되돌리기).
+ * today-v4 D (4th round, 11/23) → Flow 흐름 v1 (12/1, FLOW-FLOW-v1.md 6번, 사용자 답 1): a Flow's late steps in one card per
+ * Flow, each keeping its own day with a '밀림' mark and fixed one by one (끝냄 · 날짜 ▾) like any task; '전체 미루기 ›' only on
+ * a Flow whose anchor can move (anchorIsFixed). 일반 · 반복 below; '골라 옮기기' shows the checks, 고른 것 옮기기 ▾ sends the
+ * checked ones to one day. 오늘 · 내일 · 이번 주말 · 다음 주 월요일, then 날짜 고르기. One command per move (one 되돌리기).
  */
-function OverdueD4({items,total,busy,readOnly,folderOf,similarOf,notice,move,done,today}:{items:readonly OverdueItem[];total:number;busy:boolean;readOnly:boolean;
-  folderOf:(item:OverdueItem)=>string|null;similarOf:(item:OverdueItem)=>{title:string;do_unit:string;do_date:string|null}|null;notice:string;
+function OverdueD4({items,total,busy,readOnly,folderOf,folderIdOf,flowOf,delay,screen,similarOf,notice,move,done,today}:{items:readonly OverdueItem[];total:number;busy:boolean;readOnly:boolean;
+  folderOf:(item:OverdueItem)=>string|null;folderIdOf:(item:OverdueItem)=>string|null;flowOf:(folderId:string)=>OverdueFlowInfo|null;
+  delay:(group:OverdueFlowGroup<OverdueItem>)=>void;screen?:OverdueScreen;
+  similarOf:(item:OverdueItem)=>{title:string;do_unit:string;do_date:string|null}|null;notice:string;
   move:(items:readonly OverdueItem[],day:string)=>Promise<void>;done:(item:OverdueItem)=>void;today:string}){
   const key=(i:OverdueItem)=>i.kind+':'+i.id;
-  const [checked,setChecked]=useState<ReadonlySet<string>>(()=>new Set()),[open,setOpen]=useState<string|null>(null);
-  const live=new Set(items.map(key));
-  const chosen=items.filter(i=>checked.has(key(i)));
-  const all=items.length>0 && chosen.length===items.length;
+  const [checked,setChecked]=useState<ReadonlySet<string>>(()=>new Set()),[open,setOpen]=useState<string|null>(null),[picking,setPicking]=useState(false);
+  const {flows:groups,rest}=groupOverdueByFlow(items,folderIdOf,flowOf);
+  const flowCount=groups.reduce((n,g)=>n+g.items.length,0);
+  const live=new Set(rest.map(key));
+  const chosen=rest.filter(i=>checked.has(key(i)));
+  const all=rest.length>0 && chosen.length===rest.length;
   const toggle=(i:OverdueItem)=>setChecked(old=>{const next=new Set([...old].filter(k=>live.has(k)));if(!next.delete(key(i)))next.add(key(i));return next;});
   const send=(list:readonly OverdueItem[],day:string)=>{setOpen(null);void move(list,day).then(()=>setChecked(old=>new Set([...old].filter(k=>!list.some(i=>key(i)===k)))));};
-  return <section className={styles.overdue+' '+v4.odp} aria-label="밀린 일" data-v4-overdue="d4">
-    <div className={d4.odHead}><h2>밀린 일 {total}건</h2></div>
+  const row=(item:OverdueItem,flowRow:boolean)=>{
+    const k=key(item),on=checked.has(k),folder=folderOf(item),similar=similarOf(item),check=picking && !flowRow;
+    const where=flowRow?[item.date?'계획 '+monthDay(item.date):null,item.kind==='repeat'?'반복':null].filter(Boolean).join(' · ')
+      :[item.date?monthDay(item.date):null,item.kind==='repeat'?'반복':folder].filter(Boolean).join(' · ');
+    const text=<><div className={d4.cardTitle}>{item.title}</div>{(where || flowRow) && <div className={d4.cardSub}>{where}{flowRow && <span className={o.late} data-overdue-late="">밀림</span>}</div>}</>;
+    return <div key={k} className={d4.card} data-v4-overdue-row={item.id} data-overdue-flow-row={flowRow?'':undefined}>
+      <div className={d4.cardHead}>
+        {check && <button type="button" role="checkbox" aria-checked={on} aria-label={item.title+' 선택'} className={d4.ocheck} disabled={readOnly} onClick={()=>toggle(item)}>
+          <span className={d4.box} aria-hidden="true">{on?'✓':''}</span></button>}
+        {check?<button type="button" className={d4.cardText} tabIndex={-1} disabled={readOnly} onClick={()=>toggle(item)}>{text}</button>
+          :<div className={d4.cardText+' '+o.text}>{text}</div>}</div>
+      <div className={d4.cardActions+(check?'':' '+o.flat)}>
+        <button type="button" className={d4.mini} disabled={readOnly||busy} onClick={()=>done(item)}>끝냄</button>
+        <button type="button" className={d4.mini} aria-expanded={open===k} disabled={readOnly||busy} data-v4-row-date="" onClick={()=>setOpen(open===k?null:k)}>날짜 ▾</button></div>
+      {similar && <p className={d4.similar+(check?'':' '+o.flatNote)}>비슷한 일: {similar.title} ({similar.do_unit==='day'&&similar.do_date?Number(similar.do_date.slice(5,7))+'/'+Number(similar.do_date.slice(8)):groupTitle(similar.do_unit as 'day',similar.do_date)})</p>}
+      {open===k && <div className={d4.menuBox}><QuickDayList today={today} pick={day=>send([item],day)}/></div>}
+    </div>;
+  };
+  const body=<section className={styles.overdue+' '+v4.odp+(screen?' '+o.screenBody:'')} aria-label="밀린 일" data-v4-overdue="d4" data-overdue-screen={screen?'':undefined}>
+    {screen?<header className={o.screenHead}><button type="button" className={o.back} onClick={screen.onClose} data-overdue-back="">‹ {screen.backLabel??'오늘'}</button>
+      <h2>밀린 일 {total}</h2><span className={o.headSpace} aria-hidden="true"/></header>
+      :<div className={d4.odHead}><h2>밀린 일 {total}건</h2></div>}
     {!items.length?<p className={d4.odEmpty}>밀린 일이 모두 정리됐어요.</p>:<div className={d4.odBody}>
-      <div className={d4.lead}>
-        <button type="button" className={d4.mini} disabled={readOnly} onClick={()=>setChecked(all?new Set():new Set(items.map(key)))}>{all?'선택 해제':'모두 선택'}</button>
-        <button type="button" className={d4.mini} data-primary="" aria-expanded={open==='bulk'} disabled={readOnly||busy||!chosen.length} data-v4-bulk-move=""
-          onClick={()=>setOpen(open==='bulk'?null:'bulk')}>고른 것 옮기기{chosen.length?' ('+chosen.length+')':''} ▾</button></div>
-      {open==='bulk' && chosen.length>0 && <div className={d4.menuBox}><QuickDayList today={today} pick={day=>send(chosen,day)}/></div>}
-      {items.map(item=>{
-        const k=key(item),on=checked.has(k),folder=folderOf(item),similar=similarOf(item);
-        const where=[item.date?monthDay(item.date):null,item.kind==='repeat'?'반복':folder].filter(Boolean).join(' · ');
-        return <div key={k} className={d4.card} data-v4-overdue-row={item.id}>
-          <div className={d4.cardHead}>
-            <button type="button" role="checkbox" aria-checked={on} aria-label={item.title+' 선택'} className={d4.ocheck} disabled={readOnly} onClick={()=>toggle(item)}>
-              <span className={d4.box} aria-hidden="true">{on?'✓':''}</span></button>
-            <button type="button" className={d4.cardText} tabIndex={-1} disabled={readOnly} onClick={()=>toggle(item)}>
-              <div className={d4.cardTitle}>{item.title}</div>{where && <div className={d4.cardSub}>{where}</div>}</button></div>
-          <div className={d4.cardActions}>
-            <button type="button" className={d4.mini} disabled={readOnly||busy} onClick={()=>done(item)}>끝냄</button>
-            <button type="button" className={d4.mini} aria-expanded={open===k} disabled={readOnly||busy} data-v4-row-date="" onClick={()=>setOpen(open===k?null:k)}>날짜 ▾</button></div>
-          {similar && <p className={d4.similar}>비슷한 일: {similar.title} ({similar.do_unit==='day'&&similar.do_date?Number(similar.do_date.slice(5,7))+'/'+Number(similar.do_date.slice(8)):groupTitle(similar.do_unit as 'day',similar.do_date)})</p>}
-          {open===k && <div className={d4.menuBox}><QuickDayList today={today} pick={day=>send([item],day)}/></div>}
-        </div>;})}
+      {groups.length>0 && <>
+        <p className={o.lead}>Flow 단계는 Flow별로 모았어요. 날짜는 그대로 두고 ‘밀림’으로 표시해요.</p>
+        <h3 className={o.sech}>Flow 단계 {flowCount}</h3>
+        {groups.map(g=><section key={g.folderId} className={o.gcard} aria-label={g.title} data-overdue-flow={g.importId}>
+          <div className={o.gh}><b>{g.title}</b><span className={o.badge}>Flow</span></div>
+          <p className={o.ghSub}>{g.anchor && g.anchorName?g.anchorName+' '+Number(g.anchor.slice(5,7))+'/'+Number(g.anchor.slice(8))+' 기준 · ':''}밀린 {g.items.length}</p>
+          {g.items.map(item=>row(item,true))}
+          {g.canDelay?<button type="button" className={o.gf} disabled={readOnly||busy} onClick={()=>delay(g)} data-overdue-delay={g.importId}>
+              <span>전체 미루기</span><small>{g.anchorName}도 같이</small><span className={o.chev} aria-hidden="true">›</span></button>
+            :g.fixed?<p className={o.gfNote} data-overdue-fixed="">{g.anchorName}{josa(g.anchorName,'은','는')} 그대로예요. 밀린 단계는 하나씩 옮겨 주세요.</p>:null}
+        </section>)}
+      </>}
+      {rest.length>0 && <>
+        <div className={o.sechRow}><h3 className={o.sech}>일반·반복 {rest.length}</h3>
+          <button type="button" className={o.pick} aria-pressed={picking} disabled={readOnly} data-overdue-pick=""
+            onClick={()=>{setPicking(!picking);setChecked(new Set());if(open==='bulk')setOpen(null);}}>{picking?'고르기 끝':'골라 옮기기'}</button></div>
+        {picking && <div className={d4.lead}>
+          <button type="button" className={d4.mini} disabled={readOnly} onClick={()=>setChecked(all?new Set():new Set(rest.map(key)))}>{all?'선택 해제':'모두 선택'}</button>
+          <button type="button" className={d4.mini} data-primary="" aria-expanded={open==='bulk'} disabled={readOnly||busy||!chosen.length} data-v4-bulk-move=""
+            onClick={()=>setOpen(open==='bulk'?null:'bulk')}>고른 것 옮기기{chosen.length?' ('+chosen.length+')':''} ▾</button></div>}
+        {picking && open==='bulk' && chosen.length>0 && <div className={d4.menuBox}><QuickDayList today={today} pick={day=>send(chosen,day)}/></div>}
+        {rest.map(item=>row(item,false))}
+      </>}
     </div>}
     {notice && <p role="status" className={d4.error}>{notice}</p>}
   </section>;
+  if(!screen)return body;
+  return <div className={o.screen} role="dialog" aria-modal="true" aria-label="밀린 일"
+    onKeyDown={e=>{if(e.key==='Escape' && !e.nativeEvent.isComposing && !e.defaultPrevented){e.preventDefault();screen.onClose();}}}>{body}</div>;
 }

@@ -462,6 +462,9 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
       const all=app.current?.querySelectorAll<HTMLTextAreaElement>('[data-tu-place][data-tu-unit="day"][data-tu-date="'+today+'"][data-tu-folder-id="'+CSS.escape(folderId)+'"][data-tu-parent-id=""] textarea[data-tu-blank="true"]');
       const field=all?.[all.length-1];
       if(field){field.focus({preventScroll:true});revealLine(field);return;}
+      // 폴더를 연 화면 v1: its own write line.
+      const quick=app.current?.querySelector<HTMLButtonElement>('[data-journey-open] [data-journey-quick-add]');
+      if(quick){quick.click();return;}
     }
     flushSync(()=>{setSheet(null);setSettings(false);setPanel(null);setPast(false);setCompact(false);setTab('today');setV4Past(null);setAnchor(today);setViewDay(today);setTopBucket(null);setPhoneView('list');
       setRange(old=>today<old.from || today>old.to?todayWindow(today):old);});
@@ -618,8 +621,9 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
             {tab==='today' && !desktop && !store.readOnly && <button type="button" className={d4.menuBtn} data-v4-select-start="" onClick={actions.beginSelect}>고르기</button>}
             {tab==='today' && <button type="button" className={d4.pastHistoryBtn} data-v4-past-history="" title="지난 기록 보기" aria-label="지난 기록 보기" onClick={()=>setSheet('completed')}>
               <span aria-hidden="true">✓</span><span>지난 기록 보기</span></button>}
-            {tab==='folders' && <button type="button" disabled={store.readOnly} onClick={()=>void store.undo()}>되돌리기</button>}
-            {tab==='folders' && folderId && <button type="button" className={v4.fmenu} aria-haspopup="dialog" data-v4-folder-menu-open="" onClick={()=>setFolderMenu(n=>n+1)}>⋯ 폴더 메뉴</button>}
+            {/* 폴더를 연 화면 v1 (묶음 3 r2): '‹ 폴더 · ⋯' — 되돌리기 is in the 5-second notice; + 할 일 is the round button (PC: here). */}
+            {tab==='folders' && !folderId && <button type="button" disabled={store.readOnly} onClick={()=>void store.undo()}>되돌리기</button>}
+            {tab==='folders' && folderId && <button type="button" className={v4.fmenu} aria-haspopup="dialog" aria-label="폴더 메뉴" data-v4-folder-menu-open="" onClick={()=>setFolderMenu(n=>n+1)}>⋯</button>}
             {tab==='folders' && !folderId && <button type="button" className={v4.addbtn2} data-v4-new-folder="" disabled={store.readOnly} onClick={()=>setNewFolder(n=>n+1)}>+ 새 폴더</button>}
             {/* 정리 v1: the folder list's [보기] (정리하기 · 정렬 · 끝난 폴더 보기). */}
             {tab==='folders' && !folderId && <button type="button" className={d4.menuBtn} aria-haspopup="dialog" data-v4-folder-view-open="" onClick={()=>setFolderView(n=>n+1)}>보기</button>}
@@ -650,7 +654,8 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
       {tab==='today' && !(preview && past) && <>{(preview || !desktop || editingDrawer) && panel && !(preview && wide && panel==='overdue') && <section className={styles.periodDrawer} data-tu-pane="" aria-label="기간 목록"
         onFocusCapture={e=>setEditingDrawer(e.target instanceof HTMLTextAreaElement)}
         onBlurCapture={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node|null))setEditingDrawer(false);}}>
-        {panel==='overdue'?<OverduePanel store={store} today={today} model={overdue}/>:panel==='week'?weekDetails():panel==='month'?periodPanel('month'):<>{periodPanel('year')}{render(none)}</>}</section>}
+        {/* Flow 흐름 v1 (묶음 3): on a phone 밀린 일 opens as its own screen (Flow별 카드 + 일반·반복). */}
+        {panel==='overdue'?<OverduePanel store={store} today={today} model={overdue} screen={preview && !wide?{onClose:()=>setPanel(null),backLabel:tabs[tab]}:undefined}/>:panel==='week'?weekDetails():panel==='month'?periodPanel('month'):<>{periodPanel('year')}{render(none)}</>}</section>}
         {/* today v5: one date head — the date (V4Days portals it here) with ✓ N, or a day's ‹ date ›, and [목록 | 시간표]. */}
         {preview && !wide && <div className={v4.ttRow+' '+v4.dhead5} data-v4-tt-row="">
           {dayScreen && !ttOn && <div className={v4.dayNav} data-v4-day-nav="">

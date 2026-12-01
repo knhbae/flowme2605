@@ -333,3 +333,91 @@
   margin-top: 8px; padding: 0 8px; border: 0; border-radius: 8px;
   background: var(--v4-field); color: var(--v4-accd); font-size: 0.8125rem; font-weight: 700; cursor: pointer;
 }
+
+/* ---------- 폴더를 연 화면 v1 (묶음 3 r2, FOLDER-SCREEN-v1, 12/2) ---------- */
+.badges { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 2px; }
+.badges:empty { display: none; }
+.badge {
+  display: inline-flex; align-items: center; min-height: 24px; padding: 0 8px; border-radius: 999px;
+  background: var(--v4-field); color: var(--v4-ink2); font-size: 0.75rem; font-weight: 600; white-space: nowrap;
+}
+.box { margin: 10px 0 4px; border: 1px solid var(--v4-line); border-radius: 12px; overflow: hidden; background: var(--v4-bg); }
+.bl {
+  display: flex; align-items: center; gap: 12px; width: 100%; min-height: 56px; padding: 8px 12px; border: 0;
+  border-top: 1px solid var(--v4-line); background: none; color: var(--v4-ink); font: inherit; text-align: left;
+  text-decoration: none; cursor: pointer;
+}
+.bl:first-child { border-top: 0; }
+button.bl:active, a.bl:active { background: var(--v4-press); }
+.blIco { flex: none; width: 24px; text-align: center; color: var(--v4-ink2); font-weight: 700; }
+.tx { flex: 1; min-width: 0; font-size: 0.9375rem; font-weight: 600; overflow-wrap: anywhere; }
+.tx small { display: block; margin-top: 2px; font-size: 0.75rem; font-weight: 400; color: var(--v4-ink2); }
+.go { flex: none; color: var(--v4-ink3); font-size: 1.125rem; }
+.act {
+  flex: none; min-height: 36px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--v4-line);
+  background: var(--v4-bg); color: var(--v4-ink); font-size: 0.8125rem; font-weight: 700; cursor: pointer;
+}
+.act:disabled { opacity: 0.45; }
+.secBtn { border: 0; background: none; color: var(--v4-accd); font-size: 0.8125rem; font-weight: 700; min-height: 32px; padding: 0 4px; cursor: pointer; }
+.emptyBox { padding: 16px 0 8px; font-size: 0.875rem; color: var(--v4-ink2); }
+.emptyBox b { display: block; color: var(--v4-ink); font-size: 1rem; margin-bottom: 2px; }
+.morer {
+  display: block; width: 100%; min-height: 44px; border: 0; background: none; text-align: left; padding: 0;
+  color: var(--v4-accd); font-size: 0.875rem; font-weight: 700; cursor: pointer;
+}
+.dgrp {
+  display: flex; align-items: center; justify-content: space-between; width: 100%; min-height: 40px; margin-top: 6px;
+  border: 0; border-bottom: 1px solid var(--v4-line); background: none; padding: 0; color: var(--v4-ink2);
+  font-size: 0.8125rem; font-weight: 700; cursor: pointer;
+}
+.dgrp em { font-style: normal; font-weight: 600; color: var(--v4-ink3); margin-left: 4px; }
+.wl {
+  display: flex; align-items: center; gap: 8px; width: 100%; min-height: 48px; border: 0; background: none; padding: 0;
+  color: var(--v4-ink3); font-size: 1rem; text-align: left; cursor: text;
+}
+.wl i { width: 20px; height: 20px; margin: 0 8px 0 2px; border-radius: 50%; border: 2px dashed var(--v4-cbb); display: block; flex: none; }
+.wl:disabled { opacity: 0.45; }
+.sq { width: 30px; height: 44px; display: grid; place-items: center; flex: none; margin-left: -4px; }
+.sq i { width: 20px; height: 20px; border-radius: 6px; border: 2px solid var(--v4-cbb); display: block; }
+.sq i.sqOn { background: var(--v4-acc); border-color: var(--v4-acc); box-shadow: inset 0 0 0 3px var(--v4-bg); }
+.stepSel { cursor: pointer; }
+.stepOn { background: var(--v4-tint); }
+.step { -webkit-touch-callout: none; }
+.openGrid { display: block; }
+.openCal { display: none; }
+@media (min-width: 1200px) {
+  .openWide .openGrid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 440px); gap: 24px; align-items: start; }
+  .openWide .openCal { display: block; position: sticky; top: 8px; }
+}
+.mcalWrap { border: 1px solid var(--v4-line); border-radius: 12px; padding: 12px; background: var(--v4-bg); }
+.mcalHead { display: flex; align-items: center; gap: 4px; margin-bottom: 8px; }
+.mcalHead b { flex: 1; font-size: 0.875rem; color: var(--v4-ink); }
+.mcalHead button { width: 32px; height: 32px; border: 0; border-radius: 8px; background: none; color: var(--v4-ink2); font-size: 1.125rem; cursor: pointer; }
+.mcal { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; font-size: 0.75rem; }
+.mcal > div { min-height: 56px; padding: 2px; color: var(--v4-ink); }
+.mcal > div > b { display: inline-block; min-width: 22px; text-align: center; font-weight: 400; }
+.mcal > div.mcalW { min-height: 24px; text-align: center; font-weight: 600; color: var(--v4-ink2); }
+.mcal > div.mcalOut { color: var(--v4-ink3); }
+.mcal > div.mcalToday > b { background: var(--v4-acc); color: var(--v4-onacc); border-radius: 999px; font-weight: 700; }
+.mcalTask {
+  display: block; width: 100%; margin-top: 2px; padding: 0 4px; border: 0; border-radius: 4px; text-align: left;
+  background: var(--v4-field); color: var(--v4-ink); font: inherit; font-size: 0.75rem; line-height: 18px;
+  box-shadow: inset 2px 0 0 var(--fc); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; cursor: pointer;
+}
+.mcalDone { color: var(--v4-ink3); text-decoration: line-through; }
+
+/* 폴더 탭 첫 화면 v1 (FLOW-FLOW-v1 5, FOLDER-SCREEN-v1): 내 폴더 먼저, 아래 따라 하는 Flow 구역. */
+.secLink { border: 0; background: none; color: var(--v4-accd); font-size: 0.8125rem; font-weight: 700; min-height: 32px; padding: 0 4px; cursor: pointer; }
+.flowSecNote { margin: -4px 0 8px; font-size: 0.75rem; color: var(--v4-ink3); }
+.myFlows {
+  display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 48px; margin-top: 8px;
+  border: 0; border-top: 1px solid var(--v4-line); background: none; padding: 0 2px; color: var(--v4-ink2);
+  font-size: 0.875rem; font-weight: 600; text-align: left; cursor: pointer;
+}
+.myFlows b { color: var(--v4-accd); font-weight: 700; }
+.moreFolders { display: block; width: 100%; min-height: 44px; border: 0; background: none; color: var(--v4-accd); font-weight: 700; font-size: 0.875rem; text-align: left; padding: 0 2px; cursor: pointer; }
+.pcSide { display: none; }
+@media (min-width: 1200px) {
+  .listWide { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 400px); gap: 24px; align-items: start; }
+  .listWide .pcSide { display: block; position: sticky; top: 8px; }
+}

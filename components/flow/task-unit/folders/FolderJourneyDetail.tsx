@@ -1,9 +1,12 @@
 'use client';
-// 폴더 탭 여정판 1단계 (FOLDER-DIRECTION-v2.3.md Tasks 3, 4 & 6): opened folder journey screen for preview accounts.
-// Top-to-bottom order: title & tags -> rhythm line -> (overdue) cleanup row -> (if Flow) Flow row ->
-// next 3 tasks -> [+ 할 일] [남은 일 n개 ›] -> 지금까지 한 것 (done-focused + collapsed per-day changes).
+// 폴더를 연 화면 v1 (묶음 3 r2, FOLDER-SCREEN-v1, 12/2): opened folder screen for preview accounts.
+// Top-to-bottom order is fixed: name · badges (반복 N · Flow · 기준일 · 밀린 일) · 최근 7일 dots -> (기한 지남) 정리 줄 ->
+// Flow 단계 상자 (가져온 Flow) / 반복 규칙 상자 (반복 폴더) -> 하는 중 -> 다음 할 일 (10개 넘으면 날짜 묶음, 답 11) ->
+// 지금까지 한 것. 'Flow로 만들기' lives only in the ⋯ folder menu (답 10). 고르기: ⋯ '고르기' or a long press on a row,
+// a PC's Shift · Ctrl click (rows carry data-tu-line, so the shared 고르기 막대 works on them, 답 12).
 // Loaded lazily inside the v4-parts chunk.
-import { useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { flushSync } from 'react-dom';
 import { checkCommand } from '../../../../lib/flow/task-unit/actions/commands';
 import { addDays, daysBetween, isTuDate } from '../../../../lib/flow/task-unit/compute/dates';
 import { isImeComposing } from '../../../../lib/flow/task-unit/compute/line-input';
@@ -17,6 +20,17 @@ import {
   type HistoryDoneTarget,
   type OpenNextItem,
 } from '../../../../lib/flow/task-unit/compute/folder-journey-open';
+import {
+  flowStepBox,
+  folderAnchor,
+  folderRhythm,
+  NEXT_GROUPS_OPEN,
+  nextView,
+  repeatBoxRows,
+  WEEK_PREVIEW,
+  type NextGroupKey,
+} from '../../../../lib/flow/task-unit/compute/folder-screen';
+import { readOngoing } from '../../../../lib/flow/task-unit/model/ongoing-read';
 import { FOLDER_HISTORY_ENTRY_LIMIT } from '../../../../lib/flow/task-unit/compute/progress-notes';
 import { doneText, slashDay } from '../../../../lib/flow/task-unit/compute/today-d4';
 import type { FlowImport, OwnedFlow } from '../../../../lib/flow/task-unit/flow/api';
@@ -36,7 +50,12 @@ import {
   StatusTagView,
   useStoreTick,
 } from './FolderJourneyParts';
+import { FolderMonthCalendar } from './FolderMonthCalendar';
 import s from './FolderJourney.module.css';
+import v4 from '../today/TuTodayV4.module.css';
+
+/** 고르기 (답 12): a finger held still this long on a row starts choosing with that row chosen. */
+export const ROW_HOLD_MS = 500;
 
 export function FolderJourneyDetail({
   folder,
@@ -55,6 +74,9 @@ export function FolderJourneyDetail({
   initialOpenDoneDays,
   onOpenTask,
   onOpenRepeat,
+  wide = false,
+  reuseSheetOpen,
+  setReuseSheetOpen,
 }: {
   folder: TuFolder;
   store: TuStore;
@@ -72,6 +94,11 @@ export function FolderJourneyDetail({
   initialOpenDoneDays?: readonly string[];
   onOpenTask?: (id: string) => void;
   onOpenRepeat?: (target: RepeatDetailTarget) => void;
+  /** PC: the folder's own month calendar sits on the right. */
+  wide?: boolean;
+  /** '이 Flow로 새 폴더 만들기' opens from the ⋯ folder menu (FoldersView); without these the screen keeps its own state. */
+  reuseSheetOpen?: boolean;
+  setReuseSheetOpen?: (open: boolean) => void;
 }) {
   const taskActions = useOptionalTaskActions();
   const repeats = useSyncExternalStore(store.subscribe, store.getRepeats, store.getRepeats);
@@ -109,10 +136,25 @@ export function FolderJourneyDetail({
     });
   }, [folder, folderTasks, folderRepeats, folderOccs, dayRecords, today, run, store]);
 
-  const { items: nextItems, remainingCount } = useMemo(
-    () => folderNextItems(folder.id, tasks, repeats, occurrences, today, 3),
-    [folder.id, tasks, repeats, occurrences, today],
+  // 하는 중 rows sit in their own section, so 다음 할 일 leaves them out.
+  const ongoing = useMemo(
+    () => folderTasks.filter(t => !t.deleted_at && t.status === 'open' && !!readOngoing(t.ext)),
+    [folderTasks],
   );
+  const nextAll = useMemo(() => {
+    const skip = new Set(ongoing.map(t => t.id));
+    return folderNextItems(folder.id, tasks, repeats, occurrences, today, Number.MAX_SAFE_INTEGER).items
+      .filter(item => !(item.kind === 'task' && skip.has(item.id)));
+  }, [folder.id, tasks, repeats, occurrences, today, ongoing]);
+  const view = useMemo(() => nextView(nextAll, today), [nextAll, today]);
+  const rhythm = useMemo(
+    () => folderRhythm({ tasks: folderTasks, occurrences: folderOccs, dayRecords, today }),
+    [folderTasks, folderOccs, dayRecords, today],
+  );
+  const repeatRows = useMemo(() => repeatBoxRows(folderRepeats, folderOccs, today), [folderRepeats, folderOccs, today]);
+  const anchor = useMemo(() => folderAnchor(folder, run), [folder, run]);
+  const stepBox = useMemo(() => (run ? flowStepBox(run, tasks, repeats) : null), [run, tasks, repeats]);
+  const empty = !folderTasks.some(t => !t.deleted_at) && folderRepeats.length === 0;
 
   const history = useMemo(
     () => folderHistory({ folderId: folder.id, tasks, repeats, occurrences, dayRecords, recordNotes, today }),
@@ -132,7 +174,11 @@ export function FolderJourneyDetail({
   const [postponeOpen, setPostponeOpen] = useState(false);
   const [nextEndDate, setNextEndDate] = useState(() => addDays(today, 7));
   const [finishOpen, setFinishOpen] = useState(false);
-  const [reuseOpen, setReuseOpen] = useState(false);
+  const [ownReuseOpen, setOwnReuseOpen] = useState(false);
+  const reuseOpen = reuseSheetOpen ?? ownReuseOpen;
+  const setReuseOpen = setReuseSheetOpen ?? setOwnReuseOpen;
+  const [openGroups, setOpenGroups] = useState<ReadonlySet<NextGroupKey>>(() => new Set(NEXT_GROUPS_OPEN));
+  const [weekAll, setWeekAll] = useState(false);
   const [openDoneDays, setOpenDoneDays] = useState<ReadonlySet<string>>(() => new Set(initialOpenDoneDays ?? []));
   const [openProgressCards, setOpenProgressCards] = useState<ReadonlySet<string>>(() => new Set());
   const [openChangeDays, setOpenChangeDays] = useState<ReadonlySet<string>>(() => new Set());
@@ -285,75 +331,132 @@ export function FolderJourneyDetail({
 
   const memo = typeof folder.ext.memo === 'string' ? folder.ext.memo : '';
   const overdueDays = card.overdue && card.endDate ? Math.max(1, Math.round(daysBetween(card.endDate, today))) : 0;
+  const selecting = !!taskActions?.selecting;
+  const chosen = taskActions?.selected;
 
-  return (
-    <div className={s.openWrap} data-journey-open={folder.id}>
-      {/* 1. 제목과 태그 */}
+  // 고르기 (답 12): a finger held still on a row starts choosing with that row chosen; the release that follows is swallowed
+  // so it does not toggle the row back off. A mouse uses Shift · Ctrl clicks (TaskActions) instead.
+  const hold = useRef<{ timer: ReturnType<typeof setTimeout>; x: number; y: number } | null>(null);
+  const stopHold = () => { if (hold.current) clearTimeout(hold.current.timer); hold.current = null; };
+  useEffect(() => stopHold, []);
+  function swallowRelease() {
+    const eat = (ev: Event) => { ev.preventDefault(); ev.stopPropagation(); };
+    const off = () => { window.removeEventListener('click', eat, true); window.removeEventListener('contextmenu', eat, true); };
+    window.addEventListener('click', eat, true);
+    window.addEventListener('contextmenu', eat, true);
+    const up = () => { window.removeEventListener('pointerup', up, true); setTimeout(off, 350); };
+    window.addEventListener('pointerup', up, true);
+    setTimeout(() => { window.removeEventListener('pointerup', up, true); off(); }, 5000);
+  }
+  function pressRow(e: React.PointerEvent<HTMLElement>) {
+    stopHold();
+    if (e.pointerType === 'mouse' || store.readOnly || !taskActions || selecting) return;
+    const el = e.currentTarget;
+    hold.current = {
+      x: e.clientX,
+      y: e.clientY,
+      timer: setTimeout(() => {
+        hold.current = null;
+        if (!el.isConnected) return;
+        flushSync(() => taskActions.beginSelect());
+        el.click();
+        swallowRelease();
+      }, ROW_HOLD_MS),
+    };
+  }
+  const rowMove = (e: React.PointerEvent<HTMLElement>) => {
+    if (hold.current && Math.hypot(e.clientX - hold.current.x, e.clientY - hold.current.y) > 10) stopHold();
+  };
+
+  function openItem(item: { id: string; kind: 'task' | 'repeat'; date: string | null }) {
+    if (selecting) return;
+    if (item.kind === 'repeat') (onOpenRepeat ?? openRepeatDetail)({ repeatId: item.id, day: item.date ?? today });
+    else (onOpenTask ?? taskActions?.openDetail)?.(item.id);
+  }
+  function startAdd() {
+    if (store.readOnly) return;
+    flushSync(() => setAdding(true));
+    addInput.current?.focus();
+  }
+
+  function row(item: OpenNextItem) {
+    const isTask = item.kind === 'task';
+    const on = isTask && !!chosen?.has(item.id);
+    return (
+      <div
+        key={item.kind + ':' + item.id}
+        className={s.step + (selecting && isTask ? ' ' + s.stepSel : '') + (on ? ' ' + s.stepOn : '')}
+        data-journey-next-item={item.id}
+        data-tu-line={isTask ? item.id : undefined}
+        data-tu-no-gesture=""
+        onPointerDown={isTask ? pressRow : undefined}
+        onPointerMove={isTask ? rowMove : undefined}
+        onPointerUp={stopHold}
+        onPointerCancel={stopHold}
+      >
+        {selecting && isTask ? (
+          <span className={s.sq} aria-hidden="true"><i className={on ? s.sqOn : undefined} /></span>
+        ) : (
+          <button
+            type="button"
+            className={s.stepCheck}
+            aria-label={item.title + ' 끝냄'}
+            disabled={store.readOnly || selecting}
+            onClick={() => void completeNext(item)}
+          >
+            <i aria-hidden="true" />
+          </button>
+        )}
+        <button type="button" className={s.stepTitle} aria-pressed={selecting && isTask ? on : undefined} onClick={() => openItem(item)}>
+          {item.title}
+        </button>
+        {item.whenLabel && (
+          <small className={item.late ? s.stepLate : undefined}>{item.late ? '밀림 · ' + item.whenLabel : item.whenLabel}</small>
+        )}
+      </div>
+    );
+  }
+  const ongoingItem = (t: TuTask): OpenNextItem => {
+    const o = readOngoing(t.ext);
+    const days = o ? Math.max(1, Math.round(daysBetween(o.started_on, today)) + 1) : 0;
+    return {
+      id: t.id, kind: 'task', title: t.title, date: t.do_date, unit: t.do_unit, late: false,
+      whenLabel: o?.mode === 'paused' ? '잠시 멈춤' : days ? days + '일째' : null,
+    };
+  };
+
+  const groups = view.kind === 'groups' ? view.groups : [];
+  const allOpen = groups.length > 0 && groups.every(g => openGroups.has(g.key)) && weekAll;
+  const paused = !!(run?.pausedAt || folder.ext.flow_paused_at);
+
+  const main = (
+    <>
+      {/* 1. 이름 · 뱃지 · 최근 7일 */}
       <header className={s.fh}>
         <h2 className={s.fhTitle}>
           <span>{folder.pinned ? '📌 ' : ''}{folder.title}</span>
-          {card.statusTag && <StatusTagView tag={card.statusTag} />}
-          {card.warnTag && <span className={s.warnt}>{card.warnTag}</span>}
         </h2>
         {memo && <p className={s.fhMemo}>{memo}</p>}
-
-        {/* 2. 리듬 한 줄 */}
-        <SecondLineView line={card.secondLine} />
-
-        {(authorDeleted || sourceLink || (run && flows)) && (
-          <div className={s.fhMeta}>
-            {authorDeleted && <span>작성자가 지운 Flow</span>}
-            {sourceLink && <a href={sourceLink} target="_blank" rel="noreferrer">원래 Flow 보기 ›</a>}
-            {!sourceLink && run && flows && (
-              <button type="button" onClick={() => flows.openRun(folder.id, 'copy')}>원래 Flow 보기 ›</button>
-            )}
+        <div className={s.badges} data-journey-badges="">
+          {repeatRows.length > 0 && <span className={s.badge}>반복 {repeatRows.length}</span>}
+          {run && <span className={s.badge}>Flow</span>}
+          {run && anchor.date && <span className={s.badge}>{(anchor.name ?? '기준일') + ' ' + slashDay(anchor.date) + ' 기준'}</span>}
+          {!run && card.statusTag && card.statusTag.kind !== 'repeat' && <StatusTagView tag={card.statusTag} />}
+          {card.warnTag && <span className={s.warnt}>{card.warnTag}</span>}
+          {authorDeleted && <span className={s.badge}>작성자가 지운 Flow</span>}
+        </div>
+        {!empty && (
+          <div className={s.rh} data-journey-rhythm="">
+            <span className={s.d7} aria-hidden="true">
+              {rhythm.dots.map(dot => (
+                <i key={dot.date} className={(dot.on ? s.f : '') + (dot.today ? ' ' + s.t : '')} data-done={dot.on ? '1' : undefined} />
+              ))}
+            </span>
+            <span>{rhythm.text}</span>
           </div>
         )}
 
-        {/* 3. Flow 줄: 만들기 전에는 "이 폴더를 Flow로 만들기", 만든 뒤에는 "Flow · 저장 날짜" */}
-        {flows && owned?.draft && flowInfo ? (
-          <div className={s.flowrow} data-journey-flow-row="">
-            Flow · <b>{flowInfo.savedLabel}</b>
-            {flowInfo.sinceCount > 0 ? ` · 그 뒤 기록 ${flowInfo.sinceCount}개` : ''}
-            <div className={s.fbtns}>
-              <button
-                type="button"
-                className={s.fbtnPri}
-                disabled={store.readOnly}
-                data-journey-open-flow=""
-                onClick={() => setFlowSheetOpen(true)}
-              >
-                Flow 고치기
-              </button>
-              <button
-                type="button"
-                disabled={store.readOnly}
-                data-journey-open-reuse=""
-                onClick={() => setReuseOpen(true)}
-              >
-                이 Flow로 새 폴더 만들기
-              </button>
-            </div>
-          </div>
-        ) : flows ? (
-          <div className={s.flowmake} data-journey-flow-make="">
-            <div className={s.ftxt}>
-              <b>이 폴더를 Flow로 만들기</b>
-              <small>지금 할 일을 다시 쓸 수 있는 틀로 저장해요</small>
-            </div>
-            <button
-              type="button"
-              className={s.fbtn}
-              disabled={store.readOnly}
-              data-journey-make-flow=""
-              onClick={() => setFlowSheetOpen(true)}
-            >
-              Flow로 만들기
-            </button>
-          </div>
-        ) : null}
-
-        {/* 4. (기한 지남) 정리 줄 */}
+        {/* 2. (기한 지남) 정리 줄 */}
         {card.overdue && card.endDate && (
           <div className={s.alert} data-journey-overdue-bar="">
             <p>기한이 {overdueDays}일 지났어요. 남은 일 {openRootTasks.length}개</p>
@@ -382,33 +485,147 @@ export function FolderJourneyDetail({
         )}
       </header>
 
-      {/* 5. 다음 할 일 3개 */}
-      <div className={s.sec}>다음 할 일</div>
-      {nextItems.length === 0 ? (
-        <p className={s.stepEmpty}>남은 할 일이 없어요.</p>
-      ) : (
-        nextItems.map(item => (
-          <div key={item.kind + ':' + item.id} className={s.step} data-journey-next-item={item.id}>
+      {/* 3. Flow 단계 상자 (가져온 Flow): 지금 단계 · 기준일 바꾸기 · 원래 Flow 보기 (답 10) */}
+      {run && flows && stepBox && (
+        <div className={s.box} data-journey-flow-box="">
+          <button type="button" className={s.bl} data-journey-flow-step="" onClick={openFullList}>
+            <span className={s.blIco} aria-hidden="true">F</span>
+            <span className={s.tx}>
+              {stepBox.current ? `지금 ${stepBox.current.index}단계 · ${stepBox.current.title}` : '모든 단계를 끝냈어요'}
+              <small>
+                {stepBox.next
+                  ? `다음 단계 '${stepBox.next.title}'${stepBox.next.date ? ' ' + slashDay(stepBox.next.date) : ''} · ${stepBox.total}단계 중`
+                  : `${stepBox.total}단계`}
+              </small>
+            </span>
+            <span className={s.go} aria-hidden="true">›</span>
+          </button>
+          <div className={s.bl}>
+            <span className={s.blIco} aria-hidden="true">◷</span>
+            <span className={s.tx}>
+              {(anchor.name ?? '기준일') + ' ' + (anchor.date ? slashDay(anchor.date) : '없음')}{paused ? ' · 잠시 멈춤' : ''}
+              <small>바꾸면 남은 단계 날짜가 같이 옮겨져요</small>
+            </span>
             <button
               type="button"
-              className={s.stepCheck}
-              aria-label={item.title + ' 끝냄'}
+              className={s.act}
               disabled={store.readOnly}
-              onClick={() => void completeNext(item)}
+              data-journey-anchor=""
+              onClick={() => flows.openRun(folder.id, 'anchor')}
             >
-              <i aria-hidden="true" />
+              바꾸기
             </button>
-            <button type="button" className={s.stepTitle} onClick={openFullList}>
-              {item.title}
-            </button>
-            {item.whenLabel && (
-              <small className={item.late ? s.stepLate : undefined}>{item.whenLabel}</small>
-            )}
           </div>
-        ))
+          {!authorDeleted && (sourceLink ? (
+            <a className={s.bl} href={sourceLink} target="_blank" rel="noreferrer" data-journey-origin="">
+              <span className={s.blIco} aria-hidden="true">↗</span>
+              <span className={s.tx}>원래 Flow 보기<small>{run.flow.source.label || run.flow.title}</small></span>
+              <span className={s.go} aria-hidden="true">›</span>
+            </a>
+          ) : (
+            <button type="button" className={s.bl} data-journey-origin="" onClick={() => flows.openRun(folder.id, 'copy')}>
+              <span className={s.blIco} aria-hidden="true">↗</span>
+              <span className={s.tx}>원래 Flow 보기<small>{run.flow.source.label || run.flow.title}</small></span>
+              <span className={s.go} aria-hidden="true">›</span>
+            </button>
+          ))}
+        </div>
       )}
 
-      {adding && (
+      {/* 3'. 반복 규칙 상자 (반복 폴더) */}
+      {repeatRows.length > 0 && (
+        <div className={s.box} data-journey-repeat-box="">
+          {repeatRows.map(r => (
+            <button
+              type="button"
+              key={r.id}
+              className={s.bl}
+              data-journey-repeat-rule={r.id}
+              onClick={() => (onOpenRepeat ?? openRepeatDetail)({ repeatId: r.id, day: r.day ?? today })}
+            >
+              <span className={s.blIco} aria-hidden="true">↻</span>
+              <span className={s.tx}>{r.rule} {r.title}<small>{r.text}</small></span>
+              <span className={s.go} aria-hidden="true">›</span>
+            </button>
+          ))}
+        </div>
+      )}
+
+      {/* 4. 하는 중 */}
+      {ongoing.length > 0 && (
+        <>
+          <div className={s.sec}>하는 중 {ongoing.length}</div>
+          {ongoing.map(t => row(ongoingItem(t)))}
+        </>
+      )}
+
+      {/* 5. 다음 할 일 (10개 넘으면 날짜 묶음 + 모두 펼치기 / 모두 접기) */}
+      <div className={s.sec}>
+        <span>다음 할 일{nextAll.length ? ' ' + nextAll.length : ''}</span>
+        {view.kind === 'groups' && (
+          <button
+            type="button"
+            className={s.secBtn}
+            data-journey-groups-all=""
+            onClick={() => {
+              if (allOpen) { setOpenGroups(new Set()); setWeekAll(false); }
+              else { setOpenGroups(new Set(groups.map(g => g.key))); setWeekAll(true); }
+            }}
+          >
+            {allOpen ? '모두 접기' : '모두 펼치기'}
+          </button>
+        )}
+      </div>
+      {empty ? (
+        <div className={s.emptyBox} data-journey-empty="">
+          <b>아직 할 일이 없어요</b>
+          아래 줄을 눌러 첫 할 일을 써 보세요.
+        </div>
+      ) : nextAll.length === 0 ? (
+        <p className={s.stepEmpty}>남은 할 일이 없어요.</p>
+      ) : view.kind === 'flat' ? (
+        <>
+          {view.items.map(row)}
+          {view.more > 0 && (
+            <button type="button" className={s.morer} data-journey-remaining="" onClick={openFullList}>
+              남은 일 {view.more}개 ›
+            </button>
+          )}
+        </>
+      ) : (
+        <>
+          {groups.map(g => {
+            const open = openGroups.has(g.key);
+            const shown = g.key === 'week' && !weekAll ? g.items.slice(0, WEEK_PREVIEW) : g.items;
+            return (
+              <div key={g.key} data-journey-group={g.key}>
+                <button
+                  type="button"
+                  className={s.dgrp}
+                  aria-expanded={open}
+                  onClick={() => setOpenGroups(prev => {
+                    const next = new Set(prev);
+                    if (!next.delete(g.key)) next.add(g.key);
+                    return next;
+                  })}
+                >
+                  <span>{g.label} <em>{g.items.length}</em></span>
+                  <span aria-hidden="true">{open ? '▴' : '›'}</span>
+                </button>
+                {open && shown.map(row)}
+                {open && g.key === 'week' && !weekAll && g.items.length > WEEK_PREVIEW && (
+                  <button type="button" className={s.morer} data-journey-week-more="" onClick={() => setWeekAll(true)}>
+                    이번 주 {g.items.length - WEEK_PREVIEW}개 더 ›
+                  </button>
+                )}
+              </div>
+            );
+          })}
+          <button type="button" className={s.morer} data-journey-remaining="" onClick={openFullList}>날짜별로 보기 ›</button>
+        </>
+      )}
+
+      {adding ? (
         <form className={s.quickAdd} onSubmit={e => void submitQuickAdd(e)}>
           <input
             ref={addInput}
@@ -434,30 +651,16 @@ export function FolderJourneyDetail({
           <button type="submit" disabled={!newTitle.trim() || busy}>추가</button>
           <button type="button" className={s.cancel} onClick={() => { addComposing.current = false; setAdding(false); }}>취소</button>
         </form>
+      ) : (
+        <button type="button" className={s.wl} disabled={store.readOnly} data-journey-quick-add="" onClick={startAdd}>
+          <i aria-hidden="true" />{empty ? '첫 할 일 쓰기' : '할 일 쓰기'}
+        </button>
       )}
 
-      {/* 6. [+ 할 일] [남은 일 n개 ›] */}
-      <div className={s.tools2}>
-        <button
-          type="button"
-          className={s.a}
-          disabled={store.readOnly}
-          data-journey-quick-add=""
-          onClick={() => {
-            setAdding(true);
-            requestAnimationFrame(() => addInput.current?.focus());
-          }}
-        >
-          + 할 일
-        </button>
-        <button type="button" data-journey-remaining="" onClick={openFullList}>
-          남은 일 {remainingCount}개 ›
-        </button>
-      </div>
 
-      {/* 7. 지금까지 한 것 */}
-      <div className={s.sec}>지금까지 한 것</div>
-      {history.length === 0 ? (
+      {/* 6. 지금까지 한 것 */}
+      {!empty && <div className={s.sec}>지금까지 한 것</div>}
+      {empty ? null : history.length === 0 ? (
         <p className={s.histEmpty}>아직 끝낸 기록이 없어요.</p>
       ) : (
         <div className={s.tl} data-journey-history="">
@@ -593,6 +796,27 @@ export function FolderJourneyDetail({
             );
           })}
         </div>
+      )}
+
+    </>
+  );
+
+  return (
+    <div className={s.openWrap + (wide ? ' ' + s.openWide : '')} data-journey-open={folder.id} data-journey-selecting={selecting || undefined}>
+      {wide ? (
+        <div className={s.openGrid}>
+          <div className={s.openMain}>{main}</div>
+          <aside className={s.openCal} aria-label={folder.title + ' 달력'}>
+            <FolderMonthCalendar tasks={folderTasks} today={today} color={folder.color} openTask={id => (onOpenTask ?? taskActions?.openDetail)?.(id)} />
+          </aside>
+        </div>
+      ) : main}
+
+      {/* 폰: + 할 일은 떠 있는 버튼 */}
+      {!wide && !store.readOnly && !selecting && (
+        <button type="button" className={v4.fab5} data-journey-fab="" aria-label={folder.title + '에 할 일 쓰기'} onClick={startAdd}>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+        </button>
       )}
 
       {/* 기한 미루기 dialog */}

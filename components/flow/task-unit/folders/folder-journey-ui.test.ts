@@ -99,10 +99,9 @@ test('목록 화면: 3줄 카드에 내부 버튼 없음, 📌 고정, 막 끝�
     onOpenFlowHub: () => {},
   }));
 
-  assert.ok(html.includes('data-flow-entry=""'));
-  assert.ok(html.includes('예시 99 · 내 Flow 2 · 만들기'));
+  assert.ok(html.includes('내가 만든 Flow 2'));
   assert.ok(!html.includes('내가 낸 Flow'));
-  assert.ok(html.includes('진행 중 2'));
+  assert.ok(html.includes('내 폴더 2'));
   assert.ok(html.includes('📌 회사 일'));
   assert.ok(html.includes('밀린 일 1'));
   assert.ok(html.includes('최근 7일 1개'));
@@ -116,23 +115,72 @@ test('목록 화면: 3줄 카드에 내부 버튼 없음, 📌 고정, 막 끝�
   for (const card of cards) {
     assert.equal((card.match(/<button/g) ?? []).length, 1, 'no nested buttons inside list card');
   }
+});
 
-  const zeroFlowHtml = renderToStaticMarkup(React.createElement(FolderJourneyList, {
-    store: makeStore(folders, tasks),
-    folders,
-    tasks,
-    today: TODAY,
-    selected: null,
-    sort: '순서',
-    completed: false,
-    setCompleted: () => {},
-    open: () => {},
-    myFlowCount: 0,
-    onOpenFlowHub: () => {},
+test('목록 화면 v1: 가져온 Flow 폴더는 따라 하는 Flow 구역(한 줄 설명 · 기준일 · 다음 할 일), 내 폴더는 처음 7개', () => {
+  const folders = [
+    ...Array.from({ length: 8 }, (_, i) => mkFolder('m' + i, '폴더 ' + i)),
+    mkFolder('fl', '영유아 예방접종', { source: { import_id: 'imp-1' }, ext: { baseName: '아기 생일' } }),
+  ];
+  const tasks = [
+    ...folders.slice(0, 8).map(f => mkTask('t-' + f.id, f.id, f.title + ' 할 일')),
+    mkTask('t-fl', 'fl', '1차 접종', { do_date: TODAY }),
+  ];
+  const run = {
+    id: 'imp-1', folderId: 'fl', flowId: 'flow-1', versionId: 'v1', anchor: '2026-11-20', pausedAt: null, pushChoice: null, seq: 1,
+    undone: false, canRepeat: true, items: [],
+    flow: { title: '영유아 예방접종', summary: '생일부터 세는 접종과 검진', authorLabel: '', source: { kind: 'official', label: '', url: '' },
+      anchor: 'first', steps: [], flowId: 'flow-1', versionId: 'v1', number: 1, publishedAt: '2026-11-01' },
+  } as unknown as NonNullable<Parameters<typeof FolderJourneyList>[0]['imports']>[number];
+  const html = renderToStaticMarkup(React.createElement(FolderJourneyList, {
+    store: makeStore(folders, tasks), folders, tasks, today: TODAY, imports: [run], selected: null, sort: '순서',
+    completed: false, setCompleted: () => {}, open: () => {}, myFlowCount: 0, onOpenFlowHub: () => {},
   }));
-  assert.ok(zeroFlowHtml.includes('data-flow-entry=""'));
-  assert.ok(zeroFlowHtml.includes('예시 99 · 내 Flow 0 · 만들기'));
-  assert.ok(!zeroFlowHtml.includes('내가 낸 Flow'));
+  assert.ok(html.includes('내 폴더 8'));
+  assert.ok(html.includes('폴더 1개 더 보기 ›'));
+  assert.equal((html.match(/data-v4-folder-card="m/g) ?? []).length, 7, 'first 7 of 내 폴더');
+  const flowAt = html.indexOf('따라 하는 Flow 1');
+  assert.ok(flowAt > html.indexOf('내 폴더 8'));
+  const flowCard = html.slice(html.indexOf('data-journey-following="fl"'));
+  assert.ok(html.indexOf('data-journey-following="fl"') > flowAt);
+  assert.ok(flowCard.includes('생일부터 세는 접종과 검진'));
+  assert.ok(flowCard.includes('아기 생일 11/20 기준'));
+  assert.ok(flowCard.includes('1차 접종'));
+  assert.ok(html.indexOf('내가 만든 Flow 0') > html.indexOf('data-journey-following="fl"'));
+});
+
+test('폴더를 연 화면 v1: 반복 규칙 상자 → 하는 중 → 다음 할 일 날짜 묶음(오늘·이번 주만 펼침, 모두 펼치기) 순서', () => {
+  const folder = mkFolder('f1', '회사 일');
+  const day = (d: number) => '2026-11-' + String(d).padStart(2, '0');
+  const tasks = [
+    ...[25, 25, 25].map((d, i) => mkTask('today' + i, 'f1', '오늘 일 ' + i, { do_date: day(d) })),
+    ...[26, 27, 28, 29, 29].map((d, i) => mkTask('week' + i, 'f1', '이번 주 일 ' + i, { do_date: day(d) })),
+    mkTask('next0', 'f1', '다음 주 일', { do_date: '2026-12-01' }),
+    mkTask('month0', 'f1', '이달 끝 일', { do_date: '2026-11-30' }),
+    mkTask('later0', 'f1', '날짜 없는 일', { do_unit: 'none', do_date: null }),
+    mkTask('later1', 'f1', '내년 일', { do_date: '2027-02-01' }),
+    mkTask('ong', 'f1', '책 읽기', { do_date: day(24), ext: { ongoing: { mode: 'active', started_on: day(22), active_since: day(22) } } }),
+  ];
+  const repeats = [{
+    id: 'r1', folder_id: 'f1', title: '물 마시기', memo: null, time: null, checklist: [], rule: { freq: 'daily' },
+    start_date: '2026-11-01', ends: { kind: 'none' }, notify_off: false, stopped_on: null, prev_repeat_id: null, ext: {},
+    delete_batch: null, origin: null, groups: {}, seq: 1, created_at: '2026-11-01T00:00:00Z', updated_at: '2026-11-01T00:00:00Z', deleted_at: null,
+  }] as unknown as TuRepeat[];
+  const store = { ...makeStore([folder], tasks), getRepeats: () => repeats } as TuStore;
+  const html = renderToStaticMarkup(React.createElement(FolderJourneyDetail, {
+    folder, store, tasks, today: TODAY, flows: null, sourceLink: null, authorDeleted: false,
+    openFolder: () => {}, openFullList: () => {}, flowSheetOpen: false, setFlowSheetOpen: () => {},
+  }));
+  const order = ['반복 1', 'data-journey-repeat-box', '매일 물 마시기', '하는 중 1', '책 읽기', '4일째', '다음 할 일 13', '모두 펼치기',
+    'data-journey-group="today"', 'data-journey-group="week"', '이번 주 2개 더 ›', 'data-journey-group="nextWeek"',
+    '다음 주 <em>2</em>', 'data-journey-group="later"', '나중 <em>2</em>', '날짜별로 보기 ›', '할 일 쓰기'].map(t => html.indexOf(t));
+  assert.ok(order.every(i => i >= 0), html);
+  assert.deepEqual([...order].sort((a, b) => a - b), order);
+  // 13 = 11 tasks + the repeat's next round; 하는 중 is its own section, not in 다음 할 일.
+  assert.ok(html.includes('물 마시기') && html.includes('오늘 일 0') && html.includes('이번 주 일 2'));
+  assert.ok(!html.includes('이번 주 일 3'), '이번 주 shows 3, then N개 더');
+  assert.ok(!html.includes('다음 주 일') && !html.includes('이달 끝 일') && !html.includes('날짜 없는 일'), 'later groups start folded');
+  assert.equal((html.match(/data-journey-next-item="ong"/g) ?? []).length, 1);
 });
 
 test('연 화면과 Flow 고치기 화면: 시안 문구와 순서 일치 (공개 버튼 없음)', () => {
@@ -190,22 +238,23 @@ test('연 화면과 Flow 고치기 화면: 시안 문구와 순서 일치 (공�
     flowSheetOpen: false,
     setFlowSheetOpen: () => {},
   }));
+  // 폴더를 연 화면 v1: 이름 · 뱃지 · 최근 7일 → 정리 줄 → 다음 할 일 → 쓰는 줄 → 지금까지 한 것; Flow 줄은 ⋯ 메뉴로 (답 10).
   const openOrder = [
     '기한 지남 · 11/22',
-    '11/20 저장',
-    '그 뒤 기록 1개',
-    'Flow 고치기',
-    '이 Flow로 새 폴더 만들기',
+    '최근 7일 1개',
     '기한이 3일 지났어요. 남은 일 1개',
     '기한 미루기',
     '여기서 끝내기',
-    '다음 할 일',
-    '+ 할 일',
-    '남은 일 1개 ›',
+    '다음 할 일 1',
+    '회의록 정리',
+    '할 일 쓰기',
     '지금까지 한 것',
   ].map(label => openHtml.indexOf(label));
   assert.ok(openOrder.every(i => i >= 0), openHtml);
   assert.deepEqual([...openOrder].sort((a, b) => a - b), openOrder);
+  assert.ok(!openHtml.includes('Flow 고치기') && !openHtml.includes('이 폴더를 Flow로 만들기'), 'Flow rows live in the ⋯ menu');
+  assert.ok(openHtml.includes('data-journey-fab=""'), 'phone: + is the round button');
+  assert.ok(openHtml.includes('data-tu-line="t1"'), 'rows can be chosen with the shared 고르기 bar');
 
   const editHtml = renderToStaticMarkup(React.createElement(FolderJourneyFlowSheet, {
     folder,

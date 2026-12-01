@@ -25,17 +25,21 @@ import type { OwnedFlow } from '../../../../lib/flow/task-unit/flow/api';
 import type { FlowDraft } from '../../../../lib/flow/task-unit/flow/types';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuFolder, TuTask } from '../../../../lib/flow/task-unit/model/types';
-import type { FlowAccess } from '../flows/FlowContext';
+import { publicFlowPath, type FlowAccess } from '../flows/FlowContext';
+import { pickDraft } from '../flows/FlowManager';
 import { FolderJourneyFlowSheet, FolderJourneyReuseSheet } from '../folders/FolderJourneyParts';
+import { FlowPreviewScreen, PublishConfirm } from './FlowPublishScreens';
 import { useCompositionGuard } from './ime';
-import { PlanScreen, type SaveState, type WorkingPlan } from './PlanScreen';
-import { Sheet } from './Sheets';
+import { PlanScreen, type DoneInfo, type SaveState, type WorkingPlan } from './PlanScreen';
+import { publishBlock, publishModel, renamedAnchorText } from './publish-model';
+import { MenuSheet, Sheet } from './Sheets';
 import { TextScreen } from './TextScreen';
 import s from './authoring.module.css';
 
 export type FlowHubTab = 'examples' | 'mine';
 
-type Screen = { kind: 'start' } | { kind: 'example'; id: string } | { kind: 'edit' } | { kind: 'text'; paste: boolean };
+type Screen = { kind: 'start' } | { kind: 'example'; id: string } | { kind: 'edit' } | { kind: 'text'; paste: boolean }
+  | { kind: 'preview'; flowId: string } | { kind: 'publish'; flowId: string };
 type Toast = { message: string; undo?: () => void; action?: { label: string; run: () => void } };
 
 const PLAN_KIND_LABEL: Record<string, string> = {
@@ -47,6 +51,20 @@ const PLAN_KIND_LABEL: Record<string, string> = {
 
 function safeStorage(): Storage | null {
   try { return window.localStorage; } catch { return null; }
+}
+
+/** "1/18 일요일" for the line under 할 일 N개 넣었어요. */
+export function startDayLabel(day: string): string {
+  const d = new Date(day + 'T12:00:00Z');
+  return Number(day.slice(5, 7)) + '/' + Number(day.slice(8)) + ' ' + '일월화수목금토'[d.getUTCDay()] + '요일';
+}
+
+/** The first day anything put in a folder lands on (its tasks' days and its repeats' first days); null when none has one. */
+export function folderStartDay(folderId: string, tasks: readonly TuTask[], repeats: readonly { folder_id: string | null; start_date: string | null; deleted_at: string | null }[]): string | null {
+  let first: string | null = null;
+  for (const t of tasks) if (t.folder_id === folderId && !t.deleted_at && !t.parent_id && t.do_date && (!first || t.do_date < first)) first = t.do_date;
+  for (const r of repeats) if (r.folder_id === folderId && !r.deleted_at && r.start_date && (!first || r.start_date < first)) first = r.start_date;
+  return first;
 }
 
 async function copyText(text: string): Promise<boolean> {
@@ -137,6 +155,7 @@ export default function PlanAuthoring({
     folderDeleted?: boolean;
   } | null>(null);
   const [reusingDraft, setReusingDraft] = useState<FlowDraft | null>(null);
+  const [publishBusy, setPublishBusy] = useState(false);
   const screen = stack[stack.length - 1];
 
   const storeFolders = useSyncExternalStore(store.subscribe, store.getFolders, store.getFolders);
@@ -324,9 +343,20 @@ export default function PlanAuthoring({
     }
   };
 
-  const doneFor = (key: string) => {
+  const doneFor = (key: string): DoneInfo | null => {
     const d = done.find((x) => x.key === key);
-    return d ? { count: d.count, undo: () => { void undoPut(d); } } : null;
+    if (!d) return null;
+    // 할 일 넣은 뒤 (Flow 흐름 v1 2번): the folder and its first day, [폴더 보기] (main) and [공개 초안으로]; 되돌리기 on the same line.
+    const folder = liveFolders.find((f) => f.id === d.folderId && !f.deleted_at) ?? storeFolders.find((f) => f.id === d.folderId && !f.deleted_at);
+    const start = folderStartDay(d.folderId, storeTasks, repeats);
+    return {
+      count: d.count,
+      undo: () => { void undoPut(d); },
+      folderTitle: folder?.title ?? null,
+      start: start ? startDayLabel(start) : null,
+      openFolder: () => openCreatedFolder(d.folderId),
+      toDraft: flows && !store.readOnly ? () => setEditingServerFlow({ folder: folder ?? { id: d.folderId, title: '' } }) : null,
+    };
   };
 
   const summarizePlan = useCallback((d: PlanDraft) => {
@@ -407,7 +437,58 @@ export default function PlanAuthoring({
 
   const undoneImportsCount = flows?.imports.filter((i) => i.undone).length ?? 0;
 
+  // --- 내 Flow 카드, 미리보기, 공개 전 확인 (Flow 흐름 v1 1·3번) ------------------------------------------------------
+  const serverItem = (flowId: string) => myFlows.find((m): m is Extract<MyFlowItem, { kind: 'server' }> => m.kind === 'server' && m.id === flowId) ?? null;
+  const blockedFor = (item: MyFlowItem) => publishBlock({ hasDraft: item.hasDraft, publishing: flows?.publishing !== false, readOnly: store.readOnly, canUseFlows: !!flows });
+  const copyLink = async (flowId: string) => {
+    if (!flows) return;
+    const url = (typeof window !== 'undefined' ? window.location.origin : '') + publicFlowPath(flows.base, flowId);
+    const ok = await copyText(url);
+    setToast({ message: ok ? '링크를 복사했어요.' : '링크를 복사하지 못했어요. 미리보기에서 다시 해 주세요.' });
+  };
+  const openMyFlow = (item: MyFlowItem) => {
+    if (item.kind === 'plan') { openDraft(item.id); return; }
+    push({ kind: 'preview', flowId: item.id });
+  };
+  const publishMyFlow = (item: MyFlowItem) => {
+    if (item.kind === 'plan') {
+      // A plan on this device has no folder yet: it goes public from the folder its tasks were put in.
+      openDraft(item.id);
+      setToast({ message: '할 일을 넣은 뒤 ‘공개 초안으로’를 누르면 공개할 수 있어요.' });
+      return;
+    }
+    const blocked = blockedFor(item);
+    if (blocked) { setToast({ message: blocked }); return; }
+    push({ kind: 'publish', flowId: item.id });
+  };
+  const confirmPublish = async (flowId: string) => {
+    if (!flows?.publish || publishBusy) return;
+    setPublishBusy(true);
+    try {
+      const result = await flows.publish(flowId);
+      if (!result.ok) { setToast({ message: result.message }); return; }
+      afterPop.current = { message: '공개했어요. 링크가 있는 누구나 볼 수 있어요.', action: { label: '링크 복사', run: () => { void copyLink(flowId); } } };
+      back();
+    } finally {
+      setPublishBusy(false);
+    }
+  };
+  const renameAnchor = async (flowId: string, name: string): Promise<string | null> => {
+    const item = serverItem(flowId);
+    const draft = item?.owned.draft;
+    if (!item || !draft || !flows?.saveDraft || store.readOnly) return '지금은 고칠 수 없어요.';
+    const text = typeof draft.planText === 'string' ? renamedAnchorText(draft.planText, name) : null;
+    if (!text) return '이 이름으로는 바꿀 수 없어요. ‘시작’이 들어가지 않은 다른 이름을 써 주세요.';
+    let failed = '';
+    const saved = await flows.saveDraft(item.folderId, { ...pickDraft(draft), planText: text }, item.owned, (reason) => { failed = reason; });
+    if (saved) return null;
+    return /stale|conflict|base|epoch/.test(failed) ? '다른 기기에서 고친 초안이 있어요. 다시 열어 확인해 주세요.' : '저장하지 못했어요. 잠시 뒤 다시 해 주세요.';
+  };
+  const editDisabledFor = (item: MyFlowItem) => item.kind === 'server' && (store.readOnly || !flows);
+
+  const renderScreen = (current: Screen): ReactNode => {
   let content: ReactNode;
+  const screen = current;
   if (screen.kind === 'start') {
     content = <FlowHubStart
       tab={hubTab}
@@ -426,7 +507,19 @@ export default function PlanAuthoring({
       onExample={openExample}
       onEditMyFlow={editMyFlow}
       onReuseMyFlow={reuseMyFlow}
+      publishing={flows?.publishing !== false}
+      onOpenMyFlow={openMyFlow}
+      onPublish={publishMyFlow}
+      onCopyLink={(item) => { void copyLink(item.id); }}
     />;
+  } else if (screen.kind === 'preview' || screen.kind === 'publish') {
+    const item = serverItem(screen.flowId);
+    content = item ? <FlowPreviewScreen key={'pv-' + item.id} model={publishModel(item.draftData, today)} onBack={back} actions={{
+      published: item.published, publishBlocked: blockedFor(item), editDisabled: editDisabledFor(item),
+      onPublish: () => publishMyFlow(item), onCopyLink: () => { void copyLink(item.id); }, onEdit: () => editMyFlow(item),
+    }} /> : <>
+      <header className={s.top + ' ' + s.hubTop}><button type="button" className={s.hubBack} onClick={back}>‹ Flow</button></header>
+      <main className={s.main}><p className={s.empty}>이 Flow를 찾지 못했어요. 목록으로 돌아가 다시 열어 주세요.</p></main></>;
   } else if (screen.kind === 'example') {
     const item = catalog?.find((x) => x.id === screen.id);
     const work = examples[screen.id];
@@ -448,6 +541,19 @@ export default function PlanAuthoring({
   } else {
     content = null;
   }
+  return content;
+  };
+
+  // 공개 전 확인 lies over the screen it was opened from (on a wide screen that one shows around the box).
+  let content: ReactNode;
+  if (screen.kind === 'publish') {
+    const item = serverItem(screen.flowId);
+    const under = stack.length > 1 ? stack[stack.length - 2] : { kind: 'start' as const };
+    content = <>{renderScreen(under.kind === 'publish' ? { kind: 'start' } : under)}
+      {item && <PublishConfirm key={'pub-' + item.id} model={publishModel(item.draftData, today)} busy={publishBusy} blocked={blockedFor(item)}
+        onBack={back} onConfirm={() => { void confirmPublish(item.id); }} onEditWords={editDisabledFor(item) ? null : () => editMyFlow(item)}
+        onRenameAnchor={(name) => renameAnchor(item.id, name)} />}</>;
+  } else content = renderScreen(screen);
 
   return createPortal(<div ref={rootRef} className={s.root} role="dialog" aria-modal="true" aria-label="Flow" data-plan-authoring="" data-flow-hub="">
     {content}
@@ -535,6 +641,16 @@ export type FlowHubStartProps = {
   onEditMyFlow: (item: MyFlowItem) => void;
   onReuseMyFlow: (item: MyFlowItem) => void;
   initialFilter?: string | null;
+  /** false: public pages are closed for this account ([공개하기] says so). */
+  publishing?: boolean;
+  /** The card's ›: a preview of a server Flow, the plan itself for one on this device (default: onEditMyFlow). */
+  onOpenMyFlow?: (item: MyFlowItem) => void;
+  onPublish?: (item: MyFlowItem) => void;
+  onCopyLink?: (item: MyFlowItem) => void;
+  /** Tests: the '+ 만들기' sheet starts open. */
+  initialMakeOpen?: boolean;
+  /** Tests: the ⋯ menu of this card key starts open. */
+  initialMenuFor?: string | null;
 };
 
 /**
@@ -560,7 +676,19 @@ export function FlowHubStart({
   onEditMyFlow,
   onReuseMyFlow,
   initialFilter = null,
+  onOpenMyFlow,
+  onPublish,
+  onCopyLink,
+  initialMakeOpen = false,
+  initialMenuFor = null,
 }: FlowHubStartProps) {
+  const [making, setMaking] = useState(initialMakeOpen);
+  const [menuFor, setMenuFor] = useState<string | null>(initialMenuFor);
+  // ⋯ on a card: 새 폴더로 쓰기, and 고친 내용 공개하기 when a published Flow has newer edits.
+  const menuItems = (item: MyFlowItem) => [
+    ...(readOnly || !canUseFlows || item.stepCount === 0 ? [] : [{ label: '새 폴더로 쓰기', run: () => onReuseMyFlow(item) }]),
+    ...(item.published && item.hasDraft && onPublish ? [{ label: '고친 내용 공개하기', run: () => onPublish(item) }] : []),
+  ];
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<string | null>(initialFilter);
   const [limit, setLimit] = useState(24);
@@ -604,7 +732,7 @@ export function FlowHubStart({
     <header className={s.top + ' ' + s.hubTop}>
       <button type="button" className={s.hubBack} onClick={onClose} data-flow-hub-close="">‹ 폴더</button>
       <h1 className={s.hubTitle}>Flow</h1>
-      <button type="button" className={s.hubAdd} onClick={onNewBlank} data-flow-hub-add="">+ 만들기</button>
+      <button type="button" className={s.hubAdd} onClick={() => setMaking(true)} aria-haspopup="dialog" aria-expanded={making} data-flow-hub-add="">+ 만들기</button>
     </header>
     <div className={s.hubSeg} role="tablist" aria-label="Flow 보기" data-flow-hub-tabs="">
       <button
@@ -725,44 +853,21 @@ export function FlowHubStart({
     ) : (
       <main className={s.main + ' ' + s.hubMain} data-flow-panel="mine">
         <div className={s.wrap + ' ' + s.hubWrap}>
-          <div className={s.hubSec}><span>새로 만들기</span></div>
-          <div className={s.make2}>
-            <button
-              type="button"
-              className={s.makebtn + ' ' + s.makebtnPri}
-              data-plan-new=""
-              data-flow-make-blank=""
-              onClick={onNewBlank}
-            >
-              <b>+ 빈 계획에서 만들기</b>
-              <small>처음부터 직접 쓰거나 글로 적기</small>
-            </button>
-            <button
-              type="button"
-              className={s.makebtn}
-              disabled={readOnly || !canUseFlows}
-              data-flow-make-folder=""
-              onClick={onMakeFromFolder}
-            >
-              <b>내 폴더에서 만들기</b>
-              <small>이미 쌓은 할 일을 Flow로 뽑기</small>
-            </button>
-          </div>
-
           <div className={s.hubSec}>
-            <span>내가 만든 Flow</span>
+            <span>내가 만든 Flow {myFlows.length}</span>
             <small>최근 고친 순</small>
           </div>
 
           {myFlows.length === 0 ? (
             <p className={s.empty} data-flow-my-empty="">
-              아직 만든 Flow가 없어요. 위에서 새 Flow를 만들어 보세요.
+              아직 만든 Flow가 없어요. 위의 ‘+ 만들기’로 시작해 보세요.
             </p>
           ) : (
             <div className={s.myList} data-flow-my-list="">
               {myFlows.map((item) => {
                 const editDisabled = item.kind === 'server' && (readOnly || !canUseFlows);
-                const reuseDisabled = readOnly || !canUseFlows || item.stepCount === 0;
+                const writeDisabled = readOnly || !canUseFlows;
+                const status = item.published ? 'published' : 'private';
                 return (
                   <article
                     key={item.key}
@@ -774,34 +879,40 @@ export function FlowHubStart({
                     <button
                       type="button"
                       className={s.myHead}
-                      disabled={editDisabled}
-                      onClick={() => onEditMyFlow(item)}
+                      disabled={editDisabled && !onOpenMyFlow}
+                      aria-label={item.title + ' 미리보기'}
+                      data-flow-my-open={item.key}
+                      onClick={() => (onOpenMyFlow ?? onEditMyFlow)(item)}
                     >
                       <div className={s.myRow1}>
                         <b>{item.title}</b>
+                        <span className={s.myBadge} data-flow-status={status}>{item.published ? '공개 중' : '비공개'}</span>
                         <span className={s.chev} aria-hidden="true">›</span>
                       </div>
                       <div className={s.myMeta}>{item.metaLine}</div>
                     </button>
                     <div className={s.myActs}>
+                      {item.published ? (
+                        <button type="button" className={s.myAct} disabled={!onCopyLink} data-flow-my-link={item.key} onClick={() => onCopyLink?.(item)}>
+                          링크 복사
+                        </button>
+                      ) : (
+                        <button type="button" className={s.myAct} disabled={!onPublish || (item.kind === 'server' && writeDisabled)}
+                          data-flow-my-publish={item.key} onClick={() => onPublish?.(item)}>
+                          공개하기
+                        </button>
+                      )}
                       <button
                         type="button"
-                        className={s.myActPri}
+                        className={s.myAct}
                         disabled={editDisabled}
                         data-flow-my-edit={item.key}
                         onClick={() => onEditMyFlow(item)}
                       >
                         고치기
                       </button>
-                      <button
-                        type="button"
-                        className={s.myAct}
-                        disabled={reuseDisabled}
-                        data-flow-my-reuse={item.key}
-                        onClick={() => onReuseMyFlow(item)}
-                      >
-                        새 폴더로 쓰기
-                      </button>
+                      <button type="button" className={s.myMore} aria-label={item.title + ' 더 보기'} aria-haspopup="dialog"
+                        aria-expanded={menuFor === item.key} disabled={menuItems(item).length === 0} data-flow-my-more={item.key} onClick={() => setMenuFor(item.key)}>⋯</button>
                     </div>
                   </article>
                 );
@@ -817,6 +928,19 @@ export function FlowHubStart({
         </div>
       </main>
     )}
+    {making && <Sheet title="Flow 만들기" onClose={() => setMaking(false)}>
+      <div className={s.makeRows} data-flow-make-sheet="">
+        <button type="button" className={s.makeRow} data-plan-new="" data-flow-make-blank="" onClick={() => { setMaking(false); onNewBlank(); }}>
+          <b>빈 계획에서 만들기</b><small>처음부터 쓰거나 글을 붙여 넣어요</small></button>
+        <button type="button" className={s.makeRow} disabled={readOnly || !canUseFlows} data-flow-make-folder=""
+          onClick={() => { setMaking(false); onMakeFromFolder(); }}>
+          <b>내 폴더에서 만들기</b><small>이미 해 본 할 일을 단계로 묶어요</small></button>
+      </div>
+    </Sheet>}
+    {(() => {
+      const item = menuFor ? myFlows.find((m) => m.key === menuFor) : null;
+      return item ? <MenuSheet title={item.title} onClose={() => setMenuFor(null)} items={menuItems(item)} /> : null;
+    })()}
   </>;
 }
 

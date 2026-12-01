@@ -22,7 +22,7 @@ export { FolderJourneyList } from '../folders/FolderJourneyList';
 export { FolderJourneyDetail } from '../folders/FolderJourneyDetail';
 export { FoldersView } from '../folders/FoldersView';
 export { SearchSheet, CompletedSheet, TrashSheet, AccountSheet } from '../daily/DailyScreens';
-export { OverduePanel } from '../daily/OverduePanel';
+export { OverduePanel, OverdueSide } from '../daily/OverduePanel';
 export { ExportSheet } from '../export/ExportSheet';
 export { NotificationSettings } from '../settings/NotificationSettings';
 export { AccountDeletionEntry } from '../account/AccountRemovalResult';

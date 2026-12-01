@@ -38,14 +38,34 @@ function button(node: React.ReactNode, label: string): React.ReactElement<{ onCl
   return button(el.props?.children, label);
 }
 
-test('folder menu (v2.3): Flow로 만들기 · 폴더 수정 · 내보내기 · 날짜 골라 쓰기, then 지우기 in its own red group', () => {
-  const html = renderToStaticMarkup(React.createElement(FolderMenuSheet, setup().props));
-  const order = ['Flow로 만들기', '폴더 수정', '내보내기', '날짜 골라 쓰기', '지우기'].map(t => html.indexOf('>' + t + '<'));
+test('folder menu (폴더를 연 화면 v1): 고르기 · 정리하기 · 폴더 수정 · Flow로 만들기 · 날짜 골라 쓰기 · 내보내기, then 지우기 in its own red group', () => {
+  const html = renderToStaticMarkup(React.createElement(FolderMenuSheet, setup({ select: () => {}, organize: () => {} }).props));
+  const order = ['고르기', '정리하기', '폴더 수정', 'Flow로 만들기', '날짜 골라 쓰기', '내보내기', '지우기'].map(t => html.indexOf('>' + t + '<'));
   assert.ok(order.every(i => i > 0), html);
   assert.deepEqual([...order].sort((a, b) => a - b), order);
   assert.ok(html.includes('지금까지 한 일로 다시 쓸 수 있는 계획을 만들어요. 공개하지 않고 나만 써도 돼요.'));
   assert.ok(!html.includes('가져온 Flow 옵션'), 'only for an imported Flow');
   assert.ok(html.includes('폴더 메뉴 · 이사 준비'));
+  assert.ok(html.includes('여러 할 일을 골라 날짜·폴더·다른 할 일 아래로 옮겨요'));
+  assert.ok(!html.includes('Flow 예시에서 가져오기'), 'only for an empty folder');
+  assert.ok(!html.includes('이 Flow로 새 폴더 만들기'), 'only once the folder has its own Flow');
+  // Without the callbacks (not a preview account) the two rows stay out.
+  const plain = renderToStaticMarkup(React.createElement(FolderMenuSheet, setup().props));
+  assert.ok(!plain.includes('>고르기<') && !plain.includes('>정리하기<'));
+});
+
+test('folder menu: 빈 폴더는 Flow 예시에서 가져오기, Flow가 있으면 이 Flow로 새 폴더 만들기 (답 10)', () => {
+  const calls: string[] = [];
+  const empty = setup({ examples: () => calls.push('examples') });
+  assert.ok(renderToStaticMarkup(React.createElement(FolderMenuSheet, empty.props)).includes('Flow 예시에서 가져오기'));
+  button(FolderMenuSheet(empty.props), 'Flow 예시에서 가져오기')!.props.onClick();
+  assert.deepEqual(empty.calls.slice(-1), ['close']);
+  assert.deepEqual(calls, ['examples']);
+  const owned = setup({ hasFlow: true, reuse: () => calls.push('reuse') });
+  const html = renderToStaticMarkup(React.createElement(FolderMenuSheet, owned.props));
+  assert.ok(html.includes('Flow 고치기') && html.includes('이 Flow로 새 폴더 만들기'));
+  button(FolderMenuSheet(owned.props), '이 Flow로 새 폴더 만들기')!.props.onClick();
+  assert.deepEqual(calls, ['examples', 'reuse']);
 });
 
 test('Flow로 만들기 / Flow 고치기 opens the draft flow for this folder (startDraft), after closing the sheet', () => {

@@ -21,7 +21,9 @@ import {
 } from '../../../../lib/flow/task-unit/flow/public-plan';
 import { PUBLIC_RESUME_KEY, keepResume, parseResume } from '../../../../lib/flow/task-unit/flow/public-put';
 import { PlanPreview, SHAPES, isOutsideShape, runOutsideAction, shapeDef, type ShapeId } from '../authoring/preview/PlanPreview';
+import { planAnchorName } from '../../../../lib/flow/task-unit/flow/anchor-fixed';
 import { useFlowAccess } from './Access';
+import { anchorQuestion } from './anchor-name';
 import { PublicCover } from './PublicCover';
 import s from './public-plan.module.css';
 
@@ -231,7 +233,8 @@ export function PublicPlanPage({ text, info, config, today: serverToday, initial
         <span className={s.node} aria-hidden={r.num === null ? undefined : 'true'}>{r.num ?? '+'}</span>
         <span className={s.tlTxt}>
           {(r.when || r.rel || tag) && <span className={s.when}>{r.when && <b>{r.when}</b>}{r.rel && <span>{r.rel}</span>}{tag}</span>}
-          <span className={s.name}>{r.name}</span></span>
+          <span className={s.name}>{r.name}</span>
+          {!inOptional && r.state === 'past' && <span className={s.pastNote} data-public-past-note="">이미 지난 날이라 가져오면 오늘로 와요</span>}</span>
         <span className={s.chev} aria-hidden="true" /></button>
       {open && body && <div className={s.open}>{phaseBody(body)}</div>}
     </li>;
@@ -251,6 +254,16 @@ export function PublicPlanPage({ text, info, config, today: serverToday, initial
       <ol className={s.tl} aria-label="선택 단계">{timeline.optional.map((r) => timelineRow(r, true))}</ol></div>}
   </>;
 
+  // Flow 흐름 v1 (12/1, 4번): '내 날짜 넣어 보기' right under the title, asked by the anchor's own name (아기 생일, 입학식 날);
+  // a date put in here changes the steps' days at once and is what 내 폴더로 가져오기 starts from (사용자 답 2).
+  const anchorName = view.kind === 'repeat' ? planAnchorName(text) ?? '시작하는 날' : view.kind === 'date' ? planAnchorName(text) ?? view.anchorLabel : '';
+  const tryBox = anchorName ? <section className={s.tryBox} aria-label="내 날짜 넣어 보기" data-public-try="">
+    <p className={s.tryLab}>내 날짜 넣어 보기</p>
+    <div className={s.tryRow}><label htmlFor="public-try-date">{anchorQuestion(anchorName)}</label>
+      <input className={s.dateIn} id="public-try-date" type="date" value={dated ? view.anchorDate ?? '' : ''} onChange={(e) => setDate(e.target.value)} /></div>
+    <p className={s.tryHint}>{dated ? '날짜를 바꾸면 아래 단계 날짜가 바로 바뀌어요.' : '날짜를 넣으면 단계마다 내 날짜가 보여요.'}</p>
+  </section> : null;
+
   // --- screens ------------------------------------------------------------------------------------------------------
   const intro = <>
     <header className={s.top}><span className={s.wordmark}>FlowMe</span><span className={s.spacer} />
@@ -269,9 +282,12 @@ export function PublicPlanPage({ text, info, config, today: serverToday, initial
         <span>{info.trust}</span>
         {info.check && <><span aria-hidden="true">·</span>
           <button type="button" className={s.checkBtn} aria-haspopup="dialog" onClick={() => setSheet('source')} data-public-check="">{info.check}</button></>}</p>
+      {tryBox}
       {timelineList}
     </div></main>
-    <div className={s.bottom}><button type="button" className={s.primary} onClick={toDate} data-public-next="">{introButton(view, timeline.dated)}</button></div>
+    <div className={s.bottom}>
+      <button type="button" className={s.primary} disabled={!n} onClick={openPut} data-public-take="">내 폴더로 가져오기</button>
+      <button type="button" className={s.smallLink} onClick={toDate} data-public-next=""><u>{introButton(view, timeline.dated)}</u></button></div>
   </>;
 
   const outside = isOutsideShape(shape) && n > 0 ? shapeDef(shape) : null;

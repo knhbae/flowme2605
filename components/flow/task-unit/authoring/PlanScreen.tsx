@@ -57,7 +57,22 @@ type Props = {
   /** A put is in progress (the button waits). */
   inserting?: boolean;
   /** This plan went in: the bottom bar says so and offers 되돌리기 instead of the button. */
-  done?: { count: number; undo: () => void } | null;
+  done?: DoneInfo | null;
+};
+
+/**
+ * 할 일 넣은 뒤 (Flow 흐름 v1 2번, 사용자 답 3): '할 일 N개 넣었어요' with 되돌리기 as a text button on the same line, the folder
+ * and its first day, then [폴더 보기] (main) and [공개 초안으로]. 계획 글 복사 stays in ⋯.
+ */
+export type DoneInfo = {
+  count: number;
+  undo: () => void;
+  folderTitle?: string | null;
+  /** "1/18 일요일" */
+  start?: string | null;
+  openFolder?: (() => void) | null;
+  /** Opens the folder's Flow draft (공개용 초안); null when it cannot be made now. */
+  toDraft?: (() => void) | null;
 };
 
 type SheetState =
@@ -565,9 +580,16 @@ export function PlanScreen(p: Props) {
       </div>
     </main>
     <div className={s.bottom}><div className={s.bottomIn}>
-      {p.done ? <div className={s.donePill} role="status" data-plan-done={p.done.count}>
-        <span>할 일 {p.done.count}개 넣었어요 · <button type="button" className={s.doneUndo} onClick={p.done.undo}>되돌리기</button></span>
-        <button type="button" className={s.doneCopy} onClick={p.onCopy}>계획 글 복사</button>
+      {p.done ? <div className={s.doneBox} data-plan-done={p.done.count}>
+        <div className={s.doneLine} role="status"><span className={s.doneCheck} aria-hidden="true">✓</span>
+          <b>할 일 {p.done.count}개 넣었어요</b>
+          <button type="button" className={s.doneUndo} onClick={p.done.undo} data-plan-done-undo="">되돌리기</button></div>
+        {(p.done.folderTitle || p.done.start) && <p className={s.doneSub} data-plan-done-where="">
+          {[p.done.folderTitle ? '폴더 ‘' + p.done.folderTitle + '’' : null, p.done.start ? p.done.start + '부터 시작해요' : null].filter(Boolean).join(' · ')}</p>}
+        <div className={s.two}>
+          <button type="button" className={s.primary} disabled={!p.done.openFolder} onClick={() => p.done?.openFolder?.()} data-plan-done-folder="">폴더 보기</button>
+          <button type="button" className={s.secBtn} disabled={!p.done.toDraft} onClick={() => p.done?.toDraft?.()} data-plan-done-draft="">공개 초안으로</button>
+        </div>
       </div> : <>
       <button type="button" className={s.primary} disabled={!n || p.inserting} onClick={insert} data-plan-insert={n}>
         {p.inserting ? '넣는 중…' : n > 0 ? '할 일 ' + n + '개 넣기' : '할 일 넣기'}</button>
