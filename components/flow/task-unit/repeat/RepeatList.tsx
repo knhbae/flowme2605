@@ -10,6 +10,7 @@ import { intervalSchedule,nextOccurrence, repeatUnit, ruleLabel } from '../../..
 import {useFlows} from '../flows/FlowContext';
 import {originalWhen} from '../flows/run-model';
 import { describeOccurrence, projectRepeats, repeatHistory } from '../../../../lib/flow/task-unit/repeat/projection';
+import { roundMemos } from '../../../../lib/flow/task-unit/repeat/memo';
 import { RuleEditor, RepeatDialog } from './RuleEditor';
 import styles from './Repeat.module.css';
 import { openOverdue, openRepeatDetail, usePreview, v4Part } from '../today/preview-context';
@@ -38,6 +39,7 @@ function LegacyRepeatOccurrenceRow({store,repeat,day,occurrence,today=localToday
   const lock=useRef(false);
   const titleBase=useRef(0);
   const view=projected??describeOccurrence(intervalSchedule(repeat,store.getOccurrences()),day,occurrence,today);
+  const memos=roundMemos(repeat,occurrence);
   const recordUnit=view.unit==='week'||view.unit==='month'?view.unit:'day';
   const goalRow=preview && !!repeat.goal && (view.status==='open'||view.status==='done');
   const close=()=>{if(!lock.current){setEdit(null);setScope(null);setError('');}};
@@ -108,7 +110,9 @@ function LegacyRepeatOccurrenceRow({store,repeat,day,occurrence,today=localToday
       <input type="checkbox" checked={view.doneIds.includes(item.id)} disabled={disabled} onChange={e=>{
         const done=e.currentTarget.checked;void run(()=>setOccurrence(store,repeat,day,{item:{id:item.id,done}}));
       }}/>{item.title}</label></li>)}</ul>}
-    {(occurrence?occurrence.memo:repeat.memo) && <p className={styles.memo}>{occurrence?occurrence.memo:repeat.memo}</p>}
+    {/* 답 8 (12/1): the series memo for every round, then this round's own memo under it. */}
+    {memos.all && <p className={styles.memo}>{memos.all}</p>}
+    {memos.once && <p className={styles.memo} data-tu-repeat-memo-once="">이번만 · {memos.once}</p>}
     {edit==='menu' && <RepeatDialog title="반복 할 일" close={close}><div className={styles.menu}>
       {/* Past view: 자세히 first, then the note that sends date changes to 밀린 일 (the same order as other past rows). */}
       {options.map(([key,name],i)=><Fragment key={key}><button type="button" disabled={disabled} onClick={()=>open(key)}>{name}</button>

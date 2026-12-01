@@ -633,3 +633,7 @@
 .dangerRow button {
   flex: 1;
 }
+/* 답 8 (12/1): the series memo (모든 회차) above the round's own memo (이번만), each with a small tag. */
+.memoAll { margin: 0; padding: 4px 8px 4px 44px; font-size: 13px; line-height: 20px; color: var(--v4-ink2); overflow-wrap: anywhere; white-space: pre-wrap; }
+.memoTag { display: inline-block; margin-inline-end: 8px; font-size: 12px; font-weight: 600; color: var(--v4-ink3); }
+.memoWrap .memoTagOnce { display: block; padding-inline-start: 8px; margin: 4px 0 0; }

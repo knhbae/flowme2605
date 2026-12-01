@@ -184,7 +184,7 @@ test('RepeatRowV4 회차 메뉴 순서·조건부 앞으로 모두에 적용 및
     '옮기기',
     '이번만 · 일반 할 일로 떼어 냄',
     '앞으로 모두에 적용',
-    '이번만 바꾼 것: 제목 · 메모',
+    '이번만 바꾼 것: 제목', // 답 8: the round memo is its own '이번만' note, not a this-only change
     '반복 자세히',
     '진행률',
     '반복 그만두기',
@@ -203,8 +203,9 @@ test('RepeatRowV4 회차 메뉴 순서·조건부 앞으로 모두에 적용 및
     initialModal: 'promote',
   }));
   assert.ok(confirmHtml.includes('제목 &quot;물 1.5리터 마시기&quot;를 11/26부터 앞으로 모두에 적용할까요?'));
-  assert.ok(confirmHtml.includes('메모 &quot;오늘은 회의가 많음&quot;도 함께'));
-  assert.ok(confirmHtml.includes('<input type="checkbox"/>'), 'memo checkbox defaults to unchecked');
+  // 답 8 (12/1): the round's memo stays with the round; the confirm has no '메모도 함께' option any more.
+  assert.ok(!confirmHtml.includes('도 함께'));
+  assert.ok(!confirmHtml.includes('<input type="checkbox"/>'));
   assert.ok(confirmHtml.includes('>취소</button>') && confirmHtml.includes('>적용</button>'));
 });
 

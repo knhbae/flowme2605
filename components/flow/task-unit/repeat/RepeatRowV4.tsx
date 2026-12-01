@@ -12,6 +12,7 @@ import { clipTuText, TU_MEMO_LIMIT, TU_TITLE_LIMIT } from '../../../../lib/flow/
 import type { TuOccurrence, TuRepeat } from '../../../../lib/flow/task-unit/model/stage3';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import { detachOps } from '../../../../lib/flow/task-unit/repeat/commands';
+import { roundMemos } from '../../../../lib/flow/task-unit/repeat/memo';
 import { intervalSchedule, ruleLabel } from '../../../../lib/flow/task-unit/repeat/engine';
 import { describeOccurrence, resolveRepeatOccurrence } from '../../../../lib/flow/task-unit/repeat/projection';
 import {
@@ -79,7 +80,9 @@ export function RepeatRowV4({
   const view = projected && projected.repeat.id === liveRepeat.id && projected.occurrence === occurrence
     ? projected
     : describeOccurrence(intervalSchedule(liveRepeat, allOccurrences), day, occurrence, today);
-  const effectiveMemo = occurrence ? occurrence.memo : liveRepeat.memo;
+  // 답 8 (12/1): the series memo is '모든 회차' (shown above, edited in 자세히); this box is the round's own '이번만' memo.
+  const memos = roundMemos(liveRepeat, occurrence);
+  const effectiveMemo = memos.once;
   const recordUnit = view.unit === 'week' || view.unit === 'month' ? view.unit : 'day';
   // Occurrence display and record writes always target the occurrence's owning repeat (`liveRepeat`),
   // never a split successor (`series`), so screen state and occ.put stay aligned on the same row.
@@ -654,8 +657,10 @@ export function RepeatRowV4({
         </ul>
       )}
 
+      {memos.all && <p className={s.memoAll} data-v4-repeat-memo-all=""><span className={s.memoTag}>모든 회차</span>{memos.all}</p>}
       {(effectiveMemo != null || memoOpen) && (
         <div className={s.memoWrap}>
+          {memos.all && <span className={s.memoTag + ' ' + s.memoTagOnce}>이번만</span>}
           <textarea
             ref={memoRef}
             rows={1}

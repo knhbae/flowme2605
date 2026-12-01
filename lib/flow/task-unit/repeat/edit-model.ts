@@ -90,7 +90,9 @@ export function occurrenceThisOnlyDiff(series: TuRepeat, occurrence?: TuOccurren
   }
   const title = occurrence.title_snapshot !== series.title;
   const time = repeatUnit(series.rule) === 'day' && shortTime(occurrence.time) !== shortTime(series.time);
-  const memo = normMemo(occurrence.memo) !== normMemo(series.memo);
+  // 답 8 (12/1): a round's memo is an added '이번만' note, not a change to the series memo, so it never counts as a
+  // this-only difference and never goes forward with '앞으로 모두에 적용'.
+  const memo = false;
   const fields: ('제목' | '시간' | '메모')[] = [];
   if (title) fields.push('제목');
   if (time) fields.push('시간');
