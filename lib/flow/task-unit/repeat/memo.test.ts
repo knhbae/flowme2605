@@ -20,7 +20,7 @@ test('a round moved off as a task keeps both memos, the series one first', () =>
   assert.equal(detachedMemo(series(null), occ('2층 회의실')), '2층 회의실');
   assert.equal(detachedMemo(series('우산'), null), '우산');
   assert.equal(detachedMemo(series(null), null), null);
-  assert.equal(detachedMemo(series('a'.repeat(15_000)), occ('b'.repeat(15_000)))!.length, 20_000, 'clipped to the memo limit');
+  assert.throws(() => detachedMemo(series('a'.repeat(15_000)), occ('b'.repeat(15_000))), RangeError, 'refused, never clipped (Codex a2a38062 FIX 3)');
 });
 
 test("a round's memo is no longer a this-only change and never goes forward with 앞으로 모두에 적용", () => {

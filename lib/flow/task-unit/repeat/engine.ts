@@ -192,3 +192,30 @@ export function ruleLabel(rule:TuRepeatRule){
   if(rule.nth)return '매달 '+(rule.nth.week===-1?'마지막':['첫째','둘째','셋째','넷째','다섯째'][rule.nth.week-1])+' '+names[rule.nth.weekday-1]+'요일';
   return '매달 '+rule.month_day+'일';
 }
+
+/**
+ * When a series was split on `day` after an occurrence record already existed on `day`, projection keeps the earlier
+ * repeat as the owner of `day`'s occurrence row. Follow live successors covering `day` so UI diff, menu, promote and
+ * 반복 자세히 operate on the active series from `day` onward.
+ */
+export function activeSeriesFor(
+  repeat: TuRepeat,
+  allRepeats: readonly TuRepeat[],
+  occurrences: readonly TuOccurrence[],
+  day: string,
+): TuRepeat {
+  let current = repeat;
+  let cursor = repeat;
+  const visited = new Set([cursor.id]);
+  while (cursor.stopped_on && day >= cursor.stopped_on) {
+    const next = allRepeats.find(r => !r.deleted_at && r.prev_repeat_id === cursor.id && !visited.has(r.id));
+    if (!next) break;
+    visited.add(next.id);
+    cursor = next;
+    if (next.stopped_on && day >= next.stopped_on) continue;
+    const schedule = intervalSchedule(next, occurrences);
+    if (next.start_date > day || !occurrencesBetween(schedule, day, day).length) break;
+    current = next;
+  }
+  return current;
+}

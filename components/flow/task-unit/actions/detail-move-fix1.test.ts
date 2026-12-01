@@ -14,7 +14,7 @@ import { TU_MEMO_LIMIT } from '../../../../lib/flow/task-unit/model/limits';
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuFolder, TuTask } from '../../../../lib/flow/task-unit/model/types';
-import { detachedMemo } from '../../../../lib/flow/task-unit/repeat/memo';
+import { DETACH_MEMO_TOO_LONG, detachedMemo } from '../../../../lib/flow/task-unit/repeat/memo';
 import { underCandidates, underCommand, underPreview } from './under-pick';
 import { underBlocked } from './under-words';
 
@@ -90,12 +90,11 @@ test('P1 3: 정리\'s 다른 할 일 아래로 checks 결정 #7 (a task with 하
   assert.match(src, /sheet\?\.type === 'under' && underBlocked\(store\.getTasks\(\), sheet\.ids\)/, 'the confirmation');
 });
 
-test('P1 4: a detached round keeps its 이번만 memo whole; only the copied series memo is shortened past the limit', () => {
+test('P1 4 (a2a38062 FIX 3): a detached round keeps both memos whole; past the limit together it is refused, nothing dropped', () => {
   const all = '가'.repeat(15000), once = '나'.repeat(15000);
-  const memo = detachedMemo({ memo: all }, { memo: once })!;
-  assert.equal([...memo].length, TU_MEMO_LIMIT);
-  assert.ok(memo.endsWith('\n' + once), '이번만 whole, last');
-  assert.ok(memo.startsWith('가'));
+  assert.throws(() => detachedMemo({ memo: all }, { memo: once }), (e: unknown) => e instanceof RangeError && e.message === DETACH_MEMO_TOO_LONG);
+  const fits = detachedMemo({ memo: '가'.repeat(10000) }, { memo: '나'.repeat(9999) })!;
+  assert.equal([...fits].length, TU_MEMO_LIMIT, 'exactly the limit: both whole');
   assert.equal(detachedMemo({ memo: '큰 것' }, { memo: '쿠폰' }), '큰 것\n쿠폰', 'short: both, series first');
   assert.equal(detachedMemo({ memo: '같음' }, { memo: '같음' }), '같음');
   assert.equal(detachedMemo({ memo: null }, { memo: once }), once);

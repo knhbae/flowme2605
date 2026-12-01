@@ -13,7 +13,7 @@ import { resolveRepeatLinks } from '../model/task-links';
 import { isItemMemo, itemMemoText, resolveItemMemos } from '../model/item-memo';
 import { PROGRESS_STAGE } from '../model/progress-stage';
 import { detachedMemo } from './memo';
-import { occurrenceCountThrough, periodOnlyStart, repeatUnit } from './engine';
+import { activeSeriesFor, occurrenceCountThrough, periodOnlyStart, repeatUnit } from './engine';
 
 type OccValue=Extract<TuOp,{kind:'occ.put'}>['value'];
 export function validateRepeatDraft(draft:TuRepeatDraft){
@@ -99,15 +99,19 @@ export function detachOps(store:TuStore,repeat:TuRepeat,day:string,when:TuWhen,o
     t.do_unit===when.do_unit && t.do_date===when.do_date).sort(compareOrder);
   const sort_key=keyBetween(peers.at(-1)?.sort_key??null,null,store.deviceId.slice(-2));
   if(!sort_key)throw new RangeError('그 자리에 줄을 더 넣을 수 없습니다.');
-  const ops:TuOp[]=[{...head(id),kind:'task.put',row:{title:occurrence?.title_snapshot??repeat.title,memo:detachedMemo(repeat,occurrence),
+  // Codex a2a38062 FIX 2: the moved round keeps what 자세히 shows for it. Series-wide values ('모든 회차' memo, sub-task
+  // '모든 회차' memos, links, 더 적기) come from the newest series on that day — after '이번부터' saves it can be newer than
+  // the repeat that owns the round's occurrence row; the round's own values, checklist and records stay with that owner.
+  const latest=activeSeriesFor(repeat,store.getRepeats(),store.getOccurrences(),day);
+  const ops:TuOp[]=[{...head(id),kind:'task.put',row:{title:occurrence?.title_snapshot??repeat.title,memo:detachedMemo(latest,occurrence),
     folder_id:repeat.folder_id,sort_key,...when}}];
   if(repeat.notify_off)ops.push({...head(id),kind:'task.set',group:'notify',base:0,value:{notify_off:true}});
   // 기록 종류 v3 (Codex int-g P1): the moved round keeps the repeat's goal and what was recorded on it (the number, how it
   // ended, a running timer), as that task's record on the round's day (today at the latest: records are kept up to today).
   // Not in the reading app (PROGRESS_STAGE 1, Codex reader HOLD): only the percent as before; the numbers stay on the round.
   const goal=PROGRESS_STAGE>=2?repeat.goal??null:null;
-  const links=writeExtras?resolveRepeatLinks(repeat,occurrence):[];
-  const extras:TuOwnValues=writeExtras?{...resolveRepeatExtras(repeat,occurrence),...(links.length?{links}:{})}:{};
+  const links=writeExtras?resolveRepeatLinks(latest,occurrence):[];
+  const extras:TuOwnValues=writeExtras?{...resolveRepeatExtras(latest,occurrence),...(links.length?{links}:{})}:{};
   const ownValues={...extras,...(goal?{goal}:{})};
   if(Object.keys(ownValues).length)ops.push({...head(id),kind:'task.set',group:'extra',base:0,value:{own_values:ownValues}});
   const occRecValues=writeNotes?noteFields(noteAt(store.getRecordNotes(),'repeat',repeat.id,day),occurrence?.ext):{};
@@ -125,7 +129,9 @@ export function detachOps(store:TuStore,repeat:TuRepeat,day:string,when:TuWhen,o
   }
   const keys=rekey(repeat.checklist.length);
   // 하위 항목 메모 (20261202100000): a moved round's sub-task keeps both memos as its own memo, the series' first.
-  const itemMemos=resolveItemMemos(repeat,occurrence);
+  // An item's '모든 회차' memo is read from the newest series' item with the same id (a split keeps item ids).
+  const latestItems=new Map(latest.checklist.map(item=>[item.id,item]));
+  const itemMemos=resolveItemMemos({checklist:repeat.checklist.map(item=>latestItems.get(item.id)??item)},occurrence);
   for(const [index,item] of repeat.checklist.entries()){
     const child=newTaskId(),memo=itemMemoText(itemMemos[item.id]);
     ops.push({...head(child),kind:'task.put',row:{title:item.title,parent_id:id,sort_key:keys[index],...(memo?{memo}:{}),...inheritedPlacement}});

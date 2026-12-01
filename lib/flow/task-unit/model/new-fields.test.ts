@@ -97,7 +97,7 @@ test('새 키 are read and kept: place edit keeps after, override edits keep ite
   const draft = draftFromLine(store, tid, '운동', { folder_id: null, do_unit: 'day', do_date: TODAY, do_time: null } as never, TODAY, true);
   assert.deepEqual(draft.own_values, { place: '헬스장', links: [DRIVE] });
   // A moved-out round: each sub-task gets both memos as its memo.
-  const detachStore = { getTasks: () => [], deviceId: 'device-0001', getRecordNotes: () => [], getOccurrences: () => [occurrence] } as unknown as TuStore;
+  const detachStore = { getTasks: () => [], deviceId: 'device-0001', getRecordNotes: () => [], getRepeats: () => [], getOccurrences: () => [occurrence] } as unknown as TuStore;
   const ops = detachOps(detachStore, repeat, TODAY, { do_unit: 'day', do_date: TODAY, do_time: null }, occurrence, true, false);
   const children = ops.filter(o => o.kind === 'task.put' && o.row.parent_id) as Extract<TuOp, { kind: 'task.put' }>[];
   assert.deepEqual(children.map(o => [o.row.title, o.row.memo ?? null]), [['스쿼트', '무릎 조심\n오늘은 3세트'], ['런지', '쉬기']]);

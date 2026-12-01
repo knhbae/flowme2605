@@ -11,6 +11,9 @@ import { projectRepeats } from './projection';
 import { occurrencesBetween } from './engine';
 import type { TuRequest } from '../model/wire';
 import { readGoal } from '../model/task-extra';
+import { occurrenceItemMemoOp } from '../actions/item-memo-commands';
+import { DETACH_MEMO_TOO_LONG } from './memo';
+import { resolveRepeatOccurrence } from './projection';
 
 const today='2026-11-18',date2='2026-11-19',date3='2026-11-20';
 const clock=Date.parse(today+'T12:00:00Z'),owner='step3-repeat-synthetic';
@@ -194,5 +197,36 @@ test('Neon audit P1-6 (r7): moving a goal round with a number out and undoing it
     assert.ok(s.getTask(moved.id)?.deleted_at,'the moved task goes');
     const back=occurrenceOf(s,r.id,today)!;
     assert.deepEqual([back.status,back.amount,back.done_kind,back.detached_task_id],['done',3,'partial',null],'the round as it was');
+  });
+});
+// Codex a2a38062 FIX 2: '이번만' saved first, '모든 회차' saved later from that day (a split newer than the round's owner):
+// moving the round off keeps both, read the way 자세히 reads them (newest series' 모든 회차 + the round's 이번만).
+test('a round whose 이번만 came before a later 모든 회차 split keeps both memos when moved off, for the task and its sub-task',async()=>{
+  await fixture(async s=>{
+    const id=newTaskId(),item=newTaskId();
+    await createFromLine(s,id,{...draftFromLine(s,id,'운동',place,today),checklist:[{id:item,title:'스쿼트'}]});await settle(s);
+    const r=s.getRepeats()[0];
+    await setOccurrence(s,r,today,{memo:'먼저 쓴 이번만'});await settle(s);
+    await s.commitOps([occurrenceItemMemoOp(r,today,occurrenceOf(s,r.id,today),item,'먼저 쓴 하위 이번만',true)!]);await settle(s);
+    await splitSeries(s,r,today,{...getDraft(r),start_date:today,memo:'나중에 쓴 모든 회차',checklist:[{id:item,title:'스쿼트',memo:'나중에 쓴 하위 모든 회차'}]});await settle(s);
+    const owned=resolveRepeatOccurrence(s.getRepeats(),s.getOccurrences(),r,today,today);
+    assert.equal(owned.repeat.id,r.id,'the round stays on the older series');
+    assert.ok(s.getRepeats().some(x=>x.id!==r.id && x.memo==='나중에 쓴 모든 회차'),'a newer series holds 모든 회차');
+    await s.commitOps(detachOps(s,owned.repeat,today,{do_unit:'day',do_date:date2,do_time:null},owned.occurrence));await settle(s);
+    const moved=s.getTasks().find(x=>!x.deleted_at && !x.parent_id && x.title==='운동')!;
+    assert.equal(moved.memo,'나중에 쓴 모든 회차\n먼저 쓴 이번만');
+    const child=s.getTasks().find(x=>!x.deleted_at && x.parent_id===moved.id)!;
+    assert.equal(child.memo,'나중에 쓴 하위 모든 회차\n먼저 쓴 하위 이번만');
+  });
+});
+// Codex a2a38062 FIX 3: two memos too long for one task memo together: refused, nothing dropped or changed.
+test('moving off a round whose two memos together pass 20,000 characters is refused and changes nothing',async()=>{
+  await fixture(async s=>{
+    const id=newTaskId();await createFromLine(s,id,{...draftFromLine(s,id,'긴 메모',place,today),memo:'가'.repeat(15000)});await settle(s);
+    const r=s.getRepeats()[0];await setOccurrence(s,r,today,{memo:'나'.repeat(15000)});await settle(s);
+    const before=s.getTasks().length;
+    assert.throws(()=>detachOps(s,r,today,{do_unit:'day',do_date:date2,do_time:null}),(e:unknown)=>e instanceof RangeError && e.message===DETACH_MEMO_TOO_LONG);
+    assert.equal(s.getTasks().length,before);assert.equal(occurrenceOf(s,r.id,today)?.status,'open');
+    assert.equal(occurrenceOf(s,r.id,today)?.memo?.length,15000);assert.equal(s.getRepeats()[0].memo?.length,15000);
   });
 });

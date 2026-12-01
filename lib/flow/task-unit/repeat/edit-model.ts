@@ -9,7 +9,7 @@ import type { TuHeldCommand, TuStore } from '../model/store-port';
 import { REPEAT_EXTRAS_WRITE } from '../model/task-extra';
 import { markPreviewRepeatSplit, unmarkPreviewRepeatSplit } from '../store/memory-store';
 import { getDraft, remainingEnd, validateRepeatDraft } from './commands';
-import { intervalSchedule, occurrencesBetween, repeatUnit } from './engine';
+import { repeatUnit } from './engine';
 
 const WEEKDAY = '월화수목금토일';
 
@@ -53,32 +53,8 @@ export type WatchedPromote = { opId: string; repeatId: string; day: string };
 const shortTime = (t: string | null | undefined): string | null => (t ? t.slice(0, 5) : null);
 const normMemo = (m: string | null | undefined): string | null => (m && m.length > 0 ? m : null);
 
-/**
- * When a series was split on `day` after an occurrence record already existed on `day`, projection keeps the earlier
- * repeat as the owner of `day`'s occurrence row. Follow live successors covering `day` so UI diff, menu, promote and
- * 반복 자세히 operate on the active series from `day` onward.
- */
-export function activeSeriesFor(
-  repeat: TuRepeat,
-  allRepeats: readonly TuRepeat[],
-  occurrences: readonly TuOccurrence[],
-  day: string,
-): TuRepeat {
-  let current = repeat;
-  let cursor = repeat;
-  const visited = new Set([cursor.id]);
-  while (cursor.stopped_on && day >= cursor.stopped_on) {
-    const next = allRepeats.find(r => !r.deleted_at && r.prev_repeat_id === cursor.id && !visited.has(r.id));
-    if (!next) break;
-    visited.add(next.id);
-    cursor = next;
-    if (next.stopped_on && day >= next.stopped_on) continue;
-    const schedule = intervalSchedule(next, occurrences);
-    if (next.start_date > day || !occurrencesBetween(schedule, day, day).length) break;
-    current = next;
-  }
-  return current;
-}
+// activeSeriesFor lives in engine.ts since 12/2 (repeat/commands.ts reads it too; this file imports commands).
+export { activeSeriesFor } from './engine';
 
 export function isPastRule(series: TuRepeat, day: string): boolean {
   return Boolean(series.deleted_at || (series.stopped_on && day >= series.stopped_on));

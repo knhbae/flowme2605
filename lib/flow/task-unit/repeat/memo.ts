@@ -17,21 +17,16 @@ export function roundMemos(series: Pick<TuRepeat, 'memo'>, occurrence?: Pick<TuO
   return { all, once: once === all ? null : once };
 }
 
+export const DETACH_MEMO_TOO_LONG = '모든 회차 메모와 이번만 메모를 합치면 20,000자가 넘어서 이 회차를 따로 옮길 수 없어요. 메모를 조금 줄인 뒤 다시 옮겨 주세요.';
+
 /**
- * A round moved off as its own task keeps both memos, the series one first. When the two together pass the memo limit, the
- * round's own memo is kept whole and only the copied series memo is shortened (Codex detail-move P1 4): the series memo stays
- * on the repeat, while the round's memo has no other place to be read.
+ * A round moved off as its own task keeps both memos whole, the series one first. No text is ever dropped (Codex a2a38062
+ * FIX 3): when the two together pass a task memo's limit (20,000, the DB check on flowme_private.tu_tasks_v1.memo), the move is refused
+ * with DETACH_MEMO_TOO_LONG and nothing changes. Each memo alone always fits.
  */
 export function detachedMemo(series: Pick<TuRepeat, 'memo'>, occurrence?: Pick<TuOccurrence, 'memo'> | null): string | null {
   const all = clean(series.memo), own = clean(occurrence?.memo), once = own === all ? null : own;
-  if (!all || !once) {
-    const one = all ?? once;
-    return one ? clipTuText(one, TU_MEMO_LIMIT) : null;
-  }
-  const joined = all + '\n' + once;
-  if (clipTuText(joined, TU_MEMO_LIMIT) === joined) return joined;
-  const room = TU_MEMO_LIMIT - [...once].length - 1;
-  if (room <= 0) return clipTuText(once, TU_MEMO_LIMIT);
-  const head = clipTuText(all, room).trim();
-  return head ? head + '\n' + once : once;
+  const joined = all && once ? all + '\n' + once : all ?? once;
+  if (joined && clipTuText(joined, TU_MEMO_LIMIT) !== joined) throw new RangeError(DETACH_MEMO_TOO_LONG);
+  return joined;
 }

@@ -111,7 +111,7 @@ test('Codex reader HOLD: the reading app (stage 1) moves a round or makes a task
     amount: 2.5, started_at: null, done_kind: 'partial' } as TuOccurrence;
   const task = { ...snap.tasks[0], own_values: { place: '집', goal } } as TuTask;
   const store = { deviceId: 'device-ab', getTasks: () => [task], getTask: (id: string) => (id === task.id ? task : undefined),
-    getOccurrences: () => [occurrence], getRecordNotes: () => [] } as unknown as TuStore;
+    getRepeats: () => [repeat], getOccurrences: () => [occurrence], getRecordNotes: () => [] } as unknown as TuStore;
   const ops = detachOps(store, repeat, day, { do_unit: 'day', do_date: '2026-11-26', do_time: null }, occurrence);
   const draft = draftFromLine(store, task.id, task.title, { do_unit: 'day', do_date: day, do_time: null, sort_key: 'A', folder_id: task.folder_id, parent_id: null }, day);
   if (PROGRESS_STAGE === 1) {
