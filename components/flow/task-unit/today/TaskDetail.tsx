@@ -489,15 +489,22 @@ export function TaskDetail(props: TaskDetailProps) {
   const firstMemoAutosave = firstMemoAutosaveRef.current;
   useEffect(() => {
     if (!isRepeat) return;
+    // Codex detail-move P1 5: once '어디에 둘까요?' shows, the box is no longer dirty, so a flush finds nothing. Leaving (back,
+    // page hidden) while it waits saves the text where a repeat memo always went (모든 회차).
+    const unanswered = () => {
+      if (!firstMemoRef.current.trim()) return false;
+      chooseFirstMemoRef.current('all', true);
+      return true;
+    };
     const off = subscribePageHideFlush(() => {
       const a = occMemoAutosave.flush('hide');
-      const b = firstMemoAutosave.flush('hide');
+      const b = firstMemoAutosave.flush('hide') || unanswered();
       if (!a && !b) flushStoreNow(store);
     });
     return () => {
       off();
       occMemoAutosave.flush('hide');
-      firstMemoAutosave.flush('hide');
+      if (!firstMemoAutosave.flush('hide')) unanswered();
     };
   }, [isRepeat, repeatId, repeatDay, store, occMemoAutosave, firstMemoAutosave]);
 

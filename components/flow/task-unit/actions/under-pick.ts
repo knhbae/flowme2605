@@ -6,6 +6,7 @@ import { daysBetween, weekday } from '../../../../lib/flow/task-unit/compute/dat
 import { eulReul, monthDay, slashDay } from '../../../../lib/flow/task-unit/compute/today-d4';
 import { groupTitle } from '../../../../lib/flow/task-unit/compute/workspace';
 import { effective } from '../../../../lib/flow/task-unit/actions/commands';
+import { ownDated } from '../../../../lib/flow/task-unit/compute/subtask-date';
 import { subChosenOps } from '../../../../lib/flow/task-unit/actions/move-v2-select';
 import type { OrganizeData } from '../../../../lib/flow/task-unit/actions/organize';
 import { compareOrder } from '../../../../lib/flow/task-unit/model/sort-key';
@@ -49,7 +50,9 @@ export const UNDER_SHOWN = 30;
 export function underCandidates(data: OrganizeData, ids: readonly string[], query = ''): UnderCandidate[] {
   const rows = ids.map(id => live(data, id)).filter((r): r is TuTask => !!r);
   if (!rows.length) return [];
-  const root = effective(data, rows[0]);
+  // The day to rank by: a 하위 할 일's own date when it has one (Codex detail-move P1 1), else its task's.
+  const top = effective(data, rows[0]);
+  const root = ownDated(rows[0]) ? { ...top, do_unit: rows[0].do_unit, do_date: rows[0].do_date } : top;
   const moving = new Set(rows.map(r => r.id));
   const parents = new Set(rows.map(r => r.parent_id));
   const already = parents.size === 1 ? [...parents][0] : null;
@@ -92,12 +95,17 @@ export function underPreview(data: OrganizeData, ids: readonly string[], targetI
   if (!target) throw new RangeError('그 할 일을 찾을 수 없어요.');
   const rows = ids.map(id => live(data, id)).filter((r): r is TuTask => !!r);
   const to = shortWhen(target.do_unit, target.do_date);
+  // A 하위 할 일 with its own date keeps its date and time (organize nestUnderOps, Codex detail-move P1 1); the others follow.
+  const own = rows.filter(r => ownDated(r));
   const timed = rows.filter(r => !r.parent_id && r.do_time);
   const one = rows.length === 1 ? rows[0] : null;
   const from = one ? effective(data, one) : null;
   const when = one && from
-    ? (one.parent_id ? '위를 따라 ' + shortWhen(from.do_unit, from.do_date) : shortWhen(one.do_unit, one.do_date, one.do_time)) + ' → 위를 따라 ' + to
-    : rows.length + '개 모두 위를 따라 ' + to;
+    ? (ownDated(one) ? '따로 정한 ' + shortWhen(one.do_unit, one.do_date, one.do_time) + ' 그대로'
+      : (one.parent_id ? '위를 따라 ' + shortWhen(from.do_unit, from.do_date) : shortWhen(one.do_unit, one.do_date, one.do_time)) + ' → 위를 따라 ' + to)
+    : !own.length ? rows.length + '개 모두 위를 따라 ' + to
+      : own.length === rows.length ? rows.length + '개 모두 따로 정한 날짜 그대로'
+        : (rows.length - own.length) + '개는 위를 따라 ' + to + ', ' + own.length + '개는 따로 정한 날짜 그대로';
   const toFolder = folderTitle(data, target.folder_id) || '폴더 없음';
   const fromFolders = new Set(rows.map(r => effective(data, r).folder_id));
   const folder = fromFolders.size === 1 && fromFolders.has(target.folder_id) ? toFolder + ' 그대로'
@@ -119,7 +127,7 @@ export function underPreview(data: OrganizeData, ids: readonly string[], targetI
   };
 }
 
-export type UnderCommand = { ops: TuOp[]; snack: { text: string; sub: string; undo: { firstOpId: string } } };
+export type UnderCommand = { ops: TuOp[]; snack: { text: string; sub: string; undo: { firstOpId: string }; track: string[]; pending: string } };
 /**
  * The command and its notice. Throws the 결정 #7 notice for a task that has subtasks; null when the target cannot take
  * them (organize v1's canNestUnder) or nothing would change.
@@ -129,7 +137,10 @@ export function underCommand(data: OrganizeData, ids: readonly string[], targetI
   const ops = subChosenOps(data, ids, targetId, today);
   if (!ops || !ops.length) return null;
   const p = underPreview(data, ids, targetId);
-  return { ops, snack: { text: p.done, sub: p.sub, undo: { firstOpId: ops[0].opId } } };
+  // 저장 믿음 (Codex detail-move P2 6): the notice waits on every row the command touches and says 옮겼어요 only once the
+  // server took it; a refusal reads '저장하지 못했어요 · 저장 상태' (D4Snackbar).
+  const track = [...new Set(ops.map(op => op.id))];
+  return { ops, snack: { text: p.done, sub: p.sub, undo: { firstOpId: ops[0].opId }, track, pending: '옮기는 중이에요' } };
 }
 
 /** The sheet's question: "‘업체 견적 받기’를 어느 할 일 아래에 둘까요?" / "고른 3개를 …". */

@@ -62,8 +62,13 @@ export function RepeatItemMemo(p: RepeatItemMemoProps) {
   });
 
   useEffect(() => {
-    const off = subscribePageHideFlush(() => { onceSave.flush('hide'); firstSave.flush('hide'); });
-    return () => { off(); onceSave.flush('hide'); firstSave.flush('hide'); };
+    // Leaving while '어디에 둘까요?' waits (the box is no longer dirty) keeps the text in 모든 회차 (Codex detail-move P1 5).
+    const leave = () => {
+      onceSave.flush('hide');
+      if (!firstSave.flush('hide') && firstRef.current.trim()) chooseRef.current('all', true);
+    };
+    const off = subscribePageHideFlush(leave);
+    return () => { off(); leave(); };
   }, [onceSave, firstSave]);
 
   const choose = (to: 'all' | 'once', hide: boolean) => {

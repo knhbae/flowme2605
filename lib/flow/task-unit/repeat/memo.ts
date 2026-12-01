@@ -17,9 +17,21 @@ export function roundMemos(series: Pick<TuRepeat, 'memo'>, occurrence?: Pick<TuO
   return { all, once: once === all ? null : once };
 }
 
-/** A round moved off as its own task keeps both memos, the series one first. */
+/**
+ * A round moved off as its own task keeps both memos, the series one first. When the two together pass the memo limit, the
+ * round's own memo is kept whole and only the copied series memo is shortened (Codex detail-move P1 4): the series memo stays
+ * on the repeat, while the round's memo has no other place to be read.
+ */
 export function detachedMemo(series: Pick<TuRepeat, 'memo'>, occurrence?: Pick<TuOccurrence, 'memo'> | null): string | null {
-  const all = clean(series.memo), once = clean(occurrence?.memo);
-  const parts = [all, once === all ? null : once].filter((p): p is string => !!p);
-  return parts.length ? clipTuText(parts.join('\n'), TU_MEMO_LIMIT) : null;
+  const all = clean(series.memo), own = clean(occurrence?.memo), once = own === all ? null : own;
+  if (!all || !once) {
+    const one = all ?? once;
+    return one ? clipTuText(one, TU_MEMO_LIMIT) : null;
+  }
+  const joined = all + '\n' + once;
+  if (clipTuText(joined, TU_MEMO_LIMIT) === joined) return joined;
+  const room = TU_MEMO_LIMIT - [...once].length - 1;
+  if (room <= 0) return clipTuText(once, TU_MEMO_LIMIT);
+  const head = clipTuText(all, room).trim();
+  return head ? head + '\n' + once : once;
 }

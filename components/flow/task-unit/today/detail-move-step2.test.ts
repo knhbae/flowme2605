@@ -277,3 +277,74 @@ test('이어진 일: an open top-level task has the + 이어진 일 chip; a done
   const r4 = stateful(TaskDetail, repeatProps(store, rep));
   assert.equal(find(r4(), el => el.props?.['data-v4-add'] === 'after' || el.type === AfterSection).length, 0, 'a repeat');
 });
+
+/** The stateful renderer, keeping effects so a test can leave the screen (run every effect, then every cleanup). */
+function statefulWithLeave<P>(Comp: (props: P) => React.ReactNode, props: P) {
+  const internals = (React as unknown as { __CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE?: { H?: unknown } })
+    .__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
+  const states: unknown[] = [], refs: Array<{ current: unknown }> = [];
+  let effects: Array<() => void | (() => void)> = [];
+  const render = () => {
+    let si = 0, ri = 0;
+    effects = [];
+    const prev = internals?.H;
+    if (internals) internals.H = {
+      useState: (init: unknown) => {
+        const i = si++;
+        if (!(i in states)) states[i] = typeof init === 'function' ? (init as () => unknown)() : init;
+        return [states[i], (v: unknown) => { states[i] = typeof v === 'function' ? (v as (p: unknown) => unknown)(states[i]) : v; }];
+      },
+      useMemo: (fn: () => unknown) => fn(), useCallback: (fn: unknown) => fn,
+      useRef: (init: unknown) => { const i = ri++; if (!(i in refs)) refs[i] = { current: init }; return refs[i]; },
+      useEffect: (fn: () => void | (() => void)) => { effects.push(fn); }, useLayoutEffect: () => {},
+      useContext: (ctx: { _currentValue?: unknown }) => ctx._currentValue,
+      useSyncExternalStore: (_s: unknown, get: () => unknown) => get(),
+    };
+    try { return Comp(props); } finally { if (internals) internals.H = prev; }
+  };
+  const leave = () => { for (const c of effects.map(fn => { try { return fn(); } catch { return undefined; } })) if (typeof c === 'function') c(); };
+  return { render, leave };
+}
+
+test('Codex P1 5: leaving while 어디에 둘까요? waits saves the first memo to 모든 회차 (repeat memo and sub-task memo)', async () => {
+  const rep = mkRepeat();
+  const { store, committed } = makeStore({ repeats: [rep], occurrences: [] });
+  await withSnacks(async () => {
+    const g = globalThis as { document?: unknown };
+    const prevDoc = g.document;
+    g.document = { visibilityState: 'visible', addEventListener: () => {}, removeEventListener: () => {}, querySelector: () => null };
+    try {
+      const v = statefulWithLeave(TaskDetail, repeatProps(store, rep));
+      let tree = v.render();
+      const first = find(tree, el => el.type === 'textarea' && 'data-v4-memo-first' in el.props)[0];
+      (first.props.onChange as (e: unknown) => void)({ target: { value: '쿠폰 챙기기' }, nativeEvent: { isComposing: false } });
+      await tick(700);
+      tree = v.render();
+      assert.equal(find(tree, el => el.props?.['data-v4-memo-ask'] === '').length, 1, 'the question shows');
+      assert.equal(committed.length, 0);
+      v.leave();
+      await tick();
+      const op = committed.at(-1);
+      assert.ok(op && op.kind === 'repeat.split' && op.row.memo === '쿠폰 챙기기', '모든 회차 on leaving');
+    } finally { g.document = prevDoc; }
+  });
+
+  const calls: [string, string][] = [];
+  await withSnacks(async () => {
+    const v = statefulWithLeave(RepeatItemMemo, {
+      itemId: 'i1', itemTitle: '스쿼트', all: undefined, once: undefined, occDay: '12/1', allDisabled: false, onceDisabled: false,
+      allInput: () => {}, allCompositionStart: () => {}, allCompositionEnd: () => {},
+      commitAll: (t: string) => { calls.push(['all', t]); }, saveOnce: (t: string) => { calls.push(['once', t]); },
+    });
+    let tree = v.render();
+    (find(tree, el => el.props?.['data-v4-item-memo-add'] === '')[0].props.onClick as () => void)();
+    tree = v.render();
+    const box = find(tree, el => el.type === 'textarea' && 'data-v4-item-memo-first' in el.props)[0];
+    (box.props.onChange as (e: unknown) => void)({ target: { value: '무릎 조심' }, nativeEvent: { isComposing: false } });
+    await tick(700);
+    tree = v.render();
+    assert.equal(find(tree, el => el.props?.['data-v4-item-memo-ask'] === '').length, 1);
+    v.leave();
+    assert.deepEqual(calls.filter(c => c[0] === 'all'), [['all', '무릎 조심']]);
+  });
+});

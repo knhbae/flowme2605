@@ -139,7 +139,8 @@ test('the command is the [고르기] bar’s own (subChosenOps → organize nest
   const d = data(world());
   const made = underCommand(d, ['quote'], 'prep', DAY)!;
   assert.deepEqual(made.ops.map(op => [op.kind, op.id]), subChosenOps(d, ['quote'], 'prep', DAY)!.map(op => [op.kind, op.id]), 'same command');
-  assert.deepEqual(made.snack, { text: '‘이사 준비하기’ 아래로 옮겼어요', sub: '“업체 견적 받기”', undo: { firstOpId: made.ops[0].opId } });
+  assert.deepEqual(made.snack, { text: '‘이사 준비하기’ 아래로 옮겼어요', sub: '“업체 견적 받기”', undo: { firstOpId: made.ops[0].opId },
+    track: [...new Set(made.ops.map(op => op.id))], pending: '옮기는 중이에요' }, '저장 믿음: waits on the rows it touches (Codex P2 6)');
   assert.equal(underCommand(d, ['quote'], 'quote', DAY), null, 'not under itself');
   const src = fs.readFileSync(path.join(__dirname, 'under-pick.ts'), 'utf8');
   assert.ok(src.includes('const ops = subChosenOps(data, ids, targetId, today);'), 'no new op');

@@ -143,7 +143,7 @@ test('다른 폴더로 · 다른 할 일 아래로 (with its own 하위, one lev
     // 다른 할 일 아래로: 자료 올리기 and its two 하위 go one level under 주간 보고 정리, no date, no folder.
     assert.equal(canNestUnder(s, [upload], upload), false);
     assert.equal(canNestUnder(s, [upload], k1), false, 'a sub-task is not a place (one level)');
-    assert.deepEqual(nestSummary(s, [upload], report), { target: '주간 보고 정리', dated: ['2026-11-25'], when: day, folder: '회사', kids: 2 });
+    assert.deepEqual(nestSummary(s, [upload], report), { target: '주간 보고 정리', dated: ['2026-11-25'], ownKept: 0, when: day, folder: '회사', kids: 2 });
     const order = s.getTasks().filter(t => t.parent_id === upload && !t.deleted_at).sort(compareOrder).map(t => t.title);
     const nest = await step(s, nestUnderOps(s, [upload], report, day));
     const under = s.getTasks().filter(t => t.parent_id === report && !t.deleted_at).sort(compareOrder).map(t => t.title);
