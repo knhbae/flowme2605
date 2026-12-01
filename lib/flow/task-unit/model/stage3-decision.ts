@@ -233,7 +233,7 @@ export function stage3Decision(op:Stage3Op,mark:TuMark,stamp:string,ctx:TuDecisi
       at_ms:mark.t,device_id:mark.d,...update,deleted_at:null};
     const nextExt:TuJsonObject={...withoutVersion(row.ext),textMarks};
     if(hasOwnValues){
-      if(occOwnValues && Object.keys(occOwnValues).length>0)nextExt.own_values={...occOwnValues};
+      if(occOwnValues && Object.keys(occOwnValues).length>0)nextExt.own_values={...occOwnValues} as TuJsonObject;
       else delete nextExt.own_values;
     }
     row.ext=nextExt;

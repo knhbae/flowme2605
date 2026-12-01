@@ -8,6 +8,7 @@ import { repeatHistory } from '../repeat/projection';
 import { isMigratedRepeatSource } from '../repeat/source';
 import type { TuExportSource } from './types';
 import { progressNoteLine, progressNotesForText } from './progress-notes';
+import { linkExportLine, readLinks } from '../model/task-links';
 
 function writeMemo(lines:string[], prefix:string, value:string|null) {
   if (value !== null && value !== '') for (const part of value.split(/\r\n|\r|\n/)) lines.push(prefix+'- 메모: '+part);
@@ -24,6 +25,7 @@ function taskLines(task:TuTask, depth:number) {
   if (task.due_date) lines.push(attr+'- 마감: '+task.due_date);
   if (task.wait_since) lines.push(attr+'- 기다림: '+task.wait_since);
   writeMemo(lines,attr,task.memo);
+  for (const link of readLinks(task.own_values)) lines.push(attr+'- '+linkExportLine(link));
   return lines;
 }
 
@@ -42,6 +44,7 @@ function writeRepeat(repeat:TuRepeat, folderNames:Map<string,string>) {
   if (repeat.ends.kind==='count') lines.push('  - 종료: '+repeat.ends.count+'회');
   if (repeat.stopped_on) lines.push('  - 멈춘 날: '+repeat.stopped_on);
   writeMemo(lines,'  ',repeat.memo);
+  for (const link of readLinks(repeat.own_values)) lines.push('  - '+linkExportLine(link));
   for (const check of repeat.checklist) lines.push('  - [ ] '+check.title);
   return lines;
 }

@@ -28,8 +28,8 @@ import type { TuOccurrence, TuRepeat, TuRepeatDraft, TuRepeatEnd, TuRepeatRule }
 import type { TuJournalEntry, TuPlace, TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuTask } from '../../../../lib/flow/task-unit/model/types';
 import {
-  extraKeysBySection, extraLabel, extraLimit, nextExtra, nextExtraTexts, readExtra, readExtraTexts,
-  REPEAT_EXTRAS_WRITE, resolveRepeatExtras, TU_EXTRA_LIMIT, type TuExtraTextValues,
+  extraKeysBySection, extraLabel, extraLimit, nextExtra, nextExtraTexts, readExtra, readExtraTexts, readOwnValues,
+  REPEAT_EXTRAS_WRITE, resolveRepeatExtras, TU_EXTRA_LIMIT, type TuExtraTextValues, type TuOwnValues,
 } from '../../../../lib/flow/task-unit/model/task-extra';
 import { createFromLine, draftFromLine, getDraft, remainingEnd } from '../../../../lib/flow/task-unit/repeat/commands';
 import { intervalSchedule, nextOccurrence, occurrencesBetween, periodStartLabel, repeatUnit, ruleLabel } from '../../../../lib/flow/task-unit/repeat/engine';
@@ -862,8 +862,12 @@ export function TaskDetail(props: TaskDetailProps) {
 
         const resolvedGoal: Goal | null =
           snap.repGoalMode === 'pct' ? { target: 100, unit: '%' } : snap.repGoalMode === 'goal' ? snap.repGoal : null;
-        const cleanExtras = repeatExtrasWrite ? readExtraTexts(repExtrasRef.current) : {};
-        const hadTemplateExtras = repeatExtrasWrite && Object.keys(readExtraTexts(targetSeries.own_values)).length > 0;
+        // 링크 (20261202100000): the detail edits texts only; the series' link list is carried as it is.
+        const templateLinks = repeatExtrasWrite ? readOwnValues(targetSeries.own_values).links : undefined;
+        const cleanExtras: TuOwnValues = repeatExtrasWrite
+          ? { ...readExtraTexts(repExtrasRef.current), ...(templateLinks?.length ? { links: templateLinks } : {}) }
+          : {};
+        const hadTemplateExtras = repeatExtrasWrite && Object.keys(readOwnValues(targetSeries.own_values)).length > 0;
 
         const nextDraft: TuRepeatDraft = {
           title: cleanTitle,

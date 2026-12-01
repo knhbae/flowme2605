@@ -5,6 +5,7 @@ import { repeatHistory } from '../repeat/projection';
 import { isMigratedRepeatSource } from '../repeat/source';
 import { calendarFile, uidPart, utcTime, type CalendarEvent } from './calendar-format';
 import { calendarSeries } from './calendar-repeat';
+import { linkExportLine, readLinks } from '../model/task-links';
 import type { TuExportScope, TuExportSource } from './types';
 
 type Options = {omitPeriodGroups?: boolean};
@@ -91,7 +92,7 @@ export function buildCalendar({rows,today,scope,notifications}:TuExportSource,op
     const status=(row:TuTask)=>(row.status==='done'?'[x] ':row.status==='skipped'?'[안 함] ':'')+row.title;
     const childVersion=childVersions.get(t.id),version=childVersion && childVersion.seq>t.seq?childVersion:t;
     return {uid:'flowme-task-'+encodeURIComponent(t.id)+'@flowme',dueUid:'flowme-due-'+encodeURIComponent(t.id)+'@flowme',title:status(t),
-      description:[t.memo,...sub.map(c=>'- '+status(c))].filter(Boolean).join('\n'),unit:t.do_unit,day:t.do_date,time:t.do_time,due:t.due_date,
+      description:[t.memo,...sub.map(c=>'- '+status(c)),...readLinks(t.own_values).map(linkExportLine)].filter(Boolean).join('\n'),unit:t.do_unit,day:t.do_date,time:t.do_time,due:t.due_date,
       folderId:t.folder_id,folderTitle:folders.get(t.folder_id??'')?.title??'폴더 없음',seq:version.seq,updated:version.updated_at,sort:t.sort_key,notify:!t.notify_off};
   });
   const prefs=notifications??notificationPreferences(rows.preferences?.[0]?.settings.notifications);
@@ -122,7 +123,7 @@ export function buildCalendar({rows,today,scope,notifications}:TuExportSource,op
     const version=versions.get(repeat.id);
     const alarmAt=(time:string|null)=>timedAlarm(time,!repeat.notify_off,prefs);
     const base:CalendarEvent={uid:'flowme-repeat-'+encodeURIComponent(repeat.id)+'@flowme',title:repeat.title,
-      description:repeat.memo??undefined,day:repeat.start_date,time:repeat.time,seq:Math.max(repeat.seq,version?.seq??0),
+      description:[repeat.memo,...readLinks(repeat.own_values).map(linkExportLine)].filter(Boolean).join('\n')||undefined,day:repeat.start_date,time:repeat.time,seq:Math.max(repeat.seq,version?.seq??0),
       updated:version && version.seq>repeat.seq?version.updated:repeat.updated_at,
       alarm:alarmAt(repeat.time)};
     for(const event of calendarSeries(base,schedule,range,records,suppressed,alarmAt))result.events.push(event);
