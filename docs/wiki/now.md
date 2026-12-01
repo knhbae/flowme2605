@@ -1,6 +1,15 @@
 ﻿# 지금 FlowMe
 
-## 지금 운영 (맨 위 한 단락만 최신, 12/2 새벽 부품 규칙 + 오늘·시간표 v5)
+## 지금 운영 (맨 위 한 단락만 최신, 12/2 새벽 링크·시간 조각 읽기 앱 F0)
+
+- 운영: **`7c4a9edd` / `w-6-baKRp7FwntRmTHYI1`** (86990f2b 위에 `claude/link-blocks-data-20261201` r5 25ef361f merge). DB 변경 없음, 화면 변화 없음.
+  - ROLLOUT(`docs/specs/2026-12-01-links-time-blocks/ROLLOUT.md`) F0: 모든 TU 요청에 `X-FlowMe-TU-Read: 2`. 서버 env `FLOWME_TU_MIN_READ`·`FLOWME_TU_FIELDS_WRITE`·`FLOWME_TU_TIME_BLOCKS_WRITE` 미설정, 앱 쓰기 스위치 모두 false. 가짜 토큰 헤더 확인 401(게이트 통과).
+  - Codex r2~r5 FIX(옛 앱 동기화 거절·장소 저장 때 링크 손실·백업 실패·모르는 키 손실·롤백 경합) → r5 PASS → 읽기 앱 패키징 PASS(G-02 TU +2,721B, 3104 실제 launcher). D: 여유 73MiB라 release는 C:(`C:/Users/Public/Documents/ESTsoft/CreatorTemp/flowme-link-read-7c4a9edd/package-run/release`).
+  - Inspect 682초, 배포 759초, DEPLOYED. 3105 /alpha 200(새 빌드), /alpha/old 307, /f 404, 공개 200(새 빌드).
+  - 복귀: 86990f2b(`D:/flowme-work/codex/today-v5-on-32a25091/release`, 러너 retry-controls) → 32a25091.
+  - 다음: F1 사용자 기기 모두 새로고침 → `FLOWME_TU_MIN_READ=2` → F2 DB 20261202100000(백업 먼저, 사용자 승인됨) → T1 20261202110000. 묶음 5 개발 중.
+
+## 12/2 새벽 부품 규칙 + 오늘·시간표 v5 기록
 
 - 운영: **`86990f2b` / `YY3XwcAFvh9pvp0Fjgm3w`** (`claude/today-v5-20261201`: 부품 규칙 1단계 f8ea5729 + 32a25091 merge 8a21662b + 묶음 4 + 대비 수정). DB 변경 없음. 미리보기(today-v4) 계정에 적용(운영 계정 2개 모두 today-v4, 읽기 전용 확인).
   - 색 '먹과 한 가지 색'(#17171c / #2a55dc), 글자·굵기·모서리·4px 간격, 시트 부품 하나(✕·쓸어 닫기·Esc), 다크 옮기기 패널. 오늘 첫 할 일 위 25% 안, 하는 중 칸 펼침·'+ 기록', 빈 계정 오늘 먼저, 날짜 머리 = 그날 보기, 폰 시간표 '시간 없음 · 이번 주 안에' 줄과 할 일 메뉴 + 빈 시간 칩, 블록 동그라미 없음, PC 빈칸 쓰기·종일 2줄 + '+N', 메모 링크 새 탭, 해·달 고르기, '✓ N', 폴더 접기 기억, 진행·하는 중이 시간표에서 빠지던 문제 수정.
