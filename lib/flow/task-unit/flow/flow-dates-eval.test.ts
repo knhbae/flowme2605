@@ -281,11 +281,11 @@ test('4: the record 계획 만들기 keeps for a folder says how it counts; one 
 test('Codex review P1: F4 taken with another birthday keeps each month step\'s due on that birthday\'s day', ()=>{
   const r=plan(F4,'2026-11-27');
   const months=r.draft.steps.filter(s=>s.when.unit==='monthday');
-  assert.deepEqual(months.map(s=>[s.when.offset,s.dueOffset]),[[2,3],[4,5],[6,7],[4,7],[12,16],[12,16]]);
+  assert.deepEqual(months.map(s=>[s.when.offset,s.dueOffset]),[[0,{months:1,days:0}],[0,{months:1,days:0}],[2,{months:3,days:-1}],[4,{months:5,days:-1}],[6,{months:7,days:-1}],[4,{months:7,days:-1}],[12,{months:16,days:-1}],[12,{months:16,days:-1}]]);
   const spans=(birthday:string)=>placed(r.draft,taken(r,birthday),birthday).filter(x=>x.step.when.unit==='monthday').map(x=>x.date+'~'+x.dueDate);
-  assert.deepEqual(spans('2027-01-31'),['2027-03-31~2027-04-29','2027-05-31~2027-06-29','2027-07-31~2027-08-30','2027-05-31~2027-08-30',
+  assert.deepEqual(spans('2027-01-31'),['2027-01-31~2027-02-28','2027-01-31~2027-02-28','2027-03-31~2027-04-29','2027-05-31~2027-06-29','2027-07-31~2027-08-30','2027-05-31~2027-08-30',
     '2028-01-31~2028-05-30','2028-01-31~2028-05-30']);
-  assert.deepEqual(spans('2026-11-27').slice(0,4),['2027-01-27~2027-02-26','2027-03-27~2027-04-26','2027-05-27~2027-06-26','2027-03-27~2027-06-26']);
+  assert.deepEqual(spans('2026-11-27').slice(0,6),['2026-11-27~2026-12-27','2026-11-27~2026-12-27','2027-01-27~2027-02-26','2027-03-27~2027-04-26','2027-05-27~2027-06-26','2027-03-27~2027-06-26']);
   // Stored by the server's createImport and made into a Flow again from that folder: still months, still the same days.
   const flow:FlowPublic={...r.draft,flowId:'flow-f4',versionId:'fver-f4',number:1,publishedAt:'2026-11-30T00:00:00Z'};
   const {db,apply}=backend();
@@ -302,7 +302,7 @@ test('Codex review P1: F4 taken with another birthday keeps each month step\'s d
   const {importOrigin}=require('./tasks') as typeof import('./tasks');
   const made=folderDraft(db.flowSnapshot(owner),folderId,'first',importOrigin([item],folderId));
   assert.ok(validDraft(made));
-  assert.deepEqual(made.steps.filter(x=>x.when.unit==='monthday').map(x=>[x.when.offset,x.dueOffset]),[[2,3],[4,5],[6,7],[4,7],[12,16],[12,16]]);
+  assert.deepEqual(made.steps.map(x=>x.when.unit==='monthday'?[x.when.offset,x.dueOffset]:x.when),months.map(s=>[s.when.offset,s.dueOffset]));
 });
 
 test('Codex review P2: F2 put in and made into a Flow again keeps its weekly phases weekly, taken from any day', ()=>{
@@ -324,3 +324,45 @@ test('Codex review P2: F2 put in and made into a Flow again keeps its weekly pha
     }
   }
 });
+
+/** Every step of `r` taken with `anchor`, as start ~ due (and last repeat day): what the Flow stores for that date. */
+function stored(draft:FlowDraft,anchor:string){
+  const {ops}=planPutOps({folders:[],tasks:[],repeats:[]},{draft,choice:{anchor,selected:draft.steps.map(s=>s.id),past:{}},folderName:'x',today:'2000-01-03'},stamp);
+  return ops.flatMap(o=>o.kind==='task.put'&&!o.row.parent_id?[o.row.title+' '+o.row.do_unit+' '+o.row.do_date+'~'+o.row.due_date]
+    :o.kind==='repeat.put'?[o.row.title+' 반복 '+o.row.start_date+'~'+(o.row.ends.kind==='until'?o.row.ends.date:JSON.stringify(o.row.ends))]:[]);
+}
+
+test('Codex r3 원칙: F4 made from 11/27 and taken with 1/31, 8/31 or 2/29 stores what the text gives for that birthday, every step', ()=>{
+  const r=plan(F4,'2026-11-27');
+  const flow:FlowPublic={...r.draft,flowId:'flow-f4',versionId:'fver-f4',number:1,publishedAt:'2026-11-30T00:00:00Z'};
+  for(const birthday of ['2027-01-31','2026-08-31','2028-02-29','2027-02-28','2026-12-30']){
+    const own=plan(F4,birthday);
+    assert.deepEqual(stored(r.draft,birthday),stored(own.draft,birthday),birthday);
+    // The server's import, nothing over yet (today = the birthday): starts and dues as the text gives them.
+    const {db}=backend();
+    const s=db.flowSnapshot(owner),p:Plan={rows:blankRows(),removedDrafts:[],from:s.cursor,to:s.cursor,epoch:s.epoch,outcome:{},publication:null};
+    createImport(s,p,flow,{choice:taken(r,birthday),folderName:'영유아',today:birthday},new Date(stamp).toISOString());
+    const want=resolveFlowSelection(own.draft,taken(own,birthday),birthday).steps.map(x=>x.step.title+' '+x.date+'~'+x.dueDate);
+    assert.deepEqual(p.rows.tasks.filter(t=>!t.parent_id).map(t=>t.title+' '+t.do_date+'~'+t.due_date),want,birthday);
+  }
+  // The two 1개월 안에 steps in particular (Codex r3: 3/2 instead of 2/28).
+  assert.deepEqual(resolveFlowSelection(r.draft,taken(r,'2027-01-31'),'2027-01-31').steps.slice(0,2).map(x=>x.dueDate),['2027-02-28','2027-02-28']);
+});
+
+test('Codex r3 원칙: every catalog plan made from one date and taken with another (same weekday) stores what its text gives for that date', ()=>{
+  const catalog=require('../authoring/catalog-v62.json') as {id:string;text:string}[];
+  const pairs=[['2026-11-27','2027-12-31'],['2026-11-27','2028-03-31'],['2027-01-29','2027-04-30'],['2026-11-30','2028-02-28']] as const;
+  let checked=0,monthly=0;
+  for(const item of catalog){
+    for(const [from,to] of pairs){
+      const view=buildPlanView(item.text,{today:'2000-01-03',anchorDate:from,on:[],picks:{}});
+      if(view.kind!=='date'&&view.kind!=='repeat')continue;
+      if(view.phases.some(p=>p.ownDate))continue; // a phase on its own calendar day (12월 14일) is not counted from the plan's date
+      const a=planToFlowDraft(view),b=plan2(item.text,to);
+      assert.deepEqual(stored(a.draft,to),stored(b.draft,to),item.id+' '+from+' → '+to);
+      checked++;if(a.draft.steps.some(s=>s.when.unit==='monthday'||typeof s.dueOffset==='object'||typeof s.repeat?.untilOffset==='object'||s.when.unit==='month'))monthly++;
+    }
+  }
+  assert.ok(checked>100&&monthly>10,checked+' / '+monthly);
+});
+function plan2(text:string,anchorDate:string){return planToFlowDraft(buildPlanView(text,{today:'2000-01-03',anchorDate,on:[],picks:{}}));}

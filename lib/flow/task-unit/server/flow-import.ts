@@ -1,7 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import type {FlowItem,FlowWrite} from '../flow/api';
 import type {FlowPublic,FlowStep,TakeChoice} from '../flow/types';
-import {flowTaskUnit,resolveFlowSelection,shiftedPlacement,stepDate,stepPlacement,stepDue} from '../flow/projection';
+import {flowTaskUnit,offsetDate,resolveFlowSelection,shiftedPlacement,stepDate,stepPlacement,stepDue} from '../flow/projection';
 import {movedSeries} from '../flow/moved-series';
 import {addDays,daysBetween,isTuDate} from '../compute/dates';
 import {decide} from '../model/conflict';
@@ -23,7 +23,7 @@ const capOf=(flow:FlowPublic,anchor:string|null,end:string|null)=>flow.anchor===
  */
 function series(flow:FlowPublic,step:FlowStep,rule:TuRepeatRule,anchor:string,date:string,moved:boolean){
   const r=step.repeat!;
-  let start=date,end=r.untilOffset===null?null:addDays(anchor,r.untilOffset);
+  let start=date,end=r.untilOffset===null?null:offsetDate(anchor,r.untilOffset);
   if(moved)({start,end}=movedSeries(rule,stepDate(step,anchor)??date,end,date,capOf(flow,anchor,end)));
   else if(end!==null&&end<start)end=start;
   return {start,ends:end?{kind:'until',date:end} as const:r.count?{kind:'count',count:r.count} as const:{kind:'none'} as const};

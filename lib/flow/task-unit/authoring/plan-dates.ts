@@ -86,13 +86,24 @@ export function periodWeekStarts(start: string, end: string): string[] {
   return out;
 }
 
+
 /**
- * 12/1 flow-dates (Codex review P1): the months k for which `due` is the day before `base` + k months (the last day of a
- * month-long span: 11/27 → 2/26 is 3), or null. A 'monthday' step stores its due this way (flow/projection stepDue).
+ * 12/1 flow-dates (Codex r3): `date` as months and days from `base` (its own day, or with `first` the 1st of its month), the
+ * months chosen so the days are fewest (flow/types FlowMonthOffset; flow/projection monthOffsetOf is the same rule).
  */
-export function monthsToDue(base: string, due: string): number | null {
-  const next = addDays(due, 1);
-  const guess = (Number(next.slice(0, 4)) - Number(base.slice(0, 4))) * 12 + Number(next.slice(5, 7)) - Number(base.slice(5, 7));
-  for (const k of [guess, guess - 1, guess + 1]) if (addDays(addMonthsClamped(base, k), -1) === due) return k;
-  return null;
+export function monthOffsetOf(base: string, date: string, first = false): { months: number; days: number; first?: true } {
+  const origin = first ? base.slice(0, 8) + '01' : base;
+  const guess = (Number(date.slice(0, 4)) - Number(origin.slice(0, 4))) * 12 + Number(date.slice(5, 7)) - Number(origin.slice(5, 7));
+  let best = { months: guess, days: daysBetween(addMonthsClamped(origin, guess), date) };
+  for (const m of [guess - 1, guess + 1]) {
+    const days = daysBetween(addMonthsClamped(origin, m), date);
+    if (Math.abs(days) < Math.abs(best.days)) best = { months: m, days };
+  }
+  return first ? { ...best, first: true } : best;
+}
+
+/** The day an offset names from `anchor`: days, or months by the same-day rule (flow/projection offsetDate). */
+export function offsetDate(anchor: string, off: number | { months: number; days: number; first?: true }): string {
+  if (typeof off === 'number') return addDays(anchor, off);
+  return addDays(addMonthsClamped(off.first ? anchor.slice(0, 8) + '01' : anchor, off.months), off.days);
 }

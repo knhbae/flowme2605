@@ -7,7 +7,7 @@ import type {FlowDraft,TakeChoice} from './types';
 import type {TuOp} from '../model/ops';
 import type {TuFolder,TuTask} from '../model/types';
 import type {TuRepeat,TuRepeatDraft} from '../model/stage3';
-import {flowTaskUnit,resolveFlowSelection,stepDate} from './projection';
+import {flowTaskUnit,offsetDate,resolveFlowSelection,stepDate} from './projection';
 import {addDays,isTuDate} from '../compute/dates';
 import {normalizedFolderTitle} from '../model/folders';
 import {newFolderId,newOpId,newRepeatId,newTaskId} from '../model/ids';
@@ -69,7 +69,7 @@ export function planPutOps(current:Current,r:PlanPut,at=Date.now(),ids:Ids=defau
     if(wasPast&&date&&dueDate&&dueDate<date)dueDate=date;
     if(step.repeat&&date&&r.choice.anchor){
       const rule=step.repeat,anchor=r.choice.anchor;
-      let start=date,end=rule.untilOffset===null?null:addDays(anchor,rule.untilOffset);
+      let start=date,end=rule.untilOffset===null?null:offsetDate(anchor,rule.untilOffset);
       if(wasPast&&!isDone){
         const cap=r.draft.anchor==='last'?(end!==null&&end>anchor?end:anchor):null;
         ({start,end}=movedSeries(rule.rule,stepDate(step,anchor)??date,end,date,cap));

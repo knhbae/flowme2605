@@ -1,9 +1,9 @@
-import { addDays,isTuDate,periodEnd,startOfWeek } from '../compute/dates';
+import { addDays,daysBetween,isTuDate,periodEnd,startOfWeek } from '../compute/dates';
 import { periodStart } from '../compute/workspace';
 import type {TuUnit} from '../model/types';
 import type { PublicCalendarSource,PublicCalendarStep } from '../export/calendar';
 import { ruleLabel } from '../repeat/engine';
-import type { FlowDraft,FlowPublic,FlowSelection,FlowStep,FlowUnit,ResolvedFlowStep,TakeChoice } from './types';
+import type { FlowDraft,FlowMonthOffset,FlowOffset,FlowPublic,FlowSelection,FlowStep,FlowUnit,ResolvedFlowStep,TakeChoice } from './types';
 
 /** The task unit a step's day makes: a 'monthday' step is a one-day task (flow/types FlowUnit). */
 export function flowTaskUnit(unit:FlowUnit):Exclude<TuUnit,'year'>{return unit==='monthday'?'day':unit;}
@@ -29,20 +29,25 @@ export function stepDate(step:Pick<FlowStep,'when'>,anchor:string|null):string|n
   return month.toISOString().slice(0,10);
 }
 
-/**
- * A step's due date: the anchor moved by dueOffset days; for a 'monthday' step dueOffset counts months and the due is the
- * day before that many months on (12/1 Codex review P1: 생후 2개월 접종 from 1/31 → 3/31 ~ 4/29, not 5/2).
- */
-export function stepDue(step:Pick<FlowStep,'when'|'dueOffset'>,anchor:string):string|null{
-  if(step.dueOffset===null)return null;
-  return step.when.unit==='monthday'?addDays(addMonthsClamped(anchor,step.dueOffset),-1):addDays(anchor,step.dueOffset);
+/** The day an offset names from `anchor`: days, or months by the same-day rule (flow/types FlowMonthOffset). */
+export function offsetDate(anchor:string,off:FlowOffset):string{
+  if(typeof off==='number')return addDays(anchor,off);
+  return addDays(addMonthsClamped(off.first?anchor.slice(0,8)+'01':anchor,off.months),off.days);
 }
-/** The months k for which `due` is the day before `anchor` + k months, or null (authoring/plan-dates monthsToDue). */
-export function monthsToDue(anchor:string,due:string):number|null{
-  const next=addDays(due,1);
-  const guess=(Number(next.slice(0,4))-Number(anchor.slice(0,4)))*12+Number(next.slice(5,7))-Number(anchor.slice(5,7));
-  for(const k of [guess,guess-1,guess+1])if(addDays(addMonthsClamped(anchor,k),-1)===due)return k;
-  return null;
+/**
+ * `date` as months and days from `base` (its own day, or with `first` the 1st of its month), the months chosen so the days
+ * are fewest: 2/26 from 11/27 is {3,-1}, 12/27 is {1,0}. offsetDate(base, monthOffsetOf(base, d)) is d.
+ */
+export function monthOffsetOf(base:string,date:string,first=false):FlowMonthOffset{
+  const origin=first?base.slice(0,8)+'01':base;
+  const guess=(Number(date.slice(0,4))-Number(origin.slice(0,4)))*12+Number(date.slice(5,7))-Number(origin.slice(5,7));
+  let best={months:guess,days:daysBetween(addMonthsClamped(origin,guess),date)};
+  for(const m of [guess-1,guess+1]){const days=daysBetween(addMonthsClamped(origin,m),date);if(Math.abs(days)<Math.abs(best.days))best={months:m,days};}
+  return first?{...best,first:true}:best;
+}
+/** A step's due date: dueOffset from the anchor (days, or months by the same-day rule). */
+export function stepDue(step:Pick<FlowStep,'dueOffset'>,anchor:string):string|null{
+  return step.dueOffset===null?null:offsetDate(anchor,step.dueOffset);
 }
 
 export function stepPlacement(step:FlowStep,anchor:string|null,today:string){
@@ -132,7 +137,7 @@ export function publicCalendarSource(flow:FlowPublic,choice:TakeChoice,today:str
   for(const {step,date,dueDate,done,wasPast} of resolveFlowSelection(flow,choice,today).steps){
     if(done)continue;
     const until=step.repeat?.untilOffset;
-    const untilDate=until==null?null:addDays(anchor,until);
+    const untilDate=until==null?null:offsetDate(anchor,until);
     const sourceUrl=step.sourceUrl||flow.source.url;
     const note=[step.description,step.completion,...step.subchecks.map(s=>'□ '+s.title),flow.source.label,flow.authorLabel].filter(Boolean).join('\n');
     const item:PublicCalendarStep={id:step.id,title:step.title,description:note,caution:step.caution,sourceUrl,time:step.time,
@@ -145,6 +150,11 @@ export function publicCalendarSource(flow:FlowPublic,choice:TakeChoice,today:str
     steps.push(item);
   }
   return {flowId:flow.flowId,anchor,steps,title:flow.title,revision:flow.number,updatedAt:flow.publishedAt};
+}
+/** "30일", "3개월 -1일": an offset in words, for a memo with no anchor yet. */
+export function offsetWords(off:FlowOffset):string{
+  if(typeof off==='number')return off+'일';
+  return (off.first?'달 첫날부터 ':'')+off.months+'개월'+(off.days?' '+(off.days>0?'+':'')+off.days+'일':'');
 }
 function describeWhen({step,date,wasPast}:ResolvedFlowStep){
   if(date){
@@ -164,7 +174,7 @@ export function publicMemo(flow:FlowPublic,choice:TakeChoice,today:string):strin
     const target=step.repeat?series:lines;
     const label=(done?'☑ ':'□ ')+step.title+' · '+describeWhen(row)+(step.time?' '+step.time:'');
     if(step.repeat){
-      const end=step.repeat.untilOffset!==null?(choice.anchor?addDays(choice.anchor,step.repeat.untilOffset):'기준일 '+step.repeat.untilOffset+'일')+'까지':
+      const end=step.repeat.untilOffset!==null?(choice.anchor?offsetDate(choice.anchor,step.repeat.untilOffset):'기준일 '+offsetWords(step.repeat.untilOffset))+'까지':
         step.repeat.count?step.repeat.count+'회':'';
       target.push([label,ruleLabel(step.repeat.rule),end].filter(Boolean).join(' · '));
     }else target.push('',label);

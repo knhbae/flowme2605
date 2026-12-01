@@ -4,7 +4,7 @@ import type {TuRepeat,TuRows,TuTask} from '../model/types';
 import {isMigratedRepeatSource} from '../repeat/source';
 import type {FlowDraft,FlowStep} from './types';
 import type {FlowImport} from './api';
-import {flowTaskUnit,monthsToDue,stepDate} from './projection';
+import {flowTaskUnit,offsetDate,stepDate} from './projection';
 import {readGoal} from '../model/task-extra';
 import type {TuGoal} from '../model/goal';
 
@@ -13,8 +13,8 @@ type Item={id:string;goal:TuGoal|null;title:string;unit:FlowStep['when']['unit']
 
 /** The words a step carries besides its title and dates (shareable: they come from a Flow or a plan's own text). */
 export type StepWords=Pick<FlowStep,'description'|'completion'|'sourceUrl'|'caution'>;
-/** A step as it went into a folder: its words and its timing. */
-export type OriginStep=StepWords&Pick<FlowStep,'when'>;
+/** A step as it went into a folder: its words and its timing (its due and last repeat day too, when known). */
+export type OriginStep=StepWords&Pick<FlowStep,'when'>&{dueOffset?:FlowStep['dueOffset'];repeat?:{untilOffset:FlowStep['dueOffset']}|null};
 /**
  * 12/1 flow-dates: where a folder came from, so 'Flow로 만들기' keeps what it counted from. anchor and date: the Flow's or
  * the plan's own (대회 날 · 생일 · 이사 날), not the folder's first or last task. steps: by task or repeat id, the step it was
@@ -90,14 +90,16 @@ export function folderDraft(rows:TuRows,folderId:string,anchor:'first'|'last',or
     const words:StepWords=from??{description:'',completion:'',sourceUrl:'',caution:''};
     let when=relative(item.unit,base,item.day);
     // A task still where its step put it keeps the step's own timing (a 'monthday' step, a week or a month).
-    if(from&&base&&from.when.unit!=='none'&&flowTaskUnit(from.when.unit)===item.unit&&stepDate({when:from.when},base)===item.day)when={...from.when};
-    let dueOffset=item.due&&base?daysBetween(base,item.due):null;
-    // A 'monthday' step's due counts months (flow/projection stepDue); a due no month count gives keeps the step in days.
-    if(when.unit==='monthday'&&item.due&&base){const k=monthsToDue(base,item.due);if(k===null)when=relative(item.unit,base,item.day);else dueOffset=k;}
+    if(from&&base&&from.when.unit!=='none'&&(r||flowTaskUnit(from.when.unit)===item.unit)&&stepDate({when:from.when},base)===item.day)when={...from.when};
+    // A due or last repeat day still where the step put it keeps the step's own count (months, 12/1 Codex r3).
+    let dueOffset:FlowStep['dueOffset']=item.due&&base?daysBetween(base,item.due):null;
+    if(from?.dueOffset!=null&&base&&offsetDate(base,from.dueOffset)===item.due)dueOffset=from.dueOffset;
+    const fromUntil=from?.repeat?.untilOffset;
+    const until=r&&r.ends.kind==='until'&&base?(fromUntil!=null&&offsetDate(base,fromUntil)===r.ends.date?fromUntil:daysBetween(base,r.ends.date)):null;
     return {id:'step-'+(index+1),title:item.title,description:words.description,completion:words.completion,sourceUrl:words.sourceUrl,caution:words.caution,
       when,time:item.unit==='day'?item.time:null,dueOffset,
       subchecks:item.checks.map((title,i)=>({id:'check-'+(index+1)+'-'+(i+1),title})),
-      repeat:r?{rule:structuredClone(r.rule),untilOffset:r.ends.kind==='until'&&base?daysBetween(base,r.ends.date):null,
+      repeat:r?{rule:structuredClone(r.rule),untilOffset:until,
         count:r.ends.kind==='count'?r.ends.count:null}:null,...(item.goal?{goal:item.goal}:{})};
   });
   // A Flow published before 12/1 with every step on or after its date (생일) was saved as counted back; its folder's draft

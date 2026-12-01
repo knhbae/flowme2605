@@ -5,13 +5,21 @@ import type { TuRepeatRule } from '../model/stage3';
  * A step's day counted from the Flow's anchor: a day, a Monday–Sunday week or a calendar month (offset in those units), or
  * 'monthday' (12/1 flow-dates): the same day of the month `offset` months from the anchor, or that month's last day when it
  * has none (생일 11/27 + 2 → 1/27; 1/31 + 1 → 2/28). A task made from a 'monthday' step is a one-day task (flowTaskUnit).
- * Its dueOffset counts months too: the due is the day before that many months on (2개월 접종 due 3: 11/27 → 2/26).
  */
 export type FlowUnit=Exclude<TuUnit,'year'>|'monthday';
+/**
+ * 12/1 flow-dates (Codex r3, 원칙): a day counted in months from the anchor — the anchor's own day `months` months on (or,
+ * with `first`, the 1st of the anchor's month `months` months on), then `days` days. A due or a repeat's last day that the
+ * plan gives in months is stored this way, so another anchor gets its own day: 1개월 안에 from 11/27 is {1,0} → 12/27, from
+ * 1/31 → 2/28; 생후 2개월 접종's end is {3,-1} → 2/26, from 1/31 → 4/29; the end of "3달 전" is {-2,-1,first}.
+ */
+export type FlowMonthOffset={months:number;days:number;first?:true};
+/** Days from the anchor, or a FlowMonthOffset. */
+export type FlowOffset=number|FlowMonthOffset;
 export type FlowStep = {
   id:string; title:string; description:string; completion:string; sourceUrl:string; caution:string;
-  when:{unit:FlowUnit;offset:number}; time:string|null; dueOffset:number|null;
-  subchecks:{id:string;title:string}[]; repeat:{rule:TuRepeatRule;untilOffset:number|null;count:number|null}|null;
+  when:{unit:FlowUnit;offset:number}; time:string|null; dueOffset:FlowOffset|null;
+  subchecks:{id:string;title:string}[]; repeat:{rule:TuRepeatRule;untilOffset:FlowOffset|null;count:number|null}|null;
   /** 기록 종류 v3 (model/goal.ts): the step's goal; an import gives it to the task or repeat it makes. Recorded numbers never
    *  go into a Flow. Absent on steps published before. */
   goal?:import('../model/goal').TuGoal|null;

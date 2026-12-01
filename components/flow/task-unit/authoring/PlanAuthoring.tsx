@@ -312,7 +312,8 @@ export default function PlanAuthoring({
       sources.keep({ v: 1, folderId: result.folderId, text: source.text, anchorDate: request.choice.anchor, on: [...source.on], picks: { ...source.picks },
         from: example?.id ?? null, cat: example?.cat ?? null, left: example ? leftNote(example.check) : '',
         titles: went.map((st) => st.title), at: Date.now(), anchor: request.draft.anchor,
-        steps: went.map((st) => ({ when: { ...st.when }, description: st.description, completion: st.completion, sourceUrl: st.sourceUrl, caution: st.caution })) });
+        steps: went.map((st) => ({ when: { ...st.when }, description: st.description, completion: st.completion, sourceUrl: st.sourceUrl, caution: st.caution,
+          dueOffset: st.dueOffset, repeat: st.repeat ? { untilOffset: st.repeat.untilOffset } : null })) });
       setToast(null);
     } catch (e) {
       const reason = putReason(e);

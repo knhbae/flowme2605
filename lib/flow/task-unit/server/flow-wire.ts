@@ -15,6 +15,8 @@ const text=(x:unknown,max:number):x is string=>typeof x==='string'&&x.length<=ma
 const id=(x:unknown):x is string=>typeof x==='string'&&/^[a-zA-Z0-9_-]{1,140}$/.test(x)&&!['__proto__','constructor','prototype'].includes(x);
 const integer=(x:unknown,min:number,max:number)=>Number.isSafeInteger(x)&&Number(x)>=min&&Number(x)<=max;
 const offset=(x:unknown)=>integer(x,-36500,36500);
+/** Days, or months and days by the same-day rule (flow/types FlowMonthOffset, 12/1 flow-dates). */
+const flowOffset=(x:unknown)=>offset(x)||fields(x,'months days','first')&&integer(x.months,-1200,1200)&&offset(x.days)&&(x.first===undefined||x.first===true);
 const url=(x:unknown)=>{if(!text(x,2048))return false;if(x==='')return true;try{const u=new URL(x);return ['https:','http:'].includes(u.protocol)&&!u.username&&!u.password;}catch{return false;}};
 const line=(x:unknown,max:number)=>text(x,max)&&!/[\r\n]/.test(x);
 const unique=(list:string[])=>new Set(list).size===list.length;
@@ -27,11 +29,11 @@ function step(x:unknown):x is FlowStep{
     ||x.goal!==undefined&&x.goal!==null&&!isGoal(x.goal)
     ||!text(x.description,20000)||!text(x.completion,2000)||!url(x.sourceUrl)||!text(x.caution,2000)||!fields(x.when,'unit offset')
     ||!['none','day','week','month','monthday'].includes(String(x.when.unit))||!offset(x.when.offset)
-    ||x.when.unit==='monthday'&&(!integer(x.when.offset,-1200,1200)||x.dueOffset!==null&&!integer(x.dueOffset,-1200,1200))||x.time!==null&&(!clock(x.time)||x.when.unit!=='day'&&x.when.unit!=='monthday')
-    ||x.dueOffset!==null&&!offset(x.dueOffset)||!Array.isArray(x.subchecks)||x.subchecks.length>500
+    ||x.when.unit==='monthday'&&!integer(x.when.offset,-1200,1200)||x.time!==null&&(!clock(x.time)||x.when.unit!=='day'&&x.when.unit!=='monthday'&&!(x.repeat&&x.when.unit!=='none'))
+    ||x.dueOffset!==null&&!flowOffset(x.dueOffset)||!Array.isArray(x.subchecks)||x.subchecks.length>500
     ||!x.subchecks.every(s=>fields(s,'id title')&&id(s.id)&&line(s.title,2000)&&String(s.title).trim())||!unique(x.subchecks.map(s=>s.id)))return false;
   const r=x.repeat;
-  return r===null||fields(r,'rule untilOffset count')&&(r.untilOffset===null||offset(r.untilOffset))&&(r.count===null||integer(r.count,1,1000000))
+  return r===null||fields(r,'rule untilOffset count')&&(r.untilOffset===null||flowOffset(r.untilOffset))&&(r.count===null||integer(r.count,1,1000000))
     &&(r.untilOffset===null||r.count===null)&&isTuOp({kind:'repeat.put',id:'validation',opId:'validation',at:1,row:{title:'_',rule:r.rule,start_date:'2000-01-01',ends:{kind:'none'}}});
 }
 /**

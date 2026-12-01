@@ -7,6 +7,7 @@ import type {FlowDraft,PastChoice} from '../../../../lib/flow/task-unit/flow/typ
 import type {TuStore} from '../../../../lib/flow/task-unit/model/store-port';
 import type {SendCommand} from './FlowContext';
 import {DraftEditor,draftWithPlan} from './Author';
+import {offsetWords} from '../../../../lib/flow/task-unit/flow/projection';
 import {anchorPreview,importLines,originalWhen,pushPreview} from './run-model';
 import {dayLabel} from '../line/DateSheet';
 import {ruleLabel} from '../../../../lib/flow/task-unit/repeat/engine';
@@ -61,8 +62,8 @@ export function Owned({flow:f,screen,show,send,busy,base,publishing:open}:Props&
         data.page.where&&'확인할 곳 · '+data.page.where,data.page.left&&'남은 확인 · '+data.page.left,data.page.checkedOn&&'확인 날짜 · '+data.page.checkedOn,
         data.page.cover&&'그림 · '+data.page.cover.label].filter(Boolean).map(line=><p key={line as string}>{line}</p>)}</dd></>}</dl>
     <ol>{data.steps.map(s=><li key={s.id}>{s.title} · {originalWhen(s.when)} {s.time}
-      {s.dueOffset!==null&&<small> · 마감 {s.when.unit==='monthday'?s.dueOffset+'개월 되기 전날':originalWhen({unit:'day',offset:s.dueOffset})}</small>}
-      {s.repeat&&<small> · {ruleLabel(s.repeat.rule)} {s.repeat.count?s.repeat.count+'번':s.repeat.untilOffset!==null?originalWhen({unit:'day',offset:s.repeat.untilOffset})+'까지':''}</small>}
+      {s.dueOffset!==null&&<small> · 마감 {typeof s.dueOffset==='number'?originalWhen({unit:'day',offset:s.dueOffset}):'기준일에서 '+offsetWords(s.dueOffset)}</small>}
+      {s.repeat&&<small> · {ruleLabel(s.repeat.rule)} {s.repeat.count?s.repeat.count+'번':s.repeat.untilOffset!==null?(typeof s.repeat.untilOffset==='number'?originalWhen({unit:'day',offset:s.repeat.untilOffset}):'기준일에서 '+offsetWords(s.repeat.untilOffset))+'까지':''}</small>}
       {s.description&&<p>{s.description}</p>}{s.completion&&<p>끝내는 기준 · {s.completion}</p>}{s.caution&&<p>주의할 점 · {s.caution}</p>}{s.sourceUrl&&<p>단계 출처 · {s.sourceUrl}</p>}{s.subchecks.length>0&&<ul>{s.subchecks.map(c=><li key={c.id}>{c.title}</li>)}</ul>}</li>)}</ol>
     <button disabled={busy} onClick={()=>void send({kind:'flow.publish',flowId:f.id,base:f.seq,confirmed:true}).then(r=>{if(r)back();})}>확인하고 공개하기</button><button onClick={back}>돌아가기</button></>;
   if(screen.kind==='withdraw'||screen.kind==='discard')return <><h2>{screen.kind==='withdraw'?'공개를 내릴까요?':'이 초안을 버릴까요?'}</h2>

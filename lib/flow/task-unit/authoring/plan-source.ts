@@ -77,11 +77,15 @@ export function isPlanSource(x: unknown): x is PlanSource {
 }
 
 const UNITS = ['none', 'day', 'week', 'month', 'monthday'];
+const isOffset = (x: unknown): boolean => Number.isSafeInteger(x) || (!!x && typeof x === 'object' && Number.isSafeInteger((x as Record<string, unknown>).months)
+  && Number.isSafeInteger((x as Record<string, unknown>).days) && [undefined, true].includes((x as Record<string, unknown>).first as true | undefined));
 function isOriginStep(x: unknown): x is OriginStep {
   if (!x || typeof x !== 'object') return false;
-  const r = x as Record<string, unknown>, w = r.when as Record<string, unknown> | null;
+  const r = x as Record<string, unknown>, w = r.when as Record<string, unknown> | null, rep = r.repeat as Record<string, unknown> | null | undefined;
   return ['description', 'completion', 'sourceUrl', 'caution'].every((k) => typeof r[k] === 'string')
-    && !!w && typeof w === 'object' && UNITS.includes(String(w.unit)) && Number.isSafeInteger(w.offset);
+    && !!w && typeof w === 'object' && UNITS.includes(String(w.unit)) && Number.isSafeInteger(w.offset)
+    && (r.dueOffset === undefined || r.dueOffset === null || isOffset(r.dueOffset))
+    && (rep === undefined || rep === null || (typeof rep === 'object' && (rep.untilOffset === null || isOffset(rep.untilOffset))));
 }
 
 /**

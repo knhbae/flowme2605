@@ -17,7 +17,7 @@ import type { TuRepeatDraft } from '../../model/stage3';
 import { occurrencesBetween } from '../../repeat/engine';
 import { TuMemoryBackend } from '../../server/memory-backend';
 import catalog from '../catalog-v62.json';
-import { addDays, daysBetween, isoWeekday } from '../plan-dates';
+import { addDays, daysBetween, isoWeekday, offsetDate } from '../plan-dates';
 import { buildPlanView } from '../plan-view';
 import { movedRepeat, pastStepLimit, pastSteps, planToFlowDraft, type PlanImport } from '../to-flow-draft';
 
@@ -127,7 +127,7 @@ test('every repeat kind × every sheet choice, on each day of the week: what is 
             assert.deepEqual(stored.row.ends, { kind: 'count', count: step.repeat.count }, where + ': ' + step.title + ' keeps its weeks');
             assert.equal(days.length, step.repeat.count, where + ': ' + step.title + ' keeps its weeks');
           } else {
-          const origin = p.date, until = addDays(request.choice.anchor!, step.repeat.untilOffset!);
+          const origin = p.date, until = offsetDate(request.choice.anchor!, step.repeat.untilOffset!);
           const end = (stored.row.ends as { date: string }).date;
           const keep = addDays(stored.row.start_date, daysBetween(origin, until));
           if (request.draft.anchor === 'first') assert.ok(end === keep || (end > keep && end === days[0]), where + ': ' + step.title + ' keeps its length');
