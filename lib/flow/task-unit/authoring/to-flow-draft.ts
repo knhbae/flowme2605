@@ -21,7 +21,8 @@
  */
 import type { FlowDraft, FlowStep, TakeChoice } from '../flow/types';
 import type { TuRepeatRule } from '../model/stage3';
-import type { FlowTask } from './flow-text';
+import type { FlowTask, RelativeOffsetTiming } from './flow-text';
+import type { FlowMonthOffset } from '../flow/types';
 import { chipDate } from './plan-chips';
 import { addDays, addMonthsClamped, daysBetween, isoWeekday, isWholeMonth, monthOffsetOf, offsetDate, periodWeekStarts } from './plan-dates';
 import type { PlanView, ViewPhase, ViewTask } from './plan-view';
@@ -73,20 +74,33 @@ function repeatRule(task: FlowTask | undefined): TuRepeatRule | null {
   return { freq: 'weekly', weekdays: [...t.weekdays] };
 }
 
+/** Timings that give a task no day of its own: its day comes from its phase. */
+const DAYLESS = new Set(['repeat', 'weekly-count', 'weekday-in-week']);
+
 /**
- * 12/1 flow-dates (Codex r3, 원칙): whether a step's dates come from months — its own "N개월 뒤/전" or "N~M개월", or its
- * phase's "N개월 뒤", "N~M개월 뒤", "N개월 안에", "N개월 전부터 M주" ('same': counted from the plan date's own day) or a
- * "N개월 전" / "N~M개월 전" phase ('first': whole calendar months, from the 1st). Such a step stores its day, due and last
- * repeat day in months (flow/types FlowMonthOffset), so another date gets its own days. null otherwise, and for a step that
- * counts from a phase's own date.
+ * 12/1 flow-dates (Codex r3·r4, 원칙: 개월로 말한 값만 개월로): where a step's start is said in months — its own "N개월 뒤/전" or
+ * "N~M개월", or (for a task with no day of its own) its phase's "N개월 뒤", "N~M개월 뒤", "N개월 안에", "N개월 전부터 M주",
+ * "N개월 전" — the start in months, and the end only when the end too is said in months:
+ * - "N개월 뒤" / "N~M개월 뒤": from that day N months on to the day before M+1 months on → start {N}, end {M+1, -1}
+ * - "N개월 안에": the plan's date to N months on → start {0}, end {N}
+ * - "N개월 전" / "N~M개월 전" phase: whole calendar months → start {-M, first}, end {-N+1, -1, first}
+ * - "N개월 전부터 M주", a task's own "N개월 전/뒤": start {∓N}; its length (M주) is in days, so no month end.
+ * null when nothing about the start is in months, or the step counts from a phase's own date.
  */
-function monthContext(phase: ViewPhase | null, source: FlowTask | undefined, base: string, view: PlanView): 'same' | 'first' | null {
+function monthSpan(phase: ViewPhase | null, source: FlowTask | undefined, base: string, view: PlanView):
+  { start: FlowMonthOffset; end: FlowMonthOffset | null; first: boolean } | null {
   if ((view.kind !== 'date' && view.kind !== 'repeat') || base !== view.anchorDate || phase?.ownDate) return null;
   const own = source?.timing ?? null;
-  const timing = own ?? (phase ? view.doc.phases.find((p) => p.id === phase.id)?.timing ?? null : null);
+  const timing = own && !DAYLESS.has(own.kind) ? own : phase ? view.doc.phases.find((p) => p.id === phase.id)?.timing ?? null : null;
   if (!timing || timing.kind !== 'relative-offset' || timing.unit !== 'month') return null;
+  const t: RelativeOffsetTiming = timing;
+  const lo = Math.min(t.from, t.to), hi = Math.max(t.from, t.to), phaseTiming = timing !== own;
+  if (t.direction === 'within') return { start: { months: 0, days: 0 }, end: { months: hi, days: 0 }, first: false };
+  if (t.spanWeeks) return { start: { months: (t.direction === 'before' ? -1 : 1) * t.from, days: 0 }, end: null, first: false };
+  if (t.direction === 'after') return { start: { months: lo, days: 0 }, end: { months: hi + 1, days: -1 }, first: false };
   // A "N개월 전" phase, or a written "N~M개월 전" span, is whole calendar months; one "N개월 전" on a task is that same day.
-  return timing.direction === 'before' && !timing.spanWeeks && (!own || timing.from !== timing.to) ? 'first' : 'same';
+  if (phaseTiming || t.from !== t.to) return { start: { months: -hi, days: 0, first: true }, end: { months: -lo + 1, days: -1, first: true }, first: true };
+  return { start: { months: -t.from, days: 0 }, end: null, first: false };
 }
 
 function stepFor(t: ViewTask, phase: ViewPhase | null, source: FlowTask | undefined, base: string | null, view: PlanView,
@@ -164,23 +178,20 @@ function stepFor(t: ViewTask, phase: ViewPhase | null, source: FlowTask | undefi
       }
     }
   }
-  // 12/1 flow-dates (Codex r3, 원칙): dates that come from months are stored in months — the day ('monthday', or 'month'
-  // for a calendar month's 1st), the due (a span's end) and a repeat's last day — so the Flow taken with another date
-  // gets that date's own days (생후 2개월 접종 from 1/31: 3/31 ~ 4/29; 출생신고 1개월 안에: 1/31 ~ 2/28).
-  const mc = base ? monthContext(phase, source, base, view) : null;
-  if (base && mc) {
-    const first = mc === 'first';
-    const start = w.kind === 'day' ? w.date : w.kind === 'range' ? w.start
-      : (w.kind === 'repeat' || w.kind === 'weekly') && repeat && !repeat.rule.period_only ? w.start : null;
-    if (start) {
-      const at = monthOffsetOf(base, start, first);
-      // A weekly or daily series may start its month on the span's first day: the repeat engine finds its first day from there.
-      if (at.days === 0) when = first ? { unit: 'month', offset: at.months } : { unit: 'monthday', offset: at.months };
-    }
-    if (w.kind === 'range' && w.end !== w.start && !(when.unit === 'month' && isWholeMonth(w.start, w.end)) && !chipDue) {
-      dueOffset = monthOffsetOf(base, w.end, first);
-    }
-    if (repeat && typeof repeat.untilOffset === 'number') repeat = { ...repeat, untilOffset: monthOffsetOf(base, addDays(base, repeat.untilOffset), first) };
+  // 12/1 flow-dates (Codex r3·r4, 원칙): a start said in months is stored in months ('monthday', or 'month' for a calendar
+  // month's 1st), and so is an end said in months (생후 2개월 접종 from 1/31: 3/31 ~ 4/29; 1개월 안에: 1/31 ~ 2/28). An end
+  // said in weeks or days ("2개월 전부터 3주", "반복: 매일 · 2주") is that many days from the start: {start months, days}.
+  // Nothing said in months, nothing changes. A start the month rule does not give (a weekly "주 N회") stays in days.
+  const span = base ? monthSpan(phase, source, base, view) : null;
+  const start = w.kind === 'day' ? w.date : w.kind === 'range' ? w.start
+    : (w.kind === 'repeat' || w.kind === 'weekly') && repeat && !repeat.rule.period_only ? w.start : null;
+  if (base && span && start && offsetDate(base, span.start) === start) {
+    // A weekly or daily series starts on the span's first day: the repeat engine finds its first day from there.
+    when = span.first ? { unit: 'month', offset: span.start.months } : { unit: 'monthday', offset: span.start.months };
+    const endOf = (end: string): FlowMonthOffset => span.end && offsetDate(base, span.end) === end ? span.end
+      : { ...span.start, days: span.start.days + daysBetween(start, end) };
+    if (w.kind === 'range' && w.end !== w.start && !(when.unit === 'month' && isWholeMonth(w.start, w.end)) && !chipDue) dueOffset = endOf(w.end);
+    if (repeat && typeof repeat.untilOffset === 'number') repeat = { ...repeat, untilOffset: endOf(addDays(base, repeat.untilOffset)) };
   }
   if (weekAny) {
     if (time) lossy.push(`"${title}": 주 안에 아무 때나라 시각 ${time}과 알림은 넣지 않아요`);

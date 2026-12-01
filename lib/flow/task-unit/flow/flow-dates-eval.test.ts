@@ -366,3 +366,17 @@ test('Codex r3 원칙: every catalog plan made from one date and taken with anot
   assert.ok(checked>100&&monthly>10,checked+' / '+monthly);
 });
 function plan2(text:string,anchorDate:string){return planToFlowDraft(buildPlanView(text,{today:'2000-01-03',anchorDate,on:[],picks:{}}));}
+
+test('Codex r4 표: start (일·주·개월) × length (일·주·개월) × dates — no months: as 5f3289dd stored; months: as the text gives for the new date', ()=>{
+  const {TABLE,PAIRS,tableAll,tableDraft,tableStored}=require('./flow-dates-table.fixture') as typeof import('./flow-dates-table.fixture');
+  const base=require('./flow-dates-table.base.json') as Record<string,Record<string,string[]>>;
+  // Nothing said in months: exactly what 5f3289dd (before 12/1) stored, for every date pair.
+  assert.deepEqual(tableAll(TABLE.filter(c=>!c.months)),base);
+  assert.deepEqual(Object.keys(base).length,TABLE.filter(c=>!c.months).length);
+  // Something said in months: what the text itself gives when written for the new date (start and length each in its own unit).
+  for(const c of TABLE.filter(x=>x.months))for(const [from,to] of PAIRS)
+    assert.deepEqual(tableStored(tableDraft(c.text,from),to),tableStored(tableDraft(c.text,to),to),c.id+' '+from+' → '+to);
+  // Codex r4: 2개월 전부터 3주 from 11/15, taken with 5/15 → 3/15 ~ 4/4 (the 3 weeks stay 21 days).
+  const spring=TABLE.find(c=>c.id.startsWith('m×w 전'))!;
+  assert.deepEqual(tableStored(tableDraft(spring.text,'2026-11-15'),'2027-05-15'),['장소 확인 day 2027-03-15~2027-04-04','스트레칭 반복 2027-03-15~2027-04-04']);
+});
