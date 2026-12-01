@@ -1,20 +1,25 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import { submittedDetail } from '../../../../lib/flow/task-unit/compute/held-text';
-import { activeHeldOps, type TuSaveState, type TuStore } from '../../../../lib/flow/task-unit/model/store-port';
+import { activeHeldOps, type TuSaveState, type TuStore, type TuWaitingNote } from '../../../../lib/flow/task-unit/model/store-port';
 import styles from './TuToday.module.css';
 import v4 from './TuTodayV4.module.css';
 import { usePreview } from './preview-context';
 import {noteDraft} from '../../../../lib/flow/task-unit/store/held-notes';
+import type { TuConflict } from '../../../../lib/flow/task-unit/model/types';
+import { conflictHeading, openConflictItems } from '../../../../lib/flow/task-unit/compute/conflict-list';
 type RecoveryView=typeof import('./HeldNoteRecovery')['default'];
+const noNotes: readonly TuWaitingNote[] = [], noConflicts: readonly TuConflict[] = [];
 const labels: Record<TuSaveState, string> = {saved:'저장됨',saving:'저장 중',offline:'연결 끊김',failed:'저장 못 함',conflict:'다른 기기에서 고침','memo-draft':'저장 안 한 메모'};
 const icons: Record<TuSaveState, string> = {saved:'✓',saving:'◷',offline:'↯',failed:'!',conflict:'⇄','memo-draft':'◷'};
 const descriptions: Record<TuSaveState,string> = {
   saved:'모든 변경 내용을 저장했습니다.', saving:'이 기기에서 바꾼 내용을 저장하고 있습니다.',
   offline:'연결이 돌아오면 이 기기에 남은 할 일을 보냅니다.', failed:'저장하지 못한 내용이 있습니다. 필요한 글을 복사해 보관할 수 있습니다.',
-  conflict:'같은 칸을 두 기기에서 고쳤습니다. 해당 줄에서 남길 값을 고르세요.',
+  conflict:'같은 칸을 두 기기에서 고쳤습니다. 고를 때까지 각 기기는 자기 값을 보여 줍니다. 아래에서 남길 값을 고르세요.',
   'memo-draft':'그날의 메모에 쓰던 글이 있습니다. 메모 저장을 누르면 계정에 저장합니다.',
 };
-export function SaveBadge({store, open, setOpen}: {store: TuStore; open: boolean; setOpen: (open: boolean) => void}) {
+export function SaveBadge({store, open, setOpen, choose}: {store: TuStore; open: boolean; setOpen: (open: boolean) => void;
+  /** 저장 믿음 (12/1): opens the 두 기기에서 고침 window for one open conflict. */
+  choose?: (conflictId: string) => void}) {
   const status = useSyncExternalStore(store.subscribeStatus, store.getStatus, store.getStatus);
   const preview = usePreview();
   const held = useSyncExternalStore(store.subscribeStatus, store.getHeld, store.getHeld);
@@ -28,6 +33,10 @@ export function SaveBadge({store, open, setOpen}: {store: TuStore; open: boolean
     return ()=>{active=false;window.removeEventListener('online',load);};
   },[needsRecovery,Recovery]);
   const occurrences=useSyncExternalStore(store.subscribe,store.getOccurrences,store.getOccurrences);
+  const readConflicts=()=>choose?store.getConflicts():noConflicts;
+  const conflicts=useSyncExternalStore(store.subscribe,readConflicts,readConflicts);
+  const readWaiting=()=>store.waitingNotes?.() ?? noNotes;
+  const waitingNotes=useSyncExternalStore(store.subscribeStatus,readWaiting,readWaiting);
   const [manual, setManual] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [retryFailed, setRetryFailed] = useState(false);
@@ -58,6 +67,10 @@ export function SaveBadge({store, open, setOpen}: {store: TuStore; open: boolean
       return submittedDetail(op) ?? store.getTask(op.id)?.title ?? '';
     }).filter(Boolean).join('\n');
   }
+  function noteLabel(note: TuWaitingNote) {
+    const title = note.target === 'task' ? store.getTask(note.id)?.title : store.getRepeats().find(r => r.id === note.id)?.title;
+    return Number(note.day.slice(5, 7)) + '/' + Number(note.day.slice(8, 10)) + (title?.trim() ? ' “' + title.trim() + '”' : '');
+  }
   async function discard(command: (typeof held)[number]) {
     const question = command.source
       ? '보관한 원문을 버릴까요? 버리면 한도를 넘긴 글을 복구할 수 없습니다.'
@@ -75,13 +88,22 @@ export function SaveBadge({store, open, setOpen}: {store: TuStore; open: boolean
       <span role="status">2,000자를 넘긴 줄의 원문을 보관했습니다.</span>
       <button type="button" onClick={() => setOpen(true)}>원문 보기</button>
     </div>}
-    {open && <div className={styles.overlay} onClick={close}>
+    {open && <div className={styles.overlay} onClick={close} data-tu-save-sheet="">
       <section className={styles.sheet} role="dialog" aria-label="저장 상태" onClick={event => event.stopPropagation()}>
         <h2>{label}{count}</h2><p>{status.stopped === 'invalid' ? '서버가 한 묶음을 받지 못해 전송을 멈췄습니다. 그 묶음은 아래에 보관했고, 나머지 변경은 이 기기에서 기다립니다.'
           : status.stopped ? '서버 연결 설정을 확인해야 합니다. 바꾼 내용은 이 기기에 있습니다. 설정을 고친 뒤 다시 보내세요.'
           : descriptions[status.state]}</p>
         {!!status.ongoingWaiting && <p data-tu-ongoing-waiting="">하는 중 변경 {status.ongoingWaiting}건은 이 기기에서 기다립니다. 보낼 수 있게 되면 순서대로 보냅니다.</p>}
         {!!status.unconfirmed && <p role="status">{status.unconfirmed}건의 저장 결과를 확인하지 못했어요. 연결되면 다시 확인합니다.</p>}
+        {choose && openConflictItems(conflicts,store.getTask,store.getFolders()).map(item=><div key={item.id} className={styles.held} data-tu-conflict-item="">
+          <strong>두 기기에서 고침</strong><p>{conflictHeading(item)}</p>
+          <button type="button" disabled={store.readOnly} onClick={()=>choose(item.id)}>남길 값 고르기</button>
+        </div>)}
+        {status.state!=='saved' && waitingNotes.map(note=><div key={note.opId} className={styles.held} data-tu-waiting-note="">
+          <strong>기기에서 기다리는 메모</strong>
+          <p>{noteLabel(note)} · {note.text}</p>
+          <button type="button" onClick={()=>void copy(note.text)}>글로 복사</button>
+        </div>)}
         {store.getDayMemoDrafts().map(draft=><div key={draft.id} className={styles.held}>
           <p>{draft.body || '빈 메모'}</p>
           <button type="button" onClick={()=>void copy(draft.body)}>글로 복사</button>

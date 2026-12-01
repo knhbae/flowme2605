@@ -34,7 +34,15 @@ export type Snack = {
   /** 끝낼 때 한 줄 v2: this notice follows one check made on this device. A top-level task may get the 미니바 in its place
    * (the lazy FinishBar decides); a repeat round or a 하위 할 일 is `quiet`: it only counts toward a burst of checks. */
   finish?: { taskId: string; day: string } | { quiet: true };
+  /** 저장 믿음 (12/1): the rows this notice waits on before it says the change is done. Default: the rows its undo target
+   * touched. A notice with neither says its text at once. */
+  track?: readonly string[];
+  /** Said while the change is on its way (default '보내는 중이에요'). */
+  pending?: string;
 };
+/** 저장 상태 (the save badge's sheet) opened from a notice: "저장하지 못했어요 · 저장 상태". */
+export const OPEN_SAVE_STATUS_EVENT = 'flowme:v4-open-save-status';
+export function openSaveStatus() { if (typeof window !== 'undefined') window.dispatchEvent(new Event(OPEN_SAVE_STATUS_EVENT)); }
 export function snack(s: Snack) { if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent<Snack>(SNACK_EVENT, { detail: s })); }
 /** D: 끝낸 일 보기 (보기·되돌리기 menu). Off: done lines leave the list after a moment; on: they stay in place. */
 export const ShowDoneContext = createContext(false);

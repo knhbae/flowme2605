@@ -80,6 +80,8 @@ const weeks = ['첫째', '둘째', '셋째', '넷째', '다섯째', '마지막']
 const frequencies = [['daily', '매일'], ['weekdays', '평일'], ['weekly', '매주'], ['monthly', '매달'], ['yearly', '매년']] as const;
 const EMPTY_RECORDS: ReturnType<TuStore['getDayRecords']> = [];
 const noop = () => {};
+/** 12/1 감사 6절 2: a task's 알림 is kept, but timed notices are not sent yet (only the morning summary is). */
+const NOTIFY_LATER = ' · 준비 중';
 
 function flushStoreNow(store: TuStore) {
   const active = store as TuStore & { flush?: () => Promise<void> };
@@ -1418,7 +1420,7 @@ export function TaskDetail(props: TaskDetailProps) {
             {timed && (
               <div className={v4.drow} data-v4-detail-row="notify">
                 <span className={v4.dl} data-v4-detail-label="알림">알림</span>
-                <span className={v4.dval + (notifyOff ? ' ' + v4.dmute : '')}>{notifyOff ? '꺼짐' : '켜짐'}</span>
+                <span className={v4.dval + (notifyOff ? ' ' + v4.dmute : '')}>{(notifyOff ? '꺼짐' : '켜짐') + NOTIFY_LATER}</span>
                 <button type="button" role="switch" className={v4.dtg} aria-label="알림" aria-checked={!notifyOff}
                   disabled={repeatDisabled} onClick={() => setNotifyOff(!notifyOff)}><i /></button>
               </div>
@@ -1450,7 +1452,7 @@ export function TaskDetail(props: TaskDetailProps) {
             {timed && (
               <div className={v4.drow} data-v4-detail-row="notify">
                 <span className={v4.dl} data-v4-detail-label="알림">알림</span>
-                <span className={v4.dval + (taskRow!.notify_off ? ' ' + v4.dmute : '')}>{taskRow!.notify_off ? '꺼짐' : '켜짐'}</span>
+                <span className={v4.dval + (taskRow!.notify_off ? ' ' + v4.dmute : '')}>{(taskRow!.notify_off ? '꺼짐' : '켜짐') + NOTIFY_LATER}</span>
                 <button type="button" role="switch" className={v4.dtg} aria-checked={!taskRow!.notify_off} aria-label="알림"
                   disabled={store.readOnly} onClick={() => setNotify(!taskRow!.notify_off)}><i /></button>
               </div>

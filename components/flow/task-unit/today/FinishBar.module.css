@@ -26,6 +26,9 @@
 .go { min-height: 32px; padding: 0 12px; border: 0; border-radius: 9px; background: var(--v4-acc); color: var(--v4-onacc); font: inherit;
   font-size: 0.875rem; font-weight: 700; }
 .error { margin: 4px 0 0; font-size: 0.75rem; color: var(--v4-red); }
+.status { margin-left: 6px; min-height: 24px; padding: 0 4px; border: 0; background: none; font: inherit; font-weight: 700; color: var(--v4-accd); text-decoration: underline; }
+/* 저장 믿음 (12/1): the save-status sheet's buttons (다시 시도) sit where the bar is; the bar steps out while it is open. */
+:global(body:has([data-tu-save-sheet])) .bar { visibility: hidden; }
 .tm { position: absolute; left: 0; bottom: 0; height: 2px; width: 100%; background: var(--v4-acc); opacity: .55; transform-origin: left;
   animation: finishShrink 4s linear forwards; }
 .tm[data-paused] { animation-play-state: paused; }

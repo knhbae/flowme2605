@@ -37,7 +37,7 @@ import { markJump, preserveAnchor, readTopVisible, scrollToDay } from './scroll-
 import { folderHomeDay, opensPastView, sideShown, sideView, type SideView } from '../../../../lib/flow/task-unit/compute/wide-layout';
 import { readPhoneView, writePhoneView, type PhoneTodayView } from '../../../../lib/flow/task-unit/compute/phone-today-view';
 import { revealLine } from './reveal';
-import { OPEN_OVERDUE_EVENT, OPEN_REPEAT_DETAIL_EVENT, PreviewContext, ShowDoneContext, snack, v4Part, type RepeatDetailTarget } from './preview-context';
+import { OPEN_OVERDUE_EVENT, OPEN_REPEAT_DETAIL_EVENT, OPEN_SAVE_STATUS_EVENT, PreviewContext, ShowDoneContext, snack, v4Part, type RepeatDetailTarget } from './preview-context';
 import d4 from './TodayD4.module.css';
 import styles from './TuToday.module.css';
 import v4 from './TuTodayV4.module.css';
@@ -235,6 +235,11 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     window.addEventListener(OPEN_REPEAT_DETAIL_EVENT,onOpen);
     return ()=>window.removeEventListener(OPEN_REPEAT_DETAIL_EVENT,onOpen);
   },[preview]);
+  // 저장 믿음 (12/1): "저장하지 못했어요 · 저장 상태" in a notice or the 끝낼 때 bar opens the save badge's sheet.
+  useEffect(()=>{
+    const open=()=>setSaveOpen(true);
+    window.addEventListener(OPEN_SAVE_STATUS_EVENT,open);return ()=>window.removeEventListener(OPEN_SAVE_STATUS_EVENT,open);
+  },[]);
   // V12-3: "밀린 일 열기" from the past view's notes.
   useEffect(()=>{
     if(!preview)return;
@@ -346,6 +351,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     const map=new Map<string,TuConflict[]>();for(const c of conflicts)if(!c.resolved_at)map.set(c.entity_id,[...(map.get(c.entity_id)??[]),c]);return map;
   },[conflicts]);
   const conflict=conflicts.find(c=>c.id===conflictId && !c.resolved_at);
+  const chooseConflict=(id:string)=>{setSaveOpen(false);setConflictId(id);};
   function editing(id:string|null,group:LineGroup) {
     if(!id){setPin(null);return;}
     const row=store.getTask(id);
@@ -492,7 +498,12 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
       if(event.key==='Escape'){setSheet(null);setSettings(false);setSaveOpen(false);setConflictId(null);setPanel(null);}
       if(event.defaultPrevented || event.isComposing || event.key.toLowerCase()!=='z' || !(event.ctrlKey||event.metaKey) || event.altKey || event.shiftKey)return;
       if(event.target instanceof HTMLElement && event.target.closest('input, textarea, [contenteditable="true"], [role="dialog"]'))return;
-      event.preventDefault();if(!store.readOnly)void store.undo().then(()=>{if(preview)snack({text:'되돌렸어요'});});
+      event.preventDefault();if(store.readOnly)return;
+      // 12/1 감사 15: with nothing to undo the shortcut says so (the 보기 menu says '변경 없음' the same way).
+      const last=store.peekUndo?.();
+      if(store.peekUndo && !last){if(preview)snack({text:'되돌릴 변경이 없어요'});return;}
+      void store.undo().then(()=>{if(preview)snack({text:'되돌렸어요',pending:'되돌리는 중이에요',...(last?{track:last.ids}:{})});},
+        ()=>{if(preview)snack({text:'되돌리지 못했어요'});});
     };
     window.addEventListener('keydown',key);return()=>window.removeEventListener('keydown',key);
   },[store,wide]);
@@ -557,7 +568,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
         <div className={v4.r1}><button type="button" className={v4.back} onClick={()=>setPast(false)}>‹ 오늘</button>
           {/* V12-D2: on PC and a tablet held sideways the badge sits on this row, as on 오늘 (it opens the right column). */}
           {(desktop || wide && land) && overdueBadge()}
-          <div className={v4.rt}><div className={v4.save}><SaveBadge store={store} open={saveOpen} setOpen={setSaveOpen}/></div></div></div>
+          <div className={v4.rt}><div className={v4.save}><SaveBadge store={store} open={saveOpen} setOpen={setSaveOpen} choose={chooseConflict}/></div></div></div>
         <div className={v4.pastTitle2}><h1>지난 날</h1><span>어제까지 끝낸 일 {pastDone}개</span></div>
       </header>:preview?<header className={v4.top+' '+d4.top+(compactTop?' '+v4.cmp:'')} data-v4-top={compactTop?'compact':'full'}>
         {/* D (11/23, review): 오늘 · + 할 일 · 보기 (the date is in the day header once); 밀린 일 and the old screen's lines are quiet links. */}
@@ -566,7 +577,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
           <button type="button" className={v4.title+' '+d4.title} onClick={()=>navigate(tab)}>{tabs[tab]}</button>}
           {tab==='calendar' && calendarLabel && <span className={v4.mon}>· {calendarLabel}</span>}
           {tab==='today' && (compactTop || wide) && links()}
-          <div className={v4.rt}><div className={v4.save}><SaveBadge store={store} open={saveOpen} setOpen={setSaveOpen}/></div>
+          <div className={v4.rt}><div className={v4.save}><SaveBadge store={store} open={saveOpen} setOpen={setSaveOpen} choose={chooseConflict}/></div>
             {/* 옮기기 v2 ②: [고르기] (phone, tablet); a PC picks lines with Ctrl/Shift clicks. */}
             {tab==='today' && !desktop && !store.readOnly && <button type="button" className={d4.menuBtn} data-v4-select-start="" onClick={actions.beginSelect}>고르기</button>}
             {tab==='today' && <button type="button" className={d4.pastHistoryBtn} data-v4-past-history="" title="지난 기록 보기" aria-label="지난 기록 보기" onClick={()=>setSheet('completed')}>
@@ -587,7 +598,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
         {tab==='today' && !desktop && panelButtons.filter(([key,,count])=>count>0 || panel===key).map(([key,name,n])=>
           <button type="button" key={key} aria-expanded={panel===key} onClick={()=>setPanel(panel===key?null:key)}>{name} <small>{n}개</small></button>)}
         <button type="button" aria-label="되돌리기" disabled={store.readOnly} onClick={()=>void store.undo()}>↶</button>
-        <SaveBadge store={store} open={saveOpen} setOpen={setSaveOpen}/>
+        <SaveBadge store={store} open={saveOpen} setOpen={setSaveOpen} choose={chooseConflict}/>
         {!wide && !(tab==='folders' && folderId) && <button type="button" aria-label="설정" onClick={()=>setSettings(true)}>⚙</button>}
       </header>}
       {migrationEntry?.(settings,preview?setMigLink:undefined)}

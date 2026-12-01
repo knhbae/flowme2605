@@ -10,7 +10,7 @@ import { whenLabel } from '../line/DateSheet';
 import { continueNote, shouldAskDone } from '../../../../lib/flow/task-unit/compute/task-detail';
 import { LineMenu, LineMenuV4, type MenuAction, type QuickWhen } from '../today/LineMenu';
 import { loadV4Parts, openOverdue, snack, usePreview, v4Part, type Snack } from '../today/preview-context';
-import { doneText, movedText } from '../../../../lib/flow/task-unit/compute/today-d4';
+import { doneText, movedText, movingText } from '../../../../lib/flow/task-unit/compute/today-d4';
 import { addDays, startOfWeek } from '../../../../lib/flow/task-unit/compute/dates';
 import { groupTitle } from '../../../../lib/flow/task-unit/compute/workspace';
 import { ONGOING_WRITE, ongoingMenuNote } from '../../../../lib/flow/task-unit/model/ongoing-read';
@@ -142,7 +142,7 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     const sub=t.ids.length===1?(first?'“'+first+'”':undefined):'“'+first+'” 외 '+(t.ids.length-1)+'건';
     const day=d.when?.do_unit==='day'&&d.when.do_date&&t.mode==='move'?d.when.do_date:null;
     void run(()=>transferTasks(store,t.ids,d,t.mode),prefix+action,
-      target=>day?{text:movedText(day,t.ids.length),sub,view:day,undo:target}:{text:(prefix+action).replace('옮겼습니다.','옮겼어요').replace('복사했습니다.','복사했어요'),sub,undo:target});
+      target=>day?{text:movedText(day,t.ids.length),pending:movingText(day,t.ids.length),sub,view:day,undo:target}:{text:(prefix+action).replace('옮겼습니다.','옮겼어요').replace('복사했습니다.','복사했어요'),sub,undo:target});
   }
   function start(ids:readonly string[],mode:TransferMode='move'){
     if(!ids.length || store.readOnly)return;setMenu(null);setTransfer({ids:[...ids],mode,direct:false});dismiss();setError('');

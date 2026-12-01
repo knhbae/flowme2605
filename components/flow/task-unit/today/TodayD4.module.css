@@ -20,6 +20,8 @@
 @media (prefers-reduced-motion: reduce) { .snackBar { animation: none; opacity: .5; } }
 
 /* ---------- sheets (보기·되돌리기, 밀린 일 날짜, N건 옮기기) ---------- */
+/* 저장 믿음 (12/1): the save-status sheet's buttons sit where the notice is; it steps out while the sheet is open. */
+:global(body:has([data-tu-save-sheet])) .snack { visibility: hidden; }
 .scrim { position: fixed; inset: 0; z-index: 30; display: flex; align-items: flex-end; justify-content: center; background: var(--v4-scrim); }
 .sheet { width: 100%; max-width: 560px; max-height: min(86dvh, 720px); display: flex; flex-direction: column; border-radius: 16px 16px 0 0;
   background: var(--v4-sheet); color: var(--v4-ink); padding-bottom: env(safe-area-inset-bottom); }

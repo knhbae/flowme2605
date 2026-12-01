@@ -3,6 +3,7 @@ import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import { useState } from 'react';
 import { whenLabel } from '../line/DateSheet';
 import styles from './TuToday.module.css';
+import { conflictHeading, openConflictItems } from '../../../../lib/flow/task-unit/compute/conflict-list';
 function label(value: TuConflictValue) {
   if ('title' in value) return value.title;
   if ('memo' in value) return value.memo || '메모 없음';
@@ -24,6 +25,7 @@ export function ConflictPick({conflict, store, close}: {conflict: TuConflict; st
   return <div className={styles.overlay} onClick={close}><section className={styles.sheet} role="dialog"
     aria-label="두 기기에서 고침" onClick={event => event.stopPropagation()}>
     <h2>두 기기에서 고침</h2>
+    {openConflictItems([conflict],store.getTask,store.getFolders()).map(item=><p key={item.id} data-tu-conflict-what="">{conflictHeading(item)}</p>)}
     <div className={styles.choices}>{choices.map(choice => <div key={choice.device ?? 'kept'}>
       <p>{label(choice.value)}</p>
       <button type="button" disabled={store.readOnly || busy} onClick={()=>void resolve(choice.kind,choice.device)}>

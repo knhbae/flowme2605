@@ -8,6 +8,8 @@ export type TuJournalEntry = { text: string; caret: number; base: number; at: nu
 export type TuSaveState = 'saved' | 'saving' | 'offline' | 'failed' | 'conflict' | 'memo-draft';
 export type TuDayMemoEdit = {id:string;body:string;base:number};
 export type CommandReceipt = 'applied' | 'noop' | 'kept-other' | 'rejected' | 'unknown';
+export type TuWaitingNote = { opId: string; target: 'task' | 'repeat'; id: string; day: string; text: string };
+export type TuSendState = 'sending' | 'waiting' | 'unknown' | 'sent';
 export type TuSaveStatus = { state: TuSaveState; count: number; unconfirmed?:number; stopped?:'invalid'|'origin-denied'|'signing-config';
   /** '하는 중' 1단계: commands holding a 하는 중 change that wait on this device (switch off, or not sent yet). */
   ongoingWaiting?:number };
@@ -68,6 +70,15 @@ export interface TuStore {
   getHeld(): readonly TuHeldCommand[];
   /** 'queued' when this op id is durably in the local queue or held list, 'pending' while its local commit is still in flight. */
   localOpState?(opId: string): 'queued' | 'pending' | null;
+  /** 저장 믿음 (12/1): where this device's changes to these rows stand on the way to the server. 'sending' while one is
+   * being written or waits to go, 'waiting' when it waits because the server cannot be reached (offline, sign-in, a stop),
+   * 'unknown' when it went but its reply was lost, 'sent' when none is left (also a store with no server). A rejected one
+   * moves to getHeld(). */
+  sendState?(ids: readonly string[]): TuSendState;
+  /** The rows an undoable command touched (its undo entry): the last one, or the one that starts with firstOpId. */
+  commandIds?(target: { firstOpId: string } | 'last'): string[] | null;
+  /** Notes (a day's 한 줄) written on this device that wait to go: the save-status sheet shows and copies them. */
+  waitingNotes?(): readonly TuWaitingNote[];
   retryHeld(cmdId: string): Promise<void>;
   getSavedNote(target:'task'|'repeat',id:string,day:string):{expected:string|null;text:string};
   resolveHeldNote(cmdId:string,edit:{expected:string|null;text:string;confirmed?:boolean}):Promise<void>;

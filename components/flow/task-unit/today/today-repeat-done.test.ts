@@ -668,7 +668,7 @@ test('6. 상단 "지난 기록 보기" 버튼(SaveBadge 유지) 및 보기 메�
   assert.ok(tuTodaySrc.includes('data-v4-past-history=""'));
   assert.ok(tuTodaySrc.includes('aria-label="지난 기록 보기"'));
   assert.ok(tuTodaySrc.includes("onClick={()=>setSheet('completed')}"));
-  assert.ok(tuTodaySrc.includes('<SaveBadge store={store} open={saveOpen} setOpen={setSaveOpen}/>'));
+  assert.ok(tuTodaySrc.includes('<SaveBadge store={store} open={saveOpen} setOpen={setSaveOpen} choose={chooseConflict}/>'));
   assert.ok(!tuTodaySrc.includes('setShowDone'), 'showDone toggle state removed from TuToday');
 });
 

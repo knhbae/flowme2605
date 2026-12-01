@@ -37,7 +37,7 @@ export function MorningPush({ call, readOnly }: { call: PushCall; readOnly: bool
     finally { if (!controller.signal.aborted) setBusy(false); }
   }
   const toggle = () => run(async signal => {
-    if (on) { if (await turnOff(call, signal)) { setOn(false); setNote('아침 요약을 껐습니다.'); } else setNote('끄지 못했습니다. 다시 시도해 주세요.'); return; }
+    if (on) { if (await turnOff(call, signal)) { setOn(false); setNote('이 기기의 아침 요약을 껐습니다. 이 기기로는 알림이 오지 않습니다.'); } else setNote('끄지 못했습니다. 다시 시도해 주세요.'); return; }
     const result = await turnOn(call, publicKey, signal);
     if (result.ok) { setOn(true); setNote('켰습니다. 할 일이나 마감이 있는 날 오전 8시에 이 기기로 보냅니다.'); } else setNote(NOTE[result.reason]);
   });
@@ -47,8 +47,8 @@ export function MorningPush({ call, readOnly }: { call: PushCall; readOnly: bool
   });
   const supported = typeof window !== 'undefined' && pushSupported();
   return <fieldset data-v12-morning-push="" disabled={readOnly || on === null}>
-    <legend>아침 요약 (이 기기로 받기)</legend>
-    <label><input type="checkbox" role="switch" aria-checked={!!on} checked={!!on} disabled={busy || (!supported && !on)} onChange={() => void toggle()}/>아침 요약 받기</label>
+    <legend>이 기기로 받는 알림</legend>
+    <label><input type="checkbox" role="switch" aria-checked={!!on} checked={!!on} disabled={busy || (!supported && !on)} onChange={() => void toggle()}/>이 기기에서 아침 요약 받기</label>
     <p>오전 8시에 오늘 할 일과 마감을 두 줄로 알려 줍니다. 할 일도 마감도 없는 날에는 보내지 않습니다.</p>
     <button type="button" disabled={busy || !on} onClick={() => void test()}>지금 시험 보내기</button>
     {!supported && on === false && <p>{NOTE.unsupported}</p>}

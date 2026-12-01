@@ -8,7 +8,7 @@ import { newCmdId, newDeviceId, newOpId, newTaskId } from '../model/ids';
 import { clipTuText, TU_MEMO_LIMIT, TU_TITLE_LIMIT } from '../model/limits';
 import { keyBetween } from '../model/sort-key';
 import type { TuOp, TuPutOp, TuPutRow } from '../model/ops';
-import { activeHeldOps, type TuConsumedInput, type TuDayMemoEdit, type TuHeldCommand, type TuJournalEntry, type TuSaveStatus, type TuStore } from '../model/store-port';
+import { activeHeldOps, type TuSendState, type TuWaitingNote, type TuConsumedInput, type TuDayMemoEdit, type TuHeldCommand, type TuJournalEntry, type TuSaveStatus, type TuStore } from '../model/store-port';
 import type { TuDayRecord, TuFolder, TuTask, TuWhen } from '../model/types';
 import type { TuOpenValue } from '../model/wire';
 import { memoryDatabase, openTuDb, rowKey, type Snapshot, type TuDatabase, type WriteKind } from './idb';
@@ -128,6 +128,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
   let unsent=false;
   let receiptNotice:ReturnType<typeof setTimeout>|undefined;
   let lateBatchId:string|undefined;
+  let waitingCache:{snapshot:Snapshot;notes:readonly TuWaitingNote[]}|undefined;
   function watchReceipt(batch:Snapshot['meta']['batch']) {
     clearTimeout(receiptNotice);
     lateBatchId=undefined;
@@ -389,6 +390,37 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     purgeExpired:()=>commit([{...head('account'),kind:'trash.purge'}]),
     getStatus:()=>status,getSyncNotice:()=>notice,subscribeStatus(fn){listeners.add(fn);return ()=>{listeners.delete(fn);};},
     getHeld:()=>held,
+    sendState(ids):TuSendState{
+      if(!options.transport)return 'sent';
+      const set=new Set(ids);
+      const touches=(ops:readonly TuOp[])=>ops.some(op=>set.has(op.id));
+      // Read on every store change while a notice watches; the line journal (localStorage) is left out on purpose: a notice
+      // follows a committed change, and text still being typed is not that change.
+      if([...pending.values()].some(p=>touches(p.ops)) || ids.some(id=>inputWrites.has(id)))return 'sending';
+      const lost=new Set(snapshot.meta.unconfirmedBatches?.map(b=>b.batchId) ?? []);
+      if(lateBatchId)lost.add(lateBatchId);
+      let queued=false,unknown=false;
+      for(const q of snapshot.outbox.values())if(touches(q.ops)){
+        if(q.batchId && lost.has(q.batchId))unknown=true;else queued=true;
+      }
+      if(queued)return network!=='ready' || !online() || snapshot.meta.stop ? 'waiting' : 'sending';
+      return unknown?'unknown':'sent';
+    },
+    waitingNotes(){
+      if(waitingCache?.snapshot===snapshot)return waitingCache.notes;
+      const notes:TuWaitingNote[]=[];
+      for(const q of [...snapshot.outbox.values()].sort((a,b)=>a.key-b.key))for(const op of q.ops){
+        const text=op.kind==='note.put'?op.values.note:undefined;
+        if(op.kind==='note.put' && typeof text==='string' && text.trim())notes.push({opId:op.opId,target:op.target,id:op.id,day:op.day,text});
+      }
+      waitingCache={snapshot,notes:waitingCache && equal(waitingCache.notes,notes)?waitingCache.notes:notes};
+      return waitingCache.notes;
+    },
+    commandIds(target){
+      const entries=snapshot.meta.undo;
+      const entry=target==='last'?entries.at(-1):entries[commandUndoIndex(snapshot,target)];
+      return entry?[...new Set(entry.ops.map(op=>op.id))]:null;
+    },
     localOpState(opId){
       for(const q of [...snapshot.outbox.values(),...snapshot.held.values()])
         if(q.ops.some(op=>op.opId===opId))return 'queued';

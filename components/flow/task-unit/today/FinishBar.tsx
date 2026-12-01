@@ -17,7 +17,9 @@ import {
 import { PROGRESS_NOTES_WRITE, recordLimit } from '../../../../lib/flow/task-unit/model/record-extra';
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
-import type { Snack } from './preview-context';
+import { openSaveStatus, type Snack } from './preview-context';
+import { SAVE_STATUS_LABEL, SEND_UNKNOWN_TEXT, SEND_WAITING_TEXT, startSendWatch } from '../../../../lib/flow/task-unit/compute/send-watch';
+import { useSendPhase } from './use-send-phase';
 import { keyboardInset } from './reveal';
 import s from './FinishBar.module.css';
 
@@ -54,6 +56,8 @@ export function planFinishBar(store: TuStore, snack: Snack, clock: FinishClock, 
 }
 
 type Mode = 'chips' | 'write';
+export const FINISH_CHECK_FAILED = '끝낸 표시를 저장하지 못했어요';
+const clipNote = (text: string) => text.length > 40 ? text.slice(0, 40) + '…' : text;
 const focusVisible = (el: EventTarget) => { try { return el instanceof Element && el.matches(':focus-visible'); } catch { return false; } };
 type Timer = { left: number; since: number; handle: ReturnType<typeof setTimeout> | null; done: () => void };
 
@@ -83,6 +87,11 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, end, e
   // A save that failed keeps the bar and the typed text, with the reason in the bar itself (not a notice that can be replaced).
   const [error, setError] = useState('');
   const busy = useRef(false), failed = useRef(false);
+  // 저장 믿음 (12/1): the check (and what this bar writes for the task) on its way to the server. A rejection or a wait shows
+  // in the bar with 저장 상태, and the bar stays until it is closed.
+  const [watch] = useState(() => startSendWatch(store, [taskId], target.undo.firstOpId));
+  const phase = useSendPhase(store, watch);
+  const trouble = phase === 'failed' ? FINISH_CHECK_FAILED : phase === 'waiting' ? SEND_WAITING_TEXT : phase === 'unknown' ? SEND_UNKNOWN_TEXT : '';
 
   function commit(op: TuOp | null, report = true): Promise<boolean> {
     if (!op) return Promise.resolve(true);
@@ -153,7 +162,7 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, end, e
     if (!ok) { saveFailed(); return; }
     failed.current = false;
     finish('closed');
-    if (written && written !== had) notice({ text: '한 줄 남겼어요' });
+    if (written && written !== had) notice({ text: '한 줄 남겼어요', pending: '한 줄 보내는 중이에요', track: [taskId], sub: '“' + clipNote(written) + '”' });
   }
   function removeChosenFeel() {
     void commit(finishUndoNoteOp(store.getRecordNotes(), taskId, day, live.current.chosen, { legacyExt: legacyExt() }));
@@ -176,7 +185,7 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, end, e
     if (result === 'undo-failed') { end('closed'); notice({ text: '되돌리지 못했어요' }); return; }
     end('undone');
     const redo = target.redoDone;
-    notice({ text: '되돌렸어요', ...(redo ? { action: { label: '다시 끝내기', run: () => { void store.setDone(redo, true, localToday()); } } } : {}) });
+    notice({ text: '되돌렸어요', pending: '되돌리는 중이에요', track: [taskId], ...(redo ? { action: { label: '다시 끝내기', run: () => { void store.setDone(redo, true, localToday()); } } } : {}) });
   }
 
   // 4 s, then down (one ignore). Esc anywhere but a field or an open dialog closes it the same way.
@@ -193,6 +202,9 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, end, e
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+  // A check the server turned down keeps the bar (and its 저장 상태) until it is closed; a wait only says so. After the
+  // mount effect above, so a refusal already known when the bar opens stops its first timer too.
+  useEffect(() => { if (phase === 'failed' && live.current.mode === 'chips') stopTimer(); }, [phase]);
   // The check undone elsewhere (the line's circle, 자세히, another device) while the bar is open: the chosen feel goes, the note stays.
   useEffect(() => store.subscribe(() => {
     if (ended.current || busy.current) return;
@@ -290,7 +302,9 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, end, e
           <button type="button" className={s.pen + (hasNote ? ' ' + s.has : '')} data-v4-finish-pen="" onClick={openLine}>{hasNote ? '✎ 한 줄 있음' : '✎ 한 줄'}</button>
         </div>}
     {error && <p className={s.error} role="alert" data-v4-finish-error="">{error}</p>}
-    {mode === 'chips' && <span key={timerKey} className={s.tm} data-paused={paused ? '' : undefined} style={{ animationDuration: timerMs + 'ms' }} aria-hidden="true" />}
+    {!error && trouble && <p className={s.error} role="status" data-v4-finish-send={phase}>{trouble}
+      <button type="button" className={s.status} onClick={openSaveStatus}>{SAVE_STATUS_LABEL}</button></p>}
+    {mode === 'chips' && phase !== 'failed' && <span key={timerKey} className={s.tm} data-paused={paused ? '' : undefined} style={{ animationDuration: timerMs + 'ms' }} aria-hidden="true" />}
   </section>;
 }
 

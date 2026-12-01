@@ -1,0 +1,110 @@
+// 저장 믿음 (12/1 평가): the screens that say a change is saved, the save-status sheet, 반복 '앞으로 모두에 적용', 알림, 빈 되돌리기.
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { readFileSync } from 'node:fs';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
+import type { TuConflict, TuTask } from '../../../../lib/flow/task-unit/model/types';
+import { promoteActionLabel, promoteAppliedNotice, promoteFields } from '../../../../lib/flow/task-unit/repeat/edit-model';
+import type { TuOccurrence, TuRepeat } from '../../../../lib/flow/task-unit/model/stage3';
+const req = createRequire(__filename); req.extensions['.css'] = m => { m.exports = {}; };
+Object.assign(globalThis, { React });
+const { SaveBadge } = req('./SaveBadge') as typeof import('./SaveBadge');
+const { ConflictPick } = req('./ConflictPick') as typeof import('./ConflictPick');
+const { NotificationSettings, NOTIFY_DEVICE_LATER, NOTIFY_NOT_SENT, NOTIFY_ONLY_MORNING } = req('../settings/NotificationSettings') as typeof import('../settings/NotificationSettings');
+const { PreviewContext } = req('./preview-context') as typeof import('./preview-context');
+
+const here = path.dirname(__filename);
+const src = (file: string) => readFileSync(path.join(here, file), 'utf8').replace(/\r\n/g, '\n');
+const noop = () => noop;
+const task = { id: 'task-a', title: '두 화면 같은 할 일' } as TuTask;
+const conflict = (id: string, grp: TuConflict['grp']) => ({ id, entity: 'task', entity_id: 'task-a', grp, kept: grp === 'title' ? { title: 'PC 제목' } : { do_unit: 'day', do_date: '2026-12-02', do_time: null },
+  other: [], ext: {}, resolved_at: null, resolution: null, resolved_by: null } as unknown as TuConflict);
+function fakeStore(over: Partial<TuStore> = {}): TuStore {
+  return { readOnly: false, deviceId: 'device-a', subscribeStatus: noop, subscribe: noop, getStatus: () => ({ state: 'conflict', count: 2 }),
+    getHeld: () => [], getOccurrences: () => [], getConflicts: () => [conflict('c1', 'title'), conflict('c2', 'when')],
+    getTask: (id: string) => id === 'task-a' ? task : undefined, getFolders: () => [], getRepeats: () => [], getDayMemoDrafts: () => [],
+    waitingNotes: () => [], getSettings: () => ({}), ...over } as unknown as TuStore;
+}
+
+test('L1 P1: 저장 상태 lists each open conflict by task and field with 남길 값 고르기, and the window names it', () => {
+  const html = renderToStaticMarkup(React.createElement(SaveBadge, { store: fakeStore(), open: true, setOpen: () => {}, choose: () => {} }));
+  assert.match(html, /data-tu-save-sheet=""/);
+  assert.equal(html.split('data-tu-conflict-item=""').length - 1, 2);
+  assert.ok(html.includes('“두 화면 같은 할 일”의 제목') && html.includes('“두 화면 같은 할 일”의 날짜'), html);
+  assert.ok(html.includes('남길 값 고르기'));
+  const pick = renderToStaticMarkup(React.createElement(ConflictPick, { store: fakeStore(), conflict: conflict('c1', 'title'), close: () => {} }));
+  assert.ok(pick.includes('“두 화면 같은 할 일”의 제목'), pick);
+  // TuToday closes the sheet and opens that conflict's window.
+  const today = src('TuToday.tsx');
+  assert.ok(today.includes('const chooseConflict=(id:string)=>{setSaveOpen(false);setConflictId(id);};'));
+  assert.equal(today.split('choose={chooseConflict}/>').length - 1, 3);
+});
+
+test('1회차 2절 1: after a 503 the note written on this device shows in 저장 상태 and can be copied', () => {
+  const store = fakeStore({ getStatus: () => ({ state: 'failed', count: 0 }), getConflicts: () => [],
+    waitingNotes: () => [{ opId: 'op-1', target: 'task', id: 'task-a', day: '2026-12-01', text: '생각보다 빨리 끝남' }] });
+  const html = renderToStaticMarkup(React.createElement(SaveBadge, { store, open: true, setOpen: () => {} }));
+  assert.ok(html.includes('기기에서 기다리는 메모'), html);
+  assert.ok(html.includes('12/1 “두 화면 같은 할 일” · 생각보다 빨리 끝남'), html);
+  assert.ok(/data-tu-waiting-note="">[\s\S]*?글로 복사/.test(html));
+});
+
+test('1회차 2절 1·2: notices wait for the server; the bar and the notice step out of the save-status sheet', () => {
+  const snack = src('D4Snackbar.tsx'), bar = src('FinishBar.tsx');
+  // Every notice after a change watches its rows (its undo target, or track) and picks its text by the send phase.
+  assert.ok(snack.includes('s.track ?? (s.undo ? store.commandIds?.(s.undo) : null)'));
+  assert.ok(snack.includes('sendNoticeText(phase, s.text, s.pending)'));
+  assert.ok(snack.includes("if (!shown || pending || phase === 'sending') return;"), 'no 5 s countdown before an answer');
+  assert.ok(snack.includes("!!s.undo && phase !== 'failed'"), 'a refused change offers 저장 상태, not 되돌리기');
+  // 한 줄 남겼어요 only once the server has the note.
+  assert.ok(bar.includes("notice({ text: '한 줄 남겼어요', pending: '한 줄 보내는 중이에요', track: [taskId]"));
+  assert.ok(bar.includes('startSendWatch(store, [taskId], target.undo.firstOpId)') && bar.includes('data-v4-finish-send={phase}'));
+  // 다시 시도 in the sheet is not covered (1회차 2절 2).
+  assert.match(src('FinishBar.module.css'), /:global\(body:has\(\[data-tu-save-sheet\]\)\) \.bar \{ visibility: hidden; \}/);
+  assert.match(src('TodayD4.module.css'), /:global\(body:has\(\[data-tu-save-sheet\]\)\) \.snack \{ visibility: hidden; \}/);
+  assert.ok(src('TuToday.tsx').includes('window.addEventListener(OPEN_SAVE_STATUS_EVENT,open)'));
+});
+
+test('감사 15: Ctrl/⌘+Z with nothing to undo says so instead of 되돌렸어요', () => {
+  const today = src('TuToday.tsx');
+  const at = today.indexOf('const last=store.peekUndo?.();');
+  assert.ok(at > 0);
+  const block = today.slice(at, at + 400);
+  assert.ok(block.includes("if(store.peekUndo && !last){if(preview)snack({text:'되돌릴 변경이 없어요'});return;}"), block);
+  assert.ok(block.indexOf('되돌릴 변경이 없어요') < block.indexOf('store.undo()'));
+});
+
+test('L1 P2: 앞으로 모두에 적용 names what it carries forward on both paths', () => {
+  const series = { id: 'r', title: '종이 봉투 살피기', time: null, memo: null, rule: { freq: 'daily' } } as unknown as TuRepeat;
+  const occ = { title_snapshot: '저녁 종이 봉투 살피기', time: '17:00:00', memo: null } as unknown as TuOccurrence;
+  // From the notice: only the field just edited.
+  assert.deepEqual(promoteFields(series, occ, { fields: ['title'] }), ['title']);
+  assert.equal(promoteActionLabel(['title']), '제목을 앞으로 모두에 적용');
+  assert.equal(promoteAppliedNotice(['title']), '제목을 앞으로 모두에 적용했어요');
+  // From the menu's confirm: every changed field.
+  assert.deepEqual(promoteFields(series, occ, {}), ['title', 'time']);
+  assert.equal(promoteAppliedNotice(['title', 'time']), '제목·시간을 앞으로 모두에 적용했어요');
+  assert.equal(promoteAppliedNotice(['memo']), '메모를 앞으로 모두에 적용했어요');
+  const row = src('../repeat/RepeatRowV4.tsx');
+  assert.ok(row.includes('text: promoteAppliedNotice(fields),') && row.includes('label: promoteActionLabel([editedField]),'));
+});
+
+test('감사 6절 1·2·14: 알림 has one device switch (the morning push) and marks what is not sent as 준비 중', () => {
+  const store = fakeStore();
+  const props = { store, owner: 'o', day: '2026-12-01', rows: [], overdue: 0, close: () => {}, open: () => {} };
+  const plain = renderToStaticMarkup(React.createElement(NotificationSettings, props));
+  assert.ok(!plain.includes('이 기기에서 알림 받기'), 'the local-only box is gone');
+  assert.ok(plain.includes(NOTIFY_DEVICE_LATER) && plain.includes(NOTIFY_NOT_SENT) && plain.includes('앞으로 보낼 알림 · 준비 중'), plain);
+  assert.ok(plain.includes('오늘 알림 계획 · 아직 보내지 않음'));
+  const push = async () => ({ ok: false as const, reason: 'not-ready' });
+  const v4 = renderToStaticMarkup(React.createElement(PreviewContext.Provider, { value: true },
+    React.createElement(NotificationSettings, { ...props, push: push as never })));
+  assert.ok(v4.includes('이 기기에서 아침 요약 받기') && v4.includes(NOTIFY_ONLY_MORNING) && !v4.includes(NOTIFY_DEVICE_LATER), v4);
+  assert.equal(v4.split('type="checkbox"').length - 1, 1 + 4, 'the push switch and the four 준비 중 account switches');
+  const settings = src('../settings/NotificationSettings.tsx');
+  assert.ok(!settings.includes('localStorage') && !settings.includes('deviceKey'));
+});

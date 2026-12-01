@@ -237,6 +237,31 @@ export function buildOccurrenceCheckOp(
 }
 
 export type PromoteField = 'title' | 'time' | 'memo';
+const PROMOTE_FIELD_NAME: Record<PromoteField, string> = { title: '제목', time: '시간', memo: '메모' };
+const promoteNames = (fields: readonly PromoteField[]) => {
+  const names = (['title', 'time', 'memo'] as const).filter(f => fields.includes(f)).map(f => PROMOTE_FIELD_NAME[f]);
+  return names.join('·') + eulReul(names.at(-1) ?? '');
+};
+/** 12/1 평가 L1 P2: the fields a promote really carries forward (the notice's 바로가기 sends only the field just edited;
+ * the menu's confirm sends every changed one, the memo when asked). */
+export function promoteFields(series: TuRepeat, occurrence: TuOccurrence,
+  options: { includeMemo?: boolean; fields?: readonly PromoteField[] }): PromoteField[] {
+  const diff = occurrenceThisOnlyDiff(series, occurrence);
+  const allow = options.fields ? new Set(options.fields) : null;
+  const out: PromoteField[] = [];
+  if (diff.title && (!allow || allow.has('title'))) out.push('title');
+  if (diff.time && (!allow || allow.has('time'))) out.push('time');
+  if (diff.memo && (allow ? allow.has('memo') : Boolean(options.includeMemo))) out.push('memo');
+  return out;
+}
+/** "제목을 앞으로 모두에 적용했어요" / "제목·시간을 …": names what went forward. */
+export function promoteAppliedNotice(fields: readonly PromoteField[]): string {
+  return fields.length ? promoteNames(fields) + ' ' + PROMOTE_APPLIED_NOTICE : PROMOTE_APPLIED_NOTICE;
+}
+/** The once-notice's 바로가기 names its one field: "제목을 앞으로 모두에 적용". */
+export function promoteActionLabel(fields: readonly PromoteField[]): string {
+  return fields.length ? promoteNames(fields) + ' ' + ONCE_PROMOTE_LABEL : ONCE_PROMOTE_LABEL;
+}
 
 export function buildPromoteSplitOp(
   series: TuRepeat,
@@ -244,28 +269,17 @@ export function buildPromoteSplitOp(
   occurrence: TuOccurrence,
   options: { includeMemo?: boolean; fields?: readonly PromoteField[]; base?: number; writeExtras?: boolean },
 ): Extract<TuOp, { kind: 'repeat.split' }> | null {
-  const diff = occurrenceThisOnlyDiff(series, occurrence);
-  const allow = options.fields ? new Set(options.fields) : null;
+  const fields = promoteFields(series, occurrence, options);
   const writeExtras = options.writeExtras ?? REPEAT_EXTRAS_WRITE;
   const draft: TuRepeatDraft = {
     ...getDraft(series, writeExtras),
     start_date: day,
     ends: remainingEnd(series, day),
   };
-  let changed = false;
-  if (diff.title && (!allow || allow.has('title'))) {
-    draft.title = occurrence.title_snapshot;
-    changed = true;
-  }
-  if (diff.time && (!allow || allow.has('time'))) {
-    draft.time = shortTime(occurrence.time);
-    changed = true;
-  }
-  if (diff.memo && (allow ? allow.has('memo') : Boolean(options.includeMemo))) {
-    draft.memo = normMemo(occurrence.memo);
-    changed = true;
-  }
-  if (!changed) return null;
+  if (fields.includes('title')) draft.title = occurrence.title_snapshot;
+  if (fields.includes('time')) draft.time = shortTime(occurrence.time);
+  if (fields.includes('memo')) draft.memo = normMemo(occurrence.memo);
+  if (!fields.length) return null;
   return buildRepeatSplitOp(series, day, draft, options.base, writeExtras);
 }
 

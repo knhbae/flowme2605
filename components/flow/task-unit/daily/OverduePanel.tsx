@@ -14,7 +14,7 @@ import { similarOpenTask } from '../../../../lib/flow/task-unit/compute/today-v4
 import { bulkOps } from '../../../../lib/flow/task-unit/compute/overdue-bulk';
 import { snack, usePreview } from '../today/preview-context';
 import { QuickDayList } from '../today/D4Parts';
-import { doneText, monthDay, movedText } from '../../../../lib/flow/task-unit/compute/today-d4';
+import { doneText, monthDay, movedText, movingText } from '../../../../lib/flow/task-unit/compute/today-d4';
 import { setOccurrence } from '../../../../lib/flow/task-unit/repeat/commands';
 import { DayHistory, useOverdue } from './overdue-core';
 import d4 from '../today/TodayD4.module.css';
@@ -108,7 +108,7 @@ export function OverduePanel({store,today,model}:{store:TuStore;today:string;mod
       for(const item of items){const row=item.kind==='task'&&store.getTask(item.id);const max=row&&flows?.limit(row);
         if(row&&max&&day>max&&flows?.move(row,{do_unit:'day',do_date:day,do_time:row.do_time}))return Promise.resolve();}
       return run(()=>bulkOps(items,item=>changes(item,{do_unit:'day',do_date:day,do_time:timeOf(item)})),'옮겼습니다.',
-        target=>({text:movedText(day,items.length),sub:items.length===1?'“'+items[0].title+'”':'“'+items[0].title+'” 외 '+(items.length-1)+'건',view:day,undo:target}));
+        target=>({text:movedText(day,items.length),pending:movingText(day,items.length),sub:items.length===1?'“'+items[0].title+'”':'“'+items[0].title+'” 외 '+(items.length-1)+'건',view:day,undo:target}));
     }}
     done={item=>{
       if(item.kind==='repeat'){const repeat=store.getRepeats().find(r=>r.id===item.id && !r.deleted_at);if(!repeat||!item.date)return;

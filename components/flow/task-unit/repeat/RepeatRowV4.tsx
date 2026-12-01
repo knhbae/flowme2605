@@ -18,7 +18,7 @@ import {
   activeSeriesFor, buildDeleteRepeatOp, buildOccurrenceEditOp, buildOccurrenceMenuItems,
   buildPromoteSplitOp, buildStopSeriesOp, DETACH_NOTICE, DETACH_SUB_LINK, DETACH_SUB_PREFIX,
   isPastRule, isStalePromoteRepeat, ONCE_EDITED_NOTICE, ONCE_PROMOTE_LABEL, ONCE_TAG,
-  occurrenceThisOnlyDiff, PROMOTE_APPLIED_NOTICE, PROMOTE_CONFLICT_ACTION, PROMOTE_CONFLICT_NOTICE,
+  occurrenceThisOnlyDiff, promoteActionLabel, promoteAppliedNotice, promoteFields, PROMOTE_CONFLICT_ACTION, PROMOTE_CONFLICT_NOTICE,
   promoteConfirmInfo, watchPromoteSplit, type OccurrenceMenuKey, type PromoteField,
 } from '../../../../lib/flow/task-unit/repeat/edit-model';
 import { fitText, observeText } from '../line/auto-height';
@@ -181,6 +181,7 @@ export function RepeatRowV4({
     }
     const latestOcc = resolveRepeatOccurrence(store.getRepeats(), store.getOccurrences(), liveRepeat, day, today).occurrence;
     if (!latestSeries || !latestOcc) return;
+    const fields = promoteFields(latestSeries, latestOcc, { includeMemo: opts.includeMemo, fields: opts.fields });
     const op = buildPromoteSplitOp(latestSeries, day, latestOcc, {
       includeMemo: opts.includeMemo,
       fields: opts.fields,
@@ -190,7 +191,7 @@ export function RepeatRowV4({
     watchPromoteSplit({ opId: op.opId, repeatId: latestSeries.id, day });
     await store.commitOps([op]);
     snack({
-      text: PROMOTE_APPLIED_NOTICE,
+      text: promoteAppliedNotice(fields),
       undo: { firstOpId: op.opId },
     });
   }
@@ -205,7 +206,7 @@ export function RepeatRowV4({
       undo: { firstOpId },
       action: canPromote
         ? {
-            label: ONCE_PROMOTE_LABEL,
+            label: promoteActionLabel([editedField]),
             run: () => {
               void executePromote({
                 seriesId: latestSeries.id,

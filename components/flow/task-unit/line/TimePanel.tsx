@@ -30,7 +30,7 @@ export function TimePanel({ value, onToday, nowMinutes, choose, alarmOn, setAlar
       <span>알림</span>
       <button type="button" role="switch" aria-checked={alarmOn} className={styles.switch} onClick={() => setAlarm(!alarmOn)}>
         {alarmOn ? '켜짐' : '꺼짐'}</button>
-      <small>{current}에 맞춰 · 미리 알릴 시간은 설정에서</small>
+      <small>할 일 시각에 맞춘 알림은 아직 준비 중이에요</small>
     </div>}
   </div>;
 }

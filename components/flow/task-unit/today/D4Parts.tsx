@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { checkCommand, transferTasks } from '../../../../lib/flow/task-unit/actions/commands';
 import { addDays, endOfMonth, localToday, weekday } from '../../../../lib/flow/task-unit/compute/dates';
-import { monthDay, movedText, quickDays } from '../../../../lib/flow/task-unit/compute/today-d4';
+import { monthDay, movedText, movingText, quickDays } from '../../../../lib/flow/task-unit/compute/today-d4';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import { snack } from './preview-context';
 import d4 from './TodayD4.module.css';
@@ -88,7 +88,7 @@ export function FolderMoveSheet({ store, folderTitle, day, ids, close }: { store
       if (!ops.length) { close(); return; }
       await store.commitOps(ops);
       close();
-      snack({ text: movedText(to, chosen.length), sub: chosen.length === 1 ? '“' + chosen[0].title + '”' : '“' + chosen[0].title + '” 외 ' + (chosen.length - 1) + '건',
+      snack({ text: movedText(to, chosen.length), pending: movingText(to, chosen.length), sub: chosen.length === 1 ? '“' + chosen[0].title + '”' : '“' + chosen[0].title + '” 외 ' + (chosen.length - 1) + '건',
         view: to, undo: { firstOpId: ops[0].opId } });
     } catch (e) { setError(e instanceof RangeError ? e.message : '옮기지 못했어요. 다시 시도해 주세요.'); }
   }

@@ -135,6 +135,6 @@ test('wiring: which checks carry `finish`, and the bar takes the notice\'s place
     assert.equal(/\bfinish:/.test(src(f)), false, f);
   const snackbar = src('components/flow/task-unit/today/D4Snackbar.tsx');
   assert.match(snackbar, /if \(plan\.target\) \{ setShown\(null\); setBar/);
-  assert.match(snackbar, /if \(r\.announce\) setShown\(\{ text: FINISH_DAY_OFF_TEXT/);
+  assert.match(snackbar, /if \(r\.announce\) present\(\{ text: FINISH_DAY_OFF_TEXT/);
   assert.match(src('components/flow/task-unit/today/TuToday.tsx'), /\{preview && !store\.readOnly && <FinishAskSetting owner=\{store\.owner\}\/>\}/);
 });
