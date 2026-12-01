@@ -279,13 +279,13 @@ test('1. 공통 칸 순서 스냅샷: 일반 자세히와 반복 자세히가 �
       })),
   );
 
-  // Exact full snapshots for both kinds after 자세히 정리 (11/27): 체크 + 제목 share one unlabeled line,
-  // 마감 · 반복 · 장소 show only with a value, 끝 sits inside 반복 규칙, a normal task deletes only from the top ⋯.
+  // Exact full snapshots for both kinds after 자세히 한 뼈대 (묶음 5): 체크 + 제목 share one unlabeled line, then 기록 → 언제
+  // (날짜·시간, 걸리는 시간) → 하위 할 일 → 폴더 → 메모·알림 → 값 있는 추가 항목; 끝 sits inside 반복 규칙; 복사 · 지우기 under a line.
   assert.deepEqual(extractLabels(normalHtml), [
     '오늘 기록',
     '날짜·시간',
+    '걸리는 시간',
     '폴더',
-    '하위 할 일',
     '메모',
     '알림',
     '장소',
@@ -294,9 +294,10 @@ test('1. 공통 칸 순서 스냅샷: 일반 자세히와 반복 자세히가 �
     '오늘 기록',
     '날짜·시간',
     '반복 규칙',
+    '걸리는 시간',
     '폴더',
-    '하위 할 일',
-    '메모',
+    '모든 회차',
+    '이번만',
     '알림',
     '지우기',
   ]);
@@ -319,8 +320,8 @@ test('1. 공통 칸 순서 스냅샷: 일반 자세히와 반복 자세히가 �
     '날짜·시간',
     '반복 규칙',
     '폴더',
-    '하위 할 일',
-    '메모',
+    '모든 회차',
+    '이번만',
     '알림',
     '장소',
     '비용',
@@ -332,8 +333,12 @@ test('1. 공통 칸 순서 스냅샷: 일반 자세히와 반복 자세히가 �
 
   // Shared core labels appear in identical order in both kinds
   const sharedSnapshot = [
-    '오늘 기록', '날짜·시간', '폴더', '하위 할 일', '메모', '알림',
+    '오늘 기록', '날짜·시간', '걸리는 시간', '폴더', '알림',
   ];
+  // Group heads (text) in one order for both kinds; a repeat with checklist items shows 하위 할 일 between 언제 and 폴더.
+  const groups = (html: string) => [...html.matchAll(/data-v4-detail-group="([^"]+)"/g)].map(m => m[1]);
+  assert.deepEqual(groups(normalHtml), ['record', 'when', 'where', 'notes']);
+  assert.deepEqual(groups(repeatHtml), ['record', 'when', 'subtasks', 'where', 'notes']);
   const sharedSet = new Set(sharedSnapshot);
   assert.deepEqual(extractLabels(normalHtml).filter(l => sharedSet.has(l)), sharedSnapshot);
   assert.deepEqual(extractLabels(repeatHtml).filter(l => sharedSet.has(l)), sharedSnapshot);
@@ -571,7 +576,7 @@ test('3. 반복 추가 값(장소·비용·준비물·걸리는 시간): REPEAT_
   }
   assert.ok(repeatDisabledHtml.includes('aria-disabled="true"'));
   assert.ok(repeatDisabledHtml.includes('반복 할 일은 아직 지원하지 않아요'));
-  assert.ok(!repeatDisabledHtml.includes('data-v4-addf='), 'Step A hides extra add chips on repeat');
+  assert.ok(!/data-v4-add="(place|cost|supplies|duration)"/.test(repeatDisabledHtml), 'Step A hides extra add chips on repeat');
   assert.ok(!repeatDisabledHtml.includes('한강 공원'), 'occurrence-only override stays out of repeat template');
 
   // (B) Write gate = true (default Step B): editable rows, removes unsupported note, no occurrence override leak
@@ -584,11 +589,13 @@ test('3. 반복 추가 값(장소·비용·준비물·걸리는 시간): REPEAT_
   assert.ok(repeatHtml.includes('data-v4-addf=""') && repeatHtml.includes('+ 준비물'));
 
   // Row order of extra fields (plus surrounding anchors) matches normal detail.
-  // 자세히 정리 (11/27): 장소 joins the value rows after 알림; only the repeat keeps a bottom 지우기 row.
-  const normalAnchorOrder = ['폴더', '하위 할 일', '메모', '알림', '장소', '비용', '준비물', '걸리는 시간'];
+  // 자세히 한 뼈대 (묶음 5): 걸리는 시간 sits under 언제; 장소 · 비용 · 준비물 with a value come after 메모·알림.
+  const normalAnchorOrder = ['걸리는 시간', '폴더', '메모', '알림', '장소', '비용', '준비물'];
   assert.deepEqual(extractLabels(normalHtml).filter(l => new Set(normalAnchorOrder).has(l)), normalAnchorOrder);
-  assert.deepEqual(extractLabels(repeatDisabledHtml).filter(l => new Set(normalAnchorOrder).has(l)), normalAnchorOrder);
-  const repeatAnchorOrder = ['폴더', '하위 할 일', '메모', '알림', '장소', '비용', '걸리는 시간', '지우기'];
+  // Step A keeps its four disabled rows together after 알림.
+  const lockedOrder = ['폴더', '알림', '장소', '비용', '준비물', '걸리는 시간'];
+  assert.deepEqual(extractLabels(repeatDisabledHtml).filter(l => new Set(lockedOrder).has(l)), lockedOrder);
+  const repeatAnchorOrder = ['걸리는 시간', '폴더', '모든 회차', '알림', '장소', '비용', '지우기'];
   assert.deepEqual(extractLabels(repeatHtml).filter(l => new Set(repeatAnchorOrder).has(l)), repeatAnchorOrder);
 
   // Save behavior for BOTH gate=false (never emits own_values) and default gate=true (keeps only template own_values, never leaks override)
@@ -1611,6 +1618,14 @@ test('8. r4 P2 base after split: 연속 앞으로 저장(제목·목표·언제�
     treeA = harnessA.render(TaskDetail, propsA, false);
     const memoArea = findElements(treeA, el => el.type === 'textarea' && el.props['aria-label'] === '메모')[0];
     (memoArea.props.onCompositionEnd as (e: unknown) => void)({ currentTarget: { value: '연속 메모' } });
+    // 결정 #8: a repeat without a memo asks once where the first memo goes; '모든 회차에' is the series memo (repeat.split).
+    if ('data-v4-memo-first' in memoArea.props) {
+      await new Promise(r => setTimeout(r, 0));
+      treeA = harnessA.render(TaskDetail, propsA, false);
+      const toAll = findElements(treeA, el => el.type === 'button' && el.props['data-v4-memo-to'] === 'all')[0];
+      assert.ok(toAll, 'the first memo asks 모든 회차에 / 이번만');
+      (toAll.props.onClick as () => void)();
+    }
     await new Promise(r => setTimeout(r, 20));
     await storeA.flush();
     const split4 = storeA.getRepeats().find(r => r.prev_repeat_id === split3.id)!;
@@ -1634,11 +1649,11 @@ test('8. r4 P2 base after split: 연속 앞으로 저장(제목·목표·언제�
     const folderBtn = findElements(treeA, el => el.type === 'button' && 'data-v4-rsec-folder-btn' in el.props)[0];
     (folderBtn.props.onClick as (e: unknown) => void)({ currentTarget: {} });
     treeA = harnessA.render(TaskDetail, propsA, false);
-    // 폴더 고르기 v1: '폴더' opens the 찾기 창; picking there sets the series' folder (saved with the rest).
-    const { FolderFind } = req('../line/FolderPicker') as typeof import('../line/FolderPicker');
-    const finder = findElements(treeA, el => el.type === FolderFind)[0];
-    assert.ok(finder, '폴더 opens the 찾기 창');
-    (finder.props.pick as (id: string | null) => void)(folderId);
+    // 폴더 고르기 v1 (item 6): '폴더' opens the same chip step as the write line; picking sets the series' folder (saved with the rest).
+    const { FolderChooser } = req('../line/FolderPicker') as typeof import('../line/FolderPicker');
+    const finder = findElements(treeA, el => el.type === FolderChooser)[0];
+    assert.ok(finder, '폴더 opens the folder chips');
+    (finder.props.choose as (id: string | null) => void)(folderId);
     treeA = harnessA.render(TaskDetail, propsA, false);
     const saveBtnA = findElements(treeA, el => el.type === 'button' && 'data-v4-repeat-save' in el.props)[0];
     await (saveBtnA.props.onClick as () => Promise<void>)();
@@ -2238,20 +2253,19 @@ test('13. 자세히 정리: 체크+제목 한 줄, 빈 칸은 + 줄, ⋯에는 �
     'data-v4-detail-row="notify"', '시간을 정한 일만', 'data-v4-detail-row="delete"', '체크로 기록 중']) {
     assert.ok(!html.includes(gone), gone);
   }
-  // Every empty field is one '+' chip, in Gemini order.
+  // Every empty field is one '+' chip, in the mockup order (묶음 5): 하위 · 마감 · 반복 · (기록 종류) · 장소 · 비용 · 준비물 · 링크 · 사진·파일.
   const chips = [...html.matchAll(/data-v4-add="([^"]+)"/g)].map(m => m[1]);
-  assert.deepEqual(chips, ['due', 'repeat', 'kind', 'place', 'cost', 'supplies', 'duration']);
+  assert.deepEqual(chips, ['sub', 'due', 'repeat', 'kind', 'place', 'cost', 'supplies', 'after', 'link', 'photo']);
   assert.ok(html.includes('목표 / 기록 종류'));
+  assert.ok(html.includes('data-v4-detail-label="걸리는 시간"'), '걸리는 시간 is a row under 언제, never a chip');
 
-  // The top ⋯ holds 복사 · 지우기 only (옮기기 is the 날짜·시간 / 폴더 rows).
+  // No ⋯ at the top right: 복사 · 지우기 sit under a line at the bottom.
   const render = statefulDetail(TaskDetail, { store, id: plain.id, today: TODAY, backLabel: '오늘' } as const);
   let tree = render();
-  const menuBtn = findElements(tree, el => el.type === 'button' && el.props['aria-label'] === '복사·지우기')[0];
-  assert.ok(menuBtn);
-  (menuBtn.props.onClick as () => void)();
-  tree = render();
-  const items = findElements(tree, el => el.type === 'button' && el.props.role === 'menuitem').map(buttonText);
-  assert.deepEqual(items, ['복사', '지우기']);
+  assert.equal(findElements(tree, el => el.type === 'button' && el.props['aria-label'] === '복사·지우기').length, 0);
+  const endGroup = findElements(tree, el => el.props?.['data-v4-detail-end'] === '')[0];
+  assert.ok(endGroup);
+  assert.deepEqual(findElements(endGroup, el => el.type === 'button').map(buttonText), ['복사', '지우기']);
 
   // '+ 마감' opens the 마감 row with its picker; '+ 목표 / 기록 종류' opens the 체크/진행률/목표 choices.
   (findElements(tree, el => el.type === 'button' && el.props['data-v4-add'] === 'due')[0].props.onClick as () => void)();
@@ -2260,7 +2274,7 @@ test('13. 자세히 정리: 체크+제목 한 줄, 빈 칸은 + 줄, ⋯에는 �
   assert.equal(findElements(tree, el => el.props?.['data-v4-detail-row'] === 'due').length, 1, '마감 row shows while picking');
   assert.equal(findElements(tree, el => el.props?.['data-v4-kind-box'] === '').length, 1, 'kind choices open');
   const chipsAfter = findElements(tree, el => el.type === 'button' && typeof el.props['data-v4-add'] === 'string').map(el => el.props['data-v4-add']);
-  assert.deepEqual(chipsAfter, ['repeat', 'place', 'cost', 'supplies', 'duration']);
+  assert.deepEqual(chipsAfter, ['sub', 'repeat', 'place', 'cost', 'supplies', 'after', 'link', 'photo']);
 
   // A done task: filled circle, struck title, and the date word next to it.
   const doneHtml = renderToStaticMarkup(React.createElement(TaskDetail, { store, id: done.id, today: TODAY, backLabel: '오늘' }));
@@ -2283,11 +2297,11 @@ test('14. 자세히 정리: 진행률·목표형은 오늘 진행 기록 줄의 
   assert.equal(findElements(tree, el => el.props?.['data-v4-kind-box'] === '').length, 1);
 
   const html = renderToStaticMarkup(React.createElement(TaskDetail, { store, id: task.id, today: TODAY, backLabel: '오늘' }));
-  assert.deepEqual(extractLabels(html), ['오늘 기록', '날짜·시간', '마감', '폴더', '하위 할 일', '메모', '알림', '장소']);
+  assert.deepEqual(extractLabels(html), ['오늘 기록', '날짜·시간', '마감', '걸리는 시간', '폴더', '메모', '알림', '장소']);
   assert.ok(html.includes('>오늘 기록<') && !html.includes('오늘 진행 기록'), 'the label is short enough for one line at 390px (Codex 11/30)');
   assert.match(html, /3\/8잔/);
   const chips = [...html.matchAll(/data-v4-add="([^"]+)"/g)].map(m => m[1]);
-  assert.deepEqual(chips, ['repeat', 'cost', 'supplies', 'duration']);
+  assert.deepEqual(chips, ['sub', 'repeat', 'cost', 'supplies', 'after', 'link', 'photo']);
 });
 
 test('15. 자세히 정리: 반복은 규칙과 끝을 한 줄로 보여 주고(매일 · 끝 없음), 시간 없는 반복에는 알림 줄이 없다', () => {

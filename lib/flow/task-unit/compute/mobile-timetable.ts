@@ -8,6 +8,7 @@ import { compareOrder } from '../model/sort-key';
 import type { TuFolder, TuTask } from '../model/types';
 import { projectRepeats } from '../repeat/projection';
 import { weekday } from './dates';
+import { ownDatedTimedOn } from './subtask-date';
 import { quickTimes } from './line-input';
 import {
   blockDurationMinutes, blockedBandStartMinutes, DAY_MINUTES, formatTimeMinutes, layoutDayBlocks, parseTimeMinutes,
@@ -59,6 +60,13 @@ export function timetableDay(input: {
     if (startMin === null) { if (task.status !== 'done') unplacedTasks.push(task); continue; }
     timed.push({ kind: 'task', key: task.id, task, title: titleOf(task.title), folderId: task.folder_id, startMin,
       durationInfo: readTaskDuration(task.own_values), done: task.status === 'done' });
+  }
+  // 묶음 5 (하위 날짜): a subtask with its own date and time is a block on that day, titled '위 › 하위', in its root's folder.
+  for (const s of ownDatedTimedOn(input.tasks, day)) {
+    const startMin = parseTimeMinutes(s.task.do_time);
+    if (startMin === null) continue;
+    timed.push({ kind: 'task', key: s.task.id, task: s.task, title: s.title, folderId: s.folderId, startMin,
+      durationInfo: readTaskDuration(s.task.own_values), done: s.task.status === 'done' });
   }
   for (const occ of projectRepeats(input.repeats, input.occurrences, day, day, today)) {
     if (occ.unit !== 'day' || occ.day !== day || occ.status === 'skipped') continue;

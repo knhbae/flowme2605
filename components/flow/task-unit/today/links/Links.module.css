@@ -1,0 +1,24 @@
+/* 링크 칸 (LINK-FIELD-PLAN-v1.md 2절): rows inside the 자세히 group box (TuTodayV4 .dsec / .drow). Tokens from TuTodayV4.module.css .root. */
+.row.row { gap: 4px; }
+.open { flex: 1; min-width: 0; display: flex; align-items: baseline; gap: 6px; min-height: 44px; padding: 12px 0; color: var(--v4-ink);
+  text-decoration: none; }
+.open:hover .title { text-decoration: underline; }
+.site { flex: none; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 13px; color: var(--v4-ink2); }
+.title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 16px; }
+.go { flex: none; font-size: 13px; color: var(--v4-ink2); }
+.bad { flex: 1; min-width: 0; overflow-wrap: anywhere; color: var(--v4-ink2); }
+.more.more { flex: none; width: 36px; min-height: 36px; padding: 0; border-radius: 8px; background: none; color: var(--v4-ink2); font-size: 16px; }
+.more.more[aria-expanded="true"] { background: var(--v4-bg); color: var(--v4-ink); }
+.menu { display: flex; flex-wrap: wrap; gap: 6px; margin: 0 8px 8px; padding: 6px; border-radius: 8px; background: var(--v4-bg); }
+.menuBtn.menuBtn { min-height: 36px; padding: 0 12px; border-radius: 8px; background: var(--v4-field); color: var(--v4-ink); font-size: 13px; font-weight: 600; }
+.menuRed.menuRed { color: var(--v4-red); }
+.form { display: flex; flex-direction: column; gap: 6px; margin: 0 8px 8px; }
+.input { width: 100%; min-width: 0; min-height: 40px; padding: 0 10px; border: 1px solid var(--v4-line); border-radius: 8px; background: var(--v4-bg);
+  color: var(--v4-ink); font: inherit; font-size: 16px; }
+.input:focus-visible { outline: 2px solid var(--v4-flow); outline-offset: -1px; }
+.btns { display: flex; gap: 8px; justify-content: flex-end; }
+.btn.btn { min-height: 36px; padding: 0 14px; border-radius: 8px; background: var(--v4-bg); color: var(--v4-ink); font-size: 13px; font-weight: 600; }
+.btnMain.btnMain { background: var(--v4-flow); color: var(--v4-onacc); }
+.err { margin: 0; font-size: 13px; color: var(--v4-red); }
+.add.add { min-height: 36px; margin: 0 8px 4px; padding: 0 8px; background: none; color: var(--v4-accd); font-size: 13px; font-weight: 600; }
+.full { margin: 0 16px 8px; font-size: 13px; color: var(--v4-ink3); }

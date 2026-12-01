@@ -13,6 +13,13 @@
 .row small,.hit small {display:block;color:var(--flowme-text-secondary,#556156);font-size:12px;white-space:pre-wrap;}
 .hit {display:block;width:100%;text-align:start;}
 .group h3 {font-weight:600;padding:5px 0;}
+/* 자세히·옮기기 v1 (10): 설정 › 복구, one place with three sections (휴지통 · 저장 안 된 글 · 가져오기 취소한 Flow). */
+.place {padding-block:8px 12px;border-bottom:1px solid var(--flowme-border,#dce1d9);}
+.place:last-child {border-bottom:0;}
+.place h3 {font-size:16px;font-weight:700;margin:0 0 4px;}
+.placeNote {font-size:13px;color:var(--flowme-text-secondary,#556156);margin:0 0 8px;}
+/* 찾기: a memo result's kind (메모 · 하루 메모 · 기록 · 끝낼 때 한 줄) leads its second line. */
+.kind {font-weight:600;color:var(--flowme-text,#20241f);}
 .overdue {min-width:0;padding:10px 12px;}
 .history {font-size:13px;margin:5px 12px;color:var(--flowme-text-secondary,#556156);white-space:pre-wrap;overflow-wrap:anywhere;}
 .highlight {outline:2px solid var(--flowme-action,#365741);outline-offset:2px;border-radius:5px;}

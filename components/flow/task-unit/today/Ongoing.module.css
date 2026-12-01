@@ -16,14 +16,7 @@
 .empty { padding: 8px 16px; font-size: 13px; color: var(--v4-ink3); }
 .pausedHead { display: block; width: 100%; min-height: 40px; padding: 0 16px; text-align: start; font-size: 13px; color: var(--v4-ink2); }
 .row[data-v4-ongoing-mode='paused'] .title { color: var(--v4-ink2); }
-.sheet { display: grid; gap: 4px; }
-.sheetHead { display: flex; align-items: baseline; gap: 8px; }
-.sheetHead h2 { margin: 0; overflow-wrap: anywhere; }
-.detailLink { flex: none; margin-inline-start: auto; padding: 4px 0; border: 0; background: none; font-size: 13px; color: var(--v4-ink2); }
 .badge { flex: none; padding: 0 8px; border-radius: 999px; background: var(--v4-flow-bg); font-size: 12px; line-height: 18px; font-weight: 600; color: var(--v4-flow-ink); }
-.opt { display: grid !important; gap: 2px; width: 100%; text-align: start; border-top: 1px solid var(--v4-line) !important; border-radius: 0 !important; }
-.opt b { font-size: 16px; color: var(--v4-ink); }
-.opt span { font-size: 13px; color: var(--v4-ink2); }
 .pick { display: grid; gap: 8px; padding: 8px 0 4px; }
 .pick p { margin: 0; font-size: 13px; color: var(--v4-ink2); }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; }

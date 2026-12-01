@@ -1,0 +1,20 @@
+/* 묶음 5 (DETAIL-MOVE-v1 1번): the task-menu skeleton's own parts; tiles, chips and rows reuse TuTodayV4's menu classes. */
+.meta { display: flex; align-items: baseline; gap: 8px; }
+.meta > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.meta .detail { flex: none; min-height: 32px; padding: 0 0 0 8px; border: 0; border-radius: 8px; background: none; font-size: 13px; font-weight: 600;
+  color: var(--v4-accd); }
+.meta .detail:hover, .meta .detail:focus-visible { background: none; text-decoration: underline; }
+.badge { flex: none; padding: 0 8px; border-radius: 999px; background: var(--v4-field); font-size: 12px; line-height: 18px; font-weight: 600; color: var(--v4-ink2); }
+.badge.flow { background: var(--v4-flow-bg); color: var(--v4-flow-ink); }
+.qnote { margin-inline-start: 8px; font-weight: 400; color: var(--v4-ink3); }
+.txt { flex: 1; display: grid; gap: 2px; min-width: 0; padding-block: 4px; }
+.lb { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.em { margin-inline-start: auto; font-style: normal; font-size: 13px; color: var(--v4-ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rs { font-size: 13px; line-height: 18px; color: var(--v4-ink2); }
+/* 반복 그만두기 sits under the line but is not red (only 지우기 is). */
+.calm.calm.calm { color: var(--v4-ink); }
+.calm.calm.calm.calm > span:first-child { background: var(--v4-sheetfield); color: var(--v4-ink2); }
+.pick { white-space: nowrap; }
+/* PC 240px popover: the 날짜 고르기 chip is an icon, rows a bit tighter. */
+.pop .pick svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; vertical-align: middle; }
+.pop .rs { display: none; }

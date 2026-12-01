@@ -12,6 +12,7 @@ import { isRepeatOwnValues, readGoal, readOwnValues, REPEAT_EXTRAS_WRITE, resolv
 import { resolveRepeatLinks } from '../model/task-links';
 import { isItemMemo, itemMemoText, resolveItemMemos } from '../model/item-memo';
 import { PROGRESS_STAGE } from '../model/progress-stage';
+import { detachedMemo } from './memo';
 import { occurrenceCountThrough, periodOnlyStart, repeatUnit } from './engine';
 
 type OccValue=Extract<TuOp,{kind:'occ.put'}>['value'];
@@ -98,7 +99,7 @@ export function detachOps(store:TuStore,repeat:TuRepeat,day:string,when:TuWhen,o
     t.do_unit===when.do_unit && t.do_date===when.do_date).sort(compareOrder);
   const sort_key=keyBetween(peers.at(-1)?.sort_key??null,null,store.deviceId.slice(-2));
   if(!sort_key)throw new RangeError('그 자리에 줄을 더 넣을 수 없습니다.');
-  const ops:TuOp[]=[{...head(id),kind:'task.put',row:{title:occurrence?.title_snapshot??repeat.title,memo:occurrence?occurrence.memo:repeat.memo,
+  const ops:TuOp[]=[{...head(id),kind:'task.put',row:{title:occurrence?.title_snapshot??repeat.title,memo:detachedMemo(repeat,occurrence),
     folder_id:repeat.folder_id,sort_key,...when}}];
   if(repeat.notify_off)ops.push({...head(id),kind:'task.set',group:'notify',base:0,value:{notify_off:true}});
   // 기록 종류 v3 (Codex int-g P1): the moved round keeps the repeat's goal and what was recorded on it (the number, how it

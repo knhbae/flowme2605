@@ -61,10 +61,11 @@ test('⋯ opened from the past view: a note with a link to 밀린 일 instead of
   const props = {task, choose: () => {}, when: () => {}, close: () => {}, today, nextWeek: '2026-11-23', dayLabel: '11월 19일'};
   const pastHtml = renderToStaticMarkup(React.createElement(LineMenuV4, {...props, pastNote: () => {}}));
   assert.match(pastHtml, /날짜는 밀린 일에서 바꿉니다\. <button type="button">밀린 일 열기 ›<\/button>/);
-  assert.ok(!pastHtml.includes('날짜 바꾸기'), 'no date row');
+  assert.ok(!pastHtml.includes('data-v4-menu-group="date"'), 'no date row');
   const plain = renderToStaticMarkup(React.createElement(LineMenuV4, props));
-  assert.ok(plain.includes('날짜 바꾸기') && !plain.includes('밀린 일 열기'));
-  assert.ok(plain.indexOf('자세히') < plain.indexOf('날짜 바꾸기'), '자세히 first (V12-6)');
+  assert.ok(plain.includes('data-v4-menu-group="date"') && !plain.includes('밀린 일 열기'));
+  // 묶음 5: 자세히 › sits in the head (the date · folder line), above the tiles and the 옮기기 row.
+  assert.ok(plain.indexOf('자세히 ›') < plain.indexOf('data-v4-menu-group="date"'), '자세히 first (V12-6)');
 });
 
 test('if marking done fails, the task written on a past day stays open there, in 밀린 일, never lost', async () => {

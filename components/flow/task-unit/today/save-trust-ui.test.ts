@@ -49,7 +49,7 @@ test('1회차 2절 1: after a 503 the note written on this device shows in 저�
   const store = fakeStore({ getStatus: () => ({ state: 'failed', count: 0 }), getConflicts: () => [],
     waitingNotes: () => [{ opId: 'op-1', target: 'task', id: 'task-a', day: '2026-12-01', text: '생각보다 빨리 끝남' }] });
   const html = renderToStaticMarkup(React.createElement(SaveBadge, { store, open: true, setOpen: () => {} }));
-  assert.ok(html.includes('기기에서 기다리는 메모'), html);
+  assert.ok(html.includes('기기에서 기다리는 기록'), html); // 이름 정리 (묶음 5): a held note is a 기록
   assert.ok(html.includes('12/1 “두 화면 같은 할 일” · 생각보다 빨리 끝남'), html);
   assert.ok(/data-tu-waiting-note="">[\s\S]*?글로 복사/.test(html));
 });

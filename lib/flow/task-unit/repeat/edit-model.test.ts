@@ -130,9 +130,10 @@ test('line edit builds occ.put only for title, time, and memo, and never splits 
       hasAny: true,
       title: true,
       time: true,
-      memo: true,
-      fields: ['제목', '시간', '메모'],
-      summary: '이번만 바꾼 것: 제목 · 시간 · 메모',
+      // 답 8 (12/1): the round's memo is an added '이번만' note, not a this-only change.
+      memo: false,
+      fields: ['제목', '시간'],
+      summary: '이번만 바꾼 것: 제목 · 시간',
     });
   });
 });
@@ -155,7 +156,7 @@ test('promote builds a single repeat.split with base and memo goes forward only 
     const occ = occurrenceOf(store, repeat.id, TODAY)!;
     const confirm = promoteConfirmInfo(repeat, TODAY, occ);
     assert.equal(confirm.message, '제목 "운동 40분", 시간 20:00을 11/26부터 앞으로 모두에 적용할까요?');
-    assert.deepEqual(confirm.memoOption, { label: '메모 "오늘 무릎 아픔"도 함께' });
+    assert.equal(confirm.memoOption, null, '답 8: the round memo stays this round\'s note; nothing to carry forward');
 
     // 1. Without memo ticked: memo stays '기존 메모' on the new split series
     const opWithoutMemo = buildPromoteSplitOp(repeat, TODAY, occ, { includeMemo: false });
@@ -193,20 +194,13 @@ test('promote builds a single repeat.split with base and memo goes forward only 
     );
     assert.equal(activeAfter.prev_repeat_id, repeat.id);
     const diffAfter = occurrenceThisOnlyDiff(activeAfter, occurrenceOf(store, repeat.id, TODAY));
-    assert.deepEqual(diffAfter.fields, ['메모']);
+    assert.deepEqual(diffAfter.fields, [], '답 8: the round memo is not a this-only change');
 
-    // 2. Memo-only diff: unticked returns null, ticked builds a single repeat.split with the memo
+    // 2. The round memo never splits the series, ticked or not; later rounds keep the series memo.
     assert.equal(buildPromoteSplitOp(activeAfter, TODAY, occurrenceOf(store, repeat.id, TODAY)!, { includeMemo: false }), null);
-    const opWithMemo = buildPromoteSplitOp(activeAfter, TODAY, occurrenceOf(store, repeat.id, TODAY)!, { includeMemo: true });
-    assert.ok(opWithMemo);
-    assert.equal(opWithMemo.kind, 'repeat.split');
-    assert.equal(opWithMemo.base, activeAfter.seq);
-    assert.equal(opWithMemo.row.memo, '오늘 무릎 아픔');
-    await store.commitOps([opWithMemo]);
-    await settle(store);
-
+    assert.equal(buildPromoteSplitOp(activeAfter, TODAY, occurrenceOf(store, repeat.id, TODAY)!, { includeMemo: true }), null);
     const day3 = projectRepeats(store.getRepeats(), store.getOccurrences(), DAY3, DAY3, TODAY)[0];
-    assert.equal(day3.repeat.memo, '오늘 무릎 아픔');
+    assert.equal(day3.repeat.memo, '기존 메모');
   });
 });
 

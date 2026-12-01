@@ -218,12 +218,11 @@ test('하는 중 sheet: 자세히 sits at the top (option) and beside the title 
   const row = rowsOf(store, [a], [], TODAY)[0];
   const noop = () => {};
   const html = renderToStaticMarkup(React.createElement(OngoingSheet, { store, row, today: TODAY, writable: true, close: noop, record: noop, detail: noop }));
-  assert.ok(html.includes('data-v4-ongoing-detail="head"') && html.includes('자세히 ›'));
-  const top = html.indexOf('data-v4-ongoing-detail=""');
-  assert.ok(top > 0 && top < html.indexOf('기록하기'), '자세히 is the first option');
-  assert.ok(html.includes('제목·날짜·메모·하위 할 일을 고치거나 지워요'));
+  // 묶음 5: the shared menu skeleton — 자세히 › in the head, before the tiles.
+  assert.ok(html.includes('data-v4-menu-kind="ongoing"') && html.includes('data-v4-detail=""') && html.includes('자세히 ›'));
+  assert.ok(html.indexOf('자세히 ›') < html.indexOf('data-v4-menu-group="tiles"'), '자세히 › is in the head');
   const none = renderToStaticMarkup(React.createElement(OngoingSheet, { store, row, today: TODAY, writable: true, close: noop, record: noop }));
-  assert.ok(!none.includes('data-v4-ongoing-detail'));
+  assert.ok(!none.includes('자세히 ›'));
   // The section wires it to the shared TaskDetail (closes the sheet, then openDetail).
   const src = require('node:fs').readFileSync(require('node:path').resolve(__dirname, 'OngoingSection.tsx'), 'utf8') as string;
   assert.ok(src.includes('actions.openDetail(open.task.id)'));

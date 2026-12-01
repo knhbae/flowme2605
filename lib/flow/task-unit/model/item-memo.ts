@@ -10,10 +10,10 @@
 
 /**
  * Deploy gate (same steps as LINKS_WRITE):
- * - false (read step, now): the app reads, keeps and validates item memos, but no command writes a new or changed one.
- * - true (after 20261202100000 is applied, FLOWME_TU_FIELDS_WRITE is on and the UI mockup is approved).
+ * - false (read step): the app reads, keeps and validates item memos, but no command writes a new or changed one.
+ * - true (now, 묶음 5 2단계 F4; after 20261202100000 is applied, FLOWME_TU_FIELDS_WRITE is on and the UI mockup is approved).
  */
-export const ITEM_MEMO_WRITE: boolean = false;
+export const ITEM_MEMO_WRITE: boolean = true;
 
 export const ITEM_MEMO_LIMITS = { memo: 2000, items: 500, id: 160 } as const;
 /** {checklist item id: memo} in an occurrence override. */

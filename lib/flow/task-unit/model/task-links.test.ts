@@ -126,13 +126,13 @@ test('링크 are kept by every rebuilt own_values: place edit, goal, repeat edit
   assert.deepEqual(resolveRepeatLinks(repeat, { ext: { own_values: { duration: '1시간' } } }), [DRIVE]);
 });
 
-test('링크 switch off (read step): builders write nothing; on: they build the whole list', () => {
-  assert.equal(LINKS_WRITE, false, 'the read step ships with writes off');
+test('링크 switch on (F4, 묶음 5 2단계); off: builders write nothing; on: they build the whole list', () => {
+  assert.equal(LINKS_WRITE, true, 'F4: the detail writes links');
   const task = { id: newTaskId(), seq: 2, deleted_at: null, own_values: { place: '도서관' } } as unknown as TuTask;
-  assert.equal(taskLinksOp(task, [ECLASS]), null);
-  assert.equal(occurrenceLinksOp({ id: newRepeatId() }, TODAY, undefined, [ECLASS]), null);
+  assert.equal(taskLinksOp(task, [ECLASS], false), null);
+  assert.equal(occurrenceLinksOp({ id: newRepeatId() }, TODAY, undefined, [ECLASS], false), null);
   const draft = { title: '회의', rule: { freq: 'daily' as const }, start_date: TODAY, ends: { kind: 'none' as const } };
-  assert.equal(repeatDraftWithLinks(draft, [ECLASS]), draft);
+  assert.equal(repeatDraftWithLinks(draft, [ECLASS], false), draft);
   const on = taskLinksOp(task, [ECLASS, { url: 'www.b.kr' }], true, CLOCK);
   assert.ok(on && isTuOp(on));
   assert.deepEqual(on && on.kind === 'task.set' ? on.value : null, { own_values: { place: '도서관', links: [ECLASS, { url: 'https://www.b.kr' }] } });
@@ -190,7 +190,7 @@ test('링크 round trip with the switch on: store → server → pull another de
     const id = newTaskId();
     await store.putTask(id, { title: '과제 내기', do_unit: 'day', do_date: TODAY, do_time: null, sort_key: 'J', folder_id: null, parent_id: null });
     await store.flush();
-    const off = taskLinksOp(store.getTask(id), [ECLASS]);
+    const off = taskLinksOp(store.getTask(id), [ECLASS], false);
     assert.equal(off, null);
     const sentBefore = JSON.stringify(requests);
     assert.doesNotMatch(sentBefore, /links/, 'switch off: nothing with links left the device');

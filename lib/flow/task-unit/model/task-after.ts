@@ -7,11 +7,11 @@
 
 /**
  * Deploy gate (same steps as LINKS_WRITE):
- * - false (read step, now): the app reads, keeps and validates `after` wherever a task's own_values travels, but no command
+ * - false (read step): the app reads, keeps and validates `after` wherever a task's own_values travels, but no command
  *   writes a new or changed one (taskAfterOp answers null).
- * - true (after 20261202100000 is applied, FLOWME_TU_FIELDS_WRITE is on and the UI mockup is approved).
+ * - true (now, 묶음 5 2단계 F4; after 20261202100000 is applied, FLOWME_TU_FIELDS_WRITE is on and the UI mockup is approved).
  */
-export const AFTER_WRITE: boolean = false;
+export const AFTER_WRITE: boolean = true;
 
 /** The same shape as every row id (wire `id`, SQL tu_text_internal_v1(v,1,160) and not blank). */
 export function isAfterId(x: unknown): x is string {

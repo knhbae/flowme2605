@@ -1,0 +1,48 @@
+/* 이어진 일 (DETAIL-MOVE-v1.md 7행): the '다음 할 일' sheet (NextTaskSheet) and the 자세히 section (AfterSection). */
+
+/* ---------- 다음 할 일 sheet ---------- */
+.overlay { position: fixed; inset: 0; z-index: 25; display: flex; align-items: flex-end; justify-content: center; background: var(--v4-scrim, rgb(20 23 19 / 25%)); }
+@media (min-width: 700px) { .overlay { align-items: center; } }
+.sheet { width: min(100%, 440px); max-height: 80dvh; overflow-y: auto; padding: 0 16px max(16px, env(safe-area-inset-bottom));
+  border-radius: 20px 20px 0 0; background: var(--v4-sheet, var(--v4-bg, #fff)); color: var(--v4-ink, #141417); box-shadow: 0 8px 24px var(--v4-shadow, rgb(0 0 0 / 15%)); }
+@media (min-width: 700px) { .sheet { border-radius: 20px; } }
+.from { margin: 0 0 8px; font-size: 13px; color: var(--v4-ink2, #55555e); overflow-wrap: anywhere; }
+.title { display: block; width: 100%; min-height: 44px; padding: 0 12px; border: 0; border-radius: 8px; background: var(--v4-sheetfield, var(--v4-field, #f2f2f4));
+  color: var(--v4-ink, #141417); font: inherit; font-size: 16px; }
+.title:focus-visible { outline: 2px solid var(--v4-focus, #4a6cf7); outline-offset: 0; }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 12px; }
+.chip { min-height: 36px; padding: 0 14px; border: 1px solid var(--v4-line, #ddd); border-radius: 999px; background: none; color: var(--v4-ink, #141417);
+  font: inherit; font-size: 13px; font-weight: 600; }
+.chip[aria-pressed="true"] { border-color: var(--v4-acc, #3a6); background: var(--v4-accbg, #eef6ee); color: var(--v4-accd, #264); }
+.foot { display: flex; align-items: center; gap: 8px; margin-top: 12px; }
+.folder { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; padding: 4px 10px; border-radius: 8px;
+  background: var(--v4-field, #f2f2f4); color: var(--v4-ink2, #55555e); font-size: 12px; }
+.go { margin-left: auto; min-height: 40px; padding: 0 18px; border: 0; border-radius: 8px; background: var(--v4-acc, #3a6); color: var(--v4-onacc, #fff);
+  font: inherit; font-size: 14px; font-weight: 700; }
+.go:disabled { opacity: .45; cursor: default; }
+.err { margin: 8px 0 0; font-size: 13px; color: var(--v4-red, #c33); }
+
+/* ---------- 자세히 · 이어진 일 ---------- */
+.line { justify-content: space-between; }
+.open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; min-height: 46px; padding: 0; border: 0; background: none;
+  color: inherit; font: inherit; text-align: start; }
+.open:disabled { cursor: default; }
+.name { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.gone { color: var(--v4-ink3, #8a8a95); }
+.cut { flex: none; min-height: 32px; padding: 0 10px; border: 0; border-radius: 8px; background: var(--v4-bg, #fff); color: var(--v4-ink2, #55555e);
+  font: inherit; font-size: 13px; font-weight: 600; white-space: nowrap; }
+.cut:disabled { opacity: .45; cursor: default; }
+.acts { display: flex; flex-wrap: wrap; gap: 8px; padding: 8px 8px 4px; }
+.act { min-height: 36px; padding: 0 14px; border: 0; border-radius: 20px; background: var(--v4-bg, #fff); color: var(--v4-accd, #264);
+  font: inherit; font-size: 13px; font-weight: 600; }
+.act:disabled { opacity: .45; cursor: default; }
+.picker { padding: 4px 8px 8px; }
+.find { display: block; width: 100%; min-height: 40px; padding: 0 12px; border: 0; border-radius: 8px; background: var(--v4-bg, #fff);
+  color: var(--v4-ink, #141417); font: inherit; font-size: 16px; }
+.list { margin: 6px 0 0; padding: 0; list-style: none; max-height: 280px; overflow-y: auto; }
+.pick { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 0 8px; border: 0; border-radius: 8px; background: none;
+  color: var(--v4-ink, #141417); font: inherit; font-size: 15px; text-align: start; }
+.pick:hover { background: var(--v4-press, #f0f0f2); }
+.when { flex: none; font-size: 12px; color: var(--v4-ink3, #8a8a95); }
+.empty { margin: 8px 0 0; padding: 0 8px; font-size: 13px; color: var(--v4-ink3, #8a8a95); }
+.icon { flex: none; width: 16px; height: 16px; color: var(--v4-ink3, #8a8a95); }

@@ -266,7 +266,7 @@ export function OrganizeMode({ store, folders, tasks, published, close }: {
       <p className={s.lbl}>남길 이름</p>
       <div className={s.seg} role="group" aria-label="남길 이름">{names.map(n => <button type="button" key={n} aria-pressed={sheet.keep === n}
         onClick={() => setSheet({ ...sheet, keep: n })}>{n}</button>)}</div>
-      <p data-org-confirm="merge">{going}의 할 일 <b>{c.tasks}개</b>{c.done ? '(끝낸 일 ' + c.done + '개 포함)' : ''}가 <b>{sheet.keep}</b> 폴더로 옮겨 가요. {going} 폴더는 복구함으로 가요.</p>
+      <p data-org-confirm="merge">{going}의 할 일 <b>{c.tasks}개</b>{c.done ? '(끝낸 일 ' + c.done + '개 포함)' : ''}가 <b>{sheet.keep}</b> 폴더로 옮겨 가요. {going} 폴더는 휴지통으로 가요.</p>
       <div className={s.acts}><button type="button" onClick={() => setSheet(null)}>취소</button>
         <button type="button" className={s.pri} disabled={busy} data-org-do="merge"
           onClick={() => run(() => mergeFoldersOps(store, sheet.sources, sheet.target, sheet.keep, published), '합쳤어요 · ' + sheet.keep, sheet.target)}>합치기</button></div>

@@ -34,6 +34,7 @@ import { RecordSheetFor } from './record/RecordSlots';
 import { revealDoneRow } from './done-reveal';
 import { ttWrite } from './timetable-actions';
 import { allDayShown, inlineKey, ongoingCandidates, slotAt } from './timetable-v5';
+import { ownDatedTimedOn } from '../../../../lib/flow/task-unit/compute/subtask-date';
 import { revealLine } from './reveal';
 import { folderColors } from '../folders/FolderIcon';
 import s from './PcTimePanel.module.css';
@@ -480,6 +481,16 @@ export function PcTimePanel({
           task,
         });
       }
+    }
+
+    // 묶음 5 (하위 날짜): a subtask with its own date and time is a block on that day, titled '위 › 하위'.
+    for (const d of days) for (const s of ownDatedTimedOn(tasks, d)) {
+      const startMin = parseTimeMinutes(s.task.do_time);
+      if (startMin === null) continue;
+      const done = s.task.status === 'done';
+      const summary = done ? taskDoneSummary(s.task, store.getDayRecords(s.task.id), today) : { partial: false, label: null };
+      timed.get(d)!.push({ kind: 'task', id: s.task.id, day: d, startMin, title: s.title, durationInfo: readTaskDuration(s.task.own_values),
+        done, partial: summary.partial, doneLabel: summary.label, task: s.task });
     }
 
     // v5: today's active 하는 중 tasks without a block today (no date, a week, another day, …) wait in today's all-day row,

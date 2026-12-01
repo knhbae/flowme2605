@@ -21,6 +21,10 @@
 .pen { margin-left: auto; min-height: 30px; padding: 0 8px; border-radius: 999px; border: 1px dashed var(--v4-cbb); background: none;
   color: var(--v4-ink2); font: inherit; font-size: 0.875rem; white-space: nowrap; }
 .pen.has { border-style: solid; color: var(--v4-accd); }
+/* 이어진 일: '+ 다음 할 일' after the pen; the row wraps on a narrow phone rather than squeezing the chips. */
+.row { flex-wrap: wrap; }
+.next { min-height: 30px; padding: 0 8px; border-radius: 999px; border: 1px solid var(--v4-line); background: none;
+  color: var(--v4-accd); font: inherit; font-size: 0.875rem; font-weight: 600; white-space: nowrap; }
 .line { flex: 1; min-width: 0; border: 0; border-bottom: 2px solid var(--v4-acc); background: none; color: var(--v4-ink); font: inherit;
   font-size: 16px; padding: 4px 0; outline: none; }
 .go { min-height: 32px; padding: 0 12px; border: 0; border-radius: 8px; background: var(--v4-acc); color: var(--v4-onacc); font: inherit;

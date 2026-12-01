@@ -8,6 +8,9 @@ import { useSendPhase } from './use-send-phase';
 import { FinishBar, planFinishBar, type FinishBarEnd, type FinishBarTarget } from './FinishBar';
 import { FINISH_DAY_OFF_TEXT, finishEngaged, finishIgnored, finishStorage, freshFinishClock, readFinishMemory, writeFinishMemory,
   type FinishMemory } from '../../../../lib/flow/task-unit/compute/finish-prompt';
+import { nextTaskOffered } from '../../../../lib/flow/task-unit/actions/next-task';
+import { NextTaskHost } from './after/NextTaskSheet';
+import { openNextTask } from './after/next-task-event';
 import d4 from './TodayD4.module.css';
 
 /** "되돌리기" for 5 s after a change; 보기 goes to the day it touched. Undoing a done tick offers 다시 끝내기.
@@ -74,7 +77,9 @@ export function D4Snackbar({ store, view }: { store: TuStore; view: (day: string
   }, [shown, pending, receipts, phase, trouble]);
   const finishBar = bar && <FinishBar key={bar.n} store={store} target={bar} end={how => endBar(bar, how)}
     engaged={() => remember(finishEngaged(stored(), bar.day))} notice={present} />;
-  if (!shown) return finishBar || null;
+  // 이어진 일: the 다음 할 일 sheet (openNextTask from the bar, this notice or 자세히) lives here, in the same lazy chunk.
+  const nextHost = <NextTaskHost store={store} />;
+  if (!shown) return <>{finishBar}{nextHost}</>;
   const s = shown;
   const undo = () => {
     setShown(null);
@@ -104,12 +109,15 @@ export function D4Snackbar({ store, view }: { store: TuStore; view: (day: string
   const action = trouble ? { label: SAVE_STATUS_LABEL, run: openSaveStatus } : s.action;
   const canUndo = s.record ? !s.record.undo && !pending && results.includes('applied') : !!s.undo && phase !== 'failed';
   const text = s.record ? recordReceiptText(s.record.parts, results, s.record.undo) : sendNoticeText(phase, s.text, s.pending);
-  return <>{finishBar}<div className={d4.snack} role="status" aria-live="polite" data-v4-snack="" data-record-receipts={s.record ? '' : undefined}
+  // 끝냈어요 · + 다음 할 일 (the plain done notice, when the bar did not take its place).
+  const nextFrom = !trouble && s.redoDone && store.getTask(s.redoDone)?.status === 'done' && nextTaskOffered(store, s.redoDone) ? s.redoDone : null;
+  return <>{finishBar}{nextHost}<div className={d4.snack} role="status" aria-live="polite" data-v4-snack="" data-record-receipts={s.record ? '' : undefined}
     data-v4-send={s.watch ? phase : undefined} key={s.n}>
     <div className={d4.snackBody}>
       <div className={d4.snackMain}><span>{text}</span>
         {s.view && <><span aria-hidden="true"> · </span><button type="button" onClick={() => { setShown(null); view(s.view!); }}>보기</button></>}
-        {action && <><span aria-hidden="true"> · </span><button type="button" onClick={() => { setShown(null); action.run(); }}>{action.label}</button></>}</div>
+        {action && <><span aria-hidden="true"> · </span><button type="button" onClick={() => { setShown(null); action.run(); }}>{action.label}</button></>}
+        {nextFrom && <><span aria-hidden="true"> · </span><button type="button" data-v4-snack-next="" onClick={() => { setShown(null); openNextTask(nextFrom); }}>+ 다음 할 일</button></>}</div>
       {s.sub && <div className={d4.snackSub}>{s.sub}</div>}
       {s.subLink && <div className={d4.snackSub}>{s.subLink.prefix}<button type="button" className={d4.snackSubLink} onClick={() => { setShown(null); s.subLink!.run(); }}>{s.subLink.label}</button></div>}
     </div>

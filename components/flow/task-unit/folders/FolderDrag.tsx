@@ -165,7 +165,7 @@ export function FolderDropSheet({ store, drop, published, close }: { store: TuSt
       <p className={s.lbl}>남길 이름</p>
       <div className={s.seg} role="group" aria-label="남길 이름">{[targetName, sourceName].map(n => <button type="button" key={n} aria-pressed={keep === n}
         onClick={() => setKeep(n)}>{n}</button>)}</div>
-      <p>‘{sourceName}’의 할 일 <b>{c.tasks}개</b>{c.done ? '(끝낸 일 ' + c.done + '개 포함)' : ''}가 <b>{keep}</b> 폴더로 옮겨 가요. ‘{sourceName}’ 폴더는 복구함으로 가요.</p>
+      <p>‘{sourceName}’의 할 일 <b>{c.tasks}개</b>{c.done ? '(끝낸 일 ' + c.done + '개 포함)' : ''}가 <b>{keep}</b> 폴더로 옮겨 가요. ‘{sourceName}’ 폴더는 휴지통으로 가요.</p>
       {choice.merge.why && <p className={s.why}>{choice.merge.why}</p>}
       {error && <p role="alert" className={s.why}>{error}</p>}
       <div className={s.acts}><button type="button" onClick={close}>취소</button>
