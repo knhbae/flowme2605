@@ -1,6 +1,6 @@
 'use client';
 import { useEffect,useRef,useState } from 'react';
-import { resolveFlowSelection } from '../../../../lib/flow/task-unit/flow/projection';
+import { flowTaskUnit,resolveFlowSelection } from '../../../../lib/flow/task-unit/flow/projection';
 import { periodEnd } from '../../../../lib/flow/task-unit/compute/dates';
 import type { FlowPublic,TakeChoice } from '../../../../lib/flow/task-unit/flow/types';
 import type { FlowImport,FlowReply,FlowState,FlowWrite } from '../../../../lib/flow/task-unit/flow/api';
@@ -52,7 +52,7 @@ export function durableRequest(intent:Intent,key:string,storage:Pick<Storage,'ge
 export function placement(flow:FlowPublic,choice:TakeChoice,today:string){
   const counts=new Map<string,{date:string|null;end:string|null;count:number}>();
   for(const row of resolveFlowSelection(flow,choice,today).steps){
-    const end=periodEnd(row.wasPast&&!row.done?'day':row.step.when.unit,row.date);
+    const end=periodEnd(row.wasPast&&!row.done?'day':flowTaskUnit(row.step.when.unit),row.date);
     const key=(row.date??'')+'/'+(end??''),old=counts.get(key);
     if(old)old.count++;else counts.set(key,{date:row.date,end,count:1});
   }

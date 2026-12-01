@@ -58,7 +58,8 @@ export type RelativeOffsetTiming = TimingSpan & {
   notation: 'korean' | 'd-day';
   /**
    * v7.8: "3개월 전부터 2주", "석 달 전부터 1주간" — from the same day N months off, for M weeks (7M days). A plain
-   * "3개월 전" phase is the whole month.
+   * "3개월 전" phase is the whole month. 12/1 flow-dates: a "N개월 뒤" / "N~M개월 뒤" phase counts from the anchor's own
+   * day (생후 2개월 = 생일 11/27 → 1/27 ~ 2/26; 4~6개월 → 3/27 ~ 6/26), not whole calendar months.
    */
   spanWeeks?: number;
 };
@@ -2255,17 +2256,17 @@ function resolveRangeTiming(timing: FlowTiming | null, anchorKind: ConcreteAncho
         return finalizeRange(tryAddDays(anchor, 7 * (lo - 1) + 1), tryAddDays(anchor, 7 * hi));
       }
 
-      // unit === 'month' -> full calendar month(s)
+      // unit === 'month' -> full calendar month(s) before; after: from the anchor's day N months on to the day before
+      // M+1 months on (12/1 flow-dates: 월령 counts from the birthday, 생후 2개월 = 11/27 → 1/27 ~ 2/26).
       if (hi - lo + 1 > 15) {
         return { ok: false, reason: 'range-too-large' };
       }
-      if (timing.direction === 'before') {
-        const startMonth = tryMonthRangeShifted(anchor, -hi);
-        const endMonth = tryMonthRangeShifted(anchor, -lo);
-        return finalizeRange(startMonth?.start ?? null, endMonth?.end ?? null);
+      if (timing.direction === 'after') {
+        const next = tryAddMonthsClamped(anchor, hi + 1);
+        return finalizeRange(tryAddMonthsClamped(anchor, lo), next ? tryAddDays(next, -1) : null);
       }
-      const startMonth = tryMonthRangeShifted(anchor, lo);
-      const endMonth = tryMonthRangeShifted(anchor, hi);
+      const startMonth = tryMonthRangeShifted(anchor, -hi);
+      const endMonth = tryMonthRangeShifted(anchor, -lo);
       return finalizeRange(startMonth?.start ?? null, endMonth?.end ?? null);
     }
     case 'anchor-day': {

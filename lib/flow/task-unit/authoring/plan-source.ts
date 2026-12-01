@@ -16,6 +16,8 @@
  * the text would then show something the folder does not hold, so the caller decides (leave planText out, or ask).
  */
 
+import type { FolderOrigin, OriginStep } from '../flow/tasks';
+
 export type PlanSource = {
   v: 1;
   folderId: string;
@@ -33,6 +35,13 @@ export type PlanSource = {
   /** The top tasks that went in, in order (to tell whether the folder still holds them). */
   titles: string[];
   at: number;
+  /**
+   * 12/1 flow-dates (absent on records kept before): how the plan counted its dates (대회 날 → 'last', 생일 → 'first') and the
+   * steps that went in, in order, with their timing and words (설명, 주의), so 'Flow로 만들기' on this folder keeps them
+   * (flow/tasks FolderOrigin). The words are the plan's own text, never a task's memo.
+   */
+  anchor?: 'first' | 'last';
+  steps?: OriginStep[];
 };
 
 /**
@@ -63,7 +72,36 @@ export function isPlanSource(x: unknown): x is PlanSource {
   const r = x as Record<string, unknown>;
   return r.v === 1 && typeof r.folderId === 'string' && typeof r.text === 'string' && (r.anchorDate === null || typeof r.anchorDate === 'string')
     && strings(r.on) && !!r.picks && typeof r.picks === 'object' && (r.from === null || typeof r.from === 'string')
-    && (r.cat === null || typeof r.cat === 'string') && typeof r.left === 'string' && strings(r.titles) && typeof r.at === 'number';
+    && (r.cat === null || typeof r.cat === 'string') && typeof r.left === 'string' && strings(r.titles) && typeof r.at === 'number'
+    && (r.anchor === undefined || r.anchor === 'first' || r.anchor === 'last') && (r.steps === undefined || (Array.isArray(r.steps) && r.steps.every(isOriginStep)));
+}
+
+const UNITS = ['none', 'day', 'week', 'month', 'monthday'];
+const isOffset = (x: unknown): boolean => Number.isSafeInteger(x) || (!!x && typeof x === 'object' && Number.isSafeInteger((x as Record<string, unknown>).months)
+  && Number.isSafeInteger((x as Record<string, unknown>).days) && [undefined, true].includes((x as Record<string, unknown>).first as true | undefined));
+function isOriginStep(x: unknown): x is OriginStep {
+  if (!x || typeof x !== 'object') return false;
+  const r = x as Record<string, unknown>, w = r.when as Record<string, unknown> | null, rep = r.repeat as Record<string, unknown> | null | undefined;
+  return ['description', 'completion', 'sourceUrl', 'caution'].every((k) => typeof r[k] === 'string')
+    && !!w && typeof w === 'object' && UNITS.includes(String(w.unit)) && Number.isSafeInteger(w.offset)
+    && (r.dueOffset === undefined || r.dueOffset === null || isOffset(r.dueOffset))
+    && (rep === undefined || rep === null || (typeof rep === 'object' && (rep.untilOffset === null || isOffset(rep.untilOffset))));
+}
+
+/**
+ * 12/1 flow-dates: what a folder put in from this plan counts from, for 'Flow로 만들기' (flow/tasks folderDraft). null for a
+ * record kept before (it does not say whether the plan counted forward or back) or a plan with no date.
+ */
+export function planOrigin(source: PlanSource | null): FolderOrigin | null {
+  if (!source?.anchor || !source.anchorDate) return null;
+  const byTitle = new Map<string, OriginStep[]>();
+  source.steps?.forEach((step, i) => {
+    const title = source.titles[i];
+    if (title === undefined) return;
+    const list = byTitle.get(title);
+    if (list) list.push(step); else byTitle.set(title, [step]);
+  });
+  return { anchor: source.anchor, date: source.anchorDate, byTitle };
 }
 
 export type PlanSourceBox = {

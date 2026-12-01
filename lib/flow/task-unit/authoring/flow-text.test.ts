@@ -1476,8 +1476,9 @@ test('Pass 5 #6: Rule 2 forward months (N달 뒤, N개월 뒤, N개월 안에) a
   const doc = parseFlowText(text);
   const resolved = resolveDates(doc, '2026-01-31');
 
-  // 1개월 뒤 on phase -> February 2026 (2026-02-01 ~ 2026-02-28)
-  assert.deepEqual(resolved.phases[0].range, { start: '2026-02-01', end: '2026-02-28' });
+  // 1개월 뒤 on phase -> from the anchor's day a month on, for a month (12/1 flow-dates; was the whole of February):
+  // 1/31 + 1개월 = 2/28 (clamped), to the day before 1/31 + 2개월 (3/31)
+  assert.deepEqual(resolved.phases[0].range, { start: '2026-02-28', end: '2026-03-30' });
   const p0 = resolved.phases[0].tasks;
   // 1달 뒤 / 1개월 뒤 on task -> clamped 2026-02-28
   assert.deepEqual(p0[0].schedule, { kind: 'day', date: '2026-02-28' });
@@ -1888,15 +1889,15 @@ test('Pass 6 #3 (P2): weekly-count clamps last partial week count to min(N, days
   assert.equal(res1.warnings[0].code, 'weekly-count-clamped');
   assert.equal(res1.warnings[0].taskId, task1.task.id);
 
-  // Leap-year boundary: anchor 2028-01-31, 1~2개월 뒤 (2028-02-01 ~ 2028-03-31, 60 days)
+  // Leap-year boundary: anchor 2028-01-31, 1~2개월 뒤 (12/1 flow-dates: 2028-02-29 ~ 2028-04-29, 61 days, from the anchor's day)
   const doc2 = parseFlowText(['윤년 월 경계', '기준 날: 기준일', '', '● 1~2개월 뒤', '  ☐ 주 7회 걷기'].join('\n'));
   const res2 = resolveDates(doc2, '2028-01-31');
   const task2 = res2.phases[0].tasks[0];
   assert.equal(task2.schedule.kind, 'weekly-count');
   if (task2.schedule.kind === 'weekly-count') {
     assert.equal(task2.schedule.weeks.length, 9);
-    assert.deepEqual(task2.schedule.weeks[4], { start: '2028-02-29', end: '2028-03-06', count: 7 });
-    assert.deepEqual(task2.schedule.weeks[8], { start: '2028-03-28', end: '2028-03-31', count: 4 });
+    assert.deepEqual(task2.schedule.weeks[0], { start: '2028-02-29', end: '2028-03-06', count: 7 });
+    assert.deepEqual(task2.schedule.weeks[8], { start: '2028-04-25', end: '2028-04-29', count: 5 });
   }
   assert.equal(task2.warning?.code, 'weekly-count-clamped');
   assert.equal(res2.warnings.length, 1);

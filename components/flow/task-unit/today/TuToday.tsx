@@ -56,7 +56,7 @@ const V4Days = v4Part('V4Days'), PastDays = v4Part('PastDays'), TaskDetail = v4P
 // 모바일 시간표 (11/30, mockup v8): the phone 오늘 tab's [시간표], in the same lazy chunk.
 const MobileTimetable = v4Part('MobileTimetable');
 function FlowHints({rows,go}:{rows:ReturnType<typeof upcomingFlows>;go:(target:DailyTarget)=>void}){
-  const links=rows.map(row=><button type="button" key={row.folderId} onClick={()=>go(row)}>{row.folderTitle} · 다음: {shortDayWithWeekday(row.day)} {row.title}</button>);
+  const links=rows.map(row=><button type="button" key={row.folderId} onClick={()=>go(row)}>{row.folderTitle} · {row.late?'밀린 일':'다음'}: {shortDayWithWeekday(row.day)} {row.title}</button>);
   return rows.length>3?<details><summary>진행 중 {rows.length}개</summary>{links}</details>:<div aria-label="다음 Flow 할 일">{links}</div>;
 }
 type Tab='today'|'calendar'|'folders';

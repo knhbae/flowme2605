@@ -54,7 +54,9 @@ test('the request the public page puts is the plan with the choices written in',
   const line = school.pv.base.phases[0].lineIndex;
   const choices = { ...NO_CHOICES, span: { [line]: 1 } };
   const pv = putPreview(plan, choices, TODAY);
-  assert.equal(pv.request.draft.steps[0].when.unit, 'day');
+  // 12/1 flow-dates (Codex r3): 그날부터 1주 is no longer the whole month; it starts the plan date's own day 3 months before.
+  assert.equal(pv.request.draft.steps[0].when.unit, 'monthday');
+  assert.deepEqual(pv.request.draft.steps[0].when, { unit: 'monthday', offset: -3 });
   assert.equal(applyPutChoices(plan, choices, TODAY).text.split('\n')[line], '3개월 전부터 1주 · 취학통지서·예비소집 챙기기');
 });
 

@@ -1,9 +1,9 @@
 import {randomUUID} from 'node:crypto';
 import type {FlowItem,FlowWrite} from '../flow/api';
 import type {FlowPublic,FlowStep,TakeChoice} from '../flow/types';
-import {resolveFlowSelection,shiftedPlacement,stepDate,stepPlacement} from '../flow/projection';
+import {datelessMemo,flowTaskUnit,offsetDate,resolveFlowSelection,shiftedPlacement,stepDate,stepPlacement,stepDue,stepStart,weekSpan} from '../flow/projection';
 import {movedSeries} from '../flow/moved-series';
-import {addDays,daysBetween,isTuDate} from '../compute/dates';
+import {addDays,daysBetween,isTuDate,startOfWeek} from '../compute/dates';
 import {decide} from '../model/conflict';
 import {normalizedFolderTitle} from '../model/folders';
 import type {TuRepeatRule} from '../model/stage3';
@@ -22,10 +22,12 @@ const capOf=(flow:FlowPublic,anchor:string|null,end:string|null)=>flow.anchor===
  * does, 11/24). Before, its end was cut to that day: one day, and none when the rule skipped it.
  */
 function series(flow:FlowPublic,step:FlowStep,rule:TuRepeatRule,anchor:string,date:string,moved:boolean){
-  const r=step.repeat!;
-  let start=date,end=r.untilOffset===null?null:addDays(anchor,r.untilOffset);
-  if(moved)({start,end}=movedSeries(rule,stepDate(step,anchor)??date,end,date,capOf(flow,anchor,end)));
-  else if(end!==null&&end<start)end=start;
+  const r=step.repeat!,weeks=weekSpan(step,anchor);
+  // 12/1 flow-dates r5: a "매주 안에" span runs in as many weeks as it holds from this anchor, moved or not.
+  if(weeks)return {start:moved?startOfWeek(date):date,ends:{kind:'count',count:Math.max(1,weeks.length)} as const};
+  let start=date,end=r.untilOffset===null?null:offsetDate(anchor,r.untilOffset);
+  // 12/1 r6: an end before the start is not stretched to it; such a series is never made (projection emptySeries).
+  if(moved)({start,end}=movedSeries(rule,stepStart(step,anchor)??date,end,date,capOf(flow,anchor,end)));
   return {start,ends:end?{kind:'until',date:end} as const:r.count?{kind:'count',count:r.count} as const:{kind:'none'} as const};
 }
 function repeatRow(p:Plan,flow:FlowPublic,step:FlowStep,folderId:string,anchor:string,date:string,moved:boolean,origin:TuTask['origin'],stamp:string,writeExtras=REPEAT_EXTRAS_WRITE):TuRepeat{
@@ -54,8 +56,9 @@ export function createImport(s:Snapshot,p:Plan,flow:FlowPublic,r:Take,stamp:stri
         done_item_ids:[],detached_task_id:null,memo:null,ext:{},at_ms:Date.parse(stamp),device_id:'flow',seq:++p.to,created_at:stamp,updated_at:stamp,deleted_at:null});
       items.push({id:row.id,kind:'repeat',stepId:step.id,createdSeq:row.seq});continue;
     }
-    const unit=date?(wasPast&&!done?'day':step.when.unit):'none',seq=++p.to;
-    const root:TuTask={id:'task-'+randomUUID(),folder_id:folderId,parent_id:null,title:step.title,memo:step.description||null,status:done?'done':'open',percent:done?100:0,
+    const unit=date?(wasPast&&!done?'day':flowTaskUnit(step.when.unit)):'none',seq=++p.to;
+    const memo=step.repeat&&!date?datelessMemo(step):step.description;
+    const root:TuTask={id:'task-'+randomUUID(),folder_id:folderId,parent_id:null,title:step.title,memo:memo||null,status:done?'done':'open',percent:done?100:0,
       done_on:done?r.today:null,do_unit:unit,do_date:date,do_time:unit==='day'?step.time:null,due_date:dueDate,wait_since:null,sort_key:rank(index),first_date:date,
       postpone_count:0,moved_by_hand:false,notify_off:false,repeat_from:null,origin,own_values:step.goal?{goal:{target:step.goal.target,unit:step.goal.unit}}:null,ext:{},groups:{when:mark(seq,stamp)},
       seq,created_at:stamp,updated_at:stamp,deleted_at:null,delete_batch:null};
@@ -164,7 +167,7 @@ export function editImport(s:Snapshot,p:Plan,old:ImportRow,r:Edit,stamp:string,w
       const task=tasks.get(m.id),rep=repeats.get(m.id);
       const current=task?.do_date??rep?.start_date;
       if(!current||task&&(task.folder_id!==i.folder_id||task.deleted_at||task.status!=='open')||rep&&(rep.folder_id!==i.folder_id||rep.deleted_at||rep.stopped_on))continue;
-      const unit=n===start?'day':task?.do_unit??steps.get(m.stepId)?.when.unit??'day';
+      const stepUnit=steps.get(m.stepId)?.when.unit,unit=n===start?'day':task?.do_unit??(stepUnit?flowTaskUnit(stepUnit):'day');
       const {date:day,clamped:cap}=shiftedPlacement(unit,current,delta,flow.anchor==='last'?i.anchor_date:null);
       if(cap)clamped++;
       if(task){
@@ -219,13 +222,29 @@ export function editImport(s:Snapshot,p:Plan,old:ImportRow,r:Edit,stamp:string,w
           for(const c of i.items.filter(c=>c.parentId===task.id)){const child=tasks.get(c.id);if(child)writeTask(child,{deleted_at:stamp,delete_batch:'flow-promote-'+task.id});}
           i.items=i.items.filter(c=>c.parentId!==task.id);m.id=row.id;m.kind='repeat';m.createdSeq=row.seq;
         }else{
-          const unit=date?(past?'day':step.when.unit):'none';
-          writeTask(task,{do_unit:unit,do_date:date,do_time:unit==='day'?step.time:null,due_date:step.dueOffset===null?null:addDays(r.anchor,step.dueOffset),
+          const unit=date?(past?'day':flowTaskUnit(step.when.unit)):'none';
+          writeTask(task,{do_unit:unit,do_date:date,do_time:unit==='day'?step.time:null,due_date:stepDue(step,r.anchor),
             moved_by_hand:false,ext:{...task.ext,flow_today:past&&date===r.today?r.today:null,flow_capped:false},groups:{...task.groups,when:mark(p.to+1,stamp)}},true);
         }
       }else if(rep&&step.repeat&&rep.folder_id===i.folder_id&&!rep.stopped_on&&!rep.deleted_at&&date&&(everything||!rep.ext.moved_by_hand)){
         const {start,ends}=series(flow,step,rep.rule,r.anchor,date,past);
-        writeRepeat(rep,{start_date:start,...(ends.kind==='until'?{ends}:{}),ext:{...rep.ext,moved_by_hand:false,flow_today:past?r.today:null}},true);
+        // 12/1 r5: a count is written too (a "매주 안에" span holds another number of weeks from another date).
+        writeRepeat(rep,{start_date:start,...(ends.kind!=='none'?{ends}:{}),ext:{...rep.ext,moved_by_hand:false,flow_today:past?r.today:null}},true);
+      }else if(rep&&step.repeat&&!date&&rep.folder_id===i.folder_id&&!rep.stopped_on&&!rep.deleted_at&&(everything||!rep.ext.moved_by_hand)
+        &&rep.seq===m.createdSeq&&!s.occurrences.some(o=>o.repeat_id===rep.id&&!o.deleted_at)){
+        // 12/1 r6: no day of its rule in its span from this date — no series; one task with no date, as the plan text gives
+        // (a series nobody has touched; it becomes a series again, by the promote path above, on a date that has its days).
+        writeRepeat(rep,{deleted_at:stamp,delete_batch:'flow-demote-'+rep.id});
+        const index=Math.max(0,flow.steps.findIndex(x=>x.id===step.id)),seq=++p.to;
+        const root:TuTask={id:'task-'+randomUUID(),folder_id:i.folder_id,parent_id:null,title:step.title,memo:datelessMemo(step)||null,status:'open',percent:0,
+          done_on:null,do_unit:'none',do_date:null,do_time:null,due_date:stepDue(step,r.anchor),wait_since:null,sort_key:rank(index),first_date:null,
+          postpone_count:0,moved_by_hand:false,notify_off:false,repeat_from:null,origin:rep.origin as TuTask['origin'],own_values:step.goal?{goal:{target:step.goal.target,unit:step.goal.unit}}:null,
+          ext:{},groups:{when:mark(seq,stamp)},seq,created_at:stamp,updated_at:stamp,deleted_at:null,delete_batch:null};
+        p.rows.tasks.push(root);m.id=root.id;m.kind='task';m.createdSeq=seq;
+        for(const [n,child] of step.subchecks.entries()){
+          const row:TuTask={...root,id:'task-'+randomUUID(),parent_id:root.id,folder_id:null,title:child.title,memo:null,due_date:null,sort_key:rank(n),own_values:null,groups:{},seq:++p.to};
+          p.rows.tasks.push(row);i.items.push({id:row.id,kind:'task',stepId:step.id,createdSeq:row.seq,parentId:root.id});
+        }
       }else continue;
       affected++;if(past&&date===r.today)clamped++;
     }

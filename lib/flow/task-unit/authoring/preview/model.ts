@@ -8,7 +8,7 @@
  * computePlanChips, pickFlowMeSampleDays, buildFlowMeDaySnapshot), reading the app's PlanView instead of the mockup's own
  * parser, so the preview shows exactly the dates "할 일 N개 넣기" puts in. Pure; no I/O, no clock (today is passed in).
  */
-import { addDays, daysBetween, isoWeekday, isWholeMonth, shortDate, shortDateWeekday, weekdayName } from '../plan-dates';
+import { addDays, daysBetween, isoWeekday, isWholeMonth, periodWeekStarts, shortDate, shortDateWeekday, weekdayName } from '../plan-dates';
 import type { PlanKind } from '../plan-doc';
 import { goalLabel, goalText, type GoalPer } from '../goal';
 import type { PlanView, PlanWhen, ViewTask } from '../plan-view';
@@ -278,7 +278,7 @@ function itemOf(t: ViewTask, phaseIndex: number | null, phaseTitle: string, view
       } else {
         perWeek = true;
         dayless = true;
-        for (let d = mondayOf(w.start); d <= w.end; d = addDays(d, 7)) dates.push(d);
+        dates = periodWeekStarts(w.start, w.end);
         if (dates.length) period = { start: dates[0], end: addDays(dates[0], 6) };
         dateText = repeatLine(w, null, null);
         if (dates.length > 1) rrule = 'FREQ=WEEKLY;COUNT=' + dates.length;
