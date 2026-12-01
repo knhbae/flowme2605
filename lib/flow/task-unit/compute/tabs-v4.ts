@@ -3,6 +3,7 @@ import { periodEnd } from './dates';
 import { blockKey } from './today-window';
 import { todayPeriodLabel, type PeriodUnit } from './workspace';
 import type { TuStatus, TuTask, TuWhen } from '../model/types';
+import { isOpenOngoing } from '../model/ongoing-read';
 
 // ---------- V11-4 calendar ----------
 /**
@@ -30,7 +31,11 @@ export type FolderPagePlan = {
   /** Today and later by date (a period holding today sits at today), month dividers between months, 날짜 없음 last. */
   rows: FolderPageRow[];
 };
-export function folderPagePlan(whens: readonly TuWhen[], roots: (when: TuWhen) => readonly Pick<TuTask, 'status'>[], today: string): FolderPagePlan {
+/** A root counted as 밀림 in 지난 일: open, and not 하는 중 (모델 v2: a past 하는 중 is 지난 계획, as in 밀린 일 and today's count). */
+const lateRoot = (r: Pick<TuTask, 'status'> & Partial<Pick<TuTask, 'ext' | 'parent_id' | 'deleted_at'>>) =>
+  r.status === 'open' && !(r.ext && isOpenOngoing({ ext: r.ext, parent_id: r.parent_id ?? null, deleted_at: r.deleted_at ?? null, status: 'open' }));
+export function folderPagePlan(whens: readonly TuWhen[], roots: (when: TuWhen) => readonly (Pick<TuTask, 'status'> & Partial<Pick<TuTask, 'ext' | 'parent_id' | 'deleted_at'>>)[],
+  today: string): FolderPagePlan {
   const past: string[] = [];
   let pastCount = 0, pastDone = 0, pastLate = 0;
   const live: { when: TuWhen; at: string }[] = [];
@@ -42,7 +47,7 @@ export function folderPagePlan(whens: readonly TuWhen[], roots: (when: TuWhen) =
     if (end < today) {
       if (!rows.length) continue;
       past.push(blockKey(when.do_unit, when.do_date));
-      pastCount += rows.length; pastDone += rows.filter(r => r.status === 'done').length; pastLate += rows.filter(r => r.status === 'open').length;
+      pastCount += rows.length; pastDone += rows.filter(r => r.status === 'done').length; pastLate += rows.filter(lateRoot).length;
       continue;
     }
     live.push({ when, at: when.do_date <= today ? today : when.do_date });

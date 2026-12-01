@@ -13,7 +13,7 @@ import { loadV4Parts, openOverdue, snack, usePreview, v4Part, type Snack } from 
 import { doneText, movedText } from '../../../../lib/flow/task-unit/compute/today-d4';
 import { addDays, startOfWeek } from '../../../../lib/flow/task-unit/compute/dates';
 import { groupTitle } from '../../../../lib/flow/task-unit/compute/workspace';
-import { ONGOING_WRITE, ongoingMenuNote } from '../../../../lib/flow/task-unit/model/ongoing-read';
+import { isOpenOngoing, ONGOING_WRITE, ongoingMenuNote } from '../../../../lib/flow/task-unit/model/ongoing-read';
 import { slashDay } from '../../../../lib/flow/task-unit/compute/today-d4';
 import { MoveSheet } from '../today/MoveSheet';
 import { insertLineBelow } from '../line/TuLineList';
@@ -346,7 +346,7 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
         {!lifted && <button type="button" onClick={cancel}>취소</button>}
       </div>}
       <div data-tu-actions-modal="">
-        {task && (preview?<LineMenuV4 anchor={wide?menuAnchor:null} pastNote={menuInPast?()=>{cancel();openOverdue();}:undefined} task={task} imported={!!folders.find(f=>f.id===task.folder_id)?.source} choose={chooseV4} when={quickWhen} close={cancel}
+        {task && (preview?<LineMenuV4 anchor={wide?menuAnchor:null} pastNote={menuInPast && !isOpenOngoing(task)?()=>{cancel();openOverdue();}:undefined} task={task} imported={!!folders.find(f=>f.id===task.folder_id)?.source} choose={chooseV4} when={quickWhen} close={cancel}
           today={localToday()} nextWeek={addDays(startOfWeek(localToday()),7)} dayLabel={groupTitle(task.do_unit,task.do_date)}
           continueNote={noteOf(task.id)}
           ongoing={ONGOING_WRITE?ongoingMenuNote(task,localToday()):null}

@@ -9,7 +9,10 @@ import { decide, type TuMoveEffect } from './conflict';
 import { timetableDay } from '../compute/mobile-timetable';
 import type { TuOngoingOp, TuOp } from './ops';
 import type { RecordNote } from './stage3';
-import type { TuDayRecord, TuTask } from './types';
+import type { TuDayRecord, TuTask, TuWhen } from './types';
+import { whenLockedInDetail } from '../compute/task-detail';
+import { folderPagePlan } from '../compute/tabs-v4';
+import { buildTimeGridDrop } from '../actions/time-grid-commands';
 import { isTuApplyResult, isTuOp, isTuTask, type TuRequest } from './wire';
 import { overdueList } from '../compute/overdue';
 import { calendarIndex, isLate, openTodayCount } from '../compute/workspace';
@@ -696,4 +699,50 @@ test('SQL 20261201120000 (모델 v2): pinned bases and applied bodies match the 
   assert.equal((up.match(/^revoke all on function/gm) ?? []).length, 1);
   assert.match(verify, /begin read only/i);
   assert.doesNotMatch(verify.replace(/--.*$/gm, ''), /\b(insert|update|delete|create|drop|alter)\b/i);
+});
+
+// ── Codex 12/1 FIX (P2 ×3) ──
+
+test('FIX 1: a past-dated open 하는 중 is not locked in 자세히 (it is never in 밀린 일); an ordinary one and a done 하는 중 keep the old rule', () => {
+  const past = { do_unit: 'day', do_date: '2026-11-29', status: 'open' as const };
+  assert.equal(whenLockedInDetail({ ...past, ext: ONGOING as never, parent_id: null, deleted_at: null }, TODAY), false);
+  assert.equal(whenLockedInDetail({ ...past, ext: {}, parent_id: null, deleted_at: null }, TODAY), true);
+  assert.equal(whenLockedInDetail(past, TODAY), true);
+  assert.equal(whenLockedInDetail({ ...past, status: 'done', ext: ONGOING as never }, TODAY), false);
+  // The past view's ⋯ menu skips the '밀린 일에서 바꿉니다' note for an open 하는 중 (it offers the date row).
+  const src = fs.readFileSync(path.resolve(__dirname, '../../../../components/flow/task-unit/actions/TaskActions.tsx'), 'utf8');
+  assert.ok(src.includes('pastNote={menuInPast && !isOpenOngoing(task)?'));
+});
+
+test('FIX 2: the folder page\'s 지난 일 counts a past 하는 중 as not 밀림 (same rule as 밀린 일 and today\'s count)', () => {
+  const w = (do_date: string): TuWhen => ({ do_unit: 'day', do_date, do_time: null });
+  const ongoingRoot = task({ do_unit: 'day', do_date: '2026-11-29', ext: ONGOING });
+  const plain = task({ do_unit: 'day', do_date: '2026-11-29' });
+  const plan = folderPagePlan([w('2026-11-29')], () => [ongoingRoot, plain], TODAY);
+  assert.deepEqual([plan.pastCount, plan.pastDone, plan.pastLate], [2, 0, 1]);
+  assert.equal(folderPagePlan([w('2026-11-29')], () => [ongoingRoot], TODAY).pastLate, 0);
+});
+
+test('FIX 3: a 하는 중 row drags onto the PC time grid: the grid listens to [data-tu-drag]; the drop gives it a day and time and it stays 하는 중', async () => {
+  const src = fs.readFileSync(path.resolve(__dirname, '../../../../components/flow/task-unit/today/PcTimePanel.tsx'), 'utf8');
+  assert.ok(src.includes(`closest<HTMLElement>('[data-tu-line],[data-tu-drag]')`));
+  assert.ok(src.includes('store.getTask(lineId)'));
+  const section = fs.readFileSync(path.resolve(__dirname, '../../../../components/flow/task-unit/today/OngoingSection.tsx'), 'utf8');
+  assert.ok(section.includes('data-tu-drag={store.readOnly ? undefined : r.task.id}'));
+  await withFixture(async ({ store, server }) => {
+    const id = newTaskId();
+    await store.putTask(id, { title: '블로그 연재', do_unit: 'none', sort_key: 'M', folder_id: null, parent_id: null });
+    await store.flush();
+    await store.commitOps([startOngoingOp(store.getTask(id)!, h())]);
+    await store.flush();
+    const row = store.getTask(id)!;
+    const drop = buildTimeGridDrop(store, { kind: 'task', id, baseSeq: row.seq, originDay: null }, { kind: 'set-time', day: TODAY, time: '14:00' }, TODAY);
+    assert.ok(drop.ok);
+    await store.commitOps(drop.ops);
+    await store.flush();
+    const after = server(id)!;
+    assert.deepEqual([after.do_unit, after.do_date, after.do_time?.slice(0, 5), readOngoing(after.ext)?.mode], ['day', TODAY, '14:00', 'active']);
+    const tt = timetableDay({ tasks: [after], repeats: [], occurrences: [], paused: new Set(), day: TODAY, today: TODAY });
+    assert.deepEqual(tt.timed.map(b => b.startMin), [14 * 60]);
+  });
 });
