@@ -1,5 +1,5 @@
 import { addDays, isTuDate, periodEnd } from '../../../../lib/flow/task-unit/compute/dates';
-import { stepDate } from '../../../../lib/flow/task-unit/flow/projection';
+import { addMonthsClamped,flowTaskUnit,stepDate } from '../../../../lib/flow/task-unit/flow/projection';
 import type { FlowPublic, FlowStep, PastChoice, TakeChoice } from '../../../../lib/flow/task-unit/flow/types';
 
 type DeviceStorage = Pick<Storage,'getItem'|'setItem'|'removeItem'>;
@@ -37,19 +37,20 @@ export function visibleDate(day:string,today:string):string {
 }
 export function relative(when:FlowStep['when']):string {
   if(when.unit==='none')return '날짜 없음';
-  if(when.offset===0)return when.unit==='week'?'기준일이 있는 주':when.unit==='month'?'기준일이 있는 달':'기준일';
-  return Math.abs(when.offset)+({day:'일',week:'주',month:'개월'}[when.unit])+' '+(when.offset<0?'전':'후');
+  if(when.offset===0)return when.unit==='monthday'?'기준일':when.unit==='week'?'기준일이 있는 주':when.unit==='month'?'기준일이 있는 달':'기준일';
+  return Math.abs(when.offset)+({day:'일',week:'주',month:'개월',monthday:'개월'}[when.unit])+' '+(when.offset<0?'전':'후');
 }
 export function suggestedAnchor(flow:FlowPublic,today:string):string {
   const first=flow.steps.find(s=>s.when.unit!=='none');
   if(!first)return today;
   try{
     let candidate:string;
-    if(first.when.unit==='month'){
+    if(first.when.unit==='monthday')candidate=addMonthsClamped(today,-first.when.offset);
+    else if(first.when.unit==='month'){
       const d=new Date(today.slice(0,7)+'-01T12:00:00Z');
       d.setUTCMonth(d.getUTCMonth()-first.when.offset);candidate=d.toISOString().slice(0,10);
     }else candidate=addDays(today,-first.when.offset*(first.when.unit==='week'?7:1));
-    const start=stepDate(first,candidate),end=periodEnd(first.when.unit,start);
+    const start=stepDate(first,candidate),end=periodEnd(flowTaskUnit(first.when.unit),start);
     return start&&end&&start<=today&&today<=end?candidate:today;
   }catch{return today;}
 }
@@ -61,7 +62,7 @@ export function duration(flow:FlowPublic):string|null {
   if(dated.every(s=>s.when.unit===first.when.unit)){
     const offsets=dated.map(s=>s.when.offset);
     const span=Math.max(...offsets)-Math.min(...offsets);
-    if(span)return span+({day:'일',week:'주',month:'개월',none:''}[first.when.unit])+' 동안';
+    if(span)return span+({day:'일',week:'주',month:'개월',monthday:'개월',none:''}[first.when.unit])+' 동안';
   }
   if(first===last||relative(first.when)===relative(last.when))return relative(first.when);
   return relative(first.when)+'부터 '+relative(last.when)+'까지';

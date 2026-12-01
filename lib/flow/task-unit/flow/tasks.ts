@@ -3,11 +3,36 @@ import {compareOrder} from '../model/sort-key';
 import type {TuRepeat,TuRows,TuTask} from '../model/types';
 import {isMigratedRepeatSource} from '../repeat/source';
 import type {FlowDraft,FlowStep} from './types';
+import type {FlowImport} from './api';
+import {flowTaskUnit,stepDate} from './projection';
 import {readGoal} from '../model/task-extra';
 import type {TuGoal} from '../model/goal';
 
-type Item={goal:TuGoal|null;title:string;unit:FlowStep['when']['unit'];day:string|null;time:string|null;due:string|null;
+type Item={id:string;goal:TuGoal|null;title:string;unit:FlowStep['when']['unit'];day:string|null;time:string|null;due:string|null;
   checks:string[];repeat:TuRepeat|null};
+
+/** The words a step carries besides its title and dates (shareable: they come from a Flow or a plan's own text). */
+export type StepWords=Pick<FlowStep,'description'|'completion'|'sourceUrl'|'caution'>;
+/** A step as it went into a folder: its words and its timing. */
+export type OriginStep=StepWords&Pick<FlowStep,'when'>;
+/**
+ * 12/1 flow-dates: where a folder came from, so 'Flow로 만들기' keeps what it counted from. anchor and date: the Flow's or
+ * the plan's own (대회 날 · 생일 · 이사 날), not the folder's first or last task. steps: by task or repeat id, the step it was
+ * made from (a Flow taken into the folder); byTitle: by top title, in plan order, the steps of a plan put in from 계획
+ * 만들기 on this device (authoring/plan-source planOrigin; the k-th task of a title is the k-th step of it). Their
+ * words (설명, 주의, 완료 기준, 출처) go into the draft; a task's own memo never does (it is private).
+ */
+export type FolderOrigin={anchor:'first'|'last';date:string|null;steps?:ReadonlyMap<string,OriginStep>;byTitle?:ReadonlyMap<string,readonly OriginStep[]>};
+
+/** The Flow a folder was taken from (not undone): its anchor, date and the step behind each task and repeat. */
+export function importOrigin(imports:readonly FlowImport[],folderId:string):FolderOrigin|null{
+  const item=imports.find(i=>i.folderId===folderId&&!i.undone);
+  if(!item)return null;
+  const byStep=new Map(item.flow.steps.map(step=>[step.id,step]));
+  const steps=new Map<string,OriginStep>();
+  for(const link of item.items){const step=byStep.get(link.stepId);if(step&&!link.parentId)steps.set(link.id,step);}
+  return {anchor:item.flow.anchor,date:item.anchor,steps};
+}
 
 function relative(unit:Item['unit'],base:string|null,day:string|null):FlowStep['when']{
   if(!base||!day||unit==='none')return {unit:'none',offset:0};
@@ -16,8 +41,13 @@ function relative(unit:Item['unit'],base:string|null,day:string|null):FlowStep['
   return {unit,offset};
 }
 
-/** Only explicitly shareable fields cross the authoring boundary. New step ids have no private row id. */
-export function folderDraft(rows:TuRows,folderId:string,anchor:'first'|'last'):FlowDraft{
+/**
+ * Only explicitly shareable fields cross the authoring boundary. New step ids have no private row id. With an origin
+ * (12/1 flow-dates) the dates count from its anchor and date, a task still on the day its step gives keeps that step's
+ * timing (생후 2개월 stays 2 months, not 61 days), and the step's words come along; without one, from the first or last
+ * dated item as `anchor` says.
+ */
+export function folderDraft(rows:TuRows,folderId:string,anchor:'first'|'last',origin:FolderOrigin|null=null):FlowDraft{
   const folder=rows.folders.find(f=>f.id===folderId&&!f.deleted_at);
   if(!folder)throw RangeError('unknown folder');
   const tasks=rows.tasks.filter(t=>!t.deleted_at&&!isMigratedRepeatSource(t)).sort(compareOrder);
@@ -39,22 +69,34 @@ export function folderDraft(rows:TuRows,folderId:string,anchor:'first'|'last'):F
     if(t.parent_id||t.folder_id!==folderId)continue;
     visited.add(t.id);const checks:string[]=[];collectChecks(t.id,checks);
     const unit=t.do_unit==='year'?'none':t.do_unit;
-    items.push({title:t.title,unit,day:unit==='none'?null:t.do_date,time:t.do_time?.slice(0,5)??null,
+    items.push({id:t.id,title:t.title,unit,day:unit==='none'?null:t.do_date,time:t.do_time?.slice(0,5)??null,
       due:t.due_date,checks,repeat:null,goal:readGoal(t.own_values)});
   }
   for(const r of (rows.repeats??[]).filter(r=>r.folder_id===folderId&&!r.deleted_at&&!r.stopped_on).sort((a,b)=>a.start_date.localeCompare(b.start_date)||a.id.localeCompare(b.id))){
-    items.push({title:r.title,unit:'day',day:r.start_date,time:r.time?.slice(0,5)??null,due:null,checks:r.checklist.map(c=>c.title),repeat:r,goal:r.goal??null});
+    items.push({id:r.id,title:r.title,unit:'day',day:r.start_date,time:r.time?.slice(0,5)??null,due:null,checks:r.checklist.map(c=>c.title),repeat:r,goal:r.goal??null});
   }
   let days=items.map(i=>i.day).filter(isTuDate).sort();
   if(!days.length)days=items.map(i=>i.due).filter(isTuDate).sort();
-  const base=(anchor==='first'?days[0]:days.at(-1))??null;
+  const kind=origin?.anchor??anchor;
+  const base=(origin?.date&&isTuDate(origin.date)?origin.date:kind==='first'?days[0]:days.at(-1))??null;
+  const seen=new Map<string,number>();
   const steps=items.map((item,index):FlowStep=>{
-    const r=item.repeat;
-    return {id:'step-'+(index+1),title:item.title,description:'',completion:'',sourceUrl:'',caution:'',
-      when:relative(item.unit,base,item.day),time:item.time,dueOffset:item.due&&base?daysBetween(base,item.due):null,
+    const r=item.repeat,nth=seen.get(item.title)??0;
+    seen.set(item.title,nth+1);
+    const from=origin?.steps?.get(item.id)??origin?.byTitle?.get(item.title)?.[nth];
+    const words:StepWords=from??{description:'',completion:'',sourceUrl:'',caution:''};
+    let when=relative(item.unit,base,item.day);
+    // A task still where its step put it keeps the step's own timing (a 'monthday' step, a week or a month).
+    if(from&&base&&from.when.unit!=='none'&&flowTaskUnit(from.when.unit)===item.unit&&stepDate({when:from.when},base)===item.day)when={...from.when};
+    return {id:'step-'+(index+1),title:item.title,description:words.description,completion:words.completion,sourceUrl:words.sourceUrl,caution:words.caution,
+      when,time:item.time,dueOffset:item.due&&base?daysBetween(base,item.due):null,
       subchecks:item.checks.map((title,i)=>({id:'check-'+(index+1)+'-'+(i+1),title})),
       repeat:r?{rule:structuredClone(r.rule),untilOffset:r.ends.kind==='until'&&base?daysBetween(base,r.ends.date):null,
         count:r.ends.kind==='count'?r.ends.count:null}:null,...(item.goal?{goal:item.goal}:{})};
   });
-  return {title:folder.title,summary:'',authorLabel:'',source:{kind:'mine',label:'',url:''},anchor,steps};
+  // A Flow published before 12/1 with every step on or after its date (생일) was saved as counted back; its folder's draft
+  // counts forward (authoring/to-flow-draft countsForward).
+  const dated=steps.filter(st=>st.when.unit!=='none');
+  const forward=!!origin&&dated.some(st=>st.when.offset>0)&&dated.every(st=>st.when.offset>=0);
+  return {title:folder.title,summary:'',authorLabel:'',source:{kind:'mine',label:'',url:''},anchor:forward?'first':kind,steps};
 }

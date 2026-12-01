@@ -1,9 +1,15 @@
 import type { TuUnit } from '../model/types';
 import type { TuRepeatRule } from '../model/stage3';
 
+/**
+ * A step's day counted from the Flow's anchor: a day, a Monday–Sunday week or a calendar month (offset in those units), or
+ * 'monthday' (12/1 flow-dates): the same day of the month `offset` months from the anchor, or that month's last day when it
+ * has none (생일 11/27 + 2 → 1/27; 1/31 + 1 → 2/28). A task made from a 'monthday' step is a one-day task (flowTaskUnit).
+ */
+export type FlowUnit=Exclude<TuUnit,'year'>|'monthday';
 export type FlowStep = {
   id:string; title:string; description:string; completion:string; sourceUrl:string; caution:string;
-  when:{unit:Exclude<TuUnit,'year'>;offset:number}; time:string|null; dueOffset:number|null;
+  when:{unit:FlowUnit;offset:number}; time:string|null; dueOffset:number|null;
   subchecks:{id:string;title:string}[]; repeat:{rule:TuRepeatRule;untilOffset:number|null;count:number|null}|null;
   /** 기록 종류 v3 (model/goal.ts): the step's goal; an import gives it to the task or repeat it makes. Recorded numbers never
    *  go into a Flow. Absent on steps published before. */

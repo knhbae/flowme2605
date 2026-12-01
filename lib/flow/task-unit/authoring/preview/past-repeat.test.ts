@@ -122,11 +122,17 @@ test('every repeat kind × every sheet choice, on each day of the week: what is 
           assert.ok(days.some((d) => reach(d) >= day), where + ': ' + step.title + ' has a day on or after ' + day);
           assert.ok(reach(days[0]) >= day && days[0] <= addDays(day, 6), where + ': ' + step.title + ' starts at ' + day + ' not ' + days[0]);
           assert.deepEqual(stored.row.rule, rule);
+          if (step.repeat.count !== null) {
+            // 12/1 flow-dates: a 매주 안에 series is N weeks (a count), and stays N weeks wherever it moves.
+            assert.deepEqual(stored.row.ends, { kind: 'count', count: step.repeat.count }, where + ': ' + step.title + ' keeps its weeks');
+            assert.equal(days.length, step.repeat.count, where + ': ' + step.title + ' keeps its weeks');
+          } else {
           const origin = p.date, until = addDays(request.choice.anchor!, step.repeat.untilOffset!);
           const end = (stored.row.ends as { date: string }).date;
           const keep = addDays(stored.row.start_date, daysBetween(origin, until));
           if (request.draft.anchor === 'first') assert.ok(end === keep || (end > keep && end === days[0]), where + ': ' + step.title + ' keeps its length');
           else assert.ok(end <= keep || end === days[0], where + ': ' + step.title + ' no longer than before');
+          }
           // The sheet's line is the stored series.
           assert.deepEqual(movedRepeat(put, step.id, day), { first: days[0], last: days.at(-1), count: days.length, period: !!rule.period_only }, where + ': sheet line for ' + step.title);
           assert.equal(marks.length, 0);

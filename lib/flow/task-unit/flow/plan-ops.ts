@@ -7,7 +7,7 @@ import type {FlowDraft,TakeChoice} from './types';
 import type {TuOp} from '../model/ops';
 import type {TuFolder,TuTask} from '../model/types';
 import type {TuRepeat,TuRepeatDraft} from '../model/stage3';
-import {resolveFlowSelection,stepDate} from './projection';
+import {flowTaskUnit,resolveFlowSelection,stepDate} from './projection';
 import {addDays,isTuDate} from '../compute/dates';
 import {normalizedFolderTitle} from '../model/folders';
 import {newFolderId,newOpId,newRepeatId,newTaskId} from '../model/ids';
@@ -89,7 +89,7 @@ export function planPutOps(current:Current,r:PlanPut,at=Date.now(),ids:Ids=defau
       }
       continue;
     }
-    const unit=date?(wasPast&&!isDone?'day':step.when.unit):'none',rootId=ids.task();
+    const unit=date?(wasPast&&!isDone?'day':flowTaskUnit(step.when.unit)):'none',rootId=ids.task();
     // 기록 종류 v3 (Codex 24g P2): a "걸리는 시간:" line becomes the task's own 걸리는 시간 (the record sheet's helper timer)
     // and leaves the memo; a repeat has no such field, so it keeps the line in its memo (stepDuration reads it back).
     const duration=stepDuration(step.description),memo=duration?step.description.replace(DURATION_LINE,'').replace(/^\n+|\n+$/g,'').replace(/\n{2,}/g,'\n'):step.description;

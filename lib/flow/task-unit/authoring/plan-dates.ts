@@ -60,3 +60,28 @@ export function dateWords(date: string, near?: string | null): string {
 export function isWholeMonth(start: string, end: string): boolean {
   return start.slice(8) === '01' && start.slice(0, 7) === end.slice(0, 7) && addDays(end, 1).slice(8) === '01';
 }
+
+/** The same day `months` months away, or that month's last day (11/27 + 2 → 1/27; 1/31 + 1 → 2/28). */
+export function addMonthsClamped(date: string, months: number): string {
+  const total = Number(date.slice(0, 4)) * 12 + Number(date.slice(5, 7)) - 1 + months;
+  const year = Math.floor(total / 12), month = total - year * 12 + 1;
+  const last = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  return String(year).padStart(4, '0') + '-' + String(month).padStart(2, '0') + '-' + String(Math.min(Number(date.slice(8, 10)), last)).padStart(2, '0');
+}
+
+/**
+ * 12/1 flow-dates: the Mondays of the weeks a "주 N회" without days runs in (one "매주 안에" task each). Each 7-day stretch of
+ * its span, counted from its first day, is the Monday–Sunday week holding most of that stretch, so a span that starts
+ * mid-week (6주 달리기 from a Tuesday, 8~7주 전 from a Sunday) neither shares its last week with the next phase nor adds a
+ * week at the end. to-flow-draft stores it as that many weeks; the preview shows the same weeks.
+ */
+export function periodWeekStarts(start: string, end: string): string[] {
+  const out: string[] = [];
+  for (let s = start; s <= end; s = addDays(s, 7)) {
+    const e = addDays(s, 6) < end ? addDays(s, 6) : end;
+    const mid = addDays(s, Math.floor(daysBetween(s, e) / 2));
+    const monday = addDays(mid, 1 - isoWeekday(mid));
+    if (out[out.length - 1] !== monday) out.push(monday);
+  }
+  return out;
+}

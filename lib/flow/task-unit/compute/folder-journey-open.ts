@@ -464,7 +464,7 @@ export function anchorForStartDay(draft: FlowDraft, startDay: string): string | 
   for (const s of draft.steps) {
     if (s.when.unit === 'day' && s.when.offset < minOffset) minOffset = s.when.offset;
     else if (s.when.unit === 'week' && s.when.offset * 7 < minOffset) minOffset = s.when.offset * 7;
-    else if (s.when.unit === 'month' && s.when.offset * 30 < minOffset) minOffset = s.when.offset * 30;
+    else if ((s.when.unit === 'month' || s.when.unit === 'monthday') && s.when.offset * 30 < minOffset) minOffset = s.when.offset * 30;
   }
   return minOffset < 0 ? addDays(startDay, -minOffset) : startDay;
 }

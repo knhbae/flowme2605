@@ -1,5 +1,5 @@
 import {addDays,daysBetween,periodEnd} from '../../../../lib/flow/task-unit/compute/dates';
-import {shiftedPlacement,stepPlacement} from '../../../../lib/flow/task-unit/flow/projection';
+import {flowTaskUnit,shiftedPlacement,stepPlacement} from '../../../../lib/flow/task-unit/flow/projection';
 import type {FlowImport} from '../../../../lib/flow/task-unit/flow/api';
 import type {FlowStep} from '../../../../lib/flow/task-unit/flow/types';
 import type {TuFolder,TuTask,TuRepeat,TuUnit} from '../../../../lib/flow/task-unit/model/types';
@@ -8,8 +8,8 @@ import type {TuOccurrence} from '../../../../lib/flow/task-unit/model/types';
 
 export function originalWhen(when:FlowStep['when']){
   if(when.unit==='none')return '날짜 없음';
-  if(!when.offset)return when.unit==='day'?'기준일':when.unit==='week'?'기준일이 든 주':'기준일이 든 달';
-  const unit={day:'일',week:'주',month:'개월'}[when.unit];
+  if(!when.offset)return when.unit==='day'||when.unit==='monthday'?'기준일':when.unit==='week'?'기준일이 든 주':'기준일이 든 달';
+  const unit={day:'일',week:'주',month:'개월',monthday:'개월'}[when.unit];
   return Math.abs(when.offset)+unit+(when.offset<0?' 전':' 뒤');
 }
 export function pausedFolders(folders:readonly TuFolder[],imports:readonly FlowImport[]){
@@ -29,7 +29,7 @@ export function importLines(item:FlowImport,tasks:readonly TuTask[],repeats:read
     if(!definition)return [];
     const t=byTask.get(link.id),r=byRepeat.get(link.id);
     if(t&&!t.deleted_at&&!t.parent_id&&t.folder_id===item.folderId)return [{...definition,id:t.id,title:t.title,day:t.do_date,unit:t.do_unit,open:t.status==='open',manual:t.moved_by_hand,kind:link.kind,seq:t.seq,createdSeq:link.createdSeq}];
-    if(r&&!r.deleted_at&&r.folder_id===item.folderId)return [{...definition,id:r.id,title:r.title,day:r.start_date,unit:definition.step.when.unit,open:!r.stopped_on,manual:r.ext.moved_by_hand===true,kind:link.kind,seq:r.seq,createdSeq:link.createdSeq}];
+    if(r&&!r.deleted_at&&r.folder_id===item.folderId)return [{...definition,id:r.id,title:r.title,day:r.start_date,unit:flowTaskUnit(definition.step.when.unit),open:!r.stopped_on,manual:r.ext.moved_by_hand===true,kind:link.kind,seq:r.seq,createdSeq:link.createdSeq}];
     return [];
   });
 }
@@ -52,21 +52,31 @@ export function pushPreview(item:FlowImport,lines:ImportLines,id:string,day:stri
   });
   return {delta,shifted};
 }
-export type NextFlow={id:string;folderId:string;folderTitle:string;title:string;day:string;unit:TuUnit;kind:'task'|'repeat'};
+/** late (12/1 flow-dates): an open step of that Flow whose day is already over — the one to do first; due: its 마감. */
+export type NextFlow={id:string;folderId:string;folderTitle:string;title:string;day:string;unit:TuUnit;kind:'task'|'repeat';late?:true;due?:string|null};
 export function upcomingFlows(folders:readonly TuFolder[],tasks:readonly TuTask[],repeats:readonly TuRepeat[],occ:readonly TuOccurrence[],today:string,paused:ReadonlySet<string>){
   const last=addDays(today,3),byFolder=new Map(folders.filter(f=>!f.deleted_at&&!paused.has(f.id)&&!!f.source&&typeof f.source==='object'&&!Array.isArray(f.source)&&typeof f.source.import_id==='string').map(f=>[f.id,f.title]));
   if(!byFolder.size)return [];
-  const active=new Set<string>(),next=new Map<string,NextFlow>();
-  function collect(folderId:string|null,id:string,title:string,date:string|null,unit:TuUnit,kind:NextFlow['kind']){
+  const active=new Set<string>(),next=new Map<string,NextFlow>(),late=new Map<string,NextFlow>();
+  function collect(folderId:string|null,id:string,title:string,date:string|null,unit:TuUnit,kind:NextFlow['kind'],due:string|null=null){
     const folderTitle=folderId&&byFolder.get(folderId);
     if(!folderId||!folderTitle||!date||date>last)return;
-    if(date<=today){if((periodEnd(unit,date)??date)>=today)active.add(folderId);return;}
+    if(date<=today){
+      if((periodEnd(unit,date)??date)>=today)active.add(folderId);
+      else{
+        // 12/1 flow-dates (평가 B 3번): with two Flows fallen behind, each one's earliest open step already over is what to
+        // do first in it, before anything coming up; a Flow with nothing coming up in three days still shows.
+        const old=late.get(folderId);
+        if(!old||date<old.day)late.set(folderId,{id,folderId,title,folderTitle,day:date,unit,kind,late:true,due});
+      }
+      return;
+    }
     const old=next.get(folderId);
     if(!old||date<old.day)next.set(folderId,{id,folderId,title,folderTitle,day:date,unit,kind});
   }
-  for(const row of tasks)if(!row.deleted_at&&!row.parent_id&&row.status==='open')collect(row.folder_id,row.id,row.title,row.do_date,row.do_unit,'task');
+  for(const row of tasks)if(!row.deleted_at&&!row.parent_id&&row.status==='open')collect(row.folder_id,row.id,row.title,row.do_date,row.do_unit,'task',row.due_date);
   const eligible=repeats.filter(r=>r.folder_id&&byFolder.has(r.folder_id));
   for(const row of projectRepeats(eligible,occ,today,last,today))if(row.status==='open')collect(row.repeat.folder_id,row.repeat.id,row.title,row.day,row.unit,'repeat');
-  return [...next.values()].filter(row=>!active.has(row.folderId)).sort((a,b)=>a.day.localeCompare(b.day)||a.folderTitle.localeCompare(b.folderTitle,'ko'));
+  return [...byFolder.keys()].flatMap(id=>{const row=late.get(id)??next.get(id);return row?[row]:[];}).filter(row=>!active.has(row.folderId)).sort((a,b)=>a.day.localeCompare(b.day)||a.folderTitle.localeCompare(b.folderTitle,'ko'));
 }
 

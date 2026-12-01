@@ -2,7 +2,8 @@ import {useState} from 'react';
 import type {FlowDraft,FlowStep} from '../../../../lib/flow/task-unit/flow/types';
 import type {OwnedFlow} from '../../../../lib/flow/task-unit/flow/api';
 import {ruleLabel} from '../../../../lib/flow/task-unit/repeat/engine';
-import {folderDraft} from '../../../../lib/flow/task-unit/flow/tasks';
+import {folderDraft,importOrigin,type FolderOrigin} from '../../../../lib/flow/task-unit/flow/tasks';
+import type {FlowImport} from '../../../../lib/flow/task-unit/flow/api';
 import {cleanSource} from '../../../../lib/flow/task-unit/flow/source';
 import {validPage} from '../../../../lib/flow/task-unit/server/flow-wire';
 import type {TuStore} from '../../../../lib/flow/task-unit/model/store-port';
@@ -11,8 +12,8 @@ import {originalWhen} from './run-model';
 import {usePreview} from '../today/preview-context';
 import v4 from '../today/TuTodayV4.module.css';
 
-export function signableDraft(store:TuStore,folderId:string,anchor:'first'|'last'){
-  return folderDraft({tasks:[...store.getTasks()],folders:[...store.getFolders()],dayRecords:[],repeats:[...store.getRepeats()]},folderId,anchor);
+export function signableDraft(store:TuStore,folderId:string,anchor:'first'|'last',origin:FolderOrigin|null=null){
+  return folderDraft({tasks:[...store.getTasks()],folders:[...store.getFolders()],dayRecords:[],repeats:[...store.getRepeats()]},folderId,origin?.anchor??anchor,origin);
 }
 /**
  * 초안 만들기 (공개 Flow v4.2, 총괄 11/24): a folder that 계획 만들기 put in on this device also carries its plan text and
@@ -20,11 +21,16 @@ export function signableDraft(store:TuStore,folderId:string,anchor:'first'|'last
  * publishPlanFields `same`). Anything else — another device, a changed folder, no record — gives the draft as before. The
  * publish confirmation then shows the plan text that will go public. The record reader loads only here (first load).
  */
-export async function draftWithPlan(store:TuStore,folderId:string,anchor:'first'|'last',storage:Pick<Storage,'getItem'|'setItem'>|null=null):Promise<FlowDraft>{
-  const draft=signableDraft(store,folderId,anchor);
+export async function draftWithPlan(store:TuStore,folderId:string,anchor:'first'|'last',storage:Pick<Storage,'getItem'|'setItem'>|null=null,
+  imports:readonly FlowImport[]=[]):Promise<FlowDraft>{
+  // 12/1 flow-dates: a folder taken from a Flow, or put in from a plan on this device, keeps the day it counted from and
+  // its steps' words (flow/tasks FolderOrigin); the chosen basis is for a folder nobody knows that of.
+  let draft=signableDraft(store,folderId,anchor,importOrigin(imports,folderId));
   try{
-    const {publishPlanFields}=await import('../../../../lib/flow/task-unit/authoring/plan-source');
-    const fields=publishPlanFields(storage??window.localStorage,store.deviceId,folderId,draft.steps.map(st=>st.title));
+    const {publishPlanFields,planOrigin,planSourceBox}=await import('../../../../lib/flow/task-unit/authoring/plan-source');
+    const box=storage??window.localStorage;
+    if(!importOrigin(imports,folderId)){const origin=planOrigin(planSourceBox(box,store.deviceId).get(folderId));if(origin)draft=signableDraft(store,folderId,anchor,origin);}
+    const fields=publishPlanFields(box,store.deviceId,folderId,draft.steps.map(st=>st.title));
     if(!fields?.same)return draft;
     return {...draft,planText:fields.planText,...(validPage(fields.page)?{page:fields.page}:{})};
   }catch{return draft;}
@@ -45,7 +51,7 @@ export function savedDraft(opened:FlowDraft,draft:FlowDraft):FlowDraft{
   return typeof draft.planText==='string'&&!sameSteps(opened.steps,draft.steps)?{...draft,planText:null,page:null}:draft;
 }
 export function chooseStepUnit(step:FlowStep,unit:FlowStep['when']['unit']):Partial<FlowStep>{
-  return {when:{unit,offset:unit==='none'?0:step.when.offset},time:unit==='day'?step.time:null,...(unit==='none'?{repeat:null}:{})};
+  return {when:{unit,offset:unit==='none'?0:step.when.offset},time:unit==='day'||unit==='monthday'?step.time:null,...(unit==='none'?{repeat:null}:{})};
 }
 export function chooseStepRepeat(step:FlowStep,freq:NonNullable<FlowStep['repeat']>['rule']['freq']|''):Partial<FlowStep>{
   if(!freq)return {repeat:null};
@@ -89,9 +95,9 @@ export function DraftEditor({initial,owned,folderId,send,after,busy}:{initial:Fl
       <label>주의할 점<textarea value={s.caution} onChange={e=>editStep(s.id,{caution:e.target.value})}/></label>
       <label>마감일 (기준일에서 며칠 뒤)<input type="number" step="1" min="-36500" max="36500" value={s.dueOffset??''} onChange={e=>editStep(s.id,{dueOffset:e.target.value===''?null:Number(e.target.value)})}/></label>
       <label>시점<select value={s.when.unit} onChange={e=>editStep(s.id,chooseStepUnit(s,e.target.value as FlowStep['when']['unit']))}>
-        <option value="none">{s.repeat?'날짜 없음 (반복 해제)':'날짜 없음'}</option><option value="day">일</option><option value="week">주</option><option value="month">달</option></select></label>
+        <option value="none">{s.repeat?'날짜 없음 (반복 해제)':'날짜 없음'}</option><option value="day">일</option><option value="week">주</option><option value="month">달</option>{s.when.unit==='monthday'&&<option value="monthday">개월 (같은 날)</option>}</select></label>
       {s.when.unit!=='none'&&<label>기준일에서 얼마나 떨어져 있나요? (이전은 음수)<input type="number" step="1" value={s.when.offset} onChange={e=>editStep(s.id,{when:{...s.when,offset:Number(e.target.value)}})}/><small>{originalWhen(s.when)}</small></label>}
-      {s.when.unit==='day'&&<label>시간<input type="time" value={s.time??''} onChange={e=>editStep(s.id,{time:e.target.value||null})}/></label>}
+      {(s.when.unit==='day'||s.when.unit==='monthday')&&<label>시간<input type="time" value={s.time??''} onChange={e=>editStep(s.id,{time:e.target.value||null})}/></label>}
       <label>하위 확인 (한 줄에 하나)<textarea value={s.subchecks.map(c=>c.title).join('\n')} onChange={e=>editStep(s.id,{subchecks:e.target.value?e.target.value.split('\n').map((title,index)=>({title,id:s.subchecks[index]?.id??'check-'+crypto.randomUUID()})):[]})}/></label>
       <label>반복<select value={s.repeat?.rule.freq??''} onChange={e=>{
         const freq=e.target.value as NonNullable<FlowStep['repeat']>['rule']['freq'];

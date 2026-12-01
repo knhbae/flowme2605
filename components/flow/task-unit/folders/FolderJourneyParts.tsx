@@ -11,7 +11,8 @@ import {
 } from '../../../../lib/flow/task-unit/compute/folder-journey-open';
 import type { OwnedFlow } from '../../../../lib/flow/task-unit/flow/api';
 import { cleanSource } from '../../../../lib/flow/task-unit/flow/source';
-import { folderDraft } from '../../../../lib/flow/task-unit/flow/tasks';
+import { folderDraft, importOrigin, type FolderOrigin } from '../../../../lib/flow/task-unit/flow/tasks';
+import { planOrigin, planSourceBox } from '../../../../lib/flow/task-unit/authoring/plan-source';
 import type { FlowDraft, FlowStep } from '../../../../lib/flow/task-unit/flow/types';
 import { normalizedFolderTitle } from '../../../../lib/flow/task-unit/model/folders';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
@@ -74,7 +75,32 @@ function stepDayLabel(step: FlowStep, minOffset: number): string {
   if (step.when.unit === 'none') return '날짜 없음';
   if (step.when.unit === 'day') return (step.when.offset - minOffset + 1) + '일째';
   if (step.when.unit === 'week') return step.when.offset >= 0 ? (step.when.offset + 1) + '주째' : Math.abs(step.when.offset) + '주 전';
+  if (step.when.unit === 'monthday') return step.when.offset === 0 ? '기준일' : Math.abs(step.when.offset) + (step.when.offset > 0 ? '개월 뒤 같은 날' : '개월 전 같은 날');
   return step.when.offset >= 0 ? (step.when.offset + 1) + '달째' : Math.abs(step.when.offset) + '달 전';
+}
+
+/**
+ * 12/1 flow-dates: what a folder's dates count from — the Flow it was taken from, else the plan put in from 계획 만들기 on
+ * this device — or null when neither says (another device, a folder made by hand).
+ */
+export function folderOrigin(flows: Pick<FlowAccess, 'imports'>, deviceId: string, folderId: string): FolderOrigin | null {
+  const taken = importOrigin(flows.imports, folderId);
+  if (taken) return taken;
+  let storage: Storage | null = null;
+  try { storage = typeof window === 'undefined' ? null : window.localStorage; } catch { storage = null; }
+  return planOrigin(planSourceBox(storage, deviceId).get(folderId));
+}
+
+/** The draft with each step's timing counted from `kind` (the folder's first or last dated item); everything else kept. */
+function withAnchor(draft: FlowDraft, fresh: FlowDraft): FlowDraft {
+  const byId = new Map(fresh.steps.map(st => [st.id, st]));
+  return {
+    ...draft, anchor: fresh.anchor, steps: draft.steps.map(st => {
+      const f = byId.get(st.id);
+      if (!f) return st;
+      return { ...st, when: f.when, dueOffset: f.dueOffset, repeat: st.repeat && f.repeat ? { ...st.repeat, untilOffset: f.repeat.untilOffset } : st.repeat };
+    }),
+  };
 }
 
 function createEmptyStep(): FlowStep {
@@ -308,20 +334,26 @@ export function FolderJourneyFlowSheet({
   backLabel?: string;
   folderDeleted?: boolean;
 }) {
+  // 12/1 flow-dates: the folder keeps the day it counted from (대회 날 · 생일 · 이사 날) and its steps' words when it was
+  // taken from a Flow or put in from a plan on this device; otherwise the person picks below before saving.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const origin = useMemo(() => folderOrigin(flows, store.deviceId, folder.id), [folder.id]);
   const buildFolderDraft = useCallback(
     () => folderDraft(
       { tasks: [...store.getTasks()], folders: [...store.getFolders()], dayRecords: [], repeats: [...store.getRepeats()] },
       folder.id,
-      'first',
+      origin?.anchor ?? 'first',
+      origin,
     ),
-    [folder.id, store],
+    [folder.id, store, origin],
   );
   const initialDraft = useMemo<FlowDraft>(() => {
     if (owned?.draft) return pickDraft(owned.draft);
     return folderDraft(
       { tasks: [...tasks], folders: [...store.getFolders()], dayRecords: [], repeats: [...repeats] },
       folder.id,
-      'first',
+      origin?.anchor ?? 'first',
+      origin,
     );
     // Built once on open so live edits don't overwrite the editor state.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -340,6 +372,18 @@ export function FolderJourneyFlowSheet({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const [reusing, setReusing] = useState(false);
+  // 12/1 flow-dates: a new draft whose day to count from nobody knows asks for it before it can be saved.
+  const needsAnchor = !owned?.draft && !origin && initialDraft.steps.some(st => st.when.unit !== 'none');
+  const [anchorPick, setAnchorPick] = useState<'first' | 'last' | null>(null);
+  const pickAnchor = (kind: 'first' | 'last') => {
+    const fresh = folderDraft(
+      { tasks: [...store.getTasks()], folders: [...store.getFolders()], dayRecords: [], repeats: [...store.getRepeats()] },
+      folder.id,
+      kind,
+    );
+    setDraft(prev => withAnchor(prev, fresh));
+    setAnchorPick(kind);
+  };
 
   // When another device saves while this sheet is open, reload the latest steps and preserve unsaved edits in "내가 고친 것".
   useEffect(() => {
@@ -389,6 +433,7 @@ export function FolderJourneyFlowSheet({
       { tasks: [...store.getTasks()], folders: [...store.getFolders()], dayRecords: [], repeats: [...store.getRepeats()] },
       folder.id,
       draft.anchor,
+      origin?.anchor === draft.anchor ? origin : null,
     );
     const added = new Set(fresh.steps.map(st => st.title.trim()).filter(t => t && !existingTitles.has(t)));
     setNewStepTitles(added);
@@ -398,7 +443,8 @@ export function FolderJourneyFlowSheet({
     setEditingStepId(null);
   }
 
-  const ready = !!draft.title.trim() && draft.steps.length > 0 && draft.steps.every(st => st.title.trim() && st.subchecks.every(c => c.title.trim()));
+  const ready = !!draft.title.trim() && draft.steps.length > 0 && draft.steps.every(st => st.title.trim() && st.subchecks.every(c => c.title.trim()))
+    && (!needsAnchor || anchorPick !== null);
 
   async function save() {
     if (!ready || busy || store.readOnly) return;
@@ -505,6 +551,16 @@ export function FolderJourneyFlowSheet({
               </div>
             )}
 
+            {needsAnchor && (
+              <div className={s.refillConfirm} role="group" aria-label="날짜를 셀 기준" data-journey-flow-anchor={anchorPick ?? ''}>
+                <p><b>날짜를 어느 날 기준으로 셀까요?</b> 이 폴더가 어떤 날을 기준으로 했는지 알 수 없어요. 가져가는 사람은 이 기준 날에 자기 날짜를 넣어요. 골라야 저장할 수 있어요.</p>
+                <div className={s.acts2}>
+                  <button type="button" aria-pressed={anchorPick === 'first'} className={anchorPick === 'first' ? s.pri : undefined} data-journey-flow-anchor-pick="first" onClick={() => pickAnchor('first')}>첫 할 일 날 (시작하는 날, 생일)</button>
+                  <button type="button" aria-pressed={anchorPick === 'last'} className={anchorPick === 'last' ? s.pri : undefined} data-journey-flow-anchor-pick="last" onClick={() => pickAnchor('last')}>마지막 할 일 날 (대회 날, 이사 날)</button>
+                </div>
+              </div>
+            )}
+
             <div className={s.sec}>
               <span>단계</span>
               <small>시작하는 날에서 며칠째</small>
@@ -551,11 +607,12 @@ export function FolderJourneyFlowSheet({
                           <option value="day">일</option>
                           <option value="week">주</option>
                           <option value="month">달</option>
+                          {step.when.unit === 'monthday' && <option value="monthday">개월 (같은 날)</option>}
                         </select>
                       </label>
                       {step.when.unit !== 'none' && (
                         <label>
-                          {step.when.unit === 'day' ? '며칠째 (1 = 시작하는 날)' : '간격 (0부터)'}
+                          {step.when.unit === 'day' ? '며칠째 (1 = 시작하는 날)' : step.when.unit === 'monthday' ? '몇 개월 (0 = 기준일, 이전은 음수)' : '간격 (0부터)'}
                           <input
                             type="number"
                             step="1"
@@ -569,7 +626,7 @@ export function FolderJourneyFlowSheet({
                           />
                         </label>
                       )}
-                      {step.when.unit === 'day' && (
+                      {(step.when.unit === 'day' || step.when.unit === 'monthday') && (
                         <label>
                           시간
                           <input

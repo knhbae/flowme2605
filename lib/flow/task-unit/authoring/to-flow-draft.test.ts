@@ -54,20 +54,22 @@ test('dates survive the trip: each step lands on the day, week, month or start t
       if (w.kind === 'day') assert.equal(date, w.date, item.id + ' ' + t.title);
       else if (w.kind === 'range' && step.when.unit === 'day') assert.equal(date, w.start, item.id + ' ' + t.title);
       else if (w.kind === 'range' && step.when.unit === 'month') assert.equal(date, w.start, item.id + ' ' + t.title);
+      else if (w.kind === 'range' && step.when.unit === 'monthday') assert.equal(date, w.start, item.id + ' ' + t.title);
       else if (w.kind === 'repeat') assert.equal(date, w.dates[0], item.id + ' ' + t.title);
       else if (w.kind === 'none') assert.equal(date, null, item.id + ' ' + t.title);
     });
   }
 });
 
-test('walk: a 반복 plan from its start day; 주 3회 without days becomes 매주 안에 until the last day', () => {
+test('walk: a 반복 plan from its start day; 주 3회 without days becomes 매주 안에 for its weeks', () => {
   const { view, out, rows } = importRows(byId('v6-walk3').text);
   assert.equal(out.draft.anchor, 'first');
   assert.equal(out.choice.anchor, '2026-11-30');
   assert.equal(out.draft.steps.length, 3);
   const first = out.draft.steps[0];
   assert.deepEqual(first.when, { unit: 'week', offset: 0 });
-  assert.deepEqual(first.repeat, { rule: { freq: 'weekly', period_only: true }, untilOffset: 13, count: null });
+  // 12/1 flow-dates: two weeks as a count, so the series stays two weeks from whatever weekday it is taken from.
+  assert.deepEqual(first.repeat, { rule: { freq: 'weekly', period_only: true }, untilOffset: null, count: 2 });
   assert.match(first.description, /^주 3회\n단계 · 가볍게 걷기 습관 들이기/);
   assert.match(first.description, /준비물: 편한 운동화, 가벼운 겉옷/);
   // v7.8: 주 안에 아무 때나 has no day, so no time of day (and no alarm) goes in, not even in the note.
@@ -75,7 +77,7 @@ test('walk: a 반복 plan from its start day; 주 3회 without days becomes 매�
   assert.equal(first.time, null);
   assert.equal(rows.repeats.length, 3);
   assert.deepEqual(rows.repeats.map((r) => [r.start_date, r.ends]), [
-    ['2026-11-30', { kind: 'until', date: '2026-12-13' }], ['2026-12-14', { kind: 'until', date: '2026-12-27' }], ['2026-12-28', { kind: 'until', date: '2027-01-10' }],
+    ['2026-11-30', { kind: 'count', count: 2 }], ['2026-12-14', { kind: 'count', count: 2 }], ['2026-12-28', { kind: 'count', count: 2 }],
   ]);
   assert.ok(out.lossy.some((l) => /매주 안에/.test(l)));
   assert.equal(view.entryCount, 18);

@@ -8,12 +8,14 @@
  * folderName, today}) and runs the same createImport. Until then the screen shows `previewImport()` and writes nothing.
  *
  * Mapping (each choice listed in `lossy` when it is not exact):
- * - 정해진 날 plan → anchor 'last' at the plan's date; 반복 plan → 'first' at its start day; 순서만 → no date (anchor null);
+ * - 정해진 날 plan → anchor 'last' at the plan's date ('first' when every step is on or after it, 12/1: 아이 생일); 반복 plan →
+ *   'first' at its start day; 순서만 → no date (anchor null);
  *   매년 → 'first' at the coming occurrence of the earliest task (FlowMe's 다시 가져오기 brings next year's).
+ * - "N개월 뒤/전" on a task, or a "N개월 뒤" phase → {monthday, N} (the plan date's own day N months on, 12/1);
  * - one day → {day, offset}; a whole month → {month}; a Monday–Sunday week → {week}; any other span → its first day with
  *   the last day as the due date.
  * - 매주 요일 / 매일 / N일마다 → a repeat rule until the last day; 주 N회 with days → weekly on those days; 주 N회 without
- *   days → "매주 안에" (one week task a week) with "주 N회" in the note.
+ *   days → "매주 안에" (one week task a week, for as many weeks as plan-dates periodWeekStarts, 12/1) with "주 N회" in the note.
  * - 시각 → the start time (the end time goes to the note); 마감 → the due offset; "- " lines → sub-checks; 주의 → caution;
  *   the phase name and other details ("장소: …") → the note.
  */
@@ -21,7 +23,7 @@ import type { FlowDraft, FlowStep, TakeChoice } from '../flow/types';
 import type { TuRepeatRule } from '../model/stage3';
 import type { FlowTask } from './flow-text';
 import { chipDate } from './plan-chips';
-import { addDays, daysBetween, isoWeekday, isWholeMonth } from './plan-dates';
+import { addDays, addMonthsClamped, daysBetween, isoWeekday, isWholeMonth, periodWeekStarts } from './plan-dates';
 import type { PlanView, ViewPhase, ViewTask } from './plan-view';
 
 export type PlanImport = {
@@ -71,6 +73,23 @@ function repeatRule(task: FlowTask | undefined): TuRepeatRule | null {
   return { freq: 'weekly', weekdays: [...t.weekdays] };
 }
 
+/**
+ * 12/1 flow-dates (월령): a day counted in months from the plan's date — "2개월 뒤" on a task, or the tasks of a "N개월 뒤" /
+ * "N~M개월 뒤" phase, which start that same day — as the months, so a Flow taken with another date (another baby's
+ * birthday) lands on that date's own day. null for anything else (a "N개월 전" phase is a whole calendar month, a phase
+ * with its own date counts from that date, "N개월 안에" starts on the plan's date itself).
+ */
+function monthOffset(t: ViewTask, phase: ViewPhase | null, source: FlowTask | undefined, base: string, view: PlanView): number | null {
+  if ((view.kind !== 'date' && view.kind !== 'repeat') || base !== view.anchorDate || phase?.ownDate) return null;
+  const w = t.when;
+  const timing = w.kind === 'range' && w.inherited ? (phase ? view.doc.phases.find((p) => p.id === phase.id)?.timing : null) : source?.timing;
+  if (!timing || timing.kind !== 'relative-offset' || timing.unit !== 'month' || timing.direction === 'within') return null;
+  const months = (timing.direction === 'before' ? -1 : 1) * Math.min(timing.from, timing.to);
+  const start = w.kind === 'day' ? w.date : w.kind === 'range' && timing.direction === 'after' ? w.start : null;
+  return start && months && addMonthsClamped(base, months) === start ? months : null;
+}
+
+
 function stepFor(t: ViewTask, phase: ViewPhase | null, source: FlowTask | undefined, base: string | null, view: PlanView,
   index: number, lossy: string[]): FlowStep {
   const title = oneLine(t.title || t.name || '(이름 없음)', 2000);
@@ -108,10 +127,14 @@ function stepFor(t: ViewTask, phase: ViewPhase | null, source: FlowTask | undefi
   if (weekAny) {
     for (let i = notes.length - 1; i >= 0; i--) if (/^(?:시각|알림): /.test(notes[i])) notes.splice(i, 1);
   }
+  const months = base ? monthOffset(t, phase, source, base, view) : null;
   if (base) {
-    if (w.kind === 'day') when = { unit: 'day', offset: daysBetween(base, w.date) };
+    if (w.kind === 'day') when = months !== null ? { unit: 'monthday', offset: months } : { unit: 'day', offset: daysBetween(base, w.date) };
     else if (w.kind === 'range') {
-      if (isWholeMonth(w.start, w.end)) when = { unit: 'month', offset: monthDiff(base, w.start) };
+      if (months !== null) {
+        when = { unit: 'monthday', offset: months };
+        if (dueOffset === null && w.end !== w.start) dueOffset = daysBetween(base, w.end);
+      } else if (isWholeMonth(w.start, w.end)) when = { unit: 'month', offset: monthDiff(base, w.start) };
       else if (w.start === startOfWeek(w.start) && daysBetween(w.start, w.end) === 6) {
         when = { unit: 'week', offset: daysBetween(startOfWeek(base), w.start) / 7 };
       } else {
@@ -133,8 +156,11 @@ function stepFor(t: ViewTask, phase: ViewPhase | null, source: FlowTask | undefi
         repeat = { rule: { freq: 'weekly', weekdays: [...days].sort((a, b) => a - b) }, untilOffset: daysBetween(base, w.end), count: null };
         if (days.length < w.count) lossy.push(`"${title}": 주 ${w.count}회 중 요일 ${days.length}개만 골라 그 요일만 넣어요`);
       } else {
-        when = { unit: 'week', offset: daysBetween(startOfWeek(base), startOfWeek(w.start)) / 7 };
-        repeat = { rule: { freq: 'weekly', period_only: true }, untilOffset: daysBetween(base, w.end), count: null };
+        // 12/1 flow-dates: the weeks plan-dates periodWeekStarts gives, stored as a count (not a last day) so the series stays
+        // that many weeks from whatever weekday the Flow is later taken from.
+        const weeks = periodWeekStarts(w.start, w.end);
+        when = { unit: 'week', offset: daysBetween(startOfWeek(base), weeks[0]) / 7 };
+        repeat = { rule: { freq: 'weekly', period_only: true }, untilOffset: null, count: weeks.length };
         notes.unshift('주 ' + w.count + '회');
         // 기록 종류 v3: the count is the occurrence's goal (이번 주 0/N회, plan-view); the note stays for an app without it.
         lossy.push(`"${title}": 요일 없는 주 ${w.count}회 → 매주 안에 한 건 (한 주에 ${t.goal ? t.goal.target + t.goal.unit : w.count + '회'})`);
@@ -144,7 +170,7 @@ function stepFor(t: ViewTask, phase: ViewPhase | null, source: FlowTask | undefi
   if (weekAny) {
     if (time) lossy.push(`"${title}": 주 안에 아무 때나라 시각 ${time}과 알림은 넣지 않아요`);
     time = null;
-  } else if (when.unit !== 'day') {
+  } else if (when.unit !== 'day' && when.unit !== 'monthday') {
     if (time) lossy.push(`"${title}": 날짜가 하루가 아니라 시각 ${time}은 설명으로`);
     if (time && !notes.some((n) => n.startsWith('시각:'))) notes.push('시각: ' + timeValue);
     time = null;
@@ -157,6 +183,16 @@ function stepFor(t: ViewTask, phase: ViewPhase | null, source: FlowTask | undefi
     // 기록 종류 v3: the "목표:" line as the step's goal (an import gives it to the task or repeat; nothing recorded travels).
     ...(t.goal ? { goal: { target: t.goal.target, unit: t.goal.unit } } : {}),
   };
+}
+
+/**
+ * 12/1 flow-dates: a 정해진 날 plan whose dated steps all fall on or after its date (아이 생일, 입학 날) counts forward from
+ * it, like a 시작하는 날 plan: its anchor is 'first', so a step already over may move to any later day (flow/projection
+ * bounds) instead of only up to a date that is itself over. One step before the date keeps it 'last' (대회 날, 이사 날).
+ */
+function countsForward(steps: readonly FlowStep[]): boolean {
+  const dated = steps.filter((s) => s.when.unit !== 'none');
+  return dated.some((s) => s.when.offset > 0) && dated.every((s) => s.when.offset >= 0);
 }
 
 /** The draft and choice for createImport, from the plan exactly as the screen shows it (included items only). */
@@ -174,7 +210,7 @@ export function planToFlowDraft(view: PlanView): PlanImport {
   const folderName = oneLine(view.title, 100) || '제목 없는 계획';
   const draft: FlowDraft = {
     title: folderName, summary: '', authorLabel: '', source: { kind: 'mine', label: '', url: '' },
-    anchor: view.kind === 'date' ? 'last' : 'first', steps,
+    anchor: view.kind === 'date' && !countsForward(steps) ? 'last' : 'first', steps,
   };
   return { draft, choice: { anchor: base, selected: steps.map((s) => s.id), past: {} }, folderName, lossy: [...new Set(lossy)] };
 }
@@ -186,6 +222,7 @@ function stepSpan(step: FlowStep, anchor: string): { start: string; end: string 
   const { unit, offset } = step.when;
   if (unit === 'none') return null;
   if (unit === 'day') { const d = addDays(anchor, offset); return { start: d, end: d }; }
+  if (unit === 'monthday') { const d = addMonthsClamped(anchor, offset); return { start: d, end: d }; }
   if (unit === 'week') { const start = addDays(startOfWeek(anchor), offset * 7); return { start, end: addDays(start, 6) }; }
   const total = Number(anchor.slice(0, 4)) * 12 + Number(anchor.slice(5, 7)) - 1 + offset;
   const monthOf = (n: number) => String(Math.floor(n / 12)).padStart(4, '0') + '-' + String((n % 12) + 1).padStart(2, '0') + '-01';

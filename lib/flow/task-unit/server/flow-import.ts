@@ -1,7 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import type {FlowItem,FlowWrite} from '../flow/api';
 import type {FlowPublic,FlowStep,TakeChoice} from '../flow/types';
-import {resolveFlowSelection,shiftedPlacement,stepDate,stepPlacement} from '../flow/projection';
+import {flowTaskUnit,resolveFlowSelection,shiftedPlacement,stepDate,stepPlacement,stepDue} from '../flow/projection';
 import {movedSeries} from '../flow/moved-series';
 import {addDays,daysBetween,isTuDate} from '../compute/dates';
 import {decide} from '../model/conflict';
@@ -54,7 +54,7 @@ export function createImport(s:Snapshot,p:Plan,flow:FlowPublic,r:Take,stamp:stri
         done_item_ids:[],detached_task_id:null,memo:null,ext:{},at_ms:Date.parse(stamp),device_id:'flow',seq:++p.to,created_at:stamp,updated_at:stamp,deleted_at:null});
       items.push({id:row.id,kind:'repeat',stepId:step.id,createdSeq:row.seq});continue;
     }
-    const unit=date?(wasPast&&!done?'day':step.when.unit):'none',seq=++p.to;
+    const unit=date?(wasPast&&!done?'day':flowTaskUnit(step.when.unit)):'none',seq=++p.to;
     const root:TuTask={id:'task-'+randomUUID(),folder_id:folderId,parent_id:null,title:step.title,memo:step.description||null,status:done?'done':'open',percent:done?100:0,
       done_on:done?r.today:null,do_unit:unit,do_date:date,do_time:unit==='day'?step.time:null,due_date:dueDate,wait_since:null,sort_key:rank(index),first_date:date,
       postpone_count:0,moved_by_hand:false,notify_off:false,repeat_from:null,origin,own_values:step.goal?{goal:{target:step.goal.target,unit:step.goal.unit}}:null,ext:{},groups:{when:mark(seq,stamp)},
@@ -164,7 +164,7 @@ export function editImport(s:Snapshot,p:Plan,old:ImportRow,r:Edit,stamp:string,w
       const task=tasks.get(m.id),rep=repeats.get(m.id);
       const current=task?.do_date??rep?.start_date;
       if(!current||task&&(task.folder_id!==i.folder_id||task.deleted_at||task.status!=='open')||rep&&(rep.folder_id!==i.folder_id||rep.deleted_at||rep.stopped_on))continue;
-      const unit=n===start?'day':task?.do_unit??steps.get(m.stepId)?.when.unit??'day';
+      const stepUnit=steps.get(m.stepId)?.when.unit,unit=n===start?'day':task?.do_unit??(stepUnit?flowTaskUnit(stepUnit):'day');
       const {date:day,clamped:cap}=shiftedPlacement(unit,current,delta,flow.anchor==='last'?i.anchor_date:null);
       if(cap)clamped++;
       if(task){
@@ -219,8 +219,8 @@ export function editImport(s:Snapshot,p:Plan,old:ImportRow,r:Edit,stamp:string,w
           for(const c of i.items.filter(c=>c.parentId===task.id)){const child=tasks.get(c.id);if(child)writeTask(child,{deleted_at:stamp,delete_batch:'flow-promote-'+task.id});}
           i.items=i.items.filter(c=>c.parentId!==task.id);m.id=row.id;m.kind='repeat';m.createdSeq=row.seq;
         }else{
-          const unit=date?(past?'day':step.when.unit):'none';
-          writeTask(task,{do_unit:unit,do_date:date,do_time:unit==='day'?step.time:null,due_date:step.dueOffset===null?null:addDays(r.anchor,step.dueOffset),
+          const unit=date?(past?'day':flowTaskUnit(step.when.unit)):'none';
+          writeTask(task,{do_unit:unit,do_date:date,do_time:unit==='day'?step.time:null,due_date:stepDue(step,r.anchor),
             moved_by_hand:false,ext:{...task.ext,flow_today:past&&date===r.today?r.today:null,flow_capped:false},groups:{...task.groups,when:mark(p.to+1,stamp)}},true);
         }
       }else if(rep&&step.repeat&&rep.folder_id===i.folder_id&&!rep.stopped_on&&!rep.deleted_at&&date&&(everything||!rep.ext.moved_by_hand)){

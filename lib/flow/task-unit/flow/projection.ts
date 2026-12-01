@@ -3,22 +3,37 @@ import { periodStart } from '../compute/workspace';
 import type {TuUnit} from '../model/types';
 import type { PublicCalendarSource,PublicCalendarStep } from '../export/calendar';
 import { ruleLabel } from '../repeat/engine';
-import type { FlowDraft,FlowPublic,FlowSelection,FlowStep,ResolvedFlowStep,TakeChoice } from './types';
+import type { FlowDraft,FlowPublic,FlowSelection,FlowStep,FlowUnit,ResolvedFlowStep,TakeChoice } from './types';
 
-export function stepDate(step:FlowStep,anchor:string|null):string|null {
+/** The task unit a step's day makes: a 'monthday' step is a one-day task (flow/types FlowUnit). */
+export function flowTaskUnit(unit:FlowUnit):Exclude<TuUnit,'year'>{return unit==='monthday'?'day':unit;}
+
+/** The same day of the month `months` away, or that month's last day (11/27 + 2 → 1/27; 1/31 + 1 → 2/28; 8/31 − 6 → 2/28). */
+export function addMonthsClamped(date:string,months:number):string{
+  const total=Number(date.slice(0,4))*12+Number(date.slice(5,7))-1+months,year=Math.floor(total/12),month=total-year*12+1;
+  if(!(year>=1&&year<=9999))throw RangeError('month out of range');
+  const last=new Date(Date.UTC(year,month,0)).getUTCDate(),day=Math.min(Number(date.slice(8,10)),last);
+  return String(year).padStart(4,'0')+'-'+String(month).padStart(2,'0')+'-'+String(day).padStart(2,'0');
+}
+
+export function stepDate(step:Pick<FlowStep,'when'>,anchor:string|null):string|null {
   const {unit,offset}=step.when;
   if(anchor===null||unit==='none')return null;
   if(!isTuDate(anchor)||!Number.isSafeInteger(offset))throw RangeError('invalid relative date');
   if(unit==='day')return addDays(anchor,offset);
   if(unit==='week')return addDays(startOfWeek(anchor),offset*7);
+  if(unit==='monthday')return addMonthsClamped(anchor,offset);
   const month=new Date(anchor.slice(0,7)+'-01T12:00:00Z');
   month.setUTCMonth(month.getUTCMonth()+offset);
   if(!(month.getUTCFullYear()>=1&&month.getUTCFullYear()<=9999))throw RangeError('month out of range');
   return month.toISOString().slice(0,10);
 }
 
+/** A step's due date: the anchor moved by dueOffset days (a step's due always counts days, whatever its own unit). */
+export function stepDue(step:FlowStep,anchor:string):string|null{return step.dueOffset===null?null:addDays(anchor,step.dueOffset);}
+
 export function stepPlacement(step:FlowStep,anchor:string|null,today:string){
-  const date=stepDate(step,anchor),end=periodEnd(step.when.unit,date);
+  const date=stepDate(step,anchor),end=periodEnd(flowTaskUnit(step.when.unit),date);
   return {date,past:end!==null&&end<today};
 }
 
@@ -42,9 +57,11 @@ type Slots=ReturnType<typeof selection>;
  * flow-import-v1 (11/22): a past step may go to any day from today up to the anchor of a Flow counted back from it
  * (a later day than the next step is allowed; the screen says the order changes). keepOrder is for 하루씩 나누기, which
  * still lays the steps out in Flow order before the next step.
+ * 12/1 flow-dates: an anchor already over (a Flow saved as counted back from a day that has passed, such as a birthday
+ * published before 'first' was told apart) caps nothing: the range would end before it starts, and no day could be picked.
  */
 function bounds(rows:Slots,choice:TakeChoice,index:number,today:string,limit:string|null,keepOrder=false){
-  let min=today,max:string|null=limit;
+  let min=today,max:string|null=limit!==null&&limit<today?null:limit;
   if(!keepOrder)return {min,max};
   for(let i=0;i<index;i++){
     const prev=rows[i],picked=choice.past[prev.step.id];
@@ -90,7 +107,7 @@ export function resolveFlowSelection(draft:FlowDraft,choice:TakeChoice,today:str
         day=pick.day;
       }else day=today;
     }
-    result.steps.push({step,date:day,done,wasPast:past,dueDate:choice.anchor&&step.dueOffset!==null?addDays(choice.anchor,step.dueOffset):null});
+    result.steps.push({step,date:day,done,wasPast:past,dueDate:choice.anchor?stepDue(step,choice.anchor):null});
   }
   return result;
 }
@@ -106,7 +123,7 @@ export function publicCalendarSource(flow:FlowPublic,choice:TakeChoice,today:str
     const sourceUrl=step.sourceUrl||flow.source.url;
     const note=[step.description,step.completion,...step.subchecks.map(s=>'□ '+s.title),flow.source.label,flow.authorLabel].filter(Boolean).join('\n');
     const item:PublicCalendarStep={id:step.id,title:step.title,description:note,caution:step.caution,sourceUrl,time:step.time,
-      unit:wasPast?'day':step.when.unit,date,dueDate};
+      unit:wasPast?'day':flowTaskUnit(step.when.unit),date,dueDate};
     if(step.repeat&&date){
       // A finite series whose last day has already passed does not become an endless recurrence.
       if(untilDate===null||untilDate>=date)item.repeat={rule:step.repeat.rule,start_date:date,
@@ -123,8 +140,8 @@ function describeWhen({step,date,wasPast}:ResolvedFlowStep){
   }
   if(step.when.unit==='none')return '날짜 미정';
   const {offset,unit}=step.when;
-  if(!offset)return unit==='day'?'기준일 당일':unit==='week'?'기준일이 든 주':'기준일이 든 달';
-  return '기준일 '+Math.abs(offset)+({day:'일',week:'주',month:'개월',none:''}[unit])+(offset<0?' 전':' 뒤');
+  if(!offset)return unit==='day'||unit==='monthday'?'기준일 당일':unit==='week'?'기준일이 든 주':'기준일이 든 달';
+  return '기준일 '+Math.abs(offset)+({day:'일',week:'주',month:'개월',monthday:'개월',none:''}[unit])+(offset<0?' 전':' 뒤');
 }
 export function publicMemo(flow:FlowPublic,choice:TakeChoice,today:string):string{
   const lines=[flow.title,...[flow.summary,flow.authorLabel,flow.source.label,flow.source.url].filter(Boolean)];

@@ -1,4 +1,5 @@
 import {periodEnd} from '../../../../lib/flow/task-unit/compute/dates';
+import {flowTaskUnit} from '../../../../lib/flow/task-unit/flow/projection';
 import type {FlowPublic} from '../../../../lib/flow/task-unit/flow/types';
 import {datedStep,duration,relative,safeSource,visibleDate} from './choices';
 
@@ -13,7 +14,7 @@ export function FlowReading({flow,anchor,today,children}:{flow:FlowPublic;anchor
     <ol className="tuFlowSteps">{flow.steps.map(step=>{
       const date=datedStep(step,anchor),source=safeSource(step.sourceUrl);
       let end:string|null=null;
-      try{end=periodEnd(step.when.unit,date);}catch{/* The out-of-range plan stays readable at its original relative time. */}
+      try{end=periodEnd(flowTaskUnit(step.when.unit),date);}catch{/* The out-of-range plan stays readable at its original relative time. */}
       const timing=date?visibleDate(date,today)+(end&&end!==date?' ~ '+visibleDate(end,today):''):relative(step.when);
       return <li key={step.id}><p className="tuFlowTiming">{timing}{step.time?' · '+step.time:''} {end&&end<today&&<small>이미 지난 일</small>}</p>
         <h2>{step.title}</h2>{step.description&&<p>{step.description}</p>}
