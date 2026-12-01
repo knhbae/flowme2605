@@ -5,6 +5,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { addDays, startOfWeek } from '../../../../lib/flow/task-unit/compute/dates';
 import { euroRo } from '../../../../lib/flow/task-unit/compute/today-d4';
 import { monthGrid, monthOf, shiftMonth, shortDayWithWeekday } from '../../../../lib/flow/task-unit/compute/workspace';
+import { SheetHead, useSheetClose } from './SheetShell';
 import v4 from './TuTodayV4.module.css';
 
 export type PhoneCalendarMode = 'jump' | 'pick' | 'bucket';
@@ -35,6 +36,8 @@ export function PhoneCalendarSheet({ today, initial, mode, hasDot, onConfirm, on
   const [selected, setSelected] = useState(initial);
   const [viewMonth, setViewMonth] = useState(() => monthOf(initial));
   const sheetRef = useRef<HTMLElement>(null);
+  // Parts rules v1.3 (2-1): the shared head and swipe down (Esc is handled below).
+  useSheetClose(onClose, sheetRef, { escape: false });
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -79,9 +82,10 @@ export function PhoneCalendarSheet({ today, initial, mode, hasDot, onConfirm, on
       role="dialog"
       aria-modal="true"
       aria-label={isBucket ? monthTitle + '에 쓰기' : mode === 'pick' ? '날짜 고르기' : '날짜로 가기'}
+      data-v4-sheet="cal"
       onClick={e => e.stopPropagation()}
     >
-      <div className={v4.calGrab} aria-hidden="true" />
+      <SheetHead title={isBucket ? monthTitle + '에 쓰기' : mode === 'pick' ? '날짜 고르기' : '날짜로 가기'} close={onClose} />
       <div className={v4.calHead}>
         <button type="button" aria-label={isBucket ? '앞 달' : '이전 달'} onClick={() => setViewMonth(m => shiftMonth(m, -1))}>‹</button>
         <span>{monthTitle}</span>

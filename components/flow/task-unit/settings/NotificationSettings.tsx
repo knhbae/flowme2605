@@ -1,8 +1,9 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import { notificationPlan,type NotificationPreferences,type NoticePreview,type NoticeRow } from '../../../../lib/flow/task-unit/compute/notification-plan';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import styles from './Settings.module.css';
 import { usePreview } from '../today/preview-context';
+import { SheetHead, useSheetClose } from '../today/SheetShell';
 import { MorningPush } from './MorningPush';
 import type { PushCall } from './push-client';
 
@@ -18,6 +19,9 @@ type Props={store:TuStore;owner:string;day:string;rows:readonly NoticeRow[];over
   push?:PushCall};
 export function NotificationSettings({store,day,rows,overdue,close,open,push}:Props){
   const v4=usePreview();
+  // Parts rules v1.3 (2-1): the shared head, scrim and swipe down in the preview (TuToday closes this sheet on Esc).
+  const box=useRef<HTMLFormElement>(null);
+  useSheetClose(close,box,{escape:false});
   const [opened]=useState<NotificationPreferences>(()=>({...store.getSettings().notifications}));
   const [prefs,setPrefs]=useState(opened);
   const [busy,setBusy]=useState(false),[error,setError]=useState('');
@@ -37,8 +41,8 @@ export function NotificationSettings({store,day,rows,overdue,close,open,push}:Pr
   const toggle=(key:'morning'|'timed'|'evening'|'quiet',label:string)=><label><input type="checkbox" checked={prefs[key]} onChange={e=>change(key,e.target.checked)}/>{label}</label>;
   const clock=(key:'morningTime'|'eveningTime'|'quietFrom'|'quietTo',label:string,accessible=label)=><label>{label}<input type="time" aria-label={accessible} required value={prefs[key]} onChange={e=>change(key,e.target.value)}/></label>;
   const leadChoices=[5,10,30,60];
-  return <div className={styles.overlay}><form role="dialog" aria-modal="true" aria-label="알림" className={styles.sheet} onSubmit={save}>
-    <h2>알림</h2>
+  return <div className={styles.overlay} data-v4-scrim={v4?'':undefined} onClick={v4?close:undefined}><form ref={box} role="dialog" aria-modal="true" aria-label="알림" className={styles.sheet} data-v4-sheet={v4?'form':undefined} onClick={e=>e.stopPropagation()} onSubmit={save}>
+    {v4?<SheetHead title="알림" close={close}/>:<h2>알림</h2>}
     {pushHere&&push?<MorningPush call={push} readOnly={store.readOnly}/>:<p data-tu-notify-device="">{NOTIFY_DEVICE_LATER}</p>}
     <fieldset disabled={store.readOnly||busy} data-tu-notify-later=""><legend>앞으로 보낼 알림 · 준비 중</legend>
       <p>{NOTIFY_NOT_SENT}{pushHere?' '+NOTIFY_ONLY_MORNING:''}</p>
@@ -53,6 +57,6 @@ export function NotificationSettings({store,day,rows,overdue,close,open,push}:Pr
       {preview.length?preview.map(item=><button type="button" key={item.kind+(item.taskId??'')} onClick={()=>open(item)}>{item.time} · {item.text}</button>):<p>위 설정대로라면 오늘 알릴 것이 없어요.</p>}
     </section>
     {error&&<p role="alert">{error}</p>}
-    <div className={styles.controls}><button type="submit" disabled={store.readOnly||busy}>저장</button><button type="button" onClick={close}>닫기</button></div>
+    <div className={styles.controls}><button type="submit" disabled={store.readOnly||busy}>저장</button>{!v4&&<button type="button" onClick={close}>닫기</button>}</div>
   </form></div>;
 }

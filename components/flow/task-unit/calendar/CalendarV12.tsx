@@ -15,6 +15,7 @@ import { missedRepeats, projectRepeats } from '../../../../lib/flow/task-unit/re
 import type { RenderBlock } from '../today/DayBlock';
 import { openOverdue } from '../today/preview-context';
 import styles from '../today/TuToday.module.css';
+import { SheetHead, SheetSection } from '../today/SheetShell';
 import v4 from '../today/TuTodayV4.module.css';
 import cal from './CalendarV12.module.css';
 import { CalendarWriteDay } from './calendar-write';
@@ -117,13 +118,13 @@ export function CalendarV12({ day, today, select, tasks, folders, blocks, render
       <button type="button" aria-label={annual ? '지난해' : '지난달'} onClick={() => select(annual ? (Number(year) - 1) + '-01-01' : shiftMonth(day, -1))}>‹</button>
       <button type="button" aria-label={annual ? '다음 해' : '다음 달'} onClick={() => select(annual ? (Number(year) + 1) + '-01-01' : shiftMonth(day, 1))}>›</button>
     </span></div>;
-  const folderSheet = sheet && <div className={styles.overlay} onClick={() => setSheet(false)}>
-    <section className={styles.sheet + ' ' + v4.menu} role="dialog" aria-modal="true" aria-label="폴더 고르기" onClick={e => e.stopPropagation()}>
-      <div className={v4.menuTop}><h2>폴더로 걸러 보기</h2><button type="button" onClick={() => setSheet(false)}>닫기</button></div>
+  const folderSheet = sheet && <div className={styles.overlay} data-v4-scrim="" onClick={() => setSheet(false)}>
+    <SheetSection close={() => setSheet(false)} className={styles.sheet + ' ' + v4.menu} role="dialog" aria-modal="true" aria-label="폴더 고르기" data-v4-sheet="menu" onClick={e => e.stopPropagation()}>
+      <div className={v4.menuTop}><SheetHead title="폴더로 걸러 보기" close={() => setSheet(false)} /></div>
       <div className={cal.sheetList}>
         <button type="button" aria-pressed={!folder} onClick={() => { setFilter(''); setSheet(false); }}>모든 폴더</button>
         {live.map(item => <button type="button" key={item.id} aria-pressed={folder?.id === item.id} onClick={() => { setFilter(item.id); setSheet(false); }}>{item.title}</button>)}
-      </div></section></div>;
+      </div></SheetSection></div>;
 
   if (annual) {
     const yearBlock = getBlock(blocks, 'year', periodStart('year', day), scope), yearCount = rootCount(yearBlock);

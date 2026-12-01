@@ -1,6 +1,7 @@
-.overlay{position:fixed;inset:0;z-index:15;display:grid;place-items:end center;background:#16231e66}
-.sheet{display:grid;gap:12px;padding:18px;box-sizing:border-box;width:min(100%,480px);max-height:90dvh;overflow:auto;background:var(--surface,#fff);color:var(--flowme-text,#20241f);border-radius:14px 14px 0 0}
+.overlay{position:fixed;inset:0;z-index:15;display:grid;place-items:end center;background:var(--v4-scrim,#16231e66)}
+.sheet{display:grid;gap:12px;padding:16px;box-sizing:border-box;width:min(100%,480px);max-height:90dvh;overflow:auto;background:var(--v4-sheet,var(--surface,#fff));color:var(--flowme-text,#20241f);border-radius:20px 20px 0 0;box-shadow:0 8px 24px var(--v4-shadow,transparent)}
+.sheet[data-v4-sheet]{padding-top:0}
 .sheet h2,.sheet h3{margin:0}.sheet fieldset{border:0;padding:0;margin:0}.sheet legend{margin-bottom:4px}
 .sheet label,.controls,.sheet section{display:flex;align-items:center;gap:10px}.sheet label{min-height:44px}.sheet section{align-items:stretch;flex-direction:column}
 .sheet button,.sheet select,.sheet input[type=time]{font:inherit;min-height:44px}.controls{justify-content:flex-end}
-@media(min-width:700px){.overlay{place-items:center}.sheet{border-radius:12px}}
+@media(min-width:700px){.overlay{place-items:center}.sheet{border-radius:20px}}

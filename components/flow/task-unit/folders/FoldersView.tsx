@@ -19,6 +19,7 @@ import { folderPagePlan } from '../../../../lib/flow/task-unit/compute/tabs-v4';
 import { periodRangeLabel } from '../../../../lib/flow/task-unit/compute/today-v4';
 import { todayPeriodLabel, type PeriodUnit } from '../../../../lib/flow/task-unit/compute/workspace';
 import { usePreview, v4Part } from '../today/preview-context';
+import { SheetHead, SheetSection } from '../today/SheetShell';
 import v4 from '../today/TuTodayV4.module.css';
 // Flow 한곳 정리 1단계 (preview accounts only): the Flow hub screen and its 99 examples load only when opened,
 // so non-preview accounts load the exact same files and preview folder list stays fast.
@@ -81,9 +82,9 @@ export function FolderMenuSheet({title,folderId,readOnly,imported,hasFlow=false,
   edit:()=>void;exportFolder?:(id:string)=>void;pickDate:()=>void;remove:()=>void;close:()=>void;
 }){
   const act=(run:()=>void)=>()=>{close();run();};
-  return <div className={styles.overlay} onClick={close}><section className={styles.sheet+' '+v4.menu} role="dialog" aria-modal="true"
-    aria-label="폴더 메뉴" data-v4-folder-menu="" onClick={e=>e.stopPropagation()}>
-    <div className={v4.menuTop}><h2>폴더 메뉴 · {title}</h2><button type="button" onClick={close}>닫기</button></div>
+  return <div className={styles.overlay} data-v4-scrim="" onClick={close}><SheetSection close={close} className={styles.sheet+' '+v4.menu} role="dialog" aria-modal="true"
+    aria-label="폴더 메뉴" data-v4-folder-menu="" data-v4-sheet="menu" onClick={e=>e.stopPropagation()}>
+    <div className={v4.menuTop}><SheetHead title={'폴더 메뉴 · '+title} close={close}/></div>
     <div className={v4.ls}>
       {flows && <button type="button" className={v4.flowMi} disabled={readOnly} data-v4-flow-draft="" onClick={act(()=>flows.startDraft(folderId))}>
         <strong>{hasFlow?'Flow 고치기':'Flow로 만들기'}</strong>
@@ -95,7 +96,7 @@ export function FolderMenuSheet({title,folderId,readOnly,imported,hasFlow=false,
       <button type="button" disabled={readOnly} onClick={act(pickDate)}>날짜 골라 쓰기</button>
     </div>
     <div className={v4.ls+' '+v4.del}><button type="button" disabled={readOnly} onClick={act(remove)}>지우기</button></div>
-  </section></div>;
+  </SheetSection></div>;
 }
 export function folderExtraWhens(previous: readonly TuWhen[], when: TuWhen): TuWhen[] {
   return [...previous.filter(item => item.do_unit !== when.do_unit || item.do_date !== when.do_date), when];

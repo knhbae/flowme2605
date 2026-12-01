@@ -1,4 +1,6 @@
-import { useRef, useState, type FormEvent } from 'react';
+import { useContext, useRef, useState, type FormEvent } from 'react';
+import { PreviewContext } from '../today/preview-context';
+import { SheetHead, useSheetClose } from '../today/SheetShell';
 import { isImeComposing } from '../../../../lib/flow/task-unit/compute/line-input';
 import { newFolderId } from '../../../../lib/flow/task-unit/model/ids';
 import { keyBetween } from '../../../../lib/flow/task-unit/model/sort-key';
@@ -13,6 +15,9 @@ export function FolderForm({store,folder,open,close}:{store:TuStore;folder?:TuFo
   const [end,setEnd]=useState(folder?.end_date??''), [pinned,setPinned]=useState(folder?.pinned??false);
   const [failed,setFailed]=useState(false), [saving,setSaving]=useState(false);
   const composing=useRef(false);
+  // Parts rules v1.3 (2-1): the shared head and swipe down in the preview (Esc is handled on the form, with the IME guard).
+  const preview=useContext(PreviewContext),box=useRef<HTMLFormElement>(null);
+  useSheetClose(close,box,{escape:false});
   const title=name.normalize('NFC').trim().replace(/\s+/g,' ');
   const duplicate=store.getFolders().find(item=>!item.deleted_at && item.id!==folder?.id && normalizedFolder(item.title)===normalizedFolder(title));
   async function save(event:FormEvent) {
@@ -32,7 +37,7 @@ export function FolderForm({store,folder,open,close}:{store:TuStore;folder?:TuFo
       close(); open(id);
     } catch { setFailed(true); setSaving(false); }
   }
-  return <div className={styles.overlay} onClick={close}><form className={styles.sheet} role="dialog" aria-label={folder?'폴더 고치기':'새 폴더'} onClick={e=>e.stopPropagation()} onSubmit={save}
+  return <div className={styles.overlay} data-v4-scrim={preview?'':undefined} onClick={close}><form ref={box} className={styles.sheet} data-v4-sheet={preview?'box':undefined} role="dialog" aria-label={folder?'폴더 고치기':'새 폴더'} onClick={e=>e.stopPropagation()} onSubmit={save}
     onKeyDown={e=>{
       if (isImeComposing(e, composing.current)) {
         if (e.key === 'Enter' || e.code === 'Enter') e.preventDefault();
@@ -40,7 +45,7 @@ export function FolderForm({store,folder,open,close}:{store:TuStore;folder?:TuFo
       }
       if (e.key === 'Escape') { e.preventDefault(); close(); }
     }}>
-    <h2>{folder?'폴더 고치기':'새 폴더'}</h2>
+    {preview?<SheetHead title={folder?'폴더 고치기':'새 폴더'} close={close}/>:<h2>{folder?'폴더 고치기':'새 폴더'}</h2>}
     <label className={styles.field}>폴더 이름<input autoFocus maxLength={100} value={name}
       onCompositionStart={()=>{ composing.current = true; }}
       onCompositionEnd={e=>{ composing.current = false; setName(e.currentTarget.value); }}
@@ -54,6 +59,6 @@ export function FolderForm({store,folder,open,close}:{store:TuStore;folder?:TuFo
     <label className={styles.field}><span><input type="checkbox" checked={pinned} onChange={e=>setPinned(e.target.checked)}/> 폴더 고정</span></label>
     {failed && <p role="alert">폴더를 저장하지 못했습니다.</p>}
     <button type="submit" disabled={!title || !!duplicate || saving || store.readOnly}>{folder?'바꾸기':'폴더 만들기'}</button>
-    <button type="button" onClick={close}>닫기</button>
+    {!preview&&<button type="button" onClick={close}>닫기</button>}
   </form></div>;
 }

@@ -29,6 +29,7 @@ import { openRepeatDetail, snack } from './preview-context';
 import { keyboardInset } from './reveal';
 import { TT_FOLDER_GONE, ttClearTime, ttFinish, ttLength, ttSetTime, ttUncheck, ttWrite, type TtResult, type TtSubject } from './timetable-actions';
 import daily from '../daily/Daily.module.css';
+import { SheetSection } from './SheetShell';
 import s from './MobileTimetable.module.css';
 
 export type TtSheet = { kind: 'pick'; at: number | null } | { kind: 'write'; at: number; back: boolean } | { kind: 'block'; key: string };
@@ -446,11 +447,13 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
     </div>
     {shown && <>
       <div className={s.scrim} data-v4-tt-scrim="" onClick={dismiss} />
-      <section className={s.sheet} role="dialog" aria-modal="true" data-v4-tt-sheet={shown.kind}
+      {/* Parts rules v1.3 (2-1): the shared shell — ✕ at the top right and a swipe down (Esc is handled above). */}
+      <SheetSection close={dismiss} escape={false} className={s.sheet} role="dialog" aria-modal="true" data-v4-tt-sheet={shown.kind} data-v4-sheet="tt"
         aria-label={shown.kind === 'block' ? '블록' : shown.kind === 'write' ? '새 할 일' : '할 일 고르기'} style={inset ? { bottom: inset } : undefined}>
         <div className={s.grab} aria-hidden="true" />
+        <button type="button" className={s.x} aria-label="닫기" data-v4-sheet-x="" onClick={dismiss}>✕</button>
         {shown.kind === 'pick' ? pickSheet(shown.at) : shown.kind === 'write' ? writeSheet(shown.at, shown.back) : blockSheet()}
-      </section>
+      </SheetSection>
     </>}
   </div>;
 }

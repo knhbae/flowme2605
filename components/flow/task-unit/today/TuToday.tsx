@@ -40,6 +40,7 @@ import { revealLine } from './reveal';
 import { OPEN_OVERDUE_EVENT, OPEN_REPEAT_DETAIL_EVENT, OPEN_SAVE_STATUS_EVENT, PreviewContext, ShowDoneContext, snack, v4Part, type RepeatDetailTarget } from './preview-context';
 import d4 from './TodayD4.module.css';
 import styles from './TuToday.module.css';
+import { SheetHead, SheetSection } from './SheetShell';
 import v4 from './TuTodayV4.module.css';
 
 // Non-initial workspace tab & sheets share the existing v4-parts lazy chunk (no extra webpack runtime entries).
@@ -709,8 +710,8 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
           for(const el of elements)if(el.getClientRects().length)el.animate([{backgroundColor:'var(--flowme-border)'},{backgroundColor:'transparent'}],1100);
         });
       }}/>}
-    {settings && <div className={styles.overlay} onClick={()=>setSettings(false)}><section className={styles.sheet} role="dialog" aria-label="설정" onClick={e=>e.stopPropagation()}>
-      <h2>설정</h2>{preview && <>
+    {settings && <div className={styles.overlay} data-v4-scrim={preview?'':undefined} onClick={()=>setSettings(false)}><SheetSection close={()=>setSettings(false)} escape={false} className={styles.sheet} role="dialog" aria-label="설정" data-v4-sheet={preview?'box':undefined} onClick={e=>e.stopPropagation()}>
+      {preview?<SheetHead title="설정" close={()=>setSettings(false)}/>:<h2>설정</h2>}{preview && <>
         {!store.readOnly && <button type="button" onClick={()=>{setSettings(false);actions.beginSelect();}}>여러 줄 고르기</button>}
         <button type="button" onClick={()=>{setSettings(false);setPast(false);setTab('today');setPanel('other');}}>그 밖 {otherRows}개</button></>}
       <div id="tu-migration-settings"/>
@@ -722,6 +723,6 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
       <button type="button" onClick={()=>openExport({kind:'all'})}>글로 내보내기</button>
       <button type="button" onClick={()=>{setSettings(false);setSheet('account');}}>계정</button>
       <div id="tu-migration-return"/>
-      <button type="button" onClick={()=>setSettings(false)}>닫기</button></section></div>}
+      {!preview && <button type="button" onClick={()=>setSettings(false)}>닫기</button>}</SheetSection></div>}
   </main></ShowDoneContext.Provider>;
 }
