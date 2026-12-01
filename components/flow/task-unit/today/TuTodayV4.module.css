@@ -941,3 +941,50 @@
 .root :global(section[data-v4-sheet="box"]) { max-height: 60dvh; padding: 0 16px max(16px, env(safe-area-inset-bottom)); border-radius: 20px 20px 0 0; }
 .root :global(section[data-v4-sheet="box"]) > .shHead { margin-inline: -16px; padding-inline: 16px; }
 @media (min-width: 700px) { .root :global(section[data-v4-sheet="box"]) { max-height: 86dvh; border-radius: 20px; } }
+
+/* ---- today v5 (묶음 4, phone): top bar 오늘 · ◷ 밀린 일 N · ⋯, one date head, + round button, 하는 중 section, day screen ---- */
+.top5 .r1 { min-height: 52px; gap: 4px; }
+.top5 .title { font-size: 22px; line-height: 30px; letter-spacing: 0; margin-inline-end: 4px; }
+.top5 .back { font-weight: 600; color: var(--v4-ink); }
+.root .lateChip { display: inline-flex; align-items: center; gap: 4px; flex: none; min-height: 28px; padding: 0 8px; border: 0; border-radius: 999px;
+  background: var(--v4-latebg); color: var(--v4-late); font: inherit; font-size: 13px; font-weight: 600; white-space: nowrap; }
+.lateChip svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.root .lateChip[aria-expanded="true"] { box-shadow: inset 0 0 0 1.5px var(--v4-late); }
+.root .more { display: grid; place-items: center; width: 44px; height: 44px; min-height: 44px; padding: 0; border: 0; border-radius: 8px; background: none;
+  font-size: 20px; line-height: 1; color: var(--v4-ink2); }
+.dhead5 { gap: 8px; min-height: 48px; padding: 0 16px 0 4px; }
+.dhead5 > .phoneHeadHost { flex: 0 1 auto; min-width: 0; }
+.dhead5 > .ttHead:not([hidden]) { flex: 1; }
+.dhead5 > .ttSeg { margin-inline-start: auto; }
+.phoneTop5 { height: 48px; min-height: 48px; max-height: 48px; padding: 0; gap: 8px; justify-content: flex-start; }
+.root .phoneTop5 .phoneDateHead { height: 44px; min-height: 44px; padding: 0 4px 0 12px; border: 0; border-radius: 8px; background: none; }
+.phoneTop5 .phoneDateHead b { font-size: 18px; line-height: 26px; font-weight: 700; }
+.doneCnt { display: inline-flex; align-items: center; gap: 2px; flex: none; font-size: 13px; line-height: 20px; font-weight: 600; color: var(--v4-ink2); }
+.doneCnt svg { width: 14px; height: 14px; fill: none; stroke: var(--v4-flow); stroke-width: 2.25; stroke-linecap: round; stroke-linejoin: round; }
+.doneCnt .bump { display: inline-block; animation: v5bump .45s ease-out; }
+@keyframes v5bump { 0% { transform: scale(1); } 40% { transform: scale(1.35); color: var(--v4-flow); } 100% { transform: scale(1); } }
+.dayNav { display: flex; align-items: center; gap: 0; flex: 0 1 auto; min-width: 0; }
+.root .dayNav > button { width: 40px; height: 44px; min-height: 44px; padding: 0; border: 0; background: none; font-size: 20px; color: var(--v4-ink2); }
+.dayNav > b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 18px; line-height: 26px; font-weight: 700; color: var(--v4-ink); }
+.dayScreen { padding-bottom: 96px; }
+.dhead5 ~ :global([data-tu-scroll="days"]) { padding-bottom: 88px; }
+.dayGo { margin-inline-start: auto; padding-inline-start: 8px; font-size: 18px; color: var(--v4-ink3); }
+.root .dhGo > button { display: flex; align-items: center; }
+.root .wkQuiet { min-height: 44px; margin: 8px 16px; padding: 0 12px; border-radius: 12px; background: var(--v4-field); font-size: 13px; color: var(--v4-ink2); }
+.ogSec { margin-top: 8px; }
+.ogHead { display: flex; align-items: center; gap: 4px; }
+.ogHead svg { width: 16px; height: 16px; fill: none; stroke: var(--v4-flow); stroke-width: 2; }
+.ogHead b { font-weight: 600; }
+.root .fab5 { position: fixed; right: 16px; bottom: calc(72px + env(safe-area-inset-bottom)); z-index: 6; display: grid; place-items: center;
+  width: 56px; height: 56px; min-height: 56px; padding: 0; border: 0; border-radius: 999px; background: var(--v4-acc); color: var(--v4-onacc);
+  box-shadow: 0 8px 24px var(--v4-shadow); }
+.fab5 svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2.25; stroke-linecap: round; }
+.root .fab5:disabled { opacity: .45; }
+/* The keyboard is up while a line is written: + steps aside (부품 규칙 5). */
+.root:has(textarea:focus, input:focus) .fab5 { display: none; }
+/* 끝낼 때 보상감: the check circle fills cobalt, pops for 0.4s and its ring spreads (reduce motion: no movement). */
+.root :global(button[data-v4-pop]) { animation: v5pop .4s ease-out; }
+@keyframes v5pop { 0% { transform: scale(1); box-shadow: 0 0 0 0 var(--v4-flow-bg); } 45% { transform: scale(1.18); } 100% { transform: scale(1); box-shadow: 0 0 0 10px transparent; } }
+@media (prefers-reduced-motion: reduce) {
+  .root :global(button[data-v4-pop]), .doneCnt .bump { animation: none; }
+}

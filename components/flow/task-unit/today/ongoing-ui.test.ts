@@ -47,22 +47,29 @@ function days(tasks: TuTask[], extra: Partial<React.ComponentProps<typeof V4Days
 }
 const periodTasks = [task('w1', '주간 정리', { do_unit: 'week', do_date: '2026-11-30' }), task('m1', '연말 정산 서류', { do_unit: 'month', do_date: '2026-12-01' })];
 
-test('the folded row merges 이번 주·이번 달 안에 with 하는 중; opened it shows 이번 주 안에 / 12월 안에 / 하는 중', () => {
+test('today v5 (결정 12/1 안 A): 하는 중 is its own open section under today; the folded box holds 이번 주 안에 · 12월 안에', () => {
   const body = React.createElement('div', { 'data-test-ongoing-body': '' }, '도시 산책 에세이 읽기');
-  const folded = days(periodTasks, { ongoing: { count: 3, body } });
-  assert.match(folded, /data-v4-fold-ongoing=""/);
-  assert.match(folded, /이번 주 안에<\/b> 1 · <b[^>]*>이번 달 안에<\/b> 1 · <b[^>]*>하는 중<\/b> 3/);
-  assert.doesNotMatch(folded, /data-test-ongoing-body/);
+  const html = days(periodTasks, { ongoing: { count: 3, body } });
+  const at = (s: string) => html.indexOf(s);
+  assert.match(html, /data-v4-row="ongoing" data-v4-ongoing-group=""/);
+  assert.match(html, /하는 중 <b>3<\/b>/);
+  assert.match(html, /data-test-ongoing-body=""/, 'open, not folded');
+  assert.ok(at('data-test-block="day/2026-12-02"') < at('data-v4-row="ongoing"') && at('data-v4-row="ongoing"') < at('data-v4-row="periods"'),
+    'today, then 하는 중, then the period box');
+  assert.doesNotMatch(html, /data-v4-fold-ongoing/);
+  assert.match(html, /이번 주 안에<\/b> 1 · <b[^>]*>12월 안에<\/b> 1</);
+  const periods = html.slice(at('data-v4-row="periods"'), html.indexOf('</button>', at('data-v4-row="periods"')));
+  assert.doesNotMatch(periods, /하는 중/, 'the box no longer counts 하는 중');
   const open = days(periodTasks, { ongoing: { count: 3, body }, initialFoldOpen: true });
-  const at = (s: string) => open.indexOf(s);
-  assert.ok(at('이번 주 안에') >= 0 && at('12월 안에') > at('이번 주 안에'), '이번 주 안에, then 12월 안에');
-  assert.ok(at('data-v4-subhead="ongoing"') > at('12월 안에'), '하는 중 sub-head last');
-  assert.match(open, /data-test-ongoing-body=""/);
+  const o = (s: string) => open.indexOf(s);
+  assert.ok(o('이번 주 안에') >= 0 && o('12월 안에') > o('이번 주 안에'), '이번 주 안에, then 12월 안에');
+  assert.ok(o('data-v4-subhead="ongoing"') < o('data-v4-row="periods"'), '하는 중 stays above the opened box');
 });
 
-test('하는 중 alone makes the folded row; without it the row is as before', () => {
+test('하는 중 alone: its section shows and the period box is one quiet line; without it the list is as before', () => {
   const only = days([], { ongoing: { count: 2, body: null } });
-  assert.match(only, /<b[^>]*>하는 중<\/b> 2/);
+  assert.match(only, /하는 중 <b>2<\/b>/);
+  assert.match(only, /data-v4-empty-periods=""[^>]*>[^]*이번 주 안에 · 다음 주 안에/);
   const before = days(periodTasks);
   assert.equal(days(periodTasks, { ongoing: { count: 0, body: null } }), before);
   assert.doesNotMatch(before, /하는 중/);
@@ -193,8 +200,9 @@ test('opened row: an empty month reads as a write slot "+ 11월 안에 쓰기" o
     blocks: buildTaskBlocks([week], [], day), render: navRender(makeStore([week])), repeats: [], occurrences: [], paused: new Set<string>(),
     memoDays: new Set<string>(), remainingToday: 0, dayOptions: () => ({}), phone: true,
     ongoing: { count: 1, body: React.createElement('div', null, '자동차 보험 등록') } }));
-  assert.match(folded, /이번 주 안에<\/b> 1/);
-  assert.doesNotMatch(folded, /이번 달 안에<\/b>/);
+  // today v5: 하는 중 left the box, so a lone week reads as it did without 하는 중 (count beside ▾).
+  assert.match(folded, /이번 주 안에<\/b><small[^>]*>[^<]*<\/small>[^]*?1 ▾/);
+  assert.doesNotMatch(folded, /월 안에<\/b>/);
 
   const withMonth = open([week, task('m', '11월 정산', { do_unit: 'month', do_date: '2026-11-01' })]);
   const fullHead = headOf(withMonth, 'month/2026-11-01');

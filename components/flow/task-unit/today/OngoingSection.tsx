@@ -84,15 +84,17 @@ async function send(store: TuStore, op: Parameters<typeof checkCommand>[0][numbe
 }
 
 /** ② The list under the folded row's 하는 중 sub-head: active ones, then 잠시 멈춘 일 (kept even when every one is paused). */
-export function OngoingSection({ store, tasks, folders, today, writable = ONGOING_WRITE }: {
+export function OngoingSection({ store, tasks, folders, today, writable = ONGOING_WRITE, limit }: {
   store: TuStore; tasks: readonly TuTask[]; folders: readonly TuFolder[]; today: string;
   /** ONGOING_WRITE: without it the list is read and recorded on, but no state change is offered. */
   writable?: boolean;
+  /** today v5 (묶음 4): the open section under today shows this many active rows, then '하는 중 N개 더 ›' (접기 after). */
+  limit?: number;
 }) {
   // Notes and day records change without a task row changing.
   useSyncExternalStore(store.subscribe, store.getRecordNotes, store.getRecordNotes);
   const [record, setRecord] = useState<string | null>(null), [sheet, setSheet] = useState<string | null>(null);
-  const [showPaused, setShowPaused] = useState(false);
+  const [showPaused, setShowPaused] = useState(false), [all, setAll] = useState(false);
   const actions = useOptionalTaskActions();
   const rows = rowsOf(store, tasks, folders, today);
   const active = rows.filter(r => r.state.mode === 'active'), paused = rows.filter(r => r.state.mode === 'paused');
@@ -109,11 +111,14 @@ export function OngoingSection({ store, tasks, folders, today, writable = ONGOIN
       ? (writable && !store.readOnly ? <button type="button" className={og.act} onClick={() => void send(store, pauseOngoingOp(r.task, { opId: newOpId(), at: Date.now(), today }, true),
         '다시 하는 중으로 열었어요', '“' + r.task.title + '”').catch(() => snack({ text: '저장하지 못했어요. 다시 시도해 주세요.' }))}>다시 시작</button> : null)
       : r.today ? <span className={og.logged} data-v4-ongoing-logged="">오늘 기록함</span>
-        : <button type="button" className={og.act} disabled={store.readOnly} onClick={() => setRecord(r.task.id)}>오늘 기록</button>}
+        : <button type="button" className={og.act} disabled={store.readOnly} onClick={() => setRecord(r.task.id)}>{limit ? '+ 기록' : '오늘 기록'}</button>}
   </div>;
   const open = sheet ? rows.find(r => r.task.id === sheet) : undefined;
+  const cut = limit && !all && active.length > limit ? limit : active.length;
   return <div className={og.list} data-v4-ongoing-list="">
-    {active.map(item)}
+    {active.slice(0, cut).map(item)}
+    {cut < active.length && <button type="button" className={og.more} data-v4-ongoing-more="" aria-expanded="false" onClick={() => setAll(true)}>하는 중 {active.length - cut}개 더 ›</button>}
+    {limit && all && active.length > limit && <button type="button" className={og.more} data-v4-ongoing-more="" aria-expanded="true" onClick={() => setAll(false)}>접기 ▴</button>}
     {!active.length && <p className={og.empty}>지금 이어 가는 일이 없어요.</p>}
     {paused.length > 0 && <>
       <button type="button" className={og.pausedHead} aria-expanded={showPaused} data-v4-ongoing-paused=""

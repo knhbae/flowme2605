@@ -124,6 +124,8 @@
 
 /* ---------- review 11/23 ---------- */
 /* A folder subtitle is a button with a small ▾ (its menu holds N건 옮기기 and 폴더 열기). */
+.folderFold { display: inline-flex; align-items: center; gap: 4px; margin-inline-start: auto; min-width: 44px; min-height: 40px; padding: 0 8px; border: 0; background: none;
+  font: inherit; font-size: 13px; font-weight: 400; color: var(--v4-ink3); justify-content: flex-end; }
 .folderHead { display: inline-flex; align-items: center; gap: 4px; min-height: 44px; padding: 0 8px 0 0; background: none; font: inherit; color: inherit; }
 .caret { font-size: 12px; color: var(--v4-ink3); }
 /* Today's repeats: one folded "반복 N" row at the bottom of today; open, its rows share the task rows' circle column. */

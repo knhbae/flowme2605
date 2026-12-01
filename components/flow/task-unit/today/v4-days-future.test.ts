@@ -98,13 +98,14 @@ test('V4Days 폰 첫 화면(v1.3 B): 한 줄 상단(44px), "다음 달까지 4 �
 
   const html = renderV4(tasks);
 
-  // Single 44px top row: [svg 11월 25일 수] ... [다음 달까지 4 ›] [‹ 지난 날]
-  assert.ok(!html.includes('📅'), 'calendar emoji replaced with inline SVG icon');
-  assert.ok(html.includes('data-v4-cal-icon=""') && html.includes('stroke="currentColor"'), 'single-colour inline SVG calendar icon');
+  // today v5 (묶음 4): the date head is the date alone (✓ N and [목록 | 시간표] sit beside it in TuToday);
+  // 지난 날 moved into ⋯ and the '다음 달까지 N ›' shortcut left the head.
+  assert.ok(!html.includes('📅'), 'no calendar emoji');
+  assert.ok(!html.includes('data-v4-cal-icon'), 'no calendar icon in the one-line date head');
   assert.ok(html.includes('<b>11월 25일 수</b>'), 'date button omits 오늘 · prefix');
   assert.ok(!html.includes('오늘 · 11월 25일 수'), '오늘 is not repeated in date button');
-  assert.ok(html.includes('‹ 지난 날'), 'past button lives in top row');
-  assert.ok(html.includes('다음 달까지 4 ›'), 'counts 12월 남은 날 only (12/01 in 7-day window and 2월 excluded)');
+  assert.ok(!html.includes('‹ 지난 날'), '지난 날 is in ⋯, not the head');
+  assert.ok(!html.includes('다음 달까지'), 'no 다음 달까지 shortcut in the head');
 
   // Today section starts directly with tasks (no <h2> inside today block) + fixed spacer + divider
   const todayBlockStart = html.indexOf('data-test-block="day/2026-11-25"');
@@ -178,12 +179,13 @@ test('V4Days 빈 달 접기(B) 및 버킷 시트 쓰기 대상("month/YYYY-MM-01
   assert.ok(!html.includes('다음 달까지'), '"다음 달까지 n ›" hides when n is 0');
 });
 
-test('V4Days "다음 달까지 n ›": 2월에만 할 일이 있으면 숨기고, 12월에 생기면 표시하며, 달로 스크롤하면 "12월" + "오늘로"로 바뀐다', () => {
+test('today v5: the head has no "다음 달까지" shortcut; scrolled into a month it reads "12월" with "오늘로"', () => {
   const onlyFeb = renderV4([mkTask('f1', '건강검진', { do_date: '2027-02-10' })]);
-  assert.ok(!onlyFeb.includes('다음 달까지'), '2월 is beyond next month so n = 0 -> hidden');
+  assert.ok(!onlyFeb.includes('다음 달까지'));
 
   const withDecMonthOnly = renderV4([mkTask('m1', '연말 정산', { do_unit: 'month', do_date: '2026-12-01' })]);
-  assert.ok(withDecMonthOnly.includes('다음 달까지 1 ›'));
+  assert.ok(!withDecMonthOnly.includes('다음 달까지'), 'the shortcut left the one-line head (today v5)');
+  assert.ok(!withDecMonthOnly.includes('data-v4-today-btn'), 'at today, no 오늘로');
 
   // Scrolled into December buckets: date head shows "12월" and "‹ 지난 날" switches to "오늘로"
   const scrolled = renderV4([mkTask('m1', '연말 정산', { do_unit: 'month', do_date: '2026-12-01' })], { viewDay: '2026-12-03' });
@@ -254,7 +256,8 @@ test('PhoneCalendarSheet: 빠른 칩(오늘/다음 주/다음 달/석 달 뒤), 
 test('게이트 및 44px 터치 영역: 비미리보기 경로 분리, v4Part 지연 로딩, 스타일 최소 높이·고정 여백·scroll-margin-top 확인', () => {
   const tuToday = fs.readFileSync(path.join(__dirname, 'TuToday.tsx'), 'utf8');
   assert.ok(tuToday.includes("const V4Days = v4Part('V4Days')"), 'V4Days stays behind v4Part lazy gate');
-  assert.ok(tuToday.includes('preview && !wide && <div ref={setPhoneHeadHost}'), 'phone head host is preview-only and phone-only');
+  assert.ok(tuToday.includes('<div ref={setPhoneHeadHost} className={v4.phoneHeadHost} data-v4-phone-head-host=""'), 'phone head host sits in the one date head');
+  assert.ok(tuToday.includes("{preview && !wide && <div className={v4.ttRow+' '+v4.dhead5} data-v4-tt-row=\"\">"), 'the date head row is preview-only and phone-only');
   assert.ok(tuToday.includes('preview && wide && <button type="button" className={v4.pastRow0}'), 'pastRow0 stays on wide only; phone uses top row');
   assert.ok(tuToday.includes('return props.preview?<PreviewContext.Provider value={true}>'), 'non-preview path returns default tree unchanged');
 
@@ -351,7 +354,7 @@ test('P2 회귀(Codex 재현): 2026-11-25 기준 12월 버킷(할 일 4개, 펼�
     topBucket: windowHit.bucket,
   });
   assert.ok(windowHtml.includes('<b>11월 25일 수</b>'));
-  assert.ok(windowHtml.includes('다음 달까지 4 ›'));
+  assert.ok(!windowHtml.includes('다음 달까지'), 'today v5: no shortcut in the head');
 
   // 4. Scrolling further down to 1월 bucket switches head to "1월":
   const janView = makeView(listTop, [
@@ -458,8 +461,8 @@ test('P2 r3 회귀(Codex 390x540 재현): 목록 끝 근처 접힌 12월 버킷�
   ];
   const measurePhoneTopHeight = (html: string) => {
     assert.ok(html.includes('data-v4-date-head=""'));
-    assert.ok(html.includes('data-v4-ahead-row='));
-    return 44;
+    assert.ok(!html.includes('data-v4-ahead-row='), 'today v5: the date head has no shortcut slot');
+    return 48;
   };
 
   let viewDay: string | undefined = TODAY;
@@ -495,7 +498,7 @@ test('P2 r3 회귀(Codex 390x540 재현): 목록 끝 근처 접힌 12월 버킷�
       viewDay,
       topBucket,
     });
-    const headMatch = /data-v4-date-head=""[^>]*><svg[^>]*data-v4-cal-icon=""[^>]*>[\s\S]*?<\/svg><b>([^<]+)<\/b>/.exec(nextHtml);
+    const headMatch = /data-v4-date-head=""[^>]*><b>([^<]+)<\/b>/.exec(nextHtml);
     assert.ok(headMatch, 'date head markup present');
     trace.push({
       scrollTop,
@@ -509,7 +512,8 @@ test('P2 r3 회귀(Codex 390x540 재현): 목록 끝 근처 접힌 12월 버킷�
   for (const step of trace) {
     assert.deepEqual(step, {
       scrollTop: 790,
-      maxScroll: 790,
+      // today v5: the date head is 48px (was 44), so the list is 4px shorter: 1180 - (540 - 52 - 48 - 54) = 794.
+      maxScroll: 794,
       head: '12월',
       shortcutVisible: false,
       bucket: '2026-12-01',
@@ -531,32 +535,15 @@ test('상단 고정 영역 높이·너비 불변: 바로가기 표시/숨김 및
   // 3. Hidden shortcut when aheadCount === 0
   const hiddenByZeroHtml = renderV4([mkTask('t1', '주간 회의', { do_date: '2026-11-25' })], { viewDay: TODAY, topBucket: null });
 
-  const aheadSlot = (html: string) => {
-    const start = html.indexOf('data-v4-ahead-row=');
-    assert.ok(start >= 0, 'aheadSlot must always remain mounted');
-    const spanEnd = html.indexOf('</span>', start);
-    return html.slice(start, spanEnd + 7);
-  };
-
-  const visSlot = aheadSlot(visibleHtml);
-  assert.ok(visSlot.includes('data-v4-ahead-row="visible"'));
-  assert.ok(visSlot.includes('data-v4-ahead=""'));
-  assert.ok(visSlot.includes('다음 달까지 2 ›'));
-  assert.ok(!visSlot.includes('aria-hidden="true"'));
-  assert.ok(!visSlot.includes('tabindex="-1"'));
-  assert.ok(!visSlot.includes('disabled'));
-
-  for (const [label, html] of [['in-bucket', hiddenByScrollHtml], ['zero-count', hiddenByZeroHtml]] as const) {
-    const hidSlot = aheadSlot(html);
-    assert.ok(hidSlot.includes('data-v4-ahead-row="hidden"'), label + ' keeps aheadSlot');
-    assert.ok(hidSlot.includes('<button type="button"'), label + ' keeps button element for identical height');
-    assert.ok(hidSlot.includes('data-v4-ahead-hidden="true"'), label + ' marks button hidden');
-    assert.ok(hidSlot.includes('aria-hidden="true"'), label + ' hides from assistive tech');
-    assert.ok(hidSlot.includes('tabindex="-1"'), label + ' removes from tab order');
-    assert.ok(hidSlot.includes('disabled=""'), label + ' disables hidden button');
-    assert.ok(!hidSlot.includes('data-v4-ahead=""'), label + ' omits active shortcut marker');
-    assert.ok(!hidSlot.includes('다음 달까지'), label + ' hides shortcut text');
+  // today v5: the one-line date head is the same in every state — the date button, no shortcut slot that could
+  // appear, disappear or change its width; only a far month adds '오늘로'.
+  for (const [label, html] of [['today', visibleHtml], ['in-bucket', hiddenByScrollHtml], ['zero-count', hiddenByZeroHtml]] as const) {
+    assert.ok(html.includes('data-v4-date-head=""'), label + ' keeps the date button');
+    assert.ok(!html.includes('data-v4-ahead'), label + ' has no shortcut slot');
+    assert.ok(!html.includes('다음 달까지'), label);
   }
+  assert.ok(hiddenByScrollHtml.includes('data-v4-today-btn=""'), 'a far month offers 오늘로');
+  assert.ok(!visibleHtml.includes('data-v4-today-btn=""'));
 
   // CSS rules guarantee identical 44px height & slot width (visibility: hidden, never display: none) and single-line top row.
   const css = fs.readFileSync(path.join(__dirname, 'TuTodayV4.module.css'), 'utf8');
@@ -565,15 +552,7 @@ test('상단 고정 영역 높이·너비 불변: 바로가기 표시/숨김 및
     assert.ok(idx >= 0, 'missing CSS rule ' + sel);
     return css.slice(idx, css.indexOf('}', idx) + 1);
   };
-  assert.match(rule('.phoneTop {'), /height:\s*44px/);
-  assert.match(rule('.aheadSlot {'), /min-width:\s*7\.6em/);
-  assert.match(rule('.aheadSlot {'), /height:\s*44px/);
-  assert.match(rule('.root .aheadBtn {'), /min-height:\s*44px/);
-  assert.match(rule('.root .aheadBtn {'), /white-space:\s*nowrap/);
-  const hiddenRule = rule('.root .aheadBtnHidden');
-  assert.match(hiddenRule, /visibility:\s*hidden/);
-  assert.match(hiddenRule, /pointer-events:\s*none/);
-  assert.doesNotMatch(hiddenRule, /display:\s*none/);
+  assert.match(rule('.phoneTop5 {'), /height: 48px; min-height: 48px; max-height: 48px/);
   assert.match(rule('.root .phoneDateHead {'), /flex-wrap:\s*nowrap/);
   assert.match(rule('.phoneDateHead b {'), /white-space:\s*nowrap/);
 
@@ -594,7 +573,7 @@ test('Today Tidy v1.3: 고른 날에 쓰는 동안 📅 버튼에 고른 날이 
 
   // Sim finding 8: chosen date shown in calendar button while writing (inline SVG, no emoji)
   assert.ok(!html.includes('📅'));
-  assert.ok(html.includes('data-v4-cal-icon=""') && html.includes('<b>12월 18일 금</b>'));
+  assert.ok(html.includes('<b>12월 18일 금</b>'));
 
   // Order on phone: today tasks -> "이번 주 안에" small header -> fixed 64px spacer -> divider -> tomorrow
   const order = [
@@ -618,8 +597,8 @@ test('Today Tidy v1.3 sim fix (3): 매달 1일에 "N월 안에"가 있을 때 "N
   ];
   const html = renderV4(tasks, { today: dec1, start: dec1, end: '2027-03-31' });
 
-  // Fold row holds the two "12월 안에" tasks (이번 달 안에 2)
-  assert.ok(html.includes('이번 달 안에'));
+  // Fold row holds the two "12월 안에" tasks (today v5: the phone box names the month)
+  assert.ok(html.includes('12월 안에'));
 
   // 12월 남은 날 bucket must NOT say "비어 있음" and must show "위에 2개 ↑"
   const decBucketIdx = html.indexOf('data-v4-bucket="2026-12-01"');
@@ -666,7 +645,7 @@ test('태블릿/PC(phone: false) 및 비미리보기 렌더링 유지: v1.3 폰 
   assert.ok(tuToday.includes("heading:date===today?shortDayWithWeekday(date)+' · 오늘 · 남은 일 '+remainingToday+'개':shortDayWithWeekday(date)"), 'non-preview day list render is unchanged');
   const v4Src = fs.readFileSync(path.join(__dirname, 'V4Days.tsx'), 'utf8');
   assert.ok(!v4Src.includes('expandedEmpty') || !v4Src.includes('localStorage.setItem') && !v4Src.includes('writeExpandedEmpty'), 'expandedEmpty stays in component state only');
-  assert.ok(v4Src.includes('first.getBoundingClientRect().top - view.getBoundingClientRect().top - 8'), 'sim fix 2: scrollToBuckets stops with 8px clearance');
+  assert.ok(v4Src.includes('target.getBoundingClientRect().top - view.getBoundingClientRect().top - 8'), 'sim fix 2: scrolling to a row stops with 8px clearance');
 });
 
 test('다듬기 A1–A4: 선 아이콘(이모지 없음), 머리/화살표/숫자 통일, 반복 안내 닫기 유지, 32px 고정 여백 및 미래 줄 구분', () => {
@@ -713,8 +692,8 @@ test('다듬기 A1–A4: 선 아이콘(이모지 없음), 머리/화살표/숫�
     repeatHintStorage: hintStorage,
   });
   assert.ok(!html.includes('📅'), 'A1: no colour calendar emoji');
-  assert.ok(html.includes('<svg') && html.includes('data-v4-cal-icon=""') && html.includes('stroke="currentColor"'), 'A1: single-colour SVG icon');
-  assert.ok(html.indexOf('data-v4-ahead-row=') < html.indexOf('data-v4-past-btn='), 'A1: 지난 날 is right-aligned at the far right');
+  assert.ok(!html.includes('data-v4-cal-icon'), 'A1 (today v5): the date head is the date alone');
+  assert.ok(!html.includes('data-v4-past-btn='), 'A1 (today v5): 지난 날 is in ⋯');
 
   // A2: unified fold arrows (▾/▴), bare numbers everywhere, no trailing ▾ after folder names
   assert.ok(html.includes('이번 주 안에') && html.includes('1 ▾'), 'A2: 이번 주 안에 uses bare count + ▾');
@@ -752,7 +731,7 @@ test('다듬기 A1–A4: 선 아이콘(이모지 없음), 머리/화살표/숫�
     return css.slice(idx, css.indexOf('}', idx) + 1);
   };
   assert.match(rule('.phoneTop {'), /justify-content:\s*space-between/);
-  assert.match(rule('.phoneTop {'), /height:\s*44px/);
+  assert.match(rule('.phoneTop5 {'), /height: 48px; min-height: 48px; max-height: 48px/);
   assert.match(rule('.root .phoneDateHead {'), /background:\s*var\(--v4-pill\)/);
   assert.match(rule('.lb {'), /font-size:\s*13px/); // parts rules v1.3: 14 → 13 (t4)
   assert.match(rule('.lb {'), /font-weight:\s*600/);

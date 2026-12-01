@@ -1,0 +1,158 @@
+// today v5 (묶음 4): the phone 오늘 top (오늘 · ◷ 밀린 일 N · ⋯, + round button), the one-line date head with '✓ N',
+// 하는 중 open under today (3 + 'N개 더'), the empty account's first line on today, a later day's head opening its
+// screen, and today's folders folding only when the person folds them (kept on this device).
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import test from 'node:test';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { buildTaskBlocks } from '../../../../lib/flow/task-unit/compute/today-window';
+import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
+import type { TuTask } from '../../../../lib/flow/task-unit/model/types';
+import type { RenderBlock } from './DayBlock';
+
+const req = createRequire(__filename);
+// CSS module names come back as themselves (so markup can be checked by class); 'default' is the module itself.
+const cssNames: Record<string, unknown> = new Proxy({}, { get: (_t, key) => key === 'default' ? cssNames : key === '__esModule' || typeof key !== 'string' ? undefined : key });
+req.extensions['.css'] = m => { m.exports = cssNames; };
+Object.assign(globalThis, { React });
+const { readDoneCountOn, writeDoneCountOn, DoneCount, markDonePop, DONE_COUNT_KEY } = req('./done-count') as typeof import('./done-count');
+const { readFoldedFolders, toggleFoldedFolder, FOLDED_FOLDERS_KEY } = req('./folder-fold') as typeof import('./folder-fold');
+const { TopMenu } = req('./D4Parts') as typeof import('./D4Parts');
+const { V4Days } = req('./V4Days') as typeof import('./V4Days');
+const { OngoingSection } = req('./OngoingSection') as typeof import('./OngoingSection');
+
+const TODAY = '2026-12-02';
+const memory = () => { const m = new Map<string, string>(); return { getItem: (k: string) => m.get(k) ?? null, setItem: (k: string, v: string) => { m.set(k, v); }, removeItem: (k: string) => { m.delete(k); }, m }; };
+const task = (id: string, title: string, over: Partial<TuTask> = {}): TuTask => ({
+  id, parent_id: null, folder_id: null, title, sort_key: id, groups: {}, ext: {}, delete_batch: null,
+  do_unit: 'day', do_date: TODAY, do_time: null, memo: null, status: 'open', percent: 0, done_on: null, due_date: null,
+  wait_since: null, first_date: null, postpone_count: 0, moved_by_hand: false, notify_off: false, repeat_from: null, origin: null,
+  own_values: null, seq: 1, created_at: '2026-11-01T00:00:00Z', updated_at: '2026-11-01T00:00:00Z', deleted_at: null, ...over,
+});
+const store = (tasks: TuTask[]) => ({ deviceId: 'd', readOnly: false, owner: 'o', getFolders: () => [], getTasks: () => tasks, getTask: (id: string) => tasks.find(t => t.id === id),
+  getDayRecords: () => [], getRecordNotes: () => [], getRepeats: () => [], getOccurrences: () => [], getDayMemos: () => [], getConflicts: () => [],
+  subscribe: () => () => {}, undo: async () => {}, peekUndo: () => null }) as unknown as TuStore;
+
+test('✓ N: on by default, ⋯ turns it off on this device; the number is labelled and bumps only when it goes up', () => {
+  const s = memory();
+  assert.equal(readDoneCountOn(s), true);
+  assert.equal(writeDoneCountOn(false, s), false);
+  assert.equal(s.m.get(DONE_COUNT_KEY), 'off');
+  assert.equal(readDoneCountOn(s), false);
+  writeDoneCountOn(true, s);
+  assert.equal(readDoneCountOn(s), true);
+  assert.equal(readDoneCountOn({ getItem: () => { throw new Error('blocked'); } }), true, 'storage off: shown');
+  const html = renderToStaticMarkup(React.createElement(DoneCount, { n: 2 }));
+  assert.match(html, /data-v4-done-count="2"/);
+  assert.match(html, /aria-label="오늘 끝낸 일 2개"/);
+  assert.doesNotMatch(html, /class="bump"/, 'no bump on first show');
+  const css = fs.readFileSync(path.join(__dirname, 'TuTodayV4.module.css'), 'utf8');
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\) \{\s*\.root :global\(button\[data-v4-pop\]\), \.doneCnt \.bump \{ animation: none; \}/, 'reduce motion wins');
+});
+
+test('the check circle pops only for a 끝냄 press, for a moment', () => {
+  const attrs = new Map<string, string>();
+  const button = { setAttribute: (k: string, v: string) => attrs.set(k, v), removeAttribute: (k: string) => attrs.delete(k) };
+  class FakeElement { closest(sel: string) { return sel === 'button[aria-label="끝냄"]' ? button : null; } }
+  const prior = (globalThis as { Element?: unknown }).Element;
+  (globalThis as { Element?: unknown }).Element = FakeElement;
+  try {
+    markDonePop(new FakeElement());
+    assert.equal(attrs.has('data-v4-pop'), true);
+    markDonePop(null);
+  } finally { (globalThis as { Element?: unknown }).Element = prior; }
+});
+
+test("today's folders fold only by hand and stay folded on this device", () => {
+  const s = memory();
+  assert.deepEqual([...readFoldedFolders(s)], []);
+  let set = toggleFoldedFolder(readFoldedFolders(s), 'f1', s);
+  assert.deepEqual([...set], ['f1']);
+  assert.deepEqual(JSON.parse(s.m.get(FOLDED_FOLDERS_KEY)!), ['f1']);
+  assert.deepEqual([...readFoldedFolders(s)], ['f1'], 'kept for the next visit');
+  set = toggleFoldedFolder(set, 'f1', s);
+  assert.deepEqual([...readFoldedFolders(s)], []);
+  assert.deepEqual([...readFoldedFolders({ getItem: () => '{bad', setItem: () => {} })], [], 'broken storage: nothing folded');
+  const src = fs.readFileSync(path.join(__dirname, 'TodayInlineBlock.tsx'), 'utf8');
+  assert.match(src, /const closed = foldedFolders\.has\(folder\.id\) && !writingHere;/, 'a folder being written in stays open');
+  assert.match(src, /\{!closed && renderMixedGroup\(/);
+});
+
+test('⋯ (phone 오늘): 되돌리기 first, then 고르기 · 지난 날 보기 · 지난 기록 보기 and the 끝낸 개수 switch', () => {
+  let closed = 0, picked = '';
+  const rows = [{ key: 'select', label: '고르기', onClick: () => { picked = 'select'; } }, { key: 'done-count', label: '오늘 보기 · 끝낸 개수', pressed: true, onClick: () => { picked = 'count'; } }];
+  const el = TopMenu({ store: store([]), close: () => { closed++; }, pc: false, titleOf: () => null, rows });
+  const html = renderToStaticMarkup(el as React.ReactElement);
+  assert.ok(html.indexOf('data-v4-undo-last') < html.indexOf('data-v4-top-row="select"'));
+  assert.match(html, /role="switch" aria-checked="true" data-v4-top-row="done-count"/);
+  assert.match(html, />켬</);
+  assert.doesNotMatch(renderToStaticMarkup(TopMenu({ store: store([]), close: () => {}, pc: true, titleOf: () => null }) as React.ReactElement), /data-v4-top-row/, 'PC/tablet: the menu is as before');
+  void closed; void picked;
+});
+
+test('하는 중 under today: three rows, then 하는 중 N개 더 ›; rows say + 기록', () => {
+  const ongoing = (id: string) => task(id, '하는 중 ' + id, { do_unit: 'none', do_date: null, ext: { ongoing: { mode: 'active', started_on: '2026-11-20', active_since: '2026-11-20' } } as TuTask['ext'] });
+  const rows = ['a', 'b', 'c', 'd', 'e'].map(ongoing);
+  const html = renderToStaticMarkup(React.createElement(OngoingSection, { store: store(rows), tasks: rows, folders: [], today: TODAY, writable: true, limit: 3 }));
+  assert.equal((html.match(/data-v4-ongoing="/g) ?? []).length, 3);
+  assert.match(html, /data-v4-ongoing-more="" aria-expanded="false">하는 중 2개 더 ›</);
+  assert.match(html, />\+ 기록</);
+  const all = renderToStaticMarkup(React.createElement(OngoingSection, { store: store(rows), tasks: rows, folders: [], today: TODAY, writable: true }));
+  assert.equal((all.match(/data-v4-ongoing="/g) ?? []).length, 5, 'without a limit (other places) every row shows');
+  assert.match(all, />오늘 기록</);
+});
+
+// V4Days with a render that keeps each block's head click, as TuToday's DayBlock does.
+function days(tasks: TuTask[], extra: Record<string, unknown> = {}) {
+  const heads = new Map<string, () => void>(), tops = new Map<string, React.ReactNode>();
+  const render: RenderBlock = (block, options = {}) => {
+    const key = (block.unit ?? 'day') + '/' + (block.date ?? '');
+    if (options.v4?.onHead) heads.set(key, () => options.v4!.onHead({ currentTarget: null } as never));
+    if (options.before) tops.set(key, options.before);
+    return React.createElement('section', { 'data-test-block': key, store: store(tasks) } as Record<string, unknown>,
+      options.v4?.head && !options.v4.hideHead ? React.createElement('h2', null, options.v4.head) : null, options.before ?? null,
+      block.unfiled.filter(l => !l.depth).map(l => React.createElement('div', { key: l.task.id }, l.task.title)));
+  };
+  const html = renderToStaticMarkup(React.createElement(V4Days, { today: TODAY, start: TODAY, end: '2027-01-31', repeatEnd: '2026-12-30',
+    blocks: buildTaskBlocks(tasks, [], TODAY), render, repeats: [], occurrences: [], paused: new Set<string>(), memoDays: new Set<string>(),
+    remainingToday: 0, dayOptions: () => ({}), phone: true, ...extra } as React.ComponentProps<typeof V4Days>));
+  return { html, heads };
+}
+
+test("a later day's head opens that day's screen (›) instead of a write line; today's and periods' heads are as before", () => {
+  const opened: string[] = [];
+  const { html, heads } = days([task('t', '오늘 일'), task('x', '모레 일', { do_date: '2026-12-04' })], { onDayScreen: (d: string) => opened.push(d) });
+  assert.match(html, /모레 일/);
+  heads.get('day/2026-12-04')?.();
+  assert.deepEqual(opened, ['2026-12-04']);
+  assert.match(html, /<h2>[^]*?<span class="dayGo" aria-hidden="true">›<\/span><\/h2>/);
+  const wide = days([task('x', '모레 일', { do_date: '2026-12-04' })], { phone: false, onDayScreen: (d: string) => opened.push(d) });
+  assert.doesNotMatch(wide.html, /dayGo/, 'tablet/PC heads still write');
+});
+
+test('the empty account: 오늘 할 일을 써 보세요 on today, and the period rows wait behind one quiet line', () => {
+  const { html } = days([]);
+  assert.match(html, /오늘 할 일을 써 보세요/);
+  assert.doesNotMatch(html, /빈 곳을 눌러 할 일을 시작해요/);
+  assert.match(html, /data-v4-empty-periods=""[^]*?이번 주 안에 · 다음 주 안에/);
+  assert.ok(html.indexOf('오늘 할 일을 써 보세요') < html.indexOf('data-v4-empty-periods'), 'today first');
+  const src = fs.readFileSync(path.join(__dirname, 'V4Days.tsx'), 'utf8');
+  assert.match(src, /<StartLine onOpen=\{button => phone \? write\(key, button\) : openHead\(key, button\)\} \/>/, 'the phone start line writes on today at once');
+});
+
+test('TuToday (phone 오늘): 오늘 · ◷ 밀린 일 N · ⋯, one date head with ✓ N and [목록 | 시간표], + round button, a day screen', () => {
+  const src = fs.readFileSync(path.join(__dirname, 'TuToday.tsx'), 'utf8');
+  const top = src.slice(src.indexOf('data-v4-top="v5"'), src.indexOf("</header>:preview?<header"));
+  assert.match(top, /className=\{v4\.lateChip\}/);
+  assert.match(top, /aria-label="더 보기" data-v4-top-menu=""/);
+  for (const gone of ['data-v4-select-start', 'data-v4-past-history', "'+ 할 일'"]) assert.ok(!top.includes(gone), gone + ' left the phone top');
+  assert.match(src, /doneCountOn && doneToday>0 && <DoneCount n=\{doneToday\}\/>/);
+  assert.match(src, /className=\{v4\.fab5\} data-v4-add="" data-v4-fab=""/);
+  assert.match(src, /data-v4-day-screen=\{dayScreen\}/);
+  assert.match(src, /\[data-v4-day-screen\] \[data-tu-place\]\[data-tu-parent-id=""\]\[data-tu-folder-id=""\] textarea\[data-tu-blank="true"\]/, '+ on a day screen writes on that day');
+  const css = fs.readFileSync(path.join(__dirname, 'TuTodayV4.module.css'), 'utf8');
+  assert.match(css, /\.root:has\(textarea:focus, input:focus\) \.fab5 \{ display: none; \}/, '+ steps aside while the keyboard is up');
+});

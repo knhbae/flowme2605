@@ -570,5 +570,5 @@ export function WriteGuide({ show, writing, gapWrites }: { show: boolean; writin
 /** An empty today: a faint start line under the head; a tap offers where to write (the top choices). */
 export function StartLine({ onOpen }: { onOpen: (button: HTMLElement) => void }) {
   return <button type="button" className={s.start} data-wa-start="" onClick={e => onOpen(e.currentTarget)}>
-    <span aria-hidden="true">+</span>빈 곳을 눌러 할 일을 시작해요</button>;
+    <span aria-hidden="true">+</span>오늘 할 일을 써 보세요</button>;
 }

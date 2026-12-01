@@ -16,6 +16,7 @@ import type { BlockOptions } from './DayBlock';
 import type { RepeatDetailTarget } from './preview-context';
 import d4 from './TodayD4.module.css';
 import { TodayDoneFold } from './TodayDoneFold';
+import { readFoldedFolders, toggleFoldedFolder } from './folder-fold';
 import styles from './TuToday.module.css';
 
 type ProjectedRepeat = ReturnType<typeof projectRepeats>[number];
@@ -89,6 +90,7 @@ export function TodayInlineBlock({
 }: TodayInlineBlockProps) {
   const flows = useFlows();
   const doneStorage = v4?.doneOpenStorage ?? (typeof localStorage !== 'undefined' ? localStorage : undefined);
+  const [foldedFolders, setFoldedFolders] = useState<ReadonlySet<string>>(() => readFoldedFolders());
   const [todayDoneOpen, setTodayDoneOpen] = useState<boolean>(() =>
     v4?.initialDoneOpen !== undefined ? v4.initialDoneOpen : readTodayDoneOpen(doneStorage, today),
   );
@@ -203,8 +205,13 @@ export function TodayInlineBlock({
         <h2 {...headAttrs}>{unit === 'day' && date === today ? '오늘 · ' : ''}{dayName}</h2>
       )}
       {before}
-      {planned.namedFolders.map(({ folder, lines, repeats: folderReps, items }) => (
-        <section key={folder.id} className={styles.folder} data-tu-folder={folder.id}>
+      {planned.namedFolders.map(({ folder, lines, repeats: folderReps, items }) => {
+        // today v5 (답 6): folded only when the person folded it (kept on this device); a folder being written in stays open.
+        const writingHere = !!v4 && v4.writeFolder === folder.id;
+        const closed = foldedFolders.has(folder.id) && !writingHere;
+        const openCount = lines.filter(line => !line.depth && line.task.status === 'open').length + folderReps.filter(r => r.status === 'open').length;
+        return (
+        <section key={folder.id} className={styles.folder} data-tu-folder={folder.id} data-v4-folder-folded={closed ? '' : undefined}>
           <div className={styles.groupHead} data-tu-folder-target={folder.id}>
             {folderMove && showGroupMove && !store.readOnly ? (
               <h3>
@@ -240,10 +247,13 @@ export function TodayInlineBlock({
                     <small key={i.id}> · {i.flow.steps.length}개 중 {index + 1}번째</small>
                   );
                 })}
+            {v4 && <button type="button" className={d4.folderFold} aria-expanded={!closed} data-v4-folder-fold={folder.id}
+              aria-label={folder.title + (closed ? ' 펼치기' : ' 접기')} onClick={() => setFoldedFolders(old => toggleFoldedFolder(old, folder.id))}>
+              {closed ? <>{openCount > 0 && <span>{openCount}개</span>}<span aria-hidden="true">›</span></> : <span aria-hidden="true">▾</span>}</button>}
           </div>
-          {renderMixedGroup(items, folder.id, v4 ? v4.writeFolder === folder.id : showBlank)}
+          {!closed && renderMixedGroup(items, folder.id, v4 ? v4.writeFolder === folder.id : showBlank)}
         </section>
-      ))}
+      );})}
       {(planned.unfiled.items.length > 0 || showBlank) && (
         <section
           key="unfiled-group"

@@ -58,15 +58,23 @@ export function D4Sheet({ title, close, children, label }: { title: string; clos
 }
 
 /** 보기·되돌리기: the last change can be undone by name (끝낸 일 보기 toggle removed in preview; today's done fold handles today and header ✓ handles past history). */
-export function TopMenu({ store, close, pc, titleOf }: {
+/** A row of the phone 오늘 ⋯ menu (today v5): an action that closes the menu, or a switch (pressed) that stays open. */
+export type TopMenuRow = { key: string; label: string; onClick: () => void; pressed?: boolean };
+export function TopMenu({ store, close, pc, titleOf, rows }: {
   store: TuStore; close: () => void; pc: boolean;
   titleOf: () => string | null;
+  /** today v5 (phone 오늘): 고르기 · 지난 날 보기 · 지난 기록 보기 · 오늘 보기 switches, under 되돌리기. */
+  rows?: readonly TopMenuRow[];
 }) {
   const last = titleOf(), can = !store.readOnly && last !== null;
   // Review 11/23: the menu is 보기; 되돌리기 is its first row (still findable after the 5 s notice is gone).
   const undoRow = <button type="button" className={d4.item} disabled={!can} data-v4-undo-last="" onClick={() => { close(); void store.undo(); }}>
     <span>최근 변경 되돌리기{last ? ' · ' + last : ''}</span>{can ? pc && <span className={d4.meta}>Ctrl+Z</span> : <span className={d4.meta}>변경 없음</span>}</button>;
-  return <D4Sheet title="보기" close={close}>{undoRow}</D4Sheet>;
+  return <D4Sheet title="보기" close={close}>{undoRow}
+    {rows?.map(row => row.pressed === undefined
+      ? <button type="button" key={row.key} className={d4.item} data-v4-top-row={row.key} onClick={() => { close(); row.onClick(); }}><span>{row.label}</span></button>
+      : <button type="button" key={row.key} className={d4.item} role="switch" aria-checked={row.pressed} data-v4-top-row={row.key} onClick={row.onClick}>
+        <span>{row.label}</span><span className={d4.meta}>{row.pressed ? '켬' : '끔'}</span></button>)}</D4Sheet>;
 }
 
 /**
