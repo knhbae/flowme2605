@@ -9,6 +9,7 @@ import {
   blockDayAllowed, blockExportLine, blocksLeftByMove, changeBlockOps, clockMinutes, liveTimeBlocks, minutesClock, placeBlockOps,
   promoteBlockOps, removeBlockOps, taskSlots, TIME_BLOCKS_WRITE, timeBlockDecision, timeBlockInverse, type TuTimeBlock, type TuTimeBlockOp,
 } from './time-blocks';
+import { readOngoing } from './ongoing-read';
 import type { TuTask } from './types';
 import { isTuOp, isTuRows, knownTuReply, type TuRequest } from './wire';
 import { buildTaskText } from '../export/text';
@@ -36,14 +37,14 @@ function task(over: Partial<TuTask> = {}): TuTask {
 }
 
 async function withStore(work: (ctx: { store: TuActiveStore; backend: TuMemoryBackend; requests: TuRequest[]; peer: (ops: TuOp[]) => unknown }) => Promise<void>,
-  opts: { timeBlocksWrite?: boolean; backend?: TuMemoryBackend } = {}) {
+  opts: { timeBlocksWrite?: boolean; ongoingWrite?: boolean; backend?: TuMemoryBackend } = {}) {
   const backend = opts.backend ?? new TuMemoryBackend([OWNER], () => CLOCK);
   const requests: TuRequest[] = [];
   const storage = new Map<string, string>();
   const store = await createTuStore({
     owner: OWNER, database: memoryDatabase({ durable: true }), autoSync: false, tabs: {}, now: () => CLOCK,
     open: { exists: true, state: 'moved', epoch: 1, seq: 0, purgeFloor: 0, settings: {}, schemaVersion: 1 },
-    timeBlocksWrite: opts.timeBlocksWrite,
+    timeBlocksWrite: opts.timeBlocksWrite, ongoingWrite: opts.ongoingWrite,
     storage: { getItem: k => storage.get(k) ?? null, setItem: (k, v) => { storage.set(k, v); }, removeItem: k => { storage.delete(k); } },
     transport: async req => { requests.push(req); return backend.handle(OWNER, req); },
     wait: async () => {},
@@ -57,6 +58,8 @@ const putTask = async (store: TuActiveStore, id: string, over: Record<string, un
   await store.putTask(id, { title: '이사 짐 싸기', do_unit: 'day', do_date: TODAY, do_time: '10:00', sort_key: 'J', folder_id: null, parent_id: null, ...over } as never);
   await store.flush();
 };
+const ACTIVE = { mode: 'active', started_on: '2026-11-30', active_since: '2026-11-30' };
+const PAUSED = { mode: 'paused', started_on: '2026-11-30', active_since: '2026-11-30', paused_on: TODAY };
 const results = (reply: unknown) => (reply as { ok: boolean; value: { results: { result: string; reason?: string }[] } }).value.results;
 
 test('시간 조각 switch off (T1 read step): builders give no ops and the store refuses a block command — zero writes', async () => {
@@ -162,6 +165,97 @@ test('시간 조각 and the task: trash hides blocks and restore brings them bac
   }, { timeBlocksWrite: true });
 });
 
+test('시간 조각 × 하는 중 v2: a dated 하는 중 takes blocks on any day; moves, pause and 일반 할 일로 keep them', async () => {
+  // Pure helpers first.
+  const dated = task({ do_unit: 'day', do_date: TODAY, do_time: '20:00:00', ext: { ongoing: ACTIVE } });
+  assert.ok(blockDayAllowed(dated, TODAY) && blockDayAllowed(dated, '2026-12-05') && blockDayAllowed(dated, '2026-11-20'),
+    'a dated 하는 중 may use any day, not only its date');
+  const pastDated = task({ do_unit: 'day', do_date: '2026-11-25', do_time: null, ext: { ongoing: ACTIVE } });
+  assert.ok(blockDayAllowed(pastDated, TODAY), 'a 지난 계획 하는 중 still takes a block today');
+  const weekDated = task({ do_unit: 'week', do_date: '2026-11-30', do_time: null, ext: { ongoing: ACTIVE } });
+  assert.ok(blockDayAllowed(weekDated, '2026-12-09'), 'a 이번 주 안에 하는 중 is not held to its week');
+  assert.ok(!blockDayAllowed({ ...dated, ext: { ongoing: PAUSED } }, TODAY), 'paused, dated or not: no new block');
+  assert.ok(!blockDayAllowed({ ...dated, status: 'done' }, TODAY), 'a finished 하는 중 takes none');
+  assert.ok(!blockDayAllowed({ ...dated, ext: { ongoing: { mode: 'odd' } } }, '2026-12-05'), 'a malformed marker reads as an ordinary one-day task');
+  const other = block({ target_id: dated.id, day: '2026-12-05' });
+  const to = { do_unit: 'day' as const, do_date: '2026-12-03', do_time: '20:00' };
+  assert.deepEqual(blocksLeftByMove(dated, [other], to, { writeBlocks: true }), [], 'moving a dated 하는 중 drops no block');
+  assert.deepEqual(blocksLeftByMove({ ...dated, ext: { ongoing: PAUSED } }, [other], to, { writeBlocks: true }), [], 'nor a paused one');
+  assert.equal(blocksLeftByMove({ ...dated, ext: {} }, [other], to, { writeBlocks: true }).length, 1, 'an ordinary one-day task does');
+  const slots = taskSlots(dated, [block({ target_id: dated.id, start_min: 540 }), other], TODAY);
+  assert.deepEqual(slots.map(s => [s.kind, s.start, s.index, s.total]), [['block', 540, 1, 2], ['main', 1200, 2, 2]]);
+  assert.deepEqual(taskSlots(dated, [other], '2026-12-05').map(s => s.kind), ['block'], 'another day shows only its block');
+
+  // Store → memory server → pull, with both switches on (test overrides; the shipped switch stays off).
+  const { pauseOngoingOp, returnOngoingOp, startOngoingOp } = await import('./ongoing');
+  const h = () => ({ opId: newOpId(), at: CLOCK, today: TODAY });
+  await withStore(async ({ store, backend }) => {
+    const id = newTaskId();
+    await putTask(store, id, { do_time: '20:00' });
+    await store.commitOps([startOngoingOp(store.getTask(id)!, h())]);
+    await store.flush();
+    let t = store.getTask(id)!;
+    assert.equal(readOngoing(t.ext)?.mode, 'active');
+    assert.deepEqual([t.do_unit, t.do_date, t.do_time?.slice(0, 5)], ['day', TODAY, '20:00'], 'v2: 하는 중으로 keeps the date and time');
+    const morning = newTimeBlockId(), friday = newTimeBlockId();
+    await store.commitOps([
+      ...placeBlockOps(t, morning, TODAY, 540, 60, { writeBlocks: true, now: CLOCK }),
+      ...placeBlockOps(t, friday, '2026-12-04', 1200, 60, { writeBlocks: true, now: CLOCK }),
+    ]);
+    await store.flush();
+    const live = () => liveTimeBlocks(store.getTimeBlocks!(), x => store.getTask(x)).map(b => b.id).sort();
+    assert.deepEqual(live(), [morning, friday].sort());
+
+    // 시간 해제 on the representative time: the earliest block becomes it, the marker stays, one undo brings both back.
+    t = store.getTask(id)!;
+    const promote = promoteBlockOps(t, store.getTimeBlocks!(), TODAY, { writeBlocks: true, now: CLOCK });
+    assert.deepEqual(promote.map(o => o.kind), ['task.move', 'block.delete']);
+    await store.commitOps(promote);
+    await store.flush();
+    t = store.getTask(id)!;
+    assert.equal(t.do_time?.slice(0, 5), '09:00');
+    assert.equal(readOngoing(t.ext)?.mode, 'active', 'a v2 move keeps 하는 중');
+    assert.deepEqual(live(), [friday]);
+    await store.undo();
+    await store.flush();
+    t = store.getTask(id)!;
+    assert.equal(t.do_time?.slice(0, 5), '20:00');
+    assert.equal(readOngoing(t.ext)?.mode, 'active');
+    assert.deepEqual(live(), [morning, friday].sort(), 'undo brings the time and the block back');
+
+    // Moving the date: no block is dropped and the marker stays.
+    const move = { do_unit: 'day' as const, do_date: '2026-12-03', do_time: '20:00' };
+    assert.deepEqual(blocksLeftByMove(t, store.getTimeBlocks!(), move, { writeBlocks: true }), []);
+    await store.commitOps([{ kind: 'task.move', id, opId: newOpId(), at: CLOCK, base: t.seq, today: TODAY, to: move, sort_key: t.sort_key }]);
+    await store.flush();
+    assert.equal(readOngoing(store.getTask(id)!.ext)?.mode, 'active');
+    assert.deepEqual(live(), [morning, friday].sort());
+
+    // 잠시 멈춤: blocks stay, no new day is offered; a block command is still a plain command (the server does not judge days).
+    await store.commitOps([pauseOngoingOp(store.getTask(id)!, h())]);
+    await store.flush();
+    t = store.getTask(id)!;
+    assert.equal(readOngoing(t.ext)?.mode, 'paused');
+    assert.ok(!blockDayAllowed(t, '2026-12-08'));
+    assert.deepEqual(live(), [morning, friday].sort(), 'pausing keeps the blocks');
+
+    // 일반 할 일로 on the current place: the marker goes, the blocks stay (shown faint on other days, plan 4절).
+    await store.commitOps([pauseOngoingOp(t, h(), true)]);
+    await store.flush();
+    t = store.getTask(id)!;
+    await store.commitOps([returnOngoingOp(t, { do_unit: 'day', do_date: t.do_date!, do_time: t.do_time }, t.sort_key, h())]);
+    await store.flush();
+    t = store.getTask(id)!;
+    assert.equal(readOngoing(t.ext), null);
+    assert.equal(t.do_date, '2026-12-03');
+    assert.deepEqual(live(), [morning, friday].sort(), '일반 할 일로 keeps the blocks');
+
+    const pulled = backend.handle(OWNER, { kind: 'pull', cursor: 0, max: 500 }) as { ok: true; value: { rows: { tasks: TuTask[]; timeBlocks?: TuTimeBlock[] } } };
+    assert.deepEqual(pulled.value.rows.timeBlocks?.filter(b => !b.deleted_at).map(b => b.id).sort(), [morning, friday].sort());
+    assert.equal(readOngoing(pulled.value.rows.tasks.find(x => x.id === id)!.ext), null, 'the server agrees');
+  }, { timeBlocksWrite: true, ongoingWrite: true });
+});
+
 test('시간 조각 decision answers (the same cases the local PG run checks against tu_time_block_op_v1)', () => {
   const t = task();
   const mark = { s: 9, t: CLOCK, d: 'device-a' };
@@ -207,7 +301,7 @@ test('시간 조각 helpers: days a block may use, representative time promotion
   assert.ok(blockDayAllowed(month, '2026-12-31') && !blockDayAllowed(month, '2027-01-01'));
   const undated = task({ do_unit: 'none', do_date: null, do_time: null });
   assert.ok(blockDayAllowed(undated, '2027-03-01'));
-  assert.ok(!blockDayAllowed(undated, TODAY, { paused: true }), 'a paused 하는 중 takes no block');
+  assert.ok(!blockDayAllowed({ ...undated, ext: { ongoing: PAUSED } }, TODAY), 'a paused 하는 중 takes no block');
   assert.ok(!blockDayAllowed(task({ status: 'done' }), TODAY));
   const t = task();
   const later = block({ target_id: t.id, start_min: 900 }), earlier = block({ target_id: t.id, start_min: 780 });
@@ -260,7 +354,7 @@ test('SQL 20261202110000: generated from the applied bodies; one dispatch line; 
     .map(m => [m[1], m[3]] as const));
   // The applied production bodies (md5s pinned by the 20261127100000 and 20261130120000 guards, and their APPLIED records).
   const PROD: Record<string, string> = {
-    tu_operation_internal_v1: '6c0f17dbccd1f58c918b6716a966fe5f', tu_account_clear_v1: '16ab22700b43120524a1592f561fef1a',
+    tu_operation_internal_v1: 'e305e90d1851a9bd572d67a0d070a363', tu_account_clear_v1: '16ab22700b43120524a1592f561fef1a',
     tu_page_internal_v1: '8ad8f4846a787c7a38661154cba44cad', tu_backup_document_v1: '56b20db4653e67ac99c58117453e9e55',
   };
   const prior = new Map<string, string>();

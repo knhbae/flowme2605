@@ -9,7 +9,7 @@
 --                                            them with the task and they come back with it)
 --   tu_time_block_op_v1(jsonb,jsonb)        new: block.put (place, move, resize; at most 4 live blocks per task and day) and
 --                                            block.delete (tombstone). Undo is the opposite put/delete sent by the app.
---   tu_operation_internal_v1(jsonb,jsonb)   replaced (body of 20261130120000)
+--   tu_operation_internal_v1(jsonb,jsonb)   replaced (body of 20261201120000)
 --   tu_account_clear_v1()                   replaced (body of 20261127100000)
 --   tu_page_internal_v1(bigint,bigint,integer,boolean)replaced (body of 20261127100000)
 --   tu_backup_document_v1()                 replaced (body of 20261127100000)
@@ -26,7 +26,7 @@ do $guard$
 declare r record; got text;
 begin
   for r in select * from (values
-      ('tu_operation_internal_v1(jsonb,jsonb)','6c0f17dbccd1f58c918b6716a966fe5f','29c1a5808f0f07394ba912bba07edf67'),
+      ('tu_operation_internal_v1(jsonb,jsonb)','e305e90d1851a9bd572d67a0d070a363','df04b02ca482f8f34a9e7a9aa4360e64'),
       ('tu_account_clear_v1()','16ab22700b43120524a1592f561fef1a','2d59b4fad4cf3330c85e4b3e1646c485'),
       ('tu_page_internal_v1(bigint,bigint,integer,boolean)','8ad8f4846a787c7a38661154cba44cad','5822ead5975edf3ebd6db5a58ff106ad'),
       ('tu_backup_document_v1()','56b20db4653e67ac99c58117453e9e55','9c9a0dd1fae9db38acb3f063e2a695dc'),
@@ -148,9 +148,8 @@ begin
   select c.entity_id into target_id from flowme_private.tu_conflicts_v1 c where c.owner_id=actor and c.id=op->>'id' and c.grp='when';
  end if;
  if op->>'kind' in ('task.move','conflict.resolve') then
-  select jsonb_build_array(t.do_unit,t.do_date,t.do_time),t.moved_by_hand,
-    case when flowme_private.tu_ongoing_valid_v1(t.ext->'ongoing') then t.ext->'ongoing' end
-    into prior_when,old_manual,prior_ongoing from flowme_private.tu_tasks_v1 t where t.owner_id=actor and t.id=target_id;
+  select jsonb_build_array(t.do_unit,t.do_date,t.do_time),t.moved_by_hand
+    into prior_when,old_manual from flowme_private.tu_tasks_v1 t where t.owner_id=actor and t.id=target_id;
  end if;
  -- 하는 중 1단계 (총괄 11/30): 여기까지 on a 하는 중 task closes the day (done_kind partial) but keeps the task open.
  if op->>'kind'='record.put' and op->>'end'='partial' and not (op ? 'undoOf') then
@@ -183,19 +182,13 @@ begin
     and exists(select 1 from flowme_private.tu_flow_imports_v1 i where i.owner_id=t.owner_id and i.id=t.origin->>'import_id' and i.flow_ref->>'undone'='false');
   if found then answer:=jsonb_set(answer,'{effect}',coalesce(nullif(answer->'effect','null'::jsonb),'{}'::jsonb)||jsonb_build_object('manualBefore',old_manual));end if;
  end if;
- -- 하는 중 1단계: a date (an older build's move included) makes it an ordinary task; the move's undo puts the state back.
- if op->>'kind' in ('task.move','conflict.resolve') and answer->>'result' in ('applied','revived') then
-  if prior_ongoing is not null then
-   update flowme_private.tu_tasks_v1 t set ext=t.ext-'ongoing' where t.owner_id=actor and t.id=target_id and t.do_unit<>'none' and t.ext ? 'ongoing';
-   if found and op->>'kind'='task.move' then
-    answer:=jsonb_set(answer,'{effect}',coalesce(nullif(answer->'effect','null'::jsonb),'{}'::jsonb)||jsonb_build_object('ongoingBefore',prior_ongoing));
-   end if;
-  elsif op->>'kind'='task.move' and op ? 'undoOf' then
-   select o.effect->'ongoingBefore' into undo_ongoing from flowme_private.tu_ops_v1 o where o.owner_id=actor and o.op_id=op->>'undoOf';
-   if flowme_private.tu_ongoing_valid_v1(undo_ongoing) then
-    update flowme_private.tu_tasks_v1 t set ext=t.ext||jsonb_build_object('ongoing',undo_ongoing)
-     where t.owner_id=actor and t.id=target_id and t.do_unit='none' and not (t.ext ? 'ongoing');
-   end if;
+ -- 하는 중 v2 (12/1): a move keeps the marker. A move made before v2 had ended 하는 중 and kept effect.ongoingBefore; its undo
+ -- puts the marker back (unless the task is 하는 중 again).
+ if op->>'kind'='task.move' and op ? 'undoOf' and answer->>'result' in ('applied','revived') then
+  select o.effect->'ongoingBefore' into undo_ongoing from flowme_private.tu_ops_v1 o where o.owner_id=actor and o.op_id=op->>'undoOf';
+  if flowme_private.tu_ongoing_valid_v1(undo_ongoing) then
+   update flowme_private.tu_tasks_v1 t set ext=t.ext||jsonb_build_object('ongoing',undo_ongoing)
+    where t.owner_id=actor and t.id=target_id and not (t.ext ? 'ongoing');
   end if;
  end if;
  return answer;

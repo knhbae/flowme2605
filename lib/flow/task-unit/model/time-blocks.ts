@@ -6,7 +6,8 @@
 import { isTuDate, periodEnd } from '../compute/dates';
 import type { TuDecision, TuDecisionContext } from './conflict';
 import { newOpId } from './ids';
-import type { TuMark, TuTask, TuWhen } from './types';
+import { readOngoing } from './ongoing-read';
+import type { TuJsonObject, TuMark, TuTask, TuWhen } from './types';
 
 /**
  * Deploy gate (T0 DB → T1 read → T2 write):
@@ -121,12 +122,17 @@ export function taskSlots(task: Pick<TuTask, 'id' | 'do_unit' | 'do_date' | 'do_
   return out.map((s, i) => ({ ...s, index: i + 1, total: out.length }));
 }
 
+type BlockTask = Pick<TuTask, 'do_unit' | 'do_date' | 'deleted_at' | 'status'> & { ext?: TuJsonObject | null };
 /**
  * Whether a block may sit on this day (2절 '놓을 수 있는 날'): a one-day task only on its day; 이번 주·이번 달·올해 안에 only
- * inside that period; an undated task (하는 중 included) on any day, except a paused 하는 중 (pass paused: true).
+ * inside that period; an undated task on any day. 하는 중 (ext.ongoing; 모델 v2 안 B, TIME-BLOCKS-PLAN 2절): any day whatever
+ * its date says (a day, a time, a week, a past 지난 계획): its first slot is that date and time, other days are blocks. A
+ * paused 하는 중 takes no new block (다시 시작부터); the blocks it already has stay.
  */
-export function blockDayAllowed(task: Pick<TuTask, 'do_unit' | 'do_date' | 'deleted_at' | 'status'>, day: string, options: { paused?: boolean } = {}): boolean {
-  if (!isTuDate(day) || task.deleted_at || task.status !== 'open' || options.paused) return false;
+export function blockDayAllowed(task: BlockTask, day: string): boolean {
+  if (!isTuDate(day) || task.deleted_at || task.status !== 'open') return false;
+  const ongoing = readOngoing(task.ext);
+  if (ongoing) return ongoing.mode === 'active';
   if (task.do_unit === 'none' || !task.do_date) return true;
   if (task.do_unit === 'day') return day === task.do_date;
   const end = periodEnd(task.do_unit, task.do_date);
@@ -177,13 +183,15 @@ export function promoteBlockOps(task: Pick<TuTask, 'id' | 'seq' | 'sort_key' | '
 /**
  * Blocks a change of 하는 날 leaves on days the task may no longer use (a one-day task moved to another day keeps only its
  * representative time; 4절 '나눠 둔 시간 1개는 뺐어요'). Add these ops to the move's command so one undo brings all back.
+ * A 하는 중 (active or paused) keeps every block: its blocks may sit on any day, and a v2 move keeps the marker. 일반 할 일로
+ * keeps them too (TIME-BLOCKS-PLAN 4절: left on other days, shown faint, removable from the block sheet).
  */
-export function blocksLeftByMove(task: Pick<TuTask, 'id' | 'deleted_at' | 'status'>, blocks: readonly TuTimeBlock[], to: TuWhen,
-  o: Builder & { paused?: boolean } = {}): TuTimeBlockOp[] {
-  if (!allowed(o)) return [];
+export function blocksLeftByMove(task: Pick<TuTask, 'id' | 'deleted_at' | 'status'> & { ext?: TuJsonObject | null }, blocks: readonly TuTimeBlock[],
+  to: TuWhen, o: Builder = {}): TuTimeBlockOp[] {
+  if (!allowed(o) || readOngoing(task.ext)) return [];
   const moved = { ...task, do_unit: to.do_unit, do_date: to.do_date };
   const at = o.now ?? Date.now();
-  return blocks.filter(b => !b.deleted_at && b.target_type === 'task' && b.target_id === task.id && !blockDayAllowed(moved, b.day, o))
+  return blocks.filter(b => !b.deleted_at && b.target_type === 'task' && b.target_id === task.id && !blockDayAllowed(moved, b.day))
     .map(b => ({ kind: 'block.delete' as const, id: b.id, opId: newOpId(), at }));
 }
 

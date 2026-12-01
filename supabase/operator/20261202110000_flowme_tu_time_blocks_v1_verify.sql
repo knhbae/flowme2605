@@ -5,7 +5,7 @@ do $guard$
 declare r record; got text;
 begin
   for r in select * from (values
-      ('tu_operation_internal_v1(jsonb,jsonb)','29c1a5808f0f07394ba912bba07edf67'),
+      ('tu_operation_internal_v1(jsonb,jsonb)','df04b02ca482f8f34a9e7a9aa4360e64'),
       ('tu_account_clear_v1()','2d59b4fad4cf3330c85e4b3e1646c485'),
       ('tu_page_internal_v1(bigint,bigint,integer,boolean)','5822ead5975edf3ebd6db5a58ff106ad'),
       ('tu_backup_document_v1()','9c9a0dd1fae9db38acb3f063e2a695dc'),

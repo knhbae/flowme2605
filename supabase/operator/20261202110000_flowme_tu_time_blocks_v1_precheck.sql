@@ -5,7 +5,7 @@ select v.signature,
        case when got is null and v.base_md5='' then 'ABSENT' when got=v.base_md5 then 'BASE' when got=v.applied_md5 then 'APPLIED' else 'CHANGED' end
          || '|' || coalesce(got,'-') as state
   from (values
-    ('tu_operation_internal_v1(jsonb,jsonb)','6c0f17dbccd1f58c918b6716a966fe5f','29c1a5808f0f07394ba912bba07edf67'),
+    ('tu_operation_internal_v1(jsonb,jsonb)','e305e90d1851a9bd572d67a0d070a363','df04b02ca482f8f34a9e7a9aa4360e64'),
     ('tu_account_clear_v1()','16ab22700b43120524a1592f561fef1a','2d59b4fad4cf3330c85e4b3e1646c485'),
     ('tu_page_internal_v1(bigint,bigint,integer,boolean)','8ad8f4846a787c7a38661154cba44cad','5822ead5975edf3ebd6db5a58ff106ad'),
     ('tu_backup_document_v1()','56b20db4653e67ac99c58117453e9e55','9c9a0dd1fae9db38acb3f063e2a695dc'),
