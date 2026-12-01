@@ -1,7 +1,7 @@
 // '하는 중' 1단계: the read side of tu_tasks_v1.ext.ongoing, small enough for the initial TU path (G-02). It holds no
 // command code; the command (decide, builders, send gate) is model/ongoing.ts, loaded only from the preview UI's lazy
 // chunk, the store's dynamic import (switch on) and the server.
-import { isTuDate } from '../compute/dates';
+import { addDays, isTuDate, periodEnd } from '../compute/dates';
 import { goalPercent } from './goal';
 import { readRecordValuesFromExt } from './record-extra';
 import { readGoal } from './task-extra';
@@ -39,7 +39,11 @@ export function readOngoing(ext: TuJsonObject | null | undefined): TuOngoing | n
 export function ongoingOf(task: Pick<TuTask, 'ext' | 'parent_id' | 'deleted_at'>): TuOngoing | null {
   return task.deleted_at === null && task.parent_id === null ? readOngoing(task.ext) : null;
 }
-/** An open 하는 중 task: no 밀린 일, no 마감 fold row, no day line; it lives in the 하는 중 group. */
+/**
+ * An open 하는 중 task: no 밀린 일, no 마감 fold row, no day line; it lives in the 하는 중 group. 모델 v2 (12/1): this holds
+ * whatever its date is (a date, a time, a past date): the marker decides, never the date. Its time still puts it on the
+ * timetables (they read every task).
+ */
 export function isOpenOngoing(task: Pick<TuTask, 'ext' | 'parent_id' | 'deleted_at' | 'status'>): boolean {
   return task.status === 'open' && ongoingOf(task) !== null;
 }
@@ -49,7 +53,8 @@ export function withoutOngoing(ext: TuJsonObject): TuJsonObject {
   return rest;
 }
 /**
- * The today list's tasks (preview): an open 하는 중 lives in the folded row, not on a day; one finished today shows in
+ * The today list's tasks (preview): an open 하는 중 lives in the folded row, not on a day (v2: even with a date, so it is
+ * never listed twice; the row says when, ongoingWhenLabel); one finished today shows in
  * today's 끝낸 일 (on today, display only) so 끝냄 취소 stays reachable after the notice is gone. Others stay as they are.
  */
 export function todayListTasks(tasks: readonly TuTask[], today: string): readonly TuTask[] {
@@ -72,13 +77,36 @@ export function keepOngoingOpen(task: TuTask, op: TuRecordOp, d: TuDecision): Tu
   const pct = goal && d.record.amount != null ? goalPercent(d.record.amount, goal) : null;
   return { ...d, row: { ...d.row, status: 'open', done_on: null, percent: pct ?? task.percent }, record: { ...d.record, percent: pct ?? d.record.percent } };
 }
-/** The … menu's 하는 중으로 note (mockup ①), or null when the row does not apply (a subtask, not open, already 하는 중). */
-export function ongoingMenuNote(task: Pick<TuTask, 'parent_id' | 'status' | 'do_date' | 'do_time' | 'ext' | 'deleted_at'>, today: string): string | null {
+/**
+ * The … menu's 하는 중으로 note (mockup ①), or null when the row does not apply (a subtask, not open, already 하는 중).
+ * 모델 v2: the date and time stay as they are; only 밀리지 않아요 changes.
+ */
+export function ongoingMenuNote(task: Pick<TuTask, 'parent_id' | 'status' | 'do_date' | 'do_time' | 'ext' | 'deleted_at'>, _today: string): string | null {
   if (task.deleted_at !== null || task.parent_id !== null || task.status !== 'open' || readOngoing(task.ext)) return null;
-  const slash = (d: string) => Number(d.slice(5, 7)) + '/' + Number(d.slice(8));
-  const when = task.do_date ? (task.do_date === today ? '오늘(' + slash(today) + ')' : slash(task.do_date)) + '은 시작일로만 남고 밀리지 않아요'
-    : '날짜 없이 이어 가고, 밀리지 않아요';
-  return task.do_time ? when + ' · 시각 알림은 빠져요' : when;
+  if (!task.do_date) return '날짜 없이 이어 가고, 밀리지 않아요';
+  return (task.do_time ? '날짜·시각은 그대로 두고' : '날짜는 그대로 두고') + ', 지나도 밀리지 않아요';
+}
+const slash = (d: string) => Number(d.slice(5, 7)) + '/' + Number(d.slice(8));
+/**
+ * 모델 v2 (ONGOING-MODEL-v2.md §3 표): what the 하는 중 row says about its date. null with no date. A date already behind
+ * today is never 밀림: it reads '지난 계획 12/1' (past: shown grey). A day: 오늘 20:00 · 내일 · 12/5 09:30. A week or month
+ * bucket: 이번 주 안에 · 12/8 주 · 12월 안에 · 1월, and its past period reads 지난 계획 too.
+ */
+export function ongoingWhenLabel(task: Pick<TuTask, 'do_unit' | 'do_date' | 'do_time'>, today: string): { text: string; past: boolean } | null {
+  const d = task.do_date;
+  if (task.do_unit === 'none' || !d || !isTuDate(d)) return null;
+  const time = task.do_time ? ' ' + task.do_time.slice(0, 5) : '';
+  if (task.do_unit === 'day') {
+    if (d < today) return { text: '지난 계획 ' + slash(d), past: true };
+    return { text: (d === today ? '오늘' : d === addDays(today, 1) ? '내일' : slash(d)) + time, past: false };
+  }
+  const end = periodEnd(task.do_unit, d)!;
+  const name = task.do_unit === 'week' ? slash(d) + ' 주' : task.do_unit === 'month' ? Number(d.slice(5, 7)) + '월' : d.slice(0, 4) + '년';
+  if (end < today) return { text: '지난 계획 ' + name, past: true };
+  const current = d <= today;
+  const text = task.do_unit === 'week' ? (current ? '이번 주 안에' : name) : task.do_unit === 'month' ? (current ? name + ' 안에' : name)
+    : (current ? '올해 안에' : name);
+  return { text, past: false };
 }
 /**
  * The days this task holds a record: a number, an ending or a percent saved on the day, or a one-line note (progress notes

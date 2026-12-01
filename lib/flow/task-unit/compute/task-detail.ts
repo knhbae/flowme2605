@@ -3,6 +3,7 @@
 import { newOpId } from '../model/ids';
 import type { TuSetOp } from '../model/ops';
 import { readGoal } from '../model/task-extra';
+import { isOpenOngoing } from '../model/ongoing-read';
 import type { TuDayRecord, TuTask } from '../model/types';
 
 type StatusRow = Pick<TuTask, 'status' | 'percent' | 'due_date'>;
@@ -52,8 +53,13 @@ export function pastDated(row: { do_unit: string; do_date: string | null }, toda
   return row.do_unit === 'day' && !!row.do_date && row.do_date < today;
 }
 
-/** Past-dated open tasks lock 언제 in 자세히 (changed in 밀린 일); done tasks stay date-editable (e.g. from folder history). */
-export function whenLockedInDetail(row: { do_unit: string; do_date: string | null; status?: string }, today: string): boolean {
+/**
+ * Past-dated open tasks lock 언제 in 자세히 (changed in 밀린 일); done tasks stay date-editable (e.g. from folder history).
+ * 하는 중 모델 v2 (Codex 12/1 P2): an open 하는 중 is never in 밀린 일, so its past date (지난 계획) is changed right here.
+ */
+export function whenLockedInDetail(row: { do_unit: string; do_date: string | null; status?: string } & Partial<Pick<TuTask, 'ext' | 'parent_id' | 'deleted_at'>>,
+  today: string): boolean {
+  if (row.ext && row.status === 'open' && isOpenOngoing({ ext: row.ext, parent_id: row.parent_id ?? null, deleted_at: row.deleted_at ?? null, status: 'open' })) return false;
   return row.status !== 'done' && pastDated(row, today);
 }
 

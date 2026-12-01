@@ -13,7 +13,7 @@ import { loadV4Parts, openOverdue, openSaveStatus, snack, usePreview, v4Part, ty
 import { doneText, movedText, movingText } from '../../../../lib/flow/task-unit/compute/today-d4';
 import { addDays, startOfWeek } from '../../../../lib/flow/task-unit/compute/dates';
 import { groupTitle } from '../../../../lib/flow/task-unit/compute/workspace';
-import { ONGOING_WRITE, ongoingMenuNote } from '../../../../lib/flow/task-unit/model/ongoing-read';
+import { isOpenOngoing, ONGOING_WRITE, ongoingMenuNote } from '../../../../lib/flow/task-unit/model/ongoing-read';
 import { slashDay } from '../../../../lib/flow/task-unit/compute/today-d4';
 import { MoveSheet } from '../today/MoveSheet';
 import { insertLineBelow } from '../line/TuLineList';
@@ -191,7 +191,7 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
   }
   function chooseV4(action:MenuAction|'done'|'below'|'detail'|'continue'|'ongoing'){
     if(action==='below'){addBelow();return;}
-    // '하는 중' 1단계: the date stays only as the start; the task leaves the day and 밀린 일. 되돌리기 puts it back.
+    // '하는 중' 모델 v2 (12/1): the date and time stay; the task moves to the 하는 중 row and is never 밀림. 되돌리기 undoes it.
     if(action==='ongoing'){
       if(!task || store.readOnly)return;
       const t=task,day=localToday(),start=slashDay(t.first_date??t.do_date??day);
@@ -355,7 +355,7 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
         {!lifted && <button type="button" onClick={cancel}>취소</button>}
       </div>}
       <div data-tu-actions-modal="">
-        {task && (preview?<LineMenuV4 anchor={wide?menuAnchor:null} pastNote={menuInPast?()=>{cancel();openOverdue();}:undefined} task={task} imported={!!folders.find(f=>f.id===task.folder_id)?.source} choose={chooseV4} when={quickWhen} close={cancel}
+        {task && (preview?<LineMenuV4 anchor={wide?menuAnchor:null} pastNote={menuInPast && !isOpenOngoing(task)?()=>{cancel();openOverdue();}:undefined} task={task} imported={!!folders.find(f=>f.id===task.folder_id)?.source} choose={chooseV4} when={quickWhen} close={cancel}
           today={localToday()} nextWeek={addDays(startOfWeek(localToday()),7)} dayLabel={groupTitle(task.do_unit,task.do_date)}
           continueNote={noteOf(task.id)}
           ongoing={ONGOING_WRITE?ongoingMenuNote(task,localToday()):null}

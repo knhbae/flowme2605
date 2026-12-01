@@ -24,6 +24,7 @@ import type { V21Context, V21Handle } from './LineV21';
 import v4 from '../today/TuTodayV4.module.css';
 import { revealLine } from '../today/reveal';
 import { rowStatus } from '../../../../lib/flow/task-unit/compute/task-detail';
+import { isOpenOngoing } from '../../../../lib/flow/task-unit/model/ongoing-read';
 import { formatLineTimeLabel } from '../../../../lib/flow/task-unit/compute/line-time';
 
 /** 기록 종류 v3: a task with a goal, or an older one with a percent (not a plain 100% done), records a number. */
@@ -322,7 +323,9 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
         {preview ? <>
           <span ref={chosenHost} className={styles.chosen} />
           {/* Preview (11/26): no right-side %/record badge; progress/record entry lives on the left ring and meta line. */}
-          {pastLine && row?.status==='open' ? <span className={v4.late} data-v4-late="">밀림</span>
+          {/* 하는 중 모델 v2 (12/1): a 하는 중 on a past day is never 밀림; it reads 지난 계획 in grey. */}
+          {pastLine && row?.status==='open' ? (isOpenOngoing(row) ? <span className={v4.pastPlan} data-v4-past-plan="">지난 계획</span>
+              : <span className={v4.late} data-v4-late="">밀림</span>)
             : status?.kind==='due' && <span className={v4.dueTxt}>{status.label}</span>}
           {fresh && row && !goalSet && !recordLine && <Suspense fallback={null}><RecordSlot part="suggest" store={store} id={id} onDone={hideSuggest} /></Suspense>}
         </> : <>

@@ -2,6 +2,7 @@
 // '하는 중' 1단계 (style-mockup/ongoing-tasks-v2.html ②③⑤, reduced scope of 11/27): the list inside the folded row, the
 // one-line trace on today for a day with a record, and the sheet with 잠시 멈춤 · 다시 시작 · 끝내기 · 일반 할 일로.
 // The half-filled circle opens the record sheet; it never ends the task. No nudges in step 1.
+// 모델 v2 (12/1): a 하는 중 may carry a date and time; its row says when (오늘 20:00), a past one in grey (지난 계획 12/1).
 import { useState, useSyncExternalStore, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { addDays, daysBetween, weekday } from '../../../../lib/flow/task-unit/compute/dates';
@@ -10,7 +11,7 @@ import { checkCommand, transferTasks } from '../../../../lib/flow/task-unit/acti
 import { slashDay } from '../../../../lib/flow/task-unit/compute/today-d4';
 import { newOpId } from '../../../../lib/flow/task-unit/model/ids';
 import {
-  lastRecordDay, ONGOING_WRITE, ongoingOf, pauseOngoingOp, recordDays, returnOngoingOp, type TuOngoing,
+  lastRecordDay, ONGOING_WRITE, ongoingOf, ongoingWhenLabel, pauseOngoingOp, recordDays, returnOngoingOp, type TuOngoing,
 } from '../../../../lib/flow/task-unit/model/ongoing';
 import { noteAt, readRecordNoteFromExt } from '../../../../lib/flow/task-unit/model/record-extra';
 import { compareOrder } from '../../../../lib/flow/task-unit/model/sort-key';
@@ -56,6 +57,12 @@ function metaText(r: Row, today: string): string {
   return ['시작 ' + slashDay(r.state.started_on > today ? today : r.state.started_on), r.last ? '마지막 기록 ' + lastRecordText(r.last, today) : '기록 없음', r.progress,
     r.task.due_date ? '마감 ' + slashDay(r.task.due_date) : ''].filter(Boolean).join(' · ');
 }
+/** 모델 v2: the row's date first (오늘 20:00 · 이번 주 안에), a past one grey (지난 계획 12/1); nothing without a date. */
+function WhenPart({ task, today }: { task: TuTask; today: string }) {
+  const when = ongoingWhenLabel(task, today);
+  if (!when) return null;
+  return <><span className={when.past ? og.past : og.when} data-v4-ongoing-when={when.past ? 'past' : ''}>{when.text}</span>{' · '}</>;
+}
 function Portal({ children }: { children: ReactNode }) {
   if (typeof document === 'undefined') return null;
   return createPortal(<div className={v4.root}>{children}</div>, document.body);
@@ -78,14 +85,15 @@ export function OngoingSection({ store, tasks, folders, today, writable = ONGOIN
   const [showPaused, setShowPaused] = useState(false);
   const rows = rowsOf(store, tasks, folders, today);
   const active = rows.filter(r => r.state.mode === 'active'), paused = rows.filter(r => r.state.mode === 'paused');
-  // 옮기기 v2: a 하는 중 row drags like a line (phone long press, PC ⋮⋮ grip); on a day it becomes a normal task (task.move).
+  // 옮기기 v2: a 하는 중 row drags like a line (phone long press, PC ⋮⋮ grip); on a day it gets that date and stays 하는 중
+  // (모델 v2, task.move keeps the marker).
   const item = (r: Row) => <div key={r.task.id} className={og.row} data-v4-ongoing={r.task.id} data-v4-ongoing-mode={r.state.mode} data-tu-drag={store.readOnly ? undefined : r.task.id}>
     {!store.readOnly && <span data-tu-grip="" aria-hidden="true">⋮⋮</span>}
     <button type="button" className={og.ring} aria-label={'기록 남기기 · ' + r.task.title} disabled={store.readOnly}
       onClick={() => setRecord(r.task.id)}>{ring}</button>
     <button type="button" className={og.main} onClick={() => setSheet(r.task.id)}>
       <span className={og.title}>{r.task.title}{r.folder && <span className={og.folder}>{r.folder}</span>}</span>
-      <span className={og.meta} data-v4-ongoing-meta="">{metaText(r, today)}</span></button>
+      <span className={og.meta} data-v4-ongoing-meta=""><WhenPart task={r.task} today={today} />{metaText(r, today)}</span></button>
     {r.state.mode === 'paused'
       ? (writable && !store.readOnly ? <button type="button" className={og.act} onClick={() => void send(store, pauseOngoingOp(r.task, { opId: newOpId(), at: Date.now(), today }, true),
         '다시 하는 중으로 열었어요', '“' + r.task.title + '”').catch(() => snack({ text: '저장하지 못했어요. 다시 시도해 주세요.' }))}>다시 시작</button> : null)
@@ -105,7 +113,7 @@ export function OngoingSection({ store, tasks, folders, today, writable = ONGOIN
   </div>;
 }
 
-/** ⑤ 잠시 멈춤 · 다시 시작 · 끝내기 · 일반 할 일로 되돌리기 (날짜 고르기). */
+/** ⑤ 잠시 멈춤 · 다시 시작 · 끝내기 · 일반 할 일로 (v2: with a date, only the marker goes; without one, a date is picked). */
 function OngoingSheet({ store, row, today, writable, close, record }: {
   store: TuStore; row: Row; today: string; writable: boolean; close: () => void; record: () => void;
 }) {
@@ -121,11 +129,15 @@ function OngoingSheet({ store, row, today, writable, close, record }: {
     if (!move || move.kind !== 'task.move') throw new RangeError('옮길 자리를 찾지 못했어요.');
     await send(store, returnOngoingOp(t, move.to, move.sort_key, h()), slashDay(day) + ' 할 일로 옮겼어요', '“' + t.title + '”');
   });
+  // 모델 v2: a dated 하는 중 keeps its date, time and order; the current place goes as to (the server drops only the marker).
+  const dated = t.do_unit !== 'none' && !!t.do_date;
+  const keep = () => run(() => send(store, returnOngoingOp(t, { do_unit: t.do_unit, do_date: t.do_date, do_time: t.do_time }, t.sort_key, h()),
+    '일반 할 일로 바꿨어요', '“' + t.title + '” · 날짜는 그대로예요'));
   const choices = [today, addDays(today, 1), addDays(today, 7)];
   return <Portal><div className={styles.overlay} onClick={close}><section className={styles.sheet + ' ' + og.sheet} role="dialog" aria-modal="true"
     aria-label={'하는 중 · ' + t.title} onClick={e => e.stopPropagation()}>
     <div className={og.sheetHead}><h2>{t.title}</h2><span className={og.badge}>{row.state.mode === 'paused' ? '잠시 멈춤' : '하는 중'}</span></div>
-    <p className={og.meta}>{(row.folder ? '폴더: ' + row.folder + ' · ' : '') + metaText(row, today)}</p>
+    <p className={og.meta}><WhenPart task={t} today={today} />{(row.folder ? '폴더: ' + row.folder + ' · ' : '') + metaText(row, today)}</p>
     <button type="button" className={og.opt} disabled={store.readOnly} onClick={record}><b>기록하기</b><span>오늘 한 만큼과 한 줄을 남겨요</span></button>
     {writable && (row.state.mode === 'paused'
       ? <button type="button" className={og.opt} disabled={store.readOnly} data-v4-ongoing-resume=""
@@ -136,9 +148,11 @@ function OngoingSheet({ store, row, today, writable, close, record }: {
           <b>잠시 멈춤</b><span>오늘 화면에서 빼 두고, 지금까지 기록은 그대로 보관해요</span></button>)}
     <button type="button" className={og.opt} disabled={store.readOnly} data-v4-ongoing-finish="" onClick={finish}>
       <b>끝내기</b><span>{row.folder ? row.folder + ' 폴더 ‘지금까지 한 것’에 날짜별 기록과 함께 쌓여요' : '날짜별 기록과 함께 끝낸 일로 남아요'}</span></button>
-    {writable && <button type="button" className={og.opt} disabled={store.readOnly} aria-expanded={pick} data-v4-ongoing-return=""
+    {writable && dated && <button type="button" className={og.opt} disabled={store.readOnly} data-v4-ongoing-return="keep"
+      onClick={keep}><b>일반 할 일로</b><span>날짜·시각은 그대로 두고 하는 중 표시만 빼요</span></button>}
+    {writable && !dated && <button type="button" className={og.opt} disabled={store.readOnly} aria-expanded={pick} data-v4-ongoing-return=""
       onClick={() => setPick(v => !v)}><b>일반 할 일로 되돌리기</b><span>정해진 날짜에 끝낼 일이라면 날짜를 다시 골라 옮겨요</span></button>}
-    {writable && pick && <div className={og.pick} role="group" aria-label="어느 날짜의 일반 할 일로 옮길까요?">
+    {writable && !dated && pick && <div className={og.pick} role="group" aria-label="어느 날짜의 일반 할 일로 옮길까요?">
       <p>어느 날짜의 일반 할 일로 옮길까요?</p>
       <div className={og.chips}>{choices.map((d, i) => <button type="button" key={d} aria-pressed={day === d} onClick={() => setDay(d)}>
         {(i === 0 ? '오늘 ' : i === 1 ? '내일 ' : '') + '(' + dayChip(d) + ')'}</button>)}

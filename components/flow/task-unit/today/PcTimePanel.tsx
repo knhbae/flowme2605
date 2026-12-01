@@ -973,8 +973,11 @@ export function PcTimePanel({
       if (e.button !== 0 || !(e.target instanceof Element)) return;
       const scroller = e.target.closest('[data-tu-scroll="days"]');
       if (!scroller) return;
-      const line = e.target.closest<HTMLElement>('[data-tu-line]');
-      if (!line || !line.dataset.tuLine) {
+      // [data-tu-drag]: a 하는 중 row (OngoingSection) drags onto the grid like a line (모델 v2, Codex 12/1 P2): it gets that
+      // day and time and stays 하는 중.
+      const line = e.target.closest<HTMLElement>('[data-tu-line],[data-tu-drag]');
+      const lineId = line?.dataset.tuLine ?? line?.dataset.tuDrag;
+      if (!line || !lineId) {
         // A repeat row (data-tu-repeat + data-tu-occ-day): dragging it onto the grid sets this occurrence's time only.
         const repRow = e.target.closest<HTMLElement>('[data-tu-repeat][data-tu-occ-day]');
         if (!repRow || repRow.dataset.tuOccStatus !== 'open') return;
@@ -999,7 +1002,7 @@ export function PcTimePanel({
       const fromHandle = !!e.target.closest('[data-tu-handle], [data-tu-grip]');
       if (!fromHandle && e.target.closest('button, input, a')) return;
       if (e.target instanceof HTMLTextAreaElement && e.target === document.activeElement) return;
-      const task = store.getTask(line.dataset.tuLine);
+      const task = store.getTask(lineId);
       if (!task || task.deleted_at || task.parent_id || task.status === 'done' || isImportedFlowTask(task)) return;
       startPointerDrag({
         subject: { kind: 'task', task },
