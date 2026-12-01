@@ -77,7 +77,7 @@ export function revealDoneRow(key: string, onToday: boolean, doc: Pick<Document,
   frame(step);
 }
 
-const NO_FOLDER_COLOR = 'var(--v4-more)';
+const NO_FOLDER_COLOR = 'var(--fc-slate, #5f6470)';
 const nowMinutesOf = () => { const d = new Date(); return d.getHours() * 60 + d.getMinutes(); };
 const subjectOf = (e: TtTimed | TtUnplaced): TtSubject => e.kind === 'task'
   ? { kind: 'task', task: e.task, baseSeq: e.task.seq }

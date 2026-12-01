@@ -3,7 +3,7 @@
 .quick { display: grid; grid-template-columns: repeat(auto-fill, minmax(4.5em, 1fr)); gap: 6px; }
 .time button { min-height: 40px; min-width: 44px; padding: 0 10px; border: 0; border-radius: 10px; background: var(--v4-field, #f1f4f3);
   color: inherit; font: inherit; font-weight: 600; cursor: pointer; }
-.time button[aria-pressed="true"] { background: var(--v4-acc, #0f766e); color: var(--v4-onacc, #fff); }
+.time button[aria-pressed="true"] { background: var(--v4-accbg, #efeff2); color: var(--v4-ink, #141417); box-shadow: inset 0 0 0 1.5px var(--v4-sel-line, #17171c); font-weight: 600; }
 .time button:disabled { opacity: .45; cursor: default; }
 .row { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; }
 .row label { display: inline-flex; align-items: center; gap: 6px; }

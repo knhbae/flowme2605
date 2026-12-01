@@ -1,6 +1,8 @@
+// Parts rules v1.3 (1-4 폴더 색): CSS values, so dark mode can swap them (--fc-* in TuTodayV4.module.css .root). The stored key
+// `indigo` stays; it now shows as a sky-side blue named 파랑 so it never reads as the cobalt of progress.
 export const folderColors:Record<string,[string,string]> = {
-  indigo:['남색','#3846c4'],teal:['청록','#0a7268'],green:['초록','#2f7a2a'],amber:['노랑','#8a5d00'],
-  orange:['주황','#a84a0e'],pink:['분홍','#b5305d'],purple:['보라','#7343bd'],slate:['회색','#556170'],
+  indigo:['파랑','var(--fc-indigo, #0f78b5)'],teal:['청록','var(--fc-teal, #13807a)'],green:['초록','var(--fc-green, #3d8a2f)'],amber:['노랑','var(--fc-amber, #946700)'],
+  orange:['주황','var(--fc-orange, #c0560f)'],pink:['분홍','var(--fc-pink, #c23a6e)'],purple:['보라','var(--fc-purple, #7a46c9)'],slate:['회색','var(--fc-slate, #5f6470)'],
 };
 const shapes:Record<string,[string,React.ReactNode]> = {
   folder:['폴더',<><path d="M3.5 7.5a2 2 0 0 1 2-2h4l2 2.5h7a2 2 0 0 1 2 2v7.5a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z"/></>],
@@ -27,6 +29,6 @@ const shapes:Record<string,[string,React.ReactNode]> = {
 };
 export const folderIcons = Object.entries(shapes).filter(([key])=>key!=='flow').map(([key,[name]])=>({key,name}));
 export function FolderIcon({icon,color,size=24}:{icon?:string|null;color?:string|null;size?:number}) {
-  return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={folderColors[color??'']?.[1]??'currentColor'}
+  return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none" style={{stroke:folderColors[color??'']?.[1]??'currentColor'}}
     strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round">{(shapes[icon??'']??shapes.folder)[1]}</svg>;
 }

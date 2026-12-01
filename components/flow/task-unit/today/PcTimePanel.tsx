@@ -29,6 +29,7 @@ import { projectRepeats } from '../../../../lib/flow/task-unit/repeat/projection
 import { openRepeatDetail, snack } from './preview-context';
 import { occurrenceFinishOps, taskFinishOps } from './record/record-model';
 import { revealLine } from './reveal';
+import { folderColors } from '../folders/FolderIcon';
 import s from './PcTimePanel.module.css';
 
 const WEEKDAY_KO = '월화수목금토일';
@@ -514,6 +515,9 @@ export function PcTimePanel({
   const folders = useSyncExternalStore(store.subscribe, store.getFolders, store.getFolders);
   const folderTitles = useMemo(() => new Map(folders.filter(f => !f.deleted_at).map(f => [f.id, f.title.trim()])), [folders]);
   const folderNameOf = (folderId: string | null | undefined) => (folderId ? folderTitles.get(folderId) || null : null);
+  // Parts rules v1.3: a block's 3px left bar is its folder colour (회색 for none), the same as the phone timetable.
+  const folderTints = useMemo(() => new Map(folders.filter(f => !f.deleted_at).map(f => [f.id, (folderColors[f.color ?? 'indigo'] ?? folderColors.indigo)[1]])), [folders]);
+  const folderTintOf = (folderId: string | null | undefined) => (folderId ? folderTints.get(folderId) : undefined) ?? 'var(--fc-slate, #5f6470)';
 
   const closeMenus = useCallback(() => {
     setPopover(null);
@@ -1182,7 +1186,8 @@ export function PcTimePanel({
                         height: item.height,
                         left: `calc(${leftPct}% + 2px)`,
                         width: `calc(${widthPct}% - 4px)`,
-                      };
+                        '--fc': folderTintOf(item.kind === 'task' ? item.task.folder_id : item.repeat.folder_id),
+                      } as CSSProperties;
                       // 시간표 블록 정리 (11/30): the folder name. Wide 일 view: a short block reads 'folder · title' on one
                       // line (folder muted); a block with room for two lines puts the folder on a small second line. In the
                       // narrow 3일 · 주 views the folder shows only as that second line, else it is left out.

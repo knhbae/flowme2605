@@ -5,7 +5,7 @@
 .chips .chip { flex: none; display: inline-flex; align-items: center; gap: 6px; min-height: 36px; padding: 0 12px; border-radius: 999px;
   border: 1px solid var(--v4-line, #eceeed); background: var(--v4-sheet, #fff); color: var(--v4-ink, #131716); font: inherit;
   font-size: 14px; white-space: nowrap; cursor: pointer; }
-.chips .chip[aria-pressed="true"] { border-color: var(--v4-acc, #0f766e); background: var(--v4-accbg, #e1f2ee); color: var(--v4-accd, #0a5a53); font-weight: 700; }
+.chips .chip[aria-pressed="true"] { border-color: var(--v4-sel-line, #17171c); background: var(--v4-accbg, #efeff2); color: var(--v4-ink, #141417); box-shadow: inset 0 0 0 0.5px var(--v4-sel-line, #17171c); font-weight: 600; }
 .chips .chip[aria-pressed="true"]::after { content: "✓"; font-weight: 800; }
 .chips .findChip { color: var(--v4-ink2, #58625f); border-style: dashed; }
 .chips .chip:focus-visible, .find .row:focus-visible { outline: 2px solid var(--v4-acc, #0f766e); outline-offset: 1px; }

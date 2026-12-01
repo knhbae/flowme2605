@@ -7,8 +7,8 @@
 .bar { bottom: 0; justify-content: space-around; padding: 4px 6px max(4px, env(safe-area-inset-bottom)); border-top: 1px solid var(--v4-line, #eceeed); }
 .bar button { display: flex; flex-direction: column; align-items: center; gap: 2px; min-width: 64px; font-size: 12.5px; }
 .bar button span { font-size: 17px; line-height: 1; }
-.bar button:disabled { color: var(--v4-ink3, #97a19e); opacity: .55; }
-.bar .del:not(:disabled) { color: #b42318; }
+.bar button:disabled { color: var(--v4-ink-off, #a9a9b2); opacity: .55; }
+.bar .del:not(:disabled) { color: var(--v4-red, #c0261a); }
 .count, .clear, .hint { display: none !important; }
 .error { position: fixed; z-index: 19; inset-inline: 12px; bottom: 76px; margin: 0; padding: 10px 12px; border-radius: 10px;
   background: var(--v4-ink, #131716); color: var(--v4-bg, #fff); font-size: 14px; }

@@ -19,7 +19,7 @@
   background: none; color: var(--flowme-text-secondary); cursor: pointer;
 }
 .mark span { display: grid; place-items: center; border-radius: 100%; border: 1.5px solid currentColor; width: 18px; height: 18px; font-size: 12px; }
-.mark[aria-pressed="true"] span { background: var(--flowme-action, #254e48); border-color: transparent; color: white; }
+.mark[aria-pressed="true"] span { background: var(--v4-flow, var(--flowme-action, #254e48)); border-color: transparent; color: white; }
 .mark:disabled, .menu:disabled { cursor: default; opacity: .5; }
 .menu { font-size: 20px; }
 .tag { align-self: center; font-size: 12px; color: var(--flowme-text-secondary); }

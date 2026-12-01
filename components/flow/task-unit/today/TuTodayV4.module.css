@@ -1,27 +1,38 @@
-/* today-v4 preview (test account only), v10 visual system: few hairlines, rows grouped by space and faint fills,
-   teal #0f766e, type scale 24 / 16 / 13. Follows the phone's dark mode. */
+/* today-v4 visual system. Parts rules v1.3 (12/1, PARTS-RULES-v1.md 1-4): ink and one colour. Near-black for what you press
+   (--v4-acc: primary buttons, +, selected outline), cobalt for what has moved on (--v4-flow: done tick, progress ring, 하는 중,
+   repeat, timer). Type 22/18/16/13/12, weights 400/600/700, radius 8/12/20/999, spacing in 4s. Follows the phone's dark mode. */
 .root {
   display: contents;
-  --v4-bg: #fff; --v4-ink: #131716; --v4-ink2: #58625f; --v4-ink3: #97a19e; --v4-ink-dim: #6b7671;
-  --v4-acc: #0f766e; --v4-accd: #0a5a53; --v4-accbg: #e1f2ee; --v4-tint: #f0f7f5; --v4-onacc: #fff;
-  --v4-line: #eceeed; --v4-field: #f1f4f3; --v4-pill: #f6f8f7; --v4-cbb: #c2c9c6; --v4-more: #b4bcb9; --v4-press: #f3f6f5;
-  --v4-late: #7a5413; --v4-latebg: #f6eedf; --v4-red: #b42318; --v4-redbg: #fdecea; --v4-sat: #245e9a; --v4-sun: #a2383d;
-  --v4-shadow: rgb(15 118 110 / 28%); --v4-sheet: #fff; --v4-sheetfield: #f1f4f3; --v4-scrim: rgb(16 20 19 / 32%);
+  --v4-bg: #ffffff; --v4-ink: #141417; --v4-ink2: #5b5c66; --v4-ink3: #6f707a; --v4-ink-dim: #6f707a; --v4-ink-off: #a9a9b2;
+  --v4-acc: #17171c; --v4-accd: #24242c; --v4-accbg: #efeff2; --v4-tint: #f3f3f5; --v4-onacc: #ffffff; --v4-sel-line: #17171c;
+  --v4-flow: #2a55dc; --v4-flow-ink: #2146c2; --v4-flow-bg: #e8edfd;
+  --v4-line: #dfdfe3; --v4-field: #f3f3f5; --v4-pill: #f3f3f5; --v4-cbb: #8a8a95; --v4-more: #a9a9b2; --v4-press: #f0f0f2;
+  --v4-late: #77591a; --v4-latebg: #f4ecd9; --v4-red: #c0261a; --v4-redbg: #fce8e5; --v4-sat: #245e9a; --v4-sun: #a2383d;
+  --v4-shadow: rgb(20 20 23 / 12%); --v4-sheet: #ffffff; --v4-sheetfield: #ececef; --v4-scrim: rgb(20 20 23 / 32%);
+  --v4-toast: #141417; --v4-on-toast: #ffffff; --v4-toast-acc: #a6bbff; --v4-focus: #24242c;
   /* One container spec: the 이번 주 row, folder blocks and sheet groups. */
-  --v4-box-r: 14px; --v4-box-m: 16px;
+  --v4-box-r: 12px; --v4-box-m: 16px;
+  --v4-r-sm: 8px; --v4-r-md: 12px; --v4-r-lg: 20px; --v4-r-pill: 999px;
+  --fc-indigo: #0f78b5; --fc-teal: #13807a; --fc-green: #3d8a2f; --fc-amber: #946700; --fc-orange: #c0560f; --fc-pink: #c23a6e; --fc-purple: #7a46c9; --fc-slate: #5f6470;
   --flowme-bg: var(--v4-bg); --flowme-surface: var(--v4-bg); --flowme-text: var(--v4-ink); --flowme-text-secondary: var(--v4-ink2);
   --flowme-text-tertiary: var(--v4-ink3); --flowme-border: var(--v4-line); --flowme-action: var(--v4-acc); --flowme-soft: var(--v4-accbg);
-  --flowme-panel: var(--v4-bg); --flowme-subtle: var(--v4-field);
-  --flowme-focus: var(--v4-acc); --flowme-focus-outline: 1.5px solid var(--v4-acc);
+  --flowme-panel: var(--v4-bg); --flowme-subtle: var(--v4-field); --flowme-action-soft: var(--v4-accbg);
+  --flowme-danger: var(--v4-red); --flowme-danger-soft: var(--v4-redbg); --flowme-overlay: var(--v4-scrim);
+  --flowme-radius-compact: 8px; --flowme-radius-control: 8px; --flowme-radius-surface: 12px; --flowme-radius-card: 12px; --flowme-radius-sheet: 20px;
+  --flowme-shadow-raised: 0 8px 24px var(--v4-shadow);
+  --flowme-focus: var(--v4-focus); --flowme-focus-outline: 2px solid var(--v4-focus);
   color-scheme: light;
 }
 @media (prefers-color-scheme: dark) {
   .root {
-    --v4-bg: #111413; --v4-ink: #e7ecea; --v4-ink2: #a2adaa; --v4-ink3: #8f9a97; --v4-ink-dim: #8f9a97; /* review 11/23: at least #8B949E */
-    --v4-acc: #3fb6a8; --v4-accd: #8fdcd1; --v4-accbg: #173733; --v4-tint: #15201e; --v4-onacc: #06201d;
-    --v4-line: #232a28; --v4-field: #1b2220; --v4-pill: #161c1a; --v4-cbb: #4f5956; --v4-more: #7d8885; --v4-press: #1a211f;
-    --v4-late: #e7b866; --v4-latebg: #33291a; --v4-red: #ff8a7a; --v4-redbg: #3a1d1a; --v4-sat: #7fb0e6; --v4-sun: #ef8a8f;
-    --v4-shadow: rgb(0 0 0 / 45%); --v4-sheet: #1a201f; --v4-sheetfield: #262f2d; --v4-scrim: rgb(0 0 0 / 55%);
+    --v4-bg: #0f0f12; --v4-ink: #ededf0; --v4-ink2: #a9a9b3; --v4-ink3: #90909a; --v4-ink-dim: #90909a; --v4-ink-off: #5d5d66;
+    --v4-acc: #ededf0; --v4-accd: #e3e3e8; --v4-accbg: #2a2a31; --v4-tint: #1b1b21; --v4-onacc: #111114; --v4-sel-line: #ededf0;
+    --v4-flow: #7b9bff; --v4-flow-ink: #a6bbff; --v4-flow-bg: #1c2340;
+    --v4-line: #2d2d34; --v4-field: #1b1b21; --v4-pill: #1b1b21; --v4-cbb: #6e6e78; --v4-more: #5d5d66; --v4-press: #222228;
+    --v4-late: #e5b866; --v4-latebg: #322917; --v4-red: #ff8a7a; --v4-redbg: #3a1c19; --v4-sat: #7fb0e6; --v4-sun: #ef8a8f;
+    --v4-shadow: rgb(0 0 0 / 45%); --v4-sheet: #19191e; --v4-sheetfield: #26262d; --v4-scrim: rgb(0 0 0 / 55%);
+    --v4-toast: #ededf0; --v4-on-toast: #0f0f12; --v4-toast-acc: #2146c2; --v4-focus: #e3e3e8;
+    --fc-indigo: #5fb3ec; --fc-teal: #5cc2b6; --fc-green: #86cc75; --fc-amber: #e3b955; --fc-orange: #f39a5c; --fc-pink: #f088b0; --fc-purple: #b997f2; --fc-slate: #a3a7b2;
     color-scheme: dark;
   }
 }
@@ -61,7 +72,7 @@
 .odb { display: inline-flex; align-items: center; gap: 5px; min-height: 28px; padding: 0 11px; border-radius: 14px; background: var(--v4-accbg);
   color: var(--v4-accd); font-size: 13px; font-weight: 600; white-space: nowrap; }
 .odb b { font-weight: 800; }
-.odb[aria-expanded="true"] { background: var(--v4-acc); color: var(--v4-onacc); }
+.odb[aria-expanded="true"] { background: var(--v4-accbg); color: var(--v4-ink); box-shadow: inset 0 0 0 1.5px var(--v4-sel-line); }
 .cmp { border-block-end: 1px solid var(--v4-line); }
 .cmp .r1 { min-height: 44px; }
 .cmp .title { font-size: 18px; min-height: 40px; }
@@ -105,7 +116,7 @@
 .today .wd { font-weight: 600; }
 .lb { font-size: 14px; font-weight: 600; }
 .rg { font-size: 12px; font-weight: 500; color: var(--v4-ink-dim); margin-inline-start: -4px; }
-.tag { font-size: 12px; font-weight: 700; color: var(--v4-onacc); background: var(--v4-acc); border-radius: 6px; padding: 3px 8px; }
+.tag { font-size: 12px; font-weight: 700; color: var(--v4-ink2); background: var(--v4-field); border-radius: 6px; padding: 3px 8px; }
 .tag.soft { color: var(--v4-accd); background: var(--v4-accbg); }
 .meta { margin-inline-start: auto; font-size: 13px; font-weight: 400; color: var(--v4-ink2); }
 .meta:empty { display: none; }
@@ -122,7 +133,7 @@
 .section :global([data-tu-line] button[aria-label="끝냄"]), .section :global([data-tu-line] button[aria-label="끝냄 취소"]) { width: 44px; min-width: 44px; min-height: 46px; }
 .section :global([data-tu-line] button[aria-label="끝냄"] span),
 .section :global([data-tu-line] button[aria-label="끝냄 취소"] span) { width: 22px; height: 22px; border: 2px solid var(--v4-cbb); }
-.section :global([data-tu-line] button[aria-pressed="true"] span) { background: var(--v4-acc); border-color: var(--v4-acc); color: var(--v4-onacc); }
+.section :global([data-tu-line] button[aria-pressed="true"] span) { background: var(--v4-flow); border-color: var(--v4-flow); color: var(--v4-onacc); }
 .section :global([data-tu-line] button[aria-pressed="true"] + textarea),
 .section :global([data-tu-line] [data-v4-done] textarea) { color: var(--v4-ink3); }
 .section :global([data-tu-line] textarea[aria-label="메모"]) { margin-inline-start: 44px; width: calc(100% - 54px); }
@@ -170,7 +181,7 @@
 /* done fold */
 .donef { margin-block-start: 2px; }
 .donef > button { display: flex; align-items: center; gap: 12px; width: 100%; min-height: 44px; padding: 0 16px; font-size: 14px; color: var(--v4-ink2); text-align: start; }
-.donef > button > span:first-child { width: 22px; height: 22px; border-radius: 50%; background: var(--v4-accbg); color: var(--v4-acc);
+.donef > button > span:first-child { width: 22px; height: 22px; border-radius: 50%; background: var(--v4-flow-bg); color: var(--v4-flow-ink);
   display: grid; place-items: center; font-size: 12px; font-weight: 800; flex: none; }
 .donef > button > span:last-child { margin-inline-start: auto; color: var(--v4-ink3); font-size: 13px; }
 .donef[data-open] > button > span:last-child { color: var(--v4-accd); font-weight: 600; }
@@ -193,14 +204,17 @@
 .qlabel { padding: 0 20px 8px; font-size: 12.5px; color: var(--v4-ink3); }
 .qd { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; padding: 0 20px 16px; }
 .root .qd > button { min-height: 44px; border-radius: 12px; background: var(--v4-field); font-size: 14px; font-weight: 600; color: var(--v4-ink); padding: 4px 2px; }
-.root .qd > button[aria-pressed="true"] { background: var(--v4-acc); color: var(--v4-onacc); }
+/* Parts rules v1.3 (4-2): a chosen chip is a light fill + 1.5px outline + ✓, never a filled button. */
+.root .qd > button[aria-pressed="true"], .root .dbar > button[aria-pressed="true"], .root .dscroll > button[aria-pressed="true"], .root .qp > button[aria-pressed="true"] {
+  background: var(--v4-accbg); color: var(--v4-ink); box-shadow: inset 0 0 0 1.5px var(--v4-sel-line); font-weight: 600; }
+.root .qd > button[aria-pressed="true"]::before, .root .dbar > button[aria-pressed="true"]::before, .root .dscroll > button[aria-pressed="true"]::before, .root .qp > button[aria-pressed="true"]::before { content: "✓ "; }
 /* icon and label inside one tile */
 .tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; padding: 4px 20px 14px; }
 .root .tiles > button { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px; min-height: 80px; padding: 8px 4px;
   border-radius: var(--v4-box-r); background: var(--v4-field); color: var(--v4-ink); text-align: center; }
-.root .tiles > button[aria-pressed="true"] { background: var(--v4-accbg); }
+.root .tiles > button[aria-pressed="true"] { background: var(--v4-accbg); box-shadow: inset 0 0 0 1.5px var(--v4-sel-line); }
 .tiles > button:disabled { opacity: .4; }
-.ico { display: grid; place-items: center; color: var(--v4-acc); }
+.ico { display: grid; place-items: center; color: var(--v4-accd); }
 .ico svg, .ti svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 .f { fill: currentColor; opacity: .2; stroke: none; }
 .half { fill: currentColor; opacity: .45; stroke: none; }
@@ -217,7 +231,7 @@
 .root .ls > button, .root .ls > a { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 54px; padding: 0 20px; font-size: 16px;
   color: var(--v4-ink); text-align: start; text-decoration: none; border-radius: 0; }
 .ls > button:disabled { opacity: .45; }
-.ti { width: 40px; height: 40px; flex: none; border-radius: 12px; background: var(--v4-field); display: grid; place-items: center; color: var(--v4-acc); }
+.ti { width: 40px; height: 40px; flex: none; border-radius: 12px; background: var(--v4-field); display: grid; place-items: center; color: var(--v4-ink2); }
 .ti svg { width: 22px; height: 22px; }
 .del { margin: 6px 20px 0; padding: 6px 0 0; border-block-start: 1px solid var(--v4-line); }
 .root .del > button { padding: 0; color: var(--v4-red); }
@@ -226,7 +240,6 @@
 /* date chips above the keyboard while writing */
 .root .dbar { gap: 8px; min-height: 56px; padding-block: 10px; padding-inline: 12px; background: var(--v4-bg); border-block-start: 1px solid var(--v4-line); }
 .root .dbar > button, .root .dextra > button { min-height: 36px; padding: 0 14px; border-radius: 10px; background: var(--v4-field); color: var(--v4-ink); font-size: 14px; font-weight: 600; }
-.root .dbar > button[aria-pressed="true"] { background: var(--v4-acc); color: var(--v4-onacc); }
 .root .dbar > button[aria-expanded="true"], .root .dextra > button[aria-expanded="true"] { background: var(--v4-accbg); color: var(--v4-accd); }
 .root .dbar > .dmore { background: none; color: var(--v4-ink2); font-weight: 500; padding-inline: 6px; }
 .root .dbar > .dok { margin-inline-start: auto; background: none; color: var(--v4-accd); font-size: 15px; font-weight: 700; padding-inline: 6px; }
@@ -246,7 +259,7 @@
 .pastRow { display: flex; align-items: center; gap: 12px; min-height: 46px; padding: 0 16px; font-size: 16px; }
 .pastMark { width: 22px; height: 22px; flex: none; border-radius: 50%; border: 2px solid var(--v4-cbb); display: grid; place-items: center; font-size: 12px; font-weight: 800; }
 .pastTitle { flex: 1; min-width: 0; overflow-wrap: anywhere; padding-block: 11px; line-height: 1.4; }
-.pastRow[data-status="done"] .pastMark { background: var(--v4-acc); border-color: var(--v4-acc); color: var(--v4-onacc); }
+.pastRow[data-status="done"] .pastMark { background: var(--v4-flow); border-color: var(--v4-flow); color: var(--v4-onacc); }
 .pastRow[data-status="done"] .pastTitle { color: var(--v4-ink3); text-decoration: line-through; }
 .pastRow[data-status="skipped"] .pastTitle { color: var(--v4-ink3); }
 .pastSkip { font-size: 12.5px; color: var(--v4-ink3); }
@@ -285,7 +298,6 @@
 .dscroll { flex: 1 1 0; min-width: 0; display: flex; align-items: center; gap: 8px; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; }
 .dscroll::-webkit-scrollbar { display: none; }
 .root .dscroll > button { flex: none; min-height: 36px; padding: 0 14px; border-radius: 10px; background: var(--v4-field); color: var(--v4-ink); font-size: 14px; font-weight: 600; white-space: nowrap; }
-.root .dscroll > button[aria-pressed="true"] { background: var(--v4-acc); color: var(--v4-onacc); }
 .root .dscroll > button[aria-expanded="true"] { background: var(--v4-accbg); color: var(--v4-accd); }
 .root .dscroll > .dmore { background: none; color: var(--v4-ink2); font-weight: 500; padding-inline: 6px; }
 .root .dbar > .dok { flex: none; margin-inline-start: 4px; }
@@ -298,8 +310,8 @@
 .root :global([data-tu-workspace]) { max-width: 100vw; overflow-x: clip; }
 
 /* ---------- polish p1 (3차 검토) ---------- */
-.root { --v4-due: #8a4b00; --v4-donetx: #9ca3af; --v4-latebg2: #fef3c7; --v4-latetx: #b45309; --v4-gauge: #d5e6e2; }
-@media (prefers-color-scheme: dark) { .root { --v4-due: #f2c47a; --v4-donetx: #6b7280; --v4-latebg2: #3a2a0c; --v4-latetx: #fcd34d; --v4-gauge: #284541; } }
+.root { --v4-due: #8a4b00; --v4-donetx: #6f707a; --v4-latebg2: #f4ecd9; --v4-latetx: #77591a; --v4-gauge: #ececef; }
+@media (prefers-color-scheme: dark) { .root { --v4-due: #f2c47a; --v4-donetx: #90909a; --v4-latebg2: #322917; --v4-latetx: #e5b866; --v4-gauge: #26262d; } }
 /* 1. The + button sits in a right-side slot of the tab bar, so it never covers a count or ··· in the list. */
 @media (max-width: 699px) {
   .root :global(nav[aria-label="탭"]) { padding-inline-end: 72px; }
@@ -334,7 +346,7 @@
 .late { background: var(--v4-latebg2); color: var(--v4-latetx); }
 /* 3. Progress gauge next to the percentage. */
 .gauge { display: inline-block; position: relative; width: 36px; height: 4px; margin-inline-end: 6px; border-radius: 2px; background: var(--v4-gauge); overflow: hidden; vertical-align: middle; }
-.gauge > i { position: absolute; inset: 0 auto 0 0; width: var(--p); background: var(--v4-acc); border-radius: 2px; }
+.gauge > i { position: absolute; inset: 0 auto 0 0; width: var(--p); background: var(--v4-flow); border-radius: 2px; }
 /* 4. Saved: a circled check icon. */
 .svIcon { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; vertical-align: middle; }
 /* 7 / P3: short notices with one action. */
@@ -430,7 +442,7 @@
 /* 오늘의 "↪ … 40%까지 · 이어서 →" trace */
 .cont { margin: 0 6px 4px; }
 .contRow { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 10px; font-size: 15px; color: var(--v4-ink3); }
-.contMark { width: 22px; flex: none; text-align: center; color: var(--v4-acc); font-weight: 700; }
+.contMark { width: 22px; flex: none; text-align: center; color: var(--v4-flow-ink); font-weight: 700; }
 .contT { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .contP { flex: none; font-size: 12.5px; color: var(--v4-ink2); }
 .root .contRow > button { flex: none; min-height: 36px; padding: 0 4px; font-size: 13px; font-weight: 700; color: var(--v4-accd); }
@@ -456,10 +468,10 @@
 .dslider { display: block; width: calc(100% - 20px); margin: 0 10px 6px; accent-color: var(--v4-acc); }
 .qp { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; padding: 2px 10px 10px; }
 .root .qp > button { min-height: 36px; border-radius: 10px; background: var(--v4-bg); font-size: 13.5px; font-weight: 700; color: var(--v4-ink); }
-.root .qp > button[aria-pressed="true"] { background: var(--v4-acc); color: var(--v4-onacc); }
 .root .dtg { position: relative; width: 44px; height: 26px; margin-inline-start: auto; border-radius: 13px; background: var(--v4-cbb); }
 .root .dtg[aria-checked="true"] { background: var(--v4-acc); }
 .dtg > i { position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; transition: left .15s; }
+.dtg[aria-checked="true"] > i { background: var(--v4-onacc); }
 .dtg[aria-checked="true"] > i { left: 21px; }
 .dmemo { padding: 0 10px 8px; }
 .dmemo :global(textarea) { width: 100%; margin: 0; padding: 10px 12px; border: 0; border-radius: 10px; background: var(--v4-bg); color: var(--v4-ink); font-size: 15px; line-height: 1.55; }
@@ -482,7 +494,7 @@
 .root .dcheck { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 44px; min-height: 44px; padding: 0; background: none; }
 .dcheck > span { display: inline-flex; align-items: center; justify-content: center; width: 22px; height: 22px; border-radius: 50%;
   border: 2px solid var(--v4-cbb); color: transparent; font-size: 13px; font-weight: 800; line-height: 1; }
-.dcheck[aria-pressed="true"] > span { border-color: var(--v4-acc); background: var(--v4-acc); color: var(--v4-onacc); }
+.dcheck[aria-pressed="true"] > span { border-color: var(--v4-flow); background: var(--v4-flow); color: var(--v4-onacc); }
 .root .dcheck:disabled { opacity: .45; cursor: default; }
 .root .dtitleDone { text-decoration: line-through; color: var(--v4-ink3); }
 .dstatus { flex: none; font-size: 12.5px; color: var(--v4-ink3); white-space: nowrap; }
@@ -522,7 +534,7 @@
 .root .side { display: flex; flex-direction: column; min-height: 0; padding: 0; overflow: hidden; background: var(--v4-bg); border-inline-start: 1px solid var(--v4-line); }
 .seg { flex: none; align-self: flex-start; display: inline-flex; gap: 2px; margin: 10px 12px 6px; padding: 3px; border-radius: 12px; background: var(--v4-field); }
 .root .seg > button { min-height: 34px; padding: 0 18px; border-radius: 9px; font-size: 14px; color: var(--v4-ink2); }
-.root .seg > button[aria-pressed="true"] { background: var(--v4-bg); color: var(--v4-ink); font-weight: 700; box-shadow: 0 1px 3px rgb(0 0 0 / 12%); }
+.root .seg > button[aria-pressed="true"] { background: var(--v4-sheet); color: var(--v4-accd); font-weight: 600; box-shadow: inset 0 0 0 1.5px var(--v4-sel-line); }
 .root .seg > button:disabled { opacity: .45; }
 .sidecal { flex: 1; min-height: 0; overflow-y: auto; padding: 0 12px 24px; }
 .root .dpane { position: relative; inset: auto; z-index: auto; flex: 1; min-height: 0; }
@@ -543,7 +555,7 @@
 /* ---------- v11 priority 4: calendar tab (V11-4) ---------- */
 .root :global([data-v4-dots]) { justify-content: center; gap: 3px; min-height: 6px; }
 .root :global([data-v4-dots]) i { width: 5px; height: 5px; border-radius: 50%; }
-.root :global([data-v4-dots="open"]) i { background: var(--v4-acc); }
+.root :global([data-v4-dots="open"]) i { background: var(--v4-flow); }
 .root :global([data-v4-dots="done"]) i { background: var(--v4-ink3); }
 .root .calday { padding: 0; }
 /* An empty day picked on the calendar: a tinted header over its write line. */
@@ -558,7 +570,7 @@
 .fs { display: flex; align-items: center; gap: 6px; font-size: 13.5px; color: var(--v4-ink2); }
 .fs b { color: var(--v4-late); font-weight: 700; }
 .fbar { display: inline-block; width: 72px; height: 4px; border-radius: 2px; background: var(--v4-line); overflow: hidden; }
-.fbar > i { display: block; height: 100%; background: var(--v4-acc); }
+.fbar > i { display: block; height: 100%; background: var(--v4-flow); }
 .fx { font-size: 14px; color: var(--v4-ink); overflow-wrap: anywhere; }
 .fk { color: var(--v4-ink3); margin-inline-end: 4px; }
 .fdt { color: var(--v4-ink2); }
@@ -619,7 +631,7 @@
 .root .flowSheet fieldset { border-color: var(--v4-line); }
 .root .flowSheet small, .root .flowSheet legend { color: var(--v4-ink2); }
 .root .flowSheet button { color: var(--v4-accd); }
-.root .flowSheet button:disabled { color: var(--v4-ink3); }
+.root .flowSheet button:disabled { color: var(--v4-ink-off); }
 .root .flowSheet button:hover, .root .flowSheet button:focus-visible { background: var(--v4-press); }
 .flowTop { position: sticky; top: 0; z-index: 2; display: flex; justify-content: flex-end; margin: 0 -18px; padding: 4px 6px 0; background: var(--v4-sheet); }
 .root .flowTop > button { min-width: 44px; min-height: 44px; padding: 0; font-size: 18px; color: var(--v4-ink2); }
@@ -676,7 +688,7 @@
 .section :global(section[data-tu-folder] h3) { font-size: 13px; font-weight: 600; color: var(--v4-ink2); }
 .section :global(section[data-tu-folder] h3)::before { width: 16px; height: 14px; background: var(--v4-ink3); }
 /* D: repeats on the calendars are faint (a dot, or a faint title on a wide calendar). */
-.root :global([data-v4-dots] i[data-v4-repeat-dot]) { background: var(--v4-acc); opacity: .35; }
+.root :global([data-v4-dots] i[data-v4-repeat-dot]) { background: var(--v4-flow); opacity: .35; }
 .root :global([data-tu-calendar-date] span[data-repeat]) { opacity: .45; }
 /* Big text (150%): the 이어 하기 trace wraps its 50%까지 · 이어서 part under the title instead of squeezing the title. */
 .contRow { flex-wrap: wrap; row-gap: 0; }
@@ -710,7 +722,7 @@
 .ttHead { flex: 1; min-width: 0; display: flex; align-items: center; }
 .ttSeg { flex: none; display: flex; padding: 2px; border: 1px solid var(--v4-line); border-radius: 999px; background: var(--v4-field); }
 .root .ttSeg > button { min-height: 32px; padding: 0 12px; border: 0; border-radius: 999px; background: none; font-size: 13px; color: var(--v4-ink2); }
-.root .ttSeg > button[aria-pressed="true"] { background: var(--v4-bg); color: var(--v4-ink); font-weight: 700; box-shadow: 0 1px 2px rgb(0 0 0 / 12%); }
+.root .ttSeg > button[aria-pressed="true"] { background: var(--v4-sheet); color: var(--v4-accd); font-weight: 600; box-shadow: inset 0 0 0 1.5px var(--v4-sel-line); }
 /* Fixed 44px single top row: [icon 11월 26일 목] ... [다음 달까지 n ›] [‹ 지난 날 / 오늘로]. Never changes height or scroll position. */
 .phoneTop { display: flex; align-items: center; justify-content: space-between; flex-wrap: nowrap; gap: 4px; height: 44px; min-height: 44px; max-height: 44px; padding: 0 12px; background: var(--v4-bg); }
 .phoneTopRight { display: flex; align-items: center; flex: none; gap: 4px; }
@@ -806,7 +818,8 @@
   background: var(--v4-accbg); color: var(--v4-accd); font-size: 16px; font-weight: 700; }
 .calQuick { display: flex; gap: 6px; margin: 0 0 8px; flex-wrap: wrap; }
 .root .calQuick button { min-height: 44px; padding: 0 12px; border-radius: 10px; background: var(--v4-sheetfield); color: var(--v4-ink); font-size: 14px; font-weight: 600; }
-.root .calQuick button[aria-pressed="true"] { background: var(--v4-accbg); color: var(--v4-accd); }
+.root .calQuick button[aria-pressed="true"] { background: var(--v4-accbg); color: var(--v4-ink); box-shadow: inset 0 0 0 1.5px var(--v4-sel-line); font-weight: 600; }
+.root .calQuick button[aria-pressed="true"]::before { content: "✓ "; }
 .calGrid { display: grid; grid-template-columns: repeat(7, minmax(0, 1fr)); gap: 2px; text-align: center; }
 .calWd { font-size: 12px; color: var(--v4-ink3); padding: 4px 0; }
 .root .calDay { position: relative; min-height: 44px; display: flex; align-items: center; justify-content: center; border-radius: 10px;
@@ -814,8 +827,8 @@
 .root .calDay[data-other="true"] { color: var(--v4-cbb); }
 .root .calDay[aria-current="date"] { font-weight: 800; color: var(--v4-acc); }
 .root .calDay[data-dot="true"]::after { content: ""; position: absolute; bottom: 5px; width: 5px; height: 5px; border-radius: 50%; background: var(--v4-acc); }
-.root .calDay[aria-pressed="true"] { background: var(--v4-acc); color: var(--v4-onacc); font-weight: 700; }
-.root .calDay[aria-pressed="true"][data-dot="true"]::after { background: var(--v4-onacc); }
+.root .calDay[aria-pressed="true"] { background: var(--v4-accbg); color: var(--v4-ink); font-weight: 700; box-shadow: inset 0 0 0 1.5px var(--v4-sel-line); }
+.root .calDay[aria-pressed="true"][data-dot="true"]::after { background: var(--v4-ink); }
 .root .calGo { display: block; width: 100%; min-height: 48px; margin-block-start: 10px; border-radius: 12px; background: var(--v4-acc); color: var(--v4-onacc);
   font-size: 16px; font-weight: 700; }
 .calHint { margin: 8px 0 0; font-size: 12px; color: var(--v4-ink2); text-align: center; }
@@ -903,7 +916,7 @@
 .ptl { position: relative; padding-left: 16px; display: grid; gap: 6px; }
 .ptl::before { content: ""; position: absolute; left: 4px; top: 6px; bottom: 6px; width: 2px; background: var(--v4-line); }
 .prow { position: relative; display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; padding: 2px 0; font-size: 13.5px; line-height: 1.45; }
-.prow::before { content: ""; position: absolute; left: -16px; top: 7px; width: 9px; height: 9px; border-radius: 50%; background: var(--v4-acc); border: 2px solid var(--v4-bg); box-sizing: border-box; }
+.prow::before { content: ""; position: absolute; left: -16px; top: 7px; width: 9px; height: 9px; border-radius: 50%; background: var(--v4-flow); border: 2px solid var(--v4-bg); box-sizing: border-box; }
 .pday { font-size: 12.5px; color: var(--v4-ink3); font-variant-numeric: tabular-nums; flex: none; min-width: 34px; }
 .pval { font-size: 13px; font-weight: 700; color: var(--v4-accd); font-variant-numeric: tabular-nums; flex: none; }
 .pvalPart { color: var(--v4-late); }

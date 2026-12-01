@@ -1,10 +1,11 @@
 /* Future View v1.2 — PC right-panel time grid (preview accounts only, lazy-loaded with v4-parts). */
 .panel {
-  --tg-blk: #dff1ec;
-  --tg-blkb: #0f766e;
-  --tg-rep: #e8eefb;
-  --tg-repb: #3d5fb3;
-  --tg-now: #d23c3c;
+  /* Parts rules v1.3: blocks are a neutral fill with a 3px folder-colour bar (--fc, set per block); the now line stays red. */
+  --tg-blk: var(--v4-field, #f3f3f5);
+  --tg-blkb: var(--fc-slate, #5f6470);
+  --tg-rep: var(--v4-field, #f3f3f5);
+  --tg-repb: var(--fc-slate, #5f6470);
+  --tg-now: #c0261a;
   position: relative;
   display: flex;
   flex-direction: column;
@@ -18,11 +19,11 @@
 }
 @media (prefers-color-scheme: dark) {
   .panel {
-    --tg-blk: #173733;
-    --tg-blkb: #3fb6a8;
-    --tg-rep: #1c2540;
-    --tg-repb: #8fa8ec;
-    --tg-now: #ff7b7b;
+    --tg-blk: var(--v4-field, #1b1b21);
+    --tg-blkb: var(--fc-slate, #a3a7b2);
+    --tg-rep: var(--v4-field, #1b1b21);
+    --tg-repb: var(--fc-slate, #a3a7b2);
+    --tg-now: #ff8a7a;
   }
 }
 
@@ -56,10 +57,10 @@
   white-space: nowrap;
 }
 .seg > button[aria-pressed="true"] {
-  background: var(--v4-bg, #fff);
-  color: var(--v4-ink, #131716);
-  font-weight: 700;
-  box-shadow: 0 1px 3px rgb(0 0 0 / 10%);
+  background: var(--v4-sheet, #fff);
+  color: var(--v4-accd, #24242c);
+  font-weight: 600;
+  box-shadow: inset 0 0 0 1.5px var(--v4-sel-line, #17171c);
 }
 .fold {
   flex: none;
@@ -301,7 +302,7 @@
   border: 0;
   border-radius: 8px;
   background: var(--tg-blk);
-  border-inline-start: 4px solid var(--tg-blkb);
+  border-inline-start: 3px solid var(--fc, var(--tg-blkb));
   padding: 2px 6px;
   font: inherit;
   font-size: 13px;
@@ -376,7 +377,7 @@
 }
 .blockRepeat {
   background: var(--tg-rep);
-  border-inline-start-color: var(--tg-repb);
+  border-inline-start-color: var(--fc, var(--tg-repb));
   cursor: pointer;
 }
 .blockFlow {
@@ -395,14 +396,14 @@
 .doneCheck {
   display: inline-block;
   margin-inline-end: 4px;
-  color: var(--v4-acc, #0f766e);
+  color: var(--v4-flow, #2a55dc);
   font-weight: 800;
   text-decoration: none;
 }
 .doneRepeat {
   display: inline-block;
   margin-inline-end: 4px;
-  color: var(--v4-acc, #0f766e);
+  color: var(--v4-flow-ink, #2146c2);
   font-weight: 700;
 }
 .donePopTitle {
@@ -490,8 +491,8 @@
   opacity: .85;
 }
 .blockCheckDone > i {
-  border-color: var(--v4-acc, #0f766e);
-  background: var(--v4-acc, #0f766e);
+  border-color: var(--v4-flow, #2a55dc);
+  background: var(--v4-flow, #2a55dc);
   opacity: 1;
 }
 .blockCheckDone > i::after {
@@ -558,7 +559,7 @@
   width: 24px;
   height: 3px;
   border-radius: 2px;
-  background: var(--tg-blkb);
+  background: var(--fc, var(--tg-blkb));
   opacity: .6;
 }
 .block:hover .resizeHandle,
@@ -679,8 +680,13 @@
   font-weight: 700;
 }
 .chips > button[aria-pressed="true"] {
-  background: var(--v4-acc, #0f766e);
-  color: var(--v4-onacc, #fff);
+  background: var(--v4-accbg, #efeff2);
+  color: var(--v4-ink, #141417);
+  box-shadow: inset 0 0 0 1.5px var(--v4-sel-line, #17171c);
+  font-weight: 600;
+}
+.chips > button[aria-pressed="true"]::before {
+  content: "✓ ";
 }
 .chips > button:disabled {
   opacity: .4;

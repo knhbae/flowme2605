@@ -17,7 +17,7 @@ import { folderColors } from '../folders/FolderIcon';
 import { snack } from '../today/preview-context';
 import s from './FolderPicker.module.css';
 
-const NONE_COLOR = 'var(--v4-more, #b4bcb9)';
+const NONE_COLOR = 'var(--fc-slate, #5f6470)';
 export function folderColorOf(folders: readonly TuFolder[], id: string | null): string {
   const f = id ? folders.find(row => row.id === id && !row.deleted_at) : undefined;
   return f ? (folderColors[f.color ?? 'indigo'] ?? folderColors.indigo)[1] : NONE_COLOR;
