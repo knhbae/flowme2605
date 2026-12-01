@@ -1,0 +1,18 @@
+/* today-v5 #7: memo links. Parts rules v1.3: chips are pills (radius 999), 13/600 type, 44px touch height, 4px spacing steps. */
+.links { display: flex; flex-wrap: wrap; gap: 4px 8px; margin: 4px 0 8px 48px; min-width: 0; }
+:global([data-v4-detail-page]) .links { margin: 4px 12px 8px; }
+.chip.chip { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; min-height: 44px; padding: 0 12px; border: 0;
+  border-radius: 999px; background: var(--v4-field, #f3f3f5); color: var(--v4-ink, #141417); font-size: 13px; font-weight: 600;
+  line-height: 20px; text-decoration: none; cursor: pointer; }
+.chip.chip:hover { background: var(--v4-press, #f0f0f2); }
+.chip.chip:focus-visible { outline: 2px solid var(--v4-sel-line, #17171c); outline-offset: 2px; }
+.label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.list { list-style: none; margin: 0; padding: 0; }
+.list > li + li .row { border-top: 1px solid var(--v4-line, #dfdfe3); }
+.row.row { display: flex; align-items: center; gap: 12px; min-height: 56px; padding: 4px 0; color: var(--v4-ink, #141417); text-decoration: none; }
+.row.row:focus-visible { outline: 2px solid var(--v4-sel-line, #17171c); outline-offset: -2px; border-radius: 8px; }
+.text { display: flex; flex: 1; flex-direction: column; min-width: 0; }
+.text small { font-size: 13px; line-height: 18px; color: var(--v4-ink2, #5b5c66); }
+.text b { overflow: hidden; font-size: 16px; font-weight: 400; line-height: 24px; text-overflow: ellipsis; white-space: nowrap; }
+.go { font-size: 16px; font-weight: 700; color: var(--v4-ink, #141417); }
+.note { margin: 8px 0 0; font-size: 13px; line-height: 20px; color: var(--v4-ink2, #5b5c66); }

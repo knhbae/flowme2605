@@ -3,12 +3,18 @@ import { isImeComposing } from '../../../../lib/flow/task-unit/compute/line-inpu
 import { clipTuText, TU_MEMO_LIMIT } from '../../../../lib/flow/task-unit/model/limits';
 import type { TuStore, TuPlace } from '../../../../lib/flow/task-unit/model/store-port';
 import { fitText, observeText } from './auto-height';
+import { usePreview, v4Part } from '../today/preview-context';
 import styles from './TuLine.module.css';
+
+// today-v5 #7 (preview accounts): the memo's http(s) links as chips under it, from the v4 parts chunk (not the first load).
+const MemoLinks = v4Part('MemoLinks');
+const LINK_HINT = /https?:\/\//i;
 
 export function MemoBox({id, store, memo, open, close, place, onEditing}: {
   id: string; store: TuStore; memo: string | null; open: boolean; close: () => void;
   place: () => TuPlace; onEditing: (active: boolean) => void;
 }) {
+  const preview = usePreview();
   const ref = useRef<HTMLTextAreaElement>(null);
   const [limited, setLimited] = useState(false);
   const initialMemo = useRef(memo ?? '');
@@ -82,5 +88,6 @@ export function MemoBox({id, store, memo, open, close, place, onEditing}: {
       if (event.key === 'Backspace' && event.currentTarget.value === '') {
         event.preventDefault(); save(event.currentTarget,false); end(); close();
       }
-    }} />{limited && <p className={styles.limit} role="status">메모는 20,000자까지 씁니다.</p>}</>;
+    }} />{limited && <p className={styles.limit} role="status">메모는 20,000자까지 씁니다.</p>}
+    {preview && !!memo && LINK_HINT.test(memo) && <MemoLinks text={memo} />}</>;
 }

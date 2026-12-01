@@ -1,7 +1,13 @@
 import { useRef, useState } from 'react';
 import { addDays, endOfMonth, localToday, startOfWeek, weekday } from '../../../../lib/flow/task-unit/compute/dates';
 import type { TuWhen } from '../../../../lib/flow/task-unit/model/types';
+import { usePreview, v4Part } from '../today/preview-context';
 import styles from './PropertyBar.module.css';
+
+// today-v5 #7 (preview accounts): '2027년 3월 ▾' opens a year/month grid, and 다음 주 · 다음 달 chips sit over the calendar.
+// Both come from the v4 parts chunk, so the first load (this sheet is on it through PropertyBar and MoveSheet) does not grow.
+const YearMonthGrid = v4Part('YearMonthGrid');
+const DateQuickChips = v4Part('DateQuickChips');
 
 export type DateSheetTimeState = { time: string; committed: string; changed: boolean };
 
@@ -72,7 +78,9 @@ export function DateSheet({value,when,choose,chooseWhen,due=false,startTomorrow=
   value:string|null;maxDay?:string|null;onAnchor?:()=>void;when?:TuWhen;choose?:(day:string|null)=>void;chooseWhen?:(when:TuWhen,timeChanged:boolean)=>void;due?:boolean;
 }){
   const today=localToday(),week=startOfWeek(today);
+  const preview=usePreview();
   const [expanded,setExpanded]=useState(calendarOpen);
+  const [ym,setYm]=useState(false);
   const [month,setMonth]=useState(()=>(value??today).slice(0,7)+'-01');
   const [timeState,setTimeState]=useState(()=>initTimeState(when));
   const timeRef=useRef(timeState);
@@ -122,17 +130,21 @@ export function DateSheet({value,when,choose,chooseWhen,due=false,startTomorrow=
       <button type="button" onClick={()=>pick('none',null)}>{due?'마감일 없음':'날짜 없음'}</button></div>
     {expanded && <>
       {startTomorrow && <button type="button" disabled={!!maxDay&&today>maxDay} onClick={()=>pick('day',today)}>오늘</button>}
+      {preview && <DateQuickChips today={today} keys={['next-week','next-month']} maxDay={maxDay} value={!when||when.do_unit==='day'?value:null}
+        onPick={day=>{setMonth(day.slice(0,7)+'-01');pick('day',day);}}/>}
       <div className={styles.month}><button type="button" aria-label="지난달" onClick={()=>setMonth(addDays(month,-1).slice(0,7)+'-01')}>‹</button>
-        <span>{month.slice(0,4)}년 {Number(month.slice(5,7))}월</span>
+        {preview?<button type="button" data-dp-ym-title="" aria-expanded={ym} aria-label={month.slice(0,4)+'년 '+Number(month.slice(5,7))+'월, 해와 달 고르기'}
+          onClick={()=>setYm(!ym)}>{month.slice(0,4)}년 {Number(month.slice(5,7))}월 <span aria-hidden="true">▾</span></button>
+          :<span>{month.slice(0,4)}년 {Number(month.slice(5,7))}월</span>}
         <button type="button" aria-label="다음 달" onClick={()=>setMonth(addDays(last,1))}>›</button></div>
-      <div className={styles.calendar}>
+      {preview && ym ? <YearMonthGrid month={month} today={today} onPick={next=>{setMonth(next);setYm(false);}}/> : <div className={styles.calendar}>
         {Array.from({length:weekday(month)-1},(_,i)=><span key={'space'+i}/>)}
         {Array.from({length:Number(last.slice(8))},(_,i)=>{
           const day=month.slice(0,8)+String(i+1).padStart(2,'0');
           return <button key={day} type="button" disabled={!!maxDay&&day>maxDay} aria-label={dayLabel(day)} aria-pressed={day===value}
             onClick={()=>pick('day',day)}>{i+1}</button>;
         })}
-      </div>
+      </div>}
       {!due && <div><button type="button" disabled={!!maxDay&&month>maxDay} onClick={()=>pick('month',month)}>{month.slice(0,7)===today.slice(0,7)?'이번 달 안에':Number(month.slice(5,7))+'월 안에'}</button>
         <button type="button" disabled={!!maxDay&&month.slice(0,4)+'-01-01'>maxDay} onClick={()=>pick('year',month.slice(0,4)+'-01-01')}>{month.slice(0,4)===today.slice(0,4)?'올해 안에':month.slice(0,4)+'년 안에'}</button></div>}
     </>}

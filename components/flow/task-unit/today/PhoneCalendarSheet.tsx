@@ -6,6 +6,7 @@ import { addDays, startOfWeek } from '../../../../lib/flow/task-unit/compute/dat
 import { euroRo } from '../../../../lib/flow/task-unit/compute/today-d4';
 import { monthGrid, monthOf, shiftMonth, shortDayWithWeekday } from '../../../../lib/flow/task-unit/compute/workspace';
 import { SheetHead, useSheetClose } from './SheetShell';
+import { YearMonthGrid, ymTitleClass } from './DatePick';
 import v4 from './TuTodayV4.module.css';
 
 export type PhoneCalendarMode = 'jump' | 'pick' | 'bucket';
@@ -35,13 +36,20 @@ export type PhoneCalendarSheetProps = {
 export function PhoneCalendarSheet({ today, initial, mode, hasDot, onConfirm, onWriteMonth, onClose }: PhoneCalendarSheetProps) {
   const [selected, setSelected] = useState(initial);
   const [viewMonth, setViewMonth] = useState(() => monthOf(initial));
+  // today-v5 #7: the month title '2027년 3월 ▾' opens the year/month grid in place of the days (not in bucket mode).
+  const [ymOpen, setYmOpen] = useState(false);
+  const ymRef = useRef(false);
+  ymRef.current = ymOpen;
   const sheetRef = useRef<HTMLElement>(null);
   // Parts rules v1.3 (2-1): the shared head and swipe down (Esc is handled below).
   useSheetClose(onClose, sheetRef, { escape: false });
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !e.isComposing) onClose();
+      if (e.key !== 'Escape' || e.isComposing) return;
+      // Esc closes the open year/month grid first, then the sheet.
+      if (ymRef.current) { setYmOpen(false); return; }
+      onClose();
     };
     window.addEventListener('keydown', onKey);
     sheetRef.current?.querySelector<HTMLElement>('button')?.focus({ preventScroll: true });
@@ -88,7 +96,9 @@ export function PhoneCalendarSheet({ today, initial, mode, hasDot, onConfirm, on
       <SheetHead title={isBucket ? monthTitle + '에 쓰기' : mode === 'pick' ? '날짜 고르기' : '날짜로 가기'} close={onClose} />
       <div className={v4.calHead}>
         <button type="button" aria-label={isBucket ? '앞 달' : '이전 달'} onClick={() => setViewMonth(m => shiftMonth(m, -1))}>‹</button>
-        <span>{monthTitle}</span>
+        {isBucket ? <span>{monthTitle}</span>
+          : <span><button type="button" className={ymTitleClass} data-dp-ym-title="" aria-expanded={ymOpen}
+            aria-label={monthTitle + ', 해와 달 고르기'} onClick={() => setYmOpen(open => !open)}>{monthTitle} <span aria-hidden="true">▾</span></button></span>}
         <button type="button" aria-label="다음 달" onClick={() => setViewMonth(m => shiftMonth(m, 1))}>›</button>
       </div>
       {isBucket ? (
@@ -116,6 +126,7 @@ export function PhoneCalendarSheet({ today, initial, mode, hasDot, onConfirm, on
           ))}
         </div>
       )}
+      {ymOpen && !isBucket ? <YearMonthGrid month={viewMonth} today={today} onPick={month => { setViewMonth(month); setYmOpen(false); }} /> :
       <div className={v4.calGrid} role="grid" aria-label={viewMonth.slice(0, 4) + '년 ' + viewMonthNum + '월 달력'}>
         {'월화수목금토일'.split('').map(w => <span key={w} className={v4.calWd} aria-hidden="true">{w}</span>)}
         {grid.map(date => {
@@ -139,7 +150,7 @@ export function PhoneCalendarSheet({ today, initial, mode, hasDot, onConfirm, on
             </button>
           );
         })}
-      </div>
+      </div>}
       {!isBucket && (
         <button type="button" className={v4.calGo} data-v4-cal-go="" onClick={() => onConfirm(selected)}>
           {confirmText}

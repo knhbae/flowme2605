@@ -32,5 +32,8 @@ export { SelectBarV2 } from '../actions/SelectBarV2';
 export { FolderChooser } from '../line/FolderPicker';
 export { moveV2Kit } from '../actions/move-v2-drag';
 export { FolderHeadMenu, FolderMoveSheet, SideDayList, TopMenu } from './D4Parts';
+// today v5 (묶음 4): far-date picking (해·달 바로 고르기, 빠른 칩) and memo links open in a new tab.
+export { DateQuickChips, YearMonthGrid } from './DatePick';
+export { MemoLinks } from '../line/MemoLinks';
 // A press on a goal row's stand-in before RecordSlots finishes loading is buffered and replayed on mount.
 import './record/press-wait';
