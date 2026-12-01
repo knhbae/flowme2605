@@ -154,7 +154,9 @@ function stepFor(t: ViewTask, phase: ViewPhase | null, source: FlowTask | undefi
       }
     } else if (w.kind === 'repeat') {
       const rule = repeatRule(source);
-      if (rule && w.dates.length) {
+      // 12/1 r6: kept even with none of its days in the span from this date — from another date it may have some; where it
+      // has none it goes in as one task with no date (flow/projection emptySeries).
+      if (rule) {
         when = { unit: 'day', offset: daysBetween(base, w.start) };
         repeat = { rule, untilOffset: daysBetween(base, w.end), count: null };
       }
@@ -268,8 +270,11 @@ function stepSpan(step: FlowStep, anchor: string): { start: string; end: string 
   const rule = step.repeat && typeof step.repeat.untilOffset === 'object' && step.repeat.untilOffset ? step.repeat.rule : null;
   if (rule && !rule.period_only && unit !== 'week' && unit !== 'month') {
     const from = unit === 'day' ? addDays(anchor, offset) : addMonthsClamped(anchor, offset);
+    const until = offsetDate(anchor, step.repeat!.untilOffset!);
     let d = from;
-    for (let i = 0; i < 7 && onRule(rule, from, d) === false; i++) d = addDays(d, 1);
+    for (let i = 0; i < 7 && d <= until && onRule(rule, from, d) === false; i++) d = addDays(d, 1);
+    // None of its days in its span: a task with no date, never over (flow/projection emptySeries).
+    if (d > until || onRule(rule, from, d) === false) return null;
     return { start: d, end: d };
   }
   if (unit === 'day') { const d = addDays(anchor, offset); return { start: d, end: d }; }

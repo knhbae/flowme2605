@@ -2,7 +2,7 @@ import { addDays,daysBetween,isTuDate,periodEnd,startOfWeek } from '../compute/d
 import { periodStart } from '../compute/workspace';
 import type {TuUnit} from '../model/types';
 import type { PublicCalendarSource,PublicCalendarStep } from '../export/calendar';
-import { nextOccurrence,ruleLabel } from '../repeat/engine';
+import { nextOccurrence,occurrenceCountThrough,periodOnlyStart,ruleLabel } from '../repeat/engine';
 import type { FlowDraft,FlowMonthOffset,FlowOffset,FlowPublic,FlowSelection,FlowStep,FlowUnit,ResolvedFlowStep,TakeChoice } from './types';
 
 /** The task unit a step's day makes: a 'monthday' step is a one-day task (flow/types FlowUnit). */
@@ -70,11 +70,33 @@ export function weekSpan(step:Pick<FlowStep,'when'|'repeat'>,anchor:string|null)
   return first===null?null:periodWeekStarts(first,offsetDate(anchor,r.untilOffset));
 }
 /**
- * The day a step is placed on: stepDate; for a span from the plan text (flow/types FlowOffset), its first day on the rule
+ * 12/1 flow-dates r6 (원칙: 반복은 자기 구간 밖에 생기지 않는다): a series with no day of its rule from its own day to its
+ * last day where it is taken (매주 일 in 1/25 ~ 1/30). No series is made: it goes in as one task with no date, as the plan
+ * text itself gives from that date (to-flow-draft: a repeat with no dates is a dateless step).
+ */
+export function emptySeries(step:Pick<FlowStep,'when'|'repeat'>,anchor:string|null):boolean{
+  const r=step.repeat;
+  if(anchor===null||!r||r.untilOffset===null)return false;
+  const weeks=weekSpan(step,anchor);
+  if(weeks)return weeks.length===0;
+  const day=stepDate(step,anchor);
+  if(day===null)return false;
+  const until=offsetDate(anchor,r.untilOffset);
+  // A "매주 안에" / "매달 안에" round is the week or month holding its day (repeat/engine periodOnlyStart).
+  return until<day||occurrenceCountThrough({rule:r.rule,start_date:periodOnlyStart(r.rule,day),ends:{kind:'until',date:until},stopped_on:null,deleted_at:null},until)===0;
+}
+/** The memo of a series that goes in as a task with no date: its time of day joins the note, as the plan text puts it. */
+export function datelessMemo(step:Pick<FlowStep,'description'|'time'>):string{
+  if(!step.time||/^시각: /m.test(step.description))return step.description;
+  return (step.description?step.description+'\n':'')+'시각: '+step.time;
+}
+/**
+ * The day a step is placed on: stepDate (null for a series with no day in its span, emptySeries); for a span from the plan text (flow/types FlowOffset), its first day on the rule
  * from there (12/1 r5: a "매주 월·목" series is stored from its span's first day, so from another anchor the rule still finds
  * the first Monday or Thursday in it), or for a "매주 안에" span the Monday of its first week.
  */
 export function stepStart(step:Pick<FlowStep,'when'|'repeat'>,anchor:string|null):string|null{
+  if(emptySeries(step,anchor))return null;
   const weeks=weekSpan(step,anchor);
   if(weeks?.length)return weeks[0];
   const day=stepDate(step,anchor),r=step.repeat;
@@ -178,7 +200,7 @@ export function publicCalendarSource(flow:FlowPublic,choice:TakeChoice,today:str
     const sourceUrl=step.sourceUrl||flow.source.url;
     const note=[step.description,step.completion,...step.subchecks.map(s=>'□ '+s.title),flow.source.label,flow.authorLabel].filter(Boolean).join('\n');
     const item:PublicCalendarStep={id:step.id,title:step.title,description:note,caution:step.caution,sourceUrl,time:step.time,
-      unit:wasPast?'day':weeks?'week':flowTaskUnit(step.when.unit),date,dueDate};
+      unit:date===null?'none':wasPast?'day':weeks?'week':flowTaskUnit(step.when.unit),date,dueDate};
     if(step.repeat&&date&&weeks)item.repeat={rule:step.repeat.rule,start_date:date,ends:{kind:'count',count:Math.max(1,weeks.length)}};
     else if(step.repeat&&date){
       // A finite series whose last day has already passed does not become an endless recurrence.

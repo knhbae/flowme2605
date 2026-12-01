@@ -37,11 +37,13 @@ function published(c:PlanCase,from:string,today:string){
 }
 /** What the taker's folder holds: each task (unit, day, due) and each series' days. */
 function stored(rows:{tasks:readonly TuTask[];repeats:readonly TuRepeat[]}):Expected[]{
-  const tasks=rows.tasks.filter(x=>!x.deleted_at&&!x.parent_id).map((x):Expected=>({title:x.title,kind:'task',unit:x.do_unit as 'day'|'month',date:x.do_date!,due:x.due_date}));
+  const tasks=rows.tasks.filter(x=>!x.deleted_at&&!x.parent_id).map((x):Expected=>({title:x.title,kind:'task',unit:x.do_unit as 'day'|'month'|'none',date:x.do_date,due:x.due_date}));
   const repeats=rows.repeats.filter(x=>!x.deleted_at).map((x):Expected=>({title:x.title,kind:'repeat',
     days:occurrencesBetween(x,x.start_date,x.ends.kind==='until'?x.ends.date:plus(x.start_date,800))}));
   return [...tasks,...repeats].sort((a,b)=>a.title.localeCompare(b.title));
 }
+/** Value kind × unit said × phase unit (phases by unit × 10 items, 6 task timings × 4 dues), each counted once. */
+const SHAPES=42;
 const sorted=(list:Expected[])=>[...list].sort((a,b)=>a.title.localeCompare(b.title));
 /** 계획 만들기 → 내 달력에 넣기 (flow/plan-ops planPutOps, applied by the store): the plan made on `from`, put with `to`. */
 function put(c:PlanCase,from:string,to:string,today:string,day?:string){
@@ -56,6 +58,8 @@ function put(c:PlanCase,from:string,to:string,today:string,day?:string){
 
 test('Codex r5 기준 계산: every value a plan says, made on one date and taken on another, is stored as the words give it for that date', ()=>{
   let made=0,checked=0,reanchored=0,moved=0,putted=0;
+  // r6: weekday series with 0 or 1 of their days in the span (매주 일, 매주 화·토, 14일마다) must be in the table.
+  const few=new Set<string>();
   for(const c of PLANS){
     for(const from of FROM){
       for(const to of TO){
@@ -64,6 +68,7 @@ test('Codex r5 기준 계산: every value a plan says, made on one date and take
         f.take(to);
         assert.deepEqual(stored(f.db.flowSnapshot(taker)),sorted(c.expect(to)),c.id+' · '+from+' → '+to);
         checked+=c.expect(to).length;
+        for(const x of c.expect(to))if(['정리','산책','청소'].includes(x.title)){const n=x.kind==='repeat'?x.days.length:0;if(n<2)few.add(x.title+' '+n);}
         // 계획 만들기 → 내 달력에 넣기, the same plan put with `to`.
         assert.deepEqual(put(c,from,to,'2000-01-03'),sorted(c.expect(to)),c.id+' · 넣기 '+from+' → '+to);putted++;
         // 다시 맞추기 (import.anchor, 모두 다시 계산): taken on `from`, then moved to `to`.
@@ -88,5 +93,30 @@ test('Codex r5 기준 계산: every value a plan says, made on one date and take
   }
   // 14 plans × 5 × 5 dates; the shape of the table is in the report (r5).
   assert.equal(made,PLANS.length*FROM.length*TO.length);
-  assert.ok(checked>2500&&reanchored===made&&putted===made&&moved===12*25&&tableShape().size===33,[checked,reanchored,moved,tableShape().size].join(' '));
+  assert.deepEqual([...few].sort(),['산책 0','산책 1','정리 0','정리 1','청소 1']);
+  assert.ok(checked>2500&&reanchored===made&&putted===made&&moved===PLANS.filter(p=>p.moved).length*25&&tableShape().size===SHAPES,[checked,reanchored,moved,tableShape().size].join(' '));
+});
+
+test('Codex r5 P1: a series with none of its days in its span from the new date goes in as one task with no date, row for row as the text gives there', ()=>{
+  const texts=[
+    '운동 계획\n기준 날: 시작 날\n10~5일 전 · 준비\n  스트레칭\n    반복: 매주 일',
+    '운동 계획\n기준 날: 행사 날\n2~1일 전 · 준비\n  스트레칭\n    반복: 매주 화·토\n    시각: 07:00\n    - 매트 펴기\n    - 물 챙기기',
+    '운동 계획\n기준 날: 행사 날\n2~1일 전 · 준비\n  매주 일 정리\n    시각: 19:30',
+  ];
+  const row=(rows:{tasks:readonly TuTask[];repeats:readonly TuRepeat[]})=>[
+    ...rows.tasks.filter(x=>!x.deleted_at).map(x=>[x.title,x.parent_id?'child':'root',x.memo,x.do_unit,x.do_date,x.do_time,x.due_date].join('|')).sort(),
+    ...rows.repeats.filter(x=>!x.deleted_at).map(x=>[x.title,x.memo,x.time,x.start_date,JSON.stringify(x.ends),x.checklist.map(c=>c.title).join(',')].join('|')).sort()];
+  let empty=0;
+  for(const text of texts)for(const from of ['2027-01-31','2028-02-29','2026-12-31'])for(const to of ['2027-02-04','2027-01-31','2028-02-29','2026-12-31','2027-03-01']){
+    const direct={text,id:'direct',last:false,expect:()=>[]} as PlanCase;
+    const made=published(direct,from,'2000-01-03');made.take(to);
+    const own=published(direct,to,'2000-01-03');own.take(to);
+    assert.deepEqual(row(made.db.flowSnapshot(taker)),row(own.db.flowSnapshot(taker)),text.split('\n')[3]+' '+from+' → '+to);
+    if(!own.db.flowSnapshot(taker).repeats.length)empty++;
+  }
+  // The Codex case: 1/25 ~ 1/30 has no Sunday.
+  const f=published({text:texts[0],id:'codex',last:false,expect:()=>[]},'2027-01-31','2027-01-01');f.take('2027-02-04');
+  const s=f.db.flowSnapshot(taker);
+  assert.deepEqual([s.repeats.filter(x=>!x.deleted_at).length,s.tasks.map(x=>[x.title,x.do_unit,x.do_date])],[0,[['스트레칭','none',null]]]);
+  assert.ok(empty>=10,String(empty));
 });

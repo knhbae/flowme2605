@@ -11,7 +11,9 @@
  *   "4~2개월 전" (whole months).
  * - 할 일 (a task in a phase): the phase's span — a day task from its first day due its last, or a month task for a
  *   calendar month.
- * - 반복 간격: 매일, 2일마다, 매주 월·목 — the rule's days within the span.
+ * - 반복 간격: 매일, 2일마다, 14일마다, 매주 월·목, 매주 일, 매주 화·토 — the rule's days within the span. A series with none
+ *   of its days in the span is no series: one task with no date, as the text gives (r6: 반복은 자기 구간 밖에 생기지 않는다;
+ *   매주 일 in a 6-day span has 0 or 1, 매주 화·토 in a 2-day span 0 to 2).
  * - 반복 길이: the phase's span, or the series' own "반복: 매일 · 4주" / "반복: 매주 화 · 3주" (weeks from the span's first day).
  * - 반복 횟수: "주 2회" without days — one "매주 안에" a week, each 7-day stretch of the span as the Monday–Sunday week
  *   holding most of it.
@@ -52,13 +54,14 @@ function majorityWeeks(a: string, b: string): string[] {
 }
 
 export type Unit = 'day' | 'week' | 'month';
-export type Expected = { title: string; kind: 'task'; unit: 'day' | 'month'; date: string; due: string | null }
+export type Expected = { title: string; kind: 'task'; unit: 'day' | 'month' | 'none'; date: string | null; due: string | null }
   | { title: string; kind: 'repeat'; days: string[] };
 
 type Phase = { id: string; unit: Unit; before: boolean; calendar?: boolean; text: string; span: (a: string) => [string, string] };
 export const PHASES: Phase[] = [
   { id: '일 전', unit: 'day', before: true, text: '10~5일 전', span: (a) => [plus(a, -10), plus(a, -5)] },
   { id: '일 뒤', unit: 'day', before: false, text: '3~12일 뒤', span: (a) => [plus(a, 3), plus(a, 12)] },
+  { id: '이틀 전', unit: 'day', before: true, text: '2~1일 전', span: (a) => [plus(a, -2), plus(a, -1)] },
   { id: '주 전', unit: 'week', before: true, text: '8~6주 전', span: (a) => [plus(a, -56), plus(a, -36)] },
   { id: '주 뒤', unit: 'week', before: false, text: '2~3주 뒤', span: (a) => [plus(a, 8), plus(a, 21)] },
   { id: '주차', unit: 'week', before: false, text: '1~2주차', span: (a) => [a, plus(a, 13)] },
@@ -87,6 +90,9 @@ export const ITEMS: Item[] = [
   { title: '스트레칭', lines: ['  매일 스트레칭'], length: null, kind: '반복 간격 매일', days: (s, e) => daysIn(s, e, () => true), step: () => true },
   { title: '물 주기', lines: ['  2일마다 물 주기'], length: null, kind: '반복 간격 2일', days: (s, e) => daysIn(s, e, (d) => diff(s, d) % 2 === 0), step: every(2) },
   { title: '근력 운동', lines: ['  매주 월·목 근력 운동'], length: null, kind: '반복 간격 요일', days: (s, e) => daysIn(s, e, (d) => [1, 4].includes(wd(d))), step: onDays([1, 4]) },
+  { title: '정리', lines: ['  정리', '    반복: 매주 일'], length: null, kind: '반복 간격 매주 하루', days: (s, e) => daysIn(s, e, (d) => wd(d) === 7), step: onDays([7]) },
+  { title: '산책', lines: ['  산책', '    반복: 매주 화·토'], length: null, kind: '반복 간격 매주 여러 요일', days: (s, e) => daysIn(s, e, (d) => [2, 6].includes(wd(d))), step: onDays([2, 6]) },
+  { title: '청소', lines: ['  14일마다 청소'], length: null, kind: '반복 간격 N주(14일마다)', days: (s, e) => daysIn(s, e, (d) => diff(s, d) % 14 === 0), step: every(14) },
   { title: '걷기', lines: ['  주 2회 걷기'], length: null, kind: '반복 횟수 주 N회', days: (s, e) => majorityWeeks(s, e), weekly: true },
   { title: '체조', lines: ['  체조', '    반복: 매일 · 4주'], length: 'week', kind: '반복 길이 N주', days: (s, e) => daysIn(...ownSpan(4, s, e), () => true), own: 4, step: () => true },
   { title: '독서', lines: ['  독서', '    반복: 매주 화 · 3주'], length: 'week', kind: '반복 길이 N주 요일', days: (s, e) => daysIn(...ownSpan(3, s, e), (d) => wd(d) === 2), own: 3, step: onDays([2]) },
@@ -105,11 +111,14 @@ function phasePlan(p: Phase): PlanCase {
         if (p.calendar) return { title: i.title, kind: 'task', unit: 'month', date: s, due: isWholeMonth(s, e) ? null : e };
         return { title: i.title, kind: 'task', unit: 'day', date: s, due: e === s ? null : e };
       }
-      return { title: i.title, kind: 'repeat', days: i.days(s, e) };
+      const days = i.days(s, e);
+      // No day of its rule in its span: no series, one task with no date.
+      return days.length ? { title: i.title, kind: 'repeat', days } : { title: i.title, kind: 'task', unit: 'none', date: null, due: null };
     });
   };
   const moved = (a: string) => {
-    const [s, e] = p.span(a), today = plus(e, 1), day = plus(today, 2);
+    // A plan counted back from its date lets a step move only up to that date (flow/projection bounds).
+    const [s, e] = p.span(a), today = plus(e, 1), day = p.before && plus(today, 2) > a ? a : plus(today, 2);
     const out = ITEMS.map((i): Expected => {
       const here = expect(a).find((x) => x.title === i.title)!;
       if (!i.days) {
@@ -117,9 +126,10 @@ function phasePlan(p: Phase): PlanCase {
         return over && here.kind === 'task' ? { ...here, unit: 'day', date: day } : here;
       }
       const days = i.days(s, e);
+      if (!days.length) return here;
       // Already over when its first day (its first week, or for a calendar-month phase its month) is.
       const placedEnd = i.weekly ? plus(days[0], 6) : p.calendar ? monthLast(days[0], 0) : days[0];
-      if (!days.length || placedEnd >= today) return here;
+      if (placedEnd >= today) return here;
       if (i.weekly) return { title: i.title, kind: 'repeat', days: Array.from({ length: days.length }, (_, k) => plus(monday(day), 7 * k)) };
       const until = i.own ? ownSpan(i.own, s, e)[1] : e;
       let end = plus(day, diff(days[0], until));

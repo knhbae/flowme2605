@@ -7,7 +7,7 @@ import type {FlowDraft,TakeChoice} from './types';
 import type {TuOp} from '../model/ops';
 import type {TuFolder,TuTask} from '../model/types';
 import type {TuRepeat,TuRepeatDraft} from '../model/stage3';
-import {flowTaskUnit,offsetDate,resolveFlowSelection,stepStart,weekSpan} from './projection';
+import {datelessMemo,flowTaskUnit,offsetDate,resolveFlowSelection,stepStart,weekSpan} from './projection';
 import {addDays,isTuDate,startOfWeek} from '../compute/dates';
 import {normalizedFolderTitle} from '../model/folders';
 import {newFolderId,newOpId,newRepeatId,newTaskId} from '../model/ids';
@@ -75,7 +75,7 @@ export function planPutOps(current:Current,r:PlanPut,at=Date.now(),ids:Ids=defau
       else if(wasPast&&!isDone){
         const cap=r.draft.anchor==='last'?(end!==null&&end>anchor?end:anchor):null;
         ({start,end}=movedSeries(rule.rule,stepStart(step,anchor)??date,end,date,cap));
-      }else if(end!==null&&end<start)end=start;
+      }
       const row:TuRepeatDraft={title:step.title,memo:step.description||null,folder_id:folderId,time:step.time,
         checklist:step.subchecks.map(c=>({id:c.id,title:c.title})),rule:rule.rule,start_date:start,
         ends:weeks?{kind:'count',count:Math.max(1,weeks.length)}:end?{kind:'until',date:end}:rule.count?{kind:'count',count:rule.count}:{kind:'none'},
@@ -94,7 +94,9 @@ export function planPutOps(current:Current,r:PlanPut,at=Date.now(),ids:Ids=defau
     const unit=date?(wasPast&&!isDone?'day':flowTaskUnit(step.when.unit)):'none',rootId=ids.task();
     // 기록 종류 v3 (Codex 24g P2): a "걸리는 시간:" line becomes the task's own 걸리는 시간 (the record sheet's helper timer)
     // and leaves the memo; a repeat has no such field, so it keeps the line in its memo (stepDuration reads it back).
-    const duration=stepDuration(step.description),memo=duration?step.description.replace(DURATION_LINE,'').replace(/^\n+|\n+$/g,'').replace(/\n{2,}/g,'\n'):step.description;
+    // 12/1 r6: a series with no day in its span goes in as a task with no date (projection emptySeries); its time joins the note.
+    const words=step.repeat&&!date?datelessMemo(step):step.description;
+    const duration=stepDuration(words),memo=duration?words.replace(DURATION_LINE,'').replace(/^\n+|\n+$/g,'').replace(/\n{2,}/g,'\n'):words;
     ops.push({...head(rootId),kind:'task.put',row:{title:step.title,memo:memo||null,folder_id:folderId,parent_id:null,
       do_unit:unit,do_date:date,do_time:unit==='day'?step.time:null,due_date:dueDate,sort_key:rank(index)}});tasks++;placed++;
     // 기록 종류 v3: the step's goal (and 걸리는 시간) in the new task's own_values (task-extra), as the edit sheet would set them.
