@@ -14,6 +14,8 @@ import type { TuOccurrence, TuRepeat } from '../../../../lib/flow/task-unit/mode
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import { detachOps } from '../../../../lib/flow/task-unit/repeat/commands';
 import { roundMemos } from '../../../../lib/flow/task-unit/repeat/memo';
+import { resolveItemMemos } from '../../../../lib/flow/task-unit/model/item-memo';
+import { LINK_MARK_LABEL, occurrenceHasLinks } from '../../../../lib/flow/task-unit/compute/link-mark';
 import { intervalSchedule, ruleLabel } from '../../../../lib/flow/task-unit/repeat/engine';
 import { describeOccurrence, resolveRepeatOccurrence } from '../../../../lib/flow/task-unit/repeat/projection';
 import {
@@ -85,6 +87,8 @@ export function RepeatRowV4({
     : describeOccurrence(intervalSchedule(liveRepeat, allOccurrences), day, occurrence, today);
   // 답 8 (12/1): the series memo is '모든 회차' (shown above, edited in 자세히); this box is the round's own '이번만' memo.
   const memos = roundMemos(liveRepeat, occurrence);
+  // 하위 항목 메모 (20261202100000, 답 8): the item's '모든 회차' memo and this day's '이번만' memo show together.
+  const itemMemos = resolveItemMemos(liveRepeat, occurrence);
   const effectiveMemo = memos.once;
   const recordUnit = view.unit === 'week' || view.unit === 'month' ? view.unit : 'day';
   // Occurrence display and record writes always target the occurrence's owning repeat (`liveRepeat`),
@@ -660,7 +664,10 @@ export function RepeatRowV4({
         </div>
         <span className={s.badges}>
           {compactMark
-            ? <span className={s.repMark} data-v4-repeat-mark="" title="반복" aria-label="반복">↻</span>
+            ? <>
+              <span className={s.repMark} data-v4-repeat-mark="" title="반복" aria-label="반복">↻</span>
+              {occurrenceHasLinks(liveRepeat, occurrence) && <span className={s.repMark} role="img" aria-label={LINK_MARK_LABEL} data-v4-link-mark="">🔗</span>}
+            </>
             : <span className={s.repBadge} data-v4-repeat-badge="">반복</span>}
           {diff.hasAny && <span className={s.onceBadge} data-v4-once-tag="">{ONCE_TAG}</span>}
           {Boolean(status) && <span className={s.statusBadge}>{status}</span>}
@@ -705,6 +712,14 @@ export function RepeatRowV4({
                 />
                 {item.title}
               </label>
+              {itemMemos[item.id]?.all && (
+                <p className={s.itemMemo} data-v4-item-memo="all">
+                  {itemMemos[item.id].once && <span className={s.memoTag}>모든 회차</span>}{itemMemos[item.id].all}
+                </p>
+              )}
+              {itemMemos[item.id]?.once && (
+                <p className={s.itemMemo} data-v4-item-memo="once"><span className={s.memoTag}>이번만</span>{itemMemos[item.id].once}</p>
+              )}
             </li>
           ))}
         </ul>

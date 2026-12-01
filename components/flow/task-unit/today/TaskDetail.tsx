@@ -10,7 +10,7 @@
 //   6. 메모·알림 (반복: '모든 회차' = the series memo, '이번만 · 12/5' = this occurrence's note; 알림 only for timed work)
 //   7. 장소 · 비용 · 준비물 with a value, then '+' chips (하위 · 마감 · 반복 · 장소 · 비용 · 준비물 · 링크 · 사진·파일)
 //   8. a line, then 복사 · 지우기 (반복: 반복 그만두기 · 반복 지우기). No ⋯ at the top right.
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type FormEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ClipboardEvent, type FormEvent, type ReactNode } from 'react';
 import { checkCommand, detachTask } from '../../../../lib/flow/task-unit/actions/commands';
 import { daysBetween, isTuDate, weekday } from '../../../../lib/flow/task-unit/compute/dates';
 import { extractLinks } from '../../../../lib/flow/task-unit/compute/memo-links';
@@ -67,8 +67,19 @@ import v4 from './TuTodayV4.module.css';
 import dd from './TaskDetail.module.css';
 import { DIcon, EXTRA_ICON, type DetailIconName } from './detail-icons';
 import { detailChips, LINK_IN_MEMO_NOTICE, ongoingSinceText, PHOTO_FILE_NOTICE, type DetailKind } from './detail-layout';
+// 묶음 5 2단계 (20261202100000): 링크 칸 · 이어진 일 · 하위 항목 메모.
+import { cleanItemMemo, ITEM_MEMO_WRITE, readItemMemos } from '../../../../lib/flow/task-unit/model/item-memo';
+import { hasLinksKey, LINK_LIMITS, LINKS_WRITE, readLinks, type TuLink } from '../../../../lib/flow/task-unit/model/task-links';
+import { AFTER_WRITE } from '../../../../lib/flow/task-unit/model/task-after';
+import { occurrenceLinksOp, taskLinksOp } from '../../../../lib/flow/task-unit/actions/link-commands';
+import { occurrenceItemMemoOp } from '../../../../lib/flow/task-unit/actions/item-memo-commands';
+import { LinkSection } from './links/LinkSection';
+import { AfterSection, afterShown } from './after/AfterSection';
+import { RepeatItemMemo } from './RepeatItemMemo';
 
 type OccUnit = 'day' | 'week' | 'month';
+/** A repeat's sub-task in the draft; memo = its '모든 회차' memo as typed (cleaned when saved). */
+type RepeatItem = { id: string; title: string; memo?: string };
 
 type RepeatForwardSnapshot = {
   repTitle: string;
@@ -79,7 +90,7 @@ type RepeatForwardSnapshot = {
   time: string;
   ends: TuRepeatEnd;
   folderId: string | null;
-  items: { id: string; title: string }[];
+  items: RepeatItem[];
   memo: string;
   notifyOff: boolean;
 };
@@ -115,6 +126,8 @@ function normalizedRepeatDraftKey(draft: TuRepeatDraft): string {
     checklist: draft.checklist ?? [],
     goal: draft.goal ?? null,
     own_values: ownEntries,
+    // 링크 (묶음 5 2단계): a link-only change is a change too.
+    links: readLinks(draft.own_values),
   });
 }
 
@@ -413,7 +426,20 @@ export function TaskDetail(props: TaskDetailProps) {
   const [time, setTime] = useState(initialDraft?.time?.slice(0, 5) ?? '');
   const [ends, setEnds] = useState<TuRepeatEnd>(initialDraft?.ends ?? { kind: 'none' });
   const [folderId, setFolderId] = useState<string | null>(initialDraft?.folder_id ?? null);
-  const [items, setItems] = useState<{ id: string; title: string }[]>(initialDraft?.checklist ?? []);
+  const [items, setItems] = useState<RepeatItem[]>(initialDraft?.checklist ?? []);
+  // 링크 (묶음 5 2단계): the series' list, edited here and saved 이번부터 with the other series fields.
+  const [repLinks, setRepLinks] = useState<TuLink[]>(() => readLinks(initialDraft?.own_values));
+  const repLinksRef = useRef<TuLink[]>(repLinks);
+  repLinksRef.current = repLinks;
+  const [linkAdding, setLinkAdding] = useState(false);
+  /** A pasted address in the memo, offered for 3 s as '링크 항목에 넣기'. */
+  const [pasteOffer, setPasteOffer] = useState<string | null>(null);
+  useEffect(() => {
+    if (!pasteOffer) return;
+    const t = window.setTimeout(() => setPasteOffer(null), 3000);
+    return () => window.clearTimeout(t);
+  }, [pasteOffer]);
+  const [afterOpen, setAfterOpen] = useState(false);
   const [memo, setMemo] = useState(initialDraft?.memo ?? '');
   const [notifyOff, setNotifyOff] = useState(initialDraft?.notify_off ?? false);
   const [repExtras, setRepExtras] = useState<TuExtraTextValues>(() =>
@@ -933,8 +959,10 @@ export function TaskDetail(props: TaskDetailProps) {
 
         const resolvedGoal: Goal | null =
           snap.repGoalMode === 'pct' ? { target: 100, unit: '%' } : snap.repGoalMode === 'goal' ? snap.repGoal : null;
-        // 링크 (20261202100000): the detail edits texts only; the series' link list is carried as it is.
-        const templateLinks = repeatExtrasWrite ? readOwnValues(targetSeries.own_values).links : undefined;
+        // 링크 (20261202100000): with LINKS_WRITE the detail's list (repLinks) is saved; else the series' list is carried as it is.
+        const templateLinks = !repeatExtrasWrite ? undefined
+          : LINKS_WRITE ? (repLinksRef.current.length ? repLinksRef.current : undefined)
+            : readOwnValues(targetSeries.own_values).links;
         const cleanExtras: TuOwnValues = repeatExtrasWrite
           ? { ...readExtraTexts(repExtrasRef.current), ...(templateLinks ? { links: templateLinks } : {}) }
           : {};
@@ -949,7 +977,11 @@ export function TaskDetail(props: TaskDetailProps) {
           folder_id: snap.folderId,
           memo: cleanMemo,
           notify_off: snap.notifyOff,
-          checklist: snap.items.map(item => ({ ...item, title: item.title.replace(/[\r\n]+/g, ' ').trim() })).filter(item => item.title),
+          // 하위 항목 메모 '모든 회차' (20261202100000): cleaned as stored; an empty memo drops the key.
+          checklist: snap.items.map(({ memo: itemMemo, ...item }) => {
+            const m = itemMemo === undefined ? undefined : cleanItemMemo(itemMemo);
+            return { ...item, title: item.title.replace(/[\r\n]+/g, ' ').trim(), ...(m ? { memo: m } : {}) };
+          }).filter(item => item.title),
           ...(resolvedGoal ? { goal: resolvedGoal } : {}),
           ...(repeatExtrasWrite && (Object.keys(cleanExtras).length || hadTemplateExtras) ? { own_values: cleanExtras } : {}),
         };
@@ -1174,12 +1206,25 @@ export function TaskDetail(props: TaskDetailProps) {
   const readOnlyAll = isRepeat ? repeatDisabled : store.readOnly;
   const subtasksShown = isRepeat ? items.length > 0 || subOpen : root && (children.length > 0 || subOpen);
   const memoText = isRepeat ? memo : (taskRow!.memo ?? '');
+  // 링크 칸 (묶음 5 2단계, LINK-FIELD-PLAN-v1). A task: its own list (task.set 'extra'). A repeat: the series' list (saved
+  // 이번부터), or this day's own list when the round already has one (occ.put) — edits go where the shown list lives.
+  const occLinksOwn = isRepeat && hasLinksKey(occurrence?.ext?.own_values);
+  const shownLinks: TuLink[] = isRepeat ? (occLinksOwn ? readLinks(occurrence?.ext?.own_values) : repLinks) : readLinks(taskRow?.own_values);
+  const linksReadOnly = !LINKS_WRITE || (isRepeat ? (occLinksOwn ? occDisabled : repeatDisabled || !repeatExtrasWrite) : store.readOnly);
+  const linkGroupShown = shownLinks.length > 0 || (linkAdding && !linksReadOnly);
+  // 이어진 일 (묶음 5 2단계): top-level ordinary tasks only (a repeat has no `after`).
+  const afterAllowed = AFTER_WRITE && !isRepeat && root && !!taskRow;
+  const afterGroupShown = afterAllowed && (afterOpen || afterShown(taskRow!, tasks));
+  const afterChipShown = afterAllowed && !afterGroupShown && !store.readOnly;
   const chips = detailChips({
     kind: detailKind, readOnly: readOnlyAll, subtasksShown,
     dueShown: !!taskRow?.due_date || dueOpen, repeatFrom: !!taskRow?.repeat_from,
     kindChip: !showRecordRow && !kindBoxOpen && !kindDisabled,
     emptyExtras: chipExtra, extrasLocked: isRepeat && !repeatExtrasWrite,
-    hasLink: extractLinks(memoText).length > 0 || (isRepeat && extractLinks(occurrence?.memo).length > 0),
+    hasLink: LINKS_WRITE
+      ? linkGroupShown || linksReadOnly
+      : extractLinks(memoText).length > 0 || (isRepeat && extractLinks(occurrence?.memo).length > 0),
+    afterChip: afterChipShown,
   });
   const runChip = (key: string) => {
     if (key === 'sub') {
@@ -1189,9 +1234,11 @@ export function TaskDetail(props: TaskDetailProps) {
     else if (key === 'repeat') openConvertToRepeat();
     else if (key === 'kind') setKindOpen(true);
     else if (key === 'link') {
+      if (LINKS_WRITE) { setLinkAdding(true); return; }
       snack({ text: LINK_IN_MEMO_NOTICE });
       memoBoxRef.current?.querySelector('textarea')?.focus();
-    } else if (key === 'photo') snack({ text: PHOTO_FILE_NOTICE });
+    } else if (key === 'after') setAfterOpen(true);
+    else if (key === 'photo') snack({ text: PHOTO_FILE_NOTICE });
     else setEditingExtra(key);
   };
   const head = (text: ReactNode, group: string, note?: ReactNode) => (
@@ -1291,6 +1338,80 @@ export function TaskDetail(props: TaskDetailProps) {
   const allMemoShown = memoShown.all || !!initialDraft?.memo || !!memo;
   const onceMemoShown = memoShown.once || !!occurrence?.memo || occMemoDraft !== null;
   const composingOf = (e: { nativeEvent: unknown }) => Boolean((e.nativeEvent as { isComposing?: boolean }).isComposing);
+
+  // ---------- 링크 칸 (묶음 5 2단계, LINK-FIELD-PLAN-v1): shownLinks / linksReadOnly are set above the chips. ----------
+  const changeLinks = (next: TuLink[]) => {
+    if (linksReadOnly) return;
+    setError('');
+    const added = next.length > shownLinks.length;
+    const text = added ? '링크를 넣었어요' : next.length < shownLinks.length ? '링크를 지웠어요' : '링크를 바꿨어요';
+    if (!isRepeat) {
+      const op = taskLinksOp(store.getTask(taskId), next);
+      if (!op) return;
+      saveTaskOp(op, false, true);
+      snack({ text, undo: { firstOpId: op.opId } });
+    } else if (occLinksOwn && occOwner) {
+      const day = effectiveDayRef.current;
+      const cur = store.getOccurrences().find(o => o.repeat_id === occOwner.id && o.day === day);
+      let op: TuOp | null;
+      try { op = occurrenceLinksOp(occOwner, day, cur, next); }
+      catch (err) { setError(err instanceof Error ? err.message : '저장하지 못했습니다. 다시 시도해 주세요.'); return; }
+      if (!op) return;
+      saveTaskOp(op, false, true);
+      snack({ text, undo: { firstOpId: op.opId } });
+    } else {
+      repLinksRef.current = next;
+      setRepLinks(next);
+      void commitRepeatForward({ closeAfter: false, silentValidation: true, flushStore: false });
+      snack({ text });
+    }
+  };
+  // Pasting an address into the memo offers it as a link item for 3 s (the memo text stays).
+  const onMemoPaste = (e: ClipboardEvent<HTMLDivElement>) => {
+    if (linksReadOnly || shownLinks.length >= LINK_LIMITS.count) return;
+    const target = e.target as HTMLElement | null;
+    if (!target || target.tagName !== 'TEXTAREA') return;
+    const url = extractLinks(e.clipboardData?.getData('text') ?? '')[0]?.href;
+    if (url && !shownLinks.some(l => l.url === url)) setPasteOffer(url);
+  };
+
+  // ---------- 하위 항목 메모 (묶음 5 2단계, 답 8) ----------
+  const onceItemMemos = isRepeat ? readItemMemos(occurrence?.ext?.own_values) : {};
+  const setItemAllMemo = (itemId: string, text: string) => {
+    const nextItems = repeatDraftRef.current.items.map(v => (v.id === itemId ? { ...v, memo: text } : v));
+    setItems(nextItems);
+    repeatDraftRef.current.items = nextItems;
+  };
+  const saveItemOnceMemo = (itemId: string, text: string, flushStore: boolean) => {
+    if (!occOwner || occDisabled) return;
+    const day = effectiveDayRef.current;
+    const cur = store.getOccurrences().find(o => o.repeat_id === occOwner.id && o.day === day);
+    let op: TuOp | null;
+    try { op = occurrenceItemMemoOp(occOwner, day, cur, itemId, text); }
+    catch (err) { setError(err instanceof Error ? err.message : '저장하지 못했습니다. 다시 시도해 주세요.'); return; }
+    if (!op) { if (flushStore) flushStoreNow(store); return; }
+    saveTaskOp(op, flushStore, true);
+  };
+  const itemMemoRow = (item: RepeatItem) => {
+    if (!ITEM_MEMO_WRITE) {
+      const all = item.memo ? cleanItemMemo(item.memo) : undefined, once = onceItemMemos[item.id];
+      return (all || once) ? (
+        <>
+          {all && <p className={s.itemMemo} data-v4-item-memo="all">{all}</p>}
+          {once && <p className={s.itemMemo} data-v4-item-memo="once"><span className={s.memoTag}>이번만</span>{once}</p>}
+        </>
+      ) : null;
+    }
+    return (
+      <RepeatItemMemo itemId={item.id} itemTitle={item.title} all={item.memo} once={onceItemMemos[item.id]} occDay={occDay}
+        allDisabled={repeatDisabled} onceDisabled={occDisabled || !ownerChecklistIds.has(item.id)}
+        allInput={(text, composing) => { setItemAllMemo(item.id, text); repeatAutosave.onInput('itemmemo:' + item.id + ':' + text, composing); }}
+        allCompositionStart={() => repeatAutosave.onCompositionStart()}
+        allCompositionEnd={text => { setItemAllMemo(item.id, text); repeatAutosave.onCompositionEnd('itemmemo:' + item.id + ':' + text); }}
+        commitAll={(text, flushStore) => { setItemAllMemo(item.id, text); void commitRepeatForward({ closeAfter: false, silentValidation: true, flushStore }); }}
+        saveOnce={(text, flushStore) => saveItemOnceMemo(item.id, text, flushStore)} />
+    );
+  };
 
   const ogWhen = ongoing && taskRow ? ongoingWhenLabel(taskRow, today) : null;
   const ongoingRecordedToday = dayRecords.some(r => r.day === today && !r.deleted_at);
@@ -1641,7 +1762,8 @@ export function TaskDetail(props: TaskDetailProps) {
             {isRepeat ? (
             <div className={s.subList}>
               {items.map((item, i) => (
-                <div key={item.id} className={s.subItem}>
+                <div key={item.id}>
+                <div className={s.subItem}>
                   <input type="checkbox" className={s.subCheck} aria-label={`${item.title || '하위 할 일 ' + (i + 1)} 이번 회차 끝냄`}
                     data-v4-occ-item={item.id} checked={occDoneIds.includes(item.id)} disabled={occDisabled || !ownerChecklistIds.has(item.id)}
                     onChange={e => void toggleRepeatChecklistItem(item.id, e.currentTarget.checked)} />
@@ -1665,6 +1787,8 @@ export function TaskDetail(props: TaskDetailProps) {
                     <button type="button" className={s.subDel} aria-label={'하위 할 일 ' + (i + 1) + ' 삭제'}
                       onClick={() => setItems(items.filter(v => v.id !== item.id))}>✕</button>
                   )}
+                </div>
+                {itemMemoRow(item)}
                 </div>
               ))}
               {!repeatDisabled && (
@@ -1706,7 +1830,7 @@ export function TaskDetail(props: TaskDetailProps) {
 
       {/* 6. 메모·알림 (반복: '모든 회차' · '이번만' 두 메모) */}
       {head(timed ? '메모·알림' : '메모', 'notes')}
-      <div className={v4.dsec} data-v4-dsec="notes" ref={memoBoxRef}>
+      <div className={v4.dsec} data-v4-dsec="notes" ref={memoBoxRef} onPasteCapture={onMemoPaste}>
         {isRepeat ? repeatMemos : (
           <>
             <div className={v4.drow} data-v4-detail-row="memo">{label('메모', 'memo')}</div>
@@ -1735,7 +1859,23 @@ export function TaskDetail(props: TaskDetailProps) {
             )}
           </div>
         )}
+        {pasteOffer && !linksReadOnly && shownLinks.length < LINK_LIMITS.count && (
+          <button type="button" className={dd.addMemo} data-v4-link-from-memo="" onMouseDown={e => e.preventDefault()}
+            onClick={() => { const url = pasteOffer; setPasteOffer(null); changeLinks([...shownLinks, { url }]); }}>링크 항목에 넣기</button>
+        )}
       </div>
+
+      {/* 6-1. 링크 (묶음 5 2단계): cards with the site, name and ↗; '+ 링크' chip opens the add form. */}
+      {linkGroupShown && (
+        <LinkSection links={shownLinks} readOnly={linksReadOnly} adding={linkAdding && !linksReadOnly} setAdding={setLinkAdding}
+          onChange={changeLinks} note={isRepeat ? (occLinksOwn ? '이번만 · ' + occDay : '모든 회차') : undefined} />
+      )}
+
+      {/* 6-2. 이어진 일 (묶음 5 2단계): '← 앞 할 일에서', '→ 다음 할 일로 이어짐', 끝낸 일의 '다음 할 일 쓰기'. */}
+      {afterGroupShown && taskRow && (
+        <AfterSection store={store} task={taskRow} tasks={tasks} today={today} readOnly={store.readOnly} open={afterOpen}
+          onOpenTask={id => actions?.openDetail(id)} />
+      )}
 
       {/* 7. 값 있는 추가 항목 (장소 · 비용 · 준비물), then the '+' chips (하위 · 마감 · 반복 · 장소 · 비용 · 준비물 · 링크 · 사진·파일) */}
       {isRepeat && !repeatExtrasWrite ? (

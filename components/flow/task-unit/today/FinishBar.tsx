@@ -21,6 +21,9 @@ import { openSaveStatus, type Snack } from './preview-context';
 import { SAVE_STATUS_LABEL, SEND_UNKNOWN_TEXT, SEND_WAITING_TEXT, startSendWatch } from '../../../../lib/flow/task-unit/compute/send-watch';
 import { useSendPhase } from './use-send-phase';
 import { keyboardInset } from './reveal';
+import { nextTaskOffered } from '../../../../lib/flow/task-unit/actions/next-task';
+import { AFTER_WRITE } from '../../../../lib/flow/task-unit/model/task-after';
+import { openNextTask } from './after/next-task-event';
 import s from './FinishBar.module.css';
 
 export type FinishBarTarget = { taskId: string; day: string; title: string; undo: { firstOpId: string }; redoDone?: string };
@@ -61,8 +64,10 @@ const clipNote = (text: string) => text.length > 40 ? text.slice(0, 40) + '…' 
 const focusVisible = (el: EventTarget) => { try { return el instanceof Element && el.matches(':focus-visible'); } catch { return false; } };
 type Timer = { left: number; since: number; handle: ReturnType<typeof setTimeout> | null; done: () => void };
 
-export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, end, engaged, notice }: {
+export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterWrite = AFTER_WRITE, end, engaged, notice }: {
   store: TuStore; target: FinishBarTarget; feelWrite?: boolean;
+  /** 이어진 일: '+ 다음 할 일' opens the 다음 할 일 sheet (AFTER_WRITE, a live top-level task, a writable store). */
+  afterWrite?: boolean;
   /** The bar is gone; D4Snackbar unmounts it and keeps the day's count. */
   end: (how: FinishBarEnd) => void;
   /** A chip or the line was used: the ignore streak starts over. */
@@ -163,6 +168,13 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, end, e
     failed.current = false;
     finish('closed');
     if (written && written !== had) notice({ text: '한 줄 남겼어요', pending: '한 줄 보내는 중이에요', track: [taskId], sub: '“' + clipNote(written) + '”' });
+  }
+  /** + 다음 할 일: the bar goes (not an ignore) and the 다음 할 일 sheet opens inside this tap (NextTaskHost). */
+  function openNext() {
+    if (ended.current || busy.current) return;
+    touch();
+    finish('closed');
+    openNextTask(taskId);
   }
   function removeChosenFeel() {
     void commit(finishUndoNoteOp(store.getRecordNotes(), taskId, day, live.current.chosen, { legacyExt: legacyExt() }));
@@ -300,6 +312,7 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, end, e
           {feelWrite && FINISH_FEELS.map(feel => <button key={feel} type="button" className={s.feel + ' ' + s[feel]} data-v4-finish-feel={feel}
             aria-pressed={chosen === feel} onClick={() => pickFeel(feel)}>{finishFeelLabel(feel)}{chosen === feel ? ' ✓' : ''}</button>)}
           <button type="button" className={s.pen + (hasNote ? ' ' + s.has : '')} data-v4-finish-pen="" onClick={openLine}>{hasNote ? '✎ 한 줄 있음' : '✎ 한 줄'}</button>
+          {nextTaskOffered(store, taskId, afterWrite) && <button type="button" className={s.next} data-v4-finish-next="" onClick={openNext}>+ 다음 할 일</button>}
         </div>}
     {error && <p className={s.error} role="alert" data-v4-finish-error="">{error}</p>}
     {!error && trouble && <p className={s.error} role="status" data-v4-finish-send={phase}>{trouble}

@@ -163,9 +163,9 @@ test('chips: an item with a value leaves the chips and shows as its row (pure ru
   const full = mkTask(T(12), '업체 견적 받기', { due_date: DAY3, memo: '견적 https://example.com/a 참고', own_values: { place: '사무실', cost: '3만원' } });
   const kidOf = sub(T(13), '세 곳 고르기', T(12));
   const { store } = makeStore({ tasks: [plain, full, kidOf] });
-  assert.deepEqual(chipsOf(detail(store, plain.id)), ['sub', 'due', 'repeat', 'kind', 'place', 'cost', 'supplies', 'link', 'photo']);
+  assert.deepEqual(chipsOf(detail(store, plain.id)), ['sub', 'due', 'repeat', 'kind', 'place', 'cost', 'supplies', 'after', 'link', 'photo']);
   const html = detail(store, full.id);
-  assert.deepEqual(chipsOf(html), ['repeat', 'kind', 'supplies', 'photo']);
+  assert.deepEqual(chipsOf(html), ['repeat', 'kind', 'supplies', 'after', 'link', 'photo']);
   for (const row of ['due', 'place', 'cost', 'duration']) assert.ok(html.includes(`data-v4-detail-row="${row}"`), row);
   assert.ok(html.includes('data-v4-detail-group="subtasks"'), 'a task with subtasks shows its 하위 할 일 section');
 

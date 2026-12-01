@@ -7,11 +7,11 @@
 
 /**
  * Deploy gate (same two steps as REPEAT_EXTRAS_WRITE):
- * - false (read step, now): the app reads, keeps and validates `links` wherever own_values travels, but no command ever
+ * - false (read step): the app reads, keeps and validates `links` wherever own_values travels, but no command ever
  *   writes a new or changed list (`linkOps`/`nextLinks` callers get null, send gate strips own_values link changes).
- * - true (after 20261202100000 is applied and the UI mockup is approved): link commands are sent.
+ * - true (now, 묶음 5 2단계 F4; after 20261202100000 is applied and the UI mockup is approved): link commands are sent.
  */
-export const LINKS_WRITE: boolean = false;
+export const LINKS_WRITE: boolean = true;
 
 export const LINK_LIMITS = { count: 5, url: 2048, label: 100 } as const;
 

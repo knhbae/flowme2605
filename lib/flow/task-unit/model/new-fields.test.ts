@@ -104,11 +104,11 @@ test('새 키 are read and kept: place edit keeps after, override edits keep ite
   assert.ok(ops.every(op => isTuOp(op)));
 });
 
-test('새 키 switches off (read step): builders write nothing; on: they build the whole value', () => {
-  assert.equal(AFTER_WRITE, false);
-  assert.equal(ITEM_MEMO_WRITE, false);
+test('새 키 switches on (F4, 묶음 5 2단계); off: builders write nothing; on: they build the whole value', () => {
+  assert.equal(AFTER_WRITE, true);
+  assert.equal(ITEM_MEMO_WRITE, true);
   const task = { id: newTaskId(), seq: 2, deleted_at: null, own_values: { place: '도서관' } } as unknown as TuTask;
-  assert.equal(taskAfterOp(task, PREV), null);
+  assert.equal(taskAfterOp(task, PREV, false), null);
   const on = taskAfterOp(task, PREV, true, CLOCK);
   assert.ok(on && isTuOp(on));
   assert.deepEqual(on && on.kind === 'task.set' ? on.value : null, { own_values: { place: '도서관', after: PREV } });
@@ -117,9 +117,9 @@ test('새 키 switches off (read step): builders write nothing; on: they build t
   assert.deepEqual(nextTaskAfter({ after: PREV, place: 'x' }, null), { place: 'x' });
   assert.equal(nextTaskAfter({ after: PREV }, null), null);
   const repeat = { id: newRepeatId(), checklist: [{ id: 'i1', title: '스쿼트' }] } as unknown as TuRepeat;
-  assert.equal(occurrenceItemMemoOp(repeat, TODAY, undefined, 'i1', '3세트'), null);
+  assert.equal(occurrenceItemMemoOp(repeat, TODAY, undefined, 'i1', '3세트', false), null);
   const draft = { title: '운동', rule: { freq: 'daily' as const }, start_date: TODAY, ends: { kind: 'none' as const }, checklist: [{ id: 'i1', title: '스쿼트' }] };
-  assert.equal(repeatDraftWithItemMemo(draft, 'i1', '무릎'), draft);
+  assert.equal(repeatDraftWithItemMemo(draft, 'i1', '무릎', false), draft);
   assert.deepEqual(repeatDraftWithItemMemo(draft, 'i1', '  무릎\r\n조심  ', true).checklist, [{ id: 'i1', title: '스쿼트', memo: '무릎\n조심' }]);
   assert.equal(repeatDraftWithItemMemo(draft, 'nope', '무릎', true), draft);
   assert.deepEqual(checklistWithMemo([{ id: 'i1', title: 'a', memo: 'm' }], 'i1', ''), [{ id: 'i1', title: 'a' }]);
@@ -176,7 +176,7 @@ test('새 키 round trip with the switches on: store → server → pull; a plac
     await store.putTask(first, { title: '자료 찾기', do_unit: 'day', do_date: TODAY, do_time: null, sort_key: 'J', folder_id: null, parent_id: null });
     await store.putTask(second, { title: '초안 쓰기', do_unit: 'day', do_date: TODAY, do_time: null, sort_key: 'K', folder_id: null, parent_id: null });
     await store.flush();
-    assert.equal(taskAfterOp(store.getTask(second), first), null);
+    assert.equal(taskAfterOp(store.getTask(second), first, false), null);
     assert.doesNotMatch(JSON.stringify(requests), /"after"|item_memos/, 'switches off: nothing new left the device');
     await store.commitOps([taskAfterOp(store.getTask(second), first, true, CLOCK)!]);
     const row = store.getTask(second)!;

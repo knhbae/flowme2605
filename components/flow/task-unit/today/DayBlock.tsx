@@ -12,6 +12,7 @@ import {
   DONE_SETTLE_MS, newlyDone, settlingLines, shouldFoldDone, splitDoneLines,
 } from '../../../../lib/flow/task-unit/compute/today-v4';
 import { taskRecordMetaInput } from '../../../../lib/flow/task-unit/compute/record-kind';
+import { LINK_MARK_LABEL, linkMarkText, taskHasLinks } from '../../../../lib/flow/task-unit/compute/link-mark';
 import { useOptionalTaskActions } from '../actions/TaskActions';
 import { TuLineList, type LineGroup, type MixedListItem } from '../line/TuLineList';
 import { usePreview, useShowDone, v4Part, type RepeatDetailTarget } from './preview-context';
@@ -203,13 +204,16 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
     const due=!preview && task?.due_date;
     // today-v4 D: a task moved out of 밀린 일 says where it came from ("11/21에서 옮김"), from the move's day record.
     const moved=preview && task?movedFrom(task,dayRecords):null;
-    if (!heldIds.has(id) && !issues?.length && !due && !prior && !recordMeta && !step && !label && !moved) return null;
+    // 링크 칸 3절: '· 🔗' ends the preview meta line of a task with links (a mark only, not a button).
+    const linked=preview && taskHasLinks(task);
+    if (!heldIds.has(id) && !issues?.length && !due && !prior && !recordMeta && !step && !label && !moved && !linked) return null;
     return <div className={styles.issues} data-v4-meta-row={preview ? '' : undefined}>
       {recordMeta && <RecordMeta view={recordMeta.view} prior={recordMeta.prior} />}
       {moved && <span className={d4.movedFrom} data-v4-moved-from="">{moved}</span>}
       {due && task?.due_date && <span>{'마감일 '+(task.due_date===today?'오늘':groupTitle('day',task.due_date))}</span>}
       {step&&<span>원래 {originalWhen(step.when)}</span>}{label&&<span>{label}</span>}
       {prior && <span>{records.length+1}일째, 지난번 {prior.percent}%</span>}
+      {linked && <span role="img" aria-label={LINK_MARK_LABEL} data-v4-link-mark="">{linkMarkText(!!(recordMeta || moved || step || label))}</span>}
       {heldIds.has(id) && <button type="button" className={styles.failed} onClick={showHeld}>저장 못 함</button>}
       {issues?.map(c => <button type="button" key={c.id} onClick={() => choose(c.id)}>두 기기에서 고침</button>)}
     </div>;

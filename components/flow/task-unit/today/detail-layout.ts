@@ -4,20 +4,21 @@
 
 /** The toast of the '사진·파일' chip (결정 12/1: photos and files are plan-only for now). */
 export const PHOTO_FILE_NOTICE = '사진·파일은 아직 지원하지 않아요. 지금은 링크로 붙여 두세요.';
-/** The '링크' chip: links live in the memo for now (the link item card is step 2). */
+/** The '링크' chip while LINKS_WRITE is off: links live in the memo. */
 export const LINK_IN_MEMO_NOTICE = '메모에 주소를 붙이면 링크로 열려요.';
 
 export type DetailKind = 'task' | 'sub' | 'ongoing' | 'repeat';
 /** The section order (data-v4-dsec) of each kind; a section without anything to show is left out by the caller. */
 export const DETAIL_SECTIONS: Record<DetailKind, readonly string[]> = {
-  task: ['title', 'record', 'when', 'subtasks', 'where', 'notes', 'extra'],
-  ongoing: ['title', 'record', 'when', 'subtasks', 'where', 'notes', 'extra'],
-  repeat: ['title', 'record', 'when', 'subtasks', 'where', 'notes', 'extra'],
+  // 묶음 5 2단계: 링크 (links) and 이어진 일 (after, top-level ordinary tasks only) come after 메모·알림.
+  task: ['title', 'record', 'when', 'subtasks', 'where', 'notes', 'links', 'after', 'extra'],
+  ongoing: ['title', 'record', 'when', 'subtasks', 'where', 'notes', 'links', 'after', 'extra'],
+  repeat: ['title', 'record', 'when', 'subtasks', 'where', 'notes', 'links', 'extra'],
   // A subtask has no subtasks of its own and follows the folder of the task above it.
-  sub: ['title', 'record', 'when', 'notes', 'extra'],
+  sub: ['title', 'record', 'when', 'notes', 'links', 'extra'],
 };
 
-export type ChipKey = 'sub' | 'due' | 'repeat' | 'kind' | 'place' | 'cost' | 'supplies' | 'link' | 'photo' | (string & {});
+export type ChipKey = 'sub' | 'due' | 'repeat' | 'kind' | 'place' | 'cost' | 'supplies' | 'after' | 'link' | 'photo' | (string & {});
 export type Chip = { key: ChipKey; label: string };
 export type ChipInput = {
   kind: DetailKind;
@@ -35,12 +36,14 @@ export type ChipInput = {
   emptyExtras: readonly string[];
   /** Extras cannot be written (a repeat before REPEAT_EXTRAS_WRITE). */
   extrasLocked: boolean;
-  /** The memo already has a link (it shows as a chip under the memo). */
+  /** The 링크 group shows (it has links or one is being added; LINKS_WRITE off: the memo already has a link). */
   hasLink: boolean;
+  /** The '+ 이어진 일' chip (묶음 5 2단계): a top-level task without a link either way, not done. */
+  afterChip?: boolean;
 };
 const EXTRA_LABEL: Record<string, string> = { place: '장소', cost: '비용', supplies: '준비물' };
 
-/** '+' chips in the mockup order: 하위 할 일 · 마감 · 반복 · (목표 / 기록 종류) · 장소 · 비용 · 준비물 · 링크 · 사진·파일. */
+/** '+' chips in the mockup order: 하위 할 일 · 마감 · 반복 · (목표 / 기록 종류) · 장소 · 비용 · 준비물 · (이어진 일) · 링크 · 사진·파일. */
 export function detailChips(i: ChipInput): Chip[] {
   if (i.readOnly) return [];
   const out: Chip[] = [];
@@ -51,6 +54,7 @@ export function detailChips(i: ChipInput): Chip[] {
   if (i.kind === 'task' && !i.repeatFrom) out.push({ key: 'repeat', label: '반복' });
   if (i.kindChip) out.push({ key: 'kind', label: '목표 / 기록 종류' });
   if (!i.extrasLocked) for (const key of i.emptyExtras) if (key !== 'duration') out.push({ key, label: EXTRA_LABEL[key] ?? key });
+  if (i.afterChip) out.push({ key: 'after', label: '이어진 일' });
   if (!i.hasLink) out.push({ key: 'link', label: '링크' });
   out.push({ key: 'photo', label: '사진·파일' });
   return out;

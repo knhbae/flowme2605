@@ -2255,7 +2255,7 @@ test('13. 자세히 정리: 체크+제목 한 줄, 빈 칸은 + 줄, ⋯에는 �
   }
   // Every empty field is one '+' chip, in the mockup order (묶음 5): 하위 · 마감 · 반복 · (기록 종류) · 장소 · 비용 · 준비물 · 링크 · 사진·파일.
   const chips = [...html.matchAll(/data-v4-add="([^"]+)"/g)].map(m => m[1]);
-  assert.deepEqual(chips, ['sub', 'due', 'repeat', 'kind', 'place', 'cost', 'supplies', 'link', 'photo']);
+  assert.deepEqual(chips, ['sub', 'due', 'repeat', 'kind', 'place', 'cost', 'supplies', 'after', 'link', 'photo']);
   assert.ok(html.includes('목표 / 기록 종류'));
   assert.ok(html.includes('data-v4-detail-label="걸리는 시간"'), '걸리는 시간 is a row under 언제, never a chip');
 
@@ -2274,7 +2274,7 @@ test('13. 자세히 정리: 체크+제목 한 줄, 빈 칸은 + 줄, ⋯에는 �
   assert.equal(findElements(tree, el => el.props?.['data-v4-detail-row'] === 'due').length, 1, '마감 row shows while picking');
   assert.equal(findElements(tree, el => el.props?.['data-v4-kind-box'] === '').length, 1, 'kind choices open');
   const chipsAfter = findElements(tree, el => el.type === 'button' && typeof el.props['data-v4-add'] === 'string').map(el => el.props['data-v4-add']);
-  assert.deepEqual(chipsAfter, ['sub', 'repeat', 'place', 'cost', 'supplies', 'link', 'photo']);
+  assert.deepEqual(chipsAfter, ['sub', 'repeat', 'place', 'cost', 'supplies', 'after', 'link', 'photo']);
 
   // A done task: filled circle, struck title, and the date word next to it.
   const doneHtml = renderToStaticMarkup(React.createElement(TaskDetail, { store, id: done.id, today: TODAY, backLabel: '오늘' }));
@@ -2301,7 +2301,7 @@ test('14. 자세히 정리: 진행률·목표형은 오늘 진행 기록 줄의 
   assert.ok(html.includes('>오늘 기록<') && !html.includes('오늘 진행 기록'), 'the label is short enough for one line at 390px (Codex 11/30)');
   assert.match(html, /3\/8잔/);
   const chips = [...html.matchAll(/data-v4-add="([^"]+)"/g)].map(m => m[1]);
-  assert.deepEqual(chips, ['sub', 'repeat', 'cost', 'supplies', 'link', 'photo']);
+  assert.deepEqual(chips, ['sub', 'repeat', 'cost', 'supplies', 'after', 'link', 'photo']);
 });
 
 test('15. 자세히 정리: 반복은 규칙과 끝을 한 줄로 보여 주고(매일 · 끝 없음), 시간 없는 반복에는 알림 줄이 없다', () => {
