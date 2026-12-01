@@ -47,6 +47,7 @@ function acknowledge(s:Snapshot,batch:TuBatch,results:TuOpResult[],now:number,fo
         s.meta.undo=s.meta.undo.filter(entry=>entry.firstOpId!==q.undoContext!.firstOpId);
     }
     if(failed){
+      // Its undo entry stays until the end: folder recovery below may send it again; holdRejected forgets what stays held.
       const draft=heldDraft(q,failed.reason??failed.result,now);
       s.held.set(q.cmdId,draft);s.outbox.delete(q.key);rejected.push({q,draft});
     }

@@ -356,7 +356,8 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
       madeFolder.current = null;
       // The folder made for this line goes again when no task is in it as the line ends (even when the line left it and
       // something was written outside): taken back by its own undo when it can be (Gemini review P2-7).
-      if (made && !store.getTasks().some(task => !task.deleted_at && task.folder_id === made.id)) {
+      // A folder whose creation the server turned down is not taken back: there is nothing there to delete (Codex r2).
+      if (made && !(made.opId && store.isRejected?.([made.opId])) && !store.getTasks().some(task => !task.deleted_at && task.folder_id === made.id)) {
         const target = { firstOpId: made.opId };
         void (made.opId && store.canUndoCommand(target) ? store.undo(target) : store.deleteFolder(made.id, false)).catch(() => {});
       }

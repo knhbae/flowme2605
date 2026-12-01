@@ -143,3 +143,13 @@ test('Codex FIX: the menu toast says 보내는 중, then 저장하지 못했어�
     getHeld: () => [{ cmdId: 'c-1', ops: [{ id: 'task-a', opId: 'op-1', kind: 'task.delete' }] }] as never }));
   assert.ok(refused.includes('저장하지 못했어요') && refused.includes('저장 상태') && !refused.includes('되돌리기'), refused);
 });
+
+test('Codex r2: screens with their own undo drop a refused step and never take back a refused create', () => {
+  const organize = src('../folders/OrganizeMode.tsx');
+  assert.ok(organize.includes('const rejectedStep = (step: OrganizeStep) => !!store.isRejected?.(step.ops.map(op => op.opId));'));
+  assert.ok(organize.includes('const next = prev.filter(step => !rejectedStep(step));'), '되돌리기 N stops counting it');
+  assert.ok(organize.includes('if (rejectedStep(step)) { setSteps(prev => prev.filter(other => other !== step)); return; }'), 'no commands for it');
+  assert.ok(src('../line/LineV21.tsx').includes('!(made.opId && store.isRejected?.([made.opId]))'));
+  assert.ok(src('../line/FolderPicker.tsx').includes("track: [op.id], action: { label: '되돌리기'"));
+  assert.ok(src('FinishBar.tsx').includes("{!store.readOnly && phase !== 'failed' && <button type=\"button\" className={s.undo}"));
+});

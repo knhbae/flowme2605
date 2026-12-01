@@ -75,6 +75,9 @@ export interface TuStore {
    * 'unknown' when it went but its reply was lost, 'sent' when none is left (also a store with no server). A rejected one
    * moves to getHeld(). */
   sendState?(ids: readonly string[]): TuSendState;
+  /** 저장 믿음 (12/1, Codex r2): true when one of these ops is in a command the server turned down. Screens with their own
+   * history (폴더 정리) drop such a step; nothing undoes it. */
+  isRejected?(opIds: readonly string[]): boolean;
   /** The rows an undoable command touched (its undo entry): the last one, or the one that starts with firstOpId. */
   commandIds?(target: { firstOpId: string } | 'last'): string[] | null;
   /** Notes (a day's 한 줄) written on this device that wait to go: the save-status sheet shows and copies them. */

@@ -281,7 +281,7 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, end, e
     onFocus={e => hold('focus', focusVisible(e.target))} onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) hold('focus', false); }}>
     <div className={s.head}>
       <span className={s.say} role="status" aria-live="polite"><b className={s.title}>{target.title}</b> 끝냈어요 · {feelWrite ? '어땠어요?' : '한 줄 남길까요?'}</span>
-      {!store.readOnly && <button type="button" className={s.undo} data-v4-finish-undo="" onClick={() => void undoCheck()}>되돌리기</button>}
+      {!store.readOnly && phase !== 'failed' && <button type="button" className={s.undo} data-v4-finish-undo="" onClick={() => void undoCheck()}>되돌리기</button>}
       <button type="button" className={s.x} aria-label="닫기" data-v4-finish-close="" onClick={dismiss}>✕</button>
     </div>
     {mode === 'write'

@@ -4,7 +4,7 @@
 // choose box (no ≡ dragging, no ▸). What is chosen decides the bar at the bottom; a "›" button first asks for the place
 // (the rows that can take it get a border) and then confirms. Each change is one command (lib/.../actions/organize.ts);
 // 되돌리기 sits right above the bar for 8 seconds and, while in the mode, steps back one change at a time.
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { SAVE_STATUS_LABEL, sendNoticeText, startSendWatch, type SendWatch } from '../../../../lib/flow/task-unit/compute/send-watch';
 import { openSaveStatus } from '../today/preview-context';
 import { useSendPhase } from '../today/use-send-phase';
@@ -103,6 +103,14 @@ export function OrganizeMode({ store, folders, tasks, published, close }: {
     const t = setTimeout(() => setToast(old => (old?.key === toast.key ? null : old)), UNDO_MS);
     return () => clearTimeout(t);
   }, [toast, phase]);
+  // 저장 믿음 (12/1, Codex r2): a step the server turned down leaves 되돌리기 N — undoing it would send new commands for a
+  // move that never happened there. Same rule as the store's undo history (undo.ts forgetRejectedUndo).
+  const rejectedStep = (step: OrganizeStep) => !!store.isRejected?.(step.ops.map(op => op.opId));
+  const held = useSyncExternalStore(store.subscribeStatus, store.getHeld, store.getHeld);
+  useEffect(() => {
+    setSteps(prev => { const next = prev.filter(step => !rejectedStep(step)); return next.length === prev.length ? prev : next; });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [held, store]);
   const watchOps = (ops: readonly TuOp[]) => startSendWatch(store, [...new Set(ops.map(o => o.id))], ops[0]?.opId);
   async function act(ops: TuOp[], label: string, highlight?: string) {
     if (!ops.length || readOnly) return;
@@ -129,6 +137,7 @@ export function OrganizeMode({ store, folders, tasks, published, close }: {
   async function undo() {
     const step = steps.at(-1);
     if (!step || readOnly) return;
+    if (rejectedStep(step)) { setSteps(prev => prev.filter(other => other !== step)); return; }
     setBusy(true);
     try {
       // The server's latest first: a change another device made since stays as it is.

@@ -91,6 +91,23 @@ function inverseFor(op:TuOp, row:TuTask | undefined, folder:TuFolder|undefined, 
     case 'task.restore': return {...h,kind:'task.delete',deleteBatch:newCmdId(),base:row.seq};
   }
 }
+/**
+ * 저장 믿음 (12/1, Codex r2): a command the server turned down leaves the undo history (Ctrl/⌘+Z, 되돌리기 in a notice,
+ * 보기 › 최근 변경 되돌리기, canUndoCommand): undoing it would send a new command for a change the server never took. Its
+ * entry is the one that starts with one of its ops (an entry starts with its command's first op), or with an op of an earlier
+ * queued edit it absorbed (enqueue merges a task.set).
+ */
+export function forgetRejectedUndo(s:Snapshot,cmd:{ops:readonly {opId:string}[];absorbed?:readonly string[]}) {
+  const ids=new Set([...cmd.ops.map(op=>op.opId),...(cmd.absorbed ?? [])]);
+  if(s.meta.undo.some(e=>e.firstOpId!==undefined && ids.has(e.firstOpId)))
+    s.meta.undo=s.meta.undo.filter(e=>e.firstOpId===undefined || !ids.has(e.firstOpId));
+}
+/** The ops of commands the server turned down (held, this generation), with what they absorbed. */
+export function rejectedOpIds(s:Snapshot):Set<string> {
+  const ids=new Set<string>();
+  for(const h of s.held.values())if(!h.previousEpoch){for(const op of h.ops)ids.add(op.opId);for(const id of h.absorbed ?? [])ids.add(id);}
+  return ids;
+}
 export function applyLocal(s:Snapshot,ops:readonly TuOp[],now:number,logUndo:boolean,edit?:string) {
   const inverse:Inverse = {ops:[],...(logUndo?{firstOpId:ops[0]?.opId}:{}),...(edit?{edit}:{})};
   const detached=new Map<string,string>();

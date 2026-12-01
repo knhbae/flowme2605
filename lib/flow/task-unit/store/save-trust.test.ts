@@ -198,3 +198,99 @@ test('Codex FIX: 정리 모드 moving a task to another folder, refused (400), r
     assert.equal(sendNoticeText(sendPhase(store, watch), '일에 옮겼어요'), SEND_FAILED_TEXT);
   } finally { store.close(); }
 });
+
+// Codex r2 (12/1): a command the server turned down leaves every undo path; undoing it never makes a new command.
+function refusing(server: TuMemoryBackend) {
+  const state = { refuse: false };
+  const transport: TuTransport = async req => state.refuse && req.kind === 'apply' ? { ok: false, reason: 'invalid' } : server.handle(owner, req);
+  return { state, transport };
+}
+test('Codex r2: a refused move leaves the undo history; 되돌리기 / Ctrl+Z make no command', async () => {
+  const server = new TuMemoryBackend([owner], () => now);
+  const { state, transport } = refusing(server);
+  const { store, id } = await withTask(server, transport);
+  try {
+    await store.flush();
+    state.refuse = true;
+    await store.moveTask(id, tomorrow, 'K', TODAY);
+    const target = { firstOpId: store.peekUndo!()!.firstOpId! };
+    assert.equal(store.canUndoCommand(target), true, 'undoable while it is on its way');
+    await store.flush();
+    assert.equal(store.getHeld().length, 1);
+    assert.equal(store.isRejected?.([target.firstOpId]), true);
+    assert.equal(store.canUndoCommand(target), false);
+    assert.deepEqual(store.commandIds?.(target), null);
+    // The put of the task was accepted earlier: it is the last undoable change now, not the refused move.
+    assert.notEqual(store.peekUndo?.()?.firstOpId, target.firstOpId);
+    const before = store.getHeld().length;
+    await assert.rejects(store.undo(target), /되돌릴 수 없습니다/);
+    assert.equal(store.getHeld().length, before);
+    assert.equal(store.sendState?.([id]), 'sent', 'nothing new queued for the task');
+  } finally { store.close(); }
+});
+
+test('Codex r2: edits merged into one queued command all leave the history when it is refused', async () => {
+  const server = new TuMemoryBackend([owner], () => now);
+  const { state, transport } = refusing(server);
+  const { store, id } = await withTask(server, transport);
+  try {
+    await store.flush();
+    const accepted = store.peekUndo?.()?.firstOpId;
+    state.refuse = true;
+    await store.setTitle(id, '장보기 1');
+    const first = store.peekUndo!()!.firstOpId!;
+    await store.setTitle(id, '장보기 2');
+    const second = store.peekUndo!()!.firstOpId!;
+    assert.notEqual(first, second);
+    await store.flush();
+    assert.equal(store.getHeld().length, 1);
+    assert.equal(store.isRejected?.([first]), true, 'the absorbed edit counts as refused');
+    assert.equal(store.canUndoCommand({ firstOpId: first }), false);
+    assert.equal(store.canUndoCommand({ firstOpId: second }), false);
+    assert.equal(store.peekUndo?.()?.firstOpId, accepted);
+  } finally { store.close(); }
+});
+
+test('Codex r2: a 정리 모드 step refused by the server reads as rejected; an accepted one does not', async () => {
+  const server = new TuMemoryBackend([owner], () => now);
+  const { state, transport } = refusing(server);
+  const store = await device(server, transport);
+  const life = 'folder-' + newTaskId().slice(5), work = 'folder-' + newTaskId().slice(5), id = newTaskId();
+  try {
+    await store.putFolder(life, '생활', 'A'); await store.putFolder(work, '일', 'B');
+    await store.putTask(id, { ...row('장보기'), folder_id: life });
+    await store.flush();
+    const move = (folder: string) => [{ id, opId: 'op-' + newTaskId().slice(5), at: now, kind: 'task.set' as const, group: 'folder' as const, base: store.getTask(id)!.seq, value: { folder_id: folder } }];
+    const ok = move(work);
+    await store.commitOps(ok); await store.flush();
+    assert.equal(store.isRejected?.(ok.map(o => o.opId)), false);
+    state.refuse = true;
+    const refused = move(life);
+    await store.commitOps(refused); await store.flush();
+    assert.equal(store.isRejected?.(refused.map(o => o.opId)), true);
+    assert.equal(store.canUndoCommand({ firstOpId: ok[0].opId }), true, 'the accepted step keeps its undo');
+  } finally { store.close(); }
+});
+
+test('Codex r2: an undo entry for a refusal held before this rule goes when the store opens', async () => {
+  const server = new TuMemoryBackend([owner], () => now);
+  const { state, transport } = refusing(server);
+  const database = memoryDatabase({ durable: true });
+  const open1 = () => createTuStore({ owner, open, database, transport, autoSync: false, now: () => now, online: () => true, wait: async () => {},
+    storage: { getItem: () => null, setItem: () => {}, removeItem: () => {} } });
+  const first = await open1();
+  const id = newTaskId();
+  await first.putTask(id, row('장보기'));
+  await first.flush();
+  state.refuse = true;
+  await first.moveTask(id, tomorrow, 'K', TODAY);
+  await first.flush();
+  const refusedOp = first.getHeld()[0].ops[0].opId;
+  first.close();
+  // As an older build left it: the refused command's undo entry still in the history.
+  await database.change('meta', s => { s.meta.undo = [...s.meta.undo, { ops: [], firstOpId: refusedOp }]; });
+  const again = await open1();
+  try {
+    assert.equal(again.canUndoCommand({ firstOpId: refusedOp }), false);
+  } finally { again.close(); }
+});

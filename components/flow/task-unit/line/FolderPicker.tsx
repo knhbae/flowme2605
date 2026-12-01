@@ -151,8 +151,9 @@ export function FolderFind(props: FolderFindProps) {
     }
     const undoMade = props.undoMade;
     const text = createdText(op.row.title);
-    snack(undoMade === false ? { text, duration: 4000 }
-      : undoMade ? { text, duration: 4000, action: { label: '되돌리기', run: () => { undoMade(op.id); void store.undo({ firstOpId: op.opId }).catch(() => {}); } } }
+    // 저장 믿음 (12/1): the notice waits for the server on the new folder; a refused one offers 저장 상태, not 되돌리기.
+    snack(undoMade === false ? { text, duration: 4000, track: [op.id] }
+      : undoMade ? { text, duration: 4000, track: [op.id], action: { label: '되돌리기', run: () => { undoMade(op.id); void store.undo({ firstOpId: op.opId }).catch(() => {}); } } }
       : { text, duration: 4000, undo: { firstOpId: op.opId } });
     pick(op.id, { opId: op.opId, title: op.row.title });
   }

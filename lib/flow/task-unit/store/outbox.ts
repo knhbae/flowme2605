@@ -11,6 +11,7 @@ import { ONGOING_WRITE } from '../model/ongoing-read';
 import { gateOngoingOpForSend } from '../model/ongoing-wire';
 import { isTuOp } from '../model/wire';
 import { rowKey, type Held, type Queued, type Snapshot } from './idb';
+import { forgetRejectedUndo } from './undo';
 
 const encoder = new TextEncoder();
 const bytes = (value: unknown) => encoder.encode(JSON.stringify(value)).length;
@@ -39,7 +40,7 @@ export function enqueue(s:Snapshot, ops:readonly TuOp[], now:number, merge = tru
     const previous = [...s.outbox.values()].reverse().find(cmd=>cmd.ops.some(o=>o.id===op.id));
     const old = previous?.ops[0];
     if (previous && !previous.batchId && previous.ops.length===1 && old?.kind==='task.set' && old.group===op.group) {
-      const combined = {...previous,unfiled,ops:[{...op,base:old.base}]};
+      const combined = {...previous,unfiled,ops:[{...op,base:old.base}],absorbed:[...(previous.absorbed ?? []),...previous.ops.map(o=>o.opId)]};
       s.outbox.set(previous.key,combined);
       return combined;
     }
@@ -140,12 +141,13 @@ export function resolveQueuedRepeatBases(s: Snapshot, now = Date.now()) {
 }
 export function heldDraft(q:Queued,reason:string,now:number):Held {
   const previousNote = q.undoContext?.s3?.flatMap(effect => effect.effect.entries).find(entry => entry.kind === 'recordNote')?.before;
-  return {cmdId:q.cmdId,key:q.key,ops:q.ops,reason,heldAt:now,
+  return {cmdId:q.cmdId,key:q.key,ops:q.ops,reason,heldAt:now,...(q.absorbed?.length ? {absorbed:q.absorbed} : {}),
     ...(q.trackReceipt ? {trackReceipt:true,undoContext:q.undoContext} : {}),
     ...(q.originalRetry ? {originalTried:true} : {}),
     ...(previousNote && 'fields' in previousNote ? {recoveryNote:previousNote.fields.note ?? ''} : {})};
 }
 export function holdRejected(s:Snapshot, q:Queued, reason:string, now:number, organize=true) {
+  forgetRejectedUndo(s,q);
   let latest = heldDraft(q,reason,now);
   const edit = q.ops[0];
   if (q.ops.length === 1 && reason === 'missing' && edit?.kind === 'task.set' && edit.group === 'title') {
@@ -364,7 +366,7 @@ export function completeReceipt(batch:TuBatch, results:readonly TuOpResult[],ord
   return ids.size===orderedIds.length && ids.size===results.length && actual.size===results.length && [...ids].every(id=>actual.has(id));
 }
 export function keepPending(s:Snapshot,reason:string,now:number,previousEpoch=false) {
-  for (const q of s.outbox.values()) s.held.set(q.cmdId,{...heldDraft(q,reason,now),previousEpoch});
+  for (const q of s.outbox.values()) {forgetRejectedUndo(s,q);s.held.set(q.cmdId,{...heldDraft(q,reason,now),previousEpoch});}
   s.outbox.clear();
   s.meta.unconfirmedBatches=[];
   organizeHeldNotes(s);

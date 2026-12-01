@@ -12,8 +12,11 @@ export type RowValue = TuTask | TuFolder | TuDayRecord | TuConflict | S3Row;
 export type StoredRow = { kind: Kind; id: string; value: RowValue; local: {server: RowValue | null} | null };
 export type Queued = TuCommand & {key: number; createdAt: number; batchId?: string; unfiled?:string; undoContext?:Inverse; trackReceipt?:boolean; resolvesHeld?:string; pendingBaseOps?:string[];
   /** 다시 시도 sent the held originals (same opIds): a rejection of them becomes the fresh retry, not a hold (held-retry.ts). */
-  originalRetry?:boolean};
-export type Held = TuHeldCommand & {key: number; undoContext?:Inverse; trackReceipt?:boolean;
+  originalRetry?:boolean;
+  /** 저장 믿음 (12/1): ops of earlier queued edits this command took the place of (enqueue merges a task.set). A rejection
+   * of this command is theirs too, so their undo entries go with it (undo.ts forgetRejectedUndo). */
+  absorbed?:string[]};
+export type Held = TuHeldCommand & {key: number; undoContext?:Inverse; trackReceipt?:boolean; absorbed?:string[];
   /** Held again after 다시 시도 sent its originals: the next 다시 시도 goes fresh (held-retry.ts). */
   originalTried?:boolean};
 type MoveEntry={id:string;effect:TuMoveEffect};

@@ -21,7 +21,7 @@ import { acceptOpen, isSendStop } from './sync-state';
 import { Sender, type TuTransport } from './sender';
 import { saveStatus } from './status';
 import { coordinate, type TabOptions } from './tabs';
-import { applyLocal,commandUndoIndex } from './undo';
+import { applyLocal,commandUndoIndex,forgetRejectedUndo,rejectedOpIds } from './undo';
 import { localOpText,readOwnerStagedDetailOps,type LocalText } from './returned-recovery';
 
 export interface TuStoreOptions {
@@ -93,6 +93,8 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
   let savedOld:Map<string,TuJournalEntry>|undefined,oldDayDrafts:readonly TuDayMemoEdit[]=[];
   let snapshot=await database.change('meta',s=>{
     organizeHeldNotes(s);
+    // 저장 믿음 (12/1, Codex r2): a refusal held before this rule leaves the undo history too.
+    for(const h of s.held.values())if(!h.previousEpoch)forgetRejectedUndo(s,h);
     if(!s.meta.deviceId)s.meta.deviceId=newDeviceId();
     dayDrafts=new DayMemoDrafts(options.owner,s.meta.deviceId,storage,
       Array.from(s.rows.values()).flatMap(r=>r.kind==='dayMemo'?[r.id]:[]));
@@ -415,6 +417,10 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
       }
       waitingCache={snapshot,notes:waitingCache && equal(waitingCache.notes,notes)?waitingCache.notes:notes};
       return waitingCache.notes;
+    },
+    isRejected(opIds){
+      const rejected=rejectedOpIds(snapshot);
+      return opIds.some(id=>rejected.has(id));
     },
     commandIds(target){
       const entries=snapshot.meta.undo;
