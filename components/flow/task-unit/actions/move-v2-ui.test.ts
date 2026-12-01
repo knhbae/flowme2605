@@ -59,7 +59,7 @@ test('folder on folder sheet: a plain merge confirmation ("업무에 합칠까�
   assert.ok(html.includes('<h2>업무에 합칠까요?</h2>'));
   assert.ok(!html.includes('안으로 넣기'), 'step 2 (a folder.parent op) is not shown');
   assert.ok(html.includes('aria-pressed="true">업무</button>'), 'the folder dropped on keeps its name by default');
-  assert.ok(html.includes('할 일 <b>1개</b>') && html.includes('폴더는 복구함으로 가요'));
+  assert.ok(html.includes('할 일 <b>1개</b>') && html.includes('폴더는 휴지통으로 가요'));
   assert.ok(!tag(html, 'data-v2-merge').includes('disabled'), '합치기 is on');
 });
 

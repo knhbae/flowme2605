@@ -130,7 +130,7 @@ export function ImportFolder({owner,flow,choice,today,call,onChange,carried,onDo
     {pending.kind!=='import.undo'&&<p>{pending.folderName} · 선택한 단계 {pending.choice.selected.length}개</p>}
     {busy?<p role="status">요청을 확인하고 있습니다.</p>:<button type="button" onClick={()=>void write()}>같은 요청으로 결과 확인</button>}
     {message&&<p role="alert">{message}</p>}</section>;
-  if(undone)return <section><h2>가져오기를 되돌렸습니다</h2><p>복구함으로 {undone.affected}개{undone.kept?' · 고친 일 '+undone.kept+'개 남김':''}</p>
+  if(undone)return <section><h2>가져오기를 되돌렸습니다</h2><p>휴지통으로 {undone.affected}개{undone.kept?' · 고친 일 '+undone.kept+'개 남김':''}</p>
     <a href="/alpha">내 공간으로</a></section>;
   if(receipt)return <section><h2>내 폴더에 가져왔습니다</h2><p>{name} · {receipt.affected}개</p>
     <a href={'/alpha?'+new URLSearchParams({folderId:receipt.folderId})}>가져온 폴더 열기</a>

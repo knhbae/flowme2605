@@ -10,13 +10,13 @@ import type { TuConflict } from '../../../../lib/flow/task-unit/model/types';
 import { conflictHeading, openConflictItems } from '../../../../lib/flow/task-unit/compute/conflict-list';
 type RecoveryView=typeof import('./HeldNoteRecovery')['default'];
 const noNotes: readonly TuWaitingNote[] = [], noConflicts: readonly TuConflict[] = [];
-const labels: Record<TuSaveState, string> = {saved:'저장됨',saving:'저장 중',offline:'연결 끊김',failed:'저장 못 함',conflict:'다른 기기에서 고침','memo-draft':'저장 안 한 메모'};
+const labels: Record<TuSaveState, string> = {saved:'저장됨',saving:'저장 중',offline:'연결 끊김',failed:'저장 못 함',conflict:'다른 기기에서 고침','memo-draft':'저장 안 한 하루 메모'};
 const icons: Record<TuSaveState, string> = {saved:'✓',saving:'◷',offline:'↯',failed:'!',conflict:'⇄','memo-draft':'◷'};
 const descriptions: Record<TuSaveState,string> = {
   saved:'모든 변경 내용을 저장했습니다.', saving:'이 기기에서 바꾼 내용을 저장하고 있습니다.',
   offline:'연결이 돌아오면 이 기기에 남은 할 일을 보냅니다.', failed:'저장하지 못한 내용이 있습니다. 필요한 글을 복사해 보관할 수 있습니다.',
   conflict:'같은 칸을 두 기기에서 고쳤습니다. 고를 때까지 각 기기는 자기 값을 보여 줍니다. 아래에서 남길 값을 고르세요.',
-  'memo-draft':'그날의 메모에 쓰던 글이 있습니다. 메모 저장을 누르면 계정에 저장합니다.',
+  'memo-draft':'하루 메모에 쓰던 글이 있습니다. 메모 저장을 누르면 계정에 저장합니다.',
 };
 export function SaveBadge({store, open, setOpen, choose}: {store: TuStore; open: boolean; setOpen: (open: boolean) => void;
   /** 저장 믿음 (12/1): opens the 두 기기에서 고침 window for one open conflict. */
@@ -101,7 +101,7 @@ export function SaveBadge({store, open, setOpen, choose}: {store: TuStore; open:
           <button type="button" disabled={store.readOnly} onClick={()=>choose(item.id)}>남길 값 고르기</button>
         </div>)}
         {status.state!=='saved' && waitingNotes.map(note=><div key={note.opId} className={styles.held} data-tu-waiting-note="">
-          <strong>기기에서 기다리는 메모</strong>
+          <strong>기기에서 기다리는 기록</strong>
           <p>{noteLabel(note)} · {note.text}</p>
           <button type="button" onClick={()=>void copy(note.text)}>글로 복사</button>
         </div>)}
@@ -118,8 +118,8 @@ export function SaveBadge({store, open, setOpen, choose}: {store: TuStore; open:
             const oldest=held.find(h=>h.copyBeforeDiscard && noteDraft(h)?.key===draft.key)?.cmdId===command.cmdId;
             if(Recovery)return <Recovery key={command.cmdId} store={store} command={command} text={draft.text} copy={copy} oldest={oldest}/>;
             const op=command.ops[0];
-            return <div key={command.cmdId} className={styles.held}><strong>저장 못 한 메모</strong>
-              {(op.kind==='note.put'||op.kind==='note.delete') && <p>먼저 저장된 메모 · {store.getSavedNote(op.target,op.id,op.day).text||'비어 있음'}</p>}
+            return <div key={command.cmdId} className={styles.held}><strong>저장 못 한 기록</strong>
+              {(op.kind==='note.put'||op.kind==='note.delete') && <p>먼저 저장된 기록 · {store.getSavedNote(op.target,op.id,op.day).text||'비어 있음'}</p>}
               <p>내가 보낸 내용 · {draft.text||'메모 지우기'}</p>
               <button type="button" onClick={()=>void copy(draft.text)}>글로 복사</button></div>;
           }
@@ -131,7 +131,7 @@ export function SaveBadge({store, open, setOpen, choose}: {store: TuStore; open:
             return [{id:op.opId,day:op.day,text:[...('title_snapshot' in op.value?[row.title_snapshot]:[]),...('memo' in op.value?[row.memo??'']:[])].join('\n')}];
           }):[];
           return <div key={command.cmdId} className={styles.held}>
-            {(command.reason==='legacy-note' || command.ops.some(op=>op.kind.startsWith('note.'))) && <strong>{command.ops[0].kind==='note.undo' ? '되돌리지 못한 메모' : '저장 못 한 메모'}</strong>}
+            {(command.reason==='legacy-note' || command.ops.some(op=>op.kind.startsWith('note.'))) && <strong>{command.ops[0].kind==='note.undo' ? '되돌리지 못한 기록' : '저장 못 한 기록'}</strong>}
             {command.reason==='folder-name' && <p>같은 이름의 폴더가 있습니다. 필요한 글을 복사해 보관하세요.</p>}
             {command.source && <p>각 줄에 2,000자까지 남겼습니다. 아래에서 원문 전체를 복사할 수 있습니다.</p>}
             {savedVersions.map(v=><div key={v.id}><strong>{v.day} 먼저 저장된 내용</strong>

@@ -65,7 +65,7 @@ export function AccountDeletion({access,backup,today,close}:{access:ErasureAcces
       {backup&&<button type="button" disabled={busy||store.readOnly} onClick={()=>void begin('backup')}>개인 백업 파일로 받기</button>}
       <button type="button" disabled={busy||store.readOnly} onClick={()=>void begin('skip')}>내보내지 않고 계속</button>
       {busy&&<p role="status">계정 내용을 확인하고 있습니다.</p>}</>:
-      <><p>할 일 {ready.info.counts.tasks}개 · 폴더 {ready.info.counts.folders}개 · 반복 {ready.info.counts.repeats}개 · 그날 메모 {ready.info.counts.dayMemos}개 · 공개 Flow {ready.info.counts.publishedFlows}개 · 예전 글 {ready.info.counts.legacyDocuments}개</p>
+      <><p>할 일 {ready.info.counts.tasks}개 · 폴더 {ready.info.counts.folders}개 · 반복 {ready.info.counts.repeats}개 · 하루 메모 {ready.info.counts.dayMemos}개 · 공개 Flow {ready.info.counts.publishedFlows}개 · 예전 글 {ready.info.counts.legacyDocuments}개</p>
         <ConfirmationWord value={confirm} set={setConfirm} busy={store.readOnly} submit={erase} label="내 계정 영구 삭제"/>
         <button type="button" onClick={()=>{setReady(null);setConfirm('');}}>다시 내보내기</button></>}
     {error&&<p role="alert">{error}</p>}</DailyDialog>;

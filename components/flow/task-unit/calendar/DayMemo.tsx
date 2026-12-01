@@ -24,7 +24,7 @@ export function DayMemo({row,store}:{row:Memo;owner:string;store:TuStore}){
     finally{setBusy(false);}
   }
   return <div data-tu-day-memo={row.id}>
-    <label>그날의 메모<textarea value={draft?.body??row.body} readOnly={store.readOnly} rows={2}
+    <label>하루 메모<textarea value={draft?.body??row.body} readOnly={store.readOnly} rows={2}
       onCompositionStart={()=>{compose.current=true;}} onCompositionEnd={()=>{compose.current=false;}}
       onChange={event=>input(event.target.value)}/></label>
     {draft&&<button type="button" disabled={busy||store.readOnly} onClick={()=>void save()}>메모 저장</button>}
