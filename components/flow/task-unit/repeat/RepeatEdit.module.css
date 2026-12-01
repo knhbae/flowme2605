@@ -3,20 +3,20 @@
 /* ---------- occurrence row (inline edit + 이번만 tag) ---------- */
 .occ {
   min-width: 0;
-  padding: 0 2px 0 5px;
+  padding: 0 2px 0 4px;
 }
 .row {
   display: flex;
   align-items: flex-start;
   gap: 0;
   min-height: 46px;
-  border-radius: 10px;
+  border-radius: 8px;
 }
 .rowEditing {
   background: var(--v4-tint);
 }
 :global([data-tu-preview="today-v4"][data-v4-kb-focus]) .rowEditing {
-  box-shadow: inset 0 0 0 1.5px var(--v4-acc);
+  box-shadow: inset 0 0 0 2px var(--v4-focus);
 }
 .mark {
   flex: none;
@@ -58,7 +58,7 @@
   border-radius: 50%;
   border: 2px solid var(--v4-cbb);
   font-size: 12px;
-  font-weight: 800;
+  font-weight: 700;
   color: var(--v4-onacc);
 }
 .mark[aria-pressed="true"] .markCircle {
@@ -91,7 +91,7 @@
   -webkit-tap-highlight-color: transparent;
 }
 .titleColTimed .titleInput {
-  padding: 0 2px 10px 0;
+  padding: 0 2px 8px 0;
   min-height: 32px;
 }
 .titleInput:focus,
@@ -134,8 +134,8 @@
 }
 .recordMeta {
   margin-top: -4px;
-  padding: 0 12px 6px 44px;
-  font-size: 12.5px;
+  padding: 0 12px 8px 44px;
+  font-size: 13px;
   line-height: 1.35;
   color: var(--v4-ink2);
 }
@@ -143,8 +143,8 @@
   display: inline-flex;
   align-items: center;
   height: 22px;
-  padding: 0 7px;
-  border-radius: 7px;
+  padding: 0 8px;
+  border-radius: 8px;
   background: #e8eefb;
   color: #3d5fb3;
   font-size: 12px;
@@ -159,7 +159,7 @@
   height: 22px;
   padding: 0 4px;
   color: var(--v4-flow-ink);
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 700;
   line-height: 1;
   white-space: nowrap;
@@ -174,8 +174,8 @@
   display: inline-flex;
   align-items: center;
   height: 22px;
-  padding: 0 7px;
-  border-radius: 7px;
+  padding: 0 8px;
+  border-radius: 8px;
   background: var(--v4-latebg);
   color: var(--v4-late);
   font-size: 12px;
@@ -187,8 +187,8 @@
   display: inline-flex;
   align-items: center;
   height: 22px;
-  padding: 0 6px;
-  border-radius: 7px;
+  padding: 0 8px;
+  border-radius: 8px;
   background: var(--v4-field);
   color: var(--v4-ink2);
   font-size: 12px;
@@ -199,8 +199,8 @@
   display: inline-flex;
   align-items: center;
   height: 22px;
-  padding: 0 7px;
-  border-radius: 6px;
+  padding: 0 8px;
+  border-radius: 8px;
   background: var(--v4-latebg2, var(--v4-latebg));
   color: var(--v4-latetx, var(--v4-late));
   font-size: 12px;
@@ -229,7 +229,7 @@
   list-style: none;
   margin: 0 0 4px 44px;
   padding: 0;
-  font-size: 14.5px;
+  font-size: 16px;
 }
 .children label {
   display: flex;
@@ -239,7 +239,7 @@
   color: var(--v4-ink);
 }
 .memoWrap {
-  padding: 0 10px 4px 44px;
+  padding: 0 8px 4px 44px;
 }
 .memoInput {
   field-sizing: content;
@@ -247,13 +247,13 @@
   display: block;
   width: 100%;
   min-height: 34px;
-  padding: 6px 9px;
+  padding: 8px 8px;
   border: 0;
   border-inline-start: 2px solid var(--v4-line);
   background: transparent;
   color: var(--v4-ink2);
   font: inherit;
-  font-size: 14.5px;
+  font-size: 16px;
   line-height: 1.45;
   resize: none;
   overflow: hidden;
@@ -269,8 +269,8 @@
   color: var(--v4-ink);
 }
 :global([data-tu-preview="today-v4"][data-v4-kb-focus]) .memoInput:focus-visible {
-  box-shadow: inset 0 0 0 1.5px var(--v4-acc);
-  border-radius: 6px;
+  box-shadow: inset 0 0 0 2px var(--v4-focus);
+  border-radius: 8px;
 }
 .rowErr {
   margin: 2px 12px 4px 38px;
@@ -289,7 +289,7 @@
   gap: 8px;
   width: 100%;
   min-height: 48px;
-  padding: 6px 8px;
+  padding: 8px 8px;
   border: 0;
   border-bottom: 1px solid var(--v4-line);
   background: none;
@@ -313,7 +313,7 @@
 }
 .menuSub {
   flex: none;
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--v4-ink3);
   text-align: end;
   max-width: 55%;
@@ -325,7 +325,7 @@
 }
 .menuHighlight .menuSub {
   color: var(--v4-accd);
-  font-weight: 500;
+  font-weight: 600;
 }
 .menuDanger {
   color: var(--v4-red);
@@ -347,7 +347,7 @@
 
 .confirmText {
   margin: 4px 8px 10px;
-  font-size: 15px;
+  font-size: 16px;
   line-height: 1.5;
   color: var(--v4-ink);
   overflow-wrap: anywhere;
@@ -355,10 +355,10 @@
 .confirmCheck {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   min-height: 44px;
   margin: 0 8px 10px;
-  font-size: 14.5px;
+  font-size: 16px;
   color: var(--v4-ink2);
   cursor: pointer;
 }
@@ -379,9 +379,9 @@
 .btnDanger {
   min-height: 44px;
   padding: 0 16px;
-  border-radius: 10px;
+  border-radius: 8px;
   font: inherit;
-  font-size: 14.5px;
+  font-size: 16px;
   font-weight: 600;
   cursor: pointer;
 }
@@ -411,17 +411,17 @@
 .progressQuick {
   display: grid;
   grid-template-columns: repeat(6, minmax(0, 1fr));
-  gap: 6px;
+  gap: 8px;
   margin: 4px 8px 10px;
 }
 .progressQuick button {
   min-height: 40px;
   border: 0;
-  border-radius: 10px;
+  border-radius: 8px;
   background: var(--v4-sheetfield, var(--v4-field));
   color: var(--v4-ink);
   font: inherit;
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 700;
   cursor: pointer;
 }
@@ -436,14 +436,14 @@
   align-items: center;
   gap: 8px;
   margin: 0 8px 12px;
-  font-size: 15px;
+  font-size: 16px;
 }
 .progressInputRow input {
   width: 84px;
   min-height: 44px;
-  padding: 0 10px;
+  padding: 0 8px;
   border: 1px solid var(--v4-line);
-  border-radius: 10px;
+  border-radius: 8px;
   background: var(--v4-sheetfield, var(--v4-field));
   color: var(--v4-ink);
   font: inherit;
@@ -453,13 +453,13 @@
 .detailSaveBtn {
   margin-inline-start: auto;
   min-height: 36px;
-  padding: 0 14px;
+  padding: 0 16px;
   border: 0;
-  border-radius: 10px;
+  border-radius: 8px;
   background: var(--v4-acc);
   color: var(--v4-onacc);
   font: inherit;
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 700;
   cursor: pointer;
 }
@@ -470,10 +470,10 @@
 .detailNote {
   margin: 2px 6px 2px;
   padding: 8px 12px;
-  border-radius: 10px;
+  border-radius: 8px;
   background: var(--v4-tint);
   color: var(--v4-accd);
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 600;
 }
 .detailTitleInput {
@@ -484,7 +484,7 @@
   background: transparent;
   color: var(--v4-ink);
   font: inherit;
-  font-size: 17px;
+  font-size: 18px;
   font-weight: 700;
   caret-color: var(--v4-acc);
   -webkit-tap-highlight-color: transparent;
@@ -495,23 +495,23 @@
   outline-offset: 0 !important;
 }
 .detailExpand {
-  padding: 6px 10px 10px;
+  padding: 8px 8px 8px;
 }
 .choices {
   display: flex;
   flex-wrap: wrap;
-  gap: 6px;
+  gap: 8px;
   margin-bottom: 8px;
 }
 .choices button {
   min-height: 40px;
   padding: 0 12px;
   border: 1px solid var(--v4-line);
-  border-radius: 10px;
+  border-radius: 8px;
   background: var(--v4-bg);
   color: var(--v4-ink);
   font: inherit;
-  font-size: 14px;
+  font-size: 13px;
   cursor: pointer;
 }
 .choices button[aria-pressed="true"] {
@@ -526,15 +526,15 @@
   align-items: center;
   gap: 8px;
   margin: 6px 0;
-  font-size: 14px;
+  font-size: 13px;
   color: var(--v4-ink2);
 }
 .fieldRow input,
 .fieldRow select {
   min-height: 40px;
-  padding: 0 10px;
+  padding: 0 8px;
   border: 1px solid var(--v4-line);
-  border-radius: 10px;
+  border-radius: 8px;
   background: var(--v4-bg);
   color: var(--v4-ink);
   font: inherit;
@@ -551,11 +551,11 @@
   min-height: 44px;
   padding: 0 12px;
   border: 0;
-  border-radius: 10px;
+  border-radius: 8px;
   background: var(--v4-bg);
   color: var(--v4-ink);
   font: inherit;
-  font-size: 14.5px;
+  font-size: 16px;
   text-align: start;
   cursor: pointer;
 }
@@ -565,7 +565,7 @@
   font-weight: 700;
 }
 .subList {
-  padding: 4px 10px 10px 10px;
+  padding: 4px 8px 8px 8px;
 }
 .subItem {
   display: flex;
@@ -588,13 +588,13 @@
   flex: 1;
   min-width: 0;
   min-height: 40px;
-  padding: 0 10px;
+  padding: 0 8px;
   border: 0;
-  border-radius: 10px;
+  border-radius: 8px;
   background: var(--v4-bg);
   color: var(--v4-ink);
   font: inherit;
-  font-size: 14.5px;
+  font-size: 16px;
 }
 .subDel {
   min-width: 36px;
@@ -612,12 +612,12 @@
   background: none;
   color: var(--v4-accd);
   font: inherit;
-  font-size: 14.5px;
+  font-size: 16px;
   font-weight: 700;
   cursor: pointer;
 }
 .memoHint {
-  font-size: 12.5px;
+  font-size: 13px;
   color: var(--v4-ink3);
 }
 .detailMemo {

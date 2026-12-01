@@ -1,29 +1,29 @@
 /* 끝낼 때 한 줄 v2 · 미니바 (style-mockup/finish-note-v2.html .mbar). Same spot as the snackbar: above the tab bar on a phone;
    PC docks it to the list column's bottom-right at 440px (FinishBar sets right/width inline). */
 .bar { position: fixed; left: 12px; right: 12px; bottom: calc(68px + env(safe-area-inset-bottom)); z-index: 18; margin: 0 auto; max-width: 520px;
-  overflow: hidden; padding: 5px 8px 7px 12px; border-radius: 14px; border: 1px solid var(--v4-line);
+  overflow: hidden; padding: 4px 8px 8px 12px; border-radius: 12px; border: 1px solid var(--v4-line);
   background: var(--v4-bg); color: var(--v4-ink); box-shadow: 0 8px 24px var(--v4-shadow); animation: finishUp .18s ease; }
 .write { padding-bottom: 8px; }
 :global([data-v4-layout="tablet"]) .bar { bottom: max(16px, env(safe-area-inset-bottom)); }
 @keyframes finishUp { from { transform: translateY(160%); } to { transform: none; } }
-.head { display: flex; align-items: center; gap: 6px; height: 18px; font-size: 0.6875rem; color: var(--v4-ink3); white-space: nowrap; }
+.head { display: flex; align-items: center; gap: 8px; height: 18px; font-size: 0.6875rem; color: var(--v4-ink3); white-space: nowrap; }
 .say { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .title { color: var(--v4-ink); font-weight: 600; }
 .undo { margin-left: auto; min-height: 24px; padding: 0 4px; border: 0; background: none; font: inherit; font-size: 0.75rem; font-weight: 700; color: var(--v4-accd); }
 .x { min-height: 24px; min-width: 24px; padding: 0 2px; border: 0; background: none; font: inherit; font-size: .85rem; color: var(--v4-ink3); }
-.row { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
-.feel { min-height: 30px; padding: 0 13px; border-radius: 999px; border: 1px solid var(--v4-line); background: var(--v4-field); color: var(--v4-ink);
+.row { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
+.feel { min-height: 30px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--v4-line); background: var(--v4-field); color: var(--v4-ink);
   font: inherit; font-size: 0.875rem; }
 .feel[aria-pressed="true"] { border-color: currentColor; background: var(--v4-bg); font-weight: 700; }
 .easy[aria-pressed="true"] { color: var(--v4-acc); }
 .ok[aria-pressed="true"] { color: var(--v4-ink2); }
 .hard[aria-pressed="true"] { color: var(--v4-late); }
-.pen { margin-left: auto; min-height: 30px; padding: 0 10px; border-radius: 999px; border: 1px dashed var(--v4-cbb); background: none;
+.pen { margin-left: auto; min-height: 30px; padding: 0 8px; border-radius: 999px; border: 1px dashed var(--v4-cbb); background: none;
   color: var(--v4-ink2); font: inherit; font-size: 0.875rem; white-space: nowrap; }
 .pen.has { border-style: solid; color: var(--v4-accd); }
 .line { flex: 1; min-width: 0; border: 0; border-bottom: 2px solid var(--v4-acc); background: none; color: var(--v4-ink); font: inherit;
-  font-size: 16px; padding: 5px 0; outline: none; }
-.go { min-height: 32px; padding: 0 12px; border: 0; border-radius: 9px; background: var(--v4-acc); color: var(--v4-onacc); font: inherit;
+  font-size: 16px; padding: 4px 0; outline: none; }
+.go { min-height: 32px; padding: 0 12px; border: 0; border-radius: 8px; background: var(--v4-acc); color: var(--v4-onacc); font: inherit;
   font-size: 0.875rem; font-weight: 700; }
 .error { margin: 4px 0 0; font-size: 0.75rem; color: var(--v4-red); }
 .status { margin-left: 6px; min-height: 24px; padding: 0 4px; border: 0; background: none; font: inherit; font-weight: 700; color: var(--v4-accd); text-decoration: underline; }

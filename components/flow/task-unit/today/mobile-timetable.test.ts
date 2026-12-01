@@ -109,7 +109,7 @@ test('write sheet: ‹ back, time range, input + [넣기], the shared 칩 줄 �
   assert.ok(/data-folder-find=""[^>]*>찾기…<\/button>/.test(html), '찾기… ends the row');
   const fresh = render(sampleTasks(), [], { initialSheet: { kind: 'write', at: 16 * 60, back: true } }, 'owner-fresh');
   assert.deepEqual([...fresh.matchAll(/data-folder-chip="([^"]*)"/g)].map(m => m[1]), [''], 'nothing written yet: 폴더 없음 and 찾기… only');
-  assert.ok(tag(html, 'data-v4-tt-wrow').includes('--fc:var(--v4-more)'), 'the input bar shows the chosen folder’s colour');
+  assert.ok(tag(html, 'data-v4-tt-wrow').includes('--fc:var(--fc-slate, #5f6470)'), 'the input bar shows the chosen folder’s colour');
 });
 
 test('block sheet: time and folder, ±30 chips, 완료 · 시간 해제 · 목록에서 보기 (no 내일로); a future repeat offers 반복 자세히', () => {

@@ -3,7 +3,7 @@
 .ringMark {
   --ring: var(--v4-flow, #2a55dc); --part: #8a5a2b;
   width: 22px; height: 22px; border-radius: 50%; display: grid; place-items: center; box-sizing: border-box;
-  border: 2px solid var(--v4-cbb, #c2c9c6); font-size: 13px; font-weight: 800; color: var(--v4-onacc, #fff);
+  border: 2px solid var(--v4-cbb, #c2c9c6); font-size: 13px; font-weight: 700; color: var(--v4-onacc, #fff);
 }
 .ringMark[data-shape="prog"] { border: 0; background: conic-gradient(var(--ring) var(--p), var(--v4-line, #eceeed) 0);
   -webkit-mask: radial-gradient(circle, transparent 7px, #000 8px); mask: radial-gradient(circle, transparent 7px, #000 8px); }
@@ -14,25 +14,25 @@
 .ringMark[data-shape="reach"], .ringMark[data-shape="over"] { border: 0; background: var(--ring); }
 .ringMark[data-shape="over"] { box-shadow: 0 0 0 2px var(--v4-bg, #fff), 0 0 0 4px var(--ring); }
 .chip {
-  min-height: 44px; min-width: 44px; display: inline-flex; align-items: center; gap: 4px; padding: 0 10px; box-sizing: border-box;
-  border: 0; border-radius: 999px; background: var(--v4-field, #f1f4f3); color: var(--v4-ink, #131716); font: inherit; font-size: 13.5px;
+  min-height: 44px; min-width: 44px; display: inline-flex; align-items: center; gap: 4px; padding: 0 8px; box-sizing: border-box;
+  border: 0; border-radius: 999px; background: var(--v4-field, #f1f4f3); color: var(--v4-ink, #131716); font: inherit; font-size: 13px;
   font-weight: 700; white-space: nowrap; cursor: pointer; touch-action: manipulation; -webkit-user-select: none; user-select: none;
 }
 .chip[data-record-chip="prog"] { background: var(--v4-flow-bg, #e8edfd); color: var(--v4-flow-ink, #2146c2); }
 .chip[data-record-chip="partdone"] { background: color-mix(in srgb, #8a5a2b 14%, transparent); color: #7a4e24; }
 .chip[data-record-chip="reach"], .chip[data-record-chip="over"] { background: var(--v4-accbg, #e1f2ee); color: var(--v4-ink2, #58625f); }
-.plus { padding: 2px 6px; border-radius: 999px; background: var(--v4-acc, #0f766e); color: var(--v4-onacc, #fff); font-size: 12px; }
+.plus { padding: 2px 8px; border-radius: 999px; background: var(--v4-acc, #0f766e); color: var(--v4-onacc, #fff); font-size: 12px; }
 .suggest { background: none; border: 1.5px dashed var(--v4-acc, #0f766e); color: var(--v4-accd, #0a5a53); font-weight: 600; }
 /* The sheet follows the browser font size (rem; Codex int-g P3: it stayed 17·22px at 150%). */
 .sheet { display: grid; gap: 12px; padding: 16px; font-size: 1rem; background: var(--v4-sheet, #fff); color: var(--v4-ink, #141417); }
 .sheet header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .sheet h2 { margin: 0; font-size: 1.0625rem; }
-.sheet button { min-height: 44px; min-width: 44px; padding: 0 12px; border: 0; border-radius: 10px; background: var(--v4-field, #f1f4f3);
+.sheet button { min-height: 44px; min-width: 44px; padding: 0 12px; border: 0; border-radius: 8px; background: var(--v4-field, #f1f4f3);
   color: inherit; font: inherit; font-weight: 600; cursor: pointer; }
 .sub, .note { margin: 0; color: var(--v4-ink2, #58625f); font-size: .84375rem; }
 .stepper { display: grid; grid-template-columns: 52px minmax(0, 1fr) auto 52px; align-items: center; gap: 8px; }
-.stepper input { min-width: 0; min-height: 48px; border: 1px solid var(--v4-line, #eceeed); border-radius: 10px; font: inherit; font-size: 1.375rem;
-  font-weight: 800; text-align: center; background: var(--v4-bg, #fff); color: inherit; }
+.stepper input { min-width: 0; min-height: 48px; border: 1px solid var(--v4-line, #eceeed); border-radius: 8px; font: inherit; font-size: 1.375rem;
+  font-weight: 700; text-align: center; background: var(--v4-bg, #fff); color: inherit; }
 .quick { display: grid; grid-template-columns: repeat(auto-fit, minmax(0, 1fr)); gap: 8px; }
 .acc { background: var(--v4-accbg, #e1f2ee) !important; color: var(--v4-accd, #0a5a53) !important; }
 .pri { background: var(--v4-acc, #0f766e) !important; color: var(--v4-onacc, #fff) !important; }
@@ -41,21 +41,21 @@
 /* At large text a label wraps between its words ("여기까지 / 끝내기"), never inside one (Codex int-g r2 P3). */
 .sheet footer button, .ask button { word-break: keep-all; }
 .ask p { grid-column: 1 / -1; margin: 0; font-weight: 700; }
-.goal { display: grid; gap: 10px; }
-.seg { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
-.seg button, .unitChips button { min-height: 44px; border: 0; border-radius: 10px; background: var(--v4-field, #f1f4f3); color: inherit; font: inherit; font-weight: 600; }
+.goal { display: grid; gap: 8px; }
+.seg { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.seg button, .unitChips button { min-height: 44px; border: 0; border-radius: 8px; background: var(--v4-field, #f1f4f3); color: inherit; font: inherit; font-weight: 600; }
 .seg button[aria-pressed="true"], .unitChips button[aria-pressed="true"] { background: var(--v4-accbg, #efeff2); color: var(--v4-ink, #141417); box-shadow: inset 0 0 0 1.5px var(--v4-sel-line, #17171c); }
 .unitChips button[aria-pressed="true"]::before { content: "✓ "; }
 .goalRow { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 8px; }
-.goalRow input { min-height: 44px; min-width: 0; border: 1px solid var(--v4-line, #eceeed); border-radius: 10px; padding: 0 10px; font: inherit;
+.goalRow input { min-height: 44px; min-width: 0; border: 1px solid var(--v4-line, #eceeed); border-radius: 8px; padding: 0 8px; font: inherit;
   background: var(--v4-bg, #fff); color: inherit; }
-.unitChips { display: flex; flex-wrap: wrap; gap: 6px; }
-.unitChips button { min-width: 44px; padding: 0 10px; }
-.recordRow { display: grid; gap: 6px; }
-.recordRow button { min-height: 44px; border: 0; border-radius: 10px; font: inherit; font-weight: 700; }
+.unitChips { display: flex; flex-wrap: wrap; gap: 8px; }
+.unitChips button { min-width: 44px; padding: 0 8px; }
+.recordRow { display: grid; gap: 8px; }
+.recordRow button { min-height: 44px; border: 0; border-radius: 8px; font: inherit; font-weight: 700; }
 .scrim { position: fixed; inset: 0; z-index: 30; display: grid; align-items: end; background: rgb(0 0 0 / .35); }
-.panel { max-height: 85dvh; overflow: auto; border-radius: 16px 16px 0 0; background: var(--v4-bg, #fff); padding-bottom: env(safe-area-inset-bottom); }
-@media (min-width: 700px) { .scrim { align-items: center; justify-items: center; } .panel { width: min(440px, 92vw); border-radius: 16px; } }
+.panel { max-height: 85dvh; overflow: auto; border-radius: 12px 12px 0 0; background: var(--v4-bg, #fff); padding-bottom: env(safe-area-inset-bottom); }
+@media (min-width: 700px) { .scrim { align-items: center; justify-items: center; } .panel { width: min(440px, 92vw); border-radius: 12px; } }
 /* On a today line the ring keeps at least a 44px hit target in the 44px first column. */
 .ringHost { display: contents; }
 .ringHost > .ring { min-width: 44px; width: 44px; min-height: 44px; }
@@ -63,7 +63,7 @@
 /* 여기까지: ended, but the title is not struck through. */
 .partTitle.partTitle.partTitle { text-decoration: none; }
 .suggestHost { display: inline-flex; margin-inline-start: 6px; }
-.suggestHost > .chip { font-size: 12.5px; }
+.suggestHost > .chip { font-size: 13px; }
 /* today-v4 paints a pressed circle solid (.section [data-tu-line] button[aria-pressed] span, 0,3,2); 여기까지 keeps its brown ring. */
 .ring[aria-pressed="true"] .ringMark[data-shape="partdone"] { border-color: transparent; color: var(--part);
   background: conic-gradient(var(--part) var(--p), color-mix(in srgb, var(--part) 22%, transparent) 0); }
@@ -74,7 +74,7 @@
 .notefield { display: grid; gap: 4px; }
 .notefield label { font-size: .8125rem; font-weight: 600; color: var(--v4-ink2, #58625f); }
 .notefield label span { font-weight: 400; color: var(--v4-ink3, #97a19e); }
-.notefield input { min-width: 0; min-height: 44px; padding: 0 12px; border: 1.5px solid var(--v4-line, #eceeed); border-radius: 10px;
+.notefield input { min-width: 0; min-height: 44px; padding: 0 12px; border: 1.5px solid var(--v4-line, #eceeed); border-radius: 8px;
   background: var(--v4-field, #f1f4f3); color: var(--v4-ink, #131716); font: inherit; font-size: .9375rem; }
 .notefield input::placeholder { color: var(--v4-ink3, #97a19e); }
 .notefield input:focus { outline: none; border-color: var(--v4-acc, #0f766e); background: var(--v4-bg, #fff); }

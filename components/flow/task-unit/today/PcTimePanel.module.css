@@ -49,10 +49,10 @@
   min-height: 36px;
   padding: 0 6px;
   border: 0;
-  border-radius: 9px;
+  border-radius: 8px;
   background: none;
   font: inherit;
-  font-size: 14px;
+  font-size: 13px;
   color: var(--v4-ink2, #58625f);
   white-space: nowrap;
 }
@@ -69,19 +69,19 @@
   min-height: 40px;
   padding: 0 10px;
   border: 1px solid var(--v4-line, #eceeed);
-  border-radius: 10px;
+  border-radius: 8px;
   background: var(--v4-bg, #fff);
   color: var(--v4-ink, #131716);
   font: inherit;
-  font-size: 13.5px;
+  font-size: 13px;
   white-space: nowrap;
 }
 .fold kbd {
   font: inherit;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--v4-ink3, #6b7671);
   border: 1px solid var(--v4-line, #eceeed);
-  border-radius: 4px;
+  border-radius: 8px;
   padding: 0 4px;
   margin-inline-start: 4px;
 }
@@ -90,7 +90,7 @@
   min-height: 36px;
   padding: 0 10px;
   border: 0;
-  border-radius: 9px;
+  border-radius: 8px;
   background: var(--v4-accbg, #e1f2ee);
   color: var(--v4-accd, #0a5a53);
   font: inherit;
@@ -121,7 +121,7 @@
 }
 .handle b {
   color: var(--v4-accd, #0a5a53);
-  font-weight: 800;
+  font-weight: 700;
 }
 
 .monthHost {
@@ -138,12 +138,12 @@
   align-items: center;
   gap: 6px;
   padding: 0 12px 6px;
-  font-size: 14px;
+  font-size: 13px;
 }
 .nav b {
   flex: 1;
   min-width: 0;
-  font-size: 15.5px;
+  font-size: 16px;
   font-weight: 700;
   white-space: nowrap;
   overflow: hidden;
@@ -155,14 +155,14 @@
   min-height: 36px;
   padding: 0 8px;
   border: 1px solid var(--v4-line, #eceeed);
-  border-radius: 9px;
+  border-radius: 8px;
   background: var(--v4-bg, #fff);
   color: var(--v4-ink, #131716);
   font: inherit;
-  font-size: 14px;
+  font-size: 13px;
 }
 .nav .todayBtn {
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
   color: var(--v4-accd, #0a5a53);
 }
@@ -182,7 +182,7 @@
 }
 .wh b {
   display: block;
-  font-size: 15px;
+  font-size: 16px;
   font-weight: 700;
   color: var(--v4-ink, #131716);
   line-height: 26px;
@@ -196,7 +196,7 @@
   margin: 0 auto;
 }
 .adLabel {
-  font-size: 11px;
+  font-size: 12px;
   color: var(--v4-ink3, #6b7671);
   padding: 6px 4px 4px 0;
   border-block-end: 2px solid var(--v4-line, #eceeed);
@@ -224,7 +224,7 @@
   max-width: 100%;
   padding: 2px 6px;
   border: 0;
-  border-radius: 6px;
+  border-radius: 8px;
   background: var(--v4-field, #f1f4f3);
   color: var(--v4-ink, #131716);
   font: inherit;
@@ -271,7 +271,7 @@
   left: 0;
   top: -8px;
   width: 40px;
-  font-size: 11px;
+  font-size: 12px;
   font-variant-numeric: tabular-nums;
   color: var(--v4-ink3, #6b7671);
   background: var(--v4-bg, #fff);
@@ -355,7 +355,7 @@
 }
 .blockSub {
   display: block;
-  font-size: 11px;
+  font-size: 12px;
   color: var(--v4-ink2, #58625f);
   overflow: hidden;
   text-overflow: ellipsis;
@@ -372,7 +372,7 @@
   color: var(--v4-ink3, #6b7671);
 }
 .blockGoal .blockMeta {
-  font-weight: 500;
+  font-weight: 600;
   color: var(--v4-accd, #0a5a53);
 }
 .blockRepeat {
@@ -397,7 +397,7 @@
   display: inline-block;
   margin-inline-end: 4px;
   color: var(--v4-flow, #2a55dc);
-  font-weight: 800;
+  font-weight: 700;
   text-decoration: none;
 }
 .doneRepeat {
@@ -420,7 +420,7 @@
   min-height: 38px;
   padding: 0 10px;
   border: 0;
-  border-radius: 10px;
+  border-radius: 8px;
   background: var(--v4-accbg, #e1f2ee);
   color: var(--v4-accd, #0a5a53);
   font: inherit;
@@ -437,7 +437,7 @@
   min-height: 38px;
   padding: 0 10px;
   border: 0;
-  border-radius: 10px;
+  border-radius: 8px;
   background: var(--v4-field, #f1f4f3);
   color: var(--v4-ink2, #58625f);
   font: inherit;
@@ -460,7 +460,7 @@
 }
 /* 시간표 블록 정리 (11/30): folder name (muted) and the check circle at the block's right end (mobile v5/v8 look). */
 .blockFolder {
-  font-weight: 500;
+  font-weight: 600;
   color: var(--v4-ink3, #6b7671);
 }
 .blockFolderLine {
@@ -521,7 +521,7 @@
   min-height: 36px;
   padding: 0 8px;
   border: 0;
-  border-radius: 10px;
+  border-radius: 8px;
   background: var(--v4-field, #f1f4f3);
   color: var(--v4-ink, #131716);
   font: inherit;
@@ -592,7 +592,7 @@
   right: 0;
   background: repeating-linear-gradient(135deg, transparent 0 6px, var(--v4-field, #f1f4f3) 6px 9px);
   border-top: 1px dashed var(--v4-cbb, #c2c9c6);
-  font-size: 11px;
+  font-size: 12px;
   color: var(--v4-ink3, #6b7671);
   display: flex;
   align-items: center;
@@ -636,7 +636,7 @@
   background: var(--v4-sheet, #fff);
   border: 1px solid var(--v4-line, #eceeed);
   box-shadow: 0 8px 24px rgb(0 0 0 / 18%);
-  font-size: 13.5px;
+  font-size: 13px;
   color: var(--v4-ink, #131716);
 }
 .pop p {
@@ -647,21 +647,21 @@
 }
 .pop p b {
   color: var(--v4-ink, #131716);
-  font-size: 13.5px;
+  font-size: 13px;
 }
 .popGoal {
   padding: 6px 10px;
-  border-radius: 9px;
+  border-radius: 8px;
   background: var(--v4-field, #f1f4f3);
   color: var(--v4-accd, #0a5a53);
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 700;
 }
 .pop .popNote {
   margin: 8px 0 0;
   padding-top: 6px;
   border-top: 1px solid var(--v4-line, #eceeed);
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--v4-ink3, #6b7671);
 }
 .chips {
@@ -671,12 +671,12 @@
 .chips > button {
   flex: 1;
   min-height: 40px;
-  border-radius: 10px;
+  border-radius: 8px;
   border: 1.5px solid var(--v4-acc, #0f766e);
   background: var(--v4-bg, #fff);
   color: var(--v4-accd, #0a5a53);
   font: inherit;
-  font-size: 13.5px;
+  font-size: 13px;
   font-weight: 700;
 }
 .chips > button[aria-pressed="true"] {
@@ -698,7 +698,7 @@
   border-color: var(--v4-line, #eceeed);
   background: var(--v4-field, #f1f4f3);
   color: var(--v4-ink, #131716);
-  font-size: 12.5px;
+  font-size: 13px;
   font-weight: 600;
 }
 .chips > button.chipCustom[aria-expanded="true"] {
@@ -723,12 +723,12 @@
   flex: none;
   width: 36px;
   height: 36px;
-  border-radius: 9px;
+  border-radius: 8px;
   border: 1px solid var(--v4-line, #eceeed);
   background: var(--v4-field, #f1f4f3);
   color: var(--v4-ink, #131716);
   font: inherit;
-  font-size: 17px;
+  font-size: 18px;
   font-weight: 700;
 }
 .stepper > button:disabled {
@@ -737,7 +737,7 @@
 .stepperVal {
   flex: 1;
   text-align: center;
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 700;
   color: var(--v4-ink, #131716);
   font-variant-numeric: tabular-nums;
@@ -752,7 +752,7 @@
   height: 36px;
   padding: 0 10px;
   border: 1px solid var(--v4-line, #eceeed);
-  border-radius: 9px;
+  border-radius: 8px;
   background: var(--v4-field, #f1f4f3);
   color: var(--v4-ink, #131716);
   font: inherit;
@@ -764,7 +764,7 @@
   height: 36px;
   padding: 0 10px;
   border: 0;
-  border-radius: 9px;
+  border-radius: 8px;
   background: var(--v4-acc, #0f766e);
   color: var(--v4-onacc, #fff);
   font: inherit;
@@ -772,7 +772,7 @@
   font-weight: 700;
 }
 .customErr {
-  font-size: 11.5px;
+  font-size: 12px;
   color: var(--tg-now);
 }
 

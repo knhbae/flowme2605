@@ -754,9 +754,9 @@ test('다듬기 A1–A4: 선 아이콘(이모지 없음), 머리/화살표/숫�
   assert.match(rule('.phoneTop {'), /justify-content:\s*space-between/);
   assert.match(rule('.phoneTop {'), /height:\s*44px/);
   assert.match(rule('.root .phoneDateHead {'), /background:\s*var\(--v4-pill\)/);
-  assert.match(rule('.lb {'), /font-size:\s*14px/);
+  assert.match(rule('.lb {'), /font-size:\s*13px/); // parts rules v1.3: 14 → 13 (t4)
   assert.match(rule('.lb {'), /font-weight:\s*600/);
-  assert.match(rule('.wkTitle {'), /font-size:\s*14px/);
+  assert.match(rule('.wkTitle {'), /font-size:\s*13px/);
   assert.match(rule('.wkTitle {'), /font-weight:\s*600/);
   assert.match(rule('.rg {'), /font-size:\s*12px/);
   assert.match(rule('.wkRange {'), /font-size:\s*12px/);
@@ -765,7 +765,7 @@ test('다듬기 A1–A4: 선 아이콘(이모지 없음), 머리/화살표/숫�
   assert.match(rule('.root .todaySpacer {'), /max-height:\s*32px/);
   assert.match(rule('.todayDivider {'), /height:\s*1px/);
   assert.match(rule('.root .futureSection :global([data-tu-line] textarea) {'), /color:\s*var\(--v4-ink2\)/);
-  assert.match(rule('.root .futureSection :global([data-tu-line] textarea) {'), /padding-block:\s*10px/);
+  assert.match(rule('.root .futureSection :global([data-tu-line] textarea) {'), /padding-block:\s*8px/); // parts rules v1.3: 4px steps
   assert.match(rule('.root .futureSection :global([data-tu-line] textarea) {'), /min-height:\s*42px/);
 
   const d4Css = fs.readFileSync(path.join(__dirname, 'TodayD4.module.css'), 'utf8');
