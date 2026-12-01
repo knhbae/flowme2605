@@ -75,13 +75,14 @@ test('폴더 고르기 칩 줄: [기본값 ✓] [최근] [폴더 없음] [찾기
   assert.deepEqual(texts(none, 'data-folder-chip='), ['폴더 없음', '장보기', '회사'], 'a date head: 폴더 없음 first, then 최근');
 });
 
-test('폴더 고르기 찾기 창: one field (찾기 · 새 폴더 이름), 최근 then 전체 in 폴더 탭 order, sub-folders indented, 끝낸 폴더 folded', () => {
+test('폴더 고르기 찾기 창: one field (찾기 · 새 폴더 이름), 최근 then 모든 폴더 in 폴더 탭 order, sub-folders indented, 끝낸 폴더 folded', () => {
   const { FolderFind } = req('./FolderPicker') as typeof import('./FolderPicker');
   const html = renderToStaticMarkup(React.createElement(FolderFind, { folders: pickerFolders, tasks: pickerTasks, value: 'a', title: '어느 폴더에 쓸까요',
     mode: 'inline', pick: noop, close: noop }));
   assert.match(html, /placeholder="폴더 찾기 · 새 폴더 이름"/);
-  assert.match(html, /최근.*전체/s);
-  assert.deepEqual(texts(html, 'data-folder-recent='), ['폴더 없음', '장보기', '회사']);
+  assert.match(html, /최근.*모든 폴더/s);
+  // 자세히·옮기기 v1 (9): 최근 are rows (current ✓), the folders written in last, then 폴더 없음.
+  assert.deepEqual(texts(html, 'data-folder-recent='), ['장보기', '회사✓', '폴더 없음']);
   assert.deepEqual(texts(html, 'data-folder-row='), ['폴더 없음', '운동📌', '회사✓', '개발', '장보기'], '📌 first, then sort_key; 개발 under 회사');
   assert.deepEqual(texts(html, 'data-folder-closed-toggle'), ['끝낸 폴더 1 ▾']);
   assert.doesNotMatch(html, /autofocus/i, 'no focus on render (the phone keeps its keyboard down)');

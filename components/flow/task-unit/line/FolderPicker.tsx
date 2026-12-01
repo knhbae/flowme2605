@@ -26,6 +26,10 @@ export function folderColorOf(folders: readonly TuFolder[], id: string | null): 
 const isWide = () => typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia('(min-width: 700px)').matches;
 const fc = (color: string) => ({ '--fc': color }) as CSSProperties;
 const hold = (event: SyntheticEvent) => event.preventDefault();
+/** A folder's 8px dot; 폴더 없음 is the same dot, an empty circle (자세히·옮기기 v1 9, 사용자 12/1 "폴더 없음 … 디자인이 살짝 달라서"). */
+function Dot({ none }: { none: boolean }) {
+  return <span className={s.dot + (none ? ' ' + s.none : '')} aria-hidden="true" data-folder-dot={none ? 'none' : undefined} />;
+}
 
 /** The 칩 줄's order for a default: made once when the row opens (the chips do not move while they are pressed). */
 export function chipsFor(folders: readonly TuFolder[], tasks: readonly PickerTask[], def: string | null, opts: { noSource?: boolean } = {}): (string | null)[] {
@@ -37,9 +41,11 @@ export function chipsFor(folders: readonly TuFolder[], tasks: readonly PickerTas
  * typed on a chip opens the 찾기 창 with it. `keepFocus`: a press on a folder chip does not take the focus (the line, its
  * keyboard and the Korean composition stay); 찾기… always does (on a phone the keyboard goes down for the 최근 chips).
  */
-export function FolderChipRow({ folders, order, value, choose, find, keepFocus = false, label = '폴더', className }: {
+export function FolderChipRow({ folders, order, value, choose, find, keepFocus = false, label = '폴더', className, band = false }: {
   folders: readonly TuFolder[]; order: readonly (string | null)[]; value: string | null | undefined;
   choose: (id: string | null) => void; find: (seed: string) => void; keepFocus?: boolean; label?: string; className?: string;
+  /** 자세히·옮기기 v1 (9): the band right above the keyboard (the write line's board): 32px chips that fit its one row. */
+  band?: boolean;
 }) {
   const live = order.filter(id => id === null || folders.some(f => f.id === id && !f.deleted_at));
   const press = keepFocus ? { onPointerDown: hold, onMouseDown: hold } : {};
@@ -55,10 +61,11 @@ export function FolderChipRow({ folders, order, value, choose, find, keepFocus =
       find(event.key);
     }
   };
-  return <div role="group" aria-label={label} className={s.chips + (className ? ' ' + className : '')} data-folder-chips="" onKeyDown={keyDown}>
+  return <div role="group" aria-label={label} className={s.chips + (band ? ' ' + s.band : '') + (className ? ' ' + className : '')} data-folder-chips=""
+    data-folder-band={band ? '' : undefined} onKeyDown={keyDown}>
     {live.map(id => <button key={id ?? ''} type="button" className={s.chip} data-folder-chip={id ?? ''} aria-pressed={id === value}
       style={fc(folderColorOf(folders, id))} {...press} onClick={() => choose(id)}>
-      <span className={s.dot} aria-hidden="true" />{id ? folders.find(f => f.id === id)?.title ?? '' : FOLDER_NONE}</button>)}
+      <Dot none={id === null} />{id ? folders.find(f => f.id === id)?.title ?? '' : FOLDER_NONE}</button>)}
     <button type="button" className={s.chip + ' ' + s.findChip} data-folder-find="" onClick={() => find('')}>{FOLDER_FIND}</button>
   </div>;
 }
@@ -198,7 +205,7 @@ export function FolderFind(props: FolderFindProps) {
     const parent = row.kind === 'folder' && row.path ? row.path.slice(0, row.path.length - nameOf(row.id).length) : '';
     return <button key={k} {...base} role="option" aria-selected={on} className={s.row + (cur ? ' ' + s.cur : '') + (row.kind === 'folder' && row.depth ? ' ' + s.sub1 : '')}
       data-folder-row={id ?? ''} style={fc(folderColorOf(folders, id))}>
-      <span className={s.dot} aria-hidden="true" /><span className={s.nm}>{parent && <span className={s.path}>{parent}</span>}{id ? mark(nameOf(id)) : FOLDER_NONE}</span>
+      <Dot none={id === null} /><span className={s.nm}>{parent && <span className={s.path}>{parent}</span>}{id ? mark(nameOf(id)) : FOLDER_NONE}</span>
       {row.kind === 'folder' && row.pinned && !typed && <span className={s.tag} aria-label="고정">📌</span>}
       {row.kind === 'folder' && row.closed && <span className={s.tag}>끝냄</span>}
       {cur && <span className={s.ok} aria-label="지금 폴더">✓</span>}</button>;
@@ -223,14 +230,17 @@ export function FolderFind(props: FolderFindProps) {
         onBlur={() => { if (composing.current) composingTo(false); }}
         onKeyDown={keyDown} />
     </label>
+    {/* 자세히·옮기기 v1 (9): 최근 and 모든 폴더 are the same rows on the sheet's one background (no chip layer on it);
+        최근 = the folders written in last, then 폴더 없음. */}
     {!typed && (allowNone || recent.length > 0) && <>
       <div className={s.sec}>최근</div>
-      <div className={s.chips + ' ' + s.inFind} role="group" aria-label="최근 폴더">
-        {[...(allowNone ? [null] : []), ...recent].map(id => <button key={id ?? ''} type="button" className={s.chip} data-folder-recent={id ?? ''}
-          aria-pressed={id === value} style={fc(folderColorOf(folders, id))} onMouseDown={hold} onClick={() => pick(id)}>
-          <span className={s.dot} aria-hidden="true" />{id ? nameOf(id) : FOLDER_NONE}</button>)}
+      <div className={s.recent} role="group" aria-label="최근 폴더">
+        {[...recent, ...(allowNone ? [null] : [])].map(id => <button key={id ?? ''} type="button" className={s.row + (id === value ? ' ' + s.cur : '')}
+          data-folder-recent={id ?? ''} aria-pressed={id === value} style={fc(folderColorOf(folders, id))} onMouseDown={hold} onClick={() => pick(id)}>
+          <Dot none={id === null} /><span className={s.nm}>{id ? nameOf(id) : FOLDER_NONE}</span>
+          {id === value && <span className={s.ok} aria-label="지금 폴더">✓</span>}</button>)}
       </div>
-      <div className={s.sec}>전체</div>
+      <div className={s.sec}>모든 폴더</div>
     </>}
     <div ref={list} className={s.rows} role="listbox" id={listId} aria-label="폴더">
       {rows.map(rowView)}

@@ -24,7 +24,7 @@ import { isMac, usePhysicalKeyboard } from './keyboard-kind';
 import { lineReturn, pendingFolder } from './line-return';
 import { TimePanel } from './TimePanel';
 // 폴더 고르기 v1 (12/1): the 폴더 panel is the shared 칩 줄, [찾기…] the 찾기 창 (FolderPicker; this part is lazy already).
-import { chipsFor, FolderFind } from './FolderPicker';
+import { chipsFor, FolderChipRow, FolderFind } from './FolderPicker';
 import { withPicked } from '../../../../lib/flow/task-unit/compute/folder-picker';
 import { suggestTasks, type TaskSuggestion } from '../../../../lib/flow/task-unit/compute/suggest';
 // 줄 쓰기 v2.1 (11/24 feedback): ↑·↓ across lines load with this part (preview accounts only).
@@ -474,7 +474,7 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
   }
   const today = localToday(), slot = slotNow(true);
   const back = (title: string): BoardItem => ({ key: 'back', label: '← ' + title, back: true, onClick: () => { setPanel(null); ctx.restoreFocus(); } });
-  let items: BoardItem[], label = '이 줄에서 할 수 있는 것', sheet: React.ReactNode = null;
+  let items: BoardItem[], label = '이 줄에서 할 수 있는 것', sheet: React.ReactNode = null, folderBand: React.ReactNode = null;
   if (panel === 'date' || panel === 'date-sheet' || panel === 'time') {
     const sub = k.k === 'sub';
     items = [...dateChoices(today, sub).map((c): BoardItem => ({ key: 'date-' + c.key, label: c.label,
@@ -496,10 +496,18 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
     const folders = store.getFolders(), current = p.folder_id ?? null;
     const order = folderRow.current ??= chipsFor(folders, store.getTasks(), current);
     const live = order.filter(fid => fid === null || folders.some(f => f.id === fid && !f.deleted_at));
-    items = [...live.map((fid): BoardItem => ({ key: 'folder-' + (fid ?? 'none'), label: fid ? folders.find(f => f.id === fid)?.title ?? '' : '폴더 없음',
+    const toggleFind = () => setPanel(panel === 'folder-sheet' ? 'folder' : 'folder-sheet');
+    if (physical) items = [...live.map((fid): BoardItem => ({ key: 'folder-' + (fid ?? 'none'), label: fid ? folders.find(f => f.id === fid)?.title ?? '' : '폴더 없음',
         pressed: current === fid, onClick: () => pickFolder(fid) })),
-      { key: 'folder-find', label: '찾기…', expanded: panel === 'folder-sheet', onClick: () => setPanel(panel === 'folder-sheet' ? 'folder' : 'folder-sheet') },
-      back('폴더')];
+      { key: 'folder-find', label: '찾기…', expanded: panel === 'folder-sheet', onClick: toggleFind }, back('폴더')];
+    else {
+      // 자세히·옮기기 v1 (9): on the phone the 최근 folders are the shared 칩 줄 in the band right above the keyboard, in the
+      // 자동 완성 row's place (the band keeps its height, so the list above does not move); one tap picks, 찾기… opens the
+      // 찾기 창. The same chips as the timetable's write sheet and 자세히 (FolderChipRow).
+      folderBand = <FolderChipRow folders={folders} order={live} value={current} band keepFocus label="폴더 고르기"
+        choose={pickFolder} find={toggleFind} />;
+      items = [back('폴더')];
+    }
     label = '폴더 고르기';
     if (panel === 'folder-sheet') {
       // 찾기 창: one field finds a folder (초성 too, 최근 first) or names a new one; Esc goes back to the line, text kept.
@@ -536,7 +544,7 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
   // 총괄 11/25: up to two chips; above the phone keyboard their row stays (empty or not) so the buttons never move.
   const chipButtons = suggestions.length && roomy && !panel ? suggestions.map(s => <button type="button" key={s.title} data-line-suggest="" onClick={() => pickSuggestion(s)}>
     {s.title}{s.folderId && s.folderId !== p.folder_id && folderTitle(s.folderId) ? <small>{folderTitle(s.folderId)}</small> : null}</button>) : null;
-  const chips = physical ? chipButtons : panel ? null : <>{chipButtons}</>;
+  const chips = physical ? chipButtons : folderBand ?? (panel ? null : <>{chipButtons}</>);
   return <LineBoard items={items} label={label} sheet={sheet} done={() => field.current?.blur()} inline={physical} doneHint={hints?.done}
     onEscape={() => ctx.restoreFocus()} chips={chips} />;
 }

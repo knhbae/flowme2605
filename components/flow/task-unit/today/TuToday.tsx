@@ -775,7 +775,8 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
       {preview && !store.readOnly && <FinishAskSetting owner={store.owner}/>}
       <button type="button" disabled>캘린더 연결 · 준비 중</button>
       <button type="button" onClick={()=>{setSettings(false);setSheet('completed');}}>끝낸 기록</button>
-      <button type="button" onClick={()=>{setSettings(false);setSheet('trash');}}>복구함</button>
+      {/* 자세히·옮기기 v1 (10): one '복구' place (휴지통 · 저장 안 된 글 · 가져오기 취소한 Flow) for preview accounts. */}
+      <button type="button" data-v4-settings-recovery={preview?'':undefined} onClick={()=>{setSettings(false);setSheet('trash');}}>{preview?'복구':'복구함'}</button>
       <button type="button" onClick={()=>openExport({kind:'all'})}>글로 내보내기</button>
       <button type="button" onClick={()=>{setSettings(false);setSheet('account');}}>계정</button>
       <div id="tu-migration-return"/>
