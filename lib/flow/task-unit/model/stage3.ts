@@ -8,7 +8,8 @@ export type TuRepeatRule = {
 export type TuRepeatEnd = {kind:'none'}|{kind:'until';date:string}|{kind:'count';count:number};
 export type TuRepeatDraft={
   title:string; memo?:string|null; folder_id?:string|null; time?:string|null;
-  checklist?:{id:string;title:string}[];rule:TuRepeatRule;start_date:string;ends:TuRepeatEnd;notify_off?:boolean;
+  /** memo: the item's '모든 회차' memo (20261202100000, model/item-memo.ts); absent on older rows. */
+  checklist?:{id:string;title:string;memo?:string}[];rule:TuRepeatRule;start_date:string;ends:TuRepeatEnd;notify_off?:boolean;
   /** 기록 종류 v3: the goal of each occurrence (하루 8잔, 이번 주 3회, 한 번 30분); null or absent is a check. tu_repeats_v1.goal. */
   goal?:import('./goal').TuGoal|null;
   /** Repeat extras (장소 · 비용 · 준비물 · 걸리는 시간, EXTRA_KEYS in task-extra.ts) and 링크 (task-links.ts). tu_repeats_v1.own_values. */

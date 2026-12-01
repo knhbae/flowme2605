@@ -10,6 +10,7 @@ import { compareOrder,keyBetween,rekey } from '../model/sort-key';
 import { PROGRESS_NOTES_WRITE, noteAt, noteFields } from '../model/record-extra';
 import { isRepeatOwnValues, readGoal, readOwnValues, REPEAT_EXTRAS_WRITE, resolveRepeatExtras, type TuOwnValues } from '../model/task-extra';
 import { resolveRepeatLinks } from '../model/task-links';
+import { isItemMemo, itemMemoText, resolveItemMemos } from '../model/item-memo';
 import { PROGRESS_STAGE } from '../model/progress-stage';
 import { occurrenceCountThrough, periodOnlyStart, repeatUnit } from './engine';
 
@@ -20,6 +21,8 @@ export function validateRepeatDraft(draft:TuRepeatDraft){
   if((draft.checklist?.length??0)>500)throw new RangeError('반복 하나에는 하위 할 일을 500개까지 넣을 수 있습니다.');
   if(draft.checklist?.some(i=>!i.title.trim() || /[\r\n]/.test(i.title) || clipTuText(i.title,TU_TITLE_LIMIT)!==i.title))
     throw new RangeError('하위 할 일 제목은 한 줄에 2,000자까지 적을 수 있습니다.');
+  if(draft.checklist?.some(i=>i.memo!==undefined && !isItemMemo(i.memo)))
+    throw new RangeError('하위 할 일 메모는 2,000자까지 적을 수 있습니다.');
   if(draft.ends.kind==='count' && (!Number.isSafeInteger(draft.ends.count)||draft.ends.count<1||draft.ends.count>1000000))
     throw new RangeError('반복 횟수는 1번에서 1,000,000번까지 정할 수 있습니다.');
   if(draft.own_values!==undefined && !isRepeatOwnValues(draft.own_values))
@@ -53,7 +56,8 @@ export function draftFromLine(store:TuStore,id:string,title:string,place:TuPlace
   // 기록 종류 v3 (Codex int-g P1): a task that becomes a repeat keeps its goal (하루 8잔 → 날마다 8잔). Not in the reading
   // app (PROGRESS_STAGE 1): it puts no new value on a new row; the goal stays on the task it deletes (undo brings it back).
   const goal=PROGRESS_STAGE>=2?readGoal(row?.own_values):null;
-  const extras=writeExtras?readOwnValues(row?.own_values):{};
+  // 이어진 일 stays with the task (a repeat has no `after`; undo of the conversion brings the task back with it).
+  const {after:_after,...extras}=writeExtras?readOwnValues(row?.own_values):{};
   return {title,folder_id:place.folder_id,time:place.do_time??null,memo:row?.memo??null,
     checklist:children.map(t=>({id:t.id,title:t.title})),rule:{freq:'daily'},ends:{kind:'none'},
     start_date:start,notify_off:row?.notify_off??false,...(goal?{goal}:{}),
@@ -119,9 +123,11 @@ export function detachOps(store:TuStore,repeat:TuRepeat,day:string,when:TuWhen,o
     ops.push({...head(id),kind:'note.put',target:'task',expected:null,day:day<=today?day:today,values:occRecValues});
   }
   const keys=rekey(repeat.checklist.length);
+  // 하위 항목 메모 (20261202100000): a moved round's sub-task keeps both memos as its own memo, the series' first.
+  const itemMemos=resolveItemMemos(repeat,occurrence);
   for(const [index,item] of repeat.checklist.entries()){
-    const child=newTaskId();
-    ops.push({...head(child),kind:'task.put',row:{title:item.title,parent_id:id,sort_key:keys[index],...inheritedPlacement}});
+    const child=newTaskId(),memo=itemMemoText(itemMemos[item.id]);
+    ops.push({...head(child),kind:'task.put',row:{title:item.title,parent_id:id,sort_key:keys[index],...(memo?{memo}:{}),...inheritedPlacement}});
     if(occurrence?.done_item_ids.includes(item.id))ops.push({...head(child),kind:'task.set',group:'done',base:0,value:{status:'done',percent:100,done_on:null}});
   }
   if(occurrence && (occurrence.percent || occurrence.status!=='open'))ops.push({...head(id),kind:'task.set',group:'done',base:0,

@@ -13,7 +13,7 @@ import { createTuStore } from '../store/create-store';
 import { memoryDatabase } from '../store/idb';
 import { TuMemoryBackend } from './memory-backend';
 import { createMigrationHandler } from './migration-handler';
-import { carriesLinks, readTuReadGate, timeBlocksGateOn, tuGateRefusal, tuReadLevel } from './read-gate';
+import { carriesNewFields, readTuReadGate, timeBlocksGateOn, tuGateRefusal, tuReadLevel } from './read-gate';
 import { createTuTasksHandler } from './tasks-handler';
 
 // Codex r2 FIX (12/1): the 링크 · 시간 조각 deploy order enforced by the server, no silent own_values loss, the old screen's
@@ -27,7 +27,7 @@ const owner = '00000000-0000-4000-8000-' + '7'.padStart(12, '0');
 const fixture = 'Bearer tu-local-fixture.' + owner;
 const localEnv = { FLOWME_ALPHA_TU: 'enabled', FLOWME_ALPHA_TU_BACKEND: 'memory', FLOWME_ALPHA_STAGE: 'development' };
 const noNetwork: typeof fetch = async () => { throw new Error('Unexpected external request'); };
-const on = { FLOWME_TU_MIN_READ: '2', FLOWME_TU_LINKS_WRITE: 'on', FLOWME_TU_TIME_BLOCKS_WRITE: 'on', FLOWME_ALPHA_OLD_SCREEN: 'closed' };
+const on = { FLOWME_TU_MIN_READ: '2', FLOWME_TU_FIELDS_WRITE: 'on', FLOWME_TU_TIME_BLOCKS_WRITE: 'on', FLOWME_ALPHA_OLD_SCREEN: 'closed' };
 
 function req(body: unknown, level?: string, path = '/api/alpha/tasks') {
   return new Request(origin + path, { method: 'POST', body: JSON.stringify(body),
@@ -40,16 +40,21 @@ const linkSet = () => ({ kind: 'task.set', group: 'extra', id: newTaskId(), base
 const plain = () => ({ kind: 'task.set', group: 'extra', id: newTaskId(), base: 1, opId: newOpId(), at: CLOCK, value: { own_values: { place: '도서관' } } });
 
 test('읽기 수준 게이트: parsing, the level header, and which ops carry links', () => {
-  assert.deepEqual(readTuReadGate({}), { minRead: 0, links: false, timeBlocks: false, oldScreenClosed: false });
+  assert.deepEqual(readTuReadGate({}), { minRead: 0, fields: false, timeBlocks: false, oldScreenClosed: false });
   assert.equal(readTuReadGate({ FLOWME_TU_MIN_READ: 'two' }).minRead, 0, 'not a number: every app, but no link/block writes either');
-  assert.deepEqual(readTuReadGate({ ...localEnv, ...on }), { minRead: 2, links: true, timeBlocks: true, oldScreenClosed: true });
+  assert.deepEqual(readTuReadGate({ ...localEnv, ...on }), { minRead: 2, fields: true, timeBlocks: true, oldScreenClosed: true });
   assert.equal(tuReadLevel(new Headers()), 0);
   assert.equal(tuReadLevel(new Headers({ 'X-FlowMe-TU-Read': '2' })), 2);
   assert.equal(tuReadLevel(new Headers({ 'X-FlowMe-TU-Read': '2; drop' })), 0);
-  assert.ok(carriesLinks(linkSet()));
-  assert.ok(carriesLinks({ kind: 'occ.put', value: { own_values: { links: [] } } }), 'an empty override is a link write too');
-  assert.ok(carriesLinks({ kind: 'repeat.put', row: { own_values: { links: [DRIVE] } } }));
-  assert.ok(!carriesLinks(plain()));
+  assert.ok(carriesNewFields(linkSet()));
+  assert.ok(carriesNewFields({ kind: 'occ.put', value: { own_values: { links: [] } } }), 'an empty override is a link write too');
+  assert.ok(carriesNewFields({ kind: 'repeat.put', row: { own_values: { links: [DRIVE] } } }));
+  assert.ok(!carriesNewFields(plain()));
+  // r4: 이어진 일 and 하위 항목 메모 ride the same switch.
+  assert.ok(carriesNewFields({ kind: 'task.set', group: 'extra', value: { own_values: { after: 'task-1' } } }));
+  assert.ok(carriesNewFields({ kind: 'occ.put', value: { own_values: { item_memos: { i1: 'x' } } } }));
+  assert.ok(carriesNewFields({ kind: 'repeat.split', row: { checklist: [{ id: 'i1', title: 'a', memo: 'b' }] } }));
+  assert.ok(!carriesNewFields({ kind: 'repeat.put', row: { checklist: [{ id: 'i1', title: 'a' }] } }));
   assert.ok(!timeBlocksGateOn({ FLOWME_TU_TIME_BLOCKS_WRITE: 'on' }), 'blocks need the read floor too');
   assert.ok(timeBlocksGateOn({ FLOWME_TU_TIME_BLOCKS_WRITE: 'on', FLOWME_TU_MIN_READ: '2' }));
   const gate = readTuReadGate({ ...localEnv, ...on });
@@ -65,12 +70,12 @@ test('읽기 수준 게이트 on the tasks route: old apps wait at the floor; li
   // Today (nothing set): every app is served, ordinary writes pass, link and block writes wait.
   assert.equal((await send({}, { kind: 'open' })).status, 200, 'an app from before 12/1 is still served');
   assert.equal((await send({}, { kind: 'apply', batch: batch([plain()]) }, '2')).gate, null);
-  for (const [ops, reason] of [[[linkSet()], 'links-off'], [[blockPut()], 'time-blocks-off'], [[plain(), blockPut()], 'time-blocks-off']] as const) {
+  for (const [ops, reason] of [[[linkSet()], 'fields-off'], [[blockPut()], 'time-blocks-off'], [[plain(), blockPut()], 'time-blocks-off']] as const) {
     const r = await send({}, { kind: 'apply', batch: batch([...ops]) }, '2');
     assert.deepEqual([r.status, r.gate, r.body], [503, reason, { ok: false, reason: 'unavailable' }], reason);
   }
   // A switch alone is not enough: the floor must be raised first (old apps gone).
-  assert.equal((await send({ FLOWME_TU_LINKS_WRITE: 'on' }, { kind: 'apply', batch: batch([linkSet()]) }, '2')).gate, 'links-off');
+  assert.equal((await send({ FLOWME_TU_FIELDS_WRITE: 'on' }, { kind: 'apply', batch: batch([linkSet()]) }, '2')).gate, 'fields-off');
   // Floor raised: an app without the header (or a lower one) waits for everything, open included; level 2 is served.
   const floor = { FLOWME_TU_MIN_READ: '2' };
   for (const level of [undefined, '1']) {
@@ -118,7 +123,7 @@ test('own_values from a newer build: this build refuses the edit instead of drop
   const id = newTaskId();
   const put = backend.handle(OWNER, { kind: 'apply', batch: { ...batch([{ kind: 'task.put', opId: newOpId(), id, at: CLOCK,
     row: { title: '과제', do_unit: 'day', do_date: TODAY, sort_key: 'J' } }]), deviceId: device } });
-  assert.ok(put.ok && put.value.results[0].result === 'applied', JSON.stringify(put));
+  assert.ok(put.ok && !!put.value && 'results' in put.value && put.value.results[0].result === 'applied', JSON.stringify(put));
   // A newer build wrote a key this one does not know (its validator would refuse it, so plant it in the test server).
   const accounts = (backend as unknown as { accounts: Map<string, { tasks: Map<string, TuTask> }> }).accounts;
   const row = accounts.get(OWNER)!.tasks.get(id)!;
@@ -155,7 +160,7 @@ test('회차 링크 in exports: TXT names the day; the calendar splits only days
     { kind: 'repeat.put', id: rep, opId: newOpId(), at: CLOCK, row: { title: '회의', rule: { freq: 'daily' }, start_date: TODAY, ends: { kind: 'none' }, own_values: { links: [DRIVE] } } },
     occ(TODAY, { percent: 50 }), occ('2026-12-03', { own_values: { links: [] } }), occ('2026-12-04', { own_values: { links: [ECLASS] } }),
   ]) });
-  assert.ok(r.ok && r.value.results.every(x => x.result === 'applied'), JSON.stringify(r));
+  assert.ok(r.ok && !!r.value && 'results' in r.value && r.value.results.every((x: { result: string }) => x.result === 'applied'), JSON.stringify(r));
   const pulled = backend.handle(OWNER, { kind: 'pull', cursor: 0, max: 500 });
   assert.ok(isTuPullResult(pulled) && pulled.ok);
   const rows = pulled.ok ? pulled.value.rows : null;

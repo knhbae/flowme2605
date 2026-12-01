@@ -9,6 +9,7 @@ import { isMigratedRepeatSource } from '../repeat/source';
 import type { TuExportSource } from './types';
 import { progressNoteLine, progressNotesForText } from './progress-notes';
 import { hasLinksKey, linkExportLine, readLinks } from '../model/task-links';
+import { isItemMemo, readItemMemos } from '../model/item-memo';
 import { blockExportLine, type TuTimeBlock } from '../model/time-blocks';
 
 function writeMemo(lines:string[], prefix:string, value:string|null) {
@@ -55,7 +56,16 @@ function writeRepeat(repeat:TuRepeat, folderNames:Map<string,string>, occurrence
     if (!own.length) lines.push('  - '+occ.day+' 링크: 없음');
     for (const link of own) lines.push('  - '+occ.day+' '+linkExportLine(link));
   }
-  for (const check of repeat.checklist) lines.push('  - [ ] '+check.title);
+  for (const check of repeat.checklist) {
+    lines.push('  - [ ] '+check.title);
+    // 하위 항목 메모: "메모: …" for every round, "- 2026-12-05 메모: …" for a day's own (one line each, breaks as " / ").
+    if (isItemMemo(check.memo)) lines.push('    - 메모: '+check.memo.replace(/\r?\n/g,' / '));
+    for (const occ of occurrences) {
+      if (occ.deleted_at || occ.repeat_id!==repeat.id) continue;
+      const once=readItemMemos(occ.ext?.own_values)[check.id];
+      if (once) lines.push('    - '+occ.day+' 메모: '+once.replace(/\r?\n/g,' / '));
+    }
+  }
   return lines;
 }
 

@@ -29,7 +29,8 @@ const ECLASS: TuLink = { url: 'https://eclass.school.ac.kr/assign/2931', label: 
 const DRIVE: TuLink = { url: 'https://drive.google.com/drive/folders/abc' };
 const SIX = [1, 2, 3, 4, 5, 6].map(n => ({ url: `https://${n}.kr` }));
 
-// The same values and answers as supabase/operator/20261202100000_flowme_tu_links_v1_verify.sql ($answers$).
+// The same values and answers as supabase/operator/20261202100000_flowme_tu_links_v1_verify.sql ($answers$, its links block;
+// the after / item_memos cases are pinned in new-fields.test.ts).
 const SQL_ANSWERS: [unknown, boolean, boolean][] = [
   [{ links: [{ url: 'https://eclass.school.ac.kr/assign/2931', label: '기말 과제 제출' }] }, false, true],
   [{ links: [{ url: 'http://a.kr' }, { url: 'https://b.kr/x?y=1#z' }], place: '도서관' }, false, true],
@@ -54,7 +55,7 @@ test('링크 validator: the app answers exactly what the SQL verify file pins', 
   }
   const verify = fs.readFileSync(path.resolve(__dirname, '../../../../supabase/operator/20261202100000_flowme_tu_links_v1_verify.sql'), 'utf8');
   const pinned = [...verify.matchAll(/(not )?flowme_private\.tu_own_values_valid_v1\('(.+?)'::jsonb, (true|false)\)/g)]
-    .map(m => [JSON.parse(m[2]), m[3] === 'true', !!m[1]] as [unknown, boolean, boolean]);
+    .map(m => [JSON.parse(m[2]), m[3] === 'true', !!m[1]] as [unknown, boolean, boolean]).slice(0, SQL_ANSWERS.length);
   assert.deepEqual(pinned, SQL_ANSWERS, 'the verify file holds the same cases');
 });
 
@@ -215,7 +216,7 @@ test('링크 round trip with the switch on: store → server → pull another de
         { kind: 'repeat.put', id: rep, opId: newOpId(), at: CLOCK, row: { title: '회의', rule: { freq: 'daily' }, start_date: TODAY, ends: { kind: 'none' }, own_values: { links: [DRIVE] } } },
         { kind: 'occ.put', id: rep, opId: newOpId(), at: CLOCK, base: 0, day: TODAY, value: { own_values: { links: [] } } },
       ] }] } });
-    assert.ok(r.ok && r.value.results.every(x => x.result === 'applied'), JSON.stringify(r));
+    assert.ok(r.ok && !!r.value && 'results' in r.value && r.value.results.every((x: { result: string }) => x.result === 'applied'), JSON.stringify(r));
     const again = backend.handle(OWNER, { kind: 'pull', cursor: 0, max: 500 });
     assert.ok(isTuPullResult(again) && again.ok);
   } finally {
@@ -223,33 +224,48 @@ test('링크 round trip with the switch on: store → server → pull another de
   }
 });
 
-test('SQL 20261202100000: replaces only tu_own_values_valid_v1, pinned to its applied body; rollback guards rows; checks are read-only', () => {
+test('SQL 20261202100000: replaces only tu_own_values_valid_v1 and tu_repeat_valid_stage3, pinned to their applied bodies; rollback guards rows; checks are read-only', () => {
   const root = path.resolve(__dirname, '../../../../supabase');
   const name = '20261202100000_flowme_tu_links_v1';
-  const up = fs.readFileSync(path.join(root, 'migrations', name + '.sql'), 'utf8');
-  const down = fs.readFileSync(path.join(root, 'rollback', name + '.sql'), 'utf8');
+  const up = fs.readFileSync(path.join(root, 'migrations', name + '.sql'), 'utf8').replace(/\r/g, '');
+  const down = fs.readFileSync(path.join(root, 'rollback', name + '.sql'), 'utf8').replace(/\r/g, '');
   const verify = fs.readFileSync(path.join(root, 'operator', name + '_verify.sql'), 'utf8');
   const precheck = fs.readFileSync(path.join(root, 'operator', name + '_precheck.sql'), 'utf8');
-  const base = fs.readFileSync(path.join(root, 'migrations', '20261126160000_flowme_tu_repeat_extras_v1.sql'), 'utf8');
-  const body = (sql: string) => { const t = sql.replace(/\r/g, ''), a = t.indexOf('$own$') + 5; return t.slice(a, t.indexOf('$own$', a)); };
+  const base = fs.readFileSync(path.join(root, 'migrations', '20261126160000_flowme_tu_repeat_extras_v1.sql'), 'utf8').replace(/\r/g, '');
+  const own = (sql: string) => { const a = sql.indexOf('$own$') + 5; return sql.slice(a, sql.indexOf('$own$', a)); };
+  const rep = (sql: string) => {
+    const i = sql.indexOf('create or replace function flowme_private.tu_repeat_valid_stage3'), a = sql.indexOf('$body$', i) + 6;
+    return sql.slice(a, sql.indexOf('$body$', a));
+  };
   const md5 = (s: string) => crypto.createHash('md5').update(s).digest('hex');
-  const BEFORE = 'd2bfa75c8ec533b1e5b8e585de0d55a0', AFTER = '25a0de5d0a3a8ade3ab9e47235e21e1a';
-  assert.equal(md5(body(base)), BEFORE, 'the 20261126160000 body, applied 11/26 (db-backups/20261126-repeat-extras-v1 OK 14/14)');
-  assert.equal(md5(body(up)), AFTER);
-  assert.equal(md5(body(down)), BEFORE, 'rollback puts back the exact 20261126160000 body');
-  assert.equal(body(up).replace(/\n {4}-- 링크[\s\S]*?\n {4}end if;\n(?= {4}select r\.kind)/, '\n').replace('  item jsonb;\n', ''), body(base),
-    'outside the links block the body is the applied one');
-  assert.match(up, new RegExp(`got is distinct from '${BEFORE}' and got is distinct from '${AFTER}'`));
-  assert.equal((up.match(/create or replace function/g) ?? []).length, 1);
+  const BEFORE = 'd2bfa75c8ec533b1e5b8e585de0d55a0', AFTER = '2848a3bc176d977453907088bfb01584';
+  const RBEFORE = '1ace018136c2310fedd35f06245341a4', RAFTER = '33a759672db97eeccfe93cbf3e0e1b02';
+  assert.equal(md5(own(base)), BEFORE, 'the 20261126160000 body, applied 11/26 (db-backups/20261126-repeat-extras-v1 OK 14/14)');
+  assert.equal(md5(rep(base)), RBEFORE, 'tu_repeat_valid_stage3 as 20261126160000 left it (its own guard pins the same value)');
+  assert.equal(md5(own(up)), AFTER);
+  assert.equal(md5(rep(up)), RAFTER);
+  assert.equal(md5(own(down)), BEFORE, 'rollback puts back the exact 20261126160000 body');
+  assert.equal(md5(rep(down)), RBEFORE);
+  // Outside the new key blocks both bodies are the applied ones.
+  assert.equal(own(up).replace(/\n {4}-- 링크[\s\S]*?\n {4}end if;\n(?= {4}select r\.kind)/, '\n').replace('  item jsonb;\n  ik text;\n  iv jsonb;\n', ''), own(base));
+  assert.equal(rep(up).replace(/\n {4}-- 20261202100000: item_memos[^\n]*\n[^\n]*\n/, '\n')
+    .replace(/ {4}-- 20261202100000: an item[^\n]*\n/, '').replace(",array['id','title'],array['memo'])", ",array['id','title'])")
+    .replace("\n       or (a ? 'memo' and not flowme_private.tu_text_internal_v1(a->'memo',1,2000))", ''), rep(base));
+  assert.equal((up.match(/create or replace function/g) ?? []).length, 2);
   assert.doesNotMatch(up.replace(/--.*$/gm, ''), /\b(alter|drop|insert|update|delete|grant|create table|trigger)\b/i);
   assert.match(up, /revoke all on function flowme_private\.tu_own_values_valid_v1\(jsonb, boolean\) from public, anon, authenticated, service_role;/);
-  assert.match(down, /LINK_ROWS_EXIST/);
-  assert.match(down, new RegExp(`got is distinct from '${AFTER}' and got is distinct from '${BEFORE}'`));
+  assert.match(up, /revoke all on function flowme_private\.tu_repeat_valid_stage3\(jsonb\) from public, anon, authenticated, service_role;/);
+  for (const [first, second] of [[BEFORE, AFTER], [RBEFORE, RAFTER]]) {
+    assert.match(up, new RegExp(`got is distinct from '${first}' and got is distinct from '${second}'`));
+    assert.match(down, new RegExp(`got is distinct from '${second}' and got is distinct from '${first}'`));
+    assert.match(verify, new RegExp(`got is distinct from '${second}' and got is distinct from '${second}'`));
+    assert.match(precheck, new RegExp(`when '${first}' then 'PASS_BASE\\|'\\s+when '${second}' then 'PASS_APPLIED\\|'`));
+  }
+  assert.match(down, /NEW_FIELD_ROWS_EXIST/);
+  for (const key of ["array['links','after']", "c.value ? 'memo'", "array['links','item_memos']"]) assert.ok(down.includes(key), key);
   for (const check of [verify, precheck]) {
     assert.match(check, /begin read only/i);
     assert.doesNotMatch(check.replace(/--.*$/gm, ''), /\b(insert|update|delete|create|drop|alter|grant)\b/i);
     assert.match(check, /rollback;\s*$/);
   }
-  assert.match(verify, new RegExp(`got is distinct from '${AFTER}' then`));
-  assert.match(precheck, new RegExp(`when '${BEFORE}' then 'PASS_BASE\\|'`));
 });

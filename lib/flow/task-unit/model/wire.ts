@@ -1,4 +1,5 @@
 import { isExtraValues, isOccurrenceOwnValues, isRepeatOwnValues } from './task-extra';
+import { isItemMemo } from './item-memo';
 import { BLOCK_ID, validBlockSpan } from './time-blocks';
 import { isRecordValues } from './record-extra';
 import { isAmount, isAmountDelta, isGoal } from './goal';
@@ -108,7 +109,8 @@ const folderTitle:Check=v=>title(100,1)(v) && typeof v==='string' && !!v.trim();
 const when: Check = x => validGroup('when', x);
 const nonempty=(shape:Shape):Check=>v=>fields(v,{},shape) && Object.keys(v).length>0;
 const unique=(a:unknown[])=>new Set(a).size===a.length;
-const checklist:Check=v=>Array.isArray(v) && v.length<=500 && v.every(i=>fields(i,{id,title:title(TU_TITLE_LIMIT,1)})) && unique(v.map(i=>i.id));
+// 하위 항목 메모 '모든 회차' (20261202100000): an item may carry memo (1..2000, several lines). Apps before read level 2 refuse it.
+const checklist:Check=v=>Array.isArray(v) && v.length<=500 && v.every(i=>fields(i,{id,title:title(TU_TITLE_LIMIT,1)},{memo:isItemMemo})) && unique(v.map(i=>i.id));
 const freqDay=int(1,7);
 const rule:Check=v=>{
   if(!object(v))return false;
