@@ -3,5 +3,7 @@
 .sheet[data-v4-sheet]{padding-top:0}
 .sheet h2,.sheet h3{margin:0}.sheet fieldset{border:0;padding:0;margin:0}.sheet legend{margin-bottom:4px}
 .sheet label,.controls,.sheet section{display:flex;align-items:center;gap:10px}.sheet label{min-height:44px}.sheet section{align-items:stretch;flex-direction:column}
-.sheet button,.sheet select,.sheet input[type=time]{font:inherit;min-height:44px}.controls{justify-content:flex-end}
+.sheet button,.sheet select,.sheet input[type=time]{font:inherit;min-height:44px}
+/* Codex today-v5 P2: on the dark sheet the time and select fields take the sheet field token (was #fff under #ededf0 text). */
+.sheet select,.sheet input{background:var(--v4-field,Field);color:var(--v4-ink,FieldText);border:1px solid var(--v4-line,#c8c8cc);border-radius:8px;padding:0 8px}.controls{justify-content:flex-end}
 @media(min-width:700px){.overlay{place-items:center}.sheet{border-radius:20px}}

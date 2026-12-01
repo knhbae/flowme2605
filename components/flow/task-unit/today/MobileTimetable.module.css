@@ -6,8 +6,8 @@
 /* v5 (mockup .adr): '시간 없음 N · 이번 주 안에 N ›' under the date head, the first titles in grey. */
 .adr { flex: none; display: flex; align-items: center; gap: 8px; margin: 0 16px 8px; padding: 0 12px; min-height: 44px; border: 0; border-radius: 12px;
   background: var(--v4-pill); font: inherit; font-size: 15px; color: var(--v4-ink); text-align: left; }
-.adr b { flex: none; font-weight: 600; white-space: nowrap; }
-.adrT { flex: 1; min-width: 0; font-size: 13px; color: var(--v4-ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.adr b { flex: 0 1 auto; min-width: 0; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.adrT { flex: 1 1 0; min-width: 0; font-size: 13px; color: var(--v4-ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .adrGo { flex: none; font-size: 18px; color: var(--v4-ink3); }
 .body { flex: 1; min-height: 0; overflow-y: auto; position: relative; overscroll-behavior: contain; padding: 10px 0 80px; }
 .grid { position: relative; margin: 0 4px 0 44px; }
@@ -32,8 +32,10 @@
 .short { display: flex; align-items: center; gap: 6px; padding-block: 0; }
 .short .t { flex: 0 1 auto; min-width: 0; }
 .short .tm { flex: none; }
-.done { opacity: .6; padding-right: 22px; }
-.done .t { text-decoration: line-through; text-decoration-color: var(--v4-ink3); color: var(--v4-ink3); }
+/* Codex today-v5 P2: a done block is quieted by colour, not opacity, so the title and time keep 4.5:1 and ✓ 3:1. */
+.done { padding-right: 22px; box-shadow: inset 3px 0 0 color-mix(in srgb, var(--fc, var(--v4-line)) 45%, transparent); }
+.done .t { text-decoration: line-through; text-decoration-color: var(--v4-ink2); color: var(--v4-ink2); font-weight: 400; }
+.done .tm { color: var(--v4-ink2); }
 .dck { position: absolute; right: 6px; top: 4px; font-size: 12px; line-height: 14px; font-weight: 700; color: var(--v4-flow); }
 .pressing { transform: scale(.98); transition: transform .4s ease; }
 .lifted { z-index: 6; background: var(--v4-bg); box-shadow: 0 10px 24px rgb(0 0 0 / 28%); transform: scale(1.03); transition: transform .12s ease, box-shadow .12s ease; }

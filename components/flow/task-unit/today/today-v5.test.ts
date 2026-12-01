@@ -156,3 +156,25 @@ test('TuToday (phone 오늘): 오늘 · ◷ 밀린 일 N · ⋯, one date head w
   const css = fs.readFileSync(path.join(__dirname, 'TuTodayV4.module.css'), 'utf8');
   assert.match(css, /\.root:has\(textarea:focus, input:focus\) \.fab5 \{ display: none; \}/, '+ steps aside while the keyboard is up');
 });
+
+test('Codex today-v5 FIX: later day heads are named 그날 보기; done blocks quiet by colour; dark settings fields; the summary row shrinks', () => {
+  const verbs = new Map<string, string | undefined>();
+  const render: RenderBlock = (block, options = {}) => {
+    verbs.set((block.unit ?? 'day') + '/' + (block.date ?? ''), options.v4?.headVerb);
+    return React.createElement('section', { store: store([]) } as Record<string, unknown>);
+  };
+  renderToStaticMarkup(React.createElement(V4Days, { today: TODAY, start: TODAY, end: '2027-01-31', repeatEnd: '2026-12-30',
+    blocks: buildTaskBlocks([task('x', '모레 일', { do_date: '2026-12-04' })], [], TODAY), render, repeats: [], occurrences: [], paused: new Set<string>(),
+    memoDays: new Set<string>(), remainingToday: 0, dayOptions: () => ({}), phone: true, onDayScreen: () => {} } as React.ComponentProps<typeof V4Days>));
+  assert.equal(verbs.get('day/2026-12-04'), '그날 보기');
+  const day = fs.readFileSync(path.join(__dirname, 'DayBlock.tsx'), 'utf8');
+  assert.match(day, /aria-label=\{dayName\+' '\+\(v4\.headVerb\?\?'할 일 쓰기'\)\}/);
+  const tt = fs.readFileSync(path.join(__dirname, 'MobileTimetable.module.css'), 'utf8'), pc = fs.readFileSync(path.join(__dirname, 'PcTimePanel.module.css'), 'utf8');
+  const rule = (css: string, sel: string) => css.slice(css.indexOf(sel), css.indexOf('}', css.indexOf(sel)));
+  assert.doesNotMatch(rule(tt, '.done {'), /opacity/);
+  assert.match(tt, /\.done \.t \{[^}]*color: var\(--v4-ink2\)/);
+  assert.doesNotMatch(rule(pc, '.blockDone {'), /opacity/);
+  assert.match(rule(tt, '.adr b {'), /min-width: 0;[^}]*text-overflow: ellipsis/);
+  const settings = fs.readFileSync(path.join(__dirname, '../settings/Settings.module.css'), 'utf8');
+  assert.match(settings, /\.sheet select,\.sheet input\{background:var\(--v4-field,Field\);color:var\(--v4-ink,FieldText\)/);
+});
