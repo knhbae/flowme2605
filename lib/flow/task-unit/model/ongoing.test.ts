@@ -3,7 +3,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import { newBatchId, newCmdId, newDeviceId, newOpId, newTaskId } from './ids';
-import { isOpenOngoing, todayListTasks, ONGOING_WRITE, pauseOngoingOp, readOngoing, recordDays, returnOngoingOp, startOngoingOp, gateOngoingOpForSend } from './ongoing';
+import { isOpenOngoing, todayListTasks, ONGOING_WRITE, pauseOngoingOp, readOngoing, recordDays, returnOngoingOp, startOngoingOp, gateOngoingOpForSend, ongoingWhenLabel } from './ongoing';
+import { createHash } from 'node:crypto';
+import { decide, type TuMoveEffect } from './conflict';
+import { timetableDay } from '../compute/mobile-timetable';
 import type { TuOngoingOp, TuOp } from './ops';
 import type { RecordNote } from './stage3';
 import type { TuDayRecord, TuTask } from './types';
@@ -68,16 +71,18 @@ test('task.ongoing wire shape: return needs a dated place, undo needs undoOf', (
   assert.equal(isTuOp({ ...base, action: 'archive' }), false);
 });
 
-test('start → server row: no date, ext.ongoing, title/memo/due/records kept; resend by opId is idempotent', async () => {
+test('start → server row (모델 v2): date and time kept, ext.ongoing, title/memo/due/records kept; resend by opId is idempotent', async () => {
   await withFixture(async ({ store, backend, requests, server }) => {
     const id = await putDated(store, '도시 산책 에세이 읽기', { due_date: '2026-12-05', do_time: '21:00', memo: '1장부터' });
     await store.setProgress(id, 30, '2026-11-26');
     await store.flush();
+    const whenBefore = server(id)!.groups.when;
     const op = startOngoingOp(store.getTask(id)!, h());
     await store.commitOps([op]);
     await store.flush();
     const row = server(id)!;
-    assert.deepEqual([row.do_unit, row.do_date, row.do_time], ['none', null, null]);
+    assert.deepEqual([row.do_unit, row.do_date, row.do_time?.slice(0, 5)], ['day', '2026-11-26', '21:00']);
+    assert.deepEqual(row.groups.when, whenBefore, 'start writes no when mark');
     assert.deepEqual(readOngoing(row.ext), { mode: 'active', started_on: '2026-11-26', active_since: TODAY });
     assert.equal(row.title, '도시 산책 에세이 읽기');
     assert.equal(row.memo, '1장부터');
@@ -179,7 +184,8 @@ test('undo of pause/resume/return puts back only what it changed: another device
     await store.undo({ firstOpId: back.opId });
     await store.flush();
     const row = server(id)!;
-    assert.deepEqual([row.do_unit, row.sort_key, readOngoing(row.ext)?.mode], ['none', 'R', 'active']);
+    // 모델 v2: start kept the date, so the undo of return puts the task back on it (11/26), still 하는 중.
+    assert.deepEqual([row.do_unit, row.do_date, row.sort_key, readOngoing(row.ext)?.mode], ['day', '2026-11-26', 'R', 'active']);
   });
 });
 
@@ -207,7 +213,7 @@ test('finish keeps ext.ongoing (끝냄 취소 puts it back in 하는 중); pause
   });
 });
 
-test('a move to a date (an older build) ends 하는 중; undoing that move brings it back; old writes keep ext.ongoing', async () => {
+test('모델 v2: a move to another day and time keeps 하는 중; its undo puts the date back; old writes keep ext.ongoing', async () => {
   await withFixture(async ({ store, server, peer }) => {
     const id = await putDated(store, '독서');
     await store.commitOps([startOngoingOp(store.getTask(id)!, h())]);
@@ -220,15 +226,16 @@ test('a move to a date (an older build) ends 하는 중; undoing that move bring
     peer([{ kind: 'task.set', id, base: s(), group: 'extra', value: { own_values: { place: '집' } }, opId: newOpId(), at: CLOCK }]);
     assert.equal(readOngoing(server(id)!.ext)?.mode, 'active');
     await store.flush();
-    const move: TuOp = { kind: 'task.move', id, base: server(id)!.seq, today: TODAY, to: { do_unit: 'day', do_date: '2026-12-03', do_time: null }, sort_key: 'M', opId: newOpId(), at: CLOCK };
+    const move: TuOp = { kind: 'task.move', id, base: server(id)!.seq, today: TODAY, to: { do_unit: 'day', do_date: '2026-12-03', do_time: '20:00' }, sort_key: 'M', opId: newOpId(), at: CLOCK };
     await store.commitOps([move]);
+    assert.equal(readOngoing(store.getTask(id)!.ext)?.mode, 'active', 'the device keeps the marker too');
     await store.flush();
-    assert.equal(readOngoing(server(id)!.ext), null);
-    assert.equal(server(id)!.do_date, '2026-12-03');
+    assert.equal(readOngoing(server(id)!.ext)?.mode, 'active');
+    assert.deepEqual([server(id)!.do_date, server(id)!.do_time?.slice(0, 5)], ['2026-12-03', '20:00']);
     await store.undo({ firstOpId: move.opId });
     await store.flush();
     const row = server(id)!;
-    assert.equal(row.do_unit, 'none');
+    assert.deepEqual([row.do_unit, row.do_date], ['day', '2026-11-26']);
     assert.equal(readOngoing(row.ext)?.mode, 'active');
     assert.equal(row.title, '독서 (300쪽)');
   });
@@ -562,6 +569,131 @@ test('SQL 20261130180000: replaces only tu_task_ongoing_op_v1, pinned to the app
   assert.equal((up.match(/create or replace function/g) ?? []).length, 1);
   assert.match(up, /'started_on',least\(coalesce\(task\.first_date,task\.do_date,\(op->>'today'\)::date\),\(op->>'today'\)::date\)/);
   assert.match(down, /'started_on',coalesce\(task\.first_date,task\.do_date,\(op->>'today'\)::date\)/);
+  assert.match(verify, /begin read only/i);
+  assert.doesNotMatch(verify.replace(/--.*$/gm, ''), /\b(insert|update|delete|create|drop|alter)\b/i);
+});
+
+// ── 하는 중 모델 v2 (12/1, ONGOING-MODEL-v2.md 안 B): the marker sits beside the date ──
+
+test('모델 v2: 하는 중 + 날짜·시각 saves on device and server, sits on the timetable, and is never in the day list or 밀린 일', async () => {
+  await withFixture(async ({ store, server }) => {
+    const id = newTaskId();
+    await store.putTask(id, { title: '책 읽기', do_unit: 'none', sort_key: 'M', folder_id: null, parent_id: null });
+    await store.flush();
+    await store.commitOps([startOngoingOp(store.getTask(id)!, h())]);
+    await store.flush();
+    // Put on today 20:00 (the PC grid drop and the phone timetable both send task.move).
+    const move: TuOp = { kind: 'task.move', id, base: server(id)!.seq, today: TODAY, to: { do_unit: 'day', do_date: TODAY, do_time: '20:00' }, sort_key: 'M', opId: newOpId(), at: CLOCK };
+    await store.commitOps([move]);
+    await store.flush();
+    for (const row of [store.getTask(id)!, server(id)!]) {
+      assert.deepEqual([row.do_unit, row.do_date, row.do_time?.slice(0, 5)], ['day', TODAY, '20:00']);
+      assert.equal(isOpenOngoing(row), true);
+    }
+    const row = server(id)!;
+    const tt = timetableDay({ tasks: [row], repeats: [], occurrences: [], paused: new Set(), day: TODAY, today: TODAY });
+    assert.deepEqual(tt.timed.map(b => [b.key, b.startMin]), [[id, 20 * 60]]);
+    assert.deepEqual(todayListTasks([row], TODAY), [], 'the 하는 중 row says when; the day list does not list it twice');
+    // The next morning the date is behind: not 밀림, not in 밀린 일, and the row reads 지난 계획 in grey.
+    const tomorrow = '2026-12-01';
+    assert.equal(isLate(row, tomorrow), false);
+    const list = overdueList([row], tomorrow);
+    assert.equal(list.items.length + list.older.length, 0);
+    assert.equal(openTodayCount(calendarIndex([row], tomorrow), tomorrow), 0);
+    assert.deepEqual(ongoingWhenLabel(row, tomorrow), { text: '지난 계획 11/30', past: true });
+    assert.deepEqual(ongoingWhenLabel(row, TODAY), { text: '오늘 20:00', past: false });
+  });
+});
+
+test('모델 v2: 일반 할 일로 on a dated 하는 중 drops only the marker; date, time, order and the when mark stay; undo puts the marker back', async () => {
+  await withFixture(async ({ store, server }) => {
+    const id = await putDated(store, '사이드 프로젝트', { do_time: '19:30' });
+    await store.commitOps([startOngoingOp(store.getTask(id)!, h())]);
+    await store.flush();
+    const t = store.getTask(id)!;
+    const whenBefore = server(id)!.groups.when;
+    const back = returnOngoingOp(t, { do_unit: t.do_unit, do_date: t.do_date, do_time: t.do_time }, t.sort_key, h());
+    await store.commitOps([back]);
+    await store.flush();
+    let row = server(id)!;
+    assert.equal(readOngoing(row.ext), null);
+    assert.deepEqual([row.do_unit, row.do_date, row.do_time?.slice(0, 5), row.sort_key], ['day', '2026-11-26', '19:30', 'M']);
+    assert.deepEqual(row.groups.when, whenBefore);
+    await store.undo({ firstOpId: back.opId });
+    await store.flush();
+    row = server(id)!;
+    assert.equal(readOngoing(row.ext)?.mode, 'active');
+    assert.deepEqual([row.do_date, row.do_time?.slice(0, 5)], ['2026-11-26', '19:30']);
+  });
+});
+
+
+test('모델 v2 decide: start ignores another device\'s move; return to a stale other place yields; return in place drops the marker', () => {
+  const moved = task({ do_unit: 'day', do_date: '2026-12-06', groups: { when: { s: 5, d: 'dev-z', t: 1 } }, seq: 5 });
+  const op = (extra: Record<string, unknown>) => ({ kind: 'task.ongoing', id: moved.id, base: 3, ...h(), ...extra }) as TuOngoingOp;
+  const started = decide(moved, op({ action: 'start' }), 'dev-a', CLOCK, null);
+  assert.equal(started.result, 'applied');
+  assert.deepEqual([started.row!.do_date, readOngoing(started.row!.ext)?.started_on, started.row!.groups.when], ['2026-12-06', TODAY, moved.groups.when]);
+  const ongoingRow = { ...moved, ext: ONGOING } as TuTask;
+  const away = op({ action: 'return', to: { do_unit: 'day', do_date: '2026-12-09', do_time: null }, sort_key: 'M' });
+  assert.equal(decide(ongoingRow, away, 'dev-a', CLOCK, null).result, 'kept-other');
+  const inPlace = decide(ongoingRow, op({ action: 'return', to: { do_unit: 'day', do_date: '2026-12-06', do_time: null }, sort_key: 'Q' }), 'dev-a', CLOCK, null);
+  assert.equal(inPlace.result, 'applied');
+  assert.deepEqual([inPlace.row!.do_date, inPlace.row!.sort_key, readOngoing(inPlace.row!.ext), inPlace.row!.groups.when],
+    ['2026-12-06', 'M', null, moved.groups.when]);
+});
+
+test('모델 v2 decide: undoing a move made before v2 (effect.ongoing) still puts it back', () => {
+  const state = ONGOING.ongoing as unknown as NonNullable<TuMoveEffect['ongoing']>;
+  const row = task({ do_unit: 'day', do_date: '2026-12-03', groups: { when: { s: 2, d: 'dev-a', t: 1 } }, seq: 2 });
+  const effect: TuMoveEffect = { prev: { do_unit: 'none', do_date: null, do_time: null, sort_key: 'M', first_date: null }, postponed: false, record_prev: null, ongoing: state };
+  const undo: TuOp = { kind: 'task.move', id: row.id, base: 2, today: TODAY, to: { do_unit: 'none', do_date: null, do_time: null }, sort_key: 'M', undoOf: 'old-move', opId: newOpId(), at: CLOCK };
+  const d = decide(row, undo, 'dev-a', CLOCK, null, { getMove: id => id === 'old-move' ? { id: row.id, result: 'applied', effect, device: 'dev-a' } : undefined });
+  assert.equal(d.result, 'applied');
+  assert.deepEqual([d.row!.do_unit, readOngoing(d.row!.ext)], ['none', state]);
+  // A v2 move (no effect.ongoing) leaves the marker as it is on undo.
+  const v2Row = { ...row, ext: ONGOING } as TuTask;
+  const d2 = decide(v2Row, undo, 'dev-a', CLOCK, null, { getMove: () => ({ id: row.id, result: 'applied', effect: { ...effect, ongoing: undefined }, device: 'dev-a' }) });
+  assert.deepEqual([d2.row!.do_unit, readOngoing(d2.row!.ext)?.mode], ['none', 'active']);
+});
+
+test('모델 v2 labels: 오늘 20:00 · 내일 · 12/5 · 이번 주 안에 · 12월 안에; a past day or period reads 지난 계획 (grey)', () => {
+  const at = (over: Partial<TuTask>) => ongoingWhenLabel(task(over), TODAY);
+  assert.equal(at({}), null);
+  assert.deepEqual(at({ do_unit: 'day', do_date: TODAY, do_time: '20:00:00' }), { text: '오늘 20:00', past: false });
+  assert.deepEqual(at({ do_unit: 'day', do_date: '2026-12-01' }), { text: '내일', past: false });
+  assert.deepEqual(at({ do_unit: 'day', do_date: '2026-12-05', do_time: '09:30' }), { text: '12/5 09:30', past: false });
+  assert.deepEqual(at({ do_unit: 'day', do_date: '2026-11-28', do_time: '09:30' }), { text: '지난 계획 11/28', past: true });
+  assert.deepEqual(at({ do_unit: 'week', do_date: '2026-11-30' }), { text: '이번 주 안에', past: false });
+  assert.deepEqual(at({ do_unit: 'week', do_date: '2026-12-07' }), { text: '12/7 주', past: false });
+  assert.deepEqual(at({ do_unit: 'week', do_date: '2026-11-16' }), { text: '지난 계획 11/16 주', past: true });
+  assert.deepEqual(at({ do_unit: 'month', do_date: '2026-11-01' }), { text: '11월 안에', past: false });
+  assert.deepEqual(at({ do_unit: 'month', do_date: '2026-10-01' }), { text: '지난 계획 10월', past: true });
+});
+
+test('SQL 20261201120000 (모델 v2): pinned bases and applied bodies match the files; rollback restores the production bodies verbatim', () => {
+  const root = path.resolve(__dirname, '../../../../supabase');
+  const name = '20261201120000_flowme_tu_ongoing_marker_v2';
+  const read = (p: string) => fs.readFileSync(path.join(root, p), 'utf8').replace(/\r/g, '');
+  const up = read('migrations/' + name + '.sql'), down = read('rollback/' + name + '.sql');
+  const verify = read('operator/' + name + '_verify.sql');
+  // md5(replace(prosrc, '\r', '')) of each created function, as the guards and verify read it.
+  const bodies = (sql: string) => Object.fromEntries([...sql.matchAll(/create or replace function flowme_private\.(\w+)\([^)]*\)[\s\S]*?\bas \$(\w*)\$([\s\S]*?)\$\2\$/g)]
+    .map(m => [m[1], createHash('md5').update(m[3]).digest('hex')]));
+  const applied = bodies(up), restored = bodies(down);
+  assert.deepEqual(Object.keys(applied).sort(), ['tu_operation_internal_v1', 'tu_task_ongoing_op_v1']);
+  const prod = { tu_task_ongoing_op_v1: '7c01e4611e10ab142b43a8569066521d', tu_operation_internal_v1: '6c0f17dbccd1f58c918b6716a966fe5f' };
+  assert.deepEqual(restored, prod);
+  assert.deepEqual(bodies(read('migrations/20261130180000_flowme_tu_ongoing_start_clamp_v1.sql')).tu_task_ongoing_op_v1, prod.tu_task_ongoing_op_v1);
+  for (const [fn, md5] of Object.entries(applied)) {
+    for (const sql of [up, down, verify]) assert.ok(sql.includes(md5), fn + ' applied md5 pinned');
+    for (const sql of [up, down, verify]) assert.ok(sql.includes(prod[fn as keyof typeof prod]), fn + ' base md5 pinned');
+  }
+  // v2 rules: start writes only the marker; a move keeps it; old receipts' ongoingBefore still restores.
+  assert.doesNotMatch(up, /set do_unit='none',do_date=null,do_time=null/);
+  assert.doesNotMatch(up, /ext=t\.ext-'ongoing' where t\.owner_id=actor and t\.id=target_id and t\.do_unit<>'none'/);
+  assert.match(up, /effect->'ongoingBefore'/);
+  assert.equal((up.match(/^revoke all on function/gm) ?? []).length, 1);
   assert.match(verify, /begin read only/i);
   assert.doesNotMatch(verify.replace(/--.*$/gm, ''), /\b(insert|update|delete|create|drop|alter)\b/i);
 });

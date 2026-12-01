@@ -134,16 +134,27 @@ test('save status: only 하는 중 changes waiting reads 하는 중 변경 N건 
   assert.doesNotMatch(badge({ state: 'saving', count: 2 }), /하는 중/);
 });
 
-test('… menu: 하는 중으로 only for an open top-level task not yet 하는 중; its note names the start and the time', () => {
+test('… menu: 하는 중으로 only for an open top-level task not yet 하는 중; its note says the date and time stay (모델 v2)', () => {
   const t = task('t', '분기 실적 보고서 초안', { do_time: '10:00:00' });
-  assert.equal(ongoingMenuNote(t, TODAY), '오늘(12/2)은 시작일로만 남고 밀리지 않아요 · 시각 알림은 빠져요');
-  assert.equal(ongoingMenuNote({ ...t, do_date: '2026-11-26', do_time: null }, TODAY), '11/26은 시작일로만 남고 밀리지 않아요');
+  assert.equal(ongoingMenuNote(t, TODAY), '날짜·시각은 그대로 두고, 지나도 밀리지 않아요');
+  assert.equal(ongoingMenuNote({ ...t, do_date: '2026-11-26', do_time: null }, TODAY), '날짜는 그대로 두고, 지나도 밀리지 않아요');
+  assert.equal(ongoingMenuNote({ ...t, do_unit: 'none', do_date: null, do_time: null }, TODAY), '날짜 없이 이어 가고, 밀리지 않아요');
   assert.equal(ongoingMenuNote({ ...t, parent_id: 'p' }, TODAY), null);
   assert.equal(ongoingMenuNote({ ...t, status: 'done' }, TODAY), null);
   assert.equal(ongoingMenuNote({ ...t, ext: ongoing('active') }, TODAY), null);
   const props = { task: t, choose: () => {}, when: () => {}, close: () => {}, today: TODAY, nextWeek: '2026-12-07', dayLabel: '12월 2일' };
   assert.match(renderToStaticMarkup(React.createElement(LineMenuV4, { ...props, ongoing: ongoingMenuNote(t, TODAY) })), /data-v4-to-ongoing=""[^]*하는 중으로/);
   assert.doesNotMatch(renderToStaticMarkup(React.createElement(LineMenuV4, { ...props, ongoing: null })), /하는 중으로/);
+});
+test('하는 중 row (모델 v2): its date first — 오늘 20:00, a past one grey 지난 계획 12/1 (never 밀림), none without a date', () => {
+  const a = task('a', '책 읽기', { do_time: '20:00:00', ext: ongoing('active') });
+  const b = task('b', '이사 짐 싸기', { do_date: '2026-12-01', ext: ongoing('active') });
+  const c = task('c', '블로그 연재', { do_unit: 'none', do_date: null, ext: ongoing('active') });
+  const html = renderToStaticMarkup(React.createElement(OngoingSection, { store: makeStore([a, b, c]), tasks: [a, b, c], folders: [], today: TODAY }));
+  assert.ok(html.includes('data-v4-ongoing-when="">오늘 20:00</span> · 시작 11/2'));
+  assert.ok(html.includes('data-v4-ongoing-when="past">지난 계획 12/1</span>'));
+  assert.doesNotMatch(html, /밀림/);
+  assert.equal((html.match(/data-v4-ongoing-when=/g) ?? []).length, 2);
 });
 test('하는 중 row: a start in the future (an older row) reads today', () => {
   const a = task('a', '자동차 보험 등록', { do_unit: 'none', do_date: null, ext: { ongoing: { mode: 'active', started_on: '2026-12-03', active_since: TODAY } } });

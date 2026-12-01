@@ -182,7 +182,7 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
   }
   function chooseV4(action:MenuAction|'done'|'below'|'detail'|'continue'|'ongoing'){
     if(action==='below'){addBelow();return;}
-    // '하는 중' 1단계: the date stays only as the start; the task leaves the day and 밀린 일. 되돌리기 puts it back.
+    // '하는 중' 모델 v2 (12/1): the date and time stay; the task moves to the 하는 중 row and is never 밀림. 되돌리기 undoes it.
     if(action==='ongoing'){
       if(!task || store.readOnly)return;
       const t=task,day=localToday(),start=slashDay(t.first_date??t.do_date??day);

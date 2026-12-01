@@ -1,5 +1,6 @@
 // '하는 중' 1단계 (ONGOING-STEP1-DESIGN.md, reduced scope of 11/27): the command, task.ongoing. A task that runs over many
-// days with no do-date; the state lives in tu_tasks_v1.ext.ongoing (no new columns or tables). Loaded only from the preview
+// days; the state lives in tu_tasks_v1.ext.ongoing (no new columns or tables). 모델 v2 (ONGOING-MODEL-v2.md 안 B, user 12/1):
+// 하는 중 is a marker beside the date, so a 하는 중 keeps its date, time and timetable slot like any task. Loaded only from the preview
 // UI's lazy chunk, the store's dynamic import (switch on) and the server, never on the initial TU path (G-02); importing it
 // registers its decision (model/op-registry.ts). The read side is model/ongoing-read.ts.
 // The 3-day / 14-day nudges, the 6th-item notice and their offer_seen storage are step 2 and absent here.
@@ -26,11 +27,14 @@ const stateOf = (row: TuTask): TuOngoingState =>
 
 /**
  * task.ongoing, decided the same way on the device (optimistic), in the memory backend and in SQL
- * (flowme_private.tu_task_ongoing_op_v1, 20261130120000):
- * - start: an open top-level task leaves its date (when → none; the time and its notice go), keeps its deadline, goal,
- *   memo, folder, subtasks and records. Already 하는 중: noop. Another device moved it since base: kept-other.
+ * (flowme_private.tu_task_ongoing_op_v1, 20261201120000 모델 v2):
+ * - start: an open top-level task gets the marker; its date, time, order, deadline, goal, memo, folder, subtasks and
+ *   records all stay (v2: only ext.ongoing is written, so another device's move meanwhile is no reason to refuse it).
+ *   Already 하는 중: noop.
  * - pause / resume: mode only (resume renews active_since). Not 하는 중 (someone returned it): kept-other.
- * - return: back to an ordinary task on the picked date (to, sort_key); the records stay. Not 하는 중: kept-other.
+ * - return (일반 할 일로): the marker goes. With to equal to the current place only the marker goes (v2: the date stays);
+ *   with another place it also moves there (to, sort_key), unless another device moved it since base (kept-other).
+ *   The records stay. Not 하는 중: kept-other.
  * - undo (undoOf): only while the placement and state are still what the command left (kept-other otherwise). It puts back
  *   only the fields the command changed, each only while it still holds the command's value: an order another device set
  *   since stays (Codex 11/30). Records and notes written meanwhile are never touched. A resent op answers as before.
@@ -55,11 +59,10 @@ export function decideOngoing(row: TuTask | null | undefined, op: TuOngoingOp, m
     case 'start': {
       if (row.parent_id !== null || row.status !== 'open') return rejected('shape');
       if (current) return { result: 'noop' };
-      if (movedByOther || ctx.getOpenConflict?.(row.id, 'when')) return { result: 'kept-other' };
       // Never a future start (user 11/30: a task for tomorrow read '시작 12/1'). SQL: least(…, today).
       const from = row.first_date ?? row.do_date ?? op.today;
       const ongoing: TuOngoing = { mode: 'active', started_on: from > op.today ? op.today : from, active_since: op.today };
-      return put({ do_unit: 'none', do_date: null, do_time: null }, ongoing, 'start');
+      return put({}, ongoing, 'start');
     }
     case 'pause': {
       if (!current) return { result: 'kept-other' };
@@ -73,8 +76,10 @@ export function decideOngoing(row: TuTask | null | undefined, op: TuOngoingOp, m
       return put({}, { ...rest, mode: 'active', active_since: op.today }, 'resume');
     }
     case 'return': {
-      if (!current || movedByOther) return { result: 'kept-other' };
+      if (!current) return { result: 'kept-other' };
       const to = op.to;
+      if (sameWhen(before.when, to)) return put({}, null, 'return');
+      if (movedByOther) return { result: 'kept-other' };
       return put({ do_unit: to.do_unit, do_date: to.do_date, do_time: to.do_time, sort_key: op.sort_key,
         first_date: row.first_date ?? to.do_date }, null, 'return');
     }
@@ -101,7 +106,7 @@ export function startOngoingOp(task: Pick<TuTask, 'id' | 'seq'>, h: Head): TuOng
 export function pauseOngoingOp(task: Pick<TuTask, 'id' | 'seq'>, h: Head, resume = false): TuOngoingOp {
   return { kind: ONGOING_KIND, id: task.id, base: task.seq, action: resume ? 'resume' : 'pause', ...h };
 }
-/** 일반 할 일로: an ordinary task again, on the picked day (or week / month bucket). */
+/** 일반 할 일로: an ordinary task again, on the picked day (or week / month bucket); the current place keeps the date (v2). */
 export function returnOngoingOp(task: Pick<TuTask, 'id' | 'seq'>, to: TuWhen, sortKey: string, h: Head): TuOngoingOp {
   if (to.do_unit === 'none') throw new RangeError('날짜를 골라 주세요.');
   return { kind: ONGOING_KIND, id: task.id, base: task.seq, action: 'return', to, sort_key: sortKey, ...h };

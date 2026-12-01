@@ -11,7 +11,7 @@ import type { TuMoveOp, TuOp, TuOutcome, TuPutOp, TuRejectReason } from './ops';
 import type { TuAskGroup, TuConflict, TuConflictValue, TuDayRecord, TuFolder, TuGroup, TuGroups, TuJson, TuMark, TuTask, TuWhen } from './types';
 import { dayHasRecord, recordVersion } from './version';
 import { isTuOp } from './wire';
-import { keepOngoingOpen, readOngoing, withoutOngoing, type TuOngoing, type TuOngoingEffect } from './ongoing-read';
+import { keepOngoingOpen, readOngoing, type TuOngoing, type TuOngoingEffect } from './ongoing-read';
 import { laterDecide } from './op-registry';
 
 export type TuMoveEffect = {
@@ -19,7 +19,8 @@ export type TuMoveEffect = {
   postponed: boolean;
   record_prev: TuDayRecord | null;
   undone_by?: string;
-  /** '하는 중' 1단계: a move to a date ends 하는 중; its undo puts this state back (SQL: effect.ongoingBefore). */
+  /** '하는 중' 1단계 only: that move had ended 하는 중; its undo puts this state back (SQL: effect.ongoingBefore). Moves under
+   *  모델 v2 (20261201120000) keep the marker and leave this out; receipts written before still carry it. */
   ongoing?: TuOngoing;
 };
 export type TuPriorMove = { id: string; result: TuOutcome; effect: TuMoveEffect; device?:string };
@@ -190,8 +191,6 @@ export function decide(row: TuTask | undefined | null, op: TuOp, deviceId: strin
         copy=copied.row;
       }
     }
-    // '하는 중' 1단계: a date chosen here ends 하는 중, as a move does.
-    if(openConflict.grp==='when' && resolved.do_unit!=='none' && readOngoing(resolved.ext))resolved={...resolved,ext:withoutOngoing(resolved.ext)};
     const remaining=op.choose==='both' && op.otherDevice ? openConflict.other.filter(o=>o.d!==op.otherDevice) : [];
     const conflict=remaining.length?{...openConflict,other:remaining,kept:groupValue(resolved,openConflict.grp),...update}:
       {...openConflict,...update,resolved_at:stamp,resolution:op.choose,resolved_by:deviceId};
@@ -275,12 +274,10 @@ export function decide(row: TuTask | undefined | null, op: TuOp, deviceId: strin
     const writeOrder = !sameBucket || (!keepOrder && nextPrev.sort_key !== current.sort_key);
     const decision = write('when', {...nextPrev, postpone_count: Math.max(0,current.postpone_count - Number(effect.postponed))}, writeOrder);
     decision.undoneOpId = op.undoOf;
-    // '하는 중' 1단계: the move had ended 하는 중; back on no date, it is 하는 중 again (unless it already is).
-    if (effect.ongoing && decision.row && decision.row.do_unit === 'none' && !readOngoing(decision.row.ext))
+    // A move made before 모델 v2 had ended 하는 중; its undo makes it 하는 중 again (unless it already is). A v2 move keeps
+    // the marker, so its undo leaves it as it is (SQL: the same rule in tu_operation_internal_v1, 20261201120000).
+    if (effect.ongoing && decision.row && !readOngoing(decision.row.ext))
       decision.row = {...decision.row, ext: {...decision.row.ext, ongoing: effect.ongoing as unknown as TuJson}};
-    // An undo that puts it back on a date ends 하는 중 too (SQL: the same rule in tu_operation_internal_v1).
-    else if (decision.row && decision.row.do_unit !== 'none' && readOngoing(decision.row.ext))
-      decision.row = {...decision.row, ext: withoutOngoing(decision.row.ext)};
     if (effect.postponed && prev.do_date !== null) {
       const record = ctx.getRecord?.(op.id, prev.do_date);
       const before=effect.record_prev;
@@ -316,8 +313,6 @@ export function decide(row: TuTask | undefined | null, op: TuOp, deviceId: strin
   const writeOrder = !sameMoveBucket || (!keepMoveOrder && moveSortKey !== current.sort_key);
   const moved = write('when', {...op.to, sort_key: moveSortKey!, first_date: current.first_date ?? op.to.do_date,
     postpone_count: current.postpone_count + Number(effect.postponed)}, writeOrder);
-  // '하는 중' 1단계: a move to a date (an older build's 날짜 바꾸기 included) makes it an ordinary task again; the records stay.
-  const ongoing = op.to.do_unit !== 'none' ? readOngoing(current.ext) : null;
-  if (ongoing && moved.row) { moved.row = {...moved.row, ext: withoutOngoing(moved.row.ext)}; effect.ongoing = ongoing; }
+  // 하는 중 모델 v2 (12/1): a move keeps the marker (ext is carried by write); a 하는 중 on a day or a time stays 하는 중.
   return {...moved, effect, ...(record ? {record} : {})};
 }

@@ -84,7 +84,8 @@ test('(b) a held 하는 중으로 already applied, then moved to 12/2 elsewhere:
   assert.deepEqual(peer([{ kind: 'task.move', id, base: row(id).seq, today: TODAY, to: { do_unit: 'day', do_date: '2026-12-02', do_time: null }, sort_key: 'M', opId: newOpId(), at: CLOCK }]), ['applied']);
   await store.retryHeld(held[0].cmdId);
   await store.flush();
-  assert.deepEqual([row(id).do_unit, row(id).do_date, readOngoing(row(id).ext)], ['day', '2026-12-02', null]);
+  // 하는 중 모델 v2 (12/1): the move keeps the marker.
+  assert.deepEqual([row(id).do_unit, row(id).do_date, readOngoing(row(id).ext)?.mode], ['day', '2026-12-02', 'active']);
   assert.equal(store.getHeld().length, 0);
   store.close();
 });
@@ -146,7 +147,8 @@ test('a fresh retry keeps its queue place: a date change queued while the origin
   await store.flush();
   await store.flush();
   const final = row(id);
-  assert.deepEqual([final.do_unit, final.do_date, readOngoing(final.ext)], ['day', '2026-12-02', null]);
+  // 하는 중 모델 v2 (12/1): the date change lands last and keeps the marker.
+  assert.deepEqual([final.do_unit, final.do_date, readOngoing(final.ext)?.mode], ['day', '2026-12-02', 'active']);
   assert.equal(store.getHeld().length, 0);
   store.close();
 });
