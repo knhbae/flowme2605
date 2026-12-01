@@ -1,0 +1,140 @@
+// 묶음 5 (DETAIL-MOVE-v1 6번, 결정 #7): '다른 할 일 아래로' — which tasks can take the chosen ones, what changes when they do,
+// and the one command it sends. The command is organize v1's nestUnderOps (through the select bar's subChosenOps), the same
+// one the [고르기] bar and 정리 use; the 5-second notice undoes exactly that command (store.undo({firstOpId})).
+// Loaded with the preview parts only (the pick sheet), never on the first load.
+import { daysBetween, weekday } from '../../../../lib/flow/task-unit/compute/dates';
+import { eulReul, monthDay, slashDay } from '../../../../lib/flow/task-unit/compute/today-d4';
+import { groupTitle } from '../../../../lib/flow/task-unit/compute/workspace';
+import { effective } from '../../../../lib/flow/task-unit/actions/commands';
+import { subChosenOps } from '../../../../lib/flow/task-unit/actions/move-v2-select';
+import type { OrganizeData } from '../../../../lib/flow/task-unit/actions/organize';
+import { compareOrder } from '../../../../lib/flow/task-unit/model/sort-key';
+import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
+import type { TuTask, TuUnit } from '../../../../lib/flow/task-unit/model/types';
+import { occurrencesBetween } from '../../../../lib/flow/task-unit/repeat/engine';
+import { UNDER_BLOCK, UNDER_REPEAT_WHY, underBlocked } from './under-words';
+
+const WEEKDAY = '월화수목금토일';
+const live = (data: OrganizeData, id: string) => { const r = data.getTask(id); return r && !r.deleted_at ? r : undefined; };
+const name = (title: string) => title.trim() || '제목 없음';
+/** "12월 1일 화 10:00" · "11/30 ~ 12/6 안에" · "날짜 없음". */
+function longWhen(unit: TuUnit, date: string | null, time: string | null = null): string {
+  if (!date || unit === 'none') return '날짜 없음';
+  if (unit !== 'day') return groupTitle(unit, date);
+  return monthDay(date) + ' ' + WEEKDAY[weekday(date) - 1] + (time ? ' ' + time.slice(0, 5) : '');
+}
+/** "12/1 10:00" · "12/1 주" · "12월" · "날짜 없음". */
+function shortWhen(unit: TuUnit, date: string | null, time: string | null = null): string {
+  if (!date || unit === 'none') return '날짜 없음';
+  if (unit === 'week') return slashDay(date) + ' 주';
+  if (unit === 'month') return Number(date.slice(5, 7)) + '월';
+  if (unit === 'year') return date.slice(0, 4) + '년';
+  return slashDay(date) + (time ? ' ' + time.slice(0, 5) : '');
+}
+const folderTitle = (data: OrganizeData, id: string | null) => id ? data.getFolders().find(f => f.id === id && !f.deleted_at)?.title ?? '' : '';
+
+export type UnderCandidate =
+  | { kind: 'task'; id: string; title: string; meta: string; rank: 0 | 1 | 2 | 3 }
+  | { kind: 'repeat'; id: string; title: string; meta: string; why: string };
+
+/** How many candidates show before a search narrows them (the field finds the rest). */
+export const UNDER_SHOWN = 30;
+
+/**
+ * The tasks the chosen ones can go under, in the sheet's order: same day and same folder first, then same day, then same
+ * folder, then the rest (nearest date first, then the list's own order). Only open top-level tasks: never one of the
+ * chosen ones, a descendant of one, or the task they are already under. Repeats that fall on that day or sit in that folder
+ * follow, disabled, with the reason (a repeat cannot be a 위 할 일).
+ */
+export function underCandidates(data: OrganizeData, ids: readonly string[], query = ''): UnderCandidate[] {
+  const rows = ids.map(id => live(data, id)).filter((r): r is TuTask => !!r);
+  if (!rows.length) return [];
+  const root = effective(data, rows[0]);
+  const moving = new Set(rows.map(r => r.id));
+  const parents = new Set(rows.map(r => r.parent_id));
+  const already = parents.size === 1 ? [...parents][0] : null;
+  const below = (t: TuTask) => {
+    const seen = new Set<string>();
+    for (let p = t.parent_id; p && !seen.has(p); p = data.getTask(p)?.parent_id ?? null) { if (moving.has(p)) return true; seen.add(p); }
+    return false;
+  };
+  const q = query.trim().toLowerCase();
+  const hit = (title: string) => !q || title.toLowerCase().includes(q);
+  const all = data.getTasks();
+  const kids = (id: string) => all.filter(t => t.parent_id === id && !t.deleted_at).length;
+  const sameDay = (unit: TuUnit, date: string | null) => unit === root.do_unit && date === root.do_date;
+  const distance = (t: TuTask) => t.do_date && root.do_date ? Math.abs(daysBetween(root.do_date, t.do_date)) : Infinity;
+  const tasks = all.filter(t => !t.deleted_at && !t.parent_id && t.status === 'open' && !moving.has(t.id) && t.id !== already && !below(t) && hit(t.title))
+    .map(t => {
+      const day = sameDay(t.do_unit, t.do_date), folder = t.folder_id === root.folder_id;
+      const rank = (day && folder ? 0 : day ? 1 : folder ? 2 : 3) as 0 | 1 | 2 | 3;
+      const n = kids(t.id);
+      return { t, rank, meta: [longWhen(t.do_unit, t.do_date, t.do_time), folderTitle(data, t.folder_id), n ? '하위 ' + n : ''].filter(Boolean).join(' · ') };
+    })
+    .sort((a, b) => a.rank - b.rank || distance(a.t) - distance(b.t) || compareOrder(a.t, b.t))
+    .map(({ t, rank, meta }): UnderCandidate => ({ kind: 'task', id: t.id, title: name(t.title), meta, rank }));
+  const day = root.do_unit === 'day' ? root.do_date : null;
+  const repeats = data.getRepeats().filter(r => !r.deleted_at && hit(r.title)
+    && ((root.folder_id !== null && r.folder_id === root.folder_id) || (!!day && occurrencesBetween(r, day, day).length > 0)))
+    .slice(0, 5)
+    .map((r): UnderCandidate => ({ kind: 'repeat', id: r.id, title: name(r.title), meta: UNDER_REPEAT_WHY, why: UNDER_REPEAT_WHY }));
+  return [...tasks, ...repeats];
+}
+
+export type UnderPreviewRow = { key: 'when' | 'folder' | 'timetable'; label: string; value: string };
+export type UnderPreview = { rows: UnderPreviewRow[]; button: string; done: string; sub: string };
+/**
+ * What changes before it is sent (mockup ⑥): 날짜·시간 (a 하위 할 일 follows its task; a time goes), 폴더, 시간표 (a timed
+ * task leaves its slot), the primary button's words and the notice after it.
+ */
+export function underPreview(data: OrganizeData, ids: readonly string[], targetId: string): UnderPreview {
+  const target = live(data, targetId);
+  if (!target) throw new RangeError('그 할 일을 찾을 수 없어요.');
+  const rows = ids.map(id => live(data, id)).filter((r): r is TuTask => !!r);
+  const to = shortWhen(target.do_unit, target.do_date);
+  const timed = rows.filter(r => !r.parent_id && r.do_time);
+  const one = rows.length === 1 ? rows[0] : null;
+  const from = one ? effective(data, one) : null;
+  const when = one && from
+    ? (one.parent_id ? '위를 따라 ' + shortWhen(from.do_unit, from.do_date) : shortWhen(one.do_unit, one.do_date, one.do_time)) + ' → 위를 따라 ' + to
+    : rows.length + '개 모두 위를 따라 ' + to;
+  const toFolder = folderTitle(data, target.folder_id) || '폴더 없음';
+  const fromFolders = new Set(rows.map(r => effective(data, r).folder_id));
+  const folder = fromFolders.size === 1 && fromFolders.has(target.folder_id) ? toFolder + ' 그대로'
+    : fromFolders.size === 1 ? (folderTitle(data, [...fromFolders][0]) || '폴더 없음') + ' → ' + toFolder
+      : '모두 ' + toFolder;
+  const timetable = !timed.length ? '바뀌는 것 없어요'
+    : one ? timed[0].do_time!.slice(0, 5) + ' 칸에서 빠져요'
+      : '시간이 있던 ' + timed.length + '개가 빠져요';
+  const t = name(target.title);
+  return {
+    rows: [
+      { key: 'when', label: '날짜·시간', value: when + (timed.length ? ' (시간 없음)' : '') },
+      { key: 'folder', label: '폴더', value: folder },
+      { key: 'timetable', label: '시간표', value: timetable },
+    ],
+    button: t + ' 아래로 옮기기',
+    done: '‘' + t + '’ 아래로 옮겼어요',
+    sub: one ? '“' + name(one.title) + '”' : rows.length + '개',
+  };
+}
+
+export type UnderCommand = { ops: TuOp[]; snack: { text: string; sub: string; undo: { firstOpId: string } } };
+/**
+ * The command and its notice. Throws the 결정 #7 notice for a task that has subtasks; null when the target cannot take
+ * them (organize v1's canNestUnder) or nothing would change.
+ */
+export function underCommand(data: OrganizeData, ids: readonly string[], targetId: string, today: string): UnderCommand | null {
+  if (underBlocked(data.getTasks(), ids)) throw new RangeError(UNDER_BLOCK);
+  const ops = subChosenOps(data, ids, targetId, today);
+  if (!ops || !ops.length) return null;
+  const p = underPreview(data, ids, targetId);
+  return { ops, snack: { text: p.done, sub: p.sub, undo: { firstOpId: ops[0].opId } } };
+}
+
+/** The sheet's question: "‘업체 견적 받기’를 어느 할 일 아래에 둘까요?" / "고른 3개를 …". */
+export function underQuestion(data: OrganizeData, ids: readonly string[]): string {
+  const rows = ids.map(id => live(data, id)).filter((r): r is TuTask => !!r);
+  if (rows.length === 1) { const t = name(rows[0].title); return '‘' + t + '’' + eulReul(t) + ' 어느 할 일 아래에 둘까요?'; }
+  return '고른 ' + rows.length + '개를 어느 할 일 아래에 둘까요?';
+}

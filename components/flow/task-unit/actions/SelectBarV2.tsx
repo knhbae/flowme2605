@@ -5,10 +5,10 @@
 // carries 되돌리기 (store.undo of that command). 지우기 asks nothing: the tasks go to 복구함.
 // 폴더 고르기 v1 (12/1): '폴더' opens the shared 찾기 창 ("N개를 폴더로 옮기기 · 날짜는 그대로예요"), imported Flow folders left
 // out as before; a folder made there takes the chosen lines at once.
-import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { useRef, useState, useSyncExternalStore } from 'react';
 import { transferTasks } from '../../../../lib/flow/task-unit/actions/commands';
 import {
-  DELETE_SUB, deleteChosenOps, folderChosenOps, selectBar, selectSnackText, subChosenOps,
+  DELETE_SUB, deleteChosenOps, folderChosenOps, selectBar, selectSnackText,
 } from '../../../../lib/flow/task-unit/actions/move-v2-select';
 import { localToday } from '../../../../lib/flow/task-unit/compute/dates';
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
@@ -16,6 +16,8 @@ import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import { FolderFind } from '../line/FolderPicker';
 import { snack } from '../today/preview-context';
 import s from './move-v2.module.css';
+// 묶음 5 (결정 #7): 하위로 opens the same '다른 할 일 아래로' sheet as the menu (pick → what changes → one button).
+import { UnderSheet } from './UnderSheet';
 
 export function SelectBarV2({ store, selected, setSelected, order, cancel, moveDate }: {
   store: TuStore; selected: ReadonlySet<string>; setSelected: (next: Set<string>) => void; order: () => string[];
@@ -46,32 +48,14 @@ export function SelectBarV2({ store, selected, setSelected, order, cancel, moveD
     } catch { setError('저장하지 못했어요. 다시 해 주세요.'); } finally { busy.current = false; }
   }
 
-  // 하위로: the next line tapped is the task they go under (the chosen lines themselves are not).
-  const live = useRef({ ids, commit, titles });
-  live.current = { ids, commit, titles };
-  useEffect(() => {
-    if (step !== 'sub') return;
-    const pick = (e: MouseEvent) => {
-      if (!(e.target instanceof Element) || e.target.closest('[data-tu-action-bar],[role="dialog"]')) return;
-      const id = e.target.closest<HTMLElement>('[data-tu-line]')?.dataset.tuLine;
-      if (!id || !store.getTask(id)) return;
-      e.preventDefault(); e.stopPropagation();
-      const { ids: chosen, commit: run, titles: names } = live.current;
-      if (chosen.includes(id)) return;
-      void run(() => subChosenOps(store, chosen, id), selectSnackText('sub', names(chosen), store.getTask(id)?.title ?? ''));
-    };
-    window.addEventListener('click', pick, true);
-    return () => window.removeEventListener('click', pick, true);
-  }, [step, store]);
-
   const allTop = ids.every(id => !store.getTask(id)?.parent_id);
   const n = bar.count;
 
   return <div data-tu-action-bar="" data-tu-select-v2={step}>
     <div className={s.top} role="region" aria-label="고르기">
-      <b aria-live="polite">{step === 'sub' ? '위 할 일을 누르세요' : n + '개 고름'}</b>
+      <b aria-live="polite">{n + '개 고름'}</b>
       {step === 'bar' && <button type="button" data-v2-all="" onClick={() => setSelected(allOn ? new Set() : new Set(order()))}>{allOn ? '모두 해제' : '모두 고르기'}</button>}
-      <button type="button" data-v2-cancel="" onClick={() => (step === 'sub' ? setStep('bar') : cancel())}>취소</button>
+      <button type="button" data-v2-cancel="" onClick={cancel}>취소</button>
     </div>
     <div className={s.bar} role="toolbar" aria-label="고른 할 일">
       <b className={s.count}>{n}개 고름</b>
@@ -79,13 +63,14 @@ export function SelectBarV2({ store, selected, setSelected, order, cancel, moveD
         onClick={() => moveDate(ids)}><span aria-hidden="true">📅</span>날짜</button>
       <button type="button" data-v2-act="folder" disabled={!bar.enabled.folder || store.readOnly} onClick={() => { setError(''); setStep('folder'); }}><span aria-hidden="true">📁</span>폴더</button>
       <button type="button" data-v2-act="sub" disabled={!bar.enabled.sub || store.readOnly} aria-pressed={step === 'sub'}
-        onClick={() => { setError(''); setStep(step === 'sub' ? 'bar' : 'sub'); }}><span aria-hidden="true">↳</span>하위로</button>
+        onClick={() => { setError(''); setStep('sub'); }}><span aria-hidden="true">↳</span>하위로</button>
       <button type="button" className={s.del} data-v2-act="delete" disabled={!bar.enabled.delete || store.readOnly}
         onClick={() => void commit(() => deleteChosenOps(store, ids), selectSnackText('delete', titles(ids)), DELETE_SUB)}><span aria-hidden="true">✕</span>지우기</button>
       <button type="button" className={s.clear} onClick={cancel}>해제</button>
       <span className={s.hint}>Shift 범위 · Ctrl(Cmd) 추가</span>
     </div>
     {error && <p role="alert" className={s.error}>{error}</p>}
+    {step === 'sub' && <UnderSheet store={store} ids={ids} close={() => setStep('bar')} done={cancel} />}
     {step === 'folder' && <FolderFind folders={allFolders} tasks={tasks} title={n + '개를 폴더로 옮기기'} sub="날짜는 그대로예요." noSource allowNone={allTop}
       store={store} anchor={typeof document === 'undefined' ? null : document.querySelector<HTMLElement>('[data-v2-act="folder"]')}
       close={() => setStep('bar')}

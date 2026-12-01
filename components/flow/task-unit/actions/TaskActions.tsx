@@ -8,7 +8,7 @@ import type { TuFolderUndoTarget, TuStore } from '../../../../lib/flow/task-unit
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import { whenLabel } from '../line/DateSheet';
 import { continueNote, shouldAskDone } from '../../../../lib/flow/task-unit/compute/task-detail';
-import { LineMenu, LineMenuV4, type MenuAction, type QuickWhen } from '../today/LineMenu';
+import { LineMenu, LineMenuV4, type LineMenuChoice, type MenuAction, type QuickWhen } from '../today/LineMenu';
 import { loadV4Parts, openOverdue, openSaveStatus, snack, usePreview, v4Part, type Snack } from '../today/preview-context';
 import { doneText, movedText, movingText } from '../../../../lib/flow/task-unit/compute/today-d4';
 import { addDays, startOfWeek } from '../../../../lib/flow/task-unit/compute/dates';
@@ -31,6 +31,10 @@ import { dragIds, pickWithModifiers } from '../../../../lib/flow/task-unit/actio
 import type { MoveV2Kit } from './move-v2-drag';
 import { deleteFolderForUndo,isFolderDeletionCurrent } from './folder-delete';
 import sheet from '../today/TuToday.module.css';
+// 묶음 5: '다른 할 일 아래로' (결정 #7: a task with subtasks is blocked first) and '폴더 바꾸기' load with the preview parts.
+import { UNDER_BLOCK, underBlocked } from './under-words';
+const UnderSheet=lazy(()=>loadV4Parts().then(m=>({default:m.moveV2Kit.UnderSheet})));
+const FolderFind=lazy(()=>loadV4Parts().then(m=>({default:m.moveV2Kit.FolderFind})));
 import styles from './TaskActions.module.css';
 // 다른 날 이어 하기 (preview accounts only): loaded from the shared v4-parts chunk; non-interactive overlay while loading.
 const ContinueSheet = v4Part('ContinueSheet', <div className={sheet.overlay} aria-busy="true" />);
@@ -51,7 +55,11 @@ type Controls={openMenu:(id:string)=>void;childOf:string|null;memoId:string|null
   detail:string|null;openDetail:(id:string)=>void;closeDetail:()=>void;
   setPercentFor:(id:string,percent:number)=>void;transfer:(id:string,mode:TransferMode)=>void;remove:(id:string)=>void;
   /** 폴더 고르기 v1: 자세히 '폴더' moves the task straight to the folder picked (the same path as 옮기기 '다른 폴더로'). */
-  toFolder:(id:string,folderId:string|null)=>void};
+  toFolder:(id:string,folderId:string|null)=>void;
+  /** 묶음 5 (하는 중 메뉴): the menu's date chips, 폴더 바꾸기 and 다른 할 일 아래로 for a task shown outside the list. */
+  moveWhen:(id:string,quick:QuickWhen)=>void;pickFolder:(id:string)=>void;
+  /** 다른 할 일 아래로 from anywhere (the menu, 자세히): the 결정 #7 notice for a task with subtasks, else the pick sheet. */
+  moveUnder:(id:string)=>void};
 const Context=createContext<Controls|null>(null);
 export function useOptionalTaskActions(){return useContext(Context);}
 export function useTaskActions(){const context=useContext(Context);if(!context)throw new Error('TaskActionsProvider');return context;}
@@ -90,6 +98,7 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
   // today-v4: a short notice with one action (알림 on a task without a time).
   const [hint,setHint]=useState<{text:string;label:string;run:()=>void;close?:string;dismiss?:()=>void}|null>(null);
   const [detail,setDetail]=useState<string|null>(null),[continuing,setContinuing]=useState<string|null>(null);
+  const [under,setUnder]=useState<string[]|null>(null),[folderPick,setFolderPick]=useState<string|null>(null);
   // A question that waits for an answer (100%) does not close by itself; plain notices close after 6 s.
   useEffect(()=>{if(!hint || hint.dismiss)return;const t=setTimeout(()=>setHint(null),6000);return ()=>clearTimeout(t);},[hint]);
   // The … menu was opened from a line being written (its edit ended a moment ago): a date change brings focus back to it.
@@ -111,7 +120,7 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     update();const el=scope.current;if(!el)return;
     const observer=new MutationObserver(update);observer.observe(el,{childList:true,subtree:true});return ()=>observer.disconnect();
   },[selecting,selected]);
-  function cancel(){setMenu(null);setTransfer(null);setProgress(null);setRecord(null);setSelecting(false);setSelected(new Set());setLifted(null);setError('');anchor.current=null;}
+  function cancel(){setMenu(null);setTransfer(null);setProgress(null);setRecord(null);setSelecting(false);setSelected(new Set());setLifted(null);setError('');setUnder(null);setFolderPick(null);anchor.current=null;}
   async function run(make:()=>TuOp[],success:string,d4?:(target:{firstOpId:string})=>Snack){
     if(busy.current || store.readOnly)return;
     setError('');busy.current=true;
@@ -180,8 +189,10 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     if(action==='delete')void run(()=>batchTasks(store,[id],'delete'),'지웠습니다.');
   }
   // today-v4 menu: the quick date row moves through the same path as 옮기기; 날짜 정하기 opens the move sheet.
-  function quickWhen(quick:QuickWhen){
-    if(!task || store.readOnly)return;
+  function quickWhen(quick:QuickWhen){if(task)moveWhen(task.id,quick);}
+  function moveWhen(id:string,quick:QuickWhen){
+    const task=store.getTask(id);
+    if(!task || task.deleted_at || store.readOnly)return;
     if(quick==='pick'){start([task.id],'move');if(preview)setTransfer(old=>old?{...old,calendar:true}:old);return;}
     const day=localToday();
     const when=quick==='today'?{do_unit:'day' as const,do_date:day}:quick==='tomorrow'?{do_unit:'day' as const,do_date:addDays(day,1)}:
@@ -189,8 +200,18 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     setMenu(null);deliver({ids:[task.id],mode:'move',direct:false},{when});
     if(preview && fromEditing.current)followLine(task.id,when.do_unit,when.do_date);
   }
-  function chooseV4(action:MenuAction|'done'|'below'|'detail'|'continue'|'ongoing'){
+  function moveUnder(id:string){
+    if(store.readOnly || !store.getTask(id))return;setMenu(null);
+    if(underBlocked(store.getTasks(),[id]))snack({text:UNDER_BLOCK});else setUnder([id]);
+  }
+  function chooseV4(action:LineMenuChoice){
     if(action==='below'){addBelow();return;}
+    // 묶음 5: 다른 할 일 아래로 — blocked with a notice for a task that has subtasks (결정 #7), else the pick sheet.
+    if(action==='under'){
+      if(task)moveUnder(task.id);
+      return;
+    }
+    if(action==='folderPick'){if(task && !store.readOnly){setMenu(null);setFolderPick(task.id);}return;}
     // '하는 중' 모델 v2 (12/1): the date and time stay; the task moves to the 하는 중 row and is never 밀림. 되돌리기 undoes it.
     if(action==='ongoing'){
       if(!task || store.readOnly)return;
@@ -331,14 +352,16 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     void run(record,'진행률 '+percent+'%를 저장했습니다.');
   }
   // 다른 날 이어 하기 (V11-3, 정리 v1): the menu's side text; the sheet itself loads lazily from v4-parts.
+  const folderNameOf=(row:{folder_id:string|null})=>row.folder_id?folders.find(f=>f.id===row.folder_id && !f.deleted_at)?.title??null:null;
   const noteOf=(id:string)=>{const row=store.getTask(id);return row?continueNote(row,store.getDayRecords(id),localToday()):null;};
   return <Context.Provider value={{openMenu,childOf,memoId,removeFolder,closeMemo:id=>setMemo(old=>old===id?null:old),selecting,picking:!!transfer?.direct,selected,
-    modal:!!(menu||progress||record||transfer&&!transfer.direct||continuing),
+    modal:!!(menu||progress||record||transfer&&!transfer.direct||continuing||under||folderPick),
     detail,openDetail:id=>{if(store.getTask(id)){setMenu(null);setDetail(id);}},closeDetail:()=>setDetail(null),
     setPercentFor:savePercent,transfer:(id,mode)=>start([id],mode),
     toFolder:(id,folderId)=>{if(!store.readOnly)deliver({ids:[id],mode:'move',direct:false},{folderId});},
     remove:id=>{void run(()=>batchTasks(store,[id],'delete'),'지웠습니다.').then(()=>{if(!store.getTask(id)||store.getTask(id)?.deleted_at)setDetail(old=>old===id?null:old);});},
-    beginSelect:()=>{if(!store.readOnly){cancel();setSelecting(true);}},moveGroup:ids=>start(ids)}}>
+    beginSelect:()=>{if(!store.readOnly){cancel();setSelecting(true);}},moveGroup:ids=>start(ids),
+    moveWhen,moveUnder,pickFolder:id=>{if(!store.readOnly && store.getTask(id)){setMenu(null);setFolderPick(id);}}}}>
     <div ref={scope} className={styles.scope} onClickCapture={capture} data-tu-selecting={selecting || undefined}
       data-tu-picking={transfer?.direct || undefined} data-tu-move-v2={preview || undefined}
       onPointerDownCapture={e=>{if((selecting || transfer?.direct || e.pointerType==='mouse' && modifierPick(e)) && e.target instanceof Element && e.target.closest('[data-tu-line]'))e.preventDefault();}}>
@@ -357,13 +380,17 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
       <div data-tu-actions-modal="">
         {task && (preview?<LineMenuV4 anchor={wide?menuAnchor:null} pastNote={menuInPast && !isOpenOngoing(task)?()=>{cancel();openOverdue();}:undefined} task={task} imported={!!folders.find(f=>f.id===task.folder_id)?.source} choose={chooseV4} when={quickWhen} close={cancel}
           today={localToday()} nextWeek={addDays(startOfWeek(localToday()),7)} dayLabel={groupTitle(task.do_unit,task.do_date)}
-          continueNote={noteOf(task.id)}
+          continueNote={noteOf(task.id)} folderName={folderNameOf(task)} parentTitle={task.parent_id?store.getTask(task.parent_id)?.title??null:null}
           ongoing={ONGOING_WRITE?ongoingMenuNote(task,localToday()):null}
           recordRow={recordTask(task)?<Suspense fallback={null}><RecordMenuRow store={store} id={task.id} close={cancel} className={v4.detailRow} subClass={v4.sub}/></Suspense>:undefined}/>:
           <LineMenu task={task} imported={!!folders.find(f=>f.id===task.folder_id)?.source} choose={choose} close={cancel}/>)}
         {current && transfer && !transfer.direct && <MoveSheet calendar={transfer.calendar} title={transfer.ids.length===1?current.title:'고른 할 일 '+transfer.ids.length+'개'}
           maxDay={transfer.mode==='move'&&flows?flows.limit(current):null} onAnchor={current.folder_id&&flows?()=>{cancel();flows.openRun(current.folder_id!,'anchor');}:undefined} mode={transfer.mode} when={current} folders={folders} close={cancel} store={store} current={current.folder_id} preview={preview}
           direct={()=>setTransfer({...transfer,direct:true})} choose={when=>deliver(transfer,{when})} chooseFolder={folderId=>deliver(transfer,{folderId})}/>}
+        {preview && under && <Suspense fallback={null}><UnderSheet store={store} ids={under} close={()=>setUnder(null)}/></Suspense>}
+        {folderPick && <Suspense fallback={null}><FolderFind folders={folders} tasks={tasks} value={store.getTask(folderPick)?.folder_id??null} title="폴더 바꾸기" sub="날짜는 그대로예요."
+          store={store} anchor={wide && menuAnchor instanceof HTMLElement?menuAnchor:null} close={()=>setFolderPick(null)}
+          pick={folderId=>{const id=folderPick;setFolderPick(null);if(store.getTask(id))deliver({ids:[id],mode:'move',direct:false},{folderId});}}/></Suspense>}
         {preview && continuing && <ContinueSheet store={store} id={continuing} note={noteOf(continuing)} close={()=>setContinuing(null)} run={(make,text)=>void run(make,text)}/>}
         {record && <Suspense fallback={null}><RecordSheetFor store={store} id={record} close={()=>setRecord(null)}/></Suspense>}
         {progress && <div className={sheet.overlay} onClick={cancel}><section className={sheet.sheet} role="dialog" aria-modal="true"

@@ -178,18 +178,25 @@ test('RepeatRowV4 회차 메뉴 순서·조건부 앞으로 모두에 적용 및
     today: TODAY,
     initialModal: 'menu',
   }));
-  assert.ok(editedMenu.includes('물 1.5리터 마시기 · 매일'));
+  // 묶음 5: the shared menu skeleton — title with the rule badge, the date line + 자세히 ›, 4 tiles, 이번만 옮기기, 바꾸기 rows,
+  // then 그만두기 · 지우기 under the line.
+  const menu = editedMenu.slice(editedMenu.indexOf('data-v4-menu-kind="repeat"'));
+  assert.ok(menu.includes('>물 1.5리터 마시기</h2>') && menu.includes('data-v4-repeat-menu="">매일<'));
+  assert.ok(!menu.includes('더 보기') && !menu.includes('이번은 안 함') && !menu.includes('진행률'), 'words: 안 하기 · 기록하기');
   const order = [
-    '이번은 안 함',
-    '옮기기',
-    '이번만 · 일반 할 일로 떼어 냄',
+    '자세히 ›',
+    'data-v4-menu-tile="done"', '>끝내기<',
+    'data-v4-menu-tile="progress"', '>기록하기<',
+    'data-v4-menu-tile="skip"', '>안 하기<',
+    'data-v4-menu-tile="memo"',
+    '이번만 옮기기',
     '앞으로 모두에 적용',
     '이번만 바꾼 것: 제목', // 답 8: the round memo is its own '이번만' note, not a this-only change
-    '반복 자세히',
-    '진행률',
+    '반복 고치기',
+    'data-v4-menu-group="danger"',
     '반복 그만두기',
     '반복 지우기',
-  ].map(s => editedMenu.indexOf(s));
+  ].map(s => menu.indexOf(s));
   assert.ok(order.every(i => i >= 0), editedMenu);
   assert.deepEqual([...order].sort((a, b) => a - b), order, 'exact menu order');
 
@@ -243,7 +250,8 @@ test('RepeatDetail(반복 자세히): 일반 자세히 통일 컴포넌트·칸 
   assert.ok(paneHtml.includes('제목·목표·언제·어디·메모는 이 회차(11월 26일 목)부터 앞으로 모두에 적용돼요'));
 
   // Default Step B (REPEAT_EXTRAS_WRITE=true): editable extra rows & chips, no unsupported note.
-  // 자세히 정리 (11/27): 체크+제목 one line, 끝 inside 반복 규칙, empty 장소 and 기록 종류 become '+' chips.
+  // 자세히 한 뼈대 (묶음 5): 체크+제목, 언제 (날짜·시간 · 반복 규칙 with 끝 · 걸리는 시간), 하위 할 일, 폴더, 메모 (모든 회차) · 알림,
+  // then '+' chips (기록 종류 · 장소 · 비용 · 준비물 · 링크 · 사진·파일) and 반복 그만두기 · 반복 지우기 under a line.
   const fieldOrderEnabled = [
     'data-v4-occ-check=""',
     'value="운동 30분"',
@@ -252,13 +260,14 @@ test('RepeatDetail(반복 자세히): 일반 자세히 통일 컴포넌트·칸 
     '11월 26일 19:00',
     '>반복 규칙<',
     '매주 화·목 · 끝 없음',
-    '>폴더<',
-    '건강',
-    '>하위 할 일<',
+    '>걸리는 시간<',
+    '하위 할 일 <small>',
     '스트레칭 5분',
     '기록 남기기',
     '+ 하위 할 일',
-    '>메모<',
+    '>폴더<',
+    '건강',
+    '>모든 회차<',
     '회차마다 보여요',
     '비 오면 실내 자전거.',
     '>알림<',
@@ -267,7 +276,8 @@ test('RepeatDetail(반복 자세히): 일반 자세히 통일 컴포넌트·칸 
     '+ 장소',
     '+ 비용',
     '+ 준비물',
-    '+ 걸리는 시간',
+    '+ 링크',
+    '사진·파일',
     '반복 그만두기',
     '반복 지우기',
   ].map(s => html.indexOf(s));
@@ -294,13 +304,13 @@ test('RepeatDetail(반복 자세히): 일반 자세히 통일 컴포넌트·칸 
     '11월 26일 19:00',
     '>반복 규칙<',
     '매주 화·목 · 끝 없음',
-    '>폴더<',
-    '건강',
-    '>하위 할 일<',
+    '하위 할 일 <small>',
     '스트레칭 5분',
     '기록 남기기',
     '+ 하위 할 일',
-    '>메모<',
+    '>폴더<',
+    '건강',
+    '>모든 회차<',
     '회차마다 보여요',
     '비 오면 실내 자전거.',
     '>알림<',

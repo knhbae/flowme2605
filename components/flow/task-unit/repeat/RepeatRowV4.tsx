@@ -5,8 +5,9 @@
 // - Occurrence menu in exact v1.1 order (no "제목 고치기" / "시간 바꾸기")
 // - Promote to all future (notice + menu confirm with memo checkbox defaulting to off) -> single repeat.split with base
 // - Detach ("이번만 옮기기") -> "반복에서 떼어 일반 할 일이 되었어요 · [되돌리기]" + "요일 · 날짜를 앞으로 바꾸려면 [반복 자세히 ›]"
-import { Fragment, lazy, Suspense, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
-import { addDays, localToday } from '../../../../lib/flow/task-unit/compute/dates';
+import { lazy, Suspense, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
+import { addDays, localToday, startOfWeek } from '../../../../lib/flow/task-unit/compute/dates';
+import { groupTitle } from '../../../../lib/flow/task-unit/compute/workspace';
 import { slashDay } from '../../../../lib/flow/task-unit/compute/today-d4';
 import { clipTuText, TU_MEMO_LIMIT, TU_TITLE_LIMIT } from '../../../../lib/flow/task-unit/model/limits';
 import type { TuOccurrence, TuRepeat } from '../../../../lib/flow/task-unit/model/stage3';
@@ -28,6 +29,8 @@ import { LineBoard, type BoardItem } from '../line/LineBoard';
 import { cleanInput } from '../line/split-merge';
 import { TimePanel } from '../line/TimePanel';
 import { D4Sheet, QuickDayList } from '../today/D4Parts';
+import { menuIcons, menuList, quickChips, TaskMenuSheet, type MenuRowSpec, type MenuTileSpec } from '../today/LineMenu';
+import tm from '../today/TaskMenu.module.css';
 import { openOverdue, openRepeatDetail, snack } from '../today/preview-context';
 import { endedPart } from '../../../../lib/flow/task-unit/compute/record-kind';
 import { RecordMeta } from '../today/RecordMeta';
@@ -352,6 +355,56 @@ export function RepeatRowV4({
     hasGoal: !!liveRepeat.goal,
     diff,
   });
+
+  // 묶음 5 (DETAIL-MOVE-v1 1번): the occurrence menu in the shared skeleton. Every item buildOccurrenceMenuItems offers stays;
+  // only the order, the grouping and the words change (끝내기 · 기록하기 · 안 하기 · 메모 / 이번만 옮기기 / 반복 고치기 / 그만두기 · 지우기).
+  function menuDone() {
+    const nextDone = view.status !== 'done';
+    void runExclusive(async () => {
+      const op = buildOccurrenceEditOp(liveRepeat, day,
+        { status: nextDone ? 'done' : 'open', percent: nextDone ? 100 : 0, done_on: nextDone ? localToday() : null }, occurrence);
+      await store.commitOps([op]);
+      setModal(null);
+      snack({
+        text: nextDone ? `“${view.title}” 끝냈어요` : `“${view.title}” 다시 남은 일로 돌렸어요`,
+        undo: { firstOpId: op.opId },
+        ...(nextDone ? { finish: { quiet: true } as const } : {}),
+      });
+    });
+  }
+  const has = (key: OccurrenceMenuKey) => menuItems.find(item => item.key === key);
+  const menuTiles: MenuTileSpec[] = [
+    { key: 'done', label: view.status === 'done' ? '끝내기 취소' : '끝내기', glyph: menuIcons.done, pressed: view.status === 'done', disabled, onClick: menuDone },
+    { key: 'progress', label: '기록하기', glyph: menuIcons.progress, disabled: disabled || !has('progress'), onClick: () => handleMenuAction('progress') },
+    { key: 'skip', label: view.status === 'skipped' ? '다시 하기' : '안 하기', glyph: menuIcons.skip, pressed: view.status === 'skipped', disabled,
+      onClick: () => handleMenuAction('skip') },
+    { key: 'memo', label: '메모', glyph: menuIcons.memo, disabled,
+      onClick: () => { setModal(null); setMemoOpen(true); requestAnimationFrame(() => memoRef.current?.focus()); } },
+  ];
+  const nextMonday = addDays(startOfWeek(today), 7);
+  const moveOnce = (target: string) => { if (target !== day) void runExclusive(() => detachToDay(target)); };
+  const menuDate = past
+    ? <p className={s.pastNote} data-v4-past-note="">날짜는 밀린 일에서 바꿉니다.{' '}
+      <button type="button" onClick={() => { closeModal(); openOverdue(); }}>밀린 일 열기 ›</button></p>
+    : has('date') ? {
+      label: '이번만 옮기기', note: '이번만 일반 할 일이 돼요',
+      chips: quickChips({ today: day === today, tomorrow: day === addDays(today, 1), 'next-week': day === nextMonday },
+        q => q === 'pick' ? handleMenuAction('date') : moveOnce(q === 'today' ? today : q === 'tomorrow' ? addDays(today, 1) : nextMonday),
+        { today: disabled || day === today, tomorrow: disabled || day === addDays(today, 1), 'next-week': disabled || day === nextMonday, pick: disabled }),
+    } : null;
+  const promote = has('promote'), menuRows = menuList<MenuRowSpec>([
+    promote && { key: 'promote', label: promote.label, sub: promote.sub, glyph: menuIcons.promote, disabled, attrs: { 'data-v4-repeat-menu-item': 'promote' },
+      onClick: () => handleMenuAction('promote') },
+    has('detail') && { key: 'rule', label: '반복 고치기', sub: '요일·시간을 앞으로 모두 바꿔요', glyph: menuIcons.rule, disabled,
+      attrs: { 'data-v4-repeat-menu-item': 'detail' }, onClick: () => handleMenuAction('detail') },
+  ]);
+  const menuDanger = menuList<MenuRowSpec>([
+    has('stop') && { key: 'stop', label: '반복 그만두기', sub: '오늘부터 안 나와요. 지난 기록은 남아요', glyph: menuIcons.stop, calm: true, disabled,
+      attrs: { 'data-v4-repeat-menu-item': 'stop' }, onClick: () => handleMenuAction('stop') },
+    has('delete') && { key: 'delete', label: '반복 지우기', sub: '지난 기록도 지워져요', glyph: menuIcons.trash, disabled,
+      attrs: { 'data-v4-repeat-menu-item': 'delete' }, onClick: () => handleMenuAction('delete') },
+  ]);
+  const menuFolder = liveRepeat.folder_id ? store.getFolders().find(f => f.id === liveRepeat.folder_id && !f.deleted_at)?.title ?? null : null;
 
   const status = view.status === 'missed'
     ? '하지 않음'
@@ -754,35 +807,12 @@ export function RepeatRowV4({
       {error && !modal && <p role="alert" className={s.rowErr}>{error}</p>}
 
       {modal === 'menu' && (
-        <D4Sheet title={`${view.title} · ${ruleLabel(series.rule)}`} label="반복 할 일 메뉴" close={closeModal}>
-          <div className={s.menuList} data-v4-repeat-menu="">
-            {menuItems.map((item, i) => (
-              <Fragment key={item.key}>
-                <button
-                  type="button"
-                  className={
-                    s.menuItem +
-                    (item.highlight ? ' ' + s.menuHighlight : '') +
-                    (item.danger ? ' ' + s.menuDanger : '')
-                  }
-                  data-v4-repeat-menu-item={item.key}
-                  disabled={disabled}
-                  onClick={() => handleMenuAction(item.key)}
-                >
-                  <span>{item.label}</span>
-                  {item.sub && <small className={s.menuSub}>{item.sub}</small>}
-                </button>
-                {past && i === 0 && (
-                  <p className={s.pastNote} data-v4-past-note="">
-                    날짜는 밀린 일에서 바꿉니다.{' '}
-                    <button type="button" onClick={() => { closeModal(); openOverdue(); }}>밀린 일 열기 ›</button>
-                  </p>
-                )}
-              </Fragment>
-            ))}
-          </div>
-          {error && <p role="alert" className={s.rowErr}>{error}</p>}
-        </D4Sheet>
+        <TaskMenuSheet kind="repeat" label="반복 할 일 메뉴" title={view.title} close={closeModal} escape
+          badge={<span className={tm.badge + ' ' + tm.flow} data-v4-repeat-menu="">{ruleLabel(series.rule)}</span>}
+          meta={[groupTitle('day', day) + (view.time ? ' ' + view.time.slice(0, 5) : ''), menuFolder].filter(Boolean).join(' · ')}
+          detail={has('detail') ? () => handleMenuAction('detail') : undefined}
+          tiles={menuTiles} date={menuDate} rows={menuRows} danger={menuDanger}
+          error={error && <p role="alert" className={s.rowErr}>{error}</p>} />
       )}
 
       {modal === 'promote' && confirmInfo && (

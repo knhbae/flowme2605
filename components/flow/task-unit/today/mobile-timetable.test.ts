@@ -454,8 +454,9 @@ test('v5 menu row: 오늘 빈 시간에 놓기 · 15:00 · 16:00 · 고르기 on
     assert.ok(html.includes('오늘 빈 시간에 놓기:'));
     assert.deepEqual([...html.matchAll(/data-v4-tt-place-at="([^"]+)"/g)].map(m => m[1]), ['15:00', '16:00'], 'the next free whole hours (14:00 is taken)');
     assert.ok(html.includes('data-v4-tt-place-pick="" aria-expanded="false"') && html.includes('>고르기<'));
-    const row = html.indexOf('data-v4-tt-place-row'), detail = html.indexOf('data-v4-detail=""');
-    assert.ok(row > html.indexOf('블로그 연재') && row < detail, 'the very first row, above 자세히 (which stays the menu’s own)');
+    // 묶음 5: right under the head (title, date line and 자세히 ›), above the tiles.
+    const row = html.indexOf('data-v4-tt-place-row'), tiles = html.indexOf('data-v4-menu-group="tiles"');
+    assert.ok(row > html.indexOf('data-v4-detail=""') && row < tiles, 'the first row under the head, above the tiles');
   } finally { setMenuTop(null); }
   assert.equal(renderToStaticMarkup(React.createElement(LineMenuV4, props)), before);
   // Another day: 'M월 D일 빈 시간에 놓기:' from 09:00.

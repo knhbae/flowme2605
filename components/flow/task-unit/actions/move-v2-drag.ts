@@ -8,6 +8,10 @@ import type { Destination } from '../../../../lib/flow/task-unit/actions/command
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { DragView } from './gestures';
 import { snack } from '../today/preview-context';
+// 묶음 5: the menu's '다른 할 일 아래로' sheet and '폴더 바꾸기' 찾기 창 ride in this kit, so TaskActions (first load) reaches
+// them through the shared preview chunk without a v4-parts entry of their own.
+import { UnderSheet } from './UnderSheet';
+import { FolderFind } from '../line/FolderPicker';
 
 function scrollerOf(el: HTMLElement): HTMLElement {
   for (let at = el.parentElement; at; at = at.parentElement)
@@ -68,5 +72,7 @@ export const moveV2Kit = {
     setTimeout(() => delete row.dataset.tuDragLocked, 2400);
     snack({ text: REPEAT_DRAG_NOTE });
   },
+  UnderSheet,
+  FolderFind,
 };
 export type MoveV2Kit = typeof moveV2Kit;

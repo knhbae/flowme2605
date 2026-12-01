@@ -97,7 +97,8 @@ test('the preview sheets all draw the shared head and no 닫기 text button', ()
 test('every sheet component uses the shell: the head (or ✕), the swipe, the marker, and no 닫기 text in the preview', () => {
   const src = (rel: string) => fs.readFileSync(path.join(__dirname, rel), 'utf8');
   const sheets: [string, RegExp][] = [
-    ['OngoingSection.tsx', /<SheetHead title=\{t\.title\}/],
+    // 묶음 5: the task menu skeleton (일반 · 하위 · 반복 · 하는 중 menus) draws the shell once.
+    ['LineMenu.tsx', /<SheetHead title=\{title\} close=\{close\}>/],
     ['ContinueParts.tsx', /<SheetHead title="다른 날 이어 하기"/],
     ['ConflictPick.tsx', /<SheetHead title="두 기기에서 고침"/],
     ['record/RecordParts.tsx', /<SheetHead title=\{title \+ ' 기록'\}/],
@@ -117,6 +118,7 @@ test('every sheet component uses the shell: the head (or ✕), the swipe, the ma
     assert.match(text, /useSheetClose\(|<SheetSection /, file + ': swipe down (and Esc where no parent has it)');
     assert.match(text, /data-v4-sheet(-panel)?=/, file + ': the sheet marker');
   }
+  assert.match(src('OngoingSection.tsx'), /<TaskMenuSheet kind="ongoing"/, 'the 하는 중 menu is the shared skeleton');
   // A bottom or left 닫기 text button is left only where other accounts still see the old sheet.
   for (const file of ['OngoingSection.tsx', 'ContinueParts.tsx', 'record/RecordParts.tsx', '../calendar/CalendarV12.tsx']) {
     assert.doesNotMatch(src(file), />닫기<\/button>/, file);

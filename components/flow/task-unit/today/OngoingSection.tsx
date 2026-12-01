@@ -5,7 +5,7 @@
 // 모델 v2 (12/1): a 하는 중 may carry a date and time; its row says when (오늘 20:00), a past one in grey (지난 계획 12/1).
 // 12/1 밤: the sheet opens 자세히 (title · date · memo · 하위 할 일 · extras · 지우기), and a row with subtasks says 하위 2/3
 // (its subtasks are not on today's list: the parent lives here, not on a day).
-import { useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useState, useSyncExternalStore, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { addDays, daysBetween, weekday } from '../../../../lib/flow/task-unit/compute/dates';
 import { amountText } from '../../../../lib/flow/task-unit/compute/record-kind';
@@ -24,8 +24,7 @@ import { useOptionalTaskActions } from '../actions/TaskActions';
 import { snack } from './preview-context';
 import { RecordSheetFor, ringTask } from './record/RecordSlots';
 import { taskView } from './record/record-model';
-import { SheetHead, useSheetClose } from './SheetShell';
-import styles from './TuToday.module.css';
+import { menuIcons, menuList, quickChips, TaskMenuSheet, type MenuRowSpec, type MenuTileSpec, type QuickWhen } from './LineMenu';
 import v4 from './TuTodayV4.module.css';
 import og from './Ongoing.module.css';
 
@@ -126,20 +125,22 @@ export function OngoingSection({ store, tasks, folders, today, writable = ONGOIN
       {showPaused && paused.map(item)}</>}
     {record && <RecordSheetFor store={store} id={record} close={() => setRecord(null)} />}
     {open && <Portal><OngoingSheet store={store} row={open} today={today} writable={writable} close={() => setSheet(null)} record={() => { setSheet(null); setRecord(open.task.id); }}
-      detail={actions ? () => { setSheet(null); actions.openDetail(open.task.id); } : undefined} /></Portal>}
+      detail={actions ? () => { setSheet(null); actions.openDetail(open.task.id); } : undefined} actions={actions} /></Portal>}
   </div>;
 }
 
 /**
- * ⑤ 자세히 · 기록하기 · 잠시 멈춤 · 다시 시작 · 끝내기 · 일반 할 일로 (v2: with a date, only the marker goes; without one, a date
- * is picked). detail opens the same 자세히 as an ordinary task (absent outside TaskActionsProvider). The caller wraps it in Portal.
+ * ⑤ The 하는 중 menu (묶음 5 skeleton, kind 'ongoing'): head (하는 중 · 잠시 멈춤 badge, '자세히 ›') → 끝내기 · 기록하기 · 잠시 멈추기
+ * (다시 시작) · 메모 → 옮기기 (the marker stays) → 폴더 바꾸기 · 하위 할 일 추가 · 일반 할 일로 바꾸기 (v2: with a date, only the
+ * marker goes; without one, a date is picked) → 지우기. detail opens the same 자세히 as an ordinary task and actions are
+ * TaskActions' own paths (both absent outside TaskActionsProvider). The caller wraps it in Portal.
  */
-export function OngoingSheet({ store, row, today, writable, close, record, detail }: {
+export type OngoingMenuActions = { moveWhen: (id: string, quick: QuickWhen) => void; pickFolder: (id: string) => void; remove: (id: string) => void };
+export function OngoingSheet({ store, row, today, writable, close, record, detail, actions }: {
   store: TuStore; row: Row; today: string; writable: boolean; close: () => void; record: () => void; detail?: () => void;
+  actions?: OngoingMenuActions | null;
 }) {
   const [pick, setPick] = useState(false), [day, setDay] = useState(addDays(today, 1)), [error, setError] = useState('');
-  const box = useRef<HTMLElement>(null);
-  useSheetClose(close, box);
   const t = row.task, h = () => ({ opId: newOpId(), at: Date.now(), today });
   const run = (work: () => Promise<void>) => { setError(''); work().then(close, e => setError(e instanceof RangeError ? e.message : '저장하지 못했어요. 다시 시도해 주세요.')); };
   const finish = () => run(async () => {
@@ -155,37 +156,46 @@ export function OngoingSheet({ store, row, today, writable, close, record, detai
   const dated = t.do_unit !== 'none' && !!t.do_date;
   const keep = () => run(() => send(store, returnOngoingOp(t, { do_unit: t.do_unit, do_date: t.do_date, do_time: t.do_time }, t.sort_key, h()),
     '일반 할 일로 바꿨어요', '“' + t.title + '” · 날짜는 그대로예요'));
+  const paused = row.state.mode === 'paused', ro = store.readOnly;
+  const pause = () => run(() => paused ? send(store, pauseOngoingOp(t, h(), true), '다시 하는 중으로 열었어요', '“' + t.title + '”')
+    : send(store, pauseOngoingOp(t, h()), '잠시 멈췄어요', '“' + t.title + '” · 기록은 그대로 있어요'));
   const choices = [today, addDays(today, 1), addDays(today, 7)];
-  return <div className={styles.overlay} data-v4-scrim="" onClick={close}><section ref={box} className={styles.sheet + ' ' + og.sheet} role="dialog" aria-modal="true"
-    aria-label={'하는 중 · ' + t.title} data-v4-sheet="box" onClick={e => e.stopPropagation()}>
-    <SheetHead title={t.title} close={close}><span className={og.badge}>{row.state.mode === 'paused' ? '잠시 멈춤' : '하는 중'}</span>
-      {detail && <button type="button" className={og.detailLink} data-v4-ongoing-detail="head" onClick={detail}>자세히 ›</button>}</SheetHead>
-    <p className={og.meta}><WhenPart task={t} today={today} />{(row.folder ? '폴더: ' + row.folder + ' · ' : '') + metaText(row, today)}</p>
-    {detail && <button type="button" className={og.opt} data-v4-ongoing-detail="" onClick={detail}>
-      <b>자세히</b><span>제목·날짜·메모·하위 할 일을 고치거나 지워요</span></button>}
-    <button type="button" className={og.opt} disabled={store.readOnly} onClick={record}><b>기록하기</b><span>오늘 한 만큼과 한 줄을 남겨요</span></button>
-    {writable && (row.state.mode === 'paused'
-      ? <button type="button" className={og.opt} disabled={store.readOnly} data-v4-ongoing-resume=""
-          onClick={() => run(() => send(store, pauseOngoingOp(t, h(), true), '다시 하는 중으로 열었어요', '“' + t.title + '”'))}>
-          <b>다시 시작</b><span>하는 중으로 다시 열어요</span></button>
-      : <button type="button" className={og.opt} disabled={store.readOnly} data-v4-ongoing-pause=""
-          onClick={() => run(() => send(store, pauseOngoingOp(t, h()), '잠시 멈췄어요', '“' + t.title + '” · 기록은 그대로 있어요'))}>
-          <b>잠시 멈춤</b><span>오늘 화면에서 빼 두고, 지금까지 기록은 그대로 보관해요</span></button>)}
-    <button type="button" className={og.opt} disabled={store.readOnly} data-v4-ongoing-finish="" onClick={finish}>
-      <b>끝내기</b><span>{row.folder ? row.folder + ' 폴더 ‘지금까지 한 것’에 날짜별 기록과 함께 쌓여요' : '날짜별 기록과 함께 끝낸 일로 남아요'}</span></button>
-    {writable && dated && <button type="button" className={og.opt} disabled={store.readOnly} data-v4-ongoing-return="keep"
-      onClick={keep}><b>일반 할 일로</b><span>날짜·시각은 그대로 두고 하는 중 표시만 빼요</span></button>}
-    {writable && !dated && <button type="button" className={og.opt} disabled={store.readOnly} aria-expanded={pick} data-v4-ongoing-return=""
-      onClick={() => setPick(v => !v)}><b>일반 할 일로 되돌리기</b><span>정해진 날짜에 끝낼 일이라면 날짜를 다시 골라 옮겨요</span></button>}
-    {writable && !dated && pick && <div className={og.pick} role="group" aria-label="어느 날짜의 일반 할 일로 옮길까요?">
+  const startDay = row.state.started_on > today ? today : row.state.started_on;
+  const tiles: MenuTileSpec[] = [
+    { key: 'done', label: '끝내기', glyph: menuIcons.done, disabled: ro, onClick: finish },
+    { key: 'progress', label: '기록하기', glyph: menuIcons.progress, disabled: ro, onClick: record },
+    { key: 'pause', label: paused ? '다시 시작' : '잠시 멈추기', glyph: paused ? menuIcons.play : menuIcons.pause, disabled: ro || !writable, onClick: pause },
+    // 메모 lives in 자세히 (a 하는 중 is not a line on the list).
+    { key: 'memo', label: '메모', glyph: menuIcons.memo, disabled: !detail, onClick: () => detail?.() },
+  ];
+  const later = (q: QuickWhen) => { if (!actions) return; close(); actions.moveWhen(t.id, q); };
+  const tomorrow = addDays(today, 1);
+  const rows = menuList<MenuRowSpec>([
+    actions && { key: 'folder-pick', label: '폴더 바꾸기', em: row.folder ?? '폴더 없음', glyph: menuIcons.move, disabled: ro,
+      onClick: () => { close(); actions.pickFolder(t.id); } },
+    detail && { key: 'child', label: '하위 할 일 추가', sub: '자세히의 하위 할 일 칸에서 써요', glyph: menuIcons.child, attrs: { 'data-v4-ongoing-child': '' }, onClick: detail },
+    writable && dated && { key: 'return', label: '일반 할 일로 바꾸기', sub: '하는 중 표시만 빼요. 날짜는 그대로예요', glyph: menuIcons.cal, disabled: ro,
+      attrs: { 'data-v4-ongoing-return': 'keep' }, onClick: keep },
+    writable && !dated && { key: 'return', label: '일반 할 일로 바꾸기', sub: '날짜를 골라 그날 할 일로 옮겨요', glyph: menuIcons.cal, disabled: ro, expanded: pick,
+      attrs: { 'data-v4-ongoing-return': '' }, onClick: () => setPick(v => !v) },
+  ]);
+  return <TaskMenuSheet kind="ongoing" label={'하는 중 · ' + t.title} title={t.title} close={close} escape
+    badge={<span className={og.badge}>{paused ? '잠시 멈춤' : '하는 중'}</span>}
+    meta={<><WhenPart task={t} today={today} />{[row.folder, '시작 ' + slashDay(startDay)].filter(Boolean).join(' · ')}</>}
+    detail={detail} tiles={tiles}
+    date={actions ? { label: '옮기기', note: '옮겨도 하는 중 표시는 남아요', chips: quickChips({
+      today: t.do_unit === 'day' && t.do_date === today, tomorrow: t.do_unit === 'day' && t.do_date === tomorrow }, later,
+      ro ? { today: true, tomorrow: true, 'next-week': true, pick: true } : {}) } : null}
+    rows={rows}
+    after={writable && !dated && pick && <div className={og.pick} role="group" aria-label="어느 날짜의 일반 할 일로 옮길까요?">
       <p>어느 날짜의 일반 할 일로 옮길까요?</p>
       <div className={og.chips}>{choices.map((d, i) => <button type="button" key={d} aria-pressed={day === d} onClick={() => setDay(d)}>
         {(i === 0 ? '오늘 ' : i === 1 ? '내일 ' : '') + '(' + dayChip(d) + ')'}</button>)}
         <label className={og.dateField}>직접 고르기<input type="date" value={day} min={today} onChange={e => { if (e.target.value) setDay(e.target.value); }} /></label></div>
-      <button type="button" className={og.confirm} disabled={store.readOnly || day < today} onClick={back}>{slashDay(day)} 일반 할 일로 되돌리기</button>
+      <button type="button" className={og.confirm} disabled={ro || day < today} onClick={back}>{slashDay(day)} 일반 할 일로 되돌리기</button>
     </div>}
-    {error && <p role="alert" className={og.error}>{error}</p>}
-  </section></div>;
+    danger={actions ? [{ key: 'delete', label: '지우기', glyph: menuIcons.trash, disabled: ro, onClick: () => { close(); actions.remove(t.id); } }] : []}
+    error={error && <p role="alert" className={og.error}>{error}</p>} />;
 }
 
 /** ③ One line per 하는 중 task recorded today, on today's list (the trace). Tapping opens the same record sheet. */

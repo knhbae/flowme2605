@@ -1,0 +1,139 @@
+// 묶음 5 (DETAIL-MOVE-v1 1번, mockup detail-move-v1.html ①): one task-menu skeleton for the four kinds — head (title, badge, ✕;
+// the date · folder line + '자세히 ›') → 4 tiles → 옮기기 → 바꾸기 rows (폴더 바꾸기 first, then 다른 할 일 아래로) → a line → danger.
+// No two-level '더 보기'; the words are 끝내기 · 기록하기 · 안 하기 · 잠시 멈추기 · 지우기; every action that was there stays.
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import test from 'node:test';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import type { TuOccurrence, TuRepeat } from '../../../../lib/flow/task-unit/model/stage3';
+import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
+import type { TuFolder, TuTask } from '../../../../lib/flow/task-unit/model/types';
+
+const req = createRequire(__filename);
+req.extensions['.css'] = m => { m.exports = new Proxy({}, { get: (_t, k) => (k === '__esModule' ? undefined : String(k)) }); };
+Object.assign(globalThis, { React });
+const { LineMenuV4 } = req('./LineMenu') as typeof import('./LineMenu');
+const { OngoingSheet, rowsOf } = req('./OngoingSection') as typeof import('./OngoingSection');
+const { RepeatRowV4 } = req('../repeat/RepeatRowV4') as typeof import('../repeat/RepeatRowV4');
+
+const TODAY = '2026-12-01';
+const task = (id: string, title: string, over: Partial<TuTask> = {}): TuTask => ({
+  id, parent_id: null, folder_id: 'f', title, sort_key: id, groups: {}, ext: {}, delete_batch: null,
+  do_unit: 'day', do_date: TODAY, do_time: '10:00:00', memo: null, status: 'open', percent: 0, done_on: null, due_date: null,
+  wait_since: null, first_date: null, postpone_count: 0, moved_by_hand: false, notify_off: false, repeat_from: null, origin: null,
+  own_values: null, seq: 1, created_at: '', updated_at: '', deleted_at: null, ...over,
+});
+const folders = [{ id: 'f', title: '이사 준비', sort_key: 'f', parent_id: null, deleted_at: null, groups: {}, source: null, seq: 1 } as unknown as TuFolder];
+function store(tasks: TuTask[], repeats: TuRepeat[] = [], occurrences: TuOccurrence[] = []): TuStore {
+  return { deviceId: 'device-1', readOnly: false, getFolders: () => folders, getTasks: () => tasks, getTask: (id: string) => tasks.find(t => t.id === id),
+    getDayRecords: () => [], getRecordNotes: () => [], getRepeats: () => repeats, getOccurrences: () => occurrences, getDayMemos: () => [],
+    getConflicts: () => [], subscribe: () => () => {} } as unknown as TuStore;
+}
+const noop = () => {};
+const base = { choose: noop, when: noop, close: noop, today: TODAY, nextWeek: '2026-12-07', dayLabel: '12월 1일 화요일' };
+/** The order a group's items come in, by their data marker. */
+const keys = (html: string, attr: string) => [...html.matchAll(new RegExp(attr + '="([^"]+)"', 'g'))].map(m => m[1]);
+const group = (html: string, name: string) => {
+  const at = html.indexOf('data-v4-menu-group="' + name + '"');
+  if (at < 0) return '';
+  const next = html.slice(at + 10).search(/data-v4-menu-group="/);
+  return next < 0 ? html.slice(at) : html.slice(at, at + 10 + next);
+};
+/** Head → tiles → date → change → danger, in that order, each where present. */
+function skeleton(html: string) {
+  const at = ['data-v4-sheet-head', 'data-v4-menu-meta', 'data-v4-menu-group="tiles"', 'data-v4-menu-group="date"', 'data-v4-menu-group="change"', 'data-v4-menu-group="danger"']
+    .map(m => html.indexOf(m)).filter(i => i >= 0);
+  assert.deepEqual([...at].sort((a, b) => a - b), at, 'head → tiles → 옮기기 → 바꾸기 → danger');
+  assert.ok(!html.includes('더 보기') && !html.includes('data-tu-menu-level'), 'no second level');
+  assert.ok(!/끝냄|기록 바꾸기|이번은 안 함|잠시 멈춤<|진행률/.test(html.replace(/data-[a-z0-9-]+="[^"]*"/g, '')), 'one set of words');
+}
+
+test('일반: head with the date · folder line and 자세히 ›, 끝내기 · 기록하기 · 안 하기 · 메모, 옮기기 chips, 폴더 바꾸기 first, then 다른 할 일 아래로', () => {
+  const t = task('t', '업체 견적 받기');
+  const html = renderToStaticMarkup(React.createElement(LineMenuV4, { ...base, task: t, folderName: '이사 준비', ongoing: '날짜·시각은 그대로 두고, 지나도 밀리지 않아요', continueNote: '40%까지' }));
+  skeleton(html);
+  assert.match(html, /data-v4-menu-kind="normal"/);
+  assert.match(html, /<h2[^>]*>업체 견적 받기<\/h2>/);
+  assert.match(html, /data-v4-menu-meta=""><span>12월 1일 화요일 10:00 · 이사 준비<\/span><button[^>]*data-v4-detail="">자세히 ›<\/button>/);
+  assert.deepEqual(keys(group(html, 'tiles'), 'data-v4-menu-tile'), ['done', 'progress', 'skip', 'memo']);
+  for (const w of ['끝내기', '기록하기', '안 하기', '메모']) assert.ok(group(html, 'tiles').includes('>' + w + '<'), w);
+  const date = group(html, 'date');
+  assert.ok(date.includes('>옮기기<') && ['오늘', '내일', '다음 주', '날짜 고르기'].every(w => date.includes('>' + w + '<')));
+  assert.deepEqual(keys(group(html, 'change'), 'data-v4-menu-row'),
+    ['folder-pick', 'under', 'ongoing', 'continue', 'below', 'child', 'notify', 'copy', 'folder']);
+  assert.match(group(html, 'change'), /폴더 바꾸기<em[^>]*>이사 준비<\/em>/);
+  assert.ok(group(html, 'change').includes('다른 할 일 아래로') && group(html, 'change').includes('하위 할 일이 돼요. 바뀌는 것을 먼저 보여 드려요'));
+  assert.ok(group(html, 'change').includes('하는 중으로 바꾸기'));
+  assert.deepEqual(keys(group(html, 'danger'), 'data-v4-menu-row'), ['delete']);
+  assert.ok(group(html, 'danger').includes('>지우기<'));
+  // Done and skipped tasks say what the tile does now.
+  const done = renderToStaticMarkup(React.createElement(LineMenuV4, { ...base, task: { ...t, status: 'done' } }));
+  assert.match(done, /data-v4-menu-tile="done" aria-pressed="true"[^>]*>.*?끝내기 취소/);
+  const skipped = renderToStaticMarkup(React.createElement(LineMenuV4, { ...base, task: { ...t, status: 'skipped' } }));
+  assert.match(skipped, /data-v4-menu-tile="skip" aria-pressed="true"[^>]*>.*?다시 하기/);
+});
+
+test('하위: 하위 badge, "위: … · 날짜는 위를 따라요", no date chips; 다른 할 일 아래로 then 따로 떼어 내기; 지우기 under the line', () => {
+  const sub = task('s', '1단계 범위 적기', { parent_id: 'p', folder_id: null, do_unit: 'none', do_date: null, do_time: null });
+  const html = renderToStaticMarkup(React.createElement(LineMenuV4, { ...base, task: sub, parentTitle: '보고서 초안' }));
+  skeleton(html);
+  assert.match(html, /data-v4-menu-kind="sub"/);
+  assert.ok(html.includes('>하위</span>') && html.includes('위: 보고서 초안 · 날짜는 위를 따라요'));
+  assert.equal(group(html, 'date'), '', 'a 하위 할 일 follows its task');
+  assert.deepEqual(keys(group(html, 'tiles'), 'data-v4-menu-tile'), ['done', 'progress', 'skip', 'memo']);
+  assert.deepEqual(keys(group(html, 'change'), 'data-v4-menu-row'), ['under', 'detach', 'below']);
+  assert.deepEqual(keys(group(html, 'danger'), 'data-v4-menu-row'), ['delete']);
+});
+
+test('하는 중: 하는 중 badge, 끝내기 · 기록하기 · 잠시 멈추기 · 메모, 옮기기 (the mark stays), 폴더 바꾸기 · 하위 할 일 추가 · 일반 할 일로 바꾸기, 지우기', () => {
+  const a = task('a', '책 읽기', { do_time: '20:00:00', ext: { ongoing: { mode: 'active', started_on: '2026-11-28', active_since: '2026-11-28' } } });
+  const s = store([a]);
+  const row = rowsOf(s, [a], folders, TODAY)[0];
+  const actions = { moveWhen: noop, pickFolder: noop, remove: noop };
+  const html = renderToStaticMarkup(React.createElement(OngoingSheet, { store: s, row, today: TODAY, writable: true, close: noop, record: noop, detail: noop, actions }));
+  skeleton(html);
+  assert.match(html, /data-v4-menu-kind="ongoing"/);
+  assert.ok(html.includes('>하는 중</span>') && html.includes('자세히 ›') && html.includes('이사 준비 · 시작 11/28'));
+  assert.deepEqual(keys(group(html, 'tiles'), 'data-v4-menu-tile'), ['done', 'progress', 'pause', 'memo']);
+  assert.ok(group(html, 'tiles').includes('>잠시 멈추기<'));
+  assert.ok(group(html, 'date').includes('옮기기') && group(html, 'date').includes('옮겨도 하는 중 표시는 남아요'));
+  assert.deepEqual(keys(group(html, 'change'), 'data-v4-menu-row'), ['folder-pick', 'child', 'return']);
+  assert.ok(group(html, 'change').includes('일반 할 일로 바꾸기') && group(html, 'change').includes('하위 할 일 추가'));
+  assert.deepEqual(keys(group(html, 'danger'), 'data-v4-menu-row'), ['delete']);
+  // Paused: the tile says 다시 시작. Outside TaskActions: only what the sheet does on its own.
+  const paused = rowsOf(store([{ ...a, ext: { ongoing: { mode: 'paused', started_on: '2026-11-28', active_since: '2026-11-28' } } }]),
+    [{ ...a, ext: { ongoing: { mode: 'paused', started_on: '2026-11-28', active_since: '2026-11-28' } } }], folders, TODAY)[0];
+  assert.ok(renderToStaticMarkup(React.createElement(OngoingSheet, { store: s, row: paused, today: TODAY, writable: true, close: noop, record: noop })).includes('>다시 시작<'));
+  const bare = renderToStaticMarkup(React.createElement(OngoingSheet, { store: s, row, today: TODAY, writable: true, close: noop, record: noop }));
+  assert.equal(group(bare, 'date'), '');
+  assert.deepEqual(keys(group(bare, 'change'), 'data-v4-menu-row'), ['return']);
+  assert.equal(group(bare, 'danger'), '');
+});
+
+test('반복 회차: rule badge, 끝내기 · 기록하기 · 안 하기 · 메모, 이번만 옮기기, 반복 고치기, 반복 그만두기 · 반복 지우기 under the line', () => {
+  const repeat = { id: 'r', title: '물 마시기', memo: null, folder_id: 'f', time: null, checklist: [], rule: { freq: 'daily' }, start_date: '2026-11-01',
+    ends: { kind: 'none' }, notify_off: false, stopped_on: null, prev_repeat_id: null, seq: 1, created_at: '', updated_at: '', deleted_at: null,
+    delete_batch: null, origin: null, ext: {}, groups: {} } as unknown as TuRepeat;
+  const html = renderToStaticMarkup(React.createElement(RepeatRowV4, { store: store([], [repeat]), repeat, day: TODAY, today: TODAY, initialModal: 'menu' }));
+  const menu = html.slice(html.indexOf('data-v4-menu-kind="repeat"') - 200);
+  skeleton(menu);
+  assert.ok(menu.includes('>매일</span>') && menu.includes('12월 1일 화요일 · 이사 준비') && menu.includes('자세히 ›'));
+  assert.deepEqual(keys(group(menu, 'tiles'), 'data-v4-menu-tile'), ['done', 'progress', 'skip', 'memo']);
+  assert.ok(group(menu, 'tiles').includes('>안 하기<'), '안 하기 without 이번만');
+  assert.ok(group(menu, 'date').includes('이번만 옮기기') && group(menu, 'date').includes('이번만 일반 할 일이 돼요'));
+  assert.match(group(menu, 'date'), /aria-pressed="true" disabled=""[^>]*>오늘</);
+  assert.deepEqual(keys(group(menu, 'change'), 'data-v4-menu-row'), ['rule']);
+  assert.deepEqual(keys(group(menu, 'danger'), 'data-v4-menu-row'), ['stop', 'delete']);
+  assert.ok(group(menu, 'danger').includes('오늘부터 안 나와요. 지난 기록은 남아요') && group(menu, 'danger').includes('지난 기록도 지워져요'));
+});
+
+test('PC: the same order as a 240px popover beside the row (날짜 고르기 as an icon); the timetable slot still sits under the head', () => {
+  const t = task('t', '업체 견적 받기');
+  const html = renderToStaticMarkup(React.createElement(LineMenuV4, { ...base, task: t, folderName: '이사 준비', anchor: {} as Element }));
+  skeleton(html);
+  assert.match(html, /data-v4-pop="below"/);
+  assert.match(html, /aria-label="날짜 고르기" title="날짜 고르기"[^>]*><svg/);
+  const src = require('node:fs').readFileSync(require('node:path').join(__dirname, 'LineMenu.tsx'), 'utf8') as string;
+  assert.ok(src.includes('placePopover(r,col,window.innerHeight,el.scrollHeight,{maxWidth:240})'));
+});
