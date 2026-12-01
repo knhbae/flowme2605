@@ -178,3 +178,23 @@ test('두 기기에서 고침: each device lists the open conflicts by task and 
     }
   } finally { phone.close(); pc.close(); }
 });
+
+test('Codex FIX: 정리 모드 moving a task to another folder, refused (400), reads failed; the folder stays on the server', async () => {
+  const server = new TuMemoryBackend([owner], () => now);
+  let refuse = false;
+  const store = await device(server, async req => refuse && req.kind === 'apply' ? { ok: false, reason: 'invalid' } : server.handle(owner, req));
+  const life = 'folder-' + newTaskId().slice(5), work = 'folder-' + newTaskId().slice(5), id = newTaskId();
+  try {
+    await store.putFolder(life, '생활', 'A'); await store.putFolder(work, '일', 'B');
+    await store.putTask(id, { ...row('장보기'), folder_id: life });
+    await store.flush();
+    refuse = true;
+    const ops = [{ id, opId: 'op-' + newTaskId().slice(5), at: now, kind: 'task.set' as const, group: 'folder' as const, base: store.getTask(id)!.seq, value: { folder_id: work } }];
+    const watch = startSendWatch(store, [...new Set(ops.map(o => o.id))], ops[0].opId);
+    await store.commitOps(ops);
+    assert.equal(sendPhase(store, watch), 'sending');
+    await store.flush();
+    assert.equal(sendPhase(store, watch), 'failed');
+    assert.equal(sendNoticeText(sendPhase(store, watch), '일에 옮겼어요'), SEND_FAILED_TEXT);
+  } finally { store.close(); }
+});

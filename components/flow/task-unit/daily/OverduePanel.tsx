@@ -13,6 +13,8 @@ import {useFlows} from '../flows/FlowContext';
 import { similarOpenTask } from '../../../../lib/flow/task-unit/compute/today-v4';
 import { bulkOps } from '../../../../lib/flow/task-unit/compute/overdue-bulk';
 import { snack, usePreview } from '../today/preview-context';
+import { useSendPhase } from '../today/use-send-phase';
+import { sendNoticeText, startSendWatch, type SendWatch } from '../../../../lib/flow/task-unit/compute/send-watch';
 import { QuickDayList } from '../today/D4Parts';
 import { doneText, monthDay, movedText, movingText } from '../../../../lib/flow/task-unit/compute/today-d4';
 import { setOccurrence } from '../../../../lib/flow/task-unit/repeat/commands';
@@ -25,6 +27,10 @@ export { DayHistory, useOverdue };
 export function OverduePanel({store,today,model}:{store:TuStore;today:string;model:ReturnType<typeof useOverdue>}) {
   const [older,setOlder]=useState(false),[menu,setMenu]=useState<string|null>(null),[picker,setPicker]=useState<string|null>(null);
   const [busy,setBusy]=useState(false),[notice,setNotice]=useState(''),[undo,setUndo]=useState<TuCommandUndoTarget|null>(null);
+  // 저장 믿음 (12/1, Codex FIX): the legacy notice ("밀린 일을 오늘로 옮겼습니다.") waits for the server like the shared one.
+  const [noticeWatch,setNoticeWatch]=useState<SendWatch|null>(null);
+  const noticePhase=useSendPhase(store,noticeWatch);
+  const noticeText=noticeWatch?sendNoticeText(noticePhase,notice):notice;
   const flows=useFlows();
   const preview=usePreview();
   const lock=useRef(false);
@@ -49,14 +55,15 @@ export function OverduePanel({store,today,model}:{store:TuStore;today:string;mod
   }
   async function run(build:()=>TuOp[],message:string,d4Snack?:(target:TuCommandUndoTarget)=>Parameters<typeof snack>[0]){
     if(lock.current || store.readOnly)return;
-    lock.current=true;setBusy(true);setNotice('');setUndo(null);
+    lock.current=true;setBusy(true);setNotice('');setUndo(null);setNoticeWatch(null);
     try {
       const ops=build();
       if(ops.length){
         const target={firstOpId:ops[0].opId};
+        const watch=startSendWatch(store,[...new Set(ops.map(op=>op.id))],ops[0].opId);
         await store.commitOps(checkCommand(ops));
         if(d4Snack && store.canUndoCommand(target))snack(d4Snack(target));
-        else if(store.canUndoCommand(target)){setNotice(message);setUndo(target);}
+        else if(store.canUndoCommand(target)){setNotice(message);setUndo(target);setNoticeWatch(watch);}
         else setNotice('항목의 상태가 바뀌었습니다.');
       }
       setMenu(null);setPicker(null);
@@ -120,7 +127,7 @@ export function OverduePanel({store,today,model}:{store:TuStore;today:string;mod
     {model.items.length>1 && <button type="button" disabled={busy||store.readOnly} onClick={moveAll}>밀린 일을 모두 오늘로</button>}
     {model.items.map(entry)}
     {!!model.older.length && <><button type="button" aria-expanded={older} onClick={()=>setOlder(!older)}>오래 밀린 일 {model.older.length}개</button>{older && model.older.map(entry)}</>}
-    {notice && <p role="status">{notice} {canUndo && undo && <button type="button" disabled={busy || store.readOnly} onClick={()=>{
+    {notice && <p role="status">{noticeText} {canUndo && undo && noticePhase!=='failed' && <button type="button" disabled={busy || store.readOnly} onClick={()=>{
       setUndo(null);void store.undo(undo).then(()=>setNotice('되돌리기를 요청했습니다.'),()=>setNotice('되돌리지 못했습니다.'));
     }}>되돌리기</button>}</p>}
   </section>;

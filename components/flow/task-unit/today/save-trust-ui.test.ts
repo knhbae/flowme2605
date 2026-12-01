@@ -108,3 +108,38 @@ test('감사 6절 1·2·14: 알림 has one device switch (the morning push) and 
   const settings = src('../settings/NotificationSettings.tsx');
   assert.ok(!settings.includes('localStorage') && !settings.includes('deviceKey'));
 });
+
+// Codex FIX (12/1 batch 1 review): every screen that said a change was done right after writing it on this device.
+test('Codex FIX: 정리 모드 and the other direct notices wait for the server before their done text', () => {
+  const organize = src('../folders/OrganizeMode.tsx');
+  // The watch is taken before the commit (a refusal that comes back fast still counts), for the move and its undo.
+  assert.ok(/const watch = watchOps\(ops\);\s*setBusy\(true\);\s*try \{\s*await store\.commitOps\(ops\);/.test(organize), 'act watches before commitOps');
+  assert.ok(organize.includes('say(label, true, watch);') && organize.includes("say('되돌렸어요 · ' + step.label, false, watch);"));
+  assert.ok(organize.includes('toast.watch ? sendNoticeText(phase, toast.text) : toast.text'));
+  assert.ok(organize.includes("if (!toast || phase === 'sending') return;"), 'no countdown before an answer');
+  assert.ok(organize.includes("toast.undo && phase !== 'failed'") && organize.includes('onClick={openSaveStatus}'));
+  const actions = src('../actions/TaskActions.tsx');
+  assert.ok(actions.includes('const watch=startSendWatch(store,[...new Set(ops.map(op=>op.id))],ops[0].opId);await store.commitOps(ops);'));
+  assert.ok(actions.includes('else setMessage({text:success,watch});'));
+  assert.ok(actions.includes("setMessage({text:'폴더를 지웠습니다.',folderDelete,watch});"));
+  const overdue = src('../daily/OverduePanel.tsx');
+  assert.ok(overdue.includes('setNotice(message);setUndo(target);setNoticeWatch(watch);') && overdue.includes('{noticeText}'));
+  const daily = src('../daily/DailyScreens.tsx');
+  assert.ok(daily.includes("setNotice('되살렸습니다.');setWatch(next);") && daily.includes("const next=saveName?null:startSendWatch(store,['account']);"));
+  assert.ok(src('../line/LineV21.tsx').includes("const track = store.commandIds?.('last');"));
+  assert.ok(!src('TuToday.tsx').includes('어제 날짜로 저장했어요'));
+});
+
+test('Codex FIX: the menu toast says 보내는 중, then 저장하지 못했어요 with 저장 상태 and no 되돌리기 when refused', () => {
+  const { TaskActionToast } = req('../actions/TaskActions') as typeof import('../actions/TaskActions');
+  const watch = { ids: ['task-a'], firstOpId: 'op-1', heldBefore: new Set<string>() };
+  const render = (store: TuStore) => renderToStaticMarkup(React.createElement(TaskActionToast,
+    { store, notice: { text: '지웠습니다.', watch }, dismiss: () => {}, failed: () => {} }));
+  const sending = render(fakeStore({ sendState: () => 'sending' }));
+  assert.ok(sending.includes('보내는 중이에요') && !sending.includes('지웠습니다.'), sending);
+  const sent = render(fakeStore({ sendState: () => 'sent' }));
+  assert.ok(sent.includes('지웠습니다.') && sent.includes('되돌리기'), sent);
+  const refused = render(fakeStore({ sendState: () => 'sent',
+    getHeld: () => [{ cmdId: 'c-1', ops: [{ id: 'task-a', opId: 'op-1', kind: 'task.delete' }] }] as never }));
+  assert.ok(refused.includes('저장하지 못했어요') && refused.includes('저장 상태') && !refused.includes('되돌리기'), refused);
+});

@@ -689,7 +689,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     {preview && askTomorrow && store.getTask(askTomorrow) && <div role="status" className={v4.hintToast+' '+d4.ask} data-v4-ask-tomorrow="">
       <span>내일({Number(addDays(today,1).slice(5,7))}/{Number(addDays(today,1).slice(8))})에 넣을까요?</span>
       <button type="button" onClick={()=>void tomorrowYes(askTomorrow)}>예</button><button type="button" onClick={()=>setAskTomorrow(null)}>오늘에 두기</button></div>}
-    {preview && lateLines && <div role="status" className={v4.hintToast} data-tu-late-lines=""><span>어제 날짜로 저장했어요</span>
+    {preview && lateLines && <div role="status" className={v4.hintToast} data-tu-late-lines=""><span>어제 날짜에 넣었어요</span>
       <button type="button" onClick={moveLateLines}>오늘로</button><button type="button" aria-label="닫기" onClick={()=>setLateLines(null)}>✕</button></div>}
     {conflict && <ConflictPick store={store} conflict={conflict} close={()=>setConflictId(null)}/>}
     {sheet==='search' && <SearchSheet store={store} go={go} close={()=>setSheet(null)}/>}

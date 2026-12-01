@@ -11,6 +11,8 @@ import { lastOccurrence, nextOccurrence, repeatUnit, ruleLabel } from '../../../
 import { repeatHistory } from '../../../../lib/flow/task-unit/repeat/projection';
 import { setOccurrence } from '../../../../lib/flow/task-unit/repeat/commands';
 import { DailyDialog } from './DailyDialog';
+import { useSendPhase } from '../today/use-send-phase';
+import { sendNoticeText, startSendWatch, type SendWatch } from '../../../../lib/flow/task-unit/compute/send-watch';
 import { highlightDailyTarget, type DailyTarget } from './daily-target';
 import styles from './Daily.module.css';
 export { highlightDailyTarget, type DailyTarget };
@@ -94,6 +96,9 @@ export function CompletedSheet({store,today,go,close}:SheetProps & Navigate & {t
 }
 export function TrashSheet({store,today,close}:SheetProps & {today:string}) {
   const [busy,setBusy]=useState<string|null>(null),[notice,setNotice]=useState('');
+  // 저장 믿음 (12/1, Codex FIX): 되살렸습니다 once the server has it (send-watch.ts).
+  const [watch,setWatch]=useState<SendWatch|null>(null);
+  const phase=useSendPhase(store,watch);
   const tasks=useWorkspaceTasks(store),folders=useSyncExternalStore(store.subscribe,store.getFolders,store.getFolders);
   const repeats=useSyncExternalStore(store.subscribe,store.getRepeats,store.getRepeats),memos=useSyncExternalStore(store.subscribe,store.getDayMemos,store.getDayMemos);
   const cutoff=Date.now()-TRASH_DAYS*86_400_000;
@@ -106,13 +111,14 @@ export function TrashSheet({store,today,close}:SheetProps & {today:string}) {
   },[tasks,folders,repeats,memos,today]);
   async function restore(item:typeof items[number]){
     if(busy || store.readOnly)return;
-    setBusy(item.id);setNotice('');
+    setBusy(item.id);setNotice('');setWatch(null);
+    const next=startSendWatch(store,[item.id]);
     try{
       if(item.kind==='task')await store.restoreTasks([item.id]);
       if(item.kind==='folder')await store.restoreFolder(item.id);
       if(item.kind==='memo')await store.restoreDayMemo(item.id);
       if(item.kind==='repeat')await store.commitOps([{kind:'repeat.restore',id:item.id,at:Date.now(),opId:newOpId()}]);
-      setNotice('되살렸습니다.');
+      setNotice('되살렸습니다.');setWatch(next);
     }catch{setNotice('되살리지 못했습니다.');}finally{setBusy(null);}
   }
   return <DailyDialog title="복구함" close={close}>{!items.length && <p>되살릴 항목이 없습니다.</p>}
@@ -121,21 +127,25 @@ export function TrashSheet({store,today,close}:SheetProps & {today:string}) {
       <button type="button" disabled={!!busy || store.readOnly} onClick={()=>void restore(item)}>되살리기</button></div>)}
     {expiredCount>0 && !store.readOnly && <button type="button" disabled={!!busy} onClick={()=>{
       if(!window.confirm('30일이 지난 항목 '+expiredCount+'개를 정리할까요? 정리한 뒤에는 되살릴 수 없습니다.'))return;
-      setBusy('purge');setNotice('');
+      setBusy('purge');setNotice('');setWatch(null);
       void store.purgeExpired().then(()=>setNotice('30일이 지난 항목의 정리를 요청했습니다.'),()=>setNotice('정리를 요청하지 못했습니다.')).finally(()=>setBusy(null));
     }}>30일이 지난 항목 정리</button>}
-    {notice && <p role="status">{notice}</p>}</DailyDialog>;
+    {notice && <p role="status">{watch?sendNoticeText(phase,notice):notice}</p>}</DailyDialog>;
 }
 export function AccountSheet({store,displayName,saveName,signOut,close,erase}:SheetProps & {erase?:()=>void;displayName?:string;saveName?:(name:string)=>Promise<void>;signOut:()=>Promise<void>}) {
   const settings=useSyncExternalStore(store.subscribe,store.getSettings,store.getSettings);
   const unsent=useSyncExternalStore(store.subscribeStatus,store.getHasUnsent,store.getHasUnsent);
   const original=displayName??settings.displayName;
   const [draft,setDraft]=useState<string|null>(null),[busy,setBusy]=useState(false),[confirm,setConfirm]=useState(false),[notice,setNotice]=useState('');
+  const [watch,setWatch]=useState<SendWatch|null>(null);
+  const phase=useSendPhase(store,watch);
   async function save(){
     const name=(draft??original).trim();
     if(busy || !name)return;
-    setBusy(true);setNotice('');
-    try{if(saveName)await saveName(name);else await store.updateSettings({displayName:name});setDraft(null);setNotice('표시 이름을 저장했습니다.');}
+    setBusy(true);setNotice('');setWatch(null);
+    // A saveName call answers from the server; the store's settings change goes on its way first.
+    const next=saveName?null:startSendWatch(store,['account']);
+    try{if(saveName)await saveName(name);else await store.updateSettings({displayName:name});setDraft(null);setNotice('표시 이름을 저장했습니다.');setWatch(next);}
     catch{setNotice('표시 이름을 저장하지 못했습니다.');}finally{setBusy(false);}
   }
   async function leave(){
@@ -151,5 +161,5 @@ export function AccountSheet({store,displayName,saveName,signOut,close,erase}:Sh
     </form>{erase&&!confirm&&<button type="button" disabled={busy||store.readOnly} onClick={erase}>계정 지우기</button>}{confirm?<section><p role="alert">{unsent?'이 기기에 아직 보내지 못한 변경이 있습니다. ':draft!==null && draft.trim()!==original?'아직 저장하지 않은 표시 이름이 있습니다. ':''}로그아웃할까요?</p>
       <button type="button" disabled={busy} onClick={()=>setConfirm(false)}>계속 사용하기</button><button type="button" disabled={busy} onClick={()=>void leave()}>로그아웃하기</button></section>:
       <button type="button" disabled={busy} onClick={()=>void leave()}>로그아웃</button>}
-    {notice && <p role="status">{notice}</p>}</DailyDialog>;
+    {notice && <p role="status">{watch?sendNoticeText(phase,notice):notice}</p>}</DailyDialog>;
 }

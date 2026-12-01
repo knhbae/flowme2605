@@ -467,7 +467,8 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
     const made = Promise.resolve(createFromLine(store, id, { ...draft, rule }, keys.currentInput()));
     el.blur();
     ctx.clearLeaving(); el.value = ''; fitText(el);
-    void made.then(() => snack({ text: '“' + text.trim() + '” ' + (key === 'daily' ? '매일' : '매주 ' + '월화수목금토일'[day - 1] + '요일') + ' 반복으로 만들었어요' }),
+    // 저장 믿음 (12/1, Codex FIX): the notice waits for the server on the rows the new repeat's command touched.
+    void made.then(() => { const track = store.commandIds?.('last'); snack({ text: '“' + text.trim() + '” ' + (key === 'daily' ? '매일' : '매주 ' + '월화수목금토일'[day - 1] + '요일') + ' 반복으로 만들었어요', ...(track ? { track } : {}) }); },
       e => ctx.setRepeatError(e instanceof Error ? e.message : '반복을 만들지 못했습니다.'));
   }
   const today = localToday(), slot = slotNow(true);

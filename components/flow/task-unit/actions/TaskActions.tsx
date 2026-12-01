@@ -9,7 +9,7 @@ import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import { whenLabel } from '../line/DateSheet';
 import { continueNote, shouldAskDone } from '../../../../lib/flow/task-unit/compute/task-detail';
 import { LineMenu, LineMenuV4, type MenuAction, type QuickWhen } from '../today/LineMenu';
-import { loadV4Parts, openOverdue, snack, usePreview, v4Part, type Snack } from '../today/preview-context';
+import { loadV4Parts, openOverdue, openSaveStatus, snack, usePreview, v4Part, type Snack } from '../today/preview-context';
 import { doneText, movedText, movingText } from '../../../../lib/flow/task-unit/compute/today-d4';
 import { addDays, startOfWeek } from '../../../../lib/flow/task-unit/compute/dates';
 import { groupTitle } from '../../../../lib/flow/task-unit/compute/workspace';
@@ -24,6 +24,8 @@ const RecordMenuRow = lazy(() => import('../today/record/RecordSlots').then(m =>
 import v4 from '../today/TuTodayV4.module.css';
 import {useFlows} from '../flows/FlowContext';
 import { Toast } from '../today/Toast';
+import { useSendPhase } from '../today/use-send-phase';
+import { SAVE_STATUS_LABEL, sendNoticeText, startSendWatch, type SendWatch } from '../../../../lib/flow/task-unit/compute/send-watch';
 import { dropTarget, listenGestures } from './gestures';
 import { dragIds, pickWithModifiers } from '../../../../lib/flow/task-unit/actions/move-v2';
 import type { MoveV2Kit } from './move-v2-drag';
@@ -38,7 +40,8 @@ const SelectBarV2 = v4Part('SelectBarV2');
 type Transfer={ids:readonly string[];mode:TransferMode;direct:boolean;
   /** today-v4 D: opened from the menu's 날짜 고르기, so the month is shown at once. */
   calendar?:boolean};
-type Notice={text:string;folderDelete?:TuFolderUndoTarget};
+/** watch (저장 믿음 12/1, Codex FIX): the change on its way to the server; the toast says 보내는 중 until it has an answer. */
+type Notice={text:string;folderDelete?:TuFolderUndoTarget;watch?:SendWatch|null};
 type Controls={openMenu:(id:string)=>void;childOf:string|null;memoId:string|null;closeMemo:(id:string)=>void;
   removeFolder:(id:string,withTasks:boolean)=>Promise<boolean>;
   beginSelect:()=>void;selecting:boolean;picking:boolean;selected:ReadonlySet<string>;moveGroup:(ids:readonly string[])=>void;
@@ -57,8 +60,13 @@ export function TaskActionToast({store,notice,dismiss,failed}: {store:TuStore;no
   const held=useSyncExternalStore(store.subscribeStatus,store.getHeld,store.getHeld);
   const target=notice.folderDelete;
   const current=!target || isFolderDeletionCurrent(target,folders,held);
-  useEffect(()=>{if(!current)dismiss();},[current,dismiss]);
-  return current?<Toast message={notice.text} dismiss={dismiss} undo={()=>{dismiss();void store.undo(target).catch(failed);}}/>:null;
+  const phase=useSendPhase(store,notice.watch);
+  const trouble=phase==='failed'||phase==='waiting'||phase==='unknown';
+  // A refused folder delete is no longer "current", but its failure still shows (with 저장 상태).
+  useEffect(()=>{if(!current && phase!=='failed')dismiss();},[current,phase,dismiss]);
+  return current||phase==='failed'?<Toast message={notice.watch?sendNoticeText(phase,notice.text):notice.text} dismiss={dismiss} hold={phase==='sending'}
+    extra={trouble?{label:SAVE_STATUS_LABEL,run:openSaveStatus}:undefined}
+    undo={phase==='failed'?undefined:()=>{dismiss();void store.undo(target).catch(failed);}}/>:null;
 }
 export function TaskActionsProvider({store,children}:{store:TuStore;children:ReactNode}){
   const flows=useFlows();
@@ -107,9 +115,9 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
   async function run(make:()=>TuOp[],success:string,d4?:(target:{firstOpId:string})=>Snack){
     if(busy.current || store.readOnly)return;
     setError('');busy.current=true;
-    try{const ops=checkCommand(make());if(ops.length){await store.commitOps(ops);
+    try{const ops=checkCommand(make());if(ops.length){const watch=startSendWatch(store,[...new Set(ops.map(op=>op.id))],ops[0].opId);await store.commitOps(ops);
       // today-v4 D: the shared 5 s notice ("11월 30일로 옮겼어요 · 보기", 되돌리기) instead of the toast.
-      if(preview && d4)snack(d4({firstOpId:ops[0].opId}));else setMessage({text:success});}cancel();}
+      if(preview && d4)snack(d4({firstOpId:ops[0].opId}));else setMessage({text:success,watch});}cancel();}
     catch(e){setError(e instanceof RangeError?e.message:'저장하지 못했습니다. 다시 시도해 주세요.');}
     finally{busy.current=false;}
   }
@@ -117,8 +125,9 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     if(busy.current || store.readOnly)return false;
     busy.current=true;dismiss();setError('');
     try{
+      const watch=startSendWatch(store,[folderId]);
       const folderDelete=await deleteFolderForUndo(store,folderId,withTasks);
-      setMessage({text:'이 기기에서 폴더를 지웠습니다.',folderDelete});
+      setMessage({text:'폴더를 지웠습니다.',folderDelete,watch});
       return true;
     }catch{setError('폴더를 지우지 못했습니다.');return false;}
     finally{busy.current=false;}
@@ -207,7 +216,7 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     if(preview && recordTask(task)){void import('../today/record/RecordSlots').then(m=>m.ringTask(store,id),()=>setError('저장하지 못했습니다. 다시 시도해 주세요.'));return;}
     const day=localToday(),sub=!!task.parent_id;
     void store.setDone(task.id,done,day).then(()=>preview?snack({text:doneText(title,done),undo:'last',redoDone:done?id:undefined,
-      ...(done?{finish:sub?{quiet:true} as const:{taskId:id,day}}:{})}):setMessage({text:done?'끝냈습니다.':'끝냄을 취소했습니다.'}),
+      ...(done?{finish:sub?{quiet:true} as const:{taskId:id,day}}:{})}):setMessage({text:done?'끝냈습니다.':'끝냄을 취소했습니다.',watch:startSendWatch(store,[id])}),
       ()=>setError('저장하지 못했습니다. 다시 시도해 주세요.'));
   }
   // 아래에 할 일 추가: a new unsaved line right under the task (same day, folder and parent), focused inside the tap so

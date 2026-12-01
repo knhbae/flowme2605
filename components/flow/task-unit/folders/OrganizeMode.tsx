@@ -4,7 +4,10 @@
 // choose box (no ≡ dragging, no ▸). What is chosen decides the bar at the bottom; a "›" button first asks for the place
 // (the rows that can take it get a border) and then confirms. Each change is one command (lib/.../actions/organize.ts);
 // 되돌리기 sits right above the bar for 8 seconds and, while in the mode, steps back one change at a time.
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { SAVE_STATUS_LABEL, sendNoticeText, startSendWatch, type SendWatch } from '../../../../lib/flow/task-unit/compute/send-watch';
+import { openSaveStatus } from '../today/preview-context';
+import { useSendPhase } from '../today/use-send-phase';
 import { shortDayWithWeekday } from '../../../../lib/flow/task-unit/compute/workspace';
 import { eulReul, euroRo, gwaWa } from '../../../../lib/flow/task-unit/compute/today-d4';
 import {
@@ -25,7 +28,8 @@ type Sheet =
   | { type: 'merge'; sources: string[]; target: string; keep: string }
   | { type: 'folder'; ids: string[]; folderId: string }
   | { type: 'under'; ids: string[]; targetId: string };
-type Toast = { text: string; undo: boolean; key: number };
+/** 저장 믿음 (12/1, Codex FIX): a change's notice waits for the server (send-watch.ts) like the shared notice does. */
+type Toast = { text: string; undo: boolean; key: number; watch?: SendWatch | null };
 const UNDO_MS = 8000;
 
 /** The nearest box that scrolls (the folder pane, or the page). */
@@ -48,7 +52,7 @@ export function OrganizeMode({ store, folders, tasks, published, close }: {
   const [flash, setFlash] = useState<{ id: string; from: number; to: number; key: number } | null>(null);
   const [busy, setBusy] = useState(false);
   const list = useRef<HTMLDivElement>(null), anchor = useRef<{ id: string; top: number } | null>(null);
-  const toastTimer = useRef<ReturnType<typeof setTimeout>>(undefined), flashTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  const flashTimer = useRef<ReturnType<typeof setTimeout>>(undefined);
   const readOnly = store.readOnly;
   const live = useMemo(() => folders.filter(f => !f.deleted_at).sort((a, b) => Number(b.pinned) - Number(a.pinned) || compareOrder(a, b)), [folders]);
   void tasks; // the rows come from the store each render; the prop makes the mode follow every change
@@ -88,16 +92,23 @@ export function OrganizeMode({ store, folders, tasks, published, close }: {
     return () => { watch.disconnect(); window.removeEventListener('resize', place); window.removeEventListener('scroll', place, true); };
   }, []);
 
-  function say(text: string, undo: boolean) {
-    clearTimeout(toastTimer.current);
-    const key = Date.now();
-    setToast({ text, undo, key });
-    toastTimer.current = setTimeout(() => setToast(t => (t?.key === key ? null : t)), UNDO_MS);
+  function say(text: string, undo: boolean, watch?: SendWatch | null) {
+    setToast({ text, undo, key: Date.now(), watch });
   }
+  const phase = useSendPhase(store, toast?.watch);
+  const trouble = phase === 'failed' || phase === 'waiting' || phase === 'unknown';
+  // The countdown starts once the server has answered (or the change is known to wait).
+  useEffect(() => {
+    if (!toast || phase === 'sending') return;
+    const t = setTimeout(() => setToast(old => (old?.key === toast.key ? null : old)), UNDO_MS);
+    return () => clearTimeout(t);
+  }, [toast, phase]);
+  const watchOps = (ops: readonly TuOp[]) => startSendWatch(store, [...new Set(ops.map(o => o.id))], ops[0]?.opId);
   async function act(ops: TuOp[], label: string, highlight?: string) {
     if (!ops.length || readOnly) return;
     const before = highlight ? countOf(highlight) : 0;
     const step = organizeStep(store, ops, label);
+    const watch = watchOps(ops);
     setBusy(true);
     try {
       await store.commitOps(ops);
@@ -110,7 +121,7 @@ export function OrganizeMode({ store, folders, tasks, published, close }: {
         setFlash({ id: highlight, from: before, to: countOf(highlight), key });
         flashTimer.current = setTimeout(() => setFlash(f => (f?.key === key ? null : f)), 2600);
       }
-      say(label, true);
+      say(label, true, watch);
     } catch (error) {
       say(error instanceof Error ? error.message : '바꾸지 못했어요.', false);
     } finally { setBusy(false); }
@@ -124,6 +135,7 @@ export function OrganizeMode({ store, folders, tasks, published, close }: {
       await (store as Partial<{ flush(): Promise<void> }>).flush?.call(store).catch(() => {});
       const plan = organizeUndoPlan(store, step, store.deviceId, localToday());
       let serverKeptOther = false;
+      const watch = plan.ops.length ? watchOps(plan.ops) : null;
       if (plan.ops.length) {
         const beforeNotice = store.getSyncNotice?.()?.id;
         const opIds = new Set(plan.ops.map(o => o.opId));
@@ -138,7 +150,7 @@ export function OrganizeMode({ store, folders, tasks, published, close }: {
       if (!plan.ops.length || serverKeptOther) {
         say(ORGANIZE_UNDO_KEPT_OTHER, false);
       } else {
-        say('되돌렸어요 · ' + step.label, false);
+        say('되돌렸어요 · ' + step.label, false, watch);
       }
     } catch (error) {
       say(error instanceof Error ? error.message : '되돌리지 못했어요.', false);
@@ -283,8 +295,10 @@ export function OrganizeMode({ store, folders, tasks, published, close }: {
     </div>
     <div ref={list} className={s.list} data-org-target={target?.action}>{rows}</div>
     <div ref={dock} className={s.dock} data-org-dock="">
-      {toast && <div className={s.toast} role="status" aria-live="polite" data-org-toast=""><span>{toast.text}</span>
-        {toast.undo && steps.length > 0 && <button type="button" disabled={busy} data-org-undo="" onClick={() => void undo()}>되돌리기</button>}</div>}
+      {toast && <div className={s.toast} role="status" aria-live="polite" data-org-toast="" data-org-send={toast.watch ? phase : undefined}>
+        <span>{toast.watch ? sendNoticeText(phase, toast.text) : toast.text}</span>
+        {trouble && <button type="button" data-org-status="" onClick={openSaveStatus}>{SAVE_STATUS_LABEL}</button>}
+        {toast.undo && phase !== 'failed' && steps.length > 0 && <button type="button" disabled={busy} data-org-undo="" onClick={() => void undo()}>되돌리기</button>}</div>}
       <div className={s.bar} role="region" aria-label="고른 것으로 할 일" data-org-bar={target ? 'target' : bar.kind}>
         <p>{barText}{why && <span className={s.why}>{why}</span>}</p>
         {actions && <div className={s.barActs}>{actions}</div>}
