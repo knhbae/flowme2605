@@ -9,6 +9,14 @@ import { TU_REASONS, type TuBatch, type TuOp, type TuOpResult } from './ops';
 import type { TuAccountMode, TuConflict, TuDayRecord, TuFolder, TuGroup, TuJsonObject, TuRows, TuTask } from './types';
 
 export type { TuBatch, TuCommand, TuOp, TuOpResult } from './ops';
+/**
+ * The read level of this build, sent as X-FlowMe-TU-Read on every TU request (Codex r2 FIX 1). 2 (12/1): reads
+ * own_values.links on tasks, repeats and occurrence overrides, and timeBlocks rows. Builds before it send nothing (0).
+ * Raise it with every new row family or own_values key; the server's FLOWME_TU_MIN_READ is raised to it (old apps then
+ * wait) before that data may be written (server/read-gate.ts).
+ */
+export const TU_READ_LEVEL = 2;
+export const TU_READ_HEADER = 'X-FlowMe-TU-Read';
 export type TuFailureReason = 'invalid' | 'origin-denied' | 'signing-config' | 'unauthenticated' | 'not-enabled' | 'epoch-mismatch' | 'unavailable';
 export type TuResult<T> = { ok: true; value: T } | { ok: false; reason: TuFailureReason };
 export type TuOpenValue = {

@@ -4,6 +4,7 @@ import { alphaRequestOrigin } from '../../integrated-poc/alpha-server/request-or
 import { TU_REQUEST_MAX_BYTES } from '../model/limits';
 import { knownTuReply,isTuApplyResult, isTuLookupResult, isTuOpenResult, isTuPullResult, type TuFailureReason } from '../model/wire';
 import { signTuBatch } from './proof';
+import { readTuReadGate, tuGateRefusal, tuReadLevel } from './read-gate';
 import { readTuRequest } from './validate-batch';
 
 type Env = Record<string, string | undefined>;
@@ -46,6 +47,9 @@ export function createTuTasksHandler(env: Env, fetcher: typeof fetch = fetch) {
     if (memory ? !fixture : authorization.startsWith('Bearer tu-local-fixture.')) return failure('unauthenticated',401);
     const body = await readTuRequest(request);
     if (!body) return failure('invalid',400);
+    // 읽기 수준 게이트: an app below the floor, or a link / block write before its switch, waits (503 keeps the outbox).
+    const refused = tuGateRefusal(readTuReadGate(env), tuReadLevel(request.headers), body);
+    if (refused) return Response.json({ok:false, reason:'unavailable'}, {status:503, headers:{...headers, 'X-FlowMe-TU-Gate':refused}});
     try {
       if (memory && fixture) {
         const {localTuBackend} = await import('./memory-backend');

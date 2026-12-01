@@ -113,6 +113,24 @@ export function isOccurrenceOwnValues(x: unknown): x is TuOwnValues | null {
   return isValidOwnValues(x, { allowGoal: false, allowNull: true });
 }
 
+/**
+ * own_values keys this build can neither read nor write: not goal, links or a registered text. Both validators (here and
+ * SQL tu_own_values_valid_v1) accept only known keys, so such a key comes from a newer build; the read-level gate keeps
+ * this build off the server before a newer build may write one (wire TU_READ_LEVEL).
+ */
+export function unknownOwnKeys(own: unknown): string[] {
+  if (!own || typeof own !== 'object' || Array.isArray(own)) return [];
+  return Object.keys(own).filter(k => k !== 'goal' && k !== 'links' && !Object.hasOwn(EXTRA_KEYS, k));
+}
+/**
+ * The unknown keys a rebuilt own_values would lose. The store refuses such a write ('unknown-fields') instead of dropping
+ * what it cannot read; it cannot keep them either, since its own write check would refuse them (Codex r2 FIX 2).
+ */
+export function droppedOwnKeys(before: unknown, after: unknown): string[] {
+  const kept = after && typeof after === 'object' && !Array.isArray(after) ? after : {};
+  return unknownOwnKeys(before).filter(k => !Object.hasOwn(kept, k));
+}
+
 /** Reads only registered text extra fields (ignoring unknown/empty values and goal). */
 export function readExtraTexts(own: unknown): TuExtraTextValues {
   if (!own || typeof own !== 'object' || Array.isArray(own)) return {};

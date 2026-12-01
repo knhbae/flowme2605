@@ -5,7 +5,7 @@ import { repeatHistory } from '../repeat/projection';
 import { isMigratedRepeatSource } from '../repeat/source';
 import { calendarFile, uidPart, utcTime, type CalendarEvent } from './calendar-format';
 import { calendarSeries } from './calendar-repeat';
-import { linkExportLine, readLinks } from '../model/task-links';
+import { linkExportLine, readLinks, resolveRepeatLinks } from '../model/task-links';
 import type { TuExportScope, TuExportSource } from './types';
 
 type Options = {omitPeriodGroups?: boolean};
@@ -126,7 +126,9 @@ export function buildCalendar({rows,today,scope,notifications}:TuExportSource,op
       description:[repeat.memo,...readLinks(repeat.own_values).map(linkExportLine)].filter(Boolean).join('\n')||undefined,day:repeat.start_date,time:repeat.time,seq:Math.max(repeat.seq,version?.seq??0),
       updated:version && version.seq>repeat.seq?version.updated:repeat.updated_at,
       alarm:alarmAt(repeat.time)};
-    for(const event of calendarSeries(base,schedule,range,records,suppressed,alarmAt))result.events.push(event);
+    // An occurrence reads as the series unless its memo or links differ (a 링크 override of its own, an empty one included).
+    const describe=(row:TuOccurrence)=>[row.memo,...resolveRepeatLinks(repeat,row).map(linkExportLine)].filter(Boolean).join('\n')||undefined;
+    for(const event of calendarSeries(base,schedule,range,records,suppressed,alarmAt,describe))result.events.push(event);
   }
   return calendarFile(result.events,result.omittedUndated,result.periodGroups);
 }

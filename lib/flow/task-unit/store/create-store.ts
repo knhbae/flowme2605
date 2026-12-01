@@ -1,4 +1,5 @@
-import { isStage3 } from '../model/stage3';
+import { isStage3, occurrenceKey } from '../model/stage3';
+import { droppedOwnKeys } from '../model/task-extra';
 import { isTimeBlockOp, TIME_BLOCKS_WRITE } from '../model/time-blocks';
 import { ONGOING_WRITE } from '../model/ongoing-read';
 import {isValidRecordValues} from '../model/record-extra';
@@ -10,7 +11,7 @@ import { clipTuText, TU_MEMO_LIMIT, TU_TITLE_LIMIT } from '../model/limits';
 import { keyBetween } from '../model/sort-key';
 import type { TuOp, TuPutOp, TuPutRow } from '../model/ops';
 import { activeHeldOps, type TuSendState, type TuWaitingNote, type TuConsumedInput, type TuDayMemoEdit, type TuHeldCommand, type TuJournalEntry, type TuSaveStatus, type TuStore } from '../model/store-port';
-import type { TuDayRecord, TuFolder, TuTask, TuWhen } from '../model/types';
+import type { TuDayRecord, TuFolder, TuOccurrence, TuRepeat, TuTask, TuWhen } from '../model/types';
 import type { TuOpenValue } from '../model/wire';
 import { memoryDatabase, openTuDb, rowKey, type Snapshot, type TuDatabase, type WriteKind } from './idb';
 import { journalKey, LineJournal, type TuStorage } from './line-journal';
@@ -221,11 +222,26 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     if(globalThis.document?.visibilityState==='hidden')background(sender.flush());
     else sender.schedule();
   }
+  function losesUnknownOwnValues(op:TuOp):boolean{
+    const o=op as unknown as {kind:string;id:string;group?:string;day?:string;value?:Record<string,unknown>;row?:Record<string,unknown>};
+    const after=(o.kind==='task.set'&&o.group==='extra')||o.kind==='occ.put'?o.value
+      :o.kind==='task.put'||o.kind==='repeat.put'||o.kind==='repeat.split'?o.row:undefined;
+    if(!after||typeof after!=='object'||!Object.hasOwn(after,'own_values'))return false;
+    const next=after.own_values;
+    if(o.kind==='occ.put'){
+      if(next===null||typeof o.day!=='string')return false; // null: back to the series' values, on purpose
+      return droppedOwnKeys(value<TuOccurrence>(snapshot,'occurrence',occurrenceKey(o.id,o.day))?.ext?.own_values,next).length>0;
+    }
+    const prior=o.kind.startsWith('task.')?value<TuTask>(snapshot,'task',o.id)?.own_values:value<TuRepeat>(snapshot,'repeat',o.id)?.own_values;
+    return droppedOwnKeys(prior,next).length>0;
+  }
   async function commit(planned:readonly TuOp[],input?:TuConsumedInput,logUndo=true,edit?:string){
     if(!writable())throw new Error('read-only');
     if(!planned.length)throw new RangeError('command size');
     // 시간 조각 T1 (read step): no block command enters the outbox while the switch is off.
     if(!(options.timeBlocksWrite??TIME_BLOCKS_WRITE) && planned.some(isTimeBlockOp))throw new RangeError('time-blocks-off');
+    // An own_values this build cannot fully read (a newer build's key) is never rewritten without that key (Codex r2 FIX 2).
+    if(planned.some(losesUnknownOwnValues))throw new RangeError('unknown-fields');
     // A family delete covers children as well as its parent. Capture the observed account cursor at the gesture.
     const ops=planned.map(op=>op.kind==='task.delete'?{...op,base:snapshot.meta.cursor}:op);
     const token=Symbol();

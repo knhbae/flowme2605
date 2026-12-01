@@ -865,7 +865,7 @@ export function TaskDetail(props: TaskDetailProps) {
         // 링크 (20261202100000): the detail edits texts only; the series' link list is carried as it is.
         const templateLinks = repeatExtrasWrite ? readOwnValues(targetSeries.own_values).links : undefined;
         const cleanExtras: TuOwnValues = repeatExtrasWrite
-          ? { ...readExtraTexts(repExtrasRef.current), ...(templateLinks?.length ? { links: templateLinks } : {}) }
+          ? { ...readExtraTexts(repExtrasRef.current), ...(templateLinks ? { links: templateLinks } : {}) }
           : {};
         const hadTemplateExtras = repeatExtrasWrite && Object.keys(readOwnValues(targetSeries.own_values)).length > 0;
 
