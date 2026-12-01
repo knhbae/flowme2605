@@ -1,6 +1,16 @@
 ﻿# 지금 FlowMe
 
-## 지금 운영 (맨 위 한 단락만 최신, 12/1 오후 저장 믿음 + 알림)
+## 지금 운영 (맨 위 한 단락만 최신, 12/1 저녁 하는 중 모델 v2)
+
+- 운영: **`7f77f970` / `Zfm8vqgF0FQLM2UsUCTzP`** (daab2c5b 위에 `claude/ongoing-v2-20261201` b6d91275 merge).
+  - 하는 중은 날짜·시각과 따로 붙는 표시. 하는 중에도 날짜·시각·시간표가 있고, 날짜가 지나면 밀린 일이 아니라 회색 "지난 계획 M/D". 자세히에서 지난 날짜 고치기, 폴더 지난 일에서 밀림으로 안 셈, PC 하는 중 칸에서 시간표로 끌기. 오늘 하는 중 칸 모양(접힘)은 그대로(펼침은 오늘·시간표 묶음 시안 뒤).
+  - 운영 DB 20261201120000 적용(함수 2개 교체: tu_task_ongoing_op_v1 b6395a85…, tu_operation_internal_v1 e305e90d…). 백업 flowme_backup_20261201b. 표·데이터 변경 없음. 기록은 저장소 밖 db-backups/20261201-ongoing-v2/APPLIED.md.
+  - Codex: r1 FIX 3건 → r2 코드·테스트 통과 → 화면 QA 6항목 PASS(폰·PC). G-02 TU +484B.
+  - Inspect 587초, 배포 637초, DEPLOYED. 3105 /alpha 200(새 빌드), /alpha/old 307, /f 404, 공개 200(새 빌드).
+  - release `D:/flowme-work/codex/ongoing-v2-on-daab2c5b/release`. 복귀: daab2c5b(`D:/flowme-work/codex/save-trust-r3-daab2c5b/release`) → 5f3289dd. 앱만 되돌려도 날짜 있는 하는 중은 옛 앱이 표시로 읽음.
+  - 다음: 묶음 2 Flow 날짜(`claude/flow-dates-20261201` 71cf7c80, Codex 확인), 묶음 3 Flow 흐름 시안 사용자 확인, 링크·시간 조각 데이터 층(SQL 재기준 필요).
+
+## 12/1 오후 저장 믿음 + 알림 기록
 
 - 운영: **`daab2c5b` / `G168ReS3IB1JQQNCj5Wqk`** (`claude/save-trust-20261201`, 5f3289dd 위). 새 op·DB 변경 없음.
   - 12/1 전체 평가(가상 사용자·디자이너 리뷰 2개·기능 경로 감사, 보고서는 저장소 밖) 뒤 고칠 묶음 1번.
