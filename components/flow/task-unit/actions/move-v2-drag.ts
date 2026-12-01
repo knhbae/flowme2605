@@ -11,6 +11,8 @@ import { snack } from '../today/preview-context';
 // 묶음 5: the menu's '다른 할 일 아래로' sheet and '폴더 바꾸기' 찾기 창 ride in this kit, so TaskActions (first load) reaches
 // them through the shared preview chunk without a v4-parts entry of their own.
 import { UnderSheet } from './UnderSheet';
+import { MoveConfirmSheet } from './MoveConfirmSheet';
+import { chosenDatePreview, chosenFolderPreview } from './under-pick';
 import { FolderFind } from '../line/FolderPicker';
 
 function scrollerOf(el: HTMLElement): HTMLElement {
@@ -74,5 +76,9 @@ export const moveV2Kit = {
   },
   UnderSheet,
   FolderFind,
+  // 묶음 3 Codex r1 FIX 3: the [고르기] bar's 날짜 · 폴더 show what changes first.
+  MoveConfirmSheet,
+  chosenDatePreview,
+  chosenFolderPreview,
 };
 export type MoveV2Kit = typeof moveV2Kit;

@@ -18,6 +18,9 @@ import { snack } from '../today/preview-context';
 import s from './move-v2.module.css';
 // 묶음 5 (결정 #7): 하위로 opens the same '다른 할 일 아래로' sheet as the menu (pick → what changes → one button).
 import { UnderSheet } from './UnderSheet';
+// 묶음 3 Codex r1 FIX 3: 폴더 (and 날짜, through TaskActions) show what changes first, like 하위로.
+import { MoveConfirmSheet } from './MoveConfirmSheet';
+import { chosenFolderPreview, type UnderPreview } from './under-pick';
 
 export function SelectBarV2({ store, selected, setSelected, order, cancel, moveDate }: {
   store: TuStore; selected: ReadonlySet<string>; setSelected: (next: Set<string>) => void; order: () => string[];
@@ -25,6 +28,7 @@ export function SelectBarV2({ store, selected, setSelected, order, cancel, moveD
 }) {
   const [step, setStep] = useState<'bar' | 'folder' | 'sub'>('bar');
   const [error, setError] = useState('');
+  const [confirm, setConfirm] = useState<{ preview: UnderPreview; go: () => Promise<void> } | null>(null);
   const allFolders = useSyncExternalStore(store.subscribe, store.getFolders, store.getFolders);
   const tasks = useSyncExternalStore(store.subscribe, store.getTasks, store.getTasks);
   const busy = useRef(false);
@@ -71,13 +75,19 @@ export function SelectBarV2({ store, selected, setSelected, order, cancel, moveD
     </div>
     {error && <p role="alert" className={s.error}>{error}</p>}
     {step === 'sub' && <UnderSheet store={store} ids={ids} close={() => setStep('bar')} done={cancel} />}
+    {confirm && <MoveConfirmSheet title={n + '개를 폴더로 옮기기'} preview={confirm.preview} go={confirm.go} close={() => setConfirm(null)} />}
     {step === 'folder' && <FolderFind folders={allFolders} tasks={tasks} title={n + '개를 폴더로 옮기기'} sub="날짜는 그대로예요." noSource allowNone={allTop}
       store={store} anchor={typeof document === 'undefined' ? null : document.querySelector<HTMLElement>('[data-v2-act="folder"]')}
       close={() => setStep('bar')}
       pick={(folderId, made) => {
-        if (folderId === null) void commit(() => transferTasks(store, ids, { folderId: null }, 'move'), selectSnackText('folder', titles(ids), '폴더 없음'));
-        else void commit(() => folderChosenOps(store, ids, folderId, localToday()),
-          selectSnackText('folder', titles(ids), made?.title ?? store.getFolders().find(f => f.id === folderId)?.title ?? ''));
+        setStep('bar');
+        const go = folderId === null
+          ? () => commit(() => transferTasks(store, ids, { folderId: null }, 'move'), selectSnackText('folder', titles(ids), '폴더 없음'))
+          : () => commit(() => folderChosenOps(store, ids, folderId, localToday()),
+            selectSnackText('folder', titles(ids), made?.title ?? store.getFolders().find(f => f.id === folderId)?.title ?? ''));
+        let preview: UnderPreview;
+        try { preview = chosenFolderPreview(store, ids, folderId, made?.title); } catch { void go(); return; }
+        setConfirm({ preview, go: async () => { setConfirm(null); await go(); } });
       }} />}
   </div>;
 }

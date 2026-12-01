@@ -138,3 +138,53 @@ export function underQuestion(data: OrganizeData, ids: readonly string[]): strin
   if (rows.length === 1) { const t = name(rows[0].title); return '‘' + t + '’' + eulReul(t) + ' 어느 할 일 아래에 둘까요?'; }
   return '고른 ' + rows.length + '개를 어느 할 일 아래에 둘까요?';
 }
+
+// --- 묶음 3 Codex r1 FIX 3 (12/2): the [고르기] bar's 날짜 and 폴더 show what changes first, like 하위로 (mockup ⑥) ---
+/** 폴더: the chosen tasks go into `folderId` (null = 폴더 없음); their dates and times stay. */
+export function chosenFolderPreview(data: OrganizeData, ids: readonly string[], folderId: string | null, toTitle?: string): UnderPreview {
+  const rows = ids.map(id => live(data, id)).filter((r): r is TuTask => !!r);
+  const one = rows.length === 1 ? rows[0] : null;
+  const to = toTitle || folderTitle(data, folderId) || '폴더 없음';
+  const from = new Set(rows.map(r => effective(data, r).folder_id));
+  const folder = from.size === 1 && from.has(folderId) ? to + ' 그대로'
+    : from.size === 1 ? (folderTitle(data, [...from][0]) || '폴더 없음') + ' → ' + to
+      : (one ? '' : rows.length + '개 모두 ') + to;
+  const timed = rows.filter(r => !r.parent_id && r.do_time).length;
+  return {
+    rows: [
+      { key: 'when', label: '날짜·시간', value: '그대로예요' },
+      { key: 'folder', label: '폴더', value: folder },
+      { key: 'timetable', label: '시간표', value: timed ? '시간이 있는 ' + timed + '개도 그 시간 그대로예요' : '바뀌는 것 없어요' },
+    ],
+    button: (one ? '' : rows.length + '개를 ') + to + '로 옮기기',
+    done: to + '로 옮겼어요',
+    sub: one ? '“' + name(one.title) + '”' : rows.length + '개',
+  };
+}
+
+/**
+ * 날짜: the chosen tasks move to `when` (MoveSheet's pick: a time is kept unless one was picked; a week or month has none).
+ * Folders stay.
+ */
+export function chosenDatePreview(data: OrganizeData, ids: readonly string[], when: { do_unit: TuUnit; do_date: string | null; do_time?: string | null }): UnderPreview {
+  const rows = ids.map(id => live(data, id)).filter((r): r is TuTask => !!r);
+  const one = rows.length === 1 ? rows[0] : null;
+  const timeOf = (r: TuTask) => when.do_unit !== 'day' ? null : when.do_time === undefined ? r.do_time : when.do_time;
+  const to = one ? shortWhen(when.do_unit, when.do_date, timeOf(one)) : shortWhen(when.do_unit, when.do_date, when.do_time ?? null);
+  const whenText = one ? shortWhen(one.do_unit, one.do_date, one.do_time) + ' → ' + to : rows.length + '개 모두 ' + to;
+  const lost = rows.filter(r => r.do_time && !timeOf(r)).length;
+  const kept = rows.filter(r => r.do_time && timeOf(r)).length;
+  const folders = new Set(rows.map(r => effective(data, r).folder_id));
+  return {
+    rows: [
+      { key: 'when', label: '날짜·시간', value: whenText },
+      { key: 'folder', label: '폴더', value: folders.size === 1 ? (folderTitle(data, [...folders][0]) || '폴더 없음') + ' 그대로' : '그대로예요' },
+      { key: 'timetable', label: '시간표', value: lost ? (one ? '시간 칸에서 빠져요' : '시간이 있던 ' + lost + '개가 빠져요')
+        : kept ? (one ? '같은 시간 칸으로 옮겨요' : '시간이 있는 ' + kept + '개는 같은 시간 칸으로 옮겨요') : '바뀌는 것 없어요' },
+    ],
+    button: (one ? '' : rows.length + '개를 ') + (when.do_unit === 'day' && when.do_date ? monthDay(when.do_date) : shortWhen(when.do_unit, when.do_date))
+      + (when.do_unit === 'none' ? '으로' : '로') + ' 옮기기',
+    done: '옮겼어요',
+    sub: one ? '“' + name(one.title) + '”' : rows.length + '개',
+  };
+}

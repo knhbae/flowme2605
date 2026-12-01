@@ -43,7 +43,9 @@ const SelectBarV2 = v4Part('SelectBarV2');
 
 type Transfer={ids:readonly string[];mode:TransferMode;direct:boolean;
   /** today-v4 D: opened from the menu's 날짜 고르기, so the month is shown at once. */
-  calendar?:boolean};
+  calendar?:boolean;
+  /** 묶음 3 Codex r1 FIX 3: from the [고르기] bar, so a picked day or folder first shows what changes. */
+  confirm?:boolean};
 /** watch (저장 믿음 12/1, Codex FIX): the change on its way to the server; the toast says 보내는 중 until it has an answer. */
 type Notice={text:string;folderDelete?:TuFolderUndoTarget;watch?:SendWatch|null};
 type Controls={openMenu:(id:string)=>void;childOf:string|null;memoId:string|null;closeMemo:(id:string)=>void;
@@ -92,6 +94,7 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
   const tasks=useSyncExternalStore(store.subscribe,store.getTasks,store.getTasks);
   const folders=useSyncExternalStore(store.subscribe,store.getFolders,store.getFolders);
   const [menu,setMenu]=useState<string|null>(null),[childOf,setChild]=useState<string|null>(null),[memoId,setMemo]=useState<string|null>(null);
+  const [confirmMove,setConfirmMove]=useState<{t:Transfer;d:Destination}|null>(null);
   const [transfer,setTransfer]=useState<Transfer|null>(null),[selecting,setSelecting]=useState(false),[selected,setSelected]=useState<ReadonlySet<string>>(new Set());
   const [progress,setProgress]=useState<string|null>(null),[amount,setAmount]=useState(0),[record,setRecord]=useState<string|null>(null);
   const [lifted,setLifted]=useState<string|null>(null),[message,setMessage]=useState<Notice|null>(null),[error,setError]=useState('');
@@ -120,7 +123,7 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     update();const el=scope.current;if(!el)return;
     const observer=new MutationObserver(update);observer.observe(el,{childList:true,subtree:true});return ()=>observer.disconnect();
   },[selecting,selected]);
-  function cancel(){setMenu(null);setTransfer(null);setProgress(null);setRecord(null);setSelecting(false);setSelected(new Set());setLifted(null);setError('');setUnder(null);setFolderPick(null);anchor.current=null;}
+  function cancel(){setConfirmMove(null);setMenu(null);setTransfer(null);setProgress(null);setRecord(null);setSelecting(false);setSelected(new Set());setLifted(null);setError('');setUnder(null);setFolderPick(null);anchor.current=null;}
   async function run(make:()=>TuOp[],success:string,d4?:(target:{firstOpId:string})=>Snack){
     if(busy.current || store.readOnly)return;
     setError('');busy.current=true;
@@ -162,8 +165,8 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     void run(()=>transferTasks(store,t.ids,d,t.mode),prefix+action,
       target=>day?{text:movedText(day,t.ids.length),pending:movingText(day,t.ids.length),sub,view:day,undo:target}:{text:(prefix+action).replace('옮겼습니다.','옮겼어요').replace('복사했습니다.','복사했어요'),sub,undo:target});
   }
-  function start(ids:readonly string[],mode:TransferMode='move'){
-    if(!ids.length || store.readOnly)return;setMenu(null);setTransfer({ids:[...ids],mode,direct:false});dismiss();setError('');
+  function start(ids:readonly string[],mode:TransferMode='move',confirm=false){
+    if(!ids.length || store.readOnly)return;setMenu(null);setTransfer({ids:[...ids],mode,direct:false,...(confirm?{confirm:true}:{})});dismiss();setError('');
   }
   function openMenu(id:string){if(store.readOnly)return;fromEditing.current=lastEditEnd.id===id && Date.now()-lastEditEnd.at<1500;
     const from=[lastPress.current,document.activeElement].map(el=>el instanceof Element?el.closest<HTMLElement>('[data-tu-line]'):null)
@@ -367,7 +370,7 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
       onPointerDownCapture={e=>{if((selecting || transfer?.direct || e.pointerType==='mouse' && modifierPick(e)) && e.target instanceof Element && e.target.closest('[data-tu-line]'))e.preventDefault();}}>
       {children}
       {preview && selecting && !transfer && <SelectBarV2 store={store} selected={selected} setSelected={setSelected} order={lineOrder}
-        cancel={cancel} moveDate={ids=>start(ids,'move')}/>}
+        cancel={cancel} moveDate={ids=>start(ids,'move',true)}/>}
       {(transfer?.direct || !preview && (selecting || lifted)) && <div className={styles.tools} data-tu-action-bar="" role="region" aria-label="줄 조작">
         {transfer?.direct?<span>놓을 자리를 눌러 주세요.</span>:lifted?<span>놓을 자리에서 손을 떼세요.</span>:<>
           <span aria-live="polite">{selected.size}개 선택</span>
@@ -386,7 +389,16 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
           <LineMenu task={task} imported={!!folders.find(f=>f.id===task.folder_id)?.source} choose={choose} close={cancel}/>)}
         {current && transfer && !transfer.direct && <MoveSheet calendar={transfer.calendar} title={transfer.ids.length===1?current.title:'고른 할 일 '+transfer.ids.length+'개'}
           maxDay={transfer.mode==='move'&&flows?flows.limit(current):null} onAnchor={current.folder_id&&flows?()=>{cancel();flows.openRun(current.folder_id!,'anchor');}:undefined} mode={transfer.mode} when={current} folders={folders} close={cancel} store={store} current={current.folder_id} preview={preview}
-          direct={()=>setTransfer({...transfer,direct:true})} choose={when=>deliver(transfer,{when})} chooseFolder={folderId=>deliver(transfer,{folderId})}/>}
+          direct={()=>setTransfer({...transfer,direct:true})}
+          choose={when=>transfer.confirm && kit?setConfirmMove({t:transfer,d:{when}}):deliver(transfer,{when})}
+          chooseFolder={folderId=>transfer.confirm && kit?setConfirmMove({t:transfer,d:{folderId}}):deliver(transfer,{folderId})}/>}
+        {preview && kit && confirmMove && (()=>{
+          const {t,d}=confirmMove;
+          let shown;
+          try{shown=d.when?kit.chosenDatePreview(store,t.ids,d.when):kit.chosenFolderPreview(store,t.ids,d.folderId??null);}catch{return null;}
+          return <kit.MoveConfirmSheet title={(t.ids.length===1?'':'고른 '+t.ids.length+'개 ')+(d.when?'날짜 옮기기':'폴더 옮기기')} preview={shown}
+            close={()=>setConfirmMove(null)} go={()=>{setConfirmMove(null);deliver(t,d);}}/>;
+        })()}
         {preview && under && <Suspense fallback={null}><UnderSheet store={store} ids={under} close={()=>setUnder(null)}/></Suspense>}
         {folderPick && <Suspense fallback={null}><FolderFind folders={folders} tasks={tasks} value={store.getTask(folderPick)?.folder_id??null} title="폴더 바꾸기" sub="날짜는 그대로예요."
           store={store} anchor={wide && menuAnchor instanceof HTMLElement?menuAnchor:null} close={()=>setFolderPick(null)}
