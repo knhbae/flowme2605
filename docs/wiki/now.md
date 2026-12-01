@@ -1,6 +1,14 @@
 ﻿# 지금 FlowMe
 
-## 지금 운영 (맨 위 한 단락만 최신, 12/2 새벽 링크·시간 조각 읽기 앱 F0)
+## 지금 운영 (맨 위 한 단락만 최신, 12/2 새벽 F1 읽기 하한 + DB 새 칸·시간 조각)
+
+- 운영 앱: **`7c4a9edd` / `w-6-baKRp7FwntRmTHYI1`**, F1 release `C:/Users/Public/Documents/ESTsoft/CreatorTemp/flowme-f1-min-read-7c4a9edd/release`(런처가 Next에 `FLOWME_TU_MIN_READ=2`). 헤더 없는 요청 503 `read-level`, 수준 2는 401(가짜 토큰). 사용자는 기기 새로고침을 하지 않기로 함(옛 탭은 '연결 안 됨' 뒤 새로고침하면 보냄). **이후 새 패키지도 런처의 MIN_READ=2 줄을 유지해야 한다.**
+  - Inspect 785초, 배포 802초 DEPLOYED. 복귀: link-read release(7c4a9edd, MIN_READ 없음) → 86990f2b.
+- 운영 DB(사용자 승인 12/1·밤사이 위임, 백업 `flowme_backup_20261202.fn_defs`): **20261202100000** 링크·이어진 일·하위 항목 메모(tu_own_values_valid_v1 2848a3bc…, tu_repeat_valid_stage3 33a75967…, 새 칸 행 0|0|0) → **20261202110000** 시간 조각(표 RLS·권한 없음·0행, tu_operation_internal_v1 df04b02c…, tu_time_block_op_v1 187d1769…). 붙여넣기 FNV·길이 대조 뒤 실행, md5 확인. 기록은 저장소 밖 db-backups/20261202-links·20261202-time-blocks.
+  - 쓰기 스위치(서버 FIELDS_WRITE·TIME_BLOCKS_WRITE, 앱 상수)는 모두 꺼짐. F3·T2와 화면은 묶음 5 2단계 뒤.
+  - 다음: 묶음 3 Flow·폴더(76a73384) Codex 확인 중, 묶음 5 자세히·옮기기 개발 중.
+
+## 12/2 새벽 링크·시간 조각 읽기 앱 F0 기록
 
 - 운영: **`7c4a9edd` / `w-6-baKRp7FwntRmTHYI1`** (86990f2b 위에 `claude/link-blocks-data-20261201` r5 25ef361f merge). DB 변경 없음, 화면 변화 없음.
   - ROLLOUT(`docs/specs/2026-12-01-links-time-blocks/ROLLOUT.md`) F0: 모든 TU 요청에 `X-FlowMe-TU-Read: 2`. 서버 env `FLOWME_TU_MIN_READ`·`FLOWME_TU_FIELDS_WRITE`·`FLOWME_TU_TIME_BLOCKS_WRITE` 미설정, 앱 쓰기 스위치 모두 false. 가짜 토큰 헤더 확인 401(게이트 통과).
