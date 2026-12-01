@@ -3,9 +3,12 @@
 .nav { display: flex; align-items: center; gap: 2px; min-width: 0; }
 .nav > button { flex: none; width: 36px; min-height: 44px; padding: 0; border: 0; background: none; font-size: 18px; color: var(--v4-ink2); }
 .nav > b { font-size: 16px; font-weight: 700; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.strip { flex: none; width: 100%; height: 44px; display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 0 14px;
-  border: 0; border-block: 1px solid var(--v4-line); background: var(--v4-pill); font: inherit; font-size: 13px; color: var(--v4-ink2); text-align: left; }
-.strip b { color: var(--v4-ink); }
+/* v5 (mockup .adr): '시간 없음 N · 이번 주 안에 N ›' under the date head, the first titles in grey. */
+.adr { flex: none; display: flex; align-items: center; gap: 8px; margin: 0 16px 8px; padding: 0 12px; min-height: 44px; border: 0; border-radius: 12px;
+  background: var(--v4-pill); font: inherit; font-size: 15px; color: var(--v4-ink); text-align: left; }
+.adr b { flex: none; font-weight: 600; white-space: nowrap; }
+.adrT { flex: 1; min-width: 0; font-size: 13px; color: var(--v4-ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.adrGo { flex: none; font-size: 18px; color: var(--v4-ink3); }
 .body { flex: 1; min-height: 0; overflow-y: auto; position: relative; overscroll-behavior: contain; padding: 10px 0 80px; }
 .grid { position: relative; margin: 0 4px 0 44px; }
 .hour { position: absolute; left: -44px; width: 38px; text-align: right; font-size: 12px; color: var(--v4-ink3); transform: translateY(-7px);
@@ -14,26 +17,27 @@
 .half { border-top-style: dashed; }
 .slot:active { background: var(--v4-tint); }
 .target { background: var(--v4-accbg); outline: 2px dashed var(--v4-acc); outline-offset: -2px; z-index: 1; }
-.now { position: absolute; left: -6px; right: 0; height: 0; border-top: 2px solid var(--v4-red); z-index: 3; pointer-events: none; }
+/* v5: the now line sits behind the blocks. */
+.now { position: absolute; left: -6px; right: 0; height: 0; border-top: 2px solid var(--v4-red); z-index: 1; pointer-events: none; }
 .now::before { content: ""; position: absolute; left: 0; top: -5px; width: 8px; height: 8px; border-radius: 50%; background: var(--v4-red); }
 
-.block { position: absolute; z-index: 2; display: flex; align-items: flex-start; gap: 4px; padding: 0 0 0 8px; overflow: hidden; cursor: pointer;
-  border-radius: 8px; background: var(--v4-pill); border: 1px solid var(--v4-line); border-left: 3px solid var(--fc);
+/* v5 r2 (mockup .tb): folder colour bar · title · time, 10px in from the left, no circle. */
+.block { position: absolute; z-index: 2; display: block; padding: 4px 8px 4px 10px; overflow: hidden; cursor: pointer;
+  border-radius: 8px; background: var(--v4-pill); box-shadow: inset 3px 0 0 var(--fc);
   user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
-.tx { flex: 1; min-width: 0; }
-.t { padding-top: 8px; font-size: 13px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.fn { font-weight: 600; color: var(--v4-ink3); }
-.fn::after { content: ' · '; }
-.t2 { margin-top: 1px; font-size: 12px; color: var(--v4-ink3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-/* The check: a small faint circle at the right end; the hit area stays 40×34 (one tap = 완료). */
-.ck { flex: none; width: 40px; height: 34px; display: grid; place-items: center; padding: 0; border: 0; background: none; }
-.ck i { width: 14px; height: 14px; display: grid; place-items: center; border: 1.5px solid var(--v4-cbb); border-radius: 50%; opacity: .8; }
-.done .ck i { background: var(--v4-flow); border-color: var(--v4-flow); opacity: 1; }
-.done .ck i::after { content: ""; width: 6px; height: 3px; border-left: 1.5px solid var(--v4-onacc); border-bottom: 1.5px solid var(--v4-onacc); transform: translateY(-1px) rotate(-45deg); }
-.done .t { text-decoration: line-through; color: var(--v4-ink3); }
+.t { display: block; font-size: 14px; line-height: 20px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tm { display: block; font-size: 12px; line-height: 16px; color: var(--v4-ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  font-variant-numeric: tabular-nums; }
+/* Under an hour (36px): title and time share one line. */
+.short { display: flex; align-items: center; gap: 6px; padding-block: 0; }
+.short .t { flex: 0 1 auto; min-width: 0; }
+.short .tm { flex: none; }
+.done { opacity: .6; padding-right: 22px; }
+.done .t { text-decoration: line-through; text-decoration-color: var(--v4-ink3); color: var(--v4-ink3); }
+.dck { position: absolute; right: 6px; top: 4px; font-size: 12px; line-height: 14px; font-weight: 700; color: var(--v4-flow); }
 .pressing { transform: scale(.98); transition: transform .4s ease; }
 .lifted { z-index: 6; background: var(--v4-bg); box-shadow: 0 10px 24px rgb(0 0 0 / 28%); transform: scale(1.03); transition: transform .12s ease, box-shadow .12s ease; }
-.lifted::after { content: attr(data-time); position: absolute; right: 42px; top: 7px; padding: 1px 6px; border-radius: 8px; background: var(--v4-acc);
+.lifted::after { content: attr(data-time); position: absolute; right: 8px; top: 7px; padding: 1px 6px; border-radius: 8px; background: var(--v4-acc);
   color: var(--v4-onacc); font-size: 12px; font-weight: 700; font-variant-numeric: tabular-nums; }
 
 .scrim { position: fixed; inset: 0; z-index: 30; background: var(--v4-scrim); }
@@ -68,6 +72,21 @@
 .act { min-height: 48px; padding: 12px 2px; border: 0; border-top: 1px solid var(--v4-line); background: none; font: inherit; color: var(--v4-ink); text-align: left; }
 .act:disabled { opacity: .45; }
 .act small { margin-left: 6px; color: var(--v4-ink3); }
+/* v5 r2: the block sheet's first row (끝내기 / 기록하기 / 끝냄 취소). */
+.actFirst { border-top: 0; font-weight: 700; }
+.gl { margin: 12px 0 0; padding: 0 2px 4px; font-size: 12px; font-weight: 600; color: var(--v4-ink3); }
+/* decision #5: the 할 일 메뉴's first row '오늘 빈 시간에 놓기: 15:00 · 16:00 · 고르기'. */
+.placeRow { margin: 4px 0 8px; }
+.placeLine { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.placeLabel { font-size: 13px; font-weight: 600; color: var(--v4-ink2); }
+.placeNone { font-size: 13px; color: var(--v4-ink3); }
+.placeChip { min-height: 36px; padding: 0 14px; border: 1px solid var(--v4-line); border-radius: 999px; background: var(--v4-field); font: inherit;
+  font-size: 15px; color: var(--v4-ink); font-variant-numeric: tabular-nums; }
+.placeChip[aria-expanded="true"] { border-color: var(--v4-sel-line); background: var(--v4-accbg); font-weight: 600; }
+.placeChip:disabled { opacity: .45; }
+.placeMore { display: flex; gap: 8px; margin-top: 8px; overflow-x: auto; scrollbar-width: none; padding-bottom: 2px; }
+.placeMore::-webkit-scrollbar { display: none; }
+.placeMore .placeChip { flex: none; }
 .wrow { display: flex; align-items: center; gap: 8px; margin: 4px 0 10px; padding-left: 10px; border-left: 3px solid var(--fc); }
 /* 16px keeps iOS from zooming in on focus. */
 .win { flex: 1; min-width: 0; padding: 8px 0; border: 0; border-bottom: 2px solid var(--v4-acc); border-radius: 0; background: none; outline: none;

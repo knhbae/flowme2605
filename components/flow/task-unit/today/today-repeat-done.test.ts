@@ -725,8 +725,9 @@ test('7. PC 시간표 끝낸 블록: 자리에 흐리게(✓) 유지, 종일 띠
   assert.ok(gridHtml.includes('data-v4-done-block="true"'));
   assert.ok(gridHtml.includes('data-v4-done-part="true"'));
   assert.ok(gridHtml.includes('여기까지'));
-  // 시간표 블록 정리 (11/30): in the 일 view the done mark is the filled check circle at the block's right end (it unchecks).
-  assert.match(gridHtml, /data-v4-block-check="t-done" aria-pressed="true"/);
+  // today v5 r2: a done block shows a small ✓ at its top right (no circle); 끝냄 취소 is in its menu.
+  assert.match(gridHtml, /data-v4-time-block="t-done"[^>]*><span data-v4-block-done="" aria-hidden="true">✓<\/span>/);
+  assert.ok(!gridHtml.includes('data-v4-block-check="t-done"'));
 
   // All-day strip shows open chip and hides done chip
   assert.ok(gridHtml.includes('data-v4-allday-chip="t-allday-open"'));

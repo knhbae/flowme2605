@@ -64,34 +64,41 @@ const sampleTasks = () => [
   mkTask('t4', '세탁기 돌리기', { folder_id: 'f-fit' }),
 ];
 
-test('grid: day nav, strip numbers, folder name before short titles and under long ones, 폴더 없음 never written, faint check', () => {
+test('grid (v5 r2): day nav, the 시간 없음 row, blocks = folder bar · title · time with no circle, a done block dimmed with ✓', () => {
   const html = render(sampleTasks(), [mkRepeat('r1', '영양제 먹기', null)]).replace(/<!-- -->/g, '');
   assert.ok(html.includes('aria-label="이전 날"') && html.includes('11.30 (월)') && html.includes('aria-label="다음 날"'));
-  assert.ok(html.includes('배치 <b>3개</b> · 2.5시간') && html.includes('미배치 <b>2개</b> ▾'));
-  assert.ok(html.includes('<span class="fn">벤처 투자</span>추가 작업 확인하기'), '30-minute block: folder · title on one line');
-  assert.ok(/투자 검토 메모 정리<\/div><div class="t2">벤처 투자<\/div>/.test(html), '1h30 block: folder on a second line');
-  assert.ok(/<div class="t">점심 산책<\/div>/.test(html), 'no folder: title only');
-  assert.ok(!html.includes('폴더 없음'));
-  assert.ok(tag(html, 'data-v4-tt-check="t2"').includes('aria-label="추가 작업 확인하기 14:00–14:30 완료"'));
-  assert.ok(tag(html, 'data-v4-tt-check="t1"').includes('완료 취소'));
-  assert.ok(tag(html, 'data-v4-tt-block="t1"').includes('block done'));
+  assert.ok(!html.includes('data-v4-tt-strip') && !html.includes('미배치'), 'the old strip is gone');
+  assert.ok(html.includes('<b>시간 없음 2 · 이번 주 안에 0</b><span class="adrT">세탁기 돌리기 · 영양제 먹기</span>'));
+  // Blocks: bar colour, title, time range; no circle and no folder name.
+  assert.ok(html.includes('<b class="t">추가 작업 확인하기</b><small class="tm">14:00–14:30</small>'));
+  assert.ok(tag(html, 'data-v4-tt-block="t2"').includes('block short'), 'under an hour: title and time on one line');
+  assert.ok(tag(html, 'data-v4-tt-block="t2"').includes('--fc:#') || tag(html, 'data-v4-tt-block="t2"').includes('--fc:var(--fc-indigo'), 'folder colour bar');
+  assert.ok(tag(html, 'data-v4-tt-block="t3"').includes('--fc:var(--fc-slate, #5f6470)'), 'no folder: the grey bar');
+  assert.ok(html.includes('<b class="t">투자 검토 메모 정리</b><small class="tm">09:00–10:30</small>'));
+  assert.ok(!html.includes('data-v4-tt-check') && !html.includes('벤처 투자') && !html.includes('폴더 없음'));
+  assert.ok(tag(html, 'data-v4-tt-block="t1"').includes('class="block done"'));
+  assert.ok(tag(html, 'data-v4-tt-block="t1"').includes('aria-label="투자 검토 메모 정리 09:00–10:30 끝냄"'));
+  assert.ok(/data-v4-tt-block="t1"[^>]*><span class="dck" data-v4-tt-done="" aria-hidden="true">✓<\/span><b class="t">투자 검토 메모 정리/.test(html), 'a small ✓ first, at the top right');
+  assert.ok(!html.includes('data-v4-tt-done="" aria-hidden="true">✓</span><b class="t">추가'), 'an open block has no ✓');
   assert.ok(html.includes('data-v4-tt-slot="06:00"') && html.includes('data-v4-tt-slot="23:30"') && !html.includes('data-v4-tt-slot="05:30"'));
   assert.ok(html.includes('aria-label="14:00 빈칸"'));
   assert.ok(html.includes('data-v4-tt-now=""'), 'now line on today');
-  assert.ok(!/\d\d:\d\d–\d\d:\d\d<\/div>/.test(html), 'no time line inside blocks (v5)');
+  const css = fs.readFileSync(path.join(__dirname, 'MobileTimetable.module.css'), 'utf8');
+  assert.ok(css.includes('.now { position: absolute; left: -6px; right: 0; height: 0; border-top: 2px solid var(--v4-red); z-index: 1;'), 'the now line is behind the blocks (z-index 2)');
+  assert.ok(css.includes('padding: 4px 8px 4px 10px') && css.includes('box-shadow: inset 3px 0 0 var(--fc)'), '10px in from the left, the folder bar');
   assert.ok(!render(sampleTasks(), [], { day: NEXT }).includes('data-v4-tt-now'), 'no now line on another day');
 });
 
 test('empty-slot sheet: + 새 할 일 쓰기 · time first, then waiting tasks and today’s repeats (↻ 반복 · 이번만), slot dashed', () => {
   const html = render(sampleTasks(), [mkRepeat('r1', '영양제 먹기', null)], { initialSheet: { kind: 'pick', at: 16 * 60 } });
   assert.ok(html.includes('<h3>16:00에 놓을 할 일</h3>') && html.includes('고르면 30분으로 들어갑니다'));
-  const write = html.indexOf('+ 새 할 일 쓰기 · 16:00'), first = html.indexOf('세탁기 돌리기');
+  const write = html.indexOf('+ 새 할 일 쓰기 · 16:00'), first = html.indexOf('세탁기 돌리기', write);
   assert.ok(write > 0 && first > write, 'the write row comes first');
   assert.ok(/영양제 먹기 ↻<\/span><span class="f">반복 · 이번만<\/span>/.test(html));
   assert.ok(/세탁기 돌리기<\/span><span class="f">운동<\/span>/.test(html));
   assert.ok(tag(html, 'data-v4-tt-slot="16:00"').includes('target'), 'the slot is marked while the sheet is open');
   const strip = render([mkTask('a', '다 놓인 일', { do_time: '10:00' })], [], { initialSheet: { kind: 'pick', at: null } });
-  assert.ok(strip.includes('<h3>아직 시간이 없는 할 일</h3>') && strip.includes('고르면 지금 다음 빈칸에 30분으로 들어갑니다'));
+  assert.ok(strip.includes('<h3>시간 없는 할 일</h3>') && strip.includes('고르면 할 일 메뉴에서 빈 시간에 놓을 수 있어요'));
   assert.ok(strip.includes('>+ 새 할 일 쓰기</button>') && strip.includes('오늘 할 일이 모두 시간표에 있습니다.'));
 });
 
@@ -112,15 +119,22 @@ test('write sheet: ‹ back, time range, input + [넣기], the shared 칩 줄 �
   assert.ok(tag(html, 'data-v4-tt-wrow').includes('--fc:var(--fc-slate, #5f6470)'), 'the input bar shows the chosen folder’s colour');
 });
 
-test('block sheet: time and folder, ±30 chips, 완료 · 시간 해제 · 목록에서 보기 (no 내일로); a future repeat offers 반복 자세히', () => {
+test('block sheet: 끝내기 first, then ±30 chips, 시간 해제 · 목록에서 보기 (no 내일로); 하는 중 → 기록하기; a future repeat offers 반복 자세히', () => {
   const html = render(sampleTasks(), [], { initialSheet: { kind: 'block', key: 't2' } });
   assert.ok(html.includes('<h3>추가 작업 확인하기</h3>') && html.includes('14:00–14:30 · 벤처 투자'));
-  for (const label of ['시작 −30분', '시작 +30분', '길이 +30분', '완료', '목록에서 보기', '기록·진행률·폴더는 여기서', '오늘 목록에는 남아요'])
+  for (const label of ['시작 −30분', '시작 +30분', '길이 +30분', '목록에서 보기', '기록·진행률·폴더는 여기서', '오늘 목록에는 남아요'])
     assert.ok(html.includes(label), label);
+  const acts = [...html.matchAll(/data-v4-tt-act="([^"]+)"[^>]*>([^<]+)</g)].map(m => [m[1], m[2]]);
+  assert.deepEqual(acts[0], ['done', '끝내기'], 'the first row finishes');
+  assert.ok(html.indexOf('data-v4-tt-act="done"') < html.indexOf('data-v4-tt-adjust'), '끝내기 comes before the time chips');
   assert.ok(tag(html, 'data-v4-tt-adj="len:-30"').includes('disabled'), 'a 30-minute block cannot be shorter');
   assert.ok(!html.includes('내일로'));
   const done = render(sampleTasks(), [], { initialSheet: { kind: 'block', key: 't1' } });
-  assert.ok(done.includes('>완료 취소<') && !done.includes('시작 −30분') && !done.includes('시간 해제'), 'a done block only reopens');
+  assert.ok(done.includes('>끝냄 취소<') && !done.includes('시작 −30분') && !done.includes('시간 해제'), 'a done block only reopens');
+  const ongoing = render([mkTask('o1', '책 읽기', { do_time: '20:00', ext: { ongoing: { mode: 'active', started_on: '2026-11-20', active_since: '2026-11-20' } } } as Partial<TuTask>)], [],
+    { initialSheet: { kind: 'block', key: 'o1' } });
+  assert.ok(/data-v4-tt-act="record"[^>]*>기록하기<small>/.test(ongoing) && !ongoing.includes('data-v4-tt-act="done"'), '하는 중: 기록하기, it does not end');
+  assert.ok(ongoing.includes('20:00–20:30 · 하는 중'), 'the block says 하는 중');
   const future = render([], [mkRepeat('r2', '스트레칭', '07:00')], { day: NEXT, initialSheet: { kind: 'block', key: 'rep|r2|' + NEXT } });
   assert.ok(future.includes('스트레칭 ↻') && future.includes('>반복 자세히</button>') && !future.includes('목록에서 보기'));
   assert.ok(future.includes('그날 목록에는 남아요'));
@@ -226,7 +240,8 @@ test('write, place, drag, ±30, 시간 해제 and 완료 on a real store: the mo
   // 완료 then 완료 취소.
   await apply(s, actions.ttSetTime(s, { kind: 'task', task: s.getTask(tid)! }, DAY, 9 * 60, DAY, 'place'));
   const done = await apply(s, actions.ttFinish(s, { kind: 'task', task: s.getTask(tid)! }, DAY));
-  assert.equal(done.text, '완료했어요');
+  assert.equal(done.text, '끝냈어요');
+  assert.deepEqual(done.finish, { taskId: tid, day: DAY }, 'the block’s 끝내기 may bring the 끝낸 일 바');
   assert.equal(s.getTask(tid)!.status, 'done');
   assert.equal(actions.ttSetTime(s, { kind: 'task', task: s.getTask(tid)! }, DAY, 11 * 60, DAY, 'move').ok, false, 'a done block does not move');
   const reopened = await apply(s, actions.ttUncheck(s, { kind: 'task', task: s.getTask(tid)! }, DAY, DAY));
@@ -344,7 +359,7 @@ test('Codex fix 2: 목록에서 보기 on a done block opens today’s 끝낸 �
   assert.ok(src.includes('if (item.done) revealDoneRow(item.key, day === today);'));
 });
 
-test('Codex fix 3: Enter / Space on the check circle is the circle’s (완료), not the block sheet’s', () => {
+test('Codex fix 3 (v5 r2: no circle): Enter / Space on the block opens its sheet, whose first row is 끝내기', () => {
   const block = {}, circle = {};
   assert.equal(blockKeyOpens({ key: 'Enter', target: block, currentTarget: block }), true);
   assert.equal(blockKeyOpens({ key: ' ', target: block, currentTarget: block }), true);
@@ -352,7 +367,7 @@ test('Codex fix 3: Enter / Space on the check circle is the circle’s (완료),
   assert.equal(blockKeyOpens({ key: 'Enter', target: block, currentTarget: block, isComposing: true }), false);
   assert.equal(blockKeyOpens({ key: 'a', target: block, currentTarget: block }), false);
   const src = fs.readFileSync(path.join(__dirname, 'MobileTimetable.tsx'), 'utf8');
-  assert.ok(src.includes("onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') e.stopPropagation(); }}"), 'the circle keeps its keys');
+  assert.ok(!src.includes('data-v4-tt-check'), 'no circle on the block');
   assert.ok(src.includes('if (!blockKeyOpens({ key: e.key, target: e.target, currentTarget: e.currentTarget'));
 });
 
@@ -375,4 +390,162 @@ test('Codex fix 4: a written line undone within a minute gives its text back to 
   } finally { s.close(); }
   const src = fs.readFileSync(path.join(__dirname, 'MobileTimetable.tsx'), 'utf8');
   assert.ok(src.includes('wm.written = res.id ? { id: res.id, text: text.trim(), at: Date.now() } : null;'));
+});
+
+// ---- 시간표 v5 (today-v5 item 5, 12/1) ----
+const v5 = req('./timetable-v5') as typeof import('./timetable-v5');
+const { LineMenuV4, setMenuTop } = req('./LineMenu') as typeof import('./LineMenu');
+const { placeMenuTop, TimetablePlaceRow } = req('./TimetablePlaceRow') as typeof import('./TimetablePlaceRow');
+const ONGOING = (started = '2026-11-20', mode: 'active' | 'paused' = 'active') => ({ ongoing: { mode, started_on: started, active_since: started } });
+/** Renders a function component once with a minimal hook stub and returns its element tree. */
+function callOnce<P>(fn: (p: P) => React.ReactNode, props: P): React.ReactNode {
+  const internals = (React as unknown as { __CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE?: { H?: unknown } }).__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE!;
+  const prev = internals.H;
+  internals.H = { useState: (init: unknown) => [typeof init === 'function' ? (init as () => unknown)() : init, () => {}] };
+  try { return fn(props); } finally { internals.H = prev; }
+}
+function findAll(node: React.ReactNode, pred: (el: React.ReactElement<Record<string, unknown>>) => boolean, out: React.ReactElement<Record<string, unknown>>[] = []) {
+  if (!node || typeof node !== 'object') return out;
+  if (Array.isArray(node)) { for (const c of node) findAll(c, pred, out); return out; }
+  const el = node as React.ReactElement<Record<string, unknown>>;
+  if (pred(el)) out.push(el);
+  if (el.props && 'children' in el.props) findAll(el.props.children as React.ReactNode, pred, out);
+  return out;
+}
+
+test('v5 row: 시간 없음 N · 이번 주 안에 N (· 11월 안에 N · 하는 중 N) with the first titles; the candidates sheet groups them', () => {
+  const tasks = [
+    mkTask('d1', '물건 반납'),
+    mkTask('d2', '장보기', { do_time: '10:00' }),
+    mkTask('w1', '블로그 연재', { do_unit: 'week', do_date: DAY, folder_id: 'f-work' }),
+    mkTask('w2', '지난주 일', { do_unit: 'week', do_date: '2026-11-23' }),
+    mkTask('w3', '끝낸 주간 일', { do_unit: 'week', do_date: DAY, status: 'done' }),
+    mkTask('w4', '주간 하위', { do_unit: 'week', do_date: DAY, parent_id: 'w1' }),
+    mkTask('m1', '대청소', { do_unit: 'month', do_date: '2026-11-01' }),
+    mkTask('o1', '온라인 강의', { do_unit: 'none', do_date: null, ext: ONGOING() } as Partial<TuTask>),
+  ];
+  const p = v5.periodCandidates(tasks, DAY);
+  assert.deepEqual([p.week.map(t => t.id), p.month.map(t => t.id)], [['w1'], ['m1']], 'this week and month only; done, other weeks and subtasks out');
+  const html = render(tasks).replace(/<!-- -->/g, '');
+  assert.ok(html.includes('<b>시간 없음 1 · 이번 주 안에 1 · 11월 안에 1 · 하는 중 1</b><span class="adrT">물건 반납 · 온라인 강의 · 블로그 연재</span>'));
+  assert.ok(tag(html, 'data-v4-tt-adr').includes('type="button"'));
+  const sheet = render(tasks, [], { initialSheet: { kind: 'pick', at: null } });
+  const groups = [...sheet.matchAll(/data-v4-tt-group="([^"]+)"/g)].map(m => m[1]);
+  assert.deepEqual(groups, ['none', 'ongoing', 'week', 'month']);
+  assert.deepEqual([...sheet.matchAll(/data-v4-tt-candidate="([^"]+)"/g)].map(m => m[1]), ['d1', 'o1', 'w1', 'm1'], 'each candidate opens the 할 일 메뉴');
+  assert.ok(sheet.includes('>오늘 · 시간 없음<') && sheet.includes('>이번 주 안에<') && sheet.includes('>11월 안에<') && sheet.includes('>하는 중<'));
+  const empty = render([mkTask('a', '다 놓인 일', { do_time: '10:00' })]).replace(/<!-- -->/g, '');
+  assert.ok(empty.includes('<b>시간 없음 0 · 이번 주 안에 0</b>'));
+  // The candidate opens the shared menu with the row on top (TaskActions' openMenu), not a sheet of its own.
+  const src = fs.readFileSync(path.join(__dirname, 'MobileTimetable.tsx'), 'utf8');
+  assert.ok(src.includes('setMenuTop(placeMenuTop({ task, store, day, today, nowMin, startHour, timed: model.timed, commit }));') && src.includes('actions.openMenu(task.id);'));
+});
+
+test('v5 menu row: 오늘 빈 시간에 놓기 · 15:00 · 16:00 · 고르기 on top of the same LineMenuV4; other menus render exactly as before', () => {
+  const week = mkTask('w1', '블로그 연재', { do_unit: 'week', do_date: DAY });
+  const props = { task: week, choose: () => {}, when: () => {}, close: () => {}, today: DAY, nextWeek: '2026-12-07', dayLabel: '이번 주' };
+  const before = renderToStaticMarkup(React.createElement(LineMenuV4, props));
+  setMenuTop({ id: 'someone-else', render: () => React.createElement('i', { 'data-x': '' }) });
+  try {
+    assert.equal(renderToStaticMarkup(React.createElement(LineMenuV4, props)), before, 'a row for another task changes nothing');
+    const timed = [{ startMin: 14 * 60, durationInfo: { kind: 'duration' as const, minutes: 60, raw: '1시간' } }];
+    setMenuTop(placeMenuTop({ task: week, store: fakeStore([week]), day: DAY, today: DAY, nowMin: 13 * 60 + 20, startHour: 6, timed, commit: () => {} }));
+    const html = renderToStaticMarkup(React.createElement(LineMenuV4, props));
+    assert.ok(html.includes('오늘 빈 시간에 놓기:'));
+    assert.deepEqual([...html.matchAll(/data-v4-tt-place-at="([^"]+)"/g)].map(m => m[1]), ['15:00', '16:00'], 'the next free whole hours (14:00 is taken)');
+    assert.ok(html.includes('data-v4-tt-place-pick="" aria-expanded="false"') && html.includes('>고르기<'));
+    const row = html.indexOf('data-v4-tt-place-row'), detail = html.indexOf('data-v4-detail=""');
+    assert.ok(row > html.indexOf('블로그 연재') && row < detail, 'the very first row, above 자세히 (which stays the menu’s own)');
+  } finally { setMenuTop(null); }
+  assert.equal(renderToStaticMarkup(React.createElement(LineMenuV4, props)), before);
+  // Another day: 'M월 D일 빈 시간에 놓기:' from 09:00.
+  const other = placeMenuTop({ task: week, store: fakeStore([week]), day: NEXT, today: DAY, nowMin: 0, startHour: 6, timed: [], commit: () => {} });
+  const otherHtml = renderToStaticMarkup(React.createElement(React.Fragment, null, other.render(() => {})));
+  assert.ok(otherHtml.includes('12월 1일 빈 시간에 놓기:') && otherHtml.includes('data-v4-tt-place-at="09:00"'));
+  assert.deepEqual(v5.freeHourSlots([], true, 23 * 60 + 10, 30), [], 'nothing left today after 23:00');
+  assert.deepEqual(v5.freeHalfHours([{ startMin: 22 * 60, durationInfo: { kind: 'unknown', raw: null } as never }], true, 21 * 60 + 40, 30, 6), [22 * 60 + 30, 23 * 60, 23 * 60 + 30]);
+});
+
+test('v5 menu row on a real store: a chip closes the menu and places the week task at that time today (되돌리기 brings it back); closing places nothing', async () => {
+  const s = await realStore();
+  try {
+    const id = newTaskId();
+    await s.putTask(id, { title: '블로그 연재', do_unit: 'week', do_date: DAY, sort_key: 'K1' }); await s.flush();
+    const results: import('./timetable-actions').TtResult[] = [];
+    let closed = 0;
+    const top = placeMenuTop({ task: s.getTask(id)!, store: s, day: DAY, today: DAY, nowMin: 13 * 60 + 20, startHour: 6, timed: [], commit: r => { results.push(r); } });
+    // Closing the menu without a chip: nothing is committed, the task keeps its week and no time.
+    assert.equal(results.length, 0);
+    assert.deepEqual([s.getTask(id)!.do_unit, s.getTask(id)!.do_time], ['week', null]);
+    const tree = callOnce(TimetablePlaceRow as (p: unknown) => React.ReactNode, (top.render(() => { closed++; }) as React.ReactElement).props);
+    const chip = findAll(tree, el => el.type === 'button' && el.props['data-v4-tt-place-at'] === '15:00')[0];
+    (chip.props.onClick as () => void)();
+    assert.equal(closed, 1, 'the menu closes');
+    const placed = await apply(s, results[0]);
+    assert.equal((placed as { text: string }).text, '15:00에 놓았어요');
+    assert.deepEqual([s.getTask(id)!.do_unit, s.getTask(id)!.do_date, hm(s.getTask(id)!.do_time)], ['day', DAY, '15:00']);
+    assert.ok(timedOf(s).timed.some(t => t.key === id), 'now a block');
+    await undo(s, (placed as { ops: TuOp[] }).ops);
+    assert.deepEqual([s.getTask(id)!.do_unit, s.getTask(id)!.do_time], ['week', null]);
+  } finally { s.close(); }
+});
+
+test('v5 bottom space: the bar’s height (+8) goes under the grid while the 끝낸 일 바 or the notice is up', () => {
+  assert.equal(v5.bottomSpace([]), 0);
+  assert.equal(v5.bottomSpace([0]), 0);
+  assert.equal(v5.bottomSpace([72, 48.4]), 80);
+  const src = fs.readFileSync(path.join(__dirname, 'MobileTimetable.tsx'), 'utf8');
+  assert.ok(src.includes('style={barSpace ? { paddingBottom: `calc(80px + ${barSpace}px)` } : undefined}'));
+  const hook = fs.readFileSync(path.join(__dirname, 'bottom-space.ts'), 'utf8');
+  assert.ok(hook.includes("'[data-v4-finish-bar], [data-v4-snack]'"));
+  // The block's 끝내기 notice carries finish, so the 끝낸 일 바 may replace it.
+  assert.ok(src.includes('...(res.finish ? { finish: res.finish } : {})'));
+});
+
+// The user (12/1): tasks with a progress record, tasks continued from another day and 하는 중 tasks sometimes missed the timetable.
+test('who is on the timetable: a percent/record task, a continued task, 하는 중 with and without a date or time (phone)', async () => {
+  const pct = { goal: { target: 100, unit: '%' } };
+  const tasks = [
+    mkTask('p-time', '보고서 50%', { do_time: '11:00', percent: 50, own_values: pct }),
+    mkTask('p-none', '자료 정리 50%', { percent: 50, own_values: pct }),
+    mkTask('p-part', '여기까지 한 일', { do_time: '15:00', status: 'done', percent: 40, own_values: pct }),
+    mkTask('o-today-time', '책 읽기', { do_time: '20:00', ext: ONGOING() } as Partial<TuTask>),
+    mkTask('o-today', '영어 듣기', { ext: ONGOING() } as Partial<TuTask>),
+    mkTask('o-past-time', '운동 일지', { do_date: '2026-11-27', do_time: '07:00', ext: ONGOING('2026-11-27') } as Partial<TuTask>),
+    mkTask('o-none', '온라인 강의', { do_unit: 'none', do_date: null, ext: ONGOING() } as Partial<TuTask>),
+    mkTask('o-week', '그림 연습', { do_unit: 'week', do_date: DAY, ext: ONGOING() } as Partial<TuTask>),
+    mkTask('o-paused', '멈춘 일', { do_unit: 'none', do_date: null, ext: ONGOING('2026-11-20', 'paused') } as Partial<TuTask>),
+  ];
+  const day = timetableDay({ tasks, repeats: [], occurrences: [], paused: new Set(), day: DAY, today: DAY });
+  assert.deepEqual(day.timed.map(t => t.key).sort(), ['o-today-time', 'p-part', 'p-time'], 'every timed task of the day is a block (progress, partly done, 하는 중)');
+  assert.deepEqual(day.unplaced.map(t => t.key).sort(), ['o-today', 'p-none'], 'untimed ones of the day wait in 시간 없음');
+  assert.deepEqual(v5.ongoingCandidates(tasks, DAY, DAY).map(t => t.id).sort(), ['o-none', 'o-past-time', 'o-week'],
+    '하는 중 without a block today (no date, another day, a week) waits in the row; paused and today’s own are not repeated');
+  assert.deepEqual(v5.ongoingCandidates(tasks, NEXT, DAY), [], 'only today');
+  const past = timetableDay({ tasks, repeats: [], occurrences: [], paused: new Set(), day: '2026-11-27', today: DAY });
+  assert.deepEqual(past.timed.map(t => t.key), ['o-past-time'], 'a dated 하는 중 keeps its block on its own day (모델 v2)');
+  const html = render(tasks).replace(/<!-- -->/g, '');
+  assert.ok(html.includes('data-v4-tt-block="p-time"') && html.includes('data-v4-tt-block="o-today-time"'));
+  assert.ok(html.includes('20:00–20:30 · 하는 중'));
+  assert.ok(html.includes('<b>시간 없음 2 · 이번 주 안에 0 · 하는 중 3</b>'));
+
+  // 다른 날 이어 하기 on a real store: the record stays on the old day, the task moves to the new day without a time.
+  const { continueOps } = req('../../../../lib/flow/task-unit/compute/continue-day') as typeof import('../../../../lib/flow/task-unit/compute/continue-day');
+  const s = await realStore();
+  try {
+    const id = newTaskId();
+    await s.putTask(id, { title: '보고서', do_unit: 'day', do_date: DAY, do_time: '10:00', sort_key: 'K1' }); await s.flush();
+    await s.commitOps([{ kind: 'task.set', group: 'extra', id, opId: newOpId(), at: now, base: s.getTask(id)!.seq, value: { own_values: pct } } as TuOp]);
+    await s.flush();
+    await s.commitOps([{ kind: 'record.put', id, opId: newOpId(), at: now, base: s.getTask(id)!.seq, day: DAY, percent: 50 } as TuOp]);
+    await s.flush();
+    const row = s.getTask(id)!;
+    assert.equal(row.status, 'open');
+    assert.ok(timetableDay({ tasks: s.getTasks(), repeats: [], occurrences: [], paused: new Set(), day: DAY, today: DAY }).timed.some(t => t.key === id), '50% today: a block');
+    await s.commitOps(continueOps(row, { do_unit: 'day', do_date: NEXT, do_time: null }, DAY, null, now)); await s.flush();
+    assert.deepEqual(s.getHeld().map(h => h.reason), []);
+    const next = timetableDay({ tasks: s.getTasks(), repeats: [], occurrences: [], paused: new Set(), day: NEXT, today: DAY });
+    assert.ok(next.unplaced.some(u => u.key === id), 'continued: on the new day, waiting for a time');
+    assert.equal(s.getTask(id)!.status, 'open');
+  } finally { s.close(); }
 });

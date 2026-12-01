@@ -201,19 +201,47 @@
   padding: 6px 4px 4px 0;
   border-block-end: 2px solid var(--v4-line, #eceeed);
 }
+/* v5: one chip a row, at most 2 rows then '+N' (TimetableV5 allDayShown); opened, it scrolls past 160px. */
 .adCell {
   min-height: 36px;
-  max-height: 76px;
-  overflow-y: auto;
-  padding: 3px;
+  min-width: 0;
+  padding: 4px;
   border-block-end: 2px solid var(--v4-line, #eceeed);
   border-inline-start: 1px solid var(--v4-line, #eceeed);
   font-size: 12px;
   display: flex;
-  flex-wrap: wrap;
+  flex-direction: column;
   gap: 3px;
-  align-content: flex-start;
   transition: background .1s;
+}
+.adCellOpen {
+  max-height: 160px;
+  overflow-y: auto;
+}
+.adMore {
+  align-self: flex-start;
+  min-height: 24px;
+  padding: 2px 6px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--v4-accd, #24242c);
+  cursor: pointer;
+}
+.adFold {
+  display: block;
+  margin-top: 4px;
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--v4-accd, #24242c);
+  cursor: pointer;
 }
 .adCellOver {
   background: var(--v4-accbg, #efeff2);
@@ -222,10 +250,13 @@
 }
 .adChip {
   max-width: 100%;
-  padding: 2px 6px;
+  min-height: 24px;
+  padding: 2px 6px 2px 9px;
   border: 0;
-  border-radius: 8px;
+  border-radius: 6px;
   background: var(--v4-field, #f1f4f3);
+  box-shadow: inset 3px 0 0 var(--fc, var(--v4-cbb, #8a8a95));
+  text-align: start;
   color: var(--v4-ink, #131716);
   font: inherit;
   font-size: 12px;
@@ -296,6 +327,7 @@
   border-inline-start: 1px solid var(--v4-line, #eceeed);
 }
 
+/* v5 r2: folder colour bar (3px) + 7px = the title 10px in from the left. */
 .block {
   position: absolute;
   container-type: inline-size;
@@ -303,7 +335,7 @@
   border-radius: 8px;
   background: var(--tg-blk);
   border-inline-start: 3px solid var(--fc, var(--tg-blkb));
-  padding: 2px 6px;
+  padding: 2px 6px 2px 7px;
   font: inherit;
   font-size: 13px;
   line-height: 1.25;
@@ -384,8 +416,19 @@
   cursor: pointer;
 }
 .blockDone {
-  opacity: .5;
+  opacity: .6;
   cursor: pointer;
+  padding-inline-end: 20px;
+}
+/* v5 r2: a done block's small ✓ at the top right. */
+.doneMark {
+  position: absolute;
+  top: 3px;
+  right: 6px;
+  font-size: 12px;
+  line-height: 14px;
+  font-weight: 700;
+  color: var(--v4-flow, #2a55dc);
 }
 .blockDone .blockTitleText {
   text-decoration: line-through;
@@ -466,7 +509,10 @@
 .blockFolderLine {
   color: var(--v4-ink3, #6b7671);
 }
-.blockWithCheck {
+/* v5 r2: the finishing circle shows only while the mouse is on the block (or the circle has keyboard focus); one click = 끝냄. */
+.blockWithCheck:hover,
+.blockWithCheck:has(+ .blockCheck:hover),
+.blockWithCheck:has(+ .blockCheck:focus-visible) {
   padding-inline-end: 30px;
 }
 .blockCheck {
@@ -480,15 +526,25 @@
   display: grid;
   place-items: center;
   cursor: pointer;
+  opacity: 0;
+  transition: opacity .1s;
+}
+.block:hover + .blockCheck,
+.blockCheck:hover,
+.blockCheck:focus-visible {
+  opacity: 1;
+}
+@media (hover: none) {
+  .blockCheck { display: none; }
 }
 .blockCheck > i {
-  width: 14px;
-  height: 14px;
+  width: 18px;
+  height: 18px;
   border: 1.5px solid var(--v4-cbb, #c2c9c6);
   border-radius: 50%;
   display: grid;
   place-items: center;
-  opacity: .85;
+  background: var(--v4-bg, #fff);
 }
 .blockCheckDone > i {
   border-color: var(--v4-flow, #2a55dc);
@@ -607,13 +663,49 @@
   font-weight: 600;
 }
 
+/* v5: the now line sits behind the blocks (z-index 1). */
 .nowl {
   position: absolute;
   left: 0;
   right: 0;
   border-top: 2px solid var(--tg-now);
   pointer-events: none;
-  z-index: 3;
+  z-index: 0;
+}
+/* v5: the empty slot's one-line write (mockup .inl). */
+.inl {
+  position: absolute;
+  z-index: 5;
+  left: 2px;
+  right: 2px;
+  min-height: 52px;
+  padding: 6px 8px;
+  border-radius: 8px;
+  background: var(--v4-bg, #fff);
+  box-shadow: 0 0 0 1.5px var(--v4-sel-line, #17171c), 0 6px 16px var(--v4-shadow, rgb(0 0 0 / 12%));
+}
+.inlIn {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: none;
+  font: inherit;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--v4-ink, #131716);
+}
+.inl small {
+  display: block;
+  margin-top: 2px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--v4-ink2, #58625f);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 .nowl::before {
   content: "";
@@ -805,4 +897,9 @@
   white-space: nowrap;
   box-shadow: 0 6px 18px rgb(0 0 0 / 24%);
   transform: translate(12px, -50%);
+}
+/* v5: a 하는 중 chip in today's all-day row. */
+.adSub {
+  color: var(--v4-flow-ink, #2146c2);
+  font-weight: 600;
 }

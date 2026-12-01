@@ -1,21 +1,24 @@
 'use client';
-// 모바일 시간표 (11/30 사용자 승인, style-mockup/mobile-timetable-v1.html v8): the phone 오늘 tab's [시간표] view — one day on a
-// 30-minute grid from 06:00, the strip '배치 N개 · h시간 / 미배치 N개 ▾', an empty slot's sheet (+ 새 할 일 쓰기 · 시간 없는 할 일),
-// a block's sheet (시작·길이 ±30분 · 완료 · 시간 해제 · 목록에서 보기) and the 0.45 s long press that lifts a block to move it.
-// Preview accounts on a phone only, loaded with the preview parts (v4-parts); every change is a PC time grid command.
+// 모바일 시간표 (11/30 사용자 승인, style-mockup/mobile-timetable-v1.html v8; today-v5 r2 item 5, 12/1): the phone 오늘 tab's
+// [시간표] view — one day on a 30-minute grid from 06:00, the row '시간 없음 N · 이번 주 안에 N ›' (its candidates open the shared
+// 할 일 메뉴 with '오늘 빈 시간에 놓기' on top), an empty slot's sheet (+ 새 할 일 쓰기 · 시간 없는 할 일), blocks of folder bar ·
+// title · time (no circle; a done one dimmed with ✓), a block's sheet (끝내기 or 기록하기 first · 시작·길이 ±30분 · 시간 해제 ·
+// 목록에서 보기) and the 0.45 s long press that lifts a block to move it. Preview accounts on a phone only, loaded with the
+// preview parts (v4-parts); every change is a PC time grid command.
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import { createPortal, flushSync } from 'react-dom';
 import { LIFT_VIBRATE_MS, LONG_PRESS_MS } from '../../../../lib/flow/task-unit/actions/move-v2';
 import { addDays } from '../../../../lib/flow/task-unit/compute/dates';
 import { isImeComposing } from '../../../../lib/flow/task-unit/compute/line-input';
 import {
-  blockFolderPlace, blockKeyOpens, canLiftBlock, defaultWriteFolder, dragStartMinutes, edgeScrollStep, gridHeight, gridStartHour, hm,
-  layoutTimetable, minuteY, nextFreeSlot, nextLength, pressMove, shiftedStart, stripSummary, timetableDay, ttDayLabel,
+  blockKeyOpens, canLiftBlock, defaultWriteFolder, dragStartMinutes, edgeScrollStep, gridHeight, gridStartHour, hm,
+  layoutTimetable, minuteY, nextFreeSlot, nextLength, pressMove, shiftedStart, timetableDay, ttDayLabel,
   TT_ADJUST_MIN, TT_NO_FOLDER, TT_SLOT_PX, TT_SUPPRESS_CLICK_MS, undoneWriteText, writeMemoFor, type TtTimed, type TtUnplaced,
 } from '../../../../lib/flow/task-unit/compute/mobile-timetable';
 import type { DailyTarget } from '../../../../lib/flow/task-unit/compute/search';
 import { blockDurationMinutes, DAY_MINUTES, type DurationInfo } from '../../../../lib/flow/task-unit/compute/time-grid';
-import { repeatOnDList } from '../../../../lib/flow/task-unit/compute/today-d4';
+import { monthDay, repeatOnDList } from '../../../../lib/flow/task-unit/compute/today-d4';
+import { isOpenOngoing } from '../../../../lib/flow/task-unit/model/ongoing-read';
 import type { TuOccurrence, TuRepeat } from '../../../../lib/flow/task-unit/model/stage3';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuTask } from '../../../../lib/flow/task-unit/model/types';
@@ -25,10 +28,16 @@ import { folderColors } from '../folders/FolderIcon';
 // confirmed 11/30 (폴더 없음; the folder written within 10 minutes).
 import { chipsFor, FolderChipRow, FolderFind } from '../line/FolderPicker';
 import { withPicked } from '../../../../lib/flow/task-unit/compute/folder-picker';
+import { useOptionalTaskActions } from '../actions/TaskActions';
+import { setMenuTop } from './LineMenu';
 import { openRepeatDetail, snack } from './preview-context';
+import { RecordSheetFor } from './record/RecordSlots';
+import { useBottomBarSpace } from './bottom-space';
+import { placeMenuTop } from './TimetablePlaceRow';
+import { adrSummary, ongoingCandidates, periodCandidates } from './timetable-v5';
 import { keyboardInset } from './reveal';
 import { TT_FOLDER_GONE, ttClearTime, ttFinish, ttLength, ttSetTime, ttUncheck, ttWrite, type TtResult, type TtSubject } from './timetable-actions';
-import daily from '../daily/Daily.module.css';
+import { revealDoneRow } from './done-reveal';
 import { SheetSection } from './SheetShell';
 import s from './MobileTimetable.module.css';
 
@@ -51,32 +60,8 @@ export type MobileTimetableProps = {
   initialSheet?: TtSheet | null;
 };
 
-/**
- * 목록에서 보기 for a done block: today's done lines sit in the folded '끝낸 일 N ▾' (TodayDoneFold), so the fold is opened
- * with its own toggle and the done row is shown; a done line still in the list (settling, another day) is left to the
- * line jump. Gives up after about a second.
- */
-export function revealDoneRow(key: string, onToday: boolean, doc: Pick<Document, 'querySelector'> = document,
-  frame: (cb: () => void) => unknown = requestAnimationFrame, flash = daily.highlight): void {
-  const q = key.replace(/["\\]/g, m => '\\' + m);
-  const shown = (el: Element | null) => !!el && el.getClientRects().length > 0;
-  let tries = 0, opened = false;
-  const step = () => {
-    const root = doc.querySelector('[data-tu-workspace]') ?? doc;
-    if (shown(root.querySelector('[data-tu-line="' + q + '"]'))) return;
-    const row = root.querySelector<HTMLElement>('[data-v4-done-item="' + q + '"]');
-    if (row && shown(row)) {
-      row.scrollIntoView({ block: 'nearest' });
-      row.classList.add(flash);
-      setTimeout(() => row.classList.remove(flash), 1500);
-      return;
-    }
-    const toggle = onToday && !opened ? root.querySelector<HTMLButtonElement>('[data-v4-today-done-toggle][aria-expanded="false"]') : null;
-    if (toggle && shown(toggle)) { opened = true; toggle.click(); }
-    if (++tries < 60) frame(step);
-  };
-  frame(step);
-}
+/** 목록에서 보기 for a done block opens today's '끝낸 일' fold (done-reveal.ts; the PC done menu uses it too). */
+export { revealDoneRow };
 
 const NO_FOLDER_COLOR = 'var(--fc-slate, #5f6470)';
 const nowMinutesOf = () => { const d = new Date(); return d.getHours() * 60 + d.getMinutes(); };
@@ -88,6 +73,10 @@ type Press = { key: string; subject: TtSubject; info: DurationInfo; from: number
 
 export function MobileTimetable({ store, tasks, repeats, occurrences, paused, today, day, setDay, head, showLine, nowMinutes: fixedNow, initialSheet = null }: MobileTimetableProps) {
   const folders = useSyncExternalStore(store.subscribe, store.getFolders, store.getFolders);
+  const actions = useOptionalTaskActions();
+  /** 기록하기 on a 하는 중 block: the same record sheet as the 하는 중 row's. */
+  const [record, setRecord] = useState<string | null>(null);
+  const barSpace = useBottomBarSpace();
   const [nowMin, setNowMin] = useState(() => fixedNow ?? nowMinutesOf());
   const [sheet, setSheet] = useState<TtSheet | null>(initialSheet);
   // The write sheet's kept text and last folder belong to this owner only (an account switch starts empty).
@@ -105,7 +94,9 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
   const model = useMemo(() => timetableDay({ tasks, repeats, occurrences, paused, day, today }), [tasks, repeats, occurrences, paused, day, today]);
   const startHour = gridStartHour(model.timed);
   const placed = useMemo(() => layoutTimetable(model.timed, startHour), [model.timed, startHour]);
-  const summary = stripSummary(model.timed, model.unplaced);
+  const period = useMemo(() => periodCandidates(tasks, day), [tasks, day]);
+  const ongoingWaiting = useMemo(() => ongoingCandidates(tasks, day, today), [tasks, day, today]);
+  const adr = adrSummary(day, model.unplaced, period.week, period.month, ongoingWaiting);
   const folderTitle = useMemo(() => new Map(folders.filter(f => !f.deleted_at).map(f => [f.id, f.title.trim() || TT_NO_FOLDER])), [folders]);
   const folderName = (id: string | null) => (id ? folderTitle.get(id) ?? null : null);
   const folderColor = (id: string | null) => {
@@ -132,6 +123,17 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
     body.scrollTop = Math.max(0, minuteY(first, startHour) - (day === today ? body.clientHeight / 3 : TT_SLOT_PX));
   }, [day]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  // 시간표 v5: the 끝낸 일 바 / 되돌리기 notice adds its height under the grid; a view scrolled to the end follows it up.
+  const lastSpace = useRef(0);
+  useLayoutEffect(() => {
+    const body = bodyRef.current, before = lastSpace.current;
+    lastSpace.current = barSpace;
+    if (!body || barSpace <= before) return;
+    if (body.scrollHeight - body.scrollTop - body.clientHeight <= barSpace - before + 4) body.scrollTop += barSpace - before;
+  }, [barSpace]);
+  // The menu row '오늘 빈 시간에 놓기' belongs to this view; it goes with it.
+  useEffect(() => () => setMenuTop(null), []);
+
   // The write sheet rides on the keyboard (visualViewport; iOS keeps fixed bars under it otherwise).
   useEffect(() => {
     if (sheet?.kind !== 'write' || typeof window === 'undefined') { setInset(0); return; }
@@ -147,7 +149,7 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
     if (!res.ok) { if (res.message) snack({ text: res.message }); return false; }
     try {
       await store.commitOps(res.ops);
-      if (res.text) snack({ text: res.text, undo: res.undo ? { firstOpId: res.ops[0].opId } : undefined, redoDone: res.redoDone });
+      if (res.text) snack({ text: res.text, undo: res.undo ? { firstOpId: res.ops[0].opId } : undefined, redoDone: res.redoDone, ...(res.finish ? { finish: res.finish } : {}) });
       return true;
     } catch {
       snack({ text: '저장하지 못했어요. 다시 시도해 주세요.' });
@@ -229,8 +231,8 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
 
   function pressBlock(e: ReactPointerEvent<HTMLDivElement>, item: TtTimed) {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
-    const onCheck = e.target instanceof Element && !!e.target.closest('[data-v4-tt-check]');
-    if (!canLiftBlock({ done: item.done, onCheck, readOnly: store.readOnly, sheetOpen: !!sheet })) return;
+    // v5 r2: no circle on the block any more; the whole block lifts.
+    if (!canLiftBlock({ done: item.done, onCheck: false, readOnly: store.readOnly, sheetOpen: !!sheet })) return;
     drag.current.end();
     const rect = e.currentTarget.getBoundingClientRect();
     const p: Press = { key: item.key, subject: subjectOf(item), info: item.durationInfo, from: item.startMin, at: item.startMin,
@@ -287,10 +289,23 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
     close();
     void commit(ttSetTime(store, subjectOf(entry), day, at, today, 'place'));
   }
+  /**
+   * A candidate of '시간 없음 · 이번 주 안에' (decision #5): the same 할 일 메뉴 as everywhere, with '오늘 빈 시간에 놓기: 15:00 ·
+   * 16:00 · 고르기' on top. A chip puts it on this day at that time; closing the menu leaves it without a time. Without the
+   * menu (outside TaskActions) it goes to the next free slot as before.
+   */
+  function openPlaceMenu(task: TuTask) {
+    if (store.readOnly) return;
+    close();
+    if (!actions) { void commit(ttSetTime(store, { kind: 'task', task }, day, freeSlot(), today, 'place')); return; }
+    setMenuTop(placeMenuTop({ task, store, day, today, nowMin, startHour, timed: model.timed, commit }));
+    actions.openMenu(task.id);
+  }
   function toggleDone(item: TtTimed) {
     if (store.readOnly) return;
     void commit(item.done ? ttUncheck(store, subjectOf(item), day, today) : ttFinish(store, subjectOf(item), today));
   }
+  const isOngoing = (item: TtTimed) => item.kind === 'task' && !item.done && isOpenOngoing(item.task);
 
   // Esc closes a sheet (keeping what was written), never mid-composition.
   useEffect(() => {
@@ -325,9 +340,18 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
     const startTo = (d: number) => shiftedStart(item.startMin, d, item.durationInfo, startHour);
     const lenTo = (d: number) => nextLength(item.durationInfo, d, item.startMin);
     const lineShown = item.kind === 'task' || day < today || repeatOnDList(day, today, 'day');
+    const ongoing = isOngoing(item);
     return <>
       <h3>{item.title}{item.kind === 'repeat' ? ' ↻' : ''}</h3>
       <p className={s.sub}>{hm(item.startMin)}–{hm(end)} · {folderName(item.folderId) ?? TT_NO_FOLDER}</p>
+      {/* v5 r2: the first row finishes (끝내기), records a 하는 중 task (기록하기, it does not end), or reopens a done one. */}
+      <div className={s.acts}>
+        {ongoing && item.kind === 'task'
+          ? <button type="button" className={s.act + ' ' + s.actFirst} data-v4-tt-act="record" disabled={ro}
+              onClick={() => { close(); setRecord(item.task.id); }}>기록하기<small>오늘 한 만큼과 한 줄을 남겨요</small></button>
+          : <button type="button" className={s.act + ' ' + s.actFirst} data-v4-tt-act="done" disabled={ro}
+              onClick={() => { close(); toggleDone(item); }}>{item.done ? '끝냄 취소' : '끝내기'}</button>}
+      </div>
       {!item.done && <div className={s.chips} data-v4-tt-adjust="">
         {([['start', -TT_ADJUST_MIN, '시작 −30분'], ['start', TT_ADJUST_MIN, '시작 +30분'], ['len', -TT_ADJUST_MIN, '길이 −30분'], ['len', TT_ADJUST_MIN, '길이 +30분']] as const).map(([k, d, label]) => {
           const next = k === 'start' ? startTo(d) : lenTo(d);
@@ -336,7 +360,6 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
         })}
       </div>}
       <div className={s.acts}>
-        <button type="button" className={s.act} data-v4-tt-act="done" disabled={ro} onClick={() => { close(); toggleDone(item); }}>{item.done ? '완료 취소' : '완료'}</button>
         {!item.done && <button type="button" className={s.act} data-v4-tt-act="unplace" disabled={ro}
           onClick={() => { close(); void commit(ttClearTime(store, subject, day, today)); }}>
           시간 해제<small>{day === today ? '오늘' : '그날'} 목록에는 남아요</small></button>}
@@ -356,17 +379,31 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
     </>;
   };
 
-  const pickSheet = (at: number | null) => <>
-    <h3>{at !== null ? `${hm(at)}에 놓을 할 일` : '아직 시간이 없는 할 일'}</h3>
-    <p className={s.sub}>{at !== null ? '고르면 30분으로 들어갑니다' : '고르면 지금 다음 빈칸에 30분으로 들어갑니다'}</p>
-    <button type="button" className={s.pick + ' ' + s.pickWrite} data-v4-tt-write={at ?? ''} onClick={() => openWrite(at ?? freeSlot(), true)}>
-      <span className={s.dot} aria-hidden="true" />+ 새 할 일 쓰기{at !== null ? ` · ${hm(at)}` : ''}</button>
-    {model.unplaced.length ? model.unplaced.map(u => <button key={u.key} type="button" className={s.pick} data-v4-tt-place={u.key}
-      style={{ '--fc': folderColor(u.folderId) } as CSSProperties} onClick={() => place(u, at ?? freeSlot())}>
-      <span className={s.dot} aria-hidden="true" /><span className={s.pickTitle}>{u.title}{u.kind === 'repeat' ? ' ↻' : ''}</span>
-      <span className={s.f}>{u.kind === 'repeat' ? '반복 · 이번만' : folderName(u.folderId) ?? TT_NO_FOLDER}</span></button>)
-      : <div className={s.empty}>{day === today ? '오늘' : '이날'} 할 일이 모두 시간표에 있습니다.</div>}
-  </>;
+  const candidate = (task: TuTask, meta: string) => <button key={task.id} type="button" className={s.pick} data-v4-tt-candidate={task.id}
+    style={{ '--fc': folderColor(task.folder_id) } as CSSProperties} onClick={() => openPlaceMenu(task)}>
+    <span className={s.dot} aria-hidden="true" /><span className={s.pickTitle}>{task.title.trim() || '제목 없음'}</span><span className={s.f}>{meta}</span></button>;
+  const pickSheet = (at: number | null) => {
+    const list = at === null, dayName = day === today ? '오늘' : monthDay(day);
+    return <>
+      <h3>{list ? '시간 없는 할 일' : `${hm(at)}에 놓을 할 일`}</h3>
+      <p className={s.sub}>{list ? '고르면 할 일 메뉴에서 빈 시간에 놓을 수 있어요' : '고르면 30분으로 들어갑니다'}</p>
+      <button type="button" className={s.pick + ' ' + s.pickWrite} data-v4-tt-write={at ?? ''} onClick={() => openWrite(at ?? freeSlot(), true)}>
+        <span className={s.dot} aria-hidden="true" />+ 새 할 일 쓰기{at !== null ? ` · ${hm(at)}` : ''}</button>
+      {list && model.unplaced.length > 0 && <div className={s.gl} data-v4-tt-group="none">{dayName} · 시간 없음</div>}
+      {model.unplaced.map(u => list && u.kind === 'task' ? candidate(u.task, folderName(u.folderId) ?? TT_NO_FOLDER)
+        : <button key={u.key} type="button" className={s.pick} data-v4-tt-place={u.key}
+          style={{ '--fc': folderColor(u.folderId) } as CSSProperties} onClick={() => place(u, at ?? freeSlot())}>
+          <span className={s.dot} aria-hidden="true" /><span className={s.pickTitle}>{u.title}{u.kind === 'repeat' ? ' ↻' : ''}</span>
+          <span className={s.f}>{u.kind === 'repeat' ? '반복 · 이번만' : folderName(u.folderId) ?? TT_NO_FOLDER}</span></button>)}
+      {list && ongoingWaiting.length > 0 && <><div className={s.gl} data-v4-tt-group="ongoing">하는 중</div>
+        {ongoingWaiting.map(t => candidate(t, folderName(t.folder_id) ?? TT_NO_FOLDER))}</>}
+      {list && period.week.length > 0 && <><div className={s.gl} data-v4-tt-group="week">이번 주 안에</div>
+        {period.week.map(t => candidate(t, folderName(t.folder_id) ?? TT_NO_FOLDER))}</>}
+      {list && period.month.length > 0 && <><div className={s.gl} data-v4-tt-group="month">{Number(day.slice(5, 7))}월 안에</div>
+        {period.month.map(t => candidate(t, folderName(t.folder_id) ?? TT_NO_FOLDER))}</>}
+      {(list ? !adr.total : !model.unplaced.length) && <div className={s.empty}>{day === today ? '오늘' : '이날'} 할 일이 모두 시간표에 있습니다.</div>}
+    </>;
+  };
 
   const writeSheet = (at: number, back: boolean) => <>
     <h3>{back && <button type="button" className={s.back} aria-label="할 일 고르기로 돌아가기"
@@ -399,9 +436,11 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
 
   return <div className={s.root} data-v4-timetable={day}>
     {head && typeof document !== 'undefined' ? createPortal(nav, head) : nav}
-    <button type="button" className={s.strip} data-v4-tt-strip="" onClick={() => openPick(null)}>
-      <span>배치 <b>{summary.placed}개</b> · {summary.hours}시간</span><span>미배치 <b>{summary.unplaced}개</b> ▾</span></button>
-    <div ref={bodyRef} className={s.body} data-v4-tt-body="">
+    {/* v5: '시간 없음 N · 이번 주 안에 N ›' with the first titles in grey (mockup .adr); it opens the candidates. */}
+    <button type="button" className={s.adr} data-v4-tt-adr="" onClick={() => openPick(null)}>
+      <b>{adr.label}</b><span className={s.adrT}>{adr.titles}</span><span className={s.adrGo} aria-hidden="true">›</span></button>
+    <div ref={bodyRef} className={s.body} data-v4-tt-body="" data-v4-tt-space={barSpace || undefined}
+      style={barSpace ? { paddingBottom: `calc(80px + ${barSpace}px)` } : undefined}>
       <div ref={gridRef} className={s.grid} style={{ height: gridHeight(startHour) }}>
         {slots.map(m => <Slot key={m} m={m} startHour={startHour} target={m === target}
           onPick={() => { if (Date.now() >= suppressUntil.current) openPick(m); }} />)}
@@ -411,7 +450,6 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
         {placed.map(item => {
           const lifted = lift?.key === item.key ? lift : null;
           const minutes = blockDurationMinutes(item.durationInfo);
-          const fname = folderName(item.folderId), fplace = blockFolderPlace(minutes, fname);
           const end = Math.min(DAY_MINUTES, item.startMin + minutes);
           const width = 100 / item.lanes;
           const style = {
@@ -420,27 +458,22 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
             left: `calc(${item.lane * width}% + 4px)`, width: `calc(${width}% - ${item.lanes > 1 ? 6 : 12}px)`,
           } as CSSProperties;
           return <div key={item.key} role="button" tabIndex={0}
-            className={[s.block, item.done && s.done, pressKey === item.key && s.pressing, lifted && s.lifted].filter(Boolean).join(' ')}
+            className={[s.block, minutes < 60 && s.short, item.done && s.done, pressKey === item.key && s.pressing, lifted && s.lifted].filter(Boolean).join(' ')}
             style={style} data-v4-tt-block={item.key} data-v4-tt-kind={item.kind} data-time={lifted ? hm(lifted.at) : undefined}
-            aria-label={`${item.title} ${hm(item.startMin)}–${hm(end)}`}
+            aria-label={`${item.title} ${hm(item.startMin)}–${hm(end)}${item.done ? ' 끝냄' : ''}`}
             onPointerDown={e => pressBlock(e, item)}
             onContextMenu={e => e.preventDefault()}
             onClick={() => { if (Date.now() >= suppressUntil.current) setSheet({ kind: 'block', key: item.key }); }}
             onKeyDown={e => {
-              // The check circle's own Enter / Space finishes the block; only keys on the block itself open its sheet.
+              // Enter / Space on the block itself opens its sheet (끝내기 is its first row); IME keys are not the block's.
               if (!blockKeyOpens({ key: e.key, target: e.target, currentTarget: e.currentTarget, isComposing: e.nativeEvent.isComposing, keyCode: e.keyCode })) return;
               e.preventDefault();
               setSheet({ kind: 'block', key: item.key });
             }}>
-            <div className={s.tx}>
-              <div className={s.t}>{fplace === 'inline' && <span className={s.fn}>{fname}</span>}{item.title}{item.kind === 'repeat' ? ' ↻' : ''}</div>
-              {fplace === 'line' && <div className={s.t2}>{fname}</div>}
-            </div>
-            <button type="button" className={s.ck} data-v4-tt-check={item.key} disabled={store.readOnly}
-              aria-label={`${item.title} ${hm(item.startMin)}–${hm(end)} ${item.done ? '완료 취소' : '완료'}`}
-              onPointerDown={e => e.stopPropagation()}
-              onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') e.stopPropagation(); }}
-              onClick={e => { e.stopPropagation(); toggleDone(item); }}><i aria-hidden="true" /></button>
+            {/* v5 r2: folder bar (--fc) · title · time; no circle. A done block is dimmed, struck through, ✓ at the top right. */}
+            {item.done && <span className={s.dck} data-v4-tt-done="" aria-hidden="true">✓</span>}
+            <b className={s.t}>{item.title}{item.kind === 'repeat' ? ' ↻' : ''}</b>
+            <small className={s.tm}>{hm(item.startMin)}–{hm(end)}{isOngoing(item) ? ' · 하는 중' : ''}</small>
           </div>;
         })}
       </div>
@@ -455,6 +488,7 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
         {shown.kind === 'pick' ? pickSheet(shown.at) : shown.kind === 'write' ? writeSheet(shown.at, shown.back) : blockSheet()}
       </SheetSection>
     </>}
+    {record && <RecordSheetFor store={store} id={record} close={() => setRecord(null)} />}
   </div>;
 }
 

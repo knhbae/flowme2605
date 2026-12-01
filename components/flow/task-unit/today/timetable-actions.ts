@@ -15,13 +15,15 @@ import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import { readExtra } from '../../../../lib/flow/task-unit/model/task-extra';
 import type { TuTask } from '../../../../lib/flow/task-unit/model/types';
 import { occurrenceFinishOps, taskFinishOps } from './record/record-model';
+import type { Snack } from './preview-context';
 
 /** What a block or a waiting row stands for; baseSeq is the version seen when the press or sheet began. */
 export type TtSubject =
   | { kind: 'task'; task: TuTask; baseSeq?: number }
   | { kind: 'repeat'; repeat: TuRepeat; day: string; occurrence?: TuOccurrence; baseSeq?: number };
 /** ok: commit ops, then show text (no text: the sheet shows the change itself). undo: the notice offers 되돌리기. */
-export type TtResult = { ok: true; ops: TuOp[]; text: string; undo: boolean; redoDone?: string } | { ok: false; message?: string };
+/** finish (시간표 v5): a block's 끝내기 is one check on this device, so its notice may become the 끝낸 일 바 (FinishBar). */
+export type TtResult = { ok: true; ops: TuOp[]; text: string; undo: boolean; redoDone?: string; finish?: Snack['finish'] } | { ok: false; message?: string };
 
 const MIDNIGHT = '24:00을 넘을 수 없어요';
 const occOf = (store: Pick<TuStore, 'getOccurrences'>, repeatId: string, day: string) =>
@@ -68,21 +70,22 @@ export function ttLength(store: TuStore, s: TtSubject, minutes: number): TtResul
   return res.ok ? { ok: true, ops: res.ops, text: '', undo: false } : { ok: false, message: res.message };
 }
 
-/** 완료 (the check circle or the sheet): one tap on the list line's check, as the PC block menu's 끝냄. */
+/** 끝내기 (the block sheet's first row): one tap on the list line's check, as the PC block menu's 끝냄. */
 export function ttFinish(store: TuStore, s: TtSubject, today: string): TtResult {
   if (s.kind === 'task') {
     const task = store.getTask(s.task.id);
     if (!task || task.deleted_at || task.status === 'done') return { ok: false };
     const res = taskFinishOps(task, store.getDayRecords(task.id), today);
     if (!res.ops.length) return { ok: false };
-    return { ok: true, ops: res.ops, text: res.notice ?? '완료했어요', undo: true, redoDone: res.check ? task.id : undefined };
+    return { ok: true, ops: res.ops, text: res.notice ?? '끝냈어요', undo: true, redoDone: res.check ? task.id : undefined,
+      finish: task.parent_id ? { quiet: true } : { taskId: task.id, day: today } };
   }
   const repeat = repeatOf(store, s.repeat.id);
   if (!repeat || repeat.deleted_at) return { ok: false };
   const occ = occOf(store, repeat.id, s.day);
   if (occ?.status === 'done') return { ok: false };
   const res = occurrenceFinishOps(repeat, occ, s.day, today);
-  return res.ops.length ? { ok: true, ops: res.ops, text: res.notice ?? '완료했어요', undo: true } : { ok: false };
+  return res.ops.length ? { ok: true, ops: res.ops, text: res.notice ?? '끝냈어요', undo: true, finish: { quiet: true } } : { ok: false };
 }
 
 /** 완료 취소 on a done block: the PC grid's uncheck commands (the block's day for a task's record, this occurrence for a repeat). */

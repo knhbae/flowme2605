@@ -656,7 +656,7 @@ const FOLDERS = [
   { id: 'f-gone', title: '지운 폴더', deleted_at: '2026-11-20T00:00:00Z' },
 ];
 
-test('시간표 블록 정리: folder name — 일 view one line "폴더 · 제목" on a short block, a second line on a tall one; 3일 view only the second line; no 폴더 없음', () => {
+test('v5 r2 blocks: folder bar (no folder name) · title · time — one line on a short block, two on a tall one; done = ✓ and struck', () => {
   const tasks = [
     mkTask('t-short', '추가 작업 확인하기', { do_time: '09:00', folder_id: 'f-work', own_values: { duration: '30분' } }),
     mkTask('t-tall', '투자 메모 정리', { do_time: '13:00', folder_id: 'f-work', own_values: { duration: '1시간' } }),
@@ -673,18 +673,23 @@ test('시간표 블록 정리: folder name — 일 view one line "폴더 · 제�
     const at = html.indexOf('data-v4-time-block="' + id + '"');
     return html.slice(at, html.indexOf('</button>', at));
   };
-  assert.match(blockOf(day, 't-short'), /data-v4-block-folder="inline">벤처 투자 · <\/span><span[^>]*>추가 작업 확인하기/);
-  assert.match(blockOf(day, 't-tall'), /투자 메모 정리<\/span><\/span><span[^>]*data-v4-block-folder="line">벤처 투자</);
-  assert.ok(!blockOf(day, 't-none').includes('data-v4-block-folder'), 'no folder, no name');
-  assert.ok(!blockOf(day, 't-gone').includes('data-v4-block-folder'), 'a deleted folder is not named');
-  assert.ok(!day.includes('폴더 없음'));
-
-  const three = renderToStaticMarkup(React.createElement(PcTimePanel, { ...props, initialPref: { view: '3day', folded: false } }));
-  assert.ok(!blockOf(three, 't-short').includes('data-v4-block-folder'), 'narrow 3일 view leaves the folder out of a one-line block');
-  assert.match(blockOf(three, 't-tall'), /data-v4-block-folder="line">벤처 투자</);
+  assert.ok(!day.includes('data-v4-block-folder') && !day.includes('벤처 투자') && !day.includes('폴더 없음'), 'the bar carries the folder');
+  // (CSS classes are stubbed empty here: the row is title · time in one span, the tall block a title then a sub line.)
+  assert.match(blockOf(day, 't-short'), /><span><span><span>추가 작업 확인하기<\/span><\/span><span>09:00–09:30<\/span><\/span>/);
+  assert.match(blockOf(day, 't-tall'), /<span[^>]*><span>투자 메모 정리<\/span><\/span><span>13:00–14:00<\/span>/);
+  assert.ok(/style="[^"]*--fc:var\(--fc-slate, #5f6470\)"[^>]*data-v4-time-block="t-gone"/.test(day), 'a deleted folder: the grey bar');
+  assert.ok(!/style="[^"]*--fc:var\(--fc-slate[^"]*"[^>]*data-v4-time-block="t-short"/.test(day), 'a folder: its colour');
+  const done = renderToStaticMarkup(React.createElement(PcTimePanel, { ...props, tasks: [...tasks, mkTask('t-done', '끝낸 회의', { do_time: '16:00', status: 'done', own_values: { duration: '1시간' } })],
+    initialPref: { view: 'day', folded: false } }));
+  assert.match(blockOf(done, 't-done'), /data-v4-done-block="true">[^]*<span data-v4-block-done="" aria-hidden="true">✓<\/span>/);
+  assert.ok(!done.includes('data-v4-block-check="t-done"'), 'a done block has no circle');
+  const css = fs.readFileSync(path.join(__dirname, 'PcTimePanel.module.css'), 'utf8');
+  assert.ok(css.includes('padding: 2px 6px 2px 7px;'), '3px bar + 7px: the title 10px in');
+  assert.ok(css.includes('.blockDone .blockTitleText {\n  text-decoration: line-through;') || css.includes('.blockDone .blockTitleText {\r\n  text-decoration: line-through;'));
+  assert.ok(/\.nowl \{[^}]*z-index: 0;/.test(css), 'the now line is behind the blocks');
 });
 
-test('시간표 블록 정리: check circle on the block (일 · 3일), none in 주; block menu has 끝냄 · 시간 해제 · 원래 줄로 가기 and no 지우기', async () => {
+test('v5 r2: a circle at the block’s right on mouse hover finishes it (일 · 3일), none in 주; block menu has 끝냄 · 시간 해제 · 원래 줄로 가기 and no 지우기', async () => {
   const tasks = [mkTask('t1', '주간 회의', { do_time: '09:00', own_values: { duration: '1시간' } })];
   const repeats = [{ ...mkRepeat('r1', '운동', '19:00'), folder_id: 'f-work' }];
   const committed: unknown[] = [];
@@ -699,8 +704,15 @@ test('시간표 블록 정리: check circle on the block (일 · 3일), none in 
     monthCalendar: React.createElement('div', null), nowMinutes: 600, onShowDay: (d: string) => { shown.push(d); },
   };
   const day = renderToStaticMarkup(React.createElement(PcTimePanel, { ...props, initialPref: { view: 'day', folded: false } }));
-  assert.match(day, /data-v4-block-check="t1" aria-pressed="false" aria-label="주간 회의 끝냄"/);
-  assert.match(day, /data-v4-block-check="rep\|r1\|2026-11-25" aria-pressed="false"/);
+  assert.match(day, /data-v4-block-check="t1" aria-label="주간 회의 끝냄" title="끝내기"/);
+  assert.match(day, /data-v4-block-check="rep\|r1\|2026-11-25" aria-label="운동 끝냄"/);
+  const css = fs.readFileSync(path.join(__dirname, 'PcTimePanel.module.css'), 'utf8');
+  assert.ok(/\.blockCheck \{[^}]*opacity: 0;/.test(css) && css.includes('.block:hover + .blockCheck,') && css.includes('.blockCheck:focus-visible {'),
+    'hidden until the mouse is on the block (or the circle has keyboard focus)');
+  const checks = findEls(statefulPanel({ ...props, initialPref: { view: 'day', folded: false } })(), el => el.type === 'button' && el.props['data-v4-block-check'] === 't1');
+  (checks[0].props.onClick as () => void)();
+  await new Promise(r => setTimeout(r, 0));
+  assert.equal((committed.at(-1) as { kind: string; value?: { status?: string } }).value?.status, 'done', 'one click finishes');
   const week = renderToStaticMarkup(React.createElement(PcTimePanel, { ...props, initialPref: { view: 'week', folded: false } }));
   assert.ok(!week.includes('data-v4-block-check='), 'the narrow 주 view keeps 끝냄 in the menu only');
 
@@ -842,4 +854,145 @@ test('future repeat block: the menu offers 반복 자세히 (no line in the toda
   }
   assert.deepEqual(opened, [['flowme:v4-open-repeat-detail', { repeatId: 'r1', day: '2026-11-26' }]]);
   assert.deepEqual(shown, [], 'the list is not moved');
+});
+
+// ---- 시간표 v5 (today-v5 item 5, 12/1) ----
+const v5Props = (tasks: TuTask[], committed: unknown[] = [], over: Partial<Parameters<typeof PcTimePanel>[0]> = {}) => ({
+  store: { ...makeStore(tasks), commitOps: async (ops: unknown[]) => { committed.push(...ops); } } as unknown as TuStore,
+  tasks, repeats: [], occurrences: [], paused: new Set<string>(), today: TODAY,
+  monthCalendar: React.createElement('div', null), nowMinutes: 600, initialPref: { view: 'day' as const, folded: false }, ...over,
+});
+const ONGOING_EXT = { ongoing: { mode: 'active', started_on: '2026-11-20', active_since: '2026-11-20' } };
+
+test('v5 PC empty slot: a click opens a one-line write there; Enter saves a task at that day and time, Esc cancels, Enter while composing only confirms', async () => {
+  const committed: unknown[] = [];
+  const render = statefulPanel(v5Props([], committed));
+  const col = { getBoundingClientRect: () => ({ top: 100 }) };
+  const open = () => {
+    const c = findEls(render(), el => el.type === 'div' && el.props['data-v4-grid-day'] === TODAY)[0];
+    (c.props.onPointerDown as (e: unknown) => void)({ button: 0, target: col, currentTarget: col });
+    (c.props.onClick as (e: unknown) => void)({ target: col, currentTarget: col, clientY: 100 + 15.5 * 60 + 12 });
+  };
+  const box = () => findEls(render(), el => el.props?.['data-v4-inline-write'] !== undefined)[0];
+  const input = () => findEls(render(), el => el.type === 'input' && el.props['data-v4-inline-input'] === '')[0];
+  const key = (k: string, value: string, composing = false) => {
+    let prevented = false;
+    (input().props.onKeyDown as (e: unknown) => void)({ key: k, keyCode: composing ? 229 : 13, nativeEvent: { isComposing: composing },
+      currentTarget: { value }, preventDefault: () => { prevented = true; }, stopPropagation: () => {} });
+    return prevented;
+  };
+  assert.equal(input(), undefined);
+  open();
+  assert.equal(box().props['data-v4-inline-write'], '15:30', 'the half hour under the pointer');
+  assert.equal(input().props.autoFocus, true);
+  // Korean composition: Enter (isComposing / 229, or after compositionstart) neither saves nor cancels.
+  assert.equal(key('Enter', '우체국 들르', true), false);
+  (input().props.onCompositionStart as () => void)();
+  assert.equal(key('Enter', '우체국 들르기'), false, 'a tracked composition holds Enter too');
+  assert.equal(key('Escape', '우체국 들르기'), false, 'and Esc');
+  (input().props.onCompositionEnd as () => void)();
+  assert.equal(committed.length, 0);
+  assert.ok(input(), 'still writing');
+  // Enter saves: one task.put on that day at 15:30, 폴더 없음; the line closes.
+  assert.equal(key('Enter', '우체국 들르기'), true);
+  await new Promise(r => setTimeout(r, 0));
+  assert.equal(committed.length, 1);
+  const put = committed[0] as { kind: string; row: { title: string; do_unit: string; do_date: string; do_time: string; folder_id: string | null } };
+  assert.equal(put.kind, 'task.put');
+  assert.deepEqual([put.row.title, put.row.do_unit, put.row.do_date, put.row.do_time, put.row.folder_id], ['우체국 들르기', 'day', TODAY, '15:30', null]);
+  assert.equal(input(), undefined);
+  // Esc cancels: nothing saved, and the blur of the closing field does not save either.
+  open();
+  const field = input();
+  assert.equal(key('Escape', '안 쓸 일'), true);
+  (field.props.onBlur as (e: unknown) => void)({ currentTarget: { value: '안 쓸 일' } });
+  await new Promise(r => setTimeout(r, 0));
+  assert.equal(committed.length, 1);
+  assert.equal(input(), undefined);
+  // An empty Enter just closes; a blur with text keeps it (saved), so nothing typed is lost.
+  open(); key('Enter', '   ');
+  await new Promise(r => setTimeout(r, 0));
+  assert.equal(committed.length, 1);
+  open(); (input().props.onBlur as (e: unknown) => void)({ currentTarget: { value: '잊지 말 일' } });
+  await new Promise(r => setTimeout(r, 0));
+  assert.equal(committed.length, 2);
+  // A press while a block menu is open only closes it (no write opens).
+  const busy = statefulPanel(v5Props([mkTask('t1', '회의', { do_time: '09:00' })], [], { initialPopoverTaskId: 't1' }));
+  const c2 = findEls(busy(), el => el.type === 'div' && el.props['data-v4-grid-day'] === TODAY)[0];
+  (c2.props.onPointerDown as (e: unknown) => void)({ button: 0, target: col, currentTarget: col });
+  (c2.props.onClick as (e: unknown) => void)({ target: col, currentTarget: col, clientY: 400 });
+  assert.equal(findEls(busy(), el => el.props?.['data-v4-inline-write'] !== undefined).length, 0);
+  const css = fs.readFileSync(path.join(__dirname, 'PcTimePanel.module.css'), 'utf8');
+  assert.ok(css.includes('.inl {') && css.includes('.inlIn {'));
+});
+
+test('v5 PC all-day: at most 2 rows a day, then +N that opens all (접기 folds back); a task in a time slot is not repeated there', () => {
+  const tasks = [
+    mkTask('a1', '장보기 3차'), mkTask('a2', '택배 보내기'), mkTask('a3', '냉장고 정리'), mkTask('a4', '책상 정리'), mkTask('a5', '읽을 책 고르기'),
+    mkTask('t1', '시간 칸 일', { do_time: '10:00' }),
+    mkTask('b1', '내일 일', { do_date: '2026-11-26' }), mkTask('b2', '내일 일 2', { do_date: '2026-11-26' }),
+  ];
+  const render = statefulPanel(v5Props(tasks, [], { initialPref: { view: '3day', folded: false } }));
+  const cell = (d: string) => findEls(render(), el => el.type === 'div' && el.props['data-v4-allday'] === d)[0];
+  const chips = (d: string) => findEls(cell(d), el => el.type === 'button' && el.props['data-v4-allday-chip'] !== undefined).map(el => el.props['data-v4-allday-chip']);
+  const more = (d: string) => findEls(cell(d), el => el.type === 'button' && el.props['data-v4-allday-more'] === d)[0];
+  assert.deepEqual(chips(TODAY), ['a1', 'a2']);
+  assert.deepEqual(more(TODAY).props.children, ['+', 3]);
+  assert.deepEqual(chips('2026-11-26'), ['b1', 'b2'], 'two fit: no +N');
+  assert.equal(more('2026-11-26'), undefined);
+  assert.ok(!chips(TODAY).includes('t1'), 'placed in a time slot: not in the all-day row');
+  (more(TODAY).props.onClick as () => void)();
+  assert.deepEqual(chips(TODAY), ['a1', 'a2', 'a3', 'a4', 'a5']);
+  const fold = findEls(render(), el => el.type === 'button' && el.props['data-v4-allday-fold'] === '')[0];
+  assert.ok(fold, '접기 under 종일');
+  (fold.props.onClick as () => void)();
+  assert.deepEqual(chips(TODAY), ['a1', 'a2']);
+  const { allDayShown } = req('./timetable-v5') as typeof import('./timetable-v5');
+  assert.deepEqual(allDayShown([1, 2, 3], false), { shown: [1, 2], more: 1 });
+  assert.deepEqual(allDayShown([1, 2], false), { shown: [1, 2], more: 0 });
+  assert.deepEqual(allDayShown([1, 2, 3], true), { shown: [1, 2, 3], more: 0 });
+});
+
+test('v5 PC: who is on the grid — a 50% task with a time is a block, without one an all-day chip; 하는 중 with no block today waits in today’s all-day', () => {
+  const pct = { goal: { target: 100, unit: '%' } };
+  const tasks = [
+    mkTask('p-time', '보고서 50%', { do_time: '11:00', percent: 50, own_values: pct }),
+    mkTask('p-none', '자료 정리 50%', { percent: 50, own_values: pct }),
+    mkTask('o-time', '책 읽기', { do_time: '20:00', ext: ONGOING_EXT } as Partial<TuTask>),
+    mkTask('o-today', '영어 듣기', { ext: ONGOING_EXT } as Partial<TuTask>),
+    mkTask('o-none', '온라인 강의', { do_unit: 'none', do_date: null, ext: ONGOING_EXT } as Partial<TuTask>),
+    mkTask('o-past', '운동 일지', { do_date: '2026-11-22', do_time: '07:00', ext: ONGOING_EXT } as Partial<TuTask>),
+    mkTask('o-paused', '멈춘 일', { do_unit: 'none', do_date: null, ext: { ongoing: { mode: 'paused', started_on: '2026-11-20', active_since: '2026-11-20' } } } as Partial<TuTask>),
+  ];
+  const html = renderToStaticMarkup(React.createElement(PcTimePanel, v5Props(tasks)));
+  assert.ok(html.includes('data-v4-time-block="p-time"') && html.includes('data-v4-time-block="o-time"'));
+  const chips = [...html.matchAll(/data-v4-allday-chip="([^"]+)"/g)].map(m => m[1]);
+  assert.deepEqual(chips.slice(0, 2), ['p-none', 'o-today'], 'the day’s untimed tasks first');
+  const open = renderToStaticMarkup(React.createElement(PcTimePanel, v5Props(tasks)));
+  assert.ok(open.includes('data-v4-allday-more="2026-11-25"'), 'four chips: 2 + "+2"');
+  const render = statefulPanel(v5Props(tasks));
+  const more = findEls(render(), el => el.type === 'button' && el.props['data-v4-allday-more'] === TODAY)[0];
+  (more.props.onClick as () => void)();
+  const all = findEls(render(), el => el.type === 'button' && el.props['data-v4-allday-chip'] !== undefined).map(el => el.props['data-v4-allday-chip']);
+  assert.deepEqual([...all].sort(), ['o-none', 'o-past', 'o-today', 'p-none'], 'no date / another day: today’s all-day; paused: not on the today screen');
+  assert.ok(renderToStaticMarkup(React.createElement(React.Fragment, null, render())).includes('온라인 강의<span> · 하는 중</span>'));
+  // The circle is not offered on a 하는 중 block; its menu records instead of ending it.
+  assert.ok(!html.includes('data-v4-block-check="o-time"') && html.includes('data-v4-block-check="p-time"'));
+  const pop = renderToStaticMarkup(React.createElement(PcTimePanel, v5Props(tasks, [], { initialPopoverTaskId: 'o-time' })));
+  assert.deepEqual([...pop.matchAll(/data-v4-block-act="([^"]+)"[^>]*>([^<]+)</g)].map(m => m[1] + ':' + m[2]), ['record:기록하기', 'unplace:시간 해제', 'line:원래 줄로 가기']);
+  // Another day's grid: the dated 하는 중 has its block there.
+  const past = renderToStaticMarkup(React.createElement(PcTimePanel, v5Props(tasks, [], { today: '2026-11-22' })));
+  assert.ok(past.includes('data-v4-time-block="o-past"'));
+});
+
+test('v5 PC done block menu: 목록에서 보기 shows the day in the list (and opens today’s 끝낸 일 fold there)', () => {
+  const tasks = [mkTask('d1', '끝낸 회의', { do_time: '09:00', status: 'done', own_values: { duration: '1시간' } })];
+  const shown: string[] = [];
+  const render = statefulPanel(v5Props(tasks, [], { initialDonePopoverKey: 'd1', onShowDay: (d: string) => { shown.push(d); }, onOpenTaskDetail: () => {} }));
+  const btn = findEls(render(), el => el.type === 'button' && el.props['data-v4-done-line'] === '')[0];
+  assert.ok(btn, '목록에서 보기 in the done menu');
+  (btn.props.onClick as () => void)();
+  assert.deepEqual(shown, [TODAY]);
+  const src = fs.readFileSync(path.join(__dirname, 'PcTimePanel.tsx'), 'utf8');
+  assert.ok(src.includes("if (typeof document !== 'undefined') revealDoneRow(key, day === today);"), 'the same fold-opening reveal as the phone');
 });

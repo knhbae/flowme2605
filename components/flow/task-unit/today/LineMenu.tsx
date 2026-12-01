@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { placePopover, type PopoverPlace } from '../../../../lib/flow/task-unit/compute/wide-layout';
 import type { TuTask } from '../../../../lib/flow/task-unit/model/types';
 import styles from './TuToday.module.css';
@@ -22,6 +22,14 @@ export function LineMenu({task,choose,close,imported=false}:{
     {original&&<a href={original}>예전 글에서 보기</a>}{button('delete','지우기')}<button type="button" onClick={close}>닫기</button>
   </section></div>;
 }
+
+// 시간표 v5 (item 5): one extra first row a caller outside TaskActions hangs on the next menu of one task (the phone timetable's
+// '오늘 빈 시간에 놓기'). Unset, nothing changes; the menu that showed it clears it when it closes.
+export type MenuTop={id:string;render:(close:()=>void)=>React.ReactNode};
+let menuTop:MenuTop|null=null;const topSubs=new Set<()=>void>();
+export function setMenuTop(next:MenuTop|null){menuTop=next;topSubs.forEach(f=>f());}
+const subscribeTop=(f:()=>void)=>{topSubs.add(f);return ()=>{topSubs.delete(f);};};
+const readTop=()=>menuTop;
 
 // today-v4 preview (V10-6/V10-7): a quick date row and four tiles, then 더 보기 with the rest and 지우기 last in red.
 export type QuickWhen='today'|'tomorrow'|'next-week'|'pick';
@@ -75,6 +83,8 @@ export function LineMenuV4({task,choose,when,close,imported=false,today,nextWeek
   const notify=!!task.do_time && root;
   const box=useRef<HTMLElement>(null),[place,setPlace]=useState<PopoverPlace|null>(null);
   const pop=!!anchor;
+  const slot=useSyncExternalStore(subscribeTop,readTop,readTop),top=slot && slot.id===task.id?slot:null;
+  useEffect(()=>top?()=>{if(menuTop===top)setMenuTop(null);}:undefined,[top]);
   // Parts rules v1.3 (2-1): the shared shell; TaskActions already closes this menu on Esc.
   useSheetClose(close,box,{escape:false});
   useLayoutEffect(()=>{
@@ -92,6 +102,7 @@ export function LineMenuV4({task,choose,when,close,imported=false,today,nextWeek
     {!more?<>
       <div className={v4.menuTop}><SheetHead title={task.title} close={close}/></div>
       <div className={v4.menuMeta}>{dayLabel}</div>
+      {top?.render(close)}
       {/* V12-6: 자세히 is the first item (the row's status text opens nothing; a long press on the line opens it too). */}
       <button type="button" className={v4.detailRow+' '+v4.detailFirst} data-v4-detail="" onClick={()=>choose('detail')}><span className={v4.ti}>{icons.memo}</span><span>자세히</span><span className={v4.sub} aria-hidden="true">›</span></button>
       {root && pastNote && <p className={v4.pastNote} data-v4-past-note="">날짜는 밀린 일에서 바꿉니다. <button type="button" onClick={pastNote}>밀린 일 열기 ›</button></p>}
