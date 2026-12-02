@@ -111,7 +111,7 @@ export function CalendarV12({ day, today, select, tasks, folders, blocks, render
     <span className={cal.seg}><button type="button" aria-pressed={!annual} onClick={() => setAnnual(false)}>달</button>
       <button type="button" aria-pressed={annual} onClick={() => { setAnnual(true); setLegend(false); }}>년</button></span>
     {live.length > 0 && <button type="button" className={cal.chip} data-on={!!folder} aria-haspopup="dialog" aria-label={'폴더: ' + (folder?.title ?? '모든 폴더')}
-      onClick={() => setSheet(true)}>{folder?.title ?? '모든 폴더'} ▾</button>}
+      title={folder?.title ?? '모든 폴더'} onClick={() => setSheet(true)}>{folder?.title ?? '모든 폴더'} ▾</button>}
     <span className={cal.nav}>
       {!annual && <button type="button" className={cal.info} aria-label="달력 표시의 뜻" aria-expanded={legend} onClick={() => setLegend(!legend)}><span>i</span></button>}
       <button type="button" className={cal.today} onClick={() => select(today)}>{annual ? '올해' : '오늘'}</button>

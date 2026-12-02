@@ -1,10 +1,10 @@
 .backdrop {position:fixed;inset:0;background:rgb(20 23 19 / 27%);z-index:40;display:flex;align-items:flex-end;justify-content:center;}
-.dialog {width:min(100%,42rem);max-height:85dvh;overflow:auto;overscroll-behavior:contain;padding:16px 18px max(20px,env(safe-area-inset-bottom));border-radius:16px 16px 0 0;background:var(--flowme-surface,#fff);color:var(--flowme-text,#20241f);}
+.dialog {width:min(100%,42rem);max-height:85dvh;overflow:auto;overscroll-behavior:contain;padding:16px 18px max(20px,env(safe-area-inset-bottom));border-radius:16px 16px 0 0;background:var(--v4-sheet,var(--flowme-surface,#fff));color:var(--v4-ink,var(--flowme-text,#20241f));}
 .dialog header,.filters,.actions,.rowControls {display:flex;align-items:center;flex-wrap:wrap;gap:6px;}
 .dialog header {justify-content:space-between;margin-bottom:8px;}
 .dialog h2,.overdue h2 {font-size:18px;font-weight:650;}
-.dialog button,.overdue button {min-height:40px;padding:5px 9px;border-radius:6px;}
-.dialog input,.dialog select {min-height:40px;border:1px solid var(--flowme-border,#ced5cb);border-radius:7px;padding:6px 8px;background:var(--flowme-surface,#fff);max-width:100%;}
+.dialog button,.overdue button {min-height:44px;padding:5px 9px;border-radius:6px;}
+.dialog input,.dialog select {min-height:44px;border:1px solid var(--v4-line,var(--flowme-border,#ced5cb));border-radius:7px;padding:6px 8px;background:var(--v4-sheetfield,var(--flowme-surface,#fff));color:var(--v4-ink,var(--flowme-text,#20241f));max-width:100%;}
 .dialog input[type=search],.name {display:block;width:100%;}
 .dialog button:focus-visible,.overdue button:focus-visible,.dialog button:hover,.overdue button:hover {background:var(--flowme-soft,#edf1e9);}
 .row,.hit,.group {border-bottom:1px solid var(--flowme-border,#dce1d9);padding-block:7px;overflow-wrap:anywhere;}

@@ -63,7 +63,7 @@ export function MonthCalendar({day,today,tasks,folder,small=false,repeats,occurr
             {rows.some(r=>r.repeat && r.status==='open' && !r.late) && <i data-v4-repeat-dot=""/>}</span>:
           <span className={styles.dots} aria-hidden="true">{rows.slice(0,3).map(row=><i key={row.id} data-status={row.status} data-late={row.late} />)}
             {rows.length>3 && <small>+{rows.length-3}</small>}</span>}
-          {!small && <span className={styles.calendarTitles} aria-hidden="true">{rows.slice(0,rows.length>3?2:3).map(row=><span key={row.id} data-repeat={row.repeat?'':undefined}>{row.title}</span>)}
+          {!small && <span className={styles.calendarTitles} aria-hidden="true">{rows.slice(0,rows.length>3?2:3).map(row=><span key={row.id} title={row.title} data-repeat={row.repeat?'':undefined}>{row.title}</span>)}
             {rows.length>3 && <small>+{rows.length-2}</small>}</span>}
         </button>;
       })}

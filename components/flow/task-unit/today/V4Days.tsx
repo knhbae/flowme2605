@@ -13,8 +13,9 @@ import {
   writeOpenBuckets, type V4Bucket, type V4Row,
 } from '../../../../lib/flow/task-unit/compute/today-v4';
 import {
-  bucketEmptyNavHint, decideNavKey, emptyDayNavHint, FOLDED_ROW_HINT, isNavComposing, isNavHeadFocus, nextStopIndex, periodNavHint,
-  sectionJumpIndex, TODAY_SPACER_HINT, type NavStop, type NavStopKind,
+  adjacentIndexByOrder, bucketEmptyNavHint, compareNodeOrder, decideNavKey, emptyDayNavHint, FOLDED_ROW_HINT,
+  HEADER_BRIDGE_SELECTOR, isNavComposing, isNavHeadFocus, LINE_FIELD_SELECTOR, nextStopIndex, periodNavHint,
+  sectionJumpIndex, sectionJumpIndexByOrder, TODAY_SPACER_HINT, type NavStop, type NavStopKind,
 } from '../../../../lib/flow/task-unit/compute/keyboard-nav';
 import { behindOverlay, landing, onEdge, spotsOf } from '../line/line-arrows';
 import { repeatOnDList, tomorrowBar } from '../../../../lib/flow/task-unit/compute/today-d4';
@@ -472,7 +473,7 @@ export function V4Days({
       aria-hidden={repeatHintDismissed || undefined}
       className={d4.repeatHint + (repeatHintDismissed ? ' ' + d4.repeatHintHidden : '')}>
       <span aria-hidden="true">↻</span>
-      <span className={d4.repeatHintText}>이후 반복은 숨김 · 날짜를 누르면 보여요</span>
+      <span className={d4.repeatHintText} title="이후 반복은 숨김 · 날짜를 누르면 보여요">이후 반복은 숨김 · 날짜를 누르면 보여요</span>
       <button type="button" className={d4.repeatHintClose} data-v4-repeat-hint-close="" aria-label="반복 안내 닫기"
         tabIndex={repeatHintDismissed ? -1 : undefined} disabled={repeatHintDismissed}
         onClick={() => { dismissRepeatHint(hintStorage); setRepeatHintDismissed(true); }}>×</button>
@@ -636,10 +637,14 @@ export function V4Days({
       if ([...el.querySelectorAll<HTMLTextAreaElement>('textarea[data-tu-blank="true"]')].some(t => t.value)) return;
       setWriting(w => w === key ? null : w);
       setWriteFolder(f => f?.key === key ? null : f);
-      if (key === blockKey('week', periodStart('week', L.today)) && rootCount(getBlock(blocksRef.current, 'week', key.slice(5))) === 0 && !repeatAllRef.current.has(key)) {
+      const thisWeekKey = blockKey('week', periodStart('week', L.today));
+      const thisMonthKey = blockKey('month', monthOf(L.today));
+      if ((key === thisWeekKey || key === thisMonthKey)
+        && rootCount(getBlock(blocksRef.current, 'week', thisWeekKey.slice(5))) === 0 && !repeatAllRef.current.has(thisWeekKey)
+        && rootCount(getBlock(blocksRef.current, 'month', thisMonthKey.slice(6))) === 0 && !repeatAllRef.current.has(thisMonthKey)) {
         setFoldOpen(false);
       }
-      if (key.startsWith('month/')) {
+      if (key.startsWith('month/') && key !== thisMonthKey) {
         const m = key.slice(6);
         const b = rowsRef.current.find((r): r is V4Bucket => r.kind === 'bucket' && r.month === m);
         const hasText = [...el.querySelectorAll<HTMLTextAreaElement>('textarea[data-tu-title]')].some(t => t.value.trim().length > 0);
@@ -652,13 +657,15 @@ export function V4Days({
   function startInlineWrite(key: string, button: HTMLElement | null, initialChar?: string) {
     const isEmptyDay = key.startsWith('day/') && !contentRef.current(key.slice(4));
     const isTodaySpacer = key === blockKey('day', L.today);
-    const openBucketMonth = key.startsWith('month/') ? key.slice(6) : null;
-    const openFoldWeek = key === blockKey('week', periodStart('week', L.today)) && !L.fold;
+    const isThisMonth = key === blockKey('month', monthOf(L.today));
+    const isThisWeek = key === blockKey('week', periodStart('week', L.today));
+    const openBucketMonth = key.startsWith('month/') && !isThisMonth ? key.slice(6) : null;
+    const openFoldPeriod = isThisWeek || isThisMonth;
     write(key, button, () => {
       if (isEmptyDay || isTodaySpacer) setInlineWriteKey(key);
       else { setInlineWriteKey(null); inlineWriteLineIdRef.current = null; }
       if (openBucketMonth) setBucketOpen(openBucketMonth, true);
-      if (openFoldWeek) setFoldOpen(true);
+      if (openFoldPeriod) setFoldOpen(true);
     });
     const all = document.querySelector('[data-tu-v4-block="' + key + '"]')?.querySelectorAll<HTMLTextAreaElement>('[data-tu-place][data-tu-parent-id=""][data-tu-folder-id=""] textarea[data-tu-blank="true"]');
     const field = all?.[all.length - 1];
@@ -700,7 +707,7 @@ export function V4Days({
     const onCompStart = (e: CompositionEvent) => { if (e.target) composing.add(e.target); };
     const onCompEnd = (e: CompositionEvent) => { if (e.target) composing.delete(e.target); };
 
-    const STOP_SELECTOR = 'textarea[data-tu-title], textarea[aria-label="메모"], [data-v4-nav-stop]';
+    const STOP_SELECTOR = `${LINE_FIELD_SELECTOR}, [data-v4-nav-stop]`;
     const isVisibleStop = (el: HTMLElement): boolean => {
       if (el.getClientRects().length === 0) return false;
       if (el.closest('[data-v4-detail-page], [aria-hidden="true"]')) return false;
@@ -717,8 +724,13 @@ export function V4Days({
           const blockId = blockEl?.dataset.tuV4Block ?? ('ta-' + idx);
           const firstInBlock = !seenBlocks.has(blockId);
           seenBlocks.add(blockId);
+          const id = el.dataset.tuTitle
+            ? 'task/' + el.dataset.tuTitle
+            : el.dataset.v4RepeatTitle !== undefined
+              ? 'repeat/' + idx
+              : 'memo/' + idx;
           return {
-            id: el.dataset.tuTitle ? 'task/' + el.dataset.tuTitle : 'memo/' + idx,
+            id,
             kind: 'task',
             folded: false,
             collapsible: false,
@@ -764,7 +776,23 @@ export function V4Days({
       // Keyboard audit P2: a list left behind the phone's 자세히 page or a record sheet does not move.
       if (behindOverlay(rawTarget)) return;
       const currentEl = rawTarget.matches(STOP_SELECTOR) ? rawTarget : rawTarget.closest<HTMLElement>(STOP_SELECTOR);
-      if (!currentEl || !view.contains(currentEl)) return;
+      if (!currentEl || !view.contains(currentEl)) {
+        // Bridge ↑↓ across folder heads, repeat group heads, day heads and fold toggles so focus never stalls on headers.
+        const headerEl = rawTarget.matches(HEADER_BRIDGE_SELECTOR) ? rawTarget : rawTarget.closest<HTMLElement>(HEADER_BRIDGE_SELECTOR);
+        if (!headerEl || !view.contains(headerEl)) return;
+        if ((e.key !== 'ArrowUp' && e.key !== 'ArrowDown') || e.altKey || e.shiftKey) return;
+        if (isNavComposing({ isComposing: e.isComposing, composing: composing.has(rawTarget) || composing.has(headerEl), keyCode: e.keyCode })) return;
+        const dir: -1 | 1 = e.key === 'ArrowUp' ? -1 : 1;
+        const { els, stops } = buildStops();
+        const orders = els.map(el => compareNodeOrder(headerEl, el));
+        const targetIdx = (e.ctrlKey || e.metaKey)
+          ? sectionJumpIndexByOrder(stops, orders, dir)
+          : adjacentIndexByOrder(orders, dir);
+        if (targetIdx === null) return;
+        e.preventDefault();
+        focusStop(els[targetIdx], headerEl, dir);
+        return;
+      }
 
       const { els, stops } = buildStops();
       const currentIndex = els.indexOf(currentEl);
@@ -966,8 +994,13 @@ export function V4Days({
     setCalSheet(null);
     const key = blockKey('month', month);
     if (month === monthOf(L.today)) {
+      const view = scroller();
+      const target = view?.querySelector<HTMLElement>('[data-v4-row="periods"]');
+      if (view && target) {
+        markJump(view);
+        view.scrollTop = Math.max(0, view.scrollTop + target.getBoundingClientRect().top - view.getBoundingClientRect().top - 8);
+      }
       write(key, null, () => setFoldOpen(true));
-      scrollToPeriods();
       return;
     }
     write(key, null, () => setBucketOpen(month, true));
@@ -1041,19 +1074,35 @@ export function V4Days({
         <b className={v4.wkTitle}>이번 주 안에</b><small className={v4.wkRange}>{range}</small>
         <span className={v4.navHint} data-v4-nav-hint="">{periodNavHint('이번 주 안에')}</span>
       </button>{!hasNextWeekRow && renderEmptyNextWeek()}</Fragment>;
-      return <button type="button" key="periods" data-v4-row="periods" data-v4-periods-phone={phone ? '' : undefined}
+      const lThisMonth = monthOf(L.today);
+      const lMonthKey = blockKey('month', lThisMonth);
+      const hasThisMonthFold = L.foldKeys.includes(lMonthKey);
+      const weekBtn = <button type="button" key={!hasThisMonthFold ? 'periods' : 'week'}
+        data-v4-row={!hasThisMonthFold ? 'periods' : undefined}
         data-v4-week-write={lThisWeek}
         data-v4-nav-stop="period" data-v4-nav-id={'period/' + lWeekKey}
         data-v4-nav-target={lWeekKey} data-v4-nav-section="true"
-        className={(phone ? v4.wkFold : v4.perq) + ' ' + v4.navRow}
+        className={(hasThisMonthFold ? v4.wkFold : v4.perq) + ' ' + v4.navRow}
         onMouseDown={e => e.preventDefault()}
         aria-label={'이번 주 안에 · ' + range + ' · 할 일 쓰기'}
         onClick={e => startInlineWrite(lWeekKey, e.currentTarget)}>
-        {phone
-          ? <><b className={v4.wkTitle}>이번 주 안에</b><small className={v4.wkRange}>{range}</small></>
-          : <span className={v4.weekWriteLabel}><span className={v4.wkTitle}>이번 주 안에</span><span className={v4.rg}>· {range}</span></span>}
+        <span className={v4.weekWriteLabel}><span className={v4.wkTitle}>이번 주 안에</span><span className={v4.rg}>· {range}</span></span>
         <span className={v4.navHint} data-v4-nav-hint="">{periodNavHint('이번 주 안에')}</span>
       </button>;
+      if (!hasThisMonthFold) return weekBtn;
+      const monthRange = periodRangeLabel('month', lThisMonth);
+      return <div key="periods" data-v4-row="periods" className={v4.perEmptyRow}>
+        {weekBtn}
+        <button type="button" data-v4-month-write={lThisMonth}
+          data-v4-nav-stop="period" data-v4-nav-id={'period/' + lMonthKey}
+          data-v4-nav-target={lMonthKey} data-v4-nav-section="true"
+          className={v4.perMonthWrite + ' ' + v4.navRow}
+          onMouseDown={e => e.preventDefault()}
+          aria-label={'이번 달 안에 · ' + monthRange + ' · 할 일 쓰기'}
+          onClick={e => startInlineWrite(lMonthKey, e.currentTarget)}>
+          + 이번 달 안에
+        </button>
+      </div>;
     }
     // Writing or composing inside the folded row keeps it open; a focused period head button does not.
     const onHead = typeof document !== 'undefined' && isNavHeadFocus(document.activeElement);

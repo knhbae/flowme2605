@@ -660,7 +660,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
         {preview && !wide && <div className={v4.ttRow+' '+v4.dhead5} data-v4-tt-row="">
           {dayScreen && !ttOn && <div className={v4.dayNav} data-v4-day-nav="">
             <button type="button" aria-label="앞 날" onClick={()=>openDayScreen(addDays(dayScreen,-1))}>‹</button>
-            <b>{shortDayWithWeekday(dayScreen)}</b>
+            <b title={shortDayWithWeekday(dayScreen)}>{shortDayWithWeekday(dayScreen)}</b>
             <button type="button" aria-label="다음 날" onClick={()=>openDayScreen(addDays(dayScreen,1))}>›</button></div>}
           <div ref={setTtHead} className={v4.ttHead} hidden={!ttOn}/>
           <div ref={setPhoneHeadHost} className={v4.phoneHeadHost} data-v4-phone-head-host="" hidden={ttOn || !!dayScreen}/>

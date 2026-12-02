@@ -8,9 +8,9 @@
 .snackBody { flex: 1; min-width: 0; }
 .snackMain { overflow-wrap: anywhere; }
 .snackMain button, .snackUndo { min-height: 44px; padding: 0 8px; background: none; font: inherit; font-weight: 600; color: var(--v4-toast-acc); }
-.snackMain button { min-height: 32px; padding: 0 2px; text-decoration: underline; text-underline-offset: 3px; }
+.snackMain button { min-height: 44px; padding: 0 4px; text-decoration: underline; text-underline-offset: 3px; }
 .snackSub { margin-top: 2px; font-size: 13px; opacity: .8; overflow-wrap: anywhere; }
-.snackSubLink { min-height: 28px; padding: 0 2px; background: none; font: inherit; font-weight: 600; color: var(--v4-toast-acc); text-decoration: underline; text-underline-offset: 3px; }
+.snackSubLink { min-height: 44px; padding: 0 4px; background: none; font: inherit; font-weight: 600; color: var(--v4-toast-acc); text-decoration: underline; text-underline-offset: 3px; }
 .snackUndo { flex: none; padding: 0 8px; }
 .snackBar { position: absolute; left: 0; bottom: 0; height: 3px; width: 100%; background: var(--v4-toast-acc); transform-origin: left; animation: d4bar 5s linear forwards; }
 /* While the write sheet is open the 5-second notice (a new folder's 되돌리기) sits at the top, above the sheet, so it can be
@@ -90,7 +90,7 @@
 .dotLate::before { content: "◷"; }
 .dotOld { background: var(--v4-late); }
 .add.add { min-height: 44px; border-radius: 12px; white-space: nowrap; }
-.aimX { flex: none; width: 36px; min-height: 44px; padding: 0; background: none; color: var(--v4-ink3); font-size: 13px; }
+.aimX { flex: none; width: 44px; min-height: 44px; padding: 0; background: none; color: var(--v4-ink3); font-size: 13px; }
 .menuBtn.menuBtn { min-height: 44px; padding: 0 4px 0 8px; font-size: 13px; color: var(--v4-ink2); white-space: nowrap; }
 .pastHistoryBtn.pastHistoryBtn { display: inline-flex; align-items: center; gap: 4px; min-height: 44px; padding: 0 8px; border-radius: 8px; background: none; font-size: 13px; font-weight: 600; color: var(--v4-ink2); white-space: nowrap; }
 .pastHistoryBtn > span:first-child { color: var(--v4-acc); font-weight: 700; }
@@ -124,7 +124,7 @@
 
 /* ---------- review 11/23 ---------- */
 /* A folder subtitle is a button with a small ▾ (its menu holds N건 옮기기 and 폴더 열기). */
-.folderFold { display: inline-flex; align-items: center; gap: 4px; margin-inline-start: auto; min-width: 44px; min-height: 40px; padding: 0 8px; border: 0; background: none;
+.folderFold { display: inline-flex; align-items: center; gap: 4px; margin-inline-start: auto; min-width: 44px; min-height: 44px; padding: 0 8px; border: 0; background: none;
   font: inherit; font-size: 13px; font-weight: 400; color: var(--v4-ink3); justify-content: flex-end; }
 .folderHead { display: inline-flex; align-items: center; gap: 4px; min-height: 44px; padding: 0 8px 0 0; background: none; font: inherit; color: inherit; }
 .caret { font-size: 12px; color: var(--v4-ink3); }
@@ -167,7 +167,7 @@
 .doneCheck > span { display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: var(--v4-flow); border: 2px solid var(--v4-flow); color: var(--v4-onacc); font-size: 12px; font-weight: 700; }
 .doneCheck:disabled { opacity: .45; cursor: default; }
 .doneMain { flex: 1; min-width: 0; display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; min-height: 44px; padding: 8px 12px 8px 0; border: 0; background: none; text-align: start; font: inherit; font-size: 16px; color: var(--v4-donetx, var(--v4-ink3)); cursor: pointer; }
-.doneRepeatMark { flex: none; color: var(--v4-flow-ink); opacity: .75; font-size: 13px; font-weight: 700; }
+.doneRepeatMark { flex: none; color: var(--v4-flow-ink); font-size: 13px; font-weight: 700; }
 .doneTime { flex: none; font-size: 12px; font-variant-numeric: tabular-nums; color: var(--v4-ink3); white-space: nowrap; }
 .doneTitle { overflow-wrap: anywhere; text-decoration: line-through; }
 .doneTitlePart { text-decoration: none; }

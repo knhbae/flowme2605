@@ -3,7 +3,7 @@
 .tools{top:max(.45rem,env(safe-area-inset-top));pointer-events:auto}
 .tools:has(:only-child){pointer-events:none}
 .error{bottom:1rem}
-.tools button,.error button{min-height:40px;padding:4px 8px;color:var(--flowme-action)}
+.tools button,.error button{min-height:44px;padding:4px 8px;color:var(--flowme-action)}
 .scope :global([data-tu-drop="true"]){outline:2px solid var(--flowme-action,#326a57);outline-offset:-2px;}
 .scope :global([data-tu-lifted="true"]){background:var(--flowme-surface,#fff);box-shadow:0 3px 12px #263b3029;z-index:2;transform:translateY(-2px);}
 .scope[data-tu-picking] :global([data-tu-place]),.scope[data-tu-picking] :global([data-tu-line]){cursor:crosshair}
@@ -31,7 +31,7 @@
 /* 고르기 (②): a round check on the left instead of the 끝냄 box, so choosing never looks like finishing. */
 .scope[data-tu-move-v2][data-tu-selecting] :global([data-tu-line] button[data-tu-select-line]){font-size:0;color:transparent;background:transparent}
 .scope[data-tu-move-v2][data-tu-selecting] :global([data-tu-line] button[data-tu-select-line])::before{content:'';position:absolute;inset-inline-start:12px;top:50%;
-  width:22px;height:22px;margin-top:-11px;box-sizing:border-box;border-radius:50%;border:2px solid var(--v4-cbb,#c2c9c6);background:var(--v4-bg,#fff)}
+  width:22px;height:22px;margin-top:-11px;box-sizing:border-box;border-radius:50%;border:2px solid var(--v4-cbb,#82828d);background:var(--v4-bg,#fff)}
 /* The chosen line is tinted behind its text (the button over it stays clear), so every title stays readable (Codex r1 #1). */
 .scope[data-tu-move-v2][data-tu-selecting] :global([data-tu-line] button[data-tu-select-line][aria-pressed="true"]){background:transparent}
 .scope[data-tu-move-v2][data-tu-selecting] :global([data-tu-line]:has(> button[data-tu-select-line][aria-pressed="true"])){background:var(--v4-tint,#f3f3f5);

@@ -1,7 +1,7 @@
 /* 묶음 5 (DETAIL-MOVE-v1 1번): the task-menu skeleton's own parts; tiles, chips and rows reuse TuTodayV4's menu classes. */
 .meta { display: flex; align-items: baseline; gap: 8px; }
 .meta > span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
-.meta .detail { flex: none; min-height: 32px; padding: 0 0 0 8px; border: 0; border-radius: 8px; background: none; font-size: 13px; font-weight: 600;
+.meta .detail { flex: none; min-height: 44px; padding: 0 0 0 8px; border: 0; border-radius: 8px; background: none; font-size: 13px; font-weight: 600;
   color: var(--v4-accd); }
 .meta .detail:hover, .meta .detail:focus-visible { background: none; text-decoration: underline; }
 .badge { flex: none; padding: 0 8px; border-radius: 999px; background: var(--v4-field); font-size: 12px; line-height: 18px; font-weight: 600; color: var(--v4-ink2); }
