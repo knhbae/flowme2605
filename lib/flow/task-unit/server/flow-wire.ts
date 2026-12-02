@@ -1,7 +1,7 @@
 import {isTuDate} from '../compute/dates';
 import {isTuOp} from '../model/wire';
 import {isGoal} from '../model/goal';
-import {FLOW_COVERS,type FlowDraft,type FlowPage,type FlowPublic,type FlowStep,type TakeChoice} from '../flow/types';
+import {FLOW_COVERS,FLOW_V14_LIMITS,type FlowAnchorDef,type FlowDraft,type FlowDraftV14,type FlowPage,type FlowPublic,type FlowPublicV14,type FlowSectionDef,type FlowStep,type FlowStepV14,type TakeChoice,type TakeChoiceV14} from '../flow/types';
 import type {FlowRequest} from '../flow/api';
 import {isSourceKind} from '../flow/source';
 
@@ -72,8 +72,7 @@ const clip=(x:unknown,max:number)=>typeof x==='string'?[...x.replace(/\u0000/g,'
  * checks would refuse (stored some other way) costs only that value, never the Flow. A bad plan text is left out (the
  * page as before); page words are cut to their size, a bad date or picture becomes null. Everything else as validPublic.
  */
-export function lenientPublic(x:unknown):FlowPublic|null{
-  if(!obj(x))return null;
+function lenientExtras(x:Obj):Obj{
   const {planText:t,page:p,...rest}=x;
   const out:Obj={...rest};
   if(planText(t))out.planText=t;
@@ -82,7 +81,111 @@ export function lenientPublic(x:unknown):FlowPublic|null{
     out.page={check:typeof p.check==='string'?firstLine(p.check,40):'',warn:clip(p.warn,1000),where:clip(p.where,1000),left:clip(p.left,1000),
       checkedOn:isTuDate(p.checkedOn)?p.checkedOn:null,cover};
   }
+  return out;
+}
+export function lenientPublic(x:unknown):FlowPublic|null{
+  if(!obj(x))return null;
+  const out=lenientExtras(x);
   return validPublic(out)?out:null;
+}
+
+// ───────── v1.4 D4' (TECH-DESIGN §1): milestones, 묶음, calendar days and calendar 마감 ─────────
+// Not wired into validFlowRequest yet: the import, projection and Flow screens place `when.unit` by FlowUnit only, so a v1.4
+// draft is taken only where a caller asks for it (behind the write switch, after level-3 read). The old checks above refuse it.
+
+/** 'MM-DD' (a year-less day: 02-29 is a day, rule '라' finds its year) or a real 'YYYY-MM-DD'. */
+const MONTH_DAYS=[31,29,31,30,31,30,31,31,30,31,30,31];
+export function isFlowFixedDate(x:unknown):x is string{
+  if(typeof x!=='string')return false;
+  if(/^\d{4}-\d{2}-\d{2}$/.test(x))return isTuDate(x);
+  const m=/^(\d{2})-(\d{2})$/.exec(x);
+  return !!m&&+m[1]>=1&&+m[1]<=12&&+m[2]>=1&&+m[2]<=MONTH_DAYS[+m[1]-1];
+}
+const label=(x:unknown):x is string=>line(x,100)&&typeof x==='string'&&x.trim().length>0;
+function stepV14(x:unknown):x is FlowStepV14{
+  if(!obj(x))return false;
+  const {anchorKey,sectionKey,dueDate,...rest}=x;
+  const w=rest.when,fixed=obj(w)&&w.unit==='fixed';
+  if(fixed&&!(fields(w,'unit offset date')&&w.offset===0&&isFlowFixedDate(w.date)))return false;
+  // everything else as a plain step; a calendar day is checked as a day (offset 0: a time may go with it)
+  if(!step(fixed?{...rest,when:{unit:'day',offset:0}}:rest))return false;
+  return (anchorKey===undefined||id(anchorKey))&&(sectionKey===undefined||id(sectionKey))
+    // a period's B is one or the other: counted from the anchor (dueOffset) or a calendar day (dueDate)
+    &&(dueDate===undefined||isFlowFixedDate(dueDate)&&rest.dueOffset===null);
+}
+function anchorDef(x:unknown):x is FlowAnchorDef{
+  return fields(x,'key label','base')&&id(x.key)&&label(x.label)
+    &&(x.base===undefined||fields(x.base,'key months days')&&id(x.base.key)&&x.base.key!==x.key&&integer(x.base.months,-1200,1200)&&offset(x.base.days));
+}
+/** 1–3 milestones (leave the key out for none), keys unique, a chain names a milestone of the list and never loops. */
+export function validAnchors(x:unknown):x is FlowAnchorDef[]{
+  if(!Array.isArray(x)||x.length<1||x.length>FLOW_V14_LIMITS.anchors||!x.every(anchorDef)||!unique(x.map(a=>a.key)))return false;
+  const parent=new Map(x.map(a=>[a.key,a.base?.key??null]));
+  for(const a of x){
+    const seen=new Set<string>();
+    for(let k:string|null=a.key;k!==null;k=parent.get(k)??null){
+      if(!parent.has(k)||seen.has(k))return false;
+      seen.add(k);
+    }
+  }
+  return true;
+}
+/** 1–8 묶음 (one level, leave the key out for none), keys unique, each leaning on a listed milestone or none. */
+export function validSections(x:unknown,anchorKeys:ReadonlySet<string>):x is FlowSectionDef[]{
+  return Array.isArray(x)&&x.length>=1&&x.length<=FLOW_V14_LIMITS.sections
+    &&x.every(s=>fields(s,'key label anchorKey')&&id(s.key)&&label(s.label)&&(s.anchorKey===null||typeof s.anchorKey==='string'&&anchorKeys.has(s.anchorKey)))
+    &&unique(x.map(s=>s.key));
+}
+export function validDraftV14(x:unknown):x is FlowDraftV14{
+  if(!obj(x))return false;
+  const {anchors,sections,steps,...rest}=x;
+  if(!Array.isArray(steps)||steps.length>FLOW_V14_LIMITS.steps||!steps.every(stepV14))return false;
+  // the draft's own words as a plain draft; its steps were checked above
+  if(!validDraft({...rest,steps:[]})||!unique(steps.map(s=>s.id))||steps.reduce((n,s)=>n+1+s.subchecks.length,0)>500)return false;
+  if(anchors!==undefined&&!validAnchors(anchors))return false;
+  const anchorKeys=new Set((anchors as FlowAnchorDef[]|undefined)?.map(a=>a.key)??[]);
+  if(sections!==undefined&&!validSections(sections,anchorKeys))return false;
+  const sectionKeys=new Set((sections as FlowSectionDef[]|undefined)?.map(s=>s.key)??[]);
+  return steps.every(s=>(s.anchorKey===undefined||anchorKeys.has(s.anchorKey))&&(s.sectionKey===undefined||sectionKeys.has(s.sectionKey)));
+}
+export function validPublicV14(x:unknown):x is FlowPublicV14{
+  if(!obj(x))return false;
+  const {flowId,versionId,number,publishedAt,...draft}=x;
+  return isPublicKey(flowId)&&isVersionKey(versionId)&&integer(number,1,1e9)&&typeof publishedAt==='string'&&Number.isFinite(Date.parse(publishedAt))&&validDraftV14(draft);
+}
+/**
+ * Reading a published v1.4 Flow: as lenientPublic, and 묶음 are grouping only, so a bad 묶음 list costs the groups (the list and
+ * every step's sectionKey), never the Flow. Milestones carry the dates, so a bad milestone list still refuses the Flow.
+ */
+export function lenientPublicV14(x:unknown):FlowPublicV14|null{
+  if(!obj(x))return null;
+  const out=lenientExtras(x);
+  const anchorKeys=new Set(validAnchors(out.anchors)?out.anchors.map(a=>a.key):[]);
+  if(out.sections!==undefined&&!validSections(out.sections,anchorKeys)){
+    delete out.sections;
+    if(Array.isArray(out.steps))out.steps=out.steps.map(s=>{if(!obj(s))return s;const {sectionKey:_,...t}=s;return t;});
+  }
+  return validPublicV14(out)?out:null;
+}
+/** A v1.4 take choice on its own: up to 3 milestone dates (null = 나중에 정하기) and the 묶음 left out. */
+export function validTakeChoiceV14(x:unknown):x is TakeChoiceV14{
+  if(!obj(x))return false;
+  const {anchors,sections,...rest}=x;
+  return choice(rest)
+    &&(anchors===undefined||obj(anchors)&&Object.keys(anchors).length>=1&&Object.keys(anchors).length<=FLOW_V14_LIMITS.anchors
+      &&Object.entries(anchors).every(([k,v])=>id(k)&&(v===null||isTuDate(v))))
+    &&(sections===undefined||Array.isArray(sections)&&sections.length<=FLOW_V14_LIMITS.sections&&sections.every(id)&&unique(sections));
+}
+/**
+ * The choice against the version it takes: a date (or null) for every root milestone and none for a chained one (counted
+ * from its parent); only the version's 묶음 left out. A draft without milestones takes no `anchors`.
+ */
+export function choiceFitsDraft(c:TakeChoiceV14,d:FlowDraftV14):boolean{
+  const roots=(d.anchors??[]).filter(a=>!a.base).map(a=>a.key);
+  const given=c.anchors?Object.keys(c.anchors):null;
+  if(!roots.length?given!==null:!given||given.length!==roots.length||!roots.every(k=>given.includes(k)))return false;
+  const sectionKeys=new Set((d.sections??[]).map(s=>s.key));
+  return (c.sections??[]).every(k=>sectionKeys.has(k));
 }
 /** flow-import-v1: past-step choices sent with the first date of an undated import (step id → choice). */
 function pastMap(x:unknown):boolean{

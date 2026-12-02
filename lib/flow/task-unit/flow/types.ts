@@ -21,9 +21,18 @@ export type FlowMonthOffset={months:number;days:number;first?:true};
  * number of days (made by hand in 'Flow 만들기', or before r5) keeps the old rule: from its own day to that day.
  */
 export type FlowOffset=number|FlowMonthOffset;
+/**
+ * v1.4 D4' (TECH-DESIGN §1): a calendar day written in the plan, kept as written: 'MM-DD' (placed by rule '라' when the plan
+ * is taken: before/after its milestone, within a year) or 'YYYY-MM-DD'. Never turned into days from the anchor.
+ */
+export type FlowFixedDate=string;
+export type FlowCountedWhen={unit:FlowUnit;offset:number};
+export type FlowFixedWhen={unit:'fixed';offset:0;date:FlowFixedDate};
+export type FlowWhen=FlowCountedWhen|FlowFixedWhen;
+export const isFixedWhen=(w:FlowWhen):w is FlowFixedWhen=>w.unit==='fixed';
 export type FlowStep = {
   id:string; title:string; description:string; completion:string; sourceUrl:string; caution:string;
-  when:{unit:FlowUnit;offset:number}; time:string|null; dueOffset:FlowOffset|null;
+  when:FlowCountedWhen; time:string|null; dueOffset:FlowOffset|null;
   subchecks:{id:string;title:string}[]; repeat:{rule:TuRepeatRule;untilOffset:FlowOffset|null;count:number|null}|null;
   /** 기록 종류 v3 (model/goal.ts): the step's goal; an import gives it to the task or repeat it makes. Recorded numbers never
    *  go into a Flow. Absent on steps published before. */
@@ -44,5 +53,21 @@ export type FlowDraft={title:string;summary:string;authorLabel:string;source:Flo
 export type FlowPublic=FlowDraft & {flowId:string;versionId:string;number:number;publishedAt:string};
 export type PastChoice={action:'today'|'date'|'done'|'omit';day?:string};
 export type TakeChoice={anchor:string|null;selected:string[];past:Record<string,PastChoice>};
+/**
+ * v1.4 D4' (TECH-DESIGN §1): milestones (up to 3, a chained one names its parent and the gap in `base`) and 묶음 (up to 8, one
+ * level, each leaning on a milestone or none), stored in the version's ext. A step may name its milestone (`anchorKey`; none =
+ * the first one), its 묶음 (`sectionKey`), a calendar day (`when.unit:'fixed'`) and a calendar 마감 (`dueDate`, a period's B).
+ *
+ * Kept apart from FlowStep/FlowDraft on purpose: the import, projection and Flow screens index `when.unit` by FlowUnit, so a
+ * 'fixed' step must not reach them before they place it. `validDraft` keeps refusing these keys; `validDraftV14` takes them.
+ */
+export const FLOW_V14_LIMITS={anchors:3,sections:8,steps:500} as const;
+export type FlowAnchorDef={key:string;label:string;base?:{key:string;months:number;days:number}};
+export type FlowSectionDef={key:string;label:string;anchorKey:string|null};
+export type FlowStepV14=Omit<FlowStep,'when'>&{when:FlowWhen;anchorKey?:string;sectionKey?:string;dueDate?:FlowFixedDate};
+export type FlowDraftV14=Omit<FlowDraft,'steps'>&{steps:FlowStepV14[];anchors?:FlowAnchorDef[];sections?:FlowSectionDef[]};
+export type FlowPublicV14=FlowDraftV14 & {flowId:string;versionId:string;number:number;publishedAt:string};
+/** v1.4 take: a date per root milestone (null = 나중에 정하기; chained ones are counted) and the 묶음 left out. */
+export type TakeChoiceV14=TakeChoice&{anchors?:Record<string,string|null>;sections?:string[]};
 export type ResolvedFlowStep={step:FlowStep;date:string|null;dueDate:string|null;done:boolean;wasPast:boolean};
 export type FlowSelection={steps:ResolvedFlowStep[];pastIds:string[];omitted:string[]};
