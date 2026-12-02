@@ -96,11 +96,79 @@ export function isNavComposing(e: Pick<NavKeyEvent, 'isComposing' | 'composing' 
   return isImeComposing(e, !!e.composing);
 }
 
+/** All editable line/memo textareas (regular tasks and repeat occurrences) traversed by ↑↓ keyboard nav. */
+export const LINE_FIELD_SELECTOR =
+  'textarea[data-tu-title], textarea[aria-label="메모"], textarea[data-v4-repeat-title], textarea[data-v4-repeat-memo]';
+
+/** Non-editable group/header buttons (folder heads, repeat heads, day heads, fold toggles) that ↑↓ should bridge across. */
+export const HEADER_BRIDGE_SELECTOR = [
+  '[data-v4-folder-head]',
+  '[data-v4-folder-fold]',
+  'section[data-tu-folder] [data-tu-folder-target] button',
+  '[data-v4-repeat-fold]',
+  '[data-tu-repeat-card] > h3 button',
+  'h2[data-tu-date] > button',
+  '[data-v4-today-done-toggle]',
+  '[data-v4-tomorrow]',
+].join(', ');
+
 /** True when a focused element is a non-editable nav stop or block header button (never counts as "being written"). */
 export function isNavHeadFocus(el: EventTarget | { closest?: (selector: string) => unknown } | null | undefined): boolean {
   if (!el || typeof el !== 'object') return false;
   const maybe = el as { closest?: (selector: string) => unknown };
   return typeof maybe.closest === 'function' && !!maybe.closest('h2[data-tu-date] > button, [data-v4-nav-stop]');
+}
+
+/**
+ * Relative document order of `candidate` compared to `anchor`:
+ * +1 when `candidate` follows `anchor`, -1 when `candidate` precedes `anchor`, 0 when same/contained/disconnected.
+ */
+export function compareNodeOrder(
+  anchor: Pick<Node, 'compareDocumentPosition'>,
+  candidate: Node,
+): -1 | 0 | 1 {
+  if (typeof anchor.compareDocumentPosition !== 'function') return 0;
+  const pos = anchor.compareDocumentPosition(candidate);
+  // DOCUMENT_POSITION_FOLLOWING = 4, DOCUMENT_POSITION_CONTAINED_BY = 16
+  if ((pos & 4) !== 0 && (pos & 16) === 0) return 1;
+  // DOCUMENT_POSITION_PRECEDING = 2, DOCUMENT_POSITION_CONTAINS = 8
+  if ((pos & 2) !== 0 && (pos & 8) === 0) return -1;
+  return 0;
+}
+
+/**
+ * Given relative document orders (-1 before, 0 same, +1 after) of visible stops/fields compared to a focused header,
+ * returns the index of the nearest stop/field in direction `dir` (-1 for ↑, +1 for ↓), or null at the boundary.
+ */
+export function adjacentIndexByOrder(orders: readonly number[], dir: -1 | 1): number | null {
+  if (dir === 1) {
+    for (let i = 0; i < orders.length; i++) {
+      if (orders[i] > 0) return i;
+    }
+    return null;
+  }
+  for (let i = orders.length - 1; i >= 0; i--) {
+    if (orders[i] < 0) return i;
+  }
+  return null;
+}
+
+/** Section-jump (Ctrl/Cmd+↑↓) target index from a focused header using relative document orders. */
+export function sectionJumpIndexByOrder(
+  stops: readonly NavStop[],
+  orders: readonly number[],
+  dir: -1 | 1,
+): number | null {
+  if (dir === 1) {
+    for (let i = 0; i < orders.length; i++) {
+      if (orders[i] > 0 && stops[i]?.sectionStart) return i;
+    }
+    return null;
+  }
+  for (let i = orders.length - 1; i >= 0; i--) {
+    if (orders[i] < 0 && stops[i]?.sectionStart) return i;
+  }
+  return null;
 }
 
 /**

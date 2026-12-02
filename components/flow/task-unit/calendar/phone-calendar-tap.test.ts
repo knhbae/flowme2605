@@ -1,0 +1,119 @@
+// 폰 달력 날짜 누르기 (12/2 사용자 피드백 "날짜 클릭했을 때 할일쓰기가 활성화… 키보드가 올라와서 뭘 볼 수 없는"):
+// GEMINI-REVIEW-PHONE-CALENDAR-TAP-20261202 + 총괄 판단, a11y-batch6 brief 3회차 1~6번. Phone only; PC keeps its rules.
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { createRequire } from 'node:module';
+import path from 'node:path';
+import test from 'node:test';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import {
+  calendarDayEmpty, calendarDraftPending, calendarFolded, calendarSavedNotice, calendarWriteLabel, calendarWritePlaceholder,
+} from '../../../../lib/flow/task-unit/compute/calendar-v12';
+import { buildTaskBlocks } from '../../../../lib/flow/task-unit/compute/today-window';
+import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
+import type { TuTask } from '../../../../lib/flow/task-unit/model/types';
+import type { BlockOptions } from '../today/DayBlock';
+
+const req = createRequire(__filename);
+req.extensions['.css'] = m => { m.exports = {}; };
+Object.assign(globalThis, { React });
+const { CalendarV12 } = req('./CalendarV12') as typeof import('./CalendarV12');
+
+const TODAY = '2026-12-02';
+const read = (rel: string) => fs.readFileSync(path.join(__dirname, rel), 'utf8');
+
+test('2·3·4·5번 rules: empty day, the write line words, folding, what counts as typed, the saved notice', () => {
+  assert.equal(calendarDayEmpty({ tasks: 0, repeats: 0, periods: 0 }), true);
+  assert.equal(calendarDayEmpty({ tasks: 0, repeats: 1, periods: 0 }), false, 'a repeat-only day is not empty');
+  assert.equal(calendarDayEmpty({ tasks: 0, repeats: 0, periods: 2 }), false, 'a 이번 주·이번 달-only day is not empty');
+  assert.equal(calendarWritePlaceholder('2026-12-05', TODAY), '+ 12월 5일에 할 일 쓰기');
+  assert.equal(calendarWritePlaceholder(TODAY, TODAY), '+ 12월 2일에 할 일 쓰기');
+  assert.equal(calendarWritePlaceholder('2026-12-01', TODAY), '+ 12월 1일에 한 일 적기', 'a past day records what was done');
+  assert.equal(calendarWriteLabel('2026-12-05', TODAY), '12월 5일에 할 일 쓰기');
+  assert.equal(calendarFolded({ annual: false, writing: '2026-12-05', day: '2026-12-05', full: false }), true);
+  assert.equal(calendarFolded({ annual: false, writing: null, day: '2026-12-05', full: false }), false);
+  assert.equal(calendarFolded({ annual: false, writing: '2026-12-05', day: '2026-12-05', full: true }), false, '달력 전체 보기');
+  assert.equal(calendarFolded({ annual: true, writing: '2026-12-05', day: '2026-12-05', full: false }), false);
+  assert.equal(calendarDraftPending('장보기', ''), true, 'typed on the write line');
+  assert.equal(calendarDraftPending('   ', ''), false);
+  assert.equal(calendarDraftPending('보고서', '보고서'), false, 'a task focused and left as it was');
+  assert.equal(calendarDraftPending('보고서 초안', '보고서'), true);
+  assert.equal(calendarSavedNotice('2026-12-05'), '12/5에 저장했어요');
+});
+
+const task = (id: string, over: Partial<TuTask>): TuTask => ({
+  id, parent_id: null, folder_id: null, title: id, sort_key: id, groups: {}, ext: {}, delete_batch: null,
+  do_unit: 'day', do_date: TODAY, do_time: null, memo: null, status: 'open', percent: 0, done_on: null, due_date: null,
+  wait_since: null, first_date: null, postpone_count: 0, moved_by_hand: false, notify_off: false, repeat_from: null,
+  origin: null, own_values: null, seq: 1, created_at: '', updated_at: '', deleted_at: null, ...over,
+});
+
+function renderCalendar(day: string, tasks: TuTask[], phone: boolean) {
+  const calls: BlockOptions[] = [];
+  const g = globalThis as { window?: unknown };
+  const before = g.window;
+  g.window = phone ? { matchMedia: () => ({ matches: true, addEventListener() {}, removeEventListener() {} }) } : undefined;
+  try {
+    const html = renderToStaticMarkup(React.createElement(CalendarV12, {
+      day, today: TODAY, select: () => {}, tasks, folders: [], blocks: buildTaskBlocks(tasks, []), repeats: [], occurrences: [],
+      store: { getTask: () => undefined } as unknown as TuStore,
+      render: (_block, options = {}) => {
+        calls.push(options);
+        return React.createElement('div', { 'data-test-block': '', 'data-placeholder': options.blankPlaceholder ?? '' },
+          options.v4?.head, options.v4?.headAction);
+      },
+    }));
+    return { html, calls };
+  } finally { g.window = before; }
+}
+
+test('3번 phone: an empty day shows its write line with its date and a + at its head; pressing the day writes nothing', () => {
+  const { html, calls } = renderCalendar('2026-12-05', [], true);
+  assert.equal(calls.length, 1, 'the empty day is drawn with its write line (no press needed)');
+  assert.equal(calls[0].blankPlaceholder, '+ 12월 5일에 할 일 쓰기');
+  assert.match(html, /data-v12-write-plus=""/);
+  assert.match(html, /aria-label="12월 5일에 할 일 쓰기"/);
+  assert.match(html, /이 날은 비어 있습니다/);
+  // The past day: the same, in its words.
+  const past = renderCalendar('2026-12-01', [], true);
+  assert.equal(past.calls[0].blankPlaceholder, '+ 12월 1일에 한 일 적기');
+  assert.match(past.html, /data-v12-write-plus=""/);
+});
+
+test('2번 phone: a day with only a 이번 주 task is not called empty', () => {
+  const week = task('weekly', { do_unit: 'week', do_date: '2026-11-30' });
+  const { html } = renderCalendar('2026-12-05', [week], true);
+  assert.doesNotMatch(html, /이 날은 비어 있습니다/);
+});
+
+test('PC keeps its rules: no + at the head, no dated write line, an empty day waits for a press', () => {
+  const { html, calls } = renderCalendar('2026-12-05', [], false);
+  assert.equal(calls.length, 0, 'as before: an empty future day opens on a press');
+  assert.doesNotMatch(html, /data-v12-write-plus/);
+  const filled = renderCalendar(TODAY, [task('a', {})], false);
+  assert.equal(filled.calls[0].blankPlaceholder, undefined);
+  assert.equal(filled.calls[0].v4?.headAction, undefined);
+});
+
+test('1·4·5·6번 phone press: no focus, the line being written is blurred (saved on its day) before the day changes', () => {
+  const src = read('CalendarV12.tsx');
+  const body = src.slice(src.indexOf('function pickOnPhone'), src.indexOf('function writeOnPhone'));
+  assert.doesNotMatch(body, /\.focus\(/, '1·6번: a press never focuses a line');
+  assert.ok(body.indexOf('active.blur()') > 0 && body.indexOf('active.blur()') < body.indexOf('select(date)'), '5번: blur (save) before the day changes');
+  assert.match(body, /calendarDraftPending\(active\.value, before\)/);
+  assert.match(body, /snack\(\{ text: calendarSavedNotice\(from\)/, "5번: '12/5에 저장했어요' names the day it was saved on");
+  assert.match(body, /scrollTop = 0/, '1번: the day list starts at the top');
+  assert.match(src, /if \(phone\) \{ pickOnPhone\(date\); return; \}/);
+  // The press keeps focus where it is, so the line is still the active one when pick runs (Android moves focus on a press).
+  assert.match(src, /onPointerDown=\{phone \? event => event\.preventDefault\(\) : undefined\}/);
+  // 4번: writing folds the month to its week; its blur unfolds it.
+  assert.match(src, /onFocusCapture=\{e => \{[\s\S]*?if \(writing !== day\) setWriting\(day\);/);
+  assert.match(src, /const folded = calendarFolded\(\{ annual, writing, day, full \}\);/);
+});
+
+test('the dated write line words reach the line itself', () => {
+  assert.match(read('../line/TuLine.tsx'), /placeholder=\{row \? undefined : blankPlaceholder \?\? '할 일 쓰기'\}/);
+  assert.match(read('../line/TuLineList.tsx'), /blankPlaceholder=\{props\.blankPlaceholder\}/);
+  assert.match(read('../today/DayBlock.tsx'), /blankPlaceholder=\{blank && base\.folder_id===scope && !base\.parent_id \? blankPlaceholder : undefined\}/);
+});

@@ -115,7 +115,7 @@ test('Codex r1: chosen titles stay readable, the grip never covers the 끝냄 ci
   assert.ok(css.includes(':global([data-tu-line]:has(> button[data-tu-select-line][aria-pressed="true"])){background:var(--v4-tint'));
   // #2 hit order (r2: inside the line's own box): the grip is not a [data-tu-handle] (whose ⋯ rule is 44px wide). It takes
   // [start, start+width) from the line's left edge, never negative (so the list column never clips it); the line's first
-  // row (.main, whose first 38px column is the 끝냄 circle) moves right by at least that much, so the two never overlap.
+  // row (.main, whose first 44px column is the 끝냄 circle) moves right by at least that much, so the two never overlap.
   assert.ok(line.includes('<span data-tu-grip="" aria-hidden="true">⋮⋮</span>') && !line.includes('data-tu-handle="" data-tu-grip'));
   const grip = css.match(/:global\(\[data-tu-grip\]\)\{display:flex[^}]*?inset-inline-start:(-?\d+)(?:px)?;top:0;\s*width:(\d+)px[^}]*user-select:none\}/);
   assert.ok(grip, 'grip box in CSS');
@@ -123,7 +123,9 @@ test('Codex r1: chosen titles stay readable, the grip never covers the 끝냄 ci
   assert.ok(start >= 0, 'inside the line box (' + start + 'px)');
   const shift = css.match(/:global\(\[data-tu-line\]:has\(> \[data-tu-grip\]\) > div:first-child\)\{margin-inline-start:(\d+)px\}/);
   assert.ok(shift && Number(shift[1]) >= start + width, 'the 끝냄 circle starts after the grip ends');
-  assert.match(read('../line/TuLine.module.css'), /\.main \{ display: grid;[^}]*grid-template-columns: 38px/);
+  const mainCol = read('../line/TuLine.module.css').match(/\.main \{ display: grid;[^}]*grid-template-columns: (\d+)px/);
+  assert.ok(mainCol && Number(mainCol[1]) === 44, 'first column is 44px');
+  assert.ok(Number(shift![1]) >= start + width && Number(shift![1]) + Number(mainCol![1]) > start + width, '44px 끝냄 column sits after grip without overlap');
   assert.ok(gestures.includes("const grab=(e:Event)=>{if(e.target instanceof Element && e.target.closest('[data-tu-grip]') && e.cancelable)e.preventDefault();};")
     && gestures.includes("scope.addEventListener('mousedown',grab)"), 'a grip press never starts a text selection');
   // r2 #2: the dragged folder rides below the finger, narrow, on the card's left; the place's words sit at its top right.

@@ -576,7 +576,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     return undoTarget(p.ids,id=>store.getTask(id)?.title??store.getRepeats().find(r=>r.id===id)?.title??store.getFolders().find(f=>f.id===id)?.title)??'';};
   function overdueBadge(){
     if(!(overdue.total>0 || panel==='overdue'))return null;
-    return <button type="button" className={v4.odb} aria-expanded={panel==='overdue'} onClick={()=>{setPanel(panel==='overdue'?null:'overdue');if(wide)setSideAsk('calendar');}}>밀린 일 <b>{overdue.total}</b></button>;
+    return <button type="button" className={v4.odb} title={'밀린 일 '+overdue.total} aria-expanded={panel==='overdue'} onClick={()=>{setPanel(panel==='overdue'?null:'overdue');if(wide)setSideAsk('calendar');}}>밀린 일 <b>{overdue.total}</b></button>;
   }
   const activeDetail=actions.detail??(repeatDetail?'repeat:'+repeatDetail.repeatId+'|'+repeatDetail.day:null);
   const sideNow=sideView(sideAsk,activeDetail,preview && wide && tab==='today' && panel==='overdue');
@@ -615,7 +615,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
         <div className={v4.r1}>
           {tab==='folders' && folderId?<button type="button" className={v4.back} onClick={()=>openFolder(null)}>‹ 폴더</button>:
           <button type="button" className={v4.title+' '+d4.title} onClick={()=>navigate(tab)}>{tabs[tab]}</button>}
-          {tab==='calendar' && calendarLabel && <span className={v4.mon}>· {calendarLabel}</span>}
+          {tab==='calendar' && calendarLabel && <span className={v4.mon} title={calendarLabel}>· {calendarLabel}</span>}
           {tab==='today' && (compactTop || wide) && links()}
           <div className={v4.rt}><div className={v4.save}><SaveBadge store={store} open={saveOpen} setOpen={setSaveOpen} choose={chooseConflict}/></div>
             {/* 옮기기 v2 ②: [고르기] (phone, tablet); a PC picks lines with Ctrl/Shift clicks. */}
@@ -661,7 +661,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
         {preview && !wide && <div className={v4.ttRow+' '+v4.dhead5} data-v4-tt-row="">
           {dayScreen && !ttOn && <div className={v4.dayNav} data-v4-day-nav="">
             <button type="button" aria-label="앞 날" onClick={()=>openDayScreen(addDays(dayScreen,-1))}>‹</button>
-            <b>{shortDayWithWeekday(dayScreen)}</b>
+            <b title={shortDayWithWeekday(dayScreen)}>{shortDayWithWeekday(dayScreen)}</b>
             <button type="button" aria-label="다음 날" onClick={()=>openDayScreen(addDays(dayScreen,1))}>›</button></div>}
           <div ref={setTtHead} className={v4.ttHead} hidden={!ttOn}/>
           <div ref={setPhoneHeadHost} className={v4.phoneHeadHost} data-v4-phone-head-host="" hidden={ttOn || !!dayScreen}/>

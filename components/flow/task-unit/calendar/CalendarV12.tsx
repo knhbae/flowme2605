@@ -5,7 +5,10 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { addDays, weekday } from '../../../../lib/flow/task-unit/compute/dates';
-import { dayMark, periodLabels, weekOf, yearMonthLabel, yearMonths } from '../../../../lib/flow/task-unit/compute/calendar-v12';
+import {
+  calendarDayEmpty, calendarDraftPending, calendarFolded, calendarSavedNotice, calendarWriteLabel, calendarWritePlaceholder, dayMark, periodLabels,
+  weekOf, yearMonthLabel, yearMonths,
+} from '../../../../lib/flow/task-unit/compute/calendar-v12';
 import { calendarIndex, getBlock, groupTitle, isLate, monthGrid, periodStart, rootCount, shiftMonth, type TaskBlocks }
   from '../../../../lib/flow/task-unit/compute/workspace';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
@@ -13,7 +16,7 @@ import type { TuOccurrence, TuRepeat } from '../../../../lib/flow/task-unit/mode
 import type { TuFolder, TuTask } from '../../../../lib/flow/task-unit/model/types';
 import { missedRepeats, projectRepeats } from '../../../../lib/flow/task-unit/repeat/projection';
 import type { RenderBlock } from '../today/DayBlock';
-import { openOverdue } from '../today/preview-context';
+import { openOverdue, snack } from '../today/preview-context';
 import styles from '../today/TuToday.module.css';
 import { SheetHead, SheetSection } from '../today/SheetShell';
 import v4 from '../today/TuTodayV4.module.css';
@@ -21,6 +24,10 @@ import cal from './CalendarV12.module.css';
 import { CalendarWriteDay } from './calendar-write';
 
 const WD = '월화수목금토일';
+// 폰 달력 날짜 누르기 (12/2 사용자 피드백, GEMINI-REVIEW-PHONE-CALENDAR-TAP): below 700px (the same line as the menus' wide
+// layout) pressing a day only shows it; the write line and the '+' at the day's head start writing. PC keeps its rules.
+const PHONE_QUERY = '(max-width: 699px)';
+const phoneNow = () => typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia(PHONE_QUERY).matches;
 type Props = { hiddenFolders?: ReadonlySet<string>; day: string; today: string; select: (date: string) => void; tasks: readonly TuTask[];
   folders: readonly TuFolder[]; blocks: TaskBlocks; render: RenderBlock; repeats: readonly TuRepeat[]; occurrences: readonly TuOccurrence[];
   store: TuStore; onLabel?: (label: string) => void };
@@ -37,6 +44,15 @@ export function CalendarV12({ day, today, select, tasks, folders, blocks, render
   const [legend, setLegend] = useState(false), [sheet, setSheet] = useState(false), [periodOpen, setPeriodOpen] = useState(false);
   const [writing, setWriting] = useState<string | null>(null), [full, setFull] = useState(false);
   const editor = useRef<HTMLDivElement>(null), gridRef = useRef<HTMLDivElement>(null);
+  const [phone, setPhone] = useState(phoneNow);
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const q = window.matchMedia(PHONE_QUERY), update = () => setPhone(q.matches);
+    update(); q.addEventListener?.('change', update);
+    return () => q.removeEventListener?.('change', update);
+  }, []);
+  // The text a line held when it was focused, so a move to another day knows whether something was typed (5번).
+  const focusedWith = useRef<{ el: HTMLTextAreaElement; value: string } | null>(null);
   const live = folders.filter(item => !item.deleted_at);
   const folder = live.find(item => item.id === filter);
   const scope = folder?.id ?? null;
@@ -72,9 +88,34 @@ export function CalendarV12({ day, today, select, tasks, folders, blocks, render
   const marked = (rowsByDay.get(day)?.length ?? 0) > 0;
   const blankOf = (date: string) => editor.current?.querySelector<HTMLTextAreaElement>('[data-tu-day="' + date + '"] textarea[data-tu-blank="true"]');
   function pick(date: string) {
+    if (phone) { pickOnPhone(date); return; }
     const empty = date >= today && rootCount(getBlock(blocks, 'day', date, scope)) === 0;
     flushSync(() => { select(date); setWriting(empty ? date : null); setFull(false); });
     if (empty) blankOf(date)?.focus();
+  }
+  /**
+   * Phone (1·5·6번): a pressed day is shown, never focused (no keyboard), and its list starts at the top. A line being written
+   * is blurred first: that ends a composition and saves its text on its own day (TuLine end), then the day changes and
+   * '12/5에 저장했어요' says where it went. Pressing the day being shown again opens nothing either.
+   */
+  function pickOnPhone(date: string) {
+    const active = typeof document === 'undefined' ? null : document.activeElement;
+    let savedId: string | null = null, pending = false;
+    if (active instanceof HTMLTextAreaElement && editor.current?.contains(active)) {
+      const before = focusedWith.current?.el === active ? focusedWith.current.value : '';
+      pending = date !== day && calendarDraftPending(active.value, before);
+      savedId = active.dataset.tuTitle ?? null;
+      active.blur();
+    }
+    const from = day;
+    flushSync(() => { select(date); setWriting(null); setFull(false); });
+    if (editor.current) editor.current.scrollTop = 0;
+    if (pending) snack({ text: calendarSavedNotice(from), ...(savedId && store.getTask(savedId) ? { track: [savedId] } : {}) });
+  }
+  /** Phone '+' at the day's head (3번): the day's write line, focused in this press so the keyboard opens. */
+  function writeOnPhone() {
+    setWriting(day);
+    blankOf(day)?.focus();
   }
   function closeIfIdle(el: HTMLElement) {
     setTimeout(() => {
@@ -97,6 +138,8 @@ export function CalendarV12({ day, today, select, tasks, folders, blocks, render
     return <button type="button" key={date} data-tu-calendar-date={date} data-other={other} data-past={!other && date < today}
       data-we={weekday(date) >= 6} aria-current={date === today ? 'date' : undefined} aria-pressed={day === date} tabIndex={day === date ? 0 : -1}
       aria-label={groupTitle('day', date) + (mark.kind === 'open' ? ' · 남은 일' + (mark.late ? ', 밀림' : '') : mark.kind === 'done' ? ' · 다 끝냄' : '') + (mark.due ? ' · 마감' : '')}
+      // Phone (5번): the press keeps focus on the line being written, so pick() saves it to its own day and says so.
+      onPointerDown={phone ? event => event.preventDefault() : undefined}
       onClick={() => pick(date)} onKeyDown={event => key(event, date)}>
       <b>{Number(date.slice(8))}</b>
       <span className={cal.marks} aria-hidden="true">{mark.kind === 'open' ? <>{Array.from({ length: mark.count }, (_, i) => <i key={i} className={cal.dot} data-late={mark.late}/>)}
@@ -106,12 +149,12 @@ export function CalendarV12({ day, today, select, tasks, folders, blocks, render
     </button>;
   }
 
-  const folded = !annual && writing === day && !full;
+  const folded = calendarFolded({ annual, writing, day, full });
   const control = <div className={cal.ctl} role="toolbar" aria-label="달력 조작">
     <span className={cal.seg}><button type="button" aria-pressed={!annual} onClick={() => setAnnual(false)}>달</button>
       <button type="button" aria-pressed={annual} onClick={() => { setAnnual(true); setLegend(false); }}>년</button></span>
     {live.length > 0 && <button type="button" className={cal.chip} data-on={!!folder} aria-haspopup="dialog" aria-label={'폴더: ' + (folder?.title ?? '모든 폴더')}
-      onClick={() => setSheet(true)}>{folder?.title ?? '모든 폴더'} ▾</button>}
+      title={folder?.title ?? '모든 폴더'} onClick={() => setSheet(true)}>{folder?.title ?? '모든 폴더'} ▾</button>}
     <span className={cal.nav}>
       {!annual && <button type="button" className={cal.info} aria-label="달력 표시의 뜻" aria-expanded={legend} onClick={() => setLegend(!legend)}><span>i</span></button>}
       <button type="button" className={cal.today} onClick={() => select(today)}>{annual ? '올해' : '오늘'}</button>
@@ -155,11 +198,19 @@ export function CalendarV12({ day, today, select, tasks, folders, blocks, render
   const weekCount = rootCount(weekBlock), monthCount = rootCount(monthBlock);
   const { week: weekLabel, month: monthLabel } = periodLabels(day, today);
   const tag = day === today ? '오늘' : day === addDays(today, 1) ? '내일' : null;
+  // 2번: a day with only a repeat or a 이번 주·이번 달 task is not empty (phone; the PC head keeps its words).
+  const repeatsOn = (rowsByDay.get(day) ?? []).filter(row => row.repeat).length;
+  const empty = phone ? calendarDayEmpty({ tasks: rootCount(dayBlock), repeats: repeatsOn, periods: weekCount + monthCount }) : !filled;
   const head = <><span className={v4.dn}>{Number(day.slice(8))}</span><span className={v4.wd}>{WD[weekday(day) - 1]}</span>
     {tag && <span className={v4.tag + (tag === '내일' ? ' ' + v4.soft : '')}>{tag}</span>}
-    {filled ? <span className={v4.meta}>{day === today ? '남은 일 ' + open + '개' : open ? open + '개' : '다 끝냄'}</span> : <span className={v4.tmpn}>이 날은 비어 있습니다</span>}
+    {filled ? <span className={v4.meta}>{day === today ? '남은 일 ' + open + '개' : open ? open + '개' : '다 끝냄'}</span> : empty && <span className={v4.tmpn}>이 날은 비어 있습니다</span>}
     {/* K3: with a folder filter, what is written here goes into that folder. */}
     {folder && writing === day && <span className={cal.into} data-v12-into="">{folder.title}</span>}</>;
+  // Phone: the head is words only, with the '+' at its right; the write line says its date.
+  const plus = phone ? <button type="button" className={cal.headAdd} aria-label={calendarWriteLabel(day, today)} data-v12-write-plus=""
+    onClick={writeOnPhone}>+</button> : undefined;
+  const phoneHead = phone ? { headAction: plus, headClass: v4.dh + ' ' + cal.headSplit + (day === today ? ' ' + v4.today : '') } : null;
+  const placeholder = phone ? calendarWritePlaceholder(day, today) : undefined;
   const periodHead = (label: string, count: number) => <><span className={v4.lb}>{label}</span><span className={v4.meta}>{count}개</span></>;
   return <div className={cal.wrap} data-v12-calendar="month">
     <section className={styles.panel} data-tu-pane="" aria-label="달력" style={{ flex: 'none' }}>
@@ -172,17 +223,24 @@ export function CalendarV12({ day, today, select, tasks, folders, blocks, render
       {folded && <button type="button" className={cal.unfold} onPointerDown={e => e.preventDefault()} onClick={() => setFull(true)}>달력 전체 보기 ▾</button>}
     </section>
     <div className={cal.dayPanel + ' ' + v4.calday} ref={editor} data-tu-pane="" aria-label="고른 날의 할 일"
+      onFocusCapture={e => {
+        // Phone (4번): writing on this day folds the month to its week; blur (closeIfIdle) unfolds it.
+        if (!phone || !(e.target instanceof HTMLTextAreaElement) || !e.target.hasAttribute('data-tu-title')) return;
+        focusedWith.current = { el: e.target, value: e.target.value };
+        if (writing !== day) setWriting(day);
+      }}
       onBlurCapture={e => { if (writing === day) closeIfIdle(e.currentTarget); }}>
       {past ? <>
         <p className={cal.pastHint} data-v12-past-hint="">지난 날 · 날짜 바꾸기는 <button type="button" onClick={openOverdue}>밀린 일에서 ›</button></p>
         {/* V12-3/7 rules: the … menu points to 밀린 일 (data-tu-scroll="past"), the write line makes a task done on that day.
             The same block as other days, so sub-tasks, repeats and that day's memos show (Codex QA 3489f442 P2). */}
         <div data-tu-scroll="past" data-tu-day={day}>
-          {render(dayBlock, { folderId: only, showBlank: true, createDone: day, v4: { head, headClass: v4.dh, onHead: () => blankOf(day)?.focus(),
-            foldDone: true, foldClass: v4.donef, sectionClass: v4.section } })}
+          {render(dayBlock, { folderId: only, showBlank: true, createDone: day, blankPlaceholder: placeholder, v4: { head, headClass: v4.dh, onHead: () => blankOf(day)?.focus(),
+            foldDone: true, foldClass: v4.donef, sectionClass: v4.section, ...phoneHead } })}
         </div></> :
-        (filled || marked || writing === day) && <CalendarWriteDay.Provider value={day}>{render(dayBlock, { folderId: only, showBlank: true, showGroupMove: true, v4: { head, headClass: v4.dh + (day === today ? ' ' + v4.today : '') + (filled ? '' : ' ' + v4.tmpd),
-          onHead: () => { if (filled) blankOf(day)?.focus(); else pick(day); }, foldDone: true, foldClass: v4.donef, sectionClass: v4.section } })}</CalendarWriteDay.Provider>}
+        (filled || marked || writing === day || phone) && <CalendarWriteDay.Provider value={day}>{render(dayBlock, { folderId: only, showBlank: true, showGroupMove: true,
+          blankPlaceholder: placeholder, v4: { head, headClass: v4.dh + (day === today ? ' ' + v4.today : '') + (filled ? '' : ' ' + v4.tmpd),
+          onHead: () => { if (filled) blankOf(day)?.focus(); else pick(day); }, foldDone: true, foldClass: v4.donef, sectionClass: v4.section, ...phoneHead } })}</CalendarWriteDay.Provider>}
       {!past && writing !== day && weekCount + monthCount > 0 && <>
         <button type="button" className={cal.period} aria-expanded={periodOpen} data-v12-period="" onClick={() => setPeriodOpen(!periodOpen)}>
           <span>{weekCount > 0 && <>{weekLabel} <b>{weekCount}</b></>}{weekCount > 0 && monthCount > 0 && ' · '}{monthCount > 0 && <>{monthLabel} <b>{monthCount}</b></>}</span>

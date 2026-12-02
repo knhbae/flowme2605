@@ -203,9 +203,10 @@ export function FolderFind(props: FolderFindProps) {
     if (row.kind === 'taken') return <p key={k} className={s.empty} data-folder-taken="">‘{row.name}’ 폴더는 여기서 고를 수 없어요</p>;
     const id = row.kind === 'folder' ? row.id : null, cur = id === value;
     const parent = row.kind === 'folder' && row.path ? row.path.slice(0, row.path.length - nameOf(row.id).length) : '';
+    const fullTitle = id ? (parent ? parent + nameOf(id) : nameOf(id)) : FOLDER_NONE;
     return <button key={k} {...base} role="option" aria-selected={on} className={s.row + (cur ? ' ' + s.cur : '') + (row.kind === 'folder' && row.depth ? ' ' + s.sub1 : '')}
       data-folder-row={id ?? ''} style={fc(folderColorOf(folders, id))}>
-      <Dot none={id === null} /><span className={s.nm}>{parent && <span className={s.path}>{parent}</span>}{id ? mark(nameOf(id)) : FOLDER_NONE}</span>
+      <Dot none={id === null} /><span className={s.nm} title={fullTitle}>{parent && <span className={s.path}>{parent}</span>}{id ? mark(nameOf(id)) : FOLDER_NONE}</span>
       {row.kind === 'folder' && row.pinned && !typed && <span className={s.tag} aria-label="고정">📌</span>}
       {row.kind === 'folder' && row.closed && <span className={s.tag}>끝냄</span>}
       {cur && <span className={s.ok} aria-label="지금 폴더">✓</span>}</button>;
@@ -237,7 +238,7 @@ export function FolderFind(props: FolderFindProps) {
       <div className={s.recent} role="group" aria-label="최근 폴더">
         {[...recent, ...(allowNone ? [null] : [])].map(id => <button key={id ?? ''} type="button" className={s.row + (id === value ? ' ' + s.cur : '')}
           data-folder-recent={id ?? ''} aria-pressed={id === value} style={fc(folderColorOf(folders, id))} onMouseDown={hold} onClick={() => pick(id)}>
-          <Dot none={id === null} /><span className={s.nm}>{id ? nameOf(id) : FOLDER_NONE}</span>
+          <Dot none={id === null} /><span className={s.nm} title={id ? nameOf(id) : FOLDER_NONE}>{id ? nameOf(id) : FOLDER_NONE}</span>
           {id === value && <span className={s.ok} aria-label="지금 폴더">✓</span>}</button>)}
       </div>
       <div className={s.sec}>모든 폴더</div>

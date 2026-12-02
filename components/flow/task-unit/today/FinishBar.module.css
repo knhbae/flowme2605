@@ -6,31 +6,31 @@
 .write { padding-bottom: 8px; }
 :global([data-v4-layout="tablet"]) .bar { bottom: max(16px, env(safe-area-inset-bottom)); }
 @keyframes finishUp { from { transform: translateY(160%); } to { transform: none; } }
-.head { display: flex; align-items: center; gap: 8px; height: 18px; font-size: 0.6875rem; color: var(--v4-ink3); white-space: nowrap; }
-.say { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.head { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-height: 44px; font-size: 0.75rem; color: var(--v4-ink3); }
+.say { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .title { color: var(--v4-ink); font-weight: 600; }
-.undo { margin-left: auto; min-height: 24px; padding: 0 4px; border: 0; background: none; font: inherit; font-size: 0.75rem; font-weight: 700; color: var(--v4-accd); }
-.x { min-height: 24px; min-width: 24px; padding: 0 2px; border: 0; background: none; font: inherit; font-size: .85rem; color: var(--v4-ink3); }
-.row { display: flex; align-items: center; gap: 8px; margin-top: 4px; }
-.feel { min-height: 30px; padding: 0 12px; border-radius: 999px; border: 1px solid var(--v4-line); background: var(--v4-field); color: var(--v4-ink);
+.undo { margin-left: auto; min-height: 44px; padding: 0 8px; border: 0; background: none; font: inherit; font-size: 0.75rem; font-weight: 700; color: var(--v4-accd); }
+.x { min-height: 44px; min-width: 44px; padding: 0; border: 0; background: none; font: inherit; font-size: 1rem; color: var(--v4-ink3); }
+.row { display: flex; align-items: center; gap: 4px 8px; margin-top: 2px; }
+.feel { min-height: 44px; padding: 0 12px; border: 0; border-block: 6px solid transparent; border-radius: 999px; background: var(--v4-field); background-clip: padding-box; box-shadow: inset 0 0 0 1px var(--v4-line); color: var(--v4-ink);
   font: inherit; font-size: 0.875rem; }
-.feel[aria-pressed="true"] { border-color: currentColor; background: var(--v4-bg); font-weight: 700; }
+.feel[aria-pressed="true"] { box-shadow: inset 0 0 0 1.5px currentColor; background: var(--v4-bg); background-clip: padding-box; font-weight: 700; }
 .easy[aria-pressed="true"] { color: var(--v4-acc); }
 .ok[aria-pressed="true"] { color: var(--v4-ink2); }
 .hard[aria-pressed="true"] { color: var(--v4-late); }
-.pen { margin-left: auto; min-height: 30px; padding: 0 8px; border-radius: 999px; border: 1px dashed var(--v4-cbb); background: none;
+.pen { margin-left: auto; min-height: 44px; padding: 0 8px; border: 1px dashed var(--v4-cbb); border-block: 6px solid transparent; border-radius: 999px; background: none; background-clip: padding-box; box-shadow: inset 0 0 0 1px var(--v4-cbb);
   color: var(--v4-ink2); font: inherit; font-size: 0.875rem; white-space: nowrap; }
 .pen.has { border-style: solid; color: var(--v4-accd); }
 /* 이어진 일: '+ 다음 할 일' after the pen; the row wraps on a narrow phone rather than squeezing the chips. */
 .row { flex-wrap: wrap; }
-.next { min-height: 30px; padding: 0 8px; border-radius: 999px; border: 1px solid var(--v4-line); background: none;
+.next { min-height: 44px; padding: 0 8px; border: 0; border-block: 6px solid transparent; border-radius: 999px; background: none; background-clip: padding-box; box-shadow: inset 0 0 0 1px var(--v4-line);
   color: var(--v4-accd); font: inherit; font-size: 0.875rem; font-weight: 600; white-space: nowrap; }
-.line { flex: 1; min-width: 0; border: 0; border-bottom: 2px solid var(--v4-acc); background: none; color: var(--v4-ink); font: inherit;
+.line { flex: 1; min-width: 0; min-height: 44px; border: 0; border-bottom: 2px solid var(--v4-acc); background: none; color: var(--v4-ink); font: inherit;
   font-size: 16px; padding: 4px 0; outline: none; }
-.go { min-height: 32px; padding: 0 12px; border: 0; border-radius: 8px; background: var(--v4-acc); color: var(--v4-onacc); font: inherit;
+.go { min-height: 44px; padding: 0 12px; border: 0; border-block: 4px solid transparent; border-radius: 12px; background: var(--v4-acc); background-clip: padding-box; color: var(--v4-onacc); font: inherit;
   font-size: 0.875rem; font-weight: 700; }
 .error { margin: 4px 0 0; font-size: 0.75rem; color: var(--v4-red); }
-.status { margin-left: 6px; min-height: 24px; padding: 0 4px; border: 0; background: none; font: inherit; font-weight: 700; color: var(--v4-accd); text-decoration: underline; }
+.status { margin-left: 6px; min-height: 44px; padding: 0 4px; border: 0; background: none; font: inherit; font-weight: 700; color: var(--v4-accd); text-decoration: underline; }
 /* 저장 믿음 (12/1): the save-status sheet's buttons (다시 시도) sit where the bar is; the bar steps out while it is open. */
 :global(body:has([data-tu-save-sheet])) .bar { visibility: hidden; }
 .tm { position: absolute; left: 0; bottom: 0; height: 2px; width: 100%; background: var(--v4-acc); opacity: .55; transform-origin: left;

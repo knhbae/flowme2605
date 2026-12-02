@@ -7,7 +7,7 @@ import type { TuJournalEntry, TuPlace, TuStore } from '../../../../lib/flow/task
 import type { TuTask,TuUnit } from '../../../../lib/flow/task-unit/model/types';
 import { fitText } from './auto-height';
 import { newTaskPlace } from '../../../../lib/flow/task-unit/actions/placement';
-import { belowPlan, createdTaskIds, deleteOp, markCreatedDone, insertionKeys, backPlan, plainForMerge, protectedBelow, splitPlan, splitSiblingPlace } from './split-merge';
+import { belowPlan, createdTaskIds, deleteOp, markCreatedDone, markPastWriteLine, insertionKeys, backPlan, plainForMerge, protectedBelow, splitPlan, splitSiblingPlace } from './split-merge';
 import { TuLine, type LineActions, type StartKind } from './TuLine';
 import { blankNeedsNewId } from './blank-line';
 import { revealLine } from '../today/reveal';
@@ -26,6 +26,8 @@ export type TuLineListProps = {
   blankFirst?: boolean;
   /** V12-7: a past day's list: a task written here is created as done on this day (unticking sends it to 밀린 일). */
   createDone?: string;
+  /** 폰 달력 (12/2): the write line's words with its date. */
+  blankPlaceholder?: string;
   /** today-v4 inline mode: tasks and repeats interleaved inside one stable list so moving a row never remounts siblings. */
   mixedItems?: readonly MixedListItem[];
 };
@@ -177,12 +179,7 @@ export function TuLineList(props: TuLineListProps) {
   // V12-7: on a past day's list the write line's task (saved through the input journal) is marked done on that day as
   // soon as it exists. Lines created by Enter go through commit() above. A failed step leaves it open in 밀린 일.
   const markedDone = useRef(new Set<string>());
-  useLayoutEffect(() => {
-    const day = props.createDone;
-    if (!day || markedDone.current.has(tail) || store.getTask(tail)?.status !== 'open') return;
-    markedDone.current.add(tail);
-    void markCreatedDone(store, [tail], day);
-  });
+  useLayoutEffect(() => { void markPastWriteLine(store, tail, props.createDone, markedDone.current); });
   useLayoutEffect(() => {
     if (showBlank && blankNeedsNewId(tail, ids, active.current, !!store.getTask(tail))) setTail(newTaskId());
   });
@@ -211,13 +208,19 @@ export function TuLineList(props: TuLineListProps) {
     const blank = container.current?.querySelector<HTMLTextAreaElement>('textarea[data-tu-blank="true"]');
     if (blank) { blank.focus({ preventScroll: true }); revealLine(blank); }
   }, [focusBlank]);
-  useLayoutEffect(() => () => { if (active.current) store.endEdit(active.current); }, [store]);
+  useLayoutEffect(() => () => {
+    if (active.current) store.endEdit(active.current);
+    // 폰 달력 리뷰 FIX 1: the list may go in the same render its write line was saved (a press on another day blurs the line
+    // and changes the day at once), before the effect above ran; the line written on a past day is still done on that day.
+    const last = current.current;
+    void markPastWriteLine(store, last.tail, last.props.createDone, markedDone.current);
+  }, [store]);
 
   // 줄 쓰기 v2.1: the task right above each line in this list (→ 하위로 and 메모 attach to it).
   const above = (index: number) => { for (let i = index - 1; i >= 0; i--) { const row = store.getTask(visible[i]); if (row && !row.deleted_at) return row.id; } return null; };
   const renderTaskRow = (id: string, index: number) => <Fragment key={id}>
       <TuLine id={id} store={store} actions={actions} openMemo={props.memoTaskId === id} above={above(index)}
-        startKind={draft?.id === id ? draft.kind : undefined} nested={!!props.place.parent_id} />
+        startKind={draft?.id === id ? draft.kind : undefined} nested={!!props.place.parent_id} blankPlaceholder={props.blankPlaceholder} />
       {props.renderAfter?.(id)}
     </Fragment>;
   if (props.mixedItems) {

@@ -76,7 +76,7 @@ export function useSheetClose(close: () => void, box: RefObject<HTMLElement | nu
 export function SheetHead({ title, close, children, as: Tag = 'h2' }: { title: ReactNode; close: () => void; children?: ReactNode; as?: 'h2' | 'h3' }) {
   return <div className={v4.shHead} data-v4-sheet-head="">
     <div className={v4.shGrab} aria-hidden="true" />
-    <div className={v4.shRow}><Tag className={v4.shTitle}>{title}</Tag>{children}
+    <div className={v4.shRow}><Tag className={v4.shTitle} title={typeof title === 'string' ? title : undefined}>{title}</Tag>{children}
       <button type="button" className={v4.shX} aria-label="닫기" data-v4-sheet-x="" onClick={close}>✕</button></div>
   </div>;
 }

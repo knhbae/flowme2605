@@ -2,56 +2,57 @@
    fallbacks are the mockup's light values for a host outside them (the date head's popup is in a portal). */
 .chips { display: flex; gap: 8px; overflow-x: auto; scrollbar-width: none; align-items: center; padding: 2px 0; }
 .chips::-webkit-scrollbar { display: none; }
-.chips .chip { flex: none; display: inline-flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 12px; border-radius: 999px;
-  border: 1px solid var(--v4-line, #eceeed); background: var(--v4-sheet, #fff); color: var(--v4-ink, #131716); font: inherit;
+.chips .chip { flex: none; display: inline-flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 12px; border-radius: 999px;
+  border: 1px solid var(--v4-line, #dfdfe3); border-block: 4px solid transparent; background: var(--v4-sheet, #fff); background-clip: padding-box; box-shadow: inset 0 0 0 1px var(--v4-line, #dfdfe3); color: var(--v4-ink, #141417); font: inherit;
   font-size: 13px; white-space: nowrap; cursor: pointer; }
-.chips .chip[aria-pressed="true"] { border-color: var(--v4-sel-line, #17171c); background: var(--v4-accbg, #efeff2); color: var(--v4-ink, #141417); box-shadow: inset 0 0 0 0.5px var(--v4-sel-line, #17171c); font-weight: 600; }
+.chips .chip[aria-pressed="true"] { border-color: transparent; background: var(--v4-accbg, #efeff2); background-clip: padding-box; color: var(--v4-ink, #141417); box-shadow: inset 0 0 0 1.5px var(--v4-sel-line, #17171c); font-weight: 600; }
 .chips .chip[aria-pressed="true"]::after { content: "✓"; font-weight: 700; }
-.chips .findChip { color: var(--v4-ink2, #58625f); border-style: dashed; }
+.chips .findChip { color: var(--v4-ink2, #5b5c66); border-style: dashed; }
 .chips .chip:focus-visible, .find .row:focus-visible { outline: 2px solid var(--v4-acc, #17171c); outline-offset: 1px; }
 .dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--fc, var(--v4-acc, #17171c)); }
 /* 자세히·옮기기 v1 (9): 폴더 없음 is the same dot, an empty circle. */
-.dot.none { background: none; box-shadow: inset 0 0 0 1.5px var(--v4-cbb, #8a8a95); }
-/* The band above the keyboard (the write line's board): one row of 32px chips that fits the band's fixed height. */
+.dot.none { background: none; box-shadow: inset 0 0 0 1.5px var(--v4-cbb, #82828d); }
+/* The band above the keyboard (the write line's board): 44px hit target with compact visual pill. */
 .chips.band { padding: 0; flex: 1 1 auto; min-width: 0; }
-.band .chip { min-height: 32px; }
+.band .chip { min-height: 44px; border-block: 6px solid transparent; background-clip: padding-box; }
 
 .scrim { position: fixed; inset: 0; z-index: 40; background: var(--v4-scrim, rgb(16 20 19 / 32%)); display: flex; align-items: flex-end; justify-content: center; }
 .clear { background: transparent; align-items: center; }
 .sheet { width: min(100%, 560px); max-height: 82dvh; display: flex; flex-direction: column; background: var(--v4-sheet, #fff);
   color: var(--v4-ink, #141417); border-radius: 20px 20px 0 0; box-shadow: 0 8px 24px var(--v4-shadow, rgb(20 20 23 / 12%));
   padding-bottom: env(safe-area-inset-bottom); overscroll-behavior: contain; }
-.pop { position: fixed; width: 360px; max-height: 420px; border: 1px solid var(--v4-line, #eceeed); border-radius: 12px;
+.pop { position: fixed; width: 360px; max-height: 420px; border: 1px solid var(--v4-line, #dfdfe3); border-radius: 12px;
   box-shadow: 0 16px 36px rgb(0 0 0 / 18%); padding: 8px 0 0; }
-.grab { flex: none; width: 36px; height: 4px; border-radius: 999px; background: var(--v4-cbb, #8a8a95); margin: 8px auto 4px; }
+.grab { flex: none; width: 36px; height: 4px; border-radius: 999px; background: var(--v4-cbb, #82828d); margin: 8px auto 4px; }
 /* The handle and head are the swipe-down area (SheetShell). */
 .sheet > .grab, .sheet .head { touch-action: none; }
 
-.find { display: flex; flex-direction: column; min-height: 0; flex: 1; color: var(--v4-ink, #131716); background: none; }
+.find { display: flex; flex-direction: column; min-height: 0; flex: 1; color: var(--v4-ink, #141417); background: none; }
 .head { display: flex; align-items: center; gap: 4px; padding: 2px 12px 2px 16px; }
 .find .head h3 { margin: 0; flex: 1; font-size: 16px; font-weight: 700; overflow-wrap: anywhere; }
-.find .icon { min-width: 44px; min-height: 44px; border: 0; border-radius: 8px; background: none; color: var(--v4-ink2, #58625f); font: inherit; font-size: 18px; cursor: pointer; }
-.note { margin: 0 16px 6px; font-size: 12px; color: var(--v4-ink3, #6b7671); }
-.q { margin: 4px 16px 6px; display: flex; align-items: center; gap: 8px; background: var(--v4-field, #f1f4f3); border-radius: 8px; padding: 0 12px; min-height: 42px; }
+.find .icon { min-width: 44px; min-height: 44px; border: 0; border-radius: 8px; background: none; color: var(--v4-ink2, #5b5c66); font: inherit; font-size: 18px; cursor: pointer; }
+.note { margin: 0 16px 6px; font-size: 12px; color: var(--v4-ink3, #666770); }
+.q { margin: 4px 16px 6px; display: flex; align-items: center; gap: 8px; background: var(--v4-field, #f3f3f5); border-radius: 8px; padding: 0 12px; min-height: 44px; }
 .find .q input { flex: 1; min-width: 0; border: 0; background: none; color: inherit; font: inherit; font-size: 16px; outline: none; padding: 8px 0; }
-.q svg { width: 16px; height: 16px; stroke: var(--v4-ink3, #6b7671); fill: none; stroke-width: 2; flex: none; }
-.sec { font-size: 12px; font-weight: 700; color: var(--v4-ink3, #6b7671); padding: 8px 16px 2px; }
+.find .q input::placeholder { color: var(--v4-ink3, #666770); opacity: 1; }
+.q svg { width: 16px; height: 16px; stroke: var(--v4-ink3, #666770); fill: none; stroke-width: 2; flex: none; }
+.sec { font-size: 12px; font-weight: 700; color: var(--v4-ink3, #666770); padding: 8px 16px 2px; }
 .recent { padding: 0 8px; }
 .rows { overflow-y: auto; padding: 0 8px 12px; flex: 1; min-height: 0; }
 .find .row { width: 100%; display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 8px; border: 0; border-radius: 8px;
   background: none; color: inherit; text-align: left; font: inherit; font-size: 16px; cursor: pointer; }
-.find .row[data-hi], .find .row:hover { background: var(--v4-field, #f1f4f3); }
+.find .row[data-hi], .find .row:hover { background: var(--v4-field, #f3f3f5); }
 .find .cur { color: var(--v4-accd, #24242c); font-weight: 700; }
 .nm { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nm mark { background: none; color: var(--v4-accd, #24242c); font-weight: 700; }
-.path { color: var(--v4-ink3, #6b7671); font-weight: 400; }
-.tag { font-size: 12px; color: var(--v4-ink3, #6b7671); border: 1px solid var(--v4-line, #eceeed); border-radius: 8px; padding: 0 4px; }
+.path { color: var(--v4-ink3, #666770); font-weight: 400; }
+.tag { font-size: 12px; color: var(--v4-ink3, #666770); border: 1px solid var(--v4-line, #dfdfe3); border-radius: 8px; padding: 0 4px; }
 .ok { color: var(--v4-accd, #24242c); font-weight: 700; }
 .find .sub1 { padding-left: 32px; font-size: 13px; }
 .find .newRow { color: var(--v4-accd, #24242c); font-weight: 700; }
-.find .tog { color: var(--v4-ink3, #6b7671); font-size: 13px; }
-.fail { margin: 0 16px 6px; font-size: 13px; font-weight: 600; color: var(--v4-red, #c2410c); }
-.empty { color: var(--v4-ink3, #6b7671); font-size: 13px; padding: 8px; margin: 0; }
-.keys { font-size: 12px; color: var(--v4-ink3, #6b7671); padding: 8px 16px 8px; border-top: 1px solid var(--v4-line, #eceeed); }
-.keys kbd { font-family: inherit; font-size: 12px; border: 1px solid var(--v4-line, #eceeed); border-bottom-width: 2px; border-radius: 8px;
-  padding: 0 4px; background: var(--v4-field, #f1f4f3); color: var(--v4-ink2, #58625f); }
+.find .tog { color: var(--v4-ink3, #666770); font-size: 13px; }
+.fail { margin: 0 16px 6px; font-size: 13px; font-weight: 600; color: var(--v4-red, #c0261a); }
+.empty { color: var(--v4-ink3, #666770); font-size: 13px; padding: 8px; margin: 0; }
+.keys { font-size: 12px; color: var(--v4-ink3, #666770); padding: 8px 16px 8px; border-top: 1px solid var(--v4-line, #dfdfe3); }
+.keys kbd { font-family: inherit; font-size: 12px; border: 1px solid var(--v4-line, #dfdfe3); border-bottom-width: 2px; border-radius: 8px;
+  padding: 0 4px; background: var(--v4-field, #f3f3f5); color: var(--v4-ink2, #5b5c66); }

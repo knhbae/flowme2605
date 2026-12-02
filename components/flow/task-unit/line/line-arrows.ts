@@ -3,6 +3,12 @@
 // Folded groups are not rendered, so they are passed over. The caret lands nearest the same spot across (else at the
 // end). Inside a line that wraps, ↑·↓ keep the browser's own move. Loaded with LineV21 (preview accounts only): it listens
 // on the document itself, so the screens every account loads carry nothing for it.
+import {
+  adjacentIndexByOrder,
+  compareNodeOrder,
+  HEADER_BRIDGE_SELECTOR,
+  LINE_FIELD_SELECTOR,
+} from '../../../../lib/flow/task-unit/compute/keyboard-nav';
 import { revealLine } from '../today/reveal';
 
 /** A caret position: the row it is on (0 = first) and its distance from the field's left inner edge. */
@@ -57,13 +63,13 @@ export function spotsOf(el: HTMLTextAreaElement): Spot[] {
   return out;
 }
 
-const FIELDS = 'textarea[data-tu-title], textarea[aria-label="메모"]';
+const FIELDS = LINE_FIELD_SELECTOR;
 /** The line fields shown with `el`, in screen order: in its detail page, pane or scrolling list; hidden ones left out. */
-function fieldsWith(el: HTMLTextAreaElement): HTMLTextAreaElement[] {
+function fieldsWith(el: Element): HTMLTextAreaElement[] {
   const page = el.closest('[data-v4-detail-page]');
   const root = el.closest('[data-v4-detail-page], [data-tu-pane], [data-tu-scroll]') ?? el.closest('[data-tu-preview]') ?? document;
   return [...root.querySelectorAll<HTMLTextAreaElement>(FIELDS)]
-    .filter(f => f === el || (f.getClientRects().length > 0 && f.closest('[data-v4-detail-page]') === page));
+    .filter(f => f === el || (!f.readOnly && f.getClientRects().length > 0 && f.closest('[data-v4-detail-page]') === page));
 }
 const inner = (el: HTMLTextAreaElement) => el.getBoundingClientRect().left + el.clientLeft;
 
@@ -82,21 +88,48 @@ export function moveAcross(el: HTMLTextAreaElement, up: boolean): boolean {
   return true;
 }
 
+/** ↑ or ↓ from a focused folder head or repeat group head: jumps to the adjacent visible line field in document order. */
+export function moveFromHeader(header: HTMLElement, up: boolean): boolean {
+  const list = fieldsWith(header);
+  if (!list.length) return false;
+  const orders = list.map(f => compareNodeOrder(header, f));
+  const idx = adjacentIndexByOrder(orders, up ? -1 : 1);
+  if (idx === null) return false;
+  const target = list[idx];
+  const caret = landing(spotsOf(target), 0, up);
+  target.focus({ preventScroll: true });
+  target.setSelectionRange(caret, caret);
+  revealLine(target);
+  return true;
+}
+
 /** The fields being composed (Korean IME): ↑·↓ belong to the composition there. */
 const composing = new WeakSet<EventTarget>();
 type Key = Pick<KeyboardEvent, 'key' | 'keyCode' | 'isComposing' | 'shiftKey' | 'altKey' | 'ctrlKey' | 'metaKey' | 'target' | 'defaultPrevented'>;
 /**
- * ↑ or ↓ alone on a write line or a memo of a preview screen, outside a composition: moves across lines (true when it
- * did; the browser's own move is then stopped). `move` is moveAcross (a stand-in in tests).
+ * ↑ or ↓ alone on a write line, repeat line, memo, or folder/repeat header of a preview screen, outside a composition:
+ * moves across lines (true when it did; the browser's own move is then stopped). `move` is moveAcross (a stand-in in tests).
  */
-export function arrowKey(e: Key, move: (el: HTMLTextAreaElement, up: boolean) => boolean = moveAcross): boolean {
+export function arrowKey(
+  e: Key,
+  move: (el: HTMLTextAreaElement, up: boolean) => boolean = moveAcross,
+  bridge: (header: HTMLElement, up: boolean) => boolean = moveFromHeader,
+): boolean {
   const up = e.key === 'ArrowUp';
   if ((!up && e.key !== 'ArrowDown') || e.defaultPrevented || e.isComposing || e.keyCode === 229) return false;
   if (e.shiftKey || e.altKey || e.ctrlKey || e.metaKey || (e.target && composing.has(e.target))) return false;
-  const el = e.target as HTMLTextAreaElement | null;
-  if (!el || el.tagName !== 'TEXTAREA' || el.readOnly || !el.matches(FIELDS) || !el.closest('[data-tu-preview]')) return false;
+  const el = e.target as HTMLElement | null;
+  if (!el || typeof el.closest !== 'function' || !el.closest('[data-tu-preview]')) return false;
   if (behindOverlay(el)) return false;
-  return move(el, up);
+  if (el.tagName === 'TEXTAREA') {
+    const ta = el as HTMLTextAreaElement;
+    if (ta.readOnly || !ta.matches(FIELDS)) return false;
+    return move(ta, up);
+  }
+  if (el.tagName === 'INPUT' || el.tagName === 'SELECT') return false;
+  const header = el.matches(HEADER_BRIDGE_SELECTOR) ? el : el.closest<HTMLElement>(HEADER_BRIDGE_SELECTOR);
+  if (!header) return false;
+  return bridge(header, up);
 }
 
 /** What covers the screen and holds the keys: dialogs, the write popup, the record sheet, the phone's 자세히 page. */

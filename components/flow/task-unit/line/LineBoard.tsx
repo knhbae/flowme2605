@@ -105,7 +105,9 @@ export function LineBoard({ items, label, done, sheet, reveal = true, inline = f
   };
   const keepFocus = (event: SyntheticEvent) => {
     byKeys.current = false;
-    if (event.target instanceof Element && event.target.closest('button') && !event.target.closest('[data-board-sheet]')) event.preventDefault();
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target || target.closest('input, textarea, select, label')) return;
+    if (target.closest('button')) event.preventDefault();
   };
   return <div ref={bar} className={styles.board + (inline ? ' ' + styles.inline : '')} role="group" aria-label={label} data-tu-line-board=""
     data-rows={rows} data-board-inline={inline ? '' : undefined} onPointerDown={keepFocus} onMouseDown={keepFocus} onKeyDown={keyDown}>

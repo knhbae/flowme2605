@@ -1,21 +1,21 @@
 .line { position: relative; min-width: 0; color: var(--flowme-text, #21211e); }
-.main { display: grid; align-items: start; grid-template-columns: 38px minmax(0, 1fr) max-content 38px; }
+.main { display: grid; align-items: start; grid-template-columns: 44px minmax(0, 1fr) max-content 44px; }
 .title, .memo {
   field-sizing: content; box-sizing: border-box; display: block; width: 100%; min-width: 0;
-  min-height: 42px; padding: 8px 0; border: 0; border-radius: 0; outline-offset: 1px;
+  min-height: 44px; padding: 8px 0; border: 0; border-radius: 0; outline-offset: 1px;
   color: inherit; background: transparent; resize: none; overflow: hidden;
   font: inherit; font-size: 16px; line-height: 26px; overflow-wrap: anywhere;
 }
 .title:focus, .memo:focus { outline: none; }
-.title::placeholder { color: var(--flowme-text-tertiary, #73766f); }
+.title::placeholder { color: var(--flowme-text-tertiary, #666770); opacity: 1; }
 .complete .title { color: var(--flowme-text-secondary); text-decoration: line-through; }
-.skipped .title {color:var(--flowme-text-tertiary,#787976);}
+.skipped .title {color:var(--flowme-text-tertiary,#666770);}
 .selectLine {display:none;}
 :global([data-tu-selecting]) .selectLine {display:block;position:absolute;inset:0;width:100%;height:100%;text-align:end;padding-inline:12px;color:transparent;background:transparent;}
 :global([data-tu-selecting]) .selectLine[aria-pressed=true] {background:rgb(77 131 105 / 15%);color:var(--flowme-action);}
 .menu {user-select:none;-webkit-touch-callout:none;}
 .mark, .menu {
-  display: grid; place-items: center; min-height: 42px; width: 38px; border: 0;
+  display: grid; place-items: center; min-height: 44px; min-width: 44px; width: 44px; border: 0;
   background: none; color: var(--flowme-text-secondary); cursor: pointer;
 }
 .mark span { display: grid; place-items: center; border-radius: 100%; border: 1.5px solid currentColor; width: 18px; height: 18px; font-size: 12px; }
