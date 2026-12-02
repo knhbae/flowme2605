@@ -3,7 +3,7 @@ import test from 'node:test';
 import { createTuTransport } from '../../../../components/flow/task-unit/tu-transport';
 import { buildCalendar } from '../export/calendar';
 import { buildTaskText } from '../export/text';
-import { newBatchId, newCmdId, newDeviceId, newOpId, newRepeatId, newTaskId, newTimeBlockId } from '../model/ids';
+import { newBatchId, newCmdId, newDeviceId, newFolderId, newOpId, newRepeatId, newTaskId, newTimeBlockId } from '../model/ids';
 import type { TuOp } from '../model/ops';
 import { droppedOwnKeys, nextExtra, nextGoal, unknownOwnKeys } from '../model/task-extra';
 import type { TuLink } from '../model/task-links';
@@ -14,7 +14,8 @@ import { memoryDatabase } from '../store/idb';
 import { TuMemoryBackend } from './memory-backend';
 import { createBackupHandler } from './backup-handler';
 import { createMigrationHandler } from './migration-handler';
-import { carriesNewFields, readTuReadGate, timeBlocksGateOn, tuGateRefusal, tuReadLevel } from './read-gate';
+import { carriesNewFields, carriesV14, DATES_MIN_READ, datesWriteOpen, FIELDS_MIN_READ, flowCarriesV14, readTuReadGate, timeBlocksGateOn, tuGateRefusal, tuReadLevel } from './read-gate';
+import { createFlowHandler, memoryFlow } from './flow-handler';
 import { createTuTasksHandler } from './tasks-handler';
 
 // Codex r2 FIX (12/1): the 링크 · 시간 조각 deploy order enforced by the server, no silent own_values loss, the old screen's
@@ -41,9 +42,9 @@ const linkSet = () => ({ kind: 'task.set', group: 'extra', id: newTaskId(), base
 const plain = () => ({ kind: 'task.set', group: 'extra', id: newTaskId(), base: 1, opId: newOpId(), at: CLOCK, value: { own_values: { place: '도서관' } } });
 
 test('읽기 수준 게이트: parsing, the level header, and which ops carry links', () => {
-  assert.deepEqual(readTuReadGate({}), { minRead: 0, fields: false, timeBlocks: false, oldScreenClosed: false });
+  assert.deepEqual(readTuReadGate({}), { minRead: 0, fields: false, timeBlocks: false, oldScreenClosed: false, dates: false });
   assert.equal(readTuReadGate({ FLOWME_TU_MIN_READ: 'two' }).minRead, 0, 'not a number: every app, but no link/block writes either');
-  assert.deepEqual(readTuReadGate({ ...localEnv, ...on }), { minRead: 2, fields: true, timeBlocks: true, oldScreenClosed: true });
+  assert.deepEqual(readTuReadGate({ ...localEnv, ...on }), { minRead: 2, fields: true, timeBlocks: true, oldScreenClosed: true, dates: false });
   assert.equal(tuReadLevel(new Headers()), 0);
   assert.equal(tuReadLevel(new Headers({ 'X-FlowMe-TU-Read': '2' })), 2);
   assert.equal(tuReadLevel(new Headers({ 'X-FlowMe-TU-Read': '2; drop' })), 0);
@@ -182,4 +183,105 @@ test('회차 링크 in exports: TXT names the day; the calendar splits only days
   const ids = [...ics.matchAll(/RECURRENCE-ID[^:]*:(\d{8})/g)].map(m => m[1]).sort();
   assert.deepEqual(ids, ['20261203', '20261204'], 'a day with only a number keeps the series; the two link days split');
   assert.match(ics, /링크: 기말 과제 제출 https:\/\/eclass\.school\.ac\.kr\/assign\/2931/);
+});
+
+// 묶음 v1.4 V0 (TECH-DESIGN §3): TU_READ_LEVEL 3, the trap fixed, FLOWME_TU_DATES_WRITE / dates-off, and the Flow route's gate.
+const v14Set = (own: unknown) => ({ kind: 'task.set', group: 'extra', id: newTaskId(), base: 1, opId: newOpId(), at: CLOCK, value: { own_values: own } });
+const v14Repeat = (rule: unknown) => ({ kind: 'repeat.put', id: newRepeatId(), opId: newOpId(), at: CLOCK,
+  row: { title: '분기 정산', rule, ends: { kind: 'none' }, start_date: TODAY } });
+const BASE = { id: 'task-m1', gap: { months: 0, days: -14 } };
+
+test('함정: a level-3 build on a MIN_READ=2 server keeps link and block writes and the closed return', async () => {
+  assert.equal(TU_READ_LEVEL, 3);
+  assert.equal(FIELDS_MIN_READ, 2);
+  assert.equal(DATES_MIN_READ, 3);
+  const level = String(TU_READ_LEVEL);
+  assert.ok(timeBlocksGateOn(on), 'MIN_READ=2 with blocks on: the gate is on (it compared against the build level before)');
+  const gate = readTuReadGate({ ...localEnv, ...on });
+  for (const op of [linkSet(), blockPut(), { kind: 'task.set', group: 'extra', value: { own_values: { after: 'task-1' } } }]) {
+    assert.equal(tuGateRefusal(gate, TU_READ_LEVEL, { kind: 'apply', batch: batch([op]) }), null, JSON.stringify(op));
+  }
+  const send = async (body: unknown) => {
+    const r = await createTuTasksHandler({ ...localEnv, ...on }, noNetwork)(req(body, level));
+    return { status: r.status, gate: r.headers.get('x-flowme-tu-gate') };
+  };
+  assert.deepEqual(await send({ kind: 'apply', batch: batch([linkSet()]) }), { status: 200, gate: null });
+  assert.deepEqual(await send({ kind: 'apply', batch: batch([blockPut()]) }), { status: 200, gate: null });
+  const ret = { kind: 'return', id: '00000000-0000-4000-8000-000000000071', expectedCursor: 0, exportDigest: 'a'.repeat(64) };
+  const migrationEnv = { FLOWME_TU_MIN_READ: '2', FLOWME_TU_TIME_BLOCKS_WRITE: 'on', FLOWME_ALPHA_OLD_SCREEN: 'open' };
+  const r = await createMigrationHandler({ ...localEnv, ...migrationEnv }, noNetwork)(req(ret, level, '/api/alpha/tasks/migration'));
+  assert.deepEqual([r.status, (await r.json() as { reason?: string }).reason], [409, 'return-closed'], 'the old screen stays closed to returns');
+  // A level-2 app on that server is still served (the floor stays 2 until V1).
+  assert.equal((await createTuTasksHandler({ ...localEnv, ...on }, noNetwork)(req({ kind: 'open' }, '2'))).status, 200);
+});
+
+test('carriesV14: own_values with base · due_base · milestone · checks · section, rules with months · from · calendar', () => {
+  for (const own of [{ base: BASE }, { due_base: BASE }, { milestone: true }, { checks: [] }, { section: 's1' }, { place: 'x', checks: ['ampm'] }]) {
+    assert.ok(carriesV14(v14Set(own)), JSON.stringify(own));
+  }
+  assert.ok(!carriesV14(v14Set({ place: '집', links: [ECLASS] })), 'dropping the last v1.4 key writes none');
+  assert.ok(!carriesV14(v14Set(null)));
+  for (const rule of [{ freq: 'yearly', months: [3, 6], month_day: 1 }, { freq: 'daily', interval: 14, from: 'plan' },
+    { freq: 'yearly', calendar: 'lunar', month: 3, month_day: 5 }]) assert.ok(carriesV14(v14Repeat(rule)), JSON.stringify(rule));
+  assert.ok(carriesV14({ kind: 'repeat.split', row: { rule: { freq: 'yearly', months: [3, 9], month_day: 1 } } }));
+  assert.ok(!carriesV14(v14Repeat({ freq: 'yearly', month: 3, month_day: 1 })));
+  assert.ok(!carriesNewFields(v14Set({ base: BASE })), 'v1.4 keys ride their own switch, not the link switch');
+});
+
+test('dates-off: v1.4 writes wait for FLOWME_TU_DATES_WRITE and read level 3 on both sides; nothing else changes', async () => {
+  const send = async (env: Record<string, string>, ops: unknown[], level = '3') => {
+    const r = await createTuTasksHandler({ ...localEnv, ...env }, noNetwork)(req({ kind: 'apply', batch: batch(ops) }, level));
+    return { status: r.status, gate: r.headers.get('x-flowme-tu-gate') };
+  };
+  const writes = [[v14Set({ milestone: true })], [v14Set({ base: BASE, place: '집' })], [v14Repeat({ freq: 'yearly', months: [3, 6, 9, 12], month_day: 1 })]];
+  for (const ops of writes) {
+    assert.deepEqual(await send({}, ops), { status: 503, gate: 'dates-off' }, 'nothing set');
+    assert.deepEqual(await send({ ...on, FLOWME_TU_DATES_WRITE: 'on' }, ops), { status: 503, gate: 'dates-off' }, 'switch on, floor still 2');
+    assert.deepEqual(await send({ ...on, FLOWME_TU_MIN_READ: '3' }, ops), { status: 503, gate: 'dates-off' }, 'floor 3, switch off');
+    assert.deepEqual(await send({ ...on, FLOWME_TU_MIN_READ: '3', FLOWME_TU_DATES_WRITE: 'on' }, ops), { status: 200, gate: null }, 'V3');
+    assert.deepEqual(await send({ ...on, FLOWME_TU_MIN_READ: '3', FLOWME_TU_DATES_WRITE: 'on' }, ops, '2'), { status: 503, gate: 'read-level' });
+  }
+  // Ordinary and link writes are untouched by the new switch; a write dropping the last v1.4 key passes.
+  assert.deepEqual(await send(on, [plain()]), { status: 200, gate: null });
+  assert.deepEqual(await send(on, [linkSet()]), { status: 200, gate: null });
+  assert.deepEqual(await send(on, [v14Set({ place: '집' })]), { status: 200, gate: null });
+  assert.ok(!datesWriteOpen(readTuReadGate({ FLOWME_TU_DATES_WRITE: 'on', FLOWME_TU_MIN_READ: '3' }), 2));
+  assert.ok(datesWriteOpen(readTuReadGate({ FLOWME_TU_DATES_WRITE: 'on', FLOWME_TU_MIN_READ: '3' }), 3));
+});
+
+test('Flow route gate: below the floor it waits like the tasks route; v1.4 drafts and import rows wait for dates', async () => {
+  const flowOwner = '00000000-0000-4000-8000-' + '8'.padStart(12, '0');
+  const backend = new TuMemoryBackend([flowOwner], () => CLOCK);
+  const flowReq = (body: unknown, level?: string) => new Request(origin + '/api/alpha/tasks/flow', { method: 'POST', body: JSON.stringify(body),
+    headers: { 'content-type': 'application/json', authorization: 'Bearer tu-local-fixture.' + flowOwner, ...(level === undefined ? {} : { 'x-flowme-tu-read': level }) } });
+  const env = { ...localEnv, FLOWME_ALPHA_TU_PUBLIC: 'enabled' };
+  const call = async (extra: Record<string, string>, level?: string) => {
+    const r = await createFlowHandler({ ...env, ...extra }, noNetwork, backend)(flowReq({ kind: 'list' }, level));
+    return { status: r.status, gate: r.headers.get('x-flowme-tu-gate') };
+  };
+  assert.deepEqual(await call({}), { status: 200, gate: null }, 'nothing set: every app');
+  assert.deepEqual(await call({ FLOWME_TU_MIN_READ: '3' }, '2'), { status: 503, gate: 'read-level' });
+  assert.deepEqual(await call({ FLOWME_TU_MIN_READ: '3' }, '3'), { status: 200, gate: null });
+  // The plan check (drafts and import rows of a newer parser build): 이정표 · 묶음 · fixed / due steps · v1.4 rows.
+  const step = { id: 's1', when: { unit: 'day', offset: -14 } };
+  assert.ok(!flowCarriesV14({ draft: { steps: [step] }, rows: { versions: [{ steps: [step], ext: { planText: 'x' } }], tasks: [{ own_values: { place: 'x' } }],
+    repeats: [{ rule: { freq: 'daily' } }] } }), 'a Flow from before is not v1.4');
+  for (const plan of [{ draft: { anchors: [], steps: [] } }, { draft: { steps: [{ ...step, anchorKey: 'a1' }] } },
+    { draft: { steps: [{ id: 's', when: { unit: 'fixed', offset: 0, date: '03-01' } }] } }, { draft: { steps: [{ ...step, dueDate: '01-31' }] } },
+    { draft: { steps: [{ ...step, repeat: { rule: { freq: 'yearly', months: [3, 9], month_day: 1 } } }] } },
+    { rows: { versions: [{ steps: [], ext: { sections: [] } }] } }, { rows: { tasks: [{ own_values: { milestone: true } }] } },
+    { rows: { repeats: [{ rule: { freq: 'daily', interval: 2, from: 'plan' } }] } }]) {
+    assert.ok(flowCarriesV14(plan as never), JSON.stringify(plan));
+  }
+  // A Flow from before still saves with the dates switch closed (memoryFlow's last argument is the handler's datesWriteOpen).
+  const folderId = newFolderId();
+  const folder = backend.handle(flowOwner, { kind: 'apply', batch: batch([{ kind: 'folder.put', id: folderId, opId: newOpId(), at: CLOCK,
+    row: { title: '이사', sort_key: 'A' } }]) });
+  assert.ok(folder.ok && !!folder.value && 'results' in folder.value && folder.value.results[0].result === 'applied', JSON.stringify(folder));
+  const draft = { title: '이사 준비', summary: '', source: { kind: 'mine', label: '', url: '' }, anchor: 'last', authorLabel: '나',
+    steps: [{ id: 'step-1', title: '짐 싸기', description: '', completion: '', sourceUrl: '', caution: '', when: { unit: 'day', offset: -14 }, time: null,
+      dueOffset: null, subchecks: [], repeat: null }] };
+  const created = memoryFlow(backend, flowOwner, { kind: 'draft.create', requestId: crypto.randomUUID(), epoch: 1, folderId, draft },
+    CLOCK, false);
+  assert.ok(created.versionId);
 });

@@ -11,12 +11,19 @@ import {readTuJson} from './validate-batch';
 import type {TuMemoryBackend} from './memory-backend';
 import {previewFromSettings} from '../compute/today-v4';
 import type {TuJsonObject} from '../model/types';
+import {datesWriteOpen,flowCarriesV14,readTuReadGate,tuReadLevel} from './read-gate';
 
 type Env=Record<string,string|undefined>;
 const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'};
 const failure=(reason:string,status=400)=>Response.json({ok:false,reason},{status,headers});
 const hash=(r:FlowWrite)=>createHash('sha256').update(canonicalJson(r)).digest('hex');
 const notFound=()=>new Response(null,{status:404,headers});
+/** 읽기 수준 게이트 (TECH-DESIGN §3): the same 503 the tasks handler answers; the app keeps the request and tries again. */
+const gated=(refusal:'read-level'|'dates-off')=>Response.json({ok:false,reason:'unavailable'},{status:503,headers:{...headers,'X-FlowMe-TU-Gate':refusal}});
+/** 묶음 v1.4: a plan that writes 이정표 · 묶음 · fixed/due steps or v1.4 rows waits for FLOWME_TU_DATES_WRITE and read level 3. */
+function demandDatesOpen(request:FlowWrite,p:{rows:{versions?:unknown[];tasks?:unknown[];repeats?:unknown[]}},open:boolean){
+  if(!open&&flowCarriesV14({draft:'draft' in request?request.draft:undefined,rows:p.rows}))throw new FlowError('dates-off');
+}
 /**
  * Without FLOWME_ALPHA_TU_PUBLIC (anonymous public Flow pages are not approved), the Flow API answers only private
  * drafts, and only for an account whose own settings name the preview (tu_accounts_v1.settings.ui_preview ===
@@ -30,7 +37,7 @@ function memorySettings(repo:TuMemoryBackend,owner:string):unknown{
   const reply=repo.handle(owner,{kind:'open'});
   return reply.ok&&reply.value&&'settings' in reply.value?reply.value.settings:null;
 }
-export function memoryFlow(repo:TuMemoryBackend,owner:string,request:unknown,now=Date.now()){
+export function memoryFlow(repo:TuMemoryBackend,owner:string,request:unknown,now=Date.now(),datesOpen=true){
   demand(!repo.accountErased(owner),'unauthenticated');
   demand(validFlowRequest(request),'invalid');
   const s=repo.flowSnapshot(owner);demand(s.state==='moved','not-enabled');
@@ -40,6 +47,7 @@ export function memoryFlow(repo:TuMemoryBackend,owner:string,request:unknown,now
   if(prior){demand(prior.hash===digest,'idempotency-conflict');return exportState(s,prior.outcome);}
   const published=request.kind==='import.create'?repo.publishedFlow(request.flowId,request.versionId):null;
   const p=planFlow(s,request,published,now);
+  demandDatesOpen(request,p,datesOpen);
   repo.commitFlow(owner,p,request.requestId,digest,request.kind);
   return exportState(nextRows(s,p),p.outcome);
 }
@@ -58,10 +66,14 @@ export function createFlowHandler(env:Env,fetcher:typeof fetch=fetch,local?:TuMe
       const body=await readTuJson(request);
       if(!open&&(!validFlowRequest(body)||!DRAFT_ONLY_KINDS.has(body.kind)))return notFound();
       demand(validFlowRequest(body),'invalid');
+      // 읽기 수준 게이트: Flow drafts and imports carry the same rows as task writes, so the same floor applies.
+      const gate=readTuReadGate(env),level=tuReadLevel(request.headers);
+      if(level<gate.minRead)return gated('read-level');
+      const datesOpen=datesWriteOpen(gate,level);
       if(memory&&fixture){
         const repo=local??(await import('./memory-backend')).localTuBackend;
         if(!open&&!draftOnlyAllowed(body.kind,memorySettings(repo,fixture[1])))return notFound();
-        return Response.json({ok:true,value:memoryFlow(repo,fixture[1],body)},{headers});
+        return Response.json({ok:true,value:memoryFlow(repo,fixture[1],body,Date.now(),datesOpen)},{headers});
       }
       if(!config)return failure('unavailable',503);
       const call=async(path:string,data?:object)=>{
@@ -85,6 +97,7 @@ export function createFlowHandler(env:Env,fetcher:typeof fetch=fetch,local?:TuMe
       const digest=hash(body);
       if(data.receipt){demand(data.receipt.hash===digest,'idempotency-conflict');return Response.json({ok:true,value:exportState(s,data.receipt.outcome)},{headers});}
       const p=planFlow(s,body,lenientPublic(data.published));
+      demandDatesOpen(body,p,datesOpen);
       const key=env.FLOWME_ALPHA_M3_SIGNING_KEY;
       demand(key&&/^[a-f0-9]{64}$/.test(key),'signing-config');
       const raw=canonicalJson({plan:p,kind:body.kind,requestId:body.requestId,hash:digest});
@@ -100,6 +113,7 @@ export function createFlowHandler(env:Env,fetcher:typeof fetch=fetch,local?:TuMe
       }
       return Response.json({ok:true,value:exportState(nextRows(s,p),p.outcome)},{headers});
     }catch(e){
+      if(e instanceof FlowError&&e.message==='dates-off')return gated('dates-off');
       const reason=e instanceof FlowError?e.message:e instanceof RangeError?'invalid':'unavailable';
       return failure(reason,reason==='unauthenticated'?401:reason==='unavailable'||reason==='signing-config'?503:['stale','idempotency-conflict','epoch-mismatch'].includes(reason)?409:400);
     }

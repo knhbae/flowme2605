@@ -7,16 +7,27 @@
 // A refused request answers 503 'unavailable': the app keeps its outbox and retries, so nothing is lost; an old app keeps
 // waiting until it is reloaded (it already shows the newer-build notice, W-VER-01).
 import { isTimeBlockOp } from '../model/time-blocks';
-import { TU_READ_LEVEL, type TuRequest } from '../model/wire';
+import { V14_TASK_KEYS } from '../model/task-base';
+import type { TuRequest } from '../model/wire';
 
 type Env = Record<string, string | undefined>;
-export type TuReadGate = { minRead: number; fields: boolean; timeBlocks: boolean; oldScreenClosed: boolean };
-export type TuGateRefusal = 'read-level' | 'fields-off' | 'time-blocks-off';
+export type TuReadGate = { minRead: number; fields: boolean; timeBlocks: boolean; oldScreenClosed: boolean; dates: boolean };
+export type TuGateRefusal = 'read-level' | 'fields-off' | 'time-blocks-off' | 'dates-off';
+/**
+ * The read level each switch's data needs, fixed per switch (TECH-DESIGN §3 '함정'). Comparing against the build's own
+ * TU_READ_LEVEL tied every older switch to the newest level: a level-3 build on a MIN_READ=2 server answered link and
+ * block writes 'fields-off' / 'time-blocks-off' and opened the old screen's return again. Never raise these two.
+ */
+export const FIELDS_MIN_READ = 2;
+/** 묶음 v1.4 (20261204100000): base · due_base · milestone · checks · section, repeat months · from · calendar, Flow 이정표·묶음. */
+export const DATES_MIN_READ = 3;
 
 /**
  * FLOWME_TU_MIN_READ: the lowest read level served (unset or not a small whole number: 0, every app).
  * FLOWME_TU_FIELDS_WRITE=on / FLOWME_TU_TIME_BLOCKS_WRITE=on: field (20261202100000) / block writes accepted, and only with
- * FLOWME_TU_MIN_READ ≥ 2.
+ * FLOWME_TU_MIN_READ ≥ 2 (FIELDS_MIN_READ).
+ * FLOWME_TU_DATES_WRITE=on: 묶음 v1.4 writes (carriesV14, flowCarriesV14) accepted, and only with FLOWME_TU_MIN_READ ≥ 3
+ * (DATES_MIN_READ). Off by default; never turned off again once a row holds a v1.4 key (TECH-DESIGN §3 끄기·롤백).
  * Block writes also need the old screen closed (FLOWME_ALPHA_OLD_SCREEN=closed): a return to it and a later re-move would
  * hard-delete the tasks and with them their blocks (FK cascade).
  */
@@ -27,12 +38,13 @@ export function readTuReadGate(env: Env): TuReadGate {
     fields: env.FLOWME_TU_FIELDS_WRITE === 'on',
     timeBlocks: env.FLOWME_TU_TIME_BLOCKS_WRITE === 'on',
     oldScreenClosed: env.FLOWME_ALPHA_TU === 'enabled' && env.FLOWME_ALPHA_OLD_SCREEN === 'closed',
+    dates: env.FLOWME_TU_DATES_WRITE === 'on',
   };
 }
 /** Whether block writes may be on: also what keeps the old screen's return closed while they are (migration-handler). */
 export function timeBlocksGateOn(env: Env): boolean {
   const gate = readTuReadGate(env);
-  return gate.timeBlocks && gate.minRead >= TU_READ_LEVEL;
+  return gate.timeBlocks && gate.minRead >= FIELDS_MIN_READ;
 }
 
 /** The read level a request declares; anything else is 0 (an app from before 12/1). */
@@ -57,12 +69,66 @@ export function carriesNewFields(op: unknown, depth = 0): boolean {
   return false;
 }
 
+const plainObject = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x);
+const V14_RULE_KEYS = ['months', 'from', 'calendar'] as const;
+/** A task own_values holding a v1.4 key, or a repeat rule holding a v1.4 rule key. */
+function v14Value(key: string, v: unknown): boolean {
+  if (key === 'own_values') return plainObject(v) && V14_TASK_KEYS.some(k => Object.hasOwn(v, k));
+  if (key === 'rule') return plainObject(v) && V14_RULE_KEYS.some(k => Object.hasOwn(v, k));
+  return false;
+}
+/**
+ * An op that writes 20261204100000's data (묶음 v1.4): an own_values holding base · due_base · milestone · checks · section
+ * (task.put cannot carry own_values; task.set 'extra' can), or a repeat rule with months · from · calendar (repeat.put,
+ * repeat.split). A write that removes the last such key carries none.
+ */
+export function carriesV14(op: unknown, depth = 0): boolean {
+  if (!plainObject(op) || depth > 4) return false;
+  for (const [k, v] of Object.entries(op)) {
+    if (v14Value(k, v)) return true;
+    if (plainObject(v) && carriesV14(v, depth + 1)) return true;
+  }
+  return false;
+}
+
+const V14_STEP_KEYS = ['anchorKey', 'sectionKey', 'dueDate'] as const;
+function v14Step(step: unknown): boolean {
+  if (!plainObject(step)) return false;
+  if (V14_STEP_KEYS.some(k => Object.hasOwn(step, k))) return true;
+  if (plainObject(step.when) && step.when.unit === 'fixed') return true;
+  return plainObject(step.repeat) && v14Value('rule', step.repeat.rule);
+}
+function v14Flow(x: unknown): boolean {
+  if (!plainObject(x)) return false;
+  if (['anchors', 'sections'].some(k => Object.hasOwn(x, k))) return true;
+  if (plainObject(x.ext) && ['anchors', 'sections'].some(k => Object.hasOwn(x.ext as object, k))) return true;
+  return Array.isArray(x.steps) && x.steps.some(v14Step);
+}
+/**
+ * A Flow write (server/flow-handler.ts) that carries 묶음 v1.4 data: a draft or version with 이정표 · 묶음 (`anchors`,
+ * `sections`, top level or in ext) or a step with anchorKey · sectionKey · dueDate · when.unit 'fixed' · a v1.4 repeat rule;
+ * or rows an import makes (tasks with v1.4 own_values, repeats with v1.4 rules). Pass the request's draft and the plan's rows.
+ */
+export function flowCarriesV14(x: { draft?: unknown; rows?: { versions?: unknown[]; tasks?: unknown[]; repeats?: unknown[] } }): boolean {
+  if (v14Flow(x.draft)) return true;
+  const rows = x.rows;
+  if (!rows) return false;
+  return (rows.versions ?? []).some(v14Flow) || (rows.tasks ?? []).some(t => plainObject(t) && v14Value('own_values', t.own_values)) ||
+    (rows.repeats ?? []).some(r => plainObject(r) && v14Value('rule', r.rule));
+}
+/** Whether 묶음 v1.4 writes may reach the database for a request at `level`. */
+export function datesWriteOpen(gate: TuReadGate, level: number): boolean {
+  return gate.dates && gate.minRead >= DATES_MIN_READ && level >= DATES_MIN_READ;
+}
+
 export function tuGateRefusal(gate: TuReadGate, level: number, body: TuRequest<unknown>): TuGateRefusal | null {
   if (level < gate.minRead) return 'read-level';
   if (body.kind !== 'apply') return null;
   const ops: unknown[] = body.batch.commands.flatMap(c => c.ops as unknown[]);
-  const floor = gate.minRead >= TU_READ_LEVEL && level >= TU_READ_LEVEL;
+  // Each switch against its own fixed level (never the build's TU_READ_LEVEL, see FIELDS_MIN_READ).
+  const floor = gate.minRead >= FIELDS_MIN_READ && level >= FIELDS_MIN_READ;
   if (ops.some(op => carriesNewFields(op)) && !(gate.fields && floor)) return 'fields-off';
   if (ops.some(op => isTimeBlockOp(op as { kind: string })) && !(gate.timeBlocks && floor && gate.oldScreenClosed)) return 'time-blocks-off';
+  if (ops.some(op => carriesV14(op)) && !datesWriteOpen(gate, level)) return 'dates-off';
   return null;
 }
