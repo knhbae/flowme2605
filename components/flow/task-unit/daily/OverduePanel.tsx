@@ -57,7 +57,7 @@ export function OverduePanel({store,today,model,screen}:{store:TuStore;today:str
       return detachOps(store,repeat,item.date,when);
     }
     const row=store.getTask(item.id);
-    return row && !row.deleted_at && row.status==='open'?overdueMoveOps(row,when,today):[];
+    return row && !row.deleted_at && row.status==='open'?overdueMoveOps(row,when,today,store.getTimeBlocks?.()):[];
   }
   function timeOf(item:OverdueItem) {
     if(item.kind==='task')return store.getTask(item.id)?.do_time??null;

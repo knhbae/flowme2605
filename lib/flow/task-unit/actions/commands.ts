@@ -115,7 +115,12 @@ export function detachTask(data:Data,row:TuTask,today=localToday()):TuOp[]{
   const {keys:[sort_key],reorder}=between(data,peers,own?peers.at(-1):root);
   const ops:TuOp[]=[...reorder,{...head(row.id),kind:'task.set',base:row.seq,group:'parent',value:{parent_id:null,sort_key}}];
   if(row.folder_id!==root.folder_id)ops.push({...head(row.id),kind:'task.set',base:row.seq,group:'folder',value:{folder_id:root.folder_id}});
-  if(!own && !sameWhen(row,root))ops.push({...head(row.id),kind:'task.move',base:row.seq,today,to:whenOf(root),sort_key});
+  if(!own && !sameWhen(row,root)){
+    const to=whenOf(root);
+    ops.push({...head(row.id),kind:'task.move',base:row.seq,today,to,sort_key});
+    const blocks=data.getTimeBlocks?.();
+    if(blocks?.length)ops.push(...blocksLeftByMove({...row,parent_id:null},blocks,to));
+  }
   return checkCommand(ops);
 }
 export function convertToFolder(data:Data,row:TuTask,today=localToday()):TuOp[]{

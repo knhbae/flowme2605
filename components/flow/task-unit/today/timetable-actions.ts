@@ -16,7 +16,7 @@ import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import type { TuOccurrence, TuRepeat } from '../../../../lib/flow/task-unit/model/stage3';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import { readExtra } from '../../../../lib/flow/task-unit/model/task-extra';
-import { TIME_BLOCK_LIMITS, type TuTimeBlock } from '../../../../lib/flow/task-unit/model/time-blocks';
+import type { TuTimeBlock } from '../../../../lib/flow/task-unit/model/time-blocks';
 import type { TuTask } from '../../../../lib/flow/task-unit/model/types';
 import { occurrenceFinishOps, taskFinishOps } from './record/record-model';
 import type { Snack } from './preview-context';
@@ -103,7 +103,7 @@ export function ttLength(store: TuStore, s: TtSubject, minutes: number, mode: 'c
   if (s.kind === 'task') {
     const task = store.getTask(s.task.id);
     if (mode === 'resize') {
-      const res = buildDurationResizeOp(task, minutes, s.baseSeq ?? task?.seq, readExtra(s.task.own_values).duration ?? null, TIME_BLOCK_LIMITS.minMinutes);
+      const res = buildDurationResizeOp(task, minutes, s.baseSeq ?? task?.seq, readExtra(s.task.own_values).duration ?? null);
       return res.ok ? { ok: true, ops: res.ops, text: res.notice, undo: true } : { ok: false, message: res.reason === 'bounds' ? MIDNIGHT : res.message };
     }
     const res = buildDurationChipOp(task, formatDurationMinutes(minutes), s.baseSeq ?? task?.seq, readExtra(s.task.own_values).duration ?? null);

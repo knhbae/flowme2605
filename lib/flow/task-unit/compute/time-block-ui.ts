@@ -1,6 +1,7 @@
 // Time Blocks UI pure rules (T3, TIME-BLOCKS-PLAN-v1 §§2–4, user feedback 2026-12-01/02).
 // Lazy-loaded by timetable compute/views only — never imported on the initial TuApp / TuLine path.
 import { amountAsOf } from './continue-day';
+import { isTuDate } from './dates';
 import { amountText, type RecordView } from './record-kind';
 import { DAY_MINUTES } from './line-time';
 import { readGoal } from '../model/task-extra';
@@ -193,10 +194,15 @@ export function canPlaceBlockOnDay(
     return { ok: false, reason: 'done', message: '끝낸 일은 시간표에 더 놓을 수 없어요' };
   }
   const ongoing = readOngoing(task.ext);
+  const movingExisting = Boolean(opts.ignoreBlockId);
   if (ongoing && ongoing.mode === 'paused') {
-    return { ok: false, reason: 'paused', message: '잠시 멈춘 일은 다시 시작한 뒤 놓을 수 있어요' };
-  }
-  if (!blockDayAllowed(task, day)) {
+    if (!movingExisting) {
+      return { ok: false, reason: 'paused', message: '잠시 멈춘 일은 다시 시작한 뒤 놓을 수 있어요' };
+    }
+    if (!isTuDate(day)) {
+      return { ok: false, reason: 'day', message: '올바른 날짜가 아니에요' };
+    }
+  } else if (!blockDayAllowed(task, day)) {
     const message = task.do_unit === 'week'
       ? '이번 주 안의 날에만 놓을 수 있어요'
       : task.do_unit === 'month'
@@ -224,6 +230,7 @@ export function isOrphanBlock(
   block: Pick<TuTimeBlock, 'day' | 'deleted_at'>,
 ): boolean {
   if (block.deleted_at || task.deleted_at || task.status !== 'open') return false;
+  if (readOngoing(task.ext)) return false;
   return !blockDayAllowed(task, block.day);
 }
 

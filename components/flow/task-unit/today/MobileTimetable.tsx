@@ -11,7 +11,7 @@ import { LIFT_VIBRATE_MS, LONG_PRESS_MS } from '../../../../lib/flow/task-unit/a
 import { addDays } from '../../../../lib/flow/task-unit/compute/dates';
 import { isImeComposing } from '../../../../lib/flow/task-unit/compute/line-input';
 import {
-  blockKeyOpens, canLiftBlock, defaultWriteFolder, edgeScrollStep, gridHeight, gridStartHour, hm,
+  blockKeyOpens, canLiftBlock, defaultWriteFolder, dragStartMinutes, edgeScrollStep, gridHeight, gridStartHour, hm,
   layoutTimetable, minuteY, nextBlockLength, nextFreeSlot, nextLength, pressMove, shiftedStart, timetableDay, ttDayLabel,
   TT_ADJUST_MIN, TT_HOUR_PX, TT_NO_FOLDER, TT_SLOT_PX, TT_SUPPRESS_CLICK_MS, undoneWriteText, writeMemoFor, type TtTimed, type TtUnplaced,
 } from '../../../../lib/flow/task-unit/compute/mobile-timetable';
@@ -20,7 +20,7 @@ import {
   dragStartMinutesSnapped, folderDisplayLabels, folderOpenLabel, resizeDurationMinutesSnapped, slotFractionLabel,
 } from '../../../../lib/flow/task-unit/compute/time-block-ui';
 import type { DailyTarget } from '../../../../lib/flow/task-unit/compute/search';
-import { blockDurationMinutes, DAY_MINUTES, isImportedFlowTask, type DurationInfo } from '../../../../lib/flow/task-unit/compute/time-grid';
+import { blockDurationMinutes, DAY_MINUTES, type DurationInfo } from '../../../../lib/flow/task-unit/compute/time-grid';
 import { monthDay, repeatOnDList } from '../../../../lib/flow/task-unit/compute/today-d4';
 import { isOpenOngoing } from '../../../../lib/flow/task-unit/model/ongoing-read';
 import type { TuOccurrence, TuRepeat } from '../../../../lib/flow/task-unit/model/stage3';
@@ -179,16 +179,19 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
     }
   }
 
-  // ---- long press: 0.45 s still lifts a block (buzz); it snaps to 5 minutes and scrolls the body at its edges ----
+  // ---- long press: 0.45 s still lifts a block (buzz); time blocks snap to 5 min, main/repeat blocks snap to 30 min ----
   const drag = useRef<{ end: (keepLift?: boolean) => void; lifted: (p: Press) => void }>({ end: () => {}, lifted: () => {} });
   useEffect(() => {
     let frame = 0;
     const place = () => {
       const p = pressRef.current, grid = gridRef.current;
       if (!p?.lifted || !grid) return;
-      const at = dragStartMinutesSnapped(
-        p.lastY, grid.getBoundingClientRect().top, p.grab, blockDurationMinutes(p.info), live.current.startHour, TT_HOUR_PX, BLOCK_SNAP_MINUTES,
-      );
+      const isBlockSlot = p.subject.kind === 'task' && !!p.subject.block;
+      const at = isBlockSlot
+        ? dragStartMinutesSnapped(
+            p.lastY, grid.getBoundingClientRect().top, p.grab, blockDurationMinutes(p.info), live.current.startHour, TT_HOUR_PX, BLOCK_SNAP_MINUTES,
+          )
+        : dragStartMinutes(p.lastY, grid.getBoundingClientRect().top, p.grab, p.info, live.current.startHour);
       if (at !== p.at) { p.at = at; setLift({ key: p.key, at }); }
     };
     const loop = () => {
@@ -270,8 +273,8 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
 
   function startBlockResize(e: ReactPointerEvent<HTMLSpanElement>, item: TtTimed) {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
-    if (store.readOnly || item.done || item.durationInfo.kind === 'goal') return;
-    if (item.kind === 'task' && isImportedFlowTask(item.task)) return;
+    if (item.kind !== 'task' || item.slotKind !== 'block' || !item.block) return;
+    if (store.readOnly || item.done) return;
     e.stopPropagation();
     drag.current.end();
     const initialMin = blockDurationMinutes(item.durationInfo);
@@ -406,7 +409,10 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
     const startTo = (d: number) => shiftedStart(item.startMin, d, item.durationInfo, startHour);
     const lenTo = (d: number) => isBlockSlot
       ? nextBlockLength(dur, d, item.startMin)
-      : (Math.abs(d) === 5 ? nextBlockLength(dur, d, item.startMin, item.durationInfo.kind === 'goal') : nextLength(item.durationInfo, d, item.startMin));
+      : nextLength(item.durationInfo, d, item.startMin);
+    const adjustChips = isBlockSlot
+      ? ([['start', -TT_ADJUST_MIN, '시작 −30분'], ['start', TT_ADJUST_MIN, '시작 +30분'], ['len', -TT_ADJUST_MIN, '길이 −30분'], ['len', TT_ADJUST_MIN, '길이 +30분'], ['len', -5, '길이 −5분'], ['len', 5, '길이 +5분']] as const)
+      : ([['start', -TT_ADJUST_MIN, '시작 −30분'], ['start', TT_ADJUST_MIN, '시작 +30분'], ['len', -TT_ADJUST_MIN, '길이 −30분'], ['len', TT_ADJUST_MIN, '길이 +30분']] as const);
     const lineShown = item.kind === 'task' || day < today || repeatOnDList(day, today, 'day');
     const ongoing = isOngoing(item);
     const fLabels = folderLabels(item.folderId);
@@ -443,7 +449,7 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
             </button>}
       </div>
       {!item.done && <div className={s.chips} data-v4-tt-adjust="">
-        {([['start', -TT_ADJUST_MIN, '시작 −30분'], ['start', TT_ADJUST_MIN, '시작 +30분'], ['len', -TT_ADJUST_MIN, '길이 −30분'], ['len', TT_ADJUST_MIN, '길이 +30분'], ['len', -5, '길이 −5분'], ['len', 5, '길이 +5분']] as const).map(([k, d, label]) => {
+        {adjustChips.map(([k, d, label]) => {
           const next = k === 'start' ? startTo(d) : lenTo(d);
           return <button key={k + d} type="button" className={s.chip} data-v4-tt-adj={k + ':' + d} disabled={ro || next === null}
             onClick={() => { if (next !== null) void commit(k === 'start' ? ttSetTime(store, subject, day, next, today, 'shift') : ttLength(store, subject, next)); }}>{label}</button>;
@@ -590,7 +596,7 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
           const display = blockDisplayParts({ minutes, hasFolder: Boolean(fLabels), lanes: item.lanes });
           const frac = item.kind === 'task' ? slotFractionLabel(item.slotIndex ?? 1, item.slotTotal ?? 1) : null;
           const faint = item.kind === 'task' && !!item.faint;
-          const canResize = !store.readOnly && !item.done && item.durationInfo.kind !== 'goal' && !(item.kind === 'task' && isImportedFlowTask(item.task));
+          const canResize = item.kind === 'task' && item.slotKind === 'block' && !!item.block && !store.readOnly && !item.done;
           const width = 100 / item.lanes;
           const height = activeResize
             ? Math.max(26, minuteY(Math.min(DAY_MINUTES, item.startMin + activeResize.minutes), startHour) - minuteY(item.startMin, startHour) - 4)

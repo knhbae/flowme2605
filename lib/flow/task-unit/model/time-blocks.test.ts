@@ -206,22 +206,24 @@ test('시간 조각 × 하는 중 v2: a dated 하는 중 takes blocks on any day
     const live = () => liveTimeBlocks(store.getTimeBlocks!(), x => store.getTask(x)).map(b => b.id).sort();
     assert.deepEqual(live(), [morning, friday].sort());
 
-    // 시간 해제 on the representative time: the earliest block becomes it, the marker stays, one undo brings both back.
+    // 시간 해제 on the representative time: the earliest block becomes it (with its duration carried over), the marker stays, one undo brings all back.
     t = store.getTask(id)!;
     const promote = promoteBlockOps(t, store.getTimeBlocks!(), TODAY, { writeBlocks: true, now: CLOCK });
-    assert.deepEqual(promote.map(o => o.kind), ['task.move', 'block.delete']);
+    assert.deepEqual(promote.map(o => o.kind), ['task.move', 'task.set', 'block.delete']);
     await store.commitOps(promote);
     await store.flush();
     t = store.getTask(id)!;
     assert.equal(t.do_time?.slice(0, 5), '09:00');
+    assert.deepEqual(t.own_values, { duration: '1시간' }, 'promoted block length carries over to 걸리는 시간');
     assert.equal(readOngoing(t.ext)?.mode, 'active', 'a v2 move keeps 하는 중');
     assert.deepEqual(live(), [friday]);
     await store.undo();
     await store.flush();
     t = store.getTask(id)!;
     assert.equal(t.do_time?.slice(0, 5), '20:00');
+    assert.equal(t.own_values, null, 'undo restores previous own_values');
     assert.equal(readOngoing(t.ext)?.mode, 'active');
-    assert.deepEqual(live(), [morning, friday].sort(), 'undo brings the time and the block back');
+    assert.deepEqual(live(), [morning, friday].sort(), 'undo brings the time, duration and block back');
 
     // Moving the date: no block is dropped and the marker stays.
     const move = { do_unit: 'day' as const, do_date: '2026-12-03', do_time: '20:00' };
@@ -306,9 +308,10 @@ test('시간 조각 helpers: days a block may use, representative time promotion
   const t = task();
   const later = block({ target_id: t.id, start_min: 900 }), earlier = block({ target_id: t.id, start_min: 780 });
   const ops = promoteBlockOps(t, [later, earlier], TODAY, { writeBlocks: true, now: CLOCK });
-  assert.deepEqual(ops.map(o => o.kind), ['task.move', 'block.delete']);
+  assert.deepEqual(ops.map(o => o.kind), ['task.move', 'task.set', 'block.delete']);
   assert.equal(ops[0].kind === 'task.move' && ops[0].to.do_time, '13:00');
-  assert.equal(ops[1].id, earlier.id);
+  assert.deepEqual(ops[1].kind === 'task.set' && ops[1].group === 'extra' ? ops[1].value.own_values : null, { duration: '1시간' });
+  assert.equal(ops[2].id, earlier.id);
   assert.deepEqual(promoteBlockOps({ ...t, do_time: null }, [later], TODAY, { writeBlocks: true }), []);
   const made = timeBlockInverse({ kind: 'block.put', id: later.id, opId: 'op', at: CLOCK, target: 'task', targetId: t.id, day: TODAY, start: 1, minutes: 5 }, undefined, CLOCK);
   assert.equal(made?.kind, 'block.delete');

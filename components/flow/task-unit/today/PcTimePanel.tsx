@@ -143,6 +143,8 @@ type DragState = {
   taskId: string;
   title: string;
   baseSeq: number;
+  /** True when dragging an existing time block (5-minute snap; main slots and repeats keep 30-minute snap). */
+  isBlock: boolean;
   /** Imported Flow steps and repeat occurrences stay on their day: other days show no drop preview. */
   dayLocked: boolean;
   originDay: string | null;
@@ -1087,6 +1089,7 @@ export function PcTimePanel({
     grabOffsetY: number,
     durationInfo: DurationInfo,
     allowListHead: boolean,
+    snapStep: number = STEP_MINUTES,
   ): { hover: DragHover; headEl: HTMLElement | null } => {
     const el = document.elementFromPoint(clientX, clientY);
     if (!el) return { hover: null, headEl: null };
@@ -1095,7 +1098,7 @@ export function PcTimePanel({
     if (gridCol && gridCol.dataset.v4GridDay) {
       const rect = gridCol.getBoundingClientRect();
       const y = clientY - rect.top - grabOffsetY;
-      const startMin = pxToSnappedMinutes(y, DEFAULT_HOUR_PX, GRID_START_HOUR, STEP_MINUTES);
+      const startMin = pxToSnappedMinutes(y, DEFAULT_HOUR_PX, GRID_START_HOUR, snapStep);
       const durForCheck = durationInfo.kind === 'unknown' ? null : blockDurationMinutes(durationInfo);
       return {
         hover: { kind: 'grid', day: gridCol.dataset.v4GridDay, startMin, blocked: exceedsMidnight(startMin, durForCheck) },
@@ -1210,6 +1213,8 @@ export function PcTimePanel({
       window.removeEventListener('click', onSwallowClick, true);
     };
 
+    const isBlock = Boolean(block);
+    const snapStep = isBlock ? BLOCK_SNAP_MINUTES : STEP_MINUTES;
     const onMove = (e: PointerEvent) => {
       const dx = e.clientX - startX, dy = e.clientY - startY;
       const dist = Math.hypot(dx, dy);
@@ -1217,12 +1222,12 @@ export function PcTimePanel({
         if (dist < (origin === 'list' ? 8 : 5)) return;
         // For list-handle drags, only take over once the pointer actually enters the time grid or all-day bar.
         if (origin === 'list' && fromHandle) {
-          const probe = hitTest(e.clientX, e.clientY, 0, durationInfo, false);
+          const probe = hitTest(e.clientX, e.clientY, 0, durationInfo, false, snapStep);
           if (!probe.hover) return;
         }
         // For unfocused list-line drags, ignore clearly vertical list scrolling until moving toward the side panel.
         if (origin === 'list' && !fromHandle && Math.abs(dy) > Math.abs(dx) * 1.4) {
-          const probe = hitTest(e.clientX, e.clientY, 0, durationInfo, false);
+          const probe = hitTest(e.clientX, e.clientY, 0, durationInfo, false, snapStep);
           if (!probe.hover) { cleanup(); return; }
         }
         active = true;
@@ -1232,7 +1237,7 @@ export function PcTimePanel({
       }
 
       if (e.cancelable) e.preventDefault();
-      const { hover, headEl } = hitTest(e.clientX, e.clientY, grabOffsetY, durationInfo, origin !== 'list');
+      const { hover, headEl } = hitTest(e.clientX, e.clientY, grabOffsetY, durationInfo, origin !== 'list', snapStep);
       lastHover = hover;
       const nextHead = dayLocked && hover?.kind === 'list-head' && hover.day !== originDay ? null : headEl;
       if (nextHead !== highlightedHead) {
@@ -1242,7 +1247,7 @@ export function PcTimePanel({
           highlightedHead = nextHead;
         }
       }
-      setDrag({ taskId: dragKey, title, baseSeq, dayLocked, originDay, durationInfo, origin, x: e.clientX, y: e.clientY, hover });
+      setDrag({ taskId: dragKey, title, baseSeq, isBlock, dayLocked, originDay, durationInfo, origin, x: e.clientX, y: e.clientY, hover });
     };
 
     const onUp = () => {
@@ -1339,7 +1344,7 @@ export function PcTimePanel({
 
   const totalHeight = (GRID_END_HOUR - GRID_START_HOUR) * DEFAULT_HOUR_PX;
   const activeDragDur = drag ? (drag.durationInfo.kind === 'unknown' ? null : blockDurationMinutes(drag.durationInfo)) : null;
-  const blockedStart = blockedBandStartMinutes(activeDragDur);
+  const blockedStart = blockedBandStartMinutes(activeDragDur, drag?.isBlock ? BLOCK_SNAP_MINUTES : STEP_MINUTES);
   const blockedTop = timeToPx(blockedStart, DEFAULT_HOUR_PX);
   const blockedHeight = Math.max(0, totalHeight - blockedTop);
   const popTask = popover ? tasks.find(t => t.id === popover.taskId && !t.deleted_at) ?? store.getTask(popover.taskId) : null;

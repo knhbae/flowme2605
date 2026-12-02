@@ -3,7 +3,7 @@
 // 5-minute span validation, promotion on main-slot removal, and Korean notice strings.
 import { localToday } from '../compute/dates';
 import { DAY_MINUTES, formatTimeMinutes, parseTimeMinutes, readTaskDuration } from '../compute/line-time';
-import { canPlaceBlockOnDay } from '../compute/time-block-ui';
+import { BLOCK_SNAP_MINUTES, canPlaceBlockOnDay } from '../compute/time-block-ui';
 import { blockDurationMinutes, formatDurationMinutes } from '../compute/time-grid';
 import { euroRo, monthDay } from '../compute/today-d4';
 import { newOpId, newTimeBlockId } from '../model/ids';
@@ -20,15 +20,15 @@ export type TimeBlockStoreData = Pick<TuStore, 'getTask' | 'getTasks' | 'getFold
 
 export type TimeBlockCmdResult =
   | { ok: true; ops: TuOp[]; notice: string; undo: boolean; slotKind: 'main' | 'block'; blockId?: string }
-  | { ok: false; reason: 'missing' | 'done' | 'paused' | 'day' | 'limit' | 'midnight' | 'noop' | 'off'; message?: string };
+  | { ok: false; reason: 'missing' | 'done' | 'paused' | 'day' | 'limit' | 'midnight' | 'noop' | 'off' | 'subtask'; message?: string };
 
 const MIDNIGHT_MSG = '24:00을 넘을 수 없어요';
 
 function defaultBlockMinutes(task: Pick<TuTask, 'own_values'>, startMin: number, explicit?: number): number {
   const info = readTaskDuration(task.own_values);
   const raw = explicit ?? (info.kind !== 'unknown' ? info.minutes : TIME_BLOCK_LIMITS.defaultMinutes);
-  const clamped = Math.max(TIME_BLOCK_LIMITS.minMinutes, Math.min(TIME_BLOCK_LIMITS.maxMinutes, Math.round(raw)));
-  // If the task's usual duration would overflow midnight, shrink only if explicit wasn't set? No — refuse midnight overflow so user knows.
+  const snapped = Math.round(raw / BLOCK_SNAP_MINUTES) * BLOCK_SNAP_MINUTES;
+  const clamped = Math.max(TIME_BLOCK_LIMITS.minMinutes, Math.min(TIME_BLOCK_LIMITS.maxMinutes, snapped));
   void startMin;
   return clamped;
 }
@@ -49,20 +49,24 @@ export function buildPlaceTaskSlot(
 ): TimeBlockCmdResult {
   const task = data.getTask(taskId);
   if (!task || task.deleted_at) return { ok: false, reason: 'missing' };
+  if (task.parent_id) return { ok: false, reason: 'subtask' };
   const blocks = data.getTimeBlocks?.() ?? [];
   const check = canPlaceBlockOnDay(task, blocks, day);
   if (!check.ok) return { ok: false, reason: check.reason, message: check.message };
 
-  const minutes = defaultBlockMinutes(task, startMin, opts.minutes);
+  const canUseMain = !opts.forceBlock
+    && task.do_unit === 'day'
+    && task.do_date === day
+    && parseTimeMinutes(task.do_time) === null;
+
+  const minutes = canUseMain
+    ? Math.max(TIME_BLOCK_LIMITS.minMinutes, Math.min(TIME_BLOCK_LIMITS.maxMinutes, Math.round(opts.minutes ?? defaultTaskSlotMinutes(task))))
+    : defaultBlockMinutes(task, startMin, opts.minutes);
   if (!validBlockSpan(startMin, minutes)) {
     return { ok: false, reason: 'midnight', message: MIDNIGHT_MSG };
   }
 
   const time = formatTimeMinutes(startMin);
-  const canUseMain = !opts.forceBlock
-    && task.do_unit === 'day'
-    && task.do_date === day
-    && parseTimeMinutes(task.do_time) === null;
 
   if (canUseMain) {
     const ops = checkCommand([{
@@ -183,6 +187,7 @@ export function buildRemoveTaskSlot(
 ): TimeBlockCmdResult {
   const task = data.getTask(taskId);
   if (!task || task.deleted_at) return { ok: false, reason: 'missing' };
+  if (task.parent_id) return { ok: false, reason: 'subtask' };
   const blocks = data.getTimeBlocks?.() ?? [];
 
   if (slot.kind === 'block') {
@@ -200,7 +205,7 @@ export function buildRemoveTaskSlot(
   const promoted = promoteBlockOps(task, blocks, today);
   if (promoted.length) {
     const patched = slot.baseSeq !== undefined
-      ? promoted.map(op => (op.kind === 'task.move' && op.id === task.id ? { ...op, base: slot.baseSeq! } : op))
+      ? promoted.map(op => ((op.kind === 'task.move' || op.kind === 'task.set') && op.id === task.id ? { ...op, base: slot.baseSeq! } : op))
       : promoted;
     const ops = checkCommand(patched);
     return { ok: true, ops, notice: '이 칸 시간을 뺐어요', undo: true, slotKind: 'main' };

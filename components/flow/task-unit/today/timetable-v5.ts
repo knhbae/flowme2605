@@ -35,7 +35,9 @@ export function periodCandidates(
 
 /**
  * Active 하는 중 tasks available for `day`:
- * - Under Time Blocks (Plan §2 & Item #6), an active 하는 중 task can be placed on ANY day (not only today!).
+ * - Intentional design change from pre-T3 ("Only today has them", confirmed in Round 3 review #2):
+ *   active 하는 중 tasks also appear in other days' waiting strips so users can place time blocks on any day (Plan §2).
+ *   (A 하는 중 task with a past `do_date` + `do_time` stays '지난 계획' per ongoing v2 and is not projected as a block on today.)
  * - When `includePlaced` is false (default, for waiting strip / all-day), tasks that already have a slot (main do_time or
  *   time block) on `day` or are already listed in `day`'s untimed tasks (`do_unit === 'day' && do_date === day`) are excluded.
  * - When `includePlaced` is true (for empty-slot picker), returns every active 하는 중 task so a 2nd block can be placed too.

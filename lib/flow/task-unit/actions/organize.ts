@@ -12,13 +12,14 @@ import { newCmdId, newOpId } from '../model/ids';
 import type { TuOp } from '../model/ops';
 import { compareOrder } from '../model/sort-key';
 import type { TuStore } from '../model/store-port';
-import type { TuFolder, TuGroup, TuMark, TuTask } from '../model/types';
+import { blocksLeftByMove, type TuTimeBlock } from '../model/time-blocks';
+import type { TuFolder, TuGroup, TuMark, TuTask, TuWhen } from '../model/types';
 import { between, checkCommand, children, detachTask, effective, transferTasks } from './commands';
 import { ownDated } from '../compute/subtask-date';
 
 export const ORGANIZE_UNDO_KEPT_OTHER = '다른 기기에서 바뀌어서 되돌리지 않았어요';
 
-export type OrganizeData = Pick<TuStore, 'getTask' | 'getTasks' | 'getFolders' | 'getRepeats' | 'deviceId'>;
+export type OrganizeData = Pick<TuStore, 'getTask' | 'getTasks' | 'getFolders' | 'getRepeats' | 'deviceId'> & Partial<Pick<TuStore, 'getTimeBlocks'>>;
 export type OrganizePick = { kind: 'folder' | 'task'; id: string };
 export type MergeBlock = 'flow' | 'published' | 'repeats' | 'children';
 export const MERGE_BLOCK_TEXT: Record<MergeBlock, string> = {
@@ -151,13 +152,18 @@ export function nestUnderOps(data: OrganizeData, ids: readonly string[], targetI
   const peers = children(data.getTasks(), targetId).filter(r => !seen.has(r.id));
   const { keys, reorder } = between(data, peers, peers.at(-1), moving.length);
   const ops: TuOp[] = [...reorder];
+  const blocks = data.getTimeBlocks?.();
   for (const [i, row] of moving.entries()) {
     const sort_key = keys[i];
     ops.push({ ...head(row.id), kind: 'task.set', base: row.seq, group: 'parent', value: { parent_id: targetId, sort_key } });
     if (row.folder_id !== null) ops.push({ ...head(row.id), kind: 'task.set', base: row.seq, group: 'folder', value: { folder_id: null } });
     // A 하위 할 일 with its own date keeps it (Codex detail-move P1 1): only a task that becomes a 하위 할 일 follows its new task.
+    const to: TuWhen = ownDated(row)
+      ? { do_unit: row.do_unit, do_date: row.do_date, do_time: row.do_time }
+      : { do_unit: 'none', do_date: null, do_time: null };
     if (!ownDated(row) && (row.do_unit !== 'none' || row.do_date !== null || row.do_time !== null))
-      ops.push({ ...head(row.id), kind: 'task.move', base: row.seq, today, to: { do_unit: 'none', do_date: null, do_time: null }, sort_key });
+      ops.push({ ...head(row.id), kind: 'task.move', base: row.seq, today, to, sort_key });
+    if (blocks?.length) ops.push(...blocksLeftByMove({ ...row, parent_id: targetId }, blocks, to));
   }
   return checkCommand(ops);
 }
@@ -174,14 +180,16 @@ export function nestSummary(data: OrganizeData, ids: readonly string[], targetId
   };
 }
 /** One change made in 정리 mode: its command and the rows as they were just before it (for its undo). */
-export type OrganizeStep = { ops: TuOp[]; label: string; tasks: Record<string, TuTask>; folders: Record<string, TuFolder> };
+export type OrganizeStep = { ops: TuOp[]; label: string; tasks: Record<string, TuTask>; folders: Record<string, TuFolder>; timeBlocks?: Record<string, TuTimeBlock> };
 export function organizeStep(data: OrganizeData, ops: TuOp[], label: string): OrganizeStep {
-  const tasks: Record<string, TuTask> = {}, folders: Record<string, TuFolder> = {};
+  const tasks: Record<string, TuTask> = {}, folders: Record<string, TuFolder> = {}, timeBlocks: Record<string, TuTimeBlock> = {};
+  const allBlocks = data.getTimeBlocks?.() ?? [];
   for (const op of ops) {
     if (op.kind.startsWith('task.')) { const row = data.getTask(op.id); if (row) tasks[op.id] = { ...row }; }
     if (op.kind.startsWith('folder.')) { const row = data.getFolders().find(f => f.id === op.id); if (row) folders[op.id] = { ...row }; }
+    if (op.kind === 'block.delete') { const blk = allBlocks.find(b => b.id === op.id && !b.deleted_at); if (blk) timeBlocks[op.id] = { ...blk }; }
   }
-  return { ops, label, tasks, folders };
+  return { ops, label, tasks, folders, ...(Object.keys(timeBlocks).length ? { timeBlocks } : {}) };
 }
 function changedByOther(mark: TuMark | undefined, base: number, deviceId: string): boolean {
   return mark !== undefined && mark.s > base && mark.d !== deviceId;
@@ -237,6 +245,22 @@ export function organizeUndoPlan(data: OrganizeData, step: OrganizeStep, deviceI
     }
   }
   for (const op of [...step.ops].reverse()) {
+    if (op.kind === 'block.delete') {
+      const before = step.timeBlocks?.[op.id];
+      if (!before || before.target_type !== 'task' || blockedTasks.has(before.target_id)) continue;
+      const targetTask = data.getTask(before.target_id);
+      if (!targetTask || targetTask.deleted_at) {
+        keptOther = true;
+        continue;
+      }
+      const now = data.getTimeBlocks?.().find(b => b.id === op.id);
+      if (now && now.seq > before.seq && now.device_id !== deviceId) {
+        keptOther = true;
+        continue;
+      }
+      ops.push({ ...head(op.id), kind: 'block.put', target: 'task', targetId: before.target_id, day: before.day, start: before.start_min, minutes: before.minutes });
+      continue;
+    }
     if (op.kind === 'folder.delete') {
       const now = data.getFolders().find(f => f.id === op.id);
       if (!now || !now.deleted_at || now.delete_batch !== op.deleteBatch) {
