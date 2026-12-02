@@ -40,17 +40,9 @@ import styles from './TaskActions.module.css';
 const ContinueSheet = v4Part('ContinueSheet', <div className={sheet.overlay} aria-busy="true" />);
 // 옮기기 v2 (preview accounts): the [고르기] bars load with the preview parts.
 const SelectBarV2 = v4Part('SelectBarV2');
-// G-02 (Codex combined r4): the ⋯ menus are not on the first screen. Preview accounts get theirs from the preview parts,
-// which the today screen loads at once (v4Part reads the loaded chunk with no Suspense step); the old screen's menu is its
-// own small chunk. Both are also fetched while idle after the first screen (preloadMenus), so the first open never waits.
-const LineMenuV4 = v4Part('LineMenuV4');
-const loadLineMenu = () => import('../today/LineMenu');
-const LineMenu = lazy(() => loadLineMenu().then(m => ({ default: m.LineMenu })));
-function preloadMenus(preview: boolean) {
-  const load = () => { void (preview ? loadV4Parts() : loadLineMenu()).catch(() => {}); };
-  const idle = (globalThis as { requestIdleCallback?: (f: () => void, o?: { timeout: number }) => number }).requestIdleCallback;
-  if (idle) idle(load, { timeout: 2000 }); else setTimeout(load, 300);
-}
+// G-02 (Codex combined r4/r5): the ⋯ menus (both screens) are not on the first load. useLineMenu fetches their module while
+// idle after the first screen and keeps it, so a press draws the menu at once, with no Suspense step.
+import { useLineMenu } from '../today/line-menu-load';
 
 type Transfer={ids:readonly string[];mode:TransferMode;direct:boolean;
   /** today-v4 D: opened from the menu's 날짜 고르기, so the month is shown at once. */
@@ -95,7 +87,6 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
   // Wide screens (V10-9): the ⋯ menu opens under its row, so the row it was opened from is kept.
   const [wide,setWide]=useState(false),[menuAnchor,setMenuAnchor]=useState<Element|null>(null),lastPress=useRef<Element|null>(null);
   const [menuInPast,setMenuInPast]=useState(false);
-  useEffect(()=>{preloadMenus(preview);},[preview]);
   useEffect(()=>{
     if(!preview)return;
     const q=matchMedia('(min-width: 700px)'),update=()=>setWide(q.matches);
@@ -126,6 +117,7 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     return [...seen];};
   const dismiss=useCallback(()=>setMessage(null),[]);
   const task=tasks.find(r=>r.id===menu && !r.deleted_at);
+  const menus=useLineMenu(!!menu);
   const current=transfer && tasks.find(r=>r.id===transfer.ids[0] && !r.deleted_at);
   useEffect(()=>{
     if(!selecting)return;
@@ -393,12 +385,12 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
         {!lifted && <button type="button" onClick={cancel}>취소</button>}
       </div>}
       <div data-tu-actions-modal="">
-        {task && (preview?<LineMenuV4 anchor={wide?menuAnchor:null} pastNote={menuInPast && !isOpenOngoing(task)?()=>{cancel();openOverdue();}:undefined} task={task} imported={!!folders.find(f=>f.id===task.folder_id)?.source} choose={chooseV4} when={quickWhen} close={cancel}
+        {task && menus && (preview?<menus.LineMenuV4 anchor={wide?menuAnchor:null} pastNote={menuInPast && !isOpenOngoing(task)?()=>{cancel();openOverdue();}:undefined} task={task} imported={!!folders.find(f=>f.id===task.folder_id)?.source} choose={chooseV4} when={quickWhen} close={cancel}
           today={localToday()} nextWeek={addDays(startOfWeek(localToday()),7)} dayLabel={groupTitle(task.do_unit,task.do_date)}
           continueNote={noteOf(task.id)} folderName={folderNameOf(task)} parentTitle={task.parent_id?store.getTask(task.parent_id)?.title??null:null}
           ongoing={ONGOING_WRITE?ongoingMenuNote(task,localToday()):null}
           recordRow={recordTask(task)?<Suspense fallback={null}><RecordMenuRow store={store} id={task.id} close={cancel} className={v4.detailRow} subClass={v4.sub}/></Suspense>:undefined}/>:
-          <Suspense fallback={null}><LineMenu task={task} imported={!!folders.find(f=>f.id===task.folder_id)?.source} choose={choose} close={cancel}/></Suspense>)}
+          <menus.LineMenu task={task} imported={!!folders.find(f=>f.id===task.folder_id)?.source} choose={choose} close={cancel}/>)}
         {current && transfer && !transfer.direct && <MoveSheet calendar={transfer.calendar} title={transfer.ids.length===1?current.title:'고른 할 일 '+transfer.ids.length+'개'}
           maxDay={transfer.mode==='move'&&flows?flows.limit(current):null} onAnchor={current.folder_id&&flows?()=>{cancel();flows.openRun(current.folder_id!,'anchor');}:undefined} mode={transfer.mode} when={current} folders={folders} close={cancel} store={store} current={current.folder_id} preview={preview}
           direct={()=>setTransfer({...transfer,direct:true})}
