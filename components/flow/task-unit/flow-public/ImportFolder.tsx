@@ -11,6 +11,9 @@ import { rememberedPreview } from '../../../../lib/flow/task-unit/compute/today-
 import { readAnchorName, saveAnchorName, suggestedAnchorName } from './anchor-name';
 import { planAnchorName } from '../../../../lib/flow/task-unit/flow/anchor-fixed';
 import { ImportV12 } from './ImportV12';
+import { V14_UI } from '../v14-flag';
+import { FlowImportSheet } from '../import/FlowImportSheet';
+import { buildTakeChoiceV14, fromFlowPublic, type ImportPreviewModel } from '../import/preview-model';
 
 function stateOf(reply:unknown):FlowState {
   const result=reply as FlowReply|undefined;
@@ -137,6 +140,10 @@ export function ImportFolder({owner,flow,choice,today,call,onChange,carried,onDo
     <a href={'/alpha?'+new URLSearchParams({folderId:receipt.folderId})}>가져온 폴더 열기</a>
     <button type="button" disabled={busy} onClick={()=>void write()}>↶ 가져오기 되돌리기</button>
     {message&&<p role="alert">{message} <button type="button" onClick={()=>refresh(n=>n+1)}>최신 내용 확인</button></p>}</section>;
+  if(preview&&V14_UI)return <section>{state?<FlowImportV14Bridge {...{flow,choice,today,onChange,anchorName,busy}} folderName={name} setFolderName={setName}
+      onBack={onBack} write={()=>void write()}/>:!message&&<p role="status">내 폴더와 일정을 읽고 있습니다.</p>}
+    {message&&<p role="alert">{message} <button type="button" onClick={()=>refresh(n=>n+1)}>다시 확인</button></p>}
+    <button type="button" disabled={busy} onClick={onBack}>다른 곳에 넣기</button></section>;
   if(preview)return <section>{state?<ImportV12 {...{flow,choice,today,onChange,anchorName,setAnchorName,busy}} folderName={name} setFolderName={setName}
       dayCounts={state.dayCounts} ready={!!plan?.length&&!!name.trim()} write={()=>void write()}/>:!message&&<p role="status">내 폴더와 일정을 읽고 있습니다.</p>}
     {message&&<p role="alert">{message} <button type="button" onClick={()=>refresh(n=>n+1)}>다시 확인</button></p>}
@@ -158,4 +165,19 @@ export function ImportFolder({owner,flow,choice,today,call,onChange,carried,onDo
       :!message&&<p role="status">내 폴더와 일정을 읽고 있습니다.</p>}
     {message&&<p role="alert">{message} <button type="button" onClick={()=>refresh(n=>n+1)}>다시 확인</button></p>}
     <button type="button" disabled={busy} onClick={onBack}>다른 곳에 넣기</button></section>;
+}
+
+function FlowImportV14Bridge({flow,choice,today,onChange,anchorName,folderName,setFolderName,busy,onBack,write}:{
+  flow:FlowPublic;choice:TakeChoice;today:string;onChange:(c:TakeChoice)=>void;anchorName:string;
+  folderName:string;setFolderName:(n:string)=>void;busy:boolean;onBack:()=>void;write:()=>void;
+}){
+  // v14: 통합 때 파서 출력으로 교체
+  const [model,setModel]=useState<ImportPreviewModel>(()=>fromFlowPublic(flow,choice,today,{folderName,anchorName}));
+  const handleChange=(next:ImportPreviewModel)=>{
+    setModel(next);
+    if(next.folder.name!==folderName)setFolderName(next.folder.name);
+    onChange(buildTakeChoiceV14(next,choice));
+  };
+  return <FlowImportSheet model={model} onChange={handleChange} onSubmit={finalModel=>{handleChange(finalModel);write();}}
+    close={onBack} busy={busy} presentation="inline"/>;
 }

@@ -1,0 +1,951 @@
+/* FlowMe v1.4 가져오기·붙여 넣기 미리 보기 화면 스타일.
+   부품 규칙 v1.3(PARTS-RULES-v1.md) + TuTodayV4.module.css(--v4-*) 토큰만 쓰고 새 색을 만들지 않는다.
+   글자 5단계: 22/30(700), 18/26(700), 16/24(400·600), 13/20(400·600), 12/18(600).
+   시트: 몸통만 밀리고(tuImp14-sbody), 주 버튼은 아래에 붙음(tuImp14-sfoot).
+   단위 테스트에서 CSS 로더 없이 컴포넌트를 불러올 수 있도록 전역 접두사(.tuImp14-*)를 쓴다. */
+
+.tuImp14-scope {
+  --imp-bg: var(--v4-bg, #ffffff);
+  --imp-raised: var(--v4-sheet, #ffffff);
+  --imp-fill: var(--v4-field, #f3f3f5);
+  --imp-fill-r: var(--v4-sheetfield, #ececef);
+  --imp-press: var(--v4-press, #f0f0f2);
+  --imp-line: var(--v4-line, #dfdfe3);
+  --imp-flow: var(--v4-flow, #2a55dc);
+  --imp-flow-ink: var(--v4-flow-ink, #2146c2);
+  --imp-flow-bg: var(--v4-flow-bg, #e8edfd);
+  --imp-ink: var(--v4-ink, #141417);
+  --imp-ink2: var(--v4-ink2, #5b5c66);
+  --imp-ink3: var(--v4-ink-dim, #6f707a);
+  --imp-ink-off: var(--v4-ink-off, #a9a9b2);
+  --imp-ctl: var(--v4-cbb, #8a8a95);
+  --imp-primary: var(--v4-acc, #17171c);
+  --imp-on-primary: var(--v4-onacc, #ffffff);
+  --imp-primary-ink: var(--v4-accd, #24242c);
+  --imp-sel-bg: var(--v4-accbg, #efeff2);
+  --imp-sel-line: var(--v4-sel-line, #17171c);
+  --imp-danger: var(--v4-red, #c0261a);
+  --imp-danger-bg: var(--v4-redbg, #fce8e5);
+  --imp-late: var(--v4-late, #77591a);
+  --imp-late-bg: var(--v4-latebg, #f4ecd9);
+  --imp-scrim: var(--v4-scrim, rgb(20 20 23 / 32%));
+  --imp-shadow: 0 8px 24px var(--v4-shadow, rgb(20 20 23 / 12%));
+  --imp-toast: var(--v4-toast, #141417);
+  --imp-on-toast: var(--v4-on-toast, #ffffff);
+  --imp-toast-acc: var(--v4-toast-acc, #a6bbff);
+  --imp-toast-ink2: #c9c9d1;
+  color: var(--imp-ink);
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
+@media (prefers-color-scheme: dark) {
+  .tuImp14-scope {
+    --imp-bg: var(--v4-bg, #0f0f12);
+    --imp-raised: var(--v4-sheet, #19191e);
+    --imp-fill: var(--v4-field, #1b1b21);
+    --imp-fill-r: var(--v4-sheetfield, #26262d);
+    --imp-press: var(--v4-press, #222228);
+    --imp-line: var(--v4-line, #2d2d34);
+    --imp-flow: var(--v4-flow, #7b9bff);
+    --imp-flow-ink: var(--v4-flow-ink, #a6bbff);
+    --imp-flow-bg: var(--v4-flow-bg, #1c2340);
+    --imp-ink: var(--v4-ink, #ededf0);
+    --imp-ink2: var(--v4-ink2, #a9a9b3);
+    --imp-ink3: var(--v4-ink-dim, #90909a);
+    --imp-ink-off: var(--v4-ink-off, #5d5d66);
+    --imp-ctl: var(--v4-cbb, #6e6e78);
+    --imp-primary: var(--v4-acc, #ededf0);
+    --imp-on-primary: var(--v4-onacc, #111114);
+    --imp-primary-ink: var(--v4-accd, #e3e3e8);
+    --imp-sel-bg: var(--v4-accbg, #2a2a31);
+    --imp-sel-line: var(--v4-sel-line, #ededf0);
+    --imp-danger: var(--v4-red, #ff8a7a);
+    --imp-danger-bg: var(--v4-redbg, #3a1c19);
+    --imp-late: var(--v4-late, #e5b866);
+    --imp-late-bg: var(--v4-latebg, #322917);
+    --imp-scrim: var(--v4-scrim, rgb(0 0 0 / 55%));
+    --imp-shadow: 0 8px 24px var(--v4-shadow, rgb(0 0 0 / 45%));
+    --imp-toast: var(--v4-toast, #ededf0);
+    --imp-on-toast: var(--v4-on-toast, #0f0f12);
+    --imp-toast-acc: var(--v4-toast-acc, #2146c2);
+    --imp-toast-ink2: #3d3d47;
+  }
+}
+
+.tuImp14-scope svg {
+  width: 20px;
+  height: 20px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.75;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  flex: none;
+}
+
+/* ---------- Sheet shell (몸통만 밀리고 주 버튼은 아래 붙음) ---------- */
+.tuImp14-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 35;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  background: var(--imp-scrim);
+}
+
+.tuImp14-sheet {
+  width: 100%;
+  max-width: 560px;
+  max-height: min(72dvh, 760px);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 20px 20px 0 0;
+  padding: 8px 16px 0;
+  background: var(--imp-raised);
+  color: var(--imp-ink);
+  box-shadow: var(--imp-shadow);
+}
+
+.tuImp14-sheet-tall {
+  max-height: min(91dvh, 840px);
+}
+
+.tuImp14-inlineSheet {
+  width: 100%;
+  max-width: 560px;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 20px;
+  padding: 8px 16px 0;
+  background: var(--imp-raised);
+  color: var(--imp-ink);
+  box-shadow: var(--imp-shadow), inset 0 0 0 1px var(--imp-line);
+}
+
+@media (min-width: 700px) {
+  .tuImp14-scrim {
+    align-items: center;
+    padding: 16px;
+  }
+  .tuImp14-sheet,
+  .tuImp14-sheet-tall {
+    max-width: 480px;
+    border-radius: 20px;
+    max-height: min(86dvh, 780px);
+    padding: 8px 24px 0;
+  }
+}
+
+.tuImp14-handle {
+  width: 36px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--imp-ctl);
+  margin: 0 auto 8px;
+  flex: none;
+}
+
+.tuImp14-shh {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin-right: -12px;
+  flex: none;
+}
+
+.tuImp14-t2 {
+  flex: 1;
+  margin: 0;
+  padding-top: 8px;
+  font-size: 18px;
+  line-height: 26px;
+  font-weight: 700;
+  color: var(--imp-ink);
+}
+
+.tuImp14-x {
+  width: 44px;
+  height: 44px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  background: none;
+  color: var(--imp-ink2);
+  border-radius: 8px;
+  flex: none;
+  cursor: pointer;
+}
+
+.tuImp14-sub {
+  flex: none;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--imp-ink2);
+  margin: 0 0 4px;
+}
+
+.tuImp14-sbody {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding-bottom: max(28px, env(safe-area-inset-bottom));
+  overscroll-behavior-y: contain;
+}
+
+.tuImp14-hasf .tuImp14-sbody {
+  padding-bottom: 12px;
+}
+
+.tuImp14-sfoot {
+  flex: none;
+  padding: 12px 0 max(20px, env(safe-area-inset-bottom));
+  box-shadow: 0 -1px 0 var(--imp-line);
+  background: var(--imp-raised);
+}
+
+.tuImp14-fh {
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--imp-ink2);
+  margin: 0 0 6px;
+}
+
+/* ---------- Buttons & Chips (PARTS-RULES v1.3) ---------- */
+.tuImp14-btn {
+  height: 44px;
+  padding: 0 16px;
+  border: 0;
+  border-radius: 8px;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.tuImp14-btn-p {
+  background: var(--imp-primary);
+  color: var(--imp-on-primary);
+}
+
+.tuImp14-btn-s {
+  background: var(--imp-fill-r);
+  color: var(--imp-ink);
+}
+
+.tuImp14-btn-tx {
+  background: none;
+  padding: 0 8px;
+  color: var(--imp-primary-ink);
+}
+
+.tuImp14-btn-off,
+.tuImp14-btn:disabled {
+  background: var(--imp-fill-r);
+  color: var(--imp-ink-off);
+  cursor: default;
+}
+
+.tuImp14-btn-w {
+  width: 100%;
+}
+
+.tuImp14-bt2 {
+  display: flex;
+  gap: 8px;
+}
+
+.tuImp14-bt2 .tuImp14-btn {
+  flex: 1;
+}
+
+.tuImp14-chip {
+  position: relative;
+  height: 36px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 999px;
+  background: var(--imp-fill-r);
+  color: var(--imp-ink);
+  font-size: 15px;
+  line-height: 20px;
+  font-weight: 400;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  white-space: nowrap;
+  flex: none;
+  cursor: pointer;
+}
+
+.tuImp14-chip::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -4px;
+  bottom: -4px;
+}
+
+.tuImp14-chip-on {
+  background: var(--imp-sel-bg);
+  box-shadow: inset 0 0 0 1.5px var(--imp-sel-line);
+  font-weight: 600;
+}
+
+.tuImp14-chip-on::before {
+  content: "✓";
+  font-weight: 700;
+  color: var(--imp-primary-ink);
+}
+
+.tuImp14-chip-pick::before {
+  content: none;
+}
+
+.tuImp14-chip svg {
+  width: 16px;
+  height: 16px;
+  color: var(--imp-ink2);
+}
+
+.tuImp14-chip-yr b {
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.tuImp14-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+  flex: none;
+}
+
+.tuImp14-cg {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+/* ---------- Labels, Boxes, Lines ---------- */
+.tuImp14-lab {
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 600;
+  color: var(--imp-ink2);
+  margin: 14px 0 4px;
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.tuImp14-lab span {
+  font-weight: 400;
+}
+
+.tuImp14-box {
+  background: var(--imp-fill);
+  border-radius: 12px;
+  padding: 0 12px 0 16px;
+  box-shadow: inset 0 0 0 1px var(--imp-line);
+}
+
+.tuImp14-note {
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--imp-ink2);
+  padding: 8px 0 0;
+  margin: 0;
+}
+
+.tuImp14-nl {
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--imp-ink2);
+  padding: 8px 0 4px;
+}
+
+.tuImp14-nl svg {
+  width: 16px;
+  height: 16px;
+  margin-top: 2px;
+}
+
+/* ---------- Flow Milestones & Fixed Dates ---------- */
+.tuImp14-ims {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 56px;
+  border-top: 1px solid var(--imp-line);
+}
+
+.tuImp14-ims:first-child {
+  border-top: 0;
+}
+
+.tuImp14-ims > svg {
+  color: var(--imp-ink);
+}
+
+.tuImp14-ims-n {
+  flex: 1;
+  min-width: 0;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+}
+
+.tuImp14-ims-nr {
+  font-weight: 400;
+}
+
+.tuImp14-fld {
+  position: relative;
+  height: 44px;
+  padding: 0 10px 0 12px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--imp-raised);
+  box-shadow: inset 0 0 0 1px var(--imp-line);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 16px;
+  line-height: 24px;
+  color: var(--imp-ink);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.tuImp14-fld-off {
+  color: var(--imp-ink2);
+}
+
+.tuImp14-fld svg {
+  width: 16px;
+  height: 16px;
+  color: var(--imp-ink2);
+}
+
+.tuImp14-dateInput {
+  height: 44px;
+  padding: 0 10px;
+  border: 1px solid var(--imp-line);
+  border-radius: 8px;
+  background: var(--imp-raised);
+  color: var(--imp-ink);
+  font-size: 16px;
+}
+
+.tuImp14-ims2 {
+  display: flex;
+  align-items: center;
+  gap: 8px 10px;
+  flex-wrap: wrap;
+  padding: 0 0 12px 28px;
+}
+
+.tuImp14-nt {
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--imp-ink2);
+}
+
+/* ---------- Footer summary row ---------- */
+.tuImp14-cnt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-height: 44px;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--imp-ink2);
+}
+
+.tuImp14-cnt b {
+  color: var(--imp-ink);
+  font-weight: 600;
+}
+
+.tuImp14-cntAct {
+  border: 0;
+  background: none;
+  font-weight: 600;
+  font-size: 13px;
+  color: var(--imp-primary-ink);
+  min-height: 44px;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 4px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.tuImp14-folderEdit {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+
+.tuImp14-folderInput {
+  flex: 1;
+  min-width: 0;
+  height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--imp-line);
+  border-radius: 8px;
+  background: var(--imp-fill);
+  color: var(--imp-ink);
+  font-size: 16px;
+}
+
+/* ---------- Paste & Sheet List Lines ---------- */
+.tuImp14-lns {
+  border-top: 1px solid var(--imp-line);
+}
+
+.tuImp14-ln {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  border-bottom: 1px solid var(--imp-line);
+}
+
+.tuImp14-ln-two {
+  min-height: 52px;
+  padding: 4px 0;
+}
+
+.tuImp14-ln-dim .tuImp14-ln-n {
+  color: var(--imp-ink3);
+}
+
+.tuImp14-ln-n {
+  flex: 1;
+  min-width: 0;
+  font-size: 16px;
+  line-height: 22px;
+}
+
+.tuImp14-ln-n small {
+  display: block;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--imp-ink2);
+}
+
+.tuImp14-ln-a {
+  height: 44px;
+  min-width: 44px;
+  justify-content: center;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 2px 0 8px;
+  border: 0;
+  background: none;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--imp-primary-ink);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.tuImp14-pl {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  min-height: 48px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--imp-line);
+}
+
+.tuImp14-pl-t {
+  flex: 1;
+  min-width: 0;
+  font-size: 16px;
+  line-height: 24px;
+}
+
+.tuImp14-pl-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--imp-ink2);
+  margin-top: 2px;
+}
+
+.tuImp14-pl-sub {
+  display: block;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--imp-ink2);
+}
+
+.tuImp14-pl-rm {
+  width: 44px;
+  height: 44px;
+  margin-top: -4px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  background: none;
+  color: var(--imp-ink2);
+  flex: none;
+  cursor: pointer;
+}
+
+.tuImp14-pl-rm svg {
+  width: 18px;
+  height: 18px;
+}
+
+/* ---------- Link tag & Dotted '확인' tag ---------- */
+.tuImp14-lk {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 20px;
+  padding: 0 7px 0 5px;
+  border-radius: 999px;
+  background: var(--imp-fill);
+  box-shadow: inset 0 0 0 1px var(--imp-line);
+  color: var(--imp-ink2);
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 600;
+  white-space: nowrap;
+  vertical-align: 1px;
+}
+
+.tuImp14-lk svg {
+  width: 12px;
+  height: 12px;
+  stroke-width: 2;
+}
+
+.tuImp14-need {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  height: 22px;
+  padding: 0 8px;
+  border: 1.5px dotted var(--imp-ink2);
+  border-radius: 999px;
+  background: none;
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 600;
+  color: var(--imp-ink);
+  vertical-align: 1px;
+  cursor: pointer;
+}
+
+.tuImp14-need::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: -11px;
+  bottom: -11px;
+}
+
+.tuImp14-why {
+  color: var(--imp-ink2);
+}
+
+/* ---------- Checkbox (✔ 끝낸 걸로 넣기) ---------- */
+.tuImp14-cbx {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 44px;
+  border: 0;
+  background: none;
+  font-size: 15px;
+  color: var(--imp-ink);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.tuImp14-cbxBox {
+  width: 22px;
+  height: 22px;
+  border-radius: 6px;
+  border: 1.5px solid var(--imp-ctl);
+  display: grid;
+  place-items: center;
+  font-size: 12px;
+  font-weight: 700;
+  flex: none;
+}
+
+.tuImp14-cbx[aria-checked="true"] .tuImp14-cbxBox {
+  background: var(--imp-primary);
+  border-color: var(--imp-primary);
+  color: var(--imp-on-primary);
+}
+
+/* ---------- Limit Warning & Radio Picker ---------- */
+.tuImp14-warn {
+  margin: 8px 0 4px;
+  padding: 12px;
+  border-radius: 12px;
+  background: var(--imp-raised);
+  box-shadow: inset 0 0 0 1.5px var(--imp-ink);
+}
+
+.tuImp14-warn b {
+  display: block;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 700;
+}
+
+.tuImp14-warn p {
+  margin: 2px 0 8px;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--imp-ink2);
+}
+
+.tuImp14-rdos {
+  padding: 4px 0;
+}
+
+.tuImp14-rdo {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 52px;
+  padding: 6px 4px;
+  border: 0;
+  border-bottom: 1px solid var(--imp-line);
+  background: none;
+  text-align: left;
+  font-size: 16px;
+  line-height: 22px;
+  color: var(--imp-ink);
+  cursor: pointer;
+}
+
+.tuImp14-rdo:last-child {
+  border-bottom: 0;
+}
+
+.tuImp14-rdoCircle {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1.5px solid var(--imp-ctl);
+  flex: none;
+  display: grid;
+  place-items: center;
+}
+
+.tuImp14-rdo-on {
+  font-weight: 600;
+}
+
+.tuImp14-rdo-on .tuImp14-rdoCircle {
+  border-color: var(--imp-primary);
+}
+
+.tuImp14-rdo-on .tuImp14-rdoCircle::after {
+  content: "";
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  background: var(--imp-primary);
+}
+
+.tuImp14-rdo small {
+  display: block;
+  font-size: 13px;
+  line-height: 18px;
+  color: var(--imp-ink2);
+  font-weight: 400;
+}
+
+/* ---------- Post-Import 2-line Toast ---------- */
+.tuImp14-toast {
+  position: fixed;
+  left: 12px;
+  right: 12px;
+  bottom: calc(84px + env(safe-area-inset-bottom));
+  z-index: 36;
+  max-width: 520px;
+  margin: 0 auto;
+  background: var(--imp-toast);
+  color: var(--imp-on-toast);
+  border-radius: 12px;
+  padding: 12px 8px 0 16px;
+  box-shadow: var(--imp-shadow);
+  overflow: hidden;
+}
+
+.tuImp14-toast::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 3px;
+  width: 62%;
+  background: var(--imp-toast-acc);
+}
+
+.tuImp14-toast-tx b {
+  display: block;
+  font-size: 16px;
+  line-height: 24px;
+  font-weight: 600;
+}
+
+.tuImp14-toast-tx span {
+  display: block;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--imp-toast-ink2);
+}
+
+.tuImp14-toast-bt {
+  display: flex;
+  justify-content: flex-end;
+  gap: 4px;
+  padding: 0 0 3px;
+}
+
+.tuImp14-toast-bt button {
+  height: 44px;
+  border: 0;
+  background: none;
+  display: inline-flex;
+  align-items: center;
+  padding: 0 10px;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--imp-toast-acc);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+/* ---------- Post-Import Check Sheet & Inline Resolvers ---------- */
+.tuImp14-ckit {
+  padding: 10px 0 12px;
+  border-bottom: 1px solid var(--imp-line);
+}
+
+.tuImp14-ckit-n {
+  display: block;
+  font-size: 16px;
+  line-height: 24px;
+}
+
+.tuImp14-ckit-s {
+  display: block;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--imp-ink2);
+}
+
+.tuImp14-ckit-bt {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+  margin-top: 8px;
+  align-items: center;
+}
+
+.tuImp14-allt {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin: 14px 0 4px;
+}
+
+.tuImp14-allt .tuImp14-lab {
+  margin: 0;
+}
+
+.tuImp14-ampm {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 4px 16px 12px 48px;
+  flex-wrap: wrap;
+}
+
+.tuImp14-ampm-q {
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--imp-ink2);
+}
+
+.tuImp14-simin {
+  margin: 4px 16px 8px 48px;
+  background: var(--imp-fill);
+  border-radius: 12px;
+  box-shadow: inset 0 0 0 1px var(--imp-line);
+  padding: 10px 12px 6px;
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--imp-ink2);
+}
+
+.tuImp14-simin b {
+  color: var(--imp-ink);
+  font-weight: 600;
+}
+
+.tuImp14-simin-bt {
+  display: flex;
+  gap: 4px;
+  flex-wrap: wrap;
+  margin: 4px 0 0 -4px;
+}
+
+.tuImp14-simin-bt .tuImp14-btn {
+  font-size: 13px;
+  padding: 0 10px;
+}
+
+.tuImp14-yearPop {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 0 4px;
+}
+
+.tuImp14-folderPop {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 8px 0;
+}
