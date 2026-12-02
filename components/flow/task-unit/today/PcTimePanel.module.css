@@ -907,3 +907,93 @@
   color: var(--v4-flow-ink, #2146c2);
   font-weight: 600;
 }
+/* T3 Time Blocks: folder line (>=45m blocks), faint orphan block, popover folder link & extra-slot controls. */
+.blockFolderLine {
+  display: block;
+  font-size: 11px;
+  line-height: 1.25;
+  font-weight: 600;
+  color: var(--v4-ink2, #58625f);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.blockFaint {
+  opacity: .55;
+  border-style: dashed;
+  border-inline-start-style: solid;
+}
+.popFolder {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 28px;
+  margin: -2px 0 6px;
+  padding: 2px 6px 2px 2px;
+  border: 0;
+  border-radius: 6px;
+  background: none;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--v4-ink2, #58625f);
+  cursor: pointer;
+}
+.popFolder:hover {
+  background: var(--v4-field, #f1f4f3);
+  color: var(--v4-ink, #131716);
+}
+.popFolder > i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--fc, #5f6470);
+  flex: none;
+}
+.extraBtn {
+  width: 100%;
+  min-height: 34px;
+  margin-bottom: 8px;
+  padding: 0 10px;
+  border: 1px dashed var(--v4-line, #eceeed);
+  border-radius: 8px;
+  background: var(--v4-bg, #fff);
+  color: var(--v4-accd, #24242c);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  text-align: center;
+  cursor: pointer;
+}
+.extraBtn:hover:not(:disabled) {
+  background: var(--v4-accbg, #efeff2);
+}
+.extraBtn:disabled {
+  opacity: .45;
+  cursor: default;
+}
+.pickbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  background: var(--v4-accbg, #efeff2);
+  color: var(--v4-accd, #24242c);
+  font-size: 12px;
+  font-weight: 600;
+  border-bottom: 1px solid var(--v4-line, #eceeed);
+}
+.pickbar > button {
+  flex: none;
+  min-height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--v4-bg, #fff);
+  color: var(--v4-ink, #131716);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+}

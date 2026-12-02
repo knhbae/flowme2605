@@ -10,13 +10,12 @@ import { readOngoing } from './ongoing-read';
 import type { TuJsonObject, TuMark, TuTask, TuWhen } from './types';
 
 /**
- * Deploy gate (T0 DB → T1 read → T2 write):
- * - false (now): the app reads timeBlocks rows from a pull and shows nothing new; createTuStore refuses any block command
- *   (`commitOps` throws), and every builder below returns no ops. Writes: zero.
- * - true (T2, after 20261202110000 is applied and the mockup is approved): blocks are placed, moved, resized and removed.
+ * Deploy gate (T0 DB → T1 read → T2/T3 write):
+ * - false: read-only mode (createTuStore refuses block commands and builders return []).
+ * - true (T3, 2026-12-02): blocks are placed, moved, resized and removed on phone & PC timetables.
  * Turning it back off stops new blocks; existing rows stay readable. The table is never dropped.
  */
-export const TIME_BLOCKS_WRITE: boolean = false;
+export const TIME_BLOCKS_WRITE: boolean = true;
 
 export const TIME_BLOCK_LIMITS = { perDay: 4, minMinutes: 5, maxMinutes: 1440, defaultMinutes: 30, dayMinutes: 1440 } as const;
 

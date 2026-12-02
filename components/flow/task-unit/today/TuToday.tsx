@@ -668,7 +668,8 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
           <div className={v4.ttSeg} role="group" aria-label="보기">{(['list','grid'] as const).map(key=><button type="button" key={key} data-v4-phone-view={key} aria-pressed={phoneView===key}
             onClick={()=>{setPhoneView(key);writePhoneView(typeof localStorage!=='undefined'?localStorage:undefined,key);}}>{key==='list'?'목록':'시간표'}</button>)}</div></div>}
         {ttOn && <MobileTimetable key={store.owner} store={store} tasks={tasks} repeats={repeats} occurrences={occurrences} paused={paused} today={today} day={ttDay??today}
-          setDay={date=>{setTtDay(date===today?null:date);if(dayScreen)setDayScreen(date>today?date:null);}} head={ttHead} showLine={target=>{setPhoneView('list');go(target);}}/>}
+          setDay={date=>{setTtDay(date===today?null:date);if(dayScreen)setDayScreen(date>today?date:null);}} head={ttHead}
+          showLine={target=>{setPhoneView('list');go(target);}} openFolder={id=>openFolder(id)}/>}
         {preview && !wide && dayScreen && <div className={styles.viewport+' '+v4.dayScreen} data-v4-day-screen={dayScreen} hidden={ttOn}>
           {render(getBlock(projected,'day',dayScreen),{showBlank:true,showGroupMove:true,history:history.get(dayScreen),
             v4:{head:null,hideHead:true,headClass:v4.dh,onHead:()=>{},foldDone:true,foldClass:v4.donef,sectionClass:v4.section}})}</div>}
@@ -701,7 +702,8 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
         <button type="button" className={v4.sideOdClose} onClick={()=>setPanel(null)}>닫기 ✕</button>
         <OverduePanel store={store} today={today} model={overdue}/></div>:sideNow==='calendar' && tab==='today'?
         <PcTimePanel store={store} tasks={tasks} repeats={repeats} occurrences={occurrences} paused={paused} today={today}
-          hasDetail={!!activeDetail} onOpenDetail={openSideDetail} onOpenTaskDetail={actions.openDetail} onShowDay={date=>{if(date<today)pickDay(date);else showDay(date);}}
+          hasDetail={!!activeDetail} onOpenDetail={openSideDetail} onOpenTaskDetail={actions.openDetail} onOpenFolder={id=>openFolder(id)}
+          onShowDay={date=>{if(date<today)pickDay(date);else showDay(date);}}
           modalOpen={actions.modal || settings || !!sheet || topMenu || !!folderMove}
           monthCalendar={<div className={v4.sidecal}><MonthCalendar day={calDay??viewDay} {...{today,occurrences}} repeats={allRepeats} hiddenFolders={paused}
             tasks={tasks} select={setCalDay} pick={pickDay} write={pickDay} small={!desktop} v4Dots/>

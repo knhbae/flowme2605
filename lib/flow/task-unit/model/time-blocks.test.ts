@@ -63,13 +63,13 @@ const PAUSED = { mode: 'paused', started_on: '2026-11-30', active_since: '2026-1
 const results = (reply: unknown) => (reply as { ok: boolean; value: { results: { result: string; reason?: string }[] } }).value.results;
 
 test('시간 조각 switch off (T1 read step): builders give no ops and the store refuses a block command — zero writes', async () => {
-  assert.equal(TIME_BLOCKS_WRITE, false);
+  assert.equal(TIME_BLOCKS_WRITE, true, 'T3 UI enables time-block writes by default');
   const t = task();
-  assert.deepEqual(placeBlockOps(t, newTimeBlockId(), TODAY, 900, 60), []);
-  assert.deepEqual(changeBlockOps(block(), { start: 660 }), []);
-  assert.deepEqual(removeBlockOps(block()), []);
-  assert.deepEqual(promoteBlockOps(t, [block({ target_id: t.id })], TODAY), []);
-  assert.deepEqual(blocksLeftByMove(t, [block({ target_id: t.id })], { do_unit: 'day', do_date: '2026-12-03', do_time: null }), []);
+  assert.deepEqual(placeBlockOps(t, newTimeBlockId(), TODAY, 900, 60, { writeBlocks: false }), []);
+  assert.deepEqual(changeBlockOps(block(), { start: 660 }, { writeBlocks: false }), []);
+  assert.deepEqual(removeBlockOps(block(), { writeBlocks: false }), []);
+  assert.deepEqual(promoteBlockOps(t, [block({ target_id: t.id })], TODAY, { writeBlocks: false }), []);
+  assert.deepEqual(blocksLeftByMove(t, [block({ target_id: t.id })], { do_unit: 'day', do_date: '2026-12-03', do_time: null }, { writeBlocks: false }), []);
   await withStore(async ({ store, requests }) => {
     const id = newTaskId();
     await putTask(store, id);
@@ -78,7 +78,7 @@ test('시간 조각 switch off (T1 read step): builders give no ops and the stor
     await store.flush();
     assert.doesNotMatch(JSON.stringify(requests), /block\./, 'nothing about blocks left the device');
     assert.deepEqual(store.getTimeBlocks?.(), []);
-  });
+  }, { timeBlocksWrite: false });
 });
 
 test('시간 조각 read step: blocks another device wrote arrive with a pull and are read; unknown row families stay ignored', async () => {

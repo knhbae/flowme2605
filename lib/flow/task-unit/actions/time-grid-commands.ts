@@ -19,7 +19,7 @@ import type { TuDayRecord, TuTask } from '../model/types';
 import { buildOccurrenceCheckOp, buildOccurrenceEditOp } from '../repeat/edit-model';
 import { checkCommand, transferTasks } from './commands';
 
-type StoreData = Pick<TuStore, 'getTask' | 'getTasks' | 'getFolders' | 'deviceId'>;
+type StoreData = Pick<TuStore, 'getTask' | 'getTasks' | 'getFolders' | 'deviceId'> & Partial<Pick<TuStore, 'getTimeBlocks'>>;
 
 export type TimeGridDragSource =
   | { kind: 'task'; id: string; baseSeq?: number; originDay?: string | null }
@@ -138,14 +138,20 @@ export function buildTimeGridDrop(
     }
     if (!ops.length) return { ok: false, reason: 'noop' };
 
+    const droppedBlocks = ops.filter(op => op.kind === 'block.delete').length;
+    const droppedNote = droppedBlocks > 0 ? `나눠 둔 시간 ${droppedBlocks}개는 뺐어요` : null;
     const notice = sameDay
       ? (curTime ? `${title} 시간을 ${targetTime}${euroRo(targetTime)} 옮겼어요` : `${title} 시간을 ${targetTime}${euroRo(targetTime)} 정했어요`)
       : `${monthDay(drop.day)} ${targetTime}${euroRo(targetTime)} 옮겼어요`;
+    const sub = sameDay
+      ? (droppedNote ?? undefined)
+      : (droppedNote ? `“${title}” · ${droppedNote}` : `“${title}”`);
     return {
       ok: true,
       ops,
       notice,
-      ...(sameDay ? {} : { sub: `“${title}”`, view: drop.day }),
+      ...(sub ? { sub } : {}),
+      ...(sameDay ? {} : { view: drop.day }),
     };
   }
 
@@ -174,15 +180,21 @@ export function buildTimeGridDrop(
   }
   if (!ops.length) return { ok: false, reason: 'noop' };
 
+  const droppedBlocks = ops.filter(op => op.kind === 'block.delete').length;
+  const droppedNote = droppedBlocks > 0 ? `나눠 둔 시간 ${droppedBlocks}개는 뺐어요` : null;
   const dayText = monthDay(drop.day);
   const notice = sameDay
     ? `${title} 시간을 뺐어요`
     : `${dayText}${euroRo(dayText)} 옮기고 시간을 뺐어요`;
+  const sub = sameDay
+    ? (droppedNote ?? undefined)
+    : (droppedNote ? `“${title}” · ${droppedNote}` : `“${title}”`);
   return {
     ok: true,
     ops,
     notice,
-    ...(sameDay ? {} : { sub: `“${title}”`, view: drop.day }),
+    ...(sub ? { sub } : {}),
+    ...(sameDay ? {} : { view: drop.day }),
   };
 }
 
@@ -313,13 +325,14 @@ export function buildDurationResizeOp(
   minutes: number,
   baseSeq?: number,
   baseDuration?: string | null,
+  minMinutes: number = MIN_DURATION_MINUTES,
 ): DurationResizeResult {
   if (!task || task.deleted_at) return { ok: false, reason: 'missing' };
   if (task.status === 'done') return { ok: false, reason: 'done' };
   if (isImportedFlowTask(task)) return { ok: false, reason: 'flow' };
   if (readTaskDuration(task.own_values).kind === 'goal') return { ok: false, reason: 'goal' };
   const mins = Math.round(minutes);
-  if (!Number.isFinite(mins) || mins < MIN_DURATION_MINUTES) return { ok: false, reason: 'bounds' };
+  if (!Number.isFinite(mins) || mins < minMinutes) return { ok: false, reason: 'bounds' };
   const startMin = parseTimeMinutes(task.do_time);
   if (startMin !== null && startMin + mins > DAY_MINUTES) return { ok: false, reason: 'bounds' };
 

@@ -246,7 +246,15 @@ export class MemoryRows {
       } else if(kind==='folder') folders=true;
       else if(kind==='conflict') conflicts=true;
       else if(kind==='record')records=true;
-      else extra.add(kind);
+      else {
+        extra.add(kind);
+        if (kind === 'timeBlock') {
+          const prevTarget = (old?.value as TuTimeBlock | undefined)?.target_id;
+          const nextTarget = (r?.value as TuTimeBlock | undefined)?.target_id;
+          if (prevTarget) this.rowListeners.get(prevTarget)?.forEach(fn => notify.add(fn));
+          if (nextTarget && nextTarget !== prevTarget) this.rowListeners.get(nextTarget)?.forEach(fn => notify.add(fn));
+        }
+      }
     }
     const entries=()=>[...this.rows.values()];
     if(extra.has('repeat'))this.repeats=entries().flatMap(r=>r.kind==='repeat'?[r.value as TuRepeat]:[]);

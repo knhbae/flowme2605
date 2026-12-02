@@ -7,6 +7,7 @@
 // (its subtasks are not on today's list: the parent lives here, not on a day).
 import { useState, useSyncExternalStore, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { formatSlotStarts } from '../../../../lib/flow/task-unit/compute/line-time';
 import { addDays, daysBetween, weekday } from '../../../../lib/flow/task-unit/compute/dates';
 import { amountText } from '../../../../lib/flow/task-unit/compute/record-kind';
 import { checkCommand, transferTasks } from '../../../../lib/flow/task-unit/actions/commands';
@@ -18,6 +19,7 @@ import {
 import { noteAt, readRecordNoteFromExt } from '../../../../lib/flow/task-unit/model/record-extra';
 import { compareOrder } from '../../../../lib/flow/task-unit/model/sort-key';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
+import { taskSlots, type TuTimeBlock } from '../../../../lib/flow/task-unit/model/time-blocks';
 import type { TuFolder, TuTask } from '../../../../lib/flow/task-unit/model/types';
 import { recordTask } from '../line/TuLine';
 import { useOptionalTaskActions } from '../actions/TaskActions';
@@ -66,9 +68,20 @@ function metaText(r: Row, today: string): string {
   return ['시작 ' + slashDay(r.state.started_on > today ? today : r.state.started_on), r.last ? '마지막 기록 ' + lastRecordText(r.last, today) : '기록 없음', r.progress, r.sub,
     r.task.due_date ? '마감 ' + slashDay(r.task.due_date) : ''].filter(Boolean).join(' · ');
 }
-/** 모델 v2: the row's date first (오늘 20:00 · 이번 주 안에), a past one grey (지난 계획 12/1); nothing without a date. */
-function WhenPart({ task, today }: { task: TuTask; today: string }) {
+/** 모델 v2 + Time Blocks: today's slots first ("오늘 20:00" / "오늘 10:00 · 15:00" / "오늘 10:00 외 2"), plus any other date/period label. */
+function WhenPart({ task, today, timeBlocks }: { task: TuTask; today: string; timeBlocks?: readonly TuTimeBlock[] }) {
+  const slots = taskSlots(task, timeBlocks ?? [], today);
+  const slotText = formatSlotStarts(slots.map(s => s.start));
   const when = ongoingWhenLabel(task, today);
+  if (slotText) {
+    const todayLabel = `오늘 ${slotText}`;
+    const showWhen = when && !(task.do_unit === 'day' && task.do_date === today);
+    return <>
+      <span className={og.when} data-v4-ongoing-when="">{todayLabel}</span>
+      {showWhen && <>{' · '}<span className={when.past ? og.past : og.when} data-v4-ongoing-when={when.past ? 'past' : ''}>{when.text}</span></>}
+      {' · '}
+    </>;
+  }
   if (!when) return null;
   return <><span className={when.past ? og.past : og.when} data-v4-ongoing-when={when.past ? 'past' : ''}>{when.text}</span>{' · '}</>;
 }
@@ -90,8 +103,9 @@ export function OngoingSection({ store, tasks, folders, today, writable = ONGOIN
   /** today v5 (묶음 4): the open section under today shows this many active rows, then '하는 중 N개 더 ›' (접기 after). */
   limit?: number;
 }) {
-  // Notes and day records change without a task row changing.
+  // Notes, day records and time blocks change without a task row changing.
   useSyncExternalStore(store.subscribe, store.getRecordNotes, store.getRecordNotes);
+  const timeBlocks = store.getTimeBlocks?.() ?? [];
   const [record, setRecord] = useState<string | null>(null), [sheet, setSheet] = useState<string | null>(null);
   const [showPaused, setShowPaused] = useState(false), [all, setAll] = useState(false);
   const actions = useOptionalTaskActions();
@@ -105,7 +119,7 @@ export function OngoingSection({ store, tasks, folders, today, writable = ONGOIN
       onClick={() => setRecord(r.task.id)}>{ring}</button>
     <button type="button" className={og.main} onClick={() => setSheet(r.task.id)}>
       <span className={og.title}>{r.task.title}{r.folder && <span className={og.folder}>{r.folder}</span>}</span>
-      <span className={og.meta} data-v4-ongoing-meta=""><WhenPart task={r.task} today={today} />{metaText(r, today)}</span></button>
+      <span className={og.meta} data-v4-ongoing-meta=""><WhenPart task={r.task} today={today} timeBlocks={timeBlocks} />{metaText(r, today)}</span></button>
     {r.state.mode === 'paused'
       ? (writable && !store.readOnly ? <button type="button" className={og.act} onClick={() => void send(store, pauseOngoingOp(r.task, { opId: newOpId(), at: Date.now(), today }, true),
         '다시 하는 중으로 열었어요', '“' + r.task.title + '”').catch(() => snack({ text: '저장하지 못했어요. 다시 시도해 주세요.' }))}>다시 시작</button> : null)
@@ -181,7 +195,7 @@ export function OngoingSheet({ store, row, today, writable, close, record, detai
   ]);
   return <TaskMenuSheet kind="ongoing" label={'하는 중 · ' + t.title} title={t.title} close={close} escape
     badge={<span className={og.badge}>{paused ? '잠시 멈춤' : '하는 중'}</span>}
-    meta={<><WhenPart task={t} today={today} />{[row.folder, '시작 ' + slashDay(startDay)].filter(Boolean).join(' · ')}</>}
+    meta={<><WhenPart task={t} today={today} timeBlocks={store.getTimeBlocks?.()} />{[row.folder, '시작 ' + slashDay(startDay)].filter(Boolean).join(' · ')}</>}
     detail={detail} tiles={tiles}
     date={actions ? { label: '옮기기', note: '옮겨도 하는 중 표시는 남아요', chips: quickChips({
       today: t.do_unit === 'day' && t.do_date === today, tomorrow: t.do_unit === 'day' && t.do_date === tomorrow }, later,

@@ -2,6 +2,8 @@
 // imports only this file; the rest of the grid rules (time-grid.ts) load with the preview-only PcTimePanel.
 import { goalKind } from '../model/goal';
 import { readExtra, readGoal } from '../model/task-extra';
+import { minutesClock, taskSlots, type TuTimeBlock } from '../model/time-blocks';
+import type { TuTask } from '../model/types';
 
 export const DAY_MINUTES = 24 * 60;
 
@@ -91,4 +93,49 @@ export function formatLineTimeLabel(doTime: string | null | undefined, ownValues
     return `${start}–${formatTimeMinutes(startMin + info.minutes)}`;
   }
   return start;
+}
+
+/**
+ * Formats a sorted list of slot start minutes on one day for a list row:
+ * - 1 slot: "10:00"
+ * - 2 slots: "10:00 · 15:00"
+ * - 3+ slots: "10:00 외 2"
+ */
+export function formatSlotStarts(starts: readonly number[]): string | null {
+  if (!starts.length) return null;
+  if (starts.length === 1) return minutesClock(starts[0]);
+  if (starts.length === 2) return `${minutesClock(starts[0])} · ${minutesClock(starts[1])}`;
+  return `${minutesClock(starts[0])} 외 ${starts.length - 1}`;
+}
+
+/**
+ * List row time label aware of time blocks (TIME-BLOCKS-PLAN-v1 §2):
+ * - A one-day task with only its representative time keeps formatLineTimeLabel ("09:00–10:00" or "12:30").
+ * - A one-day task with 2 slots on its day reads "10:00 · 15:00"; 3+ slots reads "10:00 외 N".
+ * - A period / undated / other-day task with time block(s) on `today` reads "오늘 20:00" (or "오늘 10:00 · 15:00" / "오늘 10:00 외 N").
+ */
+export function formatTaskListTimeLabel(
+  task: Pick<TuTask, 'id' | 'do_unit' | 'do_date' | 'do_time' | 'own_values'>,
+  blocks: readonly TuTimeBlock[] | undefined,
+  today: string,
+): string | null {
+  const list = blocks ?? [];
+  if (task.do_unit === 'day' && task.do_date) {
+    const slots = taskSlots(task, list, task.do_date);
+    if (!slots.length) return null;
+    if (slots.length === 1 && slots[0].kind === 'main') {
+      return formatLineTimeLabel(task.do_time, task.own_values);
+    }
+    if (slots.length === 1 && slots[0].kind === 'block') {
+      const s = slots[0];
+      const start = minutesClock(s.start);
+      if (s.minutes && s.start + s.minutes <= DAY_MINUTES) return `${start}–${formatTimeMinutes(s.start + s.minutes)}`;
+      return start;
+    }
+    return formatSlotStarts(slots.map(s => s.start));
+  }
+  if (!list.length) return null;
+  const todaySlots = taskSlots(task, list, today);
+  const summary = formatSlotStarts(todaySlots.map(s => s.start));
+  return summary ? `오늘 ${summary}` : null;
 }
