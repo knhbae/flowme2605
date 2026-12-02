@@ -122,3 +122,14 @@ export async function markCreatedDone(store: Pick<TuStore, 'getTask' | 'setDone'
     try { await store.setDone(id, true, day); } catch { /* stays open: shown in 밀린 일 */ }
   }
 }
+/**
+ * V12-7: a past day's write line (`tail`, saved through the input journal) is marked done on that day once, as soon as its
+ * task exists — while the list is shown (TuLineList's layout effect) and when the list goes away before that effect ran
+ * (폰 달력 리뷰 FIX 1: a press on another day blurs the line and changes the day in one render). Null: nothing to mark.
+ */
+export function markPastWriteLine(store: Pick<TuStore, 'getTask' | 'setDone'>, tail: string, day: string | undefined,
+  marked: Set<string>): Promise<void> | null {
+  if (!day || marked.has(tail) || store.getTask(tail)?.status !== 'open') return null;
+  marked.add(tail);
+  return markCreatedDone(store, [tail], day);
+}
