@@ -18,6 +18,7 @@ import {anchorQuestion,suggestedAnchorName} from './anchor-name';
 export {FlowReading} from './FlowReading';
 import './public.css';
 import './import-v12.css';
+import '../import/import-v14.css';
 
 type View='read'|'anchor'|'scope'|'past'|'destination'|'memo'|'calendar'|'login'|'import';
 export function OutputPreview({format,flow,choice,today,back}:{format:'calendar'|'memo';flow:FlowPublic;choice:TakeChoice;today:string;back:()=>void}){
