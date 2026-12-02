@@ -3,6 +3,7 @@
 // sheet shows: 할 일 N, 이어진 일 / 날짜 박힘 per 이정표, 날짜 기다림, 날짜 없음, 확인, 메모로 붙인 줄, 안 넣은 줄, 끝낸 걸로 넣기,
 // 지난 일로 접어 둠, 시작이 지나 오늘로. Also the two answers to an over-limit ask: '하나 빼기' and '둘로 나누기'.
 import { addDays, daysBetween, isTuDate, weekday as isoWeekday } from '../../compute/dates';
+import { applyGap, TASK_CHECKS_LIMIT } from '../../model/task-base';
 import { addMonthsClamped } from '../projection';
 import { cleanLine } from './clean-line';
 import { approxDays, readWhen } from './when';
@@ -11,10 +12,8 @@ import {
   type ReadPoint, type ReadRepeatRule, type ReadStep, type ReadTaskBase, type ReadWhen,
 } from './types';
 
-/** The date `gap` names from `date`: months first (same day, clamped to the month's end), then days. Null out of range. */
-export function applyGap(date: string, gap: ReadGap): string | null {
-  try { return addDays(addMonthsClamped(date, gap.months), gap.days); } catch { return null; }
-}
+/** The date `gap` names from `date` (model/task-base.ts: months first, clamped to the month's end, then days; null out of range). */
+export { applyGap };
 
 const ymd = (d: string) => ({ y: +d.slice(0, 4), m: +d.slice(5, 7), d: +d.slice(8, 10) });
 const fmt = (y: number, m: number, d: number) => `${String(y).padStart(4, '0')}-${String(m).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
@@ -177,7 +176,7 @@ export function placeStep(st: ReadStep, dates: Record<string, string | null>, to
   out.checks = [...new Set(checks)];
   out.ownValues = out.kind === 'repeat' || out.kind === 'lunar' ? {} : {
     ...(out.base ? { base: out.base } : {}), ...(out.dueBase ? { due_base: out.dueBase } : {}),
-    ...(out.checks.length ? { checks: out.checks.slice(0, 8) } : {}),
+    ...(out.checks.length ? { checks: out.checks.slice(0, TASK_CHECKS_LIMIT) } : {}),
   };
   return out;
 }

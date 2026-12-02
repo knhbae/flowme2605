@@ -2,20 +2,19 @@
 // One reader for Flow plan text, pasted text and one-line input: the same date words, the same P6 base search, the same
 // noise rules. Pure functions only: no clock (today is always passed in), no storage, no network.
 //
-// The local output types below mirror model/task-base.ts on the data branch (dev-v14-data) exactly; integration switches
-// them to the shared ones: ReadGap = TuGap, ReadTaskBase = TuTaskBase, ReadCheck = TaskCheck (TASK_CHECK_WORDS),
-// ReadOwnValues = TuV14Values.
+// The output value types are the shared ones in model/task-base.ts (integration int-v14, 12/3); the Read* names stay as
+// aliases so the reader reads the same.
+import { TASK_CHECK_WORDS, type TaskCheck, type TuGap, type TuTaskBase, type TuV14Values } from '../../model/task-base';
 
-/** months then days: '돌 1주 전' = {12, −7}, 'D-30' = {0, −30}, '1개월 전' = {−1, 0}, '같은 날' = {0, 0}. (= TuGap) */
-export type ReadGap = { months: number; days: number };
-/** The parser's '확인' tags; the list is fixed by the 20261204100000 own_values check (= TASK_CHECK_WORDS). */
-export const READ_CHECK_WORDS = ['no-base', 'near-name', 'ampm', 'unreadable', 'multiple-dates', 'duplicate', 'checkmark', 'year-far',
-  'typo', 'weekday-mismatch'] as const;
-export type ReadCheck = typeof READ_CHECK_WORDS[number];
-/** The task a date counts from (= TuTaskBase). `id` is the made row's id; the preview fills it with the milestone key. */
-export type ReadTaskBase = { id: string; gap: ReadGap };
-/** The v1.4 own_values a made task carries (= TuV14Values). */
-export type ReadOwnValues = { base?: ReadTaskBase; due_base?: ReadTaskBase; milestone?: true; checks?: ReadCheck[]; section?: string };
+/** months then days: '돌 1주 전' = {12, −7}, 'D-30' = {0, −30}, '1개월 전' = {−1, 0}, '같은 날' = {0, 0}. */
+export type ReadGap = TuGap;
+/** The parser's '확인' tags: the one list, fixed by the 20261204100000 own_values check. */
+export const READ_CHECK_WORDS = TASK_CHECK_WORDS;
+export type ReadCheck = TaskCheck;
+/** The task a date counts from. `id` is the made row's id; the preview fills it with the milestone key. */
+export type ReadTaskBase = TuTaskBase;
+/** The v1.4 own_values a made task carries. */
+export type ReadOwnValues = TuV14Values;
 
 /** Per folder (BATCH-PLAN §2 순서 3, e3). Over these the preview asks (milestones, steps) or demotes (sections). */
 export const READ_LIMITS = { milestones: 3, sections: 8, steps: 500 } as const;

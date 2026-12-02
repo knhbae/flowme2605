@@ -64,8 +64,8 @@ export type TakeChoice={anchor:string|null;selected:string[];past:Record<string,
 export const FLOW_V14_LIMITS={anchors:3,sections:8,steps:500} as const;
 export type FlowAnchorDef={key:string;label:string;base?:{key:string;months:number;days:number}};
 export type FlowSectionDef={key:string;label:string;anchorKey:string|null};
-/** The repeat rule with the v1.4 keys (D1 months, D2 from, D6 calendar/leap); = the data branch's TuRepeatRule (c141916c). */
-export type FlowRepeatRuleV14=TuRepeatRule&{months?:number[];from?:'plan';calendar?:'lunar';leap?:true};
+/** The repeat rule with the v1.4 keys (D1 months, D2 from, D6 calendar/leap): the app's TuRepeatRule (model/stage3.ts). */
+export type FlowRepeatRuleV14=TuRepeatRule;
 export type FlowStepV14=Omit<FlowStep,'when'|'repeat'>&{when:FlowWhen;anchorKey?:string;sectionKey?:string;dueDate?:FlowFixedDate;
   repeat:{rule:FlowRepeatRuleV14;untilOffset:FlowOffset|null;count:number|null}|null};
 export type FlowDraftV14=Omit<FlowDraft,'steps'>&{steps:FlowStepV14[];anchors?:FlowAnchorDef[];sections?:FlowSectionDef[]};
