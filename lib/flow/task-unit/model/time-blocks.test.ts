@@ -313,6 +313,43 @@ test('시간 조각 helpers: days a block may use, representative time promotion
   assert.deepEqual(ops[1].kind === 'task.set' && ops[1].group === 'extra' ? ops[1].value.own_values : null, { duration: '1시간' });
   assert.equal(ops[2].id, earlier.id);
   assert.deepEqual(promoteBlockOps({ ...t, do_time: null }, [later], TODAY, { writeBlocks: true }), []);
+
+  // Round 4 FIX 1: promoteBlockOps preserves unparseable free-text duration, updates parseable duration, and fills empty duration
+  const b35 = block({ target_id: t.id, start_min: 840, minutes: 35 });
+  const freeTextOps = promoteBlockOps(
+    { ...t, own_values: { place: '도서관', duration: '1~2시간 정도' } },
+    [b35],
+    TODAY,
+    { writeBlocks: true, now: CLOCK },
+  );
+  assert.deepEqual(freeTextOps.map(o => o.kind), ['task.move', 'block.delete'], 'unparseable free-text duration ("1~2시간 정도") is not overwritten');
+
+  const numericOps = promoteBlockOps(
+    { ...t, own_values: { place: '도서관', duration: '30분' } },
+    [b35],
+    TODAY,
+    { writeBlocks: true, now: CLOCK },
+  );
+  assert.deepEqual(numericOps.map(o => o.kind), ['task.move', 'task.set', 'block.delete'], 'parseable duration ("30분") updates to promoted block length');
+  assert.deepEqual(numericOps[1].kind === 'task.set' && numericOps[1].group === 'extra' ? numericOps[1].value.own_values : null, { place: '도서관', duration: '35분' });
+
+  const emptyOps = promoteBlockOps(
+    { ...t, own_values: null },
+    [b35],
+    TODAY,
+    { writeBlocks: true, now: CLOCK },
+  );
+  assert.deepEqual(emptyOps.map(o => o.kind), ['task.move', 'task.set', 'block.delete'], 'empty duration is filled with promoted block length');
+  assert.deepEqual(emptyOps[1].kind === 'task.set' && emptyOps[1].group === 'extra' ? emptyOps[1].value.own_values : null, { duration: '35분' });
+
+  const sameOps = promoteBlockOps(
+    { ...t, own_values: { duration: '35분' } },
+    [b35],
+    TODAY,
+    { writeBlocks: true, now: CLOCK },
+  );
+  assert.deepEqual(sameOps.map(o => o.kind), ['task.move', 'block.delete'], 'matching duration emits no redundant task.set');
+
   const made = timeBlockInverse({ kind: 'block.put', id: later.id, opId: 'op', at: CLOCK, target: 'task', targetId: t.id, day: TODAY, start: 1, minutes: 5 }, undefined, CLOCK);
   assert.equal(made?.kind, 'block.delete');
   const moved = timeBlockInverse({ kind: 'block.put', id: later.id, opId: 'op', at: CLOCK, target: 'task', targetId: t.id, day: TODAY, start: 1, minutes: 5 }, later, CLOCK);

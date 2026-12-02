@@ -4,6 +4,7 @@
 // flowme_private.tu_time_block_op_v1 in supabase/migrations/20261202110000_flowme_tu_time_blocks_v1.sql.
 // Data layer only: no screen places blocks yet (UI after the user sees the mockup).
 import { isTuDate, periodEnd } from '../compute/dates';
+import { readTaskDuration } from '../compute/line-time';
 import type { TuDecision, TuDecisionContext } from './conflict';
 import { goalKind } from './goal';
 import { newOpId } from './ids';
@@ -174,9 +175,10 @@ function durationLabel(minutes: number): string {
 
 /**
  * 시간 해제 on the representative time while blocks remain that day: the earliest block becomes the representative time,
- * carrying over its duration to the task's `own_values.duration` (unless the task has a time goal or already matches),
- * in one undoable command (`task.move` keeping the day + optional `task.set(extra)` + `block.delete`). With no block
- * that day the caller clears `do_time` as it does today; this returns [].
+ * carrying over its duration to the task's `own_values.duration` (unless the task has a time goal, holds unparseable
+ * free-text duration like "1~2시간 정도", or already matches), in one undoable command (`task.move` keeping the day +
+ * optional `task.set(extra)` + `block.delete`). With no block that day the caller clears `do_time` as it does today;
+ * this returns [].
  */
 export function promoteBlockOps(
   task: Pick<TuTask, 'id' | 'seq' | 'sort_key' | 'do_unit' | 'do_date' | 'do_time'> & Partial<Pick<TuTask, 'own_values'>>,
@@ -195,18 +197,21 @@ export function promoteBlockOps(
   const goal = readGoal(task.own_values);
   const isTimeGoal = !!goal && goalKind(goal) === 'time';
   if (!isTimeGoal && next.minutes != null && next.minutes > 0) {
-    const label = durationLabel(next.minutes);
-    const curDuration = readExtra(task.own_values).duration ?? null;
-    if (curDuration !== label) {
-      ops.push({
-        kind: 'task.set',
-        group: 'extra',
-        id: task.id,
-        opId: newOpId(),
-        at,
-        base: task.seq,
-        value: { own_values: nextExtra(task.own_values, 'duration', label) },
-      });
+    const dur = readTaskDuration(task.own_values);
+    if (!(dur.kind === 'unknown' && dur.raw?.trim())) {
+      const label = durationLabel(next.minutes);
+      const curDuration = readExtra(task.own_values).duration ?? null;
+      if (curDuration !== label) {
+        ops.push({
+          kind: 'task.set',
+          group: 'extra',
+          id: task.id,
+          opId: newOpId(),
+          at,
+          base: task.seq,
+          value: { own_values: nextExtra(task.own_values, 'duration', label) },
+        });
+      }
     }
   }
   ops.push({ kind: 'block.delete', id: next.blockId, opId: newOpId(), at });

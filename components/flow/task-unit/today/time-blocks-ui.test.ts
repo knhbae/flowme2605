@@ -893,6 +893,50 @@ test('Round 3 P3(a,c,d,e): subtask clear blocked, 5-min default rounding, paused
     const rmGoal = buildRemoveTaskSlot(store, goalId, { kind: 'main', day: TODAY }, TODAY);
     assert.equal(rmGoal.ok, true);
     if (rmGoal.ok) assert.deepEqual(rmGoal.ops.map(o => o.kind), ['task.move', 'block.delete'], 'time-goal task keeps goal untouched');
+
+    // Round 4 FIX 1: unparseable free-text duration ("1~2시간 정도") is preserved on promotion; empty duration is filled
+    const freeId = newTaskId();
+    await store.putTask(freeId, { title: '자료 조사', do_unit: 'day', do_date: TODAY, do_time: '09:00', sort_key: 'D3', folder_id: null, parent_id: null });
+    await store.flush();
+    await store.commitOps([{
+      kind: 'task.set', group: 'extra', id: freeId, opId: newOpId(), at: CLOCK, base: store.getTask(freeId)!.seq,
+      value: { own_values: { place: '도서관', duration: '1~2시간 정도' } },
+    }]);
+    await store.flush();
+    const fBlk = buildPlaceTaskSlot(store, freeId, TODAY, 14 * 60, TODAY, { forceBlock: true, minutes: 35 });
+    assert.equal(fBlk.ok, true);
+    if (fBlk.ok) { await store.commitOps(fBlk.ops); await store.flush(); }
+    const rmFree = buildRemoveTaskSlot(store, freeId, { kind: 'main', day: TODAY }, TODAY);
+    assert.equal(rmFree.ok, true);
+    if (rmFree.ok) {
+      assert.deepEqual(rmFree.ops.map(o => o.kind), ['task.move', 'block.delete'], 'free-text duration emits no task.set');
+      await store.commitOps(rmFree.ops);
+      await store.flush();
+      assert.equal(store.getTask(freeId)!.do_time, '14:00:00');
+      assert.deepEqual(readExtra(store.getTask(freeId)!.own_values), { place: '도서관', duration: '1~2시간 정도' }, 'free-text duration stays intact');
+      await store.undo({ firstOpId: rmFree.ops[0].opId });
+      await store.flush();
+      assert.equal(store.getTask(freeId)!.do_time, '09:00:00');
+      assert.deepEqual(readExtra(store.getTask(freeId)!.own_values), { place: '도서관', duration: '1~2시간 정도' });
+    }
+
+    const emptyDurId = newTaskId();
+    await store.putTask(emptyDurId, { title: '짧은 회의', do_unit: 'day', do_date: TODAY, do_time: '10:00', sort_key: 'D4', folder_id: null, parent_id: null });
+    await store.flush();
+    const eBlk = buildPlaceTaskSlot(store, emptyDurId, TODAY, 15 * 60, TODAY, { forceBlock: true, minutes: 45 });
+    assert.equal(eBlk.ok, true);
+    if (eBlk.ok) { await store.commitOps(eBlk.ops); await store.flush(); }
+    const rmEmpty = buildRemoveTaskSlot(store, emptyDurId, { kind: 'main', day: TODAY }, TODAY);
+    assert.equal(rmEmpty.ok, true);
+    if (rmEmpty.ok) {
+      assert.deepEqual(rmEmpty.ops.map(o => o.kind), ['task.move', 'task.set', 'block.delete'], 'empty duration fills promoted block length');
+      await store.commitOps(rmEmpty.ops);
+      await store.flush();
+      assert.deepEqual(readExtra(store.getTask(emptyDurId)!.own_values), { duration: '45분' });
+      await store.undo({ firstOpId: rmEmpty.ops[0].opId });
+      await store.flush();
+      assert.equal(store.getTask(emptyDurId)!.own_values, null);
+    }
   });
 });
 
