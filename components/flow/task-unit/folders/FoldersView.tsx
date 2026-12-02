@@ -18,9 +18,12 @@ import { weekday } from '../../../../lib/flow/task-unit/compute/dates';
 import { folderPagePlan } from '../../../../lib/flow/task-unit/compute/tabs-v4';
 import { periodRangeLabel } from '../../../../lib/flow/task-unit/compute/today-v4';
 import { todayPeriodLabel, type PeriodUnit } from '../../../../lib/flow/task-unit/compute/workspace';
-import { usePreview, v4Part } from '../today/preview-context';
+import { usePreview, snack, v4Part } from '../today/preview-context';
 import { SheetHead, SheetSection } from '../today/SheetShell';
 import v4 from '../today/TuTodayV4.module.css';
+import { V14_UI } from '../v14-flag';
+import { readTaskSection } from '../v14-view';
+import { archiveFolderOp, isFolderArchived, type FolderV14ViewMode } from './FolderV2Detail';
 // Flow 한곳 정리 1단계 (preview accounts only): the Flow hub screen and its 99 examples load only when opened,
 // so non-preview accounts load the exact same files and preview folder list stays fast.
 const FlowHub = lazy(() => import('../authoring/PlanAuthoring'));
@@ -31,6 +34,9 @@ const FolderJourneyList = v4Part('FolderJourneyList', <div aria-busy="true" />);
 const FolderJourneyDetail = v4Part('FolderJourneyDetail', <div aria-busy="true" />);
 // Flow 흐름 v1 7 (PC): the folder tab's right column shows 밀린 일 grouped by Flow.
 const OverdueSide = v4Part('OverdueSide', <div aria-busy="true" />);
+// v1.4 Folder v2 (gated behind V14_UI).
+const FolderV2Detail = v4Part('FolderV2Detail', <div aria-busy="true" />);
+const FolderMenuV14Sheet = v4Part('FolderMenuV14Sheet');
 
 type Props={store:TuStore; folders:readonly TuFolder[];tasks:readonly TuTask[];day:string;blocks:TaskBlocks;
   selected:string|null;open:(id:string|null)=>void;render:RenderBlock;wide:boolean;search:()=>void;exportFolder?:(id:string)=>void;
@@ -163,6 +169,8 @@ function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,re
   const preview=usePreview();
   const [menu,setMenu]=useState(false),[writing,setWriting]=useState<string|null>(null);
   const [fullList,setFullList]=useState(false),[flowSheet,setFlowSheet]=useState(false),[reuseSheet,setReuseSheet]=useState(false);
+  const [v14ViewMode,setV14ViewMode]=useState<FolderV14ViewMode>('date');
+  const [v14RemoveSectionSignal,setV14RemoveSectionSignal]=useState(0);
   const taskActions=useOptionalTaskActions();
   const menuAsked=useRef(folderMenu);
   useEffect(()=>{if(folderMenu!==menuAsked.current){menuAsked.current=folderMenu;setMenu(true);}},[folderMenu]);
@@ -205,6 +213,57 @@ function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,re
   const authorDeleted=!!folder.source&&typeof folder.source==='object'&&!Array.isArray(folder.source)&&folder.source.kind==='author-deleted';
   const link=authorDeleted?null:sourceLink(folder);
   if(preview){
+    if (V14_UI) {
+      const folderTasksOnly = tasks.filter(t => !t.deleted_at && !t.parent_id && t.folder_id === folder.id);
+      const hasV14Bundles = folderTasksOnly.some(t => !!readTaskSection(t.own_values))
+        || Array.isArray((folder.ext as { sections?: unknown } | null)?.sections) && ((folder.ext as { sections?: unknown[] }).sections?.length ?? 0) > 0;
+      const archiveFolder = () => {
+        if (store.readOnly) return;
+        const op = archiveFolderOp(folder, day);
+        void store.commitOps([op]).then(() => {
+          open(null);
+          snack({
+            text: `'${folder.title}' 폴더를 보관했어요`,
+            sub: '할 일과 기록은 그대로 남아요',
+            undo: { firstOpId: op.opId },
+          });
+        }, () => {
+          snack({ text: '폴더를 보관하지 못했어요' });
+        });
+      };
+      return <section className={styles.folderDetail+' '+v4.fpage} ref={detail} data-tu-pane="" aria-label={folder.title} data-v4-folder-page="" data-v14-folder-page="">
+        <FolderV2Detail
+          folder={folder}
+          store={store}
+          tasks={tasks}
+          today={day}
+          flows={flows}
+          run={run}
+          wide={wide}
+          calendar={!sideOpen}
+          viewMode={v14ViewMode}
+          onChangeViewMode={setV14ViewMode}
+          removeSectionSignal={v14RemoveSectionSignal}
+          onArchive={archiveFolder}
+        />
+        {menu && <FolderMenuV14Sheet
+          title={folder.title}
+          readOnly={store.readOnly}
+          hasBundles={hasV14Bundles}
+          viewMode={v14ViewMode}
+          onRename={edit}
+          onToggleViewMode={() => setV14ViewMode(m => m === 'date' ? 'section' : 'date')}
+          onExportFlow={flows ? () => flows.startDraft(folder.id) : undefined}
+          onRemoveSection={hasV14Bundles ? () => setV14RemoveSectionSignal(n => n + 1) : undefined}
+          onArchive={archiveFolder}
+          onDelete={() => { if (summary.rows.length) setDeleting(true); else void remove(false); }}
+          close={() => setMenu(false)}
+        />}
+        {deleting && <div className={styles.overlay}><section className={styles.sheet} role="dialog" aria-label="폴더 지우기"><h2>폴더 안의 할 일은 어떻게 할까요?</h2>
+          <button type="button" onClick={()=>void remove(false)}>할 일은 폴더 없이 남기기</button><button type="button" onClick={()=>void remove(true)}>할 일도 같이 지우기</button>
+          <button type="button" onClick={()=>setDeleting(false)}>취소</button></section></div>}
+      </section>;
+    }
     // 여정판 1단계: journey view by default; [남은 일 n개 ›] or 날짜 골라 쓰기 opens the date-grouped full list.
     const roots=(when:TuWhen)=>getBlock(blocks,when.do_unit,when.do_date,folder.id).unfiled.filter(line=>line.depth===0).map(line=>line.task);
     const plan=folderPagePlan(groups,roots,day);
@@ -328,7 +387,11 @@ export function FoldersView(props:Props) {
     imports?.some(item=>item.undone)?'가져오기 취소한 Flow':null;
   const currentFolder=useRef(selected);currentFolder.current=selected;
   const [form,setForm]=useState<'new'|'edit'|null>(null),[completed,setCompleted]=useState(false),[grid,setGrid]=useState(true),[sort,setSort]=useState('순서');
-  const folder=folders.find(row=>row.id===selected && !row.deleted_at);
+  const visibleFolders=useMemo(()=>{
+    if(!V14_UI)return folders;
+    return folders.filter(f=>!isFolderArchived(f) || f.id===selected);
+  },[folders,selected]);
+  const folder=visibleFolders.find(row=>row.id===selected && !row.deleted_at);
   const list=useMemo(()=>{
     const byId=new Map<string,TuTask[]>();
     for(const row of tasks)if(row.folder_id && !row.deleted_at && !row.parent_id) {
@@ -365,7 +428,7 @@ export function FoldersView(props:Props) {
   return <div className={styles.foldersLayout} data-detail={!!folder}>
     <section className={styles.folderList} aria-label="폴더 목록" data-tu-pane="">
       {preview && organizing?<OrganizeMode store={store} folders={folders} tasks={tasks} published={publishedFolders} close={()=>setOrganizing(false)}/>:
-      preview?<FolderJourneyList store={store} folders={folders} tasks={tasks} today={day} imports={imports} ownedFlows={owned} selected={selected} sort={sort}
+      preview?<FolderJourneyList store={store} folders={visibleFolders} tasks={tasks} today={day} imports={imports} ownedFlows={owned} selected={selected} sort={sort}
         completed={completed} setCompleted={setCompleted} open={open} draftTick={draftTick}
         onOpenFlowHub={()=>setFlowHubOpen(true)} side={wide?<OverdueSide store={store} today={day}/>:undefined}/>:<>
       {!wide&&<button type="button" aria-label="찾기" onClick={props.search}><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg></button>}

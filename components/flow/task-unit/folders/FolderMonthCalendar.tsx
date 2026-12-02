@@ -5,6 +5,10 @@ import { useMemo, useState } from 'react';
 import { monthGrid } from '../../../../lib/flow/task-unit/compute/folder-screen';
 import type { TuTask } from '../../../../lib/flow/task-unit/model/types';
 import { folderColors } from './FolderIcon';
+import { V14_UI } from '../v14-flag';
+import { V14Icon } from '../v14-icons';
+import { isTaskMilestone } from '../v14-view';
+import v14s from '../v14-ui.module.css';
 import s from './FolderJourney.module.css';
 
 export function FolderMonthCalendar({ tasks, today, color, openTask }: {
@@ -35,8 +39,14 @@ export function FolderMonthCalendar({ tasks, today, color, openTask }: {
             data-journey-cal-day={cell.date}>
             <b>{Number(cell.date.slice(8))}</b>
             {cell.tasks.map(t => (
-              <button type="button" key={t.id} className={s.mcalTask + (t.status === 'done' ? ' ' + s.mcalDone : '')}
-                style={{ '--fc': tint } as React.CSSProperties} onClick={() => openTask(t.id)}>{t.title}</button>
+              V14_UI && isTaskMilestone(t) ? (
+                <button type="button" key={t.id} className={v14s.calMsChip} data-v14-cal-milestone={t.id} onClick={() => openTask(t.id)}>
+                  <V14Icon name="flag" size={12} />{t.title}
+                </button>
+              ) : (
+                <button type="button" key={t.id} className={s.mcalTask + (t.status === 'done' ? ' ' + s.mcalDone : '')}
+                  style={{ '--fc': tint } as React.CSSProperties} onClick={() => openTask(t.id)}>{t.title}</button>
+              )
             ))}
           </div>
         ))}

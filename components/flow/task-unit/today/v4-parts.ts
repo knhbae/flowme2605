@@ -37,5 +37,8 @@ export { DateQuickChips, YearMonthGrid } from './DatePick';
 export { MemoLinks } from '../line/MemoLinks';
 // 자세히·옮기기 v1 5절: a subtask with its own date on that day's list ('위 제목 › 하위 제목').
 export { SubDayRows } from './SubDayRows';
+// v1.4 Folder v2 & Today parts (gated behind V14_UI).
+export { FolderV2Detail, FolderMenuV14Sheet } from '../folders/FolderV2Detail';
+export { MissedRepeatsBanner, DueSoonPastRows, DueWaitingFold, UndatedTasksBanner } from './TodayV14Parts';
 // A press on a goal row's stand-in before RecordSlots finishes loading is buffered and replayed on mount.
 import './record/press-wait';

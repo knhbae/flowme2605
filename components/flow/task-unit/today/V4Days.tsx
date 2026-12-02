@@ -1438,7 +1438,7 @@ export function V4Days({
         {tomorrowRow()}
       </Fragment>;
     }
-    return <Fragment key={row.key}>{isToday && foldRow()}{nextWeekPrefix}{renderDay(date, false)}{isToday && !writingTodayInline && <button type="button" className={v4.todayWriteSpacer + ' ' + v4.navRow}
+    return <Fragment key={row.key}>{isToday && foldRow()}{nextWeekPrefix}{renderDay(date, false)}{isToday && todayAfter}{isToday && !writingTodayInline && <button type="button" className={v4.todayWriteSpacer + ' ' + v4.navRow}
       data-v4-row="today-write-spacer" data-v4-nav-stop="today-spacer" data-v4-nav-id="today-spacer"
       data-v4-nav-target={todayKey} data-v4-nav-section={todayEmpty ? 'true' : undefined}
       aria-label="오늘(폴더 없이) 할 일 쓰기" onMouseDown={e => e.preventDefault()}

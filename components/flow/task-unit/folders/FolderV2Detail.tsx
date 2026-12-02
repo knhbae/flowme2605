@@ -1,0 +1,1878 @@
+'use client';
+// v1.4 Folder Screen v2 (M1), Change Toast & Detail Sheet (M2), Section Removal Modal (e6 / adds C ⑥),
+// Milestone Menu / Linked List / Delete Sheet, and Folder ⋯ Menu v14.
+// Gated behind V14_UI in FoldersView.tsx; pure helpers live in ../v14-view.ts.
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { checkCommand } from '../../../../lib/flow/task-unit/actions/commands';
+import { isTuDate } from '../../../../lib/flow/task-unit/compute/dates';
+import { eulReul } from '../../../../lib/flow/task-unit/compute/today-d4';
+import type { FlowImport } from '../../../../lib/flow/task-unit/flow/api';
+import { newBatchId, newOpId } from '../../../../lib/flow/task-unit/model/ids';
+import type { TuFolderPatch, TuOp } from '../../../../lib/flow/task-unit/model/ops';
+import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
+import type { TuFolder, TuRepeat, TuTask } from '../../../../lib/flow/task-unit/model/types';
+import { useOptionalTaskActions } from '../actions/TaskActions';
+import type { FlowAccess } from '../flows/FlowContext';
+import { SheetHead, SheetSection } from '../today/SheetShell';
+import { V14Icon } from '../v14-icons';
+import s from '../v14-ui.module.css';
+import {
+  applyGap,
+  buildFolderDateGroups,
+  buildOwnValuesPatch,
+  buildSectionGroups,
+  classifyOverdueAndDueWaiting,
+  computeGap,
+  formatDependentPinNote,
+  formatGapLabel,
+  formatV14Day,
+  formatV14ShortDay,
+  hasBaseCycle,
+  planMilestoneDelete,
+  planMilestoneMove,
+  planSectionRemove,
+  readTaskChecks,
+  readTaskSection,
+  resolveLinkedDate,
+  summarizeMilestones,
+  type V14BundleRemovePlan,
+  type V14MilestoneMovePlan,
+  type V14MilestoneSummary,
+  type V14SectionDef,
+} from '../v14-view';
+import { FolderIcon, folderColors } from './FolderIcon';
+import { FolderMonthCalendar } from './FolderMonthCalendar';
+
+export type FolderV14ViewMode = 'date' | 'section';
+
+type V14FolderClosePatch = TuFolderPatch & { closed_on?: string | null };
+
+export function isFolderArchived(folder: Pick<TuFolder, 'closed_on'>): boolean {
+  return Boolean(folder.closed_on);
+}
+
+export function archiveFolderOp(
+  folder: Pick<TuFolder, 'id' | 'seq'>,
+  closedOn: string | null,
+  at = Date.now(),
+): Extract<TuOp, { kind: 'folder.set' }> {
+  // v14: 데이터 층 TuFolderPatch.closed_on 들어오면 타입 맞춤
+  const value: TuFolderPatch = { closed_on: closedOn } as V14FolderClosePatch;
+  return {
+    kind: 'folder.set',
+    id: folder.id,
+    opId: newOpId(),
+    at,
+    base: folder.seq,
+    value,
+  };
+}
+
+function iGa(word: string): '이' | '가' {
+  return eulReul(word) === '을' ? '이' : '가';
+}
+
+function readSectionDefs(folder: TuFolder, run?: FlowImport): V14SectionDef[] {
+  const raw = (folder.ext as { sections?: unknown } | null)?.sections
+    ?? (run?.flow as unknown as { ext?: { sections?: unknown } } | undefined)?.ext?.sections;
+  if (!Array.isArray(raw)) return [];
+  const defs: V14SectionDef[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== 'object') continue;
+    const rec = item as Record<string, unknown>;
+    if (typeof rec.key === 'string' && rec.key.trim() && typeof rec.label === 'string' && rec.label.trim()) {
+      defs.push({
+        key: rec.key,
+        label: rec.label,
+        anchorKey: typeof rec.anchorKey === 'string' ? rec.anchorKey : null,
+      });
+    }
+  }
+  return defs;
+}
+
+/** M1 ⑥ & M6: Folder ⋯ Menu with exact v1.4 order. Uses shared SheetHead + SheetSection. */
+export function FolderMenuV14Sheet({
+  title,
+  readOnly,
+  hasBundles,
+  viewMode,
+  onRename,
+  onToggleViewMode,
+  onExportFlow,
+  onRemoveSection,
+  onArchive,
+  onDelete,
+  close,
+}: {
+  title: string;
+  readOnly: boolean;
+  hasBundles: boolean;
+  viewMode: FolderV14ViewMode;
+  onRename: () => void;
+  onToggleViewMode: () => void;
+  onExportFlow?: () => void;
+  onRemoveSection?: () => void;
+  onArchive: () => void;
+  onDelete: () => void;
+  close: () => void;
+}) {
+  const act = (fn: () => void) => () => {
+    close();
+    fn();
+  };
+  return (
+    <div className={s.scrim} data-v4-scrim="" onClick={close}>
+      <SheetSection
+        close={close}
+        className={s.sheet}
+        role="dialog"
+        aria-modal="true"
+        aria-label="폴더 메뉴"
+        data-v4-folder-menu="v14"
+        data-v4-sheet="menu"
+        onClick={e => e.stopPropagation()}
+      >
+        <SheetHead title={title} close={close} />
+        <div className={s.sbody}>
+          <button type="button" className={s.mi} disabled={readOnly} onClick={act(onRename)}>
+            <V14Icon name="edit" />
+            <b>이름 바꾸기</b>
+            <span>색도 여기서 바꿔요</span>
+          </button>
+          <button
+            type="button"
+            className={s.mi}
+            disabled={!hasBundles}
+            data-v14-menu-view=""
+            onClick={act(onToggleViewMode)}
+          >
+            <V14Icon name="view" />
+            <b>날짜별 / 묶음별</b>
+            <span>
+              {hasBundles
+                ? viewMode === 'date'
+                  ? '지금은 날짜별로 보는 중'
+                  : '지금은 묶음별로 보는 중'
+                : '묶음이 없어 지금은 날짜별만 있어요'}
+            </span>
+          </button>
+          {onExportFlow && (
+            <button type="button" className={s.mi} disabled={readOnly} onClick={act(onExportFlow)}>
+              <V14Icon name="share" />
+              <b>Flow로 내기</b>
+              <span>내가 고친 판을 링크로 보내요</span>
+            </button>
+          )}
+          {hasBundles && onRemoveSection && (
+            <button type="button" className={s.mi} disabled={readOnly} data-v14-menu-remove-section="" onClick={act(onRemoveSection)}>
+              <V14Icon name="split" />
+              <b>묶음 빼기</b>
+              <span>가져온 묶음 하나를 통째로 빼요</span>
+            </button>
+          )}
+          <div className={s.hr} />
+          <button type="button" className={s.mi} disabled={readOnly} data-v14-menu-archive="" onClick={act(onArchive)}>
+            <V14Icon name="archive" />
+            <b>폴더 보관</b>
+            <span>폴더 목록에서 내려요. 할 일과 기록은 그대로 남아요</span>
+          </button>
+          <button type="button" className={s.mi + ' ' + s.miDg} disabled={readOnly} data-v14-menu-delete="" onClick={act(onDelete)}>
+            <V14Icon name="trash" />
+            <b>폴더 지우기</b>
+            <span>할 일은 휴지통으로 가요</span>
+          </button>
+        </div>
+      </SheetSection>
+    </div>
+  );
+}
+
+/** M1 ⑨ + adds C ⑥: Section removal confirmation modal (e6 + §12). */
+export function SectionRemoveSheet({
+  folderTitle,
+  sectionLabel,
+  plan,
+  readOnly,
+  onConfirm,
+  close,
+}: {
+  folderTitle: string;
+  sectionLabel: string;
+  plan: V14BundleRemovePlan<TuTask, TuRepeat>;
+  readOnly: boolean;
+  onConfirm: (userChoice: 'remove' | 'keep') => void;
+  close: () => void;
+}) {
+  const [userChoice, setUserChoice] = useState<'remove' | 'keep'>('remove');
+  const openCount = plan.openFlowTasks.length + plan.openFlowRepeats.length;
+  const doneCount = plan.doneTasks.length + plan.doneRepeatCount;
+  const userTasks = plan.userAddedOpenTasks;
+  const userPreview =
+    userTasks.length === 1
+      ? `${userTasks[0].title}${userTasks[0].do_date ? ' · ' + formatV14Day(userTasks[0].do_date) : ''}`
+      : userTasks.length > 1
+        ? `${userTasks[0].title} 외 ${userTasks.length - 1}개`
+        : '';
+
+  return (
+    <div className={s.scrim} data-v4-scrim="" onClick={close}>
+      <SheetSection
+        close={close}
+        className={s.sheet + ' ' + s.sheetHasFoot}
+        role="dialog"
+        aria-modal="true"
+        aria-label={`'${sectionLabel}' 묶음 빼기`}
+        data-v14-section-remove=""
+        data-v4-sheet=""
+        onClick={e => e.stopPropagation()}
+      >
+        <SheetHead title={`'${sectionLabel}' 묶음을 뺄까요?`} close={close} />
+        <div className={s.sbody}>
+          {openCount > 0 && (
+            <div className={s.cfl}>
+              <V14Icon name="trash" />
+              <span className={s.cflTx}>
+                안 끝낸 Flow 일 {openCount}개는 휴지통으로 가요
+                <small>휴지통에서 다시 살릴 수 있어요</small>
+              </span>
+            </div>
+          )}
+          {doneCount > 0 && (
+            <div className={s.cfl}>
+              <V14Icon name="archive" />
+              <span className={s.cflTx}>
+                끝낸 일 {doneCount}개는 폴더 &apos;지난 일&apos;에 남아요
+                <small>한 기록은 지우지 않아요</small>
+              </span>
+            </div>
+          )}
+          {plan.bundleMilestone && (
+            <div className={s.cfl + (userTasks.length === 0 ? ' ' + s.cflNb : '')}>
+              <V14Icon name="flag" />
+              <span className={s.cflTx}>
+                이정표 &apos;{plan.bundleMilestone.title}&apos;
+                {plan.bundleMilestoneDate ? `(${formatV14ShortDay(plan.bundleMilestoneDate)})` : ''}도 같이 빠져요
+                <small>{formatDependentPinNote(plan.outsideDependents)}</small>
+              </span>
+            </div>
+          )}
+          {userTasks.length > 0 && (
+            <>
+              <div className={s.cfl + ' ' + s.cflNb}>
+                <V14Icon name="edit" />
+                <span className={s.cflTx}>
+                  내가 더한 일 {userTasks.length}개
+                  <small>{userPreview}</small>
+                </span>
+              </div>
+              <div className={s.rdos} role="radiogroup" aria-label="내가 더한 일 처리">
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={userChoice === 'remove'}
+                  className={s.rdo}
+                  data-v14-user-choice="remove"
+                  onClick={() => setUserChoice('remove')}
+                >
+                  <span className={s.rdoCircle} aria-hidden="true" />
+                  <span>
+                    같이 빼기
+                    <small>휴지통으로 가요</small>
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={userChoice === 'keep'}
+                  className={s.rdo}
+                  data-v14-user-choice="keep"
+                  onClick={() => setUserChoice('keep')}
+                >
+                  <span className={s.rdoCircle} aria-hidden="true" />
+                  <span>
+                    폴더에 남기기
+                    <small>묶음 없이 {folderTitle}에 남아요</small>
+                  </span>
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+        <div className={s.sfoot}>
+          <div className={s.bt2}>
+            <button type="button" className={s.btn + ' ' + s.btnS} onClick={close}>
+              취소
+            </button>
+            <button
+              type="button"
+              className={s.btn + ' ' + s.btnP}
+              disabled={readOnly}
+              data-v14-section-remove-confirm=""
+              onClick={() => onConfirm(userChoice)}
+            >
+              빼기
+            </button>
+          </div>
+        </div>
+      </SheetSection>
+    </div>
+  );
+}
+
+/** M1 ⑩: Milestone Delete Confirmation Sheet with [날짜만 빼기] and [지우기]. */
+export function MilestoneDeleteSheet({
+  milestone,
+  linkedCount,
+  hadDate,
+  readOnly,
+  onClearDateOnly,
+  onDelete,
+  close,
+}: {
+  milestone: TuTask;
+  linkedCount: number;
+  hadDate: boolean;
+  readOnly: boolean;
+  onClearDateOnly: () => void;
+  onDelete: () => void;
+  close: () => void;
+}) {
+  return (
+    <div className={s.scrim} data-v4-scrim="" onClick={close}>
+      <SheetSection
+        close={close}
+        className={s.sheet + ' ' + s.sheetHasFoot}
+        role="dialog"
+        aria-modal="true"
+        aria-label={`'${milestone.title}' 이정표 지우기`}
+        data-v14-ms-delete=""
+        data-v4-sheet=""
+        onClick={e => e.stopPropagation()}
+      >
+        <SheetHead title={`'${milestone.title}' 이정표를 지울까요?`} close={close} />
+        <div className={s.sbody}>
+          <div className={s.cfl}>
+            <V14Icon name="link" />
+            <span className={s.cflTx}>
+              {hadDate
+                ? `이정표를 지우면 이어진 일 ${linkedCount}개는 지금 날짜로 남아요`
+                : `이정표를 지우면 이어진 일 ${linkedCount}개는 날짜 없이 '확인'이 붙어 남아요`}
+              <small>
+                그 뒤로는 {milestone.title}
+                {eulReul(milestone.title)} 따라 움직이지 않아요
+              </small>
+            </span>
+          </div>
+          <div className={s.cfl + ' ' + s.cflNb}>
+            <V14Icon name="cal" />
+            <span className={s.cflTx}>
+              날짜를 아직 모른다면 날짜만 빼 두세요
+              <small>이정표는 남고, 이어진 일 {linkedCount}개는 날짜가 정해질 때까지 기다려요</small>
+            </span>
+          </div>
+          <p className={s.note}>지운 이정표는 휴지통에 있어요.</p>
+        </div>
+        <div className={s.sfoot}>
+          <div className={s.bt2}>
+            <button
+              type="button"
+              className={s.btn + ' ' + s.btnS}
+              disabled={readOnly || !hadDate}
+              data-v14-ms-clear-date=""
+              onClick={onClearDateOnly}
+            >
+              날짜만 빼기
+            </button>
+            <button
+              type="button"
+              className={s.btn + ' ' + s.btnP}
+              disabled={readOnly}
+              data-v14-ms-delete-confirm=""
+              onClick={onDelete}
+            >
+              지우기
+            </button>
+          </div>
+        </div>
+      </SheetSection>
+    </div>
+  );
+}
+
+/** M2 ① / ⑤ / ⑥: 10-second 2-line change toast with [보기] and [되돌리기]. */
+export function V14ChangeToast({
+  line1,
+  line2,
+  onView,
+  onUndo,
+  onDismiss,
+}: {
+  line1: string;
+  line2?: string;
+  onView?: () => void;
+  onUndo?: () => void;
+  onDismiss: () => void;
+}) {
+  useEffect(() => {
+    const timer = setTimeout(onDismiss, 10000);
+    return () => clearTimeout(timer);
+  }, [line1, line2, onDismiss]);
+
+  return (
+    <div className={s.toast2} role="status" aria-live="polite" data-v14-change-toast="">
+      <div className={s.toastTx}>
+        <b>{line1}</b>
+        {line2 && <span>{line2}</span>}
+      </div>
+      <div className={s.toastBt}>
+        {onView && (
+          <button type="button" data-v14-toast-view="" onClick={onView}>
+            보기
+          </button>
+        )}
+        {onUndo && (
+          <button type="button" data-v14-toast-undo="" onClick={onUndo}>
+            되돌리기
+          </button>
+        )}
+      </div>
+      <span className={s.toastBar} aria-hidden="true" />
+    </div>
+  );
+}
+
+/** M2 ②: Change Detail Sheet showing moved tasks + unchanged tasks with reasons & in-place '이삿날에 잇기'. */
+export function ChangeViewSheet({
+  plan,
+  linkedInSheet,
+  onLinkPinned,
+  onCancelLink,
+  onUndo,
+  readOnly,
+  close,
+}: {
+  plan: V14MilestoneMovePlan<TuTask, TuRepeat>;
+  linkedInSheet: ReadonlyMap<string, { gapLabel: string; oldDate: string; newDate: string; firstOpId: string }>;
+  onLinkPinned: (task: TuTask) => void;
+  onCancelLink: (taskId: string, firstOpId: string) => void;
+  onUndo: () => void;
+  readOnly: boolean;
+  close: () => void;
+}) {
+  const title =
+    plan.oldDate && plan.newDate
+      ? `${plan.milestone.title} ${formatV14ShortDay(plan.oldDate)} → ${formatV14ShortDay(plan.newDate)}`
+      : plan.newDate
+        ? `${plan.milestone.title} · ${formatV14Day(plan.newDate)}`
+        : `${plan.milestone.title} · 날짜 뺌`;
+  const stayedCount = plan.stayedDone.length + plan.stayedPinned.length + plan.stayedRepeats.length;
+
+  return (
+    <div className={s.scrim} data-v4-scrim="" onClick={close}>
+      <SheetSection
+        close={close}
+        className={s.sheet + ' ' + s.sheetTall + ' ' + s.sheetHasFoot}
+        role="dialog"
+        aria-modal="true"
+        aria-label={title}
+        data-v14-change-view=""
+        data-v4-sheet=""
+        onClick={e => e.stopPropagation()}
+      >
+        <SheetHead title={title} close={close} />
+        <div className={s.sbody}>
+          {plan.toast.unlinkedNote && <p className={s.note}>{plan.toast.unlinkedNote}</p>}
+          <div className={s.lab}>같이 움직인 일 {plan.movedTasks.length}</div>
+          <div className={s.lns}>
+            {plan.movedTasks.map(m => (
+              <div key={m.task.id} className={s.ln}>
+                <span className={s.lnName}>{m.task.title}</span>
+                <span className={s.lnDate}>
+                  <span className={s.lnOld}>{m.oldDate ? formatV14ShortDay(m.oldDate) : '기다림'}</span> →{' '}
+                  <b className={m.becamePast ? s.lateTxt : undefined}>
+                    {m.newDate ? formatV14ShortDay(m.newDate) : '기다림'}
+                    {m.becamePast ? ' · 지난 날짜' : ''}
+                  </b>
+                </span>
+              </div>
+            ))}
+          </div>
+          {stayedCount > 0 && (
+            <>
+              <div className={s.lab}>그대로인 일 {stayedCount}</div>
+              <div className={s.lns}>
+                {plan.stayedDone.map(t => (
+                  <div key={t.id} className={s.ln + ' ' + s.lnTwo + ' ' + s.lnDim}>
+                    <span className={s.lnName}>
+                      {t.title}
+                      <small>끝낸 일{t.done_on ? ` · ${formatV14ShortDay(t.done_on)}` : ''}</small>
+                    </span>
+                  </div>
+                ))}
+                {plan.stayedPinned.map(t => {
+                  const justLinked = linkedInSheet.get(t.id);
+                  if (justLinked) {
+                    return (
+                      <div key={t.id} className={s.ln + ' ' + s.lnTwo + ' ' + s.lnLkd}>
+                        <span className={s.lnName}>
+                          {t.title}
+                          <small>
+                            <span className={s.lk}>
+                              <V14Icon name="link" size={12} />
+                              {justLinked.gapLabel}
+                            </span>{' '}
+                            {formatV14ShortDay(justLinked.oldDate)} →{' '}
+                            <span className={s.to}>{formatV14ShortDay(justLinked.newDate)}</span>
+                          </small>
+                        </span>
+                        <button
+                          type="button"
+                          className={s.lnAct}
+                          disabled={readOnly}
+                          onClick={() => onCancelLink(t.id, justLinked.firstOpId)}
+                        >
+                          취소
+                        </button>
+                      </div>
+                    );
+                  }
+                  return (
+                    <div key={t.id} className={s.ln + ' ' + s.lnTwo}>
+                      <span className={s.lnName}>
+                        {t.title}
+                        <small>날짜 박힘{t.do_date ? ` · ${formatV14Day(t.do_date)}` : ''}</small>
+                      </span>
+                      {plan.newDate && (
+                        <button
+                          type="button"
+                          className={s.lnAct}
+                          disabled={readOnly}
+                          data-v14-link-pinned={t.id}
+                          onClick={() => onLinkPinned(t)}
+                        >
+                          {plan.milestone.title}에 잇기
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+                {plan.stayedRepeats.map(r => (
+                  <div key={r.repeat.id} className={s.ln + ' ' + s.lnTwo}>
+                    <span className={s.lnName}>
+                      {r.repeat.title}
+                      <small>
+                        반복 · {r.ruleText}
+                        {r.untilDate ? ` · ${formatV14ShortDay(r.untilDate)}까지` : ''}
+                      </small>
+                    </span>
+                  </div>
+                ))}
+              </div>
+            </>
+          )}
+        </div>
+        <div className={s.sfoot}>
+          <button
+            type="button"
+            className={s.btn + ' ' + s.btnS + ' ' + s.btnW}
+            disabled={readOnly}
+            onClick={() => {
+              close();
+              onUndo();
+            }}
+          >
+            되돌리기
+          </button>
+        </div>
+      </SheetSection>
+    </div>
+  );
+}
+
+type LastMoveUndo = {
+  milestoneId: string;
+  oldDate: string | null;
+  firstOpId: string;
+  plan: V14MilestoneMovePlan<TuTask, TuRepeat>;
+};
+
+export function FolderV2Detail({
+  folder,
+  store,
+  tasks,
+  today,
+  run,
+  wide = false,
+  calendar = true,
+  viewMode,
+  onChangeViewMode,
+  removeSectionSignal,
+  onOpenTask,
+}: {
+  folder: TuFolder;
+  store: TuStore;
+  tasks: readonly TuTask[];
+  today: string;
+  flows?: FlowAccess | null;
+  run?: FlowImport;
+  wide?: boolean;
+  calendar?: boolean;
+  viewMode: FolderV14ViewMode;
+  onChangeViewMode: (next: FolderV14ViewMode) => void;
+  /** Incrementing signal from Folder ⋯ menu's '묶음 빼기' to open the section removal modal. */
+  removeSectionSignal?: number;
+  onOpenTask?: (id: string) => void;
+  onArchive?: () => void;
+}) {
+  const taskActions = useOptionalTaskActions();
+  const repeats = useSyncExternalStore(store.subscribe, store.getRepeats, store.getRepeats);
+  const occurrences = useSyncExternalStore(store.subscribe, store.getOccurrences, store.getOccurrences);
+
+  const folderTasks = useMemo(
+    () => tasks.filter(t => !t.deleted_at && !t.parent_id && t.folder_id === folder.id),
+    [tasks, folder.id],
+  );
+  const folderRepeats = useMemo(
+    () => repeats.filter(r => !r.deleted_at && r.folder_id === folder.id),
+    [repeats, folder.id],
+  );
+  const sectionDefs = useMemo(() => readSectionDefs(folder, run), [folder, run]);
+  const sectionLabels = useMemo(() => new Map(sectionDefs.map(d => [d.key, d.label])), [sectionDefs]);
+
+  const milestones = useMemo(
+    () => summarizeMilestones(folderTasks, folderRepeats, today),
+    [folderTasks, folderRepeats, today],
+  );
+  const topMilestones = useMemo(() => {
+    const msIds = new Set(milestones.map(m => m.milestone.id));
+    return milestones.filter(m => !m.sectionKey && !(m.parentBase && msIds.has(m.parentBase.id)));
+  }, [milestones]);
+
+  const { bundles, unbundledOpen, unbundledRepeats } = useMemo(
+    () => buildSectionGroups(folderTasks, folderRepeats, occurrences, today, sectionDefs),
+    [folderTasks, folderRepeats, occurrences, today, sectionDefs],
+  );
+  const hasBundles = bundles.length > 0;
+  const effectiveMode: FolderV14ViewMode = hasBundles ? viewMode : 'date';
+
+  const { pastFold, groups: dateGroups } = useMemo(
+    () => buildFolderDateGroups(folderTasks, folderRepeats, occurrences, today, sectionLabels),
+    [folderTasks, folderRepeats, occurrences, today, sectionLabels],
+  );
+
+  const lateCount = useMemo(
+    () => classifyOverdueAndDueWaiting(folderTasks, today).overdue.length,
+    [folderTasks, today],
+  );
+
+  const flowItemIds = useMemo(() => {
+    if (!run) return undefined;
+    return new Set(run.items.map(i => i.id));
+  }, [run]);
+
+  // UI states
+  const [pastOpen, setPastOpen] = useState(false);
+  const [collapsedBundles, setCollapsedBundles] = useState<ReadonlySet<string>>(() => new Set());
+  const [openRepeatFolds, setOpenRepeatFolds] = useState<ReadonlySet<string>>(() => new Set());
+  const [dateSheetMsId, setDateSheetMsId] = useState<string | null>(null);
+  const [dateInput, setDateInput] = useState('');
+  const [linkedSheetMsId, setLinkedSheetMsId] = useState<string | null>(null);
+  const [msMenuId, setMsMenuId] = useState<string | null>(null);
+  const [msDeleteId, setMsDeleteId] = useState<string | null>(null);
+  const [msRenameId, setMsRenameId] = useState<string | null>(null);
+  const [renameText, setRenameText] = useState('');
+  const [removePickOpen, setRemovePickOpen] = useState(false);
+  const [removingSectionKey, setRemovingSectionKey] = useState<string | null>(null);
+
+  // M2 Change Toast + View Sheet + Highlight + Undo memory (kept in milestone menu until next change)
+  const [lastMove, setLastMove] = useState<LastMoveUndo | null>(null);
+  const [toastOpen, setToastOpen] = useState(false);
+  const [changeViewOpen, setChangeViewOpen] = useState(false);
+  const [freshMovedIds, setFreshMovedIds] = useState<ReadonlySet<string>>(() => new Set());
+  const [freshChangedMsId, setFreshChangedMsId] = useState<string | null>(null);
+  const [linkedInSheet, setLinkedInSheet] = useState<
+    ReadonlyMap<string, { gapLabel: string; oldDate: string; newDate: string; firstOpId: string }>
+  >(() => new Map());
+
+  // Respond to '묶음 빼기' triggered from Folder ⋯ menu
+  const removeSignalSeen = useRef(removeSectionSignal);
+  useEffect(() => {
+    if (removeSectionSignal !== removeSignalSeen.current) {
+      removeSignalSeen.current = removeSectionSignal;
+      if (bundles.length === 1) setRemovingSectionKey(bundles[0].key);
+      else if (bundles.length > 1) setRemovePickOpen(true);
+    }
+  }, [removeSectionSignal, bundles]);
+
+  const byId = useMemo(() => new Map(folderTasks.map(t => [t.id, t])), [folderTasks]);
+
+  function openMilestoneDatePicker(ms: V14MilestoneSummary<TuTask>) {
+    if (store.readOnly) return;
+    setDateInput(ms.date ?? today);
+    setDateSheetMsId(ms.milestone.id);
+  }
+
+  async function applyMilestoneDateChange(milestoneId: string, nextDate: string | null) {
+    if (store.readOnly) return;
+    const plan = planMilestoneMove(folderTasks, folderRepeats, milestoneId, nextDate, today);
+    if (!plan) return;
+    const at = Date.now();
+    const ops: TuOp[] = [];
+    const ms = plan.milestone;
+
+    // 1. Move the milestone itself; if it had a parent base, unlink it on manual move (P3 & §10).
+    if (plan.unlinkedParentTitle) {
+      const nextOwn = buildOwnValuesPatch(ms.own_values, { base: null });
+      ops.push({ kind: 'task.set', group: 'extra', id: ms.id, opId: newOpId(), at, base: ms.seq, value: { own_values: nextOwn } });
+    }
+    ops.push({
+      kind: 'task.move',
+      id: ms.id,
+      opId: newOpId(),
+      at,
+      base: ms.seq,
+      today,
+      to: { do_unit: nextDate ? 'day' : 'none', do_date: nextDate, do_time: ms.do_time },
+      sort_key: ms.sort_key,
+    });
+
+    // 2. Move chained milestones
+    for (const cm of plan.movedChainedMilestones) {
+      ops.push({
+        kind: 'task.move',
+        id: cm.task.id,
+        opId: newOpId(),
+        at,
+        base: cm.task.seq,
+        today,
+        to: { do_unit: cm.newDate ? 'day' : 'none', do_date: cm.newDate, do_time: cm.task.do_time },
+        sort_key: cm.task.sort_key,
+      });
+    }
+
+    // 3. Move linked open tasks (and update due_date if due_base moved)
+    for (const m of plan.movedTasks) {
+      if (m.newDate !== m.oldDate) {
+        ops.push({
+          kind: 'task.move',
+          id: m.task.id,
+          opId: newOpId(),
+          at,
+          base: m.task.seq,
+          today,
+          to: { do_unit: m.newDate ? 'day' : 'none', do_date: m.newDate, do_time: m.task.do_time },
+          sort_key: m.task.sort_key,
+        });
+      }
+      if (m.newDueDate !== m.oldDueDate) {
+        ops.push({
+          kind: 'task.set',
+          group: 'due',
+          id: m.task.id,
+          opId: newOpId(),
+          at,
+          base: m.task.seq,
+          value: { due_date: m.newDueDate },
+        });
+      }
+    }
+
+    if (!ops.length) return;
+    await store.commitOps(checkCommand(ops));
+    setDateSheetMsId(null);
+    setLinkedInSheet(new Map());
+    setLastMove({ milestoneId, oldDate: plan.oldDate, firstOpId: ops[0].opId, plan });
+    setToastOpen(true);
+    setFreshChangedMsId(milestoneId);
+    setFreshMovedIds(new Set(plan.movedTasks.map(m => m.task.id)));
+  }
+
+  async function undoLastMove() {
+    if (!lastMove || store.readOnly) return;
+    const target = { firstOpId: lastMove.firstOpId };
+    setToastOpen(false);
+    setChangeViewOpen(false);
+    setLastMove(null);
+    setFreshMovedIds(new Set());
+    setFreshChangedMsId(null);
+    await store.undo(target);
+  }
+
+  async function linkPinnedTaskToMilestone(task: TuTask, milestone: TuTask, moveContext?: V14MilestoneMovePlan<TuTask, TuRepeat>) {
+    if (store.readOnly || !task.do_date || !isTuDate(task.do_date)) return;
+    if (hasBaseCycle(folderTasks, task.id, milestone.id)) return;
+    const msDate = moveContext ? moveContext.oldDate : resolveLinkedDate(folderTasks, milestone.id).date;
+    if (!msDate || !isTuDate(msDate)) return;
+    const gap = computeGap(msDate, task.do_date);
+    const nextOwn = buildOwnValuesPatch(task.own_values, { base: { id: milestone.id, gap } });
+    const at = Date.now();
+    const ops: TuOp[] = [
+      { kind: 'task.set', group: 'extra', id: task.id, opId: newOpId(), at, base: task.seq, value: { own_values: nextOwn } },
+    ];
+    let shiftedDate = task.do_date;
+    if (moveContext?.newDate && isTuDate(moveContext.newDate)) {
+      shiftedDate = applyGap(moveContext.newDate, gap);
+      if (shiftedDate !== task.do_date) {
+        ops.push({
+          kind: 'task.move',
+          id: task.id,
+          opId: newOpId(),
+          at,
+          base: task.seq,
+          today,
+          to: { do_unit: 'day', do_date: shiftedDate, do_time: task.do_time },
+          sort_key: task.sort_key,
+        });
+      }
+    }
+    await store.commitOps(checkCommand(ops));
+    setLinkedInSheet(old => {
+      const next = new Map(old);
+      next.set(task.id, {
+        gapLabel: formatGapLabel(milestone.title, gap),
+        oldDate: task.do_date!,
+        newDate: shiftedDate,
+        firstOpId: ops[0].opId,
+      });
+      return next;
+    });
+  }
+
+  async function cancelInlineLink(taskId: string, firstOpId: string) {
+    if (store.readOnly) return;
+    await store.undo({ firstOpId });
+    setLinkedInSheet(old => {
+      const next = new Map(old);
+      next.delete(taskId);
+      return next;
+    });
+  }
+
+  async function executeMilestoneDelete(milestoneId: string) {
+    if (store.readOnly) return;
+    const delPlan = planMilestoneDelete(folderTasks, milestoneId);
+    if (!delPlan) return;
+    const at = Date.now();
+    const deleteBatch = newBatchId();
+    const ops: TuOp[] = [];
+    // §12: detach direct followers — pin their current date (or undated + 'no-base' check if milestone had no date).
+    for (const dep of delPlan.directDependents) {
+      const existingChecks = readTaskChecks(dep.task.own_values);
+      const nextChecks = dep.addNoBaseCheck
+        ? ([...new Set([...existingChecks, 'no-base'])] as typeof existingChecks)
+        : existingChecks;
+      const nextOwn = buildOwnValuesPatch(dep.task.own_values, {
+        base: null,
+        due_base: null,
+        checks: nextChecks.length ? nextChecks : null,
+      });
+      ops.push({
+        kind: 'task.set',
+        group: 'extra',
+        id: dep.task.id,
+        opId: newOpId(),
+        at,
+        base: dep.task.seq,
+        value: { own_values: nextOwn },
+      });
+      if (dep.pinnedDate && dep.pinnedDate !== dep.task.do_date) {
+        ops.push({
+          kind: 'task.move',
+          id: dep.task.id,
+          opId: newOpId(),
+          at,
+          base: dep.task.seq,
+          today,
+          to: { do_unit: 'day', do_date: dep.pinnedDate, do_time: dep.task.do_time },
+          sort_key: dep.task.sort_key,
+        });
+      }
+    }
+    ops.push({
+      kind: 'task.delete',
+      id: delPlan.milestone.id,
+      opId: newOpId(),
+      at,
+      base: delPlan.milestone.seq,
+      deleteBatch,
+    });
+    await store.commitOps(checkCommand(ops));
+    setMsDeleteId(null);
+    if (lastMove?.milestoneId === milestoneId) setLastMove(null);
+  }
+
+  async function executeSectionRemove(sectionKey: string, userChoice: 'remove' | 'keep') {
+    if (store.readOnly) return;
+    const plan = planSectionRemove(folderTasks, folderRepeats, occurrences, sectionKey, flowItemIds);
+    const at = Date.now();
+    const deleteBatch = newBatchId();
+    const ops: TuOp[] = [];
+
+    // 1. Pin outside dependents (and kept user-added tasks depending on bundle milestone) per §12
+    const keepUserIds = new Set(userChoice === 'keep' ? plan.userAddedOpenTasks.map(t => t.id) : []);
+    for (const dep of plan.outsideDependents) {
+      const inSame = readTaskSection(dep.task.own_values) === sectionKey;
+      if (inSame && !keepUserIds.has(dep.task.id)) continue;
+      const existingChecks = readTaskChecks(dep.task.own_values);
+      const nextChecks = dep.addNoBaseCheck
+        ? ([...new Set([...existingChecks, 'no-base'])] as typeof existingChecks)
+        : existingChecks;
+      const nextOwn = buildOwnValuesPatch(dep.task.own_values, {
+        base: null,
+        due_base: null,
+        ...(keepUserIds.has(dep.task.id) ? { section: null } : {}),
+        checks: nextChecks.length ? nextChecks : null,
+      });
+      ops.push({
+        kind: 'task.set',
+        group: 'extra',
+        id: dep.task.id,
+        opId: newOpId(),
+        at,
+        base: dep.task.seq,
+        value: { own_values: nextOwn },
+      });
+      if (dep.pinnedDate && dep.pinnedDate !== dep.task.do_date) {
+        ops.push({
+          kind: 'task.move',
+          id: dep.task.id,
+          opId: newOpId(),
+          at,
+          base: dep.task.seq,
+          today,
+          to: { do_unit: 'day', do_date: dep.pinnedDate, do_time: dep.task.do_time },
+          sort_key: dep.task.sort_key,
+        });
+      }
+    }
+
+    // 2. Delete bundle milestone
+    if (plan.bundleMilestone) {
+      ops.push({
+        kind: 'task.delete',
+        id: plan.bundleMilestone.id,
+        opId: newOpId(),
+        at,
+        base: plan.bundleMilestone.seq,
+        deleteBatch,
+      });
+    }
+
+    // 3. Delete open Flow tasks & repeats in section
+    for (const t of plan.openFlowTasks) {
+      ops.push({ kind: 'task.delete', id: t.id, opId: newOpId(), at, base: t.seq, deleteBatch });
+    }
+    for (const r of plan.openFlowRepeats) {
+      ops.push({ kind: 'repeat.delete', id: r.id, opId: newOpId(), at, base: r.seq, deleteBatch });
+    }
+
+    // 4. Handle user-added open tasks
+    const handledDeps = new Set(plan.outsideDependents.map(d => d.task.id));
+    for (const t of plan.userAddedOpenTasks) {
+      if (userChoice === 'remove') {
+        ops.push({ kind: 'task.delete', id: t.id, opId: newOpId(), at, base: t.seq, deleteBatch });
+      } else if (!handledDeps.has(t.id)) {
+        const nextOwn = buildOwnValuesPatch(t.own_values, { section: null });
+        ops.push({
+          kind: 'task.set',
+          group: 'extra',
+          id: t.id,
+          opId: newOpId(),
+          at,
+          base: t.seq,
+          value: { own_values: nextOwn },
+        });
+      }
+    }
+
+    if (ops.length) {
+      await store.commitOps(checkCommand(ops));
+    }
+    setRemovingSectionKey(null);
+  }
+
+  function renderMilestoneStrip(ms: V14MilestoneSummary<TuTask>, opts: { stacked?: boolean; insideBundle?: boolean } = {}) {
+    const isChanged = freshChangedMsId === ms.milestone.id;
+
+    return (
+      <div
+        key={ms.milestone.id}
+        className={
+          s.ms +
+          (opts.stacked ? ' ' + s.msNx : '') +
+          (opts.insideBundle ? ' ' + s.msIn : '') +
+          (isChanged ? ' ' + s.msChanged : '')
+        }
+        data-v14-milestone={ms.milestone.id}
+      >
+        <span className={s.msFlag}>
+          <V14Icon name="flag" />
+        </span>
+        <div className={s.msHead}>
+          <button
+            type="button"
+            className={s.msNameBtn}
+            data-v14-ms-menu-open={ms.milestone.id}
+            onClick={() => setMsMenuId(ms.milestone.id)}
+          >
+            <span>{ms.milestone.title}</span>
+          </button>
+          <span className={s.msSpacer} />
+          {ms.remainingLabel && <span className={s.msLeft}>{ms.remainingLabel}</span>}
+          <button
+            type="button"
+            className={s.msDateBtn + (ms.date ? '' : ' ' + s.msDateNone)}
+            disabled={store.readOnly}
+            data-v14-ms-date={ms.milestone.id}
+            aria-label={ms.date ? `${ms.milestone.title} 날짜 ${formatV14Day(ms.date)} 바꾸기` : `${ms.milestone.title} 날짜 정하기`}
+            onClick={() => openMilestoneDatePicker(ms)}
+          >
+            <span>{ms.date ? formatV14Day(ms.date) : '날짜 정하기'}</span>
+            {ms.date && <V14Icon name="down" size={16} />}
+          </button>
+        </div>
+
+        {/* 이어진 다음 이정표 한 줄 */}
+        {ms.chainedChildren.map(ch => (
+          <button
+            key={ch.milestone.id}
+            type="button"
+            className={s.msSubBtn + ' ' + s.msChainBtn}
+            data-v14-ms-chain={ch.milestone.id}
+            onClick={() => setMsMenuId(ch.milestone.id)}
+          >
+            <V14Icon name="flag" size={16} />
+            <span>
+              {ch.milestone.title} · {ch.gapLabel}
+              {ch.date ? (
+                <>
+                  {' · '}
+                  <span className={isChanged ? s.to : undefined}>{formatV14Day(ch.date)}</span>
+                </>
+              ) : (
+                ' · 날짜 기다림'
+              )}
+            </span>
+            <V14Icon name="go" size={16} />
+          </button>
+        ))}
+
+        {/* 이어진 일 N · 날짜 박힘 M 줄 (별도 44px 터치 영역) */}
+        {ms.date ? (
+          <button
+            type="button"
+            className={s.msSubBtn}
+            data-v14-ms-linked={ms.milestone.id}
+            onClick={() => {
+              setLinkedInSheet(new Map());
+              setLinkedSheetMsId(ms.milestone.id);
+            }}
+          >
+            <span>
+              이어진 일 <b>{ms.linkedCount}</b>
+              {ms.pinnedCount > 0 && (
+                <>
+                  {' · '}날짜 박힘 <b>{ms.pinnedCount}</b>
+                </>
+              )}
+              {ms.linkedCount === 0 && ms.pinnedCount === 0 && ms.doneCount > 0 && (
+                <>
+                  {' · '}끝낸 일 {ms.doneCount}
+                </>
+              )}
+            </span>
+            <V14Icon name="go" size={16} />
+          </button>
+        ) : ms.waitingCount > 0 ? (
+          <button
+            type="button"
+            className={s.msSubBtn + ' ' + s.msWaitBtn}
+            data-v14-ms-waiting={ms.milestone.id}
+            onClick={() => openMilestoneDatePicker(ms)}
+          >
+            <V14Icon name="wait" size={16} />
+            <span>
+              날짜 기다림 <b>{ms.waitingCount}</b>개
+            </span>
+            <V14Icon name="go" size={16} />
+          </button>
+        ) : null}
+      </div>
+    );
+  }
+
+  function renderTaskRow(task: TuTask, opts: { dateLabel?: string; waiting?: boolean; late?: boolean; sectionLabel?: string | null; gapLabel?: string | null; dueLabel?: string | null } = {}) {
+    const isFresh = freshMovedIds.has(task.id);
+    const isDone = task.status === 'done';
+    return (
+      <div
+        key={task.id}
+        className={s.row + (isFresh ? ' ' + s.rowNew : '') + (isDone ? ' ' + s.rowDone : '')}
+        data-v14-task={task.id}
+      >
+        <button
+          type="button"
+          className={s.rowCk}
+          aria-label={isDone ? '끝냄 취소' : '끝냄'}
+          aria-pressed={isDone}
+          disabled={store.readOnly}
+          onClick={() => void store.setDone(task.id, !isDone, today)}
+        >
+          <i aria-hidden="true">{isDone ? '✓' : ''}</i>
+        </button>
+        <button
+          type="button"
+          className={s.rowBodyBtn}
+          onClick={() => (onOpenTask ?? taskActions?.openDetail)?.(task.id)}
+        >
+          <div className={s.rowTitle}>{task.title}</div>
+          {(opts.dateLabel || opts.waiting || opts.sectionLabel || opts.gapLabel || opts.dueLabel) && (
+            <div className={s.rowMeta}>
+              {opts.waiting ? (
+                <span>날짜 기다림</span>
+              ) : opts.dateLabel ? (
+                <span className={opts.late ? s.lateTxt : isFresh ? s.to : undefined}>
+                  {opts.dateLabel}
+                  {opts.late ? ' · 지난 날짜' : ''}
+                </span>
+              ) : null}
+              {opts.dueLabel && <span>{opts.dueLabel}</span>}
+              {opts.sectionLabel && <span>· {opts.sectionLabel}</span>}
+              {opts.gapLabel && (
+                <span className={s.lk} data-v14-link-tag="">
+                  <V14Icon name="link" size={12} />
+                  {opts.gapLabel}
+                </span>
+              )}
+            </div>
+          )}
+        </button>
+        <button
+          type="button"
+          className={s.rowDots}
+          aria-label={`${task.title} 메뉴`}
+          disabled={store.readOnly}
+          onClick={() => taskActions?.openMenu(task.id)}
+        >
+          <V14Icon name="more" />
+        </button>
+      </div>
+    );
+  }
+
+  const activeDateMs = dateSheetMsId ? milestones.find(m => m.milestone.id === dateSheetMsId) ?? null : null;
+  const activeLinkedMs = linkedSheetMsId ? milestones.find(m => m.milestone.id === linkedSheetMsId) ?? null : null;
+  const activeMenuMs = msMenuId ? milestones.find(m => m.milestone.id === msMenuId) ?? null : null;
+  const activeDeletePlan = msDeleteId ? planMilestoneDelete(folderTasks, msDeleteId) : null;
+  const activeRemovePlan = removingSectionKey
+    ? planSectionRemove(folderTasks, folderRepeats, occurrences, removingSectionKey, flowItemIds)
+    : null;
+  const activeRemoveLabel = removingSectionKey ? sectionLabels.get(removingSectionKey) ?? removingSectionKey : '';
+
+  const folderTint = folderColors[folder.color ?? 'indigo']?.[1] ?? folderColors.indigo[1];
+  const isImported = Boolean(run || (folder.source && typeof folder.source === 'object' && !Array.isArray(folder.source) && typeof folder.source.import_id === 'string'));
+
+  const mainContent = (
+    <div className={s.folderWrap} data-v14-folder-detail={folder.id}>
+      {/* 폴더 머리 */}
+      <header className={s.fhead}>
+        <div className={s.fheadNm}>
+          <FolderIcon icon={folder.icon ?? 'folder'} color={folder.color} size={24} />
+          <h2 className={s.fheadTitle}>{folder.title}</h2>
+        </div>
+        {(isImported || lateCount > 0) && (
+          <div className={s.fheadChips}>
+            {isImported && <span className={s.info}>Flow에서 가져옴</span>}
+            {lateCount > 0 && (
+              <span className={s.info + ' ' + s.infoLate} data-v14-folder-late={lateCount}>
+                <V14Icon name="clock" size={12} />
+                밀린 일 {lateCount}
+              </span>
+            )}
+          </div>
+        )}
+        {typeof folder.ext.memo === 'string' && folder.ext.memo && (
+          <p className={s.fheadMemo}>{folder.ext.memo}</p>
+        )}
+      </header>
+
+      {/* 폴더 맨 위 이정표 줄 */}
+      {topMilestones.map((ms, idx) => renderMilestoneStrip(ms, { stacked: idx > 0 }))}
+
+      {/* 날짜별 / 묶음별 바꿔 보기 (묶음이 있는 폴더에만 표시) */}
+      {hasBundles && (
+        <div className={s.segw}>
+          <div className={s.seg} role="group" aria-label="보기 방식" data-v14-view-switch="">
+            <button
+              type="button"
+              aria-pressed={effectiveMode === 'date'}
+              onClick={() => onChangeViewMode('date')}
+            >
+              날짜별
+            </button>
+            <button
+              type="button"
+              aria-pressed={effectiveMode === 'section'}
+              onClick={() => onChangeViewMode('section')}
+            >
+              묶음별
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* 묶음별 보기 */}
+      {effectiveMode === 'section' ? (
+        <div data-v14-section-view="">
+          {bundles.map(bundle => {
+            const isOpen = !collapsedBundles.has(bundle.key);
+            const repFoldOpen = openRepeatFolds.has(bundle.key);
+            return (
+              <section key={bundle.key} data-v14-bundle={bundle.key}>
+                <button
+                  type="button"
+                  className={s.bh}
+                  aria-expanded={isOpen}
+                  onClick={() =>
+                    setCollapsedBundles(old => {
+                      const next = new Set(old);
+                      if (!next.delete(bundle.key)) next.add(bundle.key);
+                      return next;
+                    })
+                  }
+                >
+                  <V14Icon name={isOpen ? 'down' : 'go'} />
+                  <b>{bundle.label}</b>
+                  <span className={s.bhCt} data-v14-bundle-count="">
+                    {bundle.progress.label}
+                  </span>
+                  <span className={s.bhBar} aria-hidden="true">
+                    <i style={{ width: `${bundle.progress.percent}%` }} />
+                  </span>
+                </button>
+                {isOpen && (
+                  <>
+                    {bundle.milestone && (
+                      <>
+                        {renderMilestoneStrip(bundle.milestone, { insideBundle: true })}
+                        {!bundle.milestone.date && bundle.milestone.waitingCount > 0 && (
+                          <p className={s.hint}>
+                            {bundle.milestone.milestone.title} 날짜를 정하면 {bundle.milestone.waitingCount}개가 같이 날짜를 받아요.
+                          </p>
+                        )}
+                      </>
+                    )}
+                    {bundle.openTasks.map(t => {
+                      const res = resolveLinkedDate(folderTasks, t.id);
+                      const base = res.baseId ? byId.get(res.baseId) : undefined;
+                      const bGap = (t.own_values as { base?: { gap?: { months: number; days: number } } } | null)?.base?.gap;
+                      const gapLabel = res.linked && base && bGap ? formatGapLabel(base.title, bGap) : null;
+                      const effDate = res.linked ? res.date : t.do_date;
+                      const late = !!effDate && isTuDate(effDate) && effDate < today && (!t.due_date || t.due_date < today);
+                      return renderTaskRow(t, {
+                        dateLabel: effDate ? (effDate === today ? '오늘' : formatV14Day(effDate)) : undefined,
+                        waiting: res.waiting,
+                        late,
+                        gapLabel,
+                      });
+                    })}
+                    {bundle.repeats.length > 0 && (
+                      <>
+                        <button
+                          type="button"
+                          className={s.foldRow}
+                          aria-expanded={repFoldOpen}
+                          data-v14-bundle-repeats={bundle.key}
+                          onClick={() =>
+                            setOpenRepeatFolds(old => {
+                              const next = new Set(old);
+                              if (!next.delete(bundle.key)) next.add(bundle.key);
+                              return next;
+                            })
+                          }
+                        >
+                          <V14Icon name={repFoldOpen ? 'down' : 'go'} />
+                          <span>
+                            <b>반복 {bundle.repeats.length}개</b>
+                            <small>
+                              {bundle.repeats.length === 1
+                                ? `${bundle.repeats[0].repeat.title} · ${bundle.repeats[0].ruleText}`
+                                : bundle.repeats.map(r => r.repeat.title).join(' · ')}
+                            </small>
+                          </span>
+                        </button>
+                        {repFoldOpen &&
+                          bundle.repeats.map(r => (
+                            <div key={r.repeat.id} className={s.row + ' ' + s.rowIn}>
+                              <div className={s.rowTitle}>{r.repeat.title}</div>
+                              <div className={s.rowMeta}>
+                                <span className={s.rp}>↻ {r.ruleText}</span>
+                                {r.weekTarget !== null && (
+                                  <span>
+                                    · 이번 주 {r.weekDone}/{r.weekTarget}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          ))}
+                      </>
+                    )}
+                  </>
+                )}
+              </section>
+            );
+          })}
+
+          {unbundledOpen.length > 0 && (
+            <>
+              <div className={s.dgrp}>
+                묶음 밖 <span>{unbundledOpen.length}</span>
+              </div>
+              {unbundledOpen.map(t => {
+                const res = resolveLinkedDate(folderTasks, t.id);
+                const base = res.baseId ? byId.get(res.baseId) : undefined;
+                const bGap = (t.own_values as { base?: { gap?: { months: number; days: number } } } | null)?.base?.gap;
+                const gapLabel = res.linked && base && bGap ? formatGapLabel(base.title, bGap) : null;
+                const effDate = res.linked ? res.date : t.do_date;
+                return renderTaskRow(t, {
+                  dateLabel: effDate ? (effDate === today ? '오늘' : formatV14Day(effDate)) : undefined,
+                  waiting: res.waiting,
+                  gapLabel,
+                });
+              })}
+            </>
+          )}
+          {unbundledRepeats.length > 0 && (
+            <>
+              <div className={s.dgrp}>
+                반복 <span>{unbundledRepeats.length}</span>
+              </div>
+              {unbundledRepeats.map(r => (
+                <div key={r.id} className={s.row} data-v14-repeat-row={r.id}>
+                  <span className={s.rowCk} aria-hidden="true">
+                    <i />
+                  </span>
+                  <div className={s.rowTitle}>{r.title}</div>
+                  <div className={s.rowMeta}>
+                    <span className={s.rp}>↻ 반복</span>
+                    {r.ends.kind === 'until' && <span>· {formatV14ShortDay(r.ends.date)}까지</span>}
+                  </div>
+                </div>
+              ))}
+            </>
+          )}
+        </div>
+      ) : (
+        /* 날짜별 보기 */
+        <div data-v14-date-view="">
+          {pastFold.count > 0 && (
+            <>
+              <button
+                type="button"
+                className={s.foldRow}
+                aria-expanded={pastOpen}
+                data-v14-past-fold=""
+                onClick={() => setPastOpen(o => !o)}
+              >
+                <V14Icon name={pastOpen ? 'down' : 'go'} />
+                <span>
+                  <b>지난 일 {pastFold.count}개</b>
+                  {pastFold.subtitle && <small>{pastFold.subtitle}</small>}
+                </span>
+              </button>
+              {pastOpen &&
+                pastFold.tasks.map(t =>
+                  renderTaskRow(t, {
+                    dateLabel: t.done_on ? `끝냄 · ${formatV14ShortDay(t.done_on)}` : '끝냄',
+                  }),
+                )}
+            </>
+          )}
+
+          {dateGroups.map(group => (
+            <div key={group.key} data-v14-date-group={group.key}>
+              <div className={s.dgrp + (group.late ? ' ' + s.dgrpLate : '')}>
+                {group.label} <span>{group.items.length}</span>
+              </div>
+              {group.items.map(item => {
+                if (item.kind === 'repeat') {
+                  return (
+                    <div key={'rep:' + item.repeat.id} className={s.row} data-v14-repeat-row={item.repeat.id}>
+                      <span className={s.rowCk} aria-hidden="true">
+                        <i />
+                      </span>
+                      <div className={s.rowTitle}>{item.repeat.title}</div>
+                      <div className={s.rowMeta}>
+                        <span>{item.date === today ? '오늘' : item.date ? formatV14Day(item.date) : ''}</span>
+                        <span className={s.rp}>↻ {item.ruleText}</span>
+                        {item.untilDate && <span>· {formatV14ShortDay(item.untilDate)}까지</span>}
+                        {item.sectionLabel && <span>· {item.sectionLabel}</span>}
+                      </div>
+                    </div>
+                  );
+                }
+                return renderTaskRow(item.task, {
+                  dateLabel: item.date ? (item.date === today ? '오늘' : formatV14Day(item.date)) : undefined,
+                  waiting: item.waiting,
+                  late: item.late,
+                  sectionLabel: item.sectionLabel,
+                  gapLabel: item.gapLabel,
+                  dueLabel: item.dueStatus ? item.dueStatus.label : null,
+                });
+              })}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+
+  return (
+    <div className={wide ? s.folderWide : undefined} style={{ '--fc': folderTint } as React.CSSProperties}>
+      {wide && calendar ? (
+        <div className={s.folderGrid}>
+          <div>{mainContent}</div>
+          <aside className={s.folderCal} aria-label={`${folder.title} 달력`}>
+            <FolderMonthCalendar
+              tasks={folderTasks}
+              today={today}
+              color={folder.color}
+              openTask={id => (onOpenTask ?? taskActions?.openDetail)?.(id)}
+            />
+            {milestones.length > 0 && (
+              <div className={s.calLegend}>
+                <span>
+                  <span className={s.calMsChip}>
+                    <V14Icon name="flag" size={12} />
+                    이정표
+                  </span>{' '}
+                  체크 원 없이 테두리와 깃발
+                </span>
+                <span>
+                  <V14Icon name="link" size={12} /> 이정표에 이어진 일
+                </span>
+                <span>꼬리표 없는 줄은 날짜 박힘</span>
+              </div>
+            )}
+          </aside>
+        </div>
+      ) : (
+        mainContent
+      )}
+
+      {/* 이정표 날짜 고르기 시트 */}
+      {activeDateMs && (
+        <div className={s.scrim} data-v4-scrim="" onClick={() => setDateSheetMsId(null)}>
+          <SheetSection
+            close={() => setDateSheetMsId(null)}
+            className={s.sheet + ' ' + s.sheetHasFoot}
+            role="dialog"
+            aria-modal="true"
+            aria-label={`${activeDateMs.milestone.title} 날짜 바꾸기`}
+            data-v14-ms-date-sheet=""
+            data-v4-sheet=""
+            onClick={e => e.stopPropagation()}
+          >
+            <SheetHead title={`${activeDateMs.milestone.title} 날짜 바꾸기`} close={() => setDateSheetMsId(null)} />
+            <div className={s.sbody}>
+              <p className={s.sheetSub}>
+                날짜를 바꾸면 이어진 일 {activeDateMs.linkedCount + activeDateMs.waitingCount}개가 같이 움직여요.
+              </p>
+              <input
+                type="date"
+                className={s.dateInput}
+                value={dateInput}
+                onChange={e => setDateInput(e.target.value)}
+                aria-label="이정표 날짜"
+                data-v14-ms-date-input=""
+              />
+            </div>
+            <div className={s.sfoot}>
+              <div className={s.bt2}>
+                {activeDateMs.date && (
+                  <button
+                    type="button"
+                    className={s.btn + ' ' + s.btnS}
+                    onClick={() => void applyMilestoneDateChange(activeDateMs.milestone.id, null)}
+                  >
+                    날짜 빼기
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className={s.btn + ' ' + s.btnP}
+                  disabled={!isTuDate(dateInput)}
+                  data-v14-ms-date-save=""
+                  onClick={() => void applyMilestoneDateChange(activeDateMs.milestone.id, dateInput)}
+                >
+                  바꾸기
+                </button>
+              </div>
+            </div>
+          </SheetSection>
+        </div>
+      )}
+
+      {/* M1 ⑤: 이정표 연결 목록 시트 (이어진 일 / 날짜 박힘 + 이삿날에 잇기 / 끝낸 일) */}
+      {activeLinkedMs && (
+        <div className={s.scrim} data-v4-scrim="" onClick={() => setLinkedSheetMsId(null)}>
+          <SheetSection
+            close={() => setLinkedSheetMsId(null)}
+            className={s.sheet + ' ' + s.sheetTall}
+            role="dialog"
+            aria-modal="true"
+            aria-label={`${activeLinkedMs.milestone.title} 연결 목록`}
+            data-v14-ms-linked-sheet=""
+            data-v4-sheet=""
+            onClick={e => e.stopPropagation()}
+          >
+            <SheetHead
+              title={`${activeLinkedMs.milestone.title}${activeLinkedMs.date ? ' · ' + formatV14Day(activeLinkedMs.date) : ''}`}
+              close={() => setLinkedSheetMsId(null)}
+            />
+            <div className={s.sbody}>
+              <div className={s.lab}>
+                이어진 일 {activeLinkedMs.linkedCount}
+                <span>
+                  {activeLinkedMs.milestone.title}
+                  {iGa(activeLinkedMs.milestone.title)} 움직이면 같이 움직여요
+                </span>
+              </div>
+              <div className={s.lns}>
+                {activeLinkedMs.linkedOpen.map(entry => (
+                  <div key={entry.task.id} className={s.ln}>
+                    <span className={s.lnName}>{entry.task.title}</span>
+                    <span className={s.lnDate}>
+                      {entry.date ? formatV14ShortDay(entry.date) : '기다림'}
+                      {entry.gapLabel ? ` · ${entry.gapLabel}` : ''}
+                    </span>
+                  </div>
+                ))}
+              </div>
+              {activeLinkedMs.pinnedCount > 0 && (
+                <>
+                  <div className={s.lab}>
+                    날짜 박힘 {activeLinkedMs.pinnedCount}
+                    <span>
+                      {activeLinkedMs.milestone.title}
+                      {iGa(activeLinkedMs.milestone.title)} 움직여도 그대로예요
+                    </span>
+                  </div>
+                  <div className={s.lns}>
+                    {activeLinkedMs.pinnedOpen.map(t => {
+                      const justLinked = linkedInSheet.get(t.id);
+                      if (justLinked) {
+                        return (
+                          <div key={t.id} className={s.ln + ' ' + s.lnLkd}>
+                            <span className={s.lnName}>
+                              {t.title}
+                              <small>
+                                <span className={s.lk}>
+                                  <V14Icon name="link" size={12} />
+                                  {justLinked.gapLabel}
+                                </span>
+                              </small>
+                            </span>
+                            <button
+                              type="button"
+                              className={s.lnAct}
+                              disabled={store.readOnly}
+                              onClick={() => void cancelInlineLink(t.id, justLinked.firstOpId)}
+                            >
+                              취소
+                            </button>
+                          </div>
+                        );
+                      }
+                      return (
+                        <div key={t.id} className={s.ln}>
+                          <span className={s.lnName}>{t.title}</span>
+                          <span className={s.lnDate}>{t.do_date ? formatV14ShortDay(t.do_date) : ''}</span>
+                          {activeLinkedMs.date && (
+                            <button
+                              type="button"
+                              className={s.lnAct}
+                              disabled={store.readOnly}
+                              data-v14-link-pinned={t.id}
+                              onClick={() => void linkPinnedTaskToMilestone(t, activeLinkedMs.milestone)}
+                            >
+                              {activeLinkedMs.milestone.title}에 잇기
+                            </button>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </>
+              )}
+              {activeLinkedMs.doneCount > 0 && (
+                <>
+                  <div className={s.lab}>
+                    끝낸 일 {activeLinkedMs.doneCount}
+                    <span>기록이라 움직이지 않아요</span>
+                  </div>
+                  <div className={s.lns}>
+                    {activeLinkedMs.doneTasks.map(t => (
+                      <div key={t.id} className={s.ln + ' ' + s.lnDim}>
+                        <span className={s.lnName}>{t.title}</span>
+                        <span className={s.lnDate}>끝냄{t.done_on ? ` · ${formatV14ShortDay(t.done_on)}` : ''}</span>
+                      </div>
+                    ))}
+                  </div>
+                </>
+              )}
+              {folderRepeats.filter(r => !r.stopped_on).length > 0 && (
+                <p className={s.note}>
+                  반복인 {folderRepeats.filter(r => !r.stopped_on)[0].title}
+                  {folderRepeats.filter(r => !r.stopped_on).length > 1
+                    ? ` 외 ${folderRepeats.filter(r => !r.stopped_on).length - 1}개`
+                    : ''}
+                  는 {activeLinkedMs.milestone.title}
+                  {eulReul(activeLinkedMs.milestone.title)} 따라가지 않아요.
+                </p>
+              )}
+            </div>
+          </SheetSection>
+        </div>
+      )}
+
+      {/* M2 ③: 이정표 메뉴 시트 (방금 옮긴 것 되돌리기 포함) */}
+      {activeMenuMs && (
+        <div className={s.scrim} data-v4-scrim="" onClick={() => setMsMenuId(null)}>
+          <SheetSection
+            close={() => setMsMenuId(null)}
+            className={s.sheet}
+            role="dialog"
+            aria-modal="true"
+            aria-label={`${activeMenuMs.milestone.title} 메뉴`}
+            data-v14-ms-menu=""
+            data-v4-sheet="menu"
+            onClick={e => e.stopPropagation()}
+          >
+            <SheetHead
+              title={`${activeMenuMs.milestone.title}${activeMenuMs.date ? ' · ' + formatV14Day(activeMenuMs.date) : ''}`}
+              close={() => setMsMenuId(null)}
+            />
+            <div className={s.sbody}>
+              <button
+                type="button"
+                className={s.mi}
+                disabled={store.readOnly}
+                onClick={() => {
+                  setMsMenuId(null);
+                  openMilestoneDatePicker(activeMenuMs);
+                }}
+              >
+                <V14Icon name="cal" />
+                <b>날짜 바꾸기</b>
+              </button>
+              {lastMove && lastMove.milestoneId === activeMenuMs.milestone.id && (
+                <button
+                  type="button"
+                  className={s.mi}
+                  disabled={store.readOnly}
+                  data-v14-ms-menu-undo=""
+                  onClick={() => {
+                    setMsMenuId(null);
+                    void undoLastMove();
+                  }}
+                >
+                  <V14Icon name="undo" />
+                  <b>
+                    방금 옮긴 것 되돌리기
+                    {lastMove.oldDate ? ` (${formatV14ShortDay(lastMove.oldDate)}로)` : ''}
+                  </b>
+                  <span>다음에 날짜를 바꾸기 전까지 여기 남아요</span>
+                </button>
+              )}
+              <button
+                type="button"
+                className={s.mi}
+                onClick={() => {
+                  setMsMenuId(null);
+                  setLinkedInSheet(new Map());
+                  setLinkedSheetMsId(activeMenuMs.milestone.id);
+                }}
+              >
+                <V14Icon name="view" />
+                <b>
+                  이어진 일 {activeMenuMs.linkedCount}
+                  {activeMenuMs.pinnedCount > 0 ? ` · 날짜 박힘 ${activeMenuMs.pinnedCount}` : ''} 보기
+                </b>
+              </button>
+              <button
+                type="button"
+                className={s.mi}
+                disabled={store.readOnly}
+                onClick={() => {
+                  setRenameText(activeMenuMs.milestone.title);
+                  setMsRenameId(activeMenuMs.milestone.id);
+                  setMsMenuId(null);
+                }}
+              >
+                <V14Icon name="edit" />
+                <b>이름 바꾸기</b>
+              </button>
+              <div className={s.hr} />
+              <button
+                type="button"
+                className={s.mi + ' ' + s.miDg}
+                disabled={store.readOnly}
+                data-v14-ms-menu-delete=""
+                onClick={() => {
+                  setMsDeleteId(activeMenuMs.milestone.id);
+                  setMsMenuId(null);
+                }}
+              >
+                <V14Icon name="trash" />
+                <b>이정표 지우기</b>
+                <span>이어진 일은 지금 날짜로 남아요</span>
+              </button>
+            </div>
+          </SheetSection>
+        </div>
+      )}
+
+      {/* 이정표 이름 바꾸기 시트 */}
+      {msRenameId && (
+        <div className={s.scrim} data-v4-scrim="" onClick={() => setMsRenameId(null)}>
+          <SheetSection
+            close={() => setMsRenameId(null)}
+            className={s.sheet + ' ' + s.sheetHasFoot}
+            role="dialog"
+            aria-modal="true"
+            aria-label="이정표 이름 바꾸기"
+            data-v4-sheet=""
+            onClick={e => e.stopPropagation()}
+          >
+            <SheetHead title="이정표 이름 바꾸기" close={() => setMsRenameId(null)} />
+            <div className={s.sbody}>
+              <input
+                type="text"
+                className={s.dateInput}
+                value={renameText}
+                onChange={e => setRenameText(e.target.value)}
+                aria-label="이정표 이름"
+              />
+            </div>
+            <div className={s.sfoot}>
+              <div className={s.bt2}>
+                <button type="button" className={s.btn + ' ' + s.btnS} onClick={() => setMsRenameId(null)}>
+                  취소
+                </button>
+                <button
+                  type="button"
+                  className={s.btn + ' ' + s.btnP}
+                  disabled={!renameText.trim() || store.readOnly}
+                  onClick={() => {
+                    const id = msRenameId;
+                    const title = renameText.trim();
+                    setMsRenameId(null);
+                    void store.setTitle(id, title);
+                  }}
+                >
+                  저장
+                </button>
+              </div>
+            </div>
+          </SheetSection>
+        </div>
+      )}
+
+      {/* M1 ⑩: 이정표 지우기 확인 시트 */}
+      {activeDeletePlan && (
+        <MilestoneDeleteSheet
+          milestone={activeDeletePlan.milestone}
+          linkedCount={activeDeletePlan.totalAffectedOpenCount}
+          hadDate={activeDeletePlan.milestoneHadDate}
+          readOnly={store.readOnly}
+          onClearDateOnly={() => {
+            const id = activeDeletePlan.milestone.id;
+            setMsDeleteId(null);
+            void applyMilestoneDateChange(id, null);
+          }}
+          onDelete={() => void executeMilestoneDelete(activeDeletePlan.milestone.id)}
+          close={() => setMsDeleteId(null)}
+        />
+      )}
+
+      {/* 묶음 빼기 고르기 시트 (묶음이 2개 이상일 때) */}
+      {removePickOpen && (
+        <div className={s.scrim} data-v4-scrim="" onClick={() => setRemovePickOpen(false)}>
+          <SheetSection
+            close={() => setRemovePickOpen(false)}
+            className={s.sheet}
+            role="dialog"
+            aria-modal="true"
+            aria-label="뺄 묶음 고르기"
+            data-v14-section-pick=""
+            data-v4-sheet=""
+            onClick={e => e.stopPropagation()}
+          >
+            <SheetHead title="뺄 묶음 고르기" close={() => setRemovePickOpen(false)} />
+            <div className={s.sbody}>
+              <div className={s.lns}>
+                {bundles.map(b => (
+                  <button
+                    key={b.key}
+                    type="button"
+                    className={s.mi}
+                    onClick={() => {
+                      setRemovePickOpen(false);
+                      setRemovingSectionKey(b.key);
+                    }}
+                  >
+                    <V14Icon name="split" />
+                    <b>{b.label}</b>
+                    <span>{b.progress.label}</span>
+                  </button>
+                ))}
+              </div>
+            </div>
+          </SheetSection>
+        </div>
+      )}
+
+      {/* M1 ⑨ + adds C ⑥: 묶음 빼기 확인 창 */}
+      {activeRemovePlan && removingSectionKey && (
+        <SectionRemoveSheet
+          folderTitle={folder.title}
+          sectionLabel={activeRemoveLabel}
+          plan={activeRemovePlan}
+          readOnly={store.readOnly}
+          onConfirm={choice => void executeSectionRemove(removingSectionKey, choice)}
+          close={() => setRemovingSectionKey(null)}
+        />
+      )}
+
+      {/* M2 ① / ⑤ / ⑥: 바뀜 알림 10초 두 줄 토스트 */}
+      {toastOpen && lastMove && (
+        <V14ChangeToast
+          line1={lastMove.plan.toast.line1}
+          line2={lastMove.plan.toast.line2}
+          onView={() => {
+            setToastOpen(false);
+            setChangeViewOpen(true);
+          }}
+          onUndo={() => void undoLastMove()}
+          onDismiss={() => setToastOpen(false)}
+        />
+      )}
+
+      {/* M2 ②: 바뀜 알림 [보기] 시트 */}
+      {changeViewOpen && lastMove && (
+        <ChangeViewSheet
+          plan={lastMove.plan}
+          linkedInSheet={linkedInSheet}
+          onLinkPinned={task => void linkPinnedTaskToMilestone(task, lastMove.plan.milestone, lastMove.plan)}
+          onCancelLink={(taskId, firstOpId) => void cancelInlineLink(taskId, firstOpId)}
+          onUndo={() => void undoLastMove()}
+          readOnly={store.readOnly}
+          close={() => setChangeViewOpen(false)}
+        />
+      )}
+
+    </div>
+  );
+}

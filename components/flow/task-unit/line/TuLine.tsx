@@ -26,6 +26,9 @@ import { revealLine } from '../today/reveal';
 import { rowStatus } from '../../../../lib/flow/task-unit/compute/task-detail';
 import { isOpenOngoing } from '../../../../lib/flow/task-unit/model/ongoing-read';
 import { formatTaskListTimeLabel } from '../../../../lib/flow/task-unit/compute/line-time';
+import { V14_UI } from '../v14-flag';
+import { dueSoonStatus } from '../v14-view';
+import { DueSoonChip } from '../today/TodayV14Parts';
 
 /** 기록 종류 v3: a task with a goal, or an older one with a percent (not a plain 100% done), records a number. */
 export const recordTask = (row: Pick<TuTask, 'own_values' | 'percent' | 'status'>) => row.status !== 'skipped' &&
@@ -294,6 +297,7 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
   const timeButton=!hints.some(h=>h.sheet==='day') && !props.parent_id && timeText ? <button type="button" onMouseDown={e=>e.preventDefault()}
     onClick={()=>openProperty('day')}>{timeText}</button> : null;
   const status=preview && row ? rowStatus({status:row.status,percent:row.percent,due_date:props.due_date??null}) : null;
+  const v14Due=V14_UI && preview && row && row.status==='open' ? dueSoonStatus({status:row.status,due_date:props.due_date??null}, localToday()) : null;
   // V12-3: a line dated before today (the past view): an open one shows 밀림; its date is not changed here (no chips).
   const pastLine=preview && props.do_unit==='day' && !!props.do_date && props.do_date<localToday();
   // 기록 종류 v3 (preview): a task with a goal, or an older one with a percent, shows the ring and the chip (RecordSlots).
@@ -344,7 +348,9 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
           {/* Preview (11/26): no right-side %/record badge; progress/record entry lives on the left ring and meta line. */}
           {/* 하는 중 모델 v2 (12/1): a 하는 중 on a past day is never 밀림; it reads 지난 계획 in grey. */}
           {pastLine && row?.status==='open' ? (isOpenOngoing(row) ? <span className={v4.pastPlan} data-v4-past-plan="">지난 계획</span>
+              : v14Due && (v14Due.kind==='due-today' || v14Due.kind==='due-soon') ? <DueSoonChip status={v14Due} />
               : <span className={v4.late} data-v4-late="">밀림</span>)
+            : v14Due && (v14Due.kind==='due-today' || v14Due.kind==='due-soon') ? <DueSoonChip status={v14Due} />
             : status?.kind==='due' && <span className={v4.dueTxt}>{status.label}</span>}
           {fresh && row && !goalSet && !recordLine && <Suspense fallback={null}><RecordSlot part="suggest" store={store} id={id} onDone={hideSuggest} /></Suspense>}
         </> : <>

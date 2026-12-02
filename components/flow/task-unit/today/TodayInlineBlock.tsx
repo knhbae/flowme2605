@@ -18,6 +18,9 @@ import d4 from './TodayD4.module.css';
 import { TodayDoneFold } from './TodayDoneFold';
 import { readFoldedFolders, toggleFoldedFolder } from './folder-fold';
 import styles from './TuToday.module.css';
+import { V14_UI } from '../v14-flag';
+import { planTodayFolderFold } from '../v14-view';
+import { TodayFolderFoldRow } from './TodayV14Parts';
 
 type ProjectedRepeat = ReturnType<typeof projectRepeats>[number];
 
@@ -91,6 +94,7 @@ export function TodayInlineBlock({
   const flows = useFlows();
   const doneStorage = v4?.doneOpenStorage ?? (typeof localStorage !== 'undefined' ? localStorage : undefined);
   const [foldedFolders, setFoldedFolders] = useState<ReadonlySet<string>>(() => readFoldedFolders());
+  const [v14ExpandedFolders, setV14ExpandedFolders] = useState<ReadonlySet<string>>(() => new Set());
   const [todayDoneOpen, setTodayDoneOpen] = useState<boolean>(() =>
     v4?.initialDoneOpen !== undefined ? v4.initialDoneOpen : readTodayDoneOpen(doneStorage, today),
   );
@@ -210,6 +214,40 @@ export function TodayInlineBlock({
         const writingHere = !!v4 && v4.writeFolder === folder.id;
         const closed = foldedFolders.has(folder.id) && !writingHere;
         const openCount = lines.filter(line => !line.depth && line.task.status === 'open').length + folderReps.filter(r => r.status === 'open').length;
+        // v1.4 e5 (M5 ⑤~⑥): when V14_UI is on, folders with >= 5 foldable open items fold behind '폴더 · N개 더 [펼치기]',
+        // while timed / due-today / due-soon items stay pinned above the folded line.
+        if (V14_UI) {
+          const foldInput = items.map(it => ({
+            key: it.key,
+            title: it.kind === 'task' ? it.task.title : it.entry.title,
+            time: it.time,
+            dueDate: it.kind === 'task' ? it.task.due_date : null,
+            raw: it,
+          }));
+          const plan = planTodayFolderFold(foldInput, today);
+          if (plan.folded) {
+            const expanded = v14ExpandedFolders.has(folder.id) || writingHere;
+            return (
+              <section key={folder.id} className={styles.folder} data-tu-folder={folder.id} data-v14-today-folded={!expanded ? '' : undefined}>
+                {plan.pinned.length > 0 && renderMixedGroup(plan.pinned.map(p => p.raw), folder.id, false)}
+                <TodayFolderFoldRow
+                  folder={folder}
+                  count={plan.rest.length}
+                  preview={plan.previewText}
+                  open={expanded}
+                  onToggle={() =>
+                    setV14ExpandedFolders(old => {
+                      const next = new Set(old);
+                      if (!next.delete(folder.id)) next.add(folder.id);
+                      return next;
+                    })
+                  }
+                />
+                {expanded && renderMixedGroup(plan.rest.map(r => r.raw), folder.id, writingHere)}
+              </section>
+            );
+          }
+        }
         return (
         <section key={folder.id} className={styles.folder} data-tu-folder={folder.id} data-v4-folder-folded={closed ? '' : undefined}>
           <div className={styles.groupHead} data-tu-folder-target={folder.id}>
