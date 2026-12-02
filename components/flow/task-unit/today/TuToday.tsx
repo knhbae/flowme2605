@@ -580,7 +580,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
   }
   const activeDetail=actions.detail??(repeatDetail?'repeat:'+repeatDetail.repeatId+'|'+repeatDetail.day:null);
   const sideNow=sideView(sideAsk,activeDetail,preview && wide && tab==='today' && panel==='overdue');
-  const sideOn=preview && wide && sideShown(desktop?'pc':'tablet',tab,activeDetail,!!folderId);
+  const sideOn=preview && wide && sideShown(desktop?'pc':'tablet',tab,activeDetail);
   // V12-D5: on PC the folder page's calendar shows only that folder's tasks.
   const sideFolder=preview && desktop && tab==='folders' && folderId?folders.find(row=>row.id===folderId):undefined;
   // On phone preview, the fixed top area never compacts or hides rows on scroll so the scroll container's top and height stay constant.

@@ -11,10 +11,10 @@ export function previewLayout(width: number): PreviewLayout {
 
 export type SideView = 'calendar' | 'detail' | 'overdue';
 /** The right column shows on 오늘 (and 폴더 on PC), and on any tab while a task's 자세히 is open. Never on a phone. */
-export function sideShown(layout: PreviewLayout, tab: 'today' | 'calendar' | 'folders', detail: string | null, folderOpen = false): boolean {
+// Codex 합친 후보 r3 (12/2): an opened folder on PC keeps the right column; its calendar there shows this folder's tasks only
+// (MonthCalendar folder mode), and the folder screen then draws no calendar of its own (FolderJourneyDetail calendar={false}).
+export function sideShown(layout: PreviewLayout, tab: 'today' | 'calendar' | 'folders', detail: string | null): boolean {
   if (layout === 'phone') return false;
-  // Codex 합친 후보 r2 FIX 3: an opened folder on PC has its own month calendar, so the right column comes only for 자세히.
-  if (tab === 'folders' && folderOpen && !detail) return false;
   return tab === 'today' || layout === 'pc' && tab === 'folders' || !!detail;
 }
 /** 자세히 only when it was asked for and a task is chosen; the calendar otherwise. */

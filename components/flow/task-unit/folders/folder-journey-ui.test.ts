@@ -920,4 +920,12 @@ test('Codex 합친 후보 r2 FIX 3: PC 폴더 안 달력은 바깥 자세히 칸
   assert.ok(!side.includes('회사 일 달력') && side.includes('합성 할 일 01'), 'with 자세히 beside it: the list only');
   const css = fs.readFileSync(path.join(__dirname, 'FolderJourney.module.css'), 'utf8');
   assert.match(css, /\.stepTitle \{ flex: 1; min-width: 6em;/, 'a title never shrinks to nothing');
+  // r3: the in-folder calendar only beside a list of at least 360px; it shrinks away (overflow hidden) instead of covering it.
+  assert.match(css, /grid-template-columns: minmax\(360px, 1fr\) minmax\(0, 440px\)/);
+  assert.match(css, /\.openWide \.openCal \{[^}]*min-width: 0; overflow: hidden;/);
+  // On PC the right column stays (its folder-only calendar) and FoldersView turns the in-folder one off while it shows.
+  const today = fs.readFileSync(path.join(__dirname, '../today/TuToday.tsx'), 'utf8');
+  assert.match(today, /const sideOn=preview && wide && sideShown\(desktop\?'pc':'tablet',tab,activeDetail\);/);
+  assert.match(today, /sideOpen=\{sideOn\}/);
+  assert.match(fs.readFileSync(path.join(__dirname, 'FoldersView.tsx'), 'utf8'), /calendar=\{!sideOpen\}/);
 });

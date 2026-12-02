@@ -385,9 +385,12 @@ button.bl:active, a.bl:active { background: var(--v4-press); }
 .step { -webkit-touch-callout: none; }
 .openGrid { display: block; }
 .openCal { display: none; }
+/* Only where the workspace has no right column (a tablet-wide window of 1200~1279px; on PC the folder calendar is the right
+   column's, Codex 합친 후보 r3). The list keeps at least 360px and the calendar gives way down to nothing, so it never
+   lies over the list at any width. */
 @media (min-width: 1200px) {
-  .openWide .openGrid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(320px, 440px); gap: 24px; align-items: start; }
-  .openWide .openCal { display: block; position: sticky; top: 8px; }
+  .openWide .openGrid { display: grid; grid-template-columns: minmax(360px, 1fr) minmax(0, 440px); gap: 24px; align-items: start; }
+  .openWide .openCal { display: block; position: sticky; top: 8px; min-width: 0; overflow: hidden; }
 }
 .mcalWrap { border: 1px solid var(--v4-line); border-radius: 12px; padding: 12px; background: var(--v4-bg); }
 .mcalHead { display: flex; align-items: center; gap: 4px; margin-bottom: 8px; }
