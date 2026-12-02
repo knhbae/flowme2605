@@ -12,11 +12,13 @@ import type { TuAccountMode, TuConflict, TuDayRecord, TuFolder, TuGroup, TuJsonO
 export type { TuBatch, TuCommand, TuOp, TuOpResult } from './ops';
 /**
  * The read level of this build, sent as X-FlowMe-TU-Read on every TU request (Codex r2 FIX 1). 2 (12/1): reads
- * own_values.links on tasks, repeats and occurrence overrides, and timeBlocks rows. Builds before it send nothing (0).
+ * own_values.links on tasks, repeats and occurrence overrides, and timeBlocks rows. 3 (12/3, 묶음 v1.4 V0): reads and follows
+ * a task's base · due_base · milestone · checks · section (model/task-base.ts) and the repeat rules months · from · calendar
+ * (20261204100000). Builds before 12/1 send nothing (0).
  * Raise it with every new row family or own_values key; the server's FLOWME_TU_MIN_READ is raised to it (old apps then
  * wait) before that data may be written (server/read-gate.ts).
  */
-export const TU_READ_LEVEL = 2;
+export const TU_READ_LEVEL = 3;
 export const TU_READ_HEADER = 'X-FlowMe-TU-Read';
 export type TuFailureReason = 'invalid' | 'origin-denied' | 'signing-config' | 'unauthenticated' | 'not-enabled' | 'epoch-mismatch' | 'unavailable';
 export type TuResult<T> = { ok: true; value: T } | { ok: false; reason: TuFailureReason };
@@ -117,13 +119,22 @@ const rule:Check=v=>{
   if(Object.hasOwn(v,'interval')){
     if(!['daily','weekly','monthly'].includes(String(v.freq)) || !int(1,v.freq==='daily'?365:v.freq==='weekly'?52:24)(v.interval))return false;
     if(v.period_only||v.nth||v.freq==='weekly'&&(!Array.isArray(v.weekdays)||v.weekdays.length!==1))return false;
-    const {interval:_,...base}=v;return rule(base);
+    // 묶음 v1.4 D2 (20261204100000): from:'plan' counts from the planned day; no other spelling, and only with interval.
+    if(Object.hasOwn(v,'from')&&v.from!=='plan')return false;
+    const {interval:_,from:_from,...base}=v;return rule(base);
   }
   const f={freq:oneOf('daily','weekdays','weekly','monthly','yearly')};
   if(v.freq==='weekly')return fields(v,{...f,period_only:x=>x===true}) || fields(v,{...f,weekdays:x=>Array.isArray(x)&&x.length>0&&x.length<=7&&x.every(freqDay)&&unique(x)});
   if(v.freq==='monthly')return fields(v,{...f,period_only:x=>x===true}) || fields(v,{...f,month_day:int(1,31)}) ||
     fields(v,{...f,nth:x=>fields(x,{week:n=>n===-1||int(1,5)(n),weekday:freqDay})});
-  if(v.freq==='yearly')return fields(v,{...f,month:int(1,12),month_day:int(1,31)});
+  if(v.freq==='yearly'){
+    // D6: 음력 매년, month_day 1..30, leap only as true (repeat/lunar.ts).
+    if(Object.hasOwn(v,'calendar'))return fields(v,{...f,calendar:oneOf('lunar'),month:int(1,12),month_day:int(1,30)},{leap:x=>x===true});
+    // D1: 매년 여러 달, 2..12 months strictly ascending (one spelling per rule), never with month.
+    if(Object.hasOwn(v,'months'))return fields(v,{...f,months:x=>Array.isArray(x)&&x.length>=2&&x.length<=12&&x.every(int(1,12))&&
+      x.every((m,i)=>i===0||m>x[i-1]),month_day:int(1,31)});
+    return fields(v,{...f,month:int(1,12),month_day:int(1,31)});
+  }
   return fields(v,f);
 };
 const ends:Check=v=>fields(v,{kind:oneOf('none')}) || fields(v,{kind:oneOf('until'),date:isTuDate}) ||

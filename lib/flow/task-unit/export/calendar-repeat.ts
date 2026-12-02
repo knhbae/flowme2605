@@ -19,7 +19,7 @@ function selectors(rule:TuRepeatRule,start:string) {
     parts.push('BYDAY='+days.map(d=>names[d]).join(','));
   }
   if(rule.freq==='monthly' || rule.freq==='yearly'){
-    if(rule.freq==='yearly')parts.push('BYMONTH='+rule.month);
+    if(rule.freq==='yearly')parts.push('BYMONTH='+(rule.months?.length?rule.months.join(','):rule.month));
     if(rule.nth)parts.push('BYDAY='+rule.nth.week+names[rule.nth.weekday]);
     else{
       const n=rule.period_only?1:rule.interval?Number(start.slice(-2)):rule.month_day??Number(start.slice(-2));
@@ -74,8 +74,12 @@ export function calendarSeries(base:CalendarEvent,schedule:Schedule,range:Range|
     const remaining=occurrenceCountThrough(schedule,to)-before(schedule,anchor);
     const end=schedule.ends.kind==='count'?';COUNT='+remaining:to!==maxDate?
       ';UNTIL='+dateValue(to,base.time,false):'';
-    master.rule=selectors(schedule.rule,anchor)+end;
-    if(anchor>first)master.extraDays=occurrencesBetween(schedule,first,addDays(anchor,-1));
+    // D6: no RRULE spells a lunar year, so a lunar series lists its days (RDATE; at most to the lunar table's last year).
+    if(schedule.rule.calendar==='lunar')master.extraDays=occurrencesBetween(schedule,addDays(anchor,1),to).filter(d=>d!==anchor);
+    else{
+      master.rule=selectors(schedule.rule,anchor)+end;
+      if(anchor>first)master.extraDays=occurrencesBetween(schedule,first,addDays(anchor,-1));
+    }
   }
   const bounded=to<maxDate || schedule.ends.kind==='count';
   if(unit==='week')master.lastDay=anchor>'9999-12-25'?maxDate:addDays(anchor,6);

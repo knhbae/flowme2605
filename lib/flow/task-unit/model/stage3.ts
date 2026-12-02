@@ -4,6 +4,12 @@ import type { TuJson, TuJsonObject, TuMark } from './types';
 export type TuRepeatRule = {
   freq:'daily'|'weekdays'|'weekly'|'monthly'|'yearly'; interval?:number; weekdays?:number[]; month_day?:number;
   nth?:{week:number;weekday:number}; month?:number; period_only?:boolean;
+  /** 묶음 v1.4 D1 (20261204100000): yearly on several months, 2..12 ascending (매년 3·6·9·12월 1일); never with `month`. */
+  months?:number[];
+  /** D2: with `interval` only, count from the planned day (정해진 날부터). Absent = from the day it was finished. */
+  from?:'plan';
+  /** D6: a lunar yearly rule {calendar:'lunar', month, month_day 1..30, leap?:true} (repeat/lunar.ts). */
+  calendar?:'lunar'; leap?:true;
 };
 export type TuRepeatEnd = {kind:'none'}|{kind:'until';date:string}|{kind:'count';count:number};
 export type TuRepeatDraft={

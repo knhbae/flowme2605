@@ -1,5 +1,6 @@
 import { addDays, daysBetween, endOfMonth, isTuDate, periodEnd, startOfWeek, weekday } from '../compute/dates';
 import type { TuOccurrence,TuRepeat,TuRepeatRule } from '../model/types';
+import { isLunarRule,lunarDaysBetween } from './lunar';
 
 type Schedule=Pick<TuRepeat,'rule'|'start_date'|'ends'|'stopped_on'|'deleted_at'>;
 const min=(a:string,b:string)=>a<b?a:b;
@@ -41,10 +42,13 @@ function rollingMonthDay(start:string,target:number,step:number){
   return n;
 }
 
-/** A migrated interval starts anew at the actual completion day. Old migrated history predates start_date. */
+/**
+ * A migrated interval starts anew at the actual completion day. Old migrated history predates start_date.
+ * 묶음 v1.4 D2: a rule with from:'plan' (정해진 날부터) keeps its start_date grid whatever day a round was finished.
+ */
 export function intervalSchedule(repeat:TuRepeat,occurrences:Iterable<TuOccurrence>):TuRepeat{
   const step=repeat.rule.interval;
-  if(!step)return repeat;
+  if(!step || repeat.rule.from==='plan')return repeat;
   let last:TuOccurrence|undefined,finished=0;
   for(const row of occurrences){
     if(row.repeat_id!==repeat.id || row.deleted_at || row.status!=='done' || row.day<repeat.start_date)continue;
@@ -92,9 +96,25 @@ function fifthMonthsBefore(index:number,wd:number){
   }
   return Math.floor(index/4800)*prefix[4800]+prefix[index%4800];
 }
+/** The months a yearly rule lands in: D1 `months`, else its `month`, else the start's month. */
+const yearlyMonths=(rule:TuRepeatRule,start:string)=>rule.months?.length?rule.months:[rule.month??Number(start.slice(5,7))];
 function rawCount(repeat:Schedule,through:string){
   const start=repeat.start_date,rule=repeat.rule;
   if(through<start)return 0;
+  // D6: one day per lunar year (repeat/lunar.ts); none while the lunar table is not installed.
+  if(isLunarRule(rule))return lunarDaysBetween(rule,start,through).length;
+  // D1 (and every yearly rule): per chosen month, the years from start's to through's, minus a first or last day outside.
+  if(rule.freq==='yearly' && !rule.interval){
+    const lo=Number(start.slice(0,4)),hi=Number(through.slice(0,4));
+    let count=0;
+    for(const m of yearlyMonths(rule,start)){
+      let n=hi-lo+1;
+      const first=dateInMonth(rule,start,monthStart((lo-1)*12+m-1)),last=dateInMonth(rule,start,monthStart((hi-1)*12+m-1));
+      if(first && first<start)n--;if(last && last>through)n--;
+      count+=Math.max(0,n);
+    }
+    return count;
+  }
   if(rule.interval){
     if(rule.freq==='monthly'){
       const first=monthIndex(start),span=monthIndex(through)-first,step=rule.interval;
@@ -139,10 +159,11 @@ export function occurrencesBetween(repeat:Schedule,from:string,to:string):string
   const room=repeat.ends.kind==='count'?repeat.ends.count-(first>repeat.start_date?rawCount(repeat,addDays(first,-1)):0):Infinity;
   if(room<=0)return [];
   const result:string[]=[],rule=repeat.rule;
+  if(isLunarRule(rule))return lunarDaysBetween(rule,first,last).slice(0,room===Infinity?undefined:room);
   if(rule.freq==='monthly' || rule.freq==='yearly'){
-    const month=rule.month??Number(repeat.start_date.slice(5,7));
+    const months=new Set(yearlyMonths(rule,repeat.start_date));
     for(let i=monthIndex(first);i<=monthIndex(last) && result.length<room;i++){
-      if(rule.freq==='yearly' && i%12+1!==month)continue;
+      if(rule.freq==='yearly' && !months.has(i%12+1))continue;
       if(rule.interval && (i-monthIndex(repeat.start_date))%rule.interval!==0)continue;
       const candidate=dateInMonth(rule,repeat.start_date,monthStart(i));
       if(candidate && candidate>=first && candidate<=last)result.push(candidate);
@@ -167,7 +188,8 @@ export function lastOccurrence(repeat:Schedule,through:string):string|null{
 export function nextOccurrence(repeat:Schedule,from:string):string|null{
   const start=max(from,repeat.start_date);
   const before=start>repeat.start_date?occurrenceCountThrough(repeat,addDays(start,-1)):0;
-  const span=Math.min(daysBetween(start,'9999-12-31'),Math.max(366,(repeat.rule.interval??1)*31+31));
+  // A lunar year can be 384 days long, so a lunar rule looks a little further for its next day.
+  const span=Math.min(daysBetween(start,'9999-12-31'),Math.max(isLunarRule(repeat.rule)?400:366,(repeat.rule.interval??1)*31+31));
   if(occurrenceCountThrough(repeat,addDays(start,span))<=before)return null;
   let lo=0,hi=span;
   while(lo<hi){const mid=Math.floor((lo+hi)/2);
@@ -187,7 +209,8 @@ export function ruleLabel(rule:TuRepeatRule){
   if(rule.interval)return rule.interval+(rule.freq==='monthly'?'개월마다':rule.freq==='weekly'?'주마다':'일마다');
   if(rule.freq==='daily')return '매일';if(rule.freq==='weekdays')return '평일';
   if(rule.freq==='weekly')return rule.period_only?'매주 안에':'매주 '+days(rule).map(d=>names[d-1]).join('·');
-  if(rule.freq==='yearly')return '매년 '+rule.month+'월 '+rule.month_day+'일';
+  if(isLunarRule(rule))return '매년 음력 '+(rule.leap?'윤':'')+rule.month+'월 '+rule.month_day+'일';
+  if(rule.freq==='yearly')return '매년 '+(rule.months?.length?rule.months.join('·'):rule.month)+'월 '+rule.month_day+'일';
   if(rule.period_only)return '매달 안에';
   if(rule.nth)return '매달 '+(rule.nth.week===-1?'마지막':['첫째','둘째','셋째','넷째','다섯째'][rule.nth.week-1])+' '+names[rule.nth.weekday-1]+'요일';
   return '매달 '+rule.month_day+'일';
