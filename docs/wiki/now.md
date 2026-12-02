@@ -1,6 +1,14 @@
 ﻿# 지금 FlowMe
 
-## 지금 운영 (맨 위 한 단락만 최신, 12/2 낮 묶음 3·5 + 새 칸 쓰기 F3·F4)
+## 지금 운영 (맨 위 한 단락만 최신, 12/2 오후 시간 조각 T2·T3 + 폰 달력·PC 하는 중·접근성)
+
+- 운영 앱: **`ad7c2f0a` / `ccJ183cQhv1z2Mein2OeE`**(`claude/int-20261202b`), release `C:/Users/Public/Documents/ESTsoft/CreatorTemp/flowme-int-ad7c2f0a-review-r3-20261202/release`. 런처 env: `FLOWME_TU_MIN_READ=2`, `FLOWME_TU_FIELDS_WRITE=on`, `FLOWME_TU_TIME_BLOCKS_WRITE=on`, `FLOWME_ALPHA_OLD_SCREEN=closed`. 12/2 오후 DEPLOYED(Inspect 1,106초, 배포 1,225초, CPU UNDER_60). 3105·외부 /alpha 200 + BUILD, /alpha/old 307, /f 404, 503 read-level, 수준 2 + 가짜 토큰 401.
+  - 담긴 것: 시간 조각 화면(Gemini 4 Neon이 5회차로 작성, Claude 리뷰 4회): 폰 꾹 눌러 옮기기·길이(조각만 5분), PC 끌어 놓기, 하루 4칸, 승격 때 '걸리는 시간' 자유 글 보존, 다른 기기 충돌 때 조각을 지우지 않게 두 명령으로 나눔. 현재 시각 줄 블록 위(1.5px), 블록 폴더 이름(높이 기준). PC 하는 중 날짜 머리 아래 한 줄 요약. 폰 달력 날짜 눌러도 키보드 안 뜸·쓰기 때 주간 띠. 접근성 묶음 6(대비 토큰, 44px, 150%, 키보드 ↑↓, 태블릿 '이번 달 안에'). G-02 1,016,149B.
+  - 복귀: 조각 행이 생긴 뒤에는 `flowme-combined-d2895e13-t2-rollback-r3-20261202/release`(d2895e13 + 네 env 줄)를 그 세대에 연결해 씀. TIME_BLOCKS_WRITE는 끄지 않음.
+- 이전: d2895e13 / 4x9YjdL1…(12/2 낮, 묶음 3·5 + 새 칸 쓰기).
+- 기획 진행: REPEAT-ANCHOR-PLAN-v1.1(반복 넓히기 + 기준 날 여러 개, Gemini 검토 반영, 질문 6개 사용자 답 대기), 폴더 하나 + 태그 여러 개 확정(FOLDER-TAG-PLAN 예정), 옮겨 오기 시안 v1 작성 중, 경험 지도 갱신 중. 개발 끝나면 평가 2회차를 1회차와 같은 방법으로.
+
+## 12/2 낮 묶음 3·5 + 새 칸 쓰기 F3·F4 기록
 
 - 운영 앱: **`d2895e13` / `4x9YjdL1iHiUyA2JXa_nq`**, release `C:/Users/Public/Documents/ESTsoft/CreatorTemp/flowme-combined-d2895e13-r6/release`(런처 `FLOWME_TU_MIN_READ=2` + `FLOWME_TU_FIELDS_WRITE=on`). 12/2 12:2x DEPLOYED(Inspect 1,171초, 배포 1,177초, CPU UNDER_60). 3105·외부 /alpha 200 + BUILD, /alpha/old 307, /f 404, 헤더 없는 요청 503 read-level, 수준 2 + 가짜 토큰 401.
   - 담긴 것: 묶음 3 Flow 흐름·폴더를 연 화면(생일 기준일 고정, 밀린 일 자동 이동 없음, PC 폴더 달력 오른쪽 열), 묶음 5 자세히·옮기기(회차 메모 '모든 회차/이번만', 떼어 낼 때 두 메모 보존·2만 자 넘으면 거절), 앱 스위치 LINKS/AFTER/ITEM_MEMO_WRITE 켬, 줄 메뉴·Flow 다시 가져오기 지연 로드(G-02 1,013,278B).
