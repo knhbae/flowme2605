@@ -11,6 +11,9 @@ export type Kind = 'task' | 'folder' | 'record' | 'conflict' | S3Kind;
 export type RowValue = TuTask | TuFolder | TuDayRecord | TuConflict | S3Row;
 export type StoredRow = { kind: Kind; id: string; value: RowValue; local: {server: RowValue | null} | null };
 export type Queued = TuCommand & {key: number; createdAt: number; batchId?: string; unfiled?:string; undoContext?:Inverse; trackReceipt?:boolean; resolvesHeld?:string; pendingBaseOps?:string[];
+  /** 시간 조각 (Codex int-20261202b P1): this command carries the block side of one change whose task side is the command
+   * with this cmdId. It is sent only once that command is answered, and dropped when its task side was not applied. */
+  after?:string;
   /** 다시 시도 sent the held originals (same opIds): a rejection of them becomes the fresh retry, not a hold (held-retry.ts). */
   originalRetry?:boolean;
   /** 저장 믿음 (12/1): ops of earlier queued edits this command took the place of (enqueue merges a task.set). A rejection

@@ -17,7 +17,7 @@ import { memoryDatabase, openTuDb, rowKey, type Snapshot, type TuDatabase, type 
 import { journalKey, LineJournal, type TuStorage } from './line-journal';
 import { DayMemoDrafts } from './day-memo-drafts';
 import { MemoryRows, reapplyPending, value } from './memory-store';
-import { enqueue, freshOps, holdRejected } from './outbox';
+import { enqueue, freshOps, holdRejected, splitBlockSide } from './outbox';
 import { freshRetryOps } from './held-retry';
 import { acceptOpen, isSendStop } from './sync-state';
 import { Sender, type TuTransport } from './sender';
@@ -262,7 +262,10 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
           const chunk=changes.slice(i,i+500);
           checkNoteCapacity(s,chunk);
           applyLocal(s,chunk,now(),logUndo,edit);
-          enqueue(s,chunk,now(),changes.length<=500);
+          // One change, one undo entry and one local step; on the wire its block side follows its task side (outbox.ts).
+          const split=splitBlockSide(chunk);
+          if(split){const lead=enqueue(s,split[0],now(),false);enqueue(s,split[1],now(),false,lead.cmdId);}
+          else enqueue(s,chunk,now(),changes.length<=500);
         }
       },token);
       if(input && database.durable)journal.clear(input.id,input.entry);

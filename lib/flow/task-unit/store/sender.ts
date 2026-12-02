@@ -5,7 +5,7 @@ import { isTuApplyResult, isTuLookupResult, isTuOpenResult, isTuPullResult, type
 import type { Held,Queued,Snapshot, WriteKind } from './idb';
 import { freshRetryOps } from './held-retry';
 import { newCmdId } from '../model/ids';
-import { canReplayBatch, completeReceipt, heldDraft, holdRejected, keepPending, nextBatch, resumeUnconfirmedBatch, resolveQueuedRepeatBases, supersedeHeld } from './outbox';
+import { canReplayBatch, completeReceipt, heldDraft, holdRejected, keepPending, nextBatch, resumeUnconfirmedBatch, resolveQueuedRepeatBases, supersedeHeld, taskSideFailed } from './outbox';
 import {noteDraft,organizeHeldNotes} from './held-notes';
 import { rebuild } from './memory-store';
 import {acceptOpen,isSendStop,resetGeneration} from './sync-state';
@@ -27,6 +27,9 @@ function acknowledge(s:Snapshot,batch:TuBatch,results:TuOpResult[],now:number,fo
   const rejected:{q:Queued;draft:Held}[]=[];
   for(const q of s.outbox.values()) if(q.batchId===batch.batchId) {
     const answers=commandResults.get(q.cmdId)??[];
+    // 시간 조각 (Codex int-20261202b P1): a task side that lost (another device changed it first) or was refused takes its
+    // block side with it. That command is dropped unsent, so the next rebuild shows the server's blocks again.
+    if(taskSideFailed(answers))for(const [key,side] of s.outbox)if(side.after===q.cmdId && !side.batchId)s.outbox.delete(key);
     const preserve=q.trackReceipt || q.ops.some(op=>op.kind.startsWith('note.'));
     const failed=answers.find(r=>r.result==='rejected' || preserve && (r.result==='kept-other'||r.result==='conflict'));
     // 다시 시도's originals were rejected, so they were never applied: now the fresh retry goes (held-retry.ts).

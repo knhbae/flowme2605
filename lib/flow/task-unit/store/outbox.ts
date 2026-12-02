@@ -32,7 +32,26 @@ function serverRepeat(s: Snapshot, id: string): TuRepeat | undefined {
   return row && row.seq > 0 ? row : undefined;
 }
 
-export function enqueue(s:Snapshot, ops:readonly TuOp[], now:number, merge = true): Queued {
+/**
+ * 시간 조각 (Codex int-20261202b P1): one change that moves a task (task.move) and touches its blocks (block.put / delete,
+ * and the length a promotion copies from a block, task.set 'extra') goes as two commands: the task side first, then the
+ * block side once the task side is answered. The server applies a block op whatever happened to the move in the same
+ * command (only repeat / occ / memo / settings / stage3 / trash commands are all-or-nothing), so a move that lost to
+ * another device's change would still delete the block. Null: nothing to split.
+ */
+export function splitBlockSide(ops: readonly TuOp[]): [lead: TuOp[], blockSide: TuOp[]] | null {
+  const moved = new Set(ops.flatMap(op => op.kind === 'task.move' ? [op.id] : []));
+  if (!moved.size || !ops.some(op => op.kind === 'block.put' || op.kind === 'block.delete')) return null;
+  const follows = (op: TuOp) => op.kind === 'block.put' || op.kind === 'block.delete' ||
+    op.kind === 'task.set' && op.group === 'extra' && moved.has(op.id);
+  const lead = ops.filter(op => !follows(op)), side = ops.filter(follows);
+  return lead.length && side.length ? [lead, side] : null;
+}
+/** Answers that mean the task side did not take effect (the block side then never goes). */
+export const taskSideFailed = (results: readonly TuOpResult[]) =>
+  results.some(r => r.result === 'rejected' || r.result === 'conflict' || r.result === 'kept-other');
+
+export function enqueue(s:Snapshot, ops:readonly TuOp[], now:number, merge = true, after?: string): Queued {
   if (!ops.length || ops.length > 500) throw new RangeError('command size');
   const {ops:placed,unfiled}=redirectedOps(ops,s.meta.folderRedirects);
   const op=placed[0];
@@ -70,6 +89,7 @@ export function enqueue(s:Snapshot, ops:readonly TuOp[], now:number, merge = tru
     key: ++s.meta.serial, cmdId: newCmdId(), ops: finalOps, createdAt: now,
     ...(unfiled ? { unfiled } : {}),
     ...(pendingBaseOps.length ? { pendingBaseOps } : {}),
+    ...(after ? { after } : {}),
   };
   s.outbox.set(q.key,q);
   return q;
@@ -280,6 +300,10 @@ export function nextBatch(
   const waitingCreates = new Set<string>();
   for (const q of [...s.outbox.values()].sort((a,b)=>a.key-b.key)) {
     if (commands.length >= 200) break;
+    // The block side waits for its task side's answer; nothing queued after it goes ahead of it.
+    if (q.after && [...s.outbox.values()].some(other => other.cmdId === q.after)) break;
+    // Its task side was held (refused, never applied): the block side goes nowhere either.
+    if (q.after && s.held.has(q.after)) { s.outbox.delete(q.key); continue; }
     if (q.ops.some(op => legacyRecordNote(op) !== undefined)) {
       holdRejected(s, q, 'legacy-note', now);
       continue;
