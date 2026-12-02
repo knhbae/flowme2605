@@ -160,17 +160,20 @@ export function readPlanText(text: string, folder: ReadFolder = { milestones: []
   if (plan.steps.length > READ_LIMITS.steps) plan.asks.push({ kind: 'step-limit', count: plan.steps.length });
 
   // pass 3: rule '라' (§10, §11) — a year-less date leans on its 묶음 milestone (else the folder's first); the nearest linked
-  // line above (same milestone) says before/after, else the nearest below, else after
+  // line above (same milestone) says before/after, else the nearest below, else after. A line is linked by its date, or by
+  // its 마감 when its date is not ('신청 출산 예정일 2주 전까지' says 'before' as much as 'D-14 신청').
   for (const st of plan.steps) {
     const w = st.when;
     if (w.kind !== 'fixed' || w.day.year !== null) continue;
     const ref = plan.sections.find(s => s.key === st.sectionKey)?.milestoneKey ?? all[0]?.key ?? null;
     w.refKey = ref;
     if (!ref) { w.side = 'none'; continue; }
-    const linked = plan.steps.filter(o => o.when.kind === 'relative' && o.when.ref.milestoneKey === ref);
+    const gapTo = (o: ReadStep) => o.when.kind === 'relative' ? (o.when.ref.milestoneKey === ref ? o.when.ref.gap : null)
+      : o.due?.kind === 'relative' && o.due.ref.milestoneKey === ref ? o.due.ref.gap : null;
+    const linked = plan.steps.filter(o => o !== st && gapTo(o));
     const above = [...linked].reverse().find(o => o.lineNo < st.lineNo), below = linked.find(o => o.lineNo > st.lineNo);
     const pick = above ?? below;
-    w.side = pick && pick.when.kind === 'relative' && approxDays(pick.when.ref.gap) < 0 ? 'before' : 'after';
+    w.side = pick && approxDays(gapTo(pick)!) < 0 ? 'before' : 'after';
   }
   return plan;
 }

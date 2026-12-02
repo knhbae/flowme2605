@@ -44,8 +44,10 @@ export type ReadWhen =
   | { kind: 'fixed'; day: ReadDay; side: 'before' | 'after' | 'none'; refKey: string | null }
   | { kind: 'repeat'; rule: ReadRepeatRule; start: ReadPoint | null; end: { count: number } | { point: ReadPoint } | null }
   | { kind: 'lunar'; month: number; day: number; leap: boolean }
-  /** No date. `noBase`: a relative date whose base was not found (e1) → no date + 'no-base'. */
-  | { kind: 'none'; noBase: { gap: ReadGap; phrase: string } | null }
+  /** Q5 (12/3): a line with only 'B까지' is the period 'import day ~ B': placed on the import day (fixed, no base), 마감 = the step's due. */
+  | { kind: 'today' }
+  /** No date. `noBase`: a relative date whose base was not found (e1) → no date + 'no-base'; `until`: it was a 'B까지' (Q5). */
+  | { kind: 'none'; noBase: { gap: ReadGap; phrase: string; until?: true } | null }
   | { kind: 'unreadable'; phrase: string };
 
 export type ReadTime = { hhmm: string; ampmKnown: boolean; raw: string };

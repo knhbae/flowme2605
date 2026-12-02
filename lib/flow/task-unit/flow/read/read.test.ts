@@ -202,6 +202,32 @@ test("period 'A ~ B' (결정판 8차, §12): date = A, 마감 = B; A passed → 
   assert.deepEqual([over.date, over.due, over.past], ['2027-11-20', '2027-11-30', false]);
 });
 
+test("Q5 (12/3): a line with only 'B까지' is the period 'import day ~ B' — a linked B links the 마감, a passed B is a past task", () => {
+  const p = readPlanText(lines(
+    '이정표: 출산 예정일', '12/20까지 서류 내기', '출산 예정일 2주 전까지 신청', '12/31 18:00까지 원서 제출', '2026. 11. 30.까지 접수',
+    '1/5 면접 서류는 12/30까지', 'D-7까지 장보기', '당일 아침9시20분까지 입실',
+  ));
+  assert.deepEqual([2, 3, 4, 5, 7, 8].map(n => step(p, n).when.kind), ['today', 'today', 'today', 'today', 'today', 'today']);
+  const pv = buildPreview(p, { today: '2026-12-03', milestoneDates: { m1: '2027-03-10' } });
+  const s = (n: number) => pv.steps.find(x => x.lineNo === n)!;
+  assert.deepEqual([s(2).title, s(2).kind, s(2).date, s(2).due, s(2).base, s(2).startMoved, s(2).checks], ['서류 내기', 'fixed', '2026-12-03', '2026-12-20', null, false, []]);
+  assert.deepEqual([s(3).title, s(3).date, s(3).due, s(3).ownValues], ['신청', '2026-12-03', '2027-02-24', { due_base: { id: 'm1', gap: { months: 0, days: -14 } } }]);
+  assert.deepEqual([s(4).title, s(4).due, s(4).time], ['원서 제출', '2026-12-31', null]); // B's clock is the 마감's
+  assert.deepEqual([s(5).date, s(5).due, s(5).past], ['2026-11-30', '2026-11-30', true]);
+  // the first date word decides: '1/5' is not a 'B까지'; the linked 마감 above says 'before' for rule '라'
+  assert.deepEqual([s(6).kind, s(6).date, s(6).due, s(6).checks], ['fixed', '2027-01-05', null, ['multiple-dates']]);
+  assert.deepEqual([s(7).date, s(7).due, s(7).dueBase], ['2026-12-03', '2027-03-03', { id: 'm1', gap: { months: 0, days: -7 } }]);
+  assert.deepEqual([s(8).title, s(8).date, s(8).due], ['입실', '2026-12-03', '2027-03-10']);
+  assert.deepEqual([pv.counts.fixed, pv.counts.startMoved, pv.counts.past], [7, 0, 1]);
+  // no milestone: 'D-7까지' has no base (no date + 'no-base'); one line '3일 뒤까지' counts from today
+  const nb = readPlanText('D-7까지 장보기').steps[0];
+  assert.deepEqual([nb.when.kind, nb.checks, nb.due], ['none', ['no-base'], null]);
+  const one = readOneLine('3일 뒤까지 서류 내기', { milestones: [] }, '2026-12-03');
+  assert.deepEqual([one.title, one.date, one.due, one.checks], ['서류 내기', '2026-12-03', '2026-12-06', []]);
+  const back = readOneLine('2주 전까지 서류 내기', { milestones: [] }, '2026-12-03');
+  assert.deepEqual([back.kind, back.date, back.checks], ['none', null, ['no-base']]);
+});
+
 // ───────── noise, notes, links (§11, §12) ─────────
 test('noise: chapters, 구독·좋아요, emoji/hashtag-only lines are not put in and are counted; numbers in URLs are not dates', () => {
   const p = readPlanText(lines(

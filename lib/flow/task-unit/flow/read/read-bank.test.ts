@@ -74,6 +74,12 @@ test('bank C7: dated lines are right, periods carry their 마감, noise never be
       if (!m) return;
       assert.ok(st, `${it.id}:${i + 1} ${want}`);
       const [, kind, a, b] = m;
+      // Q5 (12/3): a line with only 'B까지' is the period 'import day ~ B' ('서류 제출 마감: 2027. 1. 4.(월) 17:00까지')
+      if (plan.steps.find(s => s.key === l!.stepKey)!.when.kind === 'today') {
+        assert.deepEqual([st!.date, st!.due], [a < today ? a : today, a], `${it.id}:${i + 1} B까지`);
+        right++;
+        return;
+      }
       assert.equal(st!.date, a < today ? today : a, `${it.id}:${i + 1} date`);
       if (kind === 'range') {
         assert.equal(st!.due, b, `${it.id}:${i + 1} 마감`);

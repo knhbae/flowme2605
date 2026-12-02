@@ -197,6 +197,8 @@ function readTime(text: string): ReadTime | null {
 }
 
 const after = (text: string, end: number) => text.slice(end);
+/** What may follow a date word that is a 마감: its clock, then '까지'. */
+const UNTIL_TAIL_RE = /^\s*(?:(?:오전|오후|아침|저녁|밤|새벽|낮|점심)?\s*\d{1,2}(?::\d{2}|\s*시(?:\s*\d{1,2}\s*분|\s*반)?))?\s*까지/;
 const tidy = (s: string) => s.replace(/\(\s*[월화수목금토일](?:요일)?\s*\)/g, ' ').replace(/\(\s*\)/g, ' ').replace(/\s+/g, ' ')
   .replace(/^[\s:：,·\-–~]+|[\s:：,·\-–~]+$/g, '').trim();
 
@@ -274,6 +276,18 @@ export function readWhen(text: string, ctx: WhenContext): WhenResult {
       if (A && B) {
         when = periodStart(A); due = pointOf(B); timeText = text.slice(0, B.start);
         cut.push([A.start, A.end + /^\s*부터/.exec(after(text, A.end))![0].length], [B.start, B.end + /^\s*까지/.exec(after(text, B.end))![0].length]);
+      }
+    }
+    if (!when) {
+      // Q5 (12/3): a line with only 'B까지' is the period 'import day ~ B', the same path as 'A ~ B' whose A has passed.
+      // B's own clock ('12/31 18:00까지') is the 마감's, not the task's.
+      const B = [...hits].sort((a, b) => a.prio - b.prio || a.start - b.start)[0];
+      const until = B && B.type !== 'bad' ? UNTIL_TAIL_RE.exec(after(text, B.end)) : null;
+      if (B && until) {
+        cut.push([B.start, B.end + until[0].length]);
+        const p = pointOf(B);
+        if (p) { when = { kind: 'today' }; due = p; timeText = text.slice(0, B.start); }
+        else { const nb = noBase(B); when = { kind: 'none', noBase: nb && { ...nb, until: true } }; }
       }
     }
     if (when) hits = hits.filter(h => !cut.some(([a, b]) => h.start >= a && h.end <= b));

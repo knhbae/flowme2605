@@ -34,6 +34,7 @@ export function lineSignature(plan: ReadPlan, lineNo: number): string {
   }
   if (w.kind === 'none' && w.noBase) sig = `nobase|${g(w.noBase.gap.months, w.noBase.gap.days)}`;
   if (w.kind === 'lunar') sig = 'lunar';
+  if (w.kind === 'today') sig = 'today';
   if (st.time) { const [h, m] = st.time.hhmm.split(':').map(Number); sig += `|t${h}:${m}`; }
   if (st.due) sig += `|due:${st.due.kind === 'fixed' ? `${st.due.day.month}-${st.due.day.day}` : pt(st.due)}`;
   return sig;

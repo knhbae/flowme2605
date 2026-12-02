@@ -157,12 +157,15 @@ export function placeStep(st: ReadStep, dates: Record<string, string | null>, to
     else if (w.end) { const e = placePoint(w.end.point, dates, start, { side: 'none', refDate: null }); until = e.date; checks.push(...e.checks); }
     out.repeat = { rule: w.rule, start, until, count };
   } else if (w.kind === 'lunar') { out.kind = 'lunar'; out.lunar = { month: w.month, day: w.day, leap: w.leap }; }
+  else if (w.kind === 'today') { out.kind = 'fixed'; out.date = today; } // Q5: 'B까지' = 'import day ~ B'
   else out.kind = w.kind;
   if (st.due && (out.kind === 'linked' || out.kind === 'fixed' || out.kind === 'none')) {
     // 마감 B: a year-less B follows its A (the first such day on or after A), a relative B links (due_base)
     const from = out.date ?? today;
     const b = placePoint(st.due, dates, from, st.due.kind === 'fixed' && st.due.day.year === null ? { side: 'after', refDate: from } : ref);
     out.due = b.date; out.dueBase = b.base; checks.push(...b.checks.filter(c => c !== 'year-far'));
+    // a 'B까지' whose B is already over is a past task on that day (like 'A ~ B' with both passed)
+    if (w.kind === 'today' && out.due && out.due < today) out.date = out.due;
     if (out.date && out.due && out.due < out.date) { out.due = null; out.dueBase = null; checks.push('unreadable'); }
   }
   if (out.kind !== 'repeat' && out.kind !== 'lunar' && out.date && out.date < today) {
@@ -367,11 +370,15 @@ export function readOneLine(text: string, folder: OneLineFolder, today: string):
   const dates: Record<string, string | null> = {};
   for (const m of folder.milestones) dates[m.key] = m.date;
   if (!folder.milestones.length && st.when.kind === 'none' && st.when.noBase && approxDays(st.when.noBase.gap) > 0) {
-    const { gap, phrase } = st.when.noBase, d = applyGap(today, gap);
+    const { gap, phrase, until } = st.when.noBase, d = applyGap(today, gap);
     if (d) {
-      st.when = { kind: 'fixed', day: { year: ymd(d).y, month: ymd(d).m, day: ymd(d).d, weekday: null }, side: 'none', refKey: null };
+      const day = { year: ymd(d).y, month: ymd(d).m, day: ymd(d).d, weekday: null };
+      // '3일 뒤까지' with no milestone: today ~ today + 3 (Q5)
+      if (until) { st.when = { kind: 'today' }; st.due = { kind: 'fixed', day }; }
+      else st.when = { kind: 'fixed', day, side: 'none', refKey: null };
       st.checks = st.checks.filter(x => x !== 'no-base');
-      st.title = body.replace(phrase, ' ').replace(/\s+/g, ' ').trim() || body;
+      const at = body.indexOf(phrase), tail = until && at >= 0 ? /^\s*까지/.exec(body.slice(at + phrase.length))?.[0].length ?? 0 : 0;
+      st.title = (at >= 0 ? body.slice(0, at) + ' ' + body.slice(at + phrase.length + tail) : body).replace(/\s+/g, ' ').trim() || body;
     }
   }
   return placeStep(st, dates, today);
