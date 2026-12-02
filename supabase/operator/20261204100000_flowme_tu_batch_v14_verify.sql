@@ -19,8 +19,8 @@ begin
     raise exception 'BASE_CHANGED tu_flow_project_v1(text,text) expected 78b13227389f9fe434bac38c03062872 got %',got;
   end if;
   select md5(replace(p.prosrc,E'\r','')) into got from pg_proc p where p.oid=to_regprocedure('flowme_private.tu_morning_rows_internal_v1(uuid,date)');
-  if got is distinct from 'e77b09cc76a3a81c803213632bd25522' then
-    raise exception 'BASE_CHANGED tu_morning_rows_internal_v1(uuid,date) expected e77b09cc76a3a81c803213632bd25522 got %',got;
+  if got is distinct from '89b07f59c3fdc28af52d04d4b3409d66' then
+    raise exception 'BASE_CHANGED tu_morning_rows_internal_v1(uuid,date) expected 89b07f59c3fdc28af52d04d4b3409d66 got %',got;
   end if;
 end;
 $guard$;

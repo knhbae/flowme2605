@@ -27,7 +27,7 @@
 --   tu_own_values_valid_v1 also takes checks (0..8 distinct words from a fixed list: the parser's 'needs a look' tags) and
 --       section (the 묶음 key, like a row id). Tasks only.
 --   flowme_private.tu_morning_rows_internal_v1(uuid,date)  BATCH-PLAN §12: the morning push's overdue count follows the new
---       rule (due passed; with no due, the do period ended). The only change that narrows: a task whose due is still ahead
+--       rule (due passed; with no due, the do period ended; an 이정표 never). The only change that narrows: a task whose due is still ahead
 --       stops counting as overdue the moment this applies, before the app's own overdue.ts change ships (TECH-DESIGN §5 R6).
 -- Base bodies (md5 of prosrc, \r removed), computed from the repo files at ad7c2f0a:
 --   tu_own_values_valid_v1   2848a3bc176d977453907088bfb01584  (20261202100000_flowme_tu_links_v1.sql, applied 12/2)
@@ -60,8 +60,8 @@ begin
     raise exception 'BASE_CHANGED tu_flow_project_v1(text,text) expected d6c7473e7f3094cf8a7912c119a5dc1c or 78b13227389f9fe434bac38c03062872 got %',got;
   end if;
   select md5(replace(p.prosrc,E'\r','')) into got from pg_proc p where p.oid=to_regprocedure('flowme_private.tu_morning_rows_internal_v1(uuid,date)');
-  if got is distinct from '56ed447d875f6b51010b10a1cd5c2119' and got is distinct from 'e77b09cc76a3a81c803213632bd25522' then
-    raise exception 'BASE_CHANGED tu_morning_rows_internal_v1(uuid,date) expected 56ed447d875f6b51010b10a1cd5c2119 or e77b09cc76a3a81c803213632bd25522 got %',got;
+  if got is distinct from '56ed447d875f6b51010b10a1cd5c2119' and got is distinct from '89b07f59c3fdc28af52d04d4b3409d66' then
+    raise exception 'BASE_CHANGED tu_morning_rows_internal_v1(uuid,date) expected 56ed447d875f6b51010b10a1cd5c2119 or 89b07f59c3fdc28af52d04d4b3409d66 got %',got;
   end if;
 end;
 $guard$;
@@ -335,13 +335,15 @@ revoke all on function flowme_private.tu_flow_project_v1(text,text) from public,
 
 -- 20261204100000 (BATCH-PLAN §12 overdue): the morning push counts a task as overdue only when its due date has passed,
 -- or, with no due date, when the end of its day/week/month/year is before today. A task with a due date still ahead is
--- never overdue here (more than 3 days left = '마감 대기', 3 days or fewer = '곧 마감'). Mirrors the planned
--- compute/overdue.ts. Body byte-identical to 20261123090000 except that one expression; same JSON keys, same ACL.
+-- never overdue here (more than 3 days left = '마감 대기', 3 days or fewer = '곧 마감'). An 이정표 (own_values milestone,
+-- no check, P2) is never overdue either: it stays open after its day by design. Mirrors compute/overdue.ts
+-- (overdueState, overdueList). Body as 20261123090000 except that expression and own_values in the live CTE (read only
+-- for it); same JSON keys, same ACL.
 create or replace function flowme_private.tu_morning_rows_internal_v1(actor uuid, today date)
 returns jsonb language sql stable security definer set search_path = ''
 as $rows$
   with live as (
-    select t.id, t.title, t.do_unit, t.do_date, t.do_time, t.due_date, t.sort_key
+    select t.id, t.title, t.do_unit, t.do_date, t.do_time, t.due_date, t.sort_key, t.own_values
       from flowme_private.tu_tasks_v1 t
      where t.owner_id = actor and t.deleted_at is null and t.parent_id is null and t.status = 'open'
   ), today_rows as (
@@ -351,10 +353,10 @@ as $rows$
     'owner', actor,
     'total', (select count(*) from today_rows),
     'due', (select count(*) from live where due_date = today),
-    'overdue', (select count(*) from live where due_date < today or (due_date is null and do_date is not null and case do_unit
+    'overdue', (select count(*) from live where not (own_values ? 'milestone') and (due_date < today or (due_date is null and do_date is not null and case do_unit
         when 'day' then do_date when 'week' then do_date + 6
         when 'month' then (pg_catalog.date_trunc('month', do_date) + interval '1 month - 1 day')::date
-        when 'year' then (pg_catalog.date_trunc('year', do_date) + interval '1 year - 1 day')::date end < today)),
+        when 'year' then (pg_catalog.date_trunc('year', do_date) + interval '1 year - 1 day')::date end < today))),
     'firstDue', (select title from live where due_date = today order by do_time nulls last, sort_key limit 1),
     'firstTimed', (select pg_catalog.jsonb_build_object('time', pg_catalog.to_char(do_time, 'HH24:MI'), 'title', title)
                      from live where do_unit = 'day' and do_date = today and do_time is not null order by do_time, sort_key limit 1),

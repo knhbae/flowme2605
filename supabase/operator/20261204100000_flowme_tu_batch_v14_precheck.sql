@@ -27,7 +27,7 @@ select 'tu_flow_project_v1(text,text)|' || case md5(replace(p.prosrc,E'\r',''))
   from pg_proc p where p.oid=to_regprocedure('flowme_private.tu_flow_project_v1(text,text)');
 select 'tu_morning_rows_internal_v1(uuid,date)|' || case md5(replace(p.prosrc,E'\r',''))
          when '56ed447d875f6b51010b10a1cd5c2119' then 'PASS_BASE|'
-         when 'e77b09cc76a3a81c803213632bd25522' then 'PASS_APPLIED|'
+         when '89b07f59c3fdc28af52d04d4b3409d66' then 'PASS_APPLIED|'
          else 'BASE_CHANGED|' end || md5(replace(p.prosrc,E'\r',''))
   from pg_proc p where p.oid=to_regprocedure('flowme_private.tu_morning_rows_internal_v1(uuid,date)');
 -- The links migration this one builds on must be in (its keys are part of the base body above).
