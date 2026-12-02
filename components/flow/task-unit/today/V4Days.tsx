@@ -102,9 +102,8 @@ type Props = {
   /** Optional test hooks for today's done-fold state. */
   initialDoneOpen?: boolean;
   doneOpenStorage?: Pick<Storage, 'getItem' | 'setItem'>;
-  /** '하는 중' 1단계 (DECISIONS-NOW 11/27): one folded row holds 이번 주·이번 달 안에 and 하는 중 (active + paused); opened, the
-   *  하는 중 list (body) follows under its own sub-head. Absent or count 0: the row is exactly as before. */
-  ongoing?: { count: number; body: ReactNode } | null;
+  /** '하는 중' 1단계 (DECISIONS-NOW 11/27): phone renders open under today (body); PC renders collapsible right under today's date head (pc). */
+  ongoing?: { count: number; body: ReactNode; pc?: ReactNode } | null;
   /** Tests: the folded row starts open. */
   initialFoldOpen?: boolean;
   /** today v5 (phone): a later day's head opens that day's screen (writing starts from + or a gap, not the head). */
@@ -922,6 +921,9 @@ export function V4Days({
     const top = !isToday ? null : empty ? (shown && !isTodayInline ? null : <><StartLine onOpen={button => phone ? write(key, button) : openHead(key, button)} />
       {phone && <WriteGuide show writing={typing} gapWrites={gapWrites} />}</>)
       : <WriteGuide show writing={typing} gapWrites={gapWrites} />;
+    // PC(넓은 화면, 5회차): '하는 중' 접힘/펼침 칸을 오늘 날짜 머리 바로 아래에 둔다(폰은 오늘 목록 아래 그대로).
+    const pcOg = !phone && isToday && ongoing && ongoing.count > 0 ? (ongoing.pc ?? ongoingSection()) : null;
+    const dayBefore = pcOg ? (extra.before ? <>{pcOg}{extra.before}</> : pcOg) : extra.before;
     return <div key={key}
       className={isInlineEmptyDay ? v4.inlineWriteWrap : v4.blockWrap + (isFuture ? ' ' + v4.futureRow : '')}
       data-tu-v4-block={key}
@@ -945,7 +947,7 @@ export function V4Days({
       }}
       onBlurCapture={e => { if (writing === key || inlineWriteKey === key) closeIfIdle(key, e.currentTarget); }}>
       {render(getBlock(blocks, unit, date), {
-        ...extra, before: top ? <>{extra.before}{top}</> : extra.before,
+        ...extra, before: top ? <>{dayBefore}{top}</> : dayBefore,
         heading: unit === 'day' ? undefined : todayPeriodLabel(unit as PeriodUnit, date, L.today), showGroupMove: unit === 'day',
         showBlank: shown && writeFolder?.key !== key,
         v4: { head: (phone && isToday) || isInlineEmptyDay ? null : toScreen ? <>{head}<span className={v4.dayGo} aria-hidden="true">›</span></> : head, headClass: headClass + (isToday ? ' ' + v4.today : '') + (toScreen ? ' ' + v4.dhGo : ''), hideHead: (phone && isToday) || isInlineEmptyDay, headVerb: toScreen ? '그날 보기' : undefined, onHead: e => toScreen ? onDayScreen!(date) : openHead(key, e.currentTarget), nav: navHead, writeFolder: writeFolder?.key === key ? writeFolder.folder : null,
@@ -1405,7 +1407,7 @@ export function V4Days({
         {tomorrowRow()}
       </Fragment>;
     }
-    return <Fragment key={row.key}>{isToday && foldRow()}{nextWeekPrefix}{renderDay(date, false)}{isToday && ongoingSection()}{isToday && !writingTodayInline && <button type="button" className={v4.todayWriteSpacer + ' ' + v4.navRow}
+    return <Fragment key={row.key}>{isToday && foldRow()}{nextWeekPrefix}{renderDay(date, false)}{isToday && !writingTodayInline && <button type="button" className={v4.todayWriteSpacer + ' ' + v4.navRow}
       data-v4-row="today-write-spacer" data-v4-nav-stop="today-spacer" data-v4-nav-id="today-spacer"
       data-v4-nav-target={todayKey} data-v4-nav-section={todayEmpty ? 'true' : undefined}
       aria-label="오늘(폴더 없이) 할 일 쓰기" onMouseDown={e => e.preventDefault()}

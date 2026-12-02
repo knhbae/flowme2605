@@ -9,11 +9,12 @@ import type { TuTask, TuWhen } from '../model/types';
 import { insertionKeys } from './insertion';
 import { newTaskPlace } from './placement';
 import { ownDated } from '../compute/subtask-own';
+import { blocksLeftByMove } from '../model/time-blocks';
 
 export type Destination = {rowId?:string; folderId?:string|null; parentId?:string|null;
   when?:Omit<TuWhen,'do_time'> & {do_time?:string|null}};
 export type TransferMode = 'move'|'copy';
-type Data = Pick<TuStore,'getTask'|'getTasks'|'getFolders'|'deviceId'>;
+type Data = Pick<TuStore,'getTask'|'getTasks'|'getFolders'|'deviceId'> & Partial<Pick<TuStore,'getTimeBlocks'>>;
 const head=(id:string)=>({id,opId:newOpId(),at:Date.now()});
 const sameWhen=(a:TuWhen,b:TuWhen)=>a.do_unit===b.do_unit && a.do_date===b.do_date && a.do_time===b.do_time;
 const whenOf=(r:TuTask):TuWhen=>({do_unit:r.do_unit,do_date:r.do_date,do_time:r.do_time});
@@ -90,7 +91,11 @@ export function transferTasks(data:Data,ids:readonly string[],destination:Destin
       const when={...group.when,do_time:group.when.do_unit==='day'?(destination.when?.do_time===undefined?original.do_time:destination.when.do_time):null};
       if(mode==='copy'){copyTree(data,row,group.folder,when,sort_key,ops);continue;}
       if(!row.parent_id && row.folder_id!==group.folder)ops.push({...head(row.id),kind:'task.set',base:row.seq,group:'folder',value:{folder_id:group.folder}});
-      if(!row.parent_id && !sameWhen(when,row))ops.push({...head(row.id),kind:'task.move',base:row.seq,today,to:when,sort_key});
+      if(!row.parent_id && !sameWhen(when,row)){
+        ops.push({...head(row.id),kind:'task.move',base:row.seq,today,to:when,sort_key});
+        const blocks=data.getTimeBlocks?.();
+        if(blocks?.length)ops.push(...blocksLeftByMove(row,blocks,when));
+      }
       else if(row.sort_key!==sort_key)ops.push({...head(row.id),kind:'task.set',base:row.seq,group:'order',value:{sort_key}});
     }
   }
@@ -110,7 +115,12 @@ export function detachTask(data:Data,row:TuTask,today=localToday()):TuOp[]{
   const {keys:[sort_key],reorder}=between(data,peers,own?peers.at(-1):root);
   const ops:TuOp[]=[...reorder,{...head(row.id),kind:'task.set',base:row.seq,group:'parent',value:{parent_id:null,sort_key}}];
   if(row.folder_id!==root.folder_id)ops.push({...head(row.id),kind:'task.set',base:row.seq,group:'folder',value:{folder_id:root.folder_id}});
-  if(!own && !sameWhen(row,root))ops.push({...head(row.id),kind:'task.move',base:row.seq,today,to:whenOf(root),sort_key});
+  if(!own && !sameWhen(row,root)){
+    const to=whenOf(root);
+    ops.push({...head(row.id),kind:'task.move',base:row.seq,today,to,sort_key});
+    const blocks=data.getTimeBlocks?.();
+    if(blocks?.length)ops.push(...blocksLeftByMove({...row,parent_id:null},blocks,to));
+  }
   return checkCommand(ops);
 }
 export function convertToFolder(data:Data,row:TuTask,today=localToday()):TuOp[]{

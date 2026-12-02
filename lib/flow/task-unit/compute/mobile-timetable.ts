@@ -3,15 +3,19 @@
 // numbers, the 30-minute snapping of a long-press drag and of the sheet's ±30 chips, and the write sheet's folder default.
 // Layout and duration reuse the PC time grid (time-grid.ts); the press rule is 옮기기 v2's (move-v2.ts). Lazy (preview parts).
 import { pressOutcome } from '../actions/move-v2';
+import { isOpenOngoing } from '../model/ongoing-read';
 import type { TuOccurrence, TuRepeat } from '../model/stage3';
 import { compareOrder } from '../model/sort-key';
-import type { TuFolder, TuTask } from '../model/types';
+import { liveTimeBlocks, taskSlots, TIME_BLOCK_LIMITS, type TuTimeBlock } from '../model/time-blocks';
+import type { TuDayRecord, TuFolder, TuTask } from '../model/types';
 import { projectRepeats } from '../repeat/projection';
 import { weekday } from './dates';
+import { taskDoneSummary } from './record-kind';
 import { ownDatedTimedOn } from './subtask-date';
 import { quickTimes } from './line-input';
+import { isOrphanBlock, openTaskProgressLabel } from './time-block-ui';
 import {
-  blockDurationMinutes, blockedBandStartMinutes, DAY_MINUTES, formatTimeMinutes, layoutDayBlocks, parseTimeMinutes,
+  blockDurationMinutes, blockedBandStartMinutes, DAY_MINUTES, formatDurationMinutes, formatTimeMinutes, layoutDayBlocks, parseTimeMinutes,
   readRepeatDuration, readTaskDuration, STEP_MINUTES, type DurationInfo,
 } from './time-grid';
 
@@ -34,39 +38,89 @@ export const TT_SUPPRESS_CLICK_MS = 350;
 export const TT_NO_FOLDER = '폴더 없음';
 
 type Base = { key: string; title: string; folderId: string | null };
-/** A block on the timetable: a timed task (open or done), or a repeat occurrence with a time on this day. */
+/** A block on the timetable: a timed task (representative do_time or time block, open or done), or a repeat occurrence with a time on this day. */
 export type TtTimed = Base & { startMin: number; durationInfo: DurationInfo; done: boolean } & (
-  | { kind: 'task'; task: TuTask }
+  | { kind: 'task'; task: TuTask; slotKind?: 'main' | 'block'; block?: TuTimeBlock; slotIndex?: number; slotTotal?: number; faint?: boolean; progressLabel?: string | null }
   | { kind: 'repeat'; repeat: TuRepeat; occurrence?: TuOccurrence; day: string });
 /** An open task of the day without a time, or today's open repeat occurrence without a time (↻, this occurrence only). */
 export type TtUnplaced = Base & (
-  | { kind: 'task'; task: TuTask }
+  | { kind: 'task'; task: TuTask; progressLabel?: string | null }
   | { kind: 'repeat'; repeat: TuRepeat; occurrence?: TuOccurrence; day: string });
 export type TtPlaced = TtTimed & { id: string; top: number; height: number; lane: number; lanes: number };
 
 const titleOf = (text: string) => text.trim() || '제목 없음';
 
-/** The day's blocks and its open tasks without a time — the same rows the PC time grid shows for that day. */
+/** The day's blocks (main do_time + tu_time_blocks_v1 + own-dated subtasks + repeats) and its open tasks without a time. */
 export function timetableDay(input: {
   tasks: readonly TuTask[]; repeats: readonly TuRepeat[]; occurrences: readonly TuOccurrence[];
   paused: ReadonlySet<string>; day: string; today: string;
+  timeBlocks?: readonly TuTimeBlock[];
+  dayRecords?: (taskId: string) => readonly TuDayRecord[];
 }): { timed: TtTimed[]; unplaced: TtUnplaced[] } {
   const { day, today, paused } = input;
+  const blocks = input.timeBlocks ?? [];
+  const byId = new Map<string, TuTask>();
+  for (const t of input.tasks) if (!t.deleted_at) byId.set(t.id, t);
+  const liveBlocks = liveTimeBlocks(blocks, id => byId.get(id)).filter(b => b.day === day);
+  const hasBlockOnDay = new Set(liveBlocks.map(b => b.target_id));
+  const progressOf = (task: TuTask): string | null => {
+    const recs = input.dayRecords?.(task.id) ?? [];
+    if (task.status === 'done') {
+      const s = taskDoneSummary(task, recs, today);
+      return s.partial ? s.label : null;
+    }
+    return openTaskProgressLabel(task, recs, day);
+  };
   const timed: TtTimed[] = [], unplacedTasks: TuTask[] = [], unplacedRepeats: TtUnplaced[] = [];
   for (const task of input.tasks) {
     if (task.deleted_at || task.parent_id || task.status === 'skipped') continue;
+    // Item #6: deadline-today tasks with no do_date are shown on today's list, so keep them in 시간 없음 unless already placed via a block.
+    const dueTodayUndated = day === today && task.do_unit === 'none' && task.status === 'open' && task.due_date === today && !isOpenOngoing(task);
+    if (dueTodayUndated) {
+      if (!hasBlockOnDay.has(task.id)) unplacedTasks.push(task);
+      continue;
+    }
     if (task.do_unit !== 'day' || task.do_date !== day) continue;
     const startMin = parseTimeMinutes(task.do_time);
-    if (startMin === null) { if (task.status !== 'done') unplacedTasks.push(task); continue; }
-    timed.push({ kind: 'task', key: task.id, task, title: titleOf(task.title), folderId: task.folder_id, startMin,
-      durationInfo: readTaskDuration(task.own_values), done: task.status === 'done' });
+    if (startMin === null) {
+      if (task.status !== 'done' && !hasBlockOnDay.has(task.id)) unplacedTasks.push(task);
+      continue;
+    }
+    timed.push({
+      kind: 'task', key: task.id, task, title: titleOf(task.title), folderId: task.folder_id, startMin,
+      durationInfo: readTaskDuration(task.own_values), done: task.status === 'done',
+      slotKind: 'main', progressLabel: progressOf(task),
+    });
+  }
+  // Time blocks (tu_time_blocks_v1) placed on this day.
+  for (const b of liveBlocks) {
+    const task = byId.get(b.target_id);
+    if (!task || task.parent_id || task.status === 'skipped') continue;
+    if (task.status === 'open' && task.folder_id && paused.has(task.folder_id)) continue;
+    timed.push({
+      kind: 'task', key: 'blk|' + b.id, task, title: titleOf(task.title), folderId: task.folder_id, startMin: b.start_min,
+      durationInfo: { kind: 'duration', minutes: b.minutes, raw: formatDurationMinutes(b.minutes) },
+      done: task.status === 'done', slotKind: 'block', block: b, faint: isOrphanBlock(task, b),
+      progressLabel: progressOf(task),
+    });
+  }
+  // Assign 1/N .. N/N slot indices for tasks that have multiple slots on this day.
+  const slotCache = new Map<string, ReturnType<typeof taskSlots>>();
+  for (const item of timed) {
+    if (item.kind !== 'task' || item.task.parent_id) continue;
+    let slots = slotCache.get(item.task.id);
+    if (!slots) { slots = taskSlots(item.task, blocks, day); slotCache.set(item.task.id, slots); }
+    const hit = item.slotKind === 'block' && item.block
+      ? slots.find(s => s.kind === 'block' && s.blockId === item.block!.id)
+      : slots.find(s => s.kind === 'main');
+    if (hit) { item.slotIndex = hit.index; item.slotTotal = hit.total; }
   }
   // 묶음 5 (하위 날짜): a subtask with its own date and time is a block on that day, titled '위 › 하위', in its root's folder.
   for (const s of ownDatedTimedOn(input.tasks, day)) {
     const startMin = parseTimeMinutes(s.task.do_time);
     if (startMin === null) continue;
     timed.push({ kind: 'task', key: s.task.id, task: s.task, title: s.title, folderId: s.folderId, startMin,
-      durationInfo: readTaskDuration(s.task.own_values), done: s.task.status === 'done' });
+      durationInfo: readTaskDuration(s.task.own_values), done: s.task.status === 'done', slotKind: 'main', progressLabel: progressOf(s.task) });
   }
   for (const occ of projectRepeats(input.repeats, input.occurrences, day, day, today)) {
     if (occ.unit !== 'day' || occ.day !== day || occ.status === 'skipped') continue;
@@ -80,7 +134,8 @@ export function timetableDay(input: {
       durationInfo: readRepeatDuration(occ.repeat.goal, occ.repeat.memo, occ.repeat, occ.occurrence) });
   }
   const unplaced: TtUnplaced[] = [...unplacedTasks.sort(compareOrder).map(task => ({
-    kind: 'task' as const, key: task.id, task, title: titleOf(task.title), folderId: task.folder_id })), ...unplacedRepeats];
+    kind: 'task' as const, key: task.id, task, title: titleOf(task.title), folderId: task.folder_id, progressLabel: progressOf(task),
+  })), ...unplacedRepeats];
   return { timed, unplaced };
 }
 
@@ -138,7 +193,13 @@ export function shiftedStart(startMin: number, delta: number, info: DurationInfo
   const next = clampStart(startMin + delta, info, startHour);
   return next === startMin ? null : next;
 }
-/** 길이 ±30분: the new length in minutes, or null (a time goal, the 30분–4시간 bounds, or past 24:00). */
+/** 길이 ±delta (5-minute fine tune or ±30분 on a block): stays in [minLen, maxLen] and inside 24:00. */
+export function nextBlockLength(currentMinutes: number, delta: number, startMin: number, isGoal = false): number | null {
+  if (isGoal) return null;
+  const next = Math.max(TIME_BLOCK_LIMITS.minMinutes, Math.min(TIME_BLOCK_LIMITS.maxMinutes, Math.round(currentMinutes + delta)));
+  if (next === currentMinutes || startMin + next > DAY_MINUTES) return null;
+  return next;
+}
 export function nextLength(info: DurationInfo, delta: number, startMin: number): number | null {
   if (info.kind === 'goal') return null;
   const cur = blockDurationMinutes(info);

@@ -656,7 +656,7 @@ const FOLDERS = [
   { id: 'f-gone', title: '지운 폴더', deleted_at: '2026-11-20T00:00:00Z' },
 ];
 
-test('v5 r2 blocks: folder bar (no folder name) · title · time — one line on a short block, two on a tall one; done = ✓ and struck', () => {
+test('v5 r2 + T3 blocks: folder bar · title · folder (>=45m) · time · hover title; done = ✓ and struck', () => {
   const tasks = [
     mkTask('t-short', '추가 작업 확인하기', { do_time: '09:00', folder_id: 'f-work', own_values: { duration: '30분' } }),
     mkTask('t-tall', '투자 메모 정리', { do_time: '13:00', folder_id: 'f-work', own_values: { duration: '1시간' } }),
@@ -673,20 +673,26 @@ test('v5 r2 blocks: folder bar (no folder name) · title · time — one line on
     const at = html.indexOf('data-v4-time-block="' + id + '"');
     return html.slice(at, html.indexOf('</button>', at));
   };
-  assert.ok(!day.includes('data-v4-block-folder') && !day.includes('벤처 투자') && !day.includes('폴더 없음'), 'the bar carries the folder');
-  // (CSS classes are stubbed empty here: the row is title · time in one span, the tall block a title then a sub line.)
+  // r2: >=60m block shows folder + time; <45m block shows folder bar only; PC uses custom tooltip instead of native title.
+  assert.ok(!blockOf(day, 't-short').includes('data-v4-block-folder'), '<45m block has no folder name line');
+  assert.ok(blockOf(day, 't-tall').includes('<span data-v4-block-folder="">벤처 투자</span>'), '>=60m block shows small folder name below title');
+  assert.ok(!day.includes('폴더 없음'), '폴더 없음 is never written on blocks');
+  assert.ok(!blockOf(day, 't-short').includes('title='), 'PC block does not use native browser title');
+  const tipHtml = renderToStaticMarkup(React.createElement(PcTimePanel, { ...props, initialPref: { view: 'day', folded: false }, initialHoverTipKey: 't-short' }));
+  assert.ok(tipHtml.includes('role="tooltip"') && tipHtml.includes('data-v4-block-tooltip="t-short"') && tipHtml.includes('벤처 투자'), 'PC custom tooltip shows full folder info');
+  // (CSS classes are stubbed empty here: the row is title · time in one span, the tall block a title then a sub row with folder + time.)
   assert.match(blockOf(day, 't-short'), /><span><span><span>추가 작업 확인하기<\/span><\/span><span>09:00–09:30<\/span><\/span>/);
-  assert.match(blockOf(day, 't-tall'), /<span[^>]*><span>투자 메모 정리<\/span><\/span><span>13:00–14:00<\/span>/);
+  assert.match(blockOf(day, 't-tall'), /<span[^>]*><span>투자 메모 정리<\/span><\/span><span><span data-v4-block-folder="">벤처 투자<\/span><span>13:00–14:00<\/span><\/span>/);
   assert.ok(/style="[^"]*--fc:var\(--fc-slate, #5f6470\)"[^>]*data-v4-time-block="t-gone"/.test(day), 'a deleted folder: the grey bar');
   assert.ok(!/style="[^"]*--fc:var\(--fc-slate[^"]*"[^>]*data-v4-time-block="t-short"/.test(day), 'a folder: its colour');
   const done = renderToStaticMarkup(React.createElement(PcTimePanel, { ...props, tasks: [...tasks, mkTask('t-done', '끝낸 회의', { do_time: '16:00', status: 'done', own_values: { duration: '1시간' } })],
     initialPref: { view: 'day', folded: false } }));
-  assert.match(blockOf(done, 't-done'), /data-v4-done-block="true">[^]*<span data-v4-block-done="" aria-hidden="true">✓<\/span>/);
+  assert.match(blockOf(done, 't-done'), /data-v4-done-block="true"[^>]*><span data-v4-block-done="" aria-hidden="true">✓<\/span>/);
   assert.ok(!done.includes('data-v4-block-check="t-done"'), 'a done block has no circle');
   const css = fs.readFileSync(path.join(__dirname, 'PcTimePanel.module.css'), 'utf8');
   assert.ok(css.includes('padding: 2px 6px 2px 7px;'), '3px bar + 7px: the title 10px in');
   assert.ok(css.includes('.blockDone .blockTitleText {\n  text-decoration: line-through;') || css.includes('.blockDone .blockTitleText {\r\n  text-decoration: line-through;'));
-  assert.ok(/\.nowl \{[^}]*z-index: 0;/.test(css), 'the now line is behind the blocks');
+  assert.ok(/\.nowl \{[^}]*height:\s*1\.5px;[^}]*box-shadow:\s*0 0 0 1px var\(--v4-bg, #fff\);[^}]*pointer-events:\s*none;[^}]*z-index:\s*3;/.test(css), 'r2: the now line sits above blocks (z-index 3), 1.5px with bg outline');
 });
 
 test('v5 r2: a circle at the block’s right on mouse hover finishes it (일 · 3일), none in 주; block menu has 끝냄 · 시간 해제 · 원래 줄로 가기 and no 지우기', async () => {

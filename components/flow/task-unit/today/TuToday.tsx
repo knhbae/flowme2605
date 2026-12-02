@@ -53,7 +53,7 @@ const FolderHeadMenu = v4Part('FolderHeadMenu'), FolderMoveSheet = v4Part('Folde
 
 // today-v4 (preview accounts only): the day list, 지난 날 보기, 자세히 and ContinuedTrace live in the shared v4-parts chunk.
 const D4Snackbar = v4Part('D4Snackbar'), FinishAskSetting = v4Part('FinishAskSetting');
-const OngoingSection = v4Part('OngoingSection'), OngoingTrace = v4Part('OngoingTrace');
+const OngoingSection = v4Part('OngoingSection'), OngoingTrace = v4Part('OngoingTrace'), PcOngoingSection = v4Part('PcOngoingSection');
 const V4Days = v4Part('V4Days'), PastDays = v4Part('PastDays'), TaskDetail = v4Part('TaskDetail'), RepeatDetail = v4Part('RepeatDetail'), ContinuedTrace = v4Part('ContinuedTrace'), PcTimePanel = v4Part('PcTimePanel'), RepeatDetailHost = v4Part('RepeatDetailHost');
 // 모바일 시간표 (11/30, mockup v8): the phone 오늘 tab's [시간표], in the same lazy chunk.
 const MobileTimetable = v4Part('MobileTimetable');
@@ -669,7 +669,8 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
           <div className={v4.ttSeg} role="group" aria-label="보기">{(['list','grid'] as const).map(key=><button type="button" key={key} data-v4-phone-view={key} aria-pressed={phoneView===key}
             onClick={()=>{setPhoneView(key);writePhoneView(typeof localStorage!=='undefined'?localStorage:undefined,key);}}>{key==='list'?'목록':'시간표'}</button>)}</div></div>}
         {ttOn && <MobileTimetable key={store.owner} store={store} tasks={tasks} repeats={repeats} occurrences={occurrences} paused={paused} today={today} day={ttDay??today}
-          setDay={date=>{setTtDay(date===today?null:date);if(dayScreen)setDayScreen(date>today?date:null);}} head={ttHead} showLine={target=>{setPhoneView('list');go(target);}}/>}
+          setDay={date=>{setTtDay(date===today?null:date);if(dayScreen)setDayScreen(date>today?date:null);}} head={ttHead}
+          showLine={target=>{setPhoneView('list');go(target);}} openFolder={id=>openFolder(id)}/>}
         {preview && !wide && dayScreen && <div className={styles.viewport+' '+v4.dayScreen} data-v4-day-screen={dayScreen} hidden={ttOn}>
           {render(getBlock(projected,'day',dayScreen),{showBlank:true,showGroupMove:true,history:history.get(dayScreen),
             v4:{head:null,hideHead:true,headClass:v4.dh,onHead:()=>{},foldDone:true,foldClass:v4.donef,sectionClass:v4.section}})}</div>}
@@ -682,7 +683,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
             onOpenPast={()=>{setCompact(false);setPast(true);}}
             onJumpToday={()=>{jump(today);if(view.current){markJump(view.current);view.current.scrollTop=0;}}}
             repeats={repeats} occurrences={occurrences} paused={paused} memoDays={memosByDay} remainingToday={remainingToday} pinned={anchor===unpin?undefined:anchor} temp={temp} dropTemp={setUnpin}
-            ongoing={openOngoing.length?{count:openOngoing.length,body:<OngoingSection store={store} tasks={openOngoing} folders={folders} today={today} limit={3}/>}:null}
+            ongoing={openOngoing.length?{count:openOngoing.length,body:<OngoingSection store={store} tasks={openOngoing} folders={folders} today={today} limit={3}/>,pc:<PcOngoingSection store={store} tasks={openOngoing} folders={folders} today={today}/>}:null}
             openDay={date=>{navigate('calendar');setDay(date);}} onDayScreen={wide?undefined:openDayScreen}
             todayAfter={!wide && nextFlows.length>0?<FlowHints rows={nextFlows} go={go}/>:null}
             dayOptions={date=>({history:history.get(date),before:date===today?<>{wide && nextFlows.length>0&&<FlowHints rows={nextFlows} go={go}/>}<ContinuedTrace store={store} entries={history.get(date)} go={jump} today={today}/>{openOngoing.length>0&&<OngoingTrace store={store} tasks={openOngoing} folders={folders} today={today}/>}</>:null})}/>:
@@ -702,7 +703,8 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
         <button type="button" className={v4.sideOdClose} onClick={()=>setPanel(null)}>닫기 ✕</button>
         <OverduePanel store={store} today={today} model={overdue}/></div>:sideNow==='calendar' && tab==='today'?
         <PcTimePanel store={store} tasks={tasks} repeats={repeats} occurrences={occurrences} paused={paused} today={today}
-          hasDetail={!!activeDetail} onOpenDetail={openSideDetail} onOpenTaskDetail={actions.openDetail} onShowDay={date=>{if(date<today)pickDay(date);else showDay(date);}}
+          hasDetail={!!activeDetail} onOpenDetail={openSideDetail} onOpenTaskDetail={actions.openDetail} onOpenFolder={id=>openFolder(id)}
+          onShowDay={date=>{if(date<today)pickDay(date);else showDay(date);}}
           modalOpen={actions.modal || settings || !!sheet || topMenu || !!folderMove}
           monthCalendar={<div className={v4.sidecal}><MonthCalendar day={calDay??viewDay} {...{today,occurrences}} repeats={allRepeats} hiddenFolders={paused}
             tasks={tasks} select={setCalDay} pick={pickDay} write={pickDay} small={!desktop} v4Dots/>

@@ -4,6 +4,7 @@ import type { TuTask, TuUnit, TuWhen } from '../model/types';
 import type { TuOp } from '../model/ops';
 import { newOpId } from '../model/ids';
 import { isOpenOngoing } from '../model/ongoing-read';
+import { blocksLeftByMove, type TuTimeBlock } from '../model/time-blocks';
 
 export const OVERDUE_LIMITS={suggestUndatedAfterDays:7,suggestUndatedAfterMoves:3,foldAfterDays:14} as const;
 export type OverdueItem={id:string;title:string;kind:'task'|'repeat';date:string|null;unit:TuUnit;deadlineLate:boolean;
@@ -32,7 +33,9 @@ export function nextOverdueWhen(item:OverdueItem,today:string):TuWhen {
   const unit=item.unit==='none'?'day':item.unit;
   return {do_unit:unit,do_date:unit==='day'?today:periodStart(unit,today),do_time:null};
 }
-export function overdueMoveOps(row:TuTask,when:TuWhen,today:string):TuOp[] {
+export function overdueMoveOps(row:TuTask,when:TuWhen,today:string,blocks?:readonly TuTimeBlock[]):TuOp[] {
   if(row.do_unit===when.do_unit && row.do_date===when.do_date && row.do_time===when.do_time)return [];
-  return [{id:row.id,at:Date.now(),opId:newOpId(),base:row.seq,kind:'task.move',today,to:when,sort_key:row.sort_key}];
+  const at=Date.now();
+  const dropped=blocks?.length?blocksLeftByMove(row,blocks,when,{now:at}):[];
+  return [{id:row.id,at,opId:newOpId(),base:row.seq,kind:'task.move',today,to:when,sort_key:row.sort_key},...dropped];
 }

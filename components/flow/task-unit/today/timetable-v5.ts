@@ -5,6 +5,7 @@ import { periodEnd } from '../../../../lib/flow/task-unit/compute/dates';
 import { blockDurationMinutes, DAY_MINUTES, type DurationInfo } from '../../../../lib/flow/task-unit/compute/time-grid';
 import { isOpenOngoing, ongoingOf } from '../../../../lib/flow/task-unit/model/ongoing-read';
 import { compareOrder } from '../../../../lib/flow/task-unit/model/sort-key';
+import { taskSlots, type TuTimeBlock } from '../../../../lib/flow/task-unit/model/time-blocks';
 import type { TuTask } from '../../../../lib/flow/task-unit/model/types';
 
 type Timed = { startMin: number; durationInfo: DurationInfo };
@@ -12,28 +13,48 @@ type Timed = { startMin: number; durationInfo: DurationInfo };
 /**
  * The open top-level tasks of the week and of the month the day lies in ('이번 주 안에' · '12월 안에'), in list order. A 하는 중
  * task lives in its own row and is left out; done, skipped and deleted ones too.
+ * When `excludePlacedOnDay` is true (default), tasks that already have a block on `day` are left out of the waiting strip.
  */
-export function periodCandidates(tasks: readonly TuTask[], day: string): { week: TuTask[]; month: TuTask[] } {
+export function periodCandidates(
+  tasks: readonly TuTask[],
+  day: string,
+  timeBlocks: readonly TuTimeBlock[] = [],
+  opts: { includePlaced?: boolean } = {},
+): { week: TuTask[]; month: TuTask[] } {
   const week: TuTask[] = [], month: TuTask[] = [];
   for (const t of tasks) {
     if (t.deleted_at || t.parent_id || t.status !== 'open' || !t.do_date || isOpenOngoing(t)) continue;
     if (t.do_unit !== 'week' && t.do_unit !== 'month') continue;
     const end = periodEnd(t.do_unit, t.do_date);
     if (!end || t.do_date > day || end < day) continue;
+    if (!opts.includePlaced && taskSlots(t, timeBlocks, day).length > 0) continue;
     (t.do_unit === 'week' ? week : month).push(t);
   }
   return { week: week.sort(compareOrder), month: month.sort(compareOrder) };
 }
 
 /**
- * Today's active 하는 중 tasks that have no block today: no date, a week or month, another day, or today without a time (the
- * last one is already among the day's tasks without a time, so it is left out here). 모델 v2 keeps a 하는 중 task's own date
- * and time, so one dated another day with a time is a block on that day only; today it waits here for a time. A paused one
- * (잠시 멈춤) is out of the today screen. Only today has them.
+ * Active 하는 중 tasks available for `day`:
+ * - Intentional design change from pre-T3 ("Only today has them", confirmed in Round 3 review #2):
+ *   active 하는 중 tasks also appear in other days' waiting strips so users can place time blocks on any day (Plan §2).
+ *   (A 하는 중 task with a past `do_date` + `do_time` stays '지난 계획' per ongoing v2 and is not projected as a block on today.)
+ * - When `includePlaced` is false (default, for waiting strip / all-day), tasks that already have a slot (main do_time or
+ *   time block) on `day` or are already listed in `day`'s untimed tasks (`do_unit === 'day' && do_date === day`) are excluded.
+ * - When `includePlaced` is true (for empty-slot picker), returns every active 하는 중 task so a 2nd block can be placed too.
  */
-export function ongoingCandidates(tasks: readonly TuTask[], day: string, today: string): TuTask[] {
-  if (day !== today) return [];
-  return tasks.filter(t => isOpenOngoing(t) && ongoingOf(t)?.mode === 'active' && !(t.do_unit === 'day' && t.do_date === day)).sort(compareOrder);
+export function ongoingCandidates(
+  tasks: readonly TuTask[],
+  day: string,
+  _today: string,
+  timeBlocks: readonly TuTimeBlock[] = [],
+  opts: { includePlaced?: boolean } = {},
+): TuTask[] {
+  return tasks.filter(t => {
+    if (!isOpenOngoing(t) || ongoingOf(t)?.mode !== 'active') return false;
+    if (opts.includePlaced) return true;
+    if (t.do_unit === 'day' && t.do_date === day) return false;
+    return taskSlots(t, timeBlocks, day).length === 0;
+  }).sort(compareOrder);
 }
 
 /** The row's words: '시간 없음 1 · 이번 주 안에 2' (· '12월 안에 N' · '하는 중 N' when there are some) and the first titles in grey. */

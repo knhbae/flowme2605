@@ -63,13 +63,13 @@ const PAUSED = { mode: 'paused', started_on: '2026-11-30', active_since: '2026-1
 const results = (reply: unknown) => (reply as { ok: boolean; value: { results: { result: string; reason?: string }[] } }).value.results;
 
 test('시간 조각 switch off (T1 read step): builders give no ops and the store refuses a block command — zero writes', async () => {
-  assert.equal(TIME_BLOCKS_WRITE, false);
+  assert.equal(TIME_BLOCKS_WRITE, true, 'T3 UI enables time-block writes by default');
   const t = task();
-  assert.deepEqual(placeBlockOps(t, newTimeBlockId(), TODAY, 900, 60), []);
-  assert.deepEqual(changeBlockOps(block(), { start: 660 }), []);
-  assert.deepEqual(removeBlockOps(block()), []);
-  assert.deepEqual(promoteBlockOps(t, [block({ target_id: t.id })], TODAY), []);
-  assert.deepEqual(blocksLeftByMove(t, [block({ target_id: t.id })], { do_unit: 'day', do_date: '2026-12-03', do_time: null }), []);
+  assert.deepEqual(placeBlockOps(t, newTimeBlockId(), TODAY, 900, 60, { writeBlocks: false }), []);
+  assert.deepEqual(changeBlockOps(block(), { start: 660 }, { writeBlocks: false }), []);
+  assert.deepEqual(removeBlockOps(block(), { writeBlocks: false }), []);
+  assert.deepEqual(promoteBlockOps(t, [block({ target_id: t.id })], TODAY, { writeBlocks: false }), []);
+  assert.deepEqual(blocksLeftByMove(t, [block({ target_id: t.id })], { do_unit: 'day', do_date: '2026-12-03', do_time: null }, { writeBlocks: false }), []);
   await withStore(async ({ store, requests }) => {
     const id = newTaskId();
     await putTask(store, id);
@@ -78,7 +78,7 @@ test('시간 조각 switch off (T1 read step): builders give no ops and the stor
     await store.flush();
     assert.doesNotMatch(JSON.stringify(requests), /block\./, 'nothing about blocks left the device');
     assert.deepEqual(store.getTimeBlocks?.(), []);
-  });
+  }, { timeBlocksWrite: false });
 });
 
 test('시간 조각 read step: blocks another device wrote arrive with a pull and are read; unknown row families stay ignored', async () => {
@@ -206,22 +206,24 @@ test('시간 조각 × 하는 중 v2: a dated 하는 중 takes blocks on any day
     const live = () => liveTimeBlocks(store.getTimeBlocks!(), x => store.getTask(x)).map(b => b.id).sort();
     assert.deepEqual(live(), [morning, friday].sort());
 
-    // 시간 해제 on the representative time: the earliest block becomes it, the marker stays, one undo brings both back.
+    // 시간 해제 on the representative time: the earliest block becomes it (with its duration carried over), the marker stays, one undo brings all back.
     t = store.getTask(id)!;
     const promote = promoteBlockOps(t, store.getTimeBlocks!(), TODAY, { writeBlocks: true, now: CLOCK });
-    assert.deepEqual(promote.map(o => o.kind), ['task.move', 'block.delete']);
+    assert.deepEqual(promote.map(o => o.kind), ['task.move', 'task.set', 'block.delete']);
     await store.commitOps(promote);
     await store.flush();
     t = store.getTask(id)!;
     assert.equal(t.do_time?.slice(0, 5), '09:00');
+    assert.deepEqual(t.own_values, { duration: '1시간' }, 'promoted block length carries over to 걸리는 시간');
     assert.equal(readOngoing(t.ext)?.mode, 'active', 'a v2 move keeps 하는 중');
     assert.deepEqual(live(), [friday]);
     await store.undo();
     await store.flush();
     t = store.getTask(id)!;
     assert.equal(t.do_time?.slice(0, 5), '20:00');
+    assert.equal(t.own_values, null, 'undo restores previous own_values');
     assert.equal(readOngoing(t.ext)?.mode, 'active');
-    assert.deepEqual(live(), [morning, friday].sort(), 'undo brings the time and the block back');
+    assert.deepEqual(live(), [morning, friday].sort(), 'undo brings the time, duration and block back');
 
     // Moving the date: no block is dropped and the marker stays.
     const move = { do_unit: 'day' as const, do_date: '2026-12-03', do_time: '20:00' };
@@ -306,10 +308,48 @@ test('시간 조각 helpers: days a block may use, representative time promotion
   const t = task();
   const later = block({ target_id: t.id, start_min: 900 }), earlier = block({ target_id: t.id, start_min: 780 });
   const ops = promoteBlockOps(t, [later, earlier], TODAY, { writeBlocks: true, now: CLOCK });
-  assert.deepEqual(ops.map(o => o.kind), ['task.move', 'block.delete']);
+  assert.deepEqual(ops.map(o => o.kind), ['task.move', 'task.set', 'block.delete']);
   assert.equal(ops[0].kind === 'task.move' && ops[0].to.do_time, '13:00');
-  assert.equal(ops[1].id, earlier.id);
+  assert.deepEqual(ops[1].kind === 'task.set' && ops[1].group === 'extra' ? ops[1].value.own_values : null, { duration: '1시간' });
+  assert.equal(ops[2].id, earlier.id);
   assert.deepEqual(promoteBlockOps({ ...t, do_time: null }, [later], TODAY, { writeBlocks: true }), []);
+
+  // Round 4 FIX 1: promoteBlockOps preserves unparseable free-text duration, updates parseable duration, and fills empty duration
+  const b35 = block({ target_id: t.id, start_min: 840, minutes: 35 });
+  const freeTextOps = promoteBlockOps(
+    { ...t, own_values: { place: '도서관', duration: '1~2시간 정도' } },
+    [b35],
+    TODAY,
+    { writeBlocks: true, now: CLOCK },
+  );
+  assert.deepEqual(freeTextOps.map(o => o.kind), ['task.move', 'block.delete'], 'unparseable free-text duration ("1~2시간 정도") is not overwritten');
+
+  const numericOps = promoteBlockOps(
+    { ...t, own_values: { place: '도서관', duration: '30분' } },
+    [b35],
+    TODAY,
+    { writeBlocks: true, now: CLOCK },
+  );
+  assert.deepEqual(numericOps.map(o => o.kind), ['task.move', 'task.set', 'block.delete'], 'parseable duration ("30분") updates to promoted block length');
+  assert.deepEqual(numericOps[1].kind === 'task.set' && numericOps[1].group === 'extra' ? numericOps[1].value.own_values : null, { place: '도서관', duration: '35분' });
+
+  const emptyOps = promoteBlockOps(
+    { ...t, own_values: null },
+    [b35],
+    TODAY,
+    { writeBlocks: true, now: CLOCK },
+  );
+  assert.deepEqual(emptyOps.map(o => o.kind), ['task.move', 'task.set', 'block.delete'], 'empty duration is filled with promoted block length');
+  assert.deepEqual(emptyOps[1].kind === 'task.set' && emptyOps[1].group === 'extra' ? emptyOps[1].value.own_values : null, { duration: '35분' });
+
+  const sameOps = promoteBlockOps(
+    { ...t, own_values: { duration: '35분' } },
+    [b35],
+    TODAY,
+    { writeBlocks: true, now: CLOCK },
+  );
+  assert.deepEqual(sameOps.map(o => o.kind), ['task.move', 'block.delete'], 'matching duration emits no redundant task.set');
+
   const made = timeBlockInverse({ kind: 'block.put', id: later.id, opId: 'op', at: CLOCK, target: 'task', targetId: t.id, day: TODAY, start: 1, minutes: 5 }, undefined, CLOCK);
   assert.equal(made?.kind, 'block.delete');
   const moved = timeBlockInverse({ kind: 'block.put', id: later.id, opId: 'op', at: CLOCK, target: 'task', targetId: t.id, day: TODAY, start: 1, minutes: 5 }, later, CLOCK);

@@ -6,12 +6,13 @@ import { TU_MEMO_LIMIT, clipTuText } from '../model/limits';
 import type { TuOp } from '../model/ops';
 import { compareOrder, keyBetween } from '../model/sort-key';
 import type { TuPlace, TuStore } from '../model/store-port';
+import { blocksLeftByMove } from '../model/time-blocks';
 import type { TuTask, TuWhen } from '../model/types';
 import { between, checkCommand, children, effective } from './commands';
 import { insertionKeys } from './insertion';
 import { newTaskPlace } from './placement';
 
-type Data = Pick<TuStore, 'getTask' | 'getTasks' | 'getFolders' | 'deviceId'>;
+type Data = Pick<TuStore, 'getTask' | 'getTasks' | 'getFolders' | 'deviceId'> & Partial<Pick<TuStore, 'getTimeBlocks'>>;
 const head = (id: string) => ({ id, opId: newOpId(), at: Date.now() });
 const live = (row: TuTask) => !row.deleted_at;
 const sameWhen = (a: TuWhen, b: TuWhen) => a.do_unit === b.do_unit && a.do_date === b.do_date && a.do_time === b.do_time;
@@ -42,8 +43,11 @@ export function nestTask(data: Data, row: TuTask, parentId: string, today = loca
   if (!place) throw new RangeError('위 할 일을 찾을 수 없습니다.');
   const ops: TuOp[] = [{ ...head(row.id), kind: 'task.set', base: row.seq, group: 'parent', value: { parent_id: parentId, sort_key: place.sort_key } }];
   if (row.folder_id !== null) ops.push({ ...head(row.id), kind: 'task.set', base: row.seq, group: 'folder', value: { folder_id: null } });
+  const to: TuWhen = { do_unit: 'none', do_date: null, do_time: null };
   if (row.do_unit !== 'none' || row.do_date !== null || row.do_time !== null)
-    ops.push({ ...head(row.id), kind: 'task.move', base: row.seq, today, to: { do_unit: 'none', do_date: null, do_time: null }, sort_key: place.sort_key });
+    ops.push({ ...head(row.id), kind: 'task.move', base: row.seq, today, to, sort_key: place.sort_key });
+  const blocks = data.getTimeBlocks?.();
+  if (blocks?.length) ops.push(...blocksLeftByMove({ ...row, parent_id: parentId }, blocks, to));
   return checkCommand(ops);
 }
 /**
@@ -113,6 +117,10 @@ export function detachTo(data: Data, row: TuTask, when: TuWhen, today = localTod
   const ops: TuOp[] = [...reorder];
   if (row.parent_id) ops.push({ ...head(row.id), kind: 'task.set', base: row.seq, group: 'parent', value: { parent_id: null, sort_key } });
   if (row.folder_id !== root.folder_id) ops.push({ ...head(row.id), kind: 'task.set', base: row.seq, group: 'folder', value: { folder_id: root.folder_id } });
-  if (!sameWhen(when, row)) ops.push({ ...head(row.id), kind: 'task.move', base: row.seq, today, to: when, sort_key });
+  if (!sameWhen(when, row)) {
+    ops.push({ ...head(row.id), kind: 'task.move', base: row.seq, today, to: when, sort_key });
+    const blocks = data.getTimeBlocks?.();
+    if (blocks?.length) ops.push(...blocksLeftByMove({ ...row, parent_id: null }, blocks, when));
+  }
   return ops.length ? checkCommand(ops) : [];
 }

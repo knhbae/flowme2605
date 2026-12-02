@@ -5,7 +5,11 @@
   --tg-blkb: var(--fc-slate, #5f6470);
   --tg-rep: var(--v4-field, #f3f3f5);
   --tg-repb: var(--fc-slate, #5f6470);
-  --tg-now: #c0261a;
+  --tg-now: var(--v4-now, #c0261a);
+  --tg-fld-ink: var(--v4-ink2, #5b5c66);
+  --tg-tip-bg: #18181d;
+  --tg-tip-fg: #ffffff;
+  --tg-tip-sub: #d2d2dc;
   position: relative;
   display: flex;
   flex-direction: column;
@@ -23,7 +27,12 @@
     --tg-blkb: var(--fc-slate, #a3a7b2);
     --tg-rep: var(--v4-field, #1b1b21);
     --tg-repb: var(--fc-slate, #a3a7b2);
-    --tg-now: #ff8a7a;
+    /* r2: desaturated red token for now line; folder text keeps >= 4.5:1 contrast on dark #1b1b21 blocks. */
+    --tg-now: var(--v4-now, #e06c65);
+    --tg-fld-ink: #b4b4be;
+    --tg-tip-bg: #25252e;
+    --tg-tip-fg: #f2f2f5;
+    --tg-tip-sub: #c6c6d0;
   }
 }
 
@@ -385,6 +394,18 @@
     display: none;
   }
 }
+/* r2: narrow blocks hide time first (<160px), then folder name (<110px) to protect the title. */
+@container (max-width: 159px) {
+  .blockSub,
+  .blockMeta {
+    display: none;
+  }
+}
+@container (max-width: 109px) {
+  .blockFolderLine {
+    display: none;
+  }
+}
 .blockSub {
   display: block;
   font-size: 12px;
@@ -503,14 +524,11 @@
 .blockSelected {
   outline: 2px solid var(--v4-acc, #17171c);
   outline-offset: -1px;
-  z-index: 3;
+  z-index: 2;
 }
 /* 시간표 블록 정리 (11/30): folder name (muted) and the check circle at the block's right end (mobile v5/v8 look). */
 .blockFolder {
   font-weight: 600;
-  color: var(--v4-ink3, #6b7671);
-}
-.blockFolderLine {
   color: var(--v4-ink3, #6b7671);
 }
 /* v5 r2: the finishing circle shows only while the mouse is on the block (or the circle has keyboard focus); one click = 끝냄. */
@@ -667,14 +685,17 @@
   font-weight: 600;
 }
 
-/* v5: the now line sits behind the blocks (z-index 1). */
+/* r2: continuous 1.5px now line above blocks (z-index 3, below resizing/ghost 4 & popovers 6), bg 1px outline, dot centered on grid vertical line. */
 .nowl {
   position: absolute;
   left: 0;
   right: 0;
-  border-top: 2px solid var(--tg-now);
+  height: 1.5px;
+  background: var(--tg-now);
+  box-shadow: 0 0 0 1px var(--v4-bg, #fff);
+  transform: translateY(-0.75px);
   pointer-events: none;
-  z-index: 0;
+  z-index: 3;
 }
 /* v5: the empty slot's one-line write (mockup .inl). */
 .inl {
@@ -714,12 +735,14 @@
 .nowl::before {
   content: "";
   position: absolute;
-  left: -5px;
-  top: -6px;
-  width: 10px;
-  height: 10px;
+  left: -3.5px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 7px;
+  height: 7px;
   border-radius: 50%;
   background: var(--tg-now);
+  box-shadow: 0 0 0 1px var(--v4-bg, #fff);
 }
 
 .pop {
@@ -906,4 +929,167 @@
 .adSub {
   color: var(--v4-flow-ink, #2146c2);
   font-weight: 600;
+}
+/* T3 + r2: 2-line folder/time row, >=4.5:1 dark folder text, faint orphan block, popover folder navigation & custom tooltip. */
+.blockSubRow {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+}
+.blockFolderLine {
+  flex: 0 1 auto;
+  min-width: 0;
+  font-size: 11px;
+  line-height: 1.25;
+  font-weight: 600;
+  color: var(--tg-fld-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.blockSubRow .blockSub {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+.blockFolderLine + .blockSub::before {
+  content: "·";
+  margin-inline-end: 4px;
+  color: var(--v4-ink3, #6b7671);
+}
+.blockFaint {
+  opacity: .55;
+  border-style: dashed;
+  border-inline-start-style: solid;
+}
+.popFolder {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  min-height: 30px;
+  margin: -2px 0 8px;
+  padding: 2px 6px 6px 2px;
+  border: 0;
+  border-bottom: 1px solid var(--v4-line, #eceeed);
+  border-radius: 6px 6px 0 0;
+  background: none;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--tg-fld-ink);
+  text-align: start;
+  cursor: pointer;
+}
+.popFolder:hover {
+  background: var(--v4-field, #f1f4f3);
+  color: var(--v4-ink, #131716);
+}
+.popFolder > i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--fc, #5f6470);
+  flex: none;
+}
+.popFolder > span:first-of-type {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.popFolder > span:last-of-type {
+  flex: none;
+  color: var(--v4-ink3, #6b7671);
+}
+.blockTip {
+  position: absolute;
+  z-index: 8;
+  pointer-events: none;
+  max-width: min(260px, calc(100% - 56px));
+  padding: 6px 10px;
+  border-radius: 8px;
+  background: var(--tg-tip-bg);
+  color: var(--tg-tip-fg);
+  border: 1px solid rgb(255 255 255 / 10%);
+  box-shadow: 0 6px 18px rgb(0 0 0 / 26%);
+  font-size: 12px;
+  line-height: 1.35;
+}
+.blockTipAbove {
+  transform: translateY(-100%);
+}
+.blockTipTitle {
+  display: block;
+  font-weight: 700;
+  overflow-wrap: anywhere;
+}
+.blockTipFolder {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  margin-top: 2px;
+  color: var(--tg-tip-sub);
+  font-weight: 600;
+}
+.blockTipFolder > i {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--fc, #a3a7b2);
+  flex: none;
+}
+.blockTipMeta {
+  display: block;
+  margin-top: 2px;
+  color: var(--tg-tip-sub);
+  font-variant-numeric: tabular-nums;
+}
+.extraBtn {
+  width: 100%;
+  min-height: 34px;
+  margin-bottom: 8px;
+  padding: 0 10px;
+  border: 1px dashed var(--v4-line, #eceeed);
+  border-radius: 8px;
+  background: var(--v4-bg, #fff);
+  color: var(--v4-accd, #24242c);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  text-align: center;
+  cursor: pointer;
+}
+.extraBtn:hover:not(:disabled) {
+  background: var(--v4-accbg, #efeff2);
+}
+.extraBtn:disabled {
+  opacity: .45;
+  cursor: default;
+}
+.pickbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  background: var(--v4-accbg, #efeff2);
+  color: var(--v4-accd, #24242c);
+  font-size: 12px;
+  font-weight: 600;
+  border-bottom: 1px solid var(--v4-line, #eceeed);
+}
+.pickbar > button {
+  flex: none;
+  min-height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 6px;
+  background: var(--v4-bg, #fff);
+  color: var(--v4-ink, #131716);
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
 }

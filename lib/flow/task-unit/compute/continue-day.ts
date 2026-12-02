@@ -3,9 +3,10 @@ import { addDays, startOfWeek, weekday } from './dates';
 import { newOpId } from '../model/ids';
 import type { TuOp } from '../model/ops';
 import { readGoal } from '../model/task-extra';
+import { blocksLeftByMove, type TuTimeBlock } from '../model/time-blocks';
 import type { TuDayRecord, TuTask, TuWhen } from '../model/types';
 
-export type ContinueRow = Pick<TuTask, 'id' | 'seq' | 'status' | 'percent' | 'parent_id' | 'do_unit' | 'do_date' | 'sort_key'> & Partial<Pick<TuTask, 'own_values'>>;
+export type ContinueRow = Pick<TuTask, 'id' | 'seq' | 'status' | 'percent' | 'parent_id' | 'do_unit' | 'do_date' | 'sort_key'> & Partial<Pick<TuTask, 'own_values' | 'deleted_at' | 'ext'>>;
 export type DayAmount = Pick<TuDayRecord, 'day' | 'deleted_at'> & { amount?: number | null };
 
 /** 기록 종류 v3: a goal task's number as of a day (each day's record holds the number as of that day; 개발-A 426be1fa). */
@@ -44,11 +45,21 @@ export function traceNote(record: Pick<TuDayRecord, 'day' | 'percent'>, records:
  * already in its day records (as of each day), so only the move goes: the earlier days keep their numbers as they are and
  * the new day carries on from the latest one (기록 종류 v3, 426be1fa).
  */
-export function continueOps(row: ContinueRow, to: TuWhen, today: string, recordedOnDay: number | null, at = Date.now()): TuOp[] {
+export function continueOps(
+  row: ContinueRow,
+  to: TuWhen,
+  today: string,
+  recordedOnDay: number | null,
+  at = Date.now(),
+  blocks?: readonly TuTimeBlock[],
+): TuOp[] {
   const ops: TuOp[] = [];
   const day = row.do_date ?? today;
   if (!numberGoal(row) && recordedOnDay !== row.percent) ops.push({ kind: 'record.put', id: row.id, base: row.seq, opId: newOpId(), at, day, percent: row.percent });
   ops.push({ kind: 'task.move', id: row.id, base: row.seq, opId: newOpId(), at, today, to, sort_key: row.sort_key });
+  if (blocks?.length) {
+    ops.push(...blocksLeftByMove({ id: row.id, status: row.status, deleted_at: row.deleted_at ?? null, ext: row.ext }, blocks, to, { now: at }));
+  }
   return ops;
 }
 /** The continue commands of this session, by task, so the trace can offer 되돌리기 while the store can still undo it. */

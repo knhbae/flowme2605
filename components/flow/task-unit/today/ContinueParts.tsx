@@ -33,7 +33,7 @@ export function ContinueSheet({ store, id, note, close, run }: {
     close();
     if (!current || !note) return;
     const recorded = store.getDayRecords(id).find(r => !r.deleted_at && r.day === current.do_date)?.percent ?? null;
-    const ops = continueOps(current, when, localToday(), recorded);
+    const ops = continueOps(current, when, localToday(), recorded, Date.now(), store.getTimeBlocks?.());
     continuedCommand.set(current.id, ops[0].opId);
     run(() => ops, note + ' 했어요. ' + (when.do_unit === 'day' && when.do_date ? continueDay(when.do_date) : whenLabel(when)) + '에 이어 해요.');
   }

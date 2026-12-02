@@ -56,7 +56,7 @@ export function isFuzzedTextareaHit(field: HTMLTextAreaElement, clientY: number)
   return clientY < box.top || clientY > box.bottom;
 }
 
-const WA_SKIP_SELECTOR = 'button:not([data-v4-repeat-band]), a, input, select, textarea, label, [role="switch"], [data-tu-line-board], [data-wa-pop], [data-wa-guide], [data-v4-detail-page]';
+const WA_SKIP_SELECTOR = 'button:not([data-v4-repeat-band]), a, input, select, textarea, label, [role="switch"], [data-tu-line-board], [data-wa-pop], [data-wa-guide], [data-v4-detail-page], [data-v4-ongoing-group]';
 
 function isEditableNode(node: unknown): boolean {
   if (!node || typeof node !== 'object') return false;
@@ -149,7 +149,7 @@ type Row = { inkTop: number; inkBottom: number; boxTop: number; boxBottom: numbe
 function rowsOf(day: Element): Row[] {
   const rows: Row[] = [];
   const box = (el: Element) => { const r = el.getBoundingClientRect(); return { inkTop: r.top, inkBottom: r.bottom, boxTop: r.top, boxBottom: r.bottom }; };
-  for (const el of day.querySelectorAll(':scope > h2, [data-wa-guide], section[data-tu-folder] [data-tu-folder-target], [data-v4-unfiled-head]')) {
+  for (const el of day.querySelectorAll(':scope > h2, [data-wa-guide], [data-v4-ongoing-group], section[data-tu-folder] [data-tu-folder-target], [data-v4-unfiled-head]')) {
     if (el.getClientRects().length) rows.push(box(el));
   }
   for (const el of day.querySelectorAll<HTMLElement>('[data-tu-line], [data-v4-repeat-row]')) {

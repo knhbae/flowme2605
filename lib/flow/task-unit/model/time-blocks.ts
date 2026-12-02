@@ -4,19 +4,21 @@
 // flowme_private.tu_time_block_op_v1 in supabase/migrations/20261202110000_flowme_tu_time_blocks_v1.sql.
 // Data layer only: no screen places blocks yet (UI after the user sees the mockup).
 import { isTuDate, periodEnd } from '../compute/dates';
+import { readTaskDuration } from '../compute/line-time';
 import type { TuDecision, TuDecisionContext } from './conflict';
+import { goalKind } from './goal';
 import { newOpId } from './ids';
 import { readOngoing } from './ongoing-read';
+import { nextExtra, readExtra, readGoal } from './task-extra';
 import type { TuJsonObject, TuMark, TuTask, TuWhen } from './types';
 
 /**
- * Deploy gate (T0 DB → T1 read → T2 write):
- * - false (now): the app reads timeBlocks rows from a pull and shows nothing new; createTuStore refuses any block command
- *   (`commitOps` throws), and every builder below returns no ops. Writes: zero.
- * - true (T2, after 20261202110000 is applied and the mockup is approved): blocks are placed, moved, resized and removed.
+ * Deploy gate (T0 DB → T1 read → T2/T3 write):
+ * - false: read-only mode (createTuStore refuses block commands and builders return []).
+ * - true (T3, 2026-12-02): blocks are placed, moved, resized and removed on phone & PC timetables.
  * Turning it back off stops new blocks; existing rows stay readable. The table is never dropped.
  */
-export const TIME_BLOCKS_WRITE: boolean = false;
+export const TIME_BLOCKS_WRITE: boolean = true;
 
 export const TIME_BLOCK_LIMITS = { perDay: 4, minMinutes: 5, maxMinutes: 1440, defaultMinutes: 30, dayMinutes: 1440 } as const;
 
@@ -122,15 +124,15 @@ export function taskSlots(task: Pick<TuTask, 'id' | 'do_unit' | 'do_date' | 'do_
   return out.map((s, i) => ({ ...s, index: i + 1, total: out.length }));
 }
 
-type BlockTask = Pick<TuTask, 'do_unit' | 'do_date' | 'deleted_at' | 'status'> & { ext?: TuJsonObject | null };
+type BlockTask = Pick<TuTask, 'do_unit' | 'do_date' | 'deleted_at' | 'status'> & { ext?: TuJsonObject | null; parent_id?: string | null };
 /**
  * Whether a block may sit on this day (2절 '놓을 수 있는 날'): a one-day task only on its day; 이번 주·이번 달·올해 안에 only
- * inside that period; an undated task on any day. 하는 중 (ext.ongoing; 모델 v2 안 B, TIME-BLOCKS-PLAN 2절): any day whatever
- * its date says (a day, a time, a week, a past 지난 계획): its first slot is that date and time, other days are blocks. A
- * paused 하는 중 takes no new block (다시 시작부터); the blocks it already has stay.
+ * inside that period; an undated task on any day. Subtasks (parent_id) take no blocks. 하는 중 (ext.ongoing; 모델 v2 안 B,
+ * TIME-BLOCKS-PLAN 2절): any day whatever its date says (a day, a time, a week, a past 지난 계획): its first slot is that
+ * date and time, other days are blocks. A paused 하는 중 takes no new block (다시 시작부터); the blocks it already has stay.
  */
 export function blockDayAllowed(task: BlockTask, day: string): boolean {
-  if (!isTuDate(day) || task.deleted_at || task.status !== 'open') return false;
+  if (!isTuDate(day) || task.deleted_at || task.status !== 'open' || task.parent_id) return false;
   const ongoing = readOngoing(task.ext);
   if (ongoing) return ongoing.mode === 'active';
   if (task.do_unit === 'none' || !task.do_date) return true;
@@ -162,22 +164,58 @@ export function removeBlockOps(block: TuTimeBlock, o: Builder = {}): TuTimeBlock
   return [{ kind: 'block.delete', id: block.id, opId: newOpId(), at: o.now ?? Date.now() }];
 }
 
+function durationLabel(minutes: number): string {
+  const total = Math.max(1, Math.round(minutes));
+  const h = Math.floor(total / 60);
+  const m = total % 60;
+  if (h > 0 && m > 0) return `${h}시간 ${m}분`;
+  if (h > 0) return `${h}시간`;
+  return `${m}분`;
+}
+
 /**
  * 시간 해제 on the representative time while blocks remain that day: the earliest block becomes the representative time,
- * in one command (task.move keeping the day, with the new do_time, then that block's delete). With no block that day the
- * caller clears do_time as it does today; this returns [].
+ * carrying over its duration to the task's `own_values.duration` (unless the task has a time goal, holds unparseable
+ * free-text duration like "1~2시간 정도", or already matches), in one undoable command (`task.move` keeping the day +
+ * optional `task.set(extra)` + `block.delete`). With no block that day the caller clears `do_time` as it does today;
+ * this returns [].
  */
-export function promoteBlockOps(task: Pick<TuTask, 'id' | 'seq' | 'sort_key' | 'do_unit' | 'do_date' | 'do_time'>, blocks: readonly TuTimeBlock[],
-  today: string, o: Builder = {}): import('./ops').TuOp[] {
+export function promoteBlockOps(
+  task: Pick<TuTask, 'id' | 'seq' | 'sort_key' | 'do_unit' | 'do_date' | 'do_time'> & Partial<Pick<TuTask, 'own_values'>>,
+  blocks: readonly TuTimeBlock[],
+  today: string,
+  o: Builder = {},
+): import('./ops').TuOp[] {
   if (!allowed(o) || task.do_unit !== 'day' || !task.do_date || clockMinutes(task.do_time) === null) return [];
   const next = taskSlots(task, blocks, task.do_date).find(s => s.kind === 'block');
   if (!next?.blockId) return [];
   const at = o.now ?? Date.now();
   const to: TuWhen = { do_unit: 'day', do_date: task.do_date, do_time: minutesClock(next.start) };
-  return [
+  const ops: import('./ops').TuOp[] = [
     { kind: 'task.move', id: task.id, opId: newOpId(), at, base: task.seq, today, to, sort_key: task.sort_key },
-    { kind: 'block.delete', id: next.blockId, opId: newOpId(), at },
   ];
+  const goal = readGoal(task.own_values);
+  const isTimeGoal = !!goal && goalKind(goal) === 'time';
+  if (!isTimeGoal && next.minutes != null && next.minutes > 0) {
+    const dur = readTaskDuration(task.own_values);
+    if (!(dur.kind === 'unknown' && dur.raw?.trim())) {
+      const label = durationLabel(next.minutes);
+      const curDuration = readExtra(task.own_values).duration ?? null;
+      if (curDuration !== label) {
+        ops.push({
+          kind: 'task.set',
+          group: 'extra',
+          id: task.id,
+          opId: newOpId(),
+          at,
+          base: task.seq,
+          value: { own_values: nextExtra(task.own_values, 'duration', label) },
+        });
+      }
+    }
+  }
+  ops.push({ kind: 'block.delete', id: next.blockId, opId: newOpId(), at });
+  return ops;
 }
 
 /**
@@ -186,9 +224,13 @@ export function promoteBlockOps(task: Pick<TuTask, 'id' | 'seq' | 'sort_key' | '
  * A 하는 중 (active or paused) keeps every block: its blocks may sit on any day, and a v2 move keeps the marker. 일반 할 일로
  * keeps them too (TIME-BLOCKS-PLAN 4절: left on other days, shown faint, removable from the block sheet).
  */
-export function blocksLeftByMove(task: Pick<TuTask, 'id' | 'deleted_at' | 'status'> & { ext?: TuJsonObject | null }, blocks: readonly TuTimeBlock[],
-  to: TuWhen, o: Builder = {}): TuTimeBlockOp[] {
-  if (!allowed(o) || readOngoing(task.ext)) return [];
+export function blocksLeftByMove(
+  task: Pick<TuTask, 'id' | 'deleted_at' | 'status'> & { ext?: TuJsonObject | null; parent_id?: string | null },
+  blocks: readonly TuTimeBlock[],
+  to: TuWhen,
+  o: Builder = {},
+): TuTimeBlockOp[] {
+  if (!allowed(o) || (!task.parent_id && readOngoing(task.ext))) return [];
   const moved = { ...task, do_unit: to.do_unit, do_date: to.do_date };
   const at = o.now ?? Date.now();
   return blocks.filter(b => !b.deleted_at && b.target_type === 'task' && b.target_id === task.id && !blockDayAllowed(moved, b.day))

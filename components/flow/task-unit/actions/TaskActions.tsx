@@ -128,12 +128,12 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     const observer=new MutationObserver(update);observer.observe(el,{childList:true,subtree:true});return ()=>observer.disconnect();
   },[selecting,selected]);
   function cancel(){setConfirmMove(null);setMenu(null);setTransfer(null);setProgress(null);setRecord(null);setSelecting(false);setSelected(new Set());setLifted(null);setError('');setUnder(null);setFolderPick(null);anchor.current=null;}
-  async function run(make:()=>TuOp[],success:string,d4?:(target:{firstOpId:string})=>Snack){
+  async function run(make:()=>TuOp[],success:string,d4?:(target:{firstOpId:string},ops:readonly TuOp[])=>Snack){
     if(busy.current || store.readOnly)return;
     setError('');busy.current=true;
     try{const ops=checkCommand(make());if(ops.length){const watch=startSendWatch(store,[...new Set(ops.map(op=>op.id))],ops[0].opId);await store.commitOps(ops);
       // today-v4 D: the shared 5 s notice ("11월 30일로 옮겼어요 · 보기", 되돌리기) instead of the toast.
-      if(preview && d4)snack(d4({firstOpId:ops[0].opId}));else setMessage({text:success,watch});}cancel();}
+      if(preview && d4)snack(d4({firstOpId:ops[0].opId},ops));else setMessage({text:success,watch});}cancel();}
     catch(e){setError(e instanceof RangeError?e.message:'저장하지 못했습니다. 다시 시도해 주세요.');}
     finally{busy.current=false;}
   }
@@ -167,7 +167,14 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     const sub=t.ids.length===1?(first?'“'+first+'”':undefined):'“'+first+'” 외 '+(t.ids.length-1)+'건';
     const day=d.when?.do_unit==='day'&&d.when.do_date&&t.mode==='move'?d.when.do_date:null;
     void run(()=>transferTasks(store,t.ids,d,t.mode),prefix+action,
-      target=>day?{text:movedText(day,t.ids.length),pending:movingText(day,t.ids.length),sub,view:day,undo:target}:{text:(prefix+action).replace('옮겼습니다.','옮겼어요').replace('복사했습니다.','복사했어요'),sub,undo:target});
+      (target,ops)=>{
+        const dropped=ops.filter(op=>op.kind==='block.delete').length;
+        const droppedNote=dropped>0?`나눠 둔 시간 ${dropped}개는 뺐어요`:null;
+        const fullSub=[sub,droppedNote].filter(Boolean).join(' · ')||undefined;
+        return day
+          ? {text:movedText(day,t.ids.length),pending:movingText(day,t.ids.length),sub:fullSub,view:day,undo:target}
+          : {text:(prefix+action).replace('옮겼습니다.','옮겼어요').replace('복사했습니다.','복사했어요'),sub:fullSub,undo:target};
+      });
   }
   function start(ids:readonly string[],mode:TransferMode='move',confirm=false){
     if(!ids.length || store.readOnly)return;setMenu(null);setTransfer({ids:[...ids],mode,direct:false,...(confirm?{confirm:true}:{})});dismiss();setError('');

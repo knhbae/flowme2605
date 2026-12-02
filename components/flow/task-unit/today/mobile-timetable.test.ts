@@ -69,22 +69,22 @@ test('grid (v5 r2): day nav, the 시간 없음 row, blocks = folder bar · title
   assert.ok(html.includes('aria-label="이전 날"') && html.includes('11.30 (월)') && html.includes('aria-label="다음 날"'));
   assert.ok(!html.includes('data-v4-tt-strip') && !html.includes('미배치'), 'the old strip is gone');
   assert.ok(html.includes('<b>시간 없음 2 · 이번 주 안에 0</b><span class="adrT">세탁기 돌리기 · 영양제 먹기</span>'));
-  // Blocks: bar colour, title, time range; no circle and no folder name.
-  assert.ok(html.includes('<b class="t">추가 작업 확인하기</b><small class="tm">14:00–14:30</small>'));
-  assert.ok(tag(html, 'data-v4-tt-block="t2"').includes('block short'), 'under an hour: title and time on one line');
+  // Blocks: bar colour, title, folder (>=45m), time range (>=60m or <45m); no circle.
+  assert.ok(html.includes('<b class="t">추가 작업 확인하기</b><small class="tm" data-v4-tt-time="">14:00–14:30</small>'));
+  assert.ok(tag(html, 'data-v4-tt-block="t2"').includes('block short'), 'under 45 min: title and time on one line');
   assert.ok(tag(html, 'data-v4-tt-block="t2"').includes('--fc:#') || tag(html, 'data-v4-tt-block="t2"').includes('--fc:var(--fc-indigo'), 'folder colour bar');
   assert.ok(tag(html, 'data-v4-tt-block="t3"').includes('--fc:var(--fc-slate, #5f6470)'), 'no folder: the grey bar');
-  assert.ok(html.includes('<b class="t">투자 검토 메모 정리</b><small class="tm">09:00–10:30</small>'));
-  assert.ok(!html.includes('data-v4-tt-check') && !html.includes('벤처 투자') && !html.includes('폴더 없음'));
+  assert.ok(html.includes('<b class="t">투자 검토 메모 정리</b><span class="metaRow"><span class="fld" data-v4-tt-folder="">벤처 투자</span><small class="tm" data-v4-tt-time="">09:00–10:30</small></span>'), '>=60m block shows folder name + time in 2-line layout');
+  assert.ok(!html.includes('data-v4-tt-check') && !html.includes('폴더 없음'));
   assert.ok(tag(html, 'data-v4-tt-block="t1"').includes('class="block done"'));
-  assert.ok(tag(html, 'data-v4-tt-block="t1"').includes('aria-label="투자 검토 메모 정리 09:00–10:30 끝냄"'));
+  assert.ok(tag(html, 'data-v4-tt-block="t1"').includes('aria-label="투자 검토 메모 정리 09:00–10:30 · 벤처 투자 끝냄"'));
   assert.ok(/data-v4-tt-block="t1"[^>]*><span class="dck" data-v4-tt-done="" aria-hidden="true">✓<\/span><b class="t">투자 검토 메모 정리/.test(html), 'a small ✓ first, at the top right');
   assert.ok(!html.includes('data-v4-tt-done="" aria-hidden="true">✓</span><b class="t">추가'), 'an open block has no ✓');
   assert.ok(html.includes('data-v4-tt-slot="06:00"') && html.includes('data-v4-tt-slot="23:30"') && !html.includes('data-v4-tt-slot="05:30"'));
   assert.ok(html.includes('aria-label="14:00 빈칸"'));
   assert.ok(html.includes('data-v4-tt-now=""'), 'now line on today');
   const css = fs.readFileSync(path.join(__dirname, 'MobileTimetable.module.css'), 'utf8');
-  assert.ok(css.includes('.now { position: absolute; left: -6px; right: 0; height: 0; border-top: 2px solid var(--v4-red); z-index: 1;'), 'the now line is behind the blocks (z-index 2)');
+  assert.ok(css.includes('.now { position: absolute; left: 0; right: 0; height: 1.5px; background: var(--tt-now); box-shadow: 0 0 0 1px var(--v4-bg); transform: translateY(-0.75px); z-index: 4; pointer-events: none; }'), 'r2: the now line sits above blocks (z-index 4, below lifted 6), 1.5px with bg outline');
   assert.ok(css.includes('padding: 4px 8px 4px 10px') && css.includes('box-shadow: inset 3px 0 0 var(--fc)'), '10px in from the left, the folder bar');
   assert.ok(!render(sampleTasks(), [], { day: NEXT }).includes('data-v4-tt-now'), 'no now line on another day');
 });
@@ -467,7 +467,7 @@ test('v5 menu row: 오늘 빈 시간에 놓기 · 15:00 · 16:00 · 고르기 on
   assert.deepEqual(v5.freeHalfHours([{ startMin: 22 * 60, durationInfo: { kind: 'unknown', raw: null } as never }], true, 21 * 60 + 40, 30, 6), [22 * 60 + 30, 23 * 60, 23 * 60 + 30]);
 });
 
-test('v5 menu row on a real store: a chip closes the menu and places the week task at that time today (되돌리기 brings it back); closing places nothing', async () => {
+test('v5 menu row + T3 time blocks on a real store: a chip places a week task as a time block (keeping do_unit=week) and 되돌리기 removes it', async () => {
   const s = await realStore();
   try {
     const id = newTaskId();
@@ -484,10 +484,13 @@ test('v5 menu row on a real store: a chip closes the menu and places the week ta
     assert.equal(closed, 1, 'the menu closes');
     const placed = await apply(s, results[0]);
     assert.equal((placed as { text: string }).text, '15:00에 놓았어요');
-    assert.deepEqual([s.getTask(id)!.do_unit, s.getTask(id)!.do_date, hm(s.getTask(id)!.do_time)], ['day', DAY, '15:00']);
-    assert.ok(timedOf(s).timed.some(t => t.key === id), 'now a block');
+    assert.deepEqual([s.getTask(id)!.do_unit, s.getTask(id)!.do_date, s.getTask(id)!.do_time], ['week', DAY, null], '이번 주 안에 keeps its 하는 날');
+    const timedNow = timetableDay({ tasks: s.getTasks(), repeats: [], occurrences: [], paused: new Set(), day: DAY, today: DAY, timeBlocks: s.getTimeBlocks?.() }).timed;
+    assert.ok(timedNow.some(t => t.kind === 'task' && t.task.id === id && t.slotKind === 'block'), 'placed as a time block');
     await undo(s, (placed as { ops: TuOp[] }).ops);
     assert.deepEqual([s.getTask(id)!.do_unit, s.getTask(id)!.do_time], ['week', null]);
+    const timedAfter = timetableDay({ tasks: s.getTasks(), repeats: [], occurrences: [], paused: new Set(), day: DAY, today: DAY, timeBlocks: s.getTimeBlocks?.() }).timed;
+    assert.equal(timedAfter.some(t => t.kind === 'task' && t.task.id === id), false, 'undo removes the block');
   } finally { s.close(); }
 });
 
@@ -522,7 +525,8 @@ test('who is on the timetable: a percent/record task, a continued task, 하는 �
   assert.deepEqual(day.unplaced.map(t => t.key).sort(), ['o-today', 'p-none'], 'untimed ones of the day wait in 시간 없음');
   assert.deepEqual(v5.ongoingCandidates(tasks, DAY, DAY).map(t => t.id).sort(), ['o-none', 'o-past-time', 'o-week'],
     '하는 중 without a block today (no date, another day, a week) waits in the row; paused and today’s own are not repeated');
-  assert.deepEqual(v5.ongoingCandidates(tasks, NEXT, DAY), [], 'only today');
+  assert.deepEqual(v5.ongoingCandidates(tasks, NEXT, DAY).map(t => t.id).sort(), ['o-none', 'o-past-time', 'o-today', 'o-today-time', 'o-week'],
+    'T3 + Item #6: active 하는 중 tasks can be placed on any day, not only today');
   const past = timetableDay({ tasks, repeats: [], occurrences: [], paused: new Set(), day: '2026-11-27', today: DAY });
   assert.deepEqual(past.timed.map(t => t.key), ['o-past-time'], 'a dated 하는 중 keeps its block on its own day (모델 v2)');
   const html = render(tasks).replace(/<!-- -->/g, '');

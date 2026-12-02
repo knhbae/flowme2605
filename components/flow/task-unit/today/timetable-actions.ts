@@ -2,9 +2,12 @@
 // (time-grid-commands: task.move for a task's time, occ.put for this repeat occurrence only, the duration ops) and the
 // block menu's finish ops (record-model). Each returns the ops and the notice the mockup words; the view commits them.
 import {
-  buildDurationChipOp, buildRepeatDurationResizeOp, buildRepeatTimeGridDrop, buildTimeGridDrop, buildUncheckRepeatCommand,
+  buildDurationChipOp, buildDurationResizeOp, buildRepeatDurationResizeOp, buildRepeatTimeGridDrop, buildTimeGridDrop, buildUncheckRepeatCommand,
   buildUncheckTaskCommand, type TimeGridDropResult, type TimeGridDropTarget,
 } from '../../../../lib/flow/task-unit/actions/time-grid-commands';
+import {
+  buildMoveTimeBlock, buildPlaceTaskSlot, buildRemoveTaskSlot, buildResizeTimeBlock,
+} from '../../../../lib/flow/task-unit/actions/time-block-commands';
 import { buildTimetableWrite } from '../../../../lib/flow/task-unit/actions/mobile-timetable-commands';
 import { hm, TT_NO_FOLDER } from '../../../../lib/flow/task-unit/compute/mobile-timetable';
 import { formatDurationMinutes } from '../../../../lib/flow/task-unit/compute/time-grid';
@@ -13,13 +16,14 @@ import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import type { TuOccurrence, TuRepeat } from '../../../../lib/flow/task-unit/model/stage3';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import { readExtra } from '../../../../lib/flow/task-unit/model/task-extra';
+import type { TuTimeBlock } from '../../../../lib/flow/task-unit/model/time-blocks';
 import type { TuTask } from '../../../../lib/flow/task-unit/model/types';
 import { occurrenceFinishOps, taskFinishOps } from './record/record-model';
 import type { Snack } from './preview-context';
 
 /** What a block or a waiting row stands for; baseSeq is the version seen when the press or sheet began. */
 export type TtSubject =
-  | { kind: 'task'; task: TuTask; baseSeq?: number }
+  | { kind: 'task'; task: TuTask; baseSeq?: number; block?: TuTimeBlock }
   | { kind: 'repeat'; repeat: TuRepeat; day: string; occurrence?: TuOccurrence; baseSeq?: number };
 /** ok: commit ops, then show text (no text: the sheet shows the change itself). undo: the notice offers 되돌리기. */
 /** finish (시간표 v5): a block's 끝내기 is one check on this device, so its notice may become the 끝낸 일 바 (FinishBar). */
@@ -39,10 +43,33 @@ function drop(store: TuStore, s: TtSubject, day: string, target: TimeGridDropTar
 }
 
 /**
- * A time on this day: 'move' (a long-press drop, '14:30으로 옮겼어요'), 'place' (picked for a tapped slot, '14:30에 놓았어요'),
- * 'shift' (시작 ±30분 in the sheet, no notice). A repeat occurrence changes this occurrence only ('이번 회차만 …').
+ * A time on this day: 'move' (long-press drop), 'place' (picked for a tapped slot or empty-slot menu),
+ * 'shift' (시작 ±30분 in the sheet, no notice).
+ * - A `TuTimeBlock` subject moves only that block (`block.put`).
+ * - Placing a period / undated / 하는 중 / already-timed task creates a time block (`block.put`) without changing its 하는 날!
+ * - A repeat occurrence changes this occurrence only ('이번 회차만 …').
  */
-export function ttSetTime(store: TuStore, s: TtSubject, day: string, minute: number, today: string, mode: 'move' | 'place' | 'shift'): TtResult {
+export function ttSetTime(
+  store: TuStore,
+  s: TtSubject,
+  day: string,
+  minute: number,
+  today: string,
+  mode: 'move' | 'place' | 'shift',
+  opts: { forceBlock?: boolean; minutes?: number } = {},
+): TtResult {
+  if (s.kind === 'task' && s.block) {
+    const res = buildMoveTimeBlock(store, s.block, day, minute, mode === 'shift' ? 'shift' : 'move');
+    return res.ok ? { ok: true, ops: res.ops, text: res.notice, undo: res.undo } : { ok: false, message: res.message };
+  }
+  if (s.kind === 'task' && (mode === 'place' || opts.forceBlock)) {
+    const res = buildPlaceTaskSlot(store, s.task.id, day, minute, today, {
+      forceBlock: opts.forceBlock,
+      minutes: opts.minutes,
+      mode: opts.forceBlock ? 'extra' : 'place',
+    });
+    return res.ok ? { ok: true, ops: res.ops, text: res.notice, undo: res.undo } : { ok: false, message: res.message };
+  }
   const time = hm(minute);
   const res = drop(store, s, day, { kind: 'set-time', day, time }, today);
   if (!res.ok) return refused(res);
@@ -51,17 +78,34 @@ export function ttSetTime(store: TuStore, s: TtSubject, day: string, minute: num
   return { ok: true, ops: res.ops, text, undo: mode !== 'shift' };
 }
 
-/** 시간 해제: the line stays in that day's list without a time (no delete on the timetable). */
+/** 시간 해제 / 이 칸 시간 빼기: removes only this block, or promotes earliest block when clearing main do_time. */
 export function ttClearTime(store: TuStore, s: TtSubject, day: string, today: string): TtResult {
+  if (s.kind === 'task') {
+    const res = buildRemoveTaskSlot(
+      store,
+      s.task.id,
+      s.block ? { kind: 'block', block: s.block } : { kind: 'main', day, baseSeq: s.baseSeq },
+      today,
+    );
+    return res.ok ? { ok: true, ops: res.ops, text: res.notice, undo: res.undo } : { ok: false, message: res.message };
+  }
   const res = drop(store, s, day, { kind: 'clear-time', day }, today);
   if (!res.ok) return refused(res);
   return { ok: true, ops: res.ops, text: `시간을 뺐어요 · ${day === today ? '오늘' : monthDay(day)} 목록에 있어요`, undo: true };
 }
 
-/** 길이 ±30분: the task's 걸리는 시간 (as the PC duration chips), or this occurrence's length only. */
-export function ttLength(store: TuStore, s: TtSubject, minutes: number): TtResult {
+/** 길이 조절 (chips or drag-resize): supports 5-minute granularity for blocks and tasks. */
+export function ttLength(store: TuStore, s: TtSubject, minutes: number, mode: 'chip' | 'resize' = 'chip'): TtResult {
+  if (s.kind === 'task' && s.block) {
+    const res = buildResizeTimeBlock(store, s.block, minutes, mode);
+    return res.ok ? { ok: true, ops: res.ops, text: res.notice, undo: res.undo } : { ok: false, message: res.message };
+  }
   if (s.kind === 'task') {
     const task = store.getTask(s.task.id);
+    if (mode === 'resize') {
+      const res = buildDurationResizeOp(task, minutes, s.baseSeq ?? task?.seq, readExtra(s.task.own_values).duration ?? null);
+      return res.ok ? { ok: true, ops: res.ops, text: res.notice, undo: true } : { ok: false, message: res.reason === 'bounds' ? MIDNIGHT : res.message };
+    }
     const res = buildDurationChipOp(task, formatDurationMinutes(minutes), s.baseSeq ?? task?.seq, readExtra(s.task.own_values).duration ?? null);
     return res.ok ? { ok: true, ops: res.ops, text: '', undo: false } : { ok: false, message: res.reason === 'midnight' ? MIDNIGHT : undefined };
   }

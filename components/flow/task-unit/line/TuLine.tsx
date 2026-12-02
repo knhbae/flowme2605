@@ -25,7 +25,7 @@ import v4 from '../today/TuTodayV4.module.css';
 import { revealLine } from '../today/reveal';
 import { rowStatus } from '../../../../lib/flow/task-unit/compute/task-detail';
 import { isOpenOngoing } from '../../../../lib/flow/task-unit/model/ongoing-read';
-import { formatLineTimeLabel } from '../../../../lib/flow/task-unit/compute/line-time';
+import { formatTaskListTimeLabel } from '../../../../lib/flow/task-unit/compute/line-time';
 
 /** 기록 종류 v3: a task with a goal, or an older one with a percent (not a plain 100% done), records a number. */
 export const recordTask = (row: Pick<TuTask, 'own_values' | 'percent' | 'status'>) => row.status !== 'skipped' &&
@@ -82,6 +82,17 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
   const flows=useFlows();
   const preview = usePreview();
   const row = useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+  const getBlocksKey = useCallback(() => {
+    if (!preview || !store.getTimeBlocks) return '';
+    let key = '';
+    for (const b of store.getTimeBlocks()) {
+      if (!b.deleted_at && b.target_type === 'task' && b.target_id === id) {
+        key += b.id + ':' + b.day + ':' + b.start_min + ':' + b.minutes + '|';
+      }
+    }
+    return key;
+  }, [preview, store, id]);
+  useSyncExternalStore(subscribe, getBlocksKey, getBlocksKey);
   const initialTitle = useRef(row?.title ?? '');
   const field = useRef<HTMLTextAreaElement>(null);
   const shell = useRef<HTMLDivElement>(null);
@@ -271,7 +282,13 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
     });
   }
   const props=place();
-  const timeText = props.do_time ? (preview ? formatLineTimeLabel(props.do_time, row?.own_values) : props.do_time.slice(0, 5)) : null;
+  const timeText = preview && !props.parent_id
+    ? formatTaskListTimeLabel(
+      { id, do_unit: props.do_unit, do_date: props.do_date, do_time: props.do_time ?? null, own_values: row?.own_values ?? null },
+      store.getTimeBlocks?.(),
+      localToday(),
+    )
+    : (props.do_time ? props.do_time.slice(0, 5) : null);
   const timeButton=!hints.some(h=>h.sheet==='day') && !props.parent_id && timeText ? <button type="button" onMouseDown={e=>e.preventDefault()}
     onClick={()=>openProperty('day')}>{timeText}</button> : null;
   const status=preview && row ? rowStatus({status:row.status,percent:row.percent,due_date:props.due_date??null}) : null;

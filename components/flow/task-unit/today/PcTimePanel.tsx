@@ -19,11 +19,19 @@ import {
   buildDurationChipOp, buildDurationResizeOp, buildRepeatDurationResizeOp, buildRepeatTimeGridDrop, buildTimeGridDrop,
   buildUncheckRepeatCommand, buildUncheckTaskCommand,
 } from '../../../../lib/flow/task-unit/actions/time-grid-commands';
+import {
+  buildMoveTimeBlock, buildPlaceTaskSlot, buildRemoveTaskSlot, buildResizeTimeBlock,
+} from '../../../../lib/flow/task-unit/actions/time-block-commands';
+import {
+  BLOCK_SNAP_MINUTES, blockDisplayParts, canPlaceBlockOnDay, folderDisplayLabels, folderOpenLabel,
+  isOrphanBlock, openTaskProgressLabel, resizeDurationMinutesSnapped, slotFractionLabel,
+} from '../../../../lib/flow/task-unit/compute/time-block-ui';
 import { occurrenceDoneSummary, taskDoneSummary } from '../../../../lib/flow/task-unit/compute/record-kind';
 import { doneText, repeatOnDList } from '../../../../lib/flow/task-unit/compute/today-d4';
 import { readExtra } from '../../../../lib/flow/task-unit/model/task-extra';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuOccurrence, TuRepeat } from '../../../../lib/flow/task-unit/model/stage3';
+import { liveTimeBlocks, taskSlots, TIME_BLOCK_LIMITS, type TuTimeBlock } from '../../../../lib/flow/task-unit/model/time-blocks';
 import type { TuTask } from '../../../../lib/flow/task-unit/model/types';
 import { activeSeriesFor } from '../../../../lib/flow/task-unit/repeat/edit-model';
 import { projectRepeats } from '../../../../lib/flow/task-unit/repeat/projection';
@@ -79,6 +87,8 @@ function savePref(pref: PcPanelPref) {
   writePcPanelPref(typeof localStorage !== 'undefined' ? localStorage : undefined, pref);
 }
 
+const EMPTY_BLOCKS: readonly TuTimeBlock[] = [];
+
 type GridEntry =
   | {
       kind: 'task';
@@ -90,7 +100,13 @@ type GridEntry =
       done: boolean;
       partial: boolean;
       doneLabel: string | null;
+      progressLabel: string | null;
       task: TuTask;
+      slotKind: 'main' | 'block';
+      block?: TuTimeBlock;
+      slotIndex: number;
+      slotTotal: number;
+      faint?: boolean;
     }
   | {
       kind: 'repeat';
@@ -111,9 +127,9 @@ type AllDayEntry =
   | { kind: 'task'; id: string; task: TuTask; ongoing?: boolean }
   | { kind: 'repeat'; id: string; day: string; title: string; repeat: TuRepeat; occurrence?: TuOccurrence };
 
-/** What a pointer drag carries: a task row, or one repeat occurrence (only its time on that day can change). */
+/** What a pointer drag carries: a task row (or one time block of it), or one repeat occurrence. */
 type DragSubject =
-  | { kind: 'task'; task: TuTask }
+  | { kind: 'task'; task: TuTask; block?: TuTimeBlock }
   | { kind: 'repeat'; repeat: TuRepeat; day: string; occurrence?: TuOccurrence; title: string };
 
 type DragHover =
@@ -123,10 +139,12 @@ type DragHover =
   | null;
 
 type DragState = {
-  /** Task id, or 'rep|<repeatId>|<day>' for a repeat occurrence (matches the grid entry id). */
+  /** Block key ('blk|<blockId>', task id, or 'rep|<repeatId>|<day>'). */
   taskId: string;
   title: string;
   baseSeq: number;
+  /** True when dragging an existing time block (5-minute snap; main slots and repeats keep 30-minute snap). */
+  isBlock: boolean;
   /** Imported Flow steps and repeat occurrences stay on their day: other days show no drop preview. */
   dayLocked: boolean;
   originDay: string | null;
@@ -138,17 +156,33 @@ type DragState = {
 };
 
 type PopoverState = {
+  blockKey: string;
   taskId: string;
   day: string;
   startMin: number;
   baseSeq: number;
   baseDuration: string | null;
+  block?: TuTimeBlock;
+  slotIndex: number;
+  slotTotal: number;
+  faint?: boolean;
   top: number;
   colIndex: number;
   customOpen: boolean;
   stepperMin: number;
   inputText: string;
   error: string | null;
+};
+
+type DropChoiceState = {
+  taskId: string;
+  title: string;
+  day: string;
+  startMin: number;
+  baseSeq: number;
+  originDay: string | null;
+  top: number;
+  colIndex: number;
 };
 
 type ResizeState = {
@@ -159,6 +193,7 @@ type ResizeState = {
   durationMin: number;
   baseSeq: number;
   baseDuration: string | null;
+  block?: TuTimeBlock;
 };
 
 type RepeatTipState = {
@@ -206,6 +241,8 @@ export type PcTimePanelProps = {
   hasDetail?: boolean;
   onOpenDetail?: () => void;
   onOpenTaskDetail?: (taskId: string) => void;
+  /** Item #5: clicking the folder name at the top of a block popover opens that folder. */
+  onOpenFolder?: (folderId: string) => void;
   /** 원래 줄로 가기: shows that day in the list (TuToday's jump), then the block's line gets the caret. */
   onShowDay?: (day: string) => void;
   modalOpen?: boolean;
@@ -216,6 +253,7 @@ export type PcTimePanelProps = {
   initialRecentDurations?: readonly string[];
   initialRepeatTipKey?: string | null;
   initialDonePopoverKey?: string | null;
+  initialHoverTipKey?: string | null;
   nowMinutes?: number;
 };
 
@@ -231,9 +269,11 @@ function initialCustomMinutes(info: DurationInfo, startMin: number): number {
 
 export function PcTimePanel({
   store, tasks, repeats, occurrences, paused, today, monthCalendar,
-  hasDetail = false, onOpenDetail, onOpenTaskDetail, onShowDay, modalOpen = false,
-  initialPref, initialPopoverTaskId = null, initialPopoverCustomOpen = false, initialRecentDurations, initialRepeatTipKey = null, initialDonePopoverKey = null, nowMinutes: fixedNow,
+  hasDetail = false, onOpenDetail, onOpenTaskDetail, onOpenFolder, onShowDay, modalOpen = false,
+  initialPref, initialPopoverTaskId = null, initialPopoverCustomOpen = false, initialRecentDurations, initialRepeatTipKey = null, initialDonePopoverKey = null, initialHoverTipKey = null, nowMinutes: fixedNow,
 }: PcTimePanelProps) {
+  const getBlocks = useCallback(() => store.getTimeBlocks?.() ?? EMPTY_BLOCKS, [store]);
+  const timeBlocks = useSyncExternalStore(store.subscribe, getBlocks, getBlocks);
   const [pref, setPref] = useState<PcPanelPref>(() => initialPref ?? loadPref());
   const [durationHistory, setDurationHistory] = useState<string[]>(() => (
     initialRecentDurations ? [...initialRecentDurations] : loadDurationHistory()
@@ -242,19 +282,52 @@ export function PcTimePanel({
   const [nowMin, setNowMin] = useState(() => fixedNow ?? currentLocalMinutes());
   const [drag, setDrag] = useState<DragState | null>(null);
   const [resize, setResize] = useState<ResizeState | null>(null);
+  const [dropChoice, setDropChoice] = useState<DropChoiceState | null>(null);
+  const [pickingExtra, setPickingExtra] = useState<TuTask | null>(null);
   const [popover, setPopover] = useState<PopoverState | null>(() => {
     if (!initialPopoverTaskId) return null;
+    if (initialPopoverTaskId.startsWith('blk|')) {
+      const bid = initialPopoverTaskId.slice(4);
+      const b = (store.getTimeBlocks?.() ?? []).find(x => x.id === bid && !x.deleted_at);
+      const t = b ? tasks.find(r => r.id === b.target_id && !r.deleted_at && r.status !== 'done') : undefined;
+      if (!b || !t) return null;
+      const slots = taskSlots(t, store.getTimeBlocks?.() ?? [], b.day);
+      const slot = slots.find(s => s.kind === 'block' && s.blockId === b.id);
+      return {
+        blockKey: initialPopoverTaskId,
+        taskId: t.id,
+        day: b.day,
+        startMin: b.start_min,
+        baseSeq: t.seq,
+        baseDuration: null,
+        block: b,
+        slotIndex: slot?.index ?? 1,
+        slotTotal: slot?.total ?? 1,
+        faint: isOrphanBlock(t, b),
+        top: Math.round(timeToPx(b.start_min)),
+        colIndex: 0,
+        customOpen: initialPopoverCustomOpen,
+        stepperMin: b.minutes,
+        inputText: formatDurationMinutes(b.minutes),
+        error: null,
+      };
+    }
     const t = tasks.find(r => r.id === initialPopoverTaskId && !r.deleted_at);
     if (!t || !t.do_date || !t.do_time || t.status === 'done') return null;
     const startMin = parseTimeMinutes(t.do_time) ?? 9 * 60;
     const info = readTaskDuration(t.own_values);
     const stepperMin = initialCustomMinutes(info, startMin);
+    const slots = taskSlots(t, store.getTimeBlocks?.() ?? [], t.do_date);
+    const slot = slots.find(s => s.kind === 'main');
     return {
+      blockKey: t.id,
       taskId: t.id,
       day: t.do_date,
       startMin,
       baseSeq: t.seq,
       baseDuration: readExtra(t.own_values).duration ?? null,
+      slotIndex: slot?.index ?? 1,
+      slotTotal: slot?.total ?? 1,
       top: Math.round(timeToPx(startMin)),
       colIndex: 0,
       customOpen: initialPopoverCustomOpen,
@@ -317,6 +390,7 @@ export function PcTimePanel({
   const [adOpen, setAdOpen] = useState(false);
   const [inline, setInline] = useState<{ day: string; startMin: number; text?: string } | null>(null);
   const [recordId, setRecordId] = useState<string | null>(null);
+  const [hoveredKey, setHoveredKey] = useState<string | null>(initialHoverTipKey ?? null);
   const inlineComposing = useRef(false), inlineDone = useRef(false), slotDown = useRef(false);
 
   const panelRef = useRef<HTMLDivElement>(null);
@@ -366,6 +440,7 @@ export function PcTimePanel({
     setPopover(null);
     setDonePopover(null);
     setRepeatTip(null);
+    setHoveredKey(null);
     updatePref(old => ({ ...old, folded: !old.folded }));
   }, [updatePref]);
 
@@ -390,6 +465,9 @@ export function PcTimePanel({
         setPopover(null);
         setDonePopover(null);
         setRepeatTip(null);
+        setDropChoice(null);
+        setPickingExtra(null);
+        setHoveredKey(null);
         return;
       }
       if (!shouldTogglePcPanelKey({
@@ -411,19 +489,20 @@ export function PcTimePanel({
     return () => window.removeEventListener('keydown', onKey);
   }, [modalOpen, toggleFold]);
 
-  // Dismiss the block menus (duration popover, done popover, repeat block menu) on pointerdown outside.
+  // Dismiss the block menus (duration popover, done popover, repeat block menu, drop choice) on pointerdown outside.
   // 시간표 블록 정리 (11/30): the repeat tip became a menu with actions, so it no longer fades after 3 seconds.
   useEffect(() => {
-    if (!popover && !donePopover && !repeatTip) return;
+    if (!popover && !donePopover && !repeatTip && !dropChoice) return;
     const down = (e: PointerEvent) => {
-      if (e.target instanceof Element && e.target.closest('[data-v4-duration-pop], [data-v4-done-pop], [data-v4-repeat-pop], [data-v4-time-block], [data-v4-repeat-block]')) return;
+      if (e.target instanceof Element && e.target.closest('[data-v4-duration-pop], [data-v4-done-pop], [data-v4-repeat-pop], [data-v4-drop-choice], [data-v4-time-block], [data-v4-repeat-block]')) return;
       setPopover(null);
       setDonePopover(null);
       setRepeatTip(null);
+      setDropChoice(null);
     };
     document.addEventListener('pointerdown', down, true);
     return () => document.removeEventListener('pointerdown', down, true);
-  }, [popover, donePopover, repeatTip]);
+  }, [popover, donePopover, repeatTip, dropChoice]);
 
   useEffect(() => {
     if (!keyOpenRef.current) return;
@@ -450,24 +529,40 @@ export function PcTimePanel({
   const days = useMemo(() => (gridView ? gridDays(gridView, anchor) : []), [gridView, anchor]);
   const daySet = useMemo(() => new Set(days), [days]);
 
-  // Partition tasks and repeat occurrences into all-day chips (open only) and timed blocks (open + done) per visible day.
+  // Partition tasks (main do_time + tu_time_blocks_v1) and repeat occurrences into all-day chips and timed blocks per visible day.
   const { allDayByDay, timedByDay } = useMemo(() => {
     const ad = new Map<string, AllDayEntry[]>();
     const timed = new Map<string, GridEntry[]>();
     for (const d of days) { ad.set(d, []); timed.set(d, []); }
     if (!days.length) return { allDayByDay: ad, timedByDay: timed };
 
+    const byId = new Map<string, TuTask>();
+    for (const t of tasks) if (!t.deleted_at) byId.set(t.id, t);
+    const liveBlocks = liveTimeBlocks(timeBlocks, id => byId.get(id)).filter(b => daySet.has(b.day));
+    const hasBlockByDay = new Map<string, Set<string>>();
+    for (const b of liveBlocks) {
+      let set = hasBlockByDay.get(b.day);
+      if (!set) { set = new Set(); hasBlockByDay.set(b.day, set); }
+      set.add(b.target_id);
+    }
+
     for (const task of tasks) {
       if (task.deleted_at || task.parent_id || task.status === 'skipped') continue;
+      // Item #6: deadline-today tasks with no do_date are shown on today's list, so keep them in today's all-day unless placed via a block.
+      if (daySet.has(today) && task.do_unit === 'none' && task.status === 'open' && task.due_date === today && !isOpenOngoing(task)) {
+        if (!hasBlockByDay.get(today)?.has(task.id)) ad.get(today)!.push({ kind: 'task', id: task.id, task });
+        continue;
+      }
       if (task.do_unit !== 'day' || !task.do_date || !daySet.has(task.do_date)) continue;
       const startMin = parseTimeMinutes(task.do_time);
       if (startMin === null) {
         // Hide done chips in the all-day strip (11/26: left list's "끝낸 일 N ▾" covers them).
-        if (task.status === 'done') continue;
+        if (task.status === 'done' || hasBlockByDay.get(task.do_date)?.has(task.id)) continue;
         ad.get(task.do_date)!.push({ kind: 'task', id: task.id, task });
       } else {
         const done = task.status === 'done';
-        const summary = done ? taskDoneSummary(task, store.getDayRecords(task.id), today) : { partial: false, label: null };
+        const recs = store.getDayRecords(task.id);
+        const summary = done ? taskDoneSummary(task, recs, today) : { partial: false, label: null };
         timed.get(task.do_date)!.push({
           kind: 'task',
           id: task.id,
@@ -478,8 +573,54 @@ export function PcTimePanel({
           done,
           partial: summary.partial,
           doneLabel: summary.label,
+          progressLabel: openTaskProgressLabel(task, recs, task.do_date),
           task,
+          slotKind: 'main',
+          slotIndex: 1,
+          slotTotal: 1,
         });
+      }
+    }
+
+    // Time blocks (tu_time_blocks_v1) on visible days.
+    for (const b of liveBlocks) {
+      const task = byId.get(b.target_id);
+      if (!task || task.parent_id || task.status === 'skipped') continue;
+      if (task.status === 'open' && task.folder_id && paused.has(task.folder_id)) continue;
+      const done = task.status === 'done';
+      const recs = store.getDayRecords(task.id);
+      const summary = done ? taskDoneSummary(task, recs, today) : { partial: false, label: null };
+      timed.get(b.day)!.push({
+        kind: 'task',
+        id: 'blk|' + b.id,
+        day: b.day,
+        startMin: b.start_min,
+        title: task.title.trim() || '제목 없음',
+        durationInfo: { kind: 'duration', minutes: b.minutes, raw: formatDurationMinutes(b.minutes) },
+        done,
+        partial: summary.partial,
+        doneLabel: summary.label,
+        progressLabel: openTaskProgressLabel(task, recs, b.day),
+        task,
+        slotKind: 'block',
+        block: b,
+        slotIndex: 1,
+        slotTotal: 1,
+        faint: isOrphanBlock(task, b),
+      });
+    }
+
+    // Assign 1/N .. N/N slot indices for tasks that have multiple slots on the same day.
+    for (const d of days) {
+      const slotCache = new Map<string, ReturnType<typeof taskSlots>>();
+      for (const entry of timed.get(d)!) {
+        if (entry.kind !== 'task' || entry.task.parent_id) continue;
+        let slots = slotCache.get(entry.task.id);
+        if (!slots) { slots = taskSlots(entry.task, timeBlocks, d); slotCache.set(entry.task.id, slots); }
+        const hit = entry.slotKind === 'block' && entry.block
+          ? slots.find(s => s.kind === 'block' && s.blockId === entry.block!.id)
+          : slots.find(s => s.kind === 'main');
+        if (hit) { entry.slotIndex = hit.index; entry.slotTotal = hit.total; }
       }
     }
 
@@ -488,14 +629,17 @@ export function PcTimePanel({
       const startMin = parseTimeMinutes(s.task.do_time);
       if (startMin === null) continue;
       const done = s.task.status === 'done';
-      const summary = done ? taskDoneSummary(s.task, store.getDayRecords(s.task.id), today) : { partial: false, label: null };
+      const recs = store.getDayRecords(s.task.id);
+      const summary = done ? taskDoneSummary(s.task, recs, today) : { partial: false, label: null };
       timed.get(d)!.push({ kind: 'task', id: s.task.id, day: d, startMin, title: s.title, durationInfo: readTaskDuration(s.task.own_values),
-        done, partial: summary.partial, doneLabel: summary.label, task: s.task });
+        done, partial: summary.partial, doneLabel: summary.label, progressLabel: openTaskProgressLabel(s.task, recs, d),
+        task: s.task, slotKind: 'main', slotIndex: 1, slotTotal: 1 });
     }
 
-    // v5: today's active 하는 중 tasks without a block today (no date, a week, another day, …) wait in today's all-day row,
-    // where they can be dragged onto a time (they stay 하는 중).
-    if (daySet.has(today)) for (const task of ongoingCandidates(tasks, today, today)) ad.get(today)!.push({ kind: 'task', id: task.id, task, ongoing: true });
+    // v5 + T3: today's active 하는 중 tasks without a block today wait in today's all-day row (dragging creates a time block).
+    if (daySet.has(today)) {
+      for (const task of ongoingCandidates(tasks, today, today, timeBlocks)) ad.get(today)!.push({ kind: 'task', id: task.id, task, ongoing: true });
+    }
 
     const from = days[0], to = days[days.length - 1];
     for (const occ of projectRepeats(repeats, occurrences, from, to, today)) {
@@ -531,7 +675,7 @@ export function PcTimePanel({
     }
 
     return { allDayByDay: ad, timedByDay: timed };
-  }, [days, daySet, tasks, repeats, occurrences, today, paused, store]);
+  }, [days, daySet, tasks, repeats, occurrences, today, paused, store, timeBlocks]);
 
   const placedByDay = useMemo(() => {
     const map = new Map<string, ReturnType<typeof layoutDayBlocks<GridEntry>>>();
@@ -539,10 +683,9 @@ export function PcTimePanel({
     return map;
   }, [days, timedByDay]);
 
-  // 시간표 블록 정리 (11/30): blocks name their folder ('폴더 없음' is never written).
+  // r2: blocks show leaf folder name (>=45m), popovers & custom tooltips show full path ('폴더 없음' is left empty).
   const folders = useSyncExternalStore(store.subscribe, store.getFolders, store.getFolders);
-  const folderTitles = useMemo(() => new Map(folders.filter(f => !f.deleted_at).map(f => [f.id, f.title.trim()])), [folders]);
-  const folderNameOf = (folderId: string | null | undefined) => (folderId ? folderTitles.get(folderId) || null : null);
+  const folderLabelsOf = useCallback((folderId: string | null | undefined) => folderDisplayLabels(folderId, folders), [folders]);
   // Parts rules v1.3: a block's 3px left bar is its folder colour (회색 for none), the same as the phone timetable.
   const folderTints = useMemo(() => new Map(folders.filter(f => !f.deleted_at).map(f => [f.id, (folderColors[f.color ?? 'indigo'] ?? folderColors.indigo)[1]])), [folders]);
   const folderTintOf = (folderId: string | null | undefined) => (folderId ? folderTints.get(folderId) : undefined) ?? 'var(--fc-slate, #5f6470)';
@@ -551,6 +694,8 @@ export function PcTimePanel({
     setPopover(null);
     setDonePopover(null);
     setRepeatTip(null);
+    setDropChoice(null);
+    setHoveredKey(null);
   }, []);
 
   // 블록 동작 1/3 — 끝냄: the same commands as one tap on the list line (task ring / check, or this occurrence).
@@ -663,6 +808,69 @@ export function PcTimePanel({
       setInline({ ...at, text });
     }
   };
+
+  const commitPlaceSlot = useCallback(async (taskId: string, day: string, startMin: number, forceBlock = false) => {
+    if (store.readOnly) return;
+    const res = buildPlaceTaskSlot(store, taskId, day, startMin, today, { forceBlock, mode: forceBlock ? 'extra' : 'place' });
+    if (!res.ok) {
+      if (res.message) snack({ text: res.message });
+      return;
+    }
+    try {
+      await store.commitOps(res.ops);
+      snack({ text: res.notice, undo: res.undo ? { firstOpId: res.ops[0].opId } : undefined });
+    } catch {
+      snack({ text: '저장하지 못했어요. 다시 시도해 주세요.' });
+    }
+  }, [store, today]);
+
+  const commitMoveBlock = useCallback(async (block: TuTimeBlock, toDay: string, toStartMin: number) => {
+    if (store.readOnly) return;
+    const res = buildMoveTimeBlock(store, block, toDay, toStartMin, 'move');
+    if (!res.ok) {
+      if (res.message) snack({ text: res.message });
+      return;
+    }
+    try {
+      await store.commitOps(res.ops);
+      snack({ text: res.notice, undo: res.undo ? { firstOpId: res.ops[0].opId } : undefined });
+    } catch {
+      snack({ text: '옮기지 못했어요. 다시 시도해 주세요.' });
+    }
+  }, [store]);
+
+  const commitRemoveSlot = useCallback(async (
+    taskId: string,
+    slot: { kind: 'main'; day: string; baseSeq?: number } | { kind: 'block'; block: TuTimeBlock },
+  ) => {
+    if (store.readOnly) return;
+    const res = buildRemoveTaskSlot(store, taskId, slot, today);
+    if (!res.ok) {
+      if (res.message) snack({ text: res.message });
+      return;
+    }
+    try {
+      await store.commitOps(res.ops);
+      snack({ text: res.notice, undo: res.undo ? { firstOpId: res.ops[0].opId } : undefined });
+    } catch {
+      snack({ text: '저장하지 못했어요. 다시 시도해 주세요.' });
+    }
+  }, [store, today]);
+
+  const commitResizeBlock = useCallback(async (block: TuTimeBlock, minutes: number) => {
+    if (store.readOnly) return;
+    const res = buildResizeTimeBlock(store, block, minutes, 'resize');
+    if (!res.ok) {
+      if (res.message) snack({ text: res.message });
+      return;
+    }
+    try {
+      await store.commitOps(res.ops);
+      snack({ text: res.notice, undo: res.undo ? { firstOpId: res.ops[0].opId } : undefined });
+    } catch {
+      snack({ text: '저장하지 못했어요. 다시 시도해 주세요.' });
+    }
+  }, [store]);
 
   const commitDrop = useCallback(async (
     taskId: string,
@@ -793,30 +1001,37 @@ export function PcTimePanel({
 
   const startPointerResize = useCallback((opts: {
     task?: TuTask;
+    block?: TuTimeBlock;
     /** A repeat occurrence: only this occurrence's length changes. */
     rep?: { repeat: TuRepeat; day: string; occurrence?: TuOccurrence; title: string };
     day: string;
     startMin: number;
     startY: number;
   }) => {
-    const { task, rep, day, startMin, startY } = opts;
+    const { task, block, rep, day, startMin, startY } = opts;
     if (store.readOnly || (!task && !rep)) return;
-    if (task && (task.status === 'done' || isImportedFlowTask(task) || readTaskDuration(task.own_values).kind === 'goal')) return;
-    const info = task ? readTaskDuration(task.own_values) : readRepeatDuration(rep!.repeat.goal, rep!.repeat.memo, rep!.repeat, rep!.occurrence);
+    if (task && !block && (task.status === 'done' || isImportedFlowTask(task) || readTaskDuration(task.own_values).kind === 'goal')) return;
+    if (task && block && task.status === 'done') return;
+    const info = block
+      ? { kind: 'duration' as const, minutes: block.minutes, raw: formatDurationMinutes(block.minutes) }
+      : task ? readTaskDuration(task.own_values) : readRepeatDuration(rep!.repeat.goal, rep!.repeat.memo, rep!.repeat, rep!.occurrence);
     if (info.kind === 'goal') return;
-    const resizeKey = task ? task.id : 'rep|' + rep!.repeat.id + '|' + rep!.day;
+    const resizeKey = block ? 'blk|' + block.id : task ? task.id : 'rep|' + rep!.repeat.id + '|' + rep!.day;
     const baseSeq = task ? task.seq : rep!.occurrence?.seq ?? 0;
-    const baseDuration = task ? readExtra(task.own_values).duration ?? null : null;
+    const baseDuration = task && !block ? readExtra(task.own_values).duration ?? null : null;
     const initialDurationMin = blockDurationMinutes(info);
     const title = (task ? task.title : rep!.title).trim() || '제목 없음';
-    let lastMin = pxDeltaToResizeMinutes(startMin, initialDurationMin, 0, DEFAULT_HOUR_PX) ?? initialDurationMin;
+    let lastMin = block
+      ? initialDurationMin
+      : (pxDeltaToResizeMinutes(startMin, initialDurationMin, 0, DEFAULT_HOUR_PX) ?? initialDurationMin);
     let moved = false;
     let swallowClickUntil = 0;
 
     setPopover(null);
     setDonePopover(null);
     setRepeatTip(null);
-    setResize({ taskId: resizeKey, title, day, startMin, durationMin: lastMin, baseSeq, baseDuration });
+    setDropChoice(null);
+    setResize({ taskId: resizeKey, title, day, startMin, durationMin: lastMin, baseSeq, baseDuration, block });
 
     const onSwallowClick = (ev: MouseEvent) => {
       if (Date.now() <= swallowClickUntil) {
@@ -838,10 +1053,12 @@ export function PcTimePanel({
       if (e.cancelable) e.preventDefault();
       const dy = e.clientY - startY;
       if (Math.abs(dy) >= 2) moved = true;
-      const nextMin = pxDeltaToResizeMinutes(startMin, initialDurationMin, dy, DEFAULT_HOUR_PX);
+      const nextMin = block
+        ? resizeDurationMinutesSnapped(startMin, initialDurationMin, dy, DEFAULT_HOUR_PX, BLOCK_SNAP_MINUTES)
+        : pxDeltaToResizeMinutes(startMin, initialDurationMin, dy, DEFAULT_HOUR_PX);
       if (nextMin === null) return;
       lastMin = nextMin;
-      setResize({ taskId: resizeKey, title, day, startMin, durationMin: nextMin, baseSeq, baseDuration });
+      setResize({ taskId: resizeKey, title, day, startMin, durationMin: nextMin, baseSeq, baseDuration, block });
     };
 
     const onUp = () => {
@@ -852,7 +1069,8 @@ export function PcTimePanel({
       window.addEventListener('click', onSwallowClick, true);
       setTimeout(() => window.removeEventListener('click', onSwallowClick, true), 350);
       if (!didMove) return;
-      if (task) void commitResize(task.id, baseSeq, finalMin, baseDuration);
+      if (block) void commitResizeBlock(block, finalMin);
+      else if (task) void commitResize(task.id, baseSeq, finalMin, baseDuration);
       else void commitRepeatResize(rep!.repeat.id, rep!.day, baseSeq, finalMin);
     };
 
@@ -862,7 +1080,7 @@ export function PcTimePanel({
     window.addEventListener('pointerup', onUp, true);
     window.addEventListener('pointercancel', onCancel, true);
     window.addEventListener('blur', onCancel);
-  }, [store.readOnly, commitResize, commitRepeatResize]);
+  }, [store.readOnly, commitResize, commitResizeBlock, commitRepeatResize]);
 
   // Hit-testing helper during drag (handles grid columns, all-day cells, and list date heads).
   const hitTest = useCallback((
@@ -871,6 +1089,7 @@ export function PcTimePanel({
     grabOffsetY: number,
     durationInfo: DurationInfo,
     allowListHead: boolean,
+    snapStep: number = STEP_MINUTES,
   ): { hover: DragHover; headEl: HTMLElement | null } => {
     const el = document.elementFromPoint(clientX, clientY);
     if (!el) return { hover: null, headEl: null };
@@ -879,7 +1098,7 @@ export function PcTimePanel({
     if (gridCol && gridCol.dataset.v4GridDay) {
       const rect = gridCol.getBoundingClientRect();
       const y = clientY - rect.top - grabOffsetY;
-      const startMin = pxToSnappedMinutes(y, DEFAULT_HOUR_PX, GRID_START_HOUR, STEP_MINUTES);
+      const startMin = pxToSnappedMinutes(y, DEFAULT_HOUR_PX, GRID_START_HOUR, snapStep);
       const durForCheck = durationInfo.kind === 'unknown' ? null : blockDurationMinutes(durationInfo);
       return {
         hover: { kind: 'grid', day: gridCol.dataset.v4GridDay, startMin, blocked: exceedsMidnight(startMin, durForCheck) },
@@ -919,20 +1138,51 @@ export function PcTimePanel({
     const { subject, origin, startX, startY, grabOffsetY, fromHandle = false, sourceEl = null, onTap } = opts;
     if (store.readOnly || (subject.kind === 'task' && subject.task.status === 'done')) return;
     const task = subject.kind === 'task' ? subject.task : null;
+    const block = subject.kind === 'task' ? subject.block : undefined;
     const rep = subject.kind === 'repeat' ? subject : null;
-    const dragKey = task ? task.id : 'rep|' + rep!.repeat.id + '|' + rep!.day;
+    const dragKey = block ? 'blk|' + block.id : task ? task.id : 'rep|' + rep!.repeat.id + '|' + rep!.day;
     const baseSeq = task ? task.seq : rep!.occurrence?.seq ?? 0;
     const dayLocked = task ? isImportedFlowTask(task) : true;
-    const originDay = task ? (task.do_unit === 'day' ? task.do_date : null) : rep!.day;
-    const durationInfo = task
-      ? readTaskDuration(task.own_values)
-      : readRepeatDuration(rep!.repeat.goal, rep!.repeat.memo, rep!.repeat, rep!.occurrence);
+    const originDay = block ? block.day : task ? (task.do_unit === 'day' ? task.do_date : null) : rep!.day;
+    const durationInfo = block
+      ? { kind: 'duration' as const, minutes: block.minutes, raw: formatDurationMinutes(block.minutes) }
+      : task
+        ? readTaskDuration(task.own_values)
+        : readRepeatDuration(rep!.repeat.goal, rep!.repeat.memo, rep!.repeat, rep!.occurrence);
     const title = (task ? task.title : rep!.title).trim() || '제목 없음';
-    const commit = (drop: { kind: 'set-time'; day: string; time: string } | { kind: 'clear-time'; day: string }) => (
-      subject.kind === 'task'
-        ? commitDrop(subject.task.id, baseSeq, originDay, drop)
-        : commitRepeatDrop(subject.repeat.id, subject.day, baseSeq, drop)
-    );
+    const commit = (drop: { kind: 'set-time'; day: string; time: string } | { kind: 'clear-time'; day: string }) => {
+      if (subject.kind === 'repeat') return commitRepeatDrop(subject.repeat.id, subject.day, baseSeq, drop);
+      if (block) {
+        if (drop.kind === 'clear-time') return commitRemoveSlot(subject.task.id, { kind: 'block', block });
+        const startMin = parseTimeMinutes(drop.time) ?? block.start_min;
+        return commitMoveBlock(block, drop.day, startMin);
+      }
+      if (drop.kind === 'clear-time') {
+        if (subject.task.do_unit === 'day' && subject.task.do_date === drop.day) {
+          return commitRemoveSlot(subject.task.id, { kind: 'main', day: drop.day, baseSeq });
+        }
+        return commitDrop(subject.task.id, baseSeq, originDay, drop);
+      }
+      // Placing a task from the list or all-day strip onto a grid slot:
+      const startMin = parseTimeMinutes(drop.time) ?? 9 * 60;
+      const cur = store.getTask(subject.task.id) ?? subject.task;
+      const curBlocks = store.getTimeBlocks?.() ?? [];
+      const existingOnDay = taskSlots(cur, curBlocks, drop.day);
+      // Plan §6: dragging an already-placed list row onto a day where it already has a slot offers '여기로 옮기기' / '한 칸 더 놓기'.
+      if (origin === 'list' && existingOnDay.length > 0) {
+        const colIdx = Math.max(0, days.indexOf(drop.day));
+        setDropChoice({
+          taskId: cur.id, title, day: drop.day, startMin, baseSeq, originDay,
+          top: Math.round(timeToPx(startMin, DEFAULT_HOUR_PX)), colIndex: colIdx,
+        });
+        return;
+      }
+      // Period (week/month/year), undated (none), or 하는 중 tasks keep their 하는 날 and get a time block!
+      if (origin !== 'block' && (cur.do_unit !== 'day' || isOpenOngoing(cur))) {
+        return commitPlaceSlot(cur.id, drop.day, startMin, false);
+      }
+      return commitDrop(subject.task.id, baseSeq, originDay, drop);
+    };
     let active = false;
     let lastHover: DragHover = null;
     let highlightedHead: HTMLElement | null = null;
@@ -963,6 +1213,8 @@ export function PcTimePanel({
       window.removeEventListener('click', onSwallowClick, true);
     };
 
+    const isBlock = Boolean(block);
+    const snapStep = isBlock ? BLOCK_SNAP_MINUTES : STEP_MINUTES;
     const onMove = (e: PointerEvent) => {
       const dx = e.clientX - startX, dy = e.clientY - startY;
       const dist = Math.hypot(dx, dy);
@@ -970,12 +1222,12 @@ export function PcTimePanel({
         if (dist < (origin === 'list' ? 8 : 5)) return;
         // For list-handle drags, only take over once the pointer actually enters the time grid or all-day bar.
         if (origin === 'list' && fromHandle) {
-          const probe = hitTest(e.clientX, e.clientY, 0, durationInfo, false);
+          const probe = hitTest(e.clientX, e.clientY, 0, durationInfo, false, snapStep);
           if (!probe.hover) return;
         }
         // For unfocused list-line drags, ignore clearly vertical list scrolling until moving toward the side panel.
         if (origin === 'list' && !fromHandle && Math.abs(dy) > Math.abs(dx) * 1.4) {
-          const probe = hitTest(e.clientX, e.clientY, 0, durationInfo, false);
+          const probe = hitTest(e.clientX, e.clientY, 0, durationInfo, false, snapStep);
           if (!probe.hover) { cleanup(); return; }
         }
         active = true;
@@ -985,7 +1237,7 @@ export function PcTimePanel({
       }
 
       if (e.cancelable) e.preventDefault();
-      const { hover, headEl } = hitTest(e.clientX, e.clientY, grabOffsetY, durationInfo, origin !== 'list');
+      const { hover, headEl } = hitTest(e.clientX, e.clientY, grabOffsetY, durationInfo, origin !== 'list', snapStep);
       lastHover = hover;
       const nextHead = dayLocked && hover?.kind === 'list-head' && hover.day !== originDay ? null : headEl;
       if (nextHead !== highlightedHead) {
@@ -995,7 +1247,7 @@ export function PcTimePanel({
           highlightedHead = nextHead;
         }
       }
-      setDrag({ taskId: dragKey, title, baseSeq, dayLocked, originDay, durationInfo, origin, x: e.clientX, y: e.clientY, hover });
+      setDrag({ taskId: dragKey, title, baseSeq, isBlock, dayLocked, originDay, durationInfo, origin, x: e.clientX, y: e.clientY, hover });
     };
 
     const onUp = () => {
@@ -1030,7 +1282,7 @@ export function PcTimePanel({
     window.addEventListener('pointerup', onUp, true);
     window.addEventListener('pointercancel', onCancel, true);
     window.addEventListener('blur', onCancel);
-  }, [store.readOnly, hitTest, commitDrop, commitRepeatDrop]);
+  }, [store, days, hitTest, commitDrop, commitRepeatDrop, commitMoveBlock, commitPlaceSlot, commitRemoveSlot]);
 
   // Listen for dragging a list line in [data-tu-scroll="days"] onto the time grid.
   useEffect(() => {
@@ -1092,17 +1344,26 @@ export function PcTimePanel({
 
   const totalHeight = (GRID_END_HOUR - GRID_START_HOUR) * DEFAULT_HOUR_PX;
   const activeDragDur = drag ? (drag.durationInfo.kind === 'unknown' ? null : blockDurationMinutes(drag.durationInfo)) : null;
-  const blockedStart = blockedBandStartMinutes(activeDragDur);
+  const blockedStart = blockedBandStartMinutes(activeDragDur, drag?.isBlock ? BLOCK_SNAP_MINUTES : STEP_MINUTES);
   const blockedTop = timeToPx(blockedStart, DEFAULT_HOUR_PX);
   const blockedHeight = Math.max(0, totalHeight - blockedTop);
   const popTask = popover ? tasks.find(t => t.id === popover.taskId && !t.deleted_at) ?? store.getTask(popover.taskId) : null;
-  const popInfo = popTask ? readTaskDuration(popTask.own_values) : null;
+  const popBlock = popover?.block ? (timeBlocks.find(b => b.id === popover.block!.id && !b.deleted_at) ?? popover.block) : undefined;
+  const popInfo = popBlock
+    ? { kind: 'duration' as const, minutes: popBlock.minutes, raw: formatDurationMinutes(popBlock.minutes) }
+    : popTask ? readTaskDuration(popTask.own_values) : null;
   const durationChips = recentDurationChips(durationHistory);
   const colsCount = days.length || 3;
+  const activeHoverKey = !drag && !resize && !popover && !donePopover && !repeatTip && !dropChoice ? hoveredKey : null;
+  const hoverTipId = activeHoverKey ? 'v4-block-tip-' + activeHoverKey.replace(/[^a-zA-Z0-9_-]/g, '_') : undefined;
 
   const stepCustomDuration = (delta: -1 | 1) => {
     setPopover(old => {
       if (!old) return null;
+      if (old.block) {
+        const nextMin = Math.max(TIME_BLOCK_LIMITS.minMinutes, Math.min(DAY_MINUTES - old.startMin, old.stepperMin + delta * BLOCK_SNAP_MINUTES));
+        return { ...old, stepperMin: nextMin, inputText: formatDurationMinutes(nextMin), error: null };
+      }
       const nextMin = stepDurationMinutes(old.stepperMin, delta, old.startMin);
       return { ...old, stepperMin: nextMin, inputText: formatDurationMinutes(nextMin), error: null };
     });
@@ -1110,6 +1371,20 @@ export function PcTimePanel({
 
   const submitCustomDuration = () => {
     if (customComposingRef.current || !popover || !popTask || store.readOnly) return;
+    if (popBlock) {
+      const parsedMin = parseDurationMinutes(popover.inputText);
+      if (parsedMin === null || parsedMin < TIME_BLOCK_LIMITS.minMinutes) {
+        setPopover(old => old ? { ...old, error: '예: 45분, 1시간 30분처럼 입력해 주세요' } : null);
+        return;
+      }
+      if (popover.startMin + parsedMin > DAY_MINUTES) {
+        setPopover(old => old ? { ...old, error: '24:00을 넘을 수 없어요' } : null);
+        return;
+      }
+      setPopover(null);
+      void commitResizeBlock(popBlock, parsedMin);
+      return;
+    }
     const parsed = parseCustomDurationInput(popover.inputText, popover.startMin);
     if (!parsed.ok) {
       setPopover(old => old ? {
@@ -1152,6 +1427,13 @@ export function PcTimePanel({
           )}
           <button type="button" aria-label="뒤로" onClick={() => setAnchor(a => shiftGridAnchor(gridView!, a, 1))}>›</button>
         </div>
+
+        {pickingExtra && (
+          <div className={s.pickbar} role="status" data-v4-pc-pickbar="">
+            <span>‘{pickingExtra.title.trim() || '제목 없음'}’을 놓을 빈칸을 누르세요</span>
+            <button type="button" data-v4-pc-pickbar-cancel="" onClick={() => setPickingExtra(null)}>취소</button>
+          </div>
+        )}
 
         <div className={s.headGrid} style={{ '--cols': colsCount } as CSSProperties}>
           <span />
@@ -1257,12 +1539,19 @@ export function PcTimePanel({
                     // a menu, a drag or another write was open only closes that.
                     onPointerDown={e => {
                       slotDown.current = e.button === 0 && e.target === e.currentTarget && !store.readOnly
-                        && !popover && !donePopover && !repeatTip && !inline && !drag && !resize;
+                        && !popover && !donePopover && !repeatTip && !dropChoice && !inline && !drag && !resize;
                     }}
                     onClick={e => {
                       if (!slotDown.current || e.target !== e.currentTarget) return;
                       slotDown.current = false;
-                      openInline(d, slotAt(e.clientY - e.currentTarget.getBoundingClientRect().top, DEFAULT_HOUR_PX));
+                      const at = slotAt(e.clientY - e.currentTarget.getBoundingClientRect().top, DEFAULT_HOUR_PX);
+                      if (pickingExtra) {
+                        const targetTask = pickingExtra;
+                        setPickingExtra(null);
+                        void commitPlaceSlot(targetTask.id, d, at, true);
+                        return;
+                      }
+                      openInline(d, at);
                     }}>
                     {items.map(item => {
                       const widthPct = 100 / item.lanes;
@@ -1305,6 +1594,9 @@ export function PcTimePanel({
 
                       if (item.kind === 'repeat') {
                         const repEndMin = Math.min(DAY_MINUTES, item.startMin + blockDurationMinutes(item.durationInfo));
+                        const repFolder = folderLabelsOf(item.repeat.folder_id);
+                        const repDur = resize?.taskId === item.id ? resize.durationMin : blockDurationMinutes(item.durationInfo);
+                        const repDisplay = blockDisplayParts({ minutes: repDur, hasFolder: Boolean(repFolder), lanes: item.lanes });
                         const openRepDone = () => {
                           setPopover(null);
                           setRepeatTip(null);
@@ -1345,7 +1637,12 @@ export function PcTimePanel({
                             data-v4-repeat-block={item.id}
                             data-v4-done-block={item.done ? 'true' : undefined}
                             data-v4-done-part={item.done && item.partial ? 'true' : undefined}
-                            aria-label={`${item.title} 반복 할 일${item.done ? ' (끝냄)' : ''}`}
+                            aria-label={`${item.title} 반복 할 일${repFolder ? ' · ' + repFolder.path : ''}${item.done ? ' (끝냄)' : ''}`}
+                            aria-describedby={activeHoverKey === item.id ? hoverTipId : undefined}
+                            onMouseEnter={() => setHoveredKey(item.id)}
+                            onMouseLeave={() => setHoveredKey(k => (k === item.id ? null : k))}
+                            onFocus={() => setHoveredKey(item.id)}
+                            onBlur={() => setHoveredKey(k => (k === item.id ? null : k))}
                             onKeyDown={e => {
                               if (isImeComposing(e)) return;
                               if (e.key === 'Enter' || e.key === ' ') keyOpenRef.current = true;
@@ -1378,8 +1675,16 @@ export function PcTimePanel({
                                 : item.durationInfo.kind === 'goal' ? `${startText} · ${item.durationInfo.label}`
                                 : `${startText}\u2013${formatTimeMinutes(repEndMin)}`;
                               return twoLines
-                                ? <><span className={s.blockTitle + (tall ? ' ' + s.blockTitleTall : '')}>{title}</span><span className={s.blockSub}>{meta}</span></>
-                                : <span className={s.blockRow}><span className={s.blockTitle}>{title}</span><span className={s.blockMeta}>{meta}</span></span>;
+                                ? <>
+                                    <span className={s.blockTitle + (tall && !repDisplay.showFolder ? ' ' + s.blockTitleTall : '')}>{title}</span>
+                                    {(repDisplay.showFolder || repDisplay.showTime) && (
+                                      <span className={s.blockSubRow}>
+                                        {repDisplay.showFolder && repFolder && <span className={s.blockFolderLine} data-v4-block-folder="">{repFolder.leaf}</span>}
+                                        {repDisplay.showTime && <span className={s.blockSub}>{meta}</span>}
+                                      </span>
+                                    )}
+                                  </>
+                                : <span className={s.blockRow}><span className={s.blockTitle}>{title}</span>{repDisplay.showTime && <span className={s.blockMeta}>{meta}</span>}</span>;
                             })()}
                             {repCanResize && (
                               <span
@@ -1407,19 +1712,24 @@ export function PcTimePanel({
                       }
 
                       const isFlow = isImportedFlowTask(item.task);
-                      const canResize = isBlockResizable(item, store.readOnly);
+                      const canResize = item.slotKind === 'block'
+                        ? !store.readOnly && !item.done
+                        : isBlockResizable(item, store.readOnly);
                       const isResizing = resize?.taskId === item.id;
                       const activeHeight = isResizing
                         ? Math.max(14, Math.round((resize.durationMin / 60) * DEFAULT_HOUR_PX) - 2)
                         : item.height;
                       const blockStyle: CSSProperties = isResizing ? { ...style, height: activeHeight } : style;
-                      const isSelected = popover?.taskId === item.id || donePopover?.key === item.id;
+                      const isSelected = popover?.blockKey === item.id || donePopover?.key === item.id;
                       const isDragging = drag?.taskId === item.id;
                       const activeDurMin = isResizing ? resize.durationMin : blockDurationMinutes(item.durationInfo);
                       const endMin = item.startMin + activeDurMin;
                       const rangeText = (isResizing || item.durationInfo.kind === 'duration') && endMin <= DAY_MINUTES
                         ? `${formatTimeMinutes(item.startMin)}\u2013${formatTimeMinutes(endMin)}`
                         : null;
+                      const taskFolder = folderLabelsOf(item.task.folder_id);
+                      const taskDisplay = blockDisplayParts({ minutes: activeDurMin, hasFolder: Boolean(taskFolder), lanes: item.lanes });
+                      const frac = slotFractionLabel(item.slotIndex, item.slotTotal);
                       const cls = [
                         s.block,
                         item.durationInfo.kind === 'unknown' ? s.blockUnknown : '',
@@ -1427,6 +1737,7 @@ export function PcTimePanel({
                         isFlow ? s.blockFlow : '',
                         item.done ? s.blockDone : '',
                         item.done && item.partial ? s.blockPart : '',
+                        item.faint ? s.blockFaint : '',
                         isDragging ? s.blockDragging : '',
                         isResizing ? s.blockResizing : '',
                         isSelected ? s.blockSelected : '',
@@ -1435,10 +1746,11 @@ export function PcTimePanel({
                       const openDonePopover = () => {
                         setPopover(null);
                         setRepeatTip(null);
+                        setDropChoice(null);
                         setDonePopover(old => (old?.key === item.id ? null : {
                           kind: 'task',
                           key: item.id,
-                          taskId: item.id,
+                          taskId: item.task.id,
                           day: d,
                           startMin: item.startMin,
                           endMin: Math.min(DAY_MINUTES, endMin),
@@ -1453,15 +1765,21 @@ export function PcTimePanel({
                       const openOnTap = () => {
                         setDonePopover(null);
                         setRepeatTip(null);
+                        setDropChoice(null);
                         setPopover(old => {
-                          if (old?.taskId === item.id) return null;
-                          const stepperMin = initialCustomMinutes(item.durationInfo, item.startMin);
+                          if (old?.blockKey === item.id) return null;
+                          const stepperMin = item.block ? item.block.minutes : initialCustomMinutes(item.durationInfo, item.startMin);
                           return {
-                            taskId: item.id,
+                            blockKey: item.id,
+                            taskId: item.task.id,
                             day: d,
                             startMin: item.startMin,
                             baseSeq: item.task.seq,
-                            baseDuration: readExtra(item.task.own_values).duration ?? null,
+                            baseDuration: item.block ? null : (readExtra(item.task.own_values).duration ?? null),
+                            block: item.block,
+                            slotIndex: item.slotIndex,
+                            slotTotal: item.slotTotal,
+                            faint: item.faint,
                             top: item.top,
                             colIndex,
                             customOpen: false,
@@ -1472,10 +1790,15 @@ export function PcTimePanel({
                         });
                       };
 
-                      const taskMeta = item.done && item.partial ? (item.doneLabel ?? '여기까지')
+                      const baseTaskMeta = item.done && item.partial ? (item.doneLabel ?? '여기까지')
                         : rangeText ? rangeText + (isResizing ? ` · ${formatDurationMinutes(resize.durationMin)}` : '')
                         : item.durationInfo.kind === 'goal' ? `${startText} · ${item.durationInfo.label}`
                         : `${startText} · 길이 미정`;
+                      const taskMeta = [
+                        baseTaskMeta,
+                        frac,
+                        !item.done ? item.progressLabel : null,
+                      ].filter(Boolean).join(' · ');
                       return (
                         <Fragment key={item.id}>
                         <button type="button"
@@ -1486,6 +1809,14 @@ export function PcTimePanel({
                           data-v4-flow-block={isFlow ? 'true' : undefined}
                           data-v4-done-block={item.done ? 'true' : undefined}
                           data-v4-done-part={item.done && item.partial ? 'true' : undefined}
+                          data-v4-slot-kind={item.slotKind}
+                          data-v4-block-faint={item.faint ? 'true' : undefined}
+                          aria-label={`${item.title}${frac ? ' ' + frac : ''} ${formatTimeMinutes(item.startMin)}\u2013${formatTimeMinutes(Math.min(DAY_MINUTES, endMin))}${taskFolder ? ' · ' + taskFolder.path : ''}${item.done ? ' 끝냄' : ''}`}
+                          aria-describedby={activeHoverKey === item.id ? hoverTipId : undefined}
+                          onMouseEnter={() => setHoveredKey(item.id)}
+                          onMouseLeave={() => setHoveredKey(k => (k === item.id ? null : k))}
+                          onFocus={() => setHoveredKey(item.id)}
+                          onBlur={() => setHoveredKey(k => (k === item.id ? null : k))}
                           onKeyDown={e => {
                             if (isImeComposing(e)) return;
                             if (e.key === 'Enter' || e.key === ' ') {
@@ -1501,7 +1832,7 @@ export function PcTimePanel({
                             if (store.readOnly || isFlow) { openOnTap(); return; }
                             const rect = e.currentTarget.getBoundingClientRect();
                             startPointerDrag({
-                              subject: { kind: 'task', task: item.task },
+                              subject: { kind: 'task', task: item.task, block: item.block },
                               origin: 'block',
                               startX: e.clientX,
                               startY: e.clientY,
@@ -1512,17 +1843,22 @@ export function PcTimePanel({
                           {doneMark}
                           {twoLines ? (
                             <>
-                              <span className={s.blockTitle + (activeHeight >= 54 ? ' ' + s.blockTitleTall : '')}>
+                              <span className={s.blockTitle + (activeHeight >= 54 && !taskDisplay.showFolder ? ' ' + s.blockTitleTall : '')}>
                                 <span className={s.blockTitleText}>{item.title}</span>
                               </span>
-                              <span className={s.blockSub}>{taskMeta}</span>
+                              {(taskDisplay.showFolder || taskDisplay.showTime) && (
+                                <span className={s.blockSubRow}>
+                                  {taskDisplay.showFolder && taskFolder && <span className={s.blockFolderLine} data-v4-block-folder="">{taskFolder.leaf}</span>}
+                                  {taskDisplay.showTime && <span className={s.blockSub}>{taskMeta}</span>}
+                                </span>
+                              )}
                             </>
                           ) : (
                             <span className={s.blockRow}>
                               <span className={s.blockTitle}>
                                 <span className={s.blockTitleText}>{item.title}</span>
                               </span>
-                              <span className={s.blockMeta}>{taskMeta}</span>
+                              {taskDisplay.showTime && <span className={s.blockMeta}>{taskMeta}</span>}
                             </span>
                           )}
                           {canResize && (
@@ -1537,6 +1873,7 @@ export function PcTimePanel({
                                 e.preventDefault();
                                 startPointerResize({
                                   task: item.task,
+                                  block: item.block,
                                   day: d,
                                   startMin: item.startMin,
                                   startY: e.clientY,
@@ -1596,14 +1933,68 @@ export function PcTimePanel({
               })}
             </div>
 
-            {popover && popTask && popInfo && (
-              <div className={s.pop} role="dialog" aria-label="블록 메뉴" data-v4-duration-pop={popTask.id}
+            {activeHoverKey && hoverTipId && (() => {
+              let found: { entry: ReturnType<typeof layoutDayBlocks<GridEntry>>[number]; colIndex: number } | null = null;
+              for (let ci = 0; ci < days.length; ci++) {
+                const hit = (placedByDay.get(days[ci]) ?? []).find(p => p.id === activeHoverKey);
+                if (hit) { found = { entry: hit, colIndex: ci }; break; }
+              }
+              if (!found) return null;
+              const { entry, colIndex } = found;
+              const folderId = entry.kind === 'task' ? entry.task.folder_id : entry.repeat.folder_id;
+              const folder = folderLabelsOf(folderId);
+              const durMin = blockDurationMinutes(entry.durationInfo);
+              const endM = Math.min(DAY_MINUTES, entry.startMin + durMin);
+              const frac = entry.kind === 'task' ? slotFractionLabel(entry.slotIndex, entry.slotTotal) : null;
+              const tipTitle = entry.kind === 'repeat' ? `${entry.title} ↻` : `${entry.title}${frac ? ` (${frac})` : ''}`;
+              const tipMeta = [
+                `${formatTimeMinutes(entry.startMin)}\u2013${formatTimeMinutes(endM)}`,
+                entry.kind === 'task' && !entry.done ? entry.progressLabel : null,
+                entry.done ? (entry.partial ? (entry.doneLabel ?? '여기까지') : '끝냄') : null,
+              ].filter(Boolean).join(' · ');
+              const above = entry.top >= 64;
+              const posStyle: CSSProperties = {
+                top: above ? Math.max(4, entry.top - 6) : entry.top + entry.height + 6,
+                ...(colsCount === 1
+                  ? { left: 48 }
+                  : colIndex >= colsCount - 1
+                    ? { right: 8 }
+                    : { left: `calc(44px + ${colIndex} * (100% - 44px) / ${colsCount} + 4px)` }),
+              };
+              return (
+                <div id={hoverTipId} role="tooltip" data-v4-block-tooltip={entry.id}
+                  className={s.blockTip + (above ? ' ' + s.blockTipAbove : '')} style={posStyle}>
+                  <span className={s.blockTipTitle}>{tipTitle}</span>
+                  {folder && (
+                    <span className={s.blockTipFolder} data-v4-tooltip-folder="" style={{ '--fc': folderTintOf(folderId) } as CSSProperties}>
+                      <i aria-hidden="true" /><span>{folder.path}</span>
+                    </span>
+                  )}
+                  <span className={s.blockTipMeta}>{tipMeta}</span>
+                </div>
+              );
+            })()}
+
+            {popover && popTask && popInfo && (() => {
+              const popFolder = folderLabelsOf(popTask.folder_id);
+              const popExtra = !popTask.parent_id ? canPlaceBlockOnDay(popTask, timeBlocks, popover.day) : null;
+              const isMulti = popover.slotTotal > 1 || !!popover.faint;
+              return (
+              <div className={s.pop} role="dialog" aria-label="블록 메뉴" data-v4-duration-pop={popover.blockKey}
                 style={{
-                  top: Math.max(8, Math.min(totalHeight - (popover.customOpen ? 280 : 190), popover.top + 28)),
+                  top: Math.max(8, Math.min(totalHeight - (popover.customOpen ? 300 : 210), popover.top + 28)),
                   left: popover.colIndex >= colsCount - 1 ? undefined : 48,
                   right: popover.colIndex >= colsCount - 1 ? 8 : undefined,
                 }}>
-                {/* 블록 동작 (11/30): 끝냄 · 시간 해제 · 원래 줄로 가기. No delete here (시간 해제 keeps the line in the list). */}
+                {/* r2: folder navigation at the top of the popover — full path + '폴더 열기 ›' (separate from editing). */}
+                {popFolder && popTask.folder_id && (
+                  <button type="button" className={s.popFolder} data-v4-pop-folder={popTask.folder_id}
+                    style={{ '--fc': folderTintOf(popTask.folder_id) } as CSSProperties}
+                    onClick={() => { closeMenus(); onOpenFolder?.(popTask.folder_id!); }}>
+                    <i aria-hidden="true" /><span>{folderOpenLabel(popFolder.path)}</span><span aria-hidden="true">›</span>
+                  </button>
+                )}
+                {/* 블록 동작 (11/30 + T3): 끝냄(기록하기) · 시간 해제(이 칸 시간 빼기) · 원래 줄로 가기 (+ 한 칸 더 놓기). */}
                 <div className={s.blockActs} role="group" aria-label="블록 동작" data-v4-block-acts="">
                   {isOpenOngoing(popTask) ? (
                     // v5 r2: a 하는 중 task does not end from the grid; its first action records today.
@@ -1611,17 +2002,32 @@ export function PcTimePanel({
                       onClick={() => { closeMenus(); setRecordId(popTask.id); }}>기록하기</button>
                   ) : (
                     <button type="button" data-v4-block-act="done" disabled={store.readOnly}
+                      title={popover.slotTotal > 1 ? '할 일 하나라서 다른 칸도 함께 끝나요' : undefined}
                       onClick={() => void finishTaskBlock(popTask.id)}>끝냄</button>
                   )}
-                  <button type="button" data-v4-block-act="unplace" disabled={store.readOnly} title="오늘 목록에는 남아요"
+                  <button type="button" data-v4-block-act="unplace" disabled={store.readOnly}
+                    title={isMulti ? '이 칸만 빼요. 다른 칸과 목록은 남아요' : '오늘 목록에는 남아요'}
                     onClick={() => {
                       const target = popover;
                       closeMenus();
-                      void commitDrop(popTask.id, target.baseSeq, target.day, { kind: 'clear-time', day: target.day });
-                    }}>시간 해제</button>
+                      void commitRemoveSlot(
+                        popTask.id,
+                        target.block ? { kind: 'block', block: target.block } : { kind: 'main', day: target.day, baseSeq: target.baseSeq },
+                      );
+                    }}>{isMulti ? '이 칸 시간 빼기' : '시간 해제'}</button>
                   <button type="button" data-v4-block-act="line"
-                    onClick={() => goToLine({ kind: 'task', id: popTask.id, day: popover.day })}>원래 줄로 가기</button>
+                    onClick={() => goToLine({ kind: 'task', id: popTask.id, day: popTask.do_date ?? popover.day })}>원래 줄로 가기</button>
                 </div>
+                {popExtra && !popover.faint && (
+                  <button type="button" className={s.extraBtn} data-v4-block-extra="" disabled={store.readOnly || !popExtra.ok}
+                    title={popExtra.ok ? '다른 빈칸을 클릭해 나눠 놓아요' : popExtra.message}
+                    onClick={() => { closeMenus(); setPickingExtra(popTask); }}>
+                    + 한 칸 더 놓기{!popExtra.ok ? ` · ${popExtra.message}` : ''}
+                  </button>
+                )}
+                {popover.faint && (
+                  <p className={s.popNote} data-v4-faint-note="">다른 날에 남아 있는 시간 조각이에요. 위에서 뺄 수 있어요.</p>
+                )}
                 {popInfo.kind === 'goal' ? (
                   <>
                     <p><b>{popTask.title.trim() || '제목 없음'}</b> · 시간 목표</p>
@@ -1630,7 +2036,9 @@ export function PcTimePanel({
                 ) : (
                   <>
                     <p>
-                      <b>{popTask.title.trim() || '제목 없음'}</b> · 걸리는 시간 · 지금: {popInfo.kind === 'duration' ? popInfo.raw : (popInfo.raw ?? '없음')}
+                      <b>{popTask.title.trim() || '제목 없음'}</b>
+                      {popover.slotTotal > 1 ? ` (${popover.slotIndex}/${popover.slotTotal})` : ''}
+                      {' · '}{popBlock ? '이 칸 길이' : '걸리는 시간'} · 지금: {popInfo.kind === 'duration' ? popInfo.raw : (popInfo.raw ?? '없음')}
                     </p>
                     <div className={s.chips} role="group" aria-label="걸리는 시간 고르기">
                       {durationChips.map(chip => {
@@ -1641,7 +2049,15 @@ export function PcTimePanel({
                             aria-pressed={popInfo.kind === 'duration' && popInfo.raw === chip}
                             disabled={store.readOnly || pastMidnight}
                             title={pastMidnight ? '24:00을 넘을 수 없어요' : undefined}
-                            onClick={() => void pickDurationChip(popTask.id, popover.baseSeq, chip, popover.baseDuration)}>
+                            onClick={() => {
+                              if (popBlock) {
+                                const mins = parseDurationMinutes(chip);
+                                setPopover(null);
+                                if (mins !== null) void commitResizeBlock(popBlock, mins);
+                              } else {
+                                void pickDurationChip(popTask.id, popover.baseSeq, chip, popover.baseDuration);
+                              }
+                            }}>
                             {chip}
                           </button>
                         );
@@ -1657,13 +2073,13 @@ export function PcTimePanel({
                     </div>
                     {popover.customOpen && (
                       <div className={s.customBox} data-v4-duration-custom="">
-                        <div className={s.stepper} role="group" aria-label="15분 단위 조절">
-                          <button type="button" data-v4-duration-step="-1" aria-label="15분 줄이기"
-                            disabled={store.readOnly || popover.stepperMin <= MIN_DURATION_MINUTES}
+                        <div className={s.stepper} role="group" aria-label={popBlock ? '5분 단위 조절' : '15분 단위 조절'}>
+                          <button type="button" data-v4-duration-step="-1" aria-label={popBlock ? '5분 줄이기' : '15분 줄이기'}
+                            disabled={store.readOnly || popover.stepperMin <= (popBlock ? TIME_BLOCK_LIMITS.minMinutes : MIN_DURATION_MINUTES)}
                             onClick={() => stepCustomDuration(-1)}>−</button>
                           <span className={s.stepperVal} data-v4-duration-stepper-value="">{formatDurationMinutes(popover.stepperMin)}</span>
-                          <button type="button" data-v4-duration-step="1" aria-label="15분 늘리기"
-                            disabled={store.readOnly || popover.startMin + popover.stepperMin + RESIZE_STEP_MINUTES > DAY_MINUTES}
+                          <button type="button" data-v4-duration-step="1" aria-label={popBlock ? '5분 늘리기' : '15분 늘리기'}
+                            disabled={store.readOnly || popover.startMin + popover.stepperMin + (popBlock ? BLOCK_SNAP_MINUTES : RESIZE_STEP_MINUTES) > DAY_MINUTES}
                             onClick={() => stepCustomDuration(1)}>+</button>
                         </div>
                         <form className={s.customForm} onSubmit={e => { e.preventDefault(); if (!customComposingRef.current) submitCustomDuration(); }}>
@@ -1677,20 +2093,22 @@ export function PcTimePanel({
                               customComposingRef.current = false;
                               const v = e.currentTarget.value;
                               const parsed = parseDurationMinutes(v);
+                              const minM = popBlock ? TIME_BLOCK_LIMITS.minMinutes : MIN_DURATION_MINUTES;
                               setPopover(old => old ? {
                                 ...old,
                                 inputText: v,
-                                stepperMin: parsed !== null && parsed >= MIN_DURATION_MINUTES ? parsed : old.stepperMin,
+                                stepperMin: parsed !== null && parsed >= minM ? parsed : old.stepperMin,
                                 error: null,
                               } : null);
                             }}
                             onChange={e => {
                               const v = e.target.value;
                               const parsed = parseDurationMinutes(v);
+                              const minM = popBlock ? TIME_BLOCK_LIMITS.minMinutes : MIN_DURATION_MINUTES;
                               setPopover(old => old ? {
                                 ...old,
                                 inputText: v,
-                                stepperMin: parsed !== null && parsed >= MIN_DURATION_MINUTES ? parsed : old.stepperMin,
+                                stepperMin: parsed !== null && parsed >= minM ? parsed : old.stepperMin,
                                 error: null,
                               } : null);
                             }}
@@ -1712,19 +2130,64 @@ export function PcTimePanel({
                   <p className={s.popNote} data-v4-flow-note="">{FLOW_DRAG_TIP}</p>
                 )}
               </div>
+              );
+            })()}
+
+            {dropChoice && (
+              <div className={s.pop} role="dialog" aria-label="시간 놓기 고르기" data-v4-drop-choice={dropChoice.taskId}
+                style={{
+                  top: Math.max(8, Math.min(totalHeight - 130, dropChoice.top + 8)),
+                  left: dropChoice.colIndex >= colsCount - 1 ? undefined : 48,
+                  right: dropChoice.colIndex >= colsCount - 1 ? 8 : undefined,
+                }}>
+                <p><b>{dropChoice.title}</b> · {formatTimeMinutes(dropChoice.startMin)}</p>
+                <div className={s.blockActs} role="group" aria-label="시간 놓기 방법">
+                  <button type="button" data-v4-drop-opt="move" onClick={() => {
+                    const dc = dropChoice;
+                    setDropChoice(null);
+                    const cur = store.getTask(dc.taskId);
+                    const curBlocks = store.getTimeBlocks?.() ?? [];
+                    const firstBlock = cur ? taskSlots(cur, curBlocks, dc.day).find(sl => sl.kind === 'block') : undefined;
+                    if (cur && cur.do_unit === 'day' && cur.do_date === dc.day) {
+                      void commitDrop(dc.taskId, dc.baseSeq, dc.originDay, { kind: 'set-time', day: dc.day, time: formatTimeMinutes(dc.startMin) });
+                    } else if (firstBlock?.blockId) {
+                      const blk = curBlocks.find(b => b.id === firstBlock.blockId && !b.deleted_at);
+                      if (blk) void commitMoveBlock(blk, dc.day, dc.startMin);
+                    } else {
+                      void commitPlaceSlot(dc.taskId, dc.day, dc.startMin, false);
+                    }
+                  }}>여기로 옮기기</button>
+                  <button type="button" data-v4-drop-opt="extra" onClick={() => {
+                    const dc = dropChoice;
+                    setDropChoice(null);
+                    void commitPlaceSlot(dc.taskId, dc.day, dc.startMin, true);
+                  }}>한 칸 더 놓기</button>
+                </div>
+              </div>
             )}
 
             {donePopover && (() => {
               const donePopDeletedRepeat = donePopover.kind === 'repeat' && Boolean(
                 (repeats.find(r => r.id === donePopover.repeatId) ?? store.getRepeats().find(r => r.id === donePopover.repeatId))?.deleted_at,
               );
+              const doneFolderId = donePopover.kind === 'task'
+                ? (tasks.find(t => t.id === donePopover.taskId) ?? store.getTask(donePopover.taskId))?.folder_id
+                : (repeats.find(r => r.id === donePopover.repeatId) ?? store.getRepeats().find(r => r.id === donePopover.repeatId))?.folder_id;
+              const doneFolder = folderLabelsOf(doneFolderId);
               return (
               <div className={s.pop} role="dialog" aria-label="끝낸 블록 메뉴" data-v4-done-pop={donePopover.key}
                 style={{
-                  top: Math.max(8, Math.min(totalHeight - 150, donePopover.top + 28)),
+                  top: Math.max(8, Math.min(totalHeight - 170, donePopover.top + 28)),
                   left: donePopover.colIndex >= colsCount - 1 ? undefined : 48,
                   right: donePopover.colIndex >= colsCount - 1 ? 8 : undefined,
                 }}>
+                {doneFolder && doneFolderId && (
+                  <button type="button" className={s.popFolder} data-v4-pop-folder={doneFolderId}
+                    style={{ '--fc': folderTintOf(doneFolderId) } as CSSProperties}
+                    onClick={() => { closeMenus(); onOpenFolder?.(doneFolderId); }}>
+                    <i aria-hidden="true" /><span>{folderOpenLabel(doneFolder.path)}</span><span aria-hidden="true">›</span>
+                  </button>
+                )}
                 <p className={s.donePopTitle}>
                   <span className={s.doneCheck} aria-hidden="true">✓</span>
                   {donePopover.kind === 'repeat' && <span className={s.doneRepeat} aria-hidden="true">↻</span>}
@@ -1790,15 +2253,22 @@ export function PcTimePanel({
                 );
               }
               const repEnd = Math.min(DAY_MINUTES, rep.startMin + blockDurationMinutes(rep.durationInfo));
-              const repFolder = folderNameOf(rep.repeat.folder_id);
+              const repFolder = folderLabelsOf(rep.repeat.folder_id);
               return (
                 <div className={s.pop} role="dialog" aria-label="반복 블록 메뉴" data-v4-repeat-pop={rep.id}
                   style={{
-                    top: Math.max(8, Math.min(totalHeight - 170, repeatTip.top + 28)),
+                    top: Math.max(8, Math.min(totalHeight - 190, repeatTip.top + 28)),
                     left: repeatTip.colIndex >= colsCount - 1 ? undefined : 48,
                     right: repeatTip.colIndex >= colsCount - 1 ? 8 : undefined,
                   }}>
-                  <p><b>{rep.title}</b> ↻ · {formatTimeMinutes(rep.startMin)}{'–'}{formatTimeMinutes(repEnd)}{repFolder ? ' · ' + repFolder : ''}</p>
+                  {repFolder && rep.repeat.folder_id && (
+                    <button type="button" className={s.popFolder} data-v4-pop-folder={rep.repeat.folder_id}
+                      style={{ '--fc': folderTintOf(rep.repeat.folder_id) } as CSSProperties}
+                      onClick={() => { closeMenus(); onOpenFolder?.(rep.repeat.folder_id!); }}>
+                      <i aria-hidden="true" /><span>{folderOpenLabel(repFolder.path)}</span><span aria-hidden="true">›</span>
+                    </button>
+                  )}
+                  <p><b>{rep.title}</b> ↻ · {formatTimeMinutes(rep.startMin)}{'–'}{formatTimeMinutes(repEnd)}{repFolder ? ' · ' + repFolder.path : ''}</p>
                   <div className={s.blockActs} role="group" aria-label="이번 회차 동작" data-v4-block-acts="">
                     <button type="button" data-v4-block-act="done" disabled={store.readOnly}
                       onClick={() => void finishRepeatBlock(rep.repeat.id, rep.day)}>끝냄</button>

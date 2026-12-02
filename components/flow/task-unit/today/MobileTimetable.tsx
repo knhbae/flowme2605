@@ -12,15 +12,20 @@ import { addDays } from '../../../../lib/flow/task-unit/compute/dates';
 import { isImeComposing } from '../../../../lib/flow/task-unit/compute/line-input';
 import {
   blockKeyOpens, canLiftBlock, defaultWriteFolder, dragStartMinutes, edgeScrollStep, gridHeight, gridStartHour, hm,
-  layoutTimetable, minuteY, nextFreeSlot, nextLength, pressMove, shiftedStart, timetableDay, ttDayLabel,
-  TT_ADJUST_MIN, TT_NO_FOLDER, TT_SLOT_PX, TT_SUPPRESS_CLICK_MS, undoneWriteText, writeMemoFor, type TtTimed, type TtUnplaced,
+  layoutTimetable, minuteY, nextBlockLength, nextFreeSlot, nextLength, pressMove, shiftedStart, timetableDay, ttDayLabel,
+  TT_ADJUST_MIN, TT_HOUR_PX, TT_NO_FOLDER, TT_SLOT_PX, TT_SUPPRESS_CLICK_MS, undoneWriteText, writeMemoFor, type TtTimed, type TtUnplaced,
 } from '../../../../lib/flow/task-unit/compute/mobile-timetable';
+import {
+  BLOCK_SNAP_MINUTES, BLOCK_TWO_LINE_MIN_MINUTES, blockDisplayParts, canPlaceBlockOnDay,
+  dragStartMinutesSnapped, folderDisplayLabels, folderOpenLabel, resizeDurationMinutesSnapped, slotFractionLabel,
+} from '../../../../lib/flow/task-unit/compute/time-block-ui';
 import type { DailyTarget } from '../../../../lib/flow/task-unit/compute/search';
 import { blockDurationMinutes, DAY_MINUTES, type DurationInfo } from '../../../../lib/flow/task-unit/compute/time-grid';
 import { monthDay, repeatOnDList } from '../../../../lib/flow/task-unit/compute/today-d4';
 import { isOpenOngoing } from '../../../../lib/flow/task-unit/model/ongoing-read';
 import type { TuOccurrence, TuRepeat } from '../../../../lib/flow/task-unit/model/stage3';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
+import { taskSlots, type TuTimeBlock } from '../../../../lib/flow/task-unit/model/time-blocks';
 import type { TuTask } from '../../../../lib/flow/task-unit/model/types';
 import { activeSeriesFor } from '../../../../lib/flow/task-unit/repeat/edit-model';
 import { folderColors } from '../folders/FolderIcon';
@@ -55,30 +60,40 @@ export type MobileTimetableProps = {
   head?: HTMLElement | null;
   /** 목록에서 보기: the list comes back and the line is shown there. */
   showLine: (target: DailyTarget) => void;
+  /** Item #5: tapping the folder name at the top of the block sheet opens that folder. */
+  openFolder?: (folderId: string) => void;
   /** Test hooks. */
   nowMinutes?: number;
   initialSheet?: TtSheet | null;
+  initialPickingExtraTaskId?: string | null;
 };
 
 /** 목록에서 보기 for a done block opens today's '끝낸 일' fold (done-reveal.ts; the PC done menu uses it too). */
 export { revealDoneRow };
 
+const EMPTY_BLOCKS: readonly TuTimeBlock[] = [];
 const NO_FOLDER_COLOR = 'var(--fc-slate, #5f6470)';
 const nowMinutesOf = () => { const d = new Date(); return d.getHours() * 60 + d.getMinutes(); };
 const subjectOf = (e: TtTimed | TtUnplaced): TtSubject => e.kind === 'task'
-  ? { kind: 'task', task: e.task, baseSeq: e.task.seq }
+  ? { kind: 'task', task: e.task, baseSeq: e.task.seq, block: 'block' in e ? e.block : undefined }
   : { kind: 'repeat', repeat: e.repeat, day: e.day, occurrence: e.occurrence, baseSeq: e.occurrence?.seq ?? 0 };
 
 type Press = { key: string; subject: TtSubject; info: DurationInfo; from: number; at: number; x: number; y: number; lastY: number; grab: number; lifted: boolean; timer: ReturnType<typeof setTimeout> };
+type ResizeDrag = { key: string; subject: TtSubject; startMin: number; initialMin: number; minutes: number; startY: number };
 
-export function MobileTimetable({ store, tasks, repeats, occurrences, paused, today, day, setDay, head, showLine, nowMinutes: fixedNow, initialSheet = null }: MobileTimetableProps) {
+export function MobileTimetable({ store, tasks, repeats, occurrences, paused, today, day, setDay, head, showLine, openFolder, nowMinutes: fixedNow, initialSheet = null, initialPickingExtraTaskId = null }: MobileTimetableProps) {
   const folders = useSyncExternalStore(store.subscribe, store.getFolders, store.getFolders);
+  const getBlocks = () => store.getTimeBlocks?.() ?? EMPTY_BLOCKS;
+  const timeBlocks = useSyncExternalStore(store.subscribe, getBlocks, getBlocks);
   const actions = useOptionalTaskActions();
   /** 기록하기 on a 하는 중 block: the same record sheet as the 하는 중 row's. */
   const [record, setRecord] = useState<string | null>(null);
   const barSpace = useBottomBarSpace();
   const [nowMin, setNowMin] = useState(() => fixedNow ?? nowMinutesOf());
   const [sheet, setSheet] = useState<TtSheet | null>(initialSheet);
+  const [pickingExtra, setPickingExtra] = useState<TuTask | null>(() => (
+    initialPickingExtraTaskId ? tasks.find(t => t.id === initialPickingExtraTaskId && !t.deleted_at) ?? null : null
+  ));
   // The write sheet's kept text and last folder belong to this owner only (an account switch starts empty).
   const wm = writeMemoFor(store.owner);
   const [wFold, setWFold] = useState<string | null>(() => defaultWriteFolder(wm.last, Date.now(), folders));
@@ -87,18 +102,25 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
   const [wFind, setWFind] = useState<string | null>(null);
   const [pressKey, setPressKey] = useState<string | null>(null);
   const [lift, setLift] = useState<{ key: string; at: number } | null>(null);
+  const [resizing, setResizing] = useState<{ key: string; minutes: number } | null>(null);
   const [inset, setInset] = useState(0);
   const bodyRef = useRef<HTMLDivElement>(null), gridRef = useRef<HTMLDivElement>(null), inputRef = useRef<HTMLInputElement>(null);
-  const composing = useRef(false), suppressUntil = useRef(0), pressRef = useRef<Press | null>(null);
+  const composing = useRef(false), suppressUntil = useRef(0), pressRef = useRef<Press | null>(null), resizeRef = useRef<ResizeDrag | null>(null);
 
-  const model = useMemo(() => timetableDay({ tasks, repeats, occurrences, paused, day, today }), [tasks, repeats, occurrences, paused, day, today]);
+  const model = useMemo(() => timetableDay({
+    tasks, repeats, occurrences, paused, day, today, timeBlocks,
+    dayRecords: id => store.getDayRecords(id),
+  }), [tasks, repeats, occurrences, paused, day, today, timeBlocks, store]);
   const startHour = gridStartHour(model.timed);
   const placed = useMemo(() => layoutTimetable(model.timed, startHour), [model.timed, startHour]);
-  const period = useMemo(() => periodCandidates(tasks, day), [tasks, day]);
-  const ongoingWaiting = useMemo(() => ongoingCandidates(tasks, day, today), [tasks, day, today]);
+  const period = useMemo(() => periodCandidates(tasks, day, timeBlocks), [tasks, day, timeBlocks]);
+  const periodAll = useMemo(() => periodCandidates(tasks, day, timeBlocks, { includePlaced: true }), [tasks, day, timeBlocks]);
+  const ongoingWaiting = useMemo(() => ongoingCandidates(tasks, day, today, timeBlocks), [tasks, day, today, timeBlocks]);
+  const ongoingAll = useMemo(() => ongoingCandidates(tasks, day, today, timeBlocks, { includePlaced: true }), [tasks, day, today, timeBlocks]);
   const adr = adrSummary(day, model.unplaced, period.week, period.month, ongoingWaiting);
   const folderTitle = useMemo(() => new Map(folders.filter(f => !f.deleted_at).map(f => [f.id, f.title.trim() || TT_NO_FOLDER])), [folders]);
   const folderName = (id: string | null) => (id ? folderTitle.get(id) ?? null : null);
+  const folderLabels = (id: string | null) => folderDisplayLabels(id, folders);
   const folderColor = (id: string | null) => {
     const f = id ? folders.find(row => row.id === id && !row.deleted_at) : undefined;
     return f ? (folderColors[f.color ?? 'indigo'] ?? folderColors.indigo)[1] : NO_FOLDER_COLOR;
@@ -116,7 +138,7 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
   // A new day opens at the now line (a third down the view) or at its first block / 08:00; open sheets close.
   const shownDay = useRef(day);
   useLayoutEffect(() => {
-    if (shownDay.current !== day) { shownDay.current = day; setSheet(null); }
+    if (shownDay.current !== day) { shownDay.current = day; setSheet(null); setPickingExtra(null); }
     const body = bodyRef.current;
     if (!body) return;
     const first = day === today ? nowMinutesOf() : Math.min(8 * 60, ...model.timed.map(t => t.startMin));
@@ -157,14 +179,19 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
     }
   }
 
-  // ---- long press: 0.45 s still lifts a block (buzz); it then snaps to 30 minutes and scrolls the body at its edges ----
+  // ---- long press: 0.45 s still lifts a block (buzz); time blocks snap to 5 min, main/repeat blocks snap to 30 min ----
   const drag = useRef<{ end: (keepLift?: boolean) => void; lifted: (p: Press) => void }>({ end: () => {}, lifted: () => {} });
   useEffect(() => {
     let frame = 0;
     const place = () => {
       const p = pressRef.current, grid = gridRef.current;
       if (!p?.lifted || !grid) return;
-      const at = dragStartMinutes(p.lastY, grid.getBoundingClientRect().top, p.grab, p.info, live.current.startHour);
+      const isBlockSlot = p.subject.kind === 'task' && !!p.subject.block;
+      const at = isBlockSlot
+        ? dragStartMinutesSnapped(
+            p.lastY, grid.getBoundingClientRect().top, p.grab, blockDurationMinutes(p.info), live.current.startHour, TT_HOUR_PX, BLOCK_SNAP_MINUTES,
+          )
+        : dragStartMinutes(p.lastY, grid.getBoundingClientRect().top, p.grab, p.info, live.current.startHour);
       if (at !== p.at) { p.at = at; setLift({ key: p.key, at }); }
     };
     const loop = () => {
@@ -195,15 +222,30 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
       },
     };
     const move = (e: PointerEvent) => {
+      const rz = resizeRef.current;
+      if (rz) {
+        const next = resizeDurationMinutesSnapped(rz.startMin, rz.initialMin, e.clientY - rz.startY, TT_HOUR_PX, BLOCK_SNAP_MINUTES);
+        if (next !== rz.minutes) { rz.minutes = next; setResizing({ key: rz.key, minutes: next }); }
+        return;
+      }
       const p = pressRef.current;
       if (!p) return;
       const step = pressMove(p.lifted, e.clientX - p.x, e.clientY - p.y);
       if (step === 'cancel') end();
       else if (step === 'drag') { p.lastY = e.clientY; place(); }
     };
-    // Once lifted, the finger moves the block, not the page.
-    const touchMove = (e: TouchEvent) => { if (pressRef.current?.lifted && e.cancelable) e.preventDefault(); };
+    // Once lifted or resizing, the finger moves the block, not the page.
+    const touchMove = (e: TouchEvent) => { if ((pressRef.current?.lifted || resizeRef.current) && e.cancelable) e.preventDefault(); };
     const up = () => {
+      const rz = resizeRef.current;
+      if (rz) {
+        resizeRef.current = null;
+        suppressUntil.current = Date.now() + TT_SUPPRESS_CLICK_MS;
+        if (rz.minutes === rz.initialMin) { setResizing(null); return; }
+        const { store: st } = live.current;
+        void commit(ttLength(st, rz.subject, rz.minutes, 'resize')).finally(() => setResizing(null));
+        return;
+      }
       const p = pressRef.current;
       if (!p) return;
       if (!p.lifted) { end(); return; }
@@ -213,14 +255,14 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
       const { store: st, day: d, today: t } = live.current;
       void commit(ttSetTime(st, p.subject, d, p.at, t, 'move')).finally(() => setLift(null));
     };
-    const cancel = () => end();
+    const cancel = () => { resizeRef.current = null; setResizing(null); end(); };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', up);
     window.addEventListener('pointercancel', cancel);
     window.addEventListener('blur', cancel);
     document.addEventListener('touchmove', touchMove, { passive: false });
     return () => {
-      end();
+      cancel();
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', up);
       window.removeEventListener('pointercancel', cancel);
@@ -229,8 +271,20 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  function startBlockResize(e: ReactPointerEvent<HTMLSpanElement>, item: TtTimed) {
+    if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if (item.kind !== 'task' || item.slotKind !== 'block' || !item.block) return;
+    if (store.readOnly || item.done) return;
+    e.stopPropagation();
+    drag.current.end();
+    const initialMin = blockDurationMinutes(item.durationInfo);
+    resizeRef.current = { key: item.key, subject: subjectOf(item), startMin: item.startMin, initialMin, minutes: initialMin, startY: e.clientY };
+    setResizing({ key: item.key, minutes: initialMin });
+  }
+
   function pressBlock(e: ReactPointerEvent<HTMLDivElement>, item: TtTimed) {
     if (e.pointerType === 'mouse' && e.button !== 0) return;
+    if ((e.target as Element | null)?.closest('[data-v4-tt-resize]')) return;
     // v5 r2: no circle on the block any more; the whole block lifts.
     if (!canLiftBlock({ done: item.done, onCheck: false, readOnly: store.readOnly, sheetOpen: !!sheet })) return;
     drag.current.end();
@@ -289,6 +343,20 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
     close();
     void commit(ttSetTime(store, subjectOf(entry), day, at, today, 'place'));
   }
+  function placeTaskAt(task: TuTask, at: number, forceBlock = false) {
+    close();
+    void commit(ttSetTime(store, { kind: 'task', task }, day, at, today, 'place', { forceBlock }));
+  }
+  function pickSlot(at: number) {
+    if (Date.now() < suppressUntil.current || store.readOnly) return;
+    if (pickingExtra) {
+      const task = pickingExtra;
+      setPickingExtra(null);
+      void commit(ttSetTime(store, { kind: 'task', task }, day, at, today, 'place', { forceBlock: true }));
+      return;
+    }
+    openPick(at);
+  }
   /**
    * A candidate of '시간 없음 · 이번 주 안에' (decision #5): the same 할 일 메뉴 as everywhere, with '오늘 빈 시간에 놓기: 15:00 ·
    * 16:00 · 고르기' on top. A chip puts it on this day at that time; closing the menu leaves it without a time. Without the
@@ -337,36 +405,72 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
     if (!item) return null;
     const dur = blockDurationMinutes(item.durationInfo), end = Math.min(DAY_MINUTES, item.startMin + dur);
     const subject = subjectOf(item), ro = store.readOnly;
+    const isBlockSlot = item.kind === 'task' && item.slotKind === 'block';
     const startTo = (d: number) => shiftedStart(item.startMin, d, item.durationInfo, startHour);
-    const lenTo = (d: number) => nextLength(item.durationInfo, d, item.startMin);
+    const lenTo = (d: number) => isBlockSlot
+      ? nextBlockLength(dur, d, item.startMin)
+      : nextLength(item.durationInfo, d, item.startMin);
+    const adjustChips = isBlockSlot
+      ? ([['start', -TT_ADJUST_MIN, '시작 −30분'], ['start', TT_ADJUST_MIN, '시작 +30분'], ['len', -TT_ADJUST_MIN, '길이 −30분'], ['len', TT_ADJUST_MIN, '길이 +30분'], ['len', -5, '길이 −5분'], ['len', 5, '길이 +5분']] as const)
+      : ([['start', -TT_ADJUST_MIN, '시작 −30분'], ['start', TT_ADJUST_MIN, '시작 +30분'], ['len', -TT_ADJUST_MIN, '길이 −30분'], ['len', TT_ADJUST_MIN, '길이 +30분']] as const);
     const lineShown = item.kind === 'task' || day < today || repeatOnDList(day, today, 'day');
     const ongoing = isOngoing(item);
+    const fLabels = folderLabels(item.folderId);
+    const slotTotal = item.kind === 'task' ? (item.slotTotal ?? 1) : 1;
+    const frac = item.kind === 'task' ? slotFractionLabel(item.slotIndex ?? 1, slotTotal) : null;
+    const extraCheck = item.kind === 'task' && !item.task.parent_id ? canPlaceBlockOnDay(item.task, timeBlocks, day) : null;
+    const faint = item.kind === 'task' && !!item.faint;
     return <>
+      {/* r2: folder navigation at the top of the block sheet — full path + '폴더 열기 ›' (separate from editing). */}
+      {fLabels && item.folderId && (
+        <button type="button" className={s.sheetFolder} data-v4-tt-sheet-folder={item.folderId}
+          style={{ '--fc': folderColor(item.folderId) } as CSSProperties}
+          onClick={() => { close(); openFolder?.(item.folderId!); }}>
+          <span className={s.dot} aria-hidden="true" /><span>{folderOpenLabel(fLabels.path)}</span><span className={s.sheetFolderGo} aria-hidden="true">›</span>
+        </button>
+      )}
       <h3>{item.title}{item.kind === 'repeat' ? ' ↻' : ''}</h3>
-      <p className={s.sub}>{hm(item.startMin)}–{hm(end)} · {folderName(item.folderId) ?? TT_NO_FOLDER}</p>
+      <p className={s.sub}>
+        {hm(item.startMin)}–{hm(end)}
+        {frac ? ` · ${frac}` : ''}
+        {item.kind === 'task' && item.progressLabel ? ` · ${item.progressLabel}` : ''}
+        {fLabels ? ` · ${fLabels.path}` : ''}
+      </p>
+      {faint && <p className={s.faintNote} data-v4-tt-faint-note="">다른 날에 남아 있는 시간 조각이에요. 필요 없으면 아래에서 뺄 수 있어요.</p>}
       {/* v5 r2: the first row finishes (끝내기), records a 하는 중 task (기록하기, it does not end), or reopens a done one. */}
       <div className={s.acts}>
         {ongoing && item.kind === 'task'
           ? <button type="button" className={s.act + ' ' + s.actFirst} data-v4-tt-act="record" disabled={ro}
               onClick={() => { close(); setRecord(item.task.id); }}>기록하기<small>오늘 한 만큼과 한 줄을 남겨요</small></button>
           : <button type="button" className={s.act + ' ' + s.actFirst} data-v4-tt-act="done" disabled={ro}
-              onClick={() => { close(); toggleDone(item); }}>{item.done ? '끝냄 취소' : '끝내기'}</button>}
+              onClick={() => { close(); toggleDone(item); }}>
+              {item.done ? '끝냄 취소' : '끝내기'}
+              {!item.done && slotTotal > 1 && <small>할 일 하나라서 다른 칸도 함께 끝나요</small>}
+            </button>}
       </div>
       {!item.done && <div className={s.chips} data-v4-tt-adjust="">
-        {([['start', -TT_ADJUST_MIN, '시작 −30분'], ['start', TT_ADJUST_MIN, '시작 +30분'], ['len', -TT_ADJUST_MIN, '길이 −30분'], ['len', TT_ADJUST_MIN, '길이 +30분']] as const).map(([k, d, label]) => {
+        {adjustChips.map(([k, d, label]) => {
           const next = k === 'start' ? startTo(d) : lenTo(d);
           return <button key={k + d} type="button" className={s.chip} data-v4-tt-adj={k + ':' + d} disabled={ro || next === null}
             onClick={() => { if (next !== null) void commit(k === 'start' ? ttSetTime(store, subject, day, next, today, 'shift') : ttLength(store, subject, next)); }}>{label}</button>;
         })}
       </div>}
       <div className={s.acts}>
+        {!item.done && item.kind === 'task' && !item.task.parent_id && extraCheck && (
+          <button type="button" className={s.act} data-v4-tt-act="extra" disabled={ro || !extraCheck.ok}
+            onClick={() => { close(); setPickingExtra(item.task); }}>
+            한 칸 더 놓기
+            <small>{extraCheck.ok ? '다른 빈칸을 눌러 나눠 놓아요' : extraCheck.message}</small>
+          </button>
+        )}
         {!item.done && <button type="button" className={s.act} data-v4-tt-act="unplace" disabled={ro}
           onClick={() => { close(); void commit(ttClearTime(store, subject, day, today)); }}>
-          시간 해제<small>{day === today ? '오늘' : '그날'} 목록에는 남아요</small></button>}
+          {slotTotal > 1 || faint ? '이 칸 시간 빼기' : '시간 해제'}
+          <small>{slotTotal > 1 ? '다른 칸과 목록은 남아요' : `${day === today ? '오늘' : '그날'} 목록에는 남아요`}</small></button>}
         {lineShown ? <button type="button" className={s.act} data-v4-tt-act="line" onClick={() => {
           close();
           showLine(item.kind === 'task'
-            ? { kind: 'task', id: item.task.id, day, unit: 'day', folderId: item.folderId }
+            ? { kind: 'task', id: item.task.id, day: item.task.do_date ?? day, unit: item.task.do_unit, folderId: item.folderId }
             : { kind: 'repeat', id: item.repeat.id, day, unit: 'day', folderId: item.folderId });
           if (item.done) revealDoneRow(item.key, day === today);
         }}>목록에서 보기<small>기록·진행률·폴더는 여기서</small></button>
@@ -382,26 +486,56 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
   const candidate = (task: TuTask, meta: string) => <button key={task.id} type="button" className={s.pick} data-v4-tt-candidate={task.id}
     style={{ '--fc': folderColor(task.folder_id) } as CSSProperties} onClick={() => openPlaceMenu(task)}>
     <span className={s.dot} aria-hidden="true" /><span className={s.pickTitle}>{task.title.trim() || '제목 없음'}</span><span className={s.f}>{meta}</span></button>;
+  const slotCandidate = (task: TuTask, at: number, extraMeta?: string) => {
+    const slotsOnDay = taskSlots(task, timeBlocks, day);
+    const elig = canPlaceBlockOnDay(task, timeBlocks, day);
+    const fName = folderName(task.folder_id) ?? TT_NO_FOLDER;
+    const meta = !elig.ok ? elig.message
+      : slotsOnDay.length > 0 ? `${hm(slotsOnDay[0].start)} 있음 · 한 칸 더`
+      : extraMeta ? `${extraMeta} · ${fName}` : fName;
+    return <button key={task.id} type="button" className={s.pick} data-v4-tt-place={task.id} disabled={!elig.ok}
+      style={{ '--fc': folderColor(task.folder_id) } as CSSProperties}
+      onClick={() => placeTaskAt(task, at, slotsOnDay.length > 0)}>
+      <span className={s.dot} aria-hidden="true" /><span className={s.pickTitle}>{task.title.trim() || '제목 없음'}</span>
+      <span className={s.f}>{meta}</span></button>;
+  };
   const pickSheet = (at: number | null) => {
     const list = at === null, dayName = day === today ? '오늘' : monthDay(day);
+    const ogList = list ? ongoingWaiting : ongoingAll;
+    const wkList = list ? period.week : periodAll.week;
+    const moList = list ? period.month : periodAll.month;
+    // When tapping an empty slot, also offer open day-tasks already placed on this day (under the 4/day limit) for adding another slot.
+    const seenIds = new Set<string>([
+      ...model.unplaced.filter(u => u.kind === 'task').map(u => u.task.id),
+      ...ogList.map(t => t.id), ...wkList.map(t => t.id), ...moList.map(t => t.id),
+    ]);
+    const placedExtras = list ? [] : tasks.filter(t =>
+      !t.deleted_at && !t.parent_id && t.status === 'open' && !seenIds.has(t.id)
+      && t.do_unit === 'day' && t.do_date === day && taskSlots(t, timeBlocks, day).length > 0
+      && canPlaceBlockOnDay(t, timeBlocks, day).ok,
+    );
+    const hasAny = list ? adr.total > 0 : (model.unplaced.length + ogList.length + wkList.length + moList.length + placedExtras.length > 0);
     return <>
       <h3>{list ? '시간 없는 할 일' : `${hm(at)}에 놓을 할 일`}</h3>
       <p className={s.sub}>{list ? '고르면 할 일 메뉴에서 빈 시간에 놓을 수 있어요' : '고르면 30분으로 들어갑니다'}</p>
       <button type="button" className={s.pick + ' ' + s.pickWrite} data-v4-tt-write={at ?? ''} onClick={() => openWrite(at ?? freeSlot(), true)}>
         <span className={s.dot} aria-hidden="true" />+ 새 할 일 쓰기{at !== null ? ` · ${hm(at)}` : ''}</button>
-      {list && model.unplaced.length > 0 && <div className={s.gl} data-v4-tt-group="none">{dayName} · 시간 없음</div>}
-      {model.unplaced.map(u => list && u.kind === 'task' ? candidate(u.task, folderName(u.folderId) ?? TT_NO_FOLDER)
+      {model.unplaced.length > 0 && <div className={s.gl} data-v4-tt-group="none">{dayName} · 시간 없음</div>}
+      {model.unplaced.map(u => list && u.kind === 'task'
+        ? candidate(u.task, [u.progressLabel, isOpenOngoing(u.task) ? '하는 중' : null, folderName(u.folderId) ?? TT_NO_FOLDER].filter(Boolean).join(' · '))
         : <button key={u.key} type="button" className={s.pick} data-v4-tt-place={u.key}
           style={{ '--fc': folderColor(u.folderId) } as CSSProperties} onClick={() => place(u, at ?? freeSlot())}>
           <span className={s.dot} aria-hidden="true" /><span className={s.pickTitle}>{u.title}{u.kind === 'repeat' ? ' ↻' : ''}</span>
-          <span className={s.f}>{u.kind === 'repeat' ? '반복 · 이번만' : folderName(u.folderId) ?? TT_NO_FOLDER}</span></button>)}
-      {list && ongoingWaiting.length > 0 && <><div className={s.gl} data-v4-tt-group="ongoing">하는 중</div>
-        {ongoingWaiting.map(t => candidate(t, folderName(t.folder_id) ?? TT_NO_FOLDER))}</>}
-      {list && period.week.length > 0 && <><div className={s.gl} data-v4-tt-group="week">이번 주 안에</div>
-        {period.week.map(t => candidate(t, folderName(t.folder_id) ?? TT_NO_FOLDER))}</>}
-      {list && period.month.length > 0 && <><div className={s.gl} data-v4-tt-group="month">{Number(day.slice(5, 7))}월 안에</div>
-        {period.month.map(t => candidate(t, folderName(t.folder_id) ?? TT_NO_FOLDER))}</>}
-      {(list ? !adr.total : !model.unplaced.length) && <div className={s.empty}>{day === today ? '오늘' : '이날'} 할 일이 모두 시간표에 있습니다.</div>}
+          <span className={s.f}>{u.kind === 'repeat' ? '반복 · 이번만' : [u.progressLabel, folderName(u.folderId) ?? TT_NO_FOLDER].filter(Boolean).join(' · ')}</span></button>)}
+      {ogList.length > 0 && <><div className={s.gl} data-v4-tt-group="ongoing">하는 중</div>
+        {ogList.map(t => list ? candidate(t, folderName(t.folder_id) ?? TT_NO_FOLDER) : slotCandidate(t, at!))}</>}
+      {wkList.length > 0 && <><div className={s.gl} data-v4-tt-group="week">이번 주 안에</div>
+        {wkList.map(t => list ? candidate(t, folderName(t.folder_id) ?? TT_NO_FOLDER) : slotCandidate(t, at!))}</>}
+      {moList.length > 0 && <><div className={s.gl} data-v4-tt-group="month">{Number(day.slice(5, 7))}월 안에</div>
+        {moList.map(t => list ? candidate(t, folderName(t.folder_id) ?? TT_NO_FOLDER) : slotCandidate(t, at!))}</>}
+      {placedExtras.length > 0 && <><div className={s.gl} data-v4-tt-group="placed">이미 놓인 일 · 한 칸 더</div>
+        {placedExtras.map(t => slotCandidate(t, at!))}</>}
+      {!hasAny && <div className={s.empty}>{day === today ? '오늘' : '이날'} 할 일이 모두 시간표에 있습니다.</div>}
     </>;
   };
 
@@ -436,6 +570,12 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
 
   return <div className={s.root} data-v4-timetable={day}>
     {head && typeof document !== 'undefined' ? createPortal(nav, head) : nav}
+    {pickingExtra && (
+      <div className={s.pickbar} role="status" data-v4-tt-pickbar="">
+        <span className={s.pickbarTxt}>‘{pickingExtra.title.trim() || '제목 없음'}’을 놓을 빈칸을 누르세요</span>
+        <button type="button" className={s.pickbarBtn} data-v4-tt-pickbar-cancel="" onClick={() => setPickingExtra(null)}>취소</button>
+      </div>
+    )}
     {/* v5: '시간 없음 N · 이번 주 안에 N ›' with the first titles in grey (mockup .adr); it opens the candidates. */}
     <button type="button" className={s.adr} data-v4-tt-adr="" onClick={() => openPick(null)}>
       <b>{adr.label}</b><span className={s.adrT}>{adr.titles}</span><span className={s.adrGo} aria-hidden="true">›</span></button>
@@ -443,24 +583,46 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
       style={barSpace ? { paddingBottom: `calc(80px + ${barSpace}px)` } : undefined}>
       <div ref={gridRef} className={s.grid} style={{ height: gridHeight(startHour) }}>
         {slots.map(m => <Slot key={m} m={m} startHour={startHour} target={m === target}
-          onPick={() => { if (Date.now() >= suppressUntil.current) openPick(m); }} />)}
+          onPick={() => pickSlot(m)} />)}
         {Array.from({ length: 24 - startHour }, (_, i) => startHour + i).map(h =>
           <div key={'h' + h} className={s.hour} style={{ top: minuteY(h * 60, startHour) }} aria-hidden="true">{String(h).padStart(2, '0')}</div>)}
         {day === today && nowMin >= startHour * 60 && <div className={s.now} data-v4-tt-now="" style={{ top: minuteY(nowMin, startHour) }} />}
         {placed.map(item => {
           const lifted = lift?.key === item.key ? lift : null;
-          const minutes = blockDurationMinutes(item.durationInfo);
-          const end = Math.min(DAY_MINUTES, item.startMin + minutes);
+          const activeResize = resizing?.key === item.key ? resizing : null;
+          const minutes = activeResize ? activeResize.minutes : blockDurationMinutes(item.durationInfo);
+          const end = Math.min(DAY_MINUTES, (lifted ? lifted.at : item.startMin) + minutes);
+          const fLabels = folderLabels(item.folderId);
+          const display = blockDisplayParts({ minutes, hasFolder: Boolean(fLabels), lanes: item.lanes });
+          const frac = item.kind === 'task' ? slotFractionLabel(item.slotIndex ?? 1, item.slotTotal ?? 1) : null;
+          const faint = item.kind === 'task' && !!item.faint;
+          const canResize = item.kind === 'task' && item.slotKind === 'block' && !!item.block && !store.readOnly && !item.done;
           const width = 100 / item.lanes;
+          const height = activeResize
+            ? Math.max(26, minuteY(Math.min(DAY_MINUTES, item.startMin + activeResize.minutes), startHour) - minuteY(item.startMin, startHour) - 4)
+            : item.height;
           const style = {
             '--fc': folderColor(item.folderId),
-            top: lifted ? minuteY(lifted.at, startHour) + 2 : item.top, height: item.height,
+            top: lifted ? minuteY(lifted.at, startHour) + 2 : item.top, height,
             left: `calc(${item.lane * width}% + 4px)`, width: `calc(${width}% - ${item.lanes > 1 ? 6 : 12}px)`,
           } as CSSProperties;
+          const timeMeta = [
+            `${hm(lifted ? lifted.at : item.startMin)}–${hm(end)}`,
+            frac,
+            item.kind === 'task' ? item.progressLabel : null,
+            isOngoing(item) ? '하는 중' : null,
+          ].filter(Boolean).join(' · ');
+          const tallClamp = minutes >= BLOCK_TWO_LINE_MIN_MINUTES && !display.showFolder;
           return <div key={item.key} role="button" tabIndex={0}
-            className={[s.block, minutes < 60 && s.short, item.done && s.done, pressKey === item.key && s.pressing, lifted && s.lifted].filter(Boolean).join(' ')}
-            style={style} data-v4-tt-block={item.key} data-v4-tt-kind={item.kind} data-time={lifted ? hm(lifted.at) : undefined}
-            aria-label={`${item.title} ${hm(item.startMin)}–${hm(end)}${item.done ? ' 끝냄' : ''}`}
+            className={[
+              s.block, minutes < 45 && s.short, item.done && s.done, faint && s.faint,
+              pressKey === item.key && s.pressing, (lifted || activeResize) && s.lifted,
+            ].filter(Boolean).join(' ')}
+            style={style} data-v4-tt-block={item.key} data-v4-tt-kind={item.kind}
+            data-v4-tt-slot-kind={item.kind === 'task' ? item.slotKind : undefined}
+            data-v4-tt-faint={faint ? 'true' : undefined}
+            data-time={lifted ? hm(lifted.at) : activeResize ? `${activeResize.minutes}분` : undefined}
+            aria-label={`${item.title}${frac ? ' ' + frac : ''} ${hm(item.startMin)}–${hm(end)}${fLabels ? ' · ' + fLabels.path : ''}${item.done ? ' 끝냄' : ''}`}
             onPointerDown={e => pressBlock(e, item)}
             onContextMenu={e => e.preventDefault()}
             onClick={() => { if (Date.now() >= suppressUntil.current) setSheet({ kind: 'block', key: item.key }); }}
@@ -470,10 +632,19 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
               e.preventDefault();
               setSheet({ kind: 'block', key: item.key });
             }}>
-            {/* v5 r2: folder bar (--fc) · title · time; no circle. A done block is dimmed, struck through, ✓ at the top right. */}
+            {/* r2: folder bar (--fc) · title · (60m+: leaf folder + time; 45-59m: leaf folder; <45m: time; narrow hides time -> folder). */}
             {item.done && <span className={s.dck} data-v4-tt-done="" aria-hidden="true">✓</span>}
-            <b className={s.t}>{item.title}{item.kind === 'repeat' ? ' ↻' : ''}</b>
-            <small className={s.tm}>{hm(item.startMin)}–{hm(end)}{isOngoing(item) ? ' · 하는 중' : ''}</small>
+            <b className={s.t + (tallClamp ? ' ' + s.tClamp : '')}>{item.title}{item.kind === 'repeat' ? ' ↻' : ''}</b>
+            {minutes < 45
+              ? (display.showTime && <small className={s.tm} data-v4-tt-time="">{timeMeta}</small>)
+              : ((display.showFolder || display.showTime) && (
+                <span className={s.metaRow}>
+                  {display.showFolder && fLabels && <span className={s.fld} data-v4-tt-folder="">{fLabels.leaf}</span>}
+                  {display.showTime && <small className={s.tm} data-v4-tt-time="">{timeMeta}</small>}
+                </span>
+              ))}
+            {canResize && <span className={s.resizeHandle} data-v4-tt-resize={item.key} aria-hidden="true"
+              onClick={e => e.stopPropagation()} onPointerDown={e => startBlockResize(e, item)} />}
           </div>;
         })}
       </div>
