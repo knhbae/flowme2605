@@ -8,7 +8,7 @@ import type { TuConsumedInput, TuPlace, TuStore } from '../model/store-port';
 import type { TuOccurrence,TuRepeat,TuRepeatDraft,TuRepeatEnd,TuRepeatRule,TuWhen } from '../model/types';
 import { compareOrder,keyBetween,rekey } from '../model/sort-key';
 import { PROGRESS_NOTES_WRITE, noteAt, noteFields } from '../model/record-extra';
-import { isRepeatOwnValues, readGoal, readOwnValues, REPEAT_EXTRAS_WRITE, resolveRepeatExtras, type TuOwnValues } from '../model/task-extra';
+import { isRepeatOwnValues, readGoal, readOwnValues, REPEAT_EXTRAS_WRITE, resolveRepeatExtras, withoutTaskOnlyKeys, type TuOwnValues } from '../model/task-extra';
 import { resolveRepeatLinks } from '../model/task-links';
 import { isItemMemo, itemMemoText, resolveItemMemos } from '../model/item-memo';
 import { PROGRESS_STAGE } from '../model/progress-stage';
@@ -57,8 +57,9 @@ export function draftFromLine(store:TuStore,id:string,title:string,place:TuPlace
   // 기록 종류 v3 (Codex int-g P1): a task that becomes a repeat keeps its goal (하루 8잔 → 날마다 8잔). Not in the reading
   // app (PROGRESS_STAGE 1): it puts no new value on a new row; the goal stays on the task it deletes (undo brings it back).
   const goal=PROGRESS_STAGE>=2?readGoal(row?.own_values):null;
-  // 이어진 일 stays with the task (a repeat has no `after`; undo of the conversion brings the task back with it).
-  const {after:_after,...extras}=writeExtras?readOwnValues(row?.own_values):{};
+  // 이어진 일 and the v1.4 task keys (base, milestone, checks, section…) stay with the task (a repeat has none; undo of the
+  // conversion brings the task back with them).
+  const extras=writeExtras?withoutTaskOnlyKeys(readOwnValues(row?.own_values)):{};
   return {title,folder_id:place.folder_id,time:place.do_time??null,memo:row?.memo??null,
     checklist:children.map(t=>({id:t.id,title:t.title})),rule:{freq:'daily'},ends:{kind:'none'},
     start_date:start,notify_off:row?.notify_off??false,...(goal?{goal}:{}),
