@@ -285,3 +285,16 @@ test('Flow route gate: below the floor it waits like the tasks route; v1.4 draft
     CLOCK, false);
   assert.ok(created.versionId);
 });
+
+test('폴더 보관: folder.set {closed_on} waits for FLOWME_TU_DATES_WRITE and read level 3 like the other v1.4 keys', async () => {
+  const send = async (env: Record<string, string>, value: unknown, level = '3') => {
+    const op = { kind: 'folder.set', id: 'folder-00000000-0000-4000-8000-000000000001', base: 0, opId: newOpId(), at: CLOCK, value };
+    const r = await createTuTasksHandler({ ...localEnv, ...env }, noNetwork)(req({ kind: 'apply', batch: batch([op]) }, level));
+    return { status: r.status, gate: r.headers.get('x-flowme-tu-gate') };
+  };
+  for (const value of [{ closed_on: TODAY }, { closed_on: null }, { closed_on: TODAY, pinned: false }]) {
+    assert.deepEqual(await send(on, value), { status: 503, gate: 'dates-off' }, JSON.stringify(value));
+    assert.deepEqual(await send({ ...on, FLOWME_TU_MIN_READ: '3', FLOWME_TU_DATES_WRITE: 'on' }, value), { status: 200, gate: null });
+  }
+  assert.deepEqual(await send(on, { pinned: true }), { status: 200, gate: null }, 'other folder properties are untouched');
+});

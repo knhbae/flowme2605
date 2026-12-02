@@ -3,8 +3,8 @@
 -- the _precheck/_verify files (they are computed from this file's bodies; any edit changes them).
 --
 -- 묶음 v1.4 데이터 (반복 넓히기 · Flow 이정표/묶음/박힌 날짜 · 이어진 날짜). No table, column, row, trigger or grant change.
--- Four functions are replaced. The first three only widen: every value valid before stays valid. The fourth (morning
--- overdue count) is the one narrowing change, see its note below.
+-- Five functions are replaced. All but the morning overdue count only widen: every value valid before stays valid. The
+-- morning count is the one narrowing change, see its note below.
 --   flowme_private.tu_own_values_valid_v1(jsonb,boolean)  D7: tasks may hold
 --       base     = {id, gap:{months, days}}  the task (milestone or step) this task's date counts from; date = base date
 --                  + months (day kept, clamped to the month's last day) + days. Mirrors the planned model/task-base.ts.
@@ -29,16 +29,20 @@
 --   flowme_private.tu_morning_rows_internal_v1(uuid,date)  BATCH-PLAN §12: the morning push's overdue count follows the new
 --       rule (due passed; with no due, the do period ended; an 이정표 never). The only change that narrows: a task whose due is still ahead
 --       stops counting as overdue the moment this applies, before the app's own overdue.ts change ships (TECH-DESIGN §5 R6).
+--   flowme_private.tu_folder_stage2(jsonb,jsonb)  폴더 보관 (mockup M1): folder.put / folder.set take closed_on (date or null).
+--       The app sends it only with FLOWME_TU_DATES_WRITE on (server/read-gate.ts carriesV14).
 -- Base bodies (md5 of prosrc, \r removed), computed from the repo files at ad7c2f0a:
 --   tu_own_values_valid_v1   2848a3bc176d977453907088bfb01584  (20261202100000_flowme_tu_links_v1.sql, applied 12/2)
 --   tu_repeat_valid_stage3   33a759672db97eeccfe93cbf3e0e1b02  (20261202100000_flowme_tu_links_v1.sql, applied 12/2)
 --   tu_flow_project_v1       d6c7473e7f3094cf8a7912c119a5dc1c  (20261124140000_flowme_tu_progress_v1.sql, applied 11/24;
 --                                                              not redefined since)
 --   tu_morning_rows_internal_v1 56ed447d875f6b51010b10a1cd5c2119  (20261123090000_flowme_tu_morning_push_v1.sql, the only definition)
+--   tu_folder_stage2         33660a00f6adc9b6d500b2243b741bde  (20261118132420_flowme_tu_stage2.sql, the only definition)
 -- Rollout (TECH-DESIGN §3): read app (TU_READ_LEVEL 3) → every device reloaded → FLOWME_TU_MIN_READ=3 → backup → this →
 -- verify → FLOWME_TU_DATES_WRITE=on → app switches. An app below read level 3 refuses a pull page holding a repeat with the
 -- new rule keys, and would edit tasks with base without following P3, which is why the server keeps such apps out first.
--- Rollback (not drafted yet): put back the four base bodies; stop with NEW_DATE_ROWS_EXIST while any row holds base,
+-- Rollback (not drafted yet): put back the five base bodies (the folder body may go back even with closed_on rows: the
+-- column stays, only new writes of it stop); stop with NEW_DATE_ROWS_EXIST while any row holds base,
 -- due_base, milestone, checks, section, months, from, calendar, or a published version holds anchors/sections. The morning
 -- body alone can go back at any time (no rows depend on it).
 begin;
@@ -62,6 +66,10 @@ begin
   select md5(replace(p.prosrc,E'\r','')) into got from pg_proc p where p.oid=to_regprocedure('flowme_private.tu_morning_rows_internal_v1(uuid,date)');
   if got is distinct from '56ed447d875f6b51010b10a1cd5c2119' and got is distinct from '89b07f59c3fdc28af52d04d4b3409d66' then
     raise exception 'BASE_CHANGED tu_morning_rows_internal_v1(uuid,date) expected 56ed447d875f6b51010b10a1cd5c2119 or 89b07f59c3fdc28af52d04d4b3409d66 got %',got;
+  end if;
+  select md5(replace(p.prosrc,E'\r','')) into got from pg_proc p where p.oid=to_regprocedure('flowme_private.tu_folder_stage2(jsonb,jsonb)');
+  if got is distinct from '33660a00f6adc9b6d500b2243b741bde' and got is distinct from '770ff3ae051ba949b918de76c6b4d37a' then
+    raise exception 'BASE_CHANGED tu_folder_stage2(jsonb,jsonb) expected 33660a00f6adc9b6d500b2243b741bde or 770ff3ae051ba949b918de76c6b4d37a got %',got;
   end if;
 end;
 $guard$;
@@ -364,5 +372,124 @@ as $rows$
                           from (select title, do_time, sort_key from today_rows order by do_time nulls last, sort_key limit 2) two), '[]'::jsonb));
 $rows$;
 revoke all on function flowme_private.tu_morning_rows_internal_v1(uuid, date) from public, anon, authenticated, service_role;
+
+-- 20261204100000 (폴더 보관, mockup M1): folder.put / folder.set may carry closed_on (YYYY-MM-DD or null), the column
+-- tu_folders_v1 already has. Its mark goes to ext.folderMarks like end_date. Body as 20261118132420 except four places
+-- (props, the date check, the marks list, the insert/update column lists); same signature, same ACL.
+create or replace function flowme_private.tu_folder_stage2(op jsonb, mark jsonb)
+returns jsonb language plpgsql volatile security invoker set search_path = ''
+as $folder$
+declare
+  actor uuid := auth.uid();
+  fid text := op->>'id';
+  kind_name text := op->>'kind';
+  n bigint := (mark->>'s')::bigint;
+  f flowme_private.tu_folders_v1%rowtype;
+  p jsonb := coalesce(op->'row',op->'value');
+  props text[] := array['title','sort_key','color','icon','end_date','pinned','memo','closed_on'];
+  k text;
+  g text;
+  v jsonb;
+  prev jsonb;
+  marks jsonb := '{}';
+  prior_marks jsonb; extra_marks jsonb; extension jsonb;
+  affected bigint := 0;
+  member_ids text[];
+begin
+  select x.* into f from flowme_private.tu_folders_v1 x where x.owner_id=actor and x.id=fid;
+  if kind_name='folder.put' then
+    if fid !~ '^folder-[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' then raise exception using errcode='TU001',message='id'; end if;
+    if f.id is not null then raise exception using errcode='TU001',message='exists'; end if;
+  elsif f.id is null then raise exception using errcode='TU001',message='folder-missing';
+  end if;
+  if kind_name in ('folder.put','folder.set') then
+    prior_marks:=coalesce(f.groups,'{}')||coalesce(f.ext->'folderMarks','{}');
+    if not flowme_private.tu_keys_internal_v1(p,case when kind_name='folder.put' then array['title','sort_key'] else '{}'::text[] end,props)
+       or p='{}'::jsonb then raise exception using errcode='TU001',message='shape'; end if;
+    if p ? 'title' and (not flowme_private.tu_text_internal_v1(p->'title',1,100) or p->>'title' ~ '[\r\n]'
+       or flowme_private.tu_folder_name_stage2(p->>'title')='') then raise exception using errcode='TU001',message='shape'; end if;
+    if p ? 'sort_key' then perform flowme_private.tu_value_internal_v1('order',pg_catalog.jsonb_build_object('sort_key',p->'sort_key')); end if;
+    if p ? 'memo' then perform flowme_private.tu_value_internal_v1('memo',pg_catalog.jsonb_build_object('memo',p->'memo')); end if;
+    if (p ? 'end_date' and not flowme_private.tu_date_internal_v1(p->'end_date'))
+      or (p ? 'closed_on' and not flowme_private.tu_date_internal_v1(p->'closed_on'))
+      or (p ? 'pinned' and pg_catalog.jsonb_typeof(p->'pinned') <> 'boolean')
+      or (p->>'color' is not null and p->>'color' not in ('indigo','teal','green','amber','orange','pink','purple','slate'))
+      or (p->>'icon' is not null and p->>'icon' not in ('folder','work','home','box','cake','gift','heart','star','book','pencil','fit','plane','cart','wallet','leaf','car','health','music','flag','people'))
+      then raise exception using errcode='TU001',message='shape'; end if;
+    if p ? 'title' and flowme_private.tu_folder_name_stage2(p->>'title') is distinct from flowme_private.tu_folder_name_stage2(f.title)
+       and exists(select 1 from flowme_private.tu_folders_v1 x where x.owner_id=actor and x.id<>fid and x.deleted_at is null
+         and flowme_private.tu_folder_name_stage2(x.title)=flowme_private.tu_folder_name_stage2(p->>'title'))
+       then raise exception using errcode='TU001',message='folder-name'; end if;
+    for k,v in select key,value from pg_catalog.jsonb_each(p) loop
+      g:=case when k='sort_key' then 'order' else k end;
+      prev:=case when k='memo' then coalesce(f.ext->'memo','null'::jsonb) else pg_catalog.to_jsonb(f)->k end;
+      if kind_name='folder.set' and prev is not distinct from v then continue; end if;
+      if (prior_marks->g->>'s')::bigint>(op->>'base')::bigint and prior_marks->g->>'d'<>mark->>'d'
+         and (prior_marks->g->>'t')::bigint>(mark->>'t')::bigint then return '{"result":"kept-other"}'; end if;
+      marks:=marks||pg_catalog.jsonb_build_object(g,mark);
+    end loop;
+    if kind_name='folder.set' and marks='{}' and f.deleted_at is null then return '{"result":"noop"}'; end if;
+    extra_marks:=coalesce(f.ext->'folderMarks','{}')||(marks-array['title','order','memo']);
+    marks:=marks-array['color','icon','pinned','end_date','closed_on'];
+    extension:=coalesce(f.ext,'{}')||case when p ? 'memo' then pg_catalog.jsonb_build_object('memo',p->'memo') else '{}'::jsonb end;
+    if extra_marks<>'{}' then extension:=extension||pg_catalog.jsonb_build_object('folderMarks',extra_marks); end if;
+    if kind_name='folder.put' then
+      insert into flowme_private.tu_folders_v1(owner_id,id,title,sort_key,color,icon,end_date,pinned,closed_on,ext,groups,seq)
+        values(actor,fid,p->>'title',p->>'sort_key',p->>'color',p->>'icon',(p->>'end_date')::date,coalesce((p->>'pinned')::boolean,false),(p->>'closed_on')::date,
+          extension,marks,n);
+    else
+      if f.deleted_at is not null then
+        affected:=coalesce((flowme_private.tu_folder_stage2(pg_catalog.jsonb_build_object('kind','folder.restore','id',fid),mark)->>'high')::bigint,n)-n;
+      end if;
+      update flowme_private.tu_folders_v1 x set
+        (title,sort_key,color,icon,end_date,pinned,closed_on)=(select r.title,r.sort_key,r.color,r.icon,r.end_date,r.pinned,r.closed_on from pg_catalog.jsonb_populate_record(x,p-'memo') r),
+        ext=extension,
+        groups=x.groups||marks,deleted_at=null,delete_batch=null,seq=n,updated_at=pg_catalog.now() where x.owner_id=actor and x.id=fid;
+    end if;
+    return pg_catalog.jsonb_build_object('result',case when f.deleted_at is null then 'applied' else 'revived' end,'high',n+affected);
+  end if;
+  if kind_name='folder.delete' then
+    if f.deleted_at is not null then return '{"result":"noop"}'; end if;
+    with recursive included(id) as (
+      select t.id from flowme_private.tu_tasks_v1 t where t.owner_id=actor and t.folder_id=fid and t.deleted_at is null
+      union
+      select c.id from included p join flowme_private.tu_tasks_v1 c on c.owner_id=actor and c.parent_id=p.id
+        where (op->>'withTasks')::boolean and c.folder_id is null and c.deleted_at is null
+    ) select pg_catalog.array_agg(i.id order by i.id collate pg_catalog."C") into member_ids from included i;
+    if exists(select 1 from pg_catalog.jsonb_each(f.groups||coalesce(f.ext->'folderMarks','{}')) m where (m.value->>'s')::bigint>(op->>'base')::bigint and m.value->>'d'<>mark->>'d')
+       or exists(select 1 from flowme_private.tu_tasks_v1 t, lateral pg_catalog.jsonb_each(t.groups) m
+         where t.owner_id=actor and t.id=any(member_ids) and ((op->>'withTasks')::boolean or m.key='folder')
+           and (m.value->>'s')::bigint>(op->>'base')::bigint and m.value->>'d'<>mark->>'d')
+       then return '{"result":"kept-other"}'; end if;
+    with members as (select id,pos from pg_catalog.unnest(member_ids) with ordinality as x(id,pos))
+    update flowme_private.tu_tasks_v1 t set
+      deleted_at=case when (op->>'withTasks')::boolean then pg_catalog.now() else null end,
+      delete_batch=case when (op->>'withTasks')::boolean then op->>'deleteBatch' else null end,
+      folder_id=case when (op->>'withTasks')::boolean then t.folder_id else null end,
+      ext=case when (op->>'withTasks')::boolean then t.ext||pg_catalog.jsonb_build_object('deletedFolder',fid) else t.ext||pg_catalog.jsonb_build_object('detachedFolder',
+        pg_catalog.jsonb_build_object('id',fid,'batch',op->>'deleteBatch','seq',n)) end,
+      groups=case when (op->>'withTasks')::boolean then t.groups else t.groups||pg_catalog.jsonb_build_object('folder',mark) end,
+      seq=n+m.pos,updated_at=pg_catalog.now() from members m where t.owner_id=actor and t.id=m.id;
+    get diagnostics affected=row_count;
+    update flowme_private.tu_folders_v1 x set deleted_at=pg_catalog.now(),delete_batch=op->>'deleteBatch',seq=n,updated_at=pg_catalog.now()
+      where x.owner_id=actor and x.id=fid;
+  else
+    if f.deleted_at is null or (op ? 'deleteBatch' and op->>'deleteBatch'<>f.delete_batch) then return '{"result":"noop"}'; end if;
+    with members as (select t.id,pg_catalog.row_number() over(order by t.id collate pg_catalog."C") as pos
+      from flowme_private.tu_tasks_v1 t where t.owner_id=actor and ((t.ext->>'deletedFolder'=fid and t.deleted_at is not null and t.delete_batch=f.delete_batch)
+        or (t.folder_id is null and t.deleted_at is null and t.ext->'detachedFolder'->>'id'=fid
+          and t.ext->'detachedFolder'->>'batch'=f.delete_batch and t.ext->'detachedFolder'->'seq'=t.groups->'folder'->'s')))
+    update flowme_private.tu_tasks_v1 t set
+      ext=case when t.deleted_at is null then t.ext-'detachedFolder' else t.ext-'deletedFolder' end,
+      groups=case when t.deleted_at is null then t.groups||pg_catalog.jsonb_build_object('folder',mark) else t.groups end,
+      folder_id=case when t.deleted_at is null then fid else t.folder_id end,deleted_at=null,delete_batch=null,seq=n+m.pos,updated_at=pg_catalog.now()
+      from members m where t.owner_id=actor and t.id=m.id;
+    get diagnostics affected=row_count;
+    update flowme_private.tu_folders_v1 x set deleted_at=null,delete_batch=null,seq=n,updated_at=pg_catalog.now() where x.owner_id=actor and x.id=fid;
+  end if;
+  return pg_catalog.jsonb_build_object('result','applied','high',n+affected);
+end;
+$folder$;
+revoke all on function flowme_private.tu_folder_stage2(jsonb,jsonb) from public, anon, authenticated, service_role;
 
 commit;

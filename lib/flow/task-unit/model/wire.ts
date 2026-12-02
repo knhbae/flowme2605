@@ -106,7 +106,7 @@ const noteValues:Check=v=>object(v) && Object.keys(v).length>0 && isRecordValues
 export const TU_FOLDER_COLORS = ['indigo','teal','green','amber','orange','pink','purple','slate'] as const;
 export const TU_FOLDER_ICONS = ['folder','work','home','box','cake','gift','heart','star','book','pencil','fit','plane','cart','wallet','leaf','car','health','music','flag','people'] as const;
 const folderProperties = {color:nullable(oneOf(...TU_FOLDER_COLORS)),icon:nullable(oneOf(...TU_FOLDER_ICONS)),
-  memo:nullable(str(TU_MEMO_LIMIT)),end_date:date,pinned:bool};
+  memo:nullable(str(TU_MEMO_LIMIT)),end_date:date,pinned:bool,closed_on:date};
 const folderTitle:Check=v=>title(100,1)(v) && typeof v==='string' && !!v.trim();
 const when: Check = x => validGroup('when', x);
 const nonempty=(shape:Shape):Check=>v=>fields(v,{},shape) && Object.keys(v).length>0;

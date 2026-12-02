@@ -22,6 +22,10 @@ begin
   if got is distinct from '89b07f59c3fdc28af52d04d4b3409d66' then
     raise exception 'BASE_CHANGED tu_morning_rows_internal_v1(uuid,date) expected 89b07f59c3fdc28af52d04d4b3409d66 got %',got;
   end if;
+  select md5(replace(p.prosrc,E'\r','')) into got from pg_proc p where p.oid=to_regprocedure('flowme_private.tu_folder_stage2(jsonb,jsonb)');
+  if got is distinct from '770ff3ae051ba949b918de76c6b4d37a' then
+    raise exception 'BASE_CHANGED tu_folder_stage2(jsonb,jsonb) expected 770ff3ae051ba949b918de76c6b4d37a got %',got;
+  end if;
 end;
 $guard$;
 do $acl$
@@ -30,7 +34,8 @@ begin
        where has_function_privilege(actor.role_name,'flowme_private.tu_own_values_valid_v1(jsonb,boolean)','execute')
           or has_function_privilege(actor.role_name,'flowme_private.tu_repeat_valid_stage3(jsonb)','execute')
           or has_function_privilege(actor.role_name,'flowme_private.tu_flow_project_v1(text,text)','execute')
-          or has_function_privilege(actor.role_name,'flowme_private.tu_morning_rows_internal_v1(uuid,date)','execute')) then
+          or has_function_privilege(actor.role_name,'flowme_private.tu_morning_rows_internal_v1(uuid,date)','execute')
+          or has_function_privilege(actor.role_name,'flowme_private.tu_folder_stage2(jsonb,jsonb)','execute')) then
     raise exception 'V14_ACL_CHANGED';
   end if;
 end;
@@ -120,6 +125,9 @@ begin
   end if;
 end;
 $repeat$;
+-- tu_folder_stage2 is checked by md5 and ACL only: it writes rows as auth.uid(). A behaviour check belongs in a throwaway
+-- database: folder.set {closed_on:'2026-12-03'} applies, the column reads 2026-12-03 and ext.folderMarks.closed_on holds
+-- the mark; {closed_on:null} opens it again; {closed_on:'2026-13-01'} and {closed_on:3} are refused 'shape'.
 -- tu_morning_rows_internal_v1 is checked by md5 and ACL only: its answers need task rows. A behaviour check belongs in a
 -- throwaway database (an open task due tomorrow with do_date last week: overdue 1 before apply, 0 after), not in prod.
 -- tu_flow_project_v1 cannot be answered here without rows (it reads published versions). After apply, read one published
@@ -127,6 +135,7 @@ $repeat$;
 -- byte-identical (no version has the new keys yet).
 -- How many rows already hold the new keys (0 until FLOWME_TU_DATES_WRITE and an app switch are on):
 -- base_rows|due_base_rows|milestone_rows|checks_rows|section_rows|repeat_rule_rows|version_rows.
+-- (closed_on folders: compare 'closed_folders|N' with the precheck; it grows only once the app switch sends it.)
 select (select count(*) from flowme_private.tu_tasks_v1 t where t.own_values ? 'base')
        || '|' || (select count(*) from flowme_private.tu_tasks_v1 t where t.own_values ? 'due_base')
        || '|' || (select count(*) from flowme_private.tu_tasks_v1 t where t.own_values ? 'milestone')
@@ -134,4 +143,5 @@ select (select count(*) from flowme_private.tu_tasks_v1 t where t.own_values ? '
        || '|' || (select count(*) from flowme_private.tu_tasks_v1 t where t.own_values ? 'section')
        || '|' || (select count(*) from flowme_private.tu_repeats_v1 r where r.rule ?| array['months','from','calendar'])
        || '|' || (select count(*) from flowme_private.tu_flow_versions_v1 v where v.ext ?| array['anchors','sections']) as v14_rows;
+select 'closed_folders|' || count(*) from flowme_private.tu_folders_v1 f where f.closed_on is not null;
 rollback;

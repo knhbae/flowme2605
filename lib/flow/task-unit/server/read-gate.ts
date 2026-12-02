@@ -80,10 +80,15 @@ function v14Value(key: string, v: unknown): boolean {
 /**
  * An op that writes 20261204100000's data (묶음 v1.4): an own_values holding base · due_base · milestone · checks · section
  * (task.put cannot carry own_values; task.set 'extra' can), or a repeat rule with months · from · calendar (repeat.put,
- * repeat.split). A write that removes the last such key carries none.
+ * repeat.split). A write that removes the last such key carries none. 폴더 보관: a folder.put / folder.set with closed_on
+ * (a date, or null to open it again: the SQL before 20261204100000 refuses the key either way).
  */
 export function carriesV14(op: unknown, depth = 0): boolean {
   if (!plainObject(op) || depth > 4) return false;
+  if (depth === 0 && (op.kind === 'folder.set' || op.kind === 'folder.put')) {
+    const patch = op.kind === 'folder.set' ? op.value : op.row;
+    if (plainObject(patch) && Object.hasOwn(patch, 'closed_on')) return true;
+  }
   for (const [k, v] of Object.entries(op)) {
     if (v14Value(k, v)) return true;
     if (plainObject(v) && carriesV14(v, depth + 1)) return true;

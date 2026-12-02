@@ -16,7 +16,10 @@ export type TuMoveOp = OpHead<'task.move'> & {
 };
 export type TuDeleteOp = OpHead<'task.delete'> & { base: number; deleteBatch: string };
 export type TuRestoreOp = OpHead<'task.restore'>;
-export type TuFolderPatch = Partial<{title:string;sort_key:string;memo:string|null;color:string|null;icon:string|null;end_date:string|null;pinned:boolean}>;
+/** closed_on: 폴더 보관 (묶음 v1.4, mockup M1) — the day the folder was put away, null to open it again. Written only with
+ * FLOWME_TU_DATES_WRITE on (server/read-gate.ts carriesV14; SQL tu_folder_stage2 from 20261204100000). */
+export type TuFolderPatch = Partial<{title:string;sort_key:string;memo:string|null;color:string|null;icon:string|null;end_date:string|null;pinned:boolean;
+  closed_on:string|null}>;
 export type TuFolderPutOp = OpHead<'folder.put'> & { row: {title:string;sort_key:string} & TuFolderPatch };
 export type TuFolderOp = TuFolderPutOp | (OpHead<'folder.set'> & {base:number;value:TuFolderPatch}) |
   (OpHead<'folder.delete'> & {base:number;withTasks:boolean;deleteBatch:string}) | (OpHead<'folder.restore'> & {deleteBatch?:string});
