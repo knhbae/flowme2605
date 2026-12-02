@@ -24,7 +24,7 @@
 .week small { display: block; font-size: 0.85em; color: var(--v4-ink2, inherit); }
 .month { justify-content: space-between; }
 @media (min-width: 700px) {
-  .bar { inset: auto auto var(--tu-keyboard-inset, 0px) var(--tu-pane-left, 0); top: auto; width: var(--tu-pane-width, 100%); box-sizing: border-box;
-    border-block: 1px solid var(--flowme-border) 0; }
-  .sheet { order: -1; }
+  .bar { inset: var(--tu-pane-top, 0) auto auto var(--tu-pane-left, 0); width: var(--tu-pane-width, 100%); box-sizing: border-box;
+    border-block-start: 0; border-block-end: 1px solid var(--flowme-border); }
+  .sheet { order: 1; border-block-end: 0; border-block-start: 1px solid var(--flowme-border); }
 }

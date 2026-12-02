@@ -124,8 +124,8 @@ export function isNavHeadFocus(el: EventTarget | { closest?: (selector: string) 
  * +1 when `candidate` follows `anchor`, -1 when `candidate` precedes `anchor`, 0 when same/contained/disconnected.
  */
 export function compareNodeOrder(
-  anchor: { compareDocumentPosition?: (other: unknown) => number },
-  candidate: unknown,
+  anchor: Pick<Node, 'compareDocumentPosition'>,
+  candidate: Node,
 ): -1 | 0 | 1 {
   if (typeof anchor.compareDocumentPosition !== 'function') return 0;
   const pos = anchor.compareDocumentPosition(candidate);

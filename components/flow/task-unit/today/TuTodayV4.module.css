@@ -57,7 +57,7 @@
 .top { flex: none; padding: env(safe-area-inset-top) 12px 0 16px; background: var(--v4-bg); position: relative; z-index: 4; }
 .r1 { display: flex; align-items: center; gap: 8px; min-height: 52px; }
 .title { font-size: 26px; font-weight: 700; letter-spacing: -.03em; padding: 0; min-height: 44px; color: var(--v4-ink); }
-.mon { font-size: 16px; font-weight: 600; color: var(--v4-ink2); margin-inline-start: 2px; white-space: nowrap; }
+.mon { font-size: 16px; font-weight: 600; color: var(--v4-ink2); margin-inline-start: 2px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .rt { margin-inline-start: auto; display: flex; align-items: center; gap: 4px; }
 .rt > button { min-height: 44px; padding: 0 8px; font-size: 13px; color: var(--v4-ink2); }
 .rt > button:disabled { opacity: .45; }
@@ -73,6 +73,7 @@
 .r2 { display: flex; align-items: center; min-height: 44px; padding-block-end: 0; }
 .odb { display: inline-flex; align-items: center; gap: 4px; min-height: 44px; padding: 0 12px; border-block: 8px solid transparent; border-radius: 20px; background: var(--v4-accbg); background-clip: padding-box;
   color: var(--v4-accd); font-size: 13px; font-weight: 600; white-space: nowrap; }
+.r1 > .odb { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .odb b { font-weight: 700; }
 .odb[aria-expanded="true"] { background: var(--v4-accbg); color: var(--v4-ink); box-shadow: inset 0 0 0 1.5px var(--v4-sel-line); }
 .cmp { border-block-end: 1px solid var(--v4-line); }
@@ -723,18 +724,18 @@
 .ttSeg { flex: none; display: flex; padding: 2px; border: 1px solid var(--v4-line); border-radius: 999px; background: var(--v4-field); }
 .root .ttSeg > button { min-height: 44px; padding: 0 12px; border: 0; border-block: 4px solid transparent; border-radius: 999px; background: none; background-clip: padding-box; font-size: 13px; color: var(--v4-ink2); }
 .root .ttSeg > button[aria-pressed="true"] { background: var(--v4-sheet); background-clip: padding-box; color: var(--v4-accd); font-weight: 600; box-shadow: inset 0 0 0 1.5px var(--v4-sel-line); }
-/* Top row: [icon 11월 26일 목] ... [다음 달까지 n ›] [‹ 지난 날 / 오늘로]. Wraps cleanly at 150% text instead of clipping. */
-.phoneTop { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 4px; min-height: 44px; padding: 0 12px; background: var(--v4-bg); }
+/* Top row: [icon 11월 26일 목] ... [다음 달까지 n ›] [‹ 지난 날 / 오늘로]. Fixed single-line height keeps top bar invariant. */
+.phoneTop { display: flex; align-items: center; justify-content: space-between; flex-wrap: nowrap; gap: 4px; height: 44px; min-height: 44px; max-height: 44px; padding: 0 12px; background: var(--v4-bg); box-sizing: border-box; }
 .phoneTopRight { display: flex; align-items: center; flex: none; gap: 4px; }
-.root .phoneDateHead { display: inline-flex; align-items: center; flex-wrap: nowrap; gap: 8px; flex: 0 1 auto; min-width: 0; min-height: 44px; padding: 0 12px; border-radius: 999px;
-  border-block: 5px solid transparent; background: var(--v4-pill); background-clip: padding-box; font-size: 13px; color: var(--v4-ink); text-align: start; white-space: nowrap; }
+.root .phoneDateHead { display: inline-flex; align-items: center; flex-wrap: nowrap; gap: 8px; flex: 0 1 auto; min-width: 0; height: 44px; min-height: 44px; max-height: 44px; padding: 0 12px; border-radius: 999px;
+  border-block: 5px solid transparent; background: var(--v4-pill); background-clip: padding-box; font-size: 13px; color: var(--v4-ink); text-align: start; white-space: nowrap; box-sizing: border-box; }
 .phoneCalIcon { width: 15px; height: 15px; flex: none; color: var(--v4-ink2); }
 .phoneDateHead b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--v4-ink); font-size: 13px; font-weight: 700; }
 .phoneDateHead span { flex: none; font-weight: 600; color: var(--v4-ink2); }
-.root .phoneTopLink { display: inline-flex; align-items: center; flex: none; min-height: 44px; padding: 0 8px; background: none; font-size: 13px; font-weight: 600; color: var(--v4-accd); white-space: nowrap; }
+.root .phoneTopLink { display: inline-flex; align-items: center; flex: none; height: 44px; min-height: 44px; padding: 0 8px; background: none; font-size: 13px; font-weight: 600; color: var(--v4-accd); white-space: nowrap; }
 .root .phoneTopPast { color: var(--v4-ink2); }
-.aheadSlot { flex: none; min-width: 7.6em; min-height: 44px; display: flex; align-items: center; justify-content: flex-end; font-size: 13px; }
-.root .aheadBtn { display: inline-flex; align-items: center; min-height: 44px; padding: 0 4px; background: none; font-size: 13px; font-weight: 600; color: var(--v4-accd); white-space: nowrap; }
+.aheadSlot { flex: none; min-width: 7.6em; height: 44px; min-height: 44px; display: flex; align-items: center; justify-content: flex-end; font-size: 13px; }
+.root .aheadBtn { display: inline-flex; align-items: center; height: 44px; min-height: 44px; padding: 0 4px; background: none; font-size: 13px; font-weight: 600; color: var(--v4-accd); white-space: nowrap; }
 .root .aheadBtnHidden, .root .aheadBtn[data-v4-ahead-hidden="true"] { visibility: hidden; pointer-events: none; }
 /* Today Tidy v1.3 + polish: "이번 주 안에" matches "다음 주 안에" (14px semibold), fixed 32px breathing spacer + 1px divider, softer/tighter future rows. */
 .root .wkFold { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 44px; padding: 0 16px; background: none; font-size: 13px; color: var(--v4-ink-dim); text-align: start; }
@@ -954,12 +955,12 @@
 .root .lateChip[aria-expanded="true"] { box-shadow: inset 0 0 0 1.5px var(--v4-late); }
 .root .more { display: grid; place-items: center; width: 44px; height: 44px; min-height: 44px; padding: 0; border: 0; border-radius: 8px; background: none;
   font-size: 20px; line-height: 1; color: var(--v4-ink2); }
-.dhead5 { flex-wrap: wrap; gap: 8px; min-height: 48px; padding: 0 16px 0 4px; }
+.dhead5 { flex-wrap: nowrap; gap: 8px; height: 48px; min-height: 48px; max-height: 48px; padding: 0 16px 0 4px; box-sizing: border-box; }
 .dhead5 > .phoneHeadHost { flex: 0 1 auto; min-width: 0; }
 .dhead5 > .ttHead:not([hidden]) { flex: 1; }
 .dhead5 > .ttSeg { margin-inline-start: auto; }
-.phoneTop5 { min-height: 48px; padding: 0; gap: 8px; justify-content: flex-start; flex-wrap: wrap; }
-.root .phoneTop5 .phoneDateHead { min-height: 44px; padding: 0 4px 0 12px; border: 0; border-radius: 8px; background: none; }
+.phoneTop5 { height: 48px; min-height: 48px; max-height: 48px; padding: 0; gap: 8px; justify-content: flex-start; flex-wrap: nowrap; box-sizing: border-box; }
+.root .phoneTop5 .phoneDateHead { height: 44px; min-height: 44px; max-height: 44px; padding: 0 4px 0 12px; border: 0; border-radius: 8px; background: none; }
 .phoneTop5 .phoneDateHead b { font-size: 18px; line-height: 26px; font-weight: 700; }
 .doneCnt { display: inline-flex; align-items: center; gap: 2px; flex: none; font-size: 13px; line-height: 20px; font-weight: 600; color: var(--v4-ink2); }
 .doneCnt svg { width: 14px; height: 14px; fill: none; stroke: var(--v4-flow); stroke-width: 2.25; stroke-linecap: round; stroke-linejoin: round; }
@@ -967,12 +968,6 @@
 @keyframes v5bump { 0% { transform: scale(1); } 40% { transform: scale(1.35); color: var(--v4-flow); } 100% { transform: scale(1); } }
 .dayNav { display: flex; align-items: center; gap: 0; flex: 0 1 auto; min-width: 0; }
 .root .dayNav > button { min-width: 44px; width: 44px; height: 44px; min-height: 44px; padding: 0; border: 0; background: none; font-size: 20px; color: var(--v4-ink2); }
-/* Empty this-week / this-month quick write bar on tablet & PC so '이번 달 안에' is directly writable above today. */
-.perEmptyRow { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; padding: 0 4px 0 0; }
-.perEmptyRow > .wkFold { flex: 1 1 200px; width: auto; }
-.root .perMonthWrite { flex: none; display: inline-flex; align-items: center; gap: 4px; min-height: 44px; padding: 0 12px; border: 0; border-block: 4px solid transparent; border-radius: 999px;
-  background: var(--v4-field); background-clip: padding-box; font-size: 13px; font-weight: 600; color: var(--v4-accd); white-space: nowrap; }
-.root .perMonthWrite:active { background: var(--v4-press); background-clip: padding-box; }
 .dayNav > b { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 18px; line-height: 26px; font-weight: 700; color: var(--v4-ink); }
 .dayScreen { padding-bottom: 96px; }
 .dhead5 ~ :global([data-tu-scroll="days"]) { padding-bottom: 88px; }

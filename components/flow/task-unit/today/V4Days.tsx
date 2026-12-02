@@ -639,9 +639,8 @@ export function V4Days({
       setWriteFolder(f => f?.key === key ? null : f);
       const thisWeekKey = blockKey('week', periodStart('week', L.today));
       const thisMonthKey = blockKey('month', monthOf(L.today));
-      if ((key === thisWeekKey || key === thisMonthKey)
-        && rootCount(getBlock(blocksRef.current, 'week', thisWeekKey.slice(5))) === 0 && !repeatAllRef.current.has(thisWeekKey)
-        && rootCount(getBlock(blocksRef.current, 'month', thisMonthKey.slice(6))) === 0 && !repeatAllRef.current.has(thisMonthKey)) {
+      if ((key === thisWeekKey && rootCount(getBlock(blocksRef.current, 'week', thisWeekKey.slice(5))) === 0 && !repeatAllRef.current.has(thisWeekKey))
+        || (key === thisMonthKey && rootCount(getBlock(blocksRef.current, 'month', thisMonthKey.slice(6))) === 0 && !repeatAllRef.current.has(thisMonthKey))) {
         setFoldOpen(false);
       }
       if (key.startsWith('month/') && key !== thisMonthKey) {
@@ -1074,35 +1073,17 @@ export function V4Days({
         <b className={v4.wkTitle}>이번 주 안에</b><small className={v4.wkRange}>{range}</small>
         <span className={v4.navHint} data-v4-nav-hint="">{periodNavHint('이번 주 안에')}</span>
       </button>{!hasNextWeekRow && renderEmptyNextWeek()}</Fragment>;
-      const lThisMonth = monthOf(L.today);
-      const lMonthKey = blockKey('month', lThisMonth);
-      const hasThisMonthFold = L.foldKeys.includes(lMonthKey);
-      const weekBtn = <button type="button" key={!hasThisMonthFold ? 'periods' : 'week'}
-        data-v4-row={!hasThisMonthFold ? 'periods' : undefined}
+      return <button type="button" key="periods" data-v4-row="periods"
         data-v4-week-write={lThisWeek}
         data-v4-nav-stop="period" data-v4-nav-id={'period/' + lWeekKey}
         data-v4-nav-target={lWeekKey} data-v4-nav-section="true"
-        className={(hasThisMonthFold ? v4.wkFold : v4.perq) + ' ' + v4.navRow}
+        className={v4.perq + ' ' + v4.navRow}
         onMouseDown={e => e.preventDefault()}
         aria-label={'이번 주 안에 · ' + range + ' · 할 일 쓰기'}
         onClick={e => startInlineWrite(lWeekKey, e.currentTarget)}>
         <span className={v4.weekWriteLabel}><span className={v4.wkTitle}>이번 주 안에</span><span className={v4.rg}>· {range}</span></span>
         <span className={v4.navHint} data-v4-nav-hint="">{periodNavHint('이번 주 안에')}</span>
       </button>;
-      if (!hasThisMonthFold) return weekBtn;
-      const monthRange = periodRangeLabel('month', lThisMonth);
-      return <div key="periods" data-v4-row="periods" className={v4.perEmptyRow}>
-        {weekBtn}
-        <button type="button" data-v4-month-write={lThisMonth}
-          data-v4-nav-stop="period" data-v4-nav-id={'period/' + lMonthKey}
-          data-v4-nav-target={lMonthKey} data-v4-nav-section="true"
-          className={v4.perMonthWrite + ' ' + v4.navRow}
-          onMouseDown={e => e.preventDefault()}
-          aria-label={'이번 달 안에 · ' + monthRange + ' · 할 일 쓰기'}
-          onClick={e => startInlineWrite(lMonthKey, e.currentTarget)}>
-          + 이번 달 안에
-        </button>
-      </div>;
     }
     // Writing or composing inside the folded row keeps it open; a focused period head button does not.
     const onHead = typeof document !== 'undefined' && isNavHeadFocus(document.activeElement);
@@ -1184,10 +1165,11 @@ export function V4Days({
   const inBucketView = activePhoneBucketMonth(L.today, viewDay, topBucket) !== null;
   // today v5: the date head is one line — the date (tap: 날짜로 가기) here, ✓ N and [목록 | 시간표] beside it (TuToday).
   // 지난 날 moved into ⋯ and '다음 달까지 N' left the head; in a far month '오늘로' stays.
+  const phoneDateLabel = phoneDateHeadLabel(L.today, viewDay, topBucket, activeChosenDay);
   const phoneTop = phone ? <div className={v4.phoneTop + ' ' + v4.phoneTop5} data-v4-phone-top="">
-    <button type="button" className={v4.phoneDateHead} data-v4-date-head=""
+    <button type="button" className={v4.phoneDateHead} data-v4-date-head="" title={phoneDateLabel}
       onClick={() => setCalSheet({ mode: 'jump', initial: activeChosenDay ?? viewDay ?? L.today })}>
-      <b>{phoneDateHeadLabel(L.today, viewDay, topBucket, activeChosenDay)}</b></button>
+      <b>{phoneDateLabel}</b></button>
     {inBucketView && <button type="button" className={v4.phoneTopLink} data-v4-today-btn="" onClick={onJumpToday}>오늘로</button>}
   </div> : null;
 

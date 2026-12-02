@@ -189,11 +189,13 @@ test('2. Hit targets outside timetable are at least 44px', () => {
   assert.match(read('components/flow/task-unit/line/FolderPicker.module.css'), /\.chips \.chip\s*\{[^}]*min-height:\s*44px;/);
 });
 
-test('3. 150% text: headers wrap instead of hard-clipping and truncated titles provide full-text title paths', () => {
+test('3. 150% text: phone top bar keeps fixed single-line height with ellipsis + title; button grids wrap cleanly', () => {
   const v4Css = read('components/flow/task-unit/today/TuTodayV4.module.css');
-  assert.ok(!/\.phoneTop\s*\{[^}]*max-height:\s*44px/.test(v4Css), '.phoneTop must not hard-clip height at 150% text');
-  assert.ok(!/\.phoneTop5\s*\{[^}]*max-height:\s*48px/.test(v4Css), '.phoneTop5 must not hard-clip height at 150% text');
-  assert.match(v4Css, /\.dhead5\s*\{[^}]*flex-wrap:\s*wrap;/);
+  assert.match(v4Css, /\.phoneTop\s*\{[^}]*flex-wrap:\s*nowrap;[^}]*height:\s*44px;\s*min-height:\s*44px;\s*max-height:\s*44px;/);
+  assert.match(v4Css, /\.phoneTop5\s*\{[^}]*height:\s*48px;\s*min-height:\s*48px;\s*max-height:\s*48px;[^}]*flex-wrap:\s*nowrap;/);
+  assert.match(v4Css, /\.dhead5\s*\{[^}]*flex-wrap:\s*nowrap;/);
+  assert.match(v4Css, /\.mon\s*\{[^}]*overflow:\s*hidden;\s*text-overflow:\s*ellipsis;\s*white-space:\s*nowrap;/);
+  assert.match(v4Css, /\.r1 > \.odb\s*\{[^}]*overflow:\s*hidden;\s*text-overflow:\s*ellipsis;/);
   assert.match(v4Css, /\.top5 \.r1\s*\{[^}]*flex-wrap:\s*wrap;/);
   assert.match(v4Css, /\.qd\s*\{[^}]*auto-fit/);
   assert.match(v4Css, /\.ga\s*\{[^}]*auto-fit/);
@@ -201,6 +203,9 @@ test('3. 150% text: headers wrap instead of hard-clipping and truncated titles p
   assert.match(v4Css, /\.qp\s*\{[^}]*auto-fit/);
 
   assert.match(read('components/flow/task-unit/today/DatePick.module.css'), /\.quick\.quick\s*\{[^}]*flex-wrap:\s*wrap;/);
+  assert.match(read('components/flow/task-unit/today/V4Days.tsx'), /data-v4-date-head="" title=\{phoneDateLabel\}/);
+  assert.match(read('components/flow/task-unit/today/TuToday.tsx'), /className=\{v4\.mon\} title=\{calendarLabel\}/);
+  assert.match(read('components/flow/task-unit/today/TuToday.tsx'), /className=\{v4\.odb\} title=\{'밀린 일 '\+overdue\.total\}/);
   assert.match(read('components/flow/task-unit/today/SheetShell.tsx'), /title=\{typeof title === 'string' \? title : undefined\}/);
   assert.match(read('components/flow/task-unit/line/FolderPicker.tsx'), /<span className=\{s\.nm\} title=\{fullTitle\}>/);
   assert.match(read('components/flow/task-unit/calendar/CalendarV12.tsx'), /title=\{folder\?\.title \?\? '모든 폴더'\}/);
@@ -230,10 +235,11 @@ test('4. PC keyboard ↑↓ includes repeat rows and bridges smoothly across fol
   assert.equal(sectionJumpIndexByOrder(stops, orders, -1), 0, 'Ctrl+↑ jumps to previous sectionStart before header');
 
   // compareNodeOrder respects DOM bitmasks (PRECEDING=2, FOLLOWING=4, CONTAINS=8, CONTAINED_BY=16)
-  assert.equal(compareNodeOrder({ compareDocumentPosition: () => 4 }, {}), 1);
-  assert.equal(compareNodeOrder({ compareDocumentPosition: () => 2 }, {}), -1);
-  assert.equal(compareNodeOrder({ compareDocumentPosition: () => 4 | 16 }, {}), 0);
-  assert.equal(compareNodeOrder({ compareDocumentPosition: () => 2 | 8 }, {}), 0);
+  const fakeNode = {} as unknown as Node;
+  assert.equal(compareNodeOrder({ compareDocumentPosition: (_other: Node) => 4 }, fakeNode), 1);
+  assert.equal(compareNodeOrder({ compareDocumentPosition: (_other: Node) => 2 }, fakeNode), -1);
+  assert.equal(compareNodeOrder({ compareDocumentPosition: (_other: Node) => 4 | 16 }, fakeNode), 0);
+  assert.equal(compareNodeOrder({ compareDocumentPosition: (_other: Node) => 2 | 8 }, fakeNode), 0);
 
   // arrowKey handles repeat title textarea and bridges folder/repeat header buttons
   const makeTarget = (tagName: string, selectorMatch: (sel: string) => boolean) => ({
@@ -265,7 +271,7 @@ test('4. PC keyboard ↑↓ includes repeat rows and bridges smoothly across fol
   assert.ok(v4DaysSrc.includes('HEADER_BRIDGE_SELECTOR'));
 });
 
-test('5. Tablet landscape (1024x768 touch): "이번 달 안에" writing is directly reachable, not covered by LineBoard, and keeps focus in DateSheet', () => {
+test('5. Tablet landscape (1024x768 touch): "이번 달 안에" path stays unobstructed, keeps focus in DateSheet, and adds no extra button', () => {
   const today = '2026-12-02';
   const task: TuTask = {
     id: 't1', parent_id: null, folder_id: null, title: '오늘 할 일', sort_key: 'a0',
@@ -279,21 +285,21 @@ test('5. Tablet landscape (1024x768 touch): "이번 달 안에" writing is direc
   const storeStub = { readOnly: false, getFolders: () => [], getTasks: () => [task], getDayRecords: () => [], getRepeats: () => [], getOccurrences: () => [] };
   const renderBlock = () => React.createElement('section', { store: storeStub } as Record<string, unknown>);
 
-  // When week & month are empty on tablet/PC (phone=false), foldRow exposes direct '+ 이번 달 안에' write button
+  // Empty period row on wide keeps the single 이번 주 안에 button (no extra '+ 이번 달 안에' button)
   const wideHtml = renderToStaticMarkup(React.createElement(V4Days, {
     today, start: today, end: '2027-02-28', repeatEnd: '2026-12-23',
     blocks, render: renderBlock, repeats: [], occurrences: [], paused: new Set<string>(), memoDays: new Set<string>(),
     remainingToday: 1, dayOptions: () => ({}), phone: false,
   }));
-  assert.ok(wideHtml.includes('data-v4-month-write="2026-12-01"'), 'wide view shows direct 이번 달 안에 write button when fold is empty');
-  assert.ok(wideHtml.includes('data-v4-nav-target="month/2026-12-01"'), '이번 달 안에 write button targets month/2026-12-01');
-  assert.ok(wideHtml.includes('+ 이번 달 안에'));
+  assert.ok(!wideHtml.includes('data-v4-month-write'), 'no extra month-write button added to empty period row');
+  assert.ok(wideHtml.includes('data-v4-week-write="2026-11-30"'), 'single week-write button remains');
 
-  // startInlineWrite opens foldOpen (not a duplicate bucket) for today's month
+  // startInlineWrite opens foldOpen (not a duplicate bucket) for today's month; closeIfIdle collapses when the left key itself is empty
   const v4DaysSrc = read('components/flow/task-unit/today/V4Days.tsx');
   assert.match(v4DaysSrc, /const isThisMonth = key === blockKey\('month', monthOf\(L\.today\)\);/);
   assert.match(v4DaysSrc, /const openBucketMonth = key\.startsWith\('month\/'\) && !isThisMonth/);
   assert.match(v4DaysSrc, /const openFoldPeriod = isThisWeek \|\| isThisMonth;/);
+  assert.match(v4DaysSrc, /\(key === thisWeekKey && rootCount\(getBlock\(blocksRef\.current, 'week', thisWeekKey\.slice\(5\)\)\) === 0 && !repeatAllRef\.current\.has\(thisWeekKey\)\)\s*\|\| \(key === thisMonthKey && rootCount\(getBlock\(blocksRef\.current, 'month', thisMonthKey\.slice\(6\)\)\) === 0 && !repeatAllRef\.current\.has\(thisMonthKey\)\)/);
 
   // LineBoard docks at bottom on wide touch tablets (700px+) so it never covers top period rows
   const lbCss = read('components/flow/task-unit/line/LineBoard.module.css');
@@ -317,9 +323,11 @@ test('5. Tablet landscape (1024x768 touch): "이번 달 안에" writing is direc
   assert.ok(!lbTsx.includes("!event.target.closest('[data-board-sheet]')"), 'buttons inside [data-board-sheet] must keep textarea focus');
   assert.match(lbTsx, /target\.closest\('input, textarea, select, label'\)/);
 
-  // PropertyBar removes nested max-height scroll trap inside sheet hosts
+  // PropertyBar removes nested max-height scroll trap inside sheet hosts, while keeping non-preview wide bar top-docked
   const pbCss = read('components/flow/task-unit/line/PropertyBar.module.css');
   assert.match(pbCss, /:global\(\[data-v4-sheet="box"\]\) \.sheet,\s*:global\(\[data-board-sheet\]\) \.sheet\s*\{\s*max-height:\s*none;\s*overflow:\s*visible;/);
+  assert.match(pbCss, /@media \(min-width: 700px\)\s*\{\s*\.bar\s*\{\s*inset:\s*var\(--tu-pane-top, 0\)/);
+  assert.match(pbCss, /@media \(min-width: 700px\)\s*\{[\s\S]*?\.sheet\s*\{\s*order:\s*1;/);
 });
 
 test('6. Dark mode MoveSheet: raised sheet surface, dark time input token, and single-line "내일 2" cells', () => {

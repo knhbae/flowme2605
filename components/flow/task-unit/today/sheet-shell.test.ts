@@ -142,8 +142,8 @@ test('the shell CSS: raised sheet, 20px corners, the v4 scrim, a 36Ã—4 handle, â
 
 test('dark move panel (UX review 11): raised sheet, the field takes the theme, the week row does not wrap', () => {
   const bar = fs.readFileSync(path.join(__dirname, '../line/PropertyBar.module.css'), 'utf8');
-  assert.match(bar, /\.sheet input \{[^}]*background: var\(--v4-field, var\(--flowme-surface, #fff\)\); color: inherit;/);
-  assert.match(bar, /\.week > button \{padding-inline:0 !important;white-space:nowrap;word-break:keep-all;\}/);
+  assert.match(bar, /\.sheet input \{[^}]*background: var\(--v4-sheetfield, var\(--v4-field, var\(--flowme-surface, #fff\)\)\); color: var\(--v4-ink, inherit\); color-scheme: inherit;/);
+  assert.match(bar, /\.week > button \{[^}]*white-space:\s*nowrap;\s*word-break:\s*keep-all;/);
   const v4 = fs.readFileSync(path.join(__dirname, 'TuTodayV4.module.css'), 'utf8');
   const dark = v4.slice(v4.indexOf('@media (prefers-color-scheme: dark)'));
   assert.match(dark, /--v4-sheet: #19191e;/, 'sheets are raised over the #0f0f12 page in dark mode');
