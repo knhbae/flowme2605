@@ -1,6 +1,14 @@
 ﻿# 지금 FlowMe
 
-## 지금 운영 (맨 위 한 단락만 최신, 12/2 새벽 F1 읽기 하한 + DB 새 칸·시간 조각)
+## 지금 운영 (맨 위 한 단락만 최신, 12/2 낮 묶음 3·5 + 새 칸 쓰기 F3·F4)
+
+- 운영 앱: **`d2895e13` / `4x9YjdL1iHiUyA2JXa_nq`**, release `C:/Users/Public/Documents/ESTsoft/CreatorTemp/flowme-combined-d2895e13-r6/release`(런처 `FLOWME_TU_MIN_READ=2` + `FLOWME_TU_FIELDS_WRITE=on`). 12/2 12:2x DEPLOYED(Inspect 1,171초, 배포 1,177초, CPU UNDER_60). 3105·외부 /alpha 200 + BUILD, /alpha/old 307, /f 404, 헤더 없는 요청 503 read-level, 수준 2 + 가짜 토큰 401.
+  - 담긴 것: 묶음 3 Flow 흐름·폴더를 연 화면(생일 기준일 고정, 밀린 일 자동 이동 없음, PC 폴더 달력 오른쪽 열), 묶음 5 자세히·옮기기(회차 메모 '모든 회차/이번만', 떼어 낼 때 두 메모 보존·2만 자 넘으면 거절), 앱 스위치 LINKS/AFTER/ITEM_MEMO_WRITE 켬, 줄 메뉴·Flow 다시 가져오기 지연 로드(G-02 1,013,278B).
+  - Codex 확인 r1~r6(FIX: 회차 메모 2, 생일 Flow 기준일, 고르기 막대, PC 달력 2회, G-02, 메뉴 첫 열림). 첫 Inspect HOLD `INDIRECT_PROTECTED_PIN`(보호 파일 5개를 content에 봉인) → 재봉인 db370ea6…, Codex 환경은 예약 작업 조회 권한이 없어 총괄 환경에서 Inspect.
+  - 복귀: 새 칸 행이 없으면 PREVIOUS F1. 행이 생긴 뒤에는 `flowme-f1-fields-write-rollback-7c4a9edd/release`(F1 + FIELDS_WRITE, 봉인·3104 확인됨)를 그 세대에 연결해 씀.
+- 다음 후보 `claude/int-20261202b`: 시간 조각 화면 T3(Neon) + PC 하는 중 한 줄 요약 + 폰 달력 날짜 누르기 + 접근성 묶음 6, 서버 T2(`TIME_BLOCKS_WRITE=on`, `OLD_SCREEN=closed`). Codex 확인 중.
+
+## 12/2 새벽 F1 읽기 하한 + DB 새 칸·시간 조각 기록
 
 - 운영 앱: **`7c4a9edd` / `w-6-baKRp7FwntRmTHYI1`**, F1 release `C:/Users/Public/Documents/ESTsoft/CreatorTemp/flowme-f1-min-read-7c4a9edd/release`(런처가 Next에 `FLOWME_TU_MIN_READ=2`). 헤더 없는 요청 503 `read-level`, 수준 2는 401(가짜 토큰). 사용자는 기기 새로고침을 하지 않기로 함(옛 탭은 '연결 안 됨' 뒤 새로고침하면 보냄). **이후 새 패키지도 런처의 MIN_READ=2 줄을 유지해야 한다.**
   - Inspect 785초, 배포 802초 DEPLOYED. 복귀: link-read release(7c4a9edd, MIN_READ 없음) → 86990f2b.
