@@ -1,5 +1,8 @@
-import {useState} from 'react';
-import {RepeatImport} from '../flow-public/RepeatImport';
+import {lazy,Suspense,useEffect,useState} from 'react';
+// G-02 (Codex combined r4): 다시 가져오기 (the import screen) is not on the first screen. It is its own chunk, fetched once
+// this Flow sheet shows an import that can be taken again, so the screen is there by the time it is picked.
+const loadRepeatImport=()=>import('../flow-public/RepeatImport');
+const RepeatImport=lazy(()=>loadRepeatImport().then(m=>({default:m.RepeatImport})));
 import {FlowReading} from '../flow-public/FlowReading';
 import {publicFlowPath,type FlowTransport,type ShareBase} from './FlowContext';
 import type {FlowImport,FlowState,OwnedFlow} from '../../../../lib/flow/task-unit/flow/api';
@@ -26,6 +29,7 @@ export const PUBLISH_CLOSED='공개는 아직 열려 있지 않습니다. 초안
 export function FlowManager(p:Props){
   const {screen,state,show,store,send,busy}=p;
   const [basis,setBasis]=useState<'first'|'last'>('first');
+  useEffect(()=>{if(state.imports.some(i=>i.canRepeat))void loadRepeatImport().catch(()=>{});},[state.imports]);
   if(screen.kind==='library'){
     const owned=state.flows.filter(flow=>flow.draft||flow.published);
     const undone=state.imports.filter(item=>item.undone);
@@ -92,7 +96,7 @@ function Imported({item,screen,store,today,send,show,busy,close,say,owner,call}:
   const ref={importId:item.id,base:item.seq};
   const run=()=>show({kind:'run',folderId:item.folderId});
   if(screen.kind==='copy')return <><p>가져온 {item.flow.number}판</p><FlowReading flow={item.flow} anchor={item.anchor} today={today}/><button onClick={run}>돌아가기</button></>;
-  if(screen.kind==='again'&&item.canRepeat)return <RepeatImport entry={item} {...{owner,call,today}} onBack={run}/>;
+  if(screen.kind==='again'&&item.canRepeat)return <Suspense fallback={<p aria-busy="true">불러오는 중이에요</p>}><RepeatImport entry={item} {...{owner,call,today}} onBack={run}/></Suspense>;
   if(screen.kind==='anchor'||screen.kind==='resume'){
     const resume=screen.kind==='resume';let preview:ReturnType<typeof anchorPreview>|null=null;
     // flow-import-v1 (preview): hand-moved tasks stay by default; "모두 다시 계산하기" re-places them too. Done tasks never move.

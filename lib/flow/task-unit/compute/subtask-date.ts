@@ -7,16 +7,8 @@ import { newOpId } from '../model/ids';
 import type { TuMoveOp } from '../model/ops';
 import type { TuTask, TuWhen } from '../model/types';
 
-type Placed = Pick<TuTask, 'parent_id' | 'do_unit' | 'do_date' | 'do_time'>;
-
-/** A subtask that follows the task above it (the default). */
-export function followsParent(row: Placed): boolean {
-  return !!row.parent_id && row.do_unit === 'none';
-}
-/** A subtask with a date of its own ('따로 정한 날짜'). */
-export function ownDated(row: Placed): boolean {
-  return !!row.parent_id && row.do_unit !== 'none' && !!row.do_date;
-}
+import { ownDated } from './subtask-own';
+export { followsParent, ownDated } from './subtask-own';
 /** '보고서 초안 › 1단계 범위 적기'. */
 export function subtaskTitle(parentTitle: string, title: string): string {
   return (parentTitle.trim() || '제목 없음') + ' › ' + (title.trim() || '제목 없음');

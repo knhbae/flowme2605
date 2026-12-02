@@ -8,7 +8,7 @@ import { compareOrder, keyBetween } from '../model/sort-key';
 import type { TuTask, TuWhen } from '../model/types';
 import { insertionKeys } from './insertion';
 import { newTaskPlace } from './placement';
-import { ownDated } from '../compute/subtask-date';
+import { ownDated } from '../compute/subtask-own';
 
 export type Destination = {rowId?:string; folderId?:string|null; parentId?:string|null;
   when?:Omit<TuWhen,'do_time'> & {do_time?:string|null}};
