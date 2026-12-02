@@ -2,6 +2,7 @@
 // Every exported function here is temporary UI-side view logic to be replaced by lib/flow/task-unit/compute/* on integration.
 import { addDays, daysBetween, isTuDate, periodEnd, startOfWeek, weekday } from '../../../lib/flow/task-unit/compute/dates';
 import { eulReul, euroRo, gwaWa } from '../../../lib/flow/task-unit/compute/today-d4';
+import { goalKind } from '../../../lib/flow/task-unit/model/goal';
 import type { TuJson, TuJsonObject, TuOccurrence, TuRepeat, TuTask } from '../../../lib/flow/task-unit/model/types';
 import { intervalSchedule, nextOccurrence, occurrencesBetween, repeatUnit, ruleLabel } from '../../../lib/flow/task-unit/repeat/engine';
 
@@ -45,12 +46,12 @@ export type V14TaskLike = Pick<
 
 export type V14RepeatLike = Pick<
   TuRepeat,
-  'id' | 'folder_id' | 'title' | 'time' | 'rule' | 'start_date' | 'ends' | 'stopped_on' | 'deleted_at' | 'own_values' | 'origin'
+  'id' | 'folder_id' | 'title' | 'time' | 'rule' | 'start_date' | 'ends' | 'stopped_on' | 'deleted_at' | 'goal' | 'own_values' | 'origin'
 >;
 
 export type V14OccurrenceLike = Pick<
   TuOccurrence,
-  'repeat_id' | 'day' | 'status' | 'done_on' | 'deleted_at'
+  'repeat_id' | 'day' | 'status' | 'done_on' | 'deleted_at' | 'amount'
 >;
 
 function isPlainRecord(x: unknown): x is Record<string, unknown> {
@@ -962,14 +963,49 @@ export type V14BundleGroup<T extends V14TaskLike = V14TaskLike, R extends V14Rep
   progress: V14BundleProgress;
 };
 
-function weeklyTargetOf(rule: TuRepeat['rule']): number | null {
-  if (rule.freq === 'daily') return 7;
+function weeklyTargetOf(repeat: Pick<V14RepeatLike, 'rule' | 'goal'>): number | null {
+  const { rule, goal } = repeat;
+  if (rule.freq === 'daily') return rule.interval && rule.interval > 1 ? null : 7;
+  if (rule.freq === 'weekdays') return 5;
   if (rule.freq === 'weekly') {
-    if (rule.weekdays && rule.weekdays.length > 0) return rule.weekdays.length;
-    if (typeof rule.count === 'number' && rule.count > 0) return rule.count;
+    if (rule.interval && rule.interval > 1) return null;
+    if (rule.period_only) {
+      // 요일 없는 주 N회: authoring/to-flow-draft & plan-view는 { freq: 'weekly', period_only: true } + goal { target: N, unit: '회' }로 저장
+      if (goal && goalKind(goal) === 'count' && goal.target > 0) return Math.round(goal.target);
+      return 1;
+    }
+    if (rule.weekdays && rule.weekdays.length > 0) return new Set(rule.weekdays).size;
     return 1;
   }
   return null;
+}
+
+function weeklyDoneOf(
+  repeat: Pick<V14RepeatLike, 'id' | 'rule' | 'goal'>,
+  occurrences: readonly V14OccurrenceLike[],
+  weekStart: string,
+  weekEnd: string,
+): number {
+  const isPeriodCountGoal =
+    repeat.rule.freq === 'weekly' &&
+    !!repeat.rule.period_only &&
+    !!repeat.goal &&
+    goalKind(repeat.goal) === 'count' &&
+    repeat.goal.target > 0;
+  let doneCount = 0;
+  let amountSum = 0;
+  let hasAmount = false;
+  for (const o of occurrences) {
+    if (o.deleted_at || o.repeat_id !== repeat.id) continue;
+    if (o.day < weekStart || o.day > weekEnd) continue;
+    if (isPeriodCountGoal && typeof o.amount === 'number' && Number.isFinite(o.amount)) {
+      hasAmount = true;
+      amountSum += Math.max(0, o.amount);
+    }
+    if (o.status === 'done') doneCount++;
+  }
+  if (isPeriodCountGoal && hasAmount) return Math.round(amountSum);
+  return doneCount;
 }
 
 // v14: 통합 때 compute/folder-screen으로 교체
@@ -1015,13 +1051,6 @@ export function buildSectionGroups<T extends V14TaskLike, R extends V14RepeatLik
 
   const weekStart = startOfWeek(today);
   const weekEnd = addDays(weekStart, 6);
-  const doneOccByRepeatThisWeek = new Map<string, number>();
-  for (const o of occurrences) {
-    if (o.deleted_at || o.status !== 'done') continue;
-    if (o.day >= weekStart && o.day <= weekEnd) {
-      doneOccByRepeatThisWeek.set(o.repeat_id, (doneOccByRepeatThisWeek.get(o.repeat_id) ?? 0) + 1);
-    }
-  }
 
   const bundles: V14BundleGroup<T, R>[] = order.map(def => {
     const secTasks = live.filter(t => !isTaskMilestone(t) && readTaskSection(t.own_values) === def.key);
@@ -1032,8 +1061,8 @@ export function buildSectionGroups<T extends V14TaskLike, R extends V14RepeatLik
       .map(r => ({
         repeat: r,
         ruleText: ruleLabel(r.rule),
-        weekDone: doneOccByRepeatThisWeek.get(r.id) ?? 0,
-        weekTarget: weeklyTargetOf(r.rule),
+        weekDone: weeklyDoneOf(r, occurrences, weekStart, weekEnd),
+        weekTarget: weeklyTargetOf(r),
       }));
 
     const repeatOnly = secTasks.length === 0 && secRepeats.length > 0;
@@ -1287,13 +1316,9 @@ export function buildFolderDateGroups<T extends V14TaskLike, R extends V14Repeat
     );
   }
 
-  const doneThisWeek = new Map<string, number>();
   const doneOccsByRepeat = new Map<string, TuOccurrence[]>();
   for (const o of occurrences) {
     if (o.deleted_at || o.status !== 'done') continue;
-    if (o.day >= weekStart && o.day <= thisWeekEnd) {
-      doneThisWeek.set(o.repeat_id, (doneThisWeek.get(o.repeat_id) ?? 0) + 1);
-    }
     const list = doneOccsByRepeat.get(o.repeat_id) ?? [];
     list.push(o as TuOccurrence);
     doneOccsByRepeat.set(o.repeat_id, list);
@@ -1311,8 +1336,8 @@ export function buildFolderDateGroups<T extends V14TaskLike, R extends V14Repeat
       date: nextDay,
       ruleText: ruleLabel(r.rule),
       sectionLabel,
-      weekDone: doneThisWeek.get(r.id) ?? 0,
-      weekTarget: weeklyTargetOf(r.rule),
+      weekDone: weeklyDoneOf(r, occurrences, weekStart, thisWeekEnd),
+      weekTarget: weeklyTargetOf(r),
       untilDate: r.ends.kind === 'until' ? r.ends.date : null,
     });
   }

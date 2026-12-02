@@ -8,7 +8,7 @@ import { isTuDate } from '../../../../lib/flow/task-unit/compute/dates';
 import { eulReul } from '../../../../lib/flow/task-unit/compute/today-d4';
 import type { FlowImport } from '../../../../lib/flow/task-unit/flow/api';
 import { newBatchId, newOpId } from '../../../../lib/flow/task-unit/model/ids';
-import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
+import type { TuFolderPatch, TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuFolder, TuRepeat, TuTask } from '../../../../lib/flow/task-unit/model/types';
 import { useOptionalTaskActions } from '../actions/TaskActions';
@@ -45,31 +45,27 @@ import { FolderMonthCalendar } from './FolderMonthCalendar';
 
 export type FolderV14ViewMode = 'date' | 'section';
 
-/** Local-only folder archive fallback until data layer exposes folder.set closed_on. */
-const ARCHIVED_FOLDERS_KEY = 'flowme.v14.archivedFolders';
+type V14FolderClosePatch = TuFolderPatch & { closed_on?: string | null };
 
-// v14: 통합 때 folder.closed_on 저장으로 교체
-export function readArchivedFolders(): ReadonlySet<string> {
-  try {
-    const raw = typeof localStorage !== 'undefined' ? localStorage.getItem(ARCHIVED_FOLDERS_KEY) : null;
-    const list = raw ? (JSON.parse(raw) as unknown) : [];
-    return new Set(Array.isArray(list) ? list.filter((x): x is string => typeof x === 'string') : []);
-  } catch {
-    return new Set();
-  }
+export function isFolderArchived(folder: Pick<TuFolder, 'closed_on'>): boolean {
+  return Boolean(folder.closed_on);
 }
 
-// v14: 통합 때 folder.closed_on 저장으로 교체
-export function writeArchivedFolder(id: string, archived: boolean): ReadonlySet<string> {
-  const next = new Set(readArchivedFolders());
-  if (archived) next.add(id);
-  else next.delete(id);
-  try {
-    if (typeof localStorage !== 'undefined') localStorage.setItem(ARCHIVED_FOLDERS_KEY, JSON.stringify([...next]));
-  } catch {
-    /* storage off */
-  }
-  return next;
+export function archiveFolderOp(
+  folder: Pick<TuFolder, 'id' | 'seq'>,
+  closedOn: string | null,
+  at = Date.now(),
+): Extract<TuOp, { kind: 'folder.set' }> {
+  // v14: 데이터 층 TuFolderPatch.closed_on 들어오면 타입 맞춤
+  const value: TuFolderPatch = { closed_on: closedOn } as V14FolderClosePatch;
+  return {
+    kind: 'folder.set',
+    id: folder.id,
+    opId: newOpId(),
+    at,
+    base: folder.seq,
+    value,
+  };
 }
 
 function iGa(word: string): '이' | '가' {

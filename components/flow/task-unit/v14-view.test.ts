@@ -47,6 +47,7 @@ req.extensions['.css'] = m => {
 };
 Object.assign(globalThis, { React });
 
+const folderV2Mod = req('./folders/FolderV2Detail') as typeof import('./folders/FolderV2Detail');
 const {
   FolderV2Detail,
   FolderMenuV14Sheet,
@@ -54,7 +55,9 @@ const {
   MilestoneDeleteSheet,
   V14ChangeToast,
   ChangeViewSheet,
-} = req('./folders/FolderV2Detail') as typeof import('./folders/FolderV2Detail');
+  archiveFolderOp,
+  isFolderArchived,
+} = folderV2Mod;
 const {
   DueSoonChip,
   TodayFolderFoldRow,
@@ -126,7 +129,12 @@ function mkRepeat(id: string, title: string, over: Partial<TuRepeat> = {}): TuRe
   };
 }
 
-function mkOcc(repeat_id: string, day: string, status: TuOccurrence['status'] = 'done'): TuOccurrence {
+function mkOcc(
+  repeat_id: string,
+  day: string,
+  status: TuOccurrence['status'] = 'done',
+  over: Partial<TuOccurrence> = {},
+): TuOccurrence {
   return {
     repeat_id,
     day,
@@ -139,12 +147,13 @@ function mkOcc(repeat_id: string, day: string, status: TuOccurrence['status'] = 
     detached_task_id: null,
     memo: null,
     ext: {},
-    at_ms: null,
-    device_id: null,
+    at_ms: 0,
+    device_id: 'dev1',
     seq: 1,
     created_at: day + 'T00:00:00Z',
     updated_at: day + 'T00:00:00Z',
     deleted_at: null,
+    ...over,
   };
 }
 
@@ -417,8 +426,17 @@ test('묶음 머리 n/m 및 반복만 있는 묶음 이번 주 n/m + 묶음 빼�
   const mathOpen = mkTask('m1', '13과 덧셈', { own_values: { section: 'math' }, origin: { kind: 'flow' } });
   const mathDone = mkTask('m2', '12과 복습', { status: 'done', done_on: '2026-12-01', own_values: { section: 'math' }, origin: { kind: 'flow' } });
   const mathUser = mkTask('m3', '내가 더한 문제집', { own_values: { section: 'math' } });
-  const readRep = mkRepeat('r-read', '책 읽기', { rule: { freq: 'weekly', count: 3, period_only: true }, own_values: { section: 'read' } });
-  const readOccs = [mkOcc('r-read', '2026-11-30', 'done'), mkOcc('r-read', '2026-12-02', 'done')];
+  const readRep = mkRepeat('r-read', '책 읽기', {
+    rule: { freq: 'weekly', period_only: true },
+    goal: { target: 3, unit: '회' },
+    own_values: { section: 'read' },
+  });
+  const readOccs = [mkOcc('r-read', '2026-11-30', 'open', { amount: 2 })];
+  const swimRep = mkRepeat('r-swim', '수영', {
+    rule: { freq: 'weekly', weekdays: [1, 3, 5] },
+    own_values: { section: 'swim' },
+  });
+  const swimOccs = [mkOcc('r-swim', '2026-11-30', 'done'), mkOcc('r-swim', '2026-12-02', 'done')];
   const afterMs = mkTask('ms-after', '방과후 시작', { do_date: '2027-03-02', own_values: { milestone: true, section: 'after' } });
   const outsideDep = mkTask('t-out', '영어 학원 상담', {
     do_date: '2027-02-23',
@@ -427,12 +445,13 @@ test('묶음 머리 n/m 및 반복만 있는 묶음 이번 주 n/m + 묶음 빼�
 
   const { bundles, unbundledOpen } = buildSectionGroups(
     [mathOpen, mathDone, mathUser, afterMs, outsideDep],
-    [readRep],
-    readOccs,
+    [readRep, swimRep],
+    [...readOccs, ...swimOccs],
     TODAY,
     [
       { key: 'math', label: '수학' },
       { key: 'read', label: '독서' },
+      { key: 'swim', label: '수영' },
       { key: 'after', label: '방과후' },
     ],
   );
@@ -441,6 +460,9 @@ test('묶음 머리 n/m 및 반복만 있는 묶음 이번 주 n/m + 묶음 빼�
   assert.equal(bundles[1].progress.label, '이번 주 2/3');
   assert.equal(bundles[1].progress.repeatOnly, true);
   assert.equal(bundles[1].progress.percent, 67);
+  assert.equal(bundles[2].progress.label, '이번 주 2/3');
+  assert.equal(bundles[2].progress.repeatOnly, true);
+  assert.equal(bundles[2].progress.percent, 67);
   assert.equal(unbundledOpen.length, 1);
 
   const removeMath = planSectionRemove([mathOpen, mathDone, mathUser], [], [], 'math');
@@ -653,4 +675,20 @@ test('v1.4 UI components SSR smoke: sheets follow parts-rules shell and mockups 
   );
   assert.match(undatedHtml, /날짜 없는 할 일 3개/);
   assert.match(undatedHtml, /모두 오늘로/);
+});
+
+test('폴더 보관은 localStorage 없이 folder.set closed_on과 closed_on 필드를 사용한다', () => {
+  assert.equal('readArchivedFolders' in folderV2Mod, false);
+  assert.equal('writeArchivedFolder' in folderV2Mod, false);
+  const openFolder = mkFolder('f-open', '이사', { seq: 7, closed_on: null });
+  const closedFolder = mkFolder('f-closed', '지난 이사', { seq: 8, closed_on: TODAY });
+  assert.equal(isFolderArchived(openFolder), false);
+  assert.equal(isFolderArchived(closedFolder), true);
+
+  const op = archiveFolderOp(openFolder, TODAY, 1700000000000);
+  assert.equal(op.kind, 'folder.set');
+  assert.equal(op.id, 'f-open');
+  assert.equal(op.base, 7);
+  assert.equal(op.at, 1700000000000);
+  assert.deepEqual(op.value, { closed_on: TODAY });
 });

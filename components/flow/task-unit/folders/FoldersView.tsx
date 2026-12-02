@@ -23,7 +23,7 @@ import { SheetHead, SheetSection } from '../today/SheetShell';
 import v4 from '../today/TuTodayV4.module.css';
 import { V14_UI } from '../v14-flag';
 import { readTaskSection } from '../v14-view';
-import { readArchivedFolders, writeArchivedFolder, type FolderV14ViewMode } from './FolderV2Detail';
+import { archiveFolderOp, isFolderArchived, type FolderV14ViewMode } from './FolderV2Detail';
 // Flow 한곳 정리 1단계 (preview accounts only): the Flow hub screen and its 99 examples load only when opened,
 // so non-preview accounts load the exact same files and preview folder list stays fast.
 const FlowHub = lazy(() => import('../authoring/PlanAuthoring'));
@@ -218,15 +218,17 @@ function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,re
       const hasV14Bundles = folderTasksOnly.some(t => !!readTaskSection(t.own_values))
         || Array.isArray((folder.ext as { sections?: unknown } | null)?.sections) && ((folder.ext as { sections?: unknown[] }).sections?.length ?? 0) > 0;
       const archiveFolder = () => {
-        writeArchivedFolder(folder.id, true);
-        open(null);
-        snack({
-          text: `'${folder.title}' 폴더를 보관했어요`,
-          sub: '할 일과 기록은 그대로 남아요',
-          action: {
-            label: '되돌리기',
-            run: () => { writeArchivedFolder(folder.id, false); open(folder.id); },
-          },
+        if (store.readOnly) return;
+        const op = archiveFolderOp(folder, day);
+        void store.commitOps([op]).then(() => {
+          open(null);
+          snack({
+            text: `'${folder.title}' 폴더를 보관했어요`,
+            sub: '할 일과 기록은 그대로 남아요',
+            undo: { firstOpId: op.opId },
+          });
+        }, () => {
+          snack({ text: '폴더를 보관하지 못했어요' });
         });
       };
       return <section className={styles.folderDetail+' '+v4.fpage} ref={detail} data-tu-pane="" aria-label={folder.title} data-v4-folder-page="" data-v14-folder-page="">
@@ -387,9 +389,7 @@ export function FoldersView(props:Props) {
   const [form,setForm]=useState<'new'|'edit'|null>(null),[completed,setCompleted]=useState(false),[grid,setGrid]=useState(true),[sort,setSort]=useState('순서');
   const visibleFolders=useMemo(()=>{
     if(!V14_UI)return folders;
-    const archived=readArchivedFolders();
-    if(!archived.size)return folders;
-    return folders.filter(f=>!archived.has(f.id) || f.id===selected);
+    return folders.filter(f=>!isFolderArchived(f) || f.id===selected);
   },[folders,selected]);
   const folder=visibleFolders.find(row=>row.id===selected && !row.deleted_at);
   const list=useMemo(()=>{
