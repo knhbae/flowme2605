@@ -9,7 +9,7 @@ export { RepeatDetail } from '../repeat/RepeatDetail';
 export { RepeatDetailHost } from '../repeat/RepeatDetailHost';
 export { RepeatRowV4 } from '../repeat/RepeatRowV4';
 export { ContinuedTrace } from './ContinuedTrace';
-export { OngoingSection, OngoingTrace } from './OngoingSection';
+export { OngoingSection, OngoingTrace, PcOngoingSection } from './OngoingSection';
 export { PcTimePanel } from './PcTimePanel';
 // 모바일 시간표 (phone 오늘 tab's [시간표]): never on the first load.
 export { MobileTimetable } from './MobileTimetable';

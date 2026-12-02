@@ -35,3 +35,23 @@
 .traceT { overflow-wrap: anywhere; font-size: 16px; color: var(--v4-ink); }
 .traceP { font-size: 13px; color: var(--v4-ink2); }
 @media (max-width: 380px) { .row { grid-template-columns: 40px minmax(0, 1fr) max-content; } }
+/* PC(넓은 화면) 날짜 머리 아래 '하는 중' 접힘/펼침 칸 (5회차) */
+.pcBox { margin: 2px 6px 8px; border-radius: var(--v4-box-r, 12px); background: var(--v4-field); color: var(--v4-ink); }
+.pcBar {
+  display: flex; align-items: center; flex-wrap: nowrap; gap: 6px;
+  width: 100%; height: 40px; min-height: 40px; max-height: 40px; padding: 0 12px;
+  border: 0; border-radius: var(--v4-box-r, 12px); background: transparent;
+  color: var(--v4-ink2); font: inherit; font-size: 13px; line-height: 20px; text-align: start;
+  cursor: pointer; box-sizing: border-box; overflow: hidden; white-space: nowrap;
+}
+.pcBar:hover { background: var(--v4-press); }
+.pcBarOpen { border-radius: var(--v4-box-r, 12px) var(--v4-box-r, 12px) 0 0; }
+.pcIcon { width: 16px; height: 16px; flex: none; color: var(--v4-flow); fill: none; stroke: currentColor; stroke-width: 2; }
+.pcLabel { flex: none; font-weight: 600; color: var(--v4-ink); white-space: nowrap; }
+.pcLabel b { font-weight: 700; color: var(--v4-flow-ink); }
+.pcDot { flex: none; color: var(--v4-ink3); }
+.pcPreview { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--v4-ink2); }
+.pcExtra { flex: none; color: var(--v4-ink2); white-space: nowrap; }
+.pcCaret { margin-inline-start: auto; padding-inline-start: 4px; flex: none; font-size: 13px; color: var(--v4-ink3); white-space: nowrap; }
+.pcBarOpen .pcCaret { color: var(--v4-accd); font-weight: 600; }
+.pcPanel { padding: 0 4px 4px 0; border-top: 1px solid var(--v4-line); }

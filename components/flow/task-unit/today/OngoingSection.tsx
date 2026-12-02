@@ -5,9 +5,13 @@
 // 모델 v2 (12/1): a 하는 중 may carry a date and time; its row says when (오늘 20:00), a past one in grey (지난 계획 12/1).
 // 12/1 밤: the sheet opens 자세히 (title · date · memo · 하위 할 일 · extras · 지우기), and a row with subtasks says 하위 2/3
 // (its subtasks are not on today's list: the parent lives here, not on a day).
-import { useState, useSyncExternalStore, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { formatSlotStarts } from '../../../../lib/flow/task-unit/compute/line-time';
+import {
+  formatPcOngoingSummary, isPcOngoingNarrow, PC_ONGOING_EXPANDED_LIMIT, pcOngoingMoreLabel,
+  readPcOngoingOpen, writePcOngoingOpen,
+} from '../../../../lib/flow/task-unit/compute/pc-ongoing';
 import { addDays, daysBetween, weekday } from '../../../../lib/flow/task-unit/compute/dates';
 import { amountText } from '../../../../lib/flow/task-unit/compute/record-kind';
 import { checkCommand, transferTasks } from '../../../../lib/flow/task-unit/actions/commands';
@@ -96,12 +100,14 @@ async function send(store: TuStore, op: Parameters<typeof checkCommand>[0][numbe
 }
 
 /** ② The list under the folded row's 하는 중 sub-head: active ones, then 잠시 멈춘 일 (kept even when every one is paused). */
-export function OngoingSection({ store, tasks, folders, today, writable = ONGOING_WRITE, limit }: {
+export function OngoingSection({ store, tasks, folders, today, writable = ONGOING_WRITE, limit, moreLabel = 'delta' }: {
   store: TuStore; tasks: readonly TuTask[]; folders: readonly TuFolder[]; today: string;
   /** ONGOING_WRITE: without it the list is read and recorded on, but no state change is offered. */
   writable?: boolean;
   /** today v5 (묶음 4): the open section under today shows this many active rows, then '하는 중 N개 더 ›' (접기 after). */
   limit?: number;
+  /** 'delta' (phone default): '하는 중 M개 더 ›'; 'all' (PC top bar): '하는 중 N개 모두 보기 ›'. */
+  moreLabel?: 'delta' | 'all';
 }) {
   // Notes, day records and time blocks change without a task row changing.
   useSyncExternalStore(store.subscribe, store.getRecordNotes, store.getRecordNotes);
@@ -128,9 +134,12 @@ export function OngoingSection({ store, tasks, folders, today, writable = ONGOIN
   </div>;
   const open = sheet ? rows.find(r => r.task.id === sheet) : undefined;
   const cut = limit && !all && active.length > limit ? limit : active.length;
+  const moreText = moreLabel === 'all'
+    ? (pcOngoingMoreLabel(active.length, limit) ?? ('하는 중 ' + active.length + '개 모두 보기 ›'))
+    : ('하는 중 ' + (active.length - cut) + '개 더 ›');
   return <div className={og.list} data-v4-ongoing-list="">
     {active.slice(0, cut).map(item)}
-    {cut < active.length && <button type="button" className={og.more} data-v4-ongoing-more="" aria-expanded="false" onClick={() => setAll(true)}>하는 중 {active.length - cut}개 더 ›</button>}
+    {cut < active.length && <button type="button" className={og.more} data-v4-ongoing-more="" aria-expanded="false" onClick={() => setAll(true)}>{moreText}</button>}
     {limit && all && active.length > limit && <button type="button" className={og.more} data-v4-ongoing-more="" aria-expanded="true" onClick={() => setAll(false)}>접기 ▴</button>}
     {!active.length && <p className={og.empty}>지금 이어 가는 일이 없어요.</p>}
     {paused.length > 0 && <>
@@ -224,4 +233,97 @@ export function OngoingTrace({ store, tasks, folders, today }: { store: TuStore;
       <span className={og.traceT}>{r.folder ? r.folder + ' · ' : ''}{r.task.title}</span>
       <span className={og.traceP}>{['오늘 기록', r.progress, r.note].filter(Boolean).join(' · ')}</span></button>)}
     {record && <RecordSheetFor store={store} id={record} close={() => setRecord(null)} />}</div>;
+}
+
+const pcRing = <svg viewBox="0 0 24 24" className={og.pcIcon} aria-hidden="true"><circle cx="12" cy="12" r="8.5" /><path className={v4.half} d="M12 3.5a8.5 8.5 0 0 1 0 17z" /></svg>;
+
+/** PC(넓은 화면) 날짜 머리 아래 '하는 중' 접힘/펼침 칸: 기본은 한 줄 요약, 누르면 최대 3줄 + 모두 보기. */
+export function PcOngoingSection({
+  store, tasks, folders, today, writable = ONGOING_WRITE, initialOpen, storage, initialWidth,
+}: {
+  store: TuStore; tasks: readonly TuTask[]; folders: readonly TuFolder[]; today: string;
+  writable?: boolean;
+  /** 테스트용 초기 펼침 상태(미지정 시 localStorage 기기별 기억, 없으면 접힘). */
+  initialOpen?: boolean;
+  /** 테스트용 storage 주입(미지정 시 localStorage). */
+  storage?: Pick<Storage, 'getItem' | 'setItem'>;
+  /** 테스트용 폭 주입(px); 미지정 시 ResizeObserver로 왼쪽 열 폭을 측정한다. */
+  initialWidth?: number | null;
+}) {
+  const prefStorage = storage ?? (typeof localStorage !== 'undefined' ? localStorage : undefined);
+  const [open, setOpen] = useState<boolean>(() => initialOpen !== undefined ? initialOpen : readPcOngoingOpen(prefStorage));
+  const [widthPx, setWidthPx] = useState<number | null>(initialWidth ?? null);
+  const boxRef = useRef<HTMLElement>(null);
+  const panelId = useId();
+  const rows = rowsOf(store, tasks, folders, today);
+  const hasRows = rows.length > 0;
+  useEffect(() => {
+    if (initialWidth !== undefined) { setWidthPx(initialWidth); return; }
+    const el = boxRef.current;
+    if (!hasRows || !el) return;
+    const update = () => {
+      const w = el.getBoundingClientRect().width;
+      if (w > 0) setWidthPx(prev => (prev === Math.round(w) ? prev : Math.round(w)));
+    };
+    update();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(update);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [initialWidth, hasRows]);
+  if (!hasRows) return null;
+  const active = rows.filter(r => r.state.mode === 'active');
+  const paused = rows.filter(r => r.state.mode === 'paused');
+  const orderedTitles = [...active, ...paused].map(r => r.task.title);
+  const narrow = isPcOngoingNarrow(widthPx);
+  const summary = formatPcOngoingSummary(orderedTitles, { totalCount: rows.length, narrow });
+  if (!summary) return null;
+  const toggle = () => {
+    setOpen(prev => {
+      const next = !prev;
+      writePcOngoingOpen(prefStorage, next);
+      return next;
+    });
+  };
+  return (
+    <section
+      ref={boxRef}
+      className={og.pcBox}
+      data-v4-ongoing-group=""
+      data-v4-pc-ongoing={open ? 'open' : 'closed'}
+      data-v4-pc-ongoing-narrow={narrow ? 'true' : undefined}
+      aria-label="하는 중"
+    >
+      <button
+        type="button"
+        className={og.pcBar + (open ? ' ' + og.pcBarOpen : '')}
+        aria-expanded={open}
+        aria-controls={open ? panelId : undefined}
+        data-v4-pc-ongoing-toggle=""
+        onClick={toggle}
+      >
+        {pcRing}
+        <span className={og.pcLabel}>하는 중 <b>{summary.count}</b></span>
+        {!open && summary.preview && <>
+          <span className={og.pcDot} aria-hidden="true">·</span>
+          <span className={og.pcPreview} data-v4-pc-ongoing-preview="">{summary.preview}</span>
+          {summary.extra && <span className={og.pcExtra} data-v4-pc-ongoing-extra="">{summary.extra}</span>}
+        </>}
+        <span className={og.pcCaret} aria-hidden="true">{open ? '접기 ▴' : '›'}</span>
+      </button>
+      {open && (
+        <div id={panelId} className={og.pcPanel} data-v4-pc-ongoing-panel="">
+          <OngoingSection
+            store={store}
+            tasks={tasks}
+            folders={folders}
+            today={today}
+            writable={writable}
+            limit={PC_ONGOING_EXPANDED_LIMIT}
+            moreLabel="all"
+          />
+        </div>
+      )}
+    </section>
+  );
 }

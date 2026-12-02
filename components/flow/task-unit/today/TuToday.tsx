@@ -53,7 +53,7 @@ const FolderHeadMenu = v4Part('FolderHeadMenu'), FolderMoveSheet = v4Part('Folde
 
 // today-v4 (preview accounts only): the day list, 지난 날 보기, 자세히 and ContinuedTrace live in the shared v4-parts chunk.
 const D4Snackbar = v4Part('D4Snackbar'), FinishAskSetting = v4Part('FinishAskSetting');
-const OngoingSection = v4Part('OngoingSection'), OngoingTrace = v4Part('OngoingTrace');
+const OngoingSection = v4Part('OngoingSection'), OngoingTrace = v4Part('OngoingTrace'), PcOngoingSection = v4Part('PcOngoingSection');
 const V4Days = v4Part('V4Days'), PastDays = v4Part('PastDays'), TaskDetail = v4Part('TaskDetail'), RepeatDetail = v4Part('RepeatDetail'), ContinuedTrace = v4Part('ContinuedTrace'), PcTimePanel = v4Part('PcTimePanel'), RepeatDetailHost = v4Part('RepeatDetailHost');
 // 모바일 시간표 (11/30, mockup v8): the phone 오늘 tab's [시간표], in the same lazy chunk.
 const MobileTimetable = v4Part('MobileTimetable');
@@ -682,7 +682,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
             onOpenPast={()=>{setCompact(false);setPast(true);}}
             onJumpToday={()=>{jump(today);if(view.current){markJump(view.current);view.current.scrollTop=0;}}}
             repeats={repeats} occurrences={occurrences} paused={paused} memoDays={memosByDay} remainingToday={remainingToday} pinned={anchor===unpin?undefined:anchor} temp={temp} dropTemp={setUnpin}
-            ongoing={openOngoing.length?{count:openOngoing.length,body:<OngoingSection store={store} tasks={openOngoing} folders={folders} today={today} limit={3}/>}:null}
+            ongoing={openOngoing.length?{count:openOngoing.length,body:<OngoingSection store={store} tasks={openOngoing} folders={folders} today={today} limit={3}/>,pc:<PcOngoingSection store={store} tasks={openOngoing} folders={folders} today={today}/>}:null}
             openDay={date=>{navigate('calendar');setDay(date);}} onDayScreen={wide?undefined:openDayScreen}
             todayAfter={!wide && nextFlows.length>0?<FlowHints rows={nextFlows} go={go}/>:null}
             dayOptions={date=>({history:history.get(date),before:date===today?<>{wide && nextFlows.length>0&&<FlowHints rows={nextFlows} go={go}/>}<ContinuedTrace store={store} entries={history.get(date)} go={jump} today={today}/>{openOngoing.length>0&&<OngoingTrace store={store} tasks={openOngoing} folders={folders} today={today}/>}</>:null})}/>:
