@@ -69,12 +69,12 @@ test('grid (v5 r2): day nav, the 시간 없음 row, blocks = folder bar · title
   assert.ok(html.includes('aria-label="이전 날"') && html.includes('11.30 (월)') && html.includes('aria-label="다음 날"'));
   assert.ok(!html.includes('data-v4-tt-strip') && !html.includes('미배치'), 'the old strip is gone');
   assert.ok(html.includes('<b>시간 없음 2 · 이번 주 안에 0</b><span class="adrT">세탁기 돌리기 · 영양제 먹기</span>'));
-  // Blocks: bar colour, title, folder (>=45m), time range; no circle.
-  assert.ok(html.includes('<b class="t">추가 작업 확인하기</b><small class="tm">14:00–14:30</small>'));
+  // Blocks: bar colour, title, folder (>=45m), time range (>=60m or <45m); no circle.
+  assert.ok(html.includes('<b class="t">추가 작업 확인하기</b><small class="tm" data-v4-tt-time="">14:00–14:30</small>'));
   assert.ok(tag(html, 'data-v4-tt-block="t2"').includes('block short'), 'under 45 min: title and time on one line');
   assert.ok(tag(html, 'data-v4-tt-block="t2"').includes('--fc:#') || tag(html, 'data-v4-tt-block="t2"').includes('--fc:var(--fc-indigo'), 'folder colour bar');
   assert.ok(tag(html, 'data-v4-tt-block="t3"').includes('--fc:var(--fc-slate, #5f6470)'), 'no folder: the grey bar');
-  assert.ok(html.includes('<b class="t">투자 검토 메모 정리</b><span class="fld" data-v4-tt-folder="">벤처 투자</span><small class="tm">09:00–10:30</small>'), '>=45m block shows folder name below title');
+  assert.ok(html.includes('<b class="t">투자 검토 메모 정리</b><span class="metaRow"><span class="fld" data-v4-tt-folder="">벤처 투자</span><small class="tm" data-v4-tt-time="">09:00–10:30</small></span>'), '>=60m block shows folder name + time in 2-line layout');
   assert.ok(!html.includes('data-v4-tt-check') && !html.includes('폴더 없음'));
   assert.ok(tag(html, 'data-v4-tt-block="t1"').includes('class="block done"'));
   assert.ok(tag(html, 'data-v4-tt-block="t1"').includes('aria-label="투자 검토 메모 정리 09:00–10:30 · 벤처 투자 끝냄"'));
@@ -84,7 +84,7 @@ test('grid (v5 r2): day nav, the 시간 없음 row, blocks = folder bar · title
   assert.ok(html.includes('aria-label="14:00 빈칸"'));
   assert.ok(html.includes('data-v4-tt-now=""'), 'now line on today');
   const css = fs.readFileSync(path.join(__dirname, 'MobileTimetable.module.css'), 'utf8');
-  assert.ok(css.includes('.now { position: absolute; left: -6px; right: 0; height: 0; border-top: 2px solid var(--v4-red); z-index: 1;'), 'the now line is behind the blocks (z-index 2)');
+  assert.ok(css.includes('.now { position: absolute; left: 0; right: 0; height: 1.5px; background: var(--tt-now); box-shadow: 0 0 0 1px var(--v4-bg); transform: translateY(-0.75px); z-index: 4; pointer-events: none; }'), 'r2: the now line sits above blocks (z-index 4, below lifted 6), 1.5px with bg outline');
   assert.ok(css.includes('padding: 4px 8px 4px 10px') && css.includes('box-shadow: inset 3px 0 0 var(--fc)'), '10px in from the left, the folder bar');
   assert.ok(!render(sampleTasks(), [], { day: NEXT }).includes('data-v4-tt-now'), 'no now line on another day');
 });

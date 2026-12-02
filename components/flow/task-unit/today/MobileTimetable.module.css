@@ -1,5 +1,9 @@
 /* 모바일 시간표 (mockup style-mockup/mobile-timetable-v1.html v8), on the today-v4 tokens. 30 minutes = 40px. */
-.root { flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--v4-bg); color: var(--v4-ink); }
+.root { --tt-now: var(--v4-now, #c0261a); --tt-fld-ink: var(--v4-ink2, #5b5c66); flex: 1; min-height: 0; display: flex; flex-direction: column; background: var(--v4-bg); color: var(--v4-ink); }
+@media (prefers-color-scheme: dark) {
+  /* r2: desaturated red token for now line; folder text keeps >= 4.5:1 contrast on dark #1b1b21 blocks. */
+  .root { --tt-now: var(--v4-now, #e06c65); --tt-fld-ink: #b4b4be; }
+}
 .nav { display: flex; align-items: center; gap: 2px; min-width: 0; }
 /* Accessibility (Batch 6): >= 44x44 touch target on phone timetable controls. */
 .nav > button { flex: none; min-width: 44px; min-height: 44px; padding: 0; border: 0; background: none; font-size: 18px; color: var(--v4-ink2); }
@@ -24,24 +28,33 @@
 .half { border-top-style: dashed; }
 .slot:active { background: var(--v4-tint); }
 .target { background: var(--v4-accbg); outline: 2px dashed var(--v4-acc); outline-offset: -2px; z-index: 1; }
-/* v5: the now line sits behind the blocks. */
-.now { position: absolute; left: -6px; right: 0; height: 0; border-top: 2px solid var(--v4-red); z-index: 1; pointer-events: none; }
-.now::before { content: ""; position: absolute; left: 0; top: -5px; width: 8px; height: 8px; border-radius: 50%; background: var(--v4-red); }
+/* r2: continuous 1.5px now line above blocks (z-index 4, below lifted 6 & sheet 31), bg 1px outline, dot centered on grid left edge. */
+.now { position: absolute; left: 0; right: 0; height: 1.5px; background: var(--tt-now); box-shadow: 0 0 0 1px var(--v4-bg); transform: translateY(-0.75px); z-index: 4; pointer-events: none; }
+.now::before { content: ""; position: absolute; left: -3.5px; top: 50%; transform: translateY(-50%); width: 7px; height: 7px; border-radius: 50%; background: var(--tt-now); box-shadow: 0 0 0 1px var(--v4-bg); }
 
-/* v5 r2 (mockup .tb): folder colour bar · title · time, 10px in from the left, no circle. */
-.block { position: absolute; z-index: 2; display: block; padding: 4px 8px 4px 10px; overflow: hidden; cursor: pointer;
+/* v5 r2 (mockup .tb): folder colour bar · title · folder/time, 10px in from the left, no circle. */
+.block { position: absolute; container-type: inline-size; z-index: 2; display: block; padding: 4px 8px 4px 10px; overflow: hidden; cursor: pointer;
   border-radius: 8px; background: var(--v4-pill); box-shadow: inset 3px 0 0 var(--fc);
   user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; -webkit-tap-highlight-color: transparent; }
 .t { display: block; font-size: 14px; line-height: 20px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* Accessibility (Batch 6, 150% text): tall blocks clamp cleanly to 2 lines with ellipsis; sheet shows full title. */
 .tClamp { white-space: normal; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
-.fld { display: block; font-size: 11px; line-height: 15px; font-weight: 600; color: var(--v4-ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.tm { display: block; font-size: 12px; line-height: 16px; color: var(--v4-ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+.metaRow { display: flex; align-items: baseline; gap: 4px; min-width: 0; }
+.fld { flex: 0 1 auto; min-width: 0; font-size: 11px; line-height: 15px; font-weight: 600; color: var(--tt-fld-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tm { flex: 0 1 auto; min-width: 0; font-size: 12px; line-height: 16px; color: var(--v4-ink2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   font-variant-numeric: tabular-nums; }
+.fld + .tm::before { content: "·"; margin-right: 4px; color: var(--v4-ink3); }
 /* Under 45 minutes: title and time share one line. */
 .short { display: flex; align-items: center; gap: 6px; padding-block: 0; }
 .short .t { flex: 0 1 auto; min-width: 0; }
 .short .tm { flex: none; }
+/* r2: narrow blocks hide time first (<160px), then folder name (<110px) to protect the title. */
+@container (max-width: 159px) {
+  .tm { display: none; }
+}
+@container (max-width: 109px) {
+  .fld { display: none; }
+}
 /* Plan §4: orphan time block left on another day after returning 하는 중 to an ordinary task. */
 .faint { opacity: .55; border: 1px dashed var(--v4-line); }
 /* Bottom edge drag-resize handle (5-minute granularity). */
@@ -64,8 +77,8 @@
 .grab { width: 36px; height: 4px; margin: 0 auto 12px; border-radius: 999px; background: var(--v4-cbb); touch-action: none; }
 .x { position: absolute; top: 4px; right: 4px; width: 44px; height: 44px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 8px;
   background: none; font: inherit; font-size: 18px; color: var(--v4-ink2); }
-.sheetFolder { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; margin: -6px 40px 2px -4px; padding: 0 8px 0 4px;
-  border: 0; border-radius: 8px; background: none; font: inherit; font-size: 13px; font-weight: 600; color: var(--v4-ink2); max-width: calc(100% - 44px); }
+.sheetFolder { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; margin: -6px 40px 4px -4px; padding: 0 8px 0 4px;
+  border: 0; border-radius: 8px; background: none; font: inherit; font-size: 13px; font-weight: 600; color: var(--tt-fld-ink); max-width: calc(100% - 44px); }
 .sheetFolder > span:nth-child(2) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sheetFolderGo { color: var(--v4-ink3); font-size: 15px; }
 .faintNote { margin: 0 0 8px; padding: 8px 10px; border-radius: 8px; background: var(--v4-field); font-size: 12px; color: var(--v4-ink2); }

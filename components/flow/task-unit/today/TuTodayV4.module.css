@@ -7,7 +7,7 @@
   --v4-acc: #17171c; --v4-accd: #24242c; --v4-accbg: #efeff2; --v4-tint: #f3f3f5; --v4-onacc: #ffffff; --v4-sel-line: #17171c;
   --v4-flow: #2a55dc; --v4-flow-ink: #2146c2; --v4-flow-bg: #e8edfd;
   --v4-line: #dfdfe3; --v4-field: #f3f3f5; --v4-pill: #f3f3f5; --v4-cbb: #8a8a95; --v4-more: #a9a9b2; --v4-press: #f0f0f2;
-  --v4-late: #77591a; --v4-latebg: #f4ecd9; --v4-red: #c0261a; --v4-redbg: #fce8e5; --v4-sat: #245e9a; --v4-sun: #a2383d;
+  --v4-late: #77591a; --v4-latebg: #f4ecd9; --v4-red: #c0261a; --v4-now: #c0261a; --v4-redbg: #fce8e5; --v4-sat: #245e9a; --v4-sun: #a2383d;
   --v4-shadow: rgb(20 20 23 / 12%); --v4-sheet: #ffffff; --v4-sheetfield: #ececef; --v4-scrim: rgb(20 20 23 / 32%);
   --v4-toast: #141417; --v4-on-toast: #ffffff; --v4-toast-acc: #a6bbff; --v4-focus: #24242c;
   /* One container spec: the 이번 주 row, folder blocks and sheet groups. */
@@ -29,7 +29,7 @@
     --v4-acc: #ededf0; --v4-accd: #e3e3e8; --v4-accbg: #2a2a31; --v4-tint: #1b1b21; --v4-onacc: #111114; --v4-sel-line: #ededf0;
     --v4-flow: #7b9bff; --v4-flow-ink: #a6bbff; --v4-flow-bg: #1c2340;
     --v4-line: #2d2d34; --v4-field: #1b1b21; --v4-pill: #1b1b21; --v4-cbb: #6e6e78; --v4-more: #5d5d66; --v4-press: #222228;
-    --v4-late: #e5b866; --v4-latebg: #322917; --v4-red: #ff8a7a; --v4-redbg: #3a1c19; --v4-sat: #7fb0e6; --v4-sun: #ef8a8f;
+    --v4-late: #e5b866; --v4-latebg: #322917; --v4-red: #ff8a7a; --v4-now: #e06c65; --v4-redbg: #3a1c19; --v4-sat: #7fb0e6; --v4-sun: #ef8a8f;
     --v4-shadow: rgb(0 0 0 / 45%); --v4-sheet: #19191e; --v4-sheetfield: #26262d; --v4-scrim: rgb(0 0 0 / 55%);
     --v4-toast: #ededf0; --v4-on-toast: #0f0f12; --v4-toast-acc: #2146c2; --v4-focus: #e3e3e8;
     --fc-indigo: #5fb3ec; --fc-teal: #5cc2b6; --fc-green: #86cc75; --fc-amber: #e3b955; --fc-orange: #f39a5c; --fc-pink: #f088b0; --fc-purple: #b997f2; --fc-slate: #a3a7b2;

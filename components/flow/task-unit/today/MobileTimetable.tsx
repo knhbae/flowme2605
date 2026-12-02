@@ -16,8 +16,8 @@ import {
   TT_ADJUST_MIN, TT_HOUR_PX, TT_NO_FOLDER, TT_SLOT_PX, TT_SUPPRESS_CLICK_MS, undoneWriteText, writeMemoFor, type TtTimed, type TtUnplaced,
 } from '../../../../lib/flow/task-unit/compute/mobile-timetable';
 import {
-  BLOCK_SNAP_MINUTES, BLOCK_TWO_LINE_MIN_MINUTES, blockShowsFolderName, canPlaceBlockOnDay,
-  dragStartMinutesSnapped, resizeDurationMinutesSnapped, slotFractionLabel,
+  BLOCK_SNAP_MINUTES, BLOCK_TWO_LINE_MIN_MINUTES, blockDisplayParts, canPlaceBlockOnDay,
+  dragStartMinutesSnapped, folderDisplayLabels, folderOpenLabel, resizeDurationMinutesSnapped, slotFractionLabel,
 } from '../../../../lib/flow/task-unit/compute/time-block-ui';
 import type { DailyTarget } from '../../../../lib/flow/task-unit/compute/search';
 import { blockDurationMinutes, DAY_MINUTES, isImportedFlowTask, type DurationInfo } from '../../../../lib/flow/task-unit/compute/time-grid';
@@ -120,6 +120,7 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
   const adr = adrSummary(day, model.unplaced, period.week, period.month, ongoingWaiting);
   const folderTitle = useMemo(() => new Map(folders.filter(f => !f.deleted_at).map(f => [f.id, f.title.trim() || TT_NO_FOLDER])), [folders]);
   const folderName = (id: string | null) => (id ? folderTitle.get(id) ?? null : null);
+  const folderLabels = (id: string | null) => folderDisplayLabels(id, folders);
   const folderColor = (id: string | null) => {
     const f = id ? folders.find(row => row.id === id && !row.deleted_at) : undefined;
     return f ? (folderColors[f.color ?? 'indigo'] ?? folderColors.indigo)[1] : NO_FOLDER_COLOR;
@@ -408,18 +409,18 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
       : (Math.abs(d) === 5 ? nextBlockLength(dur, d, item.startMin, item.durationInfo.kind === 'goal') : nextLength(item.durationInfo, d, item.startMin));
     const lineShown = item.kind === 'task' || day < today || repeatOnDList(day, today, 'day');
     const ongoing = isOngoing(item);
-    const fName = folderName(item.folderId);
+    const fLabels = folderLabels(item.folderId);
     const slotTotal = item.kind === 'task' ? (item.slotTotal ?? 1) : 1;
     const frac = item.kind === 'task' ? slotFractionLabel(item.slotIndex ?? 1, slotTotal) : null;
     const extraCheck = item.kind === 'task' && !item.task.parent_id ? canPlaceBlockOnDay(item.task, timeBlocks, day) : null;
     const faint = item.kind === 'task' && !!item.faint;
     return <>
-      {/* Item #5: folder name at the top of the block sheet — tapping opens that folder. */}
-      {fName && item.folderId && (
+      {/* r2: folder navigation at the top of the block sheet — full path + '폴더 열기 ›' (separate from editing). */}
+      {fLabels && item.folderId && (
         <button type="button" className={s.sheetFolder} data-v4-tt-sheet-folder={item.folderId}
           style={{ '--fc': folderColor(item.folderId) } as CSSProperties}
           onClick={() => { close(); openFolder?.(item.folderId!); }}>
-          <span className={s.dot} aria-hidden="true" /><span>{fName}</span><span className={s.sheetFolderGo} aria-hidden="true">›</span>
+          <span className={s.dot} aria-hidden="true" /><span>{folderOpenLabel(fLabels.path)}</span><span className={s.sheetFolderGo} aria-hidden="true">›</span>
         </button>
       )}
       <h3>{item.title}{item.kind === 'repeat' ? ' ↻' : ''}</h3>
@@ -427,7 +428,7 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
         {hm(item.startMin)}–{hm(end)}
         {frac ? ` · ${frac}` : ''}
         {item.kind === 'task' && item.progressLabel ? ` · ${item.progressLabel}` : ''}
-        {' · '}{fName ?? TT_NO_FOLDER}
+        {fLabels ? ` · ${fLabels.path}` : ''}
       </p>
       {faint && <p className={s.faintNote} data-v4-tt-faint-note="">다른 날에 남아 있는 시간 조각이에요. 필요 없으면 아래에서 뺄 수 있어요.</p>}
       {/* v5 r2: the first row finishes (끝내기), records a 하는 중 task (기록하기, it does not end), or reopens a done one. */}
@@ -585,8 +586,8 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
           const activeResize = resizing?.key === item.key ? resizing : null;
           const minutes = activeResize ? activeResize.minutes : blockDurationMinutes(item.durationInfo);
           const end = Math.min(DAY_MINUTES, (lifted ? lifted.at : item.startMin) + minutes);
-          const fName = folderName(item.folderId);
-          const showFolder = blockShowsFolderName(minutes, fName);
+          const fLabels = folderLabels(item.folderId);
+          const display = blockDisplayParts({ minutes, hasFolder: Boolean(fLabels), lanes: item.lanes });
           const frac = item.kind === 'task' ? slotFractionLabel(item.slotIndex ?? 1, item.slotTotal ?? 1) : null;
           const faint = item.kind === 'task' && !!item.faint;
           const canResize = !store.readOnly && !item.done && item.durationInfo.kind !== 'goal' && !(item.kind === 'task' && isImportedFlowTask(item.task));
@@ -605,7 +606,7 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
             item.kind === 'task' ? item.progressLabel : null,
             isOngoing(item) ? '하는 중' : null,
           ].filter(Boolean).join(' · ');
-          const tallClamp = minutes >= BLOCK_TWO_LINE_MIN_MINUTES && !showFolder;
+          const tallClamp = minutes >= BLOCK_TWO_LINE_MIN_MINUTES && !display.showFolder;
           return <div key={item.key} role="button" tabIndex={0}
             className={[
               s.block, minutes < 45 && s.short, item.done && s.done, faint && s.faint,
@@ -615,7 +616,7 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
             data-v4-tt-slot-kind={item.kind === 'task' ? item.slotKind : undefined}
             data-v4-tt-faint={faint ? 'true' : undefined}
             data-time={lifted ? hm(lifted.at) : activeResize ? `${activeResize.minutes}분` : undefined}
-            aria-label={`${item.title}${frac ? ' ' + frac : ''} ${hm(item.startMin)}–${hm(end)}${fName ? ' · ' + fName : ''}${item.done ? ' 끝냄' : ''}`}
+            aria-label={`${item.title}${frac ? ' ' + frac : ''} ${hm(item.startMin)}–${hm(end)}${fLabels ? ' · ' + fLabels.path : ''}${item.done ? ' 끝냄' : ''}`}
             onPointerDown={e => pressBlock(e, item)}
             onContextMenu={e => e.preventDefault()}
             onClick={() => { if (Date.now() >= suppressUntil.current) setSheet({ kind: 'block', key: item.key }); }}
@@ -625,11 +626,17 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
               e.preventDefault();
               setSheet({ kind: 'block', key: item.key });
             }}>
-            {/* v5 r2 + T3: folder bar (--fc) · title · (folder if >=45m) · time; no circle. Done block dimmed with ✓. */}
+            {/* r2: folder bar (--fc) · title · (60m+: leaf folder + time; 45-59m: leaf folder; <45m: time; narrow hides time -> folder). */}
             {item.done && <span className={s.dck} data-v4-tt-done="" aria-hidden="true">✓</span>}
             <b className={s.t + (tallClamp ? ' ' + s.tClamp : '')}>{item.title}{item.kind === 'repeat' ? ' ↻' : ''}</b>
-            {showFolder && <span className={s.fld} data-v4-tt-folder="">{fName}</span>}
-            <small className={s.tm}>{timeMeta}</small>
+            {minutes < 45
+              ? (display.showTime && <small className={s.tm} data-v4-tt-time="">{timeMeta}</small>)
+              : ((display.showFolder || display.showTime) && (
+                <span className={s.metaRow}>
+                  {display.showFolder && fLabels && <span className={s.fld} data-v4-tt-folder="">{fLabels.leaf}</span>}
+                  {display.showTime && <small className={s.tm} data-v4-tt-time="">{timeMeta}</small>}
+                </span>
+              ))}
             {canResize && <span className={s.resizeHandle} data-v4-tt-resize={item.key} aria-hidden="true"
               onClick={e => e.stopPropagation()} onPointerDown={e => startBlockResize(e, item)} />}
           </div>;

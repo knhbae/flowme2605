@@ -8,18 +8,124 @@ import { readOngoing } from '../model/ongoing-read';
 import {
   blockDayAllowed, taskSlots, TIME_BLOCK_LIMITS, type TuTimeBlock,
 } from '../model/time-blocks';
-import type { TuDayRecord, TuTask } from '../model/types';
+import type { TuDayRecord, TuFolder, TuTask } from '../model/types';
 
 /** Drag / resize step granularity for time blocks (5 minutes, per spec & TIME_BLOCK_LIMITS.minMinutes). */
 export const BLOCK_SNAP_MINUTES = 5;
 /** Blocks >= 45 minutes show the folder name below the title; shorter blocks keep the folder bar only. */
 export const BLOCK_FOLDER_MIN_MINUTES = 45;
+/** Blocks >= 60 minutes show both folder name and time; 45..59m omit time when a folder name is shown. */
+export const BLOCK_FOLDER_TIME_MIN_MINUTES = 60;
 /** Blocks >= 60 minutes allow 2-line title clamping at 150% text size. */
 export const BLOCK_TWO_LINE_MIN_MINUTES = 60;
+/** Below 160px wide (or 2+ overlap lanes), hide time first to protect the title. */
+export const BLOCK_HIDE_TIME_WIDTH_PX = 160;
+/** Below 110px wide (or 3+ overlap lanes), hide folder name as well (title + colour bar only). */
+export const BLOCK_HIDE_FOLDER_WIDTH_PX = 110;
 
-/** Item #5: show small folder name below block title iff folder exists and block is >= 45 minutes. */
+export type BlockDisplayInput = {
+  /** Block duration in minutes. */
+  minutes: number;
+  /** True when the block belongs to a live, named folder. */
+  hasFolder: boolean;
+  /** Number of overlapping side-by-side lanes in this time slot (default 1). */
+  lanes?: number;
+  /** Rendered block width in px when known (CSS @container also enforces the same breakpoints). */
+  widthPx?: number | null;
+};
+
+export type BlockDisplayParts = {
+  showTitle: true;
+  showFolder: boolean;
+  showTime: boolean;
+  /** True when width (<160px) or overlap (lanes >= 2) hides the time first. */
+  narrow: boolean;
+  /** True when width (<110px) or overlap (lanes >= 3) hides the folder name too. */
+  veryNarrow: boolean;
+};
+
+/**
+ * Pure rule (Round 2, GEMINI-REVIEW-TIMETABLE-NOWLINE-FOLDER-20261202) mapping block height (duration)
+ * and width/overlap to which labels are displayed:
+ * - >= 60m: title + folder (if any) + time
+ * - 45..59m: title + folder (time omitted when folder is shown; time kept when no folder)
+ * - < 45m: colour bar only (no folder name), title + time
+ * - Narrow (lanes >= 2 or widthPx < 160): hide time first
+ * - Very narrow (lanes >= 3 or widthPx < 110): hide folder name too
+ */
+export function blockDisplayParts(input: BlockDisplayInput): BlockDisplayParts {
+  const minutes = Number.isFinite(input.minutes) ? input.minutes : 0;
+  const hasFolder = Boolean(input.hasFolder);
+  const lanes = Math.max(1, Math.floor(input.lanes ?? 1));
+  const widthPx = typeof input.widthPx === 'number' && Number.isFinite(input.widthPx) ? input.widthPx : null;
+
+  const narrow = lanes >= 2 || (widthPx !== null && widthPx < BLOCK_HIDE_TIME_WIDTH_PX);
+  const veryNarrow = lanes >= 3 || (widthPx !== null && widthPx < BLOCK_HIDE_FOLDER_WIDTH_PX);
+
+  let showFolder = false;
+  let showTime = false;
+  if (minutes >= BLOCK_FOLDER_TIME_MIN_MINUTES) {
+    showFolder = hasFolder;
+    showTime = true;
+  } else if (minutes >= BLOCK_FOLDER_MIN_MINUTES) {
+    showFolder = hasFolder;
+    showTime = !hasFolder;
+  } else {
+    showFolder = false;
+    showTime = true;
+  }
+
+  if (narrow) showTime = false;
+  if (veryNarrow) showFolder = false;
+
+  return { showTitle: true, showFolder, showTime, narrow, veryNarrow };
+}
+
+/** Convenience check: whether a single-lane block of `minutes` displays its folder name. */
 export function blockShowsFolderName(minutes: number, folderName: string | null | undefined): boolean {
-  return Boolean(folderName && folderName.trim() && minutes >= BLOCK_FOLDER_MIN_MINUTES);
+  return blockDisplayParts({ minutes, hasFolder: Boolean(folderName && folderName.trim()) }).showFolder;
+}
+
+export type FolderRef = Pick<TuFolder, 'id' | 'title' | 'parent_id' | 'deleted_at'>;
+export type FolderLabels = {
+  /** End (leaf) folder name shown inside a timetable block (e.g. "기획"). */
+  leaf: string;
+  /** Full folder path shown in block sheets, popovers, and PC tooltips (e.g. "회사 › 기획"). */
+  path: string;
+};
+
+/**
+ * Resolves a folder's leaf name (for compact blocks) and full ancestor path (for sheets/popovers/tooltips).
+ * Returns null when folderId is absent, deleted, or untitled (폴더 없음 is left empty).
+ */
+export function folderDisplayLabels(
+  folderId: string | null | undefined,
+  folders: readonly FolderRef[],
+): FolderLabels | null {
+  if (!folderId) return null;
+  const byId = new Map<string, FolderRef>();
+  for (const f of folders) if (!f.deleted_at) byId.set(f.id, f);
+  const target = byId.get(folderId);
+  if (!target) return null;
+  const leaf = target.title.trim();
+  if (!leaf) return null;
+  const parts: string[] = [leaf];
+  const seen = new Set<string>([target.id]);
+  let cur = target.parent_id;
+  while (cur && !seen.has(cur)) {
+    seen.add(cur);
+    const parent = byId.get(cur);
+    if (!parent) break;
+    const t = parent.title.trim();
+    if (t) parts.unshift(t);
+    cur = parent.parent_id;
+  }
+  return { leaf, path: parts.join(' › ') };
+}
+
+/** Navigation label for the top of a block sheet/popover (clarifies opening/moving vs editing). */
+export function folderOpenLabel(folderPath: string): string {
+  return `${folderPath} 폴더 열기`;
 }
 
 /** Snaps minutes to `step` (default 5 min), clamped to [0, 1440]. */

@@ -23,8 +23,8 @@ import {
   buildMoveTimeBlock, buildPlaceTaskSlot, buildRemoveTaskSlot, buildResizeTimeBlock,
 } from '../../../../lib/flow/task-unit/actions/time-block-commands';
 import {
-  BLOCK_SNAP_MINUTES, blockShowsFolderName, canPlaceBlockOnDay, isOrphanBlock, openTaskProgressLabel,
-  resizeDurationMinutesSnapped, slotFractionLabel,
+  BLOCK_SNAP_MINUTES, blockDisplayParts, canPlaceBlockOnDay, folderDisplayLabels, folderOpenLabel,
+  isOrphanBlock, openTaskProgressLabel, resizeDurationMinutesSnapped, slotFractionLabel,
 } from '../../../../lib/flow/task-unit/compute/time-block-ui';
 import { occurrenceDoneSummary, taskDoneSummary } from '../../../../lib/flow/task-unit/compute/record-kind';
 import { doneText, repeatOnDList } from '../../../../lib/flow/task-unit/compute/today-d4';
@@ -251,6 +251,7 @@ export type PcTimePanelProps = {
   initialRecentDurations?: readonly string[];
   initialRepeatTipKey?: string | null;
   initialDonePopoverKey?: string | null;
+  initialHoverTipKey?: string | null;
   nowMinutes?: number;
 };
 
@@ -267,7 +268,7 @@ function initialCustomMinutes(info: DurationInfo, startMin: number): number {
 export function PcTimePanel({
   store, tasks, repeats, occurrences, paused, today, monthCalendar,
   hasDetail = false, onOpenDetail, onOpenTaskDetail, onOpenFolder, onShowDay, modalOpen = false,
-  initialPref, initialPopoverTaskId = null, initialPopoverCustomOpen = false, initialRecentDurations, initialRepeatTipKey = null, initialDonePopoverKey = null, nowMinutes: fixedNow,
+  initialPref, initialPopoverTaskId = null, initialPopoverCustomOpen = false, initialRecentDurations, initialRepeatTipKey = null, initialDonePopoverKey = null, initialHoverTipKey = null, nowMinutes: fixedNow,
 }: PcTimePanelProps) {
   const getBlocks = useCallback(() => store.getTimeBlocks?.() ?? EMPTY_BLOCKS, [store]);
   const timeBlocks = useSyncExternalStore(store.subscribe, getBlocks, getBlocks);
@@ -387,6 +388,7 @@ export function PcTimePanel({
   const [adOpen, setAdOpen] = useState(false);
   const [inline, setInline] = useState<{ day: string; startMin: number; text?: string } | null>(null);
   const [recordId, setRecordId] = useState<string | null>(null);
+  const [hoveredKey, setHoveredKey] = useState<string | null>(initialHoverTipKey ?? null);
   const inlineComposing = useRef(false), inlineDone = useRef(false), slotDown = useRef(false);
 
   const panelRef = useRef<HTMLDivElement>(null);
@@ -436,6 +438,7 @@ export function PcTimePanel({
     setPopover(null);
     setDonePopover(null);
     setRepeatTip(null);
+    setHoveredKey(null);
     updatePref(old => ({ ...old, folded: !old.folded }));
   }, [updatePref]);
 
@@ -462,6 +465,7 @@ export function PcTimePanel({
         setRepeatTip(null);
         setDropChoice(null);
         setPickingExtra(null);
+        setHoveredKey(null);
         return;
       }
       if (!shouldTogglePcPanelKey({
@@ -677,10 +681,9 @@ export function PcTimePanel({
     return map;
   }, [days, timedByDay]);
 
-  // 시간표 블록 정리 (11/30): blocks name their folder ('폴더 없음' is never written).
+  // r2: blocks show leaf folder name (>=45m), popovers & custom tooltips show full path ('폴더 없음' is left empty).
   const folders = useSyncExternalStore(store.subscribe, store.getFolders, store.getFolders);
-  const folderTitles = useMemo(() => new Map(folders.filter(f => !f.deleted_at).map(f => [f.id, f.title.trim()])), [folders]);
-  const folderNameOf = (folderId: string | null | undefined) => (folderId ? folderTitles.get(folderId) || null : null);
+  const folderLabelsOf = useCallback((folderId: string | null | undefined) => folderDisplayLabels(folderId, folders), [folders]);
   // Parts rules v1.3: a block's 3px left bar is its folder colour (회색 for none), the same as the phone timetable.
   const folderTints = useMemo(() => new Map(folders.filter(f => !f.deleted_at).map(f => [f.id, (folderColors[f.color ?? 'indigo'] ?? folderColors.indigo)[1]])), [folders]);
   const folderTintOf = (folderId: string | null | undefined) => (folderId ? folderTints.get(folderId) : undefined) ?? 'var(--fc-slate, #5f6470)';
@@ -690,6 +693,7 @@ export function PcTimePanel({
     setDonePopover(null);
     setRepeatTip(null);
     setDropChoice(null);
+    setHoveredKey(null);
   }, []);
 
   // 블록 동작 1/3 — 끝냄: the same commands as one tap on the list line (task ring / check, or this occurrence).
@@ -1345,6 +1349,8 @@ export function PcTimePanel({
     : popTask ? readTaskDuration(popTask.own_values) : null;
   const durationChips = recentDurationChips(durationHistory);
   const colsCount = days.length || 3;
+  const activeHoverKey = !drag && !resize && !popover && !donePopover && !repeatTip && !dropChoice ? hoveredKey : null;
+  const hoverTipId = activeHoverKey ? 'v4-block-tip-' + activeHoverKey.replace(/[^a-zA-Z0-9_-]/g, '_') : undefined;
 
   const stepCustomDuration = (delta: -1 | 1) => {
     setPopover(old => {
@@ -1583,9 +1589,9 @@ export function PcTimePanel({
 
                       if (item.kind === 'repeat') {
                         const repEndMin = Math.min(DAY_MINUTES, item.startMin + blockDurationMinutes(item.durationInfo));
-                        const repFolder = folderNameOf(item.repeat.folder_id);
+                        const repFolder = folderLabelsOf(item.repeat.folder_id);
                         const repDur = resize?.taskId === item.id ? resize.durationMin : blockDurationMinutes(item.durationInfo);
-                        const showRepFolder = blockShowsFolderName(repDur, repFolder);
+                        const repDisplay = blockDisplayParts({ minutes: repDur, hasFolder: Boolean(repFolder), lanes: item.lanes });
                         const openRepDone = () => {
                           setPopover(null);
                           setRepeatTip(null);
@@ -1623,11 +1629,15 @@ export function PcTimePanel({
                               drag?.taskId === item.id ? s.blockDragging : '',
                             ].filter(Boolean).join(' ')}
                             style={repStyle}
-                            title={repFolder ? `${item.title} · ${repFolder}` : item.title}
                             data-v4-repeat-block={item.id}
                             data-v4-done-block={item.done ? 'true' : undefined}
                             data-v4-done-part={item.done && item.partial ? 'true' : undefined}
-                            aria-label={`${item.title} 반복 할 일${repFolder ? ' · ' + repFolder : ''}${item.done ? ' (끝냄)' : ''}`}
+                            aria-label={`${item.title} 반복 할 일${repFolder ? ' · ' + repFolder.path : ''}${item.done ? ' (끝냄)' : ''}`}
+                            aria-describedby={activeHoverKey === item.id ? hoverTipId : undefined}
+                            onMouseEnter={() => setHoveredKey(item.id)}
+                            onMouseLeave={() => setHoveredKey(k => (k === item.id ? null : k))}
+                            onFocus={() => setHoveredKey(item.id)}
+                            onBlur={() => setHoveredKey(k => (k === item.id ? null : k))}
                             onKeyDown={e => {
                               if (isImeComposing(e)) return;
                               if (e.key === 'Enter' || e.key === ' ') keyOpenRef.current = true;
@@ -1661,11 +1671,15 @@ export function PcTimePanel({
                                 : `${startText}\u2013${formatTimeMinutes(repEndMin)}`;
                               return twoLines
                                 ? <>
-                                    <span className={s.blockTitle + (tall ? ' ' + s.blockTitleTall : '')}>{title}</span>
-                                    {showRepFolder && <span className={s.blockFolderLine} data-v4-block-folder="">{repFolder}</span>}
-                                    <span className={s.blockSub}>{meta}</span>
+                                    <span className={s.blockTitle + (tall && !repDisplay.showFolder ? ' ' + s.blockTitleTall : '')}>{title}</span>
+                                    {(repDisplay.showFolder || repDisplay.showTime) && (
+                                      <span className={s.blockSubRow}>
+                                        {repDisplay.showFolder && repFolder && <span className={s.blockFolderLine} data-v4-block-folder="">{repFolder.leaf}</span>}
+                                        {repDisplay.showTime && <span className={s.blockSub}>{meta}</span>}
+                                      </span>
+                                    )}
                                   </>
-                                : <span className={s.blockRow}><span className={s.blockTitle}>{title}</span><span className={s.blockMeta}>{meta}</span></span>;
+                                : <span className={s.blockRow}><span className={s.blockTitle}>{title}</span>{repDisplay.showTime && <span className={s.blockMeta}>{meta}</span>}</span>;
                             })()}
                             {repCanResize && (
                               <span
@@ -1708,8 +1722,8 @@ export function PcTimePanel({
                       const rangeText = (isResizing || item.durationInfo.kind === 'duration') && endMin <= DAY_MINUTES
                         ? `${formatTimeMinutes(item.startMin)}\u2013${formatTimeMinutes(endMin)}`
                         : null;
-                      const taskFolder = folderNameOf(item.task.folder_id);
-                      const showTaskFolder = blockShowsFolderName(activeDurMin, taskFolder);
+                      const taskFolder = folderLabelsOf(item.task.folder_id);
+                      const taskDisplay = blockDisplayParts({ minutes: activeDurMin, hasFolder: Boolean(taskFolder), lanes: item.lanes });
                       const frac = slotFractionLabel(item.slotIndex, item.slotTotal);
                       const cls = [
                         s.block,
@@ -1785,7 +1799,6 @@ export function PcTimePanel({
                         <button type="button"
                           className={cls + (checkButton ? ' ' + s.blockWithCheck : '')}
                           style={blockStyle}
-                          title={taskFolder ? `${item.title} · ${taskFolder}` : item.title}
                           data-v4-time-block={item.id}
                           data-v4-block-kind={item.durationInfo.kind}
                           data-v4-flow-block={isFlow ? 'true' : undefined}
@@ -1793,6 +1806,12 @@ export function PcTimePanel({
                           data-v4-done-part={item.done && item.partial ? 'true' : undefined}
                           data-v4-slot-kind={item.slotKind}
                           data-v4-block-faint={item.faint ? 'true' : undefined}
+                          aria-label={`${item.title}${frac ? ' ' + frac : ''} ${formatTimeMinutes(item.startMin)}\u2013${formatTimeMinutes(Math.min(DAY_MINUTES, endMin))}${taskFolder ? ' · ' + taskFolder.path : ''}${item.done ? ' 끝냄' : ''}`}
+                          aria-describedby={activeHoverKey === item.id ? hoverTipId : undefined}
+                          onMouseEnter={() => setHoveredKey(item.id)}
+                          onMouseLeave={() => setHoveredKey(k => (k === item.id ? null : k))}
+                          onFocus={() => setHoveredKey(item.id)}
+                          onBlur={() => setHoveredKey(k => (k === item.id ? null : k))}
                           onKeyDown={e => {
                             if (isImeComposing(e)) return;
                             if (e.key === 'Enter' || e.key === ' ') {
@@ -1819,18 +1838,22 @@ export function PcTimePanel({
                           {doneMark}
                           {twoLines ? (
                             <>
-                              <span className={s.blockTitle + (activeHeight >= 54 && !showTaskFolder ? ' ' + s.blockTitleTall : '')}>
+                              <span className={s.blockTitle + (activeHeight >= 54 && !taskDisplay.showFolder ? ' ' + s.blockTitleTall : '')}>
                                 <span className={s.blockTitleText}>{item.title}</span>
                               </span>
-                              {showTaskFolder && <span className={s.blockFolderLine} data-v4-block-folder="">{taskFolder}</span>}
-                              <span className={s.blockSub}>{taskMeta}</span>
+                              {(taskDisplay.showFolder || taskDisplay.showTime) && (
+                                <span className={s.blockSubRow}>
+                                  {taskDisplay.showFolder && taskFolder && <span className={s.blockFolderLine} data-v4-block-folder="">{taskFolder.leaf}</span>}
+                                  {taskDisplay.showTime && <span className={s.blockSub}>{taskMeta}</span>}
+                                </span>
+                              )}
                             </>
                           ) : (
                             <span className={s.blockRow}>
                               <span className={s.blockTitle}>
                                 <span className={s.blockTitleText}>{item.title}</span>
                               </span>
-                              <span className={s.blockMeta}>{taskMeta}</span>
+                              {taskDisplay.showTime && <span className={s.blockMeta}>{taskMeta}</span>}
                             </span>
                           )}
                           {canResize && (
@@ -1905,8 +1928,50 @@ export function PcTimePanel({
               })}
             </div>
 
+            {activeHoverKey && hoverTipId && (() => {
+              let found: { entry: ReturnType<typeof layoutDayBlocks<GridEntry>>[number]; colIndex: number } | null = null;
+              for (let ci = 0; ci < days.length; ci++) {
+                const hit = (placedByDay.get(days[ci]) ?? []).find(p => p.id === activeHoverKey);
+                if (hit) { found = { entry: hit, colIndex: ci }; break; }
+              }
+              if (!found) return null;
+              const { entry, colIndex } = found;
+              const folderId = entry.kind === 'task' ? entry.task.folder_id : entry.repeat.folder_id;
+              const folder = folderLabelsOf(folderId);
+              const durMin = blockDurationMinutes(entry.durationInfo);
+              const endM = Math.min(DAY_MINUTES, entry.startMin + durMin);
+              const frac = entry.kind === 'task' ? slotFractionLabel(entry.slotIndex, entry.slotTotal) : null;
+              const tipTitle = entry.kind === 'repeat' ? `${entry.title} ↻` : `${entry.title}${frac ? ` (${frac})` : ''}`;
+              const tipMeta = [
+                `${formatTimeMinutes(entry.startMin)}\u2013${formatTimeMinutes(endM)}`,
+                entry.kind === 'task' && !entry.done ? entry.progressLabel : null,
+                entry.done ? (entry.partial ? (entry.doneLabel ?? '여기까지') : '끝냄') : null,
+              ].filter(Boolean).join(' · ');
+              const above = entry.top >= 64;
+              const posStyle: CSSProperties = {
+                top: above ? Math.max(4, entry.top - 6) : entry.top + entry.height + 6,
+                ...(colsCount === 1
+                  ? { left: 48 }
+                  : colIndex >= colsCount - 1
+                    ? { right: 8 }
+                    : { left: `calc(44px + ${colIndex} * (100% - 44px) / ${colsCount} + 4px)` }),
+              };
+              return (
+                <div id={hoverTipId} role="tooltip" data-v4-block-tooltip={entry.id}
+                  className={s.blockTip + (above ? ' ' + s.blockTipAbove : '')} style={posStyle}>
+                  <span className={s.blockTipTitle}>{tipTitle}</span>
+                  {folder && (
+                    <span className={s.blockTipFolder} data-v4-tooltip-folder="" style={{ '--fc': folderTintOf(folderId) } as CSSProperties}>
+                      <i aria-hidden="true" /><span>{folder.path}</span>
+                    </span>
+                  )}
+                  <span className={s.blockTipMeta}>{tipMeta}</span>
+                </div>
+              );
+            })()}
+
             {popover && popTask && popInfo && (() => {
-              const popFolder = folderNameOf(popTask.folder_id);
+              const popFolder = folderLabelsOf(popTask.folder_id);
               const popExtra = !popTask.parent_id ? canPlaceBlockOnDay(popTask, timeBlocks, popover.day) : null;
               const isMulti = popover.slotTotal > 1 || !!popover.faint;
               return (
@@ -1916,12 +1981,12 @@ export function PcTimePanel({
                   left: popover.colIndex >= colsCount - 1 ? undefined : 48,
                   right: popover.colIndex >= colsCount - 1 ? 8 : undefined,
                 }}>
-                {/* Item #5: folder name at the top of the popover — clicking opens that folder. */}
+                {/* r2: folder navigation at the top of the popover — full path + '폴더 열기 ›' (separate from editing). */}
                 {popFolder && popTask.folder_id && (
                   <button type="button" className={s.popFolder} data-v4-pop-folder={popTask.folder_id}
                     style={{ '--fc': folderTintOf(popTask.folder_id) } as CSSProperties}
                     onClick={() => { closeMenus(); onOpenFolder?.(popTask.folder_id!); }}>
-                    <i aria-hidden="true" /><span>{popFolder}</span><span aria-hidden="true">›</span>
+                    <i aria-hidden="true" /><span>{folderOpenLabel(popFolder.path)}</span><span aria-hidden="true">›</span>
                   </button>
                 )}
                 {/* 블록 동작 (11/30 + T3): 끝냄(기록하기) · 시간 해제(이 칸 시간 빼기) · 원래 줄로 가기 (+ 한 칸 더 놓기). */}
@@ -2103,7 +2168,7 @@ export function PcTimePanel({
               const doneFolderId = donePopover.kind === 'task'
                 ? (tasks.find(t => t.id === donePopover.taskId) ?? store.getTask(donePopover.taskId))?.folder_id
                 : (repeats.find(r => r.id === donePopover.repeatId) ?? store.getRepeats().find(r => r.id === donePopover.repeatId))?.folder_id;
-              const doneFolder = folderNameOf(doneFolderId);
+              const doneFolder = folderLabelsOf(doneFolderId);
               return (
               <div className={s.pop} role="dialog" aria-label="끝낸 블록 메뉴" data-v4-done-pop={donePopover.key}
                 style={{
@@ -2115,7 +2180,7 @@ export function PcTimePanel({
                   <button type="button" className={s.popFolder} data-v4-pop-folder={doneFolderId}
                     style={{ '--fc': folderTintOf(doneFolderId) } as CSSProperties}
                     onClick={() => { closeMenus(); onOpenFolder?.(doneFolderId); }}>
-                    <i aria-hidden="true" /><span>{doneFolder}</span><span aria-hidden="true">›</span>
+                    <i aria-hidden="true" /><span>{folderOpenLabel(doneFolder.path)}</span><span aria-hidden="true">›</span>
                   </button>
                 )}
                 <p className={s.donePopTitle}>
@@ -2183,7 +2248,7 @@ export function PcTimePanel({
                 );
               }
               const repEnd = Math.min(DAY_MINUTES, rep.startMin + blockDurationMinutes(rep.durationInfo));
-              const repFolder = folderNameOf(rep.repeat.folder_id);
+              const repFolder = folderLabelsOf(rep.repeat.folder_id);
               return (
                 <div className={s.pop} role="dialog" aria-label="반복 블록 메뉴" data-v4-repeat-pop={rep.id}
                   style={{
@@ -2195,10 +2260,10 @@ export function PcTimePanel({
                     <button type="button" className={s.popFolder} data-v4-pop-folder={rep.repeat.folder_id}
                       style={{ '--fc': folderTintOf(rep.repeat.folder_id) } as CSSProperties}
                       onClick={() => { closeMenus(); onOpenFolder?.(rep.repeat.folder_id!); }}>
-                      <i aria-hidden="true" /><span>{repFolder}</span><span aria-hidden="true">›</span>
+                      <i aria-hidden="true" /><span>{folderOpenLabel(repFolder.path)}</span><span aria-hidden="true">›</span>
                     </button>
                   )}
-                  <p><b>{rep.title}</b> ↻ · {formatTimeMinutes(rep.startMin)}{'–'}{formatTimeMinutes(repEnd)}{repFolder ? ' · ' + repFolder : ''}</p>
+                  <p><b>{rep.title}</b> ↻ · {formatTimeMinutes(rep.startMin)}{'–'}{formatTimeMinutes(repEnd)}{repFolder ? ' · ' + repFolder.path : ''}</p>
                   <div className={s.blockActs} role="group" aria-label="이번 회차 동작" data-v4-block-acts="">
                     <button type="button" data-v4-block-act="done" disabled={store.readOnly}
                       onClick={() => void finishRepeatBlock(rep.repeat.id, rep.day)}>끝냄</button>

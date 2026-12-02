@@ -17,7 +17,8 @@ import { buildTimeGridDrop } from '../../../../lib/flow/task-unit/actions/time-g
 import { formatSlotStarts, formatTaskListTimeLabel } from '../../../../lib/flow/task-unit/compute/line-time';
 import { layoutTimetable, nextBlockLength, timetableDay, TT_HOUR_PX } from '../../../../lib/flow/task-unit/compute/mobile-timetable';
 import {
-  blockShowsFolderName, canPlaceBlockOnDay, dragStartMinutesSnapped, isOrphanBlock, openTaskProgressLabel,
+  blockDisplayParts, blockShowsFolderName, canPlaceBlockOnDay, dragStartMinutesSnapped,
+  folderDisplayLabels, folderOpenLabel, isOrphanBlock, openTaskProgressLabel,
   resizeDurationMinutesSnapped, slotFractionLabel, snapBlockMinutes,
 } from '../../../../lib/flow/task-unit/compute/time-block-ui';
 import { DEFAULT_HOUR_PX, layoutDayBlocks } from '../../../../lib/flow/task-unit/compute/time-grid';
@@ -385,18 +386,18 @@ test('Item #5 & #6 rendered UI (Phone & PC & OngoingSection): folder >=45m, shee
   };
   assert.ok(!phoneBlock('t-short').includes('data-v4-tt-folder'), 'Phone <45m block hides folder name');
   assert.ok(phoneBlock('t-45').includes('<span class="fld" data-v4-tt-folder="">벤처 투자</span>'), 'Phone 45m ordinary block shows folder name');
-  assert.ok(phoneBlock('t-45').includes('1/2') && phoneBlock('t-45').includes('50%'), 'Phone 45m block shows 1/2 and 50% progress');
-  assert.ok(phoneBlock('blk|' + b45Second.id).includes('2/2') && phoneBlock('blk|' + b45Second.id).includes('벤처 투자'), 'Phone 2nd block shows 2/2 and folder');
-  assert.ok(phoneBlock('t-goal').includes('3/8잔') && phoneBlock('t-goal').includes('운동'), 'Phone goal block shows 3/8잔 and folder');
-  assert.ok(phoneBlock('blk|' + bOgToday.id).includes('하는 중') && phoneBlock('blk|' + bOgToday.id).includes('벤처 투자'), 'Phone 하는 중 time block shows on grid');
+  assert.ok(!phoneBlock('t-45').includes('data-v4-tt-time'), 'r2: Phone 45m block with folder omits time');
+  assert.ok(phoneBlock('blk|' + b45Second.id).includes('2/2') && phoneBlock('blk|' + b45Second.id).includes('50%') && phoneBlock('blk|' + b45Second.id).includes('벤처 투자'), 'Phone 60m 2nd block shows folder + 2/2 + 50% + time');
+  assert.ok(phoneBlock('t-goal').includes('3/8잔') && phoneBlock('t-goal').includes('운동'), 'Phone 60m goal block shows 3/8잔 and folder');
+  assert.ok(phoneBlock('blk|' + bOgToday.id).includes('벤처 투자') && !phoneBlock('blk|' + bOgToday.id).includes('data-v4-tt-time'), 'Phone 45m 하는 중 time block shows folder (time omitted)');
 
-  // Phone block sheet for short block: folder button at top + 한 칸 더 놓기 + 이 칸 시간 빼기 + 끝내기 multi-slot note
+  // Phone block sheet for block: '○○ 폴더 열기 ›' at top + 한 칸 더 놓기 + 이 칸 시간 빼기 + 끝내기 multi-slot note
   const sheetHtml = renderToStaticMarkup(React.createElement(MobileTimetable, {
     store, tasks, repeats: [], occurrences: [], paused: new Set(), today: TODAY, day: TODAY,
     setDay: () => {}, showLine: () => {}, openFolder: () => {}, nowMinutes: 12 * 60,
     initialSheet: { kind: 'block', key: 'blk|' + b45Second.id },
   })).replace(/<!-- -->/g, '');
-  assert.ok(sheetHtml.includes('data-v4-tt-sheet-folder="f-work"') && sheetHtml.includes('벤처 투자'), 'block sheet top has folder button');
+  assert.ok(sheetHtml.includes('data-v4-tt-sheet-folder="f-work"') && sheetHtml.includes('벤처 투자 폴더 열기'), 'block sheet top has 폴더 열기 button');
   assert.ok(sheetHtml.includes('할 일 하나라서 다른 칸도 함께 끝나요'), 'multi-slot finish warning');
   assert.ok(sheetHtml.includes('data-v4-tt-act="extra"') && sheetHtml.includes('한 칸 더 놓기'));
   assert.ok(sheetHtml.includes('이 칸 시간 빼기'), 'multi-slot unplace says 이 칸 시간 빼기');
@@ -439,22 +440,26 @@ test('Item #5 & #6 rendered UI (Phone & PC & OngoingSection): folder >=45m, shee
     assert.ok(at >= 0, `PC block ${id} should exist`);
     return pcHtml.slice(at, pcHtml.indexOf('</button>', at));
   };
-  assert.ok(!pcBlock('t-short').includes('data-v4-block-folder'), 'PC <45m block hides folder name');
-  assert.ok(pcHtml.includes('title="짧은 통화 · 벤처 투자"'), 'PC short block carries folder name on hover title');
-  assert.ok(pcBlock('t-45').includes('data-v4-block-folder=""') && pcBlock('t-45').includes('1/2') && pcBlock('t-45').includes('50%'));
-  assert.ok(pcBlock('blk|' + b45Second.id).includes('2/2') && pcBlock('blk|' + b45Second.id).includes('벤처 투자'));
-  assert.ok(pcBlock('blk|' + bOgToday.id).includes('벤처 투자'), 'PC 하는 중 45m time block shows folder');
+  const pcBlockInner = (id: string) => {
+    const raw = pcBlock(id);
+    return raw.slice(raw.indexOf('>') + 1);
+  };
+  assert.ok(!pcBlockInner('t-short').includes('data-v4-block-folder'), 'PC <45m block hides folder name');
+  assert.ok(!pcBlock('t-short').includes('title='), 'r2: PC block uses custom tooltip, not native title');
+  assert.ok(pcBlockInner('t-45').includes('data-v4-block-folder=""') && pcBlockInner('t-45').includes('벤처 투자') && !pcBlockInner('t-45').includes('10:00–10:45'), 'r2: PC 45m block with folder shows folder and omits visible time');
+  assert.ok(pcBlockInner('blk|' + b45Second.id).includes('2/2') && pcBlockInner('blk|' + b45Second.id).includes('50%') && pcBlockInner('blk|' + b45Second.id).includes('벤처 투자'));
+  assert.ok(pcBlockInner('blk|' + bOgToday.id).includes('벤처 투자'), 'PC 하는 중 45m time block shows folder');
   assert.ok(pcBlock('blk|' + bOrphanTom.id).includes('data-v4-block-faint="true"'), 'PC orphan block renders faint');
   assert.ok(pcHtml.includes('data-v4-allday-chip="t-due"'), 'Item #6: deadline-today 50% task shows in PC today all-day');
   assert.ok(!pcHtml.includes('data-v4-allday-chip="t-og"'), '하는 중 already placed via block today is not duplicated in all-day');
 
-  // PC popover for block: folder link at top, 이 칸 시간 빼기, + 한 칸 더 놓기
+  // PC popover for block: '○○ 폴더 열기 ›' at top, 이 칸 시간 빼기, + 한 칸 더 놓기
   const pcPop = renderToStaticMarkup(React.createElement(PcTimePanel, {
     store, tasks, repeats: [], occurrences: [], paused: new Set(), today: TODAY,
     monthCalendar: React.createElement('div', null), nowMinutes: 12 * 60,
     initialPref: { view: 'day', folded: false }, initialPopoverTaskId: 'blk|' + b45Second.id, onOpenFolder: () => {},
   })).replace(/<!-- -->/g, '');
-  assert.ok(pcPop.includes('data-v4-pop-folder="f-work"') && pcPop.includes('벤처 투자'));
+  assert.ok(pcPop.includes('data-v4-pop-folder="f-work"') && pcPop.includes('벤처 투자 폴더 열기'));
   assert.ok(pcPop.includes('이 칸 시간 빼기') && pcPop.includes('data-v4-block-extra=""'));
 
   // OngoingSection shows 오늘 20:00 when 하는 중 has a block today
@@ -502,4 +507,212 @@ test('Batch 6 accessibility (phone timetable >= 44px touch targets & 150% text c
   const files = [...seen].map(f => path.relative(root, f).split(path.sep).join('/'));
   assert.equal(files.includes('lib/flow/task-unit/compute/time-block-ui.ts'), false, 'time-block-ui stays in lazy chunk');
   assert.equal(files.includes('lib/flow/task-unit/actions/time-block-commands.ts'), false, 'time-block-commands stays in lazy chunk');
+});
+
+test('Round 2 pure rules: blockDisplayParts (height 60m/45m/<45m x width/lanes narrowing), folderDisplayLabels (nested paths), folderOpenLabel', () => {
+  // Height rules at normal width (lanes=1, widthPx >= 160 or unspecified)
+  assert.deepEqual(blockDisplayParts({ minutes: 60, hasFolder: true }), {
+    showTitle: true, showFolder: true, showTime: true, narrow: false, veryNarrow: false,
+  });
+  assert.deepEqual(blockDisplayParts({ minutes: 90, hasFolder: true, lanes: 1, widthPx: 160 }), {
+    showTitle: true, showFolder: true, showTime: true, narrow: false, veryNarrow: false,
+  });
+  assert.deepEqual(blockDisplayParts({ minutes: 60, hasFolder: false }), {
+    showTitle: true, showFolder: false, showTime: true, narrow: false, veryNarrow: false,
+  });
+  // 45..59m: title + folder (time omitted when folder exists; time kept if no folder)
+  assert.deepEqual(blockDisplayParts({ minutes: 45, hasFolder: true }), {
+    showTitle: true, showFolder: true, showTime: false, narrow: false, veryNarrow: false,
+  });
+  assert.deepEqual(blockDisplayParts({ minutes: 59, hasFolder: true, widthPx: 220 }), {
+    showTitle: true, showFolder: true, showTime: false, narrow: false, veryNarrow: false,
+  });
+  assert.deepEqual(blockDisplayParts({ minutes: 45, hasFolder: false }), {
+    showTitle: true, showFolder: false, showTime: true, narrow: false, veryNarrow: false,
+  });
+  // <45m: colour bar only (no folder name), title + time
+  assert.deepEqual(blockDisplayParts({ minutes: 44, hasFolder: true }), {
+    showTitle: true, showFolder: false, showTime: true, narrow: false, veryNarrow: false,
+  });
+  assert.deepEqual(blockDisplayParts({ minutes: 30, hasFolder: true }), {
+    showTitle: true, showFolder: false, showTime: true, narrow: false, veryNarrow: false,
+  });
+  assert.deepEqual(blockDisplayParts({ minutes: 5, hasFolder: true }), {
+    showTitle: true, showFolder: false, showTime: true, narrow: false, veryNarrow: false,
+  });
+
+  // Width / overlap narrowing: hide time first (lanes >= 2 or widthPx < 160), then folder (lanes >= 3 or widthPx < 110)
+  assert.deepEqual(blockDisplayParts({ minutes: 60, hasFolder: true, lanes: 2 }), {
+    showTitle: true, showFolder: true, showTime: false, narrow: true, veryNarrow: false,
+  });
+  assert.deepEqual(blockDisplayParts({ minutes: 60, hasFolder: true, lanes: 1, widthPx: 159 }), {
+    showTitle: true, showFolder: true, showTime: false, narrow: true, veryNarrow: false,
+  });
+  assert.deepEqual(blockDisplayParts({ minutes: 60, hasFolder: true, lanes: 1, widthPx: 110 }), {
+    showTitle: true, showFolder: true, showTime: false, narrow: true, veryNarrow: false,
+  });
+  assert.deepEqual(blockDisplayParts({ minutes: 30, hasFolder: true, lanes: 2 }), {
+    showTitle: true, showFolder: false, showTime: false, narrow: true, veryNarrow: false,
+  });
+  assert.deepEqual(blockDisplayParts({ minutes: 60, hasFolder: true, lanes: 3 }), {
+    showTitle: true, showFolder: false, showTime: false, narrow: true, veryNarrow: true,
+  });
+  assert.deepEqual(blockDisplayParts({ minutes: 60, hasFolder: true, lanes: 1, widthPx: 109 }), {
+    showTitle: true, showFolder: false, showTime: false, narrow: true, veryNarrow: true,
+  });
+  assert.deepEqual(blockDisplayParts({ minutes: 45, hasFolder: true, lanes: 2, widthPx: 85 }), {
+    showTitle: true, showFolder: false, showTime: false, narrow: true, veryNarrow: true,
+  });
+
+  // Nested folder path resolution: leaf on block, full path on sheet/popover/tooltip; empty when none/deleted
+  const nestedFolders: TuFolder[] = [
+    { id: 'f-co', parent_id: null, title: '회사', sort_key: 'A', color: 'indigo', deleted_at: null } as unknown as TuFolder,
+    { id: 'f-plan', parent_id: 'f-co', title: '기획', sort_key: 'B', color: 'teal', deleted_at: null } as unknown as TuFolder,
+    { id: 'f-q4', parent_id: 'f-plan', title: 'Q4', sort_key: 'C', color: 'purple', deleted_at: null } as unknown as TuFolder,
+    { id: 'f-del-p', parent_id: null, title: '삭제됨', sort_key: 'D', color: 'slate', deleted_at: STAMP } as unknown as TuFolder,
+    { id: 'f-orphan', parent_id: 'f-del-p', title: '하위만 생존', sort_key: 'E', color: 'green', deleted_at: null } as unknown as TuFolder,
+    { id: 'f-cyc-a', parent_id: 'f-cyc-b', title: 'A', sort_key: 'F', color: 'indigo', deleted_at: null } as unknown as TuFolder,
+    { id: 'f-cyc-b', parent_id: 'f-cyc-a', title: 'B', sort_key: 'G', color: 'indigo', deleted_at: null } as unknown as TuFolder,
+    { id: 'f-blank', parent_id: null, title: '   ', sort_key: 'H', color: 'slate', deleted_at: null } as unknown as TuFolder,
+  ];
+  assert.deepEqual(folderDisplayLabels('f-co', nestedFolders), { leaf: '회사', path: '회사' });
+  assert.deepEqual(folderDisplayLabels('f-plan', nestedFolders), { leaf: '기획', path: '회사 › 기획' });
+  assert.deepEqual(folderDisplayLabels('f-q4', nestedFolders), { leaf: 'Q4', path: '회사 › 기획 › Q4' });
+  assert.deepEqual(folderDisplayLabels('f-orphan', nestedFolders), { leaf: '하위만 생존', path: '하위만 생존' });
+  assert.deepEqual(folderDisplayLabels('f-cyc-a', nestedFolders), { leaf: 'A', path: 'B › A' });
+  assert.equal(folderDisplayLabels('f-del-p', nestedFolders), null);
+  assert.equal(folderDisplayLabels('f-blank', nestedFolders), null);
+  assert.equal(folderDisplayLabels(null, nestedFolders), null);
+  assert.equal(folderOpenLabel('회사'), '회사 폴더 열기');
+  assert.equal(folderOpenLabel('회사 › 기획'), '회사 › 기획 폴더 열기');
+});
+
+test('Round 2 UI, CSS & contrast: now-line above blocks, nested folder leaf vs full path, 폴더 열기 ›, PC custom tooltip (mouse+focus), dark 4.5:1', () => {
+  const fCo = { id: 'f-co', parent_id: null, title: '회사', sort_key: 'A', color: 'indigo', deleted_at: null } as unknown as TuFolder;
+  const fPlan = { id: 'f-plan', parent_id: 'f-co', title: '기획', sort_key: 'B', color: 'teal', deleted_at: null } as unknown as TuFolder;
+  const folders = [fCo, fPlan];
+
+  const t60 = mkTask('r2-60', '로드맵 회의', { do_time: '09:00', folder_id: 'f-plan', own_values: { duration: '1시간' } });
+  const t45 = mkTask('r2-45', '초안 리뷰', { do_time: '11:00', folder_id: 'f-plan', own_values: { duration: '45분' } });
+  const t30 = mkTask('r2-30', '짧은 체크', { do_time: '12:00', folder_id: 'f-plan', own_values: { duration: '30분' } });
+  const tNone = mkTask('r2-none', '개인 메모', { do_time: '13:00', folder_id: null, own_values: { duration: '1시간' } });
+  // 2 overlapping 60m blocks at 15:00 -> lanes = 2 -> time hidden, leaf folder kept
+  const tOvA = mkTask('r2-ov-a', '겹침 A', { do_time: '15:00', folder_id: 'f-plan', own_values: { duration: '1시간' } });
+  const tOvB = mkTask('r2-ov-b', '겹침 B', { do_time: '15:00', folder_id: 'f-co', own_values: { duration: '1시간' } });
+  // 3 overlapping 60m blocks at 17:00 -> lanes = 3 -> both time and folder hidden
+  const tTriA = mkTask('r2-tri-a', '삼중 A', { do_time: '17:00', folder_id: 'f-plan', own_values: { duration: '1시간' } });
+  const tTriB = mkTask('r2-tri-b', '삼중 B', { do_time: '17:00', folder_id: 'f-plan', own_values: { duration: '1시간' } });
+  const tTriC = mkTask('r2-tri-c', '삼중 C', { do_time: '17:00', folder_id: 'f-plan', own_values: { duration: '1시간' } });
+
+  const tasks = [t60, t45, t30, tNone, tOvA, tOvB, tTriA, tTriB, tTriC];
+  const store = fakeStore(tasks, [], folders);
+
+  // Phone blocks
+  const mobHtml = renderToStaticMarkup(React.createElement(MobileTimetable, {
+    store, tasks, repeats: [], occurrences: [], paused: new Set(), today: TODAY, day: TODAY,
+    setDay: () => {}, showLine: () => {}, openFolder: () => {}, nowMinutes: 10 * 60,
+  })).replace(/<!-- -->/g, '');
+  const mobBlock = (id: string) => {
+    const at = mobHtml.indexOf(`data-v4-tt-block="${id}"`);
+    assert.ok(at >= 0, `missing phone block ${id}`);
+    return mobHtml.slice(at, mobHtml.indexOf('</div>', at));
+  };
+  assert.ok(mobBlock('r2-60').includes('>기획</span>') && !mobBlock('r2-60').includes('회사 › 기획</span>') && mobBlock('r2-60').includes('09:00–10:00'), 'Phone 60m: leaf folder + time');
+  assert.ok(mobBlock('r2-45').includes('>기획</span>') && !mobBlock('r2-45').includes('data-v4-tt-time'), 'Phone 45m: leaf folder, no time');
+  assert.ok(!mobBlock('r2-30').includes('data-v4-tt-folder') && mobBlock('r2-30').includes('12:00–12:30'), 'Phone 30m: colour bar only + time');
+  assert.ok(!mobBlock('r2-none').includes('data-v4-tt-folder') && !mobBlock('r2-none').includes('폴더 없음'), 'Phone no folder: left empty');
+  assert.ok(mobBlock('r2-ov-a').includes('>기획</span>') && !mobBlock('r2-ov-a').includes('data-v4-tt-time'), 'Phone 2-lane overlap: hides time first, keeps folder');
+  assert.ok(!mobBlock('r2-tri-a').includes('data-v4-tt-folder') && !mobBlock('r2-tri-a').includes('data-v4-tt-time'), 'Phone 3-lane overlap: hides time and folder');
+
+  // Phone block sheet: full nested path + '○○ 폴더 열기 ›', and empty when no folder
+  const mobSheetNested = renderToStaticMarkup(React.createElement(MobileTimetable, {
+    store, tasks, repeats: [], occurrences: [], paused: new Set(), today: TODAY, day: TODAY,
+    setDay: () => {}, showLine: () => {}, openFolder: () => {}, nowMinutes: 10 * 60,
+    initialSheet: { kind: 'block', key: 'r2-30' },
+  })).replace(/<!-- -->/g, '');
+  assert.ok(mobSheetNested.includes('data-v4-tt-sheet-folder="f-plan"') && mobSheetNested.includes('<span>회사 › 기획 폴더 열기</span>'));
+  const mobSheetNone = renderToStaticMarkup(React.createElement(MobileTimetable, {
+    store, tasks, repeats: [], occurrences: [], paused: new Set(), today: TODAY, day: TODAY,
+    setDay: () => {}, showLine: () => {}, openFolder: () => {}, nowMinutes: 10 * 60,
+    initialSheet: { kind: 'block', key: 'r2-none' },
+  })).replace(/<!-- -->/g, '');
+  assert.ok(!mobSheetNone.includes('data-v4-tt-sheet-folder') && !mobSheetNone.includes('폴더 없음'), 'no-folder block sheet leaves folder area empty');
+
+  // PC blocks, popover, and custom tooltip
+  const pcHtml = renderToStaticMarkup(React.createElement(PcTimePanel, {
+    store, tasks, repeats: [], occurrences: [], paused: new Set(), today: TODAY,
+    monthCalendar: React.createElement('div', null), nowMinutes: 10 * 60,
+    initialPref: { view: 'day', folded: false }, initialHoverTipKey: 'r2-30', onOpenFolder: () => {},
+  })).replace(/<!-- -->/g, '');
+  const pcBlk = (id: string) => {
+    const at = pcHtml.indexOf(`data-v4-time-block="${id}"`);
+    assert.ok(at >= 0, `missing PC block ${id}`);
+    return pcHtml.slice(at, pcHtml.indexOf('</button>', at));
+  };
+  const pcBlkInner = (id: string) => {
+    const raw = pcBlk(id);
+    return raw.slice(raw.indexOf('>') + 1);
+  };
+  assert.ok(pcBlkInner('r2-60').includes('<span class="blockFolderLine" data-v4-block-folder="">기획</span>') && pcBlkInner('r2-60').includes('09:00–10:00'), 'PC 60m: leaf folder + time');
+  assert.ok(pcBlkInner('r2-45').includes('<span class="blockFolderLine" data-v4-block-folder="">기획</span>') && !pcBlkInner('r2-45').includes('11:00–11:45') && !pcBlkInner('r2-45').includes('class="blockSub"'), 'PC 45m: leaf folder, no visible time');
+  assert.ok(!pcBlkInner('r2-30').includes('data-v4-block-folder') && pcBlkInner('r2-30').includes('12:00–12:30'), 'PC 30m: colour bar only + time');
+  assert.ok(pcBlkInner('r2-ov-a').includes('data-v4-block-folder=""') && !pcBlkInner('r2-ov-a').includes('15:00–16:00') && !pcBlkInner('r2-ov-a').includes('class="blockSub"'), 'PC 2-lane overlap: hides time first, keeps folder');
+  assert.ok(!pcBlkInner('r2-tri-a').includes('data-v4-block-folder') && !pcBlkInner('r2-tri-a').includes('17:00–18:00') && !pcBlkInner('r2-tri-a').includes('class="blockSub"'), 'PC 3-lane overlap: hides time and folder');
+  assert.ok(!pcBlk('r2-30').includes('title='), 'PC block removes native title attribute');
+  assert.ok(pcBlk('r2-30').includes('aria-describedby="v4-block-tip-r2-30"'), 'focused/hovered PC block links custom tooltip via aria-describedby');
+  assert.ok(pcHtml.includes('id="v4-block-tip-r2-30" role="tooltip" data-v4-block-tooltip="r2-30"') && pcHtml.includes('<span>회사 › 기획</span>'), 'PC custom tooltip shows full nested path');
+
+  // PC custom tooltip for no-folder block omits folder row
+  const pcTipNone = renderToStaticMarkup(React.createElement(PcTimePanel, {
+    store, tasks, repeats: [], occurrences: [], paused: new Set(), today: TODAY,
+    monthCalendar: React.createElement('div', null), nowMinutes: 10 * 60,
+    initialPref: { view: 'day', folded: false }, initialHoverTipKey: 'r2-none', onOpenFolder: () => {},
+  })).replace(/<!-- -->/g, '');
+  assert.ok(pcTipNone.includes('data-v4-block-tooltip="r2-none"') && !pcTipNone.includes('data-v4-tooltip-folder'), 'PC tooltip omits folder row when no folder');
+
+  // PC popover top button shows full nested path + '폴더 열기 ›'
+  const pcPopNested = renderToStaticMarkup(React.createElement(PcTimePanel, {
+    store, tasks, repeats: [], occurrences: [], paused: new Set(), today: TODAY,
+    monthCalendar: React.createElement('div', null), nowMinutes: 10 * 60,
+    initialPref: { view: 'day', folded: false }, initialPopoverTaskId: 'r2-60', onOpenFolder: () => {},
+  })).replace(/<!-- -->/g, '');
+  assert.ok(pcPopNested.includes('data-v4-pop-folder="f-plan"') && pcPopNested.includes('<span>회사 › 기획 폴더 열기</span>'));
+
+  // PC source wires both mouse hover and keyboard focus for custom tooltip
+  const pcSrc = fs.readFileSync(path.join(__dirname, 'PcTimePanel.tsx'), 'utf8');
+  assert.ok(pcSrc.includes('onMouseEnter={() => setHoveredKey(item.id)}'));
+  assert.ok(pcSrc.includes('onMouseLeave={() => setHoveredKey(k => (k === item.id ? null : k))}'));
+  assert.ok(pcSrc.includes('onFocus={() => setHoveredKey(item.id)}'));
+  assert.ok(pcSrc.includes('onBlur={() => setHoveredKey(k => (k === item.id ? null : k))}'));
+
+  // CSS invariants: now-line above blocks, 1.5px, bg 1px box-shadow, dark desaturated red token, dot on grid line, container queries
+  const mobCss = fs.readFileSync(path.join(__dirname, 'MobileTimetable.module.css'), 'utf8');
+  const pcCss = fs.readFileSync(path.join(__dirname, 'PcTimePanel.module.css'), 'utf8');
+  const v4Css = fs.readFileSync(path.join(__dirname, 'TuTodayV4.module.css'), 'utf8');
+  assert.ok(v4Css.includes('--v4-now: #c0261a;') && v4Css.includes('--v4-now: #e06c65;'), 'light & dark desaturated red now-line tokens');
+  assert.ok(mobCss.includes('.now { position: absolute; left: 0; right: 0; height: 1.5px; background: var(--tt-now); box-shadow: 0 0 0 1px var(--v4-bg); transform: translateY(-0.75px); z-index: 4; pointer-events: none; }'));
+  assert.ok(mobCss.includes('.now::before { content: ""; position: absolute; left: -3.5px; top: 50%; transform: translateY(-50%); width: 7px; height: 7px; border-radius: 50%; background: var(--tt-now); box-shadow: 0 0 0 1px var(--v4-bg); }'));
+  assert.ok(mobCss.includes('@container (max-width: 159px)') && mobCss.includes('@container (max-width: 109px)'));
+  assert.ok(pcCss.includes('@container (max-width: 159px)') && pcCss.includes('@container (max-width: 109px)'));
+  assert.ok(/\.nowl::before \{[^}]*left:\s*-3\.5px;[^}]*box-shadow:\s*0 0 0 1px var\(--v4-bg, #fff\);/.test(pcCss));
+
+  // WCAG 2.1 contrast check (>= 4.5:1) for light & dark folder text and dark desaturated now-line
+  const relLum = (hex: string) => {
+    const ch = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255)
+      .map(c => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
+    return 0.2126 * ch[0] + 0.7152 * ch[1] + 0.0722 * ch[2];
+  };
+  const contrast = (a: string, b: string) => {
+    const [hi, lo] = [relLum(a), relLum(b)].sort((x, y) => y - x);
+    return (hi + 0.05) / (lo + 0.05);
+  };
+  const hslSat = (hex: string) => {
+    const [r, g, b] = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16) / 255);
+    const max = Math.max(r, g, b), min = Math.min(r, g, b), l = (max + min) / 2;
+    return max === min ? 0 : (max - min) / (1 - Math.abs(2 * l - 1));
+  };
+  assert.ok(contrast('#b4b4be', '#1b1b21') >= 4.5, 'dark folder text contrast >= 4.5:1 on dark block surface');
+  assert.ok(contrast('#5b5c66', '#f3f3f5') >= 4.5, 'light folder text contrast >= 4.5:1 on light block surface');
+  assert.ok(contrast('#e06c65', '#1b1b21') >= 4.5, 'dark now-line contrast >= 4.5:1 on dark block surface');
+  assert.ok(hslSat('#e06c65') < hslSat('#ff8a7a'), 'dark now-line red is desaturated relative to --v4-red');
 });
