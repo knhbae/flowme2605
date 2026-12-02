@@ -109,6 +109,8 @@
 .headSplit { display: flex; align-items: center; }
 .headSplit > [data-v4-head-words] { display: flex; align-items: center; flex-wrap: wrap; gap: 2px 8px; flex: 1; min-width: 0; min-height: 52px;
   padding: 4px 0 4px 16px; color: var(--v4-ink); }
-.headAdd { flex: none; width: 48px; min-height: 48px; margin-right: 4px; border: 0; border-radius: 12px; background: none; font: inherit;
+/* Two classes, so the shared '.dh > button' (width: 100%; padding: 4px 16px) does not stretch it over the words (Codex r2). */
+.headSplit > .headAdd { display: inline-flex; flex: none; align-items: center; justify-content: center; width: 48px; min-width: 48px;
+  min-height: 48px; margin-right: 4px; padding: 0; border: 0; border-radius: 12px; background: none; font: inherit;
   font-size: 26px; font-weight: 400; line-height: 1; color: var(--v4-accd); }
-.headAdd:active { background: var(--v4-press); }
+.headSplit > .headAdd:active { background: var(--v4-press); }

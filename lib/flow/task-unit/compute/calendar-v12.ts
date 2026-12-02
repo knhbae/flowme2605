@@ -87,15 +87,18 @@ export function calendarDayEmpty(content: { tasks: number; repeats: number; peri
   return content.tasks === 0 && content.repeats === 0 && content.periods === 0;
 }
 
-/** The write line's words, the date shown (3번): '+ 12월 5일에 할 일 쓰기'; a past day records what was done that day. */
+/**
+ * The write line's words, the date shown (3번): '12월 5일에 할 일 쓰기'; a past day records what was done that day. The '+'
+ * before them is the write line's own mark (its circle column), so the words carry none.
+ */
 export function calendarWritePlaceholder(day: string, today: string): string {
   const m = Number(day.slice(5, 7)), d = Number(day.slice(8));
-  return day < today ? `+ ${m}월 ${d}일에 한 일 적기` : `+ ${m}월 ${d}일에 할 일 쓰기`;
+  return day < today ? `${m}월 ${d}일에 한 일 적기` : `${m}월 ${d}일에 할 일 쓰기`;
 }
 
 /** The '+' at the day's head (3번), read aloud with its date. */
 export function calendarWriteLabel(day: string, today: string): string {
-  return calendarWritePlaceholder(day, today).slice(2);
+  return calendarWritePlaceholder(day, today);
 }
 
 /** The month grid folds to the picked week while a line on the picked day is being written (4번). */

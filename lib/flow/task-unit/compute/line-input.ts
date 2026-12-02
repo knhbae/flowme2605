@@ -26,6 +26,10 @@ export function linePlaceholder(s: LineSlot): string {
   if (s.leftFolder) return '폴더 없이 할 일 쓰기';
   return s.above ? '다음 할 일' : '할 일 쓰기';
 }
+/** A line's hint: a day's own words for its write line (폰 달력, '12월 5일에 할 일 쓰기') where a plain task line goes, else linePlaceholder. */
+export function lineHint(s: LineSlot, dayWords: string | undefined, rowless: boolean): string {
+  return dayWords && rowless && s.kind === 'task' && !s.folder && !s.leftFolder ? dayWords : linePlaceholder(s);
+}
 /**
  * The buttons above the keyboard for this line, in order; 완료 always comes after them. 더 보기 (11/24 19:5x, approved)
  * opens 자세히 for the line's task, so a memo line has none.

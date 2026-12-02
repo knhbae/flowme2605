@@ -309,7 +309,7 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
   const v21Context: V21Context | null = preview ? { id, store, row, actions, keys, field, shell, chosenHost, override,
     pendingFolderTitle: () => pendingFolder.current?.row.title ?? null, above, startKind, nested, board: showBar && !pastLine,
     place, restoreFocus, changePlace: next => changePlace(next), createFolder, openRuleEditor, setRepeatError,
-    maxDay: row ? flows?.limit(row) : undefined, onAnchor: row?.folder_id && flows ? () => flows.openRun(row.folder_id!, 'anchor') : undefined,
+    maxDay: row ? flows?.limit(row) : undefined, onAnchor: row?.folder_id && flows ? () => flows.openRun(row.folder_id!, 'anchor') : undefined, blankPlaceholder,
     clearLeaving: () => { leavingTitle.current = null; }, isEditing: () => editing.current } : null;
   const titleField = <textarea ref={field} data-tu-title={id} data-tu-blank={!row} defaultValue={initialTitle.current} rows={1}
         className={styles.title} aria-label={row ? '할 일 제목' : '새 할 일'} placeholder={row ? undefined : blankPlaceholder ?? '할 일 쓰기'}

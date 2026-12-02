@@ -27,9 +27,9 @@ test('2·3·4·5번 rules: empty day, the write line words, folding, what counts
   assert.equal(calendarDayEmpty({ tasks: 0, repeats: 0, periods: 0 }), true);
   assert.equal(calendarDayEmpty({ tasks: 0, repeats: 1, periods: 0 }), false, 'a repeat-only day is not empty');
   assert.equal(calendarDayEmpty({ tasks: 0, repeats: 0, periods: 2 }), false, 'a 이번 주·이번 달-only day is not empty');
-  assert.equal(calendarWritePlaceholder('2026-12-05', TODAY), '+ 12월 5일에 할 일 쓰기');
-  assert.equal(calendarWritePlaceholder(TODAY, TODAY), '+ 12월 2일에 할 일 쓰기');
-  assert.equal(calendarWritePlaceholder('2026-12-01', TODAY), '+ 12월 1일에 한 일 적기', 'a past day records what was done');
+  assert.equal(calendarWritePlaceholder('2026-12-05', TODAY), '12월 5일에 할 일 쓰기');
+  assert.equal(calendarWritePlaceholder(TODAY, TODAY), '12월 2일에 할 일 쓰기');
+  assert.equal(calendarWritePlaceholder('2026-12-01', TODAY), '12월 1일에 한 일 적기', 'a past day records what was done');
   assert.equal(calendarWriteLabel('2026-12-05', TODAY), '12월 5일에 할 일 쓰기');
   assert.equal(calendarFolded({ annual: false, writing: '2026-12-05', day: '2026-12-05', full: false }), true);
   assert.equal(calendarFolded({ annual: false, writing: null, day: '2026-12-05', full: false }), false);
@@ -71,13 +71,13 @@ function renderCalendar(day: string, tasks: TuTask[], phone: boolean) {
 test('3번 phone: an empty day shows its write line with its date and a + at its head; pressing the day writes nothing', () => {
   const { html, calls } = renderCalendar('2026-12-05', [], true);
   assert.equal(calls.length, 1, 'the empty day is drawn with its write line (no press needed)');
-  assert.equal(calls[0].blankPlaceholder, '+ 12월 5일에 할 일 쓰기');
+  assert.equal(calls[0].blankPlaceholder, '12월 5일에 할 일 쓰기');
   assert.match(html, /data-v12-write-plus=""/);
   assert.match(html, /aria-label="12월 5일에 할 일 쓰기"/);
   assert.match(html, /이 날은 비어 있습니다/);
   // The past day: the same, in its words.
   const past = renderCalendar('2026-12-01', [], true);
-  assert.equal(past.calls[0].blankPlaceholder, '+ 12월 1일에 한 일 적기');
+  assert.equal(past.calls[0].blankPlaceholder, '12월 1일에 한 일 적기');
   assert.match(past.html, /data-v12-write-plus=""/);
 });
 
@@ -116,4 +116,32 @@ test('the dated write line words reach the line itself', () => {
   assert.match(read('../line/TuLine.tsx'), /placeholder=\{row \? undefined : blankPlaceholder \?\? '할 일 쓰기'\}/);
   assert.match(read('../line/TuLineList.tsx'), /blankPlaceholder=\{props\.blankPlaceholder\}/);
   assert.match(read('../today/DayBlock.tsx'), /blankPlaceholder=\{blank && base\.folder_id===scope && !base\.parent_id \? blankPlaceholder : undefined\}/);
+});
+
+// Codex int-20261202b r2 P2 (390px capture): the head's words stood one letter per line under a '+' stretched to 390px,
+// and the write line said 할 일 쓰기 (preview lines take their hint from LineV21, which rewrote it).
+test('r2: a preview write line shows the day\'s words where it would say 할 일 쓰기; folder and sub lines keep theirs', async () => {
+  const { lineHint } = await import('../../../../lib/flow/task-unit/compute/line-input');
+  const plain = { kind: 'task' as const, above: false, folder: null, leftFolder: false };
+  assert.equal(lineHint(plain, '12월 5일에 할 일 쓰기', true), '12월 5일에 할 일 쓰기');
+  assert.equal(lineHint({ ...plain, above: true }, '12월 5일에 할 일 쓰기', true), '12월 5일에 할 일 쓰기', 'the end of a filled day too');
+  assert.equal(lineHint(plain, undefined, true), '할 일 쓰기', 'PC and other lists: as before');
+  assert.equal(lineHint({ ...plain, folder: '회사' }, '12월 5일에 할 일 쓰기', true), '회사에 할 일 쓰기', 'a folder line names its folder');
+  assert.equal(lineHint({ ...plain, kind: 'sub' }, '12월 5일에 할 일 쓰기', true), '하위 할 일');
+  assert.equal(lineHint({ ...plain, kind: 'memo' }, '12월 5일에 할 일 쓰기', true), '메모');
+  assert.match(read('../line/LineV21.tsx'), /const placeholder = lineHint\(slotNow\(\), ctx\.blankPlaceholder, !row\);/);
+  assert.match(read('../line/TuLine.tsx'), /onAnchor: [^\n]*, blankPlaceholder,/, 'TuLine hands the words to LineV21');
+});
+
+test('r2: the head\'s + is a 48px button at the right, never stretched over the words', () => {
+  const css = read('CalendarV12.module.css');
+  const rule = /\.headSplit > \.headAdd \{([^}]*)\}/.exec(css)?.[1] ?? '';
+  assert.match(rule, /width: 48px;/);
+  assert.match(rule, /min-width: 48px;/);
+  assert.match(rule, /min-height: 48px;/);
+  assert.match(rule, /padding: 0;/);
+  assert.match(rule, /flex: none;/);
+  // Two classes outrank the shared '.dh > button' (one class and one element), which sets width: 100%.
+  assert.match(read('../today/TuTodayV4.module.css'), /\.dh > button \{[^}]*width: 100%/);
+  assert.match(css, /\.headSplit > \[data-v4-head-words\] \{[^}]*flex: 1;[^}]*min-width: 0;/);
 });

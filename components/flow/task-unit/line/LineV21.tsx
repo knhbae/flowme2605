@@ -5,7 +5,7 @@
 // line's kind and look change. Mockup planning/20261117-talk/style-mockup/line-input-v2.html; brief LINE-INPUT-v2-NOTES §8.
 import { useEffect, useLayoutEffect, useMemo, useReducer, useRef, useState, type MutableRefObject, type RefObject } from 'react';
 import { localToday, weekday } from '../../../../lib/flow/task-unit/compute/dates';
-import { BOARD_LABEL, boardKeys, dateChoiceOn, dateChoices, dateValue, emptyEnter, keyHints, lineShortcut, linePlaceholder, OUT_NOTICE,
+import { BOARD_LABEL, boardKeys, dateChoiceOn, dateChoices, dateValue, emptyEnter, keyHints, lineHint, lineShortcut, OUT_NOTICE,
   REPEAT_CHOICES, type DateChoice, type LineSlot, type ShortcutKey } from '../../../../lib/flow/task-unit/compute/line-input';
 import { detachTask } from '../../../../lib/flow/task-unit/actions/commands';
 import { detachTo, memoAppend, memoFits, nestTask, nestedPlace, promotedPlace, strayMemoTask, taskToMemo } from '../../../../lib/flow/task-unit/actions/line-kind';
@@ -104,6 +104,8 @@ export type V21Context = {
   place: () => TuPlace; restoreFocus: () => void; changePlace: (next: TuPlace) => void; createFolder: (title: string) => void;
   openRuleEditor: (button: HTMLButtonElement) => void; setRepeatError: (text: string) => void;
   maxDay: string | null | undefined; onAnchor: (() => void) | undefined; clearLeaving: () => void;
+  /** 폰 달력 (12/2, Codex r2): a day's write line says its date ('12월 5일에 할 일 쓰기') where it would say 할 일 쓰기. */
+  blankPlaceholder?: string;
 };
 
 export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | null>; ctx: V21Context }) {
@@ -393,7 +395,7 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
   // The hint, the line's look and the values chosen for a line not written yet (they show at its end when large text
   // hides them on the board). TuLine leaves these to this part for preview accounts.
   const k = currentKind(), p = ctx.place();
-  const placeholder = linePlaceholder(slotNow());
+  const placeholder = lineHint(slotNow(), ctx.blankPlaceholder, !row);
   const indent = k.k !== 'task' && !ctx.nested;
   const chosen: string[] = [];
   if (ctx.board && override.current && k.k === 'task') {
