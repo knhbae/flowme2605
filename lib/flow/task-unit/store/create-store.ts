@@ -1,5 +1,7 @@
 import { isStage3, occurrenceKey } from '../model/stage3';
 import { droppedOwnKeys } from '../model/task-extra';
+import { linkRuleOps } from '../compute/linked-dates';
+import { localToday } from '../compute/dates';
 import { isTimeBlockOp, TIME_BLOCKS_WRITE } from '../model/time-blocks';
 import { ONGOING_WRITE } from '../model/ongoing-read';
 import {isValidRecordValues} from '../model/record-extra';
@@ -235,9 +237,14 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     const prior=o.kind.startsWith('task.')?value<TuTask>(snapshot,'task',o.id)?.own_values:value<TuRepeat>(snapshot,'repeat',o.id)?.own_values;
     return droppedOwnKeys(prior,next).length>0;
   }
-  async function commit(planned:readonly TuOp[],input?:TuConsumedInput,logUndo=true,edit?:string){
+  async function commit(asked:readonly TuOp[],input?:TuConsumedInput,logUndo=true,edit?:string){
     if(!writable())throw new Error('read-only');
-    if(!planned.length)throw new RangeError('command size');
+    if(!asked.length)throw new RangeError('command size');
+    // 묶음 v1.4 이어진 날짜 (compute/linked-dates.ts): every command passes here, so a date set by hand drops its link, a
+    // moved base takes its followers along and a deleted one fixes them, in the same command (one undo entry, one send).
+    const today=asked.find((op):op is Extract<TuOp,{kind:'task.move'}>=>op.kind==='task.move')?.today ?? localToday();
+    const linked=linkRuleOps(asked,memory.getTasks(),today,now());
+    const planned=linked.length?[...asked,...linked]:asked;
     // 시간 조각 T1 (read step): no block command enters the outbox while the switch is off.
     if(!(options.timeBlocksWrite??TIME_BLOCKS_WRITE) && planned.some(isTimeBlockOp))throw new RangeError('time-blocks-off');
     // An own_values this build cannot fully read (a newer build's key) is never rewritten without that key (Codex r2 FIX 2).
