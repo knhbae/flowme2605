@@ -5,28 +5,68 @@ import type { TuOp } from '../model/ops';
 import { newOpId } from '../model/ids';
 import { isOpenOngoing } from '../model/ongoing-read';
 import { blocksLeftByMove, type TuTimeBlock } from '../model/time-blocks';
+import { isMilestone } from '../model/task-base';
 
 export const OVERDUE_LIMITS={suggestUndatedAfterDays:7,suggestUndatedAfterMoves:3,foldAfterDays:14} as const;
 export type OverdueItem={id:string;title:string;kind:'task'|'repeat';date:string|null;unit:TuUnit;deadlineLate:boolean;
-  lateDays:number;age:number;postponed:number;suggestUndated:boolean;older:boolean};
-export function overdueItem(row:Pick<TuTask,'id'|'title'|'do_date'|'do_unit'|'due_date'|'postpone_count'>,today:string,kind:'task'|'repeat'='task'):OverdueItem|null {
+  lateDays:number;age:number;postponed:number;suggestUndated:boolean;older:boolean;
+  /** The row's due date (null without one). */
+  due:string|null};
+/**
+ * 묶음 v1.4 §12 밀린 일 (BATCH-PLAN-v1.4 §12, TECH-DESIGN §2-2): with no due date a task is late once its day (week, month)
+ * is over; with one, only once the due date has passed. A task whose day is over and whose due date is more than
+ * DUE_SOON_DAYS away waits folded ('due-pending': '마감 남은 일 N개'); within DUE_SOON_DAYS it comes back out as 'due-soon'
+ * ('곧 마감 · N일 남음'). The morning push counts the same way (SQL tu_morning_rows_internal_v1, 20261204100000).
+ */
+export const DUE_SOON_DAYS=3;
+export type OverdueState='overdue'|'due-pending'|'due-soon';
+export function overdueState(row:Pick<TuTask,'do_date'|'do_unit'|'due_date'>,today:string):OverdueState|null {
+  if(row.due_date && row.due_date<today)return 'overdue';
+  const end=periodEnd(row.do_unit,row.do_date);
+  if(!end || end>=today)return null;
+  if(!row.due_date)return 'overdue';
+  return daysBetween(today,row.due_date)>DUE_SOON_DAYS?'due-pending':'due-soon';
+}
+/**
+ * Read-build switch: false keeps the lists as before §12 (a task whose day is over stays in 밀린 일 even with its due date
+ * ahead) while the screens have no '마감 남은 일' line or '곧 마감' row to show it in; overdueList still sorts those rows
+ * into duePending / dueSoon. Turn on together with that UI (TECH-DESIGN §2-2 'today 화면 접힌 줄').
+ */
+export const OVERDUE_DUE_SPLIT:boolean=false;
+export function overdueItem(row:Pick<TuTask,'id'|'title'|'do_date'|'do_unit'|'due_date'|'postpone_count'>,today:string,kind:'task'|'repeat'='task',
+  split=OVERDUE_DUE_SPLIT):OverdueItem|null {
+  const state=overdueState(row,today);
+  if(!state || split && state!=='overdue')return null;
+  return lateItem(row,today,kind);
+}
+function lateItem(row:Pick<TuTask,'id'|'title'|'do_date'|'do_unit'|'due_date'|'postpone_count'>,today:string,kind:'task'|'repeat'):OverdueItem {
   const end=periodEnd(row.do_unit,row.do_date);
   const deadlineLate=!!row.due_date && row.due_date<today;
   const lateDays=end && end<today?daysBetween(end,today):0;
-  if(!deadlineLate && !lateDays)return null;
   const age=lateDays || daysBetween(row.due_date!,today);
   return {id:row.id,title:row.title,kind,date:row.do_date,unit:row.do_unit,deadlineLate,lateDays,age,postponed:row.postpone_count,
     suggestUndated:age>OVERDUE_LIMITS.suggestUndatedAfterDays || row.postpone_count>OVERDUE_LIMITS.suggestUndatedAfterMoves,
-    older:!deadlineLate && age>OVERDUE_LIMITS.foldAfterDays};
+    older:!deadlineLate && age>OVERDUE_LIMITS.foldAfterDays,due:row.due_date};
 }
-export function overdueList(rows:readonly TuTask[],today:string,missed:readonly OverdueItem[]=[]) {
-  const all:OverdueItem[]=[...missed];
+export function overdueList(rows:readonly TuTask[],today:string,missed:readonly OverdueItem[]=[],split=OVERDUE_DUE_SPLIT) {
+  const all:OverdueItem[]=[...missed],duePending:OverdueItem[]=[],dueSoon:OverdueItem[]=[];
   // '하는 중' 1단계: an open 하는 중 has no date to be late on and its deadline is shown on its own row, not here.
-  for(const row of rows)if(!row.parent_id && !row.deleted_at && row.status==='open' && !isOpenOngoing(row)){
-    const item=overdueItem(row,today);if(item)all.push(item);
+  // 묶음 v1.4 P2: an 이정표 has no check and is never late.
+  for(const row of rows)if(!row.parent_id && !row.deleted_at && row.status==='open' && !isOpenOngoing(row) && !isMilestone(row.own_values)){
+    const state=overdueState(row,today);
+    if(!state)continue;
+    const item=lateItem(row,today,'task');
+    if(state==='due-pending')duePending.push(item);else if(state==='due-soon')dueSoon.push(item);
+    if(state==='overdue' || !split)all.push(item);
   }
-  all.sort((a,b)=>Number(b.deadlineLate)-Number(a.deadlineLate)||a.age-b.age||a.id.localeCompare(b.id));
-  return {items:all.filter(row=>!row.older),older:all.filter(row=>row.older),total:all.length};
+  const order=(a:OverdueItem,b:OverdueItem)=>Number(b.deadlineLate)-Number(a.deadlineLate)||a.age-b.age||a.id.localeCompare(b.id);
+  all.sort(order);
+  const byDue=(a:OverdueItem,b:OverdueItem)=>String(a.due).localeCompare(String(b.due))||a.id.localeCompare(b.id);
+  return {items:all.filter(row=>!row.older),older:all.filter(row=>row.older),total:all.length,
+    /** §12: day over, due more than DUE_SOON_DAYS away ('마감 남은 일 N개 [펼치기]'). */
+    duePending:duePending.sort(byDue),
+    /** §12: day over, due within DUE_SOON_DAYS ('곧 마감'). */
+    dueSoon:dueSoon.sort(byDue)};
 }
 export function nextOverdueWhen(item:OverdueItem,today:string):TuWhen {
   if(item.suggestUndated)return {do_unit:'none',do_date:null,do_time:null};

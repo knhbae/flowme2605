@@ -5,13 +5,23 @@ import type { TuSetOp } from '../model/ops';
 import { readGoal } from '../model/task-extra';
 import { isOpenOngoing } from '../model/ongoing-read';
 import type { TuDayRecord, TuTask } from '../model/types';
+import { daysBetween } from './dates';
+import { DUE_SOON_DAYS } from './overdue';
 
 type StatusRow = Pick<TuTask, 'status' | 'percent' | 'due_date'>;
-export type RowStatus = { kind: 'progress'; percent: number } | { kind: 'due'; label: string } | null;
-/** One status at the row's end: progress when there is any, otherwise the due date as plain text; nothing when done. */
-export function rowStatus(row: StatusRow): RowStatus {
+export type RowStatus = { kind: 'progress'; percent: number } | { kind: 'due'; label: string } | { kind: 'due-soon'; label: string; days: number } | null;
+/**
+ * One status at the row's end: progress when there is any, otherwise the due date as plain text; nothing when done.
+ * 묶음 v1.4 §12 '곧 마감' (TECH-DESIGN §1 D7b): given `today`, a due date from today to DUE_SOON_DAYS ahead reads
+ * '곧 마감 · N일 남음' ('곧 마감 · 오늘' on the day). Callers that pass no `today` see the plain due date as before.
+ */
+export function rowStatus(row: StatusRow, today?: string): RowStatus {
   if (row.status !== 'open') return null;
   if (row.percent > 0) return { kind: 'progress', percent: row.percent };
+  if (row.due_date && today && row.due_date >= today) {
+    const days = daysBetween(today, row.due_date);
+    if (days <= DUE_SOON_DAYS) return { kind: 'due-soon', label: '곧 마감 · ' + (days ? days + '일 남음' : '오늘'), days };
+  }
   if (row.due_date) return { kind: 'due', label: '마감 ' + Number(row.due_date.slice(5, 7)) + '/' + Number(row.due_date.slice(8)) };
   return null;
 }
