@@ -72,10 +72,12 @@ export type LineActions = {
   menu(id: string): void;
   closeMemo(id: string): void;
 };
-export const TuLine = memo(function TuLine({id, store, actions, openMemo = false, above = null, startKind, nested = false}: {
+export const TuLine = memo(function TuLine({id, store, actions, openMemo = false, above = null, startKind, nested = false, blankPlaceholder}: {
   id: string; store: TuStore; actions: LineActions; openMemo?: boolean;
   /** 줄 쓰기 v2.1: the task right above in the same list, how a new line starts, and whether the list is a sub-task list. */
   above?: string | null; startKind?: StartKind; nested?: boolean;
+  /** 폰 달력 (12/2): the write line's words with its date ('+ 12월 5일에 할 일 쓰기'); default '할 일 쓰기'. */
+  blankPlaceholder?: string;
 }) {
   const subscribe = useCallback((notify: () => void) => store.subscribeTask(id, notify), [store, id]);
   const getSnapshot = useCallback(() => store.getTask(id), [store, id]);
@@ -293,7 +295,7 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
     maxDay: row ? flows?.limit(row) : undefined, onAnchor: row?.folder_id && flows ? () => flows.openRun(row.folder_id!, 'anchor') : undefined,
     clearLeaving: () => { leavingTitle.current = null; }, isEditing: () => editing.current } : null;
   const titleField = <textarea ref={field} data-tu-title={id} data-tu-blank={!row} defaultValue={initialTitle.current} rows={1}
-        className={styles.title} aria-label={row ? '할 일 제목' : '새 할 일'} placeholder={row ? undefined : '할 일 쓰기'}
+        className={styles.title} aria-label={row ? '할 일 제목' : '새 할 일'} placeholder={row ? undefined : blankPlaceholder ?? '할 일 쓰기'}
         readOnly={store.readOnly} onFocus={begin} onClick={begin}
         onInput={event => {
           const el = event.currentTarget;

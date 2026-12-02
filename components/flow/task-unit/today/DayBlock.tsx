@@ -46,9 +46,13 @@ export type BlockOptions = {
     /** 원하는 줄에 쓰기: the folder whose write line is open (shown even with nothing in it yet, as it will show once saved). */
     writeFolder?:string|null;
     /** Optional keyboard-nav attributes applied to the block header button (period write rows). */
-    nav?:{stop:string;id:string;target?:string;collapsible?:string;section?:boolean}};
+    nav?:{stop:string;id:string;target?:string;collapsible?:string;section?:boolean};
+    /** 폰 달력 (12/2): the head is words only (pressing it opens no keyboard) and this sits at its right (the '+' to write). */
+    headAction?:React.ReactNode};
   /** calendar-v1 K2: a past day's write line makes its task done on that day (as the past view's list does). */
   createDone?:string;
+  /** 폰 달력 (12/2): the words of this block's own write line ('+ 12월 5일에 할 일 쓰기'). */
+  blankPlaceholder?:string;
 };
 export type RenderBlock = (block:TuDayBlock,options?:BlockOptions)=>React.ReactNode;
 type Props = BlockOptions & {
@@ -66,7 +70,7 @@ type Props = BlockOptions & {
   folderMove?:(folder:{id:string;title:string},ids:readonly string[],day:string|null)=>void;
 };
 export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId, onMemoClose, editing, heldIds,
-  conflicts, showHeld, choose, heading, folderId:scope=null, doTime=null, showBlank=true, flat=false, showGroupMove=false, flowHead,flowFolders,flowRepeats,todayRepeats,openDetail,onOpenRepeatDetail,moveGroup,before,children,v4,createDone,folderMove,tail}: Props) {
+  conflicts, showHeld, choose, heading, folderId:scope=null, doTime=null, showBlank=true, flat=false, showGroupMove=false, flowHead,flowFolders,flowRepeats,todayRepeats,openDetail,onOpenRepeatDetail,moveGroup,before,children,v4,createDone,blankPlaceholder,folderMove,tail}: Props) {
   const flows=useFlows(),run=scope&&flows?.imports.find(i=>i.folderId===scope&&!i.undone);
   const taskActions=useOptionalTaskActions();
   const openTaskDetail=openDetail ?? taskActions?.openDetail;
@@ -229,6 +233,7 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
       }
     }
     return <TuLineList key={key} {...common} ids={roots} place={place} showBlank={blank} createDone={createDone} blankFirst={!!v4&&base.folder_id===scope}
+      blankPlaceholder={blank && base.folder_id===scope && !base.parent_id ? blankPlaceholder : undefined}
       beforeBlank={beforeBlank} mixedItems={mixedItems} onEditing={id => editing(id, base)} renderAfter={id => {
         const childIds = childrenMap.get(id) ?? [];
         const adding = menuBlock===instance && childOf===id;
@@ -321,7 +326,7 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
     })()}
   </section>);
   return <section ref={sectionRef} className={styles.day+(v4?.sectionClass?' '+v4.sectionClass:'')} data-tu-day={unit==='day' ? date : unit==='none'?'none':undefined} data-tu-block={unit} data-v4-settling={settleOn&&settleNow.size?settleNow.size:undefined} aria-label={dayName} onCompositionStart={settleOn ? e => markComposeStart(e.target) : undefined} onCompositionEnd={settleOn ? e => markComposeEnd(e.target) : undefined}>
-    {!flat && (v4?(v4.hideHead?null:<h2 {...headAttrs} className={v4.headClass}><button type="button" aria-label={dayName+' '+(v4.headVerb??'할 일 쓰기')} data-v4-nav-stop={v4.nav?.stop} data-v4-nav-id={v4.nav?.id} data-v4-nav-target={v4.nav?.target} data-v4-nav-collapsible={v4.nav?.collapsible} data-v4-nav-section={v4.nav?.section?'true':undefined} onClick={v4.onHead}>{v4.head}</button></h2>):
+    {!flat && (v4?(v4.hideHead?null:<h2 {...headAttrs} className={v4.headClass}>{v4.headAction?<><span data-v4-head-words="">{v4.head}</span>{v4.headAction}</>:<button type="button" aria-label={dayName+' '+(v4.headVerb??'할 일 쓰기')} data-v4-nav-stop={v4.nav?.stop} data-v4-nav-id={v4.nav?.id} data-v4-nav-target={v4.nav?.target} data-v4-nav-collapsible={v4.nav?.collapsible} data-v4-nav-section={v4.nav?.section?'true':undefined} onClick={v4.onHead}>{v4.head}</button>}</h2>):
       <h2 {...headAttrs}>{unit==='day' && date===today && !heading?'오늘 · ':''}{dayName}</h2>)}
     {beforeRows}{group(folded?folded.unfiled.open:block.unfiled, scope, tail?<>{groups}{tail}</>:groups)}
     {children}

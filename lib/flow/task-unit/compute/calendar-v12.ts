@@ -78,3 +78,40 @@ export function dayChip(day: string): string {
   const wd = '월화수목금토일'[weekday(day) - 1];
   return Number(day.slice(5, 7)) + '월 ' + Number(day.slice(8)) + '일 ' + wd;
 }
+
+// 폰 달력 날짜 누르기 (12/2 사용자 피드백, GEMINI-REVIEW-PHONE-CALENDAR-TAP): pressing a day only shows it; writing starts
+// from the day's write line or the '+' at its head. Pure rules here, the screen in CalendarV12.
+
+/** A day with nothing on it: no task, no repeat round, and no 이번 주·이번 달 task covering it (2번). */
+export function calendarDayEmpty(content: { tasks: number; repeats: number; periods: number }): boolean {
+  return content.tasks === 0 && content.repeats === 0 && content.periods === 0;
+}
+
+/** The write line's words, the date shown (3번): '+ 12월 5일에 할 일 쓰기'; a past day records what was done that day. */
+export function calendarWritePlaceholder(day: string, today: string): string {
+  const m = Number(day.slice(5, 7)), d = Number(day.slice(8));
+  return day < today ? `+ ${m}월 ${d}일에 한 일 적기` : `+ ${m}월 ${d}일에 할 일 쓰기`;
+}
+
+/** The '+' at the day's head (3번), read aloud with its date. */
+export function calendarWriteLabel(day: string, today: string): string {
+  return calendarWritePlaceholder(day, today).slice(2);
+}
+
+/** The month grid folds to the picked week while a line on the picked day is being written (4번). */
+export function calendarFolded(opts: { annual: boolean; writing: string | null; day: string; full: boolean }): boolean {
+  return !opts.annual && opts.writing === opts.day && !opts.full;
+}
+
+/**
+ * Whether the line being written holds text that a move to another day saves first (5번): text typed since the line was
+ * focused (`before`: '' for the write line, the title for a task). Blank text is nothing to save.
+ */
+export function calendarDraftPending(value: string, before: string): boolean {
+  return !!value.trim() && value !== before;
+}
+
+/** '12/5에 저장했어요' (5번). */
+export function calendarSavedNotice(day: string): string {
+  return Number(day.slice(5, 7)) + '/' + Number(day.slice(8)) + '에 저장했어요';
+}
