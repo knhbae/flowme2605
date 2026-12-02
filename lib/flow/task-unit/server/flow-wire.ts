@@ -107,8 +107,10 @@ function stepV14(x:unknown):x is FlowStepV14{
   const {anchorKey,sectionKey,dueDate,...rest}=x;
   const w=rest.when,fixed=obj(w)&&w.unit==='fixed';
   if(fixed&&!(fields(w,'unit offset date')&&w.offset===0&&isFlowFixedDate(w.date)))return false;
-  // everything else as a plain step; a calendar day is checked as a day (offset 0: a time may go with it)
-  if(!step(fixed?{...rest,when:{unit:'day',offset:0}}:rest))return false;
+  // everything else as a plain step; a calendar day is checked as a day (offset 0: a time may go with it), and so is a
+  // repeat with no day of its own: it starts on the import day (e2), so its time ('매일 밤 11시') stays
+  const asDay=fixed||obj(w)&&w.unit==='none'&&rest.repeat!==null&&rest.time!==null;
+  if(!step(asDay?{...rest,when:{unit:'day',offset:0}}:rest))return false;
   return (anchorKey===undefined||id(anchorKey))&&(sectionKey===undefined||id(sectionKey))
     // a period's B is one or the other: counted from the anchor (dueOffset) or a calendar day (dueDate)
     &&(dueDate===undefined||isFlowFixedDate(dueDate)&&rest.dueOffset===null);

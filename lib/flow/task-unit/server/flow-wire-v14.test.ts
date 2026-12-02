@@ -78,6 +78,10 @@ test('references hold: step, 묶음 and chain keys name listed milestones/묶음
 test("calendar days: 'MM-DD' (02-29 is a day) or a real 'YYYY-MM-DD'; offset 0; a 마감 is a date or an offset, not both", () => {
   assert.deepEqual(['02-29', '12-31', '2028-02-29', '01-01'].map(isFlowFixedDate), [true, true, true, true]);
   assert.deepEqual(['02-30', '13-01', '00-10', '2027-02-29', '2-9', '12/24', '1224', 1224].map(isFlowFixedDate), Array(8).fill(false));
+  // a repeat with no day of its own starts on the import day, so it may keep a time; a plain dayless step may not
+  assert.ok(validDraftV14(edit(d => { d.steps[5].repeat = { rule: { freq: 'daily' }, untilOffset: null, count: null }; d.steps[5].time = '23:00'; })));
+  assert.ok(!validDraftV14(edit(d => { d.steps[5].time = '23:00'; })));
+  assert.ok(!validDraft({ ...plain, steps: [step('s1', { when: { unit: 'none', offset: 0 }, time: '23:00', repeat: { rule: { freq: 'daily' }, untilOffset: null, count: null } })] }));
   assert.ok(!validDraftV14(edit(d => { d.steps[2].when.offset = 3; })));
   assert.ok(!validDraftV14(edit(d => { d.steps[2].when.extra = true; })));
   assert.ok(!validDraftV14(edit(d => { delete d.steps[2].when.date; })));

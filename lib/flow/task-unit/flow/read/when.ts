@@ -20,6 +20,7 @@ const WORD_GAP: Record<string, [number, number]> = { 하루: [0, 1], 이틀: [0,
 const WD = '(?:\\s*\\(\\s*([월화수목금토일])(?:요일)?\\s*\\))?';
 const GAP_SRC = `${NUM}\\s*(주일|개월|일|주|달|년|해)\\s*(전|뒤|후)`;
 const LUNAR_RE = /매년\s*음력\s*(윤\s*)?(\d{1,2})\s*월\s*(\d{1,2})\s*일/;
+const LUNAR_ONCE_RE = /음력\s*(윤\s*)?(\d{1,2})\s*월\s*(\d{1,2})\s*일/;
 const EXPLICIT_RE = new RegExp(`(\\d{4})\\s*년\\s*(\\d{1,2})\\s*월\\s*(\\d{1,2})\\s*일${WD}`, 'g');
 const FIXED_KO_RE = new RegExp(`(?<!\\d)(\\d{1,2})\\s*월\\s*(\\d{1,2})\\s*일(?!\\s*(?:마다|에\\s*한))${WD}`, 'g');
 const FIXED_SLASH_RE = new RegExp(`(?<![\\d/])(\\d{1,2})\\/(\\d{1,2})(?![\\d/])(?:일)?${WD}`, 'g');
@@ -226,11 +227,13 @@ export function readWhen(text: string, ctx: WhenContext): WhenResult {
   };
   const noBase = (h: Hit) => { checks.push('no-base'); return h.type === 'rel' ? { gap: h.rel.gap, phrase: h.rel.phrase } : null; };
 
-  const lunar = LUNAR_RE.exec(text);
-  if (lunar) {
+  // '음력 8월 15일' without '매년' is one lunar day: it is never a solar 8/15, and one lunar day cannot be turned into a solar
+  // one here (D6 converts yearly rules only), so it is '날짜로 못 읽었어요' + '확인'
+  const lunar = LUNAR_RE.exec(text) ?? LUNAR_ONCE_RE.exec(text);
+  if (lunar?.[0].startsWith('매년')) {
     when = { kind: 'lunar', month: +lunar[2], day: +lunar[3], leap: !!lunar[1] };
     cut.push([lunar.index, lunar.index + lunar[0].length]);
-  }
+  } else if (lunar) when = { kind: 'unreadable', phrase: lunar[0] };
   let hits = dateHits(lunar ? mask(text, lunar.index, lunar.index + lunar[0].length) : text);
   const rep = lunar ? null : detectRepeat(text);
   if (!when && rep) {
