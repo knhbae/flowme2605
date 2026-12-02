@@ -78,7 +78,7 @@ test('the morning push SQL counts the same rule: due passed, or no due and the p
   const end = (row: TuTask) => row.do_unit === 'day' ? row.do_date : row.do_unit === 'week' ? new Date(Date.parse(row.do_date + 'T00:00:00Z') + 6 * 864e5).toISOString().slice(0, 10)
     : row.do_unit === 'month' ? new Date(Date.UTC(+row.do_date!.slice(0, 4), +row.do_date!.slice(5, 7), 0)).toISOString().slice(0, 10)
       : row.do_unit === 'year' ? row.do_date!.slice(0, 4) + '-12-31' : null;
-  const sqlCounts = (row: TuTask) => !(row.own_values && 'milestone' in row.own_values) && (!!row.due_date && row.due_date < TODAY
+  const sqlCounts = (row: TuTask) => !Object.hasOwn(Object(row.own_values ?? {}), 'milestone') && (!!row.due_date && row.due_date < TODAY
     || !row.due_date && !!row.do_date && !!end(row) && end(row)! < TODAY);
   for (const unit of ['day', 'week', 'month', 'year'] as const) for (const date of ['2025-06-15', '2026-11-30', '2026-12-04', '2026-12-09', TODAY, '2027-01-02'])
     for (const due of [null, '2026-12-01', TODAY, '2026-12-12', '2026-12-30']) for (const own of [null, { milestone: true }]) {
