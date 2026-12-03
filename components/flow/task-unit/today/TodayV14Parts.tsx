@@ -9,8 +9,6 @@
 import { useMemo, useState } from 'react';
 import { checkCommand } from '../../../../lib/flow/task-unit/actions/commands';
 import { eulReul } from '../../../../lib/flow/task-unit/compute/today-d4';
-import { newOpId } from '../../../../lib/flow/task-unit/model/ids';
-import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuFolder, TuOccurrence, TuRepeat, TuTask } from '../../../../lib/flow/task-unit/model/types';
 import { FolderIcon, folderColors } from '../folders/FolderIcon';
@@ -22,6 +20,7 @@ import {
   dueSoonStatus,
   formatV14Day,
   formatV14ShortDay,
+  missedRepeatOps,
   planMissedRepeats,
   type V14DueStatus,
   type V14MissedRepeatGroup,
@@ -115,32 +114,9 @@ export function MissedRepeatsBanner({
     if (store.readOnly || busyId) return;
     setBusyId(group.repeat.id);
     try {
-      const at = Date.now();
-      const occs = store.getOccurrences();
-      const findSeq = (day: string) =>
-        occs.find(o => o.repeat_id === group.repeat.id && o.day === day)?.seq ?? 0;
-      const ops: TuOp[] = [
-        // Most recent missed round only is marked done (done_on = today per §10)
-        {
-          kind: 'occ.put',
-          id: group.repeat.id,
-          opId: newOpId(),
-          at,
-          day: group.latestDay,
-          base: findSeq(group.latestDay),
-          value: { status: 'done', percent: 100, done_on: today, title_snapshot: group.repeat.title },
-        },
-        // Earlier missed rounds are marked skipped so history stays factual (§8-2)
-        ...group.olderDays.map<TuOp>(day => ({
-          kind: 'occ.put',
-          id: group.repeat.id,
-          opId: newOpId(),
-          at,
-          day,
-          base: findSeq(day),
-          value: { status: 'skipped', percent: 0 },
-        })),
-      ];
+      // The latest missed day done today (done_on = today, §10), the older ones skipped so history stays factual (§8-2),
+      // each written to the series that owns that day (a split day's record may sit on the stopped one, Codex r9).
+      const ops = missedRepeatOps(group, store.getOccurrences(), 'once', today);
       await store.commitOps(checkCommand(ops));
       const latestShort = formatV14ShortDay(group.latestDay);
       const olderSub = group.olderDays.length
@@ -161,19 +137,7 @@ export function MissedRepeatsBanner({
     if (store.readOnly || busyId) return;
     setBusyId(group.repeat.id);
     try {
-      const at = Date.now();
-      const occs = store.getOccurrences();
-      const findSeq = (day: string) =>
-        occs.find(o => o.repeat_id === group.repeat.id && o.day === day)?.seq ?? 0;
-      const ops: TuOp[] = group.missedDays.map(day => ({
-        kind: 'occ.put',
-        id: group.repeat.id,
-        opId: newOpId(),
-        at,
-        day,
-        base: findSeq(day),
-        value: { status: 'skipped', percent: 0 },
-      }));
+      const ops = missedRepeatOps(group, store.getOccurrences(), 'skip', today);
       await store.commitOps(checkCommand(ops));
       const nextPart = group.nextDay ? ` · 다음 ${formatV14Day(group.nextDay)}` : '';
       snack({

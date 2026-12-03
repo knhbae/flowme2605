@@ -7,6 +7,8 @@ import { linkedDateChanges, readLink, rowsById } from '../../../lib/flow/task-un
 import { DUE_SOON_DAYS as COMPUTE_DUE_SOON_DAYS, overdueState } from '../../../lib/flow/task-unit/compute/overdue';
 import { eulReul, euroRo, gwaWa } from '../../../lib/flow/task-unit/compute/today-d4';
 import { goalKind } from '../../../lib/flow/task-unit/model/goal';
+import { newOpId } from '../../../lib/flow/task-unit/model/ids';
+import type { TuOp } from '../../../lib/flow/task-unit/model/ops';
 import {
   applyGap as countGap, BASE_DEPTH_LIMIT, baseRefusal, isMilestone, readBase, readChecks, readDueBase, readSection,
   TASK_CHECK_WORDS, type TaskCheck, type TuGap, type TuTaskBase,
@@ -275,8 +277,11 @@ export function planTodayFolderFold<T extends V14FoldableTodayItem>(
 }
 
 export type V14MissedRepeatGroup<R extends V14RepeatLike = V14RepeatLike> = {
+  /** The series that owns the latest missed day (its title is the line's name). */
   repeat: R;
   missedDays: string[];
+  /** Each missed day with the series whose day it is (a split day's record may sit on the stopped earlier series). */
+  owners: { day: string; repeat: R }[];
   latestDay: string;
   olderDays: string[];
   count: number;
@@ -292,31 +297,56 @@ export type V14MissedRepeatsPlan<R extends V14RepeatLike = V14RepeatLike> = {
   summaryPreview: string;
 };
 
+const prevOf = (r: V14RepeatLike) => (r as { prev_repeat_id?: string | null }).prev_repeat_id ?? null;
+const stoppedBy = (r: V14RepeatLike, today: string) => !!r.stopped_on && r.stopped_on <= today;
+
+/**
+ * 놓친 반복 (one rule, Codex int-v14 r9): a missed day is shown under, and written to, the series that owns that day —
+ * the calendar's projection (repeat/projection projectRepeats, repeatHistory.owner) decides, so a split day the earlier
+ * series kept a record for belongs to it, done, skipped or still open. A stopped series' days up to its stop can be missed.
+ * One line per repeat across its splits (prev_repeat_id), named after the owner of the latest missed day, while the repeat
+ * still runs (a series that is not stopped); a repeat stopped for good stays out, as before.
+ */
 export function planMissedRepeats<R extends V14RepeatLike>(
   repeats: readonly R[],
   occurrences: readonly V14OccurrenceLike[],
   today: string,
   threshold = MISSED_REPEAT_FOLD_MIN,
 ): V14MissedRepeatsPlan<R> {
-  // The past days (90 back) come from the calendar's own projection (repeat/projection): one owner per day across a
-  // split, so a day the earlier series kept a record for (done, skipped) is never missed on the series that took over
-  // (live 12/3: 12/1 done on the stopped series showed as '놓친 1번 · 12/1' on the one that started 12/1).
+  const byId = new Map(repeats.map(r => [r.id, r]));
+  const lineOf = (r: R) => {
+    let cur = r;
+    const seen = new Set([r.id]);
+    for (let prev = byId.get(prevOf(cur) ?? ''); prev && !seen.has(prev.id); prev = byId.get(prevOf(cur) ?? '')) {
+      seen.add(prev.id);
+      cur = prev;
+    }
+    return cur.id;
+  };
   const rows = projectRepeats(repeats as unknown as readonly TuRepeat[], occurrences as unknown as readonly TuOccurrence[],
     addDays(today, -90), addDays(today, -1), today);
-  const missedById = new Map<string, string[]>();
+  const missedByLine = new Map<string, { day: string; repeat: R }[]>();
   for (const row of rows) {
     if (row.occurrence && row.occurrence.status !== 'open') continue;
     if ((periodEnd(row.unit, row.day) ?? row.day) >= today) continue;
-    const list = missedById.get(row.repeat.id) ?? [];
-    list.push(row.day);
-    missedById.set(row.repeat.id, list);
+    const owner = byId.get(row.repeat.id);
+    if (!owner || owner.deleted_at) continue;
+    const list = missedByLine.get(lineOf(owner)) ?? [];
+    if (!list.some(o => o.day === row.day)) list.push({ day: row.day, repeat: owner });
+    missedByLine.set(lineOf(owner), list);
+  }
+  // Each repeat's running series (the one in force today, else the next to start): its rule and next day are the line's.
+  const running = new Map<string, R>();
+  for (const rep of repeats) {
+    if (rep.deleted_at || stoppedBy(rep, today)) continue;
+    const line = lineOf(rep), cur = running.get(line);
+    if (!cur || rep.start_date <= today && (cur.start_date > today || rep.start_date > cur.start_date)) running.set(line, rep);
   }
   const groups: V14MissedRepeatGroup<R>[] = [];
-  for (const rep of repeats) {
-    if (rep.deleted_at || (rep.stopped_on && rep.stopped_on <= today)) continue;
-    if (rep.start_date >= today) continue;
-    const missedDays = missedById.get(rep.id);
-    if (!missedDays?.length) continue;
+  for (const [line, rep] of running) {
+    const owners = missedByLine.get(line)?.slice().sort((a, b) => a.day.localeCompare(b.day));
+    if (!owners?.length) continue;
+    const missedDays = owners.map(o => o.day);
     const done = occurrences.filter(o => o.repeat_id === rep.id && o.status === 'done' && !o.deleted_at) as TuOccurrence[];
     const schedule = intervalSchedule(rep as unknown as TuRepeat, done);
     const latestDay = missedDays[missedDays.length - 1];
@@ -325,8 +355,9 @@ export function planMissedRepeats<R extends V14RepeatLike>(
     const datesSummary = (missedDays.length > 3 ? '… ' : '') + shownDays.map(formatV14ShortDay).join(', ');
     const nextDay = nextOccurrence(schedule, today);
     groups.push({
-      repeat: rep,
+      repeat: owners[owners.length - 1].repeat,
       missedDays,
+      owners,
       latestDay,
       olderDays,
       count: missedDays.length,
@@ -345,6 +376,23 @@ export function planMissedRepeats<R extends V14RepeatLike>(
     totalRepeats: groups.length,
     summaryPreview,
   };
+}
+
+/** [한 번 했음] (the latest missed day done today, the older ones skipped) or [넘기기] (all skipped), each on the day's owner. */
+export function missedRepeatOps(
+  group: Pick<V14MissedRepeatGroup, 'owners' | 'latestDay'>,
+  occurrences: readonly Pick<TuOccurrence, 'repeat_id' | 'day' | 'seq'>[],
+  how: 'once' | 'skip',
+  today: string,
+  at = Date.now(),
+): TuOp[] {
+  const base = (id: string, day: string) => occurrences.find(o => o.repeat_id === id && o.day === day)?.seq ?? 0;
+  return group.owners.map(({ day, repeat }): TuOp => ({
+    kind: 'occ.put', id: repeat.id, opId: newOpId(), at, day, base: base(repeat.id, day),
+    value: how === 'once' && day === group.latestDay
+      ? { status: 'done', percent: 100, done_on: today, title_snapshot: repeat.title }
+      : { status: 'skipped', percent: 0 },
+  }));
 }
 
 export type V14MilestoneTaskEntry<T extends V14TaskLike = V14TaskLike> = {
