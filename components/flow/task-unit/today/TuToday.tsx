@@ -6,6 +6,7 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, use
 import { flushSync } from 'react-dom';
 import { addDays, localToday, startOfWeek } from '../../../../lib/flow/task-unit/compute/dates';
 import { blockKey, buildTaskBlocks, extendWindow, todayWindow } from '../../../../lib/flow/task-unit/compute/today-window';
+import { undatedRootTaskId } from '../../../../lib/flow/task-unit/compute/undated';
 import { pastDoneCount } from '../../../../lib/flow/task-unit/compute/today-v4';
 import { monthDay, repeatOnDList, startsWithTomorrow, undoTarget, writePrefix } from '../../../../lib/flow/task-unit/compute/today-d4';
 import { checkCommand, transferTasks } from '../../../../lib/flow/task-unit/actions/commands';
@@ -105,7 +106,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
   const [today,setToday]=useState(localToday),[range,setRange]=useState(()=>todayWindow(today));
   const shownToday=useRef(today);shownToday.current=today;
   const [tab,setTab]=useState<Tab>('today'),[day,setDay]=useState(today),[viewDay,setViewDay]=useState(today),[topBucket,setTopBucket]=useState<string|null>(null),[calendarLabel,setCalendarLabel]=useState('');
-  const [folderId,setFolderId]=useState<string|null>(null),[panel,setPanel]=useState<Panel|null>(null);
+  const [folderId,setFolderId]=useState<string|null>(null),[noDate,setNoDate]=useState<{focusId:string|null}|null>(null),[panel,setPanel]=useState<Panel|null>(null);
   const [pin,setPin]=useState<Pin|null>(null),[conflictId,setConflictId]=useState<string|null>(null);
   const [menuBlock,setMenuBlock]=useState<string|null>(null);
   const [saveOpen,setSaveOpen]=useState(false),[noticeSeen,setNoticeSeen]=useState('');
@@ -438,11 +439,14 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
   function showDay(date:string){jump(date);setCalDay(date);setTemp(old=>({date,n:(old?.n??0)+1}));}
   function navigate(next:Tab) {
     actions.closeDetail();setRepeatDetail(null);setAimDay(null);
-    if(next==='today'){jump(today);return;}
+    if(next==='today'){setNoDate(null);jump(today);return;}
     setPanel(null);setTab(next);setPast(false);setCompact(false);setDayScreen(null);
-    if(next==='folders' && tab==='folders')setFolderId(null);
+    if(next!=='folders')setNoDate(null);
+    if(next==='folders' && tab==='folders'){setFolderId(null);setNoDate(null);}
   }
-  const openFolder=useCallback((id:string|null)=>{setFolderId(id);setTab('folders');},[]);
+  const openFolder=useCallback((id:string|null)=>{setNoDate(null);setFolderId(id);setTab('folders');},[]);
+  const openNoDate=useCallback((focusId:string|null=null)=>{setFolderId(null);setNoDate({focusId});setPanel(null);setPast(false);setCompact(false);setDayScreen(null);setTab('folders');},[]);
+  const closeNoDate=useCallback(()=>setNoDate(null),[]);
   // + : a new focused line at the end of today; on a folder page, that folder's line for today. Focus inside the tap (phone keyboard).
   // Always a new top-level line (never a stale subtask or folder-group blank line), and always back at today first.
   // D (11/23): the day + 할 일 writes into: the day picked on the calendar (phone calendar tab, or a wide screen's side
@@ -480,6 +484,12 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     if(target.kind==='folder')openFolder(target.id);
     else if(target.day && target.unit==='day')jump(target.day);
     else if(target.day){jump(target.day);setPanel(target.unit==='week'?'week':target.unit==='month'?'month':'other');}
+    else if(preview && target.kind==='task' && target.unit==='none'){
+      const rootId=undatedRootTaskId(allTasks,target.id);
+      if(rootId){openNoDate(rootId);highlightDailyTarget({...target,id:rootId});return;}
+      if(target.folderId)openFolder(target.folderId);
+      else {jump(today);setPanel('other');}
+    }
     else if(target.folderId)openFolder(target.folderId);
     else {jump(today);setPanel('other');}
     highlightDailyTarget(target);
@@ -609,6 +619,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
         {/* D (11/23, review): 오늘 · + 할 일 · 보기 (the date is in the day header once); 밀린 일 and the old screen's lines are quiet links. */}
         <div className={v4.r1}>
           {tab==='folders' && folderId?<button type="button" className={v4.back} onClick={()=>openFolder(null)}>‹ 폴더</button>:
+          tab==='folders' && noDate?<><button type="button" className={v4.back} data-v4-nodate-back="" onClick={closeNoDate}>‹ 폴더</button><span className={v4.title+' '+d4.title+' '+v4.noDateTitle} data-v4-nodate-title="">날짜 없는 일</span></>:
           <button type="button" className={v4.title+' '+d4.title} onClick={()=>navigate(tab)}>{tabs[tab]}</button>}
           {tab==='calendar' && calendarLabel && <span className={v4.mon} title={calendarLabel}>· {calendarLabel}</span>}
           {tab==='today' && (compactTop || wide) && links()}
@@ -618,12 +629,12 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
             {tab==='today' && <button type="button" className={d4.pastHistoryBtn} data-v4-past-history="" title="지난 기록 보기" aria-label="지난 기록 보기" onClick={()=>setSheet('completed')}>
               <span aria-hidden="true">✓</span><span>지난 기록 보기</span></button>}
             {/* 폴더를 연 화면 v1 (묶음 3 r2): '‹ 폴더 · ⋯' — 되돌리기 is in the 5-second notice; + 할 일 is the round button (PC: here). */}
-            {tab==='folders' && !folderId && <button type="button" disabled={store.readOnly} onClick={()=>void store.undo()}>되돌리기</button>}
+            {tab==='folders' && !folderId && !noDate && <button type="button" disabled={store.readOnly} onClick={()=>void store.undo()}>되돌리기</button>}
             {tab==='folders' && folderId && <button type="button" className={v4.fmenu} aria-haspopup="dialog" aria-label="폴더 메뉴" data-v4-folder-menu-open="" onClick={()=>setFolderMenu(n=>n+1)}>⋯</button>}
-            {tab==='folders' && !folderId && <button type="button" className={v4.addbtn2} data-v4-new-folder="" disabled={store.readOnly} onClick={()=>setNewFolder(n=>n+1)}>+ 새 폴더</button>}
+            {tab==='folders' && !folderId && !noDate && <button type="button" className={v4.addbtn2} data-v4-new-folder="" disabled={store.readOnly} onClick={()=>setNewFolder(n=>n+1)}>+ 새 폴더</button>}
             {/* 정리 v1: the folder list's [보기] (정리하기 · 정렬 · 끝난 폴더 보기). */}
-            {tab==='folders' && !folderId && <button type="button" className={d4.menuBtn} aria-haspopup="dialog" data-v4-folder-view-open="" onClick={()=>setFolderView(n=>n+1)}>보기</button>}
-            {(tab!=='folders' || wide) && <button type="button" className={v4.addbtn+' '+d4.add} data-v4-add="" data-v4-aim={aim??undefined} disabled={store.readOnly} onClick={writeNew}>
+            {tab==='folders' && !folderId && !noDate && <button type="button" className={d4.menuBtn} aria-haspopup="dialog" data-v4-folder-view-open="" onClick={()=>setFolderView(n=>n+1)}>보기</button>}
+            {(tab!=='folders' || (wide && !noDate)) && <button type="button" className={v4.addbtn+' '+d4.add} data-v4-add="" data-v4-aim={aim??undefined} disabled={store.readOnly} onClick={writeNew}>
               {aim?'+ '+writePrefix(aim):'+ 할 일'}</button>}
             {aim && tab==='today' && <button type="button" className={d4.aimX} aria-label="오늘에 쓰기로" onClick={()=>setAimDay(null)}>✕</button>}
             {tab!=='folders' && <button type="button" className={d4.menuBtn} aria-haspopup="dialog" data-v4-top-menu="" onClick={()=>setTopMenu(true)}>보기</button>}</div>
@@ -638,7 +649,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
         {!wide && !(tab==='folders' && folderId) && <button type="button" aria-label="설정" onClick={()=>setSettings(true)}>⚙</button>}
       </header>}
       {migrationEntry?.(settings,preview?setMigLink:undefined)}
-      {preview && !wide && actions.detail && <TaskDetail key={actions.detail} store={store} id={actions.detail} today={today} backLabel={tabs[tab]}/>}
+      {preview && !wide && actions.detail && <TaskDetail key={actions.detail} store={store} id={actions.detail} today={today} backLabel={tab==='folders'&&noDate?'날짜 없는 일':tabs[tab]}/>}
       {preview && !wide && !actions.detail && repeatDetail && <RepeatDetail key={repeatDetail.repeatId+'|'+repeatDetail.day} store={store} repeatId={repeatDetail.repeatId} day={repeatDetail.day} today={today} backLabel={tabs[tab]} onRetarget={next=>{repeatDetailLatestRef.current=next;}} close={()=>{repeatDetailLatestRef.current=null;setRepeatDetail(null);}}/>}
       {store.readOnly && <p>이 탭에서는 읽을 수만 있습니다.</p>}
       {syncVisible && <p role="status" className={styles.syncNotice}>{syncNotice.kind==='folder-removed'?'폴더가 삭제되어 할 일을 폴더 없이 저장했습니다.':syncNotice.kind==='revived'?'다른 기기에서 지웠던 할 일입니다.':'다른 기기에서 나중에 고친 값을 남겼습니다.'}
@@ -688,7 +699,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
               showGroupMove:true,history:history.get(date),before:date===today&&nextFlows.length>0?<FlowHints rows={nextFlows} go={go}/>:null})}</Fragment>)}
         </div></>}
       {tab==='calendar' && <CalendarView {...{day,today,tasks,occurrences,store}} onLabel={setCalendarLabel} folders={calendarFolders} repeats={allRepeats} hiddenFolders={paused} select={setDay} blocks={projected} render={render}/>}
-      {tab==='folders' && <FoldersView newFolder={preview?newFolder:undefined} folderMenu={preview?folderMenu:undefined} folderView={preview?folderView:undefined} exportFolder={id=>openExport({kind:'folder',folderId:id})} search={()=>setSheet('search')} {...{store,folders,wide}} sideOpen={sideOn} tasks={allTasks} day={today} blocks={native} selected={folderId} open={openFolder} render={render}/>}
+      {tab==='folders' && <FoldersView newFolder={preview?newFolder:undefined} folderMenu={preview?folderMenu:undefined} folderView={preview?folderView:undefined} noDate={preview?noDate:null} openNoDate={preview?()=>openNoDate(null):undefined} exportFolder={id=>openExport({kind:'folder',folderId:id})} search={()=>setSheet('search')} {...{store,folders,wide}} sideOpen={sideOn} tasks={allTasks} day={today} blocks={native} selected={folderId} open={openFolder} render={render}/>}
     </div>
     {preview && wide?sideOn && <aside className={styles.rightPane+' '+v4.side} data-tu-pane="" data-v4-side={sideNow} aria-label="달력과 자세히">
       {/* [달력 | 자세히] (V10-8/V10-10): the same on tablet and PC; 자세히 swaps in here, with no close button. */}
@@ -770,9 +781,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
         });
       }}/>}
     {settings && <div className={styles.overlay} data-v4-scrim={preview?'':undefined} onClick={()=>setSettings(false)}><SheetSection close={()=>setSettings(false)} escape={false} className={styles.sheet} role="dialog" aria-modal="true" aria-label="설정" data-v4-sheet={preview?'box':undefined} onClick={e=>e.stopPropagation()}>
-      {preview?<SheetHead title="설정" close={()=>setSettings(false)}/>:<h2>설정</h2>}{preview && <>
-        {!store.readOnly && <button type="button" onClick={()=>{setSettings(false);actions.beginSelect();}}>여러 줄 고르기</button>}
-        <button type="button" onClick={()=>{setSettings(false);setPast(false);setTab('today');setPanel('other');}}>그 밖 {otherRows}개</button></>}
+      {preview?<SheetHead title="설정" close={()=>setSettings(false)}/>:<h2>설정</h2>}{preview && !store.readOnly && <button type="button" onClick={()=>{setSettings(false);actions.beginSelect();}}>여러 줄 고르기</button>}
       <div id="tu-migration-settings"/>
       <button type="button" onClick={()=>{setSettings(false);setSheet('notifications');}}>알림</button>
       {preview && !store.readOnly && <FinishAskSetting owner={store.owner}/>}

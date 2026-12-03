@@ -1,0 +1,178 @@
+/* today2 D2 (12/4): '날짜 없는 일' screen (mockup today2-v2.html s6list / s6sheet).
+   Uses only existing --v4-* and --fc-* tokens (no new colours). */
+
+.wrap {
+  padding: 4px 0 96px;
+  background: var(--v4-bg);
+  color: var(--v4-ink);
+}
+
+.lead {
+  margin: 0;
+  padding: 0 16px 8px;
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  color: var(--v4-ink2);
+}
+
+.empty {
+  margin: 0;
+  padding: 28px 16px;
+  font-size: 0.875rem;
+  line-height: 1.5;
+  color: var(--v4-ink2);
+  text-align: center;
+}
+
+.group {
+  margin: 0 0 4px;
+}
+
+.gh {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 16px;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--v4-ink2);
+}
+
+.ghName {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.ghCount {
+  flex: none;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+  color: var(--v4-ink2);
+}
+
+.row {
+  display: flex;
+  align-items: center;
+  min-height: 48px;
+  padding: 0 4px;
+}
+
+.ck {
+  flex: none;
+  width: 44px;
+  min-width: 44px;
+  min-height: 48px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  background: none;
+  padding: 0;
+  cursor: pointer;
+}
+
+.ck i {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1.5px solid var(--v4-cbb);
+  display: grid;
+  place-items: center;
+  font-style: normal;
+  font-size: 0.75rem;
+  color: var(--v4-ink2);
+}
+
+.ck:active:not(:disabled) i {
+  background: var(--v4-accbg);
+  border-color: var(--v4-acc);
+}
+
+.ck:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.main {
+  flex: 1;
+  min-width: 0;
+  min-height: 48px;
+  padding: 12px 4px;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  text-align: left;
+  color: var(--v4-ink);
+  font: inherit;
+  cursor: pointer;
+}
+
+.main:active {
+  background: var(--v4-press);
+}
+
+.title {
+  display: block;
+  font-size: 1rem;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+
+.meta {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  color: var(--v4-ink2);
+}
+
+.dots {
+  flex: none;
+  width: 44px;
+  min-width: 44px;
+  min-height: 48px;
+  display: grid;
+  place-items: center;
+  border: 0;
+  border-radius: 8px;
+  background: none;
+  padding: 0;
+  color: var(--v4-more);
+  font-size: 1.125rem;
+  letter-spacing: 1px;
+  cursor: pointer;
+}
+
+.dots:active {
+  background: var(--v4-press);
+}
+
+.more {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-height: 44px;
+  padding: 6px 16px 6px 48px;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--v4-accd);
+  text-align: left;
+  cursor: pointer;
+}
+
+.more:active {
+  background: var(--v4-press);
+}
+
+.error {
+  margin: 0;
+  padding: 8px 16px 0;
+  font-size: 0.8125rem;
+  color: var(--v4-red);
+}

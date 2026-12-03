@@ -82,7 +82,8 @@
 .cmp .mon { font-size: 13px; }
 .cmp .rt > button { font-size: 13px; }
 .cmp .odb { min-height: 44px; border-block: 10px solid transparent; border-radius: 20px; background-clip: padding-box; font-size: 12px; padding: 0 8px; margin-inline-start: 8px; }
-.back { min-height: 44px; padding: 0 4px 0 0; font-size: 16px; color: var(--v4-ink2); }
+.back { min-height: 44px; padding: 0 4px 0 0; font-size: 16px; color: var(--v4-ink2); flex: none; }
+.noDateTitle { font-size: 22px; line-height: 30px; min-height: auto; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pastTitle2 { display: flex; align-items: baseline; gap: 8px; padding: 0 0 12px; }
 .pastTitle2 h1 { margin: 0; font-size: 26px; font-weight: 700; letter-spacing: -.03em; }
 .pastTitle2 span { font-size: 13px; color: var(--v4-ink2); }

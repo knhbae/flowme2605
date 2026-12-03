@@ -12,6 +12,7 @@ import { CATALOG_COUNT, countMyFlows, flowEntrySubtitle } from '../../../../lib/
 import { folderJourneyList, type FolderJourneyCard } from '../../../../lib/flow/task-unit/compute/folder-journey';
 import { folderAnchor } from '../../../../lib/flow/task-unit/compute/folder-screen';
 import { slashDay } from '../../../../lib/flow/task-unit/compute/today-d4';
+import { countOpenUndated } from '../../../../lib/flow/task-unit/compute/undated';
 import type { FlowImport, OwnedFlow } from '../../../../lib/flow/task-unit/flow/api';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuFolder, TuTask } from '../../../../lib/flow/task-unit/model/types';
@@ -73,6 +74,8 @@ export function FolderJourneyList({
   myFlowCount,
   draftTick = 0,
   onOpenFlowHub,
+  onOpenUndated,
+  undatedSelected = false,
   side,
 }: {
   store: TuStore;
@@ -90,6 +93,8 @@ export function FolderJourneyList({
   myFlowCount?: number;
   draftTick?: number;
   onOpenFlowHub?: () => void;
+  onOpenUndated?: () => void;
+  undatedSelected?: boolean;
   /** PC (1200px+): a right column, e.g. 밀린 일 by Flow. */
   side?: ReactNode;
 }) {
@@ -146,6 +151,7 @@ export function FolderJourneyList({
   }, [journey.active, sort]);
 
   const runs = useMemo(() => new Map((imports ?? []).filter(r => !r.undone).map(r => [r.folderId, r])), [imports]);
+  const undatedCount = useMemo(() => countOpenUndated(tasks, folders), [tasks, folders]);
   const mine = active.filter(card => !card.imported);
   const following = active.filter(card => card.imported);
   const shownMine = allFolders ? mine : mine.slice(0, FOLDER_FIRST_ROWS);
@@ -212,6 +218,26 @@ export function FolderJourneyList({
   void exampleCount;
   const list = (
     <div>
+      {undatedCount > 0 && onOpenUndated && (
+        <button
+          type="button"
+          className={s.undatedRow}
+          aria-current={undatedSelected ? 'true' : undefined}
+          data-journey-undated={undatedCount}
+          onClick={onOpenUndated}
+        >
+          <span className={s.undatedIco} aria-hidden="true">
+            <svg viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" strokeWidth="1.75" strokeLinecap="round" strokeLinejoin="round">
+              <path d="M7 18h10a4 4 0 0 0 .6-7.95A5.5 5.5 0 0 0 7 9.5 4.25 4.25 0 0 0 7 18z" />
+            </svg>
+          </span>
+          <span className={s.undatedTxt}>
+            <b>날짜 없는 일</b>
+            <small>폴더별로 모아 봐요</small>
+          </span>
+          <span className={s.undatedCount} aria-hidden="true">{undatedCount} ›</span>
+        </button>
+      )}
       <div className={s.sec}>내 폴더 {mine.length}</div>
       {mine.length === 0 && journey.recentlyEnded.length === 0 && journey.collapsedEnded.length === 0 && (
         <p className={s.emptyList}>아직 폴더가 없어요. 위에서 새 폴더를 만들어 보세요.</p>
