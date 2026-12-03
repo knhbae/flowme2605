@@ -139,7 +139,7 @@ export function PastDays({
     const at = mode === 'all'
       ? days.find(d => d.date <= focus.date)?.date
       : donePage.groups.find(([day]) => day !== null && day <= focus.date)?.[0];
-    const el = at && document.querySelector<HTMLElement>('[data-tu-scroll="past"] [data-tu-past-day="' + at + '"]');
+    const el = at ? document.querySelector<HTMLElement>('[data-tu-scroll="past"] [data-tu-past-day="' + at + '"]') : null;
     el?.scrollIntoView({ block: 'start' });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focus?.n]);

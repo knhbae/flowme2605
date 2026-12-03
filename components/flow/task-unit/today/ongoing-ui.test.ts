@@ -218,23 +218,24 @@ test('하는 중 sheet: 자세히 sits at the top (option) and beside the title 
   const row = rowsOf(store, [a], [], TODAY)[0];
   const noop = () => {};
   const html = renderToStaticMarkup(React.createElement(OngoingSheet, { store, row, today: TODAY, writable: true, close: noop, record: noop, detail: noop }));
-  // 묶음 5: the shared menu skeleton — 자세히 › in the head, before the tiles.
-  assert.ok(html.includes('data-v4-menu-kind="ongoing"') && html.includes('data-v4-detail=""') && html.includes('자세히 ›'));
-  assert.ok(html.indexOf('자세히 ›') < html.indexOf('data-v4-menu-group="tiles"'), '자세히 › is in the head');
+  // today2 D1 (TODAY2-PLAN-v2 §4): 자세히 leaves the head for a full-width '자세히 보기' row after the tiles.
+  assert.ok(html.includes('data-v4-menu-kind="ongoing"') && html.includes('data-v4-detail=""') && html.includes('자세히 보기'));
+  assert.ok(html.indexOf('data-v4-menu-group="tiles"') < html.indexOf('data-v4-menu-group="detail"'), '자세히 보기 sits after the tiles');
   const none = renderToStaticMarkup(React.createElement(OngoingSheet, { store, row, today: TODAY, writable: true, close: noop, record: noop }));
-  assert.ok(!none.includes('자세히 ›'));
+  assert.ok(!none.includes('data-v4-detail=""'));
   // The section wires it to the shared TaskDetail (closes the sheet, then openDetail).
   const src = require('node:fs').readFileSync(require('node:path').resolve(__dirname, 'OngoingSection.tsx'), 'utf8') as string;
   assert.ok(src.includes('actions.openDetail(open.task.id)'));
 });
 
-test('하는 중 row: subtasks (not on today\'s list) show as 하위 done/all; none without subtasks', () => {
+test('하는 중 row: subtasks (not on today\'s list) show as check rows below (today2 D1), not as 하위 done/all in the meta; none without subtasks', () => {
   const a = task('a', '블로그 연재', { do_unit: 'none', do_date: null, ext: ongoing('active') });
   const kids = [task('k1', '자료 찾기', { parent_id: 'a', do_unit: 'none', do_date: null, status: 'done' }),
     task('k2', '초안', { parent_id: 'a', do_unit: 'none', do_date: null }), task('k3', '지운 것', { parent_id: 'a', deleted_at: '2026-11-30T00:00:00Z' })];
   assert.equal(subtaskText([a, ...kids], 'a'), '하위 1/2');
   assert.equal(subtaskText([a], 'a'), '');
   const html = renderToStaticMarkup(React.createElement(OngoingSection, { store: makeStore([a, ...kids]), tasks: [a], folders: [], today: TODAY }));
-  assert.ok(html.includes('하위 1/2'));
-  assert.ok(!renderToStaticMarkup(React.createElement(OngoingSection, { store: makeStore([a]), tasks: [a], folders: [], today: TODAY })).includes('하위'));
+  assert.ok(!html.includes('하위 1/2'));
+  assert.ok(html.includes('data-v4-ongoing-sub="k1"') && html.includes('data-v4-ongoing-sub="k2"') && !html.includes('data-v4-ongoing-sub="k3"'));
+  assert.ok(!renderToStaticMarkup(React.createElement(OngoingSection, { store: makeStore([a]), tasks: [a], folders: [], today: TODAY })).includes('data-v4-ongoing-sub'));
 });
