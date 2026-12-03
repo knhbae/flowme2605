@@ -50,6 +50,7 @@ function world() {
   return { backend, owner, sent, open, server };
 }
 type Store = Awaited<ReturnType<ReturnType<typeof world>['open']>>;
+const blocksOf = (s: Store) => s.getTimeBlocks?.() ?? [];
 
 /** A task done yesterday at 10:00 with a 12:00–13:00 time block on yesterday. */
 async function setup(a: Store, title: string) {
@@ -63,7 +64,7 @@ async function setup(a: Store, title: string) {
 /** The other device changes the time first (same day, so no block op of its own). */
 async function otherDeviceTime(b: Store, id: string) {
   const row = b.getTask(id)!;
-  const ops = overdueMoveOps(row, { do_unit: 'day', do_date: yesterday, do_time: '11:00' }, today, b.getTimeBlocks());
+  const ops = overdueMoveOps(row, { do_unit: 'day', do_date: yesterday, do_time: '11:00' }, today, blocksOf(b));
   assert.deepEqual(ops.map(op => op.kind), ['task.move']);
   await b.commitOps(checkCommand(ops));
   await b.flush();
@@ -73,7 +74,7 @@ test('[오늘로] with no other change: task side then block side both apply, an
   const w = world(), a = await w.open();
   try {
     const { id, block } = await setup(a, '보고서');
-    const ops = overdueMoveOps(a.getTask(id)!, toToday('10:00'), today, a.getTimeBlocks());
+    const ops = overdueMoveOps(a.getTask(id)!, toToday('10:00'), today, blocksOf(a));
     assert.deepEqual(ops.map(op => op.kind), ['task.move', 'block.delete'], 'the yesterday block no longer fits a task on today');
     const start = w.sent.length;
     await a.commitOps(checkCommand(ops));
@@ -86,7 +87,7 @@ test('[오늘로] with no other change: task side then block side both apply, an
     await a.undo({ firstOpId: ops[0].opId });
     await a.flush(); await a.flush();
     assert.equal(a.getTask(id)!.do_date, yesterday);
-    assert.equal(a.getTimeBlocks().find(b => b.id === block)?.deleted_at, null, 'one undo brings the block back too');
+    assert.equal(blocksOf(a).find(b => b.id === block)?.deleted_at, null, 'one undo brings the block back too');
     const back = w.server();
     assert.equal(back.tasks.find(r => r.id === id)!.do_date, yesterday);
     assert.equal(back.timeBlocks?.find(r => r.id === block)!.deleted_at, null);
@@ -102,7 +103,7 @@ test('[오늘로] after another device changed the time: the move conflicts and 
     b = await w.open();
     await otherDeviceTime(b, id);
     // Device A has not heard of it yet: its [오늘로] is built from the old row.
-    const ops = overdueMoveOps(stale, toToday('10:00'), today, a.getTimeBlocks());
+    const ops = overdueMoveOps(stale, toToday('10:00'), today, blocksOf(a));
     assert.deepEqual(ops.map(op => op.kind), ['task.move', 'block.delete']);
     const start = w.sent.length;
     await a.commitOps(checkCommand(ops));
@@ -117,8 +118,8 @@ test('[오늘로] after another device changed the time: the move conflicts and 
     const mine = w.sent.slice(start);
     assert.ok(mine.some(c => c.ops.includes('task.move') && c.results.includes('conflict')), 'the move lost');
     assert.ok(!mine.some(c => c.ops.includes('block.delete')), 'block.delete was never sent');
-    assert.equal(a.getTimeBlocks().find(x => x.id === block)?.deleted_at, null, 'this device shows the block again');
-    assert.equal(b.getTimeBlocks().find(x => x.id === block)?.deleted_at, null, 'the other device keeps it');
+    assert.equal(blocksOf(a).find(x => x.id === block)?.deleted_at, null, 'this device shows the block again');
+    assert.equal(blocksOf(b).find(x => x.id === block)?.deleted_at, null, 'the other device keeps it');
     assert.equal(a.getConflicts().find(c => c.entity_id === id)?.grp, 'when', 'this device asks which time to keep (the usual conflict choice)');
   } finally { a.close(); b?.close(); }
 });
@@ -133,7 +134,7 @@ test('고른 것 옮기기 (bulk) with one conflicting task: no block of a task 
     await otherDeviceTime(b, x.id);
     const rows = new Map([[x.id, staleX], [y.id, staleY]]);
     const ops = bulkOps([{ id: x.id, kind: 'task' as const }, { id: y.id, kind: 'task' as const }],
-      item => overdueMoveOps(rows.get(item.id)!, toToday('10:00'), today, a.getTimeBlocks()));
+      item => overdueMoveOps(rows.get(item.id)!, toToday('10:00'), today, blocksOf(a)));
     assert.deepEqual(ops.map(op => op.kind), ['task.move', 'block.delete', 'task.move', 'block.delete']);
     const start = w.sent.length;
     await a.commitOps(checkCommand(ops));
@@ -143,8 +144,8 @@ test('고른 것 옮기기 (bulk) with one conflicting task: no block of a task 
     assert.equal(server.timeBlocks?.find(r => r.id === x.block)!.deleted_at, null, "the conflicting task's block stays");
     assert.equal(server.tasks.find(r => r.id === x.id)!.do_time?.slice(0, 5), '11:00');
     assert.ok(!w.sent.slice(start).some(c => c.ops.includes('block.delete')), 'the block side waits for every move of the change');
-    assert.equal(a.getTimeBlocks().find(r => r.id === x.block)?.deleted_at, null);
-    assert.equal(b.getTimeBlocks().find(r => r.id === x.block)?.deleted_at, null);
+    assert.equal(blocksOf(a).find(r => r.id === x.block)?.deleted_at, null);
+    assert.equal(blocksOf(b).find(r => r.id === x.block)?.deleted_at, null);
   } finally { a.close(); b?.close(); }
 });
 
