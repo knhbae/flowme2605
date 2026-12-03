@@ -64,7 +64,7 @@ export type TopMenuRow = { key: string; label: string; onClick: () => void; pres
 export function TopMenu({ store, close, pc, titleOf, rows }: {
   store: TuStore; close: () => void; pc: boolean;
   titleOf: () => string | null;
-  /** today v5 (phone 오늘): 고르기 · 지난 날 보기 · 지난 기록 보기 · 오늘 보기 switches, under 되돌리기. */
+  /** today v5 (phone 오늘): 고르기 · 지난 날 (D6b: one row, was 지난 날 보기 · 지난 기록 보기) · 오늘 보기 switches, under 되돌리기. */
   rows?: readonly TopMenuRow[];
 }) {
   const last = titleOf(), can = !store.readOnly && last !== null;

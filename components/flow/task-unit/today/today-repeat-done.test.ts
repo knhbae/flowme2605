@@ -651,7 +651,7 @@ test('5. 그 자리에서 끝냄 취소(일반 · 여기까지 · 반복): obser
   }
 });
 
-test('6. 상단 "지난 기록 보기" 버튼(SaveBadge 유지) 및 보기 메뉴의 "끝낸 일 보기" 토글 제거(미리보기 전용)', () => {
+test('6. 상단 "지난 기록 보기" 버튼 제거(D6b, SaveBadge 유지) 및 보기 메뉴의 "끝낸 일 보기" 토글 제거(미리보기 전용)', () => {
   // TopMenu keeps "최근 변경 되돌리기" and no longer renders "끝낸 일 보기"
   const store = makeMockStore();
   const menuHtml = renderToStaticMarkup(React.createElement(TopMenu, {
@@ -663,11 +663,12 @@ test('6. 상단 "지난 기록 보기" 버튼(SaveBadge 유지) 및 보기 메�
   assert.ok(menuHtml.includes('최근 변경 되돌리기'));
   assert.ok(!menuHtml.includes('끝낸 일 보기'), '끝낸 일 보기 toggle removed from preview TopMenu');
 
-  // TuToday preview header has "지난 기록 보기" button opening CompletedSheet alongside SaveBadge; non-preview header unchanged
+  // 오늘 화면 정리 2 — D6b changed this on purpose: the header's ✓ "지난 기록 보기" button is gone ('지난 날' is the date head ‹
+  // and one ⋯ row, today2-d6b.test.ts). CompletedSheet stays for settings' '끝낸 기록'; SaveBadge stays; non-preview unchanged.
   const tuTodaySrc = fs.readFileSync(path.join(__dirname, 'TuToday.tsx'), 'utf8');
-  assert.ok(tuTodaySrc.includes('data-v4-past-history=""'));
-  assert.ok(tuTodaySrc.includes('aria-label="지난 기록 보기"'));
-  assert.ok(tuTodaySrc.includes("onClick={()=>setSheet('completed')}"));
+  assert.ok(!tuTodaySrc.includes('data-v4-past-history'));
+  assert.ok(!tuTodaySrc.includes('지난 기록 보기'));
+  assert.ok(tuTodaySrc.includes("onClick={()=>{setSettings(false);setSheet('completed');}}>끝낸 기록</button>"));
   assert.ok(tuTodaySrc.includes('<SaveBadge store={store} open={saveOpen} setOpen={setSaveOpen} choose={chooseConflict}/>'));
   assert.ok(!tuTodaySrc.includes('setShowDone'), 'showDone toggle state removed from TuToday');
 });

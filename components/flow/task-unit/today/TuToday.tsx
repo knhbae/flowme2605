@@ -452,6 +452,8 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     if(date<=today){setDayScreen(null);setTtDay(null);if(date<today)jump(date);return;}
     setDayScreen(date);setTtDay(date);
   }
+  /** 오늘 화면 정리 2 — D6b: '지난 날' (yesterday at the top) — today's date head ‹ and the ⋯ row. */
+  function openPast(){setDayScreen(null);setCompact(false);setPast(true);}
   /** The day in the list: scrolled to; an empty day from today on gets a temporary write line (V10-11). */
   function showDay(date:string){jump(date);setCalDay(date);setTemp(old=>({date,n:(old?.n??0)+1}));}
   function navigate(next:Tab) {
@@ -623,7 +625,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
           <div className={v4.rt}><div className={v4.save}><SaveBadge store={store} open={saveOpen} setOpen={setSaveOpen} choose={chooseConflict}/></div></div></div>
         <div className={v4.pastTitle2}><h1>지난 날</h1><span>어제까지 끝낸 일 {pastDone}개</span></div>
       </header>:preview && tab==='today' && !wide?<header className={v4.top+' '+d4.top+' '+v4.top5} data-v4-top="v5">
-        {/* today v5 (묶음 4, phone): 오늘 · ◷ 밀린 일 N · ⋯ only; + is the round button, 고르기 · 지난 날 · 지난 기록 are in ⋯. */}
+        {/* today v5 (묶음 4, phone): 오늘 · ◷ 밀린 일 N · ⋯ only; + is the round button, 고르기 · 지난 날 are in ⋯ (D6b: 지난 날 also from the date head ‹). */}
         <div className={v4.r1}>
           {dayScreen?<button type="button" className={v4.back} data-v4-day-back="" onClick={()=>{setDayScreen(null);setTtDay(null);}}>‹ 오늘</button>:
             <button type="button" className={v4.title+' '+d4.title} onClick={()=>navigate(tab)}>{tabs[tab]}</button>}
@@ -644,8 +646,6 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
           <div className={v4.rt}><div className={v4.save}><SaveBadge store={store} open={saveOpen} setOpen={setSaveOpen} choose={chooseConflict}/></div>
             {/* 옮기기 v2 ②: [고르기] (phone, tablet); a PC picks lines with Ctrl/Shift clicks. */}
             {tab==='today' && !desktop && !store.readOnly && <button type="button" className={d4.menuBtn} data-v4-select-start="" onClick={actions.beginSelect}>고르기</button>}
-            {tab==='today' && <button type="button" className={d4.pastHistoryBtn} data-v4-past-history="" title="지난 기록 보기" aria-label="지난 기록 보기" onClick={()=>setSheet('completed')}>
-              <span aria-hidden="true">✓</span><span>지난 기록 보기</span></button>}
             {/* 폴더를 연 화면 v1 (묶음 3 r2): '‹ 폴더 · ⋯' — 되돌리기 is in the 5-second notice; + 할 일 is the round button (PC: here). */}
             {tab==='folders' && !folderId && !noDate && <button type="button" disabled={store.readOnly} onClick={()=>void store.undo()}>되돌리기</button>}
             {tab==='folders' && folderId && <button type="button" className={v4.fmenu} aria-haspopup="dialog" aria-label="폴더 메뉴" data-v4-folder-menu-open="" onClick={()=>setFolderMenu(n=>n+1)}>⋯</button>}
@@ -681,15 +681,19 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
         onBlurCapture={e=>{if(!e.currentTarget.contains(e.relatedTarget as Node|null))setEditingDrawer(false);}}>
         {/* Flow 흐름 v1 (묶음 3): on a phone 밀린 일 opens as its own screen (Flow별 카드 + 일반·반복). */}
         {panel==='overdue'?<OverduePanel store={store} today={today} model={overdue} screen={preview && !wide?{onClose:()=>setPanel(null),backLabel:tabs[tab]}:undefined}/>:panel==='week'?weekDetails():panel==='month'?periodPanel('month'):<>{periodPanel('year')}{render(none)}</>}</section>}
-        {/* today v5: one date head — the date (V4Days portals it here) with ✓ N, or a day's ‹ date ›, and [목록 | 시간표]. */}
+        {/* today v5: one date head — the date (V4Days portals it here) with ✓ N, or a day's ‹ date ›, and [목록 | 시간표].
+            오늘 화면 정리 2 — D6b: today's head has the same ‹ date ✓ N › — ‹ opens 지난 날 (yesterday at the top), › tomorrow. */}
         {preview && !wide && <div className={v4.ttRow+' '+v4.dhead5} data-v4-tt-row="">
           {dayScreen && !ttOn && <div className={v4.dayNav} data-v4-day-nav="">
             <button type="button" aria-label="앞 날" onClick={()=>openDayScreen(addDays(dayScreen,-1))}>‹</button>
             <b title={shortDayWithWeekday(dayScreen)}>{shortDayWithWeekday(dayScreen)}</b>
             <button type="button" aria-label="다음 날" onClick={()=>openDayScreen(addDays(dayScreen,1))}>›</button></div>}
           <div ref={setTtHead} className={v4.ttHead} hidden={!ttOn}/>
-          <div ref={setPhoneHeadHost} className={v4.phoneHeadHost} data-v4-phone-head-host="" hidden={ttOn || !!dayScreen}/>
-          {!ttOn && !dayScreen && doneCountOn && doneToday>0 && <DoneCount n={doneToday}/>}
+          <div className={d4.todayNav} data-v4-today-nav="" hidden={ttOn || !!dayScreen}>
+            <button type="button" className={d4.dayStep} data-v4-today-step="past" aria-label="지난 날" onClick={openPast}>‹</button>
+            <div ref={setPhoneHeadHost} className={v4.phoneHeadHost} data-v4-phone-head-host="" hidden={ttOn || !!dayScreen}/>
+            {!ttOn && !dayScreen && doneCountOn && doneToday>0 && <DoneCount n={doneToday}/>}
+            <button type="button" className={d4.dayStep} data-v4-today-step="next" aria-label="내일" onClick={()=>openDayScreen(addDays(today,1))}>›</button></div>
           <div className={v4.ttSeg} role="group" aria-label="보기">{(['list','grid'] as const).map(key=><button type="button" key={key} data-v4-phone-view={key} aria-pressed={phoneView===key}
             data-tu-dwell={key==='grid' && dragToGrid?'seg':undefined}
             onClick={()=>{setPhoneView(key);writePhoneView(typeof localStorage!=='undefined'?localStorage:undefined,key);}}>{key==='list'?'목록':'시간표'}</button>)}</div></div>}
@@ -773,8 +777,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     {preview && topMenu && <TopMenu store={store} close={()=>setTopMenu(false)} pc={desktop} titleOf={undoTitle}
       rows={!wide && tab==='today'?[
         ...(store.readOnly?[]:[{key:'select',label:'고르기',onClick:actions.beginSelect}]),
-        {key:'past',label:'지난 날 보기',onClick:()=>{setDayScreen(null);setCompact(false);setPast(true);}},
-        {key:'history',label:'지난 기록 보기',onClick:()=>setSheet('completed')},
+        {key:'past',label:'지난 날',onClick:openPast},
         {key:'done-count',label:'오늘 보기 · 끝낸 개수',pressed:doneCountOn,onClick:()=>setDoneCountOn(writeDoneCountOn(!doneCountOn))},
       ]:undefined}/>}
     {preview && folderMove?.step==='menu' && <FolderHeadMenu folderTitle={folderMove.folder.title} day={folderMove.day} count={folderMove.ids.length} close={()=>setFolderMove(null)}
