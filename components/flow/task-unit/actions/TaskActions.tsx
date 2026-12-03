@@ -9,7 +9,7 @@ import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import { whenLabel } from '../line/DateSheet';
 import { continueNote, shouldAskDone } from '../../../../lib/flow/task-unit/compute/task-detail';
 import type { LineMenuChoice, MenuAction, QuickWhen } from '../today/LineMenu';
-import { loadV4Parts, openOverdue, openSaveStatus, snack, usePreview, v4Part, type Snack } from '../today/preview-context';
+import { loadV4Parts, openOverdue, openRepeatDetail, openSaveStatus, snack, usePreview, v4Part, type Snack } from '../today/preview-context';
 import { doneText, movedText, movingText } from '../../../../lib/flow/task-unit/compute/today-d4';
 import { addDays, startOfWeek } from '../../../../lib/flow/task-unit/compute/dates';
 import { groupTitle } from '../../../../lib/flow/task-unit/compute/workspace';
@@ -29,6 +29,7 @@ import { useSendPhase } from '../today/use-send-phase';
 import { SAVE_STATUS_LABEL, sendNoticeText, startSendWatch, type SendWatch } from '../../../../lib/flow/task-unit/compute/send-watch';
 import { dropTarget, listenGestures } from './gestures';
 import { dragIds, pickWithModifiers } from '../../../../lib/flow/task-unit/actions/move-v2';
+import { readDragId, staysNote, timedSubsLeft } from '../../../../lib/flow/task-unit/actions/drag-timetable';
 import type { MoveV2Kit } from './move-v2-drag';
 import { deleteFolderForUndo,isFolderDeletionCurrent } from './folder-delete';
 import sheet from '../today/TuToday.module.css';
@@ -65,7 +66,10 @@ type Controls={openMenu:(id:string)=>void;childOf:string|null;memoId:string|null
   /** 묶음 5 (하는 중 메뉴): the menu's date chips, 폴더 바꾸기 and 다른 할 일 아래로 for a task shown outside the list. */
   moveWhen:(id:string,quick:QuickWhen)=>void;pickFolder:(id:string)=>void;
   /** 다른 할 일 아래로 from anywhere (the menu, 자세히): the 결정 #7 notice for a task with subtasks, else the pick sheet. */
-  moveUnder:(id:string)=>void};
+  moveUnder:(id:string)=>void;
+  /** 오늘 화면 정리 2 — D5: the line (or repeat row, drag-timetable repeatDragId) being dragged; the phone shows its bottom
+   *  band '여기 잠깐 두면 시간표로' while it is up. */
+  lifted:string|null};
 const Context=createContext<Controls|null>(null);
 export function useOptionalTaskActions(){return useContext(Context);}
 export function useTaskActions(){const context=useContext(Context);if(!context)throw new Error('TaskActionsProvider');return context;}
@@ -167,11 +171,14 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     const first=store.getTask(t.ids[0])?.title??'';
     const sub=t.ids.length===1?(first?'“'+first+'”':undefined):'“'+first+'” 외 '+(t.ids.length-1)+'건';
     const day=d.when?.do_unit==='day'&&d.when.do_date&&t.mode==='move'?d.when.do_date:null;
+    // 오늘 화면 정리 2 — D5 (규칙 3, 질문 5): a subtask with its own time stays where it is when the task above moves away.
+    const to=d.when??(d.rowId?store.getTask(d.rowId):undefined);
+    const stays=t.mode==='move' && !d.parentId?staysNote(timedSubsLeft(store.getTasks(),t.ids,to?{do_unit:to.do_unit,do_date:to.do_date??null}:undefined)):null;
     void run(()=>transferTasks(store,t.ids,d,t.mode),prefix+action,
       (target,ops)=>{
         const dropped=ops.filter(op=>op.kind==='block.delete').length;
         const droppedNote=dropped>0?`나눠 둔 시간 ${dropped}개는 뺐어요`:null;
-        const fullSub=[sub,droppedNote].filter(Boolean).join(' · ')||undefined;
+        const fullSub=[sub,droppedNote,stays].filter(Boolean).join(' · ')||undefined;
         return day
           ? {text:movedText(day,t.ids.length),pending:movingText(day,t.ids.length),sub:fullSub,view:day,undo:target}
           : {text:(prefix+action).replace('옮겼습니다.','옮겼어요').replace('복사했습니다.','복사했어요'),sub:fullSub,undo:target};
@@ -302,8 +309,10 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
       active:()=>{const {selecting:on,...open}=live.current;return !store.readOnly && !Object.values(open).some(Boolean) && (preview || !on);},
       drop:(id,d)=>act.current.deliver({ids:dragIds(id,chosen.current,act.current.lineOrder()),mode:'move',direct:true},d),move:id=>act.current.start([id],'move'),
       done:id=>void act.current.run(()=>batchTasks(store,[id],'done'),'끝냈습니다.'),
-      ...(preview && kit?{view:kit.dragView(el,store,id=>dragIds(id,chosen.current).length),hold:(id:string)=>{if(store.getTask(id)){setMenu(null);setDetail(id);}},
-        selecting:()=>live.current.selecting,label:(target:Destination)=>kit.label(target,store),locked:kit.locked}:{})});
+      ...(preview && kit?{view:kit.dragView(el,store,id=>dragIds(id,chosen.current).length),
+        // Let go where it lifted: 자세히 (a repeat row: its 반복 자세히 on this occurrence).
+        hold:(id:string)=>{const s=readDragId(id);if(s.kind==='repeat'){setMenu(null);openRepeatDetail({repeatId:s.repeatId,day:s.day});}else if(store.getTask(id)){setMenu(null);setDetail(id);}},
+        selecting:()=>live.current.selecting,label:(target:Destination)=>kit.label(target,store)}:{})});
   },[store,preview,kit]);
   // today-v4 (V11-2): a long press on a line that is not being written opens 자세히. A single tap still edits it;
   // the ··· handle keeps its own long press (drag to move).
@@ -366,7 +375,7 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     toFolder:(id,folderId)=>{if(!store.readOnly)deliver({ids:[id],mode:'move',direct:false},{folderId});},
     remove:id=>{void run(()=>batchTasks(store,[id],'delete'),'지웠습니다.').then(()=>{if(!store.getTask(id)||store.getTask(id)?.deleted_at)setDetail(old=>old===id?null:old);});},
     beginSelect:()=>{if(!store.readOnly){cancel();setSelecting(true);}},moveGroup:ids=>start(ids),
-    moveWhen,moveUnder,pickFolder:id=>{if(!store.readOnly && store.getTask(id)){setMenu(null);setFolderPick(id);}}}}>
+    moveWhen,moveUnder,pickFolder:id=>{if(!store.readOnly && store.getTask(id)){setMenu(null);setFolderPick(id);}},lifted}}>
     <div ref={scope} className={styles.scope} onClickCapture={capture} data-tu-selecting={selecting || undefined}
       data-tu-picking={transfer?.direct || undefined} data-tu-move-v2={preview || undefined}
       onPointerDownCapture={e=>{if((selecting || transfer?.direct || e.pointerType==='mouse' && modifierPick(e)) && e.target instanceof Element && e.target.closest('[data-tu-line]'))e.preventDefault();}}>
@@ -386,6 +395,7 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
         {task && menus && (preview?<menus.LineMenuV4 anchor={wide?menuAnchor:null} pastNote={menuInPast && !isOpenOngoing(task)?()=>{cancel();openOverdue();}:undefined} task={task} imported={!!folders.find(f=>f.id===task.folder_id)?.source} choose={chooseV4} when={quickWhen} close={cancel}
           today={localToday()} nextWeek={addDays(startOfWeek(localToday()),7)} dayLabel={groupTitle(task.do_unit,task.do_date)}
           continueNote={noteOf(task.id)} folderName={folderNameOf(task)} parentTitle={task.parent_id?store.getTask(task.parent_id)?.title??null:null}
+          store={store} ownTime={(make,notice)=>void run(make,notice.text,target=>({...notice,undo:target}))}
           ongoing={ONGOING_WRITE?ongoingMenuNote(task,localToday()):null}
           recordRow={recordTask(task)?<Suspense fallback={null}><RecordMenuRow store={store} id={task.id} close={cancel} className={v4.detailRow} subClass={v4.sub}/></Suspense>:undefined}/>:
           <menus.LineMenu task={task} imported={!!folders.find(f=>f.id===task.folder_id)?.source} choose={choose} close={cancel}/>)}

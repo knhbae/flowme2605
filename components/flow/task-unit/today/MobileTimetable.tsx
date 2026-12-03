@@ -22,6 +22,7 @@ import {
 import type { DailyTarget } from '../../../../lib/flow/task-unit/compute/search';
 import { blockDurationMinutes, DAY_MINUTES, type DurationInfo } from '../../../../lib/flow/task-unit/compute/time-grid';
 import { monthDay, repeatOnDList } from '../../../../lib/flow/task-unit/compute/today-d4';
+import { subCandidatesOn } from '../../../../lib/flow/task-unit/compute/subtask-date';
 import { isOpenOngoing } from '../../../../lib/flow/task-unit/model/ongoing-read';
 import { milestoneFlag } from '../../../../lib/flow/task-unit/model/task-base';
 import type { TuOccurrence, TuRepeat } from '../../../../lib/flow/task-unit/model/stage3';
@@ -42,7 +43,7 @@ import { useBottomBarSpace } from './bottom-space';
 import { placeMenuTop } from './TimetablePlaceRow';
 import { adrSummary, ongoingCandidates, periodCandidates } from './timetable-v5';
 import { keyboardInset } from './reveal';
-import { TT_FOLDER_GONE, ttClearTime, ttFinish, ttLength, ttSetTime, ttUncheck, ttWrite, type TtResult, type TtSubject } from './timetable-actions';
+import { TT_FOLDER_GONE, ttClearTime, ttFinish, ttLength, ttOwnTime, ttSetTime, ttUncheck, ttWrite, type TtDropResult, type TtResult, type TtSubject } from './timetable-actions';
 import { revealDoneRow } from './done-reveal';
 import { SheetSection } from './SheetShell';
 import s from './MobileTimetable.module.css';
@@ -168,11 +169,12 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
     return () => { vv?.removeEventListener('resize', update); vv?.removeEventListener('scroll', update); };
   }, [sheet?.kind]);
 
-  async function commit(res: TtResult): Promise<boolean> {
+  async function commit(res: TtResult | TtDropResult): Promise<boolean> {
     if (!res.ok) { if (res.message) snack({ text: res.message }); return false; }
     try {
       await store.commitOps(res.ops);
-      if (res.text) snack({ text: res.text, undo: res.undo ? { firstOpId: res.ops[0].opId } : undefined, redoDone: res.redoDone, ...(res.finish ? { finish: res.finish } : {}) });
+      const sub = 'sub' in res && res.sub ? { sub: res.sub } : {};
+      if (res.text) snack({ text: res.text, ...sub, undo: res.undo ? { firstOpId: res.ops[0].opId } : undefined, redoDone: res.redoDone, ...(res.finish ? { finish: res.finish } : {}) });
       return true;
     } catch {
       snack({ text: '저장하지 못했어요. 다시 시도해 주세요.' });
@@ -517,7 +519,9 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
       && t.do_unit === 'day' && t.do_date === day && taskSlots(t, timeBlocks, day).length > 0
       && canPlaceBlockOnDay(t, timeBlocks, day).ok,
     );
-    const hasAny = list ? adr.total > 0 : (model.unplaced.length + ogList.length + wkList.length + moList.length + placedExtras.length > 0);
+    // 오늘 화면 정리 2 — D5 (규칙 3): an empty cell also takes a subtask of this day — its own time ('따로 정하기'), not a block.
+    const subs = list ? [] : subCandidatesOn(tasks, day);
+    const hasAny = list ? adr.total > 0 : (model.unplaced.length + ogList.length + wkList.length + moList.length + placedExtras.length + subs.length > 0);
     return <>
       <h3>{list ? '시간 없는 할 일' : `${hm(at)}에 놓을 할 일`}</h3>
       <p className={s.sub}>{list ? '고르면 할 일 메뉴에서 빈 시간에 놓을 수 있어요' : '고르면 30분으로 들어갑니다'}</p>
@@ -538,6 +542,12 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
         {moList.map(t => list ? candidate(t, folderName(t.folder_id) ?? TT_NO_FOLDER) : slotCandidate(t, at!))}</>}
       {placedExtras.length > 0 && <><div className={s.gl} data-v4-tt-group="placed">이미 놓인 일 · 한 칸 더</div>
         {placedExtras.map(t => slotCandidate(t, at!))}</>}
+      {subs.length > 0 && <><div className={s.gl} data-v4-tt-group="sub">하위 할 일</div>
+        {subs.map(({ task: t, subLabel }) => <button key={t.id} type="button" className={s.pick} data-v4-tt-place={t.id} data-v4-tt-sub=""
+          style={{ '--fc': folderColor(t.folder_id) } as CSSProperties}
+          onClick={() => { close(); void commit(ttOwnTime(store, t, day, hm(at!), today)); }}>
+          <span className={s.dot} aria-hidden="true" /><span className={s.pickTitle}>{t.title.trim() || '제목 없음'}</span>
+          <span className={s.f}>{subLabel}</span></button>)}</>}
       {!hasAny && <div className={s.empty}>{day === today ? '오늘' : '이날'} 할 일이 모두 시간표에 있습니다.</div>}
     </>;
   };
@@ -584,7 +594,7 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
       <b>{adr.label}</b><span className={s.adrT}>{adr.titles}</span><span className={s.adrGo} aria-hidden="true">›</span></button>
     <div ref={bodyRef} className={s.body} data-v4-tt-body="" data-v4-tt-space={barSpace || undefined}
       style={barSpace ? { paddingBottom: `calc(80px + ${barSpace}px)` } : undefined}>
-      <div ref={gridRef} className={s.grid} style={{ height: gridHeight(startHour) }}>
+      <div ref={gridRef} className={s.grid} style={{ height: gridHeight(startHour) }} data-v4-tt-grid="" data-v4-tt-start={startHour}>
         {slots.map(m => <Slot key={m} m={m} startHour={startHour} target={m === target}
           onPick={() => pickSlot(m)} />)}
         {Array.from({ length: 24 - startHour }, (_, i) => startHour + i).map(h =>

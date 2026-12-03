@@ -9,6 +9,14 @@ import m from './TaskMenu.module.css';
 import { originalLink } from '../migration/client';
 import { SheetHead, SheetSection, useSheetClose } from './SheetShell';
 import { UNDER_LABEL, UNDER_SUB } from '../actions/under-words';
+import { addDays } from '../../../../lib/flow/task-unit/compute/dates';
+import { hm } from '../../../../lib/flow/task-unit/compute/mobile-timetable';
+import { OWN_TIME_SUB, ownDateOp, ownTimeText, subPlaceOf, subRowWhenLabel, subWhenWords } from '../../../../lib/flow/task-unit/compute/subtask-date';
+import { blockDurationMinutes, readTaskDuration } from '../../../../lib/flow/task-unit/compute/time-grid';
+import { monthDay } from '../../../../lib/flow/task-unit/compute/today-d4';
+import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
+import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
+import { useFreeSlots } from './free-slots';
 export type MenuAction='move'|'copy'|'child'|'memo'|'progress'|'skip'|'folder'|'delete'|'detach'|'notify';
 export function LineMenu({task,choose,close,imported=false}:{
   task:TuTask;choose:(action:MenuAction)=>void;close:()=>void;imported?:boolean;
@@ -154,9 +162,35 @@ export function quickChips(pressed:Partial<Record<QuickWhen,boolean>>,pick:(q:Qu
     .map(([key,label])=>({key,label,pressed:pressed[key],disabled:disabled[key],onClick:()=>pick(key)}));
 }
 
+/** What commits a subtask's own day and time (TaskActions: one command, a notice with 되돌리기). */
+export type OwnTimeCommit=(make:()=>TuOp[],notice:{text:string;sub:string})=>void;
+/**
+ * 오늘 화면 정리 2 — D5 (규칙 3, mockup today2-v3 s3menu): a subtask's ⋯ '시간 정하기' — the day's free whole hours as the
+ * timetable shows them ('빈 14:00 · 빈 15:00'), 내일, and 고르기 (every free half hour). Each gives this subtask alone its own
+ * day and time through '따로 정하기' (ownDateOp); the task above stays where it is.
+ */
+function SubTimeGroup({store,task,today,commit}:{store:TuStore;task:TuTask;today:string;commit:OwnTimeCommit}){
+  const at=subPlaceOf(task,id=>store.getTask(id)),day=at?.do_unit==='day' && at.do_date && at.do_date>=today?at.do_date:today;
+  const free=useFreeSlots(store,day,today,blockDurationMinutes(readTaskDuration(task.own_values)),task.id);
+  const [open,setOpen]=useState(false),qid=useId(),tomorrow=addDays(today,1),ro=store.readOnly;
+  const put=(d:string,time:string|null)=>commit(()=>{const cur=store.getTask(task.id);return cur && !cur.deleted_at?[ownDateOp(cur,{do_unit:'day',do_date:d,do_time:time},today)]:[];},
+    {text:ownTimeText(task.title,d,time,today),sub:OWN_TIME_SUB});
+  const chip=(min:number)=><button type="button" key={min} data-v4-sub-time={hm(min)} disabled={ro} onClick={()=>put(day,hm(min))}>빈 {hm(min)}</button>;
+  return <div data-v4-menu-group="date" data-v4-sub-time-group="">
+    <div className={v4.qlabel} id={qid}>시간 정하기<span className={m.qnote}>이 하위만 {day===today?'그날':monthDay(day)} 그 시각으로 따로 정해져요</span></div>
+    <div className={v4.qd} role="group" aria-labelledby={qid}>
+      {free?.slots.map(chip)}
+      <button type="button" data-v4-sub-time="tomorrow" aria-pressed={task.do_unit==='day' && task.do_date===tomorrow && !task.do_time} disabled={ro}
+        onClick={()=>put(tomorrow,null)}>내일</button>
+      {!!free?.more.length && <button type="button" data-v4-sub-time="pick" aria-expanded={open} onClick={()=>setOpen(v=>!v)}>고르기</button>}
+    </div>
+    {open && free && <div className={m.subMore} role="group" aria-label="시간 고르기" data-v4-sub-time-more="">{free.more.map(chip)}</div>}
+  </div>;
+}
+
 export type LineMenuChoice=MenuAction|'done'|'below'|'detail'|'continue'|'ongoing'|'under'|'folderPick';
 /** today-v4 preview menu for an ordinary task and a 하위 할 일 (묶음 5 skeleton). */
-export function LineMenuV4({task,choose,when,close,imported=false,today,nextWeek,dayLabel,continueNote=null,anchor=null,pastNote,recordRow,ongoing=null,folderName=null,parentTitle=null}:{
+export function LineMenuV4({task,choose,when,close,imported=false,today,nextWeek,dayLabel,continueNote=null,anchor=null,pastNote,recordRow,ongoing=null,folderName=null,parentTitle=null,store,ownTime}:{
   task:TuTask;choose:(action:LineMenuChoice)=>void;when:(quick:QuickWhen)=>void;close:()=>void;imported?:boolean;
   today:string;nextWeek:string;dayLabel:string;
   /** 다른 날 이어 하기 (정리 v1): "40%까지" · "120/300쪽까지" for a task with a record; null hides it (compute/task-detail continueNote). */
@@ -169,8 +203,10 @@ export function LineMenuV4({task,choose,when,close,imported=false,today,nextWeek
   recordRow?:React.ReactNode;
   /** '하는 중' 1단계 (mockup ①): the 하는 중으로 row and its note; null hides it (switch off, a subtask, not open, already 하는 중). */
   ongoing?:string|null;
-  /** The folder the task is in (폴더 바꾸기 shows it), and a 하위 할 일's task (위: …). */
+  /** The folder the task is in (폴더 바꾸기 shows it), and a 하위 할 일's task (하위 할 일 · …). */
   folderName?:string|null;parentTitle?:string|null;
+  /** 오늘 화면 정리 2 — D5: with both, a 하위 할 일 gets '시간 정하기' (its own day and time; ownTime commits the ops). */
+  store?:TuStore;ownTime?:OwnTimeCommit;
 }){
   const original=originalLink(task.origin);
   const root=!task.parent_id,done=task.status==='done',skipped=task.status==='skipped',flag=milestoneFlag(task);
@@ -180,8 +216,9 @@ export function LineMenuV4({task,choose,when,close,imported=false,today,nextWeek
   const slot=useSyncExternalStore(subscribeTop,readTop,readTop),top=slot && slot.id===task.id?slot:null;
   useEffect(()=>top?()=>{if(menuTop===top)setMenuTop(null);}:undefined,[top]);
   const go=(a:LineMenuChoice)=>()=>choose(a);
+  // D5 (mockup s3menu): a 하위 할 일 says where it shows — '하위 할 일 · 이사 준비 · 오늘' (its own day and time, else its task's).
   const meta=root?[dayLabel+(task.do_time?' '+task.do_time.slice(0,5):''),folderName].filter(Boolean).join(' · ')
-    :(parentTitle?'위: '+parentTitle+' · ':'')+'날짜는 위를 따라요';
+    :['하위 할 일',parentTitle,store?subWhenWords(task,id=>store.getTask(id),today):subRowWhenLabel(task,today,true)].filter(Boolean).join(' · ');
   const badge=!root?<span className={m.badge}>하위</span>:isOpenOngoing(task)?<span className={m.badge+' '+m.flow}>하는 중</span>:null;
   const tiles:MenuTileSpec[]=[
     // P2: an 이정표 has no 끝내기 or 기록 (model/task-base milestoneFlag).
@@ -189,7 +226,8 @@ export function LineMenuV4({task,choose,when,close,imported=false,today,nextWeek
     {key:'progress',label:'기록하기',glyph:menuIcons.progress,onClick:go('progress'),disabled:flag},
     {key:'skip',label:skipped?'다시 하기':'안 하기',glyph:menuIcons.skip,pressed:skipped,onClick:go('skip')},
     {key:'memo',label:'메모',glyph:menuIcons.memo,onClick:go('memo')}];
-  const date:MenuDateSpec|React.ReactNode=!root?null:pastNote
+  // A subtask's '시간 정하기' (D5); not under the timetable's own '빈 시간에 놓기' row, nor for a done or skipped one.
+  const date:MenuDateSpec|React.ReactNode=!root?(store && ownTime && !top && !done && !skipped && !pastNote?<SubTimeGroup store={store} task={task} today={today} commit={ownTime}/>:null):pastNote
     ?<p className={v4.pastNote} data-v4-past-note="">날짜는 밀린 일에서 바꿉니다. <button type="button" onClick={pastNote}>밀린 일 열기 ›</button></p>
     :{label:'옮기기',chips:quickChips({today:task.do_unit==='day'&&task.do_date===today,tomorrow:task.do_unit==='day'&&task.do_date===tomorrowDay,
       'next-week':task.do_unit==='week'&&task.do_date===nextWeek},when)};

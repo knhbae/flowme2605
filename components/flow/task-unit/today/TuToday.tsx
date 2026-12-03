@@ -38,6 +38,7 @@ import { upcomingFlows,pausedFolders,visibleTasks } from '../flows/run-model';
 import { markJump, preserveAnchor, readTopVisible, scrollToDay } from './scroll-anchor';
 import { folderHomeDay, opensPastView, sideShown, sideView, type SideView } from '../../../../lib/flow/task-unit/compute/wide-layout';
 import { readPhoneView, writePhoneView, type PhoneTodayView } from '../../../../lib/flow/task-unit/compute/phone-today-view';
+import { DWELL_BAND_TEXT, TT_SWITCH_EVENT } from '../../../../lib/flow/task-unit/actions/drag-timetable';
 import { revealLine } from './reveal';
 import { OPEN_OVERDUE_EVENT, OPEN_REPEAT_DETAIL_EVENT, OPEN_SAVE_STATUS_EVENT, PreviewContext, ShowDoneContext, snack, v4Part, type RepeatDetailTarget } from './preview-context';
 import d4 from './TodayD4.module.css';
@@ -171,6 +172,9 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
   // without changing it), the day the timetable shows (null: today, so midnight moves it on) and the row its day nav goes in.
   const [phoneView,setPhoneView]=useState<PhoneTodayView>(()=>preview?readPhoneView(typeof localStorage!=='undefined'?localStorage:undefined):'list');
   const [ttDay,setTtDay]=useState<string|null>(null),[ttHead,setTtHead]=useState<HTMLDivElement|null>(null);
+  // 오늘 화면 정리 2 — D5: a lifted line resting 0.5 s on the bottom band or on [시간표] shows the timetable (this time only;
+  // the kept choice stays as it was).
+  useEffect(()=>{if(!preview)return;const on=()=>setPhoneView('grid');window.addEventListener(TT_SWITCH_EVENT,on);return ()=>window.removeEventListener(TT_SWITCH_EVENT,on);},[preview]);
   // today v5 (묶음 4, phone): a day head in the list opens that day's screen inside 오늘 (‹ › to page, + writes there),
   // and the date head's '✓ N' (done today) can be turned off in ⋯ (on by default, kept on this device).
   const [dayScreen,setDayScreen]=useState<string|null>(null);
@@ -604,6 +608,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
   // On phone preview, the fixed top area never compacts or hides rows on scroll so the scroll container's top and height stay constant.
   const compactTop=preview && wide && compact && tab==='today';
   const ttOn=preview && !wide && tab==='today' && !past && phoneView==='grid';
+  const dragToGrid=preview && !wide && tab==='today' && !past && !panel && !ttOn && !!actions.lifted;
   return <ShowDoneContext.Provider value={false}><main ref={app} className={styles.workspace} data-tu-workspace="" data-v4-layout={preview?(desktop?'pc':wide?'tablet':'phone'):undefined}>
     <nav className={styles.rail} aria-label="화면 이동">{nav()}
       {wide && <button type="button" onClick={()=>setSheet('search')}>찾기</button>}
@@ -686,7 +691,11 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
           <div ref={setPhoneHeadHost} className={v4.phoneHeadHost} data-v4-phone-head-host="" hidden={ttOn || !!dayScreen}/>
           {!ttOn && !dayScreen && doneCountOn && doneToday>0 && <DoneCount n={doneToday}/>}
           <div className={v4.ttSeg} role="group" aria-label="보기">{(['list','grid'] as const).map(key=><button type="button" key={key} data-v4-phone-view={key} aria-pressed={phoneView===key}
+            data-tu-dwell={key==='grid' && dragToGrid?'seg':undefined}
             onClick={()=>{setPhoneView(key);writePhoneView(typeof localStorage!=='undefined'?localStorage:undefined,key);}}>{key==='list'?'목록':'시간표'}</button>)}</div></div>}
+        {/* D5 (mockup s5a): while a line is lifted, the thumb's place at the bottom takes it to the timetable after 0.5 s. */}
+        {dragToGrid && <div className={v4.dwellBand} data-tu-dwell="band" role="status">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>{DWELL_BAND_TEXT}</div>}
         {ttOn && <MobileTimetable key={store.owner} store={store} tasks={tasks} repeats={repeats} occurrences={occurrences} paused={paused} today={today} day={ttDay??today}
           setDay={date=>{setTtDay(date===today?null:date);if(dayScreen)setDayScreen(date>today?date:null);}} head={ttHead}
           showLine={target=>{setPhoneView('list');go(target);}} openFolder={id=>openFolder(id)}/>}

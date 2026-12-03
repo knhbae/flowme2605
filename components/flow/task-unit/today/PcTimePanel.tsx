@@ -41,7 +41,8 @@ import { openRepeatDetail, snack } from './preview-context';
 import { occurrenceFinishOps, taskFinishOps } from './record/record-model';
 import { RecordSheetFor } from './record/RecordSlots';
 import { revealDoneRow } from './done-reveal';
-import { ttWrite } from './timetable-actions';
+import { ttOwnTime, ttWrite } from './timetable-actions';
+import { staysNote, timedSubsLeft } from '../../../../lib/flow/task-unit/actions/drag-timetable';
 import { allDayShown, inlineKey, ongoingCandidates, slotAt } from './timetable-v5';
 import { ownDatedTimedOn } from '../../../../lib/flow/task-unit/compute/subtask-date';
 import { blockPeriodTail } from '../../../../lib/flow/task-unit/compute/today-window';
@@ -893,9 +894,30 @@ export function PcTimePanel({
       if ((res.reason === 'repeat' || res.reason === 'flow') && res.message) snack({ text: res.message });
       return;
     }
+    // 오늘 화면 정리 2 — D5 (규칙 3): moved to another day, its subtasks with their own time stay where they are.
+    const stays = row.do_unit === 'day' && row.do_date === drop.day ? null
+      : staysNote(timedSubsLeft(store.getTasks(), [taskId], { do_unit: 'day', do_date: drop.day }));
     try {
       await store.commitOps(res.ops);
-      snack({ text: res.notice, sub: res.sub, view: res.view, undo: { firstOpId: res.ops[0].opId } });
+      snack({ text: res.notice, sub: [res.sub, stays].filter(Boolean).join(' · ') || undefined, view: res.view, undo: { firstOpId: res.ops[0].opId } });
+    } catch {
+      snack({ text: '옮기지 못했어요. 다시 시도해 주세요.' });
+    }
+  }, [store, today]);
+
+  // 오늘 화면 정리 2 — D5 (규칙 3): a subtask dropped on the grid gets its own day and time ('따로 정하기'), never a block.
+  const commitOwnTime = useCallback(async (taskId: string, day: string, time: string | null) => {
+    if (store.readOnly) return;
+    const row = store.getTask(taskId);
+    if (!row || row.deleted_at) return;
+    const res = ttOwnTime(store, row, day, time, today);
+    if (!res.ok) {
+      if (res.message) snack({ text: res.message });
+      return;
+    }
+    try {
+      await store.commitOps(res.ops);
+      snack({ text: res.text, sub: res.sub, undo: { firstOpId: res.ops[0].opId } });
     } catch {
       snack({ text: '옮기지 못했어요. 다시 시도해 주세요.' });
     }
@@ -1159,6 +1181,8 @@ export function PcTimePanel({
     const title = (task ? task.title : rep!.title).trim() || '제목 없음';
     const commit = (drop: { kind: 'set-time'; day: string; time: string } | { kind: 'clear-time'; day: string }) => {
       if (subject.kind === 'repeat') return commitRepeatDrop(subject.repeat.id, subject.day, baseSeq, drop);
+      // A subtask (a list row or its own timed block): its own day and time; on a day head, that day without a time.
+      if (subject.task.parent_id && !block) return commitOwnTime(subject.task.id, drop.day, drop.kind === 'set-time' ? drop.time : null);
       if (block) {
         if (drop.kind === 'clear-time') return commitRemoveSlot(subject.task.id, { kind: 'block', block });
         const startMin = parseTimeMinutes(drop.time) ?? block.start_min;
@@ -1289,7 +1313,7 @@ export function PcTimePanel({
     window.addEventListener('pointerup', onUp, true);
     window.addEventListener('pointercancel', onCancel, true);
     window.addEventListener('blur', onCancel);
-  }, [store, days, hitTest, commitDrop, commitRepeatDrop, commitMoveBlock, commitPlaceSlot, commitRemoveSlot]);
+  }, [store, days, hitTest, commitDrop, commitRepeatDrop, commitMoveBlock, commitPlaceSlot, commitRemoveSlot, commitOwnTime]);
 
   // Listen for dragging a list line in [data-tu-scroll="days"] onto the time grid.
   useEffect(() => {
@@ -1328,7 +1352,8 @@ export function PcTimePanel({
       if (!fromHandle && e.target.closest('button, input, a')) return;
       if (e.target instanceof HTMLTextAreaElement && e.target === document.activeElement) return;
       const task = store.getTask(lineId);
-      if (!task || task.deleted_at || task.parent_id || task.status === 'done' || isImportedFlowTask(task)) return;
+      // D5: a subtask drags too (it gets its own day and time on the grid, commitOwnTime).
+      if (!task || task.deleted_at || task.status === 'done' || task.status === 'skipped' || isImportedFlowTask(task)) return;
       startPointerDrag({
         subject: { kind: 'task', task },
         origin: 'list',

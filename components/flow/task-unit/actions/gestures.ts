@@ -1,4 +1,5 @@
 import type { Destination } from '../../../../lib/flow/task-unit/actions/commands';
+import { canLiftRepeat, readDragId, repeatDragId } from '../../../../lib/flow/task-unit/actions/drag-timetable';
 import { LONG_PRESS_MS, PRESS_SLOP_PX, canLiftLine } from '../../../../lib/flow/task-unit/actions/move-v2';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuUnit } from '../../../../lib/flow/task-unit/model/types';
@@ -27,20 +28,25 @@ type Events={store:TuStore;active:()=>boolean;lift:(id:string|null)=>void;drop:(
   /** Lines are being chosen: no swipes; a drag of a chosen line takes them all. */
   selecting?:()=>boolean;
   /** The place's words while a line is over it ("내일로 옮기기"). */
-  label?:(target:Destination)=>string;
-  /** A long press on a repeat line, which does not move from here. */
-  locked?:(row:HTMLElement)=>void};
-/** What a lifted line looks like while it moves (actions/move-v2-drag.ts); again calls the drop check after a scroll. */
-export type DragView={lift:(source:HTMLElement,id:string,y:number,body:boolean,again:()=>void)=>void;move:(x:number,y:number)=>void;stop:()=>void};
+  label?:(target:Destination)=>string};
+/**
+ * What a lifted line looks like while it moves (actions/move-v2-drag.ts); again calls the drop check after a scroll.
+ * 오늘 화면 정리 2 — D5: `over` lets the view take the point first (the bottom band, [시간표], a timetable cell; true when it
+ * did), `drop` lets it take the release over a timetable cell (true when it committed it).
+ */
+export type DragView={lift:(source:HTMLElement,id:string,y:number,body:boolean,again:()=>void)=>void;move:(x:number,y:number)=>void;stop:()=>void;
+  over?:(x:number,y:number,id:string)=>boolean;drop?:(x:number,y:number,id:string)=>boolean};
 export function listenGestures(scope:HTMLElement,actions:Events){
   let press:{id:string;x:number;y:number;handle:boolean;mouse:boolean;drag:boolean;blocked:boolean;body:boolean;only:boolean;
     lastX:number;lastY:number;liftX:number;liftY:number}|null=null;
   let hold:ReturnType<typeof setTimeout>|undefined,mark:HTMLElement|null=null,source:HTMLElement|null=null;
   let swallowed:{until:number;id:string;x:number;y:number}|null=null;
-  let repeat:{row:HTMLElement;x:number;y:number;fired:boolean}|null=null,composing=false;
+  let composing=false;
+  // A repeat occurrence's drag goes to the timetable only; the list's date places are not its targets.
+  const listDrop=(id:string)=>readDragId(id).kind==='task';
   function unmark(){if(mark){delete mark.dataset.tuDrop;delete mark.dataset.tuDropLabel;}mark=null;}
   function stop(){
-    clearTimeout(hold);hold=undefined;press=null;repeat=null;
+    clearTimeout(hold);hold=undefined;press=null;
     if(source)delete source.dataset.tuLifted;source=null;
     unmark();actions.view?.stop();delete scope.dataset.tuDragging;
     actions.lift(null);
@@ -55,6 +61,7 @@ export function listenGestures(scope:HTMLElement,actions:Events){
   }
   function over(x:number,y:number){
     if(!press)return;
+    if(actions.view?.over?.(x,y,press.id) || !listDrop(press.id)){unmark();return;}
     const hit=dropTarget(document.elementFromPoint(x,y),actions.store);
     // The lifted line's own place is not a target (it stays where it was).
     const next=hit && source && (hit.element===source || source.contains(hit.element))?null:hit?.element??null;
@@ -66,12 +73,15 @@ export function listenGestures(scope:HTMLElement,actions:Events){
     // [data-tu-drag]: a row that is not a written line (a 하는 중 row) but moves like one; drag only, no swipes.
     const line=target.closest<HTMLElement>('[data-tu-line],[data-tu-drag]'),id=line?.dataset.tuLine??line?.dataset.tuDrag,only=!!line?.dataset.tuDrag;
     if(!line || !id || !actions.store.getTask(id)){
-      // 옮기기 v2 ④: a repeat line says it moves elsewhere ("끌기 잠금"), after the same long press.
-      const row=!mouse && actions.view && actions.locked?target.closest<HTMLElement>('[data-tu-repeat]'):null;
-      if(row && !composing && !actions.store.readOnly){
-        repeat={row,x,y,fired:false};
-        hold=setTimeout(()=>{if(!repeat)return;repeat.fired=true;actions.locked?.(repeat.row);},LONG_PRESS_MS);
-      }
+      // 오늘 화면 정리 2 — D5: a repeat row lifts after the same long press (the old '끌기 잠금' is gone). It moves this
+      // occurrence only, onto the timetable; no swipes.
+      const row=!mouse && actions.view?target.closest<HTMLElement>('[data-tu-repeat]'):null,rid=row?.dataset.tuRepeat,day=row?.dataset.tuOccDay;
+      if(!row || !rid || !day)return;
+      const active=document.activeElement,editing=!!active && active!==document.body && row.contains(active);
+      if(!canLiftRepeat({status:row.dataset.tuOccStatus,editing,composing,readOnly:actions.store.readOnly,
+        onControl:!!target.closest('button,input,select,a,[data-tu-no-gesture]')}))return;
+      press={id:repeatDragId(rid,day),x,y,handle:false,mouse:false,drag:false,blocked:false,body:false,only:true,lastX:x,lastY:y,liftX:x,liftY:y};
+      source=row;hold=setTimeout(()=>lift(true),LONG_PRESS_MS);
       return;
     }
     const handle=!!target.closest('[data-tu-handle],[data-tu-grip]'),chooser=!!target.closest('[data-tu-select-line]');
@@ -87,7 +97,6 @@ export function listenGestures(scope:HTMLElement,actions:Events){
     }
   }
   function track(x:number,y:number,e:Event){
-    if(repeat){if(!repeat.fired && Math.hypot(x-repeat.x,y-repeat.y)>=PRESS_SLOP_PX){clearTimeout(hold);repeat=null;}return;}
     if(!press)return;
     press.lastX=x;press.lastY=y;
     const dx=x-press.x,dy=y-press.y;
@@ -104,15 +113,13 @@ export function listenGestures(scope:HTMLElement,actions:Events){
     }else if(!press.handle && !press.only && !press.blocked && !actions.selecting?.() && Math.abs(dx)>16 && Math.abs(dx)>2*Math.abs(dy) && e.cancelable)e.preventDefault();
   }
   function finish(x:number,y:number,e?:Event){
-    if(repeat){const fired=repeat.fired;
-      if(fired){swallowed={until:Date.now()+400,id:'',x,y};if(e?.cancelable)e.preventDefault();}
-      stop();return;}
     if(!press)return;
     const p=press,action=actions.selecting?.() || p.only?null:swipeAction(x-p.x,y-p.y,p.blocked);
     if(p.drag){
-      // A long press released where it lifted is the old long press (자세히); moved, it is a drop.
+      // A long press released where it lifted is the old long press (자세히); moved, it is a drop: on a timetable cell the
+      // view commits it (D5), else a list place takes a task line.
       if(p.body && Math.hypot(x-p.liftX,y-p.liftY)<PRESS_SLOP_PX)actions.hold?.(p.id);
-      else{const hit=dropTarget(document.elementFromPoint(x,y),actions.store);
+      else if(!actions.view?.drop?.(x,y,p.id) && listDrop(p.id)){const hit=dropTarget(document.elementFromPoint(x,y),actions.store);
         if(hit && !(source && (hit.element===source || source.contains(hit.element))))actions.drop(p.id,hit.target);}
       swallowed={until:Date.now()+400,id:p.id,x,y};
       // No click, mouse or focus after the touch (the title must not open for writing).
@@ -135,7 +142,7 @@ export function listenGestures(scope:HTMLElement,actions:Events){
       e.preventDefault();e.stopImmediatePropagation();swallowed=null;
     }};
   // The phone's own long-press menu (text selection, callout) does not open over a line that is being pressed.
-  const context=(e:MouseEvent)=>{if(e.target instanceof Element && e.target.closest('[data-tu-handle],[data-tu-grip]') || actions.view && (press && !press.mouse || repeat))e.preventDefault();};
+  const context=(e:MouseEvent)=>{if(e.target instanceof Element && e.target.closest('[data-tu-handle],[data-tu-grip]') || actions.view && press && !press.mouse)e.preventDefault();};
   const compose=(e:CompositionEvent)=>{composing=e.type!=='compositionend';if(composing){clearTimeout(hold);if(press && !press.drag)press.blocked=true;}};
   scope.addEventListener('touchstart',touchStart,{passive:true});scope.addEventListener('touchmove',touchMove,{passive:false});
   scope.addEventListener('touchend',touchEnd);scope.addEventListener('touchcancel',stop);

@@ -8,8 +8,9 @@ import { newOpId } from '../model/ids';
 import type { TuMoveOp } from '../model/ops';
 import type { TuTask, TuWhen } from '../model/types';
 import { addDays, startOfWeek } from './dates';
+import { compareOrder } from '../model/sort-key';
 
-import { ownDated } from './subtask-own';
+import { followsParent, ownDated } from './subtask-own';
 export { followsParent, ownDated } from './subtask-own';
 /** '보고서 초안 › 1단계 범위 적기'. */
 export function subtaskTitle(parentTitle: string, title: string): string {
@@ -23,6 +24,14 @@ export function ownDateOp(row: Pick<TuTask, 'id' | 'seq' | 'sort_key'>, to: TuWh
   return { kind: 'task.move', id: row.id, opId: newOpId(), at, base: row.seq, today,
     to: { do_unit: to.do_unit, do_date: to.do_date, do_time: to.do_unit === 'day' ? to.do_time : null }, sort_key: row.sort_key };
 }
+/** 오늘 화면 정리 2 — D5: the notice after a subtask got its own day (and time) — "'관리실에 전화하기' 오늘 14:00에 놓았어요". */
+export function ownTimeText(title: string, day: string, time: string | null, today: string): string {
+  const d = day === today ? '오늘' : day === addDays(today, 1) ? '내일' : Number(day.slice(5, 7)) + '월 ' + Number(day.slice(8, 10)) + '일';
+  const t = title.trim() || '제목 없음';
+  return time ? `'${t}' ${d} ${time.slice(0, 5)}에 놓았어요` : `'${t}' ${d}로 정했어요`;
+}
+/** Its second line: only this subtask moved; the task above stays. */
+export const OWN_TIME_SUB = '이 하위만 따로 정했어요';
 /** '위를 따르기': back to the inherited placement. */
 export function followParentOp(row: Pick<TuTask, 'id' | 'seq' | 'sort_key'>, today: string, at = Date.now()): TuMoveOp {
   return { kind: 'task.move', id: row.id, opId: newOpId(), at, base: row.seq, today, to: { ...FOLLOW }, sort_key: row.sort_key };
@@ -84,6 +93,45 @@ export function ownDatedTimedOn(tasks: readonly TuTask[], day: string): { task: 
   return ownDatedSubtasks(tasks)
     .filter(s => s.task.do_unit === 'day' && s.task.do_date === day && !!s.task.do_time)
     .map(s => ({ task: s.task, title: s.task.title.trim() || '제목 없음', subLabel: subtaskTail(s.parent.title), folderId: s.root.folder_id }));
+}
+/**
+ * 오늘 화면 정리 2 — D5 (규칙 3): the subtasks an empty timetable cell on `day` may take — open ones that follow a task of
+ * that day (through any following levels) and ones with their own date there but no time yet — with their '하위 · 위' line.
+ * Timed ones are blocks already; a task above that is done, skipped or gone leaves its subtasks out.
+ */
+export function subCandidatesOn(tasks: readonly TuTask[], day: string): { task: TuTask; subLabel: string }[] {
+  const byId = new Map(tasks.map(t => [t.id, t]));
+  const out: { task: TuTask; subLabel: string }[] = [];
+  for (const t of tasks) {
+    if (!t.parent_id || t.deleted_at || t.status !== 'open') continue;
+    const parent = byId.get(t.parent_id);
+    if (!parent || parent.deleted_at || parent.status !== 'open') continue;
+    if (ownDated(t)) {
+      if (t.do_unit === 'day' && t.do_date === day && !t.do_time) out.push({ task: t, subLabel: subtaskTail(parent.title) });
+      continue;
+    }
+    if (!followsParent(t)) continue;
+    let holder: TuTask | undefined = parent;
+    const seen = new Set<string>();
+    while (holder && followsParent(holder) && !seen.has(holder.id)) { seen.add(holder.id); holder = holder.parent_id ? byId.get(holder.parent_id) : undefined; }
+    if (holder && !holder.deleted_at && holder.status === 'open' && holder.do_unit === 'day' && holder.do_date === day)
+      out.push({ task: t, subLabel: subtaskTail(parent.title) });
+  }
+  return out.sort((a, b) => compareOrder(a.task, b.task));
+}
+/** D5: where a subtask shows — its own place, else that of the nearest task above with one (through following levels). */
+export function subPlaceOf(task: Pick<TuTask, 'parent_id' | 'do_unit' | 'do_date' | 'do_time'>, getTask: (id: string) => TuTask | undefined):
+  Pick<TuTask, 'do_unit' | 'do_date' | 'do_time'> | null {
+  if (ownDated(task)) return task;
+  const seen = new Set<string>();
+  let at = task.parent_id ? getTask(task.parent_id) : undefined;
+  while (at && followsParent(at) && !seen.has(at.id)) { seen.add(at.id); at = at.parent_id ? getTask(at.parent_id) : undefined; }
+  return at && at.do_unit !== 'none' && at.do_date ? { do_unit: at.do_unit, do_date: at.do_date, do_time: null } : null;
+}
+/** D5 (mockup s3menu '하위 할 일 · 이사 준비 · 오늘'): the words of subPlaceOf, as subRowWhenLabel says them on today's list. */
+export function subWhenWords(task: Pick<TuTask, 'parent_id' | 'do_unit' | 'do_date' | 'do_time'>, getTask: (id: string) => TuTask | undefined, today: string): string | null {
+  const at = subPlaceOf(task, getTask);
+  return at && task.parent_id ? subRowWhenLabel({ parent_id: task.parent_id, ...at }, today, true) : null;
 }
 /**
  * D3: a subtask row under its task, when the subtask has its own date: on today's list the words of today ('오늘 14:00',

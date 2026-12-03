@@ -9,9 +9,13 @@ import {
   buildMoveTimeBlock, buildPlaceTaskSlot, buildRemoveTaskSlot, buildResizeTimeBlock,
 } from '../../../../lib/flow/task-unit/actions/time-block-commands';
 import { buildTimetableWrite } from '../../../../lib/flow/task-unit/actions/mobile-timetable-commands';
+import { gridDropKind, readDragId } from '../../../../lib/flow/task-unit/actions/drag-timetable';
+import { addDays } from '../../../../lib/flow/task-unit/compute/dates';
 import { hm, TT_NO_FOLDER } from '../../../../lib/flow/task-unit/compute/mobile-timetable';
+import { OWN_TIME_SUB, ownDateOp, ownTimeText } from '../../../../lib/flow/task-unit/compute/subtask-date';
 import { formatDurationMinutes } from '../../../../lib/flow/task-unit/compute/time-grid';
 import { euroRo, monthDay } from '../../../../lib/flow/task-unit/compute/today-d4';
+import { isOpenOngoing } from '../../../../lib/flow/task-unit/model/ongoing-read';
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import type { TuOccurrence, TuRepeat } from '../../../../lib/flow/task-unit/model/stage3';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
@@ -62,6 +66,11 @@ export function ttSetTime(
     const res = buildMoveTimeBlock(store, s.block, day, minute, mode === 'shift' ? 'shift' : 'move');
     return res.ok ? { ok: true, ops: res.ops, text: res.notice, undo: res.undo } : { ok: false, message: res.message };
   }
+  // 오늘 화면 정리 2 — D5 (규칙 3): a subtask's own block moves by its own day and time ('따로 정하기'), never a time block.
+  if (s.kind === 'task' && s.task.parent_id) {
+    const res = ttOwnTime(store, s.task, day, hm(minute), today);
+    return res.ok && mode === 'shift' ? { ...res, text: '' } : res;
+  }
   if (s.kind === 'task' && (mode === 'place' || opts.forceBlock)) {
     const res = buildPlaceTaskSlot(store, s.task.id, day, minute, today, {
       forceBlock: opts.forceBlock,
@@ -76,6 +85,54 @@ export function ttSetTime(
   const only = s.kind === 'repeat' ? '이번 회차만 ' : '';
   const text = mode === 'move' ? `${only}${time}${euroRo(time)} 옮겼어요` : mode === 'place' ? `${only}${time}에 놓았어요` : '';
   return { ok: true, ops: res.ops, text, undo: mode !== 'shift' };
+}
+
+/** A drop's notice may carry a second line (sub) and the day to open (view), as the PC grid's drop does. */
+export type TtDropResult = (Extract<TtResult, { ok: true }> & { sub?: string; view?: string }) | Extract<TtResult, { ok: false }>;
+const dayWord = (day: string, today: string) => day === today ? '오늘' : day === addDays(today, 1) ? '내일' : monthDay(day);
+
+/**
+ * 오늘 화면 정리 2 — D5 (규칙 3): a subtask's own day and time through '따로 정하기' (ownDateOp), never a time block — a
+ * timetable drop, a 빈 칸 candidate, the ⋯ menu's '시간 정하기' chips. time null: that day without a time ('내일').
+ */
+export function ttOwnTime(store: TuStore, task: TuTask, day: string, time: string | null, today: string): TtDropResult {
+  const cur = store.getTask(task.id) ?? task;
+  if (!cur.parent_id || cur.deleted_at || cur.status === 'done') return { ok: false };
+  if (cur.do_unit === 'day' && cur.do_date === day && (cur.do_time?.slice(0, 5) ?? null) === time) return { ok: false };
+  const op = ownDateOp(cur, { do_unit: 'day', do_date: day, do_time: time }, today);
+  return { ok: true, ops: [op], undo: true, sub: OWN_TIME_SUB, text: ownTimeText(cur.title, day, time, today) };
+}
+
+/**
+ * 오늘 화면 정리 2 — D5 (규칙 가, mockup s5c–s5d): a line lifted on the phone list and let go on a timetable cell. What it
+ * commits is drag-timetable's gridDropKind: a repeat sets this occurrence only, a subtask its own time, a week / month /
+ * year / undated / 하는 중 task gets a time block on that day, a one-off task its day and time. dragId: a task id, or a
+ * repeat row's repeatDragId.
+ */
+export function ttDrop(store: TuStore, dragId: string, day: string, minute: number, today: string): TtDropResult {
+  const time = hm(minute), subject = readDragId(dragId);
+  if (subject.kind === 'repeat') {
+    const repeat = repeatOf(store, subject.repeatId);
+    if (!repeat || repeat.deleted_at) return { ok: false };
+    const occ = occOf(store, repeat.id, subject.day);
+    const res = buildRepeatTimeGridDrop(repeat, subject.day, occ, { kind: 'set-time', day, time }, occ?.seq ?? 0);
+    if (!res.ok) return refused(res);
+    const title = (occ?.title_snapshot ?? repeat.title).trim() || '반복';
+    return { ok: true, ops: res.ops, undo: true, text: `'${title}' ${dayWord(day, today)} 회차를 ${time}에 놓았어요` };
+  }
+  const task = store.getTask(subject.id);
+  if (!task) return { ok: false };
+  const kind = gridDropKind({ parent: !!task.parent_id, unit: task.do_unit, ongoing: isOpenOngoing(task), done: task.status === 'done', deleted: !!task.deleted_at });
+  if (kind === 'refuse') return { ok: false };
+  if (kind === 'own-time') return ttOwnTime(store, task, day, time, today);
+  const title = task.title.trim() || '제목 없음';
+  if (kind === 'block') {
+    const res = buildPlaceTaskSlot(store, task.id, day, minute, today);
+    return res.ok ? { ok: true, ops: res.ops, undo: res.undo, text: `'${title}' ${dayWord(day, today)} ${res.notice}` } : { ok: false, message: res.message };
+  }
+  const res = buildTimeGridDrop(store, { kind: 'task', id: task.id, baseSeq: task.seq }, { kind: 'set-time', day, time }, today);
+  if (!res.ok) return refused(res);
+  return { ok: true, ops: res.ops, undo: true, text: res.notice, ...(res.sub ? { sub: res.sub } : {}), ...(res.view ? { view: res.view } : {}) };
 }
 
 /** 시간 해제 / 이 칸 시간 빼기: removes only this block, or promotes earliest block when clearing main do_time. */

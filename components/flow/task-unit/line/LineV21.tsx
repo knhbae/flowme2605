@@ -23,6 +23,7 @@ import { LineBoard, type BoardItem } from './LineBoard';
 import { isMac, usePhysicalKeyboard } from './keyboard-kind';
 import { lineReturn, pendingFolder } from './line-return';
 import { TimePanel } from './TimePanel';
+import { blockDurationMinutes, readTaskDuration } from '../../../../lib/flow/task-unit/compute/time-grid';
 // 폴더 고르기 v1 (12/1): the 폴더 panel is the shared 칩 줄, [찾기…] the 찾기 창 (FolderPicker; this part is lazy already).
 import { chipsFor, FolderChipRow, FolderFind } from './FolderPicker';
 import { withPicked } from '../../../../lib/flow/task-unit/compute/folder-picker';
@@ -485,8 +486,11 @@ export function LineV21({ handle, ctx }: { handle: MutableRefObject<V21Handle | 
       expanded: c.key === 'pick' ? panel === 'date-sheet' : c.key === 'time' ? panel === 'time' : undefined, onClick: () => pickDate(c) })), back('날짜')];
     if (panel === 'time') {
       const saved = row && !row.deleted_at ? store.getTask(id) : undefined, now = new Date();
+      // 오늘 화면 정리 2 — D5: the timetable's free times of the day pickTime puts the line on (its own day, else today).
+      const freeDay = p.do_unit === 'day' && p.do_date ? p.do_date : today;
       sheet = <TimePanel value={p.do_unit === 'day' ? p.do_time ?? null : null} onToday={(p.do_unit === 'day' ? p.do_date : today) === today}
         nowMinutes={now.getHours() * 60 + now.getMinutes()} choose={pickTime}
+        free={{ store, day: freeDay, today, minutes: blockDurationMinutes(readTaskDuration(saved?.own_values ?? null)), selfKey: saved ? id : null }}
         alarmOn={!(saved ? saved.notify_off : notifyOff.current ?? false)} setAlarm={setAlarm} />;
     }
     label = '날짜 고르기';

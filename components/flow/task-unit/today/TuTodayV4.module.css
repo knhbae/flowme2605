@@ -438,6 +438,8 @@
 .dueTxt { font-size: 13px; color: var(--v4-due); white-space: nowrap; }
 /* Long-press opens 자세히: a line that is not being written does not select its text on a long press. */
 .root :global([data-tu-line] textarea:not(:focus)) { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+/* 오늘 화면 정리 2 — D5: a repeat row lifts on a long press too, so its title shows no cursor or selection under the finger. */
+.root :global([data-tu-repeat] textarea:not(:focus)) { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
 /* ⋯ level 1: 자세히 and 오늘은 여기까지, 이어 하기 rows */
 .root .detailRow { display: flex; align-items: center; gap: 16px; width: 100%; min-height: 48px; padding: 0 16px; font-size: 16px; font-weight: 400; color: var(--v4-ink); text-align: start; }
 .root .detailRow .sub { font-weight: 400; }
@@ -727,6 +729,16 @@
 /* Accessibility (Batch 6): 44px touch height while keeping the visual pill compact via transparent border + padding-box. */
 .root .ttSeg > button { min-height: 44px; min-width: 44px; padding: 0 12px; border: 0; border-block: 4px solid transparent; border-radius: 999px; background: none; background-clip: padding-box; font-size: 13px; color: var(--v4-ink2); }
 .root .ttSeg > button[aria-pressed="true"] { background: var(--v4-sheet); background-clip: padding-box; color: var(--v4-accd); font-weight: 600; box-shadow: inset 0 0 0 1.5px var(--v4-sel-line); }
+/* 오늘 화면 정리 2 — D5 (mockup s5a–s5b): while a line is lifted, [시간표] and the bottom band take it; resting 0.5 s fills them. */
+.root .ttSeg > button[data-tu-dwell] { color: var(--v4-flow-ink); font-weight: 600; box-shadow: inset 0 0 0 2px var(--v4-flow); }
+.root .ttSeg > button[data-tu-dwell-on] { background: var(--v4-flow-bg); background-clip: padding-box; }
+.dwellBand { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; display: flex; align-items: center; justify-content: center; gap: 8px;
+  height: calc(72px + env(safe-area-inset-bottom)); padding: 0 16px env(safe-area-inset-bottom); box-sizing: border-box;
+  font-size: 15px; line-height: 22px; font-weight: 600; color: var(--v4-flow-ink); box-shadow: inset 0 2px 0 var(--v4-flow);
+  background: linear-gradient(90deg, var(--v4-flow-bg) 50%, var(--v4-sheet) 50%) 100% 0 / 200% 100% no-repeat; }
+.dwellBand[data-tu-dwell-on] { background-position: 0 0; transition: background-position .5s linear; }
+.dwellBand svg { flex: none; width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; }
+@media (prefers-reduced-motion: reduce) { .dwellBand[data-tu-dwell-on] { transition: none; } }
 /* Top row: [icon 11월 26일 목] ... [다음 달까지 n ›] [‹ 지난 날 / 오늘로]. Fixed single-line height keeps top bar invariant. */
 .phoneTop { display: flex; align-items: center; justify-content: space-between; flex-wrap: nowrap; gap: 4px; height: 44px; min-height: 44px; max-height: 44px; padding: 0 12px; background: var(--v4-bg); box-sizing: border-box; }
 .phoneTopRight { display: flex; align-items: center; flex: none; gap: 4px; }

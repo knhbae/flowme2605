@@ -30,6 +30,7 @@ import { usePhysicalKeyboard } from '../line/keyboard-kind';
 import { LineBoard, type BoardItem } from '../line/LineBoard';
 import { cleanInput } from '../line/split-merge';
 import { TimePanel } from '../line/TimePanel';
+import { blockDurationMinutes, readRepeatDuration } from '../../../../lib/flow/task-unit/compute/time-grid';
 import { D4Sheet, QuickDayList } from '../today/D4Parts';
 import { menuIcons, menuList, quickChips, TaskMenuSheet, type MenuRowSpec, type MenuTileSpec } from '../today/LineMenu';
 import tm from '../today/TaskMenu.module.css';
@@ -515,6 +516,12 @@ export function RepeatRowV4({
           onToday={day === today}
           nowMinutes={now.getHours() * 60 + now.getMinutes()}
           choose={t => void runExclusive(() => commitTimePick(t))}
+          // 오늘 화면 정리 2 — D5 (mockup s5chip): the timetable's free times of this occurrence's day; this occurrence only.
+          free={{
+            store, day, today, selfKey: 'rep|' + liveRepeat.id + '|' + day,
+            minutes: blockDurationMinutes(readRepeatDuration(liveRepeat.goal, liveRepeat.memo, liveRepeat, occurrence)),
+            note: '이번 회차만 바뀌어요. 다른 날은 ' + (series.time ? series.time.slice(0, 5) + ' ' : '') + '그대로예요',
+          }}
         />
       )
     : boardPanel === 'date'
