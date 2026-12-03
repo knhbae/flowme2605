@@ -5,6 +5,7 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { checkCommand } from '../../../../lib/flow/task-unit/actions/commands';
 import { isTuDate } from '../../../../lib/flow/task-unit/compute/dates';
+import { SAVE_STATUS_LABEL, sendNoticeText, startSendWatch, type SendPhase, type SendWatch } from '../../../../lib/flow/task-unit/compute/send-watch';
 import { eulReul } from '../../../../lib/flow/task-unit/compute/today-d4';
 import type { FlowImport } from '../../../../lib/flow/task-unit/flow/api';
 import { newBatchId, newOpId } from '../../../../lib/flow/task-unit/model/ids';
@@ -14,6 +15,8 @@ import type { TuFolder, TuRepeat, TuTask } from '../../../../lib/flow/task-unit/
 import { useOptionalTaskActions } from '../actions/TaskActions';
 import type { FlowAccess } from '../flows/FlowContext';
 import { SheetHead, SheetSection } from '../today/SheetShell';
+import { openSaveStatus } from '../today/preview-context';
+import { useSendPhase } from '../today/use-send-phase';
 import { V14Icon } from '../v14-icons';
 import s from '../v14-ui.module.css';
 import {
@@ -382,44 +385,65 @@ export function MilestoneDeleteSheet({
   );
 }
 
-/** M2 ① / ⑤ / ⑥: 10-second 2-line change toast with [보기] and [되돌리기]. */
+/**
+ * M2 ① / ⑤ / ⑥: 10-second 2-line change toast with [보기] and [되돌리기].
+ * 저장 믿음 (12/1, Codex int-v14 r1 FIX 3): `phase` is the change's way to the server (compute/send-watch). The done text
+ * ('…옮겼어요') and the moved counts show only once the server applied it; before that '보내는 중이에요', and a 503 or a
+ * lost connection reads '기기에 보관했어요…', a refusal '저장하지 못했어요', with 저장 상태 in place of 보기. The
+ * 10-second timer starts once the change has an answer.
+ */
 export function V14ChangeToast({
   line1,
   line2,
+  phase = 'sent',
   onView,
   onUndo,
+  onSaveStatus,
   onDismiss,
 }: {
   line1: string;
   line2?: string;
+  phase?: SendPhase;
   onView?: () => void;
   onUndo?: () => void;
+  onSaveStatus?: () => void;
   onDismiss: () => void;
 }) {
+  const dismiss = useRef(onDismiss);
+  dismiss.current = onDismiss;
   useEffect(() => {
-    const timer = setTimeout(onDismiss, 10000);
+    if (phase === 'sending') return;
+    const timer = setTimeout(() => dismiss.current(), 10000);
     return () => clearTimeout(timer);
-  }, [line1, line2, onDismiss]);
+  }, [line1, line2, phase]);
+  const trouble = phase === 'failed' || phase === 'waiting' || phase === 'unknown';
+  const sub = phase === 'sent' ? line2 : undefined;
 
   return (
-    <div className={s.toast2} role="status" aria-live="polite" data-v14-change-toast="">
+    <div className={s.toast2} role="status" aria-live="polite" data-v14-change-toast="" data-v4-send={phase}>
       <div className={s.toastTx}>
-        <b>{line1}</b>
-        {line2 && <span>{line2}</span>}
+        <b>{sendNoticeText(phase, line1)}</b>
+        {sub && <span>{sub}</span>}
       </div>
       <div className={s.toastBt}>
-        {onView && (
-          <button type="button" data-v14-toast-view="" onClick={onView}>
-            보기
+        {trouble && onSaveStatus ? (
+          <button type="button" data-v14-toast-status="" onClick={onSaveStatus}>
+            {SAVE_STATUS_LABEL}
           </button>
+        ) : (
+          onView && (
+            <button type="button" data-v14-toast-view="" onClick={onView}>
+              보기
+            </button>
+          )
         )}
-        {onUndo && (
+        {onUndo && phase !== 'failed' && (
           <button type="button" data-v14-toast-undo="" onClick={onUndo}>
             되돌리기
           </button>
         )}
       </div>
-      <span className={s.toastBar} aria-hidden="true" />
+      {phase !== 'sending' && <span key={phase} className={s.toastBar} aria-hidden="true" />}
     </div>
   );
 }
@@ -577,6 +601,8 @@ type LastMoveUndo = {
   oldDate: string | null;
   firstOpId: string;
   plan: V14MilestoneMovePlan<TuTask, TuRepeat>;
+  /** 저장 믿음: the rows the move's command touched, followed to the server (compute/send-watch). */
+  watch: SendWatch | null;
 };
 
 export function FolderV2Detail({
@@ -672,6 +698,7 @@ export function FolderV2Detail({
   // M2 Change Toast + View Sheet + Highlight + Undo memory (kept in milestone menu until next change)
   const [lastMove, setLastMove] = useState<LastMoveUndo | null>(null);
   const [toastOpen, setToastOpen] = useState(false);
+  const movePhase = useSendPhase(store, lastMove?.watch);
   const [changeViewOpen, setChangeViewOpen] = useState(false);
   const [freshMovedIds, setFreshMovedIds] = useState<ReadonlySet<string>>(() => new Set());
   const [freshChangedMsId, setFreshChangedMsId] = useState<string | null>(null);
@@ -739,7 +766,9 @@ export function FolderV2Detail({
     }
     setDateSheetMsId(null);
     setLinkedInSheet(new Map());
-    setLastMove({ milestoneId, oldDate: plan.oldDate, firstOpId: ops[0].opId, plan });
+    const firstOpId = ops[0].opId;
+    const watch = startSendWatch(store, store.commandIds?.({ firstOpId }) ?? [ms.id, ...plan.movedTasks.map(m => m.task.id)], firstOpId);
+    setLastMove({ milestoneId, oldDate: plan.oldDate, firstOpId, plan, watch });
     setToastOpen(true);
     setFreshChangedMsId(milestoneId);
     setFreshMovedIds(new Set(plan.movedTasks.map(m => m.task.id)));
@@ -1813,11 +1842,16 @@ export function FolderV2Detail({
         <V14ChangeToast
           line1={lastMove.plan.toast.line1}
           line2={lastMove.plan.toast.line2}
+          phase={movePhase}
           onView={() => {
             setToastOpen(false);
             setChangeViewOpen(true);
           }}
           onUndo={() => void undoLastMove()}
+          onSaveStatus={() => {
+            setToastOpen(false);
+            openSaveStatus();
+          }}
           onDismiss={() => setToastOpen(false)}
         />
       )}
