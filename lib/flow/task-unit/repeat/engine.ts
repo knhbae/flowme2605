@@ -205,15 +205,103 @@ export function latestMissed(repeat:TuRepeat,occurrences:readonly TuOccurrence[]
   return !touched || touched.status==='open'?day:null;
 }
 const names=['월','화','수','목','금','토','일'];
+export const PAUSE_MAX_MONTHS=6;
+export function intervalMax(freq:'daily'|'weekly'|'monthly'):number{
+  return freq==='daily'?365:freq==='weekly'?52:24;
+}
+/** Builds a DB/wire-valid interval rule (D2): daily/weekly(1 weekday)/monthly(month_day), optional from:'plan'. */
+export function makeIntervalRule(
+  freq:'daily'|'weekly'|'monthly',
+  interval:number,
+  startDay:string,
+  basis:'done'|'plan'='done',
+):TuRepeatRule{
+  const n=Math.max(1,Math.min(intervalMax(freq),Math.round(interval)));
+  const plan=basis==='plan'?{from:'plan' as const}:{};
+  if(freq==='weekly')return {freq:'weekly',interval:n,weekdays:[weekday(startDay)],...plan};
+  if(freq==='monthly')return {freq:'monthly',interval:n,month_day:Number(startDay.slice(8)),...plan};
+  return {freq:'daily',interval:n,...plan};
+}
+/** Latest completed day (done_on ?? day) for a repeat series since its start_date, or null. */
+export function lastDoneDay(repeat:Pick<TuRepeat,'id'|'start_date'>,occurrences:Iterable<TuOccurrence>):string|null{
+  let last:TuOccurrence|undefined;
+  for(const row of occurrences){
+    if(row.repeat_id!==repeat.id || row.deleted_at || row.status!=='done' || row.day<repeat.start_date)continue;
+    if(!last || row.day>last.day)last=row;
+  }
+  return last?(last.done_on??last.day):null;
+}
+/** Next occurrence date if an interval repeat is completed on `doneDay` (mirrors intervalSchedule). */
+export function intervalNextFromDay(rule:TuRepeatRule,doneDay:string):string|null{
+  const step=rule.interval;
+  if(!step || !isTuDate(doneDay))return null;
+  if(rule.freq==='monthly'){
+    const month=monthIndex(doneDay)+step;
+    if(month>=9999*12)return null;
+    return monthStart(month).slice(0,8)+String(Math.min(Number(doneDay.slice(8)),monthLength(month))).padStart(2,'0');
+  }
+  const span=step*(rule.freq==='weekly'?7:1);
+  if(span>daysBetween(doneDay,'9999-12-31'))return null;
+  return addDays(doneDay,span);
+}
+/** Quiet subtitle for interval repeats on today/folder rows: '↻ 2주마다 · 마지막 11/20' or '↻ 2주마다 · 원래 날짜'. */
+export function intervalRowMeta(
+  repeat:Pick<TuRepeat,'id'|'rule'|'start_date'>,
+  occurrences?:Iterable<TuOccurrence>,
+):{ruleText:string;detail:string;full:string}|null{
+  if(!repeat.rule.interval)return null;
+  const ruleText=ruleLabel(repeat.rule);
+  if(repeat.rule.from==='plan'){
+    return {ruleText,detail:'원래 날짜',full:'↻ '+ruleText+' · 원래 날짜'};
+  }
+  const done=occurrences?lastDoneDay(repeat,occurrences):null;
+  const detail=done?'마지막 '+Number(done.slice(5,7))+'/'+Number(done.slice(8)):'끝낸 날부터';
+  return {ruleText,detail,full:'↻ '+ruleText+' · '+detail};
+}
+/** Maximum inclusive end date for a pause period starting on `from` (6 calendar months, clamped to month end). */
+export function pauseMaxEndDate(from:string):string{
+  if(!isTuDate(from))throw new RangeError('date');
+  const idx=monthIndex(from)+PAUSE_MAX_MONTHS;
+  if(idx>=9999*12)return '9999-12-31';
+  return monthStart(idx).slice(0,8)+String(Math.min(Number(from.slice(8)),monthLength(idx))).padStart(2,'0');
+}
+/** Next `count` scheduled dates (default 3) for live preview in RepeatRuleSheet. */
+export function previewNextOccurrences(
+  draft:Pick<TuRepeat,'rule'|'start_date'|'ends'>,
+  count=3,
+  fromDay?:string,
+):string[]{
+  if(!isTuDate(draft.start_date) || count<1)return [];
+  if(draft.ends.kind==='until' && (!isTuDate(draft.ends.date) || draft.ends.date<draft.start_date))return [];
+  if(draft.ends.kind==='count' && (!Number.isSafeInteger(draft.ends.count) || draft.ends.count<1))return [];
+  const start=periodOnlyStart(draft.rule,draft.start_date);
+  const schedule:Schedule={rule:draft.rule,start_date:start,ends:draft.ends,stopped_on:null,deleted_at:null};
+  let cursor=fromDay && isTuDate(fromDay) && fromDay>start?fromDay:start;
+  const out:string[]=[];
+  while(out.length<count && cursor<='9999-12-31'){
+    const next=nextOccurrence(schedule,cursor);
+    if(!next)break;
+    out.push(next);
+    if(next>='9999-12-31')break;
+    cursor=addDays(next,1);
+  }
+  return out;
+}
+/** Last occurrence date for a count-limited repeat draft, or null if not count-limited / empty. */
+export function countEndLastDay(draft:Pick<TuRepeat,'rule'|'start_date'|'ends'>):string|null{
+  if(draft.ends.kind!=='count' || !Number.isSafeInteger(draft.ends.count) || draft.ends.count<1 || !isTuDate(draft.start_date))return null;
+  const start=periodOnlyStart(draft.rule,draft.start_date);
+  return lastOccurrence({rule:draft.rule,start_date:start,ends:draft.ends,stopped_on:null,deleted_at:null},'9999-12-31');
+}
 export function ruleLabel(rule:TuRepeatRule){
   if(rule.interval)return rule.interval+(rule.freq==='monthly'?'개월마다':rule.freq==='weekly'?'주마다':'일마다');
   if(rule.freq==='daily')return '매일';if(rule.freq==='weekdays')return '평일';
   if(rule.freq==='weekly')return rule.period_only?'매주 안에':'매주 '+days(rule).map(d=>names[d-1]).join('·');
   if(isLunarRule(rule))return '매년 음력 '+(rule.leap?'윤':'')+rule.month+'월 '+rule.month_day+'일';
-  if(rule.freq==='yearly')return '매년 '+(rule.months?.length?rule.months.join('·'):rule.month)+'월 '+rule.month_day+'일';
+  if(rule.freq==='yearly')return '매년 '+(rule.months?.length?rule.months.join('·'):rule.month)+'월 '+(rule.month_day===31?'말일':rule.month_day+'일');
   if(rule.period_only)return '매달 안에';
   if(rule.nth)return '매달 '+(rule.nth.week===-1?'마지막':['첫째','둘째','셋째','넷째','다섯째'][rule.nth.week-1])+' '+names[rule.nth.weekday-1]+'요일';
-  return '매달 '+rule.month_day+'일';
+  return rule.month_day===31?'매달 말일':'매달 '+rule.month_day+'일';
 }
 
 /**

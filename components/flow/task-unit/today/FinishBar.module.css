@@ -25,6 +25,11 @@
 .row { flex-wrap: wrap; }
 .next { min-height: 44px; padding: 0 8px; border: 0; border-block: 6px solid transparent; border-radius: 999px; background: none; background-clip: padding-box; box-shadow: inset 0 0 0 1px var(--v4-line);
   color: var(--v4-accd); font: inherit; font-size: 0.875rem; font-weight: 600; white-space: nowrap; }
+.next[aria-expanded="true"] { background: var(--v4-accbg); background-clip: padding-box; box-shadow: inset 0 0 0 1.5px var(--v4-sel-line); }
+.nextChips { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; margin-top: 4px; padding-top: 6px; border-top: 1px solid var(--v4-line); }
+.nextChip { min-height: 44px; padding: 0 12px; border: 0; border-block: 4px solid transparent; border-radius: 999px; background: var(--v4-field); background-clip: padding-box;
+  box-shadow: inset 0 0 0 1px var(--v4-line); color: var(--v4-ink); font: inherit; font-size: 0.8125rem; font-weight: 600; white-space: nowrap; cursor: pointer; }
+.nextChip:active { background: var(--v4-press); background-clip: padding-box; }
 .line { flex: 1; min-width: 0; min-height: 44px; border: 0; border-bottom: 2px solid var(--v4-acc); background: none; color: var(--v4-ink); font: inherit;
   font-size: 16px; padding: 4px 0; outline: none; }
 .go { min-height: 44px; padding: 0 12px; border: 0; border-block: 4px solid transparent; border-radius: 12px; background: var(--v4-acc); background-clip: padding-box; color: var(--v4-onacc); font: inherit;

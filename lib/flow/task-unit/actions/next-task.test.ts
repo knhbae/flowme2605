@@ -10,7 +10,7 @@ import { createTuStore } from '../store/create-store';
 import { memoryDatabase } from '../store/idb';
 import {
   followerChain, hasAfterContent, nextTaskChoices, nextTaskDefaultWhen, nextTaskFolder, nextTaskOffered, nextTaskOps,
-  recentDoneCandidates, roParticle,
+  nextTaskReviewChoices, recentDoneCandidates, roParticle,
 } from './next-task';
 
 const TODAY = '2026-12-02', CLOCK = Date.parse(TODAY + 'T03:00:00Z'), OWNER = 'next-task-fixture';
@@ -55,14 +55,30 @@ test('nextTaskOps: nothing with the switch off, a blank title, or a deleted / mi
   assert.ok(put.kind === 'task.put' && put.row.folder_id === null);
 });
 
-test('the sheet\'s date: the finished task\'s own day when today or later, else 오늘; chips 오늘 · 내일 · (그날) · 날짜 없음', () => {
+test('the sheet\'s date: the finished task\'s own day when today or later, else 오늘; S2 chips 1일 뒤 · 3일 뒤 · 7일 뒤 · 날짜 고르기', () => {
   assert.deepEqual(nextTaskDefaultWhen(task('a', { do_date: '2026-12-05' }), TODAY), { kind: 'day', date: '2026-12-05' });
   assert.deepEqual(nextTaskDefaultWhen(task('a', { do_date: '2026-11-30' }), TODAY), { kind: 'day', date: TODAY });
   assert.deepEqual(nextTaskDefaultWhen(task('a', { do_unit: 'none', do_date: null }), TODAY), { kind: 'day', date: TODAY });
   assert.deepEqual(nextTaskDefaultWhen(task('a', { do_unit: 'week', do_date: '2026-12-07' }), TODAY), { kind: 'day', date: TODAY });
-  assert.deepEqual(nextTaskChoices(task('a'), TODAY).map(c => c.label), ['오늘', '내일', '날짜 없음']);
-  assert.deepEqual(nextTaskChoices(task('a', { do_date: '2026-12-03' }), TODAY).map(c => c.label), ['오늘', '내일', '날짜 없음']);
-  assert.deepEqual(nextTaskChoices(task('a', { do_date: '2026-12-05' }), TODAY).map(c => c.label), ['오늘', '내일', '12/5', '날짜 없음']);
+  assert.deepEqual(
+    nextTaskReviewChoices(TODAY).map(c => [c.label, c.when?.kind === 'day' ? c.when.date : c.pick ? 'pick' : 'none']),
+    [['1일 뒤', '2026-12-03'], ['3일 뒤', '2026-12-05'], ['7일 뒤', '2026-12-09'], ['날짜 고르기', 'pick']],
+  );
+  assert.deepEqual(nextTaskChoices(task('a'), TODAY).map(c => c.label), ['오늘', '1일 뒤', '3일 뒤', '7일 뒤', '날짜 없음', '날짜 고르기']);
+  assert.deepEqual(nextTaskChoices(task('a', { do_date: '2026-12-05' }), TODAY).map(c => c.label), ['오늘', '1일 뒤', '3일 뒤', '7일 뒤', '날짜 없음', '날짜 고르기']);
+  assert.deepEqual(nextTaskChoices(task('a', { do_date: '2026-12-06' }), TODAY).map(c => c.label), ['오늘', '1일 뒤', '3일 뒤', '7일 뒤', '12/6', '날짜 없음', '날짜 고르기']);
+});
+
+test('nextTaskOps: inherits folder_id AND own_values.section when folder is live; drops section when folder is deleted', () => {
+  const from = task('t-sec', { folder_id: 'f1', status: 'done', own_values: { section: 'sec-review' } });
+  const liveOps = nextTaskOps(data([from], [folder('f1')]), from, '복습 1회차', { kind: 'day', date: '2026-12-05' }, TODAY, true);
+  assert.equal(liveOps.length, 2);
+  assert.deepEqual(liveOps[1].kind === 'task.set' ? liveOps[1].value : null, { own_values: { after: 't-sec', section: 'sec-review' } });
+
+  const goneOps = nextTaskOps(data([from], [folder('f1', { deleted_at: 'x' })]), from, '복습 1회차', { kind: 'day', date: '2026-12-05' }, TODAY, true);
+  assert.equal(goneOps.length, 2);
+  assert.equal(goneOps[0].kind === 'task.put' ? goneOps[0].row.folder_id : 'bad', null);
+  assert.deepEqual(goneOps[1].kind === 'task.set' ? goneOps[1].value : null, { own_values: { after: 't-sec' } });
 });
 
 test('+ 다음 할 일 is offered for a live top-level task on a writable store with the switch on', () => {

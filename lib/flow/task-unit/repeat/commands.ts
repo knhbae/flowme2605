@@ -1,6 +1,6 @@
 import { checkCommand } from '../actions/commands';
 import { inheritedPlacement } from '../actions/placement';
-import { addDays, localToday, weekday } from '../compute/dates';
+import { addDays, isTuDate, localToday, weekday } from '../compute/dates';
 import { newBatchId,newOpId,newRepeatId,newTaskId } from '../model/ids';
 import { TU_TITLE_LIMIT,clipTuText } from '../model/limits';
 import type { TuOp } from '../model/ops';
@@ -13,7 +13,7 @@ import { resolveRepeatLinks } from '../model/task-links';
 import { isItemMemo, itemMemoText, resolveItemMemos } from '../model/item-memo';
 import { PROGRESS_STAGE } from '../model/progress-stage';
 import { detachedMemo } from './memo';
-import { activeSeriesFor, occurrenceCountThrough, periodOnlyStart, repeatUnit } from './engine';
+import { activeSeriesFor, intervalSchedule, nextOccurrence, occurrenceCountThrough, occurrencesBetween, pauseMaxEndDate, periodOnlyStart, repeatUnit } from './engine';
 
 type OccValue=Extract<TuOp,{kind:'occ.put'}>['value'];
 export function validateRepeatDraft(draft:TuRepeatDraft){
@@ -161,4 +161,60 @@ export function shiftedRule(rule:TuRepeatRule,original:string,dest:string):TuRep
 }
 export function whenFor(repeat:TuRepeat,day:string,time:string|null):TuWhen{
   const do_unit=repeatUnit(repeat.rule);return {do_unit,do_date:day,do_time:do_unit==='day'?time:null};
+}
+export type PauseTarget={repeatId:string;day:string;base:number;percent:number};
+export type PausePlan=
+  | {ok:false;reason:'invalid'|'order'|'too-long';message:string;maxEnd?:string}
+  | {ok:true;from:string;to:string;days:string[];targets:PauseTarget[];count:number;resumeDay:string|null};
+/**
+ * 쉬는 기간 (S1, 최대 6개월): plans all open (unfinished, unskipped, undetached) occurrences within `from..to`
+ * and finds the next resume day after `to`. Pure.
+ */
+export function planPausePeriod(
+  repeat:TuRepeat,
+  occurrences:readonly TuOccurrence[],
+  from:string,
+  to:string,
+):PausePlan{
+  if(!isTuDate(from) || !isTuDate(to))return {ok:false,reason:'invalid',message:'쉬는 기간 날짜를 확인해 주세요.'};
+  if(to<from)return {ok:false,reason:'order',message:'끝 날짜는 시작 날짜부터 고를 수 있어요.'};
+  const maxEnd=pauseMaxEndDate(from);
+  if(to>maxEnd)return {ok:false,reason:'too-long',maxEnd,message:'한 번에 최대 6개월까지 쉴 수 있어요.'};
+  const schedule=intervalSchedule(repeat,occurrences);
+  const scheduled=occurrencesBetween(schedule,from,to);
+  const byDay=new Map<string,TuOccurrence>();
+  for(const o of occurrences){
+    if(o.repeat_id===repeat.id && !o.deleted_at)byDay.set(o.day,o);
+  }
+  const targets:PauseTarget[]=[];
+  for(const day of scheduled){
+    const existing=byDay.get(day);
+    if(existing && (existing.status==='done' || existing.status==='skipped' || existing.status==='detached'))continue;
+    targets.push({repeatId:repeat.id,day,base:existing?.seq??0,percent:existing?.percent??0});
+  }
+  const resumeDay=to<'9999-12-31'?nextOccurrence(schedule,addDays(to,1)):null;
+  return {ok:true,from,to,days:targets.map(t=>t.day),targets,count:targets.length,resumeDay};
+}
+/** Builds a single atomic command of `occ.put(status:'skipped')` ops for a pause period (undoes together in one undo). */
+export function pauseSeriesOps(store:Pick<TuStore,'getOccurrences'>,repeat:TuRepeat,from:string,to:string):Extract<TuOp,{kind:'occ.put'}>[]{
+  const plan=planPausePeriod(repeat,store.getOccurrences(),from,to);
+  if(!plan.ok)throw new RangeError(plan.message);
+  if(!plan.targets.length)return [];
+  const at=Date.now();
+  return checkCommand(plan.targets.map(t=>({
+    id:t.repeatId,
+    opId:newOpId(),
+    at,
+    kind:'occ.put' as const,
+    day:t.day,
+    base:t.base,
+    value:{status:'skipped' as const,percent:t.percent},
+  }))) as Extract<TuOp,{kind:'occ.put'}>[];
+}
+/** Commits a pause period in one command so a single undo restores every skipped occurrence. */
+export async function pauseSeries(store:TuStore,repeat:TuRepeat,from:string,to:string){
+  const ops=pauseSeriesOps(store,repeat,from,to);
+  if(!ops.length)return {count:0,firstOpId:null as string|null,days:[] as string[]};
+  await store.commitOps(ops);
+  return {count:ops.length,firstOpId:ops[0].opId,days:ops.map(o=>o.day)};
 }

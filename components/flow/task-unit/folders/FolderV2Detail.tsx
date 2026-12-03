@@ -19,6 +19,7 @@ import { openSaveStatus } from '../today/preview-context';
 import { useSendPhase } from '../today/use-send-phase';
 import { V14Icon } from '../v14-icons';
 import s from '../v14-ui.module.css';
+import { intervalRowMeta } from '../../../../lib/flow/task-unit/repeat/engine';
 import { milestoneFlag } from '../../../../lib/flow/task-unit/model/task-base';
 import {
   applyGap,
@@ -1323,19 +1324,24 @@ export function FolderV2Detail({
                           </span>
                         </button>
                         {repFoldOpen &&
-                          bundle.repeats.map(r => (
-                            <div key={r.repeat.id} className={s.row + ' ' + s.rowIn}>
-                              <div className={s.rowTitle}>{r.repeat.title}</div>
-                              <div className={s.rowMeta}>
-                                <span className={s.rp}>↻ {r.ruleText}</span>
-                                {r.weekTarget !== null && (
-                                  <span>
-                                    · 이번 주 {r.weekDone}/{r.weekTarget}
+                          bundle.repeats.map(r => {
+                            const ivMeta = intervalRowMeta(r.repeat, occurrences);
+                            return (
+                              <div key={r.repeat.id} className={s.row + ' ' + s.rowIn}>
+                                <div className={s.rowTitle}>{r.repeat.title}</div>
+                                <div className={s.rowMeta}>
+                                  <span className={s.rp} data-v4-repeat-sub={ivMeta ? '' : undefined}>
+                                    {ivMeta ? ivMeta.full : `↻ ${r.ruleText}`}
                                   </span>
-                                )}
+                                  {r.weekTarget !== null && (
+                                    <span>
+                                      · 이번 주 {r.weekDone}/{r.weekTarget}
+                                    </span>
+                                  )}
+                                </div>
                               </div>
-                            </div>
-                          ))}
+                            );
+                          })}
                       </>
                     )}
                   </>
@@ -1368,18 +1374,23 @@ export function FolderV2Detail({
               <div className={s.dgrp}>
                 반복 <span>{unbundledRepeats.length}</span>
               </div>
-              {unbundledRepeats.map(r => (
-                <div key={r.id} className={s.row} data-v14-repeat-row={r.id}>
-                  <span className={s.rowCk} aria-hidden="true">
-                    <i />
-                  </span>
-                  <div className={s.rowTitle}>{r.title}</div>
-                  <div className={s.rowMeta}>
-                    <span className={s.rp}>↻ 반복</span>
-                    {r.ends.kind === 'until' && <span>· {formatV14ShortDay(r.ends.date)}까지</span>}
+              {unbundledRepeats.map(r => {
+                const ivMeta = intervalRowMeta(r, occurrences);
+                return (
+                  <div key={r.id} className={s.row} data-v14-repeat-row={r.id}>
+                    <span className={s.rowCk} aria-hidden="true">
+                      <i />
+                    </span>
+                    <div className={s.rowTitle}>{r.title}</div>
+                    <div className={s.rowMeta}>
+                      <span className={s.rp} data-v4-repeat-sub={ivMeta ? '' : undefined}>
+                        {ivMeta ? ivMeta.full : '↻ 반복'}
+                      </span>
+                      {r.ends.kind === 'until' && <span>· {formatV14ShortDay(r.ends.date)}까지</span>}
+                    </div>
                   </div>
-                </div>
-              ))}
+                );
+              })}
             </>
           )}
         </div>
@@ -1417,6 +1428,7 @@ export function FolderV2Detail({
               </div>
               {group.items.map(item => {
                 if (item.kind === 'repeat') {
+                  const ivMeta = intervalRowMeta(item.repeat, occurrences);
                   return (
                     <div key={'rep:' + item.repeat.id} className={s.row} data-v14-repeat-row={item.repeat.id}>
                       <span className={s.rowCk} aria-hidden="true">
@@ -1425,7 +1437,9 @@ export function FolderV2Detail({
                       <div className={s.rowTitle}>{item.repeat.title}</div>
                       <div className={s.rowMeta}>
                         <span>{item.date === today ? '오늘' : item.date ? formatV14Day(item.date) : ''}</span>
-                        <span className={s.rp}>↻ {item.ruleText}</span>
+                        <span className={s.rp} data-v4-repeat-sub={ivMeta ? '' : undefined}>
+                          {ivMeta ? ivMeta.full : `↻ ${item.ruleText}`}
+                        </span>
                         {item.untilDate && <span>· {formatV14ShortDay(item.untilDate)}까지</span>}
                         {item.sectionLabel && <span>· {item.sectionLabel}</span>}
                       </div>

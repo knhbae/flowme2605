@@ -9,7 +9,7 @@
 // NextTaskHost listens for openNextTask (next-task-event.ts) and is rendered by D4Snackbar (lazy v4 chunk).
 import { useEffect, useRef, useState, type RefObject } from 'react';
 import { flushSync } from 'react-dom';
-import { localToday } from '../../../../../lib/flow/task-unit/compute/dates';
+import { isTuDate, localToday } from '../../../../../lib/flow/task-unit/compute/dates';
 import { isImeComposing } from '../../../../../lib/flow/task-unit/compute/line-input';
 import { nextTaskChoices, nextTaskDefaultWhen, nextTaskFolder, nextTaskOffered, nextTaskOps, sameNextWhen, type NextWhen }
   from '../../../../../lib/flow/task-unit/actions/next-task';
@@ -26,27 +26,61 @@ const titleOf = (t: { title: string } | undefined) => t?.title.trim() || '할 �
 
 /** Mounted once (D4Snackbar). The sheet is rendered inside the tap that asked for it, so a phone opens its keyboard. */
 export function NextTaskHost({ store }: { store: TuStore }) {
-  const [from, setFrom] = useState<{ id: string; n: number } | null>(null);
+  const [from, setFrom] = useState<{ id: string; n: number; date?: string; pick?: boolean } | null>(null);
   const n = useRef(0), input = useRef<HTMLInputElement>(null);
   useEffect(() => {
     const on = (e: Event) => {
-      const id = (e as CustomEvent<NextTaskRequest>).detail?.fromId;
+      const detail = (e as CustomEvent<NextTaskRequest>).detail;
+      const id = detail?.fromId;
       if (!nextTaskOffered(store, id)) return;
-      try { flushSync(() => setFrom({ id: id!, n: ++n.current })); } catch { setFrom({ id: id!, n: ++n.current }); }
+      const req = {
+        id: id!,
+        n: ++n.current,
+        ...(detail?.date && isTuDate(detail.date) ? { date: detail.date } : {}),
+        ...(detail?.pick ? { pick: true } : {}),
+      };
+      try { flushSync(() => setFrom(req)); } catch { setFrom(req); }
       input.current?.focus({ preventScroll: true });
     };
     window.addEventListener(OPEN_NEXT_TASK_EVENT, on);
     return () => window.removeEventListener(OPEN_NEXT_TASK_EVENT, on);
   }, [store]);
   if (!from) return null;
-  return <NextTaskSheet key={from.n} store={store} fromId={from.id} inputRef={input} close={() => setFrom(old => old?.n === from.n ? null : old)} />;
+  return (
+    <NextTaskSheet
+      key={from.n}
+      store={store}
+      fromId={from.id}
+      inputRef={input}
+      initialWhen={from.date ? { kind: 'day', date: from.date } : undefined}
+      initialPick={from.pick}
+      close={() => setFrom(old => (old?.n === from.n ? null : old))}
+    />
+  );
 }
 
-export function NextTaskSheet({ store, fromId, close, inputRef, today = localToday() }: {
-  store: TuStore; fromId: string; close: () => void; inputRef?: RefObject<HTMLInputElement | null>; today?: string;
+export function NextTaskSheet({
+  store,
+  fromId,
+  close,
+  inputRef,
+  today = localToday(),
+  initialWhen,
+  initialPick = false,
+}: {
+  store: TuStore;
+  fromId: string;
+  close: () => void;
+  inputRef?: RefObject<HTMLInputElement | null>;
+  today?: string;
+  initialWhen?: NextWhen;
+  initialPick?: boolean;
 }) {
   const from = store.getTask(fromId);
-  const [when, setWhen] = useState<NextWhen>(() => from ? nextTaskDefaultWhen(from, today) : { kind: 'day', date: today });
+  const [when, setWhen] = useState<NextWhen>(() =>
+    initialWhen ? initialWhen : from ? nextTaskDefaultWhen(from, today) : { kind: 'day', date: today },
+  );
+  const [pickOpen, setPickOpen] = useState(initialPick);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const box = useRef<HTMLElement>(null), own = useRef<HTMLInputElement>(null), composing = useRef(false);
@@ -105,9 +139,58 @@ export function NextTaskSheet({ store, fromId, close, inputRef, today = localTod
           if (e.key === 'Tab' && ime) e.preventDefault();
         }} />
       <div className={a.chips} role="group" aria-label="날짜">
-        {choices.map(c => <button key={c.key} type="button" className={a.chip} aria-pressed={sameNextWhen(c.when, when)} data-v4-next-when={c.key}
-          onClick={() => setWhen(c.when)}>{c.label}</button>)}
+        {choices.map(c => {
+          if (c.pick) {
+            const matchedFixed = choices.some(x => x.when && sameNextWhen(x.when, when));
+            const custom = !matchedFixed && when.kind === 'day';
+            const label = custom ? `${Number(when.date.slice(5, 7))}/${Number(when.date.slice(8))} · 날짜 고르기` : c.label;
+            return (
+              <button
+                key={c.key}
+                type="button"
+                className={a.chip}
+                aria-pressed={pickOpen || custom}
+                data-v4-next-when={c.key}
+                onClick={() => setPickOpen(v => !v)}
+              >
+                {label}
+              </button>
+            );
+          }
+          return (
+            <button
+              key={c.key}
+              type="button"
+              className={a.chip}
+              aria-pressed={Boolean(c.when && sameNextWhen(c.when, when))}
+              data-v4-next-when={c.key}
+              onClick={() => {
+                if (c.when) setWhen(c.when);
+                setPickOpen(false);
+              }}
+            >
+              {c.label}
+            </button>
+          );
+        })}
       </div>
+      {pickOpen && (
+        <div className={a.datePick} data-v4-next-date-picker="">
+          <input
+            type="date"
+            className={a.dateInput}
+            aria-label="다음 할 일 날짜"
+            value={when.kind === 'day' ? when.date : today}
+            min={today}
+            onChange={e => {
+              if (isTuDate(e.target.value)) {
+                setWhen({ kind: 'day', date: e.target.value });
+                setPickOpen(false);
+              }
+            }}
+          />
+        </div>
+      )}
       <div className={a.foot}>
         <span className={a.folder} data-v4-next-folder="">{folder ?? '폴더 없음'}</span>
         <button type="button" className={a.go} disabled={busy} data-v4-next-save="" onClick={() => void submit()}>넣기</button>

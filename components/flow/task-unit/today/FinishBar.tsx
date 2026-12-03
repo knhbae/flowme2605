@@ -21,7 +21,7 @@ import { openSaveStatus, type Snack } from './preview-context';
 import { SAVE_STATUS_LABEL, SEND_UNKNOWN_TEXT, SEND_WAITING_TEXT, startSendWatch } from '../../../../lib/flow/task-unit/compute/send-watch';
 import { useSendPhase } from './use-send-phase';
 import { keyboardInset } from './reveal';
-import { nextTaskOffered } from '../../../../lib/flow/task-unit/actions/next-task';
+import { nextTaskOffered, nextTaskReviewChoices } from '../../../../lib/flow/task-unit/actions/next-task';
 import { AFTER_WRITE } from '../../../../lib/flow/task-unit/model/task-after';
 import { openNextTask } from './after/next-task-event';
 import s from './FinishBar.module.css';
@@ -64,10 +64,12 @@ const clipNote = (text: string) => text.length > 40 ? text.slice(0, 40) + '…' 
 const focusVisible = (el: EventTarget) => { try { return el instanceof Element && el.matches(':focus-visible'); } catch { return false; } };
 type Timer = { left: number; since: number; handle: ReturnType<typeof setTimeout> | null; done: () => void };
 
-export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterWrite = AFTER_WRITE, end, engaged, notice }: {
+export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterWrite = AFTER_WRITE, initialNextOpen = false, end, engaged, notice }: {
   store: TuStore; target: FinishBarTarget; feelWrite?: boolean;
-  /** 이어진 일: '+ 다음 할 일' opens the 다음 할 일 sheet (AFTER_WRITE, a live top-level task, a writable store). */
+  /** 이어진 일: '+ 다음 할 일' reveals quick chips (1일 뒤 · 3일 뒤 · 7일 뒤 · 날짜 고르기) opening NextTaskSheet. */
   afterWrite?: boolean;
+  /** Optional test hook to render the expanded next-task chips directly. */
+  initialNextOpen?: boolean;
   /** The bar is gone; D4Snackbar unmounts it and keeps the day's count. */
   end: (how: FinishBarEnd) => void;
   /** A chip or the line was used: the ignore streak starts over. */
@@ -77,6 +79,7 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterW
 }) {
   const { taskId, day } = target;
   const [mode, setMode] = useState<Mode>('chips');
+  const [nextOpen, setNextOpen] = useState(initialNextOpen);
   const [chosen, setChosen] = useState<FinishFeel | null>(null);
   const [paused, setPaused] = useState(false);
   const [timerKey, setTimerKey] = useState(0);
@@ -169,12 +172,18 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterW
     finish('closed');
     if (written && written !== had) notice({ text: '한 줄 남겼어요', pending: '한 줄 보내는 중이에요', track: [taskId], sub: '“' + clipNote(written) + '”' });
   }
-  /** + 다음 할 일: the bar goes (not an ignore) and the 다음 할 일 sheet opens inside this tap (NextTaskHost). */
-  function openNext() {
+  /** + 다음 할 일: expands the 4 S2 chips (1일 뒤 · 3일 뒤 · 7일 뒤 · 날짜 고르기) inside the bar. */
+  function toggleNextChips() {
+    if (ended.current || busy.current) return;
+    touch();
+    stopTimer();
+    setNextOpen(v => !v);
+  }
+  function pickNextChip(opts: { date?: string; pick?: boolean }) {
     if (ended.current || busy.current) return;
     touch();
     finish('closed');
-    openNextTask(taskId);
+    openNextTask(taskId, opts);
   }
   function removeChosenFeel() {
     void commit(finishUndoNoteOp(store.getRecordNotes(), taskId, day, live.current.chosen, { legacyExt: legacyExt() }));
@@ -245,6 +254,23 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterW
     return () => document.removeEventListener('keydown', onKey, true);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [taskId]);
+  // Touching another task line quietly dismisses the chips bar without getting in the way.
+  useEffect(() => {
+    if (mode !== 'chips') return;
+    const onDown = (e: PointerEvent) => {
+      if (ended.current || !root.current) return;
+      const targetEl = e.target instanceof Element ? e.target : null;
+      if (!targetEl || root.current.contains(targetEl)) return;
+      const otherLine = targetEl.closest('[data-tu-line], [data-v4-repeat-row], [data-v4-done-item]');
+      if (!otherLine) return;
+      const lineId = otherLine.getAttribute('data-tu-line') ?? otherLine.getAttribute('data-v4-done-item');
+      if (lineId === taskId || lineId === 'task:' + taskId) return;
+      finish(touched.current ? 'closed' : 'ignored');
+    };
+    document.addEventListener('pointerdown', onDown, true);
+    return () => document.removeEventListener('pointerdown', onDown, true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode, taskId]);
   // Writing: a tap outside saves and closes; the field takes the focus and the keyboard.
   useEffect(() => {
     if (mode !== 'write') return;
@@ -312,8 +338,25 @@ export function FinishBar({ store, target, feelWrite = FINISH_FEEL_WRITE, afterW
           {feelWrite && FINISH_FEELS.map(feel => <button key={feel} type="button" className={s.feel + ' ' + s[feel]} data-v4-finish-feel={feel}
             aria-pressed={chosen === feel} onClick={() => pickFeel(feel)}>{finishFeelLabel(feel)}{chosen === feel ? ' ✓' : ''}</button>)}
           <button type="button" className={s.pen + (hasNote ? ' ' + s.has : '')} data-v4-finish-pen="" onClick={openLine}>{hasNote ? '✎ 한 줄 있음' : '✎ 한 줄'}</button>
-          {nextTaskOffered(store, taskId, afterWrite) && <button type="button" className={s.next} data-v4-finish-next="" onClick={openNext}>+ 다음 할 일</button>}
+          {nextTaskOffered(store, taskId, afterWrite) && (
+            <button type="button" className={s.next} aria-expanded={nextOpen} data-v4-finish-next="" onClick={toggleNextChips}>+ 다음 할 일</button>
+          )}
         </div>}
+    {mode === 'chips' && nextOpen && nextTaskOffered(store, taskId, afterWrite) && (
+      <div className={s.nextChips} role="group" aria-label="다음 할 일 날짜" data-v4-finish-next-chips="">
+        {nextTaskReviewChoices(day).map(c => (
+          <button
+            key={c.key}
+            type="button"
+            className={s.nextChip}
+            data-v4-finish-next-chip={c.key}
+            onClick={() => pickNextChip(c.when && c.when.kind === 'day' ? { date: c.when.date } : { pick: true })}
+          >
+            {c.label}
+          </button>
+        ))}
+      </div>
+    )}
     {error && <p className={s.error} role="alert" data-v4-finish-error="">{error}</p>}
     {!error && trouble && <p className={s.error} role="status" data-v4-finish-send={phase}>{trouble}
       <button type="button" className={s.status} onClick={openSaveStatus}>{SAVE_STATUS_LABEL}</button></p>}

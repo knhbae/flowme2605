@@ -181,3 +181,87 @@ export function pastFilterFolders<F extends Pick<TuFolder, 'id' | 'deleted_at'>>
     folder => !folder.deleted_at || completed.some(([, list]) => list.some(item => item.target.folderId === folder.id)),
   );
 }
+
+export type PastRepeatEntryLike = {
+  row: { repeat: Pick<TuRepeat, 'id' | 'title'>; day: string; status: string };
+  late: boolean;
+};
+
+export type PastPauseRun<T extends PastRepeatEntryLike = PastRepeatEntryLike> = {
+  key: string;
+  repeatId: string;
+  title: string;
+  from: string;
+  to: string;
+  count: number;
+  /** e.g. '쉬는 기간 4번 건너뜀 · 12/24~1/3' */
+  label: string;
+  items: T[];
+};
+
+const shortMd = (d: string) => Number(d.slice(5, 7)) + '/' + Number(d.slice(8));
+
+/**
+ * 쉬는 기간 지난 날 한 줄 접기 (S1): folds contiguous skipped runs (>= 2 occurrences of the same repeat) into one
+ * summary row anchored on the most recent day of the run ('쉬는 기간 N번 건너뜀 · 12/24~1/3').
+ * Single-day skips stay untouched as ordinary rows.
+ */
+export function foldPausedPastRepeats<T extends PastRepeatEntryLike>(
+  repeatDays: ReadonlyMap<string, T[]> | undefined,
+): {
+  visibleDays: Map<string, T[]>;
+  runsByDay: Map<string, PastPauseRun<T>[]>;
+  foldedKeys: Set<string>;
+} {
+  const visibleDays = new Map<string, T[]>();
+  const runsByDay = new Map<string, PastPauseRun<T>[]>();
+  const foldedKeys = new Set<string>();
+  if (!repeatDays || repeatDays.size === 0) return { visibleDays, runsByDay, foldedKeys };
+
+  const byRepeat = new Map<string, T[]>();
+  for (const list of repeatDays.values()) {
+    for (const item of list) {
+      const arr = byRepeat.get(item.row.repeat.id) ?? [];
+      arr.push(item);
+      byRepeat.set(item.row.repeat.id, arr);
+    }
+  }
+
+  for (const [repeatId, items] of byRepeat) {
+    items.sort((a, b) => a.row.day.localeCompare(b.row.day));
+    let i = 0;
+    while (i < items.length) {
+      if (items[i].row.status !== 'skipped') { i++; continue; }
+      let j = i;
+      while (j < items.length && items[j].row.status === 'skipped') j++;
+      if (j - i >= 2) {
+        const runItems = items.slice(i, j);
+        const from = runItems[0].row.day;
+        const to = runItems[runItems.length - 1].row.day;
+        const count = runItems.length;
+        const title = runItems[0].row.repeat.title;
+        const run: PastPauseRun<T> = {
+          key: repeatId + '|' + from + '~' + to,
+          repeatId,
+          title,
+          from,
+          to,
+          count,
+          label: `쉬는 기간 ${count}번 건너뜀 · ${shortMd(from)}~${shortMd(to)}`,
+          items: runItems,
+        };
+        const atDay = runsByDay.get(to) ?? [];
+        atDay.push(run);
+        runsByDay.set(to, atDay);
+        for (const it of runItems) foldedKeys.add(repeatId + '|' + it.row.day);
+      }
+      i = j;
+    }
+  }
+
+  for (const [day, list] of repeatDays) {
+    const kept = list.filter(it => !foldedKeys.has(it.row.repeat.id + '|' + it.row.day));
+    if (kept.length) visibleDays.set(day, kept);
+  }
+  return { visibleDays, runsByDay, foldedKeys };
+}

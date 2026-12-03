@@ -15,6 +15,7 @@ Object.assign(globalThis, { React });
 const { AfterSection, afterShown } = req('./AfterSection') as typeof import('./AfterSection');
 const { NextTaskSheet } = req('./NextTaskSheet') as typeof import('./NextTaskSheet');
 const { FinishBar } = req('../FinishBar') as typeof import('../FinishBar');
+const { TodayDoneFold } = req('../TodayDoneFold') as typeof import('../TodayDoneFold');
 
 const DAY = '2026-12-02';
 const task = (id: string, over: Partial<TuTask> = {}): TuTask => ({
@@ -59,29 +60,76 @@ test('자세히 · 이어진 일: nothing to show is null unless opened; opened 
   assert.equal(section(makeStore([t]), t, [t], { open: true, writeAfter: false }), '');
 });
 
-test('다음 할 일 sheet: caption, title field, date chips (default = the finished task\'s later day), folder chip, 넣기', () => {
-  const from = task('f', { title: '장보기', folder_id: 'f1', do_date: '2026-12-05', status: 'done' });
+test('다음 할 일 sheet: caption, title field, S2 date chips (1일 뒤 · 3일 뒤 · 7일 뒤 · 날짜 고르기), date picker, folder chip, 넣기', () => {
+  const from = task('f', { title: '장보기', folder_id: 'f1', do_date: '2026-12-06', status: 'done' });
   const html = renderToStaticMarkup(React.createElement(NextTaskSheet, { store: makeStore([from]), fromId: 'f', close: () => {}, today: DAY }));
   assert.match(html, /role="dialog" aria-modal="true" aria-label="다음 할 일"/);
   assert.match(html, /← 장보기에서/);
   assert.match(html, /data-v4-next-title=""/);
-  for (const label of ['오늘', '내일', '12/5', '날짜 없음']) assert.ok(html.includes('>' + label + '</button>'), label);
-  assert.match(html, /aria-pressed="true" data-v4-next-when="own">12\/5</);
+  for (const label of ['오늘', '1일 뒤', '3일 뒤', '7일 뒤', '12/6', '날짜 없음', '날짜 고르기']) {
+    assert.ok(html.includes('>' + label + '</button>'), label);
+  }
+  assert.match(html, /aria-pressed="true" data-v4-next-when="own">12\/6</);
   assert.match(html, /data-v4-next-folder="">집안일</);
   assert.match(html, /data-v4-next-save="">넣기</);
+
+  // Opening with initialWhen = 3일 뒤 (2026-12-05) pre-selects 3일 뒤 chip; initialPick opens date picker.
+  const pickHtml = renderToStaticMarkup(
+    React.createElement(NextTaskSheet, {
+      store: makeStore([from]),
+      fromId: 'f',
+      close: () => {},
+      today: DAY,
+      initialWhen: { kind: 'day', date: '2026-12-05' },
+      initialPick: true,
+    }),
+  );
+  assert.match(pickHtml, /aria-pressed="true" data-v4-next-when="in-3d">3일 뒤</);
+  assert.match(pickHtml, /data-v4-next-date-picker=""/);
+
   const today = renderToStaticMarkup(React.createElement(NextTaskSheet, { store: makeStore([{ ...from, do_date: '2026-11-30' }]), fromId: 'f', close: () => {}, today: DAY }));
   assert.match(today, /aria-pressed="true" data-v4-next-when="today">오늘</);
   assert.equal(renderToStaticMarkup(React.createElement(NextTaskSheet, { store: makeStore([]), fromId: 'f', close: () => {}, today: DAY })), '');
 });
 
-test('끝낼 때 바: + 다음 할 일 only with the switch on, a writable store and a top-level task', () => {
+test('끝낼 때 바: + 다음 할 일 & S2 1일 뒤 · 3일 뒤 · 7일 뒤 · 날짜 고르기 칩', () => {
   const t = task('t1', { title: '장보기', status: 'done' });
-  const bar = (store: TuStore, afterWrite: boolean) => renderToStaticMarkup(React.createElement(FinishBar, {
-    store, target: { taskId: 't1', day: DAY, title: '장보기', undo: { firstOpId: 'op' } }, afterWrite, end: () => {}, engaged: () => {}, notice: () => {} }));
+  const bar = (store: TuStore, afterWrite: boolean, initialNextOpen = false) => renderToStaticMarkup(React.createElement(FinishBar, {
+    store, target: { taskId: 't1', day: DAY, title: '장보기', undo: { firstOpId: 'op' } }, afterWrite, initialNextOpen, end: () => {}, engaged: () => {}, notice: () => {} }));
   assert.match(bar(makeStore([t]), true), /data-v4-finish-next="">\+ 다음 할 일</);
   assert.doesNotMatch(bar(makeStore([t]), false), /다음 할 일/);
   assert.doesNotMatch(bar(makeStore([t], { readOnly: true }), true), /다음 할 일/);
   assert.doesNotMatch(bar(makeStore([{ ...t, parent_id: 'x' }]), true), /다음 할 일/);
+
+  const expanded = bar(makeStore([t]), true, true);
+  assert.match(expanded, /data-v4-finish-next-chips=""/);
+  for (const label of ['1일 뒤', '3일 뒤', '7일 뒤', '날짜 고르기']) {
+    assert.ok(expanded.includes('>' + label + '</button>'), 'FinishBar chip: ' + label);
+  }
+});
+
+test('TodayDoneFold: 방금 끝낸 1줄 아래에만 S2 다음 할 일 칩 표시 (이전 완료 줄에는 미표시)', () => {
+  const t1 = task('t1', { title: '오래전 완료', status: 'done', done_on: DAY });
+  const t2 = task('t2', { title: '방금 완료', status: 'done', done_on: DAY });
+  const html = renderToStaticMarkup(
+    React.createElement(TodayDoneFold, {
+      store: makeStore([t1, t2]),
+      today: DAY,
+      entries: [
+        { kind: 'task', key: 'task:t1', task: t1, folderTitle: null, time: null },
+        { kind: 'task', key: 'task:t2', task: t2, folderTitle: null, time: null },
+      ],
+      hasAnyFolder: false,
+      open: true,
+      onToggle: () => {},
+      justFinishedTaskId: 't2',
+    }),
+  );
+  assert.ok(html.includes('data-v4-just-done-next="t2"'), 'chips under just-finished task');
+  assert.ok(!html.includes('data-v4-just-done-next="t1"'), 'no chips under older done task');
+  for (const label of ['1일 뒤', '3일 뒤', '7일 뒤', '날짜 고르기']) {
+    assert.ok(html.includes('>' + label + '</button>'), 'TodayDoneFold chip: ' + label);
+  }
 });
 
 test('wiring: the sheet lives in D4Snackbar\'s lazy chunk; the event file has no imports', () => {

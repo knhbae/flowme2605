@@ -16,7 +16,7 @@ import { detachOps } from '../../../../lib/flow/task-unit/repeat/commands';
 import { roundMemos } from '../../../../lib/flow/task-unit/repeat/memo';
 import { resolveItemMemos } from '../../../../lib/flow/task-unit/model/item-memo';
 import { LINK_MARK_LABEL, occurrenceHasLinks } from '../../../../lib/flow/task-unit/compute/link-mark';
-import { intervalSchedule, ruleLabel } from '../../../../lib/flow/task-unit/repeat/engine';
+import { intervalRowMeta, intervalSchedule, ruleLabel } from '../../../../lib/flow/task-unit/repeat/engine';
 import { describeOccurrence, resolveRepeatOccurrence } from '../../../../lib/flow/task-unit/repeat/projection';
 import {
   activeSeriesFor, buildDeleteRepeatOp, buildOccurrenceEditOp, buildOccurrenceMenuItems,
@@ -536,6 +536,7 @@ export function RepeatRowV4({
 
   const confirmInfo = modal === 'promote' && occurrence ? promoteConfirmInfo(series, day, occurrence) : null;
   const goalRecordView = goalRow ? occurrenceView(liveRepeat, occurrence, recordUnit) : null;
+  const intervalSub = intervalRowMeta(liveRepeat, allOccurrences);
   const isPartDone = view.status === 'done' && (occurrence?.done_kind === 'partial' || (!!goalRecordView && endedPart(goalRecordView)));
 
   return (
@@ -693,6 +694,7 @@ export function RepeatRowV4({
           …
         </button>
       </div>
+      {intervalSub && <p className={s.intervalSub} data-v4-repeat-sub="">{intervalSub.full}</p>}
       {goalRecordView && <RecordMeta view={goalRecordView} as="div" className={s.recordMeta} />}
 
       {Boolean(liveRepeat.checklist.length) && (

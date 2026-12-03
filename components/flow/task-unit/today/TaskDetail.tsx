@@ -10,9 +10,9 @@
 //   6. 메모·알림 (반복: '모든 회차' = the series memo, '이번만 · 12/5' = this occurrence's note; 알림 only for timed work)
 //   7. 장소 · 비용 · 준비물 with a value, then '+' chips (하위 · 마감 · 반복 · 장소 · 비용 · 준비물 · 링크 · 사진·파일)
 //   8. a line, then 복사 · 지우기 (반복: 반복 그만두기 · 반복 지우기). No ⋯ at the top right.
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ClipboardEvent, type FormEvent, type ReactNode } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ClipboardEvent, type FormEvent, type ReactNode } from 'react';
 import { checkCommand, detachTask } from '../../../../lib/flow/task-unit/actions/commands';
-import { daysBetween, isTuDate, weekday } from '../../../../lib/flow/task-unit/compute/dates';
+import { daysBetween, isTuDate } from '../../../../lib/flow/task-unit/compute/dates';
 import { extractLinks } from '../../../../lib/flow/task-unit/compute/memo-links';
 import { followParentOp, followsParent, ownDated, ownDateOp } from '../../../../lib/flow/task-unit/compute/subtask-date';
 import { ongoingOf, ongoingWhenLabel } from '../../../../lib/flow/task-unit/model/ongoing-read';
@@ -37,8 +37,8 @@ import {
   extraKeysBySection, extraLabel, extraLimit, nextExtra, nextExtraTexts, readExtra, readExtraTexts, readOwnValues,
   REPEAT_EXTRAS_WRITE, resolveRepeatExtras, TU_EXTRA_LIMIT, type TuExtraTextValues, type TuOwnValues,
 } from '../../../../lib/flow/task-unit/model/task-extra';
-import { createFromLine, draftFromLine, getDraft, remainingEnd } from '../../../../lib/flow/task-unit/repeat/commands';
-import { intervalSchedule, nextOccurrence, occurrencesBetween, periodStartLabel, repeatUnit, ruleLabel } from '../../../../lib/flow/task-unit/repeat/engine';
+import { createFromLine, draftFromLine, getDraft, pauseSeries, remainingEnd } from '../../../../lib/flow/task-unit/repeat/commands';
+import { intervalSchedule, lastDoneDay, nextOccurrence, occurrencesBetween, periodStartLabel, repeatUnit, ruleLabel } from '../../../../lib/flow/task-unit/repeat/engine';
 import {
   activeSeriesFor, buildDeleteRepeatOp, buildOccurrenceCheckOp, buildOccurrenceEditOp, buildRepeatSplitOp,
   buildStopSeriesOp, detailApplyNote, isPastRule, isStalePromoteRepeat, PROMOTE_APPLIED_NOTICE,
@@ -53,7 +53,14 @@ import { MemoBox } from '../line/MemoBox';
 import { returnToLine } from '../line/line-return';
 import { recordTask } from '../line/TuLine';
 import { TuLineList } from '../line/TuLineList';
-import { RuleEditor, weekdays } from '../repeat/RuleEditor';
+import { RuleEditor } from '../repeat/RuleEditor';
+
+const LazyRepeatRuleSheet = lazy(() =>
+  import('../repeat/RepeatRuleSheet').then(mod => ({ default: mod.RepeatRuleSheet })),
+);
+const LazyRepeatPauseSheet = lazy(() =>
+  import('../repeat/RepeatRuleSheet').then(mod => ({ default: mod.RepeatPauseSheet })),
+);
 import s from '../repeat/RepeatEdit.module.css';
 import {
   clearStagedDetailOp, createDetailAutosave, DETAIL_AUTOSAVE_MS, releaseInFlightDetailOp,
@@ -96,8 +103,6 @@ type RepeatForwardSnapshot = {
   notifyOff: boolean;
 };
 
-const weeks = ['첫째', '둘째', '셋째', '넷째', '다섯째', '마지막'];
-const frequencies = [['daily', '매일'], ['weekdays', '평일'], ['weekly', '매주'], ['monthly', '매달'], ['yearly', '매년']] as const;
 const EMPTY_RECORDS: ReturnType<TuStore['getDayRecords']> = [];
 const noop = () => {};
 /** 12/1 감사 6절 2: a task's 알림 is kept, but timed notices are not sent yet (only the morning summary is). */
@@ -450,7 +455,9 @@ export function TaskDetail(props: TaskDetailProps) {
   repExtrasRef.current = repExtras;
   const extraComposingRef = useRef(false);
   const detailComposingRef = useRef(false);
-  const [openSec, setOpenSec] = useState<'when' | 'rule' | 'folder' | null>(null);
+  const [openSec, setOpenSec] = useState<'when' | 'folder' | null>(null);
+  const [ruleSheetOpen, setRuleSheetOpen] = useState(false);
+  const [pauseSheetOpen, setPauseSheetOpen] = useState(false);
   /** The 찾기 창 of '폴더' (a task's: it moves the task; a repeat's: it sets the series' folder like the other fields). */
   const [folderFind, setFolderFind] = useState(false);
   const [confirmDanger, setConfirmDanger] = useState<'stop' | 'delete' | null>(null);
@@ -614,8 +621,6 @@ export function TaskDetail(props: TaskDetailProps) {
   const occDone = occDesc?.status === 'done';
   const occDisabled = store.readOnly || busy || Boolean(series?.deleted_at) || (!occurrence && pastRule);
   const repeatDisabled = store.readOnly || busy || pastRule;
-  const currentDay = isTuDate(start) ? start : effectiveDay;
-  const monthMode = rule.period_only ? 'period' : rule.nth ? 'nth' : 'day';
   const selectedFolder = folderId ? liveFolders.find(f => f.id === folderId) : null;
   const repeatRecordPeriod: RecordPeriod = repeatUnit(rule) === 'week' ? 'week' : repeatUnit(rule) === 'day' ? 'day' : 'task';
   const ownerChecklistIds = new Set(occOwner?.checklist.map(i => i.id) ?? []);
@@ -857,22 +862,6 @@ export function TaskDetail(props: TaskDetailProps) {
   };
 
   // ---------- Repeat forward-scoped handlers (repeat.split / repeat.stop / repeat.delete with base) ----------
-  function pickFrequency(freq: TuRepeatRule['freq']) {
-    const n = Number(currentDay.slice(8));
-    setRule(
-      freq === 'weekly' ? { freq, weekdays: [weekday(currentDay)] }
-        : freq === 'monthly' ? { freq, month_day: n }
-          : freq === 'yearly' ? { freq, month: Number(currentDay.slice(5, 7)), month_day: n }
-            : { freq },
-    );
-  }
-
-  function toggleWeekday(d: number) {
-    const selected = new Set(rule.weekdays ?? []);
-    if (selected.has(d)) selected.delete(d); else selected.add(d);
-    setRule(selected.size ? { freq: 'weekly', weekdays: [...selected].sort((a, b) => a - b) } : { freq: 'weekly', period_only: true });
-  }
-
   function changeRepeatGoal(nextMode: RecordMode, goal: Goal | null) {
     setRepGoalMode(nextMode);
     if (nextMode === 'check') setRepGoal(null);
@@ -1647,76 +1636,19 @@ export function TaskDetail(props: TaskDetailProps) {
               </div>
             )}
 
-            <button type="button" className={v4.drow} data-v4-detail-row="repeat-rule" aria-expanded={openSec === 'rule'}
-              disabled={repeatDisabled} onClick={() => setOpenSec(openSec === 'rule' ? null : 'rule')}>
+            <button type="button" className={v4.drow} data-v4-detail-row="repeat-rule" aria-expanded={ruleSheetOpen}
+              disabled={repeatDisabled} onClick={() => setRuleSheetOpen(true)}>
               {label('반복 규칙', 'rule')}
               <span className={v4.dval} data-v4-rule-summary="">{repeatRuleSummary}</span>
               <span aria-hidden="true">›</span>
             </button>
-            {openSec === 'rule' && (
-              <div className={s.detailExpand} data-v4-rsec-rule="">
-                <div className={s.choices} role="group" aria-label="반복 종류">
-                  {series!.rule.interval && <button type="button" aria-pressed={!!rule.interval} onClick={() => setRule(series!.rule)}>끝낸 날부터 {ruleLabel(series!.rule)}</button>}
-                  {frequencies.map(([freq, label]) => (
-                    <button key={freq} type="button" aria-pressed={!rule.interval && rule.freq === freq} onClick={() => pickFrequency(freq)}>{label}</button>
-                  ))}
-                </div>
-                {rule.freq === 'weekly' && !rule.interval && (
-                  <div className={s.choices} role="group" aria-label="요일">
-                    {weekdays.map((name, i) => (
-                      <button type="button" key={name} aria-label={name + '요일'} aria-pressed={Boolean(rule.weekdays?.includes(i + 1))}
-                        onClick={() => toggleWeekday(i + 1)}>{name}</button>
-                    ))}
-                    {rule.period_only && <small className={s.memoHint}>요일 없이 그 주 안에</small>}
-                  </div>
-                )}
-                {rule.freq === 'monthly' && !rule.interval && (
-                  <label className={s.fieldRow}>매달 하는 때
-                    <select value={monthMode} onChange={e => setRule(e.target.value === 'period' ? { freq: 'monthly', period_only: true }
-                      : e.target.value === 'nth' ? { freq: 'monthly', nth: { week: 1, weekday: weekday(currentDay) } }
-                        : { freq: 'monthly', month_day: Number(currentDay.slice(8)) })}>
-                      <option value="day">날짜</option><option value="nth">몇째 요일</option><option value="period">날짜 없이 그 달 안에</option>
-                    </select>
-                  </label>
-                )}
-                {rule.freq === 'yearly' && (
-                  <label className={s.fieldRow}>월
-                    <select value={rule.month} onChange={e => setRule({ ...rule, month: Number(e.target.value) })}>
-                      {Array.from({ length: 12 }, (_, i) => <option key={i} value={i + 1}>{i + 1}월</option>)}
-                    </select>
-                  </label>
-                )}
-                {((rule.freq === 'monthly' && !rule.interval && monthMode === 'day') || rule.freq === 'yearly') && (
-                  <label className={s.fieldRow}>일
-                    <select aria-label="반복 날짜" value={rule.month_day} onChange={e => setRule({ ...rule, month_day: Number(e.target.value) })}>
-                      {Array.from({ length: 31 }, (_, i) => <option key={i} value={i + 1}>{i + 1}일</option>)}
-                    </select>
-                  </label>
-                )}
-                {rule.freq === 'monthly' && rule.nth && (
-                  <div className={s.choices}>
-                    <label className={s.fieldRow}>순서
-                      <select value={rule.nth.week} onChange={e => setRule({ ...rule, nth: { week: Number(e.target.value), weekday: rule.nth!.weekday } })}>
-                        {weeks.map((n, i) => <option key={n} value={i === 5 ? -1 : i + 1}>{n}</option>)}
-                      </select>
-                    </label>
-                    <label className={s.fieldRow}>요일
-                      <select value={rule.nth.weekday} onChange={e => setRule({ ...rule, nth: { week: rule.nth!.week, weekday: Number(e.target.value) } })}>
-                        {weekdays.map((n, i) => <option key={n} value={i + 1}>{n}요일</option>)}
-                      </select>
-                    </label>
-                  </div>
-                )}
-                {/* 자세히 정리: 끝 lives inside 반복 규칙 (summary '매일 · 끝 없음'). */}
-                <label className={s.fieldRow} data-v4-rsec-ends="">끝
-                  <select value={ends.kind} onChange={e => setEnds(e.target.value === 'until' ? { kind: 'until', date: currentDay }
-                    : e.target.value === 'count' ? { kind: 'count', count: 1 } : { kind: 'none' })}>
-                    <option value="none">없음</option><option value="until">날짜까지</option><option value="count">횟수</option>
-                  </select>
-                </label>
-                {ends.kind === 'until' && <label className={s.fieldRow}>마지막 날<input type="date" required value={ends.date} min={start} onChange={e => setEnds({ kind: 'until', date: e.target.value })} /></label>}
-                {ends.kind === 'count' && <label className={s.fieldRow}>몇 번<input type="number" min="1" step="1" required value={ends.count || ''} onChange={e => setEnds({ kind: 'count', count: Number(e.target.value) })} /></label>}
-              </div>
+            {!pastRule && (
+              <button type="button" className={v4.drow} data-v4-detail-row="repeat-pause" data-v4-repeat-pause-open=""
+                disabled={repeatDisabled} onClick={() => setPauseSheetOpen(true)}>
+                {label('쉬는 기간', 'cal')}
+                <span className={v4.dval + ' ' + v4.dmute}>+ 추가</span>
+                <span aria-hidden="true">›</span>
+              </button>
             )}
           </>
         ) : (
@@ -1981,8 +1913,83 @@ export function TaskDetail(props: TaskDetailProps) {
         : <div className={v4.dbody}>{body}</div>}
 
       {!isRepeat && repeatDraft && (
-        <RuleEditor draft={repeatDraft} minDay={today} close={() => setRepeatDraft(null)}
+        <RuleEditor draft={repeatDraft} minDay={today} pane={pane} close={() => setRepeatDraft(null)}
           save={draft => Promise.resolve(createFromLine(store, taskId, draft)).then(() => setRepeatDraft(null))} />
+      )}
+
+      {isRepeat && series && ruleSheetOpen && (
+        <Suspense fallback={null}>
+          <LazyRepeatRuleSheet
+            pane={pane}
+            showExtras={false}
+            minDay={effectiveDay}
+            lastDoneOn={lastDoneDay(occOwner ?? series, occurrences)}
+            draft={{
+              title: repTitle,
+              memo: memo || null,
+              folder_id: folderId,
+              time: time || null,
+              checklist: items,
+              rule,
+              start_date: start,
+              ends,
+              notify_off: notifyOff,
+              goal: repGoalMode === 'check' ? null : repGoalMode === 'pct' ? { target: 100, unit: '%' } : repGoal,
+            }}
+            pauseContext={!pastRule ? {
+              repeat: occOwner ?? series,
+              occurrences,
+              defaultFrom: effectiveDay,
+              onPause: async (from, to) => {
+                const res = await pauseSeries(store, occOwner ?? series, from, to);
+                if (res.count > 0 && res.firstOpId) {
+                  snack({ text: `쉬는 기간 ${res.count}번을 건너뛰었어요`, undo: { firstOpId: res.firstOpId } });
+                }
+              },
+            } : undefined}
+            save={async nextDraft => {
+              const nextTime = nextDraft.time?.slice(0, 5) ?? '';
+              const nextGoal = nextDraft.goal ?? null;
+              const nextGoalMode = goalModeFromRepeat(nextGoal);
+              setRule(nextDraft.rule);
+              setEnds(nextDraft.ends);
+              setStart(nextDraft.start_date);
+              setTime(nextTime);
+              setRepGoalMode(nextGoalMode);
+              setRepGoal(nextGoal);
+              repeatDraftRef.current = {
+                ...repeatDraftRef.current,
+                rule: nextDraft.rule,
+                ends: nextDraft.ends,
+                start: nextDraft.start_date,
+                time: nextTime,
+                repGoalMode: nextGoalMode,
+                repGoal: nextGoal,
+              };
+              await commitRepeatForward({ closeAfter: false, silentValidation: false, flushStore: false });
+            }}
+            close={() => setRuleSheetOpen(false)}
+          />
+        </Suspense>
+      )}
+
+      {isRepeat && series && pauseSheetOpen && (
+        <Suspense fallback={null}>
+          <LazyRepeatPauseSheet
+            pane={pane}
+            repeat={occOwner ?? series}
+            occurrences={occurrences}
+            minDay={effectiveDay}
+            defaultFrom={effectiveDay}
+            onPause={async (from, to) => {
+              const res = await pauseSeries(store, occOwner ?? series, from, to);
+              if (res.count > 0 && res.firstOpId) {
+                snack({ text: `쉬는 기간 ${res.count}번을 건너뛰었어요`, undo: { firstOpId: res.firstOpId } });
+              }
+            }}
+            close={() => setPauseSheetOpen(false)}
+          />
+        </Suspense>
       )}
 
       {recordSheetOpen && (

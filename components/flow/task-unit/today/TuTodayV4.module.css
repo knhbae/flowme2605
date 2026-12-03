@@ -1040,3 +1040,8 @@
 .root .pastFolderList > button[aria-pressed="true"] { background: var(--v4-accbg); color: var(--v4-ink);
   box-shadow: inset 0 0 0 1.5px var(--v4-sel-line); font-weight: 600; }
 .root .pastFolderList > button[aria-pressed="true"]::before { content: "✓ "; color: var(--v4-accd); font-weight: 700; }
+.pastPauseWrap { padding: 2px 16px 6px; }
+.root .pastPause { display: flex; align-items: center; justify-content: space-between; gap: 8px; width: 100%; min-height: 44px; padding: 6px 12px;
+  border: 0; border-radius: var(--v4-r-md); background: var(--v4-field); color: var(--v4-ink2); font: inherit; font-size: 13px; text-align: start; cursor: pointer; }
+.root .pastPause b { color: var(--v4-ink); font-weight: 600; }
+.root .pastPause:active { background: var(--v4-press); }

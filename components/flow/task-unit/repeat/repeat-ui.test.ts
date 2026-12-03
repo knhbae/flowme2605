@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { createRequire } from 'node:module';
+import path from 'node:path';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import type { TuRepeat } from '../../../../lib/flow/task-unit/model/stage3';
@@ -15,11 +17,36 @@ const req=createRequire(__filename);
 req.extensions['.css']=m=>{m.exports={};};
 Object.assign(globalThis,{React});
 const {RepeatList,FolderRepeats}=req('./RepeatList') as typeof import('./RepeatList');
-const {RuleEditor}=req('./RuleEditor') as typeof import('./RuleEditor');
+const {RepeatRuleSheet}=req('./RepeatRuleSheet') as typeof import('./RepeatRuleSheet');
 const {PropertyBar}=req('../line/PropertyBar') as typeof import('../line/PropertyBar');
 const {LineMenu}=req('../today/LineMenu') as typeof import('../today/LineMenu');
 const html=(type:React.ElementType,props:object)=>renderToStaticMarkup(React.createElement(type,props));
 const today='2026-11-18',day='2026-11-19',noop=()=>{};
+function renderTree<P>(Comp:(props:P)=>React.ReactNode,props:P):React.ReactNode{
+  const internals=(React as unknown as {
+    __CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE?:{H?:unknown};
+  }).__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
+  const prev=internals?.H;
+  const dispatcher={
+    useState:(init:unknown)=>[typeof init==='function'?(init as ()=>unknown)():init,()=>{}],
+    useMemo:(fn:()=>unknown)=>fn(),
+    useCallback:(fn:unknown)=>fn,
+    useRef:(init:unknown)=>({current:init}),
+    useEffect:()=>{},
+    useLayoutEffect:()=>{},
+    useContext:(ctx:{_currentValue?:unknown})=>ctx._currentValue,
+    useSyncExternalStore:(_sub:unknown,getSnap:()=>unknown)=>getSnap(),
+  };
+  if(internals)internals.H=dispatcher;
+  try{return Comp(props);}finally{if(internals)internals.H=prev;}
+}
+function findElement(node:React.ReactNode,pred:(el:React.ReactElement<Record<string,unknown>>)=>boolean):React.ReactElement<Record<string,unknown>>|null{
+  if(!node || typeof node!=='object')return null;
+  if(Array.isArray(node)){for(const child of node){const hit=findElement(child,pred);if(hit)return hit;}return null;}
+  const el=node as React.ReactElement<Record<string,unknown>>;
+  if(pred(el))return el;
+  return el.props && 'children' in el.props ? findElement(el.props.children as React.ReactNode,pred) : null;
+}
 async function sample(run:(store:TuStore,rule:TuRepeat)=>Promise<void>|void){
   const storage=new Map<string,string>();
   const store=await createTuStore({owner:'s3-static-ui',database:memoryDatabase({durable:true}),autoSync:false,tabs:{},
@@ -46,14 +73,26 @@ test('today/calendar project an editable virtual row with stable repeat and day 
 test('folder rule header opens the same editor that the writing bar exposes; picker renders saved controls and cancellation',async()=>{
   await sample((store,repeat)=>{
     assert.ok(html(FolderRepeats,{store,folderId:null,today}).includes('매주 월·목'));
-    const rule=html(RuleEditor,{draft:repeat,minDay:today,save:async()=>{},close:noop});
-    for(const text of ['매일','평일','매주','매달','매년','월요일','목요일','시작하는 날','횟수','이 반복은 알림 끄기','취소','저장'])
+    // Folder rule header (RepeatList.tsx) and the writing line (TuLine.tsx) both open RuleEditor, which lazy-loads RepeatRuleSheet.
+    assert.match(fs.readFileSync(path.join(__dirname,'RepeatList.tsx'),'utf8'),/<RuleEditor\b/);
+    assert.match(fs.readFileSync(path.join(__dirname,'../line/TuLine.tsx'),'utf8'),/<RuleEditor\b/);
+    assert.match(fs.readFileSync(path.join(__dirname,'RuleEditor.tsx'),'utf8'),/import\(['"]\.\/RepeatRuleSheet['"]\)/);
+    const rule=html(RepeatRuleSheet,{draft:repeat,minDay:today,save:async()=>{},close:noop});
+    for(const text of ['매일','평일마다','매주','매달','매달 말일','매년','월요일','목요일','시작하는 날','끝 없음','날짜까지','몇 번','이 반복은 알림 끄기','취소','저장'])
       assert.ok(rule.includes(text),text);
     assert.match(rule,/aria-label="목요일" aria-pressed="true"/);assert.match(rule,/aria-label="화요일" aria-pressed="false"/);
+    let saved=false,closed=false;
+    const tree=renderTree(RepeatRuleSheet,{draft:repeat,minDay:today,save:async()=>{saved=true;},close:()=>{closed=true;}});
+    const cancelBtn=findElement(tree,el=>el.type==='button' && el.props.children==='취소');
+    assert.ok(cancelBtn,'cancel button rendered');
+    (cancelBtn.props.onClick as ()=>void)();
+    assert.equal(closed,true,'cancel closes the sheet');
+    assert.equal(saved,false,'cancel does not save');
     const bar=html(PropertyBar,{when:{do_unit:'day',do_date:today,do_time:null},due:null,folderId:null,folders:[],
       onDay:noop,onDue:noop,onFolder:noop,onRepeat:noop,createFolder:noop,close:noop});
     assert.match(bar,/>반복<\/button>/);
     assert.deepEqual(store.getOccurrences(),[]);
+    assert.deepEqual(store.getRepeats().map(r=>({id:r.id,rule:r.rule,time:r.time})),[{id:repeat.id,rule:repeat.rule,time:repeat.time}]);
   });
 });
 test('changing the folder rule after checking today, then stopping it, leaves one checked row bound to the original occurrence',async()=>{
@@ -85,10 +124,10 @@ test('timed normal tasks expose the notification toggle and edited occurrences r
 });
 test('rule editor: a 매주/매달 안에 series names the week or month it starts with under 시작하는 날',()=>{
   const base={title:'걷기',folder_id:null,memo:null,time:null,checklist:[],notify_off:false,ends:{kind:'none'} as const};
-  const week=html(RuleEditor,{draft:{...base,rule:{freq:'weekly',period_only:true},start_date:'2026-11-25'},minDay:'2026-11-25',save:async()=>{},close:noop});
+  const week=html(RepeatRuleSheet,{draft:{...base,rule:{freq:'weekly',period_only:true},start_date:'2026-11-25'},minDay:'2026-11-25',save:async()=>{},close:noop});
   assert.match(week,/data-tu-period-start="">11\/23\(월\) 주부터</);assert.ok(week.includes('시작하는 날'));
-  const month=html(RuleEditor,{draft:{...base,rule:{freq:'monthly',period_only:true},start_date:'2026-11-25'},minDay:'2026-11-25',save:async()=>{},close:noop});
+  const month=html(RepeatRuleSheet,{draft:{...base,rule:{freq:'monthly',period_only:true},start_date:'2026-11-25'},minDay:'2026-11-25',save:async()=>{},close:noop});
   assert.match(month,/data-tu-period-start="">11월부터</);
-  const days=html(RuleEditor,{draft:{...base,rule:{freq:'weekly',weekdays:[3]},start_date:'2026-11-25'},minDay:'2026-11-25',save:async()=>{},close:noop});
+  const days=html(RepeatRuleSheet,{draft:{...base,rule:{freq:'weekly',weekdays:[3]},start_date:'2026-11-25'},minDay:'2026-11-25',save:async()=>{},close:noop});
   assert.doesNotMatch(days,/data-tu-period-start/);
 });

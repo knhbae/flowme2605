@@ -290,10 +290,12 @@ test('1. 공통 칸 순서 스냅샷: 일반 자세히와 반복 자세히가 �
     '알림',
     '장소',
   ]);
+  assert.ok(!normalHtml.includes('쉬는 기간'), '쉬는 기간 row appears only in repeat detail');
   assert.deepEqual(extractLabels(repeatHtml), [
     '오늘 기록',
     '날짜·시간',
     '반복 규칙',
+    '쉬는 기간',
     '걸리는 시간',
     '폴더',
     '모든 회차',
@@ -319,6 +321,7 @@ test('1. 공통 칸 순서 스냅샷: 일반 자세히와 반복 자세히가 �
     '오늘 기록',
     '날짜·시간',
     '반복 규칙',
+    '쉬는 기간',
     '폴더',
     '모든 회차',
     '이번만',

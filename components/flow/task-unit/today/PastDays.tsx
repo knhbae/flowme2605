@@ -11,6 +11,7 @@ import {
   filterPastMemosByFolder,
   filterPastRepeatsByFolder,
   filterPastTasksByFolder,
+  foldPausedPastRepeats,
   pageCompletedGroups,
   pastDayCounts,
   pastDaySummary,
@@ -73,6 +74,7 @@ export function PastDays({
   const [doneMenu, setDoneMenu] = useState<FinishedItem | null>(null);
   const [reopenBusy, setReopenBusy] = useState(false);
   const [reopenError, setReopenError] = useState(false);
+  const [openPauses, setOpenPauses] = useState<ReadonlySet<string>>(() => new Set());
 
   const actions = useOptionalTaskActions();
   const workspaceTasks = useWorkspaceTasks(store);
@@ -100,6 +102,10 @@ export function PastDays({
     () => filterPastRepeatsByFolder(repeatDays, effectiveFolderId),
     [repeatDays, effectiveFolderId],
   );
+  const foldedRepeats = useMemo(
+    () => foldPausedPastRepeats(filteredRepeats),
+    [filteredRepeats],
+  );
   const filteredMemos = useMemo(
     () => filterPastMemosByFolder(memos, effectiveFolderId),
     [memos, effectiveFolderId],
@@ -117,9 +123,10 @@ export function PastDays({
     for (const [day, list] of filteredMemos) {
       if (day && day < today && list.some(m => !m.deleted_at && m.body.trim())) days.push(day);
     }
-    for (const day of filteredRepeats?.keys() ?? []) days.push(day);
+    for (const day of foldedRepeats.visibleDays.keys()) days.push(day);
+    for (const day of foldedRepeats.runsByDay.keys()) days.push(day);
     return days;
-  }, [filteredHistory, filteredMemos, today, filteredRepeats]);
+  }, [filteredHistory, filteredMemos, today, foldedRepeats]);
 
   const { days, more } = pastPage(filteredTasks, today, pages, undefined, traces, focus?.date);
 
@@ -239,7 +246,8 @@ export function PastDays({
     {mode === 'all' ? <>
       {!days.length && <p className={v4.pastNone}>{activeFolder ? '이 폴더에 지난 날 기록이 없습니다.' : '지난 날에 적힌 할 일이 없습니다.'}</p>}
       {days.map((day, i) => {
-        const dayRepeats = filteredRepeats?.get(day.date) ?? [];
+        const dayRepeats = foldedRepeats.visibleDays.get(day.date) ?? [];
+        const dayPauses = foldedRepeats.runsByDay.get(day.date) ?? [];
         const { done, undone } = pastDayCounts(day.tasks, dayRepeats);
         const summary = pastDaySummary(done, undone);
         const dayHistory = filteredHistory.get(day.date);
@@ -267,6 +275,35 @@ export function PastDays({
           {dayRepeats.map(({ row, late }) => <div key={row.repeat.id + '|' + row.day} className={v4.pastRepeat}>
             <RepeatOccurrenceRow store={store} repeat={row.repeat} day={row.day} occurrence={row.occurrence} today={today} projected={row} past late={late} />
           </div>)}
+          {dayPauses.map(run => {
+            const expanded = openPauses.has(run.key);
+            return (
+              <div key={run.key} className={v4.pastPauseWrap}>
+                <button
+                  type="button"
+                  className={v4.pastPause}
+                  data-v4-past-pause={run.key}
+                  aria-expanded={expanded}
+                  onClick={() =>
+                    setOpenPauses(prev => {
+                      const next = new Set(prev);
+                      if (!next.delete(run.key)) next.add(run.key);
+                      return next;
+                    })
+                  }
+                >
+                  <span><b>{run.label}</b> · {run.title}</span>
+                  <span aria-hidden="true">{expanded ? '⌄' : '›'}</span>
+                </button>
+                {expanded &&
+                  run.items.map(({ row, late }) => (
+                    <div key={row.repeat.id + '|' + row.day} className={v4.pastRepeat}>
+                      <RepeatOccurrenceRow store={store} repeat={row.repeat} day={row.day} occurrence={row.occurrence} today={today} projected={row} past late={late} />
+                    </div>
+                  ))}
+              </div>
+            );
+          })}
           {dayMemos.map(m =>
             <p key={m.id} className={v4.pastMemo} data-tu-past-memo={m.id}><span>메모</span>{m.body}</p>)}
           {dayHistory && <div className={v4.pastTrace}><DayHistory entries={dayHistory} today={today} day={day.date}/></div>}

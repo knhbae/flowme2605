@@ -44,11 +44,14 @@ test('D1 매년 여러 달: every chosen month, 31 = the month\'s last day; coun
   for (const r of [quarter, half, feb, repeat({ freq: 'yearly', months: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12], month_day: 15 })]) agree(r, START, '2029-03-31');
   const counted = repeat({ freq: 'yearly', months: [3, 9], month_day: 10 }, { ends: { kind: 'count', count: 3 } });
   assert.deepEqual(occurrencesBetween(counted, START, '2030-12-31'), ['2027-03-10', '2027-09-10', '2028-03-10']);
-  // The single-month yearly rule is unchanged.
+  // The single-month yearly rule uses 말일 for day 31 (기획 §3-1 #2) and keeps ≤30 as N일.
   const single = repeat({ freq: 'yearly', month: 5, month_day: 31 });
   assert.deepEqual(occurrencesBetween(single, START, '2028-12-31'), ['2027-05-31', '2028-05-31']);
   agree(single, START, '2028-12-31');
-  assert.equal(ruleLabel(single.rule), '매년 5월 31일');
+  assert.equal(ruleLabel(single.rule), '매년 5월 말일');
+  assert.equal(ruleLabel({ freq: 'yearly', month: 5, month_day: 30 }), '매년 5월 30일');
+  assert.equal(ruleLabel({ freq: 'yearly', months: [2, 8], month_day: 30 }), '매년 2·8월 30일');
+  assert.equal(ruleLabel({ freq: 'monthly', month_day: 30 }), '매달 30일');
 });
 
 test('D2 세는 기준: from:\'plan\' keeps the planned grid; without it the next round counts from the day it was finished', () => {
