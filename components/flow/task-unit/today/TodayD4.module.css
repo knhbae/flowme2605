@@ -143,6 +143,7 @@
 .sideCheck { flex: none; display: grid; place-items: center; width: 44px; height: 44px; background: none; }
 .sideCheck > span { display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; border: 1.5px solid var(--v4-cbb); font-size: 12px; color: var(--v4-onacc); }
 .sideCheck[aria-pressed="true"] > span { background: var(--v4-flow); border-color: transparent; }
+.sideCheck[data-milestone-mark] > span { border: 0; color: var(--v4-flow); font-size: 16px; }
 .sideTitle { flex: 1; min-width: 0; min-height: 44px; padding: 0 4px; background: none; text-align: start; font-size: 16px; color: var(--v4-ink); overflow-wrap: anywhere; }
 .sideRow[data-done] .sideTitle { color: var(--v4-ink3); text-decoration: line-through; }
 .sideMore { flex: none; width: 44px; min-height: 44px; background: none; color: var(--v4-more); font-size: 18px; }

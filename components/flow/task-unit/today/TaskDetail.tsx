@@ -16,6 +16,7 @@ import { daysBetween, isTuDate, weekday } from '../../../../lib/flow/task-unit/c
 import { extractLinks } from '../../../../lib/flow/task-unit/compute/memo-links';
 import { followParentOp, followsParent, ownDated, ownDateOp } from '../../../../lib/flow/task-unit/compute/subtask-date';
 import { ongoingOf, ongoingWhenLabel } from '../../../../lib/flow/task-unit/model/ongoing-read';
+import { milestoneFlag } from '../../../../lib/flow/task-unit/model/task-base';
 import { isImeComposing } from '../../../../lib/flow/task-unit/compute/line-input';
 import {
   buildRepeatProgressTimeline, buildTaskProgressTimeline, DETAIL_TIMELINE_PC_LIMIT, DETAIL_TIMELINE_PHONE_LIMIT,
@@ -1606,7 +1607,8 @@ export function TaskDetail(props: TaskDetailProps) {
               aria-label={occDone ? '이번 회차 끝냄 취소' : '이번 회차 끝냄'} disabled={occDisabled}
               onClick={() => void toggleRepeatDone()}><span aria-hidden="true">✓</span></button>
           ) : (
-            <button type="button" className={v4.dcheck} aria-pressed={checkDone}
+            milestoneFlag(taskRow) ? <span className={v4.dcheck} role="img" aria-label="이정표" data-milestone-mark=""><span aria-hidden="true">⚑</span></span>
+            : <button type="button" className={v4.dcheck} aria-pressed={checkDone}
               {...(checkDone ? { 'data-v4-uncheck': '' } : { 'data-v4-check': '' })}
               aria-label={checkDone ? '끝냄 취소' : '끝냄'}
               disabled={store.readOnly} onClick={() => void toggleNormalDone()}><span aria-hidden="true">✓</span></button>

@@ -36,6 +36,7 @@ import type { TuTask } from '../../../../lib/flow/task-unit/model/types';
 import { activeSeriesFor } from '../../../../lib/flow/task-unit/repeat/edit-model';
 import { projectRepeats } from '../../../../lib/flow/task-unit/repeat/projection';
 import { isOpenOngoing } from '../../../../lib/flow/task-unit/model/ongoing-read';
+import { milestoneFlag } from '../../../../lib/flow/task-unit/model/task-base';
 import { openRepeatDetail, snack } from './preview-context';
 import { occurrenceFinishOps, taskFinishOps } from './record/record-model';
 import { RecordSheetFor } from './record/RecordSlots';
@@ -1574,7 +1575,7 @@ export function PcTimePanel({
                       const doneMark = item.done ? <span className={s.doneMark} data-v4-block-done="" aria-hidden="true">✓</span> : null;
                       // v5 r2: a circle at the block's right end appears on mouse hover (or keyboard focus) and finishes it in one
                       // click, where the block is wide enough; a done block (✓) and a 하는 중 one (기록하기) have none.
-                      const showCheck = !item.done && !(item.kind === 'task' && isOpenOngoing(item.task))
+                      const showCheck = !item.done && !(item.kind === 'task' && (isOpenOngoing(item.task) || milestoneFlag(item.task)))
                         && (gridView === 'day' ? item.lanes <= 2 : gridView === '3day' && item.lanes === 1);
                       const checkButton = showCheck ? (
                         <button type="button"
@@ -2001,7 +2002,7 @@ export function PcTimePanel({
                     <button type="button" data-v4-block-act="record" disabled={store.readOnly}
                       onClick={() => { closeMenus(); setRecordId(popTask.id); }}>기록하기</button>
                   ) : (
-                    <button type="button" data-v4-block-act="done" disabled={store.readOnly}
+                    <button type="button" data-v4-block-act="done" disabled={store.readOnly || milestoneFlag(popTask)}
                       title={popover.slotTotal > 1 ? '할 일 하나라서 다른 칸도 함께 끝나요' : undefined}
                       onClick={() => void finishTaskBlock(popTask.id)}>끝냄</button>
                   )}

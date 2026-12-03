@@ -17,6 +17,7 @@ import type { TuFolder, TuOccurrence, TuRepeat, TuTask } from '../../../../lib/f
 import { FolderIcon, folderColors } from '../folders/FolderIcon';
 import { V14Icon } from '../v14-icons';
 import s from '../v14-ui.module.css';
+import { milestoneFlag } from '../../../../lib/flow/task-unit/model/task-base';
 import {
   classifyOverdueAndDueWaiting,
   dueSoonStatus,
@@ -325,12 +326,13 @@ export function DueSoonPastRows({
             <button
               type="button"
               className={s.rowCk}
-              aria-label="끝냄"
+              aria-label={milestoneFlag(t) ? '이정표' : '끝냄'}
               aria-pressed="false"
-              disabled={store.readOnly}
+              data-milestone-mark={milestoneFlag(t) ? '' : undefined}
+              disabled={store.readOnly || milestoneFlag(t)}
               onClick={() => void store.setDone(t.id, true, today)}
             >
-              <i aria-hidden="true" />
+              <i aria-hidden="true">{milestoneFlag(t) ? '⚑' : null}</i>
             </button>
             <button type="button" className={s.rowBodyBtn} onClick={() => openDetail?.(t.id)}>
               <div className={s.rowTitle}>{t.title}</div>
@@ -417,12 +419,13 @@ export function DueWaitingFold({
               <button
                 type="button"
                 className={s.rowCk}
-                aria-label="끝냄"
+                aria-label={milestoneFlag(t) ? '이정표' : '끝냄'}
                 aria-pressed="false"
-                disabled={store.readOnly}
+                data-milestone-mark={milestoneFlag(t) ? '' : undefined}
+                disabled={store.readOnly || milestoneFlag(t)}
                 onClick={() => void store.setDone(t.id, true, today)}
               >
-                <i aria-hidden="true" />
+                <i aria-hidden="true">{milestoneFlag(t) ? '⚑' : null}</i>
               </button>
               <button type="button" className={s.rowBodyBtn} onClick={() => openDetail?.(t.id)}>
                 <div className={s.rowTitle}>{t.title}</div>

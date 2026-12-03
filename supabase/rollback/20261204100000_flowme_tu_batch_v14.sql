@@ -51,8 +51,10 @@ begin
     raise exception 'BASE_CHANGED tu_flow_project_v1(text,text) expected 78b13227389f9fe434bac38c03062872 or d6c7473e7f3094cf8a7912c119a5dc1c got %',got;
   end if;
   select md5(replace(p.prosrc,E'\r','')) into got from pg_proc p where p.oid=to_regprocedure('flowme_private.tu_morning_rows_internal_v1(uuid,date)');
-  if got is distinct from '89b07f59c3fdc28af52d04d4b3409d66' and got is distinct from '56ed447d875f6b51010b10a1cd5c2119' then
-    raise exception 'BASE_CHANGED tu_morning_rows_internal_v1(uuid,date) expected 89b07f59c3fdc28af52d04d4b3409d66 or 56ed447d875f6b51010b10a1cd5c2119 got %',got;
+  -- 21445e5c…: 20261204110000 (own_values NULL fix) applied on top; this file puts the 20261123090000 body back either way.
+  if got is distinct from '89b07f59c3fdc28af52d04d4b3409d66' and got is distinct from '21445e5c7b3ab430f443de525b897cc9'
+     and got is distinct from '56ed447d875f6b51010b10a1cd5c2119' then
+    raise exception 'BASE_CHANGED tu_morning_rows_internal_v1(uuid,date) expected 89b07f59c3fdc28af52d04d4b3409d66 or 21445e5c7b3ab430f443de525b897cc9 or 56ed447d875f6b51010b10a1cd5c2119 got %',got;
   end if;
   select md5(replace(p.prosrc,E'\r','')) into got from pg_proc p where p.oid=to_regprocedure('flowme_private.tu_folder_stage2(jsonb,jsonb)');
   if got is distinct from '770ff3ae051ba949b918de76c6b4d37a' and got is distinct from '33660a00f6adc9b6d500b2243b741bde' then

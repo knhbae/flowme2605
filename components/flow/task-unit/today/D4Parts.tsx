@@ -9,6 +9,7 @@ import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import { snack } from './preview-context';
 import { SheetHead, useSheetClose } from './SheetShell';
 import d4 from './TodayD4.module.css';
+import { milestoneFlag } from '../../../../lib/flow/task-unit/model/task-base';
 
 /** A month to pick a day from (날짜 고르기). Monday first, like the rest of the app. */
 export function D4Calendar({ value, pick }: { value: string; pick: (day: string) => void }) {
@@ -124,7 +125,7 @@ export function FolderHeadMenu({ folderTitle, day, count, move, open, close }: {
  * (tick, title → 자세히, ⋯ menu). Today is not repeated here (it is the list in the middle). Writing goes through + 할 일.
  */
 export function SideDayList({ store, day, today, lines, repeats, folderTitle, openMenu, openDetail }: {
-  store: TuStore; day: string; today: string; lines: readonly { task: { id: string; title: string; status: string; folder_id: string | null } }[];
+  store: TuStore; day: string; today: string; lines: readonly { task: { id: string; title: string; status: string; folder_id: string | null; own_values?: unknown } }[];
   repeats: React.ReactNode; folderTitle: (id: string) => string | null; openMenu: (id: string) => void; openDetail: (id: string) => void;
 }) {
   const groups = new Map<string | null, typeof lines[number][]>();
@@ -132,8 +133,9 @@ export function SideDayList({ store, day, today, lines, repeats, folderTitle, op
   const ordered = [...groups.entries()].sort(([a], [b]) => (a === null ? -1 : b === null ? 1 : 0));
   const open = lines.filter(l => l.task.status === 'open').length;
   const row = ({ task }: typeof lines[number]) => <div key={task.id} className={d4.sideRow} data-v4-side-line={task.id} data-done={task.status === 'done' || undefined}>
-    <button type="button" className={d4.sideCheck} aria-label={task.status === 'done' ? '끝냄 취소' : '끝냄'} aria-pressed={task.status === 'done'} disabled={store.readOnly}
-      onClick={() => void store.setDone(task.id, task.status !== 'done', localToday())}><span aria-hidden="true">{task.status === 'done' ? '✓' : ''}</span></button>
+    {milestoneFlag(task) ? <span className={d4.sideCheck} role="img" aria-label="이정표" data-milestone-mark=""><span aria-hidden="true">⚑</span></span>
+      : <button type="button" className={d4.sideCheck} aria-label={task.status === 'done' ? '끝냄 취소' : '끝냄'} aria-pressed={task.status === 'done'} disabled={store.readOnly}
+      onClick={() => void store.setDone(task.id, task.status !== 'done', localToday())}><span aria-hidden="true">{task.status === 'done' ? '✓' : ''}</span></button>}
     <button type="button" className={d4.sideTitle} onClick={() => openDetail(task.id)}>{task.title || '제목 없음'}</button>
     <button type="button" className={d4.sideMore} aria-label="할 일 메뉴" disabled={store.readOnly} onClick={() => openMenu(task.id)}>⋯</button></div>;
   return <section className={d4.sideDay} aria-label={monthDay(day) + ' 할 일'} data-v4-side-day={day}>

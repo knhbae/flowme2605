@@ -28,6 +28,7 @@ import { rowEndStatus } from '../../../../lib/flow/task-unit/compute/task-detail
 import { isOpenOngoing } from '../../../../lib/flow/task-unit/model/ongoing-read';
 import { formatTaskListTimeLabel } from '../../../../lib/flow/task-unit/compute/line-time';
 import { V14_UI } from '../v14-flag';
+import { milestoneFlag } from '../../../../lib/flow/task-unit/model/task-base';
 // v1.4 마감 칩: the line checks the day only; the chip and its words load with the lazy parts (G-02).
 const LineDueChip = v4Part('LineDueChip');
 
@@ -308,7 +309,9 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
   // 기록 종류 v3 (preview): a task with a goal, or an older one with a percent, shows the ring and the chip (RecordSlots).
   const goalSet = !!row && !!(row.own_values as {goal?: unknown} | null)?.goal;
   const recordLine = preview && !!row && recordTask(row);
-  const mark = <button type="button" aria-label={row?.status === 'done' ? '끝냄 취소' : '끝냄'} aria-pressed={row?.status === 'done'} data-record-wait={recordLine ? 't' + id : undefined}
+  // P2: an 이정표 shows its flag and no 끝냄 (model/task-base milestoneFlag); a done one (older data) can still be reopened.
+  const mark = milestoneFlag(row) ? <span className={styles.mark} role="img" aria-label="이정표" data-milestone-mark=""><span aria-hidden="true">⚑</span></span>
+    : <button type="button" aria-label={row?.status === 'done' ? '끝냄 취소' : '끝냄'} aria-pressed={row?.status === 'done'} data-record-wait={recordLine ? 't' + id : undefined}
     className={styles.mark} disabled={!row || store.readOnly} onClick={() => { end(); if (!row) return; const done = row.status !== 'done', title = row.title, day = localToday(), sub = !!row.parent_id;
           // today-v4 D: "“X”를 끝냈어요 · 되돌리기" for 5 s (undoing it offers 다시 끝내기). 끝낼 때 한 줄 v2: a check may get the 미니바 instead.
           void store.setDone(id, done, day).then(() => { if (preview && title.trim()) snack({ text: doneText(title, done), undo: 'last', redoDone: done ? id : undefined,

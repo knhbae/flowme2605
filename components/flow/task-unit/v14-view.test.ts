@@ -3,6 +3,8 @@ import { createRequire } from 'node:module';
 import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { readFileSync } from 'node:fs';
+import { folderJourneyList } from '../../../lib/flow/task-unit/compute/folder-journey';
 import type { TuStore } from '../../../lib/flow/task-unit/model/store-port';
 import type { TuFolder, TuOccurrence, TuRepeat, TuTask } from '../../../lib/flow/task-unit/model/types';
 import { V14_UI } from './v14-flag';
@@ -713,4 +715,38 @@ test('폴더 보관은 localStorage 없이 folder.set closed_on과 closed_on 필
   assert.equal(op.base, 7);
   assert.equal(op.at, 1700000000000);
   assert.deepEqual(op.value, { closed_on: TODAY });
+});
+
+test('Codex int-v14 r6 FIX 2: a 보관한 폴더 stays in 끝난 폴더 and opens with [다시 열기]', () => {
+  const at = new Date('2026-12-03T03:00:00Z');
+  const now = mkFolder('f-now', '이사', { closed_on: TODAY });
+  const old = mkFolder('f-old', '지난 이사', { closed_on: '2026-10-01' });
+  const live = mkFolder('f-live', '공부', { closed_on: null });
+  const work = [mkTask('t1', '짐 싸기', { folder_id: 'f-now' }), mkTask('t2', '복습', { folder_id: 'f-live' })];
+  const journey = folderJourneyList({ folders: [now, old, live], tasks: work, today: at });
+  assert.deepEqual(journey.recentlyEnded.map(c => c.folder.id), ['f-now'], 'put away today: an ended row in the list');
+  assert.deepEqual(journey.collapsedEnded.map(c => c.folder.id), ['f-old'], 'long ago: under 끝난 폴더');
+  assert.deepEqual(journey.active.map(c => c.folder.id), ['f-live']);
+  // The list gets every folder (no archived filter), so those rows exist; the row says 보관함.
+  const view = readFileSync(new URL('./folders/FoldersView.tsx', import.meta.url), 'utf8');
+  assert.match(view, /<FolderJourneyList store=\{store\} folders=\{folders\}/);
+  assert.doesNotMatch(view, /filter\(f=>!isFolderArchived/);
+  assert.match(view, /archiveFolderOp\(folder, archived \? null : day\)/, 'one switch: 보관 or 다시 열기');
+  assert.match(readFileSync(new URL('./folders/FolderJourneyList.tsx', import.meta.url), 'utf8'), /closed_on \? '보관함 · 돌아보기 ›'/);
+
+  const page = renderToStaticMarkup(React.createElement(FolderV2Detail, { folder: now, store: fakeStore(work), tasks: work, today: TODAY,
+    flows: null, viewMode: 'date', onChangeViewMode: () => {}, onReopen: () => {} }));
+  assert.match(page, /보관한 폴더예요/);
+  assert.match(page, /12\/3에 보관/);
+  assert.match(page, /data-v14-folder-reopen=""[^>]*>다시 열기</);
+  const openPage = renderToStaticMarkup(React.createElement(FolderV2Detail, { folder: live, store: fakeStore(work), tasks: work, today: TODAY,
+    flows: null, viewMode: 'date', onChangeViewMode: () => {} }));
+  assert.doesNotMatch(openPage, /보관한 폴더예요/);
+  const menu = (archived: boolean) => renderToStaticMarkup(React.createElement(FolderMenuV14Sheet, { title: '이사', readOnly: false,
+    hasBundles: false, viewMode: 'date', onRename: () => {}, onToggleViewMode: () => {}, onArchive: () => {}, archived,
+    onDelete: () => {}, close: () => {} }));
+  assert.match(menu(true), /<b>다시 열기<\/b>/);
+  assert.doesNotMatch(menu(true), /<b>폴더 보관<\/b>/);
+  assert.match(menu(false), /<b>폴더 보관<\/b>/);
+  assert.deepEqual(archiveFolderOp(now, null, 1).value, { closed_on: null });
 });

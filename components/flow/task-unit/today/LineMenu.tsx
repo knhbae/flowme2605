@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { placePopover, type PopoverPlace } from '../../../../lib/flow/task-unit/compute/wide-layout';
 import { isOpenOngoing } from '../../../../lib/flow/task-unit/model/ongoing-read';
+import { milestoneFlag } from '../../../../lib/flow/task-unit/model/task-base';
 import type { TuTask } from '../../../../lib/flow/task-unit/model/types';
 import styles from './TuToday.module.css';
 import v4 from './TuTodayV4.module.css';
@@ -168,7 +169,7 @@ export function LineMenuV4({task,choose,when,close,imported=false,today,nextWeek
   folderName?:string|null;parentTitle?:string|null;
 }){
   const original=originalLink(task.origin);
-  const root=!task.parent_id,done=task.status==='done',skipped=task.status==='skipped';
+  const root=!task.parent_id,done=task.status==='done',skipped=task.status==='skipped',flag=milestoneFlag(task);
   const tomorrow=new Date(today+'T12:00:00Z');tomorrow.setUTCDate(tomorrow.getUTCDate()+1);
   const tomorrowDay=tomorrow.toISOString().slice(0,10);
   const notify=!!task.do_time && root;
@@ -179,8 +180,9 @@ export function LineMenuV4({task,choose,when,close,imported=false,today,nextWeek
     :(parentTitle?'위: '+parentTitle+' · ':'')+'날짜는 위를 따라요';
   const badge=!root?<span className={m.badge}>하위</span>:isOpenOngoing(task)?<span className={m.badge+' '+m.flow}>하는 중</span>:null;
   const tiles:MenuTileSpec[]=[
-    {key:'done',label:done?'끝내기 취소':'끝내기',glyph:menuIcons.done,pressed:done,onClick:go('done')},
-    {key:'progress',label:'기록하기',glyph:menuIcons.progress,onClick:go('progress')},
+    // P2: an 이정표 has no 끝내기 or 기록 (model/task-base milestoneFlag).
+    {key:'done',label:done?'끝내기 취소':'끝내기',glyph:menuIcons.done,pressed:done,onClick:go('done'),disabled:flag},
+    {key:'progress',label:'기록하기',glyph:menuIcons.progress,onClick:go('progress'),disabled:flag},
     {key:'skip',label:skipped?'다시 하기':'안 하기',glyph:menuIcons.skip,pressed:skipped,onClick:go('skip')},
     {key:'memo',label:'메모',glyph:menuIcons.memo,onClick:go('memo')}];
   const date:MenuDateSpec|React.ReactNode=!root?null:pastNote

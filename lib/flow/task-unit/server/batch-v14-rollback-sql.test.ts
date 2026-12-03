@@ -37,8 +37,11 @@ test('rollback 20261204100000: each of the six bodies is the one the migration r
     assert.equal(md5(back.get(name)!), base, name + ': rollback body = ' + prior);
     // The migration's guard named the same base, so production held it before 12/3 (precheck PASS_BASE).
     assert.ok(mig.includes(`'${base}'`), name);
-    const guard = new RegExp(`flowme_private\\.${signature.replace(/[()]/g, '\\$&')}'\\);\\n  if got is distinct from '${now}' and got is distinct from '${base}' then`);
-    assert.match(rb, guard, name + ': guard takes the applied or the base body');
+    // The morning function may also hold 20261204110000's body (own_values NULL fix); it goes back to its base the same way.
+    const accepted = name === 'tu_morning_rows_internal_v1'
+      ? [now, md5(bodies(read('migrations/20261204110000_flowme_tu_morning_null_fix.sql')).get(name)!), base] : [now, base];
+    const at = rb.indexOf(`to_regprocedure('flowme_private.${signature}')`), check = rb.slice(at, rb.indexOf('raise exception', at));
+    assert.deepEqual([...check.matchAll(/got is distinct from '([0-9a-f]{32})'/g)].map(m => m[1]), accepted, name + ': guard takes these bodies only');
     assert.match(rb, new RegExp(`AFTER_MISMATCH ${signature.replace(/[()]/g, '\\$&')} expected ${base}`), name);
   }
 });

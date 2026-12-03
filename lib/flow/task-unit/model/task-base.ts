@@ -104,6 +104,18 @@ export function readDueBase(own: unknown): TuTaskBase | null {
 export function isMilestone(own: unknown): boolean {
   return field(own, 'milestone') === true;
 }
+/**
+ * P2: an 이정표 has no done check (Codex int-v14 r6 FIX 3). True for an op that would end one: 끝냄 from any screen or a
+ * batch, or a record. Reopening one (status open, 기록 풀기) stays allowed. The store refuses such a command (create-store).
+ */
+export function endsMilestone(op: { kind: string; group?: string; value?: unknown; end?: string }, own: unknown): boolean {
+  if (!isMilestone(own)) return false;
+  return op.kind === 'record.put' ? op.end !== 'open' : op.kind === 'task.set' && op.group === 'done' && (op.value as { status?: unknown })?.status === 'done';
+}
+/** P2 for every screen: an 이정표 not done shows its flag where a line's 끝냄 check would be, and offers no 끝냄. */
+export function milestoneFlag(row: { status: string; own_values?: unknown } | null | undefined): boolean {
+  return !!row && row.status !== 'done' && isMilestone(row.own_values);
+}
 /** The known '확인' words, once each, at most TASK_CHECKS_LIMIT (an unknown word from a newer build is skipped, not the list). */
 export function readChecks(own: unknown): TaskCheck[] {
   const v = field(own, 'checks');

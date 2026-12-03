@@ -23,6 +23,7 @@ import type { DailyTarget } from '../../../../lib/flow/task-unit/compute/search'
 import { blockDurationMinutes, DAY_MINUTES, type DurationInfo } from '../../../../lib/flow/task-unit/compute/time-grid';
 import { monthDay, repeatOnDList } from '../../../../lib/flow/task-unit/compute/today-d4';
 import { isOpenOngoing } from '../../../../lib/flow/task-unit/model/ongoing-read';
+import { milestoneFlag } from '../../../../lib/flow/task-unit/model/task-base';
 import type { TuOccurrence, TuRepeat } from '../../../../lib/flow/task-unit/model/stage3';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import { taskSlots, type TuTimeBlock } from '../../../../lib/flow/task-unit/model/time-blocks';
@@ -442,7 +443,7 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
         {ongoing && item.kind === 'task'
           ? <button type="button" className={s.act + ' ' + s.actFirst} data-v4-tt-act="record" disabled={ro}
               onClick={() => { close(); setRecord(item.task.id); }}>기록하기<small>오늘 한 만큼과 한 줄을 남겨요</small></button>
-          : <button type="button" className={s.act + ' ' + s.actFirst} data-v4-tt-act="done" disabled={ro}
+          : <button type="button" className={s.act + ' ' + s.actFirst} data-v4-tt-act="done" disabled={ro || (item.kind === 'task' && milestoneFlag(item.task))}
               onClick={() => { close(); toggleDone(item); }}>
               {item.done ? '끝냄 취소' : '끝내기'}
               {!item.done && slotTotal > 1 && <small>할 일 하나라서 다른 칸도 함께 끝나요</small>}

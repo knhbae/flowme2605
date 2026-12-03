@@ -19,6 +19,7 @@ import { openSaveStatus } from '../today/preview-context';
 import { useSendPhase } from '../today/use-send-phase';
 import { V14Icon } from '../v14-icons';
 import s from '../v14-ui.module.css';
+import { milestoneFlag } from '../../../../lib/flow/task-unit/model/task-base';
 import {
   applyGap,
   buildFolderDateGroups,
@@ -84,6 +85,7 @@ export function FolderMenuV14Sheet({
   onExportFlow,
   onRemoveSection,
   onArchive,
+  archived,
   onDelete,
   close,
 }: {
@@ -95,8 +97,9 @@ export function FolderMenuV14Sheet({
   onToggleViewMode: () => void;
   onExportFlow?: () => void;
   onRemoveSection?: () => void;
-  /** Shown only when given (FoldersView: V14_FOLDER_ARCHIVE). */
+  /** Shown only when given (FoldersView: V14_FOLDER_ARCHIVE): 폴더 보관, or 다시 열기 when `archived`. */
   onArchive?: () => void;
+  archived?: boolean;
   onDelete: () => void;
   close: () => void;
 }) {
@@ -156,10 +159,10 @@ export function FolderMenuV14Sheet({
           )}
           <div className={s.hr} />
           {onArchive && (
-            <button type="button" className={s.mi} disabled={readOnly} data-v14-menu-archive="" onClick={act(onArchive)}>
+            <button type="button" className={s.mi} disabled={readOnly} data-v14-menu-archive={archived ? 'reopen' : ''} onClick={act(onArchive)}>
               <V14Icon name="archive" />
-              <b>폴더 보관</b>
-              <span>폴더 목록에서 내려요. 할 일과 기록은 그대로 남아요</span>
+              <b>{archived ? '다시 열기' : '폴더 보관'}</b>
+              <span>{archived ? '폴더 목록으로 다시 올려요' : '폴더 목록에서 내려요. 할 일과 기록은 그대로 남아요'}</span>
             </button>
           )}
           <button type="button" className={s.mi + ' ' + s.miDg} disabled={readOnly} data-v14-menu-delete="" onClick={act(onDelete)}>
@@ -626,6 +629,7 @@ export function FolderV2Detail({
   onChangeViewMode,
   removeSectionSignal,
   onOpenTask,
+  onReopen,
 }: {
   folder: TuFolder;
   store: TuStore;
@@ -640,7 +644,8 @@ export function FolderV2Detail({
   /** Incrementing signal from Folder ⋯ menu's '묶음 빼기' to open the section removal modal. */
   removeSectionSignal?: number;
   onOpenTask?: (id: string) => void;
-  onArchive?: () => void;
+  /** 다시 열기 for a 보관한 폴더 (Codex int-v14 r6 FIX 2: it stays reachable from 끝난 폴더 and opens again here). */
+  onReopen?: () => void;
 }) {
   const taskActions = useOptionalTaskActions();
   const repeats = useSyncExternalStore(store.subscribe, store.getRepeats, store.getRepeats);
@@ -1109,7 +1114,7 @@ export function FolderV2Detail({
 
   function renderTaskRow(task: TuTask, opts: { dateLabel?: string; waiting?: boolean; late?: boolean; sectionLabel?: string | null; gapLabel?: string | null; dueLabel?: string | null } = {}) {
     const isFresh = freshMovedIds.has(task.id);
-    const isDone = task.status === 'done';
+    const isDone = task.status === 'done', flag = milestoneFlag(task);
     return (
       <div
         key={task.id}
@@ -1119,12 +1124,13 @@ export function FolderV2Detail({
         <button
           type="button"
           className={s.rowCk}
-          aria-label={isDone ? '끝냄 취소' : '끝냄'}
+          aria-label={flag ? '이정표' : isDone ? '끝냄 취소' : '끝냄'}
           aria-pressed={isDone}
-          disabled={store.readOnly}
+          data-milestone-mark={flag ? '' : undefined}
+          disabled={store.readOnly || flag}
           onClick={() => void store.setDone(task.id, !isDone, today)}
         >
-          <i aria-hidden="true">{isDone ? '✓' : ''}</i>
+          <i aria-hidden="true">{flag ? '⚑' : isDone ? '✓' : ''}</i>
         </button>
         <button
           type="button"
@@ -1199,6 +1205,15 @@ export function FolderV2Detail({
         )}
         {typeof folder.ext.memo === 'string' && folder.ext.memo && (
           <p className={s.fheadMemo}>{folder.ext.memo}</p>
+        )}
+        {isTuDate(folder.closed_on) && (
+          <div className={s.cfl + ' ' + s.cflNb} data-v14-folder-archived={folder.closed_on}>
+            <V14Icon name="archive" />
+            <div className={s.cflTx}>보관한 폴더예요
+              <small>{Number(folder.closed_on.slice(5, 7)) + '/' + Number(folder.closed_on.slice(8))}에 보관 · 할 일과 기록은 그대로 있어요</small></div>
+            {onReopen && <button type="button" className={s.btn + ' ' + s.btnS + ' ' + s.btnSm} disabled={store.readOnly}
+              data-v14-folder-reopen="" onClick={onReopen}>다시 열기</button>}
+          </div>
         )}
       </header>
 

@@ -1,7 +1,7 @@
 import { isStage3, occurrenceKey } from '../model/stage3';
 import { droppedOwnKeys } from '../model/task-extra';
 import { LINK_RULE_RETRY_TEXT, linkRuleNow, loadLinkRule, preloadLinkRule, touchesLinkRow, writesDateLink } from './link-rule';
-import { touchesDateLink, TU_COMMAND_OPS } from '../model/task-base';
+import { endsMilestone, touchesDateLink, TU_COMMAND_OPS } from '../model/task-base';
 import { localToday } from '../compute/dates';
 import { isTimeBlockOp, TIME_BLOCKS_WRITE } from '../model/time-blocks';
 import { ONGOING_WRITE } from '../model/ongoing-read';
@@ -263,6 +263,8 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     if(!(options.timeBlocksWrite??TIME_BLOCKS_WRITE) && planned.some(isTimeBlockOp))throw new RangeError('time-blocks-off');
     // An own_values this build cannot fully read (a newer build's key) is never rewritten without that key (Codex r2 FIX 2).
     if(planned.some(losesUnknownOwnValues))throw new RangeError('unknown-fields');
+    // P2: an 이정표 is never finished, from any screen, batch or record (model/task-base endsMilestone).
+    if(planned.some(op=>endsMilestone(op as never,memory.getTask(op.id)?.own_values)))throw new RangeError('milestone-no-check');
     // Split/merge may have been planned against our newly typed row while its first write was still in flight.
     const journalCreate=input && [...pending.values()].find(p=>p.journalCreate?.id===input.id)?.journalCreate;
     // 이어진 날짜 are all or nothing on the server (model/task-base touchesDateLink): such a command is never split into

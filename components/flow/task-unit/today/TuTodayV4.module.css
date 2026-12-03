@@ -497,6 +497,7 @@
   border: 2px solid var(--v4-cbb); color: transparent; font-size: 13px; font-weight: 700; line-height: 1; }
 .dcheck[aria-pressed="true"] > span { border-color: var(--v4-flow); background: var(--v4-flow); color: var(--v4-onacc); }
 .root .dcheck:disabled { opacity: .45; cursor: default; }
+.dcheck[data-milestone-mark] > span { border: 0; color: var(--v4-flow); font-size: 16px; }
 .root .dtitleDone { text-decoration: line-through; color: var(--v4-ink3); }
 .dstatus { flex: none; font-size: 13px; color: var(--v4-ink3); white-space: nowrap; }
 .root .dkind { flex: none; min-height: 44px; padding: 0 4px; font-size: 13px; color: var(--v4-ink2); white-space: nowrap; }

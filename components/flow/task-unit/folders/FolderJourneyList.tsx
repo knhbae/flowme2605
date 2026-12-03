@@ -54,6 +54,9 @@ export function FlowEntryCard({
   );
 }
 
+/** An ended row: a 보관한 폴더 (closed_on) says so; it opens like any other, with [다시 열기] on its page. */
+const endedLabel = (folder: { closed_on?: string | null }) => folder.closed_on ? '보관함 · 돌아보기 ›' : '끝남 · 돌아보기 ›';
+
 export function FolderJourneyList({
   store,
   folders,
@@ -240,7 +243,7 @@ export function FolderJourneyList({
           onClick={() => open(card.folder.id)}
         >
           <b>{card.folder.title}</b>
-          <span>끝남 · 돌아보기 ›</span>
+          <span>{endedLabel(card.folder)}</span>
         </button>
       ))}
 
@@ -265,7 +268,7 @@ export function FolderJourneyList({
               onClick={() => open(card.folder.id)}
             >
               <b>{card.folder.title}</b>
-              <span>끝남 · 돌아보기 ›</span>
+              <span>{endedLabel(card.folder)}</span>
             </button>
           ))}
         </>

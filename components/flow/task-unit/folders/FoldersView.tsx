@@ -224,18 +224,21 @@ function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,re
       const folderTasksOnly = tasks.filter(t => !t.deleted_at && !t.parent_id && t.folder_id === folder.id);
       const hasV14Bundles = folderTasksOnly.some(t => !!readTaskSection(t.own_values))
         || Array.isArray((folder.ext as { sections?: unknown } | null)?.sections) && ((folder.ext as { sections?: unknown[] }).sections?.length ?? 0) > 0;
+      // 폴더 보관 and 다시 열기 are one switch (closed_on a day or null). A 보관한 폴더 stays in the list under 끝난 폴더
+      // (compute/folder-journey reads closed_on as ended) and opens with [다시 열기] (Codex int-v14 r6 FIX 2).
+      const archived = isFolderArchived(folder);
       const archiveFolder = () => {
         if (store.readOnly) return;
-        const op = archiveFolderOp(folder, day);
+        const op = archiveFolderOp(folder, archived ? null : day);
         void store.commitOps([op]).then(() => {
-          open(null);
+          if (!archived) open(null);
           snack({
-            text: `'${folder.title}' 폴더를 보관했어요`,
-            sub: '할 일과 기록은 그대로 남아요',
+            text: archived ? `'${folder.title}' 폴더를 다시 열었어요` : `'${folder.title}' 폴더를 보관했어요`,
+            sub: archived ? undefined : '끝난 폴더에서 다시 열 수 있어요',
             undo: { firstOpId: op.opId },
           });
         }, () => {
-          snack({ text: '폴더를 보관하지 못했어요' });
+          snack({ text: archived ? '폴더를 다시 열지 못했어요' : '폴더를 보관하지 못했어요' });
         });
       };
       return <section className={styles.folderDetail+' '+v4.fpage} ref={detail} data-tu-pane="" aria-label={folder.title} data-v4-folder-page="" data-v14-folder-page="">
@@ -251,7 +254,7 @@ function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,re
           viewMode={v14ViewMode}
           onChangeViewMode={setV14ViewMode}
           removeSectionSignal={v14RemoveSectionSignal}
-          onArchive={V14_FOLDER_ARCHIVE ? archiveFolder : undefined}
+          onReopen={V14_FOLDER_ARCHIVE && archived ? archiveFolder : undefined}
         />
         {menu && <FolderMenuV14Sheet
           title={folder.title}
@@ -263,6 +266,7 @@ function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,re
           onExportFlow={flows ? () => flows.startDraft(folder.id) : undefined}
           onRemoveSection={hasV14Bundles ? () => setV14RemoveSectionSignal(n => n + 1) : undefined}
           onArchive={V14_FOLDER_ARCHIVE ? archiveFolder : undefined}
+          archived={archived}
           onDelete={() => { if (summary.rows.length) setDeleting(true); else void remove(false); }}
           close={() => setMenu(false)}
         />}
@@ -388,11 +392,7 @@ export function FoldersView(props:Props) {
     imports?.some(item=>item.undone)?'가져오기 취소한 Flow':null;
   const currentFolder=useRef(selected);currentFolder.current=selected;
   const [form,setForm]=useState<'new'|'edit'|null>(null),[completed,setCompleted]=useState(false),[grid,setGrid]=useState(true),[sort,setSort]=useState('순서');
-  const visibleFolders=useMemo(()=>{
-    if(!V14_UI)return folders;
-    return folders.filter(f=>!isFolderArchived(f) || f.id===selected);
-  },[folders,selected]);
-  const folder=visibleFolders.find(row=>row.id===selected && !row.deleted_at);
+  const folder=folders.find(row=>row.id===selected && !row.deleted_at);
   const list=useMemo(()=>{
     const byId=new Map<string,TuTask[]>();
     for(const row of tasks)if(row.folder_id && !row.deleted_at && !row.parent_id) {
@@ -429,7 +429,7 @@ export function FoldersView(props:Props) {
   return <div className={styles.foldersLayout} data-detail={!!folder}>
     <section className={styles.folderList} aria-label="폴더 목록" data-tu-pane="">
       {preview && organizing?<OrganizeMode store={store} folders={folders} tasks={tasks} published={publishedFolders} close={()=>setOrganizing(false)}/>:
-      preview?<FolderJourneyList store={store} folders={visibleFolders} tasks={tasks} today={day} imports={imports} ownedFlows={owned} selected={selected} sort={sort}
+      preview?<FolderJourneyList store={store} folders={folders} tasks={tasks} today={day} imports={imports} ownedFlows={owned} selected={selected} sort={sort}
         completed={completed} setCompleted={setCompleted} open={open} draftTick={draftTick}
         onOpenFlowHub={()=>setFlowHubOpen(true)} side={wide?<OverdueSide store={store} today={day}/>:undefined}/>:<>
       {!wide&&<button type="button" aria-label="찾기" onClick={props.search}><svg aria-hidden="true" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg></button>}
