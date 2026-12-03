@@ -18,6 +18,7 @@ import type { MigrationRequest } from '../../../lib/flow/task-unit/migration/ses
 import { CannotReachServer, createTuEndpointTransport,createTuTransport,tuOpenTimeoutMs,withDeadline } from './tu-transport';
 import { previewFromAnswer,rememberedPreview } from '../../../lib/flow/task-unit/compute/today-v4';
 import { TuToday } from './today/TuToday';
+import { snack } from './today/preview-context';
 import { FlowProvider } from './flows/FlowProvider';
 import type { FlowTransport,ShareBase } from './flows/FlowContext';
 import type { FlowReply,FlowRequest } from '../../../lib/flow/task-unit/flow/api';
@@ -28,6 +29,8 @@ type Screen = {owner: string; kind:'loading'|'closed'|'eligible'|'failed'|'setti
   {owner:string;kind:'returned';store?:TuActiveStore}|{owner:string;kind:'ready';store:TuActiveStore;preview:boolean};
 
 function localStore(){try{return window.localStorage;}catch{return undefined;}}
+/** A refusal the store makes on its own (e.g. the 이어진 날짜 rule not loaded yet) reaches the person as a snackbar. */
+const notify=(text:string)=>snack({text});
 /** Only the browser saying it is offline counts; a failed request while online (blocked, reset, 5xx) means the old UI. */
 function deviceOffline(){
   return typeof navigator!=='undefined'&&navigator.onLine===false;
@@ -150,7 +153,7 @@ export function TuApp({config,migration=false,flows=false,accountDeletion=false,
           if (!canceled()) setScreen({owner:id,kind:'eligible'});
           return;
         }
-        store = await createTuStore({owner:id,open:result.value,transport});
+        store = await createTuStore({owner:id,open:result.value,transport,notify});
       } catch (error) {
         if (canceled()) return;
         if (!(error instanceof CannotReachServer)) throw error;
@@ -162,7 +165,7 @@ export function TuApp({config,migration=false,flows=false,accountDeletion=false,
         if(canceled())return;
         // When unsure, the old screen. The remembered flag serves only a device that is actually offline.
         preview=previewFromAnswer(localStore(),id,deviceOffline()?{kind:'offline'}:{kind:'unsure'},true);
-        store = await createTuStore({owner:id,transport});
+        store = await createTuStore({owner:id,transport,notify});
       }
       if (canceled()) { store.close(); return; }
       if(store.account.state==='returned'){active=store;setScreen({owner:id,kind:'returned',store});return;}

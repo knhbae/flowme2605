@@ -1,6 +1,6 @@
 import { isStage3, occurrenceKey } from '../model/stage3';
 import { droppedOwnKeys } from '../model/task-extra';
-import { hasLinkedRow, linkRuleNow, loadLinkRule, preloadLinkRule, writesDateLink } from './link-rule';
+import { LINK_RULE_RETRY_TEXT, linkNeed, linkRuleNow, loadLinkRule, preloadLinkRule, writesDateLink } from './link-rule';
 import { touchesDateLink, TU_COMMAND_OPS } from '../model/task-base';
 import { localToday } from '../compute/dates';
 import { isTimeBlockOp, TIME_BLOCKS_WRITE } from '../model/time-blocks';
@@ -42,6 +42,8 @@ export interface TuStoreOptions {
   ongoingWrite?:boolean;
   /** Optional test override for TIME_BLOCKS_WRITE (defaults to TIME_BLOCKS_WRITE): off, a block command is refused at commit. */
   timeBlocksWrite?:boolean;
+  /** Says a refusal the store makes on its own to the person (the app's snackbar), e.g. LINK_RULE_RETRY_TEXT. */
+  notify?:(text:string)=>void;
 }
 export interface TuActiveStore extends TuStore {
   readonly account: {epoch:number;cursor:number;state:Snapshot['meta']['state']};
@@ -245,14 +247,19 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     if(!asked.length)throw new RangeError('command size');
     // 묶음 v1.4 이어진 날짜 (compute/linked-dates.ts): every command passes here, so a date set by hand drops its link, a
     // moved base takes its followers along and a deleted one fixes them, in the same command (one undo entry, one send).
-    // The rule loads apart (store/link-rule, G-02): only rows with a link need it, and a command waits for it only when it
-    // comes before the rule has loaded.
+    // The rule loads apart (store/link-rule, G-02). Before it has loaded, only a command on a link's rows waits for it; if
+    // it cannot be loaded that command alone is refused, nothing changed (Codex int-v14 r2 FIX 3). Any other command goes on
+    // at once: the rule would add nothing to it.
     const today=asked.find((op):op is Extract<TuOp,{kind:'task.move'}>=>op.kind==='task.move')?.today ?? localToday();
     let rule=linkRuleNow();
-    if(!rule && hasLinkedRow(memory.getTasks())){
-      rule=await loadLinkRule();
-      if(!writable())throw new Error('read-only');
-    } else if(!rule && writesDateLink(asked))void loadLinkRule().catch(()=>{});
+    if(!rule){
+      const need=linkNeed(asked,memory.getTasks());
+      if(need==='touches'){
+        try{rule=await loadLinkRule();}
+        catch{options.notify?.(LINK_RULE_RETRY_TEXT);throw new RangeError('link-rule-unavailable');}
+        if(!writable())throw new Error('read-only');
+      } else if(need==='apart'||writesDateLink(asked))void loadLinkRule().catch(()=>{});
+    }
     const linked=rule ? rule(asked,memory.getTasks(),today,now()) : [];
     const planned=linked.length?[...asked,...linked]:asked;
     // 시간 조각 T1 (read step): no block command enters the outbox while the switch is off.
