@@ -18,7 +18,10 @@ import { applyGap } from '../model/task-base';
 import { offsetDate, stepDue, stepPlacement } from './projection';
 import { placeDay } from './read/preview';
 import type { ReadDay } from './read/types';
-import { isFixedWhen, type FlowDraftV14, type FlowFixedDate, type FlowStep, type FlowStepV14, type TakeChoiceV14 } from './types';
+import type { FlowDraftV14, FlowFixedDate, FlowFixedWhen, FlowStep, FlowStepV14, FlowWhen, TakeChoiceV14 } from './types';
+
+// Here, not in flow/types: flow/types is on the first load (server/flow-wire) and only this lazy code reads it (G-02).
+const isFixedWhen = (w: FlowWhen): w is FlowFixedWhen => w.unit === 'fixed';
 
 /** The one milestone of a Flow that names none (a pre-v1.4 Flow, or a v1.4 one without `anchors`). */
 export const FLOW_FIRST_ANCHOR = 'default';

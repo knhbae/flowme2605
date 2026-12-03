@@ -24,7 +24,7 @@ import styles from './TuLine.module.css';
 import type { V21Context, V21Handle } from './LineV21';
 import v4 from '../today/TuTodayV4.module.css';
 import { revealLine } from '../today/reveal';
-import { rowStatus } from '../../../../lib/flow/task-unit/compute/task-detail';
+import { rowEndStatus } from '../../../../lib/flow/task-unit/compute/task-detail';
 import { isOpenOngoing } from '../../../../lib/flow/task-unit/model/ongoing-read';
 import { formatTaskListTimeLabel } from '../../../../lib/flow/task-unit/compute/line-time';
 import { V14_UI } from '../v14-flag';
@@ -297,11 +297,12 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
     : (props.do_time ? props.do_time.slice(0, 5) : null);
   const timeButton=!hints.some(h=>h.sheet==='day') && !props.parent_id && timeText ? <button type="button" onMouseDown={e=>e.preventDefault()}
     onClick={()=>openProperty('day')}>{timeText}</button> : null;
-  const status=preview && row ? rowStatus({status:row.status,percent:row.percent,due_date:props.due_date??null}) : null;
-  // v1.4 '오늘 마감' / '곧 마감 · N일 남음' (due-status dueSoonStatus): due today or within DUE_SOON_DAYS.
+  const status=preview && row ? rowEndStatus({status:row.status,percent:row.percent,due_date:props.due_date??null}) : null;
+  // v1.4 '오늘 마감' / '곧 마감 · N일 남음' (due-status dueSoonStatus): due today or within DUE_SOON_DAYS. v14Today is set
+  // only when due_date is a date.
   const v14Today=V14_UI && preview && row?.status==='open' && isTuDate(props.due_date) ? localToday() : null;
-  const v14DueIn=v14Today && props.due_date ? Math.round(daysBetween(v14Today,props.due_date)) : -1;
-  const v14Due=v14Today && props.due_date && v14DueIn>=0 && v14DueIn<=DUE_SOON_DAYS ? <LineDueChip due={props.due_date} today={v14Today} /> : null;
+  const v14DueIn=v14Today ? Math.round(daysBetween(v14Today,props.due_date!)) : -1;
+  const v14Due=v14DueIn>=0 && v14DueIn<=DUE_SOON_DAYS ? <LineDueChip due={props.due_date!} today={v14Today!} /> : null;
   // V12-3: a line dated before today (the past view): an open one shows 밀림; its date is not changed here (no chips).
   const pastLine=preview && props.do_unit==='day' && !!props.do_date && props.do_date<localToday();
   // 기록 종류 v3 (preview): a task with a goal, or an older one with a percent, shows the ring and the chip (RecordSlots).

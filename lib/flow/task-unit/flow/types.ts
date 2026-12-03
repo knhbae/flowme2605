@@ -29,7 +29,6 @@ export type FlowFixedDate=string;
 export type FlowCountedWhen={unit:FlowUnit;offset:number};
 export type FlowFixedWhen={unit:'fixed';offset:0;date:FlowFixedDate};
 export type FlowWhen=FlowCountedWhen|FlowFixedWhen;
-export const isFixedWhen=(w:FlowWhen):w is FlowFixedWhen=>w.unit==='fixed';
 export type FlowStep = {
   id:string; title:string; description:string; completion:string; sourceUrl:string; caution:string;
   when:FlowCountedWhen; time:string|null; dueOffset:FlowOffset|null;

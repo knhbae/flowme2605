@@ -10,21 +10,25 @@ import { DUE_SOON_DAYS } from './overdue';
 
 type StatusRow = Pick<TuTask, 'status' | 'percent' | 'due_date'>;
 export type RowStatus = { kind: 'progress'; percent: number } | { kind: 'due'; label: string } | { kind: 'due-soon'; label: string; days: number } | null;
-/**
- * One status at the row's end: progress when there is any, otherwise the due date as plain text; nothing when done.
- * 묶음 v1.4 §12 '곧 마감' (TECH-DESIGN §1 D7b): given `today`, a due date from today to DUE_SOON_DAYS ahead reads
- * '곧 마감 · N일 남음', and on the day '오늘 마감' (one wording everywhere: due-status, Codex int-v14 r1 P3). Callers that pass
- * no `today` see the plain due date as before.
- */
-export function rowStatus(row: StatusRow, today?: string): RowStatus {
+/** One status at the row's end: progress when there is any, otherwise the due date as plain text; nothing when done. */
+export function rowEndStatus(row: StatusRow): RowStatus {
   if (row.status !== 'open') return null;
   if (row.percent > 0) return { kind: 'progress', percent: row.percent };
-  if (row.due_date && today && row.due_date >= today) {
+  if (row.due_date) return { kind: 'due', label: '마감 ' + Number(row.due_date.slice(5, 7)) + '/' + Number(row.due_date.slice(8)) };
+  return null;
+}
+/**
+ * rowEndStatus, and 묶음 v1.4 §12 '곧 마감' (TECH-DESIGN §1 D7b): given `today`, a due date from today to DUE_SOON_DAYS ahead
+ * reads '곧 마감 · N일 남음', and on the day '오늘 마감' (one wording everywhere: due-status, Codex int-v14 r1 P3). Callers that
+ * pass no `today` get rowEndStatus. The line on the first load (line/TuLine) reads rowEndStatus and its chip comes with the
+ * lazy parts (LineDueChip), so this branch stays off the first load (G-02, Codex int-v14 r2).
+ */
+export function rowStatus(row: StatusRow, today?: string): RowStatus {
+  if (today && row.status === 'open' && !(row.percent > 0) && row.due_date && row.due_date >= today) {
     const days = daysBetween(today, row.due_date);
     if (days <= DUE_SOON_DAYS) return { kind: 'due-soon', label: days ? '곧 마감 · ' + days + '일 남음' : '오늘 마감', days };
   }
-  if (row.due_date) return { kind: 'due', label: '마감 ' + Number(row.due_date.slice(5, 7)) + '/' + Number(row.due_date.slice(8)) };
-  return null;
+  return rowEndStatus(row);
 }
 /** Progress set to 100 on an open task asks once whether to finish it (it never finishes by itself). */
 export function shouldAskDone(row: Pick<TuTask, 'status'>, percent: number) {
