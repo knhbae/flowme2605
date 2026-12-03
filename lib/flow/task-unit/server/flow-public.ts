@@ -1,5 +1,5 @@
 import type {FlowPublic} from '../flow/types';
-import {isPublicKey,isVersionKey,lenientPublic} from './flow-wire';
+import {isPublicKey,isVersionKey,lenientPublicV14} from './flow-wire';
 import {localFixtureOrigin} from './tasks-handler';
 
 export function createPublicFlowReader(env:Record<string,string|undefined>,fetcher:typeof fetch=fetch){
@@ -18,8 +18,10 @@ export function createPublicFlowReader(env:Record<string,string|undefined>,fetch
         headers:{apikey:key,'Content-Type':'application/json'},body:JSON.stringify({flow_id:flowId,version_id:versionId??null})});
       if(!res.ok)return null;
       const value:unknown=await res.json();
-      // Codex review 11/24 P3: a bad plan text or page word costs that value, not the Flow.
-      const flow=lenientPublic(value);
+      // Codex review 11/24 P3: a bad plan text or page word costs that value, not the Flow. Flow 보내기 F3: a v1.4 version
+      // reads with its 이정표 and 묶음 (a bad 묶음 list costs the groups). Read side only: the gates above are unchanged, and
+      // the page's own check (flow-public/canonical validPublic) still shows only a plain Flow until F4.
+      const flow=lenientPublicV14(value) as FlowPublic|null;
       return flow&&flow.flowId===flowId&&(!versionId||flow.versionId===versionId)?flow:null;
     }catch{return null;}
   };

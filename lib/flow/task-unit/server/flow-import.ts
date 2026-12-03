@@ -1,6 +1,7 @@
 import {randomUUID} from 'node:crypto';
 import type {FlowItem,FlowWrite} from '../flow/api';
-import type {FlowPublic,FlowStep,TakeChoice} from '../flow/types';
+import type {FlowPublic,FlowPublicV14,FlowStep,TakeChoice,TakeChoiceV14} from '../flow/types';
+import {takeOwnValues,takeV14,TakeV14Error,type TakeV14} from '../flow/take-v14';
 import {datelessMemo,flowTaskUnit,offsetDate,resolveFlowSelection,shiftedPlacement,stepDate,stepPlacement,stepDue,stepStart,weekSpan} from '../flow/projection';
 import {movedSeries} from '../flow/moved-series';
 import {addDays,daysBetween,isTuDate,startOfWeek} from '../compute/dates';
@@ -9,7 +10,7 @@ import {normalizedFolderTitle} from '../model/folders';
 import type {TuRepeatRule} from '../model/stage3';
 import {REPEAT_EXTRAS_WRITE} from '../model/task-extra';
 import type {TuFolder,TuRepeat,TuTask} from '../model/types';
-import {demand,importCopy,type ImportRow,type Snapshot,type Plan} from './flow-state';
+import {FlowError,demand,importCopy,importPlacedV14,type ImportRow,type Snapshot,type Plan} from './flow-state';
 
 type Take={choice:TakeChoice;folderName:string;today:string};
 const rank=(n:number)=>n.toString(36).padStart(8,'0');
@@ -44,6 +45,8 @@ export function createImport(s:Snapshot,p:Plan,flow:FlowPublic,r:Take,stamp:stri
   const name=r.folderName.trim();
   demand(!s.folders.some(f=>!f.deleted_at&&!f.parent_id&&normalizedFolderTitle(f.title)===normalizedFolderTitle(name)),'folder-name');
   demand(s.folders.length<1000,'limit');
+  // Flow 보내기 F3: a Flow with 이정표, 묶음, calendar days or a repeat with no day is placed by the v1.4 rules.
+  if(importPlacedV14(flow)){createImportV14(s,p,flow as unknown as FlowPublicV14,r,stamp,writeExtras);return;}
   const selected=resolveFlowSelection(flow,r.choice,r.today);
   demand(selected.steps.length,'empty');
   const id='import-'+randomUUID(),folderId='folder-'+randomUUID();
@@ -77,6 +80,52 @@ export function createImport(s:Snapshot,p:Plan,flow:FlowPublic,r:Take,stamp:stri
   p.rows.imports.push({id,folder_id:folderId,flow_ref:{flow:importCopy(flow),undone:false,folderSeq:folder.seq},anchor_date:r.choice.anchor,items,paused_at:null,push_choice:null,
     seq:++p.to,created_at:stamp,updated_at:stamp});
   p.outcome={importId:id,folderId,affected:selected.steps.length};
+}
+
+/**
+ * Flow 보내기 F3 (12/4): a v1.4 Flow into one new folder, as flow/take-v14 places it (the preview's placement): its 이정표 as
+ * tasks (own_values.milestone), linked steps with own_values.base / due_base to them, 박힌 날짜 on their day, 묶음 as
+ * own_values.section, repeats as series. Every own_values goes through isValidOwnValues (takeOwnValues). The rows are the
+ * ones a legacy import writes (an import row with its items, the folder's source, origin on each task and repeat), so
+ * 가져오기 되돌리기 / 다시 살리기 / 멈춤 work as they do; the anchor moves with the 이정표 task, not through the import.
+ */
+function createImportV14(s:Snapshot,p:Plan,flow:FlowPublicV14,r:Take,stamp:string,writeExtras:boolean){
+  let take:TakeV14;
+  try{take=takeV14(flow,r.choice as TakeChoiceV14,r.today);}
+  catch(e){if(e instanceof TakeV14Error)throw new FlowError(e.reason);throw e;}
+  const id='import-'+randomUUID(),folderId='folder-'+randomUUID();
+  const folder:TuFolder={id:folderId,title:r.folderName.trim(),sort_key:rank(s.folders.length),parent_id:null,color:null,icon:null,end_date:null,pinned:false,closed_on:null,
+    source:{import_id:id,flow_id:flow.flowId,version_id:flow.versionId},ext:{},groups:{},seq:++p.to,created_at:stamp,updated_at:stamp,deleted_at:null,delete_batch:null};
+  p.rows.folders.push(folder);
+  const ids=new Map(take.rows.map(row=>[row.ref,(row.kind==='repeat'?'repeat-':'task-')+randomUUID()]));
+  const idOf=(ref:string)=>{const v=ids.get(ref);demand(v,'invalid');return v;};
+  const items:FlowItem[]=[];
+  for(const row of take.rows){
+    const rowId=idOf(row.ref),stepId=row.kind==='task'&&row.stepId===null?'#'+row.anchorKey:row.stepId!;
+    const origin={import_id:id,step_id:stepId,offset:row.offset};
+    if(row.kind==='repeat'){
+      const seq=++p.to;
+      p.rows.repeats.push({id:rowId,folder_id:folderId,title:row.title,memo:row.memo,time:row.time,checklist:row.checklist,rule:row.rule,start_date:row.start_date,
+        ends:row.ends,stopped_on:null,prev_repeat_id:null,notify_off:false,...(row.goal?{goal:{target:row.goal.target,unit:row.goal.unit}}:{}),...(writeExtras?{own_values:{}}:{}),
+        origin,ext:{},groups:{definition:mark(seq,stamp)},seq,created_at:stamp,updated_at:stamp,deleted_at:null,delete_batch:null});
+      if(row.doneFirst)p.rows.occurrences.push({repeat_id:rowId,day:row.start_date,status:'done',percent:100,time:row.time,title_snapshot:row.title,done_on:row.start_date,
+        done_item_ids:[],detached_task_id:null,memo:null,ext:{},at_ms:Date.parse(stamp),device_id:'flow',seq:++p.to,created_at:stamp,updated_at:stamp,deleted_at:null});
+      items.push({id:rowId,kind:'repeat',stepId,createdSeq:seq});continue;
+    }
+    const seq=++p.to,parent=row.parentRef?idOf(row.parentRef):null;
+    let own:TuTask['own_values'];
+    try{own=takeOwnValues(row,idOf) as TuTask['own_values'];}
+    catch(e){if(e instanceof TakeV14Error)throw new FlowError(e.reason);throw e;}
+    p.rows.tasks.push({id:rowId,folder_id:parent?null:folderId,parent_id:parent,title:row.title,memo:row.memo,status:row.done?'done':'open',percent:row.done?100:0,
+      done_on:row.done_on,do_unit:row.do_unit,do_date:row.do_date,do_time:row.do_time,due_date:row.due_date,wait_since:null,sort_key:rank(row.sort),first_date:row.do_date,
+      postpone_count:0,moved_by_hand:false,notify_off:false,repeat_from:null,origin,own_values:own,ext:{},groups:parent?{}:{when:mark(seq,stamp)},
+      seq,created_at:stamp,updated_at:stamp,deleted_at:null,delete_batch:null});
+    items.push({id:rowId,kind:'task',stepId,createdSeq:seq,...(parent?{parentId:parent}:{})});
+  }
+  demand(s.tasks.length+p.rows.tasks.length<=50000&&s.repeats.length+p.rows.repeats.length<=5000,'limit');
+  p.rows.imports.push({id,folder_id:folderId,flow_ref:{flow:importCopy(flow as unknown as FlowPublic),undone:false,folderSeq:folder.seq},anchor_date:r.choice.anchor,items,
+    paused_at:null,push_choice:null,seq:++p.to,created_at:stamp,updated_at:stamp});
+  p.outcome={importId:id,folderId,affected:take.steps};
 }
 
 type Edit=Extract<FlowWrite,{importId:string}> extends infer T?Exclude<T,{kind:'import.again'}>:never;
@@ -113,6 +162,9 @@ export function editImport(s:Snapshot,p:Plan,old:ImportRow,r:Edit,stamp:string,w
     if(auto&&m?.createdSeq===t.seq)m.createdSeq=seq;
   };
   demand(i.flow_ref.undone===(r.kind==='import.restore'),'state');
+  // F3: a v1.4 import's dates follow its 이정표 tasks (compute/linked-dates); the projection's anchor change, resume and
+  // push would place them the old way, so they are refused ('state'). 되돌리기 · 다시 살리기 · 멈춤 work on its items.
+  if(r.kind==='import.anchor'||r.kind==='import.resume'||r.kind==='import.move')demand(!importPlacedV14(flow),'state');
   if(r.kind!=='import.restore')demand(!f.deleted_at,'folder-missing');
   if(r.kind==='import.undo'){
     const protect=new Set<string>();

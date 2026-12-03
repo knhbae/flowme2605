@@ -25,9 +25,10 @@ import type { FlowDraftV14, FlowStepV14 } from '../../../../lib/flow/task-unit/f
 import { SheetHead, SheetSection } from '../today/SheetShell';
 import { snack } from '../today/preview-context';
 import { V14Icon } from '../v14-icons';
+import { FlowSendNewFolder, type NewFolderStore } from './FlowSendNewFolder';
 import s from './FlowSend.module.css';
 
-export type FlowSendSubSheet = 'none' | 'link' | 'more' | 'copy-fallback';
+export type FlowSendSubSheet = 'none' | 'link' | 'more' | 'copy-fallback' | 'new-folder';
 
 export type FlowSendSheetProps = {
   folder: FolderToFlowInput['folder'];
@@ -43,6 +44,12 @@ export type FlowSendSheetProps = {
   /** Optional initial options / sub-sheet for deterministic SSR and unit tests. */
   initialOptions?: FolderToFlowOptions;
   initialSubSheet?: FlowSendSubSheet;
+  /** F3 '이 Flow로 새 폴더 만들기': the store the new folder goes into (without one, or read only, the choice stays off). */
+  store?: NewFolderStore;
+  /** The day the new folder's dates count from (the folder screen's today). */
+  today?: string;
+  /** Opens the new folder once it is in. */
+  onOpenFolder?: (folderId: string) => void;
 };
 
 const VALUE_KIND_LABEL: Record<FlowSendValueKind, string> = {
@@ -272,6 +279,9 @@ export function FlowSendSheet({
   copyText = defaultCopyText,
   initialOptions,
   initialSubSheet = 'none',
+  store,
+  today,
+  onOpenFolder,
 }: FlowSendSheetProps) {
   const [options, setOptions] = useState<FolderToFlowOptions>(() => ({
     memo: false,
@@ -302,6 +312,8 @@ export function FlowSendSheet({
 
   const blockingIssue = result.issues.some(i => i.why === 'step-limit' || i.why === 'text-too-long');
   const canSend = result.shape !== 'empty' && result.counts.steps > 0 && !blockingIssue;
+  // F3: a new folder of my own from the draft as it would go (F1 `draft` only), through the import preview.
+  const canNewFolder = canSend && !!store && !store.readOnly && !!today;
 
   const whenByStepId = useMemo(() => {
     const map = new Map<string, string>();
@@ -464,6 +476,22 @@ export function FlowSendSheet({
     </>
   );
 
+  // Sub-sheet: 이 Flow로 새 폴더 만들기 (F3) — the import preview over the draft that would be sent.
+  if (subSheet === 'new-folder' && canNewFolder && store && today) {
+    return (
+      <FlowSendNewFolder
+        draft={buildSendPayload(result).draft}
+        store={store}
+        today={today}
+        close={() => setSubSheet('more')}
+        onCreated={created => {
+          close();
+          onOpenFolder?.(created.folderId);
+        }}
+      />
+    );
+  }
+
   // Sub-sheet 1: 박힌 날짜 → 이정표에 잇기
   if (subSheet === 'link') {
     const defaultAnchorLabel = result.anchors[0]?.label ?? '이정표';
@@ -605,15 +633,13 @@ export function FlowSendSheet({
             <button
               type="button"
               className={s.mi}
-              disabled
+              disabled={!canNewFolder}
               data-flow-send-method="new-folder"
+              onClick={() => setSubSheet('new-folder')}
             >
               <V14Icon name="folder" />
-              <b>
-                이 Flow로 새 폴더 만들기
-                <span className={s.info}>곧 열려요</span>
-              </b>
-              <span>내 계정에 새 폴더로 다시 써요 · 곧 열려요</span>
+              <b>이 Flow로 새 폴더 만들기</b>
+              <span>내 계정에 새 폴더로 다시 써요</span>
             </button>
             {onLegacyExport && (
               <div className={s.legacyWrap}>

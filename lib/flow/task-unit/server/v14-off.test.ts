@@ -49,7 +49,7 @@ test('Flow request checks: the D4\' keys are read only with the v14 flag (the da
   assert.equal(validFlowRequest(create(plainDraft), true), true, 'a plain draft is the same either way');
 });
 
-test('Flow route: a v1.4 draft is 400 invalid with the gate closed, and waits (flow-v14-pending) with it open; a plain one saves', async () => {
+test('Flow route: a v1.4 draft is 400 invalid with the gate closed, and saves as a private draft with it open (F3); a plain one saves', async () => {
   const backend = new TuMemoryBackend([owner], () => CLOCK);
   const folderId = newFolderId();
   backend.handle(owner, { kind: 'apply', batch: { schema: 'flowme-tu-batch/1', epoch: 1, batchId: 'batch-' + crypto.randomUUID(), deviceId: 'device-' + crypto.randomUUID(),
@@ -66,7 +66,8 @@ test('Flow route: a v1.4 draft is 400 invalid with the gate closed, and waits (f
   // an app below the gate's level is not open: its D4' keys are unknown (400), as a plain request below the floor waits (503)
   assert.deepEqual(await send(datesOn, v14Draft, '2'), { status: 400, reason: 'invalid' });
   assert.deepEqual(await send(datesOn, plainDraft, '2'), { status: 503, reason: 'unavailable' });
-  assert.deepEqual(await send(datesOn, v14Draft), { status: 400, reason: 'flow-v14-pending' });
+  // F3 (12/4): no longer 'flow-v14-pending'
+  assert.deepEqual(await send(datesOn, v14Draft), { status: 200, reason: 'ok' });
   assert.deepEqual(await send({}, plainDraft), { status: 200, reason: 'ok' });
 });
 
@@ -117,7 +118,7 @@ test('Codex r1 FIX 5: switch off, the Flow route answers as ad7c2f0a (no floor, 
   // A plain yearly rule is the Flow it was.
   const yearly = { ...plainDraft, steps: [{ ...repeatStep, repeat: { ...repeatStep.repeat, rule: { freq: 'yearly', month: 3, month_day: 1 } } }] };
   assert.deepEqual(await send(prod, create(yearly), '2'), { status: 200, reason: 'ok', gate: null });
-  // Gate open (switch on, read level 3): the rule is read, and the draft waits like every v1.4 draft.
+  // Gate open (switch on, read level 3): the rule is read, and the draft saves like every v1.4 draft (F3, 12/4).
   assert.equal(validFlowRequest(create(repeatDraft), true), true);
-  assert.deepEqual(await send(datesOn, create(repeatDraft), '3'), { status: 400, reason: 'flow-v14-pending', gate: null });
+  assert.deepEqual(await send(datesOn, create(repeatDraft), '3'), { status: 200, reason: 'ok', gate: null });
 });

@@ -78,10 +78,15 @@ export function fixedDay(date: FlowFixedDate): ReadDay | null {
 
 const counted = (s: FlowStepV14) => !isFixedWhen(s.when) && s.when.unit !== 'none';
 
-/** No 이정표 or 묶음 and no step with anchorKey, sectionKey, dueDate or a 'fixed' day: the projection places it. */
+/**
+ * No 이정표 or 묶음 and no step with anchorKey, sectionKey, dueDate, a 'fixed' day or a repeat with no day of its own: the
+ * projection places it. Flow 보내기 F3: a repeat with no day ('날짜 없이 순서만', publishable since F3) starts on the import day
+ * (e2) instead of going in as one task with no date, so such a Flow is placed by the v1.4 rules (the import saves it with
+ * flow/take-v14, which reads this same placement).
+ */
 export function placesAsProjection(draft: FlowDraftV14): boolean {
   return !draft.anchors?.length && !draft.sections?.length &&
-    !draft.steps.some(s => s.anchorKey != null || s.sectionKey != null || s.dueDate != null || isFixedWhen(s.when));
+    !draft.steps.some(s => s.anchorKey != null || s.sectionKey != null || s.dueDate != null || isFixedWhen(s.when) || !!s.repeat && s.when.unit === 'none');
 }
 /** A step as the projection places it with `anchor` (resolveFlowSelection before a past pick). */
 function projected(s: FlowStepV14, anchor: string | null, today: string): PlacedStepV14 {

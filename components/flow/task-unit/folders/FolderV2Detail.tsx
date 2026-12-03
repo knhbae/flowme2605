@@ -636,6 +636,7 @@ export function FolderV2Detail({
   onLegacyExportFlow,
   onOpenTask,
   onReopen,
+  onOpenFolder,
 }: {
   folder: TuFolder;
   store: TuStore;
@@ -656,6 +657,8 @@ export function FolderV2Detail({
   onOpenTask?: (id: string) => void;
   /** 다시 열기 for a 보관한 폴더 (Codex int-v14 r6 FIX 2: it stays reachable from 끝난 폴더 and opens again here). */
   onReopen?: () => void;
+  /** Flow 보내기 F3: opens the folder '이 Flow로 새 폴더 만들기' just made. */
+  onOpenFolder?: (id: string) => void;
 }) {
   const taskActions = useOptionalTaskActions();
   const repeats = useSyncExternalStore(store.subscribe, store.getRepeats, store.getRepeats);
@@ -1934,6 +1937,9 @@ export function FolderV2Detail({
             sections={sectionDefs}
             onLegacyExport={onLegacyExportFlow}
             close={() => setSendFlowOpen(false)}
+            store={store}
+            today={today}
+            onOpenFolder={onOpenFolder}
           />
         </Suspense>
       )}

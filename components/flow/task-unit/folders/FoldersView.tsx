@@ -262,6 +262,7 @@ function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,re
           sendFlowSignal={v14SendFlowSignal}
           onLegacyExportFlow={flows ? () => flows.startDraft(folder.id) : undefined}
           onReopen={V14_FOLDER_ARCHIVE && archived ? archiveFolder : undefined}
+          onOpenFolder={open}
         />
         {menu && <FolderMenuV14Sheet
           title={folder.title}

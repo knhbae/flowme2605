@@ -202,6 +202,8 @@ function renderSheet(
     initialOptions?: FolderToFlowOptions;
     initialSubSheet?: import('./FlowSendSheet').FlowSendSubSheet;
     onLegacyExport?: () => void;
+    store?: import('./FlowSendNewFolder').NewFolderStore;
+    today?: string;
   } = {},
 ) {
   return renderToStaticMarkup(
@@ -215,6 +217,8 @@ function renderSheet(
       close: () => {},
       initialOptions: opts.initialOptions,
       initialSubSheet: opts.initialSubSheet,
+      store: opts.store,
+      today: opts.today,
     }),
   ).replace(/<!-- -->/g, '');
 }
@@ -376,8 +380,55 @@ test('공개 Flow는 보이지 않고, [다른 방법]에는 3개 선택지 + �
   assert.deepEqual(methods, ['link', 'copy', 'new-folder']);
   assert.ok(tag(moreHtml, 'data-flow-send-method="link"').includes('disabled'), '링크로 보내기는 곧 열려요로 막힘');
   assert.ok(!tag(moreHtml, 'data-flow-send-method="copy"').includes('disabled'), '계획 글 복사는 지금 동작');
-  assert.ok(tag(moreHtml, 'data-flow-send-method="new-folder"').includes('disabled'), '이 Flow로 새 폴더 만들기는 곧 열려요로 막힘');
+  assert.ok(tag(moreHtml, 'data-flow-send-method="new-folder"').includes('disabled'), '저장소(store)와 오늘 날짜 없이는 새 폴더 만들기가 막힘');
   assert.match(moreHtml, /data-flow-send-legacy=""[^>]*>예전 방식으로 만들기</);
+
+  // F3: 내 저장소가 있으면 '이 Flow로 새 폴더 만들기'가 열린다. 링크는 계속 막힘, 비공개 초안 저장 버튼은 없음.
+  const store = syntheticStore();
+  const openHtml = renderSheet(input, { initialSubSheet: 'more', onLegacyExport: () => {}, store, today: '2026-12-04' });
+  assert.ok(!tag(openHtml, 'data-flow-send-method="new-folder"').includes('disabled'), '새 폴더 만들기 열림');
+  assert.ok(tag(openHtml, 'data-flow-send-method="link"').includes('disabled'), '링크 만들기는 계속 막힘');
+  const newFolderButton = openHtml.slice(openHtml.indexOf('data-flow-send-method="new-folder"'));
+  assert.match(newFolderButton.slice(0, newFolderButton.indexOf('</button>')), /이 Flow로 새 폴더 만들기/);
+  assert.doesNotMatch(newFolderButton.slice(0, newFolderButton.indexOf('</button>')), /곧 열려요/);
+  assert.doesNotMatch(openHtml, /비공개 초안|초안 저장/);
+  const readOnlyHtml = renderSheet(input, { initialSubSheet: 'more', store: { ...store, readOnly: true }, today: '2026-12-04' });
+  assert.ok(tag(readOnlyHtml, 'data-flow-send-method="new-folder"').includes('disabled'), '읽기 전용 탭에서는 막힘');
+  // 그 시트: 가져오기 미리 보기(FlowImportSheet)가 F1 draft로 열린다
+  const sheetHtml = renderSheet(input, { initialSubSheet: 'new-folder', store, today: '2026-12-04' });
+  assert.match(sheetHtml, /data-v4-sheet="import-flow-v14"/);
+  assert.match(sheetHtml, /data-imp14-milestone="[^"]+"/);
+  assert.match(sheetHtml, /새 폴더 &#x27;이사 준비&#x27;에/);
+  assert.match(sheetHtml, /data-imp14-submit="">\d+개 넣기</);
+  assert.doesNotMatch(sheetHtml, /data-flow-send-more-sheet=""/);
+});
+
+function syntheticStore(folders: { id: string; title: string; parent_id: null; deleted_at: null }[] = []) {
+  return {
+    readOnly: false,
+    getFolders: () => folders,
+    getTasks: () => [],
+    getRepeats: () => [],
+    commitOps: async () => {},
+  } as unknown as import('./FlowSendNewFolder').NewFolderStore;
+}
+
+test('F3 새 폴더 만들기: 미리 보기 모델과 저장 연산이 같은 draft에서 나온다 (이름 겹침 피하기, 한 명령, 이정표는 나중에 정하기)', () => {
+  const { newFolderModel, newFolderOps } = req('./FlowSendNewFolder') as typeof import('./FlowSendNewFolder');
+  const draft = buildSendPayload(folderToFlowV14(moveFolder(), {})).draft;
+  const store = syntheticStore([{ id: 'folder-x', title: '이사 준비', parent_id: null, deleted_at: null }]);
+  const model = newFolderModel(draft, store.getFolders(), '2026-12-04');
+  assert.notEqual(model.folder.name.trim(), '이사 준비', '같은 이름이면 다른 이름을 제안');
+  const result = newFolderOps(store, draft, model, '2026-12-04');
+  assert.equal(result.firstOpId, result.ops[0].opId);
+  assert.equal(result.ops[0].kind, 'folder.put');
+  const puts = result.ops.filter(op => op.kind === 'task.put') as Extract<(typeof result.ops)[number], { kind: 'task.put' }>[];
+  const milestones = draft.anchors?.length ?? 0;
+  assert.equal(result.milestones, milestones);
+  // 이정표 날짜를 아직 안 골랐으면(나중에 정하기) 이정표에도, 이정표에 이은 일에도 날짜가 없다
+  for (const a of draft.anchors ?? []) assert.equal(puts.find(op => op.row.title === a.label)?.row.do_date, null, a.label);
+  const json = JSON.stringify(result.ops);
+  for (const banned of ['수술일 서울병원', '다른 폴더 비밀', '현관 비밀번호', 'folder-move-7f3a']) assert.ok(!json.includes(banned), banned);
 });
 
 test('planTextCheck 경고와 복사 실패 시 선택된 textarea 폴백', async () => {
@@ -505,6 +556,10 @@ test('첫 로드(G-02): TuApp과 v4-parts에서 FlowSendSheet와 folder-to-flow�
     const files = walkStatic(entry);
     assert.equal(files.includes('components/flow/task-unit/flows/FlowSendSheet.tsx'), false, `${entry} must not statically reach FlowSendSheet`);
     assert.equal(files.includes('lib/flow/task-unit/flow/folder-to-flow.ts'), false, `${entry} must not statically reach folder-to-flow`);
+    // F3: 새 폴더 만들기도 첫 로드에 없다
+    for (const f of ['components/flow/task-unit/flows/FlowSendNewFolder.tsx', 'lib/flow/task-unit/flow/put-v14.ts', 'lib/flow/task-unit/flow/take-v14.ts']) {
+      assert.equal(files.includes(f), false, `${entry} must not statically reach ${f}`);
+    }
   }
 
   // FolderV2Detail loads FlowSendSheet via React.lazy only and never imports folder-to-flow

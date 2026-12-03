@@ -5,7 +5,8 @@ import {canonicalJson} from '../../integrated-poc/alpha-persistence/json';
 import type {FlowWrite} from '../flow/api';
 import {FlowError,demand,exportState,nextRows,type Snapshot} from './flow-state';
 import {planFlow} from './flow-plan';
-import {lenientPublic,validFlowRequest} from './flow-wire';
+import {lenientPublicV14,validFlowRequest} from './flow-wire';
+import type {FlowPublic} from '../flow/types';
 import {localFixtureOrigin} from './tasks-handler';
 import {readTuJson} from './validate-batch';
 import type {TuMemoryBackend} from './memory-backend';
@@ -98,7 +99,8 @@ export function createFlowHandler(env:Env,fetcher:typeof fetch=fetch,local?:TuMe
       demand(s.epoch===body.epoch,'epoch-mismatch');
       const digest=hash(body);
       if(data.receipt){demand(data.receipt.hash===digest,'idempotency-conflict');return Response.json({ok:true,value:exportState(s,data.receipt.outcome)},{headers});}
-      const p=planFlow(s,body,lenientPublic(data.published));
+      // F3: the source version reads as on the memory path (flow-state publicVersion): with its 이정표 and 묶음.
+      const p=planFlow(s,body,lenientPublicV14(data.published) as FlowPublic|null);
       demandDatesOpen(body,p,datesOpen);
       const key=env.FLOWME_ALPHA_M3_SIGNING_KEY;
       demand(key&&/^[a-f0-9]{64}$/.test(key),'signing-config');
