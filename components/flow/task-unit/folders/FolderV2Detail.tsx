@@ -652,17 +652,19 @@ export function FolderV2Detail({
     () => summarizeMilestones(folderTasks, folderRepeats, today),
     [folderTasks, folderRepeats, today],
   );
-  const topMilestones = useMemo(() => {
-    const msIds = new Set(milestones.map(m => m.milestone.id));
-    return milestones.filter(m => !m.sectionKey && !(m.parentBase && msIds.has(m.parentBase.id)));
-  }, [milestones]);
-
   const { bundles, unbundledOpen, unbundledRepeats } = useMemo(
     () => buildSectionGroups(folderTasks, folderRepeats, occurrences, today, sectionDefs),
     [folderTasks, folderRepeats, occurrences, today, sectionDefs],
   );
   const hasBundles = bundles.length > 0;
   const effectiveMode: FolderV14ViewMode = hasBundles ? viewMode : 'date';
+
+  // 폴더 맨 위 이정표 줄. 묶음별 보기 draws a 묶음's milestone inside its 묶음; 날짜별 보기 has no 묶음 to hold it, so
+  // there it sits at the top with the others, date pill and all (Codex int-v14 r1 P2).
+  const topMilestones = useMemo(() => {
+    const msIds = new Set(milestones.map(m => m.milestone.id));
+    return milestones.filter(m => (effectiveMode === 'date' || !m.sectionKey) && !(m.parentBase && msIds.has(m.parentBase.id)));
+  }, [milestones, effectiveMode]);
 
   const { pastFold, groups: dateGroups } = useMemo(
     () => buildFolderDateGroups(folderTasks, folderRepeats, occurrences, today, sectionLabels),

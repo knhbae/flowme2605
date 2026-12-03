@@ -677,6 +677,28 @@ test('v1.4 UI components SSR smoke: sheets follow parts-rules shell and mockups 
   assert.match(undatedHtml, /모두 오늘로/);
 });
 
+test('Codex int-v14 r1 P2: 묶음에 든 이정표도 날짜별 보기에서 날짜 알약과 함께 맨 위에 나온다 (묶음별 보기에서는 묶음 안에만)', () => {
+  const msIn = mkTask('ms-in', '이삿날', { do_date: '2026-12-24', own_values: { milestone: true, section: 's1' } });
+  const msTop = mkTask('ms-top', '계약일', { do_date: '2026-12-05', own_values: { milestone: true } });
+  const linked = mkTask('t-in', '견적 받기', { do_date: '2026-12-10', own_values: { base: { id: 'ms-in', gap: { months: 0, days: -14 } }, section: 's1' } });
+  const folderTasks = [msIn, msTop, linked];
+  const render = (viewMode: 'date' | 'section') => renderToStaticMarkup(React.createElement(FolderV2Detail, {
+    folder: mkFolder('f1', '이사'), store: fakeStore(folderTasks), tasks: folderTasks, today: TODAY, flows: null,
+    viewMode, onChangeViewMode: () => {},
+  }));
+  const count = (html: string, attr: string) => html.split(attr).length - 1;
+  const date = render('date');
+  assert.match(date, /data-v14-date-view=""/);
+  assert.equal(count(date, 'data-v14-ms-date="ms-in"'), 1, 'the 묶음 milestone shows its date pill once in the date view');
+  assert.equal(count(date, 'data-v14-ms-date="ms-top"'), 1);
+  assert.match(date, /이삿날 날짜 12\/24 목 바꾸기/);
+  const section = render('section');
+  assert.match(section, /data-v14-section-view=""/);
+  assert.equal(count(section, 'data-v14-ms-date="ms-top"'), 1);
+  assert.ok(count(section, 'data-v14-ms-date="ms-in"') <= 1, 'never twice: in the section view it sits in its 묶음 only');
+  assert.ok(!/data-v14-milestone="ms-in"[^]*data-v14-view-switch/.test(section), 'not in the top row of the section view');
+});
+
 test('폴더 보관은 localStorage 없이 folder.set closed_on과 closed_on 필드를 사용한다', () => {
   assert.equal('readArchivedFolders' in folderV2Mod, false);
   assert.equal('writeArchivedFolder' in folderV2Mod, false);
