@@ -506,19 +506,20 @@ test('today never nags about undated tasks (live 12/3): they are 언젠가 할 �
   assert.doesNotMatch(parts, /날짜 없는 할 일|data-v14-undated/);
 });
 
-test('an open task with neither date nor folder still has a place: 그 밖 (설정) and 찾기 open it, its ⋯ menu moves it (총괄 12/3)', () => {
+test('an open task with neither date nor folder still has a place: 폴더 탭 날짜 없는 일 and 찾기 open it (today2 D2)', () => {
   // Synthetic: seven open top-level rows with no date and no folder (the live account holds seven), and one in a folder.
   const loose = Array.from({ length: 7 }, (_, i) => mkTask('n' + i, '커튼 치수 ' + i, { folder_id: null, do_unit: 'none', do_date: null }));
   const filed = mkTask('f-undated', '화분 상자', { do_unit: 'none', do_date: null });
   const none = getBlock(buildTaskBlocks([...loose, filed], [mkFolder('f1', '이사')], TODAY), 'none', null);
   assert.deepEqual(none.unfiled.map(l => l.task.id), loose.map(t => t.id), 'the 날짜 없음 block holds them as lines with no folder');
-  assert.equal(rootCount(none), 8, "설정's '그 밖 N개' counts them (with the filed one)");
+  assert.equal(rootCount(none), 8, 'all 8 undated roots are in the 날짜 없음 block');
   const hit = searchRows(loose, [], '커튼 치수 3')[0];
   assert.deepEqual(hit.target, { kind: 'task', id: 'n3', day: null, unit: 'none', folderId: null });
   const src = readFileSync(new URL('./today/TuToday.tsx', import.meta.url), 'utf8');
-  assert.match(src, /else \{jump\(today\);setPanel\('other'\);\}/, '찾기 opens such a hit in the 그 밖 panel');
-  assert.match(src, /setPanel\('other'\);\}\}>그 밖 \{otherRows\}개<\/button>/, '설정 has 그 밖 N개 in the new screens');
-  assert.match(src, /panel==='month'\?periodPanel\('month'\):<>\{periodPanel\('year'\)\}\{render\(none\)\}<\/>/, 'the 그 밖 panel draws the 날짜 없음 block');
+  assert.match(src, /undatedRootTaskId\(allTasks,target\.id\)/, '찾기 routes open undated hits to 날짜 없는 일');
+  assert.match(src, /if\(rootId\)\{openNoDate\(rootId\);highlightDailyTarget\(\{\.\.\.target,id:rootId\}\);return;\}/, '찾기 opens 날짜 없는 일 on that row');
+  assert.doesNotMatch(src, /그 밖 \{otherRows\}개/, '설정 no longer shows 그 밖 N개 in the new screens');
+  assert.match(src, /panel==='month'\?periodPanel\('month'\):<>\{periodPanel\('year'\)\}\{render\(none\)\}<\/>/, 'the 그 밖 panel still preserves 올해 안에 (year)');
   const menu = readFileSync(new URL('./today/LineMenu.tsx', import.meta.url), 'utf8');
   assert.match(menu, /label:'옮기기',chips:/);
   assert.match(menu, /key:'folder-pick',label:'폴더 바꾸기'/);
