@@ -7,7 +7,7 @@
 // A refused request answers 503 'unavailable': the app keeps its outbox and retries, so nothing is lost; an old app keeps
 // waiting until it is reloaded (it already shows the newer-build notice, W-VER-01).
 import { isTimeBlockOp } from '../model/time-blocks';
-import { V14_TASK_KEYS } from '../model/task-base';
+import { V14_RULE_KEYS, V14_TASK_KEYS } from '../model/task-base';
 import type { TuRequest } from '../model/wire';
 
 type Env = Record<string, string | undefined>;
@@ -70,7 +70,6 @@ export function carriesNewFields(op: unknown, depth = 0): boolean {
 }
 
 const plainObject = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x);
-const V14_RULE_KEYS = ['months', 'from', 'calendar'] as const;
 /** A task own_values holding a v1.4 key, or a repeat rule holding a v1.4 rule key. */
 function v14Value(key: string, v: unknown): boolean {
   if (key === 'own_values') return plainObject(v) && V14_TASK_KEYS.some(k => Object.hasOwn(v, k));

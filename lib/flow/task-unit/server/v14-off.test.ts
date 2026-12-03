@@ -89,3 +89,35 @@ test('Flow take: a v1.4 choice must fit its version; a published Flow without mi
   assert.ok(take({ ...plainChoice, sections: [] }, true)().importId, 'open: a choice that fits is the import it was');
   assert.ok(take(plainChoice, false)().importId);
 });
+
+test('Codex r1 FIX 5: switch off, the Flow route answers as ad7c2f0a (no floor, v1.4 repeat keys 400 invalid)', async () => {
+  const backend = new TuMemoryBackend([owner], () => CLOCK);
+  const folderId = newFolderId();
+  backend.handle(owner, { kind: 'apply', batch: { schema: 'flowme-tu-batch/1', epoch: 1, batchId: 'batch-' + crypto.randomUUID(), deviceId: 'device-' + crypto.randomUUID(),
+    cursor: 0, commands: [{ cmdId: 'cmd-' + crypto.randomUUID(), ops: [{ kind: 'folder.put', id: folderId, opId: newOpId(), at: CLOCK, row: { title: '이사', sort_key: 'A' } }] }] } } as never);
+  const send = async (extra: Record<string, string>, body: unknown, level?: string) => {
+    const r = await createFlowHandler({ ...env, ...extra }, noNetwork, backend)(new Request(origin + '/api/alpha/flows', { method: 'POST',
+      body: JSON.stringify(body), headers: { 'content-type': 'application/json', authorization: 'Bearer tu-local-fixture.' + owner,
+        ...(level === undefined ? {} : { 'x-flowme-tu-read': level }) } }));
+    const json = await r.json() as { ok: boolean; reason?: string };
+    return { status: r.status, reason: json.ok ? 'ok' : json.reason, gate: r.headers.get('x-flowme-tu-gate') };
+  };
+  const prod = { FLOWME_TU_MIN_READ: '2' };
+  // ad7c2f0a: 200 with or without the read header (the floor is the tasks route's).
+  assert.deepEqual(await send(prod, { kind: 'list' }), { status: 200, reason: 'ok', gate: null });
+  assert.deepEqual(await send(prod, { kind: 'list' }, '2'), { status: 200, reason: 'ok', gate: null });
+  // A yearly months:[3,6] repeat (D1) is a rule ad7c2f0a does not know: 400 invalid, not 503 dates-off.
+  const repeatStep = { ...plainStep, when: { unit: 'day', offset: 0 }, repeat: { rule: { freq: 'yearly', months: [3, 6], month_day: 1 }, untilOffset: null, count: null } };
+  // second in the list, so no step is checked with another flag than the first (every(s => step(s)), not every(step))
+  const repeatDraft = { ...plainDraft, steps: [plainStep, { ...repeatStep, id: 'step-2' }] };
+  const create = (draft: unknown) => ({ kind: 'draft.create', requestId: crypto.randomUUID(), epoch: 1, folderId, draft });
+  assert.equal(validFlowRequest(create(repeatDraft)), false);
+  assert.deepEqual(await send(prod, create(repeatDraft), '2'), { status: 400, reason: 'invalid', gate: null });
+  assert.deepEqual(await send(prod, create(repeatDraft)), { status: 400, reason: 'invalid', gate: null });
+  // A plain yearly rule is the Flow it was.
+  const yearly = { ...plainDraft, steps: [{ ...repeatStep, repeat: { ...repeatStep.repeat, rule: { freq: 'yearly', month: 3, month_day: 1 } } }] };
+  assert.deepEqual(await send(prod, create(yearly), '2'), { status: 200, reason: 'ok', gate: null });
+  // Gate open (switch on, read level 3): the rule is read, and the draft waits like every v1.4 draft.
+  assert.equal(validFlowRequest(create(repeatDraft), true), true);
+  assert.deepEqual(await send(datesOn, create(repeatDraft), '3'), { status: 400, reason: 'flow-v14-pending', gate: null });
+});

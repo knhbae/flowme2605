@@ -249,7 +249,7 @@ test('dates-off: v1.4 writes wait for FLOWME_TU_DATES_WRITE and read level 3 on 
   assert.ok(datesWriteOpen(readTuReadGate({ FLOWME_TU_DATES_WRITE: 'on', FLOWME_TU_MIN_READ: '3' }), 3));
 });
 
-test('Flow route gate: below the floor it waits like the tasks route; v1.4 drafts and import rows wait for dates', async () => {
+test('Flow route gate: with the dates switch on, below the floor it waits like the tasks route; v1.4 drafts and import rows wait for dates', async () => {
   const flowOwner = '00000000-0000-4000-8000-' + '8'.padStart(12, '0');
   const backend = new TuMemoryBackend([flowOwner], () => CLOCK);
   const flowReq = (body: unknown, level?: string) => new Request(origin + '/api/alpha/tasks/flow', { method: 'POST', body: JSON.stringify(body),
@@ -260,8 +260,11 @@ test('Flow route gate: below the floor it waits like the tasks route; v1.4 draft
     return { status: r.status, gate: r.headers.get('x-flowme-tu-gate') };
   };
   assert.deepEqual(await call({}), { status: 200, gate: null }, 'nothing set: every app');
-  assert.deepEqual(await call({ FLOWME_TU_MIN_READ: '3' }, '2'), { status: 503, gate: 'read-level' });
-  assert.deepEqual(await call({ FLOWME_TU_MIN_READ: '3' }, '3'), { status: 200, gate: null });
+  // Codex int-v14 r1 FIX 5: the switch off answers as ad7c2f0a, which had no floor on this route.
+  assert.deepEqual(await call({ FLOWME_TU_MIN_READ: '3' }, '2'), { status: 200, gate: null }, 'dates off: no floor');
+  assert.deepEqual(await call({ FLOWME_TU_MIN_READ: '2' }), { status: 200, gate: null }, 'dates off: no header is fine');
+  assert.deepEqual(await call({ FLOWME_TU_MIN_READ: '3', FLOWME_TU_DATES_WRITE: 'on' }, '2'), { status: 503, gate: 'read-level' });
+  assert.deepEqual(await call({ FLOWME_TU_MIN_READ: '3', FLOWME_TU_DATES_WRITE: 'on' }, '3'), { status: 200, gate: null });
   // The plan check (drafts and import rows of a newer parser build): 이정표 · 묶음 · fixed / due steps · v1.4 rows.
   const step = { id: 's1', when: { unit: 'day', offset: -14 } };
   assert.ok(!flowCarriesV14({ draft: { steps: [step] }, rows: { versions: [{ steps: [step], ext: { planText: 'x' } }], tasks: [{ own_values: { place: 'x' } }],

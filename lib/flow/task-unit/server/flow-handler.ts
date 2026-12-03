@@ -64,13 +64,14 @@ export function createFlowHandler(env:Env,fetcher:typeof fetch=fetch,local?:TuMe
     if(!/^Bearer [a-zA-Z0-9_.-]{20,8192}$/.test(auth)||(memory?!fixture:auth.startsWith('Bearer tu-local-fixture.')))return open?failure('unauthenticated',401):notFound();
     try{
       const body=await readTuJson(request);
-      // 읽기 수준 게이트: Flow drafts and imports carry the same rows as task writes, so the same floor applies. The request
-      // may carry the v1.4 D4' keys only with the dates gate open (FLOWME_TU_DATES_WRITE on, read level 3); closed, the
-      // checks are those of ad7c2f0a.
+      // 묶음 v1.4 gate, one rule (Codex int-v14 r1 FIX 5): with FLOWME_TU_DATES_WRITE off this route answers as ad7c2f0a
+      // (no read floor; a request is checked as then, the D4' keys and the v1.4 repeat rule keys refused as unknown).
+      // With it on, Flow drafts and imports carry the same rows as task writes, so the tasks route's floor applies too, and
+      // the request may carry the v1.4 keys only with the dates gate open (read level 3).
       const gate=readTuReadGate(env),level=tuReadLevel(request.headers),datesOpen=datesWriteOpen(gate,level);
       if(!open&&(!validFlowRequest(body,datesOpen)||!DRAFT_ONLY_KINDS.has(body.kind)))return notFound();
       demand(validFlowRequest(body,datesOpen),'invalid');
-      if(level<gate.minRead)return gated('read-level');
+      if(gate.dates&&level<gate.minRead)return gated('read-level');
       if(memory&&fixture){
         const repo=local??(await import('./memory-backend')).localTuBackend;
         if(!open&&!draftOnlyAllowed(body.kind,memorySettings(repo,fixture[1])))return notFound();

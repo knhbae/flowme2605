@@ -4,6 +4,7 @@ import {isGoal} from '../model/goal';
 import {FLOW_COVERS,FLOW_V14_LIMITS,type FlowAnchorDef,type FlowDraft,type FlowDraftV14,type FlowPage,type FlowPublic,type FlowPublicV14,type FlowSectionDef,type FlowStep,type FlowStepV14,type TakeChoice,type TakeChoiceV14} from '../flow/types';
 import type {FlowRequest} from '../flow/api';
 import {isSourceKind} from '../flow/source';
+import {V14_RULE_KEYS} from '../model/task-base';
 
 type Obj=Record<string,unknown>;
 const obj=(x:unknown):x is Obj=>!!x&&typeof x==='object'&&!Array.isArray(x);
@@ -24,7 +25,11 @@ const clock=(x:unknown)=>typeof x==='string'&&/^(?:[01][0-9]|2[0-3]):[0-5][0-9](
 const uuid='[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}';
 export const isPublicKey=(x:unknown):x is string=>typeof x==='string'&&new RegExp('^flow-'+uuid+'$').test(x);
 export const isVersionKey=(x:unknown):x is string=>typeof x==='string'&&new RegExp('^fver-'+uuid+'$').test(x);
-function step(x:unknown):x is FlowStep{
+/**
+ * `v14` (stepV14, the dates gate open): the repeat rule may hold the v1.4 keys (months, from, calendar). Off, a rule holding
+ * one is refused as on ad7c2f0a, whatever the shared repeat check (model/wire isTuOp, widened for 20261204100000) takes.
+ */
+function step(x:unknown,v14=false):x is FlowStep{
   if(!fields(x,'id title description completion sourceUrl caution when time dueOffset subchecks repeat','goal')||!id(x.id)||!line(x.title,2000)
     ||x.goal!==undefined&&x.goal!==null&&!isGoal(x.goal)
     ||!text(x.description,20000)||!text(x.completion,2000)||!url(x.sourceUrl)||!text(x.caution,2000)||!fields(x.when,'unit offset')
@@ -34,7 +39,8 @@ function step(x:unknown):x is FlowStep{
     ||!x.subchecks.every(s=>fields(s,'id title')&&id(s.id)&&line(s.title,2000)&&String(s.title).trim())||!unique(x.subchecks.map(s=>s.id)))return false;
   const r=x.repeat;
   return r===null||fields(r,'rule untilOffset count')&&(r.untilOffset===null||flowOffset(r.untilOffset))&&(r.count===null||integer(r.count,1,1000000))
-    &&(r.untilOffset===null||r.count===null)&&isTuOp({kind:'repeat.put',id:'validation',opId:'validation',at:1,row:{title:'_',rule:r.rule,start_date:'2000-01-01',ends:{kind:'none'}}});
+    &&(r.untilOffset===null||r.count===null)&&(v14||obj(r.rule)&&!V14_RULE_KEYS.some(k=>Object.hasOwn(r.rule as Obj,k)))
+    &&isTuOp({kind:'repeat.put',id:'validation',opId:'validation',at:1,row:{title:'_',rule:r.rule,start_date:'2000-01-01',ends:{kind:'none'}}});
 }
 /**
  * Plan text and page words are measured in characters (Unicode code points), the unit the public projection's
@@ -56,7 +62,7 @@ export function validPage(x:unknown):x is FlowPage{
 export function validDraft(x:unknown):x is FlowDraft{
   return fields(x,'title summary authorLabel source anchor steps','planText page')&&line(x.title,100)&&text(x.summary,20000)&&line(x.authorLabel,100)
     &&fields(x.source,'kind label url')&&isSourceKind(x.source.kind)&&line(x.source.label,500)&&url(x.source.url)
-    &&(x.anchor==='first'||x.anchor==='last')&&Array.isArray(x.steps)&&x.steps.length<=500&&x.steps.every(step)&&unique(x.steps.map(s=>s.id))
+    &&(x.anchor==='first'||x.anchor==='last')&&Array.isArray(x.steps)&&x.steps.length<=500&&x.steps.every(s=>step(s))&&unique(x.steps.map(s=>s.id))
     &&x.steps.reduce((n,s)=>n+1+s.subchecks.length,0)<=500
     &&(x.planText===undefined||x.planText===null||planText(x.planText))&&(x.page===undefined||x.page===null||validPage(x.page));
 }
@@ -111,7 +117,7 @@ function stepV14(x:unknown):x is FlowStepV14{
   // everything else as a plain step; a calendar day is checked as a day (offset 0: a time may go with it), and so is a
   // repeat with no day of its own: it starts on the import day (e2), so its time ('매일 밤 11시') stays
   const asDay=fixed||obj(w)&&w.unit==='none'&&rest.repeat!==null&&rest.time!==null;
-  if(!step(asDay?{...rest,when:{unit:'day',offset:0}}:rest))return false;
+  if(!step(asDay?{...rest,when:{unit:'day',offset:0}}:rest,true))return false;
   return (anchorKey===undefined||id(anchorKey))&&(sectionKey===undefined||id(sectionKey))
     // a period's B is one or the other: counted from the anchor (dueOffset) or a calendar day (dueDate)
     &&(dueDate===undefined||isFlowFixedDate(dueDate)&&rest.dueOffset===null);

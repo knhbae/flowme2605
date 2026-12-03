@@ -64,6 +64,8 @@ export function isSectionKey(x: unknown): x is string {
 
 /** The v1.4 own_values keys a task may hold (tasks only; repeats and occurrence overrides refuse them). */
 export const V14_TASK_KEYS = ['base', 'due_base', 'milestone', 'checks', 'section'] as const;
+/** Repeat rule keys 20261204100000 adds (D1 months, D2 from, D6 calendar; leap goes only with calendar). */
+export const V14_RULE_KEYS = ['months', 'from', 'calendar'] as const;
 export type TuV14Values = { base?: TuTaskBase; due_base?: TuTaskBase; milestone?: true; checks?: TaskCheck[]; section?: string };
 const V14_CHECKS: Record<typeof V14_TASK_KEYS[number], (x: unknown) => boolean> = {
   base: isTaskBase, due_base: isTaskBase, milestone: isMilestoneValue, checks: isTaskChecks, section: isSectionKey,
