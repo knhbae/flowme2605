@@ -145,6 +145,25 @@ test('flow-import-v1: changing the anchor keeps hand-moved tasks unless "모두 
   assert.throws(()=>run(b,{kind:'import.anchor',importId:i.id,base:all.imports[0].seq,anchor:'2026-12-22',today,all:false}),/invalid/);
   assert.throws(()=>run(b,{kind:'import.pause',importId:i.id,base:all.imports[0].seq,all:true}),/invalid/);
 });
+test('Codex int-v14 r2 FIX 2: a past step taken as done is done on its own day (done_on = the stored date): day, week, sub-check, repeat round',()=>{
+  const def:FlowDraft={...draft,steps:[{...when(-8),subchecks:[{id:'check-a',title:'준비물'}]},{...when(-14),id:'step-week',when:{unit:'week',offset:-2},time:null},
+    {...when(-3),repeat:{rule:{freq:'daily'},count:3,untilOffset:null}},when(-1),when(0)]};
+  const {db,run,publish,take}=fixture(def);publish();
+  const body=take(today);
+  const res=run(b,{...body,choice:{...body.choice,past:{'step-m8':{action:'done'},'step-week':{action:'done'},'step-m3':{action:'done'}}}});
+  const rows=db.inspectMigration(b).rows,items=res.imports[0].items;
+  const task=(stepId:string,child=false)=>{const m=items.find(m=>m.stepId===stepId&&!!m.parentId===child)!;return rows.tasks.find(t=>t.id===m.id)!;};
+  for(const [stepId,child] of [['step-m8',false],['step-m8',true],['step-week',false]] as const){
+    const t=task(stepId,child);
+    assert.equal(t.status,'done',stepId);
+    assert.equal(t.done_on,(child?task(stepId):t).do_date,stepId+(child?' sub-check':'')+': done on its own day');
+    assert.ok(t.done_on!<today);
+  }
+  assert.equal(task('step-week').do_unit,'week');
+  const rep=items.find(m=>m.stepId==='step-m3')!,occ=rows.occurrences.find(o=>o.repeat_id===rep.id)!;
+  assert.deepEqual([occ.status,occ.done_on],['done',occ.day]);
+  assert.deepEqual([task('step-m1').status,task('step-m1').done_on,task('step-m1').do_date],['open',null,today],'a past step not taken as done moves to today, open');
+});
 test('flow-import-v1 (Codex QA 3489f442): the first date after an undated import takes per-step past choices',()=>{
   const {db,run,publish,take}=fixture();publish();
   const res=run(b,take(null)),i=res.imports[0];
@@ -155,7 +174,8 @@ test('flow-import-v1 (Codex QA 3489f442): the first date after an undated import
   assert.throws(()=>run(b,{kind:'import.resume',importId:i.id,base:i.seq,anchor:'2026-11-21',today,past:{}}),/invalid/,'only on import.anchor');
   const anchored=run(b,{kind:'import.anchor',importId:i.id,base:i.seq,anchor:'2026-11-21',today,past:{'step-m8':{action:'done'},'step-m5':{action:'date',day:'2026-11-20'}}});
   const done=byStep('step-m8')!;
-  assert.deepEqual([done.status,done.done_on,done.do_date],['done',today,'2026-11-13']);
+  // Codex int-v14 r2 FIX 2: 했어요 on a past step is done on its own day (done_on was the day of the anchor, 11/19).
+  assert.deepEqual([done.status,done.done_on,done.do_date],['done','2026-11-13','2026-11-13']);
   assert.equal(byStep('step-m5')!.do_date,'2026-11-20');
   assert.equal(byStep('step-0')!.do_date,'2026-11-21');
   assert.equal(db.flowSnapshot(b).tasks.find(t=>t.id===kid.id)?.deleted_at,null,'the sub-task stays');

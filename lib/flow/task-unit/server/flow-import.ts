@@ -37,6 +37,9 @@ function repeatRow(p:Plan,flow:FlowPublic,step:FlowStep,folderId:string,anchor:s
     ends,stopped_on:null,prev_repeat_id:null,notify_off:false,...(step.goal?{goal:{target:step.goal.target,unit:step.goal.unit}}:{}),...(writeExtras?{own_values:{}}:{}),
     origin,ext:{},groups:{definition:mark(seq,stamp)},seq,created_at:stamp,updated_at:stamp,deleted_at:null,delete_batch:null};
 }
+// 지난 일로 접어 둬요 (Codex int-v14 r2 FIX 2), one rule for every past step taken as done (import.create, import.anchor, a
+// task or a repeat's round): it is done on its own day, so done_on is the date it is stored on (do_date; a week or month
+// step's stored date), not the day of the import.
 export function createImport(s:Snapshot,p:Plan,flow:FlowPublic,r:Take,stamp:string,writeExtras=REPEAT_EXTRAS_WRITE){
   const name=r.folderName.trim();
   demand(!s.folders.some(f=>!f.deleted_at&&!f.parent_id&&normalizedFolderTitle(f.title)===normalizedFolderTitle(name)),'folder-name');
@@ -52,14 +55,14 @@ export function createImport(s:Snapshot,p:Plan,flow:FlowPublic,r:Take,stamp:stri
     const {step,date,done,dueDate,wasPast}=res,origin={import_id:id,step_id:step.id,offset:step.when.offset};
     if(step.repeat&&date&&r.choice.anchor){
       const row=repeatRow(p,flow,step,folderId,r.choice.anchor,date,wasPast&&!done,origin,stamp,writeExtras);p.rows.repeats.push(row);
-      if(done)p.rows.occurrences.push({repeat_id:row.id,day:date,status:'done',percent:100,time:step.time,title_snapshot:step.title,done_on:r.today,
+      if(done)p.rows.occurrences.push({repeat_id:row.id,day:date,status:'done',percent:100,time:step.time,title_snapshot:step.title,done_on:date,
         done_item_ids:[],detached_task_id:null,memo:null,ext:{},at_ms:Date.parse(stamp),device_id:'flow',seq:++p.to,created_at:stamp,updated_at:stamp,deleted_at:null});
       items.push({id:row.id,kind:'repeat',stepId:step.id,createdSeq:row.seq});continue;
     }
     const unit=date?(wasPast&&!done?'day':flowTaskUnit(step.when.unit)):'none',seq=++p.to;
     const memo=step.repeat&&!date?datelessMemo(step):step.description;
     const root:TuTask={id:'task-'+randomUUID(),folder_id:folderId,parent_id:null,title:step.title,memo:memo||null,status:done?'done':'open',percent:done?100:0,
-      done_on:done?r.today:null,do_unit:unit,do_date:date,do_time:unit==='day'?step.time:null,due_date:dueDate,wait_since:null,sort_key:rank(index),first_date:date,
+      done_on:done?date??r.today:null,do_unit:unit,do_date:date,do_time:unit==='day'?step.time:null,due_date:dueDate,wait_since:null,sort_key:rank(index),first_date:date,
       postpone_count:0,moved_by_hand:false,notify_off:false,repeat_from:null,origin,own_values:step.goal?{goal:{target:step.goal.target,unit:step.goal.unit}}:null,ext:{},groups:{when:mark(seq,stamp)},
       seq,created_at:stamp,updated_at:stamp,deleted_at:null,delete_batch:null};
     p.rows.tasks.push(root);items.push({id:root.id,kind:'task',stepId:step.id,createdSeq:seq});
@@ -210,7 +213,7 @@ export function editImport(s:Snapshot,p:Plan,old:ImportRow,r:Edit,stamp:string,w
           for(const child of kids)writeTask(child,{deleted_at:stamp,delete_batch:'flow-omit-'+task.id});
           i.items=i.items.filter(c=>c.id!==task.id&&c.parentId!==task.id);
         }else{
-          writeTask(task,{status:'done',percent:100,done_on:r.today,do_unit:'day',do_date:date,do_time:null,first_date:date,
+          writeTask(task,{status:'done',percent:100,done_on:date,do_unit:'day',do_date:date,do_time:null,first_date:date,
             groups:{...task.groups,when:mark(p.to+1,stamp),done:mark(p.to+1,stamp)}},true);
         }
         affected++;continue;
