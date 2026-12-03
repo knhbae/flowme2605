@@ -1,6 +1,8 @@
-import { useContext, useRef, useState, type FormEvent } from 'react';
+import { useContext, useEffect, useRef, useState, type FormEvent } from 'react';
 import { PreviewContext } from '../today/preview-context';
 import { SheetHead, useSheetClose } from '../today/SheetShell';
+import { focusOnOpen, useKeyboardLift } from '../today/sheet-focus';
+import { phoneScreen } from '../phone';
 import { isImeComposing } from '../../../../lib/flow/task-unit/compute/line-input';
 import { newFolderId } from '../../../../lib/flow/task-unit/model/ids';
 import { keyBetween } from '../../../../lib/flow/task-unit/model/sort-key';
@@ -18,6 +20,12 @@ export function FolderForm({store,folder,open,close}:{store:TuStore;folder?:TuFo
   // Parts rules v1.3 (2-1): the shared head and swipe down in the preview (Esc is handled on the form, with the IME guard).
   const preview=useContext(PreviewContext),box=useRef<HTMLFormElement>(null);
   useSheetClose(close,box,{escape:false});
+  // 부품 규칙 시트 (12/3, today/sheet-focus): a PC starts in 폴더 이름; a phone focuses the sheet and puts no keyboard up until
+  // the field is pressed (color, icon and the button stay in sight). With the keyboard up the sheet sits on it and the
+  // button stays at its bottom.
+  useEffect(()=>{ if(box.current) focusOnOpen(box.current); },[]);
+  useKeyboardLift(box);
+  const [phone]=useState(phoneScreen);
   const title=name.normalize('NFC').trim().replace(/\s+/g,' ');
   const duplicate=store.getFolders().find(item=>!item.deleted_at && item.id!==folder?.id && normalizedFolder(item.title)===normalizedFolder(title));
   async function save(event:FormEvent) {
@@ -46,7 +54,7 @@ export function FolderForm({store,folder,open,close}:{store:TuStore;folder?:TuFo
       if (e.key === 'Escape') { e.preventDefault(); close(); }
     }}>
     {preview?<SheetHead title={folder?'폴더 고치기':'새 폴더'} close={close}/>:<h2>{folder?'폴더 고치기':'새 폴더'}</h2>}
-    <label className={styles.field}>폴더 이름<input autoFocus maxLength={100} value={name}
+    <label className={styles.field}>폴더 이름<input maxLength={100} value={name}
       onCompositionStart={()=>{ composing.current = true; }}
       onCompositionEnd={e=>{ composing.current = false; setName(e.currentTarget.value); }}
       onChange={e=>setName(e.target.value)} /></label>
@@ -58,7 +66,8 @@ export function FolderForm({store,folder,open,close}:{store:TuStore;folder?:TuFo
     <label className={styles.field}>{folder?.source?'기준일':'끝나는 날'}<input type="date" value={end} onChange={e=>setEnd(e.target.value)}/></label>
     <label className={styles.field}><span><input type="checkbox" checked={pinned} onChange={e=>setPinned(e.target.checked)}/> 폴더 고정</span></label>
     {failed && <p role="alert">폴더를 저장하지 못했습니다.</p>}
-    <button type="submit" disabled={!title || !!duplicate || saving || store.readOnly}>{folder?'바꾸기':'폴더 만들기'}</button>
+    <button type="submit" disabled={!title || !!duplicate || saving || store.readOnly}
+      style={phone?{position:'sticky',bottom:0,background:'var(--v4-sheet, var(--flowme-surface, #fff))'}:undefined}>{folder?'바꾸기':'폴더 만들기'}</button>
     {!preview&&<button type="button" onClick={close}>닫기</button>}
   </form></div>;
 }

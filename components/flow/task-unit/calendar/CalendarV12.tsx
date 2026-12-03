@@ -19,15 +19,14 @@ import type { RenderBlock } from '../today/DayBlock';
 import { openOverdue, snack } from '../today/preview-context';
 import styles from '../today/TuToday.module.css';
 import { SheetHead, SheetSection } from '../today/SheetShell';
+import { PHONE_QUERY, phoneScreen } from '../phone';
 import v4 from '../today/TuTodayV4.module.css';
 import cal from './CalendarV12.module.css';
 import { CalendarWriteDay } from './calendar-write';
 
 const WD = '월화수목금토일';
 // 폰 달력 날짜 누르기 (12/2 사용자 피드백, GEMINI-REVIEW-PHONE-CALENDAR-TAP): below 700px (the same line as the menus' wide
-// layout) pressing a day only shows it; the write line and the '+' at the day's head start writing. PC keeps its rules.
-const PHONE_QUERY = '(max-width: 699px)';
-const phoneNow = () => typeof window !== 'undefined' && typeof window.matchMedia === 'function' && window.matchMedia(PHONE_QUERY).matches;
+// layout, ../phone) pressing a day only shows it; the write line and the '+' at the day's head start writing. PC keeps its rules.
 type Props = { hiddenFolders?: ReadonlySet<string>; day: string; today: string; select: (date: string) => void; tasks: readonly TuTask[];
   folders: readonly TuFolder[]; blocks: TaskBlocks; render: RenderBlock; repeats: readonly TuRepeat[]; occurrences: readonly TuOccurrence[];
   store: TuStore; onLabel?: (label: string) => void };
@@ -44,7 +43,7 @@ export function CalendarV12({ day, today, select, tasks, folders, blocks, render
   const [legend, setLegend] = useState(false), [sheet, setSheet] = useState(false), [periodOpen, setPeriodOpen] = useState(false);
   const [writing, setWriting] = useState<string | null>(null), [full, setFull] = useState(false);
   const editor = useRef<HTMLDivElement>(null), gridRef = useRef<HTMLDivElement>(null);
-  const [phone, setPhone] = useState(phoneNow);
+  const [phone, setPhone] = useState(phoneScreen);
   useEffect(() => {
     if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
     const q = window.matchMedia(PHONE_QUERY), update = () => setPhone(q.matches);

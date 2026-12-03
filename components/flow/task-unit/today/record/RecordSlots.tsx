@@ -23,6 +23,7 @@ import { takePress } from './press-wait';
 import type { TuTask } from '../../../../../lib/flow/task-unit/model/types';
 import { snack } from '../preview-context';
 import { useSheetClose } from '../SheetShell';
+import { focusOnOpen, useKeyboardLift } from '../sheet-focus';
 import { GoalEditor, RecordChip, RecordRing, RecordSheet, SuggestChip, type RecordSheetSaveMeta } from './RecordParts';
 import {
   checkOps, recordNoteOp, occurrenceRecordOp, occurrenceView, planOccurrenceRecordSheetCommands,
@@ -170,14 +171,12 @@ function Overlay({ close, children }: { close: () => void; children: ReactNode }
   const composingRef = useRef(false);
   const panelRef = useRef<HTMLDivElement>(null);
   // Keyboard audit P2 (11/27): the sheet takes focus when it opens, Tab stays inside it, and closing gives focus back to
-  // what opened it (the 기록 바꾸기 button, the ring, the line).
+  // what opened it (the 기록 바꾸기 button, the ring, the line). 부품 규칙 시트 (12/3, sheet-focus): on a phone the panel takes
+  // it, not the number field, so no keyboard covers − + and 저장 until the field is pressed; a PC still starts in the field.
   const [opener] = useState<Element | null>(() => (typeof document === 'undefined' ? null : document.activeElement));
   useEffect(() => {
     const panel = panelRef.current;
-    if (panel && typeof panel.querySelector === 'function' && !panel.contains(document.activeElement)) {
-      const first = panel.querySelector<HTMLElement>('input:not(:disabled), textarea:not(:disabled)') ?? focusablesIn(panel)[0];
-      first?.focus({ preventScroll: true });
-    }
+    if (panel && typeof panel.querySelector === 'function' && !panel.contains(document.activeElement)) focusOnOpen(panel, focusablesIn(panel)[0]);
     return () => {
       const back = opener as HTMLElement | null;
       if (back && typeof back.focus === 'function' && back.isConnected && (!document.activeElement || document.activeElement === document.body)) {
@@ -197,9 +196,10 @@ function Overlay({ close, children }: { close: () => void; children: ReactNode }
   }, [close]);
   // Parts rules v1.3 (2-1): swipe down on the head closes it too (Esc is handled above, with the IME guard).
   useSheetClose(close, panelRef, { escape: false });
+  useKeyboardLift(panelRef);
   if (typeof document === 'undefined') return null;
   return createPortal(<div className={v4.root}><div className={s.scrim} data-record-scrim="" onClick={close}>
-    <div className={s.panel} ref={panelRef} data-v4-sheet-panel=""
+    <div className={s.panel} ref={panelRef} tabIndex={-1} data-v4-sheet-panel=""
       onKeyDown={e => {
         if (e.key !== 'Tab' || e.altKey || e.ctrlKey || e.metaKey) return;
         const list = focusablesIn(e.currentTarget);

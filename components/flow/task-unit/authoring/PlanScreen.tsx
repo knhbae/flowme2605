@@ -34,6 +34,7 @@ import {
 } from './preview/PlanPreview';
 import { DetailSheet, MenuSheet, RepeatSheet, Sheet } from './Sheets';
 import s from './authoring.module.css';
+import { phoneScreen } from '../phone';
 
 export type WorkingPlan = { text: string; anchorDate: string | null; on: string[]; picks: Record<string, string> };
 export type SaveState = 'new' | 'saved' | 'failed';
@@ -410,7 +411,7 @@ export function PlanScreen(p: Props) {
     return <Sheet title="할 일 고치기" onClose={() => setSheet(null)}>
       <div className={s.sheetBody} data-plan-task-editor="">
         <label className={s.fieldLabel}>할 일
-          <LiveInput value={t.name} label="할 일 이름" autoFocus onCommit={(v) => apply(setTaskName(plan.text, t.lineIndex, v))} onEnter={() => setSheet(null)} /></label>
+          <LiveInput value={t.name} label="할 일 이름" autoFocus={!phoneScreen()} onCommit={(v) => apply(setTaskName(plan.text, t.lineIndex, v))} onEnter={() => setSheet(null)} /></label>
         <div className={s.fieldLabel} role="group" aria-label="날짜">날짜{t.token ? ' · ' + t.token : ''}
           {view.kind === 'calendar'
             ? <div className={s.row}>
@@ -460,7 +461,7 @@ export function PlanScreen(p: Props) {
     return <Sheet title="단계 고치기" onClose={() => setSheet(null)}>
       <div className={s.sheetBody} data-plan-phase-editor="">
         <label className={s.fieldLabel}>단계 이름
-          <LiveInput value={ph.name} label="단계 이름" autoFocus onCommit={(v) => apply(setPhaseName(plan.text, ph.lineIndex, v))} onEnter={() => setSheet(null)} /></label>
+          <LiveInput value={ph.name} label="단계 이름" autoFocus={!phoneScreen()} onCommit={(v) => apply(setPhaseName(plan.text, ph.lineIndex, v))} onEnter={() => setSheet(null)} /></label>
         {(view.kind === 'date' || view.kind === 'none') && <label className={s.fieldLabel}>{view.phaseDateLabel} (고르지 않아도 돼요)
           <div className={s.row}><DateInput label={view.phaseDateLabel} value={ph.ownDate} onCommit={(v) => setTok(dateWords(v, view.anchorDate), true)} />
             {ph.ownDate && <button type="button" className={s.link} onClick={() => setTok(null)}>날짜 빼기</button>}</div></label>}
@@ -501,7 +502,7 @@ export function PlanScreen(p: Props) {
     return <Sheet title="계획 정보" onClose={() => setSheet(null)}>
       <div className={s.sheetBody} data-plan-meta="">
         <label className={s.fieldLabel} htmlFor="plan-title-sheet">계획 이름
-          <LiveInput id="plan-title-sheet" big value={view.title} label="계획 이름" placeholder="예: 기말고사 준비" autoFocus={focus === 'title'}
+          <LiveInput id="plan-title-sheet" big value={view.title} label="계획 이름" placeholder="예: 기말고사 준비" autoFocus={focus === 'title' && !phoneScreen()}
             onCommit={(v) => apply(setTitle(plan.text, v))} onEnter={() => setSheet(null)} /></label>
         <div className={s.fieldLabel} role="group" aria-label="날짜 방식">날짜 방식
           <div className={s.kindList}>{KIND_CHIPS.map((k) => <button type="button" key={k.kind} className={s.kindItem} aria-pressed={view.kind === k.kind}

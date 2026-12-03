@@ -5,14 +5,18 @@ import { addNoteLine, findTask, parsePlan, setField, setNoteLine, setTaskToken, 
 import { planWeeks, type PlanView, type ViewTask } from '../../../../lib/flow/task-unit/authoring/plan-view';
 import { exampleWeekdays, toggleDay, type WeekMode } from '../../../../lib/flow/task-unit/authoring/put-choices';
 import { composingKey } from './ime';
+import { useKeyboardLift } from '../today/sheet-focus';
 import s from './authoring.module.css';
 
 export function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLElement>(null);
+  // 부품 규칙 시트 (12/3, today/sheet-focus): the sheet takes focus unless a field in it did (a PC only: PlanScreen's fields
+  // start focused off a phone), and sits on the on-screen keyboard while it is up.
   useEffect(() => {
     const el = ref.current;
     if (el && !el.contains(document.activeElement)) el.focus();
   }, []);
+  useKeyboardLift(ref);
   return <div className={s.scrim} onClick={onClose} data-edit-card="">
     <section ref={ref} tabIndex={-1} className={s.sheet} role="dialog" aria-modal="true" aria-label={title}
       onClick={(e) => e.stopPropagation()} onKeyDown={(e) => { if (e.key === 'Escape') onClose(); }}>

@@ -38,6 +38,9 @@
 .pri { background: var(--v4-acc, #17171c) !important; color: var(--v4-onacc, #fff) !important; }
 .hist p { margin: 2px 0; font-size: .8125rem; color: var(--v4-ink2, #58625f); }
 .sheet footer, .ask { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+/* 부품 규칙 시트 (12/3): the main buttons stay in sight at the sheet's bottom while the body scrolls (keyboard up). */
+.panel .sheet > footer { position: sticky; bottom: 0; z-index: 1; padding-block: 8px; background: var(--v4-sheet, #fff); }
+.panel:focus { outline: none; }
 /* At large text a label wraps between its words ("여기까지 / 끝내기"), never inside one (Codex int-g r2 P3). */
 .sheet footer button, .ask button { word-break: keep-all; }
 .ask p { grid-column: 1 / -1; margin: 0; font-weight: 700; }
