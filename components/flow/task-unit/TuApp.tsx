@@ -5,7 +5,9 @@ import { useCallback,useEffect, useRef, useState } from 'react';
 import {useAccountErasure} from './account/use-account-erasure';
 import {AccountRemovalResult,LegacyAccountTextExport} from './account/AccountRemovalResult';
 import {removeOwnerSession,type ErasureCall,type ErasureRequest} from '../../../lib/flow/task-unit/store/account-erasure';
-import { MigrationGate,MigrationEntry } from './migration/MigrationApp';
+// G-02 (today2 r1): the banner stays on the first load; the move pages load on /alpha/migration only.
+import { MigrationEntry } from './migration/MigrationEntry';
+import { MigrationGate,preloadMigrationGate } from './migration/gate-lazy';
 import { getAlphaBrowserClient } from '../../../lib/flow/integrated-poc/alpha-auth/browser-client';
 import {ALPHA_AUTH_STORAGE_KEY,type AlphaAuthConfig} from '../../../lib/flow/integrated-poc/alpha-auth/config';
 import {legacyBookmarkTarget} from '../../../lib/flow/task-unit/entry-location';
@@ -177,6 +179,8 @@ export function TuApp({config,migration=false,flows=false,accountDeletion=false,
     void start().catch(() => { if (!canceled()) setScreen({owner:id,kind:'failed'}); });
     return () => { controller.abort(); watch?.(); active?.close();if(liveStore.current?.owner===id)liveStore.current=null; };
   }, [config,owner,retry,migration]);
+  // G-02: a move page fetches its own chunk while sign-in is still being read.
+  useEffect(()=>{if(migration)preloadMigrationGate();},[migration]);
   // today-v4 preview on the migration pages: an account that never had the flag renders exactly as before, with no extra
   // request. One with a remembered flag asks the server first; only a successful answer can turn the preview on here.
   const remembered=!!(migration&&owner&&config&&rememberedPreview(localStore(),owner));

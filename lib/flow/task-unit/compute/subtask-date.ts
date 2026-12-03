@@ -7,11 +7,11 @@
 import { newOpId } from '../model/ids';
 import type { TuMoveOp } from '../model/ops';
 import type { TuTask, TuWhen } from '../model/types';
-import { addDays, startOfWeek } from './dates';
+import { addDays } from './dates';
 import { compareOrder } from '../model/sort-key';
 
-import { followsParent, ownDated } from './subtask-own';
-export { followsParent, ownDated } from './subtask-own';
+import { followsParent, ownDated, subRowWhenLabel } from './subtask-own';
+export { followsParent, ownDated, subRowWhenLabel } from './subtask-own';
 /** '보고서 초안 › 1단계 범위 적기'. */
 export function subtaskTitle(parentTitle: string, title: string): string {
   return (parentTitle.trim() || '제목 없음') + ' › ' + (title.trim() || '제목 없음');
@@ -132,28 +132,4 @@ export function subPlaceOf(task: Pick<TuTask, 'parent_id' | 'do_unit' | 'do_date
 export function subWhenWords(task: Pick<TuTask, 'parent_id' | 'do_unit' | 'do_date' | 'do_time'>, getTask: (id: string) => TuTask | undefined, today: string): string | null {
   const at = subPlaceOf(task, getTask);
   return at && task.parent_id ? subRowWhenLabel({ parent_id: task.parent_id, ...at }, today, true) : null;
-}
-/**
- * D3: a subtask row under its task, when the subtask has its own date: on today's list the words of today ('오늘 14:00',
- * '내일 09:00'), elsewhere the date itself ('12/4 14:00', mockup today2-v3 s3next) so a task moved away still says where its
- * subtask stayed. Null when it follows the task above.
- */
-export function subRowWhenLabel(task: Pick<TuTask, 'parent_id' | 'do_unit' | 'do_date' | 'do_time'>, today: string, onToday: boolean): string | null {
-  if (!task.parent_id || !ownDated(task) || !task.do_date) return null;
-  const time = task.do_time ? ' ' + task.do_time.slice(0, 5) : '';
-  const slash = (d: string) => Number(d.slice(5, 7)) + '/' + Number(d.slice(8, 10));
-  if (task.do_unit === 'day') {
-    if (onToday && task.do_date === today) return '오늘' + time;
-    if (onToday && task.do_date === addDays(today, 1)) return '내일' + time;
-    return slash(task.do_date) + time;
-  }
-  if (task.do_unit === 'week') {
-    const week = startOfWeek(today);
-    if (onToday && task.do_date === week) return '이번 주';
-    if (onToday && task.do_date === addDays(week, 7)) return '다음 주';
-    return slash(task.do_date) + ' 주';
-  }
-  if (task.do_unit === 'month') return Number(task.do_date.slice(5, 7)) + '월';
-  if (task.do_unit === 'year') return task.do_date.slice(0, 4) + '년';
-  return null;
 }

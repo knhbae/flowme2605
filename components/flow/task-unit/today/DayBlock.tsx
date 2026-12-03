@@ -5,7 +5,8 @@ import type { projectRepeats } from '../../../../lib/flow/task-unit/repeat/proje
 import type { TuFolder } from '../../../../lib/flow/task-unit/model/types';
 import { originalWhen } from '../flows/run-model';
 import { pastBlockTail, periodTail, type TuDayBlock, type TuTaskLine } from '../../../../lib/flow/task-unit/compute/today-window';
-import { subRowWhenLabel } from '../../../../lib/flow/task-unit/compute/subtask-date';
+// G-02: from subtask-own (first load), so subtask-date.ts and the screens' helpers stay in the lazy parts.
+import { subRowWhenLabel } from '../../../../lib/flow/task-unit/compute/subtask-own';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuConflict, TuDayRecord } from '../../../../lib/flow/task-unit/model/types';
 import { groupTitle } from '../../../../lib/flow/task-unit/compute/workspace';

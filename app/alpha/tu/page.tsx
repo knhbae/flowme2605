@@ -2,7 +2,8 @@ import type { Metadata, Viewport } from 'next';
 import { headers } from 'next/headers';
 import { notFound } from 'next/navigation';
 import { TuApp } from '@/components/flow/task-unit/TuApp';
-import TuBench from '@/components/flow/task-unit/line/bench';
+// G-02: the dev-only bench through its lazy wrapper (not on the /alpha first load).
+import TuBench from '@/components/flow/task-unit/line/bench-lazy';
 import { readAlphaAuthConfig } from '@/lib/flow/integrated-poc/alpha-auth/config';
 import { approvedPublicRoute } from '@/components/flow/task-unit/flow-public/route';
 import { allowsBenchHeaders } from './bench-request';

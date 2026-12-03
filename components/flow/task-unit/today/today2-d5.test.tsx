@@ -310,8 +310,10 @@ test('first load: the drag decisions and dwell words are in; free slots, the dro
   };
   walk(path.join(root, 'components/flow/task-unit/TuApp.tsx'));
   const files = [...seen].map(f => path.relative(root, f).split(path.sep).join('/'));
-  assert.ok(files.includes('lib/flow/task-unit/actions/drag-timetable.ts'), 'gestures need the pure decisions at first load');
-  for (const lazy of ['components/flow/task-unit/today/free-slots.ts', 'components/flow/task-unit/today/timetable-actions.ts',
+  // G-02 (today2 r1): the first-load half is drag-ids.ts; the rest timer, the cell under the finger and the drop kinds
+  // (drag-timetable.ts) load with the drag view and the timetables.
+  assert.ok(files.includes('lib/flow/task-unit/actions/drag-ids.ts'), 'gestures need the pure decisions at first load');
+  for (const lazy of ['lib/flow/task-unit/actions/drag-timetable.ts', 'components/flow/task-unit/today/free-slots.ts', 'components/flow/task-unit/today/timetable-actions.ts',
     'components/flow/task-unit/actions/move-v2-drag.ts', 'components/flow/task-unit/today/MobileTimetable.tsx',
     'components/flow/task-unit/today/LineMenu.tsx', 'components/flow/task-unit/line/TimePanel.tsx'])
     assert.equal(files.includes(lazy), false, lazy);

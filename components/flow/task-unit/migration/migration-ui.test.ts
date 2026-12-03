@@ -224,3 +224,16 @@ test('read helpers only send the requested read. Malformed source, archive, resp
   assert.deepEqual(await client.info(),info);await assert.rejects(client.source(),/invalid-response/);await assert.rejects(client.archive(),/invalid-response/);
   await assert.rejects(client.changes(),/return-expired/);assert.deepEqual(calls.map(r=>r.kind),['info','source','archive','changes']);
 });
+test('G-02 (today2 r1): the move pages load on /alpha/migration only; the banner stays on the first load and the wait shows the gate\'s own first line',async()=>{
+  const {readFileSync}=await import('node:fs');const {join}=await import('node:path');
+  const app=readFileSync(join(__dirname,'../TuApp.tsx'),'utf8'),entry=readFileSync(join(__dirname,'MigrationEntry.tsx'),'utf8');
+  assert.equal(app.includes("from './migration/MigrationApp'"),false,'TuApp does not import the move pages statically');
+  assert.ok(app.includes("import { MigrationEntry } from './migration/MigrationEntry';"));
+  assert.ok(app.includes('useEffect(()=>{if(migration)preloadMigrationGate();},[migration]);'),'a move page starts the download early');
+  for(const heavy of ["'./Preview'","'./Archive'","'./work'","'./commit'","'./MigrationApp'"])assert.equal(entry.includes(heavy),false,heavy);
+  const {MigrationGate}=req('./gate-lazy') as typeof import('./gate-lazy');
+  const send=(async()=>({ok:false,reason:'unexpected'}))as never;
+  const html=view(MigrationGate,{owner:'owner-a',transport:()=>send,backup:(async()=>{throw Error('no');})as never,preview:true});
+  assert.ok(html.includes('옮길 글을 열고 있습니다.'),html);
+  assert.ok(html.includes('class="tuMigration"')&&html.includes('data-tu-preview="today-v4"'),html);
+});

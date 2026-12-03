@@ -4,8 +4,9 @@ import { addDays, startOfWeek } from './dates';
 import { eulReul, euroRo, slashDay } from './today-d4';
 import { blockKey, buildTaskBlocks, emptyBlock } from './today-window';
 import { monthOf, shiftMonth } from './workspace';
-import { isOpenOngoing } from '../model/ongoing-read';
+import { isOpenUndatedRoot } from './undated-root';
 import type { TuFolder, TuTask, TuWhen } from '../model/types';
+export { isOpenUndatedRoot, undatedRootTaskId } from './undated-root';
 
 /** Rows shown per folder group before 'N개 더 보기'. */
 export const UNDATED_GROUP_PREVIEW_LIMIT = 3;
@@ -28,12 +29,6 @@ export type UndatedGroups = {
 };
 
 export type UndatedQuickKey = 'today' | 'this-week' | 'next-month';
-
-/** Open top-level undated task that belongs in '날짜 없는 일' (excludes 하는 중, which lives in Today's 하는 중). */
-export function isOpenUndatedRoot(task: Pick<TuTask, 'deleted_at' | 'parent_id' | 'status' | 'do_unit' | 'do_date' | 'ext'>): boolean {
-  return task.deleted_at === null && task.parent_id === null && task.status === 'open'
-    && task.do_unit === 'none' && task.do_date === null && !isOpenOngoing(task);
-}
 
 /**
  * Groups open top-level undated tasks by live folder (in folder sort order) plus '폴더 없음' at the bottom.
@@ -64,19 +59,6 @@ export function buildUndatedGroups(tasks: readonly TuTask[], folders: readonly T
 /** Count of open top-level undated tasks (N in '날짜 없는 일 · N ›'; 0 hides the row). */
 export function countOpenUndated(tasks: readonly TuTask[], folders: readonly TuFolder[]): number {
   return buildUndatedGroups(tasks, folders).total;
-}
-
-/** Resolves a task or subtask ID to its root task ID when that root lives in '날짜 없는 일'; otherwise null. */
-export function undatedRootTaskId(tasks: readonly TuTask[], taskId: string): string | null {
-  const byId = new Map(tasks.map(row => [row.id, row]));
-  let cur = byId.get(taskId);
-  const seen = new Set<string>();
-  while (cur?.parent_id && !cur.deleted_at && !seen.has(cur.id)) {
-    seen.add(cur.id);
-    cur = byId.get(cur.parent_id);
-  }
-  if (!cur || !isOpenUndatedRoot(cur)) return null;
-  return cur.id;
 }
 
 /** Group key (folder id or UNDATED_UNFILED_KEY) that holds taskId, or null if absent. */

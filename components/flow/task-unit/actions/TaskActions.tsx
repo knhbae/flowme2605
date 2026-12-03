@@ -29,7 +29,7 @@ import { useSendPhase } from '../today/use-send-phase';
 import { SAVE_STATUS_LABEL, sendNoticeText, startSendWatch, type SendWatch } from '../../../../lib/flow/task-unit/compute/send-watch';
 import { dropTarget, listenGestures } from './gestures';
 import { dragIds, pickWithModifiers } from '../../../../lib/flow/task-unit/actions/move-v2';
-import { readDragId, staysNote, timedSubsLeft } from '../../../../lib/flow/task-unit/actions/drag-timetable';
+import { readDragId, staysNote, timedSubsLeft } from '../../../../lib/flow/task-unit/actions/drag-ids';
 import type { MoveV2Kit } from './move-v2-drag';
 import { deleteFolderForUndo,isFolderDeletionCurrent } from './folder-delete';
 import sheet from '../today/TuToday.module.css';

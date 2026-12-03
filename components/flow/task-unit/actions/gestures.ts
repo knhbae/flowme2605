@@ -1,5 +1,5 @@
 import type { Destination } from '../../../../lib/flow/task-unit/actions/commands';
-import { canLiftRepeat, readDragId, repeatDragId } from '../../../../lib/flow/task-unit/actions/drag-timetable';
+import { canLiftRepeat, readDragId, repeatDragId } from '../../../../lib/flow/task-unit/actions/drag-ids';
 import { LONG_PRESS_MS, PRESS_SLOP_PX, canLiftLine } from '../../../../lib/flow/task-unit/actions/move-v2';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuUnit } from '../../../../lib/flow/task-unit/model/types';
