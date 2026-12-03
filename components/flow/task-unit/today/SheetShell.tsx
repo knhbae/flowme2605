@@ -22,6 +22,15 @@ export function swipeCloses(dy: number, dx: number) {
 
 const stack: symbol[] = [];
 
+/**
+ * An open sheet takes every tap (live 12/3: a tap in a sheet drawn inside the today list opened a write line in the card under
+ * it, since the sheet still sits inside the list). A tap inside a sheet or on its scrim, or any tap while a modal sheet is
+ * open, is not a tap on what lies under it; the list's own tap handler (write-anywhere) asks this before it writes.
+ */
+export function sheetTakesTap(target: Element, doc: Pick<Document, 'querySelector'> | null = typeof document === 'undefined' ? null : document) {
+  return !!target.closest('[role="dialog"], [data-v4-scrim]') || !!doc?.querySelector('[role="dialog"][aria-modal="true"]');
+}
+
 /** `escape: false` where a parent already closes the sheet on Esc (TaskActions for the task menu and the move sheet); such a
  *  sheet stays out of the Esc stack. `still` where the sheet places itself over the keyboard (sheet-focus). */
 export function useSheetClose(close: () => void, box: RefObject<HTMLElement | null>, { escape = true, still }: { escape?: boolean; still?: boolean } = {}) {

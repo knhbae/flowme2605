@@ -62,7 +62,6 @@ const MobileTimetable = v4Part('MobileTimetable');
 const MissedRepeatsBanner = v4Part('MissedRepeatsBanner');
 const DueSoonPastRows = v4Part('DueSoonPastRows');
 const DueWaitingFold = v4Part('DueWaitingFold');
-const UndatedTasksBanner = v4Part('UndatedTasksBanner');
 function FlowHints({rows,go}:{rows:ReturnType<typeof upcomingFlows>;go:(target:DailyTarget)=>void}){
   const links=rows.map(row=><button type="button" key={row.folderId} onClick={()=>go(row)}>{row.folderTitle} · {row.late?'밀린 일':'다음'}: {shortDayWithWeekday(row.day)} {row.title}</button>);
   return rows.length>3?<details><summary>진행 중 {rows.length}개</summary>{links}</details>:<div aria-label="다음 Flow 할 일">{links}</div>;
@@ -682,7 +681,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
             ongoing={openOngoing.length?{count:openOngoing.length,body:<OngoingSection store={store} tasks={openOngoing} folders={folders} today={today} limit={3}/>,pc:<PcOngoingSection store={store} tasks={openOngoing} folders={folders} today={today}/>}:null}
             openDay={date=>{navigate('calendar');setDay(date);}} onDayScreen={wide?undefined:openDayScreen}
             todayAfter={V14_UI ? <>{!wide && nextFlows.length>0?<FlowHints rows={nextFlows} go={go}/>:null}<DueWaitingFold store={store} tasks={tasks} folders={folders} today={today} openDetail={actions.openDetail}/></> : (!wide && nextFlows.length>0?<FlowHints rows={nextFlows} go={go}/>:null)}
-            dayOptions={date=>({history:history.get(date),before:date===today?<>{V14_UI && <><MissedRepeatsBanner store={store} repeats={repeats} occurrences={occurrences} paused={paused} today={today}/><UndatedTasksBanner store={store} tasks={tasks} today={today}/><DueSoonPastRows store={store} tasks={tasks} folders={folders} today={today} openDetail={actions.openDetail}/></>}{wide && nextFlows.length>0&&<FlowHints rows={nextFlows} go={go}/>}<ContinuedTrace store={store} entries={history.get(date)} go={jump} today={today}/>{openOngoing.length>0&&<OngoingTrace store={store} tasks={openOngoing} folders={folders} today={today}/>}</>:null})}/>:
+            dayOptions={date=>({history:history.get(date),before:date===today?<>{V14_UI && <><MissedRepeatsBanner store={store} repeats={repeats} occurrences={occurrences} paused={paused} today={today}/><DueSoonPastRows store={store} tasks={tasks} folders={folders} today={today} openDetail={actions.openDetail}/></>}{wide && nextFlows.length>0&&<FlowHints rows={nextFlows} go={go}/>}<ContinuedTrace store={store} entries={history.get(date)} go={jump} today={today}/>{openOngoing.length>0&&<OngoingTrace store={store} tasks={openOngoing} folders={folders} today={today}/>}</>:null})}/>:
           fixedDays.map(date=><Fragment key={date}>{(['year','month','week'] as const).filter(unit=>periodStart(unit,date)===date).map(unit=>
             <div key={unit}>{render(getBlock(projected,unit,date),{heading:todayPeriodLabel(unit,date,today)})}</div>)}
             {render(getBlock(projected,'day',date),{heading:date===today?shortDayWithWeekday(date)+' · 오늘 · 남은 일 '+remainingToday+'개':shortDayWithWeekday(date),

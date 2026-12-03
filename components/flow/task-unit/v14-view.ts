@@ -12,7 +12,8 @@ import {
   TASK_CHECK_WORDS, type TaskCheck, type TuGap, type TuTaskBase,
 } from '../../../lib/flow/task-unit/model/task-base';
 import type { TuJson, TuJsonObject, TuOccurrence, TuRepeat, TuTask } from '../../../lib/flow/task-unit/model/types';
-import { intervalSchedule, nextOccurrence, occurrencesBetween, repeatUnit, ruleLabel } from '../../../lib/flow/task-unit/repeat/engine';
+import { intervalSchedule, nextOccurrence, ruleLabel } from '../../../lib/flow/task-unit/repeat/engine';
+import { projectRepeats } from '../../../lib/flow/task-unit/repeat/projection';
 import { dueSoonStatus, formatV14Day, type V14DueStatus } from './due-status';
 
 export { dueSoonStatus, formatV14Day, type V14DueStatus };
@@ -24,7 +25,6 @@ export const TODAY_FOLDER_FOLD_MIN = 5;
 export const MISSED_REPEAT_FOLD_MIN = 4;
 /** compute/overdue DUE_SOON_DAYS (3). */
 export const DUE_SOON_DAYS = COMPUTE_DUE_SOON_DAYS;
-export const UNDATED_BANNER_MIN = 3;
 
 /** The one '확인' list (model/task-base TASK_CHECK_WORDS, fixed by the 20261204100000 own_values check). */
 export const V14_CHECK_KINDS = TASK_CHECK_WORDS;
@@ -298,42 +298,27 @@ export function planMissedRepeats<R extends V14RepeatLike>(
   today: string,
   threshold = MISSED_REPEAT_FOLD_MIN,
 ): V14MissedRepeatsPlan<R> {
-  const yesterday = addDays(today, -1);
-  const occByRepeat = new Map<string, Map<string, V14OccurrenceLike>>();
-  const doneByRepeat = new Map<string, TuOccurrence[]>();
-  for (const o of occurrences) {
-    if (o.deleted_at) continue;
-    let map = occByRepeat.get(o.repeat_id);
-    if (!map) {
-      map = new Map();
-      occByRepeat.set(o.repeat_id, map);
-    }
-    map.set(o.day, o);
-    if (o.status === 'done') {
-      const list = doneByRepeat.get(o.repeat_id) ?? [];
-      list.push(o as TuOccurrence);
-      doneByRepeat.set(o.repeat_id, list);
-    }
+  // The past days (90 back) come from the calendar's own projection (repeat/projection): one owner per day across a
+  // split, so a day the earlier series kept a record for (done, skipped) is never missed on the series that took over
+  // (live 12/3: 12/1 done on the stopped series showed as '놓친 1번 · 12/1' on the one that started 12/1).
+  const rows = projectRepeats(repeats as unknown as readonly TuRepeat[], occurrences as unknown as readonly TuOccurrence[],
+    addDays(today, -90), addDays(today, -1), today);
+  const missedById = new Map<string, string[]>();
+  for (const row of rows) {
+    if (row.occurrence && row.occurrence.status !== 'open') continue;
+    if ((periodEnd(row.unit, row.day) ?? row.day) >= today) continue;
+    const list = missedById.get(row.repeat.id) ?? [];
+    list.push(row.day);
+    missedById.set(row.repeat.id, list);
   }
   const groups: V14MissedRepeatGroup<R>[] = [];
   for (const rep of repeats) {
     if (rep.deleted_at || (rep.stopped_on && rep.stopped_on <= today)) continue;
     if (rep.start_date >= today) continue;
-    const unit = repeatUnit(rep.rule);
-    const schedule = intervalSchedule(rep as unknown as TuRepeat, doneByRepeat.get(rep.id) ?? []);
-    // Scan up to 90 days back (or start_date, whichever is later) for missed occurrences.
-    const floor = addDays(today, -90);
-    const from = rep.start_date > floor ? rep.start_date : floor;
-    const days = occurrencesBetween(schedule, from, yesterday);
-    const touched = occByRepeat.get(rep.id);
-    const missedDays: string[] = [];
-    for (const d of days) {
-      const end = periodEnd(unit, d) ?? d;
-      if (end >= today) continue;
-      const o = touched?.get(d);
-      if (!o || o.status === 'open') missedDays.push(d);
-    }
-    if (!missedDays.length) continue;
+    const missedDays = missedById.get(rep.id);
+    if (!missedDays?.length) continue;
+    const done = occurrences.filter(o => o.repeat_id === rep.id && o.status === 'done' && !o.deleted_at) as TuOccurrence[];
+    const schedule = intervalSchedule(rep as unknown as TuRepeat, done);
     const latestDay = missedDays[missedDays.length - 1];
     const olderDays = missedDays.slice(0, -1);
     const shownDays = missedDays.length <= 3 ? missedDays : missedDays.slice(-2);
@@ -359,33 +344,6 @@ export function planMissedRepeats<R extends V14RepeatLike>(
     folded,
     totalRepeats: groups.length,
     summaryPreview,
-  };
-}
-
-export type V14UndatedSummary<T extends V14TaskLike = V14TaskLike> = {
-  tasks: T[];
-  count: number;
-  showBanner: boolean;
-};
-
-export function undatedTasksSummary<T extends V14TaskLike>(
-  tasks: readonly T[],
-  threshold = UNDATED_BANNER_MIN,
-): V14UndatedSummary<T> {
-  const list: T[] = [];
-  for (const row of tasks) {
-    if (row.deleted_at || row.parent_id || row.status !== 'open') continue;
-    if (isTaskMilestone(row)) continue;
-    if (row.do_unit !== 'none' || row.do_date !== null) continue;
-    // Tasks waiting on an undated milestone are shown as '날짜 기다림', not plain undated tasks.
-    const linked = resolveLinkedDate(tasks, row.id);
-    if (linked.waiting) continue;
-    list.push(row);
-  }
-  return {
-    tasks: list,
-    count: list.length,
-    showBanner: list.length >= threshold,
   };
 }
 

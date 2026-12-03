@@ -5,6 +5,9 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { readFileSync } from 'node:fs';
 import { folderJourneyList } from '../../../lib/flow/task-unit/compute/folder-journey';
+import { searchRows } from '../../../lib/flow/task-unit/compute/search';
+import { buildTaskBlocks } from '../../../lib/flow/task-unit/compute/today-window';
+import { getBlock, rootCount } from '../../../lib/flow/task-unit/compute/workspace';
 import type { TuStore } from '../../../lib/flow/task-unit/model/store-port';
 import type { TuFolder, TuOccurrence, TuRepeat, TuTask } from '../../../lib/flow/task-unit/model/types';
 import { V14_UI } from './v14-flag';
@@ -36,7 +39,6 @@ import {
   resolveLinkedDueDate,
   summarizeMilestones,
   TODAY_FOLDER_FOLD_MIN,
-  undatedTasksSummary,
 } from './v14-view';
 
 const req = createRequire(__filename);
@@ -65,7 +67,6 @@ const {
   TodayFolderFoldRow,
   MissedRepeatsBanner,
   DueWaitingFold,
-  UndatedTasksBanner,
 } = req('./today/TodayV14Parts') as typeof import('./today/TodayV14Parts');
 
 const TODAY = '2026-12-03';
@@ -363,6 +364,25 @@ test('놓친 반복 접기 문턱 4 (e5)', () => {
   assert.equal(p4.summaryPreview, '반복 0, 반복 1 외 2개');
 });
 
+test('놓친 반복: a split day the earlier series kept a record for is not missed on the one that took over (live 12/3)', () => {
+  // The live shape: the old series stopped on 12/1 and holds that day's done record; the new one starts 12/1.
+  const old = mkRepeat('rep-old', '매달리기 + 풀업', { rule: { freq: 'weekdays' }, start_date: '2026-11-27', stopped_on: '2026-12-01' });
+  const cur = mkRepeat('rep-new', '매달리기 + 풀업', { rule: { freq: 'weekdays' }, start_date: '2026-12-01', prev_repeat_id: 'rep-old' });
+  const kept = [
+    mkOcc('rep-old', '2026-11-27'), mkOcc('rep-old', '2026-11-28'), mkOcc('rep-old', '2026-11-30'),
+    mkOcc('rep-old', '2026-12-01', 'done', { amount: 4 } as Partial<TuOccurrence>),
+    mkOcc('rep-new', '2026-12-02'), mkOcc('rep-new', '2026-12-03'),
+  ];
+  assert.equal(planMissedRepeats([old, cur], kept, TODAY).totalRepeats, 0, '12/1 was done on the old series');
+  const skipped = kept.map(o => (o.day === '2026-12-01' ? { ...o, status: 'skipped' as const } : o));
+  assert.equal(planMissedRepeats([old, cur], skipped, TODAY).totalRepeats, 0, 'a skipped record there is kept too');
+  // Without that record 12/1 is a real miss of the new series, the same day the calendar leaves open.
+  const lost = planMissedRepeats([old, cur], kept.filter(o => o.day !== '2026-12-01'), TODAY);
+  assert.deepEqual(lost.groups.map(g => [g.repeat.id, g.missedDays]), [['rep-new', ['2026-12-01']]]);
+  // One rule: the days come from the calendar's projection, not a loop of their own.
+  assert.doesNotMatch(readFileSync(new URL('./v14-view.ts', import.meta.url), 'utf8'), /occurrencesBetween/);
+});
+
 test('이정표 이어진 일 수 세기 + 옮기기 계획/토스트 + 지우기 계획', () => {
   const ms = mkTask('ms-move', '이삿날', { do_date: '2026-12-24', own_values: { milestone: true } });
   const t1 = mkTask('t1', '견적 받기', { do_date: '2026-12-03', own_values: { base: { id: 'ms-move', gap: { months: 0, days: -21 } } } });
@@ -479,19 +499,32 @@ test('묶음 머리 n/m 및 반복만 있는 묶음 이번 주 n/m + 묶음 빼�
   assert.match(formatDependentPinNote(removeAfter.outsideDependents), /영어 학원 상담.*2\/23 화/);
 });
 
-test('날짜 없는 할 일 요약은 날짜 기다림과 이정표를 제외한다', () => {
-  const msNone = mkTask('ms', '잔금일', { do_unit: 'none', do_date: null, own_values: { milestone: true } });
-  const waiting = mkTask('w', '기다림 일', { do_unit: 'none', do_date: null, own_values: { base: { id: 'ms', gap: { months: 0, days: -2 } } } });
-  const u1 = mkTask('u1', '커튼 치수', { do_unit: 'none', do_date: null });
-  const u2 = mkTask('u2', '화분 상자', { do_unit: 'none', do_date: null });
-  const u3 = mkTask('u3', '주소 바꾸기', { do_unit: 'none', do_date: null });
+test('today never nags about undated tasks (live 12/3): they are 언젠가 할 일 in their folders; no banner, no sheet', () => {
+  const today = readFileSync(new URL('./today/TuToday.tsx', import.meta.url), 'utf8');
+  const parts = readFileSync(new URL('./today/TodayV14Parts.tsx', import.meta.url), 'utf8');
+  assert.doesNotMatch(today, /Undated/);
+  assert.doesNotMatch(parts, /날짜 없는 할 일|data-v14-undated/);
+});
 
-  assert.equal(undatedTasksSummary([msNone, waiting, u1, u2]).showBanner, false);
-  const s3 = undatedTasksSummary([msNone, waiting, u1, u2, u3]);
-  assert.equal(s3.count, 3);
-  assert.equal(s3.showBanner, true);
-  assert.deepEqual(s3.tasks.map(t => t.id), ['u1', 'u2', 'u3']);
+test('an open task with neither date nor folder still has a place: 그 밖 (설정) and 찾기 open it, its ⋯ menu moves it (총괄 12/3)', () => {
+  // Synthetic: seven open top-level rows with no date and no folder (the live account holds seven), and one in a folder.
+  const loose = Array.from({ length: 7 }, (_, i) => mkTask('n' + i, '커튼 치수 ' + i, { folder_id: null, do_unit: 'none', do_date: null }));
+  const filed = mkTask('f-undated', '화분 상자', { do_unit: 'none', do_date: null });
+  const none = getBlock(buildTaskBlocks([...loose, filed], [mkFolder('f1', '이사')], TODAY), 'none', null);
+  assert.deepEqual(none.unfiled.map(l => l.task.id), loose.map(t => t.id), 'the 날짜 없음 block holds them as lines with no folder');
+  assert.equal(rootCount(none), 8, "설정's '그 밖 N개' counts them (with the filed one)");
+  const hit = searchRows(loose, [], '커튼 치수 3')[0];
+  assert.deepEqual(hit.target, { kind: 'task', id: 'n3', day: null, unit: 'none', folderId: null });
+  const src = readFileSync(new URL('./today/TuToday.tsx', import.meta.url), 'utf8');
+  assert.match(src, /else \{jump\(today\);setPanel\('other'\);\}/, '찾기 opens such a hit in the 그 밖 panel');
+  assert.match(src, /setPanel\('other'\);\}\}>그 밖 \{otherRows\}개<\/button>/, '설정 has 그 밖 N개 in the new screens');
+  assert.match(src, /panel==='month'\?periodPanel\('month'\):<>\{periodPanel\('year'\)\}\{render\(none\)\}<\/>/, 'the 그 밖 panel draws the 날짜 없음 block');
+  const menu = readFileSync(new URL('./today/LineMenu.tsx', import.meta.url), 'utf8');
+  assert.match(menu, /label:'옮기기',chips:/);
+  assert.match(menu, /key:'folder-pick',label:'폴더 바꾸기'/);
+});
 
+test('buildOwnValuesPatch: clearing base drops the key, and an object left empty is null', () => {
   assert.deepEqual(buildOwnValuesPatch({ place: '집', base: { id: 'x', gap: { months: 0, days: 1 } } }, { base: null }), { place: '집' });
   assert.equal(buildOwnValuesPatch({ base: { id: 'x', gap: { months: 0, days: 1 } } }, { base: null }), null);
 });
@@ -670,13 +703,6 @@ test('v1.4 UI components SSR smoke: sheets follow parts-rules shell and mockups 
   assert.match(waitHtml, /마감 남은 일/);
   assert.match(waitHtml, /1개/);
   assert.match(waitHtml, /펼치기/);
-
-  const undated3 = [1, 2, 3].map(i => mkTask('u' + i, '일' + i, { do_unit: 'none', do_date: null }));
-  const undatedHtml = renderToStaticMarkup(
-    React.createElement(UndatedTasksBanner, { store: fakeStore(undated3), tasks: undated3, today: TODAY }),
-  );
-  assert.match(undatedHtml, /날짜 없는 할 일 3개/);
-  assert.match(undatedHtml, /모두 오늘로/);
 });
 
 test('Codex int-v14 r1 P2: 묶음에 든 이정표도 날짜별 보기에서 날짜 알약과 함께 맨 위에 나온다 (묶음별 보기에서는 묶음 안에만)', () => {

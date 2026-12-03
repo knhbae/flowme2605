@@ -12,7 +12,7 @@ import type { TuTask } from '../../../../lib/flow/task-unit/model/types';
 const req = createRequire(__filename);
 req.extensions['.css'] = m => { m.exports = {}; };
 Object.assign(globalThis, { React });
-const { escapeCloses, swipeCloses, SWIPE_CLOSE_PX, SheetHead } = req('./SheetShell') as typeof import('./SheetShell');
+const { escapeCloses, sheetTakesTap, swipeCloses, SWIPE_CLOSE_PX, SheetHead } = req('./SheetShell') as typeof import('./SheetShell');
 const { D4Sheet } = req('./D4Parts') as typeof import('./D4Parts');
 const { LineMenuV4 } = req('./LineMenu') as typeof import('./LineMenu');
 const { MoveSheet } = req('./MoveSheet') as typeof import('./MoveSheet');
@@ -148,4 +148,19 @@ test('dark move panel (UX review 11): raised sheet, the field takes the theme, t
   const dark = v4.slice(v4.indexOf('@media (prefers-color-scheme: dark)'));
   assert.match(dark, /--v4-sheet: #19191e;/, 'sheets are raised over the #0f0f12 page in dark mode');
   assert.match(dark, /--v4-bg: #0f0f12;/);
+});
+
+test('an open sheet takes every tap: inside it, on its scrim, or anywhere while a modal one is open (live 12/3)', () => {
+  // A stand-in element: `closest` answers for the selectors the element sits under.
+  const at = (...under: string[]) => ({ closest: (sel: string) => (sel.split(', ').some(s => under.includes(s)) ? {} : null) }) as unknown as Element;
+  const open = { querySelector: (sel: string) => (sel === '[role="dialog"][aria-modal="true"]' ? {} : null) } as unknown as Document;
+  const none = { querySelector: () => null } as unknown as Document;
+  assert.equal(sheetTakesTap(at('[role="dialog"]'), none), true, 'a tap inside a sheet drawn in the list');
+  assert.equal(sheetTakesTap(at('[data-v4-scrim]'), none), true, 'a tap on its scrim');
+  assert.equal(sheetTakesTap(at(), open), true, 'a tap anywhere while a modal sheet is open (a scrim without the marker)');
+  assert.equal(sheetTakesTap(at(), none), false, 'with no sheet the list takes its tap');
+  assert.equal(sheetTakesTap(at(), null), false);
+  // The list's tap handler asks it before it opens a write line.
+  const wa = fs.readFileSync(path.join(__dirname, 'write-anywhere.tsx'), 'utf8');
+  assert.match(wa, /t\.closest\(WA_SKIP_SELECTOR\) \|\| sheetTakesTap\(t\)\) return;/);
 });

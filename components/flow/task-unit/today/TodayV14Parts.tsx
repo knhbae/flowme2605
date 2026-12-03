@@ -5,10 +5,9 @@
 // - DueSoonChip ('오늘 마감' / '곧 마감 · N일 남음' neutral grey chip)
 // - DueSoonPastRows (date-passed tasks within 3 days of due_date surfaced unfolded on Today)
 // - DueWaitingFold (date-passed + due > 3 days away -> bottom '마감 남은 일 · N개 [펼치기]')
-// - UndatedTasksBanner (날짜 없는 할 일 N개 + [보기] + [모두 오늘로])
 // Only rendered when V14_UI is enabled (or explicitly in unit tests).
 import { useMemo, useState } from 'react';
-import { checkCommand, transferTasks } from '../../../../lib/flow/task-unit/actions/commands';
+import { checkCommand } from '../../../../lib/flow/task-unit/actions/commands';
 import { eulReul } from '../../../../lib/flow/task-unit/compute/today-d4';
 import { newOpId } from '../../../../lib/flow/task-unit/model/ids';
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
@@ -24,7 +23,6 @@ import {
   formatV14Day,
   formatV14ShortDay,
   planMissedRepeats,
-  undatedTasksSummary,
   type V14DueStatus,
   type V14MissedRepeatGroup,
 } from '../v14-view';
@@ -455,124 +453,5 @@ export function DueWaitingFold({
           );
         })}
     </section>
-  );
-}
-
-/** 날짜 없음 알림 + [모두 오늘로] (and optional detail sheet). */
-export function UndatedTasksBanner({
-  store,
-  tasks,
-  today,
-}: {
-  store: TuStore;
-  tasks: readonly TuTask[];
-  today: string;
-}) {
-  const [dismissed, setDismissed] = useState(false);
-  const [sheetOpen, setSheetOpen] = useState(false);
-  const [busy, setBusy] = useState(false);
-
-  const summary = useMemo(() => undatedTasksSummary(tasks), [tasks]);
-  if (dismissed || !summary.showBanner) return null;
-
-  async function moveAllToday(ids: readonly string[]) {
-    if (store.readOnly || busy || !ids.length) return;
-    setBusy(true);
-    try {
-      const ops = checkCommand(
-        transferTasks(store, ids, { when: { do_unit: 'day', do_date: today, do_time: null } }, 'move'),
-      );
-      if (!ops.length) return;
-      await store.commitOps(ops);
-      setSheetOpen(false);
-      snack({
-        text: `날짜 없는 할 일 ${ids.length}개를 오늘로 옮겼어요`,
-        undo: { firstOpId: ops[0].opId },
-      });
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <>
-      <div className={s.undatedBar} data-v14-undated-banner={summary.count}>
-        <V14Icon name="cal" />
-        <div className={s.missTx}>
-          <b>날짜 없는 할 일 {summary.count}개</b>
-          <span>오늘 할 일로 한 번에 옮길 수 있어요</span>
-        </div>
-        <div className={s.missBt}>
-          <button
-            type="button"
-            className={s.btn + ' ' + s.btnS + ' ' + s.btnSm}
-            disabled={store.readOnly || busy}
-            data-v14-undated-all-today=""
-            onClick={() => void moveAllToday(summary.tasks.map(t => t.id))}
-          >
-            모두 오늘로
-          </button>
-          <button
-            type="button"
-            className={s.btn + ' ' + s.btnTx + ' ' + s.btnSm}
-            onClick={() => setSheetOpen(true)}
-          >
-            보기
-          </button>
-          <button
-            type="button"
-            className={s.undatedX}
-            aria-label="날짜 없는 할 일 알림 닫기"
-            onClick={() => setDismissed(true)}
-          >
-            <V14Icon name="x" size={18} />
-          </button>
-        </div>
-      </div>
-
-      {sheetOpen && (
-        <div className={s.scrim} data-v4-scrim="" onClick={() => setSheetOpen(false)}>
-          <SheetSection
-            close={() => setSheetOpen(false)}
-            className={s.sheet + ' ' + s.sheetTall + ' ' + s.sheetHasFoot}
-            role="dialog"
-            aria-modal="true"
-            aria-label={`날짜 없는 할 일 ${summary.count}개`}
-            data-v14-undated-sheet=""
-            data-v4-sheet=""
-            onClick={e => e.stopPropagation()}
-          >
-            <SheetHead title={`날짜 없는 할 일 ${summary.count}개`} close={() => setSheetOpen(false)} />
-            <div className={s.sbody}>
-              <div className={s.lns}>
-                {summary.tasks.map(t => (
-                  <div key={t.id} className={s.ln}>
-                    <span className={s.lnName}>{t.title}</span>
-                    <button
-                      type="button"
-                      className={s.lnAct}
-                      disabled={store.readOnly || busy}
-                      onClick={() => void moveAllToday([t.id])}
-                    >
-                      오늘로
-                    </button>
-                  </div>
-                ))}
-              </div>
-            </div>
-            <div className={s.sfoot}>
-              <button
-                type="button"
-                className={s.btn + ' ' + s.btnP + ' ' + s.btnW}
-                disabled={store.readOnly || busy}
-                onClick={() => void moveAllToday(summary.tasks.map(t => t.id))}
-              >
-                모두 오늘로
-              </button>
-            </div>
-          </SheetSection>
-        </div>
-      )}
-    </>
   );
 }

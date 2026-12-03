@@ -18,6 +18,7 @@ import { chipsFor, FolderChipRow, FolderFind } from '../line/FolderPicker';
 import { defaultFolder, imeHoldsKey } from '../../../../lib/flow/task-unit/compute/folder-picker';
 import { pendingFolder } from '../line/line-return';
 import { snack } from './preview-context';
+import { sheetTakesTap } from './SheetShell';
 import s from './write-anywhere.module.css';
 // The popup is in a portal on <body>: it takes today-v4's colour tokens (dark mode too) from their own class (Codex 12/1).
 import v4 from './TuTodayV4.module.css';
@@ -405,7 +406,7 @@ export function WriteAnywhere({ store, root, writeNoFolder, writeInFolder, onWri
         ? (activeFuzzed.hit ?? activeFuzzed.field.closest('section[data-tu-day]'))
         : (e.target instanceof Element ? e.target : null);
       if (e.defaultPrevented || store.readOnly) return;
-      if (!t || t.closest(WA_SKIP_SELECTOR)) return;
+      if (!t || t.closest(WA_SKIP_SELECTOR) || sheetTakesTap(t)) return;
       if (t instanceof HTMLTextAreaElement) return;
       const band = t.closest<HTMLElement>('[data-v4-repeat-band]');
       const bandDay = band && dayOf(band);

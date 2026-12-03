@@ -322,7 +322,8 @@ function withWriteAnywhereEnv<T>(
 
   const winListeners = new Map<string, WinListener[]>();
   const rootListeners = new Map<string, WinListener[]>();
-  const doc = { body: { nodeType: 1, tagName: 'BODY' }, activeElement: null as unknown };
+  // querySelector: no sheet is open over the list (SheetShell sheetTakesTap).
+  const doc = { body: { nodeType: 1, tagName: 'BODY' }, activeElement: null as unknown, querySelector: () => null };
   doc.activeElement = doc.body;
 
   const rootEl = Object.assign(new FakeElement({ tagName: 'DIV', rect: { top: 0, bottom: 844, left: 0, right: 390 } }), {
