@@ -248,7 +248,9 @@ function OverdueD4({items,total,busy,readOnly,folderOf,folderIdOf,flowOf,delay,s
       </>}
       {rest.length>0 && <>
         {split && <p className={o.lead} data-overdue-split-note="">날짜가 지났고 마감이 없는 일이에요. 하나씩 정하거나 그냥 두세요.</p>}
-        <div className={o.sechRow}><h3 className={o.sech}>일반·반복 {rest.length}</h3>
+        {/* today2 r1 P3: with split on, missed repeats have left this list for good (today's '놓친 반복' line), so the group is
+            just the tasks; its number is the rows below. */}
+        <div className={o.sechRow}><h3 className={o.sech} data-overdue-rest-head="">{split?'할 일':'일반·반복'} {rest.length}</h3>
           <button type="button" className={o.pick} aria-pressed={picking} disabled={readOnly} data-overdue-pick=""
             onClick={()=>{setPicking(!picking);setChecked(new Set());if(open==='bulk')setOpen(null);}}>{picking?'고르기 끝':'골라 옮기기'}</button></div>
         {picking && <div className={d4.lead}>

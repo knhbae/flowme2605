@@ -140,3 +140,19 @@ test('Codex 합친 후보 r2 FIX 1: 가져온 사본에서 기준일 이름을 �
     assert.ok(!own.includes('data-overdue-delay="imp-baby"'));
   } finally { (globalThis as { localStorage?: unknown }).localStorage = was; }
 });
+test("today2 r1 P3: with split on the group under the Flow cards is '할 일 N' (missed repeats have left), N = its rows", async () => {
+  const { splitOverdue, overdueItem } = await import('../../../../lib/flow/task-unit/compute/overdue');
+  const late = [...tasks, task('l2', 'f-life', '서류 보내기', '2026-12-05')];
+  const missed = overdueItem({ id: 'r1', title: '물 주기', do_date: '2026-12-06', do_unit: 'day', due_date: null, postpone_count: 0 }, TODAY, 'repeat');
+  assert.ok(missed, 'a missed repeat occurrence');
+  const all = overdueList(late, TODAY, [missed!]);
+  const byId = new Map(late.map(t => [t.id, t]));
+  const split = { ...splitOverdue(all, id => byId.get(id)?.folder_id ?? null, new Set(['f-move', 'f-baby'])), split: true };
+  const splitStore = { ...store, getTasks: () => late, getTask: (id: string) => late.find(t => t.id === id) } as unknown as TuStore;
+  const html = renderToStaticMarkup(wrap(React.createElement(OverduePanel, { store: splitStore, today: TODAY, model: split })));
+  assert.ok(!html.includes('물 주기') && !html.includes('일반·반복'), 'no repeat row and no 반복 in the head');
+  assert.match(html, /data-overdue-rest-head="">할 일 1<\/h3>/, "'서류 보내기' only ('파일 정리' is asked about on today)");
+  assert.equal((html.match(/data-v4-overdue-row="l\d"/g) ?? []).length, 1);
+  const whole = renderToStaticMarkup(wrap(React.createElement(OverduePanel, { store: splitStore, today: TODAY, model: all })));
+  assert.match(whole, /data-overdue-rest-head="">일반·반복 3<\/h3>/, 'split off: the group keeps its name (tasks and the repeat)');
+});
