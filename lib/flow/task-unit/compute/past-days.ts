@@ -1,0 +1,183 @@
+// Pure rules for '지난 날' (today2 D6a) shared with CompletedSheet so [끝낸 것만] and '끝낸 기록' always agree.
+import { completedGroups, finishedTasks, type FinishedItem } from './completed';
+import { addDays, isTuDate } from './dates';
+import { PAST_PAGE_DAYS } from './today-v4';
+import type { TuDayMemo, TuOccurrence, TuRepeat } from '../model/stage3';
+import type { TuDayRecord, TuFolder, TuTask } from '../model/types';
+import { repeatUnit, ruleLabel } from '../repeat/engine';
+
+export type PastDaysMode = 'all' | 'done';
+export type CompletedPeriod = 'all' | 'week' | 'month';
+
+export type CompletedHistoryInput = {
+  tasks: readonly TuTask[];
+  repeats: readonly TuRepeat[];
+  occurrences: readonly TuOccurrence[];
+  period?: CompletedPeriod;
+  folderId?: string | null;
+  today: string;
+};
+
+/**
+ * Every finished task and finished repeat occurrence in the workspace, matching what CompletedSheet shows.
+ * Both CompletedSheet and PastDays [끝낸 것만] read through this function.
+ */
+export function completedHistoryItems(
+  tasks: readonly TuTask[],
+  repeats: readonly TuRepeat[],
+  occurrences: readonly TuOccurrence[],
+): FinishedItem[] {
+  const items = finishedTasks(tasks);
+  const byId = new Map(repeats.map(r => [r.id, r]));
+  for (const occurrence of occurrences) {
+    if (!occurrence.deleted_at && occurrence.status === 'done') {
+      const repeat = byId.get(occurrence.repeat_id);
+      items.push({
+        title: occurrence.title_snapshot,
+        doneDay: occurrence.done_on,
+        repeatLabel: repeat ? ruleLabel(repeat.rule) : '반복',
+        target: {
+          kind: 'repeat',
+          id: occurrence.repeat_id,
+          day: occurrence.day,
+          unit: repeat ? repeatUnit(repeat.rule) : 'day',
+          folderId: repeat?.folder_id ?? null,
+        },
+      });
+    }
+  }
+  return items;
+}
+
+/** Finished tasks + finished repeat occurrences grouped by completion day (descending, unknown date last). */
+export function completedHistoryGroups({
+  tasks,
+  repeats,
+  occurrences,
+  period = 'all',
+  folderId = null,
+  today,
+}: CompletedHistoryInput): [string | null, FinishedItem[]][] {
+  const items = completedHistoryItems(tasks, repeats, occurrences);
+  return completedGroups(items, period, folderId || null, today);
+}
+
+export type CompletedGroupPage = {
+  groups: [string | null, FinishedItem[]][];
+  /** The newest date the next page would start from ("M월 D일 이전 더 보기"), or null when only unknown-date rows remain. */
+  more: string | null;
+  hasMore: boolean;
+};
+
+/** Pages completed date groups the same way `pastPage` pages past days (newest first, `perPage` groups per page). */
+export function pageCompletedGroups(
+  groups: readonly [string | null, FinishedItem[]][],
+  pages: number,
+  perPage = PAST_PAGE_DAYS,
+  reach?: string,
+): CompletedGroupPage {
+  const safePages = Math.max(1, pages);
+  const reached = reach
+    ? groups.filter(([day]) => day !== null && day >= reach).length + 1
+    : 0;
+  const limit = Math.max(safePages * perPage, reached ? reached + (safePages - 1) * perPage : 0);
+  const shown = groups.slice(0, limit);
+  const hasMore = groups.length > shown.length;
+  const lastDay = shown.length ? shown[shown.length - 1][0] : null;
+  const nextHiddenDay = hasMore ? groups[shown.length][0] : null;
+  const more = hasMore && nextHiddenDay && lastDay && isTuDate(lastDay) ? addDays(lastDay, -1) : null;
+  return { groups: shown, more, hasMore };
+}
+
+/** Counts done and undone items on a past day (tasks + repeat occurrences; skipped/detached are excluded from both). */
+export function pastDayCounts(
+  tasks: readonly Pick<TuTask, 'status'>[],
+  repeats: readonly { row: { status: string } }[] = [],
+): { done: number; undone: number } {
+  let done = 0;
+  let undone = 0;
+  for (const task of tasks) {
+    if (task.status === 'done') done++;
+    else if (task.status === 'open') undone++;
+  }
+  for (const { row } of repeats) {
+    if (row.status === 'done') done++;
+    else if (row.status === 'open' || row.status === 'missed') undone++;
+  }
+  return { done, undone };
+}
+
+/** Day header summary in 지난 날: "끝냄 N · 못 한 일 M", "끝냄 N", "못 한 일 M", or "". */
+export function pastDaySummary(done: number, undone: number): string {
+  const parts: string[] = [];
+  if (done > 0) parts.push('끝냄 ' + done);
+  if (undone > 0) parts.push('못 한 일 ' + undone);
+  return parts.join(' · ');
+}
+
+/** The "밀린 일 N개 처리하기 ›" row sits at the top of [모두] and hides in [끝낸 것만]. */
+export function showPastOverdueRow(mode: PastDaysMode, overdue: number): boolean {
+  return mode === 'all' && overdue > 0;
+}
+
+/** Filters past tasks by folder when a folder chip is active; null keeps every folder. */
+export function filterPastTasksByFolder<T extends Pick<TuTask, 'folder_id'>>(
+  tasks: readonly T[],
+  folderId: string | null,
+): readonly T[] {
+  return folderId ? tasks.filter(task => task.folder_id === folderId) : tasks;
+}
+
+/** Filters past repeat occurrences by folder; empty days are omitted so they do not add blank trace days. */
+export function filterPastRepeatsByFolder<T extends { row: { repeat: { folder_id: string | null } } }>(
+  repeatDays: ReadonlyMap<string, T[]> | undefined,
+  folderId: string | null,
+): ReadonlyMap<string, T[]> | undefined {
+  if (!repeatDays || !folderId) return repeatDays;
+  const next = new Map<string, T[]>();
+  for (const [day, list] of repeatDays) {
+    const matched = list.filter(entry => entry.row.repeat.folder_id === folderId);
+    if (matched.length) next.set(day, matched);
+  }
+  return next;
+}
+
+/** Filters day memos by folder when a folder chip is active. */
+export function filterPastMemosByFolder(
+  memos: ReadonlyMap<string | null, readonly TuDayMemo[]>,
+  folderId: string | null,
+): ReadonlyMap<string | null, readonly TuDayMemo[]> {
+  if (!folderId) return memos;
+  const next = new Map<string | null, readonly TuDayMemo[]>();
+  for (const [day, list] of memos) {
+    const matched = list.filter(memo => memo.folder_id === folderId);
+    if (matched.length) next.set(day, matched);
+  }
+  return next;
+}
+
+/** Filters moved/late day-record traces by their task's folder when a folder chip is active. */
+export function filterPastHistoryByFolder<T extends { record: Pick<TuDayRecord, 'task_id' | 'deleted_at'> }>(
+  history: ReadonlyMap<string, T[]>,
+  tasks: readonly Pick<TuTask, 'id' | 'folder_id'>[],
+  folderId: string | null,
+): ReadonlyMap<string, T[]> {
+  if (!folderId) return history;
+  const folderOfTask = new Map(tasks.map(task => [task.id, task.folder_id]));
+  const next = new Map<string, T[]>();
+  for (const [day, entries] of history) {
+    const matched = entries.filter(entry => folderOfTask.get(entry.record.task_id) === folderId);
+    if (matched.length) next.set(day, matched);
+  }
+  return next;
+}
+
+/** Folders offered in the folder filter (live folders plus any deleted folder still referenced by completed items). */
+export function pastFilterFolders<F extends Pick<TuFolder, 'id' | 'deleted_at'>>(
+  folders: readonly F[],
+  completed: readonly [string | null, readonly FinishedItem[]][],
+): F[] {
+  return folders.filter(
+    folder => !folder.deleted_at || completed.some(([, list]) => list.some(item => item.target.folderId === folder.id)),
+  );
+}

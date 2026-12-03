@@ -1,7 +1,8 @@
 import { useWorkspaceTasks } from '../use-workspace-tasks';
 import { useMemo, useState, useSyncExternalStore } from 'react';
 import { localToday } from '../../../../lib/flow/task-unit/compute/dates';
-import { completedGroups, finishedTasks, type FinishedItem } from '../../../../lib/flow/task-unit/compute/completed';
+import { type FinishedItem } from '../../../../lib/flow/task-unit/compute/completed';
+import { completedHistoryGroups, pastFilterFolders } from '../../../../lib/flow/task-unit/compute/past-days';
 import { searchRows, searchMatcher } from '../../../../lib/flow/task-unit/compute/search';
 import { TRASH_DAYS, retentionDays, showDeletedRepeat, trashRows, type TrashItem } from '../../../../lib/flow/task-unit/compute/trash';
 import { groupTitle } from '../../../../lib/flow/task-unit/compute/workspace';
@@ -65,15 +66,7 @@ export function CompletedSheet({store,today,go,close}:SheetProps & Navigate & {t
   const [error,setError]=useState(false);
   const tasks=useWorkspaceTasks(store),folders=useSyncExternalStore(store.subscribe,store.getFolders,store.getFolders);
   const repeats=useSyncExternalStore(store.subscribe,store.getRepeats,store.getRepeats),occ=useSyncExternalStore(store.subscribe,store.getOccurrences,store.getOccurrences);
-  const groups=useMemo(()=>{
-    const items=finishedTasks(tasks),byId=new Map(repeats.map(r=>[r.id,r]));
-    for(const occurrence of occ)if(!occurrence.deleted_at && occurrence.status==='done'){
-      const repeat=byId.get(occurrence.repeat_id);
-      items.push({title:occurrence.title_snapshot,doneDay:occurrence.done_on,repeatLabel:repeat?ruleLabel(repeat.rule):'반복',
-        target:{kind:'repeat',id:occurrence.repeat_id,day:occurrence.day,unit:repeat?repeatUnit(repeat.rule):'day',folderId:repeat?.folder_id??null}});
-    }
-    return completedGroups(items,period,folder||null,today);
-  },[tasks,repeats,occ,period,folder,today]);
+  const groups=useMemo(()=>completedHistoryGroups({tasks,repeats,occurrences:occ,period,folderId:folder||null,today}),[tasks,repeats,occ,period,folder,today]);
   async function reopen(item:FinishedItem){
     setError(false);
     try{
@@ -89,7 +82,7 @@ export function CompletedSheet({store,today,go,close}:SheetProps & Navigate & {t
     <div className={styles.filters}><label>기간 <select value={period} onChange={e=>setPeriod(e.target.value as typeof period)}>
       <option value="week">이번 주</option><option value="month">이번 달</option><option value="all">전체</option></select></label>
       <label>폴더 <select value={folder} onChange={e=>setFolder(e.target.value)}><option value="">모든 폴더</option>
-        {folders.filter(f=>!f.deleted_at || groups.some(([,list])=>list.some(item=>item.target.folderId===f.id))).map(f=><option key={f.id} value={f.id}>{f.title}</option>)}</select></label></div>
+        {pastFilterFolders(folders,groups).map(f=><option key={f.id} value={f.id}>{f.title}</option>)}</select></label></div>
     {!groups.length && <p>끝낸 일이 없습니다.</p>}
     {groups.map(([day,items])=><section key={day??'unknown'} className={styles.group}><h3>{day?(day.slice(0,4)!==today.slice(0,4)?day.slice(0,4)+'년 ':'')+groupTitle('day',day):'끝낸 날 모름'}</h3>
       {items.map(item=>{
