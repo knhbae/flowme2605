@@ -1,0 +1,769 @@
+// Flow 보내기 F1 (planning FLOW-WRITE-SEND-PLAN-v2.md §2, §3, §5-2, §5-3, §6-1, §9 F1; 12/4): one v1.4 folder → the Flow
+// draft it sends (FlowDraftV14) and the same plan as v1.4 plan text. Pure: no clock, no storage, no network, no screen.
+//
+// ═══════════════════════ Contract for F2 (FlowSendSheet, Neon) ═══════════════════════
+// Load this module lazily from the send sheet (dynamic import). Never import it from the Today screen or anything on the
+// first load: it pulls in the plan reader (read/plan, read/to-draft) and the repeat engine.
+//
+// Call  folderToFlowV14(input, options) → FlowSendResult  again on every switch the sheet changes (it is cheap and pure).
+//
+// INPUT (FolderToFlowInput): what the store already holds. Rows of other folders may be in the lists; only this folder's
+// live rows are read.
+//   folder    { id, title, ext }  ext.sections = the 묶음 list [{key, label}] (FolderV2Detail readSectionDefs)
+//   tasks     store tasks (TuTask; only the fields in FlowSendTask are read)
+//   repeats   store repeats (TuRepeat; FlowSendRepeat fields)
+//   imports   FlowState.imports: the one for this folder (not undone) tells which rows came from a Flow
+//   sections  the 묶음 list when folder.ext has none (the run's Flow ext sections)
+//
+// OPTIONS (FolderToFlowOptions): every key optional; the defaults are the plan's defaults.
+//   basis        'first' | 'last' | 'none'   날짜 기준 칩, folders with no 이정표 only (shape 'dates'); default 'first'
+//   basisLabel   기준 날 이름 for 'first'/'last' (default '첫날' / '마지막 날')
+//   rowsOff      row keys turned off (내가 쓰거나 고친 일 1탭 끄기, any 줄 끄기)
+//   sectionsOff  folder 묶음 keys turned off (묶음 통째로 끄기)
+//   memo         '메모도 같이 보내기' (default false)
+//   extras       '장소·비용·링크도 보내기' (default false)
+//   valuesOff    value ids turned off one by one: `${rowKey}#memo|place|cost|links|supplies|duration`
+//                (준비물·걸리는 시간 go by default and can only be turned off here)
+//   linkFixed    row keys sent as 'D-N' from their 이정표 ('이정표에 잇기'; only rows with linkable: true change)
+//   title, summary, authorLabel   the Flow's own words (default: the folder title, '', '' = 작성자 표시 안 함)
+//
+// OUTPUT (FlowSendResult):
+//   SENT (the only parts that may leave the device; built field by field from an allowlist):
+//     draft      FlowDraftV14 for F3's draft.create (anchors = 이정표 without dates, sections = 묶음, steps). It has no
+//                planText key: the public page reads draft.planText with the old plan engine until F4.
+//     planText   v1.4 plan text (계획 글 복사; readPlanText reads it back, see planTextCheck). Written from `draft` only.
+//   LOCAL (row keys are task/repeat ids and dates are real dates: show them, never send them):
+//     shape      'milestones' | 'dates' | 'undated' | 'empty' (기획 §3-2; 'empty' = 보내기 버튼 꺼짐). A task's day or 마감
+//                makes 'dates'; a repeat's start day alone does not (every repeat has one)
+//     basis      the basis used ('dates' → the chip, 'undated' → 'none', 'milestones'/'empty' → null); suggestedBasis
+//     anchors    [{key, label, date}] the 이정표 with their real dates ('자동으로 빠지는 것: 실제 이삿날(12/20)')
+//     sections   [{key, folderKey, label, anchorKey, rows, on}] the 묶음 that go out (key = draft key)
+//     rows       FlowSendRow per row in send order: key, title, on, stepId, kind ('linked' 이어진 일 | 'fixed' 박힌 날짜
+//                | 'none' 날짜 없음), whenText ('이삿날 2주 전', '12/6', …), mine ('added' 더한 일 | 'edited' 제목 고침
+//                | 'own' 내 폴더 | null 원래 단계), edits, near (±30일 박힌 날짜 → 잇기 추천), linkable, linked,
+//                values [{id, kind, text, on}] (memo · place · cost · links · supplies · duration)
+//     counts     steps (= linked + fixed + none), linked, fixed, none, off, mine {all, on}, near, memo {all, on},
+//                extras {all, on} (장소·비용·링크 items), anchors, sections
+//     issues     what could not go as it is (limits, links that cannot be counted, …), never dropped silently
+//   planTextCheck(draft, planText) (separate, call it when the copy sheet opens): the step ids whose plan-text line does
+//   not read back the same (a title with its own date words, a rule the reader has no words for).
+//
+// PRIVACY (기획 §2): layer ① is never read here (status, done_on, percent, day records, record notes, occurrences, day
+// memos, time blocks, postpone_count, notify_off, ext, groups, origin, owner/device ids); real 이정표 dates leave only
+// as gaps; row ids never leave (step ids are 'step-N'); links resolve inside this folder only, so no other folder's
+// words go out; memo · 장소 · 비용 · 링크 go only when their switch is on and the row's value is not turned off. Your
+// folder is never written: this returns new values only.
+import { daysBetween, isTuDate } from '../compute/dates';
+import { isGoal, type TuGoal } from '../model/goal';
+import { compareOrder } from '../model/sort-key';
+import type { TuRepeatRule } from '../model/stage3';
+import { BASE_DEPTH_LIMIT, isMilestone, readBase, readDueBase, readSection, type TuGap } from '../model/task-base';
+import { readExtraTexts, readGoal } from '../model/task-extra';
+import { readLinks } from '../model/task-links';
+import type { TuFolder, TuRepeat, TuTask } from '../model/types';
+import { occurrencesBetween } from '../repeat/engine';
+import type { FlowImport } from './api';
+import { readPlanText } from './read/plan';
+import { planToFlowDraftV14 } from './read/to-draft';
+import { FLOW_V14_LIMITS, type FlowAnchorDef, type FlowDraftV14, type FlowOffset, type FlowSectionDef, type FlowStep, type FlowStepV14, type FlowWhen } from './types';
+
+// ───────── contract types ─────────
+export type FlowSendTask = Pick<TuTask, 'id' | 'folder_id' | 'parent_id' | 'title' | 'memo' | 'sort_key' | 'do_unit' | 'do_date' | 'do_time'
+  | 'due_date' | 'deleted_at' | 'own_values' | 'repeat_from'>;
+export type FlowSendRepeat = Pick<TuRepeat, 'id' | 'folder_id' | 'title' | 'memo' | 'time' | 'checklist' | 'rule' | 'start_date' | 'ends'
+  | 'stopped_on' | 'deleted_at'> & { goal?: TuRepeat['goal']; own_values?: TuRepeat['own_values'] };
+export type FlowSendOriginStep = Pick<FlowStep, 'id' | 'title' | 'description' | 'completion' | 'sourceUrl' | 'caution' | 'subchecks'>;
+/** FlowState.imports items fit this as they are. */
+export type FlowSendOrigin = Pick<FlowImport, 'folderId' | 'undone' | 'items'> & { flow: { title: string; steps: readonly FlowSendOriginStep[] } };
+export type FolderToFlowInput = {
+  folder: Pick<TuFolder, 'id' | 'title'> & { ext?: TuFolder['ext'] | null };
+  tasks: readonly FlowSendTask[];
+  repeats?: readonly FlowSendRepeat[];
+  imports?: readonly FlowSendOrigin[];
+  sections?: readonly { key: string; label: string }[];
+};
+export type FlowSendBasis = 'first' | 'last' | 'none';
+export type FolderToFlowOptions = {
+  basis?: FlowSendBasis; basisLabel?: string;
+  rowsOff?: readonly string[]; sectionsOff?: readonly string[];
+  memo?: boolean; extras?: boolean; valuesOff?: readonly string[];
+  linkFixed?: readonly string[];
+  title?: string; summary?: string; authorLabel?: string;
+};
+export type FlowSendShape = 'milestones' | 'dates' | 'undated' | 'empty';
+export type FlowSendValueKind = 'memo' | 'place' | 'cost' | 'links' | 'supplies' | 'duration';
+export type FlowSendValue = { id: string; kind: FlowSendValueKind; text: string; on: boolean };
+export type FlowSendKind = 'linked' | 'fixed' | 'none';
+export type FlowSendRow = {
+  /** The task or repeat id: the sheet's switch key. Local only. */
+  key: string;
+  title: string; repeat: boolean;
+  /** The folder's 묶음 key (local), or null. */
+  sectionKey: string | null;
+  on: boolean;
+  /** The draft step it became, or null when it does not go. */
+  stepId: string | null;
+  kind: FlowSendKind;
+  /** The date words of its plan-text line ('이삿날 2주 전', '12/6부터 12/10까지', '매주 화 목 (이삿날 전날까지)'). */
+  whenText: string;
+  /** 더한 일 · 제목 고침 (a Flow folder's rows not as the Flow gave them), 'own' (a folder of my own), null (원래 단계). */
+  mine: 'added' | 'edited' | 'own' | null;
+  edits: ('title' | 'subchecks')[];
+  /** A calendar day of the row within ±NEAR_DAYS of an 이정표 (signed days from it): '잇기 추천'. Kept after linking. */
+  near: { anchorKey: string; label: string; days: number } | null;
+  /** '이정표에 잇기' can turn its calendar days into D-N. */
+  linkable: boolean;
+  /** Sent as D-N because of options.linkFixed. */
+  linked: boolean;
+  values: FlowSendValue[];
+};
+export type FlowSendIssueWhy =
+  /** More than 3 이정표: the 4th on go as ordinary rows (with their own day). */
+  | 'milestone-limit'
+  /** More than 8 묶음 with rows on: the 9th on go without a 묶음. */
+  | 'section-limit'
+  /** More than 500 steps and 하위 할 일 together: the draft cannot be saved until rows are turned off. */
+  | 'step-limit'
+  /** A link that counts months and days through other tasks, with no date to count it: the row goes with its own day. */
+  | 'uncounted-link'
+  /** Its 마감 counts from another 이정표 than its day and there is no date to recount it: the 마감 goes as a calendar day or not at all. */
+  | 'two-anchors'
+  /** 이정표 that count from each other in a loop: the later one goes without its link. */
+  | 'chain-loop'
+  /** A week or month task ('이번 주 안에'): it goes on its first day. */
+  | 'period-as-day'
+  /** The plan text is longer than 20,000 characters (the stored plan-text limit). */
+  | 'text-too-long';
+export type FlowSendIssue = { why: FlowSendIssueWhy; key?: string };
+export type FlowSendResult = {
+  shape: FlowSendShape;
+  basis: FlowSendBasis | null;
+  suggestedBasis: FlowSendBasis | null;
+  draft: FlowDraftV14;
+  planText: string;
+  anchors: { key: string; label: string; date: string | null }[];
+  sections: { key: string; folderKey: string; label: string; anchorKey: string | null; rows: number; on: number }[];
+  rows: FlowSendRow[];
+  counts: {
+    steps: number; linked: number; fixed: number; none: number; off: number;
+    mine: { all: number; on: number }; near: number; memo: { all: number; on: number }; extras: { all: number; on: number };
+    anchors: number; sections: number;
+  };
+  issues: FlowSendIssue[];
+};
+
+/** ±30 days (inclusive) from an 이정표 date: a calendar day this close shows when the real date was (기획 §5-2). */
+export const NEAR_DAYS = 30;
+const SUBCHECK_TOTAL = 500;
+const PLAN_TEXT_MAX = 20000;
+const EXTRA_KINDS: readonly FlowSendValueKind[] = ['place', 'cost', 'links'];
+
+// ───────── small helpers ─────────
+/** At most `max` UTF-16 units, cut between characters (the wire checks .length). */
+function clip(s: string, max: number): string {
+  if (s.length <= max) return s;
+  let out = '';
+  for (const ch of s) { if (out.length + ch.length > max) break; out += ch; }
+  return out;
+}
+const oneLine = (s: unknown, max: number) => clip(String(s ?? '').replace(/\u0000/g, '').replace(/\s+/g, ' ').trim(), max);
+const block = (s: unknown, max: number) => clip(String(s ?? '').replace(/\u0000/g, '').replace(/\r\n?/g, '\n').trim(), max);
+/** A milestone name the plan text can declare: '·' would split the '이정표:' line. */
+const nameOf = (s: unknown, fallback: string) => oneLine(String(s ?? '').replace(/[·・･]/g, ' '), 100) || fallback;
+const plain = (x: unknown): x is Record<string, unknown> => !!x && typeof x === 'object' && !Array.isArray(x);
+const safeUrl = (x: unknown): string => {
+  if (typeof x !== 'string' || !x || x.length > 2048) return '';
+  try { const u = new URL(x); return ['https:', 'http:'].includes(u.protocol) && !u.username && !u.password ? x : ''; } catch { return ''; }
+};
+const clockOf = (x: unknown): string | null => typeof x === 'string' && /^(?:[01]\d|2[0-3]):[0-5]\d/.test(x) ? x.slice(0, 5) : null;
+const md = (date: string) => date.slice(5);
+const mdWords = (fixed: string) => { const [m, d] = fixed.slice(-5).split('-'); return `${+m}/${+d}`; };
+const sum = (gaps: readonly TuGap[]) => gaps.reduce((n, g) => n + g.days, 0);
+const migrated = (t: FlowSendTask) => plain(t.repeat_from) && t.repeat_from.migration_series === t.id;
+const goalOf = (x: unknown): TuGoal | null => (isGoal(x) ? { target: x.target, unit: x.unit } : null);
+/** A repeat rule copied key by key (the allowlist holds for rules too). */
+function cleanRule(r: TuRepeatRule): TuRepeatRule {
+  const out: TuRepeatRule = { freq: r.freq };
+  if (r.interval !== undefined) out.interval = r.interval;
+  if (Array.isArray(r.weekdays)) out.weekdays = [...r.weekdays];
+  if (r.month_day !== undefined) out.month_day = r.month_day;
+  if (r.nth) out.nth = { week: r.nth.week, weekday: r.nth.weekday };
+  if (r.month !== undefined) out.month = r.month;
+  if (r.period_only !== undefined) out.period_only = r.period_only;
+  if (Array.isArray(r.months)) out.months = [...r.months];
+  if (r.from !== undefined) out.from = r.from;
+  if (r.calendar !== undefined) out.calendar = r.calendar;
+  if (r.leap !== undefined) out.leap = r.leap;
+  return out;
+}
+
+/** The plan-text words for a gap ('2주 전', '전날', '1개월 뒤'); the reader reads each back to the same gap. */
+export function gapWords(g: TuGap): string {
+  const { months, days } = g;
+  const dir = (n: number) => (n < 0 ? '전' : '뒤');
+  const dayWords = (n: number) => {
+    if (!n) return '당일';
+    if (n === -1) return '전날';
+    if (n === 1) return '다음 날';
+    const a = Math.abs(n);
+    if (a % 7 === 0 && a / 7 <= 999) return `${a / 7}주 ${dir(n)}`;
+    return a <= 999 ? `${a}일 ${dir(n)}` : `D${n < 0 ? '-' : '+'}${a}`;
+  };
+  if (!months) return dayWords(days);
+  const a = Math.abs(months);
+  const m = a % 12 === 0 ? `${a / 12}년 ${dir(months)}` : `${a}개월 ${dir(months)}`;
+  return days ? `${m} ${dayWords(days)}` : m;
+}
+const gapOfOffset = (o: FlowOffset): TuGap => (typeof o === 'number' ? { months: 0, days: o } : { months: o.months, days: o.days });
+const whenOfGap = (g: TuGap): FlowWhen | null =>
+  !g.months ? { unit: 'day', offset: g.days } : !g.days ? { unit: 'monthday', offset: g.months } : null;
+/** A 마감 as the reader stores it: days, or months and days. */
+const dueOfGap = (g: TuGap): FlowOffset => (g.months ? { months: g.months, days: g.days } : g.days);
+
+const DOW_KO = '월화수목금토일';
+const NTH_KO: Record<string, string> = { '1': '첫째', '2': '둘째', '3': '셋째', '4': '넷째', '5': '다섯째', '-1': '마지막' };
+/**
+ * The words for a repeat rule. Most read back to the same rule; an interval of weeks, months or years has no words the
+ * reader keeps (planTextCheck lists those steps), the JSON keeps the exact rule.
+ */
+export function ruleWords(rule: TuRepeatRule, goal: TuGoal | null | undefined): string {
+  if (rule.calendar === 'lunar') return `매년 음력 ${rule.leap ? '윤' : ''}${rule.month}월 ${rule.month_day}일`;
+  const from = rule.from === 'plan' ? '정해진 날부터 ' : '';
+  const n = rule.interval ?? 1;
+  switch (rule.freq) {
+    case 'daily': return n > 1 ? `${from}${n}일마다` : '매일';
+    case 'weekdays': return '평일마다';
+    case 'weekly': {
+      if (rule.period_only) return goal && goal.unit === '회' && Number.isInteger(goal.target) && goal.target >= 1 && goal.target <= 7 ? `주 ${goal.target}회` : '매주';
+      if (n > 1) return `${from}${n}주마다`;
+      const days = (rule.weekdays ?? []).map(d => DOW_KO[d - 1]).filter(Boolean).join(' ');
+      return days ? `매주 ${days}` : '매주';
+    }
+    case 'monthly':
+      if (n > 1) return `${from}${n}개월마다`;
+      if (rule.nth) return `매달 ${NTH_KO[String(rule.nth.week)] ?? '첫째'} ${DOW_KO[rule.nth.weekday - 1] ?? '월'}요일`;
+      return `매달 ${rule.month_day ?? 1}일`;
+    case 'yearly': {
+      if (n > 1) return `${from}${n}년마다`;
+      const months = rule.months?.length ? rule.months : [rule.month ?? 1];
+      return `매년 ${months.join('·')}월 ${rule.month_day ?? 1}일`;
+    }
+  }
+}
+
+// ───────── the folder → its rows ─────────
+type AnchorInfo = { key: string; rowId: string; label: string; date: string | null; base?: { key: string; months: number; days: number } };
+type Row = {
+  key: string; task: FlowSendTask | null; repeat: FlowSendRepeat | null;
+  title: string; sortKey: string; date: string | null; due: string | null; time: string | null;
+  period: boolean; folderSection: string | null; checks: string[]; goal: TuGoal | null;
+  from: FlowSendOriginStep | null; mine: FlowSendRow['mine']; edits: FlowSendRow['edits'];
+  values: { kind: FlowSendValueKind; text: string }[];
+};
+type Placed = {
+  when: FlowWhen; anchorKey?: string; dueOffset: FlowOffset | null; dueDate?: string;
+  untilOffset: FlowOffset | null; count: number | null; kind: FlowSendKind;
+  near: FlowSendRow['near']; linkable: boolean; linked: boolean;
+};
+
+function sectionDefs(input: FolderToFlowInput): { key: string; label: string; anchorKey: string | null }[] {
+  const raw = plain(input.folder.ext) && Array.isArray(input.folder.ext.sections) ? input.folder.ext.sections : input.sections ?? [];
+  const out: { key: string; label: string; anchorKey: string | null }[] = [];
+  for (const item of raw as unknown[]) {
+    if (!plain(item) || typeof item.key !== 'string' || !item.key.trim() || typeof item.label !== 'string' || !item.label.trim()) continue;
+    if (!out.some(d => d.key === item.key)) out.push({ key: item.key, label: item.label, anchorKey: typeof item.anchorKey === 'string' ? item.anchorKey : null });
+  }
+  return out;
+}
+
+function linkText(l: { url: string; label?: string }): string {
+  return `${l.label ? oneLine(l.label, 100) + ' ' : ''}${l.url}`;
+}
+
+/** The send of one folder (see the contract at the top). */
+export function folderToFlowV14(input: FolderToFlowInput, options: FolderToFlowOptions = {}): FlowSendResult {
+  const folderId = input.folder.id;
+  const issues: FlowSendIssue[] = [];
+  const issue = (why: FlowSendIssueWhy, key?: string) => { if (!issues.some(i => i.why === why && i.key === key)) issues.push(key ? { why, key } : { why }); };
+  const set = (x: readonly string[] | undefined) => new Set((x ?? []).filter(k => typeof k === 'string'));
+  const rowsOff = set(options.rowsOff), sectionsOff = set(options.sectionsOff), valuesOff = set(options.valuesOff), linkFixed = set(options.linkFixed);
+
+  // This folder's live rows. Children hang under a top task of this folder; nothing else is read.
+  const live = input.tasks.filter(t => t && !t.deleted_at && !migrated(t));
+  const tops = live.filter(t => !t.parent_id && t.folder_id === folderId).sort(compareOrder);
+  const kids = new Map<string, FlowSendTask[]>();
+  for (const t of live) if (t.parent_id) { const g = kids.get(t.parent_id); if (g) g.push(t); else kids.set(t.parent_id, [t]); }
+  const byId = new Map(tops.map(t => [t.id, t]));
+  const childTitles = (rootId: string): string[] => {
+    const out: string[] = [], seen = new Set([rootId]);
+    const walk = (id: string) => {
+      for (const c of [...(kids.get(id) ?? [])].sort(compareOrder)) {
+        if (seen.has(c.id)) continue;
+        seen.add(c.id);
+        const title = oneLine(c.title, 2000);
+        if (title) out.push(title);
+        walk(c.id);
+      }
+    };
+    walk(rootId);
+    return out;
+  };
+  const repeats = (input.repeats ?? []).filter(r => r && r.folder_id === folderId && !r.deleted_at && !r.stopped_on)
+    .sort((a, b) => String(a.start_date).localeCompare(String(b.start_date)) || (a.id < b.id ? -1 : 1));
+
+  // The Flow this folder was taken from: which rows are its steps as they were (기획 §2-1 ③, §3-2 1).
+  const run = (input.imports ?? []).find(i => i && i.folderId === folderId && !i.undone) ?? null;
+  const fromStep = new Map<string, FlowSendOriginStep>();
+  if (run) {
+    const steps = new Map(run.flow.steps.map(s => [s.id, s]));
+    for (const item of run.items) if (!item.parentId) { const st = steps.get(item.stepId); if (st) fromStep.set(item.id, st); }
+  }
+  const mineOf = (id: string, title: string, checks: readonly string[]) => {
+    if (!run) return { from: null, mine: 'own' as const, edits: [] as FlowSendRow['edits'] };
+    const from = fromStep.get(id) ?? null;
+    if (!from) return { from: null, mine: 'added' as const, edits: [] as FlowSendRow['edits'] };
+    const edits: FlowSendRow['edits'] = [];
+    if (title !== oneLine(from.title, 2000)) edits.push('title');
+    const known = new Set(from.subchecks.map(c => oneLine(c.title, 2000)));
+    if (checks.some(c => !known.has(c))) edits.push('subchecks');
+    return { from, mine: edits.length ? 'edited' as const : null, edits };
+  };
+  const valuesOf = (memo: unknown, own: unknown, from: FlowSendOriginStep | null) => {
+    const out: Row['values'] = [];
+    const m = block(memo, 20000);
+    if (m && m !== block(from?.description, 20000)) out.push({ kind: 'memo', text: m });
+    const ex = readExtraTexts(own);
+    if (ex.place) out.push({ kind: 'place', text: oneLine(ex.place, 500) });
+    if (ex.cost) out.push({ kind: 'cost', text: oneLine(ex.cost, 500) });
+    const links = readLinks(own);
+    if (links.length) out.push({ kind: 'links', text: links.map(linkText).join('\n') });
+    if (ex.supplies) out.push({ kind: 'supplies', text: oneLine(ex.supplies, 500) });
+    if (ex.duration) out.push({ kind: 'duration', text: oneLine(ex.duration, 500) });
+    return out;
+  };
+
+  // 이정표: up to 3, by date. The 4th on go as ordinary rows.
+  const dateOf = (t: FlowSendTask) => (isTuDate(t.do_date) && t.do_unit !== 'none' && t.do_unit !== 'year' ? t.do_date : null);
+  const byDate = (a: FlowSendTask, b: FlowSendTask) => {
+    const da = dateOf(a), db = dateOf(b);
+    return da && db ? da.localeCompare(db) || compareOrder(a, b) : da ? -1 : db ? 1 : compareOrder(a, b);
+  };
+  const milestoneRows = tops.filter(t => isMilestone(t.own_values)).sort(byDate);
+  if (milestoneRows.length > FLOW_V14_LIMITS.anchors) issue('milestone-limit');
+  const anchors: AnchorInfo[] = [];
+  const usedNames = new Set<string>();
+  for (const t of milestoneRows.slice(0, FLOW_V14_LIMITS.anchors)) {
+    let label = nameOf(t.title, '이정표');
+    for (let n = 2; usedNames.has(label); n++) label = nameOf(`${nameOf(t.title, '이정표')} ${n}`, '이정표');
+    usedNames.add(label);
+    anchors.push({ key: `m${anchors.length + 1}`, rowId: t.id, label, date: dateOf(t) });
+  }
+  const anchorByRow = new Map(anchors.map(a => [a.rowId, a]));
+  const anchorByKey = new Map(anchors.map(a => [a.key, a]));
+
+  /** Up the base chain (this folder only) to an 이정표: the gaps on the way. */
+  const follow = (t: FlowSendTask, kind: 'base' | 'due_base'): { anchor: AnchorInfo; gaps: TuGap[] } | null => {
+    const first = kind === 'base' ? readBase(t.own_values) : readDueBase(t.own_values);
+    if (!first) return null;
+    const gaps: TuGap[] = [first.gap], seen = new Set([t.id]);
+    let id = first.id;
+    for (let depth = 0; depth <= BASE_DEPTH_LIMIT; depth++) {
+      if (seen.has(id)) return null;
+      seen.add(id);
+      const cur = byId.get(id);
+      if (!cur) return null;
+      const a = anchorByRow.get(cur.id);
+      if (a) return { anchor: a, gaps };
+      const up = readBase(cur.own_values);
+      if (!up) return null;
+      gaps.push(up.gap);
+      id = up.id;
+    }
+    return null;
+  };
+  /** One gap for a chain: as stored for one step, summed when all in days, else counted from the real dates. */
+  const gapOf = (gaps: readonly TuGap[], anchorDate: string | null, own: string | null): TuGap | null => {
+    if (gaps.length === 1) return { months: gaps[0].months, days: gaps[0].days };
+    if (gaps.every(g => !g.months)) return { months: 0, days: sum(gaps) };
+    return anchorDate && own ? { months: 0, days: daysBetween(anchorDate, own) } : null;
+  };
+
+  // 이정표 chains: a chained one names its parent and the gap (counted from real dates when the gap mixes months and days).
+  for (const a of anchors) {
+    const t = byId.get(a.rowId)!;
+    const up = follow(t, 'base');
+    if (!up || up.anchor.key === a.key) continue;
+    let g = gapOf(up.gaps, up.anchor.date, a.date);
+    if (g && g.months && g.days && up.anchor.date && a.date) g = { months: 0, days: daysBetween(up.anchor.date, a.date) };
+    if (g) a.base = { key: up.anchor.key, months: g.months, days: g.days };
+  }
+  for (const a of anchors) {
+    const seen = new Set<string>();
+    for (let cur: AnchorInfo | undefined = a; cur?.base; cur = anchorByKey.get(cur.base.key)) {
+      if (seen.has(cur.key)) { issue('chain-loop'); delete a.base; break; }
+      seen.add(cur.key);
+    }
+  }
+
+  // Rows: every other top task and every repeat of the folder.
+  const rows: Row[] = [];
+  for (const t of tops) {
+    if (anchorByRow.has(t.id)) continue;
+    const title = oneLine(t.title, 2000) || '할 일';
+    const checks = childTitles(t.id);
+    const o = mineOf(t.id, title, checks);
+    const unit = t.do_unit;
+    const date = dateOf(t);
+    rows.push({
+      key: t.id, task: t, repeat: null, title, sortKey: t.sort_key, date, due: isTuDate(t.due_date) ? t.due_date : null,
+      time: unit === 'day' ? clockOf(t.do_time) : null, period: unit === 'week' || unit === 'month', folderSection: readSection(t.own_values),
+      checks, goal: goalOf(readGoal(t.own_values)), from: o.from, mine: o.mine, edits: o.edits, values: valuesOf(t.memo, t.own_values, o.from),
+    });
+  }
+  for (const r of repeats) {
+    const title = oneLine(r.title, 2000) || '반복';
+    const checks = (r.checklist ?? []).map(c => oneLine(c?.title, 2000)).filter(Boolean);
+    const o = mineOf(r.id, title, checks);
+    rows.push({
+      key: r.id, task: null, repeat: r, title, sortKey: '', date: isTuDate(r.start_date) ? r.start_date : null, due: null,
+      time: clockOf(r.time), period: false, folderSection: readSection(r.own_values), checks, goal: goalOf(r.goal),
+      from: o.from, mine: o.mine, edits: o.edits, values: valuesOf(r.memo, r.own_values, o.from),
+    });
+  }
+
+  // The shape (기획 §3-2) and, for a folder without 이정표, the day everything counts from. Tasks decide both: every repeat
+  // has a start day, so a folder of routines alone reads as one with no dates.
+  const taskRows = rows.filter(r => !r.repeat);
+  const shape: FlowSendShape = !rows.length ? 'empty' : anchors.length ? 'milestones'
+    : taskRows.some(r => r.date || r.due) ? 'dates' : 'undated';
+  const suggestedBasis: FlowSendBasis | null = shape === 'dates' ? 'first' : shape === 'undated' ? 'none' : null;
+  const basis: FlowSendBasis | null = shape === 'dates' ? (options.basis === 'last' || options.basis === 'none' ? options.basis : 'first')
+    : shape === 'undated' ? 'none' : null;
+  let basisDate: string | null = null;
+  if (basis === 'first' || basis === 'last') {
+    let days = taskRows.map(r => r.date).filter((d): d is string => !!d).sort();
+    if (!days.length) days = taskRows.map(r => r.due).filter((d): d is string => !!d).sort();
+    basisDate = (basis === 'first' ? days[0] : days.at(-1)) ?? null;
+    anchors.push({ key: 'm1', rowId: '', label: nameOf(options.basisLabel, basis === 'first' ? '첫날' : '마지막 날'), date: basisDate });
+    anchorByKey.set('m1', anchors[0]);
+  }
+
+  // Where each row's dates go.
+  const dated = anchors.filter(a => a.date);
+  const nearestTo = (days: readonly string[], among: readonly AnchorInfo[]) => {
+    let best: { anchor: AnchorInfo; days: number } | null = null;
+    for (const d of days) for (const a of among) {
+      const n = daysBetween(a.date!, d);
+      if (!best || Math.abs(n) < Math.abs(best.days)) best = { anchor: a, days: n };
+    }
+    return best;
+  };
+  const untilOf = (r: FlowSendRepeat, start: string): string | null => (r.ends.kind === 'until' && isTuDate(r.ends.date) && r.ends.date >= start ? r.ends.date : null);
+  const countOf = (r: FlowSendRepeat): number | null => {
+    if (r.ends.kind === 'count') return Number.isSafeInteger(r.ends.count) && r.ends.count >= 1 ? Math.min(r.ends.count, 1000000) : null;
+    const until = isTuDate(r.start_date) ? untilOf(r, r.start_date) : null;
+    if (!until) return null;
+    const n = occurrencesBetween({ rule: r.rule, start_date: r.start_date, ends: r.ends, stopped_on: null, deleted_at: null }, r.start_date, until).length;
+    return Math.min(Math.max(1, n), 1000000);
+  };
+  const place = (row: Row): Placed => {
+    const out: Placed = { when: { unit: 'none', offset: 0 }, dueOffset: null, untilOffset: null, count: null, kind: 'none', near: null, linkable: false, linked: false };
+    const r = row.repeat, lunar = r?.rule.calendar === 'lunar';
+    if (row.period && row.date && basis !== 'none') issue('period-as-day', row.key);
+    if (basis === 'none') {
+      if (r) out.count = countOf(r);
+      return out;
+    }
+    if (basis === 'first' || basis === 'last') {
+      if (!basisDate) return out;
+      out.anchorKey = 'm1';
+      if (row.date && !lunar) out.when = { unit: 'day', offset: daysBetween(basisDate, row.date) };
+      if (row.due) out.dueOffset = daysBetween(basisDate, row.due);
+      if (r && !lunar) {
+        const until = untilOf(r, r.start_date);
+        if (until) out.untilOffset = { months: 0, days: daysBetween(basisDate, until) };
+        else out.count = countOf(r);
+      } else if (r) out.count = countOf(r);
+      if (out.when.unit === 'none' && out.dueOffset === null && out.untilOffset === null) delete out.anchorKey;
+      out.kind = out.when.unit !== 'none' || out.dueOffset !== null ? 'linked' : 'none';
+      return out;
+    }
+    // 이정표 folders: a link to an 이정표 goes as its gap; a day of its own goes as that calendar day (기획 §5-2).
+    const t = row.task;
+    let fixedStart: string | null = null, fixedDue: string | null = null;
+    const start = t ? follow(t, 'base') : null;
+    if (start) {
+      const g = gapOf(start.gaps, start.anchor.date, row.date);
+      const w = g ? whenOfGap(g) ?? (start.anchor.date && row.date ? { unit: 'day' as const, offset: daysBetween(start.anchor.date, row.date) } : null) : null;
+      if (w) { out.when = w; out.anchorKey = start.anchor.key; } else issue('uncounted-link', row.key);
+    }
+    if (out.when.unit === 'none' && row.date && !lunar) { fixedStart = row.date; out.when = { unit: 'fixed', offset: 0, date: md(row.date) }; }
+    const due = t ? follow(t, 'due_base') : null;
+    if (due && (!out.anchorKey || out.anchorKey === due.anchor.key)) {
+      const g = gapOf(due.gaps, due.anchor.date, row.due);
+      if (g) { out.dueOffset = g.months && g.days && due.anchor.date && row.due ? daysBetween(due.anchor.date, row.due) : dueOfGap(g); out.anchorKey = due.anchor.key; }
+      else issue('uncounted-link', row.key);
+    } else if (due) {
+      const own = anchorByKey.get(out.anchorKey!);
+      if (own?.date && row.due) out.dueOffset = daysBetween(own.date, row.due);
+      else issue('two-anchors', row.key);
+    }
+    if (out.dueOffset === null && row.due) { fixedDue = row.due; out.dueDate = md(row.due); }
+    if (r) out.count = countOf(r);
+    // ±30 days: a calendar day this close to an 이정표 date shows when it was; '이정표에 잇기' sends it as D-N instead.
+    const fixedDays = [fixedStart, fixedDue].filter((d): d is string => !!d);
+    if (fixedDays.length) {
+      const nearest = nearestTo(fixedDays, dated);
+      if (nearest && Math.abs(nearest.days) <= NEAR_DAYS) out.near = { anchorKey: nearest.anchor.key, label: nearest.anchor.label, days: nearest.days };
+      const target = out.anchorKey ? anchorByKey.get(out.anchorKey) : nearestTo(fixedDays, dated)?.anchor;
+      out.linkable = !!target?.date;
+      if (out.linkable && linkFixed.has(row.key)) {
+        const base = target!.date!;
+        out.linked = true;
+        out.anchorKey = target!.key;
+        if (fixedStart) out.when = { unit: 'day', offset: daysBetween(base, fixedStart) };
+        if (fixedDue) { delete out.dueDate; out.dueOffset = daysBetween(base, fixedDue); }
+        if (r) { const until = untilOf(r, r.start_date); if (until) { out.untilOffset = { months: 0, days: daysBetween(base, until) }; out.count = null; } }
+      }
+    }
+    out.kind = out.when.unit === 'fixed' ? 'fixed' : out.when.unit !== 'none' ? 'linked'
+      : out.dueOffset !== null ? 'linked' : out.dueDate ? 'fixed' : 'none';
+    return out;
+  };
+  const placed = new Map(rows.map(r => [r.key, place(r)]));
+
+  // Send order: rows with no 묶음 first, then each 묶음; inside, by date (as the timeline reads), then folder order.
+  const defs = sectionDefs(input);
+  const folderSections: string[] = [];
+  for (const d of defs) if (rows.some(r => r.folderSection === d.key)) folderSections.push(d.key);
+  const position = (row: Row): [number, string, number] => {
+    const p = placed.get(row.key)!;
+    if (row.date) return [0, row.date, 0];
+    if (row.due) return [0, row.due, 0];
+    const a = p.anchorKey ? anchorByKey.get(p.anchorKey) : undefined;
+    const g = p.when.unit === 'day' ? p.when.offset : p.when.unit === 'monthday' ? p.when.offset * 30 : null;
+    if (a && g !== null) return [1, String(anchors.indexOf(a)), g];
+    return [2, '', 0];
+  };
+  const sorted = [...rows].sort((a, b) => {
+    const pa = position(a), pb = position(b);
+    return pa[0] - pb[0] || pa[1].localeCompare(pb[1]) || pa[2] - pb[2] || a.sortKey.localeCompare(b.sortKey) || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0);
+  });
+  for (const r of sorted) if (r.folderSection && !folderSections.includes(r.folderSection)) folderSections.push(r.folderSection);
+  const isOn = (r: Row) => !rowsOff.has(r.key) && !(r.folderSection && sectionsOff.has(r.folderSection));
+  const sending = folderSections.filter(k => sorted.some(r => r.folderSection === k && isOn(r)));
+  if (sending.length > FLOW_V14_LIMITS.sections) issue('section-limit');
+  const sectionKeyOf = new Map(sending.slice(0, FLOW_V14_LIMITS.sections).map((k, i) => [k, `s${i + 1}`]));
+  const groupOf = (r: Row) => (r.folderSection ? sectionKeyOf.get(r.folderSection) ?? null : null);
+  const order = [null, ...sectionKeyOf.values()];
+  // Rows of a 묶음 that does not go (all off, or past the 8th) stay with the rows of no 묶음.
+  const inOrder = order.flatMap(g => sorted.filter(r => groupOf(r) === g));
+
+  // The sections that go: each leans on the 이정표 that sits in it (FolderV2Detail buildSectionGroups), else on its def's.
+  const sections: FlowSendResult['sections'] = [];
+  const draftSections: FlowSectionDef[] = [];
+  for (const [folderKey, key] of sectionKeyOf) {
+    const def = defs.find(d => d.key === folderKey);
+    const ms = anchors.find(a => a.rowId && readSection(byId.get(a.rowId)?.own_values) === folderKey)
+      ?? anchors.find(a => a.rowId && a.rowId === def?.anchorKey) ?? null;
+    const label = oneLine(def?.label ?? folderKey, 100) || '묶음';
+    draftSections.push({ key, label, anchorKey: ms?.key ?? null });
+    const members = rows.filter(r => r.folderSection === folderKey);
+    sections.push({ key, folderKey, label, anchorKey: ms?.key ?? null, rows: members.length, on: members.filter(isOn).length });
+  }
+
+  // The draft, field by field (allowlist): nothing else of a row is copied.
+  const steps: FlowStepV14[] = [];
+  const outRows: FlowSendRow[] = [];
+  let subchecks = 0;
+  for (const row of inOrder) {
+    const p = placed.get(row.key)!;
+    const on = isOn(row);
+    const values: FlowSendValue[] = row.values.map(v => {
+      const id = `${row.key}#${v.kind}`;
+      const master = v.kind === 'memo' ? !!options.memo : EXTRA_KINDS.includes(v.kind) ? !!options.extras : true;
+      return { id, kind: v.kind, text: v.text, on: on && master && !valuesOff.has(id) };
+    });
+    let stepId: string | null = null;
+    const repeat: FlowStepV14['repeat'] = row.repeat
+      ? { rule: cleanRule(row.repeat.rule), untilOffset: p.untilOffset, count: p.untilOffset ? null : p.count } : null;
+    const timeOk = p.when.unit === 'day' || p.when.unit === 'monthday' || p.when.unit === 'fixed' || !!repeat;
+    const step: FlowStepV14 = {
+      id: '', title: row.title, description: '', completion: '', sourceUrl: '', caution: '',
+      when: p.when, time: timeOk ? row.time : null, dueOffset: p.dueOffset,
+      subchecks: [], repeat,
+      ...(row.goal ? { goal: row.goal } : {}),
+      ...(p.anchorKey ? { anchorKey: p.anchorKey } : {}),
+      ...(groupOf(row) ? { sectionKey: groupOf(row)! } : {}),
+      ...(p.dueDate ? { dueDate: p.dueDate } : {}),
+    };
+    if (on) {
+      const n = steps.length + 1;
+      stepId = `step-${n}`;
+      step.id = stepId;
+      step.subchecks = row.checks.map((title, i) => ({ id: `check-${n}-${i + 1}`, title }));
+      subchecks += 1 + step.subchecks.length;
+      // Words: the Flow step's own (public), then the values that go (준비물, 걸리는 시간 by default; the rest by switch).
+      const lines: string[] = [];
+      const add = (line: string) => { if (line && !lines.includes(line)) lines.push(line); };
+      if (row.from?.description) add(block(row.from.description, 20000));
+      for (const kind of ['supplies', 'duration', 'memo', 'place', 'cost', 'links'] as const) {
+        const v = values.find(x => x.kind === kind && x.on);
+        if (!v) continue;
+        if (kind === 'supplies') add(`준비물: ${v.text}`);
+        else if (kind === 'duration') add(`걸리는 시간: ${v.text}`);
+        else if (kind === 'memo') add(v.text);
+        else if (kind === 'place') add(`장소: ${v.text}`);
+        else if (kind === 'cost') add(`비용: ${v.text}`);
+        else for (const l of v.text.split('\n')) add(`링크: ${l}`);
+      }
+      step.description = clip(lines.join('\n'), 20000);
+      if (row.from) {
+        step.completion = block(row.from.completion, 2000);
+        step.caution = block(row.from.caution, 2000);
+        step.sourceUrl = safeUrl(row.from.sourceUrl);
+      }
+      steps.push(step);
+    }
+    const lineDraft = { ...step, title: '' };
+    outRows.push({
+      key: row.key, title: row.title, repeat: !!row.repeat, sectionKey: row.folderSection, on, stepId, kind: p.kind,
+      whenText: dateWords(lineDraft, name => anchors.find(a => a.key === name)?.label ?? ''),
+      mine: row.mine, edits: row.edits, near: p.near, linkable: p.linkable, linked: p.linked, values,
+    });
+  }
+  if (steps.length > FLOW_V14_LIMITS.steps || subchecks > SUBCHECK_TOTAL) issue('step-limit');
+
+  const draftAnchors: FlowAnchorDef[] = anchors.map(a => ({ key: a.key, label: a.label, ...(a.base ? { base: { ...a.base } } : {}) }));
+  const draft: FlowDraftV14 = {
+    title: oneLine(options.title ?? input.folder.title, 100) || '이름 없는 Flow',
+    summary: block(options.summary, 20000),
+    authorLabel: oneLine(options.authorLabel, 100),
+    source: { kind: 'mine', label: '', url: '' },
+    anchor: basis === 'last' ? 'last' : 'first',
+    steps,
+    ...(draftAnchors.length ? { anchors: draftAnchors } : {}),
+    ...(draftSections.length ? { sections: draftSections } : {}),
+  };
+  const planText = planTextOf(draft);
+  if ([...planText].length > PLAN_TEXT_MAX) issue('text-too-long');
+
+  const onRows = outRows.filter(r => r.on);
+  const count = (f: (r: FlowSendRow) => boolean) => onRows.filter(f).length;
+  const valueCount = (kinds: readonly FlowSendValueKind[]) => {
+    const all = outRows.flatMap(r => r.values.filter(v => kinds.includes(v.kind)));
+    return { all: all.length, on: all.filter(v => v.on).length };
+  };
+  return {
+    shape, basis, suggestedBasis, draft, planText,
+    anchors: anchors.map(a => ({ key: a.key, label: a.label, date: a.date })),
+    sections, rows: outRows,
+    counts: {
+      steps: steps.length, linked: count(r => r.kind === 'linked'), fixed: count(r => r.kind === 'fixed'), none: count(r => r.kind === 'none'),
+      off: outRows.length - onRows.length,
+      mine: { all: outRows.filter(r => r.mine === 'added' || r.mine === 'edited').length, on: count(r => r.mine === 'added' || r.mine === 'edited') },
+      near: count(r => r.kind === 'fixed' && !!r.near),
+      memo: valueCount(['memo']), extras: valueCount(EXTRA_KINDS),
+      anchors: draftAnchors.length, sections: draftSections.length,
+    },
+    issues,
+  };
+}
+
+// ───────── v1.4 plan text ─────────
+/** The date words of a step's line (no title): what the row shows and what the plan text writes before the title. */
+function dateWords(step: FlowStepV14, labelOf: (key: string) => string): string {
+  const name = labelOf(step.anchorKey ?? '');
+  const at = (w: FlowWhen) => (w.unit === 'fixed' ? mdWords(w.date) : w.unit === 'monthday' ? `${name} ${gapWords({ months: w.offset, days: 0 })}`
+    : w.unit === 'week' ? `${name} ${gapWords({ months: 0, days: w.offset * 7 })}` : w.unit === 'month' ? `${name} ${gapWords({ months: w.offset, days: 0 })}`
+      : `${name} ${gapWords({ months: 0, days: w.offset })}`);
+  const due = step.dueOffset !== null ? `${name} ${gapWords(gapOfOffset(step.dueOffset))}` : step.dueDate ? mdWords(step.dueDate) : null;
+  const start = step.when.unit !== 'none' ? at(step.when) : null;
+  const words = (...parts: (string | null | false)[]) => parts.filter(Boolean).join(' ');
+  // The clock never starts a line (two such lines make the reader take the text for a video's chapter list).
+  if (step.repeat) {
+    const r = step.repeat;
+    const end = r.untilOffset !== null ? `(${name} ${gapWords(gapOfOffset(r.untilOffset))}까지)` : r.count ? `(${r.count}번)` : null;
+    return words(start && `${start}부터`, ruleWords(r.rule, step.goal), step.time, step.title, end);
+  }
+  if (start && due) return words(`${start}부터`, step.time, `${due}까지`, step.title);
+  if (start) return words(start, step.time, step.title);
+  if (due) return words(`${due}까지`, step.title);
+  return step.title;
+}
+
+/** A step's words under its line: '> ' lines (하위 할 일 '> - '), 주의 '※ '. The reader keeps them as the step's words. */
+function memoLines(s: FlowStepV14): string[] {
+  const out: string[] = [];
+  for (const l of s.description.split('\n')) if (l.trim()) out.push(`> ${l.trim()}`);
+  if (s.goal && !(s.repeat?.rule.period_only && s.goal.unit === '회')) out.push(`> 목표: ${s.goal.target}${s.goal.unit}`);
+  for (const c of s.subchecks) out.push(`> - ${c.title}`);
+  if (s.completion.trim()) out.push(`> 완료 기준: ${oneLine(s.completion, 2000)}`);
+  for (const l of s.caution.split('\n')) if (l.trim()) out.push(`※ ${l.trim()}`);
+  if (s.sourceUrl) out.push(`> 출처: ${s.sourceUrl}`);
+  return out;
+}
+
+/**
+ * The v1.4 plan text of a draft (BATCH-PLAN-v1.4 §10 grammar, read by flow/read/plan readPlanText): '● 제목', the 이정표
+ * lines (a chained one names its parent and the gap), the steps with no 묶음, then each '묶음:' line and its steps. A step
+ * line is its date words and its title: '이삿날 2주 전 짐 싸기', '12/6 인터넷 이전 신청', 'A부터 B까지', 'B까지', a repeat
+ * '[A부터] 매주 화 목 [07:30] 운동 (이삿날 전날까지 | N번)'; its words follow as '> ' lines (하위 할 일 '> - ', 주의 '※ ').
+ * Everything here comes from the draft, so the text never holds what the draft does not.
+ */
+export function planTextOf(draft: FlowDraftV14): string {
+  const anchors = draft.anchors ?? [];
+  const label = new Map(anchors.map(a => [a.key, a.label]));
+  const labelOf = (key: string) => label.get(key) ?? anchors[0]?.label ?? '';
+  const sections = draft.sections ?? [];
+  const known = new Set(sections.map(s => s.key));
+  const lines: string[] = [`● ${oneLine(draft.title, 100)}`];
+  for (const a of anchors) {
+    const parent = a.base ? label.get(a.base.key) : undefined;
+    lines.push(`이정표: ${a.label}${a.base && parent ? ` · ${parent} ${gapWords({ months: a.base.months, days: a.base.days })}` : ''}`);
+  }
+  for (const group of [null, ...sections.map(s => s.key)]) {
+    const steps = draft.steps.filter(s => (s.sectionKey && known.has(s.sectionKey) ? s.sectionKey : null) === group);
+    if (group !== null) {
+      const sec = sections.find(s => s.key === group)!;
+      const ms = sec.anchorKey ? label.get(sec.anchorKey) : undefined;
+      lines.push('', `묶음: ${sec.label}${ms ? ` · 이정표 ${ms}` : ''}`);
+    } else if (steps.length) lines.push('');
+    for (const s of steps) lines.push(dateWords(s, labelOf), ...memoLines(s));
+  }
+  return lines.join('\n');
+}
+
+// ───────── plan-text check (왕복) ─────────
+const stable = (x: unknown): string => JSON.stringify(x, (_k, v) => (plain(v) ? Object.fromEntries(Object.keys(v).sort().map(k => [k, v[k]])) : v));
+/** Rules that mean the same days (the reader writes 평일 for 월~금 and 매일 for every day). */
+function sameRule(rule: TuRepeatRule): TuRepeatRule {
+  const r = { ...rule };
+  if (r.interval === 1) delete r.interval;
+  if (r.freq === 'weekly' && !r.interval && !r.period_only && !r.from && (r.weekdays ?? []).join() === '1,2,3,4,5') return { freq: 'weekdays' };
+  return r;
+}
+function sameStep(a: FlowStepV14, b: FlowStepV14 | undefined): boolean {
+  if (!b) return false;
+  const title = b.title === a.title || (!!a.time && b.title === `${a.time} ${a.title}`);
+  const rep = (s: FlowStepV14) => (s.repeat ? { ...s.repeat, rule: sameRule(s.repeat.rule) } : null);
+  // the words come back as one text: the '> ' lines without their mark, the '※' lines as they are
+  const words = memoLines(a).map(l => (l.startsWith('> ') ? l.slice(2) : l)).join('\n');
+  return title && b.description === words && stable(a.when) === stable(b.when) && (a.anchorKey ?? null) === (b.anchorKey ?? null)
+    && (a.sectionKey ?? null) === (b.sectionKey ?? null) && stable(a.dueOffset) === stable(b.dueOffset)
+    && (a.dueDate ?? null) === (b.dueDate ?? null) && (a.time ?? null) === (b.time ?? null) && stable(rep(a)) === stable(rep(b));
+}
+
+/**
+ * Reads the plan text back (readPlanText → planToFlowDraftV14) and compares it with the draft: same 이정표, 묶음 and, step by
+ * step, title, dates, 마감, time, repeat and the words under the line. `differs` lists the steps whose line reads back otherwise (a title holding
+ * date words, a rule the reader has no words for); the copied text is still the plan, those lines just say less.
+ */
+export function planTextCheck(draft: FlowDraftV14, text: string = planTextOf(draft)): { same: boolean; differs: string[] } {
+  const back = planToFlowDraftV14(readPlanText(text), { title: draft.title }).draft;
+  if (!back) return { same: false, differs: draft.steps.map(s => s.id) };
+  const anchors = (d: FlowDraftV14) => (d.anchors ?? []).map(a => ({ key: a.key, label: a.label, base: a.base ?? null }));
+  const sameHead = stable(anchors(draft)) === stable(anchors(back)) && stable(draft.sections ?? []) === stable(back.sections ?? []);
+  const differs = draft.steps.filter((s, i) => !sameStep(s, back.steps[i])).map(s => s.id);
+  return { same: sameHead && back.steps.length === draft.steps.length && !differs.length, differs };
+}
