@@ -1,42 +1,35 @@
-// v1.4 Folder v2 & Today pure view helpers (TECH-DESIGN §1 & §2-2, BATCH-PLAN-v1.4 §1, §7~§12).
-// Every exported function here is temporary UI-side view logic to be replaced by lib/flow/task-unit/compute/* on integration.
+// v1.4 Folder v2 & Today view helpers (TECH-DESIGN §1 & §2-2, BATCH-PLAN-v1.4 §1, §7~§12).
+// Integration (int-v14, 12/3): the rules live in lib/flow/task-unit — reading own_values (model/task-base), following
+// links (compute/linked-dates), 밀린 일 / 곧 마감 / 마감 남은 일 (compute/overdue). What stays here only shapes those answers
+// for the screens (labels, groups, folding, plans the screens confirm before writing).
 import { addDays, daysBetween, isTuDate, periodEnd, startOfWeek, weekday } from '../../../lib/flow/task-unit/compute/dates';
+import { linkedDateChanges, readLink, rowsById } from '../../../lib/flow/task-unit/compute/linked-dates';
+import { DUE_SOON_DAYS as COMPUTE_DUE_SOON_DAYS, overdueState } from '../../../lib/flow/task-unit/compute/overdue';
 import { eulReul, euroRo, gwaWa } from '../../../lib/flow/task-unit/compute/today-d4';
 import { goalKind } from '../../../lib/flow/task-unit/model/goal';
+import {
+  applyGap as countGap, BASE_DEPTH_LIMIT, baseRefusal, isMilestone, readBase, readChecks, readDueBase, readSection,
+  TASK_CHECK_WORDS, type TaskCheck, type TuGap, type TuTaskBase,
+} from '../../../lib/flow/task-unit/model/task-base';
 import type { TuJson, TuJsonObject, TuOccurrence, TuRepeat, TuTask } from '../../../lib/flow/task-unit/model/types';
 import { intervalSchedule, nextOccurrence, occurrencesBetween, repeatUnit, ruleLabel } from '../../../lib/flow/task-unit/repeat/engine';
 
 const WEEKDAYS_KO = '월화수목금토일';
-const MAX_BASE_DEPTH = 32;
-const MIN_GAP_MONTHS = -1200;
-const MAX_GAP_MONTHS = 1200;
-const MIN_GAP_DAYS = -36500;
-const MAX_GAP_DAYS = 36500;
+const MAX_BASE_DEPTH = BASE_DEPTH_LIMIT;
 
 /** Today screen folding & due-soon thresholds (BATCH-PLAN-v1.4 §1 P7, §10 e5, §12). */
 export const TODAY_FOLDER_FOLD_MIN = 5;
 export const MISSED_REPEAT_FOLD_MIN = 4;
-export const DUE_SOON_DAYS = 3;
+/** compute/overdue DUE_SOON_DAYS (3). */
+export const DUE_SOON_DAYS = COMPUTE_DUE_SOON_DAYS;
 export const UNDATED_BANNER_MIN = 3;
 
-export const V14_CHECK_KINDS = [
-  'no-base',
-  'near-name',
-  'ampm',
-  'unreadable',
-  'multiple-dates',
-  'duplicate',
-  'checkmark',
-  'year-far',
-  'typo',
-  'weekday-mismatch',
-] as const;
+/** The one '확인' list (model/task-base TASK_CHECK_WORDS, fixed by the 20261204100000 own_values check). */
+export const V14_CHECK_KINDS = TASK_CHECK_WORDS;
+export type V14CheckKind = TaskCheck;
 
-export type V14CheckKind = (typeof V14_CHECK_KINDS)[number];
-const CHECK_KIND_SET: ReadonlySet<string> = new Set(V14_CHECK_KINDS);
-
-export type V14BaseGap = { months: number; days: number };
-export type V14TaskBase = { id: string; gap: V14BaseGap };
+export type V14BaseGap = TuGap;
+export type V14TaskBase = TuTaskBase;
 export type V14SectionDef = { key: string; label: string; anchorKey?: string | null };
 
 export type V14TaskLike = Pick<
@@ -58,98 +51,49 @@ function isPlainRecord(x: unknown): x is Record<string, unknown> {
   return !!x && typeof x === 'object' && !Array.isArray(x);
 }
 
-function isRowId(x: unknown): x is string {
-  return typeof x === 'string' && x.length >= 1 && x.length <= 160 && x.trim().length > 0;
-}
-
-function isGap(x: unknown): x is V14BaseGap {
-  if (!isPlainRecord(x)) return false;
-  const { months, days } = x;
-  return (
-    typeof months === 'number' &&
-    Number.isSafeInteger(months) &&
-    months >= MIN_GAP_MONTHS &&
-    months <= MAX_GAP_MONTHS &&
-    typeof days === 'number' &&
-    Number.isSafeInteger(days) &&
-    days >= MIN_GAP_DAYS &&
-    days <= MAX_GAP_DAYS
-  );
-}
-
-function parseTaskBase(x: unknown): V14TaskBase | null {
-  if (!isPlainRecord(x)) return null;
-  if (!isRowId(x.id) || !isGap(x.gap)) return null;
-  return { id: x.id, gap: { months: x.gap.months, days: x.gap.days } };
-}
-
-function addMonthsClampedLocal(date: string, months: number): string {
-  const total = Number(date.slice(0, 4)) * 12 + Number(date.slice(5, 7)) - 1 + months;
-  const year = Math.floor(total / 12);
-  const month = total - year * 12 + 1;
-  if (!(year >= 1 && year <= 9999)) throw new RangeError('month out of range');
-  const last = new Date(Date.UTC(year, month, 0)).getUTCDate();
-  const day = Math.min(Number(date.slice(8, 10)), last);
-  return `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
-}
-
 function eunNeun(word: string): '은' | '는' {
   return eulReul(word) === '을' ? '은' : '는';
 }
 
-// v14: 통합 때 compute/task-base으로 교체
+/** model/task-base readBase. */
 export function readTaskBase(own: unknown): V14TaskBase | null {
-  if (!isPlainRecord(own)) return null;
-  return parseTaskBase(own.base);
+  return readBase(own);
 }
 
-// v14: 통합 때 compute/task-base으로 교체
+/** model/task-base readDueBase. */
 export function readTaskDueBase(own: unknown): V14TaskBase | null {
-  if (!isPlainRecord(own)) return null;
-  return parseTaskBase(own.due_base);
+  return readDueBase(own);
 }
 
-// v14: 통합 때 compute/task-base으로 교체
+/** model/task-base isMilestone, for a live top-level row. */
 export function isTaskMilestone(row: Pick<V14TaskLike, 'own_values' | 'parent_id' | 'deleted_at'>): boolean {
   if (row.deleted_at || row.parent_id) return false;
-  return isPlainRecord(row.own_values) && row.own_values.milestone === true;
+  return isMilestone(row.own_values);
 }
 
-// v14: 통합 때 compute/task-section으로 교체
+/** model/task-base readSection. */
 export function readTaskSection(own: unknown): string | null {
-  if (!isPlainRecord(own)) return null;
-  return isRowId(own.section) ? own.section : null;
+  return readSection(own);
 }
 
-// v14: 통합 때 compute/task-checks으로 교체
+/** model/task-base readChecks. */
 export function readTaskChecks(own: unknown): V14CheckKind[] {
-  if (!isPlainRecord(own) || !Array.isArray(own.checks)) return [];
-  const out: V14CheckKind[] = [];
-  const seen = new Set<string>();
-  for (const item of own.checks) {
-    if (typeof item === 'string' && CHECK_KIND_SET.has(item) && !seen.has(item)) {
-      seen.add(item);
-      out.push(item as V14CheckKind);
-      if (out.length >= 8) break;
-    }
-  }
+  return readChecks(own);
+}
+
+/** model/task-base applyGap (months first, clamped to the month's end, then days); throws where that gives no date. */
+export function applyGap(baseDate: string, gap: V14BaseGap): string {
+  const out = isTuDate(baseDate) ? countGap(baseDate, gap) : null;
+  if (!out) throw new RangeError('invalid base date');
   return out;
 }
 
-// v14: 통합 때 compute/linked-dates으로 교체
-export function applyGap(baseDate: string, gap: V14BaseGap): string {
-  if (!isTuDate(baseDate)) throw new RangeError('invalid base date');
-  const shifted = gap.months === 0 ? baseDate : addMonthsClampedLocal(baseDate, gap.months);
-  return gap.days === 0 ? shifted : addDays(shifted, gap.days);
-}
-
-// v14: 통합 때 compute/linked-dates으로 교체
+/** The days between two dates as a gap (a pinned task linked to a milestone keeps where it is). */
 export function computeGap(baseDate: string, targetDate: string): V14BaseGap {
   if (!isTuDate(baseDate) || !isTuDate(targetDate)) throw new RangeError('invalid date');
   return { months: 0, days: Math.round(daysBetween(baseDate, targetDate)) };
 }
 
-// v14: 통합 때 compute/today-d4으로 교체
 export function formatV14Day(date: string): string {
   if (!isTuDate(date)) return date;
   const m = Number(date.slice(5, 7));
@@ -158,7 +102,6 @@ export function formatV14Day(date: string): string {
   return `${m}/${d} ${wd}`;
 }
 
-// v14: 통합 때 compute/today-d4으로 교체
 export function formatV14ShortDay(date: string): string {
   if (!isTuDate(date)) return date;
   return `${Number(date.slice(5, 7))}/${Number(date.slice(8, 10))}`;
@@ -181,7 +124,6 @@ function formatDayOffsetWords(days: number): string {
   return `${abs}일 ${dir}`;
 }
 
-// v14: 통합 때 compute/linked-dates으로 교체
 export function formatGapLabel(milestoneTitle: string, gap: V14BaseGap): string {
   const prefix = shortMilestonePrefix(milestoneTitle);
   const { months, days } = gap;
@@ -200,35 +142,14 @@ export function formatGapLabel(milestoneTitle: string, gap: V14BaseGap): string 
 
 export type BaseRefusalReason = 'self' | 'missing' | 'other-folder' | 'cycle' | 'too-deep';
 
-// v14: 통합 때 compute/task-base으로 교체
+/** model/task-base baseRefusal ('cycle-self' reads 'self' here). */
 export function hasBaseCycle(
   tasks: readonly Pick<V14TaskLike, 'id' | 'folder_id' | 'deleted_at' | 'own_values'>[],
   taskId: string,
   baseId: string,
 ): BaseRefusalReason | null {
-  if (baseId === taskId) return 'self';
-  const byId = new Map(tasks.filter(t => !t.deleted_at).map(t => [t.id, t]));
-  const self = byId.get(taskId);
-  const target = byId.get(baseId);
-  if (!target) return 'missing';
-  if (self && self.folder_id !== target.folder_id) return 'other-folder';
-  const visited = new Set<string>([taskId]);
-  let cur: string | null = baseId;
-  let depth = 0;
-  while (cur) {
-    if (visited.has(cur)) return 'cycle';
-    if (depth >= MAX_BASE_DEPTH) return 'too-deep';
-    visited.add(cur);
-    const node = byId.get(cur);
-    if (!node) return null;
-    if (self && node.folder_id !== self.folder_id) return 'other-folder';
-    const next = readTaskBase(node.own_values);
-    if (!next) return null;
-    if (next.id === taskId) return 'cycle';
-    cur = next.id;
-    depth++;
-  }
-  return null;
+  const why = baseRefusal(tasks, taskId, baseId);
+  return why === 'cycle-self' ? 'self' : why;
 }
 
 export type ResolvedLinkedDate = {
@@ -240,64 +161,49 @@ export type ResolvedLinkedDate = {
   rootMilestoneId: string | null;
 };
 
-// v14: 통합 때 compute/linked-dates으로 교체
+type LinkViewRow = Pick<V14TaskLike, 'id' | 'folder_id' | 'deleted_at' | 'do_date' | 'own_values' | 'parent_id'>;
+function liveRows<T extends Pick<V14TaskLike, 'id' | 'deleted_at'>>(tasks: readonly T[]): Map<string, T> {
+  return rowsById(tasks.filter(t => !t.deleted_at));
+}
+/** The topmost 이정표 up `row`'s base chain (same folder, depth cap), for grouping only. */
+function rootMilestoneOf(rows: ReadonlyMap<string, LinkViewRow>, row: LinkViewRow): string | null {
+  let root: string | null = null, cur: LinkViewRow | undefined = row;
+  const seen = new Set<string>();
+  for (let depth = 0; cur && depth <= MAX_BASE_DEPTH && !seen.has(cur.id); depth++) {
+    seen.add(cur.id);
+    const up = readBase(cur.own_values);
+    const next = up ? rows.get(up.id) : undefined;
+    if (!next || (next.folder_id ?? null) !== (cur.folder_id ?? null)) break;
+    if (isTaskMilestone(next)) root = next.id;
+    cur = next;
+  }
+  return root;
+}
+
+/** compute/linked-dates readLink: the date the base's stored date counts to (the store keeps every linked date current). */
 export function resolveLinkedDate(
   tasks: readonly Pick<V14TaskLike, 'id' | 'folder_id' | 'parent_id' | 'do_date' | 'status' | 'deleted_at' | 'own_values'>[],
   taskId: string,
 ): ResolvedLinkedDate {
-  const byId = new Map(tasks.filter(t => !t.deleted_at).map(t => [t.id, t]));
-  const self = byId.get(taskId);
+  const rows = liveRows(tasks);
+  const self = rows.get(taskId);
   if (!self) return { date: null, waiting: false, broken: false, linked: false, baseId: null, rootMilestoneId: null };
-  const base = readTaskBase(self.own_values);
-  if (!base) {
-    return { date: self.do_date, waiting: false, broken: false, linked: false, baseId: null, rootMilestoneId: null };
-  }
-  const chain: { node: typeof self; gap: V14BaseGap }[] = [];
-  const visited = new Set<string>([self.id]);
-  let curBase: V14TaskBase | null = base;
-  let curNode: typeof self | undefined = self;
-  let rootMilestoneId: string | null = null;
-  while (curBase) {
-    if (chain.length >= MAX_BASE_DEPTH || visited.has(curBase.id)) {
-      return { date: self.do_date, waiting: false, broken: true, linked: false, baseId: base.id, rootMilestoneId: null };
-    }
-    const parent = byId.get(curBase.id);
-    if (!parent || parent.folder_id !== self.folder_id) {
-      return { date: self.do_date, waiting: false, broken: true, linked: false, baseId: base.id, rootMilestoneId: null };
-    }
-    visited.add(parent.id);
-    chain.push({ node: parent, gap: curBase.gap });
-    if (isTaskMilestone(parent)) rootMilestoneId = parent.id;
-    curNode = parent;
-    if (parent.status === 'done' && !isTaskMilestone(parent)) break;
-    curBase = readTaskBase(parent.own_values);
-  }
-  const root = curNode!;
-  if (!root.do_date || !isTuDate(root.do_date)) {
-    return { date: null, waiting: true, broken: false, linked: true, baseId: base.id, rootMilestoneId };
-  }
-  let computed = root.do_date;
-  for (let i = chain.length - 1; i >= 0; i--) {
-    computed = applyGap(computed, chain[i].gap);
-  }
-  return { date: computed, waiting: false, broken: false, linked: true, baseId: base.id, rootMilestoneId };
+  const read = readLink(rows, self, 'base');
+  if (read.kind === 'none') return { date: self.do_date, waiting: false, broken: false, linked: false, baseId: null, rootMilestoneId: null };
+  if (read.kind === 'broken') return { date: self.do_date, waiting: false, broken: true, linked: false, baseId: read.base, rootMilestoneId: null };
+  return { date: read.date, waiting: read.date === null, broken: false, linked: true, baseId: read.base, rootMilestoneId: rootMilestoneOf(rows, self) };
 }
 
-// v14: 통합 때 compute/linked-dates으로 교체
+/** compute/linked-dates readLink on due_base: the counted due, else the stored one. */
 export function resolveLinkedDueDate(
   tasks: readonly Pick<V14TaskLike, 'id' | 'folder_id' | 'parent_id' | 'do_date' | 'due_date' | 'status' | 'deleted_at' | 'own_values'>[],
   taskId: string,
 ): string | null {
-  const byId = new Map(tasks.filter(t => !t.deleted_at).map(t => [t.id, t]));
-  const self = byId.get(taskId);
+  const rows = liveRows(tasks);
+  const self = rows.get(taskId);
   if (!self) return null;
-  const dueBase = readTaskDueBase(self.own_values);
-  if (!dueBase) return self.due_date;
-  const parent = byId.get(dueBase.id);
-  if (!parent || parent.folder_id !== self.folder_id) return self.due_date;
-  const parentResolved = resolveLinkedDate(tasks, parent.id);
-  if (!parentResolved.date || !isTuDate(parentResolved.date)) return null;
-  return applyGap(parentResolved.date, dueBase.gap);
+  const read = readLink(rows, self, 'due_base');
+  return read.kind === 'linked' ? read.date : self.due_date;
 }
 
 export type V14DueStatus =
@@ -306,7 +212,7 @@ export type V14DueStatus =
   | { kind: 'due-later'; daysLeft: number; label: string; dueLabel: string }
   | { kind: 'due-late'; daysLeft: number; label: '마감 지남'; dueLabel: string };
 
-// v14: 통합 때 compute/task-detail으로 교체
+/** The due chip: within DUE_SOON_DAYS '곧 마감 · N일 남음' (compute/task-detail rowStatus), the day itself '오늘 마감'. */
 export function dueSoonStatus(
   row: Pick<V14TaskLike, 'status' | 'due_date'>,
   today: string,
@@ -328,7 +234,10 @@ export type V14OverdueSplit<T extends Pick<V14TaskLike, 'id' | 'parent_id' | 'de
   dueWaiting: T[];
 };
 
-// v14: 통합 때 compute/overdue으로 교체
+/**
+ * compute/overdue overdueState (§12): 'overdue' → 밀린 일, 'due-pending' → 마감 남은 일, 'due-soon' → 곧 마감. The today
+ * screen's 곧 마감 also lists a task with no day yet or a later day whose due is within DUE_SOON_DAYS (not late, just near).
+ */
 export function classifyOverdueAndDueWaiting<
   T extends Pick<V14TaskLike, 'id' | 'parent_id' | 'deleted_at' | 'status' | 'do_unit' | 'do_date' | 'due_date' | 'own_values'>,
 >(tasks: readonly T[], today: string): V14OverdueSplit<T> {
@@ -339,19 +248,12 @@ export function classifyOverdueAndDueWaiting<
   for (const row of tasks) {
     if (row.deleted_at || row.parent_id || row.status !== 'open') continue;
     if (isTaskMilestone(row)) continue;
-    const due = row.due_date && isTuDate(row.due_date) ? row.due_date : null;
-    const end = periodEnd(row.do_unit, row.do_date);
-    const pastDo = !!end && end < today;
-    if (due) {
-      if (due < today) {
-        overdue.push(row);
-      } else if (due <= soonCutoff) {
-        if (pastDo || !row.do_date || row.do_date > today) dueSoon.push(row);
-      } else if (pastDo) {
-        dueWaiting.push(row);
-      }
-    } else if (pastDo) {
-      overdue.push(row);
+    const state = overdueState(row, today);
+    if (state === 'overdue') overdue.push(row);
+    else if (state === 'due-pending') dueWaiting.push(row);
+    else if (state === 'due-soon') dueSoon.push(row);
+    else if (row.due_date && isTuDate(row.due_date) && row.due_date >= today && row.due_date <= soonCutoff && (!row.do_date || row.do_date > today)) {
+      dueSoon.push(row);
     }
   }
   dueSoon.sort((a, b) => (a.due_date ?? '').localeCompare(b.due_date ?? '') || a.id.localeCompare(b.id));
@@ -374,7 +276,6 @@ export type V14TodayFolderFold<T extends V14FoldableTodayItem> = {
   previewText: string;
 };
 
-// v14: 통합 때 compute/today-v4으로 교체
 export function planTodayFolderFold<T extends V14FoldableTodayItem>(
   items: readonly T[],
   today: string,
@@ -419,7 +320,6 @@ export type V14MissedRepeatsPlan<R extends V14RepeatLike = V14RepeatLike> = {
   summaryPreview: string;
 };
 
-// v14: 통합 때 compute/today-v4으로 교체
 export function planMissedRepeats<R extends V14RepeatLike>(
   repeats: readonly R[],
   occurrences: readonly V14OccurrenceLike[],
@@ -496,7 +396,6 @@ export type V14UndatedSummary<T extends V14TaskLike = V14TaskLike> = {
   showBanner: boolean;
 };
 
-// v14: 통합 때 compute/today-v4으로 교체
 export function undatedTasksSummary<T extends V14TaskLike>(
   tasks: readonly T[],
   threshold = UNDATED_BANNER_MIN,
@@ -592,7 +491,6 @@ function directFollowersOf<T extends V14TaskLike>(
   return { tasks: foundTasks, childMilestones };
 }
 
-// v14: 통합 때 compute/linked-dates으로 교체
 export function summarizeMilestones<T extends V14TaskLike>(
   folderTasks: readonly T[],
   folderRepeats: readonly V14RepeatLike[],
@@ -727,7 +625,6 @@ export type V14MilestoneMovePlan<T extends V14TaskLike = V14TaskLike, R extends 
   toast: V14MilestoneMoveToast;
 };
 
-// v14: 통합 때 compute/linked-dates으로 교체
 export function formatMilestoneMoveToast(args: {
   milestoneTitle: string;
   oldDate: string | null;
@@ -768,7 +665,6 @@ export function formatMilestoneMoveToast(args: {
   return { line1, line2: parts.join(' · '), unlinkedNote };
 }
 
-// v14: 통합 때 compute/linked-dates으로 교체
 export function planMilestoneMove<T extends V14TaskLike, R extends V14RepeatLike>(
   folderTasks: readonly T[],
   folderRepeats: readonly R[],
@@ -798,6 +694,12 @@ export function planMilestoneMove<T extends V14TaskLike, R extends V14RepeatLike
   });
 
   const { tasks: followers, childMilestones } = directFollowersOf(live, milestoneId, true);
+  // compute/linked-dates linkedDateChanges: exactly what the store's link rule writes for this move.
+  const changes = linkedDateChanges(rowsById(simulated), new Map([[milestoneId, newDate]]));
+  const newDo = new Map(changes.filter(c => c.field === 'do').map(c => [c.id, c.date]));
+  const newDueOf = new Map(changes.filter(c => c.field === 'due').map(c => [c.id, c.date]));
+  const afterOf = (t: T) => (newDo.has(t.id) ? newDo.get(t.id)! : resolveLinkedDate(live, t.id).date);
+  const dueAfterOf = (t: T) => (newDueOf.has(t.id) ? newDueOf.get(t.id)! : resolveLinkedDueDate(live, t.id));
   const movedTasks: V14MovedEntry<T>[] = [];
   const movedChainedMilestones: V14MovedEntry<T>[] = [];
   const followerIds = new Set<string>();
@@ -805,7 +707,7 @@ export function planMilestoneMove<T extends V14TaskLike, R extends V14RepeatLike
   for (const cm of childMilestones) {
     followerIds.add(cm.id);
     const before = resolveLinkedDate(live, cm.id).date;
-    const after = resolveLinkedDate(simulated, cm.id).date;
+    const after = afterOf(cm);
     movedChainedMilestones.push({
       task: cm,
       isMilestone: true,
@@ -821,9 +723,9 @@ export function planMilestoneMove<T extends V14TaskLike, R extends V14RepeatLike
   for (const { task } of followers) {
     followerIds.add(task.id);
     const before = resolveLinkedDate(live, task.id).date;
-    const after = resolveLinkedDate(simulated, task.id).date;
+    const after = afterOf(task);
     const oldDue = resolveLinkedDueDate(live, task.id);
-    const newDue = resolveLinkedDueDate(simulated, task.id);
+    const newDue = dueAfterOf(task);
     const dueForCheck = newDue ?? task.due_date;
     const becamePast =
       !!after &&
@@ -850,7 +752,7 @@ export function planMilestoneMove<T extends V14TaskLike, R extends V14RepeatLike
     if (!db) continue;
     if (db.id === milestoneId || followerIds.has(db.id)) {
       const oldDue = resolveLinkedDueDate(live, t.id);
-      const newDue = resolveLinkedDueDate(simulated, t.id);
+      const newDue = dueAfterOf(t);
       if (oldDue !== newDue) {
         movedTasks.push({
           task: t,
@@ -913,7 +815,6 @@ export type V14MilestoneDeletePlan<T extends V14TaskLike = V14TaskLike> = {
   totalAffectedOpenCount: number;
 };
 
-// v14: 통합 때 compute/linked-dates으로 교체
 export function planMilestoneDelete<T extends V14TaskLike>(
   folderTasks: readonly T[],
   milestoneId: string,
@@ -1008,7 +909,6 @@ function weeklyDoneOf(
   return doneCount;
 }
 
-// v14: 통합 때 compute/folder-screen으로 교체
 export function buildSectionGroups<T extends V14TaskLike, R extends V14RepeatLike>(
   folderTasks: readonly T[],
   folderRepeats: readonly R[],
@@ -1119,7 +1019,6 @@ function isFlowOriginated(row: { id: string; origin: TuJson }, flowItemIds?: Rea
   return false;
 }
 
-// v14: 통합 때 compute/folder-screen으로 교체
 export function planSectionRemove<T extends V14TaskLike, R extends V14RepeatLike>(
   folderTasks: readonly T[],
   folderRepeats: readonly R[],
@@ -1217,7 +1116,6 @@ export type V14PastFoldSummary<T extends V14TaskLike = V14TaskLike> = {
   tasks: T[];
 };
 
-// v14: 통합 때 compute/folder-screen으로 교체
 export function buildFolderDateGroups<T extends V14TaskLike, R extends V14RepeatLike>(
   folderTasks: readonly T[],
   folderRepeats: readonly R[],
@@ -1353,7 +1251,6 @@ export function buildFolderDateGroups<T extends V14TaskLike, R extends V14Repeat
   };
 }
 
-// v14: 통합 때 compute/task-base으로 교체
 export function buildOwnValuesPatch(
   existingOwn: TuJson,
   patch: Partial<{
@@ -1388,7 +1285,6 @@ export function buildOwnValuesPatch(
   return Object.keys(next).length > 0 ? next : null;
 }
 
-// v14: 통합 때 compute/today-d4으로 교체
 export function formatDependentPinNote(
   dependents: readonly { task: Pick<V14TaskLike, 'title'>; pinnedDate: string | null; addNoBaseCheck: boolean }[],
 ): string {

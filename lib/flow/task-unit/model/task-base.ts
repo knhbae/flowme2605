@@ -102,9 +102,16 @@ export function readDueBase(own: unknown): TuTaskBase | null {
 export function isMilestone(own: unknown): boolean {
   return field(own, 'milestone') === true;
 }
+/** The known '확인' words, once each, at most TASK_CHECKS_LIMIT (an unknown word from a newer build is skipped, not the list). */
 export function readChecks(own: unknown): TaskCheck[] {
   const v = field(own, 'checks');
-  return isTaskChecks(v) ? v : [];
+  if (!Array.isArray(v)) return [];
+  const out: TaskCheck[] = [];
+  for (const w of v) {
+    if (typeof w === 'string' && (TASK_CHECK_WORDS as readonly string[]).includes(w) && !out.includes(w as TaskCheck)) out.push(w as TaskCheck);
+    if (out.length >= TASK_CHECKS_LIMIT) break;
+  }
+  return out;
 }
 export function readSection(own: unknown): string | null {
   const v = field(own, 'section');
