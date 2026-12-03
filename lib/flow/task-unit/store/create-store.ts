@@ -1,6 +1,6 @@
 import { isStage3, occurrenceKey } from '../model/stage3';
 import { droppedOwnKeys } from '../model/task-extra';
-import { linkRuleOps } from '../compute/linked-dates';
+import { hasLinkedRow, linkRuleNow, loadLinkRule, preloadLinkRule, writesDateLink } from './link-rule';
 import { touchesDateLink, TU_COMMAND_OPS } from '../model/task-base';
 import { localToday } from '../compute/dates';
 import { isTimeBlockOp, TIME_BLOCKS_WRITE } from '../model/time-blocks';
@@ -119,6 +119,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     if(value<TuDayMemo>(snapshot,'dayMemo',draft.id)?.body===draft.body)dayDrafts.clear(draft);
   }
   memory.replace(snapshot,false);
+  preloadLinkRule(memory.getTasks());
   let closed=false,writeFailed=false,lastActivity=now(),activeEdit='',editSession='';
   let network:'ready'|'offline'|'auth'='ready';
   let flushing:Promise<void>|undefined;
@@ -179,6 +180,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
       for(const entry of pending.values())applyLocal(projection,entry.ops,now(),false);
       memory.replace(projection,remote,owned);
     } else memory.replace(s,remote,owned);
+    if(remote && !linkRuleNow())preloadLinkRule(memory.getTasks());
     refreshStatus(stateChanged);
   };
   const tabOptions=options.tabs ?? {locks:globalThis.navigator?.locks,
@@ -243,8 +245,15 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     if(!asked.length)throw new RangeError('command size');
     // 묶음 v1.4 이어진 날짜 (compute/linked-dates.ts): every command passes here, so a date set by hand drops its link, a
     // moved base takes its followers along and a deleted one fixes them, in the same command (one undo entry, one send).
+    // The rule loads apart (store/link-rule, G-02): only rows with a link need it, and a command waits for it only when it
+    // comes before the rule has loaded.
     const today=asked.find((op):op is Extract<TuOp,{kind:'task.move'}>=>op.kind==='task.move')?.today ?? localToday();
-    const linked=linkRuleOps(asked,memory.getTasks(),today,now());
+    let rule=linkRuleNow();
+    if(!rule && hasLinkedRow(memory.getTasks())){
+      rule=await loadLinkRule();
+      if(!writable())throw new Error('read-only');
+    } else if(!rule && writesDateLink(asked))void loadLinkRule().catch(()=>{});
+    const linked=rule ? rule(asked,memory.getTasks(),today,now()) : [];
     const planned=linked.length?[...asked,...linked]:asked;
     // 시간 조각 T1 (read step): no block command enters the outbox while the switch is off.
     if(!(options.timeBlocksWrite??TIME_BLOCKS_WRITE) && planned.some(isTimeBlockOp))throw new RangeError('time-blocks-off');

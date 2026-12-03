@@ -40,6 +40,12 @@ export function DueSoonChip({ status }: { status: Extract<V14DueStatus, { kind: 
   );
 }
 
+/** An open line's due chip (line/TuLine): the line checks the day only, the words are read here (G-02, Codex int-v14 r1 FIX 6). */
+export function LineDueChip({ due, today }: { due: string; today: string }) {
+  const status = dueSoonStatus({ status: 'open', due_date: due }, today);
+  return status && (status.kind === 'due-today' || status.kind === 'due-soon') ? <DueSoonChip status={status} /> : null;
+}
+
 /** M5 ⑤~⑥: Same-folder >= 5 foldable items header ('폴더 · N개 더 [펼치기]' / '폴더 · N개 [접기]'). */
 export function TodayFolderFoldRow({
   folder,

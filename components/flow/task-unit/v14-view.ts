@@ -13,7 +13,9 @@ import {
 } from '../../../lib/flow/task-unit/model/task-base';
 import type { TuJson, TuJsonObject, TuOccurrence, TuRepeat, TuTask } from '../../../lib/flow/task-unit/model/types';
 import { intervalSchedule, nextOccurrence, occurrencesBetween, repeatUnit, ruleLabel } from '../../../lib/flow/task-unit/repeat/engine';
+import { dueSoonStatus, formatV14Day, type V14DueStatus } from './due-status';
 
+export { dueSoonStatus, formatV14Day, type V14DueStatus };
 const WEEKDAYS_KO = '월화수목금토일';
 const MAX_BASE_DEPTH = BASE_DEPTH_LIMIT;
 
@@ -92,14 +94,6 @@ export function applyGap(baseDate: string, gap: V14BaseGap): string {
 export function computeGap(baseDate: string, targetDate: string): V14BaseGap {
   if (!isTuDate(baseDate) || !isTuDate(targetDate)) throw new RangeError('invalid date');
   return { months: 0, days: Math.round(daysBetween(baseDate, targetDate)) };
-}
-
-export function formatV14Day(date: string): string {
-  if (!isTuDate(date)) return date;
-  const m = Number(date.slice(5, 7));
-  const d = Number(date.slice(8, 10));
-  const wd = WEEKDAYS_KO[weekday(date) - 1];
-  return `${m}/${d} ${wd}`;
 }
 
 export function formatV14ShortDay(date: string): string {
@@ -204,28 +198,6 @@ export function resolveLinkedDueDate(
   if (!self) return null;
   const read = readLink(rows, self, 'due_base');
   return read.kind === 'linked' ? read.date : self.due_date;
-}
-
-export type V14DueStatus =
-  | { kind: 'due-today'; daysLeft: 0; label: '오늘 마감'; dueLabel: string }
-  | { kind: 'due-soon'; daysLeft: number; label: string; dueLabel: string }
-  | { kind: 'due-later'; daysLeft: number; label: string; dueLabel: string }
-  | { kind: 'due-late'; daysLeft: number; label: '마감 지남'; dueLabel: string };
-
-/** The due chip: within DUE_SOON_DAYS '곧 마감 · N일 남음' (compute/task-detail rowStatus), the day itself '오늘 마감'. */
-export function dueSoonStatus(
-  row: Pick<V14TaskLike, 'status' | 'due_date'>,
-  today: string,
-): V14DueStatus | null {
-  if (row.status !== 'open' || !row.due_date || !isTuDate(row.due_date) || !isTuDate(today)) return null;
-  const diff = Math.round(daysBetween(today, row.due_date));
-  const dueLabel = `마감 ${formatV14Day(row.due_date)}`;
-  if (diff < 0) return { kind: 'due-late', daysLeft: diff, label: '마감 지남', dueLabel };
-  if (diff === 0) return { kind: 'due-today', daysLeft: 0, label: '오늘 마감', dueLabel };
-  if (diff <= DUE_SOON_DAYS) {
-    return { kind: 'due-soon', daysLeft: diff, label: `곧 마감 · ${diff}일 남음`, dueLabel };
-  }
-  return { kind: 'due-later', daysLeft: diff, label: dueLabel, dueLabel };
 }
 
 export type V14OverdueSplit<T extends Pick<V14TaskLike, 'id' | 'parent_id' | 'deleted_at' | 'status' | 'do_unit' | 'do_date' | 'due_date' | 'own_values'>> = {

@@ -7,8 +7,8 @@ import type { TuDayRecord } from '../../../../lib/flow/task-unit/model/types';
 import { repeatUnit } from '../../../../lib/flow/task-unit/repeat/engine';
 import { missedRepeats } from '../../../../lib/flow/task-unit/repeat/projection';
 import { useWorkspaceTasks } from '../use-workspace-tasks';
+import { isMilestone } from '../../../../lib/flow/task-unit/model/task-base';
 import { V14_UI } from '../v14-flag';
-import { isTaskMilestone } from '../v14-view';
 import styles from './Daily.module.css';
 
 export function useOverdue(store: TuStore, today: string, paused?: ReadonlySet<string>) {
@@ -33,7 +33,7 @@ export function useOverdue(store: TuStore, today: string, paused?: ReadonlySet<s
     // v1.4 §12: when V14_UI is on, tasks with a future/today due_date (>= today) are NOT overdue
     // (<=3d surface as '곧 마감', >3d fold into '마감 남은 일'); milestones are never overdue (P2).
     const filteredTasks = V14_UI
-      ? candidateTasks.filter(t => !isTaskMilestone(t) && (!t.due_date || t.due_date < today))
+      ? candidateTasks.filter(t => !(!t.deleted_at && !t.parent_id && isMilestone(t.own_values)) && (!t.due_date || t.due_date < today))
       : candidateTasks;
     return overdueList(filteredTasks, today, missed);
   }, [tasks, repeats, occurrences, today, paused]);
