@@ -1,6 +1,6 @@
 import { isStage3, occurrenceKey } from '../model/stage3';
 import { droppedOwnKeys } from '../model/task-extra';
-import { LINK_RULE_RETRY_TEXT, linkNeed, linkRuleNow, loadLinkRule, preloadLinkRule, writesDateLink } from './link-rule';
+import { LINK_RULE_RETRY_TEXT, linkRuleNow, loadLinkRule, preloadLinkRule, touchesLinkRow, writesDateLink } from './link-rule';
 import { touchesDateLink, TU_COMMAND_OPS } from '../model/task-base';
 import { localToday } from '../compute/dates';
 import { isTimeBlockOp, TIME_BLOCKS_WRITE } from '../model/time-blocks';
@@ -43,7 +43,7 @@ export interface TuStoreOptions {
   /** Optional test override for TIME_BLOCKS_WRITE (defaults to TIME_BLOCKS_WRITE): off, a block command is refused at commit. */
   timeBlocksWrite?:boolean;
   /** Says a refusal the store makes on its own to the person (the app's snackbar), e.g. LINK_RULE_RETRY_TEXT. */
-  notify?:(text:string)=>void;
+  notify?:(say:{text:string})=>void;
 }
 export interface TuActiveStore extends TuStore {
   readonly account: {epoch:number;cursor:number;state:Snapshot['meta']['state']};
@@ -252,14 +252,11 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     // at once: the rule would add nothing to it.
     const today=asked.find((op):op is Extract<TuOp,{kind:'task.move'}>=>op.kind==='task.move')?.today ?? localToday();
     let rule=linkRuleNow();
-    if(!rule){
-      const need=linkNeed(asked,memory.getTasks());
-      if(need==='touches'){
-        try{rule=await loadLinkRule();}
-        catch{options.notify?.(LINK_RULE_RETRY_TEXT);throw new RangeError('link-rule-unavailable');}
-        if(!writable())throw new Error('read-only');
-      } else if(need==='apart'||writesDateLink(asked))void loadLinkRule().catch(()=>{});
-    }
+    if(!rule && touchesLinkRow(asked,memory.getTasks())){
+      try{rule=await loadLinkRule();}
+      catch{if(options.notify)options.notify({text:LINK_RULE_RETRY_TEXT});throw new RangeError('link-rule-unavailable');}
+      if(!writable())throw new Error('read-only');
+    } else if(!rule && writesDateLink(asked))void loadLinkRule().catch(()=>{});
     const linked=rule ? rule(asked,memory.getTasks(),today,now()) : [];
     const planned=linked.length?[...asked,...linked]:asked;
     // 시간 조각 T1 (read step): no block command enters the outbox while the switch is off.
