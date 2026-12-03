@@ -1845,7 +1845,7 @@ export function PcTimePanel({
                           data-v4-done-part={item.done && item.partial ? 'true' : undefined}
                           data-v4-slot-kind={item.slotKind}
                           data-v4-block-faint={item.faint ? 'true' : undefined}
-                          aria-label={`${item.title}${frac ? ' ' + frac : ''} ${formatTimeMinutes(item.startMin)}\u2013${formatTimeMinutes(Math.min(DAY_MINUTES, endMin))}${taskFolder ? ' · ' + taskFolder.path : ''}${item.done ? ' 끝냄' : ''}`}
+                          aria-label={`${item.title}${frac ? ' ' + frac : ''}${item.subLabel ? ' · ' + item.subLabel : ''} ${formatTimeMinutes(item.startMin)}\u2013${formatTimeMinutes(Math.min(DAY_MINUTES, endMin))}${taskFolder ? ' · ' + taskFolder.path : ''}${item.done ? ' 끝냄' : ''}`}
                           aria-describedby={activeHoverKey === item.id ? hoverTipId : undefined}
                           onMouseEnter={() => setHoveredKey(item.id)}
                           onMouseLeave={() => setHoveredKey(k => (k === item.id ? null : k))}
@@ -1984,6 +1984,8 @@ export function PcTimePanel({
               const tipMeta = [
                 `${formatTimeMinutes(entry.startMin)}\u2013${formatTimeMinutes(endM)}`,
                 entry.kind === 'task' && !entry.done ? entry.progressLabel : null,
+                // today2 r1 P2: a short sub-task cell has no room for its '하위 · 이사 준비' tail; the tooltip carries it.
+                entry.kind === 'task' ? entry.subLabel : null,
                 entry.done ? (entry.partial ? (entry.doneLabel ?? '여기까지') : '끝냄') : null,
               ].filter(Boolean).join(' · ');
               const above = entry.top >= 64;
