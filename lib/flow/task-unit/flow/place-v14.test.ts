@@ -65,7 +65,7 @@ test('periods: a passed start whose 마감 is ahead moves to the import day; a �
     step('open-yearless', { unit: 'fixed', offset: 0, date: '11-20' }, { dueDate: '12-19' }),
     step('bad', { unit: 'fixed', offset: 0, date: '2027-02-10' }, { dueDate: '2027-02-01' }),
   ]);
-  const placed = placeDraftV14(d, { anchor: null, selected: [], past: {} }, TODAY);
+  const placed = placeDraftV14(d, { anchor: null }, TODAY);
   assert.deepEqual(placed.map(p => [p.date, p.dueDate, p.movedFrom, p.past]), [
     [TODAY, '2026-12-19', '2026-11-20', false],
     [TODAY, '2026-12-19', '2026-11-20', false],
