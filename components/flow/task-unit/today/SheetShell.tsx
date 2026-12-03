@@ -4,7 +4,7 @@
 // Only the top sheet answers Esc, so a picker opened over a sheet closes alone. 부품 규칙 시트 (12/3): every sheet also goes
 // through the one bundle (sheet-focus holdSheet: focus as it opens, Tab stays inside, it sits on the on-screen keyboard).
 import { useEffect, useRef, type HTMLAttributes, type ReactNode, type RefObject } from 'react';
-import { holdSheet } from './sheet-focus';
+import { holdSheet, useOpener } from './sheet-focus';
 import v4 from './TuTodayV4.module.css';
 
 /** How far down the head has to travel before the sheet closes, and how tall the head (the swipe area) is. */
@@ -25,7 +25,7 @@ const stack: symbol[] = [];
 /** `escape: false` where a parent already closes the sheet on Esc (TaskActions for the task menu and the move sheet); such a
  *  sheet stays out of the Esc stack. `still` where the sheet places itself over the keyboard (sheet-focus). */
 export function useSheetClose(close: () => void, box: RefObject<HTMLElement | null>, { escape = true, still }: { escape?: boolean; still?: boolean } = {}) {
-  const latest = useRef(close);
+  const latest = useRef(close), opener = useOpener(box);
   latest.current = close;
   useEffect(() => {
     if (typeof window === 'undefined') return;
@@ -36,7 +36,7 @@ export function useSheetClose(close: () => void, box: RefObject<HTMLElement | nu
       e.preventDefault();
       latest.current();
     };
-    const el = box.current, release = el && holdSheet(el, still);
+    const el = box.current, release = el && holdSheet(el, opener.current, still);
     let start: { x: number; y: number; pointer: number } | null = null;
     const down = (e: PointerEvent) => {
       if (!el || (e.pointerType === 'mouse' && e.button !== 0)) return;

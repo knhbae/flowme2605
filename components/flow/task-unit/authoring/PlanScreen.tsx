@@ -34,7 +34,6 @@ import {
 } from './preview/PlanPreview';
 import { DetailSheet, MenuSheet, RepeatSheet, Sheet } from './Sheets';
 import s from './authoring.module.css';
-import { phoneScreen } from '../phone';
 
 export type WorkingPlan = { text: string; anchorDate: string | null; on: string[]; picks: Record<string, string> };
 export type SaveState = 'new' | 'saved' | 'failed';
@@ -94,9 +93,9 @@ const KIND_CHIPS: { kind: PlanKind; label: string; sub: string }[] = [
 const KIND_WORD: Record<PlanKind, string> = { none: '순서만', date: '정해진 날', repeat: '반복', calendar: '매년' };
 
 /** A text field that writes through while typing (not mid-syllable) and keeps its own value while focused. */
-function LiveInput({ value, onCommit, onEnter, className, id, placeholder, label, autoFocus, big }: {
+function LiveInput({ value, onCommit, onEnter, className, id, placeholder, label, big }: {
   value: string; onCommit: (v: string) => void; onEnter?: () => void; className?: string; id?: string; placeholder?: string;
-  label: string; autoFocus?: boolean; big?: boolean;
+  label: string; big?: boolean;
 }) {
   const [v, setV] = useState(value);
   const ref = useRef<HTMLInputElement>(null);
@@ -107,7 +106,7 @@ function LiveInput({ value, onCommit, onEnter, className, id, placeholder, label
   }, [value]);
   const commit = (next: string) => { if (next !== committed.current) { committed.current = next; onCommit(next); } };
   return <input ref={ref} id={id} type="text" className={(className ?? '') + (big ? ' ' + s.big : '')} value={v} placeholder={placeholder}
-    aria-label={label} autoComplete="off" autoFocus={autoFocus} enterKeyHint="done"
+    aria-label={label} autoComplete="off" enterKeyHint="done"
     onChange={(e) => { setV(e.target.value); if (!composing.current) commit(e.target.value); }}
     onCompositionStart={() => { composing.current = true; }}
     onCompositionEnd={(e) => { composing.current = false; commit(e.currentTarget.value); }}
@@ -411,7 +410,7 @@ export function PlanScreen(p: Props) {
     return <Sheet title="할 일 고치기" onClose={() => setSheet(null)}>
       <div className={s.sheetBody} data-plan-task-editor="">
         <label className={s.fieldLabel}>할 일
-          <LiveInput value={t.name} label="할 일 이름" autoFocus={!phoneScreen()} onCommit={(v) => apply(setTaskName(plan.text, t.lineIndex, v))} onEnter={() => setSheet(null)} /></label>
+          <LiveInput value={t.name} label="할 일 이름" onCommit={(v) => apply(setTaskName(plan.text, t.lineIndex, v))} onEnter={() => setSheet(null)} /></label>
         <div className={s.fieldLabel} role="group" aria-label="날짜">날짜{t.token ? ' · ' + t.token : ''}
           {view.kind === 'calendar'
             ? <div className={s.row}>
@@ -461,7 +460,7 @@ export function PlanScreen(p: Props) {
     return <Sheet title="단계 고치기" onClose={() => setSheet(null)}>
       <div className={s.sheetBody} data-plan-phase-editor="">
         <label className={s.fieldLabel}>단계 이름
-          <LiveInput value={ph.name} label="단계 이름" autoFocus={!phoneScreen()} onCommit={(v) => apply(setPhaseName(plan.text, ph.lineIndex, v))} onEnter={() => setSheet(null)} /></label>
+          <LiveInput value={ph.name} label="단계 이름" onCommit={(v) => apply(setPhaseName(plan.text, ph.lineIndex, v))} onEnter={() => setSheet(null)} /></label>
         {(view.kind === 'date' || view.kind === 'none') && <label className={s.fieldLabel}>{view.phaseDateLabel} (고르지 않아도 돼요)
           <div className={s.row}><DateInput label={view.phaseDateLabel} value={ph.ownDate} onCommit={(v) => setTok(dateWords(v, view.anchorDate), true)} />
             {ph.ownDate && <button type="button" className={s.link} onClick={() => setTok(null)}>날짜 빼기</button>}</div></label>}
@@ -498,14 +497,17 @@ export function PlanScreen(p: Props) {
     </Sheet>;
   }
 
+  // 부품 규칙 시트 (Codex int-v14 r4): the sheets do not focus their own fields; the bundle starts a PC in the first field
+  // (할 일 이름, 단계 이름, 계획 이름), or at 날짜 방식's chosen kind when the sheet was opened from it ([data-sheet-start]).
   function metaSheet(focus: 'title' | 'kind') {
     return <Sheet title="계획 정보" onClose={() => setSheet(null)}>
       <div className={s.sheetBody} data-plan-meta="">
         <label className={s.fieldLabel} htmlFor="plan-title-sheet">계획 이름
-          <LiveInput id="plan-title-sheet" big value={view.title} label="계획 이름" placeholder="예: 기말고사 준비" autoFocus={focus === 'title' && !phoneScreen()}
+          <LiveInput id="plan-title-sheet" big value={view.title} label="계획 이름" placeholder="예: 기말고사 준비"
             onCommit={(v) => apply(setTitle(plan.text, v))} onEnter={() => setSheet(null)} /></label>
         <div className={s.fieldLabel} role="group" aria-label="날짜 방식">날짜 방식
           <div className={s.kindList}>{KIND_CHIPS.map((k) => <button type="button" key={k.kind} className={s.kindItem} aria-pressed={view.kind === k.kind}
+            data-sheet-start={focus === 'kind' && view.kind === k.kind ? '' : undefined}
             onClick={() => {
               if (view.kind === k.kind) return;
               apply(setKind(plan.text, k.kind, k.kind === 'date' && view.doc.anchor.kind === 'date' && !/시작/.test(view.doc.anchor.label) ? view.doc.anchor.label : ''));

@@ -10,8 +10,9 @@ import s from './authoring.module.css';
 
 export function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLElement>(null);
-  // 부품 규칙 시트 (12/3, today/sheet-focus): the sheet takes focus unless a field in it did (a PC only: PlanScreen's fields
-  // start focused off a phone), Tab stays inside (Codex int-v14 r3 FIX 2), and it sits on the on-screen keyboard.
+  // 부품 규칙 시트 (12/3, today/sheet-focus): a PC starts in the first field (PlanScreen marks no field of its own), a phone
+  // on the sheet; Tab stays inside (Codex int-v14 r3 FIX 2), it sits on the on-screen keyboard, and closing goes back to
+  // the button that opened it (r4).
   useSheet(ref);
   return <div className={s.scrim} onClick={onClose} data-edit-card="">
     <section ref={ref} tabIndex={-1} className={s.sheet} role="dialog" aria-modal="true" aria-label={title}
