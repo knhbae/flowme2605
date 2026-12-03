@@ -135,6 +135,11 @@ export function nextOverdueWhen(item:OverdueItem,today:string):TuWhen {
   const unit=item.unit==='none'?'day':item.unit;
   return {do_unit:unit,do_date:unit==='day'?today:periodStart(unit,today),do_time:null};
 }
+/**
+ * [오늘로] / 날짜 없이 두기: the move, then the deletes of the blocks the new day no longer allows. Commit it through
+ * store.commitOps only: the block side then goes after the move and is dropped if the move did not apply (outbox
+ * splitBlockSide), so a block is never deleted for a move that lost (store/overdue-move-blocks.test.ts, today2 r1).
+ */
 export function overdueMoveOps(row:TuTask,when:TuWhen,today:string,blocks?:readonly TuTimeBlock[]):TuOp[] {
   if(row.do_unit===when.do_unit && row.do_date===when.do_date && row.do_time===when.do_time)return [];
   const at=Date.now();
