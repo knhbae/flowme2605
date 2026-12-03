@@ -13,14 +13,15 @@ export type RowStatus = { kind: 'progress'; percent: number } | { kind: 'due'; l
 /**
  * One status at the row's end: progress when there is any, otherwise the due date as plain text; nothing when done.
  * 묶음 v1.4 §12 '곧 마감' (TECH-DESIGN §1 D7b): given `today`, a due date from today to DUE_SOON_DAYS ahead reads
- * '곧 마감 · N일 남음' ('곧 마감 · 오늘' on the day). Callers that pass no `today` see the plain due date as before.
+ * '곧 마감 · N일 남음', and on the day '오늘 마감' (one wording everywhere: due-status, Codex int-v14 r1 P3). Callers that pass
+ * no `today` see the plain due date as before.
  */
 export function rowStatus(row: StatusRow, today?: string): RowStatus {
   if (row.status !== 'open') return null;
   if (row.percent > 0) return { kind: 'progress', percent: row.percent };
   if (row.due_date && today && row.due_date >= today) {
     const days = daysBetween(today, row.due_date);
-    if (days <= DUE_SOON_DAYS) return { kind: 'due-soon', label: '곧 마감 · ' + (days ? days + '일 남음' : '오늘'), days };
+    if (days <= DUE_SOON_DAYS) return { kind: 'due-soon', label: days ? '곧 마감 · ' + days + '일 남음' : '오늘 마감', days };
   }
   if (row.due_date) return { kind: 'due', label: '마감 ' + Number(row.due_date.slice(5, 7)) + '/' + Number(row.due_date.slice(8)) };
   return null;

@@ -91,7 +91,7 @@ test('the morning push SQL counts the same rule: due passed, or no due and the p
 test('rowStatus: 곧 마감 · N일 남음 within 3 days when today is given; callers without today see the old label', () => {
   const row = (due: string | null, percent = 0) => ({ status: 'open', percent, due_date: due }) as never;
   assert.deepEqual(rowStatus(row('2026-12-13'), TODAY), { kind: 'due-soon', label: '곧 마감 · 3일 남음', days: 3 });
-  assert.deepEqual(rowStatus(row(TODAY), TODAY), { kind: 'due-soon', label: '곧 마감 · 오늘', days: 0 });
+  assert.deepEqual(rowStatus(row(TODAY), TODAY), { kind: 'due-soon', label: '오늘 마감', days: 0 }, 'P3: one wording for the day itself');
   assert.deepEqual(rowStatus(row('2026-12-14'), TODAY), { kind: 'due', label: '마감 12/14' });
   assert.deepEqual(rowStatus(row('2026-12-09'), TODAY), { kind: 'due', label: '마감 12/9' }, 'a passed due shows its date (밀린 일 says the rest)');
   assert.deepEqual(rowStatus(row('2026-12-13')), { kind: 'due', label: '마감 12/13' });
