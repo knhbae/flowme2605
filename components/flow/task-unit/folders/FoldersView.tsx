@@ -21,9 +21,10 @@ import { todayPeriodLabel, type PeriodUnit } from '../../../../lib/flow/task-uni
 import { usePreview, snack, v4Part } from '../today/preview-context';
 import { SheetHead, SheetSection } from '../today/SheetShell';
 import v4 from '../today/TuTodayV4.module.css';
-import { V14_UI } from '../v14-flag';
+import { V14_FOLDER_ARCHIVE, V14_UI } from '../v14-flag';
 import { readTaskSection } from '../v14-view';
-import { archiveFolderOp, isFolderArchived, type FolderV14ViewMode } from './FolderV2Detail';
+import { archiveFolderOp, isFolderArchived } from './folder-archive';
+import type { FolderV14ViewMode } from './FolderV2Detail';
 // Flow 한곳 정리 1단계 (preview accounts only): the Flow hub screen and its 99 examples load only when opened,
 // so non-preview accounts load the exact same files and preview folder list stays fast.
 const FlowHub = lazy(() => import('../authoring/PlanAuthoring'));
@@ -244,7 +245,7 @@ function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,re
           viewMode={v14ViewMode}
           onChangeViewMode={setV14ViewMode}
           removeSectionSignal={v14RemoveSectionSignal}
-          onArchive={archiveFolder}
+          onArchive={V14_FOLDER_ARCHIVE ? archiveFolder : undefined}
         />
         {menu && <FolderMenuV14Sheet
           title={folder.title}
@@ -255,7 +256,7 @@ function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,re
           onToggleViewMode={() => setV14ViewMode(m => m === 'date' ? 'section' : 'date')}
           onExportFlow={flows ? () => flows.startDraft(folder.id) : undefined}
           onRemoveSection={hasV14Bundles ? () => setV14RemoveSectionSignal(n => n + 1) : undefined}
-          onArchive={archiveFolder}
+          onArchive={V14_FOLDER_ARCHIVE ? archiveFolder : undefined}
           onDelete={() => { if (summary.rows.length) setDeleting(true); else void remove(false); }}
           close={() => setMenu(false)}
         />}

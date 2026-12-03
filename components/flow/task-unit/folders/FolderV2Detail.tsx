@@ -8,7 +8,7 @@ import { isTuDate } from '../../../../lib/flow/task-unit/compute/dates';
 import { eulReul } from '../../../../lib/flow/task-unit/compute/today-d4';
 import type { FlowImport } from '../../../../lib/flow/task-unit/flow/api';
 import { newBatchId, newOpId } from '../../../../lib/flow/task-unit/model/ids';
-import type { TuFolderPatch, TuOp } from '../../../../lib/flow/task-unit/model/ops';
+import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuFolder, TuRepeat, TuTask } from '../../../../lib/flow/task-unit/model/types';
 import { useOptionalTaskActions } from '../actions/TaskActions';
@@ -45,28 +45,7 @@ import { FolderMonthCalendar } from './FolderMonthCalendar';
 
 export type FolderV14ViewMode = 'date' | 'section';
 
-type V14FolderClosePatch = TuFolderPatch & { closed_on?: string | null };
-
-export function isFolderArchived(folder: Pick<TuFolder, 'closed_on'>): boolean {
-  return Boolean(folder.closed_on);
-}
-
-export function archiveFolderOp(
-  folder: Pick<TuFolder, 'id' | 'seq'>,
-  closedOn: string | null,
-  at = Date.now(),
-): Extract<TuOp, { kind: 'folder.set' }> {
-  // v14: 데이터 층 TuFolderPatch.closed_on 들어오면 타입 맞춤
-  const value: TuFolderPatch = { closed_on: closedOn } as V14FolderClosePatch;
-  return {
-    kind: 'folder.set',
-    id: folder.id,
-    opId: newOpId(),
-    at,
-    base: folder.seq,
-    value,
-  };
-}
+export { archiveFolderOp, isFolderArchived } from './folder-archive';
 
 function iGa(word: string): '이' | '가' {
   return eulReul(word) === '을' ? '이' : '가';
@@ -113,7 +92,8 @@ export function FolderMenuV14Sheet({
   onToggleViewMode: () => void;
   onExportFlow?: () => void;
   onRemoveSection?: () => void;
-  onArchive: () => void;
+  /** Shown only when given (FoldersView: V14_FOLDER_ARCHIVE). */
+  onArchive?: () => void;
   onDelete: () => void;
   close: () => void;
 }) {
@@ -172,11 +152,13 @@ export function FolderMenuV14Sheet({
             </button>
           )}
           <div className={s.hr} />
-          <button type="button" className={s.mi} disabled={readOnly} data-v14-menu-archive="" onClick={act(onArchive)}>
-            <V14Icon name="archive" />
-            <b>폴더 보관</b>
-            <span>폴더 목록에서 내려요. 할 일과 기록은 그대로 남아요</span>
-          </button>
+          {onArchive && (
+            <button type="button" className={s.mi} disabled={readOnly} data-v14-menu-archive="" onClick={act(onArchive)}>
+              <V14Icon name="archive" />
+              <b>폴더 보관</b>
+              <span>폴더 목록에서 내려요. 할 일과 기록은 그대로 남아요</span>
+            </button>
+          )}
           <button type="button" className={s.mi + ' ' + s.miDg} disabled={readOnly} data-v14-menu-delete="" onClick={act(onDelete)}>
             <V14Icon name="trash" />
             <b>폴더 지우기</b>
@@ -737,46 +719,10 @@ export function FolderV2Detail({
       sort_key: ms.sort_key,
     });
 
-    // 2. Move chained milestones
-    for (const cm of plan.movedChainedMilestones) {
-      ops.push({
-        kind: 'task.move',
-        id: cm.task.id,
-        opId: newOpId(),
-        at,
-        base: cm.task.seq,
-        today,
-        to: { do_unit: cm.newDate ? 'day' : 'none', do_date: cm.newDate, do_time: cm.task.do_time },
-        sort_key: cm.task.sort_key,
-      });
-    }
-
-    // 3. Move linked open tasks (and update due_date if due_base moved)
-    for (const m of plan.movedTasks) {
-      if (m.newDate !== m.oldDate) {
-        ops.push({
-          kind: 'task.move',
-          id: m.task.id,
-          opId: newOpId(),
-          at,
-          base: m.task.seq,
-          today,
-          to: { do_unit: m.newDate ? 'day' : 'none', do_date: m.newDate, do_time: m.task.do_time },
-          sort_key: m.task.sort_key,
-        });
-      }
-      if (m.newDueDate !== m.oldDueDate) {
-        ops.push({
-          kind: 'task.set',
-          group: 'due',
-          id: m.task.id,
-          opId: newOpId(),
-          at,
-          base: m.task.seq,
-          value: { due_date: m.newDueDate },
-        });
-      }
-    }
+    // 2. The chained milestones, the linked open tasks and the due dates counted from them move in this same command:
+    //    the store's link rule (compute/linked-dates linkRuleOps, run in every commit) writes them, keeping each one's unit
+    //    (week/month rows stay on their period) and link. plan.movedTasks is what it will write (linkedDateChanges), for the
+    //    toast; one undo by firstOpId puts all of it back.
 
     if (!ops.length) return;
     await store.commitOps(checkCommand(ops));
