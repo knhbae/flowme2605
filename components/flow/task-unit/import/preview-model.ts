@@ -773,6 +773,8 @@ export function buildPostImportNotice(summary: PostImportSummary): PostImportNot
  * - `anchors`는 판이 이정표를 가진 Flow일 때만, 뿌리 이정표만 싣는다 (사슬 이정표는 부모에서 셈하므로 주지 않음).
  *   이정표 키가 없는 Flow는 지금 가져오기와 같은 TakeChoice {anchor, selected, past}만 보낸다.
  * - 첫 이정표를 '나중에 정하기'로 두면 anchor도 null (원래 고른 기준일로 돌아가지 않음).
+ * - 가져올 때 이미 지난 줄(wasPast)은 '지난 일로 접어 둬요'(BATCH-PLAN-v1.4 §9): 제 날짜에 끝낸 일로 간다
+ *   (past {action:'done'}, projection resolveFlowSelection). 미리 보기에 보인 날짜 그대로 저장된다 (Codex int-v14 r1 FIX 4).
  */
 export function buildTakeChoiceV14(model: ImportPreviewModel, baseChoice?: TakeChoice): TakeChoiceV14 {
   const active = activeLinesOf(model);
@@ -781,13 +783,48 @@ export function buildTakeChoiceV14(model: ImportPreviewModel, baseChoice?: TakeC
   for (const ms of model.milestones) if (!ms.base) anchors[ms.key] = ms.date;
   const droppedSections = model.sections.filter((s) => s.removed).map((s) => s.key);
   const firstAnchor = model.milestones.length ? model.milestones[0].date : baseChoice?.anchor ?? null;
+  const past: TakeChoice['past'] = {};
+  for (const line of active) if (line.wasPast) past[line.id] = { action: 'done' };
   return {
     anchor: firstAnchor,
     selected: active.map((l) => l.id),
-    past: baseChoice?.past ?? {},
+    past,
     ...(named ? { anchors } : {}),
     ...(droppedSections.length ? { sections: droppedSections } : {}),
   };
+}
+
+/**
+ * 한 계산 길 (Codex int-v14 r1 FIX 4): after any change in the sheet, the model is read again from the Flow and the choice
+ * that will be sent (fromFlowPublic → placeDraftV14; a Flow without v1.4 keys is the projection, the import's own save
+ * path). So a milestone date change recounts every line, the past note and the past picks, and what is saved is what the
+ * sheet shows. What the choice does not carry stays as the sheet set it: the folder, ✔ as done, lines taken out one by
+ * one, a dropped milestone, a fixed day's year, the limit pick. Returns the model to show and the choice to send.
+ */
+export function rereadFlowPreview(
+  flow: FlowPublic | FlowPublicV14,
+  next: ImportPreviewModel,
+  today: string,
+  options: { anchorName?: string } = {},
+  baseChoice?: TakeChoice,
+): { model: ImportPreviewModel; choice: TakeChoiceV14 } {
+  let read = fromFlowPublic(flow, buildTakeChoiceV14(next, baseChoice), today, {
+    ...options, folderName: next.folder.name, folderColor: next.folder.color, folderOptions: next.folderOptions,
+  });
+  const taken = new Map(next.lines.map((l) => [l.id, !!l.removed]));
+  read = {
+    ...read,
+    folder: next.folder,
+    importCheckedAsDone: next.importCheckedAsDone,
+    lines: read.lines.map((l) => (taken.has(l.id) ? { ...l, removed: taken.get(l.id) } : l)),
+  };
+  for (const ms of read.milestones) if (!next.milestones.some((m) => m.key === ms.key)) read = applyDropMilestone(read, ms.key);
+  for (const fd of next.fixedDates) {
+    const now = read.fixedDates.find((f) => f.lineId === fd.lineId);
+    if (now && now.year !== fd.year) read = applyFixedYearChange(read, fd.lineId, fd.year);
+  }
+  const model = refreshPreviewModel(read, next.limit.resolution);
+  return { model, choice: buildTakeChoiceV14(model, baseChoice) };
 }
 
 /** 확인 꼬리표의 기본 이유 글 (파서가 단 낱말마다; 화면이 더 자세히 쓰면 그쪽이 우선). */

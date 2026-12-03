@@ -9,6 +9,9 @@
 //   period with no milestone side is the one still open on the import day (as the paste preview reads it);
 // - an undated step with a 마감 or a repeat is placed on the import day (e2, Q5);
 // - a start already over whose 마감 is not is moved to the import day (결정판 8차); otherwise a day over is `past`.
+// A Flow without those keys (placesAsProjection: every Flow the import can save today, published Flows being read without
+// them) is placed by the projection itself, step for step as flow-import saves it (resolveFlowSelection): an undated step
+// stays undated with its 마감 counted from the anchor (Codex int-v14 r1 FIX 4: the preview is the save).
 // Pure (no clock). The import preview reads it now; the Flow import reads it once V14 takes open (FLOWME_TU_DATES_WRITE).
 import { daysBetween, isTuDate } from '../compute/dates';
 import { applyGap } from '../model/task-base';
@@ -71,6 +74,21 @@ export function fixedDay(date: FlowFixedDate): ReadDay | null {
 }
 
 const counted = (s: FlowStepV14) => !isFixedWhen(s.when) && s.when.unit !== 'none';
+
+/** No 이정표 or 묶음 and no step with anchorKey, sectionKey, dueDate or a 'fixed' day: the projection places it. */
+export function placesAsProjection(draft: FlowDraftV14): boolean {
+  return !draft.anchors?.length && !draft.sections?.length &&
+    !draft.steps.some(s => s.anchorKey != null || s.sectionKey != null || s.dueDate != null || isFixedWhen(s.when));
+}
+/** A step as the projection places it with `anchor` (resolveFlowSelection before a past pick). */
+function projected(s: FlowStepV14, anchor: string | null, today: string): PlacedStepV14 {
+  const step = s as unknown as FlowStep, isCounted = counted(s), leans = isCounted || s.dueOffset !== null;
+  const placed = stepPlacement(step, anchor, today);
+  return {
+    id: s.id, anchorKey: leans ? FLOW_FIRST_ANCHOR : null, kind: isCounted ? 'linked' : 'none', date: placed.date,
+    dueDate: anchor ? stepDue(step, anchor) : null, waiting: !anchor && leans, past: placed.past, movedFrom: null, yearFar: false, unreadable: false,
+  };
+}
 /** Days, roughly, from a milestone to a step that leans on it by its date, else by its 마감 (null: it leans on another or none). */
 function leanDays(s: FlowStepV14, key: string, first: string): number | null {
   if ((s.anchorKey ?? first) !== key) return null;
@@ -94,6 +112,7 @@ function fixedSide(draft: FlowDraftV14, index: number, first: string): { key: st
 
 export function placeDraftV14(draft: FlowDraftV14, choice: Pick<TakeChoiceV14, 'anchor' | 'anchors'>, today: string): PlacedStepV14[] {
   if (!isTuDate(today)) throw new RangeError('today');
+  if (placesAsProjection(draft)) return draft.steps.map(s => projected(s, choice.anchor, today));
   const first = draftAnchorKeys(draft)[0];
   const dates = draftMilestoneDates(draft, choice);
   return draft.steps.map((s, index): PlacedStepV14 => {
