@@ -12,6 +12,7 @@ import type { TuApplyResult, TuLookupResult, TuOpenResult, TuOpenValue, TuPullRe
 import type { TuServerOp } from './validate-batch';
 import { newOccurrenceRecordVersion, withDayRecordVersion, withOccurrenceRecordVersion, withRecordVersion } from '../model/version';
 import { sameValue } from '../model/goal';
+import { touchesDateLink } from '../model/task-base';
 import type { TuOngoingEffect } from '../model/ongoing-read';
 // Registers task.ongoing (the server always knows it; SQL: tu_task_ongoing_op_v1).
 import '../model/ongoing';
@@ -336,8 +337,10 @@ export class TuMemoryBackend {
       const draft = copy(account);
       const answers: TuOpResult[] = [];
       let reason: TuRejectReason | undefined;
-      // SQL: phase3_compound matches ^(repeat|occ|memo|settings|stage3|trash)\. — notes and 시간 조각 are not in it.
-      const compound=cmd.ops.length>1 && cmd.ops.some(op=>isStage3(op) && !op.kind.startsWith('note.') && !op.kind.startsWith('block.'));
+      // SQL: phase3_compound matches ^(repeat|occ|memo|settings|stage3|trash)\. — notes and 시간 조각 are not in it — or
+      // (20261204100000) a task op on a row holding base, due_base or milestone: 이어진 날짜 land whole or not at all.
+      const compound=cmd.ops.length>1 && (cmd.ops.some(op=>isStage3(op) && !op.kind.startsWith('note.') && !op.kind.startsWith('block.'))
+        || touchesDateLink(cmd.ops,id=>account!.tasks.get(id)?.own_values));
       for (const op of cmd.ops) {
         const answer = operation(draft, op, batch, now,cmd.cmdId);
         if (answer.result === 'rejected') {

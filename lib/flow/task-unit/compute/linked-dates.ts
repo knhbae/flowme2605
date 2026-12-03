@@ -27,7 +27,7 @@ export type LinkRow = Pick<TuTask, 'id' | 'seq' | 'folder_id' | 'deleted_at' | '
 /** What reading a link needs (a screen's narrower rows fit). */
 export type LinkReadRow = Pick<LinkRow, 'id' | 'folder_id' | 'deleted_at' | 'do_date' | 'own_values'>;
 /** What following a moved date needs. */
-export type LinkMoveRow = LinkReadRow & Pick<LinkRow, 'status' | 'due_date'>;
+export type LinkMoveRow = LinkReadRow & Pick<LinkRow, 'status' | 'due_date' | 'do_unit'>;
 type Rows = ReadonlyMap<string, LinkRow>;
 export type LinkField = 'base' | 'due_base';
 export type BrokenReason = 'missing' | 'other-folder' | 'cycle' | 'too-deep';
@@ -85,6 +85,8 @@ export type LinkedChange = { id: string; field: 'do' | 'due'; date: string | nul
  * P3 propagation. `moved` names tasks whose date is changing (id → new do_date, null = none); every task that counts from
  * one of them directly (same folder, not deleted, its read 'linked' or a loop only above it) gets a new date from it, and
  * the walk goes on from each task whose date changed. Done/skipped tasks stay and stop the chain. Visited set + depth cap 32.
+ * A row's new date is the one it will store (countedDoDate: a week/month row lands on its period's start), and the next
+ * level counts from that stored date, as readLink does (Codex int-v14 r1 FIX 2).
  */
 export function linkedDateChanges(rows: ReadonlyMap<string, LinkMoveRow>, moved: ReadonlyMap<string, string | null>): LinkedChange[] {
   const followers = new Map<string, { row: LinkMoveRow; field: LinkField }[]>();
@@ -115,9 +117,10 @@ export function linkedDateChanges(rows: ReadonlyMap<string, LinkMoveRow>, moved:
         }
         if (visited.has(row.id)) continue;
         visited.add(row.id);
-        if (counted === row.do_date) continue;
-        out.push({ id: row.id, field: 'do', date: counted });
-        next.push({ id: row.id, date: counted });
+        const stored = counted ? countedDoDate(row.do_unit, counted) : null;
+        if (stored === row.do_date) continue;
+        out.push({ id: row.id, field: 'do', date: stored });
+        next.push({ id: row.id, date: stored });
       }
     }
     level = next;
@@ -135,11 +138,17 @@ function mark<T extends TuOp>(op: T): T {
   return op;
 }
 
+const countedUnit = (unit: LinkRow['do_unit']) => (unit === 'none' || unit === 'year' ? 'day' : unit);
+/** The do_date a counted date gives a row of this unit: the date itself, or the start of its week/month. */
+export function countedDoDate(unit: LinkRow['do_unit'], date: string): string {
+  const u = countedUnit(unit);
+  return u === 'day' ? date : periodStart(u, date);
+}
 /** The place a counted date makes for a row: its own unit kept (a week/month row lands on that period's start). */
 export function countedWhen(row: Pick<LinkRow, 'do_unit' | 'do_time'>, date: string | null): TuWhen {
   if (!date) return { do_unit: 'none', do_date: null, do_time: null };
-  const unit = row.do_unit === 'none' || row.do_unit === 'year' ? 'day' : row.do_unit;
-  return { do_unit: unit, do_date: unit === 'day' ? date : periodStart(unit, date), do_time: unit === 'day' ? row.do_time : null };
+  const unit = countedUnit(row.do_unit);
+  return { do_unit: unit, do_date: countedDoDate(unit, date), do_time: unit === 'day' ? row.do_time : null };
 }
 
 /** The ops for a set of counted changes (task.move for dates, task.set 'due' for due dates), all marked as linked. */

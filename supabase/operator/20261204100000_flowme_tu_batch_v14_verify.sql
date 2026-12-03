@@ -26,6 +26,10 @@ begin
   if got is distinct from '770ff3ae051ba949b918de76c6b4d37a' then
     raise exception 'BASE_CHANGED tu_folder_stage2(jsonb,jsonb) expected 770ff3ae051ba949b918de76c6b4d37a got %',got;
   end if;
+  select md5(replace(p.prosrc,E'\r','')) into got from pg_proc p where p.oid=to_regprocedure('flowme_private.tu_apply_v1(text,text)');
+  if got is distinct from 'cb2fe1b028064d343dfa982f2040fd77' then
+    raise exception 'BASE_CHANGED tu_apply_v1(text,text) expected cb2fe1b028064d343dfa982f2040fd77 got %',got;
+  end if;
 end;
 $guard$;
 do $acl$
@@ -37,6 +41,12 @@ begin
           or has_function_privilege(actor.role_name,'flowme_private.tu_morning_rows_internal_v1(uuid,date)','execute')
           or has_function_privilege(actor.role_name,'flowme_private.tu_folder_stage2(jsonb,jsonb)','execute')) then
     raise exception 'V14_ACL_CHANGED';
+  end if;
+  -- tu_apply_v1 keeps its own grants (20261118124746): authenticated may run it, anon and service_role may not.
+  if not has_function_privilege('authenticated','flowme_private.tu_apply_v1(text,text)','execute')
+     or has_function_privilege('anon','flowme_private.tu_apply_v1(text,text)','execute')
+     or has_function_privilege('service_role','flowme_private.tu_apply_v1(text,text)','execute') then
+    raise exception 'V14_APPLY_ACL_CHANGED';
   end if;
 end;
 $acl$;
@@ -125,6 +135,9 @@ begin
   end if;
 end;
 $repeat$;
+-- tu_apply_v1 is checked by md5 and ACL only: it writes rows as auth.uid(). A behaviour check belongs in a throwaway
+-- database: with task B holding base {id:A}, a command [task.move A, task.move B with a stale base] is rejected whole
+-- ('exists' on both ops, A not moved); the same two moves on tasks without base/due_base/milestone apply A and keep B.
 -- tu_folder_stage2 is checked by md5 and ACL only: it writes rows as auth.uid(). A behaviour check belongs in a throwaway
 -- database: folder.set {closed_on:'2026-12-03'} applies, the column reads 2026-12-03 and ext.folderMarks.closed_on holds
 -- the mark; {closed_on:null} opens it again; {closed_on:'2026-13-01'} and {closed_on:3} are refused 'shape'.

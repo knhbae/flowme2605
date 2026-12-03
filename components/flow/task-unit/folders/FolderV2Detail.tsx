@@ -659,6 +659,8 @@ export function FolderV2Detail({
   const [openRepeatFolds, setOpenRepeatFolds] = useState<ReadonlySet<string>>(() => new Set());
   const [dateSheetMsId, setDateSheetMsId] = useState<string | null>(null);
   const [dateInput, setDateInput] = useState('');
+  // 이어진 날짜 are all or nothing (model/task-base touchesDateLink): a move past 500 changes is refused before it starts.
+  const [moveRefused, setMoveRefused] = useState(false);
   const [linkedSheetMsId, setLinkedSheetMsId] = useState<string | null>(null);
   const [msMenuId, setMsMenuId] = useState<string | null>(null);
   const [msDeleteId, setMsDeleteId] = useState<string | null>(null);
@@ -692,6 +694,7 @@ export function FolderV2Detail({
   function openMilestoneDatePicker(ms: V14MilestoneSummary<TuTask>) {
     if (store.readOnly) return;
     setDateInput(ms.date ?? today);
+    setMoveRefused(false);
     setDateSheetMsId(ms.milestone.id);
   }
 
@@ -725,7 +728,15 @@ export function FolderV2Detail({
     //    toast; one undo by firstOpId puts all of it back.
 
     if (!ops.length) return;
-    await store.commitOps(checkCommand(ops));
+    try {
+      await store.commitOps(checkCommand(ops));
+    } catch (e) {
+      if (e instanceof RangeError && e.message === 'linked-too-many') {
+        setMoveRefused(true);
+        return;
+      }
+      throw e;
+    }
     setDateSheetMsId(null);
     setLinkedInSheet(new Map());
     setLastMove({ milestoneId, oldDate: plan.oldDate, firstOpId: ops[0].opId, plan });
@@ -1433,6 +1444,11 @@ export function FolderV2Detail({
                 aria-label="이정표 날짜"
                 data-v14-ms-date-input=""
               />
+              {moveRefused && (
+                <p className={s.sheetSub} role="alert" data-v14-ms-too-many="">
+                  한 번에 같이 옮길 수 있는 일은 500개까지예요. 아무것도 옮기지 않았어요.
+                </p>
+              )}
             </div>
             <div className={s.sfoot}>
               <div className={s.bt2}>

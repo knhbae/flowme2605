@@ -121,6 +121,17 @@ export function readSection(own: unknown): string | null {
 export function hasDateLink(own: unknown): boolean {
   return readBase(own) !== null || readDueBase(own) !== null;
 }
+/** Max ops in one wire command (the server's batch limit, store/outbox.ts). */
+export const TU_COMMAND_OPS = 500;
+/**
+ * All or nothing (Codex int-v14 r1 FIX 1, SQL tu_apply_v1 in 20261204100000): a command of two or more ops that touches a
+ * task holding base or due_base, or an 이정표, lands whole or not at all on the server (one kept-other or conflict rejects
+ * it, 'exists'). So an 이정표 move never lands without the follower moves its link rule adds. The store never splits such
+ * a command: past TU_COMMAND_OPS it is refused before anything changes ('linked-too-many').
+ */
+export function touchesDateLink(ops: readonly { kind: string; id?: unknown }[], getOwn: (id: string) => unknown): boolean {
+  return ops.some(op => op.kind.startsWith('task.') && typeof op.id === 'string' && (hasDateLink(getOwn(op.id)) || isMilestone(getOwn(op.id))));
+}
 
 /**
  * The date `gap` names from `date`: months first (the same day of that month, or its last day: 3/31 − 1개월 → 2/28), then

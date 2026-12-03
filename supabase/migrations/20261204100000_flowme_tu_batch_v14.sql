@@ -3,8 +3,8 @@
 -- the _precheck/_verify files (they are computed from this file's bodies; any edit changes them).
 --
 -- 묶음 v1.4 데이터 (반복 넓히기 · Flow 이정표/묶음/박힌 날짜 · 이어진 날짜). No table, column, row, trigger or grant change.
--- Five functions are replaced. All but the morning overdue count only widen: every value valid before stays valid. The
--- morning count is the one narrowing change, see its note below.
+-- Six functions are replaced. All but the morning overdue count and the apply rule only widen: every value valid before
+-- stays valid. The morning count and tu_apply_v1 are the narrowing changes, see their notes below.
 --   flowme_private.tu_own_values_valid_v1(jsonb,boolean)  D7: tasks may hold
 --       base     = {id, gap:{months, days}}  the task (milestone or step) this task's date counts from; date = base date
 --                  + months (day kept, clamped to the month's last day) + days. Mirrors the planned model/task-base.ts.
@@ -31,6 +31,12 @@
 --       stops counting as overdue the moment this applies, before the app's own overdue.ts change ships (TECH-DESIGN §5 R6).
 --   flowme_private.tu_folder_stage2(jsonb,jsonb)  폴더 보관 (mockup M1): folder.put / folder.set take closed_on (date or null).
 --       The app sends it only with FLOWME_TU_DATES_WRITE on (server/read-gate.ts carriesV14).
+--   flowme_private.tu_apply_v1(text,text)  이어진 날짜 전부 아니면 전무 (Codex int-v14 r1 FIX 1): a command of two or more ops
+--       touching a task that holds base or due_base or is an 이정표 (own_values milestone) is all or nothing, like a
+--       phase-3 command: one kept-other or conflict rejects the whole command ('exists'). So an 이정표 move and the follower
+--       moves its link rule adds (store/create-store.ts commit, compute/linked-dates.ts linkRuleOps) never land in part.
+--       The app never splits such a command (more than 500 ops is refused before the move). The only change from the
+--       20261118142210 body is the phase3_compound expression; until a row holds those keys it reads as before.
 -- Base bodies (md5 of prosrc, \r removed), computed from the repo files at ad7c2f0a:
 --   tu_own_values_valid_v1   2848a3bc176d977453907088bfb01584  (20261202100000_flowme_tu_links_v1.sql, applied 12/2)
 --   tu_repeat_valid_stage3   33a759672db97eeccfe93cbf3e0e1b02  (20261202100000_flowme_tu_links_v1.sql, applied 12/2)
@@ -38,10 +44,11 @@
 --                                                              not redefined since)
 --   tu_morning_rows_internal_v1 56ed447d875f6b51010b10a1cd5c2119  (20261123090000_flowme_tu_morning_push_v1.sql, the only definition)
 --   tu_folder_stage2         33660a00f6adc9b6d500b2243b741bde  (20261118132420_flowme_tu_stage2.sql, the only definition)
+--   tu_apply_v1              3c73a9c8bfc7db12531daed67a3c3793  (20261118142210_flowme_tu_send_stop_v1.sql, the latest definition)
 -- Rollout (TECH-DESIGN §3): read app (TU_READ_LEVEL 3) → every device reloaded → FLOWME_TU_MIN_READ=3 → backup → this →
 -- verify → FLOWME_TU_DATES_WRITE=on → app switches. An app below read level 3 refuses a pull page holding a repeat with the
 -- new rule keys, and would edit tasks with base without following P3, which is why the server keeps such apps out first.
--- Rollback (not drafted yet): put back the five base bodies (the folder body may go back even with closed_on rows: the
+-- Rollback (not drafted yet): put back the six base bodies (the folder body may go back even with closed_on rows: the
 -- column stays, only new writes of it stop); stop with NEW_DATE_ROWS_EXIST while any row holds base,
 -- due_base, milestone, checks, section, months, from, calendar, or a published version holds anchors/sections. The morning
 -- body alone can go back at any time (no rows depend on it).
@@ -70,6 +77,10 @@ begin
   select md5(replace(p.prosrc,E'\r','')) into got from pg_proc p where p.oid=to_regprocedure('flowme_private.tu_folder_stage2(jsonb,jsonb)');
   if got is distinct from '33660a00f6adc9b6d500b2243b741bde' and got is distinct from '770ff3ae051ba949b918de76c6b4d37a' then
     raise exception 'BASE_CHANGED tu_folder_stage2(jsonb,jsonb) expected 33660a00f6adc9b6d500b2243b741bde or 770ff3ae051ba949b918de76c6b4d37a got %',got;
+  end if;
+  select md5(replace(p.prosrc,E'\r','')) into got from pg_proc p where p.oid=to_regprocedure('flowme_private.tu_apply_v1(text,text)');
+  if got is distinct from '3c73a9c8bfc7db12531daed67a3c3793' and got is distinct from 'cb2fe1b028064d343dfa982f2040fd77' then
+    raise exception 'BASE_CHANGED tu_apply_v1(text,text) expected 3c73a9c8bfc7db12531daed67a3c3793 or cb2fe1b028064d343dfa982f2040fd77 got %',got;
   end if;
 end;
 $guard$;
@@ -491,5 +502,171 @@ begin
 end;
 $folder$;
 revoke all on function flowme_private.tu_folder_stage2(jsonb,jsonb) from public, anon, authenticated, service_role;
+
+-- 이어진 날짜 전부 아니면 전무 (see the header). Body as 20261118142210 except the phase3_compound expression; its grants
+-- (execute to authenticated only, from 20261118124746) are kept by create or replace.
+create or replace function flowme_private.tu_apply_v1(batch_text text, proof text)
+returns jsonb language plpgsql volatile security definer set search_path = ''
+as $tu_apply$
+declare
+  actor uuid := auth.uid();
+  batch jsonb;
+  command jsonb;
+  op jsonb;
+  op_count int := 0;
+  op_ids text[] := '{}';
+  logged_rejection boolean := false;
+  signing_key bytea;
+  account flowme_private.tu_accounts_v1%rowtype;
+  stored flowme_private.tu_ops_v1%rowtype;
+  current_seq bigint;
+  seq_at_start bigint;
+  now_ms bigint;
+  task_count bigint;
+  folder_count bigint;
+  tasks_at_start bigint;
+  folders_at_start bigint;
+  result_name text;
+  reason_name text;
+  effect_value jsonb;
+  outcome jsonb;
+  command_results jsonb;
+  phase3_compound boolean;
+  all_results jsonb := '[]'::jsonb;
+  page jsonb;
+begin
+  if actor is null or flowme_private.live_session_v1() is not true then
+    return '{"ok":false,"reason":"unauthenticated"}'::jsonb;
+  end if;
+  if batch_text is null or pg_catalog.octet_length(batch_text) > 1000000 then
+    return '{"ok":false,"reason":"invalid"}'::jsonb;
+  end if;
+  if proof is null or proof !~ '^[0-9a-f]{64}$' then
+    return '{"ok":false,"reason":"signing-config"}'::jsonb;
+  end if;
+  begin
+    batch := batch_text::jsonb;
+  exception when data_exception then return '{"ok":false,"reason":"invalid"}'::jsonb;
+  end;
+  if not flowme_private.tu_keys_internal_v1(batch, array['schema','epoch','deviceId','batchId','cursor','commands'])
+     or batch->>'schema' is distinct from 'flowme-tu-batch/1'
+     or not flowme_private.tu_uint_internal_v1(batch->'epoch')
+     or not flowme_private.tu_uint_internal_v1(batch->'cursor')
+     or not flowme_private.tu_text_internal_v1(batch->'deviceId',1,64)
+     or not flowme_private.tu_text_internal_v1(batch->'batchId',1,160)
+     or pg_catalog.jsonb_typeof(batch->'commands') is distinct from 'array' then
+    return '{"ok":false,"reason":"invalid"}'::jsonb;
+  end if;
+  if pg_catalog.jsonb_array_length(batch->'commands') not between 1 and 200 then return '{"ok":false,"reason":"invalid"}'::jsonb; end if;
+  for command in select item from pg_catalog.jsonb_array_elements(batch->'commands') as entries(item) loop
+    if not flowme_private.tu_keys_internal_v1(command, array['cmdId','ops'])
+       or not flowme_private.tu_text_internal_v1(command->'cmdId',1,160)
+       or pg_catalog.jsonb_typeof(command->'ops') is distinct from 'array' then
+      return '{"ok":false,"reason":"invalid"}'::jsonb;
+    end if;
+    if pg_catalog.jsonb_array_length(command->'ops') = 0 then return '{"ok":false,"reason":"invalid"}'::jsonb; end if;
+    op_count := op_count + pg_catalog.jsonb_array_length(command->'ops');
+    if op_count > 500 then return '{"ok":false,"reason":"invalid"}'::jsonb; end if;
+    for op in select item from pg_catalog.jsonb_array_elements(command->'ops') as entries(item) loop
+      -- A command rejection must itself be recordable and identifiable on replay.
+      if not flowme_private.tu_text_internal_v1(op->'opId',1,160) or pg_catalog.jsonb_typeof(op->'kind') is distinct from 'string' then
+        return '{"ok":false,"reason":"invalid"}'::jsonb;
+      end if;
+      op_ids := pg_catalog.array_append(op_ids, op->>'opId');
+    end loop;
+  end loop;
+  if op_count <> (select pg_catalog.count(distinct id collate pg_catalog."C") from pg_catalog.unnest(op_ids) id) then
+    return '{"ok":false,"reason":"invalid"}'::jsonb;
+  end if;
+  select secret_key into signing_key from flowme_private.alpha_command_signing_keys_v1 where id;
+  if signing_key is null then return '{"ok":false,"reason":"signing-config"}'::jsonb; end if;
+  if proof <> pg_catalog.encode(extensions.hmac(pg_catalog.convert_to(
+      actor::text || E'\n' || 'flowme-tu-batch/1' || E'\n' || batch_text,'UTF8'), signing_key, 'sha256'),'hex') then
+    return '{"ok":false,"reason":"signing-config"}'::jsonb;
+  end if;
+  select a.* into account from flowme_private.tu_accounts_v1 a where a.owner_id = actor for update;
+  if not found or account.state <> 'moved' then return '{"ok":false,"reason":"not-enabled"}'::jsonb; end if;
+  if flowme_private.live_session_v1() is not true then return '{"ok":false,"reason":"unauthenticated"}'::jsonb; end if;
+  if (batch->'epoch')::numeric <> account.epoch then return '{"ok":false,"reason":"epoch-mismatch"}'::jsonb; end if;
+  current_seq := account.seq;
+  now_ms := pg_catalog.floor(extract(epoch from pg_catalog.clock_timestamp()) * 1000)::bigint;
+  for command in select item from pg_catalog.jsonb_array_elements(batch->'commands') as entries(item) loop
+    seq_at_start := current_seq;
+    tasks_at_start := task_count;
+    folders_at_start := folder_count;
+    command_results := '[]'::jsonb;
+    phase3_compound:=jsonb_array_length(command->'ops')>1 and (exists(select 1 from jsonb_array_elements(command->'ops') q where q->>'kind' ~ '^(repeat|occ|memo|settings|stage3|trash)\.')
+      -- 20261204100000 (묶음 v1.4): a command touching a task that holds an 이어진 날짜 (base, due_base) or is an 이정표 is
+      -- all or nothing too, so an 이정표 move and the moves its link rule adds land together or not at all.
+      or exists(select 1 from jsonb_array_elements(command->'ops') q join flowme_private.tu_tasks_v1 t on t.owner_id=actor and t.id=q->>'id'
+        where q->>'kind' like 'task.%' and t.own_values ?| array['base','due_base','milestone']));
+    begin
+      for op in select item from pg_catalog.jsonb_array_elements(command->'ops') as entries(item) loop
+        select o.* into stored from flowme_private.tu_ops_v1 o where o.owner_id = actor and o.op_id = op->>'opId';
+        if found then
+          if stored.payload <> op then raise exception using errcode = 'TU001', message = 'idempotency-conflict'; end if;
+          result_name := stored.result;
+          effect_value := stored.effect;
+          if result_name='rejected' then raise exception using errcode='TU001',message=coalesce(effect_value->>'reason','internal'); end if;
+        else
+          current_seq := current_seq + 1;
+          if not flowme_private.tu_millis_internal_v1(op->'at') then raise exception using errcode = 'TU001', message = 'shape'; end if;
+          outcome := flowme_private.tu_operation_internal_v1(op, pg_catalog.jsonb_build_object(
+            's', current_seq, 't', least((op->'at')::bigint, now_ms), 'd', batch->>'deviceId'));
+          -- Cascading folder membership changes occupy separate cursors so pull pages stay bounded.
+          current_seq:=greatest(current_seq,(outcome->>'high')::bigint);
+          result_name := outcome->>'result';
+          effect_value := outcome->'effect';
+          -- Count once per entity type in a batch. The account lock serializes quota checks.
+          if op->>'kind' = 'task.put' or outcome->'createdTask' = 'true'::jsonb then
+            if task_count is null then select pg_catalog.count(*) into task_count from flowme_private.tu_tasks_v1 t where t.owner_id = actor;
+            else task_count := task_count + 1; end if;
+            if task_count > 50000 then raise exception using errcode = 'TU001', message = 'limit'; end if;
+          elsif op->>'kind' = 'folder.put' then
+            if folder_count is null then select pg_catalog.count(*) into folder_count from flowme_private.tu_folders_v1 f where f.owner_id = actor;
+            else folder_count := folder_count + 1; end if;
+            if folder_count > 1000 then raise exception using errcode = 'TU001', message = 'limit'; end if;
+          end if;
+          insert into flowme_private.tu_ops_v1 (owner_id,op_id,cmd_id,batch_id,epoch,seq,device_id,kind,entity_id,payload,result,effect,client_at)
+            values (actor,op->>'opId',command->>'cmdId',batch->>'batchId',account.epoch,current_seq,batch->>'deviceId',
+              op->>'kind',op->>'id',op,result_name,effect_value,pg_catalog.to_timestamp((op->'at')::double precision / 1000));
+        end if;
+        if phase3_compound and result_name in ('kept-other','conflict') then raise exception using errcode='TU001',message='exists'; end if;
+        command_results := command_results || pg_catalog.jsonb_build_array(pg_catalog.jsonb_strip_nulls(pg_catalog.jsonb_build_object(
+          'opId',op->>'opId','result',result_name,'reason',effect_value->>'reason','conflictId',effect_value->>'conflictId')));
+      end loop;
+    exception when others then
+      -- The subtransaction rolled back its writes. PL/pgSQL variables still hold the attempted values.
+      if sqlstate <> 'TU001' then raise log 'flowme tu_apply command SQLSTATE %', sqlstate; end if;
+      current_seq := seq_at_start;
+      task_count := tasks_at_start;
+      folder_count := folders_at_start;
+      command_results := '[]'::jsonb;
+      reason_name := case when sqlstate = 'TU001' then sqlerrm else 'internal' end;
+      for op in select item from pg_catalog.jsonb_array_elements(command->'ops') as entries(item) loop
+        insert into flowme_private.tu_ops_v1 (owner_id,op_id,cmd_id,batch_id,epoch,seq,device_id,kind,entity_id,payload,result,effect,client_at)
+          values (actor,op->>'opId',command->>'cmdId',batch->>'batchId',account.epoch,seq_at_start,batch->>'deviceId',
+            op->>'kind',op->>'id',op,'rejected',pg_catalog.jsonb_build_object('reason',reason_name),
+            case when flowme_private.tu_millis_internal_v1(op->'at') then pg_catalog.to_timestamp((op->'at')::double precision / 1000) end)
+          on conflict (owner_id,op_id) do nothing;
+        if found then logged_rejection := true; end if;
+        command_results := command_results || pg_catalog.jsonb_build_array(pg_catalog.jsonb_build_object(
+          'opId',op->>'opId','result','rejected','reason',reason_name));
+      end loop;
+    end;
+    all_results := all_results || command_results;
+  end loop;
+  -- A new rejection writes a receipt without consuming a sequence number. Exact replays write neither.
+  update flowme_private.tu_accounts_v1 a set seq = current_seq, updated_at = pg_catalog.now()
+    where a.owner_id = actor and (a.seq <> current_seq or logged_rejection);
+  page := flowme_private.tu_page_internal_v1((batch->'cursor')::bigint, current_seq, 500, true);
+  return pg_catalog.jsonb_build_object('ok',true,'value',pg_catalog.jsonb_build_object(
+    'epoch',account.epoch,'seq',current_seq,'results',all_results,'changed',page->'rows',
+    'pullNeeded',page->'rows' = 'null'::jsonb,'conflicts',page->'conflicts'));
+exception when others then
+  raise log 'flowme tu_apply SQLSTATE %', sqlstate;
+  return '{"ok":false,"reason":"unavailable"}'::jsonb;
+end;
+ $tu_apply$;
 
 commit;

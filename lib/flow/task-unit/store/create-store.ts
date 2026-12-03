@@ -1,6 +1,7 @@
 import { isStage3, occurrenceKey } from '../model/stage3';
 import { droppedOwnKeys } from '../model/task-extra';
 import { linkRuleOps } from '../compute/linked-dates';
+import { touchesDateLink, TU_COMMAND_OPS } from '../model/task-base';
 import { localToday } from '../compute/dates';
 import { isTimeBlockOp, TIME_BLOCKS_WRITE } from '../model/time-blocks';
 import { ONGOING_WRITE } from '../model/ongoing-read';
@@ -249,12 +250,16 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
     if(!(options.timeBlocksWrite??TIME_BLOCKS_WRITE) && planned.some(isTimeBlockOp))throw new RangeError('time-blocks-off');
     // An own_values this build cannot fully read (a newer build's key) is never rewritten without that key (Codex r2 FIX 2).
     if(planned.some(losesUnknownOwnValues))throw new RangeError('unknown-fields');
+    // Split/merge may have been planned against our newly typed row while its first write was still in flight.
+    const journalCreate=input && [...pending.values()].find(p=>p.journalCreate?.id===input.id)?.journalCreate;
+    // 이어진 날짜 are all or nothing on the server (model/task-base touchesDateLink): such a command is never split into
+    // TU_COMMAND_OPS pieces, it is refused before anything changes.
+    if(planned.length+(journalCreate?1:0)>TU_COMMAND_OPS && touchesDateLink(planned,id=>memory.getTask(id)?.own_values))
+      throw new RangeError('linked-too-many');
     // A family delete covers children as well as its parent. Capture the observed account cursor at the gesture.
     const ops=planned.map(op=>op.kind==='task.delete'?{...op,base:snapshot.meta.cursor}:op);
     const token=Symbol();
     const generation=snapshot.meta.generation;
-    // Split/merge may have been planned against our newly typed row while its first write was still in flight.
-    const journalCreate=input && [...pending.values()].find(p=>p.journalCreate?.id===input.id)?.journalCreate;
     if(input){stopTimer(input.id);consumed.set(input.id,input.entry);}
     pending.set(token,{ops});
     show(snapshot,false,new Set(ops.map(op=>op.id)));
@@ -265,14 +270,14 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
         const needsCreate=journalCreate && !value<TuTask>(s,'task',journalCreate.id) &&
           !ops.some(op=>op.id===journalCreate.id && op.kind==='task.put');
         const changes=needsCreate?[journalCreate,...ops]:ops;
-        for(let i=0;i<changes.length;i+=500){
-          const chunk=changes.slice(i,i+500);
+        for(let i=0;i<changes.length;i+=TU_COMMAND_OPS){
+          const chunk=changes.slice(i,i+TU_COMMAND_OPS);
           checkNoteCapacity(s,chunk);
           applyLocal(s,chunk,now(),logUndo,edit);
           // One change, one undo entry and one local step; on the wire its block side follows its task side (outbox.ts).
           const split=splitBlockSide(chunk);
           if(split){const lead=enqueue(s,split[0],now(),false);enqueue(s,split[1],now(),false,lead.cmdId);}
-          else enqueue(s,chunk,now(),changes.length<=500);
+          else enqueue(s,chunk,now(),changes.length<=TU_COMMAND_OPS);
         }
       },token);
       if(input && database.durable)journal.clear(input.id,input.entry);

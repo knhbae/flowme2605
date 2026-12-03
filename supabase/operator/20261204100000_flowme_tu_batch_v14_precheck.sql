@@ -8,6 +8,7 @@
 --   tu_flow_project_v1      d6c7473e7f3094cf8a7912c119a5dc1c  supabase/migrations/20261124140000_flowme_tu_progress_v1.sql
 --   tu_morning_rows_internal_v1 56ed447d875f6b51010b10a1cd5c2119  supabase/migrations/20261123090000_flowme_tu_morning_push_v1.sql
 --   tu_folder_stage2        33660a00f6adc9b6d500b2243b741bde  supabase/migrations/20261118132420_flowme_tu_stage2.sql
+--   tu_apply_v1             3c73a9c8bfc7db12531daed67a3c3793  supabase/migrations/20261118142210_flowme_tu_send_stop_v1.sql
 -- Applied md5 values are this draft's bodies; re-pin them if the draft changes.
 begin read only;
 set local search_path=pg_catalog;
@@ -36,6 +37,11 @@ select 'tu_folder_stage2(jsonb,jsonb)|' || case md5(replace(p.prosrc,E'\r',''))
          when '770ff3ae051ba949b918de76c6b4d37a' then 'PASS_APPLIED|'
          else 'BASE_CHANGED|' end || md5(replace(p.prosrc,E'\r',''))
   from pg_proc p where p.oid=to_regprocedure('flowme_private.tu_folder_stage2(jsonb,jsonb)');
+select 'tu_apply_v1(text,text)|' || case md5(replace(p.prosrc,E'\r',''))
+         when '3c73a9c8bfc7db12531daed67a3c3793' then 'PASS_BASE|'
+         when 'cb2fe1b028064d343dfa982f2040fd77' then 'PASS_APPLIED|'
+         else 'BASE_CHANGED|' end || md5(replace(p.prosrc,E'\r',''))
+  from pg_proc p where p.oid=to_regprocedure('flowme_private.tu_apply_v1(text,text)');
 -- Folders already closed (closed_on set another way, e.g. a Flow import): closed_folders|N.
 select 'closed_folders|' || count(*) from flowme_private.tu_folders_v1 f where f.closed_on is not null;
 -- The links migration this one builds on must be in (its keys are part of the base body above).
