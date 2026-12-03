@@ -89,8 +89,8 @@ function makeBaseModel(overrides: Partial<ImportPreviewModel> = {}): ImportPrevi
   return refreshPreviewModel(base, overrides.limit?.resolution);
 }
 
-test('V14_UI defaults to false and CHECK_CODES matches TECH-DESIGN §1-5', () => {
-  assert.equal(V14_UI, false);
+test('V14_UI is on (v1.4 ON build, 12/3) and CHECK_CODES matches TECH-DESIGN §1-5', () => {
+  assert.equal(V14_UI, true);
   assert.deepEqual([...CHECK_CODES], [
     'no-base',
     'near-name',

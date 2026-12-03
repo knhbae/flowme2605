@@ -204,8 +204,8 @@ function fakeStore(tasks: TuTask[], repeats: TuRepeat[] = [], occurrences: TuOcc
   } as unknown as TuStore;
 }
 
-test('V14_UI flag defaults to false so live UI stays untouched', () => {
-  assert.equal(V14_UI, false);
+test('V14_UI flag is on in the v1.4 ON build (12/3)', () => {
+  assert.equal(V14_UI, true);
 });
 
 test('own_values readers: base, due_base, milestone, section, checks (TECH-DESIGN §1)', () => {

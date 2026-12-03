@@ -38,8 +38,8 @@ test('§12 table: overdueState for each case', () => {
   for (const [row, state] of cases) assert.equal(overdueState(task(row), TODAY), state, JSON.stringify(row));
 });
 
-test('overdueList: split off (read build) keeps the old list; split on folds due-ahead rows out; 이정표 never listed', () => {
-  assert.equal(OVERDUE_DUE_SPLIT, false, 'the read build keeps the list as before until the folded line exists');
+test('overdueList: split off (read build) keeps the old list; split on (the ON build) folds due-ahead rows out; 이정표 never listed', () => {
+  assert.equal(OVERDUE_DUE_SPLIT, true, 'the ON build lists as §12 (its folded line exists)');
   const late = task({ do_date: '2026-12-09' });
   const pending = task({ do_date: '2026-12-08', due_date: '2026-12-20' });
   const soon = task({ do_date: '2026-12-08', due_date: '2026-12-12' });
@@ -50,13 +50,13 @@ test('overdueList: split off (read build) keeps the old list; split on folds due
   const rows = [late, pending, soon, dueLate, milestone, milestoneDue, done];
   const ids = (items: { id: string }[]) => items.map(i => i.id).sort();
 
-  const before = overdueList(rows, TODAY);
+  const before = overdueList(rows, TODAY, [], false);
   assert.deepEqual(ids(before.items), ids([late, pending, soon, dueLate]));
   assert.equal(before.total, 4);
   assert.deepEqual(ids(before.duePending), [pending.id]);
   assert.deepEqual(ids(before.dueSoon), [soon.id]);
 
-  const split = overdueList(rows, TODAY, [], true);
+  const split = overdueList(rows, TODAY);
   assert.deepEqual(ids(split.items), ids([late, dueLate]));
   assert.equal(split.total, 2);
   assert.deepEqual(split.duePending.map(i => i.due), ['2026-12-20']);

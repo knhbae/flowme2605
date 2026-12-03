@@ -146,6 +146,6 @@ test('baseRefusal: itself, missing, another folder, loops (done tasks included),
   assert.equal(baseRefusal(tasks, 'm', 'x', 'due_base'), 'other-folder');
 });
 
-test('V0 read build: the linked-date write switch is off', () => {
-  assert.equal(LINKED_DATES_WRITE, false);
+test('ON build (12/3): the linked-date write switch is on', () => {
+  assert.equal(LINKED_DATES_WRITE, true);
 });

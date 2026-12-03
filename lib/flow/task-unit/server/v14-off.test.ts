@@ -1,6 +1,6 @@
-// int-v14 (12/3): with every v1.4 switch off the merged build answers as ad7c2f0a. The UI flags and app write switches are
-// off, the Flow request checks refuse the D4' keys as unknown, and the dates gate (FLOWME_TU_DATES_WRITE on + read level 3)
-// is the only way they are read.
+// int-v14 (12/3): the server side of v1.4 answers as ad7c2f0a until its dates gate opens (FLOWME_TU_DATES_WRITE on + read
+// level 3): the Flow request checks refuse the D4' keys as unknown, and the gate is the only way they are read. The off build
+// (5c4125cc) also had the UI flags and app write switches off; the ON build turns them on (lunar stays off: no converter).
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { V14_FOLDER_ARCHIVE, V14_UI } from '../../../../components/flow/task-unit/v14-flag';
@@ -26,11 +26,11 @@ const plainDraft = { title: '이사 준비', summary: '', source: { kind: 'mine'
 const v14Draft = { ...plainDraft, anchors: [{ key: 'move', label: '이삿날' }], sections: [{ key: 'pack', label: '짐', anchorKey: 'move' }],
   steps: [{ ...plainStep, anchorKey: 'move', sectionKey: 'pack' }, { ...plainStep, id: 'step-2', title: '전입 신고', when: { unit: 'fixed', offset: 0, date: '01-05' } }] };
 
-test('v1.4 off: UI flags and app write switches are off', () => {
-  assert.equal(V14_UI, false);
-  assert.equal(V14_FOLDER_ARCHIVE, false);
-  assert.equal(LINKED_DATES_WRITE, false);
-  assert.equal(OVERDUE_DUE_SPLIT, false);
+test('v1.4 ON: UI flags and app write switches are on, lunar writes off (no converter yet)', () => {
+  assert.equal(V14_UI, true);
+  assert.equal(V14_FOLDER_ARCHIVE, true);
+  assert.equal(LINKED_DATES_WRITE, true);
+  assert.equal(OVERDUE_DUE_SPLIT, true);
   assert.equal(LUNAR_WRITE, false);
 });
 

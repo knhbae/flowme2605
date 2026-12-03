@@ -30,9 +30,9 @@ export function overdueState(row:Pick<TuTask,'do_date'|'do_unit'|'due_date'>,tod
 /**
  * Read-build switch: false keeps the lists as before §12 (a task whose day is over stays in 밀린 일 even with its due date
  * ahead) while the screens have no '마감 남은 일' line or '곧 마감' row to show it in; overdueList still sorts those rows
- * into duePending / dueSoon. Turn on together with that UI (TECH-DESIGN §2-2 'today 화면 접힌 줄').
+ * into duePending / dueSoon. On with that UI (V14_UI, the ON build; TECH-DESIGN §2-2 'today 화면 접힌 줄').
  */
-export const OVERDUE_DUE_SPLIT:boolean=false;
+export const OVERDUE_DUE_SPLIT:boolean=true;
 export function overdueItem(row:Pick<TuTask,'id'|'title'|'do_date'|'do_unit'|'due_date'|'postpone_count'>,today:string,kind:'task'|'repeat'='task',
   split=OVERDUE_DUE_SPLIT):OverdueItem|null {
   const state=overdueState(row,today);

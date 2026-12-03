@@ -13,10 +13,10 @@ import { isAfterId } from './task-after';
 /**
  * App write switch for linked dates (TECH-DESIGN §3 V4 `LINKED_DATES_WRITE`): base · due_base · milestone · checks ·
  * section. Off in the read build (V0): the app reads, keeps, validates and follows these keys wherever a task's own_values
- * travels (a hand move still drops `base`), but no command adds one. Turned on only after FLOWME_TU_MIN_READ=3, the
- * migration and FLOWME_TU_DATES_WRITE=on.
+ * travels (a hand move still drops `base`). On in the ON build (12/3), after FLOWME_TU_MIN_READ=3, the migration and
+ * FLOWME_TU_DATES_WRITE=on; the screens that add one are V14_UI's (folder v2).
  */
-export const LINKED_DATES_WRITE: boolean = false;
+export const LINKED_DATES_WRITE: boolean = true;
 
 /** months then days: '돌 1주 전' = {12, −7}, 'D-30' = {0, −30}, '1개월 전' = {−1, 0}, '같은 날' = {0, 0}. */
 export type TuGap = { months: number; days: number };
