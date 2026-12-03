@@ -160,7 +160,7 @@ test('Codex int-v14 r2 FIX 2: a past step taken as done is done on its own day (
     assert.ok(t.done_on!<today);
   }
   assert.equal(task('step-week').do_unit,'week');
-  const rep=items.find(m=>m.stepId==='step-m3')!,occ=rows.occurrences.find(o=>o.repeat_id===rep.id)!;
+  const rep=items.find(m=>m.stepId==='step-m3')!,occ=(rows.occurrences??[]).find(o=>o.repeat_id===rep.id)!;
   assert.deepEqual([occ.status,occ.done_on],['done',occ.day]);
   assert.deepEqual([task('step-m1').status,task('step-m1').done_on,task('step-m1').do_date],['open',null,today],'a past step not taken as done moves to today, open');
 });
