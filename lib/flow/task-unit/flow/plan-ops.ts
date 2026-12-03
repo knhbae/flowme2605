@@ -60,7 +60,8 @@ export function planPutOps(current:Current,r:PlanPut,at=Date.now(),ids:Ids=defau
   const ops:TuOp[]=[{...head(folderId),kind:'folder.put',row:{title:name,sort_key:rank(current.folders.length)}}];
   let tasks=0,repeats=0,doneSkipped=0,placed=0;
   const keep=new Set(Array.isArray(r.keep)?r.keep.filter(id=>typeof id==='string'):[]);
-  const done=(id:string)=>ops.push({...head(id),kind:'task.set',group:'done',base:0,value:{status:'done',percent:100,done_on:r.today}});
+  // 했어요 on a past step: done on its own day, done_on = the date it is stored on (server/flow-import, Codex int-v14 r2 FIX 2).
+  const done=(id:string,on:string|null)=>ops.push({...head(id),kind:'task.set',group:'done',base:0,value:{status:'done',percent:100,done_on:on??r.today}});
   for(const [index,picked] of selected.steps.entries()){
     const {step,done:isDone}=picked;
     let {date,dueDate,wasPast}=picked;
@@ -86,7 +87,7 @@ export function planPutOps(current:Current,r:PlanPut,at=Date.now(),ids:Ids=defau
       if(isDone){
         // 했어요: the first day is done, for every rule (an every-N-days series included). The store refuses a done mark on
         // a day the rule does not schedule; such a day is left open instead (doneSkipped).
-        if(occurrencesBetween(schedule,start,start).length)ops.push({...head(id),kind:'occ.put',day:start,base:0,value:{status:'done',percent:100,done_on:r.today,title_snapshot:step.title}});
+        if(occurrencesBetween(schedule,start,start).length)ops.push({...head(id),kind:'occ.put',day:start,base:0,value:{status:'done',percent:100,done_on:start,title_snapshot:step.title}});
         else doneSkipped++;
       }
       continue;
@@ -103,12 +104,12 @@ export function planPutOps(current:Current,r:PlanPut,at=Date.now(),ids:Ids=defau
     let own=step.goal&&isGoal(step.goal)?nextGoal(null,step.goal):null;
     if(duration)own=nextExtra(own,'duration',duration);
     if(own)ops.push({...head(rootId),kind:'task.set',group:'extra',base:0,value:{own_values:own}});
-    if(isDone)done(rootId);
+    if(isDone)done(rootId,date);
     for(const [n,child] of step.subchecks.entries()){
       const childId=ids.task();
       ops.push({...head(childId),kind:'task.put',row:{title:child.title,memo:null,folder_id:null,parent_id:rootId,do_unit:'none',do_date:null,
         do_time:null,due_date:null,sort_key:rank(n)}});tasks++;
-      if(isDone)done(childId);
+      if(isDone)done(childId,date);
     }
   }
   if(current.tasks.length+tasks>50000||current.repeats.length+repeats>5000)throw new PlanPutError('limit');
