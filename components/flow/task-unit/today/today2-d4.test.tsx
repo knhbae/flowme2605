@@ -80,6 +80,34 @@ test('완료 기준 1 (useOverdue): 12/4 오늘 맨 위에서 묻는 일은 밀�
   assert.deepEqual([off.ask, off.due], [[], []]);
 });
 
+test('D4 후속: 놓친 반복은 \'밀린 일 N\' 칩 수와 밀린 일 목록에 없고, \'놓친 반복 N ›\' 한 줄에만 있다 (s1c \'밀린 일 2\')', () => {
+  // 점심 산책 (Thursdays, from 11/20): 11/26 done, 12/3 missed.
+  const walk = repeat('walk', '점심 산책');
+  const occ = [done('walk', '2026-11-26')];
+  const run = (today: string, splitOn = true) => {
+    let out: ReturnType<typeof useOverdue> | null = null;
+    function Probe() { out = useOverdue(fakeStore([report, laundry, tax], [walk], occ), today, undefined, splitOn); return null; }
+    renderToStaticMarkup(React.createElement(Probe));
+    return out as unknown as ReturnType<typeof useOverdue>;
+  };
+  const d5 = run('2026-12-05');
+  assert.deepEqual(d5.items.map(i => i.id).sort(), ['laundry', 'report'], 'the two one-off tasks only');
+  assert.equal(d5.total, 2, "mockup s1c: '밀린 일 2' without the missed repeat");
+  assert.ok(![...d5.items, ...d5.older, ...d5.ask, ...d5.due].some(i => i.kind === 'repeat'));
+  // The panel does not list it either.
+  const panel = preview(React.createElement(OverduePanel, { store: fakeStore([report, laundry, tax], [walk], occ), today: '2026-12-05', model: d5 }));
+  assert.ok(!panel.includes('점심 산책'), panel);
+  assert.ok(panel.includes('분기 보고서 표 정리'));
+  // The quiet line still shows it, and which days count as missed did not change.
+  const line = preview(React.createElement(MissedRepeatsBanner, { store: fakeStore([], [walk], occ), repeats: [walk], occurrences: occ, today: '2026-12-05' }));
+  assert.ok(line.includes('놓친 반복 1'), line);
+  assert.deepEqual(planMissedRepeats([walk], occ, '2026-12-05').groups[0].missedDays, ['2026-12-03']);
+  // Split off (not the V14 preview): as before, it counts.
+  const off = run('2026-12-05', false);
+  assert.equal(off.total, 4, 'the two one-offs, the late due one and the missed repeat');
+  assert.ok(off.items.some(i => i.kind === 'repeat' && i.id === 'walk'));
+});
+
 test('완료 기준 1 (화면): \'어제 못 한 일 2\' 묶음에 [오늘로][날짜 빼기]와 안내 한 줄 (s1a)', () => {
   const html = preview(React.createElement(YesterdayAsk, { store: fakeStore(all), items: [{ id: 'report' }, { id: 'laundry' }], folders, today: '2026-12-04' }));
   assert.ok(html.includes('어제 못 한 일 2'), html);

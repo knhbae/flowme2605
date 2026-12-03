@@ -73,12 +73,16 @@ export function overdueList(rows:readonly TuTask[],today:string,missed:readonly 
  * - 'due': its due date has passed. It stays on today's list with '마감 12/2 · 2일 지남' until it is done.
  * - 'ask': a one-off task with no due date, the day after its day (or period) ended: today's '어제 못 한 일' asks once
  *   ([오늘로] [날짜 빼기]). The ask day is the period end + 1, so lateDays is 1.
- * - 'quiet': everything else (older one-off tasks, missed repeats, a Flow folder's steps): only in '밀린 일'.
+ * - 'repeat': a missed repeat occurrence. A repeat is over once its day passes, so it is not 밀린 일 at all: it leaves the
+ *   count and the list and shows only on today's quiet '놓친 반복 N ›' line (MissedRepeatsBanner, mockup s1c '밀린 일 2').
+ *   Which days count as missed stays planMissedRepeats' rule.
+ * - 'quiet': everything else (older one-off tasks, a Flow folder's steps): only in '밀린 일'.
  * A Flow folder's late steps stay in 밀린 일 as before (one card per Flow, its own '전체 미루기').
  */
-export type OverdueWay='ask'|'due'|'quiet';
+export type OverdueWay='ask'|'due'|'repeat'|'quiet';
 export function overdueWay(item:Pick<OverdueItem,'kind'|'deadlineLate'|'lateDays'|'due'>,flowFolder=false):OverdueWay {
-  if(item.kind!=='task' || flowFolder)return 'quiet';
+  if(item.kind==='repeat')return 'repeat';
+  if(flowFolder)return 'quiet';
   if(item.deadlineLate)return 'due';
   return !item.due && item.lateDays===1?'ask':'quiet';
 }
@@ -111,8 +115,9 @@ export function flowFolderIds(folders:readonly Pick<TuFolder,'id'|'source'|'dele
   return ids;
 }
 /**
- * overdueList split three ways (D4): `ask` and `due` leave the 밀린 일 count (today's screen shows them), `quiet` is what
- * 밀린 일 keeps. `folderOf` names a task's folder (Flow folders stay quiet).
+ * overdueList split three ways (D4): `ask` and `due` leave the 밀린 일 count (today's screen shows them), missed repeats
+ * leave it for good (the '놓친 반복' line), `quiet` is what 밀린 일 keeps. `folderOf` names a task's folder (Flow folders
+ * stay quiet).
  */
 export function splitOverdue(list:ReturnType<typeof overdueList>,folderOf:(id:string)=>string|null,flowFolders:ReadonlySet<string>){
   const ask:OverdueItem[]=[],due:OverdueItem[]=[];

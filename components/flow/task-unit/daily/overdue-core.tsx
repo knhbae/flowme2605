@@ -15,7 +15,8 @@ import styles from './Daily.module.css';
 /**
  * 밀린 일. `split` (오늘 화면 정리 2 — D4, V14_UI preview): a task whose due date passed ('due', on today's list with
  * '마감 지남') and a one-off task asked about today ('ask', '어제 못 한 일') leave the count and the list; they come back as
- * `due` / `ask`. A Flow folder's steps stay as they were.
+ * `due` / `ask`. Missed repeat occurrences leave the count and the list for good (today's '놓친 반복 N ›' line shows
+ * them). A Flow folder's steps stay as they were.
  */
 export function useOverdue(store: TuStore, today: string, paused?: ReadonlySet<string>, split = false) {
   const tasks = useWorkspaceTasks(store);

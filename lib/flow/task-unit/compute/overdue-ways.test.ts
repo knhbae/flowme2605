@@ -1,6 +1,7 @@
 /**
  * 오늘 화면 정리 2 — D4 밀린 일 세 갈래 (TODAY2-PLAN-v3 §1): one-off tasks are asked once the day after ('ask'), a passed
- * due date stays on today ('due'), the rest (older one-offs, missed repeats, Flow steps) only in 밀린 일 ('quiet').
+ * due date stays on today ('due'), missed repeats leave 밀린 일 for the '놓친 반복' line ('repeat', D4 follow-up), the rest
+ * (older one-offs, Flow steps) only in 밀린 일 ('quiet').
  */
 import assert from 'node:assert/strict';
 import test from 'node:test';
@@ -65,17 +66,25 @@ test('완료 기준 2: 마감이 지난 일은 밀린 일 수에서 빠지고 �
   assert.deepEqual([done.due, done.items], [[], []]);
 });
 
-test('놓친 반복과 Flow 폴더 단계는 지금처럼 밀린 일에 남는다 (quiet)', () => {
+test('놓친 반복은 밀린 일 수와 목록에서 빠지고 (repeat), Flow 폴더 단계는 지금처럼 남는다 (quiet)', () => {
   const missed = overdueItem({ id: 'walk', title: '점심 산책', do_date: '2026-12-03', do_unit: 'day', due_date: null, postpone_count: 0 }, '2026-12-04', 'repeat')!;
-  assert.equal(overdueWay(missed), 'quiet');
+  assert.equal(overdueWay(missed), 'repeat', 'a repeat is over once its day passes: not 밀린 일');
+  assert.equal(overdueWay(missed, true), 'repeat', 'in a Flow folder too');
   const step = task('step', { folder_id: 'f-move' });
   const flows = flowFolderIds([folder('f-move', 'imp-1'), folder('f-home'), folder('f-run')], ['f-run']);
   assert.deepEqual([...flows].sort(), ['f-move', 'f-run'], 'source.import_id or a live import');
   const list = overdueList([step, task('mine')], '2026-12-04', [missed]);
   const out = splitOverdue(list, id => (id === 'step' ? 'f-move' : 'f-home'), flows);
   assert.deepEqual(out.ask.map(i => i.id), ['mine']);
-  assert.deepEqual(out.items.map(i => i.id).sort(), ['step', 'walk']);
-  assert.equal(out.total, 2);
+  assert.deepEqual(out.items.map(i => i.id), ['step'], "mockup s1c: the missed repeat is only on the '놓친 반복' line");
+  assert.equal(out.total, 1);
+  assert.ok(![...out.items, ...out.older, ...out.ask, ...out.due].some(i => i.kind === 'repeat'));
+  // An old missed repeat (folded 'older' part) leaves too.
+  const old = overdueItem({ id: 'yoga', title: '요가', do_date: '2026-11-01', do_unit: 'day', due_date: null, postpone_count: 0 }, '2026-12-04', 'repeat')!;
+  const out2 = splitOverdue(overdueList([], '2026-12-04', [missed, old]), () => null, flows);
+  assert.deepEqual([out2.items, out2.older, out2.total], [[], [], 0]);
+  // Split off (not the V14 preview): as before, the missed repeat counts.
+  assert.equal(overdueList([], '2026-12-04', [missed]).total, 1);
 });
 
 test('[날짜 빼기]는 \'날짜 없이 두기\'와 같은 연산 (task.move → none)', () => {
