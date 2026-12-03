@@ -14,7 +14,7 @@ import {
   evaluateYearFar,
   formatDemotedSectionsNotice,
   fromFlowPublic,
-  fromPastedTextFallback,
+  fromPastedText,
   IMPORT_LIMITS,
   promoteMemoLine,
   refreshPreviewModel,
@@ -131,7 +131,10 @@ test('fromFlowPublic adapter: milestones, past count, undated milestone, fixed d
   (flow.steps[1] as unknown as Record<string, unknown>).sectionKey = 'pack';
   (flow.steps[2] as unknown as Record<string, unknown>).anchorKey = 'balance';
   (flow.steps[2] as unknown as Record<string, unknown>).sectionKey = 'doc';
-  (flow.steps[3] as unknown as Record<string, unknown>).when = { unit: 'fixed', offset: 0, date: '2027-08-31' };
+  // int-v14: a year-less 'MM-DD' is placed by rule '라' (flow/place-v14): no 묶음 → the first milestone (move, 12/24); the
+  // nearest linked step above on it (s2, 28 days before) says 'before' → 2026-03-31, 268 days off → 'year-far'. A day written
+  // with its year is kept as written and never gets 'year-far' (as the paste parser reads it).
+  (flow.steps[3] as unknown as Record<string, unknown>).when = { unit: 'fixed', offset: 0, date: '03-31' };
 
   const model = fromFlowPublic(
     flow,
@@ -154,7 +157,11 @@ test('fromFlowPublic adapter: milestones, past count, undated milestone, fixed d
   assert.equal(model.milestones[1].dependentCount, 1);
   assert.equal(model.sections.length, 2);
   assert.equal(model.fixedDates.length, 1);
-  assert.ok(model.fixedDates[0].yearFarReason, '2027-08-31 is >6 months from 2026-12-24');
+  assert.equal(model.fixedDates[0].date, '2026-03-31');
+  assert.ok(model.fixedDates[0].yearFarReason, '2026-03-31 is >6 months from 2026-12-24');
+  assert.deepEqual(model.lines[3].checks.map((c) => c.code), ['year-far']);
+  assert.equal(model.lines[2].date, null, 'balance has no date yet: its step waits');
+  assert.equal(model.lines[0].linkTag, '이사 5주 전');
 
   // Undated milestone ('나중에 정하기') still allows submitting!
   const submit = canSubmitImport(model);
@@ -166,20 +173,21 @@ test('fromFlowPublic adapter: milestones, past count, undated milestone, fixed d
   assert.equal(choiceOut.selected.length, 4);
 });
 
-test('fromPastedTextFallback adapter: memos (※ and URL), trailing ※ after blank line skipped, ✔ checked lines', () => {
+test('fromPastedText (parser): memos (※ and URL), trailing ※ after blank line skipped, ✔ checked lines', () => {
   const raw = [
     '첫만남이용권 신청',
     '※ 주민센터 방문 시 신분증 지참',
     'https://example.go.kr/apply',
     '✔ 준비물 챙기기',
     '03:20 신청 방법 설명',
+    '05:10 서류 준비 순서',
     '구독·좋아요 부탁드려요',
     '#출산지원 #육아',
     '',
     '※ 문의: 129',
   ].join('\n');
 
-  const model = fromPastedTextFallback(raw, {
+  const model = fromPastedText(raw, {
     today: TODAY,
     folder: { id: 'f1', name: '아기 맞이', color: 'pink' },
   });
@@ -190,10 +198,12 @@ test('fromPastedTextFallback adapter: memos (※ and URL), trailing ※ after bl
   assert.equal(model.lines[0].memoCount, 2);
   assert.equal(model.lines[1].title, '준비물 챙기기');
   assert.equal(model.lines[1].checked, true);
+  assert.deepEqual(model.lines[1].checks.map((c) => c.code), ['checkmark']);
   assert.equal(model.memoLines.length, 2);
   assert.equal(model.memoLines[1].isLink, true);
-  assert.equal(model.skippedLines.length, 4);
-  assert.equal(model.skippedLines[3].raw, '※ 문의: 129');
+  // the parser drops clock lines only when two or more start with a clock (one '9:30 병원' is a time)
+  assert.deepEqual(model.skippedLines.map((s) => s.reason), ['시간 표시', '시간 표시', '구독 안내', '해시태그', '끝의 ※ 안내']);
+  assert.equal(model.skippedLines[4].raw, '※ 문의: 129');
 });
 
 test('limit evaluation: 4+ milestones blocks until resolved; 9+ sections demotes without blocking', () => {

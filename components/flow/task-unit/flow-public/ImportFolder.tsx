@@ -171,7 +171,7 @@ function FlowImportV14Bridge({flow,choice,today,onChange,anchorName,folderName,s
   flow:FlowPublic;choice:TakeChoice;today:string;onChange:(c:TakeChoice)=>void;anchorName:string;
   folderName:string;setFolderName:(n:string)=>void;busy:boolean;onBack:()=>void;write:()=>void;
 }){
-  // v14: 통합 때 파서 출력으로 교체
+  // Dates as the import places them (flow/place-v14); a Flow without v1.4 keys sends the plain TakeChoice (buildTakeChoiceV14).
   const [model,setModel]=useState<ImportPreviewModel>(()=>fromFlowPublic(flow,choice,today,{folderName,anchorName}));
   const handleChange=(next:ImportPreviewModel)=>{
     setModel(next);

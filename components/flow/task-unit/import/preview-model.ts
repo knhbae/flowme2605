@@ -4,27 +4,23 @@
  *       style-mockup/batch-v1.3-m123.html(M3 ①~⑩), style-mockup/batch-v1.4-adds.html(A ①②, C ⑦~⑩).
  */
 import { addDays, daysBetween, isTuDate, weekday } from '../../../../lib/flow/task-unit/compute/dates';
-import { resolveFlowSelection } from '../../../../lib/flow/task-unit/flow/projection';
-import type { FlowPublic, TakeChoice } from '../../../../lib/flow/task-unit/flow/types';
+import { TASK_CHECK_WORDS, type TaskCheck } from '../../../../lib/flow/task-unit/model/task-base';
+import { draftMilestoneDates, fixedDay, FLOW_FIRST_ANCHOR, placeDraftV14 } from '../../../../lib/flow/task-unit/flow/place-v14';
+import { buildPreview } from '../../../../lib/flow/task-unit/flow/read/preview';
+import { readPlanText } from '../../../../lib/flow/task-unit/flow/read/plan';
+import type { ReadDropWhy } from '../../../../lib/flow/task-unit/flow/read/types';
+import type {
+  FlowAnchorDef, FlowPublic, FlowPublicV14, FlowStepV14, TakeChoice, TakeChoiceV14,
+} from '../../../../lib/flow/task-unit/flow/types';
 import { planAnchorName } from '../../../../lib/flow/task-unit/flow/anchor-fixed';
 import { relative } from '../flow-public/choices';
 import { suggestedAnchorName } from '../flow-public/anchor-name';
+import { formatGapLabel } from '../v14-view';
 
-/** TECH-DESIGN.md §1-5: own_values.checks에 허용되는 10개 낱말. */
-export const CHECK_CODES = [
-  'no-base',
-  'near-name',
-  'ampm',
-  'unreadable',
-  'multiple-dates',
-  'duplicate',
-  'checkmark',
-  'year-far',
-  'typo',
-  'weekday-mismatch',
-] as const;
+/** TECH-DESIGN.md §1-5: own_values.checks에 허용되는 10개 낱말 (한 목록: model/task-base TASK_CHECK_WORDS). */
+export const CHECK_CODES = TASK_CHECK_WORDS;
 
-export type CheckCode = (typeof CHECK_CODES)[number];
+export type CheckCode = TaskCheck;
 
 /** PARTS-RULES v1.3 폴더 8색 토큰 (FolderIcon.tsx와 같은 CSS 변수). */
 export const IMPORT_FOLDER_COLORS: Record<string, string> = {
@@ -220,12 +216,8 @@ export type ImportPreviewModel = {
   limit: LimitState;
 };
 
-/** TECH-DESIGN.md §1 D4': 확장된 TakeChoice 형태 (통합 때 flow/types.ts와 맞춘다). */
-export type TakeChoiceV14 = TakeChoice & {
-  anchors?: Record<string, string | null>;
-  /** 뺀 묶음 key 목록. */
-  sections?: string[];
-};
+/** TECH-DESIGN.md §1 D4': 확장된 TakeChoice (lib/flow/task-unit/flow/types.ts). */
+export type { TakeChoiceV14 };
 
 export type PostImportSummary = {
   insertedCount: number;
@@ -776,44 +768,71 @@ export function buildPostImportNotice(summary: PostImportSummary): PostImportNot
   };
 }
 
-/** 모델에서 확장 TakeChoiceV14 생성 (TECH-DESIGN.md §1 D4'). */
+/**
+ * 모델에서 확장 TakeChoiceV14 생성 (TECH-DESIGN.md §1 D4'; server/flow-wire choiceFitsDraft).
+ * - `anchors`는 판이 이정표를 가진 Flow일 때만, 뿌리 이정표만 싣는다 (사슬 이정표는 부모에서 셈하므로 주지 않음).
+ *   이정표 키가 없는 Flow는 지금 가져오기와 같은 TakeChoice {anchor, selected, past}만 보낸다.
+ * - 첫 이정표를 '나중에 정하기'로 두면 anchor도 null (원래 고른 기준일로 돌아가지 않음).
+ */
 export function buildTakeChoiceV14(model: ImportPreviewModel, baseChoice?: TakeChoice): TakeChoiceV14 {
   const active = activeLinesOf(model);
+  const named = model.milestones.some((ms) => ms.key !== FLOW_FIRST_ANCHOR);
   const anchors: Record<string, string | null> = {};
-  for (const ms of model.milestones) {
-    anchors[ms.key] = ms.date;
-  }
+  for (const ms of model.milestones) if (!ms.base) anchors[ms.key] = ms.date;
   const droppedSections = model.sections.filter((s) => s.removed).map((s) => s.key);
-  const firstAnchor = model.milestones[0]?.date ?? baseChoice?.anchor ?? null;
+  const firstAnchor = model.milestones.length ? model.milestones[0].date : baseChoice?.anchor ?? null;
   return {
     anchor: firstAnchor,
     selected: active.map((l) => l.id),
     past: baseChoice?.past ?? {},
-    anchors,
+    ...(named ? { anchors } : {}),
     ...(droppedSections.length ? { sections: droppedSections } : {}),
   };
 }
 
-// v14: 통합 때 파서 출력으로 교체
-type FutureFlowAnchor = {
-  key: string;
-  label: string;
-  base?: { key: string; months: number; days: number } | null;
-};
-type FutureFlowSection = { key: string; label: string; anchorKey?: string | null };
-type FutureFlowStepFields = {
-  anchorKey?: string;
-  sectionKey?: string;
-  when: FlowPublic['steps'][number]['when'] | { unit: 'fixed'; offset: 0; date: string };
-  dueDate?: string;
+/** 확인 꼬리표의 기본 이유 글 (파서가 단 낱말마다; 화면이 더 자세히 쓰면 그쪽이 우선). */
+export const CHECK_REASONS: Record<CheckCode, string> = {
+  'no-base': '기준을 못 찾았어요',
+  'near-name': '비슷한 이름의 이정표로 읽었어요',
+  ampm: '오전인지 오후인지 확인해 주세요',
+  unreadable: '날짜로 못 읽었어요',
+  'multiple-dates': '날짜가 여럿이라 첫 날짜로 읽었어요',
+  duplicate: '같은 줄이 또 있어요',
+  checkmark: '✔ 표시가 있는 줄이에요',
+  'year-far': '이정표와 반년 넘게 떨어져 있어요',
+  typo: '오타를 고쳐 읽었어요',
+  'weekday-mismatch': '요일이 날짜와 안 맞아요',
 };
 
+/** 안 넣은 줄 이유 (flow/read ReadDropWhy). */
+const DROP_REASONS: Record<ReadDropWhy, string> = {
+  emoji: '그림 글자만 있는 줄',
+  hashtag: '해시태그',
+  timestamp: '시간 표시',
+  promo: '구독 안내',
+  'table-separator': '표 구분선',
+  'closing-note': '끝의 ※ 안내',
+  'no-task-above': '위에 할 일이 없는 줄',
+};
+
+const checkOf = (code: CheckCode, reason?: string): PreviewCheck => ({ code, reason: reason ?? CHECK_REASONS[code] });
+const MOVED_NOTE = (from: string) => `시작일(${Number(from.slice(5, 7))}/${Number(from.slice(8, 10))})이 지나서 오늘로 넣어요`;
+
+/** Flow 단계 하나의 이어짐 꼬리표 ('이사 전날', '이사 2주 전', '이사가 있는 주'). */
+function flowLinkTag(label: string, when: FlowStepV14['when']): string | null {
+  if (when.unit === 'fixed' || when.unit === 'none') return null;
+  if (when.unit === 'day') return formatGapLabel(label, { months: 0, days: when.offset });
+  if (when.unit === 'monthday') return formatGapLabel(label, { months: when.offset, days: 0 });
+  const rel = relative(when);
+  return rel.includes('기준일') ? rel.replace('기준일', label) : `${label} ${rel}`;
+}
+
 /**
- * 지금 가져오기 화면이 쓰는 FlowPublic + TakeChoice에서 ImportPreviewModel을 만드는 어댑터.
- * // v14: 통합 때 파서 출력으로 교체
+ * 공개 Flow(v1.4 키 anchors·sections·anchorKey·sectionKey·when 'fixed'·dueDate가 있든 없든)와 TakeChoiceV14로 미리 보기 모델을 만든다.
+ * 날짜는 가져오기와 같은 규칙(lib/flow/task-unit/flow/place-v14 placeDraftV14: 이정표마다 그 날짜, 사슬은 부모에서 셈, 박힌 'MM-DD'는 규칙 '라').
  */
 export function fromFlowPublic(
-  flow: FlowPublic,
+  flow: FlowPublic | FlowPublicV14,
   choice: TakeChoiceV14,
   today: string,
   options: {
@@ -823,148 +842,67 @@ export function fromFlowPublic(
     folderOptions?: FolderOption[];
   } = {},
 ): ImportPreviewModel {
+  const draft = flow as FlowPublicV14;
   const folderName = options.folderName ?? flow.title;
   const fallbackAnchorName =
-    options.anchorName || planAnchorName(flow.planText) || suggestedAnchorName(flow);
+    options.anchorName || planAnchorName(flow.planText) || suggestedAnchorName({ anchor: flow.anchor, steps: flow.steps.filter((s) => s.when.unit !== 'fixed') as FlowPublic['steps'] });
+  const anchorDefs: FlowAnchorDef[] = draft.anchors?.length ? draft.anchors : [{ key: FLOW_FIRST_ANCHOR, label: fallbackAnchorName }];
+  const labelOf = (key: string | null) => anchorDefs.find((a) => a.key === key)?.label ?? fallbackAnchorName;
+  const dates = draftMilestoneDates(draft, choice);
+  const placed = placeDraftV14(draft, choice, today);
 
-  // 미래 D4' ext.anchors/ext.sections가 실려 오면 읽고, 없으면 단일 기준일 이정표로 변환.
-  const maybeFlow = flow as FlowPublic & {
-    anchors?: FutureFlowAnchor[];
-    sections?: FutureFlowSection[];
-  };
-  const rawAnchors: FutureFlowAnchor[] =
-    Array.isArray(maybeFlow.anchors) && maybeFlow.anchors.length > 0
-      ? maybeFlow.anchors
-      : [{ key: 'default', label: fallbackAnchorName }];
-  const rawSections: FutureFlowSection[] = Array.isArray(maybeFlow.sections) ? maybeFlow.sections : [];
-
-  const anchorDates: Record<string, string | null> = {};
-  for (let i = 0; i < rawAnchors.length; i++) {
-    const a = rawAnchors[i];
-    if (choice.anchors && Object.prototype.hasOwnProperty.call(choice.anchors, a.key)) {
-      anchorDates[a.key] = choice.anchors[a.key];
-    } else {
-      anchorDates[a.key] = i === 0 ? choice.anchor : null;
-    }
-  }
-
-  // 기존 projection으로 단계별 날짜·마감·지난 여부를 계산한다.
-  let resolvedMap = new Map<string, ReturnType<typeof resolveFlowSelection>['steps'][number]>();
-  try {
-    const selectedChoice: TakeChoice = {
-      anchor: anchorDates[rawAnchors[0].key] ?? null,
-      selected: choice.selected.length ? choice.selected : flow.steps.map((s) => s.id),
-      past: choice.past ?? {},
-    };
-    const res = resolveFlowSelection(flow, selectedChoice, today);
-    resolvedMap = new Map(res.steps.map((row) => [row.step.id, row]));
-  } catch {
-    // 날짜 계산이 불가능할 때는 상대 표현만 유지한다.
-  }
-
-  const fixedDates: PreviewFixedDate[] = [];
-  const dependentCounts = new Map<string, number>();
-  const pastCounts = new Map<string, number>();
-  const sectionCounts = new Map<string, number>();
-
-  const preliminaryMilestones: PreviewMilestone[] = rawAnchors.map((a) => ({
+  const milestones: PreviewMilestone[] = anchorDefs.map((a) => ({
     key: a.key,
     label: a.label,
-    date: anchorDates[a.key] ?? null,
-    dependentCount: 0,
-    pastCount: 0,
-    base: a.base
-      ? {
-          key: a.base.key,
-          label: rawAnchors.find((x) => x.key === a.base!.key)?.label ?? a.base.key,
-          months: a.base.months,
-          days: a.base.days,
-        }
-      : null,
+    date: dates[a.key] ?? null,
+    dependentCount: placed.filter((p) => p.anchorKey === a.key).length,
+    pastCount: placed.filter((p) => p.anchorKey === a.key && p.past).length,
+    base: a.base ? { key: a.base.key, label: labelOf(a.base.key), months: a.base.months, days: a.base.days } : null,
   }));
 
   const selectedSet = new Set(choice.selected.length ? choice.selected : flow.steps.map((s) => s.id));
-  const lines: PreviewLine[] = flow.steps.map((step) => {
-    const extStep = step as unknown as FutureFlowStepFields;
-    const isFixed = extStep.when.unit === 'fixed';
-    const anchorKey = isFixed ? null : extStep.anchorKey ?? (step.when.unit !== 'none' ? rawAnchors[0].key : null);
-    const sectionKey = extStep.sectionKey ?? null;
-    const resolved = resolvedMap.get(step.id);
-
-    let date: string | null = resolved?.date ?? null;
-    let wasPast = resolved?.wasPast ?? false;
-    let linkTag: string | null = null;
+  const fixedDates: PreviewFixedDate[] = [];
+  const lines: PreviewLine[] = draft.steps.map((step, i) => {
+    const p = placed[i];
     const checks: PreviewCheck[] = [];
-
-    if (isFixed && 'date' in extStep.when) {
-      const raw = extStep.when.date;
-      const fullMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(raw);
-      const mdMatch = /^(\d{1,2})[-/.](\d{1,2})$/.exec(raw);
-      let year = Number(today.slice(0, 4));
-      let month = 1;
-      let day = 1;
-      if (fullMatch) {
-        year = Number(fullMatch[1]);
-        month = Number(fullMatch[2]);
-        day = Number(fullMatch[3]);
-      } else if (mdMatch) {
-        month = Number(mdMatch[1]);
-        day = Number(mdMatch[2]);
-      }
-      date = buildDateWithYear(year, month, day);
-      wasPast = date < today;
-      const far = evaluateYearFar(date, preliminaryMilestones);
-      if (far) checks.push({ code: 'year-far', reason: far.reason });
+    if (p.unreadable) checks.push(checkOf('unreadable'));
+    if (p.yearFar && p.date) checks.push(checkOf('year-far', evaluateYearFar(p.date, milestones)?.reason));
+    if (p.kind === 'fixed' && p.date && step.when.unit === 'fixed') {
+      const day = fixedDay(step.when.date);
       fixedDates.push({
         lineId: step.id,
         title: step.title,
-        rawDate: `${month}/${day}`,
-        year,
-        month,
-        day,
-        date,
-        yearFarReason: far?.reason ?? null,
+        rawDate: day ? `${day.month}/${day.day}` : step.when.date,
+        year: Number(p.date.slice(0, 4)),
+        month: Number(p.date.slice(5, 7)),
+        day: Number(p.date.slice(8, 10)),
+        date: p.date,
+        yearFarReason: p.yearFar ? checks.find((c) => c.code === 'year-far')?.reason ?? null : null,
       });
-    } else if (anchorKey) {
-      const msLabel = rawAnchors.find((a) => a.key === anchorKey)?.label ?? fallbackAnchorName;
-      const rel = relative(step.when);
-      linkTag = rel === '기준일' ? `${msLabel} 당일` : rel.replace('기준일', msLabel);
-      dependentCounts.set(anchorKey, (dependentCounts.get(anchorKey) ?? 0) + 1);
-      if (wasPast) pastCounts.set(anchorKey, (pastCounts.get(anchorKey) ?? 0) + 1);
     }
-
-    if (sectionKey) {
-      sectionCounts.set(sectionKey, (sectionCounts.get(sectionKey) ?? 0) + 1);
-    }
-
     return {
       id: step.id,
       title: step.title,
-      date,
+      date: p.date,
       time: step.time,
-      dueDate: extStep.dueDate && isTuDate(extStep.dueDate) ? extStep.dueDate : resolved?.dueDate ?? null,
-      linkTag,
-      anchorKey,
-      sectionKey,
+      dueDate: p.dueDate,
+      linkTag: p.kind === 'linked' ? flowLinkTag(labelOf(p.anchorKey), step.when) : null,
+      anchorKey: p.anchorKey,
+      sectionKey: step.sectionKey ?? null,
       checks,
       memoCount: step.description ? 1 : 0,
       checked: false,
-      wasPast,
+      wasPast: p.past,
+      pulledToTodayNote: p.movedFrom ? MOVED_NOTE(p.movedFrom) : null,
       removed: !selectedSet.has(step.id),
     };
   });
 
-  const milestones: PreviewMilestone[] = preliminaryMilestones.map((m) => ({
-    ...m,
-    dependentCount: dependentCounts.get(m.key) ?? 0,
-    pastCount: pastCounts.get(m.key) ?? 0,
-  }));
-
   const droppedSet = new Set(choice.sections ?? []);
-  const sections: PreviewSection[] = rawSections.map((s, idx) => ({
+  const sections: PreviewSection[] = (draft.sections ?? []).map((s, idx) => ({
     key: s.key,
     label: s.label,
-    lineCount: sectionCounts.get(s.key) ?? 0,
+    lineCount: draft.steps.filter((st) => st.sectionKey === s.key).length,
     anchorKey: s.anchorKey ?? null,
     demotedToHeading: idx >= IMPORT_LIMITS.MAX_SECTIONS,
     removed: droppedSet.has(s.key),
@@ -1002,117 +940,113 @@ export function fromFlowPublic(
 }
 
 /**
- * 붙여 넣은 여러 줄 글에서 임시 ImportPreviewModel을 만드는 UI 어댑터.
- * // v14: 통합 때 파서 출력으로 교체
+ * 붙여 넣은 글을 파서(lib/flow/task-unit/flow/read readPlanText → buildPreview)로 읽어 미리 보기 모델을 만든다.
+ * 폴더 이정표(folderMilestones)에 기대는 줄은 그 이정표에 잇고, 글 안 이정표의 날짜는 milestoneDates로 준다(없으면 '나중에 정하기').
  */
-export function fromPastedTextFallback(
+export function fromPastedText(
   text: string,
   options: {
     today: string;
     folder: FolderOption;
     folderOptions?: FolderOption[];
-    milestones?: PreviewMilestone[];
+    /** 넣을 폴더에 이미 있는 이정표 (key·이름·날짜). */
+    folderMilestones?: readonly { key: string; label: string; date: string | null }[];
+    /** 글 안 뿌리 이정표의 날짜 (key → 날짜, null = 나중에 정하기). */
+    milestoneDates?: Record<string, string | null>;
+    /** '끝낸 걸로 넣기' (기본 끔). */
+    asDone?: boolean;
   },
 ): ImportPreviewModel {
-  const rawLines = text.replace(/\r\n?/g, '\n').split('\n');
-  const lines: PreviewLine[] = [];
-  const skippedLines: SkippedLine[] = [];
-  const memoLines: MemoAttachedLine[] = [];
+  const folderMs = options.folderMilestones ?? [];
+  const named = folderMs.map((m) => ({ key: m.key, name: m.label }));
+  const plan = readPlanText(text, { milestones: named });
+  const given: Record<string, string | null> = {
+    ...Object.fromEntries(folderMs.map((m) => [m.key, m.date])),
+    ...(options.milestoneDates ?? {}),
+  };
+  const preview = buildPreview(plan, { today: options.today, milestoneDates: given, folderMilestones: named, asDone: !!options.asDone });
+  const nameOf = (key: string) => preview.milestones.find((m) => m.key === key)?.name ?? key;
+  const titleOf = (key: string) => preview.steps.find((s) => s.key === key)?.title ?? '';
 
-  let prevBlank = false;
-  let nonEmptyCount = 0;
-
-  for (let i = 0; i < rawLines.length; i++) {
-    const raw = rawLines[i].trim();
-    if (!raw) {
-      prevBlank = true;
-      continue;
+  const milestones: PreviewMilestone[] = preview.milestones.map((m) => {
+    const chain = plan.milestones.find((x) => x.key === m.key)?.chain ?? null;
+    return {
+      key: m.key,
+      label: m.name,
+      date: m.date,
+      dependentCount: m.leaning,
+      pastCount: preview.steps.filter((s) => s.past && s.base?.id === m.key).length,
+      base: chain ? { key: chain.parentKey, label: nameOf(chain.parentKey), months: chain.gap.months, days: chain.gap.days } : null,
+    };
+  });
+  const sections: PreviewSection[] = [
+    ...preview.sections.map((s) => ({ key: s.key, label: s.name, lineCount: s.steps, anchorKey: s.milestoneKey })),
+    // 9번째 묶음부터는 파서가 머리줄로 읽었다: 안내 줄('…는 머리줄로 넣어요')에만 남긴다.
+    ...preview.demotedSections.map((d) => ({ key: `heading-${d.lineNo}`, label: d.name, lineCount: 0, anchorKey: null })),
+  ];
+  const stepsByKey = new Map(plan.steps.map((s) => [s.key, s]));
+  const fixedDates: PreviewFixedDate[] = [];
+  const lines: PreviewLine[] = preview.steps.map((s) => {
+    const read = stepsByKey.get(s.key);
+    const date = s.kind === 'repeat' ? s.repeat?.start ?? null : s.date;
+    const checks = s.checks.map((code) => checkOf(code, code === 'year-far' && date ? evaluateYearFar(date, milestones)?.reason : undefined));
+    if (s.kind === 'fixed' && s.date && read?.when.kind === 'fixed') {
+      fixedDates.push({
+        lineId: s.key,
+        title: s.title,
+        rawDate: `${read.when.day.month}/${read.when.day.day}`,
+        year: Number(s.date.slice(0, 4)),
+        month: Number(s.date.slice(5, 7)),
+        day: Number(s.date.slice(8, 10)),
+        date: s.date,
+        yearFarReason: checks.find((c) => c.code === 'year-far')?.reason ?? null,
+      });
     }
-    nonEmptyCount++;
-    const lastTask = lines[lines.length - 1];
+    return {
+      id: s.key,
+      title: s.title,
+      date,
+      time: s.time,
+      dueDate: s.due,
+      linkTag: s.base ? formatGapLabel(nameOf(s.base.id), s.base.gap) : null,
+      anchorKey: s.base?.id ?? s.dueBase?.id ?? null,
+      sectionKey: s.sectionKey,
+      checks,
+      memoCount: s.memo.length,
+      checked: s.writtenDone,
+      wasPast: s.past,
+      pulledToTodayNote: s.startMoved ? '시작일이 지나서 오늘로 넣어요' : null,
+    };
+  });
+  const skippedLines: SkippedLine[] = preview.droppedLines.map((d) => ({ id: `drop-${d.lineNo}`, raw: d.raw, reason: DROP_REASONS[d.why] }));
+  const memoLines: MemoAttachedLine[] = preview.memoLines.map((m) => ({
+    id: `memo-${m.lineNo}`,
+    raw: m.raw,
+    targetLineId: m.stepKey,
+    targetTitle: titleOf(m.stepKey),
+    isLink: m.memoKind === 'link',
+  }));
 
-    // 잡음 줄: 타임스탬프, 해시태그, 구독 안내
-    if (/^\d{1,2}:\d{2}\b/.test(raw)) {
-      skippedLines.push({ id: `skip-${i}`, raw, reason: '시간 표시' });
-      prevBlank = false;
-      continue;
-    }
-    if (/^(?:#[^\s#]+\s*)+$/.test(raw)) {
-      skippedLines.push({ id: `skip-${i}`, raw, reason: '해시태그' });
-      prevBlank = false;
-      continue;
-    }
-    if (/구독|좋아요/.test(raw) && raw.length <= 30) {
-      skippedLines.push({ id: `skip-${i}`, raw, reason: '구독 안내' });
-      prevBlank = false;
-      continue;
-    }
-
-    // 안내 줄('※' / '참고')과 링크만 있는 줄 → 바로 위 할 일의 메모 (§12)
-    const isUrlOnly = /^https?:\/\/\S+$/i.test(raw);
-    const isNoteLine = /^[※*]|^참고\s*[:：]/.test(raw);
-    if (isUrlOnly || isNoteLine) {
-      // §12: 빈 줄 뒤 맨 끝의 ※ 줄은 안 넣은 줄
-      const isTrailingAfterBlank = isNoteLine && prevBlank && rawLines.slice(i + 1).every((x) => !x.trim());
-      if (!lastTask || isTrailingAfterBlank) {
-        skippedLines.push({ id: `skip-${i}`, raw, reason: isNoteLine ? '끝의 ※ 안내' : '링크만 있는 줄' });
-      } else {
-        memoLines.push({
-          id: `memo-${i}`,
-          raw,
-          targetLineId: lastTask.id,
-          targetTitle: lastTask.title,
-          isLink: isUrlOnly,
-        });
-        lastTask.memoCount += 1;
-      }
-      prevBlank = false;
-      continue;
-    }
-
-    // ✔ / [x] 표시 감지
-    let title = raw;
-    let checked = false;
-    if (/^(?:[✔✓☑]|\[[xX]\])\s*/.test(title)) {
-      checked = true;
-      title = title.replace(/^(?:[✔✓☑]|\[[xX]\])\s*/, '').trim();
-    } else {
-      title = title.replace(/^(?:[-•□☐]|\[\s?\])\s*/, '').trim();
-    }
-
-    lines.push({
-      id: `paste-${i}`,
-      title: title || raw,
-      date: null,
-      dueDate: null,
-      linkTag: null,
-      checks: [],
-      memoCount: 0,
-      checked,
-    });
-    prevBlank = false;
-  }
-
-  const milestones = options.milestones ?? [];
   const baseModel: ImportPreviewModel = {
     mode: 'paste',
     sourceTitle: options.folder.name,
-    rawLineCount: nonEmptyCount,
+    rawLineCount: text.replace(/\r\n?/g, '\n').split('\n').filter((l) => l.trim()).length,
+    flowShapeDetected: plan.milestones.length > 0 || plan.sections.length > 0,
     today: options.today,
     folder: options.folder,
     folderOptions: options.folderOptions,
     milestones,
-    sections: [],
-    fixedDates: [],
+    sections,
+    fixedDates,
     lines,
     skippedLines,
     memoLines,
-    importCheckedAsDone: false,
+    importCheckedAsDone: !!options.asDone,
     limit: evaluateLimits({
       folder: options.folder,
       sourceTitle: options.folder.name,
       milestones,
-      sections: [],
+      sections,
       lines,
     }),
   };
