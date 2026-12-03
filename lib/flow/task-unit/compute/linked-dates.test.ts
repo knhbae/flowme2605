@@ -191,3 +191,48 @@ test('store: moveTask on a milestone moves its follower in one command; a hand m
     assert.equal(store.getTask(pack)!.own_values, null);
   } finally { store.close(); }
 });
+
+test('int-v14: a move or due that lands on the counted date is not a hand edit — a screen may send the followers itself', () => {
+  const rows = moving();
+  const byId = rowsById(rows);
+  const msNew = '2027-04-30';
+  // The screen moves the milestone, the chained milestone, and pack (counted from pay's new date), and sets due's due.
+  const dueSet: TuOp = { id: 'due', opId: newOpId(), at: AT, kind: 'task.set', group: 'due', base: 3, value: { due_date: '2027-04-27' } };
+  const asked = [moveOp(byId.get('ms')!, msNew), moveOp(byId.get('pay')!, msNew), moveOp(byId.get('pack')!, '2027-04-16'), dueSet];
+  const ops = linkRuleOps(asked, rows, TODAY, AT);
+  for (const id of ['pay', 'pack', 'due']) assert.ok(!ownOf(ops, id), id + ' keeps its link');
+  assert.ok(!moveTo(ops, 'pack') && !ops.some(o => o.id === 'due' && o.kind === 'task.set' && o.group === 'due'), 'nothing moved twice');
+  assert.deepEqual(['contract', 'bill'].map(id => moveTo(ops, id)?.do_date), ['2027-03-30', '2027-04-20'], 'the rest still follow');
+  // A follower moved anywhere else is a hand move: its link goes.
+  const hand = linkRuleOps([moveOp(byId.get('ms')!, msNew), moveOp(byId.get('pack')!, '2027-04-18')], rows, TODAY, AT);
+  assert.deepEqual(ownOf(hand, 'pack')?.own_values, null);
+  const handDue = linkRuleOps([{ ...dueSet, value: { due_date: '2027-03-30' } } as TuOp], rows, TODAY, AT);
+  assert.deepEqual(ownOf(handDue, 'due')?.own_values, null, 'a due set by hand drops due_base');
+});
+
+test('store: one command moves the milestone; the followers ride in it, and one undo puts them all back', async () => {
+  const { createTuStore } = await import('../store/create-store');
+  const { memoryDatabase } = await import('../store/idb');
+  const { newTaskId } = await import('../model/ids');
+  const store = await createTuStore({ owner: 'synthetic-linked-undo', database: memoryDatabase({ durable: true }), autoSync: false, now: () => AT,
+    open: { exists: true, state: 'moved', epoch: 1, seq: 0, purgeFloor: 0, settings: {}, schemaVersion: 1 },
+    storage: { getItem: () => null, setItem() {}, removeItem() {} }, tabs: {} } as never);
+  try {
+    const ms = newTaskId(), pack = newTaskId(), due = newTaskId();
+    await store.putTask(ms, { title: '이사 날', sort_key: 'A', do_unit: 'day', do_date: '2027-03-31' } as never);
+    await store.putTask(pack, { title: '짐 싸기', sort_key: 'B', do_unit: 'day', do_date: '2027-03-17' } as never);
+    await store.putTask(due, { title: '전입 신고', sort_key: 'C', do_unit: 'none', do_date: null, due_date: '2027-04-14' } as never);
+    const setOwn = (id: string, own: unknown) => store.commitOps([{ kind: 'task.set', group: 'extra', id, base: store.getTask(id)!.seq, opId: newOpId(),
+      at: AT, value: { own_values: own } } as never]);
+    await setOwn(ms, { milestone: true });
+    await setOwn(pack, { base: { id: ms, gap: gap(0, -14) } });
+    await setOwn(due, { due_base: { id: ms, gap: gap(0, 14) } });
+    const move: TuOp = { kind: 'task.move', id: ms, opId: newOpId(), at: AT, base: store.getTask(ms)!.seq, today: TODAY,
+      to: { do_unit: 'day', do_date: '2027-04-30', do_time: null }, sort_key: 'A' };
+    await store.commitOps([move]);
+    assert.deepEqual([store.getTask(pack)!.do_date, store.getTask(due)!.due_date], ['2027-04-16', '2027-05-14']);
+    await store.undo({ firstOpId: move.opId });
+    assert.deepEqual([store.getTask(ms)!.do_date, store.getTask(pack)!.do_date, store.getTask(due)!.due_date], ['2027-03-31', '2027-03-17', '2027-04-14']);
+    assert.deepEqual(store.getTask(pack)!.own_values, { base: { id: ms, gap: gap(0, -14) } }, 'the link survives the undo');
+  } finally { store.close(); }
+});

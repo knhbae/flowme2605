@@ -11,7 +11,9 @@
 //   return) drops `base`, a due
 //   set by hand drops `due_base`; a task moved to another folder drops both and its followers keep their dates; a deleted
 //   task's followers are fixed at their counted date (a base without a date: no date + '확인' no-base). Ops this file builds
-//   are marked (isLinkedOp) so they are never read as hand moves.
+//   are marked (isLinkedOp) so they are never read as hand moves, and a move or due that lands on the date its link counts
+//   to (the base's date in the same command, else its stored date) is not a hand edit either (int-v14: a screen may send
+//   the followers' moves itself).
 import { periodStart } from './workspace';
 import { newOpId } from '../model/ids';
 import { ongoingReturnTo } from '../model/ongoing-wire';
@@ -22,6 +24,10 @@ import type { TuTask, TuWhen } from '../model/types';
 
 export type LinkRow = Pick<TuTask, 'id' | 'seq' | 'folder_id' | 'deleted_at' | 'status' | 'do_unit' | 'do_date' | 'do_time' |
   'due_date' | 'sort_key' | 'own_values'>;
+/** What reading a link needs (a screen's narrower rows fit). */
+export type LinkReadRow = Pick<LinkRow, 'id' | 'folder_id' | 'deleted_at' | 'do_date' | 'own_values'>;
+/** What following a moved date needs. */
+export type LinkMoveRow = LinkReadRow & Pick<LinkRow, 'status' | 'due_date'>;
 type Rows = ReadonlyMap<string, LinkRow>;
 export type LinkField = 'base' | 'due_base';
 export type BrokenReason = 'missing' | 'other-folder' | 'cycle' | 'too-deep';
@@ -31,11 +37,11 @@ export type LinkRead =
   | { kind: 'linked'; base: string; date: string | null }
   | { kind: 'broken'; base: string; reason: BrokenReason };
 
-const live = (row: LinkRow | undefined): row is LinkRow => !!row && !row.deleted_at;
-const sameFolder = (a: LinkRow, b: LinkRow) => (a.folder_id ?? null) === (b.folder_id ?? null);
-const linkOf = (row: LinkRow, field: LinkField): TuTaskBase | null =>
+const live = <R extends LinkReadRow>(row: R | undefined): row is R => !!row && !row.deleted_at;
+const sameFolder = (a: LinkReadRow, b: LinkReadRow) => (a.folder_id ?? null) === (b.folder_id ?? null);
+const linkOf = (row: LinkReadRow, field: LinkField): TuTaskBase | null =>
   field === 'base' ? readBase(row.own_values) : readDueBase(row.own_values);
-export function rowsById<T extends LinkRow>(rows: readonly T[]): Map<string, T> {
+export function rowsById<T extends { id: string }>(rows: readonly T[]): Map<string, T> {
   return new Map(rows.map(r => [r.id, r]));
 }
 
@@ -44,7 +50,7 @@ export function rowsById<T extends LinkRow>(rows: readonly T[]): Map<string, T> 
  * through `row`, a loop above it, or a chain deeper than BASE_DEPTH_LIMIT; a missing or other-folder ancestor above the
  * direct base just ends the chain (that ancestor's own link is the broken one).
  */
-export function readLink(rows: Rows, row: LinkRow, field: LinkField = 'base'): LinkRead {
+export function readLink(rows: ReadonlyMap<string, LinkReadRow>, row: LinkReadRow, field: LinkField = 'base'): LinkRead {
   const link = linkOf(row, field);
   if (!link) return { kind: 'none' };
   const base = rows.get(link.id);
@@ -53,7 +59,7 @@ export function readLink(rows: Rows, row: LinkRow, field: LinkField = 'base'): L
   if (!sameFolder(row, base)) return { kind: 'broken', base: link.id, reason: 'other-folder' };
   if (field === 'base') {
     const seen = new Set([row.id]);
-    let cur: LinkRow | undefined = base, steps = 1;
+    let cur: LinkReadRow | undefined = base, steps = 1;
     while (cur) {
       if (seen.has(cur.id)) return { kind: 'broken', base: link.id, reason: 'cycle' };
       seen.add(cur.id);
@@ -68,7 +74,7 @@ export function readLink(rows: Rows, row: LinkRow, field: LinkField = 'base'): L
 }
 
 /** The date `row` would hold from its link (only for a 'linked' read), or undefined when it does not count from one. */
-export function countedDate(rows: Rows, row: LinkRow, field: LinkField = 'base'): string | null | undefined {
+export function countedDate(rows: ReadonlyMap<string, LinkReadRow>, row: LinkReadRow, field: LinkField = 'base'): string | null | undefined {
   const read = readLink(rows, row, field);
   return read.kind === 'linked' ? read.date : undefined;
 }
@@ -80,8 +86,8 @@ export type LinkedChange = { id: string; field: 'do' | 'due'; date: string | nul
  * one of them directly (same folder, not deleted, its read 'linked' or a loop only above it) gets a new date from it, and
  * the walk goes on from each task whose date changed. Done/skipped tasks stay and stop the chain. Visited set + depth cap 32.
  */
-export function linkedDateChanges(rows: Rows, moved: ReadonlyMap<string, string | null>): LinkedChange[] {
-  const followers = new Map<string, { row: LinkRow; field: LinkField }[]>();
+export function linkedDateChanges(rows: ReadonlyMap<string, LinkMoveRow>, moved: ReadonlyMap<string, string | null>): LinkedChange[] {
+  const followers = new Map<string, { row: LinkMoveRow; field: LinkField }[]>();
   for (const row of rows.values()) {
     if (!live(row)) continue;
     for (const field of ['base', 'due_base'] as const) {
@@ -215,6 +221,16 @@ export function linkRuleOps(planned: readonly TuOp[], rows: readonly LinkRow[], 
     if (op.kind === 'task.move' || ongoingReturnTo(op)) commandMoves.add(op.id);
     if (op.kind === 'task.set' && op.group === 'due') commandDue.add(op.id);
   }
+  // Dates this command gives by hand: a follower moved to what its link counts to from them keeps its link.
+  const commandDate = new Map<string, string | null>();
+  for (const op of planned) if (op.kind === 'task.move' && !isLinkedOp(op)) commandDate.set(op.id, op.to.do_date);
+  const countsTo = (row: LinkRow, field: LinkField, date: string | null): boolean => {
+    const link = linkOf(row, field), base = link ? getTask(link.id) : undefined;
+    if (!link || !live(base) || !sameFolder(row, base) || date === null) return false;
+    const from = commandDate.has(link.id) ? commandDate.get(link.id)! : base.do_date;
+    const counted = from ? applyGap(from, link.gap) : null;
+    return counted !== null && (counted === date || (field === 'base' && countedWhen(row, counted).do_date === date));
+  };
   const out: TuOp[] = [];
   const drops = new Map<string, Set<LinkField>>();
   const dropLink = (id: string, field: LinkField) => {
@@ -228,13 +244,13 @@ export function linkRuleOps(planned: readonly TuOp[], rows: readonly LinkRow[], 
     const row = getTask(op.id);
     if (!row) continue;
     if (op.kind === 'task.move' && op.undoOf === undefined) {
-      dropLink(op.id, 'base');
+      if (!countsTo(row, 'base', op.to.do_date)) dropLink(op.id, 'base');
       moved.set(op.id, op.to.do_date);
     } else if (ongoingReturnTo(op)) {
       dropLink(op.id, 'base');
       moved.set(op.id, ongoingReturnTo(op)!.do_date);
     } else if (op.kind === 'task.set' && op.group === 'due') {
-      dropLink(op.id, 'due_base');
+      if (!countsTo(row, 'due_base', op.value.due_date)) dropLink(op.id, 'due_base');
     } else if (op.kind === 'task.set' && op.group === 'folder' && (op.value.folder_id ?? null) !== (row.folder_id ?? null)) {
       dropLink(op.id, 'base');
       dropLink(op.id, 'due_base');
