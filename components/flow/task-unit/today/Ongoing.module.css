@@ -35,6 +35,59 @@
 .traceT { overflow-wrap: anywhere; font-size: 16px; color: var(--v4-ink); }
 .traceP { font-size: 13px; color: var(--v4-ink2); }
 @media (max-width: 380px) { .row { grid-template-columns: 40px minmax(0, 1fr) max-content; } }
+/* D1 (today2-v2.html s4a · s4sheet): subtask check rows under ongoing items and inside OngoingSheet. */
+.subList { padding-inline-start: 36px; }
+@media (max-width: 380px) { .subList { padding-inline-start: 32px; } }
+.subRow { display: grid; grid-template-columns: 44px minmax(0, 1fr) max-content; align-items: center; min-height: 44px; }
+.sheetSubRow { padding-inline: 4px; }
+.subCheck.subCheck {
+  display: grid; place-items: center; width: 44px; min-width: 44px; min-height: 44px; padding: 0;
+  border: 0; border-radius: 8px; background: none; color: var(--v4-ink); cursor: pointer;
+}
+.subCheck.subCheck:hover, .subCheck.subCheck:focus-visible { background: var(--v4-press); }
+.subCheck > span {
+  display: grid; place-items: center; width: 20px; height: 20px; border-radius: 5px;
+  border: 1.5px solid var(--v4-cbb); font-size: 12px; font-weight: 700; line-height: 1; color: transparent;
+}
+.subCheck[aria-pressed='true'] > span { background: var(--v4-flow); border-color: var(--v4-flow); color: var(--v4-onacc); }
+.subCheck:disabled { opacity: .45; cursor: default; }
+.subCheck[data-milestone-mark] { cursor: default; color: var(--v4-flow); }
+.subCheck[data-milestone-mark] > span { border: 0; font-size: 16px; color: var(--v4-flow); }
+.subMain.subMain {
+  display: grid; gap: 2px; min-width: 0; min-height: 44px; padding: 8px 4px;
+  border: 0; border-radius: 8px; background: none; text-align: start; align-content: center; color: var(--v4-ink);
+}
+.subMain.subMain:hover, .subMain.subMain:focus-visible { background: var(--v4-press); }
+.subTitle { overflow-wrap: anywhere; font-size: 16px; line-height: 22px; color: var(--v4-ink); }
+.subDone { color: var(--v4-donetx, var(--v4-ink3)); }
+.subMeta { font-size: 13px; line-height: 18px; color: var(--v4-ink2); font-variant-numeric: tabular-nums; }
+.subMenu.subMenu {
+  display: grid; place-items: center; width: 44px; min-width: 44px; min-height: 44px; padding: 0;
+  border: 0; border-radius: 8px; background: none; font-size: 18px; letter-spacing: 1px; color: var(--v4-more);
+}
+.subMenu.subMenu:hover, .subMenu.subMenu:focus-visible { background: var(--v4-press); }
+.subMore.subMore {
+  display: flex; align-items: center; min-height: 44px; padding: 0 16px 0 44px;
+  border: 0; background: none; font: inherit; font-size: 13px; font-weight: 600; color: var(--v4-accd); text-align: start;
+}
+.sheetSubs { margin: 0 0 12px; padding: 0 0 4px; border-bottom: 1px solid var(--v4-line); }
+:global(section[data-v4-sheet="menu"][data-v4-menu-kind="ongoing"]):has(.sheetSubs) { max-height: 86dvh; }
+.sheetSubHead { display: flex; align-items: baseline; gap: 6px; padding: 0 16px 4px; font-size: 13px; line-height: 18px; font-weight: 600; color: var(--v4-ink2); }
+.sheetSubCount { font-weight: 400; color: var(--v4-ink3); font-variant-numeric: tabular-nums; }
+.subWriteRow { display: flex; align-items: center; gap: 8px; min-height: 44px; padding: 0 16px 0 48px; }
+.subInput {
+  flex: 1; min-width: 0; min-height: 44px; padding: 8px 0; border: 0; border-radius: 0;
+  background: transparent; color: var(--v4-ink); font: inherit; font-size: 15px; line-height: 22px;
+}
+.subInput:focus, .subInput:focus-visible { outline: none; }
+.subInput::placeholder { color: var(--v4-ink3); opacity: 1; }
+.subWriteRow:focus-within { background: var(--v4-tint); }
+.subAddBtn.subAddBtn {
+  flex: none; min-height: 36px; padding: 0 12px; border: 0; border-radius: 8px;
+  background: var(--v4-acc); color: var(--v4-onacc); font-size: 13px; font-weight: 600; white-space: nowrap;
+}
+.subAddBtn.subAddBtn:hover, .subAddBtn.subAddBtn:focus-visible { background: var(--v4-acc); }
+.subAddBtn:disabled { opacity: .45; }
 /* PC(넓은 화면) 날짜 머리 아래 '하는 중' 접힘/펼침 칸 (5회차) */
 .pcBox { margin: 2px 6px 8px; border-radius: var(--v4-box-r, 12px); background: var(--v4-field); color: var(--v4-ink); }
 .pcBar {

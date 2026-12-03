@@ -86,26 +86,37 @@ test('하위: 하위 badge, "위: … · 날짜는 위를 따라요", no date ch
   assert.deepEqual(keys(group(html, 'danger'), 'data-v4-menu-row'), ['delete']);
 });
 
-test('하는 중: 하는 중 badge, 끝내기 · 기록하기 · 잠시 멈추기 · 메모, 옮기기 (the mark stays), 폴더 바꾸기 · 하위 할 일 추가 · 일반 할 일로 바꾸기, 지우기', () => {
+test('하는 중: 하는 중 badge, 하위 목록 + 쓰기 줄, 끝내기 · 기록하기 · 잠시 멈추기 · 메모, 큰 자세히 보기 줄, 옮기기, 폴더 바꾸기 · 일반 할 일로 바꾸기, 지우기', () => {
   const a = task('a', '책 읽기', { do_time: '20:00:00', ext: { ongoing: { mode: 'active', started_on: '2026-11-28', active_since: '2026-11-28' } } });
-  const s = store([a]);
+  const c1 = task('c1', '1장 읽기', { parent_id: 'a', folder_id: null, do_unit: 'none', do_date: null, do_time: null, status: 'done' });
+  const c2 = task('c2', '2장 읽기', { parent_id: 'a', folder_id: null, do_unit: 'day', do_date: TODAY, do_time: '14:00:00' });
+  const s = store([a, c1, c2]);
   const row = rowsOf(s, [a], folders, TODAY)[0];
   const actions = { moveWhen: noop, pickFolder: noop, remove: noop };
   const html = renderToStaticMarkup(React.createElement(OngoingSheet, { store: s, row, today: TODAY, writable: true, close: noop, record: noop, detail: noop, actions }));
   skeleton(html);
   assert.match(html, /data-v4-menu-kind="ongoing"/);
-  assert.ok(html.includes('>하는 중</span>') && html.includes('자세히 ›') && html.includes('이사 준비 · 시작 11/28'));
+  assert.ok(html.includes('>하는 중</span>') && html.includes('이사 준비 · 시작 11/28'));
+  assert.doesNotMatch(html, /data-v4-menu-meta="">[^]*?자세히 ›/, 'head no longer carries small 자세히 ›');
+  assert.ok(html.indexOf('data-v4-ongoing-sheet-subs=""') < html.indexOf('data-v4-menu-group="tiles"'), 'subtasks sit above tiles');
+  assert.match(html, /data-v4-ongoing-sub-count="">1\/2</);
+  assert.match(html, /placeholder="\+ 하위 할 일"/);
+  assert.match(html, /data-v4-ongoing-sub-when="">오늘 14:00</);
   assert.deepEqual(keys(group(html, 'tiles'), 'data-v4-menu-tile'), ['done', 'progress', 'pause', 'memo']);
   assert.ok(group(html, 'tiles').includes('>잠시 멈추기<'));
+  assert.ok(html.indexOf('data-v4-menu-group="tiles"') < html.indexOf('data-v4-menu-group="detail"'), 'big 자세히 보기 sits below tiles');
+  assert.ok(html.indexOf('data-v4-menu-group="detail"') < html.indexOf('data-v4-menu-group="date"'), 'big 자세히 보기 sits above 옮기기');
+  assert.ok(group(html, 'detail').includes('자세히 보기') && group(html, 'detail').includes('날짜 · 폴더 · 기록 · 링크'));
   assert.ok(group(html, 'date').includes('옮기기') && group(html, 'date').includes('옮겨도 하는 중 표시는 남아요'));
-  assert.deepEqual(keys(group(html, 'change'), 'data-v4-menu-row'), ['folder-pick', 'child', 'return']);
-  assert.ok(group(html, 'change').includes('일반 할 일로 바꾸기') && group(html, 'change').includes('하위 할 일 추가'));
+  assert.deepEqual(keys(group(html, 'change'), 'data-v4-menu-row'), ['folder-pick', 'return']);
+  assert.ok(group(html, 'change').includes('일반 할 일로 바꾸기') && !html.includes('하위 할 일 추가 —') && !html.includes('자세히의 하위 할 일 칸에서 써요'));
   assert.deepEqual(keys(group(html, 'danger'), 'data-v4-menu-row'), ['delete']);
   // Paused: the tile says 다시 시작. Outside TaskActions: only what the sheet does on its own.
   const paused = rowsOf(store([{ ...a, ext: { ongoing: { mode: 'paused', started_on: '2026-11-28', active_since: '2026-11-28' } } }]),
     [{ ...a, ext: { ongoing: { mode: 'paused', started_on: '2026-11-28', active_since: '2026-11-28' } } }], folders, TODAY)[0];
   assert.ok(renderToStaticMarkup(React.createElement(OngoingSheet, { store: s, row: paused, today: TODAY, writable: true, close: noop, record: noop })).includes('>다시 시작<'));
   const bare = renderToStaticMarkup(React.createElement(OngoingSheet, { store: s, row, today: TODAY, writable: true, close: noop, record: noop }));
+  assert.equal(group(bare, 'detail'), '');
   assert.equal(group(bare, 'date'), '');
   assert.deepEqual(keys(group(bare, 'change'), 'data-v4-menu-row'), ['return']);
   assert.equal(group(bare, 'danger'), '');

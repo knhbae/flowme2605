@@ -90,10 +90,12 @@ function MenuRow({r}:{r:MenuRowSpec}){
     data-v4-menu-row={r.key} {...r.attrs} onClick={r.onClick}>{body}</button>;
 }
 
-export function TaskMenuSheet({kind,title,badge,meta,detail,top,tiles,date,rows,after,danger,close,label='할 일 메뉴',anchor=null,escape=false,error}:{
+export function TaskMenuSheet({kind,title,badge,meta,detail,detailSub,top,tiles,date,rows,after,danger,close,label='할 일 메뉴',anchor=null,escape=false,error}:{
   kind:MenuKind;title:React.ReactNode;badge?:React.ReactNode;meta:React.ReactNode;
   /** '자세히 ›' beside the date · folder line; absent: not offered. */
   detail?:()=>void;
+  /** When set, moves '자세히' out of the head meta into a full-width 52px '자세히 보기' row below the tiles. */
+  detailSub?:string;
   /** The 시간표 v5 slot (setMenuTop): one first row right under the head. */
   top?:React.ReactNode;
   tiles:readonly MenuTileSpec[];
@@ -128,10 +130,12 @@ export function TaskMenuSheet({kind,title,badge,meta,detail,top,tiles,date,rows,
     aria-label={label} onClick={e=>e.stopPropagation()}>
     <div className={v4.menuTop}><SheetHead title={title} close={close}>{badge}</SheetHead></div>
     <div className={v4.menuMeta+' '+m.meta} data-v4-menu-meta=""><span>{meta}</span>
-      {detail&&<button type="button" className={m.detail} data-v4-detail="" onClick={detail}>자세히 ›</button>}</div>
+      {detail&&!detailSub&&<button type="button" className={m.detail} data-v4-detail="" onClick={detail}>자세히 ›</button>}</div>
     {top}
     <div className={v4.tiles} data-v4-menu-group="tiles">{tiles.map(t=><button type="button" key={t.key} data-v4-menu-tile={t.key} aria-pressed={t.pressed}
       disabled={t.disabled} onClick={t.onClick}><span className={v4.ico}>{t.glyph}</span><span className={v4.tlb}>{t.label}</span></button>)}</div>
+    {detail&&detailSub&&<div className={m.detailWrap} data-v4-menu-group="detail"><button type="button" className={m.detailBig} data-v4-detail="" onClick={detail}>
+      <span className={m.detailTitle}>자세히 보기</span><span className={m.detailSub}>{detailSub}</span><span className={m.detailChev} aria-hidden="true">›</span></button></div>}
     {isDateSpec(date)?<div data-v4-menu-group="date"><div className={v4.qlabel} id={qid}>{date.label}{date.note&&<span className={m.qnote}>{date.note}</span>}</div>
       <div className={v4.qd} role="group" aria-labelledby={qid}>{date.chips.map(c=>
         <button type="button" key={c.key} aria-pressed={c.key==='pick'?undefined:!!c.pressed} disabled={c.disabled} aria-label={pop && c.key==='pick'?c.label:undefined}

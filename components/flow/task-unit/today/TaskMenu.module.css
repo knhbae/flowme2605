@@ -18,3 +18,14 @@
 /* PC 240px popover: the 날짜 고르기 chip is an icon, rows a bit tighter. */
 .pop .pick svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; vertical-align: middle; }
 .pop .rs { display: none; }
+/* D1 (today2-v2.html s4sheet): full-width 52px '자세히 보기' row below tiles in the ongoing sheet. */
+.detailWrap { padding: 0 16px 12px; }
+.detailBig.detailBig {
+  display: flex; align-items: center; gap: 8px; width: 100%; min-height: 52px; padding: 8px 12px 8px 16px;
+  border: 0; border-radius: var(--v4-r-md, 12px); background: var(--v4-sheetfield);
+  color: var(--v4-ink); text-align: start;
+}
+.detailBig.detailBig:hover, .detailBig.detailBig:focus-visible { background: var(--v4-press); }
+.detailTitle { flex: none; font-size: 16px; line-height: 24px; font-weight: 600; color: var(--v4-ink); white-space: nowrap; }
+.detailSub { flex: 1; min-width: 0; margin-inline-start: auto; font-size: 13px; line-height: 18px; font-weight: 400; color: var(--v4-ink2); text-align: end; overflow-wrap: anywhere; }
+.detailChev { flex: none; font-size: 18px; line-height: 1; color: var(--v4-ink2); }
