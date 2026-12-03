@@ -994,3 +994,37 @@
 @media (prefers-reduced-motion: reduce) {
   .root :global(button[data-v4-pop]), .doneCnt .bump { animation: none; }
 }
+
+/* ---- today2 D6a: 지난 날 [모두 | 끝낸 것만] + [폴더 ▾] ---- */
+.pastChips { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding: 4px 16px 8px; background: var(--v4-bg); }
+.root .pastChip { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-height: 44px; max-width: 100%; padding: 0 14px;
+  border: 0; border-block: 4px solid transparent; border-radius: var(--v4-r-pill); background: var(--v4-field); background-clip: padding-box;
+  font: inherit; font-size: 13px; font-weight: 600; color: var(--v4-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.root .pastChip:active { background: var(--v4-press); background-clip: padding-box; }
+.root .pastChip[aria-pressed="true"],
+.root .pastChip[data-on="true"] { background: var(--v4-accbg); background-clip: padding-box; color: var(--v4-ink);
+  box-shadow: inset 0 0 0 1.5px var(--v4-sel-line); font-weight: 600; }
+.root .pastChip[aria-pressed="true"]::before { content: "✓ "; font-weight: 700; color: var(--v4-accd); }
+.root .pastFolderChip { max-width: min(55vw, 220px); }
+.pastOd { width: calc(100% - 32px); margin: 4px 16px 8px; padding: 0 12px; background: var(--v4-latebg); color: var(--v4-late); }
+.pastDoneList { padding: 0 8px 8px; }
+.pastDoneRow { display: flex; align-items: flex-start; min-height: 48px; padding: 0 2px 0 4px; }
+.pastDoneMark { flex: none; width: 44px; height: 46px; display: grid; place-items: center; }
+.pastDoneMark > span { width: 22px; height: 22px; border-radius: 50%; background: var(--v4-flow); color: var(--v4-onacc);
+  display: grid; place-items: center; font-size: 12px; font-weight: 700; }
+.root .pastDoneBody { flex: 1; min-width: 0; min-height: 46px; padding: 10px 4px 10px 0; border: 0; background: none;
+  text-align: start; font: inherit; color: var(--v4-ink); cursor: pointer; }
+.root .pastDoneBody:active { background: var(--v4-press); border-radius: var(--v4-r-sm); }
+.pastDoneTitle { display: block; font-size: 16px; line-height: 22px; color: var(--v4-donetx, var(--v4-ink3)); overflow-wrap: anywhere; }
+.pastDoneMeta { display: block; margin-top: 2px; font-size: 13px; line-height: 18px; color: var(--v4-ink2); overflow-wrap: anywhere; }
+.pastDoneRp { color: var(--v4-flow-ink); font-weight: 600; }
+.root .pastDoneMore { flex: none; width: 44px; min-width: 44px; min-height: 46px; padding: 0; border: 0; background: none;
+  color: var(--v4-more); font-size: 18px; display: grid; place-items: center; }
+.root .pastDoneMore:active { background: var(--v4-press); border-radius: var(--v4-r-sm); }
+.pastFolderList { display: flex; flex-direction: column; gap: 2px; padding: 0 4px 8px; }
+.root .pastFolderList > button { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 48px; padding: 0 12px; border: 0;
+  border-radius: var(--v4-r-md); background: none; font: inherit; font-size: 16px; color: var(--v4-ink); text-align: start; }
+.root .pastFolderList > button:active { background: var(--v4-press); }
+.root .pastFolderList > button[aria-pressed="true"] { background: var(--v4-accbg); color: var(--v4-ink);
+  box-shadow: inset 0 0 0 1.5px var(--v4-sel-line); font-weight: 600; }
+.root .pastFolderList > button[aria-pressed="true"]::before { content: "✓ "; color: var(--v4-accd); font-weight: 700; }
