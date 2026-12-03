@@ -392,6 +392,15 @@ export function MilestoneDeleteSheet({
  * lost connection reads '기기에 보관했어요…', a refusal '저장하지 못했어요', with 저장 상태 in place of 보기. The
  * 10-second timer starts once the change has an answer.
  */
+/**
+ * 이동 알림은 명령을 따라간다 (Codex int-v14 r2 FIX 1): '…옮겼어요 [보기][되돌리기]' is said once for a move, when its command
+ * is applied — with the toast open, or after it closed while the move waited (저장 상태, 닫기, the 10 seconds) and a retry
+ * or the automatic resend got it through. `announced`: the move it was last said for. A move undone or replaced is not said.
+ */
+export function moveToastDue(move: { firstOpId: string } | null, phase: SendPhase, announced: string | null): boolean {
+  return !!move && phase === 'sent' && announced !== move.firstOpId;
+}
+
 export function V14ChangeToast({
   line1,
   line2,
@@ -701,6 +710,12 @@ export function FolderV2Detail({
   const [lastMove, setLastMove] = useState<LastMoveUndo | null>(null);
   const [toastOpen, setToastOpen] = useState(false);
   const movePhase = useSendPhase(store, lastMove?.watch);
+  const announcedMove = useRef<string | null>(null);
+  useEffect(() => {
+    if (!moveToastDue(lastMove, movePhase, announcedMove.current)) return;
+    announcedMove.current = lastMove!.firstOpId;
+    setToastOpen(true);
+  }, [lastMove, movePhase]);
   const [changeViewOpen, setChangeViewOpen] = useState(false);
   const [freshMovedIds, setFreshMovedIds] = useState<ReadonlySet<string>>(() => new Set());
   const [freshChangedMsId, setFreshChangedMsId] = useState<string | null>(null);
@@ -764,6 +779,8 @@ export function FolderV2Detail({
         setMoveRefused(true);
         return;
       }
+      // The link rule could not be loaded: the store said '잠시 뒤 다시 해 주세요'; nothing moved, the sheet stays.
+      if (e instanceof RangeError && e.message === 'link-rule-unavailable') return;
       throw e;
     }
     setDateSheetMsId(null);

@@ -20,7 +20,7 @@ const req = createRequire(__filename);
 const cssNames: Record<string, unknown> = new Proxy({}, { get: (_t, key) => (key === 'default' ? cssNames : key === '__esModule' || typeof key !== 'string' ? undefined : key) });
 req.extensions['.css'] = m => { m.exports = cssNames; };
 Object.assign(globalThis, { React });
-const { V14ChangeToast } = req('./FolderV2Detail') as typeof import('./FolderV2Detail');
+const { V14ChangeToast, moveToastDue } = req('./FolderV2Detail') as typeof import('./FolderV2Detail');
 
 const owner = 'synthetic-milestone-toast';
 const now = Date.UTC(2026, 11, 3, 3);
@@ -87,6 +87,34 @@ test('FIX 3: a 503 never reads 옮겼어요 — it stays 보내는 중, then 기
     await store.retrySync();
     await store.flush();
     assert.equal(sendPhase(store, watch), 'sent');
+  } finally { store.close(); }
+});
+
+test('r2 FIX 1: the move notice follows its command: closed at 503 via 저장 상태, it comes back with 옮겼어요 once the retry is applied', async () => {
+  let down = false;
+  const { store, moveMs } = await setup(server => async r => down && r.kind === 'apply' ? { ok: false, reason: 'unavailable' } as never : server.handle(owner, r));
+  try {
+    down = true;
+    const watch = await moveMs();
+    const move = { firstOpId: watch!.firstOpId! };
+    let announced: string | null = null;
+    const phaseNow = () => shownSendPhase(sendPhase(store, watch), true);
+    assert.equal(moveToastDue(move, 'sending', announced), false, 'not while it is on its way');
+    await store.flush().catch(() => {});
+    assert.equal(phaseNow(), 'waiting');
+    assert.equal(moveToastDue(move, phaseNow(), announced), false, '503: 기기에 보관했어요, no 옮겼어요');
+    // The person taps 저장 상태 (the toast closes), then 다시 시도: the server applies the move.
+    down = false;
+    await store.retrySync();
+    await store.flush();
+    assert.equal(phaseNow(), 'sent');
+    assert.equal(moveToastDue(move, phaseNow(), announced), true, 'the closed toast opens again');
+    announced = move.firstOpId;
+    const html = toast('sent');
+    assert.ok(html.includes(LINE1) && html.includes(LINE2) && html.includes('>보기<') && html.includes('>되돌리기<'));
+    assert.equal(moveToastDue(move, 'sent', announced), false, 'said once');
+    assert.equal(moveToastDue(null, 'sent', null), false, 'a move undone is not said');
+    assert.equal(moveToastDue(move, 'failed', null), false, 'a refused move never reads 옮겼어요');
   } finally { store.close(); }
 });
 
