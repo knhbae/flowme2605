@@ -39,7 +39,7 @@ function memorySettings(repo:TuMemoryBackend,owner:string):unknown{
 }
 export function memoryFlow(repo:TuMemoryBackend,owner:string,request:unknown,now=Date.now(),datesOpen=true){
   demand(!repo.accountErased(owner),'unauthenticated');
-  demand(validFlowRequest(request),'invalid');
+  demand(validFlowRequest(request,datesOpen),'invalid');
   const s=repo.flowSnapshot(owner);demand(s.state==='moved','not-enabled');
   if(request.kind==='list')return exportState(s);
   demand(request.epoch===s.epoch,'epoch-mismatch');
@@ -64,12 +64,13 @@ export function createFlowHandler(env:Env,fetcher:typeof fetch=fetch,local?:TuMe
     if(!/^Bearer [a-zA-Z0-9_.-]{20,8192}$/.test(auth)||(memory?!fixture:auth.startsWith('Bearer tu-local-fixture.')))return open?failure('unauthenticated',401):notFound();
     try{
       const body=await readTuJson(request);
-      if(!open&&(!validFlowRequest(body)||!DRAFT_ONLY_KINDS.has(body.kind)))return notFound();
-      demand(validFlowRequest(body),'invalid');
-      // 읽기 수준 게이트: Flow drafts and imports carry the same rows as task writes, so the same floor applies.
-      const gate=readTuReadGate(env),level=tuReadLevel(request.headers);
+      // 읽기 수준 게이트: Flow drafts and imports carry the same rows as task writes, so the same floor applies. The request
+      // may carry the v1.4 D4' keys only with the dates gate open (FLOWME_TU_DATES_WRITE on, read level 3); closed, the
+      // checks are those of ad7c2f0a.
+      const gate=readTuReadGate(env),level=tuReadLevel(request.headers),datesOpen=datesWriteOpen(gate,level);
+      if(!open&&(!validFlowRequest(body,datesOpen)||!DRAFT_ONLY_KINDS.has(body.kind)))return notFound();
+      demand(validFlowRequest(body,datesOpen),'invalid');
       if(level<gate.minRead)return gated('read-level');
-      const datesOpen=datesWriteOpen(gate,level);
       if(memory&&fixture){
         const repo=local??(await import('./memory-backend')).localTuBackend;
         if(!open&&!draftOnlyAllowed(body.kind,memorySettings(repo,fixture[1])))return notFound();

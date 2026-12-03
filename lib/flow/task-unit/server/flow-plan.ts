@@ -1,10 +1,21 @@
 import {addDays} from '../compute/dates';
 import {randomUUID} from 'node:crypto';
 import type {FlowWrite} from '../flow/api';
-import type {FlowDraft,FlowPublic} from '../flow/types';
+import type {FlowDraft,FlowDraftV14,FlowPublic,TakeChoiceV14} from '../flow/types';
 import {blankRows,demand,nextExt,type Plan,type Snapshot,type Version} from './flow-state';
 import {createImport,editImport} from './flow-import';
 import {cleanSource,isSourceKind} from '../flow/source';
+import {choiceFitsDraft,validDraft} from './flow-wire';
+
+/**
+ * 묶음 v1.4 D4' (only reachable with the dates gate open: flow-wire validFlowRequest `v14`):
+ * - a take choice with `anchors`/`sections` must fit the version it takes (choiceFitsDraft). A published Flow is still read
+ *   without milestones (lenientPublic), so for now only a choice naming none fits, and the import is the one it was;
+ * - a draft with the D4' keys is refused ('flow-v14-pending') until the Flow editor, publish (lenientPublic) and import
+ *   (flow-import) place 'fixed' steps and milestones (dev-v14-parse note): the editor would open a step it cannot draw.
+ */
+const choiceV14=(c:object)=>'anchors' in c||'sections' in c;
+const fits=(c:TakeChoiceV14,flow:FlowPublic)=>!choiceV14(c)||choiceFitsDraft(c,flow as FlowDraftV14);
 
 export function planFlow(s:Snapshot,r:FlowWrite,published:FlowPublic|null,now=Date.now()):Plan{
   demand(s.state==='moved','not-enabled');demand(s.epoch===r.epoch,'epoch-mismatch');
@@ -13,6 +24,7 @@ export function planFlow(s:Snapshot,r:FlowWrite,published:FlowPublic|null,now=Da
   const p:Plan={from:s.cursor,to:s.cursor,epoch:s.epoch,rows:blankRows(),removedDrafts:[],outcome:{},publication:null};
   if(r.kind==='import.create'){
     demand(published&&published.flowId===r.flowId&&published.versionId===r.versionId,'not-found');
+    demand(fits(r.choice,published),'invalid');
     p.publication={id:r.flowId,version:r.versionId};
     createImport(s,p,published,r,stamp);return p;
   }
@@ -22,6 +34,7 @@ export function planFlow(s:Snapshot,r:FlowWrite,published:FlowPublic|null,now=Da
     if(r.kind==='import.again'){
       const flow=i.flow_ref.flow;
       demand(s.repeatableFlows.includes(flow.flowId),'not-found');
+      demand(fits(r.choice,flow),'invalid');
       p.publication={id:flow.flowId,version:null};
       createImport(s,p,flow,r,stamp);
     }
@@ -37,6 +50,7 @@ export function planFlow(s:Snapshot,r:FlowWrite,published:FlowPublic|null,now=Da
   // ext: the plan text and page words (20261124100000): a value sets, null removes, a key left out keeps (Codex 11/24 P1).
   const save=(d:FlowDraft,v:Version)=>{p.rows.versions.push({...v,title:d.title,summary:d.summary,anchor:d.anchor,source:cleanSource(d.source),author_label:d.authorLabel,
     steps:d.steps,ext:nextExt(v.ext,d),seq:++p.to});p.outcome.versionId=v.id;};
+  if(r.kind==='draft.create'||r.kind==='draft.save')demand(validDraft(r.draft),'flow-v14-pending');
   if(r.kind==='draft.create'){
     demand(h0||s.folders.some(f=>f.id===r.folderId&&!f.deleted_at),'folder-missing');
     demand(!h0||h.source_folder_id===r.folderId,'folder-missing');

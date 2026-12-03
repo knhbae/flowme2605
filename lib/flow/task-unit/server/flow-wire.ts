@@ -90,8 +90,9 @@ export function lenientPublic(x:unknown):FlowPublic|null{
 }
 
 // ───────── v1.4 D4' (TECH-DESIGN §1): milestones, 묶음, calendar days and calendar 마감 ─────────
-// Not wired into validFlowRequest yet: the import, projection and Flow screens place `when.unit` by FlowUnit only, so a v1.4
-// draft is taken only where a caller asks for it (behind the write switch, after level-3 read). The old checks above refuse it.
+// validFlowRequest reads these only with its `v14` flag (flow-handler: the dates gate, FLOWME_TU_DATES_WRITE on and read
+// level 3). Off, the old checks above refuse them, as on ad7c2f0a. flow-plan then fits a take choice to its version
+// (choiceFitsDraft) and keeps v1.4 drafts out of storage until the editor, publish and import place them.
 
 /** 'MM-DD' (a year-less day: 02-29 is a day, rule '라' finds its year) or a real 'YYYY-MM-DD'. */
 const MONTH_DAYS=[31,29,31,30,31,30,31,31,30,31,30,31];
@@ -199,15 +200,20 @@ function choice(x:unknown):x is TakeChoice{
     &&x.selected.every(id)&&unique(x.selected)&&obj(x.past)&&Object.entries(x.past).every(([k,v])=>x.selected instanceof Array&&x.selected.includes(k)&&
       fields(v,'action','day')&&(v.action==='date'?isTuDate(v.day):['today','done','omit'].includes(String(v.action))&&v.day===undefined));
 }
-export function validFlowRequest(x:unknown):x is FlowRequest{
+/**
+ * `v14` (the dates gate open): a draft may be a FlowDraftV14 and a take choice a TakeChoiceV14. Off (the default), exactly
+ * the checks of ad7c2f0a: the D4' keys are refused as unknown.
+ */
+export function validFlowRequest(x:unknown,v14=false):x is FlowRequest{
   if(!obj(x))return false;if(x.kind==='list')return fields(x,'kind');
   if(!id(x.requestId)||!integer(x.epoch,1,2147483647))return false;
   const shape=(s:string,opt='')=>fields(x,'kind requestId epoch '+s,opt);
   const base=integer(x.base,0,Number.MAX_SAFE_INTEGER),f=isPublicKey(x.flowId)&&base,i=id(x.importId)&&base;
-  const take=()=>choice(x.choice)&&line(x.folderName,100)&&String(x.folderName).trim().length>0&&isTuDate(x.today);
+  const draft=(d:unknown)=>validDraft(d)||v14&&validDraftV14(d);
+  const take=()=>(choice(x.choice)||v14&&validTakeChoiceV14(x.choice))&&line(x.folderName,100)&&String(x.folderName).trim().length>0&&isTuDate(x.today);
   switch(x.kind){
-    case 'draft.create':return shape('folderId draft','flowId base')&&id(x.folderId)&&validDraft(x.draft)&&(f||x.flowId===undefined&&x.base===undefined);
-    case 'draft.save':return shape('flowId base draft')&&f&&validDraft(x.draft);
+    case 'draft.create':return shape('folderId draft','flowId base')&&id(x.folderId)&&draft(x.draft)&&(f||x.flowId===undefined&&x.base===undefined);
+    case 'draft.save':return shape('flowId base draft')&&f&&draft(x.draft);
     case 'flow.publish':return shape('flowId base confirmed')&&f&&x.confirmed===true;
     case 'flow.withdraw':case 'draft.discard':return shape('flowId base')&&f;
     case 'import.create':return shape('flowId versionId choice folderName today')&&isPublicKey(x.flowId)&&isVersionKey(x.versionId)&&take();
