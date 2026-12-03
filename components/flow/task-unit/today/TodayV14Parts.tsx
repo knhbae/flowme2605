@@ -1,6 +1,7 @@
 'use client';
 // v1.4 Today screen parts (M5 + e5 + adds B):
-// - MissedRepeatsBanner (1~3 rows with [한 번 했음][넘기기]; 4+ folded to '놓친 반복 N개 [보기]' + sheet)
+// - MissedRepeatsBanner (오늘 화면 정리 2 — D4: one quiet line '놓친 반복 N ›' that opens the [한 번 했음][넘기기] sheet)
+// - YesterdayAsk ('어제 못 한 일 N' [오늘로][날짜 빼기], the day after only) and LateDueRows ('마감 12/2 · 2일 지남'), D4
 // - TodayFolderFoldRow (5+ foldable open items in same folder -> '폴더 · N개 더 [펼치기]')
 // - DueSoonChip ('오늘 마감' / '곧 마감 · N일 남음' neutral grey chip)
 // - DueSoonPastRows (date-passed tasks within 3 days of due_date surfaced unfolded on Today)
@@ -8,9 +9,12 @@
 // Only rendered when V14_UI is enabled (or explicitly in unit tests).
 import { useMemo, useState } from 'react';
 import { checkCommand } from '../../../../lib/flow/task-unit/actions/commands';
-import { eulReul } from '../../../../lib/flow/task-unit/compute/today-d4';
+import { addDays } from '../../../../lib/flow/task-unit/compute/dates';
+import { dueLateLabel, overdueMoveOps, ownPlaceOnList, type OverdueItem } from '../../../../lib/flow/task-unit/compute/overdue';
+import { doneText, eulReul, movedText, movingText } from '../../../../lib/flow/task-unit/compute/today-d4';
+import { todayPeriodLabel } from '../../../../lib/flow/task-unit/compute/workspace';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
-import type { TuFolder, TuOccurrence, TuRepeat, TuTask } from '../../../../lib/flow/task-unit/model/types';
+import type { TuFolder, TuOccurrence, TuRepeat, TuTask, TuWhen } from '../../../../lib/flow/task-unit/model/types';
 import { FolderIcon, folderColors } from '../folders/FolderIcon';
 import { V14Icon } from '../v14-icons';
 import s from '../v14-ui.module.css';
@@ -20,8 +24,10 @@ import {
   dueSoonStatus,
   formatV14Day,
   formatV14ShortDay,
+  missedRepeatLineText,
   missedRepeatOps,
   planMissedRepeats,
+  undatedNotice,
   type V14DueStatus,
   type V14MissedRepeatGroup,
 } from '../v14-view';
@@ -149,61 +155,22 @@ export function MissedRepeatsBanner({
     }
   }
 
+  // 오늘 화면 정리 2 — D4: one quiet line however many (mockup s1a '놓친 반복 1 · 점심 산책 12/3 ›'); the sheet keeps
+  // [한 번 했음][넘기기] as before.
   return (
     <div data-v14-missed-repeats={plan.totalRepeats}>
-      {plan.folded ? (
-        <div className={s.miss} data-v14-missed-folded="">
-          <V14Icon name="rep" />
-          <div className={s.missTx}>
-            <b>놓친 반복 {plan.totalRepeats}개</b>
-            <span>{plan.summaryPreview}</span>
-          </div>
-          <div className={s.missBt}>
-            <button
-              type="button"
-              className={s.btn + ' ' + s.btnS + ' ' + s.btnSm}
-              data-v14-missed-open=""
-              onClick={() => setSheetOpen(true)}
-            >
-              보기
-            </button>
-          </div>
-        </div>
-      ) : (
-        plan.groups.map(group => (
-          <div key={group.repeat.id} className={s.miss} data-v14-missed-row={group.repeat.id}>
-            <V14Icon name="rep" />
-            <div className={s.missTx}>
-              <b>
-                {group.repeat.title} · 놓친 {group.count}번
-              </b>
-              <span>
-                {group.datesSummary} · {group.ruleText}
-              </span>
-            </div>
-            <div className={s.missBt}>
-              <button
-                type="button"
-                className={s.btn + ' ' + s.btnS + ' ' + s.btnSm}
-                disabled={store.readOnly || busyId === group.repeat.id}
-                data-v14-missed-once={group.repeat.id}
-                onClick={() => void actOnceDone(group)}
-              >
-                한 번 했음
-              </button>
-              <button
-                type="button"
-                className={s.btn + ' ' + s.btnTx + ' ' + s.btnSm}
-                disabled={store.readOnly || busyId === group.repeat.id}
-                data-v14-missed-skip={group.repeat.id}
-                onClick={() => void actSkip(group)}
-              >
-                넘기기
-              </button>
-            </div>
-          </div>
-        ))
-      )}
+      <button
+        type="button"
+        className={s.quietRow}
+        aria-haspopup="dialog"
+        aria-expanded={sheetOpen}
+        data-v14-missed-open=""
+        data-v14-missed-line=""
+        onClick={() => setSheetOpen(true)}
+      >
+        <span>{missedRepeatLineText(plan, today)}</span>
+        <span aria-hidden="true">›</span>
+      </button>
 
       {sheetOpen && (
         <div className={s.scrim} data-v4-scrim="" onClick={() => setSheetOpen(false)}>
@@ -232,6 +199,7 @@ export function MissedRepeatsBanner({
                     type="button"
                     className={s.btn + ' ' + s.btnS + ' ' + s.btnSm}
                     disabled={store.readOnly || busyId === group.repeat.id}
+                    data-v14-missed-once={group.repeat.id}
                     onClick={() => void actOnceDone(group)}
                   >
                     한 번 했음
@@ -240,6 +208,7 @@ export function MissedRepeatsBanner({
                     type="button"
                     className={s.btn + ' ' + s.btnTx + ' ' + s.btnSm}
                     disabled={store.readOnly || busyId === group.repeat.id}
+                    data-v14-missed-skip={group.repeat.id}
                     onClick={() => void actSkip(group)}
                   >
                     넘기기
@@ -250,6 +219,171 @@ export function MissedRepeatsBanner({
           </SheetSection>
         </div>
       )}
+    </div>
+  );
+}
+
+function FolderMark({ folder }: { folder: Pick<TuFolder, 'title' | 'color'> }) {
+  const dotColor = folderColors[folder.color ?? 'slate']?.[1] ?? folderColors.slate[1];
+  return (
+    <span>
+      ·{' '}
+      <i
+        aria-hidden="true"
+        style={{ display: 'inline-block', width: 8, height: 8, borderRadius: '50%', background: dotColor, marginRight: 4, verticalAlign: 1 }}
+      />
+      {folder.title}
+    </span>
+  );
+}
+
+/**
+ * 오늘 화면 정리 2 — D4 (TODAY2-PLAN-v3 §1, mockup s1a): a one-off task with no due date whose day (or period) ended
+ * yesterday is asked about once, at the top of today: [오늘로] moves it to today, [날짜 빼기] takes its date away (the same
+ * move as 밀린 일's '날짜 없이 두기'), each with 되돌리기. Left alone it is only in '밀린 일' from tomorrow. `items` are
+ * useOverdue's `ask` (compute/overdue overdueWay).
+ */
+export function YesterdayAsk({
+  store,
+  items,
+  folders,
+  today,
+  openDetail,
+}: {
+  store: TuStore;
+  items: readonly Pick<OverdueItem, 'id'>[];
+  folders: readonly TuFolder[];
+  today: string;
+  openDetail?: (id: string) => void;
+}) {
+  const [busy, setBusy] = useState<string | null>(null);
+  const folderById = useMemo(() => new Map(folders.filter(f => !f.deleted_at).map(f => [f.id, f])), [folders]);
+  const rows = items
+    .map(item => store.getTask(item.id))
+    .filter((t): t is TuTask => !!t && !t.deleted_at && t.status === 'open');
+  if (!rows.length) return null;
+
+  async function act(row: TuTask, how: 'today' | 'undate') {
+    if (store.readOnly || busy) return;
+    const when: TuWhen = how === 'today'
+      ? { do_unit: 'day', do_date: today, do_time: row.do_unit === 'day' ? row.do_time : null }
+      : { do_unit: 'none', do_date: null, do_time: null };
+    const ops = overdueMoveOps(row, when, today, store.getTimeBlocks?.());
+    if (!ops.length) return;
+    setBusy(row.id);
+    try {
+      await store.commitOps(checkCommand(ops));
+      const undo = { firstOpId: ops[0].opId };
+      snack(how === 'today'
+        ? { text: movedText(today, 1), pending: movingText(today, 1), sub: '“' + row.title + '”', view: today, undo }
+        : { text: undatedNotice(row.title), undo });
+    } catch {
+      snack({ text: '바꾸지 못했어요. 다시 해 주세요' });
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  return (
+    <section className={s.ask} aria-label={`어제 못 한 일 ${rows.length}`} data-v14-yesterday-ask={rows.length}>
+      <div className={s.askHead}>
+        <b>{`어제 못 한 일 ${rows.length}`}</b>
+        <span>{formatV14ShortDay(addDays(today, -1))}</span>
+      </div>
+      {rows.map(row => {
+        const folder = row.folder_id ? folderById.get(row.folder_id) : undefined;
+        const period = row.do_unit === 'week' || row.do_unit === 'month' || row.do_unit === 'year'
+          ? todayPeriodLabel(row.do_unit, row.do_date ?? today, today, true) + ' 안에'
+          : null;
+        const meta = [period, folder?.title ?? null].filter(Boolean).join(' · ');
+        return (
+          <div key={row.id} className={s.askRow} data-v14-ask-row={row.id}>
+            <button type="button" className={s.askText} onClick={() => openDetail?.(row.id)}>
+              <span className={s.rowTitle}>{row.title.trim() || '제목 없음'}</span>
+              {meta && <span className={s.askMeta}>{meta}</span>}
+            </button>
+            <div className={s.askBt}>
+              <button
+                type="button"
+                className={s.btn + ' ' + s.btnS + ' ' + s.btnSm}
+                disabled={store.readOnly || !!busy}
+                data-v14-ask-today={row.id}
+                onClick={() => void act(row, 'today')}
+              >
+                오늘로
+              </button>
+              <button
+                type="button"
+                className={s.btn + ' ' + s.btnTx + ' ' + s.btnSm}
+                disabled={store.readOnly || !!busy}
+                data-v14-ask-undate={row.id}
+                onClick={() => void act(row, 'undate')}
+              >
+                날짜 빼기
+              </button>
+            </div>
+          </div>
+        );
+      })}
+      <p className={s.askFoot}>오늘만 물어요. 그냥 두면 내일부터 &apos;밀린 일&apos;에만 있어요</p>
+    </section>
+  );
+}
+
+/**
+ * 오늘 화면 정리 2 — D4: a task whose due date passed stays on today until it is done, with '마감 12/2 · 2일 지남'
+ * (mockup s1a). A row already in its own place on the list (a day from today on, this week / month / year) shows the same
+ * words on its line; these are the rest (an earlier day, no day, an earlier period). `items` are useOverdue's `due`.
+ */
+export function LateDueRows({
+  store,
+  items,
+  tasks,
+  folders,
+  today,
+  openDetail,
+}: {
+  store: TuStore;
+  items: readonly Pick<OverdueItem, 'id'>[];
+  tasks: readonly TuTask[];
+  folders: readonly TuFolder[];
+  today: string;
+  openDetail?: (id: string) => void;
+}) {
+  const rows = useMemo(() => {
+    const byId = new Map(tasks.map(t => [t.id, t]));
+    return items
+      .map(item => byId.get(item.id))
+      .filter((t): t is TuTask => !!t && !t.deleted_at && !t.parent_id && t.status === 'open' && !ownPlaceOnList(t, today) && !!dueLateLabel(t.due_date, today));
+  }, [items, tasks, today]);
+  const folderById = useMemo(() => new Map(folders.filter(f => !f.deleted_at).map(f => [f.id, f])), [folders]);
+  if (!rows.length) return null;
+  return (
+    <div data-v14-due-late-rows={rows.length}>
+      {rows.map(t => {
+        const folder = t.folder_id ? folderById.get(t.folder_id) : undefined;
+        return (
+          <div key={t.id} className={s.row} data-v14-due-late-task={t.id}>
+            <button
+              type="button"
+              className={s.rowCk}
+              aria-label="끝냄"
+              aria-pressed="false"
+              disabled={store.readOnly}
+              onClick={() => void store.setDone(t.id, true, today).then(() => snack({ text: doneText(t.title, true), undo: 'last' }))}
+            >
+              <i aria-hidden="true" />
+            </button>
+            <button type="button" className={s.rowBodyBtn} onClick={() => openDetail?.(t.id)}>
+              <div className={s.rowTitle}>{t.title}</div>
+              <div className={s.rowMeta}>
+                <span className={s.info + ' ' + s.infoLate} data-v14-due-late="">{dueLateLabel(t.due_date, today)}</span>
+                {folder && <FolderMark folder={folder} />}
+              </div>
+            </button>
+          </div>
+        );
+      })}
     </div>
   );
 }

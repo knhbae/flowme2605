@@ -651,6 +651,50 @@
 .fglTx b { font-weight: 700; }
 .fglTx small { display: block; font-size: 13px; line-height: 18px; color: var(--v4-ink2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
+/* 오늘 화면 정리 2 — D4: '어제 못 한 일' (asked the day after only) and the quiet '놓친 반복 N ›' line (mockup today2-v3 s1a) */
+.ask { margin: 8px 16px 4px; padding: 4px 0 8px; border-radius: 12px; background: var(--v4-field); }
+.askHead { display: flex; justify-content: space-between; gap: 8px; padding: 8px 16px 0; font-size: 13px; line-height: 18px; font-weight: 600; color: var(--v4-ink2); }
+.askHead span { font-weight: 400; }
+.askRow { display: flex; align-items: center; gap: 8px; min-height: 52px; padding: 4px 8px 4px 16px; }
+.askText {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  text-align: left;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+.askText .rowTitle { display: block; }
+.askMeta { display: block; font-size: 13px; line-height: 18px; color: var(--v4-ink2); overflow-wrap: anywhere; }
+.askBt { display: flex; gap: 4px; flex: none; }
+.askFoot { margin: 0; padding: 2px 16px 0; font-size: 12px; line-height: 16px; color: var(--v4-ink3); }
+.quietRow {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  padding: 0 16px;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  font-weight: 400;
+  color: var(--v4-ink3);
+  text-align: left;
+  cursor: pointer;
+}
+.quietRow > span:first-child { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
 .dateInput {
   width: 100%;
   min-height: 44px;

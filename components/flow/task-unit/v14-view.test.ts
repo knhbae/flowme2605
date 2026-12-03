@@ -694,8 +694,9 @@ test('v1.4 UI components SSR smoke: sheets follow parts-rules shell and mockups 
   const missHtml = renderToStaticMarkup(
     React.createElement(MissedRepeatsBanner, { store: fakeStore([], reps4), repeats: reps4, occurrences: [], today: TODAY }),
   );
-  assert.match(missHtml, /놓친 반복 4개/);
-  assert.match(missHtml, />보기</);
+  // 오늘 화면 정리 2 — D4 (deliberate change): one quiet line instead of the folded card with [보기].
+  assert.match(missHtml, /놓친 반복 4 · 반복0 외 3개 12\/2/);
+  assert.doesNotMatch(missHtml, />보기</);
 
   const waitingTasks = [mkTask('w1', '첫만남이용권 신청', { do_date: '2026-11-20', due_date: '2026-12-31' })];
   const waitHtml = renderToStaticMarkup(

@@ -111,6 +111,8 @@ type Props = {
   onDayScreen?: (date: string) => void;
   /** today v5 (phone): what follows today's 하는 중 section (the next Flow steps, moved out of the top). */
   todayAfter?: ReactNode;
+  /** 오늘 화면 정리 2 — D4: the quiet end of today ('놓친 반복 N ›'): after the folded row on a phone, after todayAfter on PC. */
+  todayEnd?: ReactNode;
 };
 const openRoots = (block: TuDayBlock) => block.unfiled.filter(l => !l.depth && l.task.status === 'open').length +
   block.folders.reduce((n, g) => n + g.lines.filter(l => !l.depth && l.task.status === 'open').length, 0);
@@ -204,7 +206,7 @@ export function V4Days({
   remainingToday, dayOptions, pinned, control, due, temp, dropTemp, openDay,
   phone = true, viewDay, topBucket, headHost, onJumpPast, onJumpToday,
   initialOpenBuckets, initialCalSheet = null, initialTempKey = null, initialExpandedEmpty, initialExpandedBucketGroups, initialChosenDay = null, initialInlineWriteKey = null,
-  repeatHintStorage, initialDoneOpen, doneOpenStorage, ongoing = null, initialFoldOpen = false, onDayScreen, todayAfter = null,
+  repeatHintStorage, initialDoneOpen, doneOpenStorage, ongoing = null, initialFoldOpen = false, onDayScreen, todayAfter = null, todayEnd = null,
 }: Props) {
   // Today and tomorrow are always in the list, even after a jump to a far earlier day.
   const end = requestedEnd < addDays(today, 1) ? addDays(today, 1) : requestedEnd;
@@ -1427,6 +1429,7 @@ export function V4Days({
         {ongoingSection()}
         {todayAfter}
         {foldRow()}
+        {todayEnd}
         {!writingTodayInline && <button type="button" className={v4.todaySpacer + ' ' + v4.navRow} data-v4-row="today-spacer" data-v4-today-spacer=""
           data-v4-nav-stop="today-spacer" data-v4-nav-id="today-spacer" data-v4-nav-target={todayKey}
           data-v4-nav-section={todayEmpty ? 'true' : undefined}
@@ -1438,7 +1441,7 @@ export function V4Days({
         {tomorrowRow()}
       </Fragment>;
     }
-    return <Fragment key={row.key}>{isToday && foldRow()}{nextWeekPrefix}{renderDay(date, false)}{isToday && todayAfter}{isToday && !writingTodayInline && <button type="button" className={v4.todayWriteSpacer + ' ' + v4.navRow}
+    return <Fragment key={row.key}>{isToday && foldRow()}{nextWeekPrefix}{renderDay(date, false)}{isToday && todayAfter}{isToday && todayEnd}{isToday && !writingTodayInline && <button type="button" className={v4.todayWriteSpacer + ' ' + v4.navRow}
       data-v4-row="today-write-spacer" data-v4-nav-stop="today-spacer" data-v4-nav-id="today-spacer"
       data-v4-nav-target={todayKey} data-v4-nav-section={todayEmpty ? 'true' : undefined}
       aria-label="오늘(폴더 없이) 할 일 쓰기" onMouseDown={e => e.preventDefault()}

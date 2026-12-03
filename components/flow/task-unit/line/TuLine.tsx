@@ -1,7 +1,7 @@
 'use client';
 import { lazy, memo, Suspense, useCallback, useLayoutEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { daysBetween, isTuDate, localToday } from '../../../../lib/flow/task-unit/compute/dates';
-import { DUE_SOON_DAYS } from '../../../../lib/flow/task-unit/compute/overdue';
+import { DUE_SOON_DAYS, dueLateLabel } from '../../../../lib/flow/task-unit/compute/overdue';
 import { newFolderId, newOpId } from '../../../../lib/flow/task-unit/model/ids';
 import { keyBetween } from '../../../../lib/flow/task-unit/model/sort-key';
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
@@ -304,6 +304,8 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
   const v14Today=V14_UI && preview && row?.status==='open' && isTuDate(props.due_date) ? localToday() : null;
   const v14DueIn=v14Today ? Math.round(daysBetween(v14Today,props.due_date!)) : -1;
   const v14Due=v14DueIn>=0 && v14DueIn<=DUE_SOON_DAYS ? <LineDueChip due={props.due_date!} today={v14Today!} /> : null;
+  // 오늘 화면 정리 2 — D4: a due date that passed reads '마감 12/2 · 2일 지남' until the task is done.
+  const v14Late=v14Today && v14DueIn<0 ? <span className={v4.late} data-v4-due-late="">{dueLateLabel(props.due_date,v14Today)}</span> : null;
   // V12-3: a line dated before today (the past view): an open one shows 밀림; its date is not changed here (no chips).
   const pastLine=preview && props.do_unit==='day' && !!props.do_date && props.do_date<localToday();
   // 기록 종류 v3 (preview): a task with a goal, or an older one with a percent, shows the ring and the chip (RecordSlots).
@@ -357,7 +359,7 @@ export const TuLine = memo(function TuLine({id, store, actions, openMemo = false
           {/* 하는 중 모델 v2 (12/1): a 하는 중 on a past day is never 밀림; it reads 지난 계획 in grey. */}
           {pastLine && row?.status==='open' ? (isOpenOngoing(row) ? <span className={v4.pastPlan} data-v4-past-plan="">지난 계획</span>
               : v14Due ?? <span className={v4.late} data-v4-late="">밀림</span>)
-            : v14Due ?? (status?.kind==='due' && <span className={v4.dueTxt}>{status.label}</span>)}
+            : v14Due ?? v14Late ?? (status?.kind==='due' && <span className={v4.dueTxt}>{status.label}</span>)}
           {fresh && row && !goalSet && !recordLine && <Suspense fallback={null}><RecordSlot part="suggest" store={store} id={id} onDone={hideSuggest} /></Suspense>}
         </> : <>
         {row?.status==='open' && row.percent>0 && row.percent+'%'}

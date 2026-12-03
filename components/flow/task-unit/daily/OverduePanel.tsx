@@ -1,7 +1,7 @@
 import { useWorkspaceTasks } from '../use-workspace-tasks';
 import { useCallback,useMemo, useRef,useState, useSyncExternalStore } from 'react';
 import { checkCommand } from '../../../../lib/flow/task-unit/actions/commands';
-import { nextOverdueWhen, overdueMoveOps, type OverdueItem } from '../../../../lib/flow/task-unit/compute/overdue';
+import { nextOverdueWhen, overdueMoveOps, type overdueList, type OverdueItem } from '../../../../lib/flow/task-unit/compute/overdue';
 import { groupTitle } from '../../../../lib/flow/task-unit/compute/workspace';
 import { newOpId } from '../../../../lib/flow/task-unit/model/ids';
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
@@ -17,6 +17,8 @@ import { useSendPhase } from '../today/use-send-phase';
 import { sendNoticeText, startSendWatch, type SendWatch } from '../../../../lib/flow/task-unit/compute/send-watch';
 import { QuickDayList } from '../today/D4Parts';
 import { doneText, monthDay, movedText, movingText } from '../../../../lib/flow/task-unit/compute/today-d4';
+import { undatedNotice } from '../v14-view';
+import { V14_UI } from '../v14-flag';
 import { setOccurrence } from '../../../../lib/flow/task-unit/repeat/commands';
 import { DayHistory, useOverdue } from './overdue-core';
 import { groupOverdueByFlow, type OverdueFlowGroup, type OverdueFlowInfo } from '../../../../lib/flow/task-unit/compute/overdue-flow';
@@ -35,7 +37,7 @@ export { DayHistory, useOverdue };
  * a ‹ 오늘 head (today-v4 only). Without it the panel draws where it is put (the drawer, the right column), as before.
  */
 export type OverdueScreen={onClose:()=>void;backLabel?:string};
-export function OverduePanel({store,today,model,screen}:{store:TuStore;today:string;model:ReturnType<typeof useOverdue>;screen?:OverdueScreen}) {
+export function OverduePanel({store,today,model,screen}:{store:TuStore;today:string;model:ReturnType<typeof overdueList> & {split?:boolean};screen?:OverdueScreen}) {
   const [delayFor,setDelayFor]=useState<OverdueFlowGroup<OverdueItem>|null>(null);
   const [older,setOlder]=useState(false),[menu,setMenu]=useState<string|null>(null),[picker,setPicker]=useState<string|null>(null);
   const [busy,setBusy]=useState(false),[notice,setNotice]=useState(''),[undo,setUndo]=useState<TuCommandUndoTarget|null>(null);
@@ -150,6 +152,8 @@ export function OverduePanel({store,today,model,screen}:{store:TuStore;today:str
       return run(()=>bulkOps(items,item=>changes(item,{do_unit:'day',do_date:day,do_time:timeOf(item)})),'옮겼습니다.',
         target=>({text:movedText(day,items.length),pending:movingText(day,items.length),sub:items.length===1?'“'+items[0].title+'”':'“'+items[0].title+'” 외 '+(items.length-1)+'건',view:day,undo:target}));
     }}
+    split={model.split}
+    undate={item=>void run(()=>changes(item,{do_unit:'none',do_date:null,do_time:null}),'날짜 없이 두었습니다.',target=>({text:undatedNotice(item.title),undo:target}))}
     done={item=>{
       if(item.kind==='repeat'){const repeat=store.getRepeats().find(r=>r.id===item.id && !r.deleted_at);if(!repeat||!item.date)return;
         void setOccurrence(store,repeat,item.date,{status:'done',percent:100}).then(()=>snack({text:'밀린 일 '+doneText(item.title,true),undo:'last'}),()=>setNotice('저장하지 못했습니다.'));return;}
@@ -171,7 +175,8 @@ export function OverduePanel({store,today,model,screen}:{store:TuStore;today:str
 
 /** The 밀린 일 screen with its own state for the PC folder tab's right column (Flow 흐름 v1 7번): give it the store. */
 export function OverdueSide({store,today,paused,screen}:{store:TuStore;today:string;paused?:ReadonlySet<string>;screen?:OverdueScreen}){
-  const model=useOverdue(store,today,paused);
+  const preview=usePreview();
+  const model=useOverdue(store,today,paused,V14_UI && preview);
   return <OverduePanel store={store} today={today} model={model} screen={screen}/>;
 }
 
@@ -181,11 +186,15 @@ export function OverdueSide({store,today,paused,screen}:{store:TuStore;today:str
  * a Flow whose anchor can move (anchorIsFixed). 일반 · 반복 below; '골라 옮기기' shows the checks, 고른 것 옮기기 ▾ sends the
  * checked ones to one day. 오늘 · 내일 · 이번 주말 · 다음 주 월요일, then 날짜 고르기. One command per move (one 되돌리기).
  */
-function OverdueD4({items,total,busy,readOnly,folderOf,folderIdOf,flowOf,delay,screen,similarOf,notice,move,done,today}:{items:readonly OverdueItem[];total:number;busy:boolean;readOnly:boolean;
+function OverdueD4({items,total,busy,readOnly,folderOf,folderIdOf,flowOf,delay,screen,similarOf,notice,move,done,undate,split=false,today}:{items:readonly OverdueItem[];total:number;busy:boolean;readOnly:boolean;
   folderOf:(item:OverdueItem)=>string|null;folderIdOf:(item:OverdueItem)=>string|null;flowOf:(folderId:string)=>OverdueFlowInfo|null;
   delay:(group:OverdueFlowGroup<OverdueItem>)=>void;screen?:OverdueScreen;
   similarOf:(item:OverdueItem)=>{title:string;do_unit:string;do_date:string|null}|null;notice:string;
-  move:(items:readonly OverdueItem[],day:string)=>Promise<void>;done:(item:OverdueItem)=>void;today:string}){
+  move:(items:readonly OverdueItem[],day:string)=>Promise<void>;done:(item:OverdueItem)=>void;
+  /** 오늘 화면 정리 2 — D4: [날짜 빼기] on a one-off task row (the same move as '날짜 없이 두기'). */
+  undate?:(item:OverdueItem)=>void;
+  /** D4 split on: 마감 지난 일 and today's '어제 못 한 일' are on the today screen, so this list holds the undated-due rest. */
+  split?:boolean;today:string}){
   const key=(i:OverdueItem)=>i.kind+':'+i.id;
   const [checked,setChecked]=useState<ReadonlySet<string>>(()=>new Set()),[open,setOpen]=useState<string|null>(null),[picking,setPicking]=useState(false);
   const screenBox=useRef<HTMLDivElement>(null);
@@ -200,6 +209,7 @@ function OverdueD4({items,total,busy,readOnly,folderOf,folderIdOf,flowOf,delay,s
   const send=(list:readonly OverdueItem[],day:string)=>{setOpen(null);void move(list,day).then(()=>setChecked(old=>new Set([...old].filter(k=>!list.some(i=>key(i)===k)))));};
   const row=(item:OverdueItem,flowRow:boolean)=>{
     const k=key(item),on=checked.has(k),folder=folderOf(item),similar=similarOf(item),check=picking && !flowRow;
+    const quick=!flowRow && item.kind==='task' && !!undate;
     const where=flowRow?[item.date?'계획 '+monthDay(item.date):null,item.kind==='repeat'?'반복':null].filter(Boolean).join(' · ')
       :[item.date?monthDay(item.date):null,item.kind==='repeat'?'반복':folder].filter(Boolean).join(' · ');
     const text=<><div className={d4.cardTitle}>{item.title}</div>{(where || flowRow) && <div className={d4.cardSub}>{where}{flowRow && <span className={o.late} data-overdue-late="">밀림</span>}</div>}</>;
@@ -210,6 +220,9 @@ function OverdueD4({items,total,busy,readOnly,folderOf,folderIdOf,flowOf,delay,s
         {check?<button type="button" className={d4.cardText} tabIndex={-1} disabled={readOnly} onClick={()=>toggle(item)}>{text}</button>
           :<div className={d4.cardText+' '+o.text}>{text}</div>}</div>
       <div className={d4.cardActions+(check?'':' '+o.flat)}>
+        {/* 오늘 화면 정리 2 — D4 (mockup s1d): a one-off task row gets [오늘로][날짜 빼기] in front. */}
+        {quick && <><button type="button" className={d4.mini} data-primary="" disabled={readOnly||busy} data-overdue-today={item.id} onClick={()=>send([item],today)}>오늘로</button>
+          <button type="button" className={d4.mini} disabled={readOnly||busy} data-overdue-undate={item.id} onClick={()=>undate!(item)}>날짜 빼기</button></>}
         <button type="button" className={d4.mini} disabled={readOnly||busy} onClick={()=>done(item)}>끝냄</button>
         <button type="button" className={d4.mini} aria-expanded={open===k} disabled={readOnly||busy} data-v4-row-date="" onClick={()=>setOpen(open===k?null:k)}>날짜 ▾</button></div>
       {similar && <p className={d4.similar+(check?'':' '+o.flatNote)}>비슷한 일: {similar.title} ({similar.do_unit==='day'&&similar.do_date?Number(similar.do_date.slice(5,7))+'/'+Number(similar.do_date.slice(8)):groupTitle(similar.do_unit as 'day',similar.do_date)})</p>}
@@ -234,6 +247,7 @@ function OverdueD4({items,total,busy,readOnly,folderOf,folderIdOf,flowOf,delay,s
         </section>)}
       </>}
       {rest.length>0 && <>
+        {split && <p className={o.lead} data-overdue-split-note="">날짜가 지났고 마감이 없는 일이에요. 하나씩 정하거나 그냥 두세요.</p>}
         <div className={o.sechRow}><h3 className={o.sech}>일반·반복 {rest.length}</h3>
           <button type="button" className={o.pick} aria-pressed={picking} disabled={readOnly} data-overdue-pick=""
             onClick={()=>{setPicking(!picking);setChecked(new Set());if(open==='bulk')setOpen(null);}}>{picking?'고르기 끝':'골라 옮기기'}</button></div>

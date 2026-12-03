@@ -1,6 +1,7 @@
 'use client';
 import { useMemo, useSyncExternalStore } from 'react';
-import { overdueItem, overdueList, type OverdueItem } from '../../../../lib/flow/task-unit/compute/overdue';
+import { flowFolderIds, overdueItem, overdueList, splitOverdue, type OverdueItem } from '../../../../lib/flow/task-unit/compute/overdue';
+import { useFlows } from '../flows/FlowContext';
 import { groupTitle, shortDay } from '../../../../lib/flow/task-unit/compute/workspace';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuDayRecord } from '../../../../lib/flow/task-unit/model/types';
@@ -11,10 +12,18 @@ import { isMilestone } from '../../../../lib/flow/task-unit/model/task-base';
 import { V14_UI } from '../v14-flag';
 import styles from './Daily.module.css';
 
-export function useOverdue(store: TuStore, today: string, paused?: ReadonlySet<string>) {
+/**
+ * 밀린 일. `split` (오늘 화면 정리 2 — D4, V14_UI preview): a task whose due date passed ('due', on today's list with
+ * '마감 지남') and a one-off task asked about today ('ask', '어제 못 한 일') leave the count and the list; they come back as
+ * `due` / `ask`. A Flow folder's steps stay as they were.
+ */
+export function useOverdue(store: TuStore, today: string, paused?: ReadonlySet<string>, split = false) {
   const tasks = useWorkspaceTasks(store);
   const repeats = useSyncExternalStore(store.subscribe, store.getRepeats, store.getRepeats);
   const occurrences = useSyncExternalStore(store.subscribe, store.getOccurrences, store.getOccurrences);
+  const folders = useSyncExternalStore(store.subscribe, store.getFolders, store.getFolders);
+  const flows = useFlows();
+  const imports = flows?.imports;
   return useMemo(() => {
     const missed: OverdueItem[] = [];
     for (const { repeat, day, occurrence } of missedRepeats(repeats, occurrences, today)) {
@@ -35,8 +44,12 @@ export function useOverdue(store: TuStore, today: string, paused?: ReadonlySet<s
     const filteredTasks = V14_UI
       ? candidateTasks.filter(t => !(!t.deleted_at && !t.parent_id && isMilestone(t.own_values)) && (!t.due_date || t.due_date < today))
       : candidateTasks;
-    return overdueList(filteredTasks, today, missed);
-  }, [tasks, repeats, occurrences, today, paused]);
+    const list = overdueList(filteredTasks, today, missed);
+    if (!split) return { ...list, split: false, ask: [] as OverdueItem[], due: [] as OverdueItem[] };
+    const flowFolders = flowFolderIds(folders, (imports ?? []).filter(i => !i.undone).map(i => i.folderId));
+    const byId = new Map(filteredTasks.map(t => [t.id, t]));
+    return { ...splitOverdue(list, id => byId.get(id)?.folder_id ?? null, flowFolders), split: true };
+  }, [tasks, repeats, occurrences, today, paused, split, folders, imports]);
 }
 
 export function DayHistory({ entries, today, day }: { entries: readonly { title: string; record: TuDayRecord }[]; today: string; day: string }) {

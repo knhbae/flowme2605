@@ -63,6 +63,7 @@ const MobileTimetable = v4Part('MobileTimetable');
 const MissedRepeatsBanner = v4Part('MissedRepeatsBanner');
 const DueSoonPastRows = v4Part('DueSoonPastRows');
 const DueWaitingFold = v4Part('DueWaitingFold');
+const YesterdayAsk = v4Part('YesterdayAsk'), LateDueRows = v4Part('LateDueRows');
 function FlowHints({rows,go}:{rows:ReturnType<typeof upcomingFlows>;go:(target:DailyTarget)=>void}){
   const links=rows.map(row=><button type="button" key={row.folderId} onClick={()=>go(row)}>{row.folderTitle} · {row.late?'밀린 일':'다음'}: {shortDayWithWeekday(row.day)} {row.title}</button>);
   return rows.length>3?<details><summary>진행 중 {rows.length}개</summary>{links}</details>:<div aria-label="다음 Flow 할 일">{links}</div>;
@@ -122,7 +123,8 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
   const [askTomorrow,setAskTomorrow]=useState<string|null>(null);
   const [exportScope,setExportScope]=useState<TuExportScope>({kind:'all'});
   function openExport(scope:TuExportScope){setExportScope(scope);setSettings(false);setSheet('export');}
-  const overdue=useOverdue(store,today,paused);
+  // 오늘 화면 정리 2 — D4: with V14_UI the late-due and asked-today tasks leave the 밀린 일 count (shown on today instead).
+  const overdue=useOverdue(store,today,paused,V14_UI && preview);
   const calendarFolders=useMemo(()=>{const runs=new Map(flows?.imports.filter(i=>!i.undone&&i.anchor).map(i=>[i.folderId,i.anchor]));return runs.size?folders.map(f=>runs.has(f.id)?{...f,end_date:runs.get(f.id)??null}:f):folders;},[folders,flows?.imports]);
   const nextFlows=useMemo(()=>upcomingFlows(folders,tasks,repeats,occurrences,today,paused),[folders,tasks,repeats,occurrences,today,paused]);
   const flowRuns=useMemo(()=>new Map(flows?.imports.filter(i=>!i.undone).map(i=>[i.folderId,i])),[flows?.imports]);
@@ -340,8 +342,9 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     // shows there; the due lists hold the rest (no do-date, an earlier day, a year bucket), marked 마감.
     const ownPlaceShown=(row:typeof tasks[number])=>!!row.do_date && (row.do_unit==='day' ? row.do_date>=today
       : (row.do_unit==='week'||row.do_unit==='month') && row.do_date>=periodStart(row.do_unit,today));
+    // 오늘 화면 정리 2 — D4: with V14_UI one whose due date passed is on today (LateDueRows), not in the folded row.
     const open=listed.filter(row=>!row.parent_id && !row.deleted_at && row.status==='open' && row.due_date && !(row.do_unit==='none' && row.due_date===today)
-      && !ownPlaceShown(row));
+      && !ownPlaceShown(row) && !(V14_UI && row.due_date<today));
     return {week:open.filter(row=>row.due_date!>=ws && row.due_date!<=we && !(row.do_unit==='week' && row.do_date===ws)),
       month:open.filter(row=>row.due_date!>we && row.due_date!>=ms && row.due_date!<=me && !(row.do_unit==='month' && row.do_date===ms))};
   },[preview,listed,today]);
@@ -692,7 +695,8 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
             ongoing={openOngoing.length?{count:openOngoing.length,body:<OngoingSection store={store} tasks={openOngoing} folders={folders} today={today} limit={3}/>,pc:<PcOngoingSection store={store} tasks={openOngoing} folders={folders} today={today}/>}:null}
             openDay={date=>{navigate('calendar');setDay(date);}} onDayScreen={wide?undefined:openDayScreen}
             todayAfter={V14_UI ? <>{!wide && nextFlows.length>0?<FlowHints rows={nextFlows} go={go}/>:null}<DueWaitingFold store={store} tasks={tasks} folders={folders} today={today} openDetail={actions.openDetail}/></> : (!wide && nextFlows.length>0?<FlowHints rows={nextFlows} go={go}/>:null)}
-            dayOptions={date=>({history:history.get(date),before:date===today?<>{V14_UI && <><MissedRepeatsBanner store={store} repeats={repeats} occurrences={occurrences} paused={paused} today={today}/><DueSoonPastRows store={store} tasks={tasks} folders={folders} today={today} openDetail={actions.openDetail}/></>}{wide && nextFlows.length>0&&<FlowHints rows={nextFlows} go={go}/>}<ContinuedTrace store={store} entries={history.get(date)} go={jump} today={today}/>{openOngoing.length>0&&<OngoingTrace store={store} tasks={openOngoing} folders={folders} today={today}/>}</>:null})}/>:
+            todayEnd={V14_UI?<MissedRepeatsBanner store={store} repeats={repeats} occurrences={occurrences} paused={paused} today={today}/>:null}
+            dayOptions={date=>({history:history.get(date),before:date===today?<>{V14_UI && <><YesterdayAsk store={store} items={overdue.ask} folders={folders} today={today} openDetail={actions.openDetail}/><LateDueRows store={store} items={overdue.due} tasks={tasks} folders={folders} today={today} openDetail={actions.openDetail}/><DueSoonPastRows store={store} tasks={tasks} folders={folders} today={today} openDetail={actions.openDetail}/></>}{wide && nextFlows.length>0&&<FlowHints rows={nextFlows} go={go}/>}<ContinuedTrace store={store} entries={history.get(date)} go={jump} today={today}/>{openOngoing.length>0&&<OngoingTrace store={store} tasks={openOngoing} folders={folders} today={today}/>}</>:null})}/>:
           fixedDays.map(date=><Fragment key={date}>{(['year','month','week'] as const).filter(unit=>periodStart(unit,date)===date).map(unit=>
             <div key={unit}>{render(getBlock(projected,unit,date),{heading:todayPeriodLabel(unit,date,today)})}</div>)}
             {render(getBlock(projected,'day',date),{heading:date===today?shortDayWithWeekday(date)+' · 오늘 · 남은 일 '+remainingToday+'개':shortDayWithWeekday(date),

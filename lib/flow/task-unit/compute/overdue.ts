@@ -1,6 +1,6 @@
-import { daysBetween, periodEnd } from './dates';
+import { addDays, daysBetween, periodEnd } from './dates';
 import { periodStart } from './workspace';
-import type { TuTask, TuUnit, TuWhen } from '../model/types';
+import type { TuFolder, TuTask, TuUnit, TuWhen } from '../model/types';
 import type { TuOp } from '../model/ops';
 import { newOpId } from '../model/ids';
 import { isOpenOngoing } from '../model/ongoing-read';
@@ -67,6 +67,63 @@ export function overdueList(rows:readonly TuTask[],today:string,missed:readonly 
     duePending:duePending.sort(byDue),
     /** §12: day over, due within DUE_SOON_DAYS ('곧 마감'). */
     dueSoon:dueSoon.sort(byDue)};
+}
+/**
+ * 오늘 화면 정리 2 — D4 밀린 일 세 갈래 (TODAY2-PLAN-v3 §1). One rule on signals the rows already have, no new field:
+ * - 'due': its due date has passed. It stays on today's list with '마감 12/2 · 2일 지남' until it is done.
+ * - 'ask': a one-off task with no due date, the day after its day (or period) ended: today's '어제 못 한 일' asks once
+ *   ([오늘로] [날짜 빼기]). The ask day is the period end + 1, so lateDays is 1.
+ * - 'quiet': everything else (older one-off tasks, missed repeats, a Flow folder's steps): only in '밀린 일'.
+ * A Flow folder's late steps stay in 밀린 일 as before (one card per Flow, its own '전체 미루기').
+ */
+export type OverdueWay='ask'|'due'|'quiet';
+export function overdueWay(item:Pick<OverdueItem,'kind'|'deadlineLate'|'lateDays'|'due'>,flowFolder=false):OverdueWay {
+  if(item.kind!=='task' || flowFolder)return 'quiet';
+  if(item.deadlineLate)return 'due';
+  return !item.due && item.lateDays===1?'ask':'quiet';
+}
+/** The day a one-off task is asked about: the day after its day (or its week / month / year) ends; null without one. */
+export function askDayOf(row:Pick<TuTask,'do_unit'|'do_date'>):string|null {
+  const end=periodEnd(row.do_unit,row.do_date);
+  return end?addDays(end,1):null;
+}
+/**
+ * Where today's list already shows a row in its own place: a day from today on, or this or a later week / month / year
+ * (the folded '이번 주 안에' row). The same rule TuToday's foldDue keeps ('one place only').
+ */
+export function ownPlaceOnList(row:Pick<TuTask,'do_unit'|'do_date'>,today:string):boolean {
+  if(!row.do_date)return false;
+  if(row.do_unit==='day')return row.do_date>=today;
+  return (row.do_unit==='week' || row.do_unit==='month' || row.do_unit==='year') && row.do_date>=periodStart(row.do_unit,today);
+}
+/** '마감 12/2 · 2일 지남' (a due date before today), else null. */
+export function dueLateLabel(due:string|null|undefined,today:string):string|null {
+  if(!due || !/^\d{4}-\d{2}-\d{2}$/.test(due) || due>=today)return null;
+  return '마감 '+Number(due.slice(5,7))+'/'+Number(due.slice(8))+' · '+daysBetween(due,today)+'일 지남';
+}
+/** Folders a Flow was taken into (folder.source.import_id, or a live import): their late steps stay in 밀린 일. */
+export function flowFolderIds(folders:readonly Pick<TuFolder,'id'|'source'|'deleted_at'>[],importFolderIds:Iterable<string>=[]):Set<string> {
+  const ids=new Set(importFolderIds);
+  for(const f of folders){
+    const source=f.source;
+    if(!f.deleted_at && source && typeof source==='object' && !Array.isArray(source) && typeof (source as {import_id?:unknown}).import_id==='string')ids.add(f.id);
+  }
+  return ids;
+}
+/**
+ * overdueList split three ways (D4): `ask` and `due` leave the 밀린 일 count (today's screen shows them), `quiet` is what
+ * 밀린 일 keeps. `folderOf` names a task's folder (Flow folders stay quiet).
+ */
+export function splitOverdue(list:ReturnType<typeof overdueList>,folderOf:(id:string)=>string|null,flowFolders:ReadonlySet<string>){
+  const ask:OverdueItem[]=[],due:OverdueItem[]=[];
+  const keep=(item:OverdueItem)=>{
+    const folder=item.kind==='task'?folderOf(item.id):null;
+    const way=overdueWay(item,!!folder && flowFolders.has(folder));
+    if(way==='ask')ask.push(item);else if(way==='due')due.push(item);
+    return way==='quiet';
+  };
+  const items=list.items.filter(keep),older=list.older.filter(keep);
+  return {...list,items,older,total:items.length+older.length,ask,due};
 }
 export function nextOverdueWhen(item:OverdueItem,today:string):TuWhen {
   if(item.suggestUndated)return {do_unit:'none',do_date:null,do_time:null};
