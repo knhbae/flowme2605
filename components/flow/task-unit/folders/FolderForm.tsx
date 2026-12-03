@@ -1,7 +1,6 @@
-import { useContext, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useContext, useRef, useState, type FormEvent } from 'react';
 import { PreviewContext } from '../today/preview-context';
 import { SheetHead, useSheetClose } from '../today/SheetShell';
-import { focusOnOpen, useKeyboardLift } from '../today/sheet-focus';
 import { phoneScreen } from '../phone';
 import { isImeComposing } from '../../../../lib/flow/task-unit/compute/line-input';
 import { newFolderId } from '../../../../lib/flow/task-unit/model/ids';
@@ -19,12 +18,10 @@ export function FolderForm({store,folder,open,close}:{store:TuStore;folder?:TuFo
   const composing=useRef(false);
   // Parts rules v1.3 (2-1): the shared head and swipe down in the preview (Esc is handled on the form, with the IME guard).
   const preview=useContext(PreviewContext),box=useRef<HTMLFormElement>(null);
+  // 부품 규칙 시트 (12/3, today/sheet-focus, through the shell): a PC starts in 폴더 이름; a phone focuses the sheet and puts
+  // no keyboard up until the field is pressed (color, icon and the button stay in sight); Tab stays inside (Codex int-v14
+  // r3 FIX 2). With the keyboard up the sheet sits on it and the button stays at its bottom.
   useSheetClose(close,box,{escape:false});
-  // 부품 규칙 시트 (12/3, today/sheet-focus): a PC starts in 폴더 이름; a phone focuses the sheet and puts no keyboard up until
-  // the field is pressed (color, icon and the button stay in sight). With the keyboard up the sheet sits on it and the
-  // button stays at its bottom.
-  useEffect(()=>{ if(box.current) focusOnOpen(box.current); },[]);
-  useKeyboardLift(box);
   const [phone]=useState(phoneScreen);
   const title=name.normalize('NFC').trim().replace(/\s+/g,' ');
   const duplicate=store.getFolders().find(item=>!item.deleted_at && item.id!==folder?.id && normalizedFolder(item.title)===normalizedFolder(title));
@@ -45,7 +42,7 @@ export function FolderForm({store,folder,open,close}:{store:TuStore;folder?:TuFo
       close(); open(id);
     } catch { setFailed(true); setSaving(false); }
   }
-  return <div className={styles.overlay} data-v4-scrim={preview?'':undefined} onClick={close}><form ref={box} className={styles.sheet} data-v4-sheet={preview?'box':undefined} role="dialog" aria-label={folder?'폴더 고치기':'새 폴더'} onClick={e=>e.stopPropagation()} onSubmit={save}
+  return <div className={styles.overlay} data-v4-scrim={preview?'':undefined} onClick={close}><form ref={box} className={styles.sheet} data-v4-sheet={preview?'box':undefined} role="dialog" aria-modal="true" aria-label={folder?'폴더 고치기':'새 폴더'} onClick={e=>e.stopPropagation()} onSubmit={save}
     onKeyDown={e=>{
       if (isImeComposing(e, composing.current)) {
         if (e.key === 'Enter' || e.code === 'Enter') e.preventDefault();

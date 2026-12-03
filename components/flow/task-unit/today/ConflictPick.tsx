@@ -27,7 +27,7 @@ export function ConflictPick({conflict, store, close}: {conflict: TuConflict; st
   // Parts rules v1.3 (2-1): the shared shell for preview accounts (TuToday already closes this on Esc).
   const preview = useContext(PreviewContext), box = useRef<HTMLElement>(null);
   useSheetClose(close, box, { escape: false });
-  return <div className={styles.overlay} data-v4-scrim={preview ? '' : undefined} onClick={close}><section ref={box} className={styles.sheet} role="dialog"
+  return <div className={styles.overlay} data-v4-scrim={preview ? '' : undefined} onClick={close}><section ref={box} className={styles.sheet} role="dialog" aria-modal="true"
     aria-label="두 기기에서 고침" data-v4-sheet={preview ? 'box' : undefined} onClick={event => event.stopPropagation()}>
     {preview ? <SheetHead title="두 기기에서 고침" close={close} /> : <h2>두 기기에서 고침</h2>}
     {openConflictItems([conflict],store.getTask,store.getFolders()).map(item=><p key={item.id} data-tu-conflict-what="">{conflictHeading(item)}</p>)}

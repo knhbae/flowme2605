@@ -2,6 +2,7 @@
 // 폴더 탭 여정판 1단계 (FOLDER-DIRECTION-v2.3.md): shared badges, rhythm line, Flow 고치기 & 이 Flow로 새 폴더 만들기.
 // Loaded lazily inside the v4-parts chunk (preview accounts only).
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useSheet } from '../today/sheet-focus';
 import { isTuDate } from '../../../../lib/flow/task-unit/compute/dates';
 import type { SecondLine, StatusTag } from '../../../../lib/flow/task-unit/compute/folder-journey';
 import {
@@ -145,6 +146,9 @@ export function FolderJourneyReuseSheet({
 }) {
   const existing = store.getFolders();
   const [folderName, setFolderName] = useState(() => uniqueFolderName(draft.title, existing));
+  const sheetBox = useRef<HTMLElement>(null);
+  // 부품 규칙 시트 (today/sheet-focus): focus as it opens, Tab inside, on the keyboard.
+  useSheet(sheetBox);
   const [startDay, setStartDay] = useState(today);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -188,6 +192,7 @@ export function FolderJourneyReuseSheet({
   return (
     <div className={s.flowOverlay} onClick={safeClose}>
       <section
+        ref={sheetBox}
         className={s.flowModal}
         role="dialog"
         aria-modal="true"
@@ -366,6 +371,9 @@ export function FolderJourneyFlowSheet({
   const [remoteNotice, setRemoteNotice] = useState(false);
   const [myEdits, setMyEdits] = useState<string[]>([]);
   const [editingStepId, setEditingStepId] = useState<string | null>(null);
+  const sheetBox = useRef<HTMLElement>(null);
+  // 부품 규칙 시트 (today/sheet-focus): focus as it opens, Tab inside, on the keyboard.
+  useSheet(sheetBox);
   const [showAll, setShowAll] = useState(false);
   const [confirmRefill, setConfirmRefill] = useState(false);
   const [newStepTitles, setNewStepTitles] = useState<ReadonlySet<string>>(() => new Set());
@@ -485,6 +493,7 @@ export function FolderJourneyFlowSheet({
     <>
       <div className={s.flowOverlay} onClick={() => { if (!busy && !reusing) close(); }}>
         <section
+          ref={sheetBox}
           className={s.flowModal}
           role="dialog"
           aria-modal="true"

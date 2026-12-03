@@ -161,6 +161,12 @@ export function FolderDateListShell({ title, onBack, children }: {
     <div className={v4.fpageScroll} data-tu-pane="" data-tu-scroll="folder">{children}</div>
   </>;
 }
+/** 폴더 지우기 when the folder holds tasks. 부품 규칙 시트: the shell holds it (focus, Tab inside, Esc and a swipe cancel). */
+function DeleteChoice({remove,cancel}:{remove:(withTasks:boolean)=>void;cancel:()=>void}) {
+  return <div className={styles.overlay}><SheetSection close={cancel} className={styles.sheet} role="dialog" aria-modal="true" aria-label="폴더 지우기"><h2>폴더 안의 할 일은 어떻게 할까요?</h2>
+    <button type="button" onClick={()=>remove(false)}>할 일은 폴더 없이 남기기</button><button type="button" onClick={()=>remove(true)}>할 일도 같이 지우기</button>
+    <button type="button" onClick={cancel}>취소</button></SheetSection></div>;
+}
 function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,remove,exportFolder,folderMenu,wide,sideOpen,organize,openExamples}:Props & {folder:TuFolder;edit:()=>void;remove:(withTasks:boolean)=>void;
   organize?:()=>void;openExamples?:()=>void}) {
   const [extras,setExtras]=useState<TuWhen[]>([]), [past,setPast]=useState(false), [datePicker,setDatePicker]=useState(false);
@@ -260,9 +266,7 @@ function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,re
           onDelete={() => { if (summary.rows.length) setDeleting(true); else void remove(false); }}
           close={() => setMenu(false)}
         />}
-        {deleting && <div className={styles.overlay}><section className={styles.sheet} role="dialog" aria-label="폴더 지우기"><h2>폴더 안의 할 일은 어떻게 할까요?</h2>
-          <button type="button" onClick={()=>void remove(false)}>할 일은 폴더 없이 남기기</button><button type="button" onClick={()=>void remove(true)}>할 일도 같이 지우기</button>
-          <button type="button" onClick={()=>setDeleting(false)}>취소</button></section></div>}
+        {deleting && <DeleteChoice remove={withTasks=>void remove(withTasks)} cancel={()=>setDeleting(false)}/>}
       </section>;
     }
     // 여정판 1단계: journey view by default; [남은 일 n개 ›] or 날짜 골라 쓰기 opens the date-grouped full list.
@@ -337,9 +341,7 @@ function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,re
         edit={edit} exportFolder={exportFolder} pickDate={()=>setDatePicker(true)} close={()=>setMenu(false)}
         remove={()=>{if(summary.rows.length)setDeleting(true);else void remove(false);}}/>}
       {datePicker && <DateSheet value={day} when={{do_date:day,do_unit:'day',do_time:null}} chooseWhen={choose}/>}
-      {deleting && <div className={styles.overlay}><section className={styles.sheet} role="dialog" aria-label="폴더 지우기"><h2>폴더 안의 할 일은 어떻게 할까요?</h2>
-        <button type="button" onClick={()=>void remove(false)}>할 일은 폴더 없이 남기기</button><button type="button" onClick={()=>void remove(true)}>할 일도 같이 지우기</button>
-        <button type="button" onClick={()=>setDeleting(false)}>취소</button></section></div>}
+      {deleting && <DeleteChoice remove={withTasks=>void remove(withTasks)} cancel={()=>setDeleting(false)}/>}
     </section>;
   }
   return <section className={styles.folderDetail} ref={detail} data-tu-pane="" aria-label={folder.title}>
@@ -361,9 +363,7 @@ function FolderDetail({folder,store,folders,tasks,day,blocks,render,open,edit,re
       <button type="button" disabled={store.readOnly} onClick={()=>summary.rows.length?setDeleting(true):void remove(false)}>폴더 지우기</button></div>
     </header>
     {datePicker && <DateSheet value={day} when={{do_date:day,do_unit:'day',do_time:null}} chooseWhen={choose}/>}
-    {deleting && <div className={styles.overlay}><section className={styles.sheet} role="dialog" aria-label="폴더 지우기"><h2>폴더 안의 할 일은 어떻게 할까요?</h2>
-      <button type="button" onClick={()=>void remove(false)}>할 일은 폴더 없이 남기기</button><button type="button" onClick={()=>void remove(true)}>할 일도 같이 지우기</button>
-      <button type="button" onClick={()=>setDeleting(false)}>취소</button></section></div>}
+    {deleting && <DeleteChoice remove={withTasks=>void remove(withTasks)} cancel={()=>setDeleting(false)}/>}
     <FolderRepeats store={store} folderId={folder.id} today={day}/>
     {countPast>0 && <button type="button" aria-expanded={past} onClick={()=>setPast(!past)}>지난 일 {countPast}개</button>}
     {groups.map(when=>{

@@ -651,8 +651,9 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
     </div>
     {shown && <>
       <div className={s.scrim} data-v4-tt-scrim="" onClick={dismiss} />
-      {/* Parts rules v1.3 (2-1): the shared shell — ✕ at the top right and a swipe down (Esc is handled above). */}
-      <SheetSection close={dismiss} escape={false} className={s.sheet} role="dialog" aria-modal="true" data-v4-tt-sheet={shown.kind} data-v4-sheet="tt"
+      {/* Parts rules v1.3 (2-1): the shared shell — ✕ at the top right and a swipe down (Esc is handled above). It rides on
+        the keyboard itself (inset), so the shell's bundle does not lift it (still). */}
+      <SheetSection close={dismiss} escape={false} still className={s.sheet} role="dialog" aria-modal="true" data-v4-tt-sheet={shown.kind} data-v4-sheet="tt"
         aria-label={shown.kind === 'block' ? '블록' : shown.kind === 'write' ? '새 할 일' : '할 일 고르기'} style={inset ? { bottom: inset } : undefined}>
         <div className={s.grab} aria-hidden="true" />
         <button type="button" className={s.x} aria-label="닫기" data-v4-sheet-x="" onClick={dismiss}>✕</button>

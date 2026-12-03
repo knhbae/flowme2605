@@ -818,9 +818,9 @@ test('keyboard audit P2: time grid — Enter on an all-day chip goes to its line
   assert.ok((src.match(/else blockArrow\(e\);/g) ?? []).length === 2, '↑↓ move between task and repeat blocks');
 
   const recSrc = fs.readFileSync(path.join(__dirname, 'record', 'RecordSlots.tsx'), 'utf8');
-  assert.ok(recSrc.includes("if (e.key !== 'Tab' || e.altKey || e.ctrlKey || e.metaKey) return;"), 'the record sheet wraps Tab');
-  assert.ok(recSrc.includes('back.focus({ preventScroll: true });'), 'closing the record sheet gives focus back to its opener');
-  const { focusablesIn } = req('./record/RecordSlots') as typeof import('./record/RecordSlots');
+  // 부품 규칙 시트 (12/3): the shell's bundle (sheet-focus holdSheet, tested there) wraps Tab and gives focus back.
+  assert.ok(recSrc.includes('useSheetClose(close, panelRef, { escape: false });'), 'the record sheet is held by the shell bundle');
+  const { focusablesIn } = req('./sheet-focus') as typeof import('./sheet-focus');
   const mk = (disabled: boolean, tabIndex = 0) => ({ disabled, tabIndex, getClientRects: () => [1] });
   const items = [mk(false), mk(true), mk(false, -1), mk(false)];
   const root = { querySelectorAll: () => items } as unknown as Element;

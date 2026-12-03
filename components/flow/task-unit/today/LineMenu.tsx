@@ -6,7 +6,7 @@ import styles from './TuToday.module.css';
 import v4 from './TuTodayV4.module.css';
 import m from './TaskMenu.module.css';
 import { originalLink } from '../migration/client';
-import { SheetHead, useSheetClose } from './SheetShell';
+import { SheetHead, SheetSection, useSheetClose } from './SheetShell';
 import { UNDER_LABEL, UNDER_SUB } from '../actions/under-words';
 export type MenuAction='move'|'copy'|'child'|'memo'|'progress'|'skip'|'folder'|'delete'|'detach'|'notify';
 export function LineMenu({task,choose,close,imported=false}:{
@@ -14,7 +14,8 @@ export function LineMenu({task,choose,close,imported=false}:{
 }){
   const original=originalLink(task.origin);
   const button=(action:MenuAction,label:string)=><button type="button" onClick={()=>choose(action)}>{label}</button>;
-  return <div className={styles.overlay} onClick={close}><section className={styles.sheet} role="dialog" aria-modal="true"
+  // 부품 규칙 시트: the shell holds it (TaskActions closes it on Esc).
+  return <div className={styles.overlay} onClick={close}><SheetSection close={close} escape={false} className={styles.sheet} role="dialog" aria-modal="true"
     aria-label="할 일 메뉴" onClick={e=>e.stopPropagation()}>
     <h2>{task.title}</h2>
     {!task.parent_id && <>{button('move','옮기기')}{button('copy','복사')}{button('child','하위 할 일 추가')}</>}
@@ -23,7 +24,7 @@ export function LineMenu({task,choose,close,imported=false}:{
     {task.parent_id?button('detach','따로 떼어 내기'):!imported && !task.origin && button('folder','폴더로 만들기')}
     {task.do_time && !task.parent_id && button('notify',task.notify_off?'알림 받기':'이 일은 알리지 않기')}
     {original&&<a href={original}>예전 글에서 보기</a>}{button('delete','지우기')}<button type="button" onClick={close}>닫기</button>
-  </section></div>;
+  </SheetSection></div>;
 }
 
 // 시간표 v5 (item 5): one extra first row a caller outside TaskActions hangs on the next menu of one task (the phone timetable's

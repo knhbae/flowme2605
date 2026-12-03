@@ -1,54 +1,187 @@
-// 부품 규칙 시트 (12/3 phone feedback: the record sheet '매달리기 + 풀업 기록' opened with the number keyboard up, hiding
-// − + and 저장). One rule: on a phone a sheet that opens focuses its panel, never a field; a PC starts in the first field.
-// No DOM here: the panel is a stand-in with the calls the rule makes; the sheets are checked in their source.
+// 부품 규칙 시트: one bundle every sheet goes through (sheet-focus holdSheet). 12/3 phone feedback: the record sheet
+// '매달리기 + 풀업 기록' opened with the number keyboard up, hiding − + and 저장. Codex int-v14 r3: 찾기 stayed under the
+// keyboard (FIX 1), Tab left 새 폴더 / 폴더 고치기 and Flow 할 일·단계 고치기 on a PC (FIX 2).
+// No DOM here: the sheet and its controls are stand-ins with what the bundle reads and calls; the sheets are checked in
+// their source, and one test walks every dialog in task-unit.
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
-import { PHONE_QUERY, phoneScreen } from '../phone';
-import { focusOnOpen, keyboardLift, openFocusTarget } from './sheet-focus';
+import { keyboardInset, PHONE_QUERY, phoneScreen } from '../phone';
+import { focusablesIn, holdSheet } from './sheet-focus';
 
-type Fake = { name: string; focused: number; attrs: Map<string, string> };
-function el(name: string): Fake & { focus: () => void; hasAttribute: (k: string) => boolean; setAttribute: (k: string, v: string) => void } {
-  const self = { name, focused: 0, attrs: new Map<string, string>(),
-    focus() { self.focused++; }, hasAttribute: (k: string) => self.attrs.has(k), setAttribute: (k: string, v: string) => { self.attrs.set(k, v); } };
-  return self;
-}
-/** The record sheet: − button, the number field, + button, 저장 (the field is the first field). */
-function recordPanel(withField = true) {
-  const minus = el('−'), field = el('number'), panel = el('panel');
-  const asked: string[] = [];
-  const box = Object.assign(panel, { querySelector: (q: string) => { asked.push(q); return withField ? field : null; } });
-  return { box, minus, field, asked };
+type Ctl = { name: string; tabIndex: number; disabled: boolean; isConnected: boolean; field: boolean;
+  focus: () => void; getClientRects: () => unknown[]; matches: (q: string) => boolean };
+type View = { offsetTop: number; height: number; fire: () => void; count: () => number;
+  addEventListener: (k: string, f: () => void) => void; removeEventListener: (k: string, f: () => void) => void };
+
+/** A page with a body, a phone or a PC, and a visual viewport when given. */
+function page({ phone = false, view = null as null | { offsetTop: number; height: number } } = {}) {
+  const body = { name: 'body', matches: () => false };
+  const doc = { activeElement: body as unknown, body };
+  const handlers = new Set<() => void>();
+  const vv: View | null = view && Object.assign(view, {
+    fire: () => handlers.forEach(f => f()), count: () => handlers.size,
+    addEventListener: (_k: string, f: () => void) => { handlers.add(f); },
+    removeEventListener: (_k: string, f: () => void) => { handlers.delete(f); },
+  });
+  const g = globalThis as Record<string, unknown>;
+  const before = { document: g.document, window: g.window };
+  g.document = doc;
+  g.window = { visualViewport: vv, innerHeight: 800, matchMedia: (q: string) => ({ matches: phone && q === PHONE_QUERY }) };
+  const ctl = (name: string, field = false): Ctl => {
+    const c: Ctl = { name, tabIndex: 0, disabled: false, isConnected: true, field,
+      focus: () => { doc.activeElement = c; }, getClientRects: () => [1], matches: q => field && q.includes('textarea') };
+    return c;
+  };
+  /** A sheet holding `kids` in order; press() sends Tab / Shift+Tab to its keydown listeners. */
+  const sheet = (kids: Ctl[]) => {
+    const keys = new Set<(e: unknown) => void>();
+    const el = { name: 'sheet', tabIndex: undefined as number | undefined, style: { marginBottom: '', maxHeight: '' },
+      focus: () => { doc.activeElement = el; }, matches: () => false,
+      contains: (x: unknown) => x === el || kids.includes(x as Ctl),
+      querySelector: (q: string) => (q.includes('textarea') ? kids.find(k => k.field && !k.disabled) ?? null : null),
+      querySelectorAll: () => kids,
+      addEventListener: (_k: string, f: (e: unknown) => void) => { keys.add(f); },
+      removeEventListener: (_k: string, f: (e: unknown) => void) => { keys.delete(f); } };
+    const press = (shiftKey = false, defaultPrevented = false) => {
+      let prevented = false;
+      const e = { key: 'Tab', shiftKey, altKey: false, ctrlKey: false, metaKey: false, defaultPrevented, preventDefault: () => { prevented = true; } };
+      keys.forEach(f => f(e));
+      return prevented;
+    };
+    return { el, press, keys, hold: (still?: boolean) => holdSheet(el as never, still) };
+  };
+  const done = () => { g.document = before.document; g.window = before.window; };
+  return { doc, body, vv, ctl, sheet, done };
 }
 
-test('a phone: the sheet opens on its panel (tabIndex=-1), not the number field, so no keyboard comes up', () => {
-  const { box, minus, field } = recordPanel();
-  assert.equal(openFocusTarget(box as never, minus as never, true), null);
-  focusOnOpen(box as never, minus as never, true);
-  assert.equal(field.focused, 0, 'the field is not focused');
-  assert.equal(minus.focused, 0);
-  assert.equal(box.focused, 1, 'the panel is');
-  assert.equal(box.attrs.get('tabindex'), '-1');
+test('a phone: the sheet opens on its panel (tabIndex -1), never a field, so no keyboard comes up', () => {
+  const p = page({ phone: true });
+  try {
+    const ring = p.ctl('ring'), minus = p.ctl('−'), field = p.ctl('number', true), save = p.ctl('저장');
+    p.doc.activeElement = ring;
+    const s = p.sheet([minus, field, p.ctl('+'), save]);
+    s.hold();
+    assert.equal(p.doc.activeElement, s.el, 'the panel, not the number field');
+    assert.equal(s.el.tabIndex, -1);
+  } finally { p.done(); }
 });
 
-test('a PC: the sheet opens in its first field (11/27 keyboard audit), else the first control, else the panel', () => {
-  const { box, minus, field, asked } = recordPanel();
-  focusOnOpen(box as never, minus as never, false);
-  assert.equal(field.focused, 1);
-  assert.equal(box.focused, 0);
-  assert.match(asked[0], /^input:not\(:disabled\)/, 'a field: input or textarea');
-  assert.ok(asked[0].includes('textarea:not(:disabled)'));
-  assert.ok(asked[0].includes(':not([type="checkbox"])'), 'a checkbox is not a field');
-  const none = recordPanel(false);
-  focusOnOpen(none.box as never, none.minus as never, false);
-  assert.equal(none.minus.focused, 1, 'no field: the first control');
-  const bare = recordPanel(false);
-  focusOnOpen(bare.box as never, null, false);
-  assert.equal(bare.box.focused, 1, 'nothing at all: the panel');
+test('a PC: the first field (11/27 keyboard audit), else the first control, else the panel', () => {
+  const p = page();
+  try {
+    const opener = p.ctl('기록 바꾸기');
+    const minus = p.ctl('−'), field = p.ctl('number', true);
+    p.doc.activeElement = opener;
+    p.sheet([minus, field]).hold();
+    assert.equal(p.doc.activeElement, field);
+    p.doc.activeElement = opener;
+    p.sheet([minus, p.ctl('+')]).hold();
+    assert.equal(p.doc.activeElement, minus, 'no field: the first control');
+    p.doc.activeElement = opener;
+    const bare = p.sheet([]);
+    bare.hold();
+    assert.equal(p.doc.activeElement, bare.el, 'nothing at all: the panel');
+  } finally { p.done(); }
 });
 
-test('the phone line is the one the 12/2 phone calendar uses (below 700px)', () => {
+test('nothing moves when focus is already inside, or when a line is being written outside (its chips keep the keyboard)', () => {
+  for (const phone of [true, false]) {
+    const p = page({ phone });
+    try {
+      const title = p.ctl('title');
+      p.doc.activeElement = title;
+      p.sheet([title, p.ctl('x', true)]).hold();
+      assert.equal(p.doc.activeElement, title, 'a sheet that focused its own title keeps it');
+      const line = p.ctl('line', true);
+      p.doc.activeElement = line;
+      const release = p.sheet([p.ctl('2일'), p.ctl('field', true)]).hold();
+      assert.equal(p.doc.activeElement, line, 'the line keeps focus and its keyboard');
+      p.doc.activeElement = p.body;
+      release();
+      assert.equal(p.doc.activeElement, phone ? p.body : line, phone ? 'a phone never gives focus back to a field (no keyboard pops up)' : 'a PC goes back to the line');
+    } finally { p.done(); }
+  }
+});
+
+test('Tab and Shift+Tab go round inside (Codex int-v14 r3 FIX 2: 새 폴더, 폴더 고치기, Flow 할 일·단계 고치기)', () => {
+  const p = page();
+  try {
+    const x = p.ctl('✕'), name = p.ctl('폴더 이름', true), save = p.ctl('만들기');
+    const s = p.sheet([x, name, save]);
+    s.hold();
+    assert.equal(p.doc.activeElement, name);
+    assert.equal(s.press(), false, 'the middle: the browser moves on');
+    save.focus();
+    assert.equal(s.press(), true);
+    assert.equal(p.doc.activeElement, x, 'Tab on the last goes to the first');
+    assert.equal(s.press(true), true);
+    assert.equal(p.doc.activeElement, save, 'Shift+Tab on the first goes to the last');
+    s.el.focus();
+    s.press();
+    assert.equal(p.doc.activeElement, x, 'from the panel itself: the first');
+    save.disabled = true;
+    name.focus();
+    assert.equal(s.press(), true, 'a disabled control is not in the round');
+    assert.equal(p.doc.activeElement, x);
+    x.focus();
+    assert.equal(s.press(true, true), false, 'an inner sheet already took the key');
+  } finally { p.done(); }
+});
+
+test('keyboard up: the sheet sits on it, never taller than what is left, and gets its own values back (Codex r3 FIX 1: 찾기)', () => {
+  const p = page({ phone: true, view: { offsetTop: 0, height: 800 } });
+  try {
+    const s = p.sheet([p.ctl('찾을 말', true), p.ctl('닫기')]);
+    s.el.style.maxHeight = '85dvh';
+    const release = s.hold();
+    assert.deepEqual(s.el.style, { marginBottom: '', maxHeight: '85dvh' }, 'no keyboard: untouched');
+    const vv = p.vv!;
+    vv.height = 480; vv.fire();
+    assert.deepEqual(s.el.style, { marginBottom: '320px', maxHeight: '468px' }, 'Android: the visual viewport shrinks');
+    vv.offsetTop = 100; vv.height = 380; vv.fire();
+    assert.deepEqual(s.el.style, { marginBottom: '320px', maxHeight: '368px' }, 'iOS: it also scrolls');
+    vv.offsetTop = 0; vv.height = 100; vv.fire();
+    assert.equal(s.el.style.maxHeight, '160px', 'a floor for a very small window');
+    vv.height = 800; vv.fire();
+    assert.deepEqual(s.el.style, { marginBottom: '', maxHeight: '85dvh' }, 'keyboard down: its own values');
+    vv.height = 480; vv.fire();
+    release();
+    assert.deepEqual(s.el.style, { marginBottom: '', maxHeight: '85dvh' }, 'closed with the keyboard up: its own values');
+    assert.equal(vv.count(), 0, 'no listener left');
+    p.sheet([]).hold(true);
+    assert.equal(vv.count(), 0, 'still: a sheet that places itself is not lifted');
+  } finally { p.done(); }
+});
+
+test('closing gives focus back to what opened it when focus fell to the page; a closed sheet leaves no key listener', () => {
+  const p = page();
+  try {
+    const opener = p.ctl('⋯');
+    p.doc.activeElement = opener;
+    const s = p.sheet([p.ctl('옮기기')]);
+    const release = s.hold();
+    p.doc.activeElement = p.body;
+    release();
+    assert.equal(p.doc.activeElement, opener);
+    assert.equal(s.keys.size, 0);
+    const other = p.ctl('other');
+    p.doc.activeElement = opener;
+    const again = p.sheet([p.ctl('a')]).hold();
+    other.focus();
+    again();
+    assert.equal(p.doc.activeElement, other, 'focus that went somewhere else stays there');
+    p.doc.activeElement = opener;
+    const gone = p.sheet([p.ctl('b')]).hold();
+    opener.isConnected = false;
+    p.doc.activeElement = p.body;
+    gone();
+    assert.equal(p.doc.activeElement, p.body, 'an opener no longer on the page is left alone');
+  } finally { p.done(); }
+});
+
+test('the phone line is the one the 12/2 phone calendar uses (below 700px), and the keyboard inset', () => {
   assert.equal(PHONE_QUERY, '(max-width: 699px)');
   const g = globalThis as { window?: unknown };
   const before = g.window;
@@ -60,42 +193,80 @@ test('the phone line is the one the 12/2 phone calendar uses (below 700px)', () 
     g.window = undefined;
     assert.equal(phoneScreen(), false, 'no window (server): not a phone');
   } finally { g.window = before; }
+  assert.equal(keyboardInset(null, 800), 0);
+  assert.equal(keyboardInset({ offsetTop: 0, height: 480 }, 800), 320);
+  const tabbable = (disabled: boolean, tabIndex = 0, shown = true) => ({ disabled, tabIndex, getClientRects: () => (shown ? [1] : []) });
+  const root = { querySelectorAll: () => [tabbable(false), tabbable(true), tabbable(false, -1), tabbable(false, 0, false), tabbable(false)] };
+  assert.equal(focusablesIn(root as never).length, 2, 'disabled, tabIndex -1 and hidden controls are skipped');
 });
 
-test('keyboard up: the sheet goes up by the keyboard and is never taller than what is left above it', () => {
-  assert.deepEqual(keyboardLift(null, 800), { lift: 0, maxHeight: null }, 'no visual viewport');
-  assert.deepEqual(keyboardLift({ offsetTop: 0, height: 800 }, 800), { lift: 0, maxHeight: null }, 'no keyboard');
-  assert.deepEqual(keyboardLift({ offsetTop: 0, height: 480 }, 800), { lift: 320, maxHeight: 468 }, 'Android: the visual viewport shrinks');
-  assert.deepEqual(keyboardLift({ offsetTop: 100, height: 380 }, 800), { lift: 320, maxHeight: 368 }, 'iOS: it also scrolls');
-  assert.equal(keyboardLift({ offsetTop: 0, height: 100 }, 800).maxHeight, 160, 'a floor for a very small window');
+const ROOT = path.join(__dirname, '..');
+const src = (p: string) => fs.readFileSync(path.join(ROOT, p), 'utf8');
+/** Dialogs that are not sheets of their own, with why. */
+const NOT_SHEETS: Record<string, string> = {
+  'today/PcTimePanel.tsx': "the PC time panel's block menus: small popovers beside a block, no scrim, not modal (Esc and a click outside close them)",
+  'today/record/RecordParts.tsx': "the record sheet's body, drawn inside RecordSlots' Overlay, which the shell holds",
+};
+
+test('every dialog in task-unit goes through the bundle: the shell (useSheetClose, SheetSection) or useSheet / holdSheet', () => {
+  const files: string[] = [];
+  const walk = (dir: string) => {
+    for (const d of fs.readdirSync(dir, { withFileTypes: true })) {
+      const p = path.join(dir, d.name);
+      if (d.isDirectory()) walk(p);
+      else if (d.name.endsWith('.tsx') && !d.name.includes('.test.')) files.push(p);
+    }
+  };
+  walk(ROOT);
+  const missing: string[] = [], seen = new Set<string>();
+  let sheets = 0;
+  for (const file of files) {
+    const text = fs.readFileSync(file, 'utf8');
+    const dialogs = (text.match(/\srole=["']dialog["']/g) ?? []).length;
+    if (!dialogs) continue;
+    const rel = path.relative(ROOT, file).split(path.sep).join('/');
+    if (NOT_SHEETS[rel]) { seen.add(rel); continue; }
+    const calls = (text.match(/\buseSheetClose\(|<SheetSection\b|\buseSheet\(|\bholdSheet\(/g) ?? []).length;
+    const modal = (text.match(/aria-modal/g) ?? []).length;
+    sheets += dialogs;
+    if (calls < dialogs) missing.push(rel + ': ' + dialogs + ' dialog(s), ' + calls + ' bundle call(s)');
+    if (modal < dialogs) missing.push(rel + ': ' + dialogs + ' dialog(s), ' + modal + ' aria-modal');
+  }
+  assert.deepEqual(missing, [], 'a sheet that does not hold itself, or is not marked modal (TuToday used to mark three)');
+  assert.ok(sheets >= 40, 'the walk found the sheets (' + sheets + ')');
+  assert.deepEqual([...seen].sort(), Object.keys(NOT_SHEETS).sort(), 'every exception is still there');
+
+  const shell = src('today/SheetShell.tsx');
+  assert.match(shell, /release = el && holdSheet\(el, still\)/, 'the shell holds every shell sheet');
+  assert.match(shell, /if \(release\) release\(\);/);
+  assert.match(src('today/record/RecordSlots.tsx'), /useSheetClose\(close, panelRef, \{ escape: false \}\)/, 'the record Overlay (RecordParts) is held');
 });
 
-const src = (p: string) => fs.readFileSync(path.join(__dirname, p), 'utf8');
+test('the three sheets Codex r3 named, and no trap or field focus of their own left in the sheets that had one', () => {
+  const daily = src('daily/DailyDialog.tsx');
+  assert.match(daily, /useSheet\(dialog\);/, '찾기 and the other daily dialogs: held and lifted (FIX 1)');
+  assert.ok(!/'Tab'|focus\(/.test(daily), 'no focus or Tab code of its own');
+  const folder = src('folders/FolderForm.tsx');
+  assert.match(folder, /useSheetClose\(close,box,\{escape:false\}\);/, '새 폴더 · 폴더 고치기: the shell holds it (FIX 2)');
+  assert.ok(!/autoFocus|focusOnOpen|useKeyboardLift/.test(folder), '폴더 이름 is not focused by itself');
+  assert.match(src('authoring/Sheets.tsx'), /useSheet\(ref\);/, 'Flow 할 일·단계 고치기 (FIX 2)');
 
-test('the sheets that open on a field follow the rule (record, 폴더, 찾기, 계획 고치기) and the phone calendar shares the line', () => {
-  const record = src('record/RecordSlots.tsx');
-  assert.match(record, /focusOnOpen\(panel, focusablesIn\(panel\)\[0\]\)/, 'the record sheets (task and repeat) go through the rule');
-  assert.ok(!record.includes("querySelector<HTMLElement>('input:not(:disabled), textarea:not(:disabled)')"), 'no field focus of its own');
-  assert.match(record, /useKeyboardLift\(panelRef\)/);
+  const record = src('today/record/RecordSlots.tsx');
+  assert.ok(!/'Tab'|focusablesIn|useKeyboardLift/.test(record), 'the record sheet has no trap or lift of its own');
   assert.match(record, /ref=\{panelRef\} tabIndex=\{-1\}/);
-  assert.match(src('record/record.module.css'), /\.panel \.sheet > footer \{ position: sticky; bottom: 0;/, '저장 stays at the sheet\'s bottom');
+  assert.match(src('today/record/record.module.css'), /\.panel \.sheet > footer \{ position: sticky; bottom: 0;/, "저장 stays at the sheet's bottom");
+  const today = src('today/TuToday.tsx');
+  assert.ok(!today.includes("sheet.setAttribute('aria-modal','true')"), 'TuToday no longer traps its sheets itself');
+  assert.ok(!src('actions/TaskActions.tsx').includes('const trap='), 'nor TaskActions');
+  assert.ok(!/e\.key==='Tab'/.test(src('flows/FlowProvider.tsx')), 'nor the Flow sheet');
+  assert.match(src('flows/FlowProvider.tsx'), /useSheet\(modal,screen&&screen\.kind,true\);/, 'Flow keeps its own place over the keyboard');
+  assert.match(src('today/MobileTimetable.tsx'), /<SheetSection close=\{dismiss\} escape=\{false\} still /, 'so does the phone timetable');
 
-  const folder = src('../folders/FolderForm.tsx');
-  assert.ok(!/autoFocus/.test(folder), '폴더 이름 is not focused by itself');
-  assert.match(folder, /focusOnOpen\(box\.current\)/);
-  assert.match(folder, /useKeyboardLift\(box\)/);
-
-  const daily = src('../daily/DailyDialog.tsx');
-  assert.match(daily, /\(phoneScreen\(\)\?root:root\.querySelector<HTMLElement>\('\[data-daily-initial\]'\)/, '찾기: the dialog on a phone');
-  assert.match(daily, /tabIndex=\{-1\}/);
-
-  const plan = src('../authoring/PlanScreen.tsx');
-  assert.equal((plan.match(/autoFocus=\{!phoneScreen\(\)\}/g) ?? []).length, 2, '할 일 고치기, 단계 고치기');
+  const plan = src('authoring/PlanScreen.tsx');
+  assert.equal((plan.match(/autoFocus=\{!phoneScreen\(\)\}/g) ?? []).length, 2, '할 일 고치기, 단계 고치기: a PC only');
   assert.match(plan, /autoFocus=\{focus === 'title' && !phoneScreen\(\)\}/, '계획 정보');
   assert.ok(!/ autoFocus /.test(plan), 'no bare autoFocus left');
-  assert.match(src('../authoring/Sheets.tsx'), /useKeyboardLift\(ref\)/);
-
-  const calendar = src('../calendar/CalendarV12.tsx');
+  const calendar = src('calendar/CalendarV12.tsx');
   assert.match(calendar, /import \{ PHONE_QUERY, phoneScreen \} from '\.\.\/phone';/);
   assert.ok(!calendar.includes("'(max-width: 699px)'"), 'one phone line, not two');
 });

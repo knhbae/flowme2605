@@ -5,7 +5,8 @@
  * anchor's name, the steps). 공개 전 확인 adds the public facts in two columns and [돌아가기] [확인하고 공개하기] fixed at the
  * bottom; on a wide screen it is one box in the middle (preview left, facts right).
  */
-import { useState } from 'react';
+import { useRef, useState } from 'react';
+import { useSheet } from '../today/sheet-focus';
 import { composingKey } from './ime';
 import type { PublishModel } from './publish-model';
 import s from './authoring.module.css';
@@ -132,8 +133,11 @@ export type PublishConfirmProps = {
 
 /** 공개 전 확인: phone = full screen (preview on top, facts below); wide = a box in the middle (preview left, facts right). */
 export function PublishConfirm({ model, busy, blocked, onBack, onConfirm, onEditWords, onRenameAnchor }: PublishConfirmProps) {
+  const box = useRef<HTMLElement>(null);
+  // 부품 규칙 시트 (today/sheet-focus): focus as it opens, Tab inside (full screen on a phone: no lift).
+  useSheet(box, true, true);
   return <div className={s.pubLayer} data-flow-publish-confirm="">
-    <section className={s.pubDialog} role="dialog" aria-modal="true" aria-labelledby="flow-publish-title"
+    <section ref={box} className={s.pubDialog} role="dialog" aria-modal="true" aria-labelledby="flow-publish-title"
       onKeyDown={(e) => { if (e.key === 'Escape' && !composingKey(e)) { e.preventDefault(); onBack(); } }}>
       <header className={s.pubHead}><h1 id="flow-publish-title">공개 전 확인</h1>
         <button type="button" className={s.pubX} aria-label="닫기" onClick={onBack}>✕</button></header>

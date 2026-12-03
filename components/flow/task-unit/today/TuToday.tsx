@@ -557,16 +557,6 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     window.addEventListener('keydown',onKey,true);window.addEventListener('pointerdown',onPointer,true);
     return()=>{window.removeEventListener('keydown',onKey,true);window.removeEventListener('pointerdown',onPointer,true);host.removeEventListener('click',onClick,true);host.removeAttribute('data-v4-kb-focus');};
   },[preview]);
-  useLayoutEffect(()=>{
-    if(!settings && !saveOpen && !conflict)return;
-    const sheet=app.current?.querySelector<HTMLElement>('[role="dialog"]');
-    if(!sheet)return;
-    sheet.setAttribute('aria-modal','true');const controls=()=>Array.from(sheet.querySelectorAll<HTMLElement>('button:not(:disabled),textarea,input,a[href]'));
-    controls()[0]?.focus({preventScroll:true});
-    const contain=(event:KeyboardEvent)=>{if(event.key!=='Tab')return;const all=controls();
-      if(document.activeElement===(event.shiftKey?all[0]:all.at(-1))){event.preventDefault();(event.shiftKey?all.at(-1):all[0])?.focus();}};
-    sheet.addEventListener('keydown',contain);return()=>sheet.removeEventListener('keydown',contain);
-  },[settings,saveOpen,conflict]);
   function nav() {return (Object.keys(tabs) as Tab[]).map(key=><button type="button" key={key} data-tu-tab={key} aria-current={tab===key?'page':undefined} onClick={()=>navigate(key)}>{tabs[key]}</button>);}
   const panelButtons:[Panel,string,number][]=[
     ['overdue','밀린 일',overdue.total],['week',todayPeriodLabel('week',viewDay,today,true),weekRows],
@@ -780,7 +770,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
           for(const el of elements)if(el.getClientRects().length)el.animate([{backgroundColor:'var(--flowme-border)'},{backgroundColor:'transparent'}],1100);
         });
       }}/>}
-    {settings && <div className={styles.overlay} data-v4-scrim={preview?'':undefined} onClick={()=>setSettings(false)}><SheetSection close={()=>setSettings(false)} escape={false} className={styles.sheet} role="dialog" aria-label="설정" data-v4-sheet={preview?'box':undefined} onClick={e=>e.stopPropagation()}>
+    {settings && <div className={styles.overlay} data-v4-scrim={preview?'':undefined} onClick={()=>setSettings(false)}><SheetSection close={()=>setSettings(false)} escape={false} className={styles.sheet} role="dialog" aria-modal="true" aria-label="설정" data-v4-sheet={preview?'box':undefined} onClick={e=>e.stopPropagation()}>
       {preview?<SheetHead title="설정" close={()=>setSettings(false)}/>:<h2>설정</h2>}{preview && <>
         {!store.readOnly && <button type="button" onClick={()=>{setSettings(false);actions.beginSelect();}}>여러 줄 고르기</button>}
         <button type="button" onClick={()=>{setSettings(false);setPast(false);setTab('today');setPanel('other');}}>그 밖 {otherRows}개</button></>}

@@ -26,6 +26,7 @@ import { useFlowAccess } from './Access';
 import { anchorQuestion } from './anchor-name';
 import { PublicCover } from './PublicCover';
 import s from './public-plan.module.css';
+import { useSheet } from '../today/sheet-focus';
 
 /** What 넣기 hands over: the import request of the plan as shown, and the choices that made it. */
 export type PublicPut = { id: string; request: PlanImport; anchorDate: string | null; selection: Selection };
@@ -90,7 +91,7 @@ export function PublicPlanPage({ text, info, config, today: serverToday, initial
   const [toast, setToast] = useState<string | null>(null);
   const [put, setPut] = useState<{ count: number; folder: string; first: string; kind: 'put' | 'handoff' } | null>(null);
   const [putting, setPutting] = useState(false);
-  const sheetTitle = useRef<HTMLHeadingElement>(null);
+  const sheetTitle = useRef<HTMLHeadingElement>(null), sheetBox = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setShape(loadShape());
@@ -106,6 +107,8 @@ export function PublicPlanPage({ text, info, config, today: serverToday, initial
     return () => window.removeEventListener('popstate', pop);
   }, []);
   useEffect(() => { if (sheet) sheetTitle.current?.focus({ preventScroll: true }); }, [sheet]);
+  // 부품 규칙 시트 (today/sheet-focus): the title above has focus; Tab stays inside and the sheet sits on the keyboard.
+  useSheet(sheetBox, sheet);
   useEffect(() => {
     if (!sheet) return;
     const key = (e: KeyboardEvent) => { if (e.key === 'Escape') setSheet(null); };
@@ -331,7 +334,7 @@ export function PublicPlanPage({ text, info, config, today: serverToday, initial
   // --- sheets -------------------------------------------------------------------------------------------------------
   const sheetFrame = (title: string, body: ReactNode) => <>
     <div className={s.scrim} onClick={() => setSheet(null)} />
-    <div className={s.sheet}><div className={s.sheetIn} role="dialog" aria-modal="true" aria-labelledby="public-sheet-title" data-public-sheet={sheet ?? ''}>
+    <div className={s.sheet}><div ref={sheetBox} className={s.sheetIn} role="dialog" aria-modal="true" aria-labelledby="public-sheet-title" data-public-sheet={sheet ?? ''}>
       <div className={s.sheetTop}><h3 id="public-sheet-title" ref={sheetTitle} tabIndex={-1}>{title}</h3>
         <button type="button" className={s.sheetX} onClick={() => setSheet(null)}>닫기</button></div>
       {body}</div></div>

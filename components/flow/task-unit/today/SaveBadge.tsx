@@ -90,7 +90,7 @@ export function SaveBadge({store, open, setOpen, choose}: {store: TuStore; open:
       <button type="button" onClick={() => setOpen(true)}>원문 보기</button>
     </div>}
     {open && <div className={styles.overlay} onClick={close} data-tu-save-sheet="" data-v4-scrim={preview ? '' : undefined}>
-      <SheetSection close={close} className={styles.sheet} role="dialog" aria-label="저장 상태" data-v4-sheet={preview ? 'box' : undefined} onClick={event => event.stopPropagation()}>
+      <SheetSection close={close} className={styles.sheet} role="dialog" aria-modal="true" aria-label="저장 상태" data-v4-sheet={preview ? 'box' : undefined} onClick={event => event.stopPropagation()}>
         {preview ? <SheetHead title={<>{label}{count}</>} close={close} /> : <h2>{label}{count}</h2>}<p>{status.stopped === 'invalid' ? '서버가 한 묶음을 받지 못해 전송을 멈췄습니다. 그 묶음은 아래에 보관했고, 나머지 변경은 이 기기에서 기다립니다.'
           : status.stopped ? '서버 연결 설정을 확인해야 합니다. 바꾼 내용은 이 기기에 있습니다. 설정을 고친 뒤 다시 보내세요.'
           : descriptions[status.state]}</p>

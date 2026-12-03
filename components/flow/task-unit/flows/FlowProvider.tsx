@@ -16,6 +16,7 @@ import flowStyles from './Flows.module.css';
 import v4 from '../today/TuTodayV4.module.css';
 import {PreviewContext} from '../today/preview-context';
 import {keepFieldInSheet,keyboardInset} from '../today/reveal';
+import {useSheet} from '../today/sheet-focus';
 
 const noImports:readonly FlowImport[]=[];
 const PUBLISH_CLOSED_TEXT='공개는 아직 열려 있지 않아요. 초안만 만들고 고칠 수 있어요.';
@@ -81,13 +82,9 @@ export function FlowProvider({store,owner,base,transport,refresh,children,publis
     document.addEventListener('visibilitychange',visible);
     return ()=>document.removeEventListener('visibilitychange',visible);
   },[load,listScope]);
-  useEffect(()=>{if(!screen)return;const prev=document.activeElement instanceof HTMLElement?document.activeElement:null;
-    const panel=modal.current;panel?.focus();const key=(e:KeyboardEvent)=>{
-      if(e.key==='Escape'){e.preventDefault();e.stopPropagation();if(!locked.current)setScreen(null);}
-      if(e.key==='Tab'&&panel){const items=Array.from(panel.querySelectorAll<HTMLElement>('button:not(:disabled),input:not(:disabled),textarea:not(:disabled),select:not(:disabled),a[href]'));
-        if(items.length&&(document.activeElement===(e.shiftKey?items[0]:items.at(-1))||document.activeElement===panel)){e.preventDefault();(e.shiftKey?items.at(-1):items[0])?.focus();}}
-    };panel?.addEventListener('keydown',key);return ()=>{panel?.removeEventListener('keydown',key);if(prev?.isConnected)prev.focus({preventScroll:true});};
-  },[screen?.kind]);
+  // 부품 규칙 시트 (today/sheet-focus): focus as it opens, Tab inside, focus back on close; the sheet keeps its own place
+  // over the keyboard (above), so no lift.
+  useSheet(modal,screen&&screen.kind,true);
   function open(next:FlowScreen){setNotice('');setLimitFolder(null);setError('');setScreen(next);void load();}
   async function sendReply(body:FlowCommand,silentError=false){
     const control=controller.current,current=snapshot.current;
@@ -208,6 +205,7 @@ export function FlowProvider({store,owner,base,transport,refresh,children,publis
       :<aside className={flowStyles.notice} role="status" data-public-put-done="">‘{publicPut.folder}’ 폴더에 할 일 {publicPut.count}개를 넣었어요
         <button onClick={()=>void undoPublicPut(publicPut.firstOpId)}>되돌리기</button><button onClick={()=>setPublicPut(null)}>닫기</button></aside>)}
     {screen&&(()=>{const sheet=<div className={styles.overlay} style={preview&&keyboard?{paddingBottom:keyboard}:undefined}><section ref={modal} tabIndex={-1}
+      onKeyDown={e=>{if(e.key==='Escape'){e.preventDefault();e.stopPropagation();if(!locked.current)setScreen(null);}}}
       className={styles.sheet+' '+flowStyles.sheet+(preview?' '+v4.flowSheet:'')} style={preview&&keyboard?{maxHeight:'calc(86dvh - '+keyboard+'px)'}:undefined}
       data-v4-keyboard={preview&&keyboard?keyboard:undefined} role="dialog" aria-modal="true" aria-label="Flow 관리">
       {preview&&<div className={v4.flowTop} data-flow-top=""><button type="button" aria-label="닫기" disabled={busy} onClick={()=>setScreen(null)}>✕</button></div>}

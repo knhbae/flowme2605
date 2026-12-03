@@ -3,6 +3,8 @@
 // bar's top (LineBoard / PropertyBar), the visual viewport's bottom minus the write bar's height (the keyboard), and
 // the list's bottom (-16px). The browser's own scroll-to-focus ignores the sticky header and the write bar, so this
 // runs after it as well (see watchReveal).
+import { keyboardInset } from '../phone';
+export { keyboardInset };
 const MARGIN = 16;
 const WRITE_BAR_SELECTOR = '[data-tu-line-board]:not([data-board-inline]), [data-tu-date-chips]';
 const SCROLLER_SELECTOR = '[data-tu-scroll], [data-detail] > section[data-tu-pane]';
@@ -116,10 +118,6 @@ export function keepFieldInSheet(sheet: HTMLElement) {
   const edge = (head ? head.bottom : s.top) + 8, floor = Math.min(bar && bar.height ? bar.top : s.bottom, s.bottom) - 8;
   const delta = fitDelta(a.getBoundingClientRect(), edge, floor);
   if (Math.abs(delta) >= 1) sheet.scrollTop += delta;
-}
-
-export function keyboardInset(vv: { offsetTop: number; height: number } | null | undefined, layoutHeight: number): number {
-  return vv ? Math.max(0, Math.round(layoutHeight - (vv.offsetTop + vv.height))) : 0;
 }
 
 function scroller(el: Element): HTMLElement | null {

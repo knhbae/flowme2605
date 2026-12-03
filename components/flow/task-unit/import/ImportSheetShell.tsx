@@ -8,6 +8,7 @@
  */
 import { useEffect, useRef, type ReactNode, type RefObject } from 'react';
 import { ImportIcon } from './ImportIcons';
+import { useSheet } from '../today/sheet-focus';
 
 const SWIPE_CLOSE_PX = 72;
 const SWIPE_HEAD_PX = 64;
@@ -107,6 +108,8 @@ export function ImportSheetShell({
 }: ImportSheetShellProps) {
   const box = useRef<HTMLElement>(null);
   useImportSheetClose(close, box, presentation === 'modal');
+  // 부품 규칙 시트 (today/sheet-focus): focus as it opens, Tab inside, on the keyboard (a modal only).
+  useSheet(box, presentation === 'modal');
 
   const sheetClass =
     (presentation === 'modal' ? 'tuImp14-sheet' : 'tuImp14-inlineSheet') +

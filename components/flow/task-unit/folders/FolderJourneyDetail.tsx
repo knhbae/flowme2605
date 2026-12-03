@@ -6,6 +6,7 @@
 // a PC's Shift · Ctrl click (rows carry data-tu-line, so the shared 고르기 막대 works on them, 답 12).
 // Loaded lazily inside the v4-parts chunk.
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { useSheet } from '../today/sheet-focus';
 import { flushSync } from 'react-dom';
 import { checkCommand } from '../../../../lib/flow/task-unit/actions/commands';
 import { addDays, daysBetween, isTuDate } from '../../../../lib/flow/task-unit/compute/dates';
@@ -177,6 +178,10 @@ export function FolderJourneyDetail({
   const [postponeOpen, setPostponeOpen] = useState(false);
   const [nextEndDate, setNextEndDate] = useState(() => addDays(today, 7));
   const [finishOpen, setFinishOpen] = useState(false);
+  const postponeBox = useRef<HTMLElement>(null), finishBox = useRef<HTMLElement>(null);
+  // 부품 규칙 시트 (today/sheet-focus): focus as it opens, Tab inside, on the keyboard.
+  useSheet(postponeBox, postponeOpen);
+  useSheet(finishBox, finishOpen);
   const [ownReuseOpen, setOwnReuseOpen] = useState(false);
   const reuseOpen = reuseSheetOpen ?? ownReuseOpen;
   const setReuseOpen = setReuseSheetOpen ?? setOwnReuseOpen;
@@ -826,6 +831,7 @@ export function FolderJourneyDetail({
       {postponeOpen && (
         <div className={s.flowOverlay} onClick={() => { if (!busy) setPostponeOpen(false); }}>
           <section
+            ref={postponeBox}
             className={s.flowModal}
             role="dialog"
             aria-modal="true"
@@ -854,6 +860,7 @@ export function FolderJourneyDetail({
       {finishOpen && (
         <div className={s.flowOverlay} onClick={() => { if (!busy) setFinishOpen(false); }}>
           <section
+            ref={finishBox}
             className={s.flowModal}
             role="dialog"
             aria-modal="true"

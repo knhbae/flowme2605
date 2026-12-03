@@ -23,6 +23,7 @@ import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuFolder, TuTask } from '../../../../lib/flow/task-unit/model/types';
 import sheetStyles from '../today/TuToday.module.css';
 import s from './organize.module.css';
+import { useSheet } from '../today/sheet-focus';
 
 type Target = { action: 'merge' | 'folder' | 'under'; ids: string[] };
 type Sheet =
@@ -77,7 +78,7 @@ export function OrganizeMode({ store, folders, tasks, published, close }: {
     if (a && row && view) view.scrollTop += row.getBoundingClientRect().top - a.top;
   }, [open]);
   // The bar sits at the bottom of the folder pane, above the tab bar, whatever scrolls (fixed, placed from the pane).
-  const dock = useRef<HTMLDivElement>(null);
+  const dock = useRef<HTMLDivElement>(null), sheetBox = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     const el = dock.current, pane = el?.closest<HTMLElement>('[data-tu-pane]');
     if (!el || !pane) return;
@@ -305,6 +306,8 @@ export function OrganizeMode({ store, folders, tasks, published, close }: {
           onClick={() => run(() => nestUnderOps(store, sheet.ids, sheet.targetId), sum.target + ' 아래에 넣었어요', store.getTask(sheet.targetId)?.folder_id ?? undefined)}>넣기</button></div>
     </>;
   }
+  // 부품 규칙 시트 (today/sheet-focus): focus as it opens, Tab inside, on the keyboard.
+  useSheet(sheetBox, !!confirm);
 
   return <div className={s.mode} data-org-mode="">
     <div className={s.head}>
@@ -324,7 +327,7 @@ export function OrganizeMode({ store, folders, tasks, published, close }: {
       </div>
     </div>
     {confirm && <div className={sheetStyles.overlay} onClick={() => setSheet(null)}>
-      <section className={sheetStyles.sheet + ' ' + s.sheet} role="dialog" aria-modal="true" aria-label={sheet?.type === 'merge' ? '폴더 합치기' : sheet?.type === 'folder' ? '다른 폴더로' : '다른 할 일 아래로'}
+      <section ref={sheetBox} className={sheetStyles.sheet + ' ' + s.sheet} role="dialog" aria-modal="true" aria-label={sheet?.type === 'merge' ? '폴더 합치기' : sheet?.type === 'folder' ? '다른 폴더로' : '다른 할 일 아래로'}
         onClick={e => e.stopPropagation()}>{confirm}</section></div>}
   </div>;
 }

@@ -27,6 +27,7 @@ import d4 from '../today/TodayD4.module.css';
 import v4 from '../today/TuTodayV4.module.css';
 import styles from './Daily.module.css';
 import o from './Overdue.module.css';
+import { useSheet } from '../today/sheet-focus';
 
 export { DayHistory, useOverdue };
 /**
@@ -187,6 +188,9 @@ function OverdueD4({items,total,busy,readOnly,folderOf,folderIdOf,flowOf,delay,s
   move:(items:readonly OverdueItem[],day:string)=>Promise<void>;done:(item:OverdueItem)=>void;today:string}){
   const key=(i:OverdueItem)=>i.kind+':'+i.id;
   const [checked,setChecked]=useState<ReadonlySet<string>>(()=>new Set()),[open,setOpen]=useState<string|null>(null),[picking,setPicking]=useState(false);
+  const screenBox=useRef<HTMLDivElement>(null);
+  // 부품 규칙 시트 (today/sheet-focus): the screen takes focus as it opens and keeps Tab inside (a full screen: no lift).
+  useSheet(screenBox,!!screen,true);
   const {flows:groups,rest}=groupOverdueByFlow(items,folderIdOf,flowOf);
   const flowCount=groups.reduce((n,g)=>n+g.items.length,0);
   const live=new Set(rest.map(key));
@@ -244,6 +248,6 @@ function OverdueD4({items,total,busy,readOnly,folderOf,folderIdOf,flowOf,delay,s
     {notice && <p role="status" className={d4.error}>{notice}</p>}
   </section>;
   if(!screen)return body;
-  return <div className={o.screen} role="dialog" aria-modal="true" aria-label="밀린 일"
+  return <div ref={screenBox} className={o.screen} role="dialog" aria-modal="true" aria-label="밀린 일"
     onKeyDown={e=>{if(e.key==='Escape' && !e.nativeEvent.isComposing && !e.defaultPrevented){e.preventDefault();screen.onClose();}}}>{body}</div>;
 }

@@ -17,6 +17,7 @@ import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import { snack } from '../today/preview-context';
 import sheetStyles from '../today/TuToday.module.css';
 import s from './organize.module.css';
+import { useSheet } from '../today/sheet-focus';
 
 const CARD = '[data-v4-folder-card]';
 /** How far below the finger the dragged folder's ghost rides. */
@@ -147,7 +148,9 @@ export function FolderDropSheet({ store, drop, published, close }: { store: TuSt
   const choice = folderDropChoice(store, drop.source, drop.target, published);
   const [keep, setKeep] = useState(choice?.names[0] ?? '');
   const [error, setError] = useState('');
-  const busy = useRef(false);
+  const busy = useRef(false), box = useRef<HTMLElement>(null);
+  // 부품 규칙 시트 (today/sheet-focus): focus as it opens, Tab inside, on the keyboard.
+  useSheet(box);
   if (!choice) return null;
   const [targetName, sourceName] = choice.names, c = mergeCounts(store, [drop.source]);
   async function merge() {
@@ -160,7 +163,7 @@ export function FolderDropSheet({ store, drop, published, close }: { store: TuSt
     } catch (e) { setError(e instanceof RangeError ? e.message : '합치지 못했어요.'); } finally { busy.current = false; }
   }
   return <div className={sheetStyles.overlay} onClick={close}>
-    <section className={sheetStyles.sheet + ' ' + s.sheet} role="dialog" aria-modal="true" aria-label="폴더 합치기" data-v2-folder-drop="" onClick={e => e.stopPropagation()}>
+    <section ref={box} className={sheetStyles.sheet + ' ' + s.sheet} role="dialog" aria-modal="true" aria-label="폴더 합치기" data-v2-folder-drop="" onClick={e => e.stopPropagation()}>
       <h2>{targetName}에 합칠까요?</h2>
       <p className={s.lbl}>남길 이름</p>
       <div className={s.seg} role="group" aria-label="남길 이름">{[targetName, sourceName].map(n => <button type="button" key={n} aria-pressed={keep === n}

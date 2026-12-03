@@ -1,56 +1,68 @@
 'use client';
-// 부품 규칙 시트 (12/3 phone feedback: the record sheet opened with the number keyboard up, hiding − + and 저장). One rule:
-// on a phone a sheet or screen that opens never focuses a field. The keyboard comes up only when the person presses a
-// field (or a control that turns into the field where it is, or a '…쓰기' button). Focus for a screen reader goes to the
-// panel (tabIndex=-1). A PC keeps the 11/27 keyboard audit: the first field, else the first control.
-// While a keyboard is up the sheet sits on it, its body above the keys and its main button (a sticky footer) right under
-// the body (useKeyboardLift).
+// 부품 규칙 시트, one bundle every sheet goes through (12/3: the record sheet opened with the number keyboard up, hiding − +
+// and 저장; Codex int-v14 r3: 찾기 stayed under the keyboard, and Tab left 새 폴더 / 폴더 고치기 and Flow 할 일·단계 고치기 on
+// a PC). holdSheet does what a sheet does while it is open:
+//  1. Opening: on a phone the panel takes focus (tabIndex=-1), never a field, so the keyboard comes up only when the
+//     person presses a field (or a control that turns into the field where it is, or a '…쓰기' button). A PC keeps the
+//     11/27 keyboard audit: the first field, else the first control. Nothing moves when focus is already inside (a sheet
+//     that focuses its own title or field), or when a field outside is being written in (a line's chips open their sheets
+//     keeping the line and its keyboard).
+//  2. Tab and Shift+Tab go round inside the sheet.
+//  3. While an on-screen keyboard is up the sheet sits on it: its body above the keys, its main button (a sticky footer)
+//     right under the body (Android Chrome shrinks only the visual viewport, so a fixed bottom sheet stays under the
+//     keys). `still` where a sheet places itself (full screens, the phone timetable, Flow).
+// Closing gives focus back to what opened it when focus fell to the page (on a phone never to a field: no keyboard pops up).
+// Every sheet calls it, through the shell (useSheetClose: SheetSection and the shell sheets) or useSheet; sheet-focus.test.ts
+// checks every dialog in task-unit.
 import { useEffect, type RefObject } from 'react';
-import { phoneScreen } from '../phone';
-import { keyboardInset } from './reveal';
+import { keyboardInset, phoneScreen } from '../phone';
 
 const FIELD = 'input:not(:disabled):not([type="hidden"]):not([type="checkbox"]):not([type="radio"]), textarea:not(:disabled)';
 
-/** What a sheet focuses as it opens: a PC its first field, else `fallback`, else the panel; a phone the panel. */
-export function openFocusTarget(panel: Pick<HTMLElement, 'querySelector'>, fallback: HTMLElement | null | undefined, phone: boolean) {
-  return (phone ? null : panel.querySelector<HTMLElement>(FIELD) ?? fallback) || null;
+/** The controls Tab can land on inside `root`, in order. */
+export function focusablesIn(root: Element): HTMLElement[] {
+  return [...root.querySelectorAll<HTMLElement>('button, input, textarea, select, a[href], [tabindex]:not([tabindex="-1"])')]
+    .filter(el => !(el as HTMLButtonElement).disabled && el.tabIndex >= 0 && el.getClientRects().length > 0);
 }
 
-/** Focuses what openFocusTarget names; the panel itself when it names nothing. */
-export function focusOnOpen(panel: HTMLElement, fallback?: HTMLElement | null, phone = phoneScreen()): void {
-  const target = openFocusTarget(panel, fallback, phone);
-  if (!target && !panel.hasAttribute('tabindex')) panel.setAttribute('tabindex', '-1');
-  (target ?? panel).focus({ preventScroll: true });
+/** The bundle for the open sheet `el`; returns what undoes it as the sheet closes. */
+export function holdSheet(el: HTMLElement, still?: boolean): () => void {
+  const opener = document.activeElement as HTMLElement | null, phone = phoneScreen(), inside = el.contains(opener);
+  const writing = !inside && !!opener && opener.matches(FIELD);
+  if (!inside && !writing) {
+    const first = phone ? null : el.querySelector<HTMLElement>(FIELD) || focusablesIn(el)[0];
+    if (!first) el.tabIndex = -1;
+    (first || el).focus({ preventScroll: true });
+  }
+  const tab = (e: KeyboardEvent) => {
+    if (e.key !== 'Tab' || e.altKey || e.ctrlKey || e.metaKey || e.defaultPrevented) return;
+    const list = focusablesIn(el), first = list[0], last = list[list.length - 1], at = document.activeElement;
+    if (at === el || at === (e.shiftKey ? first : last)) { e.preventDefault(); if (first) (e.shiftKey ? last : first).focus(); }
+  };
+  const vv = still ? null : window.visualViewport, style = el.style;
+  // The sheet's own inline values while the keyboard is up, put back as it goes down. Never taller than what is left
+  // above the keys.
+  let kept: string[] | null = null;
+  const place = () => {
+    const up = keyboardInset(vv, window.innerHeight);
+    if (up && !kept) kept = [style.marginBottom, style.maxHeight];
+    if (kept) {
+      style.marginBottom = up ? up + 'px' : kept[0];
+      style.maxHeight = up ? Math.max(160, Math.round(vv!.height) - 12) + 'px' : kept[1];
+      if (!up) kept = null;
+    }
+  };
+  el.addEventListener('keydown', tab);
+  if (vv) { place(); vv.addEventListener('resize', place); vv.addEventListener('scroll', place); }
+  return () => {
+    el.removeEventListener('keydown', tab);
+    if (vv) { vv.removeEventListener('resize', place); vv.removeEventListener('scroll', place); if (kept) { style.marginBottom = kept[0]; style.maxHeight = kept[1]; } }
+    const now = document.activeElement;
+    if (opener && opener.isConnected && !(phone && writing) && (!now || now === document.body)) opener.focus({ preventScroll: true });
+  };
 }
 
-/**
- * How far a sheet at the bottom of the layout goes up while an on-screen keyboard is up, and how tall it may be. Android
- * Chrome shrinks only the visual viewport, so a fixed bottom sheet stays under the keys. 0 / null: no keyboard.
- */
-export function keyboardLift(vv: { offsetTop: number; height: number } | null | undefined, layoutHeight: number): { lift: number; maxHeight: number | null } {
-  const lift = keyboardInset(vv, layoutHeight);
-  return { lift, maxHeight: lift && vv ? Math.max(160, Math.round(vv.height) - 12) : null };
-}
-
-/** Keeps `box` (a bottom sheet in a fixed scrim aligned to the end) on top of the on-screen keyboard while it is up. */
-export function useKeyboardLift(box: RefObject<HTMLElement | null>): void {
-  useEffect(() => {
-    const vv = typeof window === 'undefined' ? null : window.visualViewport;
-    const el = box.current;
-    if (!vv || !el) return;
-    const update = () => {
-      const { lift, maxHeight } = keyboardLift(vv, window.innerHeight);
-      el.style.marginBottom = lift ? lift + 'px' : '';
-      el.style.maxHeight = maxHeight ? maxHeight + 'px' : '';
-    };
-    update();
-    vv.addEventListener('resize', update);
-    vv.addEventListener('scroll', update);
-    return () => {
-      vv.removeEventListener('resize', update);
-      vv.removeEventListener('scroll', update);
-      el.style.marginBottom = '';
-      el.style.maxHeight = '';
-    };
-  }, [box]);
+/** holdSheet for the sheet in `box`; `when` for a sheet drawn inside a screen that stays (its open state; left out: open). */
+export function useSheet(box: RefObject<HTMLElement | null>, when?: unknown, still?: boolean): void {
+  useEffect(() => ((when === undefined || when) && box.current ? holdSheet(box.current, still) : undefined), [box, when, still]);
 }

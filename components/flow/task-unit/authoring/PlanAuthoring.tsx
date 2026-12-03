@@ -35,6 +35,7 @@ import { publishBlock, publishModel, renamedAnchorText } from './publish-model';
 import { MenuSheet, Sheet } from './Sheets';
 import { TextScreen } from './TextScreen';
 import s from './authoring.module.css';
+import { useSheet } from '../today/sheet-focus';
 
 export type FlowHubTab = 'examples' | 'mine';
 
@@ -130,6 +131,9 @@ export default function PlanAuthoring({
 }: PlanAuthoringProps) {
   const rootRef = useRef<HTMLDivElement>(null);
   useCompositionGuard(rootRef);
+  // 부품 규칙 시트 (today/sheet-focus): focus as it opens, Tab inside; a full screen whose lines keep their own place over
+  // the keyboard (PlanLines), so no lift.
+  useSheet(rootRef, true, true);
   const deviceId = store.deviceId;
   const box = useMemo(() => draftBox(safeStorage(), deviceId), [deviceId]);
   const sources = useMemo(() => planSourceBox(safeStorage(), deviceId), [deviceId]);

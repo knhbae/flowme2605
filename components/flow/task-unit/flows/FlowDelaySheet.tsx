@@ -12,6 +12,7 @@ import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import { useFlows } from './FlowContext';
 import { anchorPreview, importLines } from './run-model';
 import s from './FlowDelay.module.css';
+import { useSheet } from '../today/sheet-focus';
 
 /** The particle that fits the word's last syllable: josa('이사 준비', '을', '를') → '를'. */
 export function josa(word: string, withFinal: string, without: string): string {
@@ -47,6 +48,9 @@ export function FlowDelaySheet({ store, today, folderId, title, anchorName, anch
   const [error, setError] = useState('');
   const head = useRef<HTMLHeadingElement>(null);
   useEffect(() => { head.current?.focus({ preventScroll: true }); }, []);
+  // 부품 규칙 시트 (today/sheet-focus): the head above has focus; Tab stays inside and the sheet sits on the keyboard.
+  const box = useRef<HTMLElement>(null);
+  useSheet(box);
 
   const days = pick === 'pick' ? daysToPicked(anchor, picked) : choices.find((c) => c.key === pick)?.days ?? null;
   const next = delayedAnchor(anchor, days);
@@ -70,7 +74,7 @@ export function FlowDelaySheet({ store, today, folderId, title, anchorName, anch
 
   return <div className={s.layer} data-flow-delay="">
     <div className={s.scrim} onClick={busy ? undefined : onClose} />
-    <section className={s.sheet} role="dialog" aria-modal="true" aria-labelledby="flow-delay-title"
+    <section ref={box} className={s.sheet} role="dialog" aria-modal="true" aria-labelledby="flow-delay-title"
       onKeyDown={(e) => { if (e.key === 'Escape' && !e.nativeEvent.isComposing && !busy) { e.preventDefault(); e.stopPropagation(); onClose(); } }}>
       <div className={s.head}><h2 id="flow-delay-title" ref={head} tabIndex={-1}>{title} 미루기</h2>
         <button type="button" className={s.x} aria-label="닫기" disabled={busy} onClick={onClose}>✕</button></div>

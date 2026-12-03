@@ -1,8 +1,10 @@
 'use client';
 // Parts rules v1.3 (PARTS-RULES-v1.md 2-1): one sheet shell. Every sheet has the handle, a title and ✕ at the top right, and
 // closes the same ways: ✕, a press on the scrim (each sheet's own overlay), a swipe down on the handle or head, and Esc.
-// Only the top sheet answers Esc, so a picker opened over a sheet closes alone.
+// Only the top sheet answers Esc, so a picker opened over a sheet closes alone. 부품 규칙 시트 (12/3): every sheet also goes
+// through the one bundle (sheet-focus holdSheet: focus as it opens, Tab stays inside, it sits on the on-screen keyboard).
 import { useEffect, useRef, type HTMLAttributes, type ReactNode, type RefObject } from 'react';
+import { holdSheet } from './sheet-focus';
 import v4 from './TuTodayV4.module.css';
 
 /** How far down the head has to travel before the sheet closes, and how tall the head (the swipe area) is. */
@@ -21,8 +23,8 @@ export function swipeCloses(dy: number, dx: number) {
 const stack: symbol[] = [];
 
 /** `escape: false` where a parent already closes the sheet on Esc (TaskActions for the task menu and the move sheet); such a
- *  sheet stays out of the Esc stack. */
-export function useSheetClose(close: () => void, box: RefObject<HTMLElement | null>, { escape = true }: { escape?: boolean } = {}) {
+ *  sheet stays out of the Esc stack. `still` where the sheet places itself over the keyboard (sheet-focus). */
+export function useSheetClose(close: () => void, box: RefObject<HTMLElement | null>, { escape = true, still }: { escape?: boolean; still?: boolean } = {}) {
   const latest = useRef(close);
   latest.current = close;
   useEffect(() => {
@@ -34,7 +36,7 @@ export function useSheetClose(close: () => void, box: RefObject<HTMLElement | nu
       e.preventDefault();
       latest.current();
     };
-    const el = box.current;
+    const el = box.current, release = el && holdSheet(el, still);
     let start: { x: number; y: number; pointer: number } | null = null;
     const down = (e: PointerEvent) => {
       if (!el || (e.pointerType === 'mouse' && e.button !== 0)) return;
@@ -68,8 +70,9 @@ export function useSheetClose(close: () => void, box: RefObject<HTMLElement | nu
       window.removeEventListener('pointercancel', up);
       const at = stack.indexOf(id);
       if (at >= 0) stack.splice(at, 1);
+      if (release) release();
     };
-  }, [box, escape]);
+  }, [box, escape, still]);
 }
 
 /** The head: handle, title (2 lines at most) with anything that belongs beside it (a badge), and ✕ named 닫기. */
@@ -82,8 +85,8 @@ export function SheetHead({ title, close, children, as: Tag = 'h2' }: { title: R
 }
 
 /** The sheet itself, for a sheet component that has no hooks of its own (MoveSheet is also called as a plain function). */
-export function SheetSection({ close, escape = true, children, ...rest }: HTMLAttributes<HTMLElement> & { close: () => void; escape?: boolean; children: ReactNode }) {
+export function SheetSection({ close, escape = true, still, children, ...rest }: HTMLAttributes<HTMLElement> & { close: () => void; escape?: boolean; still?: boolean; children: ReactNode }) {
   const box = useRef<HTMLElement>(null);
-  useSheetClose(close, box, { escape });
+  useSheetClose(close, box, { escape, still });
   return <section ref={box} {...rest}>{children}</section>;
 }

@@ -16,6 +16,7 @@ import { groupTitle } from '../../../../lib/flow/task-unit/compute/workspace';
 import { isOpenOngoing, ONGOING_WRITE, ongoingMenuNote } from '../../../../lib/flow/task-unit/model/ongoing-read';
 import { slashDay } from '../../../../lib/flow/task-unit/compute/today-d4';
 import { MoveSheet } from '../today/MoveSheet';
+import { SheetSection } from '../today/SheetShell';
 import { insertLineBelow } from '../line/TuLineList';
 import { followLine, lastEditEnd, recordTask } from '../line/TuLine';
 // 기록 종류 v3 (preview accounts): the record sheet and the menu's 여기까지 row load only for them.
@@ -336,16 +337,6 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
     const key=(e:KeyboardEvent)=>{if(e.key==='Escape' && !e.isComposing)cancel();};
     window.addEventListener('keydown',key);return ()=>window.removeEventListener('keydown',key);
   },[]);
-  useEffect(()=>{
-    const host=scope.current;if(!host || !(menu || progress || transfer && !transfer.direct))return;
-    const dialog=host.querySelector<HTMLElement>('[data-tu-actions-modal] [role="dialog"]');
-    const all=()=>Array.from(dialog?.querySelectorAll<HTMLElement>('button:not(:disabled),input,select,summary')??[]);
-    all()[0]?.focus({preventScroll:true});
-    const trap=(e:KeyboardEvent)=>{
-      if(e.key!=='Tab')return;const controls=all();
-      if(document.activeElement===(e.shiftKey?controls[0]:controls.at(-1))){e.preventDefault();(e.shiftKey?controls.at(-1):controls[0])?.focus();}
-    };dialog?.addEventListener('keydown',trap);return ()=>dialog?.removeEventListener('keydown',trap);
-  },[menu,progress,transfer]);
   function setPercent(){
     const row=progress && store.getTask(progress);if(!row)return;
     savePercent(row.id,amount);
@@ -416,12 +407,13 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
           pick={folderId=>{const id=folderPick;setFolderPick(null);if(store.getTask(id))deliver({ids:[id],mode:'move',direct:false},{folderId});}}/></Suspense>}
         {preview && continuing && <ContinueSheet store={store} id={continuing} note={noteOf(continuing)} close={()=>setContinuing(null)} run={(make,text)=>void run(make,text)}/>}
         {record && <Suspense fallback={null}><RecordSheetFor store={store} id={record} close={()=>setRecord(null)}/></Suspense>}
-        {progress && <div className={sheet.overlay} onClick={cancel}><section className={sheet.sheet} role="dialog" aria-modal="true"
+        {/* 부품 규칙 시트: the menu, move and 진행률 sheets are held by the shell (focus, Tab inside, on the keyboard). */}
+        {progress && <div className={sheet.overlay} onClick={cancel}><SheetSection close={cancel} escape={false} className={sheet.sheet} role="dialog" aria-modal="true"
           aria-label="진행률" onClick={e=>e.stopPropagation()}><h2>진행률</h2>
           <div>{[0,20,40,60,80,100].map(v=><button type="button" key={v} aria-pressed={v===amount} onClick={()=>setAmount(v)}>{v}%</button>)}</div>
           <label>진행률 <input type="number" min={0} max={100} step={1} value={amount} onChange={e=>setAmount(Number(e.target.value))}/>%</label>
           <button type="button" onClick={setPercent} disabled={!Number.isInteger(amount)||amount<0||amount>100}>저장</button><button type="button" onClick={cancel}>닫기</button>
-        </section></div>}
+        </SheetSection></div>}
       </div>
       {message && <TaskActionToast key={message.folderDelete?.deleteBatch} store={store} notice={message} dismiss={dismiss}
         failed={()=>setError('되돌리지 못했습니다.')}/>}
