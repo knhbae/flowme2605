@@ -414,7 +414,8 @@ function syntheticStore(folders: { id: string; title: string; parent_id: null; d
 }
 
 test('F3 새 폴더 만들기: 미리 보기 모델과 저장 연산이 같은 draft에서 나온다 (이름 겹침 피하기, 한 명령, 이정표는 나중에 정하기)', () => {
-  const { newFolderModel, newFolderOps } = req('./FlowSendNewFolder') as typeof import('./FlowSendNewFolder');
+  const { newFolderModel, newFolderOps, previewFlowOf } = req('./FlowSendNewFolder') as typeof import('./FlowSendNewFolder');
+  const { rereadFlowPreview } = req('../import/preview-model') as typeof import('../import/preview-model');
   const draft = buildSendPayload(folderToFlowV14(moveFolder(), {})).draft;
   const store = syntheticStore([{ id: 'folder-x', title: '이사 준비', parent_id: null, deleted_at: null }]);
   const model = newFolderModel(draft, store.getFolders(), '2026-12-04');
@@ -429,6 +430,18 @@ test('F3 새 폴더 만들기: 미리 보기 모델과 저장 연산이 같은 d
   for (const a of draft.anchors ?? []) assert.equal(puts.find(op => op.row.title === a.label)?.row.do_date, null, a.label);
   const json = JSON.stringify(result.ops);
   for (const banned of ['수술일 서울병원', '다른 폴더 비밀', '현관 비밀번호', 'folder-move-7f3a']) assert.ok(!json.includes(banned), banned);
+
+  // 이정표 날짜를 고르면: 미리 보기가 보여 준 날짜 그대로 저장된다 (한 계산 길)
+  const dated = { ...model, milestones: model.milestones.map(m => (m.base ? m : { ...m, date: '2027-03-10' })) };
+  const shown = rereadFlowPreview(previewFlowOf(draft), dated, '2026-12-04').model;
+  const saved = newFolderOps(store, draft, dated, '2026-12-04');
+  const savedPuts = saved.ops.filter(op => op.kind === 'task.put') as typeof puts;
+  for (const m of shown.milestones) assert.equal(savedPuts.find(op => op.row.title === m.label)?.row.do_date, m.date, m.label);
+  for (const line of shown.lines.filter(l => !l.removed && l.date)) {
+    const put = savedPuts.find(op => op.row.title === line.title && !op.row.parent_id);
+    if (put) assert.equal(put.row.do_date, line.date, line.title);
+  }
+  assert.ok(savedPuts.some(op => op.row.do_date === '2027-03-10'));
 });
 
 test('planTextCheck 경고와 복사 실패 시 선택된 textarea 폴백', async () => {
