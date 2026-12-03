@@ -23,9 +23,14 @@ export function deleteOp(row: TuTask): TuOp {
   return {kind: 'task.delete', id: row.id, base: row.seq, deleteBatch: newBatchId(), opId: newOpId(), at: Date.now()};
 }
 
-/** The deadline-only source keeps its stored placement. New siblings belong to the day where Enter was pressed. */
+/**
+ * The deadline-only source keeps its stored placement. New siblings belong to the day where Enter was pressed. So do those
+ * of a 이번 주 · 이번 달 · 올해 안에 task listed on a day by its time block there (오늘 화면 정리 2 — D3): a period task is
+ * on a day's list only that way.
+ */
 export function splitSiblingPlace(source:TuPlace,visibleDay?:string|null,defaultTime?:string|null):TuPlace {
-  const projected=visibleDay && !source.parent_id && source.do_unit==='none' && !source.do_date && source.due_date===visibleDay;
+  const period=source.do_unit==='week' || source.do_unit==='month' || source.do_unit==='year';
+  const projected=visibleDay && !source.parent_id && (source.do_unit==='none' && !source.do_date && source.due_date===visibleDay || period);
   const next=newTaskPlace(projected?{...source,do_unit:'day',do_date:visibleDay,do_time:null}:{...source,do_time:null});
   delete next.due_date;
   if(!next.parent_id){

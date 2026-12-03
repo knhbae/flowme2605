@@ -1,10 +1,12 @@
 'use client';
-// 자세히·옮기기 v1 5절 (묶음 5, 12/1 밤): a subtask with its own date ('따로 정하기' in 자세히) also shows on that day's list as
-// '위 제목 › 하위 제목' (it stays under the task above it too). Not a writing line: the circle finishes it, the row opens 자세히.
+// 자세히·옮기기 v1 5절 (묶음 5, 12/1 밤): a subtask with its own date ('따로 정하기' in 자세히) also shows on that day's list,
+// its own name with '하위 · 위 제목' (오늘 화면 정리 2 — D3; it stays under the task above it too, and shows only there when
+// that task is on the same list). Not a writing line: the circle finishes it, the row opens 자세히.
 // Preview accounts only, lazy (v4-parts); DayBlock puts it at the top of the day. Rules: compute/subtask-date.ts.
 import { useSyncExternalStore } from 'react';
 import { checkCommand } from '../../../../lib/flow/task-unit/actions/commands';
-import { ownDatedOn } from '../../../../lib/flow/task-unit/compute/subtask-date';
+import { ownDatedOn, subtaskTail } from '../../../../lib/flow/task-unit/compute/subtask-date';
+import { isOpenOngoing } from '../../../../lib/flow/task-unit/model/ongoing-read';
 import { buildUncheckTaskOp } from '../../../../lib/flow/task-unit/compute/task-detail';
 import { doneText } from '../../../../lib/flow/task-unit/compute/today-d4';
 import { newOpId } from '../../../../lib/flow/task-unit/model/ids';
@@ -17,13 +19,15 @@ import dd from './TaskDetail.module.css';
 
 const name = (t: string) => t.trim() || '제목 없음';
 
-export function SubDayRows({ store, unit, date, today, openDetail }: {
+export function SubDayRows({ store, unit, date, today, openDetail, shownRoots }: {
   store: TuStore; unit: TuUnit; date: string | null; today: string; openDetail?: (id: string) => void;
+  /** 오늘 화면 정리 2 — D3: the tasks this block lists at the top level; their subtasks already show under them. */
+  shownRoots?: ReadonlySet<string>;
 }) {
   const tasks = useSyncExternalStore(store.subscribe, store.getTasks, store.getTasks);
-  const folders = useSyncExternalStore(store.subscribe, store.getFolders, store.getFolders);
   const actions = useOptionalTaskActions();
-  const subs = ownDatedOn(tasks, unit, date);
+  // A 하는 중 under today lists its subtasks itself (D1), so not again here.
+  const subs = ownDatedOn(tasks, unit, date, shownRoots).filter(s => !(unit === 'day' && date === today && isOpenOngoing(s.root)));
   if (!subs.length) return null;
   const toggle = async (task: TuTask) => {
     const now = store.getTask(task.id);
@@ -42,16 +46,16 @@ export function SubDayRows({ store, unit, date, today, openDetail }: {
   const open = openDetail ?? actions?.openDetail;
   return (
     <div className={dd.subDay} data-v4-subday="">
-      {subs.map(({ task, parent, root }) => {
+      {subs.map(({ task, parent }) => {
         const done = task.status === 'done';
-        const folder = folders.find(f => f.id === root.folder_id && !f.deleted_at)?.title ?? '';
-        const meta = [task.do_time ? task.do_time.slice(0, 5) : '', '하위', folder].filter(Boolean).join(' · ');
+        // D3 (mockup today2-v3 s3move): its own name, then '14:00 · 하위 · 이사 준비' (was '위 › 하위' with the folder).
+        const meta = [task.do_time ? task.do_time.slice(0, 5) : '', subtaskTail(parent.title)].filter(Boolean).join(' · ');
         return (
           <div key={task.id} className={dd.subRow} data-v4-subday-row={task.id}>
             <button type="button" className={dd.subCheck} aria-pressed={done} aria-label={(done ? '끝냄 취소 · ' : '끝냄 · ') + name(task.title)}
               disabled={store.readOnly} onClick={() => void toggle(task)}><span aria-hidden="true">✓</span></button>
             <button type="button" className={dd.subMain} disabled={!open} onClick={() => open?.(task.id)}>
-              <span className={done ? dd.subDone : undefined}><span className={dd.subParent}>{name(parent.title) + ' › '}</span>{name(task.title)}</span>
+              <span className={done ? dd.subDone : undefined}>{name(task.title)}</span>
               <small className={dd.subMeta}>{meta}</small>
             </button>
           </div>

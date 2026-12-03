@@ -44,6 +44,7 @@ import { revealDoneRow } from './done-reveal';
 import { ttWrite } from './timetable-actions';
 import { allDayShown, inlineKey, ongoingCandidates, slotAt } from './timetable-v5';
 import { ownDatedTimedOn } from '../../../../lib/flow/task-unit/compute/subtask-date';
+import { blockPeriodTail } from '../../../../lib/flow/task-unit/compute/today-window';
 import { revealLine } from './reveal';
 import { folderColors } from '../folders/FolderIcon';
 import s from './PcTimePanel.module.css';
@@ -108,6 +109,10 @@ type GridEntry =
       slotIndex: number;
       slotTotal: number;
       faint?: boolean;
+      /** 오늘 화면 정리 2 — D3: an own-dated subtask's tail, '하위 · 위 할 일'. */
+      subLabel?: string;
+      /** D3: a period task's block in its current period, '이번 주 안에'. */
+      periodLabel?: string | null;
     }
   | {
       kind: 'repeat';
@@ -608,6 +613,7 @@ export function PcTimePanel({
         slotIndex: 1,
         slotTotal: 1,
         faint: isOrphanBlock(task, b),
+        periodLabel: blockPeriodTail(task, b.day, today),
       });
     }
 
@@ -625,14 +631,14 @@ export function PcTimePanel({
       }
     }
 
-    // 묶음 5 (하위 날짜): a subtask with its own date and time is a block on that day, titled '위 › 하위'.
+    // 묶음 5 (하위 날짜): a subtask with its own date and time is a block on that day: its own name, then a '하위 · 위' tail (D3).
     for (const d of days) for (const s of ownDatedTimedOn(tasks, d)) {
       const startMin = parseTimeMinutes(s.task.do_time);
       if (startMin === null) continue;
       const done = s.task.status === 'done';
       const recs = store.getDayRecords(s.task.id);
       const summary = done ? taskDoneSummary(s.task, recs, today) : { partial: false, label: null };
-      timed.get(d)!.push({ kind: 'task', id: s.task.id, day: d, startMin, title: s.title, durationInfo: readTaskDuration(s.task.own_values),
+      timed.get(d)!.push({ kind: 'task', id: s.task.id, day: d, startMin, title: s.title, subLabel: s.subLabel, durationInfo: readTaskDuration(s.task.own_values),
         done, partial: summary.partial, doneLabel: summary.label, progressLabel: openTaskProgressLabel(s.task, recs, d),
         task: s.task, slotKind: 'main', slotIndex: 1, slotTotal: 1 });
     }
@@ -1799,6 +1805,8 @@ export function PcTimePanel({
                         baseTaskMeta,
                         frac,
                         !item.done ? item.progressLabel : null,
+                        item.periodLabel,
+                        item.subLabel,
                       ].filter(Boolean).join(' · ');
                       return (
                         <Fragment key={item.id}>

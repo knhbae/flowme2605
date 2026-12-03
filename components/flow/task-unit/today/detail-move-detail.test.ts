@@ -274,13 +274,15 @@ test('subtask date: follows the task above by default; 따로 정하기 / 위를
     });
   }
 
-  // On its own day: '보고서 초안 › 2단계 표 만들기' (list) and a timed block (timetable); not on the parent's own day.
+  // On its own day: its own name with '14:00 · 하위 · 보고서 초안' (list) and a timed block (timetable); not on the parent's own day.
+  // 오늘 화면 정리 2 — D3 changed the words on purpose (was '보고서 초안 › 2단계 표 만들기', mockup today2-v3 s3tt/s3move).
   assert.deepEqual(ownDatedOn(store.getTasks(), 'day', DAY3).map(s => s.task.id), [own.id]);
   assert.deepEqual(ownDatedOn(store.getTasks(), 'day', TODAY), []);
-  assert.deepEqual(ownDatedTimedOn(store.getTasks(), DAY3).map(b => b.title), ['보고서 초안 › 2단계 표 만들기']);
+  assert.deepEqual(ownDatedTimedOn(store.getTasks(), DAY3).map(b => [b.title, b.subLabel]), [['2단계 표 만들기', '하위 · 보고서 초안']]);
   const dayHtml = renderToStaticMarkup(React.createElement(SubDayRows, { store, unit: 'day', date: DAY3, today: TODAY, openDetail: () => {} }));
-  assert.match(dayHtml, /보고서 초안 › <\/span>2단계 표 만들기/);
-  assert.match(dayHtml, /14:00 · 하위/);
+  assert.match(dayHtml, />2단계 표 만들기<\/span>/);
+  assert.match(dayHtml, /14:00 · 하위 · 보고서 초안/);
+  assert.doesNotMatch(dayHtml, /보고서 초안 ›/);
   assert.equal(renderToStaticMarkup(React.createElement(SubDayRows, { store, unit: 'day', date: TODAY, today: TODAY })), '');
   // A subtask of a deleted task, or a skipped one, does not show.
   const gone = makeStore({ tasks: [{ ...parent, deleted_at: '2026-12-01T00:00:00Z' }, own] }).store;
@@ -363,7 +365,8 @@ test('결정 #8 repeat memos: 모든 회차 + 이번만 · 12/1 rows; with neith
   }
 });
 
-test('timetable: a subtask with its own date and time is a block on that day, titled 위 › 하위', async () => {
+// 오늘 화면 정리 2 — D3 changed the title on purpose: the subtask's own name, with '하위 · 위' as a small second line.
+test('timetable: a subtask with its own date and time is a block on that day, titled by its own name with 하위 · 위', async () => {
   const { timetableDay } = await import('../../../../lib/flow/task-unit/compute/mobile-timetable');
   const base = { groups: {}, ext: {}, delete_batch: null, memo: null, status: 'open', percent: 0, done_on: null, due_date: null, wait_since: null,
     first_date: null, postpone_count: 0, moved_by_hand: false, notify_off: false, repeat_from: null, origin: null, own_values: null, seq: 1,
@@ -374,7 +377,8 @@ test('timetable: a subtask with its own date and time is a block on that day, ti
   const day = timetableDay({ tasks: [parent, own, follows], repeats: [], occurrences: [], paused: new Set<string>(), day: '2026-12-03', today: '2026-12-02' });
   const block = day.timed.find(t => t.key === 's');
   assert.ok(block, 'the own-dated subtask is a block');
-  assert.equal(block!.title, '보고서 초안 › 1단계 범위 적기');
+  assert.equal(block!.title, '1단계 범위 적기');
+  assert.equal(block!.kind === 'task' && block!.subLabel, '하위 · 보고서 초안');
   assert.equal(block!.folderId, 'f', "in its root's folder");
   assert.ok(!day.timed.some(t => t.key === 's2'), 'a following subtask is not a block');
 });

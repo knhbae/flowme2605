@@ -2,10 +2,12 @@
 // sets it apart ('따로 정하기') or puts it back ('위를 따르기'). No new field: a subtask follows when its own placement is the
 // inherited one (do_unit 'none', no date, no time: actions/placement.ts inheritedPlacement, what every new subtask gets), and
 // has its own date otherwise. Moving the task above (transferTasks) never moves its subtasks, so an own date stays put.
-// A subtask with its own date also shows on that day's list and timetable as '위 제목 › 하위 제목'. Pure, no UI.
+// A subtask with its own date also shows on that day's list and timetable: its own name with a small '하위 · 위 제목'
+// (오늘 화면 정리 2 — D3; was '위 제목 › 하위 제목'). Pure, no UI.
 import { newOpId } from '../model/ids';
 import type { TuMoveOp } from '../model/ops';
 import type { TuTask, TuWhen } from '../model/types';
+import { addDays, startOfWeek } from './dates';
 
 import { ownDated } from './subtask-own';
 export { followsParent, ownDated } from './subtask-own';
@@ -59,20 +61,51 @@ export function ownDatedSubtasks(tasks: readonly TuTask[]): OwnDatedSub[] {
   return out;
 }
 /**
- * The subtasks that show on one day block (unit + date) as '위 › 하위': own-dated there, while the root is somewhere else
- * (on the root's own block they already show under it).
+ * The subtasks that show on one day block (unit + date) as their own rows: own-dated there, while the root is somewhere
+ * else (on the root's own block they already show under it). 오늘 화면 정리 2 — D3: also not when the root is shown on
+ * this block anyway (`shownRoots`: a period task placed on today, a due-only row, a 하는 중 under today), so a subtask of
+ * the same day shows once, under the task above it.
  */
-export function ownDatedOn(tasks: readonly TuTask[], unit: TuWhen['do_unit'], date: string | null): OwnDatedSub[] {
+export function ownDatedOn(tasks: readonly TuTask[], unit: TuWhen['do_unit'], date: string | null, shownRoots?: ReadonlySet<string>): OwnDatedSub[] {
   if (!date || unit === 'none') return [];
   return ownDatedSubtasks(tasks).filter(s => s.task.do_unit === unit && s.task.do_date === date &&
-    !(s.root.do_unit === unit && s.root.do_date === date));
+    !(s.root.do_unit === unit && s.root.do_date === date) && !shownRoots?.has(s.root.id));
+}
+/** 오늘 화면 정리 2 — D3 (규칙 나): the small line under a subtask's own name on the timetable and its own row: '하위 · 이사 준비'. */
+export function subtaskTail(parentTitle: string): string {
+  return '하위 · ' + (parentTitle.trim() || '제목 없음');
 }
 /**
- * The timetable's part (phone timetableDay / PC time grid): own-dated subtasks with a time on that day, as blocks titled
- * '위 › 하위' in the root's folder. They are task blocks like any other (a drag is a task.move on the subtask, keeping its own date).
+ * The timetable's part (phone timetableDay / PC time grid): own-dated subtasks with a time on that day, as blocks in the
+ * root's folder titled with the subtask's own name first and a small '하위 · 위 할 일' (`subLabel`; D3, was '위 › 하위' so a
+ * narrow block shows the subtask's name). They are task blocks like any other (a drag is a task.move on the subtask).
  */
-export function ownDatedTimedOn(tasks: readonly TuTask[], day: string): { task: TuTask; title: string; folderId: string | null }[] {
+export function ownDatedTimedOn(tasks: readonly TuTask[], day: string): { task: TuTask; title: string; subLabel: string; folderId: string | null }[] {
   return ownDatedSubtasks(tasks)
     .filter(s => s.task.do_unit === 'day' && s.task.do_date === day && !!s.task.do_time)
-    .map(s => ({ task: s.task, title: subtaskTitle(s.parent.title, s.task.title), folderId: s.root.folder_id }));
+    .map(s => ({ task: s.task, title: s.task.title.trim() || '제목 없음', subLabel: subtaskTail(s.parent.title), folderId: s.root.folder_id }));
+}
+/**
+ * D3: a subtask row under its task, when the subtask has its own date: on today's list the words of today ('오늘 14:00',
+ * '내일 09:00'), elsewhere the date itself ('12/4 14:00', mockup today2-v3 s3next) so a task moved away still says where its
+ * subtask stayed. Null when it follows the task above.
+ */
+export function subRowWhenLabel(task: Pick<TuTask, 'parent_id' | 'do_unit' | 'do_date' | 'do_time'>, today: string, onToday: boolean): string | null {
+  if (!task.parent_id || !ownDated(task) || !task.do_date) return null;
+  const time = task.do_time ? ' ' + task.do_time.slice(0, 5) : '';
+  const slash = (d: string) => Number(d.slice(5, 7)) + '/' + Number(d.slice(8, 10));
+  if (task.do_unit === 'day') {
+    if (onToday && task.do_date === today) return '오늘' + time;
+    if (onToday && task.do_date === addDays(today, 1)) return '내일' + time;
+    return slash(task.do_date) + time;
+  }
+  if (task.do_unit === 'week') {
+    const week = startOfWeek(today);
+    if (onToday && task.do_date === week) return '이번 주';
+    if (onToday && task.do_date === addDays(week, 7)) return '다음 주';
+    return slash(task.do_date) + ' 주';
+  }
+  if (task.do_unit === 'month') return Number(task.do_date.slice(5, 7)) + '월';
+  if (task.do_unit === 'year') return task.do_date.slice(0, 4) + '년';
+  return null;
 }

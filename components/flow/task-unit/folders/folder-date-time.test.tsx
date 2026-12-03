@@ -173,7 +173,11 @@ test('폴더 날짜·시간 쓰기 줄에서 첫 할 일과 엔터로 이어 쓰
     assert.equal(splitSiblingPlace(initialPlace, TARGET_DAY).do_time, undefined);
     // 다른 날짜, 비-일 단위, 하위 할 일에는 블록 선택 시간을 적용하지 않는다
     assert.equal(splitSiblingPlace({ ...initialPlace, do_date: '2026-11-25' }, TARGET_DAY, TIME).do_time, undefined);
-    assert.equal(splitSiblingPlace({ ...initialPlace, do_unit: 'week', do_date: '2026-11-23' }, TARGET_DAY, TIME).do_time, undefined);
+    // 오늘 화면 정리 2 — D3: a week task shows on a day's list only when its time block is there (placed on that day),
+    // so a line written after it belongs to that day like the list's other lines (was: kept the week, no time).
+    const afterPlaced = splitSiblingPlace({ ...initialPlace, do_unit: 'week', do_date: '2026-11-23' }, TARGET_DAY, TIME);
+    assert.deepEqual([afterPlaced.do_unit, afterPlaced.do_date, afterPlaced.do_time], ['day', TARGET_DAY, TIME]);
+    assert.equal(splitSiblingPlace({ ...initialPlace, do_unit: 'week', do_date: '2026-11-23' }, null, TIME).do_unit, 'week');
     assert.equal(splitSiblingPlace({ ...initialPlace, parent_id: firstId }, TARGET_DAY, TIME).do_time, null);
   } finally {
     store.close();

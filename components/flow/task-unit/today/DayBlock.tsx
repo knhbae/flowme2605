@@ -4,7 +4,8 @@ import { RepeatOccurrenceRow } from '../repeat/RepeatList';
 import type { projectRepeats } from '../../../../lib/flow/task-unit/repeat/projection';
 import type { TuFolder } from '../../../../lib/flow/task-unit/model/types';
 import { originalWhen } from '../flows/run-model';
-import type { TuDayBlock, TuTaskLine } from '../../../../lib/flow/task-unit/compute/today-window';
+import { pastBlockTail, periodTail, type TuDayBlock, type TuTaskLine } from '../../../../lib/flow/task-unit/compute/today-window';
+import { subRowWhenLabel } from '../../../../lib/flow/task-unit/compute/subtask-date';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuConflict, TuDayRecord } from '../../../../lib/flow/task-unit/model/types';
 import { groupTitle } from '../../../../lib/flow/task-unit/compute/workspace';
@@ -210,8 +211,17 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
     const moved=preview && task?movedFrom(task,dayRecords):null;
     // 링크 칸 3절: '· 🔗' ends the preview meta line of a task with links (a mark only, not a button).
     const linked=preview && taskHasLinks(task);
-    if (!heldIds.has(id) && !issues?.length && !due && !prior && !recordMeta && !step && !label && !moved && !linked) return null;
+    // 오늘 화면 정리 2 — D3: a period task placed on today says its period ('이번 주 안에'); on the opened period row its
+    // last earlier block reads '어제 15:00 칸'; a subtask with its own date says when ('오늘 14:00', elsewhere '12/4 14:00').
+    const onToday=unit==='day' && date===today;
+    const placedTail=preview && task && !task.parent_id && onToday ? periodTail(task.do_unit,today) : null;
+    const pastTail=preview && task && !task.parent_id && unit!=='day' && unit!=='none' ? pastBlockTail(task,store.getTimeBlocks?.()??[],today) : null;
+    const subWhen=preview && task?.parent_id ? subRowWhenLabel(task,today,onToday) : null;
+    if (!heldIds.has(id) && !issues?.length && !due && !prior && !recordMeta && !step && !label && !moved && !linked && !placedTail && !pastTail && !subWhen) return null;
     return <div className={styles.issues} data-v4-meta-row={preview ? '' : undefined}>
+      {subWhen && <span data-v4-sub-when="">{subWhen}</span>}
+      {placedTail && <span className={d4.periodTag} data-v4-period-tail="">{placedTail}</span>}
+      {pastTail && <span className={d4.pastBlock} data-v4-past-block="">{pastTail}</span>}
       {recordMeta && <RecordMeta view={recordMeta.view} prior={recordMeta.prior} />}
       {moved && <span className={d4.movedFrom} data-v4-moved-from="">{moved}</span>}
       {due && task?.due_date && <span>{'마감일 '+(task.due_date===today?'오늘':groupTitle('day',task.due_date))}</span>}
@@ -254,7 +264,9 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
   }
 
   const dayName=heading ?? groupTitle(unit,date);
-  const subRows=preview && !flat && unit!=='none' && date ? <SubDayRows store={store} unit={unit} date={date} today={today} openDetail={openTaskDetail}/> : null;
+  // D3: a subtask whose task is listed in this block shows under it only (not again as its own row at the top).
+  const shownRoots=preview && !flat && unit!=='none' && date ? new Set([...block.unfiled,...block.folders.flatMap(g=>g.lines)].filter(l=>!l.depth).map(l=>l.task.id)) : undefined;
+  const subRows=preview && !flat && unit!=='none' && date ? <SubDayRows store={store} unit={unit} date={date} today={today} openDetail={openTaskDetail} shownRoots={shownRoots}/> : null;
   const beforeRows=subRows?<>{before}{subRows}</>:before;
   const headAttrs={'data-tu-place':'','data-tu-unit':unit,'data-tu-date':date??'','data-tu-folder-id':scope??undefined,
     'aria-current':unit==='day' && date === today ? 'date' as const : undefined};

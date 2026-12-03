@@ -293,6 +293,8 @@ export function V4Days({
   // This week / this month: one folded row above today (V10-1), opened in place (V10-4).
   const [foldOpen, setFoldOpen] = useState(initialFoldOpen);
   const weekKey = blockKey('week', periodStart('week', today)), monthKey = blockKey('month', periodStart('month', today));
+  // 오늘 화면 정리 2 — D3: this year's 올해 안에 tasks join the folded row when there are any.
+  const yearKey = blockKey('year', periodStart('year', today));
   const projFrom = [start, periodStart('week', today), periodStart('month', today)].sort()[0];
   // Repeat rows decide whether a day or period has anything to show; counts use open rows only.
   const repeatRows = useMemo(() => {
@@ -345,22 +347,25 @@ export function V4Days({
     return planV4Rows({ start, end: scanEnd, today, dayHasContent: date => has('day', date), periodHasContent: (unit, date) => has(unit, date), buckets: true, foldEmpty: phone });
   }, [blocks, repeatRows, writing, live, tempKey, pinned, memoDays, start, end, today, phone]);
   const layoutNow = useMemo<Layout>(() => {
-    const foldKeys = [weekKey, monthKey].filter(k => !rowsNow.some(r => r.key === k));
     const roots = (key: string) => { const unit = key.slice(0, key.indexOf('/')) as PeriodUnit, block = getBlock(blocks, unit, key.slice(key.indexOf('/') + 1));
       const lines = block.unfiled.concat(block.folders.flatMap(g => g.lines)).filter(l => !l.depth);
       return { open: lines.filter(l => l.task.status === 'open').length + (repeatRows.open.get(key) ?? 0), all: lines.length + (repeatRows.all.get(key) ?? 0),
         done: lines.filter(l => l.task.status === 'done').length }; };
-    const w = foldKeys.includes(weekKey) ? roots(weekKey) : { open: 0, all: 0, done: 0 }, m = foldKeys.includes(monthKey) ? roots(monthKey) : { open: 0, all: 0, done: 0 };
+    const none = { open: 0, all: 0, done: 0 }, yearRoots = roots(yearKey);
+    const yearShown = yearRoots.all > 0 || writing === yearKey || live === yearKey;
+    const foldKeys = [weekKey, monthKey, ...(yearShown ? [yearKey] : [])].filter(k => !rowsNow.some(r => r.key === k));
+    const w = foldKeys.includes(weekKey) ? roots(weekKey) : none, m = foldKeys.includes(monthKey) ? roots(monthKey) : none;
+    const y = foldKeys.includes(yearKey) ? yearRoots : none;
     const entry = (row: TuTask): DueEntry => ({ id: row.id, unit: row.do_unit, date: row.do_date, folderId: row.folder_id, task: row });
     const dueWeek = (due?.week ?? []).map(entry), dueMonth = (due?.month ?? []).map(entry);
     // Shown when the periods hold anything, done tasks included (nothing production lists may become unreachable),
     // or while actively writing into this week / this month from the bucket sheet.
-    const foldWriting = writing === weekKey || live === weekKey || writing === monthKey || live === monthKey;
-    const fold = periodFold(w.all + dueWeek.length, m.all + dueMonth.length)
-      ? { week: w.open + dueWeek.length, month: m.open + dueMonth.length, done: w.done + m.done }
-      : foldWriting ? { week: 0, month: 0, done: 0 } : null;
+    const foldWriting = writing === weekKey || live === weekKey || writing === monthKey || live === monthKey || writing === yearKey || live === yearKey;
+    const fold = periodFold(w.all + dueWeek.length, m.all + dueMonth.length) || y.all > 0
+      ? { week: w.open + dueWeek.length, month: m.open + dueMonth.length, year: y.open, done: w.done + m.done + y.done }
+      : foldWriting ? { week: 0, month: 0, year: 0, done: 0 } : null;
     return { today, rows: rowsNow, foldKeys, fold, dueWeek, dueMonth, openBuckets, tempKey, expandedEmpty, expandedBucketGroupMap };
-  }, [today, rowsNow, weekKey, monthKey, blocks, repeatRows, due, openBuckets, tempKey, expandedEmpty, expandedBucketGroupMap, writing, live]);
+  }, [today, rowsNow, weekKey, monthKey, yearKey, blocks, repeatRows, due, openBuckets, tempKey, expandedEmpty, expandedBucketGroupMap, writing, live]);
   const frozen = useRef<Layout | null>(null);
   // At midnight the layout follows the new day unless a text field is being written (a focused button, such as the
   // '끝낸 일' toggle, used to hold the old day until focus left; Codex 11/30 month-boundary check).
@@ -1055,7 +1060,7 @@ export function V4Days({
   function foldRow() {
     // today v5 (묶음 4, 결정 12/1 안 A): 하는 중 is its own open section under today (ongoingSection), not in this row.
     const og = null as { count: number; body: ReactNode } | null;
-    const fold = L.fold ?? (og ? { week: 0, month: 0, done: 0 } : null);
+    const fold = L.fold ?? (og ? { week: 0, month: 0, year: 0, done: 0 } : null);
     const lThisWeek = periodStart('week', L.today);
     const lWeekKey = blockKey('week', lThisWeek);
     if (!fold) {
@@ -1096,22 +1101,30 @@ export function V4Days({
     // today v5: the phone box names the month (이번 주 안에 2 · 12월 안에 3), as its open sub-heads do.
     const thisMonthIn = Number(L.today.slice(5, 7)) + '월 안에';
     const parts = og ? ([['이번 주 안에', fold.week], ['이번 달 안에', fold.month], ['하는 중', og.count]] as const).filter(([, n], i) => i === 2 || n > 0) : [];
+    // 오늘 화면 정리 2 — D3: '올해 안에 N' joins the row only when N > 0 (integration note 12/4).
+    const only = (unit: 'week' | 'month' | 'year') => !fold.done && (unit === 'week' ? fold.week > 0 : fold.week === 0)
+      && (unit === 'month' ? fold.month > 0 : fold.month === 0) && (unit === 'year' ? fold.year > 0 : fold.year === 0);
+    const yearPart = fold.year > 0 ? (phone ? <> · <b className={v4.wkTitle}>올해 안에</b> {fold.year}</> : <> · 올해 안에 <b>{fold.year}</b></>) : null;
     const label = og
       ? <span className={phone ? v4.wkMix : undefined} data-v4-fold-ongoing="">{parts.map(([name, n], i) => <Fragment key={name}>{i ? ' · ' : ''}<b className={v4.wkTitle}>{name}</b> {n}</Fragment>)}{fold.done ? <> · 끝냄 {fold.done}</> : null}</span>
       : phone
-      ? (fold.week > 0 && fold.month === 0 && !fold.done
+      ? (only('week')
         ? <><b className={v4.wkTitle}>이번 주 안에</b><small className={v4.wkRange}>{periodRangeLabel('week', periodStart('week', L.today))}</small></>
-        : fold.week === 0 && fold.month > 0 && !fold.done
+        : only('month')
           ? <><b className={v4.wkTitle}>{thisMonthIn}</b><small className={v4.wkRange}>{periodRangeLabel('month', periodStart('month', L.today))}</small></>
-          : <span className={v4.wkMix}><b className={v4.wkTitle}>이번 주 안에</b> {fold.week} · <b className={v4.wkTitle}>{thisMonthIn}</b> {fold.month}{fold.done ? <> · 끝냄 {fold.done}</> : null}</span>)
-      : <span>이번 주 안에 <b>{fold.week}</b> · 이번 달 안에 <b>{fold.month}</b>{fold.done ? <> · 끝냄 {fold.done}</> : null}</span>;
+          : only('year')
+            ? <><b className={v4.wkTitle}>올해 안에</b><small className={v4.wkRange}>{periodRangeLabel('year', periodStart('year', L.today))}</small></>
+            : <span className={v4.wkMix}><b className={v4.wkTitle}>이번 주 안에</b> {fold.week} · <b className={v4.wkTitle}>{thisMonthIn}</b> {fold.month}{yearPart}{fold.done ? <> · 끝냄 {fold.done}</> : null}</span>)
+      : <span>이번 주 안에 <b>{fold.week}</b> · 이번 달 안에 <b>{fold.month}</b>{yearPart}{fold.done ? <> · 끝냄 {fold.done}</> : null}</span>;
     if (!foldOpen && !busy && !writingFold) {
       if (phone) {
-        const countBadge = og ? '▾' : fold.week > 0 && fold.month === 0 && !fold.done
+        const countBadge = og ? '▾' : only('week')
           ? fold.week + ' ▾'
-          : fold.week === 0 && fold.month > 0 && !fold.done
+          : only('month')
             ? fold.month + ' ▾'
-            : '▾';
+            : only('year')
+              ? fold.year + ' ▾'
+              : '▾';
         return <button type="button" key="periods" data-v4-row="periods" data-v4-periods-phone=""
           data-v4-nav-stop="folded-period" data-v4-nav-id="periods" data-v4-nav-folded="true" data-v4-nav-section="true"
           className={v4.wkFold + ' ' + v4.navRow} aria-expanded="false" onClick={() => setFoldOpen(true)}>
@@ -1150,6 +1163,7 @@ export function V4Days({
       <div className={v4.ph2}>{label}<button type="button" aria-expanded="true" onClick={() => setFoldOpen(false)}>접기 ▴</button></div>
       {L.foldKeys.filter(k => k.startsWith('week/')).map(bucket)}{dueList(L.dueWeek, '이번 주 마감')}
       {L.foldKeys.filter(k => k.startsWith('month/')).map(bucket)}{dueList(L.dueMonth, '이번 달 마감')}
+      {L.foldKeys.filter(k => k.startsWith('year/')).map(bucket)}
       {og && <div data-v4-ongoing-group=""><div className={ogcss.head} data-v4-subhead="ongoing">하는 중</div>{og.body}</div>}
     </div>;
   }
@@ -1453,5 +1467,5 @@ export function V4Days({
   <WriteAnywhere store={store} root={scroller} writeNoFolder={(key, anchor) => write(key, anchor)} writeInFolder={writeIn} onWrite={() => setGapWrites(n => n + 1)} /></>;
 }
 type DueEntry = { id: string; unit: TuUnit; date: string | null; folderId: string | null; task: TuTask };
-type Layout = { today: string; rows: V4Row[]; foldKeys: string[]; fold: { week: number; month: number; done: number } | null; dueWeek: DueEntry[]; dueMonth: DueEntry[];
+type Layout = { today: string; rows: V4Row[]; foldKeys: string[]; fold: { week: number; month: number; year: number; done: number } | null; dueWeek: DueEntry[]; dueMonth: DueEntry[];
   openBuckets: ReadonlySet<string>; tempKey: string | null; expandedEmpty: ReadonlySet<string>; expandedBucketGroupMap: ReadonlyMap<string, readonly string[]> };

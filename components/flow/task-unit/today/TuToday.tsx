@@ -5,7 +5,8 @@ import { useWorkspaceTasks } from '../use-workspace-tasks';
 import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { flushSync } from 'react-dom';
 import { addDays, localToday, startOfWeek } from '../../../../lib/flow/task-unit/compute/dates';
-import { blockKey, buildTaskBlocks, extendWindow, todayWindow } from '../../../../lib/flow/task-unit/compute/today-window';
+import { blockKey, buildTaskBlocks, extendWindow, placedTodayIds, todayWindow } from '../../../../lib/flow/task-unit/compute/today-window';
+import type { TuTimeBlock } from '../../../../lib/flow/task-unit/model/time-blocks';
 import { undatedRootTaskId } from '../../../../lib/flow/task-unit/compute/undated';
 import { pastDoneCount } from '../../../../lib/flow/task-unit/compute/today-v4';
 import { monthDay, repeatOnDList, startsWithTomorrow, undoTarget, writePrefix } from '../../../../lib/flow/task-unit/compute/today-d4';
@@ -68,6 +69,7 @@ function FlowHints({rows,go}:{rows:ReturnType<typeof upcomingFlows>;go:(target:D
   const links=rows.map(row=><button type="button" key={row.folderId} onClick={()=>go(row)}>{row.folderTitle} · {row.late?'밀린 일':'다음'}: {shortDayWithWeekday(row.day)} {row.title}</button>);
   return rows.length>3?<details><summary>진행 중 {rows.length}개</summary>{links}</details>:<div aria-label="다음 Flow 할 일">{links}</div>;
 }
+const NO_BLOCKS:readonly TuTimeBlock[]=[];
 type Tab='today'|'calendar'|'folders';
 type Panel='overdue'|'week'|'month'|'other';
 type Pin={id:string;group:LineGroup;sort_key?:string};
@@ -99,6 +101,9 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
   const tasks=useMemo(()=>visibleTasks(allTasks,paused),[allTasks,paused]);
   const repeats=useMemo(()=>paused.size?allRepeats.filter(r=>!r.folder_id||!paused.has(r.folder_id)):allRepeats,[allRepeats,paused]);
   const occurrences=useSyncExternalStore(store.subscribe,store.getOccurrences,store.getOccurrences);
+  // 오늘 화면 정리 2 — D3: a period task with a time block today is on today's list (placedTodayIds).
+  const readBlocks=useCallback(()=>store.getTimeBlocks?.()??NO_BLOCKS,[store]);
+  const timeBlocks=useSyncExternalStore(store.subscribe,readBlocks,readBlocks);
   const dayMemos=useSyncExternalStore(store.subscribe,store.getDayMemos,store.getDayMemos);
   const conflicts=useSyncExternalStore(store.subscribe,store.getConflicts,store.getConflicts);
   const held=useSyncExternalStore(store.subscribeStatus,store.getHeld,store.getHeld);
@@ -313,7 +318,8 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
   // The folder tab keeps 하는 중 tasks in their folder (only the today list moves them to the folded row).
   const native=useMemo(()=>{const base=paused.size?allTasks:listed===tasks?null:tasks;
     return buildTaskBlocks(base?(pin?base.map(row=>row.id===pin.id?{...row,...pin.group,sort_key:pin.sort_key??row.sort_key}:row):base):display,folders);},[allTasks,tasks,listed,display,folders,paused,pin]);
-  const projected=useMemo(()=>buildTaskBlocks(display,folders,today),[display,folders,today]);
+  const placedToday=useMemo(()=>preview?placedTodayIds(listed,timeBlocks,today):undefined,[preview,listed,timeBlocks,today]);
+  const projected=useMemo(()=>buildTaskBlocks(display,folders,today,placedToday),[display,folders,today,placedToday]);
   // today-v4 hides empty days, so a later task must not wait for scrolling: the list reaches the last dated task (up to two years).
   const v4End=useMemo(()=>{
     if(!preview)return range.to;
@@ -371,7 +377,9 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     if(!id){setPin(null);return;}
     const row=store.getTask(id);
     // A deadline-only row is projected on today. Keep its real unit while the input is active.
-    const base=row && row.do_unit==='none' && row.due_date===today && group.do_date===today?{...group,do_date:null,do_unit:'none' as const}:group;
+    const base=row && row.do_unit==='none' && row.due_date===today && group.do_date===today?{...group,do_date:null,do_unit:'none' as const}
+      // D3: so is a period task placed on today by its time block.
+      : row && placedToday?.has(row.id) && group.do_date===today?{...group,do_date:row.do_date,do_unit:row.do_unit}:group;
     setPin({id,group:base,sort_key:row?.sort_key});
   }
   // Preview today (11/26): all due day repeat occurrences for today appear inline in their folders (and in today's done fold).
@@ -408,7 +416,9 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
   const calendar=useMemo(()=>calendarIndex(tasks,today,null),[tasks,today]);
   const repeatsOpenToday=useMemo(()=>tab==='today'?projectRepeats(repeats,occurrences,today,today,today)
     .filter(row=>row.unit==='day' && row.status==='open' && row.title.trim()).length:0,[tab,today,repeats,occurrences]);
-  const remainingToday=repeatsOpenToday+openTodayCount(calendar,today);
+  // D3: a period task placed on today counts in today's 남은 일 too (it is on today's list).
+  const placedOpen=useMemo(()=>placedToday?listed.filter(row=>placedToday.has(row.id) && row.status==='open' && !!row.title.trim()).length:0,[placedToday,listed]);
+  const remainingToday=repeatsOpenToday+openTodayCount(calendar,today)+placedOpen;
   const doneToday=useMemo(()=>!preview||tab!=='today'?0:tasks.filter(row=>!row.parent_id && !row.deleted_at && row.status==='done' && row.done_on===today).length
     +projectRepeats(repeats,occurrences,today,today,today).filter(row=>row.unit==='day' && row.status==='done').length,[preview,tab,tasks,repeats,occurrences,today]);
   function jump(date:string) {

@@ -115,6 +115,9 @@
 /* ---------- day block: N건 옮기기, today's repeats, "M/D에서 옮김" ---------- */
 .movedFrom { font-size: 12px; color: var(--v4-ink3); }
 .ask { gap: 4px; }
+/* 오늘 화면 정리 2 — D3: '이번 주 안에' on a period task placed on today (mockup today2-v3 s2a tag), a past block's '어제 15:00 칸' */
+.periodTag { display: inline-flex; align-items: center; height: 20px; padding: 0 8px; border-radius: 999px; background: var(--v4-field); color: var(--v4-ink2); font-size: 12px; font-weight: 600; white-space: nowrap; }
+.pastBlock { font-size: 12px; color: var(--v4-ink3); }
 
 /* Phone: the whole top row fits 390px (오늘 · date · ✓ · + 할 일 · 보기·되돌리기); it wraps only with big text. */
 :global([data-v4-layout="phone"]) .top > div:first-child { gap: 4px; }

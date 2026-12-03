@@ -12,6 +12,7 @@ import { projectRepeats } from '../repeat/projection';
 import { weekday } from './dates';
 import { taskDoneSummary } from './record-kind';
 import { ownDatedTimedOn } from './subtask-date';
+import { blockPeriodTail } from './today-window';
 import { quickTimes } from './line-input';
 import { isOrphanBlock, openTaskProgressLabel } from './time-block-ui';
 import {
@@ -40,7 +41,11 @@ export const TT_NO_FOLDER = '폴더 없음';
 type Base = { key: string; title: string; folderId: string | null };
 /** A block on the timetable: a timed task (representative do_time or time block, open or done), or a repeat occurrence with a time on this day. */
 export type TtTimed = Base & { startMin: number; durationInfo: DurationInfo; done: boolean } & (
-  | { kind: 'task'; task: TuTask; slotKind?: 'main' | 'block'; block?: TuTimeBlock; slotIndex?: number; slotTotal?: number; faint?: boolean; progressLabel?: string | null }
+  | { kind: 'task'; task: TuTask; slotKind?: 'main' | 'block'; block?: TuTimeBlock; slotIndex?: number; slotTotal?: number; faint?: boolean; progressLabel?: string | null;
+    /** 오늘 화면 정리 2 — D3: an own-dated subtask's small second line, '하위 · 위 할 일'. */
+    subLabel?: string;
+    /** D3: a 이번 주 · 이번 달 · 올해 안에 task's block in its current period ends its time line with '이번 주 안에'. */
+    periodLabel?: string | null }
   | { kind: 'repeat'; repeat: TuRepeat; occurrence?: TuOccurrence; day: string });
 /** An open task of the day without a time, or today's open repeat occurrence without a time (↻, this occurrence only). */
 export type TtUnplaced = Base & (
@@ -101,7 +106,7 @@ export function timetableDay(input: {
       kind: 'task', key: 'blk|' + b.id, task, title: titleOf(task.title), folderId: task.folder_id, startMin: b.start_min,
       durationInfo: { kind: 'duration', minutes: b.minutes, raw: formatDurationMinutes(b.minutes) },
       done: task.status === 'done', slotKind: 'block', block: b, faint: isOrphanBlock(task, b),
-      progressLabel: progressOf(task),
+      progressLabel: progressOf(task), periodLabel: blockPeriodTail(task, day, today),
     });
   }
   // Assign 1/N .. N/N slot indices for tasks that have multiple slots on this day.
@@ -115,11 +120,12 @@ export function timetableDay(input: {
       : slots.find(s => s.kind === 'main');
     if (hit) { item.slotIndex = hit.index; item.slotTotal = hit.total; }
   }
-  // 묶음 5 (하위 날짜): a subtask with its own date and time is a block on that day, titled '위 › 하위', in its root's folder.
+  // 묶음 5 (하위 날짜): a subtask with its own date and time is a block on that day, in its root's folder: its own name with
+  // a small '하위 · 위 할 일' (D3, was '위 › 하위').
   for (const s of ownDatedTimedOn(input.tasks, day)) {
     const startMin = parseTimeMinutes(s.task.do_time);
     if (startMin === null) continue;
-    timed.push({ kind: 'task', key: s.task.id, task: s.task, title: s.title, folderId: s.folderId, startMin,
+    timed.push({ kind: 'task', key: s.task.id, task: s.task, title: s.title, subLabel: s.subLabel, folderId: s.folderId, startMin,
       durationInfo: readTaskDuration(s.task.own_values), done: s.task.status === 'done', slotKind: 'main', progressLabel: progressOf(s.task) });
   }
   for (const occ of projectRepeats(input.repeats, input.occurrences, day, day, today)) {

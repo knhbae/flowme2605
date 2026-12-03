@@ -435,6 +435,8 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
         {hm(item.startMin)}–{hm(end)}
         {frac ? ` · ${frac}` : ''}
         {item.kind === 'task' && item.progressLabel ? ` · ${item.progressLabel}` : ''}
+        {item.kind === 'task' && item.periodLabel ? ` · ${item.periodLabel}` : ''}
+        {item.kind === 'task' && item.subLabel ? ` · ${item.subLabel}` : ''}
         {fLabels ? ` · ${fLabels.path}` : ''}
       </p>
       {faint && <p className={s.faintNote} data-v4-tt-faint-note="">다른 날에 남아 있는 시간 조각이에요. 필요 없으면 아래에서 뺄 수 있어요.</p>}
@@ -607,11 +609,15 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
             top: lifted ? minuteY(lifted.at, startHour) + 2 : item.top, height,
             left: `calc(${item.lane * width}% + 4px)`, width: `calc(${width}% - ${item.lanes > 1 ? 6 : 12}px)`,
           } as CSSProperties;
+          // 오늘 화면 정리 2 — D3 (mockup today2-v3 s3tt): a subtask block reads '하위 · 위 할 일' under its name (its place
+          // on the grid gives the time); a period task's block ends with '이번 주 안에'.
+          const subLabel = item.kind === 'task' ? item.subLabel : undefined;
           const timeMeta = [
-            `${hm(lifted ? lifted.at : item.startMin)}–${hm(end)}`,
+            subLabel ?? `${hm(lifted ? lifted.at : item.startMin)}–${hm(end)}`,
             frac,
             item.kind === 'task' ? item.progressLabel : null,
             isOngoing(item) ? '하는 중' : null,
+            item.kind === 'task' ? item.periodLabel : null,
           ].filter(Boolean).join(' · ');
           const tallClamp = minutes >= BLOCK_TWO_LINE_MIN_MINUTES && !display.showFolder;
           return <div key={item.key} role="button" tabIndex={0}
@@ -623,7 +629,7 @@ export function MobileTimetable({ store, tasks, repeats, occurrences, paused, to
             data-v4-tt-slot-kind={item.kind === 'task' ? item.slotKind : undefined}
             data-v4-tt-faint={faint ? 'true' : undefined}
             data-time={lifted ? hm(lifted.at) : activeResize ? `${activeResize.minutes}분` : undefined}
-            aria-label={`${item.title}${frac ? ' ' + frac : ''} ${hm(item.startMin)}–${hm(end)}${fLabels ? ' · ' + fLabels.path : ''}${item.done ? ' 끝냄' : ''}`}
+            aria-label={`${item.title}${subLabel ? ' · ' + subLabel : ''}${frac ? ' ' + frac : ''} ${hm(item.startMin)}–${hm(end)}${fLabels ? ' · ' + fLabels.path : ''}${item.done ? ' 끝냄' : ''}`}
             onPointerDown={e => pressBlock(e, item)}
             onContextMenu={e => e.preventDefault()}
             onClick={() => { if (Date.now() >= suppressUntil.current) setSheet({ kind: 'block', key: item.key }); }}
