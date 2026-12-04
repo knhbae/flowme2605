@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { createTuStore, type TuActiveStore } from '../store/create-store';
 import { memoryDatabase } from '../store/idb';
 import { TuMemoryBackend } from '../server/memory-backend';
-import { newTaskId, newFolderId } from '../model/ids';
+import { newTaskId, newFolderId, newOpId } from '../model/ids';
 import type { TuRequest } from '../model/wire';
 import type { TuPutRow } from '../model/ops';
 import { batchTasks, checkCommand, convertToFolder, detachTask, transferTasks } from './commands';
@@ -121,6 +121,28 @@ test('step 2 detach, convert to folder, and reverse conversion retain title, mem
     assert.equal(s.getTask(child)?.parent_id,a);assert.equal(s.getTask(child)?.memo,'자식 메모');assert.equal(s.getTask(child)?.status,'done');
     assert.equal(s.getTask(child)?.do_unit,'none');assert.equal(s.getTask(child)?.do_date,null);
     assert.ok(!s.getFolders().some(f=>f.id===folder.id && !f.deleted_at));
+  });
+});
+test('12/4 rule A: 폴더로 만들기 keeps a subtask\'s own date, time, deadline and memo; a follower takes the day, not the time',async()=>{
+  await fixture(async s=>{
+    const a=newTaskId(),own=newTaskId(),follow=newTaskId(),later='2026-11-21';
+    await s.putTask(a,row('이사 준비','A',{do_time:'14:00:00',due_date:'2026-11-30'}));
+    await s.putTask(own,row('견적 받기','K',{parent_id:a,due_date:'2026-11-22',memo:'세 곳'}));
+    await s.putTask(follow,row('짐 목록','L',{parent_id:a,do_unit:'none',do_date:null}));await s.flush();
+    // A put sub-task follows its task (conflict.ts); its own date comes by a move, as 따로 정하기 does.
+    const o0=s.getTask(own)!;
+    await s.commitOps([{kind:'task.move',id:own,opId:newOpId(),at:clock,base:o0.seq,today,to:{do_unit:'day',do_date:later,do_time:'10:30:00'},sort_key:o0.sort_key}]);await s.flush();
+    assert.equal(s.getTask(own)!.do_date,later);
+    await s.commitOps(convertToFolder(s,s.getTask(a)!,today));await s.flush();
+    assert.equal(s.getHeld().length,0);
+    const folder=s.getFolders().find(f=>!f.deleted_at && f.title==='이사 준비')!;
+    assert.equal(folder.end_date,'2026-11-30','the task\'s deadline is the folder\'s end');
+    const o=s.getTask(own)!,f=s.getTask(follow)!;
+    assert.deepEqual([o.parent_id,o.folder_id,o.do_unit,o.do_date,o.do_time,o.due_date,o.memo],[null,folder.id,'day',later,'10:30:00','2026-11-22','세 곳']);
+    assert.deepEqual([f.parent_id,f.folder_id,f.do_unit,f.do_date,f.do_time],[null,folder.id,'day',today,null]);
+    await s.undo();await s.flush();
+    assert.deepEqual([s.getTask(own)!.parent_id,s.getTask(own)!.do_date,s.getTask(own)!.do_time],[a,later,'10:30:00']);
+    assert.deepEqual([s.getTask(follow)!.parent_id,s.getTask(follow)!.do_unit],[a,'none']);
   });
 });
 test('moving a partial task to tomorrow continues its history and one undo restores the day without losing progress',async()=>{

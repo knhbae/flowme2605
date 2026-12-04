@@ -1,7 +1,7 @@
 // A subtask's own date or the task above it (자세히·옮기기 v1 5절), the two tests only. Kept apart from subtask-date.ts so the
 // first-load move commands (actions/commands.ts) do not carry the subtask-date screens' helpers (G-02, Codex combined r4).
 // subRowWhenLabel lives here too: DayBlock (first load) reads it, so subtask-date.ts stays in the lazy parts (G-02, today2 r1).
-import type { TuTask } from '../model/types';
+import type { TuTask, TuWhen } from '../model/types';
 import { addDays, startOfWeek } from './dates';
 
 type Placed = Pick<TuTask, 'parent_id' | 'do_unit' | 'do_date' | 'do_time'>;
@@ -13,6 +13,16 @@ export function followsParent(row: Placed): boolean {
 /** A subtask with a date of its own ('따로 정한 날짜'). */
 export function ownDated(row: Placed): boolean {
   return !!row.parent_id && row.do_unit !== 'none' && !!row.do_date;
+}
+type When = Pick<TuTask, 'do_unit' | 'do_date' | 'do_time'>;
+/**
+ * 12/4 rule A (research/SUBTASK-RULE-A): the date a task keeps when it becomes a 하위 할 일 under `parent` — its own day and
+ * time, unless it has none or is on the parent's day with no other time; then it follows the parent (null).
+ */
+export function keptUnder(row: When, parent: When): TuWhen | null {
+  if (row.do_unit === 'none' || !row.do_date) return null;
+  if (row.do_unit === parent.do_unit && row.do_date === parent.do_date && (row.do_time === null || row.do_time === parent.do_time)) return null;
+  return { do_unit: row.do_unit, do_date: row.do_date, do_time: row.do_time };
 }
 /**
  * D3: a subtask row under its task, when the subtask has its own date: on today's list the words of today ('오늘 14:00',

@@ -133,12 +133,15 @@ export function convertToFolder(data:Data,row:TuTask,today=localToday()):TuOp[]{
   const id=newFolderId(),last=[...folders].sort(compareOrder).at(-1);
   const sort_key=keyBetween(last?.sort_key??null,null,data.deviceId.slice(-2));
   if(!sort_key)throw new RangeError('폴더를 더 놓을 자리가 없습니다.');
-  const ops:TuOp[]=[{...head(id),kind:'folder.put',row:{title:row.title,sort_key,memo:row.memo}}];
+  // 12/4 rule A (research/SUBTASK-RULE-A): the task's deadline becomes the folder's end; a 하위 할 일 with its own date keeps
+  // it (its time, deadline and memo too); one that followed the task takes the task's day, not its time.
+  const ops:TuOp[]=[{...head(id),kind:'folder.put',row:{title:row.title,sort_key,memo:row.memo,...(row.due_date?{end_date:row.due_date}:{})}}];
+  const day:TuWhen|null=row.do_unit!=='none' && row.do_date?{do_unit:row.do_unit,do_date:row.do_date,do_time:null}:null;
   for(const child of children(data.getTasks(),row.id)){
     const h={id:child.id,base:child.seq};
     ops.push({...head(h.id),...h,kind:'task.set',group:'parent',value:{parent_id:null,sort_key:child.sort_key}},
       {...head(h.id),...h,kind:'task.set',group:'folder',value:{folder_id:id}});
-    if(!sameWhen(child,row))ops.push({...head(h.id),...h,kind:'task.move',today,to:whenOf(row),sort_key:child.sort_key});
+    if(day && !ownDated(child) && !sameWhen(child,day))ops.push({...head(h.id),...h,kind:'task.move',today,to:day,sort_key:child.sort_key});
   }
   ops.push({...head(row.id),kind:'task.delete',base:row.seq,deleteBatch:newCmdId()});
   return checkCommand(ops);

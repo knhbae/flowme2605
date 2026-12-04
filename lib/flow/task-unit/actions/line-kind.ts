@@ -8,6 +8,7 @@ import { compareOrder, keyBetween } from '../model/sort-key';
 import type { TuPlace, TuStore } from '../model/store-port';
 import { blocksLeftByMove } from '../model/time-blocks';
 import type { TuTask, TuWhen } from '../model/types';
+import { keptUnder } from '../compute/subtask-own';
 import { between, checkCommand, children, effective } from './commands';
 import { insertionKeys } from './insertion';
 import { newTaskPlace } from './placement';
@@ -35,7 +36,10 @@ export function promotedPlace(data: Data, parentId: string): TuPlace | null {
   const { keys: [sort_key] } = between(data, peers, root);
   return { parent_id: null, folder_id: root.folder_id, do_unit: root.do_unit, do_date: root.do_date, do_time: null, due_date: null, sort_key };
 }
-/** → 하위로 on a written line: it becomes the last sub-task of the task above; its own date and folder give way to the parent's. */
+/**
+ * → 하위로 on a written line: it becomes the last sub-task of the task above and takes its folder. Its own day and time stay
+ * (12/4 rule A; it used to drop them); a line with no date or with the parent's exact date follows the parent.
+ */
 export function nestTask(data: Data, row: TuTask, parentId: string, today = localToday()): TuOp[] {
   if (row.parent_id === parentId) return [];
   if (parentId === row.id || children(data.getTasks(), row.id).length) throw new RangeError('하위 할 일이 있는 할 일은 하위로 옮길 수 없습니다.');
@@ -43,8 +47,9 @@ export function nestTask(data: Data, row: TuTask, parentId: string, today = loca
   if (!place) throw new RangeError('위 할 일을 찾을 수 없습니다.');
   const ops: TuOp[] = [{ ...head(row.id), kind: 'task.set', base: row.seq, group: 'parent', value: { parent_id: parentId, sort_key: place.sort_key } }];
   if (row.folder_id !== null) ops.push({ ...head(row.id), kind: 'task.set', base: row.seq, group: 'folder', value: { folder_id: null } });
-  const to: TuWhen = { do_unit: 'none', do_date: null, do_time: null };
-  if (row.do_unit !== 'none' || row.do_date !== null || row.do_time !== null)
+  const kept = keptUnder(row, data.getTask(parentId)!);
+  const to: TuWhen = kept ?? { do_unit: 'none', do_date: null, do_time: null };
+  if (!kept && (row.do_unit !== 'none' || row.do_date !== null || row.do_time !== null))
     ops.push({ ...head(row.id), kind: 'task.move', base: row.seq, today, to, sort_key: place.sort_key });
   const blocks = data.getTimeBlocks?.();
   if (blocks?.length) ops.push(...blocksLeftByMove({ ...row, parent_id: parentId }, blocks, to));

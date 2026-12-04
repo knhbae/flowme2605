@@ -29,7 +29,7 @@ async function task(s: TuActiveStore, title: string, sort_key: string, extra: Pa
   const id = newTaskId(); await s.putTask(id, { ...place, ...extra, title, sort_key }); await settle(s); return id;
 }
 
-test('→ 하위로: a written task becomes the last sub-task of the task above; its date and folder follow the parent', async () => {
+test('→ 하위로: a written task becomes the last sub-task of the task above; its folder follows the parent', async () => {
   await fixture(async s => {
     const folder = 'folder-' + newTaskId().slice(5);
     await s.putFolder(folder, '집', 'K'); await settle(s);
@@ -43,6 +43,20 @@ test('→ 하위로: a written task becomes the last sub-task of the task above;
     for (const kid of kids) assert.deepEqual([kid.folder_id, kid.do_unit, kid.do_date], [null, 'none', null]);
     assert.deepEqual(nestTask(s, s.getTask(first)!, p, today), [], 'already there');
     assert.throws(() => nestTask(s, s.getTask(p)!, first, today), /하위 할 일이 있는/);
+  });
+});
+
+test('12/4 rule A: → 하위로 keeps a line\'s own day and time; the parent\'s day (no other time) or no date follows', async () => {
+  await fixture(async s => {
+    const p = await task(s, '보고서', 'J', { do_time: '09:00:00' } as never);
+    const own = await task(s, '자료 찾기', 'K', { do_date: '2026-11-26', do_time: '14:30:00' } as never);
+    const same = await task(s, '목차 적기', 'L');
+    const none = await task(s, '표 그리기', 'M', { do_unit: 'none', do_date: null } as never);
+    for (const id of [own, same, none]) { await s.commitOps(nestTask(s, s.getTask(id)!, p, today)); await settle(s); }
+    const when = (id: string) => { const r = s.getTask(id)!; return [r.parent_id, r.do_unit, r.do_date, r.do_time]; };
+    assert.deepEqual(when(own), [p, 'day', '2026-11-26', '14:30:00'], 'its own day and time stay');
+    assert.deepEqual(when(same), [p, 'none', null, null], 'on the parent\'s day: follows');
+    assert.deepEqual(when(none), [p, 'none', null, null]);
   });
 });
 
