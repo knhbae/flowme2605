@@ -7,7 +7,7 @@ import { weekday } from '../../../../lib/flow/task-unit/compute/dates';
 import { isImeComposing } from '../../../../lib/flow/task-unit/compute/line-input';
 import {
   blockedBandStartMinutes, blockDurationMinutes, blockHeightPx, classifyBlockPointerTarget, DAY_MINUTES, DEFAULT_BLOCK_MINUTES,
-  DEFAULT_HOUR_PX, DEFAULT_SCROLL_HOUR, exceedsMidnight, FLOW_DRAG_TIP, formatDurationMinutes, formatTimeMinutes, GRID_END_HOUR,
+  DEFAULT_HOUR_PX, DEFAULT_SCROLL_HOUR, exceedsMidnight, FLIP_HOLD_MS, FLIP_REPEAT_MS, FLOW_DRAG_TIP, formatDurationMinutes, gridFlipEdge, formatTimeMinutes, GRID_END_HOUR,
   GRID_START_HOUR, gridDays, gridRangeLabel, isBlockResizable, isDurationChipExceedingMidnight, isEditableEventTarget, isImportedFlowTask, layoutDayBlocks,
   MIN_DURATION_MINUTES, parseCustomDurationInput, parseDurationMinutes, parseTimeMinutes, PC_PANEL_STORAGE_KEY, pxDeltaToResizeMinutes,
   pxToSnappedMinutes, readPcPanelPref, readRecentDurationHistory, readRepeatDuration, readTaskDuration, recentDurationChips,
@@ -1201,7 +1201,9 @@ export function PcTimePanel({
       const existingOnDay = taskSlots(cur, curBlocks, drop.day);
       // Plan §6: dragging an already-placed list row onto a day where it already has a slot offers '여기로 옮기기' / '한 칸 더 놓기'.
       if (origin === 'list' && existingOnDay.length > 0) {
-        const colIdx = Math.max(0, days.indexOf(drop.day));
+        // Read from the drawn columns: the grid may have turned a page during the drag (gridFlipEdge).
+        const cols = [...(scrollerRef.current?.querySelectorAll<HTMLElement>('[data-v4-grid-day]') ?? [])].map(c => c.dataset.v4GridDay);
+        const colIdx = Math.max(0, cols.indexOf(drop.day));
         setDropChoice({
           taskId: cur.id, title, day: drop.day, startMin, baseSeq, originDay,
           top: Math.round(timeToPx(startMin, DEFAULT_HOUR_PX)), colIndex: colIdx,
@@ -1219,6 +1221,47 @@ export function PcTimePanel({
     let highlightedHead: HTMLElement | null = null;
     let swallowClickUntil = 0;
 
+    // 12/4 live feedback ("주간 시간표에서 … 전주나 다음주로 보낼 방법이 없어보임"): held on the grid's left or right edge, or
+    // on ‹ ›, for FLIP_HOLD_MS, the grid turns to the previous or next range (again every FLIP_REPEAT_MS while held there) and
+    // the drop lands in it at the same time. Not for a day-locked drag (a repeat, an imported Flow step).
+    let flipDir: -1 | 0 | 1 = 0, flipTimer: ReturnType<typeof setTimeout> | null = null, flipEl: HTMLElement | null = null;
+    let lastX = startX, lastY = startY;
+    const flipView = gridView;
+    const stopFlip = () => {
+      if (flipTimer) clearTimeout(flipTimer);
+      flipTimer = null; flipDir = 0;
+      if (flipEl) { delete flipEl.dataset.v4FlipEdge; flipEl = null; }
+    };
+    const flipAt = (x: number, y: number): { dir: -1 | 0 | 1; el: HTMLElement | null } => {
+      if (dayLocked || !flipView) return { dir: 0, el: null };
+      const button = document.elementFromPoint(x, y)?.closest<HTMLElement>('[data-v4-grid-flip]');
+      if (button) return { dir: button.dataset.v4GridFlip === '-1' ? -1 : 1, el: button };
+      const grid = scrollerRef.current;
+      if (!grid) return { dir: 0, el: null };
+      const dir = gridFlipEdge(grid.getBoundingClientRect(), x, y);
+      return { dir, el: dir ? grid : null };
+    };
+    const flipNow = (dir: -1 | 1) => {
+      setAnchor(a => shiftGridAnchor(flipView!, a, dir));
+      // The pointer may stay still: read the column under it again once the turned grid is drawn.
+      requestAnimationFrame(() => requestAnimationFrame(() => {
+        if (!active) return;
+        const { hover } = hitTest(lastX, lastY, grabOffsetY, durationInfo, origin !== 'list', snapStep);
+        lastHover = hover;
+        setDrag(d => d ? { ...d, hover } : d);
+      }));
+      flipTimer = setTimeout(() => { if (flipDir === dir) flipNow(dir); }, FLIP_REPEAT_MS);
+    };
+    const trackFlip = (x: number, y: number) => {
+      const { dir, el } = flipAt(x, y);
+      if (dir === flipDir && el === flipEl) return;
+      stopFlip();
+      if (!dir || !el) return;
+      flipDir = dir; flipEl = el;
+      el.dataset.v4FlipEdge = dir < 0 ? 'prev' : 'next';
+      flipTimer = setTimeout(() => { if (flipDir === dir) flipNow(dir); }, FLIP_HOLD_MS);
+    };
+
     const clearHeadHighlight = () => {
       if (highlightedHead) {
         delete highlightedHead.dataset.v4DropTarget;
@@ -1227,6 +1270,7 @@ export function PcTimePanel({
     };
 
     const cleanup = () => {
+      stopFlip();
       clearHeadHighlight();
       if (sourceEl) delete sourceEl.dataset.v4Dragging;
       setDrag(null);
@@ -1268,6 +1312,8 @@ export function PcTimePanel({
       }
 
       if (e.cancelable) e.preventDefault();
+      lastX = e.clientX; lastY = e.clientY;
+      trackFlip(e.clientX, e.clientY);
       const { hover, headEl } = hitTest(e.clientX, e.clientY, grabOffsetY, durationInfo, origin !== 'list', snapStep);
       lastHover = hover;
       const nextHead = dayLocked && hover?.kind === 'list-head' && hover.day !== originDay ? null : headEl;
@@ -1313,7 +1359,7 @@ export function PcTimePanel({
     window.addEventListener('pointerup', onUp, true);
     window.addEventListener('pointercancel', onCancel, true);
     window.addEventListener('blur', onCancel);
-  }, [store, days, hitTest, commitDrop, commitRepeatDrop, commitMoveBlock, commitPlaceSlot, commitRemoveSlot, commitOwnTime]);
+  }, [store, days, gridView, hitTest, commitDrop, commitRepeatDrop, commitMoveBlock, commitPlaceSlot, commitRemoveSlot, commitOwnTime]);
 
   // Listen for dragging a list line in [data-tu-scroll="days"] onto the time grid.
   useEffect(() => {
@@ -1452,12 +1498,12 @@ export function PcTimePanel({
     ) : (
       <>
         <div className={s.nav}>
-          <button type="button" aria-label="앞으로" onClick={() => setAnchor(a => shiftGridAnchor(gridView!, a, -1))}>‹</button>
+          <button type="button" aria-label="앞으로" data-v4-grid-flip="-1" onClick={() => setAnchor(a => shiftGridAnchor(gridView!, a, -1))}>‹</button>
           <b data-v4-grid-range="">{gridRangeLabel(gridView!, anchor, today)}</b>
           {!daySet.has(today) && (
             <button type="button" className={s.todayBtn} onClick={() => setAnchor(today)}>오늘</button>
           )}
-          <button type="button" aria-label="뒤로" onClick={() => setAnchor(a => shiftGridAnchor(gridView!, a, 1))}>›</button>
+          <button type="button" aria-label="뒤로" data-v4-grid-flip="1" onClick={() => setAnchor(a => shiftGridAnchor(gridView!, a, 1))}>›</button>
         </div>
 
         {pickingExtra && (

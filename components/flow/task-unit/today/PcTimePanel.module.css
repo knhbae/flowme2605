@@ -295,6 +295,10 @@
   overscroll-behavior-y: contain;
   padding: 0 12px 12px;
 }
+/* 12/4: a drag resting on an edge (or ‹ ›) turns the grid a page; the edge shows which way. */
+.wbody[data-v4-flip-edge="prev"] { box-shadow: inset 6px 0 0 var(--v4-acc); }
+.wbody[data-v4-flip-edge="next"] { box-shadow: inset -6px 0 0 var(--v4-acc); }
+.nav button[data-v4-flip-edge] { background: var(--v4-accbg); outline: 2px solid var(--v4-acc); outline-offset: -2px; }
 .gridCanvas {
   position: relative;
   width: 100%;

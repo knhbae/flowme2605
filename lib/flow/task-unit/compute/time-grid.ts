@@ -159,6 +159,19 @@ export function gridDays(view: Exclude<PcSideView, 'month'>, anchor: string): st
   return Array.from({ length: 7 }, (_, i) => addDays(mon, i));
 }
 
+/** 12/4: how long a drag rests on a grid edge (or ‹ ›) before the grid turns a page, and again while it stays. */
+export const FLIP_HOLD_MS = 500;
+export const FLIP_REPEAT_MS = 900;
+/** The width, from the grid's left or right side inward, where a resting drag turns the page (the left one is the hour labels). */
+export const FLIP_EDGE_PX = 28;
+/** Which way a drag resting at (x, y) turns the grid: -1 on its left edge, 1 on its right edge, else 0. */
+export function gridFlipEdge(rect: { left: number; right: number; top: number; bottom: number }, x: number, y: number): -1 | 0 | 1 {
+  if (y < rect.top || y > rect.bottom || x < rect.left - FLIP_EDGE_PX || x > rect.right + FLIP_EDGE_PX) return 0;
+  if (x <= rect.left + FLIP_EDGE_PX) return -1;
+  if (x >= rect.right - FLIP_EDGE_PX) return 1;
+  return 0;
+}
+
 /** Moves the grid anchor backward or forward by one page (1 / 3 / 7 days). */
 export function shiftGridAnchor(view: Exclude<PcSideView, 'month'>, anchor: string, dir: -1 | 1): string {
   const step = view === 'day' ? 1 : view === '3day' ? 3 : 7;

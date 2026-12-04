@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  gridFlipEdge, FLIP_EDGE_PX,
   blockedBandStartMinutes, blockDurationMinutes, blockHeightPx, classifyBlockPointerTarget, DEFAULT_HOUR_PX,
   DEFAULT_PC_PANEL_PREF, exceedsMidnight, FLOW_DRAG_TIP, formatDurationMinutes, formatLineTimeLabel,
   formatTimeMinutes, gridDays, gridRangeLabel, isBlockResizable, isDurationChipExceedingMidnight, isImportedFlowTask, layoutDayBlocks,
@@ -292,4 +293,14 @@ test('B3. resize 15-min snap, 15-min minimum, 24:00 limit, handle classification
   assert.equal(isDurationChipExceedingMidnight(23 * 60 + 45, '15분'), false);
   assert.equal(isDurationChipExceedingMidnight(23 * 60 + 45, '30분'), true, '23:45 + 30분 > 24:00');
   assert.equal(isDurationChipExceedingMidnight(9 * 60, '2시간'), false);
+});
+
+test('12/4: a drag resting on the grid\'s left or right edge turns it back or forward a page', () => {
+  const r = { left: 100, right: 800, top: 50, bottom: 650 };
+  assert.equal(gridFlipEdge(r, 100 + FLIP_EDGE_PX, 300), -1, 'the hour labels side');
+  assert.equal(gridFlipEdge(r, 90, 300), -1, 'just outside on the left');
+  assert.equal(gridFlipEdge(r, 800 - FLIP_EDGE_PX, 300), 1);
+  assert.equal(gridFlipEdge(r, 450, 300), 0, 'the middle drops as before');
+  assert.equal(gridFlipEdge(r, 810, 40), 0, 'above the grid');
+  assert.equal(gridFlipEdge(r, 900, 300), 0, 'far outside');
 });
