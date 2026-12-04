@@ -137,12 +137,17 @@ function OngoingSubRow({ store, sub, today, inSheet = false, onOpenDetail, onOpe
   const done = sub.status === 'done';
   const milestone = milestoneFlag(sub);
   const when = subtaskOwnWhenLabel(sub, today);
+  // 12/4 live feedback: a 하는 중 subtask drags onto the timetable like any subtask line (phone long press, PC ⋮⋮),
+  // getting its own day and time (D5 commitOwnTime). Not in the sheet, not a 이정표, not a done one.
+  const drag = !inSheet && !milestone && !done && !store.readOnly;
   return (
     <div
       className={og.subRow + (inSheet ? ' ' + og.sheetSubRow : '')}
       data-v4-ongoing-sub={sub.id}
       data-v4-done={done ? '' : undefined}
+      data-tu-drag={drag ? sub.id : undefined}
     >
+      {drag && <span data-tu-grip="" aria-hidden="true">⋮⋮</span>}
       {milestone ? (
         <span className={og.subCheck} role="img" aria-label="이정표" data-milestone-mark="">
           <span aria-hidden="true">⚑</span>

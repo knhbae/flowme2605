@@ -238,4 +238,7 @@ test('하는 중 row: subtasks (not on today\'s list) show as check rows below (
   assert.ok(!html.includes('하위 1/2'));
   assert.ok(html.includes('data-v4-ongoing-sub="k1"') && html.includes('data-v4-ongoing-sub="k2"') && !html.includes('data-v4-ongoing-sub="k3"'));
   assert.ok(!renderToStaticMarkup(React.createElement(OngoingSection, { store: makeStore([a]), tasks: [a], folders: [], today: TODAY })).includes('data-v4-ongoing-sub'));
+  // 12/4 live feedback: an open subtask drags onto the timetable (data-tu-drag + ⋮⋮); a done one does not.
+  assert.ok(html.includes('data-tu-drag="k2"'), 'open subtask drags');
+  assert.ok(!html.includes('data-tu-drag="k1"'), 'done subtask does not drag');
 });
