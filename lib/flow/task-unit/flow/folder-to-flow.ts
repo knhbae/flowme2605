@@ -63,6 +63,7 @@ import { readLinks } from '../model/task-links';
 import type { TuFolder, TuRepeat, TuTask } from '../model/types';
 import { occurrencesBetween } from '../repeat/engine';
 import type { FlowImport } from './api';
+import { planWordLine } from './paste-v14';
 import { readPlanText } from './read/plan';
 import { planToFlowDraftV14 } from './read/to-draft';
 import { FLOW_V14_LIMITS, type FlowAnchorDef, type FlowDraftV14, type FlowOffset, type FlowSectionDef, type FlowStep, type FlowStepV14, type FlowWhen } from './types';
@@ -695,7 +696,8 @@ function dateWords(step: FlowStepV14, labelOf: (key: string) => string): string 
 /** A step's words under its line: '> ' lines (하위 할 일 '> - '), 주의 '※ '. The reader keeps them as the step's words. */
 function memoLines(s: FlowStepV14): string[] {
   const out: string[] = [];
-  for (const l of s.description.split('\n')) if (l.trim()) out.push(`> ${l.trim()}`);
+  // a memo line like '- 종이 상자 크기 확인' goes out as '> 메모: - …', so it does not read back as a 하위 할 일 (Codex next1 r2 B.2)
+  for (const l of s.description.split('\n')) if (l.trim()) out.push(`> ${planWordLine(l.trim())}`);
   if (s.goal && !(s.repeat?.rule.period_only && s.goal.unit === '회')) out.push(`> 목표: ${s.goal.target}${s.goal.unit}`);
   for (const c of s.subchecks) out.push(`> - ${c.title}`);
   if (s.completion.trim()) out.push(`> 완료 기준: ${oneLine(s.completion, 2000)}`);
@@ -708,7 +710,8 @@ function memoLines(s: FlowStepV14): string[] {
  * The v1.4 plan text of a draft (BATCH-PLAN-v1.4 §10 grammar, read by flow/read/plan readPlanText): '● 제목', the 이정표
  * lines (a chained one names its parent and the gap), the steps with no 묶음, then each '묶음:' line and its steps. A step
  * line is its date words and its title: '이삿날 2주 전 짐 싸기', '12/6 인터넷 이전 신청', 'A부터 B까지', 'B까지', a repeat
- * '[A부터] 매주 화 목 [07:30] 운동 (이삿날 전날까지 | N번)'; its words follow as '> ' lines (하위 할 일 '> - ', 주의 '※ ').
+ * '[A부터] 매주 화 목 [07:30] 운동 (이삿날 전날까지 | N번)'; its words follow as '> ' lines (하위 할 일 '> - ', 주의 '※ ';
+ * a word line that starts with '- ' goes as '> 메모: - …', so it stays a word line: flow/paste-v14 planWordLine).
  * Everything here comes from the draft, so the text never holds what the draft does not.
  */
 export function planTextOf(draft: FlowDraftV14): string {
