@@ -1,5 +1,6 @@
 import { useMemo, useRef } from 'react';
 import { addDays, weekday } from '../../../../lib/flow/task-unit/compute/dates';
+import { HOLIDAY_RANGE_LABEL, holidayName } from '../../../../lib/flow/task-unit/calendar/holidays-kr';
 import { calendarIndex, groupTitle, isLate, monthGrid, shiftMonth } from '../../../../lib/flow/task-unit/compute/workspace';
 import { projectRepeats } from '../../../../lib/flow/task-unit/repeat/projection';
 import type { TuRepeat, TuOccurrence } from '../../../../lib/flow/task-unit/model/stage3';
@@ -42,22 +43,34 @@ export function MonthCalendar({day,today,tasks,folder,small=false,repeats,occurr
     event.preventDefault(); select(next);
     requestAnimationFrame(()=>calendar.current?.querySelector<HTMLButtonElement>('[data-tu-calendar-date="'+next+'"]')?.focus());
   }
+  const selectedHoliday=holidayName(day);
   return <div ref={calendar} className={styles.monthCalendar} data-tu-calendar={small?'small':'month'}>
-    <div className={styles.monthHead}><button type="button" aria-label="지난달" onClick={()=>select(shiftMonth(day,-1))}>‹</button>
-      <h2>{day.slice(0,4)}년 {Number(day.slice(5,7))}월</h2><button type="button" aria-label="다음 달" onClick={()=>select(shiftMonth(day,1))}>›</button></div>
+    <div className={styles.monthHead}>
+      <h2>{day.slice(0,4)}년 {Number(day.slice(5,7))}월</h2>
+      <span className={styles.monthNav}>
+        <button type="button" className={styles.monthTodayBtn + ' ' + styles.monthNavBtn} onClick={()=>select(today)}>오늘</button>
+        <button type="button" className={styles.monthNavBtn} aria-label="지난달" onClick={()=>select(shiftMonth(day,-1))}>‹</button>
+        <button type="button" className={styles.monthNavBtn} aria-label="다음 달" onClick={()=>select(shiftMonth(day,1))}>›</button>
+      </span>
+    </div>
     {folder && folderHome && <div data-v4-folder-cal=""><span>이 폴더의 할 일만</span>
       <button type="button" onClick={()=>select(folderHome)}>이 폴더 기간으로</button></div>}
     <div className={styles.monthGrid}>
-      {'월화수목금토일'.split('').map((label,i)=><span key={label} className={styles.weekday} data-weekday={i+1}>{label}</span>)}
+      {'월화수목금토일'.split('').map((label,i)=><span key={label} className={styles.weekday} data-weekday={i+1} data-day-tone={i===5?'sat':i===6?'sun':undefined}>{label}</span>)}
       {grid.map(date=>{
         const rows=marks.get(date)??[];
+        const other=date.slice(0,7)!==day.slice(0,7);
+        const wd=weekday(date);
+        const holiday=other?null:holidayName(date);
+        const tone=other?undefined:holiday?'hol':wd===7?'sun':wd===6?'sat':undefined;
         return <button type="button" key={date} data-tu-calendar-date={date} data-tu-place="" data-tu-date={date} data-tu-unit="day"
-          data-tu-folder-id={folder?.id} data-weekday={weekday(date)} data-other-month={date.slice(0,7)!==day.slice(0,7)}
+          data-tu-folder-id={folder?.id} data-weekday={wd} data-other-month={other} data-day-tone={tone} data-holiday={holiday?'true':undefined}
           data-flow-span={!!(start && typeof start==='string' && folder?.end_date && date>=start && date<=folder.end_date)}
-          aria-label={groupTitle('day',date)+(rows.length?' · 할 일 '+rows.length+'개':'')+(index.due.has(date)?' · 마감일':'')}
+          aria-label={groupTitle('day',date)+(holiday?' · '+holiday:'')+(rows.length?' · 할 일 '+rows.length+'개':'')+(index.due.has(date)?' · 마감일':'')}
           aria-current={date===today?'date':undefined} aria-pressed={day===date} tabIndex={day===date?0:-1}
           onClick={()=>(pick??select)(date)} onKeyDown={event=>key(event,date)}>
           <span className={styles.number} data-due={index.due.has(date)}>{Number(date.slice(8))}</span>
+          {holiday && <span className={styles.holidayName} data-month-holiday-name="" title={holiday}>{holiday}</span>}
           {/* today-v4 D (11/23): repeats are a faint dot / faint title (not listed after today). */}
           {v4Dots?<span className={styles.dots} aria-hidden="true" data-v4-dots={calendarDots(rows.filter(r=>!r.repeat))?.tone}>{Array.from({length:calendarDots(rows.filter(r=>!r.repeat))?.count??0},(_,i)=><i key={i}/>)}
             {rows.some(r=>r.repeat && r.status==='open' && !r.late) && <i data-v4-repeat-dot=""/>}</span>:
@@ -68,6 +81,11 @@ export function MonthCalendar({day,today,tasks,folder,small=false,repeats,occurr
         </button>;
       })}
     </div>
+    {selectedHoliday && <div className={styles.monthHolidayBar} data-month-holiday-chip="">
+      <span>{Number(day.slice(8))} {'월화수목금토일'[weekday(day)-1]}</span>
+      <span className={styles.monthHolidayChip}>{selectedHoliday}</span>
+    </div>}
+    <p className={styles.holidayFoot} data-month-holiday-foot="">{HOLIDAY_RANGE_LABEL}</p>
     {folder && folderHome && ![...marks].some(([date,rows])=>rows.length>0 && date.slice(0,7)===day.slice(0,7)) && !folderPeriodInMonth(tasks,folder.id,day) &&
       <p data-v4-folder-empty="">이 폴더의 {Number(day.slice(5,7))}월 할 일 없음</p>}</div>;
 }

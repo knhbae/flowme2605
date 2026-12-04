@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { flushSync } from 'react-dom';
 import { addDays, weekday } from '../../../../lib/flow/task-unit/compute/dates';
+import { holidayName } from '../../../../lib/flow/task-unit/calendar/holidays-kr';
 import { usePreview } from '../today/preview-context';
 import v4 from '../today/TuTodayV4.module.css';
 import type { TuTask, TuFolder } from '../../../../lib/flow/task-unit/model/types';
@@ -46,7 +47,9 @@ function CalendarClassic({day,today,select,tasks,folders,blocks,render,repeats,o
   function dayHead(){
     const open=dayBlock.unfiled.concat(dayBlock.folders.flatMap(g=>g.lines)).filter(l=>!l.depth && l.task.status==='open').length;
     const tag=day===today?'오늘':day===addDays(today,1)?'내일':null;
-    return <><span className={v4.dn}>{Number(day.slice(8))}</span><span className={v4.wd}>{'월화수목금토일'[weekday(day)-1]}</span>
+    const hol=holidayName(day);
+    return <><span className={v4.dn}>{Number(day.slice(8))}</span><span className={v4.wd} data-wd={weekday(day)}>{'월화수목금토일'[weekday(day)-1]}</span>
+      {hol && <span className={styles.monthHolidayChip} data-v12-holiday-chip="">{hol}</span>}
       {tag && <span className={v4.tag+(tag==='내일'?' '+v4.soft:'')}>{tag}</span>}
       {filled?<span className={v4.meta}>{day===today?'남은 일 '+open+'개':open?open+'개':'다 끝냄'}</span>:<span className={v4.tmpn}>이 날은 비어 있습니다</span>}</>;
   }
