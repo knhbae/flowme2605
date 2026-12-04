@@ -437,7 +437,10 @@ button.bl:active, a.bl:active { background: var(--v4-press); }
 .myFlows b { color: var(--v4-accd); font-weight: 700; }
 .moreFolders { display: block; width: 100%; min-height: 44px; border: 0; background: none; color: var(--v4-accd); font-weight: 700; font-size: 0.875rem; text-align: left; padding: 0 2px; cursor: pointer; }
 .pcSide { display: none; }
+/* The 밀린 일 side sits beside the list only when the list itself still gets 360px; otherwise it wraps below.
+   On PC the main column is only ~1fr next to the calendar, and a fixed side squeezed the folders to ~127px (12/4 live). */
 @media (min-width: 1200px) {
-  .listWide { display: grid; grid-template-columns: minmax(0, 1fr) minmax(300px, 400px); gap: 24px; align-items: start; }
-  .listWide .pcSide { display: block; position: sticky; top: 8px; }
+  .listWide { display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start; }
+  .listWide > :first-child { flex: 1 1 360px; min-width: 0; }
+  .listWide .pcSide { display: block; flex: 0 1 400px; min-width: 300px; position: sticky; top: 8px; }
 }
