@@ -134,6 +134,8 @@ const cardsOf = (tree: unknown) => byAttr(tree, 'data-v4-history-card').map(el =
 const markOf = (tree: unknown, day: string) => byAttr(tree, 'data-v4-history-day', day)[0]?.props['data-v4-history-mark'];
 
 test('설정 | 기록: opens on 설정 (the settings detail as before), 기록 swaps in RepeatHistory and keeps 설정 mounted', () => {
+  // RepeatDetail loads 기록 lazily (first-load size): its element is the lazy wrapper, found by the props it passes.
+  const isLazyHistory = (el: { type: unknown; props: Record<string, unknown> }) => el.type !== TaskDetail && el.props != null && 'pick' in el.props && 'tabs' in el.props && 'repeatId' in el.props;
   const store = {} as TuStore;
   const render = stateful(RepeatDetail, () => ({ store, repeatId: 'r1', day: TODAY, today: TODAY, close: () => {} }));
   let tree = render();
@@ -143,13 +145,13 @@ test('설정 | 기록: opens on 설정 (the settings detail as before), 기록 s
   assert.equal((panel().props.style as { display: string }).display, 'contents');
   const detail = walk(tree, el => el.type === TaskDetail)[0];
   assert.equal(detail?.props.kind, 'repeat', '설정 is the same unified TaskDetail');
-  assert.equal(walk(tree, el => el.type === RepeatHistory).length, 0);
+  assert.equal(walk(tree, isLazyHistory).length, 0);
 
   click(tabs()[1]);
   tree = render();
   assert.equal((panel().props.style as { display: string }).display, 'none', '설정 stays mounted (hidden) so a draft is kept');
   assert.equal(walk(tree, el => el.type === TaskDetail).length, 1);
-  const history = walk(tree, el => el.type === RepeatHistory)[0];
+  const history = walk(tree, isLazyHistory)[0];
   assert.ok(history, '기록 shows RepeatHistory');
   assert.deepEqual([history.props.repeatId, history.props.today, history.props.pick], ['r1', TODAY, null]);
   assert.ok(history.props.tabs, 'the same tabs sit at the top of 기록');
@@ -158,12 +160,12 @@ test('설정 | 기록: opens on 설정 (the settings detail as before), 기록 s
   click(tabs()[0]);
   tree = render();
   assert.equal((panel().props.style as { display: string }).display, 'contents');
-  assert.equal(walk(tree, el => el.type === RepeatHistory).length, 0);
+  assert.equal(walk(tree, isLazyHistory).length, 0);
 
   // 기록에서 보기 ›: opens on 기록 with that day picked.
   tree = stateful(RepeatDetail, () => ({ store, repeatId: 'r1', day: '2026-12-07', today: TODAY, close: () => {}, historyDay: '2026-11-23' }))();
   assert.equal((panel().props.style as { display: string }).display, 'none');
-  assert.equal(walk(tree, el => el.type === RepeatHistory)[0]?.props.pick, '2026-11-23');
+  assert.equal(walk(tree, isLazyHistory)[0]?.props.pick, '2026-11-23');
 });
 
 test('기록: a past 놓침 fixed to 했음 3회 moves 11월 14/15일 → 15/15일, 평균 2.7 → 2.9, 연속 4 → 19일; 되돌리기 puts it back', async () => {

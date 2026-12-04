@@ -5,12 +5,13 @@
 // 반복 기록 보기 (12/5): two tabs under the head, 설정 | 기록. 설정 is that TaskDetail exactly as before (it opens first, and
 // stays mounted while 기록 shows so nothing typed in it is lost); 기록 is RepeatHistory. `historyDay` (놓친 반복 시트's
 // 기록에서 보기 ›) opens on 기록 with that day chosen.
-import { useEffect, useState } from 'react';
+// 기록 loads on first open (Codex next7 r1: it was in the preview account's first load through v4-parts).
+import { lazy, Suspense, useEffect, useState } from 'react';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { RepeatDetailTarget } from '../today/preview-context';
 import { TaskDetail } from '../today/TaskDetail';
-import { RepeatHistory } from './RepeatHistory';
 import h from './RepeatHistory.module.css';
+const RepeatHistory = lazy(() => import('./RepeatHistory').then((m) => ({ default: m.RepeatHistory })));
 export { RepeatDetailHost } from './RepeatDetailHost';
 
 export type RepeatDetailTab = 'settings' | 'history';
@@ -63,7 +64,9 @@ export function RepeatDetail({
         />
       </div>
       {tab === 'history' && (
-        <RepeatHistory store={store} repeatId={repeatId} today={today} backLabel={backLabel} pane={pane} close={close} tabs={tabs} pick={historyDay} />
+        <Suspense fallback={null}>
+          <RepeatHistory store={store} repeatId={repeatId} today={today} backLabel={backLabel} pane={pane} close={close} tabs={tabs} pick={historyDay} />
+        </Suspense>
       )}
     </>
   );
