@@ -27,6 +27,8 @@ function lastSound(text: string): { batchim: boolean; rieul: boolean } {
 }
 /** 을/를 after the word. */
 export function eulReul(text: string): '을' | '를' { return lastSound(text).batchim ? '을' : '를'; }
+/** 은/는 after the word. */
+export function eunNeun(text: string): '은' | '는' { return lastSound(text).batchim ? '은' : '는'; }
 /** 으로/로 after the word (ㄹ takes 로). */
 export function euroRo(text: string): '으로' | '로' { const s = lastSound(text); return s.batchim && !s.rieul ? '으로' : '로'; }
 /** 과/와 after the word. */
