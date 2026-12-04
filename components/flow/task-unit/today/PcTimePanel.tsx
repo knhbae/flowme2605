@@ -1225,7 +1225,6 @@ export function PcTimePanel({
     // on ‹ ›, for FLIP_HOLD_MS, the grid turns to the previous or next range (again every FLIP_REPEAT_MS while held there) and
     // the drop lands in it at the same time. Not for a day-locked drag (a repeat, an imported Flow step).
     let flipDir: -1 | 0 | 1 = 0, flipTimer: ReturnType<typeof setTimeout> | null = null, flipEl: HTMLElement | null = null;
-    let lastX = startX, lastY = startY;
     const flipView = gridView;
     const stopFlip = () => {
       if (flipTimer) clearTimeout(flipTimer);
@@ -1243,13 +1242,13 @@ export function PcTimePanel({
     };
     const flipNow = (dir: -1 | 1) => {
       setAnchor(a => shiftGridAnchor(flipView!, a, dir));
-      // The pointer may stay still: read the column under it again once the turned grid is drawn.
-      requestAnimationFrame(() => requestAnimationFrame(() => {
-        if (!active) return;
-        const { hover } = hitTest(lastX, lastY, grabOffsetY, durationInfo, origin !== 'list', snapStep);
-        lastHover = hover;
+      // The pointer may stay still: the hovered slot moves with the page (same weekday column, same time). Reading the
+      // turned grid under the pointer again would shift the time when the all-day row changes height (Codex next5 r1 1).
+      if (lastHover && (lastHover.kind === 'grid' || lastHover.kind === 'allday')) {
+        lastHover = { ...lastHover, day: shiftGridAnchor(flipView!, lastHover.day, dir) };
+        const hover = lastHover;
         setDrag(d => d ? { ...d, hover } : d);
-      }));
+      }
       flipTimer = setTimeout(() => { if (flipDir === dir) flipNow(dir); }, FLIP_REPEAT_MS);
     };
     const trackFlip = (x: number, y: number) => {
@@ -1278,6 +1277,7 @@ export function PcTimePanel({
       window.removeEventListener('pointerup', onUp, true);
       window.removeEventListener('pointercancel', onCancel, true);
       window.removeEventListener('blur', onCancel);
+      window.removeEventListener('keydown', onKey, true);
     };
 
     const onSwallowClick = (ev: MouseEvent) => {
@@ -1312,7 +1312,6 @@ export function PcTimePanel({
       }
 
       if (e.cancelable) e.preventDefault();
-      lastX = e.clientX; lastY = e.clientY;
       trackFlip(e.clientX, e.clientY);
       const { hover, headEl } = hitTest(e.clientX, e.clientY, grabOffsetY, durationInfo, origin !== 'list', snapStep);
       lastHover = hover;
@@ -1354,9 +1353,20 @@ export function PcTimePanel({
     };
 
     const onCancel = () => { cleanup(); };
+    // Esc drops the drag where it is: nothing is saved, a turn not yet made does not happen (Codex next5 r1 2), and the
+    // click that follows the later button release does not open the block.
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || !active) return;
+      e.preventDefault(); e.stopPropagation();
+      cleanup();
+      swallowClickUntil = Date.now() + 10_000;
+      window.addEventListener('click', onSwallowClick, true);
+      setTimeout(() => window.removeEventListener('click', onSwallowClick, true), 10_000);
+    };
 
     window.addEventListener('pointermove', onMove, true);
     window.addEventListener('pointerup', onUp, true);
+    window.addEventListener('keydown', onKey, true);
     window.addEventListener('pointercancel', onCancel, true);
     window.addEventListener('blur', onCancel);
   }, [store, days, gridView, hitTest, commitDrop, commitRepeatDrop, commitMoveBlock, commitPlaceSlot, commitRemoveSlot, commitOwnTime]);
