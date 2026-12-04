@@ -6,6 +6,7 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, use
 import { flushSync } from 'react-dom';
 import { addDays, localToday, startOfWeek } from '../../../../lib/flow/task-unit/compute/dates';
 import { blockKey, buildTaskBlocks, extendWindow, placedTodayIds, todayWindow } from '../../../../lib/flow/task-unit/compute/today-window';
+import { ownDated } from '../../../../lib/flow/task-unit/compute/subtask-own';
 import type { TuTimeBlock } from '../../../../lib/flow/task-unit/model/time-blocks';
 import { undatedRootTaskId } from '../../../../lib/flow/task-unit/compute/undated-root';
 import { pastDoneCount } from '../../../../lib/flow/task-unit/compute/today-v4';
@@ -144,6 +145,12 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     }
     return blocks;
   },[allRepeats,flowRuns,occurrences,range.from,range.to,tab,today,paused]);
+  // next4 r1 FIX (12/4): a day holding only a 하위 할 일 with its own date is not an empty day; its row (SubDayRows) shows there.
+  const subDays=useMemo(()=>{
+    const keys=new Set<string>();
+    for(const t of tasks)if(!t.deleted_at && t.status!=='skipped' && ownDated(t))keys.add(blockKey(t.do_unit,t.do_date!));
+    return keys;
+  },[tasks]);
   const memosByDay=useMemo(()=>{
     const groups=new Map<string|null,(typeof dayMemos)[number][]>();
     for(const memo of dayMemos)if(!memo.deleted_at){const list=groups.get(memo.day)??[];list.push(memo);groups.set(memo.day,list);}
@@ -714,7 +721,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
             phone={!wide} viewDay={viewDay} topBucket={topBucket} headHost={phoneHeadHost} onJumpPast={jump}
             onOpenPast={()=>{setCompact(false);setPast(true);}}
             onJumpToday={()=>{jump(today);if(view.current){markJump(view.current);view.current.scrollTop=0;}}}
-            repeats={repeats} occurrences={occurrences} paused={paused} memoDays={memosByDay} remainingToday={remainingToday} pinned={anchor===unpin?undefined:anchor} temp={temp} dropTemp={setUnpin}
+            repeats={repeats} occurrences={occurrences} paused={paused} memoDays={memosByDay} subDays={subDays} remainingToday={remainingToday} pinned={anchor===unpin?undefined:anchor} temp={temp} dropTemp={setUnpin}
             ongoing={openOngoing.length?{count:openOngoing.length,body:<OngoingSection store={store} tasks={openOngoing} folders={folders} today={today} limit={3}/>,pc:<PcOngoingSection store={store} tasks={openOngoing} folders={folders} today={today}/>}:null}
             openDay={date=>{navigate('calendar');setDay(date);}} onDayScreen={wide?undefined:openDayScreen}
             todayAfter={V14_UI ? <>{!wide && nextFlows.length>0?<FlowHints rows={nextFlows} go={go}/>:null}<DueWaitingFold store={store} tasks={tasks} folders={folders} today={today} openDetail={actions.openDetail}/></> : (!wide && nextFlows.length>0?<FlowHints rows={nextFlows} go={go}/>:null)}

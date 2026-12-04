@@ -215,6 +215,25 @@ function days(tasks: TuTask[], phone: boolean, placed?: ReadonlySet<string>, ini
   }));
 }
 
+test('next4 r1 FIX: a day holding only a 하위 할 일 with its own date gets its block (not an empty day)', () => {
+  const render = (subDays?: ReadonlySet<string>) => renderToStaticMarkup(React.createElement(V4Days, {
+    today: TODAY, start: TODAY, end: '2027-01-31', repeatEnd: '2026-12-31',
+    blocks: buildTaskBlocks([slides], folders, TODAY), render: makeRender(),
+    repeats: [], occurrences: [], paused: new Set<string>(), memoDays: new Set<string>(), subDays,
+    remainingToday: 0, dayOptions: () => ({}), phone: true,
+  }));
+  assert.ok(!render().includes('data-test-block="day/2026-12-06"'), 'without it the day folds as empty');
+  for (const phone of [true, false]) {
+    const html = renderToStaticMarkup(React.createElement(V4Days, {
+      today: TODAY, start: TODAY, end: '2027-01-31', repeatEnd: '2026-12-31',
+      blocks: buildTaskBlocks([slides], folders, TODAY), render: makeRender(),
+      repeats: [], occurrences: [], paused: new Set<string>(), memoDays: new Set<string>(), subDays: new Set(['day/2026-12-06']),
+      remainingToday: 0, dayOptions: () => ({}), phone,
+    }));
+    assert.ok(html.includes('data-test-block="day/2026-12-06"'), (phone ? 'phone' : 'PC') + ': the day gets its block');
+  }
+});
+
 test("완료 기준 (다): 접힌 줄에 '올해 안에 N' (N > 0일 때만), 펼치면 올해 묶음", () => {
   const tasks = [slides, minutes, goal];
   const placed = placedTodayIds(tasks, blocksNow, TODAY);

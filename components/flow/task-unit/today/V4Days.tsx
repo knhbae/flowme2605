@@ -54,6 +54,8 @@ type Props = {
   today: string; start: string; end: string; blocks: TaskBlocks; render: RenderBlock;
   repeats: readonly TuRepeat[]; occurrences: readonly TuOccurrence[]; paused: ReadonlySet<string>;
   memoDays: { has(day: string | null): boolean }; remainingToday: number;
+  /** next4 r1 FIX (12/4): block keys holding a 하위 할 일 with its own date — such a day is not empty (SubDayRows shows it). */
+  subDays?: ReadonlySet<string>;
   /** A day the screen was asked to show, kept out of an empty run so it can be scrolled to. */
   pinned?: string;
   /** Repeats decide which days show only up to here; later days show for tasks only. */
@@ -202,7 +204,7 @@ function useSettledHeader() {
   }, []);
 }
 export function V4Days({
-  today, start: requestedStart, end: requestedEnd, repeatEnd, blocks, render, repeats, occurrences, paused, memoDays,
+  today, start: requestedStart, end: requestedEnd, repeatEnd, blocks, render, repeats, occurrences, paused, memoDays, subDays,
   remainingToday, dayOptions, pinned, control, due, temp, dropTemp, openDay,
   phone = true, viewDay, topBucket, headHost, onJumpPast, onJumpToday,
   initialOpenBuckets, initialCalSheet = null, initialTempKey = null, initialExpandedEmpty, initialExpandedBucketGroups, initialChosenDay = null, initialInlineWriteKey = null,
@@ -338,14 +340,14 @@ export function V4Days({
   // due row changing date. It is recomputed once, when writing ends.
   const rowsNow = useMemo(() => {
     const has = (unit: TuUnit, date: string) => rootCount(getBlock(blocks, unit, date)) > 0 || repeatRows.all.has(blockKey(unit, date)) ||
-      writing === blockKey(unit, date) || live === blockKey(unit, date) || tempKey === blockKey(unit, date) || (unit === 'day' && (date === pinned || memoDays.has(date)));
+      !!subDays?.has(blockKey(unit, date)) || writing === blockKey(unit, date) || live === blockKey(unit, date) || tempKey === blockKey(unit, date) || (unit === 'day' && (date === pinned || memoDays.has(date)));
     // Extend end to cover any day or month currently being written, temporarily opened, or pinned (e.g. a far date picked on the calendar sheet).
     let scanEnd = end;
     for (const candidate of [writing?.slice(writing.indexOf('/') + 1), live?.slice(live.indexOf('/') + 1), tempKey?.slice(tempKey.indexOf('/') + 1), pinned]) {
       if (candidate && /^\d{4}-\d{2}-\d{2}$/.test(candidate) && candidate > scanEnd) scanEnd = candidate;
     }
     return planV4Rows({ start, end: scanEnd, today, dayHasContent: date => has('day', date), periodHasContent: (unit, date) => has(unit, date), buckets: true, foldEmpty: phone });
-  }, [blocks, repeatRows, writing, live, tempKey, pinned, memoDays, start, end, today, phone]);
+  }, [blocks, repeatRows, subDays, writing, live, tempKey, pinned, memoDays, start, end, today, phone]);
   const layoutNow = useMemo<Layout>(() => {
     const roots = (key: string) => { const unit = key.slice(0, key.indexOf('/')) as PeriodUnit, block = getBlock(blocks, unit, key.slice(key.indexOf('/') + 1));
       const lines = block.unfiled.concat(block.folders.flatMap(g => g.lines)).filter(l => !l.depth);
@@ -570,7 +572,8 @@ export function V4Days({
   }, [control]);
   // V10-11: a day picked on the calendar. An empty day from today on gets a temporary header and its write line in the
   // same render; when writing there ends with nothing written, the header goes away (and the day is no longer kept).
-  const hasContent = (date: string) => rootCount(getBlock(blocks, 'day', date)) > 0 || repeatRows.all.has(blockKey('day', date)) || memoDays.has(date);
+  const hasContent = (date: string) => rootCount(getBlock(blocks, 'day', date)) > 0 || repeatRows.all.has(blockKey('day', date)) || memoDays.has(date) ||
+    !!subDays?.has(blockKey('day', date));
   const contentRef = useRef(hasContent);
   contentRef.current = hasContent;
   const tempSeen = useRef(0);
