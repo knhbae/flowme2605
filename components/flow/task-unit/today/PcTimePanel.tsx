@@ -7,7 +7,7 @@ import { weekday } from '../../../../lib/flow/task-unit/compute/dates';
 import { isImeComposing } from '../../../../lib/flow/task-unit/compute/line-input';
 import {
   blockedBandStartMinutes, blockDurationMinutes, blockHeightPx, classifyBlockPointerTarget, DAY_MINUTES, DEFAULT_BLOCK_MINUTES,
-  DEFAULT_HOUR_PX, DEFAULT_SCROLL_HOUR, exceedsMidnight, FLIP_HOLD_MS, FLIP_REPEAT_MS, FLOW_DRAG_TIP, formatDurationMinutes, gridFlipEdge, formatTimeMinutes, GRID_END_HOUR,
+  DEFAULT_HOUR_PX, DEFAULT_SCROLL_HOUR, dropChoicePosition, exceedsMidnight, FLIP_HOLD_MS, FLIP_REPEAT_MS, FLOW_DRAG_TIP, formatDurationMinutes, gridFlipEdge, formatTimeMinutes, GRID_END_HOUR,
   GRID_START_HOUR, gridDays, gridRangeLabel, isBlockResizable, isDurationChipExceedingMidnight, isEditableEventTarget, isImportedFlowTask, layoutDayBlocks,
   MIN_DURATION_MINUTES, parseCustomDurationInput, parseDurationMinutes, parseTimeMinutes, PC_PANEL_STORAGE_KEY, pxDeltaToResizeMinutes,
   pxToSnappedMinutes, readPcPanelPref, readRecentDurationHistory, readRepeatDuration, readTaskDuration, recentDurationChips,
@@ -188,8 +188,9 @@ type DropChoiceState = {
   startMin: number;
   baseSeq: number;
   originDay: string | null;
+  /** Grid-canvas pixels at the dropped cell (dropChoicePosition). */
   top: number;
-  colIndex: number;
+  left: number;
 };
 
 type ResizeState = {
@@ -1202,12 +1203,16 @@ export function PcTimePanel({
       // Plan §6: dragging an already-placed list row onto a day where it already has a slot offers '여기로 옮기기' / '한 칸 더 놓기'.
       if (origin === 'list' && existingOnDay.length > 0) {
         // Read from the drawn columns: the grid may have turned a page during the drag (gridFlipEdge).
-        const cols = [...(scrollerRef.current?.querySelectorAll<HTMLElement>('[data-v4-grid-day]') ?? [])].map(c => c.dataset.v4GridDay);
+        // 12/5 (next5 QA P3): the choice opens at the dropped cell (its column and time row), kept inside the visible grid.
+        const scroller = scrollerRef.current;
+        const cols = [...(scroller?.querySelectorAll<HTMLElement>('[data-v4-grid-day]') ?? [])].map(c => c.dataset.v4GridDay);
         const colIdx = Math.max(0, cols.indexOf(drop.day));
-        setDropChoice({
-          taskId: cur.id, title, day: drop.day, startMin, baseSeq, originDay,
-          top: Math.round(timeToPx(startMin, DEFAULT_HOUR_PX)), colIndex: colIdx,
+        const pos = dropChoicePosition({
+          colIndex: colIdx, colsCount: cols.length, canvasWidth: canvasRef.current?.clientWidth ?? 0, startMin,
+          viewTop: scroller?.scrollTop ?? 0, viewHeight: scroller?.clientHeight ?? 0,
+          canvasHeight: (GRID_END_HOUR - GRID_START_HOUR) * DEFAULT_HOUR_PX,
         });
+        setDropChoice({ taskId: cur.id, title, day: drop.day, startMin, baseSeq, originDay, top: pos.top, left: pos.left });
         return;
       }
       // Period (week/month/year), undated (none), or 하는 중 tasks keep their 하는 날 and get a time block!
@@ -2232,11 +2237,7 @@ export function PcTimePanel({
 
             {dropChoice && (
               <div className={s.pop} role="dialog" aria-label="시간 놓기 고르기" data-v4-drop-choice={dropChoice.taskId}
-                style={{
-                  top: Math.max(8, Math.min(totalHeight - 130, dropChoice.top + 8)),
-                  left: dropChoice.colIndex >= colsCount - 1 ? undefined : 48,
-                  right: dropChoice.colIndex >= colsCount - 1 ? 8 : undefined,
-                }}>
+                style={{ top: dropChoice.top, left: dropChoice.left }}>
                 <p><b>{dropChoice.title}</b> · {formatTimeMinutes(dropChoice.startMin)}</p>
                 <div className={s.blockActs} role="group" aria-label="시간 놓기 방법">
                   <button type="button" data-v4-drop-opt="move" onClick={() => {
