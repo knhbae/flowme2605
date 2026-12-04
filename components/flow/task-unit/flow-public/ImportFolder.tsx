@@ -2,7 +2,7 @@
 import { useEffect,useRef,useState } from 'react';
 import { flowTaskUnit,resolveFlowSelection } from '../../../../lib/flow/task-unit/flow/projection';
 import { periodEnd } from '../../../../lib/flow/task-unit/compute/dates';
-import type { FlowPublic,TakeChoice } from '../../../../lib/flow/task-unit/flow/types';
+import { isV14Draft,type FlowPublic,type FlowPublicV14,type TakeChoice,type TakeChoiceV14 } from '../../../../lib/flow/task-unit/flow/types';
 import type { FlowImport,FlowReply,FlowState,FlowWrite } from '../../../../lib/flow/task-unit/flow/api';
 import type { PrivateCall } from './Access';
 import { nextFolderName,visibleDate } from './choices';
@@ -34,7 +34,7 @@ function errorText(error:unknown){
   return '요청 결과를 확인하지 못했습니다. 다시 확인해 주세요.';
 }
 type Receipt={id:string;folderId:string;seq:number;affected:number;epoch:number};
-export function importReceipt(state:FlowState,flow:FlowPublic):Receipt {
+export function importReceipt(state:FlowState,flow:FlowPublic|FlowPublicV14):Receipt {
   const row=state.imports.find(r=>r.id===state.importId&&r.folderId===state.folderId&&r.flowId===flow.flowId&&r.versionId===flow.versionId&&!r.undone);
   if(!row||!Number.isSafeInteger(row.seq)||!Number.isInteger(state.affected)||state.affected!<0)throw Error('invalid');
   return {id:row.id,folderId:row.folderId,seq:row.seq,affected:state.affected!,epoch:state.epoch};
@@ -62,9 +62,10 @@ export function placement(flow:FlowPublic,choice:TakeChoice,today:string){
   }
   return [...counts].sort(([a],[b])=>a.localeCompare(b)).map(([,value])=>value);
 }
-type Props={owner:string;flow:FlowPublic;choice:TakeChoice;today:string;call:PrivateCall;onChange:(c:TakeChoice)=>void;
+type Props={owner:string;flow:FlowPublic|FlowPublicV14;choice:TakeChoice|TakeChoiceV14;today:string;call:PrivateCall;onChange:(c:TakeChoiceV14)=>void;
   carried:boolean;onDone:()=>void;onBack:()=>void;previous?:FlowImport};
 export function ImportFolder({owner,flow,choice,today,call,onChange,carried,onDone,onBack,previous}:Props){
+  const v14=isV14Draft(flow);
   const [state,setState]=useState<FlowState|null>(null),[name,setName]=useState(''),[message,setMessage]=useState('');
   const [busy,setBusy]=useState(false),[attempt,refresh]=useState(0),[receipt,setReceipt]=useState<Receipt|null>(null);
   const [pending,setPending]=useState<Remembered|null>(null);
@@ -73,7 +74,7 @@ export function ImportFolder({owner,flow,choice,today,call,onChange,carried,onDo
   const started=useRef(choice);
   // flow-import-v1: preview accounts (the device copy of the account's preview flag) get the new form.
   const [preview]=useState(()=>typeof window!=='undefined'&&rememberedPreview(window.localStorage,owner));
-  const [anchorName,setAnchorNameState]=useState(()=>(typeof window!=='undefined'&&readAnchorName(window.localStorage,flow.flowId))||planAnchorName(flow.planText)||suggestedAnchorName(flow));
+  const [anchorName,setAnchorNameState]=useState(()=>v14?((flow as FlowPublicV14).anchors?.[0]?.label??''):((typeof window!=='undefined'&&readAnchorName(window.localStorage,flow.flowId))||planAnchorName(flow.planText)||suggestedAnchorName(flow as FlowPublic)));
   const setAnchorName=(n:string)=>{setAnchorNameState(n);if(typeof window!=='undefined')saveAnchorName(window.localStorage,flow.flowId,n);};
   const key='flowme:take:write:'+owner+':'+flow.flowId+':'+flow.versionId+':'+(previous?.id??'public');
   useEffect(()=>{
@@ -100,14 +101,16 @@ export function ImportFolder({owner,flow,choice,today,call,onChange,carried,onDo
     return ()=>{controller.abort();job.current?.abort();};
   },[call,flow,previous,key,attempt]);
   let plan:ReturnType<typeof placement>|null=null;
-  try{plan=placement(flow,choice,today);}catch{/* Show the editable choices that need a new day. */}
+  if(!v14)try{plan=placement(flow as FlowPublic,choice,today);}catch{/* Show the editable choices that need a new day. */}
   // `sent`: the choice a sheet just built (FlowImportV14Bridge), not yet in this render's `choice`.
-  async function write(sent?:TakeChoice){
-    if(!state||locked.current||(!pending&&!receipt&&(!plan?.length||!name.trim())))return;
+  async function write(sent?:TakeChoiceV14){
+    const chosen=sent??choice;
+    const ready=v14?chosen.selected.length>0:!!plan?.length;
+    if(!state||locked.current||(!pending&&!receipt&&(!ready||!name.trim())))return;
     locked.current=true;setBusy(true);setMessage('');
     const controller=new AbortController();job.current=controller;
     try{
-      const take={epoch:state.epoch,choice:sent??choice,folderName:name.trim(),today};
+      const take={epoch:state.epoch,choice:chosen,folderName:name.trim(),today};
       const intent:Intent=receipt?{kind:'import.undo',epoch:receipt.epoch,importId:receipt.id,base:receipt.seq}
         :previous?{kind:'import.again',importId:previous.id,base:state.imports.find(r=>r.id===previous.id)?.seq??previous.seq,...take}
         :{kind:'import.create',flowId:flow.flowId,versionId:flow.versionId,...take};
@@ -141,20 +144,21 @@ export function ImportFolder({owner,flow,choice,today,call,onChange,carried,onDo
     <a href={'/alpha?'+new URLSearchParams({folderId:receipt.folderId})}>가져온 폴더 열기</a>
     <button type="button" disabled={busy} onClick={()=>void write()}>↶ 가져오기 되돌리기</button>
     {message&&<p role="alert">{message} <button type="button" onClick={()=>refresh(n=>n+1)}>최신 내용 확인</button></p>}</section>;
-  if(preview&&V14_UI)return <section>{state?<FlowImportV14Bridge {...{flow,choice,today,onChange,anchorName,busy}} folderName={name} setFolderName={setName}
+  if(v14||(preview&&V14_UI))return <section>{state?<FlowImportV14Bridge {...{flow,choice,today,onChange,anchorName,busy}} folderName={name} setFolderName={setName}
       onBack={onBack} write={sent=>void write(sent)}/>:!message&&<p role="status">내 폴더와 일정을 읽고 있습니다.</p>}
     {message&&<p role="alert">{message} <button type="button" onClick={()=>refresh(n=>n+1)}>다시 확인</button></p>}
     <button type="button" disabled={busy} onClick={onBack}>다른 곳에 넣기</button></section>;
-  if(preview)return <section>{state?<ImportV12 {...{flow,choice,today,onChange,anchorName,setAnchorName,busy}} folderName={name} setFolderName={setName}
+  const legacyFlow=flow as FlowPublic;
+  if(preview)return <section>{state?<ImportV12 {...{flow:legacyFlow,choice,today,onChange,anchorName,setAnchorName,busy}} folderName={name} setFolderName={setName}
       dayCounts={state.dayCounts} ready={!!plan?.length&&!!name.trim()} write={()=>void write()}/>:!message&&<p role="status">내 폴더와 일정을 읽고 있습니다.</p>}
     {message&&<p role="alert">{message} <button type="button" onClick={()=>refresh(n=>n+1)}>다시 확인</button></p>}
     <button type="button" disabled={busy} onClick={onBack}>다른 곳에 넣기</button></section>;
   return <section><h2>내 폴더로 가져오기</h2>
     {state?<fieldset disabled={busy}><label>폴더 이름<input value={name} maxLength={100} onChange={e=>setName(e.target.value)}/></label>
       <label>기준일 {carried&&choice.anchor&&choice.anchor===started.current.anchor&&<small>(앞에서 넣음)</small>}<input type="date" value={choice.anchor??''} onChange={e=>onChange({...choice,anchor:e.target.value||null})}/></label>
-      <details><summary>가져갈 단계 {choice.selected.length}개 {carried&&'(앞에서 고름)'}</summary>{flow.steps.map(step=><label key={step.id}>
+      <details><summary>가져갈 단계 {choice.selected.length}개 {carried&&'(앞에서 고름)'}</summary>{legacyFlow.steps.map(step=><label key={step.id}>
         <input type="checkbox" checked={choice.selected.includes(step.id)} onChange={e=>onChange({...choice,selected:e.target.checked?[...choice.selected,step.id]:choice.selected.filter(id=>id!==step.id)})}/>{step.title}</label>)}</details>
-      <PastSteps {...{flow,choice,today,onChange,carried}}/>
+      <PastSteps {...{flow:legacyFlow,choice,today,onChange,carried}}/>
       <h3>이렇게 놓입니다</h3>{!choice.anchor&&<p>기준일을 비우면 폴더에 날짜 없이 들어갑니다.</p>}
       {plan?.length?<ul>{plan.map(({date,end,count})=>{
         const period=!!end&&!!date&&end!==date;
@@ -169,8 +173,8 @@ export function ImportFolder({owner,flow,choice,today,call,onChange,carried,onDo
 }
 
 function FlowImportV14Bridge({flow,choice,today,onChange,anchorName,folderName,setFolderName,busy,onBack,write}:{
-  flow:FlowPublic;choice:TakeChoice;today:string;onChange:(c:TakeChoice)=>void;anchorName:string;
-  folderName:string;setFolderName:(n:string)=>void;busy:boolean;onBack:()=>void;write:(sent?:TakeChoice)=>void;
+  flow:FlowPublic|FlowPublicV14;choice:TakeChoiceV14;today:string;onChange:(c:TakeChoiceV14)=>void;anchorName:string;
+  folderName:string;setFolderName:(n:string)=>void;busy:boolean;onBack:()=>void;write:(sent?:TakeChoiceV14)=>void;
 }){
   // One calculation path (Codex int-v14 r1 FIX 4): the model shown is always read from the Flow and the choice sent
   // (rereadFlowPreview; a Flow without v1.4 keys is placed as the import saves it), past lines go as done on their day.

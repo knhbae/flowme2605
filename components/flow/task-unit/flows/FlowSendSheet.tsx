@@ -7,7 +7,7 @@
  * - Only `result.draft` and `result.planText` may ever leave this sheet.
  * - `result.rows`, `result.anchors[].date`, and `row.values[].text` are LOCAL display only.
  */
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useState } from 'react';
 import {
   folderToFlowV14,
   gapWords,
@@ -26,6 +26,7 @@ import { SheetHead, SheetSection } from '../today/SheetShell';
 import { snack } from '../today/preview-context';
 import { V14Icon } from '../v14-icons';
 import { FlowSendNewFolder, type NewFolderStore } from './FlowSendNewFolder';
+import { PlanCopyFallback, defaultCopyText } from './PlanCopyFallback';
 import s from './FlowSend.module.css';
 
 export type FlowSendSubSheet = 'none' | 'link' | 'more' | 'copy-fallback' | 'new-folder';
@@ -81,32 +82,6 @@ export function toggleKey(list: readonly string[] | undefined, key: string): str
 /** Contract gate: the ONLY values that may ever leave this sheet are `draft` and `planText`. */
 export function buildSendPayload(result: FlowSendResult): { draft: FlowDraftV14; planText: string } {
   return { draft: result.draft, planText: result.planText };
-}
-
-async function defaultCopyText(text: string): Promise<boolean> {
-  try {
-    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text);
-      return true;
-    }
-  } catch {
-    // Fall through to execCommand fallback.
-  }
-  try {
-    if (typeof document === 'undefined') return false;
-    const area = document.createElement('textarea');
-    area.value = text;
-    area.setAttribute('readonly', '');
-    area.style.position = 'fixed';
-    area.style.opacity = '0';
-    document.body.appendChild(area);
-    area.select();
-    const ok = document.execCommand('copy');
-    area.remove();
-    return ok;
-  } catch {
-    return false;
-  }
 }
 
 /** Copies ONLY `result.planText` via the contract gate. */
@@ -291,7 +266,6 @@ export function FlowSendSheet({
   const [subSheet, setSubSheet] = useState<FlowSendSubSheet>(initialSubSheet);
   const [mobilePreview, setMobilePreview] = useState(false);
   const [copyStatus, setCopyStatus] = useState<string | null>(null);
-  const fallbackRef = useRef<HTMLTextAreaElement>(null);
 
   const input = useMemo<FolderToFlowInput>(
     () => ({ folder, tasks, repeats, imports, sections }),
@@ -302,13 +276,6 @@ export function FlowSendSheet({
   const baseResult = useMemo(() => folderToFlowV14(input, {}), [input]);
   const result = useMemo(() => folderToFlowV14(input, options), [input, options]);
   const textCheck = useMemo(() => planTextCheck(result.draft, result.planText), [result.draft, result.planText]);
-
-  useEffect(() => {
-    if (subSheet === 'copy-fallback' && fallbackRef.current) {
-      fallbackRef.current.focus();
-      fallbackRef.current.select();
-    }
-  }, [subSheet]);
 
   const blockingIssue = result.issues.some(i => i.why === 'step-limit' || i.why === 'text-too-long');
   const canSend = result.shape !== 'empty' && result.counts.steps > 0 && !blockingIssue;
@@ -666,50 +633,11 @@ export function FlowSendSheet({
   if (subSheet === 'copy-fallback') {
     const { planText } = buildSendPayload(result);
     return (
-      <div className={s.scrim} data-v4-scrim="" onClick={() => setSubSheet('none')}>
-        <SheetSection
-          close={() => setSubSheet('none')}
-          className={s.subSheet}
-          role="dialog"
-          aria-modal="true"
-          aria-label="계획 글 직접 복사"
-          data-flow-send-copy-fallback=""
-          data-v4-sheet="flow-send-copy-fallback"
-          onClick={e => e.stopPropagation()}
-        >
-          <SheetHead title="계획 글 복사" close={() => setSubSheet('none')} />
-          <p className={s.sub}>자동 복사에 실패했어요. 아래 글을 그대로 복사해 주세요.</p>
-          <div className={s.sbody}>
-            <textarea
-              ref={fallbackRef}
-              className={s.fallbackArea}
-              readOnly
-              aria-label="복사할 계획 글"
-              value={planText}
-              onFocus={e => e.currentTarget.select()}
-              onClick={e => e.currentTarget.select()}
-            />
-          </div>
-          <div className={s.sfoot}>
-            <div className={s.frow}>
-              <button
-                type="button"
-                className={`${s.btn} ${s.btnS}`}
-                onClick={() => setSubSheet('none')}
-              >
-                돌아가기
-              </button>
-              <button
-                type="button"
-                className={`${s.btn} ${s.btnP}`}
-                onClick={() => void handleCopyPlanText()}
-              >
-                다시 복사
-              </button>
-            </div>
-          </div>
-        </SheetSection>
-      </div>
+      <PlanCopyFallback
+        text={planText}
+        onClose={() => setSubSheet('none')}
+        onRetry={() => void handleCopyPlanText()}
+      />
     );
   }
 

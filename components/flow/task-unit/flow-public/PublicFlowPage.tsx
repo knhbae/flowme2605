@@ -5,7 +5,7 @@ import { keepPublicPut } from '../../../../lib/flow/task-unit/flow/public-put';
 import type { AlphaAuthConfig } from '../../../../lib/flow/integrated-poc/alpha-auth/config';
 import { localToday } from '../../../../lib/flow/task-unit/compute/dates';
 import { publicCalendarSource,publicMemo,resolveFlowSelection } from '../../../../lib/flow/task-unit/flow/projection';
-import type { FlowPublic,TakeChoice } from '../../../../lib/flow/task-unit/flow/types';
+import { isV14Draft,type FlowPublic,type FlowPublicV14,type TakeChoice } from '../../../../lib/flow/task-unit/flow/types';
 import { buildPublicCalendar } from '../../../../lib/flow/task-unit/export/calendar';
 import { downloadText } from '../migration/client';
 import { choiceKey,freshChoice,normalizeChoice,recoverChoice,resumeKey,saveChoice,suggestedAnchor } from './choices';
@@ -14,8 +14,10 @@ import { PastSteps } from './PastSteps';
 import { ImportFolder } from './ImportFolder';
 import { rememberedPreview } from '../../../../lib/flow/task-unit/compute/today-v4';
 import {FlowReading} from './FlowReading';
+import {PublicV14Page} from './PublicV14Page';
 import {anchorQuestion,suggestedAnchorName} from './anchor-name';
 export {FlowReading} from './FlowReading';
+export {PublicV14Page} from './PublicV14Page';
 import './public.css';
 import './import-v12.css';
 import '../import/import-v14.css';
@@ -55,7 +57,7 @@ export function OutputPreview({format,flow,choice,today,back}:{format:'calendar'
       {manual&&<label>길게 눌러 복사하세요<textarea ref={fallback} readOnly value={memo}/></label>}</>:<p>캘린더 파일을 받으려면 기준일을 넣어 주세요.</p>}
     {result&&<p role="status">{result}</p>}<button type="button" onClick={back}>다른 곳에 넣기</button></section>;
 }
-type Props={flow:FlowPublic;config:AlphaAuthConfig|null;take?:boolean;again?:boolean;
+type Props={flow:FlowPublic|FlowPublicV14;config:AlphaAuthConfig|null;take?:boolean;again?:boolean;today?:string;
   /** 해 본 사람 (flowme_tu_flow_importers_v1: null below 3), read by the page's server route. */
   tried?:number|null};
 // 공개 Flow v4.2 (20261124100000): a Flow published with its plan text is shown through the plan engine; every other Flow
@@ -65,12 +67,15 @@ const seoulToday=()=>new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Seoul',year
 export function PublicFlowPage(props:Props){
   const {flow,config}=props;
   const [today]=useState(seoulToday);
-  if(!flow.planText)return <ClassicFlowPage {...props}/>;
-  const text=flow.planText;
-  return <Suspense fallback={null}><PublicPlanPage text={text} info={flowInfo(flow,props.tried??0)} config={config} today={today} initialAnchor={null}
-    onPut={async put=>{keepPublicPut(window.localStorage,put,{versionId:flow.versionId,text});window.location.assign('/alpha');return 'handoff';}}/></Suspense>;
+  const effectiveToday=props.today??today;
+  if(isV14Draft(flow))return <PublicV14Page flow={flow} config={config} today={effectiveToday}/>;
+  const legacy=flow as FlowPublic;
+  if(!legacy.planText)return <ClassicFlowPage {...props} flow={legacy}/>;
+  const text=legacy.planText;
+  return <Suspense fallback={null}><PublicPlanPage text={text} info={flowInfo(legacy,props.tried??0)} config={config} today={effectiveToday} initialAnchor={null}
+    onPut={async put=>{keepPublicPut(window.localStorage,put,{versionId:legacy.versionId,text});window.location.assign('/alpha');return 'handoff';}}/></Suspense>;
 }
-function ClassicFlowPage({flow,config,take=false,again=false}:Props){
+function ClassicFlowPage({flow,config,take=false,again=false}:Omit<Props,'flow'>&{flow:FlowPublic}){
   const {owner,call}=useFlowAccess(config);
   const [view,setView]=useState<View>('read'),[choice,setChoice]=useState<TakeChoice>(()=>freshChoice(flow));
   const [today,setToday]=useState(''),[storageError,warn]=useState(''),[carried,setCarried]=useState(false);

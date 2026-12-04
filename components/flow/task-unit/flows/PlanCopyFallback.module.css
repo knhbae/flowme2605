@@ -1,0 +1,119 @@
+/* Shared copy-fallback sheet styles (reused by F2 FlowSendSheet and F4 PublicV14Page).
+   Uses existing --v4-* tokens with light/dark fallbacks; all touch targets >= 44px. */
+
+.scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 42;
+  background: var(--v4-scrim, rgb(20 20 23 / 32%));
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+  box-sizing: border-box;
+}
+
+.sheet {
+  width: 100%;
+  max-width: 520px;
+  max-height: 86dvh;
+  background: var(--v4-sheet, #ffffff);
+  color: var(--v4-ink, #141417);
+  border-radius: 20px 20px 0 0;
+  padding: 0 16px;
+  box-shadow: 0 8px 24px var(--v4-shadow, rgb(20 20 23 / 12%));
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-sizing: border-box;
+  word-break: keep-all;
+  overflow-wrap: break-word;
+}
+
+@media (min-width: 700px) {
+  .scrim {
+    align-items: center;
+    padding: 16px;
+  }
+  .sheet {
+    border-radius: 20px;
+    max-width: 480px;
+  }
+}
+
+.sub {
+  font-size: 13px;
+  line-height: 20px;
+  color: var(--v4-ink2, #5b5c66);
+  margin: 0 0 8px;
+  flex: none;
+}
+
+.sbody {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  padding: 0 0 16px;
+}
+
+.area {
+  width: 100%;
+  min-height: 220px;
+  padding: 12px;
+  border-radius: 8px;
+  border: 1px solid var(--v4-line, #dfdfe3);
+  background: var(--v4-field, #f3f3f5);
+  color: var(--v4-ink, #141417);
+  font: inherit;
+  font-size: 13px;
+  line-height: 20px;
+  resize: vertical;
+  box-sizing: border-box;
+}
+
+.sfoot {
+  flex: none;
+  padding: 12px 0 max(16px, env(safe-area-inset-bottom));
+  border-top: 1px solid var(--v4-line, #dfdfe3);
+  background: var(--v4-sheet, #ffffff);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.frow {
+  display: flex;
+  gap: 8px;
+}
+
+.btn {
+  flex: 1;
+  min-width: 0;
+  min-height: 44px;
+  height: 44px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 8px;
+  font: inherit;
+  font-size: 14px;
+  line-height: 20px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  white-space: nowrap;
+  cursor: pointer;
+  box-sizing: border-box;
+}
+
+.btnP {
+  background: var(--v4-acc, #17171c);
+  color: var(--v4-onacc, #ffffff);
+}
+
+.btnS {
+  background: var(--v4-sheetfield, #ececef);
+  color: var(--v4-ink, #141417);
+}
