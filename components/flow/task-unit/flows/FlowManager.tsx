@@ -6,7 +6,7 @@ const RepeatImport=lazy(()=>loadRepeatImport().then(m=>({default:m.RepeatImport}
 import {FlowReading} from '../flow-public/FlowReading';
 import {publicFlowPath,type FlowTransport,type ShareBase} from './FlowContext';
 import type {FlowImport,FlowState,OwnedFlow} from '../../../../lib/flow/task-unit/flow/api';
-import type {FlowDraft,PastChoice} from '../../../../lib/flow/task-unit/flow/types';
+import {isV14Draft,V14_DRAFT_TEXT,type FlowDraft,type PastChoice} from '../../../../lib/flow/task-unit/flow/types';
 import type {TuStore} from '../../../../lib/flow/task-unit/model/store-port';
 import type {SendCommand} from './FlowContext';
 import {DraftEditor,draftWithPlan} from './Author';
@@ -43,6 +43,9 @@ export function FlowManager(p:Props){
     <label>날짜를 셀 기준<select value={basis} onChange={e=>setBasis(e.target.value as typeof basis)}><option value="first">첫날</option><option value="last">마지막 날</option></select></label>
     <p>가져온 Flow나 계획 만들기로 넣은 폴더는 원래 기준 날(대회 날, 생일, 이사 날)을 그대로 씁니다.</p>
     <button onClick={()=>void draftWithPlan(store,screen.folderId,basis,null,state.imports).then(draft=>show({kind:'edit',folderId:screen.folderId,draft}))}>초안 만들기</button></>;
+  // Codex next1 r1 FIX 4: this editor never edits a v1.4 draft (it would drop the 이정표 and 묶음): shown without a save.
+  if(screen.kind==='edit'&&isV14Draft(screen.draft))return <><h2>{screen.draft.title}</h2><p data-flow-v14-draft="">{V14_DRAFT_TEXT}</p>
+    <button onClick={()=>show(screen.id?{kind:'owned',id:screen.id}:{kind:'library'})}>돌아가기</button></>;
   if(screen.kind==='edit')return <DraftEditor {...{busy,send}} initial={screen.draft} folderId={screen.folderId} owned={state.flows.find(f=>f.id===screen.id)} after={id=>show({kind:'owned',id})}/>;
   if('id' in screen){const f=state.flows.find(row=>row.id===screen.id);return f?<Owned {...p} flow={f}/>:<p>이 Flow를 찾지 못했습니다.</p>;}
   const item='folderId' in screen?state.imports.find(i=>i.folderId===screen.folderId&&!i.undone):null;
@@ -75,10 +78,12 @@ export function Owned({flow:f,screen,show,send,busy,base,publishing:open}:Props&
     <button disabled={busy} onClick={()=>void send({kind:screen.kind==='withdraw'?'flow.withdraw':'draft.discard',flowId:f.id,base:f.seq}).then(r=>{if(r)show({kind:'library'});})}>{screen.kind==='withdraw'?'공개 내리기':'초안 버리기'}</button><button onClick={back}>취소</button></>;
   return <><h2>{data.title}</h2><p>{f.draft?'초안 '+f.draft.number+'판':f.archived?'공개 내림':f.published?.number+'판 공개 중'}</p>
     {f.published&&!f.archived&&<a href={publicFlowPath(base,f.id)}>공개 페이지 보기</a>}
-    {f.draft?<><button onClick={()=>show({kind:'edit',folderId:f.folderId,id:f.id,draft:pickDraft(f.draft!)})}>초안 고치기</button>
+    {f.draft?<>{isV14Draft(f.draft)?<p data-flow-v14-draft="">{V14_DRAFT_TEXT}</p>:
+      <button onClick={()=>show({kind:'edit',folderId:f.folderId,id:f.id,draft:pickDraft(f.draft!)})}>초안 고치기</button>}
       {publishing?<button onClick={()=>show({kind:'publish',id:f.id})}>공개하기</button>:
         <><button disabled aria-describedby="flow-publish-closed">공개하기</button><p id="flow-publish-closed" data-flow-publish-closed="">{PUBLISH_CLOSED}</p></>}
       <button onClick={()=>show({kind:'discard',id:f.id})}>초안 버리기</button></>:
+      isV14Draft(data)?<p data-flow-v14-draft="">{V14_DRAFT_TEXT}</p>:
       <button onClick={()=>show({kind:'edit',id:f.id,folderId:f.folderId,draft:pickDraft(data)})}>새 판으로 다시 내기</button>}
     {f.published&&!f.archived&&<button onClick={()=>show({kind:'withdraw',id:f.id})}>공개 내리기</button>}
     <button onClick={()=>show({kind:'library'})}>내가 낸 Flow 목록</button></>;

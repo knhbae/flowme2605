@@ -5,7 +5,7 @@
  * (finished view ↔ 글로 쓰기). Reuses the existing catalog (99), local plan drafts ("쓰던 계획"),
  * server Flow drafts (FlowProvider list), FolderJourneyFlowSheet, and FolderJourneyReuseSheet.
  */
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import {
   CATEGORIES,
@@ -22,7 +22,7 @@ import { buildPreviewModel, cardLine } from '../../../../lib/flow/task-unit/auth
 import { planToFlowDraft, type PlanImport } from '../../../../lib/flow/task-unit/authoring/to-flow-draft';
 import { mergeMyFlows, selectCatalogView, type MyFlowItem } from '../../../../lib/flow/task-unit/compute/flow-hub';
 import type { OwnedFlow } from '../../../../lib/flow/task-unit/flow/api';
-import type { FlowDraft } from '../../../../lib/flow/task-unit/flow/types';
+import { isV14Draft, V14_DRAFT_TEXT, type FlowDraft, type FlowDraftV14 } from '../../../../lib/flow/task-unit/flow/types';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuFolder, TuTask } from '../../../../lib/flow/task-unit/model/types';
 import { publicFlowPath, type FlowAccess } from '../flows/FlowContext';
@@ -38,6 +38,11 @@ import s from './authoring.module.css';
 import { useSheet } from '../today/sheet-focus';
 
 export type FlowHubTab = 'examples' | 'mine';
+
+// Codex next1 r1 FIX 2: v1.4 plan text (Flow 보내기's copy) and a v1.4 draft go through the v1.4 reader and the import
+// preview into a new folder (FlowSendNewFolder → flow/put-v14), both loaded only when such a text or draft shows up.
+const loadPasteV14 = () => import('../../../../lib/flow/task-unit/flow/paste-v14');
+const NewFolderV14 = lazy(() => import('../flows/FlowSendNewFolder').then(m => ({ default: m.FlowSendNewFolder })));
 
 type Screen = { kind: 'start' } | { kind: 'example'; id: string } | { kind: 'edit' } | { kind: 'text'; paste: boolean }
   | { kind: 'preview'; flowId: string } | { kind: 'publish'; flowId: string };
@@ -159,6 +164,8 @@ export default function PlanAuthoring({
     folderDeleted?: boolean;
   } | null>(null);
   const [reusingDraft, setReusingDraft] = useState<FlowDraft | null>(null);
+  /** A v1.4 Flow on its way into a new folder (pasted v1.4 plan text, or a v1.4 draft taken again). */
+  const [v14Take, setV14Take] = useState<FlowDraftV14 | null>(null);
   const [publishBusy, setPublishBusy] = useState(false);
   const screen = stack[stack.length - 1];
 
@@ -347,6 +354,16 @@ export default function PlanAuthoring({
     }
   };
 
+  /** Codex next1 r1 FIX 2: true when `text` is v1.4 plan text, which then opens the import preview (not the older grammar's put). */
+  const takeV14Text = async (text: string): Promise<boolean> => {
+    let read: FlowDraftV14 | null = null;
+    try { read = (await loadPasteV14()).pastedV14Draft(text); } catch { read = null; }
+    if (!read) return false;
+    if (store.readOnly) setToast({ message: '지금은 읽기 전용이라 넣을 수 없어요.' });
+    else setV14Take(read);
+    return true;
+  };
+
   const doneFor = (key: string): DoneInfo | null => {
     const d = done.find((x) => x.key === key);
     if (!d) return null;
@@ -409,7 +426,9 @@ export default function PlanAuthoring({
   const reuseMyFlow = (item: MyFlowItem) => {
     if (store.readOnly || !flows) return;
     if (item.kind === 'server') {
-      setReusingDraft(item.draftData);
+      // A v1.4 draft keeps its 이정표 and 묶음 only through the v1.4 preview (the older sheet's pickDraft drops them).
+      if (isV14Draft(item.draftData)) setV14Take(item.draftData as unknown as FlowDraftV14);
+      else setReusingDraft(item.draftData);
       return;
     }
     try {
@@ -481,6 +500,8 @@ export default function PlanAuthoring({
     const item = serverItem(flowId);
     const draft = item?.owned.draft;
     if (!item || !draft || !flows?.saveDraft || store.readOnly) return '지금은 고칠 수 없어요.';
+    // Codex next1 r1 FIX 4: pickDraft would drop a v1.4 draft's 이정표 and 묶음 (the server refuses it as 'v14-draft').
+    if (isV14Draft(draft)) return V14_DRAFT_TEXT;
     const text = typeof draft.planText === 'string' ? renamedAnchorText(draft.planText, name) : null;
     if (!text) return '이 이름으로는 바꿀 수 없어요. ‘시작’이 들어가지 않은 다른 이름을 써 주세요.';
     let failed = '';
@@ -536,12 +557,18 @@ export default function PlanAuthoring({
   } else if (screen.kind === 'edit' && draft) {
     content = <PlanScreen key={'ed-' + draft.id} mode="edit" plan={draft} today={today} saveState={saveState} onChange={updateDraft}
       onBack={back} toast={showToast} onText={(paste) => push({ kind: 'text', paste })} onCopy={() => copy(draft.text)}
-      onRemove={removeDraft} inserting={putting} done={doneFor('ed:' + draft.id)} onInsert={(request, source) => { flush(); void put('ed:' + draft.id, request, source, catalog?.find((x) => x.id === draft.from) ?? null, (next) => {
-        if (next.text !== draft.text || next.anchorDate !== draft.anchorDate) updateDraft(next);
-      }); }} />;
+      onRemove={removeDraft} inserting={putting} done={doneFor('ed:' + draft.id)} onInsert={(request, source) => { flush(); void (async () => {
+        // v1.4 plan text never goes in by the older grammar (Codex next1 r1 FIX 2: 4 lines became 7 tasks)
+        if (await takeV14Text(source.text)) return;
+        await put('ed:' + draft.id, request, source, catalog?.find((x) => x.id === draft.from) ?? null, (next) => {
+          if (next.text !== draft.text || next.anchorDate !== draft.anchorDate) updateDraft(next);
+        });
+      })(); }} />;
   } else if (screen.kind === 'text' && draft) {
+    // [완성 화면] after 붙여 넣기: v1.4 plan text opens the import preview over this screen; other text goes back as before.
     content = <TextScreen key={'tx-' + draft.id} text={draft.text} paste={screen.paste} saveState={saveState}
-      onChange={(text) => updateDraft({ text, anchorDate: draft.anchorDate, on: draft.on, picks: draft.picks })} onDone={back} />;
+      onChange={(text) => updateDraft({ text, anchorDate: draft.anchorDate, on: draft.on, picks: draft.picks })}
+      onDone={(text) => { if (screen.paste && text !== undefined) void takeV14Text(text).then((v14) => { if (!v14) back(); }); else back(); }} />;
   } else {
     content = null;
   }
@@ -597,6 +624,20 @@ export default function PlanAuthoring({
           openFolder={openCreatedFolder}
           close={() => setReusingDraft(null)}
         />
+      </div>
+    )}
+    {v14Take && (
+      <div className={s.flowSheetHost}>
+        <Suspense fallback={null}>
+          <NewFolderV14
+            draft={v14Take}
+            store={store}
+            today={today}
+            close={() => setV14Take(null)}
+            onCreated={(created) => { setV14Take(null); openCreatedFolder(created.folderId); }}
+            say={(message) => setToast({ message })}
+          />
+        </Suspense>
       </div>
     )}
     {toast && <div className={s.toast} role="status" aria-live="polite"><span>{toast.message}</span>

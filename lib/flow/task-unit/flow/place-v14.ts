@@ -118,7 +118,15 @@ function fixedSide(draft: FlowDraftV14, index: number, first: string): { key: st
   return { key, side: pick !== null && pick < 0 ? 'before' : 'after' };
 }
 
-export function placeDraftV14(draft: FlowDraftV14, choice: Pick<TakeChoiceV14, 'anchor' | 'anchors'>, today: string): PlacedStepV14[] {
+/** `year`'s day of a 박힌 날짜 picked in the preview (02-29 in a common year is the 28th, as the sheet's year chip shows it). */
+function yearDay(year: number, month: number, day: number): string | null {
+  const last = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const date = `${String(year).padStart(4, '0')}-${String(month).padStart(2, '0')}-${String(Math.min(day, last)).padStart(2, '0')}`;
+  return isTuDate(date) ? date : null;
+}
+
+/** `choice.years` (Codex next1 r1 FIX 3): a 박힌 날짜 whose year was picked in the preview is on that year, not rule '라'. */
+export function placeDraftV14(draft: FlowDraftV14, choice: Pick<TakeChoiceV14, 'anchor' | 'anchors' | 'years'>, today: string): PlacedStepV14[] {
   if (!isTuDate(today)) throw new RangeError('today');
   if (placesAsProjection(draft)) return draft.steps.map(s => projected(s, choice.anchor, today));
   const first = draftAnchorKeys(draft)[0];
@@ -167,7 +175,8 @@ export function placeDraftV14(draft: FlowDraftV14, choice: Pick<TakeChoiceV14, '
           }
           if (s.dueOffset !== null && !s.dueDate && anchorDate) { ref = { side: 'before', refDate: offsetDate(anchorDate, s.dueOffset) }; farFrom = null; }
         }
-        out.date = placeDay(a, ref.side, ref.refDate, today);
+        const picked = choice.years && Object.hasOwn(choice.years, s.id) ? choice.years[s.id] : undefined;
+        out.date = picked !== undefined ? yearDay(picked, a.month, a.day) : placeDay(a, ref.side, ref.refDate, today);
         if (!out.date) out.unreadable = true;
         else if (farFrom && Math.abs(daysBetween(farFrom, out.date)) > 182) out.yearFar = true;
         out.dueDate = dueOf(out.date);

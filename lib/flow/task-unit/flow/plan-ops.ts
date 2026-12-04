@@ -24,7 +24,8 @@ export type PlanPut={draft:FlowDraft;choice:TakeChoice;folderName:string;today:s
  * — the folder, its tasks and its repeats (deleting the folder alone keeps the repeats). placed: the plan's items that went
  * in and show up — each top task, and each repeat with at least one day (the screen's "N개 넣었어요"). */
 export type PlanPutResult={folderId:string;firstOpId:string;affected:number;placed:number;tasks:number;repeats:number;doneSkipped:number};
-export type PlanPutReason='invalid'|'folder-name'|'empty'|'limit';
+/** too-big: more than one command holds (flow/put-v14, Codex next1 r1 FIX 1); nothing is written. */
+export type PlanPutReason='invalid'|'folder-name'|'empty'|'limit'|'too-big';
 export class PlanPutError extends Error{constructor(readonly reason:PlanPutReason){super(reason);}}
 type Current={folders:readonly TuFolder[];tasks:readonly TuTask[];repeats:readonly TuRepeat[]};
 type Ids={folder:()=>string;task:()=>string;repeat:()=>string;op:()=>string};

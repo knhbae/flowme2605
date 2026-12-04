@@ -570,7 +570,9 @@ test('첫 로드(G-02): TuApp과 v4-parts에서 FlowSendSheet와 folder-to-flow�
     assert.equal(files.includes('components/flow/task-unit/flows/FlowSendSheet.tsx'), false, `${entry} must not statically reach FlowSendSheet`);
     assert.equal(files.includes('lib/flow/task-unit/flow/folder-to-flow.ts'), false, `${entry} must not statically reach folder-to-flow`);
     // F3: 새 폴더 만들기도 첫 로드에 없다
-    for (const f of ['components/flow/task-unit/flows/FlowSendNewFolder.tsx', 'lib/flow/task-unit/flow/put-v14.ts', 'lib/flow/task-unit/flow/take-v14.ts']) {
+    // Codex next1 r1 FIX 2: v1.4 붙여 넣기 읽기도 첫 로드에 없다
+    for (const f of ['components/flow/task-unit/flows/FlowSendNewFolder.tsx', 'lib/flow/task-unit/flow/put-v14.ts', 'lib/flow/task-unit/flow/take-v14.ts',
+      'lib/flow/task-unit/flow/paste-v14.ts']) {
       assert.equal(files.includes(f), false, `${entry} must not statically reach ${f}`);
     }
   }

@@ -127,3 +127,70 @@ test('the refusals of an import: invalid draft or choice, taken folder name, not
   assert.equal(reason(put({}, { ...none, tasks: { length: 49995 } as never })), 'limit');
   void newOpId;
 });
+
+// ───────── Codex next1 r1 FIX 1: a new folder is one command or none ─────────
+async function withStore(run: (store: Awaited<ReturnType<typeof import('../store/create-store').createTuStore>>) => Promise<void>) {
+  const { createTuStore } = await import('../store/create-store');
+  const { memoryDatabase } = await import('../store/idb');
+  const store = await createTuStore({ owner: 'synthetic-put-v14-' + crypto.randomUUID(), database: memoryDatabase({ durable: true }), autoSync: false, now: () => stamp,
+    open: { exists: true, state: 'moved', epoch: 1, seq: 0, purgeFloor: 0, settings: {}, schemaVersion: 1 },
+    storage: { getItem: () => null, setItem() {}, removeItem() {} }, tabs: {} } as never);
+  try { await run(store); } finally { store.close(); }
+}
+/** n undated plain steps (each one task.put), or n steps counted from one 이정표 (task.put + task.set extra each). */
+const many = (n: number, linked = false): FlowDraftV14 => ({
+  title: '큰 폴더', summary: '', authorLabel: '', source: { kind: 'mine', label: '', url: '' }, anchor: 'first',
+  ...(linked ? { anchors: [{ key: 'm1', label: '기준 날' }] } : {}),
+  steps: Array.from({ length: n }, (_, i) => step('step-' + (i + 1), '할 일 ' + (i + 1),
+    linked ? { when: { unit: 'day', offset: -(i % 300) }, anchorKey: 'm1' } : { when: { unit: 'none', offset: 0 } })),
+});
+const takeAll = (d: FlowDraftV14, anchors?: Record<string, string>): TakeChoiceV14 =>
+  ({ anchor: null, selected: d.steps.map(s => s.id), past: {}, ...(anchors ? { anchors } : {}) });
+const reasonOf = (f: () => unknown) => { try { f(); return 'none'; } catch (e) { return e instanceof PlanPutError ? e.reason : 'other'; } };
+
+test('FIX 1: 499 plain tasks are 500 operations, one command; the store puts them in and one 되돌리기 takes all back', async () => {
+  await withStore(async store => {
+    const d = many(499);
+    const result = putV14Ops({ folders: store.getFolders(), tasks: store.getTasks(), repeats: store.getRepeats() }, { draft: d, choice: takeAll(d), folderName: '큰 폴더', today }, stamp);
+    assert.equal(result.ops.length, 500);
+    await store.commitOps(result.ops);
+    assert.equal(store.getTasks().filter(t => !t.deleted_at && t.folder_id === result.folderId).length, 499);
+    assert.equal(store.canUndoCommand({ firstOpId: result.firstOpId }), true);
+    await store.undo({ firstOpId: result.firstOpId });
+    assert.ok(!store.getFolders().some(f => f.id === result.folderId && !f.deleted_at));
+    assert.equal(store.getTasks().filter(t => !t.deleted_at).length, 0, 'not one task left outside a folder');
+  });
+});
+
+test('FIX 1: past one command (500 tasks = 501 operations, 이정표 + 249 linked = 501, or the batch size) nothing is made', async () => {
+  await withStore(async store => {
+    const current = () => ({ folders: store.getFolders(), tasks: store.getTasks(), repeats: store.getRepeats() });
+    const d500 = many(500);
+    assert.equal(reasonOf(() => putV14Ops(current(), { draft: d500, choice: takeAll(d500), folderName: '큰 폴더', today }, stamp)), 'too-big');
+    const linked = many(249, true);
+    // (the 이정표 far enough ahead that no step is over and moved off its link)
+    assert.equal(reasonOf(() => putV14Ops(current(), { draft: linked, choice: takeAll(linked, { m1: '2028-06-30' }), folderName: '큰 폴더', today }, stamp)), 'too-big');
+    const fits = many(248, true);
+    assert.equal(putV14Ops(current(), { draft: fits, choice: takeAll(fits, { m1: '2028-06-30' }), folderName: '큰 폴더', today }, stamp).ops.length, 499);
+    // few operations, but each memo long: over the batch size (checkCommand's TU_BATCH_TARGET_BYTES)
+    const heavy: FlowDraftV14 = { ...many(30), steps: many(30).steps.map(s => ({ ...s, description: '가'.repeat(20000) })) };
+    assert.equal(reasonOf(() => putV14Ops(current(), { draft: heavy, choice: takeAll(heavy), folderName: '큰 폴더', today }, stamp)), 'too-big');
+    // nothing was written
+    assert.equal(store.getFolders().length, 0);
+    assert.equal(store.getTasks().length, 0);
+  });
+});
+
+// ───────── Codex next1 r1 FIX 3: the year picked for a 박힌 날짜 is the year saved ─────────
+test('FIX 3: choice.years places a 박힌 날짜 on the year picked (rule \'라\' otherwise); a year for a step with no 박힌 날짜 is refused', () => {
+  const none = { folders: [], tasks: [], repeats: [] };
+  const base = putV14Ops(none, { draft, choice, folderName: 'a', today }, stamp);
+  const party = (ops: typeof base.ops) => (ops.find(op => op.kind === 'task.put' && op.row.title === '송별회') as Extract<TuOp, { kind: 'task.put' }>).row.do_date;
+  assert.equal(party(base.ops), '2026-12-28');
+  const picked = putV14Ops(none, { draft, choice: { ...choice, years: { 'step-2': 2027 } }, folderName: 'a', today }, stamp);
+  assert.equal(party(picked.ops), '2027-12-28');
+  // the fixed repeat's series starts on its picked year too
+  const plant = putV14Ops(none, { draft, choice: { ...choice, past: {}, years: { 'step-1': 2027 } }, folderName: 'a', today }, stamp);
+  assert.equal((plant.ops.find(op => op.kind === 'repeat.put') as Extract<TuOp, { kind: 'repeat.put' }>).row.start_date, '2027-12-01');
+  assert.equal(reasonOf(() => putV14Ops(none, { draft, choice: { ...choice, years: { 'step-3': 2027 } }, folderName: 'a', today }, stamp)), 'invalid');
+});

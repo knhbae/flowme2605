@@ -13,6 +13,7 @@ import { normalizedFolderTitle } from '../model/folders';
 import { newFolderId, newOpId, newRepeatId, newTaskId } from '../model/ids';
 import { nextOccurrence } from '../repeat/engine';
 import { validDraftV14 } from '../server/flow-wire';
+import { checkCommand } from '../actions/commands';
 import { PlanPutError, type PlanPutResult } from './plan-ops';
 import { takeOwnValues, takeV14, TakeV14Error, type TakeV14 } from './take-v14';
 import type { FlowDraftV14, TakeChoiceV14 } from './types';
@@ -64,5 +65,8 @@ export function putV14Ops(current: Current, r: PutV14, at = Date.now(), ids: Ids
     if (row.done) ops.push({ ...head(id), kind: 'task.set', group: 'done', base: 0, value: { status: 'done', percent: 100, done_on: row.done_on ?? r.today } });
   }
   if (current.tasks.length + tasks > 50000 || current.repeats.length + repeats > 5000) throw new PlanPutError('limit');
+  // One command or none (Codex next1 r1 FIX 1): past TU_COMMAND_OPS operations or the batch size, the store would split the
+  // command and its one 되돌리기 would take back only a part. Refused before anything is written; never split.
+  try { checkCommand(ops); } catch { throw new PlanPutError('too-big'); }
   return { ops, folderId, firstOpId: ops[0].opId, affected: take.steps, placed, tasks, repeats, doneSkipped: take.doneSkipped, milestones: take.milestones };
 }

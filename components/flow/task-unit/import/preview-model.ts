@@ -99,6 +99,8 @@ export type PreviewFixedDate = {
   yearFarReason?: string | null;
   /** 선택 가능한 연도 후보 (비면 [year - 1, year, year + 1]). */
   yearOptions?: number[];
+  /** 시트에서 연도를 직접 골랐다 (Codex next1 r1 FIX 3): 저장할 때 TakeChoiceV14.years로 간다. 안 골랐으면 규칙 '라'가 정한다. */
+  chosen?: boolean;
 };
 
 export type PreviewLine = {
@@ -649,6 +651,7 @@ export function applyFixedYearChange(model: ImportPreviewModel, lineId: string, 
       year: newYear,
       date,
       yearFarReason: farInfo?.reason ?? null,
+      chosen: true,
     };
   });
 
@@ -785,12 +788,16 @@ export function buildTakeChoiceV14(model: ImportPreviewModel, baseChoice?: TakeC
   const firstAnchor = model.milestones.length ? model.milestones[0].date : baseChoice?.anchor ?? null;
   const past: TakeChoice['past'] = {};
   for (const line of active) if (line.wasPast) past[line.id] = { action: 'done' };
+  // Codex next1 r1 FIX 3: a year picked on a 박힌 날짜 goes with the choice, so the save places it where the sheet shows it.
+  const taken = new Set(active.map((l) => l.id));
+  const years = Object.fromEntries(model.fixedDates.filter((fd) => fd.chosen && taken.has(fd.lineId)).map((fd) => [fd.lineId, fd.year]));
   return {
     anchor: firstAnchor,
     selected: active.map((l) => l.id),
     past,
     ...(named ? { anchors } : {}),
     ...(droppedSections.length ? { sections: droppedSections } : {}),
+    ...(Object.keys(years).length ? { years } : {}),
   };
 }
 
@@ -819,9 +826,10 @@ export function rereadFlowPreview(
     lines: read.lines.map((l) => (taken.has(l.id) ? { ...l, removed: taken.get(l.id) } : l)),
   };
   for (const ms of read.milestones) if (!next.milestones.some((m) => m.key === ms.key)) read = applyDropMilestone(read, ms.key);
+  // A picked year is in the choice (years) and placed by the read; one not picked follows rule '라' with the new dates.
   for (const fd of next.fixedDates) {
     const now = read.fixedDates.find((f) => f.lineId === fd.lineId);
-    if (now && now.year !== fd.year) read = applyFixedYearChange(read, fd.lineId, fd.year);
+    if (fd.chosen && now && now.year !== fd.year) read = applyFixedYearChange(read, fd.lineId, fd.year);
   }
   const model = refreshPreviewModel(read, next.limit.resolution);
   return { model, choice: buildTakeChoiceV14(model, baseChoice) };
@@ -915,6 +923,7 @@ export function fromFlowPublic(
         day: Number(p.date.slice(8, 10)),
         date: p.date,
         yearFarReason: p.yearFar ? checks.find((c) => c.code === 'year-far')?.reason ?? null : null,
+        ...(choice.years && Object.hasOwn(choice.years, step.id) ? { chosen: true } : {}),
       });
     }
     return {

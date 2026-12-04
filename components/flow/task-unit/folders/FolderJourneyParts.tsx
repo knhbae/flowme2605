@@ -14,7 +14,7 @@ import type { OwnedFlow } from '../../../../lib/flow/task-unit/flow/api';
 import { cleanSource } from '../../../../lib/flow/task-unit/flow/source';
 import { folderDraft, importOrigin, type FolderOrigin } from '../../../../lib/flow/task-unit/flow/tasks';
 import { planOrigin, planSourceBox } from '../../../../lib/flow/task-unit/authoring/plan-source';
-import type { FlowDraft, FlowStep } from '../../../../lib/flow/task-unit/flow/types';
+import { isV14Draft, V14_DRAFT_TEXT, type FlowDraft, type FlowStep } from '../../../../lib/flow/task-unit/flow/types';
 import { normalizedFolderTitle } from '../../../../lib/flow/task-unit/model/folders';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuFolder, TuOccurrence, TuRepeat, TuTask } from '../../../../lib/flow/task-unit/model/types';
@@ -451,7 +451,9 @@ export function FolderJourneyFlowSheet({
     setEditingStepId(null);
   }
 
-  const ready = !!draft.title.trim() && draft.steps.length > 0 && draft.steps.every(st => st.title.trim() && st.subchecks.every(c => c.title.trim()))
+  // Codex next1 r1 FIX 4: a v1.4 draft (이정표 · 묶음) is shown here without a save; this editor would drop them.
+  const v14Locked = !!owned?.draft && isV14Draft(owned.draft);
+  const ready = !v14Locked && !!draft.title.trim() && draft.steps.length > 0 && draft.steps.every(st => st.title.trim() && st.subchecks.every(c => c.title.trim()))
     && (!needsAnchor || anchorPick !== null);
 
   async function save() {
@@ -475,6 +477,9 @@ export function FolderJourneyFlowSheet({
             setMyEdits(prev => (prev.length ? prev : edits));
           }
           setError('');
+        } else if (failReason === 'v14-draft') {
+          // a new 판 over a published v1.4 Flow: the server keeps its 이정표 and 묶음 (Codex next1 r1 FIX 4)
+          setError(V14_DRAFT_TEXT);
         } else {
           setError('저장하지 못했어요. 연결과 입력을 확인한 뒤 다시 시도해 주세요.');
         }
@@ -524,6 +529,7 @@ export function FolderJourneyFlowSheet({
                 </div>
               </div>
             )}
+            {v14Locked && <p className={s.saved} role="status" data-journey-flow-v14="">{V14_DRAFT_TEXT}</p>}
             <div className={s.fh}>
               <h4 className={s.flowTitle}>{draft.title || folder.title} Flow</h4>
               {flowInfo ? (
