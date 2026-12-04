@@ -238,7 +238,12 @@ export function FolderJourneyList({
           <span className={s.undatedCount} aria-hidden="true">{undatedCount} ›</span>
         </button>
       )}
-      <div className={s.sec}>내 폴더 {mine.length}</div>
+      <div className={s.sec}>
+        <span>내 폴더 {mine.length}</span>
+        {onOpenFlowHub && (
+          <button type="button" className={s.secLink} data-flow-entry-top="" onClick={() => onOpenFlowHub()}>Flow ›</button>
+        )}
+      </div>
       {mine.length === 0 && journey.recentlyEnded.length === 0 && journey.collapsedEnded.length === 0 && (
         <p className={s.emptyList}>아직 폴더가 없어요. 위에서 새 폴더를 만들어 보세요.</p>
       )}

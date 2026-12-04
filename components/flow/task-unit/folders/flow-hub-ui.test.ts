@@ -230,9 +230,19 @@ test('폴더 탭 첫 화면 v1: 큰 Flow 배너 대신 내 폴더 → 따라 하
   };
   const emptyHtml = renderToStaticMarkup(React.createElement(FolderJourneyList, emptyProps));
   assert.ok(!emptyHtml.includes('flowEntryIco') && !emptyHtml.includes('<b>Flow</b>'), 'no big Flow banner');
-  const order = ['내 폴더 0', '따라 하는 Flow 0', 'Flow ›', '내가 만든 Flow 0', '만들기 ›'].map(t => emptyHtml.indexOf(t));
+  const followAt = emptyHtml.indexOf('따라 하는 Flow 0');
+  const order = [
+    emptyHtml.indexOf('내 폴더 0'),
+    followAt,
+    emptyHtml.indexOf('Flow ›', followAt),
+    emptyHtml.indexOf('내가 만든 Flow 0'),
+    emptyHtml.indexOf('만들기 ›'),
+  ];
   assert.ok(order.every(i => i >= 0), emptyHtml);
   assert.deepEqual([...order].sort((a, b) => a - b), order);
+  // 12/4 user: the Flow way in sat below the fold once folders filled the screen, so the 내 폴더 head carries Flow › too.
+  const topAt = emptyHtml.indexOf('data-flow-entry-top=""');
+  assert.ok(topAt > emptyHtml.indexOf('내 폴더 0') && topAt < emptyHtml.indexOf('따라 하는 Flow 0'), 'Flow › sits on the 내 폴더 head');
   assert.ok(!emptyHtml.includes('계획 만들기'), 'replaces 계획 만들기');
   assert.ok(!emptyHtml.includes('내가 낸 Flow'), 'replaces 내가 낸 Flow');
 
@@ -276,12 +286,12 @@ test('폴더 탭 첫 화면 v1: 큰 Flow 배너 대신 내 폴더 → 따라 하
     else (globalThis as { window?: unknown }).window = prevWindow;
   }
 
-  // 3. 'Flow ›' and '내가 만든 Flow … 만들기 ›' both open the Flow screen.
+  // 3. Both 'Flow ›' links and '내가 만든 Flow … 만들기 ›' open the Flow screen.
   const tree = renderTree(FolderJourneyList, emptyProps);
-  for (const btn of findAll(tree, el => el.type === 'button' && ('data-flow-entry' in el.props || 'data-journey-my-flows' in el.props))) {
+  for (const btn of findAll(tree, el => el.type === 'button' && ('data-flow-entry' in el.props || 'data-flow-entry-top' in el.props || 'data-journey-my-flows' in el.props))) {
     (btn.props.onClick as () => void)();
   }
-  assert.equal(opened, 2);
+  assert.equal(opened, 3);
 });
 
 test('Flow 화면 예시 탭: N=0이면 공식 필터·섹션 숨김, official:true 항목이 있으면 공식 N 필터와 공식 배지·섹션 표시', () => {
