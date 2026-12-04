@@ -109,7 +109,8 @@ export function periodOnlySplitDay(
 /**
  * Pure: open occurrences of `repeat` between the split cut day and the day before `finalStart` that will be dropped
  * when `periodOnlySplitDay` cuts earlier than `finalStart`. Returns `[]` when splitting on `finalStart` itself, and
- * excludes already done/skipped/detached occurrences (completed occurrences stay in history).
+ * excludes occurrences that stay visible after the split: done/skipped/detached ones (they stay in history), and any
+ * occurrence with a saved row (time, progress, memo) on or before `today`, which `projectRepeats` keeps showing.
  */
 export function periodDroppedOccurrences(
   repeat:TuRepeat,
@@ -117,6 +118,7 @@ export function periodDroppedOccurrences(
   cut:string,
   rawStart:string,
   finalStart:string,
+  today=localToday(),
 ):string[]{
   if(!isTuDate(cut) || !isTuDate(rawStart) || !isTuDate(finalStart))return [];
   const splitDay=periodOnlySplitDay(repeat,occurrences,cut,rawStart,finalStart);
@@ -131,7 +133,7 @@ export function periodDroppedOccurrences(
     if(
       (o.repeat_id===repeat.id || (repeat.prev_repeat_id!==null && o.repeat_id===repeat.prev_repeat_id)) &&
       !o.deleted_at &&
-      (o.status==='done' || o.status==='skipped' || o.status==='detached')
+      (o.status==='done' || o.status==='skipped' || o.status==='detached' || o.day<=today)
     ){
       closedDays.add(o.day);
     }
