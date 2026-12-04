@@ -1903,6 +1903,11 @@ export function TaskDetail(props: TaskDetailProps) {
             <button type="button" className={dd.endBtn} data-v4-detail-copy="" disabled={store.readOnly}
               onClick={() => actions?.transfer(taskId, 'copy')}>복사</button>
           )}
+          {/* F6 (mockup flow-task-send-v2, 기획 §6): a task with 하위 할 일 — Flow로 보내기 (the menu's same sheet, over a closed 자세히). */}
+          {root && !!actions?.flowSendCount?.(taskId) && (
+            <button type="button" className={dd.endBtn} data-v4-detail-flow-send="" disabled={store.readOnly}
+              onClick={() => { actions.closeDetail(); actions.sendFlow?.(taskId); }}>Flow로 보내기</button>
+          )}
           {/* 하위 (mockup 5절): 다른 할 일 아래로 (the menu's pick sheet, over a closed 자세히) · 따로 떼어 내기 · 지우기. */}
           {isSub && (
             <>

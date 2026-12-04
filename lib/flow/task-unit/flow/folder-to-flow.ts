@@ -48,7 +48,9 @@
 //   planTextCheck(draft, planText) (separate, call it when the copy sheet opens): the step ids whose plan-text line does
 //   not read back the same (a title with its own date words, a rule the reader has no words for).
 //
-// PRIVACY (기획 §2): layer ① is never read here (status, done_on, percent, day records, record notes, occurrences, day
+// DONE ROWS (F6, user 12/4 option A): a 끝낸 할 일 goes by default as an open step; `status` is read only for the local
+// FlowSendRow.done mark (the sheet's '끝냄' tag and its own switch), never copied into the draft.
+// PRIVACY (기획 §2): layer ① is never read here (done_on, percent, day records, record notes, occurrences, day
 // memos, time blocks, postpone_count, notify_off, ext, groups, origin, owner/device ids); real 이정표 dates leave only
 // as gaps; row ids never leave (step ids are 'step-N'); links resolve inside this folder only, so no other folder's
 // words go out; memo · 장소 · 비용 · 링크 go only when their switch is on and the row's value is not turned off. Your
@@ -70,7 +72,10 @@ import { FLOW_V14_LIMITS, type FlowAnchorDef, type FlowDraftV14, type FlowOffset
 
 // ───────── contract types ─────────
 export type FlowSendTask = Pick<TuTask, 'id' | 'folder_id' | 'parent_id' | 'title' | 'memo' | 'sort_key' | 'do_unit' | 'do_date' | 'do_time'
-  | 'due_date' | 'deleted_at' | 'own_values' | 'repeat_from'>;
+  | 'due_date' | 'deleted_at' | 'own_values' | 'repeat_from'> & {
+  /** F6 (12/5, user option A): read only to mark a row 끝냄 on this device (FlowSendRow.done); never reaches the draft. */
+  status?: TuTask['status'];
+};
 export type FlowSendRepeat = Pick<TuRepeat, 'id' | 'folder_id' | 'title' | 'memo' | 'time' | 'checklist' | 'rule' | 'start_date' | 'ends'
   | 'stopped_on' | 'deleted_at'> & { goal?: TuRepeat['goal']; own_values?: TuRepeat['own_values'] };
 export type FlowSendOriginStep = Pick<FlowStep, 'id' | 'title' | 'description' | 'completion' | 'sourceUrl' | 'caution' | 'subchecks'>;
@@ -117,6 +122,8 @@ export type FlowSendRow = {
   /** Sent as D-N because of options.linkFixed. */
   linked: boolean;
   values: FlowSendValue[];
+  /** F6 (12/5, user option A): a 끝낸 할 일. It goes by default as an open step (a step has no done mark); its switch is rowsOff. */
+  done: boolean;
 };
 export type FlowSendIssueWhy =
   /** More than 3 이정표: the 4th on go as ordinary rows (with their own day). */
@@ -631,6 +638,7 @@ export function folderToFlowV14(input: FolderToFlowInput, options: FolderToFlowO
       key: row.key, title: row.title, repeat: !!row.repeat, sectionKey: row.folderSection, on, stepId, kind: p.kind,
       whenText: dateWords(lineDraft, name => anchors.find(a => a.key === name)?.label ?? ''),
       mine: row.mine, edits: row.edits, near: p.near, linkable: p.linkable, linked: p.linked, values,
+      done: row.task?.status === 'done',
     });
   }
   if (steps.length > FLOW_V14_LIMITS.steps || subchecks > SUBCHECK_TOTAL) issue('step-limit');
@@ -669,6 +677,13 @@ export function folderToFlowV14(input: FolderToFlowInput, options: FolderToFlowO
     },
     issues,
   };
+}
+
+/** F6: the date words of one step of `draft` (no title), as its plan-text line writes them ('마감 20일 전'); '' without a date. */
+export function stepDateWords(draft: FlowDraftV14, step: FlowStepV14): string {
+  const anchors = draft.anchors ?? [];
+  const label = new Map(anchors.map(a => [a.key, a.label]));
+  return dateWords({ ...step, title: '' }, key => label.get(key) ?? anchors[0]?.label ?? '').trim();
 }
 
 // ───────── v1.4 plan text ─────────

@@ -71,6 +71,8 @@ export const menuIcons={
   stop:svg(<><circle cx="12" cy="12" r="9"/><rect className={v4.f} x="8.5" y="8.5" width="7" height="7" rx="1"/><rect x="8.5" y="8.5" width="7" height="7" rx="1"/></>),
   cal:svg(<><rect className={v4.f} x="4" y="5.5" width="16" height="14.5" rx="2"/><rect x="4" y="5.5" width="16" height="14.5" rx="2"/><path d="M4 10h16M8.5 3.5v4M15.5 3.5v4"/></>),
   promote:svg(<><path d="M12 19V6M7 11l5-5 5 5"/><path d="M5 20h14"/></>),
+  // F6 (mockup flow-task-send-v2 ①): 'Flow로 보내기'.
+  send:svg(<><path className={v4.f} d="M21 3l-7 18-4-7-7-4z"/><path d="M21 3L10 14"/><path d="M21 3l-7 18-4-7-7-4z"/></>),
 };
 
 // 묶음 5 (DETAIL-MOVE-v1 1번, parts rules 3절): one menu skeleton for the four kinds (일반 · 반복 회차 · 하는 중 · 하위): head (title,
@@ -191,9 +193,9 @@ function SubTimeGroup({store,task,today,commit}:{store:TuStore;task:TuTask;today
   </div>;
 }
 
-export type LineMenuChoice=MenuAction|'done'|'below'|'detail'|'continue'|'ongoing'|'under'|'folderPick';
+export type LineMenuChoice=MenuAction|'done'|'below'|'detail'|'continue'|'ongoing'|'under'|'folderPick'|'flowSend';
 /** today-v4 preview menu for an ordinary task and a 하위 할 일 (묶음 5 skeleton). */
-export function LineMenuV4({task,choose,when,close,imported=false,today,nextWeek,dayLabel,continueNote=null,anchor=null,pastNote,recordRow,ongoing=null,folderName=null,parentTitle=null,store,ownTime}:{
+export function LineMenuV4({task,choose,when,close,imported=false,today,nextWeek,dayLabel,continueNote=null,anchor=null,pastNote,recordRow,ongoing=null,folderName=null,parentTitle=null,store,ownTime,flowSend=null}:{
   task:TuTask;choose:(action:LineMenuChoice)=>void;when:(quick:QuickWhen)=>void;close:()=>void;imported?:boolean;
   today:string;nextWeek:string;dayLabel:string;
   /** 다른 날 이어 하기 (정리 v1): "40%까지" · "120/300쪽까지" for a task with a record; null hides it (compute/task-detail continueNote). */
@@ -210,6 +212,9 @@ export function LineMenuV4({task,choose,when,close,imported=false,today,nextWeek
   folderName?:string|null;parentTitle?:string|null;
   /** 오늘 화면 정리 2 — D5: with both, a 하위 할 일 gets '시간 정하기' (its own day and time; ownTime commits the ops). */
   store?:TuStore;ownTime?:OwnTimeCommit;
+  /** F6 할 일에서 Flow 보내기 (mockup flow-task-send-v2 ①): the number of 하위 할 일 that become steps; null hides the row
+   *  (no 하위 할 일, not a preview account, a repeat). It sits right under '폴더로 만들기'. */
+  flowSend?:number|null;
 }){
   const original=originalLink(task.origin);
   const root=!task.parent_id,done=task.status==='done',skipped=task.status==='skipped',flag=milestoneFlag(task);
@@ -254,6 +259,7 @@ export function LineMenuV4({task,choose,when,close,imported=false,today,nextWeek
     {key:'notify',label:notify&&task.notify_off?'알림 받기':notify?'이 일은 알리지 않기':'알림',sub:notify?null:'시간을 정한 일만',dim:!notify,glyph:menuIcons.bell,onClick:go('notify')},
     {key:'copy',label:'복사',glyph:menuIcons.copy,onClick:go('copy')},
     !imported && !task.origin && {key:'folder',label:'폴더로 만들기',glyph:menuIcons.folder,onClick:go('folder')},
+    !!flowSend && {key:'flow-send',label:'Flow로 보내기',sub:'하위 할 일 '+flowSend+'개를 단계로 묶어 보내요',glyph:menuIcons.send,attrs:{'data-v4-flow-send':''},onClick:go('flowSend')},
     original&&{key:'original',label:'예전 글에서 보기',href:original,glyph:menuIcons.original},
   ]):menuList<MenuRowItem>([
     under,

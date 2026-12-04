@@ -21,6 +21,15 @@ import {
   type FolderToFlowInput,
   type FolderToFlowOptions,
 } from '../../../../lib/flow/task-unit/flow/folder-to-flow';
+import {
+  taskSendPreviewWords,
+  taskToFlowV14,
+  TASK_SEND_ANCHOR_LABEL,
+  type TaskSendRow,
+  type TaskSendTask,
+  type TaskToFlowOptions,
+} from '../../../../lib/flow/task-unit/flow/task-to-flow';
+import { isTuDate, weekday } from '../../../../lib/flow/task-unit/compute/dates';
 import type { FlowDraftV14, FlowStepV14 } from '../../../../lib/flow/task-unit/flow/types';
 import { SheetHead, SheetSection } from '../today/SheetShell';
 import { snack } from '../today/preview-context';
@@ -32,8 +41,9 @@ import s from './FlowSend.module.css';
 export type FlowSendSubSheet = 'none' | 'link' | 'more' | 'copy-fallback' | 'new-folder';
 
 export type FlowSendSheetProps = {
-  folder: FolderToFlowInput['folder'];
-  tasks: FolderToFlowInput['tasks'];
+  /** The folder sent (folder mode), or the task's folder (F6 task mode: '폴더 전체 보내기' from an imported Flow's task). */
+  folder?: FolderToFlowInput['folder'] | null;
+  tasks: readonly TaskSendTask[];
   repeats?: FolderToFlowInput['repeats'];
   imports?: FolderToFlowInput['imports'];
   sections?: FolderToFlowInput['sections'];
@@ -51,6 +61,15 @@ export type FlowSendSheetProps = {
   today?: string;
   /** Opens the new folder once it is in. */
   onOpenFolder?: (folderId: string) => void;
+  /**
+   * F6 할 일에서 Flow 보내기 (mockup flow-task-send-v2): send this task's 하위 할 일 as the Flow's steps (taskToFlowV14) through
+   * the same sheet, buttons and draft path. Unset: the folder send.
+   */
+  taskId?: string;
+  /** F6 mockup ⑤: a task of a folder taken from a Flow asks first — [폴더 전체 보내기] or [이 할 일만 보내기]. */
+  askScope?: boolean;
+  /** Initial task-mode options (tests). */
+  initialTaskOptions?: TaskToFlowOptions;
 };
 
 const VALUE_KIND_LABEL: Record<FlowSendValueKind, string> = {
@@ -80,13 +99,13 @@ export function toggleKey(list: readonly string[] | undefined, key: string): str
 }
 
 /** Contract gate: the ONLY values that may ever leave this sheet are `draft` and `planText`. */
-export function buildSendPayload(result: FlowSendResult): { draft: FlowDraftV14; planText: string } {
+export function buildSendPayload(result: Pick<FlowSendResult, 'draft' | 'planText'>): { draft: FlowDraftV14; planText: string } {
   return { draft: result.draft, planText: result.planText };
 }
 
-/** Copies ONLY `result.planText` via the contract gate. */
+/** Copies ONLY `result.planText` via the contract gate (a folder send or, F6, a task send). */
 export async function copyPlanText(
-  result: FlowSendResult,
+  result: Pick<FlowSendResult, 'draft' | 'planText'>,
   copyFn: (text: string) => Promise<boolean> = defaultCopyText,
 ): Promise<{ ok: boolean; text: string }> {
   const { planText } = buildSendPayload(result);
@@ -152,9 +171,12 @@ function SendSvg({ kind }: { kind: 'shield' | 'user' | 'alert' | 'copy' }) {
 function ReceiverPreview({
   draft,
   whenByStepId,
+  unit = '할 일',
 }: {
   draft: FlowDraftV14;
   whenByStepId: ReadonlyMap<string, string>;
+  /** F6: '단계' for a task send. */
+  unit?: string;
 }) {
   const anchors = draft.anchors ?? [];
   const sections = draft.sections ?? [];
@@ -188,7 +210,7 @@ function ReceiverPreview({
         <p className={s.pvMeta}>
           {anchors.length > 0 ? `이정표 ${anchors.length} · ` : ''}
           {sections.length > 0 ? `묶음 ${sections.length} · ` : ''}
-          할 일 <b>{draft.steps.length}개</b>
+          {unit} <b>{draft.steps.length}개</b>
         </p>
       </div>
 
@@ -243,7 +265,193 @@ function ReceiverPreview({
   );
 }
 
-export function FlowSendSheet({
+// ───────── shared by the folder send and the task send (F6): one copy path, one button row, one set of sub-sheets ─────────
+type SendCore = Pick<FlowSendResult, 'draft' | 'planText'>;
+
+/** 계획 글 복사: only `planText` through the contract gate; a failed write opens the fallback sheet. */
+function useCopyPlan(core: SendCore, canSend: boolean, copyText: (text: string) => Promise<boolean>, setSubSheet: (next: FlowSendSubSheet) => void) {
+  const [copyStatus, setCopyStatus] = useState<string | null>(null);
+  async function handleCopy() {
+    if (!canSend) return;
+    const { ok } = await copyPlanText(core, copyText);
+    if (ok) {
+      setCopyStatus('계획 글을 복사했어요. 카톡이나 메모에 바로 붙여 넣으세요.');
+      setSubSheet('none');
+      snack({ text: '계획 글을 복사했어요' });
+    } else {
+      setCopyStatus(null);
+      setSubSheet('copy-fallback');
+    }
+  }
+  return { copyStatus, handleCopy };
+}
+
+/** Two-tier action buttons shared by the mobile footer and the PC right-column footer. */
+function SendActions({ unit, steps, canSend, onCopy, onMore }: {
+  unit: string; steps: number; canSend: boolean; onCopy: () => void; onMore: () => void;
+}) {
+  return (
+    <>
+      <button
+        type="button"
+        className={`${s.btn} ${s.btnP} ${s.btnW}`}
+        disabled
+        data-flow-send-link-btn=""
+      >
+        <V14Icon name="link" size={16} />
+        링크 만들기 ({unit} {steps}개 · 검색 비노출)
+      </button>
+      <p className={s.linkHint} data-flow-send-link-hint="">
+        {LINK_COMING_SOON_LINE}
+      </p>
+      <div className={s.frow}>
+        <button
+          type="button"
+          className={`${s.btn} ${s.btnS}`}
+          disabled={!canSend}
+          data-flow-send-copy-btn=""
+          onClick={onCopy}
+        >
+          <SendSvg kind="copy" />
+          계획 글 복사
+        </button>
+        <button
+          type="button"
+          className={`${s.btn} ${s.btnS}`}
+          disabled={!canSend}
+          data-flow-send-more-btn=""
+          onClick={onMore}
+        >
+          다른 방법
+        </button>
+      </div>
+    </>
+  );
+}
+
+/** The sub-sheets both sends share: 이 Flow로 새 폴더 만들기 (F3), 다른 보내기 방법, 계획 글 복사 실패. null: none open. */
+function sendSubSheet({ subSheet, setSubSheet, core, unit, steps, excludedNote, canSend, canNewFolder, store, today, close, onOpenFolder, onLegacyExport, onCopy }: {
+  subSheet: FlowSendSubSheet; setSubSheet: (next: FlowSendSubSheet) => void; core: SendCore; unit: string; steps: number;
+  excludedNote: string; canSend: boolean; canNewFolder: boolean; store?: NewFolderStore; today?: string; close: () => void;
+  onOpenFolder?: (folderId: string) => void; onLegacyExport?: () => void; onCopy: () => void;
+}) {
+  // 이 Flow로 새 폴더 만들기 (F3) — the import preview over the draft that would be sent.
+  if (subSheet === 'new-folder' && canNewFolder && store && today) {
+    return (
+      <FlowSendNewFolder
+        draft={buildSendPayload(core).draft}
+        store={store}
+        today={today}
+        close={() => setSubSheet('more')}
+        onCreated={created => {
+          close();
+          onOpenFolder?.(created.folderId);
+        }}
+      />
+    );
+  }
+
+  // 다른 보내기 방법 (3 choices only; 공개 Flow hidden in stage 1; small legacy link at bottom)
+  if (subSheet === 'more') {
+    return (
+      <div className={s.scrim} data-v4-scrim="" onClick={() => setSubSheet('none')}>
+        <SheetSection
+          close={() => setSubSheet('none')}
+          className={s.subSheet}
+          role="dialog"
+          aria-modal="true"
+          aria-label="다른 보내기 방법"
+          data-flow-send-more-sheet=""
+          data-v4-sheet="flow-send-more"
+          onClick={e => e.stopPropagation()}
+        >
+          <SheetHead title="다른 보내기 방법" close={() => setSubSheet('none')} />
+          <p className={s.sub}>
+            {core.draft.title} · 보낼 {unit} {steps}개 · {excludedNote}
+          </p>
+          <div className={s.sbody}>
+            <button
+              type="button"
+              className={s.mi}
+              disabled
+              data-flow-send-method="link"
+            >
+              <V14Icon name="link" />
+              <b>
+                링크로 보내기
+                <span className={`${s.info} ${s.infoAcc}`}>곧 열려요</span>
+              </b>
+              <span>링크를 아는 사람만 볼 수 있어요 · 검색에는 안 나와요</span>
+            </button>
+            <button
+              type="button"
+              className={s.mi}
+              disabled={!canSend}
+              data-flow-send-method="copy"
+              onClick={onCopy}
+            >
+              <SendSvg kind="copy" />
+              <b>계획 글 복사</b>
+              <span>개인정보를 뺀 상대 날짜 글로 복사해요 · 카톡에 바로 붙여 넣기</span>
+            </button>
+            <div className={s.hr} />
+            <button
+              type="button"
+              className={s.mi}
+              disabled={!canNewFolder}
+              data-flow-send-method="new-folder"
+              onClick={() => setSubSheet('new-folder')}
+            >
+              <V14Icon name="folder" />
+              <b>이 Flow로 새 폴더 만들기</b>
+              <span>내 계정에 새 폴더로 다시 써요</span>
+            </button>
+            {onLegacyExport && (
+              <div className={s.legacyWrap}>
+                <button
+                  type="button"
+                  className={s.legacyBtn}
+                  data-flow-send-legacy=""
+                  onClick={() => {
+                    close();
+                    onLegacyExport();
+                  }}
+                >
+                  예전 방식으로 만들기
+                </button>
+              </div>
+            )}
+          </div>
+        </SheetSection>
+      </div>
+    );
+  }
+
+  // 계획 글 복사 실패 시 선택된 텍스트로 보여 주기 (planText only)
+  if (subSheet === 'copy-fallback') {
+    const { planText } = buildSendPayload(core);
+    return (
+      <PlanCopyFallback
+        text={planText}
+        onClose={() => setSubSheet('none')}
+        onRetry={onCopy}
+      />
+    );
+  }
+  return null;
+}
+
+/**
+ * Flow로 보내기: the folder send (F2), or with `taskId` the task send (F6), which a task of a folder taken from a Flow
+ * reaches through the scope question (mockup ⑤). Both build their draft lazily here and leave through the same buttons.
+ */
+export function FlowSendSheet(props: FlowSendSheetProps) {
+  if (props.taskId) return <TaskSendEntry {...props} taskId={props.taskId} />;
+  if (!props.folder) return null;
+  return <FolderSendSheet {...props} folder={props.folder} />;
+}
+
+function FolderSendSheet({
   folder,
   tasks,
   repeats,
@@ -257,7 +465,7 @@ export function FlowSendSheet({
   store,
   today,
   onOpenFolder,
-}: FlowSendSheetProps) {
+}: FlowSendSheetProps & { folder: FolderToFlowInput['folder'] }) {
   const [options, setOptions] = useState<FolderToFlowOptions>(() => ({
     memo: false,
     extras: false,
@@ -265,7 +473,6 @@ export function FlowSendSheet({
   }));
   const [subSheet, setSubSheet] = useState<FlowSendSubSheet>(initialSubSheet);
   const [mobilePreview, setMobilePreview] = useState(false);
-  const [copyStatus, setCopyStatus] = useState<string | null>(null);
 
   const input = useMemo<FolderToFlowInput>(
     () => ({ folder, tasks, repeats, imports, sections }),
@@ -296,6 +503,12 @@ export function FlowSendSheet({
     if (hasOriginDiffs) return result.rows.filter(r => r.mine === 'added' || r.mine === 'edited');
     return result.rows.filter(r => r.mine === 'own');
   }, [result.rows, hasOriginDiffs]);
+  // F6 (user 12/4 option A): 끝낸 할 일 go by default as open steps; those not in the list above get their own switch below it.
+  const doneRows = useMemo(() => {
+    const shown = new Set(reviewRows.map(r => r.key));
+    return result.rows.filter(r => r.done && !shown.has(r.key));
+  }, [result.rows, reviewRows]);
+  const doneAll = result.rows.filter(r => r.done).length;
 
   // Section switches (using baseline sections so turned-off sections stay toggleable).
   const sectionOffSet = useMemo(() => new Set(options.sectionsOff ?? []), [options.sectionsOff]);
@@ -391,73 +604,28 @@ export function FlowSendSheet({
   const setBasis = (basis: FlowSendBasis) =>
     setOptions(prev => ({ ...prev, basis, basisLabel: undefined }));
 
-  async function handleCopyPlanText() {
-    if (!canSend) return;
-    const { ok } = await copyPlanText(result, copyText);
-    if (ok) {
-      setCopyStatus('계획 글을 복사했어요. 카톡이나 메모에 바로 붙여 넣으세요.');
-      setSubSheet('none');
-      snack({ text: '계획 글을 복사했어요' });
-    } else {
-      setCopyStatus(null);
-      setSubSheet('copy-fallback');
-    }
-  }
+  const { copyStatus, handleCopy } = useCopyPlan(result, canSend, copyText, setSubSheet);
+  const handleCopyPlanText = handleCopy;
 
-  // Two-tier action buttons shared by mobile footer and PC right-column footer.
+  // Two-tier action buttons shared by mobile footer and PC right-column footer (the task send uses the same).
   const actionButtons = (
-    <>
-      <button
-        type="button"
-        className={`${s.btn} ${s.btnP} ${s.btnW}`}
-        disabled
-        data-flow-send-link-btn=""
-      >
-        <V14Icon name="link" size={16} />
-        링크 만들기 (할 일 {result.counts.steps}개 · 검색 비노출)
-      </button>
-      <p className={s.linkHint} data-flow-send-link-hint="">
-        {LINK_COMING_SOON_LINE}
-      </p>
-      <div className={s.frow}>
-        <button
-          type="button"
-          className={`${s.btn} ${s.btnS}`}
-          disabled={!canSend}
-          data-flow-send-copy-btn=""
-          onClick={() => void handleCopyPlanText()}
-        >
-          <SendSvg kind="copy" />
-          계획 글 복사
-        </button>
-        <button
-          type="button"
-          className={`${s.btn} ${s.btnS}`}
-          disabled={!canSend}
-          data-flow-send-more-btn=""
-          onClick={() => setSubSheet('more')}
-        >
-          다른 방법
-        </button>
-      </div>
-    </>
+    <SendActions
+      unit="할 일"
+      steps={result.counts.steps}
+      canSend={canSend}
+      onCopy={() => void handleCopyPlanText()}
+      onMore={() => setSubSheet('more')}
+    />
   );
 
-  // Sub-sheet: 이 Flow로 새 폴더 만들기 (F3) — the import preview over the draft that would be sent.
-  if (subSheet === 'new-folder' && canNewFolder && store && today) {
-    return (
-      <FlowSendNewFolder
-        draft={buildSendPayload(result).draft}
-        store={store}
-        today={today}
-        close={() => setSubSheet('more')}
-        onCreated={created => {
-          close();
-          onOpenFolder?.(created.folderId);
-        }}
-      />
-    );
-  }
+  const shared = sendSubSheet({
+    subSheet, setSubSheet, core: result, unit: '할 일', steps: result.counts.steps,
+    excludedNote: result.counts.memo.on === 0 && result.counts.extras.on === 0
+      ? '메모·장소·비용·링크 제외'
+      : `메모 ${result.counts.memo.on} · 장소/비용/링크 ${result.counts.extras.on} 포함`,
+    canSend, canNewFolder, store, today, close, onOpenFolder, onLegacyExport, onCopy: () => void handleCopyPlanText(),
+  });
+  if (shared) return shared;
 
   // Sub-sheet 1: 박힌 날짜 → 이정표에 잇기
   if (subSheet === 'link') {
@@ -546,98 +714,6 @@ export function FlowSendSheet({
           </div>
         </SheetSection>
       </div>
-    );
-  }
-
-  // Sub-sheet 2: 다른 보내기 방법 (3 choices only; 공개 Flow hidden in stage 1; small legacy link at bottom)
-  if (subSheet === 'more') {
-    const excludedNote =
-      result.counts.memo.on === 0 && result.counts.extras.on === 0
-        ? '메모·장소·비용·링크 제외'
-        : `메모 ${result.counts.memo.on} · 장소/비용/링크 ${result.counts.extras.on} 포함`;
-    return (
-      <div className={s.scrim} data-v4-scrim="" onClick={() => setSubSheet('none')}>
-        <SheetSection
-          close={() => setSubSheet('none')}
-          className={s.subSheet}
-          role="dialog"
-          aria-modal="true"
-          aria-label="다른 보내기 방법"
-          data-flow-send-more-sheet=""
-          data-v4-sheet="flow-send-more"
-          onClick={e => e.stopPropagation()}
-        >
-          <SheetHead title="다른 보내기 방법" close={() => setSubSheet('none')} />
-          <p className={s.sub}>
-            {result.draft.title} · 보낼 할 일 {result.counts.steps}개 · {excludedNote}
-          </p>
-          <div className={s.sbody}>
-            <button
-              type="button"
-              className={s.mi}
-              disabled
-              data-flow-send-method="link"
-            >
-              <V14Icon name="link" />
-              <b>
-                링크로 보내기
-                <span className={`${s.info} ${s.infoAcc}`}>곧 열려요</span>
-              </b>
-              <span>링크를 아는 사람만 볼 수 있어요 · 검색에는 안 나와요</span>
-            </button>
-            <button
-              type="button"
-              className={s.mi}
-              disabled={!canSend}
-              data-flow-send-method="copy"
-              onClick={() => void handleCopyPlanText()}
-            >
-              <SendSvg kind="copy" />
-              <b>계획 글 복사</b>
-              <span>개인정보를 뺀 상대 날짜 글로 복사해요 · 카톡에 바로 붙여 넣기</span>
-            </button>
-            <div className={s.hr} />
-            <button
-              type="button"
-              className={s.mi}
-              disabled={!canNewFolder}
-              data-flow-send-method="new-folder"
-              onClick={() => setSubSheet('new-folder')}
-            >
-              <V14Icon name="folder" />
-              <b>이 Flow로 새 폴더 만들기</b>
-              <span>내 계정에 새 폴더로 다시 써요</span>
-            </button>
-            {onLegacyExport && (
-              <div className={s.legacyWrap}>
-                <button
-                  type="button"
-                  className={s.legacyBtn}
-                  data-flow-send-legacy=""
-                  onClick={() => {
-                    close();
-                    onLegacyExport();
-                  }}
-                >
-                  예전 방식으로 만들기
-                </button>
-              </div>
-            )}
-          </div>
-        </SheetSection>
-      </div>
-    );
-  }
-
-  // Sub-sheet 3: 계획 글 복사 실패 시 선택된 텍스트로 보여 주기 (result.planText only)
-  if (subSheet === 'copy-fallback') {
-    const { planText } = buildSendPayload(result);
-    return (
-      <PlanCopyFallback
-        text={planText}
-        onClose={() => setSubSheet('none')}
-        onRetry={() => void handleCopyPlanText()}
-      />
     );
   }
 
@@ -746,6 +822,11 @@ export function FlowSendSheet({
                         </span>
                       )}
                     </li>
+                    {doneAll > 0 && (
+                      <li data-flow-send-done-note="">
+                        <span>끝낸 일 {doneAll}개도 안 끝낸 상태로 들어가요 · 줄마다 끌 수 있어요</span>
+                      </li>
+                    )}
                   </ul>
                 </div>
 
@@ -778,6 +859,36 @@ export function FlowSendSheet({
                           {row.mine === 'added' && (
                             <span className={`${s.tagSm} ${s.tagSmSoft}`}>더한 일</span>
                           )}
+                          {row.done && <span className={`${s.tagSm} ${s.tagSmSoft}`}>끝냄</span>}
+                          <small>{row.whenText || '날짜 없음'}</small>
+                        </span>
+                        <span className={s.sw + (row.on ? ' ' + s.swOn : '')} aria-hidden="true" />
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                {/* 2-1. F6 (option A): 끝낸 일 (not listed above) go as open steps; one switch each */}
+                {doneRows.length > 0 && (
+                  <div data-flow-send-done-section="">
+                    <div className={s.lab}>
+                      끝낸 일 {doneRows.length}
+                      <span>안 끝낸 상태로 들어가요 · 줄마다 끄기</span>
+                    </div>
+                    {doneRows.map(row => (
+                      <button
+                        key={row.key}
+                        type="button"
+                        role="switch"
+                        aria-checked={row.on}
+                        className={s.tg + (row.on ? '' : ' ' + s.tgOff)}
+                        data-flow-send-row={row.key}
+                        data-flow-send-done=""
+                        onClick={() => toggleRow(row.key)}
+                      >
+                        <span className={s.tgName}>
+                          {row.title}
+                          <span className={`${s.tagSm} ${s.tagSmSoft}`}>끝냄</span>
                           <small>{row.whenText || '날짜 없음'}</small>
                         </span>
                         <span className={s.sw + (row.on ? ' ' + s.swOn : '')} aria-hidden="true" />
@@ -1076,6 +1187,338 @@ export function FlowSendSheet({
         </div>
 
         {/* Mobile bottom footer */}
+        <div className={s.sfoot} data-flow-send-footer="">
+          {actionButtons}
+        </div>
+      </SheetSection>
+    </div>
+  );
+}
+
+// ───────── F6 할 일에서 Flow 보내기 (mockup style-mockup/flow-task-send-v2.html ②–⑤; user option A 12/4) ─────────
+const TASK_ISSUE_NOTICE: Record<string, string> = {
+  'step-limit': '하위 할 일이 500개를 넘어 줄을 꺼야 보낼 수 있어요.',
+  'text-too-long': '계획 글이 20,000자를 넘어 일부 줄을 꺼야 보낼 수 있어요.',
+  'period-as-day': '주·달 단위 하위 할 일은 첫날 기준으로 나가요.',
+};
+const TASK_EMPTY_LINE = '보낼 하위 할 일이 없어요. 하위 할 일을 적고 다시 열어 주세요.';
+const DOW_KO = ['월', '화', '수', '목', '금', '토', '일'];
+const EMPTY_CORE: SendCore = {
+  draft: { title: '', summary: '', authorLabel: '', source: { kind: 'mine', label: '', url: '' }, anchor: 'first', steps: [] },
+  planText: '',
+};
+
+/** '12/6 토' (LOCAL: the row's own day, never sent). */
+function dayWords(date: string): string {
+  return isTuDate(date) ? `${shortMd(date)} ${DOW_KO[weekday(date) - 1]}` : shortMd(date);
+}
+
+/** The line under a step row (mockup ②③④): its own day, what is left out, and 끝냄 going as open. */
+export function taskRowSub(row: TaskSendRow, basis: 'due' | 'start' | 'none'): string {
+  if (basis === 'none') {
+    if (row.done && row.on) return '안 끝낸 상태로 들어가요';
+    if (row.date) return row.time ? `날짜·시각(${row.time}) 빼고 나가요` : '날짜 빼고 나가요';
+    if (row.due) return '마감 빼고 나가요';
+    return '원래 날짜 없음';
+  }
+  const parts: string[] = [];
+  if (row.date) parts.push(dayWords(row.date));
+  if (row.due) parts.push(`마감 ${shortMd(row.due)}`);
+  if (!row.date && !row.due) parts.push('날짜 없는 단계로 들어가요');
+  if (row.time) parts.push(`시각(${row.time}) 빼고 나가요`);
+  if (row.done && row.on) parts.push('안 끝낸 상태로 들어가요');
+  return parts.join(' · ');
+}
+
+/** '끝낸 하위 1개(집 보기)도 단계로 들어가요'; null when no 끝낸 하위 할 일 goes. */
+export function taskDoneLine(rows: readonly TaskSendRow[]): string | null {
+  const on = rows.filter(r => r.done && r.on);
+  if (!on.length) return null;
+  const names = on.slice(0, 2).map(r => r.title).join(', ') + (on.length > 2 ? ` 외 ${on.length - 2}개` : '');
+  return `끝낸 하위 ${on.length}개(${names})도 단계로 들어가요`;
+}
+
+/** The task send's way in: a task of a folder taken from a Flow asks first (mockup ⑤-가), else the task sheet. */
+function TaskSendEntry(props: FlowSendSheetProps & { taskId: string }) {
+  const [scope, setScope] = useState<'ask' | 'task' | 'folder'>(props.askScope && props.folder ? 'ask' : 'task');
+  if (scope === 'folder' && props.folder) return <FolderSendSheet {...props} folder={props.folder} />;
+  if (scope === 'ask' && props.folder) {
+    const task = props.tasks.find(t => t.id === props.taskId);
+    const run = (props.imports ?? []).find(i => i.folderId === props.folder!.id && !i.undone);
+    const subs = props.tasks.filter(t => t.parent_id === props.taskId && !t.deleted_at).length;
+    return (
+      <FlowSendScopeSheet
+        flowTitle={run?.flow.title || props.folder.title}
+        taskTitle={task?.title ?? ''}
+        subs={subs}
+        onFolder={() => setScope('folder')}
+        onTask={() => setScope('task')}
+        close={props.close}
+      />
+    );
+  }
+  return <TaskSendSheet {...props} />;
+}
+
+/** Mockup ⑤-가: '‘이사’ Flow에서 가져온 할 일이에요' — [폴더 전체 보내기] [이 할 일만 보내기]. */
+export function FlowSendScopeSheet({ flowTitle, taskTitle, subs, onFolder, onTask, close }: {
+  flowTitle: string; taskTitle: string; subs: number; onFolder: () => void; onTask: () => void; close: () => void;
+}) {
+  return (
+    <div className={s.scrim} data-v4-scrim="" onClick={close}>
+      <SheetSection
+        close={close}
+        className={s.subSheet}
+        role="dialog"
+        aria-modal="true"
+        aria-label="보낼 범위 고르기"
+        data-flow-send-scope=""
+        data-v4-sheet="flow-send-scope"
+        onClick={e => e.stopPropagation()}
+      >
+        <SheetHead title={`‘${flowTitle}’ Flow에서 가져온 할 일이에요`} close={close} />
+        <p className={s.sub}>
+          원래 가져온 폴더 전체를 보낼지, ‘{taskTitle}’ 할 일의 하위 {subs}개만 따로 보낼지 골라 주세요.
+        </p>
+        <div className={s.sfoot}>
+          <button type="button" className={`${s.btn} ${s.btnP} ${s.btnW}`} data-flow-send-scope-pick="folder" onClick={onFolder}>
+            폴더 전체 보내기
+          </button>
+          <button type="button" className={`${s.btn} ${s.btnS} ${s.btnW}`} data-flow-send-scope-pick="task" onClick={onTask}>
+            이 할 일만 보내기
+          </button>
+        </div>
+      </SheetSection>
+    </div>
+  );
+}
+
+function TaskSendSheet({
+  taskId,
+  tasks,
+  imports,
+  close,
+  copyText = defaultCopyText,
+  initialTaskOptions,
+  initialSubSheet = 'none',
+  store,
+  today,
+  onOpenFolder,
+}: FlowSendSheetProps & { taskId: string }) {
+  const [options, setOptions] = useState<TaskToFlowOptions>(() => ({ ...initialTaskOptions }));
+  const [subSheet, setSubSheet] = useState<FlowSendSubSheet>(initialSubSheet);
+  const [mobilePreview, setMobilePreview] = useState(false);
+
+  const task = useMemo(() => tasks.find(t => t.id === taskId && !t.deleted_at) ?? null, [tasks, taskId]);
+  const result = useMemo(() => (task ? taskToFlowV14({ task, tasks, imports }, options) : null), [task, tasks, imports, options]);
+  const textCheck = useMemo(() => (result ? planTextCheck(result.draft, result.planText) : null), [result]);
+  const whenByStepId = useMemo(() => (result ? taskSendPreviewWords(result) : new Map<string, string>()), [result]);
+
+  const blockingIssue = !!result?.issues.some(i => i.why === 'step-limit' || i.why === 'text-too-long');
+  const canSend = !!result && result.shape !== 'empty' && result.counts.steps > 0 && !blockingIssue;
+  const canNewFolder = canSend && !!store && !store.readOnly && !!today;
+  const { copyStatus, handleCopy } = useCopyPlan(result ?? EMPTY_CORE, canSend, copyText, setSubSheet);
+
+  if (!result) return null;
+
+  const steps = result.counts.steps;
+  const actionButtons = (
+    <SendActions unit="단계" steps={steps} canSend={canSend} onCopy={() => void handleCopy()} onMore={() => setSubSheet('more')} />
+  );
+  const shared = sendSubSheet({
+    subSheet, setSubSheet, core: result, unit: '단계', steps, excludedNote: '날짜·시각·메모 제외',
+    canSend, canNewFolder, store, today, close, onOpenFolder, onCopy: () => void handleCopy(),
+  });
+  if (shared) return shared;
+
+  const toggleRow = (key: string) => setOptions(prev => ({ ...prev, rowsOff: toggleKey(prev.rowsOff, key) }));
+  const issues = [...new Set(result.issues.map(i => TASK_ISSUE_NOTICE[i.why]).filter(Boolean))];
+  const doneLine = taskDoneLine(result.rows);
+  const basis = result.basis;
+  const dated = result.rows.filter(r => r.date || r.due);
+  const undated = result.rows.filter(r => !r.date && !r.due);
+
+  const stepRow = (row: TaskSendRow) => {
+    const badge = basis === 'none'
+      ? (row.whenText ? <span className={`${s.tagSm} ${s.tagSmSoft}`}>{row.whenText}</span> : null)
+      : row.date || row.due
+        ? <span className={s.tagSm}>{row.whenText}</span>
+        : <span className={`${s.tagSm} ${s.tagSmSoft}`}>날짜 없음</span>;
+    return (
+      <button
+        key={row.key}
+        type="button"
+        role="switch"
+        aria-checked={row.on}
+        className={s.tg + (row.on ? '' : ' ' + s.tgOff)}
+        data-flow-send-row={row.key}
+        data-flow-send-done={row.done ? '' : undefined}
+        onClick={() => toggleRow(row.key)}
+      >
+        <span className={s.tgName}>
+          {row.title}
+          {row.done && <span className={`${s.tagSm} ${s.tagSmSoft}`}>끝냄</span>}
+          {badge}
+          <small>{taskRowSub(row, basis)}</small>
+        </span>
+        <span className={s.sw + (row.on ? ' ' + s.swOn : '')} aria-hidden="true" />
+      </button>
+    );
+  };
+
+  return (
+    <div className={s.scrim} data-v4-scrim="" onClick={close}>
+      <SheetSection
+        close={close}
+        className={s.sheet}
+        role="dialog"
+        aria-modal="true"
+        aria-label="Flow로 보내기"
+        data-flow-send-sheet=""
+        data-flow-send-mode="task"
+        data-flow-send-shape={result.shape}
+        data-v4-sheet="flow-send"
+        onClick={e => e.stopPropagation()}
+      >
+        <div className={s.sheetHeadWrap}>
+          <SheetHead title="Flow로 보내기" close={close}>
+            {result.shape !== 'empty' && (
+              <button
+                type="button"
+                className={s.headAction + (mobilePreview ? ' ' + s.headActionOn : '')}
+                aria-pressed={mobilePreview}
+                data-flow-send-mobile-preview=""
+                onClick={() => setMobilePreview(v => !v)}
+              >
+                {mobilePreview ? '고르기' : '받는 화면'}
+              </button>
+            )}
+          </SheetHead>
+        </div>
+
+        <div className={s.split}>
+          <div className={s.sbody + (mobilePreview ? ' ' + s.mobileHidden : '')} data-flow-send-controls="">
+            {result.origin && (
+              <p className={s.origin} data-flow-send-origin="">
+                <V14Icon name="link" size={13} />‘{result.origin}’ Flow 일부
+              </p>
+            )}
+            <p className={s.folderName}>{result.draft.title}</p>
+            <p className={s.folderMeta}>
+              할 일에서 만든 Flow · 단계 <b data-flow-send-total="">{steps}개</b>
+            </p>
+
+            {copyStatus && (
+              <p className={s.statusLine} role="status" data-flow-send-copy-status="">
+                {copyStatus}
+              </p>
+            )}
+            {textCheck && !textCheck.same && textCheck.differs.length > 0 && (
+              <p className={s.noticeLine} role="status" data-flow-send-check-warn="">
+                계획 글로 복사할 때 {textCheck.differs.length}개 줄은 날짜 표현이 줄어들 수 있어요.
+              </p>
+            )}
+            {issues.map(msg => (
+              <p key={msg} className={s.noticeLine} role="status" data-flow-send-issue="">
+                {msg}
+              </p>
+            ))}
+
+            {result.shape === 'empty' ? (
+              <div className={s.emptyBox} data-flow-send-empty="">
+                {TASK_EMPTY_LINE}
+              </div>
+            ) : (
+              <>
+                {/* 자동으로 빠지는 것 (mockup v2: one line, no heading) */}
+                <div className={s.safebox} data-flow-send-safebox="">
+                  <p className={s.safeLine}>
+                    <SendSvg kind="shield" />
+                    <span>
+                      {result.counts.done.all > 0
+                        ? '내 날짜·시각·메모는 빠지고, 끝낸 일은 안 끝낸 상태로 들어가요.'
+                        : '내 날짜·시각·메모는 빠져요.'}
+                    </span>
+                  </p>
+                </div>
+                {doneLine && (
+                  <p className={s.doneLine} data-flow-send-done-line="">
+                    {doneLine}
+                  </p>
+                )}
+
+                {/* 기준 날: 마감 (or 시작 날) · 날짜 없이 */}
+                {result.first && (
+                  <div data-flow-send-basis-section="">
+                    <div className={s.lab}>기준 날</div>
+                    <div className={s.cg} role="group" aria-label="기준 날">
+                      {(
+                        [
+                          [result.first.basis, `${TASK_SEND_ANCHOR_LABEL[result.first.basis]} ${shortMd(result.first.date)}`],
+                          ['none', '날짜 없이'],
+                        ] as const
+                      ).map(([b, label]) => (
+                        <button
+                          key={b}
+                          type="button"
+                          className={s.chip + (basis === b ? ' ' + s.chipOn : '')}
+                          aria-pressed={basis === b}
+                          data-flow-send-basis={b}
+                          onClick={() => setOptions(prev => ({ ...prev, basis: b }))}
+                        >
+                          {label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {basis === 'none' ? (
+                  <div data-flow-send-steps="order">
+                    <div className={s.lab}>
+                      순서대로 단계 {steps}
+                      <span>날짜 없이 순서만 나가요</span>
+                    </div>
+                    {result.rows.map(stepRow)}
+                  </div>
+                ) : (
+                  <>
+                    <div data-flow-send-steps="dated">
+                      <div className={s.lab}>
+                        날짜 있는 단계 {result.counts.dated}
+                        <span>{TASK_SEND_ANCHOR_LABEL[basis]} 기준 · 줄마다 켜고 끄기</span>
+                      </div>
+                      {dated.map(stepRow)}
+                    </div>
+                    {undated.length > 0 && (
+                      <div data-flow-send-steps="undated">
+                        <div className={s.lab}>
+                          날짜 없음 {result.counts.undated}
+                          <span>맨 아래 구역에 놓여요</span>
+                        </div>
+                        {undated.map(stepRow)}
+                      </div>
+                    )}
+                  </>
+                )}
+
+                <p className={s.note}>내 할 일은 바뀌지 않아요</p>
+              </>
+            )}
+          </div>
+
+          <div className={s.previewPane + (!mobilePreview ? ' ' + s.mobileHidden : '')} data-flow-send-preview-pane="">
+            <div className={s.previewHead}>
+              <span>받는 사람에게 이렇게 보여요</span>
+              <span>실시간 미리 보기</span>
+            </div>
+            <div className={s.previewCard}>
+              <ReceiverPreview draft={result.draft} whenByStepId={whenByStepId} unit="단계" />
+            </div>
+            <div className={s.previewFoot}>{actionButtons}</div>
+          </div>
+        </div>
+
         <div className={s.sfoot} data-flow-send-footer="">
           {actionButtons}
         </div>
