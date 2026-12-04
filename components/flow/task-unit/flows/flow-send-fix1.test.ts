@@ -1,11 +1,11 @@
-// Codex next1 r1 FIX 2-4 (12/4), the screen side: pasted plan text reads back as it was copied, a picked year is saved, the
-// older editor never edits a v1.4 draft. Synthetic rows only.
+// Codex next1 r1 FIX 2-4 and r2 B.2/B.4 (12/4), the screen side: pasted plan text reads back as it was copied (memo lines
+// stay memo lines), a picked year is saved, the older editors never edit a v1.4 Flow. Synthetic rows only.
 import assert from 'node:assert/strict';
 import { createRequire } from 'node:module';
 import test from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { folderToFlowV14, planTextOf, type FolderToFlowInput } from '../../../../lib/flow/task-unit/flow/folder-to-flow';
+import { folderToFlowV14, planTextCheck, planTextOf, type FolderToFlowInput, type FolderToFlowOptions } from '../../../../lib/flow/task-unit/flow/folder-to-flow';
 import { pastedV14Draft } from '../../../../lib/flow/task-unit/flow/paste-v14';
 import { V14_DRAFT_TEXT, type FlowDraft, type FlowDraftV14, type FlowStepV14 } from '../../../../lib/flow/task-unit/flow/types';
 import type { OwnedFlow } from '../../../../lib/flow/task-unit/flow/api';
@@ -31,13 +31,13 @@ const task = (id: string, title: string, extra: Record<string, unknown> = {}) =>
 });
 const day = (date: string, extra: Record<string, unknown> = {}) => ({ do_unit: 'day', do_date: date, ...extra });
 const base = (id: string, months: number, days: number) => ({ id, gap: { months, days } });
-function sendDraft(): FlowDraftV14 {
+function sendDraft(options: FolderToFlowOptions = {}, packMemo = '큰 짐부터', child = '책 정리'): FlowDraftV14 {
   const input = {
     folder: { id: MOVE, title: '이사 준비', ext: { sections: [{ key: 'sec-before', label: '이사 전' }, { key: 'sec-after', label: '이사 후' }] } },
     tasks: [
       task('task-move', '이삿날', day('2026-12-20', { own_values: { milestone: true, section: 'sec-before' } })),
-      task('task-pack', '짐 싸기', day('2026-12-06', { memo: '큰 짐부터', own_values: { base: base('task-move', 0, -14), section: 'sec-before' } })),
-      task('task-books', '책 정리', { parent_id: 'task-pack', folder_id: null }),
+      task('task-pack', '짐 싸기', day('2026-12-06', { memo: packMemo, own_values: { base: base('task-move', 0, -14), section: 'sec-before' } })),
+      task('task-books', child, { parent_id: 'task-pack', folder_id: null }),
       task('task-addr', '전입신고', day('2026-12-21', { due_date: '2027-01-03',
         own_values: { base: base('task-move', 0, 1), due_base: base('task-move', 0, 14), section: 'sec-after' } })),
       task('task-fee', '관리비 정산', day('2027-01-20', { own_values: { base: base('task-move', 1, 0), section: 'sec-after' } })),
@@ -47,7 +47,7 @@ function sendDraft(): FlowDraftV14 {
     repeats: [{ id: 'rep-plant', folder_id: MOVE, title: '화분 물 주기', memo: null, time: '07:30', checklist: [], rule: { freq: 'weekly', weekdays: [2, 4] },
       start_date: '2026-12-08', ends: { kind: 'until', date: '2026-12-19' }, stopped_on: null, deleted_at: null }],
   } as unknown as FolderToFlowInput;
-  return folderToFlowV14(input).draft;
+  return folderToFlowV14(input, options).draft;
 }
 
 /** What a take saves, keyed by title: the rows' dates, times, memo, done, and each repeat's rule and span. */
@@ -55,7 +55,8 @@ function saved(draft: FlowDraftV14, model: ImportPreviewModel) {
   const put = newFolderOps(none, draft, model, TODAY);
   const rows = new Map<string, Record<string, unknown>>();
   for (const op of put.ops as (TuOp & { row?: Record<string, unknown> })[]) {
-    if (op.kind === 'task.put' && op.row) rows.set(String(op.row.title), { do_unit: op.row.do_unit, do_date: op.row.do_date, do_time: op.row.do_time, due_date: op.row.due_date, sub: op.row.parent_id !== null });
+    if (op.kind === 'task.put' && op.row) rows.set(String(op.row.title), { do_unit: op.row.do_unit, do_date: op.row.do_date, do_time: op.row.do_time, due_date: op.row.due_date,
+      memo: op.row.memo, sub: op.row.parent_id !== null });
     if (op.kind === 'repeat.put' && op.row) rows.set(String(op.row.title), { rule: op.row.rule, start: op.row.start_date, ends: op.row.ends, time: op.row.time });
   }
   return { rows: Object.fromEntries([...rows].sort(([a], [b]) => a.localeCompare(b))), placed: put.placed, tasks: put.tasks, repeats: put.repeats, milestones: put.milestones };
@@ -173,4 +174,99 @@ test('FIX 4: a v1.4 draft opens read-only in the older Flow manager (no 초안 �
   assert.match(render({ kind: 'owned', id: owned(plain).id }, owned(plain)), />초안 고치기</);
   assert.match(render({ kind: 'owned', id: owned(null, plain).id }, owned(null, plain)), />새 판으로 다시 내기</);
   assert.ok(render({ kind: 'edit', id: owned(plain).id, folderId: 'folder-1', draft: plain }, owned(plain)).includes('초안 저장'));
+});
+
+// ───────── Codex next1 r2 B.2: a memo line that starts like a 하위 할 일 stays a memo line ─────────
+test('r2 B.2: memo "- 종이 상자 크기 확인" and 하위 할 일 "책 담기" copy and paste back as 1 하위 할 일 and the memo as it was; memo off unchanged', () => {
+  const memo = ['- 종이 상자 크기 확인', '메모: 관리실에 미리 알리기', '큰 짐부터'].join('\n');
+  const draft = sendDraft({ memo: true }, memo, '책 담기');
+  const pack = draft.steps.find(s => s.title === '짐 싸기')!;
+  assert.equal(pack.description, memo, 'fixture: the memo goes with the step');
+  assert.deepEqual(pack.subchecks.map(c => c.title), ['책 담기']);
+  const text = planTextOf(draft);
+  assert.ok(text.includes('\n> 메모: - 종이 상자 크기 확인\n'), text);
+  assert.ok(text.includes('\n> 메모: 메모: 관리실에 미리 알리기\n'), text);
+  assert.ok(text.includes('\n> 큰 짐부터\n') && text.includes('\n> - 책 담기'), text);
+  assert.deepEqual(planTextCheck(draft, text), { same: true, differs: [] });
+  const back = pastedV14Draft(text)!;
+  const packBack = back.steps.find(s => s.title === '짐 싸기')!;
+  assert.deepEqual(packBack.subchecks.map(c => c.title), ['책 담기'], '1 하위 할 일 stays 1');
+  assert.equal(packBack.description, memo, 'the memo comes back as it was');
+  assert.equal(validDraftV14(back), true);
+  assert.deepEqual(saved(back, sheet(back, '2026-12-20')), saved(draft, sheet(draft, '2026-12-20')));
+  // memo off: no memo goes, no line is marked, and the round trip is as before
+  const off = sendDraft({}, memo, '책 담기');
+  const offText = planTextOf(off);
+  assert.ok(!offText.includes('메모') && !offText.includes('종이 상자'), offText);
+  assert.ok(offText.includes('\n> - 책 담기'));
+  const offBack = pastedV14Draft(offText)!;
+  assert.deepEqual(offBack.steps.map(s => [s.title, s.description, s.subchecks.map(c => c.title)]),
+    off.steps.map(s => [s.title, s.description, s.subchecks.map(c => c.title)]));
+});
+
+// ───────── Codex next1 r2 B.4: the folder's older Flow sheet only shows a v1.4 Flow ─────────
+const { FolderJourneyFlowSheet } = req('../folders/FolderJourneyParts') as typeof import('../folders/FolderJourneyParts');
+const sheetFolder = { id: MOVE, parent_id: null, title: '이사 준비', sort_key: 'a', groups: {}, ext: {}, delete_batch: null, color: null, icon: null, end_date: null,
+  pinned: false, closed_on: null, source: null, seq: 1, created_at: '2026-12-01T00:00:00Z', updated_at: '2026-12-01T00:00:00Z', deleted_at: null };
+const sheetStore = { deviceId: 'device-1', readOnly: false, getFolders: () => [sheetFolder], getTasks: () => [], getTask: () => undefined, getRecordNotes: () => [],
+  getDayRecords: () => [], getRepeats: () => [], getOccurrences: () => [], getDayMemos: () => [], getConflicts: () => [], subscribe: () => () => {} };
+const sheetFlows = { base: '/alpha/f', state: null, imports: [], setFoldersVisible: () => {}, openLibrary: () => {}, startDraft: () => {}, openRun: () => {},
+  limit: () => null, move: () => false, putPlan: async () => null, saveDraft: async () => null };
+const folderSheet = (flow: OwnedFlow) => renderToStaticMarkup(React.createElement(FolderJourneyFlowSheet, {
+  folder: sheetFolder, owned: flow, store: sheetStore, flows: sheetFlows, tasks: [], repeats: [], occurrences: [], today: TODAY, openFolder: () => {}, close: () => {},
+} as unknown as Parameters<typeof FolderJourneyFlowSheet>[0]));
+
+test('r2 B.4: the folder\'s Flow sheet shows a v1.4 Flow read-only: no step editor to open, no refill, no add, no save; a plain draft keeps them', () => {
+  const v14 = sendDraft();
+  for (const [why, flow] of [['v1.4 draft', owned(v14)], ['published v1.4, no draft', owned(null, v14)]] as const) {
+    const html = folderSheet(flow);
+    assert.ok(html.includes(V14_DRAFT_TEXT), why);
+    for (const step of v14.steps.slice(0, 5)) assert.ok(html.includes(step.title), `${why}: ${step.title} is shown`); // 5 open, the rest behind 더 보기
+    assert.ok(!html.includes('aria-expanded'), `${why}: no step opens an editor`);
+    assert.ok(!html.includes('<input') && !html.includes('<select'), `${why}: no field`);
+    assert.ok(!html.includes('data-journey-flow-refill') && !html.includes('폴더 할 일로 다시 채우기'), `${why}: no refill`);
+    assert.ok(!html.includes('단계 추가'), `${why}: no add`);
+    assert.ok(!html.includes('data-journey-flow-save') && !html.includes('>저장<'), `${why}: no save button`);
+    assert.ok(!html.includes('data-journey-flow-reuse'), `${why}: no older 새 폴더 만들기 (it would drop the 이정표)`);
+    assert.ok(!html.includes('저장하면 이 Flow 하나가 바뀌어요'), why);
+  }
+  const html = folderSheet(owned(plain));
+  assert.ok(!html.includes(V14_DRAFT_TEXT));
+  assert.ok(html.includes('aria-expanded') && html.includes('data-journey-flow-refill') && html.includes('단계 추가') && html.includes('data-journey-flow-save'));
+});
+
+test('r2 B.4: what the Flow tab\'s 내 폴더에서 만들기 sheet would save over a v1.4 Flow (a renamed step) is refused and storage keeps the Flow', () => {
+  const { TuMemoryBackend } = req('../../../../lib/flow/task-unit/server/memory-backend') as typeof import('../../../../lib/flow/task-unit/server/memory-backend');
+  const { memoryFlow } = req('../../../../lib/flow/task-unit/server/flow-handler') as typeof import('../../../../lib/flow/task-unit/server/flow-handler');
+  const { FlowError } = req('../../../../lib/flow/task-unit/server/flow-state') as typeof import('../../../../lib/flow/task-unit/server/flow-state');
+  const { newFolderId, newOpId } = req('../../../../lib/flow/task-unit/model/ids') as typeof import('../../../../lib/flow/task-unit/model/ids');
+  const { authorCommand, savedDraft } = req('./Author') as typeof import('./Author');
+  const { pickDraft } = req('./FlowManager') as typeof import('./FlowManager');
+  const me = '00000000-0000-4000-8000-000000000b04', CLOCK = Date.parse('2026-12-04T01:00:00Z');
+  const backend = new TuMemoryBackend([me], () => CLOCK);
+  const folderId = newFolderId();
+  backend.handle(me, { kind: 'apply', batch: { schema: 'flowme-tu-batch/1', epoch: 1, batchId: 'batch-' + crypto.randomUUID(), deviceId: 'device-' + crypto.randomUUID(),
+    cursor: 0, commands: [{ cmdId: 'cmd-' + crypto.randomUUID(), ops: [{ kind: 'folder.put', id: folderId, opId: newOpId(), at: CLOCK, row: { title: '이사 준비', sort_key: 'A' } }] }] } } as never);
+  const flow = (request: Record<string, unknown>) =>
+    memoryFlow(backend, me, request.kind === 'list' ? request : { requestId: crypto.randomUUID(), epoch: 1, ...request }, CLOCK, true) as import('../../../../lib/flow/task-unit/flow/api').FlowState;
+  const v14 = sendDraft();
+  const created = flow({ kind: 'draft.create', folderId, draft: JSON.parse(JSON.stringify(v14)) });
+  const mine = () => flow({ kind: 'list' }).flows.find(f => f.id === created.flowId)!;
+  // the sheet's save: its opened draft (pickDraft), one step renamed, sent by authorCommand as the sheet sends it
+  const rename = (from: OwnedFlow) => {
+    const opened = pickDraft((from.draft ?? from.published)! as unknown as FlowDraft);
+    const edited = { ...opened, steps: opened.steps.map((st, i) => (i === 0 ? { ...st, title: '바뀐 이름' } : st)) };
+    return authorCommand(folderId, savedDraft(opened, edited), from) as unknown as Record<string, unknown>;
+  };
+  const refusedHere = (e: unknown) => e instanceof FlowError && ['v14-draft', 'invalid'].includes(e.message);
+  assert.throws(() => flow(rename(mine())), refusedHere, 'over a v1.4 draft');
+  const kept = mine().draft! as unknown as FlowDraftV14;
+  assert.deepEqual([kept.steps.map(st => st.title), kept.anchors, kept.sections], [v14.steps.map(st => st.title), v14.anchors, v14.sections]);
+  // published, no draft: a new 판 from the sheet is refused the same way
+  flow({ kind: 'flow.publish', flowId: mine().id, base: mine().seq, confirmed: true });
+  assert.equal(mine().draft, null);
+  // (steps that lean on an 이정표 the older draft no longer has are 'invalid' first; steps that name neither are 'v14-draft')
+  assert.throws(() => flow(rename(mine())), refusedHere, 'over a published v1.4 판');
+  assert.equal(mine().draft, null);
+  assert.deepEqual((mine().published! as unknown as FlowDraftV14).steps.map(st => st.title), v14.steps.map(st => st.title));
 });

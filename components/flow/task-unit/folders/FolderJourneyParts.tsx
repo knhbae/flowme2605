@@ -352,8 +352,14 @@ export function FolderJourneyFlowSheet({
     ),
     [folder.id, store, origin],
   );
+  // Codex next1 r1 FIX 4, r2 B.4: a v1.4 Flow (이정표 · 묶음) is only shown here: this editor would drop them. That is its
+  // draft, or with no draft the 판 a save would start a new one over (the server refuses both as 'v14-draft'). No step
+  // editors, no refill, no add, no save; the note says where it can be changed.
+  const shownFlow = owned?.draft ?? owned?.published ?? null;
+  const v14Locked = !!shownFlow && isV14Draft(shownFlow);
   const initialDraft = useMemo<FlowDraft>(() => {
     if (owned?.draft) return pickDraft(owned.draft);
+    if (v14Locked && shownFlow) return pickDraft(shownFlow);
     return folderDraft(
       { tasks: [...tasks], folders: [...store.getFolders()], dayRecords: [], repeats: [...repeats] },
       folder.id,
@@ -381,7 +387,7 @@ export function FolderJourneyFlowSheet({
   const [error, setError] = useState('');
   const [reusing, setReusing] = useState(false);
   // 12/1 flow-dates: a new draft whose day to count from nobody knows asks for it before it can be saved.
-  const needsAnchor = !owned?.draft && !origin && initialDraft.steps.some(st => st.when.unit !== 'none');
+  const needsAnchor = !v14Locked && !owned?.draft && !origin && initialDraft.steps.some(st => st.when.unit !== 'none');
   const [anchorPick, setAnchorPick] = useState<'first' | 'last' | null>(null);
   const pickAnchor = (kind: 'first' | 'last') => {
     const fresh = folderDraft(
@@ -451,8 +457,6 @@ export function FolderJourneyFlowSheet({
     setEditingStepId(null);
   }
 
-  // Codex next1 r1 FIX 4: a v1.4 draft (이정표 · 묶음) is shown here without a save; this editor would drop them.
-  const v14Locked = !!owned?.draft && isV14Draft(owned.draft);
   const ready = !v14Locked && !!draft.title.trim() && draft.steps.length > 0 && draft.steps.every(st => st.title.trim() && st.subchecks.every(c => c.title.trim()))
     && (!needsAnchor || anchorPick !== null);
 
@@ -502,7 +506,7 @@ export function FolderJourneyFlowSheet({
           className={s.flowModal}
           role="dialog"
           aria-modal="true"
-          aria-label={owned?.draft ? 'Flow 고치기' : 'Flow로 만들기'}
+          aria-label={v14Locked ? 'Flow 보기' : owned?.draft ? 'Flow 고치기' : 'Flow로 만들기'}
           data-journey-flow-sheet=""
           onClick={e => e.stopPropagation()}
           onKeyDown={e => { if (e.key === 'Escape' && !busy && !reusing) close(); }}
@@ -532,7 +536,7 @@ export function FolderJourneyFlowSheet({
             {v14Locked && <p className={s.saved} role="status" data-journey-flow-v14="">{V14_DRAFT_TEXT}</p>}
             <div className={s.fh}>
               <h4 className={s.flowTitle}>{draft.title || folder.title} Flow</h4>
-              {flowInfo ? (
+              {v14Locked ? null : flowInfo ? (
                 <p className={s.saved} data-journey-flow-notice="">
                   <b>{flowInfo.savedLabel}</b> · 저장하면 이 Flow 하나가 바뀌어요. 이전 저장은 남지 않아요.
                 </p>
@@ -543,7 +547,7 @@ export function FolderJourneyFlowSheet({
               )}
             </div>
 
-            {!folderDeleted && owned?.draft && !confirmRefill && (
+            {!v14Locked && !folderDeleted && owned?.draft && !confirmRefill && (
               <button
                 type="button"
                 className={s.refill}
@@ -581,7 +585,7 @@ export function FolderJourneyFlowSheet({
               <small>시작하는 날에서 며칠째</small>
             </div>
 
-            {draft.steps.length === 0 && (
+            {draft.steps.length === 0 && !v14Locked && (
               <p className={s.stepEmpty}>아직 단계가 없어요. 아래에서 단계를 추가해 보세요.</p>
             )}
 
@@ -592,7 +596,7 @@ export function FolderJourneyFlowSheet({
                 <div key={step.id} data-journey-flow-step={step.id}>
                   <div className={s.fstep}>
                     <em>{stepDayLabel(step, minOffset)}</em>
-                    <button
+                    {v14Locked ? <span className={s.fstepTitle}>{step.title || '(제목 없음)'}</span> : <button
                       type="button"
                       className={s.fstepTitle}
                       aria-expanded={isOpen}
@@ -600,9 +604,9 @@ export function FolderJourneyFlowSheet({
                     >
                       {step.title || '(제목 없음)'}
                       {isNew && <span className={s.fstepNew}> 새로</span>}
-                    </button>
+                    </button>}
                   </div>
-                  {isOpen && (
+                  {isOpen && !v14Locked && (
                     <div className={s.fstepEdit}>
                       <label>
                         단계 이름
@@ -693,7 +697,7 @@ export function FolderJourneyFlowSheet({
               </button>
             )}
 
-            <button
+            {!v14Locked && <button
               type="button"
               className={s.addStepBtn}
               disabled={busy}
@@ -705,12 +709,12 @@ export function FolderJourneyFlowSheet({
               }}
             >
               + 단계 추가
-            </button>
+            </button>}
 
             {error && <p className={s.err} role="alert">{error}</p>}
           </div>
 
-          <div className={s.bottom2}>
+          {!v14Locked && <div className={s.bottom2}>
             <button
               type="button"
               disabled={!ready || busy || store.readOnly}
@@ -728,7 +732,7 @@ export function FolderJourneyFlowSheet({
             >
               {busy ? '저장 중…' : '저장'}
             </button>
-          </div>
+          </div>}
         </section>
       </div>
 

@@ -11,10 +11,20 @@ import type { FlowDraftV14 } from './types';
 const HEAD = /^\s*●\s*(.*?)\s*$/;
 /** The older grammar puts its 할 일 under a 단계 with two spaces; the v1.4 text has none. */
 const INDENTED = /^[ \t]+\S/;
-/** A '> - ' line as the reader keeps it in the step's words. */
+/** A '> - ' line as the reader keeps it in the step's words: a 하위 할 일. */
 const SUB = /^- (.*)$/;
 /** Steps and 하위 할 일 in one Flow (validDraftV14). */
 const STEP_TOTAL = 500;
+/** Codex next1 r2 B.2: a line of the step's words (a memo line) that would read back as a 하위 할 일, or as this mark itself. */
+const WORD_MARK = '메모: ';
+const NEEDS_MARK = /^(- |메모:)/;
+/**
+ * A line of a step's words as planTextOf writes it under '> ': as it is, or as '메모: …' when it starts like a 하위 할 일
+ * ('- 종이 상자 크기 확인') or like this mark, so the copy reads back with each line where it was.
+ */
+export function planWordLine(line: string): string {
+  return NEEDS_MARK.test(line) ? WORD_MARK + line : line;
+}
 
 /**
  * The v1.4 draft a text reads as, or null when it is not v1.4 plan text. It is when it declares 이정표 or 묶음, or opens with
@@ -41,20 +51,31 @@ export function pastedV14Draft(text: string): FlowDraftV14 | null {
   // planTextOf writes a step's time just before its title ('매주 화 목 07:30 화분 물 주기'); the reader takes the time and keeps
   // the words as written, so the title would come back as '07:30 화분 물 주기'. The time is the step's own; the title is not.
   // Its 하위 할 일 are '> - ' lines, which the reader keeps as the step's words: they go back to 하위 할 일 (within the Flow's
-  // 500), so the new folder has the rows the copied folder had.
+  // 500), so the new folder has the rows the copied folder had. A '> 메모: ' line (planWordLine) is a line of the words.
   let total = 0;
   const steps = draft.steps.map((s, n) => {
     const title = s.time && s.title.startsWith(s.time + ' ') && s.title.length > s.time.length + 1 ? s.title.slice(s.time.length + 1) : s.title;
-    const words = s.description ? s.description.split('\n') : [];
-    const checks = s.subchecks.length ? [] : words.map(l => SUB.exec(l)?.[1].trim().slice(0, 2000) ?? '').filter(Boolean);
+    const words: string[] = [], all: string[] = [], checks: string[] = [];
+    for (const line of s.description ? s.description.split('\n') : []) {
+      if (line.startsWith(WORD_MARK)) {
+        words.push(line.slice(WORD_MARK.length));
+        all.push(line.slice(WORD_MARK.length));
+        continue;
+      }
+      const check = s.subchecks.length ? '' : SUB.exec(line)?.[1].trim() ?? '';
+      if (check) checks.push(check.slice(0, 2000));
+      else words.push(line);
+      all.push(line);
+    }
     total += 1 + s.subchecks.length + checks.length;
-    return { step: { ...s, title }, words, checks, n };
+    return { step: { ...s, title }, words, all, checks, n };
   });
   return {
     ...draft,
-    steps: steps.map(({ step, words, checks, n }) => (total > STEP_TOTAL || !checks.length ? step : {
+    // past the Flow's 500 the '- ' lines stay words, as the reader read them
+    steps: steps.map(({ step, words, all, checks, n }) => (total > STEP_TOTAL || !checks.length ? { ...step, description: all.join('\n') } : {
       ...step,
-      description: words.filter(l => !SUB.test(l) || !SUB.exec(l)![1].trim()).join('\n'),
+      description: words.join('\n'),
       subchecks: checks.map((title, i) => ({ id: `check-${n + 1}-${i + 1}`, title })),
     })),
   };
