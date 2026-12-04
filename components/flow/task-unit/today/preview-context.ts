@@ -7,7 +7,8 @@ export const OPEN_OVERDUE_EVENT = 'flowme:v4-open-overdue';
 export function openOverdue() { if (typeof window !== 'undefined') window.dispatchEvent(new Event(OPEN_OVERDUE_EVENT)); }
 /** repeat-edit v1.1: opens 반복 자세히 for a repeat from this occurrence's day (menu, board, detach/conflict notices). */
 export const OPEN_REPEAT_DETAIL_EVENT = 'flowme:v4-open-repeat-detail';
-export type RepeatDetailTarget = { repeatId: string; day: string };
+/** history (반복 기록 보기, 12/5): open on the 기록 tab with this past day chosen (놓친 반복 시트's 기록에서 보기 ›). */
+export type RepeatDetailTarget = { repeatId: string; day: string; history?: string };
 export function openRepeatDetail(target: RepeatDetailTarget) {
   if (typeof window !== 'undefined') window.dispatchEvent(new CustomEvent<RepeatDetailTarget>(OPEN_REPEAT_DETAIL_EVENT, { detail: target }));
 }

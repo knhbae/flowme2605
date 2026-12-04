@@ -1,6 +1,6 @@
 'use client';
 // v1.4 Today screen parts (M5 + e5 + adds B):
-// - MissedRepeatsBanner (오늘 화면 정리 2 — D4: one quiet line '놓친 반복 N ›' that opens the [한 번 했음][넘기기] sheet)
+// - MissedRepeatsBanner (오늘 화면 정리 2 — D4: one quiet line '놓친 반복 N ›' that opens the [했음][넘김] sheet)
 // - YesterdayAsk ('어제 못 한 일 N' [오늘로][날짜 빼기], the day after only) and LateDueRows ('마감 12/2 · 2일 지남'), D4
 // - TodayFolderFoldRow (5+ foldable open items in same folder -> '폴더 · N개 더 [펼치기]')
 // - DueSoonChip ('오늘 마감' / '곧 마감 · N일 남음' neutral grey chip)
@@ -32,7 +32,8 @@ import {
   type V14DueStatus,
   type V14MissedRepeatGroup,
 } from '../v14-view';
-import { snack } from './preview-context';
+import { doneButtonText } from '../../../../lib/flow/task-unit/compute/repeat-history';
+import { openRepeatDetail, snack } from './preview-context';
 import { SheetHead, SheetSection } from './SheetShell';
 
 /** Neutral grey chip for '오늘 마감' (0d) or '곧 마감 · N일 남음' (1..3d). Never late amber. */
@@ -157,7 +158,7 @@ export function MissedRepeatsBanner({
   }
 
   // 오늘 화면 정리 2 — D4: one quiet line however many (mockup s1a '놓친 반복 1 · 점심 산책 12/3 ›'); the sheet keeps
-  // [한 번 했음][넘기기] as before.
+  // its two buttons, worded like 반복 기록's fix line since 12/5 ([했음 3회] / [했음] · [넘김]), and adds 기록에서 보기 ›.
   return (
     <div data-v14-missed-repeats={plan.totalRepeats}>
       <button
@@ -186,10 +187,10 @@ export function MissedRepeatsBanner({
             onClick={e => e.stopPropagation()}
           >
             <SheetHead title={`놓친 반복 ${plan.totalRepeats}개`} close={() => setSheetOpen(false)} />
-            <p className={s.sheetSub}>[한 번 했음]은 가장 최근 회차 하나만 한 것으로 남겨요.</p>
+            <p className={s.sheetSub}>[했음]은 가장 최근 회차 하나만 한 것으로 남겨요.</p>
             <div className={s.sbody}>
               {plan.groups.map(group => (
-                <div key={group.repeat.id} className={s.mrow} data-v14-missed-sheet-row={group.repeat.id}>
+                <div key={group.repeat.id} className={s.mrow + ' ' + s.mrowWrap} data-v14-missed-sheet-row={group.repeat.id}>
                   <span className={s.mrowN}>
                     {group.repeat.title}
                     <small>
@@ -203,7 +204,7 @@ export function MissedRepeatsBanner({
                     data-v14-missed-once={group.repeat.id}
                     onClick={() => void actOnceDone(group)}
                   >
-                    한 번 했음
+                    {doneButtonText(group.repeat.goal)}
                   </button>
                   <button
                     type="button"
@@ -212,7 +213,19 @@ export function MissedRepeatsBanner({
                     data-v14-missed-skip={group.repeat.id}
                     onClick={() => void actSkip(group)}
                   >
-                    넘기기
+                    넘김
+                  </button>
+                  {/* 반복 기록 보기 (12/5, 규칙 6): the repeat's 기록 tab, on the latest missed day's month with that day chosen. */}
+                  <button
+                    type="button"
+                    className={s.mrowLink}
+                    data-v14-missed-history={group.repeat.id}
+                    onClick={() => {
+                      setSheetOpen(false);
+                      openRepeatDetail({ repeatId: group.repeat.id, day: group.nextDay ?? group.latestDay, history: group.latestDay });
+                    }}
+                  >
+                    기록에서 보기 ›
                   </button>
                 </div>
               ))}

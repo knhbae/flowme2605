@@ -52,7 +52,8 @@ test('(a) A holds an open record on the split day: 놓친 1번 · 12/1 on one li
     assert.deepEqual(g.owners.map(o => [o.day, o.repeat.id]), [['2026-12-01', a]], 'the day is the stopped series A\'s');
     await store.commitOps(missedRepeatOps(g, store.getOccurrences(), 'once', TODAY));
     const occ = store.getOccurrences().filter(o => !o.deleted_at && o.day === '2026-12-01');
-    assert.deepEqual(occ.map(o => [o.repeat_id, o.status, o.done_on, o.amount]), [[a, 'done', TODAY, 2]], 'A\'s 12/1 row is done; B gets no row');
+    // 반복 기록 보기 (12/5): [했음 4회] records the goal (2 → 4) and ends it full, so the day reads 했음, not 덜 함.
+    assert.deepEqual(occ.map(o => [o.repeat_id, o.status, o.done_on, o.amount, o.done_kind]), [[a, 'done', TODAY, 4, 'full']], 'A\'s 12/1 row is done; B gets no row');
     assert.equal(plan().totalRepeats, 0);
   } finally { store.close(); }
 });

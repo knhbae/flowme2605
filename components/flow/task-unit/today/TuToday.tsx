@@ -658,7 +658,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
       </header>}
       {migrationEntry?.(settings,preview?setMigLink:undefined)}
       {preview && !wide && actions.detail && <TaskDetail key={actions.detail} store={store} id={actions.detail} today={today} backLabel={tab==='folders'&&noDate?'날짜 없는 일':tabs[tab]}/>}
-      {preview && !wide && !actions.detail && repeatDetail && <RepeatDetail key={repeatDetail.repeatId+'|'+repeatDetail.day} store={store} repeatId={repeatDetail.repeatId} day={repeatDetail.day} today={today} backLabel={tabs[tab]} onRetarget={next=>{repeatDetailLatestRef.current=next;}} close={()=>{repeatDetailLatestRef.current=null;setRepeatDetail(null);}}/>}
+      {preview && !wide && !actions.detail && repeatDetail && <RepeatDetail key={repeatDetail.repeatId+'|'+repeatDetail.day} store={store} repeatId={repeatDetail.repeatId} day={repeatDetail.day} today={today} backLabel={tabs[tab]} historyDay={repeatDetail.history} onRetarget={next=>{repeatDetailLatestRef.current=next;}} close={()=>{repeatDetailLatestRef.current=null;setRepeatDetail(null);}}/>}
       {store.readOnly && <p>이 탭에서는 읽을 수만 있습니다.</p>}
       {syncVisible && <p role="status" className={styles.syncNotice}>{syncNotice.kind==='folder-removed'?'폴더가 삭제되어 할 일을 폴더 없이 저장했습니다.':syncNotice.kind==='revived'?'다른 기기에서 지웠던 할 일입니다.':'다른 기기에서 나중에 고친 값을 남겼습니다.'}
         <button type="button" onClick={()=>setNoticeSeen(syncNotice.id)}>닫기</button></p>}
@@ -745,7 +745,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
         <button type="button" aria-pressed={sideNow==='calendar'} onClick={()=>setSideAsk('calendar')}>{tab==='today'?'시간 칸':'달력'}</button>
         <button type="button" aria-pressed={sideNow==='detail'} disabled={!activeDetail} onClick={openSideDetail}>자세히</button></div>
       {sideNow==='detail' && actions.detail?<TaskDetail key={actions.detail} store={store} id={actions.detail} today={today} backLabel={tabs[tab]} pane/>:
-        sideNow==='detail' && repeatDetail?<RepeatDetail key={repeatDetail.repeatId+'|'+repeatDetail.day} store={store} repeatId={repeatDetail.repeatId} day={repeatDetail.day} today={today} backLabel={tabs[tab]} pane onRetarget={next=>{repeatDetailLatestRef.current=next;}} close={()=>{repeatDetailLatestRef.current=null;setRepeatDetail(null);setSideAsk('calendar');}}/>:
+        sideNow==='detail' && repeatDetail?<RepeatDetail key={repeatDetail.repeatId+'|'+repeatDetail.day} store={store} repeatId={repeatDetail.repeatId} day={repeatDetail.day} today={today} backLabel={tabs[tab]} pane historyDay={repeatDetail.history} onRetarget={next=>{repeatDetailLatestRef.current=next;}} close={()=>{repeatDetailLatestRef.current=null;setRepeatDetail(null);setSideAsk('calendar');}}/>:
         <div className={v4.sidecal}><MonthCalendar day={calDay??viewDay} {...{today,occurrences}} repeats={allRepeats} hiddenFolders={paused}
           tasks={sideFolder?allTasks:tasks} folder={sideFolder} folderHome={sideFolder?folderHomeDay(allTasks.filter(row=>row.folder_id===sideFolder.id && !row.deleted_at && !row.parent_id),today):undefined}
           select={setCalDay} pick={sideFolder?setCalDay:pickDay} write={sideFolder?undefined:pickDay} small={!desktop} v4Dots/></div>}</>}
