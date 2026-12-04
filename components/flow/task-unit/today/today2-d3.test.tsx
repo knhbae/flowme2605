@@ -127,7 +127,31 @@ test('완료 기준 (나-1): 같은 날 하위는 위 할 일 아래 한 번만 
   assert.equal(renderToStaticMarkup(React.createElement(SubDayRows, { store, unit: 'day', date: TODAY, today: TODAY, shownRoots: new Set(['move']) })), '');
   const html = renderToStaticMarkup(React.createElement(SubDayRows, { store, unit: 'day', date: TODAY, today: TODAY, openDetail: () => {} }));
   assert.match(html, />관리실에 전화하기<\/span>/);
-  assert.match(html, /14:00 · 하위 · 이사 준비/, "s3move: '14:00 · 하위 · 이사 준비'");
+  assert.match(html.replace(/<[^>]+>/g, ''), /14:00 · 하위 · 이사 준비 ›/, "s3move: '14:00 · 하위 · 이사 준비'");
+  // 12/4 live feedback: '하위 · 이사 준비 ›' is its own button that opens the task above; the name opens the subtask.
+  const opened: string[] = [];
+  // Run the component once with hook stubs (as flow-hub-ui.test) so the click handlers can be called directly.
+  const internals = (React as unknown as { __CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE?: { H?: unknown } })
+    .__CLIENT_INTERNALS_DO_NOT_USE_OR_WARN_USERS_THEY_CANNOT_UPGRADE;
+  const prevH = internals?.H;
+  if (internals) internals.H = {
+    useSyncExternalStore: (_s: unknown, get: () => unknown) => get(),
+    useContext: (ctx: { _currentValue?: unknown }) => ctx._currentValue,
+  };
+  let el: React.ReactElement;
+  try { el = SubDayRows({ store, unit: 'day', date: TODAY, today: TODAY, openDetail: (id: string) => { opened.push(id); } }) as React.ReactElement; }
+  finally { if (internals) internals.H = prevH; }
+  const find = (n: unknown, pred: (p: Record<string, unknown>) => boolean): Record<string, unknown> | null => {
+    if (!n || typeof n !== 'object') return null;
+    if (Array.isArray(n)) { for (const c of n) { const r = find(c, pred); if (r) return r; } return null; }
+    const p = (n as { props?: Record<string, unknown> }).props;
+    if (!p) return null;
+    if (pred(p)) return p;
+    return find(p.children, pred);
+  };
+  (find(el, p => p['data-v4-subday-parent'] === 'move')?.onClick as () => void)();
+  (find(el, p => typeof p.className === 'string' && /subMain/.test(p.className as string))?.onClick as () => void)();
+  assert.deepEqual(opened, ['move', 'call']);
 });
 
 test("완료 기준 (나-2): 시간표 칸은 하위 이름 + 작은 '하위 · 위 할 일' (폰·PC 같은 자료)", () => {

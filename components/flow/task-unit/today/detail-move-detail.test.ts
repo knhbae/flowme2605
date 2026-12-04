@@ -281,8 +281,8 @@ test('subtask date: follows the task above by default; 따로 정하기 / 위를
   assert.deepEqual(ownDatedTimedOn(store.getTasks(), DAY3).map(b => [b.title, b.subLabel]), [['2단계 표 만들기', '하위 · 보고서 초안']]);
   const dayHtml = renderToStaticMarkup(React.createElement(SubDayRows, { store, unit: 'day', date: DAY3, today: TODAY, openDetail: () => {} }));
   assert.match(dayHtml, />2단계 표 만들기<\/span>/);
-  assert.match(dayHtml, /14:00 · 하위 · 보고서 초안/);
-  assert.doesNotMatch(dayHtml, /보고서 초안 ›/);
+  assert.match(dayHtml.replace(/<[^>]+>/g, ''), /14:00 · 하위 · 보고서 초안 ›/);
+  assert.doesNotMatch(dayHtml, /보고서 초안 › 2단계/);
   assert.equal(renderToStaticMarkup(React.createElement(SubDayRows, { store, unit: 'day', date: TODAY, today: TODAY })), '');
   // A subtask of a deleted task, or a skipped one, does not show.
   const gone = makeStore({ tasks: [{ ...parent, deleted_at: '2026-12-01T00:00:00Z' }, own] }).store;

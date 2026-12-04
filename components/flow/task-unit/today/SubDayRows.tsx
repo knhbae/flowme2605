@@ -49,15 +49,23 @@ export function SubDayRows({ store, unit, date, today, openDetail, shownRoots }:
       {subs.map(({ task, parent }) => {
         const done = task.status === 'done';
         // D3 (mockup today2-v3 s3move): its own name, then '14:00 · 하위 · 이사 준비' (was '위 › 하위' with the folder).
-        const meta = [task.do_time ? task.do_time.slice(0, 5) : '', subtaskTail(parent.title)].filter(Boolean).join(' · ');
+        // 12/4 live feedback: the '하위 · 이사 준비 ›' part opens the task above (its 자세히 lists all its subtasks);
+        // the name opens this one. Two taps in one row, 28px each (row ≥ 56px).
+        const time = task.do_time ? task.do_time.slice(0, 5) : '';
         return (
           <div key={task.id} className={dd.subRow} data-v4-subday-row={task.id}>
             <button type="button" className={dd.subCheck} aria-pressed={done} aria-label={(done ? '끝냄 취소 · ' : '끝냄 · ') + name(task.title)}
               disabled={store.readOnly} onClick={() => void toggle(task)}><span aria-hidden="true">✓</span></button>
-            <button type="button" className={dd.subMain} disabled={!open} onClick={() => open?.(task.id)}>
-              <span className={done ? dd.subDone : undefined}>{name(task.title)}</span>
-              <small className={dd.subMeta}>{meta}</small>
-            </button>
+            <div className={dd.subBody}>
+              <button type="button" className={dd.subMain} disabled={!open} onClick={() => open?.(task.id)}>
+                <span className={done ? dd.subDone : undefined}>{name(task.title)}</span>
+              </button>
+              <small className={dd.subMeta}>
+                {time ? time + ' · ' : ''}
+                <button type="button" className={dd.subParentLink} disabled={!open} data-v4-subday-parent={parent.id}
+                  aria-label={'위 할 일 열기 · ' + name(parent.title)} onClick={() => open?.(parent.id)}>{subtaskTail(parent.title)} ›</button>
+              </small>
+            </div>
           </div>
         );
       })}
