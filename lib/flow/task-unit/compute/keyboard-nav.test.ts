@@ -106,12 +106,10 @@ test('A1. stop order over a sample list covers tasks, today spacer, single empty
       ['folded-period', 'periods'],
       ['today-spacer', 'today-spacer'],
       ['empty-day', 'empty/2026-11-27'],
-      ['folded-empty-days', 'empty-run/2026-11-28..2026-11-29'],
+      // 오늘 화면 정리 3 (12/5): folded empty-day runs and empty months are not shown, so they are no stops.
       ['period', 'period/week/2026-11-30'],
       ['task', 'task/w2'],
       ['task', 'task/t3'],
-      ['folded-empty-days', 'empty-run/2026-12-01..2026-12-03'],
-      ['folded-months', 'bucket-group/2026-12-01..2027-02-01'],
     ],
   );
 
@@ -120,9 +118,7 @@ test('A1. stop order over a sample list covers tasks, today spacer, single empty
   assert.equal(TODAY_SPACER_HINT, '오늘(폴더 없이)');
   assert.equal(stops.find(s => s.id === 'empty/2026-11-27')?.hint, '입력해 27일에 쓰기');
   assert.equal(emptyDayNavHint('2026-11-27'), '입력해 27일에 쓰기');
-  assert.equal(stops.find(s => s.id === 'empty-run/2026-11-28..2026-11-29')?.hint, FOLDED_ROW_HINT);
   assert.equal(FOLDED_ROW_HINT, 'Enter로 펼치기');
-  assert.equal(stops.find(s => s.id === 'bucket-group/2026-12-01..2027-02-01')?.hint, FOLDED_ROW_HINT);
   assert.equal(periodNavHint('이번 주 안에'), '입력해 이번 주 안에 쓰기');
   assert.equal(periodNavHint('다음 주 안에'), '입력해 다음 주 안에 쓰기');
   assert.equal(bucketEmptyNavHint('2027-01-01'), '입력해 1월 안에 쓰기');
@@ -181,8 +177,9 @@ test('A2. fixed heights checked through CSS classes & rendered V4Days markup (no
   // Hints rendered inside fixed-height stops
   assert.ok(phoneHtml.includes('data-v4-nav-stop="today-spacer"') && phoneHtml.includes('오늘(폴더 없이)'));
   assert.ok(phoneHtml.includes('data-v4-nav-stop="empty-day"') && phoneHtml.includes('입력해 27일에 쓰기'));
-  assert.ok(phoneHtml.includes('data-v4-nav-stop="folded-empty-days"') && phoneHtml.includes('Enter로 펼치기'));
-  assert.ok(phoneHtml.includes('data-v4-nav-stop="folded-months"'));
+  // 오늘 화면 정리 3 (12/5): no folded empty-day run, no empty month rows.
+  assert.ok(!phoneHtml.includes('data-v4-nav-stop="folded-empty-days"') && phoneHtml.includes('Enter로 펼치기'));
+  assert.ok(!phoneHtml.includes('data-v4-nav-stop="folded-months"'));
   assert.ok(phoneHtml.includes('data-v4-nav-stop="period"') && phoneHtml.includes('입력해 다음 주 안에 쓰기'));
 
   // PC/wide mode also marks today-spacer, empty days, folded periods, and month buckets
@@ -194,7 +191,7 @@ test('A2. fixed heights checked through CSS classes & rendered V4Days markup (no
   assert.ok(wideHtml.includes('data-v4-nav-stop="today-spacer"') && wideHtml.includes('오늘(폴더 없이)'));
   assert.ok(wideHtml.includes('data-v4-nav-stop="empty-day"') && wideHtml.includes('입력해 27일에 쓰기'));
   assert.ok(wideHtml.includes('data-v4-nav-stop="folded-period"') && wideHtml.includes('Enter로 펼치기'));
-  assert.ok(wideHtml.includes('data-v4-nav-stop="bucket-empty"') && wideHtml.includes('입력해 1월 안에 쓰기'));
+  assert.ok(!wideHtml.includes('data-v4-nav-stop="bucket-empty"'), 'an empty month row is not shown (12/5)');
 
   // CSS rules enforce fixed heights (height + min-height + max-height) for all nav stop row classes
   const cssPath = path.join(__dirname, '../../../../components/flow/task-unit/today/TuTodayV4.module.css');
@@ -297,9 +294,8 @@ test('A3 & A4. typing on a folded row is ignored; Enter and → expand (days & m
   assert.ok(afterExpand.some(s => s.id === 'empty/2026-11-28' && s.collapsible));
   assert.ok(afterExpand.some(s => s.id === 'empty/2026-11-29' && s.collapsible));
   assert.ok(afterExpand.some(s => s.id === 'empty/2026-11-30' && s.collapsible));
-  assert.ok(afterExpand.some(s => s.id === 'bucket/2026-12-01' && s.collapsible && s.singleTarget));
-  assert.ok(afterExpand.some(s => s.id === 'bucket/2027-01-01' && s.collapsible && s.singleTarget));
-  assert.ok(afterExpand.some(s => s.id === 'bucket/2027-02-01' && s.collapsible && s.singleTarget));
+  // 오늘 화면 정리 3 (12/5): empty months are not shown, so even a month split out of a group is no stop.
+  assert.ok(!afterExpand.some(s => s.id.startsWith('bucket/')));
 });
 
 test('A5. Ctrl/Cmd+↑↓ jumps between section heads and task sections', () => {

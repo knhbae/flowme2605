@@ -2,7 +2,7 @@
 // Spec: GEMINI-REVIEW-KEYBOARD-NAV-20261126.md ("추천 규칙" & "총괄 판단").
 import { addDays } from './dates';
 import { isImeComposing, type ImeEventLike } from './line-input';
-import { bucketLabel, isBucketEmpty, type V4BucketGroup, type V4Row } from './today-v4';
+import { bucketLabel, type V4BucketGroup, type V4Row } from './today-v4';
 import { periodStart } from './workspace';
 
 export { isImeComposing, type ImeEventLike };
@@ -261,6 +261,7 @@ export type SampleLayoutInput = {
   periodTasks: (unit: 'week' | 'month', date: string) => readonly string[];
   expandedEmpty?: ReadonlySet<string>;
   openBuckets?: ReadonlySet<string>;
+  /** No longer read: an empty month row is not shown since 12/5 (kept for callers). */
   expandedBucketMonths?: ReadonlySet<string>;
 };
 
@@ -275,7 +276,6 @@ export function collectLayoutStops(input: SampleLayoutInput): NavStop[] {
     dayTasks, periodTasks,
     expandedEmpty = new Set<string>(),
     openBuckets = new Set<string>(),
-    expandedBucketMonths = new Set<string>(),
   } = input;
   const stops: NavStop[] = [];
   const thisWeek = periodStart('week', today);
@@ -426,17 +426,8 @@ export function collectLayoutStops(input: SampleLayoutInput): NavStop[] {
         const rangeKey = row.dates[0] + '..' + row.dates[row.dates.length - 1];
         const isExp = row.dates.some(d => expandedEmpty.has(d));
         if (!isExp) {
+          // 오늘 화면 정리 3 (12/5): a folded run of empty days is not shown, so it is no stop.
           if (!hasNextWeekRow && row.dates.includes(nextWeek)) pushEmptyNextWeek();
-          stops.push({
-            id: 'empty-run/' + rangeKey,
-            kind: 'folded-empty-days',
-            folded: true,
-            collapsible: false,
-            singleTarget: false,
-            sectionStart: false,
-            collapseId: rangeKey,
-            hint: FOLDED_ROW_HINT,
-          });
         } else {
           for (const d of row.dates) {
             if (!hasNextWeekRow && d === nextWeek) pushEmptyNextWeek();
@@ -455,34 +446,13 @@ export function collectLayoutStops(input: SampleLayoutInput): NavStop[] {
         }
       }
     } else if (row.kind === 'bucket-group') {
-      const first = row.buckets[0], last = row.buckets[row.buckets.length - 1];
-      const rangeKey = first.month + '..' + last.month;
-      stops.push({
-        id: 'bucket-group/' + rangeKey,
-        kind: 'folded-months',
-        folded: true,
-        collapsible: false,
-        singleTarget: false,
-        sectionStart: true,
-        collapseId: rangeKey,
-        hint: FOLDED_ROW_HINT,
-      });
+      // 오늘 화면 정리 3 (12/5): empty months are not shown, so they are no stop.
     } else if (row.kind === 'bucket') {
-      const hasAny = !isBucketEmpty(row);
+      // As V4Days: '이번 달 안에' tasks held above do not make this month's row (they are counted in the folded row).
+      const hasAny = row.monthHasContent || row.days.length > 0 || row.weeks.length > 0;
       const isOpen = openBuckets.has(row.month) && hasAny;
-      const fromGroup = expandedBucketMonths.has(row.month);
       if (!hasAny) {
-        stops.push({
-          id: 'bucket/' + row.month,
-          kind: 'bucket-empty',
-          folded: false,
-          collapsible: fromGroup,
-          singleTarget: true,
-          targetKey: 'month/' + row.month,
-          sectionStart: true,
-          collapseId: fromGroup ? 'bucket-group:' + row.month : undefined,
-          hint: bucketEmptyNavHint(row.month),
-        });
+        // Not shown either (12/5).
       } else if (!isOpen) {
         stops.push({
           id: 'bucket/' + row.month,

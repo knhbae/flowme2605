@@ -55,17 +55,16 @@ const decTasks = [
   mkTask('m2', '다음 분기 준비', { do_unit: 'month', do_date: '2026-12-01', folder_id: 'folder-work' }),
 ];
 
-test('12/1 PC: the 12월 bucket below points up to the month tasks instead of saying 비어 있음', () => {
-  const pc = renderOn(DEC1, decTasks, false);
-  const bucket = pc.split('data-v4-bucket="').find(x => x.startsWith('2026-12-01')) ?? '';
-  assert.ok(bucket.includes('data-v4-bucket-above=""'), 'PC bucket shows the above marker');
-  assert.match(bucket, /위에 <!-- -->2<!-- -->개 ↑|위에 2개 ↑/);
-  assert.ok(!bucket.includes('비어 있음'), 'PC 12월 bucket no longer says 비어 있음');
-});
-
-test('12/1 phone keeps its existing "위에 N개 ↑" row', () => {
-  const phone = renderOn(DEC1, decTasks, true);
-  assert.ok(phone.includes('data-v4-bucket-above-btn="2026-12-01"'));
+// 오늘 화면 정리 3 (12/5): the '12월 남은 날 · 위에 N개 ↑' row is noise; an empty month row is not shown on PC or phone.
+test('12/1 PC and phone: the empty 12월 bucket below is not shown (no 위에 N개 ↑, no 비어 있음); the month tasks stay above', () => {
+  for (const phone of [false, true]) {
+    const html = renderOn(DEC1, decTasks, phone);
+    assert.ok(!html.includes('data-v4-bucket="2026-12-01"'), 'no 12월 남은 날 row');
+    assert.ok(!html.includes('data-v4-bucket-above'), 'no above marker');
+    assert.ok(!/위에 (<!-- -->)?\d/.test(html));
+    assert.ok(!html.includes('비어 있음'));
+    assert.match(html, /data-v4-row="periods"/, 'the folded period row above still holds them');
+  }
 });
 
 test('11/30 PC: before the month starts, the 12월 bucket still holds the two tasks (no above marker)', () => {

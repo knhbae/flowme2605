@@ -23,6 +23,7 @@ export type TodayDoneFoldProps = {
   store: TuStore;
   today: string;
   entries: readonly TodayDoneEntry<ProjectedRepeat>[];
+  /** Kept for callers; since 오늘 화면 정리 3 (12/5) a row without a folder has no '폴더 없음' tail at all. */
   hasAnyFolder: boolean;
   open: boolean;
   onToggle: () => void;
@@ -37,7 +38,6 @@ export function TodayDoneFold({
   store,
   today,
   entries,
-  hasAnyFolder,
   open,
   onToggle,
   foldClass,
@@ -167,8 +167,8 @@ export function TodayDoneFold({
                         {item.task.title.trim() || '제목 없음'}
                       </span>
                       {summary.label && <span className={d4.doneMeta} data-v4-done-meta="">{summary.label}</span>}
-                      {(item.folderTitle || hasAnyFolder) && (
-                        <span className={d4.doneFolder} data-v4-done-folder="">{item.folderTitle ?? '폴더 없음'}</span>
+                      {item.folderTitle && (
+                        <span className={d4.doneFolder} data-v4-done-folder="">{item.folderTitle}</span>
                       )}
                     </button>
                   </div>
@@ -235,8 +235,8 @@ export function TodayDoneFold({
                     {r.title.trim() || '제목 없음'}
                   </span>
                   {summary.label && <span className={d4.doneMeta} data-v4-done-meta="">{summary.label}</span>}
-                  {(item.folderTitle || hasAnyFolder) && (
-                    <span className={d4.doneFolder} data-v4-done-folder="">{item.folderTitle ?? '폴더 없음'}</span>
+                  {item.folderTitle && (
+                    <span className={d4.doneFolder} data-v4-done-folder="">{item.folderTitle}</span>
                   )}
                 </button>
               </div>

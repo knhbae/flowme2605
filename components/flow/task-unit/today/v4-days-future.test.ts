@@ -116,16 +116,18 @@ test('V4Days 폰 첫 화면(v1.3 B): 한 줄 상단(44px), "다음 달까지 4 �
   assert.ok(html.includes('data-v4-today-spacer=""'), 'fixed breathing-room spacer after today');
   assert.ok(html.includes('data-v4-today-divider=""'), 'thin divider before tomorrow');
 
-  // Empty days (B): 11/27 single faint row, 11/29~30 folded into one row, 12/02 single faint row; no "+ 쓰기"
-  assert.ok(html.includes('<b>27일 금</b>'));
-  assert.ok(html.includes('<b>29~30일 · 비어 있음</b>'));
-  assert.ok(html.includes('<b>2일 수</b>'));
+  // Empty days (B): 11/27 single faint row, 12/02 single faint row; no "+ 쓰기".
+  // 오늘 화면 정리 3 (12/5): the folded run '29~30일 · 비어 있음' is not shown; the day words read '27일 (금)'.
+  assert.ok(html.includes('<b>27일 (금)</b>'));
+  assert.ok(!html.includes('29~30일'));
+  assert.ok(!html.includes('data-v4-empty-run'));
+  assert.ok(html.includes('<b>12월 2일 (수)</b>'));
   assert.ok(!html.includes('+ 쓰기'), 'no + 쓰기 text on phone empty day rows');
 
-  // Collapsed buckets: 12월 남은 날 (4 ▾), 1월 (비어 있음 ›), 2월 (1 ▾), no [날짜 고르기], no 3월
+  // Collapsed buckets: 12월 남은 날 (4 ▾), 2월 (1 ▾), no [날짜 고르기], no 3월; the empty 1월 is not shown (12/5)
   assert.ok(html.includes('12월 남은 날'));
   assert.ok(html.includes('4 ▾'));
-  assert.ok(html.includes('1월') && html.includes('비어 있음'));
+  assert.ok(!html.includes('data-v4-bucket="2027-01-01"') && !html.includes('비어 있음'));
   assert.ok(html.includes('2월') && html.includes('1 ▾'));
   assert.ok(!html.includes('날짜 고르기'), '날짜 고르기 button removed on phone');
   assert.ok(!html.includes('data-v4-bucket="2027-03-01"'), 'empty 4th month is omitted');
@@ -170,11 +172,13 @@ test('V4Days 버킷 펼치기/접기: 펼치면 "N월 안에" → 날짜별 할 
 test('V4Days 빈 달 접기(B) 및 버킷 시트 쓰기 대상("month/YYYY-MM-01" 및 고른 날 "day/YYYY-MM-DD")', () => {
   assert.equal(bucketMonthWriteKey({ month: '2027-01-01' }), 'month/2027-01-01');
   const html = renderV4([]);
-  // Consecutive empty months fold into one row "12월 남은 날~2월 · 비어 있음 ›" and open the bucket sheet
-  assert.ok(html.includes('<b>12월 남은 날~2월</b>'));
-  assert.ok(html.includes(' · 비어 있음'));
-  assert.ok(html.includes('data-v4-bucket-empty-group=""'));
-  assert.ok(html.includes('data-v4-bucket-sheet="2026-12-01"'));
+  // 오늘 화면 정리 3 (12/5): consecutive empty months ('12월 남은 날~2월 · 비어 있음') are not shown at all; the date head's
+  // calendar sheet still writes into any month.
+  assert.ok(!html.includes('12월 남은 날~2월'));
+  assert.ok(!html.includes('비어 있음'));
+  assert.ok(!html.includes('data-v4-bucket-empty-group'));
+  assert.ok(!html.includes('data-v4-bucket="'));
+  assert.ok(html.includes('data-v4-date-head=""'));
   // And when n === 0 through next month, "다음 달까지" is hidden
   assert.ok(!html.includes('다음 달까지'), '"다음 달까지 n ›" hides when n is 0');
 });
@@ -395,35 +399,36 @@ test('P3 날짜 표기: 월 시작일·버킷 날짜·빈 날·임시 줄·달�
 
   // 1. Month-start day in 7-day window (12월 1일 화) and bucket days (12월 4일 금, 12월 18일 금, 1월 1일 금)
   const html = renderV4(tasks, { initialOpenBuckets: ['2026-12-01', '2027-01-01'] });
-  assert.ok(dayHeadingHtml(html, '2026-12-01').includes('<span>12월</span><span>1일</span><span data-wd="2">화</span>'));
-  assert.equal(dayHeadingText(html, '2026-12-01'), '12월 1일 화 1');
+  // 오늘 화면 정리 3 (12/5): '7 월' read as July — a day head reads '1일 (화)', another month '12월 1일 (화)'.
+  assert.ok(dayHeadingHtml(html, '2026-12-01').includes('<span>12월</span><span>1일</span><span data-wd="2">(화)</span>'));
+  assert.equal(dayHeadingText(html, '2026-12-01'), '12월 1일 (화) 1');
   assert.ok(!dayHeadingText(html, '2026-12-01').includes('12월 1 화'), 'must include 일');
-  assert.equal(dayHeadingText(html, '2026-12-04'), '12월 4일 금 1');
-  assert.equal(dayHeadingText(html, '2026-12-18'), '12월 18일 금 1');
-  assert.equal(dayHeadingText(html, '2027-01-01'), '1월 1일 금 1');
+  assert.equal(dayHeadingText(html, '2026-12-04'), '12월 4일 (금) 1');
+  assert.equal(dayHeadingText(html, '2026-12-18'), '12월 18일 (금) 1');
+  assert.equal(dayHeadingText(html, '2027-01-01'), '1월 1일 (금) 1');
 
   // 2. Empty-day rows (including empty tomorrow never folded, folded runs, and expanded rows)
   const emptyHtml = renderV4([mkTask('t1', '주간 회의', { do_date: '2026-11-25' })]);
-  assert.ok(emptyHtml.includes('<b>내일 · 26일 목</b>'), 'tomorrow never folds');
-  assert.ok(emptyHtml.includes('<b>27~30일 · 비어 있음</b>'), 'Nov 27-30 folded');
-  assert.ok(emptyHtml.includes('<b>12월 1~2일 · 비어 있음</b>'), 'Dec 1-2 folded with month prefix on 1st');
+  assert.ok(emptyHtml.includes('<b>내일 · 26일 (목)</b>'), 'tomorrow never folds');
+  assert.ok(!emptyHtml.includes('27~30일 · 비어 있음'), 'Nov 27-30: the folded run is not shown (12/5)');
+  assert.ok(!emptyHtml.includes('비어 있음'), 'Dec 1-2: not shown either');
   const expandedEmptyHtml = renderV4([mkTask('t1', '주간 회의', { do_date: '2026-11-25' })], {
     initialExpandedEmpty: ['2026-11-27', '2026-11-28', '2026-11-29', '2026-11-30', '2026-12-01', '2026-12-02'],
   });
-  assert.ok(expandedEmptyHtml.includes('<b>27일 금</b>'));
-  assert.ok(expandedEmptyHtml.includes('<b>12월 1일 화</b>'));
-  assert.ok(expandedEmptyHtml.includes('<b>2일 수</b>'));
+  assert.ok(expandedEmptyHtml.includes('<b>27일 (금)</b>'));
+  assert.ok(expandedEmptyHtml.includes('<b>12월 1일 (화)</b>'));
+  assert.ok(expandedEmptyHtml.includes('<b>12월 2일 (수)</b>'));
   assert.ok(expandedEmptyHtml.includes('▴ 접기'));
 
   // 3. Temporary rows (month-start 12/01, bucket 12/20, next-year month-start 01/01)
   const tempDec1 = renderV4([], { initialTempKey: 'day/2026-12-01' });
-  assert.equal(dayHeadingText(tempDec1, '2026-12-01'), '12월 1일 화 쓰지 않고 다른 곳을 누르면 사라집니다');
+  assert.equal(dayHeadingText(tempDec1, '2026-12-01'), '12월 1일 (화) 쓰지 않고 다른 곳을 누르면 사라집니다');
 
   const tempDec20 = renderV4([], { initialOpenBuckets: ['2026-12-01'], initialTempKey: 'day/2026-12-20' });
-  assert.equal(dayHeadingText(tempDec20, '2026-12-20'), '12월 20일 일 쓰지 않고 다른 곳을 누르면 사라집니다');
+  assert.equal(dayHeadingText(tempDec20, '2026-12-20'), '12월 20일 (일) 쓰지 않고 다른 곳을 누르면 사라집니다');
 
   const tempJan1 = renderV4([], { initialOpenBuckets: ['2027-01-01'], initialTempKey: 'day/2027-01-01' });
-  assert.equal(dayHeadingText(tempJan1, '2027-01-01'), '1월 1일 금 쓰지 않고 다른 곳을 누르면 사라집니다');
+  assert.equal(dayHeadingText(tempJan1, '2027-01-01'), '1월 1일 (금) 쓰지 않고 다른 곳을 누르면 사라집니다');
 
   // 4. Calendar sheet confirm buttons (month-start and regular days, jump and pick modes)
   const sheetJumpDec1 = renderToStaticMarkup(React.createElement(PhoneCalendarSheet, {
@@ -588,7 +593,7 @@ test('Today Tidy v1.3: 고른 날에 쓰는 동안 📅 버튼에 고른 날이 
   assert.ok(html.includes('이번 주 안에'));
 });
 
-test('Today Tidy v1.3 sim fix (3): 매달 1일에 "N월 안에"가 있을 때 "N월 남은 날"은 "비어 있음"이 아니라 "위에 n개 ↑"를 보인다', () => {
+test('오늘 화면 정리 3 (12/5): 매달 1일에 "N월 안에"가 있어도 빈 "N월 남은 날"·"1월~3월" 줄은 보이지 않고, 접힌 줄이 그 일을 든다', () => {
   const dec1 = '2026-12-01';
   const tasks = [
     mkTask('t1', '아침 회의', { do_date: dec1 }),
@@ -599,19 +604,10 @@ test('Today Tidy v1.3 sim fix (3): 매달 1일에 "N월 안에"가 있을 때 "N
 
   // Fold row holds the two "12월 안에" tasks (today v5: the phone box names the month)
   assert.ok(html.includes('12월 안에'));
-
-  // 12월 남은 날 bucket must NOT say "비어 있음" and must show "위에 2개 ↑"
-  const decBucketIdx = html.indexOf('data-v4-bucket="2026-12-01"');
-  assert.ok(decBucketIdx >= 0, '12월 남은 날 bucket rendered standalone');
-  const nextBucketIdx = html.indexOf('data-v4-bucket="2027-01-01"');
-  const decBucketHtml = html.slice(decBucketIdx, nextBucketIdx);
-  assert.ok(decBucketHtml.includes('12월 남은 날'));
-  assert.ok(decBucketHtml.includes('위에 2개 ↑'), 'shows 위에 2개 ↑ pointing to fold row');
-  assert.ok(!decBucketHtml.includes('비어 있음'), 'must never say 비어 있음 while 12월 안에 tasks exist');
-
-  // Remaining consecutive empty months (1월~3월) still fold cleanly
-  assert.ok(html.includes('<b>1월~3월</b>'));
-  assert.ok(html.includes(' · 비어 있음'));
+  // No '12월 남은 날 · 위에 2개 ↑', no '1월~3월 · 비어 있음'.
+  assert.ok(!html.includes('data-v4-bucket="'));
+  assert.ok(!html.includes('위에 2개'));
+  assert.ok(!html.includes('비어 있음'));
 });
 
 test('태블릿/PC(phone: false) 및 비미리보기 렌더링 유지: v1.3 폰 변경이 태블릿/PC에 영향을 주지 않는다', () => {
@@ -635,8 +631,8 @@ test('태블릿/PC(phone: false) 및 비미리보기 렌더링 유지: v1.3 폰 
   assert.ok(wideHtml.includes('data-v4-empty="2026-11-28"') && wideHtml.includes('data-v4-empty="2026-11-29"'), 'each empty day is its own row');
   assert.ok(!wideHtml.includes('28~29일 · 비어 있음'));
   assert.ok(!wideHtml.includes('날짜 고르기') && !wideHtml.includes('data-v4-bucket-pick'));
-  assert.ok(/data-v4-bucket-toggle="2027-01-01"[^>]*data-v4-bucket-sheet="2027-01-01"|data-v4-bucket-sheet="2027-01-01"[^>]*data-v4-bucket-toggle="2027-01-01"/.test(wideHtml),
-    'an empty month row opens the calendar sheet');
+  // 오늘 화면 정리 3 (12/5): an empty month row is not shown on PC either.
+  assert.ok(!wideHtml.includes('data-v4-bucket-toggle="2027-01-01"'), 'no empty month row');
   assert.ok(!wideHtml.includes('12월 남은 날~2월'));
 
   // Non-preview gate & expanded empty runs re-folding on tab leave (component state only, unmounted when tab !== 'today')

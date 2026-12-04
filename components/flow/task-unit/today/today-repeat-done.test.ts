@@ -446,7 +446,8 @@ test('3. 끝낸 일 N ▾ 줄: 개수·정렬·내일 미리 체크 제외·여�
   assert.ok(doneListHtml.includes('data-v4-repeat-mark=""'));
   assert.ok(doneListHtml.includes('>업무</span>'));
   assert.ok(doneListHtml.includes('>생활</span>'));
-  assert.ok(doneListHtml.includes('>폴더 없음</span>'));
+  // 오늘 화면 정리 3 (12/5): a done row without a folder has no '폴더 없음' tail (a folder's name stays).
+  assert.ok(!doneListHtml.includes('>폴더 없음</span>'));
   assert.ok(doneListHtml.includes('data-v4-done-part="true"'));
   assert.ok(doneListHtml.includes('여기까지'));
   assert.ok(!doneListHtml.includes('<textarea'), 'done rows open 자세히 on title tap instead of inline textarea');

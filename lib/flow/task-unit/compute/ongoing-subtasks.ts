@@ -47,6 +47,27 @@ export function visibleOngoingSubtasks<T>(
   return { shown: subtasks.slice(0, limit), hiddenCount: subtasks.length - limit, canCollapse: false };
 }
 
+/**
+ * 오늘 화면 정리 3 (12/5, 하위는 한 화면에 한 번): a subtask with its own later day ('따로 정하기', after today) is listed on
+ * that day's list (SubDayRows), so the 하는 중 row keeps only the others (no own date, today, earlier) and sums the rest up.
+ */
+export function splitOngoingSubtasks<T extends Pick<TuTask, 'parent_id' | 'do_unit' | 'do_date'>>(subtasks: readonly T[], today: string): { here: T[]; later: T[] } {
+  const here: T[] = [], later: T[] = [];
+  for (const s of subtasks) (ownDated(s) && s.do_unit === 'day' && isTuDate(s.do_date ?? '') && s.do_date! > today ? later : here).push(s);
+  return { here, later };
+}
+
+/** The one line in their place: '하위 1/2 · 다음 12/7 책 B' (all subtasks counted; the next open later one by day and time). */
+export function ongoingLaterSummary(
+  all: readonly Pick<TuTask, 'status'>[],
+  later: readonly Pick<TuTask, 'status' | 'do_date' | 'do_time' | 'title' | 'sort_key' | 'id'>[],
+): string {
+  const progress = ongoingSubtaskProgress(all);
+  const next = later.filter(t => t.status !== 'done' && t.do_date)
+    .sort((a, b) => a.do_date!.localeCompare(b.do_date!) || (a.do_time ?? '99').localeCompare(b.do_time ?? '99') || compareOrder(a, b))[0];
+  return '하위 ' + progress.label + (next ? ' · 다음 ' + slashDay(next.do_date!) + ' ' + (next.title.trim() || '제목 없음') : '');
+}
+
 /** Label for collapsed subtasks under an ongoing row: '2개 더', or null when none are hidden. */
 export function ongoingSubtaskMoreLabel(hiddenCount: number): string | null {
   return hiddenCount > 0 ? `${hiddenCount}개 더` : null;

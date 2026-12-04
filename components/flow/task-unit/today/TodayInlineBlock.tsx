@@ -308,6 +308,7 @@ export function TodayInlineBlock({
       )}
       {tail}
       {children}
+      {v4?.beforeDone}
       <TodayDoneFold
         store={store}
         today={today}

@@ -39,7 +39,9 @@ function makeStore(tasks: TuTask[], records: TuDayRecord[] = [], notes: RecordNo
 // V4Days reads the store from the rendered block's props, as TuToday's render passes it.
 const makeRender = (store: TuStore): RenderBlock => (block, options = {}) => React.createElement('section', { 'data-test-block': (block.unit ?? 'day') + '/' + (block.date ?? ''), store } as Record<string, unknown>,
   options.v4?.head && !options.v4.hideHead ? React.createElement('h2', null, options.v4.head) : null,
-  block.unfiled.filter(l => !l.depth).map(l => React.createElement('div', { key: l.task.id }, l.task.title)));
+  block.unfiled.filter(l => !l.depth).map(l => React.createElement('div', { key: l.task.id }, l.task.title)),
+  // 오늘 화면 정리 3: 하는 중 sits inside today's block, above its done fold (DayBlock's v4.beforeDone).
+  options.v4?.beforeDone ?? null);
 function days(tasks: TuTask[], extra: Partial<React.ComponentProps<typeof V4Days>> = {}) {
   return renderToStaticMarkup(React.createElement(V4Days, { today: TODAY, start: TODAY, end: '2027-01-31', repeatEnd: '2026-12-30',
     blocks: buildTaskBlocks(tasks, [], TODAY), render: makeRender(makeStore(tasks)), repeats: [], occurrences: [], paused: new Set<string>(), memoDays: new Set<string>(),
@@ -174,7 +176,9 @@ test('하는 중 row: a start in the future (an older row) reads today', () => {
 const navRender = (store: TuStore): RenderBlock => (block, options = {}) => React.createElement('section', { 'data-test-block': (block.unit ?? 'day') + '/' + (block.date ?? ''), store } as Record<string, unknown>,
   options.v4?.head && !options.v4.hideHead ? React.createElement('h2', null, React.createElement('button', { type: 'button', 'data-v4-nav-stop': options.v4.nav?.stop,
     'data-v4-nav-id': options.v4.nav?.id, 'data-v4-nav-target': options.v4.nav?.target, onClick: options.v4.onHead }, options.v4.head)) : null,
-  block.unfiled.filter(l => !l.depth).map(l => React.createElement('div', { key: l.task.id }, l.task.title)));
+  block.unfiled.filter(l => !l.depth).map(l => React.createElement('div', { key: l.task.id }, l.task.title)),
+  // 오늘 화면 정리 3: 하는 중 sits inside today's block, above its done fold (DayBlock's v4.beforeDone).
+  options.v4?.beforeDone ?? null);
 test('opened row: an empty month reads as a write slot "+ 11월 안에 쓰기" on the same head button (11/30, no month task); a month task shows the sub-head', () => {
   const day = '2026-11-30';
   const open = (tasks: TuTask[]) => renderToStaticMarkup(React.createElement(V4Days, { today: day, start: day, end: '2027-01-31', repeatEnd: '2026-12-28',

@@ -207,6 +207,9 @@ test('V4Days 배치: PC(phone=false)는 날짜 머리 바로 아래, 폰(phone=t
     options.v4?.head && !options.v4.hideHead ? React.createElement('h2', { 'data-test-head': block.date ?? '' }, options.v4.head) : null,
     options.before ?? null,
     block.unfiled.filter(l => !l.depth).map(l => React.createElement('div', { key: l.task.id, 'data-test-task': l.task.id }, l.task.title)),
+    // 오늘 화면 정리 3 (12/5): on the phone 하는 중 sits in today's block, above its done fold.
+    options.v4?.beforeDone ?? null,
+    React.createElement('div', { 'data-test-done-fold': '' }),
   );
   const ongoingProp = {
     count: ogTasks.length,
@@ -247,6 +250,9 @@ test('V4Days 배치: PC(phone=false)는 날짜 머리 바로 아래, 폰(phone=t
   const phoneTaskAt = phoneHtml.indexOf('data-test-task="t1"');
   const phoneOgAt = phoneHtml.indexOf('data-v4-row="ongoing"');
   assert.ok(phoneTaskAt >= 0 && phoneOgAt > phoneTaskAt, '폰: 오늘 할 일 아래에 기존 하는 중 섹션 유지');
+  // 오늘 화면 정리 3: 오늘 남은 일 → 하는 중 → 끝낸 일 (the done fold comes after 하는 중 on the phone).
+  const phoneDoneAt = phoneHtml.indexOf('data-test-done-fold=""', phoneHtml.indexOf('data-test-block="day/' + TODAY + '"'));
+  assert.ok(phoneDoneAt > phoneOgAt, '폰: 끝낸 일 접기는 하는 중 아래');
   assert.doesNotMatch(phoneHtml, /data-v4-pc-ongoing/, '폰에서는 PC 요약 바를 쓰지 않음');
 });
 

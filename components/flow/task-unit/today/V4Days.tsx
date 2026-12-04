@@ -7,8 +7,8 @@ import { addDays, weekday } from '../../../../lib/flow/task-unit/compute/dates';
 import { blockKey, type TuDayBlock } from '../../../../lib/flow/task-unit/compute/today-window';
 import { getBlock, monthOf, periodStart, rootCount, todayPeriodLabel, type PeriodUnit, type TaskBlocks } from '../../../../lib/flow/task-unit/compute/workspace';
 import {
-  activePhoneBucketMonth, bucketLabel, bucketMonthFoldCount, bucketOpenCount,
-  dismissRepeatHint, emptyBucketGroupLabel, emptyDayLabel, emptyRunLabel, groupEmptyBuckets, periodFold, periodRangeLabel,
+  activePhoneBucketMonth, bucketLabel, bucketOpenCount,
+  dismissRepeatHint, emptyDayLabel, FOLD_SUMMARY_HEAD, foldSummaryParts, groupEmptyBuckets, periodFold, periodRangeLabel,
   phoneDateHeadLabel, planV4Rows, readOpenBuckets, readRepeatHintState, recordRepeatHintSeen, shouldShowRepeatHint,
   writeOpenBuckets, type V4Bucket, type V4Row,
 } from '../../../../lib/flow/task-unit/compute/today-v4';
@@ -988,19 +988,14 @@ export function V4Days({
         heading: unit === 'day' ? undefined : todayPeriodLabel(unit as PeriodUnit, date, L.today), showGroupMove: unit === 'day',
         showBlank: shown && writeFolder?.key !== key,
         v4: { head: (phone && isToday) || isInlineEmptyDay ? null : toScreen ? <>{head}<span className={v4.dayGo} aria-hidden="true">›</span></> : head, headClass: headClass + (isToday ? ' ' + v4.today : '') + (toScreen ? ' ' + v4.dhGo : ''), hideHead: (phone && isToday) || isInlineEmptyDay, headVerb: toScreen ? '그날 보기' : undefined, onHead: e => toScreen ? onDayScreen!(date) : openHead(key, e.currentTarget), nav: navHead, writeFolder: writeFolder?.key === key ? writeFolder.folder : null,
+          // 오늘 화면 정리 3 (12/5, phone): 하는 중 sits above today's done fold (PC keeps it under the date head).
+          beforeDone: phone && isToday ? ongoingSection() : undefined,
           foldDone: unit === 'day', hideDone: false, todayFoldDone: isToday, initialDoneOpen: isToday ? initialDoneOpen : undefined, doneOpenStorage: isToday ? doneOpenStorage : undefined, foldClass: v4.donef, sectionClass: v4.section + (isToday && !phone ? ' ' + d4.todayArea : '') + (isTodayInline ? ' ' + v4.todayInlineWriteSection + (!phone ? ' ' + v4.todayInlineWide : '') : '') + (isFuture ? ' ' + v4.futureSection : '') + (isInlineEmptyDay ? ' ' + v4.inlineWriteSection : '') },
       })}
     </div>;
   }
   const dayOpen = (date: string) => openRoots(getBlock(blocks, 'day', date)) + (repeatRows.open.get(blockKey('day', date)) ?? 0);
   const periodOpen = (unit: PeriodUnit, date: string) => openRoots(getBlock(blocks, unit, date)) + (repeatRows.open.get(blockKey(unit, date)) ?? 0);
-  function scrollToPeriods() {
-    const view = scroller();
-    const target = view?.querySelector<HTMLElement>('[data-v4-row="periods"]');
-    if (!view || !target) return;
-    markJump(view);
-    view.scrollTo({ top: Math.max(0, view.scrollTop + target.getBoundingClientRect().top - view.getBoundingClientRect().top - 8), behavior: 'smooth' });
-  }
   function handleWriteMonth(month: string) {
     setCalSheet(null);
     const key = blockKey('month', month);
@@ -1044,10 +1039,12 @@ export function V4Days({
     if (view) scrollToDay(view, date);
   }
   function renderDay(date: string, inBucket = false) {
-    const showMonth = inBucket || date.slice(0, 7) !== L.today.slice(0, 7);
+    // 오늘 화면 정리 3 (12/5): '7 월' read as July. The head reads '7일 (월)', and '1월 2일 (토)' in another month (phone and PC).
+    void inBucket;
+    const showMonth = date.slice(0, 7) !== L.today.slice(0, 7);
     const dayHead = (tag: string | null, meta: string) => <>{showMonth && <span className={v4.dm}>{Number(date.slice(5, 7))}월</span>}
-      <span className={v4.dn}>{Number(date.slice(8))}{showMonth ? '일' : ''}</span>
-      <span className={v4.wd} data-wd={weekday(date)}>{WEEKDAY[weekday(date) - 1]}</span>{tag && <span className={v4.tag + (tag === '내일' ? ' ' + v4.soft : '')}>{tag}</span>}
+      <span className={v4.dn}>{Number(date.slice(8))}일</span>
+      <span className={v4.wd} data-wd={weekday(date)}>({WEEKDAY[weekday(date) - 1]})</span>{tag && <span className={v4.tag + (tag === '내일' ? ' ' + v4.soft : '')}>{tag}</span>}
       <span className={v4.meta}>{meta}</span></>;
     const isToday = date === L.today;
     const open = dayOpen(date);
@@ -1107,7 +1104,11 @@ export function V4Days({
     // 오늘 화면 정리 2 — D3: '올해 안에 N' joins the row only when N > 0 (integration note 12/4).
     const only = (unit: 'week' | 'month' | 'year') => !fold.done && (unit === 'week' ? fold.week > 0 : fold.week === 0)
       && (unit === 'month' ? fold.month > 0 : fold.month === 0) && (unit === 'year' ? fold.year > 0 : fold.year === 0);
-    const yearPart = fold.year > 0 ? (phone ? <> · <b className={v4.wkTitle}>올해 안에</b> {fold.year}</> : <> · 올해 안에 <b>{fold.year}</b></>) : null;
+    // 오늘 화면 정리 3 (12/5): the mixed row ('이번 주 안에 0 · 12월 안에 1 · 끝냄 1') counts the open tasks set for this
+    // week / this month / this year (with the ones due then) and the finished ones among them. It says so first
+    // ('기간 할 일 · 12월 안에 1 · 끝냄 1') and leaves out the zeros; with nothing to count it is not shown.
+    const summary = foldSummaryParts(fold, thisMonthIn);
+    if (!summary.length && !foldOpen && !busy && !writingFold) return null;
     const label = og
       ? <span className={phone ? v4.wkMix : undefined} data-v4-fold-ongoing="">{parts.map(([name, n], i) => <Fragment key={name}>{i ? ' · ' : ''}<b className={v4.wkTitle}>{name}</b> {n}</Fragment>)}{fold.done ? <> · 끝냄 {fold.done}</> : null}</span>
       : phone
@@ -1117,8 +1118,8 @@ export function V4Days({
           ? <><b className={v4.wkTitle}>{thisMonthIn}</b><small className={v4.wkRange}>{periodRangeLabel('month', periodStart('month', L.today))}</small></>
           : only('year')
             ? <><b className={v4.wkTitle}>올해 안에</b><small className={v4.wkRange}>{periodRangeLabel('year', periodStart('year', L.today))}</small></>
-            : <span className={v4.wkMix}><b className={v4.wkTitle}>이번 주 안에</b> {fold.week} · <b className={v4.wkTitle}>{thisMonthIn}</b> {fold.month}{yearPart}{fold.done ? <> · 끝냄 {fold.done}</> : null}</span>)
-      : <span>이번 주 안에 <b>{fold.week}</b> · 이번 달 안에 <b>{fold.month}</b>{yearPart}{fold.done ? <> · 끝냄 {fold.done}</> : null}</span>;
+            : <span className={v4.wkMix} data-v4-fold-summary="">{FOLD_SUMMARY_HEAD}{summary.map(([name, n]) => <Fragment key={name}> · {name === '끝냄' ? name : <b className={v4.wkTitle}>{name}</b>} {n}</Fragment>)}</span>)
+      : <span data-v4-fold-summary="">{FOLD_SUMMARY_HEAD}{summary.map(([name, n]) => <Fragment key={name}> · {name === '끝냄' ? <>끝냄 {n}</> : <>{name === thisMonthIn ? '이번 달 안에' : name} <b>{n}</b></>}</Fragment>)}</span>;
     if (!foldOpen && !busy && !writingFold) {
       if (phone) {
         const countBadge = og ? '▾' : only('week')
@@ -1249,14 +1250,9 @@ export function V4Days({
       const isExpanded = row.dates.some(d => L.expandedEmpty.has(d));
       const rangeKey = row.dates[0] + '..' + row.dates[row.dates.length - 1];
       if (!isExpanded) {
-        const runLabel = emptyRunLabel(row.dates, L.today);
-        const btn = <button type="button" key={row.key} data-v4-row={row.key} data-v4-empty-run={rangeKey} data-tu-day={row.dates[0]}
-          data-v4-nav-stop="folded-empty-days" data-v4-nav-id={'empty-run/' + rangeKey}
-          data-v4-nav-folded="true" data-v4-nav-expand-dates={row.dates.join(',')}
-          className={v4.empRowPhone + ' ' + v4.navRow} aria-expanded="false"
-          onClick={() => expandEmptyRun(row.dates)}>
-          <b>{runLabel}</b><span className={v4.navHint} data-v4-nav-hint="">{FOLDED_ROW_HINT}</span><span className={v4.empCaret} aria-hidden="true">▾</span></button>;
-        return !hasNextWeekRow && row.dates.includes(lNextWeek) ? <Fragment key={row.key}>{renderEmptyNextWeek()}{btn}</Fragment> : btn;
+        // 오늘 화면 정리 3 (12/5): a folded run of empty days ('9~12일 · 비어 있음') is noise; it is not shown. The date head's
+        // calendar still writes on any of those days. The '다음 주 안에' write row that sat before it stays.
+        return !hasNextWeekRow && row.dates.includes(lNextWeek) ? <Fragment key={row.key}>{renderEmptyNextWeek()}</Fragment> : null;
       }
       return <div key={row.key} data-v4-row={row.key} data-v4-empty-expanded={rangeKey} className={v4.empRunExpanded}>
         {row.dates.map((date, idx) => {
@@ -1277,27 +1273,9 @@ export function V4Days({
         })}
       </div>;
     }
-    if (row.kind === 'bucket-group') {
-      const first = row.buckets[0], last = row.buckets[row.buckets.length - 1];
-      const label = emptyBucketGroupLabel(row.buckets, L.today);
-      const needsDivider = !sawPhoneBucket;
-      sawPhoneBucket = true;
-      return <Fragment key={row.key}>
-        {needsDivider && <div className={v4.bucketDivider} aria-hidden="true" />}
-        <div data-v4-row={row.key} data-v4-bucket={first.month} data-v4-bucket-from={first.from}
-          data-v4-bucket-range={first.month + '..' + last.month} data-v4-bucket-empty-group=""
-          className={v4.bucketWrap + ' ' + v4.bucketEmptyGroup}>
-          <button type="button" className={v4.bucketPhone + ' ' + v4.navRow} data-v4-bucket-toggle={first.month}
-            data-v4-bucket-sheet={first.month}
-            data-v4-nav-stop="folded-months" data-v4-nav-id={'bucket-group/' + first.month + '..' + last.month}
-            data-v4-nav-folded="true" data-v4-nav-section="true"
-            data-v4-nav-expand-months={row.buckets.map(b => b.month).join(',')}
-            onClick={() => setCalSheet({ mode: 'bucket', initial: first.from })}>
-            <b>{label}</b><span className={v4.bucketEmptyHint}> · 비어 있음</span><span className={v4.navHint} data-v4-nav-hint="">{FOLDED_ROW_HINT}</span><span className={v4.bucketChevron} aria-hidden="true">›</span>
-          </button>
-        </div>
-      </Fragment>;
-    }
+    // 오늘 화면 정리 3 (12/5): empty months ('1월~3월 · 비어 있음') are not shown; the date head's calendar writes there.
+    // An empty month with only '이번 달 안에' tasks above ('12월 남은 날 · 위에 N개 ↑') is not shown either.
+    if (row.kind === 'bucket-group') return null;
     if (row.kind === 'bucket') {
       const monthNum = Number(row.month.slice(5, 7));
       const label = bucketLabel(row, L.today);
@@ -1308,39 +1286,15 @@ export function V4Days({
       const writingHere = writing === monthBlockKey || live === monthBlockKey;
       const isOpen = (openBuckets.has(row.month) && (hasAny || writingHere)) || bucketBusy;
       const showMonthBlock = (row.hasMonthBlock && (row.monthHasContent || writingHere)) || (!row.hasMonthBlock && !foldOpen && writingHere);
-      const aboveOpen = bucketMonthFoldCount(row, periodOpen);
-      const aboveAll = row.hasMonthBlock ? 0 : (rootCount(getBlock(blocks, 'month', row.month)) + (repeatRows.all.get(monthBlockKey) ?? 0));
-      const aboveCount = aboveOpen || aboveAll;
-      const hasAbove = !row.hasMonthBlock && (aboveCount > 0 || !!row.monthFoldHasContent);
-      const fromExpandedGroup = expandedBucketGroupMap.has(row.month);
+      // 오늘 화면 정리 3 (12/5): an empty month ('1월 · 비어 있음', '12월 남은 날 · 위에 N개 ↑') is not shown (phone and PC).
+      if (!hasAny && !isOpen) return null;
       if (phone) {
         const needsDivider = !sawPhoneBucket;
         sawPhoneBucket = true;
         return <Fragment key={row.key}>
           {needsDivider && <div className={v4.bucketDivider} aria-hidden="true" />}
           <div data-v4-row={row.key} data-v4-bucket={row.month} data-v4-bucket-open={isOpen ? 'true' : 'false'} data-v4-bucket-from={row.from} className={v4.bucketWrap}>
-            {!hasAny && !isOpen ? (
-              hasAbove ? (
-                <button type="button" className={v4.bucketPhone + ' ' + v4.bucketPhoneHas + ' ' + v4.navRow} data-v4-bucket-toggle={row.month}
-                  data-v4-bucket-above-btn={row.month}
-                  data-v4-nav-stop="bucket-empty" data-v4-nav-id={'bucket/' + row.month}
-                  data-v4-nav-target={monthBlockKey} data-v4-nav-section="true"
-                  onClick={() => { setFoldOpen(true); scrollToPeriods(); }}>
-                  <b>{label}</b>
-                  <span className={v4.bucketAbove} data-v4-bucket-above="">위에 {aboveCount || 1}개 ↑</span>
-                </button>
-              ) : (
-                <button type="button" className={v4.bucketPhone + ' ' + v4.navRow} data-v4-bucket-toggle={row.month}
-                  data-v4-bucket-sheet={row.month}
-                  data-v4-nav-stop="bucket-empty" data-v4-nav-id={'bucket/' + row.month}
-                  data-v4-nav-target={monthBlockKey} data-v4-nav-section="true"
-                  data-v4-nav-collapsible={fromExpandedGroup ? 'bucket-group:' + row.month : undefined}
-                  onClick={() => setCalSheet({ mode: 'bucket', initial: row.from })}>
-                  <b>{label}</b><span className={v4.bucketEmptyHint}> · 비어 있음</span><span className={v4.navHint} data-v4-nav-hint="">{bucketEmptyNavHint(row.month)}</span><span className={v4.bucketChevron} aria-hidden="true">›</span>
-                </button>
-              )
-            ) : (
-              <button type="button" className={v4.bucketPhone + ' ' + v4.bucketPhoneHas + (isOpen ? ' ' + v4.bucketPhoneOpen : '') + ' ' + v4.navRow}
+            <button type="button" className={v4.bucketPhone + ' ' + v4.bucketPhoneHas + (isOpen ? ' ' + v4.bucketPhoneOpen : '') + ' ' + v4.navRow}
                 data-v4-bucket-toggle={row.month} data-v4-bucket-target={monthBlockKey}
                 data-v4-nav-stop={isOpen ? 'bucket-open' : 'bucket-folded'}
                 data-v4-nav-id={'bucket/' + row.month}
@@ -1351,11 +1305,9 @@ export function V4Days({
                 aria-expanded={isOpen}
                 onClick={() => setBucketOpen(row.month, !isOpen)}>
                 <b>{label}</b>
-                {hasAbove && <span className={v4.bucketAbove} data-v4-bucket-above="">위에 {aboveCount || 1}개 ↑</span>}
                 {!isOpen && <span className={v4.navHint} data-v4-nav-hint="">{FOLDED_ROW_HINT}</span>}
                 <span className={v4.bucketPhoneCount}>{count > 0 ? count + ' ' : ''}{isOpen ? '▴' : '▾'}</span>
               </button>
-            )}
             {isOpen && <div className={v4.bucketBody} data-v4-bucket-body={row.month}>
               {showMonthBlock && block('month', row.month, <span className={v4.bucketSub}>{monthNum}월 안에</span>, {}, v4.gl)}
               {row.weeks.map(ws => block('week', ws, <span className={v4.lb}>{todayPeriodLabel('week', ws, L.today)}</span>, {}, v4.gl))}
@@ -1369,30 +1321,18 @@ export function V4Days({
         </Fragment>;
       }
       return <div key={row.key} data-v4-row={row.key} data-v4-bucket={row.month} data-v4-bucket-open={isOpen ? 'true' : 'false'} data-v4-bucket-from={row.from} className={v4.bucketWrap}>
-        <div className={v4.bucket + (!hasAny && !isOpen ? ' ' + v4.bucketEmpty : '') + (isOpen ? ' ' + v4.bucketOpen : '')}>
+        <div className={v4.bucket + (isOpen ? ' ' + v4.bucketOpen : '')}>
           <button type="button" className={v4.bucketToggle + ' ' + v4.navRow} data-v4-bucket-toggle={row.month} data-v4-bucket-target={monthBlockKey}
-            data-v4-nav-stop={!hasAny && !isOpen ? 'bucket-empty' : (isOpen ? 'bucket-open' : 'bucket-folded')}
+            data-v4-nav-stop={isOpen ? 'bucket-open' : 'bucket-folded'}
             data-v4-nav-id={'bucket/' + row.month}
-            data-v4-nav-target={!hasAny && !isOpen ? monthBlockKey : undefined}
             data-v4-nav-folded={hasAny && !isOpen ? 'true' : undefined}
             data-v4-nav-collapsible={isOpen ? 'bucket:' + row.month : undefined}
             data-v4-nav-bucket={row.month}
             data-v4-nav-section="true"
             aria-expanded={hasAny ? isOpen : undefined}
-            data-v4-bucket-sheet={!hasAny && !hasAbove ? row.month : undefined}
-            onMouseDown={e => { if (!hasAny) e.preventDefault(); }}
-            onClick={() => {
-              if (!hasAny && hasAbove) { setFoldOpen(true); scrollToPeriods(); return; }
-              // PC 오늘 맞춤 (11/27): as on the phone, an empty month opens the calendar with '그달 안에 쓰기'.
-              if (!hasAny) setCalSheet({ mode: 'bucket', initial: row.from });
-              else setBucketOpen(row.month, !isOpen);
-            }}>
+            onClick={() => { if (hasAny) setBucketOpen(row.month, !isOpen); else setCalSheet({ mode: 'bucket', initial: row.from }); }}>
             <b>{label}</b>
-            {!hasAny && !isOpen && hasAbove
-              ? <span className={v4.bucketAbove} data-v4-bucket-above=""> · 위에 {aboveCount || 1}개 ↑</span>
-              : !hasAny && !isOpen
-              ? <><span className={v4.bucketEmptyHint}> · 비어 있음</span><span className={v4.navHint} data-v4-nav-hint="">{bucketEmptyNavHint(row.month)}</span></>
-              : <>{!isOpen && <span className={v4.navHint} data-v4-nav-hint="">{FOLDED_ROW_HINT}</span>}<span className={v4.bucketCount}>{count > 0 ? count + ' ' : ''}{isOpen ? '▴' : '▾'}</span></>}
+            {!isOpen && <span className={v4.navHint} data-v4-nav-hint="">{FOLDED_ROW_HINT}</span>}<span className={v4.bucketCount}>{count > 0 ? count + ' ' : ''}{isOpen ? '▴' : '▾'}</span>
           </button>
         </div>
         {isOpen && <div className={v4.bucketBody} data-v4-bucket-body={row.month}>
@@ -1443,7 +1383,6 @@ export function V4Days({
     if (phone && isToday) {
       return <Fragment key={row.key}>
         {renderDay(date, false)}
-        {ongoingSection()}
         {todayAfter}
         {foldRow()}
         {todayEnd}

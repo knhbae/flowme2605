@@ -239,7 +239,8 @@ test("완료 기준 (다): 접힌 줄에 '올해 안에 N' (N > 0일 때만), �
   const tasks = [slides, minutes, goal];
   const placed = placedTodayIds(tasks, blocksNow, TODAY);
   const pc = days(tasks, false, placed);
-  assert.ok(pc.includes('이번 주 안에 <b>1</b> · 이번 달 안에 <b>0</b> · 올해 안에 <b>1</b>'), 'PC row: the placed one left the count');
+  // 오늘 화면 정리 3 (12/5): the row says what it counts ('기간 할 일') and leaves out the zeros (이번 달 안에 0).
+  assert.ok(pc.includes('기간 할 일 · 이번 주 안에 <b>1</b> · 올해 안에 <b>1</b>'), 'PC row: the placed one left the count');
   const phone = days(tasks, true, placed);
   assert.match(phone, /올해 안에<\/b> 1/);
   const open = days(tasks, true, placed, true);

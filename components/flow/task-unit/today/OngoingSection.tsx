@@ -10,8 +10,8 @@ import { createPortal } from 'react-dom';
 import { formatSlotStarts } from '../../../../lib/flow/task-unit/compute/line-time';
 import { isImeComposing } from '../../../../lib/flow/task-unit/compute/line-input';
 import {
-  buildOngoingSubtaskCreateOps, cleanSubtaskDraft, ONGOING_DETAIL_SUB, ongoingSubtaskMoreLabel,
-  ongoingSubtaskProgress, ongoingSubtasks, shouldSubmitSubtaskKey, subtaskOwnWhenLabel, visibleOngoingSubtasks,
+  buildOngoingSubtaskCreateOps, cleanSubtaskDraft, ONGOING_DETAIL_SUB, ongoingLaterSummary, ongoingSubtaskMoreLabel,
+  ongoingSubtaskProgress, ongoingSubtasks, shouldSubmitSubtaskKey, splitOngoingSubtasks, subtaskOwnWhenLabel, visibleOngoingSubtasks,
 } from '../../../../lib/flow/task-unit/compute/ongoing-subtasks';
 import {
   formatPcOngoingSummary, isPcOngoingNarrow, PC_ONGOING_EXPANDED_LIMIT, pcOngoingMoreLabel,
@@ -223,8 +223,11 @@ export function OngoingSection({ store, tasks, folders, today, writable = ONGOIN
   // 옮기기 v2: a 하는 중 row drags like a line (phone long press, PC ⋮⋮ grip); on a day it gets that date and stays 하는 중
   // (모델 v2, task.move keeps the marker).
   const item = (r: Row) => {
-    const { shown: shownSubs, hiddenCount, canCollapse } = visibleOngoingSubtasks(r.subtasks, expandedSubs.has(r.task.id));
+    // 오늘 화면 정리 3 (12/5): a subtask with its own later day is on that day's list; here one line sums them up.
+    const { here, later } = splitOngoingSubtasks(r.subtasks, today);
+    const { shown: shownSubs, hiddenCount, canCollapse } = visibleOngoingSubtasks(here, expandedSubs.has(r.task.id));
     const subMoreText = ongoingSubtaskMoreLabel(hiddenCount);
+    const laterText = later.length ? ongoingLaterSummary(r.subtasks, later) : null;
     return <Fragment key={r.task.id}>
       <div className={og.row} data-v4-ongoing={r.task.id} data-v4-ongoing-mode={r.state.mode} data-tu-drag={store.readOnly ? undefined : r.task.id}>
         {!store.readOnly && <span data-tu-grip="" aria-hidden="true">⋮⋮</span>}
@@ -269,6 +272,9 @@ export function OngoingSection({ store, tasks, folders, today, writable = ONGOIN
               onClick={() => toggleSubs(r.task.id)}
             >접기 ▴</button>
           )}
+          {laterText && (actions
+            ? <button type="button" className={og.subMore} data-v4-ongoing-sub-later={r.task.id} onClick={() => actions.openDetail(r.task.id)}>{laterText}</button>
+            : <span className={og.subMore} data-v4-ongoing-sub-later={r.task.id}>{laterText}</span>)}
         </div>
       )}
     </Fragment>;

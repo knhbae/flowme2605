@@ -277,12 +277,16 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     const open=()=>{if(!wide)setPast(false);setTab('today');setPanel('overdue');setSideAsk('calendar');};
     window.addEventListener(OPEN_OVERDUE_EVENT,open);return ()=>window.removeEventListener(OPEN_OVERDUE_EVENT,open);
   },[preview,wide]);
+  // 오늘 화면 정리 3 (12/5): the chosen line is grey only while its 자세히 is the right column; when that closes (the
+  // calendar comes back, another tab) the grey goes with it, even though the chosen task is remembered.
+  const selShown=preview && wide && !!actions.detail && sideShown(desktop?'pc':'tablet',tab,actions.detail)
+    && sideView(sideAsk,actions.detail,tab==='today' && panel==='overdue')==='detail';
   useEffect(()=>{
-    const area=app.current,id=actions.detail;if(!preview || !wide || !id || !area)return;
+    const area=app.current,id=actions.detail;if(!selShown || !id || !area)return;
     const rows=[...area.querySelectorAll<HTMLElement>('[data-tu-line="'+CSS.escape(id)+'"]')].filter(el=>!el.closest('[data-v4-side]'));
     for(const el of rows)el.setAttribute('data-v4-sel','');
     return ()=>{for(const el of rows)el.removeAttribute('data-v4-sel');};
-  },[preview,wide,actions.detail,tasks,tab,past]);
+  },[selShown,actions.detail,tasks,tab,past]);
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout>;
     // today-v4: while a line is being written, a new day waits until writing ends (the writing lock); timers sleep in

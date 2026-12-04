@@ -269,12 +269,13 @@ export function bucketLabel(bucket: Pick<V4Bucket, 'month' | 'partial'>, today: 
   const prefix = sameHorizon ? '' : bucket.month.slice(0, 4) + '년 ';
   return prefix + monthNum + (bucket.partial ? '월 남은 날' : '월');
 }
-/** Label for an empty day row inside the 7-day window: "27일 금", "12월 1일 화", "내일 · 26일 목". */
+/** Label for an empty day row inside the 7-day window: "27일 (금)", "12월 1일 (화)", "내일 · 26일 (목)" — the same words as a
+ * day head (오늘 화면 정리 3, 12/5): the month only when it is not today's month. */
 export function emptyDayLabel(date: string, today: string): string {
-  const wd = WEEKDAY_KO[weekday(date) - 1];
+  const wd = '(' + WEEKDAY_KO[weekday(date) - 1] + ')';
   const d = Number(date.slice(8));
   const m = Number(date.slice(5, 7));
-  const core = d === 1 ? m + '월 1일 ' + wd : d + '일 ' + wd;
+  const core = date.slice(0, 7) !== today.slice(0, 7) ? m + '월 ' + d + '일 ' + wd : d + '일 ' + wd;
   return date === addDays(today, 1) ? '내일 · ' + core : core;
 }
 /** Today Tidy v1.3 (B): label for an empty day or folded run of 2+ same-month empty days ("28~29일 · 비어 있음", "12월 1~3일 · 비어 있음"). */
@@ -284,6 +285,16 @@ export function emptyRunLabel(dates: readonly string[], today: string): string {
   const d1 = Number(first.slice(8)), d2 = Number(last.slice(8));
   const prefix = d1 === 1 ? Number(first.slice(5, 7)) + '월 ' : '';
   return prefix + d1 + '~' + d2 + '일 · 비어 있음';
+}
+/** 오늘 화면 정리 3 (12/5): the word in front of the folded period row, so its numbers say what they count. */
+export const FOLD_SUMMARY_HEAD = '기간 할 일';
+/**
+ * The folded period row's parts with the zeros left out ('기간 할 일 · 12월 안에 1 · 끝냄 1'): open tasks set for this week /
+ * this month / this year (those due then included) and the finished ones among them. Empty: nothing to count (row hidden).
+ */
+export function foldSummaryParts(fold: { week: number; month: number; year: number; done: number }, monthLabel: string): [string, number][] {
+  const parts: [string, number][] = [['이번 주 안에', fold.week], [monthLabel, fold.month], ['올해 안에', fold.year], ['끝냄', fold.done]];
+  return parts.filter(([, n]) => n > 0);
 }
 /** True when a month bucket has no tasks (including "이번 달 안에" tasks held above for today's month). */
 export function isBucketEmpty(bucket: Pick<V4Bucket, 'monthHasContent' | 'monthFoldHasContent' | 'days' | 'weeks'>): boolean {

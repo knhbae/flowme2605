@@ -45,6 +45,8 @@ export type BlockOptions = {
     initialDoneOpen?:boolean;
     /** Optional storage override for today's done fold state tests. */
     doneOpenStorage?:Pick<Storage, 'getItem' | 'setItem'>;
+    /** 오늘 화면 정리 3 (12/5, phone): sits between today's open lines and its done fold (오늘 남은 일 → 하는 중 → 끝낸 일). */
+    beforeDone?:React.ReactNode;
     /** 원하는 줄에 쓰기: the folder whose write line is open (shown even with nothing in it yet, as it will show once saved). */
     writeFolder?:string|null;
     /** Optional keyboard-nav attributes applied to the block header button (period write rows). */
