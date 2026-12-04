@@ -16,6 +16,7 @@ import type { TuTask, TuUnit } from '../../../../lib/flow/task-unit/model/types'
 import { useOptionalTaskActions } from '../actions/TaskActions';
 import { snack } from './preview-context';
 import dd from './TaskDetail.module.css';
+import line from '../line/TuLine.module.css';
 
 const name = (t: string) => t.trim() || '제목 없음';
 
@@ -56,8 +57,14 @@ export function SubDayRows({ store, unit, date, today, openDetail, shownRoots, f
         // 12/4 live feedback: the '하위 · 이사 준비 ›' part opens the task above (its 자세히 lists all its subtasks);
         // the name opens this one. Two taps in one row, 28px each (row ≥ 56px).
         const time = task.do_time ? task.do_time.slice(0, 5) : '';
+        // Codex next6 r1 FIX 6/7 (12/4): the row is a line to TaskActions — data-tu-line makes it one of the chosen lines
+        // (Ctrl/Shift click, [고르기] tap, data-tu-select-line), data-tu-drag lets a phone long press lift it over its buttons
+        // (as a 하는 중 row) and the ⋮⋮ grip drags it on PC. A drop goes through the same deliver → transferTasks own-day
+        // move as an indented subtask line (it stays a subtask; snack + 되돌리기). A plain tap still opens 자세히.
+        const movable = !store.readOnly;
         return (
-          <div key={task.id} className={dd.subRow} data-v4-subday-row={task.id}>
+          <div key={task.id} className={dd.subRow} data-v4-subday-row={task.id} data-tu-line={task.id} data-tu-drag={movable ? task.id : undefined}>
+            {movable && <span data-tu-grip="" aria-hidden="true">⋮⋮</span>}
             <button type="button" className={dd.subCheck} aria-pressed={done} aria-label={(done ? '끝냄 취소 · ' : '끝냄 · ') + name(task.title)}
               disabled={store.readOnly} onClick={() => void toggle(task)}><span aria-hidden="true">✓</span></button>
             <div className={dd.subBody}>
@@ -70,6 +77,7 @@ export function SubDayRows({ store, unit, date, today, openDetail, shownRoots, f
                   aria-label={'위 할 일 열기 · ' + name(parent.title)} onClick={() => open?.(parent.id)}>{subtaskTail(parent.title)} ›</button>
               </small>
             </div>
+            <button type="button" className={line.selectLine} data-tu-select-line="" aria-label={name(task.title) + ' 선택'} aria-pressed="false">✓</button>
           </div>
         );
       })}

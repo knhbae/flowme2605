@@ -282,3 +282,22 @@ test('6. 마감 목록·알림: 마감 있는 하위는 마감 목록에 한 건
   const morning = notices.find(n => n.kind === 'morning');
   assert.ok(morning && morning.text.includes('오늘 마감 1개'), 'subtask due today counts in morning due summary');
 });
+
+// Codex next6 r1 FIX 5 (12/4): a 하위 할 일 due 12/5 shows in '곧 마감' and again in '이번 주 마감'. An ordinary task with the
+// same deadline does the same today (no dedupe between DueSoonPastRows and foldDueTasks), so it is kept: the subtask follows
+// the ordinary rule. If that rule changes, both change together.
+test('7. 곧 마감 · 이번 주 마감: 마감 있는 하위는 같은 마감의 보통 할 일과 같은 곳에 뜬다 (FIX 5 판정: 기존 동작)', () => {
+  const { move } = movingFixture();
+  const plain = makeTask('plain', '보험 서류', { do_unit: 'none', do_date: null, due_date: '2026-12-05' });
+  const plainPast = makeTask('plain-past', '견적 비교', { do_unit: 'day', do_date: '2026-12-02', due_date: '2026-12-05' });
+  const subDue = makeTask('sub-due', '계약서 확인', { parent_id: 'move', folder_id: null, do_unit: 'none', do_date: null, due_date: '2026-12-05' });
+  const subPast = makeTask('sub-past', '사진 찍기', { parent_id: 'move', folder_id: null, do_unit: 'day', do_date: '2026-12-02', due_date: '2026-12-05' });
+  const tasks = [move, plain, plainPast, subDue, subPast];
+  const soon = classifyOverdueAndDueWaiting(tasks, TODAY).dueSoon.filter(t => t.do_unit !== 'day' || t.do_date !== TODAY).map(t => t.id);
+  const week = foldDueTasks(tasks, TODAY, true).week.map(t => t.id);
+  for (const [ordinary, sub] of [['plain', 'sub-due'], ['plain-past', 'sub-past']]) {
+    assert.equal(soon.includes(sub), soon.includes(ordinary), sub + ': 곧 마감 like ' + ordinary);
+    assert.equal(week.includes(sub), week.includes(ordinary), sub + ': 이번 주 마감 like ' + ordinary);
+  }
+  assert.ok(soon.includes('plain') && week.includes('plain'), 'an ordinary task due 12/5 is in both lists (existing behaviour)');
+});

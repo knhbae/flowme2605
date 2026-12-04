@@ -26,7 +26,9 @@
 .endRed.endRed { color: var(--v4-red); }
 /* Own-dated subtasks on a day list: '위 제목 › 하위 제목' (subtask-date.ts). */
 .subDay { display: flex; flex-direction: column; }
-.subRow { display: flex; align-items: center; gap: 4px; min-height: 44px; padding: 0 8px 0 4px; }
+.subRow { position: relative; display: flex; align-items: center; gap: 4px; min-height: 44px; padding: 0 8px 0 4px; }
+/* 고르기 (Codex next6 r1 FIX 7): the shared round choose mark sits where the 끝냄 circle is, so the circle steps aside. */
+:global([data-tu-selecting]) .subCheck > span { visibility: hidden; }
 .subCheck.subCheck { flex: none; display: inline-flex; align-items: center; justify-content: center; width: 44px; min-width: 44px; min-height: 44px; padding: 0; background: none; }
 .subCheck > span { display: inline-flex; align-items: center; justify-content: center; width: 20px; height: 20px; border-radius: 50%;
   border: 2px solid var(--v4-cbb); color: transparent; font-size: 12px; font-weight: 700; line-height: 1; }

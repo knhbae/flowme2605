@@ -286,7 +286,8 @@ export function TaskActionsProvider({store,children}:{store:TuStore;children:Rea
   const modifierPick=(e:{target:EventTarget|null;shiftKey:boolean;ctrlKey:boolean;metaKey:boolean})=>{
     if(!preview || store.readOnly || !(e.shiftKey || e.ctrlKey || e.metaKey) || !(e.target instanceof Element) || transfer || menu)return null;
     const line=e.target.closest<HTMLElement>('[data-tu-line]'),id=line?.dataset.tuLine,active=document.activeElement;
-    if(!line || !id || !store.getTask(id) || active && active!==document.body && line.contains(active))return null;
+    // Being written = a text field of the line has focus; a focused button (a 하위 할 일 row's name, back from 자세히) is not.
+    if(!line || !id || !store.getTask(id) || active && active!==document.body && line.contains(active) && active.matches('textarea,input,select,[contenteditable]:not([contenteditable="false"])'))return null;
     return id;
   };
   function capture(e:MouseEvent){
