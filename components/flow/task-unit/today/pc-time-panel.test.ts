@@ -12,7 +12,7 @@ import { newOpId, newTaskId } from '../../../../lib/flow/task-unit/model/ids';
 import { TuMemoryBackend } from '../../../../lib/flow/task-unit/server/memory-backend';
 import { createTuStore } from '../../../../lib/flow/task-unit/store/create-store';
 import { memoryDatabase } from '../../../../lib/flow/task-unit/store/idb';
-import { shouldTogglePcPanelKey } from '../../../../lib/flow/task-unit/compute/time-grid';
+import { dropChoicePosition, shouldTogglePcPanelKey } from '../../../../lib/flow/task-unit/compute/time-grid';
 
 const req = createRequire(__filename);
 req.extensions['.css'] = m => { m.exports = {}; };
@@ -1019,4 +1019,39 @@ test("today2 r1 P2: a 30-minute sub-task cell keeps '↳ 이사 준비' in its a
   const tip = renderToStaticMarkup(React.createElement(PcTimePanel, { ...props, initialHoverTipKey: 'call' }));
   const box = tip.slice(tip.indexOf('data-v4-block-tooltip="call"'));
   assert.ok(box.includes('14:00–14:30 · ↳ 이사 준비'), box.slice(0, 400));
+});
+
+test("12/5 next5 QA P3: the '여기로 옮기기 / 한 칸 더 놓기' choice opens at the dropped cell's column and row", () => {
+  const W = 600, H = 24 * 60, POP = 276;
+  const view = { viewTop: 480, viewHeight: 500, canvasHeight: H };
+  const colBox = (i: number, n: number) => { const w = (W - 44) / n; return { l: 44 + i * w, r: 44 + (i + 1) * w }; };
+  const at = (colIndex: number, colsCount: number, startMin = 11 * 60) =>
+    dropChoicePosition({ colIndex, colsCount, canvasWidth: W, startMin, ...view });
+
+  // 주: every column gets its own spot, and the box always covers the dropped column (QA: Fri was drawn left of Fri).
+  const weekLefts = [0, 1, 2, 3, 4, 5, 6].map(i => at(i, 7).left);
+  assert.deepEqual(weekLefts.slice(0, 4), [0, 1, 2, 3].map(i => Math.round(colBox(i, 7).l)), 'left edge on the column while it fits');
+  for (const i of [0, 1, 2, 3, 4, 5, 6]) {
+    const { l, r } = colBox(i, 7), left = weekLefts[i];
+    assert.ok(left <= l + 1 && left + POP >= Math.min(r, W - 8) - 1, `week col ${i}: box ${left}..${left + POP} covers ${l}..${r}`);
+    assert.ok(left >= 8 && left + POP <= W - 8, `week col ${i} stays inside the grid`);
+  }
+  assert.equal(weekLefts[4], Math.round(colBox(4, 7).r - POP), 'near the right side it flips: right edge on the column');
+  assert.notEqual(weekLefts[4], 48, 'not the old fixed spot');
+  // 3일 · 일
+  assert.equal(at(1, 3).left, Math.round(colBox(1, 3).l));
+  assert.equal(at(2, 3).left, W - 8 - POP);
+  assert.equal(at(0, 1).left, 44);
+
+  // Row: just under the dropped time, flipped above it near the bottom of the visible grid, inside it either way.
+  assert.equal(at(4, 7, 11 * 60).top, 11 * 60 + 8);
+  const low = at(4, 7, 15 * 60).top;
+  assert.ok(low + 110 <= 15 * 60 && low >= 480 + 8, `flips up near the visible bottom (${low})`);
+  const lastRow = dropChoicePosition({ colIndex: 6, colsCount: 7, canvasWidth: W, startMin: 23 * 60 + 30, viewTop: H - 500, viewHeight: 500, canvasHeight: H });
+  assert.ok(lastRow.top + 110 <= H - 8 && lastRow.top < 23 * 60 + 30, 'the last row of the day flips up');
+
+  // The panel places the choice from this (drawn columns, so a week turned mid-drag counts), not a fixed left: 48.
+  const src = fs.readFileSync(path.join(__dirname, 'PcTimePanel.tsx'), 'utf8');
+  assert.ok(src.includes('const pos = dropChoicePosition({'), 'the drop computes the cell position');
+  assert.ok(src.includes('style={{ top: dropChoice.top, left: dropChoice.left }}'), 'the choice box uses it');
 });

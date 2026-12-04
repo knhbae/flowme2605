@@ -172,6 +172,50 @@ export function gridFlipEdge(rect: { left: number; right: number; top: number; b
   return 0;
 }
 
+/** The hour-label gutter left of the day columns (PcTimePanel.module.css `.days { left: 44px }`). */
+export const GRID_GUTTER_PX = 44;
+/** The '여기로 옮기기 / 한 칸 더 놓기' choice box (`.pop { width: 276px }`) and its rough height. */
+export const DROP_CHOICE_WIDTH_PX = 276;
+export const DROP_CHOICE_HEIGHT_PX = 110;
+const POP_MARGIN_PX = 8;
+
+/**
+ * 12/5 (next5 QA P3): where the drop choice opens, in grid-canvas pixels — at the dropped cell, not at a fixed spot.
+ * Its left edge sits on the dropped column's left edge; when that runs past the grid's right side it flips so its right
+ * edge sits on the column's right edge; then it is kept inside the grid. It hangs just below the dropped time row and
+ * flips above that row when it would pass the bottom of the visible part (viewTop .. viewTop + viewHeight) of the grid.
+ */
+export function dropChoicePosition(o: {
+  colIndex: number;
+  colsCount: number;
+  canvasWidth: number;
+  startMin: number;
+  viewTop: number;
+  viewHeight: number;
+  canvasHeight: number;
+  hourPx?: number;
+  width?: number;
+  height?: number;
+}): { left: number; top: number } {
+  const cols = Math.max(1, o.colsCount);
+  const col = Math.min(cols - 1, Math.max(0, o.colIndex));
+  const width = Math.max(0, Math.min(o.width ?? DROP_CHOICE_WIDTH_PX, o.canvasWidth - 2 * POP_MARGIN_PX));
+  const height = o.height ?? DROP_CHOICE_HEIGHT_PX;
+  const colW = Math.max(0, o.canvasWidth - GRID_GUTTER_PX) / cols;
+  const colLeft = GRID_GUTTER_PX + col * colW;
+  const colRight = colLeft + colW;
+  const maxLeft = o.canvasWidth - POP_MARGIN_PX - width;
+  let left = colLeft <= maxLeft ? colLeft : colRight - width;
+  left = Math.max(POP_MARGIN_PX, Math.min(maxLeft, left));
+
+  const rowTop = timeToPx(o.startMin, o.hourPx ?? DEFAULT_HOUR_PX);
+  const viewBottom = Math.min(o.canvasHeight, o.viewTop + (o.viewHeight > 0 ? o.viewHeight : o.canvasHeight));
+  const below = rowTop + POP_MARGIN_PX;
+  let top = below + height <= viewBottom - POP_MARGIN_PX ? below : rowTop - POP_MARGIN_PX - height;
+  top = Math.max(Math.max(0, o.viewTop) + POP_MARGIN_PX, Math.min(viewBottom - POP_MARGIN_PX - height, top));
+  return { left: Math.round(left), top: Math.round(Math.max(0, top)) };
+}
+
 /** Moves the grid anchor backward or forward by one page (1 / 3 / 7 days). */
 export function shiftGridAnchor(view: Exclude<PcSideView, 'month'>, anchor: string, dir: -1 | 1): string {
   const step = view === 'day' ? 1 : view === '3day' ? 3 : 7;
