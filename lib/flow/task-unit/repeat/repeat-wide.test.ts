@@ -164,7 +164,7 @@ test('간격 반복 (D2): makeIntervalRule 와이어 검증 · 끝낸 날부터 
 test('주 몇 번 (요일 자유): period_only + goal { target: 3, unit: "회" } 와이어 검증 및 횟수 종료 마지막 날', () => {
   const rule: TuRepeatRule = { freq: 'weekly', period_only: true };
   assert.equal(isTuOp(repeatPutOp(rule, '2026-12-04', { target: 3, unit: '회' })), true);
-  assert.equal(LUNAR_WRITE, false, 'S3 lunar write switch remains off');
+  assert.equal(LUNAR_WRITE, true, 'S3a: lunar write switch on after the KASI check (repeat/lunar.test.ts)');
   assert.equal(
     countEndLastDay({ rule: { freq: 'weekly', weekdays: [1, 3, 5] }, start_date: '2026-12-07', ends: { kind: 'count', count: 6 } }),
     '2026-12-18',

@@ -26,12 +26,12 @@ const plainDraft = { title: '이사 준비', summary: '', source: { kind: 'mine'
 const v14Draft = { ...plainDraft, anchors: [{ key: 'move', label: '이삿날' }], sections: [{ key: 'pack', label: '짐', anchorKey: 'move' }],
   steps: [{ ...plainStep, anchorKey: 'move', sectionKey: 'pack' }, { ...plainStep, id: 'step-2', title: '전입 신고', when: { unit: 'fixed', offset: 0, date: '01-05' } }] };
 
-test('v1.4 ON: UI flags and app write switches are on, lunar writes off (no converter yet)', () => {
+test('v1.4 ON: UI flags and app write switches are on, lunar writes on since S3a (kor-lunar KASI check)', () => {
   assert.equal(V14_UI, true);
   assert.equal(V14_FOLDER_ARCHIVE, true);
   assert.equal(LINKED_DATES_WRITE, true);
   assert.equal(OVERDUE_DUE_SPLIT, true);
-  assert.equal(LUNAR_WRITE, false);
+  assert.equal(LUNAR_WRITE, true);
 });
 
 test('Flow request checks: the D4\' keys are read only with the v14 flag (the dates gate)', () => {
