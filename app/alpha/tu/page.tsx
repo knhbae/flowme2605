@@ -31,6 +31,6 @@ export default async function TuPage({searchParams}: {searchParams:Promise<Recor
   }
   return <OldScreenProvider closed={oldScreenClosed(process.env)}>
     <TuApp config={readAlphaAuthConfig(process.env)} migration={migration==='1'} accountDeletion={process.env.FLOWME_ALPHA_TU_ACCOUNT_DELETE==='enabled'} flows={process.env.FLOWME_ALPHA_TU_PUBLIC==='enabled'} publicShareBase={approvedPublicRoute(process.env)?'/f':'/alpha/f'}
-      flowLinks={approvedPublicRoute(process.env)||allowsPublicFixture(process.env)}/>
+      flowLinks={approvedPublicRoute(process.env)||allowsPublicFixture(process.env)} flowListing={process.env.FLOWME_ALPHA_TU_PUBLIC_LISTING==='enabled'}/>
   </OldScreenProvider>;
 }

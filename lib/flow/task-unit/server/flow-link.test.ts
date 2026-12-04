@@ -13,7 +13,7 @@ import type {FlowState} from '../flow/api';
 import type {FlowDraft,FlowDraftV14} from '../flow/types';
 import {newBatchId,newCmdId,newDeviceId,newFolderId,newOpId,newTaskId} from '../model/ids';
 import type {TuOp} from '../model/ops';
-import {createFlowHandler,linksOpen,memoryFlow} from './flow-handler';
+import {createFlowHandler,linksOpen,listingOpen,memoryFlow} from './flow-handler';
 import {createPublicFlowReader} from './flow-public';
 import {FlowError,fixedHeadRefusal,type Plan} from './flow-state';
 import {localTuBackend,TuMemoryBackend} from './memory-backend';
@@ -265,6 +265,109 @@ test('원격 길: link.create는 공개 승인이 있을 때만 서명해 보내
   const refused=await post({...command,requestId:randomUUID()});
   assert.equal(refused.status,400);
   assert.equal((await refused.json()).reason,'link-fixed');
+});
+
+// ───────── 공개 Flow 올리기 switch (FLOWME_ALPHA_TU_PUBLIC_LISTING, default off): stage 1 opens links only ─────────
+const LISTING={FLOWME_ALPHA_TU_PUBLIC_LISTING:'enabled'};
+test('LISTING 스위치 · memory: 꺼지면 공개하기만 404, 링크 · 링크 끄기 · 이전 공개 Flow 내리기 · 받는 사람 가져오기는 된다; 켜면 공개된다',async()=>{
+  const taker='00000000-0000-4000-8000-0000000000f2';
+  const backend=new TuMemoryBackend([owner,taker]),folder=folderIn(backend),linkFolder=folderIn(backend,owner,'링크 폴더');
+  assert.equal(listingOpen(ON),false,'default off');
+  assert.equal(listingOpen({...ON,...LISTING}),true);
+  assert.equal(listingOpen({...OFF,...LISTING}),false,'listing alone opens nothing');
+  const send=client(backend,ON),take=client(backend,ON,taker),plain=plainDraft();
+  // what the reader answers (memory: createPublicFlowReader reads the same publishedFlow, of localTuBackend)
+  const pubOf=(id:string)=>backend.publishedFlow(id);
+  const choice={anchor:'2026-12-15',selected:plain.steps.map(s=>s.id),past:{}};
+  const memo=(body:Record<string,unknown>)=>memoryFlow(backend,owner,{requestId:randomUUID(),epoch:1,...body}) as FlowState;
+  const head=(id:string)=>backend.flowSnapshot(owner).heads.find(h=>h.id===id)!;
+  // drafts as before
+  const created=await send({kind:'draft.create',folderId:folder,draft:plain});
+  assert.equal(created.status,200);
+  const a=created.value.flowId!;
+  // 공개하기: 404, nothing goes public
+  assert.equal((await send({kind:'flow.publish',flowId:a,base:head(a).seq,confirmed:true})).status,404);
+  assert.equal(backend.publishedFlow(a),null);
+  // links work: made, opened without sign-in, taken by someone else after signing in, turned off
+  const made=await send({kind:'link.create',sourceId:linkFolder,draft:plain});
+  assert.equal(made.status,200,JSON.stringify(made.reply));
+  const link=made.value.flowId!,linked=pubOf(link);
+  assert.ok(linked);
+  const tookLink=await take({kind:'import.create',flowId:link,versionId:linked!.versionId,folderName:'링크로 받은 계획',today:'2026-12-05',choice});
+  assert.equal(tookLink.status,200,JSON.stringify(tookLink.reply));
+  // 받은 쪽 Flow 탭 (import.*) stays: 멈추기 on what was taken
+  const imp=tookLink.value.imports.find(i=>i.flowId===link)!;
+  assert.equal((await take({kind:'import.pause',importId:imp.id,base:imp.seq})).status,200);
+  assert.equal((await send({kind:'flow.withdraw',flowId:link,base:head(link).seq})).status,200);
+  assert.equal(pubOf(link),null);
+  // A Flow published before (as when publishing was open): still opens and is taken, and 내리기 works with listing off.
+  memo({kind:'flow.publish',flowId:a,base:head(a).seq,confirmed:true});
+  const old=pubOf(a);
+  assert.ok(old);
+  assert.equal((await take({kind:'import.create',flowId:a,versionId:old!.versionId,folderName:'예전 공개 계획',today:'2026-12-05',choice})).status,200);
+  const down=await send({kind:'flow.withdraw',flowId:a,base:head(a).seq});
+  assert.equal(down.status,200);
+  assert.equal(down.value.flows.find(f=>f.id===a)?.archived,true);
+  assert.equal(pubOf(a),null);
+  // Listing on: 공개하기 works again (a new Flow; the withdrawn one stays down)
+  const on=client(backend,{...ON,...LISTING});
+  const b=(await on({kind:'draft.create',folderId:folder,draft:plain})).value.flowId!;
+  assert.equal((await on({kind:'flow.publish',flowId:b,base:head(b).seq,confirmed:true})).status,200);
+  assert.ok(pubOf(b));
+  // and links do not need it
+  assert.equal((await on({kind:'link.create',sourceId:linkFolder,draft:plain})).status,200);
+});
+
+test('LISTING 스위치 · 승인된 원격: 꺼지면 공개하기는 네트워크 없이 404, 링크 · 내리기 · 가져오기는 서명해 보낸다; 켜면 공개하기도 보낸다',async()=>{
+  const db=new TuMemoryBackend([owner]),folder=folderIn(db),linkFolder=folderIn(db,owner,'링크 폴더');
+  const project=ALPHA_ENVIRONMENT_POLICY.developmentProject,key=randomBytes(32);
+  const env={FLOWME_ALPHA_TU:'enabled',FLOWME_ALPHA_TU_PUBLIC:'enabled',FLOWME_ALPHA_TU_PUBLIC_APPROVAL:'approved',FLOWME_ALPHA_STAGE:'development',
+    FLOWME_ALPHA_ENABLED:'development-only',FLOWME_ALPHA_PROJECT_REF:project,FLOWME_ALPHA_SUPABASE_URL:'https://'+project+'.supabase.co',
+    FLOWME_ALPHA_PUBLISHABLE_KEY:'sb_publishable_fixture',FLOWME_ALPHA_REDIRECT_URL:origin+'/auth/callback',FLOWME_ALPHA_M3_SIGNING_KEY:key.toString('hex')};
+  const plain=plainDraft(),memo=(body:Record<string,unknown>)=>memoryFlow(db,owner,{requestId:randomUUID(),epoch:1,...body}) as FlowState;
+  const head=(id:string)=>db.flowSnapshot(owner).heads.find(h=>h.id===id)!;
+  const draftA=memo({kind:'draft.create',folderId:folder,draft:plain}).flowId!;
+  const oldB=memo({kind:'draft.create',folderId:linkFolder,draft:plain}).flowId!;
+  memo({kind:'flow.publish',flowId:oldB,base:head(oldB).seq,confirmed:true});
+  let calls=0,signed:string[]=[];
+  const fetcher:typeof fetch=async(input,init)=>{
+    calls++;
+    const where=new URL(String(input)).pathname;
+    if(where==='/auth/v1/user')return Response.json({id:owner,is_anonymous:false});
+    if(where.endsWith('flow_read_v1')){
+      const {source_flow,source_version}=JSON.parse(String(init?.body));
+      return Response.json({ok:true,subject:owner,snapshot:db.flowSnapshot(owner),published:source_flow?db.publishedFlow(source_flow,source_version):null,receipt:null});
+    }
+    assert.ok(where.endsWith('flow_publish_v1'),where);
+    const {command_text,proof}=JSON.parse(String(init?.body));
+    assert.equal(proof,createHmac('sha256',key).update(owner+'\nflowme-tu-flow/1\n'+command_text).digest('hex'));
+    signed.push(JSON.parse(command_text).kind);
+    return Response.json({ok:true,subject:owner,replay:false});
+  };
+  const post=(e:Record<string,string>,body:Record<string,unknown>)=>createFlowHandler(e,fetcher)(new Request(origin+'/api/alpha/flows',{method:'POST',
+    headers:{Origin:origin,Authorization:'Bearer '+randomUUID(),'Content-Type':'application/json'},body:JSON.stringify({requestId:randomUUID(),epoch:1,...body})}));
+  // off: 공개하기 is 404 before any network call
+  assert.equal((await post(env,{kind:'flow.publish',flowId:draftA,base:head(draftA).seq,confirmed:true})).status,404);
+  assert.equal(calls,0);
+  // off: the link, 내리기 of the Flow published before, and 가져오기 go through the signed write
+  assert.equal((await post(env,{kind:'link.create',sourceId:folder,draft:plain})).status,200);
+  assert.equal((await post(env,{kind:'flow.withdraw',flowId:oldB,base:head(oldB).seq})).status,200);
+  const pub=db.publishedFlow(oldB)!;
+  assert.equal((await post(env,{kind:'import.create',flowId:oldB,versionId:pub.versionId,folderName:'가져온 계획',today:'2026-12-05',
+    choice:{anchor:'2026-12-15',selected:plain.steps.map(s=>s.id),past:{}}})).status,200);
+  assert.deepEqual(signed,['link.create','flow.withdraw','import.create']);
+  // on: 공개하기 is signed and sent as well
+  assert.equal((await post({...env,...LISTING},{kind:'flow.publish',flowId:draftA,base:head(draftA).seq,confirmed:true})).status,200);
+  assert.deepEqual(signed.at(-1),'flow.publish');
+});
+
+test('LISTING 스위치 · 앱: 공개하기는 LISTING이 켜질 때만 (꺼지면 초안 전용 계정처럼 닫힌 공개하기), 링크는 따로',()=>{
+  const repo=path.resolve(__dirname,'../../../..');
+  const page=fs.readFileSync(path.join(repo,'app/alpha/tu/page.tsx'),'utf8');
+  assert.match(page,/flowListing=\{process\.env\.FLOWME_ALPHA_TU_PUBLIC_LISTING==='enabled'\}/);
+  const app=fs.readFileSync(path.join(repo,'components/flow/task-unit/TuApp.tsx'),'utf8');
+  assert.match(app,/flowListing=false\}/);
+  assert.match(app,/publishing=\{flows&&flowListing\} links=\{flows&&flowLinks\}/);
 });
 
 // ───────── the database change, read as text (not applied anywhere) ─────────

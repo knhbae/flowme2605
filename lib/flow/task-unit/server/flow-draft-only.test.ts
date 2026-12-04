@@ -63,10 +63,13 @@ test('flag off (memory): a preview account creates, saves, lists and discards dr
   assert.equal((await handler(new Request('http://localhost:3104/api/alpha/flows',{method:'GET'}))).status,404);
 });
 
-test('flag on (memory): unchanged; the setting is not consulted and publish works for any account', async () => {
-  const {db,folders}=setup([]),handler=createFlowHandler(memEnv(true),async()=>{throw Error('no network');},db);
+test('flag on (memory): unchanged; the setting is not consulted and publish works for any account (with the listing switch, 12/5)', async () => {
+  const {db,folders}=setup([]),handler=createFlowHandler({...memEnv(true),FLOWME_ALPHA_TU_PUBLIC_LISTING:'enabled'},async()=>{throw Error('no network');},db);
   const created=await (await handler(post(b,{requestId:randomUUID(),epoch:1,kind:'draft.create',folderId:folders.get(b),draft}))).json();
   assert.equal(created.ok,true);const flow=created.value.flows[0];
+  // Without FLOWME_ALPHA_TU_PUBLIC_LISTING the publish is 404 and nothing goes public (flow-link.test.ts has the rest).
+  assert.equal((await createFlowHandler(memEnv(true),async()=>{throw Error('no network');},db)(post(b,{requestId:randomUUID(),epoch:1,kind:'flow.publish',flowId:flow.id,base:flow.seq,confirmed:true}))).status,404);
+  assert.equal(db.publishedFlow(flow.id),null);
   const published=await handler(post(b,{requestId:randomUUID(),epoch:1,kind:'flow.publish',flowId:flow.id,base:flow.seq,confirmed:true}));
   assert.equal(published.status,200);assert.ok(db.publishedFlow(flow.id));
   assert.equal((await handler(new Request('http://localhost:3104/api/alpha/flows',{method:'GET'}))).status,400,'invalid stays 400 with the flag');

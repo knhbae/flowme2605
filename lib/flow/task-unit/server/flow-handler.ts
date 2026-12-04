@@ -43,6 +43,15 @@ export function linksOpen(env:Env):boolean{
   return env.FLOWME_ALPHA_TU==='enabled'&&env.FLOWME_ALPHA_TU_PUBLIC==='enabled'
     &&(env.FLOWME_ALPHA_TU_BACKEND==='memory'||env.FLOWME_ALPHA_TU_PUBLIC_APPROVAL==='approved');
 }
+/**
+ * 공개 Flow 올리기 (stage 1 hides it, FLOW-WRITE-SEND-PLAN-v2 §5-4, POLICIES §8): flow.publish only with
+ * FLOWME_ALPHA_TU_PUBLIC_LISTING enabled, default off. Everything else FLOWME_ALPHA_TU_PUBLIC opens stays open without it:
+ * links (link.create, linksOpen), 내리기 (flow.withdraw, so nothing published before gets stuck), drafts, and every import
+ * (the receiver's 가져오기 from a public page or a link, and the Flow tab's handling of what was taken).
+ */
+export function listingOpen(env:Env):boolean{
+  return env.FLOWME_ALPHA_TU==='enabled'&&env.FLOWME_ALPHA_TU_PUBLIC==='enabled'&&env.FLOWME_ALPHA_TU_PUBLIC_LISTING==='enabled';
+}
 function memorySettings(repo:TuMemoryBackend,owner:string):unknown{
   const reply=repo.handle(owner,{kind:'open'});
   return reply.ok&&reply.value&&'settings' in reply.value?reply.value.settings:null;
@@ -81,7 +90,7 @@ export function createFlowHandler(env:Env,fetcher:typeof fetch=fetch,local?:TuMe
       const gate=readTuReadGate(env),level=tuReadLevel(request.headers),datesOpen=datesWriteOpen(gate,level);
       if(!open&&(!validFlowRequest(body,datesOpen)||!DRAFT_ONLY_KINDS.has(body.kind)))return notFound();
       demand(validFlowRequest(body,datesOpen),'invalid');
-      if(body.kind==='link.create'&&!linksOpen(env))return notFound();
+      if(body.kind==='link.create'&&!linksOpen(env)||body.kind==='flow.publish'&&!listingOpen(env))return notFound();
       if(gate.dates&&level<gate.minRead)return gated('read-level');
       if(memory&&fixture){
         const repo=local??(await import('./memory-backend')).localTuBackend;
