@@ -1048,3 +1048,44 @@
   resize: vertical;
   box-sizing: border-box;
 }
+
+/* ---------- F6 할 일에서 Flow 보내기 (mockup flow-task-send-v2: one-line safe box, origin, done line) ---------- */
+.safeLine {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 18px;
+  color: var(--v4-ink2);
+}
+
+.safeLine svg {
+  width: 17px;
+  height: 17px;
+  margin-top: 1px;
+  color: var(--v4-flow-ink);
+  flex: none;
+}
+
+.origin {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--v4-flow-bg);
+  color: var(--v4-flow-ink);
+  font-size: 12px;
+  line-height: 18px;
+  font-weight: 700;
+  margin: 0 0 6px;
+}
+
+.doneLine {
+  margin: 8px 0 0;
+  font-size: 12px;
+  line-height: 18px;
+  color: var(--v4-ink2);
+}
