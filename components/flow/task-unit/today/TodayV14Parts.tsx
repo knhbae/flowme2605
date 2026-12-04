@@ -32,7 +32,7 @@ import {
   type V14DueStatus,
   type V14MissedRepeatGroup,
 } from '../v14-view';
-import { doneButtonText } from '../../../../lib/flow/task-unit/compute/repeat-history';
+import { doneButtonText } from '../../../../lib/flow/task-unit/compute/repeat-done-text';
 import { openRepeatDetail, snack } from './preview-context';
 import { SheetHead, SheetSection } from './SheetShell';
 

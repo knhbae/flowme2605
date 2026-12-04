@@ -165,10 +165,7 @@ export function historyStateText(d: Pick<HistoryDay, 'mark' | 'amount'>, goal: T
   return historyValueText(d, goal);
 }
 
-/** [했음 3회] with a goal (진행률: [했음]), [했음] without. */
-export function doneButtonText(goal: TuGoal | null | undefined): string {
-  return goal && goal.unit !== '%' ? '했음 ' + num(goal.target) + goal.unit : '했음';
-}
+export { doneButtonText } from './repeat-done-text';
 
 const unitOf = (r: TuRepeat) => repeatUnit(r.rule);
 function cardsOf(stats: HistoryStats, goal: TuGoal | null, monthLabel: string, unit: 'day' | 'week' | 'month'): HistoryCard[] {
