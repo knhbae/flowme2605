@@ -107,7 +107,8 @@ test('RepeatRuleSheet: 달력 6개 칩 · 더 보기(음력 곧 열려요) · �
     assert.ok(html.includes('>' + label + '</button>'), 'preset chip: ' + label);
   }
   assert.ok(html.includes('매달 N째 요일') && html.includes('매달 안에(날짜 없이)') && html.includes('주 몇 번') && html.includes('매년 여러 달'));
-  assert.ok(html.includes('data-v4-repeat-lunar="soon"') && html.includes('곧 열려요') && html.includes('disabled'));
+  // S3a: LUNAR_WRITE on after the KASI check, so the 음력 날짜 row is no longer marked 'soon' (its screen comes with S3b).
+  assert.ok(html.includes('data-v4-repeat-lunar="ready"') && !html.includes('곧 열려요'));
   assert.ok(html.includes('말일을 고르면 첫 날짜가 1/31로 맞춰져요.'), 'end-of-month shift notice');
   assert.ok(html.includes('1/31') && html.includes('2/28') && html.includes('3/31'), 'next 3 preview dates');
 });

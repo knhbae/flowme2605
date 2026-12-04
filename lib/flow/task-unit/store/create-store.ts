@@ -1,6 +1,7 @@
 import { isStage3, occurrenceKey } from '../model/stage3';
 import { droppedOwnKeys } from '../model/task-extra';
 import { LINK_RULE_RETRY_TEXT, linkRuleNow, loadLinkRule, preloadLinkRule, touchesLinkRow, writesDateLink } from './link-rule';
+import { onLunarLoaded, preloadLunar } from '../repeat/lunar-loader';
 import { endsMilestone, touchesDateLink, TU_COMMAND_OPS } from '../model/task-base';
 import { localToday } from '../compute/dates';
 import { isTimeBlockOp, TIME_BLOCKS_WRITE } from '../model/time-blocks';
@@ -122,6 +123,10 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
   }
   memory.replace(snapshot,false);
   preloadLinkRule(memory.getTasks());
+  // 음력 반복 (S3a, G-02): the lunar table loads only for an account with a live lunar repeat; once in, the repeats are
+  // published again so each lunar series shows its days.
+  const offLunar=onLunarLoaded(()=>memory.republishRepeats());
+  preloadLunar(memory.getRepeats());
   let closed=false,writeFailed=false,lastActivity=now(),activeEdit='',editSession='';
   let network:'ready'|'offline'|'auth'='ready';
   let flushing:Promise<void>|undefined;
@@ -183,6 +188,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
       memory.replace(projection,remote,owned);
     } else memory.replace(s,remote,owned);
     if(remote && !linkRuleNow())preloadLinkRule(memory.getTasks());
+    preloadLunar(memory.getRepeats());
     refreshStatus(stateChanged);
   };
   const tabOptions=options.tabs ?? {locks:globalThis.navigator?.locks,
@@ -657,7 +663,7 @@ export async function createTuStore(options:TuStoreOptions):Promise<TuActiveStor
       return flushing;
     },close(){
       if(closed)return;closed=true;clearTimeout(receiptNotice);sender?.close();for(const timer of timers.values())clearTimeout(timer);
-      clearInterval(poll);tabs.close();listeners.clear();globalThis.removeEventListener?.('online',wake);
+      clearInterval(poll);tabs.close();listeners.clear();offLunar();globalThis.removeEventListener?.('online',wake);
       globalThis.removeEventListener?.('offline',offline);globalThis.removeEventListener?.('pagehide',suspend);
       globalThis.removeEventListener?.('focus',wake);globalThis.removeEventListener?.('pageshow',wake);
       globalThis.removeEventListener?.('pointerdown',touch);

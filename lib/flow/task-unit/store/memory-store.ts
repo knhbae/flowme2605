@@ -168,6 +168,12 @@ export class MemoryRows {
   getConflicts = ()=>this.conflicts;
   getDayRecords = (id:string)=>this.records.get(id) ?? emptyRecords;
   subscribe = (fn:Listener)=>subscribe(this.listeners,fn);
+  /** The rows did not change but how repeats project did (the lunar table loaded): views reading getRepeats draw again. */
+  republishRepeats(){
+    if(!this.repeats.length)return;
+    this.repeats=[...this.repeats];
+    this.listeners.forEach(fn=>fn());
+  }
   subscribeTask = (id:string,fn:Listener)=>{
     const list = this.rowListeners.get(id) ?? new Set<Listener>();
     this.rowListeners.set(id,list);

@@ -69,7 +69,7 @@ test('D2 세는 기준: from:\'plan\' keeps the planned grid; without it the nex
 
 test('D6 음력: no table yet — the stub throws, the engine shows no day and never throws', () => {
   setLunarConverter(null);
-  assert.equal(LUNAR_WRITE, false);
+  assert.equal(LUNAR_WRITE, true, 'S3a: on after the KASI check (repeat/lunar.test.ts); the table still loads apart');
   assert.equal(lunarAvailable(), false);
   assert.throws(() => lunarToSolar(2027, 3, 5, false), /lunar-unavailable/);
   const birthday = repeat({ freq: 'yearly', calendar: 'lunar', month: 3, month_day: 5 });
@@ -102,8 +102,9 @@ test('D6 engine branch with a stand-in table: 29-day months, 윤달 fallback, a 
     assert.equal(lunarDayIn(leap, 2027), '2027-06-03', 'otherwise the ordinary month');
     const winter = repeat({ freq: 'yearly', calendar: 'lunar', month: 12, month_day: 20 });
     assert.deepEqual(occurrencesBetween(winter, START, '2028-02-01'), ['2027-01-20', '2028-01-20'], 'lunar 2026/12 falls in January 2027');
-    assert.deepEqual(occurrencesBetween(repeat(winter.rule, { start_date: '2050-06-01' }), '2050-06-01', '2052-12-31'), ['2051-01-20'],
-      'nothing past the table\'s last lunar year');
+    // S3a: the real table ends at lunar 2050-11-18, so lunar 2050's 12월 is 'unsupported' (no day), and so is 2051.
+    assert.deepEqual(occurrencesBetween(repeat(winter.rule, { start_date: '2050-01-01' }), '2050-01-01', '2052-12-31'), ['2050-01-20'],
+      'nothing past the table\'s last lunar day');
   } finally {
     setLunarConverter(null);
   }
