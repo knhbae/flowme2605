@@ -3,9 +3,17 @@ import { compareOrder } from '../model/sort-key';
 import { minutesClock, type TuTimeBlock } from '../model/time-blocks';
 import type { TuFolder, TuTask, TuUnit } from '../model/types';
 import { addDays, daysBetween, periodEnd } from './dates';
+import { ownDated } from './subtask-own';
 
 export type TuDateWindow = { from: string; to: string };
-export type TuTaskLine = { task: TuTask; depth: number };
+export type TuTaskLine = {
+  task: TuTask;
+  depth: number;
+  /** Rule A: count of live non-skipped own-dated subtasks placed on another day/period (folded out of this parent block). */
+  otherDaySubtasks?: number;
+  /** Rule A: live non-skipped subtask progress under this parent ({ done, total }), set when otherDaySubtasks > 0. */
+  subtaskCount?: { done: number; total: number };
+};
 export type TuFolderGroup = { folder: TuFolder; lines: TuTaskLine[] };
 export type TuDayBlock = { unit?: TuUnit; date: string | null; unfiled: TuTaskLine[]; folders: TuFolderGroup[] };
 export function emptyBlock(unit:TuUnit,date:string|null):TuDayBlock {
@@ -110,12 +118,32 @@ export function buildTaskBlocks(tasks:readonly TuTask[], folders:readonly TuFold
       }
       lines = group.lines;
     }
-    const stack = [{task, depth: 0}];
+    const rootLine: TuTaskLine = { task, depth: 0 };
+    let otherDay = 0, subDone = 0, subTotal = 0;
+    const stack: TuTaskLine[] = [rootLine];
     while (stack.length) {
       const line = stack.pop()!;
       lines.push(line);
       const sub = children.get(line.task.id);
-      if (sub) for (let i = sub.length - 1; i >= 0; i--) stack.push({task: sub[i], depth: line.depth + 1});
+      if (!sub) continue;
+      for (let i = sub.length - 1; i >= 0; i--) {
+        const child = sub[i];
+        if (child.status !== 'skipped') {
+          subTotal++;
+          if (child.status === 'done') subDone++;
+        }
+        // Rule A (12/4): under the parent block, show only undated subtasks and subtasks on this same block (unit + date).
+        // Own-dated subtasks on another day/period are folded out and counted into otherDaySubtasks.
+        if (!ownDated(child) || (child.do_unit === unit && child.do_date === date)) {
+          stack.push({ task: child, depth: line.depth + 1 });
+        } else if (child.status !== 'skipped') {
+          otherDay++;
+        }
+      }
+    }
+    if (otherDay > 0) {
+      rootLine.otherDaySubtasks = otherDay;
+      rootLine.subtaskCount = { done: subDone, total: subTotal };
     }
   }
   for (const block of blocks.values()) block.folders.sort((a, b) => compareOrder(a.folder, b.folder));

@@ -4,6 +4,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { checkCommand, transferTasks } from '../../../../lib/flow/task-unit/actions/commands';
 import { addDays, endOfMonth, localToday, weekday } from '../../../../lib/flow/task-unit/compute/dates';
+import { subtaskTail } from '../../../../lib/flow/task-unit/compute/subtask-own';
 import { monthDay, movedText, movingText, quickDays } from '../../../../lib/flow/task-unit/compute/today-d4';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import { snack } from './preview-context';
@@ -125,18 +126,22 @@ export function FolderHeadMenu({ folderTitle, day, count, move, open, close }: {
  * (tick, title → 자세히, ⋯ menu). Today is not repeated here (it is the list in the middle). Writing goes through + 할 일.
  */
 export function SideDayList({ store, day, today, lines, repeats, folderTitle, openMenu, openDetail }: {
-  store: TuStore; day: string; today: string; lines: readonly { task: { id: string; title: string; status: string; folder_id: string | null; own_values?: unknown } }[];
+  store: TuStore; day: string; today: string;
+  lines: readonly { task: { id: string; title: string; status: string; folder_id: string | null; own_values?: unknown }; parent?: { id: string; title: string } }[];
   repeats: React.ReactNode; folderTitle: (id: string) => string | null; openMenu: (id: string) => void; openDetail: (id: string) => void;
 }) {
   const groups = new Map<string | null, typeof lines[number][]>();
   for (const l of lines) { const k = l.task.folder_id; groups.set(k, [...(groups.get(k) ?? []), l]); }
   const ordered = [...groups.entries()].sort(([a], [b]) => (a === null ? -1 : b === null ? 1 : 0));
   const open = lines.filter(l => l.task.status === 'open').length;
-  const row = ({ task }: typeof lines[number]) => <div key={task.id} className={d4.sideRow} data-v4-side-line={task.id} data-done={task.status === 'done' || undefined}>
+  const row = ({ task, parent }: typeof lines[number]) => <div key={task.id} className={d4.sideRow} data-v4-side-line={task.id} data-done={task.status === 'done' || undefined}>
     {milestoneFlag(task) ? <span className={d4.sideCheck} role="img" aria-label="이정표" data-milestone-mark=""><span aria-hidden="true">⚑</span></span>
       : <button type="button" className={d4.sideCheck} aria-label={task.status === 'done' ? '끝냄 취소' : '끝냄'} aria-pressed={task.status === 'done'} disabled={store.readOnly}
       onClick={() => void store.setDone(task.id, task.status !== 'done', localToday())}><span aria-hidden="true">{task.status === 'done' ? '✓' : ''}</span></button>}
-    <button type="button" className={d4.sideTitle} onClick={() => openDetail(task.id)}>{task.title || '제목 없음'}</button>
+    <div style={{ flex: 1, minWidth: 0 }}>
+      <button type="button" className={d4.sideTitle} onClick={() => openDetail(task.id)}>{task.title || '제목 없음'}</button>
+      {parent && <div className={d4.meta}><button type="button" style={{ all: 'unset', cursor: 'pointer', fontWeight: 600 }} data-v4-side-sub-parent={parent.id} onClick={() => openDetail(parent.id)}>{subtaskTail(parent.title)} ›</button></div>}
+    </div>
     <button type="button" className={d4.sideMore} aria-label="할 일 메뉴" disabled={store.readOnly} onClick={() => openMenu(task.id)}>⋯</button></div>;
   return <section className={d4.sideDay} aria-label={monthDay(day) + ' 할 일'} data-v4-side-day={day}>
     <h3 className={d4.sideHead}><span>{monthDay(day)} ({'월화수목금토일'[weekday(day) - 1]})</span><span className={d4.meta}>{open ? String(open) : ''}</span></h3>

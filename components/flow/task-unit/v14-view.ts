@@ -5,6 +5,7 @@
 import { addDays, daysBetween, isTuDate, periodEnd, startOfWeek, weekday } from '../../../lib/flow/task-unit/compute/dates';
 import { linkedDateChanges, readLink, rowsById } from '../../../lib/flow/task-unit/compute/linked-dates';
 import { DUE_SOON_DAYS as COMPUTE_DUE_SOON_DAYS, overdueState } from '../../../lib/flow/task-unit/compute/overdue';
+import { liveParentAndRoot, ownDated } from '../../../lib/flow/task-unit/compute/subtask-own';
 import { eulReul, euroRo, gwaWa } from '../../../lib/flow/task-unit/compute/today-d4';
 import { goalKind } from '../../../lib/flow/task-unit/model/goal';
 import { newOpId } from '../../../lib/flow/task-unit/model/ids';
@@ -218,9 +219,11 @@ export function classifyOverdueAndDueWaiting<
   const overdue: T[] = [];
   const dueSoon: T[] = [];
   const dueWaiting: T[] = [];
+  const byId = new Map(tasks.map(t => [t.id, t]));
   const soonCutoff = addDays(today, DUE_SOON_DAYS);
   for (const row of tasks) {
-    if (row.deleted_at || row.parent_id || row.status !== 'open') continue;
+    if (row.deleted_at || row.status !== 'open') continue;
+    if (row.parent_id && ((!ownDated(row) && !row.due_date) || !liveParentAndRoot(byId, row))) continue;
     if (isTaskMilestone(row)) continue;
     const state = overdueState(row, today);
     if (state === 'overdue') overdue.push(row);

@@ -92,20 +92,22 @@ test('V4 rows stay linear for a long window', () => {
   assert.equal(rows.filter(r => r.kind === 'day').length, 2 + 40);
 });
 
-test('past view: newest day first, top-level day tasks before today, paged by days', () => {
+test('past view: newest day first, day tasks and own-dated subtasks before today, paged by days (Rule A)', () => {
   const t = (id: string, date: string, status: TuTask['status'] = 'done', extra: Partial<TuTask> = {}) =>
     task(id, status, { do_date: date, sort_key: id, ...extra });
   const rows = [
     t('a', '2026-11-20'), t('b', '2026-11-20', 'open'), t('c', '2026-11-19'), t('d', '2026-11-18', 'skipped'),
     t('e', '2026-11-16'), t('f', '2026-11-10'), t('g', '2026-11-01'),
-    t('today', '2026-11-21'), t('child', '2026-11-20', 'done', { parent_id: 'a' }), t('gone', '2026-11-20', 'done', { deleted_at: 'x' }),
+    t('today', '2026-11-21'), t('child', '2026-11-20', 'done', { parent_id: 'a' }),
+    t('child-none', '2026-11-20', 'done', { parent_id: 'a', do_unit: 'none', do_date: null }),
+    t('gone', '2026-11-20', 'done', { deleted_at: 'x' }),
     t('week', '2026-11-16', 'done', { do_unit: 'week' }), t('none', '2026-11-20', 'open', { do_unit: 'none', do_date: null }),
   ];
   const first = pastPage(rows, '2026-11-21', 1, 3);
   assert.deepEqual(first.days.map(d => d.date), ['2026-11-20', '2026-11-19', '2026-11-18']);
-  assert.deepEqual(first.days[0].tasks.map(r => r.id), ['a', 'b']);
+  assert.deepEqual(first.days[0].tasks.map(r => r.id), ['a', 'b', 'child']);
   assert.equal(first.more, '2026-11-17', 'the next page starts the day before the oldest shown');
-  assert.equal(pastDayMeta(first.days[0]), '2개 중 1개 끝냄');
+  assert.equal(pastDayMeta(first.days[0]), '3개 중 2개 끝냄');
   assert.equal(pastDayMeta(first.days[1]), '1개 끝냄');
   assert.equal(pastDayMeta(first.days[2]), '1개', 'none done (a skipped task is not done): a plain count');
   const second = pastPage(rows, '2026-11-21', 2, 3);
@@ -113,10 +115,10 @@ test('past view: newest day first, top-level day tasks before today, paged by da
   assert.equal(second.more, null, 'nothing left');
   assert.equal(pastPage(rows, '2026-11-21', 3, 3).days.length, 6);
   assert.deepEqual(pastPage([], '2026-11-21', 1).days, []);
-  assert.equal(pastDoneCount(rows, '2026-11-21'), 5, 'done, top-level, day tasks before today');
+  assert.equal(pastDoneCount(rows, '2026-11-21'), 6, 'done day tasks + own-dated subtasks before today (undated sub excluded)');
   // Days with only traces (a moved record, progress, a day memo) are listed too, with no tasks.
   const traced = pastPage(rows, '2026-11-21', 1, 3, ['2026-11-19', '2026-11-17', '2026-11-30', 'not-a-day']);
-  assert.deepEqual(traced.days.map(d => [d.date, d.tasks.length]), [['2026-11-20', 2], ['2026-11-19', 1], ['2026-11-18', 1]]);
+  assert.deepEqual(traced.days.map(d => [d.date, d.tasks.length]), [['2026-11-20', 3], ['2026-11-19', 1], ['2026-11-18', 1]]);
   assert.deepEqual(pastPage(rows, '2026-11-21', 2, 3, ['2026-11-17']).days.map(d => d.date).slice(3, 5), ['2026-11-17', '2026-11-16']);
   // Exactly one full page: no "more" row.
   assert.equal(pastPage(rows.slice(0, 4), '2026-11-21', 1, 3).more, null);

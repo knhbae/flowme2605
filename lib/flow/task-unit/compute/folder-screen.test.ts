@@ -150,11 +150,12 @@ test('기준일 이름: 가져온 Flow는 baseName, 없으면 시작하는 날',
   assert.deepEqual(folderAnchor(plain), { name: '이사 날', date: '2026-12-24' });
 });
 
-test('PC 폴더 달력: 월요일부터, 이 폴더의 하루 할 일만(하위·날짜 없음·지운 것 빠짐)', () => {
+test('PC 폴더 달력: 월요일부터, 이 폴더의 하루 할 일과 날짜 있는 하위(날짜 없음·지운 것 빠짐, 규칙 A)', () => {
   const grid = monthGrid('2026-12', [
     task('a', { do_date: '2026-12-01' }),
     task('b', { do_date: '2026-12-01', status: 'done' }),
     task('sub', { do_date: '2026-12-01', parent_id: 'a' }),
+    task('sub-none', { do_unit: 'none', do_date: null, parent_id: 'a' }),
     task('none', { do_unit: 'none', do_date: null }),
     task('gone', { do_date: '2026-12-03', deleted_at: '2026-12-01T00:00:00Z' }),
   ]);
@@ -162,7 +163,7 @@ test('PC 폴더 달력: 월요일부터, 이 폴더의 하루 할 일만(하위�
   assert.equal(grid.length % 7, 0);
   assert.equal(grid.at(-1)!.date, '2027-01-03');
   const first = grid.find(c => c.date === '2026-12-01')!;
-  assert.deepEqual(first.tasks.map(t => t.id), ['a', 'b'], 'open first, then done');
+  assert.deepEqual(first.tasks.map(t => t.id), ['a', 'sub', 'b'], 'open first (incl. own-dated sub), then done');
   assert.equal(grid[0].inMonth, false);
   assert.equal(grid.find(c => c.date === '2026-12-03')!.tasks.length, 0);
 });

@@ -1,5 +1,6 @@
 import { isOpenOngoing } from '../model/ongoing-read';
 import { addDays, daysBetween, endOfMonth, periodEnd, startOfWeek, weekday } from './dates';
+import { liveParentAndRoot, ownDatedSubtasks } from './subtask-own';
 import { blockKey, emptyBlock, type TuDayBlock } from './today-window';
 import { compareOrder } from '../model/sort-key';
 import type { TuFolder, TuTask, TuUnit } from '../model/types';
@@ -74,20 +75,61 @@ export function openTodayCount(calendar:{days:ReadonlyMap<string,readonly TuTask
 }
 export function calendarIndex(tasks:readonly TuTask[],today:string,folderId:string|null) {
   const days=new Map<string,TuTask[]>(), due=new Set<string>();
+  const addDay=(date:string,task:TuTask)=>{const list=days.get(date);if(list)list.push(task);else days.set(date,[task]);};
   for (const task of tasks) {
     if (task.deleted_at || task.parent_id || (folderId && task.folder_id!==folderId)) continue;
     if (task.due_date && task.status==='open') due.add(task.due_date);
     // '하는 중' 1단계: an open 하는 중 keeps its deadline mark (due) but is not projected onto today's list or count.
     const date=task.do_unit==='day' ? task.do_date :
       task.do_unit==='none' && task.status==='open' && task.due_date===today && !isOpenOngoing(task) ? today : null;
-    if (date) {
-      const list=days.get(date);
-      if (list) list.push(task); else days.set(date,[task]);
-    }
+    if (date) addDay(date,task);
+  }
+  // Rule A (12/4): live non-skipped own-dated subtasks join the month calendar (undated subtasks stay out).
+  for (const s of ownDatedSubtasks(tasks)) {
+    const effFolder=s.root.folder_id ?? s.task.folder_id;
+    if (folderId && effFolder!==folderId) continue;
+    if (s.task.due_date && s.task.status==='open') due.add(s.task.due_date);
+    if (s.task.do_unit==='day' && s.task.do_date) addDay(s.task.do_date,s.task);
   }
   const order=(task:TuTask)=>isLate(task,today)?0:task.status==='open'?1:2;
   for(const rows of days.values()) rows.sort((a,b)=>order(a)-order(b)||compareOrder(a,b));
   return {days,due};
+}
+/**
+ * Rule A (12/4): open tasks (including live subtasks with a due_date) due this week / later this month for the folded
+ * today row (`foldDue`). A task whose own place is already on the list from today on stays there; with `v14Ui` on,
+ * past-due rows sit in LateDueRows instead.
+ */
+export function foldDueTasks(tasks:readonly TuTask[],today:string,v14Ui=false):{week:TuTask[];month:TuTask[]} {
+  const ws=startOfWeek(today),we=addDays(ws,6),ms=monthOf(today),me=endOfMonth(ms);
+  const byId=new Map(tasks.map(t=>[t.id,t]));
+  const ownPlaceShown=(row:TuTask)=>!!row.do_date && (row.do_unit==='day' ? row.do_date>=today
+    : (row.do_unit==='week'||row.do_unit==='month') && row.do_date>=periodStart(row.do_unit,today));
+  const open=tasks.filter(row=>{
+    if(row.deleted_at || row.status!=='open' || !row.due_date)return false;
+    if(row.parent_id && !liveParentAndRoot(byId,row))return false;
+    if(!row.parent_id && row.do_unit==='none' && row.due_date===today)return false;
+    if(ownPlaceShown(row))return false;
+    if(v14Ui && row.due_date<today)return false;
+    return true;
+  });
+  return {
+    week:open.filter(row=>row.due_date!>=ws && row.due_date!<=we && !(row.do_unit==='week' && row.do_date===ws)),
+    month:open.filter(row=>row.due_date!>we && row.due_date!>=ms && row.due_date!<=me && !(row.do_unit==='month' && row.do_date===ms)),
+  };
+}
+/** Rule A (12/4): open tasks (including live subtasks with a due_date) due in `viewDay`'s week for the classic week panel. */
+export function weekDueTasks(tasks:readonly TuTask[],viewDay:string,today:string):TuTask[] {
+  const start=startOfWeek(viewDay),end=addDays(start,6);
+  const byId=new Map(tasks.map(t=>[t.id,t]));
+  return tasks.filter(row=>{
+    if(row.deleted_at || row.status!=='open' || !row.due_date)return false;
+    if(row.parent_id && !liveParentAndRoot(byId,row))return false;
+    if(row.due_date<start || row.due_date>end)return false;
+    if(!row.parent_id && row.do_unit==='none' && row.due_date===today)return false;
+    if(row.do_unit==='week' && row.do_date===start)return false;
+    return true;
+  });
 }
 export function folderSummary(folder:TuFolder, tasks:readonly TuTask[],today:string) {
   const rows=tasks.filter(row=>!row.deleted_at && !row.parent_id && row.folder_id===folder.id);

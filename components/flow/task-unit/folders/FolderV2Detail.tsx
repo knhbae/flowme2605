@@ -5,6 +5,7 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { checkCommand } from '../../../../lib/flow/task-unit/actions/commands';
 import { isTuDate } from '../../../../lib/flow/task-unit/compute/dates';
+import { liveParentAndRoot } from '../../../../lib/flow/task-unit/compute/subtask-own';
 import { SAVE_STATUS_LABEL, sendNoticeText, startSendWatch, type SendPhase, type SendWatch } from '../../../../lib/flow/task-unit/compute/send-watch';
 import { eulReul } from '../../../../lib/flow/task-unit/compute/today-d4';
 import type { FlowImport } from '../../../../lib/flow/task-unit/flow/api';
@@ -669,6 +670,16 @@ export function FolderV2Detail({
     () => tasks.filter(t => !t.deleted_at && !t.parent_id && t.folder_id === folder.id),
     [tasks, folder.id],
   );
+  // Rule A (12/4): folder month calendar includes the folder's live subtasks (monthGrid keeps only own-dated ones).
+  const folderCalendarTasks = useMemo(() => {
+    const byId = new Map(tasks.map(t => [t.id, t]));
+    return tasks.filter(t => {
+      if (t.deleted_at) return false;
+      if (!t.parent_id) return t.folder_id === folder.id;
+      const anc = liveParentAndRoot(byId, t);
+      return !!anc && (anc.root.folder_id ?? t.folder_id) === folder.id;
+    });
+  }, [tasks, folder.id]);
   const folderRepeats = useMemo(
     () => repeats.filter(r => !r.deleted_at && r.folder_id === folder.id),
     [repeats, folder.id],
@@ -1492,7 +1503,7 @@ export function FolderV2Detail({
           <div>{mainContent}</div>
           <aside className={s.folderCal} aria-label={`${folder.title} 달력`}>
             <FolderMonthCalendar
-              tasks={folderTasks}
+              tasks={folderCalendarTasks}
               today={today}
               color={folder.color}
               openTask={id => (onOpenTask ?? taskActions?.openDetail)?.(id)}

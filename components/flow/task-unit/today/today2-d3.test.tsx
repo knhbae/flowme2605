@@ -127,7 +127,7 @@ test('완료 기준 (나-1): 같은 날 하위는 위 할 일 아래 한 번만 
   assert.equal(renderToStaticMarkup(React.createElement(SubDayRows, { store, unit: 'day', date: TODAY, today: TODAY, shownRoots: new Set(['move']) })), '');
   const html = renderToStaticMarkup(React.createElement(SubDayRows, { store, unit: 'day', date: TODAY, today: TODAY, openDetail: () => {} }));
   assert.match(html, />관리실에 전화하기<\/span>/);
-  assert.match(html.replace(/<[^>]+>/g, ''), /14:00 · 하위 · 이사 준비 ›/, "s3move: '14:00 · 하위 · 이사 준비'");
+  assert.match(html.replace(/<[^>]+>/g, ''), /14:00 · ↳ 이사 준비 ›/, "Rule A: '14:00 · ↳ 이사 준비 ›'");
   // 12/4 live feedback: '하위 · 이사 준비 ›' is its own button that opens the task above; the name opens the subtask.
   const opened: string[] = [];
   // Run the component once with hook stubs (as flow-hub-ui.test) so the click handlers can be called directly.
@@ -154,13 +154,13 @@ test('완료 기준 (나-1): 같은 날 하위는 위 할 일 아래 한 번만 
   assert.deepEqual(opened, ['move', 'call']);
 });
 
-test("완료 기준 (나-2): 시간표 칸은 하위 이름 + 작은 '하위 · 위 할 일' (폰·PC 같은 자료)", () => {
-  assert.equal(subtaskTail('이사 준비'), '하위 · 이사 준비');
-  assert.equal(subtaskTail('  '), '하위 · 제목 없음');
-  assert.deepEqual(ownDatedTimedOn([move, call], TODAY).map(b => [b.title, b.subLabel, b.folderId]), [['관리실에 전화하기', '하위 · 이사 준비', 'f-work']]);
+test("완료 기준 (나-2): 시간표 칸은 하위 이름 + 작은 '↳ 위 할 일' (폰·PC 같은 자료, 규칙 A)", () => {
+  assert.equal(subtaskTail('이사 준비'), '↳ 이사 준비');
+  assert.equal(subtaskTail('  '), '↳ 제목 없음');
+  assert.deepEqual(ownDatedTimedOn([move, call], TODAY).map(b => [b.title, b.subLabel, b.folderId]), [['관리실에 전화하기', '↳ 이사 준비', 'f-work']]);
   const day = timetableDay({ tasks: [move, call], repeats: [], occurrences: [], paused: new Set(), day: TODAY, today: TODAY });
   const item = day.timed.find(t => t.key === 'call');
-  assert.ok(item && item.kind === 'task' && item.title === '관리실에 전화하기' && item.subLabel === '하위 · 이사 준비');
+  assert.ok(item && item.kind === 'task' && item.title === '관리실에 전화하기' && item.subLabel === '↳ 이사 준비');
   // The phone block puts subLabel where the time goes (s3tt); the PC grid adds it after the time.
   const mobile = readFileSync(join(__dirname, 'MobileTimetable.tsx'), 'utf8');
   assert.ok(mobile.includes("subLabel ?? `${hm(lifted ? lifted.at : item.startMin)}–${hm(end)}`"));
@@ -179,7 +179,7 @@ test("완료 기준 (나-3): 다른 날로 옮긴 위 할 일 아래 하위는 �
   assert.equal(subRowWhenLabel({ ...call, parent_id: null }, TODAY, true), null);
 });
 
-test("DayBlock: 오늘에 놓인 기간 일은 '이번 주 안에' 꼬리, 펼친 기간 줄은 '어제 15:00 칸', 옮긴 위 할 일 아래 하위는 '12/4 14:00'", () => {
+test("DayBlock: 오늘에 놓인 기간 일은 '이번 주 안에' 꼬리, 펼친 기간 줄은 '어제 15:00 칸', 다른 날 하위는 '하위 0/1 · 다른 날 1'로 접힘 (규칙 A)", () => {
   const moved = { ...move, do_unit: 'day' as const, do_date: '2026-12-05' };
   const tasks = [slides, minutes, moved, call];
   const store = fakeStore(tasks, blocksNow);
@@ -199,7 +199,8 @@ test("DayBlock: 오늘에 놓인 기간 일은 '이번 주 안에' 꼬리, 펼�
   assert.match(week, /data-v4-past-block="">어제 15:00 칸</);
   assert.doesNotMatch(week, /발표 자료 다듬기/, 'the placed task is not in the week block');
   const dec5 = dayBlock(getBlock(blocks, 'day', '2026-12-05'));
-  assert.match(dec5, /data-v4-sub-when="">12\/4 14:00</);
+  assert.match(dec5, /data-v4-other-day-subs="1">하위 0\/1 · 다른 날 1</);
+  assert.doesNotMatch(dec5, /관리실에 전화하기/, 'other-day subtask is folded out of the parent block');
 });
 
 // V4Days reads the store from the rendered element's props (as in month-boundary-1201.test.ts).

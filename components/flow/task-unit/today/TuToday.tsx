@@ -6,13 +6,13 @@ import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, use
 import { flushSync } from 'react-dom';
 import { addDays, localToday, startOfWeek } from '../../../../lib/flow/task-unit/compute/dates';
 import { blockKey, buildTaskBlocks, extendWindow, placedTodayIds, todayWindow } from '../../../../lib/flow/task-unit/compute/today-window';
-import { ownDated } from '../../../../lib/flow/task-unit/compute/subtask-own';
+import { ownDatedSubtasks } from '../../../../lib/flow/task-unit/compute/subtask-own';
 import type { TuTimeBlock } from '../../../../lib/flow/task-unit/model/time-blocks';
 import { undatedRootTaskId } from '../../../../lib/flow/task-unit/compute/undated-root';
 import { pastDoneCount } from '../../../../lib/flow/task-unit/compute/today-v4';
 import { monthDay, repeatOnDList, startsWithTomorrow, undoTarget, writePrefix } from '../../../../lib/flow/task-unit/compute/today-d4';
 import { checkCommand, transferTasks } from '../../../../lib/flow/task-unit/actions/commands';
-import { calendarIndex, openTodayCount, getBlock, monthOf, periodStart, rootCount, shortDayWithWeekday, todayPeriodLabel, type PeriodUnit } from '../../../../lib/flow/task-unit/compute/workspace';
+import { calendarIndex, foldDueTasks, openTodayCount, getBlock, monthOf, periodStart, rootCount, shortDayWithWeekday, todayPeriodLabel, weekDueTasks, type PeriodUnit } from '../../../../lib/flow/task-unit/compute/workspace';
 import { activeHeldOps, type TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import { isOpenOngoing, todayListTasks } from '../../../../lib/flow/task-unit/model/ongoing-read';
 import type { TuConflict, TuDayRecord } from '../../../../lib/flow/task-unit/model/types';
@@ -145,10 +145,10 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     }
     return blocks;
   },[allRepeats,flowRuns,occurrences,range.from,range.to,tab,today,paused]);
-  // next4 r1 FIX (12/4): a day holding only a 하위 할 일 with its own date is not an empty day; its row (SubDayRows) shows there.
+  // next4 r1 FIX (12/4) + Rule A: a day holding only a live own-dated 하위 할 일 is not an empty day; SubDayRows shows it.
   const subDays=useMemo(()=>{
     const keys=new Set<string>();
-    for(const t of tasks)if(!t.deleted_at && t.status!=='skipped' && ownDated(t))keys.add(blockKey(t.do_unit,t.do_date!));
+    for(const s of ownDatedSubtasks(tasks))keys.add(blockKey(s.task.do_unit,s.task.do_date!));
     return keys;
   },[tasks]);
   const memosByDay=useMemo(()=>{
@@ -350,21 +350,8 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
     return {days:pastRepeatDays(rows,late,today),done:pastRepeatDone(rows,today)};
   },[preview,past,repeats,occurrences,today,paused]);
   const pastDone=useMemo(()=>preview?pastDoneCount(tasks,today):0,[preview,tasks,today])+(pastRepeats?.done??0);
-  // today-v4: what production lists under 이번 주 마감 (and, by the same rule, later this month) must stay reachable:
-  // the folded 이번 주·이번 달 row counts and shows them, marked 마감.
-  const foldDue=useMemo(()=>{
-    if(!preview)return undefined;
-    const ws=startOfWeek(today),we=addDays(ws,6),ms=today.slice(0,8)+'01',me=addDays(addDays(ms,40).slice(0,8)+'01',-1);
-    // One place only: a task whose own place is in the list (a day from today on, this or a later week/month bucket)
-    // shows there; the due lists hold the rest (no do-date, an earlier day, a year bucket), marked 마감.
-    const ownPlaceShown=(row:typeof tasks[number])=>!!row.do_date && (row.do_unit==='day' ? row.do_date>=today
-      : (row.do_unit==='week'||row.do_unit==='month') && row.do_date>=periodStart(row.do_unit,today));
-    // 오늘 화면 정리 2 — D4: with V14_UI one whose due date passed is on today (LateDueRows), not in the folded row.
-    const open=listed.filter(row=>!row.parent_id && !row.deleted_at && row.status==='open' && row.due_date && !(row.do_unit==='none' && row.due_date===today)
-      && !ownPlaceShown(row) && !(V14_UI && row.due_date<today));
-    return {week:open.filter(row=>row.due_date!>=ws && row.due_date!<=we && !(row.do_unit==='week' && row.do_date===ws)),
-      month:open.filter(row=>row.due_date!>we && row.due_date!>=ms && row.due_date!<=me && !(row.do_unit==='month' && row.do_date===ms))};
-  },[preview,listed,today]);
+  // today-v4 + Rule A (12/4): open tasks (including subtasks with a due_date) due this week / later this month.
+  const foldDue=useMemo(()=>preview?foldDueTasks(listed,today,V14_UI):undefined,[preview,listed,today]);
   const history=useMemo(()=>{
     const map=new Map<string,{title:string;record:TuDayRecord}[]>();
     for(const row of tasks)if(!row.deleted_at)for(const record of store.getDayRecords(row.id)){
@@ -419,11 +406,7 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
         {options.history && block.date && <DayHistory entries={options.history} today={today} day={block.date}/>}
       </DayBlock>;
   };
-  const weekDue=useMemo(()=>{
-    const start=startOfWeek(viewDay),end=addDays(start,6);
-    return tasks.filter(row=>!row.parent_id && !row.deleted_at && row.status==='open' && row.due_date && row.due_date>=start && row.due_date<=end &&
-      !(row.do_unit==='none' && row.due_date===today) && !(row.do_unit==='week' && row.do_date===start));
-  },[tasks,viewDay,today]);
+  const weekDue=useMemo(()=>weekDueTasks(tasks,viewDay,today),[tasks,viewDay,today]);
   const calendar=useMemo(()=>calendarIndex(tasks,today,null),[tasks,today]);
   const repeatsOpenToday=useMemo(()=>tab==='today'?projectRepeats(repeats,occurrences,today,today,today)
     .filter(row=>row.unit==='day' && row.status==='open' && row.title.trim()).length:0,[tab,today,repeats,occurrences]);
@@ -749,7 +732,11 @@ function Workspace({store,owner,signOut,migrationEntry,backup,erasure,preview=fa
           monthCalendar={<div className={v4.sidecal}><MonthCalendar day={calDay??viewDay} {...{today,occurrences}} repeats={allRepeats} hiddenFolders={paused}
             tasks={tasks} select={setCalDay} pick={pickDay} write={pickDay} small={!desktop} v4Dots/>
             {aimDay && aimDay>today && (()=>{const b=getBlock(projected,'day',aimDay);
-              const lines=[...b.unfiled,...b.folders.flatMap(g=>g.lines)].filter(l=>!l.depth && !l.task.deleted_at);
+              const rootLines=[...b.unfiled,...b.folders.flatMap(g=>g.lines)].filter(l=>!l.depth && !l.task.deleted_at);
+              const shownRootIds=new Set(rootLines.map(l=>l.task.id));
+              const subLines=ownDatedSubtasks(listed).filter(s=>s.task.do_unit==='day' && s.task.do_date===aimDay && !shownRootIds.has(s.root.id))
+                .map(s=>({task:{...s.task,folder_id:s.root.folder_id??s.task.folder_id},parent:{id:s.parent.id,title:s.parent.title}}));
+              const lines=[...rootLines,...subLines];
               const hasRepeats=projectRepeats(repeats,occurrences,aimDay,aimDay,today).some(r=>r.unit==='day' && !(r.repeat.folder_id&&paused.has(r.repeat.folder_id)));
               return <SideDayList store={store} day={aimDay} today={today} lines={lines} folderTitle={id=>folders.find(f=>f.id===id)?.title??null}
                 repeats={hasRepeats?<RepeatList store={store} hiddenFolders={paused} from={aimDay} to={aimDay} unit="day"/>:null}

@@ -986,6 +986,9 @@ test('v5 PC: who is on the grid — a 50% task with a time is a block, without o
   assert.ok(!html.includes('data-v4-block-check="o-time"') && html.includes('data-v4-block-check="p-time"'));
   const pop = renderToStaticMarkup(React.createElement(PcTimePanel, v5Props(tasks, [], { initialPopoverTaskId: 'o-time' })));
   assert.deepEqual([...pop.matchAll(/data-v4-block-act="([^"]+)"[^>]*>([^<]+)</g)].map(m => m[1] + ':' + m[2]), ['record:기록하기', 'unplace:시간 해제', 'line:원래 줄로 가기']);
+  // 12/4 피드백: with a detail opener the open block's menu also offers 자세히 (title·memo·place edits).
+  const popDetail = renderToStaticMarkup(React.createElement(PcTimePanel, v5Props(tasks, [], { initialPopoverTaskId: 'o-time', onOpenTaskDetail: () => {} })));
+  assert.deepEqual([...popDetail.matchAll(/data-v4-block-act="([^"]+)"[^>]*>([^<]+)</g)].map(m => m[1] + ':' + m[2]), ['record:기록하기', 'unplace:시간 해제', 'line:원래 줄로 가기', 'detail:자세히']);
   // Another day's grid: the dated 하는 중 has its block there.
   const past = renderToStaticMarkup(React.createElement(PcTimePanel, v5Props(tasks, [], { today: '2026-11-22' })));
   assert.ok(past.includes('data-v4-time-block="o-past"'));
@@ -1002,7 +1005,7 @@ test('v5 PC done block menu: 목록에서 보기 shows the day in the list (and 
   const src = fs.readFileSync(path.join(__dirname, 'PcTimePanel.tsx'), 'utf8');
   assert.ok(src.includes("if (typeof document !== 'undefined') revealDoneRow(key, day === today);"), 'the same fold-opening reveal as the phone');
 });
-test("today2 r1 P2: a 30-minute sub-task cell keeps '하위 · 이사 준비' in its accessible name and its tooltip", () => {
+test("today2 r1 P2: a 30-minute sub-task cell keeps '↳ 이사 준비' in its accessible name and its tooltip", () => {
   const parent = mkTask('move', '이사 준비', { do_unit: 'week', do_date: '2026-11-23' });
   const sub = mkTask('call', '관리실에 전화하기', { parent_id: 'move', do_time: '14:00', own_values: { duration: '30분' } });
   const tasks = [parent, sub];
@@ -1012,8 +1015,8 @@ test("today2 r1 P2: a 30-minute sub-task cell keeps '하위 · 이사 준비' in
   const at = html.indexOf('data-v4-time-block="call"');
   assert.ok(at > 0, 'the sub-task is a cell on its own day');
   const open = html.lastIndexOf('<button', at), cell = html.slice(open, html.indexOf('</button>', at));
-  assert.match(cell, /aria-label="관리실에 전화하기 · 하위 · 이사 준비 14:00–14:30"/);
+  assert.match(cell, /aria-label="관리실에 전화하기 · ↳ 이사 준비 14:00–14:30"/);
   const tip = renderToStaticMarkup(React.createElement(PcTimePanel, { ...props, initialHoverTipKey: 'call' }));
   const box = tip.slice(tip.indexOf('data-v4-block-tooltip="call"'));
-  assert.ok(box.includes('14:00–14:30 · 하위 · 이사 준비'), box.slice(0, 400));
+  assert.ok(box.includes('14:00–14:30 · ↳ 이사 준비'), box.slice(0, 400));
 });

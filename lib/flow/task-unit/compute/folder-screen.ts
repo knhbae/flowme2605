@@ -2,6 +2,7 @@
 // tested as is — the name line's badges and 7-day dots, the repeat-rule box, the Flow step box, and the 다음 할 일 date groups
 // (답 11: more than 10 → 오늘 · 이번 주 · 다음 주 · N월 안에 · 나중, 오늘 and 이번 주 open, '모두 펼치기 / 모두 접기').
 import { addDays, isTuDate, weekday } from './dates';
+import { ownDatedSubtasks } from './subtask-own';
 import { slashDay } from './today-d4';
 import { nextOpenRepeatDay, recent7Window } from './folder-journey';
 import type { OpenNextItem } from './folder-journey-open';
@@ -184,6 +185,13 @@ export function monthGrid(month: string, tasks: readonly TuTask[]): MonthCell[] 
   const byDay = new Map<string, TuTask[]>();
   for (const t of tasks) {
     if (t.deleted_at || t.parent_id || t.do_unit !== 'day' || !isTuDate(t.do_date) || t.do_date < start || t.do_date > end) continue;
+    const list = byDay.get(t.do_date);
+    if (list) list.push(t); else byDay.set(t.do_date, [t]);
+  }
+  // Rule A (12/4): live non-skipped own-dated subtasks join the folder month calendar (undated/orphaned/skipped stay out).
+  for (const s of ownDatedSubtasks(tasks)) {
+    const t = s.task;
+    if (t.do_unit !== 'day' || !isTuDate(t.do_date) || t.do_date < start || t.do_date > end) continue;
     const list = byDay.get(t.do_date);
     if (list) list.push(t); else byDay.set(t.do_date, [t]);
   }
