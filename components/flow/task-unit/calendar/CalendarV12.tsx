@@ -83,7 +83,7 @@ export function CalendarV12({ day, today, select, tasks, folders, blocks, render
   [annual, repeats, occurrences, today, hiddenFolders]);
   const months = useMemo(() => annual ? yearMonths(year, tasks, scope, today, missed) : [], [annual, year, tasks, scope, today, missed]);
 
-  const dayBlock = getBlock(blocks, 'day', day, scope), filled = rootCount(dayBlock) > 0, past = day < today;
+  const dayBlock = getBlock(blocks, 'day', day, scope), dayIndexed = index.days.get(day) ?? [], filled = rootCount(dayBlock) > 0 || dayIndexed.length > 0, past = day < today;
   // A day with only a repeat still opens its block (the repeat rows are drawn inside it).
   const marked = (rowsByDay.get(day)?.length ?? 0) > 0;
   const blankOf = (date: string) => editor.current?.querySelector<HTMLTextAreaElement>('[data-tu-day="' + date + '"] textarea[data-tu-blank="true"]');
@@ -198,14 +198,15 @@ export function CalendarV12({ day, today, select, tasks, folders, blocks, render
   }
 
   const roots = [...dayBlock.unfiled, ...dayBlock.folders.flatMap(group => group.lines)].filter(line => !line.depth);
-  const open = roots.filter(line => line.task.status === 'open').length;
+  const daySubTasks = dayIndexed.filter(t => !!t.parent_id);
+  const open = roots.filter(line => line.task.status === 'open').length + daySubTasks.filter(t => t.status === 'open').length;
   const weekBlock = getBlock(blocks, 'week', periodStart('week', day), scope), monthBlock = getBlock(blocks, 'month', periodStart('month', day), scope);
   const weekCount = rootCount(weekBlock), monthCount = rootCount(monthBlock);
   const { week: weekLabel, month: monthLabel } = periodLabels(day, today);
   const tag = day === today ? '오늘' : day === addDays(today, 1) ? '내일' : null;
-  // 2번: a day with only a repeat or a 이번 주·이번 달 task is not empty (phone; the PC head keeps its words).
+  // 2번 + Rule A: a day with an own-dated subtask, a repeat, or a 이번 주·이번 달 task is not empty.
   const repeatsOn = (rowsByDay.get(day) ?? []).filter(row => row.repeat).length;
-  const empty = phone ? calendarDayEmpty({ tasks: rootCount(dayBlock), repeats: repeatsOn, periods: weekCount + monthCount }) : !filled;
+  const empty = phone ? calendarDayEmpty({ tasks: rootCount(dayBlock) + daySubTasks.length, repeats: repeatsOn, periods: weekCount + monthCount }) : !filled;
   const selectedHoliday = holidayName(day);
   const head = <><span className={v4.dn + (selectedHoliday ? ' ' + cal.holidayHead : '')}>{Number(day.slice(8))}</span><span className={v4.wd + (selectedHoliday ? ' ' + cal.holidayHead : '')} data-wd={weekday(day)}>{WD[weekday(day) - 1]}</span>
     {selectedHoliday && <span className={cal.holidayChip} data-v12-holiday-chip="">{selectedHoliday}</span>}

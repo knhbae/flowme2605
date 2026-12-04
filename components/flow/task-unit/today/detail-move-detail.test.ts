@@ -274,14 +274,14 @@ test('subtask date: follows the task above by default; 따로 정하기 / 위를
     });
   }
 
-  // On its own day: its own name with '14:00 · 하위 · 보고서 초안' (list) and a timed block (timetable); not on the parent's own day.
+  // On its own day: its own name with '14:00 · ↳ 보고서 초안' (list) and a timed block (timetable); not on the parent's own day.
   // 오늘 화면 정리 2 — D3 changed the words on purpose (was '보고서 초안 › 2단계 표 만들기', mockup today2-v3 s3tt/s3move).
   assert.deepEqual(ownDatedOn(store.getTasks(), 'day', DAY3).map(s => s.task.id), [own.id]);
   assert.deepEqual(ownDatedOn(store.getTasks(), 'day', TODAY), []);
-  assert.deepEqual(ownDatedTimedOn(store.getTasks(), DAY3).map(b => [b.title, b.subLabel]), [['2단계 표 만들기', '하위 · 보고서 초안']]);
+  assert.deepEqual(ownDatedTimedOn(store.getTasks(), DAY3).map(b => [b.title, b.subLabel]), [['2단계 표 만들기', '↳ 보고서 초안']]);
   const dayHtml = renderToStaticMarkup(React.createElement(SubDayRows, { store, unit: 'day', date: DAY3, today: TODAY, openDetail: () => {} }));
   assert.match(dayHtml, />2단계 표 만들기<\/span>/);
-  assert.match(dayHtml.replace(/<[^>]+>/g, ''), /14:00 · 하위 · 보고서 초안 ›/);
+  assert.match(dayHtml.replace(/<[^>]+>/g, ''), /14:00 · ↳ 보고서 초안 ›/);
   assert.doesNotMatch(dayHtml, /보고서 초안 › 2단계/);
   assert.equal(renderToStaticMarkup(React.createElement(SubDayRows, { store, unit: 'day', date: TODAY, today: TODAY })), '');
   // A subtask of a deleted task, or a skipped one, does not show.
@@ -378,7 +378,7 @@ test('timetable: a subtask with its own date and time is a block on that day, ti
   const block = day.timed.find(t => t.key === 's');
   assert.ok(block, 'the own-dated subtask is a block');
   assert.equal(block!.title, '1단계 범위 적기');
-  assert.equal(block!.kind === 'task' && block!.subLabel, '하위 · 보고서 초안');
+  assert.equal(block!.kind === 'task' && block!.subLabel, '↳ 보고서 초안');
   assert.equal(block!.folderId, 'f', "in its root's folder");
   assert.ok(!day.timed.some(t => t.key === 's2'), 'a following subtask is not a block');
 });

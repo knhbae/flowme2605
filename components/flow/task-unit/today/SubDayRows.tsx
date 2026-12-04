@@ -19,15 +19,19 @@ import dd from './TaskDetail.module.css';
 
 const name = (t: string) => t.trim() || '제목 없음';
 
-export function SubDayRows({ store, unit, date, today, openDetail, shownRoots }: {
+export function SubDayRows({ store, unit, date, today, openDetail, shownRoots, folderId = null }: {
   store: TuStore; unit: TuUnit; date: string | null; today: string; openDetail?: (id: string) => void;
-  /** 오늘 화면 정리 2 — D3: the tasks this block lists at the top level; their subtasks already show under them. */
+  /** Rule A (12/4): roots shown in THIS block only; subtasks whose root is in another block still show standalone here. */
   shownRoots?: ReadonlySet<string>;
+  /** Optional folder filter (e.g. calendar filtered by folder). */
+  folderId?: string | null;
 }) {
   const tasks = useSyncExternalStore(store.subscribe, store.getTasks, store.getTasks);
   const actions = useOptionalTaskActions();
   // A 하는 중 under today lists its subtasks itself (D1), so not again here.
-  const subs = ownDatedOn(tasks, unit, date, shownRoots).filter(s => !(unit === 'day' && date === today && isOpenOngoing(s.root)));
+  const subs = ownDatedOn(tasks, unit, date, shownRoots).filter(s =>
+    !(unit === 'day' && date === today && isOpenOngoing(s.root)) &&
+    (!folderId || (s.root.folder_id ?? s.task.folder_id) === folderId));
   if (!subs.length) return null;
   const toggle = async (task: TuTask) => {
     const now = store.getTask(task.id);

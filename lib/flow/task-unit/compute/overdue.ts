@@ -6,12 +6,18 @@ import { newOpId } from '../model/ids';
 import { isOpenOngoing } from '../model/ongoing-read';
 import { blocksLeftByMove, type TuTimeBlock } from '../model/time-blocks';
 import { isMilestone } from '../model/task-base';
+import { followParentOp, liveParentAndRoot, ownDated, ownDateOp } from './subtask-own';
 
 export const OVERDUE_LIMITS={suggestUndatedAfterDays:7,suggestUndatedAfterMoves:3,foldAfterDays:14} as const;
 export type OverdueItem={id:string;title:string;kind:'task'|'repeat';date:string|null;unit:TuUnit;deadlineLate:boolean;
   lateDays:number;age:number;postponed:number;suggestUndated:boolean;older:boolean;
   /** The row's due date (null without one). */
-  due:string|null};
+  due:string|null;
+  /** Rule A (12/4): live parent id & title when this overdue item is a subtask. */
+  parentId?:string|null;
+  parentTitle?:string|null;
+  /** Rule A (12/4): true when the parent is also overdue in the same list (indented right below parent, mockup 2-나). */
+  groupedUnderParent?:boolean};
 /**
  * 묶음 v1.4 §12 밀린 일 (BATCH-PLAN-v1.4 §12, TECH-DESIGN §2-2): with no due date a task is late once its day (week, month)
  * is over; with one, only once the due date has passed. A task whose day is over and whose due date is more than
@@ -48,21 +54,60 @@ function lateItem(row:Pick<TuTask,'id'|'title'|'do_date'|'do_unit'|'due_date'|'p
     suggestUndated:age>OVERDUE_LIMITS.suggestUndatedAfterDays || row.postpone_count>OVERDUE_LIMITS.suggestUndatedAfterMoves,
     older:!deadlineLate && age>OVERDUE_LIMITS.foldAfterDays,due:row.due_date};
 }
+/**
+ * Rule A (12/4): when a subtask and its parent are both in the same overdue list, place the subtask right below its parent
+ * with `groupedUnderParent: true` (mockup 2-나); otherwise keep it standalone (`groupedUnderParent: false`, mockup 2-가).
+ */
+export function orderOverdueWithSubtasks(list:readonly OverdueItem[]):OverdueItem[] {
+  const ids=new Set(list.filter(i=>i.kind==='task').map(i=>i.id));
+  const kidsByParent=new Map<string,OverdueItem[]>();
+  const top:OverdueItem[]=[];
+  for(const item of list){
+    if(item.kind==='task' && item.parentId && ids.has(item.parentId)){
+      const grouped:OverdueItem={...item,groupedUnderParent:true};
+      const kids=kidsByParent.get(item.parentId);
+      if(kids)kids.push(grouped);else kidsByParent.set(item.parentId,[grouped]);
+    }else{
+      top.push(item.groupedUnderParent?{...item,groupedUnderParent:false}:item);
+    }
+  }
+  const out:OverdueItem[]=[];
+  for(const item of top){
+    out.push(item);
+    if(item.kind==='task'){
+      const kids=kidsByParent.get(item.id);
+      if(kids)out.push(...kids);
+    }
+  }
+  return out;
+}
 export function overdueList(rows:readonly TuTask[],today:string,missed:readonly OverdueItem[]=[],split=OVERDUE_DUE_SPLIT) {
   const all:OverdueItem[]=[...missed],duePending:OverdueItem[]=[],dueSoon:OverdueItem[]=[];
+  const byId=new Map(rows.map(r=>[r.id,r]));
   // '하는 중' 1단계: an open 하는 중 has no date to be late on and its deadline is shown on its own row, not here.
   // 묶음 v1.4 P2: an 이정표 has no check and is never late.
-  for(const row of rows)if(!row.parent_id && !row.deleted_at && row.status==='open' && !isOpenOngoing(row) && !isMilestone(row.own_values)){
+  // Rule A (12/4): own-dated subtasks (and subtasks with a due date) whose parent/root are alive join overdue like top-level tasks.
+  for(const row of rows){
+    if(row.deleted_at || row.status!=='open' || isOpenOngoing(row) || isMilestone(row.own_values))continue;
+    let parentId:string|null|undefined,parentTitle:string|null|undefined;
+    if(row.parent_id){
+      if(!ownDated(row) && !row.due_date)continue;
+      const anc=liveParentAndRoot(byId,row);
+      if(!anc)continue;
+      parentId=anc.parent.id;
+      parentTitle=anc.parent.title;
+    }
     const state=overdueState(row,today);
     if(!state)continue;
-    const item=lateItem(row,today,'task');
+    const base=lateItem(row,today,'task');
+    const item:OverdueItem=parentId?{...base,parentId,parentTitle:parentTitle??''}:base;
     if(state==='due-pending')duePending.push(item);else if(state==='due-soon')dueSoon.push(item);
     if(state==='overdue' || !split)all.push(item);
   }
   const order=(a:OverdueItem,b:OverdueItem)=>Number(b.deadlineLate)-Number(a.deadlineLate)||a.age-b.age||a.id.localeCompare(b.id);
   all.sort(order);
   const byDue=(a:OverdueItem,b:OverdueItem)=>String(a.due).localeCompare(String(b.due))||a.id.localeCompare(b.id);
-  return {items:all.filter(row=>!row.older),older:all.filter(row=>row.older),total:all.length,
+  return {items:orderOverdueWithSubtasks(all.filter(row=>!row.older)),older:orderOverdueWithSubtasks(all.filter(row=>row.older)),total:all.length,
     /** §12: day over, due more than DUE_SOON_DAYS away ('마감 남은 일 N개 [펼치기]'). */
     duePending:duePending.sort(byDue),
     /** §12: day over, due within DUE_SOON_DAYS ('곧 마감'). */
@@ -127,8 +172,8 @@ export function splitOverdue(list:ReturnType<typeof overdueList>,folderOf:(id:st
     if(way==='ask')ask.push(item);else if(way==='due')due.push(item);
     return way==='quiet';
   };
-  const items=list.items.filter(keep),older=list.older.filter(keep);
-  return {...list,items,older,total:items.length+older.length,ask,due};
+  const items=orderOverdueWithSubtasks(list.items.filter(keep)),older=orderOverdueWithSubtasks(list.older.filter(keep));
+  return {...list,items,older,total:items.length+older.length,ask:orderOverdueWithSubtasks(ask),due:orderOverdueWithSubtasks(due)};
 }
 export function nextOverdueWhen(item:OverdueItem,today:string):TuWhen {
   if(item.suggestUndated)return {do_unit:'none',do_date:null,do_time:null};
@@ -139,10 +184,14 @@ export function nextOverdueWhen(item:OverdueItem,today:string):TuWhen {
  * [오늘로] / 날짜 없이 두기: the move, then the deletes of the blocks the new day no longer allows. Commit it through
  * store.commitOps only: the block side then goes after the move and is dropped if the move did not apply (outbox
  * splitBlockSide), so a block is never deleted for a move that lost (store/overdue-move-blocks.test.ts, today2 r1).
+ * Rule A (12/4): for a subtask, [오늘로] uses ownDateOp (keeps parent_id) and [날짜 빼기] uses followParentOp (none).
  */
 export function overdueMoveOps(row:TuTask,when:TuWhen,today:string,blocks?:readonly TuTimeBlock[]):TuOp[] {
   if(row.do_unit===when.do_unit && row.do_date===when.do_date && row.do_time===when.do_time)return [];
   const at=Date.now();
   const dropped=blocks?.length?blocksLeftByMove(row,blocks,when,{now:at}):[];
-  return [{id:row.id,at,opId:newOpId(),base:row.seq,kind:'task.move',today,to:when,sort_key:row.sort_key},...dropped];
+  const move:TuOp=row.parent_id
+    ? (when.do_unit==='none' || !when.do_date ? followParentOp(row,today,at) : ownDateOp(row,when,today,at))
+    : {id:row.id,at,opId:newOpId(),base:row.seq,kind:'task.move',today,to:when,sort_key:row.sort_key};
+  return [move,...dropped];
 }

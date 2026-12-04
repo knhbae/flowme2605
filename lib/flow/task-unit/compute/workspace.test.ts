@@ -53,11 +53,11 @@ test('S2-U1 today-only deadline is editable on today and keeps its original unda
   assert.equal(getBlock(native,'none',null,folder.id).unfiled[0].task,due);
   assert.equal(due.do_date,null);
 });
-test('S2-U1 calendar counts five roots once, filters folders and retains deadline marks independently of scheduled dates',()=>{
+test('S2-U1 calendar counts roots and own-dated subtasks (excluding undated subs), filters folders and retains deadline marks',()=>{
   const rows=Array.from({length:5},(_,i)=>row(String(i),{folder_id:i===0?folder.id:null}));
-  rows.push(row('sub',{parent_id:'0'}),row('gone',{deleted_at:'2028-02-29T00:00:00Z'}),row('period',{do_unit:'week',do_date:'2028-02-28',due_date:today}));
+  rows.push(row('sub',{parent_id:'0'}),row('sub-none',{parent_id:'0',do_unit:'none',do_date:null}),row('gone',{deleted_at:'2028-02-29T00:00:00Z'}),row('period',{do_unit:'week',do_date:'2028-02-28',due_date:today}));
   const all=calendarIndex(rows,today,null), own=calendarIndex(rows,today,folder.id);
-  assert.equal(all.days.get(today)?.length,5);assert.ok(all.due.has(today));assert.equal(own.days.get(today)?.length,1);assert.ok(!own.due.has(today));
+  assert.equal(all.days.get(today)?.length,6);assert.ok(all.due.has(today));assert.equal(own.days.get(today)?.length,2);assert.ok(!own.due.has(today));
 });
 test('S2-U1 folder cards preserve an empty folder and distinguish completion, skipped tasks and an overdue deadline',()=>{
   assert.equal(folderSummary(folder,[],today).finished,false);

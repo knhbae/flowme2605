@@ -241,14 +241,14 @@ test('완료 기준 4: an empty timetable cell’s pick sheet lists subtasks of 
   const other = mkTask('q', '다른 일', { do_date: NEXT });
   const tasks = [parent, follow, deeper, ownDay, ownTimed, done, elsewhere, other];
   assert.deepEqual(subCandidatesOn(tasks, DAY).map(c => [c.task.id, c.subLabel]),
-    [['s1', '하위 · 이사 준비'], ['s2', '하위 · 상자 사기'], ['s3', '하위 · 이사 준비']]);
+    [['s1', '↳ 이사 준비'], ['s2', '↳ 상자 사기'], ['s3', '↳ 이사 준비']]);
   assert.deepEqual(subCandidatesOn(tasks, NEXT).map(c => c.task.id), ['s6']);
   const html = renderToStaticMarkup(React.createElement(MobileTimetable, {
     store: fakeStore(tasks), tasks, repeats: [], occurrences: [], paused: new Set<string>(), today: DAY, day: DAY, setDay: () => {}, showLine: () => {},
     nowMinutes: 9 * 60, initialSheet: { kind: 'pick', at: 15 * 60 } }));
   assert.ok(html.includes('data-v4-tt-group="sub"') && html.includes('>하위 할 일<'));
   assert.deepEqual(at(html, 'data-v4-tt-place').filter(id => id.startsWith('s')), ['s1', 's2', 's3']);
-  assert.ok(html.includes('하위 · 이사 준비'));
+  assert.ok(html.includes('↳ 이사 준비'));
 });
 
 // ---- the wiring (source): phone drag, dwell band, menus, PC grid ----

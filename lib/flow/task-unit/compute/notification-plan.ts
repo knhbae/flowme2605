@@ -1,4 +1,5 @@
 import { addDays, periodEnd, weekday } from './dates';
+import { liveParentAndRoot, ownDated, subtaskTail } from './subtask-own';
 import type { TuJson, TuTask } from '../model/types';
 
 export const notificationDefaults = {
@@ -33,9 +34,25 @@ function minuteClock(minutes:number) {
 /** Calculate local calendar times only. There is no delivery or permission request. */
 export function notificationPlan(day:string, rows:readonly NoticeRow[], overdueCount:number, prefs:NotificationPreferences):NoticePreview[] {
   const next=addDays(day,1), notices:NoticePreview[]=[];
+  const byId=new Map(rows.map(r=>[r.id,r]));
   let todayCount=0, due=0, week=0, month=0, tomorrowDue=0, tomorrowPeriod=0;
   for(const row of rows){
-    if(row.parent_id || row.deleted_at || row.status!=='open')continue;
+    if(row.deleted_at || row.status!=='open')continue;
+    if(row.parent_id){
+      // Rule A (12/4): live own-dated timed subtasks get timed reminders; subtasks with a due_date count toward due summaries.
+      const anc=liveParentAndRoot(byId,row);
+      if(!anc)continue;
+      if(row.due_date===day)due++;
+      if(row.due_date===next)tomorrowDue++;
+      if(!ownDated(row) || !prefs.timed || row.notify_off || row.do_unit!=='day' || !row.do_time || (row.do_date!==day && row.do_date!==next))continue;
+      const hhmm=row.do_time.slice(0,5); if(!validTime(hhmm))continue;
+      const [h,m]=hhmm.split(':').map(Number);
+      const offset=h*60+m-prefs.leadMinutes+(row.do_date===next?1440:0);
+      if(offset<0 || offset>=1440)continue;
+      const time=minuteClock(offset);
+      if(!inQuietHours(time,prefs))notices.push({kind:'timed',time,text:hhmm+' '+row.title+' · '+subtaskTail(anc.parent.title),targetDay:row.do_date,taskId:row.id});
+      continue;
+    }
     if(row.do_unit==='day' && row.do_date===day)todayCount++;
     if(row.due_date===day)due++;
     if(row.do_date===day && row.do_unit==='week')week++;

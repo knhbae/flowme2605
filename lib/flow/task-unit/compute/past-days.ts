@@ -1,6 +1,7 @@
 // Pure rules for '지난 날' (today2 D6a) shared with CompletedSheet so [끝낸 것만] and '끝낸 기록' always agree.
 import { completedGroups, finishedTasks, type FinishedItem } from './completed';
 import { addDays, isTuDate } from './dates';
+import { liveParentAndRoot } from './subtask-own';
 import { PAST_PAGE_DAYS } from './today-v4';
 import type { TuDayMemo, TuOccurrence, TuRepeat } from '../model/stage3';
 import type { TuDayRecord, TuFolder, TuTask } from '../model/types';
@@ -120,12 +121,21 @@ export function showPastOverdueRow(mode: PastDaysMode, overdue: number): boolean
   return mode === 'all' && overdue > 0;
 }
 
-/** Filters past tasks by folder when a folder chip is active; null keeps every folder. */
+/** Filters past tasks by folder when a folder chip is active; null keeps every folder (resolves root folder for subtasks). */
 export function filterPastTasksByFolder<T extends Pick<TuTask, 'folder_id'>>(
   tasks: readonly T[],
   folderId: string | null,
 ): readonly T[] {
-  return folderId ? tasks.filter(task => task.folder_id === folderId) : tasks;
+  if (!folderId) return tasks;
+  const hasTree = tasks.length > 0 && 'id' in tasks[0] && 'parent_id' in tasks[0] && 'deleted_at' in tasks[0];
+  if (!hasTree) return tasks.filter(task => task.folder_id === folderId);
+  type TreeRow = T & Pick<TuTask, 'id' | 'parent_id' | 'deleted_at'>;
+  const byId = new Map((tasks as readonly TreeRow[]).map(t => [t.id, t]));
+  return (tasks as readonly TreeRow[]).filter(task => {
+    if (!task.parent_id) return task.folder_id === folderId;
+    const anc = liveParentAndRoot(byId, task);
+    return anc ? (anc.root.folder_id ?? task.folder_id) === folderId : task.folder_id === folderId;
+  });
 }
 
 /** Filters past repeat occurrences by folder; empty days are omitted so they do not add blank trace days. */

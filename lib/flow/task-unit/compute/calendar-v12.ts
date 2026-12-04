@@ -1,5 +1,6 @@
 // today-v4 (calendar-v1, 11/22): what the 캘린더 tab shows for a day and for a month of the year view.
 import { addDays, daysBetween, startOfWeek, weekday } from './dates';
+import { ownDatedSubtasks } from './subtask-own';
 import { isLate, todayPeriodLabel } from './workspace';
 import type { TuTask } from '../model/types';
 
@@ -36,17 +37,28 @@ export function yearMonths(year: string, tasks: readonly TuTask[], folderId: str
     return { month, done: 0, open: 0, late: 0, past: month < today.slice(0, 7), current: month === today.slice(0, 7),
       lead: weekday(first) - 1, days: [] as MonthCell[], length };
   });
-  for (const task of tasks) {
-    if (task.parent_id || task.deleted_at || !task.do_date?.startsWith(year + '-') || (folderId && task.folder_id !== folderId)) continue;
-    if (task.do_unit !== 'day' && task.do_unit !== 'week' && task.do_unit !== 'month') continue;
-    const m = months[Number(task.do_date.slice(5, 7)) - 1];
+  const record = (task: TuTask) => {
+    const m = months[Number(task.do_date!.slice(5, 7)) - 1];
     const late = task.status === 'open' && isLate(task, today);
     if (task.status === 'done') m.done++;
     else if (task.status === 'open') { m.open++; if (late) m.late++; }
-    if (task.do_unit !== 'day') continue;
-    const d = byDay.get(task.do_date) ?? { open: 0, done: 0, late: 0 };
+    if (task.do_unit !== 'day') return;
+    const d = byDay.get(task.do_date!) ?? { open: 0, done: 0, late: 0 };
     if (task.status === 'open') { d.open++; if (late) d.late++; } else if (task.status === 'done') d.done++;
-    byDay.set(task.do_date, d);
+    byDay.set(task.do_date!, d);
+  };
+  for (const task of tasks) {
+    if (task.parent_id || task.deleted_at || !task.do_date?.startsWith(year + '-') || (folderId && task.folder_id !== folderId)) continue;
+    if (task.do_unit !== 'day' && task.do_unit !== 'week' && task.do_unit !== 'month') continue;
+    record(task);
+  }
+  // Rule A (12/4): live non-skipped own-dated subtasks join the year view (undated, skipped, or orphaned subtasks stay out).
+  for (const s of ownDatedSubtasks(tasks)) {
+    const task = s.task;
+    const effFolder = s.root.folder_id ?? task.folder_id;
+    if (!task.do_date?.startsWith(year + '-') || (folderId && effFolder !== folderId)) continue;
+    if (task.do_unit !== 'day' && task.do_unit !== 'week' && task.do_unit !== 'month') continue;
+    record(task);
   }
   for (const row of missed) {
     if (!row.day.startsWith(year + '-') || (folderId && row.folderId !== folderId)) continue;

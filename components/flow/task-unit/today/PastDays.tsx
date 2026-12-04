@@ -20,6 +20,7 @@ import {
   type PastDaysMode,
 } from '../../../../lib/flow/task-unit/compute/past-days';
 import { pastPage } from '../../../../lib/flow/task-unit/compute/today-v4';
+import { subtaskTail } from '../../../../lib/flow/task-unit/compute/subtask-own';
 import type { TuDayMemo } from '../../../../lib/flow/task-unit/model/stage3';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuDayRecord, TuTask } from '../../../../lib/flow/task-unit/model/types';
@@ -270,6 +271,23 @@ export function PastDays({
               showBlank
               createDone={day.date}
               onMenu={actions?.openMenu}
+              renderAfter={id => {
+                const t = store.getTask(id);
+                if (!t?.parent_id) return null;
+                const p = store.getTask(t.parent_id);
+                if (!p || p.deleted_at) return null;
+                return (
+                  <div className={v4.pastDoneMeta} data-v4-past-sub-parent={p.id}>
+                    {actions?.openDetail ? (
+                      <button type="button" style={{ all: 'unset', cursor: 'pointer', fontWeight: 600 }} onClick={() => actions.openDetail(p.id)}>
+                        {subtaskTail(p.title)} ›
+                      </button>
+                    ) : (
+                      <span>{subtaskTail(p.title)}</span>
+                    )}
+                  </div>
+                );
+              }}
             />
           </div>
           {dayRepeats.map(({ row, late }) => <div key={row.repeat.id + '|' + row.day} className={v4.pastRepeat}>

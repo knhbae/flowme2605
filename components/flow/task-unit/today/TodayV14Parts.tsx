@@ -11,6 +11,7 @@ import { useMemo, useState } from 'react';
 import { checkCommand } from '../../../../lib/flow/task-unit/actions/commands';
 import { addDays } from '../../../../lib/flow/task-unit/compute/dates';
 import { dueLateLabel, overdueMoveOps, ownPlaceOnList, type OverdueItem } from '../../../../lib/flow/task-unit/compute/overdue';
+import { liveParentAndRoot, subtaskTail } from '../../../../lib/flow/task-unit/compute/subtask-own';
 import { doneText, eulReul, movedText, movingText } from '../../../../lib/flow/task-unit/compute/today-d4';
 import { todayPeriodLabel } from '../../../../lib/flow/task-unit/compute/workspace';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
@@ -251,17 +252,17 @@ export function YesterdayAsk({
   openDetail,
 }: {
   store: TuStore;
-  items: readonly Pick<OverdueItem, 'id'>[];
+  items: readonly Pick<OverdueItem, 'id' | 'parentId' | 'parentTitle' | 'groupedUnderParent'>[];
   folders: readonly TuFolder[];
   today: string;
   openDetail?: (id: string) => void;
 }) {
   const [busy, setBusy] = useState<string | null>(null);
   const folderById = useMemo(() => new Map(folders.filter(f => !f.deleted_at).map(f => [f.id, f])), [folders]);
-  const rows = items
-    .map(item => store.getTask(item.id))
-    .filter((t): t is TuTask => !!t && !t.deleted_at && t.status === 'open');
-  if (!rows.length) return null;
+  const entries = items
+    .map(item => ({ item, row: store.getTask(item.id) }))
+    .filter((e): e is { item: typeof items[number]; row: TuTask } => !!e.row && !e.row.deleted_at && e.row.status === 'open');
+  if (!entries.length) return null;
 
   async function act(row: TuTask, how: 'today' | 'undate') {
     if (store.readOnly || busy) return;
@@ -276,7 +277,7 @@ export function YesterdayAsk({
       const undo = { firstOpId: ops[0].opId };
       snack(how === 'today'
         ? { text: movedText(today, 1), pending: movingText(today, 1), sub: '“' + row.title + '”', view: today, undo }
-        : { text: undatedNotice(row.title), undo });
+        : { text: row.parent_id ? `'${row.title.trim() || '제목 없음'}' 날짜를 뺐어요. 위 할 일을 따라가요` : undatedNotice(row.title), undo });
     } catch {
       snack({ text: '바꾸지 못했어요. 다시 해 주세요' });
     } finally {
@@ -285,23 +286,60 @@ export function YesterdayAsk({
   }
 
   return (
-    <section className={s.ask} aria-label={`어제 못 한 일 ${rows.length}`} data-v14-yesterday-ask={rows.length}>
+    <section className={s.ask} aria-label={`어제 못 한 일 ${entries.length}`} data-v14-yesterday-ask={entries.length}>
       <div className={s.askHead}>
-        <b>{`어제 못 한 일 ${rows.length}`}</b>
+        <b>{`어제 못 한 일 ${entries.length}`}</b>
         <span>{formatV14ShortDay(addDays(today, -1))}</span>
       </div>
-      {rows.map(row => {
+      {entries.map(({ item, row }) => {
+        const isSub = !!row.parent_id;
+        const indented = isSub && !!item.groupedUnderParent;
+        const parent = row.parent_id ? store.getTask(row.parent_id) : undefined;
+        const parentId = item.parentId ?? row.parent_id;
+        const parentTitle = item.parentTitle ?? parent?.title ?? '';
         const folder = row.folder_id ? folderById.get(row.folder_id) : undefined;
         const period = row.do_unit === 'week' || row.do_unit === 'month' || row.do_unit === 'year'
           ? todayPeriodLabel(row.do_unit, row.do_date ?? today, today, true) + ' 안에'
           : null;
-        const meta = [period, folder?.title ?? null].filter(Boolean).join(' · ');
+        const time = row.do_unit === 'day' && row.do_time ? row.do_time.slice(0, 5) : null;
+        const whenMeta = period ?? (time ? `어제 ${time}` : '어제');
+        const meta = isSub ? whenMeta : [period, folder?.title ?? null].filter(Boolean).join(' · ');
         return (
-          <div key={row.id} className={s.askRow} data-v14-ask-row={row.id}>
-            <button type="button" className={s.askText} onClick={() => openDetail?.(row.id)}>
-              <span className={s.rowTitle}>{row.title.trim() || '제목 없음'}</span>
-              {meta && <span className={s.askMeta}>{meta}</span>}
-            </button>
+          <div
+            key={row.id}
+            className={s.askRow}
+            style={indented ? { paddingInlineStart: 18 } : undefined}
+            data-v14-ask-row={row.id}
+            data-v14-ask-sub-indent={indented ? '' : undefined}
+            data-v14-ask-sub-solo={isSub && !indented ? '' : undefined}
+          >
+            {isSub && !indented && parentId ? (
+              <div className={s.askText}>
+                <button
+                  type="button"
+                  style={{ all: 'unset', cursor: 'pointer', display: 'block', width: '100%' }}
+                  onClick={() => openDetail?.(row.id)}
+                >
+                  <span className={s.rowTitle}>{row.title.trim() || '제목 없음'}</span>
+                </button>
+                <span className={s.askMeta}>
+                  {whenMeta} ·{' '}
+                  <button
+                    type="button"
+                    data-v14-ask-parent={parentId}
+                    style={{ all: 'unset', cursor: 'pointer', fontWeight: 600 }}
+                    onClick={() => openDetail?.(parentId)}
+                  >
+                    {subtaskTail(parentTitle)} ›
+                  </button>
+                </span>
+              </div>
+            ) : (
+              <button type="button" className={s.askText} onClick={() => openDetail?.(row.id)}>
+                <span className={s.rowTitle}>{row.title.trim() || '제목 없음'}</span>
+                {meta && <span className={s.askMeta}>{meta}</span>}
+              </button>
+            )}
             <div className={s.askBt}>
               <button
                 type="button"
@@ -350,18 +388,20 @@ export function LateDueRows({
   today: string;
   openDetail?: (id: string) => void;
 }) {
+  const byId = useMemo(() => new Map(tasks.map(t => [t.id, t])), [tasks]);
   const rows = useMemo(() => {
-    const byId = new Map(tasks.map(t => [t.id, t]));
     return items
       .map(item => byId.get(item.id))
-      .filter((t): t is TuTask => !!t && !t.deleted_at && !t.parent_id && t.status === 'open' && !ownPlaceOnList(t, today) && !!dueLateLabel(t.due_date, today));
-  }, [items, tasks, today]);
+      .filter((t): t is TuTask => !!t && !t.deleted_at && (!t.parent_id || !!liveParentAndRoot(byId, t)) && t.status === 'open' && !ownPlaceOnList(t, today) && !!dueLateLabel(t.due_date, today));
+  }, [items, byId, today]);
   const folderById = useMemo(() => new Map(folders.filter(f => !f.deleted_at).map(f => [f.id, f])), [folders]);
   if (!rows.length) return null;
   return (
     <div data-v14-due-late-rows={rows.length}>
       {rows.map(t => {
-        const folder = t.folder_id ? folderById.get(t.folder_id) : undefined;
+        const anc = t.parent_id ? liveParentAndRoot(byId, t) : null;
+        const folderId = anc ? (anc.root.folder_id ?? t.folder_id) : t.folder_id;
+        const folder = folderId ? folderById.get(folderId) : undefined;
         return (
           <div key={t.id} className={s.row} data-v14-due-late-task={t.id}>
             <button
@@ -378,6 +418,7 @@ export function LateDueRows({
               <div className={s.rowTitle}>{t.title}</div>
               <div className={s.rowMeta}>
                 <span className={s.info + ' ' + s.infoLate} data-v14-due-late="">{dueLateLabel(t.due_date, today)}</span>
+                {anc && <span data-v14-due-sub-parent={anc.parent.id}>· {subtaskTail(anc.parent.title)}</span>}
                 {folder && <FolderMark folder={folder} />}
               </div>
             </button>
@@ -407,6 +448,7 @@ export function DueSoonPastRows({
     () => dueSoon.filter(t => t.do_unit !== 'day' || t.do_date !== today),
     [dueSoon, today],
   );
+  const byId = useMemo(() => new Map(tasks.map(t => [t.id, t])), [tasks]);
   const folderById = useMemo(() => new Map(folders.map(f => [f.id, f])), [folders]);
 
   if (!pastDueSoon.length) return null;
@@ -415,7 +457,9 @@ export function DueSoonPastRows({
     <div data-v14-due-soon-rows={pastDueSoon.length}>
       {pastDueSoon.map(t => {
         const status = dueSoonStatus(t, today);
-        const folder = t.folder_id ? folderById.get(t.folder_id) : undefined;
+        const anc = t.parent_id ? liveParentAndRoot(byId, t) : null;
+        const folderId = anc ? (anc.root.folder_id ?? t.folder_id) : t.folder_id;
+        const folder = folderId ? folderById.get(folderId) : undefined;
         const dotColor = folder ? folderColors[folder.color ?? 'slate']?.[1] ?? folderColors.slate[1] : null;
         return (
           <div key={t.id} className={s.row} data-v14-due-soon-task={t.id}>
@@ -437,6 +481,7 @@ export function DueSoonPastRows({
                 {status && (status.kind === 'due-today' || status.kind === 'due-soon') && (
                   <DueSoonChip status={status} />
                 )}
+                {anc && <span data-v14-due-sub-parent={anc.parent.id}>· {subtaskTail(anc.parent.title)}</span>}
                 {folder && (
                   <span>
                     ·{' '}
@@ -480,6 +525,7 @@ export function DueWaitingFold({
 }) {
   const [open, setOpen] = useState(false);
   const { dueWaiting } = useMemo(() => classifyOverdueAndDueWaiting(tasks, today), [tasks, today]);
+  const byId = useMemo(() => new Map(tasks.map(t => [t.id, t])), [tasks]);
   const folderById = useMemo(() => new Map(folders.map(f => [f.id, f])), [folders]);
 
   if (!dueWaiting.length) return null;
@@ -508,7 +554,9 @@ export function DueWaitingFold({
       </div>
       {open &&
         dueWaiting.map(t => {
-          const folder = t.folder_id ? folderById.get(t.folder_id) : undefined;
+          const anc = t.parent_id ? liveParentAndRoot(byId, t) : null;
+          const folderId = anc ? (anc.root.folder_id ?? t.folder_id) : t.folder_id;
+          const folder = folderId ? folderById.get(folderId) : undefined;
           const dotColor = folder ? folderColors[folder.color ?? 'slate']?.[1] ?? folderColors.slate[1] : null;
           return (
             <div key={t.id} className={s.row + ' ' + s.rowIn} data-v14-due-waiting-row={t.id}>
@@ -527,6 +575,7 @@ export function DueWaitingFold({
                 <div className={s.rowTitle}>{t.title}</div>
                 <div className={s.rowMeta}>
                   {t.due_date && <span>마감 {formatV14Day(t.due_date)}</span>}
+                  {anc && <span data-v14-due-sub-parent={anc.parent.id}>· {subtaskTail(anc.parent.title)}</span>}
                   {folder && (
                     <span>
                       ·{' '}

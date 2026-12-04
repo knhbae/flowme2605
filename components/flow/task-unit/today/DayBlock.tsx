@@ -6,7 +6,7 @@ import type { TuFolder } from '../../../../lib/flow/task-unit/model/types';
 import { originalWhen } from '../flows/run-model';
 import { pastBlockTail, periodTail, type TuDayBlock, type TuTaskLine } from '../../../../lib/flow/task-unit/compute/today-window';
 // G-02: from subtask-own (first load), so subtask-date.ts and the screens' helpers stay in the lazy parts.
-import { subRowWhenLabel } from '../../../../lib/flow/task-unit/compute/subtask-own';
+import { otherDaySubtasksLabel, subRowWhenLabel, subtaskTail } from '../../../../lib/flow/task-unit/compute/subtask-own';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
 import type { TuConflict, TuDayRecord } from '../../../../lib/flow/task-unit/model/types';
 import { groupTitle } from '../../../../lib/flow/task-unit/compute/workspace';
@@ -196,6 +196,10 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
     settleTimer.current=setTimeout(flushSettle,DONE_SETTLE_MS);
   });
   useEffect(()=>()=>{clearTimeout(settleTimer.current);clearSettleFrame();},[]);
+  const rootMetaById = new Map<string, TuTaskLine>();
+  for (const l of [...block.unfiled, ...block.folders.flatMap(g => g.lines)]) {
+    if (!l.depth && l.otherDaySubtasks) rootMetaById.set(l.task.id, l);
+  }
   const common = {store, onMenu:(id:string)=>menu(id,instance), memoTaskId:menuBlock===instance?memoId:null, onMemoClose};
   function notice(id: string) {
     const issues = conflicts.get(id);
@@ -218,11 +222,23 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
     const placedTail=preview && task && !task.parent_id && onToday ? periodTail(task.do_unit,today) : null;
     const pastTail=preview && task && !task.parent_id && unit!=='day' && unit!=='none' ? pastBlockTail(task,store.getTimeBlocks?.()??[],today) : null;
     const subWhen=preview && task?.parent_id ? subRowWhenLabel(task,today,onToday) : null;
-    if (!heldIds.has(id) && !issues?.length && !due && !prior && !recordMeta && !step && !label && !moved && !linked && !placedTail && !pastTail && !subWhen) return null;
+    // Rule A (12/4): parent row meta for own-dated subtasks folded onto other days ('하위 0/3 · 다른 날 2').
+    const otherMeta=preview && task && !task.parent_id ? rootMetaById.get(id) : undefined;
+    const otherDayLabel=otherMeta ? otherDaySubtasksLabel(otherMeta.subtaskCount, otherMeta.otherDaySubtasks) : null;
+    // Rule A (12/4): flat due rows (이번 주 마감 / 이번 달 마감) show '↳ 위 이름' on a subtask row.
+    const flatParent=flat && task?.parent_id ? store.getTask(task.parent_id) : undefined;
+    const subParentLabel=flatParent && !flatParent.deleted_at ? subtaskTail(flatParent.title) : null;
+    if (!heldIds.has(id) && !issues?.length && !due && !prior && !recordMeta && !step && !label && !moved && !linked && !placedTail && !pastTail && !subWhen && !otherDayLabel && !subParentLabel) return null;
     return <div className={styles.issues} data-v4-meta-row={preview ? '' : undefined}>
       {subWhen && <span data-v4-sub-when="">{subWhen}</span>}
+      {subParentLabel && (openTaskDetail && flatParent
+        ? <button type="button" className={d4.periodTag} data-v4-sub-parent={flatParent.id} onClick={() => openTaskDetail(flatParent.id)}>{subParentLabel} ›</button>
+        : <span className={d4.periodTag} data-v4-sub-parent={flatParent?.id ?? ''}>{subParentLabel}</span>)}
       {placedTail && <span className={d4.periodTag} data-v4-period-tail="">{placedTail}</span>}
       {pastTail && <span className={d4.pastBlock} data-v4-past-block="">{pastTail}</span>}
+      {otherDayLabel && (openTaskDetail
+        ? <button type="button" className={d4.periodTag} data-v4-other-day-subs={otherMeta?.otherDaySubtasks} onClick={() => openTaskDetail(id)}>{otherDayLabel}</button>
+        : <span className={d4.periodTag} data-v4-other-day-subs={otherMeta?.otherDaySubtasks}>{otherDayLabel}</span>)}
       {recordMeta && <RecordMeta view={recordMeta.view} prior={recordMeta.prior} />}
       {moved && <span className={d4.movedFrom} data-v4-moved-from="">{moved}</span>}
       {due && task?.due_date && <span>{'마감일 '+(task.due_date===today?'오늘':groupTitle('day',task.due_date))}</span>}
@@ -265,9 +281,9 @@ export function DayBlock({block, today, store, menu, menuBlock, childOf, memoId,
   }
 
   const dayName=heading ?? groupTitle(unit,date);
-  // D3: a subtask whose task is listed in this block shows under it only (not again as its own row at the top).
+  // Rule A (12/4): hide a standalone subtask ONLY when its root is in THIS same block (on other-day blocks it was folded out of the root).
   const shownRoots=preview && !flat && unit!=='none' && date ? new Set([...block.unfiled,...block.folders.flatMap(g=>g.lines)].filter(l=>!l.depth).map(l=>l.task.id)) : undefined;
-  const subRows=preview && !flat && unit!=='none' && date ? <SubDayRows store={store} unit={unit} date={date} today={today} openDetail={openTaskDetail} shownRoots={shownRoots}/> : null;
+  const subRows=preview && !flat && unit!=='none' && date ? <SubDayRows store={store} unit={unit} date={date} today={today} openDetail={openTaskDetail} shownRoots={shownRoots} folderId={scope}/> : null;
   const beforeRows=subRows?<>{before}{subRows}</>:before;
   const headAttrs={'data-tu-place':'','data-tu-unit':unit,'data-tu-date':date??'','data-tu-folder-id':scope??undefined,
     'aria-current':unit==='day' && date === today ? 'date' as const : undefined};

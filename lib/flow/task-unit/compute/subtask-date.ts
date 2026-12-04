@@ -1,29 +1,25 @@
-// 자세히·옮기기 v1 (묶음 5, 12/1 밤) 5절: a subtask's date. By default it follows the task above it ('위를 따라요'); only 자세히
-// sets it apart ('따로 정하기') or puts it back ('위를 따르기'). No new field: a subtask follows when its own placement is the
-// inherited one (do_unit 'none', no date, no time: actions/placement.ts inheritedPlacement, what every new subtask gets), and
-// has its own date otherwise. Moving the task above (transferTasks) never moves its subtasks, so an own date stays put.
-// A subtask with its own date also shows on that day's list and timetable: its own name with a small '하위 · 위 제목'
-// (오늘 화면 정리 2 — D3; was '위 제목 › 하위 제목'). Pure, no UI.
-import { newOpId } from '../model/ids';
-import type { TuMoveOp } from '../model/ops';
+// 자세히·옮기기 v1 (묶음 5, 12/1 밤) 5절 & 규칙 A (12/4): a subtask's date. By default it follows the task above it ('위를 따라요');
+// only 자세히 sets it apart ('따로 정하기') or puts it back ('위를 따르기'). No new field: a subtask follows when its own placement is
+// the inherited one (do_unit 'none', no date, no time), and has its own date otherwise. Moving the task above (transferTasks) never
+// moves its subtasks, so an own date stays put.
+// A subtask with its own date shows on that day's list and timetable with '↳ 위 제목' (규칙 A). Pure, no UI.
 import type { TuTask, TuWhen } from '../model/types';
 import { addDays } from './dates';
 import { compareOrder } from '../model/sort-key';
 
-import { followsParent, ownDated, subRowWhenLabel } from './subtask-own';
-export { followsParent, ownDated, subRowWhenLabel } from './subtask-own';
+import {
+  followParentOp, followsParent, otherDaySubtasksLabel, ownDated, ownDateOp, ownDatedSubtasks,
+  subRowWhenLabel, subtaskTail, type OwnDatedSub,
+} from './subtask-own';
+export {
+  followParentOp, followsParent, otherDaySubtasksLabel, ownDated, ownDateOp, ownDatedSubtasks,
+  subRowWhenLabel, subtaskTail, type OwnDatedSub,
+} from './subtask-own';
 /** '보고서 초안 › 1단계 범위 적기'. */
 export function subtaskTitle(parentTitle: string, title: string): string {
   return (parentTitle.trim() || '제목 없음') + ' › ' + (title.trim() || '제목 없음');
 }
 
-const FOLLOW: TuWhen = { do_unit: 'none', do_date: null, do_time: null };
-/** '따로 정하기': the subtask gets its own day (and time); its order under the task above stays. */
-export function ownDateOp(row: Pick<TuTask, 'id' | 'seq' | 'sort_key'>, to: TuWhen, today: string, at = Date.now()): TuMoveOp {
-  if (to.do_unit === 'none' || !to.do_date) throw new RangeError('날짜를 골라 주세요.');
-  return { kind: 'task.move', id: row.id, opId: newOpId(), at, base: row.seq, today,
-    to: { do_unit: to.do_unit, do_date: to.do_date, do_time: to.do_unit === 'day' ? to.do_time : null }, sort_key: row.sort_key };
-}
 /** 오늘 화면 정리 2 — D5: the notice after a subtask got its own day (and time) — "'관리실에 전화하기' 오늘 14:00에 놓았어요". */
 export function ownTimeText(title: string, day: string, time: string | null, today: string): string {
   const d = day === today ? '오늘' : day === addDays(today, 1) ? '내일' : Number(day.slice(5, 7)) + '월 ' + Number(day.slice(8, 10)) + '일';
@@ -32,57 +28,16 @@ export function ownTimeText(title: string, day: string, time: string | null, tod
 }
 /** Its second line: only this subtask moved; the task above stays. */
 export const OWN_TIME_SUB = '이 하위만 따로 정했어요';
-/** '위를 따르기': back to the inherited placement. */
-export function followParentOp(row: Pick<TuTask, 'id' | 'seq' | 'sort_key'>, today: string, at = Date.now()): TuMoveOp {
-  return { kind: 'task.move', id: row.id, opId: newOpId(), at, base: row.seq, today, to: { ...FOLLOW }, sort_key: row.sort_key };
-}
 
-export type OwnDatedSub = { task: TuTask; parent: TuTask; root: TuTask };
-type Live = Pick<TuTask, 'id' | 'parent_id' | 'deleted_at'>;
-
-function rootOf<T extends Live>(byId: ReadonlyMap<string, T>, row: T): T | null {
-  const seen = new Set<string>();
-  let cur: T | undefined = row;
-  while (cur && cur.parent_id) {
-    if (seen.has(cur.id)) return null;
-    seen.add(cur.id);
-    cur = byId.get(cur.parent_id);
-    if (!cur || cur.deleted_at) return null;
-  }
-  return cur ?? null;
-}
-
-const cache = new WeakMap<readonly TuTask[], OwnDatedSub[]>();
-/** Every live subtask with its own date (its parent and root alive), once per task snapshot. Skipped ones are left out. */
-export function ownDatedSubtasks(tasks: readonly TuTask[]): OwnDatedSub[] {
-  const hit = cache.get(tasks);
-  if (hit) return hit;
-  const byId = new Map(tasks.map(t => [t.id, t]));
-  const out: OwnDatedSub[] = [];
-  for (const task of tasks) {
-    if (task.deleted_at || task.status === 'skipped' || !ownDated(task)) continue;
-    const parent = byId.get(task.parent_id!);
-    const root = rootOf(byId, task);
-    if (!parent || parent.deleted_at || !root) continue;
-    out.push({ task, parent, root });
-  }
-  cache.set(tasks, out);
-  return out;
-}
 /**
- * The subtasks that show on one day block (unit + date) as their own rows: own-dated there, while the root is somewhere
- * else (on the root's own block they already show under it). 오늘 화면 정리 2 — D3: also not when the root is shown on
- * this block anyway (`shownRoots`: a period task placed on today, a due-only row, a 하는 중 under today), so a subtask of
- * the same day shows once, under the task above it.
+ * Rule A (12/4): subtasks that show on one day block (unit + date) as their own standalone rows: own-dated on that block,
+ * hidden ONLY when their root is in THIS same block (`shownRoots`, or when omitted, `root.do_unit === unit && root.do_date === date`).
+ * When the root is on another day/period block, `buildTaskBlocks` folds this subtask out of the root, so it shows once here.
  */
 export function ownDatedOn(tasks: readonly TuTask[], unit: TuWhen['do_unit'], date: string | null, shownRoots?: ReadonlySet<string>): OwnDatedSub[] {
   if (!date || unit === 'none') return [];
   return ownDatedSubtasks(tasks).filter(s => s.task.do_unit === unit && s.task.do_date === date &&
-    !(s.root.do_unit === unit && s.root.do_date === date) && !shownRoots?.has(s.root.id));
-}
-/** 오늘 화면 정리 2 — D3 (규칙 나): the small line under a subtask's own name on the timetable and its own row: '하위 · 이사 준비'. */
-export function subtaskTail(parentTitle: string): string {
-  return '하위 · ' + (parentTitle.trim() || '제목 없음');
+    (shownRoots ? !shownRoots.has(s.root.id) : !(s.root.do_unit === unit && s.root.do_date === date)));
 }
 /**
  * The timetable's part (phone timetableDay / PC time grid): own-dated subtasks with a time on that day, as blocks in the

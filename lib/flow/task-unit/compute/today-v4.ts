@@ -1,5 +1,6 @@
 // Pure rules for the test-account-only "today-v4" preview screen.
 import { addDays, endOfMonth, isTuDate, weekday } from './dates';
+import { liveParentAndRoot, ownDated } from './subtask-own';
 import { monthOf, periodStart, shiftMonth, shortDayWithWeekday, type PeriodUnit } from './workspace';
 import type { TuTaskLine } from './today-window';
 import type { TuJsonObject, TuTask } from '../model/types';
@@ -467,14 +468,18 @@ type PastRow = Pick<TuTask, 'id' | 'title' | 'status' | 'parent_id' | 'deleted_a
 export type PastDay<T extends PastRow> = { date: string; tasks: T[]; done: number };
 /** Days shown per page of the past view. */
 export const PAST_PAGE_DAYS = 7;
-/** Tasks on a day before today, top-level only. */
-function pastTask(row: PastRow, today: string) {
-  return !row.deleted_at && !row.parent_id && row.do_unit === 'day' && !!row.do_date && row.do_date < today;
+/** Tasks on a day before today: top-level day tasks plus live non-skipped own-dated subtasks (Rule A, 12/4). */
+function pastTask<T extends PastRow>(row: T, today: string, byId: ReadonlyMap<string, T>) {
+  if (row.deleted_at || row.do_unit !== 'day' || !row.do_date || row.do_date >= today) return false;
+  if (!row.parent_id) return true;
+  if (row.status === 'skipped' || !ownDated(row)) return false;
+  return !!liveParentAndRoot(byId, row);
 }
-/** Done tasks on days before today. */
+/** Done tasks on days before today (top-level + live own-dated subtasks). */
 export function pastDoneCount(rows: readonly PastRow[], today: string) {
+  const byId = new Map(rows.map(r => [r.id, r]));
   let n = 0;
-  for (const row of rows) if (pastTask(row, today) && row.status === 'done') n++;
+  for (const row of rows) if (pastTask(row, today, byId) && row.status === 'done') n++;
   return n;
 }
 /**
@@ -485,8 +490,9 @@ export function pastDoneCount(rows: readonly PastRow[], today: string) {
 export function pastPage<T extends PastRow>(rows: readonly T[], today: string, pages: number, perPage = PAST_PAGE_DAYS, extraDays: Iterable<string> = [],
   /** V12-D2: a day picked on the calendar; every day back to it is shown (plus the next one before it, if any). */
   reach?: string) {
+  const byId = new Map(rows.map(r => [r.id, r]));
   const byDay = new Map<string, T[]>();
-  for (const row of rows) if (pastTask(row, today)) {
+  for (const row of rows) if (pastTask(row, today, byId)) {
     const list = byDay.get(row.do_date!);
     if (list) list.push(row); else byDay.set(row.do_date!, [row]);
   }

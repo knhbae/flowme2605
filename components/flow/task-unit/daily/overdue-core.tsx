@@ -1,6 +1,7 @@
 'use client';
 import { useMemo, useSyncExternalStore } from 'react';
-import { flowFolderIds, overdueItem, overdueList, splitOverdue, type OverdueItem } from '../../../../lib/flow/task-unit/compute/overdue';
+import { flowFolderIds, OVERDUE_DUE_SPLIT, overdueItem, overdueList, splitOverdue, type OverdueItem } from '../../../../lib/flow/task-unit/compute/overdue';
+import { liveParentAndRoot } from '../../../../lib/flow/task-unit/compute/subtask-own';
 import { useFlows } from '../flows/FlowContext';
 import { groupTitle, shortDay } from '../../../../lib/flow/task-unit/compute/workspace';
 import type { TuStore } from '../../../../lib/flow/task-unit/model/store-port';
@@ -8,7 +9,6 @@ import type { TuDayRecord } from '../../../../lib/flow/task-unit/model/types';
 import { repeatUnit } from '../../../../lib/flow/task-unit/repeat/engine';
 import { missedRepeats } from '../../../../lib/flow/task-unit/repeat/projection';
 import { useWorkspaceTasks } from '../use-workspace-tasks';
-import { isMilestone } from '../../../../lib/flow/task-unit/model/task-base';
 import { V14_UI } from '../v14-flag';
 import styles from './Daily.module.css';
 
@@ -39,17 +39,21 @@ export function useOverdue(store: TuStore, today: string, paused?: ReadonlySet<s
       }, today, 'repeat');
       if (item) missed.push(item);
     }
-    const candidateTasks = paused?.size ? tasks.filter(t => !t.folder_id || !paused.has(t.folder_id)) : tasks;
-    // v1.4 §12: when V14_UI is on, tasks with a future/today due_date (>= today) are NOT overdue
-    // (<=3d surface as '곧 마감', >3d fold into '마감 남은 일'); milestones are never overdue (P2).
-    const filteredTasks = V14_UI
-      ? candidateTasks.filter(t => !(!t.deleted_at && !t.parent_id && isMilestone(t.own_values)) && (!t.due_date || t.due_date < today))
-      : candidateTasks;
-    const list = overdueList(filteredTasks, today, missed);
+    const byId = new Map(tasks.map(t => [t.id, t]));
+    const folderOfTask = (t: typeof tasks[number]) => {
+      if (!t.parent_id) return t.folder_id;
+      const anc = liveParentAndRoot(byId, t);
+      return anc ? (anc.root.folder_id ?? t.folder_id) : t.folder_id;
+    };
+    const candidateTasks = paused?.size
+      ? tasks.filter(t => { const f = folderOfTask(t); return !f || !paused.has(f); })
+      : tasks;
+    // v1.4 §12 + Rule A (12/4): pass candidateTasks intact (keep non-overdue parents so own-dated subtasks resolve live
+    // ancestors); overdueList already drops milestones and splits future-due tasks out when split is true.
+    const list = overdueList(candidateTasks, today, missed, V14_UI ? true : OVERDUE_DUE_SPLIT);
     if (!split) return { ...list, split: false, ask: [] as OverdueItem[], due: [] as OverdueItem[] };
     const flowFolders = flowFolderIds(folders, (imports ?? []).filter(i => !i.undone).map(i => i.folderId));
-    const byId = new Map(filteredTasks.map(t => [t.id, t]));
-    return { ...splitOverdue(list, id => byId.get(id)?.folder_id ?? null, flowFolders), split: true };
+    return { ...splitOverdue(list, id => { const t = byId.get(id); return t ? folderOfTask(t) : null; }, flowFolders), split: true };
   }, [tasks, repeats, occurrences, today, paused, split, folders, imports]);
 }
 

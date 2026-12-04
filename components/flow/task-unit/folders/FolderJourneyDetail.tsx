@@ -10,6 +10,7 @@ import { useSheet } from '../today/sheet-focus';
 import { flushSync } from 'react-dom';
 import { checkCommand } from '../../../../lib/flow/task-unit/actions/commands';
 import { addDays, daysBetween, isTuDate } from '../../../../lib/flow/task-unit/compute/dates';
+import { liveParentAndRoot } from '../../../../lib/flow/task-unit/compute/subtask-own';
 import { isImeComposing } from '../../../../lib/flow/task-unit/compute/line-input';
 import { buildFolderCard } from '../../../../lib/flow/task-unit/compute/folder-journey';
 import {
@@ -114,6 +115,16 @@ export function FolderJourneyDetail({
     () => tasks.filter(t => !t.parent_id && t.folder_id === folder.id),
     [tasks, folder.id],
   );
+  // Rule A (12/4): folder month calendar includes live subtasks belonging to this folder's roots.
+  const folderCalendarTasks = useMemo(() => {
+    const byId = new Map(tasks.map(t => [t.id, t]));
+    return tasks.filter(t => {
+      if (t.deleted_at) return false;
+      if (!t.parent_id) return t.folder_id === folder.id;
+      const anc = liveParentAndRoot(byId, t);
+      return !!anc && (anc.root.folder_id ?? t.folder_id) === folder.id;
+    });
+  }, [tasks, folder.id]);
   const folderRepeats = useMemo(
     () => repeats.filter(r => !r.deleted_at && r.folder_id === folder.id),
     [repeats, folder.id],
@@ -815,7 +826,7 @@ export function FolderJourneyDetail({
         <div className={s.openGrid}>
           <div className={s.openMain}>{main}</div>
           <aside className={s.openCal} aria-label={folder.title + ' 달력'}>
-            <FolderMonthCalendar tasks={folderTasks} today={today} color={folder.color} openTask={id => (onOpenTask ?? taskActions?.openDetail)?.(id)} />
+            <FolderMonthCalendar tasks={folderCalendarTasks} today={today} color={folder.color} openTask={id => (onOpenTask ?? taskActions?.openDetail)?.(id)} />
           </aside>
         </div>
       ) : main}

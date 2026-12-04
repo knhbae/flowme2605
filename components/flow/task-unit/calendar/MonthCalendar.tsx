@@ -22,8 +22,14 @@ export function MonthCalendar({day,today,tasks,folder,small=false,repeats,occurr
   const index=useMemo(()=>calendarIndex(tasks,today,folder?.id??null),[tasks,today,folder]);
   const grid=useMemo(()=>monthGrid(day),[day]);
   const marks=useMemo(()=>{
-    const days=new Map<string,Array<{id:string;title:string;status:string;late:boolean;repeat?:boolean}>>();
-    for(const [date,rows] of index.days)days.set(date,rows.map(row=>({id:row.id,title:row.title,status:row.status,late:isLate(row,today)})));
+    const days=new Map<string,Array<{id:string;title:string;status:string;late:boolean;repeat?:boolean;sub?:boolean}>>();
+    for(const [date,rows] of index.days)days.set(date,rows.map(row=>({
+      id:row.id,
+      title:row.parent_id ? '↳ ' + (row.title.trim() || '제목 없음') : row.title,
+      status:row.status,
+      late:isLate(row,today),
+      sub:!!row.parent_id,
+    })));
     if(repeats && occurrences)for(const row of projectRepeats(repeats,occurrences,grid[0],grid[grid.length-1],today)){
       if(row.status==='open'&&row.repeat.folder_id&&hiddenFolders?.has(row.repeat.folder_id))continue;
       if(row.unit!=='day'||(folder&&row.repeat.folder_id!==folder.id))continue;
@@ -76,7 +82,7 @@ export function MonthCalendar({day,today,tasks,folder,small=false,repeats,occurr
             {rows.some(r=>r.repeat && r.status==='open' && !r.late) && <i data-v4-repeat-dot=""/>}</span>:
           <span className={styles.dots} aria-hidden="true">{rows.slice(0,3).map(row=><i key={row.id} data-status={row.status} data-late={row.late} />)}
             {rows.length>3 && <small>+{rows.length-3}</small>}</span>}
-          {!small && <span className={styles.calendarTitles} aria-hidden="true">{rows.slice(0,rows.length>3?2:3).map(row=><span key={row.id} title={row.title} data-repeat={row.repeat?'':undefined}>{row.title}</span>)}
+          {!small && <span className={styles.calendarTitles} aria-hidden="true">{rows.slice(0,rows.length>3?2:3).map(row=><span key={row.id} title={row.title} data-repeat={row.repeat?'':undefined} data-sub={row.sub?'':undefined}>{row.title}</span>)}
             {rows.length>3 && <small>+{rows.length-2}</small>}</span>}
         </button>;
       })}

@@ -38,3 +38,6 @@
 .gf:disabled { opacity: .5; cursor: default; }
 .chev { font-size: 18px; color: var(--v4-ink3, #6f707a); }
 .gfNote { margin: 4px 0 0; padding: 10px 8px 8px; border-top: 1px solid var(--v4-line, #dfdfe3); font-size: 13px; color: var(--v4-ink2, #5b5c66); }
+/* Rule A (12/4, mockup 2-가 · 2-나): indented overdue subtask under its overdue parent, and standalone '↳ 위 할 일 ›' link. */
+.subIndent { margin-inline-start: 20px; border-inline-start: 2px solid var(--v4-line, #dfdfe3); }
+.parentLink { display: inline-flex; align-items: center; min-height: 28px; padding: 0 4px 0 0; border: 0; background: none; font: inherit; font-weight: 600; color: var(--v4-flow-ink, #2146c2); cursor: pointer; }

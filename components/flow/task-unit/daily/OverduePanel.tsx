@@ -1,8 +1,11 @@
 import { useWorkspaceTasks } from '../use-workspace-tasks';
 import { useCallback,useMemo, useRef,useState, useSyncExternalStore } from 'react';
 import { checkCommand } from '../../../../lib/flow/task-unit/actions/commands';
-import { nextOverdueWhen, overdueMoveOps, type overdueList, type OverdueItem } from '../../../../lib/flow/task-unit/compute/overdue';
+import { addDays } from '../../../../lib/flow/task-unit/compute/dates';
+import { nextOverdueWhen, orderOverdueWithSubtasks, overdueMoveOps, type overdueList, type OverdueItem } from '../../../../lib/flow/task-unit/compute/overdue';
+import { liveParentAndRoot, subtaskTail } from '../../../../lib/flow/task-unit/compute/subtask-own';
 import { groupTitle } from '../../../../lib/flow/task-unit/compute/workspace';
+import { useOptionalTaskActions } from '../actions/TaskActions';
 import { newOpId } from '../../../../lib/flow/task-unit/model/ids';
 import type { TuOp } from '../../../../lib/flow/task-unit/model/ops';
 import type { TuCommandUndoTarget,TuStore } from '../../../../lib/flow/task-unit/model/store-port';
@@ -46,6 +49,7 @@ export function OverduePanel({store,today,model,screen}:{store:TuStore;today:str
   const noticePhase=useSendPhase(store,noticeWatch);
   const noticeText=noticeWatch?sendNoticeText(noticePhase,notice):notice;
   const flows=useFlows();
+  const taskActions=useOptionalTaskActions();
   const preview=usePreview();
   const lock=useRef(false);
   const subscribe=useCallback((notify:()=>void)=>{
@@ -98,10 +102,11 @@ export function OverduePanel({store,today,model,screen}:{store:TuStore;today:str
     if(primary.do_unit==='day')primary.do_time=timeOf(item);
     const label={day:'오늘로',week:'이번 주로',month:'이번 달로',year:'올해로',none:'날짜 없이 두기'}[primary.do_unit];
     // today-v4: point out a near-identical open task in the same folder. Display only; nothing is merged.
-    const similar=preview && row && !row.deleted_at?similarOpenTask(row,store.getTasks()):null;
-    return <div key={id} className={styles.row}><div>{item.title}<small>{[
+    const similar=preview && row && !row.deleted_at && !row.parent_id?similarOpenTask(row,store.getTasks()):null;
+    return <div key={id} className={styles.row} data-overdue-sub-indent={item.groupedUnderParent?'':undefined}><div>{item.title}<small>{[
       item.kind==='repeat'?'놓친 회차':null,item.deadlineLate?'마감 지남':null,item.lateDays?item.lateDays+'일 밀림':null,
-      item.postponed>=2?item.postponed+'번 미룸':null].filter(Boolean).join(' · ')}</small></div>
+      item.postponed>=2?item.postponed+'번 미룸':null,
+      item.parentId && !item.groupedUnderParent?subtaskTail(item.parentTitle??''):null].filter(Boolean).join(' · ')}</small></div>
       <div className={styles.actions}><button type="button" disabled={busy||store.readOnly} onClick={()=>move(primary)}>{label}</button>
         <button type="button" aria-label={item.title+' 밀린 일 메뉴'} aria-expanded={menu===id} disabled={store.readOnly || busy} onClick={()=>{setMenu(menu===id?null:id);setPicker(null);}}>…</button></div>
       {similar && <p className={v4.hint}>비슷한 일: {similar.title} ({similar.do_unit==='day'&&similar.do_date?Number(similar.do_date.slice(5,7))+'/'+Number(similar.do_date.slice(8)):groupTitle(similar.do_unit,similar.do_date)})</p>}
@@ -121,8 +126,15 @@ export function OverduePanel({store,today,model,screen}:{store:TuStore;today:str
         chooseWhen={move}/>}
     </div>;
   }
-  // Flow 흐름 v1: which folder a late item is in, and the Flow that folder came from (its anchor and the anchor's name).
-  const folderIdOf=(item:OverdueItem)=>item.kind==='task'?store.getTask(item.id)?.folder_id??null:store.getRepeats().find(r=>r.id===item.id)?.folder_id??null;
+  // Flow 흐름 v1 + Rule A (12/4): resolve effective folder (root's folder for a subtask).
+  const folderIdOf=(item:OverdueItem)=>{
+    if(item.kind!=='task')return store.getRepeats().find(r=>r.id===item.id)?.folder_id??null;
+    const row=store.getTask(item.id);
+    if(!row)return null;
+    if(!row.parent_id)return row.folder_id;
+    const anc=liveParentAndRoot(new Map(store.getTasks().map(t=>[t.id,t])),row);
+    return anc?(anc.root.folder_id??row.folder_id):row.folder_id;
+  };
   const flowOf=(folderId:string):OverdueFlowInfo|null=>{
     const folder=store.getFolders().find(f=>f.id===folderId && !f.deleted_at);
     const source=folder?.source;
@@ -143,8 +155,9 @@ export function OverduePanel({store,today,model,screen}:{store:TuStore;today:str
   };
   if(preview)return <><OverdueD4 items={[...model.items,...model.older]} total={model.total} busy={busy} readOnly={store.readOnly}
     folderIdOf={folderIdOf} flowOf={flowOf} delay={setDelayFor} screen={screen}
-    folderOf={item=>{const row=item.kind==='task'?store.getTask(item.id):null;const f=row?.folder_id?store.getFolders().find(x=>x.id===row.folder_id && !x.deleted_at):null;return f?.title??null;}}
-    similarOf={item=>{const row=item.kind==='task'?store.getTask(item.id):null;return row && !row.deleted_at?similarOpenTask(row,store.getTasks()):null;}}
+    openDetail={taskActions?.openDetail} timeOf={timeOf}
+    folderOf={item=>{const fid=folderIdOf(item);const f=fid?store.getFolders().find(x=>x.id===fid && !x.deleted_at):null;return f?.title??null;}}
+    similarOf={item=>{const row=item.kind==='task'?store.getTask(item.id):null;return row && !row.deleted_at && !row.parent_id?similarOpenTask(row,store.getTasks()):null;}}
     notice={notice}
     move={(items,day)=>{
       for(const item of items){const row=item.kind==='task'&&store.getTask(item.id);const max=row&&flows?.limit(row);
@@ -153,7 +166,8 @@ export function OverduePanel({store,today,model,screen}:{store:TuStore;today:str
         target=>({text:movedText(day,items.length),pending:movingText(day,items.length),sub:items.length===1?'“'+items[0].title+'”':'“'+items[0].title+'” 외 '+(items.length-1)+'건',view:day,undo:target}));
     }}
     split={model.split}
-    undate={item=>void run(()=>changes(item,{do_unit:'none',do_date:null,do_time:null}),'날짜 없이 두었습니다.',target=>({text:undatedNotice(item.title),undo:target}))}
+    undate={item=>void run(()=>changes(item,{do_unit:'none',do_date:null,do_time:null}),'날짜 없이 두었습니다.',
+      target=>({text:item.parentId?`'${item.title.trim() || '제목 없음'}' 날짜를 뺐어요. 위 할 일을 따라가요`:undatedNotice(item.title),undo:target}))}
     done={item=>{
       if(item.kind==='repeat'){const repeat=store.getRepeats().find(r=>r.id===item.id && !r.deleted_at);if(!repeat||!item.date)return;
         void setOccurrence(store,repeat,item.date,{status:'done',percent:100}).then(()=>snack({text:'밀린 일 '+doneText(item.title,true),undo:'last'}),()=>setNotice('저장하지 못했습니다.'));return;}
@@ -186,13 +200,16 @@ export function OverdueSide({store,today,paused,screen}:{store:TuStore;today:str
  * a Flow whose anchor can move (anchorIsFixed). 일반 · 반복 below; '골라 옮기기' shows the checks, 고른 것 옮기기 ▾ sends the
  * checked ones to one day. 오늘 · 내일 · 이번 주말 · 다음 주 월요일, then 날짜 고르기. One command per move (one 되돌리기).
  */
-function OverdueD4({items,total,busy,readOnly,folderOf,folderIdOf,flowOf,delay,screen,similarOf,notice,move,done,undate,split=false,today}:{items:readonly OverdueItem[];total:number;busy:boolean;readOnly:boolean;
+function OverdueD4({items,total,busy,readOnly,folderOf,folderIdOf,flowOf,delay,screen,similarOf,notice,move,done,undate,openDetail,timeOf,split=false,today}:{items:readonly OverdueItem[];total:number;busy:boolean;readOnly:boolean;
   folderOf:(item:OverdueItem)=>string|null;folderIdOf:(item:OverdueItem)=>string|null;flowOf:(folderId:string)=>OverdueFlowInfo|null;
   delay:(group:OverdueFlowGroup<OverdueItem>)=>void;screen?:OverdueScreen;
   similarOf:(item:OverdueItem)=>{title:string;do_unit:string;do_date:string|null}|null;notice:string;
   move:(items:readonly OverdueItem[],day:string)=>Promise<void>;done:(item:OverdueItem)=>void;
   /** 오늘 화면 정리 2 — D4: [날짜 빼기] on a one-off task row (the same move as '날짜 없이 두기'). */
   undate?:(item:OverdueItem)=>void;
+  /** Rule A (12/4): opens parent detail from a standalone overdue subtask's '↳ 위 할 일 ›' button. */
+  openDetail?:(id:string)=>void;
+  timeOf?:(item:OverdueItem)=>string|null;
   /** D4 split on: 마감 지난 일 and today's '어제 못 한 일' are on the today screen, so this list holds the undated-due rest. */
   split?:boolean;today:string}){
   const key=(i:OverdueItem)=>i.kind+':'+i.id;
@@ -200,7 +217,10 @@ function OverdueD4({items,total,busy,readOnly,folderOf,folderIdOf,flowOf,delay,s
   const screenBox=useRef<HTMLDivElement>(null);
   // 부품 규칙 시트 (today/sheet-focus): the screen takes focus as it opens and keeps Tab inside (a full screen: no lift).
   useSheet(screenBox,!!screen,true);
-  const {flows:groups,rest}=groupOverdueByFlow(items,folderIdOf,flowOf);
+  const groupedRaw=groupOverdueByFlow(items,folderIdOf,flowOf);
+  const groups=groupedRaw.flows.map(g=>({...g,items:orderOverdueWithSubtasks(g.items)}));
+  const rest=orderOverdueWithSubtasks(groupedRaw.rest);
+  const yesterday=addDays(today,-1);
   const flowCount=groups.reduce((n,g)=>n+g.items.length,0);
   const live=new Set(rest.map(key));
   const chosen=rest.filter(i=>checked.has(key(i)));
@@ -210,10 +230,22 @@ function OverdueD4({items,total,busy,readOnly,folderOf,folderIdOf,flowOf,delay,s
   const row=(item:OverdueItem,flowRow:boolean)=>{
     const k=key(item),on=checked.has(k),folder=folderOf(item),similar=similarOf(item),check=picking && !flowRow;
     const quick=!flowRow && item.kind==='task' && !!undate;
+    const isSub=item.kind==='task' && !!item.parentId;
+    const indented=isSub && !!item.groupedUnderParent;
+    const dayWord=item.date?(item.date===yesterday?'어제':monthDay(item.date)):null;
+    const hhmm=item.unit==='day' && timeOf ? timeOf(item)?.slice(0,5) ?? null : null;
+    const whenWord=dayWord && hhmm ? `${dayWord} ${hhmm}` : dayWord;
     const where=flowRow?[item.date?'계획 '+monthDay(item.date):null,item.kind==='repeat'?'반복':null].filter(Boolean).join(' · ')
-      :[item.date?monthDay(item.date):null,item.kind==='repeat'?'반복':folder].filter(Boolean).join(' · ');
-    const text=<><div className={d4.cardTitle}>{item.title}</div>{(where || flowRow) && <div className={d4.cardSub}>{where}{flowRow && <span className={o.late} data-overdue-late="">밀림</span>}</div>}</>;
-    return <div key={k} className={d4.card} data-v4-overdue-row={item.id} data-overdue-flow-row={flowRow?'':undefined}>
+      :isSub ? (whenWord ?? '')
+      :[dayWord,item.kind==='repeat'?'반복':folder].filter(Boolean).join(' · ');
+    const parentLink=isSub && !indented && item.parentId
+      ? (openDetail && !check
+        ? <button type="button" className={o.parentLink} data-overdue-sub-parent={item.parentId} onClick={e=>{e.stopPropagation();openDetail(item.parentId!);}}>{subtaskTail(item.parentTitle??'')} ›</button>
+        : <span className={o.parentLink} data-overdue-sub-parent={item.parentId}>{subtaskTail(item.parentTitle??'')} ›</span>)
+      : null;
+    const text=<><div className={d4.cardTitle}>{item.title}</div>{(where || parentLink || flowRow) && <div className={d4.cardSub}>{where}{where && parentLink ? ' · ' : null}{parentLink}{flowRow && <span className={o.late} data-overdue-late="">밀림</span>}</div>}</>;
+    return <div key={k} className={d4.card+(indented?' '+o.subIndent:'')} data-v4-overdue-row={item.id} data-overdue-flow-row={flowRow?'':undefined}
+      data-overdue-sub-indent={indented?'':undefined} data-overdue-sub-solo={isSub && !indented?'':undefined}>
       <div className={d4.cardHead}>
         {check && <button type="button" role="checkbox" aria-checked={on} aria-label={item.title+' 선택'} className={d4.ocheck} disabled={readOnly} onClick={()=>toggle(item)}>
           <span className={d4.box} aria-hidden="true">{on?'✓':''}</span></button>}

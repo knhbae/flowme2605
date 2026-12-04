@@ -45,7 +45,10 @@ export function FolderMonthCalendar({ tasks, today, color, openTask }: {
                 </button>
               ) : (
                 <button type="button" key={t.id} className={s.mcalTask + (t.status === 'done' ? ' ' + s.mcalDone : '')}
-                  style={{ '--fc': tint } as React.CSSProperties} onClick={() => openTask(t.id)}>{t.title}</button>
+                  data-sub={t.parent_id ? '' : undefined}
+                  style={{ '--fc': tint } as React.CSSProperties} onClick={() => openTask(t.id)}>
+                  {t.parent_id ? '↳ ' + (t.title.trim() || '제목 없음') : t.title}
+                </button>
               )
             ))}
           </div>
