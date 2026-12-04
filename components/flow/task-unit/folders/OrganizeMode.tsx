@@ -298,9 +298,9 @@ export function OrganizeMode({ store, folders, tasks, published, close }: {
     confirm = <>
       <h2>다른 할 일 아래로</h2>
       <p data-org-confirm="under"><b>{names.join(', ')}</b>{eulReul(names.at(-1) ?? '')} <b>{sum.target}</b> 아래 하위 할 일로 넣어요.</p>
-      <p>하위 할 일은 한 단계이고 위 할 일을 따라요. {sum.dated.some(d => d !== sum.when) ? '날짜(' + [...new Set(sum.dated.filter(d => d !== sum.when))].map(d => dayText(d)).join(', ') + ')는 없어지고 ' : '날짜는 '}
-        {sum.target}{gwaWa(sum.target)} 같은 날({dayText(sum.when)})이 돼요. 폴더도 {sum.folder ?? '폴더 없음'}{euroRo(sum.folder ?? '폴더 없음')} 따라가요.
-        {sum.kids ? ' 하위 할 일 ' + sum.kids + '개도 같이 한 단계로 펼쳐 넣어요.' : ''}{sum.ownKept ? ' 날짜를 따로 정한 하위 할 일 ' + sum.ownKept + '개는 그 날짜 그대로예요.' : ''}</p>
+      <p>{sum.ownKept ? '날짜를 정한 할 일 ' + sum.ownKept + '개는 그 날짜 그대로예요. 날짜를 빼면 위 할 일 날짜를 따라가요. ' : '날짜는 ' + sum.target + gwaWa(sum.target) + ' 같은 날(' + dayText(sum.when) + ')을 따라가요. '}
+        폴더는 {sum.folder ?? '폴더 없음'}{euroRo(sum.folder ?? '폴더 없음')} 따라가요.
+        {sum.kids ? ' 하위 할 일 ' + sum.kids + '개도 같이 한 단계로 펼쳐 넣어요.' : ''}</p>
       <div className={s.acts}><button type="button" onClick={() => setSheet(null)}>취소</button>
         <button type="button" className={s.pri} disabled={busy} data-org-do="under"
           onClick={() => run(() => nestUnderOps(store, sheet.ids, sheet.targetId), sum.target + ' 아래에 넣었어요', store.getTask(sheet.targetId)?.folder_id ?? undefined)}>넣기</button></div>
