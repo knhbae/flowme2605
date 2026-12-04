@@ -2109,6 +2109,11 @@ export function PcTimePanel({
                     }}>{isMulti ? '이 칸 시간 빼기' : '시간 해제'}</button>
                   <button type="button" data-v4-block-act="line"
                     onClick={() => goToLine({ kind: 'task', id: popTask.id, day: popTask.do_date ?? popover.day })}>원래 줄로 가기</button>
+                  {/* 12/4 피드백: 시간표에서 제목·메모·장소를 바로 고치는 길. 끝낸 블록의 자세히와 같은 창을 연다. */}
+                  {onOpenTaskDetail && (
+                    <button type="button" data-v4-block-act="detail"
+                      onClick={() => { const id = popTask.id; closeMenus(); onOpenTaskDetail(id); }}>자세히</button>
+                  )}
                 </div>
                 {popExtra && !popover.faint && (
                   <button type="button" className={s.extraBtn} data-v4-block-extra="" disabled={store.readOnly || !popExtra.ok}

@@ -986,6 +986,9 @@ test('v5 PC: who is on the grid — a 50% task with a time is a block, without o
   assert.ok(!html.includes('data-v4-block-check="o-time"') && html.includes('data-v4-block-check="p-time"'));
   const pop = renderToStaticMarkup(React.createElement(PcTimePanel, v5Props(tasks, [], { initialPopoverTaskId: 'o-time' })));
   assert.deepEqual([...pop.matchAll(/data-v4-block-act="([^"]+)"[^>]*>([^<]+)</g)].map(m => m[1] + ':' + m[2]), ['record:기록하기', 'unplace:시간 해제', 'line:원래 줄로 가기']);
+  // 12/4 피드백: with a detail opener the open block's menu also offers 자세히 (title·memo·place edits).
+  const popDetail = renderToStaticMarkup(React.createElement(PcTimePanel, v5Props(tasks, [], { initialPopoverTaskId: 'o-time', onOpenTaskDetail: () => {} })));
+  assert.deepEqual([...popDetail.matchAll(/data-v4-block-act="([^"]+)"[^>]*>([^<]+)</g)].map(m => m[1] + ':' + m[2]), ['record:기록하기', 'unplace:시간 해제', 'line:원래 줄로 가기', 'detail:자세히']);
   // Another day's grid: the dated 하는 중 has its block there.
   const past = renderToStaticMarkup(React.createElement(PcTimePanel, v5Props(tasks, [], { today: '2026-11-22' })));
   assert.ok(past.includes('data-v4-time-block="o-past"'));
