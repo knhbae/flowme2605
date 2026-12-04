@@ -48,6 +48,7 @@ export function RuleEditor({
   pane,
   lastDoneOn,
   showExtras,
+  forwardEdit,
 }: {
   draft: TuRepeatDraft;
   minDay: string;
@@ -56,6 +57,7 @@ export function RuleEditor({
   pane?: boolean;
   lastDoneOn?: string | null;
   showExtras?: boolean;
+  forwardEdit?: boolean;
 }) {
   return (
     <Suspense fallback={null}>
@@ -67,6 +69,7 @@ export function RuleEditor({
         pane={pane}
         lastDoneOn={lastDoneOn}
         showExtras={showExtras}
+        forwardEdit={forwardEdit}
       />
     </Suspense>
   );

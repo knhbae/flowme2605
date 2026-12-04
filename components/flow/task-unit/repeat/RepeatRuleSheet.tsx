@@ -1,16 +1,18 @@
 'use client';
-import { useMemo, useRef, useState, type FormEvent } from 'react';
-import { addDays, endOfMonth, isTuDate, startOfWeek, weekday } from '../../../../lib/flow/task-unit/compute/dates';
+import { useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { addDays, endOfMonth, isTuDate, localToday, startOfWeek, weekday } from '../../../../lib/flow/task-unit/compute/dates';
 import type { TuGoal } from '../../../../lib/flow/task-unit/model/goal';
 import { newTaskId } from '../../../../lib/flow/task-unit/model/ids';
 import type { TuOccurrence, TuRepeat, TuRepeatDraft, TuRepeatEnd, TuRepeatRule } from '../../../../lib/flow/task-unit/model/stage3';
-import { planPausePeriod } from '../../../../lib/flow/task-unit/repeat/commands';
+import { periodDeferredNotice, periodOnlyNextStart, planPausePeriod } from '../../../../lib/flow/task-unit/repeat/commands';
 import {
   countEndLastDay,
   intervalMax,
   intervalNextFromDay,
   makeIntervalRule,
   pauseMaxEndDate,
+  periodOnlyStart,
   periodStartLabel,
   previewNextOccurrences,
   repeatUnit,
@@ -18,7 +20,16 @@ import {
 } from '../../../../lib/flow/task-unit/repeat/engine';
 import { LUNAR_WRITE } from '../../../../lib/flow/task-unit/repeat/lunar';
 import { useSheetClose } from '../today/SheetShell';
+import v4 from '../today/TuTodayV4.module.css';
 import styles from './RepeatRuleSheet.module.css';
+
+/** Places the sheet in document.body inside v4.root so it sits above mobile FAB and escapes TaskDetail's stacking context (same as RecordSlots Overlay). */
+function sheetPortal(node: ReactNode) {
+  if (typeof document !== 'undefined' && document.body) {
+    return createPortal(<div className={v4.root}>{node}</div>, document.body);
+  }
+  return node;
+}
 
 const WEEKDAYS = ['월', '화', '수', '목', '금', '토', '일'] as const;
 const WEEKS: readonly [number, string][] = [
@@ -40,6 +51,7 @@ export type RepeatSheetView = 'main' | 'yearly-multi' | 'weekly-count' | 'pause'
 export type RepeatPauseContext = {
   repeat: TuRepeat;
   occurrences: readonly TuOccurrence[];
+  today?: string;
   defaultFrom?: string;
   defaultTo?: string;
   onPause: (from: string, to: string) => Promise<void>;
@@ -53,6 +65,7 @@ export type RepeatRuleSheetProps = {
   pane?: boolean;
   lastDoneOn?: string | null;
   showExtras?: boolean;
+  forwardEdit?: boolean;
   initialView?: RepeatSheetView;
   initialMoreOpen?: boolean;
   pauseContext?: RepeatPauseContext;
@@ -112,6 +125,7 @@ export function RepeatRuleSheet({
   pane = false,
   lastDoneOn = null,
   showExtras = true,
+  forwardEdit = false,
   initialView = 'main',
   initialMoreOpen = false,
   pauseContext,
@@ -132,7 +146,7 @@ export function RepeatRuleSheet({
     initialMoreOpen ||
       Boolean(
         !draft.rule.interval &&
-          ((draft.rule.freq === 'monthly' && Boolean(draft.rule.nth)) ||
+          ((draft.rule.freq === 'monthly' && (Boolean(draft.rule.nth) || Boolean(draft.rule.period_only))) ||
             (draft.rule.freq === 'weekly' && Boolean(draft.rule.period_only)) ||
             (draft.rule.freq === 'yearly' && Boolean(draft.rule.months?.length))),
       ),
@@ -164,8 +178,15 @@ export function RepeatRuleSheet({
     draft.rule.freq === 'weekly' && draft.rule.weekdays?.length ? [...draft.rule.weekdays] : defaultWeekdaysForCount(3, weekday(currentDay)),
   );
 
-  // Pause sub-view controls
-  const defaultPauseFrom = pauseContext?.defaultFrom && isTuDate(pauseContext.defaultFrom) ? pauseContext.defaultFrom : currentDay;
+  // Pause sub-view controls (pause periods start from tomorrow at the earliest)
+  const pauseToday = pauseContext?.today && isTuDate(pauseContext.today) ? pauseContext.today : localToday();
+  const pauseMinDay = addDays(pauseToday, 1);
+  const defaultPauseFrom =
+    pauseContext?.defaultFrom && isTuDate(pauseContext.defaultFrom)
+      ? pauseContext.defaultFrom
+      : currentDay >= pauseMinDay
+        ? currentDay
+        : pauseMinDay;
   const defaultPauseTo =
     pauseContext?.defaultTo && isTuDate(pauseContext.defaultTo) && pauseContext.defaultTo >= defaultPauseFrom
       ? pauseContext.defaultTo
@@ -274,13 +295,24 @@ export function RepeatRuleSheet({
     }
   }
 
+  const effectivePeriodStart = forwardEdit ? periodOnlyNextStart(rule, currentDay) : currentDay;
+  const periodDeferred = Boolean(forwardEdit && rule.period_only && effectivePeriodStart > currentDay);
+  const futurePeriod = Boolean(
+    forwardEdit && rule.period_only && isTuDate(minDay) && effectivePeriodStart > periodOnlyStart(rule, minDay),
+  );
+  const weeklyNextStart = forwardEdit
+    ? periodOnlyNextStart({ freq: 'weekly', period_only: true }, currentDay)
+    : currentDay;
+  const weeklyDeferred = Boolean(forwardEdit && weeklyNextStart > currentDay);
+  const futureWeekly = Boolean(forwardEdit && isTuDate(minDay) && weeklyNextStart > startOfWeek(minDay));
+
   const previewDates = useMemo(
-    () => previewNextOccurrences({ rule, start_date: currentDay, ends }, 3),
-    [rule, currentDay, ends],
+    () => previewNextOccurrences({ rule, start_date: effectivePeriodStart, ends }, 3),
+    [rule, effectivePeriodStart, ends],
   );
   const countLastDay = useMemo(
-    () => (ends.kind === 'count' ? countEndLastDay({ rule, start_date: currentDay, ends }) : null),
-    [rule, currentDay, ends],
+    () => (ends.kind === 'count' ? countEndLastDay({ rule, start_date: effectivePeriodStart, ends }) : null),
+    [rule, effectivePeriodStart, ends],
   );
   const multiPreviewRule = useMemo(() => buildYearlyRule(multiMonths.length ? multiMonths : [currentMonth], multiDay), [multiMonths, multiDay, currentMonth]);
   const multiPreviewDates = useMemo(
@@ -288,8 +320,8 @@ export function RepeatRuleSheet({
     [multiMonths.length, multiPreviewRule, currentDay],
   );
   const pausePlan = useMemo(
-    () => (pauseContext ? planPausePeriod(pauseContext.repeat, pauseContext.occurrences, pauseFrom, pauseTo) : null),
-    [pauseContext, pauseFrom, pauseTo],
+    () => (pauseContext ? planPausePeriod(pauseContext.repeat, pauseContext.occurrences, pauseFrom, pauseTo, pauseToday) : null),
+    [pauseContext, pauseFrom, pauseTo, pauseToday],
   );
 
   async function submitMain(e: FormEvent) {
@@ -299,7 +331,8 @@ export function RepeatRuleSheet({
       setError('시작할 날짜를 확인해 주세요.');
       return;
     }
-    if (ends.kind === 'until' && (!isTuDate(ends.date) || ends.date < start)) {
+    const minUntil = forwardEdit && rule.period_only ? effectivePeriodStart : start;
+    if (ends.kind === 'until' && (!isTuDate(ends.date) || ends.date < minUntil)) {
       setError('마지막 날은 시작하는 날부터 고를 수 있어요.');
       return;
     }
@@ -359,7 +392,7 @@ export function RepeatRuleSheet({
           ? '쉬는 기간'
           : '반복';
 
-  return (
+  return sheetPortal(
     <div
       className={styles.overlay}
       data-v4-scrim=""
@@ -639,6 +672,20 @@ export function RepeatRuleSheet({
                         <button
                           type="button"
                           className={styles.moreRow}
+                          aria-pressed={!rule.interval && rule.freq === 'monthly' && Boolean(rule.period_only)}
+                          data-v4-repeat-more-item="monthly-period"
+                          onClick={() => {
+                            setMode('calendar');
+                            setRule({ freq: 'monthly', period_only: true });
+                            setError('');
+                          }}
+                        >
+                          <span>매달 안에(날짜 없이)</span>
+                          <span aria-hidden="true">›</span>
+                        </button>
+                        <button
+                          type="button"
+                          className={styles.moreRow}
                           aria-pressed={!rule.interval && rule.freq === 'weekly' && Boolean(rule.period_only)}
                           data-v4-repeat-more-item="weekly-count"
                           onClick={openWeeklyCount}
@@ -766,9 +813,9 @@ export function RepeatRuleSheet({
                   </label>
                 )}
               </div>
-              {periodStartLabel(rule, start, minDay) && (
+              {periodStartLabel(rule, effectivePeriodStart, minDay) && (
                 <p className={styles.note} data-tu-period-start="">
-                  {periodStartLabel(rule, start, minDay)}
+                  {periodStartLabel(rule, effectivePeriodStart, minDay)}
                 </p>
               )}
 
@@ -810,7 +857,7 @@ export function RepeatRuleSheet({
                       type="date"
                       required
                       value={ends.date}
-                      min={start}
+                      min={forwardEdit && rule.period_only ? effectivePeriodStart : start}
                       onChange={e => setEnds({ kind: 'until', date: e.target.value })}
                     />
                   </label>
@@ -857,8 +904,19 @@ export function RepeatRuleSheet({
                 </div>
                 {rule.freq === 'weekly' && rule.period_only ? (
                   <p className={styles.note}>
-                    이번 주는 {fmtMonthDay(weekEndSunday)} 일까지 {goal?.target ?? weeklyTarget}번이에요. 오늘 목록에는 이번 주 0/
-                    {goal?.target ?? weeklyTarget}으로 보여요.
+                    {periodDeferred
+                      ? periodDeferredNotice(rule, effectivePeriodStart)
+                      : futurePeriod
+                        ? `바뀐 규칙은 ${fmtMonthDay(effectivePeriodStart)} ${WEEKDAYS[weekday(effectivePeriodStart) - 1]}부터 적용돼요`
+                        : `이번 주는 ${fmtMonthDay(weekEndSunday)} 일까지 ${goal?.target ?? weeklyTarget}번이에요. 오늘 목록에는 이번 주 0/${goal?.target ?? weeklyTarget}으로 보여요.`}
+                  </p>
+                ) : rule.freq === 'monthly' && rule.period_only ? (
+                  <p className={styles.note}>
+                    {periodDeferred
+                      ? periodDeferredNotice(rule, effectivePeriodStart)
+                      : futurePeriod
+                        ? `바뀐 규칙은 ${fmtMonthDay(effectivePeriodStart)} ${WEEKDAYS[weekday(effectivePeriodStart) - 1]}부터 적용돼요`
+                        : `${Number(currentDay.slice(5, 7))}월 안에 날짜 없이 보여요.`}
                   </p>
                 ) : mode === 'interval' && ivBasis === 'done' ? (
                   <>
@@ -1106,8 +1164,11 @@ export function RepeatRuleSheet({
               {weeklyFree ? (
                 <div className={styles.preview}>
                   <p className={styles.note}>
-                    이번 주는 {fmtMonthDay(weekEndSunday)} 일까지 {weeklyTarget}번이에요. 오늘 목록에는 이번 주 0/{weeklyTarget}으로
-                    보여요.
+                    {weeklyDeferred
+                      ? periodDeferredNotice({ freq: 'weekly', period_only: true }, weeklyNextStart)
+                      : futureWeekly
+                        ? `바뀐 규칙은 ${fmtMonthDay(weeklyNextStart)} ${WEEKDAYS[weekday(weeklyNextStart) - 1]}부터 적용돼요`
+                        : `이번 주는 ${fmtMonthDay(weekEndSunday)} 일까지 ${weeklyTarget}번이에요. 오늘 목록에는 이번 주 0/${weeklyTarget}으로 보여요.`}
                   </p>
                 </div>
               ) : (
@@ -1152,7 +1213,7 @@ export function RepeatRuleSheet({
           <PauseBody
             pauseFrom={pauseFrom}
             pauseTo={pauseTo}
-            minDay={minDay}
+            minDay={pauseMinDay}
             busy={busy}
             error={error}
             pausePlan={pausePlan}
@@ -1166,7 +1227,7 @@ export function RepeatRuleSheet({
           />
         )}
       </section>
-    </div>
+    </div>,
   );
 }
 
@@ -1214,7 +1275,7 @@ function PauseBody({
               className={styles.input}
               type="date"
               value={pauseTo}
-              min={pauseFrom}
+              min={pauseFrom >= minDay ? pauseFrom : minDay}
               max={maxEnd}
               onChange={e => onToChange(e.target.value)}
             />
@@ -1273,6 +1334,7 @@ export function RepeatPauseSheet({
   repeat,
   occurrences,
   minDay,
+  today,
   defaultFrom,
   defaultTo,
   pane = false,
@@ -1282,6 +1344,7 @@ export function RepeatPauseSheet({
   repeat: TuRepeat;
   occurrences: readonly TuOccurrence[];
   minDay: string;
+  today?: string;
   defaultFrom?: string;
   defaultTo?: string;
   pane?: boolean;
@@ -1289,7 +1352,9 @@ export function RepeatPauseSheet({
   close: () => void;
 }) {
   const box = useRef<HTMLElement>(null);
-  const from0 = defaultFrom && isTuDate(defaultFrom) ? defaultFrom : minDay;
+  const pauseToday = today && isTuDate(today) ? today : localToday();
+  const pauseMinDay = addDays(pauseToday, 1);
+  const from0 = defaultFrom && isTuDate(defaultFrom) ? defaultFrom : minDay >= pauseMinDay ? minDay : pauseMinDay;
   const to0 = defaultTo && isTuDate(defaultTo) && defaultTo >= from0 ? defaultTo : addDays(from0, 7);
   const [pauseFrom, setPauseFrom] = useState(from0);
   const [pauseTo, setPauseTo] = useState(to0);
@@ -1301,7 +1366,10 @@ export function RepeatPauseSheet({
   };
   useSheetClose(safeClose, box);
 
-  const pausePlan = useMemo(() => planPausePeriod(repeat, occurrences, pauseFrom, pauseTo), [repeat, occurrences, pauseFrom, pauseTo]);
+  const pausePlan = useMemo(
+    () => planPausePeriod(repeat, occurrences, pauseFrom, pauseTo, pauseToday),
+    [repeat, occurrences, pauseFrom, pauseTo, pauseToday],
+  );
 
   async function submit() {
     if (!pausePlan.ok || pausePlan.count === 0 || busy) return;
@@ -1316,7 +1384,7 @@ export function RepeatPauseSheet({
     }
   }
 
-  return (
+  return sheetPortal(
     <div
       className={styles.overlay}
       data-v4-scrim=""
@@ -1339,7 +1407,7 @@ export function RepeatPauseSheet({
         <PauseBody
           pauseFrom={pauseFrom}
           pauseTo={pauseTo}
-          minDay={minDay}
+          minDay={pauseMinDay}
           busy={busy}
           error={error}
           pausePlan={pausePlan}
@@ -1349,6 +1417,6 @@ export function RepeatPauseSheet({
           onSubmit={submit}
         />
       </section>
-    </div>
+    </div>,
   );
 }

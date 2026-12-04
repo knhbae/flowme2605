@@ -1,6 +1,6 @@
 import { checkCommand } from '../actions/commands';
 import { inheritedPlacement } from '../actions/placement';
-import { addDays, isTuDate, localToday, weekday } from '../compute/dates';
+import { addDays, isTuDate, localToday, periodEnd, weekday } from '../compute/dates';
 import { newBatchId,newOpId,newRepeatId,newTaskId } from '../model/ids';
 import { TU_TITLE_LIMIT,clipTuText } from '../model/limits';
 import type { TuOp } from '../model/ops';
@@ -76,11 +76,53 @@ export function createFromLine(store:TuStore,id:string,draft:TuRepeatDraft,input
   if(task && !task.deleted_at)ops.push({...head(id),kind:'task.delete',base:task.seq,deleteBatch:newBatchId()});
   return store.commitOps(checkCommand(ops),input);
 }
+const PERIOD_WD='월화수목금토일';
+/**
+ * Next period start (Monday for weekly, 1st for monthly) on or after `day` for `period_only` rules.
+ * Forward-editing an existing series starts at `day` when `day` is already the period start, or at the
+ * next period start otherwise, so the current period keeps its existing rule without overlap.
+ */
+export function periodOnlyNextStart(rule:TuRepeatRule,day:string):string{
+  if(!rule.period_only || !isTuDate(day))return day;
+  const start=periodOnlyStart(rule,day);
+  if(start>=day)return start;
+  const end=periodEnd(repeatUnit(rule),start);
+  return end && end<'9999-12-31'?addDays(end,1):day;
+}
+/**
+ * Chooses the `repeat.split` cut day when a forward edit defers a `period_only` rule to the next period start.
+ * If the old series is scheduled on that boundary, cuts there so the current period's remaining occurrences stay intact.
+ */
+export function periodOnlySplitDay(
+  repeat:TuRepeat,
+  occurrences:readonly TuOccurrence[],
+  cut:string,
+  rawStart:string,
+  finalStart:string,
+):string{
+  if(finalStart<=cut || rawStart!==cut)return cut;
+  const schedule=intervalSchedule(repeat,occurrences);
+  return occurrencesBetween(schedule,finalStart,finalStart).length>0?finalStart:cut;
+}
+/** Preview & save notice when an existing series' `period_only` edit starts from the next week or month. */
+export function periodDeferredNotice(rule:TuRepeatRule,nextStart:string):string{
+  const md=`${Number(nextStart.slice(5,7))}/${Number(nextStart.slice(8))}`;
+  const wd=PERIOD_WD[weekday(nextStart)-1];
+  return rule.freq==='monthly'
+    ?`바뀐 규칙은 다음 달(${md} ${wd})부터 적용돼요 · 이번 달은 지금 규칙 그대로예요`
+    :`바뀐 규칙은 다음 주(${md} ${wd})부터 적용돼요 · 이번 주는 지금 규칙 그대로예요`;
+}
 export function splitSeries(store:TuStore,repeat:TuRepeat,cut:string,row:TuRepeatDraft,writeExtras=REPEAT_EXTRAS_WRITE){
   const gated=writeExtras?row:stripDraftOwnValues(row);
   validateRepeatDraft(gated);
   if(gated.start_date<cut)throw new RangeError('이번부터 바꿀 때는 고른 회차 이후의 날짜를 골라 주세요.');
-  return store.commitOps(checkCommand([{...head(repeat.id),kind:'repeat.split',base:repeat.seq,day:cut,newId:newRepeatId(),row:gated}]));
+  const start=periodOnlyNextStart(gated.rule,gated.start_date);
+  const finalRow=start===gated.start_date?gated:{...gated,start_date:start};
+  if(finalRow.ends.kind==='until' && finalRow.ends.date<finalRow.start_date){
+    throw new RangeError('마지막 날은 시작하는 날부터 고를 수 있습니다.');
+  }
+  const splitDay=periodOnlySplitDay(repeat,store.getOccurrences(),cut,gated.start_date,start);
+  return store.commitOps(checkCommand([{...head(repeat.id),kind:'repeat.split',base:repeat.seq,day:splitDay,newId:newRepeatId(),row:finalRow}]));
 }
 export function stopSeries(store:TuStore,repeat:TuRepeat,day:string,today=localToday()){
   return store.commitOps([{...head(repeat.id),kind:'repeat.stop',base:repeat.seq,day:day>today?day:today}]);
@@ -164,19 +206,21 @@ export function whenFor(repeat:TuRepeat,day:string,time:string|null):TuWhen{
 }
 export type PauseTarget={repeatId:string;day:string;base:number;percent:number};
 export type PausePlan=
-  | {ok:false;reason:'invalid'|'order'|'too-long';message:string;maxEnd?:string}
+  | {ok:false;reason:'invalid'|'today'|'order'|'too-long';message:string;maxEnd?:string}
   | {ok:true;from:string;to:string;days:string[];targets:PauseTarget[];count:number;resumeDay:string|null};
 /**
  * 쉬는 기간 (S1, 최대 6개월): plans all open (unfinished, unskipped, undetached) occurrences within `from..to`
- * and finds the next resume day after `to`. Pure.
+ * and finds the next resume day after `to`. Pause periods can only start from tomorrow (`from > today`). Pure.
  */
 export function planPausePeriod(
   repeat:TuRepeat,
   occurrences:readonly TuOccurrence[],
   from:string,
   to:string,
+  today=localToday(),
 ):PausePlan{
   if(!isTuDate(from) || !isTuDate(to))return {ok:false,reason:'invalid',message:'쉬는 기간 날짜를 확인해 주세요.'};
+  if(isTuDate(today) && from<=today)return {ok:false,reason:'today',message:'오늘 회차는 [이번은 안 함]으로 건너뛸 수 있어요. 쉬는 기간은 내일부터 고를 수 있어요.'};
   if(to<from)return {ok:false,reason:'order',message:'끝 날짜는 시작 날짜부터 고를 수 있어요.'};
   const maxEnd=pauseMaxEndDate(from);
   if(to>maxEnd)return {ok:false,reason:'too-long',maxEnd,message:'한 번에 최대 6개월까지 쉴 수 있어요.'};
@@ -196,8 +240,8 @@ export function planPausePeriod(
   return {ok:true,from,to,days:targets.map(t=>t.day),targets,count:targets.length,resumeDay};
 }
 /** Builds a single atomic command of `occ.put(status:'skipped')` ops for a pause period (undoes together in one undo). */
-export function pauseSeriesOps(store:Pick<TuStore,'getOccurrences'>,repeat:TuRepeat,from:string,to:string):Extract<TuOp,{kind:'occ.put'}>[]{
-  const plan=planPausePeriod(repeat,store.getOccurrences(),from,to);
+export function pauseSeriesOps(store:Pick<TuStore,'getOccurrences'>,repeat:TuRepeat,from:string,to:string,today=localToday()):Extract<TuOp,{kind:'occ.put'}>[]{
+  const plan=planPausePeriod(repeat,store.getOccurrences(),from,to,today);
   if(!plan.ok)throw new RangeError(plan.message);
   if(!plan.targets.length)return [];
   const at=Date.now();
@@ -211,9 +255,17 @@ export function pauseSeriesOps(store:Pick<TuStore,'getOccurrences'>,repeat:TuRep
     value:{status:'skipped' as const,percent:t.percent},
   }))) as Extract<TuOp,{kind:'occ.put'}>[];
 }
-/** Commits a pause period in one command so a single undo restores every skipped occurrence. */
-export async function pauseSeries(store:TuStore,repeat:TuRepeat,from:string,to:string){
-  const ops=pauseSeriesOps(store,repeat,from,to);
+/** Commits a pause period in one command so a single undo restores every skipped occurrence. Flushes first so remote completions are excluded. */
+export async function pauseSeries(store:TuStore,repeat:TuRepeat,from:string,to:string,today=localToday()){
+  const initial=planPausePeriod(repeat,store.getOccurrences(),from,to,today);
+  if(!initial.ok)throw new RangeError(initial.message);
+  const active=store as TuStore & {flush?:()=>Promise<void>};
+  if(typeof active.flush==='function'){
+    try{await active.flush();}catch{/* stay resilient while offline */}
+  }
+  const latestRepeat=store.getRepeats().find(r=>r.id===repeat.id)??repeat;
+  if(latestRepeat.deleted_at)return {count:0,firstOpId:null as string|null,days:[] as string[]};
+  const ops=pauseSeriesOps(store,latestRepeat,from,to,today);
   if(!ops.length)return {count:0,firstOpId:null as string|null,days:[] as string[]};
   await store.commitOps(ops);
   return {count:ops.length,firstOpId:ops[0].opId,days:ops.map(o=>o.day)};

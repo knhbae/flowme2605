@@ -90,12 +90,14 @@ test('other rules keep the picked day; a 횟수 end counts this week as the firs
   });
 });
 
-test('an existing series is not changed: editing one from a mid-week day keeps the day it was given', async () => {
+// 12/4 총괄 (Codex repeat-s1 r1 P2): an existing series changed to 매주 안에 from a mid-week day takes effect from the next
+// week's Monday with one repeat.split; this week keeps the old rule, and the sheet says so.
+test('an existing series changed to 매주 안에 mid-week takes effect from the next Monday', async () => {
   await fixture(async s => {
     const r = await make(s, '합성 기존', { freq: 'weekly', weekdays: [3] }, '2026-11-25');
     await splitSeries(s, r, '2026-12-02', { ...getDraft(r), rule: weekly, start_date: '2026-12-02' });
     await settle(s);
-    assert.ok(s.getRepeats().some(x => !x.deleted_at && x.title === '합성 기존' && x.start_date === '2026-12-02'), 'splitSeries is untouched');
+    assert.ok(s.getRepeats().some(x => !x.deleted_at && x.title === '합성 기존' && x.start_date === '2026-12-07'), 'next Monday');
   });
 });
 

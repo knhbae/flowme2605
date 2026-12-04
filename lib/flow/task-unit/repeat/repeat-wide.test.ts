@@ -2,13 +2,22 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { foldPausedPastRepeats } from '../compute/past-days';
-import { newOpId, newRepeatId } from '../model/ids';
+import { newOpId, newRepeatId, newTaskId } from '../model/ids';
 import type { TuOccurrence, TuRepeat, TuRepeatRule } from '../model/stage3';
-import { isTuOp } from '../model/wire';
+import { isTuOp, type TuRequest } from '../model/wire';
 import { TuMemoryBackend } from '../server/memory-backend';
 import { createTuStore } from '../store/create-store';
 import { memoryDatabase } from '../store/idb';
-import { pauseSeries, pauseSeriesOps, planPausePeriod } from './commands';
+import {
+  createFromLine,
+  getDraft,
+  pauseSeries,
+  pauseSeriesOps,
+  periodDeferredNotice,
+  periodOnlyNextStart,
+  planPausePeriod,
+  splitSeries,
+} from './commands';
 import {
   countEndLastDay,
   intervalRowMeta,
@@ -159,17 +168,160 @@ test('주 몇 번 (요일 자유): period_only + goal { target: 3, unit: "회" }
   );
 });
 
-test('쉬는 기간: 최대 6개월 상한 · 이미 끝낸 회차 보호 · 한 명령 저장 및 단일 되돌리기 복원', async () => {
+test('쉬는 기간: 오늘 시작 거절 · 내일부터 허용 · 최대 6개월 상한 · flush 후 원격 완료 제외 · percent 유지 · 단일 되돌리기', async () => {
   // 6-month limit clamped to month end (Aug 31 + 6m -> Feb 28)
   assert.equal(pauseMaxEndDate('2026-08-31'), '2027-02-28');
   assert.equal(pauseMaxEndDate('2026-12-24'), '2027-06-24');
 
   const rep = mkRepeat({ id: newRepeatId(), title: '영어 회화', rule: { freq: 'weekly', weekdays: [2, 4, 6] }, start_date: '2026-12-01' });
-  const tooLong = planPausePeriod(rep, [], '2026-12-24', '2027-06-25');
+
+  // Today or earlier is rejected with the exact user guidance
+  for (const badFrom of [TODAY, '2026-12-03']) {
+    const rej = planPausePeriod(rep, [], badFrom, '2026-12-10', TODAY);
+    assert.equal(rej.ok, false);
+    if (!rej.ok) {
+      assert.equal(rej.reason, 'today');
+      assert.equal(rej.message, '오늘 회차는 [이번은 안 함]으로 건너뛸 수 있어요. 쉬는 기간은 내일부터 고를 수 있어요.');
+    }
+  }
+
+  // Starting from tomorrow (2026-12-05) succeeds
+  const fromTomorrow = planPausePeriod(rep, [], '2026-12-05', '2026-12-12', TODAY);
+  assert.equal(fromTomorrow.ok, true);
+  if (fromTomorrow.ok) {
+    assert.deepEqual(fromTomorrow.days, ['2026-12-05', '2026-12-08', '2026-12-10', '2026-12-12']);
+  }
+
+  const tooLong = planPausePeriod(rep, [], '2026-12-24', '2027-06-25', TODAY);
   assert.equal(tooLong.ok, false);
   if (!tooLong.ok) assert.equal(tooLong.reason, 'too-long');
 
   const backend = new TuMemoryBackend([OWNER], () => CLOCK);
+  const openStore = async () => {
+    const storage = new Map<string, string>();
+    return createTuStore({
+      owner: OWNER,
+      database: memoryDatabase({ durable: true }),
+      autoSync: false,
+      tabs: {},
+      now: () => CLOCK,
+      open: { exists: true, state: 'moved', epoch: 1, seq: 0, purgeFloor: 0, settings: {}, schemaVersion: 1 },
+      storage: {
+        getItem: k => storage.get(k) ?? null,
+        setItem: (k, v) => { storage.set(k, v); },
+        removeItem: k => { storage.delete(k); },
+      },
+      transport: async req => backend.handle(OWNER, req),
+      wait: async () => {},
+    });
+  };
+  const store = await openStore();
+  const peer = await openStore();
+  try {
+    await store.commitOps([{
+      kind: 'repeat.put',
+      id: rep.id,
+      opId: newOpId(),
+      at: CLOCK,
+      row: { title: rep.title, rule: rep.rule, start_date: rep.start_date, ends: rep.ends },
+    }]);
+    await store.flush();
+    await peer.flush();
+
+    const liveRep = store.getRepeats().find(r => r.id === rep.id)!;
+
+    // pauseSeries rejects starting on today before committing anything
+    await assert.rejects(
+      () => pauseSeries(store, liveRep, TODAY, '2026-12-10', TODAY),
+      /오늘 회차는 \[이번은 안 함\]으로 건너뛸 수 있어요\. 쉬는 기간은 내일부터 고를 수 있어요\./,
+    );
+
+    // Partial progress (32%) on 2026-12-26 stays preserved when paused
+    await store.commitOps([{
+      kind: 'occ.put',
+      id: liveRep.id,
+      opId: newOpId(),
+      at: CLOCK,
+      day: '2026-12-26',
+      base: 0,
+      value: { status: 'open', percent: 32, memo: '예습' },
+    }]);
+    await store.flush();
+    await peer.flush();
+
+    // Peer completes 2026-12-24 on the server AFTER store opened; store has not pulled it yet!
+    await peer.commitOps([{
+      kind: 'occ.put',
+      id: liveRep.id,
+      opId: newOpId(),
+      at: CLOCK,
+      day: '2026-12-24',
+      base: 0,
+      value: { status: 'done', percent: 100, done_on: '2026-12-24' },
+    }]);
+    await peer.flush();
+    assert.equal(store.getOccurrences().find(o => o.day === '2026-12-24'), undefined, 'store has not pulled peer completion yet');
+
+    // pauseSeries flushes first, re-plans with fresh occurrences, excludes peer-completed 12/24, and skips the remaining 4 open rounds
+    const res = await pauseSeries(store, liveRep, '2026-12-24', '2027-01-03', TODAY);
+    assert.equal(res.count, 4);
+    assert.deepEqual(res.days, ['2026-12-26', '2026-12-29', '2026-12-31', '2027-01-02']);
+    assert.ok(res.firstOpId);
+    await store.flush();
+    assert.deepEqual(store.getHeld(), []);
+
+    // Confirm 12/24 stays done, 12/26 keeps percent 32 and memo, and all 4 are skipped
+    const afterPause = store.getOccurrences().filter(o => o.repeat_id === liveRep.id && !o.deleted_at);
+    assert.equal(afterPause.find(o => o.day === '2026-12-24')?.status, 'done');
+    assert.equal(afterPause.find(o => o.day === '2026-12-26')?.status, 'skipped');
+    assert.equal(afterPause.find(o => o.day === '2026-12-26')?.percent, 32);
+    assert.equal(afterPause.find(o => o.day === '2026-12-26')?.memo, '예습');
+    for (const d of res.days) {
+      assert.equal(afterPause.find(o => o.day === d)?.status, 'skipped', d + ' skipped');
+    }
+
+    // One undo restores all 4 skipped occurrences at once (including 12/26's 32%)
+    await store.undo({ firstOpId: res.firstOpId! });
+    await store.flush();
+    const afterUndo = store.getOccurrences().filter(o => o.repeat_id === liveRep.id && !o.deleted_at);
+    assert.equal(afterUndo.find(o => o.day === '2026-12-26')?.status, 'open');
+    assert.equal(afterUndo.find(o => o.day === '2026-12-26')?.percent, 32);
+    for (const d of ['2026-12-29', '2026-12-31', '2027-01-02']) {
+      const occ = afterUndo.find(o => o.day === d);
+      assert.ok(!occ || occ.status === 'open', d + ' restored after single undo');
+    }
+    assert.equal(afterUndo.find(o => o.day === '2026-12-24')?.status, 'done');
+
+    // Verify pauseSeriesOps directly with explicit today too
+    const directOps = pauseSeriesOps(store, liveRep, '2026-12-24', '2027-01-03', TODAY);
+    assert.equal(directOps.length, 4);
+    assert.ok(directOps.every(op => isTuOp(op)));
+  } finally {
+    store.close();
+    peer.close();
+  }
+});
+
+test('고침 3: 금 12/4 매일→주 3회는 단일 repeat.split(12/7) · 이번 주 매일 유지 · 월 11/30은 11/30부터 · 매달 안에 12/4→1/1 · 새로 만들기는 이번 주 0/3', async () => {
+  // Pure rule checks
+  assert.equal(periodOnlyNextStart({ freq: 'weekly', period_only: true }, '2026-12-04'), '2026-12-07');
+  assert.equal(periodOnlyNextStart({ freq: 'weekly', period_only: true }, '2026-11-30'), '2026-11-30');
+  assert.equal(periodOnlyNextStart({ freq: 'monthly', period_only: true }, '2026-12-04'), '2027-01-01');
+  assert.equal(periodOnlyNextStart({ freq: 'monthly', period_only: true }, '2026-12-01'), '2026-12-01');
+  assert.equal(periodOnlyNextStart({ freq: 'daily' }, '2026-12-04'), '2026-12-04');
+  assert.equal(
+    periodDeferredNotice({ freq: 'weekly', period_only: true }, '2026-12-07'),
+    '바뀐 규칙은 다음 주(12/7 월)부터 적용돼요 · 이번 주는 지금 규칙 그대로예요',
+  );
+  assert.equal(
+    periodDeferredNotice({ freq: 'monthly', period_only: true }, '2027-01-01'),
+    '바뀐 규칙은 다음 달(1/1 금)부터 적용돼요 · 이번 달은 지금 규칙 그대로예요',
+  );
+  assert.equal(ruleLabel({ freq: 'monthly', period_only: true }), '매달 안에');
+  assert.equal(isTuOp(repeatPutOp({ freq: 'monthly', period_only: true }, '2027-01-01')), true);
+
+  const backend = new TuMemoryBackend([OWNER], () => CLOCK);
+  const requests: TuRequest[] = [];
   const storage = new Map<string, string>();
   const store = await createTuStore({
     owner: OWNER,
@@ -183,61 +335,170 @@ test('쉬는 기간: 최대 6개월 상한 · 이미 끝낸 회차 보호 · 한
       setItem: (k, v) => { storage.set(k, v); },
       removeItem: k => { storage.delete(k); },
     },
-    transport: async req => backend.handle(OWNER, req),
+    transport: async req => {
+      requests.push(req);
+      return backend.handle(OWNER, req);
+    },
     wait: async () => {},
   });
+  const appliedOps = () =>
+    requests
+      .filter((r): r is Extract<TuRequest, { kind: 'apply' }> => r.kind === 'apply')
+      .flatMap(r => r.batch.commands.flatMap(c => c.ops));
+
   try {
+    // 1. Fri 12/4 daily repeat -> weekly 3x: single repeat.split with start_date 12/7, this week's daily rounds stay intact
+    const dailyId = newRepeatId();
     await store.commitOps([{
       kind: 'repeat.put',
-      id: rep.id,
+      id: dailyId,
       opId: newOpId(),
       at: CLOCK,
-      row: { title: rep.title, rule: rep.rule, start_date: rep.start_date, ends: rep.ends },
+      row: { title: '러닝', rule: { freq: 'daily' }, start_date: '2026-11-30', ends: { kind: 'none' } },
+    }]);
+    await store.commitOps([
+      { kind: 'occ.put', id: dailyId, opId: newOpId(), at: CLOCK, day: '2026-12-01', base: 0, value: { status: 'done', percent: 100, done_on: '2026-12-01' } },
+      { kind: 'occ.put', id: dailyId, opId: newOpId(), at: CLOCK, day: '2026-12-03', base: 0, value: { status: 'done', percent: 100, done_on: '2026-12-03' } },
+    ]);
+    await store.flush();
+    requests.length = 0;
+
+    const daily = store.getRepeats().find(r => r.id === dailyId)!;
+    await splitSeries(store, daily, TODAY, {
+      ...getDraft(daily),
+      rule: { freq: 'weekly', period_only: true },
+      goal: { target: 3, unit: '회' },
+      start_date: TODAY,
+    });
+    await store.flush();
+    assert.deepEqual(store.getHeld(), []);
+
+    const sent1 = appliedOps();
+    assert.equal(sent1.length, 1, 'sends exactly one op');
+    assert.equal(sent1[0].kind, 'repeat.split', 'always uses single repeat.split');
+    assert.equal(sent1[0].kind === 'repeat.split' ? sent1[0].row.start_date : '', '2026-12-07');
+    assert.equal(sent1[0].kind === 'repeat.split' ? sent1[0].day : '', '2026-12-07');
+
+    const weeklyNext = store.getRepeats().find(r => r.prev_repeat_id === dailyId)!;
+    assert.ok(weeklyNext, 'new series preserves prev_repeat_id lineage');
+    assert.equal(weeklyNext.start_date, '2026-12-07');
+    assert.deepEqual(weeklyNext.goal, { target: 3, unit: '회' });
+
+    // This week (11/30..12/06): all 7 daily rounds stay intact; no overlapping weekly 0/3 round
+    const thisWeek = projectRepeats(store.getRepeats(), store.getOccurrences(), '2026-11-30', '2026-12-06', TODAY);
+    assert.deepEqual(
+      thisWeek.filter(r => r.unit === 'day').map(r => r.day),
+      ['2026-11-30', '2026-12-01', '2026-12-02', '2026-12-03', '2026-12-04', '2026-12-05', '2026-12-06'],
+      'this week daily occurrences remain completely intact',
+    );
+    assert.equal(thisWeek.filter(r => r.unit === 'week').length, 0, 'no overlapping weekly row in current week');
+
+    // Next week (12/07..12/13): daily stops, weekly 3x starts on 12/07
+    const nextWeek = projectRepeats(store.getRepeats(), store.getOccurrences(), '2026-12-07', '2026-12-13', TODAY);
+    assert.equal(nextWeek.filter(r => r.unit === 'day').length, 0);
+    assert.equal(nextWeek.length, 1);
+    assert.equal(nextWeek[0].repeat.id, weeklyNext.id);
+    assert.equal(nextWeek[0].day, '2026-12-07');
+    assert.deepEqual(nextWeek[0].repeat.goal, { target: 3, unit: '회' });
+
+    // Single undo restores the daily series and soft-deletes the split successor
+    await store.undo({ firstOpId: sent1[0].opId });
+    await store.flush();
+    assert.equal(store.getRepeats().find(r => r.id === dailyId)?.stopped_on, null);
+    assert.ok(store.getRepeats().find(r => r.id === weeklyNext.id)?.deleted_at);
+
+    // 2. Picking Monday 11/30 applies immediately from 11/30
+    requests.length = 0;
+    const dailyLive = store.getRepeats().find(r => r.id === dailyId)!;
+    await splitSeries(store, dailyLive, '2026-11-30', {
+      ...getDraft(dailyLive),
+      rule: { freq: 'weekly', period_only: true },
+      goal: { target: 3, unit: '회' },
+      start_date: '2026-11-30',
+    });
+    await store.flush();
+    assert.deepEqual(store.getHeld(), []);
+    const sentMon = appliedOps();
+    assert.equal(sentMon.length, 1);
+    assert.equal(sentMon[0].kind, 'repeat.split');
+    assert.equal(sentMon[0].kind === 'repeat.split' ? sentMon[0].day : '', '2026-11-30');
+    assert.equal(sentMon[0].kind === 'repeat.split' ? sentMon[0].row.start_date : '', '2026-11-30');
+
+    // 3. Monthly period_only ('매달 안에'): Fri 12/4 -> 2027-01-01, keeping December daily intact
+    const monthlyBaseId = newRepeatId();
+    await store.commitOps([{
+      kind: 'repeat.put',
+      id: monthlyBaseId,
+      opId: newOpId(),
+      at: CLOCK,
+      row: { title: '공과금 확인', rule: { freq: 'daily' }, start_date: '2026-12-01', ends: { kind: 'none' } },
     }]);
     await store.flush();
+    requests.length = 0;
+    const monthlyBase = store.getRepeats().find(r => r.id === monthlyBaseId)!;
+    await splitSeries(store, monthlyBase, TODAY, {
+      ...getDraft(monthlyBase),
+      rule: { freq: 'monthly', period_only: true },
+      start_date: TODAY,
+    });
+    await store.flush();
+    assert.deepEqual(store.getHeld(), []);
+    const sentMonth = appliedOps();
+    assert.equal(sentMonth.length, 1);
+    assert.equal(sentMonth[0].kind, 'repeat.split');
+    assert.equal(sentMonth[0].kind === 'repeat.split' ? sentMonth[0].row.start_date : '', '2027-01-01');
+    const janRows = projectRepeats(store.getRepeats(), store.getOccurrences(), '2027-01-01', '2027-01-31', TODAY)
+      .filter(r => r.unit === 'month');
+    assert.equal(janRows.length, 1);
+    assert.equal(janRows[0].day, '2027-01-01');
+    assert.equal(janRows[0].repeat.prev_repeat_id, monthlyBaseId);
+    assert.equal(ruleLabel(janRows[0].repeat.rule), '매달 안에');
+    const decDaily = projectRepeats(store.getRepeats(), store.getOccurrences(), '2026-12-04', '2026-12-31', TODAY)
+      .filter(r => r.repeat.id === monthlyBaseId);
+    assert.equal(decDaily.length, 28, 'remaining December daily occurrences stay intact');
 
-    // Mark 2026-12-24 already done so pause must skip it and only pause the other 4 open occurrences in 12/24..1/03
-    const liveRep = store.getRepeats().find(r => r.id === rep.id)!;
+    // 4. Non-Monday existing series (Tue/Thu) split on Thu 12/3 -> weekly 3x still lands cleanly via repeat.split(day=12/3, start=12/7)
+    const tueThuId = newRepeatId();
     await store.commitOps([{
-      kind: 'occ.put',
-      id: liveRep.id,
+      kind: 'repeat.put',
+      id: tueThuId,
       opId: newOpId(),
       at: CLOCK,
-      day: '2026-12-24',
-      base: 0,
-      value: { status: 'done', percent: 100, done_on: '2026-12-24' },
+      row: { title: '필라테스', rule: { freq: 'weekly', weekdays: [2, 4] }, start_date: '2026-12-01', ends: { kind: 'none' } },
     }]);
+    await store.flush();
+    requests.length = 0;
+    const tueThu = store.getRepeats().find(r => r.id === tueThuId)!;
+    await splitSeries(store, tueThu, '2026-12-03', {
+      ...getDraft(tueThu),
+      rule: { freq: 'weekly', period_only: true },
+      goal: { target: 3, unit: '회' },
+      start_date: '2026-12-03',
+    });
+    await store.flush();
+    assert.deepEqual(store.getHeld(), []);
+    const sentTueThu = appliedOps();
+    assert.equal(sentTueThu.length, 1);
+    assert.equal(sentTueThu[0].kind, 'repeat.split');
+    assert.equal(sentTueThu[0].kind === 'repeat.split' ? sentTueThu[0].day : '', '2026-12-03');
+    assert.equal(sentTueThu[0].kind === 'repeat.split' ? sentTueThu[0].row.start_date : '', '2026-12-07');
 
-    const plan = planPausePeriod(liveRep, store.getOccurrences(), '2026-12-24', '2027-01-03');
-    assert.equal(plan.ok, true);
-    if (!plan.ok) throw new Error('expected ok');
-    // Tue/Thu/Sat in 2026-12-24..2027-01-03 are 12/24(Thu, done), 12/26(Sat), 12/29(Tue), 12/31(Thu), 1/02(Sat) -> 4 open!
-    assert.deepEqual(plan.days, ['2026-12-26', '2026-12-29', '2026-12-31', '2027-01-02']);
-    assert.equal(plan.resumeDay, '2027-01-05');
-
-    const ops = pauseSeriesOps(store, liveRep, '2026-12-24', '2027-01-03');
-    assert.equal(ops.length, 4);
-    assert.ok(ops.every(op => isTuOp(op)));
-
-    const res = await pauseSeries(store, liveRep, '2026-12-24', '2027-01-03');
-    assert.equal(res.count, 4);
-    assert.ok(res.firstOpId);
-
-    // Confirm all 4 are skipped and 12/24 stays done
-    const afterPause = store.getOccurrences().filter(o => o.repeat_id === liveRep.id && !o.deleted_at);
-    assert.equal(afterPause.find(o => o.day === '2026-12-24')?.status, 'done');
-    for (const d of plan.days) {
-      assert.equal(afterPause.find(o => o.day === d)?.status, 'skipped', d + ' skipped');
-    }
-
-    // One undo restores all 4 skipped occurrences at once!
-    await store.undo({ firstOpId: res.firstOpId! });
-    const afterUndo = store.getOccurrences().filter(o => o.repeat_id === liveRep.id && !o.deleted_at);
-    for (const d of plan.days) {
-      const occ = afterUndo.find(o => o.day === d);
-      assert.ok(!occ || occ.status === 'open', d + ' restored after single undo');
-    }
-    assert.equal(afterUndo.find(o => o.day === '2026-12-24')?.status, 'done');
+    // 5. Creating a brand-new weekly 3x repeat on Fri 12/4 via createFromLine still starts this week (11/30)
+    const newTask = newTaskId();
+    await createFromLine(store, newTask, {
+      title: '새 주 3회 운동',
+      rule: { freq: 'weekly', period_only: true },
+      goal: { target: 3, unit: '회' },
+      start_date: TODAY,
+      ends: { kind: 'none' },
+    });
+    await store.flush();
+    assert.deepEqual(store.getHeld(), []);
+    const createdWeekly = store.getRepeats().find(r => r.title === '새 주 3회 운동')!;
+    assert.equal(createdWeekly.start_date, '2026-11-30', 'createFromLine still aligns to Monday of this week');
+    const createdThisWeek = projectRepeats([createdWeekly], [], '2026-11-30', '2026-12-06', TODAY);
+    assert.equal(createdThisWeek.length, 1);
+    assert.equal(createdThisWeek[0].day, '2026-11-30');
   } finally {
     store.close();
   }

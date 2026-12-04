@@ -1000,6 +1000,8 @@
 .root .fab5:disabled { opacity: .45; }
 /* The keyboard is up while a line is written: + steps aside (부품 규칙 5). */
 .root:has(textarea:focus, input:focus) .fab5 { display: none; }
+/* A repeat or pause sheet is open (portalled to body): + steps aside too. */
+:global(body:has([data-v4-repeat-sheet], [data-v4-repeat-pause-sheet])) .root .fab5 { display: none; }
 /* 끝낼 때 보상감: the check circle fills cobalt, pops for 0.4s and its ring spreads (reduce motion: no movement). */
 .root :global(button[data-v4-pop]) { animation: v5pop .4s ease-out; }
 @keyframes v5pop { 0% { transform: scale(1); box-shadow: 0 0 0 0 var(--v4-flow-bg); } 45% { transform: scale(1.18); } 100% { transform: scale(1); box-shadow: 0 0 0 10px transparent; } }

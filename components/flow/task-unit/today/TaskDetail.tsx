@@ -12,7 +12,7 @@
 //   8. a line, then 복사 · 지우기 (반복: 반복 그만두기 · 반복 지우기). No ⋯ at the top right.
 import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ClipboardEvent, type FormEvent, type ReactNode } from 'react';
 import { checkCommand, detachTask } from '../../../../lib/flow/task-unit/actions/commands';
-import { daysBetween, isTuDate } from '../../../../lib/flow/task-unit/compute/dates';
+import { addDays, daysBetween, isTuDate } from '../../../../lib/flow/task-unit/compute/dates';
 import { extractLinks } from '../../../../lib/flow/task-unit/compute/memo-links';
 import { followParentOp, followsParent, ownDated, ownDateOp } from '../../../../lib/flow/task-unit/compute/subtask-date';
 import { ongoingOf, ongoingWhenLabel } from '../../../../lib/flow/task-unit/model/ongoing-read';
@@ -37,7 +37,7 @@ import {
   extraKeysBySection, extraLabel, extraLimit, nextExtra, nextExtraTexts, readExtra, readExtraTexts, readOwnValues,
   REPEAT_EXTRAS_WRITE, resolveRepeatExtras, TU_EXTRA_LIMIT, type TuExtraTextValues, type TuOwnValues,
 } from '../../../../lib/flow/task-unit/model/task-extra';
-import { createFromLine, draftFromLine, getDraft, pauseSeries, remainingEnd } from '../../../../lib/flow/task-unit/repeat/commands';
+import { createFromLine, draftFromLine, getDraft, pauseSeries, periodDeferredNotice, periodOnlyNextStart, periodOnlySplitDay, remainingEnd } from '../../../../lib/flow/task-unit/repeat/commands';
 import { intervalSchedule, lastDoneDay, nextOccurrence, occurrencesBetween, periodStartLabel, repeatUnit, ruleLabel } from '../../../../lib/flow/task-unit/repeat/engine';
 import {
   activeSeriesFor, buildDeleteRepeatOp, buildOccurrenceCheckOp, buildOccurrenceEditOp, buildRepeatSplitOp,
@@ -983,7 +983,6 @@ export function TaskDetail(props: TaskDetailProps) {
           ...(repeatExtrasWrite && (Object.keys(cleanExtras).length || hadTemplateExtras) ? { own_values: cleanExtras } : {}),
         };
 
-        const sig = normalizedRepeatDraftKey(nextDraft);
         const liveOccs = store.getOccurrences();
         const targetSchedule = intervalSchedule(targetSeries, liveOccs);
         const cutDay = curEffectiveDay >= targetSeries.start_date && occurrencesBetween(targetSchedule, curEffectiveDay, curEffectiveDay).length > 0
@@ -994,15 +993,25 @@ export function TaskDetail(props: TaskDetailProps) {
           return;
         }
 
-        if (!closeAfter && repeatDraftMatchesSeries(targetSeries, nextDraft, cutDay, repeatExtrasWrite)) return;
+        const effectiveStart = periodOnlyNextStart(nextDraft.rule, nextDraft.start_date);
+        const splitDraft: TuRepeatDraft = effectiveStart === nextDraft.start_date ? nextDraft : { ...nextDraft, start_date: effectiveStart };
+        if (splitDraft.ends.kind === 'until' && splitDraft.ends.date < splitDraft.start_date) {
+          if (!silentValidation) setError('마지막 날은 시작하는 날부터 고를 수 있습니다.');
+          return;
+        }
+        const splitCut = periodOnlySplitDay(targetSeries, liveOccs, cutDay, nextDraft.start_date, effectiveStart);
+
+        if (!closeAfter && repeatDraftMatchesSeries(targetSeries, splitDraft, cutDay, repeatExtrasWrite)) return;
+
+        const sig = normalizedRepeatDraftKey(splitDraft);
         if (closeAfter && autoSavedSigRef.current !== null && autoSavedSigRef.current === sig) {
           closed = true;
           repeatClose();
           return;
         }
 
-        const op = buildRepeatSplitOp(targetSeries, cutDay, nextDraft, effectiveBase, repeatExtrasWrite);
-        const watch = { opId: op.opId, repeatId: targetSeries.id, day: cutDay };
+        const op = buildRepeatSplitOp(targetSeries, splitCut, splitDraft, effectiveBase, repeatExtrasWrite);
+        const watch = { opId: op.opId, repeatId: targetSeries.id, day: splitCut };
         stageDetailOp(store, op, watch);
         stagedOpId = op.opId;
         watchPromoteSplit(watch);
@@ -1016,14 +1025,15 @@ export function TaskDetail(props: TaskDetailProps) {
         const confirmedSeq = created && created.seq > 0 && created.groups.change?.d === store.deviceId ? created.seq : 0;
         openedRef.current = { seriesId: op.newId, baseSeq: confirmedSeq, awaitingConfirm: confirmedSeq === 0 };
         autoSavedSigRef.current = sig;
+        const deferred = Boolean(splitDraft.rule.period_only && effectiveStart > nextDraft.start_date);
         if (!closeAfter) {
           const nextSchedule = created
             ? intervalSchedule(created, store.getOccurrences())
-            : { rule: nextDraft.rule, start_date: nextDraft.start_date, ends: nextDraft.ends, stopped_on: null, deleted_at: null };
-          const movedOffCurrentDay = nextDraft.start_date > curEffectiveDay
+            : { rule: splitDraft.rule, start_date: splitDraft.start_date, ends: splitDraft.ends, stopped_on: null, deleted_at: null };
+          const movedOffCurrentDay = splitDraft.start_date > curEffectiveDay
             || occurrencesBetween(nextSchedule, curEffectiveDay, curEffectiveDay).length === 0;
           if (movedOffCurrentDay) {
-            const firstOccDay = nextOccurrence(nextSchedule, nextDraft.start_date) ?? nextDraft.start_date;
+            const firstOccDay = nextOccurrence(nextSchedule, splitDraft.start_date) ?? splitDraft.start_date;
             effectiveDayRef.current = firstOccDay;
             setActiveTarget({ sourceKey, repeatId: op.newId, day: firstOccDay });
             if (firstOccDay !== snap.start) {
@@ -1032,10 +1042,16 @@ export function TaskDetail(props: TaskDetailProps) {
             }
             repeatOnRetargetRef.current?.({ repeatId: op.newId, day: firstOccDay });
           }
+          if (deferred) {
+            snack({ text: periodDeferredNotice(splitDraft.rule, effectiveStart), undo: { firstOpId: op.opId } });
+          }
         } else {
           closed = true;
           repeatClose();
-          snack({ text: PROMOTE_APPLIED_NOTICE, undo: { firstOpId: op.opId } });
+          snack({
+            text: deferred ? periodDeferredNotice(splitDraft.rule, effectiveStart) : PROMOTE_APPLIED_NOTICE,
+            undo: { firstOpId: op.opId },
+          });
         }
       } catch (err) {
         if (stagedOpId) {
@@ -1625,7 +1641,7 @@ export function TaskDetail(props: TaskDetailProps) {
             {openSec === 'when' && (
               <div className={s.detailExpand} data-v4-rsec-when="">
                 <label className={s.fieldRow}>시작하는 날<input type="date" required value={start} min={effectiveDay} onChange={e => { const val = e.target.value; setStart(val); repeatDraftRef.current.start = val; }} /></label>
-                {periodStartLabel(rule, start, effectiveDay) && <small className={s.memoHint} data-tu-period-start="">{periodStartLabel(rule, start, effectiveDay)}</small>}
+                {periodStartLabel(rule, periodOnlyNextStart(rule, start), effectiveDay) && <small className={s.memoHint} data-tu-period-start="">{periodStartLabel(rule, periodOnlyNextStart(rule, start), effectiveDay)}</small>}
                 {repeatUnit(rule) === 'day' && (
                   <div className={s.fieldRow}>
                     <span>시간</span>
@@ -1922,6 +1938,7 @@ export function TaskDetail(props: TaskDetailProps) {
           <LazyRepeatRuleSheet
             pane={pane}
             showExtras={false}
+            forwardEdit
             minDay={effectiveDay}
             lastDoneOn={lastDoneDay(occOwner ?? series, occurrences)}
             draft={{
@@ -1939,9 +1956,10 @@ export function TaskDetail(props: TaskDetailProps) {
             pauseContext={!pastRule ? {
               repeat: occOwner ?? series,
               occurrences,
-              defaultFrom: effectiveDay,
+              today,
+              defaultFrom: effectiveDay > today ? effectiveDay : addDays(today, 1),
               onPause: async (from, to) => {
-                const res = await pauseSeries(store, occOwner ?? series, from, to);
+                const res = await pauseSeries(store, occOwner ?? series, from, to, today);
                 if (res.count > 0 && res.firstOpId) {
                   snack({ text: `쉬는 기간 ${res.count}번을 건너뛰었어요`, undo: { firstOpId: res.firstOpId } });
                 }
@@ -1979,10 +1997,11 @@ export function TaskDetail(props: TaskDetailProps) {
             pane={pane}
             repeat={occOwner ?? series}
             occurrences={occurrences}
+            today={today}
             minDay={effectiveDay}
-            defaultFrom={effectiveDay}
+            defaultFrom={effectiveDay > today ? effectiveDay : addDays(today, 1)}
             onPause={async (from, to) => {
-              const res = await pauseSeries(store, occOwner ?? series, from, to);
+              const res = await pauseSeries(store, occOwner ?? series, from, to, today);
               if (res.count > 0 && res.firstOpId) {
                 snack({ text: `쉬는 기간 ${res.count}번을 건너뛰었어요`, undo: { firstOpId: res.firstOpId } });
               }

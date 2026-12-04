@@ -120,7 +120,7 @@ function LegacyRepeatOccurrenceRow({store,repeat,day,occurrence,today=localToday
       <button disabled={disabled} type="button" onClick={()=>void run(()=>setOccurrence(store,repeat,day,{status:view.status==='skipped'?'open':'skipped',percent:0}))}>
         {view.status==='skipped'?'다시 하기':'이번은 안 함'}</button>
     </div></RepeatDialog>}
-    {edit==='rule' && <RuleEditor draft={{...getDraft(repeat),start_date:day,ends:remainingEnd(repeat,day)}} minDay={day}
+    {edit==='rule' && <RuleEditor draft={{...getDraft(repeat),start_date:day,ends:remainingEnd(repeat,day)}} minDay={day} forwardEdit
       save={draft=>splitSeries(store,repeat,day,draft)} close={close}/>}
     {(edit==='title'||edit==='time'||edit==='date'||edit==='progress') && <RepeatDialog title={editName} close={close}>
       <form onSubmit={e=>{e.preventDefault();saveEdit();}}><label>{editName}<input type={edit==='title'?'text':edit==='progress'?'number':edit}
@@ -181,6 +181,6 @@ export function FolderRepeats({store,folderId,today=localToday()}:{store:TuStore
   return <>{rows.map(({rule,row,active})=><section key={row.repeat.id+'|'+row.day} className={styles.folder} data-tu-repeat-card={preview?'':undefined}>{sourceWhen(rule.id)&&<small>{sourceWhen(rule.id)}</small>}<h3>
     <button type="button" disabled={store.readOnly || !active} onClick={()=>{if(preview)openRepeatDetail({repeatId:rule.id,day:row.day});else setEditing({repeat:rule,day:row.day});}}>{ruleLabel(rule.rule)}</button></h3>
     <RepeatOccurrenceRow store={store} {...row} today={today}/></section>)}
-    {!preview && editing && <RuleEditor draft={{...getDraft(editing.repeat),start_date:editing.day,ends:remainingEnd(editing.repeat,editing.day)}} minDay={editing.day}
+    {!preview && editing && <RuleEditor draft={{...getDraft(editing.repeat),start_date:editing.day,ends:remainingEnd(editing.repeat,editing.day)}} minDay={editing.day} forwardEdit
       save={row=>splitSeries(store,editing.repeat,editing.day,row)} close={()=>setEditing(null)}/>}</>;
 }
