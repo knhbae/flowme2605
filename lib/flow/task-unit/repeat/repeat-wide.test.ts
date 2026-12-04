@@ -677,6 +677,42 @@ test('고침 4b: 빠지는 회차 계산 · 최대 3개+N개 더 · 완료 회�
     assert.equal(nextWeek.length, 1);
     assert.equal(nextWeek[0].day, '2026-12-07');
     assert.equal(nextWeek[0].repeat.prev_repeat_id, id);
+
+    // Codex next1 r2: an open 12/4 round with saved progress stays on today's list, so the notice must not call it dropped.
+    const id2 = newRepeatId();
+    await store.commitOps([{
+      kind: 'repeat.put',
+      id: id2,
+      opId: newOpId(),
+      at: CLOCK,
+      row: { title: '금토 산책', rule: { freq: 'weekly', weekdays: [5, 6] }, start_date: '2026-11-27', ends: { kind: 'none' } },
+    }]);
+    await store.commitOps([{
+      kind: 'occ.put',
+      id: id2,
+      opId: newOpId(),
+      at: CLOCK,
+      day: TODAY,
+      base: 0,
+      value: { status: 'open', percent: 40 },
+    }]);
+    await store.flush();
+    const live2 = store.getRepeats().find(r => r.id === id2)!;
+    const dropped2 = periodDroppedOccurrences(live2, store.getOccurrences(), TODAY, TODAY, '2026-12-07', TODAY);
+    assert.deepEqual(dropped2, ['2026-12-05']);
+    assert.equal(
+      periodDeferredNotice(weeklyRule, '2026-12-07', { goal: weekly3Goal, droppedDays: dropped2 }),
+      '이번 주 남은 토 12/5는 빠지고, 다음 주(12/7 월)부터 주 3회로 바뀌어요',
+    );
+    await splitSeries(store, live2, TODAY, { ...getDraft(live2), rule: weeklyRule, goal: weekly3Goal, start_date: TODAY });
+    await store.flush();
+    const thisWeek2 = projectRepeats(store.getRepeats(), store.getOccurrences(), '2026-12-04', '2026-12-06', TODAY)
+      .filter(r => r.repeat.id === id2 || r.repeat.prev_repeat_id === id2);
+    // What the notice says is exactly what the list shows: 12/4 (with its progress) stays, 12/5 is gone.
+    assert.deepEqual(thisWeek2.map(r => r.day), ['2026-12-04']);
+    // A future open round with a saved row is still dropped (projection hides it after the stop).
+    const futureSat = mkOcc(friSat, '2026-12-05', { status: 'open', percent: 20 });
+    assert.deepEqual(periodDroppedOccurrences(friSat, [futureSat], TODAY, TODAY, '2026-12-07', TODAY), ['2026-12-04', '2026-12-05']);
   } finally {
     store.close();
   }
